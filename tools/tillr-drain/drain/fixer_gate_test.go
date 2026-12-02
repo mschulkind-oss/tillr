@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -125,7 +126,7 @@ func TestFixerGateJudgesOwnDiffThenNamedChecksAndLands(t *testing.T) {
 		{"removed subtest", "repaired", "pass", []string{retiredID, namedID}, true},
 		{"removed subtest with failure", "still red", "fail", []string{retiredID, namedID}, false},
 		{"skipped subtest", "repaired", "error", []string{skippedID}, false},
-		{"ordinary refuses first", "ordinary red", "fail", []string{namedID}, false},
+		{"phase 2 refuses after phase 1 passes", "repaired // ordinary red", "fail", []string{namedID}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, l := passFixture(t)
@@ -143,6 +144,17 @@ func TestFixerGateJudgesOwnDiffThenNamedChecksAndLands(t *testing.T) {
 			write("tools/tillr-drain/go.mod", "module example.invalid/repair\n\ngo 1.22\n")
 			write("tools/tillr-drain/repair.go", "package repair\n")
 			test := func(value string) string {
+				if val, comment, ok := strings.Cut(value, " // "); ok {
+					value = val
+					return `package repair
+import "testing"
+// ` + comment + `
+func TestBroken(t *testing.T) { if "` + value + `" != "repaired" { t.Fatal("repair test still red") } }
+func TestVariants(t *testing.T) {
+    t.Run("skipped", func(t *testing.T) { t.Skip("fixture skipped") })
+}
+`
+				}
 				return `package repair
 import "testing"
 func TestBroken(t *testing.T) { if "` + value + `" != "repaired" { t.Fatal("repair test still red") } }
@@ -274,15 +286,29 @@ func TestVariants(t *testing.T) {
 			if len(verdict.Checks) == 0 {
 				t.Fatalf("gate did not log its checks: %s", payload)
 			}
-			log, err := os.ReadFile(strings.TrimSuffix(verdict.Checks[0].LogRef, ".triage.log") + ".log")
-			if err != nil {
-				t.Fatal(err)
+			var parts []string
+			if raw, err := os.ReadFile(filepath.Join(runDir, "logs", "fixer-named.log")); err == nil {
+				parts = append(parts, string(raw))
 			}
-			text := string(log)
-			ordinary := strings.Index(text, "fixture-change")
-			named := strings.Index(text, "fixer named check "+namedID+":")
-			if ordinary < 0 || !strings.Contains(text, "fixture-fast") || (named >= 0) != (allIn([]string{namedID}, tc.names) && tc.name != "ordinary refuses first") || (named >= 0 && named < ordinary) {
-				t.Fatalf("ordinary checks must run before named checks:\n%s", text)
+			for _, chk := range verdict.Checks {
+				if chk.LogRef == "" {
+					continue
+				}
+				logPath := chk.LogRef
+				if strings.HasSuffix(logPath, ".triage.log") {
+					logPath = strings.TrimSuffix(logPath, ".triage.log") + ".log"
+				}
+				if raw, err := os.ReadFile(logPath); err == nil {
+					parts = append(parts, string(raw))
+				}
+			}
+			text := strings.Join(parts, "\n")
+			ordinaryRan := strings.Contains(text, "fixture-change") && strings.Contains(text, "fixture-fast")
+			namedRan := strings.Contains(text, "fixer named check "+namedID+":")
+			expectPhase2 := tc.lands || len(tc.names) == 0 || tc.name == "phase 2 refuses after phase 1 passes"
+			if ordinaryRan != expectPhase2 || namedRan != allIn([]string{namedID}, tc.names) {
+				t.Fatalf("unexpected phase execution (ordinaryRan=%v want %v, namedRan=%v want %v):\n%s",
+					ordinaryRan, expectPhase2, namedRan, allIn([]string{namedID}, tc.names), text)
 			}
 			if tc.name == "named unavailable" && (!strings.Contains(text, "fixer named check "+namedID+": could not judge") || !strings.Contains(text, "fixture-tool-nobody-installs")) {
 				t.Fatalf("missing unknown evidence:\n%s", text)
@@ -381,6 +407,294 @@ exit 0
 		}
 		if strings.TrimSpace(string(got)) != strconv.Itoa(repairNice) {
 			t.Fatalf("fixerCheck nice = %q, want %d", strings.TrimSpace(string(got)), repairNice)
+		}
+	})
+}
+
+type twoPhaseFixerSteps struct {
+	*recordingSteps
+	answers     map[string]string
+	phase1Calls []string
+	gateCalls   int
+	gateOutcome GateOutcome
+	writeGate   func(c Candidate)
+}
+
+func (s *twoPhaseFixerSteps) fixerCheck(_ context.Context, _ Candidate, id string) (string, string) {
+	s.phase1Calls = append(s.phase1Calls, id)
+	ans := s.answers[id]
+	if ans == "" {
+		ans = "pass"
+	}
+	return ans, "output for " + id + ": " + ans
+}
+
+func (s *twoPhaseFixerSteps) Gate(_ context.Context, c Candidate) (GateOutcome, error) {
+	s.gateCalls++
+	if s.writeGate != nil {
+		s.writeGate(c)
+	}
+	return s.gateOutcome, nil
+}
+
+func TestSettleFixerGateTargetedFirstAndFailFast(t *testing.T) {
+	ctx := context.Background()
+	broad := "go-test-tillr-drain"
+	narrow := "suite/sub"
+	leaf := "go-test:tools/tillr-drain:./drain:TestTargeted"
+
+	t.Run("stops on first Fail and skips remaining Phase 1 and Phase 2", func(t *testing.T) {
+		f, l := passFixture(t)
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+		fixerID, err := l.fileTrunkFixer(ctx, base, []string{broad, narrow, leaf}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/fixer_gate.go"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		steps := &twoPhaseFixerSteps{
+			recordingSteps: &recordingSteps{},
+			answers: map[string]string{
+				leaf:   "fail",
+				narrow: "pass",
+				broad:  "pass",
+			},
+			gateOutcome: GateOutcome{Outcome: GatePassed},
+		}
+		l.cfg.Steps = steps
+
+		c := Candidate{ItemID: fixerID, LaneID: "lane-1", RunID: "run-tg4-fail", Worktree: f.root, BaseSHA: base, HeadSHA: base}
+		var gate GateOutcome
+		var res LoopResult
+		accepted, err := l.settleFixerGate(ctx, &c, &gate, &res)
+		if err != nil || accepted || res.Rejected != 1 {
+			t.Fatalf("settleFixerGate = (accepted=%v, rejected=%d, err=%v), want (false, 1, nil)", accepted, res.Rejected, err)
+		}
+		if !slices.Equal(steps.phase1Calls, []string{leaf}) {
+			t.Fatalf("phase1Calls = %v, want only %v (narrowest-first, fail-fast)", steps.phase1Calls, []string{leaf})
+		}
+		if steps.gateCalls != 0 {
+			t.Fatalf("Phase 2 Gate was called %d times, want 0 after Phase 1 Fail", steps.gateCalls)
+		}
+		payload, ok := readRecordPayload(filepath.Join(RunDir(f.root, c.RunID), GateVerdictRecord))
+		if !ok {
+			t.Fatal("expected gate.verdict.json to be written on Phase 1 Fail")
+		}
+		var verdict struct {
+			Result string `json:"result"`
+			Checks []struct {
+				CheckID string `json:"check_id"`
+				Result  string `json:"result"`
+				LogRef  string `json:"log_ref"`
+			} `json:"checks"`
+		}
+		if err := json.Unmarshal(payload, &verdict); err != nil || verdict.Result != GateFailed {
+			t.Fatalf("verdict = %s, err=%v, want result=%s", payload, err, GateFailed)
+		}
+		if len(verdict.Checks) != 1 || verdict.Checks[0].CheckID != leaf || verdict.Checks[0].LogRef == "" {
+			t.Fatalf("verdict checks = %+v, want failing check %q with log_ref", verdict.Checks, leaf)
+		}
+		logBytes, err := os.ReadFile(verdict.Checks[0].LogRef)
+		if err != nil || !strings.Contains(string(logBytes), "output for "+leaf+": fail") {
+			t.Fatalf("failing log_ref %q = %q (err=%v)", verdict.Checks[0].LogRef, string(logBytes), err)
+		}
+	})
+
+	t.Run("stops on first Unavailable and records gateFault", func(t *testing.T) {
+		f, l := passFixture(t)
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+		fixerID, err := l.fileTrunkFixer(ctx, base, []string{broad, narrow, leaf}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/fixer_gate.go"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		steps := &twoPhaseFixerSteps{
+			recordingSteps: &recordingSteps{},
+			answers: map[string]string{
+				leaf:   "pass",
+				narrow: "error",
+				broad:  "pass",
+			},
+			gateOutcome: GateOutcome{Outcome: GatePassed},
+		}
+		l.cfg.Steps = steps
+
+		c := Candidate{ItemID: fixerID, LaneID: "lane-1", RunID: "run-tg4-unavail", Worktree: f.root, BaseSHA: base, HeadSHA: base}
+		var gate GateOutcome
+		var res LoopResult
+		accepted, err := l.settleFixerGate(ctx, &c, &gate, &res)
+		if accepted || !errors.Is(err, errItemFaultHeld) || res.Rejected != 0 {
+			t.Fatalf("settleFixerGate = (accepted=%v, rejected=%d, err=%v), want (false, 0, errItemFaultHeld)", accepted, res.Rejected, err)
+		}
+		if !slices.Equal(steps.phase1Calls, []string{leaf, narrow}) {
+			t.Fatalf("phase1Calls = %v, want %v (stop on Unavailable)", steps.phase1Calls, []string{leaf, narrow})
+		}
+		if steps.gateCalls != 0 {
+			t.Fatalf("Phase 2 Gate was called %d times, want 0 after Phase 1 Unavailable", steps.gateCalls)
+		}
+		payload, ok := readRecordPayload(filepath.Join(RunDir(f.root, c.RunID), GateVerdictRecord))
+		if !ok {
+			t.Fatal("expected gate.verdict.json to be written on Phase 1 Unavailable")
+		}
+		var verdict struct {
+			Result string `json:"result"`
+		}
+		if err := json.Unmarshal(payload, &verdict); err != nil || verdict.Result != GateErrored {
+			t.Fatalf("verdict = %s, err=%v, want result=%s", payload, err, GateErrored)
+		}
+	})
+}
+
+func TestSettleFixerGatePhaseTwoAndEmptyIDs(t *testing.T) {
+	ctx := context.Background()
+	narrow := "suite/sub"
+	leaf := "go-test:tools/tillr-drain:./drain:TestTargeted"
+	unrelatedHeavy := "unrelated-heavy-suite"
+
+	writePhase2Verdict := func(t *testing.T, root, base, tree, result string) func(Candidate) {
+		return func(c Candidate) {
+			path := filepath.Join(RunDir(root, c.RunID), GateVerdictRecord)
+			writeTestRecordEnvelope(t, path, GateVerdictKind, "verdict-phase2", map[string]any{
+				"verdict_id":      "verdict-phase2",
+				"plan_id":         "plan-phase2",
+				"registry_digest": "sha256:0000",
+				"base_sha":        base,
+				"tree_sha":        tree,
+				"result":          result,
+				"checks": []map[string]any{
+					{"check_id": "fast-change", "result": result, "duration_ms": 1, "log_ref": ""},
+				},
+			})
+		}
+	}
+
+	t.Run("all Phase 1 checks pass then Phase 2 emits binding verdict", func(t *testing.T) {
+		f, l := passFixture(t)
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+		tree := runGit(t, f.root, "rev-parse", "HEAD^{tree}")
+		fixerID, err := l.fileTrunkFixer(ctx, base, []string{narrow, leaf}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/fixer_gate.go"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		steps := &twoPhaseFixerSteps{
+			recordingSteps: &recordingSteps{},
+			answers:        map[string]string{leaf: "pass", narrow: "pass"},
+			gateOutcome:    GateOutcome{Outcome: GatePassed},
+			writeGate:      writePhase2Verdict(t, f.root, base, tree, "pass"),
+		}
+		l.cfg.Steps = steps
+
+		c := Candidate{ItemID: fixerID, LaneID: "lane-1", RunID: "run-tg4-pass", Worktree: f.root, BaseSHA: base, HeadSHA: base}
+		var gate GateOutcome
+		var res LoopResult
+		accepted, err := l.settleFixerGate(ctx, &c, &gate, &res)
+		if err != nil || !accepted {
+			t.Fatalf("settleFixerGate = (accepted=%v, err=%v), want (true, nil)", accepted, err)
+		}
+		if !slices.Equal(steps.phase1Calls, []string{leaf, narrow}) {
+			t.Fatalf("phase1Calls = %v, want %v", steps.phase1Calls, []string{leaf, narrow})
+		}
+		if steps.gateCalls != 1 {
+			t.Fatalf("gateCalls = %d, want 1", steps.gateCalls)
+		}
+		if slices.Contains(steps.phase1Calls, unrelatedHeavy) {
+			t.Fatalf("unrelated heavy check %q must never execute", unrelatedHeavy)
+		}
+		payload, ok := readRecordPayload(filepath.Join(RunDir(f.root, c.RunID), GateVerdictRecord))
+		if !ok {
+			t.Fatal("expected binding gate.verdict.json")
+		}
+		var verdict struct {
+			BaseSHA string `json:"base_sha"`
+			TreeSHA string `json:"tree_sha"`
+			Result  string `json:"result"`
+			Checks  []struct {
+				CheckID string `json:"check_id"`
+			} `json:"checks"`
+		}
+		if err := json.Unmarshal(payload, &verdict); err != nil || verdict.Result != "pass" || verdict.BaseSHA != base || verdict.TreeSHA != tree {
+			t.Fatalf("verdict = %s, err=%v", payload, err)
+		}
+		if len(verdict.Checks) != 3 {
+			t.Fatalf("verdict checks = %+v, want fast-change + 2 phase1 checks", verdict.Checks)
+		}
+	})
+
+	t.Run("Phase 1 passes and Phase 2 fails notes Phase 1 passed", func(t *testing.T) {
+		f, l := passFixture(t)
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+		tree := runGit(t, f.root, "rev-parse", "HEAD^{tree}")
+		fixerID, err := l.fileTrunkFixer(ctx, base, []string{leaf}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/fixer_gate.go"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		steps := &twoPhaseFixerSteps{
+			recordingSteps: &recordingSteps{},
+			answers:        map[string]string{leaf: "pass"},
+			gateOutcome:    GateOutcome{Outcome: GateFailed},
+			writeGate:      writePhase2Verdict(t, f.root, base, tree, "fail"),
+		}
+		l.cfg.Steps = steps
+
+		c := Candidate{ItemID: fixerID, LaneID: "lane-1", RunID: "run-tg4-p2-fail", Worktree: f.root, BaseSHA: base, HeadSHA: base}
+		var gate GateOutcome
+		var res LoopResult
+		accepted, err := l.settleFixerGate(ctx, &c, &gate, &res)
+		if err != nil || accepted || res.Rejected != 1 {
+			t.Fatalf("settleFixerGate = (accepted=%v, rejected=%d, err=%v), want (false, 1, nil)", accepted, res.Rejected, err)
+		}
+		if !strings.Contains(c.RefusalDetail, "phase 1 targeted checks passed") {
+			t.Fatalf("RefusalDetail = %q, want note that phase 1 passed", c.RefusalDetail)
+		}
+		payload, ok := readRecordPayload(filepath.Join(RunDir(f.root, c.RunID), GateVerdictRecord))
+		if !ok {
+			t.Fatal("expected gate.verdict.json")
+		}
+		var verdict struct {
+			Result string `json:"result"`
+			Checks []struct {
+				CheckID string `json:"check_id"`
+				Result  string `json:"result"`
+			} `json:"checks"`
+		}
+		if err := json.Unmarshal(payload, &verdict); err != nil || verdict.Result != "fail" {
+			t.Fatalf("verdict = %s, err=%v", payload, err)
+		}
+		var sawPhase1Pass bool
+		for _, chk := range verdict.Checks {
+			if chk.CheckID == leaf && chk.Result == "pass" {
+				sawPhase1Pass = true
+			}
+		}
+		if !sawPhase1Pass {
+			t.Fatalf("verdict checks = %+v, want %q recorded as pass", verdict.Checks, leaf)
+		}
+	})
+
+	t.Run("empty ids skips Phase 1 directly to Phase 2", func(t *testing.T) {
+		f, l := passFixture(t)
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+		tree := runGit(t, f.root, "rev-parse", "HEAD^{tree}")
+		fixerID, err := l.fileTrunkFixer(ctx, base, nil, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/fixer_gate.go"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		steps := &twoPhaseFixerSteps{
+			recordingSteps: &recordingSteps{},
+			gateOutcome:    GateOutcome{Outcome: GatePassed},
+			writeGate:      writePhase2Verdict(t, f.root, base, tree, "pass"),
+		}
+		l.cfg.Steps = steps
+
+		c := Candidate{ItemID: fixerID, LaneID: "lane-1", RunID: "run-tg4-empty", Worktree: f.root, BaseSHA: base, HeadSHA: base}
+		var gate GateOutcome
+		var res LoopResult
+		accepted, err := l.settleFixerGate(ctx, &c, &gate, &res)
+		if err != nil || !accepted {
+			t.Fatalf("settleFixerGate = (accepted=%v, err=%v), want (true, nil)", accepted, err)
+		}
+		if len(steps.phase1Calls) != 0 {
+			t.Fatalf("phase1Calls = %v, want 0 when len(ids) == 0", steps.phase1Calls)
+		}
+		if steps.gateCalls != 1 {
+			t.Fatalf("gateCalls = %d, want 1", steps.gateCalls)
 		}
 	})
 }

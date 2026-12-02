@@ -3,6 +3,7 @@ package drain
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -12,8 +13,10 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/fixer"
+	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/disabledtests"
+	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -91,53 +94,147 @@ func fixerHeavyDeclaration(dir, id string) bool {
 	return fixer.FixerHeavyDeclaration(dir, id)
 }
 
-// settleFixerGate finishes the same gate judgment; the ordinary gate has accepted
-// the diff, but its verdict cannot authorize landing until the named checks answer.
-func (l *Loop) settleFixerGate(ctx context.Context, c *Candidate, gate *GateOutcome, result *LoopResult) (bool, error) {
+type fixerPhase1Outcome struct {
+	checks     []map[string]string
+	wholeLog   string
+	durationMS int64
+}
+
+func (l *Loop) priorFixerFailedCheck(ctx context.Context, itemID string) string {
+	if l.cfg.Store == "" || itemID == "" {
+		return ""
+	}
+	var priorRunID string
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		return r.QueryRow(
+			`SELECT object_id FROM events WHERE kind = ? AND object_type = 'run' AND json_extract(payload, '$.item_id') = ? AND json_extract(payload, '$.step') = ? ORDER BY seq DESC LIMIT 1`,
+			RefusalKind, itemID, RefusalGate,
+		).Scan(&priorRunID)
+	}); err != nil || priorRunID == "" {
+		return ""
+	}
+	var checksJSON string
+	_ = l.readStore(ctx, func(r *store.Reader) error {
+		return r.QueryRow(
+			`SELECT COALESCE(json_extract(payload, '$.checks'), '') FROM events WHERE kind = ? AND object_type = 'run' AND object_id = ? ORDER BY seq DESC LIMIT 1`,
+			GateVerdictKind, priorRunID,
+		).Scan(&checksJSON)
+	})
+	extractFailed := func(raw json.RawMessage) string {
+		var checks []struct {
+			CheckID string `json:"check_id"`
+			Result  string `json:"result"`
+		}
+		if json.Unmarshal(raw, &checks) != nil {
+			return ""
+		}
+		for _, chk := range checks {
+			if chk.Result == string(checkresult.Fail) && chk.CheckID != "" {
+				return chk.CheckID
+			}
+		}
+		return ""
+	}
+	if checksJSON != "" {
+		if id := extractFailed(json.RawMessage(checksJSON)); id != "" {
+			return id
+		}
+	}
+	if l.cfg.Root != "" {
+		if payload, ok := readRecordPayload(filepath.Join(RunDir(l.cfg.Root, priorRunID), GateVerdictRecord)); ok {
+			var body struct {
+				Checks json.RawMessage `json:"checks"`
+			}
+			if json.Unmarshal(payload, &body) == nil {
+				return extractFailed(body.Checks)
+			}
+		}
+	}
+	return ""
+}
+
+func (l *Loop) recordPhase1GateVerdict(ctx context.Context, c Candidate, outcome string, durationMS int64) error {
+	if l.cfg.Store == "" || c.RunID == "" {
+		return nil
+	}
+	obs := storelog.GateStepObservation{
+		Run: storelog.RunRef{
+			RunID:  c.RunID,
+			ItemID: c.ItemID,
+			LaneID: c.LaneID,
+		},
+		TickID:     c.TickID,
+		Program:    []string{"fixer-phase1"},
+		Outcome:    outcome,
+		DurationMS: durationMS,
+	}
+	payload, err := storelog.GateJudgmentPayload(l.cfg.Root, GateVerdictKind, obs, GateVerdictRecord)
+	if err != nil {
+		return err
+	}
+	return appendJudgment(ctx, l.cfg.Store, GateVerdictKind, "run", c.RunID, payload, l.cfg.Now())
+}
+
+// runFixerPhase1 runs Phase 1 of trunk fixer verification: targeted named checks
+// sorted narrowest-first (and toward the prior attempt's failing check), stopping
+// immediately on the first Fail or Unavailable outcome before Phase 2 starts.
+func (l *Loop) runFixerPhase1(ctx context.Context, c *Candidate, result *LoopResult, gate *GateOutcome) (*fixerPhase1Outcome, bool, error) {
 	ids, err := l.fixerNamedChecks(ctx, c.ItemID)
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
 	if len(ids) == 0 {
-		return true, gate.finishJudgment()
+		return nil, true, nil
 	}
+	ids = fixer.SortFixerChecks(ids, l.priorFixerFailedCheck(ctx, c.ItemID))
 	runDir := RunDir(l.cfg.Root, c.RunID)
-	path := filepath.Join(runDir, GateVerdictRecord)
-	writeVerdict, wholeLog, err := pendingFixerVerdict(path)
-	if err != nil {
-		return false, err
-	}
-	step, _ := l.cfg.Steps.(fixerCheckStep)
-	finalize := func(outcome, verdict string, checks []map[string]string) error {
-		if err := writeVerdict(verdict, checks); err != nil {
-			return err
-		}
-		gate.Outcome = outcome
-		return gate.finishJudgment()
-	}
+	verdictPath := filepath.Join(runDir, GateVerdictRecord)
 	logDir := filepath.Join(runDir, "logs")
 	if err := os.MkdirAll(logDir, 0755); err != nil {
-		return false, err
+		return nil, false, err
 	}
-	if wholeLog == "" {
-		wholeLog = filepath.Join(logDir, "fixer-named.log")
-	}
+	wholeLog := filepath.Join(logDir, "fixer-named.log")
 	log, err := os.OpenFile(wholeLog, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
 	defer log.Close()
-	var failed, unknown []string
+
+	writePhase1Verdict := func(verdictResult string, checks []map[string]string) error {
+		if _, statErr := os.Stat(verdictPath); statErr == nil {
+			writeVerdict, _, err := pendingFixerVerdict(verdictPath)
+			if err != nil {
+				return err
+			}
+			if err := writeVerdict(verdictResult, checks); err != nil {
+				return err
+			}
+		} else if err := fixer.WriteFixerPhase1Verdict(verdictPath, c.RunID, c.BaseSHA, verdictResult, checks); err != nil {
+			return err
+		}
+		if gate != nil && gate.finish != nil {
+			gate.Outcome = verdictResult
+			return gate.finishJudgment()
+		}
+		return nil
+	}
+
+	step, _ := l.cfg.Steps.(fixerCheckStep)
 	var checks []map[string]string
+	var totalDurationMS int64
 	for i, id := range ids {
 		answer, output := "error", "no named-check runner configured"
 		if step != nil {
 			started := time.Now()
 			answer, output = step.fixerCheck(ctx, *c, id)
-			gate.DurationMS += time.Since(started).Milliseconds()
+			dur := time.Since(started).Milliseconds()
+			totalDurationMS += dur
+			if gate != nil {
+				gate.DurationMS += dur
+			}
 		}
 		if ctx.Err() != nil {
-			return false, ctx.Err()
+			return nil, false, ctx.Err()
 		}
 		classified := classifyCheck(checkresult.Observation{
 			Check:    id,
@@ -152,7 +249,7 @@ func (l *Loop) settleFixerGate(ctx context.Context, c *Candidate, gate *GateOutc
 				reason, output = output, ""
 			}
 			if _, err := fmt.Fprintf(log, "fixer named check %s: dropped (%s)\n%s\n", id, reason, output); err != nil {
-				return false, err
+				return nil, false, err
 			}
 			continue
 		}
@@ -166,37 +263,97 @@ func (l *Loop) settleFixerGate(ctx context.Context, c *Candidate, gate *GateOutc
 		}
 		line := fmt.Sprintf("fixer named check %s: %s\n%s\n", id, label, output)
 		if _, err := io.WriteString(log, line); err != nil {
+			return nil, false, err
+		}
+		checkLog := filepath.Join(logDir, fmt.Sprintf("fixer-named-%02d.log", i))
+		if err := os.WriteFile(checkLog, []byte(line), 0644); err != nil {
+			return nil, false, err
+		}
+		entry := map[string]string{"check_id": id, "result": verdictWord, "log_ref": checkLog}
+		checks = append(checks, entry)
+
+		if classified.Outcome == checkresult.Fail {
+			hadFinish := gate != nil && gate.finish != nil
+			if err := writePhase1Verdict(GateFailed, checks); err != nil {
+				return nil, false, err
+			}
+			if !hadFinish {
+				if err := l.recordPhase1GateVerdict(ctx, *c, GateFailed, totalDurationMS); err != nil {
+					return nil, false, err
+				}
+			}
+			c.RefusalDetail = "the fixer's named check failed: " + id + "; log: " + checkLog + "; output: " + wholeLog
+			return nil, false, l.refuse(ctx, *c, result, RefusalGate)
+		}
+		if classified.Outcome != checkresult.Pass {
+			hadFinish := gate != nil && gate.finish != nil
+			if err := writePhase1Verdict(GateErrored, checks); err != nil {
+				return nil, false, err
+			}
+			if !hadFinish {
+				if err := l.recordPhase1GateVerdict(ctx, *c, GateErrored, totalDurationMS); err != nil {
+					return nil, false, err
+				}
+			}
+			return nil, false, l.gateFault(ctx, *c, "named checks could not judge: "+id+": "+heavyBrief(output)+"; output: "+wholeLog)
+		}
+	}
+	return &fixerPhase1Outcome{checks: checks, wholeLog: wholeLog, durationMS: totalDurationMS}, true, nil
+}
+
+func (l *Loop) finishFixerPhase2(ctx context.Context, c *Candidate, gate *GateOutcome, phase1 *fixerPhase1Outcome) error {
+	if phase1 != nil && len(phase1.checks) > 0 {
+		verdictPath := filepath.Join(RunDir(l.cfg.Root, c.RunID), GateVerdictRecord)
+		writeVerdict, _, err := pendingFixerVerdict(verdictPath)
+		if err != nil {
+			return err
+		}
+		if err := writeVerdict("", phase1.checks); err != nil {
+			return err
+		}
+		gate.DurationMS += phase1.durationMS
+	}
+	return gate.finishJudgment()
+}
+
+// settleFixerGate executes two-phase trunk fixer verification: Phase 1 runs targeted
+// named checks first and stops on the first Fail or Unavailable; Phase 2 runs the
+// ordinary pre-merge gate only after Phase 1 passes (or directly when len(ids) == 0).
+func (l *Loop) settleFixerGate(ctx context.Context, c *Candidate, gate *GateOutcome, result *LoopResult) (bool, error) {
+	phase1, accepted, err := l.runFixerPhase1(ctx, c, result, gate)
+	if err != nil || !accepted {
+		return false, err
+	}
+	if gate.Outcome == "" && l.cfg.Steps != nil {
+		g, err := l.cfg.Steps.Gate(ctx, *c)
+		if err != nil {
+			if ExitCode(err) == record.ExitExternal {
+				return false, l.gateFault(ctx, *c, err.Error())
+			}
 			return false, err
 		}
-		entry := map[string]string{"check_id": id, "result": verdictWord}
-		switch classified.Outcome {
-		case checkresult.Fail:
-			failed = append(failed, id)
-			checkLog := filepath.Join(logDir, fmt.Sprintf("fixer-named-%02d.log", i))
-			if err := os.WriteFile(checkLog, []byte(line), 0644); err != nil {
+		*gate = g
+		switch gate.Outcome {
+		case GateFailed:
+			if phase1 != nil && len(phase1.checks) > 0 {
+				verdictPath := filepath.Join(RunDir(l.cfg.Root, c.RunID), GateVerdictRecord)
+				if writeVerdict, _, err := pendingFixerVerdict(verdictPath); err == nil {
+					_ = writeVerdict(GateFailed, phase1.checks)
+				}
+				c.RefusalDetail = strings.TrimSpace("phase 1 targeted checks passed; phase 2 ordinary pre-merge gate failed: " + c.RefusalDetail)
+			}
+			if err := gate.finishJudgment(); err != nil {
 				return false, err
 			}
-			entry["log_ref"] = checkLog
-		case checkresult.Pass:
-		default:
-			unknown = append(unknown, id+": "+heavyBrief(output))
+			return false, l.refuse(ctx, *c, result, RefusalGate)
+		case GateErrored, GateStalled:
+			if err := gate.finishJudgment(); err != nil {
+				return false, err
+			}
+			return false, l.gateFault(ctx, *c, gate.ErrorDetail)
 		}
-		checks = append(checks, entry)
 	}
-	if len(unknown) > 0 {
-		if err := finalize(GateErrored, "error", checks); err != nil {
-			return false, err
-		}
-		return false, l.gateFault(ctx, *c, "named checks could not judge: "+strings.Join(unknown, "; ")+"; output: "+wholeLog)
-	}
-	if len(failed) > 0 {
-		if err := finalize(GateFailed, GateFailed, checks); err != nil {
-			return false, err
-		}
-		c.RefusalDetail = "the fixer's named checks failed: " + strings.Join(failed, ", ") + "; output: " + wholeLog
-		return false, l.refuse(ctx, *c, result, RefusalGate)
-	}
-	return true, finalize(gate.Outcome, "", checks)
+	return true, l.finishFixerPhase2(ctx, c, gate, phase1)
 }
 
 func (g *GateOutcome) finishJudgment() error {

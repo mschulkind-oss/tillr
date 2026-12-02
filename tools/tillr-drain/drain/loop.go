@@ -4767,6 +4767,23 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 	candidate.reenabled, candidate.reenabledErr = l.reenabledSelectors(ctx, candidate)
 	candidate.deferGateJudgment = IsTrunkFixer(candidate.ItemID) || candidate.reenablesTests()
 	finishPreGate()
+	var fixerPhase1 *fixerPhase1Outcome
+	if !doneGate && IsTrunkFixer(candidate.ItemID) {
+		var accepted bool
+		fixerPhase1, accepted, err = l.runFixerPhase1(gateCtx, &candidate, result, nil)
+		if active != nil {
+			if conflicts, conflictTip := active.conflict(); len(conflicts) > 0 && ctx.Err() == nil {
+				l.reportf("loop: %s no longer applies to trunk %s during fixer phase 1 (%s); stopping gate and sending to conflict repair\n",
+					candidate.ItemID, shortSHA(conflictTip), strings.Join(conflictPaths(conflicts), ", "))
+				endConflict := timeHandoffPhase(ctx, "conflict_fix")
+				defer endConflict()
+				return l.conflictFix(ctx, candidate, LandOutcome{Result: LandSquashConflict, ConflictPaths: conflicts}, result, timing)
+			}
+		}
+		if err != nil || !accepted {
+			return "", false, err
+		}
+	}
 	endGate := timeHandoffPhase(ctx, "candidate_gate")
 	var gate GateOutcome
 	var stalledGateCount int
@@ -5033,6 +5050,13 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			}
 			return "", false, l.holdGateNoVerdict(ctx, candidate)
 		}
+		if fixerPhase1 != nil && len(fixerPhase1.checks) > 0 {
+			verdictPath := filepath.Join(RunDir(l.cfg.Root, candidate.RunID), GateVerdictRecord)
+			if writeVerdict, _, vErr := pendingFixerVerdict(verdictPath); vErr == nil {
+				_ = writeVerdict(GateFailed, fixerPhase1.checks)
+			}
+			candidate.RefusalDetail = strings.TrimSpace("phase 1 targeted checks passed; phase 2 ordinary pre-merge gate failed: " + candidate.RefusalDetail)
+		}
 		if err := gate.finishJudgment(); err != nil {
 			return "", false, err
 		}
@@ -5103,8 +5127,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 		}
 	}
 	if IsTrunkFixer(candidate.ItemID) {
-		accepted, err := l.settleFixerGate(ctx, &candidate, &gate, result)
-		if err != nil || !accepted {
+		if err := l.finishFixerPhase2(ctx, &candidate, &gate, fixerPhase1); err != nil {
 			return "", false, err
 		}
 	}

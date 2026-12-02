@@ -329,3 +329,64 @@ func TestReadGreenProofFileTreeFieldsAndLegacy(t *testing.T) {
 		t.Fatalf("legacy got %+v err=%v", got, err)
 	}
 }
+
+func TestSortFixerChecksSpecificityAndPriorFailure(t *testing.T) {
+	input := []string{
+		"go-test-tillr-drain",
+		"suite/sub-a",
+		"go-test:tools/tillr-drain:./drain:TestAlpha",
+		"tillr-docs",
+		"fork-check:tillr",
+		"go-test:tools/tillr-drain:./drain:TestBeta",
+	}
+	orig := append([]string(nil), input...)
+
+	// Specificity: leaf unit selectors -> narrow named checks -> broad declarations.
+	got := SortFixerChecks(input, "")
+	want := []string{
+		"go-test:tools/tillr-drain:./drain:TestAlpha",
+		"go-test:tools/tillr-drain:./drain:TestBeta",
+		"suite/sub-a",
+		"fork-check:tillr",
+		"go-test-tillr-drain",
+		"tillr-docs",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("SortFixerChecks(no prior) = %v, want %v", got, want)
+	}
+	if !slices.Equal(input, orig) {
+		t.Fatalf("SortFixerChecks mutated input: %v", input)
+	}
+
+	// Tie-break within same tier toward priorFailed.
+	gotPriorUnit := SortFixerChecks(input, "go-test:tools/tillr-drain:./drain:TestBeta")
+	wantPriorUnit := []string{
+		"go-test:tools/tillr-drain:./drain:TestBeta",
+		"go-test:tools/tillr-drain:./drain:TestAlpha",
+		"suite/sub-a",
+		"fork-check:tillr",
+		"go-test-tillr-drain",
+		"tillr-docs",
+	}
+	if !slices.Equal(gotPriorUnit, wantPriorUnit) {
+		t.Fatalf("SortFixerChecks(prior unit) = %v, want %v", gotPriorUnit, wantPriorUnit)
+	}
+
+	// Prior failure in a broader tier breaks ties within that tier without outranking narrower tiers.
+	gotPriorDecl := SortFixerChecks(input, "tillr-docs")
+	wantPriorDecl := []string{
+		"go-test:tools/tillr-drain:./drain:TestAlpha",
+		"go-test:tools/tillr-drain:./drain:TestBeta",
+		"suite/sub-a",
+		"fork-check:tillr",
+		"tillr-docs",
+		"go-test-tillr-drain",
+	}
+	if !slices.Equal(gotPriorDecl, wantPriorDecl) {
+		t.Fatalf("SortFixerChecks(prior decl) = %v, want %v", gotPriorDecl, wantPriorDecl)
+	}
+
+	if gotEmpty := SortFixerChecks(nil, "anything"); len(gotEmpty) != 0 {
+		t.Fatalf("SortFixerChecks(nil) = %v, want empty", gotEmpty)
+	}
+}

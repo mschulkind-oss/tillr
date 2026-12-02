@@ -6,7 +6,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/record"
@@ -126,4 +128,79 @@ func PendingFixerVerdict(path string) (func(string, []map[string]string) error, 
 		return os.WriteFile(path, raw, 0644)
 	}
 	return write, wholeLog, write("error", nil)
+}
+
+func fixerCheckSpecificity(id string) int {
+	if strings.HasPrefix(id, goTestPrefix) || strings.Count(id, ":") >= 2 {
+		return 0
+	}
+	if strings.Contains(id, "/") || strings.Contains(id, ":") {
+		return 1
+	}
+	return 2
+}
+
+// SortFixerChecks returns a new slice of check IDs ordered narrowest-first
+// (leaf unit selectors before narrow named checks before broad declaration checks),
+// breaking ties within the same specificity tier toward priorFailed.
+func SortFixerChecks(ids []string, priorFailed string) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	sorted := append([]string(nil), ids...)
+	slices.SortStableFunc(sorted, func(a, b string) int {
+		sa, sb := fixerCheckSpecificity(a), fixerCheckSpecificity(b)
+		if sa != sb {
+			if sa < sb {
+				return -1
+			}
+			return 1
+		}
+		if priorFailed != "" {
+			aPrior, bPrior := a == priorFailed, b == priorFailed
+			if aPrior != bPrior {
+				if aPrior {
+					return -1
+				}
+				return 1
+			}
+		}
+		return 0
+	})
+	return sorted
+}
+
+// WriteFixerPhase1Verdict writes a standalone gate.verdict record when Phase 1
+// fails or errors before the ordinary Phase 2 gate has run.
+func WriteFixerPhase1Verdict(path, runID, baseSHA, result string, checks []map[string]string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	verdictID := "verdict-phase1"
+	if runID != "" {
+		verdictID = "verdict-" + runID
+	}
+	payloadMap := map[string]any{
+		"verdict_id": verdictID,
+		"base_sha":   baseSHA,
+		"result":     result,
+		"checks":     checks,
+	}
+	payloadBytes, err := json.Marshal(payloadMap)
+	if err != nil {
+		return err
+	}
+	env := record.Envelope{
+		RecordVersion: record.SupportedVersion,
+		Kind:          "gate.verdict",
+		ID:            verdictID,
+		Producer:      record.Producer{System: "tillr", Utility: "drain", Version: "0.1.0"},
+		CreatedAt:     time.Now().UTC(),
+		Payload:       payloadBytes,
+	}
+	raw, err := record.Encode(env)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, raw, 0o644)
 }
