@@ -117,6 +117,7 @@ const TreeOverrunKeep = "keep"
 // RunOptions supplies observation sources. Nil uses the real clock and CPU sampler.
 type RunOptions struct {
 	watchdog         *watchSources
+	StallDetector    string
 	measureLanding   bool
 	profileCollector *slownessProfileCollector
 	Context          context.Context
@@ -195,6 +196,9 @@ func Run(planRecord record.Envelope, worktree, logDir string) (record.Envelope, 
 // RunWith is Run with the caller's options.
 func RunWith(planRecord record.Envelope, worktree, logDir string, options RunOptions) (record.Envelope, error) {
 	started := time.Now()
+	if _, err := resolveStallDetector(options.StallDetector); err != nil {
+		return record.Envelope{}, err
+	}
 	plan, root, logs, err := prepareRun(planRecord, worktree, logDir)
 	if err != nil {
 		return record.Envelope{}, err
@@ -409,6 +413,7 @@ func runPlanChecks(checks []PlanCheck, memory *treeMemory, root, logs string, op
 			go func(index int, check PlanCheck) {
 				defer wg.Done()
 				check.watchdog = options.watchdog
+				check.stallDetector = options.StallDetector
 				check.measureLanding = options.measureLanding
 				check.profileCollector = options.profileCollector
 				if options.Context != nil {
@@ -620,7 +625,7 @@ func runCheckWithPriorFail(check PlanCheck, root, logDir string, index int, prio
 	outcome.StartUnixNano = started.UnixNano()
 	var cpu io.Closer
 	if sources.Sample == nil {
-		sources.Sample, cpu, err = startAccountedCommand(cmd)
+		sources.Sample, cpu, err = startAccountedCommand(cmd, check.stallDetector)
 	} else {
 		err = cmd.Start()
 	}

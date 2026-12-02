@@ -221,9 +221,12 @@ samples each running check about once a second. A sample shows progress when the
 grew or its process group used CPU time. A minute of consecutive samples with neither is a
 **stall**: the runner ends the process group and records `stalled` with the last output line,
 the group's CPU time and the silent-sample count. A stall is exit 6, and is not pass, fail,
-error or over-budget. When neither CPU source is readable the watchdog prints
-`watchdog unavailable` and the check runs unobserved. The CPU sources and their fallback are
-described in the
+error or over-budget. On Linux, `tillr-gate` declares the machine's CPU stall detector
+explicitly (`process-accounting` by default, or `task-clock` / `cgroup-v2` via
+`--stall-detector` or `$TILLR_GATE_STALL_DETECTOR`) without probing or falling back at
+runtime: when the declared detector fails or becomes unreadable, the watchdog prints
+`watchdog unavailable` (or fails to start the check) and the check finishes as `error`. The
+CPU sources are described in the
 [`tillr-gate` README](../../tools/tillr-gate/README.md#declaration-directories).
 
 The drain gates a stalled candidate's same head once more, when fewer gates are in flight,

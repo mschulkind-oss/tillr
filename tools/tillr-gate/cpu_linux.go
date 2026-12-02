@@ -42,8 +42,12 @@ func openTaskClock(pid int) (*os.File, error) {
 	}
 	return os.NewFile(fd, "check task clock"), nil
 }
-func startAccountedCommand(cmd *exec.Cmd) (func(int, *os.File) (watchSample, error), io.Closer, error) {
-	return startWithCPUSources(cmd, openTaskClock, openCgroupV2)
+func startAccountedCommand(cmd *exec.Cmd, detector string) (func(int, *os.File) (watchSample, error), io.Closer, error) {
+	resolved, err := resolveStallDetector(detector)
+	if err != nil {
+		return nil, nil, err
+	}
+	return startWithStallDetector(cmd, resolved, openTaskClock, openCgroupV2, "/proc")
 }
 
 type taskClockCloser struct {
@@ -155,11 +159,14 @@ func cgroupSampler(statPath string) func(int, *os.File) (watchSample, error) {
 	})
 }
 
-func startWithTaskClock(cmd *exec.Cmd, open func(int) (*os.File, error)) (func(int, *os.File) (watchSample, error), io.Closer, error) {
-	return startWithCPUSources(cmd, open, nil)
+func startWithProcessAccounting(cmd *exec.Cmd, procRoot string) (func(int, *os.File) (watchSample, error), io.Closer, error) {
+	if err := cmd.Start(); err != nil {
+		return nil, nil, err
+	}
+	return processSampler(procRoot, cmd.Process.Pid), nil, nil
 }
 
-func startWithCPUSources(cmd *exec.Cmd, open func(int) (*os.File, error), openCgroup func() (*cgroupCPUHandle, error)) (func(int, *os.File) (watchSample, error), io.Closer, error) {
+func startWithTaskClock(cmd *exec.Cmd, open func(int) (*os.File, error)) (func(int, *os.File) (watchSample, error), io.Closer, error) {
 	type launch struct {
 		sample func(int, *os.File) (watchSample, error)
 		closer io.Closer
@@ -171,46 +178,54 @@ func startWithCPUSources(cmd *exec.Cmd, open func(int) (*os.File, error), openCg
 		// closed: reusing it could make another command inherit this check's clock.
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
-		counter, denied := open(syscall.Gettid())
-		var cg *cgroupCPUHandle
-		if denied != nil && openCgroup != nil {
-			if handle, err := openCgroup(); err == nil {
-				cg = handle
-			}
-		}
-		if err := cmd.Start(); err != nil {
-			if counter != nil {
-				counter.Close()
-			}
-			if cg != nil {
-				os.Remove(cg.dir)
-			}
+		counter, err := open(syscall.Gettid())
+		if err != nil {
 			ready <- launch{err: err}
 			return
 		}
-		if denied == nil {
-			closer := &taskClockCloser{counter: counter, released: make(chan struct{})}
-			ready <- launch{sample: clockSampler(counter, nil), closer: closer}
-			<-closer.released
+		if err := cmd.Start(); err != nil {
+			counter.Close()
+			ready <- launch{err: err}
 			return
 		}
-		if counter != nil {
-			counter.Close()
-		}
-		if cg != nil {
-			if attachErr := cg.attach(cmd.Process.Pid); attachErr == nil || processGone(attachErr) {
-				closer := &cgroupCloser{dir: cg.dir}
-				ready <- launch{sample: cgroupSampler(filepath.Join(cg.dir, "cpu.stat")), closer: closer}
-				return
-			} else {
-				os.Remove(cg.dir)
-				denied = fmt.Errorf("%v; cgroup v2 attach: %w", denied, attachErr)
-			}
-		}
-		ready <- launch{sample: processSampler("/proc", cmd.Process.Pid, denied)}
+		closer := &taskClockCloser{counter: counter, released: make(chan struct{})}
+		ready <- launch{sample: clockSampler(counter, nil), closer: closer}
+		<-closer.released
 	}()
 	result := <-ready
 	return result.sample, result.closer, result.err
+}
+
+func startWithCgroupV2(cmd *exec.Cmd, openCgroup func() (*cgroupCPUHandle, error)) (func(int, *os.File) (watchSample, error), io.Closer, error) {
+	cg, err := openCgroup()
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		os.Remove(cg.dir)
+		return nil, nil, err
+	}
+	if attachErr := cg.attach(cmd.Process.Pid); attachErr != nil && !processGone(attachErr) {
+		os.Remove(cg.dir)
+		return func(_ int, _ *os.File) (watchSample, error) {
+			return watchSample{}, fmt.Errorf("cgroup v2 attach: %w", attachErr)
+		}, nil, nil
+	}
+	return cgroupSampler(filepath.Join(cg.dir, "cpu.stat")), &cgroupCloser{dir: cg.dir}, nil
+}
+
+func startWithStallDetector(cmd *exec.Cmd, detector string, open func(int) (*os.File, error), openCgroup func() (*cgroupCPUHandle, error), procRoot string) (func(int, *os.File) (watchSample, error), io.Closer, error) {
+	switch detector {
+	case StallDetectorProcessAccounting:
+		return startWithProcessAccounting(cmd, procRoot)
+	case StallDetectorTaskClock:
+		return startWithTaskClock(cmd, open)
+	case StallDetectorCgroupV2:
+		return startWithCgroupV2(cmd, openCgroup)
+	default:
+		return nil, nil, usagef("invalid stall detector %q: must be %q, %q, or %q",
+			detector, StallDetectorProcessAccounting, StallDetectorTaskClock, StallDetectorCgroupV2)
+	}
 }
 
 type processIdentity struct{ pid, start string }
@@ -219,13 +234,13 @@ type processIdentity struct{ pid, start string }
 // independent of the scheduler's configured HZ. schedstat is in nanoseconds.
 const procTickNS = uint64(10000000)
 
-func processSampler(root string, group int, denied error) func(int, *os.File) (watchSample, error) {
+func processSampler(root string, group int) func(int, *os.File) (watchSample, error) {
 	var previous map[processIdentity]uint64
 	var high uint64
 	return func(_ int, log *os.File) (watchSample, error) {
 		members, total, changed, err := readProcessGroup(root, group)
 		if err != nil {
-			return watchSample{}, fmt.Errorf("%v; process accounting: %w", denied, err)
+			return watchSample{}, fmt.Errorf("process accounting: %w", err)
 		}
 		if previous != nil {
 			if len(previous) != len(members) {

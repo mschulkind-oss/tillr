@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/mschulkind-oss/tillr/record"
 )
 
 // The CLI tests are in the external main_test package, so their private scratch
@@ -449,4 +451,50 @@ func TestMissingKernelCounterNeverUsesSnapshots(t *testing.T) {
 			t.Fatal("unavailable CPU triggered a stall")
 		}
 	}
+}
+
+func TestStallDetectorConfig(t *testing.T) {
+	t.Run("defaults_to_process_accounting_when_unset", func(t *testing.T) {
+		t.Setenv(stallDetectorEnv, "")
+		got, err := resolveStallDetector("")
+		if err != nil || got != StallDetectorProcessAccounting {
+			t.Fatalf("resolveStallDetector(\"\") = %q, %v; want %q", got, err, StallDetectorProcessAccounting)
+		}
+	})
+
+	t.Run("env_and_explicit_override", func(t *testing.T) {
+		t.Setenv(stallDetectorEnv, StallDetectorTaskClock)
+		got, err := resolveStallDetector("")
+		if err != nil || got != StallDetectorTaskClock {
+			t.Fatalf("resolveStallDetector(\"\") with env = %q, %v; want %q", got, err, StallDetectorTaskClock)
+		}
+		got, err = resolveStallDetector(StallDetectorProcessAccounting)
+		if err != nil || got != StallDetectorProcessAccounting {
+			t.Fatalf("explicit override = %q, %v; want %q", got, err, StallDetectorProcessAccounting)
+		}
+	})
+
+	t.Run("invalid_rejected_in_RunWith_RunGate_and_runFace", func(t *testing.T) {
+		root := scratch(t, "stall-detector-invalid")
+		plan := planEnvelope(t, PlanPayload{
+			PlanID:         "plan-1",
+			RegistryDigest: "digest-1",
+			BaseSHA:        "base-1",
+			TreeSHA:        "tree-1",
+			Checks:         []PlanCheck{{CheckID: "ok", Scope: "change", Command: []string{"true"}}},
+		})
+		if _, err := RunWith(plan, root, filepath.Join(root, "logs"), RunOptions{StallDetector: "bogus"}); err == nil || !strings.Contains(err.Error(), "invalid stall detector") {
+			t.Fatalf("RunWith invalid detector = %v", err)
+		}
+		if _, err := RunGate(plan, root, filepath.Join(root, "logs"), GateProgram{Command: []string{"true"}, StallDetector: "bogus"}); err == nil || !strings.Contains(err.Error(), "invalid stall detector") {
+			t.Fatalf("RunGate invalid detector = %v", err)
+		}
+		if code := runFace([]string{"--stall-detector", "bogus"}); code != record.ExitUsage {
+			t.Fatalf("runFace invalid --stall-detector exited %d, want %d", code, record.ExitUsage)
+		}
+		t.Setenv(stallDetectorEnv, "bogus")
+		if code := runFace([]string{}); code != record.ExitUsage {
+			t.Fatalf("runFace invalid %s exited %d, want %d", stallDetectorEnv, code, record.ExitUsage)
+		}
+	})
 }

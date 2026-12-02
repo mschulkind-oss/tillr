@@ -38,7 +38,7 @@ func TestProcessAccountingSnapshots(t *testing.T) {
 		}
 	}
 	member("123", "1", 1000, 20)
-	sampler := processSampler(root, 123, errors.New("counter denied"))
+	sampler := processSampler(root, 123)
 	read := func() watchSample {
 		s, err := sampler(123, log)
 		if err != nil {
@@ -177,7 +177,7 @@ for n in range(45):
 			cmd := exec.Command("python3", "-c", code, mode)
 			cmd.Stdout, cmd.Stderr = log, log
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-			sampler, closer, err := startWithTaskClock(cmd, func(int) (*os.File, error) { return nil, errors.New("counter denied") })
+			sampler, closer, err := startWithProcessAccounting(cmd, "/proc")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -216,7 +216,7 @@ func TestProcessAccountingPreservesExecFailure(t *testing.T) {
 			cmd = exec.Command("/nonexistent/checker")
 		}
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-		_, closer, err := startWithTaskClock(cmd, func(int) (*os.File, error) { return nil, errors.New("counter denied") })
+		_, closer, err := startWithProcessAccounting(cmd, "/proc")
 		if closer != nil {
 			defer closer.Close()
 		}
@@ -252,7 +252,7 @@ func TestProcessAccountingLifecycle(t *testing.T) {
 			cmd := exec.Command("python3", "-c", code)
 			cmd.Stdout, cmd.Stderr = log, log
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-			sampler, closer, err := startWithTaskClock(cmd, func(int) (*os.File, error) { return nil, errors.New("counter denied") })
+			sampler, closer, err := startWithProcessAccounting(cmd, "/proc")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -291,14 +291,14 @@ func TestNeitherCPUSourceDisablesDetection(t *testing.T) {
 	cmd := exec.Command("python3", "-c", "import time; time.sleep(.8)")
 	cmd.Stdout, cmd.Stderr = log, log
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	sampler, closer, err := startWithTaskClock(cmd, func(int) (*os.File, error) { return nil, errors.New("counter denied") })
+	sampler, closer, err := startWithProcessAccounting(cmd, "/proc")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if closer != nil {
 		defer closer.Close()
 	}
-	sampler = processSampler(scratch(t, "no-proc")+"/missing", cmd.Process.Pid, errors.New("counter denied"))
+	sampler = processSampler(scratch(t, "no-proc")+"/missing", cmd.Process.Pid)
 	sources := &watchSources{Sample: sampler, Ticks: func() (<-chan time.Time, func()) {
 		ticker := time.NewTicker(time.Millisecond)
 		return ticker.C, ticker.Stop
@@ -434,34 +434,18 @@ func TestTaskClockInheritsChildrenBeforeExec(t *testing.T) {
 		t.Fatal("kernel CPU was excluded from accounting")
 	}
 }
-func TestDeniedCounterUsesProcessAccounting(t *testing.T) {
-	log, err := os.CreateTemp(scratch(t, "watchdog-denied-cpu"), "output")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer log.Close()
+func TestTaskClockFailsLoudlyWhenDenied(t *testing.T) {
 	cmd := exec.Command("true")
-	cmd.Stdout = log
-	cmd.Stderr = log
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	sampler, closer, err := startWithTaskClock(cmd, func(int) (*os.File, error) { return nil, errors.New("counter denied") })
-	if err != nil {
-		t.Fatal(err)
-	}
 	if closer != nil {
 		defer closer.Close()
 	}
-	sources := &watchSources{Sample: sampler, Ticks: func() (<-chan time.Time, func()) { return nil, func() {} }}
-	err, state := watchCommand(cmd, log, sources)
-	if err != nil || state.Unavailable != "" || state.SilentSamples != 0 {
-		t.Fatalf("fallback accounting changed verdict: %+v %v", state, err)
+	if err == nil || !strings.Contains(err.Error(), "counter denied") {
+		t.Fatalf("expected task-clock failure without fallback, got sampler=%v err=%v", sampler != nil, err)
 	}
-	body, err := os.ReadFile(log.Name())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(body), "watchdog CPU source: process accounting") {
-		t.Fatal("fallback CPU source hidden from the live log")
+	if cmd.Process != nil {
+		t.Fatalf("command started despite declared task-clock failing: pid=%d", cmd.Process.Pid)
 	}
 }
 
@@ -491,7 +475,7 @@ func TestProcessAccountingFollowsDetachedDescendants(t *testing.T) {
 	proc("201", "200", "200", "3", 2000) // worker child under guard
 	proc("202", "201", "202", "4", 3000) // nested setsid grandchild
 	proc("999", "1", "999", "5", 900000) // unrelated process outside the tree
-	sampler := processSampler(root, 123, errors.New("counter denied"))
+	sampler := processSampler(root, 123)
 	read := func() watchSample {
 		s, err := sampler(123, log)
 		if err != nil {
@@ -537,7 +521,7 @@ sys.exit(p.wait())
 	cmd := exec.Command("python3", "-c", code)
 	cmd.Stdout, cmd.Stderr = log, log
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	sampler, closer, err := startWithTaskClock(cmd, func(int) (*os.File, error) { return nil, errors.New("counter denied") })
+	sampler, closer, err := startWithProcessAccounting(cmd, "/proc")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -613,9 +597,57 @@ func TestReadSelfCgroupV2Path(t *testing.T) {
 	}
 }
 
-func TestCPUSourceFallbackOrder(t *testing.T) {
-	t.Run("perf_event_open_preferred", func(t *testing.T) {
-		log, err := os.CreateTemp(scratch(t, "order-perf"), "output")
+func TestStallDetectorSelection(t *testing.T) {
+	t.Run("process_accounting_does_not_probe_others", func(t *testing.T) {
+		log, err := os.CreateTemp(scratch(t, "detector-proc"), "output")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer log.Close()
+		taskClockCalled := false
+		cgroupCalled := false
+		cmd := exec.Command("true")
+		cmd.Stdout = log
+		cmd.Stderr = log
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		sampler, closer, err := startWithStallDetector(
+			cmd,
+			StallDetectorProcessAccounting,
+			func(int) (*os.File, error) {
+				taskClockCalled = true
+				return nil, errors.New("should not be called")
+			},
+			func() (*cgroupCPUHandle, error) {
+				cgroupCalled = true
+				return nil, errors.New("should not be called")
+			},
+			"/proc",
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if closer != nil {
+			defer closer.Close()
+		}
+		if taskClockCalled || cgroupCalled {
+			t.Fatalf("process-accounting probed other detectors: taskClock=%v cgroup=%v", taskClockCalled, cgroupCalled)
+		}
+		sources := &watchSources{Sample: sampler, Ticks: func() (<-chan time.Time, func()) { return nil, func() {} }}
+		err, state := watchCommand(cmd, log, sources)
+		if err != nil || state.Unavailable != "" {
+			t.Fatalf("watchCommand = %v, %+v", err, state)
+		}
+		if state.previous.CPUSource != "process accounting" {
+			t.Fatalf("got cpu_source=%q; want 'process accounting'", state.previous.CPUSource)
+		}
+		body, _ := os.ReadFile(log.Name())
+		if !strings.Contains(string(body), "watchdog CPU source: process accounting") {
+			t.Fatalf("missing process accounting source in log: %s", body)
+		}
+	})
+
+	t.Run("task_clock_succeeds_without_probing_cgroup", func(t *testing.T) {
+		log, err := os.CreateTemp(scratch(t, "detector-perf"), "output")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -623,13 +655,15 @@ func TestCPUSourceFallbackOrder(t *testing.T) {
 		cgroupCalled := false
 		cmd := exec.Command("true")
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-		sampler, closer, err := startWithCPUSources(
+		sampler, closer, err := startWithStallDetector(
 			cmd,
+			StallDetectorTaskClock,
 			func(int) (*os.File, error) { return os.Open("/dev/zero") },
 			func() (*cgroupCPUHandle, error) {
 				cgroupCalled = true
 				return nil, errors.New("should not be called")
 			},
+			"/proc",
 		)
 		if err != nil {
 			t.Fatal(err)
@@ -637,7 +671,7 @@ func TestCPUSourceFallbackOrder(t *testing.T) {
 		defer closer.Close()
 		defer cmd.Wait()
 		if cgroupCalled {
-			t.Fatal("cgroup fallback called even though perf_event_open succeeded")
+			t.Fatal("cgroup detector called when task-clock was selected")
 		}
 		s, err := sampler(cmd.Process.Pid, log)
 		if err != nil || s.CPUSource != "kernel task-clock counter" {
@@ -645,8 +679,33 @@ func TestCPUSourceFallbackOrder(t *testing.T) {
 		}
 	})
 
-	t.Run("cgroup_v2_when_perf_denied", func(t *testing.T) {
-		root := scratch(t, "order-cgroup")
+	t.Run("task_clock_fails_loudly_without_fallback", func(t *testing.T) {
+		cgroupCalled := false
+		cmd := exec.Command("true")
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		_, closer, err := startWithStallDetector(
+			cmd,
+			StallDetectorTaskClock,
+			func(int) (*os.File, error) { return nil, errors.New("counter denied") },
+			func() (*cgroupCPUHandle, error) {
+				cgroupCalled = true
+				return nil, errors.New("should not be called")
+			},
+			"/proc",
+		)
+		if closer != nil {
+			defer closer.Close()
+		}
+		if err == nil || !strings.Contains(err.Error(), "counter denied") {
+			t.Fatalf("expected task-clock error, got %v", err)
+		}
+		if cgroupCalled {
+			t.Fatal("cgroup fallback called when task-clock failed")
+		}
+	})
+
+	t.Run("cgroup_v2_explicit_and_no_fallback", func(t *testing.T) {
+		root := scratch(t, "detector-cgroup")
 		log, err := os.CreateTemp(root, "output")
 		if err != nil {
 			t.Fatal(err)
@@ -665,9 +724,10 @@ func TestCPUSourceFallbackOrder(t *testing.T) {
 		cmd.Stdout = log
 		cmd.Stderr = log
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-		sampler, closer, err := startWithCPUSources(
+		sampler, closer, err := startWithStallDetector(
 			cmd,
-			func(int) (*os.File, error) { return nil, errors.New("counter denied") },
+			StallDetectorCgroupV2,
+			func(int) (*os.File, error) { return nil, errors.New("should not be called") },
 			func() (*cgroupCPUHandle, error) {
 				return &cgroupCPUHandle{
 					dir: cgDir,
@@ -677,6 +737,7 @@ func TestCPUSourceFallbackOrder(t *testing.T) {
 					},
 				}, nil
 			},
+			"/proc",
 		)
 		if err != nil {
 			t.Fatal(err)
@@ -692,49 +753,34 @@ func TestCPUSourceFallbackOrder(t *testing.T) {
 		if state.previous.CPUSource != "cgroup v2 cpu.stat" || state.previous.CPUTimeMS != 42 {
 			t.Fatalf("got sample=%+v; want cpu_source='cgroup v2 cpu.stat' cpu_time_ms=42", state.previous)
 		}
-		body, _ := os.ReadFile(log.Name())
-		if !strings.Contains(string(body), "watchdog CPU source: cgroup v2 cpu.stat") {
-			t.Fatalf("missing cgroup cpu source in log: %s", body)
-		}
-		// Ensure closer cleans up the cgroup directory when empty.
 		os.Remove(filepath.Join(cgDir, "cpu.stat"))
 		os.Remove(filepath.Join(cgDir, "cgroup.procs"))
 		if err := closer.Close(); err != nil {
 			t.Fatalf("closer.Close() = %v", err)
 		}
-		if _, err := os.Stat(cgDir); !os.IsNotExist(err) {
-			t.Fatalf("cgroup dir %s still exists after Close: %v", cgDir, err)
+
+		// When cgroup-v2 fails to open, it fails loudly without falling back to /proc.
+		failCmd := exec.Command("true")
+		_, failCloser, err := startWithStallDetector(
+			failCmd,
+			StallDetectorCgroupV2,
+			func(int) (*os.File, error) { return nil, errors.New("should not be called") },
+			func() (*cgroupCPUHandle, error) { return nil, errors.New("cgroup denied") },
+			"/proc",
+		)
+		if failCloser != nil {
+			defer failCloser.Close()
+		}
+		if err == nil || !strings.Contains(err.Error(), "cgroup denied") {
+			t.Fatalf("expected cgroup-v2 error, got %v", err)
 		}
 	})
 
-	t.Run("proc_fallback_when_both_unavailable", func(t *testing.T) {
-		log, err := os.CreateTemp(scratch(t, "order-proc"), "output")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer log.Close()
+	t.Run("invalid_detector_refused", func(t *testing.T) {
 		cmd := exec.Command("true")
-		cmd.Stdout = log
-		cmd.Stderr = log
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-		sampler, closer, err := startWithCPUSources(
-			cmd,
-			func(int) (*os.File, error) { return nil, errors.New("counter denied") },
-			func() (*cgroupCPUHandle, error) { return nil, errors.New("cgroup denied") },
-		)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if closer != nil {
-			defer closer.Close()
-		}
-		sources := &watchSources{Sample: sampler, Ticks: func() (<-chan time.Time, func()) { return nil, func() {} }}
-		err, state := watchCommand(cmd, log, sources)
-		if err != nil || state.Unavailable != "" {
-			t.Fatalf("watchCommand = %v, %+v", err, state)
-		}
-		if state.previous.CPUSource != "process accounting" {
-			t.Fatalf("got cpu_source=%q; want 'process accounting'", state.previous.CPUSource)
+		_, _, err := startWithStallDetector(cmd, "bogus", nil, nil, "/proc")
+		if err == nil || !strings.Contains(err.Error(), "invalid stall detector") {
+			t.Fatalf("expected invalid stall detector error, got %v", err)
 		}
 	})
 }

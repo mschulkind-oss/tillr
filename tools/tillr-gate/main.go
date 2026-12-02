@@ -203,14 +203,21 @@ func runFace(args []string) int {
 	var proveDisabled stringList
 	flags.Var(&proveDisabled, "prove-disabled", "check id to run even if listed in [gate] disabled_tests (repeatable)")
 	treeOverrun := flags.String("tree-overrun", TreeOverrunKeep, "keep a working check's own verdict; only keep is supported")
+	stallDetector := flags.String("stall-detector", os.Getenv(stallDetectorEnv), "CPU stall detector: process-accounting, task-clock, or cgroup-v2 (default: process-accounting, or $TILLR_GATE_STALL_DETECTOR)")
 	if code, answered := parseFlags(flags, args); answered {
 		return code
+	}
+	resolvedDetector, err := resolveStallDetector(*stallDetector)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "tillr-gate run: %v\n", err)
+		return record.ExitUsage
 	}
 	options, err := treeOverrunFlag(*treeOverrun)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "tillr-gate run: %v\n", err)
 		return record.ExitUsage
 	}
+	options.StallDetector = resolvedDetector
 	options.ProveDisabled = proveDisabled
 	options.profileCollector = newSlownessProfileCollector()
 	if *inputPath == "" {
@@ -251,7 +258,7 @@ func runFace(args []string) int {
 	var envelope record.Envelope
 	var runErr error
 	if *gateProgram != "" {
-		program := GateProgram{Command: append([]string{*gateProgram}, gateArgs...), Timeout: *gateTimeout}
+		program := GateProgram{Command: append([]string{*gateProgram}, gateArgs...), Timeout: *gateTimeout, StallDetector: options.StallDetector}
 		envelope, runErr = RunGate(plan, *worktree, logs, program)
 	} else {
 		envelope, runErr = RunWith(plan, *worktree, logs, options)

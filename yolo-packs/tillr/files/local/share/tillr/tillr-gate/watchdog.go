@@ -22,6 +22,39 @@ const WatchdogSampleInterval = 1000 * time.Millisecond
 const WatchdogSilentSamples = 60
 const ExitStalled = 6
 
+const (
+	StallDetectorProcessAccounting = "process-accounting"
+	StallDetectorTaskClock         = "task-clock"
+	StallDetectorCgroupV2          = "cgroup-v2"
+	DefaultStallDetector           = StallDetectorProcessAccounting
+	stallDetectorEnv               = "TILLR_GATE_STALL_DETECTOR"
+)
+
+func parseStallDetector(value string) (string, error) {
+	switch strings.TrimSpace(value) {
+	case StallDetectorProcessAccounting:
+		return StallDetectorProcessAccounting, nil
+	case StallDetectorTaskClock:
+		return StallDetectorTaskClock, nil
+	case StallDetectorCgroupV2:
+		return StallDetectorCgroupV2, nil
+	default:
+		return "", usagef("invalid stall detector %q: must be %q, %q, or %q",
+			value, StallDetectorProcessAccounting, StallDetectorTaskClock, StallDetectorCgroupV2)
+	}
+}
+
+func resolveStallDetector(explicit string) (string, error) {
+	value := strings.TrimSpace(explicit)
+	if value == "" {
+		value = strings.TrimSpace(os.Getenv(stallDetectorEnv))
+	}
+	if value == "" {
+		return DefaultStallDetector, nil
+	}
+	return parseStallDetector(value)
+}
+
 // watchSources injects observation and scheduling, not a kill deadline. A nil
 // sampler requests the kernel CPU clock, initialized before the child runs.
 type watchSources struct {
@@ -166,8 +199,7 @@ func accountingContinuity(sample func(int, *os.File) (watchSample, error)) func(
 	}
 }
 
-// clockSampler reads the preferred inherited kernel counter. The Linux launcher
-// selects read-only process accounting when this counter is refused.
+// clockSampler reads the inherited kernel task-clock counter when configured.
 func clockSampler(counter io.Reader, unavailable error) func(int, *os.File) (watchSample, error) {
 	return accountingContinuity(func(_ int, log *os.File) (watchSample, error) {
 		var ns uint64

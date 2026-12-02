@@ -21,9 +21,10 @@ import (
 // The program is named by the caller rather than hardcoded, so a test can substitute
 // `/bin/true` and a fixture can name a scripted refusal.
 type GateProgram struct {
-	Command  []string
-	Timeout  time.Duration // reporting target, not a kill deadline
-	watchdog *watchSources
+	Command       []string
+	Timeout       time.Duration // reporting target, not a kill deadline
+	StallDetector string
+	watchdog      *watchSources
 }
 
 // The gate program's exits that are verdicts, as its own `verdict_of` documents them: 0
@@ -80,6 +81,9 @@ func gateResult(exitVal int) string {
 func RunGate(planRecord record.Envelope, worktree, logDir string, program GateProgram) (record.Envelope, error) {
 	if len(program.Command) == 0 {
 		return record.Envelope{}, usagef("no gate program was named")
+	}
+	if _, err := resolveStallDetector(program.StallDetector); err != nil {
+		return record.Envelope{}, err
 	}
 	plan, root, logs, err := prepareRun(planRecord, worktree, logDir)
 	if err != nil {
@@ -151,7 +155,7 @@ func runGateProgram(program GateProgram, root, logDir string) gateRun {
 	started := sources.Now()
 	var cpu io.Closer
 	if sources.Sample == nil {
-		sources.Sample, cpu, err = startAccountedCommand(cmd)
+		sources.Sample, cpu, err = startAccountedCommand(cmd, program.StallDetector)
 	} else {
 		err = cmd.Start()
 	}
@@ -227,6 +231,10 @@ func runGateProgram(program GateProgram, root, logDir string) gateRun {
 			out.failure = externalf("the gate program exited %d, which is not a verdict: it refused "+
 				"to judge, so the tree was neither passed nor failed: %s", exitVal, triagePath)
 		}
+	}
+	if out.check.WatchdogUnavailable != "" && !(execClass.Outcome == checkresult.Unknown && execClass.Detail == checkresult.DetailStalled) {
+		out.check.Result = ResultError
+		out.failure = externalf("the gate program could not be watched: %s; its triage is %s", out.check.WatchdogUnavailable, triagePath)
 	}
 	header := []string{gateHeader(program, root, how, elapsed, triage.seen, wholePath)}
 	if out.check.CPUSource != "" {

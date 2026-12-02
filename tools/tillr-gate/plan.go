@@ -70,6 +70,7 @@ type PlanCheck struct {
 
 	// Observation sources are supplied by the runner, never serialized in a plan.
 	watchdog         *watchSources
+	stallDetector    string
 	measureLanding   bool
 	profileCollector *slownessProfileCollector
 }
