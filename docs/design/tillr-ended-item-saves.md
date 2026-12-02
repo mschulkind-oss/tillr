@@ -4,8 +4,8 @@ status: in-review
 stage: DESIGN
 updated: 2026-12-02
 tags: [tillr, drain, refs, watch, preservation, design]
-summary: "Defines when refs/tillr/ended/<run> is removed by SweepRefs, how every ended-item save opens a run-grouped watch episode and is disposed of with a commit-bound receipt, how active and reopened items recover unpruned saves, and how SnapshotWork bounds non-ignored untracked files before Git hashes blobs into .git/objects/ or bloats .tillr/state.db. Under OQ-PR8, tasks t1 to t5 in tillr-ended-item-saves-plan.md are built while t6 to t8 wait on OQ-EW1 to OQ-EW3; D-EW1 to D-EW6 are the designer's decisions."
-next: "Rule OQ-EW1, OQ-EW2 and OQ-EW3 to release held tasks t6 to t8 in tillr-ended-item-saves-plan.md (t1 to t5 are built)."
+summary: "Defines when refs/tillr/ended/<run> is removed by SweepRefs, how every ended-item save opens a run-grouped watch episode and is disposed of with a commit-bound receipt, how active and reopened items recover unpruned saves, and how SnapshotWork bounds non-ignored untracked files before Git hashes blobs into .git/objects/ or bloats .tillr/state.db. Under OQ-PR8, tasks t1 to t5 in tillr-ended-item-saves-plan.md are built; OQ-EW1 and OQ-EW3 were settled on 2026-12-02 (unblocking t6 and t8), while t7 still waits on OQ-EW2."
+next: "Rule OQ-EW2 (over-bound untracked files) to release held task t7 in tillr-ended-item-saves-plan.md (t1 to t5 are built; t6 and t8 are unblocked)."
 depends-on:
   - landing-principles.md
   - operator-decisions-inside-tillr.md
@@ -20,7 +20,7 @@ vantage:
 
 # When a saved ended-item ref ends, and bounding untracked files in lane saves
 
-**Status:** 2026-12-02, verified at `df35b7da94ec`. Tasks `t1` to `t5` of [`tillr-ended-item-saves-plan.md`](./tillr-ended-item-saves-plan.md) are built (`e936ca19`, `ae928631`, `245d8e4a`, `0a2845a6`, `65a3f378`): [`tools/tillr-drain/preserved/record.go`](../../tools/tillr-drain/preserved/record.go) exports `EndedWorkSaved` and `ReadEndedWork`, `SnapshotWork` in [`tools/tillr-drain/internal/lanepool/preserved.go`](../../tools/tillr-drain/internal/lanepool/preserved.go) inventories non-ignored untracked files and skips special files before staging while capping SQLite event file lists at `64`, `tillr drain dispose-ended` records `promote` and `hold` dispositions and `SweepRefs` (`PlanEndedRef` in [`tools/tillr-drain/internal/lanepool/refs.go`](../../tools/tillr-drain/internal/lanepool/refs.go)) prunes finished ended-item saves under `trunk-contains` and `custody-transferred`, `preservedFacts` cites unpruned ended-item saves for active and promoted items, [`tools/tillr-watch/rules/drain-ended-work-saved.toml`](../../tools/tillr-watch/rules/drain-ended-work-saved.toml) and [`tools/tillr-watch/rules/drain-ended-work-large.toml`](../../tools/tillr-watch/rules/drain-ended-work-large.toml) clear on disposition or prune, and `tillr store inventory` and `tillr view` surface ended-item saves. Tasks `t6` to `t8` remain unbuilt awaiting owner rulings on [`OQ-EW1`](#OQ-EW1) (`drop` disposition authorization), [`OQ-EW2`](#OQ-EW2) (`[preservation]` untracked save bounds and over-bound worktree handling), and [`OQ-EW3`](#OQ-EW3) (idle ended-item lane reclamation versus `D-JL33`). Only the dated statements quoted in [§2](#2-governing-rulings) are owner rulings; the 2026-11-25 consumer-repository case in [§1](#1-the-case-and-what-the-tree-does-today) comes from a filed command-line request, and `D-EW1` to `D-EW6` in the [Decision Ledger](#decision-ledger) are the designer's decisions, which the owner may overturn.
+**Status:** 2026-12-02, verified at `df35b7da94ec`. Tasks `t1` to `t5` of [`tillr-ended-item-saves-plan.md`](./tillr-ended-item-saves-plan.md) are built (`e936ca19`, `ae928631`, `245d8e4a`, `0a2845a6`, `65a3f378`): [`tools/tillr-drain/preserved/record.go`](../../tools/tillr-drain/preserved/record.go) exports `EndedWorkSaved` and `ReadEndedWork`, `SnapshotWork` in [`tools/tillr-drain/internal/lanepool/preserved.go`](../../tools/tillr-drain/internal/lanepool/preserved.go) inventories non-ignored untracked files and skips special files before staging while capping SQLite event file lists at `64`, `tillr drain dispose-ended` records `promote` and `hold` dispositions and `SweepRefs` (`PlanEndedRef` in [`tools/tillr-drain/internal/lanepool/refs.go`](../../tools/tillr-drain/internal/lanepool/refs.go)) prunes finished ended-item saves under `trunk-contains` and `custody-transferred`, `preservedFacts` cites unpruned ended-item saves for active and promoted items, [`tools/tillr-watch/rules/drain-ended-work-saved.toml`](../../tools/tillr-watch/rules/drain-ended-work-saved.toml) and [`tools/tillr-watch/rules/drain-ended-work-large.toml`](../../tools/tillr-watch/rules/drain-ended-work-large.toml) clear on disposition or prune, and `tillr store inventory` and `tillr view` surface ended-item saves. Tasks `t6` and `t8` are unblocked following the 2026-12-02 rulings on [`OQ-EW1`](#OQ-EW1) (Option A) and [`OQ-EW3`](#OQ-EW3) (Option A), while `t7` remains held on [`OQ-EW2`](#OQ-EW2) (`[preservation]` untracked save bounds and over-bound worktree handling). Only the dated statements quoted in [§2](#2-governing-rulings) are owner rulings; the 2026-11-25 consumer-repository case in [§1](#1-the-case-and-what-the-tree-does-today) comes from a filed command-line request, and `D-EW1` to `D-EW6` in the [Decision Ledger](#decision-ledger) are the designer's decisions, which the owner may overturn.
 
 > **In short.** A `refs/tillr/ended/<run>` ref ends in `SweepRefs` under `land.lock` — never on item closure alone, never on reading alone, and never inside `tillr-watch` — when the item is still finished and one of three recorded facts holds for that exact commit: the trunk already holds every changed path's bytes, custody moved to an operator ref or a landed follow-up item, or an authorized actor recorded a commit-bound `drop` disposition with evidence. Before staging untracked files, `snapshotWork` enumerates and `lstat`s non-ignored untracked entries so thousands of build-output files are never hashed into `.git/objects/` or serialized whole into `.tillr/state.db`.
 
@@ -32,7 +32,7 @@ vantage:
 
 **Start at:** [§3](#3-evaluating-the-candidate-triggers-for-ending-a-ref) and [§4](#4-when-refstillrendedrun-ends), then [§5](#5-bounding-untracked-files-before-git-hashes-them).
 
-**Needs your ruling:** [OQ-EW1](#OQ-EW1) (who may authorize `drop` when saved bytes are absent from the trunk), [OQ-EW2](#OQ-EW2) (what happens when non-ignored untracked files exceed the save bound), and [OQ-EW3](#OQ-EW3) (whether idle ended-item lanes keep bounded save-and-reset or hold under `D-JL33`).
+**Needs your ruling:** [`OQ-EW2`](#OQ-EW2) (what happens when non-ignored untracked files exceed the save bound). [`OQ-EW1`](#OQ-EW1) and [`OQ-EW3`](#OQ-EW3) were settled on 2026-12-02.
 
 **Awaits your review:** the designer's decisions `D-EW1` to `D-EW6` in the [Decision Ledger](#decision-ledger).
 
@@ -252,9 +252,9 @@ Under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) (2026-11-27, Opt
 | `t3` | Active, reopened, and promoted item recovery: `preservedFacts` cites unpruned `refs/tillr/ended/<run>` saves on active items (reopened, reverted, or idle-evicted) and `promote`-linked target items (`D-EW1`, `D-EW2`). | Built (`245d8e4a`) |
 | `t4` | Standing watch rule `tools/tillr-watch/rules/drain-ended-work-saved.toml` grouped by `run_id` with `clear_when` on disposition or prune, `clear_when` on `drain-ended-work-large.toml`, `shipped_watch_kinds.json` registration, and watch rule tests (`D-EW3`). | Built (`0a2845a6`) |
 | `t5` | `tillr store inventory` `ended` / `held` ref descriptions and `tillr view` item/run page rendering of ended-item saves and dispositions (`D-EW3`). | Built (`65a3f378`) |
-| `t6` | `tillr drain dispose-ended --disposition drop` with commit-SHA, evidence-packet, and actor enforcement plus the `SweepRefs` `disposed-drop` predicate (`D-EW2`). | Held on [`OQ-EW1`](#OQ-EW1) |
+| `t6` | `tillr drain dispose-ended --disposition drop` with commit-SHA, evidence-packet, and actor enforcement plus the `SweepRefs` `disposed-drop` predicate (`D-EW2`, [`OQ-EW1`](#OQ-EW1) Option A). | Unblocked |
 | `t7` | Configurable `[preservation]` untracked bounds (`256` files, `2 MiB` single file, `16 MiB` total) in `.tillr.toml` and `SnapshotWork` / `saveEndedItemWork`, plus the ruled over-bound lane and item-worktree behavior (`D-EW4`). | Held on [`OQ-EW2`](#OQ-EW2) |
-| `t8` | Idle ended-item pool-lane and directory reclamation policy in `reclaimEndedItemLanes` versus `D-JL33`. | Held on [`OQ-EW3`](#OQ-EW3) |
+| `t8` | Idle ended-item pool-lane and directory reclamation policy in `reclaimEndedItemLanes` versus `D-JL33` ([`OQ-EW3`](#OQ-EW3) Option A). | Unblocked |
 
 ---
 
@@ -285,23 +285,7 @@ Under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) (2026-11-27, Opt
 
 ## Open Questions
 
-1. 💬 **OQ-EW1: Who may delete saved leftover work from an ended item when those changes are not on the main branch?**
-
-   When leftover work from a finished item is already on the main branch, the cleanup pass removes the backup automatically. When those saved files are not on the main branch—such as the 9 routine junk saves found on closed items in the November 25 report—deleting the backup permanently removes the last copy of those bytes. We need to decide who has authority to discard non-redundant saves so routine junk does not pile up without risking real unpublished work.
-
-   - **A — Automated triage and the operator, with evidence; escalate ambiguous code to you.** Triage agents and the operator can discard a save after inspecting it and recording the exact commit and reason, such as build residue, temporary scratch files, or work superseded by closing the item. If inspection turns up real source edits whose value is unclear, they pin a permanent hold on the save and ask you instead.
-   - **B — The operator or you only.** Automated triage can inspect saves, file cleanup items, attach a save to a follow-up item, or place a hold on it, but only the operator or you can permanently discard a save that is not on the main branch.
-   - **C — You only.** Every saved leftover that is not already on the main branch waits for your explicit approval before it can be deleted.
-
-   <!-- vantage: question id=OQ-EW1 leaning="A (Automated triage and the operator, with evidence) — nine of thirteen saves in the November 25 report were routine junk on closed items that should not need manual cleanup, while requiring a commit-bound reason and holding ambiguous code protects real work." -->
-
-   _Leaning:_ A (Automated triage and the operator, with evidence) — nine of thirteen saves in the November 25 report were routine junk on closed items that should not need manual cleanup, while requiring a commit-bound reason and holding ambiguous code protects real work.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-EW2: What should the drain do when leftover untracked files in a worktree exceed the save limit?**
+1. 💬 **OQ-EW2: What should the drain do when leftover untracked files in a worktree exceed the save limit?**
 
    When a build writes into an unignored folder, a finished worktree can hold thousands of untracked output files—two saves in the November 25 report held about 7,190 files each. Checking file counts and sizes before staging stops Git from bloating the repository database (with limits of 256 files, 2 MiB per file, or 16 MiB total). When those limits are exceeded, we must choose between protecting any new untracked source files and keeping the worktree in rotation.
 
@@ -317,29 +301,16 @@ Under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) (2026-11-27, Opt
 
    > _(empty — fill in when decided)_
 
-3. 💬 **OQ-EW3: Should the drain save and reset idle worktrees with leftover files from finished items, or hold them in place for investigation?**
-
-   An earlier ruling requires leftover work in a lane to raise an alert rather than being swept away silently, yet the background collector currently saves and resets idle worktrees belonging to finished items. Now that every save will respect size limits and open a watch alert requiring root-cause investigation, saving and resetting no longer hides the problem. We need to decide whether the collector should keep freeing those idle worktrees automatically or leave unexpected dirty ones parked until someone cleans them.
-
-   - **A — Save and reset within-limit worktrees, and alert on every save.** When leftover files fit within the size limits, the drain backs them up, resets the worktree for the next task, and opens a watch alert so the root cause is still investigated and fixed.
-   - **B — Save and reset only when a run ends normally; hold unexpected dirty worktrees in place.** The drain saves and resets worktrees only when it is actively closing out a run; if an idle worktree from a finished item is unexpectedly dirty, the drain refuses to reuse it and raises an alert until it is cleaned by hand.
-
-   <!-- vantage: question id=OQ-EW3 leaning="A (Save and reset within-limit worktrees, and alert on every save) — backing up small leftovers and opening a mandatory alert preserves every byte, keeps lanes available, and still forces root-cause investigation." -->
-
-   _Leaning:_ A (Save and reset within-limit worktrees, and alert on every save) — backing up small leftovers and opening a mandatory alert preserves every byte, keeps lanes available, and still forces root-cause investigation.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
 ---
 
 ## Decision Ledger
 
-Every row in this ledger is the designer's decision, made in response to the 2026-11-25 command-line request without new words from the owner, and the owner may overturn any of them ([`D-PR2`](../tillr/decision-provenance-review.md#6-how-this-stops-happening)). Governing owner rulings made in earlier documents (`D-JL33`, `D-TW48`, [`OQ-TW2`](./tillr-watch.md#OQ-TW2), `R-AW1` to `R-AW3`, [`OQ-AW2`](./tillr-watch-alert-workflow.md#OQ-AW2), `R-OD1`, [`OQ-PR21`](../tillr/decision-provenance-review.md#OQ-PR21)) remain owned by those documents' ledgers and are cited in [§2](#2-governing-rulings).
+Rows [`OQ-EW1`](#OQ-EW1) and [`OQ-EW3`](#OQ-EW3) record the owner's 2026-12-02 rulings. Rows `D-EW1` to `D-EW6` are the designer's decisions, made in response to the 2026-11-25 command-line request, and the owner may overturn any of them ([`D-PR2`](../tillr/decision-provenance-review.md#6-how-this-stops-happening)). Governing owner rulings made in earlier documents (`D-JL33`, `D-TW48`, [`OQ-TW2`](./tillr-watch.md#OQ-TW2), `R-AW1` to `R-AW3`, [`OQ-AW2`](./tillr-watch-alert-workflow.md#OQ-AW2), `R-OD1`, [`OQ-PR21`](../tillr/decision-provenance-review.md#OQ-PR21)) remain owned by those documents' ledgers and are cited in [§2](#2-governing-rulings).
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
+| <a id="OQ-EW1"></a>[`OQ-EW1`](#OQ-EW1) | **Owner ruling (Option A).** Automated triage and the operator may record a commit-bound `drop` disposition with evidence for routine junk (build output, scratch files, superseded work on closed items), while pinning a permanent hold and escalating to the owner whenever inspection turns up ambiguous source edits. | 2026-12-02, owner | [§4.1](#41-one-deleter-sweeprefs-under-landlock-d-ew2), [§4.3](#43-recording-a-disposition-tillr-drain-dispose-ended-d-ew2) | Unbuilt (`t6` unblocked) |
+| <a id="OQ-EW3"></a>[`OQ-EW3`](#OQ-EW3) | **Owner ruling (Option A).** Save and reset within-limit idle ended-item worktrees, and open a mandatory watch alert on every save so every byte is preserved, lanes stay available, and root causes are still investigated and fixed. | 2026-12-02, owner | [§6](#6-reclaiming-ended-item-lanes-versus-d-jl33) | Unbuilt (`t8` unblocked) |
 | D-EW1 | **Designer's decision; the owner may overturn this.** Neither item closure alone, a bare read receipt, nor `tillr watch settle` alone deletes `refs/tillr/ended/<run>`; reopening an item (`Reopen` or `ReturnLanded`) blocks deletion of any surviving `refs/tillr/ended/<run>` and `preservedFacts` cites unpruned ended-item saves in the reopened item's brief. **Rejected:** delete on item closed, delete on read, delete inside `tillr-watch`, and age/count TTLs. | 2026-11-25, designer | [§3](#3-evaluating-the-candidate-triggers-for-ending-a-ref) | Yes (`ae928631`, `245d8e4a`) |
 | D-EW2 | **Designer's decision; the owner may overturn this.** `SweepRefs` (and `pruneRunRefs`) under `land.lock` is the sole deleter of `refs/tillr/ended/<run>`, deleting at expected-old SHA `S` and appending `drain.ended-work-pruned` when `!live[run]`, `!needed[run]`, the item is still finished or removed, and one of three facts holds: `trunk-contains` (changed paths match `TrunkRef^{tree}`), `custody-transferred` (`refs/tillr/held/*` or `refs/tillr/recovery/*` holds `S`, or a `promote`d `target_item_id` reached `landed` / `resolved-elsewhere`), or `disposed-drop` (`drain.ended-work-disposed` with `disposition = "drop"` and `sha == S` via `tillr drain dispose-ended`). | 2026-11-25, designer | [§4.1](#41-one-deleter-sweeprefs-under-landlock-d-ew2)–[§4.3](#43-recording-a-disposition-tillr-drain-dispose-ended-d-ew2) | Partial (`promote`, `hold`, `trunk-contains`, `custody-transferred` in `ae928631`; `drop` waits on [`OQ-EW1`](#OQ-EW1)) |
 | D-EW3 | **Designer's decision; the owner may overturn this.** Ship standing watch rule `tools/tillr-watch/rules/drain-ended-work-saved.toml` grouped by `run_id` (never `item_id`, avoiding `D-TW63` immediate closure) with `clear_when` on `drain.ended-work-disposed` or `drain.ended-work-pruned` (and add matching `clear_when` to `drain-ended-work-large.toml`) while preserving mandatory root-cause settlement under [`OQ-AW2`](./tillr-watch-alert-workflow.md#OQ-AW2); describe `refs/tillr/ended/*` explicitly in `tillr store inventory`, `tillr view`, `tillr drain sweep-refs --dry-run`, and `tools/tillr-drain/README.md`. | 2026-11-25, designer (path updated 2026-11-28) | [§4.4](#44-alerting-triage-and-read-surfaces-d-ew3) | Yes (`0a2845a6`, `65a3f378`, `ae928631`) |
