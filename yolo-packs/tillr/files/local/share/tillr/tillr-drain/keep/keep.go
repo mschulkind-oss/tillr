@@ -689,7 +689,56 @@ func envWithout(env []string, key string) []string {
 	return out
 }
 
-func resolveDrainExecutable() string {
+func envWithPrependedPath(env []string, dir string) []string {
+	out := make([]string, 0, len(env)+1)
+	pathVal := dir
+	for _, entry := range env {
+		if strings.HasPrefix(entry, "PATH=") {
+			existing := strings.TrimPrefix(entry, "PATH=")
+			if existing != "" {
+				pathVal = dir + string(os.PathListSeparator) + existing
+			}
+			continue
+		}
+		out = append(out, entry)
+	}
+	return append(out, "PATH="+pathVal)
+}
+
+func isSelfRollingRepo(root string) bool {
+	if root == "" {
+		return false
+	}
+	if info, err := os.Stat(filepath.Join(root, "tools", "tillr-roll", "go.mod")); err == nil && !info.IsDir() {
+		return true
+	}
+	if cfg, err := settings.Read(root); err == nil && strings.TrimSpace(cfg.Roll.Command) != "" {
+		return true
+	}
+	return false
+}
+
+func liveDrainExecutable(root string) (exePath, binDir string, ok bool) {
+	if !isSelfRollingRepo(root) {
+		return "", "", false
+	}
+	durable := strings.TrimSpace(os.Getenv("YOLO_DURABLE_DIR"))
+	if durable == "" {
+		return "", "", false
+	}
+	binDir = filepath.Join(durable, "bin")
+	exePath = filepath.Join(binDir, "tillr-drain")
+	info, err := os.Stat(exePath)
+	if err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
+		return "", "", false
+	}
+	return exePath, binDir, true
+}
+
+func resolveDrainExecutable(root string) string {
+	if exePath, _, ok := liveDrainExecutable(root); ok {
+		return exePath
+	}
 	if launcher := strings.TrimSpace(os.Getenv("TILLR_LAUNCHER")); launcher != "" {
 		if isDrainLauncher(launcher) {
 			return launcher
@@ -929,13 +978,21 @@ func runForeground(root string, extra []string, lockPath string, stdout, stderr 
 		// loop. Never terminate or authorize a retry here.
 		attemptExtra := LaunchExtraForAttempt(root, extra, sessionStart, adopted, launches)
 		launches++
+		exe, liveBinDir, usingLive := liveDrainExecutable(root)
+		if !usingLive {
+			exe = resolveDrainExecutable(root)
+		}
 		argv := LoopCommand(root, attemptExtra)
-		cmd := exec.Command(resolveDrainExecutable(), argv[1:]...)
+		cmd := exec.Command(exe, argv[1:]...)
 		cmd.Dir = root
 		cmd.Stdout = stdout
 		cmd.Stderr = stderr
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-		if launcher := strings.TrimSpace(os.Getenv("TILLR_LAUNCHER")); launcher != "" && !isDrainLauncher(launcher) {
+		if usingLive {
+			env := envWithout(os.Environ(), "TILLR_LAUNCHER")
+			env = envWithout(env, "TILLR_INSTALL_ROOT")
+			cmd.Env = envWithPrependedPath(env, liveBinDir)
+		} else if launcher := strings.TrimSpace(os.Getenv("TILLR_LAUNCHER")); launcher != "" && !isDrainLauncher(launcher) {
 			cmd.Env = envWithout(os.Environ(), "TILLR_LAUNCHER")
 		}
 		if err := cmd.Start(); err != nil {
