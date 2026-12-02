@@ -1034,7 +1034,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			at: at, assigned: map[string]bool{}, runningAgentLimit: runningAgentLimit, activeOrdinaryAgents: maps.Clone(initialActiveOrdinary),
 			mechanicMaxConcurrent: mechanicMaxConcurrent, activeMechanicAgents: maps.Clone(initialActiveMechanic),
 			exclusiveByID: exclByID, activeExclusiveList: slices.Clone(initialActiveExcl), exclusiveBusyList: slices.Clone(initialExclBusy),
-			fixerOpen: trunkFixerOpenInRepo(context.Background(), root, items, def), unproved: unproved,
+			unproved:      unproved,
 			designHistory: designHistory, inputs: inputs, inputDecisions: inputDecisions, inputDecisionsLoaded: inputDecisionsLoaded, inputDecisionReader: singleReader, readTx: readTx, works: works, attempts: attempts, nodeCounts: nodeCounts, requests: requests,
 			ignoredCycleHolders: ignoredCycleHolders, cycleWinnerReason: cycleWinnerReason,
 		}
@@ -2196,12 +2196,8 @@ type planner struct {
 	committedBase map[string]bool
 	ownPaths      map[string][]string
 	// root is the repository the claims were read from.
-	root string
-	// fixerOpen is the open fixer item's id, or "" when the trunk is green. While it is
-	// set, every ordinary item holds with ReasonTrunkBroken: staging ordinary work from a
-	// base whose checks never passed is the defect the fixer exists to repair.
-	fixerOpen string
-	unproved  map[string]string
+	root     string
+	unproved map[string]string
 	// Independent blocked waits take precedence over conflict routing and new launches.
 	waits map[string]item.WaitingOn
 	// escalated is each item's backend after a seat obstacle (seat_escalation.go).
@@ -3215,7 +3211,7 @@ func (p *planner) seedLivePaths(items []itemRow, works map[string]*pendingWork, 
 		}
 		_, faulted := faults[it.ItemID]
 		_, obstructed := p.obstacleHolds[it.ItemID]
-		parked := faulted || obstructed || waiting || it.State == p.rules().Blocked || p.tick.loopHolds[it.ItemID] != "" || (p.fixerOpen != "" && !IsTrunkFixer(it.ItemID)) || it.OwnerOwed != nil
+		parked := faulted || obstructed || waiting || it.State == p.rules().Blocked || p.tick.loopHolds[it.ItemID] != "" || it.OwnerOwed != nil
 		if parked && !live {
 			continue
 		}

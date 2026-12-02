@@ -261,6 +261,40 @@ func TestBlockedSupersededFixerAutoResolvesAndAllowsNewFixer(t *testing.T) {
 		t.Fatalf("oldFixer state = %q, want %q", got, StateResolvedElsewhere)
 	}
 	if got := fixerState(t, f, newFixer); got != StateInQueue {
-		t.Fatalf("newFixer state = %q, want %q", got, StateInQueue)
+		t.Fatalf("newFixer state = %q, want %q", got, newFixer)
+	}
+}
+
+// An open fixer-main-* must not globally freeze unrelated ordinary items: when a fixer
+// is open (queued or running), ordinary items continue dispatching onto available lanes,
+// and the fixer still dispatches with priority.
+func TestOrdinaryItemsDispatchWhileTrunkFixerOpen(t *testing.T) {
+	f, l, fixer, _ := fixerRoutingFixture(t)
+
+	// When the fixer is queued alongside ordinary items, the fixer dispatches first
+	// and ordinary items also dispatch onto remaining available lanes.
+	decisions := mustPlan(t, l)
+	byItem := map[string]Decision{}
+	for _, p := range decisions {
+		byItem[p.decision.ItemID] = p.decision
+	}
+	if d := byItem[fixer]; d.Action != ActionDispatch {
+		t.Fatalf("queued fixer decision = %+v, want dispatch", d)
+	}
+	if d := byItem["item-declared"]; d.Action != ActionDispatch {
+		t.Fatalf("item-declared decision while fixer queued = %+v, want dispatch (not %s)", d, d.Reason)
+	}
+
+	// Simulate the fixer actively running on an express lane while ordinary items
+	// remain queued: ordinary items still dispatch onto available ordinary lanes.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES(?, ?, 'desk-trunk-fixer', 'fixture', 'running', ?, 0)`, "run-"+fixer+"-a1", fixer, l.cfg.Now().UnixMilli())
+		return err
+	})
+	for _, id := range []string{"item-declared", "item-spare"} {
+		d := planFor(t, l, id)
+		if d.Action != ActionDispatch {
+			t.Fatalf("%s decision while fixer running = %+v, want dispatch (not %s)", id, d, d.Reason)
+		}
 	}
 }
