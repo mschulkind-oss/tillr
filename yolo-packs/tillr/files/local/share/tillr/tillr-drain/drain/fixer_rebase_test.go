@@ -237,3 +237,34 @@ func TestARetainedLaneFromASettlementStepIsTheLanesStop(t *testing.T) {
 		t.Fatal("a store failure was dropped")
 	}
 }
+
+// A trunk fixer whose changed files do not overlap the commits that landed on main
+// since its base is not rebased before gating: Trunk.Squash three-way merges it after
+// its gate passes, avoiding pre-gate rebase livelock on a busy trunk.
+func TestPreRebaseFixerSkipsRebaseWhenTrunkChangesAreDisjoint(t *testing.T) {
+	ctx := context.Background()
+	f, l, fixer, red := fixerRoutingFixture(t)
+	report := &strings.Builder{}
+	l.cfg.Report = report
+	lane := l.laneTarget("lane-1")
+	runGit(t, lane, "reset", "-q", "--hard", red)
+	writeForkFile(t, filepath.Join(lane, "fixer.txt"), "the fixer's edit\n")
+	runGit(t, lane, "add", "fixer.txt")
+	runGit(t, lane, "commit", "-qm", "fixer edits fixer.txt")
+	head := runGit(t, lane, "rev-parse", "HEAD")
+
+	// Land a disjoint file on trunk while the fixer is ready to gate.
+	writeForkFile(t, filepath.Join(f.root, "unrelated.txt"), "unrelated trunk landing\n")
+	runGit(t, f.root, "add", "unrelated.txt")
+	runGit(t, f.root, "commit", "-qm", "unrelated trunk landing")
+
+	c := Candidate{ItemID: fixer, LaneID: "lane-1", RunID: "run-fixer-1", Worktree: lane, BaseSHA: red, HeadSHA: head}
+	got, err := l.preRebaseFixer(ctx, c)
+	if err != nil {
+		t.Fatalf("preRebaseFixer failed on disjoint trunk move: %v", err)
+	}
+	if got.BaseSHA != red || got.HeadSHA != head {
+		t.Fatalf("preRebaseFixer rebased disjoint fixer: base %s->%s head %s->%s", red, got.BaseSHA, head, got.HeadSHA)
+	}
+	assertLaneClean(t, lane, head)
+}

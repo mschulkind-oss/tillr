@@ -2263,6 +2263,12 @@ func (l *Loop) preRebaseFixer(ctx context.Context, candidate Candidate) (Candida
 	if mainSHA == "" || mainSHA == candidate.BaseSHA {
 		return candidate, nil
 	}
+	if candidate.BaseSHA != "" && candidate.HeadSHA != "" {
+		overlap, err := l.fixerPathsOverlapTrunk(ctx, candidate.Worktree, candidate.BaseSHA, candidate.HeadSHA, mainSHA)
+		if err == nil && !overlap {
+			return candidate, nil
+		}
+	}
 	if _, err := l.git(ctx, candidate.Worktree, "rebase", mainSHA); err != nil {
 		return candidate, l.abortFixerRebase(ctx, candidate, mainSHA, err)
 	}
@@ -2289,6 +2295,34 @@ func (l *Loop) preRebaseFixer(ctx context.Context, candidate Candidate) (Candida
 	l.reportf("loop: pre-rebased %s onto %s so the gated tree is the landed tree\n",
 		candidate.ItemID, shortSHA(mainSHA))
 	return candidate, nil
+}
+
+// fixerPathsOverlapTrunk reports whether any file changed in base..head also changed
+// in base..mainSHA. When disjoint, preRebaseFixer skips rebasing so a busy trunk does
+// not livelock the fixer before gating; Trunk.Squash three-way merges it after gate pass.
+func (l *Loop) fixerPathsOverlapTrunk(ctx context.Context, worktree, baseSHA, headSHA, mainSHA string) (bool, error) {
+	candOut, err := l.git(ctx, worktree, "diff", "--name-only", baseSHA+".."+headSHA)
+	if err != nil {
+		return true, err
+	}
+	trunkOut, err := l.git(ctx, l.cfg.Root, "diff", "--name-only", baseSHA+".."+mainSHA)
+	if err != nil {
+		return true, err
+	}
+	candPaths := make(map[string]struct{})
+	for _, p := range strings.Split(candOut, "\n") {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			candPaths[p] = struct{}{}
+		}
+	}
+	for _, p := range strings.Split(trunkOut, "\n") {
+		p = strings.TrimSpace(p)
+		if _, ok := candPaths[p]; ok {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // retitleIntermittentFixer rewrites a live intermittent fixer's commit message so the
