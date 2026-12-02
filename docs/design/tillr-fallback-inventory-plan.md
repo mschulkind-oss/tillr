@@ -3,7 +3,7 @@ title: "Companion implementation plan for the fallback inventory"
 status: accepted
 stage: DECIDED
 planning-actions: none
-updated: 2026-11-28
+updated: 2026-12-02
 tags:
   - tillr
   - drain
@@ -11,8 +11,8 @@ tags:
   - gate
   - fallbacks
   - plan
-summary: "Concrete task graph and per-step question holds for docs/design/tillr-fallback-inventory.md, letting the 12 question-independent remove slices build immediately while holding the 10 question-dependent tasks on OQ-FB1 to OQ-FB8, OQ-JL5, and OQ-PR19."
-next: "Build the unheld remove tasks starting with orphan-run-lost, pi-agent-dir-and-roots, and gate-watchdog-unavailable-error; release held tasks as OQ-FB1 to OQ-FB8, OQ-JL5, and OQ-PR19 are answered."
+summary: "Concrete task graph and per-step question holds for docs/design/tillr-fallback-inventory.md. Eleven of the twelve original remove slices have landed on HEAD (ending-protocol-pinning was reverted in 6a805440 and remains owed), OQ-FB1 to OQ-FB8 and OQ-JL5 are settled and their nine tasks released, and only heavy-second-stall-policy still waits on OQ-PR19."
+next: "Build ending-protocol-pinning (reverted in 6a805440) and the nine newly unblocked tasks (declared-fresh-sessions, side-duty-failure-policy, broader-verification-policy, cli-documented-defaults, gate-stall-detector-config, pi-settled-idle-policy, pi-harness-series-build, orphan-same-session-continuation, escalation-target-missing-hold); release heavy-second-stall-policy once OQ-PR19 is answered."
 depends-on:
   - ./tillr-fallback-inventory.md
   - ./tillr-judge-and-lifecycle.md
@@ -22,16 +22,17 @@ depends-on:
 
 # Companion implementation plan for the fallback inventory
 
-**Design stamped at:** ade8a19581fae3314bb62545efc76cedb94a31fd
+**Design stamped at:** 3cb3d5b4498bb03f867068e5c5913307ab7ea812
 
-This companion plan stages the work in [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) ([`D-FB1`](./tillr-fallback-inventory.md#D-FB1) to [`D-FB6`](./tillr-fallback-inventory.md#D-FB6)) into concrete build tasks under [per-step question holds](./tillr-per-step-question-holds.md). The twelve tasks covering question-independent **Remove** rulings carry `Waits on questions: none` so the drain dispatches them immediately — ordered so the three highest-frequency modules (`tools/tillr-drain`, `tools/tillr-run`, and `tools/tillr-gate`) start in parallel without file collisions — while the ten tasks whose shape depends on [`OQ-FB1`](./tillr-fallback-inventory.md#OQ-FB1)–[`OQ-FB8`](./tillr-fallback-inventory.md#OQ-FB8), [`OQ-JL5`](./tillr-judge-and-lifecycle.md#OQ-JL5), or [`OQ-PR19`](../tillr/decision-provenance-review.md#OQ-PR19) wait on their specific open question.
+This companion plan stages the work in [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) ([`D-FB1`](./tillr-fallback-inventory.md#D-FB1) to [`D-FB6`](./tillr-fallback-inventory.md#D-FB6)) into concrete build tasks under [per-step question holds](./tillr-per-step-question-holds.md). Following the open-question-gate rulings in `c52263be` ([`OQ-FB1`](./tillr-fallback-inventory.md#OQ-FB1)–[`OQ-FB8`](./tillr-fallback-inventory.md#OQ-FB8)) and `6b4b896e` ([`OQ-JL5`](./tillr-judge-and-lifecycle.md#OQ-JL5)), twenty-one tasks carry `Waits on questions: none` — eleven of the original twelve remove slices have already landed on `HEAD`, `ending-protocol-pinning` was reverted in `6a805440` and remains owed, and the nine newly settled tasks are released with concrete criteria — while `heavy-second-stall-policy` continues to wait on [`OQ-PR19`](../tillr/decision-provenance-review.md#OQ-PR19).
 
 ## Already built or owned elsewhere on `HEAD`
 
 - **Model failover rows (`S2`, `B2`, `B3`, `B4`):** Removed under [`D-JL24`](./tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27) and `D-JL26`.
 - **Backends directory resolution (`R1`):** Built in `ee5d0f5ab3` (`run.ResolveBackendsDir` in `tools/tillr-run/run/adapter.go` refuses via `run.Externalf` when the backends directory cannot be resolved).
 - **Worker process priority and cross-run test-slot locks (`R8`, `G23`, `G24`):** Settled and removed in `7e896facad` and `606b43306d` under [`OQ-GTC1`](./gate-test-capacity.md#OQ-GTC1), [`OQ-GTC3`](./gate-test-capacity.md#OQ-GTC3), and [`D-GTC8`](./gate-test-capacity.md#D-GTC8).
-- **Worker `seat` obstacle escalation (`B5`):** Owned by task `seat-obstacle-policy` in [`tillr-judge-and-lifecycle-plan.md`](./tillr-judge-and-lifecycle-plan.md) waiting on [`OQ-JL5`](./tillr-judge-and-lifecycle.md#OQ-JL5); row `B6` (`escalation-target-missing` if escalation stays) is staged below under the same question.
+- **Landed remove slices from this plan (11 of 12):** `orphan-run-lost` (`eed5150f`), `pi-agent-dir-and-roots` (`9a49b279`), `gate-watchdog-unavailable-error` (`55855951`), `session-continuity-holds` (`757d5f54`), `trunk-proof-alarms` (`19df85dc`), `gate-and-heavy-unavailable-red` (`42244e96`), `run-and-adapter-refusals` (`89d20941`), `landing-and-candidate-guards` (`4ca0c824`), `store-and-git-read-errors` (`f7f84f30`), `preserved-work-and-lane-base-guards` (`9f9e8751`), and `remove-legacy-record-readers` (`c247c7bd`). Each landed slice is compatible with the settled [`OQ-FB1`](./tillr-fallback-inventory.md#OQ-FB1)–[`OQ-FB8`](./tillr-fallback-inventory.md#OQ-FB8) and [`OQ-JL5`](./tillr-judge-and-lifecycle.md#OQ-JL5) rulings; `ending-protocol-pinning` (`0a84d6bb`) was reverted in `6a805440` and still needs to land.
+- **Worker `seat` obstacle escalation (`B5`):** Owned by task `seat-obstacle-policy` in [`tillr-judge-and-lifecycle-plan.md`](./tillr-judge-and-lifecycle-plan.md), now settled to Option A (remove automatic `escalate` and route `seat` obstacles to the `design` seat) under [`OQ-JL5`](./tillr-judge-and-lifecycle.md#OQ-JL5) (`6b4b896e`); row `B6` is released below to delete the remaining escalation target lookup in `planner.firstBackend`.
 - **Over-long run ID digest pin (`D25`):** Stays in `tools/tillr-drain/internal/drainmodel/run_pin.go` (`PinRef`) until `D-JL17` bounds every run ID across emitters, as stated in row `D25` of [`tillr-fallback-inventory.md`](./tillr-fallback-inventory.md#3-the-inventory).
 
 ## Standing rules for every task
@@ -189,7 +190,7 @@ Implements the preserved-work and base **Remove** rows (`S17` to `S27`) of [`til
 
 - **Seat:** build
 - **After:** store-and-git-read-errors
-- **Scope:** `tools/tillr-drain/drain/preserved.go`, `tools/tillr-drain/drain/lane_base.go`, `tools/tillr-drain/holdrules/`
+- **Scope:** `tools/tillr-drain/drain/preserved.go`, `tools/tillr-drain/internal/lanepool/lane_base.go`, `tools/tillr-drain/holdrules/`
 - **Waits on questions:** none
 - **Criteria:**
   - **c1:** `baseInCheckout`, `preserveWorkFromBase`, and `snapshotWork` hold `preserve-failed` (mover: operator) on git errors reading the recorded base (`S17`) or missing lane fence files (`S18`), and an absent, unreadable, or unmerged staged index holds `preserve-incomplete` without resetting the lane (`S19`).
@@ -203,7 +204,7 @@ Implements class 8 (`D38`, `S9`, `S11` absent-table half, `S31`, `D23`, `D27`, `
 
 - **Seat:** build
 - **After:** preserved-work-and-lane-base-guards, run-and-adapter-refusals, gate-and-heavy-unavailable-red
-- **Scope:** `tools/tillr-drain/drain/start_version.go`, `tools/tillr-drain/drain/plan.go`, `tools/tillr-drain/internal/policy/quota_window.go`, `tools/tillr-drain/drain/retry_brief.go`, `tools/tillr-drain/drain/why.go`, `tools/tillr-drain/drain/lane_base.go`, `tools/tillr-drain/drain/worker_session.go`, `tools/tillr-drain/restart/restart.go`, `tools/tillr-drain/drain/loop.go`, `tools/tillr-drain/drain/retry_candidate.go`, `tools/tillr-drain/drain/trunk_lock.go`, `tools/tillr-run/run/read.go`, `tools/tillr-run/run/exec.go`, `tools/tillr-run/backends/pi/keep-going.ts`, `tools/tillr-gate/shadow.go`
+- **Scope:** `tools/tillr-drain/internal/docintake/start_version.go`, `tools/tillr-drain/drain/plan.go`, `tools/tillr-drain/internal/policy/quota_window.go`, `tools/tillr-drain/drain/retry_brief.go`, `tools/tillr-drain/drain/why.go`, `tools/tillr-drain/internal/lanepool/lane_base.go`, `tools/tillr-drain/drain/worker_session.go`, `tools/tillr-drain/restart/restart.go`, `tools/tillr-drain/drain/loop.go`, `tools/tillr-drain/drain/retry_candidate.go`, `tools/tillr-drain/drain/trunk_lock.go`, `tools/tillr-run/run/read.go`, `tools/tillr-run/run/exec.go`, `tools/tillr-run/backends/pi/keep-going.ts`, `tools/tillr-gate/shadow.go`
 - **Waits on questions:** none
 - **Criteria:**
   - **c1:** Every read-write and read-only face across `tillr-drain` and `tillr-run` refuses a store whose schema version is older than the binary, printing both versions (`D38`), and `nodeSourceAttempt` drops its absent-table fallback while still treating an absent row in the present table as `"this attempt"` (`S11`).
@@ -211,129 +212,120 @@ Implements class 8 (`D38`, `S9`, `S11` absent-table half, `S31`, `D23`, `D27`, `
   - **c3:** `keep-going.ts` drops the pre-`OBSTACLE:` `trunk-broken` footer reader (`P19`), `Request.effectiveNode` drops its `node_id` fallback (`R4`), and `tillr-gate` `tierOf` rejects registry entries with no declared tier (`G11`), with tests across `tillr-drain`, `tillr-run`, and `tillr-gate` plus `just format` and `just pack-sync`.
 - **Verify:** `go -C tools/tillr-drain test ./... && go -C tools/tillr-run test ./... && go -C tools/tillr-gate test ./...`
 
-### Task declared-fresh-sessions: Apply owner ruling on declared non-failure fresh sessions
+### Task declared-fresh-sessions: Enforce declared non-failure fresh sessions with explicit reason recording
 
-Implements [`OQ-FB1`](./tillr-fallback-inventory.md#OQ-FB1) across `S4`, `S8`, `B7`, and `R11`. Respect `TestArchitecture` in `tools/tillr-drain`: add no new domain `.go` file in `drain/`, keep `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, and keep `struct Loop` within its field and mutex ceilings.
+Implements settled [`OQ-FB1`](./tillr-fallback-inventory.md#OQ-FB1) (Option A) across `S4`, `S8`, `B7`, and `R11`. Respect `TestArchitecture` in `tools/tillr-drain`: add no new domain `.go` file in `drain/`, keep `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, and keep `struct Loop` within its field and mutex ceilings.
 
 - **Seat:** build
 - **After:** session-continuity-holds
 - **Scope:** `tools/tillr-drain/drain/designer.go`, `tools/tillr-drain/drain/worker_session.go`, `tools/tillr-drain/drain/plan.go`, `tools/tillr-drain/internal/runhistory/repeating_call.go`, `tools/tillr-drain/holdrules/`, `tools/tillr-run/run/pause.go`
-- **Waits on questions:**
-  - [`docs/design/tillr-fallback-inventory.md#OQ-FB1`](./tillr-fallback-inventory.md#OQ-FB1) — whether declared non-resume cases (`cannot-resume`, `seat-changed`, `lane-unavailable`, `repeating-call`) start a fresh session automatically or hold as `session-not-continuable`
+- **Waits on questions:** none
 - **Criteria:**
-  - **c1:** Carry out the owner's chosen option on [`OQ-FB1`](./tillr-fallback-inventory.md#OQ-FB1) across `chooseDesigner` (`S4`), `workerSessionReason` and `planner` (`S8`), `RepeatingRoute` (`B7`), and `prepareContinuationSession` (`R11`), either keeping declared fresh dispatches with explicit reason recording (Option A) or holding `session-not-continuable` for operator confirmation (Option B).
-  - **c2:** Update [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) rows `S4`, `S8`, `B7`, and `R11` to reflect the built ruling, with unit tests plus `just format` and `just pack-sync`.
+  - **c1:** Keep declared fresh-session dispatches under [`OQ-FB1`](./tillr-fallback-inventory.md#OQ-FB1) Option A across `chooseDesigner` (`S4`, `cannot-resume` / `seat-changed`), `workerSessionReason` and `planner` (`S8`, `seat-changed` / `lane-unavailable`), `RepeatingRoute` (`B7`, repeating-call exit), and `prepareContinuationSession` (`R11`, `cannot-resume`), passing the old transcript, worktree, and brief with explicit reason recording on every fresh dispatch.
+  - **c2:** Update [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) rows `S4`, `S8`, `B7`, `R11`, and the [`OQ-FB1`](./tillr-fallback-inventory.md#OQ-FB1) Built column to reflect the verified Option A behavior, with unit tests plus `just format` and `just pack-sync`.
 - **Verify:** `go -C tools/tillr-drain test ./internal/runhistory ./holdrules . -run 'TestArchitecture|Test.*Designer|Test.*WorkerSession|Test.*RepeatingCall' && go -C tools/tillr-run test ./run/...`
 
-### Task side-duty-failure-policy: Apply owner ruling on failed side duties, logs, traces, and usage reports
+### Task side-duty-failure-policy: Raise visible alarms when side duties, logs, traces, or usage reports fail
 
-Implements [`OQ-FB2`](./tillr-fallback-inventory.md#OQ-FB2) across `D10`, `D19`, `D34` (non-digest fields), `D35`, `P5`, `P6`, `P16`, `P25`, `R5`, `R6`, `R18`, `G9`, and `O3` (`R8` and `G24` having closed under [`OQ-GTC3`](./gate-test-capacity.md#OQ-GTC3) and [`OQ-GTC1`](./gate-test-capacity.md#OQ-GTC1)). Respect `TestArchitecture` in `tools/tillr-drain`: add no new domain `.go` file in `drain/`, keep `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, and keep `struct Loop` within its field and mutex ceilings.
+Implements settled [`OQ-FB2`](./tillr-fallback-inventory.md#OQ-FB2) (Option A) across `D10`, `D19`, `D34` (non-digest fields), `D35`, `P5`, `P6`, `P16`, `P25`, `R5`, `R6`, `R18`, `G9`, and `O3` (`R8` and `G24` having closed under [`OQ-GTC3`](./gate-test-capacity.md#OQ-GTC3) and [`OQ-GTC1`](./gate-test-capacity.md#OQ-GTC1)). Respect `TestArchitecture` in `tools/tillr-drain`: add no new domain `.go` file in `drain/`, keep `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, and keep `struct Loop` within its field and mutex ceilings.
 
 - **Seat:** build
 - **After:** trunk-proof-alarms, run-and-adapter-refusals, gate-watchdog-unavailable-error
 - **Scope:** `tools/tillr-drain/internal/gatespans/heavy_steps.go`, `tools/tillr-drain/drain/steps.go`, `tools/tillr-drain/drain/heavy_loop.go`, `tools/tillr-drain/drain/events.go`, `tools/tillr-drain/drain/build.go`, `tools/tillr-drain/drain/loop.go`, `tools/tillr-drain/alarms/`, `tools/tillr-run/backends/pi/pi-harness.sh`, `tools/tillr-run/backends/pi/run-pi`, `tools/tillr-run/backends/claude/run-claude`, `tools/tillr-run/backends/native/run-native`, `tools/tillr-run/extract/`, `tools/tillr-run/run/exec.go`, `tools/tillr-gate/watchdog.go`, `tools/tillr-roll/roll/failure.go`
-- **Waits on questions:**
-  - [`docs/design/tillr-fallback-inventory.md#OQ-FB2`](./tillr-fallback-inventory.md#OQ-FB2) — whether failed side duties raise a standing alarm while keeping finished work, fail the run/step, or stay recorded without an alarm
+- **Waits on questions:** none
 - **Criteria:**
-  - **c1:** Implement the owner's ruling on [`OQ-FB2`](./tillr-fallback-inventory.md#OQ-FB2) consistently across all thirteen active side-duty sites (`D10`, `D19`, `D34` non-digest metadata, `D35`, `P5`, `P6`, `P16`, `P25`, `R5`, `R6`, `R18`, `G9`, `O3`).
-  - **c2:** Update the corresponding rows in [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) and cover the chosen alarm or failure path with unit tests plus `just format` and `just pack-sync`.
+  - **c1:** Implement [`OQ-FB2`](./tillr-fallback-inventory.md#OQ-FB2) Option A consistently across all thirteen active side-duty sites (`D10`, `D19`, `D34` non-digest metadata, `D35`, `P5`, `P6`, `P16`, `P25`, `R5`, `R6`, `R18`, `G9`, `O3`): keep the finished work when a side duty (spend extraction, telemetry, trace, or auxiliary log) fails and raise a visible standing alarm naming the broken duty.
+  - **c2:** Update the corresponding rows and [`OQ-FB2`](./tillr-fallback-inventory.md#OQ-FB2) Built column in [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) and cover the alarm path with unit tests plus `just format` and `just pack-sync`.
 - **Verify:** `go -C tools/tillr-drain test ./alarms ./internal/gatespans . -run 'TestArchitecture|Test.*Heavy|Test.*Gate' && go -C tools/tillr-run test ./... && go -C tools/tillr-gate test ./... && go -C tools/tillr-roll test ./...`
 
-### Task broader-verification-policy: Apply owner ruling on broader verification and copy substitutes
+### Task broader-verification-policy: Emit one diagnostic line on broader verification and copy substitutes
 
-Implements [`OQ-FB3`](./tillr-fallback-inventory.md#OQ-FB3) across `D8`, `D9` (conflicting revert half), `D15`, `D20`, `D29`, `P12`, `G13`, and `O4`. Respect `TestArchitecture` in `tools/tillr-drain`: add no new domain `.go` file in `drain/`, keep `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, and keep `struct Loop` within its field and mutex ceilings.
+Implements settled [`OQ-FB3`](./tillr-fallback-inventory.md#OQ-FB3) (Option A) across `D8`, `D9` (conflicting revert half), `D15`, `D20`, `D29`, `P12`, `G13`, and `O4`. Respect `TestArchitecture` in `tools/tillr-drain`: add no new domain `.go` file in `drain/`, keep `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, and keep `struct Loop` within its field and mutex ceilings.
 
 - **Seat:** build
 - **After:** trunk-proof-alarms, pi-agent-dir-and-roots, gate-and-heavy-unavailable-red
 - **Scope:** `tools/tillr-drain/heavyrun/heavy.go`, `tools/tillr-drain/heavyrun/heavy_progress.go`, `tools/tillr-drain/drain/trunk.go`, `tools/tillr-drain/drain/heavy_revert.go`, `tools/tillr-drain/drain/steps.go`, `tools/tillr-run/pihelper/build_agent_dir.go`, `tools/tillr-gate/goenvmemory.go`, `tools/gate/change_common.go`, `tools/tillr-roll/roll/roll.go`
-- **Waits on questions:**
-  - [`docs/design/tillr-fallback-inventory.md#OQ-FB3`](./tillr-fallback-inventory.md#OQ-FB3) — whether unreadable caches, conflicting reverts, or missing culprit/base inputs print a single diagnostic line and run the broader check or halt on error
+- **Waits on questions:** none
 - **Criteria:**
-  - **c1:** Implement the owner's ruling on [`OQ-FB3`](./tillr-fallback-inventory.md#OQ-FB3) across `D8`, `D9` (conflict branch), `D15`, `D20`, `D29`, `P12`, `G13`, and `O4` — either emitting a single explicit diagnostic line naming the unreadable input and broader substitute (Option A) or halting the step on error (Option B).
-  - **c2:** Update the corresponding rows in [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) and cover each site with unit tests plus `just format` and `just pack-sync`.
+  - **c1:** Implement [`OQ-FB3`](./tillr-fallback-inventory.md#OQ-FB3) Option A across `D8`, `D9` (conflict branch), `D15`, `D20`, `D29`, `P12`, `G13`, and `O4`: when a narrow optimization (cache read, narrow diff scope, culprit attribution, clean revert, or hardlink) cannot be used, run the broader/safer check or copy and emit a single explicit diagnostic line naming the unreadable input or conflict and the broader substitute.
+  - **c2:** Update the corresponding rows and [`OQ-FB3`](./tillr-fallback-inventory.md#OQ-FB3) Built column in [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) and cover each site with unit tests plus `just format` and `just pack-sync`.
 - **Verify:** `go -C tools/tillr-drain test ./heavyrun . -run 'TestArchitecture|Test.*Heavy|Test.*Revert|Test.*Culprit' && go -C tools/tillr-run test ./pihelper/... && go -C tools/tillr-gate test ./... && go -C tools/gate test ./... && go -C tools/tillr-roll test ./...`
 
-### Task cli-documented-defaults: Apply owner ruling on documented CLI defaults for hand invocations
+### Task cli-documented-defaults: Keep documented CLI defaults for hand invocations while requiring explicit inter-process paths
 
-Implements [`OQ-FB4`](./tillr-fallback-inventory.md#OQ-FB4) across `S30`, `B1`, `D36`, `P15` (omitted-option half), and `R14` (`G23` having been deleted under [`OQ-GTC1`](./gate-test-capacity.md#OQ-GTC1)). Respect `TestArchitecture` in `tools/tillr-drain`: add no new domain `.go` file in `drain/`, keep `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, and keep `struct Loop` within its field and mutex ceilings.
+Implements settled [`OQ-FB4`](./tillr-fallback-inventory.md#OQ-FB4) (Option C) across `S30`, `B1`, `D36`, `P15` (omitted-option half), and `R14` (`G23` having been deleted under [`OQ-GTC1`](./gate-test-capacity.md#OQ-GTC1)). Respect `TestArchitecture` in `tools/tillr-drain`: add no new domain `.go` file in `drain/`, keep `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, and keep `struct Loop` within its field and mutex ceilings.
 
 - **Seat:** build
 - **After:** pi-agent-dir-and-roots, run-and-adapter-refusals
 - **Scope:** `tools/tillr-drain/main.go`, `tools/tillr-drain/drain/loop.go`, `tools/tillr-drain/internal/gatespans/heavy_steps.go`, `tools/tillr-drain/internal/policy/policy.go`, `tools/tillr-drain/restart/restart.go`, `tools/tillr-run/main.go`, `tools/tillr-run/run/exec.go`, `tools/tillr-run/backends/`, `tools/tillr-run/pihelper/`, `tools/tillr-run/claude/quota.go`
-- **Waits on questions:**
-  - [`docs/design/tillr-fallback-inventory.md#OQ-FB4`](./tillr-fallback-inventory.md#OQ-FB4) — whether tools invoked by hand may fill omitted options from documented help defaults, must require every option, or require explicit coordination paths only where two processes share state
+- **Waits on questions:** none
 - **Criteria:**
-  - **c1:** Implement the owner's ruling on [`OQ-FB4`](./tillr-fallback-inventory.md#OQ-FB4) across `S30`, `B1`, `D36`, `P15` (omitted options), and `R14`, keeping drain-started run refusals (`P2`, `P8`, `P14`) enforced regardless of hand-invocation defaults.
-  - **c2:** Verify `--help` texts and [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) match the implemented option behavior, with unit tests plus `just format` and `just pack-sync`.
+  - **c1:** Implement [`OQ-FB4`](./tillr-fallback-inventory.md#OQ-FB4) Option C across `S30`, `B1`, `D36`, `P15` (omitted options), and `R14`: keep documented `--help` defaults for human-invoked CLI flags while requiring explicit passing of paths and settings shared across coordinating processes (keeping drain-started run refusals `P2`, `P8`, `P14` enforced).
+  - **c2:** Verify `--help` texts and [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) (including the [`OQ-FB4`](./tillr-fallback-inventory.md#OQ-FB4) Built column) match the implemented option behavior, with unit tests plus `just format` and `just pack-sync`.
 - **Verify:** `go -C tools/tillr-drain test ./restart ./internal/policy ./internal/gatespans . -run 'TestArchitecture|Test.*Loop|Test.*Policy|Test.*Restart' && go -C tools/tillr-run test ./...`
 
-### Task gate-stall-detector-config: Declare or enforce the gate's CPU stall detector
+### Task gate-stall-detector-config: Declare /proc process accounting explicitly as the gate's CPU stall detector
 
-Implements [`OQ-FB5`](./tillr-fallback-inventory.md#OQ-FB5) for row `G7`.
+Implements settled [`OQ-FB5`](./tillr-fallback-inventory.md#OQ-FB5) (Option A) for row `G7`.
 
 - **Seat:** build
 - **After:** gate-watchdog-unavailable-error
 - **Scope:** `tools/tillr-gate/cpu_linux.go`, `tools/tillr-gate/watchdog.go`, `tools/tillr-gate/main.go`
-- **Waits on questions:**
-  - [`docs/design/tillr-fallback-inventory.md#OQ-FB5`](./tillr-fallback-inventory.md#OQ-FB5) — whether Linux `/proc` process accounting is declared explicitly as this machine's stall detector or removed in favor of kernel `perf_event_open` permission
+- **Waits on questions:** none
 - **Criteria:**
-  - **c1:** Carry out the owner's ruling on [`OQ-FB5`](./tillr-fallback-inventory.md#OQ-FB5): under Option A, configure the machine's CPU stall detector explicitly (`process-accounting` vs `task-clock`) so `startWithTaskClock` no longer probes and falls back at runtime and any failure of the declared detector errors; under Option B, remove `processSampler` so refused kernel counters error directly.
-  - **c2:** Update [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) row `G7` and [`docs/reference/gate.md`](../reference/gate.md#budgets-and-the-stall-watchdog), covered by unit tests in `tools/tillr-gate` plus `just format` and `just pack-sync`.
+  - **c1:** Implement [`OQ-FB5`](./tillr-fallback-inventory.md#OQ-FB5) Option A in `tools/tillr-gate`: configure the machine's CPU stall detector explicitly (`process-accounting` vs `task-clock`) so `startWithTaskClock` no longer probes and falls back at runtime, declaring `/proc` process accounting where the jail refuses kernel CPU counters and failing loudly if the declared detector fails.
+  - **c2:** Update [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) row `G7` (and [`OQ-FB5`](./tillr-fallback-inventory.md#OQ-FB5) Built column) and [`docs/reference/gate.md`](../reference/gate.md#budgets-and-the-stall-watchdog), covered by unit tests in `tools/tillr-gate` plus `just format` and `just pack-sync`.
 - **Verify:** `go -C tools/tillr-gate test ./... -run 'TestWatchdog|TestProcessGroup|TestAccounted'`
 
-### Task pi-settled-idle-policy: Apply owner ruling on pi processes that fail to exit after settling
+### Task pi-settled-idle-policy: Terminate settled pi processes that fail to exit and raise a standing alarm
 
-Implements [`OQ-FB6`](./tillr-fallback-inventory.md#OQ-FB6) for row `P22`. Respect `TestArchitecture` in `tools/tillr-drain` if drain settlement or alarms are touched: add no new domain `.go` file in `drain/`, keep `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, and keep `struct Loop` within its field and mutex ceilings.
+Implements settled [`OQ-FB6`](./tillr-fallback-inventory.md#OQ-FB6) (Option A) for row `P22`. Respect `TestArchitecture` in `tools/tillr-drain` if drain settlement or alarms are touched: add no new domain `.go` file in `drain/`, keep `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, and keep `struct Loop` within its field and mutex ceilings.
 
 - **Seat:** build
 - **After:** run-and-adapter-refusals
 - **Scope:** `tools/tillr-run/pihelper/stop_at_gap.go`, `tools/tillr-drain/alarms/`, `tools/tillr-drain/drain/pass.go`
-- **Waits on questions:**
-  - [`docs/design/tillr-fallback-inventory.md#OQ-FB6`](./tillr-fallback-inventory.md#OQ-FB6) — whether `settled-idle` runs raise a standing alarm while counting proved-settled work, fail the run, or stay recorded without an alarm
+- **Waits on questions:** none
 - **Criteria:**
-  - **c1:** Implement the owner's ruling on [`OQ-FB6`](./tillr-fallback-inventory.md#OQ-FB6) for `EndSettled` and `EndParked` (`P22`) and their drain settlement path (Option A standing alarm cleared when a run exits cleanly, Option B failed run, or Option C no change).
-  - **c2:** Update row `P22` in [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) and cover the behavior with tests in `tools/tillr-run` and `tools/tillr-drain` plus `just format` and `just pack-sync`.
+  - **c1:** Implement [`OQ-FB6`](./tillr-fallback-inventory.md#OQ-FB6) Option A for `EndSettled` and `EndParked` (`P22`) and their drain settlement path: terminate `pi` after proving completion, count the finished work, and raise a standing alarm naming the `pi` exit defect (cleared when a run exits cleanly).
+  - **c2:** Update row `P22` and the [`OQ-FB6`](./tillr-fallback-inventory.md#OQ-FB6) Built column in [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) and cover the behavior with tests in `tools/tillr-run` and `tools/tillr-drain` plus `just format` and `just pack-sync`.
 - **Verify:** `go -C tools/tillr-run test ./pihelper/... && go -C tools/tillr-drain test ./alarms . -run 'TestArchitecture|Test.*Settled'`
 
-### Task pi-harness-series-build: Apply owner ruling on removing or labelling PATH pi fallback
+### Task pi-harness-series-build: Record exact PATH pi binary path and version identity until verified series builds cover runs
 
-Implements [`OQ-FB7`](./tillr-fallback-inventory.md#OQ-FB7) for row `P1`.
+Implements settled [`OQ-FB7`](./tillr-fallback-inventory.md#OQ-FB7) (Option A) for row `P1`.
 
 - **Seat:** build
 - **After:** pi-agent-dir-and-roots
 - **Scope:** `tools/tillr-run/backends/pi/pi-harness.sh`
-- **Waits on questions:**
-  - [`docs/design/tillr-fallback-inventory.md#OQ-FB7`](./tillr-fallback-inventory.md#OQ-FB7) — whether `pi` on `PATH` stays with exact build identity recorded until verified series builds exist or refuses `pi-build-missing` immediately
+- **Waits on questions:** none
 - **Criteria:**
-  - **c1:** Carry out the owner's ruling on [`OQ-FB7`](./tillr-fallback-inventory.md#OQ-FB7) in `pi_resolve_harness` (`P1`): under Option A, record the exact binary path and version identity instead of bare `"installed"` until verified series builds cover runs; under Option B, remove the `current.json` and `PATH` fallbacks immediately and refuse `pi-build-missing` with the build command.
-  - **c2:** Update row `P1` in [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) and cover `pi_resolve_harness` with adapter tests in `tools/tillr-run` plus `just format` and `just pack-sync`.
+  - **c1:** Implement [`OQ-FB7`](./tillr-fallback-inventory.md#OQ-FB7) Option A in `pi_resolve_harness` (`P1`): keep `pi` on `PATH` until a verified per-series build exists for every run, recording the exact binary path and build/version identity instead of bare `"installed"`.
+  - **c2:** Update row `P1` and the [`OQ-FB7`](./tillr-fallback-inventory.md#OQ-FB7) Built column in [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) and cover `pi_resolve_harness` with adapter tests in `tools/tillr-run` plus `just format` and `just pack-sync`.
 - **Verify:** `go -C tools/tillr-run test ./...`
 
-### Task orphan-same-session-continuation: Apply owner ruling on continuing interrupted runs in their recorded session
+### Task orphan-same-session-continuation: Continue interrupted runs in their recorded session with explicit provenance
 
-Implements [`OQ-FB8`](./tillr-fallback-inventory.md#OQ-FB8) across `S15`, `S16`, `R10`, and in-progress examination recovery in `X3`. Respect `TestArchitecture` in `tools/tillr-drain`: add no new domain `.go` file in `drain/`, keep `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, and keep `struct Loop` within its field and mutex ceilings.
+Implements settled [`OQ-FB8`](./tillr-fallback-inventory.md#OQ-FB8) (Option A) across `S15`, `S16`, `R10`, and in-progress examination recovery in `X3`. Respect `TestArchitecture` in `tools/tillr-drain`: add no new domain `.go` file in `drain/`, keep `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, and keep `struct Loop` within its field and mutex ceilings.
 
 - **Seat:** build
 - **After:** orphan-run-lost
 - **Scope:** `tools/tillr-drain/internal/procguard/orphan.go`, `tools/tillr-drain/drain/pass.go`, `tools/tillr-drain/drain/parallel_restart.go`, `tools/tillr-drain/holdrules/`, `tools/tillr-run/run/pause.go`
-- **Waits on questions:**
-  - [`docs/design/tillr-fallback-inventory.md#OQ-FB8`](./tillr-fallback-inventory.md#OQ-FB8) — whether an interrupted run whose session ID, brief, and worktree all match continues automatically with recorded interruption provenance or holds as `run-lost`
+- **Waits on questions:** none
 - **Criteria:**
-  - **c1:** Implement the owner's ruling on [`OQ-FB8`](./tillr-fallback-inventory.md#OQ-FB8) across `ReclaimOrphanedResume` (`S15`), `HasInterruptedWorkflowSession` (`S16`), `prepareContinuationSession` (`R10`), and in-progress examination recovery in `ReclaimStuckLease` (`X3`) — either recording interrupted-and-continued provenance when session, brief, and worktree match (Option A) or holding `run-lost` for operator confirmation (Option B).
-  - **c2:** Update rows `S15`, `S16`, `R10`, and `X3` in [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) and cover the behavior with tests in `tools/tillr-drain` and `tools/tillr-run` plus `just format` and `just pack-sync`.
+  - **c1:** Implement [`OQ-FB8`](./tillr-fallback-inventory.md#OQ-FB8) Option A across `ReclaimOrphanedResume` (`S15`), `HasInterruptedWorkflowSession` (`S16`), `prepareContinuationSession` (`R10`), and in-progress examination recovery in `ReclaimStuckLease` (`X3`): continue an orphaned run in its own recorded session when session ID, brief, and worktree all match, recording explicit interrupted-and-continued provenance.
+  - **c2:** Update rows `S15`, `S16`, `R10`, `X3`, and the [`OQ-FB8`](./tillr-fallback-inventory.md#OQ-FB8) Built column in [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) and cover the behavior with tests in `tools/tillr-drain` and `tools/tillr-run` plus `just format` and `just pack-sync`.
 - **Verify:** `go -C tools/tillr-drain test ./internal/procguard ./holdrules . -run 'TestArchitecture|Test.*Orphan|Test.*Reclaim' && go -C tools/tillr-run test ./run/...`
 
-### Task escalation-target-missing-hold: Hold when a recorded escalation target is absent from policy
+### Task escalation-target-missing-hold: Remove remaining escalation target lookup in planner.firstBackend
 
-Implements row `B6` once [`OQ-JL5`](./tillr-judge-and-lifecycle.md#OQ-JL5) settles `B5` (whose primary `seat` obstacle route is owned by `seat-obstacle-policy` in [`tillr-judge-and-lifecycle-plan.md`](./tillr-judge-and-lifecycle-plan.md)). Respect `TestArchitecture` in `tools/tillr-drain`: add no new domain `.go` file in `drain/`, keep `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, and keep `struct Loop` within its field and mutex ceilings.
+Implements row `B6` under settled [`OQ-JL5`](./tillr-judge-and-lifecycle.md#OQ-JL5) (Option A — stop automatic escalation to a stronger model on a `seat` obstacle and route to the `design` seat instead; primary `seat` obstacle routing is owned by `seat-obstacle-policy` in [`tillr-judge-and-lifecycle-plan.md`](./tillr-judge-and-lifecycle-plan.md)). Respect `TestArchitecture` in `tools/tillr-drain`: add no new domain `.go` file in `drain/`, keep `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, and keep `struct Loop` within its field and mutex ceilings.
 
 - **Seat:** build
 - **After:** store-and-git-read-errors
 - **Scope:** `tools/tillr-drain/drain/plan.go`, `tools/tillr-drain/holdrules/`
-- **Waits on questions:**
-  - [`docs/design/tillr-judge-and-lifecycle.md#OQ-JL5`](./tillr-judge-and-lifecycle.md#OQ-JL5) — whether seat escalation stays in the policy (`B6` holds `escalation-target-missing`) or is deleted altogether
+- **Waits on questions:** none
 - **Criteria:**
-  - **c1:** If [`OQ-JL5`](./tillr-judge-and-lifecycle.md#OQ-JL5) retains `escalate`, `planner.firstBackend` (`B6`) holds the item as `escalation-target-missing` (mover: operator) when a recorded escalation target is not named by the loaded policy instead of ignoring the escalation; if [`OQ-JL5`](./tillr-judge-and-lifecycle.md#OQ-JL5) removes `escalate`, delete the remaining escalation target lookup in `planner.firstBackend`.
+  - **c1:** Because [`OQ-JL5`](./tillr-judge-and-lifecycle.md#OQ-JL5) settled on Option A (removing automatic `escalate`), delete the remaining escalation target lookup (`p.escalated`, `readEscalationsForItems`, `escalatedBackend`) in `planner.firstBackend` (`B6`, `tools/tillr-drain/drain/plan.go`) so missing escalation targets can no longer be silently ignored or routed around.
   - **c2:** Update row `B6` in [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) and cover `planner.firstBackend` with unit tests plus `just format` and `just pack-sync`.
 - **Verify:** `go -C tools/tillr-drain test ./holdrules . -run 'TestArchitecture|Test.*Escalation|Test.*FirstBackend'`
 
