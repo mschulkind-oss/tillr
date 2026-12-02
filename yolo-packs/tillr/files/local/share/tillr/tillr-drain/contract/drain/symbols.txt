@@ -13,6 +13,7 @@ CheckWorkflows
 ClearItemFaultHoldBy
 CommandOnlyWorkflows
 Compare
+ComparePlain
 DefaultBackoffBase
 DefaultFallbackPollInterval
 DefaultFixerGateProgram
@@ -42,6 +43,8 @@ Once
 ParseProfileList
 Pass
 PassKind
+PlainBoundary
+PlainBoundarySpec
 Plan
 Policy
 ProbeBackend
@@ -89,6 +92,7 @@ StopExitCode
 StopOperatorStop
 SweepRefs
 TakeBoundary
+TakePlainBoundary
 TrunkRef
 Usagef
 VantageQuestions

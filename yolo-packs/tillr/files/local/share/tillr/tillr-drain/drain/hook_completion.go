@@ -203,6 +203,32 @@ func (l *Loop) settleHookGroup(ctx context.Context, work *pendingWork, result *L
 	if paused {
 		return laneOutcome{err: l.markExamined(ctx, d)}
 	}
+	if l.nonLanding && d.RunRequest != nil && len(nodes) > 0 && !isParallelWriterDecision(nodes[0]) {
+		target := l.plainWorkingTarget(d)
+		violations, restored, err := l.checkPlainReadOnlyTarget(ctx, d.RunRequest.RunID, target)
+		if err != nil {
+			return laneOutcome{err: err}
+		}
+		if len(violations) > 0 {
+			for _, node := range nodes {
+				if err := l.nodeOutcome(ctx, node, "refused"); err != nil {
+					return laneOutcome{err: err}
+				}
+			}
+			detail := fmt.Sprintf("%s: parallel read_only group violated its worktree boundary (%s)", ScopeEscape, violations[0].Detail)
+			if !restored {
+				detail += " (restore failed)"
+			}
+			c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: d.RunRequest.RunID, Worktree: target, RefusalDetail: detail}
+			if err := l.refuse(ctx, c, result, RefusalFence); err != nil {
+				return laneOutcome{err: err}
+			}
+			if stop := l.abandon(ctx, d.LaneID, d.RunRequest.RunID, "", detail); stop != "" {
+				return laneOutcome{err: retainedAfter(d.LaneID, stop)}
+			}
+			return laneOutcome{err: l.markExamined(ctx, d)}
+		}
+	}
 	outcome := l.settleHook(ctx, d, result)
 	if terminal := asItemTerminal(outcome.err); terminal != nil {
 		outcome.err = l.settleTerminalItem(ctx, work, terminal)

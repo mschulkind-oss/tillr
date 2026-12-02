@@ -733,6 +733,51 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		base = stagedBase
 	}
 	target := l.nodeTarget(d)
+	if l.nonLanding {
+		target = l.plainWorkingTarget(d)
+		if effectiveAccess == "read_only" {
+			violations, restored, err := l.checkPlainReadOnlyTarget(ctx, rec.RunID, target)
+			if err != nil {
+				return true, err
+			}
+			if len(violations) > 0 {
+				if err := l.nodeOutcome(ctx, d, "refused"); err != nil {
+					return true, err
+				}
+				detail := fmt.Sprintf("%s: node %s violated its read_only worktree boundary (%s)", ScopeEscape, stage.ID, violations[0].Detail)
+				if !restored {
+					detail += " (restore failed)"
+				}
+				c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: base, RefusalDetail: detail}
+				if err := l.refuse(ctx, c, result, RefusalFence); err != nil {
+					return true, err
+				}
+				if stop := l.abandon(ctx, d.LaneID, rec.RunID, "", "workflow node violated its worktree boundary: "+stage.ID); stop != "" {
+					return true, retainedAfter(d.LaneID, stop)
+				}
+				return true, l.markExamined(ctx, d)
+			}
+		} else if effectiveAccess == "write" {
+			detail, err := l.checkPlainWriteTarget(ctx, rec.RunID, target, stage.WriteScope.Paths)
+			if err != nil {
+				return true, err
+			}
+			if detail != "" {
+				if err := l.nodeOutcome(ctx, d, "refused"); err != nil {
+					return true, err
+				}
+				refDetail := "node " + stage.ID + ": " + detail
+				c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: base, RefusalDetail: refDetail}
+				if err := l.refuse(ctx, c, result, RefusalFence); err != nil {
+					return true, err
+				}
+				if stop := l.abandon(ctx, d.LaneID, rec.RunID, "", refDetail); stop != "" {
+					return true, retainedAfter(d.LaneID, stop)
+				}
+				return true, l.markExamined(ctx, d)
+			}
+		}
+	}
 	var head, nodeBase, dirty string
 	if !l.nonLanding {
 		head, err = l.revParse(ctx, target, "HEAD")
@@ -1987,4 +2032,92 @@ func (l *Loop) settleConflictAnswerContradiction(ctx context.Context, d Decision
 		return retainedAfter(d.LaneID, stop)
 	}
 	return l.markExamined(ctx, d)
+}
+
+func (l *Loop) plainLaneWorkingTarget(laneID, workingDir string) string {
+	if workingDir != "" && !filepath.IsAbs(workingDir) && !strings.Contains(workingDir, "..") {
+		return filepath.Join(l.laneDirPath(laneID), workingDir)
+	}
+	return filepath.Join(l.laneDirPath(laneID), PlainDir)
+}
+
+func (l *Loop) plainWorkingTarget(d Decision) string {
+	if d.RunRequest != nil {
+		return l.plainLaneWorkingTarget(d.LaneID, d.RunRequest.WorkingDir)
+	}
+	return l.plainLaneWorkingTarget(d.LaneID, PlainDir)
+}
+
+func (l *Loop) snapshotPlainTargetBefore(ctx context.Context, runID, targetDir string, backup bool) error {
+	if !l.nonLanding || l.cfg.Root == "" || runID == "" || targetDir == "" {
+		return nil
+	}
+	runDir := RunDir(l.cfg.Root, runID)
+	snapPath := filepath.Join(runDir, "target_before.json")
+	if _, err := os.Stat(snapPath); err == nil {
+		return nil
+	}
+	var backupDir string
+	if backup {
+		backupDir = filepath.Join(runDir, "target_backup")
+	}
+	snap, err := SnapshotPlainDirWithBackup(ctx, targetDir, backupDir)
+	if err != nil {
+		return err
+	}
+	return writePlainBoundaryFile(l.cfg.Root, runID, "target_before.json", snap)
+}
+
+func (l *Loop) readPlainTargetBefore(runID string) (*PlainBoundary, bool, error) {
+	if l.cfg.Root == "" || runID == "" {
+		return nil, false, nil
+	}
+	snapPath := filepath.Join(RunDir(l.cfg.Root, runID), "target_before.json")
+	raw, err := os.ReadFile(snapPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	var before PlainBoundary
+	if err := json.Unmarshal(raw, &before); err != nil {
+		return nil, false, err
+	}
+	return &before, true, nil
+}
+
+func (l *Loop) checkPlainReadOnlyTarget(ctx context.Context, runID, targetDir string) ([]Violation, bool, error) {
+	before, ok, err := l.readPlainTargetBefore(runID)
+	if err != nil || !ok {
+		return nil, false, err
+	}
+	after, err := SnapshotPlainDir(ctx, targetDir)
+	if err != nil {
+		return nil, false, err
+	}
+	violations, err := ComparePlain(before, after)
+	if err != nil || len(violations) == 0 {
+		return violations, true, err
+	}
+	backupDir := filepath.Join(RunDir(l.cfg.Root, runID), "target_backup")
+	if _, statErr := os.Stat(backupDir); os.IsNotExist(statErr) {
+		backupDir = ""
+	}
+	if rErr := RestorePlainDir(before, backupDir, targetDir); rErr != nil {
+		return violations, false, rErr
+	}
+	return violations, true, nil
+}
+
+func (l *Loop) checkPlainWriteTarget(ctx context.Context, runID, targetDir string, writeScope []string) (string, error) {
+	before, ok, err := l.readPlainTargetBefore(runID)
+	if err != nil || !ok {
+		return "", err
+	}
+	after, err := SnapshotPlainDir(ctx, targetDir)
+	if err != nil {
+		return "", err
+	}
+	return CheckPlainWriteScope(before, after, targetDir, writeScope, l.cfg.Root)
 }

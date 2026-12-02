@@ -332,6 +332,11 @@ func (l *Loop) stageParallel(ctx context.Context, d Decision, base string) (Deci
 // that the caller ends together with the group's own.
 func (l *Loop) runParallel(ctx context.Context, d Decision, result *LoopResult, timing *PassTiming, watched []string, bracket func(runID string)) error {
 	nodes := parallelNodes(d)
+	if l.nonLanding && len(nodes) > 0 && d.RunRequest != nil && !isParallelWriterDecision(nodes[0]) {
+		if err := l.snapshotPlainTargetBefore(ctx, d.RunRequest.RunID, l.plainWorkingTarget(d), true); err != nil {
+			return err
+		}
+	}
 	type readerCompletion struct {
 		index  int
 		node   Decision

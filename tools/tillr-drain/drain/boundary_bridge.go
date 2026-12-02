@@ -20,6 +20,10 @@ type (
 	Worktree                   = boundary.Worktree
 	StatusEntry                = boundary.StatusEntry
 	Boundary                   = boundary.Boundary
+	PlainBoundarySpec          = boundary.PlainBoundarySpec
+	PlainEntry                 = boundary.PlainEntry
+	PlainTree                  = boundary.PlainTree
+	PlainBoundary              = boundary.PlainBoundary
 	Violation                  = boundary.Violation
 	targetWorktreeMissingError = boundary.TargetWorktreeMissingError
 	candidateSize              = boundary.CandidateSize
@@ -39,11 +43,17 @@ const (
 )
 
 var (
-	TakeBoundary          = boundary.TakeBoundary
-	Compare               = boundary.Compare
-	CompareRun            = boundary.CompareRun
-	CompareRunObserved    = boundary.CompareRunObserved
-	AuthorizeCheckoutRoot = boundary.AuthorizeCheckoutRoot
+	TakeBoundary               = boundary.TakeBoundary
+	TakePlainBoundary          = boundary.TakePlainBoundary
+	Compare                    = boundary.Compare
+	ComparePlain               = boundary.ComparePlain
+	CompareRun                 = boundary.CompareRun
+	CompareRunObserved         = boundary.CompareRunObserved
+	AuthorizeCheckoutRoot      = boundary.AuthorizeCheckoutRoot
+	SnapshotPlainDir           = boundary.SnapshotPlainDir
+	SnapshotPlainDirWithBackup = boundary.SnapshotPlainDirWithBackup
+	RestorePlainDir            = boundary.RestorePlainDir
+	CheckPlainWriteScope       = boundary.CheckPlainWriteScope
 )
 
 func (l *Loop) env() drainmodel.Env {

@@ -1,0 +1,241 @@
+package boundary
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestTakePlainBoundaryAndCompare(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	root := filepath.Join(tmp, "root")
+	laneRoot := filepath.Join(tmp, "lanes")
+	storePath := filepath.Join(root, ".tillr", "store.db")
+
+	if err := os.MkdirAll(filepath.Join(root, ".tillr", "loop", "run-1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "definition.json"), []byte(`{"name":"demo"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(storePath, []byte("sqlite-main"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	targetLane := filepath.Join(laneRoot, "item-1")
+	idleLane := filepath.Join(laneRoot, "item-2")
+	siblingLane := filepath.Join(laneRoot, "item-3")
+	for _, d := range []string{
+		filepath.Join(targetLane, "work"),
+		filepath.Join(targetLane, "scratch", "run-1"),
+		filepath.Join(targetLane, "durable", "run-1"),
+		filepath.Join(targetLane, "nodes", "run-1"),
+		idleLane,
+		siblingLane,
+	} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(d)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(targetLane, "brief.md"), []byte("brief"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(idleLane, "note.txt"), []byte("idle"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(siblingLane, "work.txt"), []byte("sib"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	spec := PlainBoundarySpec{
+		Root:        root,
+		LaneRoot:    laneRoot,
+		Store:       storePath,
+		Targets:     []string{targetLane},
+		Lanes:       []string{idleLane},
+		SiblingDirs: []string{siblingLane},
+		WorkingDir:  "work",
+		RunID:       "run-1",
+	}
+
+	before, err := TakePlainBoundary(ctx, spec)
+	if err != nil {
+		t.Fatalf("TakePlainBoundary(before): %v", err)
+	}
+
+	// Allowed writes: target work dir, scratch, durable, nodes, .tillr/loop, SQLite WAL/SHM, active SiblingDirs.
+	for _, p := range []string{
+		filepath.Join(targetLane, "work", "output.txt"),
+		filepath.Join(targetLane, "scratch", "run-1", "trace.log"),
+		filepath.Join(targetLane, "durable", "run-1", "legacy.log"),
+		filepath.Join(targetLane, "nodes", "run-1", "meta.json"),
+		filepath.Join(root, ".tillr", "loop", "run-1", "boundary.before.json"),
+		storePath + "-wal",
+		storePath + "-shm",
+		filepath.Join(siblingLane, "sibling-output.txt"),
+	} {
+		if err := os.WriteFile(p, []byte("allowed"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	afterAllowed, err := TakePlainBoundary(ctx, spec)
+	if err != nil {
+		t.Fatalf("TakePlainBoundary(afterAllowed): %v", err)
+	}
+	violations, err := ComparePlain(before, afterAllowed)
+	if err != nil {
+		t.Fatalf("ComparePlain(allowed): %v", err)
+	}
+	if len(violations) != 0 {
+		t.Fatalf("expected zero violations for allowed writes, got %+v", violations)
+	}
+
+	// Disallowed writes: <root>/definition.json, idle lane, target brief.md.
+	if err := os.WriteFile(filepath.Join(root, "definition.json"), []byte(`{"name":"mutated"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(idleLane, "note.txt"), []byte("tampered"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(targetLane, "brief.md"), []byte("rewritten"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	afterBad, err := TakePlainBoundary(ctx, spec)
+	if err != nil {
+		t.Fatalf("TakePlainBoundary(afterBad): %v", err)
+	}
+	violations, err = ComparePlain(before, afterBad)
+	if err != nil {
+		t.Fatalf("ComparePlain(bad): %v", err)
+	}
+	if len(violations) != 3 {
+		t.Fatalf("expected 3 violations, got %d: %+v", len(violations), violations)
+	}
+}
+
+func TestPlainBoundarySymlinkNoFollowAndFailClosed(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	dir := filepath.Join(tmp, "dir")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Dangling symlink must be recorded via Readlink, never followed.
+	linkPath := filepath.Join(dir, "dangling")
+	if err := os.Symlink("/nonexistent/target", linkPath); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := SnapshotPlainDir(ctx, dir)
+	if err != nil {
+		t.Fatalf("SnapshotPlainDir with dangling symlink: %v", err)
+	}
+	entries := snap.Trees["target"].Entries
+	if len(entries) != 1 || entries[0].Kind != "symlink" || entries[0].LinkTarget != "/nonexistent/target" {
+		t.Fatalf("unexpected symlink entry: %+v", entries)
+	}
+
+	// Safety bound overflow: MaxEntries.
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := TakePlainBoundary(ctx, PlainBoundarySpec{Dir: dir, MaxEntries: 1}); err == nil || !strings.Contains(err.Error(), "exceeded 1 entries") {
+		t.Fatalf("expected entry limit error, got %v", err)
+	}
+	// Safety bound overflow: MaxBytes.
+	if _, err := TakePlainBoundary(ctx, PlainBoundarySpec{Dir: dir, MaxBytes: 2}); err == nil || !strings.Contains(err.Error(), "exceeded 2 bytes") {
+		t.Fatalf("expected byte limit error, got %v", err)
+	}
+
+	// Unreadable root fails closed.
+	if _, err := SnapshotPlainDir(ctx, filepath.Join(tmp, "missing-dir")); err == nil {
+		t.Fatalf("expected error on missing directory")
+	}
+	if os.Geteuid() != 0 {
+		unreadable := filepath.Join(dir, "secret.txt")
+		if err := os.WriteFile(unreadable, []byte("secret"), 0o000); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := SnapshotPlainDir(ctx, dir); err == nil {
+			t.Fatalf("expected error on unreadable file")
+		}
+	}
+}
+
+func TestCheckPlainWriteScopeAndSymlinkEscape(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	root := filepath.Join(tmp, "root")
+	work := filepath.Join(tmp, "work")
+	if err := os.MkdirAll(filepath.Join(root, "config", "tillr"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, DenyListPath), []byte(`{"entries":[{"path":".tillr","reason":"loop state"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(work, "allowed"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	before, err := SnapshotPlainDir(ctx, work)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Inside write_scope: passes.
+	if err := os.WriteFile(filepath.Join(work, "allowed", "out.txt"), []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	afterOK, err := SnapshotPlainDir(ctx, work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail, err := CheckPlainWriteScope(before, afterOK, work, []string{"allowed"}, root); err != nil || detail != "" {
+		t.Fatalf("expected clean write_scope, got detail=%q err=%v", detail, err)
+	}
+
+	// 2. Outside write_scope: refused.
+	if err := os.WriteFile(filepath.Join(work, "outside.txt"), []byte("bad"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	afterScope, err := SnapshotPlainDir(ctx, work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail, err := CheckPlainWriteScope(before, afterScope, work, []string{"allowed"}, root); err != nil || !strings.Contains(detail, "outside write_scope") {
+		t.Fatalf("expected write_scope refusal, got detail=%q err=%v", detail, err)
+	}
+	_ = os.Remove(filepath.Join(work, "outside.txt"))
+
+	// 3. Common deny-list entry: refused even if write_scope is empty.
+	if err := os.MkdirAll(filepath.Join(work, ".tillr"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, ".tillr", "store.db"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	afterDeny, err := SnapshotPlainDir(ctx, work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail, err := CheckPlainWriteScope(before, afterDeny, work, nil, root); err != nil || !strings.Contains(detail, "matches denied entry") {
+		t.Fatalf("expected deny-list refusal, got detail=%q err=%v", detail, err)
+	}
+	_ = os.RemoveAll(filepath.Join(work, ".tillr"))
+
+	// 4. Escaping symlink: refused.
+	if err := os.Symlink("../../outside", filepath.Join(work, "allowed", "escape")); err != nil {
+		t.Fatal(err)
+	}
+	afterSym, err := SnapshotPlainDir(ctx, work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail, err := CheckPlainWriteScope(before, afterSym, work, []string{"allowed"}, root); err != nil || !strings.Contains(detail, "escapes") {
+		t.Fatalf("expected symlink escape refusal, got detail=%q err=%v", detail, err)
+	}
+}

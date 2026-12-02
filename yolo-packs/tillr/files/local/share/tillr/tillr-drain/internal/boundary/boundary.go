@@ -120,6 +120,7 @@ type Boundary struct {
 	Store     *StoreState       `json:"store,omitempty"`
 	Refs      map[string]string `json:"refs"`
 	Worktrees []Worktree        `json:"worktrees"`
+	Plain     *PlainBoundary    `json:"plain,omitempty"`
 }
 
 // Violation is one difference between a before and an after snapshot: state outside the

@@ -3305,6 +3305,12 @@ func (l *Loop) launchRun(ctx context.Context, d Decision, at time.Time, watch *l
 			finishStartHandoff(runCtx)
 			err = fmt.Errorf("run boundary before: %w", err)
 		}
+		if err == nil && l.nonLanding && before != nil && before.Plain != nil && d.RunRequest != nil {
+			if wErr := writePlainBoundaryFile(l.cfg.Root, d.RunRequest.RunID, "boundary.before.json", before.Plain); wErr != nil {
+				finishStartHandoff(runCtx)
+				err = fmt.Errorf("run boundary before: %w", wErr)
+			}
+		}
 		if err == nil {
 			if evaluatorNode(d) {
 				finishStartHandoff(runCtx)
@@ -4708,9 +4714,6 @@ func (l *Loop) snapshotIdleSiblings(ctx context.Context, target string, watched 
 // A sibling started after the bracket opened has its own writer and bracket.
 // Ignore its status in both snapshots rather than convicting that authorized work.
 func (l *Loop) closeAsyncBracket(ctx context.Context, d Decision, at time.Time, before *Boundary, result *LoopResult, watched []string, epochs map[string]int) (string, error) {
-	if l.nonLanding {
-		return "", nil
-	}
 	worktree := l.lanePath(d.LaneID)
 	after, err := l.snapshotIdleSiblings(ctx, worktree, watched, epochs, before)
 	if err != nil {
@@ -4720,6 +4723,15 @@ func (l *Loop) closeAsyncBracket(ctx context.Context, d Decision, at time.Time, 
 	for _, lane := range watched {
 		epoch, seen := epochs[lane]
 		if current, idle := now[lane]; idle && seen && current == epoch {
+			continue
+		}
+		if before != nil && after != nil && before.Plain != nil && after.Plain != nil {
+			laneDir := l.laneDirPath(lane)
+			if canonical, err := canonicalDir(laneDir); err == nil {
+				laneDir = canonical
+			}
+			delete(before.Plain.Trees, "lane:"+laneDir)
+			delete(after.Plain.Trees, "lane:"+laneDir)
 			continue
 		}
 		path := l.lanePath(lane)

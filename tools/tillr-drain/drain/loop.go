@@ -3086,6 +3086,16 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 					}
 				}
 				decision.NodeStartRunID = decision.RunRequest.RunID
+				if l.nonLanding && !evaluatorNode(decision) {
+					backup := spec.Node != nil && spec.Node.Access == "read_only"
+					if snapErr := l.snapshotPlainTargetBefore(ctx, decision.RunRequest.RunID, l.plainWorkingTarget(decision), backup); snapErr != nil {
+						endRecordStaged()
+						if holdErr := failStage("snapshot plain target", snapErr); holdErr != nil {
+							return nil, holdErr
+						}
+						continue
+					}
+				}
 				if recErr := l.recordStagedNode(ctx, decision); recErr != nil {
 					endRecordStaged()
 					if holdErr := failStage("record staged node", recErr); holdErr != nil {
@@ -3246,6 +3256,11 @@ func (l *Loop) runLane(ctx context.Context, decision Decision, mainSHA, tick str
 	if err != nil {
 		return laneOutcome{err: err}
 	}
+	if l.nonLanding && before != nil && before.Plain != nil {
+		if wErr := writePlainBoundaryFile(l.cfg.Root, request.RunID, "boundary.before.json", before.Plain); wErr != nil {
+			return laneOutcome{err: wErr}
+		}
+	}
 	l.mu.Lock()
 	if l.active == nil {
 		l.active = map[string]bool{}
@@ -3301,12 +3316,24 @@ func (l *Loop) closeRunBracket(ctx context.Context, worktree string, request run
 }
 
 func (l *Loop) finishRunBracket(ctx context.Context, worktree string, request run.Request, tick string, at time.Time, before, after *Boundary, result *LoopResult) (string, error) {
+	var violations, observed []Violation
+	var err error
 	if l.nonLanding {
-		return "", nil
-	}
-	violations, observed, err := CompareRunObserved(before, after)
-	if err != nil {
-		return "", err
+		if before == nil || after == nil || before.Plain == nil || after.Plain == nil {
+			return "", nil
+		}
+		if wErr := writePlainBoundaryFile(l.cfg.Root, request.RunID, "boundary.after.json", after.Plain); wErr != nil {
+			return "", wErr
+		}
+		violations, err = ComparePlain(before.Plain, after.Plain)
+		if err != nil {
+			return "", err
+		}
+	} else {
+		violations, observed, err = CompareRunObserved(before, after)
+		if err != nil {
+			return "", err
+		}
 	}
 	scope := BoundaryScopeRun
 	if request.Resume || request.SessionTurn {
@@ -6214,7 +6241,7 @@ func (l *Loop) reportf(format string, args ...any) {
 // is an escape, not a neighbour's work.
 func (l *Loop) snapshot(ctx context.Context, targets, watched []string, opening ...*Boundary) (*Boundary, error) {
 	if l.nonLanding {
-		return nil, nil
+		return l.snapshotPlain(ctx, targets, watched, opening...)
 	}
 	spec := BoundarySpec{Repo: l.cfg.Root, Targets: targets, LaneRoot: l.cfg.LaneRoot}
 	// Only the lanes this tick is not dispatching are watched. A lane whose own run is in
@@ -6260,6 +6287,69 @@ func (l *Loop) snapshot(ctx context.Context, targets, watched []string, opening 
 		}
 	}
 	return TakeBoundary(ctx, spec)
+}
+
+func (l *Loop) plainLaneDir(target string) string {
+	base := filepath.Base(target)
+	if base == WorktreeDir || base == PlainDir {
+		return filepath.Dir(target)
+	}
+	return target
+}
+
+func (l *Loop) snapshotPlain(ctx context.Context, targets, watched []string, opening ...*Boundary) (*Boundary, error) {
+	plainTargets := make([]string, 0, len(targets))
+	seenTarget := map[string]bool{}
+	for _, t := range targets {
+		dir := l.plainLaneDir(t)
+		if !seenTarget[dir] {
+			seenTarget[dir] = true
+			plainTargets = append(plainTargets, dir)
+		}
+	}
+	spec := PlainBoundarySpec{
+		Root:       l.cfg.Root,
+		LaneRoot:   l.cfg.LaneRoot,
+		Store:      l.cfg.Store,
+		Targets:    plainTargets,
+		WorkingDir: PlainDir,
+	}
+	watchedSet := map[string]bool{}
+	for _, lane := range watched {
+		if dir := l.laneDirPath(lane); !seenTarget[dir] {
+			watchedSet[dir] = true
+			spec.Lanes = append(spec.Lanes, dir)
+		}
+	}
+	if len(opening) > 0 && opening[0] != nil && opening[0].Plain != nil {
+		spec.SiblingDirs = opening[0].Plain.SiblingDirs
+	} else {
+		for _, lane := range l.lanes() {
+			if dir := l.laneDirPath(lane); !seenTarget[dir] && !watchedSet[dir] {
+				spec.SiblingDirs = append(spec.SiblingDirs, dir)
+			}
+		}
+	}
+	plain, err := TakePlainBoundary(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	return &Boundary{Repo: l.cfg.Root, Targets: targets, Lanes: watched, LaneRoot: l.cfg.LaneRoot, Plain: plain}, nil
+}
+
+func writePlainBoundaryFile(root, runID, name string, b *PlainBoundary) error {
+	if root == "" || runID == "" || b == nil {
+		return nil
+	}
+	dir := RunDir(root, runID)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	raw, err := json.MarshalIndent(b, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, name), append(raw, '\n'), 0o644)
 }
 
 // stopForViolations reports one run's violations — the paths in the report, the same paths

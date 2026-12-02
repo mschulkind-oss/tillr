@@ -622,6 +622,24 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 		if err := l.restoreJudgeInputs(c, receipt); err != nil {
 			return c, false, err
 		}
+		if l.nonLanding && receipt != nil && receipt.Request.RunID != "" {
+			target := l.plainLaneWorkingTarget(c.LaneID, receipt.Request.WorkingDir)
+			violations, restored, pErr := l.checkPlainReadOnlyTarget(ctx, receipt.Request.RunID, target)
+			if pErr != nil {
+				return c, false, pErr
+			}
+			if len(violations) > 0 {
+				detail := fmt.Sprintf("%s: evaluator %s violated its read_only worktree boundary (%s)", ScopeEscape, receipt.Request.NodeID, violations[0].Detail)
+				if !restored {
+					detail += " (restore failed)"
+				}
+				c.RefusalDetail = detail
+				if rErr := l.refuse(ctx, c, result, RefusalFence); rErr != nil {
+					return c, false, rErr
+				}
+				return c, false, nil
+			}
+		}
 		head, err := l.revParse(ctx, c.Worktree, "HEAD")
 		if err != nil {
 			return c, false, err
@@ -1105,17 +1123,28 @@ func (l *Loop) stageJudge(ctx context.Context, c Candidate, receipt *JudgeReceip
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
-	diff, err := l.git(ctx, c.Worktree, "diff", c.BaseSHA, receipt.Options.Head)
-	if err != nil {
-		return err
+	if l.nonLanding {
+		if err := l.snapshotPlainTargetBefore(ctx, receipt.Request.RunID, l.plainLaneWorkingTarget(c.LaneID, receipt.Request.WorkingDir), true); err != nil {
+			return err
+		}
+	}
+	var diff, changedPaths string
+	var err error
+	if !l.nonLanding {
+		diff, err = l.git(ctx, c.Worktree, "diff", c.BaseSHA, receipt.Options.Head)
+		if err != nil {
+			return err
+		}
 	}
 	diffPath := filepath.Join(dir, "candidate.diff")
 	if err := os.WriteFile(diffPath, []byte(diff), 0644); err != nil {
 		return err
 	}
-	changedPaths, err := l.git(ctx, c.Worktree, "diff", "--no-renames", "--name-only", c.BaseSHA, receipt.Options.Head, "--")
-	if err != nil {
-		return err
+	if !l.nonLanding {
+		changedPaths, err = l.git(ctx, c.Worktree, "diff", "--no-renames", "--name-only", c.BaseSHA, receipt.Options.Head, "--")
+		if err != nil {
+			return err
+		}
 	}
 	changedPaths = strings.TrimSpace(changedPaths)
 	if changedPaths == "" {
