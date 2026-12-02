@@ -40,6 +40,9 @@ func (p *planner) conflictDecision(row itemRow, c item.Conflict) Decision {
 	case c.WaitingOn == "owner" && strings.Contains(c.Text, repeatedObstacleMarker):
 		d.Reason = ReasonConflictOwner
 		d.Seat = repeatedObstacleActor(c)
+	case c.WaitingOn == "owner" && c.Mover != "":
+		d.Reason = ReasonConflictOwner
+		d.Seat = c.Mover
 	case c.WaitingOn == "owner" && p.tick.ownerMigration:
 		if exclReason, exclDeferred := p.exclusiveStartHold(row.ItemID, row.Exclusive); exclReason != "" {
 			d.Reason, d.DeferredBy = exclReason, exclDeferred
@@ -390,6 +393,21 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 			return err
 		}
 	}
+	var bypassSettled bool
+	if !IsGeneratedItem(d.ItemID) && !repeatedAnsweredObstacle(previous, c, obstacle) && len(c.CitedDecisions) > 0 {
+		cited := make([]settleddecisions.Cited, len(c.CitedDecisions))
+		for i, cd := range c.CitedDecisions {
+			cited[i] = settleddecisions.Cited{Authority: cd.Authority, NamedInRequest: cd.NamedInRequest}
+		}
+		attached, err := l.foregroundWatchAttached(ctx)
+		if err != nil {
+			return err
+		}
+		if bypass, mover := settleddecisions.RouteFirstConflict(cited, isRequest, c.FiledBy, attached); bypass {
+			bypassSettled = true
+			c.Status, c.WaitingOn, c.DesignRunID, c.Mover = "owner", "owner", "", mover
+		}
+	}
 	if IsGeneratedItem(d.ItemID) {
 		// A generated item has no design block of its own to amend, so an obstacle that needs a
 		// ruling or a wider fence reaches the owner with the question the loop writes from
@@ -422,6 +440,8 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 			answerRef = previous.DesignRunID
 		}
 		c.Text += repeatedObstacleMarker + " (run " + previous.RunID + ", answer " + answerRef + "):\n" + workerConflictReport(previous.Text) + "\n\nHeld for the " + actor + ": the next worker reported the same obstacle after the design answer."
+	} else if bypassSettled {
+		// First settled-decision conflict bypasses design per D-SDC1 / D-SDC2.
 	} else if isRequest && obstacle.Problem == "" && (obstacle.Kind == ObstacleDefinition || obstacle.Kind == ObstacleSeat) && l.cfg.Policy != nil && len(l.cfg.Policy.SeatList("design")) > 0 {
 		// A filed request has no item block, so a definition or seat technical hold
 		// goes directly to the existing design seat to answer on the item, amend/split,
@@ -467,6 +487,26 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 		l.escalateRemoteSyncPushState(ctx, c.ItemID, who, reason)
 	}
 	return nil
+}
+
+func (l *Loop) foregroundWatchAttached(ctx context.Context) (bool, error) {
+	r, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return false, err
+	}
+	defer r.Close()
+	var attached bool
+	err = r.ReadTx(ctx, func(tx *store.Reader) error {
+		var exists bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='foreground_delivery')`).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return nil
+		}
+		return tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM foreground_delivery WHERE waiting_since IS NOT NULL)`).Scan(&attached)
+	})
+	return attached, err
 }
 
 // snapshotConflictProvenance records, on a conflict about to be saved, the obstacle kind,

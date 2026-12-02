@@ -324,6 +324,12 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 				}
 			} else if triage.Reason != reasonVerifyTriage && c.Status != "awaiting" && c.Status != "raised" && c.DesignRunID == "" && c.TriageVersion == "" {
 				releaseBlocked = true
+				if c.Status == "owner" {
+					c.Status, c.WaitingOn, c.Mover = "closed", "worker", ""
+					if err := item.RecordConflict(tx, c, at); err != nil {
+						return Retry{}, Internalf("closing bypassed conflict for %q: %v", req.ItemID, err)
+					}
+				}
 				var callID string
 				if err := tx.Reader().QueryRow(`SELECT COALESCE(object_id, '') FROM events WHERE kind=? AND object_type='call' AND json_extract(payload,'$.run_id')=? ORDER BY seq DESC LIMIT 1`, callOffered, c.RunID).Scan(&callID); err == nil && callID != "" {
 					if err := projectLandingCall(tx, callID, "", "superseded", at); err != nil {

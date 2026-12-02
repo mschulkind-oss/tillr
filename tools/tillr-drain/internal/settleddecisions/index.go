@@ -325,6 +325,48 @@ func (idx Index) Verify(declared []string, text, requestWords string) Match {
 	return m
 }
 
+// Cited is one settled decision matched against a conflict report, with whether
+// the request's own words named it.
+type Cited struct {
+	Authority      string
+	NamedInRequest bool
+}
+
+// RouteFirstConflict implements the first-conflict routing matrix of D-SDC1 and D-SDC2.
+// When bypass is true, the conflict skips design and holds on WaitingOn="owner" with
+// the returned mover ("owner" or "operator").
+func RouteFirstConflict(cited []Cited, isRequest bool, filedBy string, foregroundAttached bool) (bypass bool, mover string) {
+	if len(cited) == 0 {
+		return false, ""
+	}
+	hasOwner := false
+	allNamed := true
+	for _, c := range cited {
+		if c.Authority == AuthorityOwner {
+			hasOwner = true
+		}
+		if !c.NamedInRequest {
+			allNamed = false
+		}
+	}
+	if !isRequest {
+		if hasOwner {
+			return true, AuthorityOwner
+		}
+		return false, ""
+	}
+	if allNamed && (!hasOwner || filedBy == AuthorityOwner) {
+		return false, ""
+	}
+	if filedBy == AuthorityOwner {
+		return true, AuthorityOwner
+	}
+	if foregroundAttached {
+		return true, "operator"
+	}
+	return true, AuthorityOwner
+}
+
 // NamesToken reports whether words contains id bounded by non-identifier characters.
 func NamesToken(words, id string) bool {
 	if id == "" {

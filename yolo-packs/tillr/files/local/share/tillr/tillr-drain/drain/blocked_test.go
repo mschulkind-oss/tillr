@@ -93,7 +93,7 @@ func TestReportedBlockSnapshotsConflictProvenance(t *testing.T) {
 			if !ok {
 				t.Fatal("no conflict recorded")
 			}
-			if c.ObstacleKind != "definition" || c.Mover != "" {
+			if c.ObstacleKind != "definition" || c.Mover != "owner" {
 				t.Fatalf("kind/mover: %+v", c)
 			}
 			if wantBy := map[bool]string{true: "operator"}[tc.filed]; c.FiledBy != wantBy {
@@ -114,5 +114,285 @@ func TestReportedBlockSnapshotsConflictProvenance(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func attachForegroundWatch(t *testing.T, f refusalLoopFixture, waiting bool) {
+	t.Helper()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS foreground_delivery (
+			owner_handle TEXT PRIMARY KEY,
+			seen_seq INTEGER NOT NULL DEFAULT 0,
+			shown_seq INTEGER NOT NULL DEFAULT 0,
+			waiting_since INTEGER,
+			last_wait_at INTEGER
+		)`); err != nil {
+			return err
+		}
+		if waiting {
+			_, err := tx.Exec(`INSERT OR REPLACE INTO foreground_delivery(owner_handle, waiting_since) VALUES ('foreground', 1000)`)
+			return err
+		}
+		_, err := tx.Exec(`INSERT OR REPLACE INTO foreground_delivery(owner_handle, waiting_since) VALUES ('foreground', NULL)`)
+		return err
+	})
+}
+
+func TestReportedBlockFirstConflictRoutingMatrix(t *testing.T) {
+	cases := []struct {
+		name           string
+		filed          bool
+		generated      bool
+		filedBy        string
+		words          string
+		report         string
+		foreground     bool
+		foregroundNull bool
+		wantStatus     string
+		wantWaitingOn  string
+		wantMover      string
+		wantFiledBy    string
+		wantSeat       string
+	}{
+		{
+			name:          "filed-blind-owner",
+			filed:         true,
+			filedBy:       "owner",
+			words:         "build the thing",
+			report:        "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: breaks D-OD3\nRESULT: blocked",
+			foreground:    true,
+			wantStatus:    "owner",
+			wantWaitingOn: "owner",
+			wantMover:     "owner",
+			wantFiledBy:   "owner",
+			wantSeat:      "owner",
+		},
+		{
+			name:          "filed-blind-operator-attended",
+			filed:         true,
+			filedBy:       "operator",
+			words:         "build the thing",
+			report:        "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: breaks D-OD3\nRESULT: blocked",
+			foreground:    true,
+			wantStatus:    "owner",
+			wantWaitingOn: "owner",
+			wantMover:     "operator",
+			wantFiledBy:   "operator",
+			wantSeat:      "operator",
+		},
+		{
+			name:           "filed-blind-operator-unattended",
+			filed:          true,
+			filedBy:        "operator",
+			words:          "build the thing",
+			report:         "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: breaks D-OD3\nRESULT: blocked",
+			foregroundNull: true,
+			wantStatus:     "owner",
+			wantWaitingOn:  "owner",
+			wantMover:      "owner",
+			wantFiledBy:    "operator",
+			wantSeat:       "owner",
+		},
+		{
+			name:          "filed-blind-unknown-attended",
+			filed:         true,
+			filedBy:       "",
+			words:         "build the thing",
+			report:        "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: breaks R-OD1\nRESULT: blocked",
+			foreground:    true,
+			wantStatus:    "owner",
+			wantWaitingOn: "owner",
+			wantMover:     "operator",
+			wantFiledBy:   "",
+			wantSeat:      "operator",
+		},
+		{
+			name:          "filed-blind-unknown-unattended",
+			filed:         true,
+			filedBy:       "",
+			words:         "build the thing",
+			report:        "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: breaks R-OD1\nRESULT: blocked",
+			wantStatus:    "owner",
+			wantWaitingOn: "owner",
+			wantMover:     "owner",
+			wantFiledBy:   "",
+			wantSeat:      "owner",
+		},
+		{
+			name:          "filed-named-owner-ruling-operator-attended",
+			filed:         true,
+			filedBy:       "operator",
+			words:         "please overturn R-OD1",
+			report:        "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: breaks R-OD1\nRESULT: blocked",
+			foreground:    true,
+			wantStatus:    "owner",
+			wantWaitingOn: "owner",
+			wantMover:     "operator",
+			wantFiledBy:   "operator",
+			wantSeat:      "operator",
+		},
+		{
+			name:          "filed-named-owner-ruling-operator-unattended",
+			filed:         true,
+			filedBy:       "operator",
+			words:         "please overturn R-OD1",
+			report:        "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: breaks R-OD1\nRESULT: blocked",
+			wantStatus:    "owner",
+			wantWaitingOn: "owner",
+			wantMover:     "owner",
+			wantFiledBy:   "operator",
+			wantSeat:      "owner",
+		},
+		{
+			name:          "filed-named-owner-ruling-owner",
+			filed:         true,
+			filedBy:       "owner",
+			words:         "update R-OD1 and D-OD3",
+			report:        "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: breaks R-OD1 and D-OD3\nRESULT: blocked",
+			wantStatus:    "raised",
+			wantWaitingOn: "design",
+			wantMover:     "",
+			wantFiledBy:   "owner",
+			wantSeat:      "design",
+		},
+		{
+			name:          "filed-named-designer-only",
+			filed:         true,
+			filedBy:       "operator",
+			words:         "revise D-OD3",
+			report:        "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: breaks D-OD3\nRESULT: blocked",
+			foreground:    true,
+			wantStatus:    "raised",
+			wantWaitingOn: "design",
+			wantMover:     "",
+			wantFiledBy:   "operator",
+			wantSeat:      "design",
+		},
+		{
+			name:          "doc-backed-owner-ruling",
+			filed:         false,
+			report:        "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: breaks R-OD1\nRESULT: blocked",
+			foreground:    true,
+			wantStatus:    "owner",
+			wantWaitingOn: "owner",
+			wantMover:     "owner",
+			wantSeat:      "owner",
+		},
+		{
+			name:          "doc-backed-designer-only",
+			filed:         false,
+			report:        "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: breaks D-OD3\nRESULT: blocked",
+			wantStatus:    "raised",
+			wantWaitingOn: "design",
+			wantMover:     "",
+			wantSeat:      "design",
+		},
+		{
+			name:          "generated-repair-item",
+			generated:     true,
+			report:        "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: breaks R-OD1\nRESULT: blocked",
+			wantStatus:    "owner",
+			wantWaitingOn: "owner",
+			wantMover:     "",
+			wantSeat:      "owner",
+		},
+		{
+			name:          "zero-settled-decisions",
+			filed:         true,
+			filedBy:       "operator",
+			words:         "build the thing",
+			report:        "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: missing symbol foo-bar\nRESULT: blocked",
+			foreground:    true,
+			wantStatus:    "raised",
+			wantWaitingOn: "design",
+			wantMover:     "",
+			wantFiledBy:   "operator",
+			wantSeat:      "design",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			f, l, id := provenanceFixture(t, false, "")
+			if tc.generated {
+				id = "fixer-main-abc"
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					_, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES(?,'Fixer','in-queue',1)`, id)
+					return err
+				})
+			} else if tc.filed {
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					env, err := item.FileRequest(ctx, tx, item.RequestFiling{
+						Title: "Request", Words: []byte(tc.words), Criteria: []string{"c1"}, Workflow: item.SingleWorkerWorkflow,
+						Ordinary: true, Destination: item.Destination{To: "first"}, By: tc.filedBy, Via: "cli", At: l.cfg.Now(),
+					})
+					if err != nil {
+						return err
+					}
+					id = env.ID
+					return nil
+				})
+			} else {
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					_, err := tx.Exec(`UPDATE items SET body_ref = 'docs/design/ledger.md#plain-item' WHERE item_id = ?`, id)
+					return err
+				})
+			}
+			if tc.foreground {
+				attachForegroundWatch(t, f, true)
+			} else if tc.foregroundNull {
+				attachForegroundWatch(t, f, false)
+			}
+
+			d := Decision{ItemID: id, RunRequest: &run.Request{RunID: "run-" + tc.name}}
+			if err := l.reportedBlock(ctx, d, tc.report); err != nil {
+				t.Fatal(err)
+			}
+			c, ok := conflictOf(t, f, id)
+			if !ok {
+				t.Fatal("no conflict recorded")
+			}
+			if c.Status != tc.wantStatus || c.WaitingOn != tc.wantWaitingOn || c.DesignRunID != "" || c.Mover != tc.wantMover || c.FiledBy != tc.wantFiledBy {
+				t.Fatalf("conflict = {Status:%q WaitingOn:%q DesignRunID:%q Mover:%q FiledBy:%q}, want {%q %q %q %q %q}",
+					c.Status, c.WaitingOn, c.DesignRunID, c.Mover, c.FiledBy,
+					tc.wantStatus, tc.wantWaitingOn, "", tc.wantMover, tc.wantFiledBy)
+			}
+			planned := mustPlan(t, l)
+			var cd *Decision
+			for i := range planned {
+				if planned[i].decision.ItemID == id {
+					cd = &planned[i].decision
+					break
+				}
+			}
+			if cd == nil {
+				t.Fatalf("planner produced no decision for %s", id)
+			}
+			if cd.Seat != tc.wantSeat {
+				t.Fatalf("conflictDecision.Seat = %q, want %q (reason=%q)", cd.Seat, tc.wantSeat, cd.Reason)
+			}
+			if tc.wantStatus == "owner" && cd.Reason != ReasonConflictOwner {
+				t.Fatalf("conflictDecision.Reason = %q, want %q", cd.Reason, ReasonConflictOwner)
+			}
+		})
+	}
+}
+
+func TestConflictDecisionHistoricalFallbackWithoutMover(t *testing.T) {
+	t.Parallel()
+	p := &planner{}
+	c := item.Conflict{
+		ConflictID:  "conflict-1",
+		ItemID:      "item-1",
+		RunID:       "run-1",
+		Status:      "owner",
+		WaitingOn:   "owner",
+		DesignRunID: "run-design-1",
+		Mover:       "",
+	}
+	d := p.conflictDecision(itemRow{ItemID: "item-1"}, c)
+	if d.Reason != ReasonConflictOwner || d.Seat != "owner" || d.DeferredBy != "run-design-1" {
+		t.Fatalf("historical fallback = %+v", d)
 	}
 }
