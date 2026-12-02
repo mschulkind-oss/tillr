@@ -219,8 +219,25 @@ func init() {
  );
  CREATE TABLE IF NOT EXISTS comment_confirmation (
  id INTEGER PRIMARY KEY CHECK(id=1), configured INTEGER NOT NULL
+ );
+ CREATE TABLE IF NOT EXISTS comment_needs_help (
+ help_item_id TEXT PRIMARY KEY,
+ design_item_id TEXT NOT NULL,
+ document TEXT NOT NULL,
+ question_id TEXT NOT NULL,
+ kind TEXT NOT NULL,
+ title TEXT NOT NULL,
+ prompt TEXT NOT NULL,
+ finding TEXT NOT NULL DEFAULT '',
+ status TEXT NOT NULL DEFAULT 'open',
+ created_run_id TEXT NOT NULL DEFAULT ''
  );`); err != nil {
 		panic(err)
+	}
+	for _, col := range []string{"mover", "mover_target", "needs_help_item"} {
+		if err := store.RegisterColumn("drain-comments", "comment_runs", col, "TEXT NOT NULL DEFAULT ''"); err != nil {
+			panic(err)
+		}
 	}
 
 	if err := store.RegisterDDL("drain-worker-returns", `CREATE TABLE IF NOT EXISTS node_reused (

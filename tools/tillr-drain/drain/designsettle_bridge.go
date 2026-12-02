@@ -6,10 +6,28 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/designsettle"
 )
 
+type (
+	commentOutcome      = designsettle.CommentOutcome
+	commentReplySummary = designsettle.CommentReplySummary
+	needsHelpSpec       = designsettle.NeedsHelpSpec
+)
+
 func (l *Loop) validateDesignZeroOQStage(ctx context.Context, c Candidate) (string, error) {
 	return designsettle.ValidateZeroOQStage(ctx, c.ItemID, c.Seat, c.Worktree, c.BaseSHA, c.HeadSHA, l.cfg.QuestionsCmd, nil, l.git)
 }
 
 func (l *Loop) validateCompanionPlans(ctx context.Context, c Candidate) (string, error) {
 	return designsettle.ValidateCompanionPlans(ctx, c.Worktree, c.BaseSHA, c.HeadSHA, l.git)
+}
+
+func (l *Loop) validateCommentSettlement(ctx context.Context, rootDir, docPath, headSHA string, replies []commentReplySummary, durableDir string) (commentOutcome, string, error) {
+	return designsettle.ValidateCommentSettlement(ctx, rootDir, docPath, headSHA, replies, durableDir, l.cfg.QuestionsCmd, nil, l.git)
+}
+
+func needsHelpItemID(docPath, questionID, kind string) string {
+	return designsettle.NeedsHelpItemID(docPath, questionID, kind)
+}
+
+func designItemIDForDoc(docPath string) string {
+	return designsettle.DesignItemID(docPath)
 }

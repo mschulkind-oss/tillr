@@ -3763,6 +3763,13 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 			}
 			return laneOutcome{stop: l.abandon(ctx, lane, "", "")}
 		}
+		if decision.Seat == "scout" && l.cfg.Policy != nil && slices.Contains(l.cfg.Policy.ReadOnlySeats, "scout") && footer == "done" && record.ExitCode != nil && *record.ExitCode == 0 && len(paths) == 0 {
+			candidate := Candidate{ItemID: request.ItemID, LaneID: lane, RunID: request.RunID, Worktree: target, BaseSHA: baseSHA, HeadSHA: headSHA}
+			if err := l.settleReadOnlyScout(ctx, candidate, record); err != nil {
+				return laneOutcome{err: err}
+			}
+			return laneOutcome{stop: l.abandon(ctx, lane, "", "")}
+		}
 		if class == AttemptUnjudged {
 			// A wall cut the run short with nothing committed. The lane still holds this
 			// run's worktree, brief and session id, so the attempt gets one continuation
@@ -4395,6 +4402,18 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 				return "", false, err
 			}
 			return "", false, nil
+		}
+		if item.IsCommentItem(worker.ItemID) {
+			if _, detail, err := l.validateCommentSettlementCandidate(ctx, worker, nil, nil); err != nil {
+				return "", false, err
+			} else if detail != "" {
+				candidate.RefusalDetail = detail
+				l.reportf("loop: refusing %s before the gate: %s\n", candidate.ItemID, detail)
+				if err := l.refuse(ctx, candidate, result, RefusalFence); err != nil {
+					return "", false, err
+				}
+				return "", false, nil
+			}
 		}
 		if detail, err := l.validateCompanionPlans(ctx, worker); err != nil {
 			return "", false, err
@@ -5245,6 +5264,19 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 		l.reportf("loop: landed %s (%s)\n", candidate.ItemID, candidate.HeadSHA)
 	}
 	l.reportInheritedDrift(ctx, candidate)
+	if item.IsCommentItem(candidate.ItemID) {
+		if err := l.settleCommentLanding(ctx, candidate, landed.TrunkAfter); err != nil {
+			l.reportf("loop: comment settlement for %s: %v\n", candidate.ItemID, err)
+		}
+	}
+	if err := l.completeNeedsHelpItem(ctx, candidate.ItemID, run.Record{RunID: candidate.RunID, LaneID: candidate.LaneID}); err != nil {
+		l.reportf("loop: needs_help completion for %s: %v\n", candidate.ItemID, err)
+	}
+	if strings.HasPrefix(candidate.ItemID, "item-design-") {
+		if err := l.consumeNeedsHelpItems(ctx, candidate.ItemID); err != nil {
+			l.reportf("loop: consume needs_help for %s: %v\n", candidate.ItemID, err)
+		}
+	}
 	l.syncPostLanding(ctx, candidate, landed.TrunkAfter, result)
 	return "", true, nil
 }

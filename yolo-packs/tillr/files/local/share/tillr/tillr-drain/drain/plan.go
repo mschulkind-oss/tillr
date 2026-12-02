@@ -404,6 +404,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var shut, quotaShut map[string]bool
 	var items []itemRow
 	var openItemIDs, openRunIDs []string
+	needsHelpReady := map[string]bool{}
 	var works, designHistory map[string]*pendingWork
 	var edges map[string][]itemEdge
 	var lanes map[string]bool
@@ -886,6 +887,27 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 				return readFailure(err)
 			}
 		}
+		var hasNeedsHelp bool
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='comment_needs_help')`).Scan(&hasNeedsHelp); err != nil {
+			return readFailure(err)
+		}
+		if hasNeedsHelp {
+			rows, err := r.Query(`SELECT DISTINCT design_item_id FROM comment_needs_help WHERE status = 'done'`)
+			if err != nil {
+				return readFailure(err)
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var id string
+				if err := rows.Scan(&id); err != nil {
+					return readFailure(err)
+				}
+				needsHelpReady[id] = true
+			}
+			if err := rows.Err(); err != nil {
+				return readFailure(err)
+			}
+		}
 		return nil
 	}); err != nil {
 		return nil, err
@@ -982,8 +1004,10 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			owners[lane] = owner
 		}
 		p := &planner{
-			definition:   &def,
-			commentHolds: commentHolds, documentRoot: root,
+			definition:          &def,
+			commentHolds:        commentHolds,
+			needsHelpReady:      needsHelpReady,
+			documentRoot:        root,
 			conflicts:           conflicts,
 			splitCalls:          splitCalls,
 			noSplitCalls:        noSplitCalls,
@@ -2015,9 +2039,10 @@ type planner struct {
 	definition    *definition.Definition
 	// An open review batch holds new build dispatches for its document; workers
 	// already running settle normally, without being interrupted by intake.
-	commentHolds map[string]string
-	documentRoot string
-	attempts     map[string]int
+	commentHolds   map[string]string
+	needsHelpReady map[string]bool
+	documentRoot   string
+	attempts       map[string]int
 	// nodeCounts is each item's highest attempt backed by a node run, which an operator retry reuses.
 	nodeCounts map[string]int
 	// requests holds the ids of filed requests, which have no item block.
@@ -2769,6 +2794,9 @@ func (p *planner) questionState(item itemRow) questionState {
 		return p.recordedQuestionState(item)
 	}
 	if checkQuestions && strings.HasPrefix(item.ItemID, "item-design-") {
+		if item.Seat == "design" && p.needsHelpReady[item.ItemID] {
+			return questionState{}
+		}
 		if designSource, ok := p.questions.(interface {
 			DesignUnansweredQuestions(string) ([]Question, error)
 		}); ok {

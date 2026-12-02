@@ -725,6 +725,19 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 	if err != nil {
 		return err
 	}
+	if strings.HasPrefix(spec.ItemID, "item-design-") {
+		nhFacts, err := s.needsHelpFindings(ctx, spec.ItemID)
+		if err != nil {
+			return err
+		}
+		if nhFacts != "" {
+			if earlier != "" {
+				earlier = nhFacts + "\n\n" + strings.TrimSpace(earlier)
+			} else {
+				earlier = nhFacts
+			}
+		}
+	}
 	if spec.UnreadFooter != "" {
 		reason := unreadFooterReason(spec.UnreadFooter)
 		if !strings.Contains(earlier, reason) {

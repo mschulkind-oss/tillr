@@ -219,6 +219,11 @@ func commentThreadTask(batch *item.CommentBatch, moved, transcript, durable stri
 		b.WriteString("\n")
 	}
 	b.WriteString("Revise the document so a first reader never has the question.\nA comment that rules on an open question is recorded by the answering protocol.\nA comment that only asks gets a reply and settles nothing.\nNever copy the thread into the document.\n\n")
+	b.WriteString("Settlement accepts only two outcomes on a non-built, non-retired design:\n")
+	b.WriteString("- Outcome 1 (questions remain open): keep >= 1 unanswered question directive (on the design or its #OQ-* depends-on), set `status: in-review` and `stage: DESIGN`, name the open question ID(s) in your reply summary, and state that nothing is built.\n")
+	fmt.Fprintf(&b, "  If a 🔒 question needs an out-of-scope investigation or tool defect fix, write %s with JSON fields: `kind` (`\"investigation\"` or `\"defect\"`), `question_id`, `title`, `prompt`, and optional `allowed_paths`.\n", filepath.Join(durable, "needs_help.json"))
+	b.WriteString("- Outcome 2 (zero open questions remain): resolve/compact all questions, set `status: accepted` and `stage: DECIDED`, and state in your reply summary that zero open questions remain, the design moved to planning, and the code is not built yet.\n")
+	b.WriteString("  If a companion `<topic>-plan.md` exists: set it back to `stage: SKETCH` (or leave `**Design stamped at:**` unstamped) when requirements or decisions changed; on pure prose clarifications, restamp `**Design stamped at:** <new-blob-sha>` in the same commit to keep it `DECIDED`.\n\n")
 	fmt.Fprintf(&b, "What moved: %s\n", moved)
 	if transcript != "" {
 		fmt.Fprintf(&b, "Previous session transcript (optional reading): %s\n", transcript)
@@ -726,9 +731,18 @@ func (l *Loop) answerCommentWithoutCommit(ctx context.Context, c Candidate, resu
 		c.RefusalDetail = "answer without commit left uncommitted changes"
 		return l.refuse(ctx, c, result, RefusalFence)
 	}
-	if _, _, err := l.readCommentReplies(ctx, c); err != nil {
+	batch, replies, err := l.readCommentReplies(ctx, c)
+	if err != nil {
 		c.RefusalDetail = err.Error()
 		return l.rejectCommentReplies(ctx, c, result)
+	}
+	out, detail, err := l.validateCommentSettlementCandidate(ctx, c, batch, replies)
+	if err != nil {
+		return err
+	}
+	if detail != "" {
+		c.RefusalDetail = detail
+		return l.refuse(ctx, c, result, RefusalFence)
 	}
 	if err := l.cfg.Steps.Verdict(ctx, c, VerdictPassed); err != nil {
 		return err
@@ -739,7 +753,7 @@ func (l *Loop) answerCommentWithoutCommit(ctx context.Context, c Candidate, resu
 	}
 	defer s.Close()
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec("UPDATE comment_runs SET outcome='answered' WHERE run_id=?", c.RunID)
+		_, err := tx.Exec("UPDATE comment_runs SET outcome='answered', mover=?, mover_target=? WHERE run_id=?", out.Mover, out.MoverTarget, c.RunID)
 		return err
 	})
 	if err != nil {
@@ -748,8 +762,403 @@ func (l *Loop) answerCommentWithoutCommit(ctx context.Context, c Candidate, resu
 	if err := l.deliverCommentReplies(ctx, c); err != nil {
 		return err
 	}
-	return s.WriteTx(ctx, func(tx *store.Tx) error {
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		_, err := item.Close(ctx, tx, c.ItemID, "answered review comments without a revision", "drain", l.cfg.Now())
 		return err
+	}); err != nil {
+		return err
+	}
+	if batch != nil {
+		switch out.Outcome {
+		case 1:
+			if out.NeedsHelp != nil {
+				if err := l.fileCommentNeedsHelp(ctx, c, batch.Document, out); err != nil {
+					return err
+				}
+			}
+		case 2:
+			if err := l.settleCommentOutcome2(ctx, batch.Document, out); err != nil {
+				return err
+			}
+		}
+	}
+	l.signalPassWake()
+	return nil
+}
+
+func (l *Loop) validateCommentSettlementCandidate(ctx context.Context, c Candidate, batch *item.CommentBatch, replies []commentReply) (commentOutcome, string, error) {
+	if batch == nil {
+		var err error
+		batch, replies, err = l.readCommentReplies(ctx, c)
+		if err != nil || batch == nil {
+			return commentOutcome{}, "", err
+		}
+	}
+	summaries := make([]commentReplySummary, 0, len(replies))
+	for _, r := range replies {
+		summaries = append(summaries, commentReplySummary{ID: r.ID, Summary: r.Summary})
+	}
+	durable := run.DurableDir(l.laneDirPath(c.LaneID), c.RunID)
+	rootDir := c.Worktree
+	if rootDir == "" {
+		rootDir = l.cfg.Root
+	}
+	return l.validateCommentSettlement(ctx, rootDir, batch.Document, c.HeadSHA, summaries, durable)
+}
+
+func (l *Loop) settleCommentLanding(ctx context.Context, c Candidate, trunkAfter string) error {
+	if !item.IsCommentItem(c.ItemID) {
+		return nil
+	}
+	batch, replies, err := l.readCommentReplies(ctx, c)
+	if err != nil || batch == nil {
+		return err
+	}
+	summaries := make([]commentReplySummary, 0, len(replies))
+	for _, r := range replies {
+		summaries = append(summaries, commentReplySummary{ID: r.ID, Summary: r.Summary})
+	}
+	durable := run.DurableDir(l.laneDirPath(c.LaneID), c.RunID)
+	out, detail, err := l.validateCommentSettlement(ctx, l.cfg.Root, batch.Document, trunkAfter, summaries, durable)
+	if err != nil {
+		return err
+	}
+	if detail != "" {
+		l.reportf("loop: comment settlement note for %s after landing: %s\n", c.ItemID, detail)
+	}
+	if out.Outcome == 0 {
+		return nil
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec("UPDATE comment_runs SET mover=?, mover_target=? WHERE run_id=?", out.Mover, out.MoverTarget, c.RunID)
+		return err
 	})
+	_ = s.Close()
+	if err != nil {
+		return err
+	}
+	switch out.Outcome {
+	case 1:
+		if out.NeedsHelp != nil {
+			return l.fileCommentNeedsHelp(ctx, c, batch.Document, out)
+		}
+	case 2:
+		return l.settleCommentOutcome2(ctx, batch.Document, out)
+	}
+	return nil
+}
+
+func (l *Loop) fileCommentNeedsHelp(ctx context.Context, c Candidate, docPath string, out commentOutcome) error {
+	if out.NeedsHelp == nil {
+		return nil
+	}
+	spec := out.NeedsHelp
+	designID := designItemIDForDoc(docPath)
+
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+
+	// Ensure item-design-<slug> exists before adding the blocked_by edge.
+	var designExists bool
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT EXISTS(SELECT 1 FROM items WHERE item_id = ?)`, designID).Scan(&designExists)
+	}); err != nil {
+		return err
+	}
+	if !designExists {
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := item.SyncDesignLanding(ctx, tx, item.SyncDesignLandingInput{
+				Root:         l.cfg.Root,
+				DocPath:      docPath,
+				OriginItemID: c.ItemID,
+				At:           l.cfg.Now().UTC(),
+				QuestionsCmd: l.cfg.QuestionsCmd,
+			})
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+
+	helpID := needsHelpItemID(docPath, spec.QuestionID, spec.Kind)
+	seat := "build"
+	if spec.Kind == "investigation" && len(spec.AllowedPaths) == 0 {
+		seat = "scout"
+	}
+	paths := spec.AllowedPaths
+	if paths == nil {
+		paths = []string{}
+	}
+
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		var existingID, existingState string
+		err := tx.QueryRow(`
+			SELECT h.help_item_id, COALESCE(i.state, '')
+			FROM comment_needs_help h
+			LEFT JOIN items i ON i.item_id = h.help_item_id
+			WHERE h.document = ? AND UPPER(h.question_id) = UPPER(?) AND LOWER(h.kind) = LOWER(?)
+			ORDER BY h.help_item_id LIMIT 1`,
+			docPath, spec.QuestionID, spec.Kind,
+		).Scan(&existingID, &existingState)
+		switch {
+		case err == nil && existingID != "" && existingState != "" && existingState != StateLanded && existingState != "closed" && existingState != StateResolvedElsewhere:
+			helpID = existingID
+		case err == nil && existingID != "" && (existingState == StateLanded || existingState == "closed" || existingState == StateResolvedElsewhere):
+			// Reusing deterministic ID if previously finished is fine; if we need a fresh run, update it below or create new.
+			helpID = existingID
+		case err != nil && !errors.Is(err, sql.ErrNoRows):
+			return err
+		}
+
+		var itemState string
+		itemErr := tx.QueryRow(`SELECT state FROM items WHERE item_id = ?`, helpID).Scan(&itemState)
+		if errors.Is(itemErr, sql.ErrNoRows) {
+			payload, mErr := json.Marshal(map[string]any{
+				"item_id":       helpID,
+				"title":         spec.Title,
+				"state":         StateInQueue,
+				"blocked_by":    []string{},
+				"rank":          TrunkFixerRank,
+				"allowed_paths": paths,
+				"seat":          seat,
+				"criteria": []map[string]string{{
+					"criterion_id": "c1",
+					"text":         spec.Prompt,
+					"state":        "not-done",
+				}},
+			})
+			if mErr != nil {
+				return mErr
+			}
+			env := record.Envelope{
+				RecordVersion: record.SupportedVersion,
+				Kind:          item.RecordKind,
+				ID:            "item-" + helpID,
+				Producer:      record.Producer{System: record.System, Utility: Utility, Version: Version},
+				CreatedAt:     l.cfg.Now().UTC(),
+				Payload:       payload,
+			}
+			if _, fErr := item.ApplyFiledBy(ctx, tx, env, Utility); fErr != nil {
+				return fErr
+			}
+		} else if itemErr != nil {
+			return itemErr
+		}
+
+		if _, err := tx.Exec(`
+			INSERT INTO comment_needs_help(help_item_id, design_item_id, document, question_id, kind, title, prompt, finding, status, created_run_id)
+			VALUES(?, ?, ?, ?, ?, ?, ?, '', 'open', ?)
+			ON CONFLICT(help_item_id) DO UPDATE SET
+				design_item_id=excluded.design_item_id,
+				document=excluded.document,
+				question_id=excluded.question_id,
+				kind=excluded.kind,
+				title=excluded.title,
+				prompt=excluded.prompt,
+				status=CASE WHEN comment_needs_help.status='done' THEN 'done' ELSE 'open' END`,
+			helpID, designID, docPath, spec.QuestionID, spec.Kind, spec.Title, spec.Prompt, c.RunID,
+		); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO item_edges(item_id, blocked_by, kind) VALUES (?, ?, ?)`, designID, helpID, item.EdgeKindBlockedBy); err != nil {
+			return err
+		}
+		_, err = tx.Exec(`UPDATE comment_runs SET needs_help_item=? WHERE run_id=?`, helpID, c.RunID)
+		return err
+	}); err != nil {
+		return err
+	}
+	l.signalPassWake()
+	return nil
+}
+
+func (l *Loop) settleCommentOutcome2(ctx context.Context, docPath string, out commentOutcome) error {
+	if !strings.EqualFold(out.PlanStage, "SKETCH") {
+		return nil
+	}
+	prefix := "item-" + companionSlug(docPath) + "-"
+	designID := designItemIDForDoc(docPath)
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		rows, err := tx.Query(`SELECT item_id, state FROM items WHERE design_doc = ? AND item_id LIKE ? AND item_id != ?`, docPath, prefix+"%", designID)
+		if err != nil {
+			return err
+		}
+		var toClose []string
+		for rows.Next() {
+			var id, state string
+			if err := rows.Scan(&id, &state); err != nil {
+				rows.Close()
+				return err
+			}
+			// Only close unstarted pieces (in-queue or blocked); landed/finished or in-progress pieces stay untouched.
+			if state == StateInQueue || state == StateBlocked {
+				toClose = append(toClose, id)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		for _, id := range toClose {
+			if _, err := item.Close(ctx, tx, id, "superseded by comment re-plan", Utility, l.cfg.Now().UTC()); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (l *Loop) completeNeedsHelpItem(ctx context.Context, helpItemID string, rec run.Record) error {
+	if l.cfg.Store == "" || helpItemID == "" {
+		return nil
+	}
+	finding := ""
+	for _, ref := range rec.ArtifactRefs {
+		if ref.Kind == "report" && ref.Ref != "" {
+			if raw, err := os.ReadFile(ref.Ref); err == nil {
+				finding = strings.TrimSpace(string(raw))
+				break
+			}
+		}
+	}
+	if finding == "" && rec.RunID != "" && rec.LaneID != "" {
+		reportPath := filepath.Join(run.DurableDir(l.laneDirPath(rec.LaneID), rec.RunID), "report.md")
+		if raw, err := os.ReadFile(reportPath); err == nil {
+			finding = strings.TrimSpace(string(raw))
+		}
+	}
+	if finding == "" {
+		finding = "completed prerequisite item " + helpItemID
+	}
+
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	var designID string
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		var exists bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='comment_needs_help')`).Scan(&exists); err != nil || !exists {
+			return err
+		}
+		err = tx.QueryRow(`SELECT design_item_id FROM comment_needs_help WHERE help_item_id = ? AND status = 'open'`, helpItemID).Scan(&designID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE comment_needs_help SET status='done', finding=? WHERE help_item_id=?`, finding, helpItemID); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if designID != "" {
+		l.signalPassWake()
+	}
+	return nil
+}
+
+func (l *Loop) consumeNeedsHelpItems(ctx context.Context, designItemID string) error {
+	if l.cfg.Store == "" || designItemID == "" {
+		return nil
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		var exists bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='comment_needs_help')`).Scan(&exists); err != nil || !exists {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE comment_needs_help SET status='consumed' WHERE design_item_id=? AND status='done'`, designItemID)
+		return err
+	})
+}
+
+func (l *Loop) settleReadOnlyScout(ctx context.Context, c Candidate, rec run.Record) error {
+	if l.cfg.Steps != nil {
+		if err := l.cfg.Steps.Verdict(ctx, c, VerdictPassed); err != nil {
+			return err
+		}
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := item.SetStateWithReceipt(ctx, tx, c.ItemID, StateResolvedElsewhere, l.cfg.Now().UTC(), item.MoveReceipt{
+			By:          Utility,
+			Reason:      "investigation complete",
+			ResolvesVia: "commit:" + c.HeadSHA,
+		})
+		return err
+	})
+	_ = s.Close()
+	if err != nil {
+		return err
+	}
+	if err := l.completeNeedsHelpItem(ctx, c.ItemID, rec); err != nil {
+		return err
+	}
+	l.signalPassWake()
+	return nil
+}
+
+func (s *LaneStager) needsHelpFindings(ctx context.Context, designItemID string) (string, error) {
+	if s.Store == "" || designItemID == "" {
+		return "", nil
+	}
+	st, err := store.OpenRead(ctx, s.Store)
+	if err != nil {
+		return "", err
+	}
+	defer st.Close()
+	var sections []string
+	err = st.ReadTx(ctx, func(r *store.Reader) error {
+		var exists bool
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='comment_needs_help')`).Scan(&exists); err != nil || !exists {
+			return err
+		}
+		rows, err := r.Query(`
+			SELECT help_item_id, kind, question_id, title, finding
+			FROM comment_needs_help
+			WHERE design_item_id = ? AND status = 'done'
+			ORDER BY help_item_id`, designItemID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var helpID, kind, qid, title, finding string
+			if err := rows.Scan(&helpID, &kind, &qid, &title, &finding); err != nil {
+				return err
+			}
+			sections = append(sections, fmt.Sprintf("### %s (%s for %s: %s)\n\n%s", helpID, kind, qid, title, finding))
+		}
+		return rows.Err()
+	})
+	if err != nil || len(sections) == 0 {
+		return "", err
+	}
+	return "## Completed prerequisite findings (needs_help)\n\n" + strings.Join(sections, "\n\n"), nil
 }

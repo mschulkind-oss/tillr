@@ -3704,6 +3704,11 @@ plans:
 		}
 		if p.checksComments() && item.IsCommentItem(d.ItemID) && (isDispatch(d) || d.Action == ActionHold) {
 			if !commentReady[d.ItemID] {
+				if base, _, err := l.commentServer(); err == nil && base == "" {
+					commentReady[d.ItemID] = true
+				}
+			}
+			if !commentReady[d.ItemID] {
 				if isDispatch(d) {
 					if err := l.timePassPhase("apply_plans", func() error {
 						return l.recordDispatchDecline(ctx, d, at, "the Vantage comment is not ready", "Vantage to make the comment available")
