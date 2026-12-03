@@ -290,10 +290,13 @@ func TestSlowCheckDriftDeduplicationRefreshAndSequence(t *testing.T) {
 		if err := r.QueryRow(`SELECT text FROM item_criteria WHERE item_id = 'slow-check-go-affected' AND criterion_id = ?`, SlowCheckCriterion).Scan(&critText); err != nil {
 			return err
 		}
-		for _, want := range []string{"TestSlowBeta", "TestCLISmoke", "forbid_explicit_sleep", ".tillr/profiles/slow-check-go-affected.json"} {
+		for _, want := range []string{"TestSlowBeta", "TestCLISmoke", "forbid_explicit_sleep", "Facts carried"} {
 			if !strings.Contains(critText, want) {
 				t.Fatalf("criteria missing %q:\n%s", want, critText)
 			}
+		}
+		if strings.Contains(critText, "tillr-trace slow") || strings.Contains(critText, ".tillr/profiles") {
+			t.Fatalf("criteria cite a dead command or unstaged path:\n%s", critText)
 		}
 		return nil
 	}); err != nil {
@@ -446,5 +449,34 @@ func TestEvaluateSlowCheckDriftPreGateBudgetPackagePressure(t *testing.T) {
 	profPath := filepath.Join(root, ".tillr", "profiles", wantID+".json")
 	if raw, err := os.ReadFile(profPath); err != nil || !strings.Contains(string(raw), "TestHeavyDrain") {
 		t.Fatalf("profile missing or invalid at %s: err=%v", profPath, err)
+	}
+}
+
+func TestStageSlowProfileCopiesProfileIntoScratch(t *testing.T) {
+	root := t.TempDir()
+	scratch := filepath.Join(t.TempDir(), "scratch")
+	profDir := filepath.Join(root, ".tillr", "profiles")
+	if err := os.MkdirAll(profDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(profDir, "slow-check-x.json"), []byte(`{"a":1}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	facts, err := StageSlowProfile(root, "slow-check-x", scratch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(scratch, "slowness-profile.json"))
+	if err != nil || string(got) != `{"a":1}` {
+		t.Fatalf("staged profile = %q, %v", got, err)
+	}
+	if !strings.Contains(facts, filepath.Join(scratch, "slowness-profile.json")) {
+		t.Fatalf("facts do not name the staged path: %s", facts)
+	}
+	if f, err := StageSlowProfile(root, "slow-check-missing", scratch); err != nil || !strings.Contains(f, "none was recorded") {
+		t.Fatalf("missing profile = %q, %v", f, err)
+	}
+	if f, err := StageSlowProfile(root, "item-other", scratch); err != nil || f != "" {
+		t.Fatalf("non-slow item = %q, %v", f, err)
 	}
 }

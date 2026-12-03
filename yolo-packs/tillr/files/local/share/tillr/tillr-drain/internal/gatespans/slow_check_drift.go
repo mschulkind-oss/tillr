@@ -643,7 +643,7 @@ func fileOrRefreshSlowCheck(
 }
 
 func formatSlowCheckCriteria(
-	checkID, relProfile string,
+	checkID, _ string,
 	overCount, windowCount int,
 	budget testbudgets.CheckBudget,
 	prof SlownessCheckProfile,
@@ -698,14 +698,39 @@ func formatSlowCheckCriteria(
 
 	return fmt.Sprintf(
 		"Reduce check `%s` below its test-budget targets (%s); exceeded target on %d/%d executed runs. "+
-			"Inspect `%s` and run `tillr-trace slow --check %s --json`.\n"+
+			"The full slowness profile is staged in this run's scratch directory and named under Facts carried; "+
+			"verify each speedup with a targeted `go test -json -run <pattern>` on the slow tests listed here (lanes do not run whole suites).\n"+
 			"- Top slow tests: %s\n"+
 			"- Redundant builds: %s\n"+
 			"- Structural findings: %s",
 		checkID, strings.Join(targets, ", "), overCount, windowCount,
-		relProfile, checkID,
 		topTestsStr,
 		buildsStr,
 		findingsStr,
 	)
+}
+
+// StageSlowProfile copies <root>/.tillr/profiles/<itemID>.json into durableDir for a
+// slow-check item and answers the Facts-carried text naming the staged path. It answers
+// "" when itemID is not a slow-check item, and a note when the profile is absent.
+func StageSlowProfile(root, itemID, durableDir string) (string, error) {
+	if !drainmodel.IsSlowCheckItem(itemID) || root == "" {
+		return "", nil
+	}
+	src := filepath.Join(root, drainmodel.TillrDir, "profiles", itemID+".json")
+	body, err := os.ReadFile(src)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "Slowness profile: none was recorded for this item; work from the top tests, builds and findings in the criterion.", nil
+		}
+		return "", err
+	}
+	if err := os.MkdirAll(durableDir, 0o755); err != nil {
+		return "", err
+	}
+	dst := filepath.Join(durableDir, "slowness-profile.json")
+	if err := os.WriteFile(dst, body, 0o644); err != nil {
+		return "", err
+	}
+	return "Slowness profile (per-test timings, builds, structural findings) staged at: " + dst, nil
 }

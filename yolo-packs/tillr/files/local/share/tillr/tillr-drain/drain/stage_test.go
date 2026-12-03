@@ -857,3 +857,28 @@ CANDIDATE_LEAK = "should-not-appear"
 		t.Fatalf("brief leaked unlanded candidate .tillr.toml:\n%s", brief)
 	}
 }
+
+// A slow-check item's recorded slowness profile is copied into the run's scratch directory and
+// named in the brief, because a lane worker cannot read the store or run tillr-trace.
+func TestStagingSlowCheckItemStagesItsProfile(t *testing.T) {
+	const id = "slow-check-go-test-x"
+	f := newStageFixture(t, fencedItemRecord(id, "in-queue", "tools/tillr-drain"))
+	profDir := filepath.Join(f.root, ".tillr", "profiles")
+	if err := os.MkdirAll(profDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(profDir, id+".json"), `{"checks":[]}`)
+	spec := f.spec("lane-1")
+	spec.ItemID, spec.RunID = id, "run-"+id+"-1"
+	if err := f.stager().Stage(context.Background(), spec); err != nil {
+		t.Fatalf("staging a slow-check item failed: %v", err)
+	}
+	brief := readAll(t, filepath.Join(f.laneRoot, "lane-1", "brief.md"))
+	want := filepath.Join(f.laneRoot, "lane-1", "scratch", spec.RunID, "slowness-profile.json")
+	if !strings.Contains(brief, want) {
+		t.Fatalf("brief does not name the staged profile %s:\n%s", want, brief)
+	}
+	if got := readAll(t, want); got != `{"checks":[]}` {
+		t.Fatalf("staged profile = %q", got)
+	}
+}

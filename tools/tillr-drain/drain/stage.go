@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/mschulkind-oss/tillr-drain/internal/depnotice"
 	"github.com/mschulkind-oss/tillr-drain/internal/evidencebrief"
+	"github.com/mschulkind-oss/tillr-drain/internal/gatespans"
 	"github.com/mschulkind-oss/tillr-drain/internal/liverun"
 	"github.com/mschulkind-oss/tillr-drain/internal/openquestions"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
@@ -828,6 +829,14 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 		} else {
 			earlier = fixerFacts
 		}
+	}
+	if slowFacts, slowErr := gatespans.StageSlowProfile(s.Root, spec.ItemID, durableDir); slowErr != nil {
+		return Externalf("staging the slowness profile under %s: %v", durableDir, slowErr)
+	} else if slowFacts != "" {
+		if earlier != "" {
+			earlier += "\n\n"
+		}
+		earlier += slowFacts
 	}
 	if IsRemoteSyncItem(spec.ItemID) && spec.Conflict == nil {
 		syncFacts, err := remoteSyncBriefFacts(ctx, s.Store, spec.ItemID)
