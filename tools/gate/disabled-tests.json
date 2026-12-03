@@ -38,12 +38,6 @@
       "first_line": "split_carving_test.go:437: judgeCalls = 0, want 2"
     },
     {
-      "selector": "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestVerifyNotDoneRepairedByBuildStep/expanded-resumed",
-      "source": "trunk-proof",
-      "failed_on": "8f7ab433f6d950f7375f14733d914d98af138ef5",
-      "first_line": "planned_verify_return_test.go:277: SessionTurn = true, want false"
-    },
-    {
       "selector": "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestVerifyReturnForkSeriesColdSecondLane",
       "source": "trunk-proof",
       "failed_on": "8f7ab433f6d950f7375f14733d914d98af138ef5",
