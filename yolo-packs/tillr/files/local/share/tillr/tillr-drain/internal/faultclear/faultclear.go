@@ -8,6 +8,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/faults"
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -66,6 +67,8 @@ func Clear(tx *store.Tx, hold faults.Hold, proof fixer.CheckProof, checks []stri
 	if err != nil {
 		return err
 	}
-	_, err = tx.Append(event.Event{Kind: faults.ClearedKind, ObjectType: "item", ObjectID: &hold.ItemID, Payload: body, At: at})
-	return err
+	if _, err = tx.Append(event.Event{Kind: faults.ClearedKind, ObjectType: "item", ObjectID: &hold.ItemID, Payload: body, At: at}); err != nil {
+		return err
+	}
+	return item.ClearActiveHoldsByCause(tx, hold.ItemID, item.HoldCauseItemFault, "operator", "", at)
 }

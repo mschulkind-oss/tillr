@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/docquestions"
 	"github.com/mschulkind-oss/tillr/event"
@@ -48,8 +49,10 @@ func AcquitRun(tx *store.Tx, runID, why string, at time.Time) error {
 		if err != nil {
 			return err
 		}
-		_, err = tx.Append(event.Event{Kind: itemFaultClearedKind, ObjectType: "item", ObjectID: &itemID, Payload: body, At: at})
-		return err
+		if _, err = tx.Append(event.Event{Kind: itemFaultClearedKind, ObjectType: "item", ObjectID: &itemID, Payload: body, At: at}); err != nil {
+			return err
+		}
+		return item.ClearActiveHoldsByCause(tx, itemID, item.HoldCauseItemFault, "operator", "", at)
 	}
 	return Usagef("run %q has no conviction", runID)
 }

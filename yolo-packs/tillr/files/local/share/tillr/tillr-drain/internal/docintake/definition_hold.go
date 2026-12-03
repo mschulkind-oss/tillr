@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -28,8 +29,10 @@ func ClearCurrentFault(tx *store.Tx, fault runhistory.ItemFault, at time.Time) e
 		return err
 	}
 	id := fault.ItemID
-	_, err = tx.Append(event.Event{Kind: runhistory.ItemFaultClearedKind, ObjectType: "item", ObjectID: &id, Payload: body, At: at})
-	return err
+	if _, err = tx.Append(event.Event{Kind: runhistory.ItemFaultClearedKind, ObjectType: "item", ObjectID: &id, Payload: body, At: at}); err != nil {
+		return err
+	}
+	return item.ClearActiveHoldsByCause(tx, fault.ItemID, item.HoldCauseItemFault, "operator", "", at)
 }
 
 // ExaminedLanding answers the head a run landed and whether the loop has examined it: a

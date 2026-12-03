@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-drain/internal/statepartition"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -268,5 +270,132 @@ func TestRoutineHoldEscalatesToDeduplicatedDefectItem(t *testing.T) {
 			t.Fatalf("defect item count = %d, want 1", count)
 		}
 		return nil
+	})
+}
+
+func TestAttemptZeroFaultHoldClearedBeforeAttemptOneLaunch(t *testing.T) {
+	t.Run("clearItemFault-clears-holds-row", func(t *testing.T) {
+		f, l := passFixture(t, "item-a")
+		if err := l.holdItemFault(context.Background(), Candidate{ItemID: "item-a", RunID: "run-item-a-a1-n1", LaneID: "lane-1"}, ReasonAdapterRefused, "adapter refused"); err != nil {
+			t.Fatal(err)
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			faults, err := ReadItemFaults(tx.Reader())
+			if err != nil {
+				return err
+			}
+			fault, ok := faults["item-a"]
+			if !ok {
+				t.Fatalf("expected active item fault")
+			}
+			var active int
+			if err := tx.QueryRow(`SELECT COUNT(*) FROM holds WHERE item_id='item-a' AND cause=? AND state=?`, item.HoldCauseItemFault, item.HoldStateActive).Scan(&active); err != nil {
+				return err
+			}
+			if active != 1 {
+				t.Fatalf("active item-fault holds = %d, want 1", active)
+			}
+			return clearItemFault(tx, fault, l.cfg.Now())
+		})
+		fixtureRead(t, f, func(r *store.Reader) error {
+			var active int
+			if err := r.QueryRow(`SELECT COUNT(*) FROM holds WHERE item_id='item-a' AND cause=? AND state=?`, item.HoldCauseItemFault, item.HoldStateActive).Scan(&active); err != nil {
+				return err
+			}
+			if active != 0 {
+				t.Fatalf("active item-fault holds after clear = %d, want 0", active)
+			}
+			return nil
+		})
+		plans := mustPlan(t, l)
+		if len(plans) == 0 || !isDispatch(plans[0].decision) {
+			t.Fatalf("expected dispatch plan after fault cleared, got %+v", plans)
+		}
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+		ok, _, err := l.applyPlan(context.Background(), plans[0], base, l.cfg.Now())
+		if err != nil || !ok {
+			t.Fatalf("applyPlan = (%v, %v), want (true, nil)", ok, err)
+		}
+		fixtureRead(t, f, func(r *store.Reader) error {
+			fs, err := statepartition.ReconcileSnapshot(r)
+			if err != nil {
+				return err
+			}
+			for _, fault := range fs {
+				if fault.Kind == statepartition.FaultHoldViolatedByRun {
+					t.Fatalf("unexpected %s mismatch: %+v", statepartition.FaultHoldViolatedByRun, fault)
+				}
+			}
+			return nil
+		})
+	})
+
+	t.Run("stale-holds-row-cleared-on-attempt-launch", func(t *testing.T) {
+		f, l := passFixture(t, "item-a")
+		plans := mustPlan(t, l)
+		if len(plans) == 0 || !isDispatch(plans[0].decision) {
+			t.Fatalf("expected dispatch plan, got %+v", plans)
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := item.RecordHold(tx, item.HoldRecord{
+				ItemID:           "item-a",
+				Cause:            item.HoldCauseItemFault,
+				AuthorizedMover:  "operator",
+				ReleasePredicate: ReasonStageFailed,
+			}, l.cfg.Now())
+			return err
+		})
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+		ok, _, err := l.applyPlan(context.Background(), plans[0], base, l.cfg.Now())
+		if err != nil || !ok {
+			t.Fatalf("applyPlan = (%v, %v), want (true, nil)", ok, err)
+		}
+		fixtureRead(t, f, func(r *store.Reader) error {
+			var active int
+			if err := r.QueryRow(`SELECT COUNT(*) FROM holds WHERE item_id='item-a' AND cause=? AND state=?`, item.HoldCauseItemFault, item.HoldStateActive).Scan(&active); err != nil {
+				return err
+			}
+			if active != 0 {
+				t.Fatalf("stale active item-fault holds after launch = %d, want 0", active)
+			}
+			fs, err := statepartition.ReconcileSnapshot(r)
+			if err != nil {
+				return err
+			}
+			for _, fault := range fs {
+				if fault.Kind == statepartition.FaultHoldViolatedByRun {
+					t.Fatalf("unexpected %s mismatch: %+v", statepartition.FaultHoldViolatedByRun, fault)
+				}
+			}
+			return nil
+		})
+	})
+
+	t.Run("active-fault-blocks-attempt-launch", func(t *testing.T) {
+		f, l := passFixture(t, "item-a")
+		plans := mustPlan(t, l)
+		if len(plans) == 0 || !isDispatch(plans[0].decision) {
+			t.Fatalf("expected dispatch plan, got %+v", plans)
+		}
+		if err := l.holdItemFault(context.Background(), Candidate{ItemID: "item-a", RunID: "run-item-a-a1-n1", LaneID: "lane-1"}, ReasonAdapterRefused, "adapter refused"); err != nil {
+			t.Fatal(err)
+		}
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+		ok, _, err := l.applyPlan(context.Background(), plans[0], base, l.cfg.Now())
+		if err != nil || ok {
+			t.Fatalf("applyPlan under active fault = (%v, %v), want (false, nil)", ok, err)
+		}
+		fixtureRead(t, f, func(r *store.Reader) error {
+			fs, err := statepartition.ReconcileSnapshot(r)
+			if err != nil {
+				return err
+			}
+			for _, fault := range fs {
+				if fault.Kind == statepartition.FaultHoldViolatedByRun {
+					t.Fatalf("unexpected %s mismatch: %+v", statepartition.FaultHoldViolatedByRun, fault)
+				}
+			}
+			return nil
+		})
 	})
 }

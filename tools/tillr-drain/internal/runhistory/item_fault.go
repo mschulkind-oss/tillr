@@ -10,6 +10,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/faults"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -95,8 +96,10 @@ func ClearItemFaultWithTx(tx *store.Tx, f ItemFault, at time.Time, by string, ex
 	if err != nil {
 		return err
 	}
-	_, err = tx.Append(event.Event{Kind: ItemFaultClearedKind, ObjectType: "item", ObjectID: &f.ItemID, Payload: body, At: at})
-	return err
+	if _, err = tx.Append(event.Event{Kind: ItemFaultClearedKind, ObjectType: "item", ObjectID: &f.ItemID, Payload: body, At: at}); err != nil {
+		return err
+	}
+	return item.ClearActiveHoldsByCause(tx, f.ItemID, item.HoldCauseItemFault, "operator", "", at)
 }
 
 // SyncClearVersion returns the append sequence of the latest definition-sync fault clearance.

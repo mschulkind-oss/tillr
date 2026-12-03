@@ -2741,6 +2741,16 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 		work = works[d.ItemID]
 		switch d.Action {
 		case ActionDispatch, ActionRetry:
+			def := defaultDefinition()
+			if p.definition != nil {
+				def = *p.definition
+			}
+			if f, faulted := faults[d.ItemID]; faulted && holdEnabled(def, f.Reason) {
+				return decline("item has an active fault hold ("+f.Reason+")", "clear the item fault hold")
+			}
+			if err := item.ClearActiveHoldsByCause(tx, d.ItemID, item.HoldCauseItemFault, "operator", "", at); err != nil {
+				return err
+			}
 			for _, owner := range works {
 				if !owner.Done && !owner.LaneReleased && owner.Decision.LaneID == d.LaneID && !(owner.Decision.ItemID == d.ItemID && (owner.Ready || d.WorkflowRestart)) {
 					return decline("lane is held by "+owner.Decision.ItemID, owner.Decision.ItemID+" to release "+d.LaneID)
