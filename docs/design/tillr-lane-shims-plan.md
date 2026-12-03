@@ -5,18 +5,18 @@ stage: DECIDED
 planning-actions: none
 depends-on:
   - tillr-lane-shims.md
-summary: "Companion implementation plan for tillr-lane-shims.md: tasks t1–t5 are built on df35b7da94ec across tillr-run, tillr-gate, tillr-trace, tillr-view, and tillr-drain; t6 (judge-brief bypass delivery) remains unheld while t7 waits on OQ-LS5."
+summary: "Companion implementation plan for tillr-lane-shims.md: tasks t1–t5 are built on df35b7da94ec across tillr-run, tillr-gate, tillr-trace, tillr-view, and tillr-drain; t6 (judge-brief bypass delivery) and t7 (OQ-LS5 required judge acknowledgment and deduplicated bypass-review feedback loop) are unheld and ready to build."
 ---
 
 # Preventative shell shims and run boundaries for tillr lane workers — implementation plan
 
 **Design:** [`tillr-lane-shims.md`](./tillr-lane-shims.md)
-**Design stamped at:** `ed722456eaf60fffd6aed6cd9fb0ae474b600b0e`
-**Tree surveyed at:** `b14533812e49` (2026-12-02)
+**Design stamped at:** `28d4c24a1ac85523ec260e9de4fb8544fa3c0161`
+**Tree surveyed at:** `79e3712f3824` (2026-12-03)
 
 ## Ground truth and integration traps on `HEAD`
 
-Four owner rulings ([`OQ-LS1`](./tillr-lane-shims.md#OQ-LS1)–[`OQ-LS4`](./tillr-lane-shims.md#OQ-LS4)) and twelve designer engineering decisions (`D-LS1`–`D-LS12` in [`tillr-lane-shims.md`](./tillr-lane-shims.md#decision-ledger), any of which the owner may overturn) settle the shim framework, command rules, per-run Linux namespace isolation, refusal/bypass trace surfaces, and delivery of recorded bypasses into the landing judge's brief. Tasks `t1`–`t5` are built on `df35b7da94ec` ([`tools/tillr-run/shims/`](../../tools/tillr-run/shims/), [`tools/tillr-run/run/lane_shims.go`](../../tools/tillr-run/run/lane_shims.go), [`tools/tillr-gate/shards/suitegrant.go`](../../tools/tillr-gate/shards/suitegrant.go), [`tools/tillr-run/run/lane_confine.go`](../../tools/tillr-run/run/lane_confine.go), [`tools/tillr-drain/internal/boundary/authority_refs.go`](../../tools/tillr-drain/internal/boundary/authority_refs.go), [`tools/tillr-trace/shim.go`](../../tools/tillr-trace/shim.go), and [`ShimRefusalsPanel.tsx`](../../tools/tillr-view/web/src/components/ShimRefusalsPanel.tsx)). Two tasks remain unbuilt: `t6` (unheld; `rg -n 'Recorded shim bypasses' tools/tillr-drain/` returns nothing) and `t7` (held on [`OQ-LS5`](./tillr-lane-shims.md#OQ-LS5), how the landing judge weighs a recorded bypass).
+Five owner rulings ([`OQ-LS1`](./tillr-lane-shims.md#OQ-LS1)–[`OQ-LS5`](./tillr-lane-shims.md#OQ-LS5)) and thirteen designer engineering decisions (`D-LS1`–`D-LS13` in [`tillr-lane-shims.md`](./tillr-lane-shims.md#decision-ledger), any of which the owner may overturn) settle the shim framework, command rules, per-run Linux namespace isolation, refusal/bypass trace surfaces, delivery of recorded bypasses into the landing judge's brief, required judge review acknowledgment, and the deduplicated post-landing bypass-review feedback loop. Tasks `t1`–`t5` are built on `df35b7da94ec` ([`tools/tillr-run/shims/`](../../tools/tillr-run/shims/), [`tools/tillr-run/run/lane_shims.go`](../../tools/tillr-run/run/lane_shims.go), [`tools/tillr-gate/shards/suitegrant.go`](../../tools/tillr-gate/shards/suitegrant.go), [`tools/tillr-run/run/lane_confine.go`](../../tools/tillr-run/run/lane_confine.go), [`tools/tillr-drain/internal/boundary/authority_refs.go`](../../tools/tillr-drain/internal/boundary/authority_refs.go), [`tools/tillr-trace/shim.go`](../../tools/tillr-trace/shim.go), and [`ShimRefusalsPanel.tsx`](../../tools/tillr-view/web/src/components/ShimRefusalsPanel.tsx)). Two tasks remain unbuilt and unheld: `t6` (`rg -n 'Recorded shim bypasses' tools/tillr-drain/` returns nothing) and `t7` (enforcing [`OQ-LS5`](./tillr-lane-shims.md#OQ-LS5) / `D-LS13`).
 
 Key codebase seams and invariants to preserve across tasks:
 
@@ -123,15 +123,16 @@ Implement the judge-visibility half of [`OQ-LS1`](./tillr-lane-shims.md#OQ-LS1) 
   - **c2:** Both `stageJudge` and workflow evaluator staging include a deterministic `## Recorded shim bypasses` section in the judge/evaluator brief listing each bypass and its worker-supplied `reason` (or `(none)` when no bypass occurred) ([`OQ-LS1`](./tillr-lane-shims.md#OQ-LS1), `D-LS12`).
   - **c3:** Unit tests in `tools/tillr-drain` verify both the `(none)` brief case and multi-run `shim.bypass` rendering across plain `stageJudge` and workflow evaluator paths, with `just pack-sync` clean.
 
-### Task t7: Enforce the landing judge's weighing rule for recorded shim bypasses
+### Task t7: Enforce the landing judge's bypass acknowledgment and post-landing remediation feedback loop
 
-Apply the owner's [`OQ-LS5`](./tillr-lane-shims.md#OQ-LS5) ruling across [`tools/tillr-item/item`](../../tools/tillr-item/item/) (`CheckJudge` / `JudgeOutput` if required by the ruling) and [`tools/tillr-drain`](../../tools/tillr-drain/) (`stageJudge`, `workflow_evaluator.go`, and candidate landing settlement, keeping `TestArchitecture` green) so recorded `shim.bypass` entries affect candidate judgment and landing exactly as [`OQ-LS5`](./tillr-lane-shims.md#OQ-LS5) specifies, then stamp [`tillr-lane-shims.md`](./tillr-lane-shims.md) and this plan once all seven tasks are built.
+Implement [`OQ-LS5`](./tillr-lane-shims.md#OQ-LS5) and `D-LS13` across [`tools/tillr-item/item`](../../tools/tillr-item/item/) (`JudgeOptions.RecordedShimBypasses`, `JudgeOutput.shim_bypass_review`, and `CheckJudge`) and [`tools/tillr-drain`](../../tools/tillr-drain/) (`stageJudge`, `workflow_evaluator.go`, and post-landing settlement, placing new domain logic under `tools/tillr-drain/internal/` so `TestArchitecture` stays green), then stamp [`tillr-lane-shims.md`](./tillr-lane-shims.md) and this plan once all seven tasks are built.
 
 - **Seat:** build
 - **After:** t3, t5, t6
-- **Waits on questions:**
-  - [`docs/design/tillr-lane-shims.md#OQ-LS5`](./tillr-lane-shims.md#OQ-LS5) — chooses whether the landing judge weighs recorded bypasses case by case (with or without a required `JudgeOutput` acknowledgement) or holds bypassed candidates for operator/whale clearance
+- **Waits on questions:** none
 - **Verify:** `go test -C tools/tillr-item ./item -run 'Test.*Judge' && go test -C tools/tillr-drain ./drain -run 'TestArchitecture|Test.*Judge' && go test -C tools/tillr ./packsync`
 - **Criteria:**
-  - **c1:** `stageJudge`, workflow evaluator staging, `CheckJudge`, and landing settlement enforce the owner's [`OQ-LS5`](./tillr-lane-shims.md#OQ-LS5) ruling whenever a candidate's attempt recorded one or more `kind: "shim.bypass"` entries, leaving candidates with zero bypasses unaffected.
-  - **c2:** Automated tests in `tools/tillr-item` and `tools/tillr-drain` verify both passing and refused/held recorded-bypass candidates under the [`OQ-LS5`](./tillr-lane-shims.md#OQ-LS5) ruling while keeping `TestArchitecture` and `just pack-sync` green.
+  - **c1:** `JudgeOptions` carries caller-resolved `RecordedShimBypasses`, `JudgeOutput` accepts top-level `shim_bypass_review` (`[{tool, rule, disposition, note}]`), and `CheckJudge` rejects `outcome: "pass"` (`rule: "shim-bypass-review"`) whenever any distinct recorded `(tool, rule)` lacks an entry with `disposition: "justified"` and a non-empty `note`, while leaving zero-bypass candidates and `outcome: "fail"` verdicts unaffected ([`OQ-LS5`](./tillr-lane-shims.md#OQ-LS5), `D-LS13`).
+  - **c2:** When one or more recorded bypasses exist, `stageJudge` and workflow evaluator staging instruct the judge to weigh each bypass and emit `shim_bypass_review`, and pass `RecordedShimBypasses` into `CheckJudge` ([`OQ-LS5`](./tillr-lane-shims.md#OQ-LS5), `D-LS13`).
+  - **c3:** When a candidate with justified `shim.bypass` entries lands, `tillr-drain` (via a helper under `tools/tillr-drain/internal/` keeping `TestArchitecture` green) calls `item.FileRequest` once per distinct `(tool, rule)` with `dedup_key = "shim-bypass:<tool>/<rule>"` and `filed_by = "tillr-drain"`, attaching corroborating `(item_id, run_id, reason)` evidence when an open review item already exists and logging a structured warning without rolling back the landed commit on transient filing errors; rejected `"unjustified"` bypasses do not file review items ([`OQ-LS5`](./tillr-lane-shims.md#OQ-LS5), `D-LS13`).
+  - **c4:** Automated tests in `tools/tillr-item` and `tools/tillr-drain` verify zero-bypass pass, justified-acknowledged pass, unacknowledged-pass rejection, unjustified rejection, and deduplicated post-landing feedback-loop filing/corroboration while keeping `TestArchitecture` and `just pack-sync` green.
