@@ -1,12 +1,12 @@
 ---
 title: "An item can land owing a live-environment proof, stay visible until proved, and take its own failure back — implementation plan"
-status: accepted
-stage: DECIDED
+status: in-review
+stage: BUILT
 updated: 2026-12-03
 planning-actions: none
 depends-on:
   - tillr-owed-live-proof.md
-summary: "Seven-task implementation plan (lp1–lp7) for docs/design/tillr-owed-live-proof.md: tillr-gate tier: live schema and --live runner (lp1, built on main in 95833c6a) and tillr-item live-run claim class, live_check column, landing barrier, and human/agent verdict provenance (lp2, built on main in 90a3e2c8); remaining tasks lp3–lp7 — tillr-view owed-proof and dependent-flag surfaces plus TestDependentItemFlaggedWhileLiveProofOwedAndReleasedWhenRecorded (lp3), tillr-drain/internal/liverun per-environment lease, tip coalescing, failure bisection, events, CLI, and live-env-unavailable watch rule (lp4), mechanical live-run verdict authority (lp5, OQ-LP1 Option A), default dependent holding of blocked_by and flagging of after (lp6, OQ-LP2 Option A), and closed-loop forward-repair failure reopen (lp7, OQ-LP3 Option A) — carry zero open-question waits."
+summary: "Seven-task implementation plan (lp1–lp7) for docs/design/tillr-owed-live-proof.md, all built on main: tillr-gate tier: live schema and --live runner (lp1, 95833c6a), tillr-item live-run claim class, live_check, landing barrier and human/agent provenance (lp2, 90a3e2c8), tillr-view owed-proof and dependent-flag surfaces (lp3, f0adb34e), tillr-drain/internal/liverun coordinator, lease and live-env-unavailable watch rule (lp4, 8a66f473), mechanical live-run verdicts (lp5, 1ff0f1d9), dependent holding and flagging (lp6, 89f7fd9a), and failed-live-run reopen with dependent reconciliation (lp7, 8720199b)."
 vantage:
   status-chip: true
 ---
@@ -17,7 +17,7 @@ vantage:
 **Design stamped at:** `fd17925c17e472b3ca315e248dde5df77c260d69`
 **Tree surveyed at:** `39a2a59eec54` (2026-12-03)
 
-**Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`lp1` through `lp7`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-LP1`](./tillr-owed-live-proof.md#D-LP1)–[`D-LP7`](./tillr-owed-live-proof.md#D-LP7)) translating [Section 7.4 of the parent design](./tillr-owed-live-proof.md#74-sequencing), reconciled with the 2026-12-02 open-question-gate pruning of [`OQ-LP1`](./tillr-owed-live-proof.md#OQ-LP1), [`OQ-LP2`](./tillr-owed-live-proof.md#OQ-LP2), and [`OQ-LP3`](./tillr-owed-live-proof.md#OQ-LP3) (all Option A, designer's decisions; owner may overturn). **Tasks `lp1` (`95833c6a`) and `lp2` (`90a3e2c8`) are built on `main`.** All remaining tasks (`lp3` through `lp7`) carry zero open-question waits (`Waits on questions: none`).
+**Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`lp1` through `lp7`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-LP1`](./tillr-owed-live-proof.md#D-LP1)–[`D-LP7`](./tillr-owed-live-proof.md#D-LP7)) translating [Section 7.4 of the parent design](./tillr-owed-live-proof.md#74-sequencing), reconciled with the 2026-12-02 open-question-gate pruning of [`OQ-LP1`](./tillr-owed-live-proof.md#OQ-LP1), [`OQ-LP2`](./tillr-owed-live-proof.md#OQ-LP2), and [`OQ-LP3`](./tillr-owed-live-proof.md#OQ-LP3) (all Option A, designer's decisions; owner may overturn). **All seven tasks are built on `main` as of 2026-12-03:** `lp1` (`95833c6a`), `lp2` (`90a3e2c8`), `lp3` (`f0adb34e`), `lp4` (`8a66f473`), `lp5` (`1ff0f1d9`), `lp6` (`89f7fd9a`) and `lp7` (`8720199b`). The measurement is recorded in the [parent design's status line](./tillr-owed-live-proof.md).
 
 Sequential `After:` edges (`lp1` and `lp2` independent, `lp2 -> lp3`, `lp1, lp3 -> lp4`, `lp4 -> lp5`, `lp4 -> lp6`, `lp5, lp6 -> lp7`) keep each landing small ([Landing Principle §15](./landing-principles.md#15-land-the-smallest-functional-change)), satisfy [`D-GR32`](../reference/gate.md#result-classification) by landing `tillr-gate` `tier: "live"` support standalone first, and avoid concurrent-lane collisions across `tools/tillr-gate/`, `tools/tillr-item/`, `tools/tillr-view/`, `tools/tillr-drain/`, and `tools/tillr/`.
 
