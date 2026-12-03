@@ -315,7 +315,6 @@ func stubPolicy(t *testing.T, base, share string) string {
 	for seat := range seats {
 		seats[seat] = "stub"
 	}
-	policy["escalate"] = map[string]any{"build": []string{"stub"}, "triage": []string{}}
 	out, err := json.Marshal(policy)
 	if err != nil {
 		t.Fatal(err)

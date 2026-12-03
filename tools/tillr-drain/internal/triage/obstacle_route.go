@@ -58,15 +58,13 @@ type RouteDeps struct {
 	RepairedAtTipDetail   func(checks []string, oldBase, repairedAt, moved string) string
 	FileDefectItem        func(ctx context.Context, reporter string, o Obstacle) (string, error)
 	HoldBehindDefect      func(ctx context.Context, defectID, command string) error
-	EscalateSeat          func(ctx context.Context, itemID, runID, seat, backend string) (string, error)
 	Reportf               func(format string, args ...any)
 }
 
-// RouteObstacle takes a complete obstacle the loop acts on itself: delivery, trunk, tooling and seat.
+// RouteObstacle takes a complete obstacle the loop acts on itself: delivery, trunk, and tooling.
 // It answers Handled=false for a kind the blocked route takes (reportedBlock): access holds directly for
-// the owner with no design run, and definition and owner go to the design seat, or to the owner
-// for a generated repair item, and so do a generated item's tooling obstacle and a seat obstacle
-// past the end of the escalation list.
+// the owner with no design run, and definition, owner, and tested seat obstacles go to the design seat,
+// or to the owner for a generated repair item, and so does a generated item's tooling obstacle.
 func RouteObstacle(ctx context.Context, in RouteInput, deps RouteDeps) RouteOutcome {
 	o := in.Obstacle
 	if o.Kind == ObstacleDelivery && o.Problem == "" {
@@ -197,15 +195,7 @@ func RouteObstacle(ctx context.Context, in RouteInput, deps RouteDeps) RouteOutc
 		deps.Reportf("loop: %s named a tooling obstacle: held behind %s\n", in.ItemID, defect)
 		return RouteOutcome{Stop: deps.AbandonFromBase(ctx, in.LaneID, in.RunID, head, in.BaseSHA, "tooling obstacle: waits on "+defect), Handled: true}
 	case ObstacleSeat:
-		next, err := deps.EscalateSeat(ctx, in.ItemID, in.RunID, in.Seat, in.Backend)
-		if err != nil {
-			return RouteOutcome{Err: err, Handled: true}
-		}
-		if next == "" {
-			return RouteOutcome{}
-		}
-		deps.Reportf("loop: %s named a seat obstacle on %s: its next run is a fresh run on %s\n", in.ItemID, in.Backend, next)
-		return returnToWorker(fmt.Sprintf("The run on backend %s named a seat obstacle, so this item moves to backend %s for every later run until it lands, and that run starts fresh with this record. Tried: %s Missing: %s The previous run's work is kept as described below; reuse what is sound. %s", in.Backend, next, o.Field("TRIED"), o.Field("MISSING"), ObstacleContract), "seat:"+in.Backend)
+		return RouteOutcome{}
 	}
 	return RouteOutcome{}
 }

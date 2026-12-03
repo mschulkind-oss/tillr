@@ -25,7 +25,6 @@ func writeSeatProfileFile(t *testing.T, dir, name, content string) string {
 
 func seatProfileDoc(backend, model, extra string) string {
 	return `{` + extra + `"default_backend":"` + backend + `","seats":{"build":"` + backend + `","design":"` + backend + `"},` +
-		`"escalate":{"build":["` + backend + `"]},` +
 		`"backends":{"` + backend + `":{"adapter":"/adapter/` + backend + `","model":"` + model + `","effort":"low"}}}`
 }
 

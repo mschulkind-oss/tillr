@@ -776,7 +776,7 @@ An **obstacle** is one of seven named reasons:
 | `access` (`MISSING`, `EVIDENCE`) | Held for the owner in the same pass (`obstacle-access`, `waiting_on: owner`) with `<MISSING> (<EVIDENCE>)` as the question and no design run, on every item shape. |
 | `trunk` (`CHECKS`, `BASE`) | The named checks are replayed on the base and tip. All red: a trunk fixer is filed and the item waits on it. Red only on the base: the lane is rebased onto the tip and the session continues. |
 | `tooling` (`COMMAND`, `EVIDENCE`, `PATHS`) | A defect item `defect-<digest>`; the item holds as `tooling-defect` behind it. |
-| `seat` (`TRIED`, `MISSING`, and a change in the worktree) | `drain.seat-escalated` moves the item to the next backend on the policy's `escalate` list; past its end, a design-seat conflict. |
+| `seat` (`TRIED`, `MISSING`, and a change in the worktree) | Routes directly to the `design` seat (raising a design-seat conflict asking for a plan or split, or an owner hold for a generated repair item). |
 | `delivery` (`FORK`) | Restages the item onto the named fork checkout from `bin/pi-forks.list`. |
 
 `RESULT: failed`, a blocked report without a complete obstacle, and a report with no footer

@@ -8,23 +8,20 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
-	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
 // A seat obstacle says the task exceeds the model the run was given, with the worker's own
-// evidence: what it tried and what it is missing. The answer is never the same model again.
-// The policy's `escalate` map lists, per seat, the backends an item climbs through; the next
-// run of the item is a fresh run on the next one, with the obstacle in its brief, and every
-// later run of the item stays there until it lands. Past the end of the list the design
-// seat is asked for a plan or a split (obstacleDesignInstruction).
+// evidence: what it tried and what it is missing. Automatic seat escalation is removed:
+// tested seat obstacles route directly to the design seat for a plan or split
+// (obstacleDesignInstruction), or to the owner for generated repair items.
 //
-// The hops are backend names for now. Seats themselves are being reworked by the
-// `item-plan-fans-out-by-seat` item, so this map does not define seat semantics of its own.
+// CheckEscalate refuses any non-empty `escalate` policy entry. SeatEscalatedKind remains
+// registered so historical `drain.seat-escalated` store events stay readable.
 
-// SeatEscalatedKind is the event a seat obstacle writes: the item, the run, and the backend
-// it moves from and to. The planner reads the latest one per item as the item's backend.
+// SeatEscalatedKind is the historical event a seat obstacle wrote. Kept registered so
+// historical store events remain readable.
 const SeatEscalatedKind = "drain.seat-escalated"
 
 func init() {
@@ -79,20 +76,12 @@ func (p Policy) EscalationNext(seat, from string, tried map[string]bool) string 
 	return ""
 }
 
-// CheckEscalate refuses an escalation list that names a backend the policy does not hold or
-// a seat the policy does not map.
+// CheckEscalate refuses any non-empty escalate entry: automatic seat escalation is
+// removed and tested seat obstacles route to the design seat.
 func (p Policy) CheckEscalate() error {
 	for seat, list := range p.Escalate {
-		if _, ok := p.Seats[seat]; !ok {
-			return fmt.Errorf("escalate names seat %q, which the policy's seats do not map", seat)
-		}
-		if seat == item.SeatTriage && len(list) > 0 {
-			return fmt.Errorf("escalate.%s must be empty: triage never escalates to another model tier", seat)
-		}
-		for _, name := range list {
-			if _, ok := p.Backends[name]; !ok {
-				return fmt.Errorf("escalate.%s names backend %q, which the policy does not define", seat, name)
-			}
+		if len(list) > 0 {
+			return fmt.Errorf("escalate.%s must be empty: automatic seat escalation is removed and tested seat obstacles route to the design seat", seat)
 		}
 	}
 	return nil

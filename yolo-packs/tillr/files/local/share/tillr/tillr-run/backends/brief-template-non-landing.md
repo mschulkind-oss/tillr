@@ -99,7 +99,7 @@ the one that holds:
 | `definition` | The item's own words are wrong or contradict the inputs | `CRITERIA:` the criteria affected; `EVIDENCE:` the contradiction, quoted | The design seat amends the item |
 | `trunk` | A shared upstream dependency is broken, and this run did not cause it | `CHECKS:` the failing check ids; `BASE:` the base identifier | The loop handles the upstream failure |
 | `tooling` | A tool or the harness is defective: a hung command, a broken adapter, a missing binary | `COMMAND:` the command; `EVIDENCE:` its output; `PATHS:` the tool's paths | The loop records the tooling defect |
-| `seat` | You made the attempt, and it shows the task exceeds what this model can do | `TRIED:` the attempt you made and what its checks showed; `MISSING:` what you could not do | The item moves to a stronger model or design seat |
+| `seat` | You made the attempt, and it shows the task exceeds what this model can do | `TRIED:` the attempt you made and what its checks showed; `MISSING:` what you could not do | The item routes to the `design` seat for a plan or split |
 | `owner` | A decision only the owner can make | `QUESTION:` the question | The design seat answers it from the documents, or asks the owner |
 | `access` | Access outside the repository is missing: a host credential, subscription, spending limit, or host setting | `MISSING:` what access outside the repository is needed and what needs it; `EVIDENCE:` the command output or refusal showing it is missing | The item is held for the owner in the same pass with your words as the question, and no design run is dispatched |
 

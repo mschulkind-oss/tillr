@@ -138,49 +138,30 @@ func TestADefectItemIsNamedByItsCommand(t *testing.T) {
 	}
 }
 
-// A seat obstacle climbs the seat's list and never returns to a model the item already
-// named a seat obstacle on; past the end the design seat is asked.
-func TestASeatObstacleClimbsTheEscalationList(t *testing.T) {
+// Non-empty escalate policy entries are refused by CheckEscalate.
+func TestPolicyRejectsNonEmptyEscalate(t *testing.T) {
 	t.Parallel()
-	p := Policy{Escalate: map[string][]string{"build": {"pi-build", "pi"}}}
-	for _, c := range []struct {
-		name, from string
-		tried      []string
-		want       string
-	}{
-		{"terra to sol", "pi-build", nil, "pi"},
-		{"sol is the last", "pi", []string{"pi-build"}, ""},
-		{"a backend off the list starts at its head", "claude", nil, "pi-build"},
-		{"a tried backend is skipped", "claude", []string{"pi-build"}, "pi"},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			tried := map[string]bool{c.from: true}
-			for _, name := range c.tried {
-				tried[name] = true
-			}
-			if got := p.EscalationNext("", c.from, tried); got != c.want {
-				t.Fatalf("next %q, want %q", got, c.want)
-			}
-		})
-	}
 	bad := Policy{Seats: map[string]string{"build": "pi"}, Backends: map[string]Backend{"pi": {}}, Escalate: map[string][]string{"build": {"nope"}}}
 	if bad.CheckEscalate() == nil {
-		t.Fatal("an escalation list naming an unknown backend was accepted")
+		t.Fatal("a non-empty escalation list was accepted")
 	}
 	unknownSeat := Policy{Seats: map[string]string{"build": "pi"}, Backends: map[string]Backend{"pi": {}}, Escalate: map[string][]string{"desk": {"pi"}}}
 	if unknownSeat.CheckEscalate() == nil {
-		t.Fatal("an escalation list for an unmapped seat was accepted")
+		t.Fatal("a non-empty escalation list for an unmapped seat was accepted")
+	}
+	empty := Policy{Seats: map[string]string{"build": "pi"}, Backends: map[string]Backend{"pi": {}}, Escalate: map[string][]string{"build": {}}}
+	if err := empty.CheckEscalate(); err != nil {
+		t.Fatalf("empty escalation list refused: %v", err)
 	}
 }
 
-// Every shipped policy that names an escalation list passes Check.
-func TestTheShippedPoliciesEscalateThroughTheirOwnBackends(t *testing.T) {
+// Every shipped policy passes Check without non-empty escalation lists.
+func TestTheShippedPoliciesPassCheckWithoutEscalation(t *testing.T) {
 	t.Parallel()
 	paths, err := filepath.Glob(filepath.Join("..", "..", "..", "config", "tillr", "backend-policy*.json"))
 	if err != nil || len(paths) == 0 {
 		t.Fatalf("policies %v: %v", paths, err)
 	}
-	escalating := 0
 	for _, path := range paths {
 		raw, err := os.ReadFile(path)
 		if err != nil {
@@ -193,12 +174,11 @@ func TestTheShippedPoliciesEscalateThroughTheirOwnBackends(t *testing.T) {
 		if err := p.Check(); err != nil {
 			t.Fatalf("%s: %v", path, err)
 		}
-		if len(p.Escalate["build"]) > 0 {
-			escalating++
+		for seat, list := range p.Escalate {
+			if len(list) > 0 {
+				t.Fatalf("%s: escalate.%s is non-empty: %v", path, seat, list)
+			}
 		}
-	}
-	if escalating == 0 {
-		t.Fatal("no shipped policy escalates the build seat")
 	}
 }
 

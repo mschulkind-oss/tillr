@@ -485,7 +485,7 @@ func ObstacleDesignInstruction(o Obstacle) string {
 	case ObstacleOwner:
 		return "The worker named an owner obstacle, asking: " + o.Field("QUESTION") + " Answer it from the documents by amending the block. If only the owner can rule, object with `" + DesignNextActorField + ": owner` and write the question in your report, where the owner reads it."
 	case ObstacleSeat:
-		return "The worker named a seat obstacle on the last backend the build seat escalates to: the task exceeds it. Tried: " + o.Field("TRIED") + " Missing: " + o.Field("MISSING") + " Write the plan the worker lacks into the block, or split the item into parts a build seat can do."
+		return "The worker named a seat obstacle: the task exceeds it. Tried: " + o.Field("TRIED") + " Missing: " + o.Field("MISSING") + " Write the plan the worker lacks into the block, or split the item into parts a build seat can do."
 	}
 	return ""
 }

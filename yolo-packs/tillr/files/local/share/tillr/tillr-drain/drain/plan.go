@@ -529,7 +529,6 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	latestFinished := map[string]string{}
 	var priors map[string][]priorRun
 	var retries map[string]retryRow
-	escalated := map[string]string{}
 	if err := readTx(func(r *store.Reader) error {
 		var err error
 		history, err = readRunHistoryForItems(r, openItemIDs, openRunIDs)
@@ -543,13 +542,6 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		retries, err = readRetriesForItems(r, openItemIDs)
 		if err != nil {
 			return err
-		}
-		escalations, err := readEscalationsForItems(r, openItemIDs, openRunIDs)
-		if err != nil {
-			return readFailure(err)
-		}
-		for id, list := range escalations {
-			escalated[id] = escalatedBackend(list, policy)
 		}
 		return nil
 	}); err != nil {
@@ -1064,7 +1056,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			tick:                tick, policy: policy, held: lanes, deskOwners: owners, itemStates: states, itemFindings: itemFindings, history: history,
 			priors: attemptPriors, retries: retries, classes: classes, latest: latest, latestFinished: latestFinished,
 			obstacleHolds: obstacleHolds, releasedObstacles: releasedObstacles, questions: questions,
-			waits: waits, escalated: escalated, maskedWorkers: maskedWorkers,
+			waits: waits, maskedWorkers: maskedWorkers,
 			at: at, assigned: map[string]bool{}, runningAgentLimit: runningAgentLimit, activeOrdinaryAgents: maps.Clone(initialActiveOrdinary),
 			mechanicMaxConcurrent: mechanicMaxConcurrent, activeMechanicAgents: maps.Clone(initialActiveMechanic),
 			exclusiveByID: exclByID, activeExclusiveList: slices.Clone(initialActiveExcl), exclusiveBusyList: slices.Clone(initialExclBusy),
@@ -2272,9 +2264,7 @@ type planner struct {
 	root     string
 	unproved map[string]string
 	// Independent blocked waits take precedence over conflict routing and new launches.
-	waits map[string]item.WaitingOn
-	// escalated is each item's backend after a seat obstacle (seat_escalation.go).
-	escalated    map[string]string
+	waits        map[string]item.WaitingOn
 	iceboxDocs   map[string]iceboxEntry
 	iceboxSchema versionSchema
 	activeFixers []activeFixerClaim
@@ -2315,14 +2305,8 @@ func (p *planner) designDocumentHolds(items []itemRow, root string, def definiti
 	return out
 }
 
-// firstBackend is the item's first backend: its seat escalation's when it has one, else the
-// policy's.
+// firstBackend is the policy's first backend for the item.
 func (p *planner) firstBackend(row itemRow) string {
-	if name := p.escalated[row.ItemID]; name != "" {
-		if _, ok := p.policy.Backends[name]; ok {
-			return name
-		}
-	}
 	return p.policy.FirstBackend(row.ItemID, row.Seat)
 }
 
@@ -2534,11 +2518,9 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 			attempt.backend = p.firstBackend(item)
 		}
 		if attempt.backend != "" {
-			if escalated := p.escalated[item.ItemID]; escalated == "" || escalated != attempt.backend || !policyHasBackend(p.policy, attempt.backend) {
-				if target, move, ok := resolveStepBackend(p.policy, item.ItemID, item.Seat, attempt.backend, p.shut); ok && move != nil {
-					attempt.backend = target
-					decision.BackendMove = move
-				}
+			if target, move, ok := resolveStepBackend(p.policy, item.ItemID, item.Seat, attempt.backend, p.shut); ok && move != nil {
+				attempt.backend = target
+				decision.BackendMove = move
 			}
 			backendWaitStart = attempt.backend
 			shut := p.shut

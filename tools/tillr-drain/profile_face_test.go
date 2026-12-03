@@ -13,7 +13,7 @@ import (
 )
 
 func profileDoc(extra string) string {
-	return `{` + extra + `"default_backend":"b","seats":{"build":"b"},"escalate":{"build":["b","c"]},` +
+	return `{` + extra + `"default_backend":"b","seats":{"build":"b"},` +
 		`"backends":{"b":{"adapter":"run-pi","model":"m1","effort":"low","reserve":0.1,"quota":["q","--x"],"quota_group":"g"},` +
 		`"c":{"adapter":"run-pi","model":"m2","effort":"high"}}}`
 }
@@ -101,7 +101,7 @@ func TestProfileShow(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("exit %d:\n%s", code, out)
 		}
-		for _, want := range []string{"profile: alpha", "state: active", "source: user-default", "hash: ", "alpha summary", "default backend: b", "build", "b -> c", "reserve 0.10", "m1"} {
+		for _, want := range []string{"profile: alpha", "state: active", "source: user-default", "hash: ", "alpha summary", "default backend: b", "build", "reserve 0.10", "m1"} {
 			if !strings.Contains(string(out), want) {
 				t.Fatalf("lacks %q:\n%s", want, out)
 			}
@@ -125,7 +125,7 @@ func TestProfileShow(t *testing.T) {
 		if err := json.Unmarshal(out, &got); err != nil {
 			t.Fatal(err)
 		}
-		if got.State != "held" || got.Hold.Reason != "not yet" || got.Source != "" || got.Hash != "" || len(got.Seats["build"]) != 1 || len(got.Escalate["build"]) != 2 || len(got.Backends) != 2 || got.Backends[0].QuotaGroup != "g" {
+		if got.State != "held" || got.Hold.Reason != "not yet" || got.Source != "" || got.Hash != "" || len(got.Seats["build"]) != 1 || len(got.Escalate) != 0 || len(got.Backends) != 2 || got.Backends[0].QuotaGroup != "g" {
 			t.Fatalf("%+v", got)
 		}
 	})

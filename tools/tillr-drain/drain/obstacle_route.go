@@ -30,11 +30,10 @@ func (l *Loop) laneAttempted(ctx context.Context, lane, mainSHA string) bool {
 	return err != nil || len(paths) > 0
 }
 
-// routeObstacle takes a complete obstacle the loop acts on itself: delivery, trunk, tooling and seat.
+// routeObstacle takes a complete obstacle the loop acts on itself: delivery, trunk, and tooling.
 // It answers false for a kind the blocked route takes (reportedBlock): access holds directly for
-// the owner with no design run, and definition and owner go to the design seat, or to the owner
-// for a generated repair item, and so do a generated item's tooling obstacle and a seat obstacle
-// past the end of the escalation list.
+// the owner with no design run, and definition, owner, and tested seat obstacles go to the design seat,
+// or to the owner for a generated repair item, and so does a generated item's tooling obstacle.
 func (l *Loop) routeObstacle(ctx context.Context, d Decision, req run.Request, lane, tick, mainSHA string, o Obstacle, result *LoopResult) (laneOutcome, bool) {
 	target := l.laneTarget(lane)
 	base := l.settleBase(lane, mainSHA)
@@ -119,8 +118,7 @@ func (l *Loop) routeObstacle(ctx context.Context, d Decision, req run.Request, l
 		HoldBehindDefect: func(ctx context.Context, defectID, command string) error {
 			return l.holdBehindDefect(ctx, candidate, defectID, command)
 		},
-		EscalateSeat: l.escalateSeat,
-		Reportf:      l.reportf,
+		Reportf: l.reportf,
 	})
 	return laneOutcome{stop: out.Stop, err: out.Err}, out.Handled
 }

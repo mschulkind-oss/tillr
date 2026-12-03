@@ -58,8 +58,7 @@ func obstacleFixture(t *testing.T, steps *obstacleSteps, ids ...string) (refusal
 	l := f.loop(t, steps, &itemContentStager{})
 	l.cfg.QuestionsCmd = []string{"sh", "-c", `printf '%s\n' '{"index":{"documents":[]}}'`}
 	l.cfg.Policy.Backends = map[string]Backend{"fixture": {Adapter: "fixture"}, "stronger": {Adapter: "fixture"}}
-	l.cfg.Policy.Seats = map[string]string{"build": "fixture"}
-	l.cfg.Policy.Escalate = map[string][]string{"build": {"fixture", "stronger"}}
+	l.cfg.Policy.Seats = map[string]string{"build": "fixture", "design": "fixture"}
 	holdWALKeeper(t, f.storePath)
 	base := commitBlock(t, f.root, ids[0], "- **c1:** the only version")
 	runGit(t, f.root, "update-ref", GreenRef, base)
@@ -223,27 +222,50 @@ func TestAToolingObstacleWaitsOnOneDefectItem(t *testing.T) {
 	}
 }
 
-// A seat obstacle moves the item to the next backend on its seat's list for every later
-// run, and is not an identical repeat of anything; on the last backend it asks the design
-// seat for a plan.
-func TestASeatObstacleMovesTheItemToAStrongerBackend(t *testing.T) {
+// A tested seat obstacle routes directly to the design seat (raising a design conflict
+// asking for a plan or split) without writing drain.seat-escalated, and historical
+// drain.seat-escalated events do not override the planner's backend selection.
+func TestASeatObstacleRoutesDirectlyToDesignSeat(t *testing.T) {
 	f, l, work := obstacleFixture(t, &obstacleSteps{}, "item-a")
 	report := "OBSTACLE: seat\nTRIED: two designs for the lock order\nMISSING: a way to keep both locks\nRESULT: blocked\n"
 	settleReport(t, f, l, work, report)
-	p := refusalOf(t, f, work.Decision.RunRequest.RunID)
-	if p.Step != RefusalNoOp || p.Evidence != "seat:fixture" || !strings.Contains(p.Detail, "moves to backend stronger") {
-		t.Fatalf("refusal %+v", p)
+
+	// No drain.seat-escalated event is written.
+	fixtureRead(t, f, func(r *store.Reader) error {
+		esc, err := readEscalations(r)
+		if err != nil {
+			return err
+		}
+		if len(esc) != 0 {
+			t.Fatalf("unexpected seat escalations recorded: %+v", esc)
+		}
+		return nil
+	})
+
+	// A design conflict is raised and the planner routes directly to the design seat.
+	c, ok := conflictOf(t, f, "item-a")
+	if !ok || c.Status != "raised" || c.WaitingOn != "design" || c.ObstacleKind != ObstacleSeat {
+		t.Fatalf("conflict = %+v (ok=%v), want raised/design/seat", c, ok)
+	}
+	if !strings.Contains(c.Text, "plan") || !strings.Contains(c.Text, "split") {
+		t.Fatalf("conflict text lacks plan/split instruction:\n%s", c.Text)
 	}
 	next := decisionFor(t, l, "item-a")
-	if next.decision.RunRequest == nil || next.decision.RunRequest.Backend != "stronger" {
-		t.Fatalf("next dispatch %+v", next.decision)
+	if next.decision.Action != ActionDispatch || next.decision.Seat != "design" || next.decision.Reason != ReasonConflictDesign {
+		t.Fatalf("next dispatch = %+v, want dispatch to design for conflict", next.decision)
 	}
-	// On the list's last backend the design seat is asked.
-	d := work.Decision
-	d.RunRequest = &run.Request{RunID: "run-item-a-strong", ItemID: "item-a", Backend: "stronger"}
-	outcome, handled := l.routeObstacle(context.Background(), d, *d.RunRequest, d.LaneID, "tick", work.BaseSHA, parseObstacle(report), &LoopResult{})
-	if handled || outcome.err != nil {
-		t.Fatalf("the last backend was escalated again: %+v", outcome)
+
+	// Historical drain.seat-escalated events do not override a seat's backend in plan.go.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffectOn(tx, SeatEscalatedKind, "run", work.Decision.RunRequest.RunID, seatEscalation{
+			ItemID: "item-a",
+			RunID:  work.Decision.RunRequest.RunID,
+			From:   "fixture",
+			To:     "stronger",
+		}, l.cfg.Now().UTC())
+	})
+	if got := decisionFor(t, l, "item-a"); got.decision.RunRequest != nil && got.decision.RunRequest.Backend == "stronger" {
+		t.Fatalf("historical drain.seat-escalated overrode backend: %+v", got.decision)
 	}
 }
 

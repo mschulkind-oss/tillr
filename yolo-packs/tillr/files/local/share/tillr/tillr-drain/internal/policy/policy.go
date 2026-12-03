@@ -79,8 +79,8 @@ type Policy struct {
 	// specific statement next to Seats' general one, so it outranks the seat: an item that
 	// needs one particular harness for one dispatch says so by id without moving the role.
 	Overrides map[string]string `json:"overrides,omitempty"`
-	// Escalate lists, per seat, the backends a seat obstacle climbs through
-	// (seat_escalation.go). Past its end the design seat plans or splits the item.
+	// Escalate is deprecated: automatic seat escalation is removed, and Check refuses any
+	// non-empty escalate entry. Tested seat obstacles route directly to the design seat.
 	Escalate map[string][]string `json:"escalate,omitempty"`
 	Backends map[string]Backend  `json:"backends"`
 }

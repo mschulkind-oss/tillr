@@ -1,6 +1,6 @@
 {
   "example": true,
-  "about": "An example tillr backend policy: which adapter program and model fill each seat (the role a run plays). The loop reads this path when no --policy is given. The model names here are placeholders, so no run can start on this file as shipped: copy it, put in the models your credentials reach, and name your copy with --policy. The adapters read none of this file; the drain reads it at staging and puts the values on the adapter's argv. `default_backend` fills an item that names no seat, `seats` maps each seat to a backend, `escalate` lists the backends a failed build moves through, and `backends` declares each adapter with its model and effort. The claude, agy and muse rows are declared and mapped to no seat, to show the row each adapter takes; agy carries its effort inside the model name and takes no effort key.",
+  "about": "An example tillr backend policy: which adapter program and model fill each seat (the role a run plays). The loop reads this path when no --policy is given. The model names here are placeholders, so no run can start on this file as shipped: copy it, put in the models your credentials reach, and name your copy with --policy. The adapters read none of this file; the drain reads it at staging and puts the values on the adapter's argv. `default_backend` fills an item that names no seat, `seats` maps each seat to a backend, and `backends` declares each adapter with its model and effort. The claude, agy and muse rows are declared and mapped to no seat, to show the row each adapter takes; agy carries its effort inside the model name and takes no effort key.",
   "default_backend": "pi-build",
   "seats": {
     "design": "pi-designer",
@@ -42,14 +42,6 @@
     "tricky": "Implement a change the ordinary build seat has failed at or that is too intricate for it.",
     "triage": "Investigate one unsettled alert episode read-only and file, link, or escalate it.",
     "mechanic": "Diagnose and repair non-converging items or red trunk episodes using cross-run logs, full-suite runs, reverts, splits, and scoped dependency pauses."
-  },
-  "escalate": {
-    "build": [
-      "pi-build",
-      "pi"
-    ],
-    "triage": [],
-    "mechanic": []
   },
   "backends": {
     "pi": {
