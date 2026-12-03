@@ -14,8 +14,8 @@ vantage:
 # Skip test work whose result is proved unchanged — implementation plan
 
 **Design:** [`gate-test-caching.md`](./gate-test-caching.md)
-**Design stamped at:** `e15518b003fe5997f349ad9a3ec058bfd86d483a`
-**Tree surveyed at:** `569db3c8` (2026-12-03)
+**Design stamped at:** `8c045bb77365447f6adb903aca57bcf3e86ea06b`
+**Tree surveyed at:** `95833c6a` (2026-12-03)
 
 **Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut, item identifier, seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-GC1`](./gate-test-caching.md#D-GC1)–[`D-GC6`](./gate-test-caching.md#D-GC6) plus [`OQ-GC1`](./gate-test-caching.md#OQ-GC1)–[`OQ-GC5`](./gate-test-caching.md#OQ-GC5) pruned as Option A under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents)) translating [`gate-test-caching.md`](./gate-test-caching.md). Only [`R-GC1`](./gate-test-caching.md#R-GC1) is an owner ruling; zero open questions remain in [`gate-test-caching.md` §7](./gate-test-caching.md#7-build-slices-and-decision-ledger).
 
