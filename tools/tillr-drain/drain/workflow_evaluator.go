@@ -34,9 +34,14 @@ func judgeWriterRun(c Candidate) string {
 		writers = c.Producers
 	}
 	if c.Judge != nil {
-		writers = c.Judge.Writers
-		if len(writers) == 0 {
-			writers = c.Judge.Producers
+		// The receipt wins only when it names someone; an empty one must not
+		// erase the writers the candidate carries.
+		receipt := c.Judge.Writers
+		if len(receipt) == 0 {
+			receipt = c.Judge.Producers
+		}
+		if len(receipt) > 0 {
+			writers = receipt
 		}
 	}
 	if len(writers) > 0 {

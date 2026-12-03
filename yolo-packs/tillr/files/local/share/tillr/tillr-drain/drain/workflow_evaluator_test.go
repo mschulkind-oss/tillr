@@ -659,3 +659,22 @@ func TestSettleAfterEndingCallFailureWithoutErrNoRows(t *testing.T) {
 		return nil
 	})
 }
+
+// A candidate whose judge receipt names no writers still has the writers the
+// candidate itself carries: the receipt must not erase them, or the landing
+// snapshot looks for a worker session in the evaluator's own run directory and
+// holds candidate-record-incomplete.
+func TestJudgeWriterRunKeepsCandidateWritersWhenReceiptHasNone(t *testing.T) {
+	c := Candidate{
+		RunID:   "run-n3",
+		Writers: []JudgeWriter{{NodeID: "work", RunID: "run-n2"}},
+		Judge:   &JudgeReceipt{},
+	}
+	if got := judgeWriterRun(c); got != "run-n2" {
+		t.Fatalf("judgeWriterRun = %q, want run-n2", got)
+	}
+	c.Judge = &JudgeReceipt{Writers: []JudgeWriter{{RunID: "run-n9"}}}
+	if got := judgeWriterRun(c); got != "run-n9" {
+		t.Fatalf("receipt writers should win when present: got %q", got)
+	}
+}
