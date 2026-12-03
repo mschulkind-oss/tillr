@@ -13,7 +13,7 @@ summary: "Surveyed at commit 49e90632: request-filing-defaults (fdb11592), class
 
 Companion plan for [`tillr-plan-step-and-seat-selection.md`](./tillr-plan-step-and-seat-selection.md).
 
-**Design stamped at:** 1a6e20926c6f1228b32ae459dd62a41110efb286
+**Design stamped at:** 4c130c457b5665585ea60009f913cd69f4c5c49a
 
 **Provenance:** All task boundaries, store columns, brief constants, staged lane files, and adapter wiring below are the designer's decisions implementing the owner's 2026-11-20 rulings ([`D-PSS1`](./tillr-plan-step-and-seat-selection.md#D-PSS1), [`OQ-PSS1`](./tillr-plan-step-and-seat-selection.md#OQ-PSS1), [`OQ-PSS2`](./tillr-plan-step-and-seat-selection.md#OQ-PSS2), [`D-PSS7`](./tillr-plan-step-and-seat-selection.md#D-PSS7), and [`D-PSS8`](./tillr-plan-step-and-seat-selection.md#D-PSS8)); the owner may overturn any of them.
 
