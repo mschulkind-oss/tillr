@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/joinmerge"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -34,6 +35,7 @@ var (
 // It travels with the gated candidate so a retained landing needs no second judge.
 type JudgeReceipt struct {
 	Build         string            `json:"tillr_build,omitempty"`
+	JudgedBase    string            `json:"judged_base,omitempty"`
 	Options       item.JudgeOptions `json:"options"`
 	Raw           json.RawMessage   `json:"raw,omitempty"`
 	Request       run.Request       `json:"request"`
@@ -66,7 +68,22 @@ func (r *JudgeReceipt) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-func bindSavedJudge(r *store.Reader, c Candidate, receipt *JudgeReceipt, options *item.JudgeOptions) error {
+func checkCarriedJudgePreservesTree(ctx context.Context, repo string, receipt *JudgeReceipt, targetBase, candidateHead string) (bool, error) {
+	if repo == "" || receipt == nil || receipt.Options.Head == "" || targetBase == "" || candidateHead == "" {
+		return false, nil
+	}
+	judgedBase := receipt.JudgedBase
+	if judgedBase == "" {
+		inferred, ok, err := joinmerge.InferPreUpgradeJudgedBase(ctx, repo, receipt.Options.Head, targetBase)
+		if err != nil || !ok {
+			return false, err
+		}
+		judgedBase = inferred
+	}
+	return joinmerge.RebasePreservesTree(ctx, repo, judgedBase, receipt.Options.Head, targetBase, candidateHead)
+}
+
+func bindSavedJudge(ctx context.Context, r *store.Reader, repo string, c Candidate, receipt *JudgeReceipt, options *item.JudgeOptions) error {
 	if options.EvaluatedDigest != "" || c.EvaluatedDigest != "" {
 		if options.ItemID != c.ItemID || options.EvaluatedDigest != c.EvaluatedDigest || receipt.Request.ItemID != c.ItemID {
 			return item.Rejectionf("evaluator-binding", c.ItemID, "saved judgment belongs to a different item or candidate")
@@ -77,8 +94,20 @@ func bindSavedJudge(r *store.Reader, c Candidate, receipt *JudgeReceipt, options
 	if c.WorkerHeadSHA != "" {
 		head = c.WorkerHeadSHA
 	}
-	if options.ItemID != c.ItemID || options.Head != head || receipt.Request.ItemID != c.ItemID {
+	if options.ItemID != c.ItemID || receipt.Request.ItemID != c.ItemID {
 		return item.Rejectionf("evaluator-binding", c.ItemID, "saved judgment belongs to a different item or candidate")
+	}
+	if options.Head != head {
+		if c.RebasedFromHead == "" || options.Head != c.RebasedFromHead {
+			return item.Rejectionf("evaluator-candidate", c.ItemID, "saved judgment belongs to a different item or candidate")
+		}
+		preserves, err := checkCarriedJudgePreservesTree(ctx, repo, receipt, c.BaseSHA, head)
+		if err != nil {
+			return err
+		}
+		if !preserves {
+			return item.Rejectionf("evaluator-candidate", c.ItemID, "saved judgment belongs to a different candidate")
+		}
 	}
 	if options.EvaluatorBinding != (item.EvaluatorBinding{}) || !receipt.legacy {
 		return nil // Intake checks the supplied binding against the persisted graph.
@@ -218,8 +247,12 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 		if c.Evaluator == nil && req != nil && compatibilityNode != binding.EvaluatorNode && req.NodeID == binding.EvaluatorNode && req.Workflow == binding.Workflow {
 			evalReq := *req
 			c.Evaluator = &evalReq
+			if c.Workflow == "" {
+				c.Workflow = evalReq.Workflow
+			}
 		}
 	}
+	carriedOver := false
 	if receipt != nil && c.RebasedFromHead != "" && receipt.Options.ItemID == c.ItemID && receipt.Options.Head == c.RebasedFromHead && receipt.Options.Head != workerHead {
 		var diskReceipt *JudgeReceipt
 		if c.Judge != nil {
@@ -239,29 +272,65 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 			receipt = diskReceipt
 			c.Judge = diskReceipt
 		} else {
-			if c.Evaluator == nil {
-				open, err := l.recordedBackendOpen(ctx, receipt.Request.Backend)
+			needFresh := len(receipt.Raw) == 0
+			if !needFresh && !l.nonLanding {
+				repo := l.cfg.Root
+				if repo == "" {
+					repo = c.Worktree
+				}
+				judgedBase := receipt.JudgedBase
+				inferredPreUpgrade := false
+				if judgedBase == "" {
+					inferred, ok, err := joinmerge.InferPreUpgradeJudgedBase(ctx, repo, receipt.Options.Head, c.BaseSHA)
+					if err != nil {
+						return c, false, err
+					}
+					if ok {
+						judgedBase = inferred
+						inferredPreUpgrade = true
+					} else {
+						needFresh = true
+					}
+				}
+				if !needFresh {
+					preserves, err := joinmerge.RebasePreservesTree(ctx, repo, judgedBase, receipt.Options.Head, c.BaseSHA, workerHead)
+					if err != nil {
+						return c, false, err
+					}
+					if preserves {
+						carriedOver = true
+					} else if receipt.JudgedBase != "" || inferredPreUpgrade {
+						return c, false, l.holdJudge(ctx, c, receipt.Request.RunID, ReasonJudgeUnreadable, "saved judgment does not match rebased candidate tree", result)
+					} else {
+						needFresh = true
+					}
+				}
+			}
+			if needFresh {
+				if c.Evaluator == nil {
+					open, err := l.recordedBackendOpen(ctx, receipt.Request.Backend)
+					if err != nil {
+						return c, false, err
+					}
+					if !open {
+						return c, false, fmt.Errorf("%w: backend %s", errJudgeBackendHeld, receipt.Request.Backend)
+					}
+				}
+				req := receipt.Request
+				nextID, err := l.nextUnusedJudgeRunID(ctx, req.RunID, "fresh")
 				if err != nil {
 					return c, false, err
 				}
-				if !open {
-					return c, false, fmt.Errorf("%w: backend %s", errJudgeBackendHeld, receipt.Request.Backend)
-				}
+				req.RunID = nextID
+				req = l.refreshJudgeRequest(req)
+				req.SessionTurn, req.ResumePrompt = false, ""
+				restoreWorkflowEvaluator(receipt, &req)
+				replacementRequest = &req
+				receipt = nil
+				c.Judge = nil
+				l.reportf("loop: re-judging %s after pre-gate rebase onto %s (previous judgment was for %s)\n",
+					c.ItemID, shortSHA(c.BaseSHA), shortSHA(c.RebasedFromHead))
 			}
-			req := receipt.Request
-			nextID, err := l.nextUnusedJudgeRunID(ctx, req.RunID, "fresh")
-			if err != nil {
-				return c, false, err
-			}
-			req.RunID = nextID
-			req = l.refreshJudgeRequest(req)
-			req.SessionTurn, req.ResumePrompt = false, ""
-			restoreWorkflowEvaluator(receipt, &req)
-			replacementRequest = &req
-			receipt = nil
-			c.Judge = nil
-			l.reportf("loop: re-judging %s after pre-gate rebase onto %s (previous judgment was for %s)\n",
-				c.ItemID, shortSHA(c.BaseSHA), shortSHA(c.RebasedFromHead))
 		}
 	}
 	if receipt != nil {
@@ -577,7 +646,7 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 				AmendmentID:      amendmentID,
 				At:               l.cfg.Now(),
 			}
-			receipt = &JudgeReceipt{Build: buildHash, Request: *req, JudgeSession: judgeSession, WorkerBrief: brief, WorkerSession: session, Options: opts}
+			receipt = &JudgeReceipt{Build: buildHash, JudgedBase: c.BaseSHA, Request: *req, JudgeSession: judgeSession, WorkerBrief: brief, WorkerSession: session, Options: opts}
 			receipt.Writers, receipt.Inputs, receipt.Producers = c.Writers, c.EvaluatorInputs, c.Producers
 			receipt.EvaluatorTask = c.EvaluatorTask
 			judged := c.Writers
@@ -768,6 +837,21 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 			if receipt.Options.ItemID != c.ItemID || receipt.Options.EvaluatedDigest != c.EvaluatedDigest {
 				return c, false, l.holdJudge(ctx, c, receipt.Request.RunID, ReasonJudgeUnreadable, "saved judgment belongs to a different candidate digest", result)
 			}
+		} else if carriedOver {
+			if receipt.Options.ItemID != c.ItemID {
+				return c, false, l.holdJudge(ctx, c, receipt.Request.RunID, ReasonJudgeUnreadable, "saved judgment belongs to a different candidate", result)
+			}
+			repo := l.cfg.Root
+			if repo == "" {
+				repo = c.Worktree
+			}
+			h0Tree, err := l.revParse(ctx, repo, receipt.Options.Head+"^{tree}")
+			if err != nil {
+				return c, false, err
+			}
+			if receipt.Options.Tree != h0Tree {
+				return c, false, l.holdJudge(ctx, c, receipt.Request.RunID, ReasonJudgeUnreadable, "saved judgment belongs to a different candidate tree", result)
+			}
 		} else {
 			workerHead := c.HeadSHA
 			if c.WorkerHeadSHA != "" {
@@ -821,8 +905,12 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 		c.Judge = receipt
 		options := receipt.Options
 		options.At = l.cfg.Now()
+		repo := l.cfg.Root
+		if repo == "" {
+			repo = c.Worktree
+		}
 		err = db.ReadTx(ctx, func(r *store.Reader) error {
-			if err := bindSavedJudge(r, c, receipt, &options); err != nil {
+			if err := bindSavedJudge(ctx, r, repo, c, receipt, &options); err != nil {
 				return err
 			}
 			var err error
@@ -848,8 +936,19 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 				}
 				return c, false, Internalf("checked judge outcome %q has no matching entry", checked.Outcome)
 			}
+			if !l.nonLanding && receipt.Request.RunID != "" && receipt.Options.Head != "" {
+				if err := writeRunPin(ctx, l.git, repo, receipt.Request.RunID, receipt.Options.Head, false); err != nil {
+					return c, false, err
+				}
+			}
 			c.Judge = receipt
-			c.RebasedFromHead = ""
+			if carriedOver {
+				c.RebasedFromHead = receipt.Options.Head
+				l.reportf("loop: carrying verifier judgment for %s (%s) across rebase onto %s (judged at %s)\n",
+					c.ItemID, receipt.Request.RunID, shortSHA(c.BaseSHA), shortSHA(receipt.Options.Head))
+			} else {
+				c.RebasedFromHead = ""
+			}
 			return c, true, nil
 		}
 		if isAmendmentStaleError(err) {
@@ -1783,10 +1882,14 @@ func (l *Loop) recordLandedJudge(ctx context.Context, c Candidate) error {
 		return err
 	}
 	defer db.Close()
+	repo := l.cfg.Root
+	if repo == "" {
+		repo = c.Worktree
+	}
 	options := receipt.Options
 	options.At = l.cfg.Now()
 	return db.WriteTx(ctx, func(tx *store.Tx) error {
-		if err := bindSavedJudge(tx.Reader(), c, receipt, &options); err != nil {
+		if err := bindSavedJudge(ctx, tx.Reader(), repo, c, receipt, &options); err != nil {
 			return err
 		}
 		if _, err := item.RecordJudge(ctx, tx, receipt.Raw, options); err != nil {

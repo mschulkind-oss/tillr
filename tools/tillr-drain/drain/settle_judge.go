@@ -968,7 +968,7 @@ func candidateReviewBackendHold(r *store.Reader, work *pendingWork, judgeMode st
 		if c.WorkerHeadSHA != "" {
 			workerHead = c.WorkerHeadSHA
 		}
-		rebasedNeedsJudge := c.RebasedFromHead != "" && c.Judge.Options.ItemID == itemID && c.Judge.Options.Head == c.RebasedFromHead && c.Judge.Options.Head != workerHead
+		rebasedNeedsJudge := c.RebasedFromHead != "" && c.Judge.Options.ItemID == itemID && c.Judge.Options.Head == c.RebasedFromHead && c.Judge.Options.Head != workerHead && (len(c.Judge.Raw) == 0 || c.Judge.JudgedBase == "")
 		if len(c.Judge.Raw) > 0 && !rebasedNeedsJudge {
 			return "", "", false, nil
 		}

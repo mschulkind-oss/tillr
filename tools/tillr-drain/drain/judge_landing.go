@@ -60,16 +60,47 @@ func (l *Loop) checkJudgeForLanding(ctx context.Context, c Candidate) (*JudgeRec
 	if c.WorkerHeadSHA != "" {
 		head = c.WorkerHeadSHA
 	}
-	tree, err := l.revParse(ctx, c.Worktree, head+"^{tree}")
-	if err != nil {
-		return nil, err
-	}
-	if receipt.Options.ItemID != c.ItemID || receipt.Options.Head != head || receipt.Options.Tree != tree {
+	if receipt.Options.ItemID != c.ItemID {
 		return nil, item.Rejectionf("evaluator-candidate", c.ItemID, "saved judgment belongs to a different candidate")
 	}
-	err = l.readStore(ctx, func(r *store.Reader) error {
+	repo := l.cfg.Root
+	if repo == "" {
+		repo = c.Worktree
+	}
+	if receipt.Options.Head == head {
+		treeRepo := c.Worktree
+		if treeRepo == "" {
+			treeRepo = repo
+		}
+		tree, err := l.revParse(ctx, treeRepo, head+"^{tree}")
+		if err != nil {
+			return nil, err
+		}
+		if receipt.Options.Tree != tree {
+			return nil, item.Rejectionf("evaluator-candidate", c.ItemID, "saved judgment belongs to a different candidate")
+		}
+	} else {
+		if c.RebasedFromHead == "" || c.RebasedFromHead != receipt.Options.Head {
+			return nil, item.Rejectionf("evaluator-candidate", c.ItemID, "saved judgment belongs to a different candidate")
+		}
+		preserves, err := checkCarriedJudgePreservesTree(ctx, repo, c.Judge, c.BaseSHA, head)
+		if err != nil {
+			return nil, err
+		}
+		if !preserves {
+			return nil, item.Rejectionf("evaluator-candidate", c.ItemID, "saved judgment belongs to a different candidate")
+		}
+		h0Tree, err := l.revParse(ctx, repo, receipt.Options.Head+"^{tree}")
+		if err != nil {
+			return nil, err
+		}
+		if receipt.Options.Tree != h0Tree {
+			return nil, item.Rejectionf("evaluator-candidate", c.ItemID, "saved judgment belongs to a different candidate")
+		}
+	}
+	err := l.readStore(ctx, func(r *store.Reader) error {
 		if receipt.Options.EvaluatorBinding == (item.EvaluatorBinding{}) {
-			if err := bindSavedJudge(r, c, c.Judge, &receipt.Options); err != nil {
+			if err := bindSavedJudge(ctx, r, repo, c, c.Judge, &receipt.Options); err != nil {
 				return err
 			}
 			checked, err := item.CheckJudge(ctx, r, receipt.Raw, receipt.Options)

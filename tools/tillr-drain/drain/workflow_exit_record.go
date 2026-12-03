@@ -206,7 +206,11 @@ func (l *Loop) completeNoChangeExit(ctx context.Context, d Decision, c Candidate
 			options := receipt.Options
 			options.Landed = ""
 			options.At = at
-			if err := bindSavedJudge(tx.Reader(), c, receipt, &options); err != nil {
+			repo := l.cfg.Root
+			if repo == "" {
+				repo = c.Worktree
+			}
+			if err := bindSavedJudge(ctx, tx.Reader(), repo, c, receipt, &options); err != nil {
 				return err
 			}
 			if _, err := item.RecordJudge(ctx, tx, receipt.Raw, options); err != nil {

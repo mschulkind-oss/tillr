@@ -152,6 +152,21 @@ func runRestartDuringPreGateRebaseRejudgmentTest(t *testing.T, leaseTimeoutMS in
 	t.Fatalf("never finished initial evaluate node\n%s", report.String())
 
 startExamination:
+	{
+		head := runGit(t, l.laneTarget("lane-1"), "rev-parse", "HEAD")
+		oldBase := l.laneBase("lane-1")
+		if _, err := l.preRebaseRepairedTrunk(ctx, Candidate{
+			ItemID:   "item-a",
+			LaneID:   "lane-1",
+			RunID:    "run-item-a-a1-n3",
+			Worktree: l.laneTarget("lane-1"),
+			BaseSHA:  oldBase,
+			HeadSHA:  head,
+		}); err != nil {
+			t.Fatalf("preRebaseRepairedTrunk: %v", err)
+		}
+		clearSavedJudgeReceiptRaw(t, f.root, "run-item-a-a1-n3")
+	}
 	// This pass claims ActionJudge and launches examination in a goroutine; do not
 	// call drainOwned yet because the re-judgment run blocks until restart.
 	if _, err := l.pass(ctx, result); err != nil {
@@ -440,6 +455,21 @@ echo '{"type":"tillr_run_report","outcome":"ok"}'
 	t.Fatalf("never finished initial evaluate node\n%s", report.String())
 
 startExamination:
+	{
+		head := runGit(t, l.laneTarget("lane-1"), "rev-parse", "HEAD")
+		oldBase := l.laneBase("lane-1")
+		if _, err := l.preRebaseRepairedTrunk(ctx, Candidate{
+			ItemID:   "item-a",
+			LaneID:   "lane-1",
+			RunID:    "run-item-a-a1-n3",
+			Worktree: l.laneTarget("lane-1"),
+			BaseSHA:  oldBase,
+			HeadSHA:  head,
+		}); err != nil {
+			t.Fatalf("preRebaseRepairedTrunk: %v", err)
+		}
+		clearSavedJudgeReceiptRaw(t, f.root, "run-item-a-a1-n3")
+	}
 	ctx1, cancel1 := context.WithCancel(ctx)
 	defer cancel1()
 	if _, err := l.pass(ctx1, result); err != nil {
@@ -447,6 +477,8 @@ startExamination:
 	}
 	awaitRestartTest(t, steps.rejudgeStarted, "pre-gate rebase re-judgment start")
 	deadline := time.Now().Add(hangGuard)
+	ticker := time.NewTicker(15 * time.Millisecond)
+	defer ticker.Stop()
 	for {
 		if _, err := os.Stat(startedFile); err == nil {
 			break
@@ -454,7 +486,7 @@ startExamination:
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s\nreport:\n%s", startedFile, report.String())
 		}
-		time.Sleep(15 * time.Millisecond)
+		<-ticker.C
 	}
 
 	steps.mu.Lock()
@@ -526,7 +558,8 @@ startExamination:
 		_, err := l2.pass(ctx, result2)
 		passDone <- err
 	}()
-	time.Sleep(250 * time.Millisecond)
+	timer := time.NewTimer(250 * time.Millisecond)
+	<-timer.C
 
 	// Verify the re-judgment run was NOT signaled.
 	if sigRaw, err := os.ReadFile(signalFile); err == nil && len(sigRaw) > 0 {

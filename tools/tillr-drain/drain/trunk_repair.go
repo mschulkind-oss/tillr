@@ -305,6 +305,11 @@ func (l *Loop) preRebaseRepairedTrunk(ctx context.Context, candidate Candidate) 
 	if err := l.restoreCandidateLane(ctx, candidate, candidate.HeadSHA); err != nil {
 		return candidate, err
 	}
+	if candidate.RunID != "" && candidate.HeadSHA != "" {
+		if err := writeRunPin(ctx, l.git, l.cfg.Root, candidate.RunID, candidate.HeadSHA, false); err != nil {
+			return candidate, err
+		}
+	}
 	rebase := func() error {
 		_, err := l.git(ctx, candidate.Worktree, "rebase", "--onto", rebaseTarget, mergeBase)
 		if err != nil && boundary.IsIndexLockError(err) {

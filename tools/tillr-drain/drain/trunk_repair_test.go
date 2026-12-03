@@ -304,7 +304,7 @@ func TestPreRebaseRepairedTrunkRejudgesWorkflowCandidateBeforeGate(t *testing.T)
 		drainOwned(t, l, result)
 	}
 
-	wantOrder := []string{"worker", "worker", "judge", "judge", "gate", "landing"}
+	wantOrder := []string{"worker", "worker", "judge", "gate", "landing"}
 	if !reflect.DeepEqual(steps.order, wantOrder) {
 		t.Fatalf("order = %v, want %v\n%s", steps.order, wantOrder, report.String())
 	}
@@ -325,11 +325,17 @@ func TestPreRebaseRepairedTrunkRejudgesWorkflowCandidateBeforeGate(t *testing.T)
 	if workerHead == firstJudgedHead {
 		t.Fatalf("gated candidate head was not rebased from %s", shortSHA(firstJudgedHead))
 	}
-	if got.Judge.Options.Head != workerHead {
-		t.Fatalf("gated Judge.Options.Head = %s, want rebased head %s", shortSHA(got.Judge.Options.Head), shortSHA(workerHead))
+	if got.Judge.Options.Head != firstJudgedHead {
+		t.Fatalf("gated Judge.Options.Head = %s, want immutable judged head %s", shortSHA(got.Judge.Options.Head), shortSHA(firstJudgedHead))
+	}
+	if got.RebasedFromHead != firstJudgedHead {
+		t.Fatalf("gated RebasedFromHead = %s, want %s", shortSHA(got.RebasedFromHead), shortSHA(firstJudgedHead))
 	}
 	if !strings.Contains(report.String(), "pre-rebased item-a onto "+shortSHA(repaired)+" before gate") {
 		t.Fatalf("missing pre-rebase report line:\n%s", report.String())
+	}
+	if !strings.Contains(report.String(), "carrying verifier judgment for item-a") {
+		t.Fatalf("missing carry-over report line:\n%s", report.String())
 	}
 
 	var unreadable, verdicts int
@@ -480,11 +486,28 @@ func TestPreRebaseRejudgmentFailReturnsToBuilder(t *testing.T) {
 	}
 
 	result := &LoopResult{}
-	for i := 0; i < 20; i++ {
+	clearedReceipt := false
+	for i := 0; i < 20 && result.Landed == 0; i++ {
 		if _, err := l.pass(ctx, result); err != nil {
 			t.Fatalf("pass %d: %v\n%s", i, err, report.String())
 		}
 		drainOwned(t, l, result)
+		if judgeCalls == 1 && !clearedReceipt {
+			head := runGit(t, l.laneTarget("lane-1"), "rev-parse", "HEAD")
+			oldBase := l.laneBase("lane-1")
+			if _, err := l.preRebaseRepairedTrunk(ctx, Candidate{
+				ItemID:   "item-a",
+				LaneID:   "lane-1",
+				RunID:    "run-item-a-a1-n3",
+				Worktree: l.laneTarget("lane-1"),
+				BaseSHA:  oldBase,
+				HeadSHA:  head,
+			}); err != nil {
+				t.Fatalf("preRebaseRepairedTrunk: %v", err)
+			}
+			clearSavedJudgeReceiptRaw(t, f.root, "run-item-a-a1-n3")
+			clearedReceipt = true
+		}
 	}
 
 	var evalFailed, verifyNotDone, holds, verdicts int
@@ -841,7 +864,6 @@ func TestPreRebaseRejudgmentAdvancesPastEndedFreshRunID(t *testing.T) {
 	}
 	c.Judge = &JudgeReceipt{
 		Request: run.Request{ItemID: c.ItemID, LaneID: c.LaneID, RunID: origRunID, Backend: "reviewer", Seat: "review", Node: "judge", Workflow: binding.Workflow, NodeID: binding.EvaluatorNode},
-		Raw:     json.RawMessage(`{"outcome":"pass"}`),
 	}
 	c.Judge.Options.ItemID = c.ItemID
 	c.Judge.Options.Head = rebasedFrom
@@ -1407,5 +1429,365 @@ func TestStageReplaysCollectedPinOntoRecordedBase(t *testing.T) {
 			runGit(t, wt, "merge-base", "--is-ancestor", gotBase, gotHead)
 			runGit(t, wt, "merge-base", "--is-ancestor", gotItemBase, gotHead)
 		})
+	}
+}
+
+func clearSavedJudgeReceiptRaw(t *testing.T, root, runID string) {
+	t.Helper()
+	path := filepath.Join(RunDir(root, runID), judgeReceiptFile)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	var receipt JudgeReceipt
+	if err := json.Unmarshal(raw, &receipt); err != nil {
+		t.Fatalf("unmarshal %s: %v", path, err)
+	}
+	receipt.Raw = nil
+	if err := writeJudgeReceipt(path, &receipt); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+// Chained clean loop rebases (H_0 -> H_1 -> H_2) preserve RebasedFromHead = H_0,
+// pin H_0 at refs/tillr/runs/<judge_run_id> and pre-rebase heads at refs/tillr/runs/<run_id>,
+// carry over the passing JudgeReceipt without starting -fresh, and record item.verdict
+// with evaluated_head == H_0, evaluated_tree == T_0, and landed == [trunk_after].
+func TestPreRebaseChainedMultiRepairCarriesJudgeAcrossRebases(t *testing.T) {
+	ctx := context.Background()
+	f, l, baseSteps, c := prepareJudgeCandidate(t, "pass")
+	report := &strings.Builder{}
+	l.cfg.Report = report
+	steps := &rebasedJudgeRouteSteps{judgeRouteSteps: baseSteps}
+	l.cfg.Steps = steps
+
+	b0 := c.BaseSHA
+	h0 := c.HeadSHA
+	t0 := runGit(t, c.Worktree, "rev-parse", h0+"^{tree}")
+
+	res := &LoopResult{}
+	judged, accepted, err := l.judgeCandidate(ctx, c, res)
+	if err != nil || !accepted {
+		t.Fatalf("initial judgeCandidate = (%v, %v), refused=%v detail=%q\n%s", accepted, err, res.RefusedSteps, res.Detail, report.String())
+	}
+	if judged.Judge == nil || judged.Judge.JudgedBase != b0 {
+		t.Fatalf("JudgedBase = %q, want %q", judged.Judge.JudgedBase, b0)
+	}
+	judgePin := runGit(t, f.root, "rev-parse", pinRef(judged.Judge.Request.RunID))
+	if judgePin != h0 {
+		t.Fatalf("judge pin %s = %s, want H_0 %s", pinRef(judged.Judge.Request.RunID), shortSHA(judgePin), shortSHA(h0))
+	}
+
+	// Trunk repair 1: B_0 -> B_1, rebase H_0 -> H_1.
+	writeForkFile(t, filepath.Join(f.root, "repair1.txt"), "repair 1\n")
+	runGit(t, f.root, "add", "repair1.txt")
+	runGit(t, f.root, "commit", "-qm", "fix: repair 1")
+	b1 := runGit(t, f.root, "rev-parse", TrunkRef)
+	if err := recordTrunkRepair(ctx, f.root, b1, "repair deferred to proof of "+shortSHA(b1)+": focused check passed"); err != nil {
+		t.Fatalf("recordTrunkRepair 1: %v", err)
+	}
+	c1, err := l.preRebaseRepairedTrunk(ctx, judged)
+	if err != nil {
+		t.Fatalf("preRebaseRepairedTrunk 1: %v", err)
+	}
+	h1 := c1.HeadSHA
+	if h1 == h0 || c1.BaseSHA != b1 || c1.RebasedFromHead != h0 {
+		t.Fatalf("after rebase 1: BaseSHA=%s (want %s), HeadSHA=%s (from %s), RebasedFromHead=%s (want %s)",
+			shortSHA(c1.BaseSHA), shortSHA(b1), shortSHA(h1), shortSHA(h0), shortSHA(c1.RebasedFromHead), shortSHA(h0))
+	}
+
+	// Trunk repair 2: B_1 -> B_2, rebase H_1 -> H_2.
+	writeForkFile(t, filepath.Join(f.root, "repair2.txt"), "repair 2\n")
+	runGit(t, f.root, "add", "repair2.txt")
+	runGit(t, f.root, "commit", "-qm", "fix: repair 2")
+	b2 := runGit(t, f.root, "rev-parse", TrunkRef)
+	if err := recordTrunkRepair(ctx, f.root, b2, "repair deferred to proof of "+shortSHA(b2)+": focused check passed"); err != nil {
+		t.Fatalf("recordTrunkRepair 2: %v", err)
+	}
+	c2, err := l.preRebaseRepairedTrunk(ctx, c1)
+	if err != nil {
+		t.Fatalf("preRebaseRepairedTrunk 2: %v", err)
+	}
+	h2 := c2.HeadSHA
+	if h2 == h1 || c2.BaseSHA != b2 || c2.RebasedFromHead != h0 {
+		t.Fatalf("after rebase 2: BaseSHA=%s (want %s), HeadSHA=%s (from %s), RebasedFromHead=%s (want %s)",
+			shortSHA(c2.BaseSHA), shortSHA(b2), shortSHA(h2), shortSHA(h1), shortSHA(c2.RebasedFromHead), shortSHA(h0))
+	}
+	runPin := runGit(t, f.root, "rev-parse", pinRef(c2.RunID))
+	if runPin != h1 {
+		t.Fatalf("pre-rebase run pin %s = %s, want H_1 %s", pinRef(c2.RunID), shortSHA(runPin), shortSHA(h1))
+	}
+
+	// Carry-over in judgeCandidate must not invoke Steps.Run (-fresh).
+	callsBefore := len(steps.order)
+	carried, accepted, err := l.judgeCandidate(ctx, c2, res)
+	if err != nil || !accepted {
+		t.Fatalf("carried judgeCandidate = (%v, %v), refused=%v detail=%q\n%s", accepted, err, res.RefusedSteps, res.Detail, report.String())
+	}
+	if len(steps.order) != callsBefore {
+		t.Fatalf("judgeCandidate started a fresh run: order=%v", steps.order)
+	}
+	if carried.RebasedFromHead != h0 {
+		t.Fatalf("carried.RebasedFromHead = %s, want %s", shortSHA(carried.RebasedFromHead), shortSHA(h0))
+	}
+	if carried.Judge.Options.Head != h0 || carried.Judge.Options.Tree != t0 {
+		t.Fatalf("Judge.Options = (%s, %s), want immutable (%s, %s)",
+			shortSHA(carried.Judge.Options.Head), shortSHA(carried.Judge.Options.Tree), shortSHA(h0), shortSHA(t0))
+	}
+	if !strings.Contains(report.String(), "carrying verifier judgment for "+c.ItemID) {
+		t.Fatalf("missing carry-over log line:\n%s", report.String())
+	}
+
+	checkedReceipt, err := l.checkJudgeForLanding(ctx, carried)
+	if err != nil {
+		t.Fatalf("checkJudgeForLanding: %v", err)
+	}
+	checkedReceipt.Options.Landed = b2
+	carried.Judge = checkedReceipt
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO landings(landing_id,item_id,run_id,verdict_id,result,base_sha,head_sha,trunk_before,trunk_after,event_seq) VALUES(?,?,?,'fixture-verdict','landed',?,?,?,?,1)`,
+			"landing-"+carried.RunID, carried.ItemID, carried.RunID, carried.BaseSHA, carried.HeadSHA, b2, b2)
+		return err
+	})
+	if err := l.recordLandedJudge(ctx, carried); err != nil {
+		t.Fatalf("recordLandedJudge: %v", err)
+	}
+	var payload string
+	fixtureRead(t, f, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT payload FROM events WHERE kind='item.verdict' ORDER BY seq DESC LIMIT 1`).Scan(&payload)
+	})
+	var ev struct {
+		EvaluatedHead string   `json:"evaluated_head"`
+		EvaluatedTree string   `json:"evaluated_tree"`
+		Landed        []string `json:"landed"`
+	}
+	if err := json.Unmarshal([]byte(payload), &ev); err != nil {
+		t.Fatalf("unmarshal item.verdict: %v", err)
+	}
+	if ev.EvaluatedHead != h0 || ev.EvaluatedTree != t0 || !reflect.DeepEqual(ev.Landed, []string{b2}) {
+		t.Fatalf("item.verdict = %+v, want head=%s tree=%s landed=[%s]", ev, shortSHA(h0), shortSHA(t0), shortSHA(b2))
+	}
+}
+
+// Same-file disjoint-hunk rebases change git patch-id but preserve the three-way
+// merge tree, so the passing JudgeReceipt carries over without a -fresh run.
+func TestPreRebaseSameFileDisjointHunkCarriesJudge(t *testing.T) {
+	ctx := context.Background()
+	f, l, baseSteps, c := prepareJudgeCandidate(t, "pass")
+	report := &strings.Builder{}
+	l.cfg.Report = report
+	steps := &rebasedJudgeRouteSteps{judgeRouteSteps: baseSteps}
+	l.cfg.Steps = steps
+
+	const initialText = "line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\nline9\n"
+	writeForkFile(t, filepath.Join(f.root, "shared.txt"), initialText)
+	runGit(t, f.root, "add", "shared.txt")
+	runGit(t, f.root, "commit", "-qm", "chore: shared file")
+	b0 := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	runGit(t, c.Worktree, "reset", "-q", "--hard", b0)
+	writeForkFile(t, filepath.Join(c.Worktree, "shared.txt"), "line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\ncandidate-bottom\n")
+	runGit(t, c.Worktree, "add", "shared.txt")
+	runGit(t, c.Worktree, "commit", "-qm", "feat: candidate bottom hunk")
+	c.BaseSHA = b0
+	c.HeadSHA = runGit(t, c.Worktree, "rev-parse", "HEAD")
+
+	res := &LoopResult{}
+	judged, accepted, err := l.judgeCandidate(ctx, c, res)
+	if err != nil || !accepted {
+		t.Fatalf("initial judgeCandidate = (%v, %v), refused=%v detail=%q", accepted, err, res.RefusedSteps, res.Detail)
+	}
+
+	// Trunk edits the top of shared.txt, changing patch-id without conflicting.
+	writeForkFile(t, filepath.Join(f.root, "shared.txt"), "trunk-top\nline2\nline3\nline4\nline5\nline6\nline7\nline8\nline9\n")
+	runGit(t, f.root, "add", "shared.txt")
+	runGit(t, f.root, "commit", "-qm", "fix: trunk top hunk")
+	b1 := runGit(t, f.root, "rev-parse", TrunkRef)
+	if err := recordTrunkRepair(ctx, f.root, b1, "repair deferred to proof of "+shortSHA(b1)+": focused check passed"); err != nil {
+		t.Fatalf("recordTrunkRepair: %v", err)
+	}
+
+	rebased, err := l.preRebaseRepairedTrunk(ctx, judged)
+	if err != nil {
+		t.Fatalf("preRebaseRepairedTrunk: %v", err)
+	}
+	callsBefore := len(steps.order)
+	carried, accepted, err := l.judgeCandidate(ctx, rebased, res)
+	if err != nil || !accepted {
+		t.Fatalf("carried judgeCandidate = (%v, %v), refused=%v detail=%q\n%s", accepted, err, res.RefusedSteps, res.Detail, report.String())
+	}
+	if len(steps.order) != callsBefore {
+		t.Fatalf("expected zero fresh judge runs on same-file disjoint-hunk rebase, got %v", steps.order)
+	}
+	if _, err := l.checkJudgeForLanding(ctx, carried); err != nil {
+		t.Fatalf("checkJudgeForLanding: %v", err)
+	}
+}
+
+// repairMirrorOnlyConflict carries over a passing JudgeReceipt when only
+// PackMirrorModule paths conflicted and non-mirror paths match the clean merge.
+func TestMirrorOnlyConflictRepairCarriesJudge(t *testing.T) {
+	ctx := context.Background()
+	f, l, baseSteps, c := prepareJudgeCandidate(t, "pass")
+	report := &strings.Builder{}
+	l.cfg.Report = report
+	gateSteps := &gateBaseRecordingSteps{}
+	steps := &rebasedJudgeRouteSteps{judgeRouteSteps: baseSteps}
+	l.cfg.Steps = steps
+	_ = gateSteps
+
+	const (
+		sourcePath = "tools/tillr-drain/candidate.go"
+		mirrorPath = "yolo-packs/tillr/files/local/share/tillr/tillr-drain/shared.go"
+	)
+	for _, dir := range []string{
+		filepath.Join(f.root, "yolo-packs/tillr"),
+		filepath.Join(f.root, "tools/tillr-drain"),
+		filepath.Join(f.root, "yolo-packs/tillr/files/local/share/tillr/tillr-drain"),
+		filepath.Join(c.Worktree, "tools/tillr-drain"),
+		filepath.Join(c.Worktree, "yolo-packs/tillr/files/local/share/tillr/tillr-drain"),
+	} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeForkFile(t, filepath.Join(f.root, "yolo-packs/tillr/pack.json"), "{}\n")
+	writeForkFile(t, filepath.Join(f.root, sourcePath), "package drain\n")
+	writeForkFile(t, filepath.Join(f.root, mirrorPath), "package drain\n// base\n")
+	runGit(t, f.root, "add", ".")
+	runGit(t, f.root, "commit", "-qm", "chore: base mirror")
+	b0 := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	runGit(t, c.Worktree, "reset", "-q", "--hard", b0)
+	writeForkFile(t, filepath.Join(c.Worktree, sourcePath), "package drain\n// candidate\n")
+	writeForkFile(t, filepath.Join(c.Worktree, mirrorPath), "package drain\n// candidate mirror\n")
+	runGit(t, c.Worktree, "add", ".")
+	runGit(t, c.Worktree, "commit", "-qm", "feat: candidate and mirror")
+	c.BaseSHA = b0
+	c.HeadSHA = runGit(t, c.Worktree, "rev-parse", "HEAD")
+
+	res := &LoopResult{}
+	judged, accepted, err := l.judgeCandidate(ctx, c, res)
+	if err != nil || !accepted {
+		t.Fatalf("initial judgeCandidate = (%v, %v), refused=%v detail=%q", accepted, err, res.RefusedSteps, res.Detail)
+	}
+
+	// Trunk modifies the mirror path only, creating a mirror-only conflict.
+	writeForkFile(t, filepath.Join(f.root, mirrorPath), "package drain\n// trunk mirror\n")
+	runGit(t, f.root, "add", mirrorPath)
+	runGit(t, f.root, "commit", "-qm", "chore: trunk mirror")
+	b1 := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	// Simulate repairMirrorOnlyConflict's commit: non-mirror from merged tree,
+	// mirror paths restored to b1, RebasedFromHead = H_0.
+	runGit(t, c.Worktree, "reset", "-q", "--hard", b1)
+	writeForkFile(t, filepath.Join(c.Worktree, sourcePath), "package drain\n// candidate\n")
+	runGit(t, c.Worktree, "add", sourcePath)
+	runGit(t, c.Worktree, "commit", "-qm", "chore: mirror-only conflict repair")
+	h1 := runGit(t, c.Worktree, "rev-parse", "HEAD")
+
+	repaired := judged
+	repaired.BaseSHA = b1
+	repaired.HeadSHA = h1
+	repaired.RebasedFromHead = judged.Judge.Options.Head
+
+	callsBefore := len(steps.order)
+	carried, accepted, err := l.judgeCandidate(ctx, repaired, res)
+	if err != nil || !accepted {
+		t.Fatalf("mirror-repaired judgeCandidate = (%v, %v), refused=%v detail=%q\n%s", accepted, err, res.RefusedSteps, res.Detail, report.String())
+	}
+	if len(steps.order) != callsBefore {
+		t.Fatalf("expected zero fresh judge runs on mirror-only repair, got %v", steps.order)
+	}
+	if _, err := l.checkJudgeForLanding(ctx, carried); err != nil {
+		t.Fatalf("checkJudgeForLanding: %v", err)
+	}
+}
+
+// A tampered candidate head whose non-mirror tree differs from the conflict-free
+// merge onto c.BaseSHA is rejected with evaluator-candidate at checkJudgeForLanding
+// and recordLandedJudge, while an untampered carried-over receipt succeeds in
+// recordLandedJudge / recoverJudgePublication even after c.Worktree is removed.
+func TestCheckJudgeForLandingAndRecordLandedJudgeEnforceTreeEquivalence(t *testing.T) {
+	ctx := context.Background()
+	f, l, _, c := prepareJudgeCandidate(t, "pass")
+	b0 := c.BaseSHA
+	h0 := c.HeadSHA
+
+	res := &LoopResult{}
+	judged, accepted, err := l.judgeCandidate(ctx, c, res)
+	if err != nil || !accepted {
+		t.Fatalf("initial judgeCandidate = (%v, %v), refused=%v detail=%q", accepted, err, res.RefusedSteps, res.Detail)
+	}
+
+	writeForkFile(t, filepath.Join(f.root, "repair.txt"), "trunk repair\n")
+	runGit(t, f.root, "add", "repair.txt")
+	runGit(t, f.root, "commit", "-qm", "fix: repair trunk")
+	b1 := runGit(t, f.root, "rev-parse", TrunkRef)
+	if err := recordTrunkRepair(ctx, f.root, b1, "repair deferred to proof of "+shortSHA(b1)+": focused check passed"); err != nil {
+		t.Fatalf("recordTrunkRepair: %v", err)
+	}
+	rebased, err := l.preRebaseRepairedTrunk(ctx, judged)
+	if err != nil {
+		t.Fatalf("preRebaseRepairedTrunk: %v", err)
+	}
+	h1 := rebased.HeadSHA
+
+	// Tamper the candidate head with an unjudged non-mirror edit.
+	writeForkFile(t, filepath.Join(rebased.Worktree, "tamper.txt"), "unjudged\n")
+	runGit(t, rebased.Worktree, "add", "tamper.txt")
+	runGit(t, rebased.Worktree, "commit", "-qm", "chore: tamper")
+	tampered := rebased
+	tampered.HeadSHA = runGit(t, rebased.Worktree, "rev-parse", "HEAD")
+
+	if _, err := l.checkJudgeForLanding(ctx, tampered); err == nil {
+		t.Fatal("checkJudgeForLanding accepted tampered head")
+	} else if rej, ok := item.RejectionOf(err); !ok || rej.Rule != "evaluator-candidate" {
+		t.Fatalf("checkJudgeForLanding err = %v, want evaluator-candidate", err)
+	}
+	if err := l.recordLandedJudge(ctx, tampered); err == nil {
+		t.Fatal("recordLandedJudge accepted tampered head")
+	} else if rej, ok := item.RejectionOf(err); !ok || rej.Rule != "evaluator-candidate" {
+		t.Fatalf("recordLandedJudge err = %v, want evaluator-candidate", err)
+	}
+
+	// Restore untampered H_1, remove c.Worktree, and verify recoverJudgePublication
+	// resolves objects via l.cfg.Root and writes item.verdict with H_0 / T_0 / b1.
+	rebased.HeadSHA = h1
+	checkedReceipt, err := l.checkJudgeForLanding(ctx, rebased)
+	if err != nil {
+		t.Fatalf("checkJudgeForLanding untampered: %v", err)
+	}
+	checkedReceipt.Options.Landed = b1
+	rebased.Judge = checkedReceipt
+	if err := os.RemoveAll(rebased.Worktree); err != nil {
+		t.Fatalf("remove worktree: %v", err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO landings(landing_id,item_id,run_id,verdict_id,result,base_sha,head_sha,trunk_before,trunk_after,event_seq) VALUES(?,?,?,'fixture-verdict','landed',?,?,?,?,1)`,
+			"landing-"+rebased.RunID, rebased.ItemID, rebased.RunID, rebased.BaseSHA, rebased.HeadSHA, b1, b1)
+		return err
+	})
+	if err := appendJudgment(ctx, l.cfg.Store, judgeLandedKind, "run", rebased.RunID, rebased, l.cfg.Now()); err != nil {
+		t.Fatalf("appendJudgment: %v", err)
+	}
+	recovered, err := l.recoverJudgePublication(ctx, rebased, res)
+	if err != nil || !recovered {
+		t.Fatalf("recoverJudgePublication = (%v, %v), want (true, nil)", recovered, err)
+	}
+	var payload string
+	fixtureRead(t, f, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT payload FROM events WHERE kind='item.verdict' ORDER BY seq DESC LIMIT 1`).Scan(&payload)
+	})
+	var ev struct {
+		EvaluatedHead string   `json:"evaluated_head"`
+		EvaluatedTree string   `json:"evaluated_tree"`
+		Landed        []string `json:"landed"`
+	}
+	if err := json.Unmarshal([]byte(payload), &ev); err != nil {
+		t.Fatalf("unmarshal item.verdict: %v", err)
+	}
+	if ev.EvaluatedHead != h0 || ev.EvaluatedTree != checkedReceipt.Options.Tree || !reflect.DeepEqual(ev.Landed, []string{b1}) || b0 == "" {
+		t.Fatalf("item.verdict = %+v, want head=%s tree=%s landed=[%s]", ev, shortSHA(h0), shortSHA(checkedReceipt.Options.Tree), shortSHA(b1))
 	}
 }
