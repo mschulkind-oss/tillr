@@ -137,6 +137,8 @@
         "drain.no-change",
         "drain.no-change-closed",
         "drain.node-advanced",
+        "drain.node-ending",
+        "drain.node-exception",
         "drain.node-output-accepted",
         "drain.obstacle-hold",
         "drain.obstacle-hold-cleared",

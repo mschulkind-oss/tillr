@@ -8,7 +8,9 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/graphstore"
 )
 
 // refuse records one candidate's refusal: the step that made it, and the loop's own
@@ -102,6 +104,11 @@ func agentReportMissing(rec run.Record) bool {
 func (l *Loop) refuseReportMissing(ctx context.Context, d Decision, rec run.Record, target, base, nodeBase, head string, result *LoopResult) error {
 	if err := l.nodeOutcome(ctx, d, "refused"); err != nil {
 		return err
+	}
+	if d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) {
+		stage := d.Workflow.Stages[d.NodeIndex]
+		kind := statedending.NodeKindForStage(stage.Kind, stage.Seat, stage.Access, stage.ID)
+		_ = l.recordNodeEnding(ctx, d, rec.RunID, kind, graphstore.Ending{Cause: "missing-output", Evidence: "no readable ending stated"}, "silent-exit")
 	}
 	detail := missingOutputDetail("run " + rec.RunID + " exited 0 and wrote no report")
 	c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: base, HeadSHA: head, RefusalDetail: detail}

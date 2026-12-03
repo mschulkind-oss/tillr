@@ -611,6 +611,14 @@ func CheckEnd(g Graph, e EndRequest) *Refusal {
 	if !contains(causes, e.Ending.Cause) {
 		return refuse(ReasonEnding, "cause %q is not in the list for kind %s: %s", e.Ending.Cause, n.Kind, strings.Join(causes, ", "))
 	}
+	if e.Ending.Cause == "objection" {
+		if strings.TrimSpace(e.Ending.NextActor) == "" {
+			return refuse(ReasonEnding, "objection on node %q requires next_actor", e.NodeID)
+		}
+		if strings.TrimSpace(e.Ending.Evidence) == "" {
+			return refuse(ReasonEnding, "objection on node %q requires evidence (anchor, item id, or defect evidence)", e.NodeID)
+		}
+	}
 	return nil
 }
 

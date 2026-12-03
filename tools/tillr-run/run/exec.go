@@ -1004,6 +1004,19 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	if extSetErr == nil {
 		payload.ExtensionSet = strings.TrimSpace(string(rawExtSet))
 	}
+	endingCap, _ := ReadEndingCapability(opts.BackendsDir, req.Command[0])
+	payload.StatedEnding = ResolveStatedEnding(StatedEndingInput{
+		Backend:       req.Backend,
+		Capability:    endingCap,
+		DurableDir:    durableDir,
+		State:         payload.State,
+		EndCause:      payload.EndCause,
+		ExitCode:      payload.ExitCode,
+		ProviderError: payload.ProviderError,
+		AdapterFault:  payload.AdapterFault,
+		ReportBody:    string(reportBody),
+	})
+	_ = WriteStatedEnding(durableDir, payload.StatedEnding)
 	stored, terminalErr := writeTerminal(writeCtx, s, payload, finishedAt, note)
 	if terminalErr != nil {
 		return stored, terminalErr

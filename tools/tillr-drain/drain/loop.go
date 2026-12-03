@@ -30,6 +30,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/postgatereview"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
+	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
 	"github.com/mschulkind-oss/tillr-drain/internal/statepartition"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-drain/restart"
@@ -3686,6 +3687,11 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	}
 	if decision.Workflow != nil {
 		if ClassifyAttempt(record, log) == AttemptUnjudged && !commandStage(decision) && !evaluatorNode(decision) {
+			if exKind, exObs, ok := statedending.IsExceptionRun(record); ok {
+				_ = l.recordNodeException(ctx, decision, record, exKind, exObs)
+			} else {
+				_ = l.recordNodeException(ctx, decision, record, statedending.ExceptionStalled, "unjudged")
+			}
 			// A prior node's commit is not this node's answer. Continue the
 			// interrupted node in place, or retain its unjudged hold; neither
 			// route may enter the single-run candidate admission path.

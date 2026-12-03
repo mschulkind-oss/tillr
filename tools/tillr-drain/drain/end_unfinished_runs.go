@@ -6,6 +6,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
@@ -947,7 +948,20 @@ func (l *Loop) repairStaleRunRecords(ctx context.Context) error {
 			}
 			summary.EndedNodeRuns = append(summary.EndedNodeRuns, fmt.Sprintf("%s#%d/%s(%s)", k.itemID, k.attempt, k.nodeID, k.runID))
 		}
+		hasNodes, err := tableExists(tx.Reader(), "node_runs")
+		if err != nil {
+			return err
+		}
 		for _, er := range p.endRuns {
+			if hasNodes {
+				var nrItem, nrNode string
+				var nrAttempt int
+				if scanErr := tx.QueryRow(`SELECT item_id, attempt, node_id FROM node_runs WHERE run_id=? AND outcome='running'`, er.runID).Scan(&nrItem, &nrAttempt, &nrNode); scanErr == nil {
+					if exErr := statedending.RecordExceptionTx(tx, nrItem, nrAttempt, nrNode, er.runID, statedending.ExceptionStopped, er.reason, at); exErr != nil {
+						return exErr
+					}
+				}
+			}
 			if err := endNonTerminalRunRow(ctx, tx, er.runID, er.reason, er.markSuperseded, at); err != nil {
 				return err
 			}

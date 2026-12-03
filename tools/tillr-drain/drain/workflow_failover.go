@@ -6,7 +6,9 @@ import (
 	"os"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/graphstore"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -23,6 +25,17 @@ func (l *Loop) holdFailedWorkflowNode(ctx context.Context, d Decision, base stri
 	}
 	if err := l.recordBackendWindow(ctx, rec); err != nil {
 		return err
+	}
+	if rec.EndCause == run.EndProviderError || rec.EndCause == run.EndAdapterFault {
+		if d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) {
+			stage := d.Workflow.Stages[d.NodeIndex]
+			kind := statedending.NodeKindForStage(stage.Kind, stage.Seat, stage.Access, stage.ID)
+			ev := strings.TrimSpace(rec.ProviderError)
+			if ev == "" {
+				ev = strings.TrimSpace(rec.AdapterFault)
+			}
+			_ = l.recordNodeEnding(ctx, d, rec.RunID, kind, graphstore.Ending{Cause: "backend-closed", Evidence: ev}, "adapter:backend-closed")
+		}
 	}
 	l.countInfrastructureFailure(result, d.ItemID)
 	if held, err := l.recordInfrastructureFailure(ctx, d, rec, log); err != nil {
@@ -144,6 +157,15 @@ func (l *Loop) recordWorkflowRestart(ctx context.Context, d Decision, base strin
 		}
 		if n != 1 {
 			return fmt.Errorf("lost workflow node during %s restart", reason)
+		}
+		if exKind, exObs, ok := statedending.IsExceptionRun(rec); ok {
+			if err := statedending.RecordExceptionTx(tx, d.ItemID, d.Attempt, d.Workflow.Stages[d.NodeIndex].ID, rec.RunID, exKind, exObs, l.cfg.Now()); err != nil {
+				return err
+			}
+		} else if reason == "interrupted" {
+			if err := statedending.RecordExceptionTx(tx, d.ItemID, d.Attempt, d.Workflow.Stages[d.NodeIndex].ID, rec.RunID, statedending.ExceptionStopped, preserveReason, l.cfg.Now()); err != nil {
+				return err
+			}
 		}
 		return appendEffect(tx, nodeAdvancedKind, request.RunID, pendingWork{Decision: d, BaseSHA: base, Ready: true, ParentRunID: rec.RunID, LaneReleased: released}, l.cfg.Now().UTC())
 	})

@@ -278,6 +278,19 @@ func TestEndingRefusals(t *testing.T) {
 	want(t, end("ghost", "submitted"), 8, ReasonEnding)
 	want(t, end("fog", "submitted"), 0, ReasonNotRunning)
 	want(t, end("w", ""), 8, ReasonEnding)
+
+	// Objection requires next_actor and evidence.
+	want(t, CheckEnd(g, EndRequest{ItemID: "it", NodeID: "w", Ending: Ending{Cause: "objection"}}), 8, ReasonEnding)
+	want(t, CheckEnd(g, EndRequest{ItemID: "it", NodeID: "w", Ending: Ending{Cause: "objection", NextActor: "owner"}}), 8, ReasonEnding)
+	want(t, CheckEnd(g, EndRequest{ItemID: "it", NodeID: "w", Ending: Ending{Cause: "objection", Evidence: "#OQ-1"}}), 8, ReasonEnding)
+	if r := CheckEnd(g, EndRequest{ItemID: "it", NodeID: "w", Ending: Ending{Cause: "objection", NextActor: "owner", Evidence: "#OQ-1"}}); r != nil {
+		t.Errorf("valid objection refused: %+v", r)
+	}
+	for _, cause := range []string{"submitted", "backend-closed", "missing-output", "refused-by-check"} {
+		if r := end("w", cause); r != nil {
+			t.Errorf("work may end %s: %+v", cause, r)
+		}
+	}
 }
 
 func TestNoteRefusals(t *testing.T) {

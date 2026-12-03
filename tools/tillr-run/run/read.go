@@ -294,6 +294,7 @@ func statusRecord(r *store.Reader, storePath, runID string, checkLiveness bool) 
 			payload.LoopRecovery = finish.LoopRecovery
 			payload.SettledAt = finish.SettledAt
 			payload.HarnessEndedAt = finish.HarnessEndedAt
+			payload.StatedEnding = finish.StatedEnding
 			if payload.ExtensionSet == "" {
 				payload.ExtensionSet = finish.ExtensionSet
 			}

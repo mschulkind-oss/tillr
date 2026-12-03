@@ -1,0 +1,283 @@
+package run
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// EndingRecordFile is the structured adapter ending record written in the run's
+// durable scratch directory.
+const EndingRecordFile = "ending.json"
+
+// StatedEnding is the structured ending record for a run, read from an adapter's
+// structured output (never from raw log-tail regexes).
+type StatedEnding struct {
+	Cause     string `json:"cause"`
+	NextActor string `json:"next_actor,omitempty"`
+	Evidence  string `json:"evidence,omitempty"`
+	Source    string `json:"source,omitempty"`
+	ReopenAt  string `json:"reopen_at,omitempty"`
+}
+
+// StatedEndingInput provides the structured inputs available when a run finishes.
+type StatedEndingInput struct {
+	Backend       string
+	Capability    string
+	DurableDir    string
+	State         string
+	EndCause      string
+	ExitCode      *int
+	ProviderError string
+	AdapterFault  string
+	ReportBody    string
+}
+
+// IsExceptionEnd reports whether the run terminated due to a machinery exception
+// (killed, stopped, stalled, or loop stop) rather than a participant ending.
+func IsExceptionEnd(state, endCause string) bool {
+	switch state {
+	case StateTimedOut, StateInterrupted, StatePaused:
+		return true
+	}
+	switch endCause {
+	case EndSignal, EndInterrupted, EndLeaseReclaimed, EndRestart,
+		EndTimeLimit, EndSettledIdle, EndRepeatingCall:
+		return true
+	}
+	return false
+}
+
+// ResolveStatedEnding derives a StatedEnding from structured adapter records.
+// Exceptions return nil (no ending is written).
+func ResolveStatedEnding(in StatedEndingInput) *StatedEnding {
+	if IsExceptionEnd(in.State, in.EndCause) {
+		return nil
+	}
+	if in.Backend == "command" {
+		if in.State == StateExited && in.ExitCode != nil {
+			if *in.ExitCode == 0 {
+				return &StatedEnding{Cause: "pass", Source: "command"}
+			}
+			if *in.ExitCode == 1 {
+				return &StatedEnding{Cause: "fail", Source: "command"}
+			}
+		}
+		return nil
+	}
+	if in.DurableDir != "" {
+		if raw, err := os.ReadFile(filepath.Join(in.DurableDir, EndingRecordFile)); err == nil {
+			var se StatedEnding
+			if json.Unmarshal(raw, &se) == nil && strings.TrimSpace(se.Cause) != "" {
+				return normalizeStatedEnding(se)
+			}
+		}
+	}
+	if in.ProviderError != "" || in.EndCause == EndProviderError || in.EndCause == EndAdapterFault {
+		ev := strings.TrimSpace(in.ProviderError)
+		if ev == "" {
+			ev = strings.TrimSpace(in.AdapterFault)
+		}
+		return &StatedEnding{Cause: "backend-closed", Evidence: ev, Source: "adapter:backend-closed"}
+	}
+	if in.DurableDir != "" {
+		if se := statedEndingFromOffer(filepath.Join(in.DurableDir, "landing-offer.json")); se != nil {
+			return se
+		}
+	}
+	if in.ExitCode != nil && *in.ExitCode == 2 {
+		return &StatedEnding{Cause: "refused-by-check", Source: "check"}
+	}
+	if in.Capability == EndingFooter && in.ReportBody != "" {
+		return statedEndingFromFooterReport(in.ReportBody)
+	}
+	if in.State == StateExited {
+		return &StatedEnding{Cause: "missing-output", Source: "silent-exit"}
+	}
+	return nil
+}
+
+// WriteStatedEnding writes ending.json into durableDir when se is non-nil.
+func WriteStatedEnding(durableDir string, se *StatedEnding) error {
+	if durableDir == "" || se == nil {
+		return nil
+	}
+	raw, err := json.MarshalIndent(se, "", "  ")
+	if err != nil {
+		return err
+	}
+	dst := filepath.Join(durableDir, EndingRecordFile)
+	if err := os.WriteFile(dst+".pending", raw, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(dst+".pending", dst)
+}
+
+func normalizeStatedEnding(se StatedEnding) *StatedEnding {
+	se.Cause = strings.TrimSpace(se.Cause)
+	se.NextActor = strings.TrimSpace(se.NextActor)
+	se.Evidence = strings.TrimSpace(se.Evidence)
+	if se.Cause == "objection" && (se.NextActor == "" || se.Evidence == "") {
+		return &StatedEnding{
+			Cause:    "missing-output",
+			Evidence: "objection missing next_actor or evidence",
+			Source:   se.Source,
+		}
+	}
+	return &se
+}
+
+func statedEndingFromOffer(offerPath string) *StatedEnding {
+	raw, err := os.ReadFile(offerPath)
+	if err != nil {
+		return nil
+	}
+	var offer map[string]any
+	if json.Unmarshal(raw, &offer) != nil || offer == nil {
+		return nil
+	}
+	tool, _ := offer["tool"].(string)
+	switch tool {
+	case "land":
+		return &StatedEnding{Cause: "submitted", Source: "tool:land"}
+	case "no_change":
+		ev, _ := offer["cause"].(string)
+		if ev == "" {
+			ev, _ = offer["why_no_change"].(string)
+		}
+		return &StatedEnding{Cause: "submitted", Evidence: strings.TrimSpace(ev), Source: "tool:no_change"}
+	case "obstacle":
+		obs, _ := offer["obstacle"].(map[string]any)
+		kind, _ := obs["kind"].(string)
+		fields, _ := obs["fields"].(map[string]any)
+		nextActor, evidence := obstacleNextActorAndEvidence(kind, fields)
+		return normalizeStatedEnding(StatedEnding{
+			Cause:     "objection",
+			NextActor: nextActor,
+			Evidence:  evidence,
+			Source:    "tool:obstacle",
+		})
+	}
+	return nil
+}
+
+func obstacleNextActorAndEvidence(kind string, fields map[string]any) (string, string) {
+	str := func(k string) string {
+		if fields == nil {
+			return ""
+		}
+		v, _ := fields[k].(string)
+		return strings.TrimSpace(v)
+	}
+	switch kind {
+	case "definition":
+		ev := joinNonEmpty(str("CRITERIA"), str("EVIDENCE"), str("DECISIONS"))
+		return "design", ev
+	case "owner":
+		return "owner", str("QUESTION")
+	case "tooling":
+		ev := joinNonEmpty(str("PATHS"), str("COMMAND"), str("EVIDENCE"))
+		return "tooling", ev
+	case "seat":
+		ev := joinNonEmpty(str("TRIED"), str("MISSING"))
+		return "seat", ev
+	case "trunk":
+		ev := joinNonEmpty(str("CHECKS"), str("BASE"))
+		return "trunk", ev
+	case "access":
+		ev := joinNonEmpty(str("MISSING"), str("EVIDENCE"))
+		return "owner", ev
+	case "delivery":
+		return "owner", str("FORK")
+	default:
+		return "", ""
+	}
+}
+
+func joinNonEmpty(parts ...string) string {
+	var out []string
+	for _, p := range parts {
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return strings.Join(out, "; ")
+}
+
+func statedEndingFromFooterReport(reportBody string) *StatedEnding {
+	var resultWord string
+	var obstacleKind string
+	var nextActor string
+	fields := map[string]any{}
+	lines := strings.Split(strings.ReplaceAll(reportBody, "\r\n", "\n"), "\n")
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		upper := strings.ToUpper(trimmed)
+		switch {
+		case strings.HasPrefix(upper, "RESULT:"):
+			w := strings.TrimSpace(trimmed[len("RESULT:"):])
+			w = strings.ToLower(strings.Trim(w, "*_`. \t"))
+			resultWord = w
+		case strings.HasPrefix(upper, "OBSTACLE:"):
+			obstacleKind = strings.ToLower(strings.TrimSpace(trimmed[len("OBSTACLE:"):]))
+		case strings.HasPrefix(upper, "NEXT-ACTOR:"):
+			nextActor = strings.TrimSpace(trimmed[len("NEXT-ACTOR:"):])
+		case strings.HasPrefix(upper, "QUESTION:"):
+			fields["QUESTION"] = strings.TrimSpace(trimmed[len("QUESTION:"):])
+		case strings.HasPrefix(upper, "CRITERIA:"):
+			fields["CRITERIA"] = strings.TrimSpace(trimmed[len("CRITERIA:"):])
+		case strings.HasPrefix(upper, "EVIDENCE:"):
+			fields["EVIDENCE"] = strings.TrimSpace(trimmed[len("EVIDENCE:"):])
+		case strings.HasPrefix(upper, "DECISIONS:"):
+			fields["DECISIONS"] = strings.TrimSpace(trimmed[len("DECISIONS:"):])
+		case strings.HasPrefix(upper, "PATHS:"):
+			fields["PATHS"] = strings.TrimSpace(trimmed[len("PATHS:"):])
+		case strings.HasPrefix(upper, "COMMAND:"):
+			fields["COMMAND"] = strings.TrimSpace(trimmed[len("COMMAND:"):])
+		case strings.HasPrefix(upper, "TRIED:"):
+			fields["TRIED"] = strings.TrimSpace(trimmed[len("TRIED:"):])
+		case strings.HasPrefix(upper, "MISSING:"):
+			fields["MISSING"] = strings.TrimSpace(trimmed[len("MISSING:"):])
+		case strings.HasPrefix(upper, "CHECKS:"):
+			fields["CHECKS"] = strings.TrimSpace(trimmed[len("CHECKS:"):])
+		case strings.HasPrefix(upper, "BASE:"):
+			fields["BASE"] = strings.TrimSpace(trimmed[len("BASE:"):])
+		case strings.HasPrefix(upper, "FORK:"):
+			fields["FORK"] = strings.TrimSpace(trimmed[len("FORK:"):])
+		}
+	}
+	switch resultWord {
+	case "done", "no_change":
+		return &StatedEnding{Cause: "submitted", Source: "footer"}
+	case "failed":
+		return &StatedEnding{Cause: "fail", Source: "footer"}
+	case "blocked":
+		if obstacleKind != "" {
+			na, ev := obstacleNextActorAndEvidence(obstacleKind, fields)
+			return normalizeStatedEnding(StatedEnding{
+				Cause:     "objection",
+				NextActor: na,
+				Evidence:  ev,
+				Source:    "footer",
+			})
+		}
+		if nextActor != "" {
+			ev := joinNonEmpty(strMap(fields, "QUESTION"), strMap(fields, "EVIDENCE"))
+			return normalizeStatedEnding(StatedEnding{
+				Cause:     "objection",
+				NextActor: nextActor,
+				Evidence:  ev,
+				Source:    "footer",
+			})
+		}
+		return &StatedEnding{Cause: "missing-output", Evidence: "blocked without obstacle or next_actor", Source: "footer"}
+	default:
+		return &StatedEnding{Cause: "missing-output", Source: "silent-exit"}
+	}
+}
+
+func strMap(m map[string]any, k string) string {
+	v, _ := m[k].(string)
+	return strings.TrimSpace(v)
+}

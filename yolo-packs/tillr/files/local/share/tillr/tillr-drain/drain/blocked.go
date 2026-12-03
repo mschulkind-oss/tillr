@@ -15,9 +15,11 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
 	"github.com/mschulkind-oss/tillr-drain/internal/settleddecisions"
+	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/graphstore"
 	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -266,6 +268,40 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 	// Settlement supplies this run's pinned extracted report, or its legacy
 	// plain-text log. Never read the reusable lane's report from here.
 	text := strings.TrimSpace(log)
+	if d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) && d.RunRequest != nil {
+		stage := d.Workflow.Stages[d.NodeIndex]
+		kind := statedending.NodeKindForStage(stage.Kind, stage.Seat, stage.Access, stage.ID)
+		obs := parseObstacle(text)
+		var nextActor, ev string
+		switch obs.Kind {
+		case ObstacleDefinition:
+			nextActor = "design"
+			ev = strings.TrimSpace(obs.Fields["CRITERIA"] + " " + obs.Fields["EVIDENCE"])
+		case ObstacleOwner:
+			nextActor = "owner"
+			ev = strings.TrimSpace(obs.Fields["QUESTION"])
+		case ObstacleTooling:
+			nextActor = "tooling"
+			ev = strings.TrimSpace(obs.Fields["PATHS"] + " " + obs.Fields["COMMAND"] + " " + obs.Fields["EVIDENCE"])
+		case ObstacleSeat:
+			nextActor = "seat"
+			ev = strings.TrimSpace(obs.Fields["TRIED"] + " " + obs.Fields["MISSING"])
+		case ObstacleTrunk:
+			nextActor = "trunk"
+			ev = strings.TrimSpace(obs.Fields["CHECKS"] + " " + obs.Fields["BASE"])
+		case ObstacleAccess:
+			nextActor = "owner"
+			ev = strings.TrimSpace(obs.Fields["MISSING"] + " " + obs.Fields["EVIDENCE"])
+		case ObstacleDelivery:
+			nextActor = "owner"
+			ev = strings.TrimSpace(obs.Fields["FORK"])
+		}
+		if nextActor != "" && ev != "" {
+			_ = l.recordNodeEnding(ctx, d, d.RunRequest.RunID, kind, graphstore.Ending{Cause: "objection", NextActor: nextActor, Evidence: ev}, "structured:obstacle")
+		} else {
+			_ = l.recordNodeEnding(ctx, d, d.RunRequest.RunID, kind, graphstore.Ending{Cause: "missing-output", Evidence: "obstacle missing next actor or evidence"}, "structured:obstacle")
+		}
+	}
 	if d.BlockConflict != nil {
 		c := *d.BlockConflict
 		c.Text += "\n\nDesign run " + d.RunRequest.RunID + ":\n" + text

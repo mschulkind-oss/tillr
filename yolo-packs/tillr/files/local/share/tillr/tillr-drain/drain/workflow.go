@@ -19,12 +19,14 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/conflictcheck"
 	"github.com/mschulkind-oss/tillr-drain/internal/joinmerge"
+	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
 	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/graphstore"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -333,8 +335,70 @@ func (l *Loop) nodeOutcome(ctx context.Context, d Decision, outcome string) erro
 	}
 	defer s.Close()
 	return s.WriteTx(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE node_runs SET outcome=? WHERE run_id=?`, outcome, d.RunRequest.RunID)
+		if _, err := tx.Exec(`UPDATE node_runs SET outcome=? WHERE run_id=?`, outcome, d.RunRequest.RunID); err != nil {
+			return err
+		}
+		if d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) {
+			stage := d.Workflow.Stages[d.NodeIndex]
+			kind := statedending.NodeKindForStage(stage.Kind, stage.Seat, stage.Access, stage.ID)
+			var ending graphstore.Ending
+			var ok bool
+			switch outcome {
+			case "passed":
+				switch kind {
+				case graphstore.KindCommand, graphstore.KindJudge, graphstore.KindGateRun:
+					ending, ok = graphstore.Ending{Cause: "pass"}, true
+				case graphstore.KindJoin:
+					ending, ok = graphstore.Ending{Cause: "joined"}, true
+				default:
+					ending, ok = graphstore.Ending{Cause: "submitted"}, true
+				}
+			case "refused":
+				if kind == graphstore.KindGateRun {
+					ending, ok = graphstore.Ending{Cause: "refused"}, true
+				} else if kind != graphstore.KindCommand && kind != graphstore.KindJoin {
+					ending, ok = graphstore.Ending{Cause: "refused-by-check"}, true
+				}
+			case "failed":
+				if kind == graphstore.KindCommand || kind == graphstore.KindJudge {
+					ending, ok = graphstore.Ending{Cause: "fail"}, true
+				}
+			}
+			if ok {
+				return statedending.RecordEndingTx(tx, d.ItemID, d.Attempt, stage.ID, d.RunRequest.RunID, kind, ending, "drain:"+outcome, l.cfg.Now())
+			}
+		}
+		return nil
+	})
+}
+
+func (l *Loop) recordNodeEnding(ctx context.Context, d Decision, runID string, kind graphstore.Kind, ending graphstore.Ending, source string) error {
+	if d.Workflow == nil || d.NodeIndex < 0 || d.NodeIndex >= len(d.Workflow.Stages) {
+		return nil
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
 		return err
+	}
+	defer s.Close()
+	stage := d.Workflow.Stages[d.NodeIndex]
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		return statedending.RecordEndingTx(tx, d.ItemID, d.Attempt, stage.ID, runID, kind, ending, source, l.cfg.Now())
+	})
+}
+
+func (l *Loop) recordNodeException(ctx context.Context, d Decision, rec run.Record, kind, observation string) error {
+	if d.Workflow == nil || d.NodeIndex < 0 || d.NodeIndex >= len(d.Workflow.Stages) {
+		return nil
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	stage := d.Workflow.Stages[d.NodeIndex]
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		return statedending.RecordExceptionTx(tx, d.ItemID, d.Attempt, stage.ID, rec.RunID, kind, observation, l.cfg.Now())
 	})
 }
 
@@ -436,6 +500,17 @@ func (l *Loop) advanceNode(ctx context.Context, d Decision, base, report string)
 		}
 		nextBase := base
 		finishedStage := d.Workflow.Stages[d.NodeIndex]
+		kind := statedending.NodeKindForStage(finishedStage.Kind, finishedStage.Seat, finishedStage.Access, finishedStage.ID)
+		ending := graphstore.Ending{Cause: "submitted"}
+		switch kind {
+		case graphstore.KindCommand, graphstore.KindJudge, graphstore.KindGateRun:
+			ending = graphstore.Ending{Cause: "pass"}
+		case graphstore.KindJoin:
+			ending = graphstore.Ending{Cause: "joined"}
+		}
+		if err := statedending.RecordEndingTx(tx, d.ItemID, d.Attempt, finishedStage.ID, d.RunRequest.RunID, kind, ending, "drain:passed", at); err != nil {
+			return err
+		}
 		// A read-only stage that left nothing committed holds no lane: the successor
 		// restages on the current trunk tip when it next dispatches, whether or not it
 		// is held on a dependency. The first writing stage's base is cut from that tip.
@@ -980,6 +1055,11 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 	}
 	if stage.Kind == "agent" {
 		if ClassifyAttempt(rec, log) == AttemptUnjudged {
+			if exKind, exObs, ok := statedending.IsExceptionRun(rec); ok {
+				_ = l.recordNodeException(ctx, d, rec, exKind, exObs)
+			} else {
+				_ = l.recordNodeException(ctx, d, rec, statedending.ExceptionStalled, "unjudged")
+			}
 			return true, Externalf("unjudged workflow node requires continuation or inspection")
 		}
 		if rec.EndCause == run.EndRepeatingCall && !offered {

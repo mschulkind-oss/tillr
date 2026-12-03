@@ -1,0 +1,164 @@
+package run
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestResolveStatedEnding(t *testing.T) {
+	exit0 := 0
+	exit1 := 1
+	exit2 := 2
+
+	t.Run("exceptions produce no ending", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			state    string
+			endCause string
+		}{
+			{"signal", StateExited, EndSignal},
+			{"interrupted", StateInterrupted, EndInterrupted},
+			{"lease-reclaimed", StateExited, EndLeaseReclaimed},
+			{"restart", StateExited, EndRestart},
+			{"time-limit", StateTimedOut, EndTimeLimit},
+			{"settled-idle", StateExited, EndSettledIdle},
+			{"repeating-call", StateExited, EndRepeatingCall},
+			{"paused", StatePaused, ""},
+		} {
+			if got := ResolveStatedEnding(StatedEndingInput{
+				State:    tc.state,
+				EndCause: tc.endCause,
+				ExitCode: &exit1,
+			}); got != nil {
+				t.Errorf("%s: got %+v, want nil", tc.name, got)
+			}
+		}
+	})
+
+	t.Run("call-suspends landing offer", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "landing-offer.json"), []byte(`{"tool":"land","call_id":"c1"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got := ResolveStatedEnding(StatedEndingInput{
+			Capability: EndingCallSuspends,
+			DurableDir: dir,
+			State:      StateExited,
+			EndCause:   EndNormalExit,
+			ExitCode:   &exit0,
+		})
+		if got == nil || got.Cause != "submitted" || got.Source != "tool:land" {
+			t.Fatalf("got %+v, want submitted from tool:land", got)
+		}
+	})
+
+	t.Run("call-suspends obstacle with next actor and evidence", func(t *testing.T) {
+		dir := t.TempDir()
+		offer := `{"tool":"obstacle","call_id":"c2","obstacle":{"kind":"owner","fields":{"QUESTION":"docs/d.md#OQ-1"}}}`
+		if err := os.WriteFile(filepath.Join(dir, "landing-offer.json"), []byte(offer), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got := ResolveStatedEnding(StatedEndingInput{
+			Capability: EndingCallSuspends,
+			DurableDir: dir,
+			State:      StateExited,
+			EndCause:   EndNormalExit,
+			ExitCode:   &exit0,
+		})
+		if got == nil || got.Cause != "objection" || got.NextActor != "owner" || got.Evidence != "docs/d.md#OQ-1" {
+			t.Fatalf("got %+v, want objection(owner, docs/d.md#OQ-1)", got)
+		}
+	})
+
+	t.Run("incomplete obstacle maps to missing-output", func(t *testing.T) {
+		dir := t.TempDir()
+		offer := `{"tool":"obstacle","call_id":"c3","obstacle":{"kind":"owner","fields":{}}}`
+		if err := os.WriteFile(filepath.Join(dir, "landing-offer.json"), []byte(offer), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got := ResolveStatedEnding(StatedEndingInput{
+			Capability: EndingCallSuspends,
+			DurableDir: dir,
+			State:      StateExited,
+			EndCause:   EndNormalExit,
+			ExitCode:   &exit0,
+		})
+		if got == nil || got.Cause != "missing-output" {
+			t.Fatalf("got %+v, want missing-output", got)
+		}
+	})
+
+	t.Run("footer capability", func(t *testing.T) {
+		got := ResolveStatedEnding(StatedEndingInput{
+			Capability: EndingFooter,
+			State:      StateExited,
+			EndCause:   EndNormalExit,
+			ExitCode:   &exit0,
+			ReportBody: "Summary\nRESULT: done\n",
+		})
+		if got == nil || got.Cause != "submitted" || got.Source != "footer" {
+			t.Fatalf("done footer: got %+v", got)
+		}
+
+		obs := ResolveStatedEnding(StatedEndingInput{
+			Capability: EndingFooter,
+			State:      StateExited,
+			EndCause:   EndNormalExit,
+			ExitCode:   &exit0,
+			ReportBody: "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: contradicts D-1\nRESULT: blocked\n",
+		})
+		if obs == nil || obs.Cause != "objection" || obs.NextActor != "design" || obs.Evidence == "" {
+			t.Fatalf("obstacle footer: got %+v", obs)
+		}
+
+		silent := ResolveStatedEnding(StatedEndingInput{
+			Capability: EndingFooter,
+			State:      StateExited,
+			EndCause:   EndNormalExit,
+			ExitCode:   &exit0,
+			ReportBody: "no footer at all\n",
+		})
+		if silent == nil || silent.Cause != "missing-output" {
+			t.Fatalf("silent footer: got %+v", silent)
+		}
+	})
+
+	t.Run("backend-closed and refused-by-check and silent exit", func(t *testing.T) {
+		bc := ResolveStatedEnding(StatedEndingInput{
+			State:         StateExited,
+			EndCause:      EndProviderError,
+			ProviderError: "rate limit",
+			ExitCode:      &exit1,
+		})
+		if bc == nil || bc.Cause != "backend-closed" {
+			t.Fatalf("backend-closed: got %+v", bc)
+		}
+
+		ref := ResolveStatedEnding(StatedEndingInput{
+			State:    StateExited,
+			EndCause: EndNormalExit,
+			ExitCode: &exit2,
+		})
+		if ref == nil || ref.Cause != "refused-by-check" {
+			t.Fatalf("refused-by-check: got %+v", ref)
+		}
+
+		sil := ResolveStatedEnding(StatedEndingInput{
+			State:    StateExited,
+			EndCause: EndNormalExit,
+			ExitCode: &exit0,
+		})
+		if sil == nil || sil.Cause != "missing-output" {
+			t.Fatalf("silent-exit: got %+v", sil)
+		}
+	})
+
+	t.Run("command backend", func(t *testing.T) {
+		p := ResolveStatedEnding(StatedEndingInput{Backend: "command", State: StateExited, ExitCode: &exit0})
+		f := ResolveStatedEnding(StatedEndingInput{Backend: "command", State: StateExited, ExitCode: &exit1})
+		if p == nil || p.Cause != "pass" || f == nil || f.Cause != "fail" {
+			t.Fatalf("command: pass=%+v fail=%+v", p, f)
+		}
+	})
+}

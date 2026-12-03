@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -83,6 +84,15 @@ func (l *Loop) restartRepeatingNode(ctx context.Context, d Decision, base string
 		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 			if err := appendEffect(tx, repeatingCallKind, rc.RunID, rc, l.cfg.Now().UTC()); err != nil {
 				return err
+			}
+			if d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) {
+				exKind, exObs, ok := statedending.IsExceptionRun(rec)
+				if !ok {
+					exKind, exObs = statedending.ExceptionLoopStop, rc.Describe()
+				}
+				if err := statedending.RecordExceptionTx(tx, d.ItemID, d.Attempt, d.Workflow.Stages[d.NodeIndex].ID, rec.RunID, exKind, exObs, l.cfg.Now()); err != nil {
+					return err
+				}
 			}
 			_, err := tx.Exec(`UPDATE node_runs SET outcome=? WHERE run_id=?`, ReasonRepeatingCall, rec.RunID)
 			return err

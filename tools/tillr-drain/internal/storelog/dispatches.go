@@ -70,6 +70,30 @@ CREATE TABLE IF NOT EXISTS node_artifacts (
  location TEXT NOT NULL,
  PRIMARY KEY(item_id,attempt,node_id,name)
 );
+CREATE TABLE IF NOT EXISTS node_endings (
+ item_id TEXT NOT NULL,
+ attempt INTEGER NOT NULL,
+ node_id TEXT NOT NULL,
+ run_id TEXT NOT NULL,
+ node_kind TEXT NOT NULL,
+ cause TEXT NOT NULL,
+ next_actor TEXT NOT NULL DEFAULT '',
+ evidence TEXT NOT NULL DEFAULT '',
+ source TEXT NOT NULL DEFAULT '',
+ recorded_at INTEGER NOT NULL,
+ PRIMARY KEY(item_id,attempt,node_id)
+);
+CREATE TABLE IF NOT EXISTS node_exceptions (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ item_id TEXT NOT NULL,
+ attempt INTEGER NOT NULL,
+ node_id TEXT NOT NULL,
+ run_id TEXT NOT NULL,
+ kind TEXT NOT NULL,
+ observation TEXT NOT NULL,
+ recorded_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS node_exceptions_node ON node_exceptions (item_id, attempt, node_id);
 `
 
 // DecisionCollisionError is a decision whose id the store already holds with other columns.

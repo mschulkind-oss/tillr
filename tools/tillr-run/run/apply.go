@@ -188,6 +188,9 @@ type Record struct {
 	// ExtensionSet records which Pi extension set (agent dir and content key or held
 	// status) the run's adapter selected, when applicable.
 	ExtensionSet string `json:"extension_set,omitempty"`
+	// StatedEnding is the structured ending record read from the adapter's structured
+	// output (never log-tail inference). Nil when the run ended due to an exception.
+	StatedEnding *StatedEnding `json:"stated_ending,omitempty"`
 }
 
 // Usage is one run's spend, as its backend reported it. Each field is a pointer because
