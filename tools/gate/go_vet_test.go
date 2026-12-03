@@ -205,3 +205,45 @@ func TestGoVetRefusesDependentVetFailure(t *testing.T) {
 		t.Fatalf("expected failure in dependent tools/b, got:\n%s", combined)
 	}
 }
+
+func TestGoVetTestOnlyAndMarkdownScope(t *testing.T) {
+	dir := initGoVetFixtureRepo(t, map[string]string{
+		"tools/a/go.mod": "module example.invalid/a\n\ngo 1.21\n",
+		"tools/a/a.go":   "package a\n\nfunc Value() int { return 1 }\n",
+		"tools/b/go.mod": "module example.invalid/b\n\ngo 1.21\n\nrequire example.invalid/a v0.0.0\n\nreplace example.invalid/a => ../a\n",
+		"tools/b/b.go":   "package b\n\nimport \"example.invalid/a\"\n\nfunc Double() int { return a.Value() * 2 }\n",
+	})
+
+	// Test-only edit in tools/a must vet tools/a only, not dependent tools/b.
+	writeGoVetFixtureFiles(t, dir, map[string]string{
+		"tools/a/a_test.go": "package a\n\nimport \"testing\"\n\nfunc TestValue(t *testing.T) { _ = Value() }\n",
+	})
+	base, head := commitGoVetFixture(t, dir, "test only in a")
+	var stdout, stderr bytes.Buffer
+	code := runGoVet(dir, base, head, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("test-only runGoVet failed (%d):\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
+	}
+	out := stdout.String()
+	if !strings.Contains(out, "vetting tools/a") {
+		t.Fatalf("expected tools/a to be vetted, got:\n%s", out)
+	}
+	if strings.Contains(out, "vetting tools/b") {
+		t.Fatalf("did not expect dependent tools/b to be vetted for *_test.go change, got:\n%s", out)
+	}
+
+	// Markdown edit inside tools/a must not trigger go vet.
+	writeGoVetFixtureFiles(t, dir, map[string]string{
+		"tools/a/README.md": "# package a\n",
+	})
+	base, head = commitGoVetFixture(t, dir, "markdown in a")
+	stdout.Reset()
+	stderr.Reset()
+	code = runGoVet(dir, base, head, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("markdown runGoVet failed (%d): %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "no affected Go modules") {
+		t.Fatalf("expected no affected Go modules for markdown edit, got:\n%s", stdout.String())
+	}
+}
