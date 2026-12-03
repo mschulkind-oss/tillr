@@ -293,22 +293,25 @@ export function decide(input: GoalInput): GoalDecision {
 	if (input.paused) return { action: "settle", reason: "a pause was requested" };
 	if (input.outcome !== undefined && input.outcome !== "completed") return { action: "settle", reason: `the run's outcome is ${input.outcome}` };
 	if (input.stopReason !== "stop") return { action: "settle", reason: `the turn ended by ${input.stopReason ?? "no stop reason"}, not by the model` };
+	const footer = footerOf(input.text);
+	const committed = input.tree.head !== "" && input.tree.head !== input.base;
+	const clean = input.tree.status.trim() === "";
+	const obstacle = goalObstacleProblem(input.text, footer, committed, clean);
+	if (obstacle === "") return { action: "settle", reason: `the worker named a complete obstacle (RESULT: ${footer})` };
 	if (input.tree.gitError) {
 		const fingerprint = createHash("sha256")
 			.update(["git-error", input.tree.gitError, input.text.trim().replace(/\s+/g, " ")].join("\0"))
 			.digest("hex");
+		if (fingerprint === input.previous) {
+			return { action: "settle", reason: "identical repeat: the git error and the report are unchanged since the last nudge" };
+		}
 		return {
 			action: "continue",
 			fingerprint,
 			message: `The goal check could not inspect git (${input.tree.gitError}); fix the git error before ending.`,
 		};
 	}
-	const footer = footerOf(input.text);
-	const committed = input.tree.head !== "" && input.tree.head !== input.base;
-	const clean = input.tree.status.trim() === "";
 	const unformatted = input.tree.unformatted ?? [];
-	const obstacle = goalObstacleProblem(input.text, footer, committed, clean);
-	if (obstacle === "") return { action: "settle", reason: `the worker named a complete obstacle (RESULT: ${footer})` };
 	if (committed && clean && unformatted.length === 0 && footer && footer !== "no_change") return { action: "settle", reason: "the goal is met: a commit, a clean worktree and a report" };
 	if (input.readOnly && clean && footer === "done") return { action: "settle", reason: "the goal is met: a read-only step with a clean worktree and a report" };
 	if (unchangedPieceDone(input.allowUnchangedPiece, footer, input.tree, input.base)) {
@@ -518,27 +521,28 @@ export default function keepGoing(pi: any) {
 				(event?.outcome !== undefined && event.outcome !== "completed")) return;
 			const text = textOf(last);
 			const footer = footerOf(text);
+			const gitErrorNudge = (gitError: string) => {
+				const fingerprint = createHash("sha256")
+					.update(["git-error", gitError, text.trim().replace(/\s+/g, " ")].join("\0"))
+					.digest("hex");
+				if (fingerprint === previous) return undefined;
+				previous = fingerprint;
+				return { continue: true, entries: [...(event?.entries ?? []), {
+					type: "custom_message", customType: "tillr-goal",
+					content: `The goal check could not inspect git (${gitError}); fix the git error before ending.`,
+					display: true,
+				}] };
+			};
 			if (allowUnchangedPiece && footer === "done") {
 				const tree = await readTree(pi, effectiveBase);
-				if (tree.gitError) {
-					return { continue: true, entries: [...(event?.entries ?? []), {
-						type: "custom_message", customType: "tillr-goal",
-						content: `The goal check could not inspect git (${tree.gitError}); fix the git error before ending.`,
-						display: true,
-					}] };
-				}
+				if (tree.gitError) return gitErrorNudge(tree.gitError);
 				if (unchangedPieceDone(true, footer, tree, effectiveBase)) return;
 			}
 			let obstacle: string | undefined;
 			if (footer === "blocked" || footer === "trunk-broken") {
+				if (obstacleKind(text) !== "seat" && obstacleProblem(text) === "") return;
 				const tree = await readTree(pi, effectiveBase);
-				if (tree.gitError) {
-					return { continue: true, entries: [...(event?.entries ?? []), {
-						type: "custom_message", customType: "tillr-goal",
-						content: `The goal check could not inspect git (${tree.gitError}); fix the git error before ending.`,
-						display: true,
-					}] };
-				}
+				if (tree.gitError) return gitErrorNudge(tree.gitError);
 				obstacle = goalObstacleProblem(text, footer, tree.head !== "" && tree.head !== effectiveBase, tree.status.trim() === "");
 				if (obstacle === "") return;
 			}

@@ -273,8 +273,35 @@ test("isReadOnlyBrief refuses unreadable brief and readTree surfaces git errors 
 	assert.match(first.entries.at(-1).content, /fatal: not a git repository/);
 
 	const second = await end("RESULT: done");
-	assert.equal(second.continue, true);
-	assert.match(second.entries.at(-1).content, /fatal: not a git repository/);
+	assert.equal(second.continue, undefined);
+	assert.equal(second.entries.at(-1).data.action, "settle");
+
+	const changedReport = await end("Still broken.\n\nRESULT: done");
+	assert.equal(changedReport.continue, true);
+	assert.match(changedReport.entries.at(-1).content, /fatal: not a git repository/);
+
+	const blocked = await end("OBSTACLE: tooling\nCOMMAND: git rev-parse HEAD\nEVIDENCE: fatal: not a git repository\nPATHS: tools/tillr-run/shims/lib/git.sh\nRESULT: blocked");
+	assert.equal(blocked.continue, undefined);
+	assert.equal(blocked.entries.at(-1).data.action, "settle");
+
+	process.env.TILLR_CALL_SUSPENDS = "1";
+	const suspendsHandlers = {};
+	keepGoing({
+		on(name, fn) { suspendsHandlers[name] = fn; },
+		async exec(_cmd, args) {
+			if (args[1] === "git rev-parse HEAD") return { code: 128, stdout: "", stderr: "fatal: not a git repository" };
+			return { code: 0, stdout: "" };
+		},
+	});
+	const endSuspends = async (text) => {
+		suspendsHandlers.agent_end({ messages: [{ role: "assistant", content: text, stopReason: "stop" }] });
+		return suspendsHandlers.agent_before_settle({ entries: [], outcome: "completed" });
+	};
+	assert.equal(await endSuspends("OBSTACLE: tooling\nCOMMAND: git rev-parse HEAD\nEVIDENCE: fatal: not a git repository\nPATHS: tools/tillr-run/shims/lib/git.sh\nRESULT: blocked"), undefined);
+	const incompleteFirst = await endSuspends("OBSTACLE: tooling\nCOMMAND: git rev-parse HEAD\nRESULT: blocked");
+	assert.equal(incompleteFirst.continue, true);
+	assert.match(incompleteFirst.entries.at(-1).content, /fatal: not a git repository/);
+	assert.equal(await endSuspends("OBSTACLE: tooling\nCOMMAND: git rev-parse HEAD\nRESULT: blocked"), undefined);
 });
 
 test("keep-going does not prompt again after loop_detected with action ended", async (t) => {

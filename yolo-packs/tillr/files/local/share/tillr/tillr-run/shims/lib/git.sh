@@ -432,6 +432,15 @@ shim__git_judge_read_only() {
         status | log | show | diff | rev-parse | rev-list | cat-file | ls-files | ls-tree | merge-base | describe | shortlog | blame | grep | for-each-ref | show-ref | name-rev | check-ignore | check-attr | count-objects | fsck | verify-commit | verify-tag | version | help)
             return 0
             ;;
+        hash-object)
+            for __gho_a in "$@"; do
+                case $__gho_a in
+                    --) break ;;
+                    -w | -w?* | -[!-]*w*) shim__git_ro_deny "hash-object -w"; return ;;
+                esac
+            done
+            return 0
+            ;;
         config)
             __gr_ro=0
             for __gr_a in "$@"; do
