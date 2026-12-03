@@ -913,6 +913,10 @@ type snapshotData struct {
 	Alarms          []alarms.Alarm          `json:"alarms,omitempty"`
 	OwedProofs      []queueOwedProofSummary `json:"owed_proofs,omitempty"`
 
+	// NeedsYou and Draining are the two top-level lists of the whole-life view.
+	NeedsYou []lifeListRow `json:"needs_you"`
+	Draining []lifeListRow `json:"draining"`
+
 	Sources    sourceStates `json:"sources"`
 	Counts     boardCounts  `json:"counts"`
 	Drain      drainSummary `json:"drain_summary"`
@@ -1114,6 +1118,12 @@ func (s *server) snapshotPayload(r *store.Reader, req *http.Request) (any, *apiF
 		"recent_runs":       built.recentRuns,
 		"running_work":      built.runningWork,
 		"sources":           cleanSources,
+	}
+	if wire["needs_you"], err = marshalClean(built.data.NeedsYou); err != nil {
+		return nil, failure(codeStoreUnreadable, "encoding snapshot needs_you: %v", err)
+	}
+	if wire["draining"], err = marshalClean(built.data.Draining); err != nil {
+		return nil, failure(codeStoreUnreadable, "encoding snapshot draining: %v", err)
 	}
 	if len(activeAlarms) > 0 {
 		cleanAlarms, err := marshalClean(activeAlarms)
@@ -1393,6 +1403,11 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 		out.Items = append(out.Items, view)
 	}
 	out.Counts = counts
+	storedGraphs, err := readGraphstoreItems(r)
+	if err != nil {
+		return nil, unreadable(err)
+	}
+	out.NeedsYou, out.Draining = splitTopLevel(lifeListRows(out.Items, storedGraphs))
 	running := counts.RunsLive
 
 	// The summary reports only counts the store actually holds. A tick is not a dispatch
@@ -1767,9 +1782,11 @@ type itemData struct {
 	Idea           *ideaWords          `json:"idea,omitempty"`
 	GraphRevisions []graphRevisionView `json:"graph_revisions"`
 	GraphAttempts  []itemGraphAttempt  `json:"graph_attempts"`
-	Usage          usageSum            `json:"usage"`
-	Comments       *commentItemView    `json:"comments,omitempty"`
-	Item           itemDetail          `json:"item"`
+	// Life is the whole-life graph: the stored item graph, or one node when none is stored.
+	Life     itemLife         `json:"life"`
+	Usage    usageSum         `json:"usage"`
+	Comments *commentItemView `json:"comments,omitempty"`
+	Item     itemDetail       `json:"item"`
 	// PreservedWork and EndedWork are the item's saved edits: refs/tillr/preserved/<run> and
 	// the unpruned refs/tillr/ended/<run>.
 	PreservedWork  []preserved.PreservedWork `json:"preserved_work,omitempty"`
@@ -2219,6 +2236,9 @@ func (s *server) itemPayload(r *store.Reader, req *http.Request) (any, *apiFailu
 	projectClosedBlockers(&out.Item.Projected, out.ClosedBlockers)
 	out.Split, err = readItemSplitView(r, id)
 	if err != nil {
+		return nil, unreadable(err)
+	}
+	if out.Life, err = readItemLife(r, id, out); err != nil {
 		return nil, unreadable(err)
 	}
 	return out, nil

@@ -3,7 +3,7 @@ import { formatFinishedByState, localTime } from "../models/board";
 import { formatSnapshotLaneSummary } from "../models/lanes";
 import { RunningWork, formatRunningWorkSummaryLine } from "./RunningWork";
 import { loopAlive } from "../models/loop";
-import type { AlertsData, DrainSummary, LaneRow, NoOrderedWorkStatus, PassRow, RunningWorkPayload, SnapshotData, WaitingRow, WhySource } from "../models/types";
+import type { LifeListRow, AlertsData, DrainSummary, LaneRow, NoOrderedWorkStatus, PassRow, RunningWorkPayload, SnapshotData, WaitingRow, WhySource } from "../models/types";
 import { HomeAlertsPanel, isAlertsPromoted } from "./AlertsPage";
 import { SettledDecisionConflictCard } from "./ItemDetailPane";
 import { DesignsWaiting, NoOrderedWorkBanner, WhySourceLine } from "./WhyPass";
@@ -120,6 +120,16 @@ export function EntityText({ value, snapshot, rows = [], passes = [] }: { value:
   })}</>;
 }
 
+function LifeList({ title, rows, empty }: { title: string; rows: LifeListRow[]; empty: string }) {
+  return <section aria-label={title} className="life-list">
+    <h2>{title} · {rows.length}</h2>
+    {rows.length === 0 ? <p>{empty}</p> : <ul>{rows.map(row => <li key={row.item_id}>
+      <EntityLink kind="item" id={row.item_id} /> {row.title} · {row.state} · {row.spend_recorded ? "spend recorded" : "spend not recorded"} · {row.nodes} node{row.nodes === 1 ? "" : "s"}
+      {row.open_questions.length ? <> · asks: {row.open_questions.join(", ")}</> : null}
+    </li>)}</ul>}
+  </section>;
+}
+
 const CLASSES = ["alarm", "needs you", "needs a cause", "waits on work", "waits on the loop", "ready", "moving"];
 export function Home({ vantageBaseUrl = "", writesEnabled = false, onQuestionsChanged, snapshot, waiting, waitingError, passes, passesError, runningWork, runningWorkError, now, whySource, designsWaiting, noOrderedWork, alerts, alertsError }: {
   whySource?: WhySource; designsWaiting?: WaitingRow[]; noOrderedWork?: NoOrderedWorkStatus; vantageBaseUrl?: string; writesEnabled?: boolean; onQuestionsChanged?: () => void;
@@ -137,6 +147,10 @@ export function Home({ vantageBaseUrl = "", writesEnabled = false, onQuestionsCh
   return <main className="home">
     <h1>Home</h1>
     {promotedAlerts ? <HomeAlertsPanel data={alerts} error={alertsError} promoted={true} /> : null}
+    {snapshot?.needs_you || snapshot?.draining ? <div className="home__life">
+      <LifeList title="Needs you" rows={snapshot.needs_you ?? []} empty="No open owner question." />
+      <LifeList title="Draining" rows={snapshot.draining ?? []} empty="Nothing is draining." />
+    </div> : null}
     <div className="home__columns">
       <div>
         {/* The list is the planner's answer, so a planner that cannot be asked leaves the LIST

@@ -92,6 +92,12 @@ projections of events; the view neither creates nor deletes refs. The
 [drain's preservation and retention rule](../tillr-drain/README.md#earlier-uncommitted-work)
 explains how the loop saves this work and when it removes the ref.
 
+## The whole-life item graph
+
+The snapshot carries two top-level lists, `needs_you` (items with an `owner-question` node that has no ending) and `draining` (every other unfinished item, largest recorded spend first, then by id). Each row names its node count and whether its graph came from the graph store (`gs_items`) or is drawn as one node. The HTTP face carries no price, so the rows say only whether spend is recorded.
+
+`GET /api/v1/items/{id}` adds `life`, read from `gs_items` and `gs_revisions` ([`life_graph.go`](./life_graph.go)): nodes with their causal layer, `resumes` chains, `join` nodes with their parallel branches, the claim and ending each node holds, segment counts, exception records and the total, hoisted children marked `dispatched` or `observed`, fog nodes with the rule that added them, waits with their movers, the revision history (nodes added, removed, and the rule behind each), and the branch definition beside the trunk definition when they differ. An item the graph store does not hold is one node. The page draws it at `#/item/<id>` (`LifeGraph.tsx`); the Home lists are in `Home.tsx`. Tests: [`life_graph_test.go`](./life_graph_test.go) and [`web/tests/life-graph.test.tsx`](./web/tests/life-graph.test.tsx).
+
 ## Held lanes
 
 The current-planner and recorded-history waiting views include `lane_status`

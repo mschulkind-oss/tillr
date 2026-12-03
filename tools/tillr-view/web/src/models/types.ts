@@ -757,7 +757,60 @@ export interface RunningWorkPayload {
   rows: RunningWorkRow[];
 }
 
+export interface LifeListRow {
+  item_id: string;
+  title: string;
+  state: string;
+  /** The HTTP face carries no price; the list is already ordered by spend. */
+  spend_recorded: boolean;
+  nodes: number;
+  graph_source: "graphstore" | "single-node";
+  open_questions: string[];
+}
+
+export interface LifeNode {
+  id: string;
+  kind: string;
+  seat?: string;
+  rule?: string;
+  write?: boolean;
+  dispatched?: boolean;
+  state: string;
+  fog: boolean;
+  layer: number;
+  chain: number;
+  sources: string[];
+  inputs?: string[];
+  outputs?: string[];
+  claim?: { by: string; lane?: string; seat?: string; backend?: string; model?: string; effort?: string };
+  ending?: { cause: string; evidence?: string; next_actor?: string };
+  segments: number;
+  progress?: string[];
+  exceptions: string[];
+  children?: { id: string; kind: string; origin: "dispatched" | "observed"; state: string }[];
+  executions?: ItemNodeExecution[];
+}
+
+export interface LifeDefinition { title: string; body?: string; by?: string; trunk?: LifeDefinition; differs: boolean }
+
+export interface ItemLife {
+  source: "graphstore" | "single-node";
+  revision: number;
+  nodes: LifeNode[];
+  edges: { type: string; from: string; to: string }[];
+  layers: string[][];
+  chains: string[][];
+  joins: { id: string; branches: string[] }[];
+  waits: { after: string[]; reason: string; mover: string; mover_item?: string }[];
+  exception_count: number;
+  revisions: { revision: number; seq: number; nodes: number; added: string[]; removed: string[]; rules?: Record<string, string> }[];
+  definition: LifeDefinition;
+  open_questions: string[];
+}
+
 export interface SnapshotData {
+  needs_you?: LifeListRow[];
+  draining?: LifeListRow[];
   completes?: string;
   finished_by_state?: Record<string, number>;
   push?: PushSummary;
@@ -1359,6 +1412,7 @@ export interface EditHistoryEntry {
 }
 
 export interface ItemData {
+  life?: ItemLife;
   graph_attempts?: ItemGraphAttempt[];
   progress?: ProgressClaim[];
   request_words?: string;

@@ -17,6 +17,7 @@ import { DependencyLinks } from "./DependencyLinks";
 import { EndedWorkSaves, PreservedWork } from "./PreservedWork";
 import { ShimRefusalsPanel } from "./ShimRefusalsPanel";
 import { ItemGraph } from "./ItemGraph";
+import { LifeGraph } from "./LifeGraph";
 import { DrainScheduleLedger, TimeOrderStream, WallTimeCard } from "./RunTiming";
 
 export function foldedDecisions(decisions: DispatchView[]) {
@@ -235,7 +236,7 @@ export function ItemPage({ id, live, paused, row, baseURL }: { id: string; live:
     <ItemDetailPane itemId={id} item={item.data?.data} itemError={item.error} loading={item.isPending} onRetry={() => void item.refetch()} latestRun={pinned?.latest_run ?? null} updatedAtMs={pinned?.updated_at_ms ?? null} selectedRunId={null}
       onSelectRun={run => navigate(`/run/${encodeURIComponent(run)}`)} doc={{ doc: doc.data?.data, error: doc.error, pending: doc.isPending, onRetry: () => void doc.refetch(), baseUrl: baseURL }}
       hookDetail={{ data: detail.data?.data, error: detail.error, pending: detail.isPending, onRetry: () => void detail.refetch() }} />
-    {item.data ? <><ItemLinkedAlerts alerts={item.data.data.linked_alerts} /><ItemGraph attempts={item.data.data.graph_attempts ?? []} /><DependencyLinks id={id} blockedBy={item.data.data.blocked_by} unblocks={item.data.data.unblocks} /><UsageSummary usage={item.data.data.usage} />{item.data.data.work_summary ? <p>{item.data.data.work_summary}</p> : null}{item.data.data.item_fault ? <p className="item-fault"><strong>Fault {item.data.data.item_fault.reason}:</strong> {item.data.data.item_fault.detail} <em>Clears when:</em> {item.data.data.item_fault.clearing_fact}</p> : null}<PreservedWork records={item.data.data.preserved_work ?? []} /><EndedWorkSaves records={item.data.data.ended_work ?? []} /><VerifyRefusals refusals={item.data.data.verify_refusals ?? []} /><ItemTimeline item={item.data.data} /></> : null}
+    {item.data ? <><ItemLinkedAlerts alerts={item.data.data.linked_alerts} /><LifeGraph life={item.data.data.life} /><ItemGraph attempts={item.data.data.graph_attempts ?? []} /><DependencyLinks id={id} blockedBy={item.data.data.blocked_by} unblocks={item.data.data.unblocks} /><UsageSummary usage={item.data.data.usage} />{item.data.data.work_summary ? <p>{item.data.data.work_summary}</p> : null}{item.data.data.item_fault ? <p className="item-fault"><strong>Fault {item.data.data.item_fault.reason}:</strong> {item.data.data.item_fault.detail} <em>Clears when:</em> {item.data.data.item_fault.clearing_fact}</p> : null}<PreservedWork records={item.data.data.preserved_work ?? []} /><EndedWorkSaves records={item.data.data.ended_work ?? []} /><VerifyRefusals refusals={item.data.data.verify_refusals ?? []} /><ItemTimeline item={item.data.data} /></> : null}
   </div>;
 }
 export function RunPage({ id, route, live, paused }: { id: string; route: string; live: boolean; paused: boolean }) {
