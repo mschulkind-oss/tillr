@@ -193,6 +193,16 @@ checks in `tools/tillr-drain` and `tools/tillr-item`.
   change-caused regressions refuse the candidate pre-gate or auto-revert the culprit landing
   post-gate, with fixers deduplicated by culprit commit.
 
+- **Heavy tests run on a schedule/commit threshold and stay out of trunk red/green:** Explicitly
+  `post-merge` heavy suites run on a repo-configured schedule or commit-count threshold rather
+  than gating trunk red/green. In normal operation, heavy-suite failures are repaired best-effort
+  (deduplicated repair items) alongside ordinary work without declaring trunk red or blocking
+  other lanes.
+- **Release mode (v1: hold trunk merges while stabilizing):** Provide an explicit release mode
+  that holds new ordinary merges to trunk while running the heavy gate and landing only
+  stabilization fixes until the heavy gate passes cleanly (v1 holds merges rather than landing to
+  a separate branch).
+
 *Enforced by:* `config/tillr/gate-policy.json`,
 [Load-invariant test budgets and slowness profiling](../design/load-invariant-test-budgets-and-slowness-profiling.md),
 and [Landing principles](../design/landing-principles.md#17-disable-a-flaky-check-file-its-repair-and-count-it-neither-green-nor-blocking).
