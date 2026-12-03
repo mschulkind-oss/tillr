@@ -1,9 +1,13 @@
 package item
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"sort"
@@ -695,6 +699,10 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 			seat = "plan"
 		}
 		if d.IsFinished(stored.State) {
+			if noChangeSettled(r, in.Root, stored, byPath[target].Content) {
+				out.unchanged = append(out.unchanged, id)
+				continue
+			}
 			desired := stored
 			desired.Seat = seat
 			desired.RoadmapMilestone = rd.milestoneByTarget[target]
@@ -810,7 +818,7 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 				Criteria: []criterion{
 					{
 						CriterionID: "c1",
-						Text:        fmt.Sprintf("Advance or settle %s per its design stage", target),
+						Text:        designCriterionText(target, seat),
 						ClaimClass:  ClaimVerification,
 					},
 				},
@@ -840,6 +848,10 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 			continue
 		}
 		if reopenFinished {
+			if noChangeSettled(r, in.Root, stored, byPath[target].Content) {
+				out.unchanged = append(out.unchanged, id)
+				continue
+			}
 			desired := stored
 			desired.Seat = seat
 			desired.RoadmapMilestone = rd.milestoneByTarget[target]
@@ -1155,7 +1167,7 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 			Criteria: []criterion{
 				{
 					CriterionID: "c1",
-					Text:        fmt.Sprintf("Advance or settle %s per its design stage", target),
+					Text:        designCriterionText(target, seat),
 					ClaimClass:  ClaimVerification,
 				},
 			},
@@ -1188,6 +1200,10 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 		return finishReport(report), nil
 	}
 	if d.IsFinished(stored.State) {
+		if noChangeSettled(tx.Reader(), in.Root, stored, content) {
+			report.Unchanged = append(report.Unchanged, id)
+			return finishReport(report), nil
+		}
 		reason := fmt.Sprintf("design %s has outstanding stage %q", target, role)
 		if _, err := SetStateWithReceipt(ctx, tx, id, d.Ready, in.At, MoveReceipt{
 			By:             "tillr-item/sync",
@@ -1239,4 +1255,37 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 	}
 	report.Unchanged = append(report.Unchanged, id)
 	return finishReport(report), nil
+}
+
+// designCriterionText is the c1 criterion of a design item. A plan-seat item exists because
+// the design is decided and has no companion plan, so it asks for that plan by name instead
+// of the generic stage wording, which a worker that sees no open question closes as no_change.
+func designCriterionText(target, seat string) string {
+	if seat == "plan" {
+		return fmt.Sprintf("Author the companion %s for the decided design %s", companionPlanPath(target), target)
+	}
+	return fmt.Sprintf("Advance or settle %s per its design stage", target)
+}
+
+// noChangeSettled reports whether a finished design item was closed by a no_change finding
+// and the design document's bytes now equal its bytes at the finding's evaluated_head, so
+// the worker's verdict still stands and sync must not reopen the item. Any doubt (no
+// finding, no root, an unreadable head, a changed document) answers false.
+func noChangeSettled(r *store.Reader, root string, stored itemPayload, current []byte) bool {
+	if r == nil || root == "" || stored.DesignDoc == "" {
+		return false
+	}
+	var raw sql.NullString
+	if err := r.QueryRow(`SELECT finding FROM items WHERE item_id = ?`, stored.ItemID).Scan(&raw); err != nil || !raw.Valid || raw.String == "" {
+		return false
+	}
+	var f Finding
+	if json.Unmarshal([]byte(raw.String), &f) != nil || f.EvaluatedHead == "" {
+		return false
+	}
+	out, err := exec.Command("git", "-C", root, "show", f.EvaluatedHead+":"+stored.DesignDoc).Output()
+	if err != nil {
+		return false
+	}
+	return bytes.Equal(out, current)
 }

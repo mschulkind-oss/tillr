@@ -3,6 +3,9 @@ package item_test
 import (
 	"context"
 	"encoding/json"
+	"os"
+	osexec "os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -616,5 +619,89 @@ func TestSyncSkipsBlockedAndInFlightBuiltDesignsForGraduation(t *testing.T) {
 	r2 := syncWithIndex(t, s, &idx, syncAt.Add(time.Minute), docs...)
 	if len(r2.Created) != 1 || r2.Created[0] != "item-graduate-design-in-flight" {
 		t.Fatalf("after in-flight piece landed: created = %v, want [item-graduate-design-in-flight]", r2.Created)
+	}
+}
+
+func TestDecidedDesignNoChangeClosureIsNotReopenedUntilDocChanges(t *testing.T) {
+	root := t.TempDir()
+	run := func(args ...string) string {
+		t.Helper()
+		cmd := osexec.Command("git", append([]string{"-C", root, "-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	run("init", "-q")
+	content := "---\ntitle: Topic\nstage: DECIDED\n---\n# Topic\n"
+	if err := os.MkdirAll(filepath.Join(root, "docs/design"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "docs/design/topic.md"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", ".")
+	run("commit", "-q", "-m", "doc")
+	head := run("rev-parse", "HEAD")
+
+	s := syncStore(t)
+	idx := indexForStages(
+		map[string]string{"DESIGN": "open", "DECIDED": "ready", "BUILT": "built"},
+		map[string]string{"docs/design/topic.md": "DECIDED"},
+	)
+	sync := func(body string, at time.Time) item.SyncReport {
+		t.Helper()
+		var report item.SyncReport
+		if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+			var err error
+			report, err = item.Sync(context.Background(), tx.Reader(), tx, item.SyncInput{
+				Root:      root,
+				Documents: []item.SyncDocument{doc("docs/roadmap.md", "# Roadmap\n- [Topic](design/topic.md)\n"), doc("docs/design/topic.md", body)},
+				Index:     idx,
+				At:        at,
+			})
+			return err
+		}); err != nil {
+			t.Fatalf("sync failed: %v", err)
+		}
+		return report
+	}
+
+	sync(content, syncAt)
+	id := "item-design-design-topic"
+	if got := column(t, s, `SELECT seat FROM items WHERE item_id=?`, id); got != "plan" {
+		t.Fatalf("seat = %q, want plan", got)
+	}
+	if got := column(t, s, `SELECT text FROM item_criteria WHERE item_id=? AND criterion_id='c1'`, id); !strings.Contains(got, "Author the companion docs/design/topic-plan.md") {
+		t.Fatalf("plan-seat criterion = %q, want it to ask for the companion plan", got)
+	}
+
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		if err := item.RecordFinding(context.Background(), tx, id, item.Finding{Cause: "c", Evidence: "e", WhyNoChange: "w", EvaluatedHead: head, WorkerRun: "run-1"}); err != nil {
+			return err
+		}
+		_, err := item.Close(context.Background(), tx, id, "no_change", "operator", syncAt.Add(time.Minute))
+		return err
+	}); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	for i := 2; i <= 3; i++ {
+		report := sync(content, syncAt.Add(time.Duration(i)*time.Minute))
+		if len(report.Updated) != 0 {
+			t.Fatalf("sync %d updated %v, want the no_change-closed item left closed", i, report.Updated)
+		}
+		if got := column(t, s, `SELECT state FROM items WHERE item_id=?`, id); got != "closed" {
+			t.Fatalf("sync %d state = %q, want closed", i, got)
+		}
+	}
+
+	report := sync(content+"\nNew decision.\n", syncAt.Add(10*time.Minute))
+	if len(report.Updated) != 1 || report.Updated[0] != id {
+		t.Fatalf("changed doc: updated = %v, want [%s]", report.Updated, id)
+	}
+	if got := column(t, s, `SELECT state FROM items WHERE item_id=?`, id); got != "in-queue" {
+		t.Fatalf("changed doc state = %q, want in-queue", got)
 	}
 }
