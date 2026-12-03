@@ -2346,3 +2346,59 @@ func TestRunSelectedTestsUsesTmpdirNotDurableDir(t *testing.T) {
 		t.Fatalf("durable dir not empty: entries=%v err=%v", entries, rerr)
 	}
 }
+
+func TestWholePackageUnlistedTestsDoNotFalselyShardKnownFastPackage(t *testing.T) {
+	tmp := t.TempDir()
+	repo := filepath.Join(tmp, "repo")
+	mod := filepath.Join(repo, "tools", "example")
+	if err := os.MkdirAll(mod, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mod, "go.mod"), []byte("module example.com/example\n\ngo 1.22\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var src strings.Builder
+	src.WriteString("package example\nimport \"testing\"\n")
+	for i := 0; i < 35; i++ {
+		fmt.Fprintf(&src, "func TestCase%02d(t *testing.T) {}\n", i)
+	}
+	if err := os.WriteFile(filepath.Join(mod, "a_test.go"), []byte(src.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, "tools", "gate"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "tools", "gate", "go-test-edges.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	durationsJSON := `{"example.com/example":{"TestCase00":0.1}}`
+	if err := os.WriteFile(filepath.Join(repo, "tools", "go-test-durations.json"), []byte(durationsJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("YOLO_DURABLE_DIR", filepath.Join(tmp, "durable"))
+	sel := &goaffected.Selection{
+		Selected: []goaffected.SelectedPackage{{
+			Module:     "tools/example",
+			ImportPath: "example.com/example",
+			DirRel:     "tools/example",
+			TestFiles:  []string{"a_test.go"},
+			Reason:     "import",
+		}},
+	}
+
+	var calls int
+	rc, out, _, err := goaffected.RunSelectedTests(repo, sel, goaffected.RunOptions{
+		DisableProgress: true,
+		RunCommand: func(cmd []string, cwd string, env []string, onLine func(string)) (int, string, error) {
+			calls++
+			return 0, "{\"Action\":\"pass\",\"Package\":\"example.com/example\"}\n", nil
+		},
+	})
+	if err != nil || rc != 0 {
+		t.Fatalf("RunSelectedTests: rc=%d err=%v\n%s", rc, err, out)
+	}
+	if calls != 1 {
+		t.Fatalf("expected 1 unsharded invocation for known fast package, got %d", calls)
+	}
+}

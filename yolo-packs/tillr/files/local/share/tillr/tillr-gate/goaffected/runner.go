@@ -909,6 +909,8 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 				if pkgDurations != nil {
 					if v, ok := pkgDurations[t]; ok {
 						d = v
+					} else {
+						d = 0.1
 					}
 				}
 				subsetDurations[t] = d
@@ -992,7 +994,7 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 			} else if pkgDurations := durations[item.ImportPath]; pkgDurations != nil && len(nonEdge) >= 2 {
 				estTotal := 0.0
 				for _, t := range nonEdge {
-					d := 1.0
+					d := 0.1
 					if v, ok := pkgDurations[t]; ok {
 						d = v
 					}

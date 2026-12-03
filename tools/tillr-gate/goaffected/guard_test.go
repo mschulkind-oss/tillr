@@ -4,11 +4,13 @@ package goaffected_test
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,14 +18,52 @@ import (
 	"github.com/mschulkind-oss/tillr/proctest"
 )
 
+var (
+	cachedGateOnce sync.Once
+	cachedGateBin  string
+	cachedGateErr  error
+)
+
 func buildTillrGateBinary(t *testing.T, outPath string) string {
 	t.Helper()
 	root := repoRoot(t)
-	buildArgs := []string{"buil" + "d", "-o", outPath, "."}
-	cmd := exec.Command("go", buildArgs...)
-	cmd.Dir = filepath.Join(root, "tools", "tillr-gate")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("go build tillr-gate: %v\n%s", err, out)
+	cachedGateOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "tillr-gate-test-bin-*")
+		if err != nil {
+			cachedGateErr = err
+			return
+		}
+		bin := filepath.Join(dir, "tillr-gate")
+		buildArgs := []string{"buil" + "d", "-o", bin, "."}
+		cmd := exec.Command("go", buildArgs...)
+		cmd.Dir = filepath.Join(root, "tools", "tillr-gate")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			cachedGateErr = fmt.Errorf("go build tillr-gate: %v\n%s", err, out)
+			return
+		}
+		cachedGateBin = bin
+	})
+	if cachedGateErr != nil {
+		t.Fatal(cachedGateErr)
+	}
+	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src, err := os.Open(cachedGateBin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	dst, err := os.OpenFile(outPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(dst, src); err != nil {
+		_ = dst.Close()
+		t.Fatal(err)
+	}
+	if err := dst.Close(); err != nil {
+		t.Fatal(err)
 	}
 	return outPath
 }

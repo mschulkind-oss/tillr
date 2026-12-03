@@ -869,6 +869,22 @@
     "builds": [
       "github.com/mschulkind-oss/tillr-gate"
     ],
+    "build_tests": {
+      "github.com/mschulkind-oss/tillr-gate": [
+        "TestNoLeftoverProcessesAfterCheckFinishes",
+        "TestBinaryWatchdogConstantsAndSampleRule",
+        "TestStalledGoTestBinaryReceivesSigquitAndBusyBinaryIsNotSignalled",
+        "TestConcurrentRunsDoNotShareScratchAndPreserveCache",
+        "TestStreamsProgressLinesBeforeRunEnds",
+        "TestStalledRunPrintsNothingWithoutTestEvents",
+        "TestCLIHelperFlagsMissingEdgesEdgeDigestAndScanTests",
+        "TestGitShimBypassAndAutoMaintenanceOff",
+        "TestGoTmpdirInsideSlotScratchAndCleanedOnSignal",
+        "TestCandidateGateFailsOnUndeclaredGoModule",
+        "TestGoAffectedFailsWhenTestRunsUvxEvenWithUvxOnHostPath",
+        "TestCfixRegateReusesUnchangedPackageVerdicts"
+      ]
+    },
     "reads": [
       "tools/gate/checks/",
       "tools/gate/go-test-edges.json",
