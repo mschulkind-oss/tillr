@@ -626,12 +626,16 @@ func (y cycle) run(ctx context.Context, trace *sqliteTraceSpan) (Checkpointed, e
 	return c, err
 }
 
+// cycleFenceBudget is the per-cycle fence wait budget; it is a variable so tests can
+// exercise a cycle whose Beat 1 leaves no budget for Beat 2.
+var cycleFenceBudget = checkpointFenceBudget
+
 func (y cycle) steps(ctx context.Context, trace *sqliteTraceSpan) (c Checkpointed, err error) {
 	checkpointWork.Add(1)
 	// An owner's cycle holds this process's new reads back for two brief beats (read_fence.go);
 	// every exit reopens the fence.
 	var fence *readFence
-	budget := checkpointFenceBudget
+	budget := cycleFenceBudget
 	timedOut := false
 	if y.fenced {
 		fence = fenceFor(y.writer.path)
@@ -675,7 +679,7 @@ func (y cycle) steps(ctx context.Context, trace *sqliteTraceSpan) (c Checkpointe
 		neverRan := c.Busy && c.LogFrames < 0
 		// Beat 2: reads begun during the bulk checkpoint must end before the restart write
 		// commits, because SQLite looks for a free reader slot once, at that commit.
-		if (!c.Busy || neverRan) && !timedOut && budget > 0 {
+		if (!c.Busy || neverRan) && !timedOut {
 			timedOut = !fence.holdAndDrain(ctx, &budget)
 		}
 		c.FenceTimedOut = timedOut
