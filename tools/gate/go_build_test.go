@@ -874,3 +874,36 @@ func TestGoBuildCapsWaveConcurrencyAtFour(t *testing.T) {
 		t.Fatalf("wave concurrency exceeded 4: maxSeen=%d", got)
 	}
 }
+
+func TestParseLocalReplacesFromGoModMatchesGoModEdit(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{
+			name: "single_and_block_with_comments",
+			src: "module example.com/m\n\ngo 1.24\n\n" +
+				"replace example.com/a => ../a // local\n" +
+				"replace example.com/v v1.0.0 => example.com/v2 v2.0.0\n" +
+				"replace (\n" +
+				"\texample.com/b v0.0.0 => ../b\n" +
+				"\t\"example.com/c\" => \"../c\"\n" +
+				"\t`example.com/d` => `../d`\n" +
+				"\texample.com/e => example.com/e v1.2.3 // versioned\n" +
+				")\n",
+			want: []string{"../a", "../b", "../c", "../d"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := parseLocalReplacesFromGoMod([]byte(tc.src))
+			if !ok {
+				t.Fatalf("parseLocalReplacesFromGoMod returned ok=false")
+			}
+			if strings.Join(got, ",") != strings.Join(tc.want, ",") {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

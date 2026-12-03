@@ -243,7 +243,13 @@ func buildModule(module, scratch string, runCmd goCommandFunc, evidence *moduleE
 		}
 	}
 
-	testArgs := []string{"go", "test", "-ldflags=-s -w", "-exec", "true", "./..."}
+	toolexecPath := filepath.Join(outputDir, "toolexec-noop-link.sh")
+	const toolexecScript = "#!/bin/sh\ntool=$1\nshift\ncase ${tool##*/} in\nlink|link.exe)\n  for a in \"$@\"; do\n    case $a in\n    -V*) exec \"$tool\" \"$@\" ;;\n    esac\n  done\n  while [ $# -gt 0 ]; do\n    case $1 in\n    -o) shift; : > \"$1\"; exit 0 ;;\n    esac\n    shift\n  done\n  exit 0\n  ;;\nesac\nexec \"$tool\" \"$@\"\n"
+	if err := os.WriteFile(toolexecPath, []byte(toolexecScript), 0o755); err != nil {
+		return 0, "", err
+	}
+
+	testArgs := []string{"go", "test", "-ldflags=-s -w", "-exec", "true", "-toolexec", toolexecPath, "./..."}
 	testCode, testOut, testErr, err := runCmd(testArgs, module, env)
 	if err != nil {
 		return 0, "", err
@@ -306,12 +312,136 @@ func goMetadata(root string, env []string, runCmd goCommandFunc) (map[string]str
 	return settings, vOut, nil
 }
 
+func stripGoModComment(line string) string {
+	inDouble := false
+	inBacktick := false
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if c == '`' && !inDouble {
+			inBacktick = !inBacktick
+			continue
+		}
+		if c == '"' && !inBacktick {
+			if i == 0 || line[i-1] != '\\' {
+				inDouble = !inDouble
+			}
+			continue
+		}
+		if !inDouble && !inBacktick && c == '/' && i+1 < len(line) && line[i+1] == '/' {
+			return line[:i]
+		}
+	}
+	return line
+}
+
+func parseGoModTokens(s string) ([]string, bool) {
+	var tokens []string
+	i := 0
+	for i < len(s) {
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r') {
+			i++
+		}
+		if i >= len(s) {
+			break
+		}
+		if s[i] == '"' || s[i] == '`' {
+			quote := s[i]
+			start := i
+			i++
+			for i < len(s) && s[i] != quote {
+				if quote == '"' && s[i] == '\\' && i+1 < len(s) {
+					i += 2
+					continue
+				}
+				i++
+			}
+			if i >= len(s) {
+				return nil, false
+			}
+			i++
+			raw := s[start:i]
+			if quote == '"' {
+				var unquoted string
+				if err := json.Unmarshal([]byte(raw), &unquoted); err != nil {
+					return nil, false
+				}
+				tokens = append(tokens, unquoted)
+			} else {
+				tokens = append(tokens, raw[1:len(raw)-1])
+			}
+			continue
+		}
+		start := i
+		for i < len(s) && s[i] != ' ' && s[i] != '\t' && s[i] != '\r' {
+			i++
+		}
+		tokens = append(tokens, s[start:i])
+	}
+	return tokens, true
+}
+
+func parseLocalReplacesFromGoMod(data []byte) ([]string, bool) {
+	var rels []string
+	inBlock := false
+	for _, rawLine := range strings.Split(string(data), "\n") {
+		line := strings.TrimSpace(stripGoModComment(rawLine))
+		if line == "" {
+			continue
+		}
+		parseSpec := func(spec string) bool {
+			_, right, ok := strings.Cut(spec, "=>")
+			if !ok {
+				return false
+			}
+			tokens, ok := parseGoModTokens(right)
+			if !ok || len(tokens) == 0 || len(tokens) > 2 {
+				return false
+			}
+			if len(tokens) == 1 && tokens[0] != "" {
+				rels = append(rels, tokens[0])
+			}
+			return true
+		}
+		if inBlock {
+			if line == ")" {
+				inBlock = false
+				continue
+			}
+			if !parseSpec(line) {
+				return nil, false
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "replace") && (len(line) == 7 || line[7] == ' ' || line[7] == '\t' || line[7] == '(') {
+			rest := strings.TrimSpace(line[len("replace"):])
+			if rest == "(" {
+				inBlock = true
+				continue
+			}
+			if strings.HasPrefix(rest, "(") {
+				return nil, false
+			}
+			if !parseSpec(rest) {
+				return nil, false
+			}
+		}
+	}
+	if inBlock {
+		return nil, false
+	}
+	return rels, true
+}
+
 func localReplaces(module string, env []string, runCmd goCommandFunc) ([]string, bool) {
+	data, err := os.ReadFile(filepath.Join(module, "go.mod"))
+	if err != nil {
+		return nil, false
+	}
+	if rels, ok := parseLocalReplacesFromGoMod(data); ok {
+		return rels, true
+	}
 	if runCmd == nil {
 		runCmd = defaultGoCommand
-	}
-	if _, err := os.ReadFile(filepath.Join(module, "go.mod")); err != nil {
-		return nil, false
 	}
 	code, out, _, err := runCmd([]string{"go", "mod", "edit", "-json"}, module, env)
 	if err != nil || code != 0 {
@@ -452,7 +582,16 @@ func isRelativeTo(p, base string) bool {
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+type goMetaCache struct {
+	settings      map[string]string
+	versionStdout string
+}
+
 func moduleKeys(root string, modules []string, runCmd goCommandFunc) (map[string]moduleKey, map[string][]string, error) {
+	return moduleKeysWithMeta(root, modules, runCmd, nil)
+}
+
+func moduleKeysWithMeta(root string, modules []string, runCmd goCommandFunc, meta *goMetaCache) (map[string]moduleKey, map[string][]string, error) {
 	if len(modules) == 0 {
 		return map[string]moduleKey{}, map[string][]string{}, nil
 	}
@@ -472,9 +611,26 @@ func moduleKeys(root string, modules []string, runCmd goCommandFunc) (map[string
 	}
 
 	env := buildEnvFrom(os.Environ())
-	settings, versionStdout, err := goMetadata(root, env, runCmd)
-	if err != nil {
-		return nil, nil, err
+	var settings map[string]string
+	var versionStdout string
+	if meta != nil && meta.settings != nil {
+		settings = make(map[string]string, len(meta.settings))
+		for k, v := range meta.settings {
+			settings[k] = v
+		}
+		versionStdout = meta.versionStdout
+	} else {
+		settings, versionStdout, err = goMetadata(root, env, runCmd)
+		if err != nil {
+			return nil, nil, err
+		}
+		if meta != nil {
+			meta.settings = make(map[string]string, len(settings))
+			for k, v := range settings {
+				meta.settings[k] = v
+			}
+			meta.versionStdout = versionStdout
+		}
 	}
 	workspace := settings["GOWORK"]
 	outsideWorkspace := false
@@ -783,8 +939,9 @@ func runGoBuild(toolDirs []string, memoryStore string, runCmd goCommandFunc) int
 
 	var keys map[string]moduleKey
 	var moduleDeps map[string][]string
+	var meta goMetaCache
 	if inside {
-		keys, moduleDeps, err = moduleKeys(root, modules, runCmd)
+		keys, moduleDeps, err = moduleKeysWithMeta(root, modules, runCmd, &meta)
 		if err != nil {
 			return failJudge(err)
 		}
@@ -900,7 +1057,7 @@ func runGoBuild(toolDirs []string, memoryStore string, runCmd goCommandFunc) int
 
 	var fresh map[string]moduleKey
 	if inside && hasRan {
-		fresh, _, err = moduleKeys(root, modules, runCmd)
+		fresh, _, err = moduleKeysWithMeta(root, modules, runCmd, &meta)
 		if err != nil {
 			return failJudge(err)
 		}
