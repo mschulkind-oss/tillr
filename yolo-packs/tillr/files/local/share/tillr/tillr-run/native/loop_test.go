@@ -789,3 +789,72 @@ func TestRunCLIAccessWriteOverridesReadOnlyGroup(t *testing.T) {
 		t.Fatalf("out.txt = %q, want %q", string(got), "ok\n")
 	}
 }
+
+func TestRunNativeGoalBaseHandling(t *testing.T) {
+	adapter, err := filepath.Abs(filepath.Join("..", "backends", "native", "run-native"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	workDir := filepath.Join(dir, "worktree")
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	briefPath := filepath.Join(dir, "brief.md")
+	brief := strings.Join([]string{
+		"# Brief",
+		"",
+		"## Header",
+		"- **Target:** " + workDir + " (lane worktree)",
+		"## Task",
+		"## Scope and boundaries",
+		"## Seats",
+		"## Settled decisions",
+		"## Facts carried",
+		"## Method",
+		"## Verification commands",
+		"## Report shape",
+		"## Stop conditions",
+		"",
+	}, "\n")
+	if err := os.WriteFile(briefPath, []byte(brief), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "brace-literals"), []byte("0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ending-capability"), []byte("footer\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "base_sha"), []byte("staged-base-123\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stub := filepath.Join(dir, "stub-tillr-run")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\nprintf 'goal=%s\\n' \"${TILLR_GOAL_BASE-unset}\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	runWithAccess := func(access string) string {
+		cmd := exec.Command(adapter, "--backend", "native", "--model", "mock/m", "--brief", briefPath, "--target", workDir)
+		cmd.Dir = workDir
+		cmd.Env = append(os.Environ(),
+			"TILLR_RUN_BIN="+stub,
+			"TILLR_ACCESS="+access,
+			"TILLR_GOAL_BASE=stale-outer-base",
+			"TILLR_NON_LANDING=",
+			"TILLR_READ_ONLY_GROUP=",
+		)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("run-native (access=%s) failed: %v\n%s", access, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+
+	if got := runWithAccess("read_only"); got != "goal=unset" {
+		t.Fatalf("read_only run-native got %q, want goal=unset", got)
+	}
+	if got := runWithAccess("write"); got != "goal=staged-base-123" {
+		t.Fatalf("write run-native got %q, want goal=staged-base-123", got)
+	}
+}

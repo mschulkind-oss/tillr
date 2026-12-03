@@ -1102,7 +1102,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 		stagedAccess = run.AccessReadOnly
 	} else if spec.Node != nil && spec.Node.Access != "" {
 		stagedAccess = spec.Node.Access
-	} else if stagedSeat(recorded, spec) == "triage" {
+	} else if spec.SplitCall != nil || spec.RewriteCall != nil || spec.FilingRead || stagedSeat(recorded, spec) == "triage" {
 		stagedAccess = run.AccessReadOnly
 	}
 	files := []stagedFile{

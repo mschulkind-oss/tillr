@@ -65,6 +65,22 @@ if [ -z "$session" ] && [ -r "$(lane_path "$brief" session-id)" ]; then
     session=$(cat "$(lane_path "$brief" session-id)")
 fi
 
+goal_base=
+target_kind=$(sed -n 's/^- \*\*Target:\*\* .* (\(.*\))$/\1/p' "$brief" | head -n 1)
+if [ "${TILLR_NON_LANDING:-}" != "1" ] && [ "${TILLR_ACCESS:-}" != "read_only" ] && [ -z "${TILLR_READ_ONLY_GROUP:-}" ] && [ "$target_kind" = "lane worktree" ] &&
+    ! grep -Eq '^Run only node .+ on the .+ seat; access: read_only\.$' "$brief"; then
+    base_sha_file=$(lane_path "$brief" base_sha)
+    if [ -r "$base_sha_file" ]; then
+        goal_base=$(tr -d ' \n' <"$base_sha_file")
+    fi
+fi
+if [ -n "$goal_base" ]; then
+    TILLR_GOAL_BASE=$goal_base
+    export TILLR_GOAL_BASE
+else
+    unset TILLR_GOAL_BASE
+fi
+
 # Wire tillr-trace bash-shim.sh into BASH_ENV when a trace directory is available,
 # matching run-pi and run-claude. Never pass through Git trace2 variables.
 unset GIT_TRACE2_EVENT GIT_TRACE2_PARENT_SID GIT_TRACE2 GIT_TRACE2_PERF

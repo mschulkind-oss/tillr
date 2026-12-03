@@ -385,6 +385,7 @@ func (l *Loop) advanceNode(ctx context.Context, d Decision, base, report string)
 	next.InfrastructureFrom = ""
 	next.WorkflowRelease = false
 	next.FreshNodeStage = false
+	next.FilingRead = false
 	// The kept readers were recorded at the attempt's claim; a later node continues the
 	// lane, so it is no fresh retry start.
 	next.ReusedNodes, next.ReusedAttempt = nil, 0

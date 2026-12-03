@@ -1299,7 +1299,7 @@ func (p *planner) needsFilingRead(row itemRow, readyState string, depBlocked boo
 	if !p.lands() || row.State != readyState || depBlocked {
 		return false
 	}
-	if IsGeneratedRepair(row.ItemID) || isForkRebaseItem(row.ItemID) {
+	if IsGeneratedRepair(row.ItemID) || isForkRebaseItem(row.ItemID) || strings.HasPrefix(row.ItemID, "item-part-") {
 		return false
 	}
 	if !p.filedRequests[row.ItemID] {

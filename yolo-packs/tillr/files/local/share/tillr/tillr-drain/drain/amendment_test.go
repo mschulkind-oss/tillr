@@ -1634,3 +1634,83 @@ func TestJudgeCandidatePassesEditRevisionAndRejudgesOnEditStale(t *testing.T) {
 		t.Fatalf("expected final JudgeOptions.EditRevision = 1, got %+v", cand.Judge)
 	}
 }
+
+func TestFilingReadPreservesNodeIDAndStagesReadOnly(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("classify-wrapped request keeps Workflow nil and NodeID filing-read", func(t *testing.T) {
+		f, l := generatedFixture(t)
+		l.cfg.Policy.Seats["scout"] = "fixture"
+		l.cfg.Policy.Seats["classify"] = "fixture"
+		l.cfg.Policy.ReadOnlySeats = []string{"scout", "classify", "verify", "review", "test-run"}
+		id := fileFixtureRequestWith(t, f, "Update docs/notes.md cleanly.\n", "build", item.SingleWorkerWorkflow, []string{"docs/notes.md"}, false)
+
+		d := planFor(t, l, id)
+		if d.Action != ActionDispatch || !d.FilingRead || d.Workflow != nil || d.RunRequest == nil || d.RunRequest.NodeID != ReasonFilingRead {
+			t.Fatalf("expected filing-read dispatch with Workflow=nil and NodeID=%q, got workflow=%v req=%+v", ReasonFilingRead, d.Workflow, d.RunRequest)
+		}
+
+		stager := &LaneStager{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md")}
+		spec := StageSpec{
+			ItemID: id, RunID: d.RunRequest.RunID, LaneID: d.LaneID,
+			Backend: d.RunRequest.Backend, WorkingDir: WorktreeDir,
+			BaseSHA: runGit(t, f.root, "rev-parse", TrunkRef), FilingRead: true,
+		}
+		if err := stager.Stage(ctx, spec); err != nil {
+			t.Fatal(err)
+		}
+		accessBytes, err := os.ReadFile(filepath.Join(f.laneRoot, d.LaneID, AccessFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.TrimSpace(string(accessBytes)) != run.AccessReadOnly {
+			t.Fatalf("staged access for filing-read = %q, want %q", strings.TrimSpace(string(accessBytes)), run.AccessReadOnly)
+		}
+	})
+
+	t.Run("split-call-design stages read_only access", func(t *testing.T) {
+		f, _ := generatedFixture(t)
+		id := fileFixtureRequestWith(t, f, "Oversized request.\n", "build", item.SingleWorkerWorkflow, []string{"docs/notes.md"}, false)
+		sc := item.SplitCall{CallID: 1, Caller: item.SplitCallerVerifier, RunID: "run-v-1"}
+		stager := &LaneStager{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md")}
+		spec := StageSpec{
+			ItemID: id, RunID: "run-split-design-1", LaneID: id,
+			Backend: "fixture", WorkingDir: WorktreeDir,
+			BaseSHA: runGit(t, f.root, "rev-parse", TrunkRef), SplitCall: &sc,
+		}
+		if err := stager.Stage(ctx, spec); err != nil {
+			t.Fatal(err)
+		}
+		accessBytes, err := os.ReadFile(filepath.Join(f.laneRoot, id, AccessFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.TrimSpace(string(accessBytes)) != run.AccessReadOnly {
+			t.Fatalf("staged access for split-call-design = %q, want %q", strings.TrimSpace(string(accessBytes)), run.AccessReadOnly)
+		}
+	})
+
+	t.Run("split part skips filing-read", func(t *testing.T) {
+		f, l := generatedFixture(t)
+		l.cfg.Policy.Seats["scout"] = "fixture"
+		parentID := fileFixtureRequestWith(t, f, "Parent request.\n", "build", item.SingleWorkerWorkflow, []string{"docs/notes.md"}, false)
+		reqTrue := true
+		stmt := item.SplitStatement{
+			Parts: []item.SplitPart{
+				{Label: "a", Title: "Part A", Share: "Update a", Leaves: map[string]string{"b": "Update b"}, Required: &reqTrue},
+				{Label: "b", Title: "Part B", Share: "Update b", Leaves: map[string]string{"a": "Update a"}, Required: &reqTrue},
+			},
+			Coverage: map[string][]item.SplitCoverage{},
+		}
+		var parts map[string]string
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			var err error
+			parts, err = item.FileSplit(ctx, tx, parentID, stmt, l.cfg.Now())
+			return err
+		})
+		d := planFor(t, l, parts["a"])
+		if d.Action != ActionDispatch || d.FilingRead || d.Reason == ReasonFilingRead {
+			t.Fatalf("split part must skip filing-read, got %+v", d)
+		}
+	})
+}
