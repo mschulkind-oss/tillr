@@ -14,7 +14,7 @@ vantage:
 # An item can land owing a live-environment proof, stay visible until proved, and take its own failure back — implementation plan
 
 **Design:** [`tillr-owed-live-proof.md`](./tillr-owed-live-proof.md)
-**Design stamped at:** `fc00cf5fe0424b889d68368c40277ef88aa26471`
+**Design stamped at:** `fd17925c17e472b3ca315e248dde5df77c260d69`
 **Tree surveyed at:** `39a2a59eec54` (2026-12-03)
 
 **Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`lp1` through `lp7`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-LP1`](./tillr-owed-live-proof.md#D-LP1)–[`D-LP7`](./tillr-owed-live-proof.md#D-LP7)) translating [Section 7.4 of the parent design](./tillr-owed-live-proof.md#74-sequencing), reconciled with the 2026-12-02 open-question-gate pruning of [`OQ-LP1`](./tillr-owed-live-proof.md#OQ-LP1), [`OQ-LP2`](./tillr-owed-live-proof.md#OQ-LP2), and [`OQ-LP3`](./tillr-owed-live-proof.md#OQ-LP3) (all Option A, designer's decisions; owner may overturn). **Tasks `lp1` (`95833c6a`) and `lp2` (`90a3e2c8`) are built on `main`.** All remaining tasks (`lp3` through `lp7`) carry zero open-question waits (`Waits on questions: none`).
