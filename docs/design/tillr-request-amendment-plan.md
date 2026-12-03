@@ -1,10 +1,10 @@
 ---
 title: "Implementation plan: a request that is hard to deliver as written is amended once"
 status: accepted
-stage: DECIDED
+stage: BUILT
 updated: 2026-12-03
 planning-actions: none
-summary: "Companion task plan for docs/design/tillr-request-amendment.md: tasks s1, s2a, s2b, s3, s4, s5, s6, s7, s8, and s9 (Slices 1 through 9, including OQ-RA1's pre-worker filing flaw reader) are built; tasks s10a, s10b, and s10c implement OQ-RA2's audited in-place open-item editing with zero open questions remaining."
+summary: "Companion task plan for docs/design/tillr-request-amendment.md against HEAD 3841c332: every task (s1 through s10c, Slices 1 through 10, including OQ-RA1's pre-worker filing flaw reader and OQ-RA2's audited in-place open-item editing) is built on HEAD."
 depends-on:
   - tillr-request-amendment.md
 vantage:
@@ -13,10 +13,11 @@ vantage:
 
 # Implementation plan: a request that is hard to deliver as written is amended once
 
+**Status:** 2026-12-03 (verified at `3841c332`; `MEASURED: go test -C tools/tillr-item -timeout 60s ./item -run '^TestEdit'`, `go test -C tools/tillr-drain -timeout 60s ./internal/amendment -run 'TestEdit'`, `go test -C tools/tillr-drain -timeout 60s ./drain -run '^(TestCancelStaleEditedRunAndRedispatchCleanly|TestJudgeCandidatePassesEditRevisionAndRejudgesOnEditStale)$'`, and `go test -C tools/tillr-view -timeout 60s . -run '^(TestItemRouteOmitsEditHistoryOnUneditedItem|TestItemRouteExposesEditHistoryNewestFirst)$'` pass). Every task in this plan (`s1`–`s10c`) has landed on `HEAD`.
 **Design:** [`docs/design/tillr-request-amendment.md`](./tillr-request-amendment.md)
-**Design stamped at:** `0918f8d1556301a83599af6ab90879c1d4bafedd`
+**Design stamped at:** `57353ab705cea16ae8bb13d65c8d398a00a2b52b`
 
-Companion build plan for [A request that is hard to deliver as written is amended once](./tillr-request-amendment.md) ([§11](./tillr-request-amendment.md#11-the-build-in-slices-that-each-land-alone)). Every task boundary, item identifier, seat, dependency edge, SQLite table, event kind, CLI flag, JSON schema, internal package boundary, and acceptance criterion here is a designer decision (`[designer]`) implementing `D-RA1` through `D-RA13` under [`R-RA1`](./tillr-request-amendment.md#1-the-ruling), [`OQ-RA1`](./tillr-request-amendment.md#OQ-RA1), and [`OQ-RA2`](./tillr-request-amendment.md#OQ-RA2), never an owner ruling, and the owner may overturn any of them. Zero open questions remain: Tasks `s1` through `s9` are built, and Tasks `s10a` through `s10c` implement [`OQ-RA2`](./tillr-request-amendment.md#OQ-RA2)'s audited in-place open-item editing.
+Companion build plan for [A request that is hard to deliver as written is amended once](./tillr-request-amendment.md) ([§11](./tillr-request-amendment.md#11-the-build-in-slices-that-each-land-alone)). Every task boundary, item identifier, seat, dependency edge, SQLite table, event kind, CLI flag, JSON schema, internal package boundary, and acceptance criterion here is a designer decision (`[designer]`) implementing `D-RA1` through `D-RA13` under [`R-RA1`](./tillr-request-amendment.md#1-the-ruling), [`OQ-RA1`](./tillr-request-amendment.md#OQ-RA1), and [`OQ-RA2`](./tillr-request-amendment.md#OQ-RA2), never an owner ruling, and the owner may overturn any of them. Zero open questions remain: every task (`s1` through `s10c`) is built on `HEAD`.
 
 ## Guardrails and shared contracts
 
@@ -44,10 +45,11 @@ Companion build plan for [A request that is hard to deliver as written is amende
   - `s7` ([Slice 7](./tillr-request-amendment.md#11-the-build-in-slices-that-each-land-alone), `D-RA5`, `D-RA8`, built in `a5db215f`): extend `settleSplitCallRun` ([`split.go`](../../tools/tillr-drain/drain/split.go), built in Split Slice 8) so a verifier split call on a filed request may also be answered by an amendment that defers while keeping the candidate in its lane.
   - `s8` ([Slice 8](./tillr-request-amendment.md#11-the-build-in-slices-that-each-land-alone), `D-RA8`, built in `976db6b9`): let the `plan` stage report request flaws (`flaw-call.json`) alongside its `proposal.json` and hold build execution until `design` settles them.
   - `s9` ([Slice 9](./tillr-request-amendment.md#11-the-build-in-slices-that-each-land-alone), [`OQ-RA1`](./tillr-request-amendment.md#OQ-RA1), `D-RA6`, `D-RA8`, `D-RA12`, built in `f5bc5ab0`): pre-worker filing flaw reader for requests that skip planning, with `request_filing_reads` and `"being read"` status across `why.go`, `serve.go`, and `ItemDetailPane.tsx`.
-- **Queued (`Waits on questions: none`, implementing [`OQ-RA2`](./tillr-request-amendment.md#OQ-RA2)):**
-  - `s10a` ([Slice 10](./tillr-request-amendment.md#11-the-build-in-slices-that-each-land-alone), [§6.6](./tillr-request-amendment.md#66-in-place-editing-of-open-items-with-audit-history)): relax `request_words.words_hash UNIQUE`, add `item_edit_history` and `items.edit_revision`, implement single and batch `tillr item edit` with deny-list checks and criterion verdict reset, bind `EditRevision` on `CheckJudge`/`RecordVerdict` (`edit-stale`), and expose edit history on `tillr item show` and snapshot export/import.
-  - `s10b` ([Slice 10](./tillr-request-amendment.md#11-the-build-in-slices-that-each-land-alone), [§6.6](./tillr-request-amendment.md#66-in-place-editing-of-open-items-with-audit-history)): cancel active runs in `tillr-drain` when an open item's `edit_revision` advances due to a wording/task/criteria edit, thread `EditRevision` into verifier `JudgeOptions`, and re-dispatch cleanly against the updated statement.
-  - `s10c` ([Slice 10](./tillr-request-amendment.md#11-the-build-in-slices-that-each-land-alone), [§6.6](./tillr-request-amendment.md#66-in-place-editing-of-open-items-with-audit-history)): expose `edit_history` on `GET /api/v1/items/{id}` in `tools/tillr-view` and render prior versions, actor (`edited_by`), timestamp, and reason newest-first in `ItemDetailPane.tsx`.
+  - `s10a` ([Slice 10](./tillr-request-amendment.md#11-the-build-in-slices-that-each-land-alone), [`OQ-RA2`](./tillr-request-amendment.md#OQ-RA2), [§6.6](./tillr-request-amendment.md#66-in-place-editing-of-open-items-with-audit-history), built in `0a304a43`): relax `request_words.words_hash UNIQUE`, add `item_edit_history` and `items.edit_revision`, implement single and batch `tillr item edit` with deny-list checks and criterion verdict reset, bind `EditRevision` on `CheckJudge`/`RecordVerdict` (`edit-stale`), and expose edit history on `tillr item show` and snapshot export/import.
+  - `s10b` ([Slice 10](./tillr-request-amendment.md#11-the-build-in-slices-that-each-land-alone), [`OQ-RA2`](./tillr-request-amendment.md#OQ-RA2), [§6.6](./tillr-request-amendment.md#66-in-place-editing-of-open-items-with-audit-history), built in `250f03e0`): cancel active runs in `tillr-drain` when an open item's `edit_revision` advances due to a wording/task/criteria edit, thread `EditRevision` into verifier `JudgeOptions`, and re-dispatch cleanly against the updated statement.
+  - `s10c` ([Slice 10](./tillr-request-amendment.md#11-the-build-in-slices-that-each-land-alone), [`OQ-RA2`](./tillr-request-amendment.md#OQ-RA2), [§6.6](./tillr-request-amendment.md#66-in-place-editing-of-open-items-with-audit-history), built in `abec9733`): expose `edit_history` on `GET /api/v1/items/{id}` in `tools/tillr-view` and render prior versions, actor (`edited_by`), timestamp, and reason newest-first in `ItemDetailPane.tsx`.
+- **Queued (`Waits on questions: none`):**
+  - None (all tasks are built).
 
 ## Tasks
 
@@ -163,6 +165,8 @@ Companion build plan for [A request that is hard to deliver as written is amende
 
 ### Task s10a: Add audited in-place open-item editing, `words_hash` relaxation, and verdict revision binding in `tillr-item`
 
+**Status:** Built (`0a304a43`).
+
 - **Seat:** build
 - **After:** s2a
 - **Waits on questions:** none
@@ -175,6 +179,8 @@ Companion build plan for [A request that is hard to deliver as written is amende
 
 ### Task s10b: Cancel active runs and re-dispatch cleanly on in-place wording/criteria edits in `tillr-drain`
 
+**Status:** Built (`250f03e0`).
+
 - **Seat:** build
 - **After:** s10a
 - **Waits on questions:** none
@@ -186,6 +192,8 @@ Companion build plan for [A request that is hard to deliver as written is amende
   - **c3:** Unit and loop tests in `tools/tillr-drain/internal/amendment/edit_cancel_test.go` verify active-run cancellation on wording edits, no cancellation on metadata-only edits that do not bump `edit_revision`, stale-verdict re-judgment, `go -C tools/tillr-drain test . -run '^TestArchitecture$'`, `just pack-sync`, and `tillr-docs-check`.
 
 ### Task s10c: Display in-place edit audit history on `/api/v1/items/{id}` and the Observatory item page
+
+**Status:** Built (`abec9733`).
 
 - **Seat:** build
 - **After:** s10a
