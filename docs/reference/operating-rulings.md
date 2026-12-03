@@ -148,8 +148,8 @@ the design.
 
 - **Publish mode (`[push] what`) clarity:** Support explicit push modes `after-land` (push after
   every landing, with guarantee strength governed by pre-gate settings) and `after-post-gate`
-  (push after a heavy post-gate run passes; keep `green` as a backward-compatible alias). This
-  repository uses `after-land`.
+  (push after a heavy post-gate run passes), with no legacy `green` alias. This repository uses
+  `after-land`.
 - **Hand-made trunk commits must work:** Direct human commits on `main` are a core requirement
   and must never jam the drain (the drain accepts a trunk tip that moved outside `tillr-land`).
 - **In-place edits:** Items should be editable in place at any stage short of `landed`, notifying
