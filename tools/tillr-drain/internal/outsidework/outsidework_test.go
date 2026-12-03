@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -339,5 +340,122 @@ func TestOutsideWorkPolicySeatsAcceptedAndInvalidSeatsRejectedCleanly(t *testing
 	}
 	if len(followups) != 2 || followups[0].Seat != "edit" || followups[1].Seat != "edit" {
 		t.Fatalf("followups = %+v, want 2 edit-seat followups", followups)
+	}
+}
+
+// triageSeatFixture records one pending-triage "edit" handoff, claims it under run-t, and returns
+// the store path and the followup link id.
+func triageSeatFixture(t *testing.T, seat string) (string, string, time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	dbPath, now := setupOutsideWorkStore(t, "item-a")
+	cfg := settings.OutsideWorkSettings{MaxPerRun: 5, MaxOpen: 10, MaxBlockChainDepth: 3}
+	res, err := SettleContinue(ctx, "", dbPath, "item-a", "run-a-1", []item.OutsideWorkEntry{{Title: "Handoff", Words: "Do the thing.", Seat: seat}}, cfg, now)
+	if err != nil || res.PendingTriage != 1 {
+		t.Fatalf("SettleContinue = %+v, err=%v", res, err)
+	}
+	s, err := store.Open(ctx, dbPath, false)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer s.Close()
+	var linkID string
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE item_followups SET triage_run_id = 'run-t' WHERE source_item_id = 'item-a'`); err != nil {
+			return err
+		}
+		return tx.Reader().QueryRow(`SELECT followup_link_id FROM item_followups WHERE source_item_id = 'item-a'`).Scan(&linkID)
+	}); err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	return dbPath, linkID, now
+}
+
+func filedTarget(t *testing.T, dbPath string) (seat, workflow string, explicit bool) {
+	t.Helper()
+	ctx := context.Background()
+	sr, err := store.OpenRead(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("OpenRead: %v", err)
+	}
+	defer sr.Close()
+	var targetID string
+	if err := sr.ReadTx(ctx, func(r *store.Reader) error {
+		if err := r.QueryRow(`SELECT target_item_id FROM item_followups WHERE source_item_id = 'item-a'`).Scan(&targetID); err != nil {
+			return err
+		}
+		if err := r.QueryRow(`SELECT seat, workflow FROM items WHERE item_id = ?`, targetID).Scan(&seat, &workflow); err != nil {
+			return err
+		}
+		return r.QueryRow(`SELECT seat_explicit FROM request_words WHERE item_id = ?`, targetID).Scan(&explicit)
+	}); err != nil {
+		t.Fatalf("read filed item: %v", err)
+	}
+	return
+}
+
+func TestSettleOutsideWorkTriageAcceptsConfiguredPolicySeats(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	allowed := func(seat string) bool { return seat == "build" || seat == "design" || seat == "edit" }
+
+	for name, tc := range map[string]struct{ recSeat, decSeat string }{
+		"explicit":  {"build", "edit"},
+		"inherited": {"edit", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dbPath, linkID, now := triageSeatFixture(t, tc.recSeat)
+			out := TriageBatchOutput{Decisions: []TriageDecision{{Action: "file", FollowupLinkIDs: []string{linkID}, Seat: tc.decSeat}}}
+			if err := SettleOutsideWorkTriageWithPolicy(ctx, t.TempDir(), dbPath, "item-a", "run-t", out, allowed, now); err != nil {
+				t.Fatalf("settle: %v", err)
+			}
+			seat, wf, explicit := filedTarget(t, dbPath)
+			if seat != "edit" || wf != item.SingleWorkerWorkflow {
+				t.Fatalf("filed seat=%q workflow=%q, want edit/%s", seat, wf, item.SingleWorkerWorkflow)
+			}
+			if !explicit {
+				t.Fatalf("SeatExplicit = false, want true for non-build seat")
+			}
+		})
+	}
+}
+
+func TestSettleOutsideWorkTriageRejectsUnconfiguredSeats(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	onlyBuild := func(seat string) bool { return seat == "build" || seat == "design" }
+
+	cases := map[string]struct {
+		recSeat, decSeat string
+		allowed          func(string) bool
+	}{
+		"explicit-invalid":       {"build", "bogus", onlyBuild},
+		"explicit-unconfigured":  {"build", "edit", onlyBuild},
+		"inherited-unconfigured": {"edit", "", onlyBuild},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			dbPath, linkID, now := triageSeatFixture(t, tc.recSeat)
+			out := TriageBatchOutput{Decisions: []TriageDecision{{Action: "file", FollowupLinkIDs: []string{linkID}, Seat: tc.decSeat}}}
+			err := SettleOutsideWorkTriageWithPolicy(ctx, t.TempDir(), dbPath, "item-a", "run-t", out, tc.allowed, now)
+			if err == nil {
+				t.Fatalf("settle accepted seat, want rejection")
+			}
+			if !strings.Contains(err.Error(), "seat") {
+				t.Fatalf("error %q does not name the seat", err)
+			}
+			sr, oerr := store.OpenRead(ctx, dbPath)
+			if oerr != nil {
+				t.Fatal(oerr)
+			}
+			defer sr.Close()
+			var filed int
+			_ = sr.ReadTx(ctx, func(r *store.Reader) error {
+				return r.QueryRow(`SELECT count(*) FROM item_followups WHERE disposition = ?`, item.OutsideWorkDispositionFiled).Scan(&filed)
+			})
+			if filed != 0 {
+				t.Fatalf("filed rows = %d, want 0 after rejection", filed)
+			}
+		})
 	}
 }

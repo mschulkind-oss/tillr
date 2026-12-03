@@ -86,8 +86,8 @@ func parseOutsideWorkTriageOutput(durableDir, log string) (outsidework.TriageBat
 	return outsidework.ParseTriageBatchOutput(durableDir, log)
 }
 
-func settleOutsideWorkTriage(ctx context.Context, root, dbPath, sourceItemID, triageRunID string, out outsidework.TriageBatchOutput, now time.Time) error {
-	return outsidework.SettleOutsideWorkTriage(ctx, root, dbPath, sourceItemID, triageRunID, out, now)
+func (l *Loop) settleOutsideWorkTriage(ctx context.Context, root, dbPath, sourceItemID, triageRunID string, out outsidework.TriageBatchOutput, now time.Time) error {
+	return outsidework.SettleOutsideWorkTriageWithPolicy(ctx, root, dbPath, sourceItemID, triageRunID, out, l.outsideWorkSeatAllowed, now)
 }
 
 func failOutsideWorkTriage(ctx context.Context, dbPath, sourceItemID, triageRunID, reason string, now time.Time) error {

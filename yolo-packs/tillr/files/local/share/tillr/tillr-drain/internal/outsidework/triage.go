@@ -329,6 +329,13 @@ func parseDestinationRank(rank string) item.Destination {
 // SettleOutsideWorkTriage atomically applies SeatTriage batch decisions into the
 // triage queue (and/or attaches/dismisses) in one store.WriteTx.
 func SettleOutsideWorkTriage(ctx context.Context, root, dbPath, sourceItemID, triageRunID string, out TriageBatchOutput, now time.Time) error {
+	return SettleOutsideWorkTriageWithPolicy(ctx, root, dbPath, sourceItemID, triageRunID, out, nil, now)
+}
+
+// SettleOutsideWorkTriageWithPolicy is SettleOutsideWorkTriage with target seats validated
+// against seatAllowed (nil allows any valid seat name). Seats named on a "file" decision are
+// checked before the write; seats inherited from a pending-triage record are checked inside it.
+func SettleOutsideWorkTriageWithPolicy(ctx context.Context, root, dbPath, sourceItemID, triageRunID string, out TriageBatchOutput, seatAllowed func(string) bool, now time.Time) error {
 	// Pre-check every distinct target workflow outside WriteTx.
 	seats := map[string]bool{}
 	for _, d := range out.Decisions {
@@ -341,9 +348,12 @@ func SettleOutsideWorkTriage(ctx context.Context, root, dbPath, sourceItemID, tr
 		}
 	}
 	for seat := range seats {
-		wf, ok := item.RequestDefaultWorkflow[seat]
-		if !ok {
-			return item.Rejectionf("outside-work-seat", "", "invalid target seat %q", seat)
+		if !SeatConfigured(seatAllowed, seat) {
+			return item.Rejectionf("outside-work-seat", "", "outside-work seat %q is not configured in backend policy", seat)
+		}
+		wf := item.RequestDefaultWorkflow[seat]
+		if wf == "" {
+			wf = item.SingleWorkerWorkflow
 		}
 		if err := item.RequestWorkflowCheck(root, wf); err != nil {
 			return err
@@ -416,6 +426,13 @@ func SettleOutsideWorkTriage(ctx context.Context, root, dbPath, sourceItemID, tr
 				if seat == "" {
 					seat = "build"
 				}
+				if !SeatConfigured(seatAllowed, seat) {
+					return item.Rejectionf("outside-work-seat", "", "outside-work seat %q is not configured in backend policy", seat)
+				}
+				wf := item.RequestDefaultWorkflow[seat]
+				if wf == "" {
+					wf = item.SingleWorkerWorkflow
+				}
 				initialState := "not-started"
 				if d.Queue == "in-queue" || strings.TrimSpace(d.Rank) != "" {
 					initialState = "in-queue"
@@ -426,8 +443,8 @@ func SettleOutsideWorkTriage(ctx context.Context, root, dbPath, sourceItemID, tr
 					Words:        provenanceWords,
 					Title:        title,
 					Seat:         seat,
-					SeatExplicit: seat == "design",
-					Workflow:     item.RequestDefaultWorkflow[seat],
+					SeatExplicit: seat != item.SeatBuild,
+					Workflow:     wf,
 					Paths:        first.Paths,
 					Criteria:     first.Criteria,
 					FiledBy:      fmt.Sprintf("worker:%s/%s", sourceItemID, first.SourceRunID),

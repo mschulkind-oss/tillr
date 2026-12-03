@@ -834,7 +834,7 @@ func (l *Loop) finishOutsideWorkTriage(
 		}
 		return
 	}
-	if err := settleOutsideWorkTriage(ctx, l.cfg.Root, l.cfg.Store, sourceItemID, runID, out, now); err != nil {
+	if err := l.settleOutsideWorkTriage(ctx, l.cfg.Root, l.cfg.Store, sourceItemID, runID, out, now); err != nil {
 		if fErr := failOutsideWorkTriage(ctx, l.cfg.Store, sourceItemID, runID, fmt.Sprintf("outside-work triage settlement failed: %v", err), now); fErr != nil {
 			l.reportf("loop: outside-work triage settlement failure recording failed for %s: %v\n", sourceItemID, fErr)
 		}
