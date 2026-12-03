@@ -323,7 +323,7 @@ Kind 2 is that design. Kind 3 reuses its closing check on an item that was never
 
 ### 9.2 The request-rewrite design
 
-[The request-amendment design](./tillr-request-amendment.md) owns this subject. This design assumes one boundary and decides nothing on that design's side of it:
+[The request-amendment reference](../reference/tillr-request-amendment.md) owns this subject. This design assumes one boundary and decides nothing on that design's side of it:
 
 - **That design owns** when a request is amended, who writes the amendment, how the owner's original words are kept, and what happens to the item's candidate.
 - **This design only routes to it.** When the design seat finds a request's words wrong about the tree, its answer is "a rewrite", and that design says what that is.

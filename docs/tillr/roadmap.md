@@ -449,13 +449,6 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
 41. [An oversized item lands in parts](../design/tillr-item-split.md): the accepted parts of a
     change land without the part objected to.
 
-42. [A request that is hard to deliver is amended once](../design/tillr-request-amendment.md):
-    the design seat writes an amendment beside the saved words (with in-place editing + audit
-    history per [`OQ-RA2`](../design/tillr-request-amendment.md#OQ-RA2) and planner-integrated /
-    pre-worker flaw review per [`OQ-RA1`](../design/tillr-request-amendment.md#OQ-RA1)). Slices 1
-    to 10 (including audited in-place editing `s10a`–`s10c` in `0a304a43`, `250f03e0`, `abec9733`)
-    and the filing-time deny-list check are built.
-
 43. [Criterion repair](../design/criterion-repair.md): a criterion that was wrong when written is
     superseded with a reason, instead of closing its item.
 

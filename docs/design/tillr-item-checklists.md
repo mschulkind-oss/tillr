@@ -15,8 +15,8 @@ next: "Build remaining tasks ic3–ic5 of tillr-item-checklists-plan.md (ic1 lan
 depends-on:
   - ./criterion-repair.md
   - ./criterion-repair.md#1-the-invariant-the-freeze-protects
-  - ./tillr-request-amendment.md
-  - ./tillr-request-amendment.md#63-what-an-amendment-may-not-do
+  - ../reference/tillr-request-amendment.md
+  - ../reference/tillr-request-amendment.md#13-what-an-amendment-may-not-do
   - ./tillr-intake-paths.md
   - ./tillr-intake-paths.md#1-the-shape-every-door-ends-in
   - ../reference/tillr-worker-outside-work.md
@@ -47,9 +47,9 @@ vantage:
 
 **Needs your ruling:** None blocking build ([`OQ-IC1`](#OQ-IC1) was pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) to Option A alongside five designer's decisions [`D-IC1`](#D-IC1) to [`D-IC5`](#D-IC5) in the [Decision Ledger](#decision-ledger), any of which the owner may overturn).
 
-**Reads with:** [`tillr-item-checklists-plan.md`](./tillr-item-checklists-plan.md) (companion build plan: `ic1` built in `ba9b8cd4`, `ic2` built in `08eb9f5b`, `ic3`–`ic5` unblocked with zero open questions), [criterion repair](./criterion-repair.md) (the `P1` freeze invariant and criterion hash binding), [request amendment](./tillr-request-amendment.md) (amendment rules on request criteria), [intake paths](./tillr-intake-paths.md) (one stored item shape across all doors), [worker outside-work filing](../reference/tillr-worker-outside-work.md) (how lane workers name follow-up items), [owed live proof](./tillr-owed-live-proof.md) (live-environment claim classes), and [store contention](../reference/tillr-store-contention.md) (no filesystem I/O inside `WriteTx`).
+**Reads with:** [`tillr-item-checklists-plan.md`](./tillr-item-checklists-plan.md) (companion build plan: `ic1` built in `ba9b8cd4`, `ic2` built in `08eb9f5b`, `ic3`–`ic5` unblocked with zero open questions), [criterion repair](./criterion-repair.md) (the `P1` freeze invariant and criterion hash binding), [request amendment](../reference/tillr-request-amendment.md) (amendment rules on request criteria), [intake paths](./tillr-intake-paths.md) (one stored item shape across all doors), [worker outside-work filing](../reference/tillr-worker-outside-work.md) (how lane workers name follow-up items), [owed live proof](./tillr-owed-live-proof.md) (live-environment claim classes), and [store contention](../reference/tillr-store-contention.md) (no filesystem I/O inside `WriteTx`).
 
-**Words.** **Item**, **criterion**, **candidate**, **seat**, **verdict**, and **charter** (`definition` in code) keep their definitions in [the vocabulary](./tillr-vocabulary.md#5-the-words) and [authority, not approval](../reference/authority-not-approval.md#terms). **Filed request** and **amendment** keep their definitions in [request amendment](./tillr-request-amendment.md). **Freeze** keeps its definition in [criterion repair](./criterion-repair.md). Three terms are coined here:
+**Words.** **Item**, **criterion**, **candidate**, **seat**, **verdict**, and **charter** (`definition` in code) keep their definitions in [the vocabulary](./tillr-vocabulary.md#5-the-words) and [authority, not approval](../reference/authority-not-approval.md#terms). **Filed request** and **amendment** keep their definitions in [request amendment](../reference/tillr-request-amendment.md). **Freeze** keeps its definition in [criterion repair](./criterion-repair.md). Three terms are coined here:
 
 - **Checklist** *(coined here)*: a tracked JSON file at `config/tillr/checklists/<name>.json` declaring an ordered list of required, harness-independent checkable statements for a class of deliverable. It is not an agent prompt, skill file, or harness instruction file.
 - **Checklist step** *(coined here)*: one entry in a checklist's `steps` array stating an observable outcome and optional `claim_class` that becomes one `item_criteria` row at filing. It is not a shell command or workflow stage.

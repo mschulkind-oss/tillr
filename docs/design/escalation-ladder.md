@@ -24,7 +24,7 @@ related:
   - tillr-diff-review.md
   - tillr-early-design-landing.md
   - tillr-mechanic-escalation.md
-  - tillr-request-amendment.md
+  - ../reference/tillr-request-amendment.md
   - tillr-watch/repeated-item-conflicts-distinct-id.md
 vantage:
   status-chip: true
@@ -257,7 +257,7 @@ All four checks are pure code with zero LLM calls:
 
 1. **`C1` — Plan-against-policy parameter check (at plan / staging time).** Selects every policy whose `applies_to` matches the item's target paths or tags. Any declared `parameter` value that mismatches the policy's ratified `value` — without a recorded exception from `policy.authority` — refuses staging and opens a conflict directly.
 2. **`C2` — Canonical-source drift check (in the deterministic gate).** For every policy with a `canonical_source` (watching one or both locations per [`OQ-ECL2`](#OQ-ECL2)), parses the candidate tree and asserts the code/config value still equals the ledger's `parameter.value`. Editing `follow` to `"head"` inside a build run fails `C2` deterministically in milliseconds — **catching the motivating failure with zero tokens.**
-3. **`C3` — Brief trigger-lexicon scan (at intake / planning).** Scans new request and brief text against matched policies' `triggers` lists (vague superlatives such as `latest`, `current`, `default`, `standard`, `as usual`, complementing intake screening in [request amendment](./tillr-request-amendment.md)). Hits require the plan or intake step to bind the typed parameter explicitly before a build run starts.
+3. **`C3` — Brief trigger-lexicon scan (at intake / planning).** Scans new request and brief text against matched policies' `triggers` lists (vague superlatives such as `latest`, `current`, `default`, `standard`, `as usual`, complementing intake screening in [request amendment](../reference/tillr-request-amendment.md)). Hits require the plan or intake step to bind the typed parameter explicitly before a build run starts.
 4. **`C4` — Policy-ledger modification guard (in the deterministic gate, rollout governed by [`OQ-ECL6`](#OQ-ECL6)).** Refuses any diff that adds, deletes, or alters `authority`, `parameter`, or `invariants` on a policy file without provenance matching `policy.authority` (for `authority: owner`, a dated verbatim owner quote matching [`D-PR1`–`D-PR3`](../tillr/decision-provenance-review.md#6-how-this-stops-happening); for `authority: design`, a `design`-seat resolution). Authority is enforced as a gate rule on commit provenance, never as a temporary permission grant ([`OQ-PR17`](../tillr/decision-provenance-review.md#decision-ledger)).
 
 ---

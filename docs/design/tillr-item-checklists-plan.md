@@ -14,7 +14,7 @@ vantage:
 # An item names a tracked checklist, and each required step becomes a criterion at filing — implementation plan
 
 **Design:** [`tillr-item-checklists.md`](./tillr-item-checklists.md)
-**Design stamped at:** `1bb0a7b767781de4ebb70bba1e7cba0de06430c0`
+**Design stamped at:** `2b15704c09d2245db3fa18cde14099ddda8854f3`
 **Tree surveyed at:** `49e90632` (2026-12-03)
 
 **Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`ic1` through `ic5`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-IC1`](./tillr-item-checklists.md#D-IC1)–[`D-IC5`](./tillr-item-checklists.md#D-IC5) plus [`OQ-IC1`](./tillr-item-checklists.md#OQ-IC1) Option A, pruned under the open-question gate on 2026-12-02) translating [Section 6 of the parent design](./tillr-item-checklists.md#6-verification-named-tests-and-build-slices). Tasks `ic1` (`ba9b8cd4`) and `ic2` (`08eb9f5b`) are built on `main`; remaining tasks `ic3`, `ic4`, and `ic5` wait on zero open questions (`Waits on questions: none`).

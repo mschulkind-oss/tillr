@@ -14,7 +14,7 @@ vantage:
 # Work reaches tillr through several doors, and every door ends in the same shape — implementation plan
 
 **Design:** [`tillr-intake-paths.md`](./tillr-intake-paths.md)
-**Design stamped at:** `17dbdf5299416ed570b4615879cc5d84662dba71`
+**Design stamped at:** `bd999ed9c69a8a1a2241060d9b22b0802d58a646`
 
 **Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`in1` through `in5`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-IN1`](./tillr-intake-paths.md#D-IN1)–[`D-IN6`](./tillr-intake-paths.md#D-IN6), plus [`OQ-IN1`](./tillr-intake-paths.md#OQ-IN1) settled as Option A under the open-question gate) translating [Section 6 of the parent design](./tillr-intake-paths.md#6-how-this-lands). Tasks `in1` (`364f5ad2`), `in2` (`23e4a8c5`), and `in5` (`894789dd`) are built on `HEAD`. Under [per-step question holds](./tillr-per-step-question-holds.md), the remaining tasks (`in3` and `in4`) wait on zero open questions (`Waits on questions: none`) and are dispatchable per their `After:` edges.
 

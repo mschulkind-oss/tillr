@@ -258,7 +258,7 @@ Authorized actors (`--by` required: `operator`, `whale`, `owner`, `planner`, `fi
 
 [Filed requests](#filing-a-request) also support append-only design amendments. `amend-call` records an
 operator's call for an amendment: the flaw and the evidence. It decides nothing; the design
-seat answers the call ([the design](../../docs/design/tillr-request-amendment.md)).
+seat answers the call ([the reference](../../docs/reference/tillr-request-amendment.md)).
 
 ```sh
 tillr-item amend-call <id> --store .tillr/state.db --flaw F1 --evidence "The slice table is the design seat's to mark"
@@ -838,7 +838,7 @@ resetting `leased` items to `in-queue`, and stripping unmapped pre-rewrite commi
   `request` (`--path`), `idea` and `doc-triage` check structured declared paths against
   `<root>/config/tillr/deny-list.json` before opening a write transaction and refuse any
   match with exit 1 and `denied-path`, naming the matched entry and its `reason`
-  ([the design](../../docs/design/tillr-request-amendment.md#76-the-filing-time-deny-list-check)).
+  ([the reference](../../docs/reference/tillr-request-amendment.md#5-filing-time-declared-path-deny-list-check)).
 - **A state move the item's own state machine does not allow** — refused, with the item
   unchanged and no event.
 - **A verdict with no criteria to move** — refused: an item with no criterion retires

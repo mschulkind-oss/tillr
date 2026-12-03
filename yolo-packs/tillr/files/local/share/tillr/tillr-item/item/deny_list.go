@@ -1,4 +1,4 @@
-// Architecture and invariants: docs/design/tillr-request-amendment.md Section 7.6
+// Architecture and invariants: docs/reference/tillr-request-amendment.md Section 5
 package item
 
 import (

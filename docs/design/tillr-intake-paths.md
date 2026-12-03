@@ -14,7 +14,7 @@ depends-on:
   - tillr-core-and-git-landing.md
   - tillr-queue-mirrors-designs.md
   - tillr-plan-step-and-seat-selection.md
-  - tillr-request-amendment.md
+  - ../reference/tillr-request-amendment.md
 vantage:
   status-chip: true
 ---
@@ -33,7 +33,7 @@ vantage:
 
 **Decisions:** Zero open questions wait on the owner. [`OQ-IN1`](#OQ-IN1) (whether this repository's queue keeps accepting a bare `tillr item apply` once the missing-block triage route is gone) was pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) as a designer's decision choosing Option A (refuse bare `apply` in `landing.json`), alongside `D-IN1` to `D-IN6` in the [ledger](#decision-ledger); the owner may overturn any of them.
 
-**Reads with:** [implementation plan](./tillr-intake-paths-plan.md) (concrete build tasks `in1`–`in5`, with `in1`, `in2`, and `in5` landed and `in3`–`in4` unblocked), [the core and the `git-landing` charter](./tillr-core-and-git-landing.md) (what belongs to a charter), [the queue mirrors the designs](./tillr-queue-mirrors-designs.md) (roadmap sync, companion plans, and the deletion list), [plan step and seat selection](./tillr-plan-step-and-seat-selection.md) (which seat a request starts on), [request amendment](./tillr-request-amendment.md), [the idea pipeline](./tillr-idea-pipeline.md), [provisional design documents](./provisional-design-docs.md), [owner review comments](./tillr-review-comments.md), [alert triage inside tillr](../reference/tillr-alert-triage-seat.md) and [the escalation ladder](./escalation-ladder.md).
+**Reads with:** [implementation plan](./tillr-intake-paths-plan.md) (concrete build tasks `in1`–`in5`, with `in1`, `in2`, and `in5` landed and `in3`–`in4` unblocked), [the core and the `git-landing` charter](./tillr-core-and-git-landing.md) (what belongs to a charter), [the queue mirrors the designs](./tillr-queue-mirrors-designs.md) (roadmap sync, companion plans, and the deletion list), [plan step and seat selection](./tillr-plan-step-and-seat-selection.md) (which seat a request starts on), [request amendment](../reference/tillr-request-amendment.md), [the idea pipeline](./tillr-idea-pipeline.md), [provisional design documents](./provisional-design-docs.md), [owner review comments](./tillr-review-comments.md), [alert triage inside tillr](../reference/tillr-alert-triage-seat.md) and [the escalation ladder](./escalation-ladder.md).
 
 ## Words this document uses
 
@@ -171,7 +171,7 @@ The earlier draft asked whether one seat should. The owner's rulings give each d
 
 ### 5.2. The words are kept, and nothing rewrites them
 
-Every door a person types into keeps the bytes typed: the idea's words file, `request_words.words`, and the comment batch. A design document and a roadmap are kept by Git. When a request's wording makes the work hard, the `design` seat writes an amendment beside the words and leaves the words alone ([`R-IN7`](#R-IN7); the `request_amendments` store and `amend-call` face are built, and the rest of the flow is tracked in [request amendment](./tillr-request-amendment.md)). No cheap model rewrites prose in a document the owner reads ([`R-IN5`](#R-IN5)), so intake has no rewrite step, and the earlier draft's question of one triage agent or two has no second agent left to count.
+Every door a person types into keeps the bytes typed: the idea's words file, `request_words.words`, and the comment batch. A design document and a roadmap are kept by Git. When a request's wording makes the work hard, the `design` seat writes an amendment beside the words and leaves the words alone ([`R-IN7`](#R-IN7); the `request_amendments` store and `amend-call` face are built, and the rest of the flow is documented in [request amendment](../reference/tillr-request-amendment.md)). No cheap model rewrites prose in a document the owner reads ([`R-IN5`](#R-IN5)), so intake has no rewrite step, and the earlier draft's question of one triage agent or two has no second agent left to count.
 
 ### 5.3. Duplicates
 
@@ -207,7 +207,7 @@ Each slice lands alone, staged into tasks `in1`–`in5` in [`tillr-intake-paths-
 
 ## 7. Charter enforcement of bare `apply` (`D-IN3`, [`OQ-IN1`](#OQ-IN1))
 
-Questions that touch one door stay in the document that owns them, so each is asked once: a tracked list for work with no document ([`OQ-PR10`](../tillr/decision-provenance-review.md#OQ-PR10)), an idea's turn queueing work unseen ([`OQ-PR11`](../tillr/decision-provenance-review.md#OQ-PR11)), provisional designs ([`OQ-PD1`](./provisional-design-docs.md#OQ-PD1) to [`OQ-PD4`](./provisional-design-docs.md#OQ-PD4)), and a reader at request filing ([`OQ-RA1`](./tillr-request-amendment.md#OQ-RA1)).
+Questions that touch one door stay in the document that owns them, so each is asked once: a tracked list for work with no document ([`OQ-PR10`](../tillr/decision-provenance-review.md#OQ-PR10)), an idea's turn queueing work unseen ([`OQ-PR11`](../tillr/decision-provenance-review.md#OQ-PR11)), provisional designs ([`OQ-PD1`](./provisional-design-docs.md#OQ-PD1) to [`OQ-PD4`](./provisional-design-docs.md#OQ-PD4)), and a reader at request filing ([`OQ-RA1`](../reference/tillr-request-amendment.md#8-why-its-this-way)).
 
 **How option A is built** (`D-IN3`, *designer's decision; the owner may overturn this*). A charter file gains an optional list, `intake_sources`, of the [Section 4](#4-one-field-records-the-door) values it accepts. A charter without the list accepts every value, so every existing charter file keeps its meaning. With the list, `tillr-item` refuses to create an item whose door is not on it, as `intake-source-not-allowed`, and the refusal names the commands the charter does accept. `landing.json` lists every value except `apply`. Rows already stored are untouched. The rule lives in the charter, not in `tillr-item`'s code, because which doors exist is one use's choice ([`R-IN1`](#R-IN1)).
 
@@ -225,7 +225,7 @@ Each row summarizes a ruling recorded in the document it links, where the owner'
 | <a id="R-IN4"></a>`R-IN4` | There is no per-item path fence ([`R-VO2`](./tillr-vocabulary.md#R-VO2)). | 2026-11-19 |
 | <a id="R-IN5"></a>`R-IN5` | No cheap model rewrites wording inside the owner's design documents ([`OQ-PR14`](../tillr/decision-provenance-review.md#decision-ledger) in the provenance review's ledger). | 2026-11-20 |
 | <a id="R-IN6"></a>`R-IN6` | A request does not choose its workflow; it starts on `build`, or on `design` when its paths lie inside `docs/design/`, and there is no separate upfront plan step ([`OQ-PSS1`](./tillr-plan-step-and-seat-selection.md#OQ-PSS1), [`OQ-PSS2`](./tillr-plan-step-and-seat-selection.md#OQ-PSS2)). | 2026-11-20 |
-| <a id="R-IN7"></a>`R-IN7` | How a request is worded should not decide how hard the work is; some part of the design may rewrite a request that is hard to deliver ([request amendment, Section 1](./tillr-request-amendment.md#1-the-ruling)). | 2026-11-21 |
+| <a id="R-IN7"></a>`R-IN7` | How a request is worded should not decide how hard the work is; some part of the design may rewrite a request that is hard to deliver ([request amendment](../reference/tillr-request-amendment.md#8-why-its-this-way)). | 2026-11-21 |
 | <a id="R-IN8"></a>`R-IN8` | *"if I don't want to build it, it shoudl be in the icebox, otherwise, if it has no OQs, it's ready to build."* ([`OQ-QM2`](./tillr-queue-mirrors-designs.md#OQ-QM2); see also [`OQ-QM3`](./tillr-queue-mirrors-designs.md#OQ-QM3) and [the 2026-11-22 ruling](./tillr-design-to-planning-transition.md#11-the-2026-11-22-ruling)). An unanswered question holds only the work that depends on it ([`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8)). | 2026-11-22 |
 | <a id="R-IN9"></a>`R-IN9` | Comments on a design become work for that document's design agent, and unstarted work on that design waits meanwhile ([`OQ-PR12`](../tillr/decision-provenance-review.md#decision-ledger) in the provenance review's ledger). A standing alert goes first to a dedicated read-only `triage` seat ([`OQ-AT1`](../reference/tillr-alert-triage-seat.md#OQ-AT1)). | 2026-11-20, 2026-11-23 |
 

@@ -12,7 +12,7 @@ summary: "Reconciled at commit df35b7da94ec: s1, s2, s4, s5, s6, s7, s9, s10, s1
 # Operator decisions inside tillr — implementation plan
 
 **Design:** [`operator-decisions-inside-tillr.md`](./operator-decisions-inside-tillr.md)
-**Design stamped at:** `009f57d2ea5187b71adcdec50774b095a5bbab05`
+**Design stamped at:** `ea4bc5736bd4cf15712b3286d4ad840f8fb1c761`
 **Tree surveyed at:** `df35b7da94ec` (2026-12-02)
 
 The task cuts, internal package boundaries, and store/event details below are engineering choices made for [`operator-decisions-inside-tillr.md`](./operator-decisions-inside-tillr.md) (`D-OD1` to `D-OD13`, designer's decisions; `D-OD8` amended 2026-12-01 and `D-OD13` added 2026-11-30 from operator requests); the owner may overturn any of them, and open questions [`OQ-OD1`](./operator-decisions-inside-tillr.md#OQ-OD1), [`OQ-OD2`](./operator-decisions-inside-tillr.md#OQ-OD2), and [`OQ-OD3`](./operator-decisions-inside-tillr.md#OQ-OD3) remain open for the owner's ruling (rewritten in plain prose in `d900d7b9` with no rulings recorded yet).

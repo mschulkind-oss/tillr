@@ -19,7 +19,8 @@ import (
 )
 
 // A request amendment is an append-only record beside a filed request's saved words
-// (docs/design/tillr-request-amendment.md). This file holds the flaw catalog, the three
+// Architecture and invariants: docs/reference/tillr-request-amendment.md
+// This file holds the flaw catalog, the three
 // store tables, the rewrite-call and amendment writers, and the readers the verdict
 // binding and `show` use. Nothing here ever writes request_words (P1).
 
