@@ -514,12 +514,6 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
   [Task `rs4`](../design/tillr-designer-scouts-plan.md#task-rs4-apply-the-ruled-design-workflow-session-topology)
   once [`OQ-RD1`](../design/tillr-designer-scouts.md#OQ-RD1) is ruled.
 
-- **When the plan step is skipped, and what a split proposal with overlapping write pieces does**
-  ([design](../design/plan-step-skip-and-overlapping-pieces.md)). Settled under designer's decisions
-  [`D-PS1`](../design/plan-step-skip-and-overlapping-pieces.md#D-PS1) through
-  [`D-PS3`](../design/plan-step-skip-and-overlapping-pieces.md#D-PS3) from a 2026-12-01 operator
-  request (which the owner may overturn). All three slices wait on no open question.
-
 - **In-doc audit tracking for designs waiting on owner OQs, and strict non-design folder routing**
   ([design](../design/design-audit-tracking-for-ephemeral-store.md)). Implements the owner's
   2026-12-02 ephemeral-store ruling (`R-DA1`) with a mechanical top-level `design-audit:`
