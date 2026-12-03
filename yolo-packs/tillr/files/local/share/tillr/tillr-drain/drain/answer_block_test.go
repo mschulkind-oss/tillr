@@ -392,3 +392,33 @@ func TestAWholeSyncHoldEndsWhenTheBlockApplies(t *testing.T) {
 		t.Fatalf("a hold whose block now applies stands: %+v", fault)
 	}
 }
+
+// A settle step that fails because a landed answer's document does not declare its item is
+// the item's definition-sync-failed condition, never a generic settle-failed hold.
+func TestSettleFailureFromUndeclaredAnswerHoldsAsDefinitionSyncFailed(t *testing.T) {
+	f, l, _, _ := designAnswerFixture(t)
+	s, err := store.Open(context.Background(), f.storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedRefusalItem(t, s, "item-gone")
+	s.Close()
+	cause := &answerDefinitionError{detail: "landed conflict answer c-1 does not declare item item-gone in doc.md"}
+	if !l.holdSettleFailure(runCompletion{id: "run-x", itemID: "item-gone", laneID: "lane-1", step: "judge", outcome: laneOutcome{err: fmt.Errorf("wrapped: %w", cause)}}) {
+		t.Fatal("the settle failure was not held")
+	}
+	rs := openFixture(t, f.storePath)
+	defer rs.Close()
+	if err := rs.ReadTx(context.Background(), func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if got := faults["item-gone"]; got.Reason != ReasonDefinitionSyncFailed {
+			t.Fatalf("held as %q, want %q: %+v", got.Reason, ReasonDefinitionSyncFailed, got)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

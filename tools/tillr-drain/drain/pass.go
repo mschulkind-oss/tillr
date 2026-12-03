@@ -3700,11 +3700,16 @@ func (l *Loop) holdSettleFailure(c runCompletion) bool {
 	var pinErr *runPinError
 	var missingWT *targetWorktreeMissingError
 	var packSyncErr *packSyncError
+	var undeclared *answerDefinitionError
 	if c.itemID == "" {
 		return false
 	}
 	reason := ReasonSettleFailed
 	switch {
+	case errors.As(c.outcome.err, &undeclared):
+		// A landed answer whose document does not declare the item is that item's
+		// definition condition, whichever settle step met it.
+		reason = ReasonDefinitionSyncFailed
 	case errors.As(c.outcome.err, &collision), errors.As(c.outcome.err, &seatConflict):
 		reason = ReasonDecisionCollision
 	case errors.As(c.outcome.err, &packSyncErr):
