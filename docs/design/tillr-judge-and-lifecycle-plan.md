@@ -12,7 +12,7 @@ summary: "Companion implementation plan for tillr-judge-and-lifecycle.md against
 # The Item Judge and Lifecycle in Tillr — implementation plan
 
 **Design:** [`tillr-judge-and-lifecycle.md`](./tillr-judge-and-lifecycle.md)
-**Design stamped at:** `7fd4ce4ef2e25cfc22139327bc226bcb44cd89a5`
+**Design stamped at:** `4ca2ddf96bddca0bce66067903b1c3aab568af82`
 **Tree stamped at:** `f4459250caf921c8e2955786fcc020d98ee36533`
 
 ## Ground truth on the tree
