@@ -13,12 +13,12 @@ vantage:
 # Plan first, then spend each model where it is enough — implementation plan
 
 **Design:** [`tillr-planning-node-model-tiering.md`](./tillr-planning-node-model-tiering.md)
-**Design stamped at:** `4a43ba7a5ae6d3d2fdd174c5bf8a1f5557b58ccc`
-**Tree surveyed at:** `8c0bd2ac8c26` (2026-12-03)
+**Design stamped at:** `b6caf9926889d59165737593c0b9d7b409417cc5`
+**Tree surveyed at:** `4e08b1eb81f5` (2026-12-03)
 
 Companion build plan for [Plan first, then spend each model where it is enough](./tillr-planning-node-model-tiering.md) ([per-step question holds](../reference/tillr-per-step-question-holds.md)). Every task cut, item identifier (`item-tillr-planning-node-model-tiering-t1`, `item-tillr-planning-node-model-tiering-t2`), seat, dependency edge, verification command, and acceptance criterion below is a **designer decision (`[designer]`)**, never an owner ruling, and the owner may overturn any of them. Owner open question [`OQ-PT7`](./tillr-planning-node-model-tiering.md#OQ-PT7) remains in [`tillr-planning-node-model-tiering.md`](./tillr-planning-node-model-tiering.md): Task `t1` landed in `8accdd53`, and Task `t2` waits on [`OQ-PT7`](./tillr-planning-node-model-tiering.md#OQ-PT7).
 
-## Ground truth on `HEAD` (`8c0bd2ac8c26`)
+## Ground truth on `HEAD` (`4e08b1eb81f5`)
 
 1. **Already built in the repository:**
    - **Workflows, seats, piece proposals, and prompt alignment (`t1`, `8accdd53`):** [`config/tillr/backend-policy.json`](../../config/tillr/backend-policy.json), [`config/tillr/plan-guidance.md`](../../config/tillr/plan-guidance.md), [`config/tillr/workflows/planned-build@v1.json`](../../config/tillr/workflows/planned-build@v1.json), [`config/tillr/workflows/build-pieces@v1.json`](../../config/tillr/workflows/build-pieces@v1.json), `ParseWorkflowPiece` in [`tools/tillr-drain/workflow/workflow_arguments.go`](../../tools/tillr-drain/workflow/workflow_arguments.go), and `applyGraphProposal` in [`tools/tillr-drain/drain/graph_proposal.go`](../../tools/tillr-drain/drain/graph_proposal.go) (`D-PT1`, `D-PT2`, `D-PT4`, `D-PT8`, [`OQ-PT3`](./tillr-planning-node-model-tiering.md#OQ-PT3)). `976db6b9` added `flaw-call.json` reporting on filed requests, `fa315f5b` retired the `needs-companion-plan-slice` hold, and `planAllowsQuickWay` in [`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go) retired `do-it-now` commits on `read_only` stages.
