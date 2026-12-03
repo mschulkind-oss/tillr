@@ -292,9 +292,12 @@ person who did not need to be asked.
     a worker is stopped before it kills another lane's process, moves a shared ref or runs a
     whole module suite, not after.
 
-23. [One evidence registry, and no whole-suite runs in lanes](../design/tillr-evidence-registry-and-suite-guardrail.md)
-    ([build sketch](../design/tillr-evidence-registry-and-suite-guardrail.md#9-build-phases-sketch)): the gate, the
-    trunk proof and a worker's brief trust one recorded result instead of running a check again.
+23. [One evidence registry, and no whole-suite runs in lanes](../reference/tillr-evidence-registry-and-suite-guardrail.md):
+    built and graduated to `CURRENT` (Phases 1–5 built; [`OQ-ER1`](../reference/tillr-evidence-registry-and-suite-guardrail.md#OQ-ER1)
+    Option A closed Phase 6 with registry write authority strictly outside worker runs). The gate,
+    the trunk proof, and a worker's brief trust one recorded result instead of running a check
+    again, paired with the two-seam whole-suite guardrail (`tillr-gate shards` and the lane `go`
+    shim).
 
 24. [Refused pushes](../reference/tillr-refused-push.md): when the remote branch has moved, replay
     unpublished commits onto it instead of holding every later publication.

@@ -70,7 +70,7 @@ Populate `tools/tillr-run/shims/` with the concrete command wrappers for process
 
 ### Task t3: Enforce the whole-module `go test` shim and matching `tillr-gate shards` lane guard
 
-Implement `tools/tillr-run/shims/go` and extend the worker guard in [`tools/tillr-gate/shards`](../../tools/tillr-gate/shards) (`CheckCachedWorkerRefusal` in [`tools/tillr-gate/shards/edges.go`](../../tools/tillr-gate/shards/edges.go)) so ungranted whole-module `go test ./...`, unnarrowed `> 25`-test package runs, and ungranted in-repo `tillr-gate shards` runs inside a lane (`TILLR_RUN_ID` set) exit `1` with the compile-check, targeted `-run`, and granted `shards` remedies ([`OQ-LS2`](./tillr-lane-shims.md#OQ-LS2), [`OQ-ER2`](./tillr-evidence-registry-and-suite-guardrail.md#OQ-ER2)), while keeping `$TMPDIR` and scratch fixtures green.
+Implement `tools/tillr-run/shims/go` and extend the worker guard in [`tools/tillr-gate/shards`](../../tools/tillr-gate/shards) (`CheckCachedWorkerRefusal` in [`tools/tillr-gate/shards/edges.go`](../../tools/tillr-gate/shards/edges.go)) so ungranted whole-module `go test ./...`, unnarrowed `> 25`-test package runs, and ungranted in-repo `tillr-gate shards` runs inside a lane (`TILLR_RUN_ID` set) exit `1` with the compile-check, targeted `-run`, and granted `shards` remedies ([`OQ-LS2`](./tillr-lane-shims.md#OQ-LS2), [`OQ-ER2`](../reference/tillr-evidence-registry-and-suite-guardrail.md#OQ-ER2)), while keeping `$TMPDIR` and scratch fixtures green.
 
 - **Seat:** build
 - **After:** t2
@@ -80,7 +80,7 @@ Implement `tools/tillr-run/shims/go` and extend the worker guard in [`tools/till
   - **c1:** On repository modules (`TILLR_GIT_LANDING=1`, outside `$TMPDIR` and scratch), `shims/bin/go` refuses unnarrowed `go test ./...` and unnarrowed `> 25`-test package runs when no loop-staged suite grant covers the module, exiting `1`, printing the `go test -exec true ./...` compile check, diff-derived `-run` command (when edited `*_test.go` files exist), and `go run -C tools/tillr-gate . shards <module> -k 6` note, and appending `kind: "shim.refusal"` (`rule: "whole-suite"`) ([`OQ-LS2`](./tillr-lane-shims.md#OQ-LS2)).
   - **c2:** `go build`, `go vet`, `go list`, `go tool`, `go test -c`, `go test -exec true ./...`, `go test ... -run <pattern>`, small packages (`<= 25` tests), and fixture modules under `$TMPDIR` pass straight through `shims/bin/go`.
   - **c3:** Under `TILLR_RUN_ID`, `tillr-gate shards` refuses ungranted runs targeting repository modules or `.forks/` with the same remedy and `shim.refusal` log entry while keeping synthetic fixture tests under `$TMPDIR` green when `TILLR_RUN_ID` is set.
-  - **c4:** `go/whole-suite` and `tillr-gate shards` reject `TILLR_SHIM_BYPASS_GO_WHOLE_SUITE` self-bypasses ([`OQ-ER2`](./tillr-evidence-registry-and-suite-guardrail.md#OQ-ER2)), honoring only loop-written single-use suite grants, and `just pack-sync` passes.
+  - **c4:** `go/whole-suite` and `tillr-gate shards` reject `TILLR_SHIM_BYPASS_GO_WHOLE_SUITE` self-bypasses ([`OQ-ER2`](../reference/tillr-evidence-registry-and-suite-guardrail.md#OQ-ER2)), honoring only loop-written single-use suite grants, and `just pack-sync` passes.
 
 ### Task t4: Add per-run Linux PID and mount namespace confinement and authority-side ref directory setup
 

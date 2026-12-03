@@ -28,7 +28,7 @@ depends-on:
   - ./tillr-lane-shims.md#OQ-LS2
   - ./tillr-lane-shims.md#OQ-LS3
   - ./tillr-lane-shims.md#decision-ledger
-  - ./tillr-evidence-registry-and-suite-guardrail.md#OQ-ER2
+  - ../reference/tillr-evidence-registry-and-suite-guardrail.md#OQ-ER2
   - ./tillr-watch.md
   - ./tillr-watch/decision-record-files.md#R-TW-DR1
   - ./tillr-watch/decision-record-files.md#R-TW-DR2
@@ -171,7 +171,7 @@ Reading [`tools/tillr-run/run/children.go`](../../tools/tillr-run/run/children.g
    - Replace the unconditional `shim_within "$__gq" "${TILLR_SCRATCH_DIR:-}" && return 1` and `$TMPDIR` exemptions with a module-path match against the repository:
      - First, when `$__gq` sits directly inside `$TILLR_TARGET_DIR` or `$TILLR_REPO_ROOT` (and outside `$TILLR_SCRATCH_DIR` and external `$TMPDIR`), map it to its relative path `<rel>` as today.
      - Second, when `$__gq` is inside `$TILLR_SCRATCH_DIR` or `$TMPDIR`, read the `module <modpath>` directive from `$__gq/go.mod` using shell `read` builtins (zero forks). Check whether any `<root>/go.mod` or `<root>/tools/*/go.mod` under `${TILLR_TARGET_DIR:-}` or `${TILLR_REPO_ROOT:-}` declares that exact `module <modpath>`.
-     - If it matches `<root>/<rel>/go.mod`, print `<rel>` and return `0`! That causes `go/whole-suite` to refuse unsharded whole-package `go test` inside `$S/cand/tools/tillr-drain` with the exact `-run` and `tillr-gate shards` remedies ([`OQ-LS2`](./tillr-lane-shims.md#OQ-LS2)), while still honoring a loop-written suite grant (`$TILLR_LOOP_STORE/suite-grants/<run_id>/tools__tillr-drain.json`, [`OQ-ER2`](./tillr-evidence-registry-and-suite-guardrail.md#OQ-ER2)).
+     - If it matches `<root>/<rel>/go.mod`, print `<rel>` and return `0`! That causes `go/whole-suite` to refuse unsharded whole-package `go test` inside `$S/cand/tools/tillr-drain` with the exact `-run` and `tillr-gate shards` remedies ([`OQ-LS2`](./tillr-lane-shims.md#OQ-LS2)), while still honoring a loop-written suite grant (`$TILLR_LOOP_STORE/suite-grants/<run_id>/tools__tillr-drain.json`, [`OQ-ER2`](../reference/tillr-evidence-registry-and-suite-guardrail.md#OQ-ER2)).
      - If `$__gq/go.mod` declares a synthetic module path (`module example.com/fixture`, `module test/mod`, etc.) not declared in the repository, return `1` so unit tests that create temporary Go modules under `t.TempDir()` or `$TILLR_SCRATCH_DIR` continue to run freely.
 2. **Align `verify` clone guidance in [`tools/tillr-drain/drain/judge.go`](../../tools/tillr-drain/drain/judge.go):**
    - Update the scratch-clone paragraph in `judge.go` to remind `verify` runs explicitly that targeted `go test ./pkg -run '^TestName$'` selection (and `tillr-gate shards` only when granted) applies equally inside scratch clones, never unsharded whole-package `go test`.
