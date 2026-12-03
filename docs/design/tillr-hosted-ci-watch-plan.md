@@ -14,7 +14,7 @@ vantage:
 # tillr watches the hosted CI run of each commit it publishes and acts on the result inside tillr — build plan
 
 **Design:** [`tillr-hosted-ci-watch.md`](./tillr-hosted-ci-watch.md)
-**Design stamped at:** `d05f4682e53d9cbea1b52b36ae3b90f50adf9f95`
+**Design stamped at:** `485ee74e7228d94b5691b11ced5a5bed0c314fc2`
 
 Companion build plan for [tillr watches the hosted CI run of each commit it publishes and acts on the result inside tillr](./tillr-hosted-ci-watch.md) ([§2](./tillr-hosted-ci-watch.md#2-which-program-watches-how-it-learns-a-runs-result-and-what-it-records) through [§8](./tillr-hosted-ci-watch.md#8-build-slices-smallest-first)). Every task boundary, item identifier, seat, dependency edge, verification command and acceptance criterion here is a designer decision (`[designer]`) implementing [`D-CI1`](./tillr-hosted-ci-watch.md#D-CI1) through [`D-CI10`](./tillr-hosted-ci-watch.md#D-CI10) and [`OQ-CI1`](./tillr-hosted-ci-watch.md#OQ-CI1) (Option A), [`OQ-CI2`](./tillr-hosted-ci-watch.md#OQ-CI2) (Option A), and [`OQ-CI3`](./tillr-hosted-ci-watch.md#OQ-CI3) (Option C), never an owner ruling, and the owner may overturn any of them. Tasks `s1` (`f8847346`, `857904f3`) and `s2` (`46d640fa`) have landed; Tasks `s3` through `s5` carry zero open-question holds (`Waits on questions: none`) after [`OQ-CI1`](./tillr-hosted-ci-watch.md#OQ-CI1), [`OQ-CI2`](./tillr-hosted-ci-watch.md#OQ-CI2), and [`OQ-CI3`](./tillr-hosted-ci-watch.md#OQ-CI3) were pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents).
 
