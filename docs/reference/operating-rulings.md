@@ -223,7 +223,7 @@ every item is store-ranked via `tillr-item rank`. When `[sync] roadmaps` is conf
   a separate branch).
 
 *Enforced by:* `config/tillr/gate-policy.json`,
-[Load-invariant test budgets and slowness profiling](../design/load-invariant-test-budgets-and-slowness-profiling.md),
+[Load-invariant test budgets and slowness profiling](./load-invariant-test-budgets-and-slowness-profiling.md),
 and [Landing principles](../design/landing-principles.md#17-disable-a-flaky-check-file-its-repair-and-count-it-neither-green-nor-blocking).
 
 ### 3.2 Load-invariant test budgets and machine-readable profiling
@@ -232,7 +232,7 @@ machine. Account for test cost in load-invariant terms and emit machine-readable
 so builders and the whale can fix slow tests structurally.
 
 *Enforced by:*
-[Load-invariant test budgets and slowness profiling](../design/load-invariant-test-budgets-and-slowness-profiling.md)
+[Load-invariant test budgets and slowness profiling](./load-invariant-test-budgets-and-slowness-profiling.md)
 and `config/tillr/gate-policy.json` (`test_budgets`).
 
 ### 3.3 Alerts link to items and force investigation

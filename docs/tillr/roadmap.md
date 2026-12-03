@@ -163,16 +163,6 @@ longer exists. Both are removed, and the first needs a seam to move behind.
 
 Third by rule 2: each of these is a place where a red check costs more than the fault behind it.
 
-- [Load-invariant test-budget targets and machine-readable slowness profiling](../design/load-invariant-test-budgets-and-slowness-profiling.md):
-  prioritized at the front of section 3 per the owner's 2026-12-01 direction. All four open
-  questions ([`OQ-TB1`](../design/load-invariant-test-budgets-and-slowness-profiling.md#OQ-TB1)
-  through [`OQ-TB4`](../design/load-invariant-test-budgets-and-slowness-profiling.md#OQ-TB4)) are
-  settled as Option A; all six slices `TB-B1`–`TB-B6` (`32e29dcf`, `e9d5b5ba`, `34f2f6e7`,
-  `aed9e76b`, `39b4acbd`, `78ff1b2e`) and the 2026-12-03 `pre_gate_budget_ms` dividing line
-  (`57e4ecfe`, `4f32278e`) are built on `main` (`stage: BUILT`, ready to graduate to a reference
-  document; see the
-  [companion plan](../design/load-invariant-test-budgets-and-slowness-profiling-plan.md)).
-
 - [Sub-package boundaries and native `t.Parallel()` test isolation for `tools/tillr-drain/drain`](../design/drain-subpackages-and-parallel-tests.md):
   prioritized alongside test budgets per the owner's 2026-12-01 direction. All open questions
   ([`OQ-DPT1`](../design/drain-subpackages-and-parallel-tests.md#OQ-DPT1) through
@@ -622,7 +612,7 @@ Eighth: these report what sections 3 and 4 repair.
   operating contract (`tillr operator contract`), binary `auto-item` vs. `escalate` watch
   remediation wired to
   [`D-TW-AF1`](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md#D-TW-AF1)–[`D-TW-AF5`](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md#D-TW-AF5)
-  and [`D-TB6`](../design/load-invariant-test-budgets-and-slowness-profiling.md#D-TB6), a
+  and [`D-TB6`](../reference/load-invariant-test-budgets-and-slowness-profiling.md#D-TB6), a
   three-rung out-of-band escalation ladder, and one read-only machine-readable briefing command
   (`tillr operator brief --json`). All three open questions
   ([`OQ-WO1`](../design/whale-operating-model-and-alert-escalation.md#OQ-WO1)–[`OQ-WO3`](../design/whale-operating-model-and-alert-escalation.md#OQ-WO3))
