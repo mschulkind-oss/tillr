@@ -308,6 +308,13 @@ func (l *Loop) intakeLandingOffer(ctx context.Context, d Decision, rec run.Recor
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
+		var mismatch *landingOfferMismatchError
+		if errors.As(validateErr, &mismatch) {
+			// A landing offer that names no new HEAD on its staged base is a no-op
+			// refusal the lane retries, not a settle fault.
+			intake = landingOfferMissingCommit
+			return nil
+		}
 		if validateErr != nil {
 			return validateErr
 		}
@@ -315,6 +322,14 @@ func (l *Loop) intakeLandingOffer(ctx context.Context, d Decision, rec run.Recor
 		return appendLandingCallEvent(tx, callOffered, offer.CallID, validated, l.cfg.Now().UTC())
 	})
 	return intake, err
+}
+
+// landingOfferMismatchError reports a landing offer whose commit and base are not a
+// new HEAD on the staged base.
+type landingOfferMismatchError struct{ RunID string }
+
+func (e *landingOfferMismatchError) Error() string {
+	return fmt.Sprintf("landing offer for %s does not name a call, its staged base, and new HEAD", e.RunID)
 }
 
 func (l *Loop) validateLandingOffer(ctx context.Context, d Decision, rec run.Record, mainSHA string, offer landingOffer) (landingCall, error) {
@@ -382,7 +397,7 @@ func (l *Loop) validateLandingOffer(ctx context.Context, d Decision, rec run.Rec
 	default:
 		if offer.Commit != head || offer.Base != base || head == base || head == settledBase ||
 			(d.Workflow != nil && d.NodeBaseSHA != "" && head == d.NodeBaseSHA && !wholeItemWriter) {
-			return landingCall{}, Externalf("landing offer for %s does not name a call, its staged base, and new HEAD", rec.RunID)
+			return landingCall{}, &landingOfferMismatchError{RunID: rec.RunID}
 		}
 	}
 	artifactDir := laneDir

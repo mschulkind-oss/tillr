@@ -3486,7 +3486,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 				return laneOutcome{err: &runPinError{Ref: pinRef(request.RunID), Err: fmt.Errorf("reading lane %s HEAD: %w", lane, err)}}
 			}
 		}
-		detail := fmt.Sprintf("landing offer for %s is missing its commit", record.RunID)
+		detail := fmt.Sprintf("landing offer for %s is missing its commit or does not name a new HEAD on its staged base", record.RunID)
 		l.reportf("loop: %s produced a landing offer without a commit: recording a refusal\n", request.ItemID)
 		candidate := Candidate{
 			ItemID:        request.ItemID,
