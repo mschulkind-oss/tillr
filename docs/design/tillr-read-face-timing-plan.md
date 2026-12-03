@@ -2,6 +2,7 @@
 title: "A single-flight sampler in tillr-drain loop times read faces into drain.read-face-timing so read faces stay read-only — Companion Build Plan"
 author: "Agent"
 date: 2026-12-02
+updated: 2026-12-03
 status: accepted
 stage: DECIDED
 stage-since: 2026-12-02
@@ -9,14 +10,14 @@ tags: [tillr, watch, drain, alerting, performance, contracts, design, plan]
 depends-on:
   - tillr-read-face-timing.md
 planning-actions: none
-summary: "Companion build plan for tillr-read-face-timing.md declaring two concrete build tasks (rft1 for the single-flight drain loop sampler and drain.read-face-timing event, and rft2 for the live-baseline-calibrated watch rules and rule tests) with zero open questions."
+summary: "Companion build plan for tillr-read-face-timing.md declaring two concrete build tasks: rft1 (single-flight drain loop sampler and drain.read-face-timing event, built on main in c857afb9) and rft2 (live-baseline-calibrated watch rules and rule tests, pending live baseline) with zero open questions."
 vantage:
   status-chip: true
 ---
 
 # A single-flight sampler in `tillr-drain loop` times read faces into `drain.read-face-timing` so read faces stay read-only — Companion Build Plan
 
-**Design:** [`tillr-read-face-timing.md`](./tillr-read-face-timing.md) | **Design stamped at:** `73be014a95e136ab3e598f2a3cbd97ee58477894`
+**Design:** [`tillr-read-face-timing.md`](./tillr-read-face-timing.md) | **Design stamped at:** `0aedbc35ff4e1ebf53323016bcdb5f8cc07386dc`
 
 ## Tasks
 
@@ -37,15 +38,15 @@ Implement Slice 1 (`D-RFT1`, `D-RFT2`, `D-RFT3`, and `D-RFT6` in the [Decision L
 
 ### Task rft2: Calibrated `read-face-slow.toml` watch rules and rule tests in `tools/tillr-watch`
 
-Implement Slice 2 (`D-RFT4`, `D-RFT5`, and `D-RFT6` in the [Decision Ledger](./tillr-read-face-timing.md#decision-ledger); [§4.2](./tillr-read-face-timing.md#42-measure-then-set-the-threshold-d-rft4-d-rft5), [§4.3](./tillr-read-face-timing.md#43-the-rules-d-rft4), and [§5.1](./tillr-read-face-timing.md#51-two-slices-d-rft6)) across a new shipped rule file `tools/tillr-watch/rules/read-face-slow.toml`, a new rule test file `tools/tillr-watch/read_face_slow_rule_test.go`, and [`tools/tillr-watch/internal/wire/wire.go`](../../tools/tillr-watch/internal/wire/wire.go) (following [`tools/tillr-watch/rules/fast-gate-slow.toml`](../../tools/tillr-watch/rules/fast-gate-slow.toml) and [`tools/tillr-watch/fast_gate_slow_rule_test.go`](../../tools/tillr-watch/fast_gate_slow_rule_test.go), automatically embedded by [`tools/tillr-watch/shipped_rules.go`](../../tools/tillr-watch/shipped_rules.go)). Read at least 24 consecutive successful live `drain.read-face-timing` samples (including at least 12 computed `median12_wall_ms` values and spanning at least one trunk landing) via `tillr view events` (never raw SQL), compute `T_median_ms` and `T_sample_ms` using the [§4.2](./tillr-read-face-timing.md#42-measure-then-set-the-threshold-d-rft4-d-rft5) formulas rounded up to whole seconds, and record the measurement date, sample count, `event_head_seq` and `wal_bytes` ranges, percentiles, and resulting thresholds in the comments above the calibrated rules. Never invent placeholder thresholds: if fewer than 24 consecutive successful live samples exist yet or the live baseline cannot be read from the lane, report `OBSTACLE: access` naming the missing live baseline rather than guessing.
+Implement Slice 2 (`D-RFT4`, `D-RFT5`, and `D-RFT6` in the [Decision Ledger](./tillr-read-face-timing.md#decision-ledger); [§4.2](./tillr-read-face-timing.md#42-measure-then-set-the-threshold-d-rft4-d-rft5), [§4.3](./tillr-read-face-timing.md#43-the-rules-d-rft4), and [§5.1](./tillr-read-face-timing.md#51-two-slices-d-rft6)) across a new shipped rule file `tools/tillr-watch/rules/read-face-slow.toml`, a new rule test file `tools/tillr-watch/read_face_slow_rule_test.go`, [`tools/tillr-watch/internal/wire/wire.go`](../../tools/tillr-watch/internal/wire/wire.go), and [`tools/tillr-watch/triage_cutover_test.go`](../../tools/tillr-watch/triage_cutover_test.go) (following [`tools/tillr-watch/rules/fast-gate-slow.toml`](../../tools/tillr-watch/rules/fast-gate-slow.toml) and [`tools/tillr-watch/fast_gate_slow_rule_test.go`](../../tools/tillr-watch/fast_gate_slow_rule_test.go), automatically embedded by [`tools/tillr-watch/shipped_rules.go`](../../tools/tillr-watch/shipped_rules.go)). Read at least 24 consecutive successful live `drain.read-face-timing` samples (including at least 12 computed `median12_wall_ms` values and spanning at least one trunk landing) via `tillr view events` (never raw SQL), compute `T_median_ms` and `T_sample_ms` using the [§4.2](./tillr-read-face-timing.md#42-measure-then-set-the-threshold-d-rft4-d-rft5) formulas rounded up to whole seconds, and record the measurement date, sample count, `event_head_seq` and `wal_bytes` ranges, percentiles, and resulting thresholds in the comments above the calibrated rules. Never invent placeholder thresholds: if fewer than 24 consecutive successful live samples exist yet or the live baseline cannot be read from the lane, report `OBSTACLE: access` naming the missing live baseline rather than guessing.
 
 - **Seat:** build
 - **Workflow:** planned-build@v1
 - **After:** rft1
 - **Waits on questions:** none
-- **Verify:** `go -C tools/tillr-watch test . -run 'TestReadFaceSlow|TestShippedRules' && tools/gate/repo-gate pack-sync`
+- **Verify:** `go -C tools/tillr-watch test . -run 'TestReadFaceSlow|TestShippedRules|TestShippedRuleReceiversMatchAlertTriageDesign' && tools/gate/repo-gate pack-sync`
 - **Criteria:**
-  - **c1:** `tools/tillr-watch/rules/read-face-slow.toml` defines the three `core` rules reading `drain.read-face-timing`, grouped by `face`, delivering to foreground and subscribers with no automatic remedy: `read-face-median-slow` (`warning`, window `24h`, fires when `exit_code == 0` and `median12_wall_ms > T_median_ms`, clears when `median12_wall_ms <= T_median_ms`), `read-face-sample-slow` (`warning`, window `1h`, fires when `exit_code == 0` and `wall_ms > T_sample_ms`, clears as the slow sample ages out), and `read-face-failed` (`high`, no window, fires on `exit_code != 0`, clears when a later sample exits `0`), with guidance rendering the subject and `wall_ms`, `median12_wall_ms`, `wal_bytes`, `event_head_seq`, and `error`.
+  - **c1:** `tools/tillr-watch/rules/read-face-slow.toml` defines the three `core` rules reading `drain.read-face-timing`, grouped by `face`, delivering with mandatory `[rule.delivery]` (`remediation` and `receiver`, matching `tools/tillr-watch/rules/fast-gate-slow.toml`) and no automatic remedy: `read-face-median-slow` (`warning`, window `24h`, fires when `exit_code == 0` and `median12_wall_ms > T_median_ms`, clears when `median12_wall_ms <= T_median_ms`), `read-face-sample-slow` (`warning`, window `1h`, fires when `exit_code == 0` and `wall_ms > T_sample_ms`, clears as the slow sample ages out), and `read-face-failed` (`high`, no window, fires on `exit_code != 0`, clears when a later sample exits `0`), with guidance rendering the subject and `wall_ms`, `median12_wall_ms`, `wal_bytes`, `event_head_seq`, and `error`.
   - **c2:** `T_median_ms` and `T_sample_ms` are computed strictly from at least 24 consecutive successful live `drain.read-face-timing` samples (with at least 12 computed medians and spanning at least one trunk landing) read via `tillr view events` (never raw SQL), and the comment above each calibrated rule records the measurement date, sample count, `event_head_seq` and `wal_bytes` ranges, percentiles, and resulting thresholds (with no guessed placeholders).
-  - **c3:** `tools/tillr-watch/internal/wire/wire.go` mirrors `ReadFaceTimingKind = "drain.read-face-timing"` and `tools/tillr-watch/read_face_slow_rule_test.go` verifies that all three shipped rules load cleanly, fire and hold at each threshold boundary, clear on recovery (including window age-out for `read-face-sample-slow`), and keep episodes separate per `face`.
-  - **c4:** `tillr watch lint` (or equivalent shipped-rule load test), `TestReadFaceSlow*`, `just format`, and `just pack-sync` pass.
+  - **c3:** `tools/tillr-watch/internal/wire/wire.go` mirrors `ReadFaceTimingKind = "drain.read-face-timing"`, `tools/tillr-watch/triage_cutover_test.go` (`TestShippedRuleReceiversMatchAlertTriageDesign`) registers the three new shipped rules and updated counts, and `tools/tillr-watch/read_face_slow_rule_test.go` verifies that all three shipped rules load cleanly, fire and hold at each threshold boundary, clear on recovery (including window age-out for `read-face-sample-slow`), and keep episodes separate per `face`.
+  - **c4:** `tillr watch lint` (or equivalent shipped-rule load test), `TestReadFaceSlow*`, `TestShippedRuleReceiversMatchAlertTriageDesign`, `just format`, and `just pack-sync` pass.

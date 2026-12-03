@@ -2,10 +2,10 @@
 title: "A single-flight sampler in tillr-drain loop times read faces into drain.read-face-timing so read faces stay read-only"
 status: accepted
 stage: DECIDED
-updated: 2026-12-02
+updated: 2026-12-03
 tags: [tillr, watch, drain, alerting, performance, contracts, design]
 summary: "A read face opens the store read-only and emits no events, so nothing alerts when one grows slow. A bounded, non-overlapping sampler in tillr-drain loop runs each configured read face as a subprocess and appends one drain.read-face-timing event per sample, which tillr-watch rules read with no engine change. Alert thresholds are computed from a recorded baseline of live samples, never guessed."
-next: "Build slice 1 (rft1) in tillr-read-face-timing-plan.md, record the live baseline, then build slice 2 (rft2) from it."
+next: "Collect the live baseline from the running sampler (slice 1 rft1 built in c857afb9), then build slice 2 (rft2) in tillr-read-face-timing-plan.md."
 depends-on:
   - tillr-watch.md
   - tillr-utility-contracts.md
@@ -19,7 +19,7 @@ related:
 
 # A single-flight sampler in `tillr-drain loop` times read faces into `drain.read-face-timing` so read faces stay read-only
 
-**Status:** 2026-12-02. Decided and planned in [`tillr-read-face-timing-plan.md`](./tillr-read-face-timing-plan.md) (`rft1` and `rft2`). Every decision is in and no question is open. Nothing in this design is built: `rg -n 'read-face-timing|readFaceSampler' tools config` returns nothing.
+**Status:** 2026-12-03. Decided and planned in [`tillr-read-face-timing-plan.md`](./tillr-read-face-timing-plan.md) (`rft1` built on `main` in `c857afb9`; `rft2` pending live baseline). Every decision is in and no question is open. Slice 1 (the sampler and `drain.read-face-timing` event) is built in `c857afb9`; Slice 2 (the calibrated watch rules) is not yet built: `rg -n 'read-face-median-slow|read-face-sample-slow|read-face-failed' tools/` returns nothing on 2026-12-03.
 
 > **In short.** A read face such as `tillr drain why` must stay read-only and silent, yet it regresses precisely when nobody is calling it. `tillr-drain loop` therefore samples each configured read face on a timer and records the duration as an event, so `tillr-watch` can alert on a slow or broken read face without touching the read face or the watch engine.
 
@@ -222,9 +222,9 @@ None of these is an owner ruling; the owner may overturn any of them.
 
 | ID | Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
-| <a id="D-RFT1"></a>`D-RFT1` | Measure read-face duration with a bounded, single-flight sampler inside `tillr-drain loop`, recorded as a `drain.read-face-timing` event. Rejected: the face recording itself, the Observatory's route timings, a separate process, waiting on [OQ-GW2](./general-agent-watch.md#OQ-GW2). | 2026-11-24 | [§2](#2-who-measures-and-why-not-the-face-itself-or-the-observatory) | No |
-| <a id="D-RFT2"></a>`D-RFT2` | Run the sampler outside the scheduling pass and every store transaction; resolve sibling binaries; start `30s` after the loop, wait `5m` after each cycle; count standard output, cap standard error at 4 KiB; a `10m` deadlock ceiling only; write nothing when interrupted by shutdown. | 2026-11-24 | [§3.1](#31-execution-isolation-and-concurrency-d-rft2) | No |
-| <a id="D-RFT3"></a>`D-RFT3` | Register `drain.read-face-timing` with the fields of [§3.2](#32-the-event-drainread-face-timing-d-rft3), the median computed over the twelve newest successful samples for the face. | 2026-11-24 | [§3.2](#32-the-event-drainread-face-timing-d-rft3) | No |
-| <a id="D-RFT4"></a>`D-RFT4` | Ship three rules grouped by face: median drift, single-sample outlier, and failure, with no remedies. | 2026-11-24 | [§4.3](#43-the-rules-d-rft4) | No |
-| <a id="D-RFT5"></a>`D-RFT5` | Never guess a threshold: compute both from at least 24 live successful samples by the formulas of [§4.2](#42-measure-then-set-the-threshold-d-rft4-d-rft5), and record the distribution in the rule file. | 2026-11-24 | [§4.2](#42-measure-then-set-the-threshold-d-rft4-d-rft5) | No |
-| <a id="D-RFT6"></a>`D-RFT6` | Build in two slices: the producer, then, after the baseline window, the calibrated rules. | 2026-11-24 | [§5.1](#51-two-slices-d-rft6) | No |
+| <a id="D-RFT1"></a>`D-RFT1` | Measure read-face duration with a bounded, single-flight sampler inside `tillr-drain loop`, recorded as a `drain.read-face-timing` event. Rejected: the face recording itself, the Observatory's route timings, a separate process, waiting on [OQ-GW2](./general-agent-watch.md#OQ-GW2). | 2026-11-24 | [§2](#2-who-measures-and-why-not-the-face-itself-or-the-observatory) | Yes (`c857afb9`, `rft1`) |
+| <a id="D-RFT2"></a>`D-RFT2` | Run the sampler outside the scheduling pass and every store transaction; resolve sibling binaries; start `30s` after the loop, wait `5m` after each cycle; count standard output, cap standard error at 4 KiB; a `10m` deadlock ceiling only; write nothing when interrupted by shutdown. | 2026-11-24 | [§3.1](#31-execution-isolation-and-concurrency-d-rft2) | Yes (`c857afb9`, `rft1`) |
+| <a id="D-RFT3"></a>`D-RFT3` | Register `drain.read-face-timing` with the fields of [§3.2](#32-the-event-drainread-face-timing-d-rft3), the median computed over the twelve newest successful samples for the face. | 2026-11-24 | [§3.2](#32-the-event-drainread-face-timing-d-rft3) | Yes (`c857afb9`, `rft1`) |
+| <a id="D-RFT4"></a>`D-RFT4` | Ship three rules grouped by face: median drift, single-sample outlier, and failure, with no remedies. | 2026-11-24 | [§4.3](#43-the-rules-d-rft4) | No (pending `rft2`) |
+| <a id="D-RFT5"></a>`D-RFT5` | Never guess a threshold: compute both from at least 24 live successful samples by the formulas of [§4.2](#42-measure-then-set-the-threshold-d-rft4-d-rft5), and record the distribution in the rule file. | 2026-11-24 | [§4.2](#42-measure-then-set-the-threshold-d-rft4-d-rft5) | No (pending `rft2`) |
+| <a id="D-RFT6"></a>`D-RFT6` | Build in two slices: the producer, then, after the baseline window, the calibrated rules. | 2026-11-24 | [§5.1](#51-two-slices-d-rft6) | Partial (Slice 1 built in `c857afb9`, `rft1`; Slice 2 pending `rft2`) |
