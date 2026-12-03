@@ -14,7 +14,7 @@ vantage:
 # tillr is a core of queues and graphs, and landing changes in Git is one charter on top of it — implementation plan
 
 **Design:** [`tillr-core-and-git-landing.md`](./tillr-core-and-git-landing.md)
-**Design stamped at:** `118f07b5e147349681e01fa06c8e4bff0e50f29b`
+**Design stamped at:** `c25f69d7ce24cf9fd54213208a973df3ded552a9`
 
 **Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`cg1` through `cg5`), item identifier, seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-CG1`](./tillr-core-and-git-landing.md#decision-ledger)–[`D-CG10`](./tillr-core-and-git-landing.md#decision-ledger)) translating [Section 8.5 of the parent design](./tillr-core-and-git-landing.md#85-the-unbuilt-units). Every question in [`tillr-core-and-git-landing.md`](./tillr-core-and-git-landing.md) is settled, so all five tasks carry `Waits on questions: none` and are immediately dispatchable. Downstream charter extensions (per-kind lifecycles and owner handoffs, non-landing `release-run` / `evaluator_slot` / `TakePlainBoundary`, and moving `git-landing` post-worker steps into item-graph nodes) belong to the sibling designs mapped in [Section 7 of the parent design](./tillr-core-and-git-landing.md#7-where-follow-up-charter-and-non-landing-gaps-live) and are not duplicated here.
 
