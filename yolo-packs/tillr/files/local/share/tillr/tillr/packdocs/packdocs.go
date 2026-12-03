@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr/modules"
 )
 
 const (
@@ -22,20 +24,7 @@ const (
 )
 
 // MirroredModules lists the modules that `just pack-sync` mirrors.
-var MirroredModules = []string{
-	"tillr",
-	"tillr-cli",
-	"tillr-drain",
-	"tillr-gate",
-	"tillr-item",
-	"tillr-land",
-	"tillr-run",
-	"tillr-store",
-	"tillr-view",
-	"tillr-watch",
-	"tillr-trace",
-	"tillr-roll",
-}
+var MirroredModules = modules.Mirrored()
 
 var (
 	inlineLinkRe    = regexp.MustCompile(`\]\(([^)\s]+)\)`)

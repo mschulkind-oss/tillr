@@ -12,31 +12,15 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/mschulkind-oss/tillr/modules"
 )
 
-// Modules lists the eight binary modules whose READMEs are checked.
-var Modules = []string{
-	"tillr-cli",
-	"tillr-drain",
-	"tillr-gate",
-	"tillr-item",
-	"tillr-land",
-	"tillr-run",
-	"tillr-store",
-	"tillr-view",
-}
+// Modules lists the core binary modules whose READMEs are checked.
+var Modules = modules.CoreBinaries()
 
 // Binary maps each module directory name to its built binary name.
-var Binary = map[string]string{
-	"tillr-cli":   "tillr",
-	"tillr-drain": "tillr-drain",
-	"tillr-gate":  "tillr-gate",
-	"tillr-item":  "tillr-item",
-	"tillr-land":  "tillr-land",
-	"tillr-run":   "tillr-run",
-	"tillr-store": "tillr-store",
-	"tillr-view":  "tillr-view",
-}
+var Binary = modules.CoreBinaryMap()
 
 // Nouns lists the seven nouns the tillr dispatcher forwards.
 var Nouns = []string{"store", "item", "land", "drain", "run", "gate", "view"}

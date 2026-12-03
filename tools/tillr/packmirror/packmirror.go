@@ -15,6 +15,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr/modules"
 )
 
 const (
@@ -38,10 +40,7 @@ var (
 	LoopAdapter = filepath.Join(LoopModule, LoopModule)
 
 	// Shipped lists all shipped modules, including shared libraries and source-only modules.
-	Shipped = []string{
-		"tillr", "tillr-cli", "tillr-drain", "tillr-gate", "tillr-item", "tillr-land",
-		"tillr-run", "tillr-store", "tillr-view", "tillr-watch", "tillr-trace", "tillr-roll",
-	}
+	Shipped = modules.Mirrored()
 
 	linkRe     = regexp.MustCompile(`\]\(([^)\s]+)\)`)
 	absoluteRe = regexp.MustCompile(`^(?:[a-z][a-z0-9+.-]*:|/|#)`)

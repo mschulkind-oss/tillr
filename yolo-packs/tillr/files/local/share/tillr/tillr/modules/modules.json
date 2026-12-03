@@ -1,0 +1,73 @@
+{
+  "modules": [
+    {
+      "name": "tillr",
+      "mirrored": true,
+      "source_only": true
+    },
+    {
+      "name": "tillr-cli",
+      "binary": "tillr",
+      "mirrored": true,
+      "core_binary": true,
+      "source_only": true
+    },
+    {
+      "name": "tillr-drain",
+      "binary": "tillr-drain",
+      "mirrored": true,
+      "core_binary": true
+    },
+    {
+      "name": "tillr-gate",
+      "binary": "tillr-gate",
+      "mirrored": true,
+      "core_binary": true
+    },
+    {
+      "name": "tillr-item",
+      "binary": "tillr-item",
+      "mirrored": true,
+      "core_binary": true
+    },
+    {
+      "name": "tillr-land",
+      "binary": "tillr-land",
+      "mirrored": true,
+      "core_binary": true
+    },
+    {
+      "name": "tillr-run",
+      "binary": "tillr-run",
+      "mirrored": true,
+      "core_binary": true
+    },
+    {
+      "name": "tillr-store",
+      "binary": "tillr-store",
+      "mirrored": true,
+      "core_binary": true
+    },
+    {
+      "name": "tillr-view",
+      "binary": "tillr-view",
+      "mirrored": true,
+      "core_binary": true
+    },
+    {
+      "name": "tillr-watch",
+      "binary": "tillr-watch",
+      "mirrored": true
+    },
+    {
+      "name": "tillr-trace",
+      "binary": "tillr-trace",
+      "mirrored": true
+    },
+    {
+      "name": "tillr-roll",
+      "mirrored": true,
+      "source_only": true
+    }
+  ]
+}

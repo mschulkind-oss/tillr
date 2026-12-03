@@ -16,28 +16,16 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr/modules"
 	"github.com/mschulkind-oss/tillr/packdocs"
 	"github.com/mschulkind-oss/tillr/packmirror"
 )
 
 // Modules lists every module that ships, in the order the pack's `files` tree carries them.
-var Modules = []string{
-	"tillr",
-	"tillr-cli",
-	"tillr-drain",
-	"tillr-gate",
-	"tillr-item",
-	"tillr-land",
-	"tillr-run",
-	"tillr-store",
-	"tillr-view",
-	"tillr-watch",
-	"tillr-trace",
-	"tillr-roll",
-}
+var Modules = modules.Mirrored()
 
 // SourceOnlyModules lists modules that ship without a PATH launcher.
-var SourceOnlyModules = []string{"tillr", "tillr-cli", "tillr-roll"}
+var SourceOnlyModules = modules.SourceOnly()
 
 // ProgramModules maps PATH binary name to the module that builds it.
 var ProgramModules = buildProgramModules()

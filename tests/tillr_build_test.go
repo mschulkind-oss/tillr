@@ -10,9 +10,31 @@ import (
 	"testing"
 )
 
-var buildModules = []string{
-	"tillr-cli", "tillr-drain", "tillr-gate", "tillr-item",
-	"tillr-land", "tillr-run", "tillr-store", "tillr-view",
+func loadBuildModules(t *testing.T, repoRoot string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "tools", "tillr", "modules", "modules.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest struct {
+		Modules []struct {
+			Name       string `json:"name"`
+			CoreBinary bool   `json:"core_binary"`
+		} `json:"modules"`
+	}
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, m := range manifest.Modules {
+		if m.CoreBinary {
+			out = append(out, m.Name)
+		}
+	}
+	if len(out) == 0 {
+		t.Fatal("modules.json yielded no core_binary modules")
+	}
+	return out
 }
 
 type greenBuildFixture struct {
@@ -23,6 +45,7 @@ type greenBuildFixture struct {
 	out      string
 	env      []string
 	green    string
+	modules  []string
 }
 
 func newGreenBuildFixture(t *testing.T) *greenBuildFixture {
@@ -87,6 +110,7 @@ func newGreenBuildFixture(t *testing.T) *greenBuildFixture {
 		root:     root,
 		out:      out,
 		env:      env,
+		modules:  loadBuildModules(t, repoRoot),
 	}
 	f.git("init", "-q", "-b", "main")
 	buildGoBytes, err := os.ReadFile(filepath.Join(repoRoot, "tools", "tillr-drain", "drain", "build.go"))
@@ -106,7 +130,7 @@ func newGreenBuildFixture(t *testing.T) *greenBuildFixture {
 		}
 		_ = os.WriteFile(filepath.Join(buildstampDir, name), data, 0o644)
 	}
-	for _, mod := range buildModules {
+	for _, mod := range f.modules {
 		modDir := filepath.Join(root, "tools", mod)
 		if err := os.MkdirAll(modDir, 0o755); err != nil {
 			t.Fatal(err)
@@ -164,18 +188,50 @@ func (f *greenBuildFixture) build(extraEnv ...string) (int, string) {
 	return code, string(out)
 }
 
+func TestLoadBuildModules(t *testing.T) {
+	t.Parallel()
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	repoRoot := wd
+	if filepath.Base(repoRoot) == "tests" {
+		repoRoot = filepath.Dir(repoRoot)
+	}
+	mods := loadBuildModules(t, repoRoot)
+	if len(mods) == 0 {
+		t.Fatal("loadBuildModules returned no modules")
+	}
+	seen := make(map[string]bool, len(mods))
+	for _, mod := range mods {
+		if !strings.HasPrefix(mod, "tillr-") {
+			t.Fatalf("unexpected build module %q", mod)
+		}
+		if seen[mod] {
+			t.Fatalf("duplicate build module %q", mod)
+		}
+		seen[mod] = true
+		if _, err := os.Stat(filepath.Join(repoRoot, "tools", mod, "go.mod")); err != nil {
+			t.Fatalf("build module %q missing go.mod: %v", mod, err)
+		}
+		if _, err := os.Stat(filepath.Join(repoRoot, "tools", mod, "main.go")); err != nil {
+			t.Fatalf("build module %q missing main.go: %v", mod, err)
+		}
+	}
+}
+
 func TestBuildUsesGreenNotTipOrDirtySources(t *testing.T) {
 	t.Parallel()
 	f := newGreenBuildFixture(t)
 	f.git("update-ref", "refs/tillr/green", f.green)
-	for _, mod := range buildModules {
+	for _, mod := range f.modules {
 		p := filepath.Join(f.root, "tools", mod, "main.go")
 		raw, _ := os.ReadFile(p)
 		_ = os.WriteFile(p, bytes.ReplaceAll(raw, []byte("older"), []byte("newer")), 0o644)
 	}
 	f.git("add", ".")
 	f.git("commit", "-qm", "newer programs")
-	for _, mod := range buildModules {
+	for _, mod := range f.modules {
 		p := filepath.Join(f.root, "tools", mod, "main.go")
 		raw, _ := os.ReadFile(p)
 		_ = os.WriteFile(p, bytes.ReplaceAll(raw, []byte("newer"), []byte("dirty")), 0o644)
@@ -189,7 +245,7 @@ func TestBuildUsesGreenNotTipOrDirtySources(t *testing.T) {
 	if f.git("status", "--porcelain") != before || f.git("rev-parse", "HEAD") != tip || f.git("rev-parse", "refs/tillr/green") != f.green {
 		t.Fatal("repo state changed")
 	}
-	for _, mod := range buildModules {
+	for _, mod := range f.modules {
 		name := mod
 		if mod == "tillr-cli" {
 			name = "tillr"
@@ -268,7 +324,7 @@ func TestFailedBuildPreservesExistingPrograms(t *testing.T) {
 	f.git("update-ref", "refs/tillr/green", f.git("rev-parse", "HEAD"))
 	binDir := filepath.Join(f.out, "bin")
 	_ = os.MkdirAll(binDir, 0o755)
-	for _, mod := range buildModules {
+	for _, mod := range f.modules {
 		name := mod
 		if mod == "tillr-cli" {
 			name = "tillr"
@@ -325,7 +381,7 @@ func TestLegacyGreenPreservesVCSAndPlannerGuard(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("legacy build failed (%d): %s", code, out)
 	}
-	for _, mod := range buildModules {
+	for _, mod := range f.modules {
 		name := mod
 		if mod == "tillr-cli" {
 			name = "tillr"
