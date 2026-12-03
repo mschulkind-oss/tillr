@@ -606,13 +606,24 @@ func (l *Loop) betweenNodeRebaseTrunkGreen(ctx context.Context, decision *Decisi
 		return false, err
 	}
 	worktree := l.laneTarget(decision.LaneID)
-	headBefore, err := l.revParse(ctx, worktree, "HEAD")
-	if err != nil {
-		return false, err
-	}
 	prevRunID := decision.NodeStartRunID
 	if spec != nil && spec.PreviousRunID != "" {
 		prevRunID = spec.PreviousRunID
+	}
+	restoredMissing := false
+	if _, statErr := os.Stat(filepath.Join(worktree, ".git")); os.IsNotExist(statErr) {
+		fresh, err := l.restageMissingWorktreeForBetweenNodeRebase(ctx, decision, spec, laneDir, worktree, prevRunID, tg)
+		if err != nil {
+			return false, err
+		}
+		if fresh {
+			return false, nil
+		}
+		restoredMissing = true
+	}
+	headBefore, err := l.revParse(ctx, worktree, "HEAD")
+	if err != nil {
+		return false, err
 	}
 	cand := Candidate{
 		ItemID:   decision.ItemID,
@@ -653,31 +664,108 @@ func (l *Loop) betweenNodeRebaseTrunkGreen(ctx context.Context, decision *Decisi
 	if err != nil {
 		return false, err
 	}
-	if err := os.WriteFile(filepath.Join(laneDir, ItemBaseSHAFile), []byte(tg.TargetSHA+"\n"), 0o644); err != nil {
-		return false, Externalf("recording lane %s's item base: %v", decision.LaneID, err)
-	}
-	if err := os.WriteFile(filepath.Join(laneDir, BaseSHAFile), []byte(newHead+"\n"), 0o644); err != nil {
-		return false, Externalf("recording lane %s's node base: %v", decision.LaneID, err)
-	}
-	if prevRunID != "" {
-		runDir := RunDir(l.cfg.Root, prevRunID)
-		if info, statErr := os.Stat(runDir); statErr == nil && info.IsDir() {
-			if err := os.WriteFile(filepath.Join(runDir, ItemBaseSHAFile), []byte(tg.TargetSHA+"\n"), 0o644); err != nil {
-				return false, Externalf("recording run %s's item base: %v", prevRunID, err)
-			}
-			if err := os.WriteFile(filepath.Join(runDir, BaseSHAFile), []byte(newHead+"\n"), 0o644); err != nil {
-				return false, Externalf("recording run %s's node base: %v", prevRunID, err)
-			}
-		}
+	if err := l.recordBetweenNodeBaseFiles(laneDir, decision.LaneID, prevRunID, tg.TargetSHA, newHead); err != nil {
+		return false, err
 	}
 	decision.NodeBaseSHA = newHead
 	if spec != nil {
 		spec.ItemBaseSHA = tg.TargetSHA
 		spec.BaseSHA = newHead
+		if restoredMissing {
+			spec.Continue = true
+			spec.KeptHeadSHA = ""
+			spec.KeptItemBaseSHA = ""
+		}
 		spec.BaseAdvanceNote = fmt.Sprintf("Base advanced: rebased prior node work from %s onto %s (%s) before staging this node; node base is %s.",
 			shortSHA(itemBase), shortSHA(tg.TargetSHA), tg.State, shortSHA(newHead))
 	}
 	l.reportf("loop: rebased %s between nodes onto %s (%s, node base %s)\n",
 		decision.ItemID, shortSHA(tg.TargetSHA), tg.State, shortSHA(newHead))
 	return false, nil
+}
+
+func (l *Loop) recordBetweenNodeBaseFiles(laneDir, laneID, prevRunID, itemBaseSHA, nodeBaseSHA string) error {
+	if err := os.WriteFile(filepath.Join(laneDir, ItemBaseSHAFile), []byte(itemBaseSHA+"\n"), 0o644); err != nil {
+		return Externalf("recording lane %s's item base: %v", laneID, err)
+	}
+	if err := os.WriteFile(filepath.Join(laneDir, BaseSHAFile), []byte(nodeBaseSHA+"\n"), 0o644); err != nil {
+		return Externalf("recording lane %s's node base: %v", laneID, err)
+	}
+	if prevRunID != "" {
+		runDir := RunDir(l.cfg.Root, prevRunID)
+		if info, statErr := os.Stat(runDir); statErr == nil && info.IsDir() {
+			if err := os.WriteFile(filepath.Join(runDir, ItemBaseSHAFile), []byte(itemBaseSHA+"\n"), 0o644); err != nil {
+				return Externalf("recording run %s's item base: %v", prevRunID, err)
+			}
+			if err := os.WriteFile(filepath.Join(runDir, BaseSHAFile), []byte(nodeBaseSHA+"\n"), 0o644); err != nil {
+				return Externalf("recording run %s's node base: %v", prevRunID, err)
+			}
+		}
+	}
+	return nil
+}
+
+// restageMissingWorktreeForBetweenNodeRebase recovers when a lane worktree's .git
+// is absent (for example after LRU worktree GC deleted a held lane's worktree).
+// When a prior candidate commit can be resolved, it restores the worktree at that
+// commit so betweenNodeRebaseTrunkGreen can rebase it onto tg.TargetSHA. Otherwise
+// it stages a fresh worktree directly at tg.TargetSHA and returns fresh=true.
+func (l *Loop) restageMissingWorktreeForBetweenNodeRebase(ctx context.Context, decision *Decision, spec *StageSpec, laneDir, worktree, prevRunID string, tg trunkgreen.Status) (bool, error) {
+	var candidates []string
+	if spec != nil && spec.KeptHeadSHA != "" {
+		candidates = append(candidates, spec.KeptHeadSHA)
+	}
+	if decision.ItemID != "" {
+		candidates = append(candidates, itemPinRef(decision.ItemID))
+	}
+	if decision.NodeBaseSHA != "" {
+		candidates = append(candidates, decision.NodeBaseSHA)
+	}
+	if prevRunID != "" {
+		candidates = append(candidates, "refs/tillr/runs/"+prevRunID)
+	}
+	var restoreHead string
+	for _, ref := range candidates {
+		sha, err := l.revParse(ctx, l.cfg.Root, ref+"^{commit}")
+		if err == nil && sha != "" {
+			restoreHead = sha
+			break
+		}
+	}
+	stager := &LaneStager{Root: l.cfg.Root, Store: l.cfg.Store, LaneRoot: l.cfg.LaneRoot, Now: l.cfg.Now}
+	if restoreHead != "" {
+		if err := stager.ensureWorktree(ctx, StageSpec{
+			LaneID:  decision.LaneID,
+			ItemID:  decision.ItemID,
+			BaseSHA: restoreHead,
+		}, laneDir, worktree); err != nil {
+			return false, err
+		}
+		l.reportf("loop: restored missing worktree for %s at %s before between-node rebase\n",
+			decision.ItemID, shortSHA(restoreHead))
+		return false, nil
+	}
+	if err := stager.ensureWorktree(ctx, StageSpec{
+		LaneID:  decision.LaneID,
+		ItemID:  decision.ItemID,
+		BaseSHA: tg.TargetSHA,
+	}, laneDir, worktree); err != nil {
+		return false, err
+	}
+	if err := l.recordBetweenNodeBaseFiles(laneDir, decision.LaneID, prevRunID, tg.TargetSHA, tg.TargetSHA); err != nil {
+		return false, err
+	}
+	decision.NodeBaseSHA = tg.TargetSHA
+	if spec != nil {
+		spec.ItemBaseSHA = tg.TargetSHA
+		spec.BaseSHA = tg.TargetSHA
+		spec.KeptHeadSHA = ""
+		spec.KeptItemBaseSHA = ""
+		spec.Continue = false
+		spec.BaseAdvanceNote = fmt.Sprintf("Base advanced: re-staged fresh worktree at %s (%s) after missing lane worktree during between-node rebase.",
+			shortSHA(tg.TargetSHA), tg.State)
+	}
+	l.reportf("loop: re-staged fresh worktree for %s at %s (%s) after missing worktree during between-node rebase\n",
+		decision.ItemID, shortSHA(tg.TargetSHA), tg.State)
+	return true, nil
 }

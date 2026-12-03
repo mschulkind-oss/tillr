@@ -2921,19 +2921,22 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			if request.SessionTurn && decision.Returned != nil && decision.Returned.WorkerSession != nil && decision.Returned.WorkerSession.HeadSHA != "" {
 				expectedHead = decision.Returned.WorkerSession.HeadSHA
 			}
-			if expectedHead != "" {
-				if l.cfg.ItemWorktrees && !isPoolLaneName(decision.LaneID) {
-					if _, statErr := os.Stat(l.lanePath(decision.LaneID)); os.IsNotExist(statErr) {
-						itemBase := expectedHead
-						if l.cfg.Store != "" {
-							if base, baseErr := l.pendingItemBase(ctx, request.ItemID); baseErr == nil && base != "" {
-								itemBase = base
-							}
+			if expectedHead != "" && l.laneForkTarget(decision.LaneID) == "" {
+				if _, statErr := os.Stat(filepath.Join(l.lanePath(decision.LaneID), ".git")); os.IsNotExist(statErr) {
+					itemBase := expectedHead
+					if l.cfg.Store != "" {
+						if base, baseErr := l.pendingItemBase(ctx, request.ItemID); baseErr == nil && base != "" {
+							itemBase = base
 						}
-						spec.KeptHeadSHA = expectedHead
-						spec.KeptItemBaseSHA = itemBase
-						spec.Continue = false
 					}
+					if itemBase == expectedHead {
+						if laneItemBase := l.laneFile(decision.LaneID, ItemBaseSHAFile); laneItemBase != "" {
+							itemBase = laneItemBase
+						}
+					}
+					spec.KeptHeadSHA = expectedHead
+					spec.KeptItemBaseSHA = itemBase
+					spec.Continue = false
 				}
 			}
 			if spec.Continue && expectedHead != "" {

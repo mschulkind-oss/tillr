@@ -534,3 +534,222 @@ func TestMidNodeLaneRebasePreservesExactNodeWriteScope(t *testing.T) {
 		t.Fatalf("expected clean node write_scope check on Ck'..HEAD, got escape=%q err=%v", escape, err)
 	}
 }
+
+func TestStageDispatchesBetweenNodeRebaseRecoversMissingWorktree(t *testing.T) {
+	t.Run("deleted-worktree-after-cleared-stage-failed", func(t *testing.T) {
+		ctx := context.Background()
+		f, l, _, c, oldBase, report := ordinaryCandidateFixture(t)
+		l.cfg.ItemWorktrees = true
+
+		wf := &Workflow{
+			Name: "two-piece", Version: 1,
+			Stages: []WorkflowStage{
+				{ID: "piece1", Kind: "agent", Seat: "build", Access: "write", WriteScope: WorkflowScope{Paths: []string{"piece1.txt"}}},
+				{ID: "piece2", Kind: "agent", Seat: "build", Access: "write", WriteScope: WorkflowScope{Paths: []string{"piece2.txt"}}},
+			},
+		}
+		laneDir := l.laneDirPath(c.LaneID)
+		target := l.laneTarget(c.LaneID)
+
+		// Node 0 commits piece1.txt on oldBase and pins the item head.
+		writeForkFile(t, filepath.Join(target, "piece1.txt"), "piece 1\n")
+		runGit(t, target, "add", "piece1.txt")
+		runGit(t, target, "commit", "-qm", "feat: piece 1")
+		p1Head := runGit(t, target, "rev-parse", "HEAD")
+		runGit(t, f.root, "update-ref", itemPinRef(c.ItemID), p1Head)
+
+		// Trunk advances and trunk-green.json records green-advanced.
+		writeForkFile(t, filepath.Join(f.root, "trunk.txt"), "trunk\n")
+		runGit(t, f.root, "add", "trunk.txt")
+		runGit(t, f.root, "commit", "-qm", "fix: trunk repair")
+		targetSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+
+		if _, wrote, err := trunkgreen.WriteMonotonic(ctx, f.root, laneDir, trunkgreen.Status{
+			State:         trunkgreen.StateGreenAdvanced,
+			StagedBaseSHA: oldBase,
+			TargetSHA:     targetSHA,
+			GreenSHA:      targetSHA,
+			UpdatedAt:     time.Now().UTC().Format(time.RFC3339),
+		}); err != nil || !wrote {
+			t.Fatalf("WriteMonotonic: wrote=%v err=%v", wrote, err)
+		}
+
+		// Record a stage-failed fault on between-node rebase, then clear it.
+		d := Decision{
+			Action:         ActionDispatch,
+			ItemID:         c.ItemID,
+			LaneID:         c.LaneID,
+			Workflow:       wf,
+			NodeIndex:      1,
+			NodeBaseSHA:    p1Head,
+			NodeStartRunID: c.RunID,
+			Attempt:        2,
+			RunRequest: &run.Request{
+				RunID:      c.RunID,
+				ItemID:     c.ItemID,
+				LaneID:     c.LaneID,
+				Backend:    "fixture",
+				WorkingDir: WorktreeDir,
+				Command:    []string{"true"},
+			},
+		}
+		if err := l.holdStageFailed(ctx, d, "between-node rebase", Externalf("prior between-node rebase failure")); err != nil {
+			t.Fatalf("holdStageFailed: %v", err)
+		}
+		var faultSeq int64
+		fixtureRead(t, f, func(r *store.Reader) error {
+			faults, err := ReadItemFaults(r)
+			if err != nil {
+				return err
+			}
+			fault, ok := faults[c.ItemID]
+			if !ok || fault.Reason != ReasonStageFailed {
+				t.Fatalf("expected active stage-failed fault, got (%v, %+v)", ok, fault)
+			}
+			faultSeq = fault.Seq
+			return nil
+		})
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			return ClearItemFault(tx, c.ItemID, faultSeq, time.Now().UTC())
+		})
+
+		// Simulate LRU worktree GC deleting the worktree directory while held.
+		if err := os.RemoveAll(target); err != nil {
+			t.Fatalf("RemoveAll(%s): %v", target, err)
+		}
+		if _, statErr := os.Stat(target); !os.IsNotExist(statErr) {
+			t.Fatalf("expected worktree %s deleted, stat err=%v", target, statErr)
+		}
+
+		l.cfg.Stage = &LaneStager{
+			Root:     f.root,
+			Store:    l.cfg.Store,
+			LaneRoot: l.cfg.LaneRoot,
+			Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"),
+			Now:      l.cfg.Now,
+		}
+
+		staged, err := l.stageDispatches(ctx, []Decision{d}, targetSHA, &LoopResult{})
+		if err != nil {
+			t.Fatalf("stageDispatches: %v\n%s", err, report.String())
+		}
+		if len(staged) != 1 {
+			t.Fatalf("staged = %d, want 1\n%s", len(staged), report.String())
+		}
+		fixtureRead(t, f, func(r *store.Reader) error {
+			faults, err := ReadItemFaults(r)
+			if err != nil {
+				return err
+			}
+			if fault, ok := faults[c.ItemID]; ok {
+				t.Fatalf("unexpected item fault after recovery: %+v", fault)
+			}
+			return nil
+		})
+		if _, statErr := os.Stat(filepath.Join(target, ".git")); statErr != nil {
+			t.Fatalf("expected restored worktree .git at %s: %v", target, statErr)
+		}
+		if _, statErr := os.Stat(filepath.Join(target, "piece1.txt")); statErr != nil {
+			t.Fatalf("expected piece1.txt in restored rebased worktree: %v", statErr)
+		}
+		if _, statErr := os.Stat(filepath.Join(target, "trunk.txt")); statErr != nil {
+			t.Fatalf("expected trunk.txt in restored rebased worktree: %v", statErr)
+		}
+		newHead := runGit(t, target, "rev-parse", "HEAD")
+		if staged[0].NodeBaseSHA != newHead || newHead == p1Head || newHead == targetSHA {
+			t.Fatalf("staged NodeBaseSHA = %s (HEAD=%s), want rebased C1' distinct from %s and %s", staged[0].NodeBaseSHA, newHead, p1Head, targetSHA)
+		}
+		if got := l.laneFile(c.LaneID, ItemBaseSHAFile); got != targetSHA {
+			t.Fatalf("ItemBaseSHAFile = %s, want %s", got, targetSHA)
+		}
+		if got := l.laneFile(c.LaneID, BaseSHAFile); got != newHead {
+			t.Fatalf("BaseSHAFile = %s, want %s", got, newHead)
+		}
+		briefRaw, err := os.ReadFile(filepath.Join(laneDir, BriefFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		brief := string(briefRaw)
+		if !strings.Contains(brief, "- **Base sha:** "+newHead) {
+			t.Fatalf("brief missing updated Base sha %s:\n%s", newHead, brief)
+		}
+		if !strings.Contains(brief, "Base advanced:") {
+			t.Fatalf("brief missing Base advanced note:\n%s", brief)
+		}
+	})
+
+	t.Run("missing-git-fresh-worktree-fallback-for-evaluator", func(t *testing.T) {
+		ctx := context.Background()
+		f, l, _, c, oldBase, report := ordinaryCandidateFixture(t)
+
+		wf := &Workflow{
+			Name: "two-piece-eval", Version: 1,
+			Stages: []WorkflowStage{
+				{ID: "piece1", Kind: "agent", Seat: "build", Access: "write"},
+				{ID: "verify", Kind: "agent", Seat: "verify", Access: "write"},
+			},
+		}
+		laneDir := l.laneDirPath(c.LaneID)
+		target := l.laneTarget(c.LaneID)
+
+		writeForkFile(t, filepath.Join(f.root, "trunk.txt"), "trunk\n")
+		runGit(t, f.root, "add", "trunk.txt")
+		runGit(t, f.root, "commit", "-qm", "fix: trunk repair")
+		targetSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+
+		if _, wrote, err := trunkgreen.WriteMonotonic(ctx, f.root, laneDir, trunkgreen.Status{
+			State:         trunkgreen.StateGreenAdvanced,
+			StagedBaseSHA: oldBase,
+			TargetSHA:     targetSHA,
+			GreenSHA:      targetSHA,
+			UpdatedAt:     time.Now().UTC().Format(time.RFC3339),
+		}); err != nil || !wrote {
+			t.Fatalf("WriteMonotonic: wrote=%v err=%v", wrote, err)
+		}
+
+		// Replace worktree with an empty directory lacking .git and no prior unlanded commits.
+		runGit(t, f.root, "update-ref", "refs/heads/"+LaneBranch(l.cfg.LaneRoot, c.LaneID), oldBase)
+		if err := os.RemoveAll(target); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(target, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		d := Decision{
+			Action:    ActionDispatch,
+			ItemID:    c.ItemID,
+			LaneID:    c.LaneID,
+			Workflow:  wf,
+			NodeIndex: 1,
+			Attempt:   2,
+			RunRequest: &run.Request{
+				RunID:      c.RunID,
+				ItemID:     c.ItemID,
+				LaneID:     c.LaneID,
+				Backend:    "fixture",
+				WorkingDir: WorktreeDir,
+				Command:    []string{"true"},
+			},
+		}
+		staged, err := l.stageDispatches(ctx, []Decision{d}, targetSHA, &LoopResult{})
+		if err != nil {
+			t.Fatalf("stageDispatches: %v\n%s", err, report.String())
+		}
+		if len(staged) != 1 {
+			t.Fatalf("staged = %d, want 1\n%s", len(staged), report.String())
+		}
+		if _, statErr := os.Stat(filepath.Join(target, ".git")); statErr != nil {
+			t.Fatalf("expected fresh worktree .git at %s: %v", target, statErr)
+		}
+		if got := runGit(t, target, "rev-parse", "HEAD"); got != targetSHA {
+			t.Fatalf("fresh worktree HEAD = %s, want %s", got, targetSHA)
+		}
+		if got := l.laneFile(c.LaneID, ItemBaseSHAFile); got != targetSHA {
+			t.Fatalf("ItemBaseSHAFile = %s, want %s", got, targetSHA)
+		}
+		if got := l.laneFile(c.LaneID, BaseSHAFile); got != targetSHA {
+			t.Fatalf("BaseSHAFile = %s, want %s", got, targetSHA)
+		}
+	})
+}
