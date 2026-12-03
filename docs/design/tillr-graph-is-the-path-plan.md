@@ -1,0 +1,276 @@
+---
+title: "The item graph is the whole path, and one pure function decides what comes next — implementation plan"
+status: accepted
+stage: DECIDED
+updated: 2026-12-03
+planning-actions: none
+depends-on:
+  - tillr-graph-is-the-path.md
+  - tillr-storage-plan.md
+  - tillr-early-design-landing-plan.md
+summary: "Surveyed at commit 05286fd8: ahead-of-migration Slices 1–5 of Section 13 (running-agent limit, item-owned worktrees, worktree bounds, Observatory Running work view, per-writer checkouts and join), Section 12 drain-rule precursors, tools/tillr/graphstore (tillr-storage-plan.md t3), and tillr-landing-call-plan.md (BUILT) are on HEAD. Remaining unbuilt work is cut into 18 single-commit tasks: gp0a–gp0b (D-GP18 undeclared-at-tip gate refusal handling) and gp1–gp15, gp17 (Section 13 Migration Steps 1–15 and 17); Step 16 is owned by tillr-storage-plan.md (t5–t7) and pre-graph early design landing by tillr-early-design-landing-plan.md (el1–el6)."
+---
+
+# The item graph is the whole path, and one pure function decides what comes next — implementation plan
+
+**Design:** [`tillr-graph-is-the-path.md`](./tillr-graph-is-the-path.md)
+**Design stamped at:** `d8e1566830588deb8814b688668221ccbd3714ff`
+**Tree surveyed at:** `05286fd8` (2026-12-03)
+
+In [`tillr-graph-is-the-path.md`](./tillr-graph-is-the-path.md), [`OQ-GP1`](./tillr-graph-is-the-path.md#OQ-GP1), [`OQ-GP3`](./tillr-graph-is-the-path.md#OQ-GP3) through [`OQ-GP7`](./tillr-graph-is-the-path.md#OQ-GP7), [`R-GP1`](./tillr-graph-is-the-path.md#R-GP1), and [`R-GP2`](./tillr-graph-is-the-path.md#R-GP2) are **owner rulings** (with [`OQ-GP2`](./tillr-graph-is-the-path.md#OQ-GP2) closed as superseded by [`tillr-storage.md`](./tillr-storage.md)). [`D-GP1`](./tillr-graph-is-the-path.md#decision-ledger) through [`D-GP20`](./tillr-graph-is-the-path.md#D-GP20), together with the task cuts, package boundaries, and internal interfaces in this plan, are **designer engineering decisions**, which the owner may overturn.
+
+## Ground truth on HEAD (`05286fd8`)
+
+- **Ahead-of-migration Slices 1–5 ([Section 13](./tillr-graph-is-the-path.md#13-migration-order)) are built:**
+  - Slice 1: running-agent limit (`D-VO6`, `--max-agents`, [`tools/tillr-drain/drain/running_agents_test.go`](../../tools/tillr-drain/drain/running_agents_test.go), [`tools/tillr-drain/drain/live_scale.go`](../../tools/tillr-drain/drain/live_scale.go)).
+  - Slice 2: item-owned worktrees and branch pins (`D-VO5`, [`R-GP2`](./tillr-graph-is-the-path.md#R-GP2)).
+  - Slice 3: idle item worktree count and disk bounds (`D-VO10`).
+  - Slice 4: Observatory Running work view and node-level execution records (`D-VO3`, `D-VO16`, [`tools/tillr-view/`](../../tools/tillr-view/)).
+  - Slice 5: per-node writer checkouts (`refs/tillr/item-nodes/<item-id>/<node-key>`), optional `WorkflowPiece.After` DAG ordering, idempotent `FencePaths` `just pack-sync` companion derivation, in-process `kind: "join"` merges, and `<join-id>-reconcile` splicing ([`D-GP16`](./tillr-graph-is-the-path.md#D-GP16), [`D-GP17`](./tillr-graph-is-the-path.md#D-GP17), [`D-GP19`](./tillr-graph-is-the-path.md#D-GP19), [`D-GP20`](./tillr-graph-is-the-path.md#D-GP20)).
+- **Section 12 drain-rule precursors are built:** `auto_revert` ([`OQ-GP1`](./tillr-graph-is-the-path.md#OQ-GP1)), `pass-inherited` / `trunk-already-red` waiting rule with no red cap ([`OQ-GP7`](./tillr-graph-is-the-path.md#OQ-GP7)), `repeatedEnding` comparison ([`D-GP11`](./tillr-graph-is-the-path.md#decision-ledger)), and gate refusal return to the producing session (R4).
+- **`tools/tillr/graphstore` is built ([`tillr-storage-plan.md`](./tillr-storage-plan.md) Task `t3`):** [`tools/tillr/graphstore/`](../../tools/tillr/graphstore/) implements the narrow Section 6 `Store` interface, pure [Section 4.3](./tillr-graph-is-the-path.md#43-what-the-store-refuses) fog-of-war refusal checks, SQLite storage over `tools/tillr/store`, and the `storetest` conformance suite ready for Step 3 cutover.
+- **Landing call design is built:** [`tillr-landing-call-plan.md`](./tillr-landing-call-plan.md) is at `stage: BUILT`.
+- **Owned by sibling companion plans (not duplicated here):**
+  - **Section 13 Step 16** (storage backend swap S3/S4 behind `graphstore`) is owned by [`tillr-storage-plan.md`](./tillr-storage-plan.md) (`t5`–`t7`, waiting on [`tillr-storage.md#OQ-TS1`](./tillr-storage.md#OQ-TS1) and [`tillr-storage.md#OQ-TS3`](./tillr-storage.md#OQ-TS3)).
+  - **Pre-graph early design landing** (`document_paths`, `landings.kind`, `internal/earlycut`, conflict-design on the item branch, and pre-graph owner-question cuts) is owned by [`tillr-early-design-landing-plan.md`](./tillr-early-design-landing-plan.md) (`el1`–`el6`). Tasks `gp14` and `gp17` in this plan wire `cut` and `owner question` as graph nodes and policy-function rules (rows 13, 23–27) atop `internal/earlycut`.
+
+## Standing architecture and mirror rules
+
+- **Drain architecture (`TestArchitecture` in [`tools/tillr-drain/architecture_test.go`](../../tools/tillr-drain/architecture_test.go)):** Every task touching `tools/tillr-drain` must run `go -C tools/tillr-drain test . -run '^TestArchitecture$'` before finishing. `drainAllowlist` freezes non-test domain `.go` files in `tools/tillr-drain/drain/` — place new domain packages under `tools/tillr-drain/internal/<pkg>/` with a valid `// tillr-arch: layer=<N> imports=<csv>` `doc.go`, keep `*_bridge.go` / `*_aliases.go` wrappers to at most 10 lines, and respect `struct Loop` ceilings (`maxLoopFields = 159`, `maxLoopMutexes = 26`).
+- **Formatting and pack mirror:** For every task touching `tools/tillr*` or `config/tillr/workflows/`, stage new files first, run `just format`, then run `just pack-sync` and include `yolo-packs/tillr/files/local/share/tillr/` in the same commit.
+- **No subprocess `uvx` under `go test`:** Any test touching sync or question state injects a stub `QuestionsCmd` or `vantage.ParseIndex`.
+
+## Tasks
+
+### Task gp0a: Handle gate refusals where all failing checks are undeclared at the trunk tip
+
+Implement the first slice of [`D-GP18`](./tillr-graph-is-the-path.md#D-GP18) in [`tools/tillr-drain/drain/trunk.go`](../../tools/tillr-drain/drain/trunk.go) and gate-refusal handling: when a gate run ends refused and every failing check is no longer declared in `tools/gate/checks/` at the trunk tip commit (read from the tip commit without a checkout, keeping ordinary refusals when tip equals base, the declaration directory cannot be read at tip, or a failing id cannot be matched to a declaration), lead the refusal with the cause message naming the removed check, tip, and base, rebase the lane onto the tip via `moveLaneOntoTip` (staying on base and noting a rebase conflict if one occurs), attach the check output below, and file no fixer. Add a test beside `TestAGateFailureRedOnlyOnAnOldBaseFilesNoFixer` in [`tools/tillr-drain/drain/trunk_ext_test.go`](../../tools/tillr-drain/drain/trunk_ext_test.go). Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** none
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./drain -run 'TestAGateFailureRedOnlyOnAnOldBaseFilesNoFixer|TestGateRefusalCheckRemovedAtTip'`
+- **Criteria:**
+  - **c1:** When every failing check of a gate refusal is absent from `tools/gate/checks/` on the trunk tip commit (and tip differs from base with a readable tip declaration directory), the refusal leads with the exact `D-GP18` cause sentence naming the check, tip, and base, appends the check output as evidence, and files no trunk fixer and no hold.
+  - **c2:** The loop rebases the lane onto the trunk tip via `moveLaneOntoTip` and appends the tip-rebase continuation sentence (or leaves the lane on its base and notes the conflict when `moveLaneOntoTip` conflicts).
+  - **c3:** Doubt (tip equal to base, unreadable tip check directory, or unmatched failing id) keeps the ordinary refusal; `TestAGateFailureRedOnlyOnAnOldBaseFilesNoFixer`, the new test in `tools/tillr-drain/drain/trunk_ext_test.go`, `TestArchitecture`, and `just pack-sync` pass.
+
+### Task gp0b: Handle mixed gate refusals with both undeclared-at-tip and still-declared checks
+
+Implement the second slice of [`D-GP18`](./tillr-graph-is-the-path.md#D-GP18) in [`tools/tillr-drain/drain/trunk.go`](../../tools/tillr-drain/drain/trunk.go) and gate-refusal handling: when a gate refusal has both failing checks no longer declared at the trunk tip and failing checks still declared at the tip, separate the two groups in the refusal message (naming those the trunk no longer has apart from those "still declared at the trunk tip and this change's to fix"), rebase onto the tip via `moveLaneOntoTip`, and file no fixer for checks absent at the tip. Add a mixed-case test in [`tools/tillr-drain/drain/trunk_ext_test.go`](../../tools/tillr-drain/drain/trunk_ext_test.go). Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** gp0a
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./drain -run 'TestGateRefusalCheckRemovedAtTip|TestGateRefusalMixedTipChecks'`
+- **Criteria:**
+  - **c1:** A gate refusal with both undeclared-at-tip and still-declared-at-tip failing checks names the two groups apart in the refusal text, labeling the still-declared checks as "still declared at the trunk tip and this change's to fix".
+  - **c2:** No fixer is filed for the undeclared-at-tip checks, `moveLaneOntoTip` advances the lane onto the tip when clean, and the mixed-case test in `tools/tillr-drain/drain/trunk_ext_test.go`, `TestArchitecture`, and `just pack-sync` pass.
+
+### Task gp1: Run every item on the graph executor via one-node template and delete the single-run path
+
+Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 1: create `config/tillr/workflows/single-worker@v1.json` (a one-node `work` workflow template), default every item without an explicit workflow to `single-worker@v1` in [`tools/tillr-drain/`](../../tools/tillr-drain/), and delete the legacy single-run dispatch/settlement path beside the graph executor ([Section 12.5](./tillr-graph-is-the-path.md#125-what-is-reused)). Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** none
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./workflow/... && go -C tools/tillr-drain test ./drain -run 'TestSingleWorkerGraph|TestWorkflow'`
+- **Criteria:**
+  - **c1:** `config/tillr/workflows/single-worker@v1.json` exists, passes workflow lint, and expands into a single `work` node for items that name no workflow and whose seat has no other default.
+  - **c2:** Every item admitted to `tillr-drain` executes through the graph executor (`single-worker@v1` or its explicit workflow), and the legacy single-run path beside the graph executor is deleted.
+  - **c3:** Existing workflow tests, new single-worker graph execution tests, `TestArchitecture`, and `just pack-sync` pass.
+
+### Task gp2: Record stated node endings and separate exception logging from endings
+
+Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 2 across [`tools/tillr-run/`](../../tools/tillr-run/), [`tools/tillr-drain/`](../../tools/tillr-drain/), and [`tools/tillr/graphstore/`](../../tools/tillr/graphstore/): enforce the closed cause list per node kind ([Section 3.1](./tillr-graph-is-the-path.md#31-node-kinds), [Section 3.3](./tillr-graph-is-the-path.md#33-endings)), read endings from structured adapter records (`land`/`obstacle` tool calls or `footer` capability, never log-tail inference, mapping silent exits to `missing-output` and check refusals to `refused-by-check`), and record process interruptions, stalls, and loop stops as exception records on the same node rather than endings or counts ([Section 3.6](./tillr-graph-is-the-path.md#36-events-and-exceptions)). Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** gp1
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr test ./graphstore/... && go -C tools/tillr-run test ./... && go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./drain -run 'TestStatedEnding|TestExceptionRecord'`
+- **Criteria:**
+  - **c1:** Every node ending is validated against its kind's closed cause list from [Section 3.1](./tillr-graph-is-the-path.md#31-node-kinds), with structured adapter records (never log-tail regexes) supplying `submitted`, `objection` (requiring next actor and anchor/id/evidence), `backend-closed`, `missing-output`, and `refused-by-check`.
+  - **c2:** Killed, stopped, or stalled processes record an exception entry against the running node without writing an ending or incrementing any retry count, and crash recovery resumes the same node under the same node identity.
+  - **c3:** Unit and drain tests cover all ending causes and exception-vs-event separation; `TestArchitecture` and `just pack-sync` pass.
+
+### Task gp3: Wire the pure policy function and `tools/tillr/graphstore` fog-of-war checks into the drain
+
+Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 3: create `tools/tillr-drain/internal/graphpolicy/` (with `doc.go` `// tillr-arch:` header, isolated from the existing stateful backend seat-policy package) implementing the pure `policy(item graph, facts) -> (transformation, waits)` function ([Section 5](./tillr-graph-is-the-path.md#5-the-policy-function)) with closed `facts` ([Section 5.2](./tillr-graph-is-the-path.md#52-permitted-facts)), derived waits with named movers, and initial routing reproducing the drain's current rules; wire `tillr-drain` graph state writes through [`tools/tillr/graphstore/`](../../tools/tillr/graphstore/) with [Section 4.3](./tillr-graph-is-the-path.md#43-what-the-store-refuses) fog-of-war checks; and import pre-Step-3 recorded runs as done nodes in order ([Section 13](./tillr-graph-is-the-path.md#13-migration-order)). Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** gp2
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr test ./graphstore/... && go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... && go -C tools/tillr-drain test ./drain -run 'TestPolicyIntegration|TestImportLegacyRuns'`
+- **Criteria:**
+  - **c1:** `tools/tillr-drain/internal/graphpolicy` defines the pure, total, idempotent `Evaluate(graph, facts) (Transformation, []Wait)` function reading only the item graph and permitted `Facts` (refusing clock, content hashes, trunk tip triggers, run counts, or policy file contents), with every wait naming a mover.
+  - **c2:** All graph state mutations in `tillr-drain` flow through `tools/tillr/graphstore`, recording rule premises on added fog nodes and enforcing all ten [Section 4.3](./tillr-graph-is-the-path.md#43-what-the-store-refuses) checks; pre-Step-3 runs import cleanly as done nodes.
+  - **c3:** Pure table tests verify purity, idempotence, and wait-mover totality; integration tests, `TestArchitecture`, and `just pack-sync` pass.
+
+### Task gp4: Record `take-in`, `gate run`, and `land attempt` as graph nodes
+
+Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 4: model `take-in`, `gate run`, and `land attempt` as first-class command node kinds ([Section 3.1](./tillr-graph-is-the-path.md#31-node-kinds), [Section 3.7](./tillr-graph-is-the-path.md#37-the-item-branch-and-the-latest-trunk)) added in fog by the policy function after `submitted` / `clean` / `pass` endings (rule rows 4 and 8) and claimed/settled through [`tools/tillr/graphstore/`](../../tools/tillr/graphstore/) with their stated endings (`clean`/`conflict`, `pass`/`refused`, `landed`/`conflict`). Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** gp3
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... && go -C tools/tillr-drain test ./drain -run 'TestTakeInGateLandNodes'`
+- **Criteria:**
+  - **c1:** When the trunk moved since an item branch's last take-in, the policy function schedules a `take-in` node before a work, rewrite, triage, design answer, judge, or gate node claims, recording `clean` (with new head) or `conflict` (with paths).
+  - **c2:** `gate run` (`pass` / `refused`) and `land attempt` (`landed` / `conflict`) execute and record as graph nodes in `tools/tillr/graphstore` with execution data attached directly to each node (`R-GP1`).
+  - **c3:** Drain tests verify end-to-end node recording for `take-in -> gate run -> land attempt`, `TestArchitecture` passes, and `just pack-sync` is clean.
+
+### Task gp5: Route landing and take-in conflicts back to the producer via policy rule row 11
+
+Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 5: route `take-in` and `land attempt` `conflict` endings in `tools/tillr-drain/internal/graphpolicy/` via rule row 11 ([Section 5.3](./tillr-graph-is-the-path.md#53-the-starting-rule-table)) — resuming the session that last wrote the conflicting paths on the latest trunk (delivered as the answer to an open `land` call where supported) — and delete legacy conflict-fix routing and `conflict-exhausted` holds in [`tools/tillr-drain/`](../../tools/tillr-drain/). Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** gp4
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... && go -C tools/tillr-drain test ./drain -run 'TestConflictReturnToProducer'`
+- **Criteria:**
+  - **c1:** Policy rule row 11 transforms a `conflict` ending on `take-in` or `land attempt` into a `resume` node for the producer session that last wrote the conflicting paths on the latest trunk.
+  - **c2:** Legacy conflict-fix routing and count-based conflict exhaustion paths are deleted from `tools/tillr-drain/drain/`.
+  - **c3:** Tests verify both `take-in` and `land attempt` conflicts return to the producer uncounted, `TestArchitecture` passes, and `just pack-sync` is clean.
+
+### Task gp6: Make prose `rewrite` a graph node and keep definition edits on the item branch
+
+Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 6: implement policy rule row 2 ([Section 5.3](./tillr-graph-is-the-path.md#53-the-starting-rule-table)) so items with intake prose findings start with a `rewrite` node on a cheap seat followed by the item's template, store branch-revised item definitions in [`tools/tillr/graphstore/`](../../tools/tillr/graphstore/) keyed by the revising node ([`D-GP9`](./tillr-graph-is-the-path.md#decision-ledger), R11), and delete standalone rewrite-item creation. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** gp4
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr test ./graphstore/... && go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... && go -C tools/tillr-drain test ./drain -run 'TestRewriteNode|TestDefinitionOnBranch'`
+- **Criteria:**
+  - **c1:** Rule row 2 adds a `rewrite` node ahead of the item's template when intake reports prose findings, and standalone rewrite items are no longer created.
+  - **c2:** Edits to the item's block or design document by `rewrite` (or `triage`/`design answer`) commit on the item branch and update the item's definition-in-force in `graphstore` for downstream briefs, judge, and gate while keeping trunk sync definitions distinct (`D-GP9`).
+  - **c3:** Tests verify prose rewrite execution and definition-in-force precedence, `TestArchitecture` passes, and `just pack-sync` is clean.
+
+### Task gp7: Route gate refusals back to the producer via policy rule row 9 and retire legacy refusal routing
+
+Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 7: route `gate run` `refused` endings (and `refused-by-check` / `missing-output` endings via rule rows 5 and 6) in `tools/tillr-drain/internal/graphpolicy/` via rule row 9 ([Section 5.3](./tillr-graph-is-the-path.md#53-the-starting-rule-table)) back to the producing session with the gate's output (delivered as the result of the open `land` call where supported), uncounted (R4), and delete the legacy drain-rule gate-refusal routing path in [`tools/tillr-drain/drain/`](../../tools/tillr-drain/drain/). Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** gp4
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... && go -C tools/tillr-drain test ./drain -run 'TestGateRefusalPolicyRow9'`
+- **Criteria:**
+  - **c1:** Policy rule rows 5, 6, and 9 add an uncounted `resume` of the producing session with the check/gate output (and handle `D-GP18` undeclared-at-tip checks cleanly through `take-in` / refusal formatting).
+  - **c2:** Legacy non-graph gate-refusal routing and one-continuation count logic are removed from `tools/tillr-drain/drain/`.
+  - **c3:** Tests verify uncounted gate refusal return to the producer across multiple cycles, `TestArchitecture` passes, and `just pack-sync` is clean.
+
+### Task gp8: Route design objections to a `design answer` node on the item branch and back
+
+Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 8: route `objection` endings naming `design` in `tools/tillr-drain/internal/graphpolicy/` via rule row 12 ([Section 5.3](./tillr-graph-is-the-path.md#53-the-starting-rule-table)) to a `design answer` node starting at the objector's head and forking the document's last designer session, and when `design answer` ends `answered`, resume the objector from the design's branch commit without resetting the worktree or discarding the warm session ([`D-GP9`](./tillr-graph-is-the-path.md#decision-ledger)). Delete the legacy design-conflict replacement path. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** gp6
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... && go -C tools/tillr-drain test ./drain -run 'TestDesignAnswerNode'`
+- **Criteria:**
+  - **c1:** Rule row 12 transforms a design-bound `objection` into a `design answer` node on the item branch (forking the document's designer session) and, on `answered`, adds a `resume` of the objector from the designer's branch commit.
+  - **c2:** Legacy design-conflict trunk-landing + fresh-worker-reset routing is deleted from `tools/tillr-drain/drain/`.
+  - **c3:** Tests verify objector session preservation and branch-commit continuation, `TestArchitecture` passes, and `just pack-sync` is clean.
+
+### Task gp9: Implement `backend move`, identical-repeat diagnosis, and delete legacy count/hash/hold/failover paths
+
+Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 9: implement policy rule rows 16–18 (`backend-closed` -> `backend move` or wait naming backend + reopening; closed-backend or unavailable-session `resume` in fog -> wait or `backend move` reading transcript) and row 19 (`D-GP11` identical-repeat detection over cause and normalized evidence key across the full chain -> `design answer` diagnosis that must give a distinct instruction or object to owner/tooling) in `tools/tillr-drain/internal/graphpolicy/`, and delete all remaining legacy count, hash re-admission, hold-vocabulary, and failover-budget paths in [`tools/tillr-drain/`](../../tools/tillr-drain/) ([Section 7](./tillr-graph-is-the-path.md#7-what-stops-repetition), [Section 12.4](./tillr-graph-is-the-path.md#124-audit-findings)). Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** gp5, gp7, gp8
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... && go -C tools/tillr-drain test ./drain -run 'TestBackendMove|TestIdenticalRepeatDiagnosis'`
+- **Criteria:**
+  - **c1:** Rule rows 16–18 handle `backend-closed` and unavailable sessions by emitting `backend move` nodes or derived waits naming the backend and its reopening time, with zero failover count limits.
+  - **c2:** Rule row 19 detects identical repeats (cause + normalized evidence key matching any earlier ending in the chain, including `join` conflicts) and routes to a `design answer` diagnosis node whose repeated instruction is refused as `missing-output`.
+  - **c3:** Legacy attempt counts, whole-input hash re-admission, hold-vocabulary states, and failover-budget paths are deleted from `tools/tillr-drain/drain/`; tests, `TestArchitecture`, and `just pack-sync` pass.
+
+### Task gp10: Make `judge` and `triage` graph nodes
+
+Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 10: implement policy rule rows 3 and 7 ([Section 5.3](./tillr-graph-is-the-path.md#53-the-starting-rule-table)) in `tools/tillr-drain/internal/graphpolicy/` and [`tools/tillr-drain/`](../../tools/tillr-drain/) so undeclared items start with a `triage` node before their template (committing the declaration on the item branch), `judge` runs as a read-only graph node before `gate run` when requested (`pass` -> `gate run`, `fail` -> `resume` producer with findings), and the legacy judge bracket that swaps the lane's brief and session is deleted. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** gp4
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... && go -C tools/tillr-drain test ./drain -run 'TestJudgeNode|TestTriageNode'`
+- **Criteria:**
+  - **c1:** Rule row 3 adds a `triage` node before the template when no document declares the item, and `triage` records its declaration on the item branch.
+  - **c2:** Rule row 7 schedules a read-only `judge` node with its own run and session, routing `pass` to `gate run` and `fail` to a `resume` of the producer, and the legacy judge bracket is deleted.
+  - **c3:** Tests verify both `triage` and `judge` node lifecycles, `TestArchitecture` passes, and `just pack-sync` is clean.
+
+### Task gp11: Render the whole-life item graph in `tools/tillr-view/`
+
+Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 11 in [`tools/tillr-view/`](../../tools/tillr-view/): update the Observatory API and UI to render the whole-life item graph from [`tools/tillr/graphstore/`](../../tools/tillr/graphstore/) per [Section 11](./tillr-graph-is-the-path.md#11-the-view) — top-level "Needs you" (open owner questions only) and "Draining" (ordered by spend, largest first), causal node layout with `resumes` chains and parallel writers feeding `join`, per-node execution records, fog nodes with their adding rule, derived waits with movers, exception marks, graph revision history, and definition-in-force vs trunk diff. Run `just format` and `just pack-sync`.
+
+- **After:** gp4
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-view test ./...`
+- **Criteria:**
+  - **c1:** Top-level Observatory lists split cleanly into "Needs you" (only items with unanswered `owner question` nodes) and "Draining" (all other unfinished items, ordered by spend descending), with single-node items rendered as a one-node graph.
+  - **c2:** Item detail (`/api/v1/items/{id}` and `#/item/<id>`) renders causal nodes, `resumes` chains, parallel branches + `join`, per-node execution records, fog nodes with adding rules, derived waits with movers, exception counts/records, revision history, and branch-revised definition vs trunk definition.
+  - **c3:** `tools/tillr-view` Go and frontend tests pass, and `just pack-sync` is clean.
+
+### Task gp12: Move trunk `proof`, bisection, waiting rule, revert, and mechanic to graph nodes and add the trunk panel
+
+Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 12 across [`tools/tillr-drain/`](../../tools/tillr-drain/), [`tools/tillr-land/`](../../tools/tillr-land/), and [`tools/tillr-view/`](../../tools/tillr-view/): schedule queue-level `proof` nodes ([Section 8.2](./tillr-graph-is-the-path.md#82-proof-and-a-red-trunk)) ahead of unstarted items' first nodes (resuming interrupted proofs with remembered check results as exceptions), run bisection `proof` nodes to attribute red checks or mark `wrong judge` / disable flaky checks, execute auto-revert (`land attempt` with no model) and rule row 22 producer resume (plus mechanic item creation when revert is unsafe/insufficient), implement the waiting rule and `pass-inherited` via `graphstore` trunk facts, delete remaining red-cap code in `tools/tillr-land`, and add the [Section 8.2](./tillr-graph-is-the-path.md#82-proof-and-a-red-trunk) trunk panel to `tools/tillr-view/`. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** gp4
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-land test ./... && go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./drain -run 'TestProofNode|TestBisectProof|TestRevertAndMechanic' && go -C tools/tillr-view test ./...`
+- **Criteria:**
+  - **c1:** Queue-level `proof` nodes schedule on unproven tips ahead of new items' first nodes, resume on interruption without marking red, and bisect between the green pointer and red tip to attribute landings, detect `wrong judge`, or disable contradicted flaky checks.
+  - **c2:** Auto-revert runs as a model-free `land attempt` node triggering rule row 22 producer resume; mechanics file only when revert is unsafe or ineffective; red-cap code in `tools/tillr-land` is deleted and the waiting rule reads `graphstore` trunk facts.
+  - **c3:** `tools/tillr-view/` renders the trunk panel (green pointer, unproven/red landings, running proof checks, red attribution/remedy, waiting and bypassed candidates, and red duration history); tests, `TestArchitecture`, and `just pack-sync` pass.
+
+### Task gp13: Hoist subagents as observed (L1/L2) and dispatched (L3) nodes
+
+Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 13 ([Section 9](./tillr-graph-is-the-path.md#9-subagent-hoisting), [`D-GP12`](./tillr-graph-is-the-path.md#decision-ledger), [`OQ-GP5`](./tillr-graph-is-the-path.md#OQ-GP5), [`R-GP1`](./tillr-graph-is-the-path.md#R-GP1)) across [`tools/tillr-run/`](../../tools/tillr-run/), [`tools/tillr-drain/`](../../tools/tillr-drain/), and [`tools/tillr-view/`](../../tools/tillr-view/): first implement L1/L2 observed child nodes (`within` edge, foreground tool-call records and async pi-subagents status/event files) shown on the item page without routing or `input` edges, then implement L3 dispatched child nodes (policy rule row 21) for `pi` `scout` and writer roles — staging parallel dispatched child writers in `NodePinRef` per-node checkouts reconverging at `join` ([Section 3.8](./tillr-graph-is-the-path.md#38-concurrent-writers-checkouts-and-the-join)) and forbidding write access on children of read-only parents ([Section 4.3](./tillr-graph-is-the-path.md#43-what-the-store-refuses) row 9). Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** gp3
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-run test ./... && go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./drain -run 'TestObservedChild|TestDispatchedChild|TestParallelChildWritersJoin' && go -C tools/tillr-view test ./...`
+- **Criteria:**
+  - **c1:** Foreground and async `pi` subagents record as L1/L2 observed `hoisted child` nodes with `within` edges (and harnesses without child reporting render "children: cannot be known" in `tools/tillr-view`), never acting as `input` producers or rule triggers.
+  - **c2:** Dispatched `hoisted child` nodes (L3, rule row 21) are scheduled by tillr on `pi` for scouts and writers, enforcing read-only parent write refusal (Section 4.3 row 9) and staging parallel dispatched child writers in per-node checkouts reconverging at `join` before the parent resumes.
+  - **c3:** Tests cover L1/L2 observation, L3 dispatch, read-only enforcement, and parallel child writer `join`; `TestArchitecture` and `just pack-sync` pass.
+
+### Task gp14: Wire `cut`, early question landing, and `owner question` as graph nodes
+
+Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 14 atop `tools/tillr-drain/internal/earlycut/` ([`tillr-early-design-landing-plan.md`](./tillr-early-design-landing-plan.md) `el1`–`el5`): model `cut` and `owner question` as graph node kinds ([Section 3.1](./tillr-graph-is-the-path.md#31-node-kinds)) in `tools/tillr-drain/internal/graphpolicy/` and [`tools/tillr-drain/`](../../tools/tillr-drain/), implementing rule rows 13, 23, 24, and 25 ([Section 5.3](./tillr-graph-is-the-path.md#53-the-starting-rule-table)) so an owner-bound objection creates `cut -> gate run -> land attempt -> owner question` (or `owner question` directly on `empty`), routes cut gate refusals and cut conflicts back to the document-writing producer, surfaces `owner question` in "Needs you", and resumes the objector with the committed trunk answer after `take-in`. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** gp8
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... && go -C tools/tillr-drain test ./drain -run 'TestCutNode|TestOwnerQuestionNode'`
+- **Criteria:**
+  - **c1:** Policy rule rows 13 and 23–25 create and route `cut` (`cut`, `empty`, `conflict`), `gate run` (no take-in, no judge), `land attempt` (`early`), and `owner question` (`answered`) nodes over `internal/earlycut`.
+  - **c2:** An item enters "Needs you" only once its `owner question` node is ready/active (after early landing or `empty`), and an answered question committed on the trunk triggers `take-in` and resumes the objector with the answer text.
+  - **c3:** Tests verify the full `objection(owner) -> cut -> gate -> land -> owner question -> take-in -> resume` graph lifecycle, `TestArchitecture` passes, and `just pack-sync` is clean.
+
+### Task gp15: Add the queue planner (mechanical inter-item edges and `queue plan` node)
+
+Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 15 ([Section 8.1](./tillr-graph-is-the-path.md#81-the-queue-planner), [`D-GP13`](./tillr-graph-is-the-path.md#decision-ledger), [`OQ-GP4`](./tillr-graph-is-the-path.md#OQ-GP4)): create `tools/tillr-drain/internal/queueplan/` (with `doc.go` `// tillr-arch:` header) implementing the pure mechanical inter-item edge function (authored dependencies, cross-item objections, design-answer affected items, filed defect items) and the event-triggered `queue plan` node (cross-item conflict, item-naming objection, or owner request — never at intake or on a timer), enforcing read/write bounds (no node edits, no cancelling running work, no cycles, premise-checked edges) via [`tools/tillr/graphstore/`](../../tools/tillr/graphstore/). Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** gp9
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr test ./graphstore/... && go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/queueplan/... && go -C tools/tillr-drain test ./drain -run 'TestQueuePlan'`
+- **Criteria:**
+  - **c1:** `tools/tillr-drain/internal/queueplan` derives mechanical inter-item `after` edges purely from definitions in force and queue facts without using path lists.
+  - **c2:** `queue plan` nodes trigger only on cross-item events (never at intake or on a timer), constrain only future claims, and `graphstore` refuses any proposal that touches item nodes, edits definitions, drops authored edges, or creates cycles.
+  - **c3:** Unit and drain tests verify mechanical edges, event triggers, and refusal of out-of-bounds proposals; `TestArchitecture` and `just pack-sync` pass.
+
+### Task gp17: Cut and early-land every design answer's changed documents via graph nodes
+
+Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 17 ([`OQ-GP6`](./tillr-graph-is-the-path.md#OQ-GP6), R11): implement policy rule rows 26 and 27 ([Section 5.3](./tillr-graph-is-the-path.md#53-the-starting-rule-table)) in `tools/tillr-drain/internal/graphpolicy/` and [`tools/tillr-drain/`](../../tools/tillr-drain/) so every `design answer` node ending `answered` on a build item triggers an asynchronous `cut -> gate run -> land attempt` (`early`) chain for its changed documents without holding the objector's `resume` (row 12), serializing cuts per item, cancelling unstarted cuts on final submission, and routing cut repairs/reverts (row 22) without delaying active build work. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** gp14
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... && go -C tools/tillr-drain test ./drain -run 'TestDesignAnswerEarlyCutGraph'`
+- **Criteria:**
+  - **c1:** Policy rule rows 26 and 27 schedule `cut -> gate run -> land attempt` (`early`) when a `design answer` ends `answered` with changed `document_paths`, while releasing the objector's `resume` (row 12) immediately in parallel.
+  - **c2:** At most one cut gates/lands per item at a time, unstarted cuts cancel when the deliverable submits, and gate refusals, conflicts, or reverts (row 22) on an early cut route back to the designer session without interrupting a running writer.
+  - **c3:** Tests verify parallel objector resume + early cut, sequential cut serialization, and row 22 revert recovery; `TestArchitecture` and `just pack-sync` pass.
