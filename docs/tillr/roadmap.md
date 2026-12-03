@@ -342,17 +342,17 @@ person who did not need to be asked.
     taker inside tillr, `refs/tillr/ended/<run>` ends without hand deletion, and lane saves bound
     untracked files before Git hashes them. Ten slices of the first design wait on no question.
 
-32. [RAM-backed `/tmp` for tillr's workspace, with `/tmp` use measured and shrunk to fit](../design/workspace-tmpfs-scratch.md):
-    bound each check and run to a short private `/tmp` directory, compile one stripped test binary
-    per sharded Go package, disable Node's `/tmp/node-compile-cache` in ephemeral runs, stop
-    leaking notify `.sock.lock` files, and watch ten-lane `/tmp` occupancy against a `2 GiB`
-    ceiling on `drain.tmp-usage`. Tasks `s1`–`s6` in the
-    [companion plan](../design/workspace-tmpfs-scratch-plan.md) are built on `main` (`123f510c`,
-    `2e3c666b`, `70c72ed2`, `1a172b7f`, `de8990ce`, `aab7689f`, `a247b891`, `cd69eafc`,
-    `9a010977`) after [`OQ-WT1`](../design/workspace-tmpfs-scratch.md#OQ-WT1) and
-    [`OQ-WT2`](../design/workspace-tmpfs-scratch.md#OQ-WT2) settled on Option A under the
+32. [RAM-backed `/tmp` for tillr's workspace, with `/tmp` use measured and shrunk to fit](../reference/workspace-tmpfs-scratch.md):
+    built and graduated to reference. Bounds each check and run to a short private `/tmp`
+    directory, compiles one stripped test binary per sharded Go package, disables Node's
+    `/tmp/node-compile-cache` in ephemeral runs, stops leaking notify `.sock.lock` files, moves
+    ephemeral check and suite scratch off workspace btrfs with bounded failure-artifact
+    preservation, and watches ten-lane `/tmp` occupancy against a `2 GiB` ceiling on
+    `drain.tmp-usage` (`123f510c`, `2e3c666b`, `70c72ed2`, `1a172b7f`, `de8990ce`, `aab7689f`,
+    `a247b891`, `cd69eafc`, `9a010977`; [`OQ-WT1`](../reference/workspace-tmpfs-scratch.md#OQ-WT1)
+    and [`OQ-WT2`](../reference/workspace-tmpfs-scratch.md#OQ-WT2) settled on Option A under the
     open-question gate; enabling `ephemeral_storage = "tmpfs"` waits on the separate repository's
-    `yolo-jail.toml`.
+    `yolo-jail.toml`).
 
 33. [Convergence](../design/tillr-convergence.md): a cold machine rebuilds the queue from the
     documents, drains it and shows every stopped item with the act that moves it.

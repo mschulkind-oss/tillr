@@ -11,7 +11,7 @@ next: "Build D-LPW1 through D-LPW3 across tools/tillr-drain/internal/storelog, t
 depends-on:
   - ./tillr-watch.md#D-TW45
   - ./tillr-storage.md
-  - ./workspace-tmpfs-scratch.md
+  - ../reference/workspace-tmpfs-scratch.md
 vantage:
   status-chip: true
 ---
@@ -22,7 +22,7 @@ vantage:
 **Date:** 2026-11-30
 **Status:** In Review — verified at `80bd11ff698a`. [`D-LPW1`](#D-LPW1) through [`D-LPW3`](#D-LPW3) are not built yet (`rg -n 'WriteBytes|write_bytes' tools/tillr-drain/internal/storelog tools/tillr-watch/internal/wire` returns nothing; `rg -n 'temp_store' tools/tillr/store` returns nothing).
 **Needs your ruling:** None — the [Decision Ledger](#decision-ledger) holds three designer's decisions ([`D-LPW1`](#D-LPW1), [`D-LPW2`](#D-LPW2), [`D-LPW3`](#D-LPW3)) answering an operator request, which the owner may overturn.
-**Reads with:** [`tillr-watch.md`](./tillr-watch.md) ([`D-TW45`](./tillr-watch.md#D-TW45), the `drain.loop-pass` pass record), [`tillr-storage.md`](./tillr-storage.md) (usage faults and the SQLite store), [`workspace-tmpfs-scratch.md`](./workspace-tmpfs-scratch.md) (disk versus RAM-backed scratch), [`tillr-store-contention.md`](../reference/tillr-store-contention.md), and [the store's own reference](../../tools/tillr-store/README.md).
+**Reads with:** [`tillr-watch.md`](./tillr-watch.md) ([`D-TW45`](./tillr-watch.md#D-TW45), the `drain.loop-pass` pass record), [`tillr-storage.md`](./tillr-storage.md) (usage faults and the SQLite store), [`workspace-tmpfs-scratch.md`](../reference/workspace-tmpfs-scratch.md) (disk versus RAM-backed scratch), [`tillr-store-contention.md`](../reference/tillr-store-contention.md), and [the store's own reference](../../tools/tillr-store/README.md).
 
 ---
 

@@ -8,7 +8,7 @@ depends-on:
   - landing-principles.md
   - ../reference/gate-test-capacity.md
   - gate-test-caching.md
-  - workspace-tmpfs-scratch.md
+  - ../reference/workspace-tmpfs-scratch.md
   - ../reference/fast-gate-tillr-drain-options.md
 summary: "Repeatable Linux scheduler and subprocess measurements separate processor wait from processor work in go-affected and change-checks-test, trace the commits that grew both checks, and specify five check-preserving build tasks that return the fast gate median under 40 seconds."
 ---
@@ -243,7 +243,7 @@ before selection:
   Tasks `gc4`–`gc7` of [`gate-test-caching-plan.md`](./gate-test-caching-plan.md) wait on open
   rulings [`OQ-GC1`](./gate-test-caching.md#OQ-GC1)–[`OQ-GC5`](./gate-test-caching.md#OQ-GC5)
   (Landlock read sandboxing and shared cross-worktree verdict storage),
-  and Task `s4` of [`workspace-tmpfs-scratch-plan.md`](./workspace-tmpfs-scratch-plan.md) strips
+  and [`workspace-tmpfs-scratch.md`](../reference/workspace-tmpfs-scratch.md#2-shrunk-build-shard-and-test-footprints) strips
   and deduplicates links in `tools/tillr-gate/shards` and `tools/gate/go_build.go` without touching
   `tools/tillr-gate/goaffected` or `tools/gate/change_checks_test.go`. None of the five tasks below
   waits on an open question or duplicates `s4` or `gc4`–`gc7`.
@@ -351,7 +351,7 @@ even ruled.
 | :--- | :--- | :--- |
 | <a id="D-GR15"></a>`D-GR15` | Target runtime budgets and watch for stalls, without adding load-triggered timeouts that convict healthy candidates. | Owner ruling (`2026-11-17`, [`docs/reference/gate.md`](../reference/gate.md#D-GR15)): *"target budgets, watch for stalls, but don't let 'load is high' cause failures that would otherwise finish just fine."* |
 | <a id="D-GR38"></a>`D-GR38` | Keep the pre-merge gate target at ~`40 s` median with continuous performance monitoring. | Owner ruling (`2026-11-21`, [`docs/reference/gate.md`](../reference/gate.md#D-GR38)): *"if you think drain suite selected tests are 40 seconds, let's do that, and monitor how it goes, just make sure we have perf monitoring all over it. 10 seconds was apsirational"* |
-| <a id="R-WT2"></a>`R-WT2` | Shrink `/tmp` binary and scratch churn so `tmpfs`-backed check scratch fits comfortably in RAM. | Owner ruling (`2026-11-24`, [`workspace-tmpfs-scratch.md`](./workspace-tmpfs-scratch.md#11-standing-owner-rulings)): *"when we move to the separate repo, you can set ephemeral storage to tmpfs so we don't destroy btrfs with our /tmp usage and if we shrink /tmp usage enough we won't destroy ram either."* |
+| <a id="R-WT2"></a>`R-WT2` | Shrink `/tmp` binary and scratch churn so `tmpfs`-backed check scratch fits comfortably in RAM. | Owner ruling (`2026-11-24`, [`workspace-tmpfs-scratch.md`](../reference/workspace-tmpfs-scratch.md#R-WT2)): *"when we move to the separate repo, you can set ephemeral storage to tmpfs so we don't destroy btrfs with our /tmp usage and if we shrink /tmp usage enough we won't destroy ram either."* |
 | <a id="R-GC1"></a>`R-GC1` | Optimize gate test execution aggressively wherever soundness is preserved. | Owner ruling (`2026-11-25`, [`gate-test-caching.md`](./gate-test-caching.md#R-GC1)): *"if we know it's correct, we can be just as aggressive as possible."* |
 | <a id="D-GR53"></a>`D-GR53` | Defer `tools/tillr-drain/drain` out of pre-merge `go-affected` into the after-merge trunk proof. | Owner ruling (`2026-11-25`, [`docs/reference/gate.md`](../reference/gate.md#D-GR53)): *"sounds like a good idea. do it"* |
 | <a id="D-GR56"></a>`D-GR56` | Keep `tools/tillr-drain/drain` deferred while collecting runtime evidence ([`OQ-DFG1`](../reference/fast-gate-tillr-drain-options.md#OQ-DFG1) Option C). | Owner ruling (`2026-11-25`, [`fast-gate-tillr-drain-options.md`](../reference/fast-gate-tillr-drain-options.md#OQ-DFG1)): *"ro DFG1, let's stick wiht C. you think it's a good idea and it's not hurting. we'll collect more info and make another deciison in the future."* |
