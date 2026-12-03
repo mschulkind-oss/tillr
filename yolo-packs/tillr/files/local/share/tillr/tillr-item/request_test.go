@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -177,9 +178,9 @@ func TestRequestFaceUsesInstalledWorkflowsWhenRepoHasNone(t *testing.T) {
 	if code != 0 || !strings.Contains(out, `"workflow":"single-worker@v1"`) {
 		t.Fatalf("build request without repo workflows: %d %s", code, out)
 	}
-	// Default design workflow (scouted-design@v1) works with no config/tillr/workflows in root.
+	// Default design workflow (single-worker@v1) works with no config/tillr/workflows in root.
 	code, out = requestRun(t, "Design without repo workflows.\n", "--store", path, "--root", root, "--title", "Installed default design", "--seat", "design")
-	if code != 0 || !strings.Contains(out, `"workflow":"scouted-design@v1"`) {
+	if code != 0 || !strings.Contains(out, `"workflow":"single-worker@v1"`) {
 		t.Fatalf("design request without repo workflows: %d %s", code, out)
 	}
 	var storedWorkflow string
@@ -200,9 +201,8 @@ func TestRequestFaceUsesInstalledWorkflowsWhenRepoHasNone(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(wfDir, "scouted-design@v1.json"), []byte(`{"name":"scouted-design","version":1,"args":{"x":{"type":"strings","most":1}},"stages":[]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	code, out = requestRun(t, "Repo override wins.\n", "--store", path, "--root", root, "--title", "Repo wins", "--seat", "design")
-	if code == 0 || !strings.Contains(out, "workflow-needs-args") {
-		t.Fatalf("expected repo workflow to win and be refused with workflow-needs-args: %d %s", code, out)
+	if rej, ok := item.RejectionOf(item.RequestWorkflowCheck(root, "scouted-design@v1")); !ok || rej.Rule != "workflow-needs-args" {
+		t.Fatalf("expected repo workflow to win and be refused with workflow-needs-args, got %v", item.RequestWorkflowCheck(root, "scouted-design@v1"))
 	}
 }
 

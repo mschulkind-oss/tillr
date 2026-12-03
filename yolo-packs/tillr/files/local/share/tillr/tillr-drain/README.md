@@ -513,8 +513,7 @@ block. The drain runs it like any other item, with these additions:
   `tillr drain retry` on the held run. The retry's text reaches later briefs under
   `## Answered owner questions` or `## Retry reasons`.
 
-`build` requests (and any seat other than `design`) run the built-in `single-worker@v1`, and `design`
-requests run [`scouted-design@v1`](https://github.com/mschulkind-oss/tillr/blob/main/config/tillr/workflows/scouted-design@v1.json).
+`build`, `design`, and other seat requests run the built-in `single-worker@v1`; [`scouted-design@v1`](https://github.com/mschulkind-oss/tillr/blob/main/config/tillr/workflows/scouted-design@v1.json) remains tracked for explicit opt-in and in-flight graphs.
 
 ### Conflict answers
 

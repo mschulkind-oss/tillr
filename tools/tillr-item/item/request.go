@@ -30,7 +30,7 @@ const SingleWorkerWorkflow = "single-worker@v1"
 
 // RequestDefaultWorkflow is the workflow a request runs when the filer names none, by seat.
 var RequestDefaultWorkflow = map[string]string{
-	"design": "scouted-design@v1",
+	"design": SingleWorkerWorkflow,
 	"build":  SingleWorkerWorkflow,
 }
 

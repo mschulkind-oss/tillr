@@ -21,7 +21,7 @@ func requestFace(args []string) (record.Envelope, int) {
 	path := fs.String("store", "", "the store to write")
 	root := fs.String("root", ".", "the repository holding config/tillr/workflows")
 	title := fs.String("title", "", "the item's one-line title")
-	seat := fs.String("seat", "", "optional override of the item's seat (default build); design runs scouted-design@v1, any other seat runs single-worker@v1")
+	seat := fs.String("seat", "", "optional override of the item's seat (default build); requests run single-worker@v1")
 	var paths, checklists, criteria, blockedBy, alerts []string
 	fs.Func("path", "deprecated and ignored: items no longer use an allow-list", func(p string) error {
 		paths = append(paths, p)

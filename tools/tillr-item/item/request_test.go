@@ -93,6 +93,11 @@ var fourRequests = []struct {
 		Title: "Design X", Seat: "design",
 		Paths:    []string{"docs/design/x.md", "docs/tillr/roadmap.md"},
 		Criteria: []string{"docs/tillr/roadmap.md links docs/design/x.md."},
+	}, "design", "single-worker@v1"},
+	{"opt-in-scouted-design", item.RequestFiling{
+		Words: []byte("Author a multi-scout design for Y under docs/design/ using scouted-design@v1.\n"),
+		Title: "Design Y", Seat: "design", Workflow: "scouted-design@v1",
+		Paths: []string{"docs/design/y.md"},
 	}, "design", "scouted-design@v1"},
 	{"code-change", item.RequestFiling{
 		Words: []byte("Remove the tillr-trace index cache; readers answer from source records.\n"),

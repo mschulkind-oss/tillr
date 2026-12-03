@@ -159,16 +159,15 @@ func TestInstalledPrefixRunsOutsideTheCheckout(t *testing.T) {
 			t.Errorf("doctor did not resolve planned-build@v1 from %s:\n%s", wantWorkflow, out)
 		}
 
-		// A design request names a workflow that is not compiled in, so filing it reads the
-		// installed workflows directory. It goes to its own store: the stub adapter answers
-		// every run `blocked`, and a design workflow would restart on that without end.
+		// A design request defaults to the built-in single-worker@v1 workflow (matching build).
+		// It goes to its own store so the main loop smoke below runs only the build item.
 		designStore := filepath.Join(repo, ".tillr", "design.db")
 		if out, err := run(t, repo, env, tillr, "store", "init", "--store", designStore); err != nil {
 			t.Fatalf("store init (design): %v\n%s", err, out)
 		}
 		out, err = runWithStdin(t, repo, env, "Add a line to a.txt.\n", tillr, "item", "request", "--store", designStore, "--root", repo, "--title", "design smoke", "--seat", "design")
-		if err != nil || !strings.Contains(out, `"workflow":"scouted-design@v1"`) {
-			t.Fatalf("item request did not resolve scouted-design@v1 from %s: %v\n%s", share, err, out)
+		if err != nil || !strings.Contains(out, `"workflow":"single-worker@v1"`) {
+			t.Fatalf("item request did not assign single-worker@v1 for design: %v\n%s", err, out)
 		}
 		out, err = runWithStdin(t, repo, env, "Add a line to a.txt.\n", tillr, "item", "request", "--store", store, "--root", repo, "--title", "build smoke")
 		if err != nil || !strings.Contains(out, `"kind":"item.request"`) {

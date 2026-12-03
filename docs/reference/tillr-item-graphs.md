@@ -47,7 +47,7 @@ summary: "How tillr expands versioned JSON workflows into finite, cycle-free ite
 
 An item in tillr represents one deliverable with one set of frozen criteria, and — for Git-landing definitions — one gate run and one squashed trunk commit. Inside an attempt, that item may execute as a finite, cycle-free **item graph** expanded from versioned JSON workflow files under [`config/tillr/workflows/`](../../config/tillr/workflows/). Each executable node is one `tillr run exec` invocation — either an agent on a policy-mapped seat or a registered command — sharing the item's claimed lane and worktree. Ready read-only nodes run together up to `max_parallel`; writing nodes chain commits one at a time in stage order; and a designated planning stage may propose replacing a later, unstarted stage with another tracked workflow inside one atomic store transaction.
 
-In this repository, [`.tillr.toml`](../../.tillr.toml) currently sets no `[workflows.default]` table, so document-declared items without an explicit `workflow` attribute run as the implicit `single-worker@v1` worker, whereas `tillr item request` (`single-worker@v1` for `build`, `scouted-design@v1` for `design`), `tillr item doc-triage` (`doc-triage@v1`), and explicit `workflow` blocks run multi-node graphs.
+In this repository, [`.tillr.toml`](../../.tillr.toml) currently sets no `[workflows.default]` table, so document-declared items without an explicit `workflow` attribute and `tillr item request` filings (`single-worker@v1` for `build`, `design`, and other seats) run as the implicit `single-worker@v1` worker, whereas `tillr item doc-triage` (`doc-triage@v1`) and explicit `workflow` blocks run multi-node graphs.
 
 | Component | Lives in |
 | :--- | :--- |
@@ -91,7 +91,7 @@ A workflow reference must match `^[a-z][a-z0-9-]*@v[1-9][0-9]*$` (`item.Workflow
 
 Workflows reach an item from three places:
 
-1. **Item declaration:** A Markdown item directive may set `workflow="<ref>"` (`sync.go` rejects workflows that declare top-level `args` with `workflow-needs-args`, because directives carry no argument map). Store-declared items filed by `tillr item doc-triage` set `items.workflow = "doc-triage@v1"` with JSON `items.workflow_args`, and `tillr item request` defaults `build` (and every other non-`design` seat) requests to `single-worker@v1` and `design` requests to `scouted-design@v1` (`RequestDefaultWorkflow` in `request.go`, rejecting parameterized workflows with `workflow-needs-args`).
+1. **Item declaration:** A Markdown item directive may set `workflow="<ref>"` (`sync.go` rejects workflows that declare top-level `args` with `workflow-needs-args`, because directives carry no argument map). Store-declared items filed by `tillr item doc-triage` set `items.workflow = "doc-triage@v1"` with JSON `items.workflow_args`, and `tillr item request` defaults `build`, `design`, and every other seat to `single-worker@v1` (`RequestDefaultWorkflow` in `request.go`, rejecting parameterized workflows with `workflow-needs-args`).
 2. **Seat defaults in `.tillr.toml`:** `[workflows.default]` maps seat names to workflow references (`settings.Read` in `tools/tillr/settings/settings.go`). At loop startup, `WorkflowDefaultDiagnostics` (`workflow_defaults.go`) checks every configured seat default (`git ls-files --error-unmatch` plus full expansion) and logs diagnostics without aborting unrelated seats; items on a broken default hold as `workflow-invalid`.
 3. **Selection precedence (`selectWorkflow` in `workflow_defaults.go`):**
    - Generated repair items (`IsGeneratedRepair`) always take `single-worker@v1` with `source = "repair"`.
@@ -126,7 +126,7 @@ Seven workflows and one command ship in `config/tillr/`:
 | :--- | :--- |
 | [`conflict-answer@v1.json`](../../config/tillr/workflows/conflict-answer@v1.json) | `answer` (`design`, `write`) -> `check` (`review`, `read_only`, `outputs: {"verdict": "json"}`); attached to committing `conflict-design` dispatches without overwriting `workflow_selections`. |
 | [`scout-then-build@v1.json`](../../config/tillr/workflows/scout-then-build@v1.json) | `scout` (`scout`, `read_only`) -> `work` (`build`, `write`). |
-| [`scouted-design@v1.json`](../../config/tillr/workflows/scouted-design@v1.json) | `open` (`design`, `read_only`, `may_replace: {"write": ["design-from-scouts@v1"]}`) -> `write` (`design`, `write`); default for `design` requests. |
+| [`scouted-design@v1.json`](../../config/tillr/workflows/scouted-design@v1.json) | `open` (`design`, `read_only`, `may_replace: {"write": ["design-from-scouts@v1"]}`) -> `write` (`design`, `write`); retained for explicit opt-in and in-flight graphs, no longer the `design` request default. |
 | [`design-from-scouts@v1.json`](../../config/tillr/workflows/design-from-scouts@v1.json) | Parameterized (`prompts`: `strings`, `most: 8`); repeats `scout` (`findings: markdown`) into `join` (`design`, `write`). |
 | [`planned-build@v1.json`](../../config/tillr/workflows/planned-build@v1.json) | `plan` (`plan`, `read_only`, `may_replace: {"work": ["build-pieces@v1"]}`) -> `work` (`build`, `write`) -> `verify` (`verify`, `read_only`, `evaluator_slot`); installed for `item-design-*` planning, no longer the `build` request default. Injects [`config/tillr/plan-guidance.md`](../../config/tillr/plan-guidance.md) into `plan`'s brief when present. |
 | [`build-pieces@v1.json`](../../config/tillr/workflows/build-pieces@v1.json) | Parameterized (`pieces`: `pieces`, `most: 12`); repeats `piece` in list order. |
@@ -289,7 +289,7 @@ The prose above explains how these identifiers and bounds behave; this table is 
 | :--- | :--- | :--- |
 | Workflow reference regex and built-in opt-out | `^[a-z][a-z0-9-]*@v[1-9][0-9]*$`; `"single-worker@v1"` | `workflowRefShape`, `SingleWorkerWorkflow` in [`tools/tillr-item/item/workflow.go`](../../tools/tillr-item/item/workflow.go), [`request.go`](../../tools/tillr-item/item/request.go) |
 | Tracked workflow and command paths | `config/tillr/workflows/<ref>.json`, `config/tillr/commands.json`, `config/tillr/plan-guidance.md` | `loadWorkflowWith` (`workflow.go`), `ResolveCommand` (`tools/tillr-drain/workflow/workflow.go`), `workflow_brief.go` |
-| Filed-request default workflows | `build = "single-worker@v1"`, `design = "scouted-design@v1"` | `RequestDefaultWorkflow` in [`tools/tillr-item/item/request.go`](../../tools/tillr-item/item/request.go) |
+| Filed-request default workflows | `build = "single-worker@v1"`, `design = "single-worker@v1"` | `RequestDefaultWorkflow` in [`tools/tillr-item/item/request.go`](../../tools/tillr-item/item/request.go) |
 | Shipped `most` argument bounds | `design-from-scouts@v1`: `8`; `build-pieces@v1`: `12`; `doc-triage@v1`: `48` | [`config/tillr/workflows/`](../../config/tillr/workflows/) |
 | Parallel reader concurrency (`max_parallel`) | Default `4` when omitted, valid range `1`–`8` | `decodeWorkflow` (`workflow.go`), `workflowFields` (`workflow_check.go`) |
 | Allowed producer and consumer artifact types | `"markdown"`, `"json"`, `"patch"`, `"graph.proposal"` | `outputTypeValid` in [`node_outputs.go`](../../tools/tillr-drain/drain/node_outputs.go) |

@@ -515,10 +515,13 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
 
 - **Removing the design workflow's upfront `open` step**
   ([design](../design/design-workflow-open-step.md),
-  [build plan](../design/design-workflow-open-step-plan.md)). Settled under designer's decision
+  [build plan](../design/design-workflow-open-step-plan.md)). Built under designer's decision
   [`D-DWO1`](../design/design-workflow-open-step.md#D-DWO1) and
-  [`OQ-RD1`](../design/tillr-designer-scouts.md#OQ-RD1) Option A (owner may overturn), routing
-  the follow-up build to unblocked
+  [`OQ-RD1`](../design/tillr-designer-scouts.md#OQ-RD1) Option A (owner may overturn):
+  `RequestDefaultWorkflow["design"]` now defaults to `single-worker@v1` while
+  `scouted-design@v1.json`, `design-from-scouts@v1.json`, and
+  `workflowProposalOnlyPredecessors` remain intact; remaining design-session briefing updates
+  stay in
   [Task `rs4`](../design/tillr-designer-scouts-plan.md#task-rs4-apply-the-ruled-design-workflow-session-topology).
 
 - **In-doc audit tracking for designs waiting on owner OQs, and strict non-design folder routing**

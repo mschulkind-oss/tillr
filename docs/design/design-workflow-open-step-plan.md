@@ -1,14 +1,14 @@
 ---
 title: "Removing the design workflow's upfront open step — implementation plan"
 status: accepted
-stage: DECIDED
+stage: BUILT
 updated: 2026-12-03
 planning-actions: none
 depends-on:
   - design-workflow-open-step.md
   - tillr-designer-scouts.md#OQ-RD1
   - tillr-designer-scouts-plan.md
-summary: "Surveyed at commit c2b861baaf04: RequestDefaultWorkflow[\"design\"] in tools/tillr-item/item/request.go is still \"scouted-design@v1\" and Tasks rs1 through rs3 of tillr-designer-scouts-plan.md are built on HEAD, while OQ-RD1 settled as Option A under the open-question gate, unblocking item-tillr-designer-scouts-rs4. Task dwo1 waits only on item-tillr-designer-scouts-rs4 to verify the shipped default and settle design-workflow-open-step.md without filing a duplicate build item."
+summary: "Built on 2026-12-03: RequestDefaultWorkflow[\"design\"] in tools/tillr-item/item/request.go is now SingleWorkerWorkflow (\"single-worker@v1\"), while scouted-design@v1.json, design-from-scouts@v1.json, and workflowProposalOnlyPredecessors remain intact for in-flight and opt-in graphs; design-workflow-open-step.md and this companion plan are stamped BUILT."
 vantage:
   status-chip: true
 ---
@@ -16,16 +16,16 @@ vantage:
 # Removing the design workflow's upfront `open` step — implementation plan
 
 **Design:** [`design-workflow-open-step.md`](./design-workflow-open-step.md)
-**Design stamped at:** `81e43c38aa27fbe6a9a7f5fa7fdb953164543329`
-**Tree surveyed at:** `c2b861baaf04` (2026-12-03)
+**Design stamped at:** `758d77fe5ddf39c29d810fac2259de1880431d1f`
+**Tree surveyed at:** `a3c1d252e68f` (2026-12-03)
 
-Decision [`D-DWO1`](./design-workflow-open-step.md#D-DWO1), [`OQ-RD1`](./tillr-designer-scouts.md#OQ-RD1) Option A (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents)), and this plan's task cut are the designer's decisions (`[designer]`), which the owner may overturn. Because the implementation slice is already owned by [Task `rs4`](./tillr-designer-scouts-plan.md#task-rs4-apply-the-ruled-design-workflow-session-topology) (`item-tillr-designer-scouts-rs4`) in [`tillr-designer-scouts-plan.md`](./tillr-designer-scouts-plan.md), this companion plan declares no duplicate build task and holds close-out behind `item-tillr-designer-scouts-rs4` with zero open questions.
+Decision [`D-DWO1`](./design-workflow-open-step.md#D-DWO1) and [`OQ-RD1`](./tillr-designer-scouts.md#OQ-RD1) Option A (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents)) are the designer's decisions (`[designer]`), which the owner may overturn. `D-DWO1` is now built (`RequestDefaultWorkflow["design"] = SingleWorkerWorkflow` in [`tools/tillr-item/item/request.go`](../../tools/tillr-item/item/request.go)); [Task `rs4`](./tillr-designer-scouts-plan.md#task-rs4-apply-the-ruled-design-workflow-session-topology) in [`tillr-designer-scouts-plan.md`](./tillr-designer-scouts-plan.md) retains the remaining design-session briefing updates.
 
 ## Ground truth on HEAD
 
-- **`RequestDefaultWorkflow["design"]` is still `"scouted-design@v1"` ([`tools/tillr-item/item/request.go`](../../tools/tillr-item/item/request.go)):** `RequestDefaultWorkflow["build"]` is `SingleWorkerWorkflow`, while `"design"` still maps to `"scouted-design@v1"`.
+- **`RequestDefaultWorkflow["design"]` is `SingleWorkerWorkflow` (`"single-worker@v1"`) ([`tools/tillr-item/item/request.go`](../../tools/tillr-item/item/request.go)):** both `"build"` and `"design"` map to `SingleWorkerWorkflow`, matching [`D-DWO1`](./design-workflow-open-step.md#D-DWO1) and [`OQ-RD1`](./tillr-designer-scouts.md#OQ-RD1) Option A.
 - **Workflow templates and proposal-only report forwarding are intact:** [`config/tillr/workflows/scouted-design@v1.json`](../../config/tillr/workflows/scouted-design@v1.json), [`config/tillr/workflows/design-from-scouts@v1.json`](../../config/tillr/workflows/design-from-scouts@v1.json), `replaceProposalGraph` ([`tools/tillr-drain/drain/graph_proposal.go`](../../tools/tillr-drain/drain/graph_proposal.go)), and `workflowProposalOnlyPredecessors` / `proposalPredecessorReport` ([`tools/tillr-drain/drain/node_outputs.go`](../../tools/tillr-drain/drain/node_outputs.go)) remain live on `HEAD`.
-- **Prerequisites `rs1`–`rs3` are built (`6237e76a`, `f998e4cf`, `a29ecca3`) and [`OQ-RD1`](./tillr-designer-scouts.md#OQ-RD1) is settled as Option A:** [Task `rs4`](./tillr-designer-scouts-plan.md#task-rs4-apply-the-ruled-design-workflow-session-topology) (`item-tillr-designer-scouts-rs4`) in [`tillr-designer-scouts-plan.md`](./tillr-designer-scouts-plan.md) waits on zero open questions.
+- **Prerequisites `rs1`–`rs3` are built (`6237e76a`, `f998e4cf`, `a29ecca3`) and [`OQ-RD1`](./tillr-designer-scouts.md#OQ-RD1) is settled as Option A:** `D-DWO1` is built and verified (`go -C tools/tillr-item test . ./item -run 'Request|Workflow'`, `go -C tools/tillr test ./installprefix -run '^TestInstalledPrefixRunsOutsideTheCheckout$'`, `go -C tools/tillr-drain test ./drain -run 'ScoutedDesign|ProposalOnly'`).
 
 ## Tasks
 
