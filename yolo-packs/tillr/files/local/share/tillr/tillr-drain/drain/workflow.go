@@ -1489,7 +1489,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 			})
 			s.Close()
 			if luErr != nil {
-				if err := l.nodeOutcome(ctx, d, "refused"); err != nil {
+				if err := l.nodeOutcome(ctx, d, "failed"); err != nil {
 					return true, err
 				}
 				c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: base, HeadSHA: head, RefusalDetail: luErr.Error()}

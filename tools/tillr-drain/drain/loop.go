@@ -4062,7 +4062,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 		s.Close()
 		if luErr != nil {
 			candidate.RefusalDetail = luErr.Error()
-			if err := l.refuse(ctx, candidate, result, RefusalFence); err != nil {
+			if err := l.refuse(ctx, candidate, result, RefusalNodeOutput); err != nil {
 				return laneOutcome{err: err}
 			}
 			return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, candidate.HeadSHA, luErr.Error())}

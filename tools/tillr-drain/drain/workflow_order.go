@@ -178,6 +178,9 @@ func commandNodeHold(r *store.Reader, id string) (string, error) {
 		if step == RefusalPlanWrong {
 			return "", nil
 		}
+		if step == RefusalNodeOutput {
+			return RefusalNodeOutput, nil
+		}
 		// A piece that wrote outside its own write_scope but inside its item's goes back
 		// to that piece (verify_return.go), and a first read-only agent worktree violation
 		// goes back to the same read-only step (D-JL41).
