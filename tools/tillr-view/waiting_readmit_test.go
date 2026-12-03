@@ -2,7 +2,6 @@ package main
 
 import (
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -15,10 +14,7 @@ func TestWaitingNamesOwnerRetryAfterAutomaticReadmission(t *testing.T) {
 	if status != 200 || !strings.Contains(string(raw), "automatic re-admission failed") || !strings.Contains(string(raw), "tillr drain retry") {
 		t.Fatalf("waiting API: %d %s", status, raw)
 	}
-	bin := filepath.Join(t.TempDir(), "tillr-view")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v %s", err, out)
-	}
+	bin := builtViewBinary(t)
 	cmd := exec.Command(bin, "waiting", "--history", "--store", h.store)
 	out, err := cmd.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "automatic re-admission failed") || !strings.Contains(string(out), "tillr drain retry") {

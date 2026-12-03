@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -14,10 +13,7 @@ import (
 
 func TestWaitingDefinitionHeader(t *testing.T) {
 	h := newServeHarness(t)
-	bin := filepath.Join(t.TempDir(), "tillr-view")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v %s", err, out)
-	}
+	bin := builtViewBinary(t)
 	for _, custom := range []bool{false, true} {
 		name := definition.GitLandingName
 		if custom {

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -11,12 +10,7 @@ import (
 )
 
 func TestIdeasHTTPRefusesNewerSchemaWithoutSaving(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "tillr-item")
-	cmd := exec.Command("go", "build", "-o", bin, ".")
-	cmd.Dir = "../tillr-item"
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("%v %s", err, out)
-	}
+	bin := builtItemBinary(t)
 	h, srv := placeServer(t, true, bin)
 	if err := os.WriteFile(filepath.Join(h.dir, ".tillr.toml"), []byte("[intake]\ndir='docs/ideas'\npaths=['docs/design/']\n"), 0600); err != nil {
 		t.Fatal(err)

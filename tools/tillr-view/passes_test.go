@@ -107,10 +107,7 @@ func TestPassesDecisionsTimingsSessionsAndCLI(t *testing.T) {
 		t.Fatalf("paged newest is not session newest: %v", page)
 	}
 	before := storeFingerprint(t, h.store)
-	bin := filepath.Join(t.TempDir(), "tillr-view")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v %s", err, out)
-	}
+	bin := builtViewBinary(t)
 	cli, err := exec.Command(bin, "passes", "--store", h.store, "--last", "2", "--json").CombinedOutput()
 	if err != nil {
 		t.Fatalf("CLI: %v %s", err, cli)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -43,10 +42,7 @@ func TestBranchHeldLaneWaitingRowNamesTheHolder(t *testing.T) {
 		t.Fatalf("held lane missing from waiting: %+v", rows)
 	}
 	assertRow(body["data"].([]any))
-	bin := filepath.Join(t.TempDir(), "tillr-view")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v: %s", err, out)
-	}
+	bin := builtViewBinary(t)
 	cli, err := exec.Command(bin, "waiting", "--history", "--store", h.store, "--json").Output()
 	if err != nil {
 		t.Fatalf("waiting CLI: %v: %s", err, cli)

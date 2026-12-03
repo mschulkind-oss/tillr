@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,8 +33,7 @@ func builtViewBinary(t *testing.T) string {
 		}
 		bin := filepath.Join(dir, "tillr-view")
 		if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-			sharedViewErr = err
-			_ = out
+			sharedViewErr = fmt.Errorf("%v\n%s", err, out)
 			return
 		}
 		sharedViewBin = bin

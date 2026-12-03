@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -61,12 +60,7 @@ func TestQuestionWaitHTTPIsWriteGatedValidatedAndRunsTheWriter(t *testing.T) {
 	if status != 405 || body["error"].(map[string]any)["code"] != "read-only" {
 		t.Fatalf("read-only server: %d %v", status, body)
 	}
-	bin := filepath.Join(t.TempDir(), "tillr-item")
-	cmd := exec.Command("go", "build", "-o", bin, ".")
-	cmd.Dir = "../tillr-item"
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("%v %s", err, out)
-	}
+	bin := builtItemBinary(t)
 	_, srv := placeServer(t, true, bin)
 	for _, b := range []string{
 		`{"op":"add","ref":"docs/x.md#OQ-1"}`,

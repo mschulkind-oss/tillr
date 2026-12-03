@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -24,10 +23,7 @@ func TestWaitingMeasuresLast24HoursAndMissingCosts(t *testing.T) {
 	} {
 		h.exec(fmt.Sprintf(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,usage_cost_usd) VALUES('%s', 'item-seed-02', 'lane-a', 'pi', 'exited', %d, %d, %s)`, row.id, row.at.UnixMilli(), row.at.UnixMilli(), row.cost))
 	}
-	bin := filepath.Join(h.dir, "tillr-view")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v: %s", err, out)
-	}
+	bin := builtViewBinary(t)
 	out, err := exec.Command(bin, "waiting", "--history", "--store", h.store).CombinedOutput()
 	want := "spend, last 24h: $41.20 over 2 runs; 1 run reported no cost"
 	if err != nil || !strings.Contains(string(out), want) {

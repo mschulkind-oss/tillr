@@ -3,7 +3,6 @@ package main
 import (
 	"net/http"
 	"os/exec"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -170,12 +169,7 @@ func TestItemHistoryReadsObjectWaitingOn(t *testing.T) {
 
 func TestItemHistoryShowsBlockedRelease(t *testing.T) {
 	h := newServeHarness(t)
-	bin := filepath.Join(t.TempDir(), "tillr-item")
-	build := exec.Command("go", "build", "-o", bin, ".")
-	build.Dir = "../tillr-item"
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build tillr-item: %v\n%s", err, out)
-	}
+	bin := builtItemBinary(t)
 	runItem := func(args ...string) {
 		t.Helper()
 		cmd := exec.Command(bin, args...)

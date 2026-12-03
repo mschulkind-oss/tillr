@@ -279,10 +279,7 @@ func TestTraceSelectionsAndRefusals(t *testing.T) {
 
 func TestTraceCommandDispatch(t *testing.T) {
 	h := newServeHarness(t)
-	bin := filepath.Join(t.TempDir(), "tillr-view")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v %s", err, out)
-	}
+	bin := builtViewBinary(t)
 	cmd := exec.Command(bin, "trace", "--store", h.store, "--trace-bin", h.traceBin, "--run", "run-1")
 	raw, err := cmd.Output()
 	if err != nil {
