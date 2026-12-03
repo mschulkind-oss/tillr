@@ -146,7 +146,7 @@ func CriterionReplacementsForItem(r *store.Reader, itemID string) (map[string][]
 
 // ReadCriteria reads an item's criteria in order.
 func ReadCriteria(r *store.Reader, itemID string) ([]Criterion, error) {
-	rows, err := r.Query(`SELECT criterion_id, text, state FROM item_criteria WHERE item_id=? ORDER BY position, criterion_id`, itemID)
+	rows, err := r.Query(`SELECT criterion_id, text, state FROM item_criteria WHERE item_id=? ORDER BY rowid, criterion_id`, itemID)
 	if err != nil {
 		return nil, err
 	}

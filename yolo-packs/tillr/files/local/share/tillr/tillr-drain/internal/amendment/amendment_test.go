@@ -213,3 +213,41 @@ func TestRewriteCallWhyText(t *testing.T) {
 		t.Fatalf("RewriteCallWhyText = %q, want %q", got, want)
 	}
 }
+
+func TestReadCriteriaUsesRealItemCriteriaSchema(t *testing.T) {
+	t.Parallel()
+	s := openTestStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
+	var itemID string
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		res, err := item.FileRequest(ctx, tx, item.RequestFiling{
+			Words:       []byte("Update push mode cleanly."),
+			Title:       "Update push mode",
+			Criteria:    []string{"first criterion", "second criterion"},
+			Workflow:    "single-worker@v1",
+			Seat:        "build",
+			FiledBy:     "whale",
+			Destination: item.Destination{To: "last"},
+			At:          now,
+		})
+		if err != nil {
+			return err
+		}
+		itemID = res.ID
+		return nil
+	}); err != nil {
+		t.Fatalf("FileRequest: %v", err)
+	}
+	var got []Criterion
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		got, err = ReadCriteria(r, itemID)
+		return err
+	}); err != nil {
+		t.Fatalf("ReadCriteria failed: %v", err)
+	}
+	if len(got) < 2 {
+		t.Fatalf("ReadCriteria returned %d criteria, want >= 2", len(got))
+	}
+}
