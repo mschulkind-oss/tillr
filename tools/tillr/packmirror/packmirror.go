@@ -448,9 +448,11 @@ func ensureWebModules(webDir string, stdout io.Writer) error {
 	if _, err := exec.LookPath("npm"); err != nil {
 		return fmt.Errorf("building observatory front end requires npm on PATH: %w", err)
 	}
-	platOut, _ := exec.Command("node", "-p",
+	platCmd := exec.Command("node", "-p",
 		`process.platform + "-" + process.arch + (process.platform === "linux" ? (process.report.getReport().header.glibcVersionRuntime ? "-gnu" : "-musl") : "")`,
-	).Output()
+	)
+	platCmd.Env = append(os.Environ(), "NODE_DISABLE_COMPILE_CACHE=1")
+	platOut, _ := platCmd.Output()
 	platform := strings.TrimSpace(string(platOut))
 
 	nmDir := filepath.Join(webDir, "node_modules")
@@ -476,6 +478,7 @@ func ensureWebModules(webDir string, stdout io.Writer) error {
 		return nil
 	}
 	cmd := exec.Command("npm", "--prefix", webDir, "ci", "--no-audit", "--no-fund")
+	cmd.Env = append(os.Environ(), "NODE_DISABLE_COMPILE_CACHE=1")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("npm ci in %s failed: %w\n%s", webDir, err, strings.TrimSpace(string(out)))
 	}
@@ -504,7 +507,7 @@ func syncWebDist(root, dest, wantDigest, preservedDistDir string, stdout io.Writ
 		return err
 	}
 	cmd := exec.Command("npm", "--prefix", webDir, "run", "build")
-	cmd.Env = append(os.Environ(), "TILLR_VIEW_PAGE_BUILD="+wantDigest)
+	cmd.Env = append(os.Environ(), "TILLR_VIEW_PAGE_BUILD="+wantDigest, "NODE_DISABLE_COMPILE_CACHE=1")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("npm run build in %s failed: %w\n%s", webDir, err, strings.TrimSpace(string(out)))
 	}

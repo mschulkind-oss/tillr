@@ -24,6 +24,7 @@
 # Toolchain programs (go, git, node, npm, hivemind) do come from PATH: they are the tools,
 # not the board. A missing one is refused by name before anything is built.
 set -euo pipefail
+export NODE_DISABLE_COMPILE_CACHE=1
 
 # The recipe's own clock, for the performance log's startup record: bash's EPOCHREALTIME is
 # read without a subprocess, and a bash without it (before 5.0) reports no phases rather than

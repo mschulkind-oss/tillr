@@ -84,7 +84,7 @@ func runCachedGroupWithLandlock(
 ) ([]TestEvent, string, error) {
 	opts = opts.normalized()
 	label := fmt.Sprintf("%s shard %d", pkg, index)
-	command := []string{"go", "test", "-json", "-timeout", timeout, "-p", "1", "-parallel", "1"}
+	command := []string{"go", "test", "-json", "-ldflags=-s -w", "-timeout", timeout, "-p", "1", "-parallel", "1"}
 	if runPattern != "" {
 		command = append(command, "-run", runPattern)
 	}
@@ -110,6 +110,12 @@ func runCachedGroupWithLandlock(
 		env["TILLR_GATE_EDGE_INPUTS"] = edgeDigest
 	} else {
 		delete(env, "TILLR_GATE_EDGE_INPUTS")
+	}
+	if opts.linkCacheDir != "" && opts.ExePath != "" {
+		env[LinkCacheDirEnv] = opts.linkCacheDir
+		command = append(command, "-toolexec", quotedLinkCacheCommand(opts.ExePath))
+	} else {
+		delete(env, LinkCacheDirEnv)
 	}
 	if llOpts != nil && opts.ExePath != "" {
 		polOpts := *llOpts
@@ -540,6 +546,34 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 		groupCache string
 		err        error
 	}
+	linkCacheRoot, lcErr := os.MkdirTemp(durable, ".go-link-cache-*")
+	if lcErr == nil {
+		defer os.RemoveAll(linkCacheRoot)
+	}
+	pkgLinkCacheDirs := make(map[string]string)
+	if lcErr == nil {
+		pkgSeq := 0
+		for ip, n := range plannedGroups {
+			if n > 1 {
+				dir := filepath.Join(linkCacheRoot, fmt.Sprintf("pkg-%d", pkgSeq))
+				pkgSeq++
+				if os.MkdirAll(dir, 0o755) == nil {
+					pkgLinkCacheDirs[ip] = dir
+				}
+			}
+		}
+	}
+	remainingByPkg := make(map[string]int, len(plannedGroups))
+	for _, job := range jobs {
+		remainingByPkg[job.ip]++
+	}
+
+	maxWorkers := count
+	if maxWorkers < 4 {
+		maxWorkers = 4
+	}
+	sem := make(chan struct{}, maxWorkers)
+
 	resCh := make(chan jobResult, len(jobs))
 	var wg sync.WaitGroup
 	runGroup := RunCachedGroup
@@ -548,22 +582,26 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 	}
 	for i, job := range jobs {
 		wg.Add(1)
-		go func(idx int, j cachedJob) {
+		jobOpts := opts
+		jobOpts.linkCacheDir = pkgLinkCacheDirs[job.ip]
+		go func(idx int, j cachedJob, jo RunOptions) {
 			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
 			var evs []TestEvent
 			var gc string
 			var rerr error
-			if opts.runCachedGroupFn != nil {
+			if jo.runCachedGroupFn != nil {
 				evs, gc, rerr = runGroup(
 					j.ip, module, j.names, j.shardIdx, j.scratchKey,
 					durable, timeout, baseEnv, gitValues,
-					opts.ExplicitScratch, j.edgeDigest, j.runPattern, opts, progress,
+					jo.ExplicitScratch, j.edgeDigest, j.runPattern, jo, progress,
 				)
 			} else {
 				evs, gc, rerr = runCachedGroupWithLandlock(
 					j.ip, module, j.names, j.shardIdx, j.scratchKey,
 					durable, timeout, baseEnv, gitValues,
-					opts.ExplicitScratch, j.edgeDigest, j.runPattern, opts, progress, j.llOpts,
+					jo.ExplicitScratch, j.edgeDigest, j.runPattern, jo, progress, j.llOpts,
 				)
 			}
 			resCh <- jobResult{
@@ -574,7 +612,7 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 				groupCache: gc,
 				err:        rerr,
 			}
-		}(i, job)
+		}(i, job, jobOpts)
 	}
 	go func() {
 		wg.Wait()
@@ -592,6 +630,13 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 	var fold failureFold
 
 	for res := range resCh {
+		remainingByPkg[res.ip]--
+		if remainingByPkg[res.ip] == 0 {
+			if dir := pkgLinkCacheDirs[res.ip]; dir != "" {
+				_ = os.RemoveAll(dir)
+			}
+			delete(remainingByPkg, res.ip)
+		}
 		fold.add(res.ip, res.err)
 		if res.err != nil {
 			var se *ShardError

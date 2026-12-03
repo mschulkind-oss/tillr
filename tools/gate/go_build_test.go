@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -258,10 +259,10 @@ func TestGoBuildTrimsPathsAndLinksOnlyMainPackages(t *testing.T) {
 	if len(calls) != 3 || calls[0][1] != "list" || calls[1][1] != "test" || calls[2][1] != "build" {
 		t.Fatalf("calls=%v", calls)
 	}
-	if calls[1][2] != "-exec" || calls[1][3] != "true" {
+	if calls[1][2] != "-ldflags=-s -w" || calls[1][3] != "-exec" || calls[1][4] != "true" {
 		t.Fatalf("test args=%v", calls[1])
 	}
-	if len(calls[2]) < 6 || calls[2][4] != "fixture/tool/cmd/a" || calls[2][5] != "fixture/tool/cmd/b" {
+	if len(calls[2]) < 7 || calls[2][2] != "-ldflags=-s -w" || calls[2][5] != "fixture/tool/cmd/a" || calls[2][6] != "fixture/tool/cmd/b" {
 		t.Fatalf("build args=%v", calls[2])
 	}
 	for _, env := range envs {
@@ -762,5 +763,114 @@ func TestGoBuildModuleKeysAvoidsPerModuleGoworkSubprocesses(t *testing.T) {
 		if !first[m].bound || first[m] != second[m] {
 			t.Fatalf("unstable/unbound key for %s: %+v vs %+v", m, first[m], second[m])
 		}
+	}
+}
+
+func TestGoBuildStripsWithLdflagsAndRemembersPass(t *testing.T) {
+	root, mod := moduleFixtureRepo(t)
+	store := filepath.Join(t.TempDir(), "memory")
+	t.Setenv("GOFLAGS", "")
+	t.Chdir(root)
+
+	var testArgs, buildArgs []string
+	var compileCalls int
+	stub := func(args []string, dir string, env []string) (int, string, string, error) {
+		if len(args) >= 2 && args[1] == "list" {
+			return 0, "M\tfixture/tool\n", "", nil
+		}
+		if len(args) >= 2 && args[1] == "test" {
+			compileCalls++
+			testArgs = append([]string(nil), args...)
+			return 0, "", "", nil
+		}
+		if len(args) >= 2 && args[1] == "build" {
+			compileCalls++
+			buildArgs = append([]string(nil), args...)
+			return 0, "", "", nil
+		}
+		return defaultGoCommand(args, dir, env)
+	}
+
+	keys, _, err := moduleKeys(root, []string{mod}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !keys[mod].bound {
+		t.Fatalf("expected module key to remain bound, got %+v", keys[mod])
+	}
+
+	if code := runGoBuild([]string{mod}, store, stub); code != 0 {
+		t.Fatalf("first runGoBuild code=%d", code)
+	}
+	if compileCalls != 2 {
+		t.Fatalf("expected 2 compile calls (test + build), got %d", compileCalls)
+	}
+	joinedTest := strings.Join(testArgs, " ")
+	if !strings.Contains(joinedTest, "-ldflags=-s -w") || !strings.Contains(joinedTest, "-exec true") {
+		t.Fatalf("expected -ldflags=-s -w and -exec true in test argv, got %v", testArgs)
+	}
+	joinedBuild := strings.Join(buildArgs, " ")
+	if !strings.Contains(joinedBuild, "-ldflags=-s -w") {
+		t.Fatalf("expected -ldflags=-s -w in build argv, got %v", buildArgs)
+	}
+
+	compileCalls = 0
+	if code := runGoBuild([]string{mod}, store, stub); code != 0 {
+		t.Fatalf("second runGoBuild code=%d", code)
+	}
+	if compileCalls != 0 {
+		t.Fatalf("expected remembered pass cache hit on unchanged tree, got %d compile calls", compileCalls)
+	}
+}
+
+func TestGoBuildCapsWaveConcurrencyAtFour(t *testing.T) {
+	root := initTempRepo(t)
+	var mods []string
+	for i := 0; i < 6; i++ {
+		name := string(rune('a' + i))
+		m := filepath.Join(root, name)
+		_ = os.MkdirAll(m, 0o755)
+		_ = os.WriteFile(filepath.Join(m, "go.mod"), []byte("module fixture/"+name+"\n\ngo 1.24\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(m, "p.go"), []byte("package "+name+"\n"), 0o644)
+		mods = append(mods, m)
+	}
+	commitFixture(t, root, "six mods")
+
+	var cur atomic.Int64
+	var maxSeen atomic.Int64
+	arrived := make(chan struct{}, 6)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	go func() {
+		for i := 0; i < 4; i++ {
+			<-arrived
+		}
+		releaseOnce.Do(func() { close(release) })
+	}()
+	stub := func(args []string, dir string, env []string) (int, string, string, error) {
+		if len(args) >= 2 && args[1] == "list" {
+			return 0, "\tfixture/" + filepath.Base(dir) + "\n", "", nil
+		}
+		if len(args) >= 2 && args[1] == "test" {
+			n := cur.Add(1)
+			for {
+				prev := maxSeen.Load()
+				if n <= prev || maxSeen.CompareAndSwap(prev, n) {
+					break
+				}
+			}
+			arrived <- struct{}{}
+			<-release
+			cur.Add(-1)
+			return 0, "", "", nil
+		}
+		return defaultGoCommand(args, dir, env)
+	}
+
+	if code := runGoBuild(mods, "", stub); code != 0 {
+		t.Fatalf("runGoBuild code=%d", code)
+	}
+	if got := maxSeen.Load(); got > 4 {
+		t.Fatalf("wave concurrency exceeded 4: maxSeen=%d", got)
 	}
 }

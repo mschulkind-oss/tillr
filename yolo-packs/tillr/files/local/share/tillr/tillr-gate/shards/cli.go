@@ -286,6 +286,9 @@ func RunCLI(args []string) int {
 		}
 		return GuardMain(fd, cmdArgs)
 	}
+	if len(args) >= 1 && args[0] == LinkCacheFlag {
+		return LinkCacheMain(args[1:])
+	}
 
 	InstallSignalHandlers()
 

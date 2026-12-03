@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -397,6 +398,19 @@ func stopStoreNotifyRelays(ctx context.Context, storePath string, here *presence
 
 func copyFile(t *testing.T, from, to string, extra []byte) {
 	t.Helper()
+	if len(extra) == 0 {
+		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Remove(to)
+		if err := os.Link(from, to); err == nil {
+			return
+		}
+		if err := copyFileStreamForkSafe(from, to, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
 	raw, err := os.ReadFile(from)
 	if err != nil {
 		t.Fatal(err)
@@ -404,6 +418,26 @@ func copyFile(t *testing.T, from, to string, extra []byte) {
 	if err := writeForkSafe(to, append(raw, extra...), 0o755); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func copyFileStreamForkSafe(from, to string, perm os.FileMode) error {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	in, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(to, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		_ = os.Remove(to)
+		return err
+	}
+	return out.Close()
 }
 
 // replaceBinary renames a changed copy over the live path: the running loop's image is now

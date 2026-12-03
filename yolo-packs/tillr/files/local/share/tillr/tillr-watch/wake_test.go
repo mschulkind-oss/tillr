@@ -890,8 +890,8 @@ func TestWatchWaitIdleUnderStoreWritesAndDeliversAlert(t *testing.T) {
 		if _, err := tx.Exec(`CREATE TABLE _pad (id INTEGER PRIMARY KEY, b BLOB)`); err != nil {
 			return err
 		}
-		for i := 0; i < 30; i++ {
-			if _, err := tx.Exec(`INSERT INTO _pad(b) VALUES (zeroblob(4000000))`); err != nil {
+		for i := 0; i < 4; i++ {
+			if _, err := tx.Exec(`INSERT INTO _pad(b) VALUES (zeroblob(1000000))`); err != nil {
 				return err
 			}
 		}
@@ -1017,6 +1017,24 @@ func TestWatchWaitIdleUnderStoreWritesAndDeliversAlert(t *testing.T) {
 	}
 	if !strings.Contains(child.out.String(), "drain-loop-fault") || !strings.Contains(child.out.String(), "TILLR_WATCH_NOTICE 1 pending") {
 		t.Fatalf("wait did not deliver firing alert: out=%q stderr=%q", &child.out, &child.stderr)
+	}
+	var dirBytes int64
+	if err := filepath.WalkDir(filepath.Dir(storePath), func(_ string, d os.DirEntry, werr error) error {
+		if werr != nil || d.IsDir() {
+			return werr
+		}
+		info, ierr := d.Info()
+		if ierr != nil {
+			return ierr
+		}
+		dirBytes += info.Size()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const maxTempDirBytes = 32 << 20
+	if dirBytes > maxTempDirBytes {
+		t.Fatalf("t.TempDir() peak %d bytes exceeds %d bytes (32 MiB)", dirBytes, maxTempDirBytes)
 	}
 }
 

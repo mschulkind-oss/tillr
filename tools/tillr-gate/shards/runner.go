@@ -334,6 +334,7 @@ type RunOptions struct {
 	ExePath           string
 	Now               func() time.Time
 	PollInterval      time.Duration
+	linkCacheDir      string
 	onMaybePublish    func(*ProgressTracker)
 	runShardFn        func(pkg, cwd, binary string, names []string, index int, scratch, timeout string, gitValues [][2]string, opts RunOptions, progress *ProgressTracker) ([]TestEvent, error)
 	runCachedGroupFn  func(pkg, cwd string, names []string, index int, scratchKey, durable, timeout string, baseEnv map[string]string, gitValues [][2]string, explicitScratch bool, edgeDigest, runPattern string, opts RunOptions, progress *ProgressTracker) ([]TestEvent, string, error)
@@ -896,7 +897,7 @@ func RunUncached(module string, count int, durations map[string]map[string]float
 				for number := range buildCh {
 					pkg := packages[number]
 					binary := filepath.Join(scratch, fmt.Sprintf("package-%d.test", number))
-					buildCmd := exec.Command("go", "test", "-c", "-o", binary, pkg.ImportPath)
+					buildCmd := exec.Command("go", "test", "-c", "-o", binary, "-ldflags=-s -w", pkg.ImportPath)
 					buildCmd.Dir = module
 					if bOut, bErr := buildCmd.CombinedOutput(); bErr != nil {
 						pkgErrs[number] = fmt.Errorf("go test -c %s: %w: %s", pkg.ImportPath, bErr, strings.TrimSpace(string(bOut)))
@@ -949,9 +950,21 @@ func RunUncached(module string, count int, durations map[string]map[string]float
 	}
 
 	var jobs []shardJob
+	remainingByBinary := make(map[string]int, len(testNumbers))
+	defer func() {
+		for bin := range remainingByBinary {
+			_ = os.Remove(bin)
+		}
+	}()
 	for _, number := range testNumbers {
 		if pkgErrs[number] != nil {
+			for _, n := range testNumbers {
+				_ = os.Remove(filepath.Join(scratch, fmt.Sprintf("package-%d.test", n)))
+			}
 			return nil, pkgErrs[number]
+		}
+		for _, j := range pkgJobs[number] {
+			remainingByBinary[j.binary]++
 		}
 		jobs = append(jobs, pkgJobs[number]...)
 	}
@@ -989,6 +1002,12 @@ func RunUncached(module string, count int, durations map[string]map[string]float
 	var shardErrors []indexedErr
 	var fold failureFold
 	for res := range resCh {
+		bin := jobs[res.jobIndex].binary
+		remainingByBinary[bin]--
+		if remainingByBinary[bin] == 0 {
+			_ = os.Remove(bin)
+			delete(remainingByBinary, bin)
+		}
 		fold.add(jobs[res.jobIndex].pkg, res.err)
 		if res.err != nil {
 			var se *ShardError

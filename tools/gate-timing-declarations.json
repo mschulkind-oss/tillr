@@ -125,6 +125,20 @@
       "kind": "backlog",
       "reason": "pre-existing window-expiry sleep in TestLogWindowCountSurvivesNewProcessesWithoutRestamping touched only to add mandatory delivery.remediation to the inline rule fixture",
       "repair": "inject a test clock into CLI eval --once so the 1s window expiry does not need wall-clock sleep"
+    },
+    {
+      "file": "tools/tillr-watch/wake_test.go",
+      "snippet": "time.Sleep(50 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing settle sleep in TestWatchWaitIdleUnderStoreWritesAndDeliversAlert touched only to bound its SQLite WAL padding",
+      "repair": "replace with deterministic idle-wait readiness signal before reading initial /proc CPU ticks"
+    },
+    {
+      "file": "tools/tillr-watch/wake_test.go",
+      "snippet": "time.Sleep(sleep)",
+      "kind": "backlog",
+      "reason": "pre-existing commit-pacing sleep in TestWatchWaitIdleUnderStoreWritesAndDeliversAlert touched only to bound its SQLite WAL padding",
+      "repair": "replace wall-clock pacing loop with deterministic store write notifications"
     }
   ]
 }

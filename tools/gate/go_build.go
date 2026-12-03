@@ -243,7 +243,7 @@ func buildModule(module, scratch string, runCmd goCommandFunc, evidence *moduleE
 		}
 	}
 
-	testArgs := []string{"go", "test", "-exec", "true", "./..."}
+	testArgs := []string{"go", "test", "-ldflags=-s -w", "-exec", "true", "./..."}
 	testCode, testOut, testErr, err := runCmd(testArgs, module, env)
 	if err != nil {
 		return 0, "", err
@@ -269,7 +269,7 @@ func buildModule(module, scratch string, runCmd goCommandFunc, evidence *moduleE
 		}
 	}
 	if len(mains) > 0 {
-		buildArgs := append([]string{"go", "build", "-o", outputDir}, mains...)
+		buildArgs := append([]string{"go", "build", "-ldflags=-s -w", "-o", outputDir}, mains...)
 		buildCode, buildOut, buildErr, err := runCmd(buildArgs, module, env)
 		if err != nil {
 			return 0, "", err
@@ -870,11 +870,14 @@ func runGoBuild(toolDirs []string, memoryStore string, runCmd goCommandFunc) int
 	resultsByModule := make(map[string]moduleResult, len(modules))
 	var resMu sync.Mutex
 	for _, wave := range dependencyWaves(modules, moduleDeps) {
+		sem := make(chan struct{}, 4)
 		var wg sync.WaitGroup
 		for _, mod := range wave {
 			wg.Add(1)
 			go func(m string) {
 				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
 				res := judge(m)
 				resMu.Lock()
 				resultsByModule[m] = res

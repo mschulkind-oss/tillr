@@ -124,7 +124,7 @@ func buildDrainBinary(t *testing.T) string {
 		builtDrainDir = dir
 		bin := filepath.Join(dir, "tillr-drain")
 		modDir := filepath.Clean(filepath.Join(repoRoot(t), "tools", "tillr-drain"))
-		cmd := exec.Command("go", "build", "-o", bin, ".")
+		cmd := exec.Command("go", "build", "-ldflags=-s -w", "-o", bin, ".")
 		cmd.Dir = modDir
 		if out, err := cmd.CombinedOutput(); err != nil {
 			builtDrainErr = fmt.Errorf("go build tillr-drain: %v\n%s", err, out)

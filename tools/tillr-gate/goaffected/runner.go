@@ -1105,7 +1105,7 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 	}
 
 	runOne := func(inv invocation) invResult {
-		cmd := []string{"go", "test", "-json", "-timeout", "0", "-p", "1", "-parallel", "1"}
+		cmd := []string{"go", "test", "-json", "-ldflags=-s -w", "-timeout", "0", "-p", "1", "-parallel", "1"}
 		if inv.hasPattern {
 			cmd = append(cmd, "-run", inv.runPattern)
 		}
