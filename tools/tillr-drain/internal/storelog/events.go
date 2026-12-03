@@ -489,3 +489,75 @@ func AppendJudgmentThen(ctx context.Context, storePath, kind, objectType, object
 		return then(tx)
 	})
 }
+
+// LiveRunPayload is the JSON payload for drain.live-run events.
+type LiveRunPayload struct {
+	LiveRunID       string   `json:"live_run_id"`
+	CheckID         string   `json:"check_id"`
+	Environment     string   `json:"environment"`
+	Result          string   `json:"result"`
+	EvaluatedCommit string   `json:"evaluated_commit"`
+	ItemID          string   `json:"item_id,omitempty"`
+	CoveredItems    []string `json:"covered_items,omitempty"`
+	Attribution     string   `json:"attribution,omitempty"`
+	LogPath         string   `json:"log_path,omitempty"`
+	ExitCode        int      `json:"exit_code,omitempty"`
+	DurationMS      int64    `json:"duration_ms,omitempty"`
+	Detail          string   `json:"detail,omitempty"`
+}
+
+// LiveEnvPayload is the JSON payload for drain.live-env-error and drain.live-env-ok events.
+type LiveEnvPayload struct {
+	Environment     string `json:"environment"`
+	CheckID         string `json:"check_id,omitempty"`
+	Result          string `json:"result,omitempty"`
+	Reason          string `json:"reason,omitempty"`
+	EvaluatedCommit string `json:"evaluated_commit,omitempty"`
+	LogPath         string `json:"log_path,omitempty"`
+}
+
+// AppendLiveRun appends one drain.live-run event inside tx.
+func AppendLiveRun(tx *store.Tx, payload LiveRunPayload, at time.Time) error {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return drainmodel.Internalf("encoding %s payload: %v", LiveRunKind, err)
+	}
+	id := payload.LiveRunID
+	var objID *string
+	if id != "" {
+		objID = &id
+	}
+	if _, err := tx.Append(event.Event{
+		Kind:       LiveRunKind,
+		ObjectType: "live-run",
+		ObjectID:   objID,
+		Payload:    body,
+		At:         at.UTC(),
+	}); err != nil {
+		return drainmodel.Internalf("appending %s: %v", LiveRunKind, err)
+	}
+	return nil
+}
+
+// AppendLiveEnvEvent appends one drain.live-env-error or drain.live-env-ok event inside tx.
+func AppendLiveEnvEvent(tx *store.Tx, kind string, payload LiveEnvPayload, at time.Time) error {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return drainmodel.Internalf("encoding %s payload: %v", kind, err)
+	}
+	env := payload.Environment
+	var objID *string
+	if env != "" {
+		objID = &env
+	}
+	if _, err := tx.Append(event.Event{
+		Kind:       kind,
+		ObjectType: "environment",
+		ObjectID:   objID,
+		Payload:    body,
+		At:         at.UTC(),
+	}); err != nil {
+		return drainmodel.Internalf("appending %s: %v", kind, err)
+	}
+	return nil
+}

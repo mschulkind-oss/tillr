@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/ciwatch"
+	"github.com/mschulkind-oss/tillr-drain/internal/liverun"
 	"github.com/mschulkind-oss/tillr-drain/internal/readfacetiming"
 	"github.com/mschulkind-oss/tillr-drain/internal/rollargs"
 	"github.com/mschulkind-oss/tillr-drain/restart"
@@ -195,6 +196,7 @@ func (l *Loop) afterLanding(ctx context.Context, tip string) {
 
 func (l *Loop) afterLandingCandidate(ctx context.Context, candidate Candidate, tip string) {
 	defer l.signalCIWatchWake()
+	defer l.signalLiveRunWake()
 	if candidate.BaseRef == "" {
 		l.reloadSettingsOnLanding(ctx, tip)
 	}
@@ -800,6 +802,87 @@ func (l *Loop) startCIWatchActor(ctx context.Context, _ *LoopResult) func() {
 	return func() {
 		cancel()
 		l.actors.SetCIWatchCancel(nil)
+		<-done
+	}
+}
+
+func (l *Loop) startLiveRunActor(ctx context.Context, _ *LoopResult) func() {
+	actorCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+
+	l.actors.Ensure()
+	l.actors.SetLiveRunCancel(cancel)
+	l.mu.Lock()
+	l.actors.LiveRun.Active = true
+	timerFn := l.actors.LiveRun.Timer
+	l.mu.Unlock()
+
+	if timerFn == nil {
+		timerFn = func(d time.Duration) (<-chan time.Time, func()) {
+			t := time.NewTimer(d)
+			return t.C, func() { t.Stop() }
+		}
+	}
+
+	go func() {
+		defer close(done)
+		defer func() {
+			l.mu.Lock()
+			l.actors.LiveRun.Active = false
+			l.mu.Unlock()
+		}()
+		if l.cfg.Root == "" || l.cfg.Store == "" {
+			<-actorCtx.Done()
+			return
+		}
+		coord := liverun.NewCoordinator(liverun.Config{
+			Root:     l.cfg.Root,
+			Store:    l.cfg.Store,
+			LaneRoot: l.cfg.LaneRoot,
+			Now:      l.cfg.Now,
+		})
+		runStep := func() time.Duration {
+			if actorCtx.Err() != nil || l.isRestartReplaced() {
+				return 0
+			}
+			l.actors.LiveRun.Runs.Add(1)
+			nextDelay, err := coord.Step(actorCtx)
+			if err != nil && actorCtx.Err() == nil {
+				l.reportActorError(actorCtx, "live-run", err)
+			}
+			return nextDelay
+		}
+
+		nextDelay := runStep()
+		for {
+			if actorCtx.Err() != nil || l.isRestartReplaced() {
+				return
+			}
+			if nextDelay <= 0 {
+				select {
+				case <-actorCtx.Done():
+					return
+				case <-l.actors.LiveRunWakeChan():
+				}
+			} else {
+				ch, stopTimer := timerFn(nextDelay)
+				select {
+				case <-actorCtx.Done():
+					stopTimer()
+					return
+				case <-l.actors.LiveRunWakeChan():
+					stopTimer()
+				case <-ch:
+					stopTimer()
+				}
+			}
+			nextDelay = runStep()
+		}
+	}()
+
+	return func() {
+		cancel()
+		l.actors.SetLiveRunCancel(nil)
 		<-done
 	}
 }

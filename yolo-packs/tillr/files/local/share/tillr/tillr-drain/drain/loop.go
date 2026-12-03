@@ -1464,6 +1464,7 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	stopTrunkProof := func() {}
 	stopGC := func() {}
 	stopCIWatch := func() {}
+	stopLiveRun := func() {}
 	stopReadFaceTiming := func() {}
 	if !l.pollOnly && l.ownerMigrationItem == "" {
 		if err := l.seedActorCaches(ctx, &result); err != nil {
@@ -1482,6 +1483,9 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 		}
 		stopGC = l.startGCActor(ctx, &result)
 		stopCIWatch = l.startCIWatchActor(ctx, &result)
+		if !l.nonLanding {
+			stopLiveRun = l.startLiveRunActor(ctx, &result)
+		}
 		stopReadFaceTiming = l.startReadFaceTimingActor(ctx)
 		stopStage = l.startStageCoordinator(ctx, &result)
 		stopLaunch = l.startLaunchCoordinator(ctx, &result)
@@ -1501,6 +1505,7 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	stopTrunkProof()
 	stopGC()
 	stopCIWatch()
+	stopLiveRun()
 	stopReadFaceTiming()
 	stopStage()
 	stopLaunch()
@@ -6965,6 +6970,10 @@ func (l *Loop) signalGCWake() {
 
 func (l *Loop) signalCIWatchWake() {
 	l.actors.SignalCIWatch()
+}
+
+func (l *Loop) signalLiveRunWake() {
+	l.actors.SignalLiveRun()
 }
 
 func (l *Loop) cachedTrunkRefs() *startRefs {

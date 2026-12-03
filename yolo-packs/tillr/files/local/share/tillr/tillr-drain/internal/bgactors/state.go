@@ -60,10 +60,14 @@ type State struct {
 	TrunkProof     Slot
 	GC             Slot
 	CIWatch        Slot
+	LiveRun        Slot
 	ReadFaceTiming ReadFaceTimingState
 
 	ciWatchCancelMu sync.Mutex
 	ciWatchCancel   context.CancelFunc
+
+	liveRunCancelMu sync.Mutex
+	liveRunCancel   context.CancelFunc
 
 	// PassMu serializes scheduling-pass assignment WriteTx (D-SN1).
 	PassMu  sync.Mutex
@@ -99,6 +103,7 @@ func (s *State) Ensure() {
 	s.TrunkProof.Ensure()
 	s.GC.Ensure()
 	s.CIWatch.Ensure()
+	s.LiveRun.Ensure()
 	s.ReadFaceTiming.Slot.Ensure()
 }
 
@@ -190,6 +195,42 @@ func (s *State) CancelCIWatch() {
 	cancel := s.ciWatchCancel
 	s.ciWatchCancel = nil
 	s.ciWatchCancelMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// SignalLiveRun wakes the live-run coordinator actor.
+func (s *State) SignalLiveRun() {
+	s.Ensure()
+	s.cacheMu.RLock()
+	ch := s.LiveRun.Wake
+	s.cacheMu.RUnlock()
+	gateland.SignalWake(ch)
+}
+
+// LiveRunWakeChan returns the live-run coordinator actor's wake channel.
+func (s *State) LiveRunWakeChan() <-chan struct{} {
+	s.Ensure()
+	s.cacheMu.RLock()
+	ch := s.LiveRun.Wake
+	s.cacheMu.RUnlock()
+	return ch
+}
+
+// SetLiveRunCancel registers the cancel function for the active live-run actor.
+func (s *State) SetLiveRunCancel(cancel context.CancelFunc) {
+	s.liveRunCancelMu.Lock()
+	s.liveRunCancel = cancel
+	s.liveRunCancelMu.Unlock()
+}
+
+// CancelLiveRun cancels any in-flight live-run actor immediately.
+func (s *State) CancelLiveRun() {
+	s.liveRunCancelMu.Lock()
+	cancel := s.liveRunCancel
+	s.liveRunCancel = nil
+	s.liveRunCancelMu.Unlock()
 	if cancel != nil {
 		cancel()
 	}

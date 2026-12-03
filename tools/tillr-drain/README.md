@@ -54,8 +54,8 @@ The faces, each of which prints its own flags with `--help`:
   held item. `split` files a design seat's division of a request into parts.
 - `stop`, `restart` and `scale` act on a running loop. `resume` continues one run in its own
   session.
-- `push`, `ci-status`, `accept-rewrite`, `rewrite-history`, `acknowledge-patch-move` and `sweep-refs` act on the trunk's
-  publication, its hosted CI status, its history and tillr's refs. `probe-backend` records a smoke check of a
+- `push`, `ci-status`, `live-run`, `accept-rewrite`, `rewrite-history`, `acknowledge-patch-move` and `sweep-refs` act on the trunk's
+  publication, its hosted CI status, owed post-landing live checks, its history and tillr's refs. `probe-backend` records a smoke check of a
   backend.
 - `boundary snapshot` and `boundary check` record the write boundary before and after a run
   and compare the pair.

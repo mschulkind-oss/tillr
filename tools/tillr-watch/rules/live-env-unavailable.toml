@@ -1,0 +1,31 @@
+# A live environment became unavailable (EX_TEMPFAIL, runner error, or stall)
+# while running a post-landing tier: live check. Opens one deduplicated episode
+# per environment and clears automatically when drain.live-env-ok records recovery.
+[[rule]]
+id = "live-env-unavailable"
+scope = "core"
+severity = "high"
+
+[rule.reads]
+events = ["drain.live-env-error", "drain.live-env-ok"]
+
+[rule.when]
+group_by = "environment"
+pattern = "predicate_match"
+match = 'event.kind == "drain.live-env-error"'
+clear_when = 'event.kind == "drain.live-env-ok"'
+
+[rule.guidance]
+summary = "Live environment {{subject}} is unavailable ({{event.result}}): {{event.reason}}."
+check = [
+  "Inspect the live-run log at {{event.log_path}} and check the reachability, credentials, or deployment lock of environment {{subject}}.",
+  "Run tillr view waiting --store <path> to see which landed items owe a live proof on {{subject}}."
+]
+do = [
+  "Restore environment {{subject}} without reopening the owed items, then run tillr drain live-run --environment {{subject}} (or wait for the automatic exponential backoff probe) to emit drain.live-env-ok."
+]
+
+[rule.delivery]
+remediation = "escalate"
+receiver = "operator-session"
+also_notify = ["subscribers"]

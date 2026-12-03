@@ -1,0 +1,31 @@
+# A live check failed at the baseline commit B0 (the parent of the first owed
+# landing), so the failure predates the owed items and none is blamed. Opens one
+# deduplicated episode per check and clears when a later live run of that check passes.
+[[rule]]
+id = "live-check-preexisting-red"
+scope = "core"
+severity = "high"
+
+[rule.reads]
+events = ["drain.live-run"]
+
+[rule.when]
+group_by = "check_id"
+pattern = "predicate_match"
+match = 'event.kind == "drain.live-run" and event.attribution == "pre-existing"'
+clear_when = 'event.kind == "drain.live-run" and event.result == "pass"'
+
+[rule.guidance]
+summary = "Live check {{subject}} is red at its baseline commit {{event.evaluated_commit}}, before the owed items landed."
+check = [
+  "Inspect the live-run log at {{event.log_path}} and the baseline commit {{event.evaluated_commit}}.",
+  "Run tillr view waiting --store <path> to see which landed items still owe a proof for {{subject}}."
+]
+do = [
+  "Repair the pre-existing break in {{subject}} on the trunk; the owed items are not blamed and the next passing live run clears this episode."
+]
+
+[rule.delivery]
+remediation = "escalate"
+receiver = "operator-session"
+also_notify = ["subscribers"]

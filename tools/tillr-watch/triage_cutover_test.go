@@ -51,6 +51,8 @@ func TestShippedRuleReceiversMatchAlertTriageDesign(t *testing.T) {
 		"operator-hand-action-item":          true,
 	}
 	wantEscalate := map[string]bool{
+		"live-check-preexisting-red":      true,
+		"live-env-unavailable":            true,
 		"drain-loop-fault":                true,
 		"drain-loop-no-pass":              true,
 		"drain-restart-unanswered":        true,
@@ -109,8 +111,8 @@ func TestShippedRuleReceiversMatchAlertTriageDesign(t *testing.T) {
 			t.Errorf("unexpected shipped rule %s (remediation=%q receiver=%q)", r.ID, r.Delivery.Remediation, r.Delivery.Receiver)
 		}
 	}
-	if autoCount != 27 || escCount != 37 || len(rules) != 64 {
-		t.Errorf("counts: total=%d auto-item=%d escalate=%d, want 64 (27 auto-item, 37 escalate)", len(rules), autoCount, escCount)
+	if autoCount != 27 || escCount != 39 || len(rules) != 66 {
+		t.Errorf("counts: total=%d auto-item=%d escalate=%d, want 66 (27 auto-item, 39 escalate)", len(rules), autoCount, escCount)
 	}
 	for id := range wantAutoItem {
 		if !seen[id] {

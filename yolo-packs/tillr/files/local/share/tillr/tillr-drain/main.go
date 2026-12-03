@@ -33,6 +33,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr-drain/forkgate"
 	"github.com/mschulkind-oss/tillr-drain/internal/ciwatch"
+	"github.com/mschulkind-oss/tillr-drain/internal/liverun"
 	"github.com/mschulkind-oss/tillr-drain/keep"
 	"github.com/mschulkind-oss/tillr-drain/patchmoves"
 	"github.com/mschulkind-oss/tillr-drain/restart"
@@ -111,6 +112,8 @@ func dispatch(args []string) int {
 		return pushFace(rest)
 	case "ci-status":
 		return ciStatusFace(rest)
+	case "live-run":
+		return liveRunFace(rest)
 	case "sweep-refs":
 		return sweepRefsFace(rest)
 	case "dispose-ended":
@@ -281,6 +284,44 @@ func ciStatusFace(args []string) int {
 			return record.ExitExternal
 		}
 	}
+	return record.ExitOK
+}
+
+func liveRunFace(args []string) int {
+	fs := newFlagSet("live-run")
+	root := fs.String("root", ".", "the repository root")
+	path := fs.String("store", "", "the store (default <root>/.tillr/state.db)")
+	env := fs.String("environment", "", "run owed live checks only for the named environment")
+	checksDir := fs.String("checks", "", "override the gate checks directory")
+	laneRoot := fs.String("lane-root", "", "override the lane root directory")
+	asJSON := fs.Bool("json", false, "emit the live-run summary as JSON")
+	if err := parseFlags(fs, args); err != nil {
+		return fail(err)
+	}
+	if *path == "" {
+		*path = filepath.Join(*root, ".tillr", "state.db")
+	}
+	sum, err := liverun.RunOnce(context.Background(), liverun.Config{
+		Root:      *root,
+		Store:     *path,
+		LaneRoot:  *laneRoot,
+		ChecksDir: *checksDir,
+	}, *env)
+	if err != nil {
+		return fail(err)
+	}
+	if *asJSON {
+		if err := json.NewEncoder(os.Stdout).Encode(sum); err != nil {
+			return fail(err)
+		}
+		return record.ExitOK
+	}
+	if sum.Checked == 0 && sum.BusySkipped == 0 {
+		fmt.Println("no owed live-run checks to execute")
+		return record.ExitOK
+	}
+	fmt.Printf("live-run: checked=%d passed=%d failed=%d env_errors=%d preexisting=%d busy_skipped=%d\n",
+		sum.Checked, sum.Passed, sum.Failed, sum.EnvErrors, sum.Preexisting, sum.BusySkipped)
 	return record.ExitOK
 }
 
@@ -957,7 +998,7 @@ func failLoopStartup(root string, at time.Time, err error) int {
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "probe-backend, workflow, why, workers, policy, profile, plan, once, split, retry, clear-fault, accept-rewrite, rewrite-history, acknowledge-patch-move, push, ci-status, sweep-refs, dispose-ended, acquit, examine, set-aside, boundary, resume, scale, release-mode, stop, restart, mechanic-logs, mechanic-suite, keep, fork-gate, loop-adapter or loop"
+const faceList = "probe-backend, workflow, why, workers, policy, profile, plan, once, split, retry, clear-fault, accept-rewrite, rewrite-history, acknowledge-patch-move, push, ci-status, live-run, sweep-refs, dispose-ended, acquit, examine, set-aside, boundary, resume, scale, release-mode, stop, restart, mechanic-logs, mechanic-suite, keep, fork-gate, loop-adapter or loop"
 
 func scaleFace(args []string) int {
 	fs := newFlagSet("scale")
