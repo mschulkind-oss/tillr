@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/readystephold"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -252,5 +254,139 @@ func TestReadyStepHoldPassModeZeroDuplicatesTransitionAndClear(t *testing.T) {
 	}
 	if rows := readReadyStepHoldRows(t, f.storePath); len(rows) != 0 {
 		t.Fatalf("expected ready_step_holds cleared on dispatch, got %+v", rows)
+	}
+}
+
+func TestWhyReadyStepHoldAndTransitions(t *testing.T) {
+	f, l := passFixture(t, "item-why-hold")
+	t0 := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	t1 := t0.Add(2 * time.Minute)
+	now := t0.Add(5 * time.Minute)
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		id := "item-why-hold"
+		p1, err := json.Marshal(readystephold.EventPayload{
+			ItemID:     id,
+			Node:       "work",
+			Seat:       "build",
+			Backend:    "fixture",
+			Reason:     ReasonBackendWindow,
+			DeferredBy: "fixture",
+			PassID:     "pass-1",
+		})
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Append(event.Event{
+			Kind:       storelog.ReadyStepHeldKind,
+			ObjectType: "item",
+			ObjectID:   &id,
+			Payload:    p1,
+			At:         t0,
+		}); err != nil {
+			return err
+		}
+		p2, err := json.Marshal(readystephold.EventPayload{
+			ItemID:         id,
+			Node:           "work",
+			Seat:           "build",
+			Backend:        "fixture",
+			Reason:         ReasonPathHeld,
+			DeferredBy:     "item-holder",
+			ContendedPaths: []string{"tools/a.go", "tools/b.go"},
+			PassID:         "pass-2",
+		})
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Append(event.Event{
+			Kind:       storelog.ReadyStepHeldKind,
+			ObjectType: "item",
+			ObjectID:   &id,
+			Payload:    p2,
+			At:         t1,
+		}); err != nil {
+			return err
+		}
+		_, err = tx.Exec(
+			`INSERT INTO ready_step_holds (item_id, run_id, node, seat, reason, deferred_by, contended_paths_json, first_held_at, last_pass_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, "", "work", "build", ReasonPathHeld, "item-holder", `["tools/a.go","tools/b.go"]`, t0.UnixMilli(), "pass-2",
+		)
+		return err
+	})
+
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+
+	var ans WhyAnswer
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		var err error
+		ans, err = Why(r, Pass{Now: now.Format(time.RFC3339)}, l.cfg.Policy, nil)
+		return err
+	}); err != nil {
+		t.Fatalf("Why: %v", err)
+	}
+
+	var row *WhyRow
+	for i := range ans.Rows {
+		if ans.Rows[i].ItemID == "item-why-hold" {
+			row = &ans.Rows[i]
+			break
+		}
+	}
+	if row == nil {
+		t.Fatalf("item-why-hold missing from Why rows: %+v", ans.Rows)
+	}
+	if row.ReadyStepHold == nil {
+		t.Fatalf("expected ReadyStepHold populated")
+	}
+	if row.ReadyStepHold.Reason != ReasonPathHeld || row.ReadyStepHold.DeferredBy != "item-holder" {
+		t.Fatalf("ReadyStepHold = %+v", row.ReadyStepHold)
+	}
+	if !slices.Equal(row.ReadyStepHold.ContendedPaths, []string{"tools/a.go", "tools/b.go"}) {
+		t.Fatalf("ContendedPaths = %v", row.ReadyStepHold.ContendedPaths)
+	}
+	if row.ReadyStepHold.FirstHeldAt != t0.UnixMilli() || row.ReadyStepHold.Duration != "5m0s" || row.ReadyStepHold.HeldSince != t0.Format(time.RFC3339) {
+		t.Fatalf("hold timing = %+v", row.ReadyStepHold)
+	}
+	if row.Since != t0.Format(time.RFC3339) {
+		t.Fatalf("row.Since = %q, want %q", row.Since, t0.Format(time.RFC3339))
+	}
+	if len(row.ReadyStepTransitions) != 2 || row.ReadyStepTransitions[0].Reason != ReasonBackendWindow || row.ReadyStepTransitions[1].Reason != ReasonPathHeld {
+		t.Fatalf("ReadyStepTransitions = %+v", row.ReadyStepTransitions)
+	}
+	if !strings.Contains(row.TableReason(), "item-holder") || !strings.Contains(row.TableReason(), "tools/a.go") || !strings.Contains(row.TableReason(), "5m0s") || !strings.Contains(row.TableReason(), "backend-window(fixture) -> shared-path-held(item-holder)") {
+		t.Fatalf("TableReason = %q", row.TableReason())
+	}
+	rawJSON, err := json.Marshal(row)
+	if err != nil {
+		t.Fatalf("json.Marshal(row): %v", err)
+	}
+	if !strings.Contains(string(rawJSON), `"ready_step_hold"`) || !strings.Contains(string(rawJSON), `"ready_step_transitions"`) {
+		t.Fatalf("JSON missing ready_step_hold/ready_step_transitions: %s", rawJSON)
+	}
+
+	// Missing-table degradation: dropping ready_step_holds still surfaces transitions and does not fail Why.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`DROP TABLE ready_step_holds`)
+		return err
+	})
+	var degraded WhyAnswer
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		var err error
+		degraded, err = Why(r, Pass{Now: now.Format(time.RFC3339)}, l.cfg.Policy, nil)
+		return err
+	}); err != nil {
+		t.Fatalf("Why without ready_step_holds table: %v", err)
+	}
+	var degradedRow *WhyRow
+	for i := range degraded.Rows {
+		if degraded.Rows[i].ItemID == "item-why-hold" {
+			degradedRow = &degraded.Rows[i]
+			break
+		}
+	}
+	if degradedRow == nil || degradedRow.ReadyStepHold != nil || len(degradedRow.ReadyStepTransitions) != 2 {
+		t.Fatalf("degradedRow = %+v", degradedRow)
 	}
 }

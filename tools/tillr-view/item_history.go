@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -508,6 +509,197 @@ func nodeRunsByRun(r *store.Reader, itemID string) (map[string]laneNode, error) 
 	out := make(map[string]laneNode, len(nodes))
 	for _, n := range nodes {
 		out[n.RunID] = n
+	}
+	return out, nil
+}
+
+type readyStepHoldView struct {
+	RunID          string   `json:"run_id,omitempty"`
+	Node           string   `json:"node,omitempty"`
+	Seat           string   `json:"seat,omitempty"`
+	Reason         string   `json:"reason"`
+	DeferredBy     string   `json:"deferred_by,omitempty"`
+	ContendedPaths []string `json:"contended_paths,omitempty"`
+	FirstHeldAt    int64    `json:"first_held_at"`
+	HeldSince      string   `json:"held_since,omitempty"`
+	Duration       string   `json:"duration,omitempty"`
+	DurationMS     int64    `json:"duration_ms,omitempty"`
+	LastPassID     string   `json:"last_pass_id,omitempty"`
+}
+
+type readyStepTransitionView struct {
+	EventSeq       int64    `json:"event_seq"`
+	AtMS           int64    `json:"at_ms"`
+	RunID          string   `json:"run_id,omitempty"`
+	Node           string   `json:"node,omitempty"`
+	Seat           string   `json:"seat,omitempty"`
+	Backend        string   `json:"backend,omitempty"`
+	Reason         string   `json:"reason"`
+	DeferredBy     string   `json:"deferred_by,omitempty"`
+	ContendedPaths []string `json:"contended_paths,omitempty"`
+	PassID         string   `json:"pass_id,omitempty"`
+}
+
+func decodeReadyStepContendedPaths(raw string) ([]string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "[]" || trimmed == "null" {
+		return nil, nil
+	}
+	var paths []string
+	if err := json.Unmarshal([]byte(trimmed), &paths); err != nil {
+		return nil, err
+	}
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	return paths, nil
+}
+
+func buildReadyStepHoldView(runID, node, seat, reason, deferredBy, pathsJSON string, firstHeldAt int64, lastPassID string, now time.Time) (*readyStepHoldView, error) {
+	paths, err := decodeReadyStepContendedPaths(pathsJSON)
+	if err != nil {
+		return nil, err
+	}
+	firstHeldTime := time.UnixMilli(firstHeldAt).UTC()
+	dur := now.UTC().Sub(firstHeldTime)
+	if dur < 0 {
+		dur = 0
+	}
+	return &readyStepHoldView{
+		RunID:          runID,
+		Node:           node,
+		Seat:           seat,
+		Reason:         reason,
+		DeferredBy:     deferredBy,
+		ContendedPaths: paths,
+		FirstHeldAt:    firstHeldAt,
+		HeldSince:      firstHeldTime.Format(time.RFC3339),
+		Duration:       dur.Round(time.Second).String(),
+		DurationMS:     dur.Milliseconds(),
+		LastPassID:     lastPassID,
+	}, nil
+}
+
+func readReadyStepHold(r *store.Reader, itemID string, now time.Time) (*readyStepHoldView, error) {
+	var runID, node, seat, reason, deferredBy, pathsJSON, lastPassID string
+	var firstHeldAt int64
+	err := r.QueryRow(
+		`SELECT run_id, node, seat, reason, deferred_by, contended_paths_json, first_held_at, last_pass_id FROM ready_step_holds WHERE item_id = ?`,
+		itemID,
+	).Scan(&runID, &node, &seat, &reason, &deferredBy, &pathsJSON, &firstHeldAt, &lastPassID)
+	if isMissingTable(err) || err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return buildReadyStepHoldView(runID, node, seat, reason, deferredBy, pathsJSON, firstHeldAt, lastPassID, now)
+}
+
+func readReadyStepHoldsForItems(r *store.Reader, itemIDs []string, now time.Time) (map[string]*readyStepHoldView, error) {
+	out := map[string]*readyStepHoldView{}
+	if len(itemIDs) == 0 {
+		return out, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(itemIDs)), ",")
+	args := make([]any, len(itemIDs))
+	for i, id := range itemIDs {
+		args[i] = id
+	}
+	rows, err := r.Query(
+		`SELECT item_id, run_id, node, seat, reason, deferred_by, contended_paths_json, first_held_at, last_pass_id FROM ready_step_holds WHERE item_id IN (`+placeholders+`)`,
+		args...,
+	)
+	if isMissingTable(err) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var itemID, runID, node, seat, reason, deferredBy, pathsJSON, lastPassID string
+		var firstHeldAt int64
+		if err := rows.Scan(&itemID, &runID, &node, &seat, &reason, &deferredBy, &pathsJSON, &firstHeldAt, &lastPassID); err != nil {
+			return nil, err
+		}
+		hold, err := buildReadyStepHoldView(runID, node, seat, reason, deferredBy, pathsJSON, firstHeldAt, lastPassID, now)
+		if err != nil {
+			return nil, err
+		}
+		out[itemID] = hold
+	}
+	return out, rows.Err()
+}
+
+func readReadyStepTransitions(r *store.Reader, itemID string) ([]readyStepTransitionView, error) {
+	byItem, err := readReadyStepTransitionsForItems(r, []string{itemID}, 0)
+	if err != nil {
+		return nil, err
+	}
+	return byItem[itemID], nil
+}
+
+func readReadyStepTransitionsForItems(r *store.Reader, itemIDs []string, limitPerItem int) (map[string][]readyStepTransitionView, error) {
+	out := map[string][]readyStepTransitionView{}
+	if len(itemIDs) == 0 {
+		return out, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(itemIDs)), ",")
+	args := make([]any, 0, len(itemIDs)+1)
+	args = append(args, "drain.ready-step-held")
+	for _, id := range itemIDs {
+		args = append(args, id)
+	}
+	rows, err := r.Query(
+		`SELECT seq, ts, object_id, payload FROM events WHERE kind = ? AND object_type = 'item' AND object_id IN (`+placeholders+`) ORDER BY seq`,
+		args...,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var seq, ts int64
+		var itemID, raw string
+		if err := rows.Scan(&seq, &ts, &itemID, &raw); err != nil {
+			return nil, err
+		}
+		var payload struct {
+			RunID          string   `json:"run_id"`
+			Node           string   `json:"node"`
+			Seat           string   `json:"seat"`
+			Backend        string   `json:"backend"`
+			Reason         string   `json:"reason"`
+			DeferredBy     string   `json:"deferred_by"`
+			ContendedPaths []string `json:"contended_paths"`
+			PassID         string   `json:"pass_id"`
+		}
+		if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+			return nil, err
+		}
+		out[itemID] = append(out[itemID], readyStepTransitionView{
+			EventSeq:       seq,
+			AtMS:           ts,
+			RunID:          payload.RunID,
+			Node:           payload.Node,
+			Seat:           payload.Seat,
+			Backend:        payload.Backend,
+			Reason:         payload.Reason,
+			DeferredBy:     payload.DeferredBy,
+			ContendedPaths: payload.ContendedPaths,
+			PassID:         payload.PassID,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if limitPerItem > 0 {
+		for itemID, list := range out {
+			if len(list) > limitPerItem {
+				out[itemID] = list[len(list)-limitPerItem:]
+			}
+		}
 	}
 	return out, nil
 }

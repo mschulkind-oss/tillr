@@ -1760,12 +1760,14 @@ type itemData struct {
 	LandingCalls []landingCallView `json:"landing_calls"`
 	ParkedOnCall bool              `json:"parked_on_call"`
 	// ItemFault is the item's active fault with its clearing fact; absent when none is active.
-	ItemFault      *itemFaultView      `json:"item_fault,omitempty"`
-	StateMoves     []stateMoveView     `json:"state_moves"`
-	VerifyRefusals []verifyRefusalView `json:"verify_refusals"`
-	LinkedAlerts   []watch.LinkedAlert `json:"linked_alerts"`
-	WorkSummary    string              `json:"work_summary"`
-	Split          *itemSplitView      `json:"split,omitempty"`
+	ItemFault            *itemFaultView            `json:"item_fault,omitempty"`
+	StateMoves           []stateMoveView           `json:"state_moves"`
+	ReadyStepHold        *readyStepHoldView        `json:"ready_step_hold,omitempty"`
+	ReadyStepTransitions []readyStepTransitionView `json:"ready_step_transitions,omitempty"`
+	VerifyRefusals       []verifyRefusalView       `json:"verify_refusals"`
+	LinkedAlerts         []watch.LinkedAlert       `json:"linked_alerts"`
+	WorkSummary          string                    `json:"work_summary"`
+	Split                *itemSplitView            `json:"split,omitempty"`
 	// RequestWords and FiledBy are a filed request's own words and who filed it; a
 	// document-backed item carries neither.
 	RequestWords     string                 `json:"request_words,omitempty"`
@@ -2034,6 +2036,14 @@ func (s *server) itemPayload(r *store.Reader, req *http.Request) (any, *apiFailu
 		return nil, failure(codeStoreUnreadable, "graph revisions could not read the store: %v", err)
 	}
 	out.StateMoves, err = readStateMoves(r, id)
+	if err != nil {
+		return nil, unreadable(err)
+	}
+	out.ReadyStepHold, err = readReadyStepHold(r, id, s.clock().UTC())
+	if err != nil {
+		return nil, unreadable(err)
+	}
+	out.ReadyStepTransitions, err = readReadyStepTransitions(r, id)
 	if err != nil {
 		return nil, unreadable(err)
 	}

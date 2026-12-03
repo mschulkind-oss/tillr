@@ -21,6 +21,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdalert"
 	"github.com/mschulkind-oss/tillr-drain/internal/noorderedwork"
+	"github.com/mschulkind-oss/tillr-drain/internal/readystephold"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/settleddecisions"
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
@@ -73,6 +74,22 @@ type WhySplitPart struct {
 	Required    bool   `json:"required"`
 }
 
+// WhyReadyStepHold surfaces the active ready_step_holds projection row for a
+// ready-step item alongside its hold start time and elapsed duration.
+type WhyReadyStepHold struct {
+	RunID          string   `json:"run_id,omitempty"`
+	Node           string   `json:"node,omitempty"`
+	Seat           string   `json:"seat,omitempty"`
+	Reason         string   `json:"reason"`
+	DeferredBy     string   `json:"deferred_by,omitempty"`
+	ContendedPaths []string `json:"contended_paths,omitempty"`
+	FirstHeldAt    int64    `json:"first_held_at"`
+	HeldSince      string   `json:"held_since,omitempty"`
+	Duration       string   `json:"duration,omitempty"`
+	DurationMS     int64    `json:"duration_ms,omitempty"`
+	LastPassID     string   `json:"last_pass_id,omitempty"`
+}
+
 // WhyRow decorates a planner decision with references a human can follow. For a
 // lost worker, Why reports the observed hold instead of the planner's run-live
 // assumption. The presentation fields do not decide readiness.
@@ -114,8 +131,10 @@ type WhyRow struct {
 	// Spend is what the item's runs have spent: totals plus the parent and child shares and
 	// the parent sessions' read and non-check shell call counts. Absent when the item has
 	// no run.
-	Spend       *runhistory.ItemSpend `json:"spend,omitempty"`
-	tableReason string
+	Spend                *runhistory.ItemSpend      `json:"spend,omitempty"`
+	ReadyStepHold        *WhyReadyStepHold          `json:"ready_step_hold,omitempty"`
+	ReadyStepTransitions []readystephold.Transition `json:"ready_step_transitions,omitempty"`
+	tableReason          string
 }
 
 // TableReason is the short reason for the human-readable queue table. The
@@ -231,6 +250,14 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 	spends, err := runhistory.ReadItemSpends(r, openItemIDs)
 	if err != nil {
 		return answer, err
+	}
+	readyHolds, err := readystephold.ReadHoldsForItems(r, openItemIDs)
+	if err != nil {
+		return answer, readFailure(err)
+	}
+	readyTransitions, err := readystephold.ReadRecentTransitionsForItems(r, openItemIDs, 20)
+	if err != nil {
+		return answer, readFailure(err)
 	}
 	refusals, err := readWhyRefusalsForItems(r, openItemIDs, openRunIDs)
 	if err != nil {
@@ -1568,6 +1595,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 	decorateDeferrals(&answer, deferralSummaries, deferralOrigins)
 	decorateForkHolds(&answer, items, works)
 	decoratePathHolds(&answer)
+	decorateReadyStepHolds(&answer, readyHolds, readyTransitions, at)
 	current := make([]alarms.Hold, 0, len(answer.Rows))
 	for _, row := range answer.Rows {
 		d := row.Decision
@@ -2541,6 +2569,100 @@ func decoratePathHolds(answer *WhyAnswer) {
 		what := fmt.Sprintf("%s holds %s", d.DeferredBy, strings.Join(d.ContendedPaths, ", "))
 		row.Why = ReasonPathHeld + ": " + what
 		row.tableReason = row.Why
+	}
+}
+
+func formatReadyStepTransitionsSummary(transitions []readystephold.Transition) string {
+	if len(transitions) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(transitions))
+	for _, tr := range transitions {
+		entry := tr.Reason
+		if tr.DeferredBy != "" {
+			entry += "(" + tr.DeferredBy + ")"
+		}
+		parts = append(parts, entry)
+	}
+	return strings.Join(parts, " -> ")
+}
+
+func decorateReadyStepHolds(answer *WhyAnswer, holds map[string]readystephold.Hold, transitions map[string][]readystephold.Transition, at time.Time) {
+	for i := range answer.Rows {
+		row := &answer.Rows[i]
+		if trs := transitions[row.ItemID]; len(trs) > 0 {
+			row.ReadyStepTransitions = trs
+		}
+		hold, ok := holds[row.ItemID]
+		if !ok {
+			if summary := formatReadyStepTransitionsSummary(row.ReadyStepTransitions); summary != "" {
+				note := "recent pass-overs: " + summary
+				if row.Why != "" {
+					row.Why += "; " + note
+				} else {
+					row.Why = note
+				}
+				base := row.TableReason()
+				if base != "" {
+					row.tableReason = base + "; " + note
+				} else {
+					row.tableReason = note
+				}
+			}
+			continue
+		}
+		firstHeldTime := time.UnixMilli(hold.FirstHeldAt).UTC()
+		dur := at.Sub(firstHeldTime)
+		if dur < 0 {
+			dur = 0
+		}
+		heldSince := firstHeldTime.Format(time.RFC3339)
+		durationText := dur.Round(time.Second).String()
+		row.ReadyStepHold = &WhyReadyStepHold{
+			RunID:          hold.RunID,
+			Node:           hold.Node,
+			Seat:           hold.Seat,
+			Reason:         hold.Reason,
+			DeferredBy:     hold.DeferredBy,
+			ContendedPaths: hold.ContendedPaths,
+			FirstHeldAt:    hold.FirstHeldAt,
+			HeldSince:      heldSince,
+			Duration:       durationText,
+			DurationMS:     dur.Milliseconds(),
+			LastPassID:     hold.LastPassID,
+		}
+		if row.Since == "" || row.Since == "current plan" {
+			row.Since = heldSince
+		}
+		var notes []string
+		if hold.Reason != "" && hold.Reason != row.Reason {
+			notes = append(notes, "recorded pass-over: "+hold.Reason)
+		}
+		if hold.DeferredBy != "" && !strings.Contains(row.TableReason(), hold.DeferredBy) {
+			if len(hold.ContendedPaths) > 0 {
+				notes = append(notes, fmt.Sprintf("%s holds %s", hold.DeferredBy, strings.Join(hold.ContendedPaths, ", ")))
+			} else {
+				notes = append(notes, "held by "+hold.DeferredBy)
+			}
+		} else if len(hold.ContendedPaths) > 0 && !strings.Contains(row.TableReason(), hold.ContendedPaths[0]) {
+			notes = append(notes, "paths: "+strings.Join(hold.ContendedPaths, ", "))
+		}
+		notes = append(notes, fmt.Sprintf("held %s since %s", durationText, heldSince))
+		if summary := formatReadyStepTransitionsSummary(row.ReadyStepTransitions); summary != "" {
+			notes = append(notes, "pass-overs: "+summary)
+		}
+		suffix := strings.Join(notes, "; ")
+		if row.Why != "" {
+			row.Why += "; " + suffix
+		} else {
+			row.Why = suffix
+		}
+		base := row.TableReason()
+		if base != "" {
+			row.tableReason = base + "; " + suffix
+		} else {
+			row.tableReason = suffix
+		}
 	}
 }
 

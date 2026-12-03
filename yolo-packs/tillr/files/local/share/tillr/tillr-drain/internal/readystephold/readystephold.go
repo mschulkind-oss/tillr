@@ -59,6 +59,33 @@ type Row struct {
 	LastPassID         string
 }
 
+// Hold describes the active ready_step_holds projection row for one item.
+type Hold struct {
+	ItemID         string   `json:"item_id,omitempty"`
+	RunID          string   `json:"run_id,omitempty"`
+	Node           string   `json:"node,omitempty"`
+	Seat           string   `json:"seat,omitempty"`
+	Reason         string   `json:"reason"`
+	DeferredBy     string   `json:"deferred_by,omitempty"`
+	ContendedPaths []string `json:"contended_paths,omitempty"`
+	FirstHeldAt    int64    `json:"first_held_at"`
+	LastPassID     string   `json:"last_pass_id,omitempty"`
+}
+
+// Transition describes one recorded drain.ready-step-held event for an item.
+type Transition struct {
+	EventSeq       int64    `json:"event_seq"`
+	AtMS           int64    `json:"at_ms"`
+	RunID          string   `json:"run_id,omitempty"`
+	Node           string   `json:"node,omitempty"`
+	Seat           string   `json:"seat,omitempty"`
+	Backend        string   `json:"backend,omitempty"`
+	Reason         string   `json:"reason"`
+	DeferredBy     string   `json:"deferred_by,omitempty"`
+	ContendedPaths []string `json:"contended_paths,omitempty"`
+	PassID         string   `json:"pass_id,omitempty"`
+}
+
 // EventPayload is the JSON payload emitted for drain.ready-step-held.
 type EventPayload struct {
 	ItemID         string   `json:"item_id"`
@@ -383,4 +410,119 @@ func ReconcileItem(ctx context.Context, storePath string, obs Observation, at ti
 		}
 		return ApplyDelta(tx, d, at, obs.PassID)
 	})
+}
+
+func decodeContendedPaths(raw string) ([]string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "[]" || trimmed == "null" {
+		return nil, nil
+	}
+	var paths []string
+	if err := json.Unmarshal([]byte(trimmed), &paths); err != nil {
+		return nil, err
+	}
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	return paths, nil
+}
+
+// ReadHoldsForItems reads active ready_step_holds rows for the named items,
+// degrading cleanly to an empty map on older stores lacking ready_step_holds.
+func ReadHoldsForItems(r *store.Reader, itemIDs []string) (map[string]Hold, error) {
+	out := map[string]Hold{}
+	if len(itemIDs) == 0 {
+		return out, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(itemIDs)), ",")
+	args := make([]any, len(itemIDs))
+	for i, id := range itemIDs {
+		args[i] = id
+	}
+	rows, err := r.Query(
+		`SELECT item_id, run_id, node, seat, reason, deferred_by, contended_paths_json, first_held_at, last_pass_id FROM ready_step_holds WHERE item_id IN (`+placeholders+`)`,
+		args...,
+	)
+	if err != nil {
+		if strings.Contains(err.Error(), "no such table") && strings.Contains(err.Error(), "ready_step_holds") {
+			return out, nil
+		}
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var h Hold
+		var pathsJSON string
+		if err := rows.Scan(&h.ItemID, &h.RunID, &h.Node, &h.Seat, &h.Reason, &h.DeferredBy, &pathsJSON, &h.FirstHeldAt, &h.LastPassID); err != nil {
+			return nil, err
+		}
+		paths, err := decodeContendedPaths(pathsJSON)
+		if err != nil {
+			return nil, err
+		}
+		h.ContendedPaths = paths
+		out[h.ItemID] = h
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ReadRecentTransitionsForItems reads drain.ready-step-held transition events
+// for the named items in chronological order, keeping at most limitPerItem
+// most recent transitions per item when limitPerItem > 0.
+func ReadRecentTransitionsForItems(r *store.Reader, itemIDs []string, limitPerItem int) (map[string][]Transition, error) {
+	out := map[string][]Transition{}
+	if len(itemIDs) == 0 {
+		return out, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(itemIDs)), ",")
+	args := make([]any, 0, len(itemIDs)+1)
+	args = append(args, storelog.ReadyStepHeldKind)
+	for _, id := range itemIDs {
+		args = append(args, id)
+	}
+	rows, err := r.Query(
+		`SELECT seq, ts, object_id, payload FROM events WHERE kind = ? AND object_type = 'item' AND object_id IN (`+placeholders+`) ORDER BY seq`,
+		args...,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var seq, ts int64
+		var itemID, raw string
+		if err := rows.Scan(&seq, &ts, &itemID, &raw); err != nil {
+			return nil, err
+		}
+		var payload EventPayload
+		if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+			return nil, err
+		}
+		out[itemID] = append(out[itemID], Transition{
+			EventSeq:       seq,
+			AtMS:           ts,
+			RunID:          payload.RunID,
+			Node:           payload.Node,
+			Seat:           payload.Seat,
+			Backend:        payload.Backend,
+			Reason:         payload.Reason,
+			DeferredBy:     payload.DeferredBy,
+			ContendedPaths: payload.ContendedPaths,
+			PassID:         payload.PassID,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if limitPerItem > 0 {
+		for itemID, list := range out {
+			if len(list) > limitPerItem {
+				out[itemID] = list[len(list)-limitPerItem:]
+			}
+		}
+	}
+	return out, nil
 }

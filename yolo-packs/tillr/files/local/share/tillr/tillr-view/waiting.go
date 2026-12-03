@@ -69,8 +69,10 @@ type waitingRow struct {
 	// QuestionRefs are the open questions a question-held companion task waits on, each with
 	// its title and the planner's dependency reason (docs/design/tillr-per-step-question-holds.md
 	// Section 5.1). Rollup is the landed / draining / waiting count on a design's own item.
-	QuestionRefs []rollup.Question `json:"question_refs,omitempty"`
-	Rollup       *rollup.Design    `json:"rollup,omitempty"`
+	QuestionRefs         []rollup.Question         `json:"question_refs,omitempty"`
+	Rollup               *rollup.Design            `json:"rollup,omitempty"`
+	ReadyStepHold        *readyStepHoldView        `json:"ready_step_hold,omitempty"`
+	ReadyStepTransitions []readyStepTransitionView `json:"ready_step_transitions,omitempty"`
 }
 
 // waitingRule is the view's copy of a holdrules.Rule. The rules themselves live in
@@ -372,6 +374,14 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 	openItemIDs := make([]string, len(items))
 	for i, it := range items {
 		openItemIDs[i] = it.ItemID
+	}
+	readyStepHolds, err := readReadyStepHoldsForItems(r, openItemIDs, now)
+	if err != nil {
+		return nil, err
+	}
+	readyStepTransitions, err := readReadyStepTransitionsForItems(r, openItemIDs, 20)
+	if err != nil {
+		return nil, err
 	}
 	conflicts, err := waitingConflictsForItems(r, openItemIDs)
 	if err != nil && !isMissingTable(err) {
@@ -1028,6 +1038,30 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 			decorateOwnerQuestionWaiting(&row, c, questions)
 		}
 		_, hasFault := itemFaults[item.ItemID]
+		if trs := readyStepTransitions[item.ItemID]; len(trs) > 0 {
+			row.ReadyStepTransitions = trs
+		}
+		if hold := readyStepHolds[item.ItemID]; hold != nil {
+			row.ReadyStepHold = hold
+			if item.State == "in-queue" && active == nil && !activeNodes && !hasFault && !stopped && (!found || hold.FirstHeldAt >= last.DispatchedMS || row.Why == "not yet planned") {
+				rule := waitingRuleFor(hold.Reason)
+				row.Class, row.Where, row.Mover = rule.class, rule.where, rule.mover
+				if hold.DeferredBy != "" {
+					row.Mover = "drain; " + hold.DeferredBy
+				}
+				switch {
+				case hold.Reason == "shared-path-held" && hold.DeferredBy != "" && len(hold.ContendedPaths) > 0:
+					row.Why = fmt.Sprintf("%s: %s holds %s", hold.Reason, hold.DeferredBy, strings.Join(hold.ContendedPaths, ", "))
+				case hold.DeferredBy != "":
+					row.Why = fmt.Sprintf("%s: held by %s", hold.Reason, hold.DeferredBy)
+				default:
+					row.Why = hold.Reason
+				}
+				row.Since = hold.HeldSince
+				row.Waited = hold.Duration
+				row.ClassSource = "store"
+			}
+		}
 		if item.State == "in-queue" && item.OwnerOwed != nil && active == nil && !activeNodes && !hasFault {
 			rule := waitingRuleFor("owner-only-owed")
 			row.Class, row.Where, row.ClassSource = rule.class, rule.where, "store"
