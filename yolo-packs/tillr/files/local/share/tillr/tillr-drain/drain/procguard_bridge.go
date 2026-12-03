@@ -23,6 +23,9 @@ type (
 	ProcessCPUEntry         = procguard.ProcessCPUEntry
 	ProcessCPUFact          = procguard.ProcessCPUFact
 	CgroupPidsFact          = procguard.CgroupPidsFact
+	TmpWriterEntry          = procguard.TmpWriterEntry
+	TmpUsageFact            = procguard.TmpUsageFact
+	TmpStatfs               = procguard.TmpStatfs
 	processCPUSnapshot      = procguard.ProcessCPUSnapshot
 	survivingProcess        = procguard.SurvivingProcess
 	survivingProcessesError = procguard.SurvivingProcessesError
@@ -44,6 +47,7 @@ const (
 	ProcessClassWorker     = procguard.ProcessClassWorker
 	ProcessCPUKind         = procguard.ProcessCPUKind
 	CgroupPidsKind         = procguard.CgroupPidsKind
+	TmpUsageKind           = procguard.TmpUsageKind
 	ProcessRoleDrainLoop   = procguard.ProcessRoleDrainLoop
 	ProcessRoleWatchWait   = procguard.ProcessRoleWatchWait
 	ProcessRoleViewServe   = procguard.ProcessRoleViewServe
@@ -129,6 +133,7 @@ func (l *Loop) processCPUSessionInfo() (string, bool) {
 func (l *Loop) recordProcessCPUIfDue(ctx context.Context) {
 	procguard.RecordProcessCPUIfDue(ctx, procguard.CPUTrackerParams{
 		Mu: &l.processCPUMu, Last: &l.lastProcessCPU, ProcRoot: l.procRoot, SelfPID: l.selfPID,
+		TmpPath: l.cfg.TmpUsagePath, TmpStatfs: l.cfg.TmpUsageStatfs,
 		Now: l.cfg.Now, StorePath: l.cfg.Store, SessionInfo: l.processCPUSessionInfo,
 		SessionOptions: l.sessionOptions, Reportf: l.reportf,
 	})

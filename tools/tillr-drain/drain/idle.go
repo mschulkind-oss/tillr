@@ -40,7 +40,7 @@ type idlePlanState struct {
 
 func isIdleTelemetryEvent(kind, objectType string) bool {
 	switch kind {
-	case CheckpointNotRestartedKind, LoopPassKind, ProcessCPUKind, StoreBusyKind:
+	case CheckpointNotRestartedKind, LoopPassKind, ProcessCPUKind, TmpUsageKind, StoreBusyKind:
 		return objectType == "session"
 	case "watch.alert.opened", "watch.alert.resolved":
 		return objectType == "alert"

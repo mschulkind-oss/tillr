@@ -161,6 +161,7 @@ drain.state-partition-mismatch
 drain.stop-requested
 drain.store-busy
 drain.sync-refused
+drain.tmp-usage
 drain.trunk-core-worktree
 drain.trunk-failure-linked
 drain.trunk-history-rewritten

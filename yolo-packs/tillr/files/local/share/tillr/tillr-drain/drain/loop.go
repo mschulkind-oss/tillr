@@ -553,6 +553,8 @@ type LoopConfig struct {
 	RepeatReading          func()
 	ClassifyCheck          func(checkresult.Observation) checkresult.Result
 	ProcScans              *atomic.Int64
+	TmpUsagePath           string
+	TmpUsageStatfs         func(string) (TmpStatfs, error)
 }
 
 func (l *Loop) classifyCtx(ctx context.Context) context.Context {

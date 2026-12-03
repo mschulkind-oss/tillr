@@ -13,6 +13,7 @@ const (
 	StoreBusyKind                    = "drain.store-busy"
 	ProcessCPUKind                   = "drain.process-cpu"
 	CgroupPidsKind                   = "drain.cgroup-pids"
+	TmpUsageKind                     = "drain.tmp-usage"
 	CheckpointNotRestartedKind       = "drain.checkpoint-not-restarted"
 	ForkLeftoverKind                 = "drain.fork-leftover"
 	HeavyProgressKind                = "drain.heavy-progress"

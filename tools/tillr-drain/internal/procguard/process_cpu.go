@@ -81,6 +81,8 @@ type ProcessCPUSnapshot struct {
 	lastCgroupPidsAt    time.Time
 	hasCgroupBaseline   bool
 	lastForkFailuresMax int64
+	lastTmpUsageAt      time.Time
+	hasTmpUsageBaseline bool
 }
 
 // CPUTrackerParams provides the loop state and callbacks needed by RecordProcessCPUIfDue.
@@ -89,6 +91,8 @@ type CPUTrackerParams struct {
 	Last           **ProcessCPUSnapshot
 	ProcRoot       string
 	CgroupRoot     string
+	TmpPath        string
+	TmpStatfs      func(string) (TmpStatfs, error)
 	SelfPID        int
 	Now            func() time.Time
 	StorePath      string
@@ -119,7 +123,10 @@ func PrimeProcessCPU(mu *sync.Mutex, last **ProcessCPUSnapshot, procRoot string,
 	}
 	at := now.UTC()
 	if samples, ok := readProcessCPUSamples(resolveProcRoot(procRoot), resolveSelfPID(selfPID)); ok {
-		*last = snapshotFromSamples(at, samples)
+		snap := snapshotFromSamples(at, samples)
+		snap.lastTmpUsageAt = at
+		snap.hasTmpUsageBaseline = true
+		*last = snap
 	}
 }
 
@@ -141,9 +148,11 @@ func RecordProcessCPUIfDue(ctx context.Context, p CPUTrackerParams) {
 			*p.Last = &ProcessCPUSnapshot{at: at}
 		}
 		recordCgroupPidsIfDue(ctx, p, *p.Last, procRoot, selfPID, at)
+		recordTmpUsageIfDue(ctx, p, *p.Last, at)
 		return
 	}
 	recordCgroupPidsIfDue(ctx, p, *p.Last, procRoot, selfPID, at)
+	recordTmpUsageIfDue(ctx, p, *p.Last, at)
 	elapsed := at.Sub((*p.Last).at)
 	if elapsed < processCPUInterval || p.StorePath == "" {
 		return
@@ -198,6 +207,8 @@ func RecordProcessCPUIfDue(ctx context.Context, p CPUTrackerParams) {
 	next.lastCgroupPidsAt = (*p.Last).lastCgroupPidsAt
 	next.hasCgroupBaseline = (*p.Last).hasCgroupBaseline
 	next.lastForkFailuresMax = (*p.Last).lastForkFailuresMax
+	next.lastTmpUsageAt = (*p.Last).lastTmpUsageAt
+	next.hasTmpUsageBaseline = (*p.Last).hasTmpUsageBaseline
 	*p.Last = next
 }
 

@@ -581,7 +581,7 @@ func snapshotParityStore(t *testing.T, storePath string) paritySnapshot {
 	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
 		// Events (excluding wall-time-throttled session observation and transient store-busy events).
 		rows, err := r.Query(`SELECT kind, COALESCE(object_type,''), COALESCE(object_id,''), COALESCE(payload,'{}')
-			FROM events WHERE kind NOT IN (?, ?, ?) ORDER BY seq`, LoopPassKind, ProcessCPUKind, StoreBusyKind)
+			FROM events WHERE kind NOT IN (?, ?, ?, ?) ORDER BY seq`, LoopPassKind, ProcessCPUKind, TmpUsageKind, StoreBusyKind)
 		if err != nil {
 			return err
 		}
