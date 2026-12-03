@@ -1776,6 +1776,8 @@ type itemData struct {
 	ConflictEvidence string                 `json:"conflict_evidence,omitempty"`
 	Amendments       []amendmentView        `json:"amendments,omitempty"`
 	RewriteCalls     []rewriteCallView      `json:"rewrite_calls,omitempty"`
+	EditRevision     int                    `json:"edit_revision,omitempty"`
+	EditHistory      []EditHistoryEntry     `json:"edit_history,omitempty"`
 	FilingRead       *filingReadView        `json:"filing_read,omitempty"`
 	DeferralSummary  *deferralSummaryView   `json:"deferral_summary,omitempty"`
 	DeferredFrom     *deferralOriginView    `json:"deferred_from,omitempty"`
@@ -1923,6 +1925,14 @@ func (s *server) itemPayload(r *store.Reader, req *http.Request) (any, *apiFailu
 		return nil, unreadable(err)
 	}
 	out.Amendments, out.RewriteCalls, err = readItemAmendmentsAndCalls(r, id)
+	if err != nil {
+		return nil, unreadable(err)
+	}
+	out.EditRevision, err = readItemEditRevision(r, id)
+	if err != nil {
+		return nil, unreadable(err)
+	}
+	out.EditHistory, err = readItemEditHistory(r, id)
 	if err != nil {
 		return nil, unreadable(err)
 	}
@@ -3250,6 +3260,94 @@ func readItemLeftUndone(r *store.Reader, itemID string) ([]leftUndoneView, error
 			return nil, err
 		}
 		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// EditCriterion mirrors item.EditCriterion in /api/v1/items/{id} edit_history snapshots.
+type EditCriterion struct {
+	CriterionID string `json:"criterion_id"`
+	Text        string `json:"text"`
+	ClaimClass  string `json:"claim_class,omitempty"`
+}
+
+// EditSnapshot mirrors item.EditSnapshot in /api/v1/items/{id} edit_history entries.
+type EditSnapshot struct {
+	RequestWords string          `json:"request_words,omitempty"`
+	Title        string          `json:"title"`
+	Task         string          `json:"task,omitempty"`
+	Criteria     []EditCriterion `json:"criteria"`
+	Seat         string          `json:"seat,omitempty"`
+	AllowedPaths []string        `json:"allowed_paths,omitempty"`
+	Workflow     string          `json:"workflow,omitempty"`
+	Express      bool            `json:"express"`
+}
+
+// EditHistoryEntry is one immutable row from item_edit_history exposed on GET /api/v1/items/{id}.
+type EditHistoryEntry struct {
+	EditID         string       `json:"edit_id"`
+	ItemID         string       `json:"item_id,omitempty"`
+	Revision       int          `json:"revision"`
+	EditedBy       string       `json:"edited_by"`
+	Reason         string       `json:"reason,omitempty"`
+	EditedAt       string       `json:"edited_at"`
+	WordingChanged bool         `json:"wording_changed"`
+	Before         EditSnapshot `json:"before"`
+	After          EditSnapshot `json:"after"`
+}
+
+func readItemEditRevision(r *store.Reader, itemID string) (int, error) {
+	var hasCol bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name='edit_revision')`).Scan(&hasCol); err != nil {
+		return 0, err
+	}
+	if !hasCol {
+		return 0, nil
+	}
+	var rev int
+	err := r.QueryRow(`SELECT COALESCE(edit_revision, 0) FROM items WHERE item_id=?`, itemID).Scan(&rev)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return rev, err
+}
+
+func readItemEditHistory(r *store.Reader, itemID string) ([]EditHistoryEntry, error) {
+	var hasTable bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='item_edit_history')`).Scan(&hasTable); err != nil {
+		return nil, err
+	}
+	if !hasTable {
+		return nil, nil
+	}
+	rows, err := r.Query(
+		`SELECT edit_id, item_id, revision, edited_by, reason, edited_at, before_json, after_json, wording_changed
+		 FROM item_edit_history WHERE item_id=? ORDER BY edited_at DESC, rowid DESC`,
+		itemID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []EditHistoryEntry
+	for rows.Next() {
+		var (
+			entry      EditHistoryEntry
+			beforeJSON string
+			afterJSON  string
+			wordingInt int
+		)
+		if err := rows.Scan(&entry.EditID, &entry.ItemID, &entry.Revision, &entry.EditedBy, &entry.Reason, &entry.EditedAt, &beforeJSON, &afterJSON, &wordingInt); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(beforeJSON), &entry.Before); err != nil {
+			return nil, fmt.Errorf("decoding before_json for %s: %w", entry.EditID, err)
+		}
+		if err := json.Unmarshal([]byte(afterJSON), &entry.After); err != nil {
+			return nil, fmt.Errorf("decoding after_json for %s: %w", entry.EditID, err)
+		}
+		entry.WordingChanged = wordingInt != 0
+		out = append(out, entry)
 	}
 	return out, rows.Err()
 }

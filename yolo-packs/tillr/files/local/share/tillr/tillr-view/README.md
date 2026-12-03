@@ -147,6 +147,16 @@ timeline. See
 [the drain's verify-return rule](https://github.com/mschulkind-oss/tillr/blob/main/tillr-drain/README.md#a-refused-run-goes-back-to-its-worker)
 for when a refusal returns to `work` versus `plan`.
 
+## In-place edit history on the item page
+
+`GET /api/v1/items/{id}` exposes `edit_revision` (`omitempty`) and `edit_history`
+(`omitempty`, newest-first from `item_edit_history`, omitted on unedited items),
+recording each edit's `edit_id`, `revision`, `edited_by`, `reason`, `edited_at`,
+`wording_changed`, and `before`/`after` snapshots. When `edit_history` is
+non-empty, the Observatory Item page (`ItemDetailPane`) renders an `Edit history`
+section newest-first showing each edit's revision, timestamp, editor, reason, and
+prior vs updated wording/fields.
+
 ## State invariants
 
 - **Its store handle never writes.** No store is opened read-write by a reading face and

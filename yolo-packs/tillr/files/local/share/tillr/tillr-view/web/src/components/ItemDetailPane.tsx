@@ -793,6 +793,85 @@ export function ItemDetailPane({
               ))}
             </section>
           ) : null}
+          {item.edit_history?.length ? (
+            <section className="section" aria-label="Edit history">
+              <div className="section__head">
+                <h2 className="section__title">Edit history</h2>
+                {typeof item.edit_revision === "number" && item.edit_revision > 0 ? (
+                  <span className="section__note chip">revision {item.edit_revision}</span>
+                ) : null}
+              </div>
+              {item.edit_history.map((eh) => {
+                const changedFields: Array<{ label: string; before: string; after: string }> = [];
+                if ((eh.before.request_words ?? "") !== (eh.after.request_words ?? "")) {
+                  changedFields.push({
+                    label: "Request words",
+                    before: eh.before.request_words ?? "",
+                    after: eh.after.request_words ?? "",
+                  });
+                }
+                if (eh.before.title !== eh.after.title) {
+                  changedFields.push({ label: "Title", before: eh.before.title, after: eh.after.title });
+                }
+                if ((eh.before.task ?? "") !== (eh.after.task ?? "")) {
+                  changedFields.push({ label: "Task", before: eh.before.task ?? "", after: eh.after.task ?? "" });
+                }
+                if ((eh.before.seat ?? "") !== (eh.after.seat ?? "")) {
+                  changedFields.push({ label: "Seat", before: eh.before.seat ?? "", after: eh.after.seat ?? "" });
+                }
+                if ((eh.before.workflow ?? "") !== (eh.after.workflow ?? "")) {
+                  changedFields.push({ label: "Workflow", before: eh.before.workflow ?? "", after: eh.after.workflow ?? "" });
+                }
+                if (eh.before.express !== eh.after.express) {
+                  changedFields.push({
+                    label: "Express",
+                    before: eh.before.express ? "true" : "false",
+                    after: eh.after.express ? "true" : "false",
+                  });
+                }
+                const beforePaths = (eh.before.allowed_paths ?? []).join(", ");
+                const afterPaths = (eh.after.allowed_paths ?? []).join(", ");
+                if (beforePaths !== afterPaths) {
+                  changedFields.push({
+                    label: "Allowed paths",
+                    before: beforePaths || "(none)",
+                    after: afterPaths || "(none)",
+                  });
+                }
+                const beforeCriteria = (eh.before.criteria ?? []).map((c) => `${c.criterion_id}: ${c.text}`).join("; ");
+                const afterCriteria = (eh.after.criteria ?? []).map((c) => `${c.criterion_id}: ${c.text}`).join("; ");
+                if (beforeCriteria !== afterCriteria) {
+                  changedFields.push({
+                    label: "Criteria",
+                    before: beforeCriteria || "(none)",
+                    after: afterCriteria || "(none)",
+                  });
+                }
+                return (
+                  <article key={eh.edit_id} className="edit-history-entry">
+                    <div className="edit-history-entry__meta">
+                      <strong>revision {eh.revision}</strong> ·{" "}
+                      <span>{eh.edited_at}</span> ·{" "}
+                      <span>edited by {eh.edited_by}</span>
+                      {eh.wording_changed ? <> · <span className="chip">wording/criteria changed</span></> : null}
+                      {eh.reason ? <> · <span>Reason: {eh.reason}</span></> : null}
+                    </div>
+                    {changedFields.length > 0 ? (
+                      <ul>
+                        {changedFields.map((cf) => (
+                          <li key={cf.label}>
+                            <strong>{cf.label}</strong> — Prior: <span>{cf.before || "(empty)"}</span> · Updated: <span>{cf.after || "(empty)"}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="empty">No field differences recorded</p>
+                    )}
+                  </article>
+                );
+              })}
+            </section>
+          ) : null}
           {item.left_undone?.length ? (
             <section className="section" aria-label="Left-undone lists">
               <div className="section__head">

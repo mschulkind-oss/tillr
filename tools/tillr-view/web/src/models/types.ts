@@ -1183,6 +1183,35 @@ export interface OutsideWorkRecord {
   updated_at: string;
 }
 
+export interface EditCriterion {
+  criterion_id: string;
+  text: string;
+  claim_class?: string;
+}
+
+export interface EditSnapshot {
+  request_words?: string;
+  title: string;
+  task?: string;
+  criteria?: EditCriterion[] | null;
+  seat?: string;
+  allowed_paths?: string[];
+  workflow?: string;
+  express: boolean;
+}
+
+export interface EditHistoryEntry {
+  edit_id: string;
+  item_id?: string;
+  revision: number;
+  edited_by: string;
+  reason?: string;
+  edited_at: string;
+  wording_changed: boolean;
+  before: EditSnapshot;
+  after: EditSnapshot;
+}
+
 export interface ItemData {
   graph_attempts?: ItemGraphAttempt[];
   progress?: ProgressClaim[];
@@ -1194,6 +1223,8 @@ export interface ItemData {
   conflict_evidence?: string;
   amendments?: AmendmentView[];
   rewrite_calls?: RewriteCallView[];
+  edit_revision?: number;
+  edit_history?: EditHistoryEntry[];
   filing_read?: { run_id: string; clean: boolean; call_id?: string; read_at: string };
   deferral_summary?: DeferralSummary;
   deferred_from?: DeferralOrigin;
