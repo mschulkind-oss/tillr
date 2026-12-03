@@ -1868,7 +1868,7 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		syncRoadmaps := l.syncRoadmapsSettings()
 		proseRewrite := l.proseRewriteSettings()
 		replaysInFlight, proofInFlight := l.exclusiveInFlightState()
-		tick = Pass{examineItem: onlyItem, ownerMigration: l.ownerMigrationItem != "", loopHolds: loopHolds, startRefs: refs, Comments: l.commentsSettings(), Mechanic: l.mechanicSettings(), WorkflowDefaults: l.workflowDefaultsSettings(), SyncRoadmaps: &syncRoadmaps, ProseRewrite: &proseRewrite, GatesInFlight: l.gateCount(), baseReplaysInFlight: replaysInFlight, trunkProofInFlight: proofInFlight, Build: &l.build, Now: at.Format(time.RFC3339Nano), AvailableLanes: &available, ItemWorktrees: l.cfg.ItemWorktrees, ClassifyUnanchored: l.cfg.ClassifyUnanchored, DisableFilingRead: l.cfg.DisableFilingRead, WorktreeSnapshot: wtSnap, OutLanes: l.outLanes()}
+		tick = Pass{examineItem: onlyItem, ownerMigration: l.ownerMigrationItem != "", loopHolds: loopHolds, startRefs: refs, Comments: l.commentsSettings(), Mechanic: l.mechanicSettings(), WorkflowDefaults: l.workflowDefaultsSettings(), SyncRoadmaps: &syncRoadmaps, ProseRewrite: &proseRewrite, GatesInFlight: l.gateCount(), baseReplaysInFlight: replaysInFlight, trunkProofInFlight: proofInFlight, Build: &l.build, Now: at.Format(time.RFC3339Nano), AvailableLanes: &available, ItemWorktrees: l.cfg.ItemWorktrees, ExpressLimit: l.expressAgentLimit(), ClassifyUnanchored: l.cfg.ClassifyUnanchored, DisableFilingRead: l.cfg.DisableFilingRead, WorktreeSnapshot: wtSnap, OutLanes: l.outLanes()}
 		if refs != nil && refs.purePass {
 			tick.docPrereqs = l.cachedDocPrereqs()
 		}

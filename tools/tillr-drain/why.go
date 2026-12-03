@@ -76,6 +76,7 @@ func whyFace(args []string) int {
 	lanesSource := ""
 	if *lanesArg != "" {
 		tick.AvailableLanes = whyLanes(*lanesArg, repositorySettings.Lanes.Express)
+		tick.ExpressLimit = int(max(0, repositorySettings.Lanes.Express))
 		lanesSource = "flag"
 	}
 	s, err := store.OpenRead(ctx, *path)

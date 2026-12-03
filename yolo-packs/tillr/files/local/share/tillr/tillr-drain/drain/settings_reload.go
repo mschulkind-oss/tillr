@@ -40,6 +40,17 @@ func (l *Loop) mechanicSettings() *settings.MechanicSettings {
 	return &m
 }
 
+// expressAgentLimit is the [lanes] express cap on concurrent express agents in item-worktree
+// mode, where express work has no express-* directory. Zero means uncapped.
+func (l *Loop) expressAgentLimit() int {
+	if !l.cfg.ItemWorktrees {
+		return 0
+	}
+	l.settingsMu.RLock()
+	defer l.settingsMu.RUnlock()
+	return int(max(0, l.cfg.PostLanding.Lanes.Express))
+}
+
 func (l *Loop) vantageSettings() (string, string) {
 	l.settingsMu.RLock()
 	defer l.settingsMu.RUnlock()

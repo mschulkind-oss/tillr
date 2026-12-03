@@ -48,6 +48,9 @@ type Pass struct {
 	Comments *settings.Comments `json:"-"`
 	// Mechanic is the repository's [mechanic] settings, not a caller-supplied pass field.
 	Mechanic *settings.MechanicSettings `json:"-"`
+	// ExpressLimit is the [lanes] express cap on concurrent express agents in item-worktree
+	// mode. Zero leaves express work uncapped.
+	ExpressLimit int `json:"-"`
 	// Operator examination considers one item's next step while still reading
 	// every existing lane reservation and readiness dependency. It must not
 	// allocate free lanes to sibling plans that this command will not execute.
@@ -972,6 +975,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var releasedObstacles map[string]string
 	var initialActiveOrdinary map[string]string
 	var initialActiveMechanic map[string]string
+	var initialActiveExpress map[string]string
 	var initialActiveExcl, initialExclBusy []exclusiveBlocker
 	var charterSyncError string
 	var releaseState heavy.ReleaseModeState
@@ -999,6 +1003,12 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		initialActiveOrdinary, initialActiveMechanic, err = collectActiveAgentPools(r, at, works, designHistory, expressByIDFromRows(items))
 		if err != nil {
 			return err
+		}
+		if tick.ItemWorktrees && tick.ExpressLimit > 0 {
+			initialActiveExpress, err = collectActiveExpressAgents(r, at, works, designHistory, expressByIDFromRows(items))
+			if err != nil {
+				return err
+			}
 		}
 		initialActiveExcl, initialExclBusy, err = collectExclusiveState(r, at, works, designHistory, exclByID, tick)
 		if err != nil {
@@ -1068,7 +1078,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			priors: attemptPriors, retries: retries, classes: classes, latest: latest, latestFinished: latestFinished,
 			obstacleHolds: obstacleHolds, releasedObstacles: releasedObstacles, questions: questions,
 			waits: waits, maskedWorkers: maskedWorkers,
-			at: at, assigned: map[string]bool{}, runningAgentLimit: runningAgentLimit, activeOrdinaryAgents: maps.Clone(initialActiveOrdinary),
+			at: at, assigned: map[string]bool{}, runningAgentLimit: runningAgentLimit, activeOrdinaryAgents: maps.Clone(initialActiveOrdinary), activeExpressAgents: maps.Clone(initialActiveExpress),
 			mechanicMaxConcurrent: mechanicMaxConcurrent, activeMechanicAgents: maps.Clone(initialActiveMechanic),
 			exclusiveByID: exclByID, activeExclusiveList: slices.Clone(initialActiveExcl), exclusiveBusyList: slices.Clone(initialExclBusy),
 			unproved:      unproved,
@@ -2254,6 +2264,7 @@ type planner struct {
 	exclusiveBusyList     []exclusiveBlocker
 	exclusiveBarrier      string
 	activeOrdinaryAgents  map[string]string
+	activeExpressAgents   map[string]string
 	mechanicMaxConcurrent int
 	activeMechanicAgents  map[string]string
 	plannedNewWorktrees   int
@@ -4146,6 +4157,16 @@ func (p *planner) claimMechanicAgentSlot(isCommand bool, lane, runKey string) {
 }
 
 func (p *planner) ordinaryAgentSlotOpen(express, isCommand bool, runKey string) bool {
+	if p.expressCapped(express, isCommand) {
+		if runKey != "" && p.activeExpressAgents[runKey] != "" {
+			return true
+		}
+		if len(p.activeExpressAgents) < p.tick.ExpressLimit {
+			return true
+		}
+		p.laneShort = true
+		return false
+	}
 	if p.captureStart != nil || express || isCommand {
 		return true
 	}
@@ -4163,7 +4184,23 @@ func (p *planner) ordinaryAgentSlotOpen(express, isCommand bool, runKey string) 
 	return false
 }
 
+// expressCapped reports whether an express start is bounded by [lanes] express: only in
+// item-worktree mode, where express work has no express-* directory to bound it.
+func (p *planner) expressCapped(express, isCommand bool) bool {
+	return express && !isCommand && p.captureStart == nil && p.tick.ItemWorktrees && p.tick.ExpressLimit > 0
+}
+
 func (p *planner) claimOrdinaryAgentSlot(express, isCommand bool, lane, runKey string) {
+	if p.expressCapped(express, isCommand) && !strings.HasPrefix(lane, "desk-") {
+		if p.activeExpressAgents == nil {
+			p.activeExpressAgents = map[string]string{}
+		}
+		if runKey == "" {
+			runKey = "planned:" + lane
+		}
+		p.activeExpressAgents[runKey] = lane
+		return
+	}
 	if p.captureStart != nil || express || isCommand || isExpressLane(lane) || strings.HasPrefix(lane, "desk-") {
 		return
 	}

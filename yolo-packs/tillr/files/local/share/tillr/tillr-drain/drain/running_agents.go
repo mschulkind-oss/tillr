@@ -1116,3 +1116,40 @@ func collectExclusiveBusyBlockers(r *store.Reader, at time.Time, works, byRun ma
 	}
 	return filterExclusiveBlockers(busy, excludeItemID), nil
 }
+
+// collectActiveExpressAgents returns the express agent runs in progress in item-worktree
+// mode (run key to lane id): leased, unexpired item lanes of express items, less command
+// runs and candidates that are in the gate rather than an agent.
+func collectActiveExpressAgents(r *store.Reader, at time.Time, works, byRun map[string]*pendingWork, expressByID map[string]bool) (map[string]string, error) {
+	rawLanes, err := readRawLanes(r)
+	if err != nil {
+		return nil, err
+	}
+	active := map[string]string{}
+	nowMS := at.UnixMilli()
+	for _, row := range rawLanes {
+		if row.state != LaneStateLeased || !expressByID[row.laneID] {
+			continue
+		}
+		if row.leasedUntil.Valid && row.leasedUntil.Int64 <= nowMS {
+			continue
+		}
+		runID := row.runID.String
+		if work := lookupPendingWork(works, byRun, "", runID, row.laneID); work != nil {
+			if isCommandRunInWork(work, runID) {
+				continue
+			}
+			if inGate, err := candidateInGateNotAgent(r, work, row.laneID, runID, row.laneID); err != nil {
+				return nil, err
+			} else if inGate {
+				continue
+			}
+		}
+		key := runID
+		if key == "" {
+			key = "lane:" + row.laneID
+		}
+		active[key] = row.laneID
+	}
+	return active, nil
+}

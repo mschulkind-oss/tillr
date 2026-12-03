@@ -279,8 +279,10 @@ names **express work**: a saved idea, a [filed request](#filed-requests) not fil
 item directory (`<lane root>/<item-id>/worktree`) outside the ordinary `--max-agents`
 (`--lanes`) running-agent limit, and no running work is stopped to make room.
 
-The `[lanes]` table of `.tillr.toml` still parses `express = <n>` (default zero), but
-reserves no `express-*` directory. Review-comment work stays at its document's
+The `[lanes]` table of `.tillr.toml` parses `express = <n>` (default zero) and reserves no
+`express-*` directory, but a positive `n` caps concurrent express agents at `n`: an express
+item past the cap holds on `agent-limit` until one finishes, independently of the ordinary
+limit. Zero leaves express work uncapped. Review-comment work stays at its document's
 [desk](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-designer-sessions.md#the-desk), a lane assigned to that
 document, and counts against neither limit.
 
