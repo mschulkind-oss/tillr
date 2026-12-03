@@ -680,3 +680,33 @@ func TestWhySettledDecisionConflictRendering(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A why row must carry its own item's planner decision even when the planner's
+// slice is filtered differently from the item list.
+func TestWhyJoinsDecisionsByItemID(t *testing.T) {
+	f, l := passFixture(t, "aaa", "bbb", "ccc", "ddd")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET rank='z' WHERE item_id='aaa'; UPDATE items SET rank='y' WHERE item_id='bbb'; UPDATE items SET rank='b' WHERE item_id='ccc'; UPDATE items SET rank='a' WHERE item_id='ddd'`)
+		return err
+	})
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+	err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		answer, err := Why(r, Pass{examineItems: map[string]bool{"ccc": true, "aaa": true}}, l.cfg.Policy, nil)
+		if err != nil {
+			return err
+		}
+		if len(answer.Rows) < 1 {
+			t.Fatalf("rows %d, want at least 1", len(answer.Rows))
+		}
+		for _, row := range answer.Rows {
+			if row.Decision.ItemID != row.ItemID {
+				t.Errorf("row %s carries the decision of %s", row.ItemID, row.Decision.ItemID)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

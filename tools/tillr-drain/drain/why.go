@@ -563,14 +563,23 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 	assigned := map[string]string{}
 	var runningLoop *liveLoopSession
 	var lookedForLoop bool
-	for i, env := range envs {
-		it := items[i]
-		if lifecycleFor(def, it.Kind).IsFinished(it.State) && it.ItemID != namedItem {
-			continue
-		}
+	itemsByID := make(map[string]itemRow, len(items))
+	for _, it := range items {
+		itemsByID[it.ItemID] = it
+	}
+	for _, env := range envs {
 		var d Decision
 		if err := json.Unmarshal(env.Payload, &d); err != nil {
 			return answer, Internalf("reading planner decision: %v", err)
+		}
+		// Join by item ID: the planner's slice is filtered and ordered
+		// differently from items, so position says nothing about identity.
+		it, ok := itemsByID[d.ItemID]
+		if !ok {
+			continue
+		}
+		if lifecycleFor(def, it.Kind).IsFinished(it.State) && it.ItemID != namedItem {
+			continue
 		}
 		// Some holds are planned with the next dispatch ordinal. Explain the
 		// attempt that actually ran instead, including when an independent wait
