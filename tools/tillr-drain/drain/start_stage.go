@@ -313,6 +313,16 @@ func (l *Loop) stageAssignedRun(ctx context.Context, d Decision, base string, at
 	}
 	unlockLock, acquired, lockErr := stagelaunch.AcquireStageLock(l.lanePath(d.LaneID))
 	if lockErr != nil {
+		if !stoppedByOperator(ctx, lockErr) && ctx.Err() == nil && !isStoreReadFailure(lockErr) && l.cfg.Store != "" {
+			holdErr := l.holdStageFailed(ctx, d, "stage lock", lockErr)
+			if retractErr := l.cancelStagingIfNotReplaced(ctx, d); retractErr != nil {
+				return nil, false, errors.Join(holdErr, fmt.Errorf("cancel staging: %w", retractErr))
+			}
+			if holdErr != nil {
+				return nil, false, holdErr
+			}
+			return nil, true, nil
+		}
 		return nil, false, lockErr
 	}
 	if !acquired {
@@ -348,6 +358,16 @@ func (l *Loop) stageAssignedRun(ctx context.Context, d Decision, base string, at
 	if err != nil {
 		if l.isRestartReplaced() {
 			return nil, false, errRestartPending
+		}
+		if !stoppedByOperator(ctx, err) && ctx.Err() == nil && !isStoreReadFailure(err) && l.cfg.Store != "" {
+			holdErr := l.holdStageFailed(ctx, d, "stage", err)
+			if retractErr := l.cancelStagingIfNotReplaced(ctx, d); retractErr != nil {
+				return nil, false, errors.Join(holdErr, fmt.Errorf("cancel staging: %w", retractErr))
+			}
+			if holdErr != nil {
+				return nil, false, holdErr
+			}
+			return nil, true, nil
 		}
 		if retractErr := l.cancelStagingIfNotReplaced(ctx, d); retractErr != nil {
 			err = errors.Join(err, fmt.Errorf("cancel staging: %w", retractErr))
@@ -419,7 +439,17 @@ func (l *Loop) stageAssignedRun(ctx context.Context, d Decision, base string, at
 
 	committed, err := l.recordDispatchStaged(ctx, ready, base, requestPath, at)
 	if err != nil {
-		return nil, false, err
+		if errors.Is(err, errRestartPending) || stoppedByOperator(ctx, err) || ctx.Err() != nil || isStoreReadFailure(err) || l.cfg.Store == "" {
+			return nil, false, err
+		}
+		holdErr := l.holdStageFailed(ctx, ready, "record staged", err)
+		if retractErr := l.cancelStagingIfNotReplaced(ctx, ready); retractErr != nil {
+			return nil, false, errors.Join(holdErr, fmt.Errorf("cancel staging: %w", retractErr))
+		}
+		if holdErr != nil {
+			return nil, false, holdErr
+		}
+		return nil, true, nil
 	}
 	if !committed {
 		return nil, false, nil
@@ -553,6 +583,16 @@ func (l *Loop) stageAndLaunchInline(ctx context.Context, d Decision, base string
 		finishStartHandoff(startCtx)
 		if errors.Is(err, errRestartPending) {
 			return false, nil
+		}
+		if !stoppedByOperator(ctx, err) && ctx.Err() == nil && !isStoreReadFailure(err) && l.cfg.Store != "" {
+			holdErr := l.holdStageFailed(ctx, *ready, "launch", err)
+			if retractErr := l.cancelStagingIfNotReplaced(ctx, *ready); retractErr != nil {
+				return false, errors.Join(holdErr, fmt.Errorf("cancel staging: %w", retractErr))
+			}
+			if holdErr != nil {
+				return false, holdErr
+			}
+			return true, nil
 		}
 		return false, err
 	}

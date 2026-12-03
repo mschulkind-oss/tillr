@@ -2128,6 +2128,15 @@ func (l *Loop) applyPlanTrunk(ctx context.Context, p plannedApplication, mainSHA
 		}
 		return false, nil, nil
 	}
+	if !stoppedByOperator(ctx, err) && ctx.Err() == nil && !errors.Is(err, errRestartPending) && !isStoreReadFailure(err) && p.decision.ItemID != "" && l.cfg.Store != "" {
+		reason := ReasonSettleFailed
+		if isDispatch(p.decision) {
+			reason = ReasonStageFailed
+		}
+		if holdErr := l.holdItemFault(ctx, Candidate{ItemID: p.decision.ItemID, LaneID: p.decision.LaneID}, reason, "record: "+err.Error()); holdErr == nil {
+			return false, nil, nil
+		}
+	}
 	return applied, work, err
 }
 
@@ -3691,6 +3700,8 @@ func (l *Loop) holdSettleFailure(c runCompletion) bool {
 	case errors.As(c.outcome.err, &packSyncErr):
 		reason = ReasonPackSyncFailed
 	case errors.As(c.outcome.err, &pinErr), errors.As(c.outcome.err, &missingWT), c.step == "run" && errors.As(c.outcome.err, &started):
+	case c.step == "start" && !stoppedByOperator(context.Background(), c.outcome.err) && !isStoreReadFailure(c.outcome.err):
+		reason = ReasonStageFailed
 	case c.commandStep && !errors.Is(c.outcome.err, context.Canceled):
 	default:
 		return false
@@ -4046,6 +4057,15 @@ plans:
 					if err := l.timePassPhase("apply_plans", func() error {
 						return l.recordDispatchDecline(ctx, d, at, "the Vantage comment is not ready", "Vantage to make the comment available")
 					}); err != nil {
+						if !stoppedByOperator(ctx, err) && ctx.Err() == nil && !isStoreReadFailure(err) && l.cfg.Store != "" {
+							if holdErr := l.holdItemFault(ctx, Candidate{ItemID: d.ItemID, LaneID: d.LaneID}, ReasonSettleFailed, "record dispatch decline: "+err.Error()); holdErr == nil {
+								d.Action = ActionHold
+								d.Reason = ReasonSettleFailed
+								plans[i].decision = d
+								holds = append(holds, d)
+								continue
+							}
+						}
 						return "", err
 					}
 				}
@@ -4058,6 +4078,11 @@ plans:
 		}
 		if d.Action == ActionHold {
 			if err := l.releasePathHeldCandidate(ctx, p); err != nil {
+				if !stoppedByOperator(ctx, err) && ctx.Err() == nil && !errors.Is(err, errRestartPending) && !isStoreReadFailure(err) && d.ItemID != "" && l.cfg.Store != "" {
+					if holdErr := l.holdItemFault(ctx, Candidate{ItemID: d.ItemID, LaneID: d.LaneID}, ReasonSettleFailed, "clean up: "+err.Error()); holdErr == nil {
+						continue
+					}
+				}
 				return "", err
 			}
 			if write := holdWriter(p, at); write != nil {
@@ -4389,8 +4414,16 @@ func (l *Loop) applyReadyPlan(ctx context.Context, p plannedApplication, mainSHA
 		}
 		cancelled, stageErr := l.stageAndLaunchInline(ctx, d, base, at, watch, result)
 		if stageErr != nil {
-			result.StopItemID, result.StopStep = d.ItemID, "stage"
-			return false, false, stageErr
+			if stoppedByOperator(ctx, stageErr) || ctx.Err() != nil || errors.Is(stageErr, errRestartPending) || isStoreReadFailure(stageErr) {
+				result.StopItemID, result.StopStep = d.ItemID, "stage"
+				return false, false, stageErr
+			}
+			if holdErr := l.holdStageFailed(ctx, d, "stage", stageErr); holdErr != nil {
+				result.StopItemID, result.StopStep = d.ItemID, "stage"
+				return false, false, holdErr
+			}
+			_ = l.cancelStagingIfNotReplaced(ctx, d)
+			return true, false, nil
 		}
 		return cancelled, false, nil
 	case ActionSettle, ActionJudge:
@@ -5167,4 +5200,118 @@ func (l *Loop) cancelStaleEditedRuns(ctx context.Context) error {
 	}
 	l.signalPassWake()
 	return nil
+}
+
+// effectfulPassStep describes one effectful step in a drain pass that touches
+// git, the store, or a process. Rule 5 (D-UD4) requires every such step to be
+// enumerated here and covered by a fault-injection test asserting per-item
+// fault isolation.
+type effectfulPassStep struct {
+	Name       string
+	Category   string
+	Phases     []string
+	HoldReason string
+}
+
+// effectfulPassSteps enumerates every effectful pass step in tools/tillr-drain/drain/.
+// TestEffectfulPassStepsEnumerated fails if any pass phase in drain/*.go is
+// missing from this table (or from the non-effectful phase allowlist) or lacks
+// a corresponding fault-injection test row.
+var effectfulPassSteps = []effectfulPassStep{
+	{
+		Name:     "stage",
+		Category: "stage",
+		Phases: []string{
+			"stage_pinned_candidate",
+			"restore_reopened_paused_lane",
+			"stage_parallel",
+			"stage_prepare",
+			"stage_lane",
+			"stage_read",
+			"stage_brief",
+			"ensure_worktree",
+			"ensure_node_worktree",
+			"stage_write",
+			"refuse_unlanded_commit",
+			"list_worktrees",
+			"reuse_worktree",
+			"clear_worktree",
+			"worktree_add",
+			"prepare_worker_process",
+			"spawn_worker_process",
+			"run_continuation",
+			"conflict_fix",
+		},
+		HoldReason: ReasonStageFailed,
+	},
+	{
+		Name:     "pin",
+		Category: "pin",
+		Phases: []string{
+			"pin_candidate_head",
+		},
+		HoldReason: ReasonSettleFailed,
+	},
+	{
+		Name:     "preserve",
+		Category: "preserve",
+		Phases: []string{
+			"workflow_release",
+		},
+		HoldReason: ReasonSettleFailed,
+	},
+	{
+		Name:     "record",
+		Category: "record",
+		Phases: []string{
+			"apply_plans",
+			"write_holds",
+			"reconcile_ready_step_holds",
+			"settle_terminal",
+			"settle_parallel",
+			"record_settlement_spend",
+			"settle",
+			"check_unsettled_examination",
+			"record_staged_node",
+			"boundary",
+			"verify_pre_gate",
+			"post_gate",
+			"pre_land",
+			"post_land",
+			"record_resumed_build",
+		},
+		HoldReason: ReasonSettleFailed,
+	},
+	{
+		Name:     "start_gate",
+		Category: "start_gate",
+		Phases: []string{
+			"candidate_gate",
+		},
+		HoldReason: StopGateHarnessError,
+	},
+	{
+		Name:     "land",
+		Category: "land",
+		Phases: []string{
+			"land",
+		},
+		HoldReason: ReasonLandHarnessError,
+	},
+	{
+		Name:     "clean_up",
+		Category: "clean_up",
+		Phases: []string{
+			"release_candidate",
+			"lane_cleanup",
+			"release_examination",
+			"collect_worktrees",
+			"end_terminal_runs",
+			"clear_item_faults",
+			"cancel_stale_edited_runs",
+			"recover_cleared_settle_faults",
+			"signal_gc_collect",
+		},
+		HoldReason: ReasonSettleFailed,
+	},
 }
