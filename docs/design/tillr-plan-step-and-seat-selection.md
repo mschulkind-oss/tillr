@@ -18,7 +18,7 @@ depends-on:
   - ../reference/tillr-item-graphs.md
   - tillr-judge-and-lifecycle.md
   - tillr-design-to-planning-transition.md
-  - tillr-shared-path-serialization.md
+  - ../reference/tillr-shared-path-serialization.md
   - tillr-seat-profiles.md
   - tillr-per-step-question-holds.md
 vantage:
@@ -33,7 +33,7 @@ vantage:
 
 > **In short.** A `scout` or `plan` step never decides whether an item is `build` or `design`. Build requests file without `--workflow`, classify their delivery and `write_paths` in the read-only `classify` step, infer `design` when `write_paths` lies wholly inside `docs/design/` (unless `--seat` overrides), and otherwise run a single warm `build` session (`single-worker@v1`) without an upfront `plan` node. When implementation alters or requires a design decision, `build` stops on turn 1 with `OBSTACLE: definition` so `design` updates `docs/design/` first. Inside a `build` run, tillr's backend policy sets which subagent roles (`scout`, mini `worker` escalating to the builder's model) a seat may spawn, and the harness adapters enforce that table mechanically.
 
-**Reads with:** [Implementation plan](./tillr-plan-step-and-seat-selection-plan.md), [Planning Node and Model Tiering](./tillr-planning-node-model-tiering.md), [Escalation Ladder](./escalation-ladder.md), [Design-to-Planning Transition](./tillr-design-to-planning-transition.md), [Shared-Path Serialization](./tillr-shared-path-serialization.md), [Seat Profiles](./tillr-seat-profiles.md), [Diff Review](./tillr-diff-review.md), and [Request Amendment](./tillr-request-amendment.md).
+**Reads with:** [Implementation plan](./tillr-plan-step-and-seat-selection-plan.md), [Planning Node and Model Tiering](./tillr-planning-node-model-tiering.md), [Escalation Ladder](./escalation-ladder.md), [Design-to-Planning Transition](./tillr-design-to-planning-transition.md), [Shared-Path Serialization](../reference/tillr-shared-path-serialization.md), [Seat Profiles](./tillr-seat-profiles.md), [Diff Review](./tillr-diff-review.md), and [Request Amendment](./tillr-request-amendment.md).
 
 ---
 
@@ -67,7 +67,7 @@ No workflow stage in `config/tillr/workflows/` asks a `scout` to pick an item's 
 
 ### 1.3 Unseated Request Filing and `classify`-Driven `design` Inference ([`OQ-PSS1`](#OQ-PSS1), Designer Specification)
 
-When [`OQ-PSS1`](#OQ-PSS1) was ruled on 2026-11-20, items still carried per-item `allowed_paths`. Per-item `allowed_paths` and `OBSTACLE: fence` were retired (`R-VO2` in [vocabulary](./tillr-vocabulary.md#R-VO2); `--path` on `tillr item request` prints a deprecation notice and sets `f.Paths = nil`), and [shared-path serialization](./tillr-shared-path-serialization.md) (`D-SPS3`, built in `06a16b8c`) replaced upfront path lists with `write_paths` emitted by the read-only `classify` stage in `PlanDelivery` ([`delivery.go`](../../tools/tillr-drain/internal/boundary/delivery.go)).
+When [`OQ-PSS1`](#OQ-PSS1) was ruled on 2026-11-20, items still carried per-item `allowed_paths`. Per-item `allowed_paths` and `OBSTACLE: fence` were retired (`R-VO2` in [vocabulary](./tillr-vocabulary.md#R-VO2); `--path` on `tillr item request` prints a deprecation notice and sets `f.Paths = nil`), and [shared-path serialization](../reference/tillr-shared-path-serialization.md) (`D-SPS3`, built in `06a16b8c`) replaced upfront path lists with `write_paths` emitted by the read-only `classify` stage in `PlanDelivery` ([`delivery.go`](../../tools/tillr-drain/internal/boundary/delivery.go)).
 
 Mapping [`OQ-PSS1`](#OQ-PSS1) onto `PlanDelivery` needs no extra model run (**designer's decision; the owner may overturn this**):
 

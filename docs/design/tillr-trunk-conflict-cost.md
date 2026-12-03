@@ -7,7 +7,7 @@ next: "Build Tasks tcc1, tcc2, and tcc3 in tillr-trunk-conflict-cost-plan.md (OQ
 depends-on:
   - landing-principles.md
   - tillr-conflict-avoidance-and-repair.md
-  - tillr-shared-path-serialization.md
+  - ../reference/tillr-shared-path-serialization.md
   - tillr-verifier-judgment-across-rebase.md
   - tillr-green-trunk-worker-rebase.md
   - tillr-judge-and-lifecycle.md
@@ -40,7 +40,7 @@ vantage:
 
 **Needs your ruling:** [`OQ-TCC1`](#OQ-TCC1) (alongside [`OQ-CAR1`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR1) for [`tillr-utility-contracts.md`](./tillr-utility-contracts.md)).
 
-**Reads with:** [implementation plan](./tillr-trunk-conflict-cost-plan.md) (Tasks `tcc1`–`tcc2` ready under [`OQ-PR8`](../tillr/decision-provenance-review.md#decision-ledger); `tcc3` held on [`OQ-TCC1`](#OQ-TCC1)), [`landing-principles.md`](./landing-principles.md) (the eighteen standing principles), [`tillr-conflict-avoidance-and-repair.md`](./tillr-conflict-avoidance-and-repair.md) (prior 2026-11-25 conflict audit and [`OQ-CAR1`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR1)–[`OQ-CAR3`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR3)), [`tillr-shared-path-serialization.md`](./tillr-shared-path-serialization.md) (first-write base refresh, overlap pre-gate rebase, and removal of pre-dispatch `ReasonPathHeld` in `f2217ef5`), [`tillr-verifier-judgment-across-rebase.md`](./tillr-verifier-judgment-across-rebase.md) (Principle 18 carry-over), and [`tillr-green-trunk-worker-rebase.md`](./tillr-green-trunk-worker-rebase.md) (why raw worker `git rebase` causes `base_sha` drift).
+**Reads with:** [implementation plan](./tillr-trunk-conflict-cost-plan.md) (Tasks `tcc1`–`tcc2` ready under [`OQ-PR8`](../tillr/decision-provenance-review.md#decision-ledger); `tcc3` held on [`OQ-TCC1`](#OQ-TCC1)), [`landing-principles.md`](./landing-principles.md) (the eighteen standing principles), [`tillr-conflict-avoidance-and-repair.md`](./tillr-conflict-avoidance-and-repair.md) (prior 2026-11-25 conflict audit and [`OQ-CAR1`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR1)–[`OQ-CAR3`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR3)), [`tillr-shared-path-serialization.md`](../reference/tillr-shared-path-serialization.md) (first-write base refresh, overlap pre-gate rebase, and removal of pre-dispatch `ReasonPathHeld` in `f2217ef5`), [`tillr-verifier-judgment-across-rebase.md`](./tillr-verifier-judgment-across-rebase.md) (Principle 18 carry-over), and [`tillr-green-trunk-worker-rebase.md`](./tillr-green-trunk-worker-rebase.md) (why raw worker `git rebase` causes `base_sha` drift).
 
 ---
 
@@ -152,7 +152,7 @@ Thirty-eight of the 119 conflicts touched **shared documents only**: [`docs/desi
 ### 5.2 Two-layer defense: low-cost recovery (`D-TCC4`) and owner layout choice
 
 - **Engineering layer (`D-TCC4`, designer's decision from an operator request of 2026-12-01, refreshed 2026-12-02 after `f2217ef5`; the owner may overturn it):**
-  1. **Absorb shared-doc conflicts without queue locks or directory holds:** Rely on landed clean mechanical rebase (`5a25a56e`), warm `footer` repair (`1b85946c`), in-place repair plus non-`-cfix` Go verdict inheritance (`tcc1`), and pre-verify `merge-tree` (`tcc2`) — never directory prefix locks ([`D-SPS2`](./tillr-shared-path-serialization.md#D-SPS2)) and no revived pre-dispatch `ReasonPathHeld` hold unless the owner asks for one. Non-overlapping edits to different sections of a shared doc merge cleanly via `Trunk.Squash` or mechanical rebase + Principle 18 carry-over.
+  1. **Absorb shared-doc conflicts without queue locks or directory holds:** Rely on landed clean mechanical rebase (`5a25a56e`), warm `footer` repair (`1b85946c`), in-place repair plus non-`-cfix` Go verdict inheritance (`tcc1`), and pre-verify `merge-tree` (`tcc2`) — never directory prefix locks ([`D-SPS2`](../reference/tillr-shared-path-serialization.md#D-SPS2)) and no revived pre-dispatch `ReasonPathHeld` hold unless the owner asks for one. Non-overlapping edits to different sections of a shared doc merge cleanly via `Trunk.Squash` or mechanical rebase + Principle 18 carry-over.
 - **Document-layout layer (owner decision — not guessed here):** Changing repository document layout belongs to the owner ([`OQ-PR21`](../tillr/decision-provenance-review.md#decision-ledger)).
   - For [`docs/design/tillr-utility-contracts.md`](./tillr-utility-contracts.md) (13 conflicts), [`OQ-CAR1`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR1) already poses the split into existing `docs/design/tillr-utility-contracts/<utility>.md` files and is linked rather than duplicated.
   - For [`docs/reference/gate.md`](../reference/gate.md) (11 conflicts) and [`docs/tillr/roadmap.md`](../tillr/roadmap.md) (10 conflicts), [`OQ-TCC1`](#OQ-TCC1) asks the owner whether to remove the single-file append tails structurally or keep them as single files relying on low-cost conflict recovery.

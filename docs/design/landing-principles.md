@@ -508,7 +508,7 @@ of 2026-11-30 ([`D-VJR1`](./tillr-verifier-judgment-across-rebase.md#D-VJR1) and
      before the gate starts on an ungated candidate, the gate still runs once on what will be the
      tip ([Section 3](#3-gate-what-will-be-the-tip-once), [`D-GR2`](../reference/gate.md#D-GR2)),
      and verifier spend stays one run per authored candidate ([Section 5](#5-only-verdicts-charge),
-     [`D-SPS8`](./tillr-shared-path-serialization.md#D-SPS8)).
+     [`D-SPS8`](../reference/tillr-shared-path-serialization.md#D-SPS8)).
   2. *The verifier when the rebase changed files the candidate touches; the gate always (rejected).*
      Fails [Section 2](#2-re-application-preserves-the-change-not-the-patch) and
      [Section 3](#3-gate-what-will-be-the-tip-once). [Section 2](#2-re-application-preserves-the-change-not-the-patch)

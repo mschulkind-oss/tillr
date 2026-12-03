@@ -16,7 +16,7 @@ depends-on:
   - landing-principles.md
   - tillr-judge-and-lifecycle.md
   - tillr-conflict-answer-check.md
-  - tillr-shared-path-serialization.md
+  - ../reference/tillr-shared-path-serialization.md
   - tillr-review-rules.md
 vantage:
   status-chip: true
@@ -36,7 +36,7 @@ vantage:
 
 **Start at [Section 3](#3-which-obstacles-a-trunk-repair-builder-may-raise-d-trb1-d-trb2)** for the trunk-repair obstacle contract, then [Section 4](#4-who-receives-a-trunk-obstacle-on-a-trunk-repair-task-d-trb3) for why `trunk` never goes to `design`.
 
-**Reads with:** [implementation plan](./trunk-repair-builder-obstacles-plan.md) (Tasks `trb1`–`trb5` ready; `trb6` cancelled under [`OQ-TRB2`](#OQ-TRB2)), [Landing principles](./landing-principles.md) (durable rulings checked in [Section 2](#2-governing-principles-and-settled-rulings)), [drain README](../../tools/tillr-drain/README.md) (current `trunk` obstacle and unproved-base contract), [conflict-answer check](./tillr-conflict-answer-check.md) (`conflict-answer@v1`), [shared-path serialization](./tillr-shared-path-serialization.md) (`planner.staticClaims` / `ConflictDocPaths`), and [drain suite trunk recovery](../reference/drain-suite-trunk-recovery.md) (the recovery tasks that produced the 2026-12-01 measurement).
+**Reads with:** [implementation plan](./trunk-repair-builder-obstacles-plan.md) (Tasks `trb1`–`trb5` ready; `trb6` cancelled under [`OQ-TRB2`](#OQ-TRB2)), [Landing principles](./landing-principles.md) (durable rulings checked in [Section 2](#2-governing-principles-and-settled-rulings)), [drain README](../../tools/tillr-drain/README.md) (current `trunk` obstacle and unproved-base contract), [conflict-answer check](./tillr-conflict-answer-check.md) (`conflict-answer@v1`), [shared-path serialization](../reference/tillr-shared-path-serialization.md) (`planner.staticClaims` / `ConflictDocPaths`), and [drain suite trunk recovery](../reference/drain-suite-trunk-recovery.md) (the recovery tasks that produced the 2026-12-01 measurement).
 
 ---
 

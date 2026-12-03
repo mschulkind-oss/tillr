@@ -17,7 +17,7 @@ depends-on:
   - tillr-per-step-question-holds.md
   - tillr-review-comments.md
   - tillr-conflict-answer-check.md
-  - tillr-shared-path-serialization.md
+  - ../reference/tillr-shared-path-serialization.md
   - ../reference/gate.md
   - tillr-judge-and-lifecycle.md
   - tillr-plan-step-and-seat-selection.md
@@ -63,7 +63,7 @@ a planning run per task.
 [per-step question holds](./tillr-per-step-question-holds.md) (independent slices planned in `<topic>-plan.md` while open questions hold only dependent tasks),
 [owner review comments](./tillr-review-comments.md)
 (the comment track), [the conflict-answer check](./tillr-conflict-answer-check.md),
-[shared-path serialization](./tillr-shared-path-serialization.md),
+[shared-path serialization](../reference/tillr-shared-path-serialization.md),
 [judge and lifecycle](./tillr-judge-and-lifecycle.md),
 [plan step and seat selection](./tillr-plan-step-and-seat-selection.md), and
 [the decision provenance review](../tillr/decision-provenance-review.md)

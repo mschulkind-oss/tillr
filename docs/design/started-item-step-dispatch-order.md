@@ -15,7 +15,7 @@ next: "Build Tasks s1 and s2 in started-item-step-dispatch-order-plan.md (no ope
 depends-on:
   - ./landing-principles.md
   - ./momentum-principle.md
-  - ./tillr-shared-path-serialization.md
+  - ../reference/tillr-shared-path-serialization.md
   - ../tillr/decision-provenance-review.md
 related:
   - ./tillr-utility-contracts.md
@@ -41,7 +41,7 @@ Companion build plan: [`started-item-step-dispatch-order-plan.md`](./started-ite
 (implementation plan: Tasks `s1`–`s2` ready, `s3`–`s4` question-gated),
 [`landing-principles.md`](./landing-principles.md),
 [`momentum-principle.md`](./momentum-principle.md), and
-[`tillr-shared-path-serialization.md`](./tillr-shared-path-serialization.md).
+[`tillr-shared-path-serialization.md`](../reference/tillr-shared-path-serialization.md).
 
 <!-- vantage: block emphasis=strong tone=note -->
 > **Executive summary.** Store forensics across the 2026-11-29 and 2026-11-30 waits (188 to 342

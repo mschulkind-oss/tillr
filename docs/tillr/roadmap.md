@@ -316,8 +316,10 @@ person who did not need to be asked.
 24. [Refused pushes](../reference/tillr-refused-push.md): when the remote branch has moved, replay
     unpublished commits onto it instead of holding every later publication.
 
-25. [Shared-path serialization](../design/tillr-shared-path-serialization.md): two items that
-    edit the same file stop meeting as a squash conflict at landing.
+25. [Shared-path serialization](../reference/tillr-shared-path-serialization.md): exact-file path
+    claims, first-write base refresh, `do-it-now` retirement, path-filtered pre-gate mechanical
+    rebase, and same-owner examination lease reclamation (pre-dispatch `shared-path-held` holds
+    later removed in `f2217ef5`).
 
 26. [Telling a running worker when the trunk goes green and letting it rebase before landing](../design/tillr-green-trunk-worker-rebase.md):
     after preventative command shims and shared-path serialization, and ahead of conflict
