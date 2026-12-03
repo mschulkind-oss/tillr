@@ -11,7 +11,7 @@ depends-on:
 
 # Implementation plan: Who made the decisions recorded in the tillr designs
 
-**Design stamped at:** `d20b818550a0c62a2ab4d2c8429476c8aca7efd7`
+**Design stamped at:** `68a89b8f4f51e4ccf739b5abdd0483d65b64c8ca`
 
 This companion implementation plan pairs with [`decision-provenance-review.md`](./decision-provenance-review.md) (`planning-actions: none` per [`OQ-QM1`](../design/tillr-queue-mirrors-designs.md#OQ-QM1) and [`tillr-per-step-question-holds.md`](../reference/tillr-per-step-question-holds.md)).
 
