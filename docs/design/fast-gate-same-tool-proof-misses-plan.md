@@ -3,7 +3,7 @@ title: "Implementation plan: catching same-tool documentation and contract regre
 status: accepted
 stage: DECIDED
 stage-since: 2026-11-30
-updated: 2026-12-02
+updated: 2026-12-03
 planning-actions: none
 tags:
   - tillr
@@ -12,8 +12,8 @@ tags:
   - go-affected
   - testing
   - plan
-summary: "Two ordered build tasks for fast-gate-same-tool-proof-misses.md — wiring zero-build tillrdocs contract checks into pre-merge go-affected selection (fgm1) and moving the four fast tillr-drain contract tests into non-deferred root tools/tillr-drain (fgm2) — both unheld under OQ-FGM1 Option A."
-next: "Dispatch fgm1, then fgm2 (OQ-FGM1 settled on Option A; no open question holds remain)."
+summary: "Two ordered build tasks for fast-gate-same-tool-proof-misses.md under OQ-FGM1 Option A: wiring zero-build tillrdocs contract checks into pre-merge go-affected selection (fgm1, built in 0459d0c9) and moving the four fast tillr-drain contract tests into non-deferred root tools/tillr-drain (fgm2, unheld and ready to dispatch)."
+next: "Dispatch fgm2 (fgm1 landed in 0459d0c9; OQ-FGM1 settled on Option A and no open question holds remain)."
 depends-on:
   - fast-gate-same-tool-proof-misses.md
   - landing-principles.md
@@ -24,11 +24,11 @@ vantage:
 
 # Implementation plan: catching same-tool documentation and contract regressions in the pre-merge gate
 
-**Design stamped at:** `5cbeb5089d3cd0534a2d549fa27280b302cc2801`
+**Design stamped at:** `8acc70f8c73e619a2a0d6b703b4c9a97cc49a8cf`
 
-**Status:** Reconciled companion plan for [`fast-gate-same-tool-proof-misses.md`](./fast-gate-same-tool-proof-misses.md) ([`D-FGM2`](./fast-gate-same-tool-proof-misses.md#D-FGM2), designer's decision, owner may overturn). [`OQ-FGM1`](./fast-gate-same-tool-proof-misses.md#OQ-FGM1) settled on **Option A** in the parent design's [Decision Ledger](./fast-gate-same-tool-proof-misses.md#decision-ledger) (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); owner may overturn), so both `fgm1` and `fgm2` carry no open-question holds and are ready to dispatch in order.
+**Status:** Reconciled companion plan for [`fast-gate-same-tool-proof-misses.md`](./fast-gate-same-tool-proof-misses.md) ([`D-FGM2`](./fast-gate-same-tool-proof-misses.md#D-FGM2), designer's decision, owner may overturn). [`OQ-FGM1`](./fast-gate-same-tool-proof-misses.md#OQ-FGM1) settled on **Option A** in the parent design's [Decision Ledger](./fast-gate-same-tool-proof-misses.md#decision-ledger) (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); owner may overturn). Task `fgm1` landed on `main` in `0459d0c9`; task `fgm2` carries no open-question holds and is ready to dispatch.
 
-> **In short.** Two ordered tasks (`fgm1` -> `fgm2`) split the `tillrdocs` static contract wiring from the `tillr-drain` contract-test promotion so neither slice mixes unrelated modules and both avoid concurrent edits to [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json). Under [`OQ-FGM1`](./fast-gate-same-tool-proof-misses.md#OQ-FGM1) Option A, both tasks are unheld (`Waits on questions: none`).
+> **In short.** Two ordered tasks (`fgm1` -> `fgm2`) split the `tillrdocs` static contract wiring from the `tillr-drain` contract-test promotion so neither slice mixes unrelated modules and both avoid concurrent edits to [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json). Under [`OQ-FGM1`](./fast-gate-same-tool-proof-misses.md#OQ-FGM1) Option A, `fgm1` is built (`0459d0c9`) and `fgm2` is unheld (`Waits on questions: none`).
 
 - **Start at:** [Tasks](#tasks) for the two ordered build slices and [Reconciliation record](#reconciliation-record) for the [`OQ-FGM1`](./fast-gate-same-tool-proof-misses.md#OQ-FGM1) Option A audit against `HEAD`.
 - **Reads with:** [`fast-gate-same-tool-proof-misses.md`](./fast-gate-same-tool-proof-misses.md), [landing principles](./landing-principles.md), and [the gate reference](../reference/gate.md).
@@ -38,6 +38,8 @@ vantage:
 ## Tasks
 
 ### Task fgm1: Wire zero-build tillrdocs contract checks into pre-merge selection
+
+*(Landed in `0459d0c9`.)*
 
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
@@ -73,10 +75,12 @@ Implementation notes for `fgm2`:
 
 - `landingHolds` and `generalHolds` now live in `tools/tillr-drain/internal/docintake/` (`docintake.LandingHolds` and `docintake.GeneralHolds`, bridged in [`tools/tillr-drain/drain/docintake_bridge.go`](../../tools/tillr-drain/drain/docintake_bridge.go)), so root `tools/tillr-drain` (same Go module) can import `github.com/mschulkind-oss/tillr-drain/internal/docintake` directly without touching `tools/tillr-drain/drain/definition.go`.
 - Moving `Test*` functions from `tools/tillr-drain/drain/` to `tools/tillr-drain/` preserves module-wide `CheckDrainTestParity` (`tools/tillr-gate/goaffected/parity.go`), so `tools/tillr-drain/retired-tests.json` needs no entries. Update the `go test -run TestEveryReasonConstantHasAHoldRule ./drain` example in [`tools/tillr-drain/README.md`](../../tools/tillr-drain/README.md) to `.` in the same commit.
-- `After: fgm1` serializes edits to [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json) so the two lanes never conflict on the shared edge file.
+- `After: fgm1` serializes edits to [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json) so the two lanes never conflict on the shared edge file (`fgm1` landed in `0459d0c9`).
+- Note against `HEAD` (`8c0bd2ac`, 2026-12-03): [`tools/gate/disabled-tests.json`](../../tools/gate/disabled-tests.json) currently disables `go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestEveryReasonConstantHasAHoldRule` (recorded on `f8603152` because `ReasonFilingRead = "filing-read"` in [`tools/tillr-drain/internal/amendment/filing_reader.go`](../../tools/tillr-drain/internal/amendment/filing_reader.go) lacked a row in [`tools/tillr-drain/holdrules/holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go)). When moving `TestEveryReasonConstantHasAHoldRule` to root `tools/tillr-drain`, ensure `ReasonFilingRead` has its holdrule row if still missing and remove the stale `drain`-package selector from [`tools/gate/disabled-tests.json`](../../tools/gate/disabled-tests.json) if it is still present.
 
 ---
 
 ## Reconciliation record
 
 - **2026-12-02 ([`OQ-FGM1`](./fast-gate-same-tool-proof-misses.md#OQ-FGM1) Option A, `8c74bf50`):** [`OQ-FGM1`](./fast-gate-same-tool-proof-misses.md#OQ-FGM1) was pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) on Option A (designer's decision; owner may overturn). Auditing `HEAD` confirms neither `fgm1` nor `fgm2` has been built yet (only `CheckRollingEnabled` is wrapped in `tools/tillr/tillrdocs/tillrdocs_test.go`, `tillr/tillrdocs` is absent from `tools/gate/go-test-edges.json`, and all four `tillr-drain` contract tests still live in `tools/tillr-drain/drain/`), so no rework task is needed. Both `fgm1` and `fgm2` were narrowed to Option A, unheld (`Waits on questions: none`), updated for `docintake.LandingHolds`/`docintake.GeneralHolds` and `TestArchitecture` standing rules, and restamped to `5cbeb5089d3cd0534a2d549fa27280b302cc2801`.
+- **2026-12-03 (grounding at `8c0bd2ac`, restamped after `6285d012`):** `fgm1` landed in `0459d0c9` (`tools/tillr/tillrdocs/tillrdocs_test.go`, `tools/gate/go-test-edges.json`, and `tools/gate/checks/{go-affected,go-test-tillr,tillr-docs}.json` all updated); `fgm2` remains unbuilt (all four contract tests still live in `tools/tillr-drain/drain/`, and `TestEveryReasonConstantHasAHoldRule` is currently listed in `tools/gate/disabled-tests.json` from `f8603152` over missing `ReasonFilingRead` in `holdrules.Rules`). Reconciled the parent design's status and Decision Ledger with `8c74bf50` and `0459d0c9`, marked `fgm1` landed, added the `disabled-tests.json`/`ReasonFilingRead` note to `fgm2`, and restamped the plan to `8acc70f8c73e619a2a0d6b703b4c9a97cc49a8cf`.
