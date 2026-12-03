@@ -233,7 +233,7 @@ func describeBackendHoldWithClosed(r *store.Reader, d *Decision, p *Policy, at t
 			}
 		}
 		if d.BackendHoldCause == "" {
-			d.BackendHoldCause = infrastructureDetail(outcome.Rec, logTail(outcome.Rec.ArtifactRefs))
+			d.BackendHoldCause = infrastructureDetail(outcome.Rec, logTail(outcome.Rec))
 		}
 		d.BackendHoldMover = "operator: repair the backend and record a successful tillr-drain probe-backend"
 	} else if start != "" {

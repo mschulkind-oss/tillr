@@ -205,8 +205,7 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 		code := int(exitCode.Int64)
 		rec.ExitCode = &code
 	}
-	var artifactRefs []run.ArtifactRef
-	if err := json.Unmarshal([]byte(refs), &artifactRefs); err != nil {
+	if err := json.Unmarshal([]byte(refs), &rec.ArtifactRefs); err != nil {
 		return Retry{}, Internalf("reading the artifact refs of run %q: %v", req.RunID, err)
 	}
 
@@ -216,7 +215,7 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 	}
 	gateFailed := judged && gateResultFailed(result)
 	gatePassed := judged && gateResultPassed(result)
-	class := ClassifyAttempt(rec, logTail(artifactRefs))
+	class := ClassifyAttempt(rec, logTail(rec))
 	// The acknowledgment is validated against the store's own record before the row is
 	// written: an operator who acknowledges the wrong outcome learns here, where the face
 	// can name the run, rather than leaving a retry the plan will refuse on every tick.

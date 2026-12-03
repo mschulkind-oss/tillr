@@ -319,3 +319,118 @@ func TestJoinConflictSplicesReconcileAndEscalatesRepeat(t *testing.T) {
 		t.Fatalf("expected 1 design conflict on identical repeat, got %d", conflictCount)
 	}
 }
+
+func TestSingleDispatchedParallelWriterAdvancesAndSettleParallelWritersMarksExamined(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	l.cfg.Lanes = []string{"lane-1"}
+	if err := l.stageLanes(ctx); err != nil {
+		t.Fatal(err)
+	}
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	wf := &Workflow{
+		Name:    "parallel-write",
+		Version: 1,
+		Stages: []WorkflowStage{
+			{ID: "w1", Seat: "build", Kind: "agent", Access: "write"},
+			{ID: "w2", Seat: "build", Kind: "agent", Access: "write"},
+			{ID: "join", Seat: "command", Kind: "join", Access: "write"},
+		},
+		Edges: []WorkflowEdge{
+			{From: "w1", To: "join"},
+			{From: "w2", To: "join"},
+		},
+	}
+
+	// Single-dispatched parallel writer (len(d.Parallel) == 0) advances to join in settleNodeFormat.
+	reqSingle := &run.Request{RunID: "run-item-a-a1-n1", ItemID: "item-a", LaneID: "lane-1", NodeID: "w1", Backend: "fixture", WorkingDir: "nodes/w1"}
+	decSingle := Decision{ItemID: "item-a", LaneID: "lane-1", Workflow: wf, NodeIndex: 0, Attempt: 1, NodeBaseSHA: base, RunRequest: reqSingle}
+	nodeWT := filepath.Join(l.laneDirPath("lane-1"), "nodes", "w1")
+	runGit(t, f.root, "worktree", "add", "--detach", nodeWT, base)
+	reportPath := filepath.Join(f.laneRoot, "lane-1", "w1-report.md")
+	if err := os.WriteFile(reportPath, []byte("done\nRESULT: done\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	recSingle := run.Record{
+		RunID:        reqSingle.RunID,
+		ItemID:       "item-a",
+		LaneID:       "lane-1",
+		Backend:      "fixture",
+		State:        run.StateExited,
+		ExitCode:     countPtr(0),
+		StartedAt:    "2026-11-15T00:00:00Z",
+		FinishedAt:   "2026-11-15T00:00:00Z",
+		ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}},
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if err := appendEffect(tx, dispatchStartedKind, reqSingle.RunID, pendingWork{Decision: decSingle, BaseSHA: base}, l.cfg.Now()); err != nil {
+			return err
+		}
+		return applyTerminal(tx, recSingle)
+	})
+	var resumePrompt string
+	handled, err := l.settleNodeFormat(ctx, decSingle, recSingle, "done\nRESULT: done\n", base, &LoopResult{}, false, &resumePrompt)
+	if err != nil || !handled {
+		t.Fatalf("settleNodeFormat = (%v, %v), want (true, nil)", handled, err)
+	}
+	var advancedCount int
+	fixtureRead(t, f, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND json_extract(payload,'$.parent_run_id')=?`, nodeAdvancedKind, reqSingle.RunID).Scan(&advancedCount)
+	})
+	if advancedCount != 1 {
+		t.Fatalf("expected single-dispatched parallel writer to advance, got %d nodeAdvancedKind events", advancedCount)
+	}
+
+	// settleParallelWriters calls markExamined when !allPassed and no replacement superseded the group run.
+	f2, l2 := passFixture(t, "item-b")
+	l2.cfg.Lanes = []string{"lane-1"}
+	if err := l2.stageLanes(ctx); err != nil {
+		t.Fatal(err)
+	}
+	base2 := runGit(t, f2.root, "rev-parse", TrunkRef)
+	req1 := &run.Request{RunID: "run-item-b-a1-n1", ItemID: "item-b", LaneID: "lane-1", NodeID: "w1", Backend: "fixture", WorkingDir: "nodes/w1"}
+	req2 := &run.Request{RunID: "run-item-b-a1-n2", ItemID: "item-b", LaneID: "lane-1", NodeID: "w2", Backend: "fixture", WorkingDir: "nodes/w2"}
+	dec1 := Decision{ItemID: "item-b", LaneID: "lane-1", Workflow: wf, NodeIndex: 0, Attempt: 1, NodeBaseSHA: base2, RunRequest: req1}
+	dec2 := Decision{ItemID: "item-b", LaneID: "lane-1", Workflow: wf, NodeIndex: 1, Attempt: 1, NodeBaseSHA: base2, RunRequest: req2}
+	dec1.Parallel = []Decision{dec2}
+	for _, nid := range []string{"w1", "w2"} {
+		wt := filepath.Join(l2.laneDirPath("lane-1"), "nodes", nid)
+		runGit(t, f2.root, "worktree", "add", "--detach", wt, base2)
+	}
+	rep1 := filepath.Join(f2.laneRoot, "lane-1", "r1.md")
+	rep2 := filepath.Join(f2.laneRoot, "lane-1", "r2.md")
+	if err := os.WriteFile(rep1, []byte("done\nRESULT: done\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rep2, []byte("failed\nRESULT: failed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r1 := run.Record{RunID: req1.RunID, ItemID: "item-b", LaneID: "lane-1", Backend: "fixture", State: run.StateExited, ExitCode: countPtr(0), StartedAt: "2026-11-15T00:00:00Z", FinishedAt: "2026-11-15T00:00:00Z", ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: rep1}}}
+	r2 := run.Record{RunID: req2.RunID, ItemID: "item-b", LaneID: "lane-1", Backend: "fixture", State: run.StateExited, ExitCode: countPtr(0), StartedAt: "2026-11-15T00:00:00Z", FinishedAt: "2026-11-15T00:00:00Z", ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: rep2}}}
+	fixtureWrite(t, f2, func(tx *store.Tx) error {
+		if err := appendEffect(tx, dispatchStartedKind, req1.RunID, pendingWork{Decision: dec1, BaseSHA: base2}, l2.cfg.Now()); err != nil {
+			return err
+		}
+		if err := startNode(tx, dec1); err != nil {
+			return err
+		}
+		if err := startNode(tx, dec2); err != nil {
+			return err
+		}
+		if err := applyTerminal(tx, r1); err != nil {
+			return err
+		}
+		return applyTerminal(tx, r2)
+	})
+	out := l2.settleParallelWriters(ctx, &pendingWork{Decision: dec1, BaseSHA: base2}, &LoopResult{}, &PassTiming{}, nil)
+	if out.err != nil {
+		t.Fatalf("settleParallelWriters error: %v", out.err)
+	}
+	var examined int
+	fixtureRead(t, f2, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND object_id=?`, examinationDoneKind, req1.RunID).Scan(&examined)
+	})
+	if examined != 1 {
+		t.Fatalf("expected examinationDoneKind for %s when !allPassed without superseding nodeAdvancedKind, got %d", req1.RunID, examined)
+	}
+}

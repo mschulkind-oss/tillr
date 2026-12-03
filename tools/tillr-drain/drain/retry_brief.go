@@ -78,9 +78,8 @@ func acceptedBuildRetryCommand(r *store.Reader, itemID, fallbackRunID string) (s
 		code := int(exitCode.Int64)
 		rec.ExitCode = &code
 	}
-	var artifactRefs []run.ArtifactRef
 	if refs != "" {
-		if err := json.Unmarshal([]byte(refs), &artifactRefs); err != nil {
+		if err := json.Unmarshal([]byte(refs), &rec.ArtifactRefs); err != nil {
 			return "", readFailure(fmt.Errorf("decode artifact_refs for %s: %w", rec.RunID, err))
 		}
 	}
@@ -88,7 +87,7 @@ func acceptedBuildRetryCommand(r *store.Reader, itemID, fallbackRunID string) (s
 	if err != nil {
 		return "", err
 	}
-	class := ClassifyAttempt(rec, logTail(artifactRefs))
+	class := ClassifyAttempt(rec, logTail(rec))
 	return retryCommand(itemID, rec.RunID, acceptedAck(judged, gateFailed, class)), nil
 }
 

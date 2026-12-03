@@ -489,7 +489,7 @@ func readPriorRunsCommon(
 			if isDesignTransportErr {
 				class = AttemptInfrastructure
 			} else {
-				class = ClassifyAttempt(rec, LogTail(refs))
+				class = ClassifyAttempt(rec, LogTail(rec))
 			}
 		}
 		if interrupted[rec.RunID] {
@@ -581,26 +581,23 @@ func foldRunJudgmentsAndEndings(events []event.Event) (map[string]bool, map[stri
 }
 
 // LogTail answers the tail of the pinned extracted report when one exists, otherwise
-// the legacy plain-text log. A missing pinned report stays missing rather than reading
-// a different run's reusable lane report.
-//
-// The tail rather than the whole file: the report's footer is the last thing a run writes,
-// and a model run's stream is megabytes this decision has no use for.
-func LogTail(refs []run.ArtifactRef) string {
+// the legacy plain-text log for command and in-process join runs. Agent runs
+// (Backend != "command") with ArtifactRefs read only Kind == "report" so a raw log
+// echoing a brief or tool output is never mistaken for a report (D-JL38).
+func LogTail(rec run.Record) string {
 	path := ""
-	for _, ref := range refs {
+	for _, ref := range rec.ArtifactRefs {
 		if ref.Kind == "report" {
 			path = ref.Ref
 			break
 		}
 	}
-	for _, ref := range refs {
-		if path != "" {
-			break
-		}
-		if ref.Kind == "log" {
-			path = ref.Ref
-			break
+	if path == "" && (rec.Backend == "command" || len(rec.ArtifactRefs) == 0) {
+		for _, ref := range rec.ArtifactRefs {
+			if ref.Kind == "log" {
+				path = ref.Ref
+				break
+			}
 		}
 	}
 	if path == "" {

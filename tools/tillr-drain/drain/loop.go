@@ -3424,7 +3424,7 @@ func (l *Loop) countSpend(result *LoopResult, rec run.Record) {
 	result.recountSpend()
 	l.mu.Unlock()
 	if rec.State == run.StateExited && rec.ExitCode != nil && *rec.ExitCode == adapterRefusedExit {
-		if words, ok := RecordAdapterRefusal(rec, logTail(rec.ArtifactRefs)); ok {
+		if words, ok := RecordAdapterRefusal(rec, logTail(rec)); ok {
 			l.reportf("loop: %s refused: %s\n", who, words)
 			return
 		}
@@ -3569,7 +3569,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	}
 	for _, ref := range record.ArtifactRefs {
 		if ref.Kind == "report" {
-			log = logTail(record.ArtifactRefs)
+			log = logTail(record)
 			break
 		}
 	}
@@ -3637,7 +3637,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 				fresh, err := terminalRecord(r, request.RunID)
 				if err == nil && fresh != nil {
 					record = *fresh
-					log = logTail(record.ArtifactRefs)
+					log = logTail(record)
 				}
 				return err
 			}); readErr != nil {
@@ -3762,6 +3762,20 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 			l.forgetSegment(request.RunID)
 			return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "resolved elsewhere: rerun passed")}
 		}
+	}
+	if decision.Workflow == nil && decision.BlockConflict == nil && decision.DeskDocument == "" && !offered && !evaluatorNode(decision) && agentReportMissing(record) {
+		target := l.laneTarget(lane)
+		baseSHA := l.settleBase(lane, mainSHA)
+		headSHA, err := l.revParse(ctx, target, "HEAD")
+		if err != nil {
+			return laneOutcome{err: &runPinError{Ref: pinRef(request.RunID), Err: fmt.Errorf("reading lane %s HEAD: %w", lane, err)}}
+		}
+		detail := missingOutputDetail("run " + record.RunID + " exited 0 and wrote no report")
+		c := Candidate{ItemID: request.ItemID, LaneID: lane, RunID: record.RunID, TickID: tick, Worktree: target, BaseSHA: baseSHA, HeadSHA: headSHA, Request: &request, Seat: decision.Seat, RefusalDetail: detail}
+		if err := l.refuse(ctx, c, result, RefusalReportMissing); err != nil {
+			return laneOutcome{err: err}
+		}
+		return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, headSHA, baseSHA, detail)}
 	}
 	// A run that answers `blocked` is the model's own statement that the item cannot be
 	// done as written: a spec conflict, not a failing candidate. The item is blocked for a
@@ -5918,6 +5932,17 @@ func (l *Loop) pinLane(ctx context.Context, lane, itemID, runID, sha string) err
 	repo := l.lanePinRepository(lane)
 	if err := writeRunPin(ctx, l.git, repo, runID, sha, false); err != nil {
 		return err
+	}
+	base := l.laneBase(lane)
+	if base == "" && itemID != "" {
+		base, _ = l.pendingItemBase(ctx, itemID)
+	}
+	if itemID != "" && base != "" && sha == base {
+		existing, err := l.git(ctx, repo, "rev-parse", "--verify", "-q", itemPinRef(itemID)+"^{commit}")
+		existing = strings.TrimSpace(existing)
+		if err == nil && existing != "" && existing != base {
+			return nil
+		}
 	}
 	return writeItemPin(ctx, l.git, repo, itemID, sha)
 }

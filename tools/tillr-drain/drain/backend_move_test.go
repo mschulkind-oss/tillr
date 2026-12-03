@@ -143,7 +143,7 @@ func TestQuotaPausedRunContinuesOnCurrentBackendAfterProfileChange(t *testing.T)
 			})
 			var result LoopResult
 			// Record the quota hold on alpha first while alpha is still active.
-			out := l.settle(context.Background(), d, rec, logTail(rec.ArtifactRefs), l.laneBase(d.LaneID), "tick", steps.at, &result, &PassTiming{}, nil, false)
+			out := l.settle(context.Background(), d, rec, logTail(rec), l.laneBase(d.LaneID), "tick", steps.at, &result, &PassTiming{}, nil, false)
 			if out.err != nil || out.stop != "" {
 				t.Fatalf("initial settle: %+v", out)
 			}

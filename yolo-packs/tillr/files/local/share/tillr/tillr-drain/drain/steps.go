@@ -393,7 +393,7 @@ func decodeRunRecord(out []byte) (run.Record, string, error) {
 	if err := json.Unmarshal(env.Payload, &rec); err != nil {
 		return run.Record{}, "", Internalf("reading the run.record payload: %v", err)
 	}
-	return rec, logTail(rec.ArtifactRefs), nil
+	return rec, logTail(rec), nil
 }
 
 // Gate runs the gate program in the candidate's worktree and maps its exit onto the gate's

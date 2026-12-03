@@ -45,7 +45,7 @@ func (s *commandSteps) Run(ctx context.Context, req run.Request) (run.Record, st
 		}
 		var rec run.Record
 		err = json.Unmarshal(env.Payload, &rec)
-		return rec, logTail(rec.ArtifactRefs), err
+		return rec, logTail(rec), err
 	}
 	contents := "built\n"
 	if strings.HasSuffix(req.RunID, "-n4") || (s.repairThird && strings.HasSuffix(req.RunID, "-n3")) {

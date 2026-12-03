@@ -217,8 +217,8 @@ func (l *Loop) readNodeReportForRun(r *store.Reader, hasRuns bool, runID string)
 	if !hasRuns {
 		return "", "", nil
 	}
-	var refsJSON string
-	if err := r.QueryRow(`SELECT artifact_refs FROM runs WHERE run_id=?`, runID).Scan(&refsJSON); err != nil {
+	var backend, refsJSON string
+	if err := r.QueryRow(`SELECT COALESCE(backend,''), artifact_refs FROM runs WHERE run_id=?`, runID).Scan(&backend, &refsJSON); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", "", nil
 		}
@@ -237,7 +237,7 @@ func (l *Loop) readNodeReportForRun(r *store.Reader, hasRuns bool, runID string)
 			}
 		}
 	}
-	if tail := logTail(refs); strings.TrimSpace(tail) != "" {
+	if tail := logTail(run.Record{RunID: runID, Backend: backend, ArtifactRefs: refs}); strings.TrimSpace(tail) != "" {
 		return "", tail, nil
 	}
 	return "", "", nil

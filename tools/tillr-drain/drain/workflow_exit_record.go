@@ -593,9 +593,29 @@ func (l *Loop) releaseUnsettledExaminationFaults(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			// A run settles now when it wrote no report, or when it is the pre-fix retry
-			// shape that settlement refuses: a checkout lacking the item's kept work.
-			if rec == nil || !(agentReportMissing(*rec) || (rec.State == run.StateExited && rec.ExitCode != nil && *rec.ExitCode == 0 && l.bareRetryNow(ctx, w.Decision))) {
+			// A run settles now when it wrote no report, when it is the pre-fix retry
+			// shape that settlement refuses (a checkout lacking the item's kept work),
+			// or when it is a concurrent writer whose examination now completes (D-JL38).
+			settlesNow := rec != nil && (agentReportMissing(*rec) ||
+				(rec.State == run.StateExited && rec.ExitCode != nil && *rec.ExitCode == 0 && l.bareRetryNow(ctx, w.Decision)))
+			if !settlesNow && rec != nil && isParallelWriterDecision(w.Decision) {
+				settlesNow = true
+				for _, node := range parallelNodes(w.Decision) {
+					if node.RunRequest == nil {
+						settlesNow = false
+						break
+					}
+					nrec, nErr := terminalRecord(tx.Reader(), node.RunRequest.RunID)
+					if nErr != nil {
+						return nErr
+					}
+					if nrec == nil {
+						settlesNow = false
+						break
+					}
+				}
+			}
+			if !settlesNow {
 				continue
 			}
 			if err := clearItemFault(tx, f, at); err != nil {

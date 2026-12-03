@@ -33,7 +33,7 @@ func (s *quotaContinuationSteps) Run(ctx context.Context, req run.Request) (run.
 	}
 	var rec run.Record
 	err = json.Unmarshal(env.Payload, &rec)
-	return rec, logTail(rec.ArtifactRefs), err
+	return rec, logTail(rec), err
 }
 
 func quotaContinuationFixture(t *testing.T, work bool) (refusalLoopFixture, *Loop, *quotaContinuationSteps, Decision, run.Record) {
@@ -102,7 +102,7 @@ func TestQuotaContinuationKeepsFilesAttemptAndJudgesOnce(t *testing.T) {
 			if pending {
 				settleContinuation(t, l, &result)
 			} else {
-				out := l.settle(context.Background(), d, rec, logTail(rec.ArtifactRefs), l.laneBase(d.LaneID), "tick", steps.at, &result, &PassTiming{}, nil, false)
+				out := l.settle(context.Background(), d, rec, logTail(rec), l.laneBase(d.LaneID), "tick", steps.at, &result, &PassTiming{}, nil, false)
 				if out.err != nil || out.stop != "" {
 					t.Fatalf("settle: %+v", out)
 				}

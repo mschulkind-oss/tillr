@@ -132,7 +132,7 @@ func TestNonZeroPiWorkerStderrAppearsInEndingAndAlarm(t *testing.T) {
 	}
 	// Confirm the extracted report itself has no result body (ends with '---'),
 	// matching the real failure mode where the alarm previously showed ': ---'.
-	if tail := strings.TrimSpace(logTail(rec.ArtifactRefs)); !strings.HasSuffix(tail, "---") {
+	if tail := strings.TrimSpace(logTail(rec)); !strings.HasSuffix(tail, "---") {
 		t.Fatalf("expected report tail to end with '---', got %q", tail)
 	}
 
