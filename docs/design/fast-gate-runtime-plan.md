@@ -2,7 +2,7 @@
 title: "Fast Gate Runtime — Companion Build Plan"
 stage: DECIDED
 created: 2026-11-30
-updated: 2026-12-02
+updated: 2026-12-03
 tags: [design, tillr, gate, performance, plan]
 depends-on:
   - fast-gate-runtime.md
@@ -12,7 +12,7 @@ summary: "Companion build plan for fast-gate-runtime.md declaring five concrete 
 
 # Fast Gate Runtime — Companion Build Plan
 
-**Design:** [`fast-gate-runtime.md`](./fast-gate-runtime.md) | **Design stamped at:** `bbbdb8c20afec25c578b58d251c7231556ed8e2a`
+**Design:** [`fast-gate-runtime.md`](./fast-gate-runtime.md) | **Design stamped at:** `9b5e12ffa8c6375cf9ff7dbc3971336696ec796e`
 
 ## Tasks
 
