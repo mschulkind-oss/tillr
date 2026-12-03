@@ -38,6 +38,7 @@ func trackFile(t *testing.T, root, name, content string) {
 }
 
 func TestScratchProseFencesAndFileSpecificExceptions(t *testing.T) {
+	t.Parallel()
 	root := initTempRepo(t)
 	trackFile(t, root, "guide.md", "# Guide\nEvidence `.yolo/durable/report.md`.\n")
 	findings, err := scratchCitations(root)
@@ -78,6 +79,7 @@ func TestScratchProseFencesAndFileSpecificExceptions(t *testing.T) {
 }
 
 func TestScratchExceptionFollowsDeliveredCopyToItsSource(t *testing.T) {
+	t.Parallel()
 	root := initTempRepo(t)
 	line := "build into `$YOLO_DURABLE_DIR/bin` and prepend it to PATH.\n"
 	copyPath := "yolo-packs/tillr/files/local/share/tillr/docs/reference/tillr-distribution.md"
@@ -121,6 +123,7 @@ func TestScratchExceptionFollowsDeliveredCopyToItsSource(t *testing.T) {
 }
 
 func TestDesignCitationsDocumentAndAnchorResolution(t *testing.T) {
+	t.Parallel()
 	root := initTempRepo(t)
 	trackFile(t, root, "docs/design/target.md", "# Target\n## 3. The section\n<a id=\"html\"></a>\n<!-- vantage: question id=Q1 -->\n")
 	for _, citation := range []string{"target.md", "target.md#3-the-section", "target.md#html", "target.md#q1"} {
@@ -160,6 +163,7 @@ func TestDesignCitationsDocumentAndAnchorResolution(t *testing.T) {
 }
 
 func TestDesignCitationsSkipDeliveredPackDocsSnapshot(t *testing.T) {
+	t.Parallel()
 	root := initTempRepo(t)
 	snapshotCopy := "yolo-packs/tillr/files/local/share/tillr/docs/design/shipped.md"
 	trackFile(t, root, snapshotCopy, "---\ndepends-on:\n  - graduated-design.md\n---\n# Copy\n")
@@ -182,6 +186,7 @@ func TestDesignCitationsSkipDeliveredPackDocsSnapshot(t *testing.T) {
 }
 
 func TestDesignCitationsReportsUnreadableMarkdownFile(t *testing.T) {
+	t.Parallel()
 	root := initTempRepo(t)
 	if err := os.MkdirAll(filepath.Join(root, "docs"), 0o755); err != nil {
 		t.Fatal(err)
@@ -202,6 +207,7 @@ func TestDesignCitationsReportsUnreadableMarkdownFile(t *testing.T) {
 }
 
 func TestTrackedTillrRefusesTrackedPathUnderDotTillr(t *testing.T) {
+	t.Parallel()
 	root := initTempRepo(t)
 	findings, err := trackedTillrPaths(root)
 	if err != nil {
@@ -231,6 +237,7 @@ func TestTrackedTillrRefusesTrackedPathUnderDotTillr(t *testing.T) {
 }
 
 func TestTreeMissingGitIsCouldNotJudge(t *testing.T) {
+	t.Parallel()
 	bin := buildRepoGateForTest(t)
 	root := initTempRepo(t)
 	for _, name := range []string{"scratch", "tracked-tillr", "design-citations"} {
@@ -255,6 +262,7 @@ func TestTreeMissingGitIsCouldNotJudge(t *testing.T) {
 }
 
 func TestTreeTenFastChecksFitAndExtraDeclarationFails(t *testing.T) {
+	t.Parallel()
 	root, _ := loadTestContext(t)
 	checksDir := filepath.Join(root, "tools", "gate", "checks")
 	entries, err := os.ReadDir(checksDir)
@@ -309,6 +317,7 @@ func TestTreeTenFastChecksFitAndExtraDeclarationFails(t *testing.T) {
 }
 
 func TestTreeEveryGoModuleIsBuiltAndHasDeclaredSuite(t *testing.T) {
+	t.Parallel()
 	root, _ := loadTestContext(t)
 	out, err := exec.Command("git", "-C", root, "ls-files", "-z", "--", "tools").Output()
 	if err != nil {
@@ -431,6 +440,7 @@ func missingGoReads(reads []string, root string) map[string][]string {
 }
 
 func TestTreeDeclarationReadingGoModuleReadsInRepoDependencies(t *testing.T) {
+	t.Parallel()
 	fixture := t.TempDir()
 	for _, d := range []string{"tools/app", "tools/lib"} {
 		if err := os.MkdirAll(filepath.Join(fixture, d), 0o755); err != nil {
@@ -545,6 +555,7 @@ func checkShardRunnerCommandFlags(command []string, accepted map[string]bool) er
 }
 
 func TestTreeGoTestShardsDeclarationsUseAcceptedFlags(t *testing.T) {
+	t.Parallel()
 	root, _ := loadTestContext(t)
 	accepted := loadShardRunnerFlags(t, root)
 

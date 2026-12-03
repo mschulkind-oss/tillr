@@ -41,8 +41,13 @@ func cleanupTestBinaries() {
 
 func buildRepoGateForTest(t *testing.T) string {
 	t.Helper()
-	root, _ := loadTestContext(t)
+	loadTestContext(t)
 	repoGateBuildOnce.Do(func() {
+		self, err := os.Executable()
+		if err != nil {
+			repoGateBuildErr = fmt.Errorf("os.Executable: %w", err)
+			return
+		}
 		var dir string
 		dir, repoGateBuildErr = os.MkdirTemp("", "repo-gate-test-*")
 		if repoGateBuildErr != nil {
@@ -50,10 +55,9 @@ func buildRepoGateForTest(t *testing.T) string {
 		}
 		registerTestBinDir(dir)
 		bin := filepath.Join(dir, "repo-gate")
-		cmd := exec.Command("go", "build", "-ldflags=-s -w", "-o", bin, ".")
-		cmd.Dir = filepath.Join(root, "tools", "gate")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			repoGateBuildErr = fmt.Errorf("go build repo-gate: %w: %s", err, out)
+		wrapper := "#!/bin/sh\nREPO_GATE_TEST_AS_MAIN=1 exec " + shellSingleQuote(self) + " \"$@\"\n"
+		if err := os.WriteFile(bin, []byte(wrapper), 0o755); err != nil {
+			repoGateBuildErr = fmt.Errorf("write repo-gate wrapper: %w", err)
 			return
 		}
 		repoGateBinPath = bin
@@ -109,6 +113,7 @@ func invokeGateBudgetFixture(t *testing.T, bin string, budgets []struct {
 }
 
 func TestGateBudgetPassesAt9000(t *testing.T) {
+	t.Parallel()
 	bin := buildRepoGateForTest(t)
 	code, out, errOut := invokeGateBudgetFixture(t, bin, []struct {
 		name string
@@ -125,6 +130,7 @@ func TestGateBudgetPassesAt9000(t *testing.T) {
 }
 
 func TestGateBudgetFailsWhenAddedCheckExceeds9000(t *testing.T) {
+	t.Parallel()
 	bin := buildRepoGateForTest(t)
 	code, out, errOut := invokeGateBudgetFixture(t, bin, []struct {
 		name string
@@ -141,6 +147,7 @@ func TestGateBudgetFailsWhenAddedCheckExceeds9000(t *testing.T) {
 }
 
 func TestGateBudgetEveryFastTimeoutIsRefused(t *testing.T) {
+	t.Parallel()
 	bin := buildRepoGateForTest(t)
 	cases := []struct {
 		timeout any
@@ -190,6 +197,7 @@ func TestGateBudgetEveryFastTimeoutIsRefused(t *testing.T) {
 }
 
 func TestGateBudgetInvalidCostIsNotZeroBudget(t *testing.T) {
+	t.Parallel()
 	bin := buildRepoGateForTest(t)
 	for _, val := range []any{nil, 0, -1, true, 1.5, "100"} {
 		dir := t.TempDir()
@@ -218,6 +226,7 @@ func TestGateBudgetInvalidCostIsNotZeroBudget(t *testing.T) {
 }
 
 func TestGateBudgetDoesNotReadAClock(t *testing.T) {
+	t.Parallel()
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, "gate_budget.go", nil, parser.ImportsOnly)
 	if err != nil {
@@ -267,6 +276,7 @@ func runGateBudgetInRepo(t *testing.T, bin string, checks []string, policyJSON s
 }
 
 func TestGateBudgetRejectsUnknownTestBudgetCheckKey(t *testing.T) {
+	t.Parallel()
 	bin := buildRepoGateForTest(t)
 	code, out := runGateBudgetInRepo(t, bin, []string{"go-affected", "go-vet"}, `{
 		"test_budgets": {
@@ -282,6 +292,7 @@ func TestGateBudgetRejectsUnknownTestBudgetCheckKey(t *testing.T) {
 }
 
 func TestGateBudgetAcceptsWildcardAndDeclaredCheckKeys(t *testing.T) {
+	t.Parallel()
 	bin := buildRepoGateForTest(t)
 	code, out := runGateBudgetInRepo(t, bin, []string{"go-affected", "go-vet"}, `{
 		"test_budgets": {

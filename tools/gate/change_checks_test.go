@@ -14,6 +14,10 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if os.Getenv("REPO_GATE_TEST_AS_MAIN") == "1" {
+		main()
+		return
+	}
 	code := m.Run()
 	cleanupTestBinaries()
 	os.Exit(code)
@@ -89,6 +93,79 @@ func resolveVantageCheck() (string, string) {
 
 func shellSingleQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
+}
+
+var (
+	changeFixtureTmplOnce sync.Once
+	changeFixtureTmplDir  string
+	changeFixtureTmplBase string
+	changeFixtureTmplErr  error
+)
+
+func getChangeFixtureTemplate(root string, personal [2]string) (string, string, error) {
+	changeFixtureTmplOnce.Do(func() {
+		var dir string
+		dir, changeFixtureTmplErr = os.MkdirTemp("", "change-fixture-tmpl-*")
+		if changeFixtureTmplErr != nil {
+			return
+		}
+		registerTestBinDir(dir)
+		if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("# Fixture\n"), 0o644); err != nil {
+			changeFixtureTmplErr = err
+			return
+		}
+		allowedDst := filepath.Join(dir, "tools", "gate", "allowed-commit-identities.json")
+		if err := os.MkdirAll(filepath.Dir(allowedDst), 0o755); err != nil {
+			changeFixtureTmplErr = err
+			return
+		}
+		allowedSrc, err := os.ReadFile(filepath.Join(root, "tools", "gate", "allowed-commit-identities.json"))
+		if err != nil {
+			changeFixtureTmplErr = err
+			return
+		}
+		if err := os.WriteFile(allowedDst, allowedSrc, 0o644); err != nil {
+			changeFixtureTmplErr = err
+			return
+		}
+		gitEnv := append(os.Environ(),
+			"GIT_CONFIG_COUNT=2",
+			"GIT_CONFIG_KEY_0=user.name",
+			"GIT_CONFIG_VALUE_0="+personal[0],
+			"GIT_CONFIG_KEY_1=user.email",
+			"GIT_CONFIG_VALUE_1="+personal[1],
+		)
+		runGit := func(args ...string) (string, error) {
+			cmd := exec.Command("git", args...)
+			cmd.Dir = dir
+			cmd.Env = gitEnv
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				return "", fmt.Errorf("git %v: %w: %s", args, err, out)
+			}
+			return strings.TrimSpace(string(out)), nil
+		}
+		if _, err := runGit("init", "-q"); err != nil {
+			changeFixtureTmplErr = err
+			return
+		}
+		if _, err := runGit("add", "-A"); err != nil {
+			changeFixtureTmplErr = err
+			return
+		}
+		if _, err := runGit("commit", "-qm", "chore: fixture"); err != nil {
+			changeFixtureTmplErr = err
+			return
+		}
+		base, err := runGit("rev-parse", "HEAD")
+		if err != nil {
+			changeFixtureTmplErr = err
+			return
+		}
+		changeFixtureTmplDir = dir
+		changeFixtureTmplBase = base
+	})
+	return changeFixtureTmplDir, changeFixtureTmplBase, changeFixtureTmplErr
 }
 
 func newChangeFixture(t *testing.T, withStubUVX bool) *changeFixture {
@@ -221,22 +298,14 @@ exit "$rc"
 	}
 	f.rebuildEnv()
 
-	f.git("init", "-q")
-	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("# Fixture\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	allowedDst := filepath.Join(repo, "tools", "gate", "allowed-commit-identities.json")
-	if err := os.MkdirAll(filepath.Dir(allowedDst), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	allowedSrc, err := os.ReadFile(filepath.Join(root, "tools", "gate", "allowed-commit-identities.json"))
+	tmplDir, tmplBase, err := getChangeFixtureTemplate(root, personal)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(allowedDst, allowedSrc, 0o644); err != nil {
+	if err := copyDirRecursive(tmplDir, repo); err != nil {
 		t.Fatal(err)
 	}
-	f.base = f.commit()
+	f.base = tmplBase
 	return f
 }
 
@@ -264,11 +333,30 @@ func (f *changeFixture) git(args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
+func (f *changeFixture) readHeadSHA() string {
+	f.t.Helper()
+	headBytes, err := os.ReadFile(filepath.Join(f.repo, ".git", "HEAD"))
+	if err == nil {
+		headStr := strings.TrimSpace(string(headBytes))
+		if strings.HasPrefix(headStr, "ref: ") {
+			ref := strings.TrimPrefix(headStr, "ref: ")
+			if shaBytes, err := os.ReadFile(filepath.Join(f.repo, ".git", filepath.FromSlash(ref))); err == nil {
+				if sha := strings.TrimSpace(string(shaBytes)); len(sha) == 40 {
+					return sha
+				}
+			}
+		} else if len(headStr) == 40 {
+			return headStr
+		}
+	}
+	return f.git("rev-parse", "HEAD")
+}
+
 func (f *changeFixture) commit() string {
 	f.t.Helper()
 	f.git("add", "-A")
 	f.git("commit", "-qm", "chore: fixture")
-	return f.git("rev-parse", "HEAD")
+	return f.readHeadSHA()
 }
 
 func (f *changeFixture) check(kind, base, head string) (int, string, string) {
@@ -988,7 +1076,7 @@ func buildTillrGateForTest(t *testing.T, root string) string {
 		}
 		registerTestBinDir(dir)
 		runner := filepath.Join(dir, "tillr-gate")
-		cmd := exec.Command("go", "build", "-ldflags=-s -w", "-o", runner, ".")
+		cmd := exec.Command("go", "build", "-o", runner, ".")
 		cmd.Dir = filepath.Join(root, "tools", "tillr-gate")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			tillrGateBuildErr = fmt.Errorf("build tillr-gate: %w: %s", err, out)
@@ -2482,6 +2570,7 @@ const provenanceLedgerHead = "# Fixture\n\n## Decision Ledger\n\n| ID | Ruling /
 func TestProvenanceCheckLedgerRows(t *testing.T) {
 	t.Parallel()
 	f := newChangeFixture(t, true)
+	base := f.provenanceDoc(provenanceLedgerHead)
 	for _, tc := range []struct {
 		name string
 		row  string
@@ -2499,8 +2588,6 @@ func TestProvenanceCheckLedgerRows(t *testing.T) {
 		{"explicit owner ruling beats mark", "| OQ-1 | Owner ruling, superseded. | 2026-11-20 |\n", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f.provenanceDoc(provenanceLedgerHead)
-			base := f.git("rev-parse", "HEAD")
 			f.provenanceDoc(provenanceLedgerHead + tc.row)
 			code, out, errOut := f.check("provenance", base, "")
 			if code != tc.rc {

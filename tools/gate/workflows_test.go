@@ -7,12 +7,36 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
+
+var workflowToolWarmOnce sync.Once
+
+func warmWorkflowToolBinaries(root string) {
+	workflowToolWarmOnce.Do(func() {
+		env := workflowGoEnv()
+		tmp, err := os.MkdirTemp("", "workflow-warm-*")
+		if err != nil {
+			return
+		}
+		defer os.RemoveAll(tmp)
+		var wg sync.WaitGroup
+		for _, name := range []string{"tillr-drain", "tillr-watch"} {
+			wg.Add(1)
+			go func(tool string) {
+				defer wg.Done()
+				_, _ = ensureWorkflowToolBinary(tool, resolveToolModule(root, tool), env, tmp)
+			}(name)
+		}
+		wg.Wait()
+	})
+}
 
 func setupWorkflowRepo(t *testing.T) (string, string, string) {
 	t.Helper()
 	root, id := loadTestContext(t)
+	warmWorkflowToolBinaries(root)
 	personal := id[0]
 	repo := t.TempDir()
 	bin := buildRepoGateForTest(t)
@@ -151,6 +175,7 @@ func runWorkflowsCheck(t *testing.T, bin, repo, base, head string) (int, string,
 }
 
 func TestWorkflowsRegistry(t *testing.T) {
+	t.Parallel()
 	root, _ := loadTestContext(t)
 	raw, err := os.ReadFile(filepath.Join(root, "tools", "gate", "checks", "workflows.json"))
 	if err != nil {
@@ -179,6 +204,7 @@ func TestWorkflowsRegistry(t *testing.T) {
 }
 
 func TestWorkflowsUnrelatedSkips(t *testing.T) {
+	t.Parallel()
 	repo, bin, base := setupWorkflowRepo(t)
 	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("unrelated change\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -190,6 +216,7 @@ func TestWorkflowsUnrelatedSkips(t *testing.T) {
 }
 
 func TestWorkflowsCleanChangePassesAllSteps(t *testing.T) {
+	t.Parallel()
 	repo, bin, base := setupWorkflowRepo(t)
 	rule := `[[rule]]
 id = "test-clean-rule"
@@ -225,6 +252,7 @@ do = ["Inspect {{subject}}"]
 }
 
 func TestWorkflowsInvalidWorkflowFailsStep1(t *testing.T) {
+	t.Parallel()
 	root, _ := loadTestContext(t)
 	repo, bin, base := setupWorkflowRepo(t)
 	cycleData, err := os.ReadFile(filepath.Join(root, "tools", "tillr-drain", "drain", "testdata", "workflow-check", "cycle", "check@v1.json"))
@@ -243,6 +271,7 @@ func TestWorkflowsInvalidWorkflowFailsStep1(t *testing.T) {
 }
 
 func TestWorkflowsInvalidWatchRuleFailsStep2(t *testing.T) {
+	t.Parallel()
 	repo, bin, base := setupWorkflowRepo(t)
 	badRule := `[[rule]]
 id = "bad-rule"
@@ -279,6 +308,7 @@ do = ["Do"]
 }
 
 func TestWorkflowsInvalidRecordedVerdictFailsStep3(t *testing.T) {
+	t.Parallel()
 	repo, bin, base := setupWorkflowRepo(t)
 	defnPath := filepath.Join(repo, "tools", "tillr", "examples", "recorded-verdict", "definition.json")
 	raw, err := os.ReadFile(defnPath)
@@ -302,6 +332,7 @@ func TestWorkflowsInvalidRecordedVerdictFailsStep3(t *testing.T) {
 }
 
 func TestWorkflowsNewBackendPolicyVariantTriggersAndFails(t *testing.T) {
+	t.Parallel()
 	repo, bin, base := setupWorkflowRepo(t)
 	variant := "{\n  \"default_backend\": \"pi\",\n  \"backends\": {\"pi\": {\"adapter\": \"pi\", \"model\": \"m\"}},\n  \"seats\": {\"scout\": \"pi\"}\n}\n"
 	if err := os.WriteFile(filepath.Join(repo, "config", "tillr", "backend-policy.variant.json"), []byte(variant), 0o644); err != nil {
@@ -315,6 +346,7 @@ func TestWorkflowsNewBackendPolicyVariantTriggersAndFails(t *testing.T) {
 }
 
 func TestWorkflowsRecordedVerdictCommitRequiredWorkflowFailsStep3(t *testing.T) {
+	t.Parallel()
 	repo, bin, base := setupWorkflowRepo(t)
 	wfPath := filepath.Join(repo, "tools", "tillr", "examples", "recorded-verdict", "config", "tillr", "workflows", "recorded-verdict@v1.json")
 	raw, err := os.ReadFile(wfPath)
@@ -338,6 +370,7 @@ func TestWorkflowsRecordedVerdictCommitRequiredWorkflowFailsStep3(t *testing.T) 
 }
 
 func TestWorkflowsChecklistsAbsentDirPasses(t *testing.T) {
+	t.Parallel()
 	repo, bin, base := setupWorkflowRepo(t)
 	// Modify a file under config/tillr/ to trigger the workflows check while config/tillr/checklists/ is absent.
 	if err := os.WriteFile(filepath.Join(repo, "config", "tillr", "commands.json"), []byte("{}\n"), 0o644); err != nil {
@@ -350,6 +383,7 @@ func TestWorkflowsChecklistsAbsentDirPasses(t *testing.T) {
 }
 
 func TestWorkflowsChecklistsValidFilePasses(t *testing.T) {
+	t.Parallel()
 	repo, bin, base := setupWorkflowRepo(t)
 	clDir := filepath.Join(repo, "config", "tillr", "checklists")
 	if err := os.MkdirAll(clDir, 0o755); err != nil {
@@ -387,6 +421,7 @@ func TestWorkflowsChecklistsValidFilePasses(t *testing.T) {
 }
 
 func TestWorkflowsChecklistsInvalidFilesFail(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		filename string
@@ -445,6 +480,7 @@ func TestWorkflowsChecklistsInvalidFilesFail(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			repo, bin, base := setupWorkflowRepo(t)
 			clDir := filepath.Join(repo, "config", "tillr", "checklists")
 			if err := os.MkdirAll(clDir, 0o755); err != nil {
@@ -467,7 +503,7 @@ func TestWorkflowToolBinaryCacheReusesWithoutGo(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(modDir, "go.mod"), []byte("module example.com/tinytool\n\ngo 1.26.0\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	mainSrc := "package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(\"ok\") }\n"
+	mainSrc := "package main\n\nfunc main() {}\n"
 	if err := os.WriteFile(filepath.Join(modDir, "main.go"), []byte(mainSrc), 0o644); err != nil {
 		t.Fatal(err)
 	}

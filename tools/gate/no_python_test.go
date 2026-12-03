@@ -9,6 +9,7 @@ import (
 )
 
 func TestNoPythonCleanRepoPasses(t *testing.T) {
+	t.Parallel()
 	root, _ := loadTestContext(t)
 	findings, err := noPythonFindings(root)
 	if err != nil {
@@ -20,6 +21,7 @@ func TestNoPythonCleanRepoPasses(t *testing.T) {
 }
 
 func TestNoPythonRefusesTrackedPyAndExtensionlessShebang(t *testing.T) {
+	t.Parallel()
 	bin := buildRepoGateForTest(t)
 	_, id := loadTestContext(t)
 	personal := id[0]

@@ -62,6 +62,7 @@ func commitGoVetFixture(t *testing.T, dir, msg string) (string, string) {
 }
 
 func TestGoVetCheckDeclaration(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join("checks", "go-vet.json"))
 	if err != nil {
 		t.Fatalf("read go-vet.json: %v", err)
@@ -115,6 +116,7 @@ func TestGoVetCheckDeclaration(t *testing.T) {
 }
 
 func TestGoVetSelectionAndDependents(t *testing.T) {
+	t.Parallel()
 	dir := initGoVetFixtureRepo(t, map[string]string{
 		"tools/a/go.mod": "module example.invalid/a\n\ngo 1.21\n",
 		"tools/a/a.go":   "package a\n\nfunc Value() int { return 1 }\n",
@@ -161,6 +163,7 @@ func TestGoVetSelectionAndDependents(t *testing.T) {
 }
 
 func TestGoVetRefusesVetFailure(t *testing.T) {
+	t.Parallel()
 	dir := initGoVetFixtureRepo(t, map[string]string{
 		"tools/a/go.mod":  "module example.invalid/a\n\ngo 1.21\n",
 		"tools/a/main.go": "package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Printf(\"%s\", \"ok\") }\n",
@@ -183,6 +186,7 @@ func TestGoVetRefusesVetFailure(t *testing.T) {
 }
 
 func TestGoVetRefusesDependentVetFailure(t *testing.T) {
+	t.Parallel()
 	dir := initGoVetFixtureRepo(t, map[string]string{
 		"tools/a/go.mod": "module example.invalid/a\n\ngo 1.21\n",
 		"tools/a/a.go":   "package a\n\ntype Pair struct { X, Y int }\n",
@@ -207,6 +211,7 @@ func TestGoVetRefusesDependentVetFailure(t *testing.T) {
 }
 
 func TestGoVetTestOnlyAndMarkdownScope(t *testing.T) {
+	t.Parallel()
 	dir := initGoVetFixtureRepo(t, map[string]string{
 		"tools/a/go.mod": "module example.invalid/a\n\ngo 1.21\n",
 		"tools/a/a.go":   "package a\n\nfunc Value() int { return 1 }\n",

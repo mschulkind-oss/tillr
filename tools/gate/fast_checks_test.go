@@ -128,6 +128,7 @@ func (f *fastChecksFixture) run(extraEnv []string, args ...string) (int, string,
 }
 
 func TestFastChecksPassesOnCleanCandidate(t *testing.T) {
+	t.Parallel()
 	f := newFastChecksFixture(t)
 	code, out, errOut := f.run(nil)
 	if code != 0 {
@@ -147,6 +148,7 @@ func TestFastChecksPassesOnCleanCandidate(t *testing.T) {
 }
 
 func TestFastChecksRefusesUncommittedChanges(t *testing.T) {
+	t.Parallel()
 	f := newFastChecksFixture(t)
 	if err := os.WriteFile(filepath.Join(f.repo, "README.md"), []byte("dirty\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -158,6 +160,7 @@ func TestFastChecksRefusesUncommittedChanges(t *testing.T) {
 }
 
 func TestFastChecksResolvesLaneBaseOrder(t *testing.T) {
+	t.Parallel()
 	f := newFastChecksFixture(t)
 	if err := os.WriteFile(filepath.Join(f.laneDir, "base_sha"), []byte(f.first+"\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -179,6 +182,7 @@ func TestFastChecksResolvesLaneBaseOrder(t *testing.T) {
 }
 
 func TestFastChecksReportsFailures(t *testing.T) {
+	t.Parallel()
 	f := newFastChecksFixture(t)
 	f.commitFile("tools/sample/sample_test.go", "package sample\n\nimport (\n\t\"testing\"\n\t\"time\"\n)\n\nfunc TestBad(t *testing.T) {\n\tbegan := time.Now()\n\twaited := time.Since(began)\n\tbound := time.Second\n\tif waited > bound {\n\t\t   t.Fatal(waited)\n\t}\n}\n", "add unformatted elapsed-time assertion")
 	code, out, _ := f.run([]string{"PACK_SYNC_FAIL=1"})
