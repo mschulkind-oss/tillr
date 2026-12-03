@@ -48,8 +48,10 @@ type settledMonitor struct {
 	providerError string
 	parked        bool
 	// fault is the adapter's own fault record, read from the run's scratch directory.
-	fault map[string]any
-	after func(time.Duration) <-chan time.Time
+	fault           map[string]any
+	after           func(time.Duration) <-chan time.Time
+	silence         *silenceWatchdog
+	silenceTimedOut bool
 }
 
 // observeFault reads the adapter's fault record, if it wrote one, and says whether the

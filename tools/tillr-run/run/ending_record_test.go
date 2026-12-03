@@ -22,6 +22,7 @@ func TestResolveStatedEnding(t *testing.T) {
 			{"lease-reclaimed", StateExited, EndLeaseReclaimed},
 			{"restart", StateExited, EndRestart},
 			{"time-limit", StateTimedOut, EndTimeLimit},
+			{"stream-silence", StateTimedOut, EndStreamSilence},
 			{"settled-idle", StateExited, EndSettledIdle},
 			{"repeating-call", StateExited, EndRepeatingCall},
 			{"paused", StatePaused, ""},

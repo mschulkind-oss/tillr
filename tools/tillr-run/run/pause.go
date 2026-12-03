@@ -117,6 +117,7 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 	go func() { done <- cmd.Wait() }()
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
+	defer monitor.silence.stop()
 	var sample <-chan time.Time
 	for {
 		// Prefer a natural exit to a pending observation.
@@ -125,9 +126,28 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 			return err, false, false, nil
 		default:
 		}
+		var silenceCh <-chan time.Time
+		if monitor.silence != nil {
+			silenceCh = monitor.silence.ch
+		}
 		select {
 		case err := <-done:
 			return err, false, false, nil
+		case <-silenceCh:
+			select {
+			case err := <-done:
+				return err, false, false, nil
+			default:
+			}
+			if obsErr := monitor.observe(); obsErr == nil && monitor.silence.noteProgress(monitor.revision) {
+				continue
+			}
+			if ctx.Err() == nil {
+				monitor.silence.timedOut = true
+				monitor.silenceTimedOut = true
+				cleanupErr := endRunProcessesNoReap(cmd.Process.Pid, mark)
+				return <-done, false, false, cleanupErr
+			}
 		case at := <-sample:
 			if monitor.sample(ctx, cmd.Process.Pid) {
 				select {
@@ -176,6 +196,9 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 				return waitErr, false, false, nil
 			}
 			obsErr := monitor.observe()
+			if obsErr == nil {
+				monitor.silence.noteProgress(monitor.revision)
+			}
 			if obsErr == nil && monitor.repeating != nil && ctx.Err() == nil {
 				select {
 				case err := <-done:

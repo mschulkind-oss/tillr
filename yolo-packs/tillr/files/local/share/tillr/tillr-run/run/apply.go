@@ -54,6 +54,9 @@ const (
 	// AdapterFaultFile is the record's name in the run's scratch directory. Any adapter that
 	// parks ending calls may write it; the runner reads only this file.
 	AdapterFaultFile = "adapter-fault.json"
+	// EndStreamSilence is a session the runner ended because the parent output stream
+	// (run.log) remained silent past the silence watchdog threshold.
+	EndStreamSilence = "stream-silence"
 )
 
 // LoopDetectedEvent is the stream event pi emits, in `--mode json`, when it ends a
@@ -422,7 +425,7 @@ func checkRecord(payload Record) error {
 		return Usagef("a run.record needs a backend: the adapter program that produced the run")
 	}
 	switch payload.EndCause {
-	case "", EndNotRecorded, EndNormalExit, EndTimeLimit, EndLeaseReclaimed, EndSignal, EndFailedToStart, EndRestart, EndSettledIdle, EndRepeatingCall, EndProviderError, EndAdapterFault:
+	case "", EndNotRecorded, EndNormalExit, EndTimeLimit, EndLeaseReclaimed, EndSignal, EndFailedToStart, EndRestart, EndSettledIdle, EndRepeatingCall, EndProviderError, EndAdapterFault, EndStreamSilence:
 	default:
 		return Usagef("%q is not a run end cause", payload.EndCause)
 	}

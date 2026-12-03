@@ -129,6 +129,16 @@ type ExecOptions struct {
 	// context.WithTimeout. A test supplies one to expire the wall deterministically
 	// without depending on machine speed.
 	WallContext func(context.Context, time.Duration) (context.Context, context.CancelFunc)
+	// SilenceTimeout is the maximum duration the parent output stream (run.log) may
+	// remain silent (0 new bytes observed) before the runner terminates the process
+	// group and marked descendants. Zero uses DefaultSilenceTimeout; a negative value
+	// disables the silence watchdog. This is an inactivity watchdog, not a total-run
+	// wall-clock timeout (D-RW1 remains unbounded when Request.TimeoutMS == 0).
+	SilenceTimeout time.Duration
+	// SilenceAfter supplies the timer channel for the silence watchdog. Nil uses
+	// time.NewTimer. A test supplies one to trigger or observe silence bounds without
+	// waiting on real wall time.
+	SilenceAfter func(time.Duration) <-chan time.Time
 }
 
 // SessionIDFile is the lane layout's harness session handle: one UUID, in the lane directory
@@ -822,6 +832,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	monitor.records = func() error { return workerRecords.sample(writeCtx, false) }
 	monitor.offset = streamOffset
 	monitor.startOffset = streamOffset
+	monitor.silence = newSilenceWatchdog(opts.SilenceTimeout, opts.SilenceAfter, 0)
 	waitErr, paused, interrupted, pauseErr := waitForPause(runCtx, s, cmd, req.RunID, mark, pauseKind, pausePath, opts.PauseAfter, monitor, opts.PausePoll)
 	// Wait reaps the worker, not its background children or detached sessions. End all
 	// remaining marked processes before releasing the lane in the terminal write.
@@ -842,7 +853,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		}); appendErr != nil && pauseErr == nil {
 			pauseErr = Internalf("recording ending observation error: %v", appendErr)
 		}
-	} else if monitor.harnessEnded != "" && !paused && runCtx.Err() == nil {
+	} else if monitor.harnessEnded != "" && !paused && !monitor.silenceTimedOut && runCtx.Err() == nil {
 		payload.EndingException = monitor.harnessEnded
 	}
 	if err := workerRecords.sample(writeCtx, true); err != nil && pauseErr == nil {
@@ -867,6 +878,10 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		// A timed-out run is a completed run: the utility ran and observed the bound.
 		payload.State = StateTimedOut
 		payload.EndCause = EndTimeLimit
+	case monitor.silenceTimedOut:
+		// The parent output stream remained silent past the silence watchdog threshold.
+		payload.State = StateTimedOut
+		payload.EndCause = EndStreamSilence
 	case monitor.fault != nil:
 		// The adapter wrote its fault record and the runner ended the session. The worker
 		// is not at fault, so the cause names the adapter and the exit is never 0.

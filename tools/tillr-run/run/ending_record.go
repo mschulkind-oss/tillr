@@ -43,7 +43,7 @@ func IsExceptionEnd(state, endCause string) bool {
 	}
 	switch endCause {
 	case EndSignal, EndInterrupted, EndLeaseReclaimed, EndRestart,
-		EndTimeLimit, EndSettledIdle, EndRepeatingCall:
+		EndTimeLimit, EndSettledIdle, EndRepeatingCall, EndStreamSilence:
 		return true
 	}
 	return false
