@@ -44,7 +44,6 @@ which entry waits. A question that blocks nothing yet is reached through its des
 | What happens to running slices when a review comment arrives, and how the existing backlog is treated | [`OQ-DT1`](../design/tillr-design-to-planning-transition.md#OQ-DT1), [`OQ-DT2`](../design/tillr-design-to-planning-transition.md#OQ-DT2) | The later slices of entry 44 |
 | Who writes a provisional design, and how it is marked | [`OQ-PD1`](../design/provisional-design-docs.md#OQ-PD1) to [`OQ-PD4`](../design/provisional-design-docs.md#OQ-PD4) | Entry 49 |
 | Whether a build run has a strict ceiling at the build tier | [`OQ-PSS3`](../design/tillr-plan-step-and-seat-selection.md#OQ-PSS3) | Entry 56 |
-| How a design item starts, and how strictly a designer is pushed to scouts | [`OQ-RD1`](../design/tillr-designer-scouts.md#OQ-RD1) to [`OQ-RD3`](../design/tillr-designer-scouts.md#OQ-RD3) | Entry 57 |
 | Which models the held subscription profile uses, and what it does at its reserve | [`OQ-DSP1`](../design/tillr-seat-profiles.md#OQ-DSP1) and [`OQ-DSP2`](../design/tillr-seat-profiles.md#OQ-DSP2) | Entry 59 |
 | The watcher's command name, whether a rule may run a probe, and where its episodes live | [`OQ-GW1`](../design/general-agent-watch.md#OQ-GW1) to [`OQ-GW3`](../design/general-agent-watch.md#OQ-GW3) | The later slices of entry 68 |
 | How public releases and the Homebrew formula are published, whether `tillr-pi` ships prebuilt packages, and whether macOS bottles wait on Darwin loop supervision | [`OQ-HI1`](../design/installing-tillr-outside-yolo.md#OQ-HI1) to [`OQ-HI3`](../design/installing-tillr-outside-yolo.md#OQ-HI3) | Slices 2 to 5 of entry 75 |
@@ -497,11 +496,10 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
 - **Removing the design workflow's upfront `open` step**
   ([design](../design/design-workflow-open-step.md),
   [build plan](../design/design-workflow-open-step-plan.md)). Settled under designer's decision
-  [`D-DWO1`](../design/design-workflow-open-step.md#D-DWO1) from an operator request (which the
-  owner may overturn via existing [`OQ-RD1`](../design/tillr-designer-scouts.md#OQ-RD1)), routing
-  the follow-up build to
-  [Task `rs4`](../design/tillr-designer-scouts-plan.md#task-rs4-apply-the-ruled-design-workflow-session-topology)
-  once [`OQ-RD1`](../design/tillr-designer-scouts.md#OQ-RD1) is ruled.
+  [`D-DWO1`](../design/design-workflow-open-step.md#D-DWO1) and
+  [`OQ-RD1`](../design/tillr-designer-scouts.md#OQ-RD1) Option A (owner may overturn), routing
+  the follow-up build to unblocked
+  [Task `rs4`](../design/tillr-designer-scouts-plan.md#task-rs4-apply-the-ruled-design-workflow-session-topology).
 
 - **In-doc audit tracking for designs waiting on owner OQs, and strict non-design folder routing**
   ([design](../design/design-audit-tracking-for-ephemeral-store.md)). Implements the owner's
@@ -543,7 +541,9 @@ Seventh because it lowers the cost of every run and stops nothing when it is mis
     replaces the upfront plan step and the restart after a failed verify.
 
 57. [What a designer reads itself and what goes to scouts](../design/tillr-designer-scouts.md):
-    design and plan sessions use cheap scouts for search.
+    design and plan sessions use cheap scouts for search. Tasks `rs1`–`rs3` (`D-RD1`–`D-RD5`) are
+    built; [`OQ-RD1`](../design/tillr-designer-scouts.md#OQ-RD1)–[`OQ-RD3`](../design/tillr-designer-scouts.md#OQ-RD3)
+    settled under the open-question gate, unblocking Tasks `rs4`–`rs6`.
 
 58. [Planning and model tiering](../design/tillr-planning-node-model-tiering.md): run more build
     items through the planned workflow so its cost can be read. After entries 56 and 57, which
