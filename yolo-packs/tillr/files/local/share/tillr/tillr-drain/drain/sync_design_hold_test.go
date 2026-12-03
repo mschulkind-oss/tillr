@@ -369,10 +369,12 @@ func setupMirroredAcceptedDesignFixture(t *testing.T, docName string) (refusalLo
 	return f, l, base, "item-design-design-" + docName
 }
 
-// TestMirroredAcceptedDesignDispatchesPlannedBuildAndHoldsMultiCommitWithNothingCommitted
-// verifies OQ-QM3: a planning item for an accepted design dispatches planned-build@v1,
-// and when plan finds the design needs several commits it holds with nothing committed.
-func TestMirroredAcceptedDesignDispatchesPlannedBuildAndHoldsMultiCommitWithNothingCommitted(t *testing.T) {
+// TestMirroredAcceptedDesignDispatchesPlannedBuildAndRetiresNeedsCompanionPlanSlice
+// verifies D-PS2: a planning item for an accepted design dispatches planned-build@v1,
+// and if a plan run still emits OBSTACLE: definition with EVIDENCE: needs-companion-plan-slice,
+// the drain does NOT create a moverless needs-companion-plan-slice fault hold and instead
+// routes through the ordinary definition-obstacle conflict path.
+func TestMirroredAcceptedDesignDispatchesPlannedBuildAndRetiresNeedsCompanionPlanSlice(t *testing.T) {
 	f, l, base, id := setupMirroredAcceptedDesignFixture(t, "multi-commit")
 
 	d := decisionFor(t, l, id).decision
@@ -395,7 +397,7 @@ func TestMirroredAcceptedDesignDispatchesPlannedBuildAndHoldsMultiCommitWithNoth
 	graphPass(t, l, result)
 
 	if trunkAfter := runGit(t, f.root, "rev-parse", TrunkRef); trunkAfter != trunkBefore {
-		t.Fatalf("trunk moved when plan held multi-commit design: %s -> %s", trunkBefore, trunkAfter)
+		t.Fatalf("trunk moved when plan blocked: %s -> %s", trunkBefore, trunkAfter)
 	}
 	if steps.plans != 1 || steps.works != 0 || steps.gates != 0 || steps.lands != 0 {
 		t.Fatalf("counts = plans:%d works:%d gates:%d lands:%d, want 1/0/0/0", steps.plans, steps.works, steps.gates, steps.lands)
@@ -409,9 +411,26 @@ func TestMirroredAcceptedDesignDispatchesPlannedBuildAndHoldsMultiCommitWithNoth
 		t.Fatalf("plan brief must not instruct the planner to end blocked with %q:\n%s", ReasonNeedsCompanionPlanSlice, steps.planBrief)
 	}
 
-	held := decisionFor(t, l, id).decision
-	if held.Action != ActionHold || held.Reason != ReasonNeedsCompanionPlanSlice {
-		t.Fatalf("after multi-commit plan, decision = %s / %s, want hold / %s", held.Action, held.Reason, ReasonNeedsCompanionPlanSlice)
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if fault, ok := faults[id]; ok {
+			t.Fatalf("unexpected fault hold after retired needs-companion-plan-slice obstacle: %+v", fault)
+		}
+		var conflicts int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind='item.conflict' AND object_id=? AND json_extract(payload,'$.status')='raised' AND json_extract(payload,'$.waiting_on')='design'`, id).Scan(&conflicts); err != nil {
+			return err
+		}
+		if conflicts != 1 {
+			t.Fatalf("raised design conflicts = %d, want 1", conflicts)
+		}
+		return nil
+	})
+	next := decisionFor(t, l, id).decision
+	if next.Reason == ReasonNeedsCompanionPlanSlice {
+		t.Fatalf("after retired obstacle, decision reason = %q, must not be %q", next.Reason, ReasonNeedsCompanionPlanSlice)
 	}
 }
 
@@ -710,5 +729,123 @@ func TestNeedsCompanionPlanSliceHoldMoverAndClass(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestReleaseLegacyNeedsCompanionPlanSliceFaultsOnStartup verifies D-PS2:
+// an existing needs-companion-plan-slice fault hold in item_faults is cleared
+// automatically on startup/pass so the item-design-* item re-enters the planner
+// and dispatches to write its companion plan without operator intervention.
+func TestReleaseLegacyNeedsCompanionPlanSliceFaultsOnStartup(t *testing.T) {
+	f, l, _, id := setupMirroredAcceptedDesignFixture(t, "legacy-hold")
+
+	if err := l.holdItemFault(context.Background(), Candidate{ItemID: id}, ReasonNeedsCompanionPlanSlice, "needs-companion-plan-slice: design requires three separate commits"); err != nil {
+		t.Fatal(err)
+	}
+	if held := decisionFor(t, l, id).decision; held.Action != ActionHold || held.Reason != ReasonNeedsCompanionPlanSlice {
+		t.Fatalf("seeded decision = %s / %s, want hold / %s", held.Action, held.Reason, ReasonNeedsCompanionPlanSlice)
+	}
+
+	result := &LoopResult{}
+	if err := l.runTrunkProofStep(context.Background(), result, true); err != nil {
+		t.Fatal(err)
+	}
+
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if fault, ok := faults[id]; ok {
+			t.Fatalf("legacy needs-companion-plan-slice hold still active after startup pass: %+v", fault)
+		}
+		return nil
+	})
+
+	next := decisionFor(t, l, id).decision
+	if next.Action != ActionDispatch || next.RunRequest == nil || next.RunRequest.NodeID != "plan" {
+		t.Fatalf("next decision after release = %s / %s (req=%+v), want dispatch plan", next.Action, next.Reason, next.RunRequest)
+	}
+}
+
+// TestDecidedDesignCompanionPlanCurrentHoldsOnWaitsOnPiecesAndCompletes verifies D-PS2:
+//   - a zero-question DECIDED design with no companion plan dispatches;
+//   - once <stem>-plan.md exists, is stage: DECIDED, and is stamped at <stem>.md's current
+//     blob SHA, any unfinished item-<slug>-* companion task holds item-design-* mechanically
+//     on waits-on-pieces (zero model runs) via decidedDesignState / companionPlanCurrent;
+//   - once all companion tasks finish, the completion pass dispatches.
+func TestDecidedDesignCompanionPlanCurrentHoldsOnWaitsOnPiecesAndCompletes(t *testing.T) {
+	f, l, _, id := setupMirroredAcceptedDesignFixture(t, "planned-slice")
+	docPath := "docs/design/planned-slice.md"
+	planPath := "docs/design/planned-slice-plan.md"
+
+	// 1. No companion plan yet: zero-question DECIDED design dispatches.
+	if d := decisionFor(t, l, id).decision; d.Action != ActionDispatch || d.RunRequest == nil || d.RunRequest.NodeID != "plan" {
+		t.Fatalf("without companion plan: decision = %s / %s (req=%+v), want dispatch plan", d.Action, d.Reason, d.RunRequest)
+	}
+
+	// 2. Companion plan exists, DECIDED, and stamped at current blob SHA, with an unfinished
+	//    companion task item-planned-slice-t1: holds mechanically on waits-on-pieces.
+	blobSHA := strings.TrimSpace(runGit(t, f.root, "hash-object", docPath))
+	writeForkFile(t, filepath.Join(f.root, planPath), strings.Join([]string{
+		"---",
+		"title: \"Planned Slice Plan\"",
+		"status: accepted",
+		"stage: DECIDED",
+		"---",
+		"# Planned Slice Plan",
+		"",
+		"**Design stamped at:** `" + blobSHA + "`",
+		"",
+		"### Task t1: Build slice one",
+	}, "\n"))
+	runGit(t, f.root, "add", planPath)
+	runGit(t, f.root, "commit", "-qm", "add current companion plan")
+
+	taskID := "item-planned-slice-t1"
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO items (item_id, kind, state, title, design_doc, updated_at) VALUES (?, 'request', 'in-queue', 'Task t1', ?, 1)`, taskID, docPath)
+		return err
+	})
+
+	if d := decisionFor(t, l, id).decision; d.Action != ActionHold || d.Reason != ReasonWaitsOnPieces {
+		t.Fatalf("with current plan and unfinished task: decision = %s / %s, want hold / %s", d.Action, d.Reason, ReasonWaitsOnPieces)
+	}
+
+	// 3. Stale stamp (design doc modified without re-stamping plan): dispatches again.
+	writeForkFile(t, filepath.Join(f.root, docPath), "---\ntitle: \"Accepted Design\"\nstatus: accepted\nstage: DECIDED\n---\n# Accepted Design\n\nUpdated body.\n")
+	runGit(t, f.root, "add", docPath)
+	runGit(t, f.root, "commit", "-qm", "update design doc")
+	if d := decisionFor(t, l, id).decision; d.Action != ActionDispatch || d.RunRequest == nil || d.RunRequest.NodeID != "plan" {
+		t.Fatalf("with stale companion plan stamp: decision = %s / %s (req=%+v), want dispatch plan", d.Action, d.Reason, d.RunRequest)
+	}
+
+	// Re-stamp plan at the new blob SHA: holds again on waits-on-pieces while t1 is unfinished.
+	newBlobSHA := strings.TrimSpace(runGit(t, f.root, "hash-object", docPath))
+	writeForkFile(t, filepath.Join(f.root, planPath), strings.Join([]string{
+		"---",
+		"title: \"Planned Slice Plan\"",
+		"status: accepted",
+		"stage: DECIDED",
+		"---",
+		"# Planned Slice Plan",
+		"",
+		"**Design stamped at:** `" + newBlobSHA + "`",
+		"",
+		"### Task t1: Build slice one",
+	}, "\n"))
+	runGit(t, f.root, "add", planPath)
+	runGit(t, f.root, "commit", "-qm", "re-stamp companion plan")
+	if d := decisionFor(t, l, id).decision; d.Action != ActionHold || d.Reason != ReasonWaitsOnPieces {
+		t.Fatalf("with re-stamped plan and unfinished task: decision = %s / %s, want hold / %s", d.Action, d.Reason, ReasonWaitsOnPieces)
+	}
+
+	// 4. Companion task finishes: completion pass dispatches.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id=?`, taskID)
+		return err
+	})
+	if d := decisionFor(t, l, id).decision; d.Action != ActionDispatch || d.RunRequest == nil || d.RunRequest.NodeID != "plan" {
+		t.Fatalf("after companion task finishes: decision = %s / %s (req=%+v), want dispatch plan", d.Action, d.Reason, d.RunRequest)
 	}
 }

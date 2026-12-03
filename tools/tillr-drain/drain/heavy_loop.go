@@ -1261,6 +1261,9 @@ func (l *Loop) runTrunkProofStep(ctx context.Context, result *LoopResult, startu
 		if err := l.releaseStampGateSettleFaults(ctx); err != nil {
 			return err
 		}
+		if err := l.releaseLegacyNeedsCompanionPlanSliceFaults(ctx); err != nil {
+			return err
+		}
 		if err := l.releaseUnsettledExaminationFaults(ctx); err != nil {
 			return err
 		}

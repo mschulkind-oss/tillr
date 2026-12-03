@@ -262,21 +262,6 @@ func (l *Loop) completeNoChangeExit(ctx context.Context, d Decision, c Candidate
 	})
 }
 
-func needsCompanionPlanSliceHold(d Decision, stage WorkflowStage, log string) (string, bool) {
-	if !strings.HasPrefix(d.ItemID, "item-design-") || stage.ID != "plan" {
-		return "", false
-	}
-	obs := parseObstacle(log)
-	if obs.Problem != "" || obs.Kind != ObstacleDefinition {
-		return "", false
-	}
-	ev := strings.TrimSpace(obs.Field("EVIDENCE"))
-	if !strings.HasPrefix(strings.ToLower(ev), ReasonNeedsCompanionPlanSlice) {
-		return "", false
-	}
-	return ev, true
-}
-
 func stampDesignStageBuilt(raw []byte) ([]byte, bool) {
 	text := string(raw)
 	lines := strings.Split(text, "\n")
@@ -431,6 +416,69 @@ func (l *Loop) releaseStampGateSettleFaults(ctx context.Context) error {
 	if err == nil {
 		for _, f := range cleared {
 			l.reportf("loop: cleared %s hold on %s: BUILT stamp gate failure now returns to builder\n", f.Reason, f.ItemID)
+		}
+	}
+	return err
+}
+
+func legacyNeedsCompanionPlanSliceFaults(r *store.Reader) ([]ItemFault, error) {
+	faults, err := ReadItemFaults(r)
+	if err != nil {
+		return nil, err
+	}
+	var out []ItemFault
+	for _, f := range faults {
+		if f.Reason == ReasonNeedsCompanionPlanSlice {
+			out = append(out, f)
+		}
+	}
+	return out, nil
+}
+
+// releaseLegacyNeedsCompanionPlanSliceFaults clears retired needs-companion-plan-slice
+// fault holds so parked item-design-* items re-enter the planner and dispatch to write
+// their companion plans without operator intervention.
+func (l *Loop) releaseLegacyNeedsCompanionPlanSliceFaults(ctx context.Context) error {
+	if l.cfg.Store == "" {
+		return nil
+	}
+	r, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return err
+	}
+	var toClear []ItemFault
+	err = r.ReadTx(ctx, func(tx *store.Reader) error {
+		var err error
+		toClear, err = legacyNeedsCompanionPlanSliceFaults(tx)
+		return err
+	})
+	r.Close()
+	if err != nil || len(toClear) == 0 {
+		return err
+	}
+	st, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	at := l.cfg.Now().UTC()
+	var cleared []ItemFault
+	err = st.WriteTx(ctx, func(tx *store.Tx) error {
+		current, err := legacyNeedsCompanionPlanSliceFaults(tx.Reader())
+		if err != nil {
+			return err
+		}
+		for _, f := range current {
+			if err := clearItemFault(tx, f, at); err != nil {
+				return err
+			}
+			cleared = append(cleared, f)
+		}
+		return nil
+	})
+	if err == nil {
+		for _, f := range cleared {
+			l.reportf("loop: cleared retired %s hold on %s: design item now dispatches to write companion plan\n", f.Reason, f.ItemID)
 		}
 	}
 	return err
