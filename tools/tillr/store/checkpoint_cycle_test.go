@@ -347,7 +347,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 
 // Dense short reads from many goroutines and a concurrent writer used to leave SQLite no
 // instant with a free reader slot, so a cycle's restart write almost never restarted the
-// log (docs/design/store-checkpoint-restart.md, section 1). The read fence and the cycle's
+// log (docs/reference/store-checkpoint-restart.md, section 1). The read fence and the cycle's
 // catch-up copy make every cycle restart it.
 func TestDenseShortReadsWithConcurrentWritersRestartEveryCycle(t *testing.T) {
 	path := cycleStore(t)
@@ -607,7 +607,7 @@ func fiveShortReads(t *testing.T, r *Store) {
 
 // A cycle that misses the restart names the reads in its way: the read left open past the
 // fence's budget, by its call site, kind and age, and the reads begun during the cycle, by
-// call site and in all (docs/design/store-checkpoint-restart.md, section 5).
+// call site and in all (docs/reference/store-checkpoint-restart.md, section 3).
 func TestAMissedCycleNamesTheReadsInItsWay(t *testing.T) {
 	path := cycleStore(t)
 	ctx := context.Background()

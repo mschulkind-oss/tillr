@@ -719,7 +719,7 @@ func checkpointNotRestartedPayloads(t *testing.T, storePath string) []string {
 }
 
 // A missed cycle's event carries the cycle's read attribution
-// (docs/design/store-checkpoint-restart.md, section 5) under its exact keys, and a cycle that
+// (docs/reference/store-checkpoint-restart.md, section 3) under its exact keys, and a cycle that
 // named no read records both lists as empty arrays rather than leaving them out.
 func TestCheckpointNotRestartedPayloadCarriesReadAttribution(t *testing.T) {
 	f := newRefusalLoopFixture(t)
@@ -887,7 +887,7 @@ func denseLoopWorkers(t *testing.T, l *Loop, n int) func() {
 // A loop whose own goroutines read its store densely, with no other program's handle open,
 // still restarts the log at every checkpoint cycle: the read fence drains the reads in
 // flight, the cycle catches up the loop's concurrent writes, and no missed-restart event is
-// recorded (docs/design/store-checkpoint-restart.md, section 6.1).
+// recorded (docs/reference/store-checkpoint-restart.md, section 4).
 func TestDenseInProcessLoopReadsDoNotPreventCheckpointRestart(t *testing.T) {
 	f := newRefusalLoopFixture(t)
 	now := time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC)
@@ -1007,7 +1007,7 @@ func holdStuckReadForTest(t *testing.T, l *Loop, started chan<- struct{}, cycleB
 // cycle returns while the read is open, the heartbeat keeps refreshing the session, the one
 // missed-restart event names the read and the loop's reads that started in the cycle, and
 // the next cycle after the read ends restarts the log. Nothing here asserts how long
-// anything took (docs/design/store-checkpoint-restart.md, section 6.2).
+// anything took (docs/reference/store-checkpoint-restart.md, section 4).
 func TestOpenInProcessReadDoesNotStallHeartbeatOrCheckpoint(t *testing.T) {
 	f := newRefusalLoopFixture(t)
 	now := time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC)

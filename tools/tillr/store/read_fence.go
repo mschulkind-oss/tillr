@@ -16,7 +16,7 @@ import (
 // reads the store densely. SQLite restarts the log only when no connection holds one of its
 // reader slots at the instant the restart write commits, and it looks once; a loop whose
 // goroutines hold a slot most of the time, each for a few milliseconds, defeats that probe
-// cycle after cycle (docs/design/store-checkpoint-restart.md, section 1).
+// cycle after cycle (docs/reference/store-checkpoint-restart.md, section 1).
 //
 // The fence is a short pause on this process's new reads of one store, never a lock anything
 // depends on for correctness. An owner cycle closes it for two brief beats and reopens it at
@@ -202,7 +202,7 @@ func fenceForOpen(path string, cfg openConfig) *readFence {
 }
 
 // A checkpoint cycle that misses the log's restart says which of this process's reads were
-// in the way (docs/design/store-checkpoint-restart.md, section 5): how many top-level reads
+// in the way (docs/reference/store-checkpoint-restart.md, section 3): how many top-level reads
 // began during the cycle and where, and which reads were still open when a beat ran out of
 // budget, or at the restart write when none did. The fence records raw program counters as
 // it admits reads; they are named (runtime.CallersFrames) only for a missed cycle, so a cycle

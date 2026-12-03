@@ -306,16 +306,6 @@ person who did not need to be asked.
     gaps, each with a rule and a permanent scenario. First because the others fill in its rules.
     Its next step is its implementation plan.
 
-21. [Restarting the store's write-ahead log when the loop's own short reads are dense](../design/store-checkpoint-restart.md):
-    ahead of the builds below and storage trials because the live loop records
-    `drain.checkpoint-not-restarted` across cycles under dense in-process short reads and grows
-    the write-ahead log without restarting. Three slices
-    ([`D-SCR1`](../design/store-checkpoint-restart.md#D-SCR1) to
-    [`D-SCR5`](../design/store-checkpoint-restart.md#D-SCR5)) wait on no question: bounded
-    two-beat in-process read fencing and tail write catch-up in `CheckpointOwner`, per-call-site
-    missed-cycle read attribution on `drain.checkpoint-not-restarted`, and checkpoint-before-CPU
-    heartbeat ordering with the loop-level dense-read test.
-
 22. [Preventative command shims and run boundaries for workers](../design/tillr-lane-shims.md):
     a worker is stopped before it kills another lane's process, moves a shared ref or runs a
     whole module suite, not after.

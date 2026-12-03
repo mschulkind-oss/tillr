@@ -97,6 +97,27 @@
       "kind": "backlog",
       "reason": "pre-existing polling sleep in TestAChildKilledByTheGroupSignalIsTheOperatorsStopOnceTheContextIsCanceled touched only to add t.Parallel()",
       "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/checkpoint_retry_test.go",
+      "snippet": "time.Sleep(5 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing writer pacing sleep in TestDenseInProcessLoopReadsDoNotPreventCheckpointRestart touched only to repoint doc reference comment",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr/store/checkpoint_cycle_test.go",
+      "snippet": "time.Sleep(2 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing read-hold sleep in TestDenseShortReadsWithConcurrentWritersRestartEveryCycle touched only to repoint doc reference comment",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr/store/checkpoint_cycle_test.go",
+      "snippet": "time.Sleep(time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing writer pacing sleep in TestDenseShortReadsWithConcurrentWritersRestartEveryCycle touched only to repoint doc reference comment",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
     }
   ]
 }

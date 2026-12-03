@@ -24,7 +24,7 @@ func init() {
 
 // CheckpointNotRestartedFact is the payload of a CheckpointNotRestartedKind event. The last
 // four fields name this process's reads that were in the missed cycle's way
-// (docs/design/store-checkpoint-restart.md, section 5): whether a read outlasted the cycle's
+// (docs/reference/store-checkpoint-restart.md, section 3): whether a read outlasted the cycle's
 // read-fence budget, how many top-level reads began during the cycle, those reads by call
 // site, and the reads still open by call site. A missed cycle with no timeout, no reads begun
 // and no read open was held back by a reader outside this process.

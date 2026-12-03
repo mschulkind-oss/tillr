@@ -12,14 +12,14 @@ summary: "A proposal for the store the item graph needs. One process applies eve
 next: "Drain companion plan tillr-storage-plan.md tasks t1 to t4 (shared per-path store handles, read-phase plan input gathering, the narrow graphstore package and conformance suite, and the repository trial harness recording Trials 1 to 6 in docs/reference/tillr-storage-trials.md); the owner is then asked OQ-TS1, and OQ-TS3 if a single writer is chosen. The designer's decisions D-TS1 to D-TS10, and the one recorded as OQ-TS2, await the owner's review."
 depends-on:
   - tillr-graph-is-the-path.md
-  - store-checkpoint-restart.md
+  - ../reference/store-checkpoint-restart.md
 ---
 
 # The item graph's record is a log per item, written by one process
 
 **Status:** Two of the four usage faults of [Section 9.1](#91-what-is-fixed-first-whatever-is-ruled)
 are built (`tools/tillr-land`'s ref move outside `WriteTx` and `c0aeaa95`'s lifecycle-only
-`run.child-session` writes), and in-process `writeQueue` plus [`store-checkpoint-restart.md`](./store-checkpoint-restart.md)
+`run.child-session` writes), and in-process `writeQueue` plus [`store-checkpoint-restart.md`](../reference/store-checkpoint-restart.md)
 narrow the remaining SQLite lock window. Every multi-record act in [the graph design](./tillr-graph-is-the-path.md)
 is walked in [Section 4.2](#42-does-the-model-need-a-write-across-two-items), and all 69 tables of
 `state.db` are classified one by one in [Section 9.3](#93-how-existing-state-is-carried-over).
@@ -42,7 +42,7 @@ holding `t5` to `t7` on [OQ-TS1](#OQ-TS1) and [OQ-TS3](#OQ-TS3). The `D-TS` rows
 
 **Needs your ruling:** None open. **Blocked:** [OQ-TS1](#OQ-TS1) and [OQ-TS3](#OQ-TS3), until the trials are run. **Decided by the designer, for the owner's review:** [OQ-TS2](#OQ-TS2).
 
-**Reads with:** [the companion implementation plan](./tillr-storage-plan.md) (buildable tasks `t1` to `t7`), [the graph design](./tillr-graph-is-the-path.md) (the model this store serves; its Section 10 lists the needs), [store checkpoint restart](./store-checkpoint-restart.md) (bounded `readFence` WAL restart on today's SQLite store), [the store contention reference](../reference/tillr-store-contention.md) (the residual limit in landing), [the store's own reference](../../tools/tillr-store/README.md) (today's checkpoint scheme, which S4 deletes if chosen).
+**Reads with:** [the companion implementation plan](./tillr-storage-plan.md) (buildable tasks `t1` to `t7`), [the graph design](./tillr-graph-is-the-path.md) (the model this store serves; its Section 10 lists the needs), [store checkpoint restart](../reference/store-checkpoint-restart.md) (bounded `readFence` WAL restart on today's SQLite store), [the store contention reference](../reference/tillr-store-contention.md) (the residual limit in landing), [the store's own reference](../../tools/tillr-store/README.md) (today's checkpoint scheme, which S4 deletes if chosen).
 
 ---
 
@@ -323,7 +323,7 @@ Each of these is a usage fault under the owner's standing rule that a lock failu
 | Fault | Repair | Status on `HEAD` (`cff6605765d3`) |
 | :--- | :--- | :--- |
 | A landing holds the store's write lock while git moves the trunk ref | A short claim write, the git move with nothing held, and a short receipt write; a marker ref makes a repeat harmless | **Built:** `publishLanding`, `claimLanding` and `recordPublished` in `tools/tillr-land/land/landing.go`, pinned by `TestFinalMoveHoldsNoStoreWriteAndTheClaimRefusesClose` and `TestGitPreparationAllowsHeartbeatAndClose` |
-| A process opens the store once per operation, so it repeats open/pragma work and manages dozens of `*sql.DB` pools | Share one reference-counted writable `*sql.DB` and read pool per canonical store path while held open (with `CheckpointOwner`'s dedicated keeper handle alongside [`store-checkpoint-restart.md`](./store-checkpoint-restart.md)) | **Partial; remainder in [`tillr-storage-plan.md`](./tillr-storage-plan.md) `t1`:** `writeQueue` (`tools/tillr/store/writequeue.go`) orders in-process `WriteTx` FIFO and `OpenWithoutMigration` skips repeat schema checks on heartbeats, while `tillr-drain` (`pass.go`, `loop.go`) still opens fresh `*sql.DB` handles per operation |
+| A process opens the store once per operation, so it repeats open/pragma work and manages dozens of `*sql.DB` pools | Share one reference-counted writable `*sql.DB` and read pool per canonical store path while held open (with `CheckpointOwner`'s dedicated keeper handle alongside [`store-checkpoint-restart.md`](../reference/store-checkpoint-restart.md)) | **Partial; remainder in [`tillr-storage-plan.md`](./tillr-storage-plan.md) `t1`:** `writeQueue` (`tools/tillr/store/writequeue.go`) orders in-process `WriteTx` FIFO and `OpenWithoutMigration` skips repeat schema checks on heartbeats, while `tillr-drain` (`pass.go`, `loop.go`) still opens fresh `*sql.DB` handles per operation |
 | A planning application discovers uncached Git/file inputs inside `WriteTx` | Pre-gather Git and file inputs in a read phase (`GatheringFor` + `writeGatheredFrom`), enforce `store.CheckIO` in `runhistory.Gather`, and run only state checks plus mutations inside `WriteTx` | **Partial; remainder in [`tillr-storage-plan.md`](./tillr-storage-plan.md) `t2`:** `Plan` runs read-only and `eventcache.go` + `narrowcache.go` (`97d6dc88`, `dd8ceaee`) removed whole-log folds under the write lock (`TestAPlanApplicationReadsNoWholeLogUnderTheWriteLock`), while `applyPlanRecorded` (`pass.go`) still calls bare `writeGathered` (rolling back `BEGIN IMMEDIATE` on each `GatherMiss`) and `Gather` calls observing `ReportIO` |
 | One event kind written far more often than anything reads it | Fixed where the event is written; no structure should absorb it | **Built (`c0aeaa95`):** `run.child-session` (which had accounted for 1,267,132 of 1,294,976 events in the store on 2026-11-19) now writes only on child start and completion in `tools/tillr-run/run/progress.go` (`progress_internal_test.go`) |
 
