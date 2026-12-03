@@ -2,11 +2,11 @@
 title: "Work reaches tillr through several doors, and every door ends in the same shape — implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-02
+updated: 2026-12-03
 planning-actions: none
 depends-on:
   - tillr-intake-paths.md
-summary: "Five-task implementation plan (in1–in5) for docs/design/tillr-intake-paths.md: Tasks in1 (364f5ad2) and in2 (23e4a8c5) are built on HEAD; Tasks in3 (replace surviving id-prefix door checks), in4 (retire the missing-block triage route and update the saved-idea turn's finishing rule), and in5 (enforce charter intake_sources allowlists excluding bare apply in landing.json, unblocked after OQ-IN1 was pruned as Option A) wait on zero open questions."
+summary: "Five-task implementation plan (in1–in5) for docs/design/tillr-intake-paths.md: Tasks in1 (364f5ad2), in2 (23e4a8c5), and in5 (894789dd) are built on HEAD; Tasks in3 (replace surviving id-prefix door checks) and in4 (retire the missing-block triage route and update the saved-idea turn's finishing rule) remain unbuilt and wait on zero open questions."
 vantage:
   status-chip: true
 ---
@@ -14,9 +14,9 @@ vantage:
 # Work reaches tillr through several doors, and every door ends in the same shape — implementation plan
 
 **Design:** [`tillr-intake-paths.md`](./tillr-intake-paths.md)
-**Design stamped at:** `fc534989ca0d7905d9d13615fb9b23ebabedb02d`
+**Design stamped at:** `17dbdf5299416ed570b4615879cc5d84662dba71`
 
-**Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`in1` through `in5`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-IN1`](./tillr-intake-paths.md#D-IN1)–[`D-IN6`](./tillr-intake-paths.md#D-IN6), plus [`OQ-IN1`](./tillr-intake-paths.md#OQ-IN1) settled as Option A under the open-question gate) translating [Section 6 of the parent design](./tillr-intake-paths.md#6-how-this-lands). Tasks `in1` (`364f5ad2`) and `in2` (`23e4a8c5`) are built on `HEAD`. Under [per-step question holds](./tillr-per-step-question-holds.md), all remaining tasks (`in3`, `in4`, and `in5`) wait on zero open questions (`Waits on questions: none`) and are dispatchable per their `After:` edges.
+**Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`in1` through `in5`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-IN1`](./tillr-intake-paths.md#D-IN1)–[`D-IN6`](./tillr-intake-paths.md#D-IN6), plus [`OQ-IN1`](./tillr-intake-paths.md#OQ-IN1) settled as Option A under the open-question gate) translating [Section 6 of the parent design](./tillr-intake-paths.md#6-how-this-lands). Tasks `in1` (`364f5ad2`), `in2` (`23e4a8c5`), and `in5` (`894789dd`) are built on `HEAD`. Under [per-step question holds](./tillr-per-step-question-holds.md), the remaining tasks (`in3` and `in4`) wait on zero open questions (`Waits on questions: none`) and are dispatchable per their `After:` edges.
 
 Sequential `After:` edges (`in1 -> in2 -> in3 -> in4`, plus `in1 -> in5`) keep commits small ([Landing Principle 15](./landing-principles.md#15-land-the-smallest-functional-change)) and avoid concurrent-lane collisions across `tools/tillr-item/`, `tools/tillr-drain/`, `tools/tillr-view/`, and `tools/tillr/definition/`.
 
