@@ -174,6 +174,9 @@ func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index v
 		out.tasksByParent[parent] = append(out.tasksByParent[parent], id)
 		parkedOnly := rd.parkedLinked[parent] && !rd.spineLinked[parent]
 		desired := t.payload
+		if !parkedOnly {
+			desired.RoadmapMilestone = rd.milestoneByTarget[parent]
+		}
 		st, exists := held[id]
 		if exists && finished(st.state) {
 			out.unchanged = append(out.unchanged, id)
@@ -209,17 +212,20 @@ func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index v
 		unpark := stored.State == lc.Blocked && waiting != nil && waiting.Reason == "icebox" && !parkedOnly
 		desired.AllowedPaths, desired.After = stored.AllowedPaths, stored.After
 		field := definitionDiff(desired, stored)
-		if field == "" && !park && !unpark {
+		milestoneChanged := desired.RoadmapMilestone != stored.RoadmapMilestone
+		if field == "" && !park && !unpark && !milestoneChanged {
 			out.unchanged = append(out.unchanged, id)
 			continue
 		}
 		if judged := judgedCriterion(stored); judged != "" && field != "" {
 			out.frozen = append(out.frozen, SyncNote{File: pt.file(), Heading: t.heading, Line: t.line, ItemID: id, Rule: "definition-frozen",
 				Message: fmt.Sprintf("the plan's %s differs from the store's, and criterion %q already carries the state %q, so the stored definition stands: a presented criterion is not rewritten", field, judged, criterionState(stored, judged))})
-			if !park && !unpark {
+			if !park && !unpark && !milestoneChanged {
 				continue
 			}
+			m := desired.RoadmapMilestone
 			desired = stored
+			desired.RoadmapMilestone = m
 		}
 		desired.State, desired.Rank = stored.State, stored.Rank
 		var wait *WaitingOn

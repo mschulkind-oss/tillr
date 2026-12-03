@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/fixer"
+	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/depgraph"
 	"github.com/mschulkind-oss/tillr-drain/internal/pathclaims"
@@ -973,6 +974,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var initialActiveMechanic map[string]string
 	var initialActiveExcl, initialExclBusy []exclusiveBlocker
 	var charterSyncError string
+	var releaseState heavy.ReleaseModeState
 	exclByID := exclusiveByIDFromRows(items)
 	if err := readTx(func(r *store.Reader) error {
 		var err error
@@ -982,6 +984,9 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		}
 		obstacleHolds, releasedObstacles, err = ReadObstacleHoldsForItems(r, openItemIDs, openRunIDs)
 		if err != nil {
+			return readFailure(err)
+		}
+		if err := heavy.ReadReleaseModeFromReader(r, &releaseState); err != nil {
 			return readFailure(err)
 		}
 		_ = r.QueryRow(`SELECT value FROM meta WHERE key = ?`, item.CharterSyncErrorMetaKey).Scan(&charterSyncError)
@@ -1067,6 +1072,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			mechanicMaxConcurrent: mechanicMaxConcurrent, activeMechanicAgents: maps.Clone(initialActiveMechanic),
 			exclusiveByID: exclByID, activeExclusiveList: slices.Clone(initialActiveExcl), exclusiveBusyList: slices.Clone(initialExclBusy),
 			unproved:      unproved,
+			releaseCutoff: releaseState.Cutoff,
 			designHistory: designHistory, inputs: inputs, inputDecisions: inputDecisions, inputDecisionsLoaded: inputDecisionsLoaded, inputDecisionReader: singleReader, readTx: readTx, works: works, attempts: attempts, nodeCounts: nodeCounts, requests: requests,
 			ignoredCycleHolders: ignoredCycleHolders, cycleWinnerReason: cycleWinnerReason,
 		}
@@ -2183,6 +2189,7 @@ type planner struct {
 	maskedWorkers    map[string]Decision
 	definition       *definition.Definition
 	charterSyncError string
+	releaseCutoff    *heavy.ReleaseCutoff
 	// An open review batch holds new build dispatches for its document; workers
 	// already running settle normally, without being interrupted by intake.
 	commentHolds   map[string]string
@@ -2399,6 +2406,25 @@ func (p *planner) splitWholeDonor(itemID string) (*item.SplitDonor, bool) {
 //
 // Under OQ-GP7, work that a red check does not read may start and run while a fixer is
 // open; only landing waits (via path intersection at gate-acquittal time).
+func (p *planner) heldBehindReleaseCutoff(item itemRow) string {
+	if p.releaseCutoff == nil || p.releaseCutoff.Rank == "" {
+		return ""
+	}
+	if strings.HasPrefix(item.ItemID, "fixer-") ||
+		strings.HasPrefix(item.ItemID, DefectItemPrefix) ||
+		IsGeneratedRepair(item.ItemID) ||
+		IsReleaseStabilizationItem(item.ItemID) {
+		return ""
+	}
+	if item.Express && (item.Rank == "" || item.Rank <= p.releaseCutoff.Rank) {
+		return ""
+	}
+	if item.Rank != "" && item.Rank <= p.releaseCutoff.Rank {
+		return ""
+	}
+	return ReasonHeldBehindReleaseCutoff + " " + p.releaseCutoff.Target
+}
+
 func (p *planner) notDue(item itemRow) bool {
 	return item.DueAt != nil && *item.DueAt > p.at.UnixMilli()
 }
@@ -2561,6 +2587,8 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 		decision.Action, decision.Reason = ActionHold, p.unproved[item.ItemID]
 	case item.State != lc.Ready:
 		decision.Action, decision.Reason = ActionHold, ReasonNotReady
+	case p.heldBehindReleaseCutoff(item) != "":
+		decision.Action, decision.Reason = ActionHold, p.heldBehindReleaseCutoff(item)
 	case hasPrerequisite(p.rules(), definition.PrerequisiteDesignQuestions) && !itemIsComment(item.ItemID) && p.commentHolds[plannerDocumentKey(p.documentRoot, item.DesignDoc)] != "":
 		decision.Action, decision.Reason = ActionHold, ReasonDesignUnderComment
 		decision.DeferredBy = p.commentHolds[plannerDocumentKey(p.documentRoot, item.DesignDoc)]

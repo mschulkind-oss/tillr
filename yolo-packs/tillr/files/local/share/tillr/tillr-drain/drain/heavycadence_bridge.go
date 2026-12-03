@@ -36,6 +36,38 @@ func ReadReleaseMode(ctx context.Context, path string) (heavycadence.ReleaseMode
 	return heavycadence.ReadReleaseMode(ctx, path)
 }
 
+// SetReleaseCutoff persists a Stage 1 release priority cutoff in drain_runtime_config.
+func SetReleaseCutoff(ctx context.Context, path, target string) (heavycadence.ReleaseCutoff, bool, error) {
+	operator, err := user.Current()
+	if err != nil {
+		return heavycadence.ReleaseCutoff{}, false, err
+	}
+	return setReleaseCutoffWithActor(ctx, path, target, operator.Username, time.Now().UTC())
+}
+
+func setReleaseCutoffWithActor(ctx context.Context, path, target, actor string, at time.Time) (heavycadence.ReleaseCutoff, bool, error) {
+	return heavycadence.SetReleaseCutoff(ctx, path, target, "operator", actor, at, func(tx *store.Tx, prev *heavycadence.ReleaseCutoff, next heavycadence.ReleaseCutoff) error {
+		payload := map[string]any{"key": heavycadence.ReleaseCutoffKey, "previous": prev, "value": next, "source": "operator", "updated_by": actor}
+		return appendEffectOn(tx, configChangedKind, "drain-config", heavycadence.ReleaseCutoffKey, payload, at)
+	})
+}
+
+// ClearReleaseCutoff removes any active Stage 1 release priority cutoff.
+func ClearReleaseCutoff(ctx context.Context, path string) (bool, error) {
+	operator, err := user.Current()
+	if err != nil {
+		return false, err
+	}
+	return clearReleaseCutoffWithActor(ctx, path, operator.Username, time.Now().UTC())
+}
+
+func clearReleaseCutoffWithActor(ctx context.Context, path, actor string, at time.Time) (bool, error) {
+	return heavycadence.ClearReleaseCutoff(ctx, path, func(tx *store.Tx, prev *heavycadence.ReleaseCutoff) error {
+		payload := map[string]any{"key": heavycadence.ReleaseCutoffKey, "previous": prev, "value": nil, "source": "operator", "updated_by": actor}
+		return appendEffectOn(tx, configChangedKind, "drain-config", heavycadence.ReleaseCutoffKey, payload, at)
+	})
+}
+
 func (l *Loop) isReleaseMode(ctx context.Context) bool {
 	if l == nil || l.cfg.Store == "" {
 		return false

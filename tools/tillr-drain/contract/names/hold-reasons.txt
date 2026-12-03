@@ -50,6 +50,7 @@ gate-replay
 gate-stall-rerun
 gate-stalled
 harness-refused
+held behind release cutoff
 host-boundary-violation
 icebox
 idea-no-outcome

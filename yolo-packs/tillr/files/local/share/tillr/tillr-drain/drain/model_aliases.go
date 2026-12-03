@@ -105,6 +105,7 @@ const (
 	ReasonLandRecordMissing         = drainmodel.ReasonLandRecordMissing
 	ReasonCandidateLost             = drainmodel.ReasonCandidateLost
 	ReasonReleaseMode               = drainmodel.ReasonReleaseMode
+	ReasonHeldBehindReleaseCutoff   = drainmodel.ReasonHeldBehindReleaseCutoff
 	StateInQueue                    = drainmodel.StateInQueue
 	StateBlocked                    = drainmodel.StateBlocked
 	StateInProgress                 = drainmodel.StateInProgress

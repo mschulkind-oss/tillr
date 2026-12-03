@@ -72,6 +72,10 @@ export function LoopSummary({ drain, passes, error, readError, snapshot, now = D
     {drain?.release_mode?.enabled ? <p className="loop-summary__release-mode" role="status">
       <strong>Release stabilization mode (v1):</strong> holding new ordinary merges to trunk until the heavy gate passes cleanly.
     </p> : null}
+    {drain?.release_mode?.cutoff ? <p className="loop-summary__release-mode" role="status">
+      <strong>Release cutoff ({drain.release_mode.cutoff.target}):</strong> holding ordinary items ranked after <code>{drain.release_mode.cutoff.rank}</code>
+      {drain.release_mode.cutoff.milestone ? <> (milestone {drain.release_mode.cutoff.milestone})</> : null}.
+    </p> : null}
     {repeated ? <p className="loop-summary__repeated" role="status">
       <strong>{alive ? "Stuck drain (restarted after repeated exits)" : "Stuck drain"}:</strong>{" "}
       loop exited {repeated.count} times in a row ({repeated.reason}{repeated.detail ? `: ${repeated.detail}` : ""}) ·{" "}

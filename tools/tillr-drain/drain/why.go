@@ -198,6 +198,7 @@ type WhyAnswer struct {
 	// (OQ-OD2 Option A), summarizing the open questions and owner holds blocking progress.
 	NoOrderedWork     *NoOrderedWorkStatus        `json:"no_ordered_work,omitempty"`
 	DependencyNotices []item.DocumentChangeNotice `json:"dependency_notices,omitempty"`
+	ReleaseMode       *heavy.ReleaseModeState     `json:"release_mode,omitempty"`
 }
 
 // Why runs Plan once, in the caller's pinned read transaction. Capacity is consumed
@@ -219,6 +220,13 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 		return answer, readFailure(err)
 	}
 	answer.EventHeadSeq = head
+	var rm heavy.ReleaseModeState
+	if err := heavy.ReadReleaseModeFromReader(r, &rm); err != nil {
+		return answer, readFailure(err)
+	}
+	if rm.Enabled || rm.Cutoff != nil {
+		answer.ReleaseMode = &rm
+	}
 	declared, err := definition.ForReader(r)
 	if err != nil {
 		return answer, readFailure(err)

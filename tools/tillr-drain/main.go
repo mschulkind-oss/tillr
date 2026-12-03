@@ -993,6 +993,8 @@ func releaseModeFace(args []string) int {
 	path := fs.String("store", "", "the loop's store (default: <root>/.tillr/state.db)")
 	enable := fs.Bool("enable", false, "enable v1 release stabilization mode (hold ordinary merges until heavy gate is green)")
 	disable := fs.Bool("disable", false, "disable v1 release stabilization mode")
+	stopAfter := fs.String("stop-after", "", "set Stage 1 release priority cutoff (<item-id|rank|milestone>)")
+	clearCutoff := fs.Bool("clear-cutoff", false, "clear any active Stage 1 release priority cutoff")
 	status := fs.Bool("status", false, "print current release stabilization mode state")
 	asJSON := fs.Bool("json", false, "emit state as JSON")
 	if err := parseFlags(fs, args); err != nil {
@@ -1001,8 +1003,14 @@ func releaseModeFace(args []string) int {
 	if *enable && *disable {
 		return fail(drain.Usagef("release-mode: --enable and --disable are mutually exclusive"))
 	}
-	if *status && (*enable || *disable) {
-		return fail(drain.Usagef("release-mode: --status cannot be combined with --enable or --disable"))
+	if *stopAfter != "" && *clearCutoff {
+		return fail(drain.Usagef("release-mode: --stop-after and --clear-cutoff are mutually exclusive"))
+	}
+	if *stopAfter != "" && *disable {
+		return fail(drain.Usagef("release-mode: --stop-after and --disable are mutually exclusive"))
+	}
+	if *status && (*enable || *disable || *stopAfter != "" || *clearCutoff) {
+		return fail(drain.Usagef("release-mode: --status cannot be combined with --enable, --disable, --stop-after, or --clear-cutoff"))
 	}
 	if *path == "" {
 		if *root == "" {
@@ -1013,6 +1021,16 @@ func releaseModeFace(args []string) int {
 	ctx := context.Background()
 	if *enable || *disable {
 		if _, err := drain.SetReleaseMode(ctx, *path, *enable); err != nil {
+			return fail(err)
+		}
+	}
+	if *stopAfter != "" {
+		if _, _, err := drain.SetReleaseCutoff(ctx, *path, *stopAfter); err != nil {
+			return fail(err)
+		}
+	}
+	if *clearCutoff {
+		if _, err := drain.ClearReleaseCutoff(ctx, *path); err != nil {
 			return fail(err)
 		}
 	}
@@ -1032,10 +1050,21 @@ func releaseModeFace(args []string) int {
 	if st.Enabled {
 		stateWord = "enabled"
 	}
+	cutoffText := ""
+	if st.Cutoff != nil {
+		cutoffText = fmt.Sprintf(" cutoff=%s (kind=%s rank=%s", st.Cutoff.Target, st.Cutoff.Kind, st.Cutoff.Rank)
+		if st.Cutoff.ItemID != "" {
+			cutoffText += " item=" + st.Cutoff.ItemID
+		}
+		if st.Cutoff.Milestone != "" {
+			cutoffText += fmt.Sprintf(" milestone=%q", st.Cutoff.Milestone)
+		}
+		cutoffText += ")"
+	}
 	if st.UpdatedAt != "" {
-		fmt.Printf("loop: release mode %s (updated_at=%s updated_by=%s)\n", stateWord, st.UpdatedAt, st.UpdatedBy)
+		fmt.Printf("loop: release mode %s (updated_at=%s updated_by=%s)%s\n", stateWord, st.UpdatedAt, st.UpdatedBy, cutoffText)
 	} else {
-		fmt.Printf("loop: release mode %s\n", stateWord)
+		fmt.Printf("loop: release mode %s%s\n", stateWord, cutoffText)
 	}
 	return record.ExitOK
 }

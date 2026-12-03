@@ -312,6 +312,12 @@
     "mover": "the next pass"
   },
   {
+    "reason": "held behind release cutoff",
+    "class": "parked",
+    "where": "queue",
+    "mover": "the owner; clear or advance the release cutoff with tillr-drain release-mode --clear-cutoff"
+  },
+  {
     "reason": "host-boundary-violation",
     "class": "needs you",
     "where": "fence",

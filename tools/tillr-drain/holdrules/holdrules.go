@@ -208,12 +208,16 @@ var Rules = map[string]Rule{
 	// on the latest trunk, so an item parked under this reason is returned at the next pass.
 	"conflict-exhausted":         {"ready", "queue", "the next pass"},
 	"pi-extensions-build-failed": {"waits on work", "roll", "the next extension or patch-branch landing, or tillr-run pi-build-agent-dir"},
+	"held behind release cutoff": {"parked", "queue", "the owner; clear or advance the release cutoff with tillr-drain release-mode --clear-cutoff"},
 }
 
 // For resolves a recorded reason to its rule. Drain appends detail to a few reasons
 // ("node-failed: <node>"), so a declared prefix resolves to its base row; any other
 // unrecognized reason is Unknown, never guessed.
 func For(reason string) Rule {
+	if strings.HasPrefix(reason, "held behind release cutoff ") {
+		return Rules["held behind release cutoff"]
+	}
 	if strings.HasPrefix(reason, "workflow-invalid: ") {
 		return Rules["workflow-invalid"]
 	}

@@ -109,12 +109,23 @@ func roadmapBlocks(docs []SyncDocument, blocks []syncBlock, selected []string) [
 			continue
 		}
 		var entries [][]syncBlock
+		sectionHeading := ""
 		roadmapSections(d, func(line int, text string, parked, excluded bool) {
+			if h := headingLine.FindStringSubmatch(text); h != nil {
+				depth := len(h[1])
+				title := strings.TrimSpace(strings.TrimRight(h[2], "#"))
+				if depth == 2 {
+					sectionHeading = title
+				} else if depth < 2 {
+					sectionHeading = ""
+				}
+			}
 			if parked || (scoped && excluded) {
 				return
 			}
 			for _, b := range byFile[d.Path] {
 				if b.line == line {
+					b.milestone = sectionHeading
 					entries = append(entries, []syncBlock{b})
 				}
 			}
@@ -124,7 +135,12 @@ func roadmapBlocks(docs []SyncDocument, blocks []syncBlock, selected []string) [
 					continue
 				}
 				claimed[target] = true
-				entries = append(entries, byFile[target])
+				linked := make([]syncBlock, len(byFile[target]))
+				for i, b := range byFile[target] {
+					b.milestone = sectionHeading
+					linked[i] = b
+				}
+				entries = append(entries, linked)
 			}
 		})
 		roadmaps = append(roadmaps, entries)

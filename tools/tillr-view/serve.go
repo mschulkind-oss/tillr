@@ -1418,7 +1418,7 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 		out.Drain.Profile = prof
 	}
 	var rm heavy.ReleaseModeState
-	if err := heavy.ReadReleaseModeFromReader(r, &rm); err == nil && rm.Enabled {
+	if err := heavy.ReadReleaseModeFromReader(r, &rm); err == nil && (rm.Enabled || rm.Cutoff != nil) {
 		out.Drain.ReleaseMode = &rm
 	}
 	for _, role := range []string{restart.RoleDrain, restart.RoleView} {

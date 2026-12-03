@@ -213,6 +213,7 @@ type routedDesigns struct {
 	routedList          []string
 	spineLinked         map[string]bool
 	parkedLinked        map[string]bool
+	milestoneByTarget   map[string]string
 	orderedSpineTargets []string
 	iceboxNoDoc         int
 }
@@ -262,10 +263,11 @@ func isReferenceLinkTitle(m []string) bool {
 func collectRoutedDesigns(in SyncInput) routedDesigns {
 	designDirs := effectiveDesignDirs(in)
 	rd := routedDesigns{
-		byPath:       make(map[string]SyncDocument, len(in.Documents)),
-		routed:       map[string]bool{},
-		spineLinked:  map[string]bool{},
-		parkedLinked: map[string]bool{},
+		byPath:            make(map[string]SyncDocument, len(in.Documents)),
+		routed:            map[string]bool{},
+		spineLinked:       map[string]bool{},
+		parkedLinked:      map[string]bool{},
+		milestoneByTarget: map[string]string{},
 	}
 	var roadmaps []SyncDocument
 	for _, doc := range in.Documents {
@@ -298,9 +300,16 @@ func collectRoutedDesigns(in SyncInput) routedDesigns {
 	for _, rm := range roadmaps {
 		var spine []string
 		heading := ""
+		sectionHeading := ""
 		roadmapSections(rm, func(line int, text string, inParked, inExcluded bool) {
 			if h := headingLine.FindStringSubmatch(text); h != nil {
+				depth := len(h[1])
 				heading = strings.TrimSpace(strings.TrimRight(h[2], "#"))
+				if depth == 2 {
+					sectionHeading = heading
+				} else if depth < 2 {
+					sectionHeading = ""
+				}
 			}
 			if inExcluded {
 				return
@@ -349,6 +358,9 @@ func collectRoutedDesigns(in SyncInput) routedDesigns {
 					if !rd.spineLinked[target] {
 						rd.spineLinked[target] = true
 						spine = append(spine, target)
+					}
+					if sectionHeading != "" && rd.milestoneByTarget[target] == "" {
+						rd.milestoneByTarget[target] = sectionHeading
 					}
 				} else {
 					rd.parkedLinked[target] = true
@@ -685,6 +697,7 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 		if d.IsFinished(stored.State) {
 			desired := stored
 			desired.Seat = seat
+			desired.RoadmapMilestone = rd.milestoneByTarget[target]
 			desired.State = d.Ready
 			desired.Criteria = append([]criterion(nil), stored.Criteria...)
 			for i := range desired.Criteria {
@@ -704,9 +717,11 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 			})
 			continue
 		}
-		if judgedCriterion(stored) == "" && stored.Seat != seat {
+		milestone := rd.milestoneByTarget[target]
+		if judgedCriterion(stored) == "" && (stored.Seat != seat || stored.RoadmapMilestone != milestone) {
 			desired := stored
 			desired.Seat = seat
+			desired.RoadmapMilestone = milestone
 			out.updates = append(out.updates, designMirrorTransition{
 				id:          id,
 				toState:     desired.State,
@@ -784,13 +799,14 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 
 		if !exists {
 			payload := itemPayload{
-				ItemID:    id,
-				Kind:      declaredDesignKind(d),
-				Title:     designTitle(target, byPath[target].Content),
-				BodyRef:   target,
-				DesignDoc: target,
-				Seat:      seat,
-				State:     desiredState,
+				ItemID:           id,
+				Kind:             declaredDesignKind(d),
+				Title:            designTitle(target, byPath[target].Content),
+				BodyRef:          target,
+				DesignDoc:        target,
+				RoadmapMilestone: rd.milestoneByTarget[target],
+				Seat:             seat,
+				State:            desiredState,
 				Criteria: []criterion{
 					{
 						CriterionID: "c1",
@@ -826,6 +842,7 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 		if reopenFinished {
 			desired := stored
 			desired.Seat = seat
+			desired.RoadmapMilestone = rd.milestoneByTarget[target]
 			desired.State = desiredState
 			desired.Criteria = append([]criterion(nil), stored.Criteria...)
 			for i := range desired.Criteria {
@@ -854,10 +871,15 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 		if err != nil {
 			return out, err
 		}
+		milestone := rd.milestoneByTarget[target]
+		if parkedOnly {
+			milestone = ""
+		}
 		seatChanged := judged == "" && stored.Seat != seat
+		milestoneChanged := stored.RoadmapMilestone != milestone
 		park := stored.State == d.Ready && parkedOnly
 		unpark := stored.State == d.Blocked && waiting != nil && waiting.Reason == "icebox" && !parkedOnly
-		if !seatChanged && !park && !unpark {
+		if !seatChanged && !milestoneChanged && !park && !unpark {
 			out.unchanged = append(out.unchanged, id)
 			continue
 		}
@@ -865,6 +887,9 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 		desired := stored
 		if seatChanged {
 			desired.Seat = seat
+		}
+		if milestoneChanged {
+			desired.RoadmapMilestone = milestone
 		}
 		var wait *WaitingOn
 		if park {
@@ -1018,13 +1043,14 @@ func planDesignGraduations(rd routedDesigns, index vantage.VantageIndex, held ma
 		}
 
 		payload := itemPayload{
-			ItemID:    gradID,
-			Kind:      declaredDesignKind(d),
-			Title:     fmt.Sprintf("Graduate %s", designTitle(target, rd.byPath[target].Content)),
-			BodyRef:   target,
-			DesignDoc: target,
-			Seat:      "design",
-			State:     d.Ready,
+			ItemID:           gradID,
+			Kind:             declaredDesignKind(d),
+			Title:            fmt.Sprintf("Graduate %s", designTitle(target, rd.byPath[target].Content)),
+			BodyRef:          target,
+			DesignDoc:        target,
+			RoadmapMilestone: rd.milestoneByTarget[target],
+			Seat:             "design",
+			State:            d.Ready,
 			Criteria: []criterion{
 				{
 					CriterionID: "c1",

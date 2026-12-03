@@ -293,3 +293,80 @@ func TestReleaseModeHoldsOrdinaryMergesUntilHeavyGateGreen(t *testing.T) {
 		t.Fatalf("refs/tillr/green = %q, want %q (err=%v)", gotGreen, tip, err)
 	}
 }
+
+func TestReleaseCutoffHoldsPostCutoffFeaturesAndAllowsFixersDefectsAndAdHoc(t *testing.T) {
+	f, l := passFixture(t, "item-m1", "item-m2", "item-post", "item-request-early", "item-exp", "fixer-main-abc123", "defect-xyz")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET
+			rank = CASE item_id
+				WHEN 'item-request-early' THEN '001'
+				WHEN 'item-m1' THEN 'a'
+				WHEN 'item-m2' THEN 'am'
+				WHEN 'item-post' THEN 'b'
+				WHEN 'fixer-main-abc123' THEN 'z'
+				WHEN 'defect-xyz' THEN 'zz'
+				ELSE ''
+			END,
+			express = CASE item_id WHEN 'item-exp' THEN 1 ELSE 0 END,
+			roadmap_milestone = CASE item_id
+				WHEN 'item-m1' THEN 'v0.9: Reliable local storage'
+				WHEN 'item-m2' THEN 'v0.9: Reliable local storage'
+				WHEN 'item-post' THEN 'v1.0: Offline client'
+				ELSE ''
+			END`)
+		return err
+	})
+
+	// Set cutoff by ## release milestone heading prefix "v0.9" (resolves to item-m2, rank "am").
+	if _, _, err := SetReleaseCutoff(context.Background(), f.storePath, "v0.9"); err != nil {
+		t.Fatalf("SetReleaseCutoff(v0.9): %v", err)
+	}
+
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+
+	// Provide plenty of lanes so every non-held item can dispatch.
+	lanes := []string{"lane-1", "lane-2", "lane-3", "lane-4", "lane-5", "lane-6", "lane-7", "lane-express-1"}
+	var ans WhyAnswer
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		var err error
+		ans, err = Why(r, Pass{AvailableLanes: &lanes}, l.cfg.Policy, nil)
+		return err
+	}); err != nil {
+		t.Fatalf("Why: %v", err)
+	}
+	if ans.ReleaseMode == nil || ans.ReleaseMode.Cutoff == nil || ans.ReleaseMode.Cutoff.Target != "v0.9" {
+		t.Fatalf("WhyAnswer.ReleaseMode = %+v, want cutoff v0.9", ans.ReleaseMode)
+	}
+
+	byID := map[string]WhyRow{}
+	for _, row := range ans.Rows {
+		byID[row.ItemID] = row
+	}
+	for _, id := range []string{"item-request-early", "item-m1", "item-m2", "item-exp", "fixer-main-abc123", "defect-xyz"} {
+		if row := byID[id]; row.Decision.Action != ActionDispatch {
+			t.Fatalf("%s decision = %s (%s), want dispatch", id, row.Decision.Action, row.Reason)
+		}
+	}
+	post := byID["item-post"]
+	if post.Decision.Action != ActionHold || post.Reason != "held behind release cutoff v0.9" || post.Class != "parked" {
+		t.Fatalf("item-post row = %+v, want hold(held behind release cutoff v0.9) class=parked", post)
+	}
+
+	// Clear cutoff -> item-post dispatches normally.
+	if _, err := ClearReleaseCutoff(context.Background(), f.storePath); err != nil {
+		t.Fatalf("ClearReleaseCutoff: %v", err)
+	}
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		var err error
+		ans, err = Why(r, Pass{AvailableLanes: &lanes}, l.cfg.Policy, nil)
+		return err
+	}); err != nil {
+		t.Fatalf("Why after clear: %v", err)
+	}
+	for _, row := range ans.Rows {
+		if row.ItemID == "item-post" && row.Decision.Action != ActionDispatch {
+			t.Fatalf("item-post after clear = %s (%s), want dispatch", row.Decision.Action, row.Reason)
+		}
+	}
+}

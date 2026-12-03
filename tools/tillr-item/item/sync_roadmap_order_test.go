@@ -186,3 +186,29 @@ func TestSyncRoadmapParkedFromDoesNotGetAKey(t *testing.T) {
 		t.Fatalf("parked from got key %q", got)
 	}
 }
+
+func TestSyncRoadmapRecordsMilestoneHeading(t *testing.T) {
+	s := syncStore(t)
+	docs := []item.SyncDocument{
+		doc("docs/roadmap.md", "# Roadmap\n\n## v0.9: Reliable local storage\n[A](a.md)\n"+fromBlock("item-m1", "")+
+			"\n## v1.0: Offline client\n"+fromBlock("item-m2", "")+
+			"\n## Icebox\n"+fromBlock("item-m3", "")),
+		doc("docs/a.md", fromBlock("item-a", "")),
+	}
+	report := runSync(t, s, "", docs...)
+	if len(report.Findings) != 0 {
+		t.Fatal(report.Findings)
+	}
+	want := map[string]string{
+		"item-a":  "v0.9: Reliable local storage",
+		"item-m1": "v0.9: Reliable local storage",
+		"item-m2": "v1.0: Offline client",
+		"item-m3": "",
+	}
+	for id, wantM := range want {
+		got := column(t, s, fmt.Sprintf(`SELECT roadmap_milestone FROM items WHERE item_id='%s'`, id))
+		if got != wantM {
+			t.Fatalf("%s roadmap_milestone = %q, want %q", id, got, wantM)
+		}
+	}
+}

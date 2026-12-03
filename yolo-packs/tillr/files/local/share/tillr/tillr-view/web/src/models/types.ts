@@ -536,6 +536,16 @@ export interface DrainSummary {
     source?: string;
     updated_at?: string;
     updated_by?: string;
+    cutoff?: {
+      target: string;
+      kind: string;
+      rank: string;
+      item_id?: string;
+      milestone?: string;
+      source?: string;
+      updated_at?: string;
+      updated_by?: string;
+    } | null;
   } | null;
   heartbeat_interval_ms?: number;
   session?: {

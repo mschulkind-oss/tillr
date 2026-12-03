@@ -11,6 +11,7 @@ CheckQuotaGroups
 CheckTrunkWorktree
 CheckWorkflows
 ClearItemFaultHoldBy
+ClearReleaseCutoff
 CommandOnlyWorkflows
 Compare
 ComparePlain
@@ -89,6 +90,7 @@ SaveSeatProfile
 Scale
 SchemaRollCheckLine
 SeatProfileSelection
+SetReleaseCutoff
 SetReleaseMode
 StartOption
 Stop

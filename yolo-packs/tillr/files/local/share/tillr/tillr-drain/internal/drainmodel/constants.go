@@ -102,6 +102,7 @@ const (
 	ReasonLandRecordMissing         = "land-record-missing"
 	ReasonCandidateLost             = "candidate-lost"
 	ReasonReleaseMode               = "release-mode"
+	ReasonHeldBehindReleaseCutoff   = "held behind release cutoff"
 )
 
 // Item and lane states read by drain.

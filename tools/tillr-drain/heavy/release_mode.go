@@ -3,6 +3,7 @@ package heavy
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -13,12 +14,28 @@ import (
 // ReleaseModeKey is the drain_runtime_config key for v1 release stabilization mode.
 const ReleaseModeKey = "release_mode"
 
-// ReleaseModeState is the persisted release/stabilization mode state.
-type ReleaseModeState struct {
-	Enabled   bool   `json:"enabled"`
+// ReleaseCutoffKey is the drain_runtime_config key for Stage 1 release priority cutoff.
+const ReleaseCutoffKey = "release_cutoff"
+
+// ReleaseCutoff is the persisted Stage 1 release priority cutoff.
+type ReleaseCutoff struct {
+	Target    string `json:"target"`
+	Kind      string `json:"kind"`
+	Rank      string `json:"rank"`
+	ItemID    string `json:"item_id,omitempty"`
+	Milestone string `json:"milestone,omitempty"`
 	Source    string `json:"source,omitempty"`
 	UpdatedAt string `json:"updated_at,omitempty"`
 	UpdatedBy string `json:"updated_by,omitempty"`
+}
+
+// ReleaseModeState is the persisted release/stabilization mode state.
+type ReleaseModeState struct {
+	Enabled   bool           `json:"enabled"`
+	Source    string         `json:"source,omitempty"`
+	UpdatedAt string         `json:"updated_at,omitempty"`
+	UpdatedBy string         `json:"updated_by,omitempty"`
+	Cutoff    *ReleaseCutoff `json:"cutoff,omitempty"`
 }
 
 // ReadReleaseMode reads release_mode from drain_runtime_config.
@@ -48,20 +65,43 @@ func ReadReleaseModeFromReader(r *store.Reader, out *ReleaseModeState) error {
 	var raw, source, updatedAt, updatedBy string
 	err := r.QueryRow(`SELECT value_json, source, updated_at, updated_by FROM drain_runtime_config WHERE key=?`, ReleaseModeKey).
 		Scan(&raw, &source, &updatedAt, &updatedBy)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	enabled, parseErr := ParseReleaseModeBool(raw)
-	if parseErr != nil {
-		return parseErr
+	if err == nil {
+		enabled, parseErr := ParseReleaseModeBool(raw)
+		if parseErr != nil {
+			return parseErr
+		}
+		out.Enabled = enabled
+		out.Source = source
+		out.UpdatedAt = updatedAt
+		out.UpdatedBy = updatedBy
 	}
-	out.Enabled = enabled
-	out.Source = source
-	out.UpdatedAt = updatedAt
-	out.UpdatedBy = updatedBy
+
+	var cutoffRaw, cSource, cUpdatedAt, cUpdatedBy string
+	cErr := r.QueryRow(`SELECT value_json, source, updated_at, updated_by FROM drain_runtime_config WHERE key=?`, ReleaseCutoffKey).
+		Scan(&cutoffRaw, &cSource, &cUpdatedAt, &cUpdatedBy)
+	if errors.Is(cErr, sql.ErrNoRows) {
+		return nil
+	}
+	if cErr != nil {
+		return cErr
+	}
+	var cutoff ReleaseCutoff
+	if err := json.Unmarshal([]byte(cutoffRaw), &cutoff); err != nil {
+		return err
+	}
+	if cutoff.Source == "" {
+		cutoff.Source = cSource
+	}
+	if cutoff.UpdatedAt == "" {
+		cutoff.UpdatedAt = cUpdatedAt
+	}
+	if cutoff.UpdatedBy == "" {
+		cutoff.UpdatedBy = cUpdatedBy
+	}
+	out.Cutoff = &cutoff
 	return nil
 }
 

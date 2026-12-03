@@ -165,6 +165,7 @@ type syncBlock struct {
 	// parked is whether a roadmap's Icebox or Exploration section links to the block's
 	// document, or contains the block itself; queued items become unranked not-started.
 	parked         bool
+	milestone      string
 	proseParagraph bool
 }
 
@@ -977,6 +978,9 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 			continue
 		}
 		desired := b.payload
+		if !b.parked {
+			desired.RoadmapMilestone = b.milestone
+		}
 		var stored itemPayload
 		found := false
 		if r != nil {
@@ -1010,8 +1014,12 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 		// Only a whole sync can observe that a roadmap no longer parks this document.
 		unpark := !in.Partial && stored.State == "not-started" && !b.parked
 		park := stored.State == "in-queue" && b.parked && d.HasState("not-started")
+		if in.Partial || (stored.State != d.Ready && !unpark) {
+			desired.RoadmapMilestone = stored.RoadmapMilestone
+		}
 		field := definitionDiff(desired, stored)
-		if field == "" && !unpark && !park {
+		milestoneChanged := desired.RoadmapMilestone != stored.RoadmapMilestone
+		if field == "" && !unpark && !park && !milestoneChanged {
 			report.Unchanged = append(report.Unchanged, desired.ItemID)
 			continue
 		}
@@ -1028,12 +1036,14 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 		if judged := judgedCriterion(stored); judged != "" && definitionDiff(withoutClaims, stored) != "" {
 			report.Frozen = append(report.Frozen, note(b, "definition-frozen",
 				fmt.Sprintf("the block's %s differs from the store's, and criterion %q already carries the state %q, so the stored definition stands: a presented criterion is not rewritten", field, judged, criterionState(stored, judged))))
-			if !park && !unpark {
+			if !park && !unpark && !milestoneChanged {
 				continue
 			}
 			// Routing is independent of the frozen definition. Preserve what
 			// the judge read while applying only the state/rank transition.
+			m := desired.RoadmapMilestone
 			desired = stored
+			desired.RoadmapMilestone = m
 		}
 		if finished(stored.State) && stored.State != d.Closed {
 			report.Frozen = append(report.Frozen, note(b, "state-terminal",
