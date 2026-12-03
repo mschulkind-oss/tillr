@@ -53,7 +53,7 @@ item), [the graph design](./tillr-graph-is-the-path.md) (landing as nodes of an 
 [the vocabulary](./tillr-vocabulary.md) (one meaning per word),
 [tillr-separable-parts.md](./tillr-separable-parts.md) (what a use that lands nothing asks of
 the core, and the contract it gets), [charter kinds, moves, and owner handoff](./tillr-charter-kinds-moves-and-owner-handoff.md),
-[non-landing workflow gaps](./tillr-non-landing-workflow-gaps.md), and
+[non-landing workflow machinery](../reference/tillr-non-landing-workflow-gaps.md), and
 [the decision provenance review](../tillr/decision-provenance-review.md). No companion plan exists yet.
 
 ---
@@ -244,13 +244,13 @@ The places a second use plugs in something other than Git landing.
 | Lifecycle | six states; finished `landed`, `resolved-elsewhere` and `closed`; reopen from `closed`, and one move out of `landed` (to `in-queue`), which a revert uses | Built as data in the definition file; per-kind lifecycles and recorded decision moves belong to [tillr-charter-kinds-moves-and-owner-handoff.md](./tillr-charter-kinds-moves-and-owner-handoff.md) |
 | Prerequisites | `design-document`, `design-questions`, `owner-clean` (`fence` remains accepted for legacy files) | Built ([landing.json](../../tools/tillr/definition/landing.json), [plan.go](../../tools/tillr-drain/drain/plan.go)) |
 | Graph change and size policy | single-target `may_replace`, declared on a stage ([workflow.go](../../tools/tillr-drain/workflow/workflow.go)) and applied in [graph_proposal.go](../../tools/tillr-drain/drain/graph_proposal.go); uncapped expansion ([workflow_check.go](../../tools/tillr-drain/workflow/workflow_check.go)) | Core rules built; charter `graph_policy` (`allow_downstream_insert`, `allow_append_after_finished`, `max_expanded_nodes`) is Unit 3 in [Section 8.5](#85-the-unbuilt-units) |
-| Uncertain outward effect | none needed for an isolated worktree | Owned by [tillr-non-landing-workflow-gaps.md](./tillr-non-landing-workflow-gaps.md) (`release-run` hook and `run-release-failed` hold, [OQ-NLW2](./tillr-non-landing-workflow-gaps.md#OQ-NLW2)) |
+| Uncertain outward effect | none needed for an isolated worktree | Built in [tillr-non-landing-workflow-gaps.md](../reference/tillr-non-landing-workflow-gaps.md) (`release-run` hook and `run-release-failed` hold, [OQ-NLW2](../reference/tillr-non-landing-workflow-gaps.md#OQ-NLW2)) |
 | Spend per step | wall time, model tokens, and `spend_status: "not-applicable"` on commands | Built ([spend.go](../../tools/tillr-run/run/spend.go), [spend.go](../../tools/tillr-drain/internal/drainmodel/spend.go), [usage.go](../../tools/tillr-view/usage.go)) |
 | Observability | `progress_event` and `rule_pack` in the charter file | Built ([definition.go](../../tools/tillr/definition/definition.go), [lint_charter.go](../../tools/tillr/watch/lint_charter.go)) |
 | Retention | nothing in the store is pruned (`retention: "keep"`); bounded worktree/scratch collection in `worktree_collect.go` ([`D-VO10`](./tillr-vocabulary.md#34-the-bound-and-what-happens-at-it)) | `"keep"` is built; no store-event pruning rule is requested (`D-CG9`) |
 | Outcome vocabulary and views | `ProjectItemState` projects charter `finished` states ([serveread.go](../../tools/tillr-view/serveread.go)) and `view status` skips push/heavy checks when `Completes != "landing"` ([main.go](../../tools/tillr-view/main.go)) | Projection built; per-state finished counts and hiding Landings/Trunk tabs are Unit 1 in [Section 8.5](#85-the-unbuilt-units), and the `detail` hook panel is Unit 2 |
 | Dispatch policy | lane count, seats, backend policy | Built, with seat shares, express lanes and a spend ceiling |
-| The judge | the gate program and the verdict program | Built, with a judge before the gate and an evaluator node; non-landing `evaluator_slot` belongs to [tillr-non-landing-workflow-gaps.md](./tillr-non-landing-workflow-gaps.md) |
+| The judge | the gate program and the verdict program | Built, with a judge before the gate and an evaluator node; non-landing `evaluator_slot` is in [tillr-non-landing-workflow-gaps.md](../reference/tillr-non-landing-workflow-gaps.md) |
 | Trunk observation | the rolling program, trunk history | Built, as step programs and Go |
 | After completion | roll and push settings ([settings.go](../../tools/tillr/settings/settings.go)) | Built as settings; calling the `after-completion` hook is Unit 5 in [Section 8.5](#85-the-unbuilt-units) |
 | An owner acknowledgment point | withdrawn by the consumer, which keeps its own cursor ([tillr-separable-parts.md §7.3](./tillr-separable-parts.md#73-the-first-list)) | Withdrawn |
@@ -291,9 +291,9 @@ plans from filing duplicate build items:
   [OQ-CK3](./tillr-charter-kinds-moves-and-owner-handoff.md#OQ-CK3)).
 - **Non-landing `evaluator_slot`, conditional stage skips, run-death external-effect cleanup
   (`release-run` for `R2-12` / `C4`), and plain-directory boundary checks (`TakePlainBoundary`)**:
-  owned by [tillr-non-landing-workflow-gaps.md](./tillr-non-landing-workflow-gaps.md)
-  ([OQ-NLW1](./tillr-non-landing-workflow-gaps.md#OQ-NLW1) and
-  [OQ-NLW2](./tillr-non-landing-workflow-gaps.md#OQ-NLW2)).
+  built in [tillr-non-landing-workflow-gaps.md](../reference/tillr-non-landing-workflow-gaps.md)
+  ([OQ-NLW1](../reference/tillr-non-landing-workflow-gaps.md#OQ-NLW1) and
+  [OQ-NLW2](../reference/tillr-non-landing-workflow-gaps.md#OQ-NLW2)).
 - **Moving post-worker Git-landing steps (gate, land attempt, take-in, cut, conflict return) into
   item-graph nodes governed by a charter's policy table**: owned by
   [tillr-graph-is-the-path.md](./tillr-graph-is-the-path.md#56-another-definition-supplies-its-own).
@@ -383,7 +383,7 @@ workflows and their nodes, and the views.
   per-kind lifecycles and decision moves
   ([tillr-charter-kinds-moves-and-owner-handoff.md](./tillr-charter-kinds-moves-and-owner-handoff.md)),
   and `release-run` / `evaluator_slot` / `TakePlainBoundary`
-  ([tillr-non-landing-workflow-gaps.md](./tillr-non-landing-workflow-gaps.md)).
+  ([tillr-non-landing-workflow-gaps.md](../reference/tillr-non-landing-workflow-gaps.md)).
 
 ### 8.3 Rules the build settled
 
@@ -426,11 +426,11 @@ or owned by a sibling design:
   purpose, in `TestPlanHoldsAnItemThatMayBeARetry`
   ([main_cli_test.go](../../tools/tillr-drain/drain/main_cli_test.go); `P2` in
   [tillr-separable-parts.md §3](./tillr-separable-parts.md#3-proposed-work)).
-- **Owned by a sibling design: an uncertain outward effect on run death**
-  ([R2-12](./tillr-separable-parts.md#73-the-first-list), `C4`). It is the `release-run` hook and
-  the `run-release-failed` hold of
-  [tillr-non-landing-workflow-gaps.md](./tillr-non-landing-workflow-gaps.md), which waits on
-  [OQ-NLW2](./tillr-non-landing-workflow-gaps.md#OQ-NLW2).
+- **Built in sibling reference: an uncertain outward effect on run death**
+  ([R2-12](./tillr-separable-parts.md#73-the-first-list), `C4`). Implemented as the `release-run`
+  hook and `run-release-failed` hold in
+  [tillr-non-landing-workflow-gaps.md](../reference/tillr-non-landing-workflow-gaps.md)
+  ([OQ-NLW2](../reference/tillr-non-landing-workflow-gaps.md#OQ-NLW2)).
 - **Built: a graph's size reported and never refused** (`R2-10`, `D-IG4`). The workflow check
   reports size and has no depth or node cap
   ([workflow_check.go](../../tools/tillr-drain/workflow/workflow_check.go));

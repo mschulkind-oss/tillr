@@ -57,7 +57,7 @@ every change to it.
 [tillr-core-and-git-landing.md](./tillr-core-and-git-landing.md) (the direction
 this sits under, and its unbuilt units), [tillr-charter-kinds-moves-and-owner-handoff.md](./tillr-charter-kinds-moves-and-owner-handoff.md)
 (two item kinds, decision moves and non-finishing owner handoffs),
-[tillr-non-landing-workflow-gaps.md](./tillr-non-landing-workflow-gaps.md) (non-landing `evaluator_slot`,
+[tillr-non-landing-workflow-gaps.md](../reference/tillr-non-landing-workflow-gaps.md) (non-landing `evaluator_slot`,
 skippable preconditions, `release-run` and plain-directory boundaries),
 [tillr-item-graphs.md](../reference/tillr-item-graphs.md) (graphs inside
 one item), [tillr-judge-and-lifecycle.md](./tillr-judge-and-lifecycle.md) (item states),
@@ -180,8 +180,9 @@ nothing).
   [`workflow.go`](../../tools/tillr-drain/workflow/workflow.go), reading
   `<root>/config/tillr/commands.json` under the drain's `--root`, and `CommandOnlyWorkflows` in
   [`command.go`](../../tools/tillr-drain/drain/command.go)). **Not promised:** skipping a node whose
-  inputs did not change (clean precondition skipping is evaluated separately in
-  [`OQ-NLW1`](./tillr-non-landing-workflow-gaps.md#OQ-NLW1)).
+  inputs did not change (clean precondition skipping is built in
+  [`tillr-non-landing-workflow-gaps.md`](../reference/tillr-non-landing-workflow-gaps.md#3-skippable-command-preconditions-when_outcome-skip-and-optional-inputs-d-nlw2-oq-nlw1),
+  [`OQ-NLW1`](../reference/tillr-non-landing-workflow-gaps.md#OQ-NLW1)).
 - **B2. Node outputs.** Built in `acceptNodeSettlementWithDelivery`
   ([`node_outputs.go`](../../tools/tillr-drain/drain/node_outputs.go)) and served on the Observatory
   Item API (`readItemNodes` in [`item_nodes.go`](../../tools/tillr-view/item_nodes.go)): name, type,
@@ -197,9 +198,9 @@ nothing).
   three fields; Task `s4` in [`tillr-separable-parts-plan.md`](./tillr-separable-parts-plan.md) adds
   the `no_commit` receipt to `tillr item show`). **Not promised:** child items from such an item
   ([OQ-FQ7](#OQ-FQ7)).
-- **B4. The evaluator slot.** Built for `git-landing`; digest-bound `evaluator_slot` before
-  `complete-item` on `completes: "hook"` stores is Item 2 of
-  [`tillr-non-landing-workflow-gaps.md`](./tillr-non-landing-workflow-gaps.md#7-build-items-for-what-belongs-in-the-core).
+- **B4. The evaluator slot.** Built for both `git-landing` and `completes: "hook"` stores
+  (digest-bound `evaluator_slot` before `complete-item` in
+  [`tillr-non-landing-workflow-gaps.md`](../reference/tillr-non-landing-workflow-gaps.md#2-digest-bound-exitevaluator_slot-before-complete-item-d-nlw1)).
   A judge is a different actor from the worker it judges.
 - **B5. Leases without the drain.** Built: `tillr run exec` claims a lane, leases it, writes the
   end cause and releases it, and `tillr run release` frees a lane by hand. There is no heartbeat,
@@ -230,7 +231,7 @@ core, so several of these open up in a consumer's own definition. The reasons ar
 | C1 | New item states per kind | The closed seven-state model. Lifecycle belongs to the definition, so another definition names its own | Names its own finished states in its definition file, as the worked example does | Item-page finished projection built; per-state counts (`finished_by_state`) in [Unit 1](./tillr-core-and-git-landing.md#85-the-unbuilt-units) and two kinds in [`OQ-CK1`](./tillr-charter-kinds-moves-and-owner-handoff.md#OQ-CK1) |
 | C2 | Reopening a landed or resolved-elsewhere item | Both are terminal | Lists the move in its own definition's valid moves. Reopening a `closed` item works in the landing definition | Built: the definition's policy |
 | C3 | A running step that rewrites the graph freely | Bounded replacement only, no model-written wiring (`D-IG2`, `D-IG3`, `D-IG5`, `D-IG9`) | Keeps its graph in its dispatcher, or one tillr item per finding | Narrowed to insertion downstream and appending ([Unit 3](./tillr-core-and-git-landing.md#85-the-unbuilt-units)); not built |
-| C4 | An uncertain outside effect as a state inside a graph | No node changes anything outside its worktree | Keeps its send step and its uncertain state. Outside a graph, `blocked` with a waiter works | Designed as charter `release-run` ([Unit 5](./tillr-core-and-git-landing.md#85-the-unbuilt-units), [`OQ-NLW2`](./tillr-non-landing-workflow-gaps.md#OQ-NLW2)); not built |
+| C4 | An uncertain outside effect as a state inside a graph | No node changes anything outside its worktree | Keeps its send step and its uncertain state. Outside a graph, `blocked` with a waiter works | Built as charter `release-run` ([`tillr-non-landing-workflow-gaps.md`](../reference/tillr-non-landing-workflow-gaps.md#4-shared-dead-pid-liveness-p6-and-charter-release-run-hooks-d-nlw3-oq-nlw2), [`OQ-NLW2`](../reference/tillr-non-landing-workflow-gaps.md#OQ-NLW2)) |
 | C5 | Deadlines and clocks in the plan | No timers | Orders and times work in its dispatcher | Withdrawn |
 | C6 | A Go library as the connection | Processes and records | Calls the commands in [Section 2](#2-the-contract-between-tillr-and-a-consumer) | Withdrawn |
 | C7 | Completion by "an artifact recorded and judged" | A landing completes an item; another definition completes on its hook's recorded verdict | Declares `completes: "hook"` in its definition file | Built |
@@ -392,8 +393,8 @@ adapter.** *(A4.)*
 - Task `s4` emits `drain.node-output-accepted` on each accepted output and surfaces accepted
   `node_artifacts` and the latest `drain.graph-completed` receipt on `tillr item show`.
 
-**P6 (`s5`). Let `tillr run status` say when a run's process is gone.** *(B5, and Item 3 of
-[`tillr-non-landing-workflow-gaps.md`](./tillr-non-landing-workflow-gaps.md#7-build-items-for-what-belongs-in-the-core).
+**P6 (`s5`). Let `tillr run status` say when a run's process is gone.** *(B5, and
+[`tillr-non-landing-workflow-gaps.md`](../reference/tillr-non-landing-workflow-gaps.md#4-shared-dead-pid-liveness-p6-and-charter-release-run-hooks-d-nlw3-oq-nlw2).
 Touches [`orphan.go`](../../tools/tillr-drain/internal/procguard/orphan.go), so it goes last per
 [`D-FQ1`](#D-FQ1).)*
 
@@ -584,7 +585,7 @@ result.
 | R2-9. A core that does not preclude a charter's graph changes | [Section 7.2](#72-graph-change) | Not built as a charter's policy ([Unit 3](./tillr-core-and-git-landing.md#85-the-unbuilt-units)) |
 | R2-10. No fixed size limit on a graph | A run whose every finding needs a chain of steps | Built: `tillr drain workflow check` reports a graph's size and does not refuse it; a list argument's `most` bound holds as `workflow-invalid` (`needs you` in [`holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go)), and charter `max_expanded_nodes` is [Unit 3](./tillr-core-and-git-landing.md#85-the-unbuilt-units) |
 | R2-11. No clock whose only consequence is a kill | An agent works until it is done; a stall detector decides liveness | Built for timeout `0`: a run with `timeout_ms: 0` has no wall kill and no lease expiry; with `timeout_ms > 0` the lease expires at start plus wall plus `LeaseGraceMS` ([`lease.go`](../../tools/tillr-run/run/lease.go)) |
-| R2-12. An uncertain outward effect as a state that blocks a retry | A report whose send lost its session | Not built; designed as charter `release-run` in [Unit 5](./tillr-core-and-git-landing.md#85-the-unbuilt-units) and [`OQ-NLW2`](./tillr-non-landing-workflow-gaps.md#OQ-NLW2). `blocked` with waiter `owner` and a reason is the available substitute |
+| R2-12. An uncertain outward effect as a state that blocks a retry | A report whose send lost its session | Built as charter `release-run` in [`tillr-non-landing-workflow-gaps.md`](../reference/tillr-non-landing-workflow-gaps.md#4-shared-dead-pid-liveness-p6-and-charter-release-run-hooks-d-nlw3-oq-nlw2) and [`OQ-NLW2`](../reference/tillr-non-landing-workflow-gaps.md#OQ-NLW2) |
 | R2-13. Time and tokens per step attempt, with their source | The audit of one item | Built: command runs record `spend_status: "not-applicable"` ([`spend.go`](../../tools/tillr-run/run/spend.go)) and are excluded from unreported-spend totals ([R3-5](#74-further-requests)) |
 | R2-14. An owner acknowledgment point | "New since you last looked" | Withdrawn |
 

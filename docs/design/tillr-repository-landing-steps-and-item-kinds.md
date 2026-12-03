@@ -1,9 +1,9 @@
 ---
 title: "How a Git-landing repository declares its own landing steps and item kinds"
-status: in-review
-stage: DESIGN
-updated: 2026-11-30
-next: "Rule OQ-RL1 — whether a repository may declare landing steps, item kinds, or both, and in which file — before writing a companion plan or build tasks; review D-RL1 to D-RL5."
+status: accepted
+stage: DECIDED
+updated: 2026-12-03
+next: "Write the companion implementation plan for OQ-RL1 Option E (declare item kinds in config/tillr/charter.json and delete dead legacy fork code from tillr-land)."
 depends-on:
   - tillr-core-and-git-landing.md
   - landing-principles.md
@@ -194,7 +194,7 @@ When built (after [`OQ-RL1`](#OQ-RL1) is ruled and entry 4 follows), completion 
 
 ## 6. What this design does not cover
 
-- **Stores that never land in Git (`completes: "hook"`):** owned by [`tillr-core-and-git-landing.md`](./tillr-core-and-git-landing.md) and [`tillr-non-landing-workflow-gaps.md`](./tillr-non-landing-workflow-gaps.md).
+- **Stores that never land in Git (`completes: "hook"`):** owned by [`tillr-core-and-git-landing.md`](./tillr-core-and-git-landing.md) and [`tillr-non-landing-workflow-gaps.md`](../reference/tillr-non-landing-workflow-gaps.md).
 - **Recorded `"decision": true` moves and non-terminal `complete-item` handoffs for hook charters:** owned by [`tillr-charter-kinds-moves-and-owner-handoff.md`](./tillr-charter-kinds-moves-and-owner-handoff.md) ([entry 74](../tillr/roadmap.md#9-packaging-and-contracts)); this design shares `items.kind` and `Definition.Kinds` so the two designs never collide.
 - **Turning `git-landing`'s post-worker sequence into pure item-graph policy tables:** owned by [`tillr-graph-is-the-path.md`](./tillr-graph-is-the-path.md#56-another-definition-supplies-its-own) ([entry 33](../tillr/roadmap.md#4-a-drain-that-runs-unattended)).
 - **Removing the retired rolling-program report parser or adding `pi` run-adapter compatibility mode:** owned by [roadmap entries 5 and 6](../tillr/roadmap.md#2-a-core-that-carries-only-its-own-code).
