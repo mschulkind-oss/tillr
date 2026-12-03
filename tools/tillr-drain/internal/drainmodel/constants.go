@@ -94,6 +94,7 @@ const (
 	ReasonDesignDocMissing          = "design-doc-missing"
 	ReasonTrunkBroken               = "trunk-broken"
 	ReasonFixerPackageBusy          = "fixer-package-busy"
+	ReasonOverBudgetThrottle        = "over-budget-throttle"
 	ReasonConflictFix               = "conflict-fix"
 	ReasonConflictExhausted         = "conflict-exhausted"
 	ReasonItemUnstagleable          = "item-unstagleable"

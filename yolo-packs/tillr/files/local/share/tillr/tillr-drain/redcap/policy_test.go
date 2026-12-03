@@ -32,6 +32,8 @@ func TestReadGatePolicyTestBudgetsAbsentAndValid(t *testing.T) {
 	writePolicyFile(t, root, `{
 		"landing_strategy": "after-merge",
 		"test_budgets": {
+			"pre_gate_budget_ms": 120000,
+			"post_merge_packages": ["github.com/mschulkind-oss/tillr/scenario"],
 			"top_slowest_tests": 15,
 			"checks": {
 				"*": {"cpu_budget_ms": 20000, "wall_target_ms": 30000},
@@ -42,12 +44,21 @@ func TestReadGatePolicyTestBudgetsAbsentAndValid(t *testing.T) {
 				"forbid_redundant_builds": {"mode": "block", "max_builds_per_package": 1},
 				"require_parallel_tests": {"packages": ["tools/tillr-gate/"]}
 			},
-			"drift": {"file_maintenance_item": true, "window_runs": 8, "min_over_target_runs": 2}
+			"drift": {"file_maintenance_item": true, "window_runs": 8, "min_over_target_runs": 2, "throttle_over_budget_packages": true}
 		}
 	}`)
 	p2, absent2, err := ReadGatePolicy(root)
 	if err != nil || absent2 || !p2.TestBudgets.Present {
 		t.Fatalf("valid: p=%+v absent=%v err=%v", p2, absent2, err)
+	}
+	if p2.TestBudgets.PreGateBudgetMS == nil || *p2.TestBudgets.PreGateBudgetMS != 120000 {
+		t.Fatalf("PreGateBudgetMS = %v, want 120000", p2.TestBudgets.PreGateBudgetMS)
+	}
+	if !p2.TestBudgets.IsPostMergePackage("github.com/mschulkind-oss/tillr/scenario") || p2.TestBudgets.IsPostMergePackage("github.com/mschulkind-oss/tillr-gate") {
+		t.Fatalf("PostMergePackages = %v", p2.TestBudgets.PostMergePackages)
+	}
+	if !p2.TestBudgets.Drift.ThrottleOverBudgetPackages {
+		t.Fatalf("ThrottleOverBudgetPackages = false, want true")
 	}
 	if p2.TestBudgets.TopSlowestTests != 15 {
 		t.Fatalf("TopSlowestTests = %d, want 15", p2.TestBudgets.TopSlowestTests)
@@ -76,6 +87,9 @@ func TestReadGatePolicyTestBudgetsRejectsInvalid(t *testing.T) {
 		{"invalid mode", `{"test_budgets":{"structural":{"forbid_explicit_sleep":{"mode":"bad"}}}}`, "off, profile, or block"},
 		{"min > window", `{"test_budgets":{"drift":{"window_runs":3,"min_over_target_runs":4}}}`, "min_over_target_runs"},
 		{"cpu_block_multiplier", `{"test_budgets":{"cpu_block_multiplier":1.5}}`, "cpu_block_multiplier"},
+		{"pre_gate_budget_ms zero", `{"test_budgets":{"pre_gate_budget_ms":0}}`, "positive integer"},
+		{"post_merge_packages null", `{"test_budgets":{"post_merge_packages":null}}`, "string array"},
+		{"throttle non-bool", `{"test_budgets":{"drift":{"throttle_over_budget_packages":"yes"}}}`, "boolean"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

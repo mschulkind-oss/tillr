@@ -9,6 +9,10 @@
     "minutes": 30
   },
   "test_budgets": {
+    "pre_gate_budget_ms": 120000,
+    "post_merge_packages": [
+      "github.com/mschulkind-oss/tillr/scenario"
+    ],
     "top_slowest_tests": 10,
     "checks": {
       "*": {
@@ -222,7 +226,8 @@
     "drift": {
       "file_maintenance_item": true,
       "window_runs": 10,
-      "min_over_target_runs": 3
+      "min_over_target_runs": 3,
+      "throttle_over_budget_packages": true
     }
   }
 }

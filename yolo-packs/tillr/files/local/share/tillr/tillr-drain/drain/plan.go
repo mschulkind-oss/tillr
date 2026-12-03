@@ -36,6 +36,7 @@ import (
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/testbudgets"
 )
 
 // Pass is the pure planner's input. The store supplies lanes when none are offered.
@@ -2621,6 +2622,11 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 				break
 			}
 		}
+		if slowID := p.overBudgetThrottle(item); slowID != "" {
+			decision.Action, decision.Reason = ActionHold, ReasonOverBudgetThrottle
+			decision.DeferredBy = slowID
+			break
+		}
 		isCommand := item.Command != nil
 		isMechanic := isMechanicDecision(decision, item)
 		runKey := attemptRunID(item.ItemID, p.nextAttempt(item.ItemID))
@@ -3448,6 +3454,28 @@ func (p *planner) fixerPackageBusy(row itemRow) string {
 		}
 		if packagesOverlap(row.FixerPackages, claim.packages) || fixer.PathsOverlap(row.Allowed, claim.allowed) {
 			return claim.itemID
+		}
+	}
+	return ""
+}
+
+func (p *planner) overBudgetThrottle(row itemRow) string {
+	if row.Express || IsSlowCheckItem(row.ItemID) || IsGeneratedItem(row.ItemID) || IsTrunkFixer(row.ItemID) || IsDisabledRepair(row.ItemID) {
+		return ""
+	}
+	if len(row.Allowed) == 0 || p.root == "" {
+		return ""
+	}
+	policy, _, err := testbudgets.ReadRepo(p.root)
+	if err != nil || !policy.Present || !policy.Drift.ThrottleOverBudgetPackages {
+		return ""
+	}
+	for _, other := range p.items {
+		if other.ItemID == row.ItemID || !IsSlowCheckItem(other.ItemID) || p.definition.IsFinished(other.State) {
+			continue
+		}
+		if len(other.Allowed) > 0 && fixer.PathsOverlap(row.Allowed, other.Allowed) {
+			return other.ItemID
 		}
 	}
 	return ""

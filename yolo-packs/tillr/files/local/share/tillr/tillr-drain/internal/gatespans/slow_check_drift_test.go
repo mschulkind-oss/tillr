@@ -367,3 +367,84 @@ func TestSlowCheckDriftDeduplicationRefreshAndSequence(t *testing.T) {
 		t.Fatalf("expected second sequence profile at %s: err=%v", prof2Path, err)
 	}
 }
+
+func TestEvaluateSlowCheckDriftPreGateBudgetPackagePressure(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root := t.TempDir()
+	storePath := filepath.Join(root, ".tillr", "state.db")
+	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+
+	if err := os.MkdirAll(filepath.Dir(storePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	if err := os.MkdirAll(filepath.Join(root, "tools", "tillr-drain", "drain"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	durations := `{
+  "github.com/mschulkind-oss/tillr-drain/drain": {"TestHeavyDrain": 150.0, "TestOther": 5.0},
+  "github.com/mschulkind-oss/tillr-gate": {"TestFast": 14.5},
+  "github.com/mschulkind-oss/tillr/scenario": {"TestE2E": 300.0}
+}`
+	if err := os.WriteFile(filepath.Join(root, "tools", "go-test-durations.json"), []byte(durations), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	preGate := int64(120000)
+	policy := testbudgets.Policy{
+		Present:           true,
+		PreGateBudgetMS:   &preGate,
+		PostMergePackages: []string{"github.com/mschulkind-oss/tillr/scenario"},
+		TopSlowestTests:   5,
+		Drift: testbudgets.DriftPolicy{
+			FileMaintenanceItem:        true,
+			WindowRuns:                 10,
+			MinOverTargetRuns:          3,
+			ThrottleOverBudgetPackages: true,
+		},
+	}
+
+	filed, err := EvaluateSlowCheckDrift(ctx, root, storePath, "run-pkg-1", policy, now)
+	if err != nil {
+		t.Fatalf("EvaluateSlowCheckDrift: %v", err)
+	}
+	wantID := SlowCheckBaseID("github.com/mschulkind-oss/tillr-drain/drain")
+	if len(filed) != 1 || filed[0] != wantID {
+		t.Fatalf("filed = %v, want [%s]", filed, wantID)
+	}
+
+	rs, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rs.Close()
+	if err := rs.ReadTx(ctx, func(r *store.Reader) error {
+		var state, rank, allowed, crit string
+		if err := r.QueryRow(`SELECT state, rank, allowed_paths FROM items WHERE item_id = ?`, wantID).Scan(&state, &rank, &allowed); err != nil {
+			return err
+		}
+		if state != drainmodel.StateInQueue || rank != "000" || !strings.Contains(allowed, "tools/tillr-drain/drain/") {
+			t.Fatalf("row = state=%q rank=%q allowed=%q", state, rank, allowed)
+		}
+		if err := r.QueryRow(`SELECT text FROM item_criteria WHERE item_id = ? AND criterion_id = ?`, wantID, SlowCheckCriterion).Scan(&crit); err != nil {
+			return err
+		}
+		if !strings.Contains(crit, "TestHeavyDrain") {
+			t.Fatalf("criteria missing TestHeavyDrain: %s", crit)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	profPath := filepath.Join(root, ".tillr", "profiles", wantID+".json")
+	if raw, err := os.ReadFile(profPath); err != nil || !strings.Contains(string(raw), "TestHeavyDrain") {
+		t.Fatalf("profile missing or invalid at %s: err=%v", profPath, err)
+	}
+}

@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -217,11 +219,12 @@ func EvaluateSlowCheckDrift(ctx context.Context, root, storePath, runID string, 
 	var affectedItems []string
 	for _, checkID := range candidates {
 		budget := policy.ResolveCheck(checkID)
-		if budget.CPUBudgetMS == nil && budget.WallTargetMS == nil {
+		if budget.CPUBudgetMS == nil && budget.WallTargetMS == nil && policy.PreGateBudgetMS == nil {
 			continue
 		}
 		obs := perCheck[checkID]
 		overCount := 0
+		preGateOverCount := 0
 		for _, o := range obs {
 			m := o.measurement
 			cpuOver := budget.CPUBudgetMS != nil && m.CPUTimeMS != nil && isKernelCPUSource(m.CPUSource) && *m.CPUTimeMS > *budget.CPUBudgetMS
@@ -229,21 +232,38 @@ func EvaluateSlowCheckDrift(ctx context.Context, root, storePath, runID string, 
 			if cpuOver || wallOver {
 				overCount++
 			}
+			if policy.PreGateBudgetMS != nil && !policy.IsPostMergePackage(checkID) &&
+				m.CPUTimeMS != nil && isKernelCPUSource(m.CPUSource) && *m.CPUTimeMS > *policy.PreGateBudgetMS {
+				preGateOverCount++
+			}
 		}
-		if overCount < minOver {
+		if overCount < minOver && preGateOverCount < minOver {
 			continue
 		}
+		effectiveOver := overCount
+		if preGateOverCount > effectiveOver {
+			effectiveOver = preGateOverCount
+		}
+		prioritize := preGateOverCount >= minOver
 
 		latestObs := obs[0]
-		profileBytes, checkProf := loadSlownessProfileSnapshot(root, latestObs.runID, obs, checkID, budget, now)
+		profileBytes, checkProf := loadSlownessProfileSnapshot(ctx, root, storePath, latestObs.runID, obs, checkID, budget, now)
 
-		itemID, err := fileOrRefreshSlowCheck(ctx, s, root, checkID, latestObs.runID, overCount, len(obs), budget, checkProf, profileBytes, now)
+		itemID, err := fileOrRefreshSlowCheck(ctx, s, root, checkID, latestObs.runID, effectiveOver, len(obs), budget, checkProf, profileBytes, prioritize, nil, now)
 		if err != nil {
 			return affectedItems, err
 		}
 		if itemID != "" {
 			affectedItems = append(affectedItems, itemID)
 		}
+	}
+
+	if policy.PreGateBudgetMS != nil {
+		pkgItems, err := evaluateOverBudgetPackages(ctx, s, root, storePath, runID, policy, now)
+		if err != nil {
+			return affectedItems, err
+		}
+		affectedItems = append(affectedItems, pkgItems...)
 	}
 	return affectedItems, nil
 }
@@ -270,7 +290,7 @@ func readLatestTimingChecks(runDir string) map[string]GateCheckMeasurement {
 	return latest
 }
 
-func loadSlownessProfileSnapshot(root, latestRunID string, obs []ranCheckObs, checkID string, budget testbudgets.CheckBudget, now time.Time) ([]byte, SlownessCheckProfile) {
+func loadSlownessProfileSnapshot(ctx context.Context, root, storePath, latestRunID string, obs []ranCheckObs, checkID string, budget testbudgets.CheckBudget, now time.Time) ([]byte, SlownessCheckProfile) {
 	for _, o := range obs {
 		raw, err := os.ReadFile(filepath.Join(drainmodel.RunDir(root, o.runID), SlownessProfileFile))
 		if err != nil {
@@ -282,25 +302,30 @@ func loadSlownessProfileSnapshot(root, latestRunID string, obs []ranCheckObs, ch
 		}
 		for _, c := range prof.Checks {
 			if c.CheckID == checkID {
-				return raw, c
+				return withTraceSlowSnapshot(ctx, root, storePath, o.runID, raw), c
 			}
 		}
 	}
 	// Synthesize a minimal valid profile snapshot when gate.slowness-profile.json is absent.
-	m := obs[0].measurement
 	var wallMS, cpuMS int64
-	if m.WallMS != nil {
-		wallMS = *m.WallMS
-	}
-	if m.CPUTimeMS != nil {
-		cpuMS = *m.CPUTimeMS
+	var execWord, cpuSrc string
+	if len(obs) > 0 {
+		m := obs[0].measurement
+		execWord = m.Execution
+		cpuSrc = m.CPUSource
+		if m.WallMS != nil {
+			wallMS = *m.WallMS
+		}
+		if m.CPUTimeMS != nil {
+			cpuMS = *m.CPUTimeMS
+		}
 	}
 	cp := SlownessCheckProfile{
 		CheckID:            checkID,
-		Execution:          m.Execution,
+		Execution:          execWord,
 		WallMS:             wallMS,
 		CPUTimeMS:          cpuMS,
-		CPUSource:          m.CPUSource,
+		CPUSource:          cpuSrc,
 		Budget:             SlownessBudget{CPUBudgetMS: budget.CPUBudgetMS, WallTargetMS: budget.WallTargetMS},
 		TopTests:           []SlownessTestEntry{},
 		StructuralFindings: []SlownessStructuralFinding{},
@@ -313,7 +338,155 @@ func loadSlownessProfileSnapshot(root, latestRunID string, obs []ranCheckObs, ch
 		Checks:        []SlownessCheckProfile{cp},
 	}
 	raw, _ := json.MarshalIndent(prof, "", "  ")
-	return append(raw, '\n'), cp
+	raw = append(raw, '\n')
+	return withTraceSlowSnapshot(ctx, root, storePath, latestRunID, raw), cp
+}
+
+func withTraceSlowSnapshot(ctx context.Context, root, storePath, runID string, profileBytes []byte) []byte {
+	if runID == "" || storePath == "" {
+		return profileBytes
+	}
+	traceBin, err := exec.LookPath("tillr-trace")
+	if err != nil {
+		return profileBytes
+	}
+	tctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	args := []string{"slow", "--store", storePath, "--json", runID}
+	cmd := exec.CommandContext(tctx, traceBin, args...)
+	cmd.Dir = root
+	out, err := cmd.Output()
+	if err != nil || len(out) == 0 {
+		return profileBytes
+	}
+	var baseObj map[string]json.RawMessage
+	if json.Unmarshal(profileBytes, &baseObj) != nil || baseObj == nil {
+		return profileBytes
+	}
+	var traceRaw json.RawMessage = out
+	if !json.Valid(traceRaw) {
+		return profileBytes
+	}
+	baseObj["tillr_trace_slow"] = traceRaw
+	merged, err := json.MarshalIndent(baseObj, "", "  ")
+	if err != nil {
+		return profileBytes
+	}
+	return append(merged, '\n')
+}
+
+func resolvePackageDirRel(root, importPath string) string {
+	candidates := []string{importPath}
+	if _, after, ok := strings.Cut(importPath, "github.com/mschulkind-oss/"); ok {
+		candidates = append(candidates, "tools/"+after, after)
+	}
+	for _, cand := range candidates {
+		cand = strings.Trim(cand, "/")
+		if cand == "" {
+			continue
+		}
+		if info, err := os.Stat(filepath.Join(root, filepath.FromSlash(cand))); err == nil && info.IsDir() {
+			return cand + "/"
+		}
+	}
+	return ""
+}
+
+func evaluateOverBudgetPackages(
+	ctx context.Context,
+	s *store.Store,
+	root, storePath, runID string,
+	policy testbudgets.Policy,
+	now time.Time,
+) ([]string, error) {
+	if policy.PreGateBudgetMS == nil || !policy.Drift.FileMaintenanceItem {
+		return nil, nil
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "tools", "go-test-durations.json"))
+	if err != nil {
+		return nil, nil
+	}
+	var durations map[string]map[string]float64
+	if json.Unmarshal(raw, &durations) != nil || len(durations) == 0 {
+		return nil, nil
+	}
+	pkgs := make([]string, 0, len(durations))
+	for pkg := range durations {
+		pkgs = append(pkgs, pkg)
+	}
+	sort.Strings(pkgs)
+
+	topN := policy.TopSlowestTests
+	if topN <= 0 {
+		topN = 10
+	}
+	var filed []string
+	for _, pkg := range pkgs {
+		if policy.IsPostMergePackage(pkg) {
+			continue
+		}
+		tests := durations[pkg]
+		var totalSec float64
+		entries := make([]SlownessTestEntry, 0, len(tests))
+		for tname, sec := range tests {
+			totalSec += sec
+			entries = append(entries, SlownessTestEntry{
+				Package:   pkg,
+				Test:      tname,
+				ElapsedMS: int64(math.Round(sec * 1000)),
+			})
+		}
+		cpuMS := int64(math.Round(totalSec * 1000))
+		if !policy.PackageExceedsPreGateBudget(cpuMS) {
+			continue
+		}
+		sort.Slice(entries, func(i, j int) bool {
+			if entries[i].ElapsedMS != entries[j].ElapsedMS {
+				return entries[i].ElapsedMS > entries[j].ElapsedMS
+			}
+			return entries[i].Test < entries[j].Test
+		})
+		if len(entries) > topN {
+			entries = entries[:topN]
+		}
+		overMS := cpuMS - *policy.PreGateBudgetMS
+		budget := testbudgets.CheckBudget{CPUBudgetMS: policy.PreGateBudgetMS}
+		cp := SlownessCheckProfile{
+			CheckID:   pkg,
+			Execution: GateExecutionRan,
+			WallMS:    cpuMS,
+			CPUTimeMS: cpuMS,
+			CPUSource: "go-test-durations.json",
+			Budget: SlownessBudget{
+				CPUBudgetMS:     policy.PreGateBudgetMS,
+				OverCPUBudgetMS: &overMS,
+			},
+			TopTests:           entries,
+			StructuralFindings: []SlownessStructuralFinding{},
+		}
+		prof := SlownessProfile{
+			RecordVersion: 1,
+			Kind:          "gate.slowness-profile",
+			RunID:         runID,
+			GeneratedAt:   now.UTC().Format(time.RFC3339),
+			Checks:        []SlownessCheckProfile{cp},
+		}
+		profBytes, _ := json.MarshalIndent(prof, "", "  ")
+		profBytes = withTraceSlowSnapshot(ctx, root, storePath, runID, append(profBytes, '\n'))
+
+		var allowedPaths []string
+		if dirRel := resolvePackageDirRel(root, pkg); dirRel != "" {
+			allowedPaths = []string{dirRel}
+		}
+		itemID, err := fileOrRefreshSlowCheck(ctx, s, root, pkg, runID, 1, 1, budget, cp, profBytes, true, allowedPaths, now)
+		if err != nil {
+			return filed, err
+		}
+		if itemID != "" {
+			filed = append(filed, itemID)
+		}
+	}
+	return filed, nil
 }
 
 func writeAtomicFile(path string, data []byte) error {
@@ -349,6 +522,8 @@ func fileOrRefreshSlowCheck(
 	budget testbudgets.CheckBudget,
 	checkProf SlownessCheckProfile,
 	profileBytes []byte,
+	prioritize bool,
+	allowedPaths []string,
 	now time.Time,
 ) (string, error) {
 	baseID := SlowCheckBaseID(checkID)
@@ -428,14 +603,21 @@ func fileOrRefreshSlowCheck(
 			return err
 		}
 
+		rank := ""
+		if prioritize {
+			rank = "000"
+		}
+		if allowedPaths == nil {
+			allowedPaths = []string{}
+		}
 		criteriaText := formatSlowCheckCriteria(checkID, relProfile, overCount, windowCount, budget, checkProf)
 		payload, err := json.Marshal(map[string]any{
 			"item_id":       nextID,
 			"title":         fmt.Sprintf("speed up slow check `%s`", checkID),
 			"state":         drainmodel.StateInQueue,
 			"blocked_by":    []string{},
-			"rank":          "",
-			"allowed_paths": []string{},
+			"rank":          rank,
+			"allowed_paths": allowedPaths,
 			"seat":          item.SeatBuild,
 			"criteria": []map[string]string{{
 				"criterion_id": SlowCheckCriterion,

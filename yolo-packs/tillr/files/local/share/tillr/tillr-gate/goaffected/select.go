@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -11,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/mschulkind-oss/tillr/testbudgets"
 )
 
 // topLevelTestRE matches top-level Test*, Fuzz*, and Example* functions in Go test files,
@@ -40,18 +43,54 @@ type SelectedPackage struct {
 
 // Selection is the result of SelectAffectedPackages, matching the JSON schema of --select-only.
 type Selection struct {
-	SelectionMs  int64             `json:"selection_ms"`
-	Modules      []string          `json:"modules"`
-	Selected     []SelectedPackage `json:"selected"`
-	FloorModules []string          `json:"floor_modules"`
+	SelectionMs        int64             `json:"selection_ms"`
+	Modules            []string          `json:"modules"`
+	Selected           []SelectedPackage `json:"selected"`
+	FloorModules       []string          `json:"floor_modules"`
+	DeferredPostMerge  []string          `json:"deferred_post_merge,omitempty"`
+	DeferredOverBudget []string          `json:"deferred_over_budget,omitempty"`
 }
 
 // DeferredProofPackages lists packages whose subprocess-heavy integration suites are
 // proved after the merge (go-test-tillr-drain) rather than in pre-merge go-affected
-// (D-GR53, D-GR54).
+// (D-GR53, D-GR54). Used as fallback when pre_gate_budget_ms is not configured.
 var DeferredProofPackages = map[string]bool{
 	"github.com/mschulkind-oss/tillr-drain/drain": true,
 	"github.com/mschulkind-oss/tillr/scenario":    true,
+}
+
+// ResolveDeferredPackages computes the set of packages deferred out of pre-merge
+// go-affected based on config/tillr/gate-policy.json (pre_gate_budget_ms and
+// post_merge_packages) and measured package costs in tools/go-test-durations.json.
+// When pre_gate_budget_ms is not configured, it falls back to DeferredProofPackages.
+func ResolveDeferredPackages(root string) (deferred, postMerge, overBudget map[string]bool) {
+	policy, absent, err := testbudgets.ReadRepo(root)
+	if err != nil || absent || !policy.Present || policy.PreGateBudgetMS == nil {
+		return DeferredProofPackages, nil, nil
+	}
+	deferred = make(map[string]bool)
+	postMerge = make(map[string]bool)
+	overBudget = make(map[string]bool)
+	for _, pkg := range policy.PostMergePackages {
+		deferred[pkg] = true
+		postMerge[pkg] = true
+	}
+	durations := LoadDurations(root)
+	for pkg, tests := range durations {
+		if deferred[pkg] {
+			continue
+		}
+		var totalSec float64
+		for _, sec := range tests {
+			totalSec += sec
+		}
+		cpuMS := int64(math.Round(totalSec * 1000))
+		if policy.PackageExceedsPreGateBudget(cpuMS) {
+			deferred[pkg] = true
+			overBudget[pkg] = true
+		}
+	}
+	return deferred, postMerge, overBudget
 }
 
 // SelectAffectedPackages computes which Go test packages are affected by changed paths,
@@ -103,9 +142,11 @@ func SelectAffectedPackagesWithDrop(
 		}
 	}
 
-	dropPkgSet := DeferredProofPackages
+	var dropPkgSet, postMergeSet, overBudgetSet map[string]bool
 	if dropPackages != nil {
 		dropPkgSet = dropPackages
+	} else {
+		dropPkgSet, postMergeSet, overBudgetSet = ResolveDeferredPackages(resolvedRoot)
 	}
 
 	normChanged := make([]string, 0, len(changed))
@@ -343,9 +384,19 @@ func SelectAffectedPackagesWithDrop(
 	sort.Strings(reasonKeys)
 
 	selected := []SelectedPackage{}
+	var deferredPostMerge []string
+	var deferredOverBudget []string
 	for _, ip := range reasonKeys {
 		info := pkgInfo[ip]
-		if dropModules[info.Module] || dropPkgSet[ip] {
+		if dropModules[info.Module] {
+			continue
+		}
+		if dropPkgSet[ip] {
+			if postMergeSet[ip] {
+				deferredPostMerge = append(deferredPostMerge, ip)
+			} else if overBudgetSet[ip] {
+				deferredOverBudget = append(deferredOverBudget, ip)
+			}
 			continue
 		}
 		edge, hasEdge := edges[ip]
@@ -434,10 +485,12 @@ func SelectAffectedPackagesWithDrop(
 	}
 
 	return &Selection{
-		SelectionMs:  time.Since(started).Milliseconds(),
-		Modules:      modules,
-		Selected:     selected,
-		FloorModules: floorModules,
+		SelectionMs:        time.Since(started).Milliseconds(),
+		Modules:            modules,
+		Selected:           selected,
+		FloorModules:       floorModules,
+		DeferredPostMerge:  deferredPostMerge,
+		DeferredOverBudget: deferredOverBudget,
 	}, nil
 }
 

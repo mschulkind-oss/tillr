@@ -15,11 +15,13 @@ const DefaultAllowlistFile = "tools/gate-timing-declarations.json"
 
 // Policy holds the parsed optional test_budgets section of config/tillr/gate-policy.json.
 type Policy struct {
-	Present         bool
-	TopSlowestTests int
-	Checks          map[string]CheckBudget
-	Structural      StructuralPolicy
-	Drift           DriftPolicy
+	Present           bool
+	PreGateBudgetMS   *int64
+	PostMergePackages []string
+	TopSlowestTests   int
+	Checks            map[string]CheckBudget
+	Structural        StructuralPolicy
+	Drift             DriftPolicy
 }
 
 // CheckBudget holds advisory CPU and wall-clock targets for a check.
@@ -57,9 +59,10 @@ type ParallelTestsRule struct {
 
 // DriftPolicy configures asynchronous slow-check drift maintenance filing.
 type DriftPolicy struct {
-	FileMaintenanceItem bool
-	WindowRuns          int
-	MinOverTargetRuns   int
+	FileMaintenanceItem        bool
+	WindowRuns                 int
+	MinOverTargetRuns          int
+	ThrottleOverBudgetPackages bool
 }
 
 // DefaultAbsent returns the backward-compatible defaults when test_budgets is absent.
@@ -96,6 +99,22 @@ func defaultPresent() Policy {
 	p.Present = true
 	p.Structural.RequireParallelTests.Mode = "profile"
 	return p
+}
+
+// IsPostMergePackage reports whether importPath is explicitly marked post-merge.
+func (p Policy) IsPostMergePackage(importPath string) bool {
+	norm := strings.TrimSpace(importPath)
+	for _, entry := range p.PostMergePackages {
+		if entry == norm {
+			return true
+		}
+	}
+	return false
+}
+
+// PackageExceedsPreGateBudget reports whether cpuMS exceeds the configured pre_gate_budget_ms.
+func (p Policy) PackageExceedsPreGateBudget(cpuMS int64) bool {
+	return p.PreGateBudgetMS != nil && cpuMS > *p.PreGateBudgetMS
 }
 
 // ResolveCheck returns the effective CheckBudget for checkID, applying field-by-field
@@ -142,11 +161,44 @@ func ParseGatePolicyBytes(raw []byte, label string) (Policy, error) {
 	if err := json.Unmarshal(raw, &top); err != nil || top == nil {
 		return Policy{}, fmt.Errorf("gate policy %s must be a JSON object: %v", label, err)
 	}
+	var topPreGate *int64
+	if v, ok := top["pre_gate_budget_ms"]; ok {
+		n, err := parsePositiveInt64(v)
+		if err != nil {
+			return Policy{}, fmt.Errorf("gate policy %s: pre_gate_budget_ms=%s; want a positive integer", label, bytes.TrimSpace(v))
+		}
+		topPreGate = &n
+	}
+	var topPostMerge []string
+	if v, ok := top["post_merge_packages"]; ok {
+		pkgs, err := parseStringArray(v, label, "post_merge_packages")
+		if err != nil {
+			return Policy{}, err
+		}
+		topPostMerge = pkgs
+	}
 	tbRaw, ok := top["test_budgets"]
 	if !ok {
-		return DefaultAbsent(), nil
+		p := DefaultAbsent()
+		if topPreGate != nil {
+			p.PreGateBudgetMS = topPreGate
+		}
+		if topPostMerge != nil {
+			p.PostMergePackages = topPostMerge
+		}
+		return p, nil
 	}
-	return ParseRaw(tbRaw, label)
+	p, err := ParseRaw(tbRaw, label)
+	if err != nil {
+		return Policy{}, err
+	}
+	if p.PreGateBudgetMS == nil && topPreGate != nil {
+		p.PreGateBudgetMS = topPreGate
+	}
+	if p.PostMergePackages == nil && topPostMerge != nil {
+		p.PostMergePackages = topPostMerge
+	}
+	return p, nil
 }
 
 // ParseRaw parses the value of the "test_budgets" key.
@@ -164,6 +216,22 @@ func ParseRaw(raw json.RawMessage, label string) (Policy, error) {
 	}
 
 	p := defaultPresent()
+
+	if v, ok := obj["pre_gate_budget_ms"]; ok {
+		n, err := parsePositiveInt64(v)
+		if err != nil {
+			return Policy{}, fmt.Errorf("gate policy %s: test_budgets.pre_gate_budget_ms=%s; want a positive integer", label, bytes.TrimSpace(v))
+		}
+		p.PreGateBudgetMS = &n
+	}
+
+	if v, ok := obj["post_merge_packages"]; ok {
+		pkgs, err := parseStringArray(v, label, "test_budgets.post_merge_packages")
+		if err != nil {
+			return Policy{}, err
+		}
+		p.PostMergePackages = pkgs
+	}
 
 	if v, ok := obj["top_slowest_tests"]; ok {
 		n, err := parseInt64Strict(v)
@@ -398,6 +466,12 @@ func parseDrift(raw json.RawMessage, label string, def DriftPolicy) (DriftPolicy
 		}
 		out.MinOverTargetRuns = int(n)
 	}
+	if v, ok := obj["throttle_over_budget_packages"]; ok {
+		vt := bytes.TrimSpace(v)
+		if string(vt) == "null" || json.Unmarshal(vt, &out.ThrottleOverBudgetPackages) != nil {
+			return DriftPolicy{}, fmt.Errorf("gate policy %s: test_budgets.drift.throttle_over_budget_packages=%s; want a boolean", label, vt)
+		}
+	}
 	if out.MinOverTargetRuns > out.WindowRuns {
 		return DriftPolicy{}, fmt.Errorf("gate policy %s: test_budgets.drift.min_over_target_runs (%d) must be <= window_runs (%d)", label, out.MinOverTargetRuns, out.WindowRuns)
 	}
@@ -427,6 +501,29 @@ func parseMode(raw json.RawMessage, label, field string) (string, error) {
 	default:
 		return "", fmt.Errorf("gate policy %s: %s=%s; want off, profile, or block", label, field, bytes.TrimSpace(raw))
 	}
+}
+
+func parseStringArray(raw json.RawMessage, label, field string) ([]string, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if string(trimmed) == "null" {
+		return nil, fmt.Errorf("gate policy %s: %s=null; want a string array", label, field)
+	}
+	var rawList []json.RawMessage
+	if err := json.Unmarshal(trimmed, &rawList); err != nil {
+		return nil, fmt.Errorf("gate policy %s: %s=%s; want a string array", label, field, trimmed)
+	}
+	out := make([]string, 0, len(rawList))
+	for idx, elem := range rawList {
+		s, err := parseNonNullString(elem, label, fmt.Sprintf("%s[%d]", field, idx))
+		if err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(s) == "" {
+			return nil, fmt.Errorf("gate policy %s: %s[%d] must be non-empty", label, field, idx)
+		}
+		out = append(out, s)
+	}
+	return out, nil
 }
 
 func parseNonNullString(raw json.RawMessage, label, field string) (string, error) {

@@ -236,6 +236,12 @@ func Run(args []string) int {
 		fmt.Fprintf(os.Stderr, "go-affected: selection failed: %v\n", err)
 		return 1
 	}
+	if len(selection.DeferredOverBudget) > 0 {
+		fmt.Fprintf(os.Stderr, "go-affected: deferring over-budget packages (> pre_gate_budget_ms) to post-merge: %s\n", strings.Join(selection.DeferredOverBudget, ", "))
+	}
+	if len(selection.DeferredPostMerge) > 0 {
+		fmt.Fprintf(os.Stderr, "go-affected: keeping post-merge packages out of pre-merge gate: %s\n", strings.Join(selection.DeferredPostMerge, ", "))
+	}
 
 	if selectOnly {
 		out, err := json.MarshalIndent(selection, "", "  ")

@@ -93,6 +93,7 @@ const (
 	ReasonDesignDocMissing          = drainmodel.ReasonDesignDocMissing
 	ReasonTrunkBroken               = drainmodel.ReasonTrunkBroken
 	ReasonFixerPackageBusy          = drainmodel.ReasonFixerPackageBusy
+	ReasonOverBudgetThrottle        = drainmodel.ReasonOverBudgetThrottle
 	ReasonConflictFix               = drainmodel.ReasonConflictFix
 	ReasonConflictExhausted         = drainmodel.ReasonConflictExhausted
 	ReasonItemUnstagleable          = drainmodel.ReasonItemUnstagleable
