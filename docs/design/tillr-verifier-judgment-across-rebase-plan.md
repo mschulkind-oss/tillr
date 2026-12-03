@@ -1,8 +1,8 @@
 ---
 title: "Verifier Judgment Across a Clean Loop Rebase: Implementation Plan"
 status: accepted
-stage: DECIDED
-updated: 2026-11-30
+stage: BUILT
+updated: 2026-12-03
 planning-actions: none
 depends-on:
   - tillr-verifier-judgment-across-rebase.md
@@ -18,7 +18,7 @@ summary: >
 # Verifier Judgment Across a Clean Loop Rebase: Implementation Plan
 
 **Design:** [`tillr-verifier-judgment-across-rebase.md`](./tillr-verifier-judgment-across-rebase.md)
-**Design stamped at:** `0367bf406e0b21750e7227f9b8ea2eb5a0f5ce7c`
+**Design stamped at:** `79e73df0ba8223d9450561e8ec9e4c0fa00d556c`
 **Tree surveyed at:** `423d007a6c19` (2026-11-30)
 
 The task cuts, internal package placement, and migration details below implement [`tillr-verifier-judgment-across-rebase.md`](./tillr-verifier-judgment-across-rebase.md) ([`D-VJR1`](./tillr-verifier-judgment-across-rebase.md#D-VJR1) and [`D-VJR2`](./tillr-verifier-judgment-across-rebase.md#D-VJR2), designer's decisions from an operator request of 2026-11-30); the owner may overturn any of them, and zero open questions hold these tasks.

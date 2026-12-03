@@ -570,15 +570,19 @@ on that path. In the 24 hours before 6:40 AM US Eastern on 2026-11-30, the store
 `-fresh` verifier runs costing $43.53 and averaging 30.5 minutes (including `-fresh` runs started
 for other reasons; the re-judgment share is not separated).
 
-*Enforced by:* nothing.
+*Enforced by:* `d90a0b77` (`RebasePreservesTree` and `InferPreUpgradeJudgedBase` in
+[`tools/tillr-drain/internal/joinmerge/rebase_preserves.go`](../../tools/tillr-drain/internal/joinmerge/rebase_preserves.go)
+with tests in [`rebase_preserves_test.go`](../../tools/tillr-drain/internal/joinmerge/rebase_preserves_test.go))
+and `d24bb8f0` (`JudgeReceipt.JudgedBase`, Git run pins, completed-receipt carry-over in
+`Loop.judgeCandidate` including `repairMirrorOnlyConflict` and `candidateReviewBackendHold` in
+[`settle_judge.go`](../../tools/tillr-drain/drain/settle_judge.go), and `RebasePreservesTree`
+enforcement in `Loop.checkJudgeForLanding`, `bindSavedJudge`, and `Loop.recordLandedJudge`
+including `recoverJudgePublication`, in [`judge.go`](../../tools/tillr-drain/drain/judge.go),
+[`judge_landing.go`](../../tools/tillr-drain/drain/judge_landing.go),
+[`trunk_repair.go`](../../tools/tillr-drain/drain/trunk_repair.go), and
+[`trunk_repair_test.go`](../../tools/tillr-drain/drain/trunk_repair_test.go)).
 
-*Not enforced:* `Loop.judgeCandidate` in [`judge.go`](../../tools/tillr-drain/drain/judge.go)
-discards a completed passing `JudgeReceipt` whenever `c.RebasedFromHead != ""` and
-`receipt.Options.Head == c.RebasedFromHead && receipt.Options.Head != workerHead`, starting a
-`-fresh` verifier run, and `rg -n 'JudgedBase|RebasePreservesTree' tools/` returns nothing. The
-design and its two testable build slices (`Task s1` and `Task s2`) are in
-[`tillr-verifier-judgment-across-rebase.md`](./tillr-verifier-judgment-across-rebase.md) and
-[`tillr-verifier-judgment-across-rebase-plan.md`](./tillr-verifier-judgment-across-rebase-plan.md).
+*Not enforced:* none.
 
 *Scope:* **not lander-scoped.** It binds `tillr-drain`'s pre-gate rebase, verify, pre-landing, and
 landing-verdict publication steps; `tillr-land` continues to enforce `gate.verdict` on
