@@ -2191,7 +2191,7 @@ const DesignOpenQuestionRule = "Open-question gate (§2.2a): zero open questions
 
 // DesignCompanionPlanRule enforces docs/reference/operating-rulings.md §2.4 (companion
 // plans are general advice, updated in place without blob-SHA restamping) in design-seat briefs.
-const DesignCompanionPlanRule = "Companion plans (`<topic>-plan.md`) are general advice (§2.4): whenever you edit a design document and a companion `<topic>-plan.md` exists, update the companion plan in the same commit when requirements, decisions, or task scope changed (no `**Design stamped at:**` blob-SHA stamp is required; leave the `plan` seat as the last defense on plan quality)."
+const DesignCompanionPlanRule = "Companion plans (`<topic>-plan.md`) are general advice (§2.4): whenever you edit a design document and a companion `<topic>-plan.md` exists, update the companion plan in the same commit when requirements, decisions, or task scope changed (no `**Design stamped at:**` blob stamp is required; leave the `plan` seat as the last defense on plan quality)."
 
 // DesignDecisionRule instructs the build seat, on its first turn, to check the governing
 // design decisions and to hand a design change it needs to the design seat (D-PSS2).
