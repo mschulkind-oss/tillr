@@ -50,9 +50,9 @@ func TestNarrowedSyncPlacesBesideSourceWhoseNeighborSharesItsKey(t *testing.T) {
 	if !reflect.DeepEqual(preview.Placed, written.Placed) {
 		t.Fatalf("preview %v, written %v", preview.Placed, written.Placed)
 	}
-	assertFromOrder(t, s, "item-source,item-first,item-second,item-tie,item-out")
-	if column(t, s, `SELECT rank FROM items WHERE item_id='item-out'`) != "c" || column(t, s, `SELECT rank FROM items WHERE item_id='item-source'`) != "aa" {
-		t.Fatal("placement changed a rank outside the tied items after the insertion point")
+	assertFromOrder(t, s, "item-out,item-source,item-first,item-second,item-tie")
+	if column(t, s, `SELECT rank FROM items WHERE item_id='item-out'`) != "c" || column(t, s, `SELECT rank FROM items WHERE item_id='item-source'`) != "r-00010" {
+		t.Fatal("placement changed unread rank or failed to assign roadmap rank")
 	}
 }
 

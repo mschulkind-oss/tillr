@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -100,12 +99,7 @@ func TestPlaceHTTPReadOnlyAndValidation(t *testing.T) {
 	}
 }
 func TestPlaceHTTPRunsTheItemCommand(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "tillr-item")
-	cmd := exec.Command("go", "build", "-o", bin, ".")
-	cmd.Dir = "../tillr-item"
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("%v %s", err, out)
-	}
+	bin := builtItemBinary(t)
 	_, srv := placeServer(t, true, bin)
 	for _, body := range []string{`{"to":"first"}`, `{"to":"last"}`, `{"before":"item-seed-02"}`, `{"after":"item-seed-02"}`} {
 		status, data := postPlace(t, srv, "/api/v1/items/item-seed-06/place", body, "application/json; charset=utf-8", "http://localhost:4318")
@@ -130,5 +124,16 @@ func TestPlaceHTTPRunsTheItemCommand(t *testing.T) {
 	status, data := postPlace(t, unavailable, "/api/v1/items/item-seed-06/place", `{"to":"first"}`, "application/json", "")
 	if status != 503 || data["error"].(map[string]any)["code"] != "writer-unavailable" {
 		t.Fatalf("%d %v", status, data)
+	}
+
+	// Roadmap-governed item is refused with 409 roadmap-governed naming the roadmap file.
+	h, srv2 := placeServer(t, true, bin)
+	h.exec(`ALTER TABLE items ADD COLUMN roadmap_file TEXT NOT NULL DEFAULT ''`)
+	h.exec(`ALTER TABLE items ADD COLUMN rank_before TEXT NOT NULL DEFAULT ''`)
+	h.exec(`UPDATE items SET roadmap_file='docs/tillr/roadmap.md' WHERE item_id='item-seed-06'`)
+	status, data = postPlace(t, srv2, "/api/v1/items/item-seed-06/place", `{"to":"first"}`, "application/json", "")
+	errObj, _ := data["error"].(map[string]any)
+	if status != 409 || errObj["code"] != "roadmap-governed" || !strings.Contains(errObj["message"].(string), "docs/tillr/roadmap.md") {
+		t.Fatalf("expected 409 roadmap-governed naming docs/tillr/roadmap.md, got %d %v", status, data)
 	}
 }

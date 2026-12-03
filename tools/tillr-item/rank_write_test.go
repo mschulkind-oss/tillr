@@ -226,3 +226,49 @@ func TestRankRefusesMissingItemAndInvalidToken(t *testing.T) {
 		t.Fatalf("refused rank appended %d events", n)
 	}
 }
+
+func TestRankRefusesRoadmapItemAndSupportsBeforeAnchor(t *testing.T) {
+	db := filepath.Join(scratch(t, "rank-roadmap"), "board.sqlite3")
+	roadmapItem := base("item-rm", "Roadmap item")
+	roadmapItem.State = "in-queue"
+	roadmapItem.Rank = "r-00010"
+	if code, out := apply(t, db, envelope(t, "item.record", "item-rm", roadmapItem)); code != 0 {
+		t.Fatalf("apply roadmap item: %d %s", code, out)
+	}
+	conn, err := sql.Open("sqlite", db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(`UPDATE items SET roadmap_file = 'docs/tillr/roadmap.md' WHERE item_id = 'item-rm'`); err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	reqItem := base("item-req", "Request item")
+	reqItem.State = "in-queue"
+	reqItem.Rank = "z-0001"
+	if code, out := apply(t, db, envelope(t, "item.record", "item-req", reqItem)); code != 0 {
+		t.Fatalf("apply request item: %d %s", code, out)
+	}
+
+	code, out := rank(t, db, "item-rm", "0001")
+	if code != 1 {
+		t.Fatalf("expected refusal ranking roadmap item, got %d: %s", code, out)
+	}
+	dec := decode(t, out)
+	if dec.Payload.Rule != "roadmap-governed" || !strings.Contains(dec.Payload.Reason, "docs/tillr/roadmap.md") {
+		t.Fatalf("unexpected refusal: %+v", dec.Payload)
+	}
+
+	code, out = run(t, "rank", "--store", db, "--item", "item-req", "--before", "item-rm", "--now", "2026-12-03T12:00:00Z")
+	if code != 0 {
+		t.Fatalf("rank --before failed: %d: %s", code, out)
+	}
+	rows := rankStoredRows(t, db, `SELECT rank, rank_before FROM items WHERE item_id = ?`, "item-req")
+	if len(rows) != 1 || rows[0]["rank_before"] != "item-rm" {
+		t.Fatalf("expected rank_before=item-rm, got %v", rows)
+	}
+	gotRank, _ := rows[0]["rank"].(string)
+	if gotRank <= "r-" || gotRank >= "r-00010" {
+		t.Fatalf("anchored rank %q not between r- and r-00010", gotRank)
+	}
+}

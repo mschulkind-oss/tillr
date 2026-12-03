@@ -498,6 +498,8 @@ func readStoredItem(r *store.Reader, id string) (itemPayload, time.Time, error) 
 		"lifecycle_reason": &payload.LifecycleReason,
 		"lifecycle_by":     &payload.LifecycleBy,
 		"resolves_via":     &payload.ResolvesVia,
+		"roadmap_file":     &payload.RoadmapFile,
+		"rank_before":      &payload.RankBefore,
 	} {
 		var present bool
 		if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = ?)`, column).Scan(&present); err != nil {

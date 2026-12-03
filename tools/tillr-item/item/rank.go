@@ -22,16 +22,22 @@ func SetRank(ctx context.Context, tx *store.Tx, itemID, rank string, at time.Tim
 	if err != nil {
 		return record.Envelope{}, err
 	}
+	if payload.RoadmapFile != "" {
+		return record.Envelope{}, Rejectionf("roadmap-governed", itemID,
+			"item %q is governed by roadmap %s: reorder %s and run sync instead of ranking it manually",
+			itemID, payload.RoadmapFile, payload.RoadmapFile)
+	}
 	if err := checkRank(itemID, rank); err != nil {
 		return record.Envelope{}, err
 	}
-	if payload.Rank == rank {
+	if payload.Rank == rank && payload.RankBefore == "" {
 		return envelopeOf(RecordKind, "item-"+itemID, storedAt, payload)
 	}
-	if _, err := tx.Exec(`UPDATE items SET rank = ?, updated_at = ? WHERE item_id = ?`, rank, at.UnixMilli(), itemID); err != nil {
+	if _, err := tx.Exec(`UPDATE items SET rank = ?, rank_before = '', updated_at = ? WHERE item_id = ?`, rank, at.UnixMilli(), itemID); err != nil {
 		return record.Envelope{}, Internalf("ranking item %q: %v", itemID, err)
 	}
 	payload.Rank = rank
+	payload.RankBefore = ""
 	payload.UpdatedAt = at.UTC().Format(time.RFC3339)
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -46,6 +52,90 @@ func SetRank(ctx context.Context, tx *store.Tx, itemID, rank string, at time.Tim
 	}
 	payload.EventSeq = seq
 	return envelopeOf(RecordKind, "item-"+itemID, at, payload)
+}
+
+// SetRankBefore places an existing non-roadmap item immediately before targetID.
+// When targetID is roadmap-backed, rank_before is recorded so subsequent syncs keep
+// the item ahead of targetID if the roadmap reorders.
+func SetRankBefore(ctx context.Context, tx *store.Tx, itemID, targetID string, at time.Time) (record.Envelope, error) {
+	if itemID == "" || targetID == "" {
+		return record.Envelope{}, Usagef("rank --before needs --item <id> and --before <target-id>")
+	}
+	if itemID == targetID {
+		return record.Envelope{}, Usagef("cannot rank item %q before itself", itemID)
+	}
+	payload, storedAt, err := readStoredItem(tx.Reader(), itemID)
+	if err != nil {
+		return record.Envelope{}, err
+	}
+	if payload.RoadmapFile != "" {
+		return record.Envelope{}, Rejectionf("roadmap-governed", itemID,
+			"item %q is governed by roadmap %s: reorder %s and run sync instead of ranking it manually",
+			itemID, payload.RoadmapFile, payload.RoadmapFile)
+	}
+	target, _, err := readStoredItem(tx.Reader(), targetID)
+	if err != nil {
+		return record.Envelope{}, err
+	}
+	if !InOrder(target.State) || target.Rank == "" {
+		return record.Envelope{}, Rejectionf("not-in-order", targetID, "item %q is terminal or parked", targetID)
+	}
+	prevRank, err := prevOrderedRank(tx.Reader(), itemID, target.Rank)
+	if err != nil {
+		return record.Envelope{}, err
+	}
+	if strings.HasPrefix(target.Rank, "r-") && prevRank < "r-" {
+		prevRank = "r-"
+	}
+	newRank, ok := betweenKeys(prevRank, target.Rank)
+	if !ok {
+		return record.Envelope{}, Internalf("no sparse rank key available between %q and %q", prevRank, target.Rank)
+	}
+	anchor := ""
+	if target.RoadmapFile != "" {
+		anchor = targetID
+	}
+	if payload.Rank == newRank && payload.RankBefore == anchor {
+		return envelopeOf(RecordKind, "item-"+itemID, storedAt, payload)
+	}
+	if _, err := tx.Exec(`UPDATE items SET rank = ?, rank_before = ?, updated_at = ? WHERE item_id = ?`, newRank, anchor, at.UnixMilli(), itemID); err != nil {
+		return record.Envelope{}, Internalf("ranking item %q: %v", itemID, err)
+	}
+	payload.Rank = newRank
+	payload.RankBefore = anchor
+	payload.UpdatedAt = at.UTC().Format(time.RFC3339)
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return record.Envelope{}, Internalf("encoding the rank update: %v", err)
+	}
+	seq, err := tx.Append(event.Event{Kind: UpdateKind, ObjectType: "item", ObjectID: &payload.ItemID, Payload: body, At: at})
+	if err != nil {
+		return record.Envelope{}, Internalf("appending the rank update: %v", err)
+	}
+	if _, err := tx.Exec(`UPDATE items SET event_seq = ? WHERE item_id = ?`, seq, itemID); err != nil {
+		return record.Envelope{}, Internalf("recording the event sequence: %v", err)
+	}
+	payload.EventSeq = seq
+	return envelopeOf(RecordKind, "item-"+itemID, at, payload)
+}
+
+func prevOrderedRank(r *store.Reader, excludeID, beforeRank string) (string, error) {
+	rows, err := r.Query(`SELECT item_id, rank, state FROM items WHERE item_id != ? AND rank != '' AND rank < ?`, excludeID, beforeRank)
+	if err != nil {
+		return "", Internalf("reading item ranks: %v", err)
+	}
+	defer rows.Close()
+	prev := ""
+	for rows.Next() {
+		var id, rank, state string
+		if err := rows.Scan(&id, &rank, &state); err != nil {
+			return "", Internalf("scanning item rank: %v", err)
+		}
+		if InOrder(state) && rank > prev {
+			prev = rank
+		}
+	}
+	return prev, rows.Err()
 }
 
 // RankAlphabet is the character set a rank is spelled in, listed in the order string
@@ -68,14 +158,16 @@ const RankAlphabet = "0123456789abcdefghijklmnopqrstuvwxyz"
 // one, so a rank carrying one would take a place in the queue that no rank in the alphabet
 // describes. An empty rank is not a rank at all — it is the unranked item, which sorts
 // after every ranked one — so it is legal.
+const validRankChars = "-" + RankAlphabet
+
 func checkRank(itemID, rank string) error {
 	for offset, character := range rank {
-		if strings.ContainsRune(RankAlphabet, character) {
+		if strings.ContainsRune(validRankChars, character) {
 			continue
 		}
 		return Rejectionf("rank-alphabet", itemID,
 			"rank %q carries %q at offset %d: a rank is a string over %q, the alphabet the queue's ranks are compared in",
-			rank, string(character), offset, RankAlphabet)
+			rank, string(character), offset, validRankChars)
 	}
 	return nil
 }

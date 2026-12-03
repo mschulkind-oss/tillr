@@ -126,6 +126,7 @@ item-face idea faces/idea.json
 item-place idea-words places/idea-words.txt
 item-rejection-rule unknown-item
 item-rejection-rule not-in-order
+item-rejection-rule roadmap-governed
 item-rejection-rule store-busy
 item-rejection-rule words-empty
 item-rejection-rule words-not-text

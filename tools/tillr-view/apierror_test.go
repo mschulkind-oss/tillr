@@ -24,7 +24,7 @@ import (
 var allErrorCodes = []string{
 	codeWordsEmpty, codeWordsNotText, codeWordsTooLarge, codeIntakeNotConfigured, codeIntakeStoreFailed,
 	codeReadOnly, codeOriginRefused, codeContentType, codeTooLarge, codeBadRequest,
-	codeUnknownItem, codeNotInOrder, codeStoreBusy, codeWriterUnavailable,
+	codeUnknownItem, codeNotInOrder, codeRoadmapGoverned, codeStoreBusy, codeWriterUnavailable,
 	codeStoreAbsent,
 	codeStoreUnreadable,
 	codeSchemaTooNew,

@@ -30,14 +30,15 @@ type companionResult struct {
 	skippedSketch int
 	// waits maps every task's item id to its plan-declared waits; a task that waits on
 	// nothing is present with no refs, which releases it from the whole-document hold.
-	waits map[string][]QuestionRef
+	waits         map[string][]QuestionRef
+	tasksByParent map[string][]string
 }
 
 // planCompanionPlans reads the DECIDED companion plan of every outstanding routed design
 // and plans the items its tasks declare. A plan with a finding writes nothing.
 // declared names the ids document blocks already declare.
 func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index vantage.VantageIndex, held map[string]storedState, d definition.Definition, finished func(string) bool, declared map[string]bool) (companionResult, error) {
-	out := companionResult{waits: map[string][]QuestionRef{}}
+	out := companionResult{waits: map[string][]QuestionRef{}, tasksByParent: map[string][]string{}}
 	var plans []companionPlan
 	for _, planPath := range companionCandidates(rd, held, finished) {
 		parent := companionParentPath(planPath)
@@ -170,6 +171,7 @@ func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index v
 		parent, t := pt.parent, pt.task
 		id := t.payload.ItemID
 		out.ids = append(out.ids, id)
+		out.tasksByParent[parent] = append(out.tasksByParent[parent], id)
 		parkedOnly := rd.parkedLinked[parent] && !rd.spineLinked[parent]
 		desired := t.payload
 		st, exists := held[id]

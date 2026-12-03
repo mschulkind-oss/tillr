@@ -2,10 +2,16 @@
 package item
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"path"
 	"sort"
 	"strings"
+	"time"
+
+	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 // A roadmap is a tracked docs/**/roadmap.md in the sync input, not a fixed inventory.
@@ -178,4 +184,326 @@ func appendKeys(last string, n int) []string {
 		keys[i] = last + "m" + string(digits)
 	}
 	return keys
+}
+
+type roadmapRankPlan struct {
+	ranks         map[string]string // active in-order roadmap item_id -> r-00010, r-00020, ...
+	governingFile map[string]string // roadmap-backed item_id -> governing roadmap file path
+	orderedIDs    []string          // active in-order roadmap item IDs in interleaved top-to-bottom order
+}
+
+func planRoadmapRanks(
+	in SyncInput,
+	docs []SyncDocument,
+	blocks []syncBlock,
+	dm designMirrorPlan,
+	held map[string]storedState,
+	parking map[string]bool,
+	payloadStates map[string]string,
+) roadmapRankPlan {
+	out := roadmapRankPlan{
+		ranks:         map[string]string{},
+		governingFile: map[string]string{},
+	}
+	if len(in.Roadmaps) == 0 {
+		return out
+	}
+
+	sortedDocs := append([]SyncDocument(nil), docs...)
+	sort.SliceStable(sortedDocs, func(i, j int) bool {
+		position := func(file string) int {
+			for n, p := range in.Roadmaps {
+				if p == file {
+					return n
+				}
+			}
+			return len(in.Roadmaps)
+		}
+		if a, b := position(sortedDocs[i].Path), position(sortedDocs[j].Path); a != b {
+			return a < b
+		}
+		return sortedDocs[i].Path < sortedDocs[j].Path
+	})
+
+	blocksByFile := map[string][]syncBlock{}
+	for _, b := range blocks {
+		blocksByFile[b.file] = append(blocksByFile[b.file], b)
+	}
+	designByTarget := map[string]string{}
+	for _, e := range dm.entries {
+		if !e.parkedOnly {
+			designByTarget[e.target] = e.id
+		} else if designByTarget[e.target] == "" {
+			designByTarget[e.target] = e.id
+		}
+	}
+
+	claimed := map[string]bool{}
+	var roadmaps [][][]string
+	for _, d := range sortedDocs {
+		if !isRoadmap(d.Path, in.Roadmaps) {
+			continue
+		}
+		var entries [][]string
+		roadmapSections(d, func(line int, text string, parked, excluded bool) {
+			if excluded {
+				return
+			}
+			if parked {
+				for _, b := range blocksByFile[d.Path] {
+					if b.line == line && out.governingFile[b.payload.ItemID] == "" {
+						out.governingFile[b.payload.ItemID] = d.Path
+					}
+				}
+				for _, m := range linkWithTitle.FindAllStringSubmatch(text, -1) {
+					if isReferenceLinkTitle(m) {
+						continue
+					}
+					target := roadmapLink(d.Path, m[1])
+					if target == "" || isRoadmap(target) || isRoadmap(target, in.Roadmaps) {
+						continue
+					}
+					for _, b := range blocksByFile[target] {
+						if out.governingFile[b.payload.ItemID] == "" {
+							out.governingFile[b.payload.ItemID] = d.Path
+						}
+					}
+					if id := designByTarget[target]; id != "" && out.governingFile[id] == "" {
+						out.governingFile[id] = d.Path
+					}
+					for _, tid := range dm.companion.tasksByParent[target] {
+						if out.governingFile[tid] == "" {
+							out.governingFile[tid] = d.Path
+						}
+					}
+				}
+				return
+			}
+
+			for _, b := range blocksByFile[d.Path] {
+				if b.line == line {
+					id := b.payload.ItemID
+					if out.governingFile[id] == "" {
+						out.governingFile[id] = d.Path
+					}
+					entries = append(entries, []string{id})
+				}
+			}
+			for _, m := range linkWithTitle.FindAllStringSubmatch(text, -1) {
+				if isReferenceLinkTitle(m) {
+					continue
+				}
+				target := roadmapLink(d.Path, m[1])
+				if target == "" || isRoadmap(target) || isRoadmap(target, in.Roadmaps) {
+					continue
+				}
+				if claimed[target] {
+					continue
+				}
+				var entry []string
+				if len(blocksByFile[target]) > 0 {
+					claimed[target] = true
+					for _, b := range blocksByFile[target] {
+						id := b.payload.ItemID
+						if out.governingFile[id] == "" {
+							out.governingFile[id] = d.Path
+						}
+						entry = append(entry, id)
+					}
+				}
+				if id := designByTarget[target]; id != "" {
+					claimed[target] = true
+					if out.governingFile[id] == "" {
+						out.governingFile[id] = d.Path
+					}
+					entry = append(entry, id)
+					for _, tid := range dm.companion.tasksByParent[target] {
+						if out.governingFile[tid] == "" {
+							out.governingFile[tid] = d.Path
+						}
+						entry = append(entry, tid)
+					}
+				}
+				if len(entry) > 0 {
+					entries = append(entries, entry)
+				}
+			}
+		})
+		roadmaps = append(roadmaps, entries)
+	}
+
+	seen := map[string]bool{}
+	var interleaved []string
+	for i := 0; ; i++ {
+		any := false
+		for _, entries := range roadmaps {
+			if i < len(entries) {
+				any = true
+				for _, id := range entries[i] {
+					if !seen[id] {
+						seen[id] = true
+						interleaved = append(interleaved, id)
+					}
+				}
+			}
+		}
+		if !any {
+			break
+		}
+	}
+
+	for _, id := range interleaved {
+		state := payloadStates[id]
+		if state == "" {
+			if st, ok := held[id]; ok {
+				state = st.state
+			}
+		}
+		if InOrder(state) && !parking[id] {
+			out.orderedIDs = append(out.orderedIDs, id)
+		}
+	}
+	for i, id := range out.orderedIDs {
+		out.ranks[id] = fmt.Sprintf("r-%05d", (i+1)*10)
+	}
+	return out
+}
+
+func setRoadmapRankAndFile(ctx context.Context, tx *store.Tx, itemID, rank, roadmapFile string, at time.Time) (bool, error) {
+	payload, _, err := readStoredItem(tx.Reader(), itemID)
+	if err != nil {
+		return false, err
+	}
+	if payload.Rank == rank && payload.RoadmapFile == roadmapFile {
+		return false, nil
+	}
+	if payload.Rank == rank {
+		if _, err := tx.Exec(`UPDATE items SET roadmap_file = ? WHERE item_id = ?`, roadmapFile, itemID); err != nil {
+			return false, Internalf("recording roadmap_file for %q: %v", itemID, err)
+		}
+		return false, nil
+	}
+	if _, err := tx.Exec(`UPDATE items SET rank = ?, roadmap_file = ?, updated_at = ? WHERE item_id = ?`, rank, roadmapFile, at.UnixMilli(), itemID); err != nil {
+		return false, Internalf("updating roadmap rank for %q: %v", itemID, err)
+	}
+	payload.Rank = rank
+	payload.RoadmapFile = roadmapFile
+	payload.UpdatedAt = at.UTC().Format(time.RFC3339)
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return false, Internalf("encoding roadmap rank update: %v", err)
+	}
+	seq, err := tx.Append(event.Event{Kind: UpdateKind, ObjectType: "item", ObjectID: &payload.ItemID, Payload: body, At: at})
+	if err != nil {
+		return false, Internalf("appending roadmap rank update: %v", err)
+	}
+	if _, err := tx.Exec(`UPDATE items SET event_seq = ? WHERE item_id = ?`, seq, itemID); err != nil {
+		return false, Internalf("recording event sequence for %q: %v", itemID, err)
+	}
+	return true, nil
+}
+
+func recomputeAnchoredRanks(ctx context.Context, tx *store.Tx, at time.Time, report *SyncReport) error {
+	rows, err := tx.Reader().Query(
+		`SELECT item_id, rank, state, rank_before
+		   FROM items
+		  WHERE rank_before != '' AND roadmap_file = ''
+		  ORDER BY CASE WHEN rank = '' THEN 1 ELSE 0 END, rank, item_id`)
+	if err != nil {
+		return Internalf("reading anchored items: %v", err)
+	}
+	type anchoredItem struct {
+		id, rank, state, target string
+	}
+	var anchored []anchoredItem
+	for rows.Next() {
+		var a anchoredItem
+		if err := rows.Scan(&a.id, &a.rank, &a.state, &a.target); err != nil {
+			rows.Close()
+			return Internalf("scanning anchored item: %v", err)
+		}
+		anchored = append(anchored, a)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	if len(anchored) == 0 {
+		return nil
+	}
+
+	lastForTarget := map[string]string{}
+	for _, a := range anchored {
+		if !InOrder(a.state) {
+			continue
+		}
+		var targetRank, targetState string
+		err := tx.Reader().QueryRow(`SELECT rank, state FROM items WHERE item_id = ?`, a.target).Scan(&targetRank, &targetState)
+		if err != nil || !InOrder(targetState) || targetRank == "" {
+			// Target is missing, parked, or finished: keep last key.
+			continue
+		}
+		lo, ok := lastForTarget[a.target]
+		if !ok {
+			prevRows, err := tx.Reader().Query(
+				`SELECT rank, state FROM items
+				  WHERE item_id != ? AND rank_before != ? AND rank != '' AND rank < ?`,
+				a.id, a.target, targetRank)
+			if err != nil {
+				return Internalf("reading preceding ranks for %q: %v", a.target, err)
+			}
+			for prevRows.Next() {
+				var r, st string
+				if err := prevRows.Scan(&r, &st); err != nil {
+					prevRows.Close()
+					return err
+				}
+				if InOrder(st) && r > lo {
+					lo = r
+				}
+			}
+			if err := prevRows.Err(); err != nil {
+				prevRows.Close()
+				return err
+			}
+			prevRows.Close()
+			if strings.HasPrefix(targetRank, "r-") && lo < "r-" {
+				lo = "r-"
+			}
+		}
+		if a.rank != "" && a.rank > lo && a.rank < targetRank {
+			lastForTarget[a.target] = a.rank
+			continue
+		}
+		newRank, ok := betweenKeys(lo, targetRank)
+		if !ok {
+			return Internalf("no sparse rank key available between %q and %q for anchored item %q", lo, targetRank, a.id)
+		}
+		payload, _, err := readStoredItem(tx.Reader(), a.id)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET rank = ?, updated_at = ? WHERE item_id = ?`, newRank, at.UnixMilli(), a.id); err != nil {
+			return Internalf("updating anchored rank for %q: %v", a.id, err)
+		}
+		payload.Rank = newRank
+		payload.UpdatedAt = at.UTC().Format(time.RFC3339)
+		body, err := json.Marshal(payload)
+		if err != nil {
+			return Internalf("encoding anchored rank update: %v", err)
+		}
+		seq, err := tx.Append(event.Event{Kind: UpdateKind, ObjectType: "item", ObjectID: &payload.ItemID, Payload: body, At: at})
+		if err != nil {
+			return Internalf("appending anchored rank update: %v", err)
+		}
+		if _, err := tx.Exec(`UPDATE items SET event_seq = ? WHERE item_id = ?`, seq, a.id); err != nil {
+			return Internalf("recording event sequence for %q: %v", a.id, err)
+		}
+		lastForTarget[a.target] = newRank
+		if !containsID(report.Updated, a.id) {
+			report.Updated = append(report.Updated, a.id)
+		}
+	}
+	return nil
 }

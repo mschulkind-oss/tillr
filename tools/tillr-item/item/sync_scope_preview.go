@@ -27,16 +27,25 @@ func previewScopedRanks(plan syncPlan, held []orderedItem, writes []fileWrites, 
 		if v.rank > last {
 			last = v.rank
 		}
-		if InOrder(v.state) && v.rank == "" && !parking[v.id] && plan.allowed[v.id] {
+		if len(plan.roadmap.ranks) == 0 && InOrder(v.state) && v.rank == "" && !parking[v.id] && plan.allowed[v.id] {
 			missing = append(missing, v.id)
 		}
 	}
-	keys := appendKeys(last, len(missing))
-	for i, id := range missing {
-		v := all[id]
-		v.rank = keys[i]
-		all[id] = v
-		last = keys[i]
+	if len(plan.roadmap.ranks) == 0 {
+		keys := appendKeys(last, len(missing))
+		for i, id := range missing {
+			v := all[id]
+			v.rank = keys[i]
+			all[id] = v
+			last = keys[i]
+		}
+	} else {
+		for id, rr := range plan.roadmap.ranks {
+			if v, ok := all[id]; ok {
+				v.rank = rr
+				all[id] = v
+			}
+		}
 	}
 	needs := map[string]bool{}
 	for _, fw := range plan.writes {
@@ -46,11 +55,11 @@ func previewScopedRanks(plan syncPlan, held []orderedItem, writes []fileWrites, 
 	}
 	appended := []string{}
 	for _, p := range plan.placements {
-		if needs[p.id] {
+		if needs[p.id] && plan.roadmap.ranks[p.id] == "" {
 			appended = append(appended, p.id)
 		}
 	}
-	keys = appendKeys(last, len(appended))
+	keys := appendKeys(last, len(appended))
 	appendRank := map[string]string{}
 	for i, id := range appended {
 		appendRank[id] = keys[i]
@@ -58,7 +67,9 @@ func previewScopedRanks(plan syncPlan, held []orderedItem, writes []fileWrites, 
 	for _, fw := range writes {
 		for _, p := range fw.payloads {
 			rank := p.Rank
-			if rank == "" && InOrder(p.State) {
+			if rr := plan.roadmap.ranks[p.ItemID]; rr != "" {
+				rank = rr
+			} else if rank == "" && InOrder(p.State) {
 				rank = all[p.ItemID].rank
 				if rank == "" {
 					rank = appendRank[p.ItemID]

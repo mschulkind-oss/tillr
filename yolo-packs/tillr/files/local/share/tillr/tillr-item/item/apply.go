@@ -65,7 +65,9 @@ type itemPayload struct {
 	// RankAlphabet (rank.go), compared as a plain string. Empty is unranked — an item the
 	// queue sorts after every ranked one — and an edit replaces the value like every other
 	// field, so a record that states no rank stores the item unranked.
-	Rank string `json:"rank"`
+	Rank        string `json:"rank"`
+	RoadmapFile string `json:"roadmap_file,omitempty"`
+	RankBefore  string `json:"rank_before,omitempty"`
 	// Place is show's 1-based queue position, accepted on apply for round-trip
 	// compatibility and ignored on write.
 	Place int `json:"place,omitempty"`
@@ -460,18 +462,18 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 		return record.Envelope{}, err
 	}
 	if _, err := tx.Exec(
-		`INSERT INTO items (item_id, title, kind, body_ref, task, state, design_doc, updated_at, allowed_paths, rank, seat, prose, workflow, workflow_args, judge_mode, intake_source, express, exclusive, due_at, recur_interval_ms)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO items (item_id, title, kind, body_ref, task, state, design_doc, updated_at, allowed_paths, rank, roadmap_file, rank_before, seat, prose, workflow, workflow_args, judge_mode, intake_source, express, exclusive, due_at, recur_interval_ms)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(item_id) DO UPDATE SET
 		   title = excluded.title, kind = excluded.kind, body_ref = excluded.body_ref, task = excluded.task, state = excluded.state,
 		   design_doc = excluded.design_doc, updated_at = excluded.updated_at,
-		   allowed_paths = excluded.allowed_paths, rank = excluded.rank, seat = excluded.seat, prose = excluded.prose, workflow = excluded.workflow, workflow_args = excluded.workflow_args, judge_mode = excluded.judge_mode, intake_source = items.intake_source, express = excluded.express, exclusive = excluded.exclusive,
+		   allowed_paths = excluded.allowed_paths, rank = excluded.rank, roadmap_file = excluded.roadmap_file, rank_before = excluded.rank_before, seat = excluded.seat, prose = excluded.prose, workflow = excluded.workflow, workflow_args = excluded.workflow_args, judge_mode = excluded.judge_mode, intake_source = items.intake_source, express = excluded.express, exclusive = excluded.exclusive,
 		   due_at = excluded.due_at, recur_interval_ms = excluded.recur_interval_ms,
 		   waiting_on = CASE WHEN excluded.state IN (?, ?) THEN items.waiting_on ELSE '' END,
 		   underlying_state = CASE WHEN excluded.state IN (?, ?) THEN items.underlying_state ELSE '' END,
 		   lifecycle_reason = ?, lifecycle_by = ?, resolves_via = ?`,
 		payload.ItemID, payload.Title, payload.Kind, payload.BodyRef, payload.Task, payload.State, payload.DesignDoc, env.CreatedAt.UnixMilli(),
-		allowedPaths, payload.Rank, payload.Seat, payload.Prose, payload.Workflow, workflowArgs, payload.JudgeMode, payload.IntakeSource, payload.Express, payload.Exclusive,
+		allowedPaths, payload.Rank, payload.RoadmapFile, payload.RankBefore, payload.Seat, payload.Prose, payload.Workflow, workflowArgs, payload.JudgeMode, payload.IntakeSource, payload.Express, payload.Exclusive,
 		nullableInt64(payload.DueAt), nullableInt64(payload.RecurIntervalMs),
 		lc.Blocked, lc.Closed, lc.Blocked, lc.Closed, payload.LifecycleReason, payload.LifecycleBy, payload.ResolvesVia,
 	); err != nil {

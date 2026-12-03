@@ -97,6 +97,15 @@ func PlaceWhy(ctx context.Context, tx *store.Tx, id string, d Destination, at ti
 	if err := check(id); err != nil {
 		return record.Envelope{}, err
 	}
+	storedTarget, _, err := readStoredItem(tx.Reader(), id)
+	if err != nil {
+		return record.Envelope{}, err
+	}
+	if storedTarget.RoadmapFile != "" {
+		return record.Envelope{}, Rejectionf("roadmap-governed", id,
+			"item %q is governed by roadmap %s: reorder %s and run sync instead of moving it manually",
+			id, storedTarget.RoadmapFile, storedTarget.RoadmapFile)
+	}
 	neighbour := d.Before
 	if d.After != "" {
 		neighbour = d.After
@@ -104,6 +113,16 @@ func PlaceWhy(ctx context.Context, tx *store.Tx, id string, d Destination, at ti
 	if neighbour != "" {
 		if err := check(neighbour); err != nil {
 			return record.Envelope{}, err
+		}
+	}
+	anchor := ""
+	if d.Before != "" && d.Before != id {
+		beforeItem, _, err := readStoredItem(tx.Reader(), d.Before)
+		if err != nil {
+			return record.Envelope{}, err
+		}
+		if beforeItem.RoadmapFile != "" {
+			anchor = d.Before
 		}
 	}
 	order := []orderedItem{}
@@ -154,11 +173,21 @@ func PlaceWhy(ctx context.Context, tx *store.Tx, id string, d Destination, at ti
 		}
 	}
 	if pos == old && target.rank != "" {
+		if storedTarget.RankBefore != anchor {
+			if _, err := tx.Exec(`UPDATE items SET rank_before=? WHERE item_id=?`, anchor, id); err != nil {
+				return record.Envelope{}, Internalf("recording rank anchor: %v", err)
+			}
+		}
 		return result(old + 1)
 	}
 	seq, err = insertOrdered(tx, target, rest, pos, at, by, via, why, "")
 	if err != nil {
 		return record.Envelope{}, err
+	}
+	if storedTarget.RankBefore != anchor {
+		if _, err := tx.Exec(`UPDATE items SET rank_before=? WHERE item_id=?`, anchor, id); err != nil {
+			return record.Envelope{}, Internalf("recording rank anchor: %v", err)
+		}
 	}
 	return result(pos + 1)
 }
@@ -291,19 +320,23 @@ func betweenKeys(lo, hi string) (string, bool) {
 	for common < len(lo) && common < len(hi) && lo[common] == hi[common] {
 		common++
 	}
+	alphabet := RankAlphabet
+	if strings.ContainsRune(lo, '-') || strings.ContainsRune(hi, '-') {
+		alphabet = validRankChars
+	}
 	if common < len(lo) {
-		a := strings.IndexByte(RankAlphabet, lo[common])
-		b := strings.IndexByte(RankAlphabet, hi[common])
+		a := strings.IndexByte(alphabet, lo[common])
+		b := strings.IndexByte(alphabet, hi[common])
 		if b-a > 1 {
-			candidate = lo[:common] + string(RankAlphabet[(a+b)/2])
+			candidate = lo[:common] + string(alphabet[(a+b)/2])
 			return candidate, true
 		}
 		return "", false
 	}
 	for i := common; i < len(hi); i++ {
-		digit := strings.IndexByte(RankAlphabet, hi[i])
+		digit := strings.IndexByte(alphabet, hi[i])
 		if digit > 0 {
-			candidate = hi[:i] + string(RankAlphabet[(digit-1)/2]) + "m"
+			candidate = hi[:i] + string(alphabet[(digit-1)/2]) + "m"
 			return candidate, len(candidate) <= 64
 		}
 	}

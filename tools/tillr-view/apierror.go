@@ -30,6 +30,7 @@ const (
 	codeBadRequest           = "bad-request"
 	codeUnknownItem          = "unknown-item"
 	codeNotInOrder           = "not-in-order"
+	codeRoadmapGoverned      = "roadmap-governed"
 	codeStoreBusy            = "store-busy"
 	codeWriterUnavailable    = "writer-unavailable"
 	codeStoreAbsent          = "store-absent"
@@ -88,6 +89,7 @@ var apiCodes = []apiCode{
 	{codeBadRequest, http.StatusBadRequest},
 	{codeUnknownItem, http.StatusNotFound},
 	{codeNotInOrder, http.StatusConflict},
+	{codeRoadmapGoverned, http.StatusConflict},
 	{codeStoreBusy, http.StatusServiceUnavailable},
 	{codeWriterUnavailable, http.StatusServiceUnavailable},
 	{codeStoreAbsent, http.StatusServiceUnavailable},

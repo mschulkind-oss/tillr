@@ -100,6 +100,25 @@ func previewPlacements(r *store.Reader, plan syncPlan) ([]SyncPlacement, error) 
 	if err := previewScopedRanks(plan, all, writes, siblings); err != nil {
 		return nil, err
 	}
+	if len(plan.roadmap.ranks) > 0 {
+		rankOf := map[string]string{}
+		for _, v := range all {
+			rankOf[v.id] = v.rank
+		}
+		for id, rr := range plan.roadmap.ranks {
+			rankOf[id] = rr
+		}
+		sort.SliceStable(order, func(i, j int) bool {
+			ra, rb := rankOf[order[i]], rankOf[order[j]]
+			if (ra == "") != (rb == "") {
+				return ra != ""
+			}
+			if ra != rb {
+				return ra < rb
+			}
+			return order[i] < order[j]
+		})
+	}
 	payloads := map[string]itemPayload{}
 	for _, fw := range writes {
 		for _, p := range fw.payloads {

@@ -202,18 +202,29 @@ func rankFace(args []string) (record.Envelope, int) {
 	path := fs.String("store", "", "the store to write")
 	id := fs.String("item", "", "the item whose priority changes")
 	rank := fs.String("rank", "", "the lexical priority token; empty clears priority")
+	before := fs.String("before", "", "place this item immediately before <item> (anchors if <item> is roadmap-backed)")
 	now := fs.String("now", "", "the injected clock, RFC 3339 (default: wall clock)")
 	if err := parseFlags(fs, args); err != nil {
 		return record.Envelope{}, fail(err)
 	}
 	hasRank := false
+	hasBefore := false
 	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "rank" {
+		switch f.Name {
+		case "rank":
 			hasRank = true
+		case "before":
+			hasBefore = true
 		}
 	})
-	if *path == "" || *id == "" || !hasRank {
-		return record.Envelope{}, fail(item.Usagef("rank needs --store <path>, --item <id> and --rank <token> (empty clears priority)"))
+	if *path == "" || *id == "" || (!hasRank && !hasBefore) {
+		return record.Envelope{}, fail(item.Usagef("rank needs --store <path>, --item <id> and either --rank <token> (empty clears priority) or --before <item>"))
+	}
+	if hasRank && hasBefore {
+		return record.Envelope{}, fail(item.Usagef("rank accepts --rank or --before, not both"))
+	}
+	if hasBefore && *before == "" {
+		return record.Envelope{}, fail(item.Usagef("rank --before requires a non-empty target item id"))
 	}
 	at := time.Now().UTC()
 	if *now != "" {
@@ -224,6 +235,9 @@ func rankFace(args []string) (record.Envelope, int) {
 		at = parsed.UTC()
 	}
 	return writeStore(*path, at, func(ctx context.Context, tx *store.Tx) (record.Envelope, error) {
+		if hasBefore {
+			return item.SetRankBefore(ctx, tx, *id, *before, at)
+		}
 		return item.SetRank(ctx, tx, *id, *rank, at)
 	})
 }

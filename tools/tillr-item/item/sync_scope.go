@@ -231,17 +231,17 @@ func protectUnreadRanks(r *store.Reader, allowed map[string]bool) (func(*store.R
 		return noop, nil
 	}
 	ranks := map[string]string{}
-	rows, err := r.Query(`SELECT item_id,rank FROM items`)
+	rows, err := r.Query(`SELECT item_id, rank, rank_before, roadmap_file FROM items`)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
-		var id, rank string
-		if err := rows.Scan(&id, &rank); err != nil {
+		var id, rank, rankBefore, roadmapFile string
+		if err := rows.Scan(&id, &rank, &rankBefore, &roadmapFile); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		if !allowed[id] {
+		if !allowed[id] && (rankBefore == "" || roadmapFile != "") {
 			ranks[id] = rank
 		}
 	}

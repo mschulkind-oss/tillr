@@ -143,7 +143,7 @@ func (s *server) placeHandler(w http.ResponseWriter, req *http.Request) {
 		}
 		if err := json.Unmarshal(env.Payload, &refusal); err == nil {
 			switch refusal.Rule {
-			case codeUnknownItem, codeNotInOrder, codeStoreBusy:
+			case codeUnknownItem, codeNotInOrder, codeRoadmapGoverned, codeStoreBusy:
 				s.writeFailure(w, refusal.Rule, refusal.Reason)
 				return
 			}

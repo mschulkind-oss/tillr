@@ -190,6 +190,7 @@ type syncPlan struct {
 	allowed        map[string]bool // nil for whole sync; declared in-scope ids for partial syncs
 	allowedDocs    map[string]bool // nil for whole sync; in-scope document paths for partial syncs
 	designMirror   designMirrorPlan
+	roadmap        roadmapRankPlan
 	disabledRepair *itemPayload
 	report         SyncReport
 	// writes are the files with something to write, in the order they may be written, and
@@ -268,9 +269,12 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 	if err != nil {
 		return SyncReport{}, err
 	}
-	keyed, err := keyMissingOrder(ctx, tx, in.At, parking, plan.allowed)
-	if err != nil {
-		return SyncReport{}, err
+	var keyed []string
+	if len(in.Roadmaps) == 0 {
+		keyed, err = keyMissingOrder(ctx, tx, in.At, parking, plan.allowed)
+		if err != nil {
+			return SyncReport{}, err
+		}
 	}
 	var last string
 	if err := tx.Reader().QueryRow(`SELECT COALESCE(MAX(rank),'') FROM items`).Scan(&last); err != nil {
@@ -294,7 +298,7 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 		}
 	}
 	for _, p := range plan.placements {
-		if needsKey[p.id] {
+		if needsKey[p.id] && plan.roadmap.ranks[p.id] == "" {
 			appendIDs = append(appendIDs, p.id)
 		}
 	}
@@ -303,6 +307,7 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 	for i, id := range appendIDs {
 		appendRank[id] = keys[i]
 	}
+	appliedInSync := map[string]bool{}
 	for _, fw := range plan.writes {
 		if _, err := tx.Exec(`SAVEPOINT item_sync_file`); err != nil {
 			return SyncReport{}, Internalf("opening the savepoint for %s: %v", fw.file, err)
@@ -310,7 +315,16 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 		var refused error
 		var refusedID string
 		for _, payload := range fw.payloads {
-			if payload.Rank == "" && InOrder(payload.State) {
+			if len(in.Roadmaps) > 0 {
+				if rf := plan.roadmap.governingFile[payload.ItemID]; rf != "" {
+					payload.RoadmapFile = rf
+				}
+				if rr := plan.roadmap.ranks[payload.ItemID]; rr != "" {
+					payload.Rank = rr
+				} else if parking[payload.ItemID] {
+					payload.Rank = ""
+				}
+			} else if payload.Rank == "" && InOrder(payload.State) {
 				// Planning precedes the missing-key writes. Preserve a key supplied above.
 				if !fw.created[payload.ItemID] && !containsID(plan.report.Unparked, payload.ItemID) {
 					if err := tx.Reader().QueryRow(`SELECT rank FROM items WHERE item_id=?`, payload.ItemID).Scan(&payload.Rank); err != nil {
@@ -347,6 +361,7 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 			report.SkippedFiles = append(report.SkippedFiles, fw.file)
 		} else {
 			for _, payload := range fw.payloads {
+				appliedInSync[payload.ItemID] = true
 				if fw.created[payload.ItemID] {
 					report.Created = append(report.Created, payload.ItemID)
 					created[payload.ItemID] = true
@@ -371,7 +386,16 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 	}
 	for _, tr := range plan.designMirror.creates {
 		payload := tr.payload
-		if payload.Rank == "" && InOrder(payload.State) {
+		if len(in.Roadmaps) > 0 {
+			if rf := plan.roadmap.governingFile[payload.ItemID]; rf != "" {
+				payload.RoadmapFile = rf
+			}
+			if rr := plan.roadmap.ranks[payload.ItemID]; rr != "" {
+				payload.Rank = rr
+			} else if parking[payload.ItemID] {
+				payload.Rank = ""
+			}
+		} else if payload.Rank == "" && InOrder(payload.State) {
 			payload.Rank = appendRank[payload.ItemID]
 		}
 		env, err := envelopeOf(RecordKind, "item-"+payload.ItemID, in.At, payload)
@@ -392,6 +416,7 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 		}
 		report.Created = append(report.Created, tr.id)
 		created[tr.id] = true
+		appliedInSync[tr.id] = true
 	}
 	for _, tr := range plan.designMirror.updates {
 		if tr.isReopen {
@@ -406,7 +431,16 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 		if tr.isReopen && tr.waitingOn != nil {
 			payload.State = d.Ready
 		}
-		if payload.Rank == "" && InOrder(payload.State) {
+		if len(in.Roadmaps) > 0 {
+			if rf := plan.roadmap.governingFile[payload.ItemID]; rf != "" {
+				payload.RoadmapFile = rf
+			}
+			if rr := plan.roadmap.ranks[payload.ItemID]; rr != "" {
+				payload.Rank = rr
+			} else if tr.isPark || parking[payload.ItemID] {
+				payload.Rank = ""
+			}
+		} else if payload.Rank == "" && InOrder(payload.State) {
 			if !tr.isUnpark {
 				if err := tx.Reader().QueryRow(`SELECT rank FROM items WHERE item_id=?`, payload.ItemID).Scan(&payload.Rank); err != nil {
 					return SyncReport{}, err
@@ -429,6 +463,7 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 			}
 		}
 		report.Updated = append(report.Updated, tr.id)
+		appliedInSync[tr.id] = true
 		if tr.isPark {
 			report.Parked = append(report.Parked, tr.id)
 		}
@@ -462,6 +497,50 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 		report.Created = append(report.Created, plan.disabledRepair.ItemID)
 		created[plan.disabledRepair.ItemID] = true
 	}
+	// Derive roadmap ranks for existing unchanged/frozen roadmap items when [sync] roadmaps is configured.
+	if len(in.Roadmaps) > 0 {
+		govIDs := make([]string, 0, len(plan.roadmap.governingFile))
+		for id := range plan.roadmap.governingFile {
+			govIDs = append(govIDs, id)
+		}
+		sort.Strings(govIDs)
+		for _, id := range govIDs {
+			if appliedInSync[id] {
+				continue
+			}
+			var storedRank, storedState string
+			if err := tx.Reader().QueryRow(`SELECT rank, state FROM items WHERE item_id = ?`, id).Scan(&storedRank, &storedState); err != nil {
+				continue
+			}
+			desiredRank := storedRank
+			if rr, ok := plan.roadmap.ranks[id]; ok {
+				desiredRank = rr
+			} else if parking[id] || !InOrder(storedState) {
+				if parking[id] {
+					desiredRank = ""
+				}
+			}
+			rankChanged, err := setRoadmapRankAndFile(ctx, tx, id, desiredRank, plan.roadmap.governingFile[id], in.At)
+			if err != nil {
+				return SyncReport{}, err
+			}
+			if rankChanged {
+				if !containsID(report.Created, id) && !containsID(report.Updated, id) {
+					report.Updated = append(report.Updated, id)
+				}
+				for i, v := range report.Unchanged {
+					if v == id {
+						report.Unchanged = append(report.Unchanged[:i], report.Unchanged[i+1:]...)
+						break
+					}
+				}
+			}
+		}
+	} else if !in.Partial {
+		if _, err := tx.Exec(`UPDATE items SET roadmap_file = '' WHERE roadmap_file != ''`); err != nil {
+			return SyncReport{}, Internalf("clearing roadmap_file: %v", err)
+		}
+	}
 	// Follow source marks after all successful imports have appended.
 	// A source imported later in block order must not move away from its children.
 	places, err := OrderPlaces(tx.Reader())
@@ -473,6 +552,11 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 			if err := placeFrom(tx, p.id, p.from, in.At, plan.allowed); err != nil {
 				return SyncReport{}, err
 			}
+		}
+	}
+	if len(in.Roadmaps) > 0 {
+		if err := recomputeAnchoredRanks(ctx, tx, in.At, &report); err != nil {
+			return SyncReport{}, err
 		}
 	}
 	for _, id := range keyed {
@@ -492,6 +576,11 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 	}
 	for _, id := range appendIDs {
 		if containsID(report.Created, id) || containsID(report.Updated, id) {
+			placedIDs[id] = ""
+		}
+	}
+	for _, id := range plan.roadmap.orderedIDs {
+		if created[id] || needsKey[id] {
 			placedIDs[id] = ""
 		}
 	}
@@ -1051,7 +1140,35 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 			report.Created = append(report.Created, disabledRepair.ItemID)
 		}
 	}
-	return syncPlan{report: report, writes: writes, placements: placements, allowed: allowed, allowedDocs: allowedDocs, designMirror: designMirror, disabledRepair: disabledRepair}, nil
+	parkingMap := map[string]bool{}
+	for _, id := range report.Parked {
+		parkingMap[id] = true
+	}
+	for _, e := range designMirror.entries {
+		if e.parkedOnly {
+			parkingMap[e.id] = true
+		}
+	}
+	payloadStates := map[string]string{}
+	for _, fw := range writes {
+		for _, p := range fw.payloads {
+			payloadStates[p.ItemID] = p.State
+		}
+	}
+	for _, tr := range designMirror.creates {
+		payloadStates[tr.id] = tr.toState
+	}
+	for _, tr := range designMirror.updates {
+		payloadStates[tr.id] = tr.toState
+	}
+	for _, tr := range designMirror.resolves {
+		payloadStates[tr.id] = tr.toState
+	}
+	for _, tr := range designMirror.closes {
+		payloadStates[tr.id] = tr.toState
+	}
+	roadmap := planRoadmapRanks(in, inScopeDocuments, blocks, designMirror, held, parkingMap, payloadStates)
+	return syncPlan{report: report, writes: writes, placements: placements, allowed: allowed, allowedDocs: allowedDocs, designMirror: designMirror, roadmap: roadmap, disabledRepair: disabledRepair}, nil
 }
 
 // orderFileWrites answers the files with writes in an order where a file is written after
