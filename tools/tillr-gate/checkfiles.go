@@ -125,6 +125,13 @@ func parseCheckDeclaration(path string, raw []byte) (Declaration, error) {
 	return decl, nil
 }
 
+// isOfferCheck reports whether check belongs to the cheap pre-verify (--offer) set.
+// Every fast-tier check is included regardless of scope; optional per-check
+// overrides remain deferred under OQ-OCH1.
+func isOfferCheck(check Declaration) bool {
+	return check.Tier == "fast"
+}
+
 func (file checkFile) validate() error {
 	for _, field := range []struct{ name, value string }{{"id", file.ID}, {"label", file.Label}} {
 		if strings.TrimSpace(field.value) == "" {

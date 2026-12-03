@@ -88,6 +88,7 @@ func checksFace(args []string) int {
 	fastTree := flags.Bool("fast-tree", false, "include fast tree declarations alongside change checks")
 	scopeToChange := flags.Bool("scope-to-change", false, "skip checks whose declared reads are disjoint from the change")
 	heavyTree := flags.Bool("heavy-tree", false, "judge every heavy tree declaration, without change or fast checks")
+	offer := flags.Bool("offer", false, "judge all fast-tier checks (cheap pre-verify set)")
 	only := flags.String("only", "", "with --heavy-tree, judge exactly this heavy check for attribution")
 	logs := flags.String("logs", "", "check log directory (required)")
 	var proveDisabled stringList
@@ -96,13 +97,21 @@ func checksFace(args []string) int {
 	if code, answered := parseFlags(flags, args); answered {
 		return code
 	}
+	if *offer && *fastTree {
+		fmt.Fprintln(os.Stderr, "tillr-gate checks: --offer and --fast-tree are mutually exclusive")
+		return record.ExitUsage
+	}
+	if *offer && *heavyTree {
+		fmt.Fprintln(os.Stderr, "tillr-gate checks: --offer and --heavy-tree are mutually exclusive")
+		return record.ExitUsage
+	}
 	options, err := treeOverrunFlag(*treeOverrun)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "tillr-gate checks:", err)
 		return record.ExitUsage
 	}
 	options.ProveDisabled = proveDisabled
-	options.measureLanding = *fastTree && os.Getenv("TILLR_FAST_TREE_TIMING") == "1"
+	options.measureLanding = (*fastTree || *offer) && os.Getenv("TILLR_FAST_TREE_TIMING") == "1"
 	for _, arg := range []struct{ name, value string }{{"--base", *base}, {"--head", *head}, {"--logs", *logs}} {
 		if arg.value == "" {
 			fmt.Fprintf(os.Stderr, "tillr-gate checks: could not judge: missing %s argument\n", arg.name)
@@ -166,7 +175,11 @@ func checksFace(args []string) int {
 		}
 		changes := registry.Declarations[:0]
 		for _, check := range registry.Declarations {
-			if check.Scope == "change" || *fastTree && check.Scope == "tree" && check.Tier == "fast" {
+			include := check.Scope == "change" || *fastTree && check.Scope == "tree" && check.Tier == "fast"
+			if *offer {
+				include = isOfferCheck(check)
+			}
+			if include {
 				if *scopeToChange {
 					if check.undeclaredReads || len(check.Watches) == 0 {
 						undeclared = append(undeclared, check.ID)

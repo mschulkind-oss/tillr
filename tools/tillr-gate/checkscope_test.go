@@ -316,3 +316,219 @@ func TestChecksScopeToChangedReadsWithExclusion(t *testing.T) {
 	})
 	runProof("passed", 2)
 }
+
+func TestChecksOfferSelectionAndCachedTreeHits(t *testing.T) {
+	root := scratch(t, "offer-selection")
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write := func(name string, body []byte) {
+		t.Helper()
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("init", "-q")
+	write("tools/main.go", []byte("package main\n"))
+	write("docs/README.md", []byte("# Base\n"))
+	for _, tc := range []struct {
+		id, scope, tier string
+		reads           []string
+	}{
+		{"fast-tree", "tree", "fast", []string{"tools/"}},
+		{"fast-change", "change", "fast", []string{"tools/"}},
+		{"fast-docs", "tree", "fast", []string{"docs/"}},
+		{"heavy-change", "change", "heavy", []string{"tools/"}},
+		{"heavy-tree", "tree", "heavy", []string{"tools/"}},
+	} {
+		decl := map[string]any{
+			"id": tc.id, "label": tc.id, "scope": tc.scope, "tier": tc.tier,
+			"reads":   tc.reads,
+			"command": []string{"sh", "-c", "printf 'ran\\n' >> " + tc.id + ".ran"},
+		}
+		if tc.tier == "fast" {
+			decl["budget_ms"] = 5000
+		} else {
+			decl["timeout_ms"] = 5000
+		}
+		raw, err := json.Marshal(decl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write("checks/"+tc.id+".json", raw)
+	}
+	git("add", ".")
+	git("commit", "-qm", "base")
+
+	write("tools/main.go", []byte("package main\nfunc main() {}\n"))
+	git("commit", "-qam", "modify tools")
+
+	runOffer := func() map[string]struct {
+		Result string
+		Memory string
+	} {
+		t.Helper()
+		var stderr bytes.Buffer
+		cmd := exec.Command(gateBin, "checks", "--offer", "--scope-to-change",
+			"--base", "HEAD^", "--head", "HEAD", "--worktree", root,
+			"--checks", "checks", "--logs", scratch(t, "offer-logs"))
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("checks --offer: %v\n%s", err, &stderr)
+		}
+		var verdict struct {
+			Payload struct {
+				Result string `json:"result"`
+				Checks []struct {
+					CheckID string `json:"check_id"`
+					Result  string `json:"result"`
+					Memory  string `json:"memory"`
+				} `json:"checks"`
+			} `json:"payload"`
+		}
+		if err := json.Unmarshal(out, &verdict); err != nil {
+			t.Fatal(err)
+		}
+		if verdict.Payload.Result != "pass" {
+			t.Fatalf("verdict result = %q, want pass\n%s", verdict.Payload.Result, out)
+		}
+		got := make(map[string]struct {
+			Result string
+			Memory string
+		}, len(verdict.Payload.Checks))
+		for _, c := range verdict.Payload.Checks {
+			got[c.CheckID] = struct {
+				Result string
+				Memory string
+			}{Result: c.Result, Memory: c.Memory}
+		}
+		return got
+	}
+
+	first := runOffer()
+	if len(first) != 3 {
+		t.Fatalf("selected checks = %v, want 3 (fast-tree, fast-change, fast-docs)", first)
+	}
+	if first["fast-tree"].Result != "pass" || first["fast-tree"].Memory != "passed" {
+		t.Fatalf("first fast-tree = %+v, want pass/passed", first["fast-tree"])
+	}
+	if first["fast-change"].Result != "pass" {
+		t.Fatalf("first fast-change = %+v, want pass", first["fast-change"])
+	}
+	if first["fast-docs"].Result != "skipped: no changed path is read" {
+		t.Fatalf("first fast-docs = %+v, want skipped", first["fast-docs"])
+	}
+	for _, heavy := range []string{"heavy-change", "heavy-tree"} {
+		if _, ok := first[heavy]; ok {
+			t.Fatalf("heavy check %s should not be selected by --offer", heavy)
+		}
+		if _, err := os.Stat(filepath.Join(root, heavy+".ran")); !os.IsNotExist(err) {
+			t.Fatalf("heavy check %s should not have executed", heavy)
+		}
+	}
+
+	// Second run on the same HEAD hits treeFingerprint cache for fast-tree.
+	second := runOffer()
+	if second["fast-tree"].Result != "pass" || second["fast-tree"].Memory != "remembered" {
+		t.Fatalf("second fast-tree = %+v, want pass/remembered", second["fast-tree"])
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "fast-tree.ran"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(string(raw), "ran\n"); got != 1 {
+		t.Fatalf("fast-tree run count = %d, want 1 (cached hit)", got)
+	}
+	resultsDir := filepath.Join(root, ".git", "tillr-gate", "evidence", "by-key")
+	if entries, err := os.ReadDir(resultsDir); err != nil || len(entries) == 0 {
+		t.Fatalf("expected cached results under %s: entries=%v err=%v", resultsDir, entries, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".tillr", "state.db")); !os.IsNotExist(err) {
+		t.Fatalf("state.db should not be touched by --offer")
+	}
+}
+
+func TestChecksOfferMutualExclusion(t *testing.T) {
+	for _, other := range []string{"--fast-tree", "--heavy-tree"} {
+		cmd := exec.Command(gateBin, "checks", "--offer", other,
+			"--base", "HEAD", "--head", "HEAD", "--logs", scratch(t, "mutex-logs"))
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Fatalf("expected non-zero exit for --offer %s, got 0\n%s", other, out)
+		}
+		if !bytes.Contains(out, []byte("mutually exclusive")) {
+			t.Fatalf("expected mutually exclusive message for --offer %s, got:\n%s", other, out)
+		}
+	}
+}
+
+func TestChecksOfferEmptySelection(t *testing.T) {
+	root := scratch(t, "offer-empty")
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write := func(name string, body []byte) {
+		t.Helper()
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("init", "-q")
+	write("other/file.txt", []byte("base\n"))
+	write("checks/fast-docs.json", []byte(`{"id":"fast-docs","label":"fast-docs","scope":"tree","tier":"fast","budget_ms":5000,"reads":["docs/"],"command":["touch","fast-docs.ran"]}`))
+	write("checks/heavy-change.json", []byte(`{"id":"heavy-change","label":"heavy-change","scope":"change","tier":"heavy","timeout_ms":5000,"reads":["other/"],"command":["touch","heavy-change.ran"]}`))
+	git("add", ".")
+	git("commit", "-qm", "base")
+	write("other/file.txt", []byte("changed\n"))
+	git("commit", "-qam", "change other")
+
+	var stderr bytes.Buffer
+	cmd := exec.Command(gateBin, "checks", "--offer", "--scope-to-change",
+		"--base", "HEAD^", "--head", "HEAD", "--worktree", root,
+		"--checks", "checks", "--logs", scratch(t, "empty-logs"))
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("checks --offer empty selection: %v\n%s", err, &stderr)
+	}
+	var verdict struct {
+		Payload struct {
+			Result string `json:"result"`
+			Checks []struct {
+				CheckID string `json:"check_id"`
+				Result  string `json:"result"`
+			} `json:"checks"`
+		} `json:"payload"`
+	}
+	if err := json.Unmarshal(out, &verdict); err != nil {
+		t.Fatal(err)
+	}
+	if verdict.Payload.Result != "pass" {
+		t.Fatalf("verdict result = %q, want pass\n%s", verdict.Payload.Result, out)
+	}
+	if len(verdict.Payload.Checks) != 1 || verdict.Payload.Checks[0].CheckID != "fast-docs" || verdict.Payload.Checks[0].Result != "skipped: no changed path is read" {
+		t.Fatalf("unexpected checks = %+v", verdict.Payload.Checks)
+	}
+	for _, marker := range []string{"fast-docs.ran", "heavy-change.ran"} {
+		if _, err := os.Stat(filepath.Join(root, marker)); !os.IsNotExist(err) {
+			t.Fatalf("check %s should not have executed", marker)
+		}
+	}
+}
