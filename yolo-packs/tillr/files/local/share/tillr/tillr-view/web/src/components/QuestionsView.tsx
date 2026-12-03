@@ -10,6 +10,7 @@
 // board never requests the configured base URL: it is a link target, not a service this
 // screen waits on.
 
+import { BlockerList, DependencyNoticesList } from "./BlockerBadges";
 import { RefusalState, refusalCode } from "./RefusalState";
 import { StateGlyph } from "./StateGlyph";
 import { stateLabel } from "../models/board";
@@ -124,9 +125,11 @@ function QuestionItemRow({
             {question.leaning ? (
               <span className="question__leaning">leaning: {question.leaning}</span>
             ) : null}
+            <BlockerList blockers={question.blocked_on} baseUrl={baseUrl} />
           </li>
         ))}
       </ul>
+      <DependencyNoticesList notices={item.dependency_notices} />
     </li>
   );
 }

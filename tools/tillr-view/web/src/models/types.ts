@@ -172,8 +172,43 @@ export interface WhySplitPart {
   required: boolean;
 }
 
+/** Structured blocker carried by `blocked_on` across questions, waiting rows, and why payloads (D-DDQ1). */
+export type BlockerKind = "target" | "external" | "unknown";
+
+export interface Blocker {
+  kind: BlockerKind | string;
+  target?: string;
+  fragment?: string;
+  name?: string;
+  display: string;
+}
+
+/** Legacy rolling-deploy payloads may still carry bare string entries in `blocked_on`. */
+export type BlockerEntry = Blocker | string;
+
+/** Non-blocking advisory notice emitted when a whole-document dependency changes substantively on trunk (D-DDQ3, D-DDQ5). */
+export interface DependencyNotice {
+  notice_id: string;
+  dependent_doc: string;
+  dependency_doc: string;
+  trunk_sha: string;
+  old_blob: string;
+  new_blob: string;
+  summary: string;
+  created_at: string;
+  delivered_run_id?: string;
+  acknowledged_at?: string;
+}
+
 /** One open question a task waits on: `<doc>#<id>`, Vantage's title and the planner's reason. */
-export interface QuestionRef { ref: string; title?: string; reason?: string }
+export interface QuestionRef {
+  ref: string;
+  title?: string;
+  reason?: string;
+  blocked_on?: BlockerEntry[];
+  cycle_path?: string[];
+  missing_target?: string;
+}
 export interface RollupTask { item_id: string; state: string; questions?: QuestionRef[] }
 /** A routed design's companion tasks counted landed / draining / waiting. */
 export interface DesignRollup { design: string; total: number; landed: number; draining: number; waiting: number; tasks: RollupTask[] }
@@ -198,6 +233,10 @@ export interface WaitingRow {
   /** The open questions a question-held task waits on (`question_holds` in the drain's own why). */
   question_refs?: QuestionRef[];
   question_holds?: QuestionRef[];
+  blocked_on?: BlockerEntry[];
+  cycle_path?: string[];
+  missing_target?: string;
+  dependency_notices?: DependencyNotice[];
   /** Set on a routed design's own item. */
   rollup?: DesignRollup;
   alarm?: BackendAlarm;
@@ -525,7 +564,7 @@ export interface Question {
   state: string;
   preference?: boolean;
   leaning?: string;
-  blocked_on?: string[];
+  blocked_on?: BlockerEntry[];
 }
 
 /** One item the questions route lists because its design document still asks something. */
@@ -536,6 +575,7 @@ export interface QuestionItem {
   design_doc: string;
   questions: Question[];
   questions_state: string;
+  dependency_notices?: DependencyNotice[];
   /** The loop's latest question-hold reason, or absent when its latest decision was not a
    * question hold: the list is the index's, and the planner has not answered this one yet. */
   hold?: string;
@@ -555,6 +595,7 @@ export interface QuestionsData {
   unknown: QuestionItem[];
   missing: QuestionItem[];
   counts: QuestionsCounts;
+  dependency_notices?: DependencyNotice[];
   state: "questions-ok" | "questions-unknown";
   note?: string;
 }

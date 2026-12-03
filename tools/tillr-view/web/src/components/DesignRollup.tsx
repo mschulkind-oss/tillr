@@ -6,7 +6,8 @@
 import { useState } from "react";
 import { postQuestionWait } from "../models/api";
 import { vantageLink } from "../models/document";
-import type { DesignRollup as Rollup, QuestionRef, QuestionWaitBody, RollupTask } from "../models/types";
+import type { BlockerEntry, DependencyNotice, DesignRollup as Rollup, QuestionRef, QuestionWaitBody, RollupTask } from "../models/types";
+import { BlockerList, CycleDiagnostic, DependencyNoticesList, MissingTargetDiagnostic } from "./BlockerBadges";
 import { EntityLink } from "./EntityLink";
 
 /** The bar's words: `2 landed · 1 running · 2 waiting on you`. */
@@ -24,6 +25,9 @@ export function QuestionChip({ question, baseUrl }: { question: QuestionRef; bas
       ? <span className="chip question__link question__link--inert" aria-disabled="true" data-href={href} title={`${href} — no Vantage base URL is configured`}>{label}</span>
       : <a className="chip question__link" href={href} data-href={href} target="_blank" rel="noreferrer" title={tip || `open ${label} in Vantage`}>{label}</a>}
     {question.title ? <> “{question.title}”</> : null}{question.reason ? <> — {question.reason}</> : null}
+    <BlockerList blockers={question.blocked_on} baseUrl={baseUrl} />
+    <CycleDiagnostic cyclePath={question.cycle_path} />
+    <MissingTargetDiagnostic missingTarget={question.missing_target} />
   </span>;
 }
 
@@ -71,11 +75,39 @@ export function DesignRollupView({ rollup, baseUrl = "", writesEnabled = false, 
   </div>;
 }
 
-/** The roll-up and question chips one waiting row carries, or nothing when it has neither. */
-export function RowQuestions({ row, baseUrl, writesEnabled = false, onChanged }: { row: { item_id: string; rollup?: Rollup; question_refs?: QuestionRef[]; question_holds?: QuestionRef[] }; baseUrl?: string; writesEnabled?: boolean; onChanged?: () => void }) {
+/** The roll-up, question chips, structured blockers, diagnostics, and advisory notices one waiting row carries. */
+export function RowQuestions({ row, baseUrl = "", writesEnabled = false, onChanged }: {
+  row: {
+    item_id: string;
+    rollup?: Rollup;
+    question_refs?: QuestionRef[];
+    question_holds?: QuestionRef[];
+    blocked_on?: BlockerEntry[];
+    cycle_path?: string[];
+    missing_target?: string;
+    dependency_notices?: DependencyNotice[];
+  };
+  baseUrl?: string;
+  writesEnabled?: boolean;
+  onChanged?: () => void;
+}) {
   const questions = row.question_refs ?? row.question_holds ?? [];
-  if (row.rollup) return <DesignRollupView rollup={row.rollup} baseUrl={baseUrl} writesEnabled={writesEnabled} onChanged={onChanged} />;
-  if (!questions.length) return null;
-  return <div className="row-questions">{questions.map(question => <div key={question.ref}><QuestionChip question={question} baseUrl={baseUrl ?? ""} /></div>)}
-    {writesEnabled ? <QuestionControls task={{ item_id: row.item_id, state: "", questions }} onChanged={onChanged} /> : null}</div>;
+  const hasBlockers = (row.blocked_on?.length ?? 0) > 0;
+  const hasCycle = (row.cycle_path?.length ?? 0) > 0;
+  const hasMissing = Boolean(row.missing_target);
+  const hasNotices = (row.dependency_notices?.length ?? 0) > 0;
+  if (!row.rollup && !questions.length && !hasBlockers && !hasCycle && !hasMissing && !hasNotices) {
+    return null;
+  }
+  return <div className="row-questions">
+    {row.rollup ? <DesignRollupView rollup={row.rollup} baseUrl={baseUrl} writesEnabled={writesEnabled} onChanged={onChanged} /> : null}
+    {!row.rollup && questions.length > 0 ? <>
+      {questions.map(question => <div key={question.ref}><QuestionChip question={question} baseUrl={baseUrl} /></div>)}
+      {writesEnabled ? <QuestionControls task={{ item_id: row.item_id, state: "", questions }} onChanged={onChanged} /> : null}
+    </> : null}
+    {hasBlockers ? <div><BlockerList blockers={row.blocked_on} baseUrl={baseUrl} /></div> : null}
+    <CycleDiagnostic cyclePath={row.cycle_path} />
+    <MissingTargetDiagnostic missingTarget={row.missing_target} />
+    <DependencyNoticesList notices={row.dependency_notices} />
+  </div>;
 }

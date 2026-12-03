@@ -6,6 +6,7 @@
 
 import { useState, type ReactNode } from "react";
 
+import { BlockerList } from "./BlockerBadges";
 import { CommentThreads } from "./Designers";
 import { DocumentPane } from "./DocumentPane";
 import { EpistemicBadge } from "./EpistemicBadge";
@@ -382,11 +383,7 @@ function ItemQuestionsSection({ item, baseUrl }: { item: ItemData; baseUrl: stri
                 {question.leaning ? (
                   <span className="question__leaning">leaning: {question.leaning}</span>
                 ) : null}
-                {question.blocked_on && question.blocked_on.length > 0 ? (
-                  <span className="question__leaning">
-                    blocked on: {question.blocked_on.join(", ")}
-                  </span>
-                ) : null}
+                <BlockerList blockers={question.blocked_on} baseUrl={baseUrl} />
               </li>
             );
           })}
