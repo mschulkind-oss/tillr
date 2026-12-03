@@ -106,15 +106,11 @@ var (
 	buildStampTestCheck bool
 )
 
-// MissingMetadata returns the non-digest build stamp fields that could not be populated.
+// MissingMetadata returns the non-digest, non-VCS build stamp fields that could not be
+// populated. VCS revision and time are absent on pack-built binaries and degrade cleanly
+// without raising an alarm.
 func (b BuildStamp) MissingMetadata() []string {
 	var missing []string
-	if b.Revision == "" {
-		missing = append(missing, "revision")
-	}
-	if b.Time == "" {
-		missing = append(missing, "time")
-	}
 	if b.Executable == "" {
 		missing = append(missing, "executable")
 	}

@@ -139,14 +139,14 @@ func TestLoopBuildMetadataAndSpendSideDutyAlarms(t *testing.T) {
 	})
 	buildStampTestCheck = true
 	readBuildStamp = func() BuildStamp {
-		return BuildStamp{Digest: "deadbeef1234"} // Missing Revision, Time, Executable
+		return BuildStamp{Digest: "deadbeef1234"} // Missing Executable
 	}
 
 	l.build = readBuildStamp()
-	if missing := l.build.MissingMetadata(); len(missing) != 3 {
-		t.Fatalf("MissingMetadata = %v, want 3 fields", missing)
+	if missing := l.build.MissingMetadata(); len(missing) != 1 || missing[0] != "executable" {
+		t.Fatalf("MissingMetadata = %v, want [executable]", missing)
 	}
-	l.recordSideDutyFailure(ctx, "build-metadata", "build stamp missing metadata: revision, time, executable")
+	l.checkBuildMetadata(ctx)
 	l.recordSideDutyFailure(ctx, "spend-report", "loop 24h spend report unavailable: test error")
 	l.recordSideDutyFailure(ctx, "heavy-landing-count", "heavy landing count unavailable: test error")
 	l.recordSideDutyFailure(ctx, "heavy-log", "could not open heavy log: permission denied")
@@ -176,5 +176,62 @@ func TestLoopBuildMetadataAndSpendSideDutyAlarms(t *testing.T) {
 		if !got {
 			t.Fatalf("missing side-duty alarm for %s in %+v", duty, active)
 		}
+	}
+}
+
+func TestLoopBuildMetadataDegradesCleanlyWithoutVCS(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+
+	origCheck := buildStampTestCheck
+	t.Cleanup(func() {
+		buildStampTestCheck = origCheck
+	})
+	buildStampTestCheck = true
+
+	// Pre-existing build-metadata alarm (e.g. from an older binary) should clear when
+	// running a pack-built binary that has Digest and Executable but no VCS metadata.
+	l.recordSideDutyFailure(ctx, "build-metadata", "build stamp missing metadata: revision, time")
+
+	l.build = BuildStamp{
+		Digest:     "deadbeef1234",
+		Executable: "/home/user/.cache/tillr/bin/tillr-drain-abc",
+	}
+	if missing := l.build.MissingMetadata(); len(missing) != 0 {
+		t.Fatalf("MissingMetadata = %v, want empty for pack-built stamp without VCS", missing)
+	}
+	l.checkBuildMetadata(ctx)
+
+	var active []alarms.Alarm
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var err error
+		active, err = alarms.Read(r, l.cfg.Now(), nil)
+		return err
+	})
+	for _, a := range active {
+		if a.Kind == alarms.SideDutyFailed && a.Backend == "build-metadata" {
+			t.Fatalf("expected no build-metadata alarm for pack-built stamp without VCS, got %+v", a)
+		}
+	}
+
+	// Missing Executable still latches build-metadata.
+	l.build = BuildStamp{Digest: "deadbeef1234"}
+	l.checkBuildMetadata(ctx)
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var err error
+		active, err = alarms.Read(r, l.cfg.Now(), nil)
+		return err
+	})
+	found := false
+	for _, a := range active {
+		if a.Kind == alarms.SideDutyFailed && a.Backend == "build-metadata" {
+			found = true
+			if a.Cause != "build stamp missing metadata: executable" {
+				t.Fatalf("alarm cause = %q, want %q", a.Cause, "build stamp missing metadata: executable")
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("expected build-metadata alarm when executable is missing, got %+v", active)
 	}
 }

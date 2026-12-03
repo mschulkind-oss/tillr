@@ -1383,13 +1383,7 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 		l.reportf("loop: %s\n", window)
 		l.clearSideDutyFailure(ctx, "spend-report")
 	}
-	if len(os.Args) == 0 || !strings.HasSuffix(os.Args[0], ".test") || buildStampTestCheck {
-		if missing := l.build.MissingMetadata(); len(missing) > 0 {
-			l.recordSideDutyFailure(ctx, "build-metadata", fmt.Sprintf("build stamp missing metadata: %s", strings.Join(missing, ", ")))
-		} else {
-			l.clearSideDutyFailure(ctx, "build-metadata")
-		}
-	}
+	l.checkBuildMetadata(ctx)
 	if err := l.startDefinition(ctx); err != nil {
 		return faultResult(result, err)
 	}
@@ -7209,4 +7203,14 @@ func (l *Loop) ensureAuthorityDirs(ctx context.Context) error {
 		return nil
 	}
 	return boundaryPkg.EnsureAuthorityDirs(strings.TrimSpace(out))
+}
+
+func (l *Loop) checkBuildMetadata(ctx context.Context) {
+	if len(os.Args) == 0 || !strings.HasSuffix(os.Args[0], ".test") || buildStampTestCheck {
+		if missing := l.build.MissingMetadata(); len(missing) > 0 {
+			l.recordSideDutyFailure(ctx, "build-metadata", fmt.Sprintf("build stamp missing metadata: %s", strings.Join(missing, ", ")))
+		} else {
+			l.clearSideDutyFailure(ctx, "build-metadata")
+		}
+	}
 }
