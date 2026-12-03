@@ -508,8 +508,8 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
 - **Acting on document dependencies and question blockers without holding on whole documents**
   ([design](../design/tillr-document-dependencies-and-question-blockers.md),
   [build plan](../design/tillr-document-dependencies-and-question-blockers-plan.md)). Tasks `ddq1`
-  (`67293339`, refactored in `2127d3a5`) and `ddq3` (`81e0a35e`) landed on trunk; remaining tasks
-  are unblocked after
+  through `ddq6` are built on trunk (`67293339`, `2127d3a5`, `81e0a35e`, `f47b2a9a`, `b4cc372c`,
+  `56f34a57`, `e50cef15`) after
   [`OQ-DDQ1`](../design/tillr-document-dependencies-and-question-blockers.md#OQ-DDQ1)–[`OQ-DDQ4`](../design/tillr-document-dependencies-and-question-blockers.md#OQ-DDQ4)
   were pruned under the open-question gate.
 
