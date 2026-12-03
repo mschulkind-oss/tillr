@@ -1,0 +1,306 @@
+package graphwire
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/graphpolicy"
+	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
+	"github.com/mschulkind-oss/tillr/graphstore"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+// baseSeats are the seats the drain's backend policy declares for item graphs.
+var baseSeats = []string{
+	"build", "classify", "design", "docs", "edit", "plan", "review", "scout",
+	"test-run", "test-write", "tricky", "verify", "rewrite", "triage", "work",
+}
+
+// commandNames are the tracked programs a command-kind node names.
+var commandNames = map[graphstore.Kind]string{
+	graphstore.KindCommand: "command", graphstore.KindJoin: "join", graphstore.KindTakeIn: "take-in",
+	graphstore.KindCut: "cut", graphstore.KindGateRun: "gate", graphstore.KindLandAttempt: "land",
+	graphstore.KindOwnerQuestion: "owner-question",
+}
+
+// Policy is the declaration the store checks nodes against: the base seats plus extra
+// (a stage's own seat is declared by the backend policy that dispatched it).
+func Policy(extra ...string) graphstore.Policy {
+	tracked := make([]string, 0, len(commandNames))
+	for _, c := range commandNames {
+		tracked = append(tracked, c)
+	}
+	return graphstore.NewPolicy(append(append([]string(nil), baseSeats...), extra...), tracked, graphpolicy.FactKinds)
+}
+
+// Writer writes one drain store's item graphs.
+type Writer struct{ Path string }
+
+func (w Writer) open(ctx context.Context, extra ...string) (*graphstore.SQLite, error) {
+	return graphstore.OpenSQLite(ctx, w.Path, Policy(extra...))
+}
+
+// NodeID is the graph node of a stage's attempt.
+func NodeID(attempt int, stage string) graphstore.NodeID {
+	return graphstore.NodeID(fmt.Sprintf("a%d/%s", attempt, stage))
+}
+
+// Stage is the recorded identity of one node run.
+type Stage struct {
+	ItemID  string
+	Attempt int
+	StageID string
+	RunID   string
+	Kind    graphstore.Kind
+	Seat    string
+	Write   bool
+	// Brief is free text on the node (an imported node says which run it came from).
+	Brief string
+	// Rule marks how the node came to exist ("imported" for pre-policy runs).
+	Rule string
+}
+
+func (s Stage) node() graphstore.Node {
+	n := graphstore.Node{ID: NodeID(s.Attempt, s.StageID), Kind: s.Kind, Write: s.Write, Brief: s.Brief, Rule: s.Rule}
+	if cmd, ok := commandNames[s.Kind]; ok {
+		n.Command = cmd
+	} else {
+		n.Seat = s.Seat
+		if n.Seat == "" {
+			n.Seat = "work"
+		}
+	}
+	return n
+}
+
+func ensureItem(ctx context.Context, gs *graphstore.SQLite, itemID string) (graphstore.ItemView, error) {
+	v, err := gs.ReadItem(ctx, itemID, 0)
+	if errors.Is(err, graphstore.ErrNoSuchItem) {
+		if _, err := gs.CreateItem(ctx, graphstore.CreateItemRequest{
+			RequestID: "create:" + itemID, ItemID: itemID, Definition: graphstore.Definition{Title: itemID},
+		}); err != nil {
+			return v, err
+		}
+		return gs.ReadItem(ctx, itemID, 0)
+	}
+	return v, err
+}
+
+func refusal(r graphstore.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	if r.Refusal != nil {
+		return r.Refusal
+	}
+	return nil
+}
+
+// doneLeaves are the finished nodes nothing is after yet, in order.
+func doneLeaves(g graphstore.Graph) []graphstore.NodeID {
+	has := map[graphstore.NodeID]bool{}
+	for _, e := range g.Edges {
+		if e.Type == graphstore.EdgeAfter {
+			has[e.From] = true
+		}
+	}
+	var out []graphstore.NodeID
+	for _, id := range g.NodeIDs() {
+		if g.Nodes[id].CurrentState() == graphstore.StateDone && !has[id] {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// Record adds the stage's node (after the item's finished leaves) when the graph lacks
+// it, claims it for its run and ends it with ending. A node already ended is left as it
+// is: a second ending is refused by the store and is not an error here.
+func (w Writer) Record(ctx context.Context, s Stage, ending graphstore.Ending) error {
+	if err := statedending.ValidateEnding(s.Kind, ending); err != nil {
+		return err
+	}
+	gs, err := w.open(ctx, s.Seat)
+	if err != nil {
+		return err
+	}
+	defer gs.Close()
+	return record(ctx, gs, s, ending)
+}
+
+func record(ctx context.Context, gs *graphstore.SQLite, s Stage, ending graphstore.Ending) error {
+	v, err := ensureItem(ctx, gs, s.ItemID)
+	if err != nil {
+		return err
+	}
+	n := s.node()
+	req := "rec:" + s.ItemID + ":" + string(n.ID)
+	existing, have := v.Graph.Nodes[n.ID]
+	if have && existing.CurrentState() == graphstore.StateDone {
+		return nil
+	}
+	if !have {
+		t := graphstore.TransformRequest{RequestID: req + ":add", ItemID: s.ItemID, Base: v.Revision, Rule: s.Rule, Add: []graphstore.Node{n}}
+		for _, leaf := range doneLeaves(v.Graph) {
+			t.AddEdges = append(t.AddEdges, graphstore.Edge{Type: graphstore.EdgeAfter, From: leaf, To: n.ID})
+		}
+		if err := refusal(gs.Transform(ctx, t)); err != nil {
+			return err
+		}
+		if v, err = gs.ReadItem(ctx, s.ItemID, 0); err != nil {
+			return err
+		}
+	}
+	if existing.CurrentState() != graphstore.StateFixed {
+		by := s.RunID
+		if by == "" {
+			by = "drain"
+		}
+		if err := refusal(gs.Claim(ctx, graphstore.ClaimRequest{
+			RequestID: req + ":claim", ItemID: s.ItemID, NodeID: n.ID, Base: v.Revision, By: by,
+			Chosen: graphstore.Chosen{Seat: n.Seat},
+		})); err != nil {
+			return err
+		}
+	}
+	return refusal(gs.End(ctx, graphstore.EndRequest{RequestID: req + ":end", ItemID: s.ItemID, NodeID: n.ID, Ending: ending}))
+}
+
+// Apply evaluates the policy function over the item's graph and hands its
+// transformation to the store's writer. It returns the waits the function derived.
+// A refused transformation changes nothing and is returned as the error.
+func (w Writer) Apply(ctx context.Context, itemID string, f graphpolicy.Facts) ([]graphpolicy.Wait, error) {
+	gs, err := w.open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer gs.Close()
+	return apply(ctx, gs, itemID, f)
+}
+
+func apply(ctx context.Context, gs *graphstore.SQLite, itemID string, f graphpolicy.Facts) ([]graphpolicy.Wait, error) {
+	v, err := gs.ReadItem(ctx, itemID, 0)
+	if err != nil {
+		return nil, err
+	}
+	t, waits := graphpolicy.Evaluate(v.Graph, f)
+	if t.Empty() {
+		return waits, nil
+	}
+	ids := make([]string, 0, len(t.Add))
+	for _, n := range t.Add {
+		ids = append(ids, string(n.ID))
+	}
+	sort.Strings(ids)
+	return waits, refusal(gs.Transform(ctx, graphstore.TransformRequest{
+		RequestID: fmt.Sprintf("policy:%s:%d:%s", itemID, v.Revision, strings.Join(ids, ",")),
+		ItemID:    itemID, Base: v.Revision, Rule: t.Rule, Facts: t.Facts, Add: t.Add, AddEdges: t.AddEdges,
+	}))
+}
+
+// ReadGraph reads an item's graph at its latest revision.
+func (w Writer) ReadGraph(ctx context.Context, itemID string) (graphstore.Graph, error) {
+	gs, err := w.open(ctx)
+	if err != nil {
+		return graphstore.Graph{}, err
+	}
+	defer gs.Close()
+	v, err := gs.ReadItem(ctx, itemID, 0)
+	return v.Graph, err
+}
+
+// ImportLegacyRuns imports the item's runs recorded in node_runs (and node_endings) as
+// done nodes, one per run in order, marked as imported by their rule and brief. A run
+// with no terminal outcome is skipped; a run already imported is left alone, so the
+// import can run again; except names runs a caller records live. It returns how many
+// nodes it added.
+func (w Writer) ImportLegacyRuns(ctx context.Context, itemID string, except ...string) (int, error) {
+	type legacy struct {
+		attempt                               int
+		node, run, outcome, seat, kind, cause string
+		actor, evidence                       string
+	}
+	var runs []legacy
+	st, err := store.Open(ctx, w.Path, true)
+	if err != nil {
+		return 0, err
+	}
+	err = st.ReadTx(ctx, func(r *store.Reader) error {
+		rows, err := r.Query(`SELECT r.attempt, r.node_id, r.run_id, r.outcome, COALESCE(r.seat,''),
+			COALESCE(e.node_kind,''), COALESCE(e.cause,''), COALESCE(e.next_actor,''), COALESCE(e.evidence,'')
+			FROM node_runs r LEFT JOIN node_endings e
+			ON e.item_id=r.item_id AND e.attempt=r.attempt AND e.node_id=r.node_id
+			WHERE r.item_id=? ORDER BY r.attempt, r.rowid`, itemID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var l legacy
+			if err := rows.Scan(&l.attempt, &l.node, &l.run, &l.outcome, &l.seat, &l.kind, &l.cause, &l.actor, &l.evidence); err != nil {
+				return err
+			}
+			runs = append(runs, l)
+		}
+		return rows.Err()
+	})
+	_ = st.Close()
+	if err != nil && !isNoTable(err) {
+		return 0, err
+	}
+	var seats []string
+	for _, l := range runs {
+		seats = append(seats, l.seat)
+	}
+	gs, err := w.open(ctx, seats...)
+	if err != nil {
+		return 0, err
+	}
+	defer gs.Close()
+	added := 0
+	skip := map[string]bool{}
+	for _, r := range except {
+		skip[r] = true
+	}
+	for _, l := range runs {
+		if skip[l.run] {
+			continue
+		}
+		kind := graphstore.Kind(l.kind)
+		if kind == "" {
+			kind = statedending.NodeKindForStage("", l.seat, "", l.node)
+		}
+		ending := graphstore.Ending{Cause: l.cause, NextActor: l.actor, Evidence: l.evidence}
+		if l.cause == "" {
+			var ok bool
+			if ending, ok = statedending.EndingForOutcome(kind, l.outcome); !ok {
+				continue
+			}
+		}
+		s := Stage{
+			ItemID: itemID, Attempt: l.attempt, StageID: l.node, RunID: l.run, Kind: kind, Seat: l.seat,
+			Write: kind == graphstore.KindWork, Brief: "imported from run " + l.run, Rule: "imported",
+		}
+		if v, err := gs.ReadItem(ctx, itemID, 0); err == nil {
+			if _, have := v.Graph.Nodes[NodeID(l.attempt, l.node)]; have {
+				continue
+			}
+		}
+		if err := statedending.ValidateEnding(kind, ending); err != nil {
+			return added, fmt.Errorf("graphwire: import run %s: %w", l.run, err)
+		}
+		if err := record(ctx, gs, s, ending); err != nil {
+			return added, fmt.Errorf("graphwire: import run %s: %w", l.run, err)
+		}
+		added++
+	}
+	return added, nil
+}
+
+func isNoTable(err error) bool {
+	return err != nil && (errors.Is(err, sql.ErrNoRows) || strings.Contains(err.Error(), "no such table"))
+}

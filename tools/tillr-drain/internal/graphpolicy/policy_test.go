@@ -1,0 +1,190 @@
+package graphpolicy
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+
+	gs "github.com/mschulkind-oss/tillr/graphstore"
+)
+
+// graphOf builds a graph of one chain of nodes, each done with its ending.
+func graphOf(nodes ...gs.Node) gs.Graph {
+	g := gs.NewGraph("item-x")
+	var prev gs.NodeID
+	for _, n := range nodes {
+		n.State = gs.StateDone
+		if n.Seat == "" && (n.Kind == gs.KindWork || n.Kind == gs.KindResume || n.Kind == gs.KindJudge) {
+			n.Seat = "build"
+		}
+		g.Nodes[n.ID] = n
+		if prev != "" {
+			g.Edges = append(g.Edges, gs.Edge{Type: gs.EdgeAfter, From: prev, To: n.ID})
+		}
+		prev = n.ID
+	}
+	return g
+}
+
+func ended(id string, k gs.Kind, e gs.Ending) gs.Node {
+	return gs.Node{ID: gs.NodeID(id), Kind: k, Ending: &e, Write: k == gs.KindWork}
+}
+
+func apply(g gs.Graph, t Transformation) gs.Graph {
+	return gs.ApplyTransform(g, gs.TransformRequest{Add: t.Add, AddEdges: t.AddEdges})
+}
+
+func lastNode(g gs.Graph, id gs.NodeID) gs.Node { return g.Nodes[id] }
+
+func TestEvaluateRuleTable(t *testing.T) {
+	cases := []struct {
+		name     string
+		g        gs.Graph
+		f        Facts
+		wantNode gs.NodeID
+		wantKind gs.Kind
+		wantRule string
+		wait     string
+	}{
+		{"row4 submitted -> gate", graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "submitted"})), Facts{}, "gate-after-w", gs.KindGateRun, "row-4", ""},
+		{"row5 refused-by-check -> resume", graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "refused-by-check", Evidence: "pack-sync"})), Facts{}, "resume-of-w", gs.KindResume, "row-5", ""},
+		{"row6 missing-output -> resume", graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "missing-output"})), Facts{}, "resume-of-w", gs.KindResume, "row-6", ""},
+		{"row7 judge fail -> resume producer", graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "submitted"}), ended("j", gs.KindJudge, gs.Ending{Cause: "fail", Evidence: "f"})), Facts{}, "resume-of-j", gs.KindResume, "row-7", ""},
+		{"row7 judge pass -> gate", graphOf(ended("j", gs.KindJudge, gs.Ending{Cause: "pass"})), Facts{}, "gate-after-j", gs.KindGateRun, "row-7", ""},
+		{"row8 gate pass -> land", graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "submitted"}), ended("g", gs.KindGateRun, gs.Ending{Cause: "pass"})), Facts{}, "land-after-g", gs.KindLandAttempt, "row-8", ""},
+		{"row8 gate pass red trunk waits", graphOf(ended("g", gs.KindGateRun, gs.Ending{Cause: "pass"})), Facts{RedChecks: map[string]string{"go-test": "mechanic"}}, "", "", "row-8", WaitCheck},
+		{"row8 owner release lands", graphOf(ended("g", gs.KindGateRun, gs.Ending{Cause: "pass"})), Facts{RedChecks: map[string]string{"go-test": "mechanic"}, OwnerRelease: "go-test"}, "land-after-g", gs.KindLandAttempt, "row-8", ""},
+		{"row9 gate refused -> resume", graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "submitted"}), ended("g", gs.KindGateRun, gs.Ending{Cause: "refused", Evidence: "out"})), Facts{}, "resume-of-g", gs.KindResume, "row-9", ""},
+		{"row11 land conflict -> resume", graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "submitted"}), ended("l", gs.KindLandAttempt, gs.Ending{Cause: "conflict", Evidence: "a.go"})), Facts{}, "resume-of-l", gs.KindResume, "row-11", ""},
+		{"row12 design objection -> design answer", graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "objection", NextActor: "design", Evidence: "d.md#x"})), Facts{}, "design-of-w", gs.KindDesignAnswer, "row-12", ""},
+		{"row13 owner objection waits", graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "objection", NextActor: "owner", Evidence: "d.md#OQ-1"})), Facts{}, "", "", "row-13", WaitOwner},
+		{"row14 item objection waits", graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "objection", NextActor: "item-b", Evidence: "e"})), Facts{}, "", "", "row-14", WaitItem},
+		{"row15 tooling objection waits", graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "objection", NextActor: "tooling", Evidence: "e"})), Facts{}, "", "", "row-15", WaitTooling},
+		{"row16 backend move", graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "backend-closed"})), Facts{NextBackend: map[string]string{"build": "other"}}, "move-of-w", gs.KindBackendMove, "row-16", ""},
+		{"row16 no open backend waits", graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "backend-closed"})), Facts{}, "", "", "row-16", WaitBackend},
+		{"row10 landed is final", graphOf(ended("l", gs.KindLandAttempt, gs.Ending{Cause: "landed"})), Facts{}, "", "", "", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			tr, waits := Evaluate(c.g, c.f)
+			if c.wantNode != "" {
+				n, ok := lastNode(apply(c.g, tr), c.wantNode), false
+				for _, a := range tr.Add {
+					if a.ID == c.wantNode {
+						ok = true
+					}
+				}
+				if !ok || n.Kind != c.wantKind {
+					t.Fatalf("added %+v, want %s of kind %s", tr.Add, c.wantNode, c.wantKind)
+				}
+				if tr.Add[0].Rule != c.wantRule {
+					t.Fatalf("rule = %q, want %q", tr.Add[0].Rule, c.wantRule)
+				}
+				if len(tr.Add[0].Premises) != 1 {
+					t.Fatalf("added node carries no premise: %+v", tr.Add[0])
+				}
+			} else if !tr.Empty() {
+				t.Fatalf("added %+v, want nothing", tr.Add)
+			}
+			if c.wait == "" && len(waits) != 0 {
+				t.Fatalf("waits = %+v, want none", waits)
+			}
+			if c.wait != "" && (len(waits) != 1 || waits[0].Reason != c.wait) {
+				t.Fatalf("waits = %+v, want one %s", waits, c.wait)
+			}
+		})
+	}
+}
+
+func TestEvaluateIsPureAndIdempotent(t *testing.T) {
+	g := graphOf(
+		ended("w", gs.KindWork, gs.Ending{Cause: "submitted"}),
+		ended("g", gs.KindGateRun, gs.Ending{Cause: "refused", Evidence: "x"}),
+	)
+	f := Facts{NextBackend: map[string]string{"build": "b"}}
+	before := g.Clone()
+	first, w1 := Evaluate(g, f)
+	if !reflect.DeepEqual(g, before) {
+		t.Fatal("Evaluate changed its graph")
+	}
+	again, w2 := Evaluate(g, f)
+	if !reflect.DeepEqual(first, again) || !reflect.DeepEqual(w1, w2) {
+		t.Fatal("same inputs gave different outputs")
+	}
+	// Idempotence: after applying, the answered endings match no rule. The new node
+	// is in fog, so nothing new is added.
+	next := apply(g, first)
+	second, _ := Evaluate(next, f)
+	if !second.Empty() {
+		t.Fatalf("second evaluation added %+v, want nothing", second.Add)
+	}
+}
+
+func TestEveryEndingIsAnsweredWaitedOrFinal(t *testing.T) {
+	kinds := []gs.Kind{gs.KindWork, gs.KindRewrite, gs.KindTriage, gs.KindDesignAnswer, gs.KindJudge,
+		gs.KindCommand, gs.KindJoin, gs.KindTakeIn, gs.KindCut, gs.KindGateRun, gs.KindLandAttempt, gs.KindOwnerQuestion}
+	for _, k := range kinds {
+		g := graphOf(gs.Node{ID: "n", Kind: k})
+		for _, cause := range gs.EndingCauses(g, g.Nodes["n"]) {
+			e := gs.Ending{Cause: cause, Evidence: "e", NextActor: "owner"}
+			g := graphOf(gs.Node{ID: "n", Kind: k, Seat: "build", Ending: &e})
+			tr, waits := Evaluate(g, Facts{})
+			for _, w := range waits {
+				if w.Mover == "" || w.Reason == "" {
+					t.Errorf("%s/%s: wait without reason or mover: %+v", k, cause, w)
+				}
+			}
+			if !tr.Empty() {
+				// Answered by nodes: applying them must answer the ending.
+				if again, _ := Evaluate(apply(g, tr), Facts{}); !again.Empty() {
+					t.Errorf("%s/%s: not idempotent: %+v", k, cause, again.Add)
+				}
+			}
+			// Every ending in none of the three states reports itself as a table defect
+			// wait, which still names a mover, so totality needs no further case.
+		}
+	}
+}
+
+func TestEveryWaitReasonNamesAMover(t *testing.T) {
+	g := graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "objection", NextActor: "owner", Evidence: "q"}))
+	_, waits := Evaluate(g, Facts{})
+	if len(waits) != 1 || strings.TrimSpace(waits[0].Mover) == "" {
+		t.Fatalf("waits = %+v", waits)
+	}
+	// A defect in the table is a wait on the tooling, never a silent drop.
+	odd := graphOf(ended("c", gs.KindCommand, gs.Ending{Cause: "fail"}))
+	_, waits = Evaluate(odd, Facts{})
+	if len(waits) != 1 || waits[0].Reason != WaitTooling || waits[0].Mover == "" {
+		t.Fatalf("waits = %+v", waits)
+	}
+}
+
+func TestFactsRefuseForbiddenInputs(t *testing.T) {
+	if err := CheckFactNames(FactKinds); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range ForbiddenFacts {
+		if err := CheckFactNames([]string{name}); err == nil {
+			t.Errorf("fact %q accepted", name)
+		}
+	}
+	ft := reflect.TypeOf(Facts{})
+	for i := 0; i < ft.NumField(); i++ {
+		low := strings.ToLower(ft.Field(i).Name)
+		for _, bad := range []string{"clock", "time", "hash", "tip", "count", "policyfile"} {
+			if strings.Contains(low, bad) {
+				t.Errorf("Facts field %s names a forbidden input %q", ft.Field(i).Name, bad)
+			}
+		}
+	}
+}
+
+func TestAddedNodesPassTheStoreChecks(t *testing.T) {
+	p := gs.NewPolicy([]string{"build", "design"}, []string{"gate", "land"}, FactKinds)
+	g := graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "submitted"}))
+	tr, _ := Evaluate(g, Facts{})
+	if ref := gs.CheckTransform(g, gs.TransformRequest{ItemID: "item-x", Base: g.Revision, Rule: tr.Rule, Facts: tr.Facts, Add: tr.Add, AddEdges: tr.AddEdges}, p); ref != nil {
+		t.Fatalf("store refuses the policy's own transformation: %v", ref)
+	}
+}

@@ -18,6 +18,8 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/conflictcheck"
+	"github.com/mschulkind-oss/tillr-drain/internal/graphpolicy"
+	"github.com/mschulkind-oss/tillr-drain/internal/graphwire"
 	"github.com/mschulkind-oss/tillr-drain/internal/joinmerge"
 	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
@@ -334,42 +336,46 @@ func (l *Loop) nodeOutcome(ctx context.Context, d Decision, outcome string) erro
 		return err
 	}
 	defer s.Close()
-	return s.WriteTx(ctx, func(tx *store.Tx) error {
+	var graphKind graphstore.Kind
+	var graphEnding graphstore.Ending
+	var graphRecorded bool
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		if _, err := tx.Exec(`UPDATE node_runs SET outcome=? WHERE run_id=?`, outcome, d.RunRequest.RunID); err != nil {
 			return err
 		}
 		if d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) {
 			stage := d.Workflow.Stages[d.NodeIndex]
 			kind := statedending.NodeKindForStage(stage.Kind, stage.Seat, stage.Access, stage.ID)
-			var ending graphstore.Ending
-			var ok bool
-			switch outcome {
-			case "passed":
-				switch kind {
-				case graphstore.KindCommand, graphstore.KindJudge, graphstore.KindGateRun:
-					ending, ok = graphstore.Ending{Cause: "pass"}, true
-				case graphstore.KindJoin:
-					ending, ok = graphstore.Ending{Cause: "joined"}, true
-				default:
-					ending, ok = graphstore.Ending{Cause: "submitted"}, true
-				}
-			case "refused":
-				if kind == graphstore.KindGateRun {
-					ending, ok = graphstore.Ending{Cause: "refused"}, true
-				} else if kind != graphstore.KindCommand && kind != graphstore.KindJoin {
-					ending, ok = graphstore.Ending{Cause: "refused-by-check"}, true
-				}
-			case "failed":
-				if kind == graphstore.KindCommand || kind == graphstore.KindJudge {
-					ending, ok = graphstore.Ending{Cause: "fail"}, true
-				}
-			}
+			ending, ok := statedending.EndingForOutcome(kind, outcome)
 			if ok {
-				return statedending.RecordEndingTx(tx, d.ItemID, d.Attempt, stage.ID, d.RunRequest.RunID, kind, ending, "drain:"+outcome, l.cfg.Now())
+				if err := statedending.RecordEndingTx(tx, d.ItemID, d.Attempt, stage.ID, d.RunRequest.RunID, kind, ending, "drain:"+outcome, l.cfg.Now()); err != nil {
+					return err
+				}
+				graphKind, graphEnding, graphRecorded = kind, ending, true
 			}
 		}
 		return nil
 	})
+	if err == nil && graphRecorded {
+		l.recordGraphEnding(ctx, d, d.RunRequest.RunID, graphKind, graphEnding)
+	}
+	return err
+}
+
+// recordGraphEnding writes the stage's ending to the item graph through graphstore
+// (the Section 4.3 checks apply) and then applies the policy function. The legacy
+// node_endings row stays the projection the views read until their cutover, so a graph
+// refusal is not a drain failure: it is dropped here and the graph keeps its revision.
+func (l *Loop) recordGraphEnding(ctx context.Context, d Decision, runID string, kind graphstore.Kind, ending graphstore.Ending) {
+	stage := d.Workflow.Stages[d.NodeIndex]
+	w := graphwire.Writer{Path: l.cfg.Store}
+	s := graphwire.Stage{ItemID: d.ItemID, Attempt: d.Attempt, StageID: stage.ID, RunID: runID, Kind: kind, Seat: stage.Seat, Write: stage.Access == "write"}
+	if _, err := w.ReadGraph(ctx, d.ItemID); errors.Is(err, graphstore.ErrNoSuchItem) {
+		_, _ = w.ImportLegacyRuns(ctx, d.ItemID, runID)
+	}
+	if err := w.Record(ctx, s, ending); err == nil {
+		_, _ = w.Apply(ctx, d.ItemID, graphpolicy.Facts{})
+	}
 }
 
 func (l *Loop) recordNodeEnding(ctx context.Context, d Decision, runID string, kind graphstore.Kind, ending graphstore.Ending, source string) error {
@@ -382,9 +388,13 @@ func (l *Loop) recordNodeEnding(ctx context.Context, d Decision, runID string, k
 	}
 	defer s.Close()
 	stage := d.Workflow.Stages[d.NodeIndex]
-	return s.WriteTx(ctx, func(tx *store.Tx) error {
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		return statedending.RecordEndingTx(tx, d.ItemID, d.Attempt, stage.ID, runID, kind, ending, source, l.cfg.Now())
 	})
+	if err == nil {
+		l.recordGraphEnding(ctx, d, runID, kind, ending)
+	}
+	return err
 }
 
 func (l *Loop) recordNodeException(ctx context.Context, d Decision, rec run.Record, kind, observation string) error {
@@ -492,6 +502,8 @@ func (l *Loop) advanceNode(ctx context.Context, d Decision, base, report string)
 		return err
 	}
 	var released bool
+	var passedKind graphstore.Kind
+	var passedEnding graphstore.Ending
 	at := l.cfg.Now().UTC()
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		blocked, err := itemDependencyBlocked(tx.Reader(), d.ItemID)
@@ -511,6 +523,7 @@ func (l *Loop) advanceNode(ctx context.Context, d Decision, base, report string)
 		if err := statedending.RecordEndingTx(tx, d.ItemID, d.Attempt, finishedStage.ID, d.RunRequest.RunID, kind, ending, "drain:passed", at); err != nil {
 			return err
 		}
+		passedKind, passedEnding = kind, ending
 		// A read-only stage that left nothing committed holds no lane: the successor
 		// restages on the current trunk tip when it next dispatches, whether or not it
 		// is held on a dependency. The first writing stage's base is cut from that tip.
@@ -525,6 +538,9 @@ func (l *Loop) advanceNode(ctx context.Context, d Decision, base, report string)
 		}
 		return appendEffect(tx, nodeAdvancedKind, next.RunRequest.RunID, pendingWork{Decision: next, BaseSHA: nextBase, Ready: true, LaneReleased: released, ParentRunID: d.RunRequest.RunID, Owner: owner, Examining: true}, at)
 	})
+	if err == nil {
+		l.recordGraphEnding(ctx, d, d.RunRequest.RunID, passedKind, passedEnding)
+	}
 	if err == nil && released {
 		l.signalPassWake()
 	}

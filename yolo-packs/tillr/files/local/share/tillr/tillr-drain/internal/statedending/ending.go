@@ -153,6 +153,34 @@ func FromStructuredInput(in StructuredInput) (graphstore.Ending, string, bool) {
 	return graphstore.Ending{}, "", false
 }
 
+// EndingForOutcome maps a recorded run outcome of the legacy node_runs table to the
+// stated ending it stands for, or false when the outcome is not terminal or maps to no
+// cause in kind's closed list (a run still running has no ending yet).
+func EndingForOutcome(kind graphstore.Kind, outcome string) (graphstore.Ending, bool) {
+	switch outcome {
+	case "passed":
+		switch kind {
+		case graphstore.KindCommand, graphstore.KindJudge, graphstore.KindGateRun:
+			return graphstore.Ending{Cause: "pass"}, true
+		case graphstore.KindJoin:
+			return graphstore.Ending{Cause: "joined"}, true
+		}
+		return graphstore.Ending{Cause: "submitted"}, true
+	case "refused":
+		if kind == graphstore.KindGateRun {
+			return graphstore.Ending{Cause: "refused"}, true
+		}
+		if kind != graphstore.KindCommand && kind != graphstore.KindJoin {
+			return graphstore.Ending{Cause: "refused-by-check"}, true
+		}
+	case "failed":
+		if kind == graphstore.KindCommand || kind == graphstore.KindJudge {
+			return graphstore.Ending{Cause: "fail"}, true
+		}
+	}
+	return graphstore.Ending{}, false
+}
+
 type nodeEndingPayload struct {
 	ItemID    string `json:"item_id"`
 	Attempt   int    `json:"attempt"`

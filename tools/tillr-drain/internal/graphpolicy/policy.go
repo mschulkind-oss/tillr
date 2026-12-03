@@ -1,0 +1,313 @@
+package graphpolicy
+
+import (
+	"fmt"
+	"sort"
+
+	"github.com/mschulkind-oss/tillr/graphstore"
+)
+
+// Facts is the closed set of facts a rule may read (Section 5.2). A field not here is
+// not a fact: the clock, content hashes, the trunk tip as a trigger, run counts and the
+// policy file's contents have no field, so no rule can consume them.
+type Facts struct {
+	// BackendReopens maps a closed backend to its stated reopening ("" when unstated).
+	// A backend absent from the map is open.
+	BackendReopens map[string]string
+	// NextBackend maps a seat to the next open backend for it; absent means none is open.
+	NextBackend map[string]string
+	// SessionUnavailable maps a node to the reason its session cannot be resumed.
+	SessionUnavailable map[graphstore.NodeID]string
+	// ItemsLanded lists items whose deliverable is on the trunk.
+	ItemsLanded []string
+	// QuestionsAnswered lists answered question ids.
+	QuestionsAnswered []string
+	// RedChecks maps a red trunk check to the mover that will clear it (revert or mechanic).
+	RedChecks map[string]string
+	// QueueEdges lists the items this item's fog waits on.
+	QueueEdges []string
+	// IntakeFinding is the block's prose finding, "" when there is none.
+	IntakeFinding string
+	// OwnerRelease names the red check the owner released this item to land despite.
+	OwnerRelease string
+}
+
+// FactKinds is the closed list of fact kinds, as recorded on the nodes a rule adds.
+var FactKinds = []string{
+	"backend", "session", "question", "item-landed", "trunk-check",
+	"queue-edge", "intake-finding", "owner-release",
+}
+
+// ForbiddenFacts are inputs no rule may name (Section 5.2).
+var ForbiddenFacts = []string{"clock", "content-hash", "trunk-tip", "run-count", "policy-file"}
+
+// CheckFactNames refuses a fact name outside the permitted list.
+func CheckFactNames(names []string) error {
+	ok := map[string]bool{}
+	for _, k := range FactKinds {
+		ok[k] = true
+	}
+	for _, n := range names {
+		if !ok[n] {
+			return fmt.Errorf("graphpolicy: %q is not a permitted fact", n)
+		}
+	}
+	return nil
+}
+
+// Wait reasons: the closed list of Section 5.4.
+const (
+	WaitBackend = "backend"
+	WaitItem    = "item"
+	WaitCheck   = "red-check"
+	WaitOwner   = "owner"
+	WaitIntake  = "intake"
+	WaitTooling = "tooling"
+)
+
+// Wait is what a hold becomes: derived each time, never stored. Every wait names the
+// mover that ends it.
+type Wait struct {
+	Reason string
+	Mover  string
+	Node   graphstore.NodeID
+	Detail string
+}
+
+// Transformation is what the loop hands the store's writer: nodes and edges to add in
+// fog, with the rule and facts that are their premises.
+type Transformation struct {
+	Rule     string
+	Facts    []string
+	Add      []graphstore.Node
+	AddEdges []graphstore.Edge
+}
+
+// Empty reports that nothing is to be applied.
+func (t Transformation) Empty() bool { return len(t.Add) == 0 && len(t.AddEdges) == 0 }
+
+// Evaluate is the policy function. It is pure, total and idempotent: it reads only g
+// and f, never changes them, answers every done node's ending with a node, a wait or
+// finality, and returns an empty transformation once its result has been applied,
+// because each node it adds records the ending it answers as a premise.
+func Evaluate(g graphstore.Graph, f Facts) (Transformation, []Wait) {
+	var t Transformation
+	var waits []Wait
+	rules := map[string]bool{}
+	facts := map[string]bool{}
+	for _, id := range g.NodeIDs() {
+		n := g.Nodes[id]
+		if n.CurrentState() != graphstore.StateDone || n.Ending == nil || answered(g, id) {
+			continue
+		}
+		add, edges, w, rule, fact := route(g, n, f)
+		if rule != "" {
+			rules[rule] = true
+		}
+		if fact != "" {
+			facts[fact] = true
+		}
+		t.Add = append(t.Add, add...)
+		t.AddEdges = append(t.AddEdges, edges...)
+		waits = append(waits, w...)
+	}
+	t.Rule = joinKeys(rules)
+	t.Facts = keys(facts)
+	return t, waits
+}
+
+func keys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func joinKeys(m map[string]bool) string {
+	s := ""
+	for i, k := range keys(m) {
+		if i > 0 {
+			s += ","
+		}
+		s += k
+	}
+	return s
+}
+
+// answered: a node answers an ending when it records that node as a premise, or a
+// successor is wired after it (the template already says what comes next).
+func answered(g graphstore.Graph, id graphstore.NodeID) bool {
+	for _, e := range g.Edges {
+		if e.From == id && (e.Type == graphstore.EdgeAfter || e.Type == graphstore.EdgeResumes || e.Type == graphstore.EdgeForks) {
+			return true
+		}
+	}
+	for _, other := range g.Nodes {
+		for _, p := range other.Premises {
+			if p.Node == id && p.Output == "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isWriterKind(k graphstore.Kind) bool {
+	switch k {
+	case graphstore.KindWork, graphstore.KindRewrite, graphstore.KindTriage, graphstore.KindResume:
+		return true
+	}
+	return false
+}
+
+func isAgent(k graphstore.Kind) bool {
+	switch k {
+	case graphstore.KindWork, graphstore.KindRewrite, graphstore.KindTriage, graphstore.KindResume,
+		graphstore.KindDesignAnswer, graphstore.KindJudge, graphstore.KindFork, graphstore.KindBackendMove:
+		return true
+	}
+	return false
+}
+
+// producer is the node whose session last wrote: the node itself for a writer, else the
+// node it continues.
+func producer(g graphstore.Graph, n graphstore.Node) graphstore.Node {
+	seen := map[graphstore.NodeID]bool{}
+	for !isWriterKind(n.Kind) || n.Seat == "" {
+		var next graphstore.Node
+		found := false
+		for _, e := range g.Edges {
+			if e.To == n.ID && (e.Type == graphstore.EdgeResumes || e.Type == graphstore.EdgeAfter) && !seen[e.From] {
+				next, found = g.Nodes[e.From], true
+				break
+			}
+		}
+		seen[n.ID] = true
+		if !found {
+			return n
+		}
+		n = next
+	}
+	return n
+}
+
+func premiseOf(id graphstore.NodeID) []graphstore.Premise {
+	return []graphstore.Premise{{Node: id}}
+}
+
+func resume(g graphstore.Graph, n graphstore.Node, rule, brief string) ([]graphstore.Node, []graphstore.Edge) {
+	p := producer(g, n)
+	id := graphstore.NodeID("resume-of-" + string(n.ID))
+	node := graphstore.Node{
+		ID: id, Kind: graphstore.KindResume, Seat: p.Seat, Write: p.Write,
+		Brief: brief, Rule: rule, Premises: premiseOf(n.ID),
+	}
+	return []graphstore.Node{node}, []graphstore.Edge{
+		{Type: graphstore.EdgeAfter, From: n.ID, To: id},
+		{Type: graphstore.EdgeResumes, From: p.ID, To: id},
+	}
+}
+
+func command(n graphstore.Node, prefix string, kind graphstore.Kind, cmd, rule string) ([]graphstore.Node, []graphstore.Edge) {
+	id := graphstore.NodeID(prefix + string(n.ID))
+	node := graphstore.Node{ID: id, Kind: kind, Command: cmd, Rule: rule, Premises: premiseOf(n.ID)}
+	return []graphstore.Node{node}, []graphstore.Edge{{Type: graphstore.EdgeAfter, From: n.ID, To: id}}
+}
+
+func noRule(n graphstore.Node) []Wait {
+	return []Wait{{
+		Reason: WaitTooling, Mover: "the table's owner: a defect in the rule table",
+		Node: n.ID, Detail: fmt.Sprintf("no rule for %s ending %q", n.Kind, n.Ending.Cause),
+	}}
+}
+
+// route is the rule table: the drain's current routing (Section 5.3 rows 4 to 11, 12 to
+// 16 where they need no node kind this slice lacks). Each case adds nodes or waits.
+func route(g graphstore.Graph, n graphstore.Node, f Facts) (add []graphstore.Node, edges []graphstore.Edge, waits []Wait, rule, fact string) {
+	cause := n.Ending.Cause
+	switch {
+	case cause == "refused-by-check": // row 5
+		add, edges = resume(g, n, "row-5", n.Ending.Evidence)
+		return add, edges, nil, "row-5", ""
+	case cause == "missing-output" && isAgent(n.Kind): // row 6
+		add, edges = resume(g, n, "row-6", "missing output: "+n.Ending.Evidence)
+		return add, edges, nil, "row-6", ""
+	case cause == "submitted" && isWriterKind(n.Kind): // row 4
+		add, edges = command(n, "gate-after-", graphstore.KindGateRun, "gate", "row-4")
+		return add, edges, nil, "row-4", ""
+	case n.Kind == graphstore.KindJudge && cause == "fail": // row 7
+		add, edges = resume(g, n, "row-7", n.Ending.Evidence)
+		return add, edges, nil, "row-7", ""
+	case n.Kind == graphstore.KindJudge && cause == "pass": // row 7
+		add, edges = command(n, "gate-after-", graphstore.KindGateRun, "gate", "row-7")
+		return add, edges, nil, "row-7", ""
+	case n.Kind == graphstore.KindGateRun && cause == "pass": // row 8
+		if mover, red := redCheck(f); red && f.OwnerRelease == "" {
+			return nil, nil, []Wait{{Reason: WaitCheck, Mover: mover, Node: n.ID, Detail: "trunk check red"}}, "row-8", "trunk-check"
+		}
+		add, edges = command(n, "land-after-", graphstore.KindLandAttempt, "land", "row-8")
+		return add, edges, nil, "row-8", "trunk-check"
+	case n.Kind == graphstore.KindGateRun && cause == "refused": // row 9
+		add, edges = resume(g, n, "row-9", n.Ending.Evidence)
+		return add, edges, nil, "row-9", ""
+	case n.Kind == graphstore.KindLandAttempt && cause == "landed": // row 10: complete
+		return nil, nil, nil, "", ""
+	case cause == "conflict" && (n.Kind == graphstore.KindTakeIn || n.Kind == graphstore.KindLandAttempt): // row 11
+		add, edges = resume(g, n, "row-11", n.Ending.Evidence)
+		return add, edges, nil, "row-11", ""
+	case cause == "backend-closed": // row 16
+		backend := f.NextBackend[n.Seat]
+		if backend == "" {
+			return nil, nil, []Wait{{Reason: WaitBackend, Mover: "reopening of the seat's backends", Node: n.ID, Detail: n.Ending.Evidence}}, "row-16", "backend"
+		}
+		p := producer(g, n)
+		id := graphstore.NodeID("move-of-" + string(n.ID))
+		node := graphstore.Node{ID: id, Kind: graphstore.KindBackendMove, Seat: p.Seat, Write: p.Write, Brief: backend, Rule: "row-16", Premises: premiseOf(n.ID)}
+		return []graphstore.Node{node}, []graphstore.Edge{
+			{Type: graphstore.EdgeAfter, From: n.ID, To: id},
+			{Type: graphstore.EdgeResumes, From: p.ID, To: id},
+		}, nil, "row-16", "backend"
+	case cause == "objection": // rows 12 to 15
+		return objection(n, f)
+	case cause == "answered" || cause == "pass" || cause == "joined" || cause == "clean" || cause == "cut" || cause == "empty":
+		if n.Kind == graphstore.KindCommand || n.Kind == graphstore.KindJoin || n.Kind == graphstore.KindTakeIn || n.Kind == graphstore.KindCut || n.Kind == graphstore.KindDesignAnswer || n.Kind == graphstore.KindOwnerQuestion {
+			// The graph holds no successor for it: the template's last node is final.
+			return nil, nil, nil, "", ""
+		}
+	}
+	return nil, nil, noRule(n), "", ""
+}
+
+func redCheck(f Facts) (string, bool) {
+	names := make([]string, 0, len(f.RedChecks))
+	for c := range f.RedChecks {
+		names = append(names, c)
+	}
+	sort.Strings(names)
+	for _, c := range names {
+		return f.RedChecks[c], true
+	}
+	return "", false
+}
+
+func objection(n graphstore.Node, f Facts) (add []graphstore.Node, edges []graphstore.Edge, waits []Wait, rule, fact string) {
+	switch n.Ending.NextActor {
+	case "design":
+		id := graphstore.NodeID("design-of-" + string(n.ID))
+		node := graphstore.Node{ID: id, Kind: graphstore.KindDesignAnswer, Seat: "design", Write: true, Brief: n.Ending.Evidence, Rule: "row-12", Premises: premiseOf(n.ID)}
+		return []graphstore.Node{node}, []graphstore.Edge{{Type: graphstore.EdgeAfter, From: n.ID, To: id}}, nil, "row-12", ""
+	case "owner":
+		for _, q := range f.QuestionsAnswered {
+			if q == n.Ending.Evidence {
+				return nil, nil, nil, "", "question"
+			}
+		}
+		return nil, nil, []Wait{{Reason: WaitOwner, Mover: "the owner's answer to " + n.Ending.Evidence, Node: n.ID, Detail: n.Ending.Evidence}}, "row-13", "question"
+	case "tooling":
+		return nil, nil, []Wait{{Reason: WaitTooling, Mover: "the defect item for " + n.Ending.Evidence, Node: n.ID, Detail: n.Ending.Evidence}}, "row-15", ""
+	default:
+		return nil, nil, []Wait{{Reason: WaitItem, Mover: "the landing of item " + n.Ending.NextActor, Node: n.ID, Detail: n.Ending.Evidence}}, "row-14", "item-landed"
+	}
+}
