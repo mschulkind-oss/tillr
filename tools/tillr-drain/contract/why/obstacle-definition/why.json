@@ -14,7 +14,7 @@
       "position": "held",
       "reason": "obstacle-definition",
       "why": "obstacle-definition: criteria c1: the item contradicts the tree",
-      "class": "needs you",
+      "class": "waits on work",
       "where": "queue",
       "mover": "operator; the item contradicts the tree; refile or close the item, or retry run run-held-a1",
       "since": "current plan",
@@ -46,9 +46,8 @@
       "obstacle-definition": 1
     },
     "owner_waiting": 0,
-    "drain_next": 0,
+    "drain_next": 1,
     "design_next": 0,
-    "operator_next": 1,
     "hand_actions": {},
     "bucket_counts": {
       "ready": 1

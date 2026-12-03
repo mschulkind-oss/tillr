@@ -1134,7 +1134,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 			return true, err
 		}
 		if footer != "done" && footer != "failed" && !noChangeAllowed {
-			if footer == "blocked" {
+			if footer == "blocked" || footer == "trunk-broken" {
 				if obs := parseObstacle(log); obs.Kind == ObstacleDelivery && obs.Problem == "" && effectiveAccess == "write" {
 					c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: l.settleBase(d.LaneID, base), HeadSHA: head, BaseRef: l.lanePatchRef(d.LaneID)}
 					_, retained, err := l.settleDeliveryObstacle(ctx, c, d, obs, result, true)

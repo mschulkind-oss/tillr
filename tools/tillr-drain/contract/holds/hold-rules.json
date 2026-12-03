@@ -45,19 +45,19 @@
     "reason": "backend-closed",
     "class": "alarm",
     "where": "backend",
-    "mover": "operator; record a successful tillr-drain probe-backend or a non-infrastructure run"
+    "mover": "drain; record a successful tillr-drain probe-backend or a non-infrastructure run"
   },
   {
     "reason": "backend-missing",
-    "class": "needs you",
+    "class": "waits on work",
     "where": "backend",
-    "mover": "operator; restore the missing backend to the policy or authorize a retry with `tillr drain retry`"
+    "mover": "drain; fail over to an available backend or wait for policy"
   },
   {
     "reason": "backend-window",
     "class": "alarm",
     "where": "backend",
-    "mover": "operator; check the quota reading or wait for the recorded reset"
+    "mover": "drain; wait for the recorded quota reset or fail over"
   },
   {
     "reason": "blocked",
@@ -73,9 +73,9 @@
   },
   {
     "reason": "boundary-scope-escape",
-    "class": "needs you",
+    "class": "waits on work",
     "where": "fence",
-    "mover": "inspect the named node and escaped path, then authorize a retry"
+    "mover": "builder; repair the fence violation or escalate to design"
   },
   {
     "reason": "candidate-lost",
@@ -91,9 +91,9 @@
   },
   {
     "reason": "candidate-record-incomplete",
-    "class": "needs you",
+    "class": "waits on work",
     "where": "lane",
-    "mover": "operator; inspect the incomplete candidate record, then `tillr drain retry --item \u003citem\u003e --run \u003cthe held run\u003e`"
+    "mover": "drain; rebuild candidate record or file a deduplicated defect item"
   },
   {
     "reason": "candidate-record-mismatch",
@@ -109,9 +109,9 @@
   },
   {
     "reason": "charter-sync-failed",
-    "class": "needs you",
+    "class": "waits on work",
     "where": "queue",
-    "mover": "the operator; repair the charter sync error and clear the fault"
+    "mover": "drain; retry charter sync or file a deduplicated defect item"
   },
   {
     "reason": "command-fault",
@@ -331,9 +331,9 @@
   },
   {
     "reason": "infrastructure-repeat",
-    "class": "needs you",
+    "class": "waits on work",
     "where": "backend",
-    "mover": "the operator: repair the repeated fault, then acknowledge the item fault"
+    "mover": "drain; fail over backend or file a deduplicated defect item"
   },
   {
     "reason": "inputs-changed",
@@ -343,9 +343,9 @@
   },
   {
     "reason": "installed-gate-fault",
-    "class": "needs you",
+    "class": "waits on work",
     "where": "gate",
-    "mover": "operator; install a repaired build or fix the consumer's check declaration, then tillr drain clear-fault"
+    "mover": "drain; file a deduplicated defect item for the installed gate fault"
   },
   {
     "reason": "item-already-terminal",
@@ -369,7 +369,7 @@
     "reason": "judge-backend-unavailable",
     "class": "alarm",
     "where": "judge",
-    "mover": "operator; clear the review backend alarm"
+    "mover": "drain; probe review backend or fail over"
   },
   {
     "reason": "judge-blocked",
@@ -397,9 +397,9 @@
   },
   {
     "reason": "judge-unreadable",
-    "class": "needs a cause",
+    "class": "waits on work",
     "where": "judge",
-    "mover": "inspect the judge run"
+    "mover": "drain; re-judge or file a deduplicated defect item"
   },
   {
     "reason": "land-harness-error",
@@ -577,9 +577,9 @@
   },
   {
     "reason": "predecessor-unstaged",
-    "class": "needs you",
+    "class": "waits on work",
     "where": "lane",
-    "mover": "operator; inspect the unstaged predecessor run named in the hold detail, then tillr drain retry"
+    "mover": "drain; restage predecessor run or start fresh"
   },
   {
     "reason": "preserve-failed",
@@ -589,15 +589,15 @@
   },
   {
     "reason": "preserve-incomplete",
-    "class": "needs you",
+    "class": "waits on work",
     "where": "lane",
-    "mover": "operator; inspect the incomplete staged index in the hold detail and resolve or reset the lane deliberately, then tillr drain clear-fault"
+    "mover": "drain; reset or recover the incomplete staged index"
   },
   {
     "reason": "preserved-work-missing",
-    "class": "needs you",
+    "class": "waits on work",
     "where": "lane",
-    "mover": "operator; restore the missing preserved ref named in the hold detail or start fresh with tillr drain retry"
+    "mover": "drain; restart from the item's base or file a deduplicated defect item"
   },
   {
     "reason": "prose-criteria-count",
@@ -655,9 +655,9 @@
   },
   {
     "reason": "repeating-call",
-    "class": "needs you",
+    "class": "waits on work",
     "where": "lane",
-    "mover": "the operator: read the repeated call in the run record, then `tillr drain retry --item \u003citem\u003e --run \u003cthe held run\u003e`"
+    "mover": "drain; start a fresh session or file a deduplicated defect item"
   },
   {
     "reason": "report-missing",
@@ -679,9 +679,9 @@
   },
   {
     "reason": "resume-failed",
-    "class": "needs you",
+    "class": "waits on work",
     "where": "lane",
-    "mover": "operator; inspect the resume error and recorded session, then `tillr drain retry --item \u003citem\u003e --run \u003cthe held run\u003e`"
+    "mover": "drain; start a fresh session or file a deduplicated defect item"
   },
   {
     "reason": "retry-judged",
@@ -733,9 +733,9 @@
   },
   {
     "reason": "run-link-missing",
-    "class": "needs a cause",
+    "class": "waits on work",
     "where": "lane",
-    "mover": "inspect the run the reason names, then `tillr drain retry --item \u003citem\u003e --run \u003cthat run\u003e`"
+    "mover": "drain; recover run outcome or file a deduplicated defect item"
   },
   {
     "reason": "run-live",
@@ -745,9 +745,9 @@
   },
   {
     "reason": "run-lost",
-    "class": "needs you",
+    "class": "waits on work",
     "where": "lane",
-    "mover": "the operator: the run's process vanished and no resumable session was confirmed; inspect the lane, then `tillr drain retry --item \u003citem\u003e --run \u003cthe held run\u003e`"
+    "mover": "drain; recover or restart the lost run"
   },
   {
     "reason": "run-processes-live",
@@ -781,21 +781,21 @@
   },
   {
     "reason": "seat-unmapped",
-    "class": "needs you",
+    "class": "waits on work",
     "where": "backend",
-    "mover": "operator; put a policy that maps the named seat in force"
+    "mover": "drain; wait for policy mapping the named seat"
   },
   {
     "reason": "session-lost",
-    "class": "needs you",
+    "class": "waits on work",
     "where": "lane",
-    "mover": "operator; inspect the lost session path, then `tillr drain retry --item \u003citem\u003e --run \u003cthe held run\u003e`"
+    "mover": "drain; start a fresh session or file a deduplicated defect item"
   },
   {
     "reason": "settle-failed",
-    "class": "needs a cause",
+    "class": "waits on work",
     "where": "loop",
-    "mover": "fix the drain defect the fault names, then tillr drain clear-fault"
+    "mover": "drain; recover settlement or file a deduplicated defect item"
   },
   {
     "reason": "shared-path-held",
@@ -811,9 +811,9 @@
   },
   {
     "reason": "stage-failed",
-    "class": "needs you",
+    "class": "waits on work",
     "where": "lane",
-    "mover": "fix the staging fault the detail names, then tillr drain retry naming the held run or tillr drain clear-fault"
+    "mover": "drain; retry staging or file a deduplicated defect item"
   },
   {
     "reason": "staging-failed",
@@ -829,9 +829,9 @@
   },
   {
     "reason": "store-read-failed",
-    "class": "needs you",
+    "class": "waits on work",
     "where": "queue",
-    "mover": "operator; inspect the store read failure in the hold detail, then tillr drain clear-fault or tillr drain retry"
+    "mover": "drain; retry store read or file a deduplicated defect item"
   },
   {
     "reason": "tooling-defect",

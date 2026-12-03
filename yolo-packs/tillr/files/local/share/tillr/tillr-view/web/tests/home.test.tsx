@@ -45,7 +45,7 @@ test("Home counts owner document questions separately from other next actors", (
     { ...waiting[2], mover: "drain; finish the dependency" },
     { ...waiting[3], class: "waits on work", mover: "design seat; answer the conflict" },
   ]} />);
-  expect(screen.getByLabelText("Waiting summary").textContent).toBe("Owner-waiting 1 · next: drain 1 · design seat 1 · operator 1");
+  expect(screen.getByLabelText("Waiting summary").textContent).toBe("Owner-waiting 1 · next: drain 2 · design seat 1");
 });
 
 test("Home shows dirty landing paths and elapsed waiting time beside since", () => {

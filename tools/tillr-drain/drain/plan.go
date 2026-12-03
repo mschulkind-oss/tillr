@@ -2800,12 +2800,9 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 				decision.WorkerSessionReason = "lane-unavailable"
 			}
 			if decision.WorkerSessionReason == ReasonSessionLost {
-				decision.Action = ActionHold
-				decision.Reason = ReasonSessionLost + ": " + filepath.Join(returned.WorkerSession.LaneDir, SessionIDFile)
-				decision.From = "held"
-				decision.To = ""
-				decision.SelectSeat = false
-				decision.RunRequest = nil
+				// Recover lost worker session by starting a fresh session with the returned brief.
+				decision.RunRequest.SessionTurn = false
+				decision.RunRequest.ResumePrompt = ""
 			} else if decision.WorkerSessionReason == "resumed-worker" {
 				decision.RunRequest.SessionTurn = true
 				decision.RunRequest.ResumePrompt = returnedBrief(*returned)
@@ -3783,6 +3780,18 @@ func (p *planner) mayBeARetry(itemID string) bool {
 	}
 	if p.history.reopenedAfterRun[itemID] {
 		return false
+	}
+	if latest := p.latest[itemID]; latest != "" &&
+		p.history.refusals[latest] == "" &&
+		p.history.gateResults[latest] == "" &&
+		p.history.judgeHolds[latest] == "" &&
+		p.classes[latest] != AttemptUnjudged {
+		for i := range p.priors[itemID] {
+			prior := p.priors[itemID][i]
+			if prior.RunID == latest && prior.State == run.StateExited && prior.EndCause == run.EndNormalExit && prior.NodeOutcome == "passed" {
+				return false
+			}
+		}
 	}
 	return len(p.priors[itemID]) > 0 || !p.history.known[itemID] || p.history.ranBefore[itemID]
 }

@@ -24,9 +24,9 @@ func TestClassify(t *testing.T) {
 		reason string
 		want   bool
 	}{
-		{"boundary-scope-escape: node build wrote x", true}, // needs you; the 2026-11-28 silent hold
-		{"candidate-no-op", true},                           // needs a cause
-		{"judge-backend-unavailable", true},                 // alarm class, mover names the operator
+		{"boundary-scope-escape: node build wrote x", false}, // waits on work (builder)
+		{"candidate-no-op", true},                            // needs a cause
+		{"judge-backend-unavailable", false},                 // alarm class, mover names drain
 		{"no-policy", true},
 		{"capacity", false},       // waits on work
 		{"ready", false},          // ready
@@ -43,8 +43,8 @@ func TestClassify(t *testing.T) {
 			t.Errorf("Classify(%q) = %v, want %v", tc.reason, got, tc.want)
 		}
 	}
-	h, _ := Classify("boundary-scope-escape: node build wrote x")
-	if h.Mover != "inspect the named node and escaped path, then authorize a retry" {
+	h, _ := Classify("no-policy")
+	if h.Mover != "the owner" {
 		t.Fatalf("mover is not holdrules' own: %q", h.Mover)
 	}
 }
@@ -101,18 +101,18 @@ func TestObserveRecordsOnceAndClears(t *testing.T) {
 
 	observe("a", "dispatch", "ready") // never held: no clear
 	want("a")
-	observe("a", "hold", "boundary-scope-escape: node build")
+	observe("a", "hold", "candidate-no-op")
 	want("a", HeldKind)
-	observe("a", "hold", "boundary-scope-escape: node build") // unchanged: no second event
-	observe("a", "hold", "boundary-scope-escape: node build")
+	observe("a", "hold", "candidate-no-op") // unchanged: no second event
+	observe("a", "hold", "candidate-no-op")
 	want("a", HeldKind)
 	observe("a", "hold", "capacity") // left the hold
 	want("a", HeldKind, ClearedKind)
 	observe("a", "hold", "capacity")
 	want("a", HeldKind, ClearedKind)
-	observe("a", "hold", "boundary-scope-escape: node build") // held again: a new event
+	observe("a", "hold", "candidate-no-op") // held again: a new event
 	want("a", HeldKind, ClearedKind, HeldKind)
-	observe("a", "hold", "candidate-no-op") // reason changed: a new event, no clear between
+	observe("a", "hold", "no-policy") // reason changed: a new event, no clear between
 	want("a", HeldKind, ClearedKind, HeldKind, HeldKind)
 
 	var p payload
@@ -125,7 +125,7 @@ func TestObserveRecordsOnceAndClears(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if p.ItemID != "a" || p.Reason != "boundary-scope-escape: node build" || p.Mover == "" {
+	if p.ItemID != "a" || p.Reason != "candidate-no-op" || p.Mover == "" {
 		t.Fatalf("payload lacks item_id, reason or mover: %+v", p)
 	}
 
@@ -140,10 +140,10 @@ func TestObserveRecordsOnceAndClears(t *testing.T) {
 		}
 	}
 	fault("b", itemFaultHeld)
-	observe("b", "hold", "run-lost")
+	observe("b", "hold", "candidate-no-op")
 	want("b")
 	fault("b", itemFaultCleared)
-	observe("b", "hold", "run-lost")
+	observe("b", "hold", "candidate-no-op")
 	want("b", HeldKind)
 	fault("c", obstacleHeld)
 	observe("c", "hold", "candidate-no-op")

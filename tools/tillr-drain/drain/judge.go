@@ -279,7 +279,6 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 					repo = c.Worktree
 				}
 				judgedBase := receipt.JudgedBase
-				inferredPreUpgrade := false
 				if judgedBase == "" {
 					inferred, ok, err := joinmerge.InferPreUpgradeJudgedBase(ctx, repo, receipt.Options.Head, c.BaseSHA)
 					if err != nil {
@@ -287,7 +286,6 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 					}
 					if ok {
 						judgedBase = inferred
-						inferredPreUpgrade = true
 					} else {
 						needFresh = true
 					}
@@ -299,8 +297,6 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 					}
 					if preserves {
 						carriedOver = true
-					} else if receipt.JudgedBase != "" || inferredPreUpgrade {
-						return c, false, l.holdJudge(ctx, c, receipt.Request.RunID, ReasonJudgeUnreadable, "saved judgment does not match rebased candidate tree", result)
 					} else {
 						needFresh = true
 					}

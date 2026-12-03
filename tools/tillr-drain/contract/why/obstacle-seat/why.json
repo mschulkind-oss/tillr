@@ -14,7 +14,7 @@
       "position": "held",
       "reason": "obstacle-seat",
       "why": "obstacle-seat: tried: one edit; missing: a wider change",
-      "class": "needs you",
+      "class": "waits on work",
       "where": "queue",
       "mover": "operator; tried: one edit; missing: a wider change; change seat or split the request, then retry run run-held-a1",
       "since": "current plan",
@@ -46,9 +46,8 @@
       "obstacle-seat": 1
     },
     "owner_waiting": 0,
-    "drain_next": 0,
+    "drain_next": 1,
     "design_next": 0,
-    "operator_next": 1,
     "hand_actions": {},
     "bucket_counts": {
       "ready": 1

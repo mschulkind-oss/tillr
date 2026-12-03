@@ -46,8 +46,8 @@ func TestWaitingDefaultShowsTheStageFaultClearCommand(t *testing.T) {
 	}
 	for _, row := range rows {
 		if row.ItemID == "a" {
-			if !strings.HasSuffix(row.Mover, want) || moverOwner(row.Mover) != "operator" {
-				t.Fatalf("waiting row = %+v, want an operator mover ending in %q", row, want)
+			if !strings.HasSuffix(row.Mover, want) || moverOwner(row.Mover) != "drain" {
+				t.Fatalf("waiting row = %+v, want a drain mover ending in %q", row, want)
 			}
 			return
 		}
@@ -82,7 +82,7 @@ func TestWaitingFaultHasEvidenceAndOneClearCommand(t *testing.T) {
 					t.Errorf("why %q missing %q", why, want)
 				}
 			}
-			if !strings.HasPrefix(mover, "operator; tillr drain clear-fault --store ") || !strings.Contains(mover, "--item 'item-seed-02' --fault ") {
+			if !strings.HasPrefix(mover, "drain; tillr drain clear-fault --store ") || !strings.Contains(mover, "--item 'item-seed-02' --fault ") {
 				t.Fatalf("no executable recovery: %q", mover)
 			}
 			h.exec(fmt.Sprintf(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES(4000,'drain.item-fault-cleared','item','item-seed-02','{"reason":"%s"}')`, reason))
@@ -117,7 +117,7 @@ func TestWaitingFaultHasEvidenceAndOneClearCommand(t *testing.T) {
 				t.Errorf("why %q missing %q", why, want)
 			}
 		}
-		if !strings.HasPrefix(mover, "operator; tillr drain retry --store ") || !strings.Contains(mover, "--item 'item-seed-02' --run 'run-fault'") {
+		if !strings.HasPrefix(mover, "drain; tillr drain retry --store ") || !strings.Contains(mover, "--item 'item-seed-02' --run 'run-fault'") {
 			t.Fatalf("expected tillr drain retry mover, got %q", mover)
 		}
 	})

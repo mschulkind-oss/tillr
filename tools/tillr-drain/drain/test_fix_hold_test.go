@@ -840,11 +840,11 @@ func TestClosingTestFixItemWithoutLandingHoldsCandidateAndKeepsLoopRunning(t *te
 		if !strings.Contains(found.Why, fixerID) || !strings.Contains(found.Why, "closed without landing") || !strings.Contains(found.Why, TestFixWaitPrefix) {
 			t.Fatalf("held row Why = %q, want fixer %s, 'closed without landing', and %q", found.Why, fixerID, TestFixWaitPrefix)
 		}
-		if !strings.HasPrefix(found.Mover, "operator; ") || !strings.Contains(found.Mover, wantCmd) {
-			t.Fatalf("held row Mover = %q, want operator mover naming %q", found.Mover, wantCmd)
+		if !strings.HasPrefix(found.Mover, "drain; ") || !strings.Contains(found.Mover, wantCmd) {
+			t.Fatalf("held row Mover = %q, want drain mover naming %q", found.Mover, wantCmd)
 		}
-		if answer.Summary.OperatorNext != 1 {
-			t.Fatalf("Summary.OperatorNext = %d, want 1", answer.Summary.OperatorNext)
+		if answer.Summary.DrainNext != 1 {
+			t.Fatalf("Summary.DrainNext = %d, want 1", answer.Summary.DrainNext)
 		}
 		return nil
 	})

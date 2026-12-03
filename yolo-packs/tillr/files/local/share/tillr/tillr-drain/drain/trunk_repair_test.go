@@ -401,6 +401,91 @@ func TestPreRebaseRepairedTrunkStillHoldsUnrelatedSavedJudgment(t *testing.T) {
 	}
 }
 
+func TestPreRebaseTreeChangeInvalidatesSavedJudgmentAndRejudges(t *testing.T) {
+	ctx := context.Background()
+	f, l, baseSteps := judgeRouteFixture(t, "pass")
+	steps := &rebasedJudgeRouteSteps{judgeRouteSteps: baseSteps}
+	l.cfg.Steps = steps
+	report := &strings.Builder{}
+	l.cfg.Report = report
+
+	writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/scout-then-build@v1.json"), evaluatorWorkflow)
+	runGit(t, f.root, "add", "config/tillr/workflows")
+	runGit(t, f.root, "commit", "-qm", "evaluator workflow")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET workflow='scout-then-build@v1' WHERE item_id='item-a'`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO workflow_selections(item_id, workflow, source, graph) VALUES('item-a', 'scout-then-build@v1', 'item', ?) ON CONFLICT(item_id) DO UPDATE SET workflow=excluded.workflow, graph=excluded.graph`, evaluatorWorkflow)
+		return err
+	})
+	oldBase := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	lane := l.laneTarget("lane-1")
+	runGit(t, lane, "reset", "-q", "--hard", oldBase)
+	if err := os.MkdirAll(filepath.Join(lane, "tools/item-a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(lane, "tools/item-a/work.txt"), "work v1\n")
+	runGit(t, lane, "add", ".")
+	runGit(t, lane, "commit", "-qm", "feat: work v1")
+	rebasedFrom := runGit(t, lane, "rev-parse", "HEAD")
+
+	// Advance trunk and create a rebased candidate whose tree changed.
+	writeForkFile(t, filepath.Join(lane, "tools/item-a/work.txt"), "work v2\n")
+	runGit(t, lane, "add", ".")
+	runGit(t, lane, "commit", "-qm", "feat: work v2")
+	head := runGit(t, lane, "rev-parse", "HEAD")
+
+	c := Candidate{
+		ItemID:          "item-a",
+		LaneID:          "lane-1",
+		RunID:           "run-rebased-1",
+		Worktree:        lane,
+		BaseSHA:         oldBase,
+		HeadSHA:         head,
+		RebasedFromHead: rebasedFrom,
+		Workflow:        "scout-then-build@v1",
+		Evaluator:       &run.Request{ItemID: "item-a", LaneID: "lane-1", RunID: "run-rebased-1-judge", Backend: "reviewer", NodeID: "evaluate", Workflow: "scout-then-build@v1"},
+		Judge: &JudgeReceipt{
+			JudgedBase: oldBase,
+			Request:    run.Request{ItemID: "item-a", LaneID: "lane-1", RunID: "run-rebased-1-judge", Backend: "reviewer", NodeID: "evaluate", Workflow: "scout-then-build@v1"},
+			Raw:        json.RawMessage(`{"outcome":"pass"}`),
+		},
+	}
+	c.Judge.Options.ItemID = "item-a"
+	c.Judge.Options.Head = rebasedFrom
+
+	writeForkFile(t, filepath.Join(f.laneRoot, "lane-1", BriefFile),
+		"the first criterion of item-a candidate.diff eval.output read-only single-token locator strings with no spaces cmd:go-test-tillr-run "+
+			"defective means the request itself is wrong or impossible; it closes the item. "+
+			"Example: the request requires incompatible outcomes for the same input. "+
+			"A fault in the candidate is not-done, not defective. "+
+			"Example: the request is valid but the candidate drops input on error.\n")
+	writeForkFile(t, filepath.Join(f.laneRoot, "lane-1", SessionIDFile), "sess-1\n")
+
+	result := &LoopResult{}
+	checked, accepted, err := l.judgeCandidate(ctx, c, result)
+	if err != nil {
+		t.Fatalf("judgeCandidate returned unexpected error: %v", err)
+	}
+	if !accepted {
+		var detail string
+		fixtureRead(t, f, func(r *store.Reader) error {
+			var err error
+			detail, err = judgeFailureDetail(r, "item-a", ReasonJudgeUnreadable)
+			return err
+		})
+		t.Fatalf("judgeCandidate did not re-judge and accept rebased candidate (RefusedSteps=%v detail=%q)\n%s", result.RefusedSteps, detail, report.String())
+	}
+	if result.RefusedSteps[ReasonJudgeUnreadable] != 0 {
+		t.Fatalf("RefusedSteps = %v, want 0 %s", result.RefusedSteps, ReasonJudgeUnreadable)
+	}
+	if checked.Judge == nil || checked.Judge.Request.RunID == "run-rebased-1-judge" {
+		t.Fatalf("expected fresh judge run, got %+v", checked.Judge)
+	}
+}
+
 // When the fresh verify run after a pre-gate rebase writes a not-done verdict, it must
 // take the verify-not-done path: record verify-not-done on the workflow run, dispatch the
 // build step on the rebased candidate with the verifier's findings, and never record

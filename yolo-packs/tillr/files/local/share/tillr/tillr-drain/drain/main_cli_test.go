@@ -1297,3 +1297,36 @@ func TestRunLinkMissingNamesWhatWasFound(t *testing.T) {
 		t.Fatalf("the reason is %q, want run-link-missing naming run-item_042-a1", got.Reason)
 	}
 }
+
+func TestNormalExitPassedNodeDoesNotHoldAsRunLinkMissing(t *testing.T) {
+	t.Parallel()
+	storePath := fixture(t,
+		itemRecord("item_042", "in-queue"),
+		runRecord("run-item_042-a1-n2", "item_042", "lane-1", "fixture", run.StateExited, exitCode(0), ""),
+	)
+	s, err := store.Open(context.Background(), storePath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE runs SET end_cause=? WHERE run_id='run-item_042-a1-n2'`, run.EndNormalExit)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`INSERT INTO node_runs(item_id, attempt, node_id, run_id, outcome) VALUES ('item_042', 1, 'work', 'run-item_042-a1-n2', 'passed')`)
+		return err
+	}); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	s.Close()
+
+	tickPath := tick(t, "2026-11-10T00:00:00Z", []string{"lane-1"}, 1, policy(t, "/bin/true"))
+	got := plan(t, storePath, tickPath)[0].Payload
+	if strings.HasPrefix(got.Reason, drain.ReasonRunLinkMissing) {
+		t.Fatalf("normal-exit passed node held as %q, want recovery dispatch", got.Reason)
+	}
+	if got.Action != drain.ActionDispatch {
+		t.Fatalf("got action %q (%q), want dispatch", got.Action, got.Reason)
+	}
+}

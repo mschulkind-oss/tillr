@@ -34,13 +34,12 @@ type Status struct {
 // SummaryInput holds the queue-wide counts needed to decide whether any ordered work is
 // running, ready, or moving without owner intervention.
 type SummaryInput struct {
-	LanesBusy    int
-	Running      int
-	CouldRun     int
-	NotDue       int
-	DrainNext    int
-	DesignNext   int
-	OperatorNext int
+	LanesBusy  int
+	Running    int
+	CouldRun   int
+	NotDue     int
+	DrainNext  int
+	DesignNext int
 }
 
 // RowInput is the subset of a planner row needed to extract blocking open questions and
@@ -61,7 +60,7 @@ var questionRefPattern = regexp.MustCompile(`[A-Za-z0-9_./-]+\.md#[A-Za-z0-9][A-
 // blocking open questions and owner holds.
 func Evaluate(summary SummaryInput, rows []RowInput) Status {
 	if summary.LanesBusy > 0 || summary.Running > 0 || summary.CouldRun > 0 ||
-		summary.NotDue > 0 || summary.DrainNext > 0 || summary.DesignNext > 0 || summary.OperatorNext > 0 {
+		summary.NotDue > 0 || summary.DrainNext > 0 || summary.DesignNext > 0 {
 		return Status{Idle: false}
 	}
 

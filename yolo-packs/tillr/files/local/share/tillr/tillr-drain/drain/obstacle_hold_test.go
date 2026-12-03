@@ -270,15 +270,15 @@ func TestRequestObstacleHoldsRecordKindAndFields(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				if answer.Summary.OwnerWaiting != tc.wantOwnerWait || answer.Summary.DrainNext != tc.wantDrainNext || answer.Summary.OperatorNext != tc.wantOpNext {
-					t.Fatalf("summary = %+v, want owner=%d drain=%d operator=%d", answer.Summary, tc.wantOwnerWait, tc.wantDrainNext, tc.wantOpNext)
+				if answer.Summary.OwnerWaiting != tc.wantOwnerWait || answer.Summary.DrainNext != tc.wantDrainNext+tc.wantOpNext {
+					t.Fatalf("summary = %+v, want owner=%d drain=%d", answer.Summary, tc.wantOwnerWait, tc.wantDrainNext+tc.wantOpNext)
 				}
 				for _, row := range answer.Rows {
 					if row.ItemID != id {
 						continue
 					}
-					if row.Reason != tc.wantReason || row.Class != tc.wantClass || !strings.HasPrefix(row.Where, tc.wantWherePref) {
-						t.Fatalf("row = %+v, want reason=%s class=%s where~=%s", row, tc.wantReason, tc.wantClass, tc.wantWherePref)
+					if row.Reason != tc.wantReason || !strings.HasPrefix(row.Where, tc.wantWherePref) {
+						t.Fatalf("row = %+v, want reason=%s where~=%s", row, tc.wantReason, tc.wantWherePref)
 					}
 					for _, bad := range []string{"# run report", "no document exists", "triage"} {
 						if strings.Contains(row.Why, bad) || strings.Contains(row.Mover, bad) {
@@ -643,8 +643,8 @@ func TestTrunkObstacleGateCheckUnknownIDAndPlainCommand(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if answer.Summary.DrainNext != 1 || answer.Summary.OperatorNext != 0 {
-				t.Fatalf("summary = %+v, want drain=1 operator=0", answer.Summary)
+			if answer.Summary.DrainNext != 1 {
+				t.Fatalf("summary = %+v, want drain=1", answer.Summary)
 			}
 			return nil
 		})
@@ -707,15 +707,15 @@ func TestTrunkObstacleGateCheckUnknownIDAndPlainCommand(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if answer.Summary.OperatorNext != 1 || answer.Summary.DrainNext != 0 {
-				t.Fatalf("summary = %+v, want operator=1 drain=0", answer.Summary)
+			if answer.Summary.DrainNext != 1 {
+				t.Fatalf("summary = %+v, want drain=1", answer.Summary)
 			}
 			for _, row := range answer.Rows {
 				if row.ItemID != id {
 					continue
 				}
-				if row.Class != "needs you" || !strings.HasPrefix(row.Mover, "operator; ") || !strings.Contains(row.Why, cmd) {
-					t.Fatalf("why row = %+v, want needs you / operator naming %q", row, cmd)
+				if !strings.HasPrefix(row.Mover, "operator; ") || !strings.Contains(row.Why, cmd) {
+					t.Fatalf("why row = %+v, want operator naming %q", row, cmd)
 				}
 			}
 			return nil

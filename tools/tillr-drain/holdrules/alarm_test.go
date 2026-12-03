@@ -5,13 +5,13 @@ import (
 	"testing"
 )
 
-func TestBackendAlarmRulesSortFirstAndNameOperator(t *testing.T) {
+func TestBackendAlarmRulesSortFirstAndNameDrain(t *testing.T) {
 	if Classes[0] != "alarm" {
 		t.Fatalf("first class = %q", Classes[0])
 	}
 	for _, reason := range []string{"backend-closed", "backend-window", "judge-backend-unavailable"} {
 		r := For(reason)
-		if r.Class != "alarm" || !strings.HasPrefix(r.Mover, "operator") {
+		if r.Class != "alarm" || !strings.HasPrefix(r.Mover, "drain") {
 			t.Errorf("%s: %+v", reason, r)
 		}
 	}

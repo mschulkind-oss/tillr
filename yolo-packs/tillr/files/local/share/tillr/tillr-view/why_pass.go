@@ -471,7 +471,7 @@ func sortPassRows(rows []whyPassRow) {
 // passSummary tallies the rows the way the planner's summary partitions them.
 func passSummary(rows []whyPassRow, offered []string, busyLanes map[string]bool, active []alarms.Alarm) map[string]any {
 	held := map[string]int{}
-	running, ready, owner, drainNext, design, operator := 0, 0, 0, 0, 0, 0
+	running, ready, owner, drainNext, design := 0, 0, 0, 0, 0
 	movingBusy := map[string]bool{}
 	for _, row := range rows {
 		switch {
@@ -491,8 +491,6 @@ func passSummary(rows []whyPassRow, offered []string, busyLanes map[string]bool,
 			owner++
 		case strings.Contains(row.Mover, "design seat"):
 			design++
-		case strings.HasPrefix(row.Mover, "operator;") || row.Class == "needs you" || row.Class == "needs a cause":
-			operator++
 		default:
 			drainNext++
 		}
@@ -513,7 +511,7 @@ func passSummary(rows []whyPassRow, offered []string, busyLanes map[string]bool,
 		busyCount = len(movingBusy)
 	}
 	return map[string]any{"alarms": active, "running": running, "could_run": ready, "held": held,
-		"owner_waiting": owner, "drain_next": drainNext, "design_next": design, "operator_next": operator,
+		"owner_waiting": owner, "drain_next": drainNext, "design_next": design,
 		"lanes_offered": offeredCount, "lanes_busy": busyCount}
 }
 
@@ -523,7 +521,7 @@ func passNoOrderedWork(summary map[string]any, rows []whyPassRow) *noOrderedWork
 		return v
 	}
 	if intVal("lanes_busy") > 0 || intVal("running") > 0 || intVal("could_run") > 0 ||
-		intVal("drain_next") > 0 || intVal("design_next") > 0 || intVal("operator_next") > 0 {
+		intVal("drain_next") > 0 || intVal("design_next") > 0 {
 		return nil
 	}
 	blockingItems := map[string]bool{}

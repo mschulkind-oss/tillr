@@ -38,7 +38,7 @@ func TestPrintWaitingCountsParkedSeparatelyAndRendersQuietStates(t *testing.T) {
 		if err := printWaiting(&out, rows); err != nil {
 			t.Fatal(err)
 		}
-		want := "summary: owner-waiting 1; parked 1; next [drain=1, design seat=0, operator=0]"
+		want := "summary: owner-waiting 1; parked 1; next [drain=1, design seat=0]"
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("got:\n%s\nwant substring %q", out.String(), want)
 		}
@@ -71,7 +71,7 @@ func TestPrintWaitingCountsParkedSeparatelyAndRendersQuietStates(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := out.String()
-		if !strings.Contains(got, "summary: owner-waiting 0; parked 2; next [drain=0, design seat=0, operator=0]") ||
+		if !strings.Contains(got, "summary: owner-waiting 0; parked 2; next [drain=0, design seat=0]") ||
 			!strings.Contains(got, "nothing draining, nothing needs you; 2 designs parked in the Icebox of docs/tillr/roadmap.md.") ||
 			!strings.Contains(got, "next: move an entry out of the Icebox to start it.") {
 			t.Fatalf("parked quiet output:\n%s", got)

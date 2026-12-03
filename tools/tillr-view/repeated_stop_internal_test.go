@@ -235,7 +235,7 @@ func TestWaitingAndSnapshotSurfaceRepeatedStopAndRunProcessesLive(t *testing.T) 
 	if !strings.Contains(obsRow["why"].(string), "loop exited 3 times in a row (fault): cannot read landing offer for run-proc while its processes survive") {
 		t.Errorf("unexpected observation why: %v", obsRow["why"])
 	}
-	if !strings.HasPrefix(obsRow["mover"].(string), "operator; ") {
+	if !strings.HasPrefix(obsRow["mover"].(string), "drain; ") {
 		t.Errorf("unexpected observation mover: %v", obsRow["mover"])
 	}
 	if obsRow["since"] != base.UTC().Format(time.RFC3339Nano) {

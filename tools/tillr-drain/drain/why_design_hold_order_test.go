@@ -129,8 +129,8 @@ func TestWhyOrdersDesignDocumentHoldsAheadOfLoopWideHolds(t *testing.T) {
 	}
 
 	unknownQ := unknownByID["item-design-unknown-q"]
-	if unknownQ.Reason != ReasonQuestionsUnknown || !strings.HasPrefix(unknownQ.Mover, "operator; ") {
-		t.Fatalf("unknown-q row = %+v, want questions-unknown with operator; ... ahead of trunk-broken", unknownQ)
+	if unknownQ.Reason != ReasonQuestionsUnknown || !strings.HasPrefix(unknownQ.Mover, "drain; ") {
+		t.Fatalf("unknown-q row = %+v, want questions-unknown with drain; ... ahead of trunk-broken", unknownQ)
 	}
 
 	pieces := byID["item-design-pieces"]

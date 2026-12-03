@@ -299,7 +299,7 @@ func splitClosingHoldPresentation(held *splitClosingHold) (class, mover string) 
 	case held.Mover == "owner":
 		return "needs you", "owner; " + held.Reason
 	case held.Mover == "operator" || held.Mover == "" || held.Mover == "review" || held.Mover == "design":
-		return "needs you", "operator; " + held.Reason
+		return "needs you", "drain; " + held.Reason
 	default:
 		return "waits on work", held.Mover
 	}

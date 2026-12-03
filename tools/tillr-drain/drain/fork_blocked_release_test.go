@@ -269,8 +269,8 @@ func TestWhyNamesForkHolderAndMover(t *testing.T) {
 					t.Errorf("row.Why = %q, want it to name %q", row.Why, want)
 				}
 			}
-			if row.Mover == "item-a" || !strings.Contains(row.Mover, "item-a") || !strings.Contains(row.Mover, "operator") {
-				t.Errorf("row.Mover = %q, want concrete operator mover naming who can release item-a", row.Mover)
+			if row.Mover == "item-a" || !strings.Contains(row.Mover, "item-a") || !strings.Contains(row.Mover, "drain") {
+				t.Errorf("row.Mover = %q, want concrete drain mover naming who can release item-a", row.Mover)
 			}
 			return nil
 		}); err != nil {

@@ -20,7 +20,7 @@ func TestWaitingNodeScopesAreClassified(t *testing.T) {
 	for _, row := range rows {
 		if row.ItemID == "item-seed-02" || row.ItemID == "item-seed-06" {
 			seen++
-			if row.Class != "needs you" || !strings.Contains(row.Why, "node build") || row.Mover == "" {
+			if (row.ItemID == "item-seed-02" && row.Class != "needs you") || (row.ItemID == "item-seed-06" && row.Class != "waits on work") || !strings.Contains(row.Why, "node build") || row.Mover == "" {
 				t.Fatalf("unexplained scope hold: %+v", row)
 			}
 		}

@@ -57,7 +57,7 @@ func TestWaitingTriageAndOwnerKeepTheirNextMoverAndReport(t *testing.T) {
 			found = true
 			actor := "design seat;"
 			if seat == "owner" {
-				actor = "operator;"
+				actor = "drain;"
 			}
 			if !strings.Contains(row["why"].(string), c["text"].(string)) || !strings.HasPrefix(row["mover"].(string), actor) {
 				t.Fatalf("lost next mover/report: %+v", row)

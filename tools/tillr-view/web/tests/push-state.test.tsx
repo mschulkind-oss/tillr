@@ -20,7 +20,7 @@ describe("push rows reach the right actor", () => {
       row("waits on work", "sync-remote-abc; resolve rebase conflict onto origin/main (abc)"),
       row("waits on work", "the heavy runner; prove rebased tip x before pushing"),
     ]);
-    expect(counts).toEqual({ owner: 1, drain: 2, design: 0, operator: 2 });
+    expect(counts).toEqual({ owner: 1, drain: 4, design: 0 });
   });
 });
 

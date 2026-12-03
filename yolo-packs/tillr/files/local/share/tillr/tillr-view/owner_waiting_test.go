@@ -27,7 +27,7 @@ func TestWaitingSummarySeparatesDocumentAnswersFromOtherNextActors(t *testing.T)
 		{ItemID: "item-design", Class: "waits on work", Mover: "design"},
 		{ItemID: "item-drain", Class: "waits on work", Mover: "the next pass"},
 		{ItemID: "item-operator", Class: "needs you", Mover: "owner"},
-		{ItemID: "item-removed", Class: "needs you", Why: "question-removed", Mover: "operator; restore docs/feature.md#OQ-2 under the item's block and land it"},
+		{ItemID: "item-removed", Class: "needs you", Why: "question-removed", Mover: "drain; restore docs/feature.md#OQ-2 under the item's block and land it"},
 	}
 	for i := range rows {
 		normalizeWaitingMover(&rows[i])
@@ -36,7 +36,7 @@ func TestWaitingSummarySeparatesDocumentAnswersFromOtherNextActors(t *testing.T)
 	if err := printWaiting(&out, rows); err != nil {
 		t.Fatal(err)
 	}
-	want := "summary: owner-waiting 1; parked 0; next [drain=1, design seat=1, operator=2]"
+	want := "summary: owner-waiting 1; parked 0; next [drain=3, design seat=1]"
 	if !strings.Contains(out.String(), want) {
 		t.Fatalf("summary absent: %s", out.String())
 	}

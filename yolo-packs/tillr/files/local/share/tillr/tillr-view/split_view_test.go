@@ -575,8 +575,8 @@ func TestWaitingAndWhyPassShowHeldSplitClosingReasonAndActionableMover(t *testin
 	if found == nil {
 		t.Fatalf("parent %s missing from waiting rows: %+v", parentID, waitingRows)
 	}
-	if found.Class != "needs you" || !strings.HasPrefix(found.Mover, "operator;") || !strings.Contains(found.Mover, holdReason) {
-		t.Fatalf("waiting row mover/class = %+v, want needs you / operator with real reason", *found)
+	if found.Class != "needs you" || !strings.HasPrefix(found.Mover, "drain;") || !strings.Contains(found.Mover, holdReason) {
+		t.Fatalf("waiting row mover/class = %+v, want needs you / drain with real reason", *found)
 	}
 	if !strings.Contains(found.Why, holdReason) || strings.Contains(found.Why, "split parent; check its criteria") {
 		t.Fatalf("waiting row why = %q, want real reason", found.Why)
@@ -595,8 +595,8 @@ func TestWaitingAndWhyPassShowHeldSplitClosingReasonAndActionableMover(t *testin
 		if err := decorateWhyPassSplits(r, passRows); err != nil {
 			return err
 		}
-		if passRows[0].Class != "needs you" || !strings.HasPrefix(passRows[0].Mover, "operator;") || !strings.Contains(passRows[0].Mover, holdReason) {
-			t.Fatalf("whyPass row mover/class = %+v, want needs you / operator with real reason", passRows[0])
+		if passRows[0].Class != "needs you" || !strings.HasPrefix(passRows[0].Mover, "drain;") || !strings.Contains(passRows[0].Mover, holdReason) {
+			t.Fatalf("whyPass row mover/class = %+v, want needs you / drain with real reason", passRows[0])
 		}
 		if !strings.Contains(passRows[0].Why, holdReason) || strings.Contains(passRows[0].Why, "check the parent's criteria by hand") {
 			t.Fatalf("whyPass row why = %q, want real reason", passRows[0].Why)

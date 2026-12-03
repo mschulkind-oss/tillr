@@ -61,7 +61,7 @@ func TestWaitingDirtyPathsAndElapsedStreak(t *testing.T) {
 			continue
 		}
 		seen++
-		if row["class"] != "waits on work" || row["where"] != "land" || row["mover"] != "operator; commit, restore, or change your edit; the landing proceeds as soon as it no longer conflicts" {
+		if row["class"] != "waits on work" || row["where"] != "land" || row["mover"] != "drain; commit, restore, or change your edit; the landing proceeds as soon as it no longer conflicts" {
 			t.Fatalf("dirty wait unclassified: %v", row)
 		}
 		want := 2 * time.Minute

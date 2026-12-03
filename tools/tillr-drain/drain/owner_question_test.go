@@ -104,7 +104,7 @@ func TestOwnerReportQuestionGateHoldAnswerAndRelease(t *testing.T) {
 		if !reflect.DeepEqual(fromWhy, fromIndex) || answer.Summary.OwnerWaiting != len(fromIndex) {
 			t.Fatalf("owner/index mismatch: %v / %v / %+v", fromWhy, fromIndex, answer.Summary)
 		}
-		if !strings.Contains(answer.Summary.String(), "owner-waiting 1; next [drain=0, design seat=0, operator=0]") {
+		if !strings.Contains(answer.Summary.String(), "owner-waiting 1; next [drain=0, design seat=0]") {
 			t.Fatalf("summary: %s", answer.Summary.String())
 		}
 		return nil
@@ -343,7 +343,7 @@ func TestOwnerDecisionWithNoDocumentStaysAConflictAndNamesTheMissingHome(t *test
 			return err
 		}
 		row := answer.Rows[0]
-		if !strings.Contains(row.Why, "no document exists") || !strings.HasPrefix(row.Mover, "operator;") || answer.Summary.OwnerWaiting != 0 || answer.Summary.OperatorNext != 1 {
+		if !strings.Contains(row.Why, "no document exists") || !strings.HasPrefix(row.Mover, "drain;") || answer.Summary.OwnerWaiting != 0 || answer.Summary.DrainNext != 1 {
 			t.Fatalf("unanswerable owner wait: %+v %+v", row, answer.Summary)
 		}
 		return nil
@@ -514,11 +514,11 @@ func TestOwnerAnswerLedgerEvidence(t *testing.T) {
 					if err != nil {
 						return err
 					}
-					if why.Summary.OperatorNext != 1 || why.Summary.OwnerWaiting != 0 {
+					if why.Summary.DrainNext != 1 || why.Summary.OwnerWaiting != 0 {
 						t.Fatalf("wrong mover counts: %+v", why.Summary)
 					}
 					for _, row := range why.Rows {
-						if row.ItemID == d.ItemID && row.Mover == "operator; restore "+c.QuestionRef+" under the item's block and land it" && strings.Contains(row.Why, c.QuestionRef) && strings.HasSuffix(row.Why, "the question was removed without a ruling") {
+						if row.ItemID == d.ItemID && row.Mover == "drain; restore "+c.QuestionRef+" under the item's block and land it" && strings.Contains(row.Why, c.QuestionRef) && strings.HasSuffix(row.Why, "the question was removed without a ruling") {
 							return nil
 						}
 					}

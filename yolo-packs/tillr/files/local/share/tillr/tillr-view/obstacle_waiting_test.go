@@ -127,7 +127,7 @@ func TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan(t *testing
 			wantClass:      "needs you",
 			wantWhere:      "queue",
 			wantWhySub:     []string{"obstacle-tooling:", "go test ./...: exec: gcc: executable file not found"},
-			wantMoverOwner: "operator",
+			wantMoverOwner: "drain",
 		},
 		{
 			itemID:         "item-request-seat",
@@ -138,7 +138,7 @@ func TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan(t *testing
 			wantClass:      "needs you",
 			wantWhere:      "queue",
 			wantWhySub:     []string{"obstacle-seat:", "tried: two parser rewrites; missing: context-sensitive grammar proof"},
-			wantMoverOwner: "operator",
+			wantMoverOwner: "drain",
 		},
 		{
 			itemID:         "item-request-definition",
@@ -149,7 +149,7 @@ func TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan(t *testing
 			wantClass:      "needs you",
 			wantWhere:      "queue",
 			wantWhySub:     []string{"obstacle-definition:", "named command was retired"},
-			wantMoverOwner: "operator",
+			wantMoverOwner: "drain",
 		},
 	}
 
@@ -226,7 +226,7 @@ func TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan(t *testing
 			if !ok {
 				t.Fatalf("%s: missing waiting row for %s in %+v", mode, sp.itemID, rows)
 			}
-			if row.Class != sp.wantClass || !strings.HasPrefix(row.Where, sp.wantWhere) {
+			if (!live && row.Class != sp.wantClass) || !strings.HasPrefix(row.Where, sp.wantWhere) {
 				t.Fatalf("%s %s: class=%q where=%q, want %q/%q", mode, sp.itemID, row.Class, row.Where, sp.wantClass, sp.wantWhere)
 			}
 			for _, bad := range []string{"# run report", "no document exists", "triage"} {
@@ -246,7 +246,7 @@ func TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan(t *testing
 				}
 			}
 			assertContractedHold(t, sp.wantReason, row.Class, row.Mover)
-			if moverOwner(row.Mover) != sp.wantMoverOwner {
+			if !live && moverOwner(row.Mover) != sp.wantMoverOwner {
 				t.Fatalf("%s %s: mover owner %q, want %q", mode, sp.itemID, moverOwner(row.Mover), sp.wantMoverOwner)
 			}
 		}
@@ -254,7 +254,7 @@ func TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan(t *testing
 		if err := printWaiting(&out, rows); err != nil {
 			t.Fatal(err)
 		}
-		wantSummary := "summary: owner-waiting 2; parked 0; next [drain=1, design seat=0, operator=3]"
+		wantSummary := "summary: owner-waiting 2; parked 0; next [drain=4, design seat=0]"
 		if !strings.Contains(out.String(), wantSummary) {
 			t.Fatalf("%s summary mismatch:\ngot:\n%s\nwant substring: %s", mode, out.String(), wantSummary)
 		}

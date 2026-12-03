@@ -104,8 +104,8 @@ func TestPlanAndWhyClosedWithoutLandingBlocker(t *testing.T) {
 		if rows["wait-unblocked"].Reason == ReasonBlocked {
 			t.Fatalf("wait-unblocked should not report ReasonBlocked: %+v", rows["wait-unblocked"])
 		}
-		if answer.Summary.OperatorNext != 3 {
-			t.Fatalf("OperatorNext = %d, want 3", answer.Summary.OperatorNext)
+		if answer.Summary.DrainNext != 3 {
+			t.Fatalf("DrainNext = %d, want 3", answer.Summary.DrainNext)
 		}
 		return nil
 	})

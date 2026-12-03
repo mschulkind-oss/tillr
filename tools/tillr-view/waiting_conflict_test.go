@@ -48,7 +48,7 @@ func TestWaitingShowsConflictTextAndOwningSeatWithoutAPass(t *testing.T) {
 			found = true
 			actor := "design seat;"
 			if seat == "owner" {
-				actor = "operator;"
+				actor = "drain;"
 			}
 			if !strings.HasPrefix(row["mover"].(string), actor) || !strings.Contains(row["why"].(string), c["text"].(string)) {
 				t.Fatalf("seat %s: %+v", seat, row)
@@ -111,8 +111,8 @@ func TestWaitingAndItemPayloadExposeSettledDecisionConflict(t *testing.T) {
 			continue
 		}
 		found = true
-		if !strings.HasPrefix(row["mover"].(string), "operator; ") {
-			t.Fatalf("mover = %q, want operator prefix", row["mover"])
+		if !strings.HasPrefix(row["mover"].(string), "drain; ") {
+			t.Fatalf("mover = %q, want drain prefix", row["mover"])
 		}
 		why := row["why"].(string)
 		for _, want := range []string{"R-OD1 [owner, docs/design/operator-decisions-inside-tillr.md#1-the-ruling]", "Worker conflict (run-sdc): breaks R-OD1", "tillr item close --item item-seed-02", "tillr drain retry --item item-seed-02"} {

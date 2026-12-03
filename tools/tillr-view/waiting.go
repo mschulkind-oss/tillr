@@ -1488,7 +1488,7 @@ func normalizeWaitingMover(row *waitingRow) {
 	if row.Class == "parked" && strings.HasPrefix(row.Mover, "owner;") {
 		return
 	}
-	for _, actor := range []string{"drain;", "design seat;", "operator;"} {
+	for _, actor := range []string{"drain;", "design seat;", "builder;", "mechanic;", "judge;", "owner;"} {
 		if strings.HasPrefix(row.Mover, actor) {
 			return
 		}
@@ -1497,11 +1497,11 @@ func normalizeWaitingMover(row *waitingRow) {
 	if row.Mover == "design" || row.Mover == "plan" || strings.HasPrefix(row.Mover, "design;") || strings.HasPrefix(row.Mover, "plan;") || strings.Contains(row.Mover, "design seat") {
 		actor = "design seat"
 	}
-	if row.Class == "needs you" || row.Class == "needs a cause" || strings.HasPrefix(row.Why, "trunk-path-dirty:") {
-		actor = "operator"
+	if row.Mover == "owner" || row.Mover == "the owner" || strings.HasPrefix(row.Mover, "owner;") || strings.HasPrefix(row.Mover, "the owner;") {
+		actor = "owner"
 	}
 	action := row.Mover
-	for _, prefix := range []string{"the owner; ", "owner; ", "owner: ", "the operator; ", "operator; ", "design seat; ", "design; ", "plan; ", "drain; "} {
+	for _, prefix := range []string{"the owner; ", "owner; ", "owner: ", "the operator; ", "operator; ", "design seat; ", "design; ", "plan; ", "drain; ", "builder; ", "mechanic; ", "judge; "} {
 		action = strings.TrimPrefix(action, prefix)
 	}
 	switch action {
@@ -1565,7 +1565,7 @@ func printWaiting(w io.Writer, rows []waitingRow) error {
 }
 
 func printWaitingWithQuiet(w io.Writer, rows []waitingRow, quiet waitingQuietState) error {
-	owner, parked, drain, design, operator, active := 0, 0, 0, 0, 0, 0
+	owner, parked, drain, design, active := 0, 0, 0, 0, 0
 	for _, row := range rows {
 		if row.Class == "ready" || row.Class == "moving" {
 			active++
@@ -1583,22 +1583,20 @@ func printWaitingWithQuiet(w io.Writer, rows []waitingRow, quiet waitingQuietSta
 			if strings.HasPrefix(row.Mover, "owner;") {
 				owner++
 			} else {
-				operator++
+				drain++
 			}
 		case (strings.HasPrefix(row.Mover, "owner; answer ") && strings.Contains(row.Mover, "#OQ-")) || ((strings.HasPrefix(row.Why, "obstacle-owner:") || strings.HasPrefix(row.Why, "obstacle-access:")) && strings.HasPrefix(row.Mover, "owner;")):
 			owner++
 		case strings.HasPrefix(row.Mover, "design seat;") || strings.Contains(row.Mover, "design seat"):
 			design++
-		case strings.HasPrefix(row.Mover, "operator;") || row.Class == "needs you" || row.Class == "needs a cause":
-			operator++
 		default:
 			drain++
 		}
 	}
-	if _, err := fmt.Fprintf(w, "summary: owner-waiting %d; parked %d; next [drain=%d, design seat=%d, operator=%d]\n", owner, parked, drain, design, operator); err != nil {
+	if _, err := fmt.Fprintf(w, "summary: owner-waiting %d; parked %d; next [drain=%d, design seat=%d]\n", owner, parked, drain, design); err != nil {
 		return err
 	}
-	if active == 0 && drain == 0 && design == 0 && operator == 0 && owner > 0 {
+	if active == 0 && drain == 0 && design == 0 && owner > 0 {
 		noun := "entries wait"
 		if owner == 1 {
 			noun = "entry waits"
@@ -1620,7 +1618,7 @@ func printWaitingWithQuiet(w io.Writer, rows []waitingRow, quiet waitingQuietSta
 			}
 		}
 	}
-	if active == 0 && owner == 0 && drain == 0 && design == 0 && operator == 0 {
+	if active == 0 && owner == 0 && drain == 0 && design == 0 {
 		roadmapsText := "the mirrored roadmaps"
 		if len(quiet.Roadmaps) > 0 {
 			roadmapsText = strings.Join(quiet.Roadmaps, ", ")

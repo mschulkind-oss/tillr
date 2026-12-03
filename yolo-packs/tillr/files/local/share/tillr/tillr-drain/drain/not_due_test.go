@@ -278,7 +278,7 @@ func TestNotDueWhySummaryAndDetail(t *testing.T) {
 		if answer.Summary.Held[ReasonNotDue] != 0 || len(answer.Summary.Held) != 0 {
 			t.Fatalf("Summary.Held = %v, want empty", answer.Summary.Held)
 		}
-		if answer.Summary.OwnerWaiting != 0 || answer.Summary.OperatorNext != 0 || answer.Summary.DesignNext != 0 || answer.Summary.DrainNext != 0 || answer.Summary.CouldRun != 0 {
+		if answer.Summary.OwnerWaiting != 0 || answer.Summary.DesignNext != 0 || answer.Summary.DrainNext != 0 || answer.Summary.CouldRun != 0 {
 			t.Fatalf("non-zero unexpected summary counters: %+v", answer.Summary)
 		}
 		if !strings.Contains(answer.Summary.String(), "not-due 2") {

@@ -35,3 +35,26 @@ func TestIceboxDetailResolvesToItsRule(t *testing.T) {
 		t.Fatalf("icebox rule = %+v, want class parked and mover owner; move ...", got)
 	}
 }
+
+func TestRoutineHoldsDoNotNameOperator(t *testing.T) {
+	routine := []string{
+		"run-link-missing",
+		"judge-unreadable",
+		"resume-failed",
+		"stage-failed",
+		"settle-failed",
+		"infrastructure-repeat",
+		"candidate-record-incomplete",
+		"session-lost",
+		"boundary-scope-escape",
+	}
+	for _, reason := range routine {
+		rule := For(reason)
+		if rule.Class != "waits on work" {
+			t.Errorf("%q has class %q, want waits on work", reason, rule.Class)
+		}
+		if strings.Contains(strings.ToLower(rule.Mover), "operator") {
+			t.Errorf("%q mover %q must not name operator", reason, rule.Mover)
+		}
+	}
+}

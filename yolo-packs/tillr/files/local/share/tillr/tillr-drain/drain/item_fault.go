@@ -104,6 +104,12 @@ func (l *Loop) appendItemFaultTx(tx *store.Tx, f ItemFault) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	if isRoutineDefectEscalatable(f.Reason) && (f.ClearKind == "" || f.ClearKind == "none") && !l.nonLanding && f.ItemID != "" && !IsDefectItem(f.ItemID) && !IsTrunkFixer(f.ItemID) {
+		if defectID := l.fileRoutineHoldDefectTx(tx, f); defectID != "" {
+			f.ClearKind = "item"
+			f.ClearItem = defectID
+		}
+	}
 	if prior, ok := faults[f.ItemID]; ok {
 		seq := prior.Seq
 		prior.Seq, prior.AtMS = 0, 0
@@ -129,6 +135,47 @@ func (l *Loop) appendItemFaultTx(tx *store.Tx, f ItemFault) (int64, error) {
 	}
 	// An item clearing fact is also a scheduling edge: the faulted item waits on the blocker.
 	return seq, itemfaultclear.RecordEdge(tx, f)
+}
+
+func isRoutineDefectEscalatable(reason string) bool {
+	switch reason {
+	case ReasonStageFailed, ReasonSettleFailed, ReasonInfrastructureRepeat,
+		ReasonCandidateRecordIncomplete, ReasonResumeFailed, ReasonJudgeUnreadable,
+		ReasonRunLinkMissing:
+		return true
+	default:
+		return false
+	}
+}
+
+func (l *Loop) fileRoutineHoldDefectTx(tx *store.Tx, f ItemFault) string {
+	dedupKey := "drain-hold:" + f.Reason
+	title := fmt.Sprintf("Fix drain %s hold", f.Reason)
+	words := fmt.Sprintf("Item %s hit %s (run %s, lane %s): %s\n\nDiagnose and fix the underlying drain/machinery fault so %s clears automatically.\n",
+		f.ItemID, f.Reason, f.RunID, f.LaneID, f.Detail, f.Reason)
+	env, err := item.FileRequest(context.Background(), tx, item.RequestFiling{
+		Words:       []byte(words),
+		Title:       title,
+		Seat:        item.SeatBuild,
+		Workflow:    item.SingleWorkerWorkflow,
+		FiledBy:     "tillr-drain",
+		DedupKey:    dedupKey,
+		Ordinary:    true,
+		Destination: item.Destination{To: "last"},
+		At:          l.cfg.Now().UTC(),
+		By:          "tillr-drain",
+		Via:         "tillr-drain",
+	})
+	if err != nil {
+		return ""
+	}
+	var payload struct {
+		ItemID string `json:"item_id"`
+	}
+	if jsonErr := json.Unmarshal(env.Payload, &payload); jsonErr != nil {
+		return ""
+	}
+	return payload.ItemID
 }
 
 // clearLandedItemFaults clears each fault whose item clearing fact has landed.

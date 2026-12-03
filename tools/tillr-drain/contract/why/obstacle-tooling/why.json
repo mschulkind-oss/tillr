@@ -14,7 +14,7 @@
       "position": "held",
       "reason": "obstacle-tooling",
       "why": "obstacle-tooling: fixture-tool --run: exit 2: missing binary",
-      "class": "needs you",
+      "class": "waits on work",
       "where": "queue",
       "mover": "operator; exit 2: missing binary; repair tooling and retry run run-held-a1",
       "since": "current plan",
@@ -46,9 +46,8 @@
       "obstacle-tooling": 1
     },
     "owner_waiting": 0,
-    "drain_next": 0,
+    "drain_next": 1,
     "design_next": 0,
-    "operator_next": 1,
     "hand_actions": {},
     "bucket_counts": {
       "ready": 1

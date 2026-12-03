@@ -97,7 +97,7 @@ func TestWhyConflictContextDoesNotReplaceCurrentMover(t *testing.T) {
 	for _, test := range []struct {
 		policy        *Policy
 		reason, mover string
-	}{{l.cfg.Policy, ReasonNoLane, "drain; lane-1"}, {nil, ReasonNoPolicy, "operator; supply the loop's --policy file"}} {
+	}{{l.cfg.Policy, ReasonNoLane, "drain; lane-1"}, {nil, ReasonNoPolicy, "owner; supply the loop's --policy file"}} {
 		err := s.ReadTx(context.Background(), func(r *store.Reader) error {
 			answer, err := Why(r, Pass{}, test.policy, nil)
 			if err != nil {
@@ -652,8 +652,8 @@ func TestWhySettledDecisionConflictRendering(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if answer.Summary.OperatorNext != 1 || answer.Summary.OwnerWaiting != 1 {
-			t.Fatalf("summary OperatorNext=%d OwnerWaiting=%d, want 1 and 1", answer.Summary.OperatorNext, answer.Summary.OwnerWaiting)
+		if answer.Summary.DrainNext != 1 || answer.Summary.OwnerWaiting != 1 {
+			t.Fatalf("summary DrainNext=%d OwnerWaiting=%d, want 1 and 1", answer.Summary.DrainNext, answer.Summary.OwnerWaiting)
 		}
 		byID := map[string]WhyRow{}
 		for _, row := range answer.Rows {
@@ -665,8 +665,8 @@ func TestWhySettledDecisionConflictRendering(t *testing.T) {
 				t.Fatalf("opRow.Why missing %q:\n%s", want, opRow.Why)
 			}
 		}
-		if !strings.HasPrefix(opRow.Mover, "operator; ") {
-			t.Fatalf("opRow.Mover = %q, want operator prefix", opRow.Mover)
+		if !strings.HasPrefix(opRow.Mover, "drain; ") {
+			t.Fatalf("opRow.Mover = %q, want drain prefix", opRow.Mover)
 		}
 		ownRow := byID["item-sdc-owner"]
 		if !strings.Contains(ownRow.Why, "docs/design/foo.md#task-1") {

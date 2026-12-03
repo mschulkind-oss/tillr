@@ -164,8 +164,8 @@ func TestRunAwaitsRecoveryMoverNamesLoopAndNextPass(t *testing.T) {
 		if strings.HasPrefix(lower, "drain; reconcile ") || strings.HasPrefix(lower, "reconcile ") || strings.Contains(lower, "operator;") {
 			t.Fatalf("mover %q must not address an instruction to the operator", row.Mover)
 		}
-		if answer.Summary.OperatorNext != 0 || answer.Summary.DrainNext != 1 {
-			t.Fatalf("summary = %+v, want DrainNext=1 and OperatorNext=0", answer.Summary)
+		if answer.Summary.DrainNext != 1 {
+			t.Fatalf("summary = %+v, want DrainNext=1", answer.Summary)
 		}
 		return nil
 	}); err != nil {

@@ -238,3 +238,35 @@ func TestFailedStagingCanMoveToAnotherLane(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRoutineHoldEscalatesToDeduplicatedDefectItem(t *testing.T) {
+	f, l := passFixture(t, "item-a", "item-b")
+	if err := l.holdItemFault(context.Background(), Candidate{ItemID: "item-a", RunID: "run-a1", LaneID: "lane-1"}, ReasonStageFailed, "broken worktree"); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.holdItemFault(context.Background(), Candidate{ItemID: "item-b", RunID: "run-b1", LaneID: "lane-2"}, ReasonStageFailed, "broken worktree"); err != nil {
+		t.Fatal(err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		fa := faults["item-a"]
+		fb := faults["item-b"]
+		if fa.ClearKind != "item" || fa.ClearItem == "" {
+			t.Fatalf("item-a fault = %+v, want ClearKind=item with defect item", fa)
+		}
+		if fb.ClearKind != "item" || fb.ClearItem != fa.ClearItem {
+			t.Fatalf("item-b fault = %+v, want deduplicated ClearItem=%q", fb, fa.ClearItem)
+		}
+		var count int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM items WHERE item_id = ?`, fa.ClearItem).Scan(&count); err != nil {
+			return err
+		}
+		if count != 1 {
+			t.Fatalf("defect item count = %d, want 1", count)
+		}
+		return nil
+	})
+}

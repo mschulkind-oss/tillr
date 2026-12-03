@@ -165,7 +165,6 @@ type WhySummary struct {
 	OwnerWaiting   int            `json:"owner_waiting"`
 	DrainNext      int            `json:"drain_next"`
 	DesignNext     int            `json:"design_next"`
-	OperatorNext   int            `json:"operator_next"`
 	// HandActions counts the operator hand actions recorded in the current UTC day, by
 	// kind number "1" to "7"; a kind with none is absent.
 	HandActions  map[string]int `json:"hand_actions"`
@@ -764,7 +763,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 			if fault.Reason == ReasonPreserveFailed && tick.StorePath != "" {
 				row.Mover += "; then " + fault.ClearCommand(tick.StorePath)
 			} else if fault.Reason == ReasonDecisionCollision && tick.StorePath != "" {
-				row.Mover = "operator; fix the drain defect, then " + fault.ClearCommand(tick.StorePath)
+				row.Mover = "drain; fix the drain defect, then " + fault.ClearCommand(tick.StorePath)
 			} else {
 				row.Mover = fault.CompleteMover(row.Mover, tick.StorePath)
 			}
@@ -1318,12 +1317,12 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 				case "owner":
 					row.Class = "needs you"
 					answer.Summary.OwnerWaiting++
-				case "drain":
+				case "design seat":
+					row.Class = "waits on work"
+					answer.Summary.DesignNext++
+				default:
 					row.Class = "waits on work"
 					answer.Summary.DrainNext++
-				default:
-					row.Class = "needs you"
-					answer.Summary.OperatorNext++
 				}
 			} else if d.Reason == ReasonNotDue {
 				// Not-due items wait on the clock and are counted only in Summary.NotDue.
@@ -1344,10 +1343,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 				if row.Mover == "plan" || row.Mover == "design" || strings.Contains(row.Mover, "design seat") {
 					actor = "design seat"
 				}
-				if row.Class == "alarm" || row.Class == "needs you" || row.Class == "needs a cause" || strings.HasPrefix(d.Reason, ReasonTrunkPathDirty+": ") {
-					actor = "operator"
-				}
-				if strings.HasPrefix(row.Mover, "owner;") {
+				if row.Mover == "owner" || row.Mover == "the owner" || strings.HasPrefix(row.Mover, "owner;") || strings.HasPrefix(row.Mover, "the owner;") || d.Reason == ReasonNoPolicy {
 					actor = "owner"
 				}
 				if d.Reason == ReasonConflictOwner {
@@ -1383,7 +1379,9 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 						}
 					case len(c.CitedDecisions) > 0 && !IsGeneratedItem(it.ItemID):
 						actor = c.Mover
-						if actor != "operator" && actor != "owner" {
+						if actor == "operator" {
+							actor = "drain"
+						} else if actor != "drain" && actor != "owner" {
 							actor = "owner"
 						}
 						reqWordsBytes, _ := item.RequestWords(r, it.ItemID)
@@ -1446,7 +1444,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 								row.Mover = "answer with " + cmd + ", or close the item (tillr item close --item " + it.ItemID + ")"
 							}
 						} else {
-							actor = "operator"
+							actor = "drain"
 							para := firstParagraph(c.Text)
 							if hasLanded {
 								para = obstacles.StripCloseRemedy(para)
@@ -1462,7 +1460,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 							}
 						}
 					case c.BodyRef == "":
-						actor, row.Why = "operator", row.Why+": no document exists; name or triage one for "+it.ItemID
+						actor, row.Why = "drain", row.Why+": no document exists; name or triage one for "+it.ItemID
 						row.Mover = "name or triage the item's document"
 					case strings.Contains(strings.ToLower(ownerReport(c)), "stale") || strings.Contains(strings.ToLower(ownerReport(c)), "restage"):
 						actor, row.Mover = "drain", "repair the staging fault; no owner choice was reported"
@@ -1470,7 +1468,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 						if _, ok := item.OwnerDecision(ownerReport(c)); ok {
 							actor, row.Mover = "drain", "convert the decision into a gated document question (--migrate-owner-questions)"
 						} else {
-							actor, row.Mover = "operator", "request the design seat's question and alternatives, or resolve the recorded hold"
+							actor, row.Mover = "drain", "request the design seat's question and alternatives, or resolve the recorded hold"
 						}
 					}
 				}
@@ -1508,8 +1506,6 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 					answer.Summary.DrainNext++
 				case "design seat":
 					answer.Summary.DesignNext++
-				case "operator":
-					answer.Summary.OperatorNext++
 				}
 			}
 			if landedItems[it.ItemID] {
@@ -1672,13 +1668,12 @@ func evaluateNoOrderedWork(summary WhySummary, rows []WhyRow) *NoOrderedWorkStat
 		}
 	}
 	st := noorderedwork.Evaluate(noorderedwork.SummaryInput{
-		LanesBusy:    summary.LanesBusy,
-		Running:      summary.Running,
-		CouldRun:     summary.CouldRun,
-		NotDue:       summary.NotDue,
-		DrainNext:    summary.DrainNext,
-		DesignNext:   summary.DesignNext,
-		OperatorNext: summary.OperatorNext,
+		LanesBusy:  summary.LanesBusy,
+		Running:    summary.Running,
+		CouldRun:   summary.CouldRun,
+		NotDue:     summary.NotDue,
+		DrainNext:  summary.DrainNext,
+		DesignNext: summary.DesignNext,
 	}, in)
 	if !st.Idle {
 		return nil
@@ -1917,7 +1912,7 @@ func (s WhySummary) String() string {
 	if s.NotDue > 0 {
 		notDueClause = fmt.Sprintf("; not-due %d", s.NotDue)
 	}
-	return fmt.Sprintf("summary: lanes %d/%d busy; reserved %d; workers %d; examining %d; running %d; could run now %d%s; owner-waiting %d; next [drain=%d, design seat=%d, operator=%d]; held [%s]; operator hand actions today [%s]", s.LanesBusy, s.LanesOffered, s.LanesReserved, s.LanesWorkers, s.LanesExamining, s.Running, s.CouldRun, notDueClause, s.OwnerWaiting, s.DrainNext, s.DesignNext, s.OperatorNext, strings.Join(counts, ", "), s.handActionsLine())
+	return fmt.Sprintf("summary: lanes %d/%d busy; reserved %d; workers %d; examining %d; running %d; could run now %d%s; owner-waiting %d; next [drain=%d, design seat=%d]; held [%s]; operator hand actions today [%s]", s.LanesBusy, s.LanesOffered, s.LanesReserved, s.LanesWorkers, s.LanesExamining, s.Running, s.CouldRun, notDueClause, s.OwnerWaiting, s.DrainNext, s.DesignNext, strings.Join(counts, ", "), s.handActionsLine())
 }
 
 func formatShortDuration(ms int64) string {
@@ -2769,9 +2764,9 @@ func decorateForkHolds(answer *WhyAnswer, items []itemRow, works map[string]*pen
 				}
 				what = fmt.Sprintf("%s held by %s (lane kept: %s)", forkLabel, holderID, keep)
 				if laneID := holderWork.Decision.LaneID; laneID != "" {
-					mover = fmt.Sprintf("operator; inspect %s on %s (%s) to release %s", laneID, holderID, keep, forkLabel)
+					mover = fmt.Sprintf("drain; inspect %s on %s (%s) to release %s", laneID, holderID, keep, forkLabel)
 				} else {
-					mover = fmt.Sprintf("operator; inspect %s (%s) to release %s", holderID, keep, forkLabel)
+					mover = fmt.Sprintf("drain; inspect %s (%s) to release %s", holderID, keep, forkLabel)
 				}
 				break
 			}
@@ -2783,11 +2778,11 @@ func decorateForkHolds(answer *WhyAnswer, items []itemRow, works map[string]*pen
 			if holder.Mover != "" {
 				mover = fmt.Sprintf("%s (to release %s)", holder.Mover, holderID)
 			} else {
-				mover = fmt.Sprintf("operator; release %s", holderID)
+				mover = fmt.Sprintf("drain; release %s", holderID)
 			}
 		default:
 			what = fmt.Sprintf("%s held by %s", forkLabel, holderID)
-			mover = fmt.Sprintf("operator; inspect %s to release %s", holderID, forkLabel)
+			mover = fmt.Sprintf("drain; inspect %s to release %s", holderID, forkLabel)
 		}
 		if suffix, ok := strings.CutPrefix(row.Why, ReasonForkHeld); ok {
 			row.Why = ReasonForkHeld + ": " + what + suffix

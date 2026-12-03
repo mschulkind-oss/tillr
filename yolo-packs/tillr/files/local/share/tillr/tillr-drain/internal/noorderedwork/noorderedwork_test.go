@@ -19,7 +19,6 @@ func TestEvaluateNotIdleWhenWorkRemains(t *testing.T) {
 		{"not due", SummaryInput{NotDue: 1}},
 		{"drain next", SummaryInput{DrainNext: 1}},
 		{"design next", SummaryInput{DesignNext: 1}},
-		{"operator next", SummaryInput{OperatorNext: 1}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

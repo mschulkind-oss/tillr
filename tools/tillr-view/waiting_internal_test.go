@@ -104,9 +104,9 @@ func TestWaitingCLIAndAPI(t *testing.T) {
 		byID[row["item_id"].(string)] = row
 	}
 	for id, fields := range map[string]map[string]any{
-		"item-seed-02": {"class": "needs a cause", "where": "gate", "why": "gate-failed", "mover": "operator; inspect the gate verdict; the item's worker repairs the failing check; end cause not recorded", "since": "1970-01-01T00:00:05Z"},
+		"item-seed-02": {"class": "needs a cause", "where": "gate", "why": "gate-failed", "mover": "drain; inspect the gate verdict; the item's worker repairs the failing check; end cause not recorded", "since": "1970-01-01T00:00:05Z"},
 		"item-seed-06": {"since": "no pass yet", "why": "waiter not recorded", "mover": "drain; waiter not recorded"},
-		"item-unknown": {"class": "needs a cause", "where": "gate", "why": "future-reason", "mover": "operator; add a history rule for this recorded reason; end cause not recorded"},
+		"item-unknown": {"class": "needs a cause", "where": "gate", "why": "future-reason", "mover": "drain; add a history rule for this recorded reason; end cause not recorded"},
 		"item-land":    {"where": "land", "why": "retry-stale"},
 		"item-fence":   {"where": "fence", "why": "not-ready"},
 		"item-moving":  {"class": "moving", "where": "lane", "why": "ready", "mover": "run-moving"},
@@ -339,8 +339,8 @@ func TestWaitingClosedBlockerNamesItemAndMover(t *testing.T) {
 		if !strings.Contains(row.Why, "dep-closed") || !strings.Contains(row.Why, "closed without landing") {
 			t.Errorf("%s why = %q, want dep-closed and closed without landing", id, row.Why)
 		}
-		if !strings.HasPrefix(row.Mover, "operator;") || !strings.Contains(row.Mover, "remove the dependency or reopen") || !strings.Contains(row.Mover, "dep-closed") {
-			t.Errorf("%s mover = %q, want operator; remove the dependency or reopen dep-closed", id, row.Mover)
+		if !strings.HasPrefix(row.Mover, "drain;") || !strings.Contains(row.Mover, "remove the dependency or reopen") || !strings.Contains(row.Mover, "dep-closed") {
+			t.Errorf("%s mover = %q, want drain; remove the dependency or reopen dep-closed", id, row.Mover)
 		}
 	}
 	if !strings.Contains(byID["item-seed-06"].Why, "item-seed-02") {
@@ -473,7 +473,7 @@ func TestWaitingBlockedWaiterParity(t *testing.T) {
 	want := map[string]struct {
 		class, where, why, mover, source string
 	}{
-		"item-wait-owner":  {"needs you", "queue", "owner ruling needed", "operator; resolve the recorded hold", "store"},
+		"item-wait-owner":  {"needs you", "queue", "owner ruling needed", "drain; resolve the recorded hold", "store"},
 		"item-wait-design": {"waits on work", "queue", "design answer needed", "design seat; resolve the recorded planning hold", "store"},
 		"item-wait-item":   {"waits on work", "queue", "waits on item-dep-open", "drain; item:item-dep-open", "store"},
 	}

@@ -16,7 +16,7 @@
       "why": "no-policy",
       "class": "needs you",
       "where": "queue",
-      "mover": "operator; supply the loop's --policy file",
+      "mover": "owner; supply the loop's --policy file",
       "since": "current plan",
       "class_source": "planner",
       "waiting_on": [],
@@ -47,13 +47,25 @@
     "held": {
       "no-policy": 1
     },
-    "owner_waiting": 0,
+    "owner_waiting": 1,
     "drain_next": 0,
     "design_next": 0,
-    "operator_next": 1,
     "hand_actions": {},
     "bucket_counts": {
       "ready": 1
     }
+  },
+  "no_ordered_work": {
+    "idle": true,
+    "summary": "no ordered work: 1 entry waits on your rulings",
+    "blocking_entries": 1,
+    "blockers": [
+      {
+        "item_id": "ready",
+        "kind": "owner-hold",
+        "reason": "no-policy",
+        "mover": "owner; supply the loop's --policy file"
+      }
+    ]
   }
 }

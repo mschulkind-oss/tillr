@@ -25,5 +25,5 @@ test("alarm rows sort before place and count only the held item, not a synthetic
   const held: WaitingRow = { ...regular, item_id: "held", place: 9, class: "alarm" };
   expect([regular, held].sort(waitingOrder)).toEqual([held, regular]);
   const synthetic: WaitingRow = { ...held, alarm: { kind: "backend-closed", backend: "pi", since: "", cause: "", items: ["held"], lanes: [], clears: "", command: "" } };
-  expect(waitingActors([regular, held, synthetic])).toEqual({ owner: 0, drain: 0, design: 0, operator: 1 });
+  expect(waitingActors([regular, held, synthetic])).toEqual({ owner: 0, drain: 1, design: 0 });
 });

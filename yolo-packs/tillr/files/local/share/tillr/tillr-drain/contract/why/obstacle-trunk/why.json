@@ -48,7 +48,6 @@
     "owner_waiting": 0,
     "drain_next": 1,
     "design_next": 0,
-    "operator_next": 0,
     "hand_actions": {},
     "bucket_counts": {
       "ready": 1

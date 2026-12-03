@@ -355,7 +355,7 @@ func (l *Loop) replaceFailedDesigner(ctx context.Context, old Decision, rec run.
 	if err := l.readStore(ctx, checkWait); err != nil || held {
 		return laneOutcome{err: err}
 	}
-	if rec.Resumed && old.DesignerSessionID == "" && (old.RunRequest == nil || !old.RunRequest.SessionTurn) && old.RunRequest != nil {
+	if ((rec.Resumed && old.DesignerSessionID == "" && (old.RunRequest == nil || !old.RunRequest.SessionTurn)) || (old.Reason != ReasonResumeFailed && old.DesignerReason != ReasonResumeFailed)) && old.RunRequest != nil {
 		return l.replaceQuotaMissingConversation(ctx, old, rec, mainSHA, tick, at, result, timing, watched, deferJudge, checkWait, &held)
 	}
 	sessionID := old.DesignerSessionID
