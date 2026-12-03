@@ -655,6 +655,7 @@ func (l *Loop) betweenNodeRebaseTrunkGreen(ctx context.Context, decision *Decisi
 				return false, pErr
 			}
 		}
+		l.resolveBetweenNodeConflictCandidate(ctx, *decision, &cand)
 		if _, _, cfErr := l.conflictFix(ctx, cand, LandOutcome{Result: LandSquashConflict, ConflictPaths: c.Reports}, result, &PassTiming{}); cfErr != nil {
 			return false, cfErr
 		}
@@ -768,4 +769,88 @@ func (l *Loop) restageMissingWorktreeForBetweenNodeRebase(ctx context.Context, d
 	l.reportf("loop: re-staged fresh worktree for %s at %s (%s) after missing worktree during between-node rebase\n",
 		decision.ItemID, shortSHA(tg.TargetSHA), tg.State)
 	return true, nil
+}
+
+// resolveBetweenNodeConflictCandidate ensures a between-node rebase conflict
+// candidate carries the returning worker session or, when the prior node was a
+// non-writing step (such as a command or evaluator run without a worker session ID),
+// attributes the conflict to the item's latest writing agent run.
+func (l *Loop) resolveBetweenNodeConflictCandidate(ctx context.Context, decision Decision, cand *Candidate) {
+	if decision.Returned != nil && decision.Returned.WorkerSession != nil {
+		cand.WorkerSession = decision.Returned.WorkerSession
+		if cand.RunID == "" && cand.WorkerSession.RunID != "" {
+			cand.RunID = cand.WorkerSession.RunID
+		}
+		if cand.WorkerSession.RunID != "" && cand.WorkerSession.RunID != cand.RunID && len(cand.Writers) == 0 {
+			cand.Writers = []JudgeWriter{{RunID: cand.WorkerSession.RunID}}
+		}
+		return
+	}
+	if l.cfg.Store == "" || decision.ItemID == "" {
+		return
+	}
+	isWritingAgentDecision := func(d Decision) bool {
+		if d.Workflow == nil || d.NodeIndex < 0 || d.NodeIndex >= len(d.Workflow.Stages) {
+			return false
+		}
+		st := d.Workflow.Stages[d.NodeIndex]
+		return st.Access == "write" && (st.Kind == "" || st.Kind == "agent")
+	}
+	var writerRunID string
+	_ = l.readStore(ctx, func(r *store.Reader) error {
+		if cand.RunID != "" {
+			if _, d, _, ok, err := readStartedWorkForRun(r, cand.RunID); err == nil && ok {
+				if isWritingAgentDecision(d) {
+					return nil
+				}
+			} else if decision.Workflow != nil {
+				// If no started record exists yet (e.g. a non-agent node), only keep
+				// cand.RunID as the writer when it already carries a session ID.
+				if id, sErr := ReadSessionID(RunDir(l.cfg.Root, cand.RunID)); sErr == nil && id != "" {
+					return nil
+				}
+			} else {
+				return nil
+			}
+		}
+		var hasNodes bool
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='node_runs')`).Scan(&hasNodes); err != nil || !hasNodes {
+			return err
+		}
+		rows, err := r.Query(`SELECT node_id, run_id FROM node_runs WHERE item_id=? AND outcome NOT IN ('running','skipped') ORDER BY attempt DESC, rowid DESC LIMIT 32`, decision.ItemID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		stageWrite := map[string]bool{}
+		if decision.Workflow != nil {
+			for _, st := range decision.Workflow.Stages {
+				stageWrite[st.ID] = st.Access == "write" && (st.Kind == "" || st.Kind == "agent")
+			}
+		}
+		for rows.Next() {
+			var nodeID, rid string
+			if err := rows.Scan(&nodeID, &rid); err != nil {
+				return err
+			}
+			if rid == "" || rid == cand.RunID {
+				continue
+			}
+			if len(stageWrite) > 0 && !stageWrite[nodeID] {
+				continue
+			}
+			if id, sErr := ReadSessionID(RunDir(l.cfg.Root, rid)); sErr == nil && id != "" {
+				writerRunID = rid
+				break
+			}
+		}
+		return rows.Err()
+	})
+	if writerRunID != "" {
+		if cand.RunID == "" {
+			cand.RunID = writerRunID
+		} else if len(cand.Writers) == 0 {
+			cand.Writers = []JudgeWriter{{RunID: writerRunID}}
+		}
+	}
 }

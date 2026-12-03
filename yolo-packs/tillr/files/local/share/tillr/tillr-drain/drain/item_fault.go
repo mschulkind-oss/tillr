@@ -515,6 +515,9 @@ func (l *Loop) holdAdapterRefusal(ctx context.Context, lane string, request run.
 // holdStageFailed records a durable stage-failed fault on d's item when staging d's run
 // fails on a per-item step. Operator stops and storeless unit tests return stageErr directly.
 func (l *Loop) holdStageFailed(ctx context.Context, d Decision, step string, stageErr error) error {
+	if errors.Is(stageErr, errItemFaultHeld) {
+		return nil
+	}
 	if stoppedByOperator(ctx, stageErr) || ctx.Err() != nil {
 		return stageErr
 	}

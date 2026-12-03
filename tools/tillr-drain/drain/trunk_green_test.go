@@ -753,3 +753,281 @@ func TestStageDispatchesBetweenNodeRebaseRecoversMissingWorktree(t *testing.T) {
 		}
 	})
 }
+
+func TestStageDispatchesBetweenNodeRebaseConflictFromReturnedEvaluator(t *testing.T) {
+	t.Run("returned-worker-session", func(t *testing.T) {
+		ctx := context.Background()
+		f, l, _, c, oldBase, report := ordinaryCandidateFixture(t)
+
+		wf := &Workflow{
+			Name: "scout-then-build", Version: 1,
+			Stages: []WorkflowStage{
+				{ID: "scout", Kind: "agent", Seat: "scout", Access: "read_only"},
+				{ID: "work", Kind: "agent", Seat: "build", Access: "write"},
+				{ID: "verify", Kind: "agent", Seat: "verify", Access: "read_only"},
+			},
+		}
+		laneDir := l.laneDirPath(c.LaneID)
+		target := l.laneTarget(c.LaneID)
+
+		// Writer node (a4-n2) commits a change to base.txt on oldBase.
+		writeForkFile(t, filepath.Join(target, "base.txt"), "node 1 edit\n")
+		runGit(t, target, "add", "base.txt")
+		runGit(t, target, "commit", "-qm", "feat: conflicting work")
+		workHead := runGit(t, target, "rev-parse", "HEAD")
+
+		// Evaluator node (a4-n3) has no session-id in its RunDir, just like real evaluator runs.
+		verifyRunID := "run-" + c.ItemID + "-a4-n3"
+		verifyDir := RunDir(f.root, verifyRunID)
+		if err := os.MkdirAll(verifyDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, filepath.Join(verifyDir, ItemBaseSHAFile), oldBase+"\n")
+
+		// Trunk advances with a conflicting edit to base.txt.
+		writeForkFile(t, filepath.Join(f.root, "base.txt"), "trunk conflicting edit\n")
+		runGit(t, f.root, "add", "base.txt")
+		runGit(t, f.root, "commit", "-qm", "fix: trunk edit")
+		targetSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+
+		if _, wrote, err := trunkgreen.WriteMonotonic(ctx, f.root, laneDir, trunkgreen.Status{
+			State:          trunkgreen.StateCheckRepairedOnTip,
+			StagedBaseSHA:  oldBase,
+			TargetSHA:      targetSHA,
+			RepairedChecks: []string{"go-test-tillr-drain"},
+			UpdatedAt:      time.Now().UTC().Format(time.RFC3339),
+		}); err != nil || !wrote {
+			t.Fatalf("WriteMonotonic: wrote=%v err=%v", wrote, err)
+		}
+
+		ws := &WorkerSession{
+			RunID:     c.RunID,
+			SessionID: "11111111-1111-4111-8111-111111111111",
+			LaneDir:   laneDir,
+			LaneID:    c.LaneID,
+			BaseSHA:   oldBase,
+			HeadSHA:   workHead,
+			Backend:   "fixture",
+			Workflow:  wf,
+			NodeIndex: 1,
+			Attempt:   4,
+		}
+		d := Decision{
+			Action:      ActionDispatch,
+			ItemID:      c.ItemID,
+			LaneID:      c.LaneID,
+			Workflow:    wf,
+			NodeIndex:   1,
+			NodeBaseSHA: workHead,
+			Attempt:     5,
+			Reason:      ReasonReturned,
+			Returned: &ReturnedEnding{
+				RunID:         verifyRunID,
+				Cause:         RefusalVerifyNotDone,
+				Detail:        "criterion not done",
+				WorkerSession: ws,
+			},
+			RunRequest: &run.Request{
+				RunID:       "run-" + c.ItemID + "-a5-n2",
+				ItemID:      c.ItemID,
+				LaneID:      c.LaneID,
+				Backend:     "fixture",
+				SessionTurn: true,
+				WorkingDir:  WorktreeDir,
+				Command:     []string{"true"},
+			},
+		}
+
+		staged, err := l.stageDispatches(ctx, []Decision{d}, targetSHA, &LoopResult{})
+		if err != nil {
+			t.Fatalf("stageDispatches: %v\n%s", err, report.String())
+		}
+		if len(staged) != 0 {
+			t.Fatalf("expected 0 staged decisions on conflict, got %d", len(staged))
+		}
+		fixtureRead(t, f, func(r *store.Reader) error {
+			faults, err := ReadItemFaults(r)
+			if err != nil {
+				return err
+			}
+			if fault, ok := faults[c.ItemID]; ok {
+				t.Fatalf("unexpected item fault on %s: %+v", c.ItemID, fault)
+			}
+			var conflicts int
+			if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND object_id=? AND json_extract(payload,'$.step')=?`, RefusalKind, verifyRunID, RefusalConflict).Scan(&conflicts); err != nil {
+				return err
+			}
+			if conflicts == 0 {
+				t.Fatalf("expected conflict refusal recorded for %s", verifyRunID)
+			}
+			return nil
+		})
+	})
+
+	t.Run("non-writer-predecessor-fallback", func(t *testing.T) {
+		ctx := context.Background()
+		f, l, _, c, oldBase, report := ordinaryCandidateFixture(t)
+
+		wf := &Workflow{
+			Name: "edit-check-repair", Version: 1,
+			Stages: []WorkflowStage{
+				{ID: "edit", Kind: "agent", Seat: "build", Access: "write"},
+				{ID: "check", Kind: "command", Access: "read_only"},
+				{ID: "repair", Kind: "agent", Seat: "build", Access: "write"},
+			},
+		}
+		laneDir := l.laneDirPath(c.LaneID)
+		target := l.laneTarget(c.LaneID)
+
+		// Writer node (c.RunID) commits a conflicting change and has a session-id.
+		writeForkFile(t, filepath.Join(target, "base.txt"), "edit node change\n")
+		runGit(t, target, "add", "base.txt")
+		runGit(t, target, "commit", "-qm", "feat: edit")
+		editHead := runGit(t, target, "rev-parse", "HEAD")
+
+		writeForkFile(t, filepath.Join(RunDir(f.root, c.RunID), SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
+		writeForkFile(t, filepath.Join(RunDir(f.root, c.RunID), ItemBaseSHAFile), oldBase+"\n")
+		writeForkFile(t, filepath.Join(laneDir, SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
+
+		// Command check node (a1-n2) has no session-id in its RunDir.
+		checkRunID := "run-" + c.ItemID + "-a1-n2"
+		checkDir := RunDir(f.root, checkRunID)
+		if err := os.MkdirAll(checkDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, filepath.Join(checkDir, ItemBaseSHAFile), oldBase+"\n")
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`INSERT OR IGNORE INTO node_runs (item_id, attempt, node_id, run_id, outcome) VALUES (?, 1, 'edit', ?, 'passed')`, c.ItemID, c.RunID); err != nil {
+				return err
+			}
+			_, err := tx.Exec(`INSERT OR IGNORE INTO node_runs (item_id, attempt, node_id, run_id, outcome) VALUES (?, 1, 'check', ?, 'failed')`, c.ItemID, checkRunID)
+			return err
+		})
+
+		writeForkFile(t, filepath.Join(f.root, "base.txt"), "trunk conflicting edit\n")
+		runGit(t, f.root, "add", "base.txt")
+		runGit(t, f.root, "commit", "-qm", "fix: trunk edit")
+		targetSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+
+		if _, wrote, err := trunkgreen.WriteMonotonic(ctx, f.root, laneDir, trunkgreen.Status{
+			State:          trunkgreen.StateCheckRepairedOnTip,
+			StagedBaseSHA:  oldBase,
+			TargetSHA:      targetSHA,
+			RepairedChecks: []string{"go-test-tillr-drain"},
+			UpdatedAt:      time.Now().UTC().Format(time.RFC3339),
+		}); err != nil || !wrote {
+			t.Fatalf("WriteMonotonic: wrote=%v err=%v", wrote, err)
+		}
+
+		d := Decision{
+			Action:      ActionDispatch,
+			ItemID:      c.ItemID,
+			LaneID:      c.LaneID,
+			Workflow:    wf,
+			NodeIndex:   2,
+			NodeBaseSHA: editHead,
+			Attempt:     1,
+			RunRequest: &run.Request{
+				RunID:      "run-" + c.ItemID + "-a1-n3",
+				ItemID:     c.ItemID,
+				LaneID:     c.LaneID,
+				Backend:    "fixture",
+				WorkingDir: WorktreeDir,
+				Command:    []string{"true"},
+			},
+		}
+
+		staged, err := l.stageDispatches(ctx, []Decision{d}, targetSHA, &LoopResult{})
+		if err != nil {
+			t.Fatalf("stageDispatches: %v\n%s", err, report.String())
+		}
+		if len(staged) != 0 {
+			t.Fatalf("expected 0 staged decisions on conflict, got %d", len(staged))
+		}
+		fixtureRead(t, f, func(r *store.Reader) error {
+			faults, err := ReadItemFaults(r)
+			if err != nil {
+				return err
+			}
+			if fault, ok := faults[c.ItemID]; ok {
+				t.Fatalf("unexpected item fault on %s: %+v", c.ItemID, fault)
+			}
+			return nil
+		})
+	})
+
+	t.Run("missing-writer-session-keeps-candidate-record-incomplete", func(t *testing.T) {
+		ctx := context.Background()
+		f, l, _, c, oldBase, report := ordinaryCandidateFixture(t)
+
+		wf := &Workflow{
+			Name: "two-piece", Version: 1,
+			Stages: []WorkflowStage{
+				{ID: "piece1", Kind: "agent", Seat: "build", Access: "write"},
+				{ID: "piece2", Kind: "agent", Seat: "build", Access: "write"},
+			},
+		}
+		laneDir := l.laneDirPath(c.LaneID)
+		target := l.laneTarget(c.LaneID)
+
+		writeForkFile(t, filepath.Join(target, "base.txt"), "node 0 edit\n")
+		runGit(t, target, "add", "base.txt")
+		runGit(t, target, "commit", "-qm", "feat: conflicting node 0")
+		p1Head := runGit(t, target, "rev-parse", "HEAD")
+
+		// Writer run's session-id is missing from RunDir.
+		if err := os.Remove(filepath.Join(RunDir(f.root, c.RunID), SessionIDFile)); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, filepath.Join(RunDir(f.root, c.RunID), ItemBaseSHAFile), oldBase+"\n")
+
+		writeForkFile(t, filepath.Join(f.root, "base.txt"), "trunk conflicting edit\n")
+		runGit(t, f.root, "add", "base.txt")
+		runGit(t, f.root, "commit", "-qm", "fix: trunk edit")
+		targetSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+
+		if _, wrote, err := trunkgreen.WriteMonotonic(ctx, f.root, laneDir, trunkgreen.Status{
+			State:          trunkgreen.StateCheckRepairedOnTip,
+			StagedBaseSHA:  oldBase,
+			TargetSHA:      targetSHA,
+			RepairedChecks: []string{"go-test-tillr-drain"},
+			UpdatedAt:      time.Now().UTC().Format(time.RFC3339),
+		}); err != nil || !wrote {
+			t.Fatalf("WriteMonotonic: wrote=%v err=%v", wrote, err)
+		}
+
+		d := Decision{
+			Action:         ActionDispatch,
+			ItemID:         c.ItemID,
+			LaneID:         c.LaneID,
+			Workflow:       wf,
+			NodeIndex:      1,
+			NodeBaseSHA:    p1Head,
+			NodeStartRunID: c.RunID,
+			Attempt:        1,
+			RunRequest: &run.Request{
+				RunID:      "run-" + c.ItemID + "-a1-n2",
+				ItemID:     c.ItemID,
+				LaneID:     c.LaneID,
+				Backend:    "fixture",
+				WorkingDir: WorktreeDir,
+				Command:    []string{"true"},
+			},
+		}
+
+		if _, err := l.stageDispatches(ctx, []Decision{d}, targetSHA, &LoopResult{}); err != nil {
+			t.Fatalf("stageDispatches: %v\n%s", err, report.String())
+		}
+		fixtureRead(t, f, func(r *store.Reader) error {
+			faults, err := ReadItemFaults(r)
+			if err != nil {
+				return err
+			}
+			fault, ok := faults[c.ItemID]
+			if !ok || fault.Reason != ReasonCandidateRecordIncomplete {
+				t.Fatalf("fault = (%v, %+v), want %s (not overwritten by stage-failed)", ok, fault, ReasonCandidateRecordIncomplete)
+			}
+			return nil
+		})
+	})
+}
