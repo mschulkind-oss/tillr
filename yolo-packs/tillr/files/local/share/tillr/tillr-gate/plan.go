@@ -4,6 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/mschulkind-oss/tillr/event"
@@ -31,11 +34,12 @@ func init() {
 // the candidate or item the change belongs to, and is carried through to the plan's
 // envelope rather than into its payload.
 type Change struct {
-	HeadSHA      string   `json:"head_sha,omitempty"`
-	BaseSHA      string   `json:"base_sha"`
-	TreeSHA      string   `json:"tree_sha"`
-	ChangedPaths []string `json:"changed_paths"`
-	Subject      string   `json:"subject,omitempty"`
+	HeadSHA         string   `json:"head_sha,omitempty"`
+	BaseSHA         string   `json:"base_sha"`
+	UpstreamBaseSHA string   `json:"upstream_base_sha,omitempty"`
+	TreeSHA         string   `json:"tree_sha"`
+	ChangedPaths    []string `json:"changed_paths"`
+	Subject         string   `json:"subject,omitempty"`
 }
 
 // PlanCheck is one planned step as the plan record carries it.
@@ -63,6 +67,7 @@ type PlanCheck struct {
 	Env                 map[string]string `json:"env"`
 	Drop                []string          `json:"drop"`
 	Needs               []string          `json:"needs"`
+	OutsideInputs       []string          `json:"outside_inputs,omitempty"`
 	Tier                string            `json:"tier"`
 	Environment         string            `json:"environment,omitempty"`
 	UnavailableExitCode int               `json:"unavailable_exit_code,omitempty"`
@@ -93,12 +98,14 @@ type PlanInProcess struct {
 
 // PlanPayload is the `gate.plan` payload.
 type PlanPayload struct {
-	PlanID         string          `json:"plan_id"`
-	BaseSHA        string          `json:"base_sha"`
-	TreeSHA        string          `json:"tree_sha"`
-	RegistryDigest string          `json:"registry_digest"`
-	Checks         []PlanCheck     `json:"checks"`
-	InProcess      []PlanInProcess `json:"in_process"`
+	PlanID          string          `json:"plan_id"`
+	BaseSHA         string          `json:"base_sha"`
+	UpstreamBaseSHA string          `json:"upstream_base_sha,omitempty"`
+	TreeSHA         string          `json:"tree_sha"`
+	RegistryDigest  string          `json:"registry_digest"`
+	ForkPackages    []string        `json:"fork_packages,omitempty"`
+	Checks          []PlanCheck     `json:"checks"`
+	InProcess       []PlanInProcess `json:"in_process"`
 }
 
 // Plan computes the plan record for one change against one registry.
@@ -116,13 +123,25 @@ func Plan(reg *Registry, change Change, root string) (record.Envelope, error) {
 	if err != nil {
 		return record.Envelope{}, externalf("planning checks: %v", err)
 	}
+	var forkPackages []string
+	if change.UpstreamBaseSHA != "" {
+		forkPackages = forkPackagesFromPaths(change.ChangedPaths, root)
+	}
 	planned := make([]PlanCheck, 0, len(checks))
 	for _, check := range checks {
+		command := check.Command
+		if len(forkPackages) > 0 || change.UpstreamBaseSHA != "" {
+			command = expandPackages(command, forkPackages)
+		}
 		if check.Scope == "change" {
 			if change.HeadSHA == "" {
 				return record.Envelope{}, externalf("change check %q requires head_sha in gate.change; derive a new change record", check.ID)
 			}
-			check.Command = append(check.Command, change.BaseSHA, change.HeadSHA)
+			rangeBase := change.BaseSHA
+			if change.UpstreamBaseSHA != "" {
+				rangeBase = change.UpstreamBaseSHA
+			}
+			command = append(command, rangeBase, change.HeadSHA)
 		}
 		planned = append(planned, PlanCheck{
 			DeclarationDigest: check.DeclarationDigest,
@@ -132,7 +151,7 @@ func Plan(reg *Registry, change Change, root string) (record.Envelope, error) {
 			Tools:               check.Tools,
 			Remember:            check.Remember,
 			CheckID:             check.ID,
-			Command:             check.Command,
+			Command:             command,
 			TimeoutMS:           check.TimeoutMS,
 			Reads:               check.Reads,
 			Writes:              check.Writes,
@@ -142,6 +161,7 @@ func Plan(reg *Registry, change Change, root string) (record.Envelope, error) {
 			Env:                 check.Env,
 			Drop:                check.Drop,
 			Needs:               check.Needs,
+			OutsideInputs:       check.OutsideInputs,
 			Tier:                check.Tier,
 			Environment:         check.Environment,
 			UnavailableExitCode: check.UnavailableExitCode,
@@ -155,12 +175,14 @@ func Plan(reg *Registry, change Change, root string) (record.Envelope, error) {
 		return record.Envelope{}, externalf("planning in-process checks: %v", err)
 	}
 	payload := PlanPayload{
-		PlanID:         planID(reg.Digest, change),
-		BaseSHA:        change.BaseSHA,
-		TreeSHA:        change.TreeSHA,
-		RegistryDigest: reg.Digest,
-		Checks:         planned,
-		InProcess:      inProcess,
+		PlanID:          planID(reg.Digest, change),
+		BaseSHA:         change.BaseSHA,
+		UpstreamBaseSHA: change.UpstreamBaseSHA,
+		TreeSHA:         change.TreeSHA,
+		RegistryDigest:  reg.Digest,
+		ForkPackages:    forkPackages,
+		Checks:          planned,
+		InProcess:       inProcess,
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -205,15 +227,60 @@ func owedInProcess(reg *Registry, changed []string, root string) ([]PlanInProces
 // recognisable. The changed paths are hashed in the order the change names them, because
 // that order is part of the change.
 func planID(registryDigest string, change Change) string {
-	body := strings.Join([]string{
+	parts := []string{
 		registryDigest,
 		change.BaseSHA,
 		change.HeadSHA,
 		change.TreeSHA,
 		strings.Join(change.ChangedPaths, "\x00"),
-	}, "\x00")
+	}
+	if change.UpstreamBaseSHA != "" {
+		parts = append(parts, change.UpstreamBaseSHA)
+	}
+	body := strings.Join(parts, "\x00")
 	sum := sha256.Sum256([]byte(body))
 	return hex.EncodeToString(sum[:])
+}
+
+func forkPackagesFromPaths(changed []string, root string) []string {
+	pkgSet := make(map[string]struct{})
+	for _, rel := range changed {
+		if rel == "" {
+			continue
+		}
+		parts := strings.Split(filepath.ToSlash(rel), "/")
+		if len(parts) >= 2 && parts[0] == "packages" {
+			pkg := "packages/" + parts[1]
+			if root != "" {
+				info, err := os.Stat(filepath.Join(root, "packages", parts[1]))
+				if err != nil || !info.IsDir() {
+					continue
+				}
+			}
+			pkgSet[pkg] = struct{}{}
+		}
+	}
+	if len(pkgSet) == 0 {
+		return nil
+	}
+	pkgs := make([]string, 0, len(pkgSet))
+	for pkg := range pkgSet {
+		pkgs = append(pkgs, pkg)
+	}
+	sort.Strings(pkgs)
+	return pkgs
+}
+
+func expandPackages(command, packages []string) []string {
+	out := make([]string, 0, len(command))
+	for _, part := range command {
+		if part == "{packages}" {
+			out = append(out, packages...)
+			continue
+		}
+		out = append(out, part)
+	}
+	return out
 }
 
 // decodeChange reads a `gate.change` record and returns its payload.

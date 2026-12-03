@@ -348,6 +348,9 @@ func writeRunSummary(w io.Writer, verdict VerdictPayload) {
 				for _, need := range check.MissingNeeds {
 					fmt.Fprintf(w, "%s: unavailable; needs %s; provide with: %s\n", check.CheckID, need.Need, need.Command)
 				}
+				if len(check.OutsideInputs) > 0 && check.Cause != "" {
+					fmt.Fprintf(w, "%s: unavailable; %s\n", check.CheckID, check.Cause)
+				}
 			case res.Outcome == checkresult.Pass && mem.Outcome == checkresult.Pass && mem.Detail == checkresult.DetailRemembered:
 				remembered++
 			case res.Outcome == checkresult.Pass:

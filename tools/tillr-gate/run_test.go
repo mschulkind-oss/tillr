@@ -12,20 +12,21 @@ import (
 // about; the rest are the zero value, which is what a plan that carries nothing extra
 // looks like.
 type planCheck struct {
-	Scope     string            `json:"scope,omitempty"`
-	BudgetMS  int               `json:"budget_ms,omitempty"`
-	Remember  *bool             `json:"remember,omitempty"`
-	CheckID   string            `json:"check_id"`
-	Command   []string          `json:"command"`
-	TimeoutMS int               `json:"timeout_ms"`
-	Reads     []string          `json:"reads"`
-	Writes    []string          `json:"writes"`
-	DependsOn []string          `json:"depends_on"`
-	Needs     []string          `json:"needs"`
-	Drop      []string          `json:"drop"`
-	Env       map[string]string `json:"env"`
-	Tier      string            `json:"tier"`
-	Exclusive bool              `json:"exclusive"`
+	Scope         string            `json:"scope,omitempty"`
+	BudgetMS      int               `json:"budget_ms,omitempty"`
+	Remember      *bool             `json:"remember,omitempty"`
+	CheckID       string            `json:"check_id"`
+	Command       []string          `json:"command"`
+	TimeoutMS     int               `json:"timeout_ms"`
+	Reads         []string          `json:"reads"`
+	Writes        []string          `json:"writes"`
+	DependsOn     []string          `json:"depends_on"`
+	Needs         []string          `json:"needs"`
+	OutsideInputs []string          `json:"outside_inputs,omitempty"`
+	Drop          []string          `json:"drop"`
+	Env           map[string]string `json:"env"`
+	Tier          string            `json:"tier"`
+	Exclusive     bool              `json:"exclusive"`
 }
 
 // planIn is design §5.7's gate.plan payload as a case writes it.
@@ -52,11 +53,19 @@ type verdictOut struct {
 		TreeSHA        string `json:"tree_sha"`
 		Result         string `json:"result"`
 		Checks         []struct {
-			CheckID    string `json:"check_id"`
-			Result     string `json:"result"`
-			DurationMS int64  `json:"duration_ms"`
-			LogRef     string `json:"log_ref"`
+			CheckID       string   `json:"check_id"`
+			Result        string   `json:"result"`
+			Cause         string   `json:"cause,omitempty"`
+			OutsideInputs []string `json:"outside_inputs,omitempty"`
+			DurationMS    int64    `json:"duration_ms"`
+			LogRef        string   `json:"log_ref"`
 		} `json:"checks"`
+		OutsideInputReports []struct {
+			CheckID       string   `json:"check_id"`
+			OutsideInputs []string `json:"outside_inputs"`
+			LogRef        string   `json:"log_ref"`
+			Cause         string   `json:"cause"`
+		} `json:"outside_input_reports"`
 	} `json:"payload"`
 }
 
@@ -339,5 +348,103 @@ func TestRunRunsIndependentChecksConcurrentlyWithSameOrderedResults(t *testing.T
 		if c.CheckID != w.id || c.Result != w.result {
 			t.Fatalf("check[%d] = %+v, want %s/%s", i, c, w.id, w.result)
 		}
+	}
+}
+
+func TestOutsideInputCheckReportsWithoutRefusingCandidate(t *testing.T) {
+	root := tree(t)
+	remember := false
+
+	// When an outside_inputs check fails alongside a passing tree check, the candidate
+	// is not refused: the verdict passes and the outside-input check is reported.
+	plan := planRecord(t, planIn{
+		PlanID: "outside-input-pass", BaseSHA: "c0b4c69197", TreeSHA: "c0b4c69197", RegistryDigest: "d-1",
+		Checks: []planCheck{
+			{
+				CheckID:  "tree-ok",
+				Scope:    "change",
+				Tier:     "fast",
+				BudgetMS: 5000,
+				Remember: &remember,
+				Command:  []string{"true"},
+			},
+			{
+				CheckID:       "upstream-drift",
+				Scope:         "tree",
+				Tier:          "heavy",
+				TimeoutMS:     5000,
+				Reads:         []string{"."},
+				Remember:      &remember,
+				OutsideInputs: []string{"upstream-release"},
+				Command:       []string{"sh", "-c", "echo 'upstream moved to v2.0.0' >&2; exit 1"},
+			},
+		},
+	})
+
+	code, raw := runPlan(t, plan, root)
+	if code != 0 {
+		t.Fatalf("outside-input failure should not refuse candidate (exit %d): %s", code, raw)
+	}
+	got := decodeVerdict(t, raw)
+	if got.Payload.Result != "pass" {
+		t.Fatalf("verdict result = %q, want pass", got.Payload.Result)
+	}
+	if len(got.Payload.Checks) != 2 {
+		t.Fatalf("expected 2 checks, got %d", len(got.Payload.Checks))
+	}
+	if got.Payload.Checks[1].Result != "unavailable" {
+		t.Fatalf("outside-input check result = %q, want unavailable", got.Payload.Checks[1].Result)
+	}
+	if len(got.Payload.Checks[1].OutsideInputs) != 1 || got.Payload.Checks[1].OutsideInputs[0] != "upstream-release" {
+		t.Fatalf("check outside_inputs = %v, want [upstream-release]", got.Payload.Checks[1].OutsideInputs)
+	}
+	if len(got.Payload.OutsideInputReports) != 1 {
+		t.Fatalf("outside_input_reports = %+v, want 1 report", got.Payload.OutsideInputReports)
+	}
+	report := got.Payload.OutsideInputReports[0]
+	if report.CheckID != "upstream-drift" || report.LogRef == "" || !strings.Contains(report.Cause, "upstream-release") {
+		t.Fatalf("unexpected outside input report: %+v", report)
+	}
+}
+
+func TestForkGateRunsWithoutLiveCredentials(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-secret")
+	t.Setenv("OPENAI_API_KEY", "sk-openai-secret")
+	t.Setenv("GITHUB_TOKEN", "ghp-secret")
+	t.Setenv("AWS_ACCESS_KEY_ID", "AKIASECRET")
+	t.Setenv("NPM_TOKEN", "npm-secret")
+
+	root := tree(t)
+	remember := false
+	script := `
+for var in ANTHROPIC_API_KEY OPENAI_API_KEY GITHUB_TOKEN AWS_ACCESS_KEY_ID NPM_TOKEN; do
+	eval "val=\${$var+set}"
+	if [ "$val" = "set" ]; then
+		echo "leaked $var" >&2
+		exit 1
+	fi
+done
+`
+	plan := planRecord(t, planIn{
+		PlanID: "fork-no-creds", BaseSHA: "c0b4c69197", TreeSHA: "c0b4c69197", RegistryDigest: "d-1",
+		Checks: []planCheck{
+			{
+				CheckID:   "fork-quality",
+				Scope:     "tree",
+				Tier:      "heavy",
+				TimeoutMS: 5000,
+				Reads:     []string{"."},
+				Remember:  &remember,
+				Command:   []string{"sh", "-c", script},
+			},
+		},
+	})
+	code, raw := runPlan(t, plan, root)
+	if code != 0 {
+		t.Fatalf("fork gate saw live credentials (exit %d): %s", code, raw)
+	}
+	got := decodeVerdict(t, raw)
+	if got.Payload.Result != "pass" {
+		t.Fatalf("verdict result = %q, want pass", got.Payload.Result)
 	}
 }

@@ -1,10 +1,13 @@
 package main_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -619,5 +622,120 @@ func TestGatePlanChecksFaceIncludesModuleSuiteAndKeepsShortGate(t *testing.T) {
 	}
 	if _, ok := got["go-test-tillr-sample"]; ok {
 		t.Fatalf("gate change unexpectedly included go-test-tillr-sample: %v", got)
+	}
+}
+
+func TestForkGateAndRebasePackageSelection(t *testing.T) {
+	repo := scratch(t, "fork-gate-repo")
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid"}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	writeRepoFile := func(rel, body string) {
+		t.Helper()
+		p := filepath.Join(repo, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	git("init", "-q")
+	writeRepoFile("packages/a/index.ts", "export const a = 1;\n")
+	writeRepoFile("packages/b/index.ts", "export const b = 1;\n")
+	writeRepoFile("packages/c/index.ts", "export const c = 1;\n")
+	git("add", ".")
+	git("commit", "-qm", "upstream v1")
+	v1 := git("rev-parse", "HEAD")
+
+	// Old fork branch off v1 touches packages/a.
+	git("checkout", "-qb", "fork-old", v1)
+	writeRepoFile("packages/a/index.ts", "export const a = 2;\n")
+	git("add", ".")
+	git("commit", "-qm", "fork patch on a")
+	oldForkTip := git("rev-parse", "HEAD")
+
+	// Upstream advances to v2, changing packages/b and packages/c.
+	git("checkout", "-qb", "upstream-v2", v1)
+	writeRepoFile("packages/b/index.ts", "export const b = 2;\n")
+	writeRepoFile("packages/c/index.ts", "export const c = 2;\n")
+	git("add", ".")
+	git("commit", "-qm", "upstream v2")
+	v2 := git("rev-parse", "HEAD")
+
+	// Rebased fork head onto v2: only packages/a differs from v2.
+	git("checkout", "-qb", "fork-rebased", v2)
+	writeRepoFile("packages/a/index.ts", "export const a = 2;\n")
+	git("add", ".")
+	git("commit", "-qm", "rebased fork patch on a")
+	rebasedHead := git("rev-parse", "HEAD")
+
+	changePath := filepath.Join(scratch(t, "fork-change"), "change.json")
+	code, out := run(t, "change",
+		"--run", "fork-rebase-1",
+		"--worktree", repo,
+		"--base", oldForkTip,
+		"--upstream-base", v2,
+		"--head", rebasedHead,
+		"--output", changePath,
+	)
+	if code != 0 {
+		t.Fatalf("change exited %d: %s", code, out)
+	}
+
+	decls := `[` +
+		`{"id":"pkg-a","kind":"pkg","label":"packages/a","selects":[{"path":"packages/a/"}],"command":["npm","test"],"watches":[{"path":"packages/a/"}],"writes":[],"after":[],"timeout_ms":5000,"forced":"","env":{},"drop":[],"needs":[],"tier":"heavy","exclusive":false,"exclusive_reason":""},` +
+		`{"id":"pkg-b","kind":"pkg","label":"packages/b","selects":[{"path":"packages/b/"}],"command":["npm","test"],"watches":[{"path":"packages/b/"}],"writes":[],"after":[],"timeout_ms":5000,"forced":"","env":{},"drop":[],"needs":[],"tier":"heavy","exclusive":false,"exclusive_reason":""},` +
+		`{"id":"pkg-c","kind":"pkg","label":"packages/c","selects":[{"path":"packages/c/"}],"command":["npm","test"],"watches":[{"path":"packages/c/"}],"writes":[],"after":[],"timeout_ms":5000,"forced":"","env":{},"drop":[],"needs":[],"tier":"heavy","exclusive":false,"exclusive_reason":""},` +
+		`{"id":"fork-quality","kind":"fork-quality","label":"fork-quality","selects":[{"regex":"."}],"command":["run-packages","{packages}"],"watches":[{"paths":true}],"writes":[],"after":[],"timeout_ms":5000,"forced":"","env":{},"drop":[],"needs":[],"tier":"heavy","exclusive":false,"exclusive_reason":""}` +
+		`]`
+	inProcess := `[]`
+	sum := sha256.Sum256([]byte(decls + inProcess))
+	digest := hex.EncodeToString(sum[:])
+	regPath := write(t, "fork-registry.json", `{"digest":"`+digest+`","declarations":`+decls+`,"in_process":`+inProcess+`}`)
+
+	code, planOut := plan(t, regPath, repo, changePath)
+	if code != 0 {
+		t.Fatalf("plan exited %d: %s", code, planOut)
+	}
+	var env struct {
+		Payload struct {
+			UpstreamBaseSHA string   `json:"upstream_base_sha"`
+			ForkPackages    []string `json:"fork_packages"`
+			Checks          []struct {
+				CheckID string   `json:"check_id"`
+				Command []string `json:"command"`
+			} `json:"checks"`
+		} `json:"payload"`
+	}
+	if err := json.Unmarshal(planOut, &env); err != nil {
+		t.Fatalf("decode plan: %v\n%s", err, planOut)
+	}
+	if env.Payload.UpstreamBaseSHA != v2 {
+		t.Fatalf("upstream_base_sha = %q, want %q", env.Payload.UpstreamBaseSHA, v2)
+	}
+	if !reflect.DeepEqual(env.Payload.ForkPackages, []string{"packages/a"}) {
+		t.Fatalf("fork_packages = %v, want [packages/a]", env.Payload.ForkPackages)
+	}
+	var plannedIDs []string
+	var forkQualityCmd []string
+	for _, c := range env.Payload.Checks {
+		plannedIDs = append(plannedIDs, c.CheckID)
+		if c.CheckID == "fork-quality" {
+			forkQualityCmd = c.Command
+		}
+	}
+	if !reflect.DeepEqual(plannedIDs, []string{"pkg-a", "fork-quality"}) {
+		t.Fatalf("planned check IDs = %v, want [pkg-a fork-quality]", plannedIDs)
+	}
+	if !reflect.DeepEqual(forkQualityCmd, []string{"run-packages", "packages/a"}) {
+		t.Fatalf("fork-quality command = %v, want [run-packages packages/a]", forkQualityCmd)
 	}
 }

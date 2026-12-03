@@ -156,6 +156,7 @@ func planDeclarationForStore(decl Declaration) PlanCheck {
 		Env:                 c.Env,
 		Drop:                c.Drop,
 		Needs:               c.Needs,
+		OutsideInputs:       c.OutsideInputs,
 		Tier:                c.Tier,
 		Environment:         c.Environment,
 		UnavailableExitCode: c.UnavailableExitCode,

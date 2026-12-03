@@ -114,6 +114,7 @@ type Declaration struct {
 	Env                 map[string]string `json:"env"`
 	Drop                []string          `json:"drop"`
 	Needs               []string          `json:"needs"`
+	OutsideInputs       []string          `json:"outside_inputs,omitempty"`
 	Tier                string            `json:"tier"`
 	Environment         string            `json:"environment,omitempty"`
 	UnavailableExitCode int               `json:"unavailable_exit_code,omitempty"`
@@ -160,6 +161,7 @@ type Check struct {
 	Env                 map[string]string `json:"env"`
 	Drop                []string          `json:"drop"`
 	Needs               []string          `json:"needs"`
+	OutsideInputs       []string          `json:"outside_inputs,omitempty"`
 	Tier                string            `json:"tier"`
 	Environment         string            `json:"environment,omitempty"`
 	UnavailableExitCode int               `json:"unavailable_exit_code,omitempty"`
@@ -207,6 +209,7 @@ func (r *Registry) Plan(changed []string, root string) ([]Check, error) {
 			Env:                 decl.Env,
 			Drop:                decl.Drop,
 			Needs:               decl.Needs,
+			OutsideInputs:       decl.OutsideInputs,
 			Tier:                decl.Tier,
 			Environment:         decl.Environment,
 			UnavailableExitCode: decl.UnavailableExitCode,

@@ -37,12 +37,13 @@ func init() {
 // rather than a subset of it. A caller holding a candidate can hand the same six flags to
 // the loop and to this face.
 type ChangeCandidate struct {
-	Item     string
-	Lane     string
-	Run      string
-	Worktree string
-	Base     string
-	Head     string
+	Item         string
+	Lane         string
+	Run          string
+	Worktree     string
+	Base         string
+	UpstreamBase string
+	Head         string
 }
 
 // DeriveChange computes the `gate.change` record for one candidate: the base the caller
@@ -75,8 +76,21 @@ func DeriveChange(candidate ChangeCandidate, now time.Time) (record.Envelope, er
 	if err != nil {
 		return record.Envelope{}, err
 	}
-	diff, err := changeGitOutput(candidate.Worktree, "diff", "--name-only", "--no-renames", "-z",
-		candidate.Base+"..."+candidate.Head)
+	var upstreamBase string
+	var diff string
+	if candidate.UpstreamBase != "" {
+		upstreamBase, err = changeGit(candidate.Worktree, "rev-parse", candidate.UpstreamBase+"^{commit}")
+		if err != nil {
+			return record.Envelope{}, err
+		}
+		// Fork and rebase candidates are judged on the diff between the upstream base
+		// and the fork head so upstream-only changes do not trigger package runs.
+		diff, err = changeGitOutput(candidate.Worktree, "diff", "--name-only", "--no-renames", "-z",
+			upstreamBase, head)
+	} else {
+		diff, err = changeGitOutput(candidate.Worktree, "diff", "--name-only", "--no-renames", "-z",
+			candidate.Base+"..."+candidate.Head)
+	}
 	if err != nil {
 		return record.Envelope{}, err
 	}
@@ -89,10 +103,11 @@ func DeriveChange(candidate ChangeCandidate, now time.Time) (record.Envelope, er
 		}
 	}
 	raw, err := json.Marshal(Change{
-		HeadSHA:      head,
-		BaseSHA:      candidate.Base,
-		TreeSHA:      tree,
-		ChangedPaths: paths,
+		HeadSHA:         head,
+		BaseSHA:         candidate.Base,
+		UpstreamBaseSHA: upstreamBase,
+		TreeSHA:         tree,
+		ChangedPaths:    paths,
 	})
 	if err != nil {
 		return record.Envelope{}, internalf("encoding the gate.change payload: %v", err)
@@ -146,6 +161,7 @@ func changeFace(args []string) int {
 	run := flags.String("run", "", "the run that produced the candidate (required; the record's id is change-<run>)")
 	worktree := flags.String("worktree", "", "the worktree the change is read in (required)")
 	base := flags.String("base", "", "the base sha the candidate is on (required)")
+	upstreamBase := flags.String("upstream-base", "", "the upstream base sha for fork/rebase candidates (optional)")
 	head := flags.String("head", "", "the candidate's head sha (required)")
 	now := flags.String("now", "", "the record's created_at, RFC 3339 (default: now)")
 	outputPath := flags.String("output", "", "where to write the gate.change record (default: stdout)")
@@ -175,12 +191,13 @@ func changeFace(args []string) int {
 		created = parsed
 	}
 	envelope, err := DeriveChange(ChangeCandidate{
-		Item:     *item,
-		Lane:     *lane,
-		Run:      *run,
-		Worktree: *worktree,
-		Base:     *base,
-		Head:     *head,
+		Item:         *item,
+		Lane:         *lane,
+		Run:          *run,
+		Worktree:     *worktree,
+		Base:         *base,
+		UpstreamBase: *upstreamBase,
+		Head:         *head,
 	}, created)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "tillr-gate change: %v\n", err)

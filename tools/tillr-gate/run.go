@@ -72,7 +72,8 @@ type InheritedFailure struct {
 // triage the gate program's output was reduced to -- so a red verdict can be read rather
 // than re-run.
 type VerdictCheck struct {
-	MissingNeeds []MissingNeed `json:"missing_needs,omitempty"`
+	MissingNeeds  []MissingNeed `json:"missing_needs,omitempty"`
+	OutsideInputs []string      `json:"outside_inputs,omitempty"`
 	// Memory describes result reuse without changing the pass/fail/error contract.
 	Memory      string `json:"memory,omitempty"`
 	Fingerprint string `json:"fingerprint,omitempty"`
@@ -161,15 +162,25 @@ func wallMS(started time.Time) *int64 {
 // what `land pass` refuses a mismatch on, so a verdict that dropped one would be
 // unusable by the face that consumes it.
 type VerdictPayload struct {
-	VerdictID         string             `json:"verdict_id"`
-	PlanID            string             `json:"plan_id"`
-	RegistryDigest    string             `json:"registry_digest"`
-	BaseSHA           string             `json:"base_sha"`
-	TreeSHA           string             `json:"tree_sha"`
-	Result            string             `json:"result"`
-	Checks            []VerdictCheck     `json:"checks"`
-	WallMS            *int64             `json:"wall_ms,omitempty"`
-	InheritedFailures []InheritedFailure `json:"inherited_failures,omitempty"`
+	VerdictID           string               `json:"verdict_id"`
+	PlanID              string               `json:"plan_id"`
+	RegistryDigest      string               `json:"registry_digest"`
+	BaseSHA             string               `json:"base_sha"`
+	TreeSHA             string               `json:"tree_sha"`
+	Result              string               `json:"result"`
+	Checks              []VerdictCheck       `json:"checks"`
+	WallMS              *int64               `json:"wall_ms,omitempty"`
+	InheritedFailures   []InheritedFailure   `json:"inherited_failures,omitempty"`
+	OutsideInputReports []OutsideInputReport `json:"outside_input_reports,omitempty"`
+}
+
+// OutsideInputReport records a check whose outside_inputs declaration prevented it from
+// refusing a candidate, so callers can report or file work from its output.
+type OutsideInputReport struct {
+	CheckID       string   `json:"check_id"`
+	OutsideInputs []string `json:"outside_inputs"`
+	LogRef        string   `json:"log_ref,omitempty"`
+	Cause         string   `json:"cause,omitempty"`
 }
 
 // Run executes a plan in a worktree and returns the verdict record.
@@ -274,13 +285,30 @@ func RunWith(planRecord record.Envelope, worktree, logDir string, options RunOpt
 			}
 		}
 		outcome.BudgetMS = checkTargetMS(check)
-		verdict.Checks = append(verdict.Checks, outcome)
 		res := classifyCheck(checkresult.Observation{
 			Check:  check.CheckID,
 			Commit: plan.TreeSHA,
 			Source: checkresult.ResultWord,
 			Word:   outcome.Result,
 		})
+		if len(check.OutsideInputs) > 0 && res.Outcome == checkresult.Fail {
+			outcome.Result = ResultUnavailable
+			outcome.OutsideInputs = slices.Clone(check.OutsideInputs)
+			outcome.Cause = fmt.Sprintf("outside inputs (%s): reported without failing candidate", strings.Join(check.OutsideInputs, ", "))
+			verdict.OutsideInputReports = append(verdict.OutsideInputReports, OutsideInputReport{
+				CheckID:       check.CheckID,
+				OutsideInputs: slices.Clone(check.OutsideInputs),
+				LogRef:        outcome.LogRef,
+				Cause:         outcome.Cause,
+			})
+			res = classifyCheck(checkresult.Observation{
+				Check:  check.CheckID,
+				Commit: plan.TreeSHA,
+				Source: checkresult.ResultWord,
+				Word:   outcome.Result,
+			})
+		}
+		verdict.Checks = append(verdict.Checks, outcome)
 		classified = append(classified, res)
 		switch {
 		case res.Outcome == checkresult.Unknown && res.Detail == checkresult.DetailStalled:
@@ -821,6 +849,33 @@ func privateCheckEnv(name string) bool {
 	return false
 }
 
+// isLiveCredentialEnv reports whether an environment variable carries a live credential
+// that must be stripped from non-live gate checks (D-UD3).
+func isLiveCredentialEnv(name string) bool {
+	upper := strings.ToUpper(strings.TrimSpace(name))
+	if upper == "" {
+		return false
+	}
+	switch {
+	case strings.HasPrefix(upper, "AWS_ACCESS_KEY_ID"),
+		strings.HasPrefix(upper, "AWS_SECRET_ACCESS_KEY"),
+		strings.HasPrefix(upper, "AWS_SESSION_TOKEN"),
+		strings.HasPrefix(upper, "AWS_BEARER_TOKEN_BEDROCK"),
+		upper == "AWS_SHARED_CREDENTIALS_FILE",
+		upper == "AWS_PROFILE",
+		upper == "GITHUB_TOKEN",
+		upper == "GH_TOKEN",
+		upper == "NPM_TOKEN",
+		strings.HasPrefix(upper, "COPILOT_"),
+		strings.Contains(upper, "_API_KEY"),
+		strings.Contains(upper, "_SECRET"),
+		strings.Contains(upper, "_TOKEN"):
+		return true
+	default:
+		return false
+	}
+}
+
 // strippedTools are executables removed from PATH unless declared under "tools".
 var strippedTools = []string{"uvx"}
 
@@ -933,6 +988,9 @@ func checkEnvWithStripped(check PlanCheck) ([]string, []string) {
 	for _, entry := range os.Environ() {
 		name, _, _ := strings.Cut(entry, "=")
 		if dropped[name] || privateCheckEnv(name) {
+			continue
+		}
+		if check.Tier != "live" && isLiveCredentialEnv(name) {
 			continue
 		}
 		if _, overridden := check.Env[name]; overridden {

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -35,6 +36,7 @@ type checkFile struct {
 	LaneGateSelects     []string `json:"lane_gate_selects"`
 	Tools               []string `json:"tools"`
 	Needs               []string `json:"needs"`
+	OutsideInputs       []string `json:"outside_inputs"`
 	Remember            *bool    `json:"remember"`
 	Writes              []string `json:"writes"`
 	Exclusive           bool     `json:"exclusive"`
@@ -104,7 +106,8 @@ func parseCheckDeclaration(path string, raw []byte) (Declaration, error) {
 
 		ID: file.ID, Kind: file.ID, Label: file.Label, Command: file.Command,
 		Scope: file.Scope, Tier: file.Tier, Environment: file.Environment, Tools: file.Tools, Needs: file.Needs,
-		Remember: file.Remember, Writes: file.Writes, Exclusive: file.Exclusive,
+		OutsideInputs: slices.Clone(file.OutsideInputs),
+		Remember:      file.Remember, Writes: file.Writes, Exclusive: file.Exclusive,
 	}
 	if file.Tier == "live" {
 		code := defaultUnavailableExitCode
@@ -114,7 +117,7 @@ func parseCheckDeclaration(path string, raw []byte) (Declaration, error) {
 		decl.UnavailableExitCode = code
 	}
 	if decl.Remember == nil {
-		remember := true
+		remember := len(file.OutsideInputs) == 0
 		decl.Remember = &remember
 	}
 	if file.BudgetMS != nil {
@@ -204,7 +207,7 @@ func (file checkFile) validate() error {
 	for _, field := range []struct {
 		name   string
 		values []string
-	}{{"reads", file.Reads}, {"lane_gate_selects", file.LaneGateSelects}, {"tools", file.Tools}, {"needs", file.Needs}, {"writes", file.Writes}} {
+	}{{"reads", file.Reads}, {"lane_gate_selects", file.LaneGateSelects}, {"tools", file.Tools}, {"needs", file.Needs}, {"outside_inputs", file.OutsideInputs}, {"writes", file.Writes}} {
 		for _, value := range field.values {
 			if strings.TrimSpace(value) == "" {
 				return fmt.Errorf("%s contains an empty value", field.name)

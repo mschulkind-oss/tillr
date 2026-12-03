@@ -243,3 +243,52 @@ func TestFileDeclarationsRejectInvalidValuesAndDuplicateIDs(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckFileOutsideInputsDeclarationAndValidation(t *testing.T) {
+	dir := scratch(t, "outside-inputs-valid")
+	decl := fileDeclaration()
+	decl["id"] = "upstream-drift-check"
+	decl["outside_inputs"] = []string{"upstream-release", "live-credential"}
+	putDeclaration(t, dir, "outside.json", decl)
+
+	code, out := filePlan(t, dir, []string{"src/file"})
+	if code != 0 {
+		t.Fatalf("plan exit %d: %s", code, out)
+	}
+	checks := decodedFilePlan(t, out)
+	if len(checks) != 1 {
+		t.Fatalf("expected 1 planned check, got %d: %s", len(checks), out)
+	}
+	if got, want := checks[0]["outside_inputs"], []any{"upstream-release", "live-credential"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("outside_inputs = %v, want %v", got, want)
+	}
+	if got, want := checks[0]["remember"], false; !reflect.DeepEqual(got, want) {
+		t.Fatalf("remember = %v, want %v when outside_inputs is declared", got, want)
+	}
+
+	// Explicit remember: true is preserved when declared alongside outside_inputs.
+	explicitDir := scratch(t, "outside-inputs-remember")
+	explicitDecl := fileDeclaration()
+	explicitDecl["id"] = "outside-explicit-remember"
+	explicitDecl["outside_inputs"] = []string{"upstream-release"}
+	explicitDecl["remember"] = true
+	putDeclaration(t, explicitDir, "outside-remember.json", explicitDecl)
+	code, out = filePlan(t, explicitDir, []string{"src/file"})
+	if code != 0 {
+		t.Fatalf("explicit remember plan exit %d: %s", code, out)
+	}
+	checks = decodedFilePlan(t, out)
+	if len(checks) != 1 || !reflect.DeepEqual(checks[0]["remember"], true) {
+		t.Fatalf("expected explicit remember=true, got %v", checks)
+	}
+
+	// Empty values in outside_inputs are rejected.
+	invalidDir := scratch(t, "outside-inputs-invalid")
+	invalidDecl := fileDeclaration()
+	invalidDecl["outside_inputs"] = []string{"upstream-release", " "}
+	putDeclaration(t, invalidDir, "invalid-outside.json", invalidDecl)
+	code, out = filePlan(t, invalidDir, []string{"src/file"})
+	if code != 4 || !strings.Contains(string(out), "outside_inputs") {
+		t.Fatalf("expected outside_inputs validation error (exit 4), got exit %d: %s", code, out)
+	}
+}
