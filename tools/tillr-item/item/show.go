@@ -89,6 +89,9 @@ func ReadStored(r *store.Reader, id, root string) (record.Envelope, error) {
 	if err := addAmendmentFields(r, id, fields); err != nil {
 		return record.Envelope{}, err
 	}
+	if err := addEditHistoryFields(r, id, fields); err != nil {
+		return record.Envelope{}, err
+	}
 	if err := addFollowupFields(r, id, fields); err != nil {
 		return record.Envelope{}, err
 	}
@@ -442,6 +445,15 @@ func readStoredItem(r *store.Reader, id string) (itemPayload, time.Time, error) 
 	if hasIntakeSource {
 		if err := r.QueryRow(`SELECT COALESCE(intake_source, '') FROM items WHERE item_id = ?`, id).Scan(&payload.IntakeSource); err != nil {
 			return itemPayload{}, time.Time{}, Internalf("reading intake_source metadata: %v", err)
+		}
+	}
+	var hasEditRevision bool
+	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'edit_revision')`).Scan(&hasEditRevision); err != nil {
+		return itemPayload{}, time.Time{}, Internalf("checking edit_revision metadata: %v", err)
+	}
+	if hasEditRevision {
+		if err := r.QueryRow(`SELECT COALESCE(edit_revision, 0) FROM items WHERE item_id = ?`, id).Scan(&payload.EditRevision); err != nil {
+			return itemPayload{}, time.Time{}, Internalf("reading edit_revision metadata: %v", err)
 		}
 	}
 	// Read-only opens do not migrate old stores. Absence means no close metadata

@@ -230,6 +230,9 @@ type verdictPayload struct {
 	// AmendmentID is the item's latest request amendment when the verdict was judged; a
 	// verdict judged under an earlier one is refused as amendment-stale.
 	AmendmentID string `json:"amendment_id,omitempty"`
+	// EditRevision is the item's edit_revision when the verdict was judged; a verdict
+	// judged under an earlier revision is refused as edit-stale.
+	EditRevision int `json:"edit_revision,omitempty"`
 }
 
 // CriterionHash is the binding a verdict names: the SHA-256 of the criterion text the
@@ -284,6 +287,9 @@ func RecordVerdict(ctx context.Context, tx *store.Tx, env record.Envelope) (reco
 		return record.Envelope{}, err
 	}
 	if err := checkAmendmentBinding(tx.Reader(), payload); err != nil {
+		return record.Envelope{}, err
+	}
+	if err := checkEditRevisionBinding(tx.Reader(), payload); err != nil {
 		return record.Envelope{}, err
 	}
 	if _, err := tx.Exec(

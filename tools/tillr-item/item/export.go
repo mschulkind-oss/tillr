@@ -57,6 +57,7 @@ type QueueExportPayload struct {
 	RequestWords                []ExportRequestWords             `json:"request_words"`
 	RequestRewriteCalls         []ExportRequestRewriteCall       `json:"request_rewrite_calls"`
 	RequestAmendments           []ExportRequestAmendment         `json:"request_amendments"`
+	ItemEditHistory             []ExportItemEditHistory          `json:"item_edit_history,omitempty"`
 	RequestCriterionReplacement []ExportRequestCriterionReplace  `json:"request_criterion_replacements"`
 	RequestLeftUndone           []ExportRequestLeftUndone        `json:"request_left_undone"`
 	RequestAmendmentDeferrals   []ExportRequestAmendmentDeferral `json:"request_amendment_deferrals"`
@@ -111,6 +112,7 @@ type ExportItem struct {
 	ResolvesVia     string            `json:"resolves_via"`
 	Finding         string            `json:"finding"`
 	IntakeSource    string            `json:"intake_source"`
+	EditRevision    int               `json:"edit_revision,omitempty"`
 	DueAt           *int64            `json:"due_at,omitempty"`
 	RecurIntervalMs *int64            `json:"recur_interval_ms,omitempty"`
 	Criteria        []ExportCriterion `json:"criteria"`
@@ -171,6 +173,18 @@ type ExportRequestAmendment struct {
 	StatementJSON string `json:"statement_json"`
 	ContentHash   string `json:"content_hash"`
 	CreatedAt     string `json:"created_at"`
+}
+
+type ExportItemEditHistory struct {
+	EditID         string `json:"edit_id"`
+	ItemID         string `json:"item_id"`
+	Revision       int    `json:"revision"`
+	EditedBy       string `json:"edited_by"`
+	Reason         string `json:"reason"`
+	EditedAt       string `json:"edited_at"`
+	BeforeJSON     string `json:"before_json"`
+	AfterJSON      string `json:"after_json"`
+	WordingChanged int    `json:"wording_changed"`
 }
 
 type ExportRequestCriterionReplace struct {
@@ -446,6 +460,7 @@ func Export(ctx context.Context, r *store.Reader, opts ExportOptions) (record.En
 		RequestWords:                []ExportRequestWords{},
 		RequestRewriteCalls:         []ExportRequestRewriteCall{},
 		RequestAmendments:           []ExportRequestAmendment{},
+		ItemEditHistory:             []ExportItemEditHistory{},
 		RequestCriterionReplacement: []ExportRequestCriterionReplace{},
 		RequestLeftUndone:           []ExportRequestLeftUndone{},
 		RequestAmendmentDeferrals:   []ExportRequestAmendmentDeferral{},
@@ -475,7 +490,7 @@ func Export(ctx context.Context, r *store.Reader, opts ExportOptions) (record.En
 		       updated_at, event_seq, allowed_paths, rank, seat, prose, workflow, workflow_args,
 		       judge_mode, express, exclusive, waiting_on, underlying_state, close_reason,
 		       closed_at, closed_by, closed_from, lifecycle_reason, lifecycle_by, resolves_via,
-		       finding, intake_source, due_at, recur_interval_ms
+		       finding, intake_source, COALESCE(edit_revision, 0), due_at, recur_interval_ms
 		  FROM items
 		 ORDER BY CASE WHEN rank = '' THEN 1 ELSE 0 END, rank ASC, item_id ASC`)
 	if err != nil {
@@ -490,7 +505,7 @@ func Export(ctx context.Context, r *store.Reader, opts ExportOptions) (record.En
 			&it.UpdatedAt, &it.EventSeq, &it.AllowedPaths, &it.Rank, &it.Seat, &it.Prose, &it.Workflow, &it.WorkflowArgs,
 			&it.JudgeMode, &it.Express, &it.Exclusive, &it.WaitingOn, &it.UnderlyingState, &it.CloseReason,
 			&it.ClosedAt, &it.ClosedBy, &it.ClosedFrom, &it.LifecycleReason, &it.LifecycleBy, &it.ResolvesVia,
-			&it.Finding, &it.IntakeSource, &dueAt, &recur,
+			&it.Finding, &it.IntakeSource, &it.EditRevision, &dueAt, &recur,
 		); err != nil {
 			return record.Envelope{}, Internalf("scanning item: %v", err)
 		}
@@ -611,6 +626,25 @@ func Export(ctx context.Context, r *store.Reader, opts ExportOptions) (record.En
 	if err := rrcRows.Err(); err != nil {
 		return record.Envelope{}, Internalf("iterating request_rewrite_calls: %v", err)
 	}
+
+	// item_edit_history.
+	ehRows, err := r.Query(`SELECT edit_id, item_id, revision, edited_by, reason, edited_at, before_json, after_json, wording_changed FROM item_edit_history ORDER BY item_id ASC, revision ASC, edited_at ASC, edit_id ASC`)
+	if err != nil {
+		return record.Envelope{}, Internalf("querying item_edit_history: %v", err)
+	}
+	for ehRows.Next() {
+		var eh ExportItemEditHistory
+		if err := ehRows.Scan(&eh.EditID, &eh.ItemID, &eh.Revision, &eh.EditedBy, &eh.Reason, &eh.EditedAt, &eh.BeforeJSON, &eh.AfterJSON, &eh.WordingChanged); err != nil {
+			ehRows.Close()
+			return record.Envelope{}, Internalf("scanning item_edit_history: %v", err)
+		}
+		payload.ItemEditHistory = append(payload.ItemEditHistory, eh)
+	}
+	if err := ehRows.Err(); err != nil {
+		ehRows.Close()
+		return record.Envelope{}, Internalf("iterating item_edit_history: %v", err)
+	}
+	ehRows.Close()
 
 	// request_amendments.
 	raRows, err := r.Query(`SELECT amendment_id, item_id, seq, design_run_id, call_ids_json, statement_json, content_hash, created_at FROM request_amendments ORDER BY item_id ASC, seq ASC, amendment_id ASC`)
@@ -1381,6 +1415,11 @@ func validateQueueExport(ctx context.Context, r *store.Reader, payload QueueExpo
 			return Rejectionf("foreign-key", rrc.ItemID, "request_rewrite_calls references unknown item %q", rrc.ItemID)
 		}
 	}
+	for _, eh := range payload.ItemEditHistory {
+		if !knownItems[eh.ItemID] {
+			return Rejectionf("foreign-key", eh.ItemID, "item_edit_history references unknown item %q", eh.ItemID)
+		}
+	}
 	for _, ra := range payload.RequestAmendments {
 		if !knownItems[ra.ItemID] {
 			return Rejectionf("foreign-key", ra.ItemID, "request_amendments references unknown item %q", ra.ItemID)
@@ -1480,17 +1519,20 @@ func insertExportedItem(ctx context.Context, tx *store.Tx, d definition.Definiti
 	needsExtraUpdate := it.State != initialState ||
 		it.WaitingOn != "" || it.UnderlyingState != "" ||
 		it.CloseReason != "" || it.ClosedAt != "" || it.ClosedBy != "" || it.ClosedFrom != "" ||
-		it.LifecycleReason != "" || it.LifecycleBy != "" || it.ResolvesVia != "" || it.Finding != ""
+		it.LifecycleReason != "" || it.LifecycleBy != "" || it.ResolvesVia != "" || it.Finding != "" ||
+		it.EditRevision != 0
 	if needsExtraUpdate {
 		if _, err := tx.Exec(
 			`UPDATE items
 			    SET state = ?, waiting_on = ?, underlying_state = ?,
 			        close_reason = ?, closed_at = ?, closed_by = ?, closed_from = ?,
-			        lifecycle_reason = ?, lifecycle_by = ?, resolves_via = ?, finding = ?
+			        lifecycle_reason = ?, lifecycle_by = ?, resolves_via = ?, finding = ?,
+			        edit_revision = ?
 			  WHERE item_id = ?`,
 			it.State, it.WaitingOn, it.UnderlyingState,
 			it.CloseReason, it.ClosedAt, it.ClosedBy, it.ClosedFrom,
 			it.LifecycleReason, it.LifecycleBy, it.ResolvesVia, it.Finding,
+			it.EditRevision,
 			it.ItemID,
 		); err != nil {
 			return Internalf("restoring runtime fields for %s: %v", it.ItemID, err)
@@ -1632,13 +1674,13 @@ func readExportItem(ctx context.Context, r *store.Reader, itemID string) (Export
 		       updated_at, event_seq, allowed_paths, rank, seat, prose, workflow, workflow_args,
 		       judge_mode, express, exclusive, waiting_on, underlying_state, close_reason,
 		       closed_at, closed_by, closed_from, lifecycle_reason, lifecycle_by, resolves_via,
-		       finding, intake_source, due_at, recur_interval_ms
+		       finding, intake_source, COALESCE(edit_revision, 0), due_at, recur_interval_ms
 		  FROM items WHERE item_id = ?`, itemID).Scan(
 		&it.ItemID, &it.Title, &it.BodyRef, &it.Task, &it.State, &it.DesignDoc,
 		&it.UpdatedAt, &it.EventSeq, &it.AllowedPaths, &it.Rank, &it.Seat, &it.Prose, &it.Workflow, &it.WorkflowArgs,
 		&it.JudgeMode, &it.Express, &it.Exclusive, &it.WaitingOn, &it.UnderlyingState, &it.CloseReason,
 		&it.ClosedAt, &it.ClosedBy, &it.ClosedFrom, &it.LifecycleReason, &it.LifecycleBy, &it.ResolvesVia,
-		&it.Finding, &it.IntakeSource, &dueAt, &recur,
+		&it.Finding, &it.IntakeSource, &it.EditRevision, &dueAt, &recur,
 	)
 	if err != nil {
 		return ExportItem{}, Internalf("reading item %s: %v", itemID, err)
@@ -1699,7 +1741,8 @@ func itemsEqual(a, b ExportItem) bool {
 		a.LifecycleBy == b.LifecycleBy &&
 		a.ResolvesVia == b.ResolvesVia &&
 		a.Finding == b.Finding &&
-		a.IntakeSource == b.IntakeSource
+		a.IntakeSource == b.IntakeSource &&
+		a.EditRevision == b.EditRevision
 }
 
 func readAllEdgesRaw(ctx context.Context, r *store.Reader, itemID string) ([]ExportEdge, error) {
@@ -1726,6 +1769,9 @@ func restoreSecondaryTables(ctx context.Context, tx *store.Tx, payload QueueExpo
 			return Internalf("inserting design_without_item %s: %v", dw.Document, err)
 		}
 	}
+	if err := ensureRequestWordsNonUnique(ctx, tx); err != nil {
+		return err
+	}
 	for _, rw := range payload.RequestWords {
 		if _, err := tx.Exec(`INSERT INTO request_words (item_id, words_hash, words, input_hash, filed_by, dedup_key, seat_explicit) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(item_id) DO NOTHING`,
 			rw.ItemID, rw.WordsHash, rw.Words, rw.InputHash, rw.FiledBy, rw.DedupKey, rw.SeatExplicit); err != nil {
@@ -1736,6 +1782,12 @@ func restoreSecondaryTables(ctx context.Context, tx *store.Tx, payload QueueExpo
 		if _, err := tx.Exec(`INSERT INTO request_rewrite_calls (call_id, item_id, caller, flaws_json, evidence, status, design_run_id, amendment_id, no_change_reason, created_at, answered_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(call_id) DO NOTHING`,
 			rrc.CallID, rrc.ItemID, rrc.Caller, rrc.FlawsJSON, rrc.Evidence, rrc.Status, rrc.DesignRunID, rrc.AmendmentID, rrc.NoChangeReason, rrc.CreatedAt, rrc.AnsweredAt); err != nil {
 			return Internalf("inserting request_rewrite_calls %s: %v", rrc.CallID, err)
+		}
+	}
+	for _, eh := range payload.ItemEditHistory {
+		if _, err := tx.Exec(`INSERT INTO item_edit_history (edit_id, item_id, revision, edited_by, reason, edited_at, before_json, after_json, wording_changed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(edit_id) DO NOTHING`,
+			eh.EditID, eh.ItemID, eh.Revision, eh.EditedBy, eh.Reason, eh.EditedAt, eh.BeforeJSON, eh.AfterJSON, eh.WordingChanged); err != nil {
+			return Internalf("inserting item_edit_history %s: %v", eh.EditID, err)
 		}
 	}
 	for _, ra := range payload.RequestAmendments {

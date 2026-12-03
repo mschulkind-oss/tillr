@@ -382,10 +382,16 @@ and refuses any candidate diff that touches item blocks. `tillr item dep` adds o
 dependencies on an existing item without rewriting the rest of its record or changing its
 place in the queue. `tillr item idea` saves an owner idea,
 `tillr item doc-triage` files a one-document reconciliation run, and `tillr item` also
-provides `apply`, `list`, `show`, `order`, `state`, `close`, `reopen`, `decision`, `mail`,
+provides `apply`, `list`, `show`, `order`, `state`, `close`, `reopen`, `edit`, `decision`, `mail`,
 `verdict` and `judge`.
 
-A filed request whose words are hard to deliver as written is not edited. `tillr item amend-call <id> --flaw <F1..F7> --evidence <text> --store <path>`
+Open (non-terminal) items can be updated in place with full audit history via
+`tillr item edit --item <id> --store <path> --by <who> [--reason <text>] ...` (or `--batch <file|->`
+for JSON/JSONL batches). Changes to `request_words`, `task`, or non-standard `criteria` increment
+`edit_revision` and reset criterion verdicts; `tillr item show` projects `edit_revision` and
+`edit_history` newest-first.
+
+For design-seat amendments without editing the saved words directly, `tillr item amend-call <id> --flaw <F1..F7> --evidence <text> --store <path>`
 records an operator's call for an amendment (flaws are listed in `config/tillr/request-flaws.json`);
 the design seat answers it, the saved words stay byte for byte, and `tillr item show` lists each
 `amendment` (newest first, with replaced criteria's old and new text) and every `rewrite_call`.

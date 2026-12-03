@@ -34,6 +34,9 @@ type JudgeOptions struct {
 	// AmendmentID is the item's latest request amendment the verifier judged under, or ""
 	// when it has none. A verdict under an earlier amendment is refused as amendment-stale.
 	AmendmentID string
+	// EditRevision is the item's edit_revision the verifier judged under. A verdict under
+	// an earlier revision is refused as edit-stale.
+	EditRevision int
 }
 
 // JudgeOutput is the written verdict file defined by tillr-judge-and-lifecycle.md
@@ -266,7 +269,7 @@ func CheckJudge(ctx context.Context, r *store.Reader, raw []byte, o JudgeOptions
 				result.Outcome = VerdictNotDone
 			}
 		}
-		v := verdictPayload{ItemID: o.ItemID, CriterionID: entry.CriterionID, CriterionHash: entry.CriterionHash, Verdict: entry.Verdict, ClaimClass: entry.ClaimClass, Reason: entry.Reason, Evidence: append([]string(nil), entry.Evidence...), Findings: entry.Findings, EarlierFindingFates: output.EarlierFindingFates, Examined: output.Examined, EvaluatedHead: o.Head, ActorKind: ActorAgent, Actor: o.Actor, JudgedActor: o.JudgedActor, EvaluatedTree: o.Tree, EvaluatedDigest: o.EvaluatedDigest, EvaluatorBinding: o.EvaluatorBinding, AmendmentID: o.AmendmentID}
+		v := verdictPayload{ItemID: o.ItemID, CriterionID: entry.CriterionID, CriterionHash: entry.CriterionHash, Verdict: entry.Verdict, ClaimClass: entry.ClaimClass, Reason: entry.Reason, Evidence: append([]string(nil), entry.Evidence...), Findings: entry.Findings, EarlierFindingFates: output.EarlierFindingFates, Examined: output.Examined, EvaluatedHead: o.Head, ActorKind: ActorAgent, Actor: o.Actor, JudgedActor: o.JudgedActor, EvaluatedTree: o.Tree, EvaluatedDigest: o.EvaluatedDigest, EvaluatorBinding: o.EvaluatorBinding, AmendmentID: o.AmendmentID, EditRevision: o.EditRevision}
 		if entry.Verdict == VerdictDone && o.Landed != "" {
 			v.Landed = []string{o.Landed}
 			v.Evidence = append(v.Evidence, "commit:"+o.Landed)
@@ -288,6 +291,9 @@ func CheckJudge(ctx context.Context, r *store.Reader, raw []byte, o JudgeOptions
 			return JudgeResult{}, err
 		}
 		if err := checkAmendmentBinding(r, v); err != nil {
+			return JudgeResult{}, err
+		}
+		if err := checkEditRevisionBinding(r, v); err != nil {
 			return JudgeResult{}, err
 		}
 		result.Records = append(result.Records, env)

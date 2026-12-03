@@ -78,6 +78,8 @@ type itemPayload struct {
 	Followups       json.RawMessage `json:"followups,omitempty"`
 	FollowupOrigins json.RawMessage `json:"followup_origins,omitempty"`
 	Checklists      json.RawMessage `json:"checklists,omitempty"`
+	EditRevision    int             `json:"edit_revision,omitempty"`
+	EditHistory     json.RawMessage `json:"edit_history,omitempty"`
 	// Seat is the role of the work the item asks for — one of the seats in seat.go — and
 	// never a model id. The backend policy maps the seat to a backend, and that backend
 	// names its model, so changing which model fills a seat is a policy edit and touches no

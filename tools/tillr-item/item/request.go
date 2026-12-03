@@ -295,6 +295,9 @@ func FileRequest(ctx context.Context, tx *store.Tx, f RequestFiling) (record.Env
 	if err := normalizeRequest(&f); err != nil {
 		return record.Envelope{}, err
 	}
+	if err := ensureRequestWordsNonUnique(ctx, tx); err != nil {
+		return record.Envelope{}, err
+	}
 	r := tx.Reader()
 	if f.DedupKey != "" {
 		d, err := itemDefinition(r)
@@ -343,25 +346,46 @@ func FileRequest(ctx context.Context, tx *store.Tx, f RequestFiling) (record.Env
 	}
 	hash, _ := IdeaHash(f.Words)
 	input := requestInputHash(f)
-	var id, held, state string
-	err := r.QueryRow(`SELECT item_id, input_hash, state FROM request_words JOIN items USING(item_id) WHERE words_hash=?`, hash).Scan(&id, &held, &state)
-	if err == nil {
-		if held != input {
-			return record.Envelope{}, Rejectionf("request-differs", id, "these words already filed %s with a different title, seat, workflow, criteria, express or exclusive choice or dependencies; change that item, or file different words", id)
-		}
-		d, err := itemDefinition(r)
-		if err != nil {
-			return record.Envelope{}, err
-		}
-		if state == d.Closed {
-			return record.Envelope{}, Rejectionf("request-closed", id, "request matched closed item %s; nothing was queued. To resume it, use tillr item reopen --item %s --reason <text> --by <who>", id, id)
-		}
-		return queuePosition(r, "item.request", id, f.At)
+	d, err := itemDefinition(r)
+	if err != nil {
+		return record.Envelope{}, err
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
+	rows, err := r.Query(`SELECT rw.item_id, rw.input_hash, i.state FROM request_words rw JOIN items i USING(item_id) WHERE rw.words_hash=? ORDER BY i.updated_at ASC, rw.item_id ASC`, hash)
+	if err != nil {
 		return record.Envelope{}, Internalf("reading request words: %v", err)
 	}
-	id = ""
+	var matchedID, matchedHeld string
+	var matchedOpen bool
+	var closedID string
+	for rows.Next() {
+		var candID, candHeld, candState string
+		if err := rows.Scan(&candID, &candHeld, &candState); err != nil {
+			rows.Close()
+			return record.Envelope{}, Internalf("reading request words: %v", err)
+		}
+		if isOpenState(d, candState) {
+			matchedID, matchedHeld, matchedOpen = candID, candHeld, true
+			break
+		}
+		if candState == d.Closed && candHeld == input && closedID == "" {
+			closedID = candID
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return record.Envelope{}, Internalf("reading request words: %v", err)
+	}
+	rows.Close()
+	if matchedOpen {
+		if matchedHeld != input {
+			return record.Envelope{}, Rejectionf("request-differs", matchedID, "these words already filed %s with a different title, seat, workflow, criteria, express or exclusive choice or dependencies; change that item, or file different words", matchedID)
+		}
+		return queuePosition(r, "item.request", matchedID, f.At)
+	}
+	if closedID != "" {
+		return record.Envelope{}, Rejectionf("request-closed", closedID, "request matched closed item %s; nothing was queued. To resume it, use tillr item reopen --item %s --reason <text> --by <who>", closedID, closedID)
+	}
+	id := ""
 	for n := 10; n <= len(hash); n++ {
 		candidate := "item-request-" + hash[:n]
 		var count int
@@ -600,13 +624,15 @@ func RequestSeatExplicit(r *store.Reader, itemID string) (bool, error) {
 }
 
 // The words are kept apart from the item definition, which sync and placement may rewrite;
-// the unique hash makes a concurrent refile the same item.
+// a non-unique index on words_hash lets edited or re-filed open items keep their IDs without
+// colliding with earlier or closed requests (OQ-RA2, §6.6).
 func init() {
 	if err := store.RegisterDDL("request-words", `CREATE TABLE IF NOT EXISTS request_words (
- item_id TEXT PRIMARY KEY REFERENCES items(item_id), words_hash TEXT NOT NULL UNIQUE,
+ item_id TEXT PRIMARY KEY REFERENCES items(item_id), words_hash TEXT NOT NULL,
  words BLOB NOT NULL, input_hash TEXT NOT NULL,
  filed_by TEXT NOT NULL DEFAULT '', dedup_key TEXT NOT NULL DEFAULT ''
- );`); err != nil {
+ );
+ CREATE INDEX IF NOT EXISTS request_words_hash ON request_words(words_hash);`); err != nil {
 		panic(err)
 	}
 	if err := store.RegisterColumn("request-words", "request_words", "filed_by", "TEXT NOT NULL DEFAULT ''"); err != nil {

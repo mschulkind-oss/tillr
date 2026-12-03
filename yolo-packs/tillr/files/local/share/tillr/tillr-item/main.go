@@ -97,6 +97,8 @@ func run(args []string) int {
 		env, code = docTriageFace(rest)
 	case "request":
 		env, code = requestFace(rest)
+	case "edit":
+		env, code = editFace(rest)
 	case "close", "reopen":
 		env, code = lifecycleFace(face, rest)
 	case "class":
@@ -1319,9 +1321,229 @@ func outsideWorkDismissFace(args []string) (record.Envelope, int) {
 	})
 }
 
+func editFace(args []string) (record.Envelope, int) {
+	fs := newFlagSet("edit")
+	path := fs.String("store", "", "the store to write")
+	root := fs.String("root", "", "the repository holding config/tillr/deny-list.json and workflows (default: parent of .tillr store, else .)")
+	itemID := fs.String("item", "", "the open item id to edit")
+	batch := fs.String("batch", "", "JSON array or JSONL file (or - for stdin) of EditItemInput entries")
+	by := fs.String("by", "", "the actor authorizing the edit (required)")
+	reason := fs.String("reason", "", "why the item is being edited")
+	words := fs.String("words", "", "updated request_words text")
+	wordsFile := fs.String("words-file", "", "read updated request_words from a file")
+	wordsStdin := fs.Bool("words-stdin", false, "read updated request_words from stdin")
+	title := fs.String("title", "", "updated one-line title")
+	task := fs.String("task", "", "updated task text")
+	seat := fs.String("seat", "", "updated seat")
+	workflow := fs.String("workflow", "", "updated workflow reference")
+	express := fs.Bool("express", false, "updated express flag")
+	now := fs.String("now", "", "the injected clock, RFC 3339 (default: current time)")
+	var criteria []string
+	fs.Func("criterion", "replace non-standard criteria (repeatable)", func(s string) error {
+		criteria = append(criteria, s)
+		return nil
+	})
+	var paths []string
+	fs.Func("path", "replace declared allowed_paths (repeatable)", func(s string) error {
+		paths = append(paths, s)
+		return nil
+	})
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			printHelp(fs)
+			return record.Envelope{}, fail(errHelp)
+		}
+		return record.Envelope{}, fail(item.Usagef("%v", err))
+	}
+	if *path == "" {
+		return record.Envelope{}, fail(item.Usagef("edit needs --store <path>"))
+	}
+	at := time.Now().UTC()
+	if *now != "" {
+		parsed, err := time.Parse(time.RFC3339, *now)
+		if err != nil {
+			return record.Envelope{}, fail(item.Usagef("--now %q is not an RFC 3339 timestamp: %v", *now, err))
+		}
+		at = parsed.UTC()
+	}
+	setFlags := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) {
+		setFlags[f.Name] = true
+	})
+
+	editRoot := resolveApplyRoot(*root, *path)
+	denyList, err := item.ReadDenyList(editRoot)
+	if err != nil {
+		return record.Envelope{}, fail(err)
+	}
+
+	if *batch != "" {
+		if fs.NArg() > 0 {
+			return record.Envelope{}, fail(item.Usagef("edit --batch takes no positional arguments"))
+		}
+		if *itemID != "" || setFlags["words"] || *wordsFile != "" || *wordsStdin ||
+			setFlags["title"] || setFlags["task"] || setFlags["seat"] || setFlags["workflow"] ||
+			setFlags["express"] || setFlags["criterion"] || setFlags["path"] {
+			return record.Envelope{}, fail(item.Usagef("edit --batch cannot be combined with single-item field flags"))
+		}
+		var raw []byte
+		if *batch == "-" {
+			raw, err = io.ReadAll(os.Stdin)
+		} else {
+			raw, err = os.ReadFile(*batch)
+		}
+		if err != nil {
+			return record.Envelope{}, fail(item.Usagef("reading --batch %s: %v", *batch, err))
+		}
+		inputs, err := parseBatchEditInputs(raw, *by, *reason, at, denyList)
+		if err != nil {
+			return record.Envelope{}, fail(err)
+		}
+		for _, in := range inputs {
+			if in.Workflow != nil && *in.Workflow != "" {
+				if err := item.RequestWorkflowCheck(editRoot, *in.Workflow); err != nil {
+					return rejectionOrFailure(err, at)
+				}
+			}
+		}
+		return writeStore(*path, at, func(ctx context.Context, tx *store.Tx) (record.Envelope, error) {
+			return item.EditItemsBatch(ctx, tx, inputs)
+		})
+	}
+
+	targetID := strings.TrimSpace(*itemID)
+	if fs.NArg() > 0 {
+		if targetID != "" || fs.NArg() > 1 {
+			return record.Envelope{}, fail(item.Usagef("edit takes at most one positional <item-id>"))
+		}
+		targetID = strings.TrimSpace(fs.Arg(0))
+	}
+	if targetID == "" {
+		return record.Envelope{}, fail(item.Usagef("edit needs --item <id> (or positional <id>) or --batch <file>"))
+	}
+	if strings.TrimSpace(*by) == "" {
+		return record.Envelope{}, fail(item.Usagef("edit needs --by <actor>"))
+	}
+
+	wordSources := 0
+	if setFlags["words"] {
+		wordSources++
+	}
+	if *wordsFile != "" {
+		wordSources++
+	}
+	if *wordsStdin {
+		wordSources++
+	}
+	if wordSources > 1 {
+		return record.Envelope{}, fail(item.Usagef("edit takes at most one of --words, --words-file, or --words-stdin"))
+	}
+
+	in := item.EditItemInput{
+		ItemID:   targetID,
+		By:       *by,
+		Reason:   *reason,
+		At:       at,
+		DenyList: denyList,
+	}
+	if setFlags["words"] {
+		w := *words
+		in.RequestWords = &w
+	} else if *wordsFile != "" {
+		b, err := os.ReadFile(*wordsFile)
+		if err != nil {
+			return record.Envelope{}, fail(item.Usagef("reading --words-file %s: %v", *wordsFile, err))
+		}
+		w := string(b)
+		in.RequestWords = &w
+	} else if *wordsStdin {
+		b, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return record.Envelope{}, fail(item.Usagef("reading --words-stdin: %v", err))
+		}
+		w := string(b)
+		in.RequestWords = &w
+	}
+	if setFlags["title"] {
+		v := *title
+		in.Title = &v
+	}
+	if setFlags["task"] {
+		v := *task
+		in.Task = &v
+	}
+	if setFlags["seat"] {
+		v := *seat
+		in.Seat = &v
+	}
+	if setFlags["workflow"] {
+		v := *workflow
+		in.Workflow = &v
+		if v != "" {
+			if err := item.RequestWorkflowCheck(editRoot, v); err != nil {
+				return rejectionOrFailure(err, at)
+			}
+		}
+	}
+	if setFlags["express"] {
+		v := *express
+		in.Express = &v
+	}
+	if setFlags["criterion"] {
+		c := append([]string(nil), criteria...)
+		in.Criteria = &c
+	}
+	if setFlags["path"] {
+		p := append([]string(nil), paths...)
+		in.AllowedPaths = &p
+	}
+
+	return writeStore(*path, at, func(ctx context.Context, tx *store.Tx) (record.Envelope, error) {
+		return item.EditItem(ctx, tx, in)
+	})
+}
+
+func parseBatchEditInputs(raw []byte, defaultBy, defaultReason string, defaultAt time.Time, denyList item.DenyList) ([]item.EditItemInput, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil, item.Usagef("batch input is empty")
+	}
+	var inputs []item.EditItemInput
+	if trimmed[0] == '[' {
+		if err := json.Unmarshal(trimmed, &inputs); err != nil {
+			return nil, item.Usagef("parsing JSON batch edit array: %v", err)
+		}
+	} else {
+		for lineNo, line := range strings.Split(string(trimmed), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			var in item.EditItemInput
+			if err := json.Unmarshal([]byte(line), &in); err != nil {
+				return nil, item.Usagef("parsing JSONL batch edit line %d: %v", lineNo+1, err)
+			}
+			inputs = append(inputs, in)
+		}
+	}
+	for i := range inputs {
+		if strings.TrimSpace(inputs[i].By) == "" {
+			inputs[i].By = defaultBy
+		}
+		if strings.TrimSpace(inputs[i].Reason) == "" {
+			inputs[i].Reason = defaultReason
+		}
+		if inputs[i].At.IsZero() && strings.TrimSpace(inputs[i].AtStr) == "" {
+			inputs[i].At = defaultAt
+		}
+		inputs[i].DenyList = denyList
+	}
+	return inputs, nil
+}
+
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "apply, rank, dep, schedule, wait-question, sync, reconcile, comments, list, show, state, place, idea, doc-triage, request, close, reopen, class, decision, mail, verdict, judge, amend-call, release-deferred, outside-work, export or import"
+const faceList = "apply, rank, dep, schedule, wait-question, sync, reconcile, comments, list, show, state, place, idea, doc-triage, request, edit, close, reopen, class, decision, mail, verdict, judge, amend-call, release-deferred, outside-work, export or import"
 
 // errHelp is what parseFlags answers for a `--help`. A face's flags are the layer-1
 // surface (docs/reference/tillr-distribution.md, "Documentation split"), so a help request is an answer

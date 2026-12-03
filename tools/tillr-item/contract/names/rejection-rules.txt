@@ -67,6 +67,11 @@ edge-cycle
 edge-overlap
 edge-self
 edge-target-missing
+edit-actor-required
+edit-empty
+edit-stale
+edit-terminal
+edit-unauthorized-actor
 evaluated-digest
 evaluated-head
 evaluated-tree

@@ -243,9 +243,20 @@ first write. The answer is an `item.request` record carrying `item_id`, `place`,
 answers `item_id`, `place`, `count`, `event_seq` and `event_head_seq`. The
 [drain README](../tillr-drain/README.md#filed-requests) says how the drain runs one.
 
+## Editing an open item in place
+
+Open (non-terminal) items — including [filed requests](#filing-a-request) — can be edited in place with full append-only audit history (`item_edit_history` and `item.edited` events) using `edit`:
+
+```sh
+tillr-item edit --item <id> --store .tillr/state.db --by whale --reason "clarify scope" --words "Updated request wording"
+tillr-item edit --batch edits.jsonl --store .tillr/state.db --by planner
+```
+
+Authorized actors (`--by` required: `operator`, `whale`, `owner`, `planner`, `fixer`, `designer`, etc.; `worker` and `verifier` are refused) may update `request_words` (`--words` / `--words-file` / `--words-stdin`, updating `words_hash` and `input_hash`), `--title`, `--task`, non-standard `--criterion` entries, `--seat`, `--path`, `--workflow`, or `--express`. Terminal items, standard-criterion changes, and denied declared paths (`D-RA13`) are refused. Whenever `request_words`, `task`, or `criteria` changes, `edit_revision` increments and `item_criteria.state` is reset so prior verification verdicts are cleared (`CheckJudge` and `RecordVerdict` bind `EditRevision` and refuse stale verdicts as `edit-stale`). `show` projects `edit_revision` and `edit_history` newest-first.
+
 ## Calling for a request amendment
 
-A [filed request's](#filing-a-request) saved words never change. `amend-call` records an
+[Filed requests](#filing-a-request) also support append-only design amendments. `amend-call` records an
 operator's call for an amendment: the flaw and the evidence. It decides nothing; the design
 seat answers the call ([the design](../../docs/design/tillr-request-amendment.md)).
 
