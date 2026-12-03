@@ -48,25 +48,27 @@ type Change struct {
 type PlanCheck struct {
 	DeclarationDigest string `json:"declaration_digest,omitempty"`
 
-	Scope           string            `json:"scope,omitempty"`
-	BudgetMS        int               `json:"budget_ms,omitempty"`
-	Tools           []string          `json:"tools,omitempty"`
-	Remember        *bool             `json:"remember,omitempty"`
-	CheckID         string            `json:"check_id"`
-	Command         []string          `json:"command"`
-	TimeoutMS       int               `json:"timeout_ms"`
-	Reads           []string          `json:"reads"`
-	Writes          []string          `json:"writes"`
-	DependsOn       []string          `json:"depends_on"`
-	Kind            string            `json:"kind"`
-	Label           string            `json:"label"`
-	Env             map[string]string `json:"env"`
-	Drop            []string          `json:"drop"`
-	Needs           []string          `json:"needs"`
-	Tier            string            `json:"tier"`
-	Exclusive       bool              `json:"exclusive"`
-	ExclusiveReason string            `json:"exclusive_reason"`
-	Forced          string            `json:"forced"`
+	Scope               string            `json:"scope,omitempty"`
+	BudgetMS            int               `json:"budget_ms,omitempty"`
+	Tools               []string          `json:"tools,omitempty"`
+	Remember            *bool             `json:"remember,omitempty"`
+	CheckID             string            `json:"check_id"`
+	Command             []string          `json:"command"`
+	TimeoutMS           int               `json:"timeout_ms"`
+	Reads               []string          `json:"reads"`
+	Writes              []string          `json:"writes"`
+	DependsOn           []string          `json:"depends_on"`
+	Kind                string            `json:"kind"`
+	Label               string            `json:"label"`
+	Env                 map[string]string `json:"env"`
+	Drop                []string          `json:"drop"`
+	Needs               []string          `json:"needs"`
+	Tier                string            `json:"tier"`
+	Environment         string            `json:"environment,omitempty"`
+	UnavailableExitCode int               `json:"unavailable_exit_code,omitempty"`
+	Exclusive           bool              `json:"exclusive"`
+	ExclusiveReason     string            `json:"exclusive_reason"`
+	Forced              string            `json:"forced"`
 
 	// Observation sources are supplied by the runner, never serialized in a plan.
 	watchdog         *watchSources
@@ -125,25 +127,27 @@ func Plan(reg *Registry, change Change, root string) (record.Envelope, error) {
 		planned = append(planned, PlanCheck{
 			DeclarationDigest: check.DeclarationDigest,
 
-			Scope:           check.Scope,
-			BudgetMS:        check.BudgetMS,
-			Tools:           check.Tools,
-			Remember:        check.Remember,
-			CheckID:         check.ID,
-			Command:         check.Command,
-			TimeoutMS:       check.TimeoutMS,
-			Reads:           check.Reads,
-			Writes:          check.Writes,
-			DependsOn:       check.DependsOn,
-			Kind:            check.Kind,
-			Label:           check.Label,
-			Env:             check.Env,
-			Drop:            check.Drop,
-			Needs:           check.Needs,
-			Tier:            check.Tier,
-			Exclusive:       check.Exclusive,
-			ExclusiveReason: check.ExclusiveReason,
-			Forced:          check.Forced,
+			Scope:               check.Scope,
+			BudgetMS:            check.BudgetMS,
+			Tools:               check.Tools,
+			Remember:            check.Remember,
+			CheckID:             check.ID,
+			Command:             check.Command,
+			TimeoutMS:           check.TimeoutMS,
+			Reads:               check.Reads,
+			Writes:              check.Writes,
+			DependsOn:           check.DependsOn,
+			Kind:                check.Kind,
+			Label:               check.Label,
+			Env:                 check.Env,
+			Drop:                check.Drop,
+			Needs:               check.Needs,
+			Tier:                check.Tier,
+			Environment:         check.Environment,
+			UnavailableExitCode: check.UnavailableExitCode,
+			Exclusive:           check.Exclusive,
+			ExclusiveReason:     check.ExclusiveReason,
+			Forced:              check.Forced,
 		})
 	}
 	inProcess, err := owedInProcess(reg, change.ChangedPaths, root)

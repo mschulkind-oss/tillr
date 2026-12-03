@@ -96,26 +96,28 @@ type Declaration struct {
 	DeclarationDigest string `json:"declaration_digest,omitempty"`
 	undeclaredReads   bool   // Check files default to whole-tree fingerprinting even when reads is omitted.
 
-	Scope           string            `json:"scope,omitempty"`
-	BudgetMS        int               `json:"budget_ms,omitempty"`
-	Tools           []string          `json:"tools,omitempty"`
-	Remember        *bool             `json:"remember,omitempty"`
-	ID              string            `json:"id"`
-	Kind            string            `json:"kind"`
-	Label           string            `json:"label"`
-	Selects         []Pattern         `json:"selects"`
-	Command         []string          `json:"command"`
-	Watches         []Pattern         `json:"watches"`
-	Writes          []string          `json:"writes"`
-	After           []string          `json:"after"`
-	TimeoutMS       int               `json:"timeout_ms"`
-	Forced          string            `json:"forced"`
-	Env             map[string]string `json:"env"`
-	Drop            []string          `json:"drop"`
-	Needs           []string          `json:"needs"`
-	Tier            string            `json:"tier"`
-	Exclusive       bool              `json:"exclusive"`
-	ExclusiveReason string            `json:"exclusive_reason"`
+	Scope               string            `json:"scope,omitempty"`
+	BudgetMS            int               `json:"budget_ms,omitempty"`
+	Tools               []string          `json:"tools,omitempty"`
+	Remember            *bool             `json:"remember,omitempty"`
+	ID                  string            `json:"id"`
+	Kind                string            `json:"kind"`
+	Label               string            `json:"label"`
+	Selects             []Pattern         `json:"selects"`
+	Command             []string          `json:"command"`
+	Watches             []Pattern         `json:"watches"`
+	Writes              []string          `json:"writes"`
+	After               []string          `json:"after"`
+	TimeoutMS           int               `json:"timeout_ms"`
+	Forced              string            `json:"forced"`
+	Env                 map[string]string `json:"env"`
+	Drop                []string          `json:"drop"`
+	Needs               []string          `json:"needs"`
+	Tier                string            `json:"tier"`
+	Environment         string            `json:"environment,omitempty"`
+	UnavailableExitCode int               `json:"unavailable_exit_code,omitempty"`
+	Exclusive           bool              `json:"exclusive"`
+	ExclusiveReason     string            `json:"exclusive_reason"`
 }
 
 // InProcessCheck is one check the gate runs in its own process. Kind is the stable
@@ -141,25 +143,27 @@ type InProcessCheck struct {
 type Check struct {
 	DeclarationDigest string `json:"declaration_digest,omitempty"`
 
-	Scope           string            `json:"scope,omitempty"`
-	BudgetMS        int               `json:"budget_ms,omitempty"`
-	Tools           []string          `json:"tools,omitempty"`
-	Remember        *bool             `json:"remember,omitempty"`
-	ID              string            `json:"id"`
-	Kind            string            `json:"kind"`
-	Label           string            `json:"label"`
-	Command         []string          `json:"command"`
-	TimeoutMS       int               `json:"timeout_ms"`
-	Reads           []string          `json:"reads"`
-	Writes          []string          `json:"writes"`
-	DependsOn       []string          `json:"depends_on"`
-	Forced          string            `json:"forced"`
-	Env             map[string]string `json:"env"`
-	Drop            []string          `json:"drop"`
-	Needs           []string          `json:"needs"`
-	Tier            string            `json:"tier"`
-	Exclusive       bool              `json:"exclusive"`
-	ExclusiveReason string            `json:"exclusive_reason"`
+	Scope               string            `json:"scope,omitempty"`
+	BudgetMS            int               `json:"budget_ms,omitempty"`
+	Tools               []string          `json:"tools,omitempty"`
+	Remember            *bool             `json:"remember,omitempty"`
+	ID                  string            `json:"id"`
+	Kind                string            `json:"kind"`
+	Label               string            `json:"label"`
+	Command             []string          `json:"command"`
+	TimeoutMS           int               `json:"timeout_ms"`
+	Reads               []string          `json:"reads"`
+	Writes              []string          `json:"writes"`
+	DependsOn           []string          `json:"depends_on"`
+	Forced              string            `json:"forced"`
+	Env                 map[string]string `json:"env"`
+	Drop                []string          `json:"drop"`
+	Needs               []string          `json:"needs"`
+	Tier                string            `json:"tier"`
+	Environment         string            `json:"environment,omitempty"`
+	UnavailableExitCode int               `json:"unavailable_exit_code,omitempty"`
+	Exclusive           bool              `json:"exclusive"`
+	ExclusiveReason     string            `json:"exclusive_reason"`
 }
 
 // Plan computes the checks a change selects: the plan instance the declarations describe.
@@ -182,25 +186,27 @@ func (r *Registry) Plan(changed []string, root string) ([]Check, error) {
 		checks = append(checks, Check{
 			DeclarationDigest: decl.DeclarationDigest,
 
-			Scope:           decl.Scope,
-			BudgetMS:        decl.BudgetMS,
-			Tools:           decl.Tools,
-			Remember:        decl.Remember,
-			ID:              decl.ID,
-			Kind:            decl.Kind,
-			Label:           decl.Label,
-			Command:         expand(decl.Command, selected),
-			TimeoutMS:       decl.TimeoutMS,
-			Reads:           expandWatches(decl.Watches, selected),
-			Writes:          decl.Writes,
-			DependsOn:       decl.After,
-			Forced:          decl.Forced,
-			Env:             decl.Env,
-			Drop:            decl.Drop,
-			Needs:           decl.Needs,
-			Tier:            decl.Tier,
-			Exclusive:       decl.Exclusive,
-			ExclusiveReason: decl.ExclusiveReason,
+			Scope:               decl.Scope,
+			BudgetMS:            decl.BudgetMS,
+			Tools:               decl.Tools,
+			Remember:            decl.Remember,
+			ID:                  decl.ID,
+			Kind:                decl.Kind,
+			Label:               decl.Label,
+			Command:             expand(decl.Command, selected),
+			TimeoutMS:           decl.TimeoutMS,
+			Reads:               expandWatches(decl.Watches, selected),
+			Writes:              decl.Writes,
+			DependsOn:           decl.After,
+			Forced:              decl.Forced,
+			Env:                 decl.Env,
+			Drop:                decl.Drop,
+			Needs:               decl.Needs,
+			Tier:                decl.Tier,
+			Environment:         decl.Environment,
+			UnavailableExitCode: decl.UnavailableExitCode,
+			Exclusive:           decl.Exclusive,
+			ExclusiveReason:     decl.ExclusiveReason,
 		})
 	}
 	return checks, nil

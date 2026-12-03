@@ -35,6 +35,22 @@ func selectHeavyDeclarations(reg *Registry, only string) error {
 	return nil
 }
 
+func selectLiveDeclaration(reg *Registry, only string) error {
+	selected := []Declaration{}
+	for _, check := range reg.Declarations {
+		if check.Scope == "tree" && check.Tier == "live" && check.ID == only {
+			check.Forced = "live-tree"
+			selected = append(selected, check)
+		}
+	}
+	if len(selected) != 1 {
+		return externalf("live check %q is not declared at this revision", only)
+	}
+	reg.Declarations = selected
+	reg.InProcess = nil
+	return nil
+}
+
 // readsChanged compares declared reads (not writes or selection triggers) to the
 // candidate. A dynamic read is the set of paths matched by the declaration's selects.
 func readsChanged(check Declaration, paths []string, root string) (bool, error) {
@@ -81,14 +97,15 @@ func checksFace(args []string) int {
 	started := time.Now()
 	flags := flag.NewFlagSet("checks", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
-	base := flags.String("base", "", "base commit (required)")
+	base := flags.String("base", "", "base commit (required unless --live is set)")
 	head := flags.String("head", "", "head commit (required)")
 	root := flags.String("worktree", ".", "checkout containing the change")
 	directory := flags.String("checks", "", "declaration directory (defaults to [gate] checks_dir in .tillr.toml, or tools/gate/checks)")
 	fastTree := flags.Bool("fast-tree", false, "include fast tree declarations alongside change checks")
 	scopeToChange := flags.Bool("scope-to-change", false, "skip checks whose declared reads are disjoint from the change")
 	heavyTree := flags.Bool("heavy-tree", false, "judge every heavy tree declaration, without change or fast checks")
-	only := flags.String("only", "", "with --heavy-tree, judge exactly this heavy check for attribution")
+	live := flags.Bool("live", false, "judge one declared tier: live check named by --only, without change, fast, or heavy checks")
+	only := flags.String("only", "", "with --heavy-tree or --live, judge exactly this check")
 	logs := flags.String("logs", "", "check log directory (required)")
 	var proveDisabled stringList
 	flags.Var(&proveDisabled, "prove-disabled", "check id to run even if listed in [gate] disabled_tests (repeatable)")
@@ -103,17 +120,42 @@ func checksFace(args []string) int {
 	}
 	options.ProveDisabled = proveDisabled
 	options.measureLanding = *fastTree && os.Getenv("TILLR_FAST_TREE_TIMING") == "1"
-	for _, arg := range []struct{ name, value string }{{"--base", *base}, {"--head", *head}, {"--logs", *logs}} {
-		if arg.value == "" {
+	if *live {
+		if *heavyTree {
+			fmt.Fprintln(os.Stderr, "tillr-gate checks: --live and --heavy-tree are mutually exclusive")
+			return record.ExitUsage
+		}
+		if *fastTree {
+			fmt.Fprintln(os.Stderr, "tillr-gate checks: --live and --fast-tree are mutually exclusive")
+			return record.ExitUsage
+		}
+		if *scopeToChange {
+			fmt.Fprintln(os.Stderr, "tillr-gate checks: --scope-to-change is not supported with --live")
+			return record.ExitUsage
+		}
+		if *only == "" {
+			fmt.Fprintln(os.Stderr, "tillr-gate checks: --live requires --only <id>")
+			return record.ExitUsage
+		}
+	}
+	for _, arg := range []struct {
+		name, value string
+		required    bool
+	}{{"--base", *base, !*live}, {"--head", *head, true}, {"--logs", *logs, true}} {
+		if arg.required && arg.value == "" {
 			fmt.Fprintf(os.Stderr, "tillr-gate checks: could not judge: missing %s argument\n", arg.name)
 			return record.ExitExternal
 		}
 	}
-	if _, err := changeGit(*root, "merge-base", "--is-ancestor", *base, *head); err != nil {
+	effectiveBase := *base
+	if *live && effectiveBase == "" {
+		effectiveBase = *head
+	}
+	if _, err := changeGit(*root, "merge-base", "--is-ancestor", effectiveBase, *head); err != nil {
 		fmt.Fprintf(os.Stderr, "tillr-gate checks: could not judge: --base must resolve to an ancestor of --head: %v\n", err)
 		return record.ExitExternal
 	}
-	changeRecord, err := DeriveChange(ChangeCandidate{Run: "checks", Worktree: *root, Base: *base, Head: *head}, time.Now())
+	changeRecord, err := DeriveChange(ChangeCandidate{Run: "checks", Worktree: *root, Base: effectiveBase, Head: *head}, time.Now())
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "tillr-gate checks: could not judge:", err)
 		return record.ExitExternal
@@ -146,7 +188,12 @@ func checksFace(args []string) int {
 		return record.ExitExternal
 	}
 	var skipped, undeclared []string
-	if *heavyTree {
+	if *live {
+		if err := selectLiveDeclaration(registry, *only); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return record.ExitExternal
+		}
+	} else if *heavyTree {
 		if *scopeToChange {
 			fmt.Fprintln(os.Stderr, "tillr-gate checks: --scope-to-change is not supported with --heavy-tree")
 			return record.ExitUsage
@@ -161,7 +208,7 @@ func checksFace(args []string) int {
 		}
 	} else {
 		if *only != "" {
-			fmt.Fprintln(os.Stderr, "tillr-gate checks: --only requires --heavy-tree")
+			fmt.Fprintln(os.Stderr, "tillr-gate checks: --only requires --heavy-tree or --live")
 			return record.ExitUsage
 		}
 		changes := registry.Declarations[:0]

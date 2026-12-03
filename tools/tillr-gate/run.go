@@ -686,13 +686,25 @@ func runCheckWithPriorFail(check PlanCheck, root, logDir string, index int, prio
 			processErr = true
 		}
 	}
-	classified := classifyCheck(checkresult.Observation{
+	obs := checkresult.Observation{
 		Check:         check.CheckID,
 		Source:        checkresult.CheckCommand,
 		ExitCode:      exitCodePtr,
 		ProcessError:  processErr,
 		SilentSamples: state.SilentSamples,
-	})
+	}
+	if check.Tier == "live" && !processErr && exitCodePtr != nil {
+		unavailableCode := check.UnavailableExitCode
+		if unavailableCode == 0 {
+			unavailableCode = defaultUnavailableExitCode
+		}
+		if *exitCodePtr == unavailableCode {
+			obs.ExitCode = nil
+			obs.ProcessError = true
+			outcome.Cause = fmt.Sprintf("live environment %q unavailable (exit %d)", check.Environment, *exitCodePtr)
+		}
+	}
+	classified := classifyCheck(obs)
 	outcome.Result = verdictWord(classified)
 	if state.Unavailable != "" && classified.Outcome == checkresult.Pass {
 		// A check nobody could watch is not a pass: it ran unwatched, so a stall would have

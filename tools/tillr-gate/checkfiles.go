@@ -9,27 +9,34 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
+
+const defaultUnavailableExitCode = 75
+
+var liveEnvironmentPattern = regexp.MustCompile("^[a-z0-9][a-z0-9_-]*$")
 
 // checkFile is one JSON declaration beside its program and tests. Execution policy
 // fields are required; the input and scheduling defaults are those in the gate
 // reference (docs/reference/gate.md#a-check-is-one-declaration-file).
 // Pointers distinguish an omitted field from an explicitly invalid zero or null.
 type checkFile struct {
-	ID        string   `json:"id"`
-	Label     string   `json:"label"`
-	Command   []string `json:"command"`
-	Scope     string   `json:"scope"`
-	Tier      string   `json:"tier"`
-	BudgetMS  *int     `json:"budget_ms"`
-	TimeoutMS *int     `json:"timeout_ms"`
-	Reads     []string `json:"reads"`
-	Tools     []string `json:"tools"`
-	Needs     []string `json:"needs"`
-	Remember  *bool    `json:"remember"`
-	Writes    []string `json:"writes"`
-	Exclusive bool     `json:"exclusive"`
+	ID                  string   `json:"id"`
+	Label               string   `json:"label"`
+	Command             []string `json:"command"`
+	Scope               string   `json:"scope"`
+	Tier                string   `json:"tier"`
+	Environment         string   `json:"environment"`
+	UnavailableExitCode *int     `json:"unavailable_exit_code"`
+	BudgetMS            *int     `json:"budget_ms"`
+	TimeoutMS           *int     `json:"timeout_ms"`
+	Reads               []string `json:"reads"`
+	Tools               []string `json:"tools"`
+	Needs               []string `json:"needs"`
+	Remember            *bool    `json:"remember"`
+	Writes              []string `json:"writes"`
+	Exclusive           bool     `json:"exclusive"`
 }
 
 // loadCheckDirectory loads every direct *.json child, in filename order. Other
@@ -95,8 +102,15 @@ func parseCheckDeclaration(path string, raw []byte) (Declaration, error) {
 		DeclarationDigest: hex.EncodeToString(declarationHash[:]),
 
 		ID: file.ID, Kind: file.ID, Label: file.Label, Command: file.Command,
-		Scope: file.Scope, Tier: file.Tier, Tools: file.Tools, Needs: file.Needs,
+		Scope: file.Scope, Tier: file.Tier, Environment: file.Environment, Tools: file.Tools, Needs: file.Needs,
 		Remember: file.Remember, Writes: file.Writes, Exclusive: file.Exclusive,
+	}
+	if file.Tier == "live" {
+		code := defaultUnavailableExitCode
+		if file.UnavailableExitCode != nil {
+			code = *file.UnavailableExitCode
+		}
+		decl.UnavailableExitCode = code
 	}
 	if decl.Remember == nil {
 		remember := true
@@ -137,8 +151,8 @@ func (file checkFile) validate() error {
 	if file.Scope != "change" && file.Scope != "tree" {
 		return fmt.Errorf("scope must be change or tree")
 	}
-	if file.Tier != "fast" && file.Tier != "heavy" {
-		return fmt.Errorf("tier must be fast or heavy")
+	if file.Tier != "fast" && file.Tier != "heavy" && file.Tier != "live" {
+		return fmt.Errorf("tier must be fast, heavy, or live")
 	}
 	if file.Tier == "fast" && file.TimeoutMS != nil {
 		return fmt.Errorf("timeout_ms is not allowed for tier fast; use budget_ms as the target")
@@ -148,6 +162,27 @@ func (file checkFile) validate() error {
 	}
 	if file.Tier == "heavy" && file.TimeoutMS == nil {
 		return fmt.Errorf("timeout_ms is required for tier heavy")
+	}
+	if file.Tier == "live" {
+		if file.Scope != "tree" {
+			return fmt.Errorf("scope must be tree for tier live")
+		}
+		if file.TimeoutMS == nil {
+			return fmt.Errorf("timeout_ms is required for tier live")
+		}
+		if !liveEnvironmentPattern.MatchString(file.Environment) {
+			return fmt.Errorf("environment is required for tier live and must match ^[a-z0-9][a-z0-9_-]*$")
+		}
+	} else {
+		if file.Environment != "" {
+			return fmt.Errorf("environment is only allowed for tier live")
+		}
+		if file.UnavailableExitCode != nil {
+			return fmt.Errorf("unavailable_exit_code is only allowed for tier live")
+		}
+	}
+	if file.UnavailableExitCode != nil && (*file.UnavailableExitCode <= 0 || *file.UnavailableExitCode > 255) {
+		return fmt.Errorf("unavailable_exit_code must be between 1 and 255")
 	}
 	if file.BudgetMS != nil && *file.BudgetMS <= 0 {
 		return fmt.Errorf("budget_ms must be positive")
