@@ -45,6 +45,7 @@ type DisabledTest struct {
 
 type HeavyCheck struct {
 	CheckID         string   `json:"check_id"`
+	Tier            string   `json:"tier,omitempty"`
 	Result          string   `json:"result"`
 	DurationMS      int64    `json:"duration_ms"`
 	BudgetMS        int64    `json:"budget_ms,omitempty"`
@@ -138,6 +139,7 @@ type HeavyOutcome struct {
 // CheckWatermarkSummary is one row of the per-check watermark table exposed in HeavyStatus.
 type CheckWatermarkSummary struct {
 	CheckID             string    `json:"check_id"`
+	Tier                string    `json:"tier,omitempty"`
 	Status              string    `json:"status"`
 	GreenCommit         string    `json:"green_commit,omitempty"`
 	LandingsSince       int       `json:"landings_since"`
@@ -273,6 +275,59 @@ func Landings(ctx context.Context, root, storePath, base, tip string) ([]string,
 	return selected, nil
 }
 
+// ReadCheckTiers returns the declared gate tier ("fast", "heavy", "live", etc.)
+// for each check declaration under root's configured checks directory.
+func ReadCheckTiers(root string) (map[string]string, error) {
+	tiers := map[string]string{}
+	if root == "" {
+		return tiers, nil
+	}
+	configured, err := settings.ReadChecksDir(root)
+	if err != nil {
+		return tiers, err
+	}
+	checksDir := filepath.Join(root, filepath.FromSlash(configured))
+	entries, err := os.ReadDir(checksDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return tiers, nil
+		}
+		return tiers, err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(checksDir, entry.Name()))
+		if err != nil {
+			return tiers, err
+		}
+		var decl struct {
+			ID   string `json:"id"`
+			Tier string `json:"tier"`
+		}
+		if err := json.Unmarshal(raw, &decl); err != nil {
+			continue
+		}
+		if decl.ID != "" && decl.Tier != "" {
+			tiers[decl.ID] = decl.Tier
+		}
+	}
+	return tiers, nil
+}
+
+// ResolveCheckTier returns the gate tier for check, preferring its recorded Tier,
+// then its check declaration in tiers, and defaulting to "heavy".
+func ResolveCheckTier(tiers map[string]string, check HeavyCheck) string {
+	if check.Tier != "" {
+		return check.Tier
+	}
+	if t := tiers[check.CheckID]; t != "" {
+		return t
+	}
+	return "heavy"
+}
+
 // ReadStatus reads the ref and the last atomic run report. It does not read the
 // retired watermark. A missing report is visibly unjudged, not an invented pass.
 func ReadStatus(ctx context.Context, root, storePath string) (HeavyStatus, error) {
@@ -358,6 +413,7 @@ func ReadStatusForBranch(ctx context.Context, root, storePath, trunkBranch strin
 	if err != nil && !os.IsNotExist(err) {
 		return status, err
 	}
+	tiers, _ := ReadCheckTiers(root)
 	if err == nil {
 		var run HeavyRun
 		if err = json.Unmarshal(raw, &run); err != nil {
@@ -370,6 +426,9 @@ func ReadStatusForBranch(ctx context.Context, root, storePath, trunkBranch strin
 		for _, check := range run.Checks {
 			classified := classifyCheck(checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result})
 			if classified.Outcome == checkresult.Fail {
+				if check.Tier == "" {
+					check.Tier = ResolveCheckTier(tiers, check)
+				}
 				status.FailingChecks = append(status.FailingChecks, check)
 			}
 			if classified.Outcome == checkresult.Unavailable {
@@ -421,8 +480,13 @@ func ReadStatusForBranch(ctx context.Context, root, storePath, trunkBranch strin
 				if effCount == 0 {
 					effCount = len(EffectiveCheckReads(c.Status, c.Reads, c.ObservedReads))
 				}
+				tier := tiers[c.CheckID]
+				if tier == "" {
+					tier = "heavy"
+				}
 				summaries = append(summaries, CheckWatermarkSummary{
 					CheckID:             c.CheckID,
+					Tier:                tier,
 					Status:              c.Status,
 					GreenCommit:         c.GreenCommit,
 					LandingsSince:       landingsSince,
@@ -436,8 +500,10 @@ func ReadStatusForBranch(ctx context.Context, root, storePath, trunkBranch strin
 				for _, s := range summaries {
 					if s.Status == "red" {
 						status.FailingChecks = append(status.FailingChecks, HeavyCheck{
-							CheckID: s.CheckID,
-							Result:  "fail",
+							CheckID:         s.CheckID,
+							Tier:            s.Tier,
+							FirstRedLanding: wm.Checks[s.CheckID].RedSinceCommit,
+							Result:          "fail",
 						})
 					}
 				}

@@ -196,3 +196,103 @@ func TestReadStatusPopulatesDisabledCount(t *testing.T) {
 		t.Fatalf("DisabledCount = %d, want 2", status.DisabledCount)
 	}
 }
+
+func TestReadStatusRecordsGateTierOnFirstRedLanding(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-b", "main"},
+		{"config", "user.name", "Test"},
+		{"config", "user.email", "test@example.com"},
+		{"commit", "--allow-empty", "-m", "init"},
+	} {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	tip, err := GitOutput(ctx, root, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checksDir := filepath.Join(root, "tools", "gate", "checks")
+	if err := os.MkdirAll(checksDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(checksDir, "fast-doc.json"), []byte(`{"id":"fast-doc","scope":"tree","tier":"fast"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(checksDir, "heavy-suite.json"), []byte(`{"id":"heavy-suite","scope":"tree","tier":"heavy"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	dir, err := Directory(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runPayload, err := json.Marshal(HeavyRun{
+		Result: "red",
+		TipSHA: tip,
+		Checks: []HeavyCheck{
+			{CheckID: "fast-doc", Result: "fail", FirstRedLanding: tip},
+			{CheckID: "heavy-suite", Result: "fail", FirstRedLanding: tip},
+			{CheckID: "undeclared-check", Result: "fail", FirstRedLanding: tip},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "heavy.json"), runPayload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	status, err := ReadStatus(ctx, root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(status.FailingChecks) != 3 {
+		t.Fatalf("FailingChecks = %+v, want 3", status.FailingChecks)
+	}
+	gotTiers := map[string]string{}
+	for _, c := range status.FailingChecks {
+		gotTiers[c.CheckID] = c.Tier
+	}
+	if gotTiers["fast-doc"] != "fast" || gotTiers["heavy-suite"] != "heavy" || gotTiers["undeclared-check"] != "heavy" {
+		t.Fatalf("tiers = %+v, want fast-doc=fast, heavy-suite=heavy, undeclared-check=heavy", gotTiers)
+	}
+
+	// Also verify watermark fallback populates Tier and FirstRedLanding.
+	if err := os.Remove(filepath.Join(dir, "heavy.json")); err != nil {
+		t.Fatal(err)
+	}
+	wmPayload, err := json.Marshal(CheckWatermarks{
+		Version:   CheckWatermarksVersion,
+		UpdatedAt: time.Now().UTC(),
+		Checks: map[string]CheckWatermark{
+			"heavy-suite": {
+				CheckID:        "heavy-suite",
+				Status:         "red",
+				RedSinceCommit: tip,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, CheckWatermarksFile), wmPayload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	status, err = ReadStatus(ctx, root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(status.Watermarks) != 1 || status.Watermarks[0].Tier != "heavy" {
+		t.Fatalf("Watermarks = %+v, want tier=heavy", status.Watermarks)
+	}
+	if len(status.FailingChecks) != 1 || status.FailingChecks[0].Tier != "heavy" || status.FailingChecks[0].FirstRedLanding != tip {
+		t.Fatalf("FailingChecks from watermark = %+v, want tier=heavy and first_red_landing=%s", status.FailingChecks, tip)
+	}
+}

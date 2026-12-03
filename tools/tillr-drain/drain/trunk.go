@@ -1755,10 +1755,11 @@ func (l *Loop) routeTrunkFixer(ctx context.Context, redSHA string, failing []str
 }
 
 func (l *Loop) recordUnextractableRedAlarm(ctx context.Context, sha, checkID string) {
+	detail := fmt.Sprintf("red check %s at %s had no extractable failing line in log or detail", checkID, shortSHA(sha))
 	if l.cfg.Store == "" {
+		l.reportf("loop: %s; no fixer item created\n", detail)
 		return
 	}
-	detail := fmt.Sprintf("red check %s at %s had no extractable failing line in log or detail", checkID, shortSHA(sha))
 	l.recordAlarmEvent(ctx, alarms.TrunkReplayUnknown, "replay", "replay",
 		alarms.TrunkReplayUnknownKind, alarms.TrunkReplayClearedKind,
 		detail, map[string]any{"check_id": checkID, "tip": sha})
@@ -1856,6 +1857,8 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 	}
 	defer s.Close()
 	created := false
+	attachedExisting := false
+	alreadyExistsState := ""
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		declared, err := definition.ForReader(tx.Reader())
 		if err != nil {
@@ -2007,6 +2010,7 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 					return err
 				}
 			}
+			attachedExisting = true
 			return appendEffect(tx, FixerAttachedKind, fixerID, map[string]any{"item_id": fixerID, "fixer_item": fixerID, "red_sha": redSHA, "failing_checks": failing, "allowed_paths": paths, "kept_candidate": false}, l.cfg.Now())
 		}
 		_ = hasMatch
@@ -2020,6 +2024,7 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 			}
 			if scanErr == nil {
 				// A fixer for this sha and scope already exists.
+				alreadyExistsState = state
 				return nil
 			}
 			if !errors.Is(scanErr, sql.ErrNoRows) {
@@ -2050,6 +2055,12 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 	if created {
 		l.reportf("loop: filed %s for the broken trunk at %s (path hints: %s)\n",
 			fixerID, shortSHA(redSHA), strings.Join(fence, ", "))
+	} else if attachedExisting {
+		l.reportf("loop: no new fixer created for %s at %s: attached to open fixer %s\n",
+			strings.Join(failing, ", "), shortSHA(redSHA), fixerID)
+	} else if alreadyExistsState != "" {
+		l.reportf("loop: no new fixer created for %s at %s: fixer %s already exists (%s)\n",
+			strings.Join(failing, ", "), shortSHA(redSHA), fixerID, alreadyExistsState)
 	}
 	return fixerID, nil
 }

@@ -7,6 +7,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mschulkind-oss/tillr-drain/heavyrun"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 func TestHeavyFirstRedChecksActualParentOfWatchCandidate(t *testing.T) {
@@ -155,5 +158,156 @@ func TestHeavyStillRedRevertDiscardsAttributionAndSearchesAgain(t *testing.T) {
 	}
 	if !strings.Contains(events[0].Reason, "the fast gate did not pass") || !strings.Contains(h.report.String(), "discarding attribution and searching again") {
 		t.Fatalf("missing evidence that the fast gate did not hide a still-red revert: %+v\n%s", events, h.report)
+	}
+}
+
+func TestReportHeavyRunAndSettleRecordGateTierOnFirstRedLanding(t *testing.T) {
+	ctx := context.Background()
+	h := newRevertHarness(t, fileRed("a"))
+	checksDir := filepath.Join(h.root, "tools", "gate", "checks")
+	if err := os.MkdirAll(checksDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(checksDir, "fast-check.json"), `{"id":"fast-check","scope":"tree","tier":"fast"}`)
+	writeForkFile(t, filepath.Join(checksDir, "unit.json"), `{"id":"unit","scope":"tree","tier":"heavy"}`)
+	heavyGit(t, h.root, "add", "tools/gate/checks")
+	heavyGit(t, h.root, "commit", "-qm", "chore: declare checks")
+	h.base = heavyGit(t, h.root, "rev-parse", TrunkRef)
+	heavyGit(t, h.root, "update-ref", GreenRef, h.base)
+
+	culprit := h.land("item-cause", "a", "broken\n")
+	dir, err := heavyDirectory(ctx, h.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	done := heavyrun.HeavyProofDone{
+		Attempt: HeavyAttempt{
+			HeavyOutcome: HeavyOutcome{
+				Runs: []HeavyRun{{
+					BaseSHA: h.base,
+					TipSHA:  culprit,
+					Result:  "red",
+					Checks: []HeavyCheck{
+						{CheckID: "fast-check", Result: "fail", FirstRedLanding: culprit, Detail: "fast_test.go:1: fail"},
+						{CheckID: "unit", Result: "fail", FirstRedLanding: culprit, Detail: "unit_test.go:1: fail"},
+					},
+				}},
+			},
+			PendingTip: culprit,
+		},
+	}
+	if err := h.loop.settleDetachedHeavyProof(ctx, dir, done); err != nil {
+		t.Fatalf("settleDetachedHeavyProof: %v", err)
+	}
+	report := h.report.String()
+	if !strings.Contains(report, "loop: heavy fast-check (tier fast) first red landing "+shortSHA(culprit)) {
+		t.Fatalf("report missing fast tier on first red landing:\n%s", report)
+	}
+	if !strings.Contains(report, "loop: heavy unit (tier heavy) first red landing "+shortSHA(culprit)) {
+		t.Fatalf("report missing heavy tier on first red landing:\n%s", report)
+	}
+	status, err := ReadHeavyStatus(ctx, h.root, h.path)
+	if err != nil {
+		t.Fatalf("ReadHeavyStatus: %v", err)
+	}
+	gotTiers := map[string]string{}
+	for _, c := range status.FailingChecks {
+		gotTiers[c.CheckID] = c.Tier
+	}
+	if gotTiers["fast-check"] != "fast" || gotTiers["unit"] != "heavy" {
+		t.Fatalf("status failing check tiers = %+v, want fast-check=fast, unit=heavy", gotTiers)
+	}
+}
+
+func TestFinishedRedVerdictProducesFixerOrRevertWhenLaterLandingArrives(t *testing.T) {
+	ctx := context.Background()
+	h := newRevertHarness(t, func(ctx context.Context, dir, only string) ([]HeavyCheck, error) {
+		if _, err := os.Stat(filepath.Join(dir, "a")); err == nil {
+			return []HeavyCheck{{CheckID: "unit", Result: "fail", Detail: "unit_test.go:1: a is broken", Reads: []string{"a"}}}, nil
+		}
+		return []HeavyCheck{{CheckID: "unit", Result: "pass", Reads: []string{"a"}}}, nil
+	})
+	culprit := h.land("item-cause", "a", "broken\n")
+	// A later unrelated landing arrives before the finished red verdict for culprit is processed.
+	later := h.land("item-later", "b", "unrelated\n")
+
+	dir, err := heavyDirectory(ctx, h.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	redCheck := HeavyCheck{
+		CheckID:         "unit",
+		Result:          "fail",
+		Detail:          "unit_test.go:1: a is broken",
+		Reads:           []string{"a"},
+		FirstRedLanding: culprit,
+	}
+	done := heavyrun.HeavyProofDone{
+		Attempt: HeavyAttempt{
+			HeavyOutcome: HeavyOutcome{
+				Runs: []HeavyRun{{
+					BaseSHA: h.base,
+					TipSHA:  culprit,
+					Result:  "red",
+					Checks:  []HeavyCheck{redCheck},
+				}},
+			},
+			PendingTip: culprit,
+		},
+		FixPlans: []heavyrun.HeavyFixPlan{{
+			TipSHA:    culprit,
+			Order:     []string{culprit},
+			ByLanding: map[string][]HeavyCheck{culprit: {redCheck}},
+		}},
+	}
+	if err := h.loop.settleDetachedHeavyProof(ctx, dir, done); err != nil {
+		t.Fatalf("settleDetachedHeavyProof: %v", err)
+	}
+	fixers := h.fixers()
+	if len(fixers) != 1 || fixers[0] != TrunkFixerID(culprit) {
+		t.Fatalf("fixers = %v, want [%s] even after later landing %s", fixers, TrunkFixerID(culprit), shortSHA(later))
+	}
+	if !strings.Contains(h.report.String(), "loop: filed "+TrunkFixerID(culprit)) {
+		t.Fatalf("expected filed fixer item logged, got:\n%s", h.report.String())
+	}
+
+	// Processing the same red verdict again creates no second fixer and logs why.
+	h.report.Reset()
+	if err := h.loop.fixHeavyChecks(ctx, culprit, []HeavyCheck{redCheck}); err != nil {
+		t.Fatalf("second fixHeavyChecks: %v", err)
+	}
+	if !strings.Contains(h.report.String(), "no new fixer created") {
+		t.Fatalf("expected reason no new fixer was created, got:\n%s", h.report.String())
+	}
+
+	// A finished red verdict also still produces a revert when a later unrelated landing arrived first.
+	r := heavyFixture(t, h.root, h.steps.judge)
+	replay := func(ctx context.Context, sha, id string) (bool, error) {
+		return r.Replay(ctx, sha, id, "revert")
+	}
+	// Clear open fixer so revertLanding is not blocked by the fixer test above.
+	if err := h.loop.resolveProvedFixers(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Close the open fixer manually so revertLanding exercises the moved-trunk revert path.
+	if s, err := store.Open(ctx, h.path, true); err == nil {
+		_ = s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE items SET state = 'closed' WHERE item_id = ?`, TrunkFixerID(culprit))
+			return err
+		})
+		s.Close()
+	}
+	out, err := h.loop.revertLanding(ctx, culprit, culprit, []HeavyCheck{redCheck}, replay)
+	if err != nil || out.Reverted == "" {
+		t.Fatalf("revertLanding with later landing = (%+v, %v), want reverted", out, err)
+	}
+	if body := heavyGit(t, h.root, "ls-tree", "--name-only", TrunkRef); strings.Contains(body, "a\n") || !strings.Contains(body, "b") {
+		t.Fatalf("wanted culprit reverted while keeping later landing, got %q", body)
 	}
 }

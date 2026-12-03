@@ -98,6 +98,7 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 			}, OnUnrecorded: func(uctx context.Context, sha string) {
 				l.recordUnrecordedTrunkCommit(uctx, sha)
 			}, Report: func(run HeavyRun) {
+				l.populateHeavyRunCheckTiers(&run)
 				l.reportHeavyRun(heavyCtx, run)
 				_ = l.landDisabledTests(heavyCtx, run)
 			}, Fix: func(ctx context.Context, sha string, checks []HeavyCheck) error {
@@ -318,19 +319,34 @@ func (l *Loop) reportHeavyRun(ctx context.Context, run HeavyRun) {
 		l.reportf("loop: heavy %s landings per heavy run=%d\n", shortSHA(run.TipSHA), len(landings))
 		l.clearSideDutyFailure(ctx, "heavy-landing-count")
 	}
+	tiers, _ := heavy.ReadCheckTiers(l.cfg.Root)
 	for _, check := range run.Checks {
 		if check.OverBudgetMS > 0 {
 			l.reportf("loop: heavy %s over budget: measured %d ms, declared %d ms; keeps %s verdict\n", check.CheckID, check.DurationMS, check.BudgetMS, check.Result)
 		}
 		classified := classifyCheckFromContext(ctx, checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result})
 		if classified.Outcome == checkresult.Fail {
-			l.reportf("loop: heavy %s first red landing %s; %s\n", check.CheckID, shortSHA(check.FirstRedLanding), check.Detail)
+			tier := heavy.ResolveCheckTier(tiers, check)
+			l.reportf("loop: heavy %s (tier %s) first red landing %s; %s\n", check.CheckID, tier, shortSHA(check.FirstRedLanding), check.Detail)
 			if check.RevertedBy != "" {
-				l.reportf("loop: heavy %s red from %s: reverted by %s\n", check.CheckID, shortSHA(check.FirstRedLanding), shortSHA(check.RevertedBy))
+				l.reportf("loop: heavy %s (tier %s) red from %s: reverted by %s\n", check.CheckID, tier, shortSHA(check.FirstRedLanding), shortSHA(check.RevertedBy))
 			}
 		}
 		if classified.Outcome == checkresult.Unavailable {
 			l.reportf("loop: heavy %s %s; %s\n", check.CheckID, classified.Detail, check.Detail)
+		}
+	}
+}
+
+func (l *Loop) populateHeavyRunCheckTiers(run *HeavyRun) {
+	if run == nil || len(run.Checks) == 0 {
+		return
+	}
+	tiers, _ := heavy.ReadCheckTiers(l.cfg.Root)
+	for i := range run.Checks {
+		if run.Checks[i].Tier == "" && (run.Checks[i].FirstRedLanding != "" ||
+			classifyCheck(checkresult.Observation{Check: run.Checks[i].CheckID, Source: checkresult.HeavyCheckWord, Word: run.Checks[i].Result}).Outcome == checkresult.Fail) {
+			run.Checks[i].Tier = heavy.ResolveCheckTier(tiers, run.Checks[i])
 		}
 	}
 }
@@ -1070,6 +1086,7 @@ func (l *Loop) settleDetachedHeavyProof(ctx context.Context, dir string, done he
 		if run.Result == "failed" && l.cfg.Store != "" && run.TipSHA != "" {
 			l.recordTrunkProofState(sctx, run.TipSHA, trunkproof.StateFailed)
 		}
+		l.populateHeavyRunCheckTiers(&run)
 		if pe := heavyrun.PublishHeavy(dir, run); pe != nil && settleErr == nil {
 			settleErr = pe
 		}
