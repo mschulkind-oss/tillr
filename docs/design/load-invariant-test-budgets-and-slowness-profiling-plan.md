@@ -13,7 +13,7 @@ vantage:
 # Load-invariant test-budget targets and machine-readable slowness profiling — implementation plan
 
 **Design:** [`load-invariant-test-budgets-and-slowness-profiling.md`](./load-invariant-test-budgets-and-slowness-profiling.md)
-**Design stamped at:** `b00fbeaded4eb0fba35359a4a4fce45aa8f3ec47`
+**Design stamped at:** `0efdd765495b41b35c2340f048f77ac6349072d5`
 **Tree stamped at:** `df35b7da94ec79c91f134608e9217033573ff6d1`
 
 Companion build plan for [Load-invariant test-budget targets and machine-readable slowness profiling](./load-invariant-test-budgets-and-slowness-profiling.md). All four owner open questions ([`OQ-TB1`](./load-invariant-test-budgets-and-slowness-profiling.md#OQ-TB1) through [`OQ-TB4`](./load-invariant-test-budgets-and-slowness-profiling.md#OQ-TB4)) are settled as Option A; zero open questions remain. Every task boundary, dependency edge, verification command, and acceptance criterion below implements [`D-TB1`](./load-invariant-test-budgets-and-slowness-profiling.md#D-TB1) through [`D-TB6`](./load-invariant-test-budgets-and-slowness-profiling.md#D-TB6) and the four settled owner rulings.
