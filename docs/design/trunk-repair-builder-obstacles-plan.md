@@ -14,7 +14,7 @@ vantage:
 # What a builder does on a trunk-repair task when the task text is wrong or the base is red — implementation plan
 
 **Design:** [`trunk-repair-builder-obstacles.md`](./trunk-repair-builder-obstacles.md)
-**Design stamped at:** `283d80c98ab138ae88e936dd6f816d57b23f4e25`
+**Design stamped at:** `eeb03443d125fa198376c74a10d4c4c8f7bcfc2c`
 
 **Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`trb1` through `trb6`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-TRB1`](./trunk-repair-builder-obstacles.md#D-TRB1)–[`D-TRB5`](./trunk-repair-builder-obstacles.md#D-TRB5), [`OQ-TRB1`](./trunk-repair-builder-obstacles.md#OQ-TRB1), [`OQ-TRB2`](./trunk-repair-builder-obstacles.md#OQ-TRB2)) translating [Section 7 of the parent design](./trunk-repair-builder-obstacles.md#7-follow-up-build-items). Tasks `trb1` through `trb5` wait on no open question (`Waits on questions: none`) and are immediately dispatchable (`trb5` unblocked by [`OQ-TRB1`](./trunk-repair-builder-obstacles.md#OQ-TRB1) on 2026-12-02); task `trb6` is cancelled under [`OQ-TRB2`](./trunk-repair-builder-obstacles.md#OQ-TRB2) (Option A, keep whole-file serialization for `conflict-design` answers).
 
