@@ -6,20 +6,20 @@ updated: 2026-12-03
 planning-actions: none
 depends-on:
   - tillr-seat-profiles.md
-summary: "Surveyed at commit 8c0bd2ac8c26: Slices 1 and 2 (e1590b4ecd38, d8d8fa65f79e), ordered profile lists (40a6ef03fa9c), D-DSP6 in-flight session safety (67086b705273, 8ee8f09ce437), initial active-profile read surfaces (b66f99ad3989), and tasks sp1 through sp3 (44e4f274, c926753e, b37fa208: summary/hold/example, drain.json and sole-profile rungs, tillr drain profile list/show/use, seat_profile in drain_runtime_config, and live pass-boundary reload) are built, and OQ-DSP1 and OQ-DSP2 govern only the owner's personal claude-sub file outside this repository. Four remaining sequential single-commit build tasks (sp4 through sp7) add config/tillr/seats.json (15 seats including mechanic), tillr drain config and remaining status/observatory refusal surfaces, walkthrough/OQ-TC2 documentation, and fresh-session interrupted-run routing to the seat's current backend when old backend rows remain unmapped (D-DSP20)."
+summary: "Surveyed at commit 4e08b1eb81f5: Slices 1 and 2 (e1590b4ecd38, d8d8fa65f79e), ordered profile lists (40a6ef03fa9c), D-DSP6 in-flight session safety (67086b705273, 8ee8f09ce437), initial active-profile read surfaces (b66f99ad3989), and tasks sp1 through sp3 (44e4f274, c926753e, b37fa208: summary/hold/example, drain.json and sole-profile rungs, tillr drain profile list/show/use, seat_profile in drain_runtime_config, and live pass-boundary reload) are built, and OQ-DSP1 and OQ-DSP2 govern only the owner's personal claude-sub file outside this repository. Four remaining sequential single-commit build tasks (sp4 through sp7) add config/tillr/seats.json (15 seats including mechanic), tillr drain config and remaining status/observatory refusal surfaces, walkthrough/OQ-TC2 documentation, and fresh-session interrupted-run routing to the seat's current backend when old backend rows remain unmapped (D-DSP20)."
 ---
 
 # Drain Seat Profiles and One-Command Switching — implementation plan
 
 **Design:** [`tillr-seat-profiles.md`](./tillr-seat-profiles.md)
-**Design stamped at:** `90ccd8720c56c728ab8af9d49943ae3276c496fa`
-**Tree surveyed at:** `8c0bd2ac8c26` (2026-12-03)
+**Design stamped at:** `c07a04e269cd6906feb6a91060ac998d2f6fa847`
+**Tree surveyed at:** `4e08b1eb81f5` (2026-12-03)
 
 Only [`D-DSP8`](./tillr-seat-profiles.md#D-DSP8), [`D-DSP10`](./tillr-seat-profiles.md#D-DSP10), and [`D-DSP11`](./tillr-seat-profiles.md#D-DSP11) (alongside `R-QPS1`, [`OQ-QPS1`](../reference/tillr-quota-profile-switching.md#OQ-QPS1), and [`OQ-QPS2`](../reference/tillr-quota-profile-switching.md#OQ-QPS2) in [`tillr-quota-profile-switching.md`](../reference/tillr-quota-profile-switching.md)) are owner rulings. [`D-DSP1`](./tillr-seat-profiles.md#D-DSP1) through [`D-DSP7`](./tillr-seat-profiles.md#D-DSP7), [`D-DSP9`](./tillr-seat-profiles.md#D-DSP9), [`D-DSP12`](./tillr-seat-profiles.md#D-DSP12) through [`D-DSP20`](./tillr-seat-profiles.md#D-DSP20), and the task cuts, package boundaries, JSON shapes, and CLI details below are the designer's engineering decisions, which the owner may overturn. [`OQ-DSP1`](./tillr-seat-profiles.md#OQ-DSP1) and [`OQ-DSP2`](./tillr-seat-profiles.md#OQ-DSP2) govern only the owner's personal `backend-policy.claude-sub.json` file outside this repository ([Section 7.2](./tillr-seat-profiles.md#72-claude-sub--claude-subscription-profile-defined-and-held-not-selected), [`D-DSP10`](./tillr-seat-profiles.md#D-DSP10)), and [`D-DSP20`](./tillr-seat-profiles.md#D-DSP20) applies across both outcomes of [`OQ-FB8`](./tillr-fallback-inventory.md#OQ-FB8), so zero open questions hold tasks `sp1` through `sp7`.
 
 ## Ground truth on HEAD
 
-Surveyed against `8c0bd2ac8c26`:
+Surveyed against `4e08b1eb81f5`:
 
 - **Already built on `HEAD`:**
   - **Per-user profile directory and single/multi-profile start defaults (`e1590b4ecd38`, `d8d8fa65f79e`, `40a6ef03fa9c`):** `ResolveConfigDir`, `ListProfileNames`, `ResolveProfilePath`, `ParseProfileList`, and `ResolveProfilePaths` live in [`tools/tillr-drain/drain/profile.go`](../../tools/tillr-drain/drain/profile.go); `Settings.Drain` in [`tools/tillr/settings/settings.go`](../../tools/tillr/settings/settings.go) and `resolveLoopStartOptions` in [`tools/tillr-drain/loop_options.go`](../../tools/tillr-drain/loop_options.go) enforce all `25` `[drain] <snake_case>` and `TILLR_DRAIN_<UPPER_SNAKE>` start defaults (`CLI option > saved scale target > .tillr.toml > TILLR_DRAIN_* > built-in default`, [`D-DSP18`](./tillr-seat-profiles.md#D-DSP18), [`D-DSP19`](./tillr-seat-profiles.md#D-DSP19)).
