@@ -12,7 +12,7 @@ vantage:
 
 # A design with no open questions moves straight to planning, and owner review comments end in open questions or planning — build plan
 
-**Design stamped at:** `20b3f79a4373ac7fee595e0130280835166eaede`
+**Design stamped at:** `529faf302a092d968f2f554873d972f531ab72cc`
 
 Companion build plan for [A design with no open questions moves straight to planning, and owner review comments end in open questions or planning](./tillr-design-to-planning-transition.md) ([Section 8](./tillr-design-to-planning-transition.md#8-high-level-build-sequence)). Every task boundary, item identifier, seat, dependency edge, verification command, and acceptance criterion here is a designer decision (`[designer]`) implementing `D-DT1` through `D-DT8`, never an owner ruling, and the owner may overturn any of them. Owner open questions [`OQ-DT1`](./tillr-design-to-planning-transition.md#OQ-DT1) and [`OQ-DT2`](./tillr-design-to-planning-transition.md#OQ-DT2) live in the parent design: Tasks `s1` through `s4` are built on `HEAD`, Task `s5` waits on [`OQ-DT1`](./tillr-design-to-planning-transition.md#OQ-DT1), and Task `s6` waits on [`OQ-DT2`](./tillr-design-to-planning-transition.md#OQ-DT2) ([per-step question holds](./tillr-per-step-question-holds.md)).
 
