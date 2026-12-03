@@ -389,11 +389,10 @@ person who did not need to be asked.
   Icebox by owner direction).
 
 - **One clean way to run only the rescue work, hold the rest, and put it all back**
-  ([design](../design/tillr-queue-rescue.md)). Four slices of `tillr drain rescue` and non-closing
-  `tillr drain hold` wait on no question; automatic red-trunk rescue entry, default express intake
-  during a rescue, and post-filing lane-class edits wait on
-  [`OQ-QR1`](../design/tillr-queue-rescue.md#OQ-QR1) to
-  [`OQ-QR3`](../design/tillr-queue-rescue.md#OQ-QR3).
+  ([design](../design/tillr-queue-rescue.md)). Settled at `DECIDED` with all seven tasks
+  (`qr1`–`qr7`) unblocked after the owner's 2026-12-02 rulings on
+  [`OQ-QR1`](../design/tillr-queue-rescue.md#OQ-QR1) through
+  [`OQ-QR3`](../design/tillr-queue-rescue.md#OQ-QR3); awaiting owner release from the Icebox.
 
 - **Counting process slots, stopping shim loops, and reaping or holding run survivors**
   ([design](../design/process-slot-bounds-and-run-reaping.md)). Tasks `s1` through `s4` wait on no
