@@ -256,6 +256,79 @@ func apply(ctx context.Context, gs *graphstore.SQLite, itemID string, f graphpol
 	}))
 }
 
+// Seed is policy rule row 2: it gives an item with no nodes its template, with a rewrite
+// node ahead of it when f carries an intake finding. The item is created when absent. A
+// graph that already has nodes is left alone.
+func (w Writer) Seed(ctx context.Context, itemID string, f graphpolicy.Facts, t graphpolicy.Template) error {
+	gs, err := w.open(ctx)
+	if err != nil {
+		return err
+	}
+	defer gs.Close()
+	v, err := ensureItem(ctx, gs, itemID)
+	if err != nil {
+		return err
+	}
+	tr := graphpolicy.Seed(v.Graph, f, t)
+	if tr.Empty() {
+		return nil
+	}
+	return refusal(gs.Transform(ctx, graphstore.TransformRequest{
+		RequestID: "seed:" + itemID, ItemID: itemID, Base: v.Revision,
+		Rule: tr.Rule, Facts: tr.Facts, Add: tr.Add, AddEdges: tr.AddEdges,
+	}))
+}
+
+// ReviseDefinition records a definition edit the node by committed on the item branch.
+// It becomes the definition in force for the briefs, the judge and the gate that follow;
+// the trunk's sync definition is kept apart (D-GP9). Sending the same edit again is a
+// no-op, so a node that ends twice records one revision.
+func (w Writer) ReviseDefinition(ctx context.Context, itemID string, by graphstore.NodeID, def graphstore.Definition) error {
+	gs, err := w.open(ctx)
+	if err != nil {
+		return err
+	}
+	defer gs.Close()
+	v, err := gs.ReadItem(ctx, itemID, 0)
+	if err != nil {
+		return err
+	}
+	return refusal(gs.ReviseItem(ctx, graphstore.ReviseItemRequest{
+		RequestID: fmt.Sprintf("revise:%s:%s:%d", itemID, by, v.Revision),
+		ItemID:    itemID, Base: v.Revision, By: by, Definition: def,
+	}))
+}
+
+// RecordTrunkDefinition records the definition the trunk's sync produced. It is the
+// definition in force only while no node has edited the definition on the item branch.
+func (w Writer) RecordTrunkDefinition(ctx context.Context, itemID string, def graphstore.Definition) error {
+	gs, err := w.open(ctx)
+	if err != nil {
+		return err
+	}
+	defer gs.Close()
+	v, err := ensureItem(ctx, gs, itemID)
+	if err != nil {
+		return err
+	}
+	return refusal(gs.ReviseItem(ctx, graphstore.ReviseItemRequest{
+		RequestID: fmt.Sprintf("trunk-definition:%s:%d", itemID, v.Revision),
+		ItemID:    itemID, Base: v.Revision, Definition: def,
+	}))
+}
+
+// DefinitionInForce reads the item's definition in force: what downstream briefs, the
+// judge and the gate read.
+func (w Writer) DefinitionInForce(ctx context.Context, itemID string) (graphstore.Definition, error) {
+	gs, err := w.open(ctx)
+	if err != nil {
+		return graphstore.Definition{}, err
+	}
+	defer gs.Close()
+	v, err := gs.ReadItem(ctx, itemID, 0)
+	return v.Definition, err
+}
+
 // ReadGraph reads an item's graph at its latest revision.
 func (w Writer) ReadGraph(ctx context.Context, itemID string) (graphstore.Graph, error) {
 	gs, err := w.open(ctx)

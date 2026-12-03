@@ -1,9 +1,16 @@
 package graphstore
 
-// Definition is the item definition in force.
+// Definition is the item definition in force (D-GP9). A definition edit made on the item
+// branch by a rewrite, triage or design-answer node is the one in force, and By names
+// that node. The definition the trunk's sync last produced is kept apart in Trunk, so a
+// sync can neither erase a branch revision nor be mistaken for one.
 type Definition struct {
 	Title string `json:"title"`
 	Body  string `json:"body,omitempty"`
+	// By is the node whose branch edit is in force; empty when no branch edit is.
+	By NodeID `json:"by,omitempty"`
+	// Trunk is the latest definition recorded from trunk sync, nil before the first.
+	Trunk *Definition `json:"trunk,omitempty"`
 }
 
 // Policy is what the store checks declared things against: the seats the backend
@@ -77,12 +84,17 @@ type CreateItemRequest struct {
 	Definition Definition `json:"definition"`
 }
 
-// ReviseItemRequest records a new definition, against the revision read.
+// ReviseItemRequest records a new definition, against the revision read. With By empty
+// it is a trunk sync definition; with By set it is the branch edit that node committed
+// (see ReviseDefinition for which one is in force).
 type ReviseItemRequest struct {
 	RequestID  string     `json:"request_id"`
 	ItemID     string     `json:"item_id"`
 	Base       int64      `json:"base"`
 	Definition Definition `json:"definition"`
+	// By is the rewrite, triage or design-answer node that committed the edit on the
+	// item branch; it must be a node of this item's graph.
+	By NodeID `json:"by,omitempty"`
 }
 
 // QueueChange is one change to the queue.

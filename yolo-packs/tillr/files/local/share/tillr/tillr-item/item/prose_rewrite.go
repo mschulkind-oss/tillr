@@ -35,30 +35,6 @@ func ProseRewriteFindings(report SyncReport) map[string][]SyncNote {
 	return result
 }
 
-func proseRewriteWrites(report *SyncReport, blocks []syncBlock, held map[string]storedState, ready string) []fileWrites {
-	findings := ProseRewriteFindings(*report)
-	writes := []fileWrites{}
-	seen := map[string]bool{}
-	for _, b := range blocks {
-		original := b.payload.ItemID
-		id := "rewrite-" + original
-		if seen[original] || len(findings[original]) == 0 || !itemIDShape.MatchString(original) || held[original].state == "landed" {
-			continue
-		}
-		seen[original] = true
-		if _, exists := held[id]; exists {
-			continue
-		}
-		p := itemPayload{ItemID: id, Title: "Add clear prose for " + original, BodyRef: b.payload.BodyRef, State: ready, Seat: SeatBuild, AllowedPaths: []string{b.file}, BlockedBy: []string{}, Criteria: []criterion{}}
-		for i, text := range ProseRewriteCriteria {
-			p.Criteria = append(p.Criteria, criterion{CriterionID: fmt.Sprintf("c%d", i+1), Text: text})
-		}
-		writes = append(writes, fileWrites{file: b.file, heading: map[string]SyncNote{id: note(b, "", "")}, payloads: []itemPayload{p}, created: map[string]bool{id: true}})
-		report.Created = append(report.Created, id)
-	}
-	return writes
-}
-
 // ValidateProseRewrite compares parsed pinned blobs, never mutable worker files.
 // Criterion meaning remains a review obligation; identity and count are mechanical.
 func ValidateProseRewrite(file, original string, before, after []byte) string {

@@ -426,8 +426,12 @@ func applyItemRec(g graphstore.Graph, d graphstore.Definition, kind string, body
 		if err := json.Unmarshal(body, &req); err != nil {
 			return g, d, err
 		}
+		next, ref := graphstore.ReviseDefinition(g, d, req)
+		if ref != nil {
+			return g, d, ref
+		}
 		g.Revision++
-		d = req.Definition
+		d = next
 	default:
 		return g, d, fmt.Errorf("record kind %q is newer than this program", kind)
 	}
@@ -689,6 +693,9 @@ func (s *LogStore) ReviseItem(_ context.Context, req graphstore.ReviseItemReques
 		}
 		if ref := graphstore.CheckStale(g, req.Base); ref != nil {
 			return s.refuse(req.ItemID, "", g.Revision, req.RequestID, ref)
+		}
+		if _, ref := graphstore.ReviseDefinition(g, s.defs[req.ItemID], req); ref != nil {
+			return s.refuse(req.ItemID, req.By, g.Revision, req.RequestID, ref)
 		}
 		return s.accept("item.revised", itemLogName(req.ItemID), req.ItemID, "", g.Revision+1, req.RequestID, req)
 	})

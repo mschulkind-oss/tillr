@@ -2,14 +2,17 @@ package drain
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -29,7 +32,39 @@ func proseRewriteFixture(t *testing.T) (refusalLoopFixture, *Loop) {
 		_, err := item.Sync(context.Background(), tx.Reader(), tx, item.SyncInput{Root: f.root, Documents: []item.SyncDocument{{Path: "docs/request.md", Content: []byte(bad)}}, At: l.cfg.Now()})
 		return err
 	})
+	seedLegacyRewriteItem(t, f, "item-declared")
 	return f, l
+}
+
+// seedLegacyRewriteItem files the standalone rewrite item an older sync created. Sync
+// no longer creates one (a rewrite is a graph node now), but the drain still holds and
+// dispatches the ones already filed, so these tests seed one directly.
+func seedLegacyRewriteItem(t *testing.T, f refusalLoopFixture, original string) {
+	t.Helper()
+	var bodyRef string
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return tx.Reader().QueryRow(`SELECT COALESCE(body_ref,'') FROM items WHERE item_id = ?`, original).Scan(&bodyRef)
+	})
+	criteria := []map[string]string{}
+	for i, text := range item.ProseRewriteCriteria {
+		criteria = append(criteria, map[string]string{"criterion_id": fmt.Sprintf("c%d", i+1), "text": text, "state": ""})
+	}
+	body, err := json.Marshal(map[string]any{
+		"item_id": "rewrite-" + original, "title": "Add clear prose for " + original, "body_ref": bodyRef,
+		"state": StateInQueue, "seat": "build", "blocked_by": []string{}, "allowed_paths": []string{"docs/request.md"}, "criteria": criteria,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := record.Envelope{
+		RecordVersion: 1, Kind: item.RecordKind, ID: "item-rewrite-" + original,
+		Producer:  record.Producer{System: "tillr", Utility: "drain", Version: "0.1.0"},
+		CreatedAt: time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC), Payload: body,
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := item.Apply(context.Background(), tx, env)
+		return err
+	})
 }
 
 func TestProseRewriteHoldAndRelease(t *testing.T) {

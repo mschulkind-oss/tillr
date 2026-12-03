@@ -128,6 +128,52 @@ func Evaluate(g graphstore.Graph, f Facts) (Transformation, []Wait) {
 	return t, waits
 }
 
+// RewriteNodeID is the node row 2 adds ahead of an item's template.
+const RewriteNodeID graphstore.NodeID = "rewrite"
+
+// RewriteSeat is the cheap seat the prose rewrite runs on.
+const RewriteSeat = "rewrite"
+
+// Template is the item's own nodes and the edges among them, before any policy rule.
+type Template struct {
+	Nodes []graphstore.Node
+	Edges []graphstore.Edge
+}
+
+// Seed is rule row 2 (Section 5.3): the item has no nodes, so its template is added.
+// When intake reports a prose finding for the block, a rewrite node on a cheap seat
+// comes first and every template node with no predecessor of its own is after it, so
+// the template starts from the rewritten definition. Without a finding the template is
+// added as it stands. A graph that already holds nodes gets nothing, which makes the
+// call idempotent and keeps a finding that arrives later from reordering a started item.
+func Seed(g graphstore.Graph, f Facts, t Template) Transformation {
+	if len(g.Nodes) > 0 || len(t.Nodes) == 0 {
+		return Transformation{}
+	}
+	out := Transformation{Rule: "row-2", Add: append([]graphstore.Node(nil), t.Nodes...), AddEdges: append([]graphstore.Edge(nil), t.Edges...)}
+	if f.IntakeFinding == "" {
+		return out
+	}
+	out.Facts = []string{"intake-finding"}
+	rewrite := graphstore.Node{
+		ID: RewriteNodeID, Kind: graphstore.KindRewrite, Seat: RewriteSeat, Write: true,
+		Brief: f.IntakeFinding, Rule: "row-2",
+	}
+	hasPred := map[graphstore.NodeID]bool{}
+	for _, e := range t.Edges {
+		if e.Type == graphstore.EdgeAfter {
+			hasPred[e.To] = true
+		}
+	}
+	out.Add = append([]graphstore.Node{rewrite}, out.Add...)
+	for _, n := range t.Nodes {
+		if !hasPred[n.ID] {
+			out.AddEdges = append(out.AddEdges, graphstore.Edge{Type: graphstore.EdgeAfter, From: RewriteNodeID, To: n.ID})
+		}
+	}
+	return out
+}
+
 // needsTakeIn are the kinds that start on the latest trunk (Section 3.7, R8). A cut is
 // made on the tip and takes nothing in.
 func needsTakeIn(k graphstore.Kind) bool {

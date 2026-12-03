@@ -91,6 +91,7 @@ func Run(t *testing.T, newStore Factory) {
 		{"RefusalIsRecordedWithoutAdvancingTheRevision", caseRefusalRecorded},
 		{"ClaimEndAndNote", caseClaimEndNote},
 		{"ReviseItem", caseRevise},
+		{"DefinitionInForce", caseDefinitionInForce},
 		{"ReadItemAtAnEarlierRevision", caseReadRevision},
 		{"ListReadyNodesInRankOrder", caseReady},
 		{"ChangeQueueAndReadQueue", caseQueue},
@@ -213,6 +214,36 @@ func caseRevise(f *fixture) {
 	}
 	f.no(graphstore.ReasonStale)(f.s.ReviseItem(ctx, graphstore.ReviseItemRequest{RequestID: f.id(), ItemID: "a", Base: 1}))
 	f.no(graphstore.ReasonNoSuchItem)(f.s.ReviseItem(ctx, graphstore.ReviseItemRequest{RequestID: f.id(), ItemID: "x", Base: 0}))
+}
+
+// caseDefinitionInForce: a branch edit by a rewrite node is the definition in force; a
+// trunk sync definition stays apart and never replaces it (D-GP9).
+func caseDefinitionInForce(f *fixture) {
+	f.item("a")
+	f.add("a", 1, []graphstore.Node{work("n1"), {ID: "rw", Kind: graphstore.KindRewrite, Seat: "build", Write: true}})
+	rev := func(by graphstore.NodeID, title string) graphstore.Result {
+		base := f.read("a").Revision
+		return f.ok(f.s.ReviseItem(ctx, graphstore.ReviseItemRequest{RequestID: f.id(), ItemID: "a", Base: base, By: by, Definition: graphstore.Definition{Title: title}}))
+	}
+	rev("", "sync one")
+	if d := f.read("a").Definition; d.Title != "sync one" || d.By != "" || d.Trunk == nil || d.Trunk.Title != "sync one" {
+		f.t.Fatalf("trunk definition = %+v", d)
+	}
+	rev("rw", "branch rewrite")
+	if d := f.read("a").Definition; d.Title != "branch rewrite" || d.By != "rw" || d.Trunk.Title != "sync one" {
+		f.t.Fatalf("branch edit not in force: %+v", d)
+	}
+	rev("", "sync two")
+	d := f.read("a").Definition
+	if d.Title != "branch rewrite" || d.By != "rw" || d.Trunk == nil || d.Trunk.Title != "sync two" {
+		f.t.Fatalf("sync replaced the branch edit or was not kept apart: %+v", d)
+	}
+	base := f.read("a").Revision
+	f.no(graphstore.ReasonMalformed)(f.s.ReviseItem(ctx, graphstore.ReviseItemRequest{RequestID: f.id(), ItemID: "a", Base: base, By: "n1", Definition: graphstore.Definition{Title: "x"}}))
+	f.no(graphstore.ReasonMalformed)(f.s.ReviseItem(ctx, graphstore.ReviseItemRequest{RequestID: f.id(), ItemID: "a", Base: base, By: "ghost", Definition: graphstore.Definition{Title: "x"}}))
+	if got := f.read("a").Definition.Title; got != "branch rewrite" {
+		f.t.Fatalf("refused edit changed the definition: %q", got)
+	}
 }
 
 func caseReadRevision(f *fixture) {

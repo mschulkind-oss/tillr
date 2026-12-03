@@ -248,3 +248,60 @@ func TestTakeInNotScheduledWhenTrunkStillOrNotReady(t *testing.T) {
 		}
 	}
 }
+
+func seedTemplate() Template {
+	return Template{
+		Nodes: []gs.Node{
+			{ID: "build", Kind: gs.KindWork, Seat: "build", Write: true},
+			{ID: "verify", Kind: gs.KindJudge, Seat: "verify"},
+		},
+		Edges: []gs.Edge{{Type: gs.EdgeAfter, From: "build", To: "verify"}},
+	}
+}
+
+func TestSeedRow2RewriteAheadOfTemplate(t *testing.T) {
+	empty := gs.NewGraph("item-x")
+	tr := Seed(empty, Facts{IntakeFinding: "prose-unmarked"}, seedTemplate())
+	if tr.Rule != "row-2" || len(tr.Facts) != 1 || tr.Facts[0] != "intake-finding" {
+		t.Fatalf("rule/facts = %q %v", tr.Rule, tr.Facts)
+	}
+	g := apply(empty, tr)
+	rw, ok := g.Nodes[RewriteNodeID]
+	if !ok || rw.Kind != gs.KindRewrite || rw.Seat != RewriteSeat || !rw.Write || rw.Brief != "prose-unmarked" {
+		t.Fatalf("rewrite node = %+v", rw)
+	}
+	var afterRewrite, afterBuild int
+	for _, e := range g.Edges {
+		if e.Type == gs.EdgeAfter && e.From == RewriteNodeID && e.To == "build" {
+			afterRewrite++
+		}
+		if e.Type == gs.EdgeAfter && e.From == RewriteNodeID && e.To == "verify" {
+			t.Fatalf("rewrite wired to a template node that has a predecessor: %+v", e)
+		}
+		if e.Type == gs.EdgeAfter && e.From == "build" && e.To == "verify" {
+			afterBuild++
+		}
+	}
+	if afterRewrite != 1 || afterBuild != 1 {
+		t.Fatalf("edges = %+v", g.Edges)
+	}
+	p := gs.NewPolicy([]string{"build", "verify", RewriteSeat}, nil, FactKinds)
+	if ref := gs.CheckTransform(empty, gs.TransformRequest{ItemID: "item-x", Base: empty.Revision, Rule: tr.Rule, Facts: tr.Facts, Add: tr.Add, AddEdges: tr.AddEdges}, p); ref != nil {
+		t.Fatalf("store refuses row 2: %v", ref)
+	}
+	if again := Seed(g, Facts{IntakeFinding: "prose-unmarked"}, seedTemplate()); !again.Empty() {
+		t.Fatalf("seed not idempotent: %+v", again)
+	}
+}
+
+func TestSeedWithoutFindingAddsOnlyTheTemplate(t *testing.T) {
+	tr := Seed(gs.NewGraph("item-x"), Facts{}, seedTemplate())
+	for _, n := range tr.Add {
+		if n.Kind == gs.KindRewrite {
+			t.Fatalf("rewrite added with no finding: %+v", n)
+		}
+	}
+	if len(tr.Add) != 2 || len(tr.AddEdges) != 1 {
+		t.Fatalf("template changed: %+v", tr)
+	}
+}

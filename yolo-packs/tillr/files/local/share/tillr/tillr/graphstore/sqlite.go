@@ -361,7 +361,7 @@ func (s *SQLite) CreateItem(ctx context.Context, req CreateItemRequest) (Result,
 // ReviseItem implements Store.
 func (s *SQLite) ReviseItem(ctx context.Context, req ReviseItemRequest) (Result, error) {
 	return s.write(ctx, req.RequestID, func(tx *store.Tx) (Result, error) {
-		g, _, ok, err := loadItem(tx, req.ItemID)
+		g, cur, ok, err := loadItem(tx, req.ItemID)
 		if err != nil {
 			return Result{}, err
 		}
@@ -371,7 +371,11 @@ func (s *SQLite) ReviseItem(ctx context.Context, req ReviseItemRequest) (Result,
 		if ref := CheckStale(g, req.Base); ref != nil {
 			return refused(tx, req.ItemID, "", g.Revision, req.RequestID, ref)
 		}
-		return commitGraph(tx, "item.revised", g, req.Definition, "", req.RequestID, req)
+		next, ref := ReviseDefinition(g, cur, req)
+		if ref != nil {
+			return refused(tx, req.ItemID, req.By, g.Revision, req.RequestID, ref)
+		}
+		return commitGraph(tx, "item.revised", g, next, req.By, req.RequestID, req)
 	})
 }
 

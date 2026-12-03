@@ -8,38 +8,25 @@ import (
 	"testing"
 )
 
-func TestProseRewriteSyncOptInAndIdempotence(t *testing.T) {
+func TestProseRewriteSyncCreatesNoStandaloneItem(t *testing.T) {
 	s := syncStore(t)
 	root := scratch(t)
 	bad := strings.Replace(proseBlock, ` prose="2"`, "", 1)
-	runSync(t, s, root, doc("docs/api.md", bad))
-	if got := column(t, s, `SELECT count(*) FROM items WHERE item_id='rewrite-item-read-api'`); got != "0" {
-		t.Fatal(got)
-	}
 	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[prose]\nrewrite = true\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	report := runSync(t, s, root, doc("docs/api.md", bad))
-	if report.CreatedCount != 1 {
-		t.Fatalf("rewrite not created: %+v", report)
-	}
-	originalKey := column(t, s, `SELECT rank FROM items WHERE item_id='item-read-api'`)
-	rewriteKey := column(t, s, `SELECT rank FROM items WHERE item_id='rewrite-item-read-api'`)
-	if rewriteKey <= originalKey {
-		t.Fatalf("sync-created rewrite key %q not after existing key %q", rewriteKey, originalKey)
-	}
-	for query, want := range map[string]string{
-		`SELECT seat FROM items WHERE item_id='rewrite-item-read-api'`:             "build",
-		`SELECT allowed_paths FROM items WHERE item_id='rewrite-item-read-api'`:    `["docs/api.md"]`,
-		`SELECT count(*) FROM item_criteria WHERE item_id='rewrite-item-read-api'`: "4",
-	} {
-		if got := column(t, s, query); got != want {
-			t.Fatalf("%s: %s != %s", query, got, want)
+	for i := 0; i < 2; i++ {
+		report := runSync(t, s, root, doc("docs/api.md", bad))
+		if report.CreatedCount > 1 {
+			t.Fatalf("sync %d created a standalone rewrite: %+v", i, report)
+		}
+		// The finding is still reported: row 2 turns it into a rewrite node.
+		if len(item.ProseRewriteFindings(report)["item-read-api"]) == 0 {
+			t.Fatalf("sync %d dropped the prose finding: %+v", i, report)
 		}
 	}
-	runSync(t, s, root, doc("docs/api.md", bad))
-	if got := column(t, s, `SELECT count(*) FROM events WHERE kind='item.add' AND object_id='rewrite-item-read-api'`); got != "1" {
-		t.Fatalf("duplicate rewrite: %s", got)
+	if got := column(t, s, `SELECT count(*) FROM items WHERE item_id LIKE 'rewrite-%'`); got != "0" {
+		t.Fatalf("standalone rewrite items = %s", got)
 	}
 }
 
@@ -63,19 +50,5 @@ func TestProseRewriteProtectedAttributesWithDirectiveWhitespace(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-func TestProseRewriteSkipsLanded(t *testing.T) {
-	s := syncStore(t)
-	root := scratch(t)
-	runSync(t, s, root, doc("docs/api.md", proseBlock))
-	exec(t, s, `UPDATE items SET state='landed' WHERE item_id='item-read-api'`)
-	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[prose]\nrewrite = true\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	report := runSync(t, s, root, doc("docs/api.md", strings.Replace(proseBlock, ` prose="2"`, "", 1)))
-	if report.CreatedCount != 0 {
-		t.Fatalf("landed rewrite: %+v", report)
 	}
 }

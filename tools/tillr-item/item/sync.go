@@ -15,7 +15,6 @@ import (
 	"github.com/mschulkind-oss/tillr-item/docshare"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
-	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
@@ -68,8 +67,9 @@ type SyncInput struct {
 	Root      string
 	Documents []SyncDocument
 	At        time.Time
-	// ProseRewrite overrides [prose] rewrite from .tillr.toml when non-nil,
-	// letting a running loop use its in-memory setting without re-reading disk.
+	// ProseRewrite is the running loop's [prose] rewrite setting. Sync no longer creates a
+	// standalone rewrite item; the setting only tells intake to report prose findings,
+	// which row 2 of the policy turns into a rewrite node.
 	ProseRewrite *bool
 	// QuestionsCmd overrides the Vantage index command when mirroring designs.
 	QuestionsCmd []string
@@ -1074,25 +1074,6 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 	writes, err := orderFileWrites(perFile, fileOrder)
 	if err != nil {
 		return syncPlan{}, err
-	}
-	proseRewrite := false
-	if in.ProseRewrite != nil {
-		proseRewrite = *in.ProseRewrite
-	} else if in.Root != "" {
-		config, err := settings.Read(in.Root)
-		if err != nil {
-			return syncPlan{}, err
-		}
-		proseRewrite = config.Prose.Rewrite
-	}
-	if proseRewrite {
-		rewrites := proseRewriteWrites(&report, blocks, held, d.Ready)
-		writes = append(writes, rewrites...)
-		for _, fw := range rewrites {
-			for _, p := range fw.payloads {
-				placements = append(placements, sourcePlacement{p.ItemID, ""})
-			}
-		}
 	}
 	for _, tr := range designMirror.creates {
 		report.Created = append(report.Created, tr.id)
