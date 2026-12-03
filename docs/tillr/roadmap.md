@@ -376,7 +376,10 @@ person who did not need to be asked.
   single-cause per-package scoping with empty-log guards and `fixer-package-busy` serialization,
   focused pre-dispatch tip verification, refusal-time splitting of pre-existing and newly-pinned
   cases, and bounded cross-fixer brief handoff with narrow reproduction commands (promoted from
-  Icebox by owner direction).
+  Icebox by owner direction). Task `tfs-s1` (`D-TFS1`) is built on `main` (`91cef49a`, with
+  follow-ups `eb22d116`, `5c2111f9`, and `39d308ad`); remaining Tasks `tfs-s2` through `tfs-s4`
+  in the [companion plan](../design/trunk-fixer-scoping-pre-dispatch-and-briefing-plan.md) wait
+  on zero open questions.
 
 - **One clean way to run only the rescue work, hold the rest, and put it all back**
   ([design](../design/tillr-queue-rescue.md)). Settled at `DECIDED`: Task `qr7` (`tillr item class`,

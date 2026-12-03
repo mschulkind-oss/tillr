@@ -2,7 +2,7 @@
 title: "Implementation plan: scoping, pre-dispatch verification, and cross-fixer briefing for trunk fixers"
 status: accepted
 stage: DECIDED
-updated: 2026-12-02
+updated: 2026-12-03
 planning-actions: none
 tags:
   - tillr
@@ -11,7 +11,7 @@ tags:
   - fixer
   - repair
   - plan
-summary: "Four ordered build tasks (tfs-s1 through tfs-s4) for trunk-fixer-scoping-pre-dispatch-and-briefing.md against HEAD 2127d3a570d1: single-cause per-package scoping with empty-log guards and fixer-package-busy serialization (D-TFS1), focused pre-dispatch tip verification (D-TFS3), refusal-time splitting of pre-existing and newly-pinned cases (D-TFS2), and bounded cross-fixer brief handoff with narrow per-test reproduction commands (D-TFS4)."
+summary: "Four ordered build tasks (tfs-s1 through tfs-s4) for trunk-fixer-scoping-pre-dispatch-and-briefing.md verified against HEAD f53b6cce39ae: Task tfs-s1 (single-cause per-package scoping with empty-log guards and fixer-package-busy serialization, D-TFS1) is built on main (91cef49a, with follow-ups eb22d116, 5c2111f9, and 39d308ad); remaining Tasks tfs-s2 through tfs-s4 (focused pre-dispatch tip verification, refusal-time splitting of pre-existing and newly-pinned cases, and bounded cross-fixer brief handoff with narrow per-test reproduction commands) carry no open-question holds."
 depends-on:
   - trunk-fixer-scoping-pre-dispatch-and-briefing.md
 vantage:
@@ -21,18 +21,18 @@ vantage:
 # Implementation plan: scoping, pre-dispatch verification, and cross-fixer briefing for trunk fixers
 
 **Design:** [`trunk-fixer-scoping-pre-dispatch-and-briefing.md`](./trunk-fixer-scoping-pre-dispatch-and-briefing.md)
-**Design stamped at:** `997758d526621fd9cee3eff8767090bfcf87f69b`
-**Tree stamped at:** `2127d3a570d1f25943697907ca7d3230364b2ff6`
+**Design stamped at:** `c652d2679d28f02a96678bcdee0b87118dfe9d0d`
+**Tree stamped at:** `f53b6cce39aec1cd3ab524ae22196d7f7725a57d`
 
-Companion build plan for [Scoping, pre-dispatch verification, and cross-fixer briefing for trunk fixers](./trunk-fixer-scoping-pre-dispatch-and-briefing.md). Every task boundary, item identifier, seat, dependency edge, verification command, and acceptance criterion here — like decisions [`D-TFS1`](./trunk-fixer-scoping-pre-dispatch-and-briefing.md#D-TFS1) through [`D-TFS4`](./trunk-fixer-scoping-pre-dispatch-and-briefing.md#D-TFS4) in the design — is **a designer's decision (from an operator request), not an owner ruling**, and the owner may overturn any of them. No open question blocks `tfs-s1` through `tfs-s4`; non-converging disjoint-set candidate splits (`S11`) remain governed by existing open question [`OQ-SP2`](./tillr-item-split.md#OQ-SP2) in [`tillr-item-split.md`](./tillr-item-split.md).
+Companion build plan for [Scoping, pre-dispatch verification, and cross-fixer briefing for trunk fixers](./trunk-fixer-scoping-pre-dispatch-and-briefing.md). Every task boundary, item identifier, seat, dependency edge, verification command, and acceptance criterion here — like decisions [`D-TFS1`](./trunk-fixer-scoping-pre-dispatch-and-briefing.md#D-TFS1) through [`D-TFS4`](./trunk-fixer-scoping-pre-dispatch-and-briefing.md#D-TFS4) in the design — is **a designer's decision (from an operator request), not an owner ruling**, and the owner may overturn any of them. **Task `tfs-s1` ([`D-TFS1`](./trunk-fixer-scoping-pre-dispatch-and-briefing.md#D-TFS1)) is built on `main`** (`91cef49a`, with follow-ups `eb22d116`, `5c2111f9`, and `39d308ad`). No open question blocks remaining Tasks `tfs-s2` through `tfs-s4`; non-converging disjoint-set candidate splits (`S11`) remain governed by existing open question [`OQ-SP2`](./tillr-item-split.md#OQ-SP2) in [`tillr-item-split.md`](./tillr-item-split.md).
 
 ## Map and traps
 
-- **Baseline at `2127d3a570d1f25943697907ca7d3230364b2ff6`:** Nothing specified in [`trunk-fixer-scoping-pre-dispatch-and-briefing.md`](./trunk-fixer-scoping-pre-dispatch-and-briefing.md) is built yet:
-  - `fixHeavyChecks` ([`tools/tillr-drain/drain/heavy_loop.go`](../../tools/tillr-drain/drain/heavy_loop.go)), `fileMechanicJob` ([`tools/tillr-drain/drain/heavy_revert.go`](../../tools/tillr-drain/drain/heavy_revert.go)), and `routeTrunkFixer` ([`tools/tillr-drain/drain/trunk.go`](../../tools/tillr-drain/drain/trunk.go)) still bundle failing checks or disabled tests into one `fixer-main-<sha12>` item and do not guard against empty/unextractable red logs.
-  - `rg -n 'fixer-package-busy|fixer_package_busy' tools/tillr-drain/ tools/tillr-view/` returns zero matches; `plan.go` lets `IsTrunkFixer` dispatch concurrently without package or `allowed_paths` serialization.
-  - `checksStillRedAtTip` ([`tools/tillr-drain/drain/heavy_revert.go`](../../tools/tillr-drain/drain/heavy_revert.go)) runs only at filing time; no pre-dispatch tip verification runs before launching a trunk fixer run.
-  - `prepareTrunkFixerFacts` ([`tools/tillr-drain/drain/fork_check_triage.go`](../../tools/tillr-drain/drain/fork_check_triage.go)) queries only the current fixer's own `drain.fixer-logs` events and projects no earlier overlapping fixers.
+- **Baseline at `f53b6cce39aec1cd3ab524ae22196d7f7725a57d`:** Task `tfs-s1` ([`D-TFS1`](./trunk-fixer-scoping-pre-dispatch-and-briefing.md#D-TFS1)) is built on `main`, while Tasks `tfs-s2` through `tfs-s4` remain unbuilt:
+  - **`tfs-s1` built (`91cef49a`, plus `eb22d116`, `5c2111f9`, and `39d308ad`):** [`tools/tillr-drain/fixer/scope.go`](../../tools/tillr-drain/fixer/scope.go) implements single-cause per-package scoping and empty-log rejection; `ReasonFixerPackageBusy = "fixer-package-busy"` is registered across `drainmodel`, `holdrules`, `docintake`, `plan.go`, `why.go`, and `tools/tillr-view` (`waiting_fixer.go`, `waiting.go`).
+  - **`tfs-s2` not yet built:** `checksStillRedAtTip` ([`tools/tillr-drain/drain/heavy_revert.go`](../../tools/tillr-drain/drain/heavy_revert.go)) runs only at filing time; no pre-dispatch tip verification runs before launching a trunk fixer run.
+  - **`tfs-s3` not yet built:** `settleFixerGate` ([`tools/tillr-drain/drain/fixer_gate.go`](../../tools/tillr-drain/drain/fixer_gate.go)) does not yet classify or split pre-existing trunk failures or newly-pinned unpinnable refusals into scoped fixers.
+  - **`tfs-s4` not yet built:** `prepareTrunkFixerFacts` ([`tools/tillr-drain/drain/fork_check_triage.go`](../../tools/tillr-drain/drain/fork_check_triage.go)) still queries only the current fixer's own `drain.fixer-logs` events and projects no earlier overlapping fixers.
 - **`tools/tillr-drain` architecture rules (`TestArchitecture`):** [`tools/tillr-drain/architecture_test.go`](../../tools/tillr-drain/architecture_test.go) forbids adding new non-test `.go` files in `tools/tillr-drain/drain/` (place new scoping, failure-signature, pre-dispatch, and cross-fixer projection helpers in [`tools/tillr-drain/fixer/`](../../tools/tillr-drain/fixer/) or under [`tools/tillr-drain/internal/`](../../tools/tillr-drain/internal/)), limits `*_bridge.go` and `*_aliases.go` wrappers to `<= 10` lines, and caps `struct Loop` at `maxLoopFields = 159` and `maxLoopMutexes = 26`. Never raise or weaken a ceiling or rule in `TestArchitecture`.
 - **Hold-reason registration contract:** Adding `ReasonFixerPackageBusy = "fixer-package-busy"` in [`tools/tillr-drain/internal/drainmodel/constants.go`](../../tools/tillr-drain/internal/drainmodel/constants.go) (and re-exporting it in [`tools/tillr-drain/drain/model_aliases.go`](../../tools/tillr-drain/drain/model_aliases.go)) requires a matching rule in [`tools/tillr-drain/holdrules/holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go), prerequisite entry in [`tools/tillr-drain/internal/docintake/definition.go`](../../tools/tillr-drain/internal/docintake/definition.go), presentation in [`tools/tillr-drain/drain/why.go`](../../tools/tillr-drain/drain/why.go), and waiting-view handling in [`tools/tillr-view/waiting_fixer.go`](../../tools/tillr-view/waiting_fixer.go) and [`tools/tillr-view/waiting.go`](../../tools/tillr-view/waiting.go). Verify with `TestEveryReasonConstantHasAHoldRule` and `TestAllDefinedHoldReasonsAreClassified`.
 - **Non-overlap with sibling plans:** Tasks `tfs-s1` through `tfs-s4` do not overlap Tasks `s2` ([`D-TRM3`](./trunk-repair-on-moving-trunk.md#D-TRM3)) or `s3` ([`OQ-TRM1`](./trunk-repair-on-moving-trunk.md#OQ-TRM1) / [`D-TRM4`](./trunk-repair-on-moving-trunk.md#D-TRM4)) of [`trunk-repair-on-moving-trunk-plan.md`](./trunk-repair-on-moving-trunk-plan.md), and `tfs-s3` must not guess or auto-enable `S11` promotion while [`OQ-SP2`](./tillr-item-split.md#OQ-SP2) remains open.
