@@ -15,7 +15,7 @@ related:
   - ./tillr-per-step-question-holds.md
   - ./tillr-queue-rescue.md
   - ./general-agent-watch.md
-  - ./tillr-alert-triage-seat.md
+  - ../reference/tillr-alert-triage-seat.md
   - ../tillr/decision-provenance-review.md
 vantage:
   status-chip: true
@@ -37,7 +37,7 @@ vantage:
 
 **Needs your ruling.** [`OQ-OC1`](#OQ-OC1) (whether a worker obstacle may mint a new condition name or only cite declared/open ones), [`OQ-OC2`](#OQ-OC2) (whether `.tillr.toml` shell-less condition probes run on a bounded interval while items wait, on demand only, or not at all), and [`OQ-OC3`](#OQ-OC3) (who is the named mover when an open condition has no probe).
 
-**Reads with.** [Implementation plan](./tillr-outside-condition-holds-plan.md) (Task `oc1` ready under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8); `oc2`–`oc4` held on [`OQ-OC3`](#OQ-OC3), [`OQ-OC1`](#OQ-OC1), and [`OQ-OC2`](#OQ-OC2)), [Landing principles](./landing-principles.md) ([§7](./landing-principles.md#7-a-surface-that-hides-parked-work-is-a-false-report), [§8](./landing-principles.md#8-a-gate-that-cannot-answer-must-say-which), [§11](./landing-principles.md#11-a-failure-is-diagnosed-not-waited-out), [§13](./landing-principles.md#13-a-held-state-names-a-mover-that-can-still-act), [§16](./landing-principles.md#16-what-the-operator-can-settle-is-settled-inside-tillr)), [operator decisions inside tillr](./operator-decisions-inside-tillr.md), [per-step question holds](./tillr-per-step-question-holds.md), [queue rescue](./tillr-queue-rescue.md), [general agent watch](./general-agent-watch.md), and [alert triage seat](./tillr-alert-triage-seat.md).
+**Reads with.** [Implementation plan](./tillr-outside-condition-holds-plan.md) (Task `oc1` ready under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8); `oc2`–`oc4` held on [`OQ-OC3`](#OQ-OC3), [`OQ-OC1`](#OQ-OC1), and [`OQ-OC2`](#OQ-OC2)), [Landing principles](./landing-principles.md) ([§7](./landing-principles.md#7-a-surface-that-hides-parked-work-is-a-false-report), [§8](./landing-principles.md#8-a-gate-that-cannot-answer-must-say-which), [§11](./landing-principles.md#11-a-failure-is-diagnosed-not-waited-out), [§13](./landing-principles.md#13-a-held-state-names-a-mover-that-can-still-act), [§16](./landing-principles.md#16-what-the-operator-can-settle-is-settled-inside-tillr)), [operator decisions inside tillr](./operator-decisions-inside-tillr.md), [per-step question holds](./tillr-per-step-question-holds.md), [queue rescue](./tillr-queue-rescue.md), [general agent watch](./general-agent-watch.md), and [alert triage seat](../reference/tillr-alert-triage-seat.md).
 
 **Words.**
 - **Outside condition** *(coined here)* — a named fact about the host machine, local environment, or external world outside the repository's commit graph and Markdown planning ledgers (for example, `"models present"` or `"cuda runtime installed"`) whose absence prevents one or more items from running or finishing and whose arrival lets them proceed. *Excludes:* an unanswered owner question in a tracked document (`<doc>#<OQ>`), a dependency on another stored item (`blocked_by` or `after`), and a broken trunk or repository check (`obstacle-trunk` or `obstacle-tooling`).
@@ -230,7 +230,7 @@ Parsed by [`settings.go`](../../tools/tillr/settings/settings.go) and hot-reload
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `condition-wait-probed: <key>` | Item waits on `<key>`, `[conditions."<key>"].probe` is declared, and `last_probe_status != "error"` | `"waits on the loop"` | `"condition"` | `"drain"` | `tillr-drain` actively runs the declared probe while `waiters > 0` and calls `AnswerCondition` automatically on exit `0`. |
 | `condition-wait: <key>` | Item waits on `<key>` and no probe is declared in [`.tillr.toml`](../../.tillr.toml) | `"needs you"` *(under [`OQ-OC3`](#OQ-OC3) leaning A)* | `"condition"` | `"owner"` *(under [`OQ-OC3`](#OQ-OC3) leaning A)* | Paired with one deduplicated `condition-unprobed-open` watch episode per `condition_key` so the owner (or an attached operating session via `answer-condition`) is notified once and can supply the resource and answer. |
-| `condition-probe-failed: <key>` | Item waits on `<key>` and its declared probe exited `>= 2`, failed to spawn, or timed out | `"needs a cause"` | `"condition"` | `"triage"` | Opens one `condition-probe-failed` watch episode routed to `triage` ([`tillr-alert-triage-seat.md`](./tillr-alert-triage-seat.md), falling upward via [`D-AT14`](./tillr-alert-triage-seat.md#D-AT14) when `triage` cannot accept) to file/repair the broken probe. |
+| `condition-probe-failed: <key>` | Item waits on `<key>` and its declared probe exited `>= 2`, failed to spawn, or timed out | `"needs a cause"` | `"condition"` | `"triage"` | Opens one `condition-probe-failed` watch episode routed to `triage` ([`tillr-alert-triage-seat.md`](../reference/tillr-alert-triage-seat.md), falling upward via [`D-AT14`](../reference/tillr-alert-triage-seat.md#D-AT14) when `triage` cannot accept) to file/repair the broken probe. |
 
 **Deduplicated watch episodes per condition, never per item.** If ten items stop on `"models present"`, `tools/tillr-watch/rules/` opens **one** episode keyed by `condition_key = "models present"` (not ten episodes), and auto-resolves that episode when `condition.cleared` lands or the last waiting item drops its wait.
 

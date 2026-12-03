@@ -36,7 +36,7 @@ An alert episode tracks two independent facts: whether its condition is firing (
 | Standing `unsettled-watch-alerts` drain alarm | [`tools/tillr-drain/alarms/unsettled_watch_alerts.go`](../../tools/tillr-drain/alarms/unsettled_watch_alerts.go) |
 | Read-only `tillr-view alerts`, HTTP routes, and Observatory alert pages | [`tools/tillr-view/alerts.go`](../../tools/tillr-view/alerts.go), [`tools/tillr-view/serve.go`](../../tools/tillr-view/serve.go), [`tools/tillr-view/web/src/components/AlertsPage.tsx`](../../tools/tillr-view/web/src/components/AlertsPage.tsx) |
 
-**Reads with:** [Observatory pages and read faces](./observatory-redesign.md) (the read-only principles every `tillr-view` alert surface follows), [item states](./tillr-item-states.md) (the charter item states checked on settle and silence), [the alert triage seat design](../design/tillr-alert-triage-seat.md) (which shares the investigation record, outcome set, and `tracking_item_id`, and may not silence), [the tillr-watch design](../design/tillr-watch.md) ([Section 6.8](../design/tillr-watch.md#68-alert-investigation-mandatory-outcomes-tracking-item-links-and-variable-scoped-silences-d-tw64-d-tw65)), [settled-fingerprint reopen](../design/tillr-watch/settled-fingerprint-reopen.md), [windowed-ack reopen](../design/tillr-watch/windowed-ack-reopen.md), [general agent watch](../design/general-agent-watch.md), and the contracts for [`tillr-watch`](../design/tillr-utility-contracts/tillr-watch.md), [`tillr-view`](../design/tillr-utility-contracts/tillr-view.md), and [`tillr-item`](../design/tillr-utility-contracts/tillr-item.md).
+**Reads with:** [Observatory pages and read faces](./observatory-redesign.md) (the read-only principles every `tillr-view` alert surface follows), [item states](./tillr-item-states.md) (the charter item states checked on settle and silence), [the alert triage seat](./tillr-alert-triage-seat.md) (which shares the investigation record, outcome set, and `tracking_item_id`, and may not silence), [the tillr-watch design](../design/tillr-watch.md) ([Section 6.8](../design/tillr-watch.md#68-alert-investigation-mandatory-outcomes-tracking-item-links-and-variable-scoped-silences-d-tw64-d-tw65)), [settled-fingerprint reopen](../design/tillr-watch/settled-fingerprint-reopen.md), [windowed-ack reopen](../design/tillr-watch/windowed-ack-reopen.md), [general agent watch](../design/general-agent-watch.md), and the contracts for [`tillr-watch`](../design/tillr-utility-contracts/tillr-watch.md), [`tillr-view`](../design/tillr-utility-contracts/tillr-view.md), and [`tillr-item`](../design/tillr-utility-contracts/tillr-item.md).
 
 ---
 
@@ -99,12 +99,12 @@ Prose-only `resolve` and unbounded `track` are retired; settlement uses only the
 
 ### 1.5 Alignment with the alert triage seat
 
-This workflow and [the alert triage seat](../design/tillr-alert-triage-seat.md) share one schema and one actor-neutral evaluator interface ([D-TW65](../design/tillr-watch.md#D-TW65), [`D-AW2`](#D-AW2)):
+This workflow and [the alert triage seat](./tillr-alert-triage-seat.md) share one schema and one actor-neutral evaluator interface ([D-TW65](../design/tillr-watch.md#D-TW65), [`D-AW2`](#D-AW2)):
 
 - **Actor distinction:** Operating sessions call `investigate`, `settle`, and `silence` with `--by operator-session` (or their actor id); the triage runner writes `investigate` and `settle` through `Evaluator.RecordTriage` (`tools/tillr/watch/triage.go`) as `tillr-triage`.
 - **Shared outcome mapping:** Triage's `filed` and `linked` outcomes write `item_link_kind` alongside `fix-fault` or `fix-rule` and set `tracking_item_id`. Triage's `escalated` outcome records the investigation and leaves the episode unsettled unless an item is attached; when a fix belongs outside the local store, triage escalates to `operator-session` and the operator settles with `--outcome external-fix`.
-- **Triage never silences:** Both the triage command shim and `Evaluator.Silence` (`tools/tillr/watch/silences.go`) refuse silences by the triage actor ([D-AT6](../design/tillr-alert-triage-seat.md#decision-ledger)).
-- **No `expected` outcome:** `--outcome expected` and `--outcome silence` on `settle` are refused; a benign trigger is settled with a `fix-rule` item ([OQ-AT2](../design/tillr-alert-triage-seat.md#OQ-AT2)).
+- **Triage never silences:** Both the triage command shim and `Evaluator.Silence` (`tools/tillr/watch/silences.go`) refuse silences by the triage actor ([D-AT6](./tillr-alert-triage-seat.md#D-AT6)).
+- **No `expected` outcome:** `--outcome expected` and `--outcome silence` on `settle` are refused; a benign trigger is settled with a `fix-rule` item ([OQ-AT2](./tillr-alert-triage-seat.md#OQ-AT2)).
 
 ---
 

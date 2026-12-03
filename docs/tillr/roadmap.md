@@ -571,8 +571,8 @@ Eighth: these report what sections 3 and 4 repair.
   slice `B1` (episode deduplication) is built (`69e749ef`), and slices `B2` through `B4` are
   unblocked in the companion build plan.
 
-63. [The alert triage seat](../design/tillr-alert-triage-seat.md): triage runs in a seat inside
-    tillr on top of [the alert workflow](../reference/tillr-watch-alert-workflow.md).
+63. [The alert triage seat](../reference/tillr-alert-triage-seat.md): built; triage runs in a seat
+    inside tillr on top of [the alert workflow](../reference/tillr-watch-alert-workflow.md).
 
 64. [The watch rules not yet shipped](../design/tillr-watch.md): the designed rules that have no
     file under [`config/tillr/watch/`](../../tools/tillr-watch/rules/).

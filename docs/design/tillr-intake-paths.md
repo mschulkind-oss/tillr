@@ -33,7 +33,7 @@ vantage:
 
 **Decisions:** Zero open questions wait on the owner. [`OQ-IN1`](#OQ-IN1) (whether this repository's queue keeps accepting a bare `tillr item apply` once the missing-block triage route is gone) was pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) as a designer's decision choosing Option A (refuse bare `apply` in `landing.json`), alongside `D-IN1` to `D-IN6` in the [ledger](#decision-ledger); the owner may overturn any of them.
 
-**Reads with:** [implementation plan](./tillr-intake-paths-plan.md) (concrete build tasks `in1`–`in5`, with `in1`–`in2` landed and `in3`–`in5` unblocked), [the core and the `git-landing` charter](./tillr-core-and-git-landing.md) (what belongs to a charter), [the queue mirrors the designs](./tillr-queue-mirrors-designs.md) (roadmap sync, companion plans, and the deletion list), [plan step and seat selection](./tillr-plan-step-and-seat-selection.md) (which seat a request starts on), [request amendment](./tillr-request-amendment.md), [the idea pipeline](./tillr-idea-pipeline.md), [provisional design documents](./provisional-design-docs.md), [owner review comments](./tillr-review-comments.md), [alert triage inside tillr](./tillr-alert-triage-seat.md) and [the escalation ladder](./escalation-ladder.md).
+**Reads with:** [implementation plan](./tillr-intake-paths-plan.md) (concrete build tasks `in1`–`in5`, with `in1`–`in2` landed and `in3`–`in5` unblocked), [the core and the `git-landing` charter](./tillr-core-and-git-landing.md) (what belongs to a charter), [the queue mirrors the designs](./tillr-queue-mirrors-designs.md) (roadmap sync, companion plans, and the deletion list), [plan step and seat selection](./tillr-plan-step-and-seat-selection.md) (which seat a request starts on), [request amendment](./tillr-request-amendment.md), [the idea pipeline](./tillr-idea-pipeline.md), [provisional design documents](./provisional-design-docs.md), [owner review comments](./tillr-review-comments.md), [alert triage inside tillr](../reference/tillr-alert-triage-seat.md) and [the escalation ladder](./escalation-ladder.md).
 
 ## Words this document uses
 
@@ -195,7 +195,7 @@ No run spends a retry budget ([`R-IN2`](#R-IN2)). Under **`D-IN6`** (*designer's
 - A refused candidate returns to the same turn with the refusal's reason.
 - An ending identical to the one before it goes to `design` for diagnosis with both runs' records (`repeatedEnding` in [`tools/tillr-drain/drain/runhistory_bridge.go`](../../tools/tillr-drain/drain/runhistory_bridge.go)).
 - A choice only the owner can make lands as an open question in a design document, and holds only the work that names it ([`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8)).
-- An alert the `triage` seat cannot settle is handed upward ([alert triage, Section 6](./tillr-alert-triage-seat.md#6-what-must-be-handed-upward-to-whom-and-how)).
+- An alert the `triage` seat cannot settle is handed upward ([alert triage, Section 5](../reference/tillr-alert-triage-seat.md#5-escalation-failure-handling-and-receiver-lease-fallback)).
 
 ## 6. How this lands
 
@@ -227,7 +227,7 @@ Each row summarizes a ruling recorded in the document it links, where the owner'
 | <a id="R-IN6"></a>`R-IN6` | A request does not choose its workflow; it starts on `build`, or on `design` when its paths lie inside `docs/design/`, and there is no separate upfront plan step ([`OQ-PSS1`](./tillr-plan-step-and-seat-selection.md#OQ-PSS1), [`OQ-PSS2`](./tillr-plan-step-and-seat-selection.md#OQ-PSS2)). | 2026-11-20 |
 | <a id="R-IN7"></a>`R-IN7` | How a request is worded should not decide how hard the work is; some part of the design may rewrite a request that is hard to deliver ([request amendment, Section 1](./tillr-request-amendment.md#1-the-ruling)). | 2026-11-21 |
 | <a id="R-IN8"></a>`R-IN8` | *"if I don't want to build it, it shoudl be in the icebox, otherwise, if it has no OQs, it's ready to build."* ([`OQ-QM2`](./tillr-queue-mirrors-designs.md#OQ-QM2); see also [`OQ-QM3`](./tillr-queue-mirrors-designs.md#OQ-QM3) and [the 2026-11-22 ruling](./tillr-design-to-planning-transition.md#11-the-2026-11-22-ruling)). An unanswered question holds only the work that depends on it ([`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8)). | 2026-11-22 |
-| <a id="R-IN9"></a>`R-IN9` | Comments on a design become work for that document's design agent, and unstarted work on that design waits meanwhile ([`OQ-PR12`](../tillr/decision-provenance-review.md#decision-ledger) in the provenance review's ledger). A standing alert goes first to a dedicated read-only `triage` seat ([`OQ-AT1`](./tillr-alert-triage-seat.md#OQ-AT1)). | 2026-11-20, 2026-11-23 |
+| <a id="R-IN9"></a>`R-IN9` | Comments on a design become work for that document's design agent, and unstarted work on that design waits meanwhile ([`OQ-PR12`](../tillr/decision-provenance-review.md#decision-ledger) in the provenance review's ledger). A standing alert goes first to a dedicated read-only `triage` seat ([`OQ-AT1`](../reference/tillr-alert-triage-seat.md#OQ-AT1)). | 2026-11-20, 2026-11-23 |
 
 ### 8.2. Designer's decisions
 

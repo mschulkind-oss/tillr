@@ -147,6 +147,7 @@ Each reference describes code that is in the tree and names it in its `covers` l
 | [Observatory pages and read faces](../reference/observatory-redesign.md) | Linked entity pages, the read faces and routes, waiting classes, the run span waterfall, and usage without prices. | Built | shipped |
 | [Observatory actions](../reference/observatory-actions.md) | Reordering the queue, saving an idea, and the HTTP write routes. | Built | shipped |
 | [Alert workflow](../reference/tillr-watch-alert-workflow.md) | Mandatory alert investigation, closed settlement outcomes (`silence`, `fix-rule`, `fix-fault`, `external-fix`), variable-scoped `watch_silences`, bidirectional `alert_item_links`, and Observatory alert faces. | Built | shipped |
+| [Alert triage seat](../reference/tillr-alert-triage-seat.md) | Read-only `SeatTriage` inside tillr, `triage_guard` boundary, receiver-lease fallback to waiting foreground watchers, and upward escalation for alerts triage cannot settle. | Built | shipped |
 
 ## Designs: direction, vocabulary and principles
 
@@ -215,7 +216,6 @@ Each reference describes code that is in the tree and names it in its `covers` l
 | Document | Covers | Status | Pack |
 | :--- | :--- | :--- | :--- |
 | [tillr-watch](../design/tillr-watch.md) | Standing rules, kept as data, that read the store and open one alert per condition. | Partly built: the engine, the command line, the linter and the rules | not shipped |
-| [Alert triage seat](../design/tillr-alert-triage-seat.md) | Alerts go to a read-only triage seat inside tillr, only what it cannot settle reaches the operating session, and when no triage receiver can accept or no run takes an alert it reaches the waiting watcher. | Partly built: Slices 1 to 7; receiver-availability fallback and no-taker escalation (Slice 8) are not | not shipped |
 | [General agent watch](../design/general-agent-watch.md) | The watch engine separated from the store, so any agent can wait on structured conditions. | Open questions: [OQ-GW1](../design/general-agent-watch.md#OQ-GW1) to [OQ-GW3](../design/general-agent-watch.md#OQ-GW3) | not shipped |
 | [Read-face timing](../design/tillr-read-face-timing.md) | A sampler in the drain loop times the read faces so a slow one raises an alert. | Designed, not built | not shipped |
 | [Session recording](../design/session-recording.md) | Record what a run was shown and what it executed, and query it later. | Decided, partly built: the shim, the per-run record directory and the query commands, which answer in full only for a `pi` run. Four slices are owed | shipped |

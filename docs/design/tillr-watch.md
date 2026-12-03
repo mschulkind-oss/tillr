@@ -15,7 +15,7 @@ related:
   - ./tillr-state-machines.md
   - ./tillr-goal-monitor.md
   - ./tillr-live-drain-config.md
-  - ./tillr-alert-triage-seat.md
+  - ../reference/tillr-alert-triage-seat.md
   - ../reference/tillr-watch-alert-workflow.md
   - ./tillr-closed-backend-probe.md
 vantage:
@@ -64,7 +64,7 @@ directory — have no owner ruling on the mechanism and may be overturned.
 
 **Reads with:** [`tillr-state-machines.md`](./tillr-state-machines.md) (prevention),
 [`tillr-watch-alert-workflow.md`](../reference/tillr-watch-alert-workflow.md) and
-[`tillr-alert-triage-seat.md`](./tillr-alert-triage-seat.md) (who answers an alert),
+[`tillr-alert-triage-seat.md`](../reference/tillr-alert-triage-seat.md) (who answers an alert),
 [`tillr-closed-backend-probe.md`](./tillr-closed-backend-probe.md) (the backend-closed rule's
 clearing event).
 
@@ -1021,7 +1021,7 @@ unmarked events are cut first and the cut is counted in the bundle ([D-TW19](#D-
 Mode A would have the drain answer some alerts itself by dispatching a triage seat. Two owner
 rulings bound it. No rule executes a remedy ([OQ-TW2](#OQ-TW2)). Every alert goes to the foreground
 agent, and seat dispatch is designed separately ([OQ-TW4](#OQ-TW4)) in
-[`tillr-alert-triage-seat.md`](./tillr-alert-triage-seat.md). Until that is built, Mode A does not
+[`tillr-alert-triage-seat.md`](../reference/tillr-alert-triage-seat.md). Until that is built, Mode A does not
 exist and the drain dispatches nothing in response to an alert.
 
 ### 6.4 Mode B: Persistent, self-registered foreground agent watches ([D-TW8](#D-TW8), [OQ-TW3](#OQ-TW3))
@@ -1104,7 +1104,7 @@ different subject or a changed condition. `ack --note`, `silence`, `track` and `
 exist. What is not built: a command that refuses to close an alert without one of the three
 outcomes, and a silence scoped by variable values and not by episode. Who performs the
 investigation is specified in [`tillr-watch-alert-workflow.md`](../reference/tillr-watch-alert-workflow.md)
-and [`tillr-alert-triage-seat.md`](./tillr-alert-triage-seat.md); this document owns the episode
+and [`tillr-alert-triage-seat.md`](../reference/tillr-alert-triage-seat.md); this document owns the episode
 and those own the work ([D-TW65](#D-TW65)).
 
 ### 6.9 Rule load baselines: judging only events from a rule's first load onward ([D-TW66](#D-TW66))

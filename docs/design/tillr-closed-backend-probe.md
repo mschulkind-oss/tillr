@@ -8,7 +8,7 @@ next: "Implement Slices 2 to 6 in docs/design/tillr-closed-backend-probe-plan.md
 depends-on:
   - landing-principles.md
   - operator-decisions-inside-tillr.md
-  - tillr-alert-triage-seat.md
+  - ../reference/tillr-alert-triage-seat.md
   - tillr-judge-and-lifecycle.md
   - tillr-per-step-question-holds.md
   - tillr-watch.md
@@ -18,7 +18,7 @@ vantage:
 
 # A closed backend is probed and reopened inside tillr, and only a failed probe escalates
 
-**Status:** 2026-12-02. All three open questions ([`OQ-BP1`](#OQ-BP1), [`OQ-BP2`](#OQ-BP2), [`OQ-BP3`](#OQ-BP3)) are settled in the Decision Ledger below; `D-BP3` is amended to use bounded exponential backoff probing for transient outages alongside input-change re-probing. What is built is Slice 1 of `D-BP5` (the structured `drain.backend-probe` record, credential redactor and mode-`0600` failure evidence file in [`backend_probe_record.go`](../../tools/tillr-drain/internal/policy/backend_probe_record.go) and [`backend_availability.go`](../../tools/tillr-drain/internal/policy/backend_availability.go), landed in `2d20dfac`), the shipped watch rule of `D-BP9` ([`tools/tillr-watch/rules/drain-backend-closed.toml`](../../tools/tillr-watch/rules/drain-backend-closed.toml), routed to `receiver = "triage"`), and [the alert triage seat](./tillr-alert-triage-seat.md) that Slice 6 builds on. Slices 2 to 6 in [`tillr-closed-backend-probe-plan.md`](./tillr-closed-backend-probe-plan.md) are unblocked and ready to build.
+**Status:** 2026-12-02. All three open questions ([`OQ-BP1`](#OQ-BP1), [`OQ-BP2`](#OQ-BP2), [`OQ-BP3`](#OQ-BP3)) are settled in the Decision Ledger below; `D-BP3` is amended to use bounded exponential backoff probing for transient outages alongside input-change re-probing. What is built is Slice 1 of `D-BP5` (the structured `drain.backend-probe` record, credential redactor and mode-`0600` failure evidence file in [`backend_probe_record.go`](../../tools/tillr-drain/internal/policy/backend_probe_record.go) and [`backend_availability.go`](../../tools/tillr-drain/internal/policy/backend_availability.go), landed in `2d20dfac`), the shipped watch rule of `D-BP9` ([`tools/tillr-watch/rules/drain-backend-closed.toml`](../../tools/tillr-watch/rules/drain-backend-closed.toml), routed to `receiver = "triage"`), and [the alert triage seat](../reference/tillr-alert-triage-seat.md) that Slice 6 builds on. Slices 2 to 6 in [`tillr-closed-backend-probe-plan.md`](./tillr-closed-backend-probe-plan.md) are unblocked and ready to build.
 
 > **In short.** When an infrastructure outcome closes a backend, `tillr-drain loop` tests that same backend with a minimal single-turn prompt derived from its own adapter environment, retrying transient external outages on a bounded exponential backoff (and re-probing whenever the backend's non-secret inputs change) while escalating auth, quota, and unrepairable failures immediately. If a probe passes, the drain records it and reopens the backend without waking anyone. If it fails or a reopened backend closes again at once, the backend stays closed on an alarm, the scrubbed failure evidence is recorded, and tillr routes through alert triage when repair roles are open or escalates immediately when they are not.
 
@@ -26,7 +26,7 @@ vantage:
 
 **Cost.** One minimal model turn per closing event, bounded backoff probes during transient outages, and one per change of the backend's inputs while closed. No worktree, no lane, and no tokens in normal operation.
 
-**Reads with:** [what the operator settled without the owner is settled inside tillr](./operator-decisions-inside-tillr.md), [the alert triage seat](./tillr-alert-triage-seat.md), [a failure is diagnosed, not waited out](./tillr-judge-and-lifecycle.md#424-diagnosing-a-repeated-failure-the-unbuilt-mechanism), [the judge and lifecycle design](./tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27) and [the watch design](./tillr-watch.md).
+**Reads with:** [what the operator settled without the owner is settled inside tillr](./operator-decisions-inside-tillr.md), [the alert triage seat](../reference/tillr-alert-triage-seat.md), [a failure is diagnosed, not waited out](./tillr-judge-and-lifecycle.md#424-diagnosing-a-repeated-failure-the-unbuilt-mechanism), [the judge and lifecycle design](./tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27) and [the watch design](./tillr-watch.md).
 
 **Words.** [The vocabulary](./tillr-vocabulary.md#5-the-words) defines item, lane, seat and verdict. **The operating session** is the foreground agent session that watches the drain. Three terms are used with exact meanings here:
 
@@ -175,7 +175,7 @@ Every upward notice carries what its reader needs without searching logs: the cl
 
 ## 10. The build, in slices that each land alone
 
-`D-BP8` *(designer's decision; the owner may overturn it)*. Slice 1 is built (`2d20dfac`); Slices 2 to 6 are unblocked following the rulings on [`OQ-BP1`](#OQ-BP1) to [`OQ-BP3`](#OQ-BP3). Concrete task definitions live in [`tillr-closed-backend-probe-plan.md`](./tillr-closed-backend-probe-plan.md); [the alert triage seat](./tillr-alert-triage-seat.md) that Slice 6 builds on is already built.
+`D-BP8` *(designer's decision; the owner may overturn it)*. Slice 1 is built (`2d20dfac`); Slices 2 to 6 are unblocked following the rulings on [`OQ-BP1`](#OQ-BP1) to [`OQ-BP3`](#OQ-BP3). Concrete task definitions live in [`tillr-closed-backend-probe-plan.md`](./tillr-closed-backend-probe-plan.md); [the alert triage seat](../reference/tillr-alert-triage-seat.md) that Slice 6 builds on is already built.
 
 | Slice | What lands | Follows | Status |
 | ---: | :--- | :--- | :--- |

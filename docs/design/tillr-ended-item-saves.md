@@ -13,7 +13,7 @@ depends-on:
   - tillr-per-step-question-holds.md
   - tillr-watch.md
   - ../reference/tillr-watch-alert-workflow.md
-  - tillr-alert-triage-seat.md
+  - ../reference/tillr-alert-triage-seat.md
 vantage:
   status-chip: true
 ---
@@ -155,7 +155,7 @@ By the designer's decision (`D-EW3`), ended-item saves become first-class across
    - Pattern: `predicate_match` on `drain.ended-work-saved` (`receiver = "triage"`, `also_notify = ["subscribers"]`), complementing `drain-ended-work-large.toml` (`> 1 MiB` foreground warning) so sub-`1 MiB` saves never accumulate silently.
    - Grouping: **`group_by = "run_id"`**, never `item_id`. Under [`D-TW63`](./tillr-watch.md#D-TW63), item-subject episodes auto-close immediately when their item is `landed` or `closed`, and `drain.ended-work-saved` fires primarily for ended items. Grouping by `run_id` keeps one episode open per saved run, with `run_id`, `item_id`, `item_state`, `lane_id`, `ref`, and `summary` exposed in variables and guidance.
    - Auto-clear (`clear_when`): clears condition state (`resolved_reason = "condition-cleared"`) when `drain.ended-work-disposed` or `drain.ended-work-pruned` is recorded for that `run_id` (and `drain-ended-work-large.toml` gains the corresponding `ref`-grouped `clear_when` on `drain.ended-work-disposed` or `drain.ended-work-pruned`).
-   - Investigation and settlement: under [`OQ-AW2`](../reference/tillr-watch-alert-workflow.md#OQ-AW2), `condition-cleared` never settles the episode. Even when `trunk-contains` prunes a redundant save automatically, triage ([the alert triage seat](./tillr-alert-triage-seat.md)) or the operator investigates *why* the ended item left uncommitted files in its lane and settles the episode with `fix-fault` (for example, filing a `.gitignore` or runner-cleanup item), `fix-rule`, or a bounded `silence`.
+   - Investigation and settlement: under [`OQ-AW2`](../reference/tillr-watch-alert-workflow.md#OQ-AW2), `condition-cleared` never settles the episode. Even when `trunk-contains` prunes a redundant save automatically, triage ([the alert triage seat](../reference/tillr-alert-triage-seat.md)) or the operator investigates *why* the ended item left uncommitted files in its lane and settles the episode with `fix-fault` (for example, filing a `.gitignore` or runner-cleanup item), `fix-rule`, or a bounded `silence`.
 2. **Inventory, view, and README surfaces:**
    - `tillr store inventory` (`tools/tillr-store/inventory.go`) describes `ended` (and operator `held` / `recovery`) in `refDescriptions` alongside `runs`, `items`, `items-long`, and `preserved` instead of reporting `"undescribed"`.
    - `tillr view` item and run pages list unpruned `refs/tillr/ended/<run>` saves (and their disposition status) alongside `refs/tillr/preserved/<run>`.
