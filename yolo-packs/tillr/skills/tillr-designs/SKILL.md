@@ -68,7 +68,7 @@ GitHub, and neutralizes `<!-- tillr: ... -->` directives so copies are never rea
 - **Trunk proof, automatic revert, and work under a red check.** Under `after-merge` landing,
   `tillr-gate` runs fast change and whole-tree checks before `tillr-land` squashes onto `main`,
   while a background heavy runner proves the full suites asynchronously on trunk, advances
-  `refs/tillr/green`, and pushes proved commits when `[push] what = "green"`. With `auto_revert`
+  `refs/tillr/green`, and pushes proved commits when `[push] what = "after-post-gate"` (or pushes after every landing when `[push] what = "after-land"`). With `auto_revert`
   on, a red heavy check bisects the culprit landing, gates and lands its inverse
   (`revert-main-<sha12>`), withdraws the item's verdicts, moves the item back to `in-queue`, and
   returns the failure output to the author's work (filing a deduplicated trunk fixer if revert is

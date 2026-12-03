@@ -194,7 +194,7 @@ func TestPendingRestartWaitsForBusyPostLandingActionBeforeNextProof(t *testing.T
 			runGit(t, h.f.root, "init", "--bare", remote)
 			runGit(t, h.f.root, "remote", "add", "origin", remote)
 			runGit(t, h.f.root, "push", "-u", "origin", TrunkRef)
-			h.l.cfg.PostLanding.Push.What = settings.PushGreen
+			h.l.cfg.PostLanding.Push.What = settings.PushAfterPostGate
 
 			base := heavyGit(t, h.f.root, "rev-parse", TrunkRef)
 			heavyGit(t, h.f.root, "update-ref", GreenRef, base)

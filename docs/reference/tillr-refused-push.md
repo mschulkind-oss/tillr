@@ -41,7 +41,7 @@ When an automatic push fails, the drain reads `git push --porcelain` and fetches
 
 ## 1. What the landing principles require of a push
 
-Automatic push is configured by `[push]` in [`.tillr.toml`](../../.tillr.toml): `what` is `"none"`, `"green"` (publish the green pointer when the heavy runner advances it; this repository's setting, [`D-RT10`](./tillr-restart.md#pushing-what-the-proof-has-passed)) or `"tip"` (publish the trunk tip after each landing). One background worker with a single replaceable pending slot runs every push.
+Automatic push is configured by `[push]` in [`.tillr.toml`](../../.tillr.toml): `what` is `"none"`, `"after-post-gate"` (publish the green pointer when the heavy runner advances it), `"after-land"` (publish the trunk tip after each landing; this repository's setting, [`D-RT10`](./tillr-restart.md#pushing-what-the-proof-has-passed)), or `"tip"`. One background worker with a single replaceable pending slot runs every push.
 
 | Principle | What it rules here |
 | :--- | :--- |
@@ -68,7 +68,7 @@ Existing terms follow [`tillr-vocabulary.md`](../design/tillr-vocabulary.md). Si
 
 | State | Single writer | Rule |
 | :--- | :--- | :--- |
-| `refs/tillr/published/<remote>/<branch>` (`land.PublishedRefPrefix` in [`trunk.go`](../../tools/tillr-land/land/trunk.go)) | The drain's push worker (`advancePublished` in [`push_state.go`](../../tools/tillr-drain/drain/push_state.go)) | Moves forward only. Excused from a worker's boundary check ([`boundary.go`](../../tools/tillr-drain/drain/boundary.go)), so a background push never convicts a concurrent run. |
+| `refs/tillr/published/<remote>/<branch>` (`land.PublishedRefPrefix` in [`trunk.go`](../../tools/tillr-land/land/trunk.go)) | The drain's push worker (`advancePublished` in [`push_state.go`](../../tools/tillr-drain/drain/push_state.go)) | Moves forward only. Excused from a worker's boundary check ([`boundary.go`](../../tools/tillr-drain/internal/boundary/boundary.go)), so a background push never convicts a concurrent run. |
 | `refs/heads/main`, the main checkout, `trunk_rewrites` | Whoever holds `<git-common-dir>/land.lock`: [`tillr-land`](../../tools/tillr-land/) for a landing, `tillr-drain` for a remote rebase | `git reset --keep -q` refuses, changing nothing, when the main checkout is off the trunk or has local changes on a path the rebase touches. |
 | `refs/tillr/green` | The heavy runner ([`heavy.go`](../../tools/tillr-drain/heavyrun/heavy.go)); carried across a patch-identical replay by `observeTrunk` | Never carried onto or past a conflict-repaired commit, and never left off the trunk's ancestry. |
 
@@ -144,8 +144,8 @@ Under [OQ-RP4](#OQ-RP4), tillr makes its own commits follow the identity git con
 
 ## 5. Proving the rebased trunk before pushing
 
-1. **Clean replay** (`D-RP4`). In `"tip"` mode the drain pushes the rebased tip once, immediately. In `"green"` mode it does not push on the refused turn: it records `remote-sync-proving`, the heavy runner proves `green..T'`, and the green advance publishes. A failure there is bisected as usual, resolving rebased landings through `trunk_rewrites`, and never auto-reverts a commit that came from the remote.
-2. **Conflict repair** (`D-RP5`). The repaired commit is newly written, so it passes the repair item's gate before the trunk moves, and the green pointer is held strictly behind it. In `"green"` mode nothing is published until the heavy runner has proved the new tip.
+1. **Clean replay** (`D-RP4`). In `"after-land"` / `"tip"` mode the drain pushes the rebased tip once, immediately. In `"after-post-gate"` mode it does not push on the refused turn: it records `remote-sync-proving`, the heavy runner proves `green..T'`, and the green advance publishes. A failure there is bisected as usual, resolving rebased landings through `trunk_rewrites`, and never auto-reverts a commit that came from the remote.
+2. **Conflict repair** (`D-RP5`). The repaired commit is newly written, so it passes the repair item's gate before the trunk moves, and the green pointer is held strictly behind it. In `"after-post-gate"` mode nothing is published until the heavy runner has proved the new tip.
 
 ---
 
@@ -207,7 +207,7 @@ When a repair item closes without landing, no push happened, so the drain writes
 - A local commit is dropped by a rebase, or a merge commit is written to the trunk.
 - A push forces the remote (`+`, `--force`, `--force-with-lease`).
 - A remote force-push is undone, by a rebase or by an ordinary fast-forward over a backward rewind.
-- A conflict-repaired commit is published unproved in `"green"` mode.
+- A conflict-repaired commit is published unproved in `"after-post-gate"` mode.
 - Uncommitted edits in the main checkout are overwritten.
 - A landing is held over the identity on a commit tillr did not make ([OQ-RP4](#OQ-RP4)).
 - A standing hold is erased by a later push outcome, or a hold names a mover that cannot clear it.
@@ -220,7 +220,7 @@ When a repair item closes without landing, no push happened, so the drain writes
 
 | Risk | Mitigation |
 | :--- | :--- |
-| The rebased range fails to build or test although it merged textually. | The heavy runner proves the rebased tip before a `"green"` publish. |
+| The rebased range fails to build or test although it merged textually. | The heavy runner proves the rebased tip before an `"after-post-gate"` publish. |
 | A drain re-publishes a commit the operator force-pushed away. | The published-pointer check before every due push and after every refusal. |
 | A repair worker drops or reverts content outside the conflict. | The tree check outside the fence, before the gate. |
 | Remote pushes arrive faster than proofs finish. | The single replaceable pending slot coalesces triggers; the heavy runner proves the latest tip. |
@@ -247,7 +247,7 @@ Marked under [OQ-PR21](../tillr/decision-provenance-review.md#OQ-PR21); the owne
 | `D-RP1` | Separate a refused push from a failed one mechanically: porcelain ref status, then a fetch and an ancestry comparison. Distinct kinds for a server decline, a held patch move and any other failure. | 2026-11-20 | [Section 3](#3-telling-a-refused-push-apart-from-a-failed-one) | Yes |
 | `D-RP2` | Record the last remote commit this clone published or accepted in a per-clone published pointer; a fetched tip that does not descend from it stops the push as `remote-rewritten`. | 2026-11-20 | [Section 3.2](#32-step-2-fetch-the-target-ref-and-compare-ancestry) | Yes |
 | `D-RP3` | Do the remote rebase inside `tillr-drain` under `land.lock`, with `git reset --keep`, patch-identity matching for a clean replay and directly recorded pairs when a diff changed. Rejected: a separate `tillr-land` command. | 2026-11-20 | [Section 4.2](#42-what-healrefusedpush-does-under-the-landing-lock) | Yes |
-| `D-RP4` | A clean replay carries the green pointer; `"green"` mode waits for proof of the rebased tip, `"tip"` mode pushes once at once. | 2026-11-20 | [Section 5](#5-proving-the-rebased-trunk-before-pushing) | Yes |
+| `D-RP4` | A clean replay carries the green pointer; `"after-post-gate"` mode waits for proof of the rebased tip, `"after-land"` / `"tip"` mode pushes once at once. | 2026-11-20 | [Section 5](#5-proving-the-rebased-trunk-before-pushing) | Yes |
 | `D-RP5` | A repaired commit must match the mechanical merge on every path outside its fence, lands by finishing the linear replay, and keeps the green pointer behind it. Rejected: stopping for the operator; a two-parent merge. | 2026-11-20 | [Section 6](#6-when-rebasing-onto-the-remote-conflicts) | Yes |
 | `D-RP6` | Project structured push states with real start times, unpublished counts and truthful movers into the waiting list, the status payload and the header; add `tillr drain push`. Rejected: naming the next green advance as mover of a hold it cannot clear. | 2026-11-20 | [Section 7](#7-showing-the-state-and-its-mover-while-it-lasts) | Yes |
 | `D-RP7` | Before every due push, fetch the target ref and stop as `remote-rewritten` when it does not contain the published pointer. Rejected: checking only after a refusal, which never sees a backward rewind; `--force-with-lease`. | 2026-11-21 | [Section 3.3](#33-the-same-fetch-guards-every-due-push) | Yes |

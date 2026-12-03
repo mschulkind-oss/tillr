@@ -65,7 +65,7 @@ func PushOnce(ctx context.Context, root, storePath string) (PushOutcome, error) 
 		return PushOutcome{}, err
 	}
 	if replay != nil {
-		if cfg.Push.What == settings.PushGreen {
+		if cfg.Push.What == settings.PushAfterPostGate {
 			l.publishRemoteSyncReplay(ctx, replay.Candidate.ItemID, replay.publication())
 		} else {
 			l.maybeRollAfterRemoteSync(ctx, replay.publication())
@@ -73,9 +73,9 @@ func PushOnce(ctx context.Context, root, storePath string) (PushOutcome, error) 
 	}
 	var tip string
 	switch p := cfg.Push; p.What {
-	case settings.PushTip:
+	case settings.PushTip, settings.PushAfterLand:
 		tip, err = l.pushTipOnce(ctx, p)
-	case settings.PushGreen:
+	case settings.PushAfterPostGate:
 		tip, err = l.pushGreenOnce(ctx, p)
 	}
 	return l.recordPush(ctx, cfg.Push.What, tip, err)
@@ -135,7 +135,7 @@ func onTrunk(ctx context.Context, root, trunkRef string) bool {
 // uses local state; the actual push turn fetches and revalidates under the usual replay rules.
 func (l *Loop) maybeRecoverClearedPushHold(ctx context.Context) {
 	p, root := l.postLandingSettings().Push, l.cfg.Root
-	if (p.What != settings.PushGreen && p.What != settings.PushTip) || l.pushAction.busy() || l.cfg.Store == "" {
+	if (p.What != settings.PushAfterPostGate && p.What != settings.PushTip && p.What != settings.PushAfterLand) || l.pushAction.busy() || l.cfg.Store == "" {
 		return
 	}
 	last := l.lastPushRecord(ctx)
@@ -165,9 +165,9 @@ func (l *Loop) triggerPushNow(ctx context.Context) {
 		return
 	}
 	switch p.What {
-	case settings.PushGreen:
+	case settings.PushAfterPostGate:
 		l.afterGreen(ctx, "hold-cleared")
-	case settings.PushTip:
+	case settings.PushTip, settings.PushAfterLand:
 		if tip := optionalCommit(ctx, l.cfg.Root, "refs/heads/"+l.trunkRef()); tip != "" {
 			l.submitTipPush(ctx, p, tip)
 		}
@@ -181,7 +181,7 @@ func HasUnpublishedCommits(ctx context.Context, root string, p settings.Push) bo
 		return false
 	}
 	green, main := pushCounts(ctx, root, priorPublished(ctx, root, remote, ref))
-	return p.What == settings.PushGreen && green > 0 || p.What == settings.PushTip && main > 0
+	return p.What == settings.PushAfterPostGate && green > 0 || (p.What == settings.PushTip || p.What == settings.PushAfterLand) && main > 0
 }
 
 // disabledHold applies [push] hold_while_disabled: the proved commit is held, with the

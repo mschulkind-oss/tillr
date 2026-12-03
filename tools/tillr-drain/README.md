@@ -1020,9 +1020,9 @@ Before each plan, an open fixer is resolved (`resolved-elsewhere`, with
 red commit, passed every check it names. The fixer's own gate is in
 [the gate reference](../../docs/reference/gate.md#the-trunk-fixers-gate).
 
-**Pushing.** With `[push] what = "green"` in `.tillr.toml`, the loop pushes the pointer's
-commit when it advances and at loop start; `"tip"` pushes the trunk tip after each landing;
-`"none"` pushes nothing. The drain never forces a push. Each attempt is a
+**Pushing.** With `[push] what = "after-post-gate"` in `.tillr.toml`, the loop pushes the pointer's
+commit when a heavy post-gate run passes and advances it (and at loop start); `"after-land"` (and
+existing `"tip"`) pushes the trunk tip after each landing; `"none"` pushes nothing. The drain never forces a push. Each attempt is a
 `drain.post-landing-action` event whose `kind` is `push-ok`, `push-remote-declined` (the
 server answered `[remote rejected]`), `push-patch-move-held` (no ref status while a patch
 move awaits acknowledgment), `push-failed`, `remote-sync-proving`,

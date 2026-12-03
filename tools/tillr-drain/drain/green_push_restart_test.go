@@ -25,7 +25,7 @@ func TestSuccessorPublishesGreenWhileNextProofRuns(t *testing.T) {
 	heavyGit(t, root, "update-ref", GreenRef, base)
 	tip := heavyCommit(t, root, "proved")
 	recordFixtureLandings(t, h.f.storePath, tip)
-	h.l.cfg.PostLanding.Push.What = settings.PushGreen
+	h.l.cfg.PostLanding.Push.What = settings.PushAfterPostGate
 	h.l.gatePolicy.LandingStrategy = "after-merge"
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -93,10 +93,10 @@ func TestSuccessorPublishesGreenWhileNextProofRuns(t *testing.T) {
 	if got := remoteTip(); got != tip {
 		t.Errorf("remote while proof of %s is running = %s, want %s", next, got, tip)
 	}
-	if got := strings.Count(h.l.reported(), "loop: push of green "+shortSHA(tip)+" deferred to the replacement loop"); got != 1 {
+	if got := strings.Count(h.l.reported(), "loop: push of after-post-gate "+shortSHA(tip)+" deferred to the replacement loop"); got != 1 {
 		t.Errorf("old loop logged %d deferrals, want 1: %s", got, h.l.reported())
 	}
-	if got := strings.Count(successor.reported(), "loop: pushed green "+shortSHA(tip)); got != 1 {
+	if got := strings.Count(successor.reported(), "loop: pushed after-post-gate "+shortSHA(tip)); got != 1 {
 		t.Errorf("successor logged %d pushes, want 1: %s", got, successor.reported())
 	}
 }
@@ -106,7 +106,7 @@ func TestGreenAdvanceWithPushDisabledIsReported(t *testing.T) {
 	tip := commit("proved")
 	git("update-ref", GreenRef, tip)
 	l.offerGreenAdvance(context.Background(), tip)
-	if l.pushAction.busy() || strings.Count(l.reported(), "loop: push of green "+shortSHA(tip)+" skipped: [push] what is not green") != 1 {
+	if l.pushAction.busy() || strings.Count(l.reported(), "loop: push of after-post-gate "+shortSHA(tip)+" skipped: [push] what is not after-post-gate") != 1 {
 		t.Fatalf("expected a skip and no push, got: %s", l.reported())
 	}
 }
@@ -117,7 +117,7 @@ func TestGreenPushReportsCoalescedAdvance(t *testing.T) {
 	git("init", "--bare", remote)
 	git("remote", "add", "origin", remote)
 	git("push", "-u", "origin", TrunkRef)
-	l.cfg.PostLanding.Push.What = settings.PushGreen
+	l.cfg.PostLanding.Push.What = settings.PushAfterPostGate
 	ctx := context.Background()
 	hook := filepath.Join(l.cfg.Root, ".git", "hooks", "pre-push")
 	if err := writeForkSafe(hook, []byte("#!/bin/sh\ntouch push-started\nwhile [ ! -f release-push ]; do sleep 0.01; done\n"), 0o700); err != nil {
@@ -149,8 +149,8 @@ func TestGreenPushReportsCoalescedAdvance(t *testing.T) {
 		t.Fatalf("remote = %s, want %s", got, latest)
 	}
 	for _, line := range []string{
-		"loop: push of green " + shortSHA(first) + " skipped: superseded by green " + shortSHA(latest),
-		"loop: pushed green " + shortSHA(latest),
+		"loop: push of after-post-gate " + shortSHA(first) + " skipped: superseded by green " + shortSHA(latest),
+		"loop: pushed after-post-gate " + shortSHA(latest),
 	} {
 		if got := strings.Count(l.reported(), line); got != 1 {
 			t.Errorf("want one %q, got %d: %s", line, got, l.reported())
@@ -160,7 +160,7 @@ func TestGreenPushReportsCoalescedAdvance(t *testing.T) {
 	// A push turn can also find that another publisher already advanced the remote.
 	l.afterGreen(ctx, latest)
 	waitAction(t, &l.pushAction)
-	if got := strings.Count(l.reported(), "loop: push of green "+shortSHA(latest)+" skipped: remote already holds the green commit"); got != 1 {
+	if got := strings.Count(l.reported(), "loop: push of after-post-gate "+shortSHA(latest)+" skipped: remote already holds the green commit"); got != 1 {
 		t.Errorf("want one already-published outcome, got %d: %s", got, l.reported())
 	}
 }

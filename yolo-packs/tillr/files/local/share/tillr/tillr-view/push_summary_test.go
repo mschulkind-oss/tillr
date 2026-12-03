@@ -20,15 +20,15 @@ func TestPushSummaryText(t *testing.T) {
 	}{
 		{"nil", nil, ""},
 		{"no events", &pushSummary{What: "none"}, ""},
-		{"idle zero", &pushSummary{What: "green", UnpublishedGreenCount: &zero, UnpublishedMainCount: &zero}, ""},
+		{"idle zero", &pushSummary{What: "after-post-gate", UnpublishedGreenCount: &zero, UnpublishedMainCount: &zero}, ""},
 		{"push-ok zero", &pushSummary{What: "tip", StateKind: "push-ok", UnpublishedGreenCount: &zero, UnpublishedMainCount: &zero}, ""},
-		{"green held", &pushSummary{What: "green", Remote: "origin", Ref: "main", UnpublishedGreenCount: &three, UnpublishedMainCount: &nine, StateKind: "push-failed", Mover: "operator; x", Since: "T"},
+		{"after-post-gate held", &pushSummary{What: "after-post-gate", Remote: "origin", Ref: "main", UnpublishedGreenCount: &three, UnpublishedMainCount: &nine, StateKind: "push-failed", Mover: "operator; x", Since: "T"},
 			"push: 3 proven of 9 total commit(s) unpublished to origin/main — push-failed; waits on operator; x since T"},
 		{"tip held", &pushSummary{What: "tip", Remote: "origin", Ref: "main", UnpublishedGreenCount: &three, UnpublishedMainCount: &nine, StateKind: "push-failed", Mover: "operator; x", Since: "T"},
 			"push: 3 proven of 9 total commit(s) unpublished to origin/main — push-failed; waits on operator; x since T"},
 		{"tip unproven", &pushSummary{What: "tip", UnpublishedGreenCount: &zero, UnpublishedMainCount: &three},
 			"push: 0 proven of 3 total commit(s) unpublished"},
-		{"held null counts", &pushSummary{What: "green", StateKind: "push-failed"},
+		{"held null counts", &pushSummary{What: "after-post-gate", StateKind: "push-failed"},
 			"push: unknown proven of unknown total commit(s) unpublished — push-failed"},
 	}
 	for _, tc := range cases {
@@ -41,7 +41,7 @@ func TestPushSummaryText(t *testing.T) {
 }
 
 func TestReadPushSummaryCountsFromRefs(t *testing.T) {
-	for _, what := range []string{"green", "tip"} {
+	for _, what := range []string{"after-post-gate", "after-land", "tip"} {
 		t.Run(what, func(t *testing.T) {
 			h := newServeHarness(t)
 			repo := t.TempDir()
@@ -120,14 +120,14 @@ func TestSnapshotEndpointIncludesPushSummary(t *testing.T) {
 		h := newServeHarness(t)
 		h.exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES
  (1700000001000,'drain.post-landing-action','landing','old','{"action":"push","what":"tip","kind":"push-failed","detail":"old failure","remote":"origin","ref":"main"}'),
- (1700000000000,'drain.post-landing-action','landing','x','{"action":"push","what":"green","kind":"push-remote-declined","detail":"policy","remote":"fixture-no-published-ref","ref":"refs/heads/main"}')`)
+ (1700000000000,'drain.post-landing-action','landing','x','{"action":"push","what":"after-post-gate","kind":"push-remote-declined","detail":"policy","remote":"fixture-no-published-ref","ref":"refs/heads/main"}')`)
 		code, env, raw := h.get("/api/v1/snapshot")
 		if code != 200 {
 			t.Fatalf("status = %d: %s", code, raw)
 		}
 		data, _ := env["data"].(map[string]any)
 		push, _ := data["push"].(map[string]any)
-		if push == nil || push["what"] != "green" || push["state_kind"] != "push-remote-declined" || push["detail"] != "policy" ||
+		if push == nil || push["what"] != "after-post-gate" || push["state_kind"] != "push-remote-declined" || push["detail"] != "policy" ||
 			push["remote"] != "fixture-no-published-ref" || push["ref"] != "main" || push["since"] != "2023-11-14T22:13:20Z" {
 			t.Fatalf("snapshot push = %+v (%s)", push, raw)
 		}

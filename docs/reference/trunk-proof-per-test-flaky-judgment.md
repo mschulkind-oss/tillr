@@ -189,12 +189,12 @@ Under [`OQ-TPF1`](#OQ-TPF1) and [`D-TPF11`](#D-TPF11), `.tillr.toml` accepts a b
 
 ```toml
 [push]
-what = "green"
+what = "after-post-gate"
 hold_while_disabled = false
 ```
 
 - Parsed in [`tools/tillr/settings/settings.go`](../../tools/tillr/settings/settings.go): defaults to `false`, rejects non-boolean values, and appears in `StartupLine()` as `push.hold_while_disabled=true` only when enabled.
-- Enforced in `pushGreenOnce` / `disabledHold` ([`tools/tillr-drain/drain/remote_sync.go`](../../tools/tillr-drain/drain/remote_sync.go)): covers both the loop's push and the `push` face for `what = "green"` only. When enabled, if `[gate] disabled_tests` at the proved commit is non-empty or cannot be read, the push is refused, `afterGreen` records push event kind `push-held-disabled`, the status line reports the hold and count, and `refs/tillr/green` and lane bases still advance.
+- Enforced in `pushGreenOnce` / `disabledHold` ([`tools/tillr-drain/drain/remote_sync.go`](../../tools/tillr-drain/drain/remote_sync.go)): covers both the loop's push and the `push` face for `what = "after-post-gate"` only. When enabled, if `[gate] disabled_tests` at the proved commit is non-empty or cannot be read, the push is refused, `afterGreen` records push event kind `push-held-disabled`, the status line reports the hold and count, and `refs/tillr/green` and lane bases still advance.
 
 ---
 
@@ -244,4 +244,4 @@ Only [`OQ-TPF1`](#OQ-TPF1), [`OQ-TPF2`](#OQ-TPF2), and [`OQ-TPF3`](#OQ-TPF3) are
 | <a id="D-TPF8"></a>`D-TPF8` | **Designer's decision; the owner may overturn this.** Dispatch repair jobs at rank `000` / `repair` priority; expose disabled counts and selectors in `HeavyStatus`, `heavyStatusLine`, `reportHeavyRun`, `tillr-view status`, `GET /api/v1/disabled-tests`, and `TrunkView.tsx` with git-derived age and open-item coverage or `uncovered`. | 2026-11-30, designer | Built (`bfbf21bb`, `06bf3ab4`, `0a44b113`) |
 | <a id="D-TPF9"></a>`D-TPF9` | **Designer's decision; the owner may overturn this.** Land one list-only commit on the trunk tip via `tools/tillr-land` under the landing identity with `chore(gate): disable tests that failed the trunk proof of <short-sha>`, `Tillr-Disabled-By: trunk-proof <full-sha>`, and `disable-main-<sha12>`; move `refs/tillr/green` to the proved commit without waiting for the list commit. | 2026-11-28, designer | Built (`dab3f7ed`, `bfbf21bb`) |
 | <a id="D-TPF10"></a>`D-TPF10` | **Designer's decision; the owner may overturn this.** Store the list in `[gate] disabled_tests` (default `tillr-disabled-tests.json`; here `tools/gate/disabled-tests.json`), validate it with the `disabled-tests` tree check, migrate legacy store markers once and retire `<results-store>/disabled/`, skip whole-check entries in `tillr-gate`, scope direct `go test` exclusion per package via `tillr-gate disabled-args` in `.justfile`, and union worktree + trunk-tip lists in `tillr-gate go-affected` (including `ComputePackageVerdictDigest`). | 2026-11-30, designer | Built (`a0be587c`, `78706478`, `0a44b113`, `fc7c53e0`) |
-| <a id="D-TPF11"></a>`D-TPF11` | **Designer's decision; the owner may overturn this.** `tillr item sync` reads `[gate] disabled_tests` at `HEAD` and queues one `repair-disabled-<hash12>` job per sync for all uncovered selectors; `[push] hold_while_disabled` (default `false`) holds only the `what = "green"` push while the proved commit's list is non-empty or unreadable. | 2026-11-30, designer | Built (`7834fc87`, `3c457924`) |
+| <a id="D-TPF11"></a>`D-TPF11` | **Designer's decision; the owner may overturn this.** `tillr item sync` reads `[gate] disabled_tests` at `HEAD` and queues one `repair-disabled-<hash12>` job per sync for all uncovered selectors; `[push] hold_while_disabled` (default `false`) holds only the `what = "after-post-gate"` push while the proved commit's list is non-empty or unreadable. | 2026-11-30, designer | Built (`7834fc87`, `3c457924`) |

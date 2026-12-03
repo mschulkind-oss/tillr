@@ -155,7 +155,7 @@ command = [%q]
 	// Advance published_ref and wake via recordPush.
 	tip2 := heavyCommit(t, root, "next-published")
 	heavyGit(t, root, "update-ref", "refs/tillr/published/origin/main", tip2)
-	if _, err := h.l.recordPush(ctx, settings.PushGreen, tip2, nil); err != nil {
+	if _, err := h.l.recordPush(ctx, settings.PushAfterPostGate, tip2, nil); err != nil {
 		t.Fatalf("recordPush: %v", err)
 	}
 	waitForDrainCondition(t, "ci-watch woken by recordPush", func() bool {

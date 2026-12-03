@@ -358,17 +358,19 @@ type Roll struct {
 	PauseTimeoutSeconds int64
 }
 
-// Push modes: what the loop pushes, and so when. "none" pushes nothing; "tip" pushes the
-// trunk tip after each landing, proven or not; "green" pushes the green pointer's commit
-// when the pointer advances, so the remote never receives a commit the proof has not passed.
+// Push modes: what the loop pushes, and so when. "none" pushes nothing; "after-land"
+// (and existing "tip" / legacy after_landing = true) pushes the trunk tip after each
+// landing; "after-post-gate" pushes the green pointer's commit after a heavy post-gate
+// run passes, so the remote never receives a commit the proof has not passed.
 const (
-	PushNone  = "none"
-	PushTip   = "tip"
-	PushGreen = "green"
+	PushNone          = "none"
+	PushTip           = "tip"
+	PushAfterLand     = "after-land"
+	PushAfterPostGate = "after-post-gate"
 )
 
-// Push names what to push and where. What is one of PushNone, PushTip and PushGreen.
-// The legacy key after_landing = true reads as PushTip.
+// Push names what to push and where. What is one of PushNone, PushAfterLand,
+// PushAfterPostGate, and PushTip. The legacy key after_landing = true reads as PushTip.
 type Push struct {
 	What   string
 	Remote string
@@ -906,8 +908,8 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 				s.Push.HoldWhileDisabled = flag
 			case "push.what":
 				str, ok := value.(string)
-				if !ok || (str != PushNone && str != PushTip && str != PushGreen) {
-					return Settings{}, refuse(full, `"none", "tip" or "green"`)
+				if !ok || (str != PushNone && str != PushTip && str != PushAfterLand && str != PushAfterPostGate) {
+					return Settings{}, refuse(full, `"none", "after-land", "after-post-gate" or "tip"`)
 				}
 				s.Push.What = str
 				whatSet = true

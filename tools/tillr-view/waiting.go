@@ -29,6 +29,7 @@ import (
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/docquestions"
 	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
@@ -1920,9 +1921,9 @@ func appendPostLandingWaiting(r *store.Reader, out []waitingRow) ([]waitingRow, 
 			why = "running build is behind the trunk"
 		}
 		mover := "the next relevant landing"
-		if what == "green" {
-			why = "push of the green commit failed"
-			mover = "the next green advance"
+		if what == settings.PushAfterPostGate {
+			why = "push of the proved commit failed"
+			mover = "the next heavy post-gate pass"
 		}
 		out = append(out, waitingRow{Observation: "post-landing:" + action, Class: "waits on work", Where: action,
 			Why: why + " at " + tip + ": " + strings.Join(strings.Fields(detail), " "), Mover: mover, Since: "—", ClassSource: "store"})

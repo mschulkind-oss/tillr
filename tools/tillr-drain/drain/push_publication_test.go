@@ -54,7 +54,7 @@ func TestPushGreenRecordsForwardFetchBeforeRewind(t *testing.T) {
 }
 
 func TestPushRecordsForwardFetchDespiteServerDecline(t *testing.T) {
-	for _, mode := range []string{settings.PushTip, settings.PushGreen} {
+	for _, mode := range []string{settings.PushTip, settings.PushAfterLand, settings.PushAfterPostGate} {
 		t.Run(mode, func(t *testing.T) {
 			checkPublicationAfterPushFailure(t, mode, "pre-receive", pushKindRemoteDeclined)
 		})
@@ -89,7 +89,7 @@ func checkPublicationAfterPushFailure(t *testing.T, mode, hookName, kind string)
 	}
 	hook := pushTestHook(t, hookRoot, hookName, "declined for test")
 	var err error
-	if mode == settings.PushGreen {
+	if mode == settings.PushAfterPostGate {
 		_, err = pushGreen(ctx, root, settings.Push{})
 	} else {
 		err = pushTrunk(ctx, root, settings.Push{})

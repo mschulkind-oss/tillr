@@ -127,7 +127,7 @@ func TestPushFaceJSONAndRecordsEvent(t *testing.T) {
 }
 
 func TestPushFaceNoPublicationStillRecordsOutcome(t *testing.T) {
-	for _, mode := range []string{"none", "green"} {
+	for _, mode := range []string{"none", "after-post-gate"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newPushFixture(t, mode)
 			f.checkJSON(t, "push-ok", mode, "", "", 1)
@@ -139,10 +139,10 @@ func TestPushFaceNoPublicationStillRecordsOutcome(t *testing.T) {
 }
 
 func TestPushFaceGreenModePublishesParkedGreenAndAdvancesPublishedRef(t *testing.T) {
-	f := newPushFixture(t, "green")
+	f := newPushFixture(t, "after-post-gate")
 	pushGit(t, f.repo, "update-ref", drain.GreenRef, f.first)
-	f.checkJSON(t, "push-ok", "green", f.first, "", 1)
-	f.checkJSON(t, "push-ok", "green", f.first, "", 2) // already published
+	f.checkJSON(t, "push-ok", "after-post-gate", f.first, "", 1)
+	f.checkJSON(t, "push-ok", "after-post-gate", f.first, "", 2) // already published
 	for repo, ref := range map[string]string{f.remote: "refs/heads/" + drain.TrunkRef, f.repo: "refs/tillr/published/origin/" + drain.TrunkRef} {
 		if got := pushGit(t, repo, "rev-parse", ref); got != f.first {
 			t.Fatalf("%s = %s, want green %s", ref, got, f.first)
@@ -151,9 +151,9 @@ func TestPushFaceGreenModePublishesParkedGreenAndAdvancesPublishedRef(t *testing
 }
 
 func TestPushFaceProofHoldWithOldGreenAlreadyPublished(t *testing.T) {
-	f := newPushFixture(t, "green")
+	f := newPushFixture(t, "after-post-gate")
 	pushGit(t, f.repo, "update-ref", drain.GreenRef, f.base)
-	f.append(t, "drain.post-landing-action", "landing", f.base, fmt.Sprintf(`{"action":"push","kind":"remote-sync-proving","what":"green","remote":"origin","ref":"refs/heads/%s","rebased_tip":%q}`, drain.TrunkRef, f.tip))
+	f.append(t, "drain.post-landing-action", "landing", f.base, fmt.Sprintf(`{"action":"push","kind":"remote-sync-proving","what":"after-post-gate","remote":"origin","ref":"refs/heads/%s","rebased_tip":%q}`, drain.TrunkRef, f.tip))
 	// Any push would execute the local hook, even if no ref update reached the remote.
 	hook := filepath.Join(f.repo, ".git", "hooks", "pre-push")
 	if err := os.WriteFile(hook, []byte("#!/bin/sh\ntouch attempted-push\n"), 0o755); err != nil {
@@ -163,7 +163,7 @@ func TestPushFaceProofHoldWithOldGreenAlreadyPublished(t *testing.T) {
 	if code == 0 || !strings.Contains(string(out), "remote-sync-proving") || !strings.Contains(string(out), "the heavy runner") {
 		t.Fatalf("push exited %d: %s", code, out)
 	}
-	f.checkJSON(t, "remote-sync-proving", "green", f.base, "the heavy runner", 3)
+	f.checkJSON(t, "remote-sync-proving", "after-post-gate", f.base, "the heavy runner", 3)
 	if _, err := os.Stat(filepath.Join(f.repo, "attempted-push")); !os.IsNotExist(err) {
 		t.Fatalf("push ran while proof held: %v", err)
 	}

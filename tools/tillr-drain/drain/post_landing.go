@@ -200,7 +200,7 @@ func (l *Loop) afterLandingCandidate(ctx context.Context, candidate Candidate, t
 	}
 	postLanding := l.postLandingSettings()
 	if candidate.BaseRef == "" {
-		if p := postLanding.Push; p.What == settings.PushTip {
+		if p := postLanding.Push; p.What == settings.PushTip || p.What == settings.PushAfterLand {
 			l.submitTipPush(ctx, p, tip)
 		}
 	}
@@ -346,9 +346,13 @@ func (l *Loop) fileRestartRequest(ctx context.Context, role string) error {
 }
 
 func (l *Loop) submitTipPush(ctx context.Context, p settings.Push, tip string) {
+	what := p.What
+	if what == "" {
+		what = settings.PushAfterLand
+	}
 	l.pushAction.submit(tip, func(tip string) {
 		_, err := l.pushTipOnce(ctx, p)
-		l.recordPush(ctx, settings.PushTip, tip, err)
+		l.recordPush(ctx, what, tip, err)
 	})
 }
 
@@ -368,24 +372,24 @@ func (l *Loop) reportRollFailure(tip, what string, failure error) {
 // A restart waiting on this proof must go before new gates and proofs. Starting
 // a push here would defer the restart and let those gates start in the old image.
 func (l *Loop) offerGreenAdvance(ctx context.Context, tip string) {
-	if l.postLandingSettings().Push.What != settings.PushGreen {
-		l.reportf("loop: push of green %s skipped: [push] what is not green\n", shortSHA(tip))
+	if l.postLandingSettings().Push.What != settings.PushAfterPostGate {
+		l.reportf("loop: push of %s %s skipped: [push] what is not %s\n", settings.PushAfterPostGate, shortSHA(tip), settings.PushAfterPostGate)
 		return
 	}
 	stop, err := l.restartStopsNextHeavyProof(ctx)
 	if err != nil {
-		l.reportf("loop: push of green %s skipped: could not check restart: %s\n", shortSHA(tip), strings.Join(strings.Fields(err.Error()), " "))
+		l.reportf("loop: push of %s %s skipped: could not check restart: %s\n", settings.PushAfterPostGate, shortSHA(tip), strings.Join(strings.Fields(err.Error()), " "))
 		return
 	}
 	if stop {
-		l.reportf("loop: push of green %s deferred to the replacement loop\n", shortSHA(tip))
+		l.reportf("loop: push of %s %s deferred to the replacement loop\n", settings.PushAfterPostGate, shortSHA(tip))
 		return
 	}
 	l.afterGreen(context.WithoutCancel(ctx), tip)
 }
 
 func (l *Loop) offerStartupGreen(ctx context.Context) {
-	if l.postLandingSettings().Push.What != settings.PushGreen || l.greenPushAtStart.Load() {
+	if l.postLandingSettings().Push.What != settings.PushAfterPostGate || l.greenPushAtStart.Load() {
 		return
 	}
 	// A pass can continue with a restart still pending behind an active proof.
@@ -413,7 +417,7 @@ func isGreenAdvance(trigger string) bool {
 // catches up.
 func (l *Loop) afterGreen(ctx context.Context, advanced string) {
 	p := l.postLandingSettings().Push
-	if p.What != settings.PushGreen {
+	if p.What != settings.PushAfterPostGate {
 		return
 	}
 	replaced := l.pushAction.submit(advanced, func(trigger string) {
@@ -425,15 +429,15 @@ func (l *Loop) afterGreen(ctx context.Context, advanced string) {
 		if isGreenAdvance(trigger) {
 			switch {
 			case green != "" && green != trigger:
-				l.reportf("loop: push of green %s skipped: pointer now at %s\n", shortSHA(trigger), shortSHA(green))
+				l.reportf("loop: push of %s %s skipped: pointer now at %s\n", settings.PushAfterPostGate, shortSHA(trigger), shortSHA(green))
 			case green == "" && err == nil:
-				l.reportf("loop: push of green %s skipped: green pointer is absent\n", shortSHA(trigger))
+				l.reportf("loop: push of %s %s skipped: green pointer is absent\n", settings.PushAfterPostGate, shortSHA(trigger))
 			case green == "" && err != nil:
 				green = trigger
 			}
 		}
 		if green != "" || err != nil {
-			l.recordPush(ctx, settings.PushGreen, green, err)
+			l.recordPush(ctx, settings.PushAfterPostGate, green, err)
 		}
 	})
 	if isGreenAdvance(replaced) && replaced != advanced {
@@ -441,7 +445,7 @@ func (l *Loop) afterGreen(ctx context.Context, advanced string) {
 		if isGreenAdvance(advanced) {
 			reason = "superseded by green " + shortSHA(advanced)
 		}
-		l.reportf("loop: push of green %s skipped: %s\n", shortSHA(replaced), reason)
+		l.reportf("loop: push of %s %s skipped: %s\n", settings.PushAfterPostGate, shortSHA(replaced), reason)
 	}
 }
 
@@ -592,7 +596,7 @@ func (l *Loop) recordPush(ctx context.Context, what, tip string, failure error) 
 		kind, state = l.classifyPushFailure(ctx, failure)
 	}
 	retry := "retried at the next landing"
-	if what == settings.PushGreen {
+	if what == settings.PushAfterPostGate {
 		retry = "retried at the next green advance"
 	}
 	if kind == pushKindProving {

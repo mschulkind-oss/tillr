@@ -304,7 +304,7 @@ func TestPostLandingPushGreen(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	l.cfg.PostLanding.Push.What = settings.PushGreen
+	l.cfg.PostLanding.Push.What = settings.PushAfterPostGate
 	remoteTip := func() string { return git("--git-dir="+remote, "rev-parse", "refs/heads/"+TrunkRef) }
 	initial := remoteTip()
 	pushes := func() int {
@@ -331,7 +331,7 @@ func TestPostLandingPushGreen(t *testing.T) {
 	if d, ok := lastPushDetail(t, l, proved); !ok || d != "" {
 		t.Fatalf("success recorded %q, %v", d, ok)
 	}
-	if !strings.Contains(l.reported(), "loop: pushed green "+proved[:12]) {
+	if !strings.Contains(l.reported(), "loop: pushed after-post-gate "+proved[:12]) {
 		t.Fatalf("loop log lacks the push line: %q", l.reported())
 	}
 
@@ -354,7 +354,7 @@ func TestPostLandingPushGreen(t *testing.T) {
 	if d, _ := lastPushDetail(t, l, second); !strings.Contains(d, "fixture rejected push") || remoteTip() != proved {
 		t.Fatalf("refusal detail = %q, remote %s", d, remoteTip())
 	}
-	if !strings.Contains(l.reported(), "loop: push of green "+second[:12]+" failed") || !strings.Contains(l.reported(), "retried at the next green advance") {
+	if !strings.Contains(l.reported(), "loop: push of after-post-gate "+second[:12]+" failed") || !strings.Contains(l.reported(), "retried at the next green advance") {
 		t.Fatalf("loop log lacks the failure line: %q", l.reported())
 	}
 	if err := os.Remove(filepath.Join(l.cfg.Root, "refuse")); err != nil {
@@ -388,7 +388,7 @@ func TestPostLandingPushGreenNeverForces(t *testing.T) {
 	git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "diverged-green")
 	green := git("rev-parse", "HEAD")
 	git("update-ref", GreenRef, green)
-	l.cfg.PostLanding.Push.What = settings.PushGreen
+	l.cfg.PostLanding.Push.What = settings.PushAfterPostGate
 	l.afterGreen(context.Background(), green)
 	waitAction(t, &l.pushAction)
 	if got := git("--git-dir="+remote, "rev-parse", "refs/heads/"+TrunkRef); got != ahead {
@@ -403,18 +403,37 @@ func TestPostLandingPushGreenNeverForces(t *testing.T) {
 func TestAfterGreenNeedsGreenMode(t *testing.T) {
 	l, git, commit := actionFixture(t)
 	git("remote", "add", "origin", t.TempDir())
-	for _, what := range []string{settings.PushNone, settings.PushTip} {
+	for _, what := range []string{settings.PushNone, settings.PushTip, settings.PushAfterLand} {
 		l.cfg.PostLanding.Push.What = what
 		l.afterGreen(context.Background(), commit("x-"+what))
 		if l.pushAction.busy() {
 			t.Fatalf("what=%s pushed on a green advance", what)
 		}
 	}
-	l.cfg.PostLanding.Push.What = settings.PushGreen
+	l.cfg.PostLanding.Push.What = settings.PushAfterPostGate
 	l.afterGreen(context.Background(), git("rev-parse", "HEAD"))
 	waitAction(t, &l.pushAction)
 	if d, ok := lastPushDetail(t, l, git("rev-parse", "HEAD")); ok && d != "" {
 		t.Fatalf("no pointer must not be a failure: %q", d)
+	}
+}
+
+func TestPostLandingPushAfterLand(t *testing.T) {
+	l, git, commit := actionFixture(t)
+	remote := filepath.Join(t.TempDir(), "upstream.git")
+	git("init", "--bare", remote)
+	git("remote", "add", "origin", remote)
+	git("push", "-u", "origin", TrunkRef)
+	ctx := context.Background()
+	l.cfg.PostLanding.Push.What = settings.PushAfterLand
+	tip := commit("landed")
+	l.afterLanding(ctx, tip)
+	waitAction(t, &l.pushAction)
+	if got := git("--git-dir="+remote, "rev-parse", "refs/heads/"+TrunkRef); got != tip {
+		t.Fatalf("remote = %s, want %s", got, tip)
+	}
+	if !strings.Contains(l.reported(), "loop: pushed after-land "+tip[:12]) {
+		t.Fatalf("loop log lacks the after-land push line: %q", l.reported())
 	}
 }
 

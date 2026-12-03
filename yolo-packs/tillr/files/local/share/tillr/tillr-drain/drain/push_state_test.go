@@ -114,8 +114,8 @@ func TestGreenProofHoldReadsRefsAndReplayFacts(t *testing.T) {
 	// A newer replay fact off main and a newer success event cannot mask a
 	// recorded replay that is still on main and ahead of green.
 	offMain := &pushStateError{kind: pushKindProving, rebasedTip: p.local[2]}
-	p.l.recordPushState(ctx, settings.PushGreen, green, pushKindProving, offMain, offMain)
-	p.l.recordPushState(ctx, settings.PushGreen, green, pushKindOK, nil, nil)
+	p.l.recordPushState(ctx, settings.PushAfterPostGate, green, pushKindProving, offMain, offMain)
+	p.l.recordPushState(ctx, settings.PushAfterPostGate, green, pushKindOK, nil, nil)
 	checkHold(rebased)
 
 	// Green can prove the rebased tip without catching up to main. The
@@ -189,8 +189,9 @@ func TestPushStopsOnStraightBackwardRemoteRewrite(t *testing.T) {
 		pointer    bool
 	}{
 		{"published/tip", settings.PushTip, true},
+		{"published/after-land", settings.PushAfterLand, true},
 		{"tracking-only/tip", settings.PushTip, false},
-		{"tracking-only/green-at-old-tip", settings.PushGreen, false},
+		{"tracking-only/after-post-gate-at-old-tip", settings.PushAfterPostGate, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := newPushFixture(t)
@@ -218,7 +219,7 @@ func TestPushStopsOnStraightBackwardRemoteRewrite(t *testing.T) {
 			remoteBefore := runGit(t, p.remote, "show-ref")
 			// The next attempt must still use the same baseline, even without a pointer.
 			for attempt := 0; attempt < 2; attempt++ {
-				if tc.what == settings.PushGreen {
+				if tc.what == settings.PushAfterPostGate {
 					green, err := pushGreen(ctx, root, settings.Push{})
 					p.l.recordPush(ctx, tc.what, green, err)
 				} else {

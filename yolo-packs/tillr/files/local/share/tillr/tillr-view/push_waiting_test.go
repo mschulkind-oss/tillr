@@ -29,9 +29,9 @@ func TestWaitingStructuredPushStates(t *testing.T) {
 	h := newServeHarness(t)
 	const R = "rrrrrrrrrrrrrrrrrrrr"
 	cases := []struct{ name, payload, tip, class, mover, why, since string }{
-		{"proving", `{"action":"push","what":"green","kind":"remote-sync-proving","detail":"rebased 2 local commit(s) onto remote rrrrrrrrrrrr at tttttttttttt; awaiting heavy proof before pushing\nmore","remote":"origin","ref":"main","remote_tip":"` + R + `","since_ts":"2026-11-20T10:00:00Z","unpublished_green_count":1}`,
+		{"proving", `{"action":"push","what":"after-post-gate","kind":"remote-sync-proving","detail":"rebased 2 local commit(s) onto remote rrrrrrrrrrrr at tttttttttttt; awaiting heavy proof before pushing\nmore","remote":"origin","ref":"main","remote_tip":"` + R + `","since_ts":"2026-11-20T10:00:00Z","unpublished_green_count":1}`,
 			"ttttttttttttttttttttt", "waits on work", "the heavy runner; prove rebased tip tttttttttttt before pushing", "rebased 2 local commit(s) onto remote rrrrrrrrrrrr at tttttttttttt; awaiting heavy proof before pushing; 1 proven commit(s) unpublished", "2026-11-20T10:00:00Z"},
-		{"proving names rebased tip", `{"action":"push","what":"green","kind":"remote-sync-proving","detail":"d","remote":"origin","ref":"main","rebased_tip":"bbbbbbbbbbbbbbbbbb"}`,
+		{"proving names rebased tip", `{"action":"push","what":"after-post-gate","kind":"remote-sync-proving","detail":"d","remote":"origin","ref":"main","rebased_tip":"bbbbbbbbbbbbbbbbbb"}`,
 			"ttt", "waits on work", "the heavy runner; prove rebased tip bbbbbbbbbbbb before pushing", "d", ""},
 		{"counts both", `{"action":"push","kind":"remote-sync-conflict","detail":"d","remote":"origin","ref":"main","remote_tip":"` + R + `","unpublished_green_count":2,"unpublished_main_count":5}`,
 			"t", "waits on work", "sync-remote-rrrrrrrrrrrr; resolve rebase conflict onto origin/main (rrrrrrrrrrrr)", "d; 2 proven / 5 total local commit(s) unpublished", ""},

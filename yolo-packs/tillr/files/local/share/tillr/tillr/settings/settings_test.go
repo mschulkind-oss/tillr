@@ -48,7 +48,7 @@ paths = ["tools/tillr*/", "config/tillr/"]
 command = "just tillr-roll --no-request"
 pause_timeout_seconds = 45
 [push]
-what = "green"
+what = "after-post-gate"
 remote = "origin"
 ref = "refs/heads/main"
 [candidate_size]
@@ -65,7 +65,7 @@ added_line_limit = 900
 	want = settings.Settings{
 		Trunk:         settings.Trunk{Branch: settings.DefaultTrunkBranch},
 		Roll:          settings.Roll{Paths: []string{"tools/tillr*/", "config/tillr/"}, Command: "just tillr-roll --no-request", PauseTimeoutSeconds: 45},
-		Push:          settings.Push{What: "green", Remote: "origin", Ref: "refs/heads/main"},
+		Push:          settings.Push{What: "after-post-gate", Remote: "origin", Ref: "refs/heads/main"},
 		CandidateSize: settings.CandidateSizeLimits{FileLimit: 42, AddedLineLimit: 900},
 		Mechanic:      settings.DefaultMechanicSettings(),
 		OutsideWork:   settings.DefaultOutsideWorkSettings(),
@@ -97,9 +97,10 @@ func TestRefusalsNameFileKeyAndExpectation(t *testing.T) {
 		{"[roll]\npause_timeout_seconds = 0", "roll.pause_timeout_seconds", "positive integer"},
 		{"[roll]\npause_timeout_seconds = -1", "roll.pause_timeout_seconds", "positive integer"},
 		{"[push]\nafter_landing = 'true'", "push.after_landing", "boolean"},
-		{"[push]\nwhat = 'main'", "push.what", "green"},
-		{"[push]\nwhat = true", "push.what", "green"},
-		{"[push]\nwhat = 'green'\nafter_landing = true", "push.after_landing", "push.what"},
+		{"[push]\nwhat = 'main'", "push.what", "after-post-gate"},
+		{"[push]\nwhat = 'green'", "push.what", "after-post-gate"},
+		{"[push]\nwhat = true", "push.what", "after-post-gate"},
+		{"[push]\nwhat = 'after-post-gate'\nafter_landing = true", "push.after_landing", "push.what"},
 		{"[push]\nremote = false", "push.remote", "string"},
 		{"[push]\nref = 1", "push.ref", "string"},
 		{"[roll.extra]\nx = 1", "roll.extra", "command"},
@@ -172,13 +173,14 @@ func TestMalformedOrUnreadableFileIsNotDefaults(t *testing.T) {
 
 func TestPushWhatSpellings(t *testing.T) {
 	for body, want := range map[string]string{
-		"":                              "none",
-		"[push]\nremote = 'o'":          "none",
-		"[push]\nafter_landing = false": "none",
-		"[push]\nafter_landing = true":  "tip",
-		"[push]\nwhat = 'tip'":          "tip",
-		"[push]\nwhat = 'green'":        "green",
-		"[push]\nwhat = 'none'":         "none",
+		"":                                 "none",
+		"[push]\nremote = 'o'":             "none",
+		"[push]\nafter_landing = false":    "none",
+		"[push]\nafter_landing = true":     "tip",
+		"[push]\nwhat = 'tip'":             "tip",
+		"[push]\nwhat = 'after-land'":      "after-land",
+		"[push]\nwhat = 'after-post-gate'": "after-post-gate",
+		"[push]\nwhat = 'none'":            "none",
 	} {
 		dir := root(t)
 		if err := os.WriteFile(filepath.Join(dir, ".tillr.toml"), []byte(body), 0644); err != nil {
@@ -440,10 +442,10 @@ func TestDrainProfiles(t *testing.T) {
 func TestPushHoldWhileDisabled(t *testing.T) {
 	for body, want := range map[string]bool{
 		"":                                    false,
-		"[push]\nwhat = 'green'":              false,
+		"[push]\nwhat = 'after-post-gate'":    false,
 		"[push]\nhold_while_disabled = false": false,
 		"[push]\nhold_while_disabled = true":  true,
-		"[push]\nwhat = 'green'\nhold_while_disabled = true": true,
+		"[push]\nwhat = 'after-post-gate'\nhold_while_disabled = true": true,
 	} {
 		dir := root(t)
 		if err := os.WriteFile(filepath.Join(dir, ".tillr.toml"), []byte(body), 0644); err != nil {

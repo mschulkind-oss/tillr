@@ -435,17 +435,17 @@ With `roll.command` set, three actions can follow a landing
 
 ### Pushing what the proof has passed
 
-With `push.what` set to `green` or `tip`, `pushDestination` resolves the remote
+With `push.what` set to `after-land`, `after-post-gate`, or `tip`, `pushDestination` resolves the remote
 and ref and the loop pushes with a timeout, never forced
 ([`D-RT8`](#why-its-this-way)):
 
-- **`green`** ([`D-RT10`](#why-its-this-way)). Landings push nothing.
+- **`after-post-gate`** ([`D-RT10`](#why-its-this-way)). Landings push nothing.
   `pushGreen` runs when the after-merge proof advances `refs/tillr/green`, and
   once at loop startup so a remote left behind catches up. It skips the network
   call when the remote-tracking branch already contains the green commit
   (`errAlreadyPublished`). The remote branch never receives an unproved trunk
   commit.
-- **`tip`.** Every trunk landing pushes the trunk (`pushTrunk`).
+- **`after-land`** (and existing **`tip`**). Every trunk landing pushes the trunk (`pushTrunk`).
 - **Hooks.** The push runs the repository's hooks. A `pre-push` hook that
   publishes fork patch branches publishes them at their current tips, even when
   the trunk push carries an older green commit.
@@ -607,7 +607,7 @@ read from `<store>.roll-alarm.json` instead.
 | Grace before killing a harness that cannot stop at a gap | `10s` | package `run` in `tools/tillr-run` |
 | Push timeout | `5m` | `pushTimeout`, package `drain` |
 | Keeper wait after a loop exit | `60` seconds, doubling to `1800`; reset after a `300`-second run | [`tools/tillr-drain/keep/keep.go`](../../tools/tillr-drain/keep/keep.go) |
-| This repository's push setting | `push.what = "green"` | [`.tillr.toml`](../../.tillr.toml) |
+| This repository's push setting | `push.what = "after-land"` | [`.tillr.toml`](../../.tillr.toml) |
 
 ---
 
@@ -626,7 +626,7 @@ read from `<store>.roll-alarm.json` instead.
 | D-RT7 | Repository automation is read from `.tillr.toml`, every default off and unknown keys refused *(owner ruling, 2026-11-15)* | Another repository must not inherit self-roll or push by accident, and a mistyped key must fail at startup. |
 | D-RT8 | Automatic push is optional, off by default, never forced, and never blocks the loop *(owner ruling, 2026-11-15)* | A network outage or a diverged upstream must show as a waiting row, not halt lanes or overwrite remote history. |
 | D-RT9 | A harness that cannot stop at a gap is terminated after a short grace on a pause, then resumed from its saved session or restarted from its transcript and worktree; the pi fork is patched to stop at a tool-call gap *(owner rulings, 2026-11-15 and 2026-11-18)* | An explicit pause stops every adapter promptly without losing worktree progress. |
-| D-RT10 | This repository sets `push.what = "green"`; `tip` stays available *(owner decision, 2026-11-18)* | With after-merge verification the trunk can briefly hold an unproved commit; pushing green advances the remote only to proved ones. |
+| D-RT10 | This repository sets `push.what = "after-land"`; `after-post-gate` (replacing `green`) and `tip` stay available *(owner decision, 2026-11-18; updated 2026-12-03 in [operating-rulings.md](./operating-rulings.md#23-edit-items-in-place-and-publish-only-proved-commits))* | Explicit modes `after-land` (push after every landing, with guarantee strength governed by pre-gate settings) and `after-post-gate` (push after a heavy post-gate run passes) replace the `green` spelling with no alias. |
 | D-RT11 | `.tillr.toml` defines `[gate] checks_dir` (default `"tools/gate/checks"`), validated as a clean repository-relative subdirectory outside `.git` with unknown keys, invalid paths and malformed `.tillr.toml` files refused under `D-RT7`, and reloaded in place on landing *(designer decision from an operator request, 2026-11-25; not an owner ruling, and the owner may overturn it; see [`D-UC23`](../design/tillr-utility-contracts.md#88-the-check-declarations-directory-is-configured-in-tillrtoml))* | A consumer repository that keeps its check declarations outside `tools/gate/checks` configures the path once for the fast gate, trunk proof, fixer gate and format check without per-invocation flags or silent fallbacks. |
 | <a id="D-RT12"></a>D-RT12 | When `tillr-drain loop` exits on `StopFault`, an in-flight detached candidate gate (`--tillr-gate-supervisor`) is released via `gate.detached.json` instead of stopped, keeps its candidate's lane leased, remains bounded without a wall-clock limit by `tillr-gate`'s finite check plan, 60-second silent-progress watchdog ([`D-GR15`](./gate.md#D-GR15)) and subreaper cleanup ([`D-GR17`](./gate.md#D-GR17)), and has its `gate.done.json` (or live `gate.face.json`) consumed by the next loop without running the gate again; `tillr-drain stop`, `SIGINT`/`SIGTERM` and unhanded `SIGKILL` still terminate and reap the gate tree *(designer decision from an operator request, 2026-11-30; not an owner ruling, and the owner may overturn it)* | A loop fault in unrelated machinery (such as nine busy-store loop exits observed in a consumer repository on 2026-11-26 that cancelled three gates in flight, one 62 minutes in, at ~100 gate-minutes lost) says nothing about the candidate being gated ([`D-GR2`](./gate.md#D-GR2), [Landing Principle §3](../design/landing-principles.md#3-gate-what-will-be-the-tip-once)), whereas an operator stop or `SIGKILL` must still bound every test process cleanly ([`D-RT4`](#why-its-this-way), [`D-GR17`](./gate.md#D-GR17)). |
 | <a id="OQ-TPS1"></a>[`OQ-TPS1`](#OQ-TPS1) | Build Option A — run the trunk proof in a detached `--tillr-heavy-proof` supervisor bound to `(OwnerPID, OwnerStartTicks)` and re-attached across `syscall.Exec` like `--tillr-gate-supervisor`, removing `restartProofActive()` from `gateRestartWith` *(owner ruling, 2026-11-27: `"A. let's see how it works in practice"`)* | Waiting for an in-process trunk proof held pending restarts, gate starts, and worker dispatches for 11–35 minutes per proof (`682.69 min` total pending-restart wall time on 2026-11-25) and provoked hand restarts that killed active proofs. Option A preserves [`D-RT3`](#why-its-this-way), [`D-RT4`](#why-its-this-way), [`D-RT6`](#why-its-this-way), [`D-GR2`](./gate.md#D-GR2), [`D-GR5`](./gate.md#D-GR5), [`D-GR15`](./gate.md#D-GR15), [`D-GR17`](./gate.md#D-GR17), and [`D-GR47`](./gate.md#D-GR47), rejecting headless survival across `tillr-drain stop` (Option B, which pulled against [`D-GR17`](./gate.md#D-GR17)), in-process per-check yields (Option C), and full-proof deferral (Option D / `D-RTP1`). |

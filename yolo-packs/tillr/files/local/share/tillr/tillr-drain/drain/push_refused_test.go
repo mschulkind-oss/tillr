@@ -35,7 +35,7 @@ func newPushFixture(t *testing.T) *pushFixture {
 	}
 	recordFixtureLandings(t, f.storePath, p.local...)
 	runGit(t, f.root, "update-ref", GreenRef, p.local[1])
-	l.cfg.PostLanding.Push.What = settings.PushGreen
+	l.cfg.PostLanding.Push.What = settings.PushAfterPostGate
 	return p
 }
 
@@ -125,7 +125,7 @@ func TestRefusedPushRebasesOntoTheMovedRemote(t *testing.T) {
 
 // A refused push files work without touching main; a gated repair makes it publishable.
 func TestRefusedPushConflictRepairsAndPublishes(t *testing.T) {
-	for _, mode := range []string{settings.PushGreen, settings.PushTip} {
+	for _, mode := range []string{settings.PushAfterPostGate, settings.PushAfterLand, settings.PushTip} {
 		t.Run(mode, func(t *testing.T) {
 			p := newPushFixture(t)
 			ctx := context.Background()
@@ -172,7 +172,7 @@ func TestRefusedPushConflictRepairsAndPublishes(t *testing.T) {
 				t.Fatalf("repair landing = %q, %v, %v; landed %d", tip, landed, err, result.Landed)
 			}
 			waitAction(t, &p.l.pushAction)
-			if mode == settings.PushGreen {
+			if mode == settings.PushAfterPostGate {
 				if ev := lastPushEvent(t, p.f); ev["kind"] != pushKindProving || ev["rebased_tip"] != tip {
 					t.Fatalf("repair did not wait for proof: %+v", ev)
 				}

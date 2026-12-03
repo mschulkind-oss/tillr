@@ -13,6 +13,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-land/land"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -166,7 +167,7 @@ func TestHeavyGreenAdvancePushesTheProvedCommitOnly(t *testing.T) {
 	}}
 	log := &strings.Builder{}
 	l := &Loop{gatePolicy: GatePolicy{LandingStrategy: "after-merge"}, cfg: LoopConfig{Root: root, Store: s.Path(), LaneRoot: scratchUnderDurable(t), Steps: steps, Now: time.Now, Report: log}}
-	l.cfg.PostLanding.Push.What = "green"
+	l.cfg.PostLanding.Push.What = settings.PushAfterPostGate
 	remoteTip := func() string { return heavyGit(t, root, "--git-dir="+remote, "rev-parse", "refs/heads/"+TrunkRef) }
 	redTip := heavyCommit(t, root, "red")
 	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
@@ -221,7 +222,7 @@ func TestHandMadeTrunkCommitStillProvesGreen(t *testing.T) {
 		gatePolicy: GatePolicy{LandingStrategy: "after-merge"},
 		cfg:        LoopConfig{Root: root, Store: s.Path(), LaneRoot: scratchUnderDurable(t), Steps: steps, Now: time.Now, Report: log},
 	}
-	l.cfg.PostLanding.Push.What = "green"
+	l.cfg.PostLanding.Push.What = settings.PushAfterPostGate
 	remoteTip := func() string { return heavyGit(t, root, "--git-dir="+remote, "rev-parse", "refs/heads/"+TrunkRef) }
 	unrecordedEvents := func() []string {
 		t.Helper()
@@ -436,7 +437,7 @@ func TestForkPinCommitNotRecordedAsHandMade(t *testing.T) {
 		gatePolicy: GatePolicy{LandingStrategy: "after-merge"},
 		cfg:        LoopConfig{Root: root, Store: s.Path(), LaneRoot: scratchUnderDurable(t), Steps: steps, Now: time.Now, Report: log},
 	}
-	l.cfg.PostLanding.Push.What = "green"
+	l.cfg.PostLanding.Push.What = settings.PushAfterPostGate
 	unrecordedEvents := func() []string {
 		t.Helper()
 		var commits []string

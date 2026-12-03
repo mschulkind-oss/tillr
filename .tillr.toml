@@ -17,8 +17,8 @@ command = "just tillr-roll --no-request"
 pause_timeout_seconds = 120
 
 [push]
-# Pushes the proved green commit at loop startup and when the pointer advances.
-what = "green"
+# Pushes the trunk tip after every landing.
+what = "after-land"
 
 [sync]
 # Scopes item sync to the listed roadmaps and their direct tracked Markdown links.

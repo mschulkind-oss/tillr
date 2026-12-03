@@ -62,7 +62,7 @@ func TestPushSummaryReadsConfiguredTrunkBranchWithoutMain(t *testing.T) {
 			time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC).UnixMilli(),
 			"commit",
 			tipSHA,
-			`{"action":"push","what":"green","kind":"push-ok","remote":"origin","ref":"refs/heads/dev"}`,
+			`{"action":"push","what":"after-post-gate","kind":"push-ok","remote":"origin","ref":"refs/heads/dev"}`,
 		)
 		return err
 	}); err != nil {

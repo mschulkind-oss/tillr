@@ -144,13 +144,13 @@ func TestLandedStartupOnlySettingsRaiseAlarmUntilRestart(t *testing.T) {
 
 	// Landing changes restart-only [lanes] express alongside live-reloadable [push].
 	tip1 := commitSettingsFile(t, l.cfg.Root, git,
-		"[lanes]\nexpress = 2\n[push]\nwhat = \"green\"\n",
-		"add express lanes and green push")
+		"[lanes]\nexpress = 2\n[push]\nwhat = \"after-post-gate\"\n",
+		"add express lanes and after-post-gate push")
 
 	l.afterLanding(ctx, tip1)
 
-	if got := l.postLandingSettings().Push.What; got != settings.PushGreen {
-		t.Fatalf("expected live-reloadable push.what = %q, got %q", settings.PushGreen, got)
+	if got := l.postLandingSettings().Push.What; got != settings.PushAfterPostGate {
+		t.Fatalf("expected live-reloadable push.what = %q, got %q", settings.PushAfterPostGate, got)
 	}
 	whyOut := readSettingsAlarms(t, l.cfg.Store)
 	for _, want := range []string{alarms.SettingsDrift, "lanes.express", "running 0, file 2"} {

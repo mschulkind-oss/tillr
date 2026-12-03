@@ -25,13 +25,13 @@ describe("push rows reach the right actor", () => {
 });
 
 describe("the push pill", () => {
-  const base: PushSummary = { what: "green", remote: "origin", ref: "main", unpublished_green_count: 0, unpublished_main_count: 0 };
+  const base: PushSummary = { what: "after-post-gate", remote: "origin", ref: "main", unpublished_green_count: 0, unpublished_main_count: 0 };
   test("is absent with no push recorded or nothing parked", () => {
     expect(render(<PushPill />).container.textContent).toBe("");
     expect(render(<PushPill push={{ ...base, what: "none" }} />).container.textContent).toBe("");
     expect(render(<PushPill push={{ ...base, state_kind: "push-ok" }} />).container.textContent).toBe("");
   });
-  test.each(["green", "tip"])("labels proven and total separately in %s mode", (what) => {
+  test.each(["after-post-gate", "after-land", "tip"])("labels proven and total separately in %s mode", (what) => {
     const v = render(<PushPill push={{ ...base, what, unpublished_green_count: 3, unpublished_main_count: 9 }} />);
     expect(v.container.textContent).toBe("3 proven of 9 total unpublished");
     const title = v.container.querySelector(".push-pill")?.getAttribute("title");

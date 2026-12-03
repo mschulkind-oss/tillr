@@ -194,7 +194,7 @@ func (l *Loop) greenProofHold(ctx context.Context, remote, ref, green string) (s
  WHERE kind=? AND json_extract(payload,'$.action')='push' AND json_extract(payload,'$.what')=?
  AND json_extract(payload,'$.remote')=? AND json_extract(payload,'$.ref')=?
  AND json_extract(payload,'$.kind')=? AND json_extract(payload,'$.rebased_tip')<>''
- GROUP BY tip ORDER BY max(seq) DESC`, postLandingKind, settings.PushGreen, remote, ref, pushKindProving)
+ GROUP BY tip ORDER BY max(seq) DESC`, postLandingKind, settings.PushAfterPostGate, remote, ref, pushKindProving)
 		if err != nil {
 			return err
 		}

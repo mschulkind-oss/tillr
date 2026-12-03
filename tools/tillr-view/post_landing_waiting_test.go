@@ -40,14 +40,14 @@ func TestWaitingPostLandingFailures(t *testing.T) {
 func TestWaitingGreenPushFailureNamesItsMover(t *testing.T) {
 	h := newServeHarness(t)
 	h.exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES
- (1000,'drain.post-landing-action','landing','green-sha','{"action":"push","what":"green","detail":"refused by broker"}')`)
+ (1000,'drain.post-landing-action','landing','green-sha','{"action":"push","what":"after-post-gate","detail":"refused by broker"}')`)
 	rows, err := readWaiting(context.Background(), h.store, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, row := range rows {
 		if row.Observation == "post-landing:push" {
-			if row.Why != "push of the green commit failed at green-sha: refused by broker" || row.Mover != "the next green advance" {
+			if row.Why != "push of the proved commit failed at green-sha: refused by broker" || row.Mover != "the next heavy post-gate pass" {
 				t.Fatalf("row = %+v", row)
 			}
 			return

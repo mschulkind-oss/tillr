@@ -424,12 +424,12 @@ func remoteSyncGreen(ctx context.Context, root string, st remoteSyncState, pairs
 func (l *Loop) publishRemoteSyncReplay(ctx context.Context, itemID string, res healResult) {
 	p := l.postLandingSettings().Push
 	switch p.What {
-	case settings.PushTip:
+	case settings.PushTip, settings.PushAfterLand:
 		l.rollAfterRemoteSync(ctx, res)
 		l.submitTipPush(ctx, p, res.newTip)
-	case settings.PushGreen:
+	case settings.PushAfterPostGate:
 		l.maybeRollAfterRemoteSync(ctx, res)
-		l.recordPush(ctx, settings.PushGreen, res.newTip, &pushStateError{
+		l.recordPush(ctx, settings.PushAfterPostGate, res.newTip, &pushStateError{
 			kind: pushKindProving, remoteTip: res.remoteTip, rebasedTip: res.newTip,
 			detail: fmt.Sprintf("rebased %d local commit(s) onto remote %s via %s; %s", res.replayed, shortSHA(res.remoteTip), itemID, awaitingRebasedProof(res.newTip)),
 		})

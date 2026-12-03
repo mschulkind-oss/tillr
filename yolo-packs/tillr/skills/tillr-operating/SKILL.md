@@ -557,7 +557,7 @@ The landing gate runs the change checks and every fast whole-tree declaration
 `tillr-gate shadow` run without a store). `just done` runs those fast tree declarations
 from the last verified commit through HEAD. Under `after-merge` landing, a background heavy
 runner proves the full declaration and legacy suites on a detached trunk checkout, advancing
-`refs/tillr/green` (and pushing proved commits when `[push] what = "green"`). With
+`refs/tillr/green` (and pushing proved commits when `[push] what = "after-post-gate"`, or pushing after every landing when `[push] what = "after-land"`). With
 `auto_revert` enabled, a red heavy check bisects the culprit landing, gates and lands its
 inverse (`revert-main-<sha12>`), withdraws the item's verdicts, returns the item to
 `in-queue`, and hands the failure back to its worker before filing a deduplicated trunk

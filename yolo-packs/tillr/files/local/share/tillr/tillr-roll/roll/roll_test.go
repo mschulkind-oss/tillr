@@ -460,7 +460,7 @@ func TestRepositoryEnablesRollAndPushAndExplainsTheInstall(t *testing.T) {
 		t.Fatalf("[roll] = %+v, want %+v", sections["roll"], wantRoll)
 	}
 	wantPush := map[string]string{
-		"what": `"green"`,
+		"what": `"after-land"`,
 	}
 	if !reflect.DeepEqual(sections["push"], wantPush) {
 		t.Fatalf("[push] = %+v, want %+v", sections["push"], wantPush)
