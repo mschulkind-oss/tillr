@@ -461,3 +461,46 @@ func TestWorkflowsChecklistsInvalidFilesFail(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkflowToolBinaryCacheReusesWithoutGo(t *testing.T) {
+	modDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(modDir, "go.mod"), []byte("module example.com/tinytool\n\ngo 1.26.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mainSrc := "package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(\"ok\") }\n"
+	if err := os.WriteFile(filepath.Join(modDir, "main.go"), []byte(mainSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cacheRoot := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", cacheRoot)
+	env := workflowGoEnv()
+	fallbackDir := t.TempDir()
+
+	bin1, err := ensureWorkflowToolBinary("tinytool", modDir, env, fallbackDir)
+	if err != nil {
+		t.Fatalf("first ensureWorkflowToolBinary: %v", err)
+	}
+	if !strings.HasPrefix(bin1, filepath.Join(cacheRoot, "tillr", "repo-gate", "tinytool-")) {
+		t.Fatalf("expected cached binary path under XDG_CACHE_HOME, got %q", bin1)
+	}
+
+	// Second call with empty PATH must hit the cache and never invoke `go`.
+	emptyPath := t.TempDir()
+	t.Setenv("PATH", emptyPath)
+	noGoEnv := make([]string, 0, len(env))
+	for _, e := range env {
+		if strings.HasPrefix(e, "PATH=") {
+			noGoEnv = append(noGoEnv, "PATH="+emptyPath)
+		} else {
+			noGoEnv = append(noGoEnv, e)
+		}
+	}
+	bin2, err := ensureWorkflowToolBinary("tinytool", modDir, noGoEnv, fallbackDir)
+	if err != nil {
+		t.Fatalf("second ensureWorkflowToolBinary (cache hit): %v", err)
+	}
+	if bin2 != bin1 {
+		t.Fatalf("expected identical cached path %q, got %q", bin1, bin2)
+	}
+}

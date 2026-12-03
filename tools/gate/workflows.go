@@ -2,17 +2,22 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -118,6 +123,197 @@ func copyDirRecursive(src, dst string) error {
 	})
 }
 
+func resolveWorkflowToolCacheDir() string {
+	if xdg := os.Getenv("XDG_CACHE_HOME"); xdg != "" && filepath.IsAbs(xdg) {
+		return filepath.Join(xdg, "tillr", "repo-gate")
+	}
+	if home := os.Getenv("HOME"); home != "" && filepath.IsAbs(home) {
+		return filepath.Join(home, ".cache", "tillr", "repo-gate")
+	}
+	return ""
+}
+
+func collectWorkflowModuleDirs(moduleDir string) ([]string, error) {
+	resolvedMain, err := filepath.EvalSymlinks(moduleDir)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{resolvedMain: true}
+	dirs := []string{resolvedMain}
+	goModPath := filepath.Join(resolvedMain, "go.mod")
+	raw, err := os.ReadFile(goModPath)
+	if err != nil {
+		return dirs, nil
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if idx := strings.Index(trimmed, "//"); idx >= 0 {
+			trimmed = strings.TrimSpace(trimmed[:idx])
+		}
+		_, rhs, ok := strings.Cut(trimmed, "=>")
+		if !ok {
+			continue
+		}
+		target := strings.TrimSpace(rhs)
+		if target == "" || strings.ContainsAny(target, " \t") {
+			continue
+		}
+		cand := target
+		if !filepath.IsAbs(cand) {
+			cand = filepath.Join(resolvedMain, cand)
+		}
+		resolved, err := filepath.EvalSymlinks(cand)
+		if err != nil {
+			continue
+		}
+		info, err := os.Stat(resolved)
+		if err != nil || !info.IsDir() || seen[resolved] {
+			continue
+		}
+		seen[resolved] = true
+		dirs = append(dirs, resolved)
+	}
+	if len(dirs) > 1 {
+		sort.Strings(dirs[1:])
+	}
+	return dirs, nil
+}
+
+func walkModuleSourceFiles(rootDir string, seenDirs map[string]bool) ([]string, error) {
+	resolvedRoot, err := filepath.EvalSymlinks(rootDir)
+	if err != nil {
+		return nil, err
+	}
+	if seenDirs[resolvedRoot] {
+		return nil, nil
+	}
+	seenDirs[resolvedRoot] = true
+
+	var files []string
+	err = filepath.WalkDir(resolvedRoot, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		name := d.Name()
+		if p != resolvedRoot && d.IsDir() {
+			switch name {
+			case ".git", ".tillr", "node_modules", "dist", "testdata", "examples":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			info, err := os.Stat(p)
+			if err != nil {
+				return nil
+			}
+			if info.IsDir() {
+				switch name {
+				case ".git", ".tillr", "node_modules", "dist", "testdata", "examples":
+					return nil
+				}
+				sub, err := walkModuleSourceFiles(p, seenDirs)
+				if err != nil {
+					return err
+				}
+				files = append(files, sub...)
+				return nil
+			}
+			if !info.Mode().IsRegular() {
+				return nil
+			}
+		} else if !d.Type().IsRegular() {
+			return nil
+		}
+		if strings.HasSuffix(name, "_test.go") || strings.HasSuffix(name, ".md") {
+			return nil
+		}
+		files = append(files, p)
+		return nil
+	})
+	return files, err
+}
+
+func hashWorkflowToolSources(toolName string, moduleDirs []string, env []string) (string, error) {
+	h := sha256.New()
+	fmt.Fprintf(h, "tool:%s\ngo:%s\n", toolName, runtime.Version())
+	for _, e := range env {
+		if strings.HasPrefix(e, "CGO_ENABLED=") || strings.HasPrefix(e, "GOFLAGS=") {
+			fmt.Fprintf(h, "env:%s\n", e)
+		}
+	}
+	seenDirs := make(map[string]bool)
+	for i, dir := range moduleDirs {
+		files, err := walkModuleSourceFiles(dir, seenDirs)
+		if err != nil {
+			return "", err
+		}
+		sort.Strings(files)
+		for _, f := range files {
+			rel, err := filepath.Rel(dir, f)
+			if err != nil {
+				rel = f
+			}
+			data, err := os.ReadFile(f)
+			if err != nil {
+				return "", err
+			}
+			fmt.Fprintf(h, "m%d:%s:%d\n", i, filepath.ToSlash(rel), len(data))
+			h.Write(data)
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func ensureWorkflowToolBinary(toolName, moduleDir string, env []string, tmpFallbackDir string) (string, error) {
+	moduleDirs, err := collectWorkflowModuleDirs(moduleDir)
+	if err != nil {
+		return "", err
+	}
+	cacheDir := resolveWorkflowToolCacheDir()
+	if cacheDir != "" {
+		digest, err := hashWorkflowToolSources(toolName, moduleDirs, env)
+		if err == nil {
+			cachedBin := filepath.Join(cacheDir, toolName+"-"+digest)
+			if info, statErr := os.Stat(cachedBin); statErr == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+				return cachedBin, nil
+			}
+			if mkErr := os.MkdirAll(cacheDir, 0o755); mkErr == nil {
+				tmpFile, tmpErr := os.CreateTemp(cacheDir, toolName+"-"+digest+".tmp-*")
+				if tmpErr == nil {
+					tmpPath := tmpFile.Name()
+					_ = tmpFile.Close()
+					build := exec.Command("go", "build", "-ldflags=-s -w", "-o", tmpPath, ".")
+					build.Dir = moduleDirs[0]
+					build.Env = env
+					build.Stdout = os.Stdout
+					build.Stderr = os.Stderr
+					if err := build.Run(); err != nil {
+						_ = os.Remove(tmpPath)
+						return "", err
+					}
+					if err := os.Rename(tmpPath, cachedBin); err != nil {
+						_ = os.Remove(tmpPath)
+						return "", err
+					}
+					return cachedBin, nil
+				}
+			}
+		}
+	}
+
+	outBin := filepath.Join(tmpFallbackDir, toolName)
+	build := exec.Command("go", "build", "-ldflags=-s -w", "-o", outBin, ".")
+	build.Dir = moduleDirs[0]
+	build.Env = env
+	build.Stdout = os.Stdout
+	build.Stderr = os.Stderr
+	if err := build.Run(); err != nil {
+		return "", err
+	}
+	return outBin, nil
+}
+
 func cmdWorkflows(args []string) int {
 	if len(args) != 2 {
 		fmt.Fprintln(os.Stderr, "workflows: supply base and head arguments")
@@ -154,9 +350,66 @@ func cmdWorkflows(args []string) int {
 	watchModule := resolveToolModule(root, "tillr-watch")
 
 	workflowsDir := filepath.Join(root, "config", "tillr", "workflows")
-	if info, err := os.Stat(workflowsDir); err == nil && info.IsDir() {
-		cmd := exec.Command("go", "run", ".", "workflow", "check", workflowsDir)
-		cmd.Dir = drainModule
+	wfInfo, wfErr := os.Stat(workflowsDir)
+	runWorkflowCheck := wfErr == nil && wfInfo.IsDir()
+
+	configDir := filepath.Join(root, "config", "tillr")
+	policies, _ := filepath.Glob(filepath.Join(configDir, "backend-policy*.json"))
+	sort.Strings(policies)
+	defInfo, defErr := os.Stat(filepath.Join(root, "definition.json"))
+	watchInfo, watchErr := os.Stat(filepath.Join(configDir, "watch"))
+	runRootLint := (defErr == nil && !defInfo.IsDir()) || len(policies) > 0 || (watchErr == nil && watchInfo.IsDir())
+
+	recordedVerdict := filepath.Join(root, "tools", "tillr", "examples", "recorded-verdict")
+	rvDef, rvDefErr := os.Stat(filepath.Join(recordedVerdict, "definition.json"))
+	rvPrep, rvPrepErr := os.Stat(filepath.Join(recordedVerdict, "prepare.sh"))
+	runExampleLint := (rvDefErr == nil && !rvDef.IsDir()) && (rvPrepErr == nil && !rvPrep.IsDir())
+	runWatchLint := runRootLint || runExampleLint
+
+	var tmp string
+	if runWorkflowCheck || runWatchLint {
+		scratchDir := os.Getenv("YOLO_DURABLE_DIR")
+		if scratchDir != "" {
+			if err := os.MkdirAll(scratchDir, 0o755); err != nil {
+				fmt.Fprintf(os.Stderr, "workflows: %v\n", err)
+				return 4
+			}
+		}
+		var err error
+		tmp, err = os.MkdirTemp(scratchDir, "workflows-gate-")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "workflows: %v\n", err)
+			return 4
+		}
+		defer os.RemoveAll(tmp)
+	}
+
+	var drainBin, watchBin string
+	var drainBuildErr, watchBuildErr error
+	var wg sync.WaitGroup
+	if runWorkflowCheck {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			drainBin, drainBuildErr = ensureWorkflowToolBinary("tillr-drain", drainModule, env, tmp)
+		}()
+	}
+	if runWatchLint {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			watchBin, watchBuildErr = ensureWorkflowToolBinary("tillr-watch", watchModule, env, tmp)
+		}()
+	}
+	wg.Wait()
+
+	if runWorkflowCheck {
+		if drainBuildErr != nil {
+			fmt.Fprintf(os.Stderr, "workflows: build tillr-drain: %v\n", drainBuildErr)
+			return 1
+		}
+		cmd := exec.Command(drainBin, "workflow", "check", workflowsDir)
+		cmd.Dir = root
 		cmd.Env = env
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
@@ -170,40 +423,9 @@ func cmdWorkflows(args []string) int {
 		return 1
 	}
 
-	configDir := filepath.Join(root, "config", "tillr")
-	policies, _ := filepath.Glob(filepath.Join(configDir, "backend-policy*.json"))
-	sort.Strings(policies)
-	defInfo, defErr := os.Stat(filepath.Join(root, "definition.json"))
-	watchInfo, watchErr := os.Stat(filepath.Join(configDir, "watch"))
-	runRootLint := (defErr == nil && !defInfo.IsDir()) || len(policies) > 0 || (watchErr == nil && watchInfo.IsDir())
-
-	recordedVerdict := filepath.Join(root, "tools", "tillr", "examples", "recorded-verdict")
-	rvDef, rvDefErr := os.Stat(filepath.Join(recordedVerdict, "definition.json"))
-	rvPrep, rvPrepErr := os.Stat(filepath.Join(recordedVerdict, "prepare.sh"))
-	runExampleLint := (rvDefErr == nil && !rvDef.IsDir()) && (rvPrepErr == nil && !rvPrep.IsDir())
-
-	if runRootLint || runExampleLint {
-		scratchDir := os.Getenv("YOLO_DURABLE_DIR")
-		if scratchDir != "" {
-			if err := os.MkdirAll(scratchDir, 0o755); err != nil {
-				fmt.Fprintf(os.Stderr, "workflows: %v\n", err)
-				return 4
-			}
-		}
-		tmp, err := os.MkdirTemp(scratchDir, "workflows-gate-")
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "workflows: %v\n", err)
-			return 4
-		}
-		defer os.RemoveAll(tmp)
-
-		watchBin := filepath.Join(tmp, "tillr-watch")
-		build := exec.Command("go", "build", "-o", watchBin, ".")
-		build.Dir = watchModule
-		build.Env = env
-		build.Stdout = os.Stdout
-		build.Stderr = os.Stderr
-		if err := build.Run(); err != nil {
+	if runWatchLint {
+		if watchBuildErr != nil {
+			fmt.Fprintf(os.Stderr, "workflows: build tillr-watch: %v\n", watchBuildErr)
 			return 1
 		}
 
