@@ -4412,7 +4412,8 @@ func (l *Loop) runContinuation(ctx context.Context, lane string, request run.Req
 		return run.Record{}, "", "", err
 	}
 	resumed := request
-	if pol := l.currentPolicy(); pol != nil && !policyHasBackend(pol, request.Backend) {
+	pol := l.currentPolicy()
+	if pol != nil && !policyHasBackend(pol, request.Backend) {
 		if target, move, ok := resolveStepBackend(pol, request.ItemID, request.Seat, request.Backend, nil); ok && move != nil {
 			if fresh, rebuilt := refreshRestartRequestForBackend(pol, Decision{}, &request, target); rebuilt {
 				move.RunID = request.RunID
@@ -4427,6 +4428,15 @@ func (l *Loop) runContinuation(ctx context.Context, lane string, request run.Req
 					resumed.ResumePrompt = fmt.Sprintf("The earlier session ran on %s, which is no longer in the active profile. Continue the same attempt on %s in a fresh session, preserving existing work.", request.Backend, target)
 				}
 			}
+		}
+	} else if pol != nil && record.Backend != "" && record.Backend != request.Backend && policyHasBackend(pol, record.Backend) {
+		// The segment being continued ran on record.Backend, and only that backend can resume
+		// its session; a request that names another would hand the session to a harness that
+		// cannot read it. Continue on the recorded backend with the prompt and session intact.
+		if fresh, rebuilt := refreshRestartRequestForBackend(pol, Decision{}, &request, record.Backend); rebuilt {
+			fresh.Resume, fresh.SessionTurn = request.Resume, request.SessionTurn
+			fresh.ResumePrompt, fresh.FreshSession = request.ResumePrompt, request.FreshSession
+			resumed = *fresh
 		}
 	} else if fresh, ok := refreshRestartRequest(l.currentPolicy(), Decision{}, &request); ok && fresh.Route() != request.Route() {
 		resumed.Command = fresh.Command

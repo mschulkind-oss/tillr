@@ -243,3 +243,49 @@ exit 0
 		t.Fatalf("lost a segment's work: %q", got)
 	}
 }
+
+type captureSteps struct {
+	recordingSteps
+	got []run.Request
+}
+
+func (s *captureSteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
+	s.got = append(s.got, req)
+	return s.recordingSteps.Run(ctx, req)
+}
+
+// A continuation resumes the session of the segment that ran, so it stays on that segment's
+// backend: a design seat on pi-designer must not be continued on the lane's default backend,
+// which cannot read the session.
+func TestUncommittedContinuationKeepsTheRecordedBackend(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	steps := &captureSteps{}
+	l.cfg.Steps = steps
+	l.cfg.Policy = &Policy{
+		Root:           f.root,
+		DefaultBackend: "claude",
+		Backends: map[string]Backend{
+			"claude":      {Adapter: "/bin/true", Model: "model-claude"},
+			"pi-designer": {Adapter: "/bin/true", Model: "model-designer"},
+		},
+		Seats: map[string]string{"build": "claude", "design": "pi-designer"},
+	}
+	lane := "lane-1"
+	dir := l.laneDirPath(lane)
+	writeForkFile(t, filepath.Join(dir, BriefFile), "continue\n")
+	writeForkFile(t, filepath.Join(dir, SessionIDFile), "33b5f2d2-0cd4-4a49-b293-c58f5635561f\n")
+	request := run.Request{ItemID: "item-a", LaneID: lane, RunID: "run-a4-n1", Backend: "claude", Seat: "design", ResumePrompt: "finish and commit"}
+	exit := 0
+	record := run.Record{RunID: request.RunID, Backend: "pi-designer", State: run.StateExited, ExitCode: &exit}
+	var result LoopResult
+	if _, _, _, err := l.runContinuation(context.Background(), lane, request, l.laneTarget(lane), record, "tick", l.cfg.Now(), &result, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(steps.got) != 1 {
+		t.Fatalf("continuation dispatched %d runs, want 1", len(steps.got))
+	}
+	got := steps.got[0]
+	if got.Backend != "pi-designer" || !got.Resume || got.ResumePrompt != "finish and commit" || got.Seat != "design" {
+		t.Fatalf("continuation request = backend %q resume %v prompt %q seat %q, want pi-designer resuming with the prompt", got.Backend, got.Resume, got.ResumePrompt, got.Seat)
+	}
+}
