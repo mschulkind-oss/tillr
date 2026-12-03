@@ -14,7 +14,7 @@ vantage:
 # What a designer reads, checks, and measures itself, and what goes to cheaper scouts — implementation plan
 
 **Design:** [`tillr-designer-scouts.md`](./tillr-designer-scouts.md)
-**Design stamped at:** `3dc4107786ffb2d16c011d1ec1b6c0bf13d88733`
+**Design stamped at:** `4c7d3890cd6a37e6811c02489b35ee175de5eede`
 **Tree surveyed at:** `3e35c17dc7d5` (2026-12-03)
 
 Only [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) (2026-11-27: *"B: today a step waits on a question that is not about it"*), [`OQ-PR14`](../tillr/decision-provenance-review.md#decision-ledger) (2026-11-20: *"B, already settled by [OQ-QM1](./tillr-queue-mirrors-designs.md#OQ-QM1); confirm: human-read design documents hold no build steps, so no cheap model rewrites wording inside them"*), and [`OQ-PR21`](../tillr/decision-provenance-review.md#decision-ledger) (2026-11-19: *"A: it matches what you said on 2026-11-18, that you decide product direction and trade-offs and the agent decides engineering detail"*) are owner rulings. [`D-RD1`](./tillr-designer-scouts.md#D-RD1) through [`D-RD5`](./tillr-designer-scouts.md#D-RD5), [`OQ-RD1`](./tillr-designer-scouts.md#OQ-RD1) (Option A), [`OQ-RD2`](./tillr-designer-scouts.md#OQ-RD2) (Option B), [`OQ-RD3`](./tillr-designer-scouts.md#OQ-RD3) (Option A) (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents)), and all task cuts, package boundaries, staged file shapes, event fields, and schema columns in this plan are the designer's engineering decisions (`[designer]`), which the owner may overturn. Tasks `rs1` through `rs3` are built on `HEAD`, and Tasks `rs4` through `rs6` wait on zero open questions.
