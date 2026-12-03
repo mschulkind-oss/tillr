@@ -665,8 +665,36 @@ shim__git_check_mechanic() {
     esac
 }
 
+# shim__git_hooks_scope <args...>: succeeds when the hooks-bypass rules apply to this invocation:
+# no live repository is known (TILLR_REPO_COMMON_DIR unset), or the command addresses the live
+# repository or worktree. An ephemeral repository elsewhere (a fixture under $TMPDIR) is exempt.
+shim__git_hooks_scope() {
+    [ -n "${TILLR_REPO_COMMON_DIR:-}" ] || return 0
+    # Probe the repository only when an argument could trip a rule; plain commands never need it.
+    __ghs_hit=0
+    for __ghs_a in "$@"; do
+        case $(printf '%s' "$__ghs_a" | tr 'A-Z' 'a-z') in
+            *hookspath* | --no-verify | -n) __ghs_hit=1 ;;
+        esac
+    done
+    [ "$__ghs_hit" = 1 ] || return 1
+    shim__git_scan "$@"
+    __greal=$(shim_resolve git) || return 0
+    if [ "$__gsub" = init ] && eval "shim__git_init_outside $__grest"; then
+        return 1
+    fi
+    __gcommon=$(shim__git_common_of "") || __gcommon=
+    [ -n "$__gcommon" ] && [ "$__gcommon" = "$TILLR_REPO_COMMON_DIR" ] && return 0
+    if [ "$__gsub" = push ] || [ "$__gsub" = receive-pack ]; then
+        eval "shim__git_dest_live $__grest" && return 0
+    fi
+    return 1
+}
+
 shim_main_git() {
-    shim__git_check_hooks "$@"
+    if shim__git_hooks_scope "$@"; then
+        shim__git_check_hooks "$@"
+    fi
     shim__git_check_mechanic "$@"
     if [ "${TILLR_ACCESS:-}" = read_only ]; then
         [ -n "${TILLR_REPO_COMMON_DIR:-}" ] || shim_forward git "$@"

@@ -1247,3 +1247,33 @@ func TestLaneShimAllowsTillrRunLaneRebase(t *testing.T) {
 		t.Fatalf("expected tillr-run lane-rebase to bypass store refusal, got code=%d out=%q err=%q", code, out, errOut)
 	}
 }
+
+func TestGitShimHooksBypassIsScopedToTheLiveRepository(t *testing.T) {
+	r := newLaneRig(t)
+	cases := []struct {
+		name   string
+		script string
+		refuse bool
+	}{
+		{"live worktree -c core.hooksPath", `git -c core.hooksPath=/dev/null status`, true},
+		{"live worktree commit --no-verify", `git commit -q --allow-empty --no-verify -m x`, true},
+		{"live trunk via -C", `git -C ` + r.root + ` -c core.hooksPath=/dev/null status`, true},
+		{"temp repo via -C", `git init -q "$TMPDIR/fx" && git -C "$TMPDIR/fx" -c core.hooksPath=/dev/null status`, false},
+		{"temp repo commit --no-verify", `git init -q "$TMPDIR/fx" && git -C "$TMPDIR/fx" commit -q --allow-empty --no-verify -m x`, false},
+		{"temp repo git init -c", `git -c core.hooksPath=/dev/null init -q "$TMPDIR/fx2"`, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, errOut, code := r.run(t, nil, "/bin/sh", "-c", "cd "+r.lane1+" && "+tc.script)
+			if !tc.refuse {
+				if code != 0 {
+					t.Fatalf("exit %d: %s", code, errOut)
+				}
+				return
+			}
+			if code != 1 || !strings.Contains(errOut, "tillr-shim (git/") {
+				t.Fatalf("exit %d stderr %q", code, errOut)
+			}
+		})
+	}
+}
