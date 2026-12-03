@@ -29,6 +29,9 @@ func CheckTrunkWorktree(ctx context.Context, root string) error {
 	if err != nil {
 		return externalf("locating shared Git config %s: %v", config, err)
 	}
+	if raw, readErr := os.ReadFile(config); readErr == nil && !strings.Contains(strings.ToLower(string(raw)), "worktree") {
+		return nil
+	}
 	cmd := exec.CommandContext(ctx, "git", "config", "--file", config, "--no-includes", "--get", "core.worktree")
 	cmd.Dir = string(os.PathSeparator)
 	cmd.Env = BoundaryGitEnv()

@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -251,6 +253,9 @@ func (l *Loop) readIdleRefs(ctx context.Context) (trunkSHA, greenSHA string, ok 
 		return tip, green, valid && tip != ""
 	}
 	trunkFull := "refs/heads/" + TrunkRef
+	if tSHA, gSHA, fastOK := readLooseRefsFast(l.cfg.Root, trunkFull, GreenRef); fastOK {
+		return tSHA, gSHA, tSHA != ""
+	}
 	out, err := l.git(ctx, l.cfg.Root, "for-each-ref", "--format=%(refname) %(objectname)", trunkFull, GreenRef)
 	if err != nil {
 		return "", "", false
@@ -268,6 +273,43 @@ func (l *Loop) readIdleRefs(ctx context.Context) (trunkSHA, greenSHA string, ok 
 		}
 	}
 	return trunkSHA, greenSHA, trunkSHA != ""
+}
+
+func readLooseRefsFast(root, trunkFull, greenFull string) (trunkSHA, greenSHA string, ok bool) {
+	dotGit := filepath.Join(root, ".git")
+	info, err := os.Stat(dotGit)
+	if err != nil || !info.IsDir() {
+		return "", "", false
+	}
+	readLoose := func(ref string) (string, bool, bool) {
+		raw, err := os.ReadFile(filepath.Join(dotGit, filepath.FromSlash(ref)))
+		if errors.Is(err, os.ErrNotExist) {
+			return "", false, true
+		}
+		if err != nil {
+			return "", false, false
+		}
+		val := strings.TrimSpace(string(raw))
+		if val == "" || strings.HasPrefix(val, "ref:") {
+			return "", false, false
+		}
+		return val, true, true
+	}
+	var trunkFound, greenFound bool
+	trunkSHA, trunkFound, ok = readLoose(trunkFull)
+	if !ok {
+		return "", "", false
+	}
+	greenSHA, greenFound, ok = readLoose(greenFull)
+	if !ok {
+		return "", "", false
+	}
+	if !trunkFound || !greenFound {
+		if _, err := os.Stat(filepath.Join(dotGit, "packed-refs")); !errors.Is(err, os.ErrNotExist) {
+			return "", "", false
+		}
+	}
+	return trunkSHA, greenSHA, true
 }
 
 func (l *Loop) trunkMovedSinceSync(ctx context.Context) bool {

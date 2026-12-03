@@ -106,9 +106,62 @@ func CheckRefsTillrWrite(dir string, args []string) error {
 // CheckRefsTillrWriteIn is CheckRefsTillrWrite for a caller that already knows it is about to
 // write refs/tillr/ names (a batched update-ref --stdin).
 func CheckRefsTillrWriteIn(dir string) error {
+	if commonDir, ok := resolveGitCommonDirFast(dir); ok {
+		return RequireRefsTillrWriterLock(commonDir)
+	}
 	out, err := exec.Command("git", "-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
 	if err != nil {
 		return nil // not a repository: there is no authority to check against
 	}
 	return RequireRefsTillrWriterLock(strings.TrimSpace(string(out)))
+}
+
+func resolveGitCommonDirFast(dir string) (string, bool) {
+	if dir == "" {
+		return "", false
+	}
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return "", false
+	}
+	dotGit := filepath.Join(absDir, ".git")
+	info, err := os.Stat(dotGit)
+	if err != nil {
+		return "", false
+	}
+	if info.IsDir() {
+		if _, cerr := os.Stat(filepath.Join(dotGit, "commondir")); !errors.Is(cerr, os.ErrNotExist) {
+			return "", false
+		}
+		if _, herr := os.Stat(filepath.Join(dotGit, "HEAD")); herr != nil {
+			return "", false
+		}
+		return dotGit, true
+	}
+	raw, err := os.ReadFile(dotGit)
+	if err != nil {
+		return "", false
+	}
+	line := strings.TrimSpace(string(raw))
+	gitDir, ok := strings.CutPrefix(line, "gitdir:")
+	if !ok {
+		return "", false
+	}
+	gitDir = strings.TrimSpace(gitDir)
+	if !filepath.IsAbs(gitDir) {
+		gitDir = filepath.Join(absDir, gitDir)
+	}
+	gitDir = filepath.Clean(gitDir)
+	commonRaw, err := os.ReadFile(filepath.Join(gitDir, "commondir"))
+	if errors.Is(err, os.ErrNotExist) {
+		return gitDir, true
+	}
+	if err != nil {
+		return "", false
+	}
+	common := strings.TrimSpace(string(commonRaw))
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(gitDir, common)
+	}
+	return filepath.Clean(common), true
 }

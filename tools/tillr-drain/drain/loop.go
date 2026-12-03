@@ -6655,6 +6655,11 @@ func (l *Loop) git(ctx context.Context, dir string, args ...string) (string, err
 		if err := boundaryPkg.CheckRefsTillrWrite(dir, args); err != nil {
 			return "", err
 		}
+		if len(args) == 2 && args[0] == "rev-parse" {
+			if sha, ok := revParseLooseFast(dir, args[1]); ok {
+				return sha + "\n", nil
+			}
+		}
 		var cmd *exec.Cmd
 		if isGitUpdateRef(args) {
 			// A ref write holds a .lock file that SIGKILL from exec.CommandContext
@@ -6677,6 +6682,48 @@ func (l *Loop) git(ctx context.Context, dir string, args ...string) (string, err
 		}
 		return string(out), nil
 	})
+}
+
+func revParseLooseFast(dir, rev string) (string, bool) {
+	if dir == "" || rev == "" {
+		return "", false
+	}
+	dotGit := filepath.Join(dir, ".git")
+	info, err := os.Stat(dotGit)
+	if err != nil || !info.IsDir() {
+		return "", false
+	}
+	var ref string
+	switch {
+	case rev == TrunkRef:
+		ref = "refs/heads/" + TrunkRef
+	case strings.HasPrefix(rev, "refs/") && !strings.ContainsAny(rev, "^~:@{} "):
+		ref = rev
+	case rev == "HEAD":
+		rawHead, err := os.ReadFile(filepath.Join(dotGit, "HEAD"))
+		if err != nil {
+			return "", false
+		}
+		head := strings.TrimSpace(string(rawHead))
+		if target, ok := strings.CutPrefix(head, "ref: "); ok {
+			ref = strings.TrimSpace(target)
+		} else if len(head) == 40 || len(head) == 64 {
+			return head, true
+		} else {
+			return "", false
+		}
+	default:
+		return "", false
+	}
+	raw, err := os.ReadFile(filepath.Join(dotGit, filepath.FromSlash(ref)))
+	if err != nil {
+		return "", false
+	}
+	sha := strings.TrimSpace(string(raw))
+	if sha == "" || strings.HasPrefix(sha, "ref:") {
+		return "", false
+	}
+	return sha, true
 }
 
 func isGitUpdateRef(args []string) bool {

@@ -200,10 +200,32 @@ func GitOutput(ctx context.Context, root string, args ...string) (string, error)
 	return strings.TrimSpace(string(raw)), nil
 }
 func Directory(ctx context.Context, root string) (string, error) {
+	if root != "" {
+		if absRoot, err := filepath.Abs(root); err == nil {
+			dotGit := filepath.Join(absRoot, ".git")
+			if info, err := os.Stat(dotGit); err == nil && info.IsDir() {
+				if _, cerr := os.Stat(filepath.Join(dotGit, "commondir")); errors.Is(cerr, os.ErrNotExist) {
+					if _, herr := os.Stat(filepath.Join(dotGit, "HEAD")); herr == nil {
+						return filepath.Join(dotGit, "tillr-gate"), nil
+					}
+				}
+			}
+		}
+	}
 	common, err := GitOutput(ctx, root, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	return filepath.Join(common, "tillr-gate"), err
 }
 func Green(ctx context.Context, root string) (string, error) {
+	if root != "" {
+		dotGit := filepath.Join(root, ".git")
+		if info, err := os.Stat(dotGit); err == nil && info.IsDir() {
+			if _, rerr := os.Stat(filepath.Join(dotGit, filepath.FromSlash(GreenRef))); errors.Is(rerr, os.ErrNotExist) {
+				if _, perr := os.Stat(filepath.Join(dotGit, "packed-refs")); errors.Is(perr, os.ErrNotExist) {
+					return "", nil
+				}
+			}
+		}
+	}
 	// show-ref --verify exits 1 only for an absent pointer; other git failures are faults.
 	cmd := gitCommandContext(ctx, root, "show-ref", "--verify", "--quiet", GreenRef)
 	_, err := cmd.Output()
