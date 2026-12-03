@@ -1,7 +1,7 @@
 ---
 title: "When the plan step is skipped, and what a split proposal with overlapping write pieces does — implementation plan"
 status: accepted
-stage: DECIDED
+stage: BUILT
 updated: 2026-12-03
 planning-actions: none
 depends-on:
