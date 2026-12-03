@@ -217,10 +217,16 @@ every item is store-ranked via `tillr-item rank`. When `[sync] roadmaps` is conf
 - **Pre-gate vs. post-gate and per-lane CPU accounting:** Track load-invariant CPU time spent on
   pre-gates vs. post-gates so we can compare their cost directly, and track CPU time spent by each
   lane broken down by rough activity category (builds, pre-gate, post-gate, agent, staging/git).
-- **Release mode (v1: hold trunk merges while stabilizing):** Provide an explicit release mode
-  that holds new ordinary merges to trunk while running the heavy gate and landing only
-  stabilization fixes until the heavy gate passes cleanly (v1 holds merges rather than landing to
-  a separate branch).
+- **Release mode (v1: stop-at-priority cutoff + hold trunk merges while stabilizing):**
+  - **Stage 1 — Release cutoff (`--stop-after <item-id|rank>`):** Support naming a priority cutoff
+    (via CLI/store setting, and structured to accept an optional roadmap release marker once
+    releases are added to the roadmap format). Ordinary feature work at or ahead of the cutoff
+    builds and lands normally; ordinary feature work past the cutoff is held from dispatch (`why` /
+    `tillr-view` shows *"held behind release cutoff"*), while ad-hoc requests ranked ahead of the
+    cutoff, fixers (`fixer-*`), and defects (`defect-*`) continue through normally.
+  - **Stage 2 — Stabilization:** Hold new ordinary merges to trunk while running the heavy gate and
+    landing only stabilization fixes until the heavy gate passes cleanly (v1 holds merges rather
+    than landing to a separate branch).
 
 *Enforced by:* `config/tillr/gate-policy.json`,
 [Load-invariant test budgets and slowness profiling](./load-invariant-test-budgets-and-slowness-profiling.md),
