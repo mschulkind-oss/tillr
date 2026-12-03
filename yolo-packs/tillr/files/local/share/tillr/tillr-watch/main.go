@@ -46,6 +46,7 @@ const help = `Usage:
   tillr watch rule export (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules]
   tillr watch add --state PATH (--jsonl PATH | --log PATH [--matches REGEX] | --git-repo DIR | --pid N | --pid-file PATH | --lock-file PATH) [--id ID] [--where EXPR] [--clear-where EXPR] [--pattern PATTERN] [--window DUR] [--threshold N] [--group-by FIELD] [--once] [--owner ID] [--severity (info|warning|high)] [--note TEXT]
   tillr watch list --state PATH [--all] [--json]
+  tillr watch edit ID --state PATH [--jsonl PATH | --log PATH [--matches REGEX] | --git-repo DIR | --pid N | --pid-file PATH | --lock-file PATH] [--where EXPR] [--clear-where EXPR] [--pattern PATTERN] [--window DUR] [--threshold N] [--group-by FIELD] [--once[=BOOL]] [--owner ID] [--severity (info|warning|high)] [--note TEXT]
   tillr watch drop ID --state PATH
   tillr watch lint [<repo-or-dir>] [--charter <path>] [--workflows <path>] [--policy <path>]... [--rules <path>] [--no-shipped-rules]
 
@@ -126,7 +127,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 			return fail(err)
 		}
 		return 0
-	case "add", "list", "drop":
+	case "add", "list", "edit", "drop":
 		if err := runAgentWatch(ctx, face, args[1:], out); err != nil {
 			return fail(err)
 		}

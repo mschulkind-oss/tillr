@@ -15,10 +15,10 @@ import (
 	"github.com/mschulkind-oss/tillr/watch"
 )
 
-// runAgentWatch runs `add`, `list` or `drop`: one-command ad-hoc watches kept
-// in the --state file's agent_watches table. A watch compiles to the same
-// Rule a standing rule file loads to, so it is evaluated, deduplicated and
-// delivered beside --rules.
+// runAgentWatch runs `add`, `list`, `edit` or `drop`: one-command ad-hoc
+// watches kept in the --state file's agent_watches table. A watch compiles to
+// the same Rule a standing rule file loads to, so it is evaluated,
+// deduplicated and delivered beside --rules.
 func runAgentWatch(ctx context.Context, face string, args []string, out io.Writer) error {
 	f := flag.NewFlagSet(face, flag.ContinueOnError)
 	f.SetOutput(io.Discard)
@@ -29,8 +29,10 @@ func runAgentWatch(ctx context.Context, face string, args []string, out io.Write
 		once, asJSON, all                 bool
 	)
 	switch face {
-	case "add":
-		f.StringVar(&id, "id", "", "watch ID (default: generated from the source)")
+	case "add", "edit":
+		if face == "add" {
+			f.StringVar(&id, "id", "", "watch ID (default: generated from the source)")
+		}
 		f.StringVar(&spec.Jsonl, "jsonl", "", "JSON Lines file to watch")
 		f.StringVar(&spec.Log, "log", "", "log file to watch")
 		f.StringVar(&spec.Matches, "matches", "", "regular expression a --log line must match; named groups become event fields")
@@ -116,6 +118,139 @@ func runAgentWatch(ctx context.Context, face string, args []string, out io.Write
 			return applyFailure(err)
 		}
 		fmt.Fprintf(out, "added watch %s owner=%s once=%t source=%s\n", id, owner, once, spec.SourceType())
+		return nil
+	case "edit":
+		if len(operands) != 1 || operands[0] == "" {
+			return usagef("edit takes one watch ID; see --help")
+		}
+		if set["remedy"] {
+			return usagef("--remedy is refused: a watch reports a condition and never runs a remedy")
+		}
+		editable := []string{"jsonl", "log", "matches", "git-repo", "pid", "pid-file", "lock-file", "where", "clear-where", "pattern", "window", "threshold", "group-by", "once", "owner", "severity", "note"}
+		if !slices.ContainsFunc(editable, func(name string) bool { return set[name] }) {
+			return usagef("edit needs at least one field to update; see --help")
+		}
+		for _, name := range []string{"owner", "jsonl", "log", "git-repo", "pid-file", "lock-file", "severity", "pattern"} {
+			if set[name] && f.Lookup(name).Value.String() == "" {
+				return usagef("--%s must not be empty", name)
+			}
+		}
+		if set["pid"] && spec.Pid <= 0 {
+			return usagef("--pid must be positive")
+		}
+		if set["threshold"] && spec.Threshold <= 0 {
+			return usagef("--threshold must be positive")
+		}
+		sourceCount := 0
+		for _, name := range []string{"jsonl", "log", "git-repo", "pid", "pid-file", "lock-file"} {
+			if set[name] {
+				sourceCount++
+			}
+		}
+		if sourceCount > 1 {
+			return usagef("name at most one source: --jsonl, --log, --git-repo, --pid, --pid-file or --lock-file")
+		}
+		for _, p := range []*string{&spec.Jsonl, &spec.Log, &spec.GitRepo, &spec.PidFile, &spec.LockFile} {
+			if *p == "" {
+				continue
+			}
+			if *p, err = filepath.Abs(*p); err != nil {
+				return usagef("%v", err)
+			}
+		}
+		st, err := openExistingState(ctx, resolveStatePath(tgt.state))
+		if err != nil {
+			return err
+		}
+		defer st.Close()
+		var existing watch.AgentWatch
+		var found bool
+		if err := st.ReadState(ctx, func(rd watch.StateReader) error {
+			allWatches, err := watch.ReadAgentWatches(rd, true)
+			if err != nil {
+				return err
+			}
+			for _, w := range allWatches {
+				if w.ID == operands[0] {
+					existing = w
+					found = true
+					break
+				}
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		if !found {
+			return applyFailure(fmt.Errorf("no watch %q", operands[0]))
+		}
+		if !existing.Active() {
+			return applyFailure(fmt.Errorf("watch %q is retired and cannot be edited", operands[0]))
+		}
+		if set["owner"] {
+			existing.Owner = owner
+		}
+		if set["once"] {
+			existing.Once = once
+		}
+		if sourceCount == 1 {
+			existing.Spec.Jsonl, existing.Spec.Log, existing.Spec.GitRepo, existing.Spec.Pid, existing.Spec.PidFile, existing.Spec.LockFile = "", "", "", 0, "", ""
+			if !set["log"] && !set["matches"] {
+				existing.Spec.Matches = ""
+			}
+			if set["jsonl"] {
+				existing.Spec.Jsonl = spec.Jsonl
+			}
+			if set["log"] {
+				existing.Spec.Log = spec.Log
+			}
+			if set["git-repo"] {
+				existing.Spec.GitRepo = spec.GitRepo
+			}
+			if set["pid"] {
+				existing.Spec.Pid = spec.Pid
+			}
+			if set["pid-file"] {
+				existing.Spec.PidFile = spec.PidFile
+			}
+			if set["lock-file"] {
+				existing.Spec.LockFile = spec.LockFile
+			}
+		}
+		if set["matches"] {
+			existing.Spec.Matches = spec.Matches
+		}
+		if set["where"] {
+			existing.Spec.Where = spec.Where
+		}
+		if set["clear-where"] {
+			existing.Spec.ClearWhere = spec.ClearWhere
+		}
+		if set["pattern"] {
+			existing.Spec.Pattern = spec.Pattern
+		}
+		if set["window"] {
+			existing.Spec.Window = spec.Window
+		}
+		if set["threshold"] {
+			existing.Spec.Threshold = spec.Threshold
+		}
+		if set["group-by"] {
+			existing.Spec.GroupBy = spec.GroupBy
+		}
+		if set["severity"] {
+			existing.Spec.Severity = severity
+		}
+		if set["note"] {
+			existing.Spec.Note = note
+		}
+		if _, err := existing.Spec.Rule(existing.ID, existing.Owner); err != nil {
+			return usagef("%v", err)
+		}
+		if err := watch.EditAgentWatch(ctx, st, existing); err != nil {
+			return applyFailure(err)
+		}
+		fmt.Fprintf(out, "edited watch %s owner=%s once=%t source=%s\n", existing.ID, existing.Owner, existing.Once, existing.Spec.SourceType())
 		return nil
 	case "drop":
 		if len(operands) != 1 || operands[0] == "" {

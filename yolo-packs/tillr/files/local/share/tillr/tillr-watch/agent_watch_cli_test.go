@@ -189,3 +189,142 @@ func TestLintShippedRulesStayGreen(t *testing.T) {
 		t.Fatalf("lint over rules/ code=%d out=%q err=%q", code, out, errOut)
 	}
 }
+
+func TestAgentWatchEditUpdatesAndListReflects(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "api.log")
+	state := filepath.Join(dir, "watch.db")
+	appendTo(t, log, "starting\n")
+
+	mustCLI(t, "add", "--state", state, "--id", "api-ready", "--log", log,
+		"--matches", `(?P<state>Listening|FATAL)`, "--where", `event.state == "Listening"`,
+		"--once", "--owner", "agent-main", "--severity", "warning", "--note", "initial note")
+
+	out := mustCLI(t, "edit", "api-ready", "--state", state,
+		"--matches", `(?P<state>Listening|ERROR)`, "--where", `event.state == "ERROR"`,
+		"--once=false", "--owner", "agent-ops", "--severity", "high", "--note", "updated note")
+	if !strings.Contains(out, "edited watch api-ready owner=agent-ops once=false source=log") {
+		t.Fatalf("edit = %q", out)
+	}
+
+	listText := mustCLI(t, "list", "--state", state)
+	if !strings.Contains(listText, "api-ready owner=agent-ops once=false source=log active") {
+		t.Fatalf("list = %q, want updated owner and once", listText)
+	}
+
+	var listed []struct {
+		ID    string `json:"id"`
+		Owner string `json:"owner"`
+		Once  bool   `json:"once"`
+		Spec  struct {
+			Log      string `json:"log"`
+			Matches  string `json:"matches"`
+			Where    string `json:"where"`
+			Severity string `json:"severity"`
+			Note     string `json:"note"`
+		} `json:"spec"`
+	}
+	if err := json.Unmarshal([]byte(mustCLI(t, "list", "--state", state, "--json")), &listed); err != nil {
+		t.Fatalf("list --json: %v", err)
+	}
+	if len(listed) != 1 {
+		t.Fatalf("listed len = %d, want 1", len(listed))
+	}
+	got := listed[0]
+	if got.ID != "api-ready" || got.Owner != "agent-ops" || got.Once || got.Spec.Log != log ||
+		got.Spec.Matches != `(?P<state>Listening|ERROR)` || got.Spec.Where != `event.state == "ERROR"` ||
+		got.Spec.Severity != "high" || got.Spec.Note != "updated note" {
+		t.Fatalf("listed = %+v", got)
+	}
+
+	// Subsequent evaluation uses the updated definition.
+	mustCLI(t, "eval", "--once", "--state", state)
+	appendTo(t, log, "ERROR\n")
+	notice := mustCLI(t, "wait", "--state", state, "--owner", "agent-ops", "--timeout", "30s", "--no-notify")
+	if !strings.HasPrefix(notice, "WATCH_NOTICE 1 pending") || !strings.Contains(notice, "updated note") {
+		t.Fatalf("wait after edit = %q", notice)
+	}
+}
+
+func TestAgentWatchEditPreservesEpisodeAndCursor(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "api.log")
+	state := filepath.Join(dir, "watch.db")
+	appendTo(t, log, "starting\n")
+
+	mustCLI(t, "add", "--state", state, "--id", "api-ready", "--log", log,
+		"--matches", `(?P<state>FATAL)`, "--where", `event.state == "FATAL"`,
+		"--owner", "agent-main", "--severity", "warning", "--note", "first note")
+	mustCLI(t, "eval", "--once", "--state", state)
+	appendTo(t, log, "FATAL\n")
+
+	first := mustCLI(t, "wait", "--state", state, "--owner", "agent-main", "--timeout", "30s", "--no-notify")
+	if !strings.HasPrefix(first, "WATCH_NOTICE 1 pending") {
+		t.Fatalf("first wait = %q", first)
+	}
+	mustCLI(t, "seen", "--state", state, "--owner", "agent-main", "--through", "1")
+
+	// Edit the active watch's note/severity; existing episode and seen cursor remain intact.
+	mustCLI(t, "edit", "api-ready", "--state", state, "--severity", "high", "--note", "second note")
+
+	statusOut := mustCLI(t, "status", "--state", state)
+	if !strings.Contains(statusOut, "unsettled=1") || !strings.Contains(statusOut, "rule=api-ready") || !strings.Contains(statusOut, "state=open") {
+		t.Fatalf("status after edit = %q, want open episode preserved", statusOut)
+	}
+	// Cursor through seq=1 is preserved, so wait does not re-emit seq=1.
+	code, out, _ := cli(t, "wait", "--state", state, "--owner", "agent-main", "--timeout", "200ms", "--no-notify")
+	if strings.Contains(out, "WATCH_NOTICE") {
+		t.Fatalf("wait after edit re-emitted seen episode: code=%d out=%q", code, out)
+	}
+}
+
+func TestAgentWatchEditRejectsInvalidAndRemedy(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "a.log")
+	otherLog := filepath.Join(dir, "b.log")
+	state := filepath.Join(dir, "watch.db")
+	appendTo(t, log, "init\n")
+
+	// Missing state file is refused.
+	if code, _, errOut := cli(t, "edit", "w", "--state", state, "--note", "x"); code == 0 || errOut == "" {
+		t.Fatalf("edit missing state: code=%d err=%q, want non-zero", code, errOut)
+	}
+
+	mustCLI(t, "add", "--state", state, "--id", "w1", "--log", log, "--once", "--note", "orig")
+	mustCLI(t, "add", "--state", state, "--id", "w2", "--log", log)
+
+	for name, args := range map[string][]string{
+		"unknown id":         {"missing", "--state", state, "--note", "x"},
+		"missing id":         {"--state", state, "--note", "x"},
+		"remedy":             {"w1", "--state", state, "--remedy", "restart it"},
+		"remedy with note":   {"w1", "--state", state, "--note", "x", "--remedy", "restart"},
+		"store target":       {"w1", "--store", filepath.Join(dir, "s.db"), "--note", "x"},
+		"no edit flags":      {"w1", "--state", state},
+		"empty severity":     {"w1", "--state", state, "--severity", ""},
+		"bad severity":       {"w1", "--state", state, "--severity", "loud"},
+		"bad owner":          {"w1", "--state", state, "--owner", "bad owner"},
+		"bad where":          {"w1", "--state", state, "--where", "event.x =="},
+		"bad regex":          {"w1", "--state", state, "--matches", "(unclosed"},
+		"two sources":        {"w1", "--state", state, "--log", log, "--jsonl", log},
+		"conflicting source": {"w1", "--state", state, "--log", otherLog},
+	} {
+		code, _, errOut := cli(t, append([]string{"edit"}, args...)...)
+		if code == 0 || errOut == "" {
+			t.Fatalf("%s: code=%d err=%q, want non-zero with diagnostic", name, code, errOut)
+		}
+	}
+
+	// Retired watch cannot be edited; dropped watch cannot be edited.
+	mustCLI(t, "eval", "--once", "--state", state)
+	appendTo(t, log, "fire\n")
+	mustCLI(t, "wait", "--state", state, "--timeout", "30s", "--no-notify")
+	mustCLI(t, "seen", "--state", state, "--through", "1")
+	if code, _, errOut := cli(t, "edit", "w1", "--state", state, "--note", "after-retire"); code == 0 || !strings.Contains(errOut, "retired") {
+		t.Fatalf("edit retired: code=%d err=%q, want retired diagnostic", code, errOut)
+	}
+
+	mustCLI(t, "drop", "--state", state, "w2")
+	if code, _, errOut := cli(t, "edit", "w2", "--state", state, "--note", "after-drop"); code == 0 || !strings.Contains(errOut, "no watch") {
+		t.Fatalf("edit dropped: code=%d err=%q, want no watch diagnostic", code, errOut)
+	}
+}

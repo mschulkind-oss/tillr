@@ -259,6 +259,55 @@ func DropAgentWatch(ctx context.Context, st WatchState, id string) error {
 	})
 }
 
+// EditAgentWatch validates and updates an existing active watch in place,
+// preserving created_at, existing alert_episodes, and foreground_delivery
+// cursor state. Unknown or retired watches are refused, and active watches must
+// still share one source.
+func EditAgentWatch(ctx context.Context, st WatchState, w AgentWatch) error {
+	rule, err := w.Spec.Rule(w.ID, w.Owner)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(w.Spec)
+	if err != nil {
+		return err
+	}
+	return st.WriteState(ctx, func(tx StateWriter) error {
+		var retired sql.NullInt64
+		err := tx.QueryRow(`SELECT retired_at FROM agent_watches WHERE watch_id = ?`, w.ID).Scan(&retired)
+		if errors.Is(err, sql.ErrNoRows) || isMissingTableError(err, "agent_watches") {
+			return fmt.Errorf("no watch %q", w.ID)
+		}
+		if err != nil {
+			return err
+		}
+		if retired.Valid {
+			return fmt.Errorf("watch %q is retired and cannot be edited", w.ID)
+		}
+		active, err := ActiveAgentWatchRules(tx)
+		if err != nil {
+			return err
+		}
+		for _, other := range active {
+			if other.ID == w.ID {
+				continue
+			}
+			if !sameRuleSource(other.Source, rule.Source) {
+				return fmt.Errorf("watch %q reads a different source than active watch %q; one state file reads one source, so drop %q or use another --state file", w.ID, other.ID, other.ID)
+			}
+		}
+		res, err := tx.Exec(`UPDATE agent_watches SET owner_handle = ?, once = ?, spec_json = ? WHERE watch_id = ? AND retired_at IS NULL`,
+			w.Owner, w.Once, string(raw), w.ID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fmt.Errorf("no active watch %q", w.ID)
+		}
+		return nil
+	})
+}
+
 // ReadAgentWatches lists the watches in creation order, only the active ones
 // unless includeRetired. A state without the table has none.
 func ReadAgentWatches(rd StateQuerier, includeRetired bool) ([]AgentWatch, error) {

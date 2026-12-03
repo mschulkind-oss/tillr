@@ -84,6 +84,113 @@ func TestAgentWatchesPersistInStateAndListActiveOnly(t *testing.T) {
 	}
 }
 
+func TestAgentWatchEditPreservesStateAndRefusesInvalid(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "watch.db")
+	st, err := OpenSQLiteState(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	// Unknown watch is refused.
+	if err := EditAgentWatch(ctx, st, AgentWatch{ID: "missing", Owner: "default", Spec: AgentWatchSpec{Pid: 42}}); err == nil || !strings.Contains(err.Error(), "no watch") {
+		t.Fatalf("edit missing = %v, want no watch error", err)
+	}
+
+	w := AgentWatch{ID: "w1", Owner: "default", Once: true, Spec: AgentWatchSpec{Log: "/tmp/app.log", Matches: `(?P<state>ERR)`, Where: `event.state == "ERR"`, Severity: "warning", Note: "initial"}}
+	if err := AddAgentWatch(ctx, st, w); err != nil {
+		t.Fatal(err)
+	}
+	if err := AddAgentWatch(ctx, st, AgentWatch{ID: "w2", Owner: "default", Spec: AgentWatchSpec{Log: "/tmp/app.log", Matches: `(?P<state>ERR)`}}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed an episode and a delivery cursor to verify EditAgentWatch preserves them.
+	if err := st.WriteState(ctx, func(tx StateWriter) error {
+		if _, err := tx.Exec(`INSERT INTO alert_episodes (alert_id, rule_id, subject_key, episode_num, state, severity, condition_fingerprint, opened_seq, opened_at, last_observed_seq, last_observed_at, bundle_json) VALUES ('ep-1', 'w1', 'global', 1, 'open', 'warning', '', 1, 100, 1, 100, '{}')`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO delivery_cursors (owner_handle, seen_seq, shown_seq) VALUES ('default', 1, 2)`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var beforeCreated int64
+	if err := st.ReadState(ctx, func(rd StateReader) error {
+		all, err := ReadAgentWatches(rd, false)
+		if err != nil {
+			return err
+		}
+		for _, item := range all {
+			if item.ID == "w1" {
+				beforeCreated = item.CreatedAt.UnixMilli()
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Conflicting source against w2 is refused.
+	if err := EditAgentWatch(ctx, st, AgentWatch{ID: "w1", Owner: "default", Spec: AgentWatchSpec{Log: "/tmp/other.log"}}); err == nil || !strings.Contains(err.Error(), "one state file reads one source") {
+		t.Fatalf("edit conflicting source = %v", err)
+	}
+	if err := DropAgentWatch(ctx, st, "w2"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Valid edit updates spec, owner, once, and preserves created_at, alert_episodes, and delivery_cursors.
+	edited := AgentWatch{
+		ID:    "w1",
+		Owner: "agent-main",
+		Once:  false,
+		Spec:  AgentWatchSpec{Log: "/tmp/app.log", Matches: `(?P<state>FATAL)`, Where: `event.state == "FATAL"`, Severity: "high", Note: "updated"},
+	}
+	if err := EditAgentWatch(ctx, st, edited); err != nil {
+		t.Fatalf("edit = %v", err)
+	}
+	if err := st.ReadState(ctx, func(rd StateReader) error {
+		all, err := ReadAgentWatches(rd, false)
+		if err != nil {
+			return err
+		}
+		var found *AgentWatch
+		for i := range all {
+			if all[i].ID == "w1" {
+				found = &all[i]
+				break
+			}
+		}
+		if found == nil || found.Owner != "agent-main" || found.Once || found.Spec.Severity != "high" || found.Spec.Note != "updated" || found.Spec.Matches != `(?P<state>FATAL)` || found.CreatedAt.UnixMilli() != beforeCreated {
+			t.Fatalf("edited watch = %+v (want created_at=%d)", found, beforeCreated)
+		}
+		var epState string
+		if err := rd.QueryRow(`SELECT state FROM alert_episodes WHERE alert_id = 'ep-1'`).Scan(&epState); err != nil || epState != "open" {
+			t.Fatalf("episode state = %q (%v), want open", epState, err)
+		}
+		var seen, shown int64
+		if err := rd.QueryRow(`SELECT seen_seq, shown_seq FROM delivery_cursors WHERE owner_handle = 'default'`).Scan(&seen, &shown); err != nil || seen != 1 || shown != 2 {
+			t.Fatalf("delivery cursor = (%d, %d) (%v), want (1, 2)", seen, shown, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Retired watch cannot be edited.
+	if err := st.WriteState(ctx, func(tx StateWriter) error {
+		_, err := tx.Exec(`UPDATE agent_watches SET retired_at = 1 WHERE watch_id = 'w1'`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := EditAgentWatch(ctx, st, edited); err == nil || !strings.Contains(err.Error(), "retired") {
+		t.Fatalf("edit retired = %v, want retired error", err)
+	}
+}
+
 func TestLintStandaloneSourceRulesAcceptTheirOwnEventKinds(t *testing.T) {
 	dir := t.TempDir()
 	doc := `[[rule]]
