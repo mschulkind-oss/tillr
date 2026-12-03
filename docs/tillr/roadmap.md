@@ -521,6 +521,13 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
   [`D-PS3`](../design/plan-step-skip-and-overlapping-pieces.md#D-PS3) from a 2026-12-01 operator
   request (which the owner may overturn). All three slices wait on no open question.
 
+- **In-doc audit tracking for designs waiting on owner OQs, and strict non-design folder routing**
+  ([design](../design/design-audit-tracking-for-ephemeral-store.md)). Implements the owner's
+  2026-12-02 ephemeral-store ruling (`R-DA1`) with a mechanical top-level `design-audit:`
+  frontmatter stamp (`D-DA1`–`D-DA4`) and generic allowlist-or-`stage:` folder routing (`D-DA5`,
+  designer's decisions the owner may overturn). All four slices (`DA-B1` through `DA-B4`) wait on
+  no open question.
+
 ## 6. Review before landing
 
 Sixth: no agent reads a change before tillr lands it, and these designs add that reading. Behind
