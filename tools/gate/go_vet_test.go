@@ -252,3 +252,34 @@ func TestGoVetTestOnlyAndMarkdownScope(t *testing.T) {
 		t.Fatalf("expected no affected Go modules for markdown edit, got:\n%s", stdout.String())
 	}
 }
+
+func TestVetModulesParallelRunsFirstModuleAlone(t *testing.T) {
+	root := t.TempDir()
+	bin := t.TempDir()
+	log := filepath.Join(root, "events.log")
+	mods := []string{"tools/a", "tools/b", "tools/c"}
+	for _, m := range mods {
+		if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(m)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := "#!/bin/sh\nn=$(basename \"$PWD\")\necho \"start $n\" >> \"$VET_LOG\"\nsleep 0.2\necho \"end $n\" >> \"$VET_LOG\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("VET_LOG", log)
+
+	results := vetModulesParallel(root, mods, map[string]map[string]bool{}, os.Environ(), 3)
+	if len(results) != len(mods) {
+		t.Fatalf("results = %d, want %d", len(results), len(mods))
+	}
+	raw, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) < 2 || lines[0] != "start a" || lines[1] != "end a" {
+		t.Fatalf("first module did not run alone; events:\n%s", raw)
+	}
+}

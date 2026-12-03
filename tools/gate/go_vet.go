@@ -268,7 +268,14 @@ func vetModulesParallel(root string, targets []string, direct map[string]map[str
 	}
 
 	for len(results) < len(targets) {
-		for len(ready) > 0 && inFlight < maxWorkers {
+		// Until the first module finishes, run it alone: concurrent cold modules
+		// would each compile the same shared dependencies, because Go does not
+		// deduplicate in-flight build cache actions.
+		limit := maxWorkers
+		if len(results) == 0 {
+			limit = 1
+		}
+		for len(ready) > 0 && inFlight < limit {
 			mod := ready[0]
 			ready = ready[1:]
 			if !scheduled[mod] {
