@@ -40,6 +40,7 @@ const (
 	GateVerdictKind        = storelog.GateVerdictKind
 	RefusalKind            = storelog.RefusalKind
 	FixerAttachedKind      = storelog.FixerAttachedKind
+	FixerLogsKind          = storelog.FixerLogsKind
 	TrunkFailureLinkedKind = storelog.TrunkFailureLinkedKind
 	HeavyFaultKind         = storelog.HeavyFaultKind
 	FastGateTimingKind     = storelog.FastGateTimingKind

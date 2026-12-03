@@ -35,6 +35,9 @@ const (
 	RefusalKind = "drain.refusal"
 	// FixerAttachedKind retains a new red tip attached to an unresolved repair.
 	FixerAttachedKind = "drain.fixer-attached"
+	// FixerLogsKind records the failing checks' log or triage paths for a trunk fixer
+	// or updated profile paths for a slow-check maintenance item.
+	FixerLogsKind = "drain.fixer-logs"
 	// TrunkFailureLinkedKind records a trunk proof failure linked to an open item
 	// whose title or words already name that check's test as the thing it fixes,
 	// instead of filing a duplicate trunk fixer.
@@ -90,6 +93,7 @@ func init() {
 		GateVerdictKind,
 		RefusalKind,
 		FixerAttachedKind,
+		FixerLogsKind,
 		TrunkFailureLinkedKind,
 		HeavyFaultKind,
 		FastGateTimingKind,

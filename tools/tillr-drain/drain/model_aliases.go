@@ -107,6 +107,7 @@ const (
 	RefusalDeliveryOrder            = drainmodel.RefusalDeliveryOrder
 	TrunkFixerPrefix                = drainmodel.TrunkFixerPrefix
 	FlakyRepairPrefix               = drainmodel.FlakyRepairPrefix
+	SlowCheckPrefix                 = drainmodel.SlowCheckPrefix
 	RevertItemPrefix                = drainmodel.RevertItemPrefix
 	DisableItemPrefix               = drainmodel.DisableItemPrefix
 	DefectItemPrefix                = drainmodel.DefectItemPrefix
@@ -299,6 +300,8 @@ func IsTrunkFixer(itemID string) bool { return drainmodel.IsTrunkFixer(itemID) }
 func IsDisabledRepair(itemID string) bool { return drainmodel.IsDisabledRepair(itemID) }
 
 func IsFlakyRepairItem(itemID string) bool { return drainmodel.IsFlakyRepairItem(itemID) }
+
+func IsSlowCheckItem(itemID string) bool { return drainmodel.IsSlowCheckItem(itemID) }
 
 func IsRemoteSyncItem(itemID string) bool { return drainmodel.IsRemoteSyncItem(itemID) }
 

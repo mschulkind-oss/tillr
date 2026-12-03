@@ -39,6 +39,7 @@ func TestOnePredicateNamesEveryGeneratedItem(t *testing.T) {
 		TrunkFixerID("c6614acf3c09aa"):   true,
 		DefectItemID("go test ./..."):    true,
 		FlakyRepairBaseID("fast-sample"): true,
+		"slow-check-go-affected":         true,
 		"gate-budget-2026-11-18":         true,
 		"rewrite-item-declared":          true,
 		RevertItemID("c6614acf3c09aa"):   true,
@@ -55,7 +56,7 @@ func TestOnePredicateNamesEveryGeneratedItem(t *testing.T) {
 // has no block of its own to declare, so document-fed triage never takes it, and nothing
 // sends it to the owner for a document it can never have.
 func TestGeneratedItemsAreNeverTriagedForADocument(t *testing.T) {
-	generated := []string{"rewrite-item-declared", DefectItemID("go test ./..."), FlakyRepairBaseID("fast-sample"), "gate-budget-2026-11-18"}
+	generated := []string{"rewrite-item-declared", DefectItemID("go test ./..."), FlakyRepairBaseID("fast-sample"), "slow-check-go-affected", "gate-budget-2026-11-18"}
 	_, l := generatedFixture(t, generated...)
 	for _, id := range generated {
 		d := planFor(t, l, id)

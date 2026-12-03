@@ -17,6 +17,7 @@ import (
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/testbudgets"
 )
 
 const GateTimingFile = "gate.timing.jsonl"
@@ -108,6 +109,12 @@ func RecordGateTiming(ctx context.Context, root, storePath, itemID, runID string
 	if err := AppendFastGateTiming(ctx, storePath, p, time.UnixMilli(span.FinishedAtMS)); err != nil {
 		// A measurement is not a judgment: keep the file and the gate outcome.
 		fmt.Fprintf(os.Stderr, "drain: could not publish fast gate timing for %s: %v\n", runID, err)
+		return
+	}
+	if policy, _, err := testbudgets.ReadRepo(root); err == nil && policy.Present && policy.Drift.FileMaintenanceItem {
+		if _, derr := EvaluateSlowCheckDrift(ctx, root, storePath, runID, policy, time.UnixMilli(span.FinishedAtMS)); derr != nil {
+			fmt.Fprintf(os.Stderr, "drain: could not evaluate slow-check drift for %s: %v\n", runID, derr)
+		}
 	}
 }
 

@@ -50,10 +50,10 @@ func DefectItemIDFor(command string, paths []string) string {
 }
 
 // IsGeneratedRepair answers whether the loop filed the item itself: a trunk fixer, a
-// tooling-defect item, a flaky-check repair item, or a remote-sync item. None has a
-// design document, so none has a block the design seat can amend.
+// tooling-defect item, a flaky-check repair item, a slow-check maintenance item, or a
+// remote-sync item. None has a design document, so none has a block the design seat can amend.
 func IsGeneratedRepair(itemID string) bool {
-	return drainmodel.IsTrunkFixer(itemID) || drainmodel.IsDefectItem(itemID) || drainmodel.IsFlakyRepairItem(itemID) || drainmodel.IsRemoteSyncItem(itemID)
+	return drainmodel.IsTrunkFixer(itemID) || drainmodel.IsDefectItem(itemID) || drainmodel.IsFlakyRepairItem(itemID) || drainmodel.IsSlowCheckItem(itemID) || drainmodel.IsRemoteSyncItem(itemID)
 }
 
 // AcquittedRefusal answers whether a refusal step holds its item behind generated repair

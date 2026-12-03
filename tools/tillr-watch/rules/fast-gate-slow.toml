@@ -19,7 +19,10 @@ window = "1h"
 
 [rule.guidance]
 summary = "The fast gate took longer than {{threshold.wall_ms}} ms in {{count}} runs in the last hour; the slowest check was {{subject}} (latest {{event.wall_ms}} ms)."
-check = ["Read gate.timing.jsonl in the run's directory. If the subject is unmeasured, the record gives no check's time."]
+check = [
+  "Read gate.timing.jsonl in the run's directory. If the subject is unmeasured, the record gives no check's time.",
+  "Run `tillr-trace slow --json` to inspect phase, check, and test-level bottlenecks.",
+]
 do = ["Establish which check grew and what change made it grow."]
 
 [rule.delivery]
@@ -48,7 +51,10 @@ window = "24h"
 
 [rule.guidance]
 summary = "The median fast-gate time over the last twenty runs ({{event.median20_wall_ms}} ms) exceeded {{threshold.median20_wall_ms}} ms."
-check = ["Read the newest drain.fast-gate-timing events and the per-run alerts for the slowest checks, then check gate.timing.jsonl in the runs' directories."]
+check = [
+  "Read the newest drain.fast-gate-timing events and the per-run alerts for the slowest checks, then check gate.timing.jsonl in the runs' directories.",
+  "Run `tillr-trace slow --json` to inspect rolling p50/p95 phases, checks, and recurring slow tests.",
+]
 do = ["Establish which checks grew and what changes made them grow."]
 
 [rule.delivery]

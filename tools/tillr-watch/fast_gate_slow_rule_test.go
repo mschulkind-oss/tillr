@@ -116,6 +116,7 @@ func TestFastGateSlowRules(t *testing.T) {
 		if !strings.Contains(guidance.Summary, "go-test:example") || !strings.Contains(guidance.Summary, "longer than 60000 ms") ||
 			!strings.Contains(guidance.Summary, "latest 61000 ms") ||
 			!strings.Contains(strings.Join(guidance.Check, " "), "gate.timing.jsonl") ||
+			!strings.Contains(strings.Join(guidance.Check, " "), "tillr-trace slow --json") ||
 			!strings.Contains(strings.Join(guidance.Check, " "), "unmeasured") {
 			t.Fatalf("missing rendered check or investigation guidance: %+v", guidance)
 		}
@@ -156,8 +157,8 @@ func TestFastGateSlowRules(t *testing.T) {
 			t.Fatalf("median summary missing observed or threshold value: %q", notices[0].Bundle.Guidance.Summary)
 		}
 		check := strings.Join(notices[0].Bundle.Guidance.Check, " ")
-		if !strings.Contains(check, wire.FastGateTimingKind) || !strings.Contains(check, "per-run") {
-			t.Fatalf("median guidance does not point to timing events and per-run alerts: %s", check)
+		if !strings.Contains(check, wire.FastGateTimingKind) || !strings.Contains(check, "per-run") || !strings.Contains(check, "tillr-trace slow --json") {
+			t.Fatalf("median guidance does not point to timing events, per-run alerts, and tillr-trace slow --json: %s", check)
 		}
 		appendTiming(now, map[string]any{"wall_ms": 1, "slowest_check": "x"})
 		if notices := pending(); len(notices) != 1 || notices[0].AlertID != firstID {

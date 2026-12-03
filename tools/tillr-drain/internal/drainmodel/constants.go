@@ -124,6 +124,7 @@ const (
 	// disabled; it is the `disable` landing kind (reference docs/reference/trunk-proof-per-test-flaky-judgment.md, D-TPF9).
 	DisableItemPrefix = "disable-main-"
 	DefectItemPrefix  = "defect-"
+	SlowCheckPrefix   = "slow-check-"
 )
 
 // IsTrunkFixer answers whether an item is a trunk fixer.
@@ -139,6 +140,11 @@ func IsDisabledRepair(itemID string) bool {
 // IsFlakyRepairItem answers whether itemID is a generated repair item for a disabled check.
 func IsFlakyRepairItem(itemID string) bool {
 	return strings.HasPrefix(itemID, FlakyRepairPrefix)
+}
+
+// IsSlowCheckItem answers whether itemID is a generated drift maintenance item for a slow check.
+func IsSlowCheckItem(itemID string) bool {
+	return strings.HasPrefix(itemID, SlowCheckPrefix)
 }
 
 // IsRemoteSyncItem reports whether an item is a generated remote-sync repair.

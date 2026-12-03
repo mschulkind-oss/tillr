@@ -2058,14 +2058,8 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 // named them in a fence obstacle.
 const FixerFenceWidenedKind = "drain.fixer-fence-widened"
 
-// FixerLogsKind records the failing checks' log or triage paths for a trunk fixer.
-const FixerLogsKind = "drain.fixer-logs"
-
 func init() {
 	if err := event.Register(FixerFenceWidenedKind, Utility); err != nil {
-		panic(err)
-	}
-	if err := event.Register(FixerLogsKind, Utility); err != nil {
 		panic(err)
 	}
 }
