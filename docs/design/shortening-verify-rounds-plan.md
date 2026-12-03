@@ -2,16 +2,17 @@
 title: "Shortening verify rounds: Implementation Plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-02
+updated: 2026-12-03
 planning-actions: none
 depends-on:
   - shortening-verify-rounds.md
 summary: >
-  Surveyed at commit 806bb501babf: B3 and B4 are built on main (d90a0b77,
+  Surveyed at commit 5185fe8fbe10: B3 and B4 are built on main (d90a0b77,
   d24bb8f0) and graduated to ../reference/tillr-verifier-judgment-across-rebase.md,
   and B7 is tracked in tillr-mechanic-escalation-plan.md (Task s6). Decomposes
   the remaining four build items from shortening-verify-rounds.md (D-VRS1,
-  D-VRS3) into four build tasks (s1-s4) with zero open questions holding any task.
+  D-VRS3) into four build tasks (s1-s4) plus rework task s5 restoring --offer
+  after merge commit d05fee40 dropped it, with zero open questions holding any task.
 vantage:
   status-chip: true
 ---
@@ -19,17 +20,17 @@ vantage:
 # Shortening verify rounds: Implementation Plan
 
 **Design:** [`shortening-verify-rounds.md`](./shortening-verify-rounds.md)
-**Design stamped at:** `240fe903a7ac4a7e4b0c766fdf33cfc49e0e88a2`
-**Tree surveyed at:** `806bb501babf` (2026-12-02)
+**Design stamped at:** `412a485c618209b7e315b5eace80cf349fe3dfad`
+**Tree surveyed at:** `5185fe8fbe10` (2026-12-03)
 
-The task cuts below implement the unbuilt and unplanned work from [`shortening-verify-rounds.md`](./shortening-verify-rounds.md) ([`D-VRS1`](./shortening-verify-rounds.md#D-VRS1) and [`D-VRS3`](./shortening-verify-rounds.md#D-VRS3), designer's decisions from the 2026-12-01 request; the owner may overturn any of them). Zero open questions hold `s1`–`s4`.
+The task cuts below implement the unbuilt and unplanned work from [`shortening-verify-rounds.md`](./shortening-verify-rounds.md) ([`D-VRS1`](./shortening-verify-rounds.md#D-VRS1) and [`D-VRS3`](./shortening-verify-rounds.md#D-VRS3), designer's decisions from the 2026-12-01 request; the owner may overturn any of them). Zero open questions hold `s1`–`s5`.
 
 ## Ground Truth on HEAD
 
-- **B1 and B2 (cheap checks before verify) are unbuilt (`806bb501babf`):** `rg -n 'offer-check|offer_checks|--offer' tools/` returns no matches. `checksFace` in [`tools/tillr-gate/checks.go`](../../tools/tillr-gate/checks.go) has `--fast-tree` and `--heavy-tree` without `--offer`, and [`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go) dispatches `verify` without a pre-verify `--offer` backstop.
-- **B3 (worktree-free rebase tree-equivalence) is already built (`806bb501babf`):** `RebasePreservesTree` and `InferPreUpgradeJudgedBase` are already implemented and tested in [`tools/tillr-drain/internal/joinmerge/rebase_preserves.go`](../../tools/tillr-drain/internal/joinmerge/rebase_preserves.go) and [`tools/tillr-drain/internal/joinmerge/rebase_preserves_test.go`](../../tools/tillr-drain/internal/joinmerge/rebase_preserves_test.go).
-- **B5 (twice-refused unfixed criterion escalation) is unbuilt (`806bb501babf`):** `collectVerifyFeedback` and `verifyRepeatHold` in [`tools/tillr-drain/drain/verify_triage.go`](../../tools/tillr-drain/drain/verify_triage.go) still require exact `verifyFindingSnapshot` equality and route repeats to `verify-triage` (`"needs you"` / `"the operator"` in [`tools/tillr-drain/holdrules/holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go)), while `EarlierFindingFates` (`Fate == "not-fixed"`) is advisory only.
-- **B6 (pre-verify and all-kind `S1` split call) is unbuilt (`806bb501babf`):** `MeasureCandidateSize` in [`tools/tillr-drain/internal/boundary/candidate_size.go`](../../tools/tillr-drain/internal/boundary/candidate_size.go) runs only at `RefusalVerifyNotDone`, and `verifierSplitCall` in [`tools/tillr-drain/drain/split.go`](../../tools/tillr-drain/drain/split.go) still returns `nil, nil` when `requestWordsFor == nil` or `repeatedFinding != ""`.
+- **B1 and B2 (cheap checks before verify) are unbuilt on `HEAD` (`5185fe8fbe10`):** Task `s1` landed in `85cff693`, was inadvertently reverted by merge commit `d05fee40`, and `--live` was added in `95833c6a`, so `HEAD` lacks `--offer` (`rg -n 'offer-check|offer_checks|--offer' tools/` returns no matches). `checksFace` in [`tools/tillr-gate/checks.go`](../../tools/tillr-gate/checks.go) has `--fast-tree`, `--heavy-tree`, and `--live` without `--offer`, [`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go) dispatches `verify` without a pre-verify `--offer` backstop, and rework task `s5` restores `--offer`.
+- **B3 (worktree-free rebase tree-equivalence) is already built (`5185fe8fbe10`):** `RebasePreservesTree` and `InferPreUpgradeJudgedBase` are already implemented and tested in [`tools/tillr-drain/internal/joinmerge/rebase_preserves.go`](../../tools/tillr-drain/internal/joinmerge/rebase_preserves.go) and [`tools/tillr-drain/internal/joinmerge/rebase_preserves_test.go`](../../tools/tillr-drain/internal/joinmerge/rebase_preserves_test.go).
+- **B5 (twice-refused unfixed criterion escalation) is unbuilt (`5185fe8fbe10`):** `collectVerifyFeedback` and `verifyRepeatHold` in [`tools/tillr-drain/drain/verify_triage.go`](../../tools/tillr-drain/drain/verify_triage.go) still require exact `verifyFindingSnapshot` equality and route repeats to `verify-triage` (`"needs you"` / `"the operator"` in [`tools/tillr-drain/holdrules/holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go)), while `EarlierFindingFates` (`Fate == "not-fixed"`) is advisory only.
+- **B6 (pre-verify and all-kind `S1` split call) is unbuilt (`5185fe8fbe10`):** `MeasureCandidateSize` in [`tools/tillr-drain/internal/boundary/candidate_size.go`](../../tools/tillr-drain/internal/boundary/candidate_size.go) runs only at `RefusalVerifyNotDone`, and `verifierSplitCall` in [`tools/tillr-drain/drain/split.go`](../../tools/tillr-drain/drain/split.go) still returns `nil, nil` when `requestWordsFor == nil` or `repeatedFinding != ""`.
 
 ## Cross-plan coverage
 
@@ -68,7 +69,7 @@ Implement B2 ([Section 2.2](./shortening-verify-rounds.md#22-where-cheap-checks-
 
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
-- **After:** s1
+- **After:** s1, s5
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-run test ./claude ./native -run 'Test.*Land|Test.*Offer' && go -C tools/tillr-drain test ./drain -run 'Test.*Workflow|Test.*Offer' && go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr run ./cmd/pack-sync-check`
 - **Criteria:**
@@ -103,3 +104,17 @@ Implement B6 ([Section 4.2](./shortening-verify-rounds.md#42-signal-b--first-can
   - **c1:** At the pre-verify transition in [`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go) (for an unjudged candidate) as well as at `RefusalVerifyNotDone` and `RefusalGate`, `MeasureCandidateSize` ([`tools/tillr-drain/internal/boundary/candidate_size.go`](../../tools/tillr-drain/internal/boundary/candidate_size.go)) measures `BaseSHA..workerHead` excluding derived pack-mirror paths, and when `files > file_limit` (`27`) or `added_lines > added_line_limit` (`1200`) without a prior `S1AnsweredNoSplit` in the current convergence epoch, pins the donor, releases the lane, and routes to `design` before `verify`.
   - **c2:** `verifierSplitCall` in [`tools/tillr-drain/drain/split.go`](../../tools/tillr-drain/drain/split.go) applies across all item kinds (request, document-backed, and generated, with `requestWordsFor == nil` no longer returning `nil, nil`) and is not suppressed by `repeatedFinding != ""`, while never splitting a candidate already accepted by its verifier ([`D-SP4`](./tillr-item-split.md#decision-ledger)).
   - **c3:** When multiple escalation signals hold on the same refusal, one deterministic precedence rule (`Signal B > Signal A > Signal C`) selects the next seat without double-routing; `TestArchitecture` and `just pack-sync` pass.
+
+### Task s5: Restore tillr-gate checks --offer cheap-check selector dropped by d05fee40
+
+Restore B1 ([Section 2.1](./shortening-verify-rounds.md#21-which-checks-count-as-cheap), [Section 2.2](./shortening-verify-rounds.md#22-where-cheap-checks-execute-and-why-two-seams-work-as-one), [`D-VRS1`](./shortening-verify-rounds.md#D-VRS1)) after merge commit `d05fee40` inadvertently reverted `85cff693`: restore `--offer` in `checksFace` ([`tools/tillr-gate/checks.go`](../../tools/tillr-gate/checks.go)) and `isOfferCheck` in [`tools/tillr-gate/checkfiles.go`](../../tools/tillr-gate/checkfiles.go), selecting all `tier == "fast"` checks matching `--scope-to-change` with mutual exclusion against `--fast-tree`, `--heavy-tree`, and `--live` (added in `95833c6a`), and restore the `--offer` unit tests in [`tools/tillr-gate/checkscope_test.go`](../../tools/tillr-gate/checkscope_test.go). Run `just format` and `just pack-sync`.
+
+- **Seat:** `build`
+- **Workflow:** `planned-build@v1`
+- **After:** s1
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-gate test . -run 'Test.*Checks|Test.*Offer|TestClassificationScanGoSites' && go -C tools/tillr run ./cmd/pack-sync-check`
+- **Criteria:**
+  - **c1:** `tillr-gate checks --offer` is restored in `checksFace` in [`tools/tillr-gate/checks.go`](../../tools/tillr-gate/checks.go), is mutually exclusive with `--fast-tree`, `--heavy-tree`, and `--live` (exiting non-zero on any combination), and selects all checks with `tier == "fast"` matching `--scope-to-change` via `isOfferCheck` in [`tools/tillr-gate/checkfiles.go`](../../tools/tillr-gate/checkfiles.go) without requiring any new fields on existing manifests under [`tools/gate/checks/`](../../tools/gate/checks/).
+  - **c2:** `--offer` preserves `treeFingerprint` caching for `scope: "tree"` checks under `<git-common-dir>/tillr-gate/results/` and existing `checkresult` pass/fail/unknown classification without acquiring `land.lock` or touching `.tillr/state.db`.
+  - **c3:** When zero cheap checks match `--scope-to-change`, `tillr-gate checks --offer` exits `0` with `0` executed checks; unit tests in [`tools/tillr-gate/checkscope_test.go`](../../tools/tillr-gate/checkscope_test.go) cover `--offer` selection, mutual exclusion (including `--live`), empty selection, and cached tree hits, and `just pack-sync` is clean.
