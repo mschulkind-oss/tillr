@@ -1,23 +1,25 @@
 ---
 title: "Evidence Registry and Whole-Suite Lane Guardrail — implementation plan"
 status: accepted
-stage: DECIDED
+stage: BUILT
+updated: 2026-12-03
 planning-actions: none
 depends-on:
   - tillr-evidence-registry-and-suite-guardrail.md
-summary: "Ordered single-commit build tasks for docs/design/tillr-evidence-registry-and-suite-guardrail.md, cutting Phases 1 to 5 as immediately dispatchable slices while holding only Phase 6 (in-lane verify and granted-suite pass publication) on OQ-ER1."
+summary: "Ordered single-commit build tasks for docs/design/tillr-evidence-registry-and-suite-guardrail.md: Tasks t1 through t5 (Phases 1–5) are built on HEAD, and t6 closed as Cancelled by ruling under the owner's 2026-12-02 Option A ruling on OQ-ER1."
 ---
 
 # Evidence Registry and Whole-Suite Lane Guardrail — implementation plan
 
+**Status:** 2026-12-03 (verified at `f4459250caf9`; `MEASURED: Tasks t1–t5 implementation files present on f4459250caf9 and go test -timeout 60s . -run '^TestEvidenceWorkerRunPublishesNothing$' passes in tools/tillr-gate`). Tasks `t1` through `t5` are built and `t6` closed as `Cancelled by ruling` under [`OQ-ER1`](./tillr-evidence-registry-and-suite-guardrail.md#OQ-ER1) Option A.
 **Design:** [`tillr-evidence-registry-and-suite-guardrail.md`](./tillr-evidence-registry-and-suite-guardrail.md)
 **Design stamped at:** `c288debbbafa7f8ab62e9e5ef4e40b1738301db3`
-**Tree surveyed at:** `df35b7da` (2026-12-02)
+**Tree surveyed at:** `f4459250caf9` (2026-12-03)
 
 ## Ground truth and standing traps
 
-1. **What already exists on `HEAD` (`df35b7da`):**
-   - Tasks `t1` through `t5` (Phases 1–5) are built on `HEAD`; only `t6` remains held on [`OQ-ER1`](./tillr-evidence-registry-and-suite-guardrail.md#OQ-ER1).
+1. **What already exists on `HEAD` (`f4459250caf9`):**
+   - Tasks `t1` through `t5` (Phases 1–5) are built on `HEAD`; `t6` is closed (`Cancelled by ruling`) under the owner's 2026-12-02 Option A ruling on [`OQ-ER1`](./tillr-evidence-registry-and-suite-guardrail.md#OQ-ER1) (`TILLR_RUN_ID` skips registry writes in [`tools/tillr-gate/memory.go`](../../tools/tillr-gate/memory.go) and [`tools/tillr-gate/evidence.go`](../../tools/tillr-gate/evidence.go), verified by `TestEvidenceWorkerRunPublishesNothing` in [`tools/tillr-gate/evidence_test.go`](../../tools/tillr-gate/evidence_test.go)).
    - The `Format: 3` evidence registry (`<git-common-dir>/tillr-gate/evidence/by-key/`, `by-commit/`, `logs/`), `tillr-gate forget` tombstone, contradiction episodes ([`OQ-ER3`](./tillr-evidence-registry-and-suite-guardrail.md#OQ-ER3) / [`D-GR21`](../reference/gate.md#D-GR21)), and `TILLR_RUN_ID` write skip live in [`tools/tillr-gate/evidence.go`](../../tools/tillr-gate/evidence.go), [`tools/tillr-gate/memory.go`](../../tools/tillr-gate/memory.go), [`tools/tillr-gate/enable.go`](../../tools/tillr-gate/enable.go), and [`tools/tillr-gate/main.go`](../../tools/tillr-gate/main.go).
    - Cross-stage reuse in `HeavyRunner`, `fixer-gate`, and `base-replay` runs through `tillr-gate checks` / `tillr-gate tree-check` ([`tools/tillr-drain/internal/gatespans/heavy_steps.go`](../../tools/tillr-drain/internal/gatespans/heavy_steps.go), [`tools/tillr-loop/loop/loop.go`](../../tools/tillr-loop/loop/loop.go)), and per-test trunk-proof disabling lives in [`tools/tillr/disabledtests`](../../tools/tillr/disabledtests) and [`tools/tillr-gate/shards/disabled.go`](../../tools/tillr-gate/shards/disabled.go).
    - Per-run `$TILLR_EVIDENCE_FILE` snapshot staging, the `TrustContract` digest in `## Facts carried`, and ungranted whole-suite verification rewriting live in [`tools/tillr-drain/internal/evidencebrief/`](../../tools/tillr-drain/internal/evidencebrief/), [`tools/tillr-drain/drain/stage.go`](../../tools/tillr-drain/drain/stage.go), and [`tools/tillr-run/run/exec.go`](../../tools/tillr-run/run/exec.go).
@@ -113,13 +115,11 @@ Extend [`tools/tillr-trace/`](../../tools/tillr-trace/) (`refusals` subcommand a
 
 ### Task t6: Apply the in-lane verify and granted-suite pass publication ruling
 
-Settle registry pass write authority for check runs started inside a worker run once the owner rules [`OQ-ER1`](./tillr-evidence-registry-and-suite-guardrail.md#OQ-ER1). If the owner rules Option A (only loop-owned runners outside a worker run write reusable passes), the reconciliation `plan` pass may cancel this task via `Cancelled by ruling` or narrow it to regression tests and marking `D-ER1` / [`OQ-ER1`](./tillr-evidence-registry-and-suite-guardrail.md#OQ-ER1) built, since `t1` already blocks registry writes under `TILLR_RUN_ID`. If the owner rules Option B, update [`tools/tillr-gate/memory.go`](../../tools/tillr-gate/memory.go), [`tools/tillr-gate/shards`](../../tools/tillr-gate/shards), and [`tools/tillr-drain/`](../../tools/tillr-drain/) (honoring `TestArchitecture`: new `tillr-drain` domain code in `tools/tillr-drain/internal/<pkg>` with `// tillr-arch` in `doc.go`, `<= 10`-line `*_bridge.go` / `*_aliases.go` wrappers, `struct Loop` within field and mutex ceilings, verified by `go -C tools/tillr-drain test . -run '^TestArchitecture$'`) so loop-invoked read-only `verify` hooks and single-use granted `tillr-gate shards` runs on a verified clean committed tree publish reusable passes. Run `just format` and `just pack-sync` in the same commit.
+**Status:** Cancelled by ruling ([`OQ-ER1`](./tillr-evidence-registry-and-suite-guardrail.md#OQ-ER1), 2026-12-02, Option A). The owner kept evidence-registry write authority strictly outside worker runs, which `t1` already enforces via `workerRun()` (`TILLR_RUN_ID` write skip in [`tools/tillr-gate/memory.go`](../../tools/tillr-gate/memory.go) and [`tools/tillr-gate/evidence.go`](../../tools/tillr-gate/evidence.go), verified by `TestEvidenceWorkerRunPublishesNothing` in [`tools/tillr-gate/evidence_test.go`](../../tools/tillr-gate/evidence_test.go)); no further build work is owed.
 
 - **Seat:** build
 - **After:** t1, t2, t4a
-- **Waits on questions:**
-  - [`docs/design/tillr-evidence-registry-and-suite-guardrail.md#OQ-ER1`](./tillr-evidence-registry-and-suite-guardrail.md#OQ-ER1) — chooses whether loop-invoked read-only verify commands and single-use granted lane suite runs publish reusable passes (Option B) or keep registry write authority strictly outside worker runs (Option A)
-- **Verify:** `go -C tools/tillr-gate test . -run 'Memory|Evidence' && go -C tools/tillr-drain test . -run '^TestArchitecture$'`
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-gate test . -run 'TestEvidenceWorkerRunPublishesNothing'`
 - **Criteria:**
-  - **c1:** Registry pass write authority for read-only `verify` commands and single-use granted lane suite runs matches the owner's [`OQ-ER1`](./tillr-evidence-registry-and-suite-guardrail.md#OQ-ER1) ruling while dirty or ungranted worker runs never write to `<git-common-dir>/tillr-gate/evidence/`.
-  - **c2:** `go -C tools/tillr-drain test . -run '^TestArchitecture$'` and `go run -C tools/tillr ./cmd/pack-sync-check` pass.
+  - **c1:** Registry pass write authority stays strictly outside worker runs (`TILLR_RUN_ID` skips writes to `<git-common-dir>/tillr-gate/evidence/` and refuses `tillr-gate forget`), matching [`OQ-ER1`](./tillr-evidence-registry-and-suite-guardrail.md#OQ-ER1) Option A.
