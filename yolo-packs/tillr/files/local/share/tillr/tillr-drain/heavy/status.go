@@ -48,6 +48,8 @@ type HeavyCheck struct {
 	Tier            string   `json:"tier,omitempty"`
 	Result          string   `json:"result"`
 	DurationMS      int64    `json:"duration_ms"`
+	CPUTimeMS       int64    `json:"cpu_time_ms,omitempty"`
+	CPUSource       string   `json:"cpu_source,omitempty"`
 	BudgetMS        int64    `json:"budget_ms,omitempty"`
 	OverBudgetMS    int64    `json:"over_budget_ms,omitempty"`
 	Reads           []string `json:"reads,omitempty"`
@@ -101,6 +103,7 @@ type GreenProof struct {
 type HeavyRun struct {
 	ReusedChecks []string     `json:"reused_checks,omitempty"`
 	DurationMS   int64        `json:"duration_ms"`
+	TotalCPUMS   *int64       `json:"total_cpu_ms,omitempty"`
 	BaseSHA      string       `json:"base_sha"`
 	TipSHA       string       `json:"tip_sha"`
 	Result       string       `json:"result"`

@@ -61,15 +61,45 @@ func RecordGateTiming(ctx context.Context, root, storePath, itemID, runID string
 		return // no run directory or the program never started
 	}
 	dir := drainmodel.RunDir(root, runID)
+	checks := ReadGateTimingChecks(dir, span)
+	var totalCPUMS int64
+	var hasCPU bool
+	var slowestCheck = "unmeasured"
+	var slowestCheckMS *int64
+	var slowestCPUCheck string
+	var slowestCPUMS *int64
+	for id, m := range checks {
+		if m.Execution != GateExecutionRan {
+			continue
+		}
+		if m.WallMS != nil {
+			if slowestCheckMS == nil || *m.WallMS > *slowestCheckMS ||
+				(*m.WallMS == *slowestCheckMS && id < slowestCheck) {
+				slowestCheck, slowestCheckMS = id, m.WallMS
+			}
+		}
+		if m.CPUTimeMS != nil {
+			totalCPUMS += *m.CPUTimeMS
+			hasCPU = true
+			if slowestCPUMS == nil || *m.CPUTimeMS > *slowestCPUMS ||
+				(*m.CPUTimeMS == *slowestCPUMS && id < slowestCPUCheck) {
+				slowestCPUCheck, slowestCPUMS = id, m.CPUTimeMS
+			}
+		}
+	}
 	observation := struct {
 		RunID       string                          `json:"run_id"`
 		ExecutionID string                          `json:"gate_execution_id"`
 		WallMS      *int64                          `json:"wall_ms,omitempty"`
+		TotalCPUMS  *int64                          `json:"total_cpu_ms,omitempty"`
 		ExitCode    int                             `json:"exit_code"`
 		Checks      map[string]GateCheckMeasurement `json:"checks"`
-	}{RunID: runID, ExecutionID: rand.Text(), ExitCode: *span.ExitCode, Checks: ReadGateTimingChecks(dir, span)}
+	}{RunID: runID, ExecutionID: rand.Text(), ExitCode: *span.ExitCode, Checks: checks}
 	if ms := span.FinishedAtMS - span.StartedAtMS; ms >= 0 {
 		observation.WallMS = &ms
+	}
+	if hasCPU {
+		observation.TotalCPUMS = &totalCPUMS
 	}
 	if err := drainmodel.AppendRunLine(root, runID, GateTimingFile, observation); err != nil {
 		fmt.Fprintf(os.Stderr, "drain: could not record fast gate timing for %s: %v\n", runID, err)
@@ -80,31 +110,8 @@ func RecordGateTiming(ctx context.Context, root, storePath, itemID, runID string
 	}
 	p := FastGateTimingPayload{
 		ItemID: itemID, RunID: runID, WallMS: *observation.WallMS, ExitCode: observation.ExitCode,
-		SlowestCheck: "unmeasured",
-	}
-	var totalCPUMS int64
-	var hasCPU bool
-	for id, m := range observation.Checks {
-		if m.Execution != GateExecutionRan {
-			continue
-		}
-		if m.WallMS != nil {
-			if p.SlowestCheckMS == nil || *m.WallMS > *p.SlowestCheckMS ||
-				(*m.WallMS == *p.SlowestCheckMS && id < p.SlowestCheck) {
-				p.SlowestCheck, p.SlowestCheckMS = id, m.WallMS
-			}
-		}
-		if m.CPUTimeMS != nil {
-			totalCPUMS += *m.CPUTimeMS
-			hasCPU = true
-			if p.SlowestCPUMS == nil || *m.CPUTimeMS > *p.SlowestCPUMS ||
-				(*m.CPUTimeMS == *p.SlowestCPUMS && id < p.SlowestCPUCheck) {
-				p.SlowestCPUCheck, p.SlowestCPUMS = id, m.CPUTimeMS
-			}
-		}
-	}
-	if hasCPU {
-		p.TotalCPUMS = &totalCPUMS
+		SlowestCheck: slowestCheck, SlowestCheckMS: slowestCheckMS,
+		TotalCPUMS: observation.TotalCPUMS, SlowestCPUCheck: slowestCPUCheck, SlowestCPUMS: slowestCPUMS,
 	}
 	if err := AppendFastGateTiming(ctx, storePath, p, time.UnixMilli(span.FinishedAtMS)); err != nil {
 		// A measurement is not a judgment: keep the file and the gate outcome.

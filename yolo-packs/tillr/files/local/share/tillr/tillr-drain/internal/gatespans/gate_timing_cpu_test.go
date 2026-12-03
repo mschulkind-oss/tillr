@@ -57,10 +57,14 @@ func TestRecordGateTimingPreservesCPUAndBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	var obs struct {
-		Checks map[string]GateCheckMeasurement `json:"checks"`
+		TotalCPUMS *int64                          `json:"total_cpu_ms"`
+		Checks     map[string]GateCheckMeasurement `json:"checks"`
 	}
 	if err := json.Unmarshal(raw, &obs); err != nil {
 		t.Fatal(err)
+	}
+	if obs.TotalCPUMS == nil || *obs.TotalCPUMS != 1100 {
+		t.Fatalf("gate.timing.jsonl total_cpu_ms = %v, want 1100", obs.TotalCPUMS)
 	}
 
 	alpha := obs.Checks["alpha"]
@@ -160,5 +164,18 @@ func TestRecordGateTimingOmitsCPUWhenUnmeasured(t *testing.T) {
 	}
 	if payload.TotalCPUMS != nil || payload.SlowestCPUCheck != "" || payload.SlowestCPUMS != nil {
 		t.Fatalf("expected nil/empty CPU fields when unmeasured, got %+v", payload)
+	}
+	rawTiming, err := os.ReadFile(filepath.Join(dir, GateTimingFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var obs struct {
+		TotalCPUMS *int64 `json:"total_cpu_ms"`
+	}
+	if err := json.Unmarshal(rawTiming, &obs); err != nil {
+		t.Fatal(err)
+	}
+	if obs.TotalCPUMS != nil {
+		t.Fatalf("expected nil total_cpu_ms in gate.timing.jsonl when unmeasured, got %v", *obs.TotalCPUMS)
 	}
 }

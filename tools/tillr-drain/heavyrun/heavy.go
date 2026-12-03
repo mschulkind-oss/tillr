@@ -356,6 +356,7 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 		attemptCause := context.Cause(attemptCtx)
 		cancelAttempt(nil)
 		run.ReusedChecks = progress.reused
+		run.TotalCPUMS = heavyRunTotalCPUMS(run)
 		if ctx.Err() != nil || attemptErr != nil || IsHeavyCancelled(e) {
 			stopRunning()
 			cancelErr := e
@@ -447,9 +448,13 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 				}
 			}
 		}
-		run.DurationMS = r.Now().Sub(started).Milliseconds()
+		finished := r.Now()
+		run.DurationMS = finished.Sub(started).Milliseconds()
 		if e != nil {
 			run.Detail = e.Error()
+		}
+		if err := recordHeavyTiming(dir, run, started, finished); err != nil {
+			r.progressf("loop: could not record heavy timing: %v\n", err)
 		}
 		if !r.DeferSettlement {
 			if pe := PublishHeavy(dir, run); pe != nil {
@@ -788,7 +793,7 @@ func (r HeavyRunner) judgeTip(ctx context.Context, run HeavyRun) (HeavyRun, erro
 			}
 			for _, check := range checks {
 				if !slices.Contains(reused, check.CheckID) {
-					storeProgress.stepWithDetail(ctx, check.CheckID, check.Result, check.Detail, true)
+					storeProgress.stepCheck(ctx, check, true)
 				}
 			}
 		}
@@ -810,7 +815,7 @@ func (r HeavyRunner) judgeTip(ctx context.Context, run HeavyRun) (HeavyRun, erro
 				if len(retry) != 1 || retry[0].CheckID != check.CheckID {
 					return Externalf("stall retry for %s gave no verdict", check.CheckID)
 				}
-				HeavyStoreStepProgress(ctx, retry[0].CheckID, retry[0].Result)
+				HeavyStoreStepCheck(ctx, retry[0])
 				retryClassified := classifyCheckCtx(ctx, checkresult.Observation{Check: retry[0].CheckID, Source: checkresult.HeavyCheckWord, Word: retry[0].Result})
 				if retryClassified.Outcome == checkresult.Unknown && retryClassified.Detail == checkresult.DetailStalled {
 					check.Stalls = 2
@@ -824,6 +829,10 @@ func (r HeavyRunner) judgeTip(ctx context.Context, run HeavyRun) (HeavyRun, erro
 					check.Stalls = 1
 					check.Detail = "first stall; retry: " + check.Result
 					check.DurationMS += original.DurationMS
+					check.CPUTimeMS += original.CPUTimeMS
+					if check.CPUSource == "" {
+						check.CPUSource = original.CPUSource
+					}
 					classified = retryClassified
 				}
 			}

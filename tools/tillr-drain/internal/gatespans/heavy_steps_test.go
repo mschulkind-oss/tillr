@@ -142,3 +142,41 @@ func TestRunHeavyLegacyNotOwedVsQuarantined(t *testing.T) {
 		t.Fatalf("landing-only = %+v, want not-owed", byID["landing-only"])
 	}
 }
+
+func TestDecodeHeavyVerdictPreservesCPU(t *testing.T) {
+	t.Parallel()
+	raw := []byte(`{
+		"kind": "gate.verdict",
+		"payload": {
+			"checks": [
+				{
+					"check_id": "go-test-tillr",
+					"result": "pass",
+					"duration_ms": 1200,
+					"cpu_time_ms": 850,
+					"cpu_source": "kernel task-clock counter"
+				},
+				{
+					"check_id": "go-vet",
+					"result": "pass",
+					"duration_ms": 300,
+					"cpu_time_ms": 210,
+					"cpu_source": "cgroup v2 cpu.stat"
+				}
+			]
+		}
+	}`)
+	checks, err := DecodeHeavyVerdict(raw)
+	if err != nil {
+		t.Fatalf("DecodeHeavyVerdict: %v", err)
+	}
+	if len(checks) != 2 {
+		t.Fatalf("len(checks) = %d, want 2", len(checks))
+	}
+	if checks[0].CheckID != "go-test-tillr" || checks[0].CPUTimeMS != 850 || checks[0].CPUSource != "kernel task-clock counter" {
+		t.Fatalf("checks[0] = %+v", checks[0])
+	}
+	if checks[1].CheckID != "go-vet" || checks[1].CPUTimeMS != 210 || checks[1].CPUSource != "cgroup v2 cpu.stat" {
+		t.Fatalf("checks[1] = %+v", checks[1])
+	}
+}

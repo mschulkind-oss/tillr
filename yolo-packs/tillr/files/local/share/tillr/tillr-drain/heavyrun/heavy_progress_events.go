@@ -36,6 +36,9 @@ type HeavyProgressFact struct {
 	FailureSummary string `json:"failure_summary,omitempty"`
 	FixerID        string `json:"fixer_id,omitempty"`
 	CancelReason   string `json:"cancel_reason,omitempty"`
+	CPUTimeMS      *int64 `json:"cpu_time_ms,omitempty"`
+	CPUSource      string `json:"cpu_source,omitempty"`
+	TotalCPUMS     *int64 `json:"total_cpu_ms,omitempty"`
 }
 
 type heavyStoreProgressKey struct{}
@@ -49,6 +52,8 @@ type heavyStoreProgress struct {
 	wholeSteps     int
 	finished       bool
 	failureDetails map[string]string
+	totalCPUMS     int64
+	hasCPU         bool
 }
 
 func (r HeavyRunner) StartStoreProgress(ctx context.Context, tipSHA string) (context.Context, *heavyStoreProgress) {
@@ -69,10 +74,14 @@ func (r HeavyRunner) StartStoreProgress(ctx context.Context, tipSHA string) (con
 }
 
 func (p *heavyStoreProgress) step(ctx context.Context, checkID, outcome string, whole bool) {
-	p.stepWithDetail(ctx, checkID, outcome, "", whole)
+	p.stepCheck(ctx, HeavyCheck{CheckID: checkID, Result: outcome}, whole)
 }
 
 func (p *heavyStoreProgress) stepWithDetail(ctx context.Context, checkID, outcome, detail string, whole bool) {
+	p.stepCheck(ctx, HeavyCheck{CheckID: checkID, Result: outcome, Detail: detail}, whole)
+}
+
+func (p *heavyStoreProgress) stepCheck(ctx context.Context, check HeavyCheck, whole bool) {
 	if p == nil {
 		return
 	}
@@ -87,20 +96,27 @@ func (p *heavyStoreProgress) stepWithDetail(ctx context.Context, checkID, outcom
 	fact := HeavyProgressFact{
 		TipSHA:  p.tipSHA,
 		Phase:   "progress",
-		CheckID: checkID,
-		Outcome: outcome,
+		CheckID: check.CheckID,
+		Outcome: check.Result,
 	}
-	if ClassifyCheck(checkresult.Observation{Check: checkID, Source: checkresult.HeavyCheckWord, Word: outcome}).Outcome == checkresult.Fail {
-		summary := HeavyBrief(detail)
+	if check.CPUSource != "" || check.CPUTimeMS > 0 {
+		cpu := check.CPUTimeMS
+		fact.CPUTimeMS = &cpu
+		fact.CPUSource = check.CPUSource
+		p.totalCPUMS += check.CPUTimeMS
+		p.hasCPU = true
+	}
+	if ClassifyCheck(checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome == checkresult.Fail {
+		summary := HeavyBrief(check.Detail)
 		if summary != "" {
 			if p.failureDetails == nil {
 				p.failureDetails = map[string]string{}
 			}
-			p.failureDetails[checkID] = summary
+			p.failureDetails[check.CheckID] = summary
 		}
 		if p.isColdStartNeverGreen(ctx) {
 			if summary == "" {
-				summary = checkID + " failed"
+				summary = check.CheckID + " failed"
 			}
 			fact.FailureSummary = summary
 			fact.FixerID = readActiveTrunkFixers(ctx, p.runner.Store)
@@ -164,6 +180,11 @@ func (p *heavyStoreProgress) FinishWithReason(outcome, cancelReason string, fail
 	if outcome == "cancelled" {
 		reason = strings.TrimSpace(cancelReason)
 	}
+	var totalCPUMS *int64
+	if p.hasCPU {
+		total := p.totalCPUMS
+		totalCPUMS = &total
+	}
 	p.writeLocked(writeCtx, HeavyProgressFact{
 		TipSHA:         p.tipSHA,
 		Phase:          "ended",
@@ -172,6 +193,7 @@ func (p *heavyStoreProgress) FinishWithReason(outcome, cancelReason string, fail
 		FailureSummary: failureSummary,
 		FixerID:        fixerID,
 		CancelReason:   reason,
+		TotalCPUMS:     totalCPUMS,
 	})
 }
 
@@ -257,7 +279,12 @@ func HeavyStoreWholeStepProgress(ctx context.Context, checkID, outcome string) {
 
 func HeavyStoreWholeStepCheck(ctx context.Context, check HeavyCheck) {
 	p, _ := ctx.Value(heavyStoreProgressKey{}).(*heavyStoreProgress)
-	p.stepWithDetail(ctx, check.CheckID, check.Result, check.Detail, true)
+	p.stepCheck(ctx, check, true)
+}
+
+func HeavyStoreStepCheck(ctx context.Context, check HeavyCheck) {
+	p, _ := ctx.Value(heavyStoreProgressKey{}).(*heavyStoreProgress)
+	p.stepCheck(ctx, check, false)
 }
 
 func HeavyStoreStepProgress(ctx context.Context, checkID, outcome string) {
