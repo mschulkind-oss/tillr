@@ -188,3 +188,63 @@ func TestAddedNodesPassTheStoreChecks(t *testing.T) {
 		t.Fatalf("store refuses the policy's own transformation: %v", ref)
 	}
 }
+
+// fogAfter appends a fog node of kind k after the last node of g.
+func fogAfter(g gs.Graph, prev gs.NodeID, id gs.NodeID, k gs.Kind) gs.Graph {
+	g.Nodes[id] = gs.Node{ID: id, Kind: k, Seat: "build", Command: map[bool]string{true: "gate"}[k == gs.KindGateRun]}
+	g.Edges = append(g.Edges, gs.Edge{Type: gs.EdgeAfter, From: prev, To: id})
+	return g
+}
+
+func TestTakeInScheduledBeforeReadyNodeWhenTrunkMoved(t *testing.T) {
+	for _, k := range []gs.Kind{gs.KindWork, gs.KindRewrite, gs.KindTriage, gs.KindResume, gs.KindDesignAnswer, gs.KindJudge, gs.KindGateRun} {
+		g := fogAfter(graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "objection", NextActor: "owner", Evidence: "q"})), "w", "n", k)
+		tr, _ := Evaluate(g, Facts{TrunkMoved: true, QuestionsAnswered: []string{"q"}})
+		var got gs.Node
+		for _, n := range tr.Add {
+			if n.Kind == gs.KindTakeIn {
+				got = n
+			}
+		}
+		if got.ID != "take-in-before-n" || got.Command != "take-in" || got.Rule != "R8" || len(got.Premises) == 0 {
+			t.Fatalf("%s: take-in = %+v in %+v", k, got, tr.Add)
+		}
+		next := apply(g, tr)
+		if again, _ := Evaluate(next, Facts{TrunkMoved: true, QuestionsAnswered: []string{"q"}}); !again.Empty() {
+			t.Fatalf("%s: not idempotent: %+v", k, again.Add)
+		}
+	}
+}
+
+func TestTakeInNotScheduledWhenTrunkStillOrNotReady(t *testing.T) {
+	g := fogAfter(graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "submitted"})), "w", "n", gs.KindJudge)
+	// The trunk did not move: nothing before the judge.
+	tr, _ := Evaluate(g, Facts{})
+	for _, n := range tr.Add {
+		if n.Kind == gs.KindTakeIn {
+			t.Fatalf("take-in added with no trunk movement: %+v", n)
+		}
+	}
+	// A node with no predecessor starts the item on the last proved commit.
+	first := gs.NewGraph("item-x")
+	first.Nodes["a"] = gs.Node{ID: "a", Kind: gs.KindWork, Seat: "build"}
+	if tr, _ := Evaluate(first, Facts{TrunkMoved: true}); !tr.Empty() {
+		t.Fatalf("first node got %+v", tr.Add)
+	}
+	// A node whose predecessor still runs is not ready; a cut takes nothing in.
+	run := fogAfter(graphOf(gs.Node{ID: "w", Kind: gs.KindWork}), "w", "n", gs.KindWork)
+	w := run.Nodes["w"]
+	w.State = gs.StateFixed
+	run.Nodes["w"] = w
+	if tr, _ := Evaluate(run, Facts{TrunkMoved: true}); !tr.Empty() {
+		t.Fatalf("not-ready node got %+v", tr.Add)
+	}
+	cut := fogAfter(graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "submitted"})), "w", "c", gs.KindCut)
+	cut.Nodes["c"] = gs.Node{ID: "c", Kind: gs.KindCut, Command: "cut"}
+	tr, _ = Evaluate(cut, Facts{TrunkMoved: true})
+	for _, n := range tr.Add {
+		if n.Kind == gs.KindTakeIn {
+			t.Fatalf("take-in before a cut: %+v", n)
+		}
+	}
+}

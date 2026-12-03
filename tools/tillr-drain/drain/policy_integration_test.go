@@ -131,3 +131,61 @@ func TestImportLegacyRunsAsDoneNodes(t *testing.T) {
 		t.Fatalf("an imported refused-by-check ending is not answered by row 5: %+v", g.NodeIDs())
 	}
 }
+
+// TestTakeInGateLandNodes records take-in -> gate run -> land attempt end to end: the
+// policy function adds each in fog from the ending before it, the writer claims, attaches
+// execution data to and ends each, and the nodes read back done with their stated endings.
+func TestTakeInGateLandNodes(t *testing.T) {
+	f, _, _ := restartGraphFixture(t)
+	ctx := context.Background()
+	w := graphwire.Writer{Path: f.storePath}
+	s := graphwire.Stage{ItemID: "item-t", Attempt: 1, StageID: "one", RunID: "run-t1", Kind: graphstore.KindWork, Seat: "build", Write: true}
+	if err := w.Record(ctx, s, graphstore.Ending{Cause: "submitted"}); err != nil {
+		t.Fatal(err)
+	}
+	// Row 4 adds the gate run; the trunk moved, so R8 adds a take-in before it.
+	if _, err := w.Apply(ctx, "item-t", graphpolicy.Facts{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Apply(ctx, "item-t", graphpolicy.Facts{TrunkMoved: true}); err != nil {
+		t.Fatal(err)
+	}
+	g, _ := w.ReadGraph(ctx, "item-t")
+	take, ok := g.Nodes["take-in-before-gate-after-a1/one"]
+	if !ok || take.Kind != graphstore.KindTakeIn || take.CurrentState() != graphstore.StateFog || take.Rule != "R8" {
+		t.Fatalf("take-in = %+v in %v", take, g.NodeIDs())
+	}
+	run := func(id graphstore.NodeID, cause, cmd string) {
+		t.Helper()
+		if err := w.Execute(ctx, "item-t", id, graphwire.Execution{Run: "run-" + string(id), Command: cmd, Result: cause}, graphstore.Ending{Cause: cause}); err != nil {
+			t.Fatalf("execute %s: %v", id, err)
+		}
+	}
+	run(take.ID, "clean", "take-in head=abc123")
+	if err := w.Execute(ctx, "item-t", take.ID, graphwire.Execution{}, graphstore.Ending{Cause: "pass"}); err == nil {
+		t.Fatal("a take-in ended pass")
+	}
+	gate := graphstore.NodeID("gate-after-a1/one")
+	run(gate, "pass", "gate")
+	if _, err := w.Apply(ctx, "item-t", graphpolicy.Facts{}); err != nil {
+		t.Fatal(err)
+	}
+	land := graphstore.NodeID("land-after-" + string(gate))
+	run(land, "landed", "land")
+	if _, err := w.Apply(ctx, "item-t", graphpolicy.Facts{}); err != nil {
+		t.Fatal(err)
+	}
+	g, _ = w.ReadGraph(ctx, "item-t")
+	for id, cause := range map[graphstore.NodeID]string{take.ID: "clean", gate: "pass", land: "landed"} {
+		n := g.Nodes[id]
+		if n.CurrentState() != graphstore.StateDone || n.Ending == nil || n.Ending.Cause != cause {
+			t.Fatalf("%s = %+v, want done %s", id, n, cause)
+		}
+		if n.Claim == nil || len(n.Notes) == 0 || n.Notes[0].Kind != graphstore.NoteSegment {
+			t.Fatalf("%s holds no execution data: %+v", id, n)
+		}
+	}
+	if tr, _ := graphpolicy.Evaluate(g, graphpolicy.Facts{TrunkMoved: true}); !tr.Empty() {
+		t.Fatalf("policy has work after landing: %+v", tr.Add)
+	}
+}

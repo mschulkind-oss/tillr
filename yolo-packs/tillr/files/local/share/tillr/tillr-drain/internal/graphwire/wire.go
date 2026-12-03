@@ -170,6 +170,60 @@ func record(ctx context.Context, gs *graphstore.SQLite, s Stage, ending graphsto
 	return refusal(gs.End(ctx, graphstore.EndRequest{RequestID: req + ":end", ItemID: s.ItemID, NodeID: n.ID, Ending: ending}))
 }
 
+// Execution is the data a command node holds about what it ran (R-GP1): the program,
+// its arguments and result, kept on the node itself as a process segment.
+type Execution struct {
+	Run     string
+	Command string
+	Result  string
+}
+
+// Execute runs a policy-added command node through the store's writer: it claims the
+// fog node (take-in, gate run or land attempt) for run, attaches the execution data as a
+// segment on the node and ends it with ending, whose cause the store checks against the
+// kind's closed list. A node that is already done is left as it is.
+func (w Writer) Execute(ctx context.Context, itemID string, id graphstore.NodeID, x Execution, ending graphstore.Ending) error {
+	gs, err := w.open(ctx)
+	if err != nil {
+		return err
+	}
+	defer gs.Close()
+	v, err := gs.ReadItem(ctx, itemID, 0)
+	if err != nil {
+		return err
+	}
+	n, ok := v.Graph.Nodes[id]
+	if !ok {
+		return fmt.Errorf("graphwire: item %s has no node %s", itemID, id)
+	}
+	if err := statedending.ValidateEnding(n.Kind, ending); err != nil {
+		return err
+	}
+	if n.CurrentState() == graphstore.StateDone {
+		return nil
+	}
+	req := "exec:" + itemID + ":" + string(id)
+	by := x.Run
+	if by == "" {
+		by = "drain"
+	}
+	if n.CurrentState() == graphstore.StateFog {
+		if err := refusal(gs.Claim(ctx, graphstore.ClaimRequest{
+			RequestID: req + ":claim", ItemID: itemID, NodeID: id, Base: v.Revision, By: by, Premises: n.Premises,
+		})); err != nil {
+			return err
+		}
+	}
+	text := strings.TrimSpace(strings.Join([]string{"run " + x.Run, x.Command, x.Result}, "; "))
+	if err := refusal(gs.Note(ctx, graphstore.NoteRequest{
+		RequestID: req + ":segment", ItemID: itemID, NodeID: id,
+		Note: graphstore.NoteRecord{Kind: graphstore.NoteSegment, Text: text},
+	})); err != nil {
+		return err
+	}
+	return refusal(gs.End(ctx, graphstore.EndRequest{RequestID: req + ":end", ItemID: itemID, NodeID: id, Ending: ending}))
+}
+
 // Apply evaluates the policy function over the item's graph and hands its
 // transformation to the store's writer. It returns the waits the function derived.
 // A refused transformation changes nothing and is returned as the error.

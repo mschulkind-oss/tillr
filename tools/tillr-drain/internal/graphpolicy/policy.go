@@ -30,12 +30,16 @@ type Facts struct {
 	IntakeFinding string
 	// OwnerRelease names the red check the owner released this item to land despite.
 	OwnerRelease string
+	// TrunkMoved reports that the trunk moved since the item branch last took it in. It
+	// is read when a node is about to claim, never as a trigger (R8, R2): a stored
+	// graph with no ready node produces nothing from it.
+	TrunkMoved bool
 }
 
 // FactKinds is the closed list of fact kinds, as recorded on the nodes a rule adds.
 var FactKinds = []string{
 	"backend", "session", "question", "item-landed", "trunk-check",
-	"queue-edge", "intake-finding", "owner-release",
+	"queue-edge", "intake-finding", "owner-release", "trunk-moved",
 }
 
 // ForbiddenFacts are inputs no rule may name (Section 5.2).
@@ -111,9 +115,72 @@ func Evaluate(g graphstore.Graph, f Facts) (Transformation, []Wait) {
 		t.AddEdges = append(t.AddEdges, edges...)
 		waits = append(waits, w...)
 	}
+	if f.TrunkMoved {
+		add, edges := scheduleTakeIns(g)
+		if len(add) > 0 {
+			rules["R8"], facts["trunk-moved"] = true, true
+			t.Add = append(t.Add, add...)
+			t.AddEdges = append(t.AddEdges, edges...)
+		}
+	}
 	t.Rule = joinKeys(rules)
 	t.Facts = keys(facts)
 	return t, waits
+}
+
+// needsTakeIn are the kinds that start on the latest trunk (Section 3.7, R8). A cut is
+// made on the tip and takes nothing in.
+func needsTakeIn(k graphstore.Kind) bool {
+	switch k {
+	case graphstore.KindWork, graphstore.KindRewrite, graphstore.KindTriage, graphstore.KindResume,
+		graphstore.KindDesignAnswer, graphstore.KindJudge, graphstore.KindGateRun:
+		return true
+	}
+	return false
+}
+
+// scheduleTakeIns adds a take-in node in fog before each fog node that is ready to
+// claim (it has predecessors and all of them are done) when none of its predecessors is
+// already a take-in. A node with no predecessor starts the item on the last proved
+// commit and takes nothing in. Once added, the take-in is the node's unfinished
+// predecessor, so the node is not ready and the next evaluation adds nothing; once the
+// take-in is done it is a take-in predecessor and the node is left alone.
+func scheduleTakeIns(g graphstore.Graph) ([]graphstore.Node, []graphstore.Edge) {
+	var add []graphstore.Node
+	var edges []graphstore.Edge
+	for _, id := range g.NodeIDs() {
+		n := g.Nodes[id]
+		if n.CurrentState() != graphstore.StateFog || !needsTakeIn(n.Kind) {
+			continue
+		}
+		var preds []graphstore.NodeID
+		ready, taken := true, false
+		for _, e := range g.Edges {
+			if e.To != id || e.Type != graphstore.EdgeAfter {
+				continue
+			}
+			p := g.Nodes[e.From]
+			if p.Kind == graphstore.KindTakeIn {
+				taken = true
+			}
+			if p.CurrentState() != graphstore.StateDone {
+				ready = false
+			}
+			preds = append(preds, e.From)
+		}
+		if !ready || taken || len(preds) == 0 {
+			continue
+		}
+		tid := graphstore.NodeID("take-in-before-" + string(id))
+		node := graphstore.Node{ID: tid, Kind: graphstore.KindTakeIn, Command: "take-in", Rule: "R8"}
+		for _, p := range preds {
+			node.Premises = append(node.Premises, graphstore.Premise{Node: p})
+			edges = append(edges, graphstore.Edge{Type: graphstore.EdgeAfter, From: p, To: tid})
+		}
+		add = append(add, node)
+		edges = append(edges, graphstore.Edge{Type: graphstore.EdgeAfter, From: tid, To: id})
+	}
+	return add, edges
 }
 
 func keys(m map[string]bool) []string {
