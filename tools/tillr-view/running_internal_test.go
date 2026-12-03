@@ -491,6 +491,29 @@ func TestRunningJSONEmitsTheRecordEnvelope(t *testing.T) {
 	}
 }
 
+// TestRunningAcceptsRootFlag verifies that `tillr view running` accepts `--root`
+// consistently with `tillr view status` and still requires `--store`.
+func TestRunningAcceptsRootFlag(t *testing.T) {
+	h := newRunningHarness(t)
+	env, code := runningFace([]string{
+		"--store", h.store,
+		"--root", t.TempDir(),
+		"--loop-dir", h.loopDir,
+		"--lane-root", h.laneRoot,
+		"--now", h.now.Format(time.RFC3339),
+		"--json",
+	})
+	if code != record.ExitOK {
+		t.Fatalf("running --root --json exited %d, want 0", code)
+	}
+	if env.Kind != "view.running" {
+		t.Fatalf("running --root --json emitted kind %q, want view.running", env.Kind)
+	}
+	if _, code := runningFace([]string{"--root", t.TempDir()}); code != record.ExitUsage {
+		t.Fatalf("running --root without --store exited %d, want %d", code, record.ExitUsage)
+	}
+}
+
 // TestRunningShowsAContinuedPausedRunAsLive: a paused run the loop continues as the same
 // attempt keeps its paused `runs` row until the continuation finishes, and the run.resume
 // event its continuation claims the lane with is newer than that row. The lease is the

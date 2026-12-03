@@ -152,6 +152,7 @@ type gateVerdict struct {
 func runningFace(args []string) (record.Envelope, int) {
 	fs := newFlagSet("running")
 	storePath := fs.String("store", "", "the store to read (required)")
+	root := fs.String("root", ".", "the directory a relative design_doc resolves against")
 	loopDir := fs.String("loop-dir", "", "the loop's record directory (default: <store dir>/loop)")
 	laneRoot := fs.String("lane-root", "", "where the lane directories live (default: <store dir>/items, or <store dir>/lanes if it exists)")
 	watch := fs.Bool("watch", false, "re-render once a second in a terminal")
@@ -160,6 +161,7 @@ func runningFace(args []string) (record.Envelope, int) {
 	if code := parseFlags(fs, args); code != record.ExitOK {
 		return record.Envelope{}, code
 	}
+	_ = root
 	if *storePath == "" {
 		return record.Envelope{}, usagef("running needs --store <path>")
 	}
