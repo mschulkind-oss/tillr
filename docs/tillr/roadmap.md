@@ -423,10 +423,12 @@ person who did not need to be asked.
   [`OQ-SSD2`](../reference/started-item-step-dispatch-order.md#OQ-SSD2) Option A).
 
 - **A repository declares once the environment variables every lane run receives**
-  ([design](../design/tillr-lane-env.md)). Settled under designer's decisions
-  [`D-LEV1`](../design/tillr-lane-env.md#D-LEV1) through
-  [`D-LEV5`](../design/tillr-lane-env.md#D-LEV5) from an operator request (which the owner may
-  overturn). All slices wait on no open question.
+  ([reference](../reference/tillr-lane-env.md)): built and graduated to reference (`4858016d`).
+  Parses trunk-only `[lanes.env]` in `.tillr.toml` with bounded single-pass caller interpolation,
+  a hard denylist, live reload with `settings-drift` alarms, and a `## Facts carried` brief
+  summary under designer's decisions [`D-LEV1`](../reference/tillr-lane-env.md#D-LEV1) through
+  [`D-LEV5`](../reference/tillr-lane-env.md#D-LEV5) from an operator request (which the owner may
+  overturn).
 
 - **A working method one run finds reaches later runs before they hold on the same tool**
   ([design](../design/tillr-working-methods.md)). All slices are unblocked after

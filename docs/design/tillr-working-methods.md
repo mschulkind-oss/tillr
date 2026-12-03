@@ -30,7 +30,7 @@ depends-on:
   - ./tillr-landing-call.md
   - ../reference/tillr-worker-outside-work.md
   - ./tillr-outside-condition-holds.md
-  - ./tillr-lane-env.md
+  - ../reference/tillr-lane-env.md
   - ../reference/tillr-per-step-question-holds.md
   - ../tillr/decision-provenance-review.md#OQ-PR8
   - ../tillr/decision-provenance-review.md#6-how-this-stops-happening
@@ -55,7 +55,7 @@ vantage:
 
 **Needs your ruling:** [`OQ-WM1`](#OQ-WM1), [`OQ-WM2`](#OQ-WM2), and [`OQ-WM3`](#OQ-WM3) (plus six designer's decisions [`D-WM1`](#D-WM1) to [`D-WM6`](#D-WM6) in the [Decision Ledger](#decision-ledger), which the owner may overturn).
 
-**Reads with:** [implementation plan](./tillr-working-methods-plan.md) (Tasks `wm1`–`wm3` ready under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8); `wm4` held on [`OQ-WM1`](#OQ-WM1)–[`OQ-WM3`](#OQ-WM3)), [queue persistence](../reference/tillr-queue-persistence.md) (what lives in Git versus `.tillr/state.db`), [worker outside work](../reference/tillr-worker-outside-work.md) (sibling ending-call channel for filing separate defects), [outside condition holds](./tillr-outside-condition-holds.md) (holding items when a host resource is genuinely absent), [repository-declared lane environment variables](./tillr-lane-env.md) (trunk-declared `[lanes.env]` variables known ahead of time), [the landing call](./tillr-landing-call.md) (`land`, `no_change`, and `obstacle` answers), [landing principles](./landing-principles.md), and [authority, not approval](../reference/authority-not-approval.md).
+**Reads with:** [implementation plan](./tillr-working-methods-plan.md) (Tasks `wm1`–`wm3` ready under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8); `wm4` held on [`OQ-WM1`](#OQ-WM1)–[`OQ-WM3`](#OQ-WM3)), [queue persistence](../reference/tillr-queue-persistence.md) (what lives in Git versus `.tillr/state.db`), [worker outside work](../reference/tillr-worker-outside-work.md) (sibling ending-call channel for filing separate defects), [outside condition holds](./tillr-outside-condition-holds.md) (holding items when a host resource is genuinely absent), [repository-declared lane environment variables](../reference/tillr-lane-env.md) (trunk-declared `[lanes.env]` variables known ahead of time), [the landing call](./tillr-landing-call.md) (`land`, `no_change`, and `obstacle` answers), [landing principles](./landing-principles.md), and [authority, not approval](../reference/authority-not-approval.md).
 
 **Words.** **Item**, **run**, **lane**, **seat**, **candidate**, **verdict**, **store**, and **whale** (**operator**) keep their definitions in [the vocabulary](./tillr-vocabulary.md#5-the-words) and [authority, not approval](../reference/authority-not-approval.md#terms). Four terms are coined here:
 
@@ -82,7 +82,7 @@ On 2026-11-28 at 13:15 ET in a consumer repository, a worker held its item on `O
 | :--- | :--- | :--- | :--- |
 | **`OBSTACLE: tooling` defect** ([`defect.go`](../../tools/tillr-drain/drain/defect.go)) | A repository tool, script, or adapter is genuinely broken and needs a code change | Files `defect-<hash>` and holds the reporting item behind it | The offline install already worked; holding the item and filing a repair item wasted a run and stalled ready work |
 | **Outside condition hold** ([`tillr-outside-condition-holds.md`](./tillr-outside-condition-holds.md)) | A host resource (such as local model weights) is absent everywhere until someone provides it | Holds waiting items under one `condition_key` until answered or probed | The wheelhouse was already on disk; workers needed the flags to use it, not a wait |
-| **Declared lane environment** ([`tillr-lane-env.md`](./tillr-lane-env.md)) | A repository maintainer already knows static environment variables every lane needs and commits `[lanes.env]` in `.tillr.toml` | Exports declared variables into every `tillr-run` process and lists them in `{{FACTS}}` | Carries nothing a running worker discovers mid-epoch (such as CLI flags or an undocumented offline cache) before `.tillr.toml` is edited |
+| **Declared lane environment** ([`tillr-lane-env.md`](../reference/tillr-lane-env.md)) | A repository maintainer already knows static environment variables every lane needs and commits `[lanes.env]` in `.tillr.toml` | Exports declared variables into every `tillr-run` process and lists them in `{{FACTS}}` | Carries nothing a running worker discovers mid-epoch (such as CLI flags or an undocumented offline cache) before `.tillr.toml` is edited |
 | **Worker outside work** ([`tillr-worker-outside-work.md`](../reference/tillr-worker-outside-work.md)) | A finishing worker spots an unrelated bug in the codebase | Queues one ordinary follow-up item within `[outside_work]` caps | Queuing a follow-up item does not tell sibling lanes running *this hour* how to run `pip install` |
 | **Working methods (this design)** | A run finds a working invocation or environment recipe for a non-obvious workspace constraint | Stores a keyed recipe, injects it into matching briefs, and answers unseen `OBSTACLE: tooling` reports in place | Bridges same-hour sibling runs in `.tillr/state.db` and persists lasting methods in `config/tillr/working-methods.md` |
 
