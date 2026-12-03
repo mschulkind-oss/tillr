@@ -14,6 +14,11 @@ edits, and a piece that changes `tools/tillr*` includes `yolo-packs/tillr/` in i
 verification-only checks to `read_only` `test-run` pieces, never to a standalone writing
 piece, `verify`, `review`, or `plan`.
 
+Every `build-pieces@v1` proposal requires pairwise-disjoint `write_scope` across all
+writing pieces (name exact files when two independent pieces sit in one directory);
+any proposal whose writing pieces have overlapping `write_scope` collapses to one
+`build`.
+
 On a filed request, if the request's words or criteria have a flaw from
 `config/tillr/request-flaws.json` (F1–F7), write `flaw-call.json`
 (`{flaws: [{flaw, quote, evidence}]}`) in the node output directory either alongside

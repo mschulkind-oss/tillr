@@ -9,10 +9,12 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
@@ -390,6 +392,75 @@ func replaceProposalGraph(w *Workflow, target string, inner *Workflow) (*Workflo
 	return &next, nil
 }
 
+func isDerivedPackMirrorPath(p string) bool {
+	return p == "yolo-packs/tillr" ||
+		p == "yolo-packs/tillr/files/local/share/tillr" ||
+		strings.HasPrefix(p, "yolo-packs/tillr/files/local/share/tillr/")
+}
+
+func hasOverlappingWritePieces(inner *Workflow) (string, bool) {
+	if inner == nil {
+		return "", false
+	}
+	type writerScope struct {
+		id       string
+		nilScope bool
+		packOnly bool
+		paths    []string
+	}
+	var writers []writerScope
+	for _, s := range inner.Stages {
+		if s.Access != "write" || s.Kind == "join" {
+			continue
+		}
+		if s.WriteScope.Paths == nil {
+			writers = append(writers, writerScope{id: s.ID, nilScope: true})
+			continue
+		}
+		var nonMirror, mirror []string
+		for _, raw := range s.WriteScope.Paths {
+			p := filepath.ToSlash(path.Clean(raw))
+			if isDerivedPackMirrorPath(p) {
+				mirror = append(mirror, p)
+			} else {
+				nonMirror = append(nonMirror, p)
+			}
+		}
+		if len(nonMirror) > 0 {
+			writers = append(writers, writerScope{id: s.ID, packOnly: false, paths: nonMirror})
+		} else {
+			writers = append(writers, writerScope{id: s.ID, packOnly: true, paths: mirror})
+		}
+	}
+	if len(writers) < 2 {
+		return "", false
+	}
+	for i := 0; i < len(writers); i++ {
+		for j := i + 1; j < len(writers); j++ {
+			wa, wb := writers[i], writers[j]
+			if wa.nilScope || wb.nilScope {
+				return fmt.Sprintf("pieces %s and %s share write paths (unscoped write_scope overlaps); running work as one build", wa.id, wb.id), true
+			}
+			pathsA, pathsB := wa.paths, wb.paths
+			if wa.packOnly != wb.packOnly {
+				if !wa.packOnly {
+					pathsA = boundary.ClaimCompanionPaths(pathsA)
+				} else {
+					pathsB = boundary.ClaimCompanionPaths(pathsB)
+				}
+			}
+			for _, a := range pathsA {
+				for _, b := range pathsB {
+					if a == b || a == "." || b == "." || workflow.InsideFence(a, []string{b}) || workflow.InsideFence(b, []string{a}) {
+						return fmt.Sprintf("pieces %s and %s share write paths (%s overlaps %s); running work as one build", wa.id, wb.id, a, b), true
+					}
+				}
+			}
+		}
+	}
+	return "", false
+}
+
 func (l *Loop) settleProposal(tx *store.Tx, d *Decision, artifacts []nodeArtifact) error {
 	var proposal *nodeArtifact
 	for i := range artifacts {
@@ -548,9 +619,16 @@ func (l *Loop) settleProposal(tx *store.Tx, d *Decision, artifacts []nodeArtifac
 					}
 					if compatibilityReviewSlot(pinned) != "" && evaluatorSlot(inner) != "" {
 						refuse("proposal-exit", fmt.Errorf("cannot replace the selected compatibility evaluator"))
-					} else if next, err = replaceProposalGraph(d.Workflow, p.Target, inner); err != nil {
-						r := strings.SplitN(err.Error(), ":", 2)[0]
-						refuse(r, err)
+					} else if p.Workflow == "build-pieces@v1" {
+						if detail, overlap := hasOverlappingWritePieces(inner); overlap {
+							refuse("proposal-overlapping-write-scope", fmt.Errorf("%s", detail))
+						}
+					}
+					if rule == "" {
+						if next, err = replaceProposalGraph(d.Workflow, p.Target, inner); err != nil {
+							r := strings.SplitN(err.Error(), ":", 2)[0]
+							refuse(r, err)
+						}
 					}
 				}
 			}

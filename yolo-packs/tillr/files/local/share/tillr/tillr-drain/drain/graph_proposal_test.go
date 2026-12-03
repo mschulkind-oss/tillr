@@ -508,3 +508,279 @@ func TestProposalExpandedInputFanout(t *testing.T) {
 		t.Fatalf("duplicate fanout: %+v", next.Edges)
 	}
 }
+
+func TestHasOverlappingWritePieces(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		stages      []WorkflowStage
+		wantOverlap bool
+		wantContain []string
+	}{
+		{
+			name: "overlapping directories",
+			stages: []WorkflowStage{
+				{ID: "piece-a", Access: "write", WriteScope: WorkflowScope{Paths: []string{"tools/tillr-drain/drain/"}}},
+				{ID: "piece-b", Access: "write", WriteScope: WorkflowScope{Paths: []string{"tools/tillr-drain/drain/"}}},
+			},
+			wantOverlap: true,
+			wantContain: []string{"piece-a", "piece-b", "tools/tillr-drain/drain"},
+		},
+		{
+			name: "directory vs file overlap",
+			stages: []WorkflowStage{
+				{ID: "piece-a", Access: "write", WriteScope: WorkflowScope{Paths: []string{"tools/tillr-drain/drain/"}}},
+				{ID: "piece-b", Access: "write", WriteScope: WorkflowScope{Paths: []string{"tools/tillr-drain/drain/plan.go"}}},
+			},
+			wantOverlap: true,
+			wantContain: []string{"piece-a", "piece-b", "tools/tillr-drain/drain/plan.go"},
+		},
+		{
+			name: "disjoint exact files in one directory",
+			stages: []WorkflowStage{
+				{ID: "piece-a", Access: "write", WriteScope: WorkflowScope{Paths: []string{"tools/tillr-drain/drain/a.go"}}},
+				{ID: "piece-b", Access: "write", WriteScope: WorkflowScope{Paths: []string{"tools/tillr-drain/drain/b.go"}}},
+			},
+			wantOverlap: false,
+		},
+		{
+			name: "disjoint modules sharing only yolo-packs/tillr/",
+			stages: []WorkflowStage{
+				{ID: "piece-a", Access: "write", WriteScope: WorkflowScope{Paths: []string{"tools/tillr-item/a.go", "yolo-packs/tillr/"}}},
+				{ID: "piece-b", Access: "write", WriteScope: WorkflowScope{Paths: []string{"tools/tillr-drain/b.go", "yolo-packs/tillr/"}}},
+			},
+			wantOverlap: false,
+		},
+		{
+			name: "single writing piece with test-run",
+			stages: []WorkflowStage{
+				{ID: "piece-a", Access: "write", WriteScope: WorkflowScope{Paths: []string{"tools/tillr-drain/drain/a.go"}}},
+				{ID: "piece-test", Access: "read_only"},
+			},
+			wantOverlap: false,
+		},
+		{
+			name: "pack-only piece vs source piece overlapping",
+			stages: []WorkflowStage{
+				{ID: "piece-src", Access: "write", WriteScope: WorkflowScope{Paths: []string{"tools/tillr-drain/drain/a.go", "yolo-packs/tillr/"}}},
+				{ID: "piece-pack", Access: "write", WriteScope: WorkflowScope{Paths: []string{"yolo-packs/tillr/files/local/share/tillr/tillr-drain/drain/a.go"}}},
+			},
+			wantOverlap: true,
+			wantContain: []string{"piece-src", "piece-pack", "yolo-packs/tillr/files/local/share/tillr/tillr-drain/drain/a.go"},
+		},
+		{
+			name: "pack-only piece vs source piece disjoint",
+			stages: []WorkflowStage{
+				{ID: "piece-src", Access: "write", WriteScope: WorkflowScope{Paths: []string{"tools/tillr-drain/drain/a.go", "yolo-packs/tillr/"}}},
+				{ID: "piece-pack", Access: "write", WriteScope: WorkflowScope{Paths: []string{"yolo-packs/tillr/files/local/share/tillr/tillr-item/b.go"}}},
+			},
+			wantOverlap: false,
+		},
+		{
+			name: "nil write_scope treated as overlapping",
+			stages: []WorkflowStage{
+				{ID: "piece-a", Access: "write", WriteScope: WorkflowScope{Paths: nil}},
+				{ID: "piece-b", Access: "write", WriteScope: WorkflowScope{Paths: []string{"tools/tillr-drain/drain/b.go"}}},
+			},
+			wantOverlap: true,
+			wantContain: []string{"piece-a", "piece-b"},
+		},
+		{
+			name: "root dot write_scope overlaps",
+			stages: []WorkflowStage{
+				{ID: "piece-a", Access: "write", WriteScope: WorkflowScope{Paths: []string{"."}}},
+				{ID: "piece-b", Access: "write", WriteScope: WorkflowScope{Paths: []string{"tools/tillr-drain/drain/b.go"}}},
+			},
+			wantOverlap: true,
+			wantContain: []string{"piece-a", "piece-b"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			detail, got := hasOverlappingWritePieces(&Workflow{Stages: tc.stages})
+			if got != tc.wantOverlap {
+				t.Fatalf("hasOverlappingWritePieces() = (%q, %v), want overlap=%v", detail, got, tc.wantOverlap)
+			}
+			for _, sub := range tc.wantContain {
+				if !strings.Contains(detail, sub) {
+					t.Fatalf("detail %q missing %q", detail, sub)
+				}
+			}
+		})
+	}
+}
+
+func TestProposalOverlappingWriteScopeInSettleProposal(t *testing.T) {
+	plannedWorkflow := `{"name":"planned-build","version":1,"stages":[{"id":"plan","kind":"agent","seat":"plan","access":"read_only","outputs":{"proposal":"graph.proposal"},"may_replace":{"work":["build-pieces@v1"]}},{"id":"work","kind":"agent","seat":"build","access":"write"},{"id":"verify","kind":"agent","seat":"verify","access":"read_only","judge_classes":["verification-only"]}],"edges":[{"from_node":"plan","to_node":"work"},{"from_node":"work","to_node":"verify"}],"exit":{"requires_nodes":["plan","work","verify"],"requires_candidate":"commit_required","evaluator_slot":"verify"}}`
+	buildPiecesWorkflow := `{"name":"build-pieces","version":1,"args":{"pieces":{"type":"pieces","most":12}},"stages":[{"id":"piece","kind":"agent","seat":"build","access":"read_only","repeat":"pieces"}],"edges":[],"exit":{"requires_nodes":["piece"],"requires_candidate":"commit_required"}}`
+
+	for _, tc := range []struct {
+		name     string
+		pieces   []map[string]any
+		wantRule string
+	}{
+		{
+			name: "parallel overlapping directories",
+			pieces: []map[string]any{
+				{"id": "a", "seat": "build", "access": "write", "after": []string{}, "write_scope": []string{"tools/tillr-drain/drain/"}, "prompt": "a"},
+				{"id": "b", "seat": "build", "access": "write", "after": []string{}, "write_scope": []string{"tools/tillr-drain/drain/"}, "prompt": "b"},
+			},
+			wantRule: "proposal-overlapping-write-scope",
+		},
+		{
+			name: "sequential overlapping directories",
+			pieces: []map[string]any{
+				{"id": "a", "seat": "build", "access": "write", "write_scope": []string{"tools/tillr-drain/drain/"}, "prompt": "a"},
+				{"id": "b", "seat": "build", "access": "write", "write_scope": []string{"tools/tillr-drain/drain/"}, "prompt": "b"},
+			},
+			wantRule: "proposal-overlapping-write-scope",
+		},
+		{
+			name: "directory vs file overlap",
+			pieces: []map[string]any{
+				{"id": "a", "seat": "build", "access": "write", "after": []string{}, "write_scope": []string{"tools/tillr-drain/drain/"}, "prompt": "a"},
+				{"id": "b", "seat": "build", "access": "write", "after": []string{}, "write_scope": []string{"tools/tillr-drain/drain/plan.go"}, "prompt": "b"},
+			},
+			wantRule: "proposal-overlapping-write-scope",
+		},
+		{
+			name: "disjoint exact files in one directory",
+			pieces: []map[string]any{
+				{"id": "a", "seat": "build", "access": "write", "after": []string{}, "write_scope": []string{"tools/tillr-drain/drain/a.go"}, "prompt": "a"},
+				{"id": "b", "seat": "build", "access": "write", "after": []string{}, "write_scope": []string{"tools/tillr-drain/drain/b.go"}, "prompt": "b"},
+			},
+			wantRule: "",
+		},
+		{
+			name: "disjoint modules sharing only yolo-packs/tillr/",
+			pieces: []map[string]any{
+				{"id": "a", "seat": "build", "access": "write", "after": []string{}, "write_scope": []string{"tools/tillr-item/a.go", "yolo-packs/tillr/"}, "prompt": "a"},
+				{"id": "b", "seat": "build", "access": "write", "after": []string{}, "write_scope": []string{"tools/tillr-drain/b.go", "yolo-packs/tillr/"}, "prompt": "b"},
+			},
+			wantRule: "",
+		},
+		{
+			name: "single writing piece with test-run",
+			pieces: []map[string]any{
+				{"id": "a", "seat": "build", "access": "write", "write_scope": []string{"tools/tillr-drain/drain/a.go"}, "prompt": "a"},
+				{"id": "test", "seat": "test-run", "access": "read_only", "prompt": "run test"},
+			},
+			wantRule: "",
+		},
+		{
+			name: "pack-only piece vs source piece overlapping",
+			pieces: []map[string]any{
+				{"id": "src", "seat": "build", "access": "write", "after": []string{}, "write_scope": []string{"tools/tillr-drain/drain/a.go", "yolo-packs/tillr/"}, "prompt": "src"},
+				{"id": "pack", "seat": "build", "access": "write", "after": []string{}, "write_scope": []string{"yolo-packs/tillr/files/local/share/tillr/tillr-drain/drain/a.go"}, "prompt": "pack"},
+			},
+			wantRule: "proposal-overlapping-write-scope",
+		},
+		{
+			name: "pack-only piece vs source piece disjoint",
+			pieces: []map[string]any{
+				{"id": "src", "seat": "build", "access": "write", "after": []string{}, "write_scope": []string{"tools/tillr-drain/drain/a.go", "yolo-packs/tillr/"}, "prompt": "src"},
+				{"id": "pack", "seat": "build", "access": "write", "after": []string{}, "write_scope": []string{"yolo-packs/tillr/files/local/share/tillr/tillr-item/b.go"}, "prompt": "pack"},
+			},
+			wantRule: "",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l, _ := workflowLoopFixture(t, "")
+			if l.cfg.Policy.Seats == nil {
+				l.cfg.Policy.Seats = map[string]string{}
+			}
+			l.cfg.Policy.Seats["plan"] = "pi-plan"
+			l.cfg.Policy.Seats["verify"] = "pi-verify"
+			l.cfg.Policy.Seats["test-run"] = "pi-test"
+			l.cfg.Policy.ReadOnlySeats = append(l.cfg.Policy.ReadOnlySeats, "plan", "verify", "test-run")
+			writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/planned-build@v1.json"), plannedWorkflow)
+			writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/build-pieces@v1.json"), buildPiecesWorkflow)
+			runGit(t, f.root, "add", "config/tillr/workflows/planned-build@v1.json", "config/tillr/workflows/build-pieces@v1.json")
+			runGit(t, f.root, "commit", "-qm", "planned-build fixture")
+			w, err := loadWorkflow(f.root, "planned-build@v1", l.cfg.Policy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := Decision{
+				ItemID:     "item-a",
+				LaneID:     "lane-1",
+				Attempt:    1,
+				NodeIndex:  0,
+				Workflow:   w,
+				RunRequest: &run.Request{RunID: "plan-run"},
+			}
+			reportPath := filepath.Join(f.laneRoot, "lane-1", "plan-report.md")
+			writeForkFile(t, reportPath, "Plan surveyed the files.\nRESULT: done\n")
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				rec := run.Record{
+					RunID:        "plan-run",
+					ItemID:       "item-a",
+					LaneID:       "lane-1",
+					Backend:      "pi-plan",
+					State:        run.StateExited,
+					ExitCode:     countPtr(0),
+					StartedAt:    "2026-12-03T00:00:00Z",
+					FinishedAt:   "2026-12-03T00:01:00Z",
+					ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}},
+				}
+				if err := applyTerminal(tx, rec); err != nil {
+					return err
+				}
+				_, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES('item-a',1,'plan','plan-run','running')`)
+				return err
+			})
+			before, _ := json.Marshal(d.Workflow)
+			rawProposal, err := json.Marshal(map[string]any{
+				"target":   "work",
+				"workflow": "build-pieces@v1",
+				"args":     map[string]any{"pieces": tc.pieces},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			artifact := proposalArtifact(t, f.root, d.RunRequest.RunID, string(rawProposal))
+			if err := l.acceptNodeSettlement(context.Background(), &d, []nodeArtifact{artifact}); err != nil {
+				t.Fatal(err)
+			}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				var rule, detail, oldG, afterG, outcome string
+				if err := tx.QueryRow(`SELECT rule,detail,before_graph,after_graph FROM graph_revisions WHERE proposing_run='plan-run'`).Scan(&rule, &detail, &oldG, &afterG); err != nil {
+					return err
+				}
+				if rule != tc.wantRule {
+					t.Fatalf("rule = %q, want %q (detail=%q)", rule, tc.wantRule, detail)
+				}
+				if oldG != string(before) {
+					t.Fatalf("before_graph mismatch")
+				}
+				if tc.wantRule != "" {
+					current, _ := json.Marshal(d.Workflow)
+					if afterG != oldG || string(current) != oldG {
+						t.Fatalf("refusal changed graph")
+					}
+					if !strings.Contains(detail, "share write paths") || !strings.Contains(detail, "running work as one build") {
+						t.Fatalf("unexpected refusal detail: %q", detail)
+					}
+				} else if afterG == oldG || d.Workflow.Stages[1].ID != "work/piece-"+tc.pieces[0]["id"].(string) {
+					t.Fatalf("accepted proposal did not replace work: %+v", d.Workflow.Stages)
+				}
+				if err := tx.QueryRow(`SELECT outcome FROM node_runs WHERE run_id='plan-run'`).Scan(&outcome); err != nil {
+					return err
+				}
+				if outcome != "passed" {
+					t.Fatalf("plan outcome = %q, want passed", outcome)
+				}
+				return nil
+			})
+			if tc.wantRule != "" {
+				workDecision := d
+				workDecision.NodeIndex = 1
+				gotPath, gotReport, err := l.proposalPredecessorReport(context.Background(), workDecision)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if gotPath != reportPath || !strings.Contains(gotReport, "Plan surveyed the files.") {
+					t.Fatalf("proposalPredecessorReport = (%q, %q), want %q", gotPath, gotReport, reportPath)
+				}
+			}
+		})
+	}
+}
