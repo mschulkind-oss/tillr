@@ -9,27 +9,39 @@ import (
 	"syscall"
 )
 
+const rootPIDNamespaceTarget = "pid:[4026531836]"
+
 // SweepStaleTmpDirs removes /tmp/t[chr]-<pid>-* directories owned by the current UID
 // whose <pid> is no longer present under /proc, leaving live-PID and foreign-UID
 // directories untouched.
 //
-// Inside a lane worker (TILLR_RUN_ID set) or any nested Linux PID namespace
-// (/proc/self/status NSpid has more than one column), /proc only lists PIDs from
-// the inner namespace while /tmp is shared with outer processes; sweeping there
+// Inside a lane worker (TILLR_RUN_ID set), a scenario sandbox (TILLR_FAKE_STATE_DIR set),
+// or any nested Linux PID namespace (/proc/self/ns/pid != "pid:[4026531836]" or
+// /proc/self/status NSpid has more than one column), /proc only lists PIDs from
+// the inner namespace while /tmp may be shared with outer processes; sweeping there
 // would delete live outer /tmp/t[chr]-<pid>-* directories and is skipped.
 func SweepStaleTmpDirs(tmpRoot string) error {
-	if os.Getenv("TILLR_RUN_ID") != "" || inNestedPIDNamespace("/proc/self/status") {
+	if os.Getenv("TILLR_RUN_ID") != "" || os.Getenv("TILLR_FAKE_STATE_DIR") != "" || inNestedPIDNamespace("/proc/self/ns/pid", "/proc/self/status") {
 		return nil
 	}
 	return SweepStaleTmpDirsWith(tmpRoot, "/proc", os.Getuid(), nil)
 }
 
-func inNestedPIDNamespace(statusPath string) bool {
+func inNestedPIDNamespace(nsLinkPath, statusPath string) bool {
+	if target, err := os.Readlink(nsLinkPath); err == nil {
+		if pidNamespaceTargetIsNested(target) {
+			return true
+		}
+	}
 	data, err := os.ReadFile(statusPath)
 	if err != nil {
 		return false
 	}
 	return statusHasNestedPIDNamespace(string(data))
+}
+
+func pidNamespaceTargetIsNested(target string) bool {
+	return strings.HasPrefix(target, "pid:[") && target != rootPIDNamespaceTarget
 }
 
 func statusHasNestedPIDNamespace(status string) bool {

@@ -106,6 +106,58 @@ func TestSweepStaleTmpDirsSkipsInsideWorkerRun(t *testing.T) {
 	}
 }
 
+func TestSweepStaleTmpDirsSkipsInsideFakeSandbox(t *testing.T) {
+	t.Setenv("TILLR_FAKE_STATE_DIR", "/tmp/fake-state")
+	tmpRoot := t.TempDir()
+	outerDir := filepath.Join(tmpRoot, "tc-99999999-1")
+	if err := os.Mkdir(outerDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := SweepStaleTmpDirs(tmpRoot); err != nil {
+		t.Fatalf("SweepStaleTmpDirs: %v", err)
+	}
+	if _, err := os.Stat(outerDir); err != nil {
+		t.Fatalf("expected outer-namespace dir %q to remain untouched inside scenario sandbox, got err=%v", outerDir, err)
+	}
+}
+
+func TestPIDNamespaceTargetIsNested(t *testing.T) {
+	t.Parallel()
+	if pidNamespaceTargetIsNested(rootPIDNamespaceTarget) {
+		t.Fatalf("root PID namespace target %q should not be treated as nested", rootPIDNamespaceTarget)
+	}
+	if !pidNamespaceTargetIsNested("pid:[4026533498]") {
+		t.Fatalf("non-root PID namespace target must be treated as nested")
+	}
+	if pidNamespaceTargetIsNested("") || pidNamespaceTargetIsNested("mnt:[4026531840]") {
+		t.Fatalf("non-pid namespace target should not be treated as nested")
+	}
+}
+
+func TestInNestedPIDNamespaceDetectsNonRootNSLinkEvenWithSingleNSpid(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	nsLink := filepath.Join(dir, "pid")
+	if err := os.Symlink("pid:[4026533498]", nsLink); err != nil {
+		t.Fatal(err)
+	}
+	statusPath := filepath.Join(dir, "status")
+	if err := os.WriteFile(statusPath, []byte("Name:\tgo\nNSpid:\t42\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !inNestedPIDNamespace(nsLink, statusPath) {
+		t.Fatalf("expected non-root /proc/self/ns/pid symlink to be detected as nested even with single NSpid column")
+	}
+
+	rootLink := filepath.Join(dir, "pid-root")
+	if err := os.Symlink(rootPIDNamespaceTarget, rootLink); err != nil {
+		t.Fatal(err)
+	}
+	if inNestedPIDNamespace(rootLink, statusPath) {
+		t.Fatalf("expected root /proc/self/ns/pid symlink with single NSpid column not to be treated as nested")
+	}
+}
+
 func TestStatusHasNestedPIDNamespace(t *testing.T) {
 	t.Parallel()
 	if statusHasNestedPIDNamespace("Name:\ttillr-drain\nNSpid:\t12345\n") {
