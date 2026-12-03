@@ -2725,8 +2725,9 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			spec.KeptHeadSHA = decision.RetryCandidate.HeadSHA
 			spec.KeptItemBaseSHA = decision.RetryCandidate.BaseSHA
 		}
-		freshCandidateReturn := (decision.Reason == ReasonReturned || decision.Action == ActionRetry) && (verifyBuildReturn(decision.Returned) || verifyNoVerdictReturn(decision.Returned) || gateBuildReturn(decision.Returned) || pieceScopeReturn(decision.Returned) || readOnlyBoundaryReturn(decision.Returned)) && !request.SessionTurn
-		if freshCandidateReturn {
+		conflictReturn := conflictBuildReturn(decision.Returned) && !request.SessionTurn
+		freshCandidateReturn := (decision.Reason == ReasonReturned || decision.Action == ActionRetry) && (verifyBuildReturn(decision.Returned) || verifyNoVerdictReturn(decision.Returned) || gateBuildReturn(decision.Returned) || pieceScopeReturn(decision.Returned) || readOnlyBoundaryReturn(decision.Returned) || conflictBuildReturn(decision.Returned)) && !request.SessionTurn
+		if freshCandidateReturn && !conflictReturn {
 			// A fresh build run keeps the candidate the verifier or gate read, even on a cold lane.
 			s := decision.Returned.WorkerSession
 			spec.KeptHeadSHA = s.HeadSHA
@@ -2766,6 +2767,9 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 				return nil, holdErr
 			}
 			continue
+		}
+		if conflictBuildReturn(decision.Returned) {
+			spec.ConflictMarkers = l.conflictReturnMarkers(ctx, decision.Returned)
 		}
 		revertedSession := decision.Returned != nil && (decision.Returned.Cause == RefusalReverted || decision.Returned.Cause == RefusalConflict) && request.SessionTurn
 		// A retry that keeps the readers its earlier attempt passed starts a new attempt at
@@ -4994,6 +4998,9 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 				return "", false, err
 			}
 		}
+	}
+	if !doneGate {
+		l.writeConflictRepairPriorRun(ctx, candidate)
 	}
 	endGate := timeHandoffPhase(ctx, "candidate_gate")
 	var gate GateOutcome

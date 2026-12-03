@@ -43,6 +43,8 @@ const (
 	gateLogsDir = "logs"
 	// goPackageVerdictsFile is the run directory file of passing Go package verdicts.
 	goPackageVerdictsFile = "gate.go-packages.json"
+	// goPackageVerdictsPriorFile names a same-item conflicted predecessor run ID.
+	goPackageVerdictsPriorFile = "gate.go-packages.prior-run"
 )
 
 var hookNames = []string{"gate", "land", "verdict", "fixer-gate", "replay", "rolling"}
@@ -97,25 +99,26 @@ type Step struct {
 }
 
 type Ctx struct {
-	Item          string
-	Lane          string
-	Run           string
-	Worktree      string
-	Base          string
-	Head          string
-	Root          string
-	Store         string
-	WorkDir       string
-	Now           string
-	Registry      string
-	GateProgram   string
-	BaseRef       string
-	MessageFrom   string
-	ObservedTrunk string
-	Verdict       string
-	GateBin       string
-	LandBin       string
-	ItemBin       string
+	Item             string
+	Lane             string
+	Run              string
+	Worktree         string
+	Base             string
+	Head             string
+	Root             string
+	Store            string
+	WorkDir          string
+	Now              string
+	Registry         string
+	GateProgram      string
+	BaseRef          string
+	MessageFrom      string
+	ObservedTrunk    string
+	Verdict          string
+	GateBin          string
+	LandBin          string
+	ItemBin          string
+	PriorVerdictsRun string
 }
 
 func (c Ctx) runDir() string       { return filepath.Join(c.WorkDir, c.Run) }
@@ -537,9 +540,21 @@ func composeGate(ctx Ctx, dry bool) ([]Step, error) {
 			Cwd:  ctx.Worktree,
 			// The gate records each passing Go package here as it completes; tillr-gate
 			// change-gate materializes the reusable prior verdicts beside it.
-			Env: map[string]string{
-				"TILLR_GO_VERDICTS_OUT": filepath.Join(ctx.runDir(), goPackageVerdictsFile),
-			},
+			Env: func() map[string]string {
+				env := map[string]string{
+					"TILLR_GO_VERDICTS_OUT": filepath.Join(ctx.runDir(), goPackageVerdictsFile),
+				}
+				priorRun := strings.TrimSpace(ctx.PriorVerdictsRun)
+				if priorRun == "" && !dry && ctx.WorkDir != "" && ctx.Run != "" {
+					if raw, readErr := os.ReadFile(filepath.Join(ctx.runDir(), goPackageVerdictsPriorFile)); readErr == nil {
+						priorRun = strings.TrimSpace(string(raw))
+					}
+				}
+				if priorRun != "" {
+					env["TILLR_GO_VERDICTS_PRIOR_RUN"] = priorRun
+				}
+				return env
+			}(),
 		},
 	}
 	if !dry {

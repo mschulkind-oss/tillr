@@ -1390,3 +1390,42 @@ func TestComposeGateRunStepRecordsGoPackageVerdictsInTheRunDirectory(t *testing.
 		}
 	}
 }
+
+func TestComposeGateRunStepPropagatesPriorVerdictsRunForConflictReturn(t *testing.T) {
+	ctx := Ctx{
+		Item: "item-1", Lane: "lane-1", Run: "run-item-1-a2-n3",
+		Worktree: "/wt", Base: "b", Head: "h", WorkDir: "/work",
+		Registry: "/wt/tools/gate/checks", GateBin: "/bin/tillr-gate", Now: "2026-01-01T00:00:00Z",
+		PriorVerdictsRun: "run-item-1-a1-n3",
+	}
+	steps, err := composeGate(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := steps[len(steps)-1]
+	if got := run.Env["TILLR_GO_VERDICTS_PRIOR_RUN"]; got != "run-item-1-a1-n3" {
+		t.Fatalf("TILLR_GO_VERDICTS_PRIOR_RUN = %q, want run-item-1-a1-n3", got)
+	}
+
+	workDir := t.TempDir()
+	runDir := filepath.Join(workDir, "run-item-1-a2-n3")
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(runDir, goPackageVerdictsPriorFile), []byte("run-item-1-a1-n3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctxFile := Ctx{
+		Item: "item-1", Lane: "lane-1", Run: "run-item-1-a2-n3",
+		Worktree: "/wt", Base: "b", Head: "h", WorkDir: workDir,
+		Registry: "/wt/tools/gate/checks", GateBin: "/bin/tillr-gate", Now: "2026-01-01T00:00:00Z",
+	}
+	steps, err = composeGate(ctxFile, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run = steps[len(steps)-1]
+	if got := run.Env["TILLR_GO_VERDICTS_PRIOR_RUN"]; got != "run-item-1-a1-n3" {
+		t.Fatalf("file-based TILLR_GO_VERDICTS_PRIOR_RUN = %q, want run-item-1-a1-n3", got)
+	}
+}

@@ -49,6 +49,13 @@ func gateBuildReturn(e *ReturnedEnding) bool {
 	return e != nil && e.Cause == RefusalGate && e.WorkerSession != nil && e.WorkerSession.BaseSHA != "" && e.WorkerSession.HeadSHA != ""
 }
 
+// conflictBuildReturn reports whether a squash-conflict ending sends the item to its
+// build stage for in-place conflict repair on the current trunk (D-TCC2). A second
+// identical conflict sets Restart and restarts from plan instead (D-JL12).
+func conflictBuildReturn(e *ReturnedEnding) bool {
+	return e != nil && e.Cause == RefusalConflict && !e.Restart
+}
+
 func workerSessionReason(s *WorkerSession, req *run.Request) string {
 	if s == nil || s.SessionID == "" {
 		return "no-worker-session"
@@ -133,6 +140,17 @@ func (l *Loop) startedDecision(ctx context.Context, runID string) (Decision, boo
 // work stage before the evaluator when pieces were expanded, or the writing stage on a
 // workflow without an evaluator.
 func buildStageForGateReturn(w *Workflow, currentIndex int) (*Workflow, int) {
+	return buildStageForReturn(w, currentIndex, "the gate's refusal")
+}
+
+// buildStageForConflictReturn picks the build stage to run on a conflicted candidate when
+// a first squash conflict cannot resume its worker session (D-TCC2). It never selects a
+// read-only plan stage when a build stage or evaluator exists.
+func buildStageForConflictReturn(w *Workflow, currentIndex int) (*Workflow, int) {
+	return buildStageForReturn(w, currentIndex, "the squash conflict")
+}
+
+func buildStageForReturn(w *Workflow, currentIndex int, findings string) (*Workflow, int) {
 	if w == nil || len(w.Stages) == 0 {
 		return nil, 0
 	}
@@ -158,7 +176,7 @@ func buildStageForGateReturn(w *Workflow, currentIndex int) (*Workflow, int) {
 	if slot := evaluatorSlot(&cp); slot != "" {
 		for i, s := range cp.Stages {
 			if s.ID == slot {
-				insertRepairWorkStage(&cp, i, "the gate's refusal")
+				insertRepairWorkStage(&cp, i, findings)
 				return &cp, i
 			}
 		}
@@ -540,15 +558,19 @@ func carryReturnedNodeInputs(tx *store.Tx, d Decision) error {
 	var old *WorkerSession
 	if c := d.RetryCandidate; c != nil && c.Available {
 		old = c.WorkerSession
-	} else if d.Returned != nil && d.RunRequest != nil && (d.RunRequest.SessionTurn || d.WorkerSessionReason == "resume-failed" || verifyBuildReturn(d.Returned) || verifyNoVerdictReturn(d.Returned) || gateBuildReturn(d.Returned) || pieceScopeReturn(d.Returned) || readOnlyBoundaryReturn(d.Returned)) {
+	} else if d.Returned != nil && d.RunRequest != nil && (d.RunRequest.SessionTurn || d.WorkerSessionReason == "resume-failed" || verifyBuildReturn(d.Returned) || verifyNoVerdictReturn(d.Returned) || gateBuildReturn(d.Returned) || conflictBuildReturn(d.Returned) || pieceScopeReturn(d.Returned) || readOnlyBoundaryReturn(d.Returned)) {
 		old = d.Returned.WorkerSession
 	}
-	if d.RunRequest == nil || d.Workflow == nil || old == nil {
+	if d.RunRequest == nil || d.Workflow == nil || (old == nil && !conflictBuildReturn(d.Returned)) {
 		return nil
+	}
+	fromAttempt := 0
+	if old != nil {
+		fromAttempt = old.Attempt
 	}
 	for i := 0; i < d.NodeIndex; i++ {
 		id := d.Workflow.Stages[i].ID
-		source, ok, err := returnedNodeSource(tx.Reader(), d.ItemID, old.Attempt, d.Attempt, id)
+		source, ok, err := returnedNodeSource(tx.Reader(), d.ItemID, fromAttempt, d.Attempt, id)
 		if err != nil {
 			return err
 		}
@@ -732,4 +754,120 @@ func copyPreservedPlanOutputs(srcDir, dstDir, skipFile string) error {
 		}
 	}
 	return nil
+}
+
+const goPackageVerdictsPriorFile = "gate.go-packages.prior-run"
+
+// conflictReturnMarkers computes three-way merge conflict markers between the current
+// trunk and the pinned conflicted candidate so an in-place conflict-repair build stage
+// receives conflict-markers.txt alongside the pinned ref.
+func (l *Loop) conflictReturnMarkers(ctx context.Context, e *ReturnedEnding) string {
+	if e == nil || e.RunID == "" || l.cfg.Root == "" {
+		return ""
+	}
+	trunk, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+	if err != nil || trunk == "" {
+		return ""
+	}
+	head := ""
+	if rev, revErr := l.revParse(ctx, l.cfg.Root, pinRef(e.RunID)); revErr == nil && rev != "" {
+		head = rev
+	} else if e.WorkerSession != nil && e.WorkerSession.HeadSHA != "" {
+		head = e.WorkerSession.HeadSHA
+	}
+	if head == "" {
+		return ""
+	}
+	base := ""
+	if e.WorkerSession != nil && e.WorkerSession.BaseSHA != "" {
+		base = e.WorkerSession.BaseSHA
+	} else {
+		dir := RunDir(l.cfg.Root, e.RunID)
+		for _, name := range []string{ItemBaseSHAFile, BaseSHAFile} {
+			if raw, readErr := os.ReadFile(filepath.Join(dir, name)); readErr == nil && strings.TrimSpace(string(raw)) != "" {
+				base = strings.TrimSpace(string(raw))
+				break
+			}
+		}
+	}
+	if base == "" {
+		if mb, mbErr := l.git(ctx, l.cfg.Root, "merge-base", trunk, head); mbErr == nil {
+			base = strings.TrimSpace(mb)
+		}
+	}
+	if base == "" {
+		return ""
+	}
+	tree, mergeReports, err := l.mergeTree(ctx, l.cfg.Root, base, trunk, head)
+	if err != nil || tree == "" || len(mergeReports) == 0 {
+		return ""
+	}
+	hasManifest, _ := l.hasPackManifest(ctx, l.cfg.Root, trunk)
+	markers, err := l.conflictMarkersFromTree(ctx, l.cfg.Root, tree, mergeReports, hasManifest)
+	if err != nil {
+		return ""
+	}
+	return markers
+}
+
+// conflictRepairPriorRunID returns the conflicted predecessor run ID when candidate is a
+// ReasonReturned conflict-repair run (Cause == RefusalConflict && !Restart), or ""
+// otherwise.
+func (l *Loop) conflictRepairPriorRunID(ctx context.Context, candidate Candidate) string {
+	if l.cfg.Store == "" || candidate.RunID == "" || candidate.ItemID == "" {
+		return ""
+	}
+	d, found, err := l.startedDecision(ctx, candidate.RunID)
+	if err != nil || !found {
+		return ""
+	}
+	if d.Reason == ReasonReturned && conflictBuildReturn(d.Returned) && d.Returned.RunID != "" {
+		return d.Returned.RunID
+	}
+	if d.Attempt <= 0 {
+		return ""
+	}
+	var runIDs []string
+	err = l.readStore(ctx, func(r *store.Reader) error {
+		rows, qErr := r.Query(`SELECT run_id FROM node_runs WHERE item_id=? AND attempt=?`, candidate.ItemID, d.Attempt)
+		if qErr != nil {
+			return qErr
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var rid string
+			if scanErr := rows.Scan(&rid); scanErr != nil {
+				return scanErr
+			}
+			if rid != "" && rid != candidate.RunID {
+				runIDs = append(runIDs, rid)
+			}
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return ""
+	}
+	for _, rid := range runIDs {
+		nd, nFound, nErr := l.startedDecision(ctx, rid)
+		if nErr == nil && nFound && nd.Reason == ReasonReturned && conflictBuildReturn(nd.Returned) && nd.Returned.RunID != "" {
+			return nd.Returned.RunID
+		}
+	}
+	return ""
+}
+
+func (l *Loop) writeConflictRepairPriorRun(ctx context.Context, candidate Candidate) {
+	if l.cfg.Root == "" || candidate.RunID == "" {
+		return
+	}
+	priorRunID := l.conflictRepairPriorRunID(ctx, candidate)
+	if priorRunID == "" {
+		return
+	}
+	runDir := RunDir(l.cfg.Root, candidate.RunID)
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		return
+	}
+	_ = os.WriteFile(filepath.Join(runDir, goPackageVerdictsPriorFile), []byte(priorRunID+"\n"), 0o644)
 }

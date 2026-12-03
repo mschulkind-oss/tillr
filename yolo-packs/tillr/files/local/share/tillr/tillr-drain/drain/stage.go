@@ -222,7 +222,8 @@ type StageSpec struct {
 	// Conflict names the squash conflict a conflict-fix run answers. It is nil for an
 	// ordinary dispatch; a non-nil value is what makes the brief state the conflicting
 	// paths and the three-way markers rather than the item's ordinary task alone.
-	Conflict *ConflictBrief
+	Conflict        *ConflictBrief
+	ConflictMarkers string
 	// Returned is the earlier run's ending this dispatch carries back to the worker
 	// (Decision.Returned). A non-nil value appends its evidence to the brief.
 	Returned          *ReturnedEnding
@@ -950,6 +951,9 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 		}
 		if spec.Returned != nil {
 			previous := returnedBrief(*spec.Returned)
+			if strings.TrimSpace(spec.ConflictMarkers) != "" {
+				previous += "\nConflict markers from merging onto the current trunk are written at: " + filepath.Join(durableDir, "conflict-markers.txt") + ".\n"
+			}
 			if evidenceDigest != "" {
 				previous = "\n## Evidence\n\n" + evidenceDigest + "\n" + previous
 			}
@@ -1158,14 +1162,20 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 	// <root>/.tillr/loop/<run-id>/ in the same breath, which is what makes the timeline's
 	// "item 1 ran under item 2's brief" impossible: a reader asks the run directory, not the
 	// lane's.
+	conflictMarkers := ""
 	if spec.Conflict != nil && strings.TrimSpace(spec.Conflict.Markers) != "" {
+		conflictMarkers = spec.Conflict.Markers
+	} else if strings.TrimSpace(spec.ConflictMarkers) != "" {
+		conflictMarkers = spec.ConflictMarkers
+	}
+	if conflictMarkers != "" {
 		// Keep source evidence out of the prompt: a whole conflicted blob may contain
 		// placeholder-shaped code and can exceed both argv and model-context limits.
 		if err := os.MkdirAll(durableDir, 0o755); err != nil {
 			return Externalf("creating conflict evidence directory %s: %v", durableDir, err)
 		}
 		markerPath := filepath.Join(durableDir, "conflict-markers.txt")
-		if err := os.WriteFile(markerPath, []byte(spec.Conflict.Markers), 0o644); err != nil {
+		if err := os.WriteFile(markerPath, []byte(conflictMarkers), 0o644); err != nil {
 			return Externalf("writing conflict evidence %s: %v", markerPath, err)
 		}
 	}

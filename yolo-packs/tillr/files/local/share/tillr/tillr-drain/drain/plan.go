@@ -1865,6 +1865,20 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 					retainedGraph = true
 				}
 			}
+			if !retainedGraph && conflictBuildReturn(e) {
+				if e.WorkerSession != nil {
+					if cw, cnode := buildStageForConflictReturn(e.WorkerSession.Workflow, e.WorkerSession.NodeIndex); cw != nil {
+						w, resumeNode, loadErr = cw, cnode, nil
+						retainedGraph = true
+					}
+				}
+				if !retainedGraph && w != nil && loadErr == nil {
+					if cw, cnode := buildStageForConflictReturn(w, -1); cw != nil {
+						w, resumeNode = cw, cnode
+						retainedGraph = true
+					}
+				}
+			}
 			if !retainedGraph && e == nil {
 				if conflict, ok := p.conflicts[item.ItemID]; ok && conflict.Status == "answered" && conflict.ObjectorHeadSHA != "" && conflict.RunID != "" {
 					if orig := p.inputDecision(conflict.RunID); orig.Workflow != nil && orig.NodeIndex >= 0 && orig.NodeIndex < len(orig.Workflow.Stages) {

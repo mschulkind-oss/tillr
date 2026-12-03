@@ -261,27 +261,30 @@ func changeGateFace(args []string) int {
 
 // withPriorVerdicts hands go-affected the reusable same-item Go package verdicts. When
 // TILLR_GO_VERDICTS_OUT names <run-dir>/gate.go-packages.json it materializes the prior
-// passing verdicts (same run_id, plus same-item predecessors of a -cfix run) as
+// passing verdicts (same run_id, same-item predecessors of a -cfix run, and same-item
+// conflicted predecessors of a ReasonReturned conflict-repair run) as
 // <run-dir>/gate.go-packages.in.json and sets TILLR_GO_VERDICTS_IN to it, before the
 // gate overwrites the output file. Without prior verdicts any inherited input is dropped.
 func withPriorVerdicts(env []string) []string {
-	var out string
+	var out, priorRun string
 	for _, e := range env {
 		if v, ok := strings.CutPrefix(e, goaffected.GoVerdictsOutEnv+"="); ok {
 			out = v
+		} else if v, ok := strings.CutPrefix(e, goaffected.GoVerdictsPriorRunEnv+"="); ok {
+			priorRun = v
 		}
 	}
 	if out == "" || filepath.Base(out) != goaffected.GoPackageVerdictsFile {
 		return env
 	}
-	in, err := goaffected.MaterializePriorVerdictsIn(filepath.Dir(out))
+	in, err := goaffected.MaterializePriorVerdictsIn(filepath.Dir(out), priorRun)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "change-gate: prior Go verdicts unavailable (%v); every package runs\n", err)
 		in = ""
 	}
 	kept := env[:0:0]
 	for _, e := range env {
-		if !strings.HasPrefix(e, goaffected.GoVerdictsInEnv+"=") {
+		if !strings.HasPrefix(e, goaffected.GoVerdictsInEnv+"=") && !strings.HasPrefix(e, goaffected.GoVerdictsPriorRunEnv+"=") {
 			kept = append(kept, e)
 		}
 	}

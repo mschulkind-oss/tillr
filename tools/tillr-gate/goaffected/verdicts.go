@@ -22,10 +22,16 @@ const (
 	GoPackageVerdictsFile = "gate.go-packages.json"
 	// GoPackageVerdictsInFile is the per-run input file materialized from prior verdicts.
 	GoPackageVerdictsInFile = "gate.go-packages.in.json"
+	// GoPackageVerdictsPriorFile is the per-run file naming a same-item conflicted
+	// predecessor run ID whose passing Go package verdicts may be reused on re-gate.
+	GoPackageVerdictsPriorFile = "gate.go-packages.prior-run"
 	// GoVerdictsInEnv is the environment variable naming the input verdicts JSON path.
 	GoVerdictsInEnv = "TILLR_GO_VERDICTS_IN"
 	// GoVerdictsOutEnv is the environment variable naming the output verdicts JSON path.
 	GoVerdictsOutEnv = "TILLR_GO_VERDICTS_OUT"
+	// GoVerdictsPriorRunEnv is the environment variable naming a same-item conflicted
+	// predecessor run ID whose passing Go package verdicts may be reused on re-gate.
+	GoVerdictsPriorRunEnv = "TILLR_GO_VERDICTS_PRIOR_RUN"
 )
 
 var (
@@ -346,12 +352,69 @@ func LoadPriorCfixVerdicts(runDir string) *PackageVerdicts {
 	return merged
 }
 
+// LoadPriorConflictReturnVerdicts loads and merges gate.go-packages.json from
+// explicit same-item conflicted predecessor runs (including non-cfix ReasonReturned runs
+// named via priorRunIDs or <runDir>/gate.go-packages.prior-run). Cross-item or missing
+// item_id runs are rejected.
+func LoadPriorConflictReturnVerdicts(runDir string, priorRunIDs ...string) *PackageVerdicts {
+	resolved := resolvePath(runDir)
+	runID := filepath.Base(resolved)
+	loopDir := filepath.Dir(resolved)
+	expectedItem := ReadRunItemID(resolved)
+	if expectedItem == "" {
+		return nil
+	}
+	var ids []string
+	if raw, err := os.ReadFile(filepath.Join(resolved, GoPackageVerdictsPriorFile)); err == nil {
+		if id := strings.TrimSpace(string(raw)); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	for _, id := range priorRunIDs {
+		if trimmed := strings.TrimSpace(id); trimmed != "" {
+			ids = append(ids, trimmed)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	merged := &PackageVerdicts{
+		Schema:   1,
+		Packages: make(map[string]PackageVerdictEntry),
+	}
+	seen := map[string]bool{runID: true}
+	anyFound := false
+	for _, candID := range ids {
+		if candID == "." || candID == ".." || filepath.Base(candID) != candID || seen[candID] {
+			continue
+		}
+		seen[candID] = true
+		candDir := filepath.Join(loopDir, candID)
+		if !isDir(candDir) {
+			continue
+		}
+		candItem := ReadRunItemID(candDir)
+		if candItem == "" || candItem != expectedItem {
+			continue
+		}
+		loaded := LoadPackageVerdictsFile(filepath.Join(candDir, GoPackageVerdictsFile))
+		if loaded != nil && MergePackageVerdictsInto(merged, loaded) {
+			anyFound = true
+		}
+	}
+	if !anyFound {
+		return nil
+	}
+	return merged
+}
+
 // LoadPriorRunVerdicts loads the passing package verdicts a re-gated run may reuse: those
 // already recorded in runDir itself (a mechanical rebase or an aborted gate on the same
-// run_id) and, when runDir is a -cfix run, those of its same-item predecessor runs. A run
-// that is not a -cfix run never reads another run's verdicts, so an unrelated ordinary run
-// or another item's run is never reused. Returns nil when nothing is found.
-func LoadPriorRunVerdicts(runDir string) *PackageVerdicts {
+// run_id), those of same-item predecessor runs when runDir is a -cfix run, and those of
+// explicit same-item conflicted predecessor runs (ReasonReturned RefusalConflict without
+// -cfix). An unrelated ordinary run or another item's run is never reused. Returns nil
+// when nothing is found.
+func LoadPriorRunVerdicts(runDir string, priorRunIDs ...string) *PackageVerdicts {
 	merged := &PackageVerdicts{
 		Schema:   1,
 		Packages: make(map[string]PackageVerdictEntry),
@@ -364,6 +427,9 @@ func LoadPriorRunVerdicts(runDir string) *PackageVerdicts {
 	if prior := LoadPriorCfixVerdicts(runDir); prior != nil && MergePackageVerdictsInto(merged, prior) {
 		anyFound = true
 	}
+	if prior := LoadPriorConflictReturnVerdicts(runDir, priorRunIDs...); prior != nil && MergePackageVerdictsInto(merged, prior) {
+		anyFound = true
+	}
 	if !anyFound {
 		return nil
 	}
@@ -373,9 +439,9 @@ func LoadPriorRunVerdicts(runDir string) *PackageVerdicts {
 // MaterializePriorVerdictsIn writes the reusable prior verdicts for runDir to
 // <runDir>/gate.go-packages.in.json and returns that path. It returns "" and removes any
 // stale input file when there is nothing to reuse.
-func MaterializePriorVerdictsIn(runDir string) (string, error) {
+func MaterializePriorVerdictsIn(runDir string, priorRunIDs ...string) (string, error) {
 	inPath := filepath.Join(runDir, GoPackageVerdictsInFile)
-	prior := LoadPriorRunVerdicts(runDir)
+	prior := LoadPriorRunVerdicts(runDir, priorRunIDs...)
 	if prior == nil || len(prior.Packages) == 0 {
 		if err := os.Remove(inPath); err != nil && !os.IsNotExist(err) {
 			return "", err

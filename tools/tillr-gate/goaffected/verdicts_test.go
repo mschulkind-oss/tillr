@@ -446,6 +446,52 @@ func TestLoadPriorRunVerdictsScopesReuseToTheSameItem(t *testing.T) {
 	}
 }
 
+func TestLoadPriorRunVerdictsNonCfixConflictReturn(t *testing.T) {
+	loop := t.TempDir()
+	orig := filepath.Join(loop, "run-item-a-a1-n3")
+	repair := filepath.Join(loop, "run-item-a-a2-n3")
+	otherItem := filepath.Join(loop, "run-item-b-a2-n3")
+	writeRunRecord(t, orig, "item-a")
+	writeRunRecord(t, repair, "item-a")
+	writeRunRecord(t, otherItem, "item-b")
+	writeVerdictsFile(t, orig, goaffected.GoPackageVerdictsFile, "pkg/orig")
+
+	// Without gate.go-packages.prior-run or explicit priorRunIDs, a non-cfix run does not reuse.
+	if got := goaffected.LoadPriorRunVerdicts(repair); got != nil {
+		t.Fatalf("ordinary run without prior-run marker reused verdicts: %+v", got)
+	}
+
+	// Explicit priorRunIDs (passed from change-gate) reuses same-item predecessor verdicts.
+	got := goaffected.LoadPriorRunVerdicts(repair, "run-item-a-a1-n3")
+	if got == nil || len(got.Packages) != 1 || got.Packages["pkg/orig"].WholeDigests == nil {
+		t.Fatalf("explicit priorRunIDs = %+v, want pkg/orig", got)
+	}
+
+	// Cross-item reuse is rejected even when priorRunIDs or the marker names another item's run.
+	if got := goaffected.LoadPriorRunVerdicts(otherItem, "run-item-a-a1-n3"); got != nil {
+		t.Fatalf("cross-item reuse succeeded: %+v", got)
+	}
+	if err := os.WriteFile(filepath.Join(otherItem, goaffected.GoPackageVerdictsPriorFile), []byte("run-item-a-a1-n3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := goaffected.LoadPriorRunVerdicts(otherItem); got != nil {
+		t.Fatalf("cross-item reuse via file succeeded: %+v", got)
+	}
+
+	// Same-item reuse via gate.go-packages.prior-run materializes gate.go-packages.in.json.
+	if err := os.WriteFile(filepath.Join(repair, goaffected.GoPackageVerdictsPriorFile), []byte("run-item-a-a1-n3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	in, err := goaffected.MaterializePriorVerdictsIn(repair)
+	if err != nil || in != filepath.Join(repair, goaffected.GoPackageVerdictsInFile) {
+		t.Fatalf("MaterializePriorVerdictsIn = (%q, %v)", in, err)
+	}
+	loaded := goaffected.LoadPackageVerdictsFile(in)
+	if loaded == nil || loaded.Packages["pkg/orig"].WholeDigests == nil {
+		t.Fatalf("materialized verdicts = %+v, want pkg/orig", loaded)
+	}
+}
+
 func TestMaterializePriorVerdictsInWritesAndClearsTheInputFile(t *testing.T) {
 	run := filepath.Join(t.TempDir(), "run-item-a-a1-n2")
 	writeRunRecord(t, run, "item-a")

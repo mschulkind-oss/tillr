@@ -108,7 +108,11 @@ func returnedBrief(e ReturnedEnding) string {
 	case RefusalReverted:
 		b.WriteString("It landed, and the full suite then proved that it broke the trunk, so tillr reverted it. Your next gate runs the failing check below, and the item lands again only when it passes.")
 	case RefusalConflict:
-		b.WriteString("Its candidate no longer applied to the trunk: the squash onto the trunk conflicted in the paths below. Reconcile the change with the latest trunk.")
+		if conflictBuildReturn(&e) {
+			b.WriteString("Its candidate no longer applied to the trunk: the squash onto the trunk conflicted in the paths below. Reconcile the pinned candidate with the latest trunk in place on this build stage.")
+		} else {
+			b.WriteString("Its candidate no longer applied to the trunk: the squash onto the trunk conflicted in the paths below. Reconcile the change with the latest trunk.")
+		}
 	case RefusalDesignZeroOQStageMismatch:
 		b.WriteString("Its candidate changed a design document that has zero unanswered question directives while its frontmatter stage or status remained open/draft/in-review. Either add an unanswered question directive or stamp status: accepted and stage: DECIDED.")
 	default:

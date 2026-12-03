@@ -141,18 +141,21 @@ esac
 	// Expected dispatches:
 	// 0: attempt 1 stage 1 (plan)
 	// 1: attempt 1 stage 2 (build) -> squash-conflict on moved trunk (returned as RefusalConflict)
-	// 2: returned run: no session continues, so the workflow starts again at stage 1 (plan)
-	// 3: returned run, stage 2 (build) -> squash-conflict (second identical conflict -> restart!)
+	// 2: attempt 2 stage 2 (build, in-place repair per D-TCC2) -> squash-conflict (base == trunk, no markers)
+	// 3: attempt 3 stage 2 (build, in-place repair) -> squash-conflict (identical to 2 -> restart!)
 	// 4: fresh restart stage 1 (plan)
 	// 5: fresh restart stage 2 (build) -> squash-conflict -> conflict-owner park!
 	if result.ConflictFixes != 0 {
 		t.Fatalf("ConflictFixes = %d, want 0 (routed as returned resume node): %s", result.ConflictFixes, result.Detail)
 	}
 	if len(stage.specs) != 6 {
-		t.Fatalf("staged %d run(s), want 6 (plan, build, returned plan, returned build, restart-plan, restart-build): %s", len(stage.specs), result.Detail)
+		t.Fatalf("staged %d run(s), want 6 (plan, build, returned build x2, restart-plan, restart-build): %s", len(stage.specs), result.Detail)
 	}
 	if stage.specs[2].Returned == nil || stage.specs[2].Returned.Cause != drain.RefusalConflict {
 		t.Fatalf("returned run did not carry RefusalConflict: %+v", stage.specs[2].Returned)
+	}
+	if stage.specs[2].Node == nil || stage.specs[2].Node.ID != "build" {
+		t.Fatalf("first RefusalConflict did not route in-place to build stage: %+v", stage.specs[2].Node)
 	}
 	restartPlan := stage.specs[4]
 	if restartPlan.Node == nil || restartPlan.Node.ID != "plan" || restartPlan.Node.Seat != "plan" {
