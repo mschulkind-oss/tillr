@@ -2,7 +2,7 @@
 title: "Agent Alerting and Process Watchdog (tillr-watch)"
 author: "Agent"
 date: 2026-11-20
-status: in-review
+status: accepted
 stage: DECIDED
 stage-since: 2026-11-24
 tags: [tillr, watch, alerting, lint, workflows, charter, foreground]
@@ -16,7 +16,7 @@ related:
   - ./tillr-goal-monitor.md
   - ./tillr-live-drain-config.md
   - ./tillr-alert-triage-seat.md
-  - ./tillr-watch-alert-workflow.md
+  - ../reference/tillr-watch-alert-workflow.md
   - ./tillr-closed-backend-probe.md
 vantage:
   status-chip: true
@@ -63,7 +63,7 @@ versus repository watch rules and [D-TW89](#D-TW89) on live processes under an e
 directory — have no owner ruling on the mechanism and may be overturned.
 
 **Reads with:** [`tillr-state-machines.md`](./tillr-state-machines.md) (prevention),
-[`tillr-watch-alert-workflow.md`](./tillr-watch-alert-workflow.md) and
+[`tillr-watch-alert-workflow.md`](../reference/tillr-watch-alert-workflow.md) and
 [`tillr-alert-triage-seat.md`](./tillr-alert-triage-seat.md) (who answers an alert),
 [`tillr-closed-backend-probe.md`](./tillr-closed-backend-probe.md) (the backend-closed rule's
 clearing event).
@@ -1103,7 +1103,7 @@ A silence is scoped to the values that made this instance, so the same rule stil
 different subject or a changed condition. `ack --note`, `silence`, `track` and `resolve --reason`
 exist. What is not built: a command that refuses to close an alert without one of the three
 outcomes, and a silence scoped by variable values and not by episode. Who performs the
-investigation is specified in [`tillr-watch-alert-workflow.md`](./tillr-watch-alert-workflow.md)
+investigation is specified in [`tillr-watch-alert-workflow.md`](../reference/tillr-watch-alert-workflow.md)
 and [`tillr-alert-triage-seat.md`](./tillr-alert-triage-seat.md); this document owns the episode
 and those own the work ([D-TW65](#D-TW65)).
 

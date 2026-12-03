@@ -18,7 +18,7 @@ depends-on:
   - ./landing-principles.md
   - ./gate-test-capacity.md
   - ./fast-gate-runtime.md
-  - ./tillr-watch-alert-workflow.md
+  - ../reference/tillr-watch-alert-workflow.md
   - ../tillr/decision-provenance-review.md
 related:
   - ../reference/gate.md
@@ -147,7 +147,7 @@ principles:
 - **[Landing Principle 9](./landing-principles.md#9-fix-the-machinery-never-hand-carry-the-work):**
   When existing checks drift over target without a candidate defect, the answer is one deduplicated
   repair/maintenance item rather than refusing unrelated lanes.
-- **[`R-AW2`](./tillr-watch-alert-workflow.md#R-AW2) (owner ruling, 2026-11-21):** Watch rules
+- **[`R-AW2`](../reference/tillr-watch-alert-workflow.md#R-AW2) (owner ruling, 2026-11-21):** Watch rules
   apply no automatic remedies; any automated maintenance filing belongs in `tillr-drain` (or whale
   triage), not `tillr-watch`.
 
@@ -498,7 +498,7 @@ When an existing check drifts over its declared `cpu_budget_ms` or `wall_target_
   `.tillr/profiles/<item_id>.json`.
 - **One writer, outside `tillr-watch`:** Drift evaluation runs in `tillr-drain` after recording
   a completed gate or trunk-proof timing observation (never inside `tillr-watch`, preserving
-  [`R-AW2`](./tillr-watch-alert-workflow.md#R-AW2)). Existing `fast-gate-run-slow` and
+  [`R-AW2`](../reference/tillr-watch-alert-workflow.md#R-AW2)). Existing `fast-gate-run-slow` and
   `fast-gate-median-slow` rules in `tools/tillr-watch/rules/fast-gate-slow.toml` remain passive
   warnings whose guidance points receivers to `tillr-trace slow --json`.
 - **Per-check deduplication key:** Maintenance items use ID prefix `slow-check-` with base ID
@@ -547,7 +547,7 @@ None — all open questions are settled in the [Decision Ledger](#decision-ledge
 | `D-GR15` | Target budgets, watch for stalls, never let high host load fail valid work ([gate reference](../reference/gate.md#D-GR15)). | 2026-11-17 | [Section 1.2](#12-governing-rulings-and-landing-principles) | Yes |
 | `D-GR38` | Keep ~40 s median fast-gate target with continuous performance monitoring ([gate reference](../reference/gate.md#D-GR38)). | 2026-11-21 | [Section 1.2](#12-governing-rulings-and-landing-principles) | Yes |
 | `R-GTC5` | Kernel schedules runnable threads; never infer host load or wait for a quiet machine ([gate test capacity](./gate-test-capacity.md#R-GTC5)). | 2026-11-24 | [Section 1.2](#12-governing-rulings-and-landing-principles) | Yes |
-| `R-AW2` | Watch rules apply no automatic remedies ([watch alert workflow](./tillr-watch-alert-workflow.md#R-AW2)). | 2026-11-21 | [Section 5.2](#52-deduplicated-drift-maintenance-filing-d-tb6) | Yes |
+| `R-AW2` | Watch rules apply no automatic remedies ([watch alert workflow](../reference/tillr-watch-alert-workflow.md#R-AW2)). | 2026-11-21 | [Section 5.2](#52-deduplicated-drift-maintenance-filing-d-tb6) | Yes |
 
 ### Designer's decisions in this document
 

@@ -91,14 +91,14 @@ Extend `preservedFacts` in `tools/tillr-drain/drain/preserved.go` (and helper lo
 
 ### Task t4: Ship the run-grouped drain-ended-work-saved watch rule and clear_when wiring
 
-Add standing watch rule `tools/tillr-watch/rules/drain-ended-work-saved.toml` (`pattern = "predicate_match"`, `group_by = "run_id"`, `receiver = "triage"`, `also_notify = ["subscribers"]`) reading `drain.ended-work-saved`, `drain.ended-work-disposed`, and `drain.ended-work-pruned` with `clear_when` on `drain.ended-work-disposed` or `drain.ended-work-pruned` (`D-EW3`, leaving episode settlement open for root-cause investigation per [`OQ-AW2`](./tillr-watch-alert-workflow.md#OQ-AW2)), add matching `clear_when` on `drain-ended-work-large.toml` when the saved ref is disposed of or pruned, register `drain.ended-work-disposed` and `drain.ended-work-pruned` in `tools/tillr/watch/testdata/shipped_watch_kinds.json`, and add evaluation tests verifying that episodes stay open on terminal items (`group_by = "run_id"` vs `D-TW63`) and transition to `condition-cleared` without auto-settling on disposition or prune. Run `just format` and `just pack-sync` before committing.
+Add standing watch rule `tools/tillr-watch/rules/drain-ended-work-saved.toml` (`pattern = "predicate_match"`, `group_by = "run_id"`, `receiver = "triage"`, `also_notify = ["subscribers"]`) reading `drain.ended-work-saved`, `drain.ended-work-disposed`, and `drain.ended-work-pruned` with `clear_when` on `drain.ended-work-disposed` or `drain.ended-work-pruned` (`D-EW3`, leaving episode settlement open for root-cause investigation per [`OQ-AW2`](../reference/tillr-watch-alert-workflow.md#OQ-AW2)), add matching `clear_when` on `drain-ended-work-large.toml` when the saved ref is disposed of or pruned, register `drain.ended-work-disposed` and `drain.ended-work-pruned` in `tools/tillr/watch/testdata/shipped_watch_kinds.json`, and add evaluation tests verifying that episodes stay open on terminal items (`group_by = "run_id"` vs `D-TW63`) and transition to `condition-cleared` without auto-settling on disposition or prune. Run `just format` and `just pack-sync` before committing.
 
 - **After:** t2
 - **Verify:** `go -C tools/tillr test ./watch/... && go -C tools/tillr-watch test ./...`
 - **Waits on questions:** none
 - **Criteria:**
   - **c1:** `tools/tillr-watch/rules/drain-ended-work-saved.toml` and updated `drain-ended-work-large.toml` pass shipped-rule lint and kind validation against `tools/tillr/watch/testdata/shipped_watch_kinds.json`.
-  - **c2:** Tests verify that `drain.ended-work-saved` opens a `run_id`-grouped triage episode even when the owning item is `closed` or `landed`, and that `drain.ended-work-disposed` or `drain.ended-work-pruned` marks the episode `condition-cleared` while leaving settlement open ([`OQ-AW2`](./tillr-watch-alert-workflow.md#OQ-AW2)), with `just pack-sync` clean.
+  - **c2:** Tests verify that `drain.ended-work-saved` opens a `run_id`-grouped triage episode even when the owning item is `closed` or `landed`, and that `drain.ended-work-disposed` or `drain.ended-work-pruned` marks the episode `condition-cleared` while leaving settlement open ([`OQ-AW2`](../reference/tillr-watch-alert-workflow.md#OQ-AW2)), with `just pack-sync` clean.
 
 ### Task t5: Surface ended-item saves in tillr store inventory and tillr view
 

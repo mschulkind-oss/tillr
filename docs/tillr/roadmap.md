@@ -592,10 +592,8 @@ Eighth: these report what sections 3 and 4 repair.
   in slice `B4` waits on
   [`OQ-TWAF2`](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md#OQ-TWAF2).
 
-63. [The alert workflow](../design/tillr-watch-alert-workflow.md), then
-    [the alert triage seat](../design/tillr-alert-triage-seat.md): every alert gets an
-    investigation and one recorded outcome, and triage runs in a seat inside tillr. The triage
-    slices are chained behind the workflow's.
+63. [The alert triage seat](../design/tillr-alert-triage-seat.md): triage runs in a seat inside
+    tillr on top of [the alert workflow](../reference/tillr-watch-alert-workflow.md).
 
 64. [The watch rules not yet shipped](../design/tillr-watch.md): the designed rules that have no
     file under [`config/tillr/watch/`](../../tools/tillr-watch/rules/).

@@ -33,7 +33,7 @@ The `drain-repeated-refusal` watch rule detects when two distinct queue items ar
 | Rule definition (`drain-repeated-refusal`) | `tools/tillr-watch/rules` |
 | Broadcast event validation, evaluation, and episode pre-seeding (`BroadcastEvents`, `observeBroadcastRecord`, `deriveRule`) | `tools/tillr/watch` |
 
-**Reads with:** [`tillr-watch.md`](../../design/tillr-watch.md) ([`D-TW22`](../../design/tillr-watch.md#D-TW22), [`D-TW50`](../../design/tillr-watch.md#D-TW50), [`D-TW66`](../../design/tillr-watch.md#D-TW66), [`D-TW73`](../../design/tillr-watch.md#D-TW73), [`D-TW76`](../../design/tillr-watch.md#D-TW76), [`D-TW81`](../../design/tillr-watch.md#D-TW81)), [`decision-record-files.md`](../../design/tillr-watch/decision-record-files.md) ([`R-TW-DR1`](../../design/tillr-watch/decision-record-files.md#R-TW-DR1), [`R-TW-DR2`](../../design/tillr-watch/decision-record-files.md#R-TW-DR2)), [`tillr-watch-alert-workflow.md`](../../design/tillr-watch-alert-workflow.md), and [`landing-principles.md`](../../design/landing-principles.md) ([§15](../../design/landing-principles.md#15-land-the-smallest-functional-change)).
+**Reads with:** [`tillr-watch.md`](../../design/tillr-watch.md) ([`D-TW22`](../../design/tillr-watch.md#D-TW22), [`D-TW50`](../../design/tillr-watch.md#D-TW50), [`D-TW66`](../../design/tillr-watch.md#D-TW66), [`D-TW73`](../../design/tillr-watch.md#D-TW73), [`D-TW76`](../../design/tillr-watch.md#D-TW76), [`D-TW81`](../../design/tillr-watch.md#D-TW81)), [`decision-record-files.md`](../../design/tillr-watch/decision-record-files.md) ([`R-TW-DR1`](../../design/tillr-watch/decision-record-files.md#R-TW-DR1), [`R-TW-DR2`](../../design/tillr-watch/decision-record-files.md#R-TW-DR2)), [`tillr-watch-alert-workflow.md`](../tillr-watch-alert-workflow.md), and [`landing-principles.md`](../../design/landing-principles.md) ([§15](../../design/landing-principles.md#15-land-the-smallest-functional-change)).
 
 ---
 
@@ -50,7 +50,7 @@ Four invariants govern how refusal causes are keyed and cleared:
 
 - **Drain-internal `RepeatedRefusalThreshold` (`tools/tillr-drain/drain`):** `Loop.noteRefusedItem` still counts distinct refused items globally inside a single drain run before `resetRefusedItems` on a landing; it does not use `refusal_causes`.
 - **Squash-conflict rules:** `land-squash-conflict`, `land-repeated-squash-conflicts`, and `drain-repeated-item-conflicts` own conflict alerting (`tools/tillr-watch/rules`); `drain-repeated-refusal` emits `[]` for `"conflict"`.
-- **Operator alert response:** Remediation actions (filing a fixer, pausing dispatch, or settling an episode) follow [`tillr-watch-alert-workflow.md`](../../design/tillr-watch-alert-workflow.md).
+- **Operator alert response:** Remediation actions (filing a fixer, pausing dispatch, or settling an episode) follow [`tillr-watch-alert-workflow.md`](../tillr-watch-alert-workflow.md).
 
 ---
 
