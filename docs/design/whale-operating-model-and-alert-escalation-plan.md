@@ -2,6 +2,7 @@
 title: "First-class whale operating model, binary alert remediation, and unified operator briefing — Companion Build Plan"
 author: "Agent"
 date: 2026-12-03
+updated: 2026-12-03
 status: accepted
 stage: DECIDED
 stage-since: 2026-12-03
@@ -12,14 +13,17 @@ depends-on:
   - ./load-invariant-test-budgets-and-slowness-profiling.md
   - ./operator-decisions-inside-tillr.md
 planning-actions: none
-summary: "Companion build plan for whale-operating-model-and-alert-escalation.md declaring six concrete build tasks (wo-b1 through wo-b6) with zero open questions."
+summary: "Companion build plan for whale-operating-model-and-alert-escalation.md declaring six concrete build tasks (wo-b1 through wo-b6): wo-b1 (1f329dfe) and wo-b2 (f8a45056) are built on main, and remaining tasks wo-b3 through wo-b6 wait on zero open questions."
 vantage:
   status-chip: true
 ---
 
 # First-class whale operating model, binary alert remediation, and unified operator briefing — Companion Build Plan
 
-**Design:** [`whale-operating-model-and-alert-escalation.md`](./whale-operating-model-and-alert-escalation.md) | **Design stamped at:** `ca88e49c4f1402b755c95bbcf99b6dc0c9c84c18`
+**Design:** [`whale-operating-model-and-alert-escalation.md`](./whale-operating-model-and-alert-escalation.md) | **Design stamped at:** `0c06d8c975b2a7ce279a883acc20eccd23343137`
+**Tree surveyed at:** `dc0389a0` (2026-12-03)
+
+Tasks `wo-b1` (`1f329dfe`, `tillr operator contract [--json]`) and `wo-b2` (`f8a45056`, mandatory binary `delivery.remediation`, liveness lint, and reclassification of all 62 shipped rules) are built on `main`. Remaining tasks `wo-b3` through `wo-b6` wait on zero open questions (`Waits on questions: none`).
 
 ## Tasks
 

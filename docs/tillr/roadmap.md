@@ -610,8 +610,11 @@ Eighth: these report what sections 3 and 4 repair.
   three-rung out-of-band escalation ladder, and one read-only machine-readable briefing command
   (`tillr operator brief --json`). All three open questions
   ([`OQ-WO1`](../design/whale-operating-model-and-alert-escalation.md#OQ-WO1)–[`OQ-WO3`](../design/whale-operating-model-and-alert-escalation.md#OQ-WO3))
-  are settled; build slices `WO-B1` through `WO-B6` are unblocked (promoted from Icebox by owner
-  direction).
+  are settled; slices `WO-B1` (`1f329dfe`, `tillr operator contract`) and `WO-B2` (`f8a45056`,
+  mandatory binary `delivery.remediation` across all 62 shipped rules) are built on `main`, and
+  four slices (`WO-B3` through `WO-B6`) remain in the
+  [companion plan](../design/whale-operating-model-and-alert-escalation-plan.md) (promoted from
+  Icebox by owner direction).
 
 66. [Read-face timing](../design/tillr-read-face-timing.md): a slow read command is measured and
     alerted on without the read writing to the store.
