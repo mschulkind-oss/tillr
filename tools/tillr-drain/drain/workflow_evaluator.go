@@ -14,19 +14,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
-
-// JudgeWriter is the retained identity and route of a writing node's run.
-type JudgeWriter struct {
-	NodeID    string `json:"node_id"`
-	RunID     string `json:"run_id"`
-	SessionID string `json:"session_id"`
-	Backend   string `json:"backend"`
-	Route     string `json:"route"`
-}
 
 func judgeWriterRun(c Candidate) string {
 	writers := c.Writers
@@ -53,21 +43,8 @@ func judgeWriterRun(c Candidate) string {
 	return c.RunID
 }
 
-func evaluatorSlot(w *Workflow) string {
-	return workflow.EvaluatorSlot(w)
-}
 func evaluatorNode(d Decision) bool {
 	return evaluatorSlot(d.Workflow) != "" && d.Workflow.Stages[d.NodeIndex].ID == evaluatorSlot(d.Workflow)
-}
-
-func validateEvaluator(w *Workflow) error {
-	return workflow.ValidateEvaluator(w)
-}
-
-// Evaluator receipts keep their existing string-valued input format. Repeated
-// inputs list every accepted producer's file on its own line in copy order.
-func evaluatorInputFiles(inputs map[string][]NodeInput) map[string]string {
-	return workflow.EvaluatorInputFiles(inputs)
 }
 
 func (l *Loop) evaluatorCandidate(ctx context.Context, d Decision) (Candidate, error) {

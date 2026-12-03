@@ -1,6 +1,7 @@
 package drain
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -15,6 +16,59 @@ import (
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
+
+const workflowFixture = `{"name":"scout-then-build","version":1,"stages":[{"id":"scout","kind":"agent","seat":"scout","access":"read_only"},{"id":"work","kind":"agent","seat":"build","access":"write"}],"edges":[{"from_node":"scout","to_node":"work"}]}`
+
+func expansionFile(t *testing.T, root, name, body string) {
+	t.Helper()
+	writeForkFile(t, filepath.Join(root, "config/tillr/workflows", name+"@v1.json"), `{"name":"`+name+`","version":1,`+body+`}`)
+	runGit(t, root, "add", "config/tillr/workflows")
+}
+
+func TestWorkflowRuleFixturesHoldPlannedItem(t *testing.T) {
+	rules := map[string]string{"cycle": "workflow-cycle", "recursive": "workflow-expansion-cycle", "missing": "workflow-missing-reference", "identity": "workflow-identity", "timer": "workflow-unknown-field", "schedule": "workflow-unknown-field", "undo": "workflow-unknown-field", "expression": "workflow-unknown-field", "outcome": "workflow-outcome", "empty-exit": "workflow-exit", "unknown-exit": "workflow-exit", "kind": "workflow-kind"}
+	for fixture, rule := range rules {
+		t.Run(fixture, func(t *testing.T) {
+			f, l, steps := workflowLoopFixture(t, "")
+			raw, err := os.ReadFile(filepath.Join("testdata/workflow-check", fixture, "check@v1.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Preserve the target's versioned identity except in the identity fixture.
+			raw = bytes.ReplaceAll(raw, []byte("check@v1"), []byte("scout-then-build@v1"))
+			if fixture != "identity" {
+				raw = bytes.ReplaceAll(raw, []byte(`"name": "check"`), []byte(`"name": "scout-then-build"`))
+			}
+			path := filepath.Join(f.root, "config/tillr/workflows/scout-then-build@v1.json")
+			writeForkFile(t, path, string(raw))
+			for _, p := range mustPlan(t, l) {
+				if p.decision.ItemID == "item-a" {
+					if p.decision.Action != ActionHold || p.decision.RunRequest != nil || !strings.Contains(p.decision.Reason, "workflow-invalid: ") || !strings.Contains(p.decision.Reason, rule) || !strings.Contains(p.decision.Reason, path) {
+						t.Fatalf("hold: %+v", p.decision)
+					}
+				}
+			}
+			if len(steps.runs) != 0 {
+				t.Fatal("invalid workflow started a run")
+			}
+		})
+	}
+}
+
+func TestWorkflowInvalidHoldPlansOnlyFirstFinding(t *testing.T) {
+	f, l, _ := workflowLoopFixture(t, "")
+	path := filepath.Join(f.root, "config/tillr/workflows/scout-then-build@v1.json")
+	writeForkFile(t, path, strings.Replace(workflowFixture, `"version":1`, `"version":1,"timer":1,"schedule":"daily"`, 1))
+	for _, p := range mustPlan(t, l) {
+		if p.decision.ItemID == "item-a" {
+			if !strings.Contains(p.decision.Reason, `"schedule"`) || strings.Contains(p.decision.Reason, `"timer"`) || strings.Contains(p.decision.Reason, "\n") || p.decision.RunRequest != nil {
+				t.Fatalf("first finding: %+v", p.decision)
+			}
+			return
+		}
+	}
+	t.Fatal("missing hold")
+}
 
 type workflowSteps struct {
 	recordingSteps

@@ -14,34 +14,9 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/competition"
-	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
-	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
-
-func outputNameValid(name string) bool {
-	return workflow.OutputNameValid(name)
-}
-func outputTypeValid(typ string) bool {
-	return workflow.OutputTypeValid(typ)
-}
-func sortedNames[V any](m map[string]V) []string {
-	return workflow.SortedNames(m)
-}
-
-func validateOutputWiring(w *Workflow) error {
-	return workflow.ValidateOutputWiring(w)
-}
-
-func workflowHasNamedFiles(w *Workflow) bool {
-	for _, s := range w.Stages {
-		if len(s.Inputs) > 0 || len(s.Outputs) > 0 {
-			return true
-		}
-	}
-	return false
-}
 
 // workflowProposalOnlyPredecessors reports whether stage index declares no explicit
 // inputs and should inherit the findings report from a read-only control predecessor
@@ -247,10 +222,6 @@ func nodeOutputsDir(root, runID string) string {
 	return filepath.Join(RunDir(root, runID), "artifacts")
 }
 
-// Input paths come from the accepted producer row, not a guessed run id: a
-// restarted producer may have a different run id from its original dispatch.
-type NodeInput = workflow.NodeInput
-
 func (l *Loop) nodeInputPaths(ctx context.Context, d Decision) (map[string][]NodeInput, error) {
 	paths := map[string][]NodeInput{}
 	s, err := store.OpenRead(ctx, l.cfg.Store)
@@ -284,19 +255,6 @@ func (l *Loop) nodeInputPaths(ctx context.Context, d Decision) (map[string][]Nod
 		return nil
 	})
 	return paths, err
-}
-
-type nodeArtifact struct{ Name, Type, SHA256, Location string }
-
-type nodeOutputAccepted struct {
-	ItemID   string `json:"item_id"`
-	Attempt  int    `json:"attempt"`
-	NodeID   string `json:"node_id"`
-	RunID    string `json:"run_id"`
-	Name     string `json:"name"`
-	Type     string `json:"type"`
-	SHA256   string `json:"sha256"`
-	Location string `json:"location"`
 }
 
 func checkNodeOutputs(root string, d Decision) ([]nodeArtifact, error) {
@@ -346,12 +304,6 @@ func checkNodeOutputs(root string, d Decision) ([]nodeArtifact, error) {
 		artifacts = append(artifacts, nodeArtifact{Name: name, Type: stage.Outputs[name], SHA256: fmt.Sprintf("%x", sha256.Sum256(raw)), Location: path})
 	}
 	return artifacts, nil
-}
-
-// Token traversal keeps object keys at every depth; unmarshaling into a map
-// would silently replace the first occurrence of a duplicate key.
-func uniqueJSON(raw []byte) error {
-	return splitclosing.UniqueJSON(raw)
 }
 
 // Acceptance and the passed outcome share a transaction. A crash cannot leave

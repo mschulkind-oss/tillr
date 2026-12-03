@@ -6,40 +6,9 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/workflow"
-	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
-
-func workflowCandidatePolicy(w *Workflow) string {
-	return workflow.WorkflowCandidatePolicy(w)
-}
-
-func validateWorkflowExit(w *Workflow) error {
-	return workflow.ValidateWorkflowExit(w)
-}
-
-func workflowOutcomes(r *store.Reader, id string, attempt int) (map[string]string, error) {
-	var exists bool
-	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='node_runs')`).Scan(&exists); err != nil {
-		return nil, err
-	}
-	if !exists {
-		return map[string]string{}, nil
-	}
-	rows, err := effectiveNodeRuns(r, id, attempt)
-	if err != nil {
-		return nil, err
-	}
-	outcomes := map[string]string{}
-	for _, n := range rows {
-		outcomes[n.NodeID] = n.Outcome
-	}
-	return outcomes, nil
-}
-func workflowDone(w *Workflow, outcomes map[string]string) bool {
-	return workflow.WorkflowDone(w, outcomes)
-}
 
 func workflowAttemptDone(r *store.Reader, w *Workflow, itemID string, attempt int, outcomes map[string]string) (bool, error) {
 	if workflowDone(w, outcomes) {
@@ -73,20 +42,6 @@ func workflowAttemptDone(r *store.Reader, w *Workflow, itemID string, attempt in
 		}
 	}
 	return true, nil
-}
-
-// Finish a graph only after its declared required nodes pass. A no-commit
-// completion records its own evidence and mechanical verdicts, then uses the
-// same item-state step as a landing without invoking gate, land, or verdict programs.
-func copyBlockConflict(c *item.Conflict, conflictID string) *item.Conflict {
-	if c == nil {
-		return nil
-	}
-	cp := *c
-	if cp.ConflictID == "" {
-		cp.ConflictID = conflictID
-	}
-	return &cp
 }
 
 func (l *Loop) finishWorkflow(ctx context.Context, d Decision, rec run.Record, base, head string, result *LoopResult) (bool, error) {

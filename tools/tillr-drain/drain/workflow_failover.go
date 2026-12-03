@@ -181,11 +181,6 @@ func restartBackendRequest(policy *Policy, d Decision, runID, backend string) *r
 	return &retained
 }
 
-// reportMissingDetail is the refusal's words for a node that left no readable report twice.
-func reportMissingDetail(node, runID string) string {
-	return fmt.Sprintf("node %s: run %s exited 0 without a readable RESULT footer, and the one restart this node gets for an unreadable report had already run", node, runID)
-}
-
 // unreadReportRepeats answers whether rec, a workflow agent node's run that exited 0
 // with no readable ending, is the second such ending of this node: the run is itself the
 // restart the node got for an unreadable report. It is a structural stop on repeating

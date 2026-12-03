@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
 	"os"
 	"path/filepath"
 	"slices"
@@ -33,25 +33,11 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-const joinConflictKind = "drain.join-conflict"
-
 func init() {
 	if err := event.Register(joinConflictKind, Utility); err != nil {
 		panic(err)
 	}
 }
-
-type Workflow = workflow.Workflow
-type WorkflowWatch = workflow.WorkflowWatch
-type WorkflowCycleAnchor = workflow.WorkflowCycleAnchor
-type WorkflowOscillationPair = workflow.WorkflowOscillationPair
-type WorkflowExit = workflow.WorkflowExit
-type WorkflowGroup = workflow.WorkflowGroup
-type WorkflowStage = workflow.WorkflowStage
-type WorkflowEdge = workflow.WorkflowEdge
-type WorkflowArgument = workflow.WorkflowArgument
-type WorkflowPort = workflow.WorkflowPort
-type WorkflowScope = workflow.WorkflowScope
 
 const (
 	// WorkflowRules lists the loader's refusal names; the command prints them in help.
@@ -60,76 +46,6 @@ const (
 	ReasonNodeScopeOutsideFence = workflow.ReasonNodeScopeOutsideFence
 	workflowCheckPathPrefix     = workflow.WorkflowCheckPathPrefix
 )
-
-// CheckWorkflows validates a file or directory without opening the item store.
-func CheckWorkflows(root, target string, out io.Writer) bool {
-	return workflow.CheckWorkflows(root, target, out)
-}
-
-func seatPolicyFor(policy *Policy) *workflow.SeatPolicy {
-	if policy == nil {
-		return nil
-	}
-	return &workflow.SeatPolicy{
-		Seats:           policy.Seats,
-		ReadOnlySeats:   policy.ReadOnlySeats,
-		SeatDeclaration: policy.SeatDeclaration(),
-	}
-}
-
-func decodeWorkflow(raw []byte, ref string) (*Workflow, error) {
-	return workflow.DecodeWorkflow(raw, ref)
-}
-
-func loadWorkflow(root, ref string, policy *Policy) (*Workflow, error) {
-	return workflow.LoadWorkflow(root, ref, seatPolicyFor(policy))
-}
-
-func loadWorkflowWith(root, ref string, policy *Policy, args map[string]any) (*Workflow, error) {
-	return workflow.LoadWorkflowWith(root, ref, seatPolicyFor(policy), args)
-}
-
-func readWorkflow(root, p string, policy *Policy, stack map[string]bool) (*Workflow, error) {
-	return workflow.ReadWorkflow(root, p, seatPolicyFor(policy), stack)
-}
-
-func expandWorkflow(root, p string, policy *Policy, stack map[string]bool, args map[string]any, symbols map[string]bool) (*Workflow, error) {
-	return workflow.ExpandWorkflow(root, p, seatPolicyFor(policy), stack, args, symbols)
-}
-
-func bindWorkflow(root string, raw []byte, supplied map[string]any) ([]byte, error) {
-	return workflow.BindWorkflow(root, raw, supplied)
-}
-
-func scopeWithin(inner, outer []string) bool {
-	return workflow.ScopeWithin(inner, outer)
-}
-
-func inheritWorkflowScope(w *Workflow, scope WorkflowScope) error {
-	return workflow.InheritWorkflowScope(w, scope)
-}
-
-func scopeForLane(paths []string, lane string) []string {
-	return workflow.ScopeForLane(paths, lane)
-}
-
-func validateWorkflowWatchRefs(w *Workflow, stageIDs, seats map[string]bool) error {
-	return workflow.ValidateWorkflowWatchRefs(w, stageIDs, seats)
-}
-
-func validateEvaluatorJudgeClasses(w *Workflow) error {
-	return workflow.ValidateEvaluatorJudgeClasses(w)
-}
-
-func requiredWorkflowNodes(w *Workflow) []string {
-	return workflow.RequiredWorkflowNodes(w)
-}
-
-func workflowSize(w *Workflow) (nodes, depth, fanout int) {
-	return workflow.WorkflowSize(w)
-}
-
-const nodeAdvancedKind = "drain.node-advanced"
 
 // Only a loop restart continues a writer's existing candidate. Failover and
 // other node retries still restart at the node boundary.
@@ -315,19 +231,7 @@ func startNode(tx *store.Tx, d Decision) error {
 	if d.Workflow == nil {
 		return nil
 	}
-	result, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome,seat,model) VALUES(?,?,?,?, 'running',?,?)
- ON CONFLICT(item_id,attempt,node_id) DO UPDATE SET run_id=excluded.run_id,outcome='running',seat=excluded.seat,model=excluded.model WHERE node_runs.outcome IN ('running','interrupted')`, d.ItemID, d.Attempt, d.Workflow.Stages[d.NodeIndex].ID, d.RunRequest.RunID, d.Seat, d.RunRequest.Route())
-	if err != nil {
-		return err
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if count != 1 {
-		return fmt.Errorf("workflow node %s already finished in attempt %d", d.Workflow.Stages[d.NodeIndex].ID, d.Attempt)
-	}
-	return nil
+	return flowgraph.StartNode(tx, d.ItemID, d.Attempt, d.Workflow.Stages[d.NodeIndex].ID, d.RunRequest.RunID, d.Seat, d.RunRequest.Route())
 }
 
 func (l *Loop) nodeOutcome(ctx context.Context, d Decision, outcome string) error {
@@ -590,17 +494,6 @@ const (
 	noChangeFile         = "no-change.json"
 	noChangeKind         = "drain.no-change"
 )
-
-type noChangeRecord struct {
-	ItemID      string `json:"item_id"`
-	Attempt     int    `json:"attempt"`
-	NodeID      string `json:"node_id"`
-	RunID       string `json:"run_id"`
-	BaseSHA     string `json:"base_sha"`
-	Cause       string `json:"cause"`
-	Evidence    string `json:"evidence"`
-	WhyNoChange string `json:"why_no_change"`
-}
 
 func (l *Loop) allowsNoChangeDecision(d Decision) bool {
 	var stage *WorkflowStage
@@ -1697,11 +1590,6 @@ func (l *Loop) settleSkippedNode(ctx context.Context, d Decision, rec run.Record
 	return true, l.advanceNode(ctx, d, base, "")
 }
 
-type packSyncError struct{ err error }
-
-func (e *packSyncError) Error() string { return e.err.Error() }
-func (e *packSyncError) Unwrap() error { return e.err }
-
 func (l *Loop) runJoinStage(ctx context.Context, d Decision, at time.Time, result *LoopResult) (run.Record, string, error) {
 	joinStage := d.Workflow.Stages[d.NodeIndex]
 	primaryWT := l.laneTarget(d.LaneID)
@@ -1806,7 +1694,7 @@ func (l *Loop) runJoinStage(ctx context.Context, d Decision, at time.Time, resul
 				}
 				if _, err := boundary.StagePackMirror(ctx, primaryWT, base, tmpCommit, d.ItemID, l.git); err != nil {
 					_, _ = l.git(ctx, primaryWT, "reset", "--hard", base)
-					return run.Record{}, "", &packSyncError{err: err}
+					return run.Record{}, "", &packSyncError{Err: err}
 				}
 				wtTree, err := l.git(ctx, primaryWT, "write-tree")
 				if err != nil {
@@ -2011,10 +1899,6 @@ func (l *Loop) settleJoinStage(ctx context.Context, d Decision, rec run.Record, 
 func isConflictAnswerNode(d Decision, nodeID string) bool {
 	return d.BlockConflict != nil && d.Workflow != nil && d.Workflow.Name == "conflict-answer" &&
 		d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) && d.Workflow.Stages[d.NodeIndex].ID == nodeID
-}
-
-func malformedConflictVerdictPrompt(err error) string {
-	return "Your artifacts/verdict output was invalid: " + err.Error() + ". Fix artifacts/verdict so it is strict JSON with verdict in {\"pass\", \"contradiction\"}, read_paths covering every changed file in item_base_sha..head_sha (and at least one existing path outside docs/ when the diff cites code or config), and valid contradictions entries on \"contradiction\" (plus optional corrections entries {\"path\", \"old\", \"new\"} only on unambiguous wrong-symbol-or-type substitutions). End with RESULT: done."
 }
 
 func (l *Loop) tryApplyConflictCorrections(ctx context.Context, d Decision, rec run.Record, target, base, head string, verdict conflictcheck.Verdict) (bool, string, error) {

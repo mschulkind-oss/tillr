@@ -13,8 +13,6 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-const singleWorkerWorkflow = "single-worker@v1"
-
 // WorkflowDefaultDiagnostics validates all defaults at startup, even unused seats.
 // Invalid defaults hold affected items rather than stopping unrelated seats.
 func WorkflowDefaultDiagnostics(root string, defaults map[string]string, policy *Policy) []string {
@@ -30,24 +28,6 @@ func WorkflowDefaultDiagnostics(root string, defaults map[string]string, policy 
 		}
 	}
 	return lines
-}
-
-func loadSingleWorkerWorkflow(root, seat string, policy *Policy) (*Workflow, error) {
-	if seat != "" && policy != nil && policy.Seats[seat] == "" {
-		return nil, fmt.Errorf("workflow-unknown-seat: work: seat %s is not mapped by policy; %s", seat, policy.SeatDeclaration())
-	}
-	w, err := loadWorkflow(root, singleWorkerWorkflow, nil)
-	if err != nil {
-		return nil, err
-	}
-	if seat != "" {
-		for i := range w.Stages {
-			if w.Stages[i].ID == "work" {
-				w.Stages[i].Seat = seat
-			}
-		}
-	}
-	return w, nil
 }
 
 func loadDefaultWorkflow(root, seat, ref string, policy *Policy) (*Workflow, error) {
@@ -187,16 +167,6 @@ func selectWorkflowFromStored(stored storedWorkflowSelection, root string, row i
 		w, err = loadWorkflowWith(root, selected, policy, row.WorkflowArgs)
 	}
 	return w, selected, source, err
-}
-
-func compatibilityReviewSlot(graph string) string {
-	var marker struct {
-		Review string `json:"compatibility_review"`
-	}
-	if json.Unmarshal([]byte(graph), &marker) != nil {
-		return ""
-	}
-	return marker.Review
 }
 
 func recordWorkflowSelection(tx *store.Tx, d Decision) error {
