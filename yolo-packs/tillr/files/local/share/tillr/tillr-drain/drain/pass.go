@@ -2923,6 +2923,14 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 						return err
 					}
 				}
+				if routed, err := l.readRepeatedLiveEnding(tx.Reader(), d); err != nil {
+					return err
+				} else if routed != nil {
+					if err := recordSecondFailure(tx, routed, at); err != nil {
+						return err
+					}
+					return decline("an identical live-run failure repeated", "the design seat")
+				}
 				if liveEdges, err := readItemEdges(tx.Reader(), d.ItemID); err != nil {
 					return err
 				} else if len(liveEdges) > 0 {
@@ -2936,6 +2944,11 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 					}
 					if holds[d.ItemID] != "" {
 						return decline("a dependency still owes its live-run proof", "the live runner or owner to record the owed proof")
+					}
+					if failed, err := liveFailedItems(tx.Reader(), states); err != nil {
+						return err
+					} else if edgesNameAny(liveEdges, failed) {
+						return decline("a dependency's live-run failed and is being repaired", "the reopened blocker to land its fix and pass live proof")
 					}
 				}
 				if green != "" {

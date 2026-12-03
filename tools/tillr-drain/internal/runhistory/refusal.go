@@ -51,6 +51,11 @@ const (
 	RefusalReverted = "reverted"
 	// ReasonLandingReverted is the planner's hold spelling of that ending.
 	ReasonLandingReverted = "landing-reverted"
+	// RefusalLiveRun is the ending a landing's run is given when its live-run check failed
+	// after the item landed: the same item goes back to its worker to repair forward.
+	RefusalLiveRun = "live-run"
+	// ReasonLiveRunFailed is the planner's hold spelling of that ending.
+	ReasonLiveRunFailed = "live-run-failed"
 	// ReasonEvalFailed is the judge evaluation failure reason.
 	ReasonEvalFailed = "eval-failed"
 )

@@ -76,6 +76,7 @@ lane-holds-unlanded-change
 lane-run-children-live
 left-undone-design
 live-proof-owed
+live-run-failed
 needs-companion-plan-slice
 no-fence
 no-lane

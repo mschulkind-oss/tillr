@@ -34,6 +34,7 @@ var ReturnedCauses = map[string]bool{
 	drainmodel.RefusalDeliveryOrder:  true,
 	RefusalConflict:                  true,
 	RefusalReverted:                  true,
+	RefusalLiveRun:                   true,
 	RefusalDesignZeroOQStageMismatch: true,
 }
 
@@ -52,6 +53,7 @@ var ReturnedReasons = map[string]string{
 	drainmodel.RefusalDeliveryOrder:      drainmodel.RefusalDeliveryOrder,
 	drainmodel.ReasonConflictExhausted:   RefusalConflict,
 	ReasonLandingReverted:                RefusalReverted,
+	ReasonLiveRunFailed:                  RefusalLiveRun,
 	RefusalDesignZeroOQStageMismatch:     RefusalDesignZeroOQStageMismatch,
 }
 

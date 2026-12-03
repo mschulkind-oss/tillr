@@ -235,3 +235,7 @@ func liveProofBlockers(r *store.Reader, states map[string]string, edges map[stri
 	holds, flags := lanepool.LiveProofBlockersPure(owed, states, toLanepoolEdges(edges))
 	return holds, flags, nil
 }
+
+func liveFailedItems(r *store.Reader, states map[string]string) (map[string]bool, error) {
+	return liverun.FailedItemSet(r, states)
+}

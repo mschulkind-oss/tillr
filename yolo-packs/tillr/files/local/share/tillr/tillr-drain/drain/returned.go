@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr/checkresult"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 // The owner ruled on 2026-11-17 that a worker run's failure is not counted and does not
@@ -107,6 +108,8 @@ func returnedBrief(e ReturnedEnding) string {
 		b.WriteString("It offered the repository candidate before the fork was delivered.")
 	case RefusalReverted:
 		b.WriteString("It landed, and the full suite then proved that it broke the trunk, so tillr reverted it. Your next gate runs the failing check below, and the item lands again only when it passes.")
+	case RefusalLiveRun:
+		b.WriteString("It landed, and the live-run check then failed against the live environment. The landing stays on the trunk: land a forward fix on the current trunk tip, and do not start the live environment locally; tillr reruns the live check on your next landing.")
 	case RefusalConflict:
 		if conflictBuildReturn(&e) {
 			b.WriteString("Its candidate no longer applied to the trunk: the squash onto the trunk conflicted in the paths below. Reconcile the pinned candidate with the latest trunk in place on this build stage.")
@@ -139,6 +142,56 @@ func returnedBrief(e ReturnedEnding) string {
 		fmt.Fprintf(&b, "\nThe previous run's committed head, when it committed, is pinned at `refs/tillr/runs/%s`, and uncommitted work it left is kept at `%s%s`. Read them with `git show` or `git diff`, and reuse what is sound; do not move either ref. Commit your own work on this lane as usual.\n", e.RunID, preservedPrefix, e.RunID)
 	}
 	b.WriteString("\n" + ObstacleContract + "\n")
+	return b.String()
+}
+
+// readRepeatedLiveEnding answers the design-seat routing a reopened item raises when its
+// live-run failure repeats: the same producer, cause and normalized evidence key as an
+// earlier ending of the item (repeatedEnding). A live failure is recorded after its run
+// landed, so no examination reads it; the dispatch that would send it back to the worker
+// reads it instead, and the worker is not sent the same failure twice (Landing Principle
+// §6). It only reads.
+func (l *Loop) readRepeatedLiveEnding(r *store.Reader, d Decision) (*secondFailure, error) {
+	if d.Returned == nil || d.Returned.Cause != RefusalLiveRun {
+		return nil, nil
+	}
+	history, err := readRunHistory(r)
+	if err != nil {
+		return nil, err
+	}
+	latest, ok := history.endings[d.Returned.RunID]
+	if !ok || latest.Step != RefusalLiveRun || latest.Evidence == "" {
+		return nil, nil
+	}
+	chain, decisions, err := readItemChain(r, history, d.ItemID)
+	if err != nil {
+		return nil, err
+	}
+	earlier := make([]chainEnding, 0, len(chain))
+	for _, c := range chain {
+		if c.RunID != d.Returned.RunID {
+			earlier = append(earlier, c)
+		}
+	}
+	current := d.Returned.RunID
+	previous, repeated := repeatedEnding(earlier, chainEnding{RunID: current, Producer: producerOf(decisions[current]), Cause: latest.Step, Key: latest.Evidence})
+	if !repeated {
+		return nil, nil
+	}
+	text := fmt.Sprintf("%s run %s ended (refused at %s) with the same evidence as run %s, so the worker is not sent it again. Change the instruction the worker builds from — amend the item's block — or object: a design run that commits nothing names its next actor.\n\nThe live failure said:\n%s", IdenticalRepeatPrefix, current, latest.Step, previous, latest.Detail)
+	return &secondFailure{itemID: d.ItemID, outcomeRun: current, current: current, text: text}, nil
+}
+
+// liveLogsBrief names the scrubbed live failure logs staged for a reopened item's worker.
+func liveLogsBrief(paths []string) string {
+	if len(paths) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n## Live failure logs\n\nThe live check's scrubbed failure log is staged in your scratch directory; read it, then land a forward fix on the current trunk tip:\n\n")
+	for _, path := range paths {
+		b.WriteString("- `" + path + "`\n")
+	}
 	return b.String()
 }
 

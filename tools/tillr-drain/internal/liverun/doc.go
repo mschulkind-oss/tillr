@@ -1,4 +1,4 @@
-// tillr-arch: layer=2 imports=drainmodel,storelog
+// tillr-arch: layer=2 imports=drainmodel,runhistory,storelog
 
 // Package liverun implements the post-landing live-environment coordinator:
 // per-environment exclusive lease serialization outside worker lanes, detached

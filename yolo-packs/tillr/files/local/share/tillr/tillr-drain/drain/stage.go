@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/mschulkind-oss/tillr-drain/internal/depnotice"
 	"github.com/mschulkind-oss/tillr-drain/internal/evidencebrief"
+	"github.com/mschulkind-oss/tillr-drain/internal/liverun"
 	"github.com/mschulkind-oss/tillr-drain/internal/openquestions"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
@@ -565,6 +566,12 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 		endBrief()
 		return Internalf("resolving the run's scratch directory under %s: %v", durableBase, err)
 	}
+	var liveLogs []string
+	if spec.Returned != nil && spec.Returned.Cause == RefusalLiveRun {
+		if liveLogs, err = liverun.StageFailureLogs(durableDir, spec.Returned.Checks); err != nil {
+			return Externalf("staging the live failure logs under %s: %v", durableDir, err)
+		}
+	}
 	requestWords, err := requestWordsFor(ctx, s.Store, spec.ItemID)
 	if err != nil {
 		return err
@@ -969,7 +976,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 			if capability == run.EndingCallSuspends {
 				previous = strings.TrimSuffix(previous, "\n"+ObstacleContract+"\n")
 			}
-			brief += previous
+			brief += previous + liveLogsBrief(liveLogs)
 		}
 		if spec.RepeatedCall != nil {
 			brief += repeatedCallBrief(*spec.RepeatedCall)

@@ -129,7 +129,7 @@ func (p *planner) retryCandidate(itemID, runID string) *RetryCandidate {
 	// A no-op can carry an unchanged refused head without being an obstacle.
 	hold, held := p.history.obstacleEndings[runID]
 	held = held && hold.ItemID == itemID
-	if e.Restart || e.Step == RefusalReverted || (!held && e.Step != ReasonEvalFailed) {
+	if e.Restart || e.Step == RefusalReverted || e.Step == RefusalLiveRun || (!held && e.Step != ReasonEvalFailed) {
 		return nil
 	}
 	c := &RetryCandidate{RunID: runID, Cause: e.Step, Detail: e.Detail, BaseSHA: e.BaseSHA, HeadSHA: e.HeadSHA}

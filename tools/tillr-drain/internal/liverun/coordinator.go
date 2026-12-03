@@ -286,7 +286,7 @@ func (c *Coordinator) processBatch(ctx context.Context, decl LiveCheckDecl, item
 			if result == "pass" {
 				err = c.appendLivePass(ctx, l1Payload, []OwedItem{last})
 			} else {
-				err = c.appendLiveRun(ctx, l1Payload)
+				err = c.appendLiveFail(ctx, l1Payload, last)
 			}
 			if err != nil {
 				return sum, 0, err
@@ -416,7 +416,7 @@ func (c *Coordinator) processBatch(ctx context.Context, decl LiveCheckDecl, item
 	}
 
 	convicted := items[lo]
-	if err := c.appendLiveRun(ctx, storelog.LiveRunPayload{
+	if err := c.appendLiveFail(ctx, storelog.LiveRunPayload{
 		LiveRunID:       c.nextRunID(),
 		CheckID:         decl.ID,
 		Environment:     decl.Environment,
@@ -428,7 +428,7 @@ func (c *Coordinator) processBatch(ctx context.Context, decl LiveCheckDecl, item
 		ExitCode:        failRes.ExitCode,
 		DurationMS:      failRes.DurationMS,
 		Detail:          failRes.Detail,
-	}); err != nil {
+	}, convicted); err != nil {
 		return sum, 0, err
 	}
 	sum.Failed++

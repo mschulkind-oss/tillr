@@ -721,6 +721,16 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			}
 		}
 	}
+	var liveFailed map[string]bool
+	if def.Completes == "landing" {
+		if err := readTx(func(r *store.Reader) error {
+			var err error
+			liveFailed, err = liveFailedItems(r, states)
+			return err
+		}); err != nil {
+			return nil, err
+		}
+	}
 	if def.Completes == "landing" {
 		// A blocked_by dependent of a landed item that still owes a live-run proof waits;
 		// an after dependent is only flagged (tillr-view badges it) and stays dispatchable.
@@ -1099,6 +1109,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			mechanicMaxConcurrent: mechanicMaxConcurrent, activeMechanicAgents: maps.Clone(initialActiveMechanic),
 			exclusiveByID: exclByID, activeExclusiveList: slices.Clone(initialActiveExcl), exclusiveBusyList: slices.Clone(initialExclBusy),
 			unproved:      unproved,
+			liveFailed:    liveFailed,
 			releaseCutoff: releaseState.Cutoff,
 			designHistory: designHistory, inputs: inputs, inputDecisions: inputDecisions, inputDecisionsLoaded: inputDecisionsLoaded, inputDecisionReader: singleReader, readTx: readTx, works: works, attempts: attempts, nodeCounts: nodeCounts, requests: requests,
 			ignoredCycleHolders: ignoredCycleHolders, cycleWinnerReason: cycleWinnerReason,
@@ -1565,7 +1576,14 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 			// or candidate judgment waits on the dependency.
 			lc := lifecycleFor(def, item.Kind)
 			depBlocked := item.State == lc.Ready && p.dependencyBlocked(edges[item.ItemID])
+			// An item whose live-run failed is repaired forward: a dependent with work in
+			// flight keeps it and waits before landing, under its own reason.
+			liveHold := item.State == lc.Ready && p.upstreamLiveFailed(edges[item.ItemID])
 			depHold := depBlocked && (work.Ready || isDispatch(decision) || decision.Action == ActionJudge)
+			// Only work already in flight waits on the repair: a fresh dispatch is governed
+			// by the unmet edge (queued) or by the owed proof (OQ-LP2).
+			liveHold = liveHold && (work.Ready || decision.Action == ActionJudge)
+			depHold = depHold || liveHold
 			// An unmapped item seat bars another launch, not settlement of work
 			// already started under an earlier policy.
 			if err == nil && !ownerNextNode && !depHold && isDispatch(decision) && !unshared[item.ItemID] {
@@ -1743,7 +1761,11 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 				}
 			}
 			if depHold && !decision.WorkflowRelease {
-				decision = Decision{ItemID: item.ItemID, Attempt: decision.Attempt, From: "held", Action: ActionHold, Reason: ReasonBlocked}
+				reason := ReasonBlocked
+				if liveHold {
+					reason = ReasonUpstreamLiveFailed
+				}
+				decision = Decision{ItemID: item.ItemID, Attempt: decision.Attempt, From: "held", Action: ActionHold, Reason: reason}
 				identifyDecision(&decision)
 			}
 			if forkHolder != "" && (isDispatch(decision) || decision.Action == ActionJudge) {
@@ -2304,6 +2326,9 @@ type planner struct {
 	// root is the repository the claims were read from.
 	root     string
 	unproved map[string]string
+	// liveFailed holds the items whose live-run failure is still being repaired: an
+	// in-flight dependent waits before landing on them (ReasonUpstreamLiveFailed).
+	liveFailed map[string]bool
 	// Independent blocked waits take precedence over conflict routing and new launches.
 	waits        map[string]item.WaitingOn
 	iceboxDocs   map[string]iceboxEntry
@@ -3788,6 +3813,27 @@ func (p *planner) dependencyBlocked(edges []itemEdge) bool {
 	return false
 }
 
+func edgesNameAny(edges []itemEdge, set map[string]bool) bool {
+	for _, e := range edges {
+		if set[e.Target] {
+			return true
+		}
+	}
+	return false
+}
+
+// upstreamLiveFailed answers whether any of the item's edges names an item whose live-run
+// failure is still being repaired, so the dependent holds before landing and releases when
+// the forward fix passes live proof.
+func (p *planner) upstreamLiveFailed(edges []itemEdge) bool {
+	for _, edge := range edges {
+		if p.liveFailed[edge.Target] {
+			return true
+		}
+	}
+	return false
+}
+
 // isBlocked answers whether the item is held by a blocker: its own state says so, or
 // something it depends on is not yet satisfied.
 func (p *planner) isBlocked(item itemRow, edges []itemEdge) bool {
@@ -3890,6 +3936,8 @@ func (p *planner) retryHoldReason(itemID string) string {
 		return ReasonGateFailed
 	case RefusalReverted:
 		return ReasonLandingReverted
+	case RefusalLiveRun:
+		return ReasonLiveRunFailed
 	case RefusalLand:
 		return ReasonLandRefused
 	case RefusalDeliveryOrder:

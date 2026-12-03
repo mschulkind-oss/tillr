@@ -710,7 +710,7 @@ func (l *Loop) stageWorkerSession(d *Decision, spec *StageSpec) error {
 	// A landed lane was released and reset; a revert or squash-conflict return
 	// continues the conversation on the current trunk, not the now-stale checkout
 	// of the earlier candidate.
-	if d.Returned.Cause != RefusalReverted && d.Returned.Cause != RefusalConflict && !(d.ConflictID != "" && spec.KeptHeadSHA != "") {
+	if d.Returned.Cause != RefusalReverted && d.Returned.Cause != RefusalLiveRun && d.Returned.Cause != RefusalConflict && !(d.ConflictID != "" && spec.KeptHeadSHA != "") {
 		spec.Continue = true
 		spec.BaseSHA = s.BaseSHA
 		if judgedCandidateReturn(*d) != nil || verifyBuildReturn(d.Returned) || verifyNoVerdictReturn(d.Returned) {

@@ -468,6 +468,12 @@
     "mover": "the live runner or owner to record the owed live-run proof on the blocker"
   },
   {
+    "reason": "live-run-failed",
+    "class": "ready",
+    "where": "queue",
+    "mover": "the next pass returns it to its worker with the live failure log"
+  },
+  {
     "reason": "needs-companion-plan-slice",
     "class": "needs you",
     "where": "queue",

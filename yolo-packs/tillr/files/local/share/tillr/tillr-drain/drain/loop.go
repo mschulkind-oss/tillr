@@ -2829,7 +2829,7 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 		if conflictBuildReturn(decision.Returned) {
 			spec.ConflictMarkers = l.conflictReturnMarkers(ctx, decision.Returned)
 		}
-		revertedSession := decision.Returned != nil && (decision.Returned.Cause == RefusalReverted || decision.Returned.Cause == RefusalConflict) && request.SessionTurn
+		revertedSession := decision.Returned != nil && (decision.Returned.Cause == RefusalReverted || decision.Returned.Cause == RefusalLiveRun || decision.Returned.Cause == RefusalConflict) && request.SessionTurn
 		// A retry that keeps the readers its earlier attempt passed starts a new attempt at
 		// a later node (retainedReaders), on the current trunk and on whatever lane the plan
 		// offered. Its first node is staged fresh, like node 0: it continues no lane state,

@@ -258,6 +258,7 @@ func computeRefusalCauses(p refusalPayload) []RefusalCause {
 		RefusalToolingDefect,
 		RefusalConflict,
 		RefusalReverted,
+		RefusalLiveRun,
 		RefusalPlanOutput,
 		ReasonJudgeUnreadable,
 		ReasonJudgeBlocked,

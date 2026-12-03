@@ -90,6 +90,8 @@ const (
 	RefusalDesignZeroOQStageMismatch = runhistory.RefusalDesignZeroOQStageMismatch
 	RefusalReverted                  = runhistory.RefusalReverted
 	ReasonLandingReverted            = runhistory.ReasonLandingReverted
+	RefusalLiveRun                   = runhistory.RefusalLiveRun
+	ReasonLiveRunFailed              = runhistory.ReasonLiveRunFailed
 	ReasonEvalFailed                 = runhistory.ReasonEvalFailed
 
 	IdenticalRepeatPrefix      = runhistory.IdenticalRepeatPrefix

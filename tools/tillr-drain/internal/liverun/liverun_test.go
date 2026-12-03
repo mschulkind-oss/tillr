@@ -363,7 +363,7 @@ func TestLiveRunPassRecordsMechanicalVerdicts(t *testing.T) {
 	}
 }
 
-func TestLiveRunFailRecordsNoVerdict(t *testing.T) {
+func TestLiveRunFailRecordsNotDoneAndReopensTheSameItem(t *testing.T) {
 	root, shas := initTestGitRepo(t, 2)
 	storePath := initTestStore(t, root)
 	writeLiveCheck(t, root, "product-live-smoke", "staging-product")
@@ -377,8 +377,38 @@ func TestLiveRunFailRecordsNoVerdict(t *testing.T) {
 	if _, err := coord.Step(context.Background()); err != nil {
 		t.Fatalf("Step: %v", err)
 	}
-	if n := countVerdicts(t, storePath); n != 0 {
-		t.Fatalf("verdicts = %d, want 0 on a failing run", n)
+	if n := countVerdicts(t, storePath); n != 1 {
+		t.Fatalf("verdicts = %d, want one not-done on a failing run", n)
+	}
+	st, err := store.Open(context.Background(), storePath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var state, criterion, verdict, actor, step, ending, logRef string
+	var live int
+	if err := st.ReadTx(context.Background(), func(r *store.Reader) error {
+		if err := r.QueryRow(`SELECT state FROM items WHERE item_id = 'item-a'`).Scan(&state); err != nil {
+			return err
+		}
+		if err := r.QueryRow(`SELECT state FROM item_criteria WHERE item_id = 'item-a' AND criterion_id = 'c2'`).Scan(&criterion); err != nil {
+			return err
+		}
+		if err := r.QueryRow(`SELECT json_extract(payload, '$.verdict'), json_extract(payload, '$.actor_kind') FROM events WHERE kind = 'item.verdict'`).Scan(&verdict, &actor); err != nil {
+			return err
+		}
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = 'drain.live-run' AND json_extract(payload, '$.result') = 'fail' AND json_extract(payload, '$.item_id') = 'item-a'`).Scan(&live); err != nil {
+			return err
+		}
+		return r.QueryRow(`SELECT json_extract(payload, '$.step'), json_extract(payload, '$.evidence'), json_extract(payload, '$.checks[0].log_ref') FROM events WHERE kind = 'drain.refusal' AND object_type = 'run' AND object_id = 'run-item-a'`).Scan(&step, &ending, &logRef)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if state != "in-queue" || criterion != "not-done" || verdict != "not-done" || actor != "mechanical" || live != 1 {
+		t.Fatalf("state=%q criterion=%q verdict=%q actor=%q fail events=%d, want in-queue not-done not-done mechanical 1", state, criterion, verdict, actor, live)
+	}
+	if step != "live-run" || !strings.HasPrefix(ending, "live-run:product-live-smoke=") || !strings.HasSuffix(logRef, shas[1]+"-product-live-smoke.log") {
+		t.Fatalf("refusal step=%q evidence=%q log_ref=%q", step, ending, logRef)
 	}
 }
 

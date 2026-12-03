@@ -164,7 +164,10 @@ var Rules = map[string]Rule{
 	"returned-with-evidence": {"ready", "queue", "the next pass"},
 	// A landing the full suite proved broke the trunk is reverted by tillr and its item
 	// goes back to its worker, whose next gate runs the failing check (OQ-GP1).
-	"landing-reverted":          {"ready", "queue", "the next pass returns it to its worker with the failing check"},
+	"landing-reverted": {"ready", "queue", "the next pass returns it to its worker with the failing check"},
+	// A landed item whose live-run check failed is reopened on the same item and goes back
+	// to its worker with the scrubbed failure log, to repair forward on the trunk.
+	"live-run-failed":           {"ready", "queue", "the next pass returns it to its worker with the live failure log"},
 	"retry-judged":              {"needs you", "gate", "the owner"},
 	"retry-unjudged":            {"needs you", "lane", "the owner"},
 	"question-removed":          {"needs you", "queue", "restore the removed question under the item's block and land it"},

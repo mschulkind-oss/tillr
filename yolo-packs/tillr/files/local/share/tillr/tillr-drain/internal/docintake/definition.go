@@ -61,6 +61,7 @@ var LandingHolds = map[string]string{
 	drainmodel.ReasonTrunkUnproved:       "",
 	drainmodel.ReasonRedCap:              "",
 	runhistory.ReasonLandingReverted:     "",
+	runhistory.ReasonLiveRunFailed:       "",
 	drainmodel.ReasonRepairStagingFailed: "",
 	gatespans.ReasonGateStallRerun:       "",
 	gatespans.ReasonGateStalled:          "",
