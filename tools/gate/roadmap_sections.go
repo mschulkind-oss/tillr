@@ -123,7 +123,7 @@ func splitRoadmapSections(text string) (string, []roadmapSection, bool) {
 	return header, sections, true
 }
 
-func prepareRoadmapSections(root, head string, documents []string, keys map[string]string, unsettled map[string][]string) ([]string, map[string]roadmapLocation, []string, error) {
+func prepareRoadmapSections(root, head string, documents []string, keys map[string]string, unsettled map[string][]string, preloadedEntries map[string]treeEntry) ([]string, map[string]roadmapLocation, []string, error) {
 	paths := append([]string(nil), documents...)
 	locations := make(map[string]roadmapLocation)
 	var temporary []string
@@ -146,9 +146,13 @@ func prepareRoadmapSections(root, head string, documents []string, keys map[stri
 	text := string(rawText)
 	header, sections, ok := splitRoadmapSections(text)
 
-	entries, err := treeEntries(root, head)
-	if err != nil {
-		return nil, nil, nil, err
+	entries := preloadedEntries
+	if entries == nil {
+		var err error
+		entries, err = treeEntries(root, head)
+		if err != nil {
+			return nil, nil, nil, err
+		}
 	}
 	configs := make(map[string]string)
 	for p, e := range entries {

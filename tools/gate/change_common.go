@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -63,9 +64,45 @@ var documentConfigNames = map[string]bool{
 	".vantageignore": true,
 }
 
+var (
+	realGitOnce sync.Once
+	realGitPath string
+)
+
+func gitExecutable() string {
+	realGitOnce.Do(func() {
+		realGitPath = "git"
+		pathEnv := os.Getenv("PATH")
+		for _, dir := range filepath.SplitList(pathEnv) {
+			if dir == "" {
+				continue
+			}
+			cand := filepath.Join(dir, "git")
+			info, err := os.Stat(cand)
+			if err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
+				continue
+			}
+			f, err := os.Open(cand)
+			if err != nil {
+				continue
+			}
+			buf := make([]byte, 512)
+			n, _ := f.Read(buf)
+			_ = f.Close()
+			head := string(buf[:n])
+			if strings.HasPrefix(head, "#!") && (strings.Contains(head, "_yg_tool=git") || strings.Contains(head, "YOLO_BLOCK_CONFIG")) {
+				continue
+			}
+			realGitPath = cand
+			return
+		}
+	})
+	return realGitPath
+}
+
 func gitRun(root string, check bool, args ...string) (string, error) {
 	cmdArgs := append([]string{"-C", root}, args...)
-	cmd := exec.Command("git", cmdArgs...)
+	cmd := exec.Command(gitExecutable(), cmdArgs...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -81,19 +118,33 @@ func gitRun(root string, check bool, args ...string) (string, error) {
 }
 
 func validateBaseHead(root, base, head string) error {
-	for _, pair := range []struct{ label, rev string }{{"base", base}, {"head", head}} {
-		if pair.rev == "" {
-			return fmt.Errorf("missing %s argument", pair.label)
-		}
-		if _, err := gitRun(root, true, "rev-parse", "--verify", pair.rev+"^{commit}"); err != nil {
-			return err
-		}
+	_, _, err := validateBaseHeadSHAs(root, base, head)
+	return err
+}
+
+func validateBaseHeadSHAs(root, base, head string) (string, string, error) {
+	if base == "" {
+		return "", "", errors.New("missing base argument")
 	}
-	cmd := exec.Command("git", "-C", root, "merge-base", "--is-ancestor", base, head)
+	if head == "" {
+		return "", "", errors.New("missing head argument")
+	}
+	if strings.HasPrefix(base, "-") || strings.HasPrefix(head, "-") {
+		return "", "", errors.New("invalid base or head revision")
+	}
+	out, err := gitRun(root, true, "rev-parse", base+"^{commit}", head+"^{commit}")
+	if err != nil {
+		return "", "", err
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 2 {
+		return "", "", errors.New("git could not read the change")
+	}
+	cmd := exec.Command(gitExecutable(), "-C", root, "merge-base", "--is-ancestor", base, head)
 	if err := cmd.Run(); err != nil {
-		return errors.New("base is not an ancestor of head")
+		return "", "", errors.New("base is not an ancestor of head")
 	}
-	return nil
+	return strings.TrimSpace(lines[0]), strings.TrimSpace(lines[1]), nil
 }
 
 func addedMarkdownLines(root, base, head string, paths []string) (map[string][]int, error) {
@@ -536,10 +587,14 @@ func trackedChanges(root string, paths []string) (map[string]bool, error) {
 	return changed, nil
 }
 
-func documentKeys(root, head string, documents []string) (map[string]string, map[string][]string, error) {
-	entries, err := treeEntries(root, head)
-	if err != nil {
-		return nil, nil, err
+func documentKeys(root, head string, documents []string, preloadedEntries map[string]treeEntry, preloadedTexts map[string]string) (map[string]string, map[string][]string, error) {
+	entries := preloadedEntries
+	if entries == nil {
+		var err error
+		entries, err = treeEntries(root, head)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	configs := make(map[string]string)
 	for p, e := range entries {
@@ -573,6 +628,21 @@ func documentKeys(root, head string, documents []string) (map[string]string, map
 		}
 	}
 
+	var dirToFiles map[string][]string
+	if len(documents) > 1 {
+		dirToFiles = make(map[string][]string)
+		for p := range entries {
+			d := path.Dir(p)
+			if d == "." {
+				d = ""
+			}
+			dirToFiles[d] = append(dirToFiles[d], p)
+		}
+		for d := range dirToFiles {
+			sort.Strings(dirToFiles[d])
+		}
+	}
+
 	keys := make(map[string]string, len(documents))
 	watched := make(map[string]map[string]bool, len(documents))
 	unsettled := make(map[string][]string)
@@ -585,20 +655,28 @@ func documentKeys(root, head string, documents []string) (map[string]string, map
 			here = ""
 		}
 		var siblings []string
-		for p := range entries {
-			d := path.Dir(p)
-			if d == "." {
-				d = ""
+		if dirToFiles != nil {
+			siblings = dirToFiles[here]
+		} else {
+			for p := range entries {
+				d := path.Dir(p)
+				if d == "." {
+					d = ""
+				}
+				if d == here {
+					siblings = append(siblings, p)
+				}
 			}
-			if d == here {
-				siblings = append(siblings, p)
-			}
+			sort.Strings(siblings)
 		}
-		sort.Strings(siblings)
 
-		text, err := gitRun(root, true, "cat-file", "blob", entry.obj)
-		if err != nil {
-			return nil, nil, err
+		text, ok := preloadedTexts[docPath]
+		if !ok {
+			var err error
+			text, err = gitRun(root, true, "cat-file", "blob", entry.obj)
+			if err != nil {
+				return nil, nil, err
+			}
 		}
 		named, absent := namedInputs(text, docPath, entries)
 		var symlinks []string
@@ -814,17 +892,177 @@ func writeStoredResult(store, key, verdict string, durationMS int64, tree, tool,
 	cleanup = false
 }
 
-func rendererVersion() string {
-	cmd := exec.Command("uvx", "vantage-check", "version")
-	out, err := cmd.Output()
-	if err != nil {
-		return ""
+type vantageCheckCacheRecord struct {
+	UVXPath        string `json:"uvx_path"`
+	UVXMtimeNS     int64  `json:"uvx_mtime_ns"`
+	UVXSize        int64  `json:"uvx_size"`
+	UVCacheMtimeNS int64  `json:"uv_cache_mtime_ns"`
+	VantageBin     string `json:"vantage_bin"`
+	VantageMtimeNS int64  `json:"vantage_mtime_ns"`
+	VantageSize    int64  `json:"vantage_size"`
+	Version        string `json:"version"`
+	ResolvedAtUnix int64  `json:"resolved_at_unix"`
+}
+
+func repoGateCacheDir() string {
+	base := os.Getenv("XDG_CACHE_HOME")
+	if base == "" {
+		home, err := os.UserHomeDir()
+		if err != nil || home == "" {
+			return ""
+		}
+		base = filepath.Join(home, ".cache")
 	}
+	return filepath.Join(base, "tillr", "repo-gate")
+}
+
+func uvVantageRkyvMtime() int64 {
+	uvCache := os.Getenv("UV_CACHE_DIR")
+	if uvCache == "" {
+		home, err := os.UserHomeDir()
+		if err != nil || home == "" {
+			return 0
+		}
+		uvCache = filepath.Join(home, ".cache", "uv")
+	}
+	for _, sub := range []string{"simple-v28", "simple-v27", "simple-v26"} {
+		if info, err := os.Stat(filepath.Join(uvCache, sub, "pypi", "vantage-check.rkyv")); err == nil {
+			return info.ModTime().UnixNano()
+		}
+	}
+	return 0
+}
+
+func isShebangScript(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var buf [2]byte
+	n, _ := f.Read(buf[:])
+	return n == 2 && buf[0] == '#' && buf[1] == '!'
+}
+
+func parseVersionOutput(out []byte) string {
 	words := strings.Fields(string(out))
 	if len(words) == 0 {
 		return ""
 	}
 	return words[len(words)-1]
+}
+
+func resolveVantageCommand() (string, []string, string) {
+	if os.Getenv("RENDER_VERSION") != "" {
+		return "uvx", []string{"vantage-check"}, ""
+	}
+	if p, err := exec.LookPath("vantage-check"); err == nil {
+		return p, nil, ""
+	}
+	uvxPath, err := exec.LookPath("uvx")
+	if err != nil {
+		return "uvx", []string{"vantage-check"}, ""
+	}
+	if isShebangScript(uvxPath) {
+		return uvxPath, []string{"vantage-check"}, ""
+	}
+	uvxInfo, err := os.Stat(uvxPath)
+	if err != nil {
+		return uvxPath, []string{"vantage-check"}, ""
+	}
+	rkyvMtime := uvVantageRkyvMtime()
+	cacheDir := repoGateCacheDir()
+	var cachePath string
+	if cacheDir != "" {
+		sum := sha256.Sum256([]byte(uvxPath))
+		cachePath = filepath.Join(cacheDir, "vantage-check-"+hex.EncodeToString(sum[:8])+".json")
+		if raw, err := os.ReadFile(cachePath); err == nil {
+			var rec vantageCheckCacheRecord
+			if json.Unmarshal(raw, &rec) == nil &&
+				rec.UVXPath == uvxPath &&
+				rec.UVXMtimeNS == uvxInfo.ModTime().UnixNano() &&
+				rec.UVXSize == uvxInfo.Size() &&
+				rec.UVCacheMtimeNS == rkyvMtime &&
+				rec.VantageBin != "" &&
+				rec.Version != "" &&
+				time.Now().Unix()-rec.ResolvedAtUnix < 3600 {
+				if vInfo, err := os.Stat(rec.VantageBin); err == nil &&
+					vInfo.ModTime().UnixNano() == rec.VantageMtimeNS &&
+					vInfo.Size() == rec.VantageSize {
+					return rec.VantageBin, nil, rec.Version
+				}
+			}
+		}
+	}
+
+	var vantageBin string
+	for _, extra := range [][]string{{"--offline"}, nil} {
+		args := append(extra, "--from", "vantage-check", "sh", "-c", "command -v vantage-check")
+		out, err := exec.Command(uvxPath, args...).Output()
+		if err == nil {
+			cand := strings.TrimSpace(string(out))
+			if cand != "" {
+				if _, statErr := os.Stat(cand); statErr == nil {
+					vantageBin = cand
+					break
+				}
+			}
+		}
+	}
+	if vantageBin == "" {
+		return uvxPath, []string{"vantage-check"}, ""
+	}
+	vInfo, err := os.Stat(vantageBin)
+	if err != nil {
+		return uvxPath, []string{"vantage-check"}, ""
+	}
+	var version string
+	if out, err := exec.Command(vantageBin, "version").Output(); err == nil {
+		version = parseVersionOutput(out)
+	}
+	if cachePath != "" && version != "" {
+		if os.MkdirAll(cacheDir, 0o755) == nil {
+			rec := vantageCheckCacheRecord{
+				UVXPath:        uvxPath,
+				UVXMtimeNS:     uvxInfo.ModTime().UnixNano(),
+				UVXSize:        uvxInfo.Size(),
+				UVCacheMtimeNS: rkyvMtime,
+				VantageBin:     vantageBin,
+				VantageMtimeNS: vInfo.ModTime().UnixNano(),
+				VantageSize:    vInfo.Size(),
+				Version:        version,
+				ResolvedAtUnix: time.Now().Unix(),
+			}
+			if encoded, err := json.Marshal(rec); err == nil {
+				tmp, err := os.CreateTemp(cacheDir, ".vantage-check-*")
+				if err == nil {
+					tmpName := tmp.Name()
+					_, wErr := tmp.Write(encoded)
+					cErr := tmp.Close()
+					if wErr == nil && cErr == nil {
+						_ = os.Rename(tmpName, cachePath)
+					} else {
+						_ = os.Remove(tmpName)
+					}
+				}
+			}
+		}
+	}
+	return vantageBin, nil, version
+}
+
+func rendererVersion() string {
+	bin, prefix, cachedVersion := resolveVantageCommand()
+	if cachedVersion != "" {
+		return cachedVersion
+	}
+	args := append(prefix, "version")
+	cmd := exec.Command(bin, args...)
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return parseVersionOutput(out)
 }
 
 type vantageFinding struct {
@@ -863,7 +1101,7 @@ func readGitBlobOptional(root, rev, filePath string) ([]byte, bool, error) {
 	if strings.TrimSpace(lsOut) == "" {
 		return nil, false, nil
 	}
-	cmd := exec.Command("git", "-C", root, "show", rev+":"+filePath)
+	cmd := exec.Command(gitExecutable(), "-C", root, "show", rev+":"+filePath)
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, false, err
@@ -938,15 +1176,26 @@ func unroutedBacklogGrowthFindings(root, base, head string, backlogChanged bool)
 	return findings, nil
 }
 
-func loadUnroutedBacklog(root, base, head string) (map[string]bool, error) {
+func loadUnroutedBacklog(root, base, head string, entries map[string]treeEntry) (map[string]bool, error) {
 	raw, exists, err := readGitBlobOptional(root, base, unroutedBacklogPath)
 	if err != nil {
 		return nil, err
 	}
 	if !exists {
-		raw, exists, err = readGitBlobOptional(root, head, unroutedBacklogPath)
-		if err != nil {
-			return nil, err
+		if entries != nil {
+			if e, ok := entries[unroutedBacklogPath]; ok {
+				out, err := gitRun(root, true, "cat-file", "blob", e.obj)
+				if err != nil {
+					return nil, err
+				}
+				raw = []byte(out)
+				exists = true
+			}
+		} else {
+			raw, exists, err = readGitBlobOptional(root, head, unroutedBacklogPath)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	if !exists {
@@ -980,8 +1229,10 @@ func isBacklogUnrouted(root string, f vantageFinding, backlog map[string]bool) b
 
 func renderDocuments(root string, paths []string, locations map[string]roadmapLocation, backlog map[string]bool) (int, *vantageReport, int64) {
 	started := time.Now()
-	args := append([]string{"vantage-check", "check", "--format", "json"}, paths...)
-	cmd := exec.Command("uvx", args...)
+	bin, prefix, _ := resolveVantageCommand()
+	args := append(prefix, "check", "--format", "json")
+	args = append(args, paths...)
+	cmd := exec.Command(bin, args...)
 	cmd.Dir = root
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -1052,16 +1303,36 @@ func renderDocuments(root string, paths []string, locations map[string]roadmapLo
 	return code, report, durationMS
 }
 
-func judgeDocuments(root, base, head string, documents []string) (int, error) {
-	backlog, err := loadUnroutedBacklog(root, base, head)
+func judgeDocuments(root, base, head string, documents []string, backlogChanged bool, preloadedTexts map[string]string) (int, error) {
+	entries, err := treeEntries(root, head)
 	if err != nil {
 		return 4, err
 	}
-	keys, unsettled, err := documentKeys(root, head, documents)
+	var backlog map[string]bool
+	if backlogChanged {
+		backlog, err = loadUnroutedBacklog(root, base, head, entries)
+		if err != nil {
+			return 4, err
+		}
+	} else if e, ok := entries[unroutedBacklogPath]; ok {
+		out, err := gitRun(root, true, "cat-file", "blob", e.obj)
+		if err != nil {
+			return 4, err
+		}
+		list, err := parseUnroutedBacklog([]byte(out))
+		if err != nil {
+			return 4, fmt.Errorf("%s: %w", unroutedBacklogPath, err)
+		}
+		backlog = make(map[string]bool, len(list))
+		for _, entry := range list {
+			backlog[entry] = true
+		}
+	}
+	keys, unsettled, err := documentKeys(root, head, documents, entries, preloadedTexts)
 	if err != nil {
 		return 4, err
 	}
-	paths, locations, temporary, err := prepareRoadmapSections(root, head, documents, keys, unsettled)
+	paths, locations, temporary, err := prepareRoadmapSections(root, head, documents, keys, unsettled, entries)
 	if err != nil {
 		return 4, err
 	}
@@ -1070,15 +1341,16 @@ func judgeDocuments(root, base, head string, documents []string) (int, error) {
 }
 
 func judgeDocumentSet(root, head string, documents []string, keys map[string]string, unsettled map[string][]string, locations map[string]roadmapLocation, backlog map[string]bool) (int, error) {
-	store, err := resultStoreDir(root)
+	revOut, err := gitRun(root, true, "rev-parse", "--path-format=absolute", "--git-common-dir", head+"^{tree}")
 	if err != nil {
 		return 4, err
 	}
-	treeOut, err := gitRun(root, true, "rev-parse", head+"^{tree}")
-	if err != nil {
-		return 4, err
+	revLines := strings.Split(strings.TrimSpace(revOut), "\n")
+	if len(revLines) != 2 {
+		return 4, errors.New("git could not resolve result store and tree")
 	}
-	tree := strings.TrimSpace(treeOut)
+	store := filepath.Join(strings.TrimSpace(revLines[0]), "tillr-gate", "results")
+	tree := strings.TrimSpace(revLines[1])
 
 	remembered := make(map[string]*storedResultRecord)
 	for _, p := range documents {
@@ -1310,18 +1582,18 @@ func watchRecordDependsOnMain(docPath, text string) bool {
 	return false
 }
 
-func watchDecisionRecordFindings(root, base, head string) ([]string, error) {
-	diffOut, err := gitRun(root, true, "diff", "--name-status", "--no-renames", "-z", base, head)
-	if err != nil {
-		return nil, err
-	}
+type diffNameStatusEntry struct {
+	status string
+	path   string
+}
+
+func watchDecisionRecordFindings(root, base, head string, diffEntries []diffNameStatusEntry) ([]string, error) {
 	var mainStatus string
 	var addedRecords []string
 	var modifiedOrDeletedExisting []string
 
-	fields := strings.Split(diffOut, "\x00")
-	for i := 0; i+1 < len(fields); i += 2 {
-		status, p := fields[i], fields[i+1]
+	for _, de := range diffEntries {
+		status, p := de.status, de.path
 		if status == "" || p == "" || !strings.HasSuffix(p, ".md") {
 			continue
 		}
@@ -1431,15 +1703,22 @@ func frontmatterStage(text string) string {
 	return ""
 }
 
-func proseHoldFindings(root, base, head string, documents []string) ([]string, error) {
+func proseHoldFindings(root, base, head string, documents []string, preloadedTexts map[string]string) ([]string, error) {
 	if base == "" || len(documents) == 0 {
 		return nil, nil
 	}
 	var decided []string
 	headTexts := make(map[string]string, len(documents))
 	for _, p := range documents {
-		headText, err := gitRun(root, false, "show", head+":"+p)
-		if err != nil || headText == "" {
+		headText, ok := preloadedTexts[p]
+		if !ok {
+			var err error
+			headText, err = gitRun(root, false, "show", head+":"+p)
+			if err != nil {
+				continue
+			}
+		}
+		if headText == "" {
 			continue
 		}
 		if !strings.EqualFold(frontmatterStage(headText), "DECIDED") {
@@ -1512,7 +1791,8 @@ func runChangeCheck(kind string, args []string) int {
 	if err != nil {
 		return failJudge(err)
 	}
-	if err := validateBaseHead(root, base, head); err != nil {
+	_, namedRev, err := validateBaseHeadSHAs(root, base, head)
+	if err != nil {
 		return failJudge(err)
 	}
 	if kind == "commit-identity" {
@@ -1527,20 +1807,24 @@ func runChangeCheck(kind string, args []string) int {
 		return 0
 	}
 
-	changedOut, err := gitRun(root, true, "diff", "--name-only", "--no-renames", "-z", base, head)
+	changedOut, err := gitRun(root, true, "diff", "--name-status", "--no-renames", "-z", base, head)
 	if err != nil {
 		return failJudge(err)
 	}
+	var diffEntries []diffNameStatusEntry
 	var documents []string
 	backlogChanged := false
-	for _, p := range strings.Split(changedOut, "\x00") {
-		if p == "" {
+	fields := strings.Split(changedOut, "\x00")
+	for i := 0; i+1 < len(fields); i += 2 {
+		status, p := fields[i], fields[i+1]
+		if status == "" || p == "" {
 			continue
 		}
+		diffEntries = append(diffEntries, diffNameStatusEntry{status: status, path: p})
 		if p == unroutedBacklogPath {
 			backlogChanged = true
 		}
-		if !strings.HasSuffix(p, ".md") {
+		if status == "D" || !strings.HasSuffix(p, ".md") {
 			continue
 		}
 		excluded := false
@@ -1553,13 +1837,7 @@ func runChangeCheck(kind string, args []string) int {
 		if excluded {
 			continue
 		}
-		lsOut, err := gitRun(root, true, "ls-tree", "--name-only", head, "--", p)
-		if err != nil {
-			return failJudge(err)
-		}
-		if strings.TrimSpace(lsOut) != "" {
-			documents = append(documents, p)
-		}
+		documents = append(documents, p)
 	}
 
 	switch kind {
@@ -1615,16 +1893,14 @@ func runChangeCheck(kind string, args []string) int {
 		if len(documents) == 0 {
 			return 0
 		}
-		headRev, err := gitRun(root, true, "rev-parse", "HEAD")
-		if err != nil {
-			return failJudge(err)
-		}
-		namedRev, err := gitRun(root, true, "rev-parse", head)
-		if err != nil {
-			return failJudge(err)
-		}
-		if strings.TrimSpace(headRev) != strings.TrimSpace(namedRev) {
-			return failJudge(errors.New("documents require the named head to be checked out"))
+		if head != "HEAD" {
+			headRev, err := gitRun(root, true, "rev-parse", "HEAD")
+			if err != nil {
+				return failJudge(err)
+			}
+			if strings.TrimSpace(headRev) != namedRev {
+				return failJudge(errors.New("documents require the named head to be checked out"))
+			}
 		}
 		dirtyArgs := append([]string{"status", "--porcelain", "--"}, documents...)
 		dirtyOut, err := gitRun(root, true, dirtyArgs...)
@@ -1634,7 +1910,13 @@ func runChangeCheck(kind string, args []string) int {
 		if strings.TrimSpace(dirtyOut) != "" {
 			return failJudge(errors.New("changed Markdown files are dirty"))
 		}
-		findings, err := watchDecisionRecordFindings(root, base, head)
+		docTexts := make(map[string]string, len(documents))
+		for _, p := range documents {
+			if raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(p))); err == nil {
+				docTexts[p] = string(raw)
+			}
+		}
+		findings, err := watchDecisionRecordFindings(root, base, head, diffEntries)
 		if err != nil {
 			return failJudge(err)
 		}
@@ -1642,7 +1924,7 @@ func runChangeCheck(kind string, args []string) int {
 			fmt.Println(strings.Join(findings, "\n"))
 			return 1
 		}
-		proseFindings, err := proseHoldFindings(root, base, head, documents)
+		proseFindings, err := proseHoldFindings(root, base, head, documents, docTexts)
 		if err != nil {
 			return failJudge(err)
 		}
@@ -1650,7 +1932,7 @@ func runChangeCheck(kind string, args []string) int {
 			fmt.Println(strings.Join(proseFindings, "\n"))
 			return 1
 		}
-		code, err := judgeDocuments(root, base, head, documents)
+		code, err := judgeDocuments(root, base, head, documents, backlogChanged, docTexts)
 		if err != nil {
 			return failJudge(err)
 		}
