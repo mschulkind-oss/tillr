@@ -26,7 +26,7 @@ depends-on:
   - ../reference/gate.md#D-GR6
 related:
   - ./trunk-proof-per-test-flaky-judgment.md
-  - ./trunk-proof-survives-restart.md
+  - ../reference/tillr-restart.md#detached-trunk-proofs-across-a-loop-restart
   - ../tillr/decision-provenance-review.md
 vantage:
   status-chip: true

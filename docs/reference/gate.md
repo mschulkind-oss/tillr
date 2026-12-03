@@ -21,6 +21,7 @@ covers:
   - tools/tillr-drain/drain/scale_test.go
   - tools/tillr-drain/drain/worktree_registry.go
   - tools/tillr-drain/heavyrun/heavy_legacy_progress.go
+  - tools/tillr-drain/heavyrun/heavy_proof_supervisor.go
   - tools/tillr-drain/redcap/
   - tools/tillr-view/heavy_misses.go
   - config/tillr/gate-policy.json
@@ -741,6 +742,17 @@ passed. It moves only on a whole green run, and tillr builds and deploys only fr
 ([`D-GR5`](#D-GR5); [distribution](./tillr-distribution.md),
 [restarting tillr](./tillr-restart.md)). One runner works at a time; landings that arrive
 during a proof owe one further run on the newest tip, not one each.
+
+`tillr-drain` runs each after-merge proof in a detached `--tillr-heavy-proof` supervisor
+(`heavyrun.SuperviseHeavyProof` in
+[`tools/tillr-drain/heavyrun/heavy_proof_supervisor.go`](../../tools/tillr-drain/heavyrun/heavy_proof_supervisor.go))
+bound to the loop's `(OwnerPID, OwnerStartTicks)` so in-place `syscall.Exec` restarts never
+wait on an active proof and never cancel it, while `Loop` retains authoritative settlement of
+`refs/tillr/green`, `PublishHeavy`, disabled-test landings, and fixer items
+(`settleDetachedHeavyProof` in
+[`tools/tillr-drain/drain/heavy_loop.go`](../../tools/tillr-drain/drain/heavy_loop.go);
+see [Detached trunk proofs across a loop restart](./tillr-restart.md#detached-trunk-proofs-across-a-loop-restart)
+and [`OQ-TPS1`](./tillr-restart.md#OQ-TPS1)).
 
 The gate policy's `lane_base` defaults to `green` in the program (`ReadGatePolicy`): under
 `green`, a new lane starts from the green pointer ([`D-GR24`](#D-GR24)), and an item whose

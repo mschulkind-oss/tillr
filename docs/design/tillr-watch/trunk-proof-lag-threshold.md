@@ -2,7 +2,7 @@
 title: "Set the trunk-proof-lag alert threshold from the measured wait of a landed commit for its green proof"
 author: "Agent"
 date: 2026-11-26
-status: in-review
+status: accepted
 stage: DECIDED
 stage-since: 2026-11-26
 tags: [tillr, watch, drain, proof, alert, design]
@@ -23,7 +23,7 @@ depends-on:
   - ../landing-principles.md#15-land-the-smallest-functional-change
 related:
   - ../tillr-utility-contracts/tillr-watch.md
-  - ../trunk-proof-survives-restart.md
+  - ../../reference/tillr-restart.md#detached-trunk-proofs-across-a-loop-restart
 vantage:
   status-chip: true
 ---
@@ -172,7 +172,7 @@ Under [`D-TW42`](../tillr-watch.md#D-TW42) (every shipped rule matches its loade
 
 Per the filed operator request, `trunk-proof-stalled`, the rule language, proof speed, proof slot counts, and the heavy runner are out of scope and untouched. The gaps observed on those surfaces at `60f79791fd` are recorded here as candidates for separate items:
 
-1. **Heavy runner proof cancellation on loop restarts (`HeavyRunner` / loop restart lifecycle):** In `.tillr/state.db` on 2026-11-25, `13` trunk proofs ended with `outcome == "cancelled"` (`4` consecutive before `c3d74d27e2`, pushing unproved wait to `351.8m`, and `9` consecutive after `273bd92ecf`), because restarting `tillr-drain` cancels the in-flight proof rather than detaching and reclaiming it (options laid out in [`../trunk-proof-survives-restart.md`](../trunk-proof-survives-restart.md)).
+1. **Heavy runner proof cancellation on loop restarts (`HeavyRunner` / loop restart lifecycle):** In `.tillr/state.db` on 2026-11-25, `13` trunk proofs ended with `outcome == "cancelled"` (`4` consecutive before `c3d74d27e2`, pushing unproved wait to `351.8m`, and `9` consecutive after `273bd92ecf`), because restarting `tillr-drain` cancels the in-flight proof rather than detaching and reclaiming it (graduated to [`../../reference/tillr-restart.md`](../../reference/tillr-restart.md#detached-trunk-proofs-across-a-loop-restart)).
 2. **Proof speed and test result caching (`HeavyRunner`, `tools/go-test-shards.py`, gate checks):** Single green proofs on 2026-11-25 ran `16.6m` (`43455fc4dd`), `22.6m` (`d52831b6b9`), `38.1m` (`273bd92ecf`), `40.2m` (`79bdcbbf72`), and `101.7m`–`104.3m` (`95d7043eb6` and `c3d74d27e2`, prior to `3ebc4b8e` raising `MAX_SHARDS` and `5e14fd0f` prioritizing trunk proofs ahead of candidate gates). Content-keyed gate and proof test caching ([`../gate-test-caching.md`](../gate-test-caching.md)) is not built yet (`rg -n 'gate-test-caching|test_cache' tools` returns nothing); once proof wall time drops reliably, `trunk-proof-lag`'s `threshold_duration` can be re-measured and lowered in a follow-up item.
 3. **Single-slot proof serialization (proof slot counts):** `HeavyRunner` runs one proof at a time, so a commit landing seconds after a proof starts (`7a09eeb863` landed `3s` after `d52831b6b9` started) always waits for up to two full proofs (`<remainder of in-flight proof> + <next proof>`). Overlapping or speculative next-tip proofs are not built.
 4. **`trunk-proof-stalled` and cached shard-runner progress (`threshold_duration = "10m"`, [`D-TW62`](../tillr-watch.md#D-TW62), [`D-TW70`](../tillr-watch.md#D-TW70)):** `trunk-proof-stalled` already catches hung checks in 10 minutes via `go-test-shards.py --progress-file`; [`D-TW70`](../tillr-watch.md#D-TW70) (verifying the progress contract in cached shard-runner mode) remains marked `not checked` in [`../tillr-watch.md`](../tillr-watch.md).

@@ -238,11 +238,11 @@ Third by rule 2: each of these is a place where a red check costs more than the 
     2026-11-28 that a failed trunk test is disabled without a rerun, listed in the repository and
     sent to the mechanic; no question is open, so every slice may start.
 
-16. [Keeping the trunk proof alive across a loop restart](../design/trunk-proof-survives-restart.md):
-    ahead of landing velocity because an in-process trunk proof or culprit search holds pending
-    loop restarts or starts over when the loop restarts. The owner ruled on 2026-11-27 for Option A
-    (detached `--tillr-heavy-proof` supervision re-attached across `syscall.Exec`), built on `main`
-    in `745c6cba`; ready to graduate into the restart and gate references once observed in practice.
+16. [Detached trunk proofs across a loop restart](../reference/tillr-restart.md#detached-trunk-proofs-across-a-loop-restart):
+    built on `main` in `745c6cba` under the owner's 2026-11-27 Option A ruling
+    ([`OQ-TPS1`](../reference/tillr-restart.md#OQ-TPS1)) and graduated into
+    [the restart reference](../reference/tillr-restart.md#detached-trunk-proofs-across-a-loop-restart)
+    and [the gate reference](../reference/gate.md#after-merge-proof-and-the-green-pointer).
 
 17. Landing velocity: a landing tier that runs before the trunk moves and a rolling tier that runs
     on the trunk, built in shadow first. It has no design document; the gate it would change is

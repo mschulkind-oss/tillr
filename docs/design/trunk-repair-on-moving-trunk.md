@@ -40,7 +40,7 @@ depends-on:
   - ../tillr/decision-provenance-review.md
   - ../reference/authority-not-approval.md
 related:
-  - trunk-proof-survives-restart.md
+  - ../reference/tillr-restart.md#detached-trunk-proofs-across-a-loop-restart
   - tillr-drain-package-decomposition.md
   - test-runner-adapters.md
 vantage:
