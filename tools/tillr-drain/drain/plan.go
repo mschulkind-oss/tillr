@@ -515,7 +515,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		}
 		if details == nil || details.items == nil {
 			// A caller that supplies its items has ordered them already.
-			items, err = promoteBlockers(r, items, edges, def)
+			items, err = promoteBlockersWithWorks(r, items, edges, works, def)
 			if err != nil {
 				return err
 			}
@@ -1372,7 +1372,7 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 			in := make([]dispatchorder.Item, len(items))
 			waits := map[string][]string{}
 			for i, row := range items {
-				in[i] = dispatchorder.Item{ID: row.ItemID, Express: row.Express, Finished: p.finished(row.State), ConflictReturn: conflictRet[row.ItemID]}
+				in[i] = dispatchItemForRow(row, works[row.ItemID], p.finished(row.State), conflictRet[row.ItemID])
 				for _, e := range edges[row.ItemID] {
 					if e.Kind == item.EdgeKindBlockedBy {
 						waits[row.ItemID] = append(waits[row.ItemID], e.Target)
@@ -5000,10 +5000,51 @@ func readFixerPackages(r *store.Reader) (map[string][]string, error) {
 	return out, rows.Err()
 }
 
+func dispatchClass(row itemRow) int {
+	switch {
+	case IsTrunkFixer(row.ItemID):
+		return dispatchorder.ClassFixer
+	case strings.HasPrefix(row.ItemID, "rewrite-item-"):
+		return dispatchorder.ClassRewrite
+	case row.Express:
+		return dispatchorder.ClassExpress
+	default:
+		return dispatchorder.ClassOrdinary
+	}
+}
+
+func readyStepRank(work *pendingWork, finished bool) int {
+	if finished || work == nil || work.Done || work.BoundaryFailed || !work.Ready {
+		return dispatchorder.StepUnstarted
+	}
+	d := work.Decision
+	if len(d.Parallel) == 0 && d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) {
+		if evaluatorNode(d) || d.Workflow.Stages[d.NodeIndex].ID == "verify" {
+			return dispatchorder.StepVerify
+		}
+	}
+	return dispatchorder.StepWork
+}
+
+func dispatchItemForRow(row itemRow, work *pendingWork, finished, conflictReturn bool) dispatchorder.Item {
+	return dispatchorder.Item{
+		ID:             row.ItemID,
+		Class:          dispatchClass(row),
+		Express:        row.Express,
+		Finished:       finished,
+		ConflictReturn: conflictReturn,
+		ReadyStep:      readyStepRank(work, finished),
+	}
+}
+
 // promoteBlockers returns items in dispatch order: each item blocking unfinished items,
 // through blocked_by edges or item:<id> waits, sits ahead of its waiters and holds their
 // express standing while the wait lasts. Stored rank and express are not written.
 func promoteBlockers(r *store.Reader, items []itemRow, edges map[string][]itemEdge, def definition.Definition) ([]itemRow, error) {
+	return promoteBlockersWithWorks(r, items, edges, nil, def)
+}
+
+func promoteBlockersWithWorks(r *store.Reader, items []itemRow, edges map[string][]itemEdge, works map[string]*pendingWork, def definition.Definition) ([]itemRow, error) {
 	in := make([]dispatchorder.Item, len(items))
 	waits := map[string][]string{}
 	for i, row := range items {
@@ -5016,7 +5057,11 @@ func promoteBlockers(r *store.Reader, items []itemRow, edges map[string][]itemEd
 				return nil, readFailure(err)
 			}
 		}
-		in[i] = dispatchorder.Item{ID: row.ItemID, Express: row.Express, Finished: finished, ConflictReturn: conflictReturn}
+		var work *pendingWork
+		if works != nil {
+			work = works[row.ItemID]
+		}
+		in[i] = dispatchItemForRow(row, work, finished, conflictReturn)
 		for _, e := range edges[row.ItemID] {
 			if e.Kind == item.EdgeKindBlockedBy {
 				waits[row.ItemID] = append(waits[row.ItemID], e.Target)

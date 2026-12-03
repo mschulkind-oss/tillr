@@ -8,12 +8,31 @@ package dispatchorder
 
 import "sort"
 
+// PriorityClass orders coarse dispatch buckets. Higher values take precedence;
+// ordinary (0) is the zero value.
+const (
+	ClassOrdinary = 0
+	ClassExpress  = 1
+	ClassRewrite  = 2
+	ClassFixer    = 3
+)
+
+// ReadyStep orders ready workflow steps by remaining distance to landing within a
+// priority class. Higher values are closer to landing; unstarted (0) is the zero value.
+const (
+	StepUnstarted = 0
+	StepWork      = 1
+	StepVerify    = 2
+)
+
 // Item is one queue row as the planner reads it, in stored queue order.
 type Item struct {
 	ID             string
+	Class          int
 	Express        bool
 	Finished       bool
 	ConflictReturn bool
+	ReadyStep      int
 }
 
 // Result is the dispatch order and the express standing each item holds for it.
@@ -72,12 +91,25 @@ func Promote(items []Item, waits map[string][]string) Result {
 		reach[id] = r
 		return r
 	}
+	selfClass := func(it Item) int {
+		c := it.Class
+		if it.Express && c < ClassExpress {
+			c = ClassExpress
+		}
+		return c
+	}
 	place := make(map[string]int, len(items))
 	count := make(map[string]int, len(items))
 	express := make(map[string]bool, len(items))
+	effClass := make(map[string]int, len(items))
+	effStep := make(map[string]int, len(items))
 	for _, it := range items {
 		place[it.ID] = pos[it.ID]
 		express[it.ID] = it.Express
+		effClass[it.ID] = selfClass(it)
+		if !it.Finished {
+			effStep[it.ID] = it.ReadyStep
+		}
 		for w := range reachOf(it.ID) {
 			// A waiter that this item also waits on is in a cycle with it: no inheritance.
 			if w == it.ID || reachOf(w)[it.ID] {
@@ -90,15 +122,25 @@ func Promote(items []Item, waits map[string][]string) Result {
 			if byID[w].Express {
 				express[it.ID] = true
 			}
+			if wc := selfClass(byID[w]); wc > effClass[it.ID] {
+				effClass[it.ID] = wc
+			}
+			if ws := byID[w].ReadyStep; !byID[w].Finished && ws > effStep[it.ID] {
+				effStep[it.ID] = ws
+			}
 		}
 	}
 	hasConflictReturn := false
+	hasReadyStep := false
 	for _, it := range items {
 		if !it.Finished && it.ConflictReturn {
 			hasConflictReturn = true
-			break
+		}
+		if !it.Finished && it.ReadyStep > StepUnstarted {
+			hasReadyStep = true
 		}
 	}
+	separateExpress := hasConflictReturn || hasReadyStep
 	tier := func(id string) int {
 		if !hasConflictReturn {
 			return 0
@@ -117,6 +159,21 @@ func Promote(items []Item, waits map[string][]string) Result {
 	}
 	sort.SliceStable(order, func(i, j int) bool {
 		a, b := order[i], order[j]
+		ca, cb := effClass[a], effClass[b]
+		if !separateExpress {
+			if ca == ClassExpress {
+				ca = ClassOrdinary
+			}
+			if cb == ClassExpress {
+				cb = ClassOrdinary
+			}
+		}
+		if ca != cb {
+			return ca > cb
+		}
+		if effStep[a] != effStep[b] {
+			return effStep[a] > effStep[b]
+		}
 		if ta, tb := tier(a), tier(b); ta != tb {
 			return ta < tb
 		}

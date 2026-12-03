@@ -304,7 +304,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 	if err != nil {
 		return answer, err
 	}
-	items, err = promoteBlockers(r, items, edges, def)
+	items, err = promoteBlockersWithWorks(r, items, edges, works, def)
 	if err != nil {
 		return answer, err
 	}

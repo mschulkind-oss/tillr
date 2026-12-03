@@ -96,3 +96,72 @@ func TestFinishedConflictReturnIsNotPromoted(t *testing.T) {
 		t.Fatalf("order = %v, want %v", got.Order, want)
 	}
 }
+
+func TestReadyLaterStepOutranksUnstartedFirstStepWithinClass(t *testing.T) {
+	t.Parallel()
+	in := []Item{
+		{ID: "ord-unstarted-1", Class: ClassOrdinary, ReadyStep: StepUnstarted},
+		{ID: "ord-work-1", Class: ClassOrdinary, ReadyStep: StepWork},
+		{ID: "exp-unstarted-1", Class: ClassExpress, Express: true, ReadyStep: StepUnstarted},
+		{ID: "ord-verify-1", Class: ClassOrdinary, ReadyStep: StepVerify},
+		{ID: "exp-work-1", Class: ClassExpress, Express: true, ReadyStep: StepWork},
+		{ID: "rewrite-1", Class: ClassRewrite, ReadyStep: StepUnstarted},
+		{ID: "exp-verify-1", Class: ClassExpress, Express: true, ReadyStep: StepVerify},
+		{ID: "fixer-1", Class: ClassFixer, ReadyStep: StepUnstarted},
+		{ID: "ord-verify-done", Class: ClassOrdinary, Finished: true, ReadyStep: StepVerify},
+	}
+	got := Promote(in, nil)
+	want := []string{
+		"fixer-1",
+		"rewrite-1",
+		"exp-verify-1",
+		"exp-work-1",
+		"exp-unstarted-1",
+		"ord-verify-1",
+		"ord-work-1",
+		"ord-unstarted-1",
+		"ord-verify-done",
+	}
+	if !reflect.DeepEqual(got.Order, want) {
+		t.Fatalf("order = %v, want %v", got.Order, want)
+	}
+}
+
+func TestReadyLaterStepBlockerPromotionAndCycle(t *testing.T) {
+	t.Parallel()
+	in := []Item{
+		{ID: "ord-unstarted-waiter", Class: ClassOrdinary, ReadyStep: StepUnstarted},
+		{ID: "ord-work-waiter", Class: ClassOrdinary, ReadyStep: StepWork},
+		{ID: "ord-verify-waiter", Class: ClassOrdinary, ReadyStep: StepVerify},
+		{ID: "ord-unstarted-blocker-of-unstarted", Class: ClassOrdinary, ReadyStep: StepUnstarted},
+		{ID: "ord-work-blocker-of-work", Class: ClassOrdinary, ReadyStep: StepWork},
+		{ID: "ord-unstarted-blocker-of-verify", Class: ClassOrdinary, ReadyStep: StepUnstarted},
+	}
+	waits := map[string][]string{
+		"ord-unstarted-waiter": {"ord-unstarted-blocker-of-unstarted"},
+		"ord-work-waiter":      {"ord-work-blocker-of-work"},
+		"ord-verify-waiter":    {"ord-unstarted-blocker-of-verify"},
+	}
+	got := Promote(in, waits)
+	want := []string{
+		"ord-unstarted-blocker-of-verify",
+		"ord-verify-waiter",
+		"ord-work-blocker-of-work",
+		"ord-work-waiter",
+		"ord-unstarted-blocker-of-unstarted",
+		"ord-unstarted-waiter",
+	}
+	if !reflect.DeepEqual(got.Order, want) {
+		t.Fatalf("order = %v, want %v", got.Order, want)
+	}
+
+	// Cycle between ready steps inherits nothing and keeps stored order.
+	cycleIn := []Item{
+		{ID: "w1", ReadyStep: StepWork},
+		{ID: "w2", ReadyStep: StepWork},
+	}
+	cycleGot := Promote(cycleIn, map[string][]string{"w1": {"w2"}, "w2": {"w1"}})
+	if !reflect.DeepEqual(cycleGot.Order, []string{"w1", "w2"}) {
+		t.Fatalf("cycle order = %v, want [w1 w2]", cycleGot.Order)
+	}
+}
