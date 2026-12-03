@@ -1984,7 +1984,7 @@ func (s *server) itemPayload(r *store.Reader, req *http.Request) (any, *apiFailu
 	if err != nil {
 		return nil, unreadable(err)
 	}
-	out.Comments, err = readCommentItem(r, id)
+	out.Comments, err = readCommentItem(r, id, s.vantageBase)
 	if err != nil {
 		return nil, unreadable(err)
 	}

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -202,6 +203,11 @@ func commentFixture(t *testing.T, mode string) (refusalLoopFixture, *Loop, *comm
 
 func takeFixtureComment(t *testing.T, f refusalLoopFixture, server string) string {
 	t.Helper()
+	return takeFixtureCommentFrom(t, f, server, "vantage")
+}
+
+func takeFixtureCommentFrom(t *testing.T, f refusalLoopFixture, server, source string) string {
+	t.Helper()
 	ctx := context.Background()
 	comments, err := item.ReadReview(ctx, server, "fixture", "docs/design/example.md")
 	if err != nil {
@@ -215,7 +221,7 @@ func takeFixtureComment(t *testing.T, f refusalLoopFixture, server string) strin
 	var id string
 	err = st.WriteTx(ctx, func(tx *store.Tx) error {
 		var e error
-		id, e = item.TakeComments(ctx, tx, f.root, "docs/design/example.md", comments, time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC))
+		id, e = item.TakeCommentsWithSource(ctx, tx, f.root, "docs/design/example.md", source, comments, time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC))
 		return e
 	})
 	if err != nil {
@@ -378,7 +384,7 @@ func TestCommentPathTwice(t *testing.T) {
 		}
 	}
 	for _, brief := range steps.briefs {
-		for _, want := range []string{"Comment id:", "Turn count (Vantage round): 0", "Heading: Shape", "Passage:\nA passage.", "Question id: OQ-1", "Reviewer: Why this shape?", "Never copy the thread into the document."} {
+		for _, want := range []string{"Comment id:", "Turn count: 0", "Heading: Shape", "Passage:\nA passage.", "Question id: OQ-1", "Reviewer: Why this shape?", "Never copy the thread into the document."} {
 			if !strings.Contains(brief, want) {
 				t.Errorf("brief missing %q", want)
 			}
@@ -394,7 +400,7 @@ func TestCommentDeliveryWaitsAndReplaysStoredBytes(t *testing.T) {
 	number := 1
 	server := stubReview(t, &number)
 	defer server.Close()
-	takeFixtureComment(t, f, server.URL)
+	id := takeFixtureComment(t, f, server.URL)
 	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
 	result, err := l.Run(ctx)
@@ -404,6 +410,9 @@ func TestCommentDeliveryWaitsAndReplaysStoredBytes(t *testing.T) {
 	files, _ := filepath.Glob(filepath.Join(f.root, ".vantage/inbox/*.jsonl"))
 	if len(files) != 0 {
 		t.Fatal("delivered against owner edit")
+	}
+	if pending := readFixtureReceipt(t, f, id); pending == nil || pending.Delivered || pending.DeliveredAt != "" {
+		t.Fatalf("receipt before the save barrier passes: %+v", pending)
 	}
 	if steps.lands != 1 {
 		t.Fatalf("landings %d", steps.lands)
@@ -444,13 +453,109 @@ func TestCommentDeliveryWaitsAndReplaysStoredBytes(t *testing.T) {
 	if string(first) != string(second) {
 		t.Fatal("replay changed delivery bytes")
 	}
+	receipt := readFixtureReceipt(t, f, id)
+	if receipt == nil || !receipt.Delivered || receipt.Source != "vantage" || receipt.RunID != req.RunID || receipt.DeliveredAt == "" {
+		t.Fatalf("receipt %+v", receipt)
+	}
+	if receipt.LandedCommit == "" || len(receipt.Touched) == 0 || len(receipt.Summaries) != 1 || receipt.Summaries[0].Summary == "" {
+		t.Fatalf("receipt lacks landing evidence: %+v", receipt)
+	}
+	touchesDoc := false
+	for _, p := range receipt.Touched {
+		touchesDoc = touchesDoc || p == "docs/design/example.md"
+	}
+	if !touchesDoc {
+		t.Fatalf("touched paths %v omit the document", receipt.Touched)
+	}
+}
+
+func readFixtureReceipt(t *testing.T, f refusalLoopFixture, id string) *itemmeta.CommentReceipt {
+	t.Helper()
+	st, err := store.OpenRead(context.Background(), f.storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var receipt *itemmeta.CommentReceipt
+	if err = st.ReadTx(context.Background(), func(r *store.Reader) error {
+		var e error
+		receipt, e = itemmeta.ReadCommentReceipt(r, id)
+		return e
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return receipt
+}
+
+// TestCommentCLISourceWritesReceiptWithoutInbox pins the source gate of design
+// docs/design/tillr-review-comments.md Section 4.1: a CLI batch is answered by the store
+// receipt alone, and the Vantage inbox file is written for a Vantage batch only. The
+// zero-diff `answered` run records a receipt on settlement with no landed commit.
+func TestCommentCLISourceWritesReceiptWithoutInbox(t *testing.T) {
+	for _, mode := range []string{"", "answered"} {
+		t.Run("mode="+mode, func(t *testing.T) {
+			f, l, steps := commentFixture(t, mode)
+			number := 1
+			server := stubReview(t, &number)
+			defer server.Close()
+			id := takeFixtureCommentFrom(t, f, server.URL, "cli")
+			ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+			defer cancel()
+			if result, err := l.Run(ctx); err != nil {
+				t.Fatalf("loop: %+v %v", result, err)
+			}
+			if files, _ := filepath.Glob(filepath.Join(f.root, ".vantage/inbox/*.jsonl")); len(files) != 0 {
+				t.Fatalf("a cli batch wrote the Vantage inbox: %v", files)
+			}
+			receipt := readFixtureReceipt(t, f, id)
+			if receipt == nil || !receipt.Delivered || receipt.Source != "cli" || receipt.DeliveredAt == "" || len(receipt.Summaries) != 1 {
+				t.Fatalf("receipt %+v", receipt)
+			}
+			if mode == "answered" {
+				if receipt.LandedCommit != "" || len(receipt.Touched) != 0 || steps.lands != 0 {
+					t.Fatalf("answered receipt %+v lands=%d", receipt, steps.lands)
+				}
+			} else if receipt.LandedCommit == "" || len(receipt.Touched) == 0 {
+				t.Fatalf("landed receipt %+v", receipt)
+			}
+		})
+	}
+}
+
+func TestCommentBriefInventoriesTheDocument(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "docs/design"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(root, "docs/design/example-plan.md"), "plan\n")
+	src := guardSource{doc: DocumentQuestions{Present: true, Questions: []Question{{ID: "OQ-1", State: "open", Title: "Which store?"}, {ID: "OQ-2", State: QuestionAnswered, Title: "Settled"}}}}
+	stager := &LaneStager{Root: root, Store: filepath.Join(root, "absent.db"), Questions: func(context.Context) QuestionSource { return src }}
+	got := stager.commentInventory(context.Background(), "docs/design/example.md")
+	for _, want := range []string{"OQ-1 — Which store?", "Items held on this document: none", "docs/design/example-plan.md exists"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("inventory lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "OQ-2") {
+		t.Errorf("answered question listed:\n%s", got)
+	}
+	batch := &item.CommentBatch{Document: "docs/design/example.md", Comments: []item.ReviewComment{{ID: "c", Comment: "Q"}}}
+	task := commentThreadTask(batch, "unchanged", "", "/scratch/run-1", got)
+	for _, want := range []string{"/scratch/run-1/replies.jsonl", "1. Answer only", "4. Recorded, still held", "not built yet", "OQ-1"} {
+		if !strings.Contains(task, want) {
+			t.Errorf("task lacks %q", want)
+		}
+	}
+	if strings.Contains(task, "Vantage") {
+		t.Errorf("task is not Vantage-neutral:\n%s", task)
+	}
 }
 
 func TestCommentBriefCarriesWholeThread(t *testing.T) {
 	thread := json.RawMessage(`{"actor":"reviewer","summary":"A second question.\\nVerbatim wording.","kind":"needs_clarification","timestamp":42}`)
 	batch := &item.CommentBatch{Document: "docs/design/example.md", Comments: []item.ReviewComment{{ID: "comment-1", Comment: "Original question.", Reactions: []json.RawMessage{thread}}}}
-	task := commentThreadTask(batch, "unchanged", "", "/scratch")
-	if !strings.Contains(task, string(thread)) || !strings.Contains(task, "Turn count (Vantage round): 1") {
+	task := commentThreadTask(batch, "unchanged", "", "/scratch", "")
+	if !strings.Contains(task, string(thread)) || !strings.Contains(task, "Turn count: 1") {
 		t.Fatalf("lost thread: %s", task)
 	}
 }

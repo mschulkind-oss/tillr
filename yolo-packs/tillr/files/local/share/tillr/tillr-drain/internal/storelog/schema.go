@@ -255,6 +255,14 @@ func init() {
 		}
 	}
 
+	// The canonical reply receipt: source, landed commit, delivery time, touched paths (JSON
+	// array) and per-comment summaries (JSON array), added to the delivery row.
+	for _, col := range []string{"source", "landed_commit", "delivered_at", "touched", "summaries"} {
+		if err := store.RegisterColumn("drain-comments", "comment_deliveries", col, "TEXT NOT NULL DEFAULT ''"); err != nil {
+			panic(err)
+		}
+	}
+
 	if err := store.RegisterDDL("drain-worker-returns", `CREATE TABLE IF NOT EXISTS node_reused (
  item_id TEXT NOT NULL, attempt INTEGER NOT NULL, node_id TEXT NOT NULL,
  source_attempt INTEGER NOT NULL, PRIMARY KEY(item_id,attempt,node_id)

@@ -1,7 +1,7 @@
 Answer the review comments on docs/design/example.md.
 
 Comment id: comment-2
-Turn count (Vantage round): 0
+Turn count: 0
 Heading: Shape
 Passage:
 A passage.
@@ -20,6 +20,16 @@ Settlement accepts only two outcomes on a non-built, non-retired design:
 - Outcome 2 (zero open questions remain): resolve/compact all questions, set `status: accepted` and `stage: DECIDED`, and state in your reply summary that zero open questions remain, the design moved to planning, and the code is not built yet.
   If a companion `<topic>-plan.md` exists: update it in the same commit when requirements or decisions changed (or set it back to `stage: SKETCH` when a full replan is needed); on pure prose clarifications or link rewrites, leave it `DECIDED` with no restamping needed (leave the `plan` seat as the last defense on plan quality).
 
+Inventory of the document now:
+- Open questions: not read in this run; read the document's question directives.
+- Items held on this document: none.
+- Companion plan: docs/design/example-plan.md does not exist.
+
 What moved: unchanged
 Previous session transcript (optional reading): /PREVIOUS/transcript.jsonl
-Write one commit for a revision, and exactly one JSON line per comment to /SCRATCH/replies.jsonl. Each line carries id, round (the turn count above), and summary: one or two sentences answering the comment and naming the section changed. If the document already answers it, write the replies without a commit and end RESULT: done.
+Write one commit for a revision, and exactly one JSON line per comment to /SCRATCH/replies.jsonl. Each line carries id, round (the turn count above), and summary. If the document already answers the comment, write the replies without a commit and end RESULT: done.
+This turn edits only the document, its companion plan and linking roadmaps; it never edits code or builds a feature. Every summary states both what changed in the saved document and the build status of any implied implementation work, in one of four cases:
+1. Answer only (no edit): answer from verified tree evidence and state that the document was not modified.
+2. Document-only or already live: name the updated section or ledger row and state that no code build is owed.
+3. Recorded and queued to build: name the compacted ledger row or section (and the `stage: DECIDED` transition when the last question closed), name the companion plan or unblocked item, and state explicitly that the code is not built yet.
+4. Recorded, still held on other open questions: name what was saved, state not built yet, and list the open questions still holding the design or its dependent steps.

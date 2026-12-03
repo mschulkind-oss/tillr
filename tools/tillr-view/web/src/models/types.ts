@@ -1801,8 +1801,21 @@ export interface DesignsData {
   designs: {path: string; last_designer: DesignerView | null}[];
   arrivals: {within_lifetime: number; after_lifetime: number; no_session: number; unmeasured: number};
 }
+export interface CommentReceiptView {
+  item_id: string;
+  run_id: string;
+  document: string;
+  source: "cli" | "vantage";
+  delivered: boolean;
+  landed_commit?: string;
+  delivered_at?: string;
+  touched_paths: string[];
+  summaries: {id: string; round: number; summary: string}[];
+}
 export interface CommentItemView {
   document: string;
+  receipt?: CommentReceiptView | null;
+  link?: string;
   runs: DesignerBatch[];
   confirmation_note: string;
   comments: {id: string; comment: string; reactions: unknown[]; replies: {id: string; run_id: string; round: number; summary: string; state: "waiting on the served checkout" | "written" | "delivered" | "dropped" | "not confirmed"}[]}[];

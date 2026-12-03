@@ -94,3 +94,26 @@ func TestDesignObservatoryBeforeTablesExist(t *testing.T) {
 		t.Fatalf("old item %d %s", code, raw)
 	}
 }
+
+// TestCommentItemRendersTheCanonicalReplyReceipt pins that the Observatory reads the same
+// store receipt `tillr item comment show` prints: landed commit, touched paths, delivery
+// time, source and per-comment summaries, and a pending row reads as not delivered.
+func TestCommentItemRendersTheCanonicalReplyReceipt(t *testing.T) {
+	h := newServeHarness(t)
+	h.exec(`CREATE TABLE comment_batches(item_id TEXT PRIMARY KEY,document TEXT,batch TEXT);
+ CREATE TABLE comment_deliveries(run_id TEXT PRIMARY KEY,item_id TEXT,document TEXT,blob_id TEXT,body TEXT,written INTEGER,source TEXT NOT NULL DEFAULT '',landed_commit TEXT NOT NULL DEFAULT '',delivered_at TEXT NOT NULL DEFAULT '',touched TEXT NOT NULL DEFAULT '',summaries TEXT NOT NULL DEFAULT '');
+ INSERT INTO comment_batches VALUES('item-seed-02','docs/design.md','{"document":"docs/design.md","comments":[{"id":"cli-1","comment":"Why this?","created_at":1,"reactions":[]}]}');
+ INSERT INTO comment_deliveries VALUES('run-seed-02','item-seed-02','docs/design.md','blob','{"id":"cli-1","round":0,"summary":"Saved Shape; not built yet."}',1,'cli','deadbeef','2026-12-03T10:00:00Z','["docs/design.md","docs/design-plan.md"]','[{"id":"cli-1","round":0,"summary":"Saved Shape; not built yet."}]');`)
+	_, _, raw := h.get("/api/v1/items/item-seed-02")
+	got := compactDesignerJSON(raw)
+	for _, want := range []string{`"receipt":{`, `"source":"cli"`, `"landed_commit":"deadbeef"`, `"delivered_at":"2026-12-03T10:00:00Z"`, `"touched_paths":["docs/design.md","docs/design-plan.md"]`, `"summary":"Saved Shape; not built yet."`, `"delivered":true`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %s: %s", want, got)
+		}
+	}
+	h.exec(`UPDATE comment_deliveries SET written=0, delivered_at='';`)
+	_, _, raw = h.get("/api/v1/items/item-seed-02")
+	if got = compactDesignerJSON(raw); !strings.Contains(got, `"delivered":false`) {
+		t.Errorf("pending receipt reads as delivered: %s", got)
+	}
+}

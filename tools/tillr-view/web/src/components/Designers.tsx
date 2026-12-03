@@ -27,6 +27,14 @@ export function CommentThreads({ data }: { data: CommentItemView }) {
   return <section aria-label="Review comments">
     <h3>Review comments</h3>
     {data.confirmation_note && <p role="status">{data.confirmation_note}</p>}
+    {data.receipt && <section aria-label="Reply receipt">
+      <h4>Reply receipt</h4>
+      <p>{data.receipt.delivered ? `delivered ${data.receipt.delivered_at ?? ""}` : "waiting on the served checkout"} · source {data.receipt.source} · <a href={`/run/${encodeURIComponent(data.receipt.run_id)}`}>{data.receipt.run_id}</a></p>
+      <p>landed commit: {data.receipt.landed_commit ? <code>{data.receipt.landed_commit}</code> : "none (answered without a document change)"}</p>
+      <p>touched paths: {data.receipt.touched_paths.length === 0 ? "none" : data.receipt.touched_paths.join(", ")}</p>
+      <ul>{data.receipt.summaries.map(summary => <li key={summary.id}><code>{summary.id}</code> · turn {summary.round} · {summary.summary}</li>)}</ul>
+      {data.link && <p><a href={data.link}>Open in Vantage</a></p>}
+    </section>}
     <h4>Session choice</h4>
     {data.runs.length === 0 ? <p>not staged yet</p> : <ul>{data.runs.map(run => <li key={run.run_id}><a href={`/run/${encodeURIComponent(run.run_id)}`}>{run.run_id}</a> · <span>{run.reason}</span></li>)}</ul>}
     {data.comments.map(comment => <article key={comment.id}>

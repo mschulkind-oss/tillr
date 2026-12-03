@@ -16,8 +16,10 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/vantage"
 )
 
 func commentsFace(args []string) int {
@@ -128,15 +130,20 @@ type commentBatchEntry struct {
 }
 
 type commentShowOutput struct {
-	ItemID       string               `json:"item_id"`
-	Document     string               `json:"document"`
-	Source       string               `json:"source,omitempty"`
-	State        string               `json:"state"`
-	Title        string               `json:"title,omitempty"`
-	Comments     []item.ReviewComment `json:"comments"`
-	Delivered    bool                 `json:"delivered"`
-	LandedCommit string               `json:"landed_commit,omitempty"`
-	Replies      []json.RawMessage    `json:"replies,omitempty"`
+	ItemID       string                           `json:"item_id"`
+	Document     string                           `json:"document"`
+	Source       string                           `json:"source,omitempty"`
+	State        string                           `json:"state"`
+	Title        string                           `json:"title,omitempty"`
+	Comments     []item.ReviewComment             `json:"comments"`
+	Delivered    bool                             `json:"delivered"`
+	LandedCommit string                           `json:"landed_commit,omitempty"`
+	DeliveredAt  string                           `json:"delivered_at,omitempty"`
+	TouchedPaths []string                         `json:"touched_paths,omitempty"`
+	Summaries    []itemmeta.CommentReceiptSummary `json:"summaries,omitempty"`
+	Link         string                           `json:"link,omitempty"`
+	hasReceipt   bool
+	Replies      []json.RawMessage `json:"replies,omitempty"`
 }
 
 func commentFace(args []string) int {
@@ -286,8 +293,9 @@ func commentFace(args []string) int {
 				if e != nil {
 					return e
 				}
+				out.Link = commentLink(*root, out.Document)
 				outputs = append(outputs, out)
-				if !out.Delivered && !isTerminalCommentState(out.State) {
+				if !out.Delivered && !closedWithoutReceipt(out) {
 					allDone = false
 				}
 			}
@@ -314,13 +322,11 @@ func commentFace(args []string) int {
 	return 0
 }
 
-func isTerminalCommentState(state string) bool {
-	switch state {
-	case "landed", "closed", "resolved-elsewhere", "answered":
-		return true
-	default:
-		return false
-	}
+// closedWithoutReceipt is the one case --wait stops without a receipt: an item the queue
+// closed with no delivery row, which no later pass will write. A landed or answered item
+// keeps waiting, because its receipt follows the save barrier.
+func closedWithoutReceipt(out commentShowOutput) bool {
+	return !out.Delivered && out.LandedCommit == "" && !out.hasReceipt && (out.State == "closed" || out.State == "resolved-elsewhere")
 }
 
 func commentShowFace(args []string) int {
@@ -366,6 +372,7 @@ func commentShowFace(args []string) int {
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
 		var e error
 		out, e = readCommentShowOutput(r, id)
+		out.Link = commentLink(*root, out.Document)
 		return e
 	})
 	if err != nil {
@@ -377,6 +384,15 @@ func commentShowFace(args []string) int {
 	}
 	fmt.Println(string(raw))
 	return 0
+}
+
+// commentLink is the Observatory link for doc when a base URL is configured, else empty.
+func commentLink(root, doc string) string {
+	config, err := settings.Read(root)
+	if err != nil || config.Comments == nil {
+		return ""
+	}
+	return vantage.ReviewAdapter{BaseURL: config.Comments.VantageURL}.QuestionLink(doc, "")
 }
 
 func readCommentShowOutput(r *store.Reader, id string) (commentShowOutput, error) {
@@ -396,29 +412,26 @@ func readCommentShowOutput(r *store.Reader, id string) (commentShowOutput, error
 	if err := r.QueryRow("SELECT state, title FROM items WHERE item_id=?", id).Scan(&out.State, &out.Title); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return commentShowOutput{}, err
 	}
-	var hasDeliveries bool
-	if err := r.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='comment_deliveries')").Scan(&hasDeliveries); err != nil {
+	receipt, err := itemmeta.ReadCommentReceipt(r, id)
+	if err != nil {
 		return commentShowOutput{}, err
 	}
-	if hasDeliveries {
-		var runID, body string
-		var written int
-		err := r.QueryRow("SELECT run_id, body, written FROM comment_deliveries WHERE item_id=? ORDER BY run_id DESC LIMIT 1", id).Scan(&runID, &body, &written)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return commentShowOutput{}, err
+	if receipt != nil {
+		out.hasReceipt = true
+		out.Delivered = receipt.Delivered
+		out.LandedCommit = receipt.LandedCommit
+		out.DeliveredAt = receipt.DeliveredAt
+		out.TouchedPaths = receipt.Touched
+		out.Summaries = receipt.Summaries
+		if out.Source == "" {
+			out.Source = receipt.Source
 		}
-		if err == nil {
-			out.Delivered = written != 0
-			for _, line := range strings.Split(body, "\n") {
-				line = strings.TrimSpace(line)
-				if line != "" {
-					out.Replies = append(out.Replies, json.RawMessage(line))
-				}
+		for _, sum := range receipt.Summaries {
+			raw, err := json.Marshal(sum)
+			if err != nil {
+				return commentShowOutput{}, err
 			}
-			var hasLandings bool
-			if err := r.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='landings')").Scan(&hasLandings); err == nil && hasLandings {
-				_ = r.QueryRow("SELECT trunk_after FROM landings WHERE run_id=? ORDER BY rowid DESC LIMIT 1", runID).Scan(&out.LandedCommit)
-			}
+			out.Replies = append(out.Replies, raw)
 		}
 	}
 	return out, nil

@@ -227,6 +227,9 @@ func TestCommentCLIBatchFileAndStdin(t *testing.T) {
 func TestCommentCLIWait(t *testing.T) {
 	root := scratch(t, "comment-wait")
 	doc := "docs/design/example.md"
+	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[comments]\nvantage_url = 'http://localhost:8001'\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(filepath.Join(root, "docs/design"), 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +257,18 @@ func TestCommentCLIWait(t *testing.T) {
 			})
 			if found {
 				_ = st.WriteTx(context.Background(), func(tx *store.Tx) error {
-					_, err := tx.Exec("UPDATE items SET state='answered' WHERE item_id='item-comments-example-1'")
+					if _, err := tx.Exec("UPDATE items SET state='landed' WHERE item_id='item-comments-example-1'"); err != nil {
+						return err
+					}
+					// The item is landed and the canonical receipt row is written in one step;
+					// TestCommentWaitKeepsWaitingOnPendingReceipt holds the pending case.
+					if _, err := tx.Exec(receiptDDL); err != nil {
+						return err
+					}
+					if _, err := tx.Exec("INSERT INTO comment_deliveries(run_id,item_id,document,blob_id,body,written,source,landed_commit,delivered_at,touched,summaries) VALUES('run-1','item-comments-example-1','docs/design/example.md','blob','',0,'cli','abc123','','[\"docs/design/example.md\"]','[{\"id\":\"cli-1\",\"round\":0,\"summary\":\"Saved section Shape; code is not built yet.\"}]')"); err != nil {
+						return err
+					}
+					_, err := tx.Exec("UPDATE comment_deliveries SET written=1, delivered_at='2026-12-03T10:00:00Z'")
 					return err
 				})
 				return
@@ -267,14 +281,93 @@ func TestCommentCLIWait(t *testing.T) {
 		t.Fatalf("comment --wait exited %d: %s", code, out)
 	}
 	var waited struct {
-		ItemID string `json:"item_id"`
-		State  string `json:"state"`
+		ItemID       string   `json:"item_id"`
+		State        string   `json:"state"`
+		Delivered    bool     `json:"delivered"`
+		LandedCommit string   `json:"landed_commit"`
+		DeliveredAt  string   `json:"delivered_at"`
+		TouchedPaths []string `json:"touched_paths"`
+		Summaries    []struct {
+			ID      string `json:"id"`
+			Summary string `json:"summary"`
+		} `json:"summaries"`
+		Link string `json:"link"`
 	}
 	if err := json.Unmarshal(out, &waited); err != nil {
 		t.Fatalf("unmarshal wait output: %v (%s)", err, out)
 	}
-	if waited.ItemID != "item-comments-example-1" || waited.State != "answered" {
+	if waited.ItemID != "item-comments-example-1" || !waited.Delivered || waited.LandedCommit != "abc123" || waited.DeliveredAt == "" ||
+		len(waited.TouchedPaths) != 1 || waited.TouchedPaths[0] != doc || len(waited.Summaries) != 1 || !strings.Contains(waited.Summaries[0].Summary, "not built yet") ||
+		waited.Link != "http://localhost:8001/#/"+doc {
 		t.Fatalf("unexpected wait output: %+v", waited)
+	}
+	// `show` renders the same receipt later.
+	code, showOut := run(t, "comment", "show", "--store", storePath, "--root", root, waited.ItemID)
+	if code != 0 {
+		t.Fatalf("show exited %d: %s", code, showOut)
+	}
+	var shown map[string]json.RawMessage
+	if err := json.Unmarshal(showOut, &shown); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"landed_commit", "touched_paths", "summaries", "delivered_at", "link"} {
+		if _, ok := shown[key]; !ok {
+			t.Errorf("show lacks %q: %s", key, showOut)
+		}
+	}
+}
+
+const receiptDDL = `CREATE TABLE IF NOT EXISTS comment_deliveries (
+ run_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, document TEXT NOT NULL,
+ blob_id TEXT NOT NULL, body TEXT NOT NULL, written INTEGER NOT NULL DEFAULT 0,
+ source TEXT NOT NULL DEFAULT '', landed_commit TEXT NOT NULL DEFAULT '', delivered_at TEXT NOT NULL DEFAULT '',
+ touched TEXT NOT NULL DEFAULT '', summaries TEXT NOT NULL DEFAULT '')`
+
+// A landed item whose receipt is still pending on the checkout does not unblock --wait.
+func TestCommentWaitKeepsWaitingOnPendingReceipt(t *testing.T) {
+	root := scratch(t, "comment-wait-pending")
+	doc := "docs/design/example.md"
+	if err := os.MkdirAll(filepath.Join(root, "docs/design"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, doc), []byte("# Example\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	storePath := filepath.Join(root, "state.db")
+	s, err := store.Open(context.Background(), storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	go func() {
+		st, err := store.Open(context.Background(), storePath, true)
+		if err != nil {
+			return
+		}
+		defer st.Close()
+		for {
+			var found bool
+			_ = st.ReadTx(context.Background(), func(r *store.Reader) error {
+				return r.QueryRow("SELECT EXISTS(SELECT 1 FROM items WHERE item_id='item-comments-example-1')").Scan(&found)
+			})
+			if found {
+				_ = st.WriteTx(context.Background(), func(tx *store.Tx) error {
+					if _, err := tx.Exec("UPDATE items SET state='landed' WHERE item_id='item-comments-example-1'"); err != nil {
+						return err
+					}
+					if _, err := tx.Exec(receiptDDL); err != nil {
+						return err
+					}
+					_, err := tx.Exec("INSERT INTO comment_deliveries(run_id,item_id,document,blob_id,body,written,source,landed_commit) VALUES('run-1','item-comments-example-1','docs/design/example.md','blob','',0,'cli','abc123')")
+					return err
+				})
+				return
+			}
+		}
+	}()
+	code, out := run(t, "comment", "--store", storePath, "--root", root, "--doc", doc, "--anchor", "# Example", "--body", "Clarify.", "--wait", "--timeout", "1s")
+	if code == 0 || len(out) != 0 {
+		t.Fatalf("--wait unblocked before the receipt was written: exit %d %s", code, out)
 	}
 }
 

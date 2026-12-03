@@ -21,6 +21,13 @@ describe("designer observatory", () => {
   render(<CommentThreads data={comments} />);
   for (const text of ["Why this shape?","See Shape","written","resumed-warm",comments.confirmation_note]) expect(screen.getByText(text)).toBeTruthy();
  });
+ it("shows the canonical reply receipt with an optional link", () => {
+  const data: CommentItemView = { document:"docs/design.md", runs:[], confirmation_note:"", link:"http://localhost:8919/#/docs/design.md", receipt:{item_id:"i",run_id:"run-one",document:"docs/design.md",source:"cli",delivered:true,landed_commit:"deadbeef",delivered_at:"2026-12-03T10:00:00Z",touched_paths:["docs/design.md"],summaries:[{id:"c1",round:0,summary:"Saved Shape; not built yet."}]}, comments:[] };
+  render(<CommentThreads data={data} />);
+  for (const text of ["deadbeef","Saved Shape; not built yet."]) expect(screen.getByText(text, {exact:false})).toBeTruthy();
+  expect(screen.getByText(/touched paths: docs\/design.md/)).toBeTruthy();
+  expect(screen.getByRole("link",{name:"Open in Vantage"}).getAttribute("href")).toBe(data.link);
+ });
  it("shows refresh measurements and links to each design", () => {
   render(<DesignsPage data={{designs:[{path:"docs/design.md",last_designer:designer}],arrivals:{within_lifetime:2,after_lifetime:1,no_session:1,unmeasured:0}}} error={null} pending={false} onRetry={() => {}} />);
   expect(screen.getByText(/within the cache lifetime: 2/)).toBeTruthy();

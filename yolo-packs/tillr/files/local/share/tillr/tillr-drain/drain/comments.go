@@ -13,11 +13,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/internal/openquestions"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
@@ -222,7 +225,7 @@ func (l *Loop) commentBatch(ctx context.Context, id string) (*item.CommentBatch,
 	return batch, err
 }
 
-func commentThreadTask(batch *item.CommentBatch, moved, transcript, durable string) string {
+func commentThreadTask(batch *item.CommentBatch, moved, transcript, durable, inventory string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Answer the review comments on %s.\n\n", batch.Document)
 	for _, c := range batch.Comments {
@@ -230,7 +233,7 @@ func commentThreadTask(batch *item.CommentBatch, moved, transcript, durable stri
 		if passage == "" {
 			passage = c.SelectedText
 		}
-		fmt.Fprintf(&b, "Comment id: %s\nTurn count (Vantage round): %d\nHeading: %s\nPassage:\n%s\nQuestion id: %s\nThread:\nReviewer: %s\n", c.ID, len(c.Reactions), c.Heading, passage, c.QuestionID, c.Comment)
+		fmt.Fprintf(&b, "Comment id: %s\nTurn count: %d\nHeading: %s\nPassage:\n%s\nQuestion id: %s\nThread:\nReviewer: %s\n", c.ID, len(c.Reactions), c.Heading, passage, c.QuestionID, c.Comment)
 		for _, r := range c.Reactions {
 			fmt.Fprintf(&b, "%s\n", r)
 		}
@@ -242,11 +245,70 @@ func commentThreadTask(batch *item.CommentBatch, moved, transcript, durable stri
 	fmt.Fprintf(&b, "  If a 🔒 question needs an out-of-scope investigation or tool defect fix, write %s with JSON fields: `kind` (`\"investigation\"` or `\"defect\"`), `question_id`, `title`, `prompt`, and optional `allowed_paths`.\n", filepath.Join(durable, "needs_help.json"))
 	b.WriteString("- Outcome 2 (zero open questions remain): resolve/compact all questions, set `status: accepted` and `stage: DECIDED`, and state in your reply summary that zero open questions remain, the design moved to planning, and the code is not built yet.\n")
 	b.WriteString("  If a companion `<topic>-plan.md` exists: update it in the same commit when requirements or decisions changed (or set it back to `stage: SKETCH` when a full replan is needed); on pure prose clarifications or link rewrites, leave it `DECIDED` with no restamping needed (leave the `plan` seat as the last defense on plan quality).\n\n")
+	b.WriteString(inventory)
 	fmt.Fprintf(&b, "What moved: %s\n", moved)
 	if transcript != "" {
 		fmt.Fprintf(&b, "Previous session transcript (optional reading): %s\n", transcript)
 	}
-	fmt.Fprintf(&b, "Write one commit for a revision, and exactly one JSON line per comment to %s. Each line carries id, round (the turn count above), and summary: one or two sentences answering the comment and naming the section changed. If the document already answers it, write the replies without a commit and end RESULT: done.\n", filepath.Join(durable, commentRepliesFile))
+	fmt.Fprintf(&b, "Write one commit for a revision, and exactly one JSON line per comment to %s. Each line carries id, round (the turn count above), and summary. If the document already answers the comment, write the replies without a commit and end RESULT: done.\n", filepath.Join(durable, commentRepliesFile))
+	b.WriteString("This turn edits only the document, its companion plan and linking roadmaps; it never edits code or builds a feature. Every summary states both what changed in the saved document and the build status of any implied implementation work, in one of four cases:\n")
+	b.WriteString("1. Answer only (no edit): answer from verified tree evidence and state that the document was not modified.\n")
+	b.WriteString("2. Document-only or already live: name the updated section or ledger row and state that no code build is owed.\n")
+	b.WriteString("3. Recorded and queued to build: name the compacted ledger row or section (and the `stage: DECIDED` transition when the last question closed), name the companion plan or unblocked item, and state explicitly that the code is not built yet.\n")
+	b.WriteString("4. Recorded, still held on other open questions: name what was saved, state not built yet, and list the open questions still holding the design or its dependent steps.\n")
+	return b.String()
+}
+
+// commentInventory is the brief's short factual inventory of the document: its remaining
+// open questions, the stored items held on it, and whether its companion plan exists. A
+// questions index that cannot be read is said so rather than listed as empty.
+func (s *LaneStager) commentInventory(ctx context.Context, doc string) string {
+	var b strings.Builder
+	b.WriteString("Inventory of the document now:\n")
+	switch {
+	case s.Questions == nil:
+		b.WriteString("- Open questions: not read in this run; read the document's question directives.\n")
+	default:
+		if answer, err := s.Questions(ctx).Document(doc); err != nil {
+			b.WriteString("- Open questions: the questions index could not be read; that is not a statement that none are open.\n")
+		} else if open := openquestions.Open(answer.Questions); len(open) == 0 {
+			b.WriteString("- Open questions: none.\n")
+		} else {
+			b.WriteString("- Open questions:\n")
+			for _, q := range open {
+				fmt.Fprintf(&b, "  - %s — %s\n", q.ID, strings.TrimSpace(q.Title))
+			}
+		}
+	}
+	held := []string{}
+	if st, err := store.OpenRead(ctx, s.Store); err == nil {
+		_ = st.ReadTx(ctx, func(r *store.Reader) error {
+			waits, e := item.ReadQuestionWaits(r)
+			for id, w := range waits {
+				for _, ref := range w.Refs {
+					if ref.DocPath == doc {
+						held = append(held, id)
+						break
+					}
+				}
+			}
+			return e
+		})
+		st.Close()
+	}
+	sort.Strings(held)
+	if len(held) == 0 {
+		b.WriteString("- Items held on this document: none.\n")
+	} else {
+		fmt.Fprintf(&b, "- Items held on this document: %s.\n", strings.Join(held, ", "))
+	}
+	plan := strings.TrimSuffix(doc, ".md") + "-plan.md"
+	if _, err := os.Stat(filepath.Join(s.Root, plan)); err == nil {
+		fmt.Fprintf(&b, "- Companion plan: %s exists and is in your allowed paths.\n", plan)
+	} else {
+		fmt.Fprintf(&b, "- Companion plan: %s does not exist.\n", plan)
+	}
+	b.WriteString("\n")
 	return b.String()
 }
 
@@ -302,7 +364,7 @@ func (s *LaneStager) commentTask(ctx context.Context, spec StageSpec, durable st
 			}
 		}
 	}
-	return commentThreadTask(batch, moved, transcript, durable), nil
+	return commentThreadTask(batch, moved, transcript, durable, s.commentInventory(ctx, batch.Document)), nil
 }
 
 func (l *Loop) stageComment(ctx context.Context, d *Decision, spec *StageSpec) error {
@@ -535,7 +597,22 @@ func (l *Loop) readCommentReplies(ctx context.Context, c Candidate) (*item.Comme
 	return batch, replies, nil
 }
 
-type commentDelivery struct{ RunID, ItemID, Document, BlobID, Body string }
+// commentDelivery is one reply receipt row. Source, Landed, Touched (a JSON array of paths)
+// and Summaries (a JSON array of per-comment replies) are the canonical receipt the CLI and
+// the Observatory read; the origin sink is written from Body only for source "vantage".
+type commentDelivery struct {
+	RunID, ItemID, Document, BlobID, Body string
+	Source, Landed, Touched, Summaries    string
+}
+
+// commentSource is the arrival source of a batch; a batch recorded before sources existed
+// came from Vantage.
+func commentSource(b *item.CommentBatch) string {
+	if b.Source == "" {
+		return "vantage"
+	}
+	return b.Source
+}
 
 func (l *Loop) deliverCommentReplies(ctx context.Context, c Candidate) error {
 	if !item.IsCommentItem(c.ItemID) {
@@ -545,16 +622,20 @@ func (l *Loop) deliverCommentReplies(ctx context.Context, c Candidate) error {
 	if err != nil || batch == nil {
 		return err
 	}
-	delivery := commentDelivery{RunID: c.RunID, ItemID: c.ItemID, Document: batch.Document}
+	delivery := commentDelivery{RunID: c.RunID, ItemID: c.ItemID, Document: batch.Document, Source: commentSource(batch)}
 	var revision, outcome string
+	answered := false
 	s, err := store.OpenRead(ctx, l.cfg.Store)
 	if err != nil {
 		return err
 	}
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
 		// A replay uses immutable stored bytes, not a reply file changed after settlement.
-		err := r.QueryRow("SELECT blob_id,body FROM comment_deliveries WHERE run_id=?", c.RunID).Scan(&delivery.BlobID, &delivery.Body)
+		err := r.QueryRow("SELECT blob_id,body,source,landed_commit,touched,summaries FROM comment_deliveries WHERE run_id=?", c.RunID).Scan(&delivery.BlobID, &delivery.Body, &delivery.Source, &delivery.Landed, &delivery.Touched, &delivery.Summaries)
 		if err == nil {
+			if delivery.Source == "" {
+				delivery.Source = commentSource(batch)
+			}
 			return nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
@@ -564,7 +645,7 @@ func (l *Loop) deliverCommentReplies(ctx context.Context, c Candidate) error {
 			return err
 		}
 		if outcome == "answered" {
-			revision = c.HeadSHA
+			revision, answered = c.HeadSHA, true
 			return nil
 		}
 		var exists bool
@@ -601,12 +682,32 @@ func (l *Loop) deliverCommentReplies(ctx context.Context, c Candidate) error {
 			}
 		}
 		delivery.Body = body.String()
+		paths := []string{}
+		if !answered {
+			delivery.Landed = revision
+			out, err := l.git(ctx, l.cfg.Root, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", revision)
+			if err != nil {
+				return err
+			}
+			for _, p := range strings.Split(out, "\n") {
+				if p = strings.TrimSpace(p); p != "" {
+					paths = append(paths, p)
+				}
+			}
+		}
+		summaries := make([]itemmeta.CommentReceiptSummary, 0, len(replies))
+		for _, r := range replies {
+			summaries = append(summaries, itemmeta.CommentReceiptSummary{ID: r.ID, Round: r.Round, Summary: r.Summary})
+		}
+		touched, _ := json.Marshal(paths)
+		sums, _ := json.Marshal(summaries)
+		delivery.Touched, delivery.Summaries = string(touched), string(sums)
 		s, err = store.Open(ctx, l.cfg.Store, true)
 		if err != nil {
 			return err
 		}
 		err = s.WriteTx(ctx, func(tx *store.Tx) error {
-			_, err := tx.Exec("INSERT INTO comment_deliveries(run_id,item_id,document,blob_id,body) VALUES(?,?,?,?,?) ON CONFLICT(run_id) DO NOTHING", delivery.RunID, delivery.ItemID, delivery.Document, delivery.BlobID, delivery.Body)
+			_, err := tx.Exec("INSERT INTO comment_deliveries(run_id,item_id,document,blob_id,body,source,landed_commit,touched,summaries) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(run_id) DO NOTHING", delivery.RunID, delivery.ItemID, delivery.Document, delivery.BlobID, delivery.Body, delivery.Source, delivery.Landed, delivery.Touched, delivery.Summaries)
 			return err
 		})
 		s.Close()
@@ -618,6 +719,10 @@ func (l *Loop) deliverCommentReplies(ctx context.Context, c Candidate) error {
 }
 
 func (l *Loop) writeCommentDelivery(ctx context.Context, d commentDelivery) error {
+	if d.Source == "" {
+		// A row from before the receipt columns came only from Vantage.
+		d.Source = "vantage"
+	}
 	landed, err := l.git(ctx, l.cfg.Root, "cat-file", "blob", d.BlobID)
 	if err != nil {
 		return err
@@ -630,8 +735,11 @@ func (l *Loop) writeCommentDelivery(ctx context.Context, d commentDelivery) erro
 	if err != nil {
 		return err
 	}
-	if err = (vantage.ReviewAdapter{}).DeliverReplies(l.cfg.Root, d.ItemID, d.Body); err != nil {
-		return err
+	// The inbox is Vantage's sink: a CLI batch is answered through the store receipt alone.
+	if d.Source == "vantage" {
+		if err = (vantage.ReviewAdapter{}).DeliverReplies(l.cfg.Root, d.ItemID, d.Body); err != nil {
+			return err
+		}
 	}
 	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {
@@ -639,7 +747,7 @@ func (l *Loop) writeCommentDelivery(ctx context.Context, d commentDelivery) erro
 	}
 	defer s.Close()
 	return s.WriteTx(ctx, func(tx *store.Tx) error {
-		if _, err := tx.Exec("UPDATE comment_deliveries SET written=1 WHERE run_id=?", d.RunID); err != nil {
+		if _, err := tx.Exec("UPDATE comment_deliveries SET written=1, delivered_at=? WHERE run_id=?", l.cfg.Now().UTC().Format(time.RFC3339), d.RunID); err != nil {
 			return err
 		}
 		_, err := tx.Exec("UPDATE comment_runs SET delivered=1 WHERE run_id=?", d.RunID)
@@ -661,14 +769,14 @@ func (l *Loop) flushCommentDeliveries(ctx context.Context) error {
 		if !exists {
 			return nil
 		}
-		rows, err := r.Query("SELECT run_id,item_id,document,blob_id,body FROM comment_deliveries WHERE written=0 ORDER BY run_id")
+		rows, err := r.Query("SELECT run_id,item_id,document,blob_id,body,source,landed_commit,touched,summaries FROM comment_deliveries WHERE written=0 ORDER BY run_id")
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var d commentDelivery
-			if err := rows.Scan(&d.RunID, &d.ItemID, &d.Document, &d.BlobID, &d.Body); err != nil {
+			if err := rows.Scan(&d.RunID, &d.ItemID, &d.Document, &d.BlobID, &d.Body, &d.Source, &d.Landed, &d.Touched, &d.Summaries); err != nil {
 				return err
 			}
 			pending = append(pending, d)

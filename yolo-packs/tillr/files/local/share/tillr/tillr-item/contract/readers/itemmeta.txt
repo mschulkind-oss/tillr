@@ -1,4 +1,5 @@
 AllStates
+CommentReceipt
 EnsureItemTables
 IdeaWordsFileName
 IdeaWordsPath
@@ -6,6 +7,7 @@ InOrder
 IsFinished
 ReadBlockedWaitingOn
 ReadBlockedWaitingOnForItems
+ReadCommentReceipt
 ReadWaitingOn
 SQLExecutor
 SeedCriterion

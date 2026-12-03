@@ -11,7 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/vantage"
 )
 
 type designerView struct {
@@ -176,13 +178,15 @@ type replyView struct {
 	State   string `json:"state"`
 }
 type commentItemView struct {
-	Document         string              `json:"document"`
-	Runs             []designerBatch     `json:"runs"`
-	Comments         []commentThreadView `json:"comments"`
-	ConfirmationNote string              `json:"confirmation_note"`
+	Document         string                   `json:"document"`
+	Receipt          *itemmeta.CommentReceipt `json:"receipt"`
+	Link             string                   `json:"link,omitempty"`
+	Runs             []designerBatch          `json:"runs"`
+	Comments         []commentThreadView      `json:"comments"`
+	ConfirmationNote string                   `json:"confirmation_note"`
 }
 
-func readCommentItem(r *store.Reader, id string) (*commentItemView, error) {
+func readCommentItem(r *store.Reader, id, vantageBase string) (*commentItemView, error) {
 	exists, err := hasTable(r, "comment_batches")
 	if err != nil || !exists {
 		return nil, err
@@ -201,6 +205,10 @@ func readCommentItem(r *store.Reader, id string) (*commentItemView, error) {
 	for i := range out.Comments {
 		out.Comments[i].Replies = []replyView{}
 	}
+	if out.Receipt, err = itemmeta.ReadCommentReceipt(r, id); err != nil {
+		return nil, err
+	}
+	out.Link = vantage.ReviewAdapter{BaseURL: vantageBase}.QuestionLink(out.Document, "")
 	exists, err = hasTable(r, "comment_confirmation")
 	if err != nil {
 		return nil, err
