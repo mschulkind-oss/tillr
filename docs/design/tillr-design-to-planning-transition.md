@@ -16,7 +16,7 @@ depends-on:
   - tillr-queue-mirrors-designs.md
   - tillr-per-step-question-holds.md
   - tillr-review-comments.md
-  - tillr-conflict-answer-check.md
+  - ../reference/tillr-conflict-answer-check.md
   - ../reference/tillr-shared-path-serialization.md
   - ../reference/gate.md
   - tillr-judge-and-lifecycle.md
@@ -62,7 +62,7 @@ a planning run per task.
 `item-design-<slug>` and the companion plan),
 [per-step question holds](./tillr-per-step-question-holds.md) (independent slices planned in `<topic>-plan.md` while open questions hold only dependent tasks),
 [owner review comments](./tillr-review-comments.md)
-(the comment track), [the conflict-answer check](./tillr-conflict-answer-check.md),
+(the comment track), [the conflict-answer check](../reference/tillr-conflict-answer-check.md),
 [shared-path serialization](../reference/tillr-shared-path-serialization.md),
 [judge and lifecycle](./tillr-judge-and-lifecycle.md),
 [plan step and seat selection](./tillr-plan-step-and-seat-selection.md), and
@@ -423,7 +423,7 @@ and no directive is unanswered (`D-DT6`, `D-DT8`):
 
 When an Outcome 2 commit writes symbol names, types, flags or configuration claims into the
 document, the review seat's fact-and-ledger audit ([review rules](./tillr-review-rules.md)),
-the `check` stage of [the conflict-answer check](./tillr-conflict-answer-check.md), or
+the `check` stage of [the conflict-answer check](../reference/tillr-conflict-answer-check.md), or
 [the compliance officer](./tillr-design-document-check.md) runs before the trunk advances and
 returns a contradiction to the warm desk session before the `plan` seat wakes. A prose edit or
 a compaction that asserts no new symbol pays for no code-fact review run.

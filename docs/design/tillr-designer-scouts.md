@@ -180,7 +180,7 @@ Four principles:
 `conflict-design` runs carried 60% of the seat's measured spend, made no scout calls, and ran
 484 of the seat's 501 test and gate commands. Committing `conflict-design` answers run as the
 `answer` stage of [`conflict-answer@v1.json`](../../config/tillr/workflows/conflict-answer@v1.json)
-([the conflict-answer check](./tillr-conflict-answer-check.md)), pairing in-session `scout`
+([the conflict-answer check](../reference/tillr-conflict-answer-check.md)), pairing in-session `scout`
 subagents during drafting with a post-commit `check` on `review` against the live tree (whose
 passing `check` artifact on `head_sha` satisfies
 [OQ-RJ4](./tillr-review-rules.md#decision-ledger)'s fact-and-ledger audit without running `review`

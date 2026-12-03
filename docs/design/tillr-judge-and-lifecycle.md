@@ -164,7 +164,7 @@ A failed item is worked again under the id it has, keeping its run history and i
 
 ### 4.3 How a Design Run's Ending Moves Its Conflict (`D-JL9`)
 
-When a worker reports `RESULT: blocked`, the drain records a **design conflict** (the worker's report and who answers it) and dispatches one design run (for `conflict-design`, running [`conflict-answer@v1`](./tillr-conflict-answer-check.md): `answer` on `design` followed by a read-only `check` stage on `review`, whose passing `check` artifact on `head_sha` satisfies [OQ-RJ4](./tillr-review-rules.md#decision-ledger)'s fact-and-ledger audit without running `review` twice). **Owner ruling, 2026-11-17: no count applies to design runs, nothing is re-dispatched because an input changed, and an item reaches the owner only through an objection that names the owner.**
+When a worker reports `RESULT: blocked`, the drain records a **design conflict** (the worker's report and who answers it) and dispatches one design run (for `conflict-design`, running [`conflict-answer@v1`](../reference/tillr-conflict-answer-check.md): `answer` on `design` followed by a read-only `check` stage on `review`, whose passing `check` artifact on `head_sha` satisfies [OQ-RJ4](./tillr-review-rules.md#decision-ledger)'s fact-and-ledger audit without running `review` twice). **Owner ruling, 2026-11-17: no count applies to design runs, nothing is re-dispatched because an input changed, and an item reaches the owner only through an objection that names the owner.**
 
 | Ending | What moves the conflict |
 | :--- | :--- |

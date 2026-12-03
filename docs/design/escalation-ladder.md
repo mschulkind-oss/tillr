@@ -19,7 +19,7 @@ related:
   - criterion-repair.md
   - operator-decisions-inside-tillr.md
   - tillr-settled-decision-conflicts.md
-  - tillr-conflict-answer-check.md
+  - ../reference/tillr-conflict-answer-check.md
   - tillr-design-document-check.md
   - tillr-diff-review.md
   - tillr-early-design-landing.md
@@ -46,7 +46,7 @@ vantage:
 
 **Needs your ruling:** [`OQ-ECL1`](#OQ-ECL1), [`OQ-ECL2`](#OQ-ECL2), [`OQ-ECL3`](#OQ-ECL3), [`OQ-ECL4`](#OQ-ECL4), [`OQ-ECL5`](#OQ-ECL5), [`OQ-ECL6`](#OQ-ECL6), and [`OQ-ECL7`](#OQ-ECL7).
 
-**Reads with:** [Authority, not approval](../reference/authority-not-approval.md), [Decision provenance review](../tillr/decision-provenance-review.md), [Judge and lifecycle](./tillr-judge-and-lifecycle.md), [Mechanic escalation](./tillr-mechanic-escalation.md), [Settled-decision conflicts](./tillr-settled-decision-conflicts.md), [Conflict answer check](./tillr-conflict-answer-check.md), [The compliance officer](./tillr-design-document-check.md), [Criterion repair](./criterion-repair.md), [Operator decisions inside tillr](./operator-decisions-inside-tillr.md), and [Plan step and seat selection](./tillr-plan-step-and-seat-selection.md).
+**Reads with:** [Authority, not approval](../reference/authority-not-approval.md), [Decision provenance review](../tillr/decision-provenance-review.md), [Judge and lifecycle](./tillr-judge-and-lifecycle.md), [Mechanic escalation](./tillr-mechanic-escalation.md), [Settled-decision conflicts](./tillr-settled-decision-conflicts.md), [Conflict answer check](../reference/tillr-conflict-answer-check.md), [The compliance officer](./tillr-design-document-check.md), [Criterion repair](./criterion-repair.md), [Operator decisions inside tillr](./operator-decisions-inside-tillr.md), and [Plan step and seat selection](./tillr-plan-step-and-seat-selection.md).
 
 ---
 
@@ -103,7 +103,7 @@ Subsequent dated rulings by the owner bound how the escalation ladder operates a
 
 - **Merge conflicts and red trunk checks.** Git three-way merge conflicts during landing belong to [`tools/tillr-land`](../../tools/tillr-land/) and [conflict avoidance and repair](./tillr-conflict-avoidance-and-repair.md); red checks on `base_sha` use `OBSTACLE: trunk` ([judge and lifecycle Section 4.5](./tillr-judge-and-lifecycle.md#45-what-a-worker-may-end-with-d-jl11)), not specification conflict routing.
 - **Model capability escalation and repair convergence.** When a task's implementation complexity exceeds the current model without any flaw in the specification, `OBSTACLE: seat` steps the seat's escalation list (`SeatEscalation` in [`tools/tillr-drain/internal/policy/seat_escalation.go`](../../tools/tillr-drain/internal/policy/seat_escalation.go)) rather than amending policy. Non-converging repair escalation (`worker -> split call -> mechanic -> design -> owner`) is fitted onto this authority ladder by [mechanic escalation](./tillr-mechanic-escalation.md) (`D-MC2`).
-- **Settled-decision bypass mechanics and conflict-answer verification.** When a filed request collides directly with a settled `D-*` or `OQ-*` record that the request did not cite, [settled-decision conflicts](./tillr-settled-decision-conflicts.md) (`D-SDC1`–`D-SDC6`) governs bypassing a wasted `design` turn (`DECISIONS:` and closed-index snapshotting are built; first-conflict bypass waits on [`OQ-SDC1`](./tillr-settled-decision-conflicts.md#OQ-SDC1) and [`OQ-SDC2`](./tillr-settled-decision-conflicts.md#OQ-SDC2)); [conflict answer check](./tillr-conflict-answer-check.md) (`D-CA1`–`D-CA6`, built as `conflict-answer@v1`) governs verifying a designer's factual tree claims before the answer lands.
+- **Settled-decision bypass mechanics and conflict-answer verification.** When a filed request collides directly with a settled `D-*` or `OQ-*` record that the request did not cite, [settled-decision conflicts](./tillr-settled-decision-conflicts.md) (`D-SDC1`–`D-SDC6`) governs bypassing a wasted `design` turn (`DECISIONS:` and closed-index snapshotting are built; first-conflict bypass waits on [`OQ-SDC1`](./tillr-settled-decision-conflicts.md#OQ-SDC1) and [`OQ-SDC2`](./tillr-settled-decision-conflicts.md#OQ-SDC2)); [conflict answer check](../reference/tillr-conflict-answer-check.md) (`D-CA1`–`D-CA6`, built as `conflict-answer@v1`) governs verifying a designer's factual tree claims before the answer lands.
 - **Immutable history of superseded criterion rows.** The store schema for `criterion.supersede` is owned by [criterion repair](./criterion-repair.md); this document governs *who has authority* to order that amendment and how the conflict reaches them.
 
 ---
@@ -226,7 +226,7 @@ flowchart TD
 
 - **`plan` (or `design` on planner-less items per [`OQ-ECL5`](#OQ-ECL5)):** checks whether the conflict is resolvable within the settled design's invariants. If yes, amends the companion plan or item criteria and returns the item to `build`. If no — because every clean fix bends a design invariant or touches a policy — escalates upward with its sharper framing attached. No temporary fence or permission grant is ever issued ([`OQ-PR17`](../tillr/decision-provenance-review.md#decision-ledger)).
 - **`design`:** checks whether the conflict is technical/architectural (`authority: design`) or already answered by a dated owner ruling in `docs/`.
-  - If yes, amends the design/item block (checked before landing by the [conflict answer check](./tillr-conflict-answer-check.md) and the gate) or returns `NEXT-ACTOR: build` when the existing specification already stands as written (`designObjectionBuild` in [`tools/tillr-drain/drain/blocked.go`](../../tools/tillr-drain/drain/blocked.go)).
+  - If yes, amends the design/item block (checked before landing by the [conflict answer check](../reference/tillr-conflict-answer-check.md) and the gate) or returns `NEXT-ACTOR: build` when the existing specification already stands as written (`designObjectionBuild` in [`tools/tillr-drain/drain/blocked.go`](../../tools/tillr-drain/drain/blocked.go)).
   - If the conflict requires a new or amended `owner` ruling, `design` does **not** decide: it sharpens the trade-off, verifies both options against the codebase, and commits an open `<!-- vantage: question -->` in `docs/design/` (landing early on `main` under [`OQ-GP6`](./tillr-graph-is-the-path.md#OQ-GP6)) or objects with `NEXT-ACTOR: owner`. Thus `design` acts as **counsel preparing the brief**, never a bottleneck pretending to be the owner.
 - **`owner`:** reads the one-screen decision packet or Vantage question, picks an option or writes a dated ruling in own words, and triggers two effects: the held item resumes against the landed answer, and any implied standing policy is ratified in the ledger ([`OQ-ECL3`](#OQ-ECL3)).
 

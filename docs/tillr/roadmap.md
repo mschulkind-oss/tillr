@@ -326,7 +326,7 @@ person who did not need to be asked.
     path-serialization items proceed while its hot-file, gate-entry and overlap-notice rulings
     hold the rest.
 
-28. [A check on a designer's answer to a conflict](../design/tillr-conflict-answer-check.md): an
+28. [A check on a designer's answer to a conflict](../reference/tillr-conflict-answer-check.md): an
     answer that names a symbol or key the tree does not have is caught before it lands.
 
 29. [A probe for a closed backend](../design/tillr-closed-backend-probe.md): one failed run stops

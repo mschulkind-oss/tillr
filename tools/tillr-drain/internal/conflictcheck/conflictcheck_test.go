@@ -231,7 +231,7 @@ func TestFormatContradictionsIsDeterministic(t *testing.T) {
 }
 
 // TestConflictAnswerWorkflowShape pins the tracked conflict-answer@v1 workflow to
-// Section 4.1 of docs/design/tillr-conflict-answer-check.md.
+// Section 2.1 of docs/reference/tillr-conflict-answer-check.md.
 func TestConflictAnswerWorkflowShape(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile(findWorkflow(t))
