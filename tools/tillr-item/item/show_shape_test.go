@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -167,6 +168,59 @@ func TestShowIncludesNodeOutputsAndGraphCompletedReceipt(t *testing.T) {
 		}
 		if receipt.Landed || receipt.Reason != "no commit by design" || receipt.Record != "/tmp/graph-exit.json" || receipt.Attempt != 1 {
 			t.Errorf("graph_completed = %+v", receipt)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestShowReturnsStructuredBlockedOn(t *testing.T) {
+	s := syncStore(t)
+	exec(t, s, `INSERT INTO items(item_id,title,state,rank,design_doc,updated_at) VALUES ('item-show-blocked','Blocked','in-queue','k','docs/a.md',0)`)
+	root := scratch(t)
+	if err := os.MkdirAll(filepath.Join(root, "docs"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "docs/a.md"), []byte("# A\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	indexJSON := `{"index":{"documents":[{"path":"docs/a.md","questions":[` +
+		`{"id":"OQ-1","state":"blocked","title":"Blocked question","blockedOn":[` +
+		`{"kind":"target","raw":"./b.md#OQ-2","target":"docs/b.md","fragment":"OQ-2"},` +
+		`{"kind":"external","name":"owner-ready-to-run-a-round"}` +
+		`]}]}` +
+		`]}}`
+	source := vantage.Preloaded(root, vantage.ParseIndex([]byte(indexJSON), "fixture"))
+	err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		shown, err := item.ShowWithQuestions(r, "item-show-blocked", root, source)
+		if err != nil {
+			return err
+		}
+		var payload struct {
+			Questions []item.Question `json:"questions"`
+		}
+		if err := json.Unmarshal(shown.Payload, &payload); err != nil {
+			return err
+		}
+		if len(payload.Questions) != 1 || len(payload.Questions[0].BlockedOn) != 2 {
+			t.Fatalf("unexpected questions payload: %s", shown.Payload)
+		}
+		b0 := payload.Questions[0].BlockedOn[0]
+		if b0.Kind != "target" || b0.Target != "docs/b.md" || b0.Fragment != "OQ-2" || b0.Display != "docs/b.md#OQ-2" {
+			t.Fatalf("b0 = %+v, want target docs/b.md#OQ-2", b0)
+		}
+		b1 := payload.Questions[0].BlockedOn[1]
+		if b1.Kind != "external" || b1.Name != "owner-ready-to-run-a-round" || b1.Display != "owner-ready-to-run-a-round" {
+			t.Fatalf("b1 = %+v, want external owner-ready-to-run-a-round", b1)
+		}
+		text, err := item.FormatShowText(shown)
+		if err != nil {
+			return err
+		}
+		if !strings.Contains(text, "docs/b.md#OQ-2") || !strings.Contains(text, "owner-ready-to-run-a-round") {
+			t.Fatalf("FormatShowText missing Display() strings:\n%s", text)
 		}
 		return nil
 	})

@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-item/rollup"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
@@ -26,12 +27,12 @@ import (
 // rest is carried through so a reader of the payload sees the index's answer, not a summary
 // this face invented.
 type question struct {
-	QuestionID string   `json:"question_id"`
-	Text       string   `json:"text"`
-	State      string   `json:"state"`
-	Preference bool     `json:"preference,omitempty"`
-	Leaning    string   `json:"leaning,omitempty"`
-	BlockedOn  []string `json:"blocked_on,omitempty"`
+	QuestionID string                 `json:"question_id"`
+	Text       string                 `json:"text"`
+	State      string                 `json:"state"`
+	Preference bool                   `json:"preference,omitempty"`
+	Leaning    string                 `json:"leaning,omitempty"`
+	BlockedOn  []rollup.BlockerDetail `json:"blocked_on,omitempty"`
 }
 
 // The three document-level answers, kept apart on purpose. `questions-ok` is the tool's
@@ -144,11 +145,17 @@ func readQuestions(source vantage.QuestionSource, doc string, excluded ...string
 
 // questionOf spells one index question in the board's payload.
 func questionOf(q vantage.Question) question {
-	var blockedOn []string
+	var blockedOn []rollup.BlockerDetail
 	if len(q.BlockedOn) > 0 {
-		blockedOn = make([]string, 0, len(q.BlockedOn))
+		blockedOn = make([]rollup.BlockerDetail, 0, len(q.BlockedOn))
 		for _, b := range q.BlockedOn {
-			blockedOn = append(blockedOn, b.Display())
+			blockedOn = append(blockedOn, rollup.BlockerDetail{
+				Kind:     string(b.Kind),
+				Target:   b.Target,
+				Fragment: b.Fragment,
+				Name:     b.Name,
+				Display:  b.Display(),
+			})
 		}
 	}
 	return question{
@@ -191,12 +198,13 @@ func openQuestionCount(answer questionAnswer) *int {
 // reason for holding the item, so the list, the rail and the header can be read against one
 // another rather than believed separately.
 type questionItem struct {
-	ItemID         string     `json:"item_id"`
-	Title          string     `json:"title"`
-	State          string     `json:"state"`
-	DesignDoc      string     `json:"design_doc"`
-	Questions      []question `json:"questions"`
-	QuestionsState string     `json:"questions_state"`
+	ItemID            string                    `json:"item_id"`
+	Title             string                    `json:"title"`
+	State             string                    `json:"state"`
+	DesignDoc         string                    `json:"design_doc"`
+	Questions         []question                `json:"questions"`
+	QuestionsState    string                    `json:"questions_state"`
+	DependencyNotices []rollup.DependencyNotice `json:"dependency_notices,omitempty"`
 	// Hold is the loop's latest question-hold reason for the item, or empty when its latest
 	// decision was something else. An item in the list with an empty Hold is one whose
 	// question opened after the planner's last tick: the list is the index's, and the
@@ -220,10 +228,11 @@ type questionsCounts struct {
 // source can give, kept apart from the list because neither is "no questions": one is an
 // index that could not be read, the other a document the tree does not hold.
 type questionsData struct {
-	Items   []questionItem  `json:"items"`
-	Unknown []questionItem  `json:"unknown"`
-	Missing []questionItem  `json:"missing"`
-	Counts  questionsCounts `json:"counts"`
+	Items             []questionItem            `json:"items"`
+	Unknown           []questionItem            `json:"unknown"`
+	Missing           []questionItem            `json:"missing"`
+	Counts            questionsCounts           `json:"counts"`
+	DependencyNotices []rollup.DependencyNotice `json:"dependency_notices,omitempty"`
 	// State is questions-ok when the index answered, and questions-unknown when it did not.
 	// An empty list under questions-unknown is not a finished design.
 	State string `json:"state"`
@@ -245,12 +254,17 @@ func (s *server) questionsPayload(r *store.Reader, req *http.Request) (any, *api
 	})
 	dispatches, _ := readAllDispatches(r)
 	holds := questionHolds(dispatches)
+	noticesByDoc, allNotices, err := readUnacknowledgedDependencyNotices(r)
+	if err != nil {
+		return nil, unreadable(err)
+	}
 	source := s.vantage.source(req.Context())
 	out := questionsData{
-		Items:   []questionItem{},
-		Unknown: []questionItem{},
-		Missing: []questionItem{},
-		State:   questionsOK,
+		Items:             []questionItem{},
+		Unknown:           []questionItem{},
+		Missing:           []questionItem{},
+		DependencyNotices: allNotices,
+		State:             questionsOK,
 	}
 	for _, it := range items {
 		if it.DesignDoc == "" {
@@ -258,6 +272,9 @@ func (s *server) questionsPayload(r *store.Reader, req *http.Request) (any, *api
 		}
 		answer := readQuestions(source, it.DesignDoc)
 		entry := questionItemOf(it, answer, holds[it.ItemID], questionLinkPath(s.root, it.DesignDoc))
+		if len(noticesByDoc[it.DesignDoc]) > 0 {
+			entry.DependencyNotices = noticesByDoc[it.DesignDoc]
+		}
 		switch answer.State {
 		case questionsOK:
 			if len(answer.Questions) == 0 {
@@ -327,9 +344,42 @@ func questionLinkPath(root, doc string) string {
 // the store's own machinery. The loop writes one of these as a decision's reason, and the
 // board reads that reason back instead of re-running the index on every snapshot.
 var questionHold = map[string]bool{
-	"question-open":      true,
-	"questions-unknown":  true,
-	"design-doc-missing": true,
+	"question-open":             true,
+	"question-blocked":          true,
+	"question-blocked-external": true,
+	"dependency-cycle":          true,
+	"dependency-target-missing": true,
+	"questions-unknown":         true,
+	"design-doc-missing":        true,
+}
+
+func readUnacknowledgedDependencyNotices(r *store.Reader) (map[string][]rollup.DependencyNotice, []rollup.DependencyNotice, error) {
+	rows, err := r.Query(`
+		SELECT notice_id, dependent_doc, dependency_doc, trunk_sha, old_blob, new_blob, summary, created_at, delivered_run_id, acknowledged_at
+		FROM document_change_notices
+		WHERE acknowledged_at = ''
+		ORDER BY created_at, notice_id`)
+	if err != nil {
+		if isMissingTable(err) {
+			return nil, nil, nil
+		}
+		return nil, nil, err
+	}
+	defer rows.Close()
+	var all []rollup.DependencyNotice
+	byDoc := map[string][]rollup.DependencyNotice{}
+	for rows.Next() {
+		var n rollup.DependencyNotice
+		if err := rows.Scan(&n.NoticeID, &n.DependentDoc, &n.DependencyDoc, &n.TrunkSHA, &n.OldBlob, &n.NewBlob, &n.Summary, &n.CreatedAt, &n.DeliveredRunID, &n.AcknowledgedAt); err != nil {
+			return nil, nil, err
+		}
+		all = append(all, n)
+		byDoc[n.DependentDoc] = append(byDoc[n.DependentDoc], n)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	return byDoc, all, nil
 }
 
 // questionHolds answers each item's latest question hold, from the loop's decisions oldest

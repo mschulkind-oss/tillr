@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/shadowpartition"
+	"github.com/mschulkind-oss/tillr-item/rollup"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
@@ -38,8 +39,10 @@ type storeDomain struct {
 	// snapshot's are one arithmetic (design §5.6).
 	history *dispatchHistory
 	// calls is every landing call the store records, derived from its call.* events.
-	calls     []landingCallView
-	partition shadowpartition.Partition
+	calls        []landingCallView
+	partition    shadowpartition.Partition
+	notices      []rollup.DependencyNotice
+	noticesByDoc map[string][]rollup.DependencyNotice
 }
 
 // readStoreDomain reads every row status assembles from. A table a store does not carry
@@ -71,6 +74,11 @@ func readStoreDomainIn(r *store.Reader, loopDir string) (*storeDomain, error) {
 	}
 	if d.waits, err = readRecordedWaits(r); err != nil && !isMissingTable(err) {
 		return nil, err
+	}
+	if byDoc, all, nErr := readUnacknowledgedDependencyNotices(r); nErr != nil {
+		return nil, nErr
+	} else {
+		d.noticesByDoc, d.notices = byDoc, all
 	}
 	if rows, err := r.Query(`SELECT item_id, criterion_id, text, state FROM item_criteria ORDER BY item_id, criterion_id`); err == nil {
 		for rows.Next() {
@@ -307,7 +315,15 @@ func (v view) assembleStoreSubject(itemID string, source vantage.QuestionSource)
 // decorateQuestionRollups adds each companion task's open questions and each design item's
 // roll-up to the item records a status report carries.
 func (d *storeDomain) decorateQuestionRollups(source vantage.QuestionSource, records ...*itemRecord) {
-	if d == nil || len(d.waits) == 0 {
+	if d == nil {
+		return
+	}
+	for _, rec := range records {
+		if rec != nil && rec.DesignDoc != "" && len(d.noticesByDoc[rec.DesignDoc]) > 0 {
+			rec.DependencyNotices = d.noticesByDoc[rec.DesignDoc]
+		}
+	}
+	if len(d.waits) == 0 {
 		return
 	}
 	rollups := buildQuestionRollups(d.items, d.waits, source)

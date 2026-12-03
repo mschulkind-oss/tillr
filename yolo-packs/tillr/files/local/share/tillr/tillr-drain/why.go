@@ -216,6 +216,13 @@ func whyFace(args []string) int {
 					if answer.QuestionsIndexLine != "" {
 						fmt.Println(answer.QuestionsIndexLine)
 					}
+					for _, n := range row.DependencyNotices {
+						shortSHA := n.TrunkSHA
+						if len(shortSHA) > 7 {
+							shortSHA = shortSHA[:7]
+						}
+						fmt.Printf("notice: dependency %s changed at %s\n", n.DependencyDoc, shortSHA)
+					}
 				}
 				return record.ExitOK
 			}
@@ -234,6 +241,17 @@ func whyFace(args []string) int {
 		for _, row := range answer.Rows {
 			if _, err = fmt.Fprintf(os.Stdout, "%s\t%s\t%s\t%s\t%s\n", whyPlace(row.Place), whyRowLabel(row), row.Position, row.TableReason(), row.Mover); err != nil {
 				break
+			}
+		}
+		if err == nil {
+			for _, n := range answer.DependencyNotices {
+				shortSHA := n.TrunkSHA
+				if len(shortSHA) > 7 {
+					shortSHA = shortSHA[:7]
+				}
+				if _, err = fmt.Fprintf(os.Stdout, "notice: dependency %s changed at %s\n", n.DependencyDoc, shortSHA); err != nil {
+					break
+				}
 			}
 		}
 		if err == nil {

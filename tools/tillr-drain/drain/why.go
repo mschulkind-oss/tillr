@@ -19,6 +19,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-drain/internal/depgraph"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdalert"
 	"github.com/mschulkind-oss/tillr-drain/internal/noorderedwork"
 	"github.com/mschulkind-oss/tillr-drain/internal/readystephold"
@@ -126,8 +127,12 @@ type WhyRow struct {
 	DeferredOrigin   *item.DeferralOrigin     `json:"deferred_origin,omitempty"`
 	// QuestionHolds names every open question a held task waits on, with each question's
 	// title and the planner's dependency reason; Rollup counts a partly built design's tasks.
-	QuestionHolds []rollup.Question `json:"question_holds,omitempty"`
-	Rollup        *rollup.Design    `json:"rollup,omitempty"`
+	QuestionHolds     []rollup.Question           `json:"question_holds,omitempty"`
+	BlockedOn         []rollup.BlockerDetail      `json:"blocked_on,omitempty"`
+	CyclePath         []string                    `json:"cycle_path,omitempty"`
+	MissingTarget     string                      `json:"missing_target,omitempty"`
+	DependencyNotices []item.DocumentChangeNotice `json:"dependency_notices,omitempty"`
+	Rollup            *rollup.Design              `json:"rollup,omitempty"`
 	// Spend is what the item's runs have spent: totals plus the parent and child shares and
 	// the parent sessions' read and non-check shell call counts. Absent when the item has
 	// no run.
@@ -192,7 +197,8 @@ type WhyAnswer struct {
 	QuestionsIndexLine string `json:"questions_index_line,omitempty"`
 	// NoOrderedWork is set when all lanes are idle and no ready ordered work remains
 	// (OQ-OD2 Option A), summarizing the open questions and owner holds blocking progress.
-	NoOrderedWork *NoOrderedWorkStatus `json:"no_ordered_work,omitempty"`
+	NoOrderedWork     *NoOrderedWorkStatus        `json:"no_ordered_work,omitempty"`
+	DependencyNotices []item.DocumentChangeNotice `json:"dependency_notices,omitempty"`
 }
 
 // Why runs Plan once, in the caller's pinned read transaction. Capacity is consumed
@@ -248,6 +254,14 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 		return answer, readFailure(err)
 	}
 	spends, err := runhistory.ReadItemSpends(r, openItemIDs)
+	if err != nil {
+		return answer, readFailure(err)
+	}
+	noticesByDoc, allNotices, err := readUnacknowledgedDependencyNotices(r)
+	if err != nil {
+		return answer, readFailure(err)
+	}
+	answer.DependencyNotices = allNotices
 	if err != nil {
 		return answer, err
 	}
@@ -1573,8 +1587,11 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 		if len(linkedAlerts) > 0 {
 			row.LinkedAlerts = linkedAlerts
 		}
-		if err := applyQuestionHolds(r, questions, it, d, &row); err != nil {
+		if err := applyQuestionHolds(r, tick.Root, questions, it, d, &row); err != nil {
 			return answer, readFailure(err)
+		}
+		if it.DesignDoc != "" && len(noticesByDoc[it.DesignDoc]) > 0 {
+			row.DependencyNotices = noticesByDoc[it.DesignDoc]
 		}
 		row.StatusBucket = part.Of(it.ItemID)
 		if row.StatusBucket == statepartition.BucketInvalid {
@@ -2784,17 +2801,76 @@ func decorateForkHolds(answer *WhyAnswer, items []itemRow, works map[string]*pen
 
 // applyQuestionHolds names the exact questions a task waits on, not only the first, and
 // rolls a partly built design's tasks up on its own item (Section 5.2 of the per-step
-// question holds design). Other rows are left as they are.
-func applyQuestionHolds(r *store.Reader, questions QuestionSource, it itemRow, d Decision, row *WhyRow) error {
-	if d.Action != ActionHold {
+// question holds design). It also populates structured blocker chains, cycle paths, and
+// missing targets for D-DDQ5. Other rows are left as they are.
+func applyQuestionHolds(r *store.Reader, root string, questions QuestionSource, it itemRow, d Decision, row *WhyRow) error {
+	if d.Action != ActionHold && d.Reason != ReasonDependencyTargetMissing {
 		return nil
 	}
 	switch {
+	case d.Reason == ReasonQuestionBlocked || d.Reason == ReasonQuestionBlockedExternal || d.Reason == ReasonDependencyCycle || d.Reason == ReasonDependencyTargetMissing:
+		if questions == nil {
+			return nil
+		}
+		resolver := depgraph.NewResolver(root, depgraph.SourceFromQuestionSource(questions))
+		var res depgraph.Result
+		var err error
+		if !isDesignItemRow(it) && it.QuestionWaits != nil && len(it.QuestionWaits.Refs) > 0 {
+			var activeRefs []depgraph.QuestionRefInput
+			for _, ref := range it.QuestionWaits.Refs {
+				if ref.QuestionID != "" {
+					activeRefs = append(activeRefs, depgraph.QuestionRefInput{
+						DocPath:    ref.DocPath,
+						QuestionID: ref.QuestionID,
+					})
+				}
+			}
+			if len(activeRefs) > 0 {
+				res, err = resolver.EvaluateRefs(activeRefs)
+			}
+		} else if it.DesignDoc != "" {
+			res, err = resolver.EvaluateDocument(it.DesignDoc, nil)
+		}
+		if err != nil || res.Reason == "" {
+			return err
+		}
+		row.Why = res.Reason + ": " + res.Why
+		row.tableReason = row.Why
+		row.Mover = res.Mover
+		row.CyclePath = res.CyclePath
+		row.MissingTarget = res.MissingTarget
+		switch res.Reason {
+		case ReasonQuestionBlocked:
+			row.WaitingOn = append([]string(nil), res.TargetChain...)
+			for _, ext := range res.ExternalNames {
+				row.WaitingOn = append(row.WaitingOn, "external: "+ext)
+			}
+		case ReasonQuestionBlockedExternal:
+			row.WaitingOn = append([]string(nil), res.ExternalNames...)
+		case ReasonDependencyCycle:
+			row.WaitingOn = append([]string(nil), res.CyclePath...)
+		case ReasonDependencyTargetMissing:
+			if res.MissingTarget != "" {
+				row.WaitingOn = []string{res.MissingTarget}
+			}
+		}
+		if len(res.QuestionRefs) > 0 {
+			holds := questionwhy.Holds(questions, res.QuestionRefs, it.QuestionWaits)
+			for i := range holds {
+				holds[i].CyclePath = res.CyclePath
+				holds[i].MissingTarget = res.MissingTarget
+				row.BlockedOn = append(row.BlockedOn, holds[i].BlockedOn...)
+			}
+			row.QuestionHolds = holds
+		}
 	case d.Reason == ReasonQuestionOpen && len(d.QuestionRefs) > 0 && !isDesignItemRow(it):
 		holds := questionwhy.Holds(questions, d.QuestionRefs, it.QuestionWaits)
 		waitingOn, why, mover := questionwhy.Task(holds)
 		row.QuestionHolds, row.WaitingOn, row.Mover = holds, waitingOn, mover
 		row.Why = ReasonQuestionOpen + ": " + why
+		for _, h := range holds {
+			row.BlockedOn = append(row.BlockedOn, h.BlockedOn...)
+		}
 	case (d.Reason == ReasonQuestionOpen || d.Reason == ReasonWaitsOnPieces) && isDesignItemRow(it) && it.DesignDoc != "":
 		design, err := questionwhy.ReadRollup(r, questions, it.DesignDoc)
 		if err != nil || design.Total == 0 {
@@ -2826,6 +2902,25 @@ func applyQuestionHolds(r *store.Reader, questions QuestionSource, it itemRow, d
 		}
 	}
 	return nil
+}
+
+func readUnacknowledgedDependencyNotices(r *store.Reader) (map[string][]item.DocumentChangeNotice, []item.DocumentChangeNotice, error) {
+	var present int
+	if err := r.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name='document_change_notices'`).Scan(&present); err != nil {
+		return nil, nil, err
+	}
+	if present == 0 {
+		return nil, nil, nil
+	}
+	all, err := item.AllUnacknowledgedNotices(r)
+	if err != nil {
+		return nil, nil, err
+	}
+	byDoc := map[string][]item.DocumentChangeNotice{}
+	for _, n := range all {
+		byDoc[n.DependentDoc] = append(byDoc[n.DependentDoc], n)
+	}
+	return byDoc, all, nil
 }
 
 func isLoopWideHold(reason string) bool {

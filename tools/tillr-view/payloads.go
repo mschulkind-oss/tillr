@@ -47,8 +47,9 @@ type itemRecord struct {
 	// QuestionRefs are the open questions a companion task waits on (title and dependency
 	// reason included), and Rollup is the landed / draining / waiting count on a design's
 	// own item; both come from the recorded waits and the question index, never the record.
-	QuestionRefs []rollup.Question `json:"question_refs,omitempty"`
-	Rollup       *rollup.Design    `json:"rollup,omitempty"`
+	QuestionRefs      []rollup.Question         `json:"question_refs,omitempty"`
+	DependencyNotices []rollup.DependencyNotice `json:"dependency_notices,omitempty"`
+	Rollup            *rollup.Design            `json:"rollup,omitempty"`
 }
 
 // criterion is one acceptance criterion of an item.

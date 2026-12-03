@@ -93,6 +93,26 @@ func statusText(p statusPayload) string {
 	fmt.Fprintf(&b, "candidates: %d\nruns: %d\n", len(p.Candidates), len(p.Runs))
 	if p.QuestionsState != "" {
 		fmt.Fprintf(&b, "questions: %s (%d)\n", p.QuestionsState, len(p.Questions))
+		for _, q := range p.Questions {
+			if len(q.BlockedOn) > 0 {
+				displays := make([]string, 0, len(q.BlockedOn))
+				for _, blk := range q.BlockedOn {
+					if blk.Display != "" {
+						displays = append(displays, blk.Display)
+					}
+				}
+				if len(displays) > 0 {
+					fmt.Fprintf(&b, "  %s blocked on: %s\n", q.QuestionID, strings.Join(displays, ", "))
+				}
+			}
+		}
+	}
+	for _, n := range p.DependencyNotices {
+		shortSHA := n.TrunkSHA
+		if len(shortSHA) > 7 {
+			shortSHA = shortSHA[:7]
+		}
+		fmt.Fprintf(&b, "notice: dependency %s changed at %s\n", n.DependencyDoc, shortSHA)
 	}
 	if line := p.Push.text(); line != "" {
 		fmt.Fprintln(&b, line)

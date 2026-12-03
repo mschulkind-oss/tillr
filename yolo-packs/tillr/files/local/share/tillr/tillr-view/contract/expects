@@ -145,6 +145,8 @@ item-symbol itemmeta StateLanded
 item-symbol itemmeta StateResolvedElsewhere
 item-symbol requestmeta Filer
 item-symbol requestmeta Words
+item-symbol rollup BlockerDetail
+item-symbol rollup DependencyNotice
 item-symbol rollup Design
 item-symbol rollup Item
 item-symbol rollup Question

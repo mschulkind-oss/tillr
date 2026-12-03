@@ -42,6 +42,17 @@ func Holds(src openquestions.Source, refs []string, waits *item.QuestionWaits) [
 				if q.ID == id && strings.TrimSpace(q.Title) != "" {
 					hold.Title = strings.TrimSpace(q.Title)
 				}
+				if q.ID == id && len(q.BlockedOn) > 0 {
+					for _, b := range q.BlockedOn {
+						hold.BlockedOn = append(hold.BlockedOn, rollup.BlockerDetail{
+							Kind:     string(b.Kind),
+							Target:   b.Target,
+							Fragment: b.Fragment,
+							Name:     b.Name,
+							Display:  b.Display(),
+						})
+					}
+				}
 			}
 		}
 		out = append(out, hold)

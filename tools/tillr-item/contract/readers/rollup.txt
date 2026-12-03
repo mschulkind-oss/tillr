@@ -1,3 +1,5 @@
+BlockerDetail
+DependencyNotice
 Design
 Item
 Question

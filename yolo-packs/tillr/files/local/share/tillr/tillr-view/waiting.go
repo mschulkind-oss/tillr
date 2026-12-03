@@ -70,6 +70,10 @@ type waitingRow struct {
 	// its title and the planner's dependency reason (docs/design/tillr-per-step-question-holds.md
 	// Section 5.1). Rollup is the landed / draining / waiting count on a design's own item.
 	QuestionRefs         []rollup.Question         `json:"question_refs,omitempty"`
+	BlockedOn            []rollup.BlockerDetail    `json:"blocked_on,omitempty"`
+	CyclePath            []string                  `json:"cycle_path,omitempty"`
+	MissingTarget        string                    `json:"missing_target,omitempty"`
+	DependencyNotices    []rollup.DependencyNotice `json:"dependency_notices,omitempty"`
 	Rollup               *rollup.Design            `json:"rollup,omitempty"`
 	ReadyStepHold        *readyStepHoldView        `json:"ready_step_hold,omitempty"`
 	ReadyStepTransitions []readyStepTransitionView `json:"ready_step_transitions,omitempty"`
@@ -157,6 +161,9 @@ func waitingFace(args []string) (record.Envelope, int) {
 					return e
 				}
 				decorateWaitingRollups(rows, rollups)
+				if e := attachWaitingDependencyNotices(r, rows); e != nil {
+					return e
+				}
 				extra, e := waitingCommentIntake(r)
 				if e != nil {
 					return e
@@ -363,7 +370,42 @@ func assembleWaitingAt(r *store.Reader, questions vantage.QuestionSource, storeP
 		return nil, err
 	}
 	decorateWaitingRollups(rows, rollups)
+	if err := attachWaitingDependencyNotices(r, rows); err != nil {
+		return nil, err
+	}
 	return rows, nil
+}
+
+func attachWaitingDependencyNotices(r *store.Reader, rows []waitingRow) error {
+	noticesByDoc, _, err := readUnacknowledgedDependencyNotices(r)
+	if err != nil {
+		return err
+	}
+	if len(noticesByDoc) == 0 {
+		return nil
+	}
+	items, err := readItems(r)
+	if err != nil && !isMissingTable(err) {
+		return err
+	}
+	docByItem := map[string]string{}
+	for _, it := range items {
+		if it.DesignDoc != "" {
+			docByItem[it.ItemID] = it.DesignDoc
+		}
+	}
+	for i := range rows {
+		doc := rows[i].Document
+		if doc == "" {
+			doc = docByItem[rows[i].ItemID]
+		}
+		if doc != "" && len(rows[i].DependencyNotices) == 0 {
+			if notices := noticesByDoc[doc]; len(notices) > 0 {
+				rows[i].DependencyNotices = notices
+			}
+		}
+	}
+	return nil
 }
 
 func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, storePath string, now time.Time) ([]waitingRow, error) {
@@ -604,8 +646,36 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 				if answer.State == questionsOK && len(answer.Questions) > 0 {
 					row.Mover = "owner; answer " + item.DesignDoc + "#" + answer.Questions[0].QuestionID
 					row.Why += ": " + answer.Questions[0].Text
+					row.BlockedOn = answer.Questions[0].BlockedOn
 				} else if answer.State != "" && answer.State != questionsOK {
 					row.Mover = answer.State
+				}
+			}
+			if last.Reason == "question-blocked" || last.Reason == "question-blocked-external" || last.Reason == "dependency-cycle" || last.Reason == "dependency-target-missing" {
+				if deferredBy != "" {
+					row.Why += ": " + deferredBy
+					switch last.Reason {
+					case "dependency-cycle":
+						for _, part := range strings.Split(deferredBy, " -> ") {
+							if p := strings.TrimSpace(part); p != "" {
+								row.CyclePath = append(row.CyclePath, p)
+							}
+						}
+					case "dependency-target-missing":
+						if _, target, ok := strings.Cut(deferredBy, " -> "); ok {
+							row.MissingTarget = strings.TrimSpace(target)
+						} else {
+							row.MissingTarget = deferredBy
+						}
+					}
+				}
+				if item.DesignDoc != "" {
+					answer := readQuestions(questions, item.DesignDoc)
+					if answer.State == questionsOK && len(answer.Questions) > 0 {
+						for _, q := range answer.Questions {
+							row.BlockedOn = append(row.BlockedOn, q.BlockedOn...)
+						}
+					}
 				}
 			}
 			if last.Reason == "blocked" {
@@ -1591,6 +1661,13 @@ func printWaitingWithQuiet(w io.Writer, rows []waitingRow, quiet waitingQuietSta
 		why := row.Why
 		for _, change := range row.GraphChanges {
 			why += "; " + change
+		}
+		for _, n := range row.DependencyNotices {
+			shortSHA := n.TrunkSHA
+			if len(shortSHA) > 7 {
+				shortSHA = shortSHA[:7]
+			}
+			why += fmt.Sprintf("; notice: dependency %s changed at %s", n.DependencyDoc, shortSHA)
 		}
 		if row.Waited != "" {
 			why += " (waited " + row.Waited + ")"

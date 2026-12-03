@@ -169,8 +169,21 @@ func ShowWithQuestions(r *store.Reader, id, root string, source vantage.Question
 			payload.Questions = []Question{}
 			for _, question := range answer.Questions {
 				if question.State != vantage.QuestionAnswered {
+					var blockedOn []Blocker
+					for _, b := range question.BlockedOn {
+						blockedOn = append(blockedOn, Blocker{
+							Kind:     string(b.Kind),
+							Target:   b.Target,
+							Fragment: b.Fragment,
+							Name:     b.Name,
+							Display:  b.Display(),
+						})
+					}
 					payload.Questions = append(payload.Questions, Question{
-						QuestionID: question.ID, Text: question.Title, State: question.State,
+						QuestionID: question.ID,
+						Text:       question.Title,
+						State:      question.State,
+						BlockedOn:  blockedOn,
 					})
 				}
 			}
@@ -244,6 +257,19 @@ func ShowWithQuestions(r *store.Reader, id, root string, source vantage.Question
 			return record.Envelope{}, err
 		}
 		fields["graph_completed"] = rawReceipt
+	}
+	if payload.DesignDoc != "" {
+		notices, err := readUnacknowledgedNoticesIfPresent(r, payload.DesignDoc)
+		if err != nil {
+			return record.Envelope{}, err
+		}
+		if len(notices) > 0 {
+			rawNotices, err := json.Marshal(notices)
+			if err != nil {
+				return record.Envelope{}, err
+			}
+			fields["dependency_notices"] = rawNotices
+		}
 	}
 	return envelopeOf(RecordKind, "item-"+id, env.CreatedAt, fields)
 }
@@ -651,25 +677,38 @@ func readEdges(r *store.Reader, id string) ([]string, []string, error) {
 	return blockedBy, after, nil
 }
 
+func readUnacknowledgedNoticesIfPresent(r *store.Reader, dependentDoc string) ([]DocumentChangeNotice, error) {
+	var present int
+	if err := r.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name='document_change_notices'`).Scan(&present); err != nil {
+		return nil, Internalf("checking document_change_notices: %v", err)
+	}
+	if present == 0 {
+		return nil, nil
+	}
+	return UnacknowledgedNotices(r, dependentDoc)
+}
+
 // FormatShowText formats an item.record envelope as human-readable text, naming the
 // intake door in words alongside the stored fields.
 func FormatShowText(env record.Envelope) (string, error) {
 	var payload struct {
-		ItemID           string      `json:"item_id"`
-		Title            string      `json:"title"`
-		State            string      `json:"state"`
-		IntakeSource     string      `json:"intake_source"`
-		Place            int         `json:"place"`
-		Seat             string      `json:"seat"`
-		Workflow         string      `json:"workflow"`
-		SelectedWorkflow string      `json:"selected_workflow"`
-		DesignDoc        string      `json:"design_doc"`
-		BodyRef          string      `json:"body_ref"`
-		FiledBy          string      `json:"filed_by"`
-		BlockedBy        []string    `json:"blocked_by"`
-		After            []string    `json:"after"`
-		UpdatedAt        string      `json:"updated_at"`
-		Criteria         []criterion `json:"criteria"`
+		ItemID            string                 `json:"item_id"`
+		Title             string                 `json:"title"`
+		State             string                 `json:"state"`
+		IntakeSource      string                 `json:"intake_source"`
+		Place             int                    `json:"place"`
+		Seat              string                 `json:"seat"`
+		Workflow          string                 `json:"workflow"`
+		SelectedWorkflow  string                 `json:"selected_workflow"`
+		DesignDoc         string                 `json:"design_doc"`
+		BodyRef           string                 `json:"body_ref"`
+		FiledBy           string                 `json:"filed_by"`
+		BlockedBy         []string               `json:"blocked_by"`
+		After             []string               `json:"after"`
+		UpdatedAt         string                 `json:"updated_at"`
+		Criteria          []criterion            `json:"criteria"`
+		Questions         []Question             `json:"questions"`
+		DependencyNotices []DocumentChangeNotice `json:"dependency_notices"`
 	}
 	if err := json.Unmarshal(env.Payload, &payload); err != nil {
 		return "", Internalf("decoding item record: %v", err)
@@ -712,6 +751,31 @@ func FormatShowText(env record.Envelope) (string, error) {
 		for _, c := range payload.Criteria {
 			fmt.Fprintf(&b, "  - %s [%s]: %s\n", c.CriterionID, c.State, c.Text)
 		}
+	}
+	if len(payload.Questions) > 0 {
+		b.WriteString("Questions:\n")
+		for _, q := range payload.Questions {
+			line := fmt.Sprintf("  - %s [%s]: %s", q.QuestionID, q.State, q.Text)
+			if len(q.BlockedOn) > 0 {
+				displays := make([]string, 0, len(q.BlockedOn))
+				for _, blk := range q.BlockedOn {
+					if blk.Display != "" {
+						displays = append(displays, blk.Display)
+					}
+				}
+				if len(displays) > 0 {
+					line += " (blocked on: " + strings.Join(displays, ", ") + ")"
+				}
+			}
+			b.WriteString(line + "\n")
+		}
+	}
+	for _, n := range payload.DependencyNotices {
+		shortSHA := n.TrunkSHA
+		if len(shortSHA) > 7 {
+			shortSHA = shortSHA[:7]
+		}
+		fmt.Fprintf(&b, "Notice: dependency %s changed at %s\n", n.DependencyDoc, shortSHA)
 	}
 	if payload.UpdatedAt != "" {
 		fmt.Fprintf(&b, "Updated: %s\n", payload.UpdatedAt)

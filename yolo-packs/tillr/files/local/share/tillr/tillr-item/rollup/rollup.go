@@ -20,13 +20,42 @@ type Item struct {
 	DesignDoc string
 }
 
+// BlockerDetail is the structured representation of a vantage.Blocker preserved across
+// CLI and HTTP faces (docs/design/tillr-document-dependencies-and-question-blockers.md D-DDQ1).
+type BlockerDetail struct {
+	Kind     string `json:"kind"`
+	Target   string `json:"target,omitempty"`
+	Fragment string `json:"fragment,omitempty"`
+	Name     string `json:"name,omitempty"`
+	Display  string `json:"display"`
+}
+
+// DependencyNotice is one advisory notice recorded when a whole-document
+// dependency changes substantively on trunk (D-DDQ3, D-DDQ5).
+type DependencyNotice struct {
+	NoticeID       string `json:"notice_id"`
+	DependentDoc   string `json:"dependent_doc"`
+	DependencyDoc  string `json:"dependency_doc"`
+	TrunkSHA       string `json:"trunk_sha"`
+	OldBlob        string `json:"old_blob"`
+	NewBlob        string `json:"new_blob"`
+	Summary        string `json:"summary"`
+	CreatedAt      string `json:"created_at"`
+	DeliveredRunID string `json:"delivered_run_id,omitempty"`
+	AcknowledgedAt string `json:"acknowledged_at,omitempty"`
+}
+
 // Question is one open question a task waits on: its canonical `<doc>#<id>`
-// reference, the question's title from Vantage's index (empty when unknown) and the
-// planner's one-clause reason the task depends on it (empty when none was recorded).
+// reference, the question's title from Vantage's index (empty when unknown), the
+// planner's one-clause reason the task depends on it (empty when none was recorded),
+// and any structured blockers or dependency diagnostics.
 type Question struct {
-	Ref    string `json:"ref"`
-	Title  string `json:"title,omitempty"`
-	Reason string `json:"reason,omitempty"`
+	Ref           string          `json:"ref"`
+	Title         string          `json:"title,omitempty"`
+	Reason        string          `json:"reason,omitempty"`
+	BlockedOn     []BlockerDetail `json:"blocked_on,omitempty"`
+	CyclePath     []string        `json:"cycle_path,omitempty"`
+	MissingTarget string          `json:"missing_target,omitempty"`
 }
 
 // Task is one companion task of a design with the open questions it waits on.

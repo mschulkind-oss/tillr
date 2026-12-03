@@ -7,6 +7,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-item/rollup"
 
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/vantage"
@@ -100,7 +101,8 @@ type statusPayload struct {
 	HandActions map[string]int `json:"hand_actions,omitempty"`
 	// NoOrderedWork is set on a store-backed board report when no ready ordered work
 	// remains (OQ-OD2 Option A), surfacing blocking open questions and owner holds.
-	NoOrderedWork *noOrderedWorkStatus `json:"no_ordered_work,omitempty"`
+	NoOrderedWork     *noOrderedWorkStatus      `json:"no_ordered_work,omitempty"`
+	DependencyNotices []rollup.DependencyNotice `json:"dependency_notices,omitempty"`
 }
 
 type noOrderedWorkBlocker struct {
@@ -219,6 +221,7 @@ func assemble(v view, subject *record.Subject, source vantage.QuestionSource) (s
 			counts := v.domain.boardCounts()
 			p.Counts = &counts
 			p.NoOrderedWork = v.domain.noOrderedWork(&counts, p.Items)
+			p.DependencyNotices = v.domain.notices
 		}
 		return p, record.ExitOK
 	}
@@ -255,6 +258,9 @@ func assemble(v view, subject *record.Subject, source vantage.QuestionSource) (s
 		p.LandingCalls = callsForItem(v.domain.calls, subject.ID)
 		parked := parkedOnCall(p.LandingCalls)
 		p.ParkedOnCall = &parked
+		if p.Item != nil && p.Item.DesignDoc != "" {
+			p.DependencyNotices = v.domain.noticesByDoc[p.Item.DesignDoc]
+		}
 	}
 	return p, record.ExitOK
 }
