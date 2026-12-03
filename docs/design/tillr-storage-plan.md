@@ -11,8 +11,8 @@ summary: "Companion implementation plan for docs/design/tillr-storage.md. Tasks 
 # The item graph's record is a log per item, written by one process — implementation plan
 
 **Design:** [`tillr-storage.md`](./tillr-storage.md)
-**Design stamped at:** `687e842aafae65cd8dd0d58639d934af3714f84e`
-**Tree surveyed at:** `145af3e43e19` (2026-12-03)
+**Design stamped at:** `b6739b3b3213463c54d5172361d29544e28ec31f`
+**Tree surveyed at:** `4e08b1eb81f5` (2026-12-03)
 
 The task cuts, package boundaries, and engineering mechanisms below implement the designer's decisions [`D-TS1`](./tillr-storage.md#D-TS1) to [`D-TS10`](./tillr-storage.md#D-TS10) and [`OQ-TS2`](./tillr-storage.md#OQ-TS2) in [`tillr-storage.md`](./tillr-storage.md) (**not** owner rulings; the owner may overturn any of them). Tasks `t1` through `t4` have landed on `main`; [`OQ-TS1`](./tillr-storage.md#OQ-TS1) is now open for the owner's ruling using [`tillr-storage-trials.md`](../reference/tillr-storage-trials.md), and [`OQ-TS3`](./tillr-storage.md#OQ-TS3) remains blocked on [`OQ-TS1`](./tillr-storage.md#OQ-TS1).
 
