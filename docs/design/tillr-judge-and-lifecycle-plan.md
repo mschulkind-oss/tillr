@@ -2,22 +2,22 @@
 title: "The Item Judge and Lifecycle in Tillr — implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-02
+updated: 2026-12-03
 planning-actions: none
 depends-on:
   - tillr-judge-and-lifecycle.md
-summary: "Companion implementation plan for tillr-judge-and-lifecycle.md against HEAD 67e32e55: all ready tasks are built (including D-JL41 in 6ceb7f3b); one task (seat-obstacle-policy) remains held on OQ-JL5."
+summary: "Companion implementation plan for tillr-judge-and-lifecycle.md against HEAD f4459250: all prior tasks are built; OQ-JL5 settled on Option A (remove automatic seat escalation and route tested seat obstacles directly to the design seat), unblocking task seat-obstacle-policy."
 ---
 
 # The Item Judge and Lifecycle in Tillr — implementation plan
 
 **Design:** [`tillr-judge-and-lifecycle.md`](./tillr-judge-and-lifecycle.md)
-**Design stamped at:** `624e77320ee2f79f365aa67a975ec0a2e695262e`
-**Tree stamped at:** `67e32e5576faa43eef51c683fa7c4fb29f4743b4`
+**Design stamped at:** `7fd4ce4ef2e25cfc22139327bc226bcb44cd89a5`
+**Tree stamped at:** `f4459250caf921c8e2955786fcc020d98ee36533`
 
 ## Ground truth on the tree
 
-Surveyed against `67e32e5576faa43eef51c683fa7c4fb29f4743b4`:
+Surveyed against `f4459250caf921c8e2955786fcc020d98ee36533`:
 
 - **Already built on `HEAD`:**
   - `D-JL15` and `D-JL40` ([`tillr-judge-and-lifecycle.md`](./tillr-judge-and-lifecycle.md#48-planning-time-fork-delivery-the-delivery-obstacle-and-patch-branch-refusal-d-jl15)): commits `0b93367d` and `9725b59f` add `ObstacleDelivery` (`FORK`) parsing across `tillr-run` and `tillr-drain`, brief templates, and shared obstacle test vectors, and route valid `delivery` obstacles in both `routeObstacle` and `settleNodeFormat` to restage items onto the named fork.
@@ -29,9 +29,9 @@ Surveyed against `67e32e5576faa43eef51c683fa7c4fb29f4743b4`:
   - `D-JL41` ([`tillr-judge-and-lifecycle.md`](./tillr-judge-and-lifecycle.md#428-read-only-step-worktree-boundary-refusals-d-jl41)): commit `6ceb7f3b` returns a read-only agent step's first worktree boundary refusal to the same step cleanly at `nodeBase` (`readOnlyBoundaryReturn`, `readOnlyBoundaryReturnTo`, `ReadOnlyEscape`) while pinning unauthorized commits at `refs/tillr/runs/<run>` and preserving dirty edits at `refs/tillr/preserved/<run>` without advancing `refs/tillr/items/<item>`, holds on `boundary-scope-escape` on repeat, and pins the route with `TestReadOnlyBoundaryReturnAndRepeatHold` and updated `TestWorkflowReadOnlyEscapeStopsNextNode`.
   - `D-JL26` ([`tillr-judge-and-lifecycle.md`](./tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)): single-profile quota refusal waits as `backend-window`, while multi-profile `--profiles` switching landed in `37dc7d0a` and `52496df7` under [`tillr-quota-profile-switching.md`](../reference/tillr-quota-profile-switching.md#why-its-this-way).
 - **Ready to build in this plan (`Waits on questions: none`):**
-  - None (every ready task is built).
-- **Held on [`OQ-JL5`](./tillr-judge-and-lifecycle.md#OQ-JL5):**
-  - Whether a tested `seat` obstacle routes to `design` with `escalate` removed, keeps automatic escalation, or holds for operator confirmation (`seat-obstacle-policy`).
+  - `seat-obstacle-policy`: remove automatic model escalation on tested `seat` obstacles per settled [`OQ-JL5`](./tillr-judge-and-lifecycle.md#OQ-JL5) (Option A).
+- **Held on open questions:**
+  - None ([`OQ-JL5`](./tillr-judge-and-lifecycle.md#OQ-JL5) was settled on 2026-12-02).
 
 ## Map and traps
 
@@ -47,14 +47,15 @@ Surveyed against `67e32e5576faa43eef51c683fa7c4fb29f4743b4`:
 
 ## Tasks
 
-### Task seat-obstacle-policy: Route tested seat obstacles under the owner ruling
+### Task seat-obstacle-policy: Remove automatic seat escalation and route tested seat obstacles to design
 
-When a build worker makes and tests an attempt and ends with `OBSTACLE: seat`, `tools/tillr-drain/drain/obstacle_route.go` and `tools/tillr-drain/internal/policy/seat_escalation.go` currently walk the policy's `escalate` list to a stronger backend before falling back to a design conflict. [`OQ-JL5`](./tillr-judge-and-lifecycle.md#OQ-JL5) asks the owner whether to remove `escalate` and send tested `seat` obstacles straight to `design` (Option A), keep automatic escalation (Option B, cancelling this task), or hold the item for operator confirmation before moving it (Option C).
+[`OQ-JL5`](./tillr-judge-and-lifecycle.md#OQ-JL5) settled on Option A (2026-12-02): stop automatic escalation to a stronger model on a worker's `seat` obstacle and route tested `seat` obstacles directly to the `design` seat to plan or split the work. Today `tools/tillr-drain/internal/triage/obstacle_route.go`, `tools/tillr-drain/drain/obstacle_route.go`, `tools/tillr-drain/internal/policy/seat_escalation.go`, and `tools/tillr-drain/drain/plan.go` still walk the policy's `escalate` list and record `drain.seat-escalated`.
 
 - **Seat:** `build`
 - **After:** none
-- **Waits on questions:**
-  - [`docs/design/tillr-judge-and-lifecycle.md#OQ-JL5`](./tillr-judge-and-lifecycle.md#OQ-JL5) — chooses whether a tested seat obstacle routes to the design seat with escalate removed, keeps automatic escalation, or holds for operator confirmation
-- **Verify:** `go test -C tools/tillr-drain ./internal/policy ./drain -run 'TestSeat|TestObstacle'`
+- **Waits on questions:** none
+- **Verify:** `go test -C tools/tillr-drain ./internal/policy ./internal/triage ./drain -run 'TestSeat|TestObstacle|TestPolicy'`
 - **Criteria:**
-  - **c1:** `obstacle_route.go`, `tools/tillr-drain/internal/policy/seat_escalation.go`, policy validation, and operator-facing views implement the option ruled in [`OQ-JL5`](./tillr-judge-and-lifecycle.md#OQ-JL5) (or this task is marked `Cancelled by ruling` during reconciliation if Option B is chosen), with `just format` and `just pack-sync` leaving zero drift.
+  - **c1:** `tools/tillr-drain/internal/triage/obstacle_route.go` and `tools/tillr-drain/drain/obstacle_route.go` stop calling `EscalateSeat` on `ObstacleSeat` and route every tested `seat` obstacle directly to the `design` seat (raising a design conflict asking for a plan or split, or an owner hold for generated repair items) without writing `drain.seat-escalated`; `tools/tillr-drain/drain/plan.go` no longer overrides a seat's backend from historical `drain.seat-escalated` events.
+  - **c2:** `tools/tillr-drain/internal/policy/policy.go` and `tools/tillr-drain/internal/policy/seat_escalation.go` reject non-empty `escalate` policy entries in `Policy.Validate` (keeping `SeatEscalatedKind` registered so historical store events remain readable), remove `"escalate"` from `config/tillr/backend-policy.json`, and update the `seat` obstacle wording in `tools/tillr-run/backends/brief-template.md`, `tools/tillr-run/backends/brief-template-non-landing.md`, `config/tillr/brief-template.md`, and `tools/tillr-drain/README.md` to state that `seat` routes to the `design` seat rather than a stronger model.
+  - **c3:** Targeted tests in `tools/tillr-drain/internal/policy`, `tools/tillr-drain/internal/triage`, and `tools/tillr-drain/drain` verify direct `design`-seat routing on tested `seat` obstacles and `Policy.Validate` refusal of non-empty `escalate`, `go -C tools/tillr-drain test . -run '^TestArchitecture$'` passes, and `just format` and `just pack-sync` leave zero drift.

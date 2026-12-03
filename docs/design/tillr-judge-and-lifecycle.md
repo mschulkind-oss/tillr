@@ -2,7 +2,7 @@
 title: "The Item Judge and Lifecycle in Tillr"
 status: accepted
 stage: DECIDED
-updated: 2026-12-02
+updated: 2026-12-03
 tags:
   - tillr
   - judge
@@ -31,8 +31,6 @@ depends-on:
 **Cost.** There is no `autoqa` actor kind, no stored `in-progress` state, no clone of a held item under a new id, no `tillr drain rework` command, no retry count and no automatic move to another backend.
 
 **Start at [Section 4](#4-a-failed-attempt-is-never-a-verdict-and-never-a-count)**, which says what each ending of a run does.
-
-**Needs your ruling:** [OQ-JL5](#OQ-JL5).
 
 **Reads with:** [tillr-item-graphs.md](../reference/tillr-item-graphs.md) (the graph and evaluator contract this judges inside), [the graph design](./tillr-graph-is-the-path.md#33-endings) (the closed set of next actors an objection may name), [the item-states reference](../reference/tillr-item-states.md) (the seven displayed states), [criterion-repair.md](./criterion-repair.md) (repairing a criterion a verdict has frozen), and [tillr-autoqa.md](./tillr-autoqa.md) (the external client of [Section 5](#5-core-boundary-for-external-autoqa-d-jl7)).
 
@@ -217,7 +215,7 @@ The report names the obstacle with `OBSTACLE: <kind>`, the kind's fields each on
 | `definition` | The item's words are wrong or contradict the tree | `CRITERIA`, `EVIDENCE`, optional `DECISIONS` | Raises a design conflict ([Section 4.3](#43-how-a-design-runs-ending-moves-its-conflict-d-jl9)), or holds directly on a person on the first report when a settled decision is cited ([settled-decision conflicts](./tillr-settled-decision-conflicts.md#32-first-conflict-routing-matrix-d-sdc1-d-sdc2)). |
 | `trunk` | The base is red, and this change did not cause it | `CHECKS`, `BASE` | Replays the named checks on the base. All red: a trunk fixer is filed or joined and the item waits on it. Otherwise the run returns to its worker with the replay's result. |
 | `tooling` | A tool or the harness is defective | `COMMAND`, `EVIDENCE`, `PATHS` | Files a defect item named by a digest of the command, and the item waits on it. |
-| `seat` | A tested attempt shows the task exceeds this model | `TRIED`, `MISSING`, and a changed worktree | Moves the item to the next backend on the policy's `escalate` list; past the end, a design conflict asks for a plan or a split. Whether this route stays is [OQ-JL5](#OQ-JL5). |
+| `seat` | A tested attempt shows the task exceeds this model | `TRIED`, `MISSING`, and a changed worktree | Raises a design conflict asking for a plan or a split; automatic escalation on a policy's `escalate` list is removed under [`OQ-JL5`](#OQ-JL5) (not yet built — tracked in [`tillr-judge-and-lifecycle-plan.md`](./tillr-judge-and-lifecycle-plan.md)). |
 | `owner` | A decision only the owner can make | `QUESTION` | Raises a design conflict carrying the question. A worker never raises a direct owner hold. |
 | `delivery` | The change belongs to a fork the run was not staged for | `FORK` | Restages the item as a fork piece ([Section 4.8](#48-planning-time-fork-delivery-the-delivery-obstacle-and-patch-branch-refusal-d-jl15)). |
 
@@ -311,7 +309,7 @@ A claim is not a running successor. An interrupted node restarts on the same bac
 
 ### 4.15 No Automatic Move to Another Model (`D-JL24` to `D-JL27`)
 
-**Owner ruling, 2026-11-20: no fallbacks. A failure is diagnosed and fixed, not routed around by trying something else, and a judge whose backend cannot run is an alarm that gets fixed.** Escalation on a worker's `seat` obstacle is a different trigger and is [OQ-JL5](#OQ-JL5).
+**Owner ruling, 2026-11-20: no fallbacks. A failure is diagnosed and fixed, not routed around by trying something else, and a judge whose backend cannot run is an alarm that gets fixed.** Under [`OQ-JL5`](#OQ-JL5), automatic escalation on a worker's `seat` obstacle is also removed: a tested `seat` obstacle routes directly to the `design` seat to plan or split the work (not yet built — tracked in [`tillr-judge-and-lifecycle-plan.md`](./tillr-judge-and-lifecycle-plan.md)).
 
 #### A failed run holds with its cause (`D-JL24`)
 
@@ -633,8 +631,8 @@ A store holding an `item_grants` table is migrated once, atomically: the rows ar
 
 The Built column of the [decision ledger](#decision-ledger) is the record. Every ready task in [`tillr-judge-and-lifecycle-plan.md`](./tillr-judge-and-lifecycle-plan.md) is built; what remains owed:
 
-- **Waiting on [`OQ-JL5`](#OQ-JL5) in [`tillr-judge-and-lifecycle-plan.md`](./tillr-judge-and-lifecycle-plan.md):**
-  - Whether a worker's `seat` obstacle with a tested attempt moves to the design seat with `escalate` removed, keeps automatic escalation, or holds for operator confirmation ([`OQ-JL5`](#OQ-JL5)).
+- **Ready to build in [`tillr-judge-and-lifecycle-plan.md`](./tillr-judge-and-lifecycle-plan.md):**
+  - Remove automatic model escalation on a worker's `seat` obstacle (`escalate` policy list and `EscalateSeat` routing) so a tested `seat` obstacle raises a design conflict directly ([`OQ-JL5`](#OQ-JL5)).
 - **Sequenced after other roadmap work or owned by sibling designs:**
   - The failure fingerprint, the fleet trip, the drain's pre-admission probes, and the diagnosis ticket ([Section 4.24](#424-diagnosing-a-repeated-failure-the-unbuilt-mechanism)), sequenced after landing velocity on [`roadmap.md`](../tillr/roadmap.md) because it reads that tier's results.
   - Terminal and ended-item lane reclamation (`discardTerminalLane` in `preserve_hold.go` and `reclaimEndedItemLanes` in `ended_item_lane.go`), governed by [`OQ-EW2`](./tillr-ended-item-saves.md#OQ-EW2) and [`OQ-EW3`](./tillr-ended-item-saves.md#OQ-EW3) in [`tillr-ended-item-saves.md`](./tillr-ended-item-saves.md).
