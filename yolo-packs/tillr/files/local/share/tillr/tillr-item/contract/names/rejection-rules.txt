@@ -37,6 +37,7 @@ criterion-followup
 criterion-frozen
 criterion-hash
 criterion-missing
+criterion-not-frozen
 criterion-reason
 criterion-standard
 criterion-state

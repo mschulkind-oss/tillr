@@ -593,6 +593,15 @@ func readCriteria(r *store.Reader, id string) ([]criterion, error) {
 	if err := rows.Err(); err != nil {
 		return nil, Internalf("reading the criteria of %q: %v", id, err)
 	}
+	supersessions, err := readCriterionSupersessions(r, id)
+	if err != nil {
+		return nil, err
+	}
+	for i := range criteria {
+		if history := supersessions[criteria[i].CriterionID]; len(history) > 0 {
+			criteria[i].Supersessions = history
+		}
+	}
 	return criteria, nil
 }
 

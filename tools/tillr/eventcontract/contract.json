@@ -257,6 +257,7 @@
         "item.add",
         "item.amendment-gap",
         "item.conflict",
+        "item.criterion-superseded",
         "item.deferred-released",
         "item.dependency-notice",
         "item.edited",

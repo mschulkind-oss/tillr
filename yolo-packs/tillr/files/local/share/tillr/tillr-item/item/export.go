@@ -58,6 +58,7 @@ type QueueExportPayload struct {
 	RequestRewriteCalls         []ExportRequestRewriteCall       `json:"request_rewrite_calls"`
 	RequestAmendments           []ExportRequestAmendment         `json:"request_amendments"`
 	ItemEditHistory             []ExportItemEditHistory          `json:"item_edit_history,omitempty"`
+	CriterionSupersessions      []ExportCriterionSupersession    `json:"item_criterion_supersessions,omitempty"`
 	RequestCriterionReplacement []ExportRequestCriterionReplace  `json:"request_criterion_replacements"`
 	RequestLeftUndone           []ExportRequestLeftUndone        `json:"request_left_undone"`
 	RequestAmendmentDeferrals   []ExportRequestAmendmentDeferral `json:"request_amendment_deferrals"`
@@ -185,6 +186,19 @@ type ExportItemEditHistory struct {
 	BeforeJSON     string `json:"before_json"`
 	AfterJSON      string `json:"after_json"`
 	WordingChanged int    `json:"wording_changed"`
+}
+
+type ExportCriterionSupersession struct {
+	ItemID      string `json:"item_id"`
+	CriterionID string `json:"criterion_id"`
+	Seq         int    `json:"seq"`
+	PriorText   string `json:"prior_text"`
+	PriorHash   string `json:"prior_hash"`
+	NewText     string `json:"new_text"`
+	NewHash     string `json:"new_hash"`
+	Reason      string `json:"reason"`
+	By          string `json:"by"`
+	At          string `json:"at"`
 }
 
 type ExportRequestCriterionReplace struct {
@@ -461,6 +475,7 @@ func Export(ctx context.Context, r *store.Reader, opts ExportOptions) (record.En
 		RequestRewriteCalls:         []ExportRequestRewriteCall{},
 		RequestAmendments:           []ExportRequestAmendment{},
 		ItemEditHistory:             []ExportItemEditHistory{},
+		CriterionSupersessions:      []ExportCriterionSupersession{},
 		RequestCriterionReplacement: []ExportRequestCriterionReplace{},
 		RequestLeftUndone:           []ExportRequestLeftUndone{},
 		RequestAmendmentDeferrals:   []ExportRequestAmendmentDeferral{},
@@ -645,6 +660,27 @@ func Export(ctx context.Context, r *store.Reader, opts ExportOptions) (record.En
 		return record.Envelope{}, Internalf("iterating item_edit_history: %v", err)
 	}
 	ehRows.Close()
+
+	// item_criterion_supersessions.
+	csRows, err := r.Query(`SELECT item_id, criterion_id, seq, prior_text, prior_hash, new_text, new_hash, reason, "by", at FROM item_criterion_supersessions ORDER BY item_id ASC, criterion_id ASC, seq ASC`)
+	if err != nil {
+		return record.Envelope{}, Internalf("querying item_criterion_supersessions: %v", err)
+	}
+	for csRows.Next() {
+		var cs ExportCriterionSupersession
+		if err := csRows.Scan(&cs.ItemID, &cs.CriterionID, &cs.Seq, &cs.PriorText, &cs.PriorHash, &cs.NewText, &cs.NewHash, &cs.Reason, &cs.By, &cs.At); err != nil {
+			csRows.Close()
+			return record.Envelope{}, Internalf("scanning item_criterion_supersessions: %v", err)
+		}
+		if included[cs.ItemID] {
+			payload.CriterionSupersessions = append(payload.CriterionSupersessions, cs)
+		}
+	}
+	if err := csRows.Err(); err != nil {
+		csRows.Close()
+		return record.Envelope{}, Internalf("iterating item_criterion_supersessions: %v", err)
+	}
+	csRows.Close()
 
 	// request_amendments.
 	raRows, err := r.Query(`SELECT amendment_id, item_id, seq, design_run_id, call_ids_json, statement_json, content_hash, created_at FROM request_amendments ORDER BY item_id ASC, seq ASC, amendment_id ASC`)
@@ -1420,6 +1456,11 @@ func validateQueueExport(ctx context.Context, r *store.Reader, payload QueueExpo
 			return Rejectionf("foreign-key", eh.ItemID, "item_edit_history references unknown item %q", eh.ItemID)
 		}
 	}
+	for _, cs := range payload.CriterionSupersessions {
+		if !knownItems[cs.ItemID] {
+			return Rejectionf("foreign-key", cs.ItemID, "item_criterion_supersessions references unknown item %q", cs.ItemID)
+		}
+	}
 	for _, ra := range payload.RequestAmendments {
 		if !knownItems[ra.ItemID] {
 			return Rejectionf("foreign-key", ra.ItemID, "request_amendments references unknown item %q", ra.ItemID)
@@ -1788,6 +1829,12 @@ func restoreSecondaryTables(ctx context.Context, tx *store.Tx, payload QueueExpo
 		if _, err := tx.Exec(`INSERT INTO item_edit_history (edit_id, item_id, revision, edited_by, reason, edited_at, before_json, after_json, wording_changed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(edit_id) DO NOTHING`,
 			eh.EditID, eh.ItemID, eh.Revision, eh.EditedBy, eh.Reason, eh.EditedAt, eh.BeforeJSON, eh.AfterJSON, eh.WordingChanged); err != nil {
 			return Internalf("inserting item_edit_history %s: %v", eh.EditID, err)
+		}
+	}
+	for _, cs := range payload.CriterionSupersessions {
+		if _, err := tx.Exec(`INSERT INTO item_criterion_supersessions (item_id, criterion_id, seq, prior_text, prior_hash, new_text, new_hash, reason, "by", at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(item_id, criterion_id, seq) DO NOTHING`,
+			cs.ItemID, cs.CriterionID, cs.Seq, cs.PriorText, cs.PriorHash, cs.NewText, cs.NewHash, cs.Reason, cs.By, cs.At); err != nil {
+			return Internalf("inserting item_criterion_supersessions %s/%s#%d: %v", cs.ItemID, cs.CriterionID, cs.Seq, err)
 		}
 	}
 	for _, ra := range payload.RequestAmendments {

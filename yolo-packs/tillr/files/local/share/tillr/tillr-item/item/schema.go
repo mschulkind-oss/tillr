@@ -41,6 +41,9 @@ const (
 	// DependencyNoticeKind is the event appended when a substantive change to a
 	// whole-document dependency is recorded in document_change_notices.
 	DependencyNoticeKind = "item.dependency-notice"
+	// CriterionSupersededKind is the event appended when a frozen criterion's text is
+	// superseded with replacement text, reason, and actor.
+	CriterionSupersededKind = "item.criterion-superseded"
 )
 
 // Utility is the producer name every record this utility emits carries.
@@ -170,6 +173,20 @@ CREATE TABLE IF NOT EXISTS item_criteria (
   claim_class  TEXT NOT NULL DEFAULT 'verification-only',
   live_check   TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (item_id, criterion_id)
+);
+
+CREATE TABLE IF NOT EXISTS item_criterion_supersessions (
+  item_id      TEXT NOT NULL REFERENCES items(item_id),
+  criterion_id TEXT NOT NULL,
+  seq          INTEGER NOT NULL,
+  prior_text   TEXT NOT NULL,
+  prior_hash   TEXT NOT NULL,
+  new_text     TEXT NOT NULL,
+  new_hash     TEXT NOT NULL,
+  reason       TEXT NOT NULL,
+  "by"         TEXT NOT NULL,
+  at           TEXT NOT NULL,
+  PRIMARY KEY (item_id, criterion_id, seq)
 );
 
 CREATE TABLE IF NOT EXISTS item_edges (
@@ -330,6 +347,7 @@ func init() {
 	for _, kind := range []string{
 		AddKind, UpdateKind, DecisionRecordKind, DecisionRevokeKind, MailSendKind, MailAckKind,
 		VerdictRecordKind, GrantRecordKind, VerdictsWithdrawnKind, DependencyNoticeKind,
+		CriterionSupersededKind,
 	} {
 		if err := event.Register(kind, "item"); err != nil {
 			panic(err)

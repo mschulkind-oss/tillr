@@ -489,3 +489,67 @@ func TestQueueImportOntoSyncedItems(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestExportImportRoundTripsCriterionSupersessions(t *testing.T) {
+	ctx := context.Background()
+	at := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+
+	srcDir := t.TempDir()
+	src := openTestStoreAt(t, filepath.Join(srcDir, "state.db"))
+	if err := src.WriteTx(ctx, func(tx *store.Tx) error {
+		if err := SeedItems(tx, SeedItem{
+			ItemID: "item-exp-sup",
+			Title:  "Exportable supersession",
+			State:  "in-queue",
+			Criteria: []SeedCriterion{
+				{CriterionID: "c1", Text: "prior criterion text", State: "defective", ClaimClass: ClaimVerification},
+			},
+			UpdatedAt: at.UnixMilli(),
+		}); err != nil {
+			return err
+		}
+		_, err := SupersedeCriterion(ctx, tx, "item-exp-sup", "c1", "replacement criterion text", "premise expired", "design", at)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var exported record.Envelope
+	if err := src.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		exported, err = Export(ctx, r, ExportOptions{StoreDir: srcDir, At: at})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	dstDir := t.TempDir()
+	dst := openTestStoreAt(t, filepath.Join(dstDir, "state.db"))
+	if err := dst.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := Import(ctx, tx, exported, ImportOptions{StoreDir: dstDir, At: at})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := dst.ReadTx(ctx, func(r *store.Reader) error {
+		got, err := readCriterionSupersessions(r, "item-exp-sup")
+		if err != nil {
+			return err
+		}
+		list := got["c1"]
+		if len(list) != 1 {
+			t.Fatalf("imported supersessions = %d, want 1", len(list))
+		}
+		cs := list[0]
+		if cs.ItemID != "item-exp-sup" || cs.CriterionID != "c1" || cs.Seq != 1 ||
+			cs.PriorText != "prior criterion text" || cs.PriorHash != CriterionHash("prior criterion text") ||
+			cs.NewText != "replacement criterion text" || cs.NewHash != CriterionHash("replacement criterion text") ||
+			cs.Reason != "premise expired" || cs.By != "design" || cs.At != "2026-12-03T12:00:00Z" {
+			t.Fatalf("unexpected imported supersession: %+v", cs)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

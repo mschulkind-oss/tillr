@@ -117,11 +117,12 @@ type itemPayload struct {
 
 // criterion is one acceptance criterion of an item.
 type criterion struct {
-	CriterionID string `json:"criterion_id"`
-	Text        string `json:"text"`
-	State       string `json:"state"`
-	ClaimClass  string `json:"claim_class"`
-	LiveCheck   string `json:"live_check,omitempty"`
+	CriterionID   string                  `json:"criterion_id"`
+	Text          string                  `json:"text"`
+	State         string                  `json:"state"`
+	ClaimClass    string                  `json:"claim_class"`
+	LiveCheck     string                  `json:"live_check,omitempty"`
+	Supersessions []CriterionSupersession `json:"supersessions,omitempty"`
 }
 
 // Apply is item's one record→row mapping: it validates the record, writes the rows
@@ -179,6 +180,9 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 	payload.Unblocks = nil
 	payload.Followups = nil
 	payload.FollowupOrigins = nil
+	for i := range payload.Criteria {
+		payload.Criteria[i].Supersessions = nil
+	}
 	rawChecklists := payload.Checklists
 	payload.Checklists = nil
 	if payload.ItemID == "" {
@@ -675,7 +679,11 @@ func sameTerminalDefinition(a, b itemPayload) bool {
 		a.DesignDoc == b.DesignDoc && a.Rank == b.Rank && a.Seat == b.Seat &&
 		a.Prose == b.Prose && a.Workflow == b.Workflow && sameWorkflowArgs(a, b) && a.JudgeMode == b.JudgeMode && a.IntakeSource == b.IntakeSource && a.Express == b.Express && a.Exclusive == b.Exclusive &&
 		equalInt64Ptr(a.DueAt, b.DueAt) && equalInt64Ptr(a.RecurIntervalMs, b.RecurIntervalMs) &&
-		slices.Equal(ac, bc) && slices.Equal(ab, bb) && slices.Equal(aa, ba) && slices.Equal(a.AllowedPaths, b.AllowedPaths)
+		slices.EqualFunc(ac, bc, func(x, y criterion) bool {
+			return x.CriterionID == y.CriterionID && x.Text == y.Text && x.State == y.State &&
+				x.ClaimClass == y.ClaimClass && x.LiveCheck == y.LiveCheck && slices.Equal(x.Supersessions, y.Supersessions)
+		}) &&
+		slices.Equal(ab, bb) && slices.Equal(aa, ba) && slices.Equal(a.AllowedPaths, b.AllowedPaths)
 }
 
 // replay answers the record a request with this key already produced, and false when

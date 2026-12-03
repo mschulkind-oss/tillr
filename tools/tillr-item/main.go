@@ -101,6 +101,8 @@ func run(args []string) int {
 		env, code = editFace(rest)
 	case "close", "reopen":
 		env, code = lifecycleFace(face, rest)
+	case "supersede":
+		env, code = supersedeFace(rest)
 	case "class":
 		env, code = classFace(rest)
 	case "decision":
@@ -661,6 +663,35 @@ func lifecycleFace(verb string, args []string) (record.Envelope, int) {
 			return item.CloseAs(ctx, tx, *id, *reason, *by, at, kind)
 		}
 		return item.Reopen(ctx, tx, *id, *reason, *by, at)
+	})
+}
+
+// supersedeFace replaces a frozen criterion's text with standing replacement text and reason.
+func supersedeFace(args []string) (record.Envelope, int) {
+	fs := newFlagSet("supersede")
+	path := fs.String("store", "", "the store to write")
+	id := fs.String("item", "", "the item whose criterion is superseded")
+	criterionID := fs.String("criterion", "", "the criterion id to supersede")
+	text := fs.String("text", "", "the replacement criterion text")
+	reason := fs.String("reason", "", "why the criterion is being superseded")
+	by := fs.String("by", "", "who requests the supersession")
+	now := fs.String("now", "", "the injected clock, RFC 3339 (default: wall clock)")
+	if err := parseFlags(fs, args); err != nil {
+		return record.Envelope{}, fail(err)
+	}
+	if *path == "" || *id == "" || *criterionID == "" {
+		return record.Envelope{}, fail(item.Usagef("supersede needs --store <path>, --item <id>, and --criterion <cid>"))
+	}
+	at := time.Now().UTC()
+	if *now != "" {
+		parsed, err := time.Parse(time.RFC3339, *now)
+		if err != nil {
+			return record.Envelope{}, fail(item.Usagef("--now %q is not an RFC 3339 timestamp: %v", *now, err))
+		}
+		at = parsed.UTC()
+	}
+	return writeStore(*path, at, func(ctx context.Context, tx *store.Tx) (record.Envelope, error) {
+		return item.SupersedeCriterion(ctx, tx, *id, *criterionID, *text, *reason, *by, at)
 	})
 }
 
@@ -1543,7 +1574,7 @@ func parseBatchEditInputs(raw []byte, defaultBy, defaultReason string, defaultAt
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "apply, rank, dep, schedule, wait-question, sync, reconcile, comments, list, show, state, place, idea, doc-triage, request, edit, close, reopen, class, decision, mail, verdict, judge, amend-call, release-deferred, outside-work, export or import"
+const faceList = "apply, rank, dep, schedule, wait-question, sync, reconcile, comments, list, show, state, place, idea, doc-triage, request, edit, close, reopen, supersede, class, decision, mail, verdict, judge, amend-call, release-deferred, outside-work, export or import"
 
 // errHelp is what parseFlags answers for a `--help`. A face's flags are the layer-1
 // surface (docs/reference/tillr-distribution.md, "Documentation split"), so a help request is an answer
