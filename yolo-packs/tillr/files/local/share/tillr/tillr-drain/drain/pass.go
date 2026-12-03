@@ -2923,6 +2923,21 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 						return err
 					}
 				}
+				if liveEdges, err := readItemEdges(tx.Reader(), d.ItemID); err != nil {
+					return err
+				} else if len(liveEdges) > 0 {
+					states := map[string]string{}
+					for _, row := range items {
+						states[row.ItemID] = row.State
+					}
+					holds, _, err := liveProofBlockers(tx.Reader(), states, map[string][]itemEdge{d.ItemID: liveEdges})
+					if err != nil {
+						return err
+					}
+					if holds[d.ItemID] != "" {
+						return decline("a dependency still owes its live-run proof", "the live runner or owner to record the owed proof")
+					}
+				}
 				if green != "" {
 					itemEdges, err := readItemEdges(tx.Reader(), d.ItemID)
 					if err != nil {

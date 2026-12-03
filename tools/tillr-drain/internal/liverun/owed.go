@@ -40,6 +40,20 @@ func ReadOwedProofs(ctx context.Context, storePath string) ([]OwedItem, error) {
 
 	var out []OwedItem
 	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		out, err = ReadOwedProofsTx(r)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ReadOwedProofsTx is ReadOwedProofs over an open reader, so a planner that
+// already holds a read transaction asks the same question without a second store.
+func ReadOwedProofsTx(r *store.Reader) ([]OwedItem, error) {
+	var out []OwedItem
+	if err := func() error {
 		hasLiveCheck, err := hasColumn(r, "item_criteria", "live_check")
 		if err != nil || !hasLiveCheck {
 			return err
@@ -138,7 +152,7 @@ func ReadOwedProofs(ctx context.Context, storePath string) ([]OwedItem, error) {
 			})
 		}
 		return nil
-	}); err != nil {
+	}(); err != nil {
 		return nil, err
 	}
 
@@ -218,4 +232,17 @@ func hasColumn(r *store.Reader, table, col string) (bool, error) {
 func criterionHash(text string) string {
 	sum := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(sum[:])
+}
+
+// OwedItemSet is the set of landed item ids that still owe a live-run proof.
+func OwedItemSet(r *store.Reader) (map[string]bool, error) {
+	owed, err := ReadOwedProofsTx(r)
+	if err != nil {
+		return nil, err
+	}
+	set := make(map[string]bool, len(owed))
+	for _, o := range owed {
+		set[o.ItemID] = true
+	}
+	return set, nil
 }

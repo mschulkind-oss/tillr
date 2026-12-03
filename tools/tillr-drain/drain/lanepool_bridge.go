@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"github.com/mschulkind-oss/tillr-drain/internal/liverun"
 	"path/filepath"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
@@ -224,4 +225,13 @@ func (l *Loop) endedWorkRecorded(ctx context.Context, runID, ref string) (bool, 
 
 func planRefSweep(ctx context.Context, r *store.Reader, refs []RefDisposition, operators map[string][]string, contained map[string]bool, root string) ([]RefDisposition, error) {
 	return lanepool.PlanRefSweep(ctx, r, refs, operators, contained, root, nil)
+}
+
+func liveProofBlockers(r *store.Reader, states map[string]string, edges map[string][]itemEdge) (map[string]string, map[string][]string, error) {
+	owed, err := liverun.OwedItemSet(r)
+	if err != nil {
+		return nil, nil, err
+	}
+	holds, flags := lanepool.LiveProofBlockersPure(owed, states, toLanepoolEdges(edges))
+	return holds, flags, nil
 }

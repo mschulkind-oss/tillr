@@ -510,6 +510,33 @@ func UnprovedBlockersPure(r *store.Reader, green string, unprovedSet map[string]
 	return waits, nil
 }
 
+// LiveProofBlockersPure answers, for each item with an edge to a landed blocker
+// that still owes a live-run proof, how the proof affects it. A blocked_by
+// dependent is held with ReasonLiveProofOwed (holds); an after dependent is only
+// flagged (flags, the owing blockers' ids) and stays dispatchable. Items with no
+// edge to an owing blocker appear in neither map. owed holds the ids of landed
+// items that owe a proof; it is read once per pass, so this does no I/O.
+func LiveProofBlockersPure(owed map[string]bool, states map[string]string, edges map[string][]ItemEdge) (holds map[string]string, flags map[string][]string) {
+	holds = map[string]string{}
+	flags = map[string][]string{}
+	for id, blockers := range edges {
+		if drainmodel.IsTrunkFixer(id) {
+			continue
+		}
+		for _, edge := range blockers {
+			if !owed[edge.Target] || states[edge.Target] != drainmodel.StateLanded {
+				continue
+			}
+			if edge.Kind == item.EdgeKindAfter {
+				flags[id] = append(flags[id], edge.Target)
+				continue
+			}
+			holds[id] = drainmodel.ReasonLiveProofOwed
+		}
+	}
+	return holds, flags
+}
+
 // BlockSource is a cache of document blobs read from commits, keyed by
 // "<sha>:<path>". A missing path is cached as nil.
 type BlockSource map[string]*string

@@ -721,6 +721,23 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			}
 		}
 	}
+	if def.Completes == "landing" {
+		// A blocked_by dependent of a landed item that still owes a live-run proof waits;
+		// an after dependent is only flagged (tillr-view badges it) and stays dispatchable.
+		var holds map[string]string
+		if err := readTx(func(r *store.Reader) error {
+			var err error
+			holds, _, err = liveProofBlockers(r, states, plannedEdges)
+			return err
+		}); err != nil {
+			return nil, err
+		}
+		for id, reason := range holds {
+			if unproved[id] == "" {
+				unproved[id] = reason
+			}
+		}
+	}
 	// An override naming an item the store does not hold is refused rather than ignored:
 	// the override map names items, so a stale entry is the rot design §2 prices and
 	// refuses mechanically instead of letting it fall through a silent default.
