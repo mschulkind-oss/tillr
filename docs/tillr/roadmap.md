@@ -206,9 +206,11 @@ Third by rule 2: each of these is a place where a red check costs more than the 
    - **Outcome:** the log names the check, the cause and what would make it judgeable.
    - **Depends on:** nothing.
 
-10. [The gate](../reference/gate.md): finish the single classifier of check results and the
-    bounded runtime of affected tests. After entries 7 to 9 because those are defects and this is
-    a build.
+10. [The gate](../reference/gate.md): graduated to an evergreen reference (`stage: CURRENT`); the
+    single classifier of check results, affected-test runtime, `build_tests` narrowing, `SIGQUIT`
+    triage, and [`OQ-GR4`](../reference/gate.md#OQ-GR4)–[`OQ-GR7`](../reference/gate.md#OQ-GR7)
+    are built, leaving only the unbuilt upstream drift probe
+    ([`D-GR12`](../reference/gate.md#D-GR12)).
 
 11. [Gate test capacity](../design/gate-test-capacity.md): how many test processes run at once
     and which class of work gets the processors first. Behind its four open questions.

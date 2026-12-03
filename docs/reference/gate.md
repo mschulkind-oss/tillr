@@ -1,25 +1,23 @@
 ---
 title: "The gate — declared checks, judged before the merge and proved after it"
 status: accepted
-stage: BUILT
-planning-actions: none
-verified: 2026-11-26
-next: "Unbuilt items remain for D-GR51 and D-GR52 (Option B of OQ-GR4 / D-GR45, Option A of OQ-GR5, Option A of OQ-GR6 and Option B of OQ-GR7 are built)."
+stage: CURRENT
+verified: 2026-12-03
 covers:
   - tools/gate/
   - tools/tillr-gate/
   - tools/tillr/checkresult/
   - tools/tillr-loop/
-  - tools/tillr-drain/drain/heavy_steps.go
+  - tools/tillr-drain/internal/gatespans/heavy_steps.go
   - tools/tillr-drain/drain/fixer_gate.go
   - tools/tillr-drain/remotesync/fork_drift.go
   - tools/tillr-land/land/fork_rebase.go
   - tools/tillr-drain/drain/gate_recovery.go
   - tools/tillr-drain/drain/gate_stall.go
-  - tools/tillr-drain/drain/lane_base.go
-  - tools/tillr-drain/drain/runner_timing.go
+  - tools/tillr-drain/internal/lanepool/lane_base.go
+  - tools/tillr-drain/internal/drainmodel/runner_timing.go
   - tools/tillr-drain/drain/scale_test.go
-  - tools/tillr-drain/drain/worktree_registry.go
+  - tools/tillr-drain/internal/boundary/worktree_registry.go
   - tools/tillr-drain/heavyrun/heavy_legacy_progress.go
   - tools/tillr-drain/heavyrun/heavy_proof_supervisor.go
   - tools/tillr-drain/redcap/
@@ -33,7 +31,7 @@ vantage:
 
 # The gate
 
-**Status:** Source-verified 2026-11-26 against the tree. On 2026-11-25 the owner ruled
+**Status:** Source-verified 2026-12-03 against commit `3e35c17dc7d5`. On 2026-11-25 the owner ruled
 [`OQ-GR4`](#OQ-GR4) (Option B), [`OQ-GR5`](#OQ-GR5) (Option A), [`OQ-GR6`](#OQ-GR6)
 (Option A) and [`OQ-GR7`](#OQ-GR7) (Option B); all four are in the tree. In
 [Why it's this way](#why-its-this-way), only rows quoting the owner's dated words are owner
@@ -386,11 +384,12 @@ pack mirrors), it selects four sets:
   of the modules that `replace` it (the whole-module floor).
 
 Where a package entry in [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json)
-carries `read_tests`, only the union of those named tests runs when read rules in `read_tests`
-alone selected the package ([`D-GR44`](#D-GR44)). A counterpart `build_tests` map narrowing
-`builds` edges to the tests that build a sibling program ([`D-GR51`](#D-GR51)) is designed
-and not yet built (`rg -c 'build_tests' tools/gate/go-test-edges.json tools/gate/go_affected.py`
-returns `0`).
+carries `read_tests` ([`D-GR44`](#D-GR44)) or `build_tests` ([`D-GR51`](#D-GR51)), only the
+union of those named tests runs when read or build rules covered by those maps alone selected
+the package (`decodeScopedTestsMap` in
+[`tools/tillr-gate/goaffected/discovery.go`](../../tools/tillr-gate/goaffected/discovery.go),
+validated by [`tools/gate/go_edges.go`](../../tools/gate/go_edges.go)); any wider reason
+widens selection to the whole package.
 
 **Proving `tillr-drain/drain` after the merge ([`D-GR53`](#D-GR53), [`D-GR54`](#D-GR54),
 [`D-GR56`](#D-GR56)).** Recorded `go-affected` timings from 2026-11-25 showed
@@ -443,12 +442,10 @@ may still revise) are:
   `tools/tillr-drain/drain/*_test.go` files in fast check `go-build` (`go test -exec true ./...`
   in `tools/gate/checks/go-build.py`), touches zero
   files under `tools/tillr-drain/drain/`, and must be stated in the build commit body.
-- **`DEFERRED_PROOF_PACKAGES` in `go-affected` (`tools/gate/go_affected.py`).**
-  Define `DEFERRED_PROOF_PACKAGES = frozenset({"github.com/mschulkind-oss/tillr-drain/drain"})`
-  (in `tools/gate/go_affected.py`, or in the Go
-  `go-affected` planner if `go_affected.py` has been ported to Go) and add
-  `drop_packages: set[str] | None = None` to `select_affected_packages`, defaulting to
-  `DEFERRED_PROOF_PACKAGES` when `None`. Non-test edits under `tools/tillr-drain/drain/` still
+- **`DeferredProofPackages` in `go-affected`
+  ([`tools/tillr-gate/goaffected/select.go`](../../tools/tillr-gate/goaffected/select.go)).**
+  `DeferredProofPackages` defaults `dropPackages` to
+  `github.com/mschulkind-oss/tillr-drain/drain`. Non-test edits under `tools/tillr-drain/drain/` still
   add `"github.com/mschulkind-oss/tillr-drain/drain"` to `changed_pkgs` in Step 1 so reverse
   test-import consumers (root `github.com/mschulkind-oss/tillr-drain`,
   `github.com/mschulkind-oss/tillr-store`, `github.com/mschulkind-oss/tillr-watch`,
@@ -497,67 +494,26 @@ in `TILLR_GATE_EDGE_INPUTS`, which the package's tests read once so Go's test ca
 the package when an edge input changes and answers from cache when it does not.
 
 **Failure triage and `SIGQUIT`-blocked test cases ([`D-GR52`](#D-GR52)).** This subsection
-states a designer's decision made from an operator request; it is not an owner ruling, and
-the owner may overturn it. Designed and not yet built (`rg 'SIGQUIT: quit'
-tools/gate/go_affected.py` and `rg 'fork-check: triage' tools/gate/` return nothing). Commit
-`cf31b7e8` added the binary stall watchdog (`_watch_go_test_binaries` in
-`tools/gate/go_affected.py`), which sends `SIGQUIT` to an
-idle `.test` binary, and an operator can send `SIGQUIT` the same way. When a Go test binary
-ends on `SIGQUIT`, Go writes `SIGQUIT: quit` and all goroutine stacks without emitting a
-test-level `"Action": "fail"` event or `--- FAIL:` line for the running test. Commit
-`11650445` retired `tools/fork-check.py` (which formerly built the failing-case list and
-printed the `fork-check: triage --` block), while `gateFailingChecks` in
-[`tools/tillr-drain/drain/returned.go`](../../tools/tillr-drain/drain/returned.go) already
-calls `readTriageBlock`
-([`tools/tillr-drain/drain/refusal_cases.go`](../../tools/tillr-drain/internal/runhistory/refusal_cases.go))
-directly on `go-affected`'s recorded check log (`change-logs/<NN>-go-affected.log`). To make
-`drain.refusal` name blocked tests while changing only
-`tools/gate/go_affected.py` (and its unit tests in
-`tests/go-affected.test.py`):
+records a designer's decision made from an operator request; it is not an owner ruling, and
+the owner may overturn it. When the test binary stall guard
+([`tools/tillr-gate/goaffected/guard_linux.go`](../../tools/tillr-gate/goaffected/guard_linux.go))
+or an operator ends an idle `.test` binary with `SIGQUIT`, Go writes `SIGQUIT: quit` and all
+goroutine stacks without emitting a test-level `"Action": "fail"` event or `--- FAIL:` line.
+[`tools/tillr-gate/goaffected/runner.go`](../../tools/tillr-gate/goaffected/runner.go) extracts
+and reports those blocked cases so `readTriageBlock` in
+[`tools/tillr-drain/internal/runhistory/refusal_cases.go`](../../tools/tillr-drain/internal/runhistory/refusal_cases.go)
+populates `drain.refusal`:
 
-1. **`SIGQUIT` case extraction.** When `go_affected.py` reads a test binary's output
-   (reconstructed in event order from `go test -json` `"Output"` chunks or plain lines) that
-   contains `SIGQUIT: quit`, it adds one failing case per unique top-level test function
-   named in that binary's goroutine stacks — a stack frame line of the form
-   `<package>.Test<Name>(` (matching Go's top-level `Test*` naming rule as in
-   `scan_package_tests` and excluding `TestMain`, closures such as `.Test<Name>.func1(`, and
-   `created by` lines). Each case sets `name` to `Test<Name>`, `assertion` to
-   `"blocked: the test binary was ended by SIGQUIT while this test was running"`, and
-   `where` to the stack frame line immediately below the `<package>.Test<Name>(` frame line
-   stripped of surrounding whitespace (or `"(no file named)"` on the printed `case:` line
-   only if no line follows). When `<package>` ends in `_test` for an external test package,
-   its Go package import path strips `_test` when matching the invocation's package so both
-   `failed_tests` (in `go-affected: failing packages and tests:`, preserving
-   `parse_go_test_json`'s `(results, readable)` return tuple) and the `one case:` command
-   name the real import path.
-2. **Ordering and bounded triage block.** On any failing run (`rc_all != 0`),
-   `go_affected.py` builds a deduplicated failing-case list across all failed invocations in
-   which **all `SIGQUIT` cases come first** (and `SIGQUIT` test names likewise come first in
-   each package's `failed_tests` list), ahead of ordinary failing cases parsed from
-   `--- FAIL:` blocks (carrying the first `<file>:<line>: <assertion>` line and
-   `<package> (<file>:<line>)` or `<package>` as `where`) and any remaining `failed_tests`
-   entries not already covered. Immediately before `format_failure_summary`
-   (`go-affected: failing packages and tests:`, kept at the end of standard output so
-   trailing-line excerpts keep the package summary), `go_affected.py` prints a bounded
-   `fork-check: triage -- 1 failed check(s), diagnosed from this run's own output and never re-run:`
-   block with header `  triage go-affected: Go test packages affected by the change pass`
-   ([`tools/gate/checks/go-affected.json`](../../tools/gate/checks/go-affected.json)),
-   keeping at most `TRIAGE_CASES = 10` cases (`       case: <name> -- <where>`,
-   `       assertion: <assertion>`, and `       one case: go -C <module> test <pkg_rel> -run '^<name>$'`
-   when the package resolves to a module directory, plus
-   `       (<dropped> more failing case(s) not listed; the packet keeps <kept>)` when
-   truncated, or
-   `       no case named in the output; reproduce with: python3 tools/gate/go_affected.py`
-   when no case was named). Placing `SIGQUIT` cases first ensures the 10-case triage bound
-   and `failureSummary` in [`refusal_cases.go`](../../tools/tillr-drain/internal/runhistory/refusal_cases.go)
-   keep the blocked test in `drain.refusal` ahead of other failing tests.
-3. **Scope boundary.** Only `tools/gate/go_affected.py`
-   and its unit test suite `tests/go-affected.test.py`
-   change for that item; [`tools/tillr-drain/`](../../tools/tillr-drain/),
-   [`tools/tillr-gate/`](../../tools/tillr-gate/),
-   `tools/go-test-shards.py`, `-timeout 0` and Go's
-   `"panic: test timed out"` output, who sends `SIGQUIT`, and the blocked test itself stay
-   untouched.
+1. **`SIGQUIT` case extraction.** `ExtractSigquitCases` scans a test binary's output for
+   `SIGQUIT: quit` and emits one failing case per unique top-level test function frame
+   `<package>.Test<Name>(` (excluding `TestMain`, closures, and `created by` lines), with
+   `SigquitAssertion` (`"blocked: the test binary was ended by SIGQUIT while this test was running"`)
+   and the trimmed stack line immediately below the frame as `where`.
+2. **Ordering and bounded triage block.** On a failing run, `SIGQUIT` cases are placed first
+   in both `FailedTests` and the deduplicated failing-case list, ahead of ordinary `--- FAIL:`
+   cases. Immediately before `go-affected: failing packages and tests:`, `FormatTriageBlock`
+   prints a bounded `fork-check: triage -- 1 failed check(s), diagnosed from this run's own output and never re-run:`
+   block capped at `10` cases so `readTriageBlock` keeps blocked tests in `drain.refusal`.
 
 **Gate code never lands on deferred proof ([`OQ-GR3`](#OQ-GR3), [`D-GR50`](#D-GR50), and
 [`I3`](#I3)).** Under either `landing_strategy` (`before-merge` or `after-merge`), a change
@@ -1102,8 +1058,8 @@ Whole Go suites and affected packages both run through
   default mode stays uncached), a package under `100` top-level tests (`SHARD_THRESHOLD`)
   runs as one group and a larger one shards by the duration-balanced bucket formula without
   `-count=1`, putting a digest of declared non-Go inputs per package and per bucket in the
-  cache key (`go_affected.py` caps shards at `2 * os.cpu_count()`, while `tillr-gate shards`
-  keeps `MAX_SHARDS = 12`). `--cache` is refused on a repository or `.forks/` module when
+  cache key (both `tillr-gate go-affected` and `tillr-gate shards` cap shards at
+  `2 * runtime.NumCPU()`). `--cache` is refused on a repository or `.forks/` module when
   `TILLR_RUN_ID` is set (`_check_cached_worker_refusal`), so a lane worker cannot be answered
   by a cached pass; landing gates, replays and trunk proofs run outside a lane worker and use
   `--cache`.
@@ -1143,34 +1099,12 @@ with `tillr-gate` on `PATH`. To run one heavy check: `just done --only <id>`.
 
 ## Known gaps
 
-- **Installed-`tillr-gate` recovery and acquittal is closed ([`D-GR45`](#D-GR45),
-  [`OQ-GR4`](#OQ-GR4)).** The landing gate still runs the green-installed `tillr-gate` on
-  `PATH` when healthy, and now recovers via a verified candidate build on gate-fenced
-  changes or acquits non-gate items behind one deduplicated defect item when direct checks
-  prove the installed binary at fault ([Installed `tillr-gate` judge, recovery, and acquittal](#installed-tillr-gate-judge-recovery-and-acquittal)).
-- **Built-program test narrowing (`build_tests`, [`D-GR51`](#D-GR51)) is not built.**
-  [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json) supports `read_tests`
-  ([`D-GR44`](#D-GR44)) but not `build_tests`
-  (`rg -c 'build_tests' tools/gate/go-test-edges.json tools/gate/go_affected.py` returns `0`),
-  so a change to a built sibling binary still runs every test in each package whose `builds`
-  list names it.
-- **`SIGQUIT`-blocked test triage in `go-affected` ([`D-GR52`](#D-GR52)) is not built.**
-  `tools/gate/go_affected.py` neither extracts top-level
-  `<package>.Test<Name>(` frames from `SIGQUIT: quit` goroutine stacks nor prints a bounded
-  `fork-check: triage --` block for `readTriageBlock`
-  (`rg 'SIGQUIT: quit' tools/gate/go_affected.py` and `rg 'fork-check: triage' tools/gate/`
-  return nothing), so a test binary ended by `SIGQUIT` is not yet named as a blocked failing
-  case in `drain.refusal`.
 - **The drain's stall re-gate and `gate-stalled` hold are the only stall recovery.** A stalled
   check in `just done` is reported as "could not judge" and nothing re-runs it.
 - **`reads` is trusted.** Nothing verifies that a check reads only what it declares, and
   git-ignored inputs are outside every fingerprint.
 - **`shadow` reads only the tier names `landing` and `rolling`**, which no declaration file
   carries, so against a declaration directory it measures every planned check as one tier.
-- **Single test cases can now be set aside (closed under [`OQ-TPF1`](#OQ-TPF1)–[`OQ-TPF3`](#OQ-TPF3)).**
-  Individual Go tests and leaf subtests are listed in `[gate] disabled_tests`
-  ([`tools/gate/disabled-tests.json`](../../tools/gate/disabled-tests.json) here) and excluded
-  by `tillr-gate shards`, `tillr-gate go-affected`, and `tillr-gate disabled-args`.
 - **No drift probe ([`D-GR12`](#D-GR12)).** [Upstream drift](#upstream-drift) belongs by
   design in a probe that files an item and never moves or holds `refs/tillr/green`, rather
   than in a commit check, but no probe exists: drift is seen only when a change reaches a
@@ -1261,7 +1195,7 @@ the owner to overturn).
 | <a id="D-GR7"></a>`D-GR7` | A change check gets its base from the caller, runs once at landing, and never reads a remembered baseline commit. Rejected: repairing the remembered baseline's cold start. | 2026-11-15 | [Invariants](#invariants), [Change checks and tree checks](#change-checks-and-tree-checks) | Yes |
 | <a id="D-GR8"></a>`D-GR8` | A tree check's pass is remembered in a machine-local store by a fingerprint of its declaration, read files, tool versions and needed refs; a fail is recorded and never reused. Rejected: remembering by commit, and publishing the store. Amended 2026-11-21 by [`D-GR21`](#D-GR21) (contradicted checks are `disabled`, not `flaky` passes). | 2026-11-15; amended 2026-11-21 | [Remembered passes](#remembered-passes) | Yes |
 | <a id="D-GR9"></a>`D-GR9` | A check with an unmet `ref:` machine need is `unavailable`, named with its `git fetch` command, and neither fails nor passes. | 2026-11-15 | [Machine needs](#machine-needs) | Yes |
-| <a id="D-GR10"></a>`D-GR10` | A check is one declaration file under `tools/gate/checks/` (amended 2026-11-25 by [`D-UC23`](../design/tillr-utility-contracts.md#88-the-check-declarations-directory-is-configured-in-tillrtoml) — the designer's decision from an operator request, not an owner ruling — so `.tillr.toml` `[gate] checks_dir` configures that directory and defaults to `tools/gate/checks`) with no verdict-changing default, retiring the legacy gate program by attrition. Rejected: sharding a single shared test suite file. | 2026-11-15; amended 2026-11-25 | [A check is one declaration file](#a-check-is-one-declaration-file) | Yes (`tools/gate/checks`); `D-UC23` pending |
+| <a id="D-GR10"></a>`D-GR10` | A check is one declaration file under `tools/gate/checks/` (amended 2026-11-25 by [`D-UC23`](../design/tillr-utility-contracts.md#88-the-check-declarations-directory-is-configured-in-tillrtoml) — the designer's decision from an operator request, not an owner ruling — so `.tillr.toml` `[gate] checks_dir` configures that directory and defaults to `tools/gate/checks`) with no verdict-changing default, retiring the legacy gate program by attrition. Rejected: sharding a single shared test suite file. | 2026-11-15; amended 2026-11-25 | [A check is one declaration file](#a-check-is-one-declaration-file) | Yes |
 | <a id="D-GR11"></a>`D-GR11` | The fast budget is enforced by an arithmetic test (`gate-budget`) over declared costs. Rejected: failing landings on measured wall time. Its original per-check carry deadline was amended by [`D-GR13`](#D-GR13) and [`D-GR14`](#D-GR14) and superseded in 2026-11-17 by [`D-GR15`](#D-GR15); the arithmetic test stays. | 2026-11-15; superseded in part 2026-11-17 | [Budgets and the stall watchdog](#budgets-and-the-stall-watchdog) | Yes |
 | <a id="D-GR12"></a>`D-GR12` | A question about a moving upstream belongs in a drift probe that files an item and never moves or holds `refs/tillr/green`. Rejected: keeping it as a commit check. | 2026-11-15 | [Known gaps](#known-gaps), [Upstream drift](#upstream-drift) | No |
 | <a id="D-GR13"></a>`D-GR13` | *(Implementer's decision.)* Recorded `over_budget_ms` while letting a fast check run past its budget; its outer ceiling kill was superseded on 2026-11-17 by [`D-GR15`](#D-GR15). Rejected: stopping or carrying a change check at its budget, or one ceiling for the whole fast run. | 2026-11-16; superseded in part 2026-11-17 | [Budgets and the stall watchdog](#budgets-and-the-stall-watchdog) | Yes (`over_budget_ms`) |
@@ -1296,8 +1230,8 @@ the owner to overturn).
 | <a id="D-GR48"></a>`D-GR48` | Slot classes serve `repair`, `proof`, `gate`, `ordinary` (FIFO within class): `repair` takes any pool; `proof` takes shared then `proof`; `gate` takes shared then `gate`, never `proof` (capped at 8 slots per gate and 4 reserved `gate` slots); `ordinary` takes shared behind the rest. Physical capacity locks stay shared while wait locks/tickets live under `wait-rules/<SLOT_RULES_VERSION>`, verified deterministically without elapsed-time assertions. Rejected: splitting physical locks per version, unversioned wait locks, unpinned yield rules, or killing running processes. | 2026-11-22 | [Go test execution](#go-test-execution) | Yes (off by default) |
 | <a id="D-GR49"></a>`D-GR49` | `tools/go-test-shards.py` gains explicit `--cache` (default stays uncached), running packages under 100 top-level tests as one group and sharding larger ones without `-count=1` with per-package and per-bucket edge digests and per-package cache-hit evidence, while refusing `--cache` inside a lane worker (`TILLR_RUN_ID` set); amended 2026-11-24 by `D-GTC4` in [gate test capacity](../design/gate-test-capacity.md) (`go_affected.py` shard ceiling `2 * os.cpu_count()`, `go-test-shards.py` at `12`). Rejected: unkeyed caching below 100 tests, replacing the suite runner, keeping large packages uncached, or making `--cache` the default. | 2026-11-23; amended 2026-11-24 | [Go test execution](#go-test-execution) | Yes |
 | <a id="D-GR50"></a>`D-GR50` | Amends [`OQ-GR3`](#OQ-GR3), [`D-GR30`](#D-GR30), [`D-GR39`](#D-GR39), [`D-GR43`](#D-GR43) and [`D-GR49`](#D-GR49): moves whole-module `tools/tillr` (`go-test-tillr`) to after the merge; brings `tools/tillr` and `tools/tillr-gate` into `go-affected` so affected Go packages of all ten modules run before the merge with cache on; splits the gate runner's check so before the merge it watches `tools/tillr-gate/`, `tools/gate/` and the pack mirror of `tillr-gate` and runs the gate adapter and change-check suites (never deferred, confirmed by the owner on 2026-11-25 as Option A in [`OQ-GR6`](#OQ-GR6)) while after the merge `go-test-tillr-gate` and `go-test-gate` run the whole Go suites; and blocks `tools/tillr-gate/` or `tools/tillr/` landings when `go` is missing rather than deferring. **Rejected:** keeping the two modules excluded from `go-affected`; **moving the gate runner's suites out of the pre-merge gate to after the merge** (lets a broken adapter land unjudged, violating [`OQ-GR3`](#OQ-GR3)); renaming after-merge check ids; **allowing a `tools/tillr-gate/` Go edit to land when `go` is missing because a pre-merge check is Python-only**. | 2026-11-23; part 3 confirmed 2026-11-25 ([`OQ-GR6`](#OQ-GR6)) | [Affected Go tests before the merge](#affected-go-tests-before-the-merge), [`OQ-GR6`](#OQ-GR6) | Yes |
-| <a id="D-GR51"></a>`D-GR51` | Counterpart of [`D-GR44`](#D-GR44) for built sibling programs: optional `build_tests` in `tools/gate/go-test-edges.json` narrowing `builds` edges to named tests when all triggering edges are narrowed (widening to the whole package on any wider reason), with subset-scoped edge digests and deterministic tests. Rejected: keeping builds package-wide, dropping build edges, replacing string lists with objects, or editing the drain's input helper in the same item. | 2026-11-24 | [Affected Go tests before the merge](#affected-go-tests-before-the-merge), [Known gaps](#known-gaps) | No |
-| <a id="D-GR52"></a>`D-GR52` | **From an operator request; the designer's decision, not an owner ruling (the owner may overturn it).** When `tools/gate/go_affected.py` reads a test binary's output containing `SIGQUIT: quit`, it extracts one failing case per unique top-level test function in that binary's goroutine stacks (`<package>.Test<Name>(`, matching Go's top-level `Test*` rule and excluding `TestMain` and closures), with `assertion` `"blocked: the test binary was ended by SIGQUIT while this test was running"` and the trimmed stack frame line immediately below `<package>.Test<Name>(` as `where`, prepending those tests first in both `failed_tests` and `go_affected.py`'s failing-case list (ahead of `--- FAIL:` and remaining `failed_tests` cases) and printing a `TRIAGE_CASES = 10` bounded `fork-check: triage --` block for `go-affected` immediately before `format_failure_summary` so `readTriageBlock` in `tools/tillr-drain/drain/refusal_cases.go` populates `drain.refusal` with no change outside `tools/gate/go_affected.py` and `tests/go-affected.test.py`. **Rejected:** editing `tools/tillr-drain/`, `tools/tillr-gate/` or `tools/go-test-shards.py` against the request's `"Change nothing else"` scope; appending `SIGQUIT` cases after ordinary `--- FAIL:` cases where bounded triage drops them; matching `TestMain` or `.funcN(` closures as top-level test cases; changing `parse_go_test_json`'s 2-tuple return signature. | 2026-11-25, designer, from an operator request | [Affected Go tests before the merge](#affected-go-tests-before-the-merge), [Known gaps](#known-gaps) | No |
+| <a id="D-GR51"></a>`D-GR51` | Counterpart of [`D-GR44`](#D-GR44) for built sibling programs: optional `build_tests` in `tools/gate/go-test-edges.json` narrowing `builds` edges to named tests when all triggering edges are narrowed (widening to the whole package on any wider reason), with subset-scoped edge digests and deterministic tests. Rejected: keeping builds package-wide, dropping build edges, replacing string lists with objects, or editing the drain's input helper in the same item. | 2026-11-24 | [Affected Go tests before the merge](#affected-go-tests-before-the-merge) | Yes |
+| <a id="D-GR52"></a>`D-GR52` | **From an operator request; the designer's decision, not an owner ruling (the owner may overturn it).** When `go-affected` (`tools/tillr-gate/goaffected/runner.go`, originally specified for `tools/gate/go_affected.py`) reads a test binary's output containing `SIGQUIT: quit`, it extracts one failing case per unique top-level test function in that binary's goroutine stacks (`<package>.Test<Name>(`, matching Go's top-level `Test*` rule and excluding `TestMain` and closures), with `assertion` `"blocked: the test binary was ended by SIGQUIT while this test was running"` and the trimmed stack frame line immediately below `<package>.Test<Name>(` as `where`, prepending those tests first in both `failed_tests` and the failing-case list (ahead of `--- FAIL:` and remaining `failed_tests` cases) and printing a `10`-case bounded `fork-check: triage --` block immediately before `go-affected: failing packages and tests:` so `readTriageBlock` in `tools/tillr-drain/internal/runhistory/refusal_cases.go` populates `drain.refusal`. **Rejected:** appending `SIGQUIT` cases after ordinary `--- FAIL:` cases where bounded triage drops them; matching `TestMain` or `.funcN(` closures as top-level test cases. | 2026-11-25, designer, from an operator request | [Affected Go tests before the merge](#affected-go-tests-before-the-merge) | Yes |
 | <a id="D-FG1"></a>`D-FG1` | A trunk fixer's gate is the ordinary gate over its own diff plus the checks it names, run on its tree. No range since the last green is read. Keeping an untiered range is rejected: its cost grows with the red range. | 2026-11-24 | [The trunk fixer's gate](#the-trunk-fixers-gate) | Yes |
 | <a id="D-FG2"></a>`D-FG2` | A fixer stays excluded from acquittal only for the checks it names. For any other check it is judged as any candidate is, except that it is never held behind itself or behind a fixer that waits on it. A second fixer for the same commit is rejected. | 2026-11-24 | [The trunk fixer's gate](#the-trunk-fixers-gate) | Yes |
 | <a id="D-FG3"></a>`D-FG3` | A `patch-branch-inv2` check red on a candidate and its base with the same refusal against the same target ref, on a candidate that does not touch the fork, is drift: the candidate lands with the failure inherited and one rebase request per fork and release is filed. The lander never rebases and never writes the pin file; the operator takes no step. | 2026-11-24 | [Upstream drift](#upstream-drift) | Yes |
