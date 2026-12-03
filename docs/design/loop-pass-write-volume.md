@@ -1,6 +1,6 @@
 ---
 title: "Own-process write bytes on drain.loop-pass and in-memory SQLite temporary storage"
-status: in-review
+status: accepted
 stage: DECIDED
 stage-since: 2026-11-30
 created: 2026-11-30
@@ -44,7 +44,7 @@ vantage:
 A build run raised a definition conflict with three objections:
 
 - a live drain does not emit the new `drain.loop-pass` field until after instrumentation lands and restarts;
-- a lane worker may not touch `.tillr/`, the main checkout, or a running drain process ([`tillr-worker-outside-work.md`](./tillr-worker-outside-work.md)); and
+- a lane worker may not touch `.tillr/`, the main checkout, or a running drain process ([`tillr-worker-outside-work.md`](../reference/tillr-worker-outside-work.md)); and
 - the conditional `PRAGMA temp_store=MEMORY` change in [`tools/tillr/store/open.go`](../../tools/tillr/store/open.go) depends on whether SQLite temporary files are a material share of the live drain's own writes.
 
 All three points resolve cleanly without splitting the request or relaxing lane isolation ([`D-LPW3`](#D-LPW3)):

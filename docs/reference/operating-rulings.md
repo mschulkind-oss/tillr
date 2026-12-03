@@ -187,7 +187,7 @@ and [Whale operating model and alert escalation](../design/whale-operating-model
 a triage agent after the originating item finishes so triage deduplicates and files into the
 triage queue.
 
-*Enforced by:* [Worker outside work](../design/tillr-worker-outside-work.md).
+*Enforced by:* [Worker outside work](./tillr-worker-outside-work.md).
 
 ### 3.5 Fake-driven testing and native backend boundaries
 *Settled 2026-11-27.*
