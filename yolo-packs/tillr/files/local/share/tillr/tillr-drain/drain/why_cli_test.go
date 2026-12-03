@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -714,7 +715,10 @@ func TestDrainFacesRefuseOlderSchemaVersionWithBothVersions(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
-		_, err := tx.Exec(`DELETE FROM schema_migrations WHERE version > 1`)
+		if _, err := tx.Exec(`DELETE FROM schema_migrations`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO schema_migrations(version, applied_at) VALUES (1, 0)`)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -729,11 +733,7 @@ func TestDrainFacesRefuseOlderSchemaVersionWithBothVersions(t *testing.T) {
 	}
 	outFile := filepath.Join(t.TempDir(), "decisions.json")
 
-	wantBinary := string(rune('0' + store.SchemaVersion))
-	if store.SchemaVersion >= 10 {
-		wantBinary = ""
-	}
-	_ = wantBinary
+	want := fmt.Sprintf("schema version 1 is older than binary schema version %d", store.SchemaVersion)
 	for _, args := range [][]string{
 		{"why", "--store", path, "--policy", ref, "--lanes", "lane-1"},
 		{"workers", "--store", path},
@@ -743,8 +743,8 @@ func TestDrainFacesRefuseOlderSchemaVersionWithBothVersions(t *testing.T) {
 		if code == 0 {
 			t.Fatalf("%v succeeded on schema version 1, want refusal", args)
 		}
-		if !strings.Contains(string(out), "1") || !strings.Contains(string(out), "older than binary schema version") {
-			t.Fatalf("%v output %q does not name both versions", args, string(out))
+		if !strings.Contains(string(out), want) {
+			t.Fatalf("%v output %q does not contain %q", args, string(out), want)
 		}
 	}
 }
