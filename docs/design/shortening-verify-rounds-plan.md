@@ -19,7 +19,7 @@ vantage:
 # Shortening verify rounds: Implementation Plan
 
 **Design:** [`shortening-verify-rounds.md`](./shortening-verify-rounds.md)
-**Design stamped at:** `4b72b5e02ed5070a0e0c678f92469ac94dcfacb9`
+**Design stamped at:** `152e0f10a37321e7996fe02a5369d7e74862a057`
 **Tree surveyed at:** `806bb501babf` (2026-12-02)
 
 The task cuts below implement the unbuilt and unplanned work from [`shortening-verify-rounds.md`](./shortening-verify-rounds.md) ([`D-VRS1`](./shortening-verify-rounds.md#D-VRS1) and [`D-VRS3`](./shortening-verify-rounds.md#D-VRS3), designer's decisions from the 2026-12-01 request; the owner may overturn any of them). Zero open questions hold `s1`–`s4`.

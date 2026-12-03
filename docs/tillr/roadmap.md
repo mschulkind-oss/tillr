@@ -310,14 +310,12 @@ person who did not need to be asked.
     rebase, and same-owner examination lease reclamation (pre-dispatch `shared-path-held` holds
     later removed in `f2217ef5`).
 
-26. [Telling a running worker when the trunk goes green and letting it rebase before landing](../design/tillr-green-trunk-worker-rebase.md):
-    after preventative command shims and shared-path serialization, and ahead of conflict
-    avoidance and repair because that design's in-run overlap notice builds on this turn-gap
-    notice and bounded rebase helper. Task `wr1` (preventative lane `git rebase` shim) landed in
-    `edea0bec`; Tasks `wr2` through `wr5` are unblocked after
-    [`OQ-WR1`](../design/tillr-green-trunk-worker-rebase.md#OQ-WR1) through
-    [`OQ-WR3`](../design/tillr-green-trunk-worker-rebase.md#OQ-WR3) were pruned under the
-    open-question gate (Option A).
+26. [Green-trunk worker rebase](../reference/tillr-green-trunk-worker-rebase.md): built on `main`
+    (`wr1`–`wr5` in `edea0bec`, `e05ad7ba`, `734f95c0`, `2473ea72`, `aff5af82` under
+    [`OQ-WR1`](../reference/tillr-green-trunk-worker-rebase.md#OQ-WR1)–[`OQ-WR3`](../reference/tillr-green-trunk-worker-rebase.md#OQ-WR3)
+    Option A) and graduated to `CURRENT`. Monotonic `<lane>/trunk-green.json` notices,
+    preventative lane `git rebase` shim, `tillr-run lane-rebase` (`rebased-base.json` and
+    `NodeBaseSHA` mapping), adapter turn-gap hooks, and pre-gate / between-node rebase.
 
 27. [Heading off landing conflicts early and repairing each at the lowest cost](../design/tillr-conflict-avoidance-and-repair.md):
     after worker rebase, which its turn-gap notice depends on, and ahead of conflict-answer

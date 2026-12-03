@@ -246,7 +246,7 @@ explicit, non-overlapping rules:
 | **Stale-base retry rebase** | `Loop.rebaseCandidateOntoTip` in [`trunk_repair.go`](../../tools/tillr-drain/drain/trunk_repair.go) | **Carry over** completed passing `JudgeReceipt`; run gate only | Same `joinmerge.RebasePreservesTree` check; keeps `RebasedFromHead = H_0` |
 | **Non-mirror conflict resolution (`-cfix`)** | `Loop.conflictFix` in [`conflict.go`](../../tools/tillr-drain/drain/conflict.go) | **Verify from scratch** (worker authored a new resolution commit) | Bounded without a counter by `D-JL12` |
 | **Unfinished / invalidated receipt** | `len(receipt.Raw) == 0`, or `item.CheckJudge` fails (`criterion-hash`, `evaluator-binding`, `amendment-stale`) | **Verify from scratch** | Fresh judge run on `workerHead` |
-| **Worker mid-run rebase before verify** | `lane-rebase` / `rebase_trunk` ([`tillr-green-trunk-worker-rebase.md`](./tillr-green-trunk-worker-rebase.md)) | **Verify once** when the candidate reaches `verify` (no prior receipt exists) | Standard `Options.Head == workerHead` |
+| **Worker mid-run rebase before verify** | `lane-rebase` / `rebase_trunk` ([`tillr-green-trunk-worker-rebase.md`](../reference/tillr-green-trunk-worker-rebase.md)) | **Verify once** when the candidate reaches `verify` (no prior receipt exists) | Standard `Options.Head == workerHead` |
 
 If `receipt.JudgedBase != ""` and `joinmerge.RebasePreservesTree` returns
 `false` (the candidate tree is not the conflict-free three-way merge of the

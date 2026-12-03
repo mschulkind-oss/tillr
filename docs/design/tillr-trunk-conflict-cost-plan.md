@@ -22,12 +22,12 @@ vantage:
 # Cutting trunk-conflict cost: implementation plan
 
 **Design:** [`tillr-trunk-conflict-cost.md`](./tillr-trunk-conflict-cost.md)
-**Design stamped at:** `7972f7a8cd1b40d0d9b89590dec1bd96b7ce683a`
+**Design stamped at:** `814e8b82f05ea4e66308f3ed385afbfd68ebf197`
 **Tree surveyed at:** `2127d3a570d1` (2026-12-02)
 
 **Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`tcc1` through `tcc3`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-TCC1`](./tillr-trunk-conflict-cost.md#D-TCC1)–[`D-TCC4`](./tillr-trunk-conflict-cost.md#D-TCC4)) translating [Section 7.1 of the parent design](./tillr-trunk-conflict-cost.md#71-net-new-build-items-in-tillr-trunk-conflict-cost-planmd). Under [per-step question holds](./tillr-per-step-question-holds.md) and [`OQ-PR8`](../tillr/decision-provenance-review.md#decision-ledger), tasks `tcc1` and `tcc2` wait on no open question (`Waits on questions: none`) and are immediately dispatchable; task `tcc3` waits on [`OQ-TCC1`](./tillr-trunk-conflict-cost.md#OQ-TCC1).
 
-Sibling tasks already planned in [`tillr-verifier-judgment-across-rebase-plan.md`](./tillr-verifier-judgment-across-rebase-plan.md) (`s2` unblocked; `s1` landed in `d90a0b77`), [`tillr-conflict-avoidance-and-repair-plan.md`](./tillr-conflict-avoidance-and-repair-plan.md) (`s1`–`s3` landed in `5a25a56e`, `1b85946c`, `d41e0ecc`; `s4`–`s6` waiting on owner questions), and [`tillr-green-trunk-worker-rebase-plan.md`](./tillr-green-trunk-worker-rebase-plan.md) (`wr1` landed in `b616dbaf`; `wr2`–`wr5` waiting on owner questions) are not duplicated here. Earlier sketch `TCC-B3` (`StaticDocPaths` / `ReasonPathHeld` roadmap serialization) is retired after `f2217ef5` removed pre-dispatch `ReasonPathHeld` holds.
+Sibling tasks already planned in [`tillr-verifier-judgment-across-rebase-plan.md`](./tillr-verifier-judgment-across-rebase-plan.md) (`s2` unblocked; `s1` landed in `d90a0b77`), [`tillr-conflict-avoidance-and-repair-plan.md`](./tillr-conflict-avoidance-and-repair-plan.md) (`s1`–`s3` landed in `5a25a56e`, `1b85946c`, `d41e0ecc`; `s4`–`s6` waiting on owner questions), and [`tillr-green-trunk-worker-rebase.md`](../reference/tillr-green-trunk-worker-rebase.md) (built and graduated to `CURRENT`) are not duplicated here. Earlier sketch `TCC-B3` (`StaticDocPaths` / `ReasonPathHeld` roadmap serialization) is retired after `f2217ef5` removed pre-dispatch `ReasonPathHeld` holds.
 
 ## Shared repository and architecture constraints
 

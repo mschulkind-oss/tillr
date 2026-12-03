@@ -11,7 +11,7 @@ summary: "Stamps tillr-utility-contracts.md into nineteen unblocked tasks (t01 t
 # Every tillr utility has a written contract — implementation plan
 
 **Design:** [`tillr-utility-contracts.md`](./tillr-utility-contracts.md)
-**Design stamped at:** `aeba16a829292e03be64f55da19919cbda827c3c`
+**Design stamped at:** `83bf89f4fbb08420c23df1fa5aebb4bb94cf8431`
 **Tree surveyed at:** `f0fc2d8e2852` (2026-12-02)
 
 > **Provenance:** [`R-UC1`](./tillr-utility-contracts.md#decision-ledger) (`2026-11-21`) is the owner's ruling. Every `D-UC*` decision and the pruned [`OQ-UC1`](./tillr-utility-contracts.md#OQ-UC1) / [`OQ-UC2`](./tillr-utility-contracts.md#OQ-UC2) Option A decisions (`41bd6a87`, 2026-12-02) in [`tillr-utility-contracts.md`](./tillr-utility-contracts.md), along with the task boundaries in this companion plan, are designer decisions (with `D-UC16` through `D-UC27` made from operator requests), not owner rulings, and the owner may overturn them.
