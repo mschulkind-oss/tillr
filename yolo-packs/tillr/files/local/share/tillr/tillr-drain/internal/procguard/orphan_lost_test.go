@@ -327,3 +327,53 @@ func TestReapRecordsInterruptedAndContinuedProvenance(t *testing.T) {
 		}
 	})
 }
+
+func TestGatherReapEvidenceReapsExitedPredecessorLeaseBlockingSequentialNextNode(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "board.sqlite3")
+	db, err := store.InitFixture(ctx, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	now := time.Now().UTC()
+	if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO runs (run_id, item_id, lane_id, backend, state, end_cause, started_at, finished_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			"run-item-1-a2-n1", "item-1", "lane-1", "pi", run.StateExited, "normal-exit", now.UnixMilli(), now.UnixMilli()); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO lanes (lane_id, state, run_id, leased_until) VALUES (?, ?, ?, NULL)`,
+			"lane-1", run.LaneStateLeased, "run-item-1-a2-n1"); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	here := LoopOwner{PID: 4242, Start: "100", Domain: "local"}
+	ev, err := GatherReapEvidence(ctx, db, GatherHost[int]{
+		StorePath: dbPath,
+		ReadPending: func(*store.Reader) ([]PendingWorkView[int], error) {
+			return []PendingWorkView[int]{{
+				ItemID:      "item-1",
+				LaneID:      "lane-1",
+				RunID:       "run-item-1-a2-n2",
+				ParentRunID: "run-item-1-a2-n1",
+				Owner:       &here,
+				Ready:       true,
+				HasWorkflow: true,
+			}}, nil
+		},
+		IsActive:       func(string) bool { return false },
+		RunOutputFiles: func(string) []string { return nil },
+	})
+	if err != nil {
+		t.Fatalf("GatherReapEvidence error = %v", err)
+	}
+	if len(ev.StaleLeases) != 1 || ev.StaleLeases[0].LaneID != "lane-1" || ev.StaleLeases[0].RunID != "run-item-1-a2-n1" {
+		t.Fatalf("StaleLeases = %+v, want exited predecessor run-item-1-a2-n1 on lane-1 to be reaped", ev.StaleLeases)
+	}
+}

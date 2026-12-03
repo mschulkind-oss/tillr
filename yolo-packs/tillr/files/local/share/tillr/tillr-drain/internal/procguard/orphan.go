@@ -599,6 +599,12 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 					protected = true
 					break
 				}
+				// A sequential workflow node that has already advanced past an exited predecessor
+				// run must not protect the predecessor's dead unbounded lease; otherwise the next
+				// node deadlocks on "lane has an active lease" while reaping refuses to free it.
+				if w.RunID != "" && w.RunID != cand.runID && !w.HasParallel && w.ReadOnlyGroup != cand.runID {
+					continue
+				}
 				ownerLiveInFlight := w.Owner != nil && (w.HasParallel || w.RunID != cand.runID || here == nil || *w.Owner != *here || MissingRunStreams(h.RunOutputFiles, cand.runID))
 				if !w.Done && (w.Ready || w.Examining || w.Examiner != nil || ownerLiveInFlight || resumed[w.RunID].RunID != "") {
 					protected = true
