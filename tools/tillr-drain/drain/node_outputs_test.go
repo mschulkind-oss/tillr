@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -219,4 +220,29 @@ func TestNamedOutputsProducerBindingAndValidation(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A re-run classification (a later attempt) may decide a different delivery than the
+// one an earlier attempt recorded; settle appends it, and the latest record wins.
+func TestSettleSupersedesRecordedDeliveryWithNewDecision(t *testing.T) {
+	f, l, c := heldWorkflowCandidate(t)
+	d := pendingForTest(t, f, c.ItemID).Decision
+	ctx := context.Background()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffectOn(tx, deliveryDecisionKind, "item", c.ItemID, deliveryDecision{Kind: "repo", WritePaths: []string{"a.go"}}, l.cfg.Now().UTC())
+	})
+	want := deliveryDecision{Kind: "repo", WritePaths: []string{"a.go", "b.go"}}
+	if err := l.acceptNodeSettlementWithDelivery(ctx, &d, nil, &want); err != nil {
+		t.Fatalf("settle refused a changed delivery: %v", err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		got, err := readDelivery(tx.Reader(), c.ItemID)
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("latest delivery = %+v, want %+v", got, want)
+		}
+		return nil
+	})
 }

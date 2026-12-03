@@ -418,12 +418,13 @@ func (l *Loop) acceptNodeSettlementWithExtras(ctx context.Context, decision *Dec
 			if err != nil {
 				return err
 			}
-			if old.Kind != "" {
-				if !reflect.DeepEqual(old, *delivery) {
-					return fmt.Errorf("delivery for %s is already recorded", d.ItemID)
+			// An identical record is idempotent. A different one is a re-run
+			// classification (a later attempt) and supersedes: readers take the
+			// latest record, as every other delivery writer relies on.
+			if old.Kind == "" || !reflect.DeepEqual(old, *delivery) {
+				if err := appendEffectOn(tx, deliveryDecisionKind, "item", d.ItemID, *delivery, l.cfg.Now().UTC()); err != nil {
+					return err
 				}
-			} else if err := appendEffectOn(tx, deliveryDecisionKind, "item", d.ItemID, *delivery, l.cfg.Now().UTC()); err != nil {
-				return err
 			}
 		}
 		if plannerFlaw != nil {
