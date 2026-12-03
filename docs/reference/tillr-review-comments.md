@@ -14,8 +14,8 @@ covers:
   - tools/tillr-item/item/comments.go
   - tools/tillr-item/itemmeta/comment_receipt.go
   - tools/tillr-drain/drain/comments.go
-  - tools/tillr-drain/drain/comment_intake.go
-  - tools/tillr-drain/drain/comment_observatory.go
+  - tools/tillr-drain/internal/desk/comment_intake.go
+  - tools/tillr-drain/internal/desk/comment_observatory.go
   - tools/tillr-drain/drain/plan.go
   - tools/tillr-drain/drain/workflow_defaults.go
   - tools/tillr-drain/internal/storelog/schema.go
