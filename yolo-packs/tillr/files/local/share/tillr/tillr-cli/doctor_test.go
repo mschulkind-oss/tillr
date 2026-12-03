@@ -272,9 +272,13 @@ func TestDoctorFailingChecks(t *testing.T) {
 			wantFix:  "config/tillr/workflows/missing-wf@v1.json",
 		},
 		{
-			name: "missing watch rules",
+			name: "watch rules path is a file",
 			mutate: func(t *testing.T, root string) []string {
-				if err := os.RemoveAll(filepath.Join(root, "config", "tillr", "watch")); err != nil {
+				p := filepath.Join(root, "config", "tillr", "watch")
+				if err := os.RemoveAll(p); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte("not a dir\n"), 0o644); err != nil {
 					t.Fatal(err)
 				}
 				return nil
@@ -466,5 +470,17 @@ func TestDoctorReviewRefusesInvalidScope(t *testing.T) {
 	code, stdout, _ := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", briefPath)
 	if code == 0 || !strings.Contains(stdout, "FAIL settings:") || !strings.Contains(stdout, "review.in_scope") || !strings.Contains(stdout, "FAIL review-rules:") {
 		t.Fatalf("code=%d stdout=%q", code, stdout)
+	}
+}
+
+func TestDoctorMissingWatchRulesUsesShippedDefaults(t *testing.T) {
+	root := buildDoctorFixture(t)
+	briefPath := filepath.Join(root, "brief-template.md")
+	if err := os.RemoveAll(filepath.Join(root, "config", "tillr", "watch")); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", briefPath)
+	if code != 0 || !strings.Contains(stdout, "ok   watch-rules:") || !strings.Contains(stdout, "not present; using shipped rules only") {
+		t.Fatalf("missing watch rules: code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 }

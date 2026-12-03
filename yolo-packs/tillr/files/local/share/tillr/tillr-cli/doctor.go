@@ -591,6 +591,13 @@ func validateJSONObjectFile(path string) error {
 func checkDoctorWatchRules(rulesDir string) doctorCheckResult {
 	info, err := os.Stat(rulesDir)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return doctorCheckResult{
+				name:   "watch-rules",
+				ok:     true,
+				detail: fmt.Sprintf("%s (not present; using shipped rules only)", rulesDir),
+			}
+		}
 		return doctorCheckResult{
 			name:   "watch-rules",
 			detail: fmt.Sprintf("%s: %v", rulesDir, err),
