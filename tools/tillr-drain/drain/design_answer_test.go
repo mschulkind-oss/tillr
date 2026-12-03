@@ -260,3 +260,28 @@ func TestACompanionPlanTaskDesignAnswerThatRemovesOrRenamesTaskIsRefused(t *test
 		})
 	}
 }
+
+// A candidate whose recorded base predates a trunk edit to its item's document, and whose
+// head sits on that edit, differs from the base in the block only because of the trunk
+// edit. The worker's own change is measured from where its head left the trunk.
+func TestDefinitionChangedIgnoresTrunkEditsBetweenStaleBaseAndHead(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t, "item-a")
+	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+	base := commitDoc(t, f.root, answerDocBase)
+	trunkEdit := strings.Replace(answerDocBase, "the first criterion", "the first criterion, restamped", 1)
+	trunkTip := commitDoc(t, f.root, trunkEdit)
+	runGit(t, f.root, "checkout", "-q", "-b", "lane-side")
+	other := commitDoc(t, f.root, trunkEdit+"\nan unrelated trailing note\n")
+	cand := Candidate{ItemID: "item-x", BaseSHA: base, HeadSHA: other, Worktree: f.root}
+	changed, err := l.definitionChanged(ctx, cand, "docs/x.md#old-title")
+	if err != nil || changed {
+		t.Fatalf("a trunk edit under a stale base was read as the worker's: changed=%v (%v)", changed, err)
+	}
+	edited := commitDoc(t, f.root, strings.Replace(trunkEdit, "the first criterion, restamped", "the worker's own words", 1))
+	cand.HeadSHA = edited
+	if changed, err = l.definitionChanged(ctx, cand, "docs/x.md#old-title"); err != nil || !changed {
+		t.Fatalf("a worker edit to the block was missed: changed=%v (%v)", changed, err)
+	}
+	_ = trunkTip
+}

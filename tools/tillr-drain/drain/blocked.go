@@ -665,6 +665,26 @@ func (l *Loop) blockReference(ctx context.Context, id string) (string, error) {
 	return ref, err
 }
 
+// workerForkPoint is the commit the worker's own changes are measured from. A candidate's
+// recorded base can predate trunk commits its head already sits on (a lane rebased onto a
+// newer trunk), and the block differs across that gap by the trunk's edits, not the
+// worker's. When the head's merge-base with the trunk is a descendant of the recorded base,
+// it is the fork point; otherwise the recorded base stands.
+func (l *Loop) workerForkPoint(ctx context.Context, c Candidate) string {
+	if c.BaseSHA == "" || c.HeadSHA == "" {
+		return c.BaseSHA
+	}
+	mb, err := l.git(ctx, c.Worktree, "merge-base", c.HeadSHA, l.trunkRef())
+	mb = strings.TrimSpace(mb)
+	if err != nil || mb == "" || mb == c.BaseSHA || mb == strings.TrimSpace(c.HeadSHA) {
+		return c.BaseSHA
+	}
+	if _, err := l.git(ctx, c.Worktree, "merge-base", "--is-ancestor", c.BaseSHA, mb); err != nil {
+		return c.BaseSHA
+	}
+	return mb
+}
+
 // definitionChanged compares the pinned blobs, not the lane's mutable filesystem.
 // Unrelated sections of the same document remain outside the protected block.
 func (l *Loop) definitionChanged(ctx context.Context, c Candidate, ref string) (bool, error) {
@@ -679,7 +699,7 @@ func (l *Loop) definitionChanged(ctx context.Context, c Candidate, ref string) (
 		return false, err
 	}
 	bodies, raws := []string{}, []string{}
-	for _, sha := range []string{c.BaseSHA, c.HeadSHA} {
+	for _, sha := range []string{l.workerForkPoint(ctx, c), c.HeadSHA} {
 		// A deleted/new blob is an explicit input; other git failures are errors.
 		files, err := l.git(ctx, c.Worktree, "ls-tree", "--name-only", sha, "--", file)
 		if err != nil {
