@@ -101,6 +101,7 @@ const (
 	ReasonStagingFailed             = "staging-failed"
 	ReasonLandRecordMissing         = "land-record-missing"
 	ReasonCandidateLost             = "candidate-lost"
+	ReasonReleaseMode               = "release-mode"
 )
 
 // Item and lane states read by drain.
@@ -126,6 +127,7 @@ const (
 	DisableItemPrefix = "disable-main-"
 	DefectItemPrefix  = "defect-"
 	SlowCheckPrefix   = "slow-check-"
+	HeavyRepairPrefix = "heavy-repair-"
 )
 
 // IsTrunkFixer answers whether an item is a trunk fixer.
@@ -146,6 +148,22 @@ func IsFlakyRepairItem(itemID string) bool {
 // IsSlowCheckItem answers whether itemID is a generated drift maintenance item for a slow check.
 func IsSlowCheckItem(itemID string) bool {
 	return strings.HasPrefix(itemID, SlowCheckPrefix)
+}
+
+// IsHeavyRepairItem answers whether itemID is a best-effort repair item for a decoupled heavy check failure.
+func IsHeavyRepairItem(itemID string) bool {
+	return strings.HasPrefix(itemID, HeavyRepairPrefix)
+}
+
+// IsReleaseStabilizationItem answers whether itemID is a stabilization fix permitted to land during release mode.
+func IsReleaseStabilizationItem(itemID string) bool {
+	return IsTrunkFixer(itemID) ||
+		IsHeavyRepairItem(itemID) ||
+		IsDisabledRepair(itemID) ||
+		IsFlakyRepairItem(itemID) ||
+		IsRemoteSyncItem(itemID) ||
+		strings.HasPrefix(itemID, RevertItemPrefix) ||
+		strings.HasPrefix(itemID, DisableItemPrefix)
 }
 
 // IsRemoteSyncItem reports whether an item is a generated remote-sync repair.

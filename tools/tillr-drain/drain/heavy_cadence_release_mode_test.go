@@ -1,0 +1,295 @@
+package drain
+
+import (
+	"context"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/internal/trunkproof"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+func TestHeavyCadenceSkipsBetweenThresholdsAndRunsAtThreshold(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root, base := heavyRepo(t)
+	heavyGit(t, root, "update-ref", GreenRef, base)
+	storePath := filepath.Join(t.TempDir(), "state.db")
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	if err := os.MkdirAll(filepath.Join(root, "config", "tillr"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "config", "tillr", "gate-policy.json"), []byte(`{
+		"landing_strategy": "after-merge",
+		"heavy_cadence": {
+			"interval_minutes": 60,
+			"commit_threshold": 2
+		}
+	}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var calls atomic.Int32
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	steps := heavyTestSteps{
+		judge: func(context.Context, string, string) ([]HeavyCheck, error) {
+			calls.Add(1)
+			return []HeavyCheck{{CheckID: "e2e", Result: "pass"}}, nil
+		},
+	}
+	gp, _, err := ReadGatePolicy(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := &Loop{
+		gatePolicy: gp,
+		cfg: LoopConfig{
+			Root: root, Store: storePath, LaneRoot: t.TempDir(),
+			Lanes: []string{"lane-1"}, Steps: steps, Report: io.Discard,
+			Now: func() time.Time { return now },
+		},
+	}
+
+	// Commit 1: first run ever (LastRunAt is zero) -> interval elapsed -> runs.
+	c1 := heavyCommit(t, root, "c1")
+	if err := l.startHeavy(ctx, c1); err != nil {
+		t.Fatalf("startHeavy c1: %v", err)
+	}
+	l.heavyWG.Wait()
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("calls after c1 = %d, want 1", got)
+	}
+
+	// Commit 2 (5 min later, 1 commit since c1 < threshold 2): skipped by cadence.
+	now = now.Add(5 * time.Minute)
+	c2 := heavyCommit(t, root, "c2")
+	if err := l.startHeavy(ctx, c2); err != nil {
+		t.Fatalf("startHeavy c2: %v", err)
+	}
+	l.heavyWG.Wait()
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("calls after c2 = %d, want 1 (cadence should skip)", got)
+	}
+
+	// Commit 3 (10 min later, 2 commits since c1 >= threshold 2): runs!
+	now = now.Add(5 * time.Minute)
+	c3 := heavyCommit(t, root, "c3")
+	if err := l.startHeavy(ctx, c3); err != nil {
+		t.Fatalf("startHeavy c3: %v", err)
+	}
+	l.heavyWG.Wait()
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("calls after c3 = %d, want 2 (commit threshold reached)", got)
+	}
+}
+
+func TestHeavyFailureDecoupledInNormalModeFilesDeduplicatedBestEffortRepair(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root, base := heavyRepo(t)
+	heavyGit(t, root, "update-ref", GreenRef, base)
+	storePath := filepath.Join(t.TempDir(), "state.db")
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	if err := os.MkdirAll(filepath.Join(root, "config", "tillr"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "config", "tillr", "gate-policy.json"), []byte(`{
+		"landing_strategy": "after-merge",
+		"heavy_cadence": {
+			"interval_minutes": 0,
+			"commit_threshold": 1,
+			"decouple_trunk": true
+		}
+	}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	tip := heavyCommit(t, root, "break-e2e")
+	steps := heavyTestSteps{
+		judge: func(context.Context, string, string) ([]HeavyCheck, error) {
+			return []HeavyCheck{{
+				CheckID: "e2e-suite",
+				Result:  "fail",
+				Detail:  "FAIL: TestEndToEnd (1.2s)",
+				Reads:   []string{"tools/tillr-drain/"},
+			}}, nil
+		},
+	}
+	gp, _, err := ReadGatePolicy(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := &Loop{
+		gatePolicy: gp,
+		cfg: LoopConfig{
+			Root: root, Store: storePath, LaneRoot: t.TempDir(),
+			Lanes: []string{"lane-1"}, Steps: steps, Report: io.Discard, Now: time.Now,
+		},
+	}
+
+	if err := l.startHeavy(ctx, tip); err != nil {
+		t.Fatalf("startHeavy: %v", err)
+	}
+	l.heavyWG.Wait()
+
+	// Verify: 0 fixer-main-* items, 0 trunk_proofs failed rows, 1 heavy-repair-* item.
+	sr, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sr.Close()
+	var fixerCount, repairCount int
+	var repairID, repairState string
+	if err := sr.ReadTx(ctx, func(r *store.Reader) error {
+		if err := r.QueryRow(`SELECT COUNT(*) FROM items WHERE item_id LIKE 'fixer-main-%'`).Scan(&fixerCount); err != nil {
+			return err
+		}
+		if err := r.QueryRow(`SELECT COUNT(*) FROM items WHERE item_id LIKE 'heavy-repair-%'`).Scan(&repairCount); err != nil {
+			return err
+		}
+		if repairCount > 0 {
+			if err := r.QueryRow(`SELECT item_id, state FROM items WHERE item_id LIKE 'heavy-repair-%' LIMIT 1`).Scan(&repairID, &repairState); err != nil {
+				return err
+			}
+		}
+		st, _, hasRow, err := trunkproof.ReadTip(r, tip)
+		if err == nil && hasRow && st == trunkproof.StateFailed {
+			t.Fatalf("trunkproof marked %s as failed in decoupled normal mode", tip)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if fixerCount != 0 {
+		t.Fatalf("fixer-main-* count = %d, want 0 in decoupled normal mode", fixerCount)
+	}
+	if repairCount != 1 || !IsHeavyRepairItem(repairID) || repairState != StateInQueue {
+		t.Fatalf("repairCount=%d id=%q state=%q, want 1 in-queue heavy-repair-* item", repairCount, repairID, repairState)
+	}
+
+	// Second failure on a new commit for the same check must deduplicate (still 1 active item).
+	tip2 := heavyCommit(t, root, "another-landing")
+	if err := l.startHeavy(ctx, tip2); err != nil {
+		t.Fatalf("startHeavy tip2: %v", err)
+	}
+	l.heavyWG.Wait()
+
+	var repairCountAfter int
+	if err := sr.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT COUNT(*) FROM items WHERE item_id LIKE 'heavy-repair-%'`).Scan(&repairCountAfter)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if repairCountAfter != 1 {
+		t.Fatalf("repairCountAfter = %d, want 1 (deduplicated)", repairCountAfter)
+	}
+}
+
+func TestReleaseModeHoldsOrdinaryMergesUntilHeavyGateGreen(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root, base := heavyRepo(t)
+	heavyGit(t, root, "update-ref", GreenRef, base)
+	tip := heavyCommit(t, root, "unproved")
+
+	storePath := filepath.Join(t.TempDir(), "state.db")
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	// Enable release mode.
+	changed, err := SetReleaseMode(ctx, storePath, true)
+	if err != nil || !changed {
+		t.Fatalf("SetReleaseMode(true): changed=%v err=%v", changed, err)
+	}
+	st, err := ReadReleaseMode(ctx, storePath)
+	if err != nil || !st.Enabled {
+		t.Fatalf("ReadReleaseMode: st=%+v err=%v", st, err)
+	}
+
+	if err := os.MkdirAll(filepath.Join(root, "config", "tillr"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "config", "tillr", "gate-policy.json"), []byte(`{
+		"landing_strategy": "after-merge",
+		"heavy_cadence": {
+			"interval_minutes": 120,
+			"commit_threshold": 10
+		}
+	}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var heavyCalls atomic.Int32
+	steps := heavyTestSteps{
+		judge: func(context.Context, string, string) ([]HeavyCheck, error) {
+			heavyCalls.Add(1)
+			return []HeavyCheck{{CheckID: "e2e", Result: "pass"}}, nil
+		},
+	}
+	gp, _, err := ReadGatePolicy(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := &Loop{
+		gatePolicy: gp,
+		cfg: LoopConfig{
+			Root: root, Store: storePath, LaneRoot: t.TempDir(),
+			Lanes: []string{"lane-1"}, Steps: steps, Report: io.Discard, Now: time.Now,
+		},
+	}
+
+	// Ordinary candidate is held by release mode.
+	_, _, landErr := l.landCandidate(ctx, Candidate{ItemID: "item-ordinary-1", RunID: "run-1"}, &LoopResult{}, nil)
+	if !strings.Contains(landErr.Error(), "release stabilization mode") {
+		t.Fatalf("ordinary landCandidate err = %v, want release stabilization mode hold", landErr)
+	}
+
+	// Stabilization items are permitted during release mode.
+	if !IsReleaseStabilizationItem("fixer-main-abcdef123456") || !IsReleaseStabilizationItem("heavy-repair-e2e") {
+		t.Fatalf("expected stabilization items to be permitted")
+	}
+	if IsReleaseStabilizationItem("item-ordinary-1") {
+		t.Fatalf("ordinary item must not be treated as stabilization item")
+	}
+
+	// Running heavy proof in release mode bypasses cadence (even with threshold=10, interval=120m)
+	// and clears release mode once the heavy gate passes!
+	if err := l.startHeavy(ctx, tip); err != nil {
+		t.Fatalf("startHeavy in release mode: %v", err)
+	}
+	l.heavyWG.Wait()
+	if got := heavyCalls.Load(); got != 1 {
+		t.Fatalf("heavyCalls = %d, want 1 (release mode bypasses cadence)", got)
+	}
+
+	// Release mode must now be cleared because heavy gate passed!
+	stAfter, err := ReadReleaseMode(ctx, storePath)
+	if err != nil {
+		t.Fatalf("ReadReleaseMode after green: %v", err)
+	}
+	if stAfter.Enabled {
+		t.Fatalf("release_mode still enabled after green heavy gate")
+	}
+	if gotGreen, err := heavy.Green(ctx, root); err != nil || gotGreen != tip {
+		t.Fatalf("refs/tillr/green = %q, want %q (err=%v)", gotGreen, tip, err)
+	}
+}

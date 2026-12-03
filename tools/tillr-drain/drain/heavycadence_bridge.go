@@ -1,0 +1,88 @@
+package drain
+
+import (
+	"context"
+	"errors"
+	"os/user"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/heavycadence"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+var errReleaseModeHeld = errors.New("landing held while release stabilization mode is active")
+
+// SetReleaseMode persists v1 release/stabilization mode in drain_runtime_config.
+func SetReleaseMode(ctx context.Context, path string, enabled bool) (bool, error) {
+	operator, err := user.Current()
+	if err != nil {
+		return false, err
+	}
+	return setReleaseModeWithActor(ctx, path, enabled, operator.Username, time.Now().UTC(), "")
+}
+
+func setReleaseModeWithActor(ctx context.Context, path string, enabled bool, actor string, at time.Time, reason string) (bool, error) {
+	return heavycadence.SetReleaseMode(ctx, path, enabled, "operator", actor, at, func(tx *store.Tx, prev *bool, next bool) error {
+		payload := map[string]any{"key": heavycadence.ReleaseModeKey, "previous": prev, "value": next, "source": "operator", "updated_by": actor}
+		if reason != "" {
+			payload["reason"] = reason
+		}
+		return appendEffectOn(tx, configChangedKind, "drain-config", heavycadence.ReleaseModeKey, payload, at)
+	})
+}
+
+// ReadReleaseMode reads the persisted v1 release/stabilization mode state.
+func ReadReleaseMode(ctx context.Context, path string) (heavycadence.ReleaseModeState, error) {
+	return heavycadence.ReadReleaseMode(ctx, path)
+}
+
+func (l *Loop) isReleaseMode(ctx context.Context) bool {
+	if l == nil || l.cfg.Store == "" {
+		return false
+	}
+	st, err := heavycadence.ReadReleaseMode(ctx, l.cfg.Store)
+	return err == nil && st.Enabled
+}
+
+func (l *Loop) clearReleaseModeOnGreen(ctx context.Context, tip string) {
+	if l == nil || l.cfg.Store == "" || !l.isReleaseMode(ctx) {
+		return
+	}
+	if changed, err := setReleaseModeWithActor(ctx, l.cfg.Store, false, "tillr-drain", l.nowTimeUTC(), "heavy-gate-green"); err == nil && changed {
+		l.reportf("loop: release mode cleared: heavy gate passed at %s\n", shortSHA(tip))
+		l.signalPassWake()
+	}
+}
+
+func (l *Loop) heavyCadenceDue(ctx context.Context, tip string) (bool, string) {
+	return heavycadence.CheckDue(ctx, l.cfg.Root, l.cfg.Store, l.gatePolicy.HeavyCadence, tip, l.nowTimeUTC())
+}
+
+func (l *Loop) recordHeavyCadenceRun(ctx context.Context, run HeavyRun) {
+	heavycadence.RecordRun(ctx, l.cfg.Root, run.TipSHA, run.Result, l.nowTimeUTC())
+}
+
+func (l *Loop) decoupleHeavyFailures(ctx context.Context) bool {
+	return l != nil && l.gatePolicy.HeavyCadence.DecoupleTrunk && !l.isReleaseMode(ctx)
+}
+
+func (l *Loop) holdReleaseMode(ctx context.Context, candidate Candidate) error {
+	l.reportf("loop: %s held from landing by release stabilization mode\n", candidate.ItemID)
+	return errReleaseModeHeld
+}
+
+// HeavyRepairBaseID answers the deterministic item id prefix (`heavy-repair-<slug>`).
+func HeavyRepairBaseID(key string) string {
+	return heavycadence.HeavyRepairBaseID(key)
+}
+
+func (l *Loop) fileBestEffortHeavyRepairs(ctx context.Context, sha string, checks []HeavyCheck) error {
+	if l == nil || l.cfg.Store == "" || len(checks) == 0 {
+		return nil
+	}
+	return heavycadence.FileBestEffortRepairs(ctx, heavycadence.RepairInput{
+		Root: l.cfg.Root, StorePath: l.cfg.Store, TrunkRef: l.trunkRef(), TipSHA: sha, Checks: checks,
+		Now: l.nowTimeUTC(), LogPathFor: l.heavyLog, ExpandPaths: l.expandFixerPaths,
+		FinishedFunc: finishedState, Reportf: l.reportf,
+	})
+}

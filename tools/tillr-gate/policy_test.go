@@ -45,3 +45,32 @@ func TestReadTestBudgetsPolicy(t *testing.T) {
 		t.Fatalf("expected cpu_block_multiplier error, got %v", err)
 	}
 }
+
+func TestReadHeavyCadencePolicy(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	p, absent, err := ReadHeavyCadencePolicy(root)
+	if err != nil || !absent || p.Present {
+		t.Fatalf("absent: p=%+v absent=%v err=%v", p, absent, err)
+	}
+
+	policyPath := filepath.Join(root, "config", "tillr", "gate-policy.json")
+	if err := os.MkdirAll(filepath.Dir(policyPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(policyPath, []byte(`{
+		"heavy_cadence": {
+			"interval_minutes": 45,
+			"commit_threshold": 4
+		}
+	}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p2, absent2, err := ReadHeavyCadencePolicy(root)
+	if err != nil || absent2 || !p2.Present || !p2.Enabled() {
+		t.Fatalf("valid: p=%+v absent=%v err=%v", p2, absent2, err)
+	}
+	if p2.IntervalMinutes != 45 || p2.CommitThreshold != 4 || !p2.DecoupleTrunk {
+		t.Fatalf("parsed = %+v", p2)
+	}
+}

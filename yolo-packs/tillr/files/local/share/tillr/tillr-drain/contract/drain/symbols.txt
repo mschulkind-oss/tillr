@@ -61,6 +61,7 @@ ReadBuildStamp
 ReadGatePolicy
 ReadItemFaults
 ReadPolicyState
+ReadReleaseMode
 ReadSeatProfile
 ReasonQuestionsUnknown
 ReasonRunReleaseFailed
@@ -88,6 +89,7 @@ SaveSeatProfile
 Scale
 SchemaRollCheckLine
 SeatProfileSelection
+SetReleaseMode
 StartOption
 Stop
 StopConfig

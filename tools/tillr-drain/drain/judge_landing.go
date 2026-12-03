@@ -331,9 +331,13 @@ func (l *Loop) findLandableCandidates(ctx context.Context) ([]gateland.LandCandi
 		l.mu.Lock()
 		busy := l.busyRunIDsLocked()
 		l.mu.Unlock()
+		releaseMode := l.isReleaseMode(ctx)
 
 		for itemID, work := range works {
 			if !isCandidateLandEligible(work, "") {
+				continue
+			}
+			if releaseMode && !IsReleaseStabilizationItem(itemID) {
 				continue
 			}
 			runID := work.Decision.RunRequest.RunID
@@ -420,6 +424,9 @@ func (l *Loop) claimCandidateLand(ctx context.Context, itemID, runID string, at 
 		}
 		work := works[itemID]
 		if !isCandidateLandEligible(work, runID) {
+			return nil
+		}
+		if l.isReleaseMode(claimCtx) && !IsReleaseStabilizationItem(itemID) {
 			return nil
 		}
 		if work.RedCapHold != nil {

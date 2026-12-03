@@ -125,6 +125,8 @@ func dispatch(args []string) int {
 		return resumeFace(rest)
 	case "scale":
 		return scaleFace(rest)
+	case "release-mode":
+		return releaseModeFace(rest)
 	case "stop":
 		return stopFace(rest)
 	case "loop":
@@ -955,7 +957,7 @@ func failLoopStartup(root string, at time.Time, err error) int {
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "probe-backend, workflow, why, workers, policy, profile, plan, once, split, retry, clear-fault, accept-rewrite, rewrite-history, acknowledge-patch-move, push, ci-status, sweep-refs, dispose-ended, acquit, examine, set-aside, boundary, resume, scale, stop, restart, mechanic-logs, mechanic-suite, keep, fork-gate, loop-adapter or loop"
+const faceList = "probe-backend, workflow, why, workers, policy, profile, plan, once, split, retry, clear-fault, accept-rewrite, rewrite-history, acknowledge-patch-move, push, ci-status, sweep-refs, dispose-ended, acquit, examine, set-aside, boundary, resume, scale, release-mode, stop, restart, mechanic-logs, mechanic-suite, keep, fork-gate, loop-adapter or loop"
 
 func scaleFace(args []string) int {
 	fs := newFlagSet("scale")
@@ -982,6 +984,59 @@ func scaleFace(args []string) int {
 		return fail(err)
 	}
 	fmt.Printf("loop: saved ordinary lane target %d; takes effect on the next pass or start\n", target)
+	return record.ExitOK
+}
+
+func releaseModeFace(args []string) int {
+	fs := newFlagSet("release-mode")
+	root := fs.String("root", "", "the repository whose release stabilization mode should be read or changed")
+	path := fs.String("store", "", "the loop's store (default: <root>/.tillr/state.db)")
+	enable := fs.Bool("enable", false, "enable v1 release stabilization mode (hold ordinary merges until heavy gate is green)")
+	disable := fs.Bool("disable", false, "disable v1 release stabilization mode")
+	status := fs.Bool("status", false, "print current release stabilization mode state")
+	asJSON := fs.Bool("json", false, "emit state as JSON")
+	if err := parseFlags(fs, args); err != nil {
+		return fail(err)
+	}
+	if *enable && *disable {
+		return fail(drain.Usagef("release-mode: --enable and --disable are mutually exclusive"))
+	}
+	if *status && (*enable || *disable) {
+		return fail(drain.Usagef("release-mode: --status cannot be combined with --enable or --disable"))
+	}
+	if *path == "" {
+		if *root == "" {
+			return fail(drain.Usagef("release-mode needs --root <repository> or --store <path>"))
+		}
+		*path = filepath.Join(*root, ".tillr", "state.db")
+	}
+	ctx := context.Background()
+	if *enable || *disable {
+		if _, err := drain.SetReleaseMode(ctx, *path, *enable); err != nil {
+			return fail(err)
+		}
+	}
+	st, err := drain.ReadReleaseMode(ctx, *path)
+	if err != nil {
+		return fail(err)
+	}
+	if *asJSON {
+		raw, err := json.Marshal(st)
+		if err != nil {
+			return fail(err)
+		}
+		fmt.Println(string(raw))
+		return record.ExitOK
+	}
+	stateWord := "disabled"
+	if st.Enabled {
+		stateWord = "enabled"
+	}
+	if st.UpdatedAt != "" {
+		fmt.Printf("loop: release mode %s (updated_at=%s updated_by=%s)\n", stateWord, st.UpdatedAt, st.UpdatedBy)
+	} else {
+		fmt.Printf("loop: release mode %s\n", stateWord)
+	}
 	return record.ExitOK
 }
 

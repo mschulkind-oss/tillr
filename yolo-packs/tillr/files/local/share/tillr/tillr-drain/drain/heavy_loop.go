@@ -56,6 +56,11 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 		}
 	}
 	exclusiveActive := !alreadyRunningDetached && l.anyExclusiveItemActive(ctx)
+	if !alreadyRunningDetached && tip != "" {
+		if due, _ := l.heavyCadenceDue(ctx, tip); !due {
+			return nil
+		}
+	}
 	l.heavyMu.Lock()
 	defer l.heavyMu.Unlock()
 	if tip != "" {
@@ -102,6 +107,9 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 				l.reportHeavyRun(heavyCtx, run)
 				_ = l.landDisabledTests(heavyCtx, run)
 			}, Fix: func(ctx context.Context, sha string, checks []HeavyCheck) error {
+				if l.decoupleHeavyFailures(ctx) {
+					return l.fileBestEffortHeavyRepairs(ctx, sha, checks)
+				}
 				return l.fixHeavyChecks(ctx, sha, checks)
 			}}
 			runner.Progress = func(line string) { l.reportf("%s", line) }
@@ -293,8 +301,10 @@ func (l *Loop) anyExclusiveItemActive(ctx context.Context) bool {
 
 func (l *Loop) reportHeavyRun(ctx context.Context, run HeavyRun) {
 	l.reportf("loop: heavy run %s at %s; green base %s\n", run.Result, shortSHA(run.TipSHA), shortSHA(run.BaseSHA))
-	if run.Result == "green" {
+	l.recordHeavyCadenceRun(ctx, run)
+	if run.Result == "green" || run.Result == "passed" {
 		l.offerGreenAdvance(ctx, run.TipSHA)
+		l.clearReleaseModeOnGreen(ctx, run.TipSHA)
 	}
 	if disabled := disabledByRun(run); len(disabled) > 0 {
 		selectors := make([]string, 0, len(disabled))
@@ -909,6 +919,9 @@ func (l *Loop) awaitDetachedHeavyProof(ctx context.Context, procSteps *ProcessSt
 		for i := processedEarlyFixes; i < len(batches); i++ {
 			batch := batches[i]
 			_ = l.withRestartCommit(ctx, func(txCtx context.Context) error {
+				if l.decoupleHeavyFailures(txCtx) {
+					return l.fileBestEffortHeavyRepairs(txCtx, batch.TipSHA, batch.Checks)
+				}
 				return l.fixHeavyChecks(txCtx, batch.TipSHA, batch.Checks)
 			})
 			l.signalPassWake()
@@ -1083,7 +1096,7 @@ func (l *Loop) settleDetachedHeavyProof(ctx context.Context, dir string, done he
 				}
 			}
 		}
-		if run.Result == "failed" && l.cfg.Store != "" && run.TipSHA != "" {
+		if run.Result == "failed" && l.cfg.Store != "" && run.TipSHA != "" && !l.decoupleHeavyFailures(sctx) {
 			l.recordTrunkProofState(sctx, run.TipSHA, trunkproof.StateFailed)
 		}
 		l.populateHeavyRunCheckTiers(&run)
@@ -1096,10 +1109,13 @@ func (l *Loop) settleDetachedHeavyProof(ctx context.Context, dir string, done he
 		}
 		for _, sha := range fp.Order {
 			if fixErr := l.withRestartCommit(sctx, func(txCtx context.Context) error {
+				if l.decoupleHeavyFailures(txCtx) {
+					return l.fileBestEffortHeavyRepairs(txCtx, sha, fp.ByLanding[sha])
+				}
 				return l.fixHeavyChecks(txCtx, sha, fp.ByLanding[sha])
 			}); fixErr != nil && settleErr == nil {
 				settleErr = fixErr
-			} else if fixErr == nil {
+			} else if fixErr == nil && !l.decoupleHeavyFailures(sctx) {
 				l.recordFixerItemsWithLock(sctx, hold, sha, fp.ByLanding[sha])
 			}
 		}

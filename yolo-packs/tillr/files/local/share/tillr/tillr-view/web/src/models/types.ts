@@ -504,6 +504,12 @@ export interface DrainSummary {
   stop?: StopExplanation | null;
   repeated_stop?: RepeatedStop | null;
   profile?: ProfileSummary | null;
+  release_mode?: {
+    enabled: boolean;
+    source?: string;
+    updated_at?: string;
+    updated_by?: string;
+  } | null;
   heartbeat_interval_ms?: number;
   session?: {
     session_id: string;

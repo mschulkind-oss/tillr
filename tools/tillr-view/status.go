@@ -93,8 +93,9 @@ type statusPayload struct {
 	Completes       string         `json:"completes,omitempty"`
 	FinishedByState map[string]int `json:"finished_by_state,omitempty"`
 	// Only a board report from a store carries publication state.
-	Push    *pushSummary    `json:"push,omitempty"`
-	Profile *profileSummary `json:"profile,omitempty"`
+	Push        *pushSummary            `json:"push,omitempty"`
+	Profile     *profileSummary         `json:"profile,omitempty"`
+	ReleaseMode *heavy.ReleaseModeState `json:"release_mode,omitempty"`
 	// HandActions counts the operator hand actions recorded in the UTC day of
 	// GeneratedAt, by kind number "1" to "7" (design operator-decisions-inside-tillr §5).
 	// Only a report read from a store carries it; a kind with none is absent.

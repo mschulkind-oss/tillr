@@ -242,6 +242,11 @@ func statusFaceFormat(args []string, asText *bool) (record.Envelope, int) {
 	if prof, _, err := readProfileState(*root); err == nil && prof != nil {
 		payload.Profile = prof
 	}
+	if *src.store != "" {
+		if rm, err := heavy.ReadReleaseMode(context.Background(), *src.store); err == nil && rm.Enabled {
+			payload.ReleaseMode = &rm
+		}
+	}
 	return envelope("view.status", payload), code
 }
 

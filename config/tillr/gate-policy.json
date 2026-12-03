@@ -8,6 +8,10 @@
     "landings": 5,
     "minutes": 30
   },
+  "heavy_cadence": {
+    "interval_minutes": 60,
+    "commit_threshold": 5
+  },
   "test_budgets": {
     "pre_gate_budget_ms": 120000,
     "post_merge_packages": [

@@ -5609,6 +5609,9 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 		finishPreLand()
 		return l.settleDurableLandedRun(ctx, candidate, landedTrunk, result)
 	}
+	if !IsReleaseStabilizationItem(candidate.ItemID) && l.isReleaseMode(ctx) {
+		return "", false, l.holdReleaseMode(ctx, candidate)
+	}
 	// Retrying a durable verdict skips the gate, not the recorded-head guard.
 	if err := l.candidateInItsLane(ctx, candidate); err != nil {
 		return "", false, err

@@ -26,6 +26,7 @@ type GatePolicy struct {
 	LaneBase        string
 	RedCap          RedCapPolicy
 	TestBudgets     testbudgets.Policy
+	HeavyCadence    testbudgets.HeavyCadencePolicy
 }
 
 // ReadGatePolicy reads the fixed repository path, defaulting only absent files
@@ -109,6 +110,11 @@ func ReadGatePolicy(root string) (policy GatePolicy, absent bool, err error) {
 		return policy, false, err
 	}
 	policy.TestBudgets = tb
+	hc, err := testbudgets.ParseHeavyCadenceBytes(raw, path)
+	if err != nil {
+		return policy, false, err
+	}
+	policy.HeavyCadence = hc
 	return policy, false, nil
 }
 

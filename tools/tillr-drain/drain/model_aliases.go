@@ -100,6 +100,7 @@ const (
 	ReasonStagingFailed             = drainmodel.ReasonStagingFailed
 	ReasonLandRecordMissing         = drainmodel.ReasonLandRecordMissing
 	ReasonCandidateLost             = drainmodel.ReasonCandidateLost
+	ReasonReleaseMode               = drainmodel.ReasonReleaseMode
 	StateInQueue                    = drainmodel.StateInQueue
 	StateBlocked                    = drainmodel.StateBlocked
 	StateInProgress                 = drainmodel.StateInProgress
@@ -109,6 +110,7 @@ const (
 	TrunkFixerPrefix                = drainmodel.TrunkFixerPrefix
 	FlakyRepairPrefix               = drainmodel.FlakyRepairPrefix
 	SlowCheckPrefix                 = drainmodel.SlowCheckPrefix
+	HeavyRepairPrefix               = drainmodel.HeavyRepairPrefix
 	RevertItemPrefix                = drainmodel.RevertItemPrefix
 	DisableItemPrefix               = drainmodel.DisableItemPrefix
 	DefectItemPrefix                = drainmodel.DefectItemPrefix
@@ -302,7 +304,11 @@ func IsDisabledRepair(itemID string) bool { return drainmodel.IsDisabledRepair(i
 
 func IsFlakyRepairItem(itemID string) bool { return drainmodel.IsFlakyRepairItem(itemID) }
 
-func IsSlowCheckItem(itemID string) bool { return drainmodel.IsSlowCheckItem(itemID) }
+func IsSlowCheckItem(itemID string) bool   { return drainmodel.IsSlowCheckItem(itemID) }
+func IsHeavyRepairItem(itemID string) bool { return drainmodel.IsHeavyRepairItem(itemID) }
+func IsReleaseStabilizationItem(itemID string) bool {
+	return drainmodel.IsReleaseStabilizationItem(itemID)
+}
 
 func IsRemoteSyncItem(itemID string) bool { return drainmodel.IsRemoteSyncItem(itemID) }
 

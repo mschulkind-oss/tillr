@@ -45,7 +45,10 @@ symbol faults ReadForItems
 symbol heavy Green
 symbol heavy HeavyStatus
 symbol heavy ProofAge
+symbol heavy ReadReleaseMode
+symbol heavy ReadReleaseModeFromReader
 symbol heavy ReadStatus
+symbol heavy ReleaseModeState
 symbol heavy UnprovedLine
 symbol holdrules For
 symbol holdrules Rules

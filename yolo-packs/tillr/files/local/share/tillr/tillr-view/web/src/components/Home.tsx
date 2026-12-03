@@ -69,6 +69,9 @@ export function LoopSummary({ drain, passes, error, readError, snapshot, now = D
         {!alive && ended ? <span>Stop explanation not recorded. {STOP_GUIDANCE[drain?.last_stop_reason ?? ""] ?? "Owner updates the reader for this stop reason before restarting"}</span> : null}
       </>}
     </div>
+    {drain?.release_mode?.enabled ? <p className="loop-summary__release-mode" role="status">
+      <strong>Release stabilization mode (v1):</strong> holding new ordinary merges to trunk until the heavy gate passes cleanly.
+    </p> : null}
     {repeated ? <p className="loop-summary__repeated" role="status">
       <strong>{alive ? "Stuck drain (restarted after repeated exits)" : "Stuck drain"}:</strong>{" "}
       loop exited {repeated.count} times in a row ({repeated.reason}{repeated.detail ? `: ${repeated.detail}` : ""}) ·{" "}

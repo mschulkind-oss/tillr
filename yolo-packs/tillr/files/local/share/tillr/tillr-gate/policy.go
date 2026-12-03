@@ -7,3 +7,9 @@ import "github.com/mschulkind-oss/tillr/testbudgets"
 func ReadTestBudgetsPolicy(root string) (testbudgets.Policy, bool, error) {
 	return testbudgets.ReadRepo(root)
 }
+
+// ReadHeavyCadencePolicy reads config/tillr/gate-policy.json read-only from root
+// and parses its optional heavy_cadence section.
+func ReadHeavyCadencePolicy(root string) (testbudgets.HeavyCadencePolicy, bool, error) {
+	return testbudgets.ReadHeavyCadenceRepo(root)
+}

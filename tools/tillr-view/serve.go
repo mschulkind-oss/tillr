@@ -26,6 +26,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/mschulkind-oss/tillr-drain/alarms"
+	"github.com/mschulkind-oss/tillr-drain/heavy"
 
 	"github.com/mschulkind-oss/tillr-drain/preserved"
 	"github.com/mschulkind-oss/tillr-drain/restart"
@@ -771,6 +772,7 @@ type drainSummary struct {
 	Stop                *stopExplanation          `json:"stop"`
 	RepeatedStop        *repeatedStop             `json:"repeated_stop,omitempty"`
 	Profile             *profileSummary           `json:"profile,omitempty"`
+	ReleaseMode         *heavy.ReleaseModeState   `json:"release_mode,omitempty"`
 	HeartbeatIntervalMS int64                     `json:"heartbeat_interval_ms"`
 	StopNote            string                    `json:"stop_note"`
 	LastDecision        *dispatchView             `json:"last_decision"`
@@ -1413,6 +1415,10 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 	}
 	if prof, _, err := readProfileState(s.root); err == nil && prof != nil {
 		out.Drain.Profile = prof
+	}
+	var rm heavy.ReleaseModeState
+	if err := heavy.ReadReleaseModeFromReader(r, &rm); err == nil && rm.Enabled {
+		out.Drain.ReleaseMode = &rm
 	}
 	for _, role := range []string{restart.RoleDrain, restart.RoleView} {
 		state, err := restart.ReadState(r, role)
