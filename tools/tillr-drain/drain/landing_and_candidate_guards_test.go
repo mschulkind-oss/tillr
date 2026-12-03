@@ -212,6 +212,58 @@ func TestRetireDocumentBlockMissingHoldsDeclaredItemAndAllowsRequest(t *testing.
 			t.Fatalf("retireDocumentBlock = (%v, %v), want (false, nil)", retired, err)
 		}
 	})
+
+	t.Run("graduate item without block remains blockless", func(t *testing.T) {
+		f, l := passFixture(t, "item-graduate-reference-gate")
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE items SET body_ref = 'docs/reference/gate.md' WHERE item_id = 'item-graduate-reference-gate'`)
+			return err
+		})
+		d := stageFinishedCandidateOnLane(t, f, l, "item-graduate-reference-gate", "lane-1")
+		target := l.laneTarget(d.LaneID)
+		head := runGit(t, target, "rev-parse", "HEAD")
+
+		retired, err := l.retireDocumentBlock(ctx, Candidate{
+			ItemID:   "item-graduate-reference-gate",
+			RunID:    d.RunRequest.RunID,
+			Worktree: target,
+			HeadSHA:  head,
+		})
+		if err != nil || retired {
+			t.Fatalf("retireDocumentBlock = (%v, %v), want (false, nil)", retired, err)
+		}
+	})
+}
+
+func TestGraduateItemWholeFileEditNotRefusedByFence(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t, "item-graduate-reference-gate")
+	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+	if err := os.MkdirAll(filepath.Join(f.root, "docs", "reference"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, "docs", "reference", "gate.md"), "---\nstage: BUILT\n---\n\n# Gate\n")
+	runGit(t, f.root, "add", "docs/reference/gate.md")
+	runGit(t, f.root, "commit", "-qm", "base gate doc")
+	base := runGit(t, f.root, "rev-parse", "HEAD")
+
+	writeForkFile(t, filepath.Join(f.root, "docs", "reference", "gate.md"), "---\nstage: GRADUATED\n---\n\n# Gate\n")
+	runGit(t, f.root, "add", "docs/reference/gate.md")
+	runGit(t, f.root, "commit", "-qm", "graduate gate doc")
+	head := runGit(t, f.root, "rev-parse", "HEAD")
+
+	changed, err := l.definitionChanged(ctx, Candidate{
+		ItemID:   "item-graduate-reference-gate",
+		BaseSHA:  base,
+		HeadSHA:  head,
+		Worktree: f.root,
+	}, "docs/reference/gate.md")
+	if err != nil {
+		t.Fatalf("definitionChanged: %v", err)
+	}
+	if changed {
+		t.Fatalf("definitionChanged = true, want false for mirrored graduate item editing its whole-file body_ref")
+	}
 }
 
 func TestStagePinnedCandidateReturnsRevParseHeadError(t *testing.T) {
