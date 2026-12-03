@@ -142,8 +142,8 @@ func TestForkRunPinFailureHoldsItemWithoutStoppingLoop(t *testing.T) {
 		}
 		if ok {
 			class, where, mover := whyPresentation(Decision{Action: ActionHold, Reason: fault.Reason})
-			if class != "needs a cause" || where != "loop" || !strings.Contains(mover, "fix the drain defect") || !strings.Contains(mover, "tillr drain clear-fault") {
-				t.Errorf("pin failure presentation = (%q, %q, %q), want named defect repair and clear-fault mover", class, where, mover)
+			if class != "waits on work" || where != "loop" || !strings.Contains(mover, "recover settlement") || !strings.Contains(mover, "deduplicated defect item") {
+				t.Errorf("pin failure presentation = (%q, %q, %q), want settlement recovery and defect filing by the drain", class, where, mover)
 			}
 		}
 		return nil

@@ -269,7 +269,7 @@ func TestRepeatedUnchangedStagingFailureRecordsFaultShowsHeldAndAcceptsRetry(t *
 		t.Fatalf("expected unchanged fault to be held after retry: %+v (%v)\n%s", res, err, report)
 	}
 
-	const wantRun = "run-item-b-a1"
+	const wantRun = "run-item-b-a1-n1"
 	s, err := store.Open(context.Background(), f.storePath, true)
 	if err != nil {
 		t.Fatal(err)
@@ -295,18 +295,17 @@ func TestRepeatedUnchangedStagingFailureRecordsFaultShowsHeldAndAcceptsRetry(t *
 		if err != nil {
 			return err
 		}
-		wantRetry := drainfaults.StageRetryCommand(f.storePath, "item-b", wantRun)
 		found := false
 		for _, row := range answer.Rows {
 			if row.ItemID != "item-b" {
 				continue
 			}
 			found = true
-			if row.Position != "held" || row.Reason != ReasonStageFailed || row.Class != "needs you" || row.Where != "lane" {
-				t.Fatalf("why row = %+v, want held stage-failed needs you / lane", row)
+			if row.Position != "held" || row.Reason != ReasonStageFailed || row.Class != "waits on work" || row.Where != "lane" {
+				t.Fatalf("why row = %+v, want held stage-failed waits on work / lane", row)
 			}
-			if !strings.Contains(row.Why, "; run "+wantRun) || !strings.Contains(row.Mover, wantRetry) {
-				t.Fatalf("why=%q mover=%q, want run %s and retry command %q", row.Why, row.Mover, wantRun, wantRetry)
+			if !strings.Contains(row.Why, "; run "+wantRun) || row.Mover != "drain; retry staging or file a deduplicated defect item" {
+				t.Fatalf("why=%q mover=%q, want run %s and the drain retry mover", row.Why, row.Mover, wantRun)
 			}
 		}
 		if !found {

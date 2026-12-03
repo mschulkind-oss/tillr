@@ -3,7 +3,6 @@ package drain
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,7 +11,6 @@ import (
 	"syscall"
 	"testing"
 
-	drainfaults "github.com/mschulkind-oss/tillr-drain/faults"
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -148,7 +146,7 @@ func TestStagingRunDirWrapperFailureHoldsItemWithNamedMoverAndKeepsLoopRunning(t
 	var report bytes.Buffer
 	loop.cfg.Report = &report
 
-	blockedRunDir := RunDir(f.root, "run-item-a-a1")
+	blockedRunDir := RunDir(f.root, "run-item-a-a1-n1")
 	if err := os.MkdirAll(filepath.Dir(blockedRunDir), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +172,7 @@ func TestStagingRunDirWrapperFailureHoldsItemWithNamedMoverAndKeepsLoopRunning(t
 		t.Fatalf("InfraFailures = %d, want 0", result.InfraFailures)
 	}
 	if got := steps.items(); !reflect.DeepEqual(got, []string{"item-b"}) {
-		t.Fatalf("dispatched items = %v, want [item-b] on the freed lane", got)
+		t.Fatalf("dispatched items = %v, want [item-b] on the freed lane\n%s", got, report.String())
 	}
 	s := openFixture(t, f.storePath)
 	defer s.Close()
@@ -184,12 +182,10 @@ func TestStagingRunDirWrapperFailureHoldsItemWithNamedMoverAndKeepsLoopRunning(t
 			return err
 		}
 		fault, ok := faults["item-a"]
-		if !ok || fault.Reason != ReasonStageFailed || fault.RunID != "run-item-a-a1" || fault.LaneID != "lane-1" {
-			t.Fatalf("item-a fault = %+v (ok=%v), want stage-failed on run-item-a-a1 / lane-1", fault, ok)
+		if !ok || fault.Reason != ReasonStageFailed || fault.RunID != "run-item-a-a1-n1" || fault.LaneID != "lane-1" {
+			t.Fatalf("item-a fault = %+v (ok=%v), want stage-failed on run-item-a-a1-n1 / lane-1", fault, ok)
 		}
-		wantRetry := drainfaults.StageRetryCommand(f.storePath, "item-a", "run-item-a-a1")
-		wantCommand := fmt.Sprintf("tillr drain clear-fault --store '%s' --item 'item-a' --fault %d", f.storePath, fault.Seq)
-		wantMover := "loop: item-a mover: fix the staging fault the detail names, then " + wantRetry + " or " + wantCommand + "\n"
+		wantMover := "loop: item-a mover: drain; retry staging or file a deduplicated defect item\n"
 		if !strings.Contains(report.String(), wantMover) {
 			t.Fatalf("loop report missing named mover %q: %s", wantMover, report.String())
 		}
@@ -219,14 +215,11 @@ func TestStagingRunDirWrapperFailureHoldsItemWithNamedMoverAndKeepsLoopRunning(t
 				continue
 			}
 			found = true
-			if row.Reason != ReasonStageFailed || row.Class != rule.Class || row.Where != rule.Where || !strings.HasSuffix(row.Mover, wantCommand) {
-				t.Fatalf("why row = (%q, %q, %q, %q), want rule %+v with %q", row.Reason, row.Class, row.Where, row.Mover, rule, wantCommand)
+			if row.Reason != ReasonStageFailed || row.Class != rule.Class || row.Where != rule.Where || row.Mover != rule.Mover {
+				t.Fatalf("why row = (%q, %q, %q, %q), want rule %+v", row.Reason, row.Class, row.Where, row.Mover, rule)
 			}
 			if !strings.Contains(row.Why, fault.Detail) || !strings.Contains(row.Why, "; run "+fault.RunID) {
 				t.Fatalf("why = %q, missing fault detail %q or run %q", row.Why, fault.Detail, fault.RunID)
-			}
-			if !strings.Contains(row.Mover, wantRetry) {
-				t.Fatalf("mover = %q, missing retry command %q", row.Mover, wantRetry)
 			}
 		}
 		if !found {

@@ -1664,8 +1664,8 @@ func TestSplitClosingHeldShowsRealReasonAndActionableMoverInWhy(t *testing.T) {
 	if why.Class != "needs you" {
 		t.Fatalf("held closing check class = %q, want %q (row=%+v)", why.Class, "needs you", why)
 	}
-	if !strings.HasPrefix(why.Mover, "operator;") || !strings.Contains(why.Mover, "invalid verdict") {
-		t.Fatalf("held closing check mover = %q, want operator with real reason", why.Mover)
+	if !strings.HasPrefix(why.Mover, "drain;") || !strings.Contains(why.Mover, "invalid verdict") {
+		t.Fatalf("held closing check mover = %q, want drain mover with real reason", why.Mover)
 	}
 	if !strings.Contains(why.Why, "invalid verdict") || strings.Contains(why.Why, "split parent; check its criteria") {
 		t.Fatalf("held closing check why = %q, want real reason", why.Why)

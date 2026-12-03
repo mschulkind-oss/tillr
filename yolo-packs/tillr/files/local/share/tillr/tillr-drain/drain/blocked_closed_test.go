@@ -72,7 +72,7 @@ func TestPlanAndWhyClosedWithoutLandingBlocker(t *testing.T) {
 		if !strings.Contains(closedRow.Why, "closed-dep") || !strings.Contains(closedRow.Why, "closed without landing") {
 			t.Fatalf("wait-closed Why = %q, want closed-dep and closed without landing", closedRow.Why)
 		}
-		if !strings.HasPrefix(closedRow.Mover, "operator;") || !strings.Contains(closedRow.Mover, "closed-dep") || !strings.Contains(closedRow.Mover, "remove the dependency or reopen the closed item") {
+		if !strings.HasPrefix(closedRow.Mover, "drain;") || !strings.Contains(closedRow.Mover, "closed-dep") || !strings.Contains(closedRow.Mover, "remove the dependency or reopen the closed item") {
 			t.Fatalf("wait-closed Mover = %q", closedRow.Mover)
 		}
 
@@ -86,7 +86,7 @@ func TestPlanAndWhyClosedWithoutLandingBlocker(t *testing.T) {
 		if !strings.Contains(mixedRow.Why, "active-dep") || !strings.Contains(mixedRow.Why, "closed-dep") || !strings.Contains(mixedRow.Why, "closed without landing") {
 			t.Fatalf("wait-mixed Why = %q", mixedRow.Why)
 		}
-		if !strings.HasPrefix(mixedRow.Mover, "operator;") || !strings.Contains(mixedRow.Mover, "active-dep") || !strings.Contains(mixedRow.Mover, "closed-dep") || !strings.Contains(mixedRow.Mover, "remove the dependency or reopen the closed item") {
+		if !strings.HasPrefix(mixedRow.Mover, "drain;") || !strings.Contains(mixedRow.Mover, "active-dep") || !strings.Contains(mixedRow.Mover, "closed-dep") || !strings.Contains(mixedRow.Mover, "remove the dependency or reopen the closed item") {
 			t.Fatalf("wait-mixed Mover = %q", mixedRow.Mover)
 		}
 
@@ -97,15 +97,16 @@ func TestPlanAndWhyClosedWithoutLandingBlocker(t *testing.T) {
 		if !strings.Contains(waiterRow.Why, "closed-dep") || !strings.Contains(waiterRow.Why, "closed without landing") {
 			t.Fatalf("wait-waiter-closed Why = %q, want closed-dep and closed without landing", waiterRow.Why)
 		}
-		if !strings.HasPrefix(waiterRow.Mover, "operator;") || !strings.Contains(waiterRow.Mover, "closed-dep") || !strings.Contains(waiterRow.Mover, "remove the dependency or reopen the closed item") {
+		if !strings.HasPrefix(waiterRow.Mover, "drain;") || !strings.Contains(waiterRow.Mover, "closed-dep") || !strings.Contains(waiterRow.Mover, "remove the dependency or reopen the closed item") {
 			t.Fatalf("wait-waiter-closed Mover = %q", waiterRow.Mover)
 		}
 
 		if rows["wait-unblocked"].Reason == ReasonBlocked {
 			t.Fatalf("wait-unblocked should not report ReasonBlocked: %+v", rows["wait-unblocked"])
 		}
-		if answer.Summary.DrainNext != 3 {
-			t.Fatalf("DrainNext = %d, want 3", answer.Summary.DrainNext)
+		// The three blocked rows' mover is now the drain, so they join the unblocked row.
+		if answer.Summary.DrainNext != 4 {
+			t.Fatalf("DrainNext = %d, want 4", answer.Summary.DrainNext)
 		}
 		return nil
 	})

@@ -169,7 +169,7 @@ func TestLoopHoldsAnUnmappedSeatWhileMappedWorkLandsAndPolicyRepairDispatches(t 
 	if got := itemStateOf(t, f.store, "item_041"); got != "in-queue" {
 		t.Fatalf("the unmapped item is %q, want it still in-queue", got)
 	}
-	for _, want := range []string{"seat-unmapped: ", "item_041", "design", policyPath, "mover: operator"} {
+	for _, want := range []string{"seat-unmapped: ", "item_041", "design", policyPath, "mover: drain"} {
 		if !strings.Contains(report.String(), want) {
 			t.Fatalf("the hold report does not name %q:\n%s", want, report.String())
 		}

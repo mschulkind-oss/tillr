@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	drainfaults "github.com/mschulkind-oss/tillr-drain/faults"
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -369,9 +368,7 @@ func TestRepeatedUnchangedStagingFailureIsHeldOnceAndNotRetried(t *testing.T) {
 		t.Fatal(err)
 	}
 	sRead.Close()
-	wantRetry := drainfaults.StageRetryCommand(f.storePath, "item-a", fault.RunID)
-	wantClear := fault.ClearCommand(f.storePath)
-	wantMover := "loop: item-a mover: fix the staging fault the detail names, then " + wantRetry + " or " + wantClear + "\n"
+	wantMover := "loop: item-a mover: drain; retry staging or file a deduplicated defect item\n"
 	if !strings.Contains(report.String(), wantMover) {
 		t.Fatalf("report does not name unified stage-failed mover %q: %s", wantMover, report.String())
 	}
@@ -385,12 +382,12 @@ func TestRepeatedUnchangedStagingFailureIsHeldOnceAndNotRetried(t *testing.T) {
 		t.Fatalf("pass 3 retried held item: calls=%d infra=%d", stager.calls, res3.InfraFailures)
 	}
 	class, where, mover := whyPresentation(Decision{Action: ActionHold, Reason: ReasonStageFailed})
-	if class != "needs you" || where != "lane" || !strings.Contains(mover, "fix the staging fault the detail names") {
-		t.Fatalf("whyPresentation = (%q, %q, %q), want needs you / lane / stage-failed mover", class, where, mover)
+	if class != "waits on work" || where != "lane" || !strings.Contains(mover, "retry staging or file a deduplicated defect item") {
+		t.Fatalf("whyPresentation = (%q, %q, %q), want waits on work / lane / stage-failed mover", class, where, mover)
 	}
 	rule := holdrules.For(ReasonStageFailed)
-	if rule.Class != "needs you" || rule.Where != "lane" || !strings.Contains(rule.Mover, "tillr drain retry naming the held run") {
-		t.Fatalf("holdrules.For(%q) = %+v, want needs you / lane / naming held run retry", ReasonStageFailed, rule)
+	if rule.Class != "waits on work" || rule.Where != "lane" || !strings.Contains(rule.Mover, "retry staging or file a deduplicated defect item") {
+		t.Fatalf("holdrules.For(%q) = %+v, want waits on work / lane / drain retry staging", ReasonStageFailed, rule)
 	}
 
 	// Authorizing a retry for the held run clears the stage-failed fault so once the
@@ -437,8 +434,11 @@ func TestRepeatedUnchangedStagingFailureIsHeldOnceAndNotRetried(t *testing.T) {
 		t.Fatal(err)
 	}
 	sRead.Close()
-	if stager.calls != 3 {
-		t.Fatalf("pass 4 after retry calls=%d, want 3", stager.calls)
+	// The held fault named a filed defect item as its clearing fact, so item-a also waits on
+	// that defect (a blocked_by edge). Authorizing the retry clears the fault but not the
+	// edge, so item-a stays blocked and is not staged again until the defect lands.
+	if stager.calls != 2 {
+		t.Fatalf("pass 4 after retry calls=%d, want 2 (item-a still waits on its filed defect): %+v", stager.calls, res4)
 	}
 }
 

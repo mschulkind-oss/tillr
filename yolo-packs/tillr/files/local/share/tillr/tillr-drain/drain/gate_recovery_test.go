@@ -987,7 +987,7 @@ func TestConsumerInstalledGateFaultAlertsAndHoldsWithoutDefectOrWorker(t *testin
 		for _, row := range answer.Rows {
 			if row.ItemID == candID {
 				foundRow = true
-				for _, want := range []string{"operator", "install a repaired build", "fix the consumer's check declaration"} {
+				for _, want := range []string{"drain", "deduplicated defect item for the installed gate fault"} {
 					if !strings.Contains(row.Mover, want) {
 						t.Fatalf("why mover %q missing %q", row.Mover, want)
 					}

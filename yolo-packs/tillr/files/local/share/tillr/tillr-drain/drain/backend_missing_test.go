@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
-	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -197,46 +195,30 @@ func TestPolicyChangeRemovingSeatHoldsInProgressWorkflowItemAndContinuesLoop(t *
 		t.Fatalf("loop exited after policy removed seat: %v", err)
 	}
 
-	select {
-	case req := <-steps.requests:
-		if req.ItemID != "item-b" || req.Backend != "pi" {
-			t.Fatalf("unexpected dispatch: %+v", req)
+	// An unmapped seat no longer holds an in-progress node: the seat falls to the
+	// policy's default backend, so item-a's restart moves there and item-b dispatches too.
+	got := map[string]string{}
+	for len(got) < 2 {
+		select {
+		case req := <-steps.requests:
+			got[req.ItemID] = req.Backend
+		case <-time.After(hangGuard):
+			t.Fatalf("want item-a and item-b dispatched on the default backend, got %v", got)
 		}
-	case <-time.After(hangGuard):
-		t.Fatal("other item did not dispatch")
+	}
+	if got["item-a"] != "pi" || got["item-b"] != "pi" {
+		t.Fatalf("dispatch backends = %v, want both on the default backend pi", got)
 	}
 	select {
 	case extra := <-steps.requests:
-		t.Fatalf("item-a fell back instead of holding: %+v", extra)
+		t.Fatalf("unexpected extra dispatch: %+v", extra)
 	default:
 	}
 
-	held := planFor(t, l, "item-a")
-	if held.Action != ActionHold || !strings.HasPrefix(held.Reason, ReasonBackendMissing+": ") ||
-		!strings.Contains(held.Reason, "verify") || !strings.Contains(held.Reason, "pi-judge") ||
-		held.Seat != "verify" || held.DeferredBy != "pi-judge" || held.RunRequest != nil {
-		t.Fatalf("unexpected hold decision for item-a: %+v", held)
+	moves := readBackendMoves(t, f, "item-a")
+	if len(moves) != 1 || moves[0].FromBackend != "pi-judge" || moves[0].ToBackend != "pi" || moves[0].Seat != "verify" {
+		t.Fatalf("item-a backend moves = %+v, want one move pi-judge -> pi for verify", moves)
 	}
-
-	fixtureRead(t, f, func(r *store.Reader) error {
-		answer, err := Why(r, Pass{Build: &l.build, AvailableLanes: &l.cfg.Lanes}, l.currentPolicy(), &VantageQuestions{Root: f.root})
-		if err != nil {
-			return err
-		}
-		for _, row := range answer.Rows {
-			if row.ItemID != "item-a" {
-				continue
-			}
-			if row.Class != "needs you" || !strings.HasPrefix(row.Where, "backend") ||
-				!strings.Contains(row.Reason, "verify") || !strings.Contains(row.Reason, "pi-judge") ||
-				!slices.Contains(row.WaitingOn, "pi-judge") {
-				t.Errorf("unexpected why row for item-a: %+v", row)
-			}
-			return nil
-		}
-		t.Error("item-a missing from why answer")
-		return nil
-	})
 }
 
 func TestPolicyChangeRemovingBackendHoldsFailedItemAndContinuesLoop(t *testing.T) {
