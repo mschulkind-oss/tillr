@@ -113,3 +113,12 @@ func TestCommandRegistryOptionalForAgentWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCommandStageOutOfBoundsReturnsFalse(t *testing.T) {
+	wf := &Workflow{Stages: []WorkflowStage{{ID: "work", Kind: "agent"}}}
+	for _, idx := range []int{-1, 1, 5} {
+		if commandStage(Decision{Workflow: wf, NodeIndex: idx}) {
+			t.Fatalf("commandStage(NodeIndex=%d) = true, want false", idx)
+		}
+	}
+}

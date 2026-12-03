@@ -25,6 +25,20 @@ type heavyTestSteps struct {
 func (s heavyTestSteps) JudgeHeavy(ctx context.Context, dir, only string) ([]HeavyCheck, error) {
 	return s.judge(ctx, dir, only)
 }
+
+func (s heavyTestSteps) Gate(ctx context.Context, c Candidate) (GateOutcome, error) {
+	if s.Steps == nil {
+		return GateOutcome{Outcome: GatePassed}, nil
+	}
+	return s.Steps.Gate(ctx, c)
+}
+
+func (s heavyTestSteps) Land(ctx context.Context, c Candidate) (LandOutcome, error) {
+	if s.Steps == nil {
+		return LandOutcome{Result: LandLanded}, nil
+	}
+	return s.Steps.Land(ctx, c)
+}
 func TestHeavyLandingTriggersDoNotReadOrWriteRollingWatermark(t *testing.T) {
 	root, base := heavyRepo(t)
 	heavyGit(t, root, "update-ref", GreenRef, base)
