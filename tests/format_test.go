@@ -338,12 +338,14 @@ func TestFormatGateUsesRecipeAndIsRedUntilFormatted(t *testing.T) {
 func TestFormatThenPackSyncKeepsSourceAndCopyIdentical(t *testing.T) {
 	f := newFormatFixture(t)
 	source := f.plant("tools/tillr/example.go", badGo, true)
-	goMod, err := os.ReadFile(filepath.Join(f.repoRoot, "tools", "tillr", "go.mod"))
-	if err != nil {
-		t.Fatal(err)
+	for _, relFile := range []string{"tools/tillr/go.mod", "tools/tillr/go.sum"} {
+		raw, err := os.ReadFile(filepath.Join(f.repoRoot, filepath.FromSlash(relFile)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.plant(relFile, raw, true)
 	}
-	f.plant("tools/tillr/go.mod", goMod, true)
-	for _, relDir := range []string{"tools/tillr/packmirror", "tools/tillr/cmd/pack-mirror"} {
+	for _, relDir := range []string{"tools/tillr/modules", "tools/tillr/packmirror", "tools/tillr/cmd/pack-mirror"} {
 		absDir := filepath.Join(f.repoRoot, filepath.FromSlash(relDir))
 		err := filepath.WalkDir(absDir, func(p string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
