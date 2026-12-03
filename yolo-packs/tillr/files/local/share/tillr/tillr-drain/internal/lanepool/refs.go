@@ -39,7 +39,7 @@ type RefSweepRequest struct {
 type RefDisposition struct {
 	Ref, SHA, Reason string
 	Symbolic         string
-	// PruneReason names why an ended-work save was removed (trunk-contains or custody-transferred).
+	// PruneReason names why an ended-work save was removed (trunk-contains, custody-transferred, or disposed-drop).
 	PruneReason string
 	Remove      bool
 	ItemID      string
@@ -659,6 +659,11 @@ func PlanEndedRef(ctx context.Context, ref *RefDisposition, root string, saves m
 	case d.Disposition == endeddispose.Hold && endeddispose.RefAt(ctx, root, d.HoldRef, ref.SHA):
 		ref.Remove, ref.PruneReason = true, endeddispose.ReasonCustodyTransferred
 		ref.Reason = "ended-work save; item finished; " + ref.PruneReason
+	case d.Disposition == endeddispose.Drop && endeddispose.ValidDrop(d):
+		ref.Remove, ref.PruneReason = true, endeddispose.ReasonDisposedDrop
+		ref.Reason = "ended item's saved work disposed as drop by " + strings.TrimSpace(d.By)
+	case d.Disposition == endeddispose.Drop:
+		ref.Reason = "awaiting valid drop disposition"
 	default:
 		ref.Reason = "awaiting disposition; hold ref " + d.HoldRef + " does not hold the save"
 	}

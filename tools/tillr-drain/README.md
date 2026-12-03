@@ -1248,7 +1248,7 @@ lander's crash-recovery pointer
 | `items/<item>`, `items-long/<digest>` | The loop. Moves to each item's most recently pinned commit whenever the loop pins a run for that item; ref cleanup retains it. |
 | `landed/<run>` | The lander. Removed after that run's `landed` row and a matching published commit. |
 | `preserved/<run>` | The loop. Removed when the item finishes or is removed. |
-| `ended/<run>` | The loop, for uncommitted work left in an ended item's lane. Removed only when the item is finished or removed and the trunk contains the saved bytes (`trunk-contains`) or custody moved on (`custody-transferred`); see [ended-work saves](#ended-work-saves). |
+| `ended/<run>` | The loop, for uncommitted work left in an ended item's lane. Removed only when the item is finished or removed and the trunk contains the saved bytes (`trunk-contains`), custody moved on (`custody-transferred`), or an authorized actor recorded a commit-bound `drop` (`disposed-drop`); see [ended-work saves](#ended-work-saves). |
 | `held-forks/<digest>` | The loop, for a held fork candidate. |
 | `sync-remote/<item>` | The repair filer; kept until the item is finished or removed. |
 | `held/<name>`, `recovery/<name>` | An operator, by hand. No tillr program writes or deletes them. |
@@ -1272,7 +1272,7 @@ against the repository's own store.
 `sweep-refs` keeps `refs/tillr/ended/<run>` while the item is active (`ended-work save; item
 active`) and while a finished item's save has no disposition (`awaiting disposition`). It
 removes the ref and records `drain.ended-work-pruned` (`ended_sha`, `prune_reason`) when the
-item is closed, resolved elsewhere, landed or removed, and either holds:
+item is closed, resolved elsewhere, landed or removed, and one of these holds:
 
 - **`trunk-contains`:** every file the save changed matches the trunk tip, and every file it
   deleted is absent there. A save with a staged-index second parent (`^2`) must pass for that
@@ -1283,9 +1283,11 @@ item is closed, resolved elsewhere, landed or removed, and either holds:
   hold at a ref under `refs/tillr/held/` or `refs/heads/recovery/`, which pins the save at that
   ref if absent and requires an existing ref to hold the same commit. The disposition is bound
   to the commit: a moved ref is un-disposed again.
+- **`disposed-drop`:** an authorized actor (`--by` one of `operator`, `owner`, `triage`, or
+  `tillr-triage`) recorded `--disposition drop` with `--sha` matching the ref, a non-empty
+  `--reason`, and `--evidence` (diff/stat inspection proof bound to `--sha`).
 
-`dispose-ended` appends `drain.ended-work-disposed` on the run. Deleting unsaved bytes (a
-`drop` disposition) is not offered.
+`dispose-ended` appends `drain.ended-work-disposed` on the run.
 
 ### Remote-sync conflict repair
 

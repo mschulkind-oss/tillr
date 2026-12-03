@@ -28,7 +28,7 @@ func TestAllDefinedHoldReasonsAreClassified(t *testing.T) {
 		// Dispatch reasons of the runs that answer a repeating-call ending.
 		ReasonRepeatingCallFresh: true,
 		// endeddispose's ref-prune reasons ride drain.ended-work-pruned events, not holds.
-		endeddispose.ReasonTrunkContains: true, endeddispose.ReasonCustodyTransferred: true,
+		endeddispose.ReasonTrunkContains: true, endeddispose.ReasonCustodyTransferred: true, endeddispose.ReasonDisposedDrop: true,
 	}
 	isActionHold := func(expr ast.Expr) bool {
 		switch e := expr.(type) {

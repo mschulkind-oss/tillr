@@ -33,6 +33,7 @@ var leafReasonDirs = []struct {
 var nonHoldReasons = map[string]bool{
 	"endeddispose.ReasonTrunkContains":      true,
 	"endeddispose.ReasonCustodyTransferred": true,
+	"endeddispose.ReasonDisposedDrop":       true,
 }
 
 // internalReasonDirs lists every ../internal/* package except testinputs, ordered by the

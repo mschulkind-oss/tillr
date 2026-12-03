@@ -19,10 +19,12 @@ const (
 
 	Promote = "promote"
 	Hold    = "hold"
+	Drop    = "drop"
 
 	// Prune reasons carried by drain.ended-work-pruned.
 	ReasonTrunkContains      = "trunk-contains"
 	ReasonCustodyTransferred = "custody-transferred"
+	ReasonDisposedDrop       = "disposed-drop"
 )
 
 func init() {
@@ -41,6 +43,8 @@ type Disposed struct {
 	TargetItem  string `json:"target_item,omitempty"`
 	HoldRef     string `json:"hold_ref,omitempty"`
 	By          string `json:"by,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+	Evidence    string `json:"evidence,omitempty"`
 	Note        string `json:"note,omitempty"`
 }
 
@@ -88,10 +92,28 @@ func gitOut(ctx context.Context, root string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
+// AuthorizedDropActor reports whether actor may record a drop disposition under OQ-EW1.
+func AuthorizedDropActor(actor string) bool {
+	switch strings.TrimSpace(actor) {
+	case "operator", "owner", "triage", "tillr-triage":
+		return true
+	default:
+		return false
+	}
+}
+
+// ValidDrop reports whether d is a complete, authorized drop disposition.
+func ValidDrop(d Disposed) bool {
+	return d.Disposition == Drop &&
+		AuthorizedDropActor(d.By) &&
+		strings.TrimSpace(d.Reason) != "" &&
+		strings.TrimSpace(d.Evidence) != ""
+}
+
 // Request is one dispose-ended call.
 type Request struct {
-	Root, Store, RunID, SHA, Disposition, TargetItem, HoldRef, By, Note string
-	At                                                                  time.Time
+	Root, Store, RunID, SHA, Disposition, TargetItem, HoldRef, By, Reason, Evidence, Note string
+	At                                                                                    time.Time
 }
 
 // Dispose checks the request against the repository and the store, pins a hold ref
@@ -115,7 +137,17 @@ func Dispose(ctx context.Context, req Request) (Disposed, error) {
 	if err != nil || given != ended {
 		return d, fmt.Errorf("--sha %s is not the commit at %s%s (%s)", req.SHA, Prefix, req.RunID, ended)
 	}
-	d = Disposed{RunID: req.RunID, EndedSHA: ended, Disposition: req.Disposition, TargetItem: req.TargetItem, HoldRef: req.HoldRef, By: req.By, Note: req.Note}
+	d = Disposed{
+		RunID:       req.RunID,
+		EndedSHA:    ended,
+		Disposition: req.Disposition,
+		TargetItem:  req.TargetItem,
+		HoldRef:     req.HoldRef,
+		By:          strings.TrimSpace(req.By),
+		Reason:      strings.TrimSpace(req.Reason),
+		Evidence:    strings.TrimSpace(req.Evidence),
+		Note:        req.Note,
+	}
 	switch req.Disposition {
 	case Promote:
 		if req.TargetItem == "" || req.HoldRef != "" {
@@ -131,8 +163,21 @@ func Dispose(ctx context.Context, req Request) (Disposed, error) {
 		if _, err := gitOut(ctx, req.Root, "check-ref-format", req.HoldRef); err != nil {
 			return d, fmt.Errorf("--hold-ref %q is not a valid ref name", req.HoldRef)
 		}
+	case Drop:
+		if req.TargetItem != "" || req.HoldRef != "" {
+			return d, fmt.Errorf("drop takes neither --target-item nor --hold-ref")
+		}
+		if !AuthorizedDropActor(req.By) {
+			return d, fmt.Errorf("--by %q is not authorized to drop ended-item work (must be operator, owner, triage, or tillr-triage)", req.By)
+		}
+		if strings.TrimSpace(req.Reason) == "" {
+			return d, fmt.Errorf("drop requires --reason explaining why the saved bytes may be discarded")
+		}
+		if strings.TrimSpace(req.Evidence) == "" {
+			return d, fmt.Errorf("drop requires --evidence with diff/stat inspection proof bound to --sha")
+		}
 	default:
-		return d, fmt.Errorf("--disposition %q must be promote or hold (drop is not available)", req.Disposition)
+		return d, fmt.Errorf("--disposition %q must be promote, hold, or drop", req.Disposition)
 	}
 	s, err := store.Open(ctx, req.Store, true)
 	if err != nil {
@@ -140,7 +185,8 @@ func Dispose(ctx context.Context, req Request) (Disposed, error) {
 	}
 	defer s.Close()
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
-		if req.Disposition == Promote {
+		switch req.Disposition {
+		case Promote:
 			var n int
 			if err := tx.QueryRow(`SELECT COUNT(*) FROM items WHERE item_id = ?`, req.TargetItem).Scan(&n); err != nil {
 				return err
@@ -148,7 +194,7 @@ func Dispose(ctx context.Context, req Request) (Disposed, error) {
 			if n == 0 {
 				return fmt.Errorf("--target-item %s is not an item in the store", req.TargetItem)
 			}
-		} else {
+		case Hold:
 			// Pin the save; an existing ref must already hold it.
 			cur, _ := gitOut(ctx, req.Root, "rev-parse", "--verify", "--quiet", req.HoldRef)
 			switch {

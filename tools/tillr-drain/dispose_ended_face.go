@@ -23,16 +23,18 @@ func disposeEndedFace(args []string) int {
 	root := fs.String("root", "", "the repository holding refs/tillr/ended/<run-id>")
 	path := fs.String("store", "", "the store (default <root>/.tillr/state.db)")
 	sha := fs.String("sha", "", "the commit at refs/tillr/ended/<run-id>, as the operator read it")
-	disposition := fs.String("disposition", "", "promote or hold")
+	disposition := fs.String("disposition", "", "promote, hold, or drop")
 	target := fs.String("target-item", "", "promote: the item that now owns the work")
 	hold := fs.String("hold-ref", "", "hold: refs/tillr/held/<name> or refs/heads/recovery/<name>; created at the save if absent")
-	by := fs.String("by", "operator", "who disposes the save")
+	by := fs.String("by", "operator", "who disposes the save (drop allows operator, owner, triage, or tillr-triage)")
+	reason := fs.String("reason", "", "drop: why the saved bytes may be discarded (build output, scratch files, superseded work)")
+	evidence := fs.String("evidence", "", "drop: diff/stat inspection proof bound to --sha")
 	note := fs.String("note", "", "why")
 	if err := parseFlags(fs, args); err != nil {
 		return fail(err)
 	}
 	if *root == "" || runID == "" || *sha == "" || *disposition == "" {
-		return fail(drain.Usagef("dispose-ended needs <run-id>, --root <repository>, --sha <ended-commit> and --disposition <promote|hold>"))
+		return fail(drain.Usagef("dispose-ended needs <run-id>, --root <repository>, --sha <ended-commit> and --disposition <promote|hold|drop>"))
 	}
 	if *path == "" {
 		*path = filepath.Join(*root, ".tillr", "state.db")
@@ -40,7 +42,7 @@ func disposeEndedFace(args []string) int {
 	if _, err := os.Stat(*path); err != nil {
 		return fail(openFailure(err))
 	}
-	d, err := endeddispose.Dispose(context.Background(), endeddispose.Request{Root: *root, Store: *path, RunID: runID, SHA: *sha, Disposition: *disposition, TargetItem: *target, HoldRef: *hold, By: *by, Note: *note})
+	d, err := endeddispose.Dispose(context.Background(), endeddispose.Request{Root: *root, Store: *path, RunID: runID, SHA: *sha, Disposition: *disposition, TargetItem: *target, HoldRef: *hold, By: *by, Reason: *reason, Evidence: *evidence, Note: *note})
 	if err != nil {
 		return fail(drain.Usagef("%v", err))
 	}
