@@ -478,12 +478,19 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
 50. [Scheduled tasks](../design/scheduled-tasks.md): a due time and a recurrence on an item.
     Settled and unbuilt; the substrate of the goal monitor in the [Icebox](#icebox).
 
-51. [Multi-agent competition workflows with parallel entries and star judging](../design/tillr-competition-workflow.md):
+51. [Multi-agent competition workflows with parallel entries and star judging](../design/tillr-competition-workflow.md)
+    ([build plan](../design/tillr-competition-workflow-plan.md)):
     last in this section after the item graph and core intake and repair designs because
     multi-round entrant fan-out and comparative judging build on item graphs to add an optional
-    tournament workflow rather than unblocking ordinary queue items. The build waits on the
-    owner's rulings on round bounds, retention, checkpoints, backend selection, presentation and
-    run-count confirmation.
+    tournament workflow rather than unblocking ordinary queue items. Task `cw1` landed in
+    `21a6e3df` and `cw2` is ready now; after `650205b2` pruned
+    [`OQ-CW1`](../design/tillr-competition-workflow.md#OQ-CW1),
+    [`OQ-CW2`](../design/tillr-competition-workflow.md#OQ-CW2),
+    [`OQ-CW4`](../design/tillr-competition-workflow.md#OQ-CW4), and
+    [`OQ-CW6`](../design/tillr-competition-workflow.md#OQ-CW6), remaining tasks `cw3`–`cw6` wait
+    only on the owner's rulings on between-round checkpoints
+    ([`OQ-CW3`](../design/tillr-competition-workflow.md#OQ-CW3)) and default deliverable
+    presentation ([`OQ-CW5`](../design/tillr-competition-workflow.md#OQ-CW5)).
 
 - **Several items hold on one named outside condition and leave it on one answer or probe**
   ([design](../design/tillr-outside-condition-holds.md)). All slices are unblocked after
