@@ -444,6 +444,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/landings/{id}", s.get(s.landingsPayload))
 	mux.HandleFunc("GET /api/v1/perf/checks", s.get(s.performanceChecksPayload))
 	mux.HandleFunc("GET /api/v1/perf/items", s.get(s.performanceItemsPayload))
+	mux.HandleFunc("GET /api/v1/perf/cpu", s.get(s.performanceCPUPayload))
 	mux.HandleFunc("GET /api/v1/checks/{id}", s.get(s.checkExecutionsPayload))
 	mux.HandleFunc("GET /api/v1/items/{id}", s.vantage.prefetch(s.get(s.itemPayload)))
 	mux.HandleFunc("GET /api/v1/alerts", s.get(s.alertsPayload))

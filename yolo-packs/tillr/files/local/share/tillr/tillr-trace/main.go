@@ -10,13 +10,13 @@ import (
 )
 
 const mainUsage = `usage: tillr-trace [-h] [--trace-root TRACE_ROOT] [--store STORE] [--loop-dir LOOP_DIR]
-                   {tick,audit,run,cost,discrepancies,refusals,slow} ...
+                   {tick,audit,run,cost,discrepancies,refusals,slow,cpu} ...
 
 Answers over recorded run artifacts, read on demand. Never a source of truth,
 and keeps nothing: every command reads the artifacts it needs and writes no file.
 
 positional arguments:
-  {tick,audit,run,cost,discrepancies,refusals,slow}
+  {tick,audit,run,cost,discrepancies,refusals,slow,cpu}
     tick                one tick, in order
     audit               one run: asked, ran, changed, cost
     run                 one run's row, events and claims, as JSON (what tillr-view reads)
@@ -24,6 +24,7 @@ positional arguments:
     discrepancies       claims the record does not support
     refusals            lane-shim refusals per (tool, rule) and every recorded bypass
     slow                phase- and check-level slowness profile (single run or rolling aggregate)
+    cpu                 pre-gate vs. post-gate and per-lane CPU summaries
 
 options:
   -h, --help            show this help message and exit
@@ -56,6 +57,8 @@ func subHelp(cmd string) string {
 		return fmt.Sprintf("usage: tillr-trace discrepancies [-h] [--since SINCE] [--all] [--runs N]\n\noptions:\n  -h, --help     show this help message and exit\n  --since SINCE  only claims of runs that finished at or after this UTC time (ISO 8601, e.g. 2026-11-18T00:00:00Z)\n  --all          include unverified rows\n  --runs N       %s\n", runsHelp())
 	case "slow":
 		return fmt.Sprintf("usage: tillr-trace slow [-h] [--runs N] [--check CHECK_ID] [--json] [run_id]\n\nJoins steps.jsonl, gate.timing.jsonl, gate.verdict.json, gate.slowness-profile.json, and proc-exec.jsonl read-only. Writes nothing.\n\noptions:\n  -h, --help          show this help message and exit\n  --runs N            %s\n  --check CHECK_ID    filter gate checks to CHECK_ID\n  --json              print compact JSON instead of a text table\n", runsHelp())
+	case "cpu":
+		return "usage: tillr-trace cpu [-h] [--runs N] [--since SINCE] [--json]\n\nSummarizes pre-gate vs. post-gate CPU totals/ratios and per-lane activity-category CPU breakdowns from the store and loop artifacts.\n\noptions:\n  -h, --help       show this help message and exit\n  --runs N         limit run-scoped events to the N most recent runs (default 0 = all)\n  --since SINCE    only events at or after this UTC time (ISO 8601, e.g. 2026-12-03T00:00:00Z)\n  --json           print compact JSON instead of a text table\n"
 	default:
 		return mainUsage
 	}
@@ -134,9 +137,9 @@ func runCLI(args []string) int {
 	rest := args[i+1:]
 
 	switch cmd {
-	case "tick", "audit", "run", "cost", "discrepancies", "refusals", "slow":
+	case "tick", "audit", "run", "cost", "discrepancies", "refusals", "slow", "cpu":
 	default:
-		return dieUsage(fmt.Sprintf("argument command: invalid choice: '%s' (choose from 'tick', 'audit', 'run', 'cost', 'discrepancies', 'refusals', 'slow')", cmd))
+		return dieUsage(fmt.Sprintf("argument command: invalid choice: '%s' (choose from 'tick', 'audit', 'run', 'cost', 'discrepancies', 'refusals', 'slow', 'cpu')", cmd))
 	}
 
 	// Parse subcommand arguments.
@@ -150,6 +153,10 @@ func runCLI(args []string) int {
 		asJSON    bool
 		checkID   string
 	)
+
+	if cmd == "cpu" {
+		runsN = 0
+	}
 
 	var pos []string
 	for j := 0; j < len(rest); j++ {
@@ -278,6 +285,32 @@ func runCLI(args []string) int {
 			default:
 				return dieUsage(fmt.Sprintf("unrecognized arguments: %s", arg))
 			}
+		case "cpu":
+			switch name {
+			case "--json":
+				if hasEq {
+					return dieUsage(fmt.Sprintf("unrecognized arguments: %s", arg))
+				}
+				asJSON = true
+			case "--since":
+				v, ok := needVal("--since")
+				if !ok {
+					return dieUsage("argument --since: expected one argument")
+				}
+				since = v
+			case "--runs":
+				v, ok := needVal("--runs")
+				if !ok {
+					return dieUsage("argument --runs: expected one argument")
+				}
+				n, err := strconv.Atoi(v)
+				if err != nil || n < 0 {
+					return dieUsage(fmt.Sprintf("argument --runs: invalid non-negative int value: '%s'", v))
+				}
+				runsN = n
+			default:
+				return dieUsage(fmt.Sprintf("unrecognized arguments: %s", arg))
+			}
 		default:
 			return dieUsage(fmt.Sprintf("unrecognized arguments: %s", arg))
 		}
@@ -306,7 +339,7 @@ func runCLI(args []string) int {
 		if len(pos) == 1 {
 			runID = pos[0]
 		}
-	case "cost", "discrepancies", "refusals":
+	case "cost", "discrepancies", "refusals", "cpu":
 		if len(pos) > 0 {
 			return dieUsage(fmt.Sprintf("unrecognized arguments: %s", strings.Join(pos, " ")))
 		}
@@ -328,6 +361,24 @@ func runCLI(args []string) int {
 			}
 		} else {
 			fmt.Println(renderRefusals(report))
+		}
+		return 0
+	}
+	if cmd == "cpu" {
+		report, err := qCPU(storePath, loopDir, runsN, since)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "tillr-trace: error: %v\n", err)
+			return 1
+		}
+		if asJSON {
+			enc := json.NewEncoder(os.Stdout)
+			enc.SetEscapeHTML(false)
+			if err := enc.Encode(report); err != nil {
+				fmt.Fprintf(os.Stderr, "tillr-trace: error: %v\n", err)
+				return 1
+			}
+		} else {
+			fmt.Println(renderCPU(report))
 		}
 		return 0
 	}

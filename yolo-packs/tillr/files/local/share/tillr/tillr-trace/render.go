@@ -324,3 +324,50 @@ func renderSlowAggregate(r SlowAggregateReport) string {
 	}
 	return strings.Join(lines, "\n")
 }
+
+func renderCPU(r CPUReport) string {
+	var lines []string
+	header := "cpu summary"
+	if r.Since != "" {
+		header += " since=" + r.Since
+	}
+	if len(r.Sources) > 0 {
+		header += " sources=" + strings.Join(r.Sources, ",")
+	}
+	lines = append(lines, header)
+
+	g := r.GateCPU
+	lines = append(lines, "pre-gate vs post-gate:")
+	preShare := "-"
+	if g.PreGateSharePct != nil {
+		preShare = fmt.Sprintf("%.1f%%", *g.PreGateSharePct)
+	}
+	postShare := "-"
+	if g.PostGateSharePct != nil {
+		postShare = fmt.Sprintf("%.1f%%", *g.PostGateSharePct)
+	}
+	ratio := "-"
+	if g.PreToPostRatio != nil {
+		ratio = fmt.Sprintf("%.2fx", *g.PreToPostRatio)
+	}
+	lines = append(lines, fmt.Sprintf("  %-12s %12s %6s %8s", "gate", "cpu_ms", "runs", "share"))
+	lines = append(lines, fmt.Sprintf("  %-12s %12d %6d %8s", "pre-gate", g.PreGateCPUMS, g.PreGateRuns, preShare))
+	lines = append(lines, fmt.Sprintf("  %-12s %12d %6d %8s", "post-gate", g.PostGateCPUMS, g.PostGateRuns, postShare))
+	lines = append(lines, fmt.Sprintf("  %-12s %12d %6d %8s", "total", g.TotalGateCPUMS, g.PreGateRuns+g.PostGateRuns, "ratio="+ratio))
+
+	lines = append(lines, "per-lane cpu_ms:")
+	if len(r.Lanes) == 0 {
+		lines = append(lines, "  (no per-lane CPU measurements recorded)")
+	} else {
+		lines = append(lines, fmt.Sprintf("  %-18s %10s %10s %10s %10s %12s %10s",
+			"lane_id", "agent_ms", "build_ms", "pre_gate", "post_gate", "staging_git", "total_ms"))
+		for _, lane := range r.Lanes {
+			lines = append(lines, fmt.Sprintf("  %-18s %10d %10d %10d %10d %12d %10d",
+				lane.LaneID, lane.AgentMS, lane.BuildMS, lane.PreGateMS, lane.PostGateMS, lane.StagingGitMS, lane.TotalMS))
+		}
+		t := r.LanesTotal
+		lines = append(lines, fmt.Sprintf("  %-18s %10d %10d %10d %10d %12d %10d",
+			"total", t.AgentMS, t.BuildMS, t.PreGateMS, t.PostGateMS, t.StagingGitMS, t.TotalMS))
+	}
+	return strings.Join(lines, "\n")
+}

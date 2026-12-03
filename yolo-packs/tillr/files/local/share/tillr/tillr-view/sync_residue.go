@@ -147,6 +147,33 @@ func statusText(p statusPayload) string {
 	if p.HeavyFault != "" {
 		fmt.Fprintf(&b, "heavy status unavailable: %s\n", p.HeavyFault)
 	}
+	if p.CPU != nil {
+		g := p.CPU.Gate
+		preShare := "-"
+		if g.PreGateSharePct != nil {
+			preShare = fmt.Sprintf("%.1f%%", *g.PreGateSharePct)
+		}
+		postShare := "-"
+		if g.PostGateSharePct != nil {
+			postShare = fmt.Sprintf("%.1f%%", *g.PostGateSharePct)
+		}
+		ratio := "-"
+		if g.PreToPostRatio != nil {
+			ratio = fmt.Sprintf("%.2fx", *g.PreToPostRatio)
+		}
+		fmt.Fprintf(&b, "cpu: pre-gate %dms (%d runs, %s) vs post-gate %dms (%d runs, %s) total=%dms ratio=%s\n",
+			g.PreGateCPUMS, g.PreGateRuns, preShare, g.PostGateCPUMS, g.PostGateRuns, postShare, g.TotalGateCPUMS, ratio)
+		if len(p.CPU.Lanes) > 0 {
+			fmt.Fprintln(&b, "lane_cpu\tagent_ms\tbuild_ms\tpre_gate_ms\tpost_gate_ms\tstaging_git_ms\ttotal_ms")
+			for _, lane := range p.CPU.Lanes {
+				fmt.Fprintf(&b, "%s\t%d\t%d\t%d\t%d\t%d\t%d\n",
+					lane.LaneID, lane.AgentMS, lane.BuildMS, lane.PreGateMS, lane.PostGateMS, lane.StagingGitMS, lane.TotalMS)
+			}
+			t := p.CPU.LanesTotal
+			fmt.Fprintf(&b, "total\t%d\t%d\t%d\t%d\t%d\t%d\n",
+				t.AgentMS, t.BuildMS, t.PreGateMS, t.PostGateMS, t.StagingGitMS, t.TotalMS)
+		}
+	}
 	if p.Heavy != nil {
 		green := p.Heavy.GreenCommit
 		if len(green) > 12 {

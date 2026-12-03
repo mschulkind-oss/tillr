@@ -82,6 +82,9 @@ type statusPayload struct {
 	// that holds no tick measurement, which is a different answer from a gate that took no
 	// time.
 	Gate *gateSummary `json:"gate"`
+	// CPU summarizes pre-gate vs. post-gate CPU totals/ratios and per-lane activity-category
+	// CPU breakdowns in a store-backed board report when CPU measurements are present.
+	CPU *cpuSummary `json:"cpu,omitempty"`
 	// Counts are the header's four figures in a board report read from a store, computed by
 	// the same function the served snapshot uses (design §5.6). A record stream has no store
 	// rows to count, and a subject report is one item rather than the board, so both answer
@@ -219,6 +222,7 @@ func assemble(v view, subject *record.Subject, source vantage.QuestionSource) (s
 		p.Runs = board.runs
 		p.Gate = gateSummaryOf(v.ticks())
 		if v.domain != nil {
+			p.CPU = v.domain.cpu
 			counts := v.domain.boardCounts()
 			p.Counts = &counts
 			p.NoOrderedWork = v.domain.noOrderedWork(&counts, p.Items)

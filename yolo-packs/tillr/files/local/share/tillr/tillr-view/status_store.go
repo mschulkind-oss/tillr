@@ -43,6 +43,7 @@ type storeDomain struct {
 	partition    shadowpartition.Partition
 	notices      []rollup.DependencyNotice
 	noticesByDoc map[string][]rollup.DependencyNotice
+	cpu          *cpuSummary
 }
 
 // readStoreDomain reads every row status assembles from. A table a store does not carry
@@ -115,6 +116,11 @@ func readStoreDomainIn(r *store.Reader, loopDir string) (*storeDomain, error) {
 	}
 	if d.calls, err = readLandingCalls(r); err != nil {
 		return nil, err
+	}
+	if cpu, hasCPU, cErr := readCPUSummary(r, performanceRange{}); cErr == nil && hasCPU {
+		d.cpu = cpu
+	} else if cErr != nil && !isMissingTable(cErr) {
+		return nil, cErr
 	}
 	if d.history, err = readDispatchHistory(r, d.runs); err != nil {
 		return nil, err

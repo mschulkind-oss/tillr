@@ -12,6 +12,16 @@ const passes = Array.from({length: 25}, (_, i) => ({dispatched_at_ms: end - (i +
 const trend = passes.slice(0, 20).map((p, i) => ({tick_id: `tick-${i}`, at_ms: p.dispatched_at_ms, gate_ms: 100, budget_ms: i % 2 ? 200 : 50, over_budget: i % 3 === 0}));
 const check = {check_id: "go-test:tillr", count: 4, sample_count: 4, median_ms: 10, p95_ms: null, max_ms: 20, waited_ms: 2, failures: 1};
 const item = {item_id: "item-a", run_count: 2, usage_tokens: 100, cost_usd: .1, lower_bound: true, unrecorded_runs: 1, tokens_unrecorded_runs: 1, cost_unrecorded_runs: 1};
+const cpuData = {
+ gate: { pre_gate_cpu_ms: 1500, post_gate_cpu_ms: 500, total_gate_cpu_ms: 2000, pre_gate_runs: 2, post_gate_runs: 1, pre_gate_share_pct: 75, post_gate_share_pct: 25, pre_to_post_ratio: 3 },
+ lanes: [{ lane_id: "lane-1", agent_ms: 400, build_ms: 0, pre_gate_ms: 1500, post_gate_ms: 0, staging_git_ms: 100, total_ms: 2000 }],
+ lanes_total: { lane_id: "total", agent_ms: 400, build_ms: 0, pre_gate_ms: 1500, post_gate_ms: 0, staging_git_ms: 100, total_ms: 2000 },
+};
+const emptyCPUData = {
+ gate: { pre_gate_cpu_ms: 0, post_gate_cpu_ms: 0, total_gate_cpu_ms: 0, pre_gate_runs: 0, post_gate_runs: 0, pre_gate_share_pct: null, post_gate_share_pct: null, pre_to_post_ratio: null },
+ lanes: [],
+ lanes_total: { lane_id: "total", agent_ms: 0, build_ms: 0, pre_gate_ms: 0, post_gate_ms: 0, staging_git_ms: 0, total_ms: 0 },
+};
 function setup(route = "/performance?range=24h", empty = false, noData = false, fail = false, zeroMissing = false) {
  const fetch = vi.fn(async (path: string) => {
   const url = new URL(path, "http://localhost");
@@ -21,6 +31,7 @@ function setup(route = "/performance?range=24h", empty = false, noData = false, 
   if (url.pathname === "/api/v1/snapshot") return new Response(JSON.stringify(envelope({...snapshotData, drain_summary:{...snapshotData.drain_summary, gate_trend:trend}})));
   if (url.pathname === "/api/v1/perf/checks") return new Response(JSON.stringify(envelope({checks: hasData ? [check] : []})));
   if (url.pathname === "/api/v1/perf/items") return new Response(JSON.stringify(envelope({items: hasData ? [zeroMissing ? {...item,unrecorded_runs:0,tokens_unrecorded_runs:0,cost_unrecorded_runs:0} : item] : []})));
+  if (url.pathname === "/api/v1/perf/cpu") return new Response(JSON.stringify(envelope(hasData ? cpuData : emptyCPUData)));
   if (url.pathname === "/api/v1/passes") {
    const before = url.searchParams.has("before") ? Number(url.searchParams.get("before")) : end;
    // Deliberately short pages: the client must exhaust the cursor, not assume 50 rows.
@@ -80,7 +91,7 @@ test("complete item usage is not marked as a lower bound", async () => {
 
 test("empty sections name all as the widest range with data, including phases beyond the trend", async () => {
  const view=setup("/performance?range=24h",true);
- await waitFor(() => expect(view.getAllByText(/Widest range with data:/)).toHaveLength(4));
+ await waitFor(() => expect(view.getAllByText(/Widest range with data:/)).toHaveLength(6));
  expect(view.queryAllByText(/No recorded data in any range/)).toHaveLength(0);
  view.client.clear();
 });
@@ -104,7 +115,7 @@ test("passes without recorded phases do not make either pass section nonempty", 
 
 test("an entirely empty history does not invent a wider range", async () => {
  const view=setup("/performance?range=24h",true,true);
- await waitFor(() => expect(view.getAllByText(/No recorded data in any range/)).toHaveLength(4));
+ await waitFor(() => expect(view.getAllByText(/No recorded data in any range/)).toHaveLength(6));
  view.client.clear();
 });
 
@@ -163,5 +174,20 @@ test("a check execution link highlights precisely that recorded run/span", async
  await view.findByText("Execution span-a");
  expect(view.container.querySelector('tr[aria-selected="true"]')?.textContent).toContain("run-a");
  expect(view.getByText("Execution span-a").getAttribute("href")).toBe("/run/run-a?span=span-a");
+ view.client.clear();
+});
+
+test("pre-gate vs. post-gate and per-lane CPU summaries render in PerformanceView", async () => {
+ const view = setup();
+ const gateCPU = within(view.getByRole("region", { name: "Pre-gate vs. post-gate CPU" }));
+ await gateCPU.findByText(/Pre:post ratio: 3\.00x/);
+ expect(gateCPU.getByText("75.0%")).toBeTruthy();
+ expect(gateCPU.getByText("25.0%")).toBeTruthy();
+
+ const laneCPU = within(view.getByRole("region", { name: "Per-lane CPU" }));
+ await laneCPU.findByText("lane-1");
+ expect(laneCPU.getAllByText("400 ms")).toHaveLength(2);
+ expect(laneCPU.getAllByText("1,500 ms")).toHaveLength(2);
+ expect(laneCPU.getAllByText("100 ms")).toHaveLength(2);
  view.client.clear();
 });

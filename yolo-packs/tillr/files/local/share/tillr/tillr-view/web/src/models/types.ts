@@ -289,6 +289,33 @@ export interface PerformanceItem {
   tokens_unrecorded_runs: number; cost_unrecorded_runs: number;
 }
 
+export interface GateCPUSummary {
+  pre_gate_cpu_ms: number;
+  post_gate_cpu_ms: number;
+  total_gate_cpu_ms: number;
+  pre_gate_runs: number;
+  post_gate_runs: number;
+  pre_gate_share_pct: number | null;
+  post_gate_share_pct: number | null;
+  pre_to_post_ratio: number | null;
+}
+
+export interface LaneCPUSummary {
+  lane_id: string;
+  agent_ms: number;
+  build_ms: number;
+  pre_gate_ms: number;
+  post_gate_ms: number;
+  staging_git_ms: number;
+  total_ms: number;
+}
+
+export interface PerformanceCPU {
+  gate: GateCPUSummary;
+  lanes: LaneCPUSummary[];
+  lanes_total: LaneCPUSummary;
+}
+
 export interface CheckExecution extends GateSpan {
   run_id: string; item_id: string | null; verdict_id: string; tick_id: string;
   duration_ms: number | null;

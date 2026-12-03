@@ -34,6 +34,7 @@ route GET /api/v1/lanes
 route GET /api/v1/outside-work
 route GET /api/v1/passes
 route GET /api/v1/perf/checks
+route GET /api/v1/perf/cpu
 route GET /api/v1/perf/items
 route GET /api/v1/questions
 route GET /api/v1/roadmap

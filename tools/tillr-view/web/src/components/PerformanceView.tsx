@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { fetchCheck, fetchPassRange, fetchPerformanceChecks, fetchPerformanceItems } from "../models/api";
+import { fetchCheck, fetchPassRange, fetchPerformanceChecks, fetchPerformanceCPU, fetchPerformanceItems } from "../models/api";
 import { FALLBACK_POLL_MS } from "../models/queries";
 import type { ApiEnvelope, PassRow, SnapshotData } from "../models/types";
 import { UsageSummary } from "./Usage";
@@ -39,9 +39,14 @@ export function PerformanceView({ route, snapshot, snapshotError = null, paused 
   const options = { enabled: Number.isFinite(end), retry: false, refetchOnWindowFocus: false, refetchInterval: paused ? false : FALLBACK_POLL_MS } as const;
   const checks = useQuery({ ...options, queryKey: ["performance", "checks", since, end], queryFn: ({signal}) => fetchPerformanceChecks(String(bounds), signal) });
   const items = useQuery({ ...options, queryKey: ["performance", "items", since, end], queryFn: ({signal}) => fetchPerformanceItems(String(bounds), signal) });
+  const cpu = useQuery({ ...options, queryKey: ["performance", "cpu", since, end], queryFn: ({signal}) => fetchPerformanceCPU(String(bounds), signal) });
   const passes = useQuery({ ...options, queryKey: ["passes", "performance", since, end], queryFn: ({signal}) => fetchPassRange(since, end, signal) });
   const checkRows = [...(checks.data?.data.checks ?? [])].sort((a,b) => (b.p95_ms ?? -1) - (a.p95_ms ?? -1));
   const itemRows = [...(items.data?.data.items ?? [])].sort((a,b) => (b.usage_tokens ?? -1) - (a.usage_tokens ?? -1));
+  const gateCPU = cpu.data?.data.gate;
+  const laneCPURows = cpu.data?.data.lanes ?? [];
+  const laneCPUTotal = cpu.data?.data.lanes_total;
+  const hasCPUData = (gateCPU?.total_gate_cpu_ms ?? 0) > 0 || laneCPURows.length > 0;
   const phaseRows = (passes.data ?? []).filter(hasPhases);
   const trend = (snapshot?.data.drain_summary.gate_trend ?? []).filter(row => row.at_ms < end && (since === null || row.at_ms >= since));
   const trendClocks = new Set(trend.map(row => row.at_ms));
@@ -49,6 +54,7 @@ export function PerformanceView({ route, snapshot, snapshotError = null, paused 
   const wideOptions = { ...options, enabled: options.enabled && range !== "all" };
   const wideChecks = useQuery({ ...wideOptions, enabled: wideOptions.enabled && checks.isSuccess && checkRows.length === 0, queryKey: ["performance", "checks", null, end], queryFn: ({signal}) => fetchPerformanceChecks(`to_ms=${end}`, signal) });
   const wideItems = useQuery({ ...wideOptions, enabled: wideOptions.enabled && items.isSuccess && itemRows.length === 0, queryKey: ["performance", "items", null, end], queryFn: ({signal}) => fetchPerformanceItems(`to_ms=${end}`, signal) });
+  const wideCPU = useQuery({ ...wideOptions, enabled: wideOptions.enabled && cpu.isSuccess && !hasCPUData, queryKey: ["performance", "cpu", null, end], queryFn: ({signal}) => fetchPerformanceCPU(`to_ms=${end}`, signal) });
   const widePasses = useQuery({ ...wideOptions, enabled: wideOptions.enabled && passes.isSuccess && phaseRows.length === 0, queryKey: ["passes", "performance", null, end], queryFn: ({signal}) => fetchPassRange(null, end, signal) });
   const emptyPasses = <EmptyRange available={(widePasses.data ?? []).some(hasPhases)} error={range === "all" ? null : widePasses.error} loading={range !== "all" && widePasses.isPending} />;
   const maxCheck = Math.max(1, ...checkRows.map(row => row.p95_ms ?? 0));
@@ -83,6 +89,28 @@ export function PerformanceView({ route, snapshot, snapshotError = null, paused 
     </Section>
     <Section name="Items" error={items.error} pending={items.isPending} retry={() => void items.refetch()}>
       {itemRows.length === 0 ? <EmptyRange available={(wideItems.data?.data.items.length ?? 0) > 0} error={range === "all" ? null : wideItems.error} loading={range !== "all" && wideItems.isPending} /> : <table><thead><tr><th>Item</th><th>Runs</th><th>Usage</th></tr></thead><tbody>{itemRows.map(row => <tr key={row.item_id}><td><EntityLink kind="item" id={row.item_id} /></td><td>{row.run_count}</td><td><UsageSummary usage={row.usage ?? {tokens: row.usage_tokens, models: [], unrecorded_runs: row.tokens_unrecorded_runs, lower_bound: row.tokens_unrecorded_runs > 0}} /></td></tr>)}</tbody></table>}
+    </Section>
+    <Section name="Pre-gate vs. post-gate CPU" error={cpu.error} pending={cpu.isPending} retry={() => void cpu.refetch()}>
+      {!gateCPU || gateCPU.total_gate_cpu_ms === 0 ? <EmptyRange available={(wideCPU.data?.data.gate.total_gate_cpu_ms ?? 0) > 0} error={range === "all" ? null : wideCPU.error} loading={range !== "all" && wideCPU.isPending} /> : <>
+        <p>Total gate CPU: {ms(gateCPU.total_gate_cpu_ms)} · Pre:post ratio: {gateCPU.pre_to_post_ratio === null ? "unrecorded (no post-gate CPU)" : `${gateCPU.pre_to_post_ratio.toFixed(2)}x`}</p>
+        <table><thead><tr><th>Gate</th><th>CPU</th><th>Runs</th><th>Share</th></tr></thead><tbody>
+          <tr><td>Pre-gate</td><td>{ms(gateCPU.pre_gate_cpu_ms)}</td><td>{gateCPU.pre_gate_runs}</td><td>{gateCPU.pre_gate_share_pct === null ? "-" : `${gateCPU.pre_gate_share_pct.toFixed(1)}%`}</td></tr>
+          <tr><td>Post-gate</td><td>{ms(gateCPU.post_gate_cpu_ms)}</td><td>{gateCPU.post_gate_runs}</td><td>{gateCPU.post_gate_share_pct === null ? "-" : `${gateCPU.post_gate_share_pct.toFixed(1)}%`}</td></tr>
+        </tbody></table>
+      </>}
+    </Section>
+    <Section name="Per-lane CPU" error={cpu.error} pending={cpu.isPending} retry={() => void cpu.refetch()}>
+      {laneCPURows.length === 0 ? <EmptyRange available={(wideCPU.data?.data.lanes.length ?? 0) > 0} error={range === "all" ? null : wideCPU.error} loading={range !== "all" && wideCPU.isPending} /> : <table>
+        <thead><tr><th>Lane</th><th>Agent</th><th>Build</th><th>Pre-gate</th><th>Post-gate</th><th>Staging/git</th><th>Total</th></tr></thead>
+        <tbody>
+          {laneCPURows.map(row => <tr key={row.lane_id}>
+            <td>{row.lane_id}</td><td>{ms(row.agent_ms)}</td><td>{ms(row.build_ms)}</td><td>{ms(row.pre_gate_ms)}</td><td>{ms(row.post_gate_ms)}</td><td>{ms(row.staging_git_ms)}</td><td>{ms(row.total_ms)}</td>
+          </tr>)}
+          {laneCPUTotal ? <tr>
+            <td><strong>total</strong></td><td>{ms(laneCPUTotal.agent_ms)}</td><td>{ms(laneCPUTotal.build_ms)}</td><td>{ms(laneCPUTotal.pre_gate_ms)}</td><td>{ms(laneCPUTotal.post_gate_ms)}</td><td>{ms(laneCPUTotal.staging_git_ms)}</td><td>{ms(laneCPUTotal.total_ms)}</td>
+          </tr> : null}
+        </tbody>
+      </table>}
     </Section>
   </main>;
 }

@@ -20,6 +20,7 @@ import type {
   LandingsData,
   PassRow,
   PerformanceCheck,
+  PerformanceCPU,
   PerformanceItem,
   CheckExecution,
   NoOrderedWorkStatus,
@@ -161,6 +162,8 @@ export const fetchPerformanceChecks = (bounds: string, signal?: AbortSignal) =>
   read<{ checks: PerformanceCheck[] }>(`/api/v1/perf/checks?${bounds}`, signal);
 export const fetchPerformanceItems = (bounds: string, signal?: AbortSignal) =>
   read<{ items: PerformanceItem[] }>(`/api/v1/perf/items?${bounds}`, signal);
+export const fetchPerformanceCPU = (bounds: string, signal?: AbortSignal) =>
+  read<PerformanceCPU>(`/api/v1/perf/cpu?${bounds}`, signal);
 export const fetchCheck = (id: string, signal?: AbortSignal) =>
   read<{ check_id: string; executions: CheckExecution[] }>(`/api/v1/checks/${encodeURIComponent(id)}`, signal);
 
