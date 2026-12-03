@@ -171,8 +171,10 @@ func execFace(args []string) int {
 	if *resume {
 		req.Resume = true
 	}
-	if exe, err := os.Executable(); err == nil && filepath.Base(exe) == "tillr-run" {
-		_ = os.Setenv("TILLR_RUN_BIN", exe)
+	if os.Getenv("TILLR_RUN_BIN") == "" {
+		if exe, err := os.Executable(); err == nil && run.IsTillrRunExecutable(filepath.Base(exe)) {
+			_ = os.Setenv("TILLR_RUN_BIN", exe)
+		}
 	}
 
 	// A signal is the operator's stop, and it has to reach the child the same way the

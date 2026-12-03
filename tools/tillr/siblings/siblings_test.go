@@ -163,3 +163,14 @@ func TestLoneBinaryFallsBackToPATH(t *testing.T) {
 		t.Fatalf("no executable: got %q, %v", got, err)
 	}
 }
+
+func TestCurrentPackSiblingBeforePATH(t *testing.T) {
+	dir := t.TempDir()
+	const hash = "0123456789abcdef"
+	self := put(t, filepath.Join(dir, "current-tillr-drain-"+hash), "d")
+	want := put(t, filepath.Join(dir, "current-tillr-run-"+hash), "r")
+	got, err := Resolve("", self, "tillr-run", pathHas("/p/tillr-run"))
+	if err != nil || got != want {
+		t.Fatalf("got %q, %v; want %q", got, err, want)
+	}
+}

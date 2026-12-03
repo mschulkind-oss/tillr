@@ -263,6 +263,11 @@ func (s *ProcessSteps) Run(ctx context.Context, req run.Request) (run.Record, st
 		return run.Record{}, "", err
 	}
 	runEnv := append(withoutProcessEnv(os.Environ(), "TILLR_RUN_ID", "TILLR_LOOP_STORE", "TILLR_RUN_RESUME", "TILLR_NON_LANDING"), "TILLR_RUN_ID="+req.RunID, "TILLR_LOOP_STORE="+storeIdentity, fmt.Sprintf("TILLR_RUN_RESUME=%t", req.Resume))
+	if os.Getenv("TILLR_RUN_BIN") == "" {
+		if resolvedRunBin := resolveRunBinForEnv(s.RunBin); resolvedRunBin != "" {
+			runEnv = append(withoutProcessEnv(runEnv, "TILLR_RUN_BIN"), "TILLR_RUN_BIN="+resolvedRunBin)
+		}
+	}
 	if s.nonLanding {
 		runEnv = withoutProcessEnv(runEnv, "TILLR_TRACE_DIR", "TILLR_REPO_ROOT")
 		runEnv = append(runEnv, "TILLR_NON_LANDING=1")
@@ -2477,4 +2482,21 @@ func missingRunRecord(req run.Request, missing string, startedMS int64) (run.Rec
 		FinishedAt: time.Now().UTC().Format(time.RFC3339Nano),
 		StderrTail: "run record " + missing + " is missing: the run was interrupted before it wrote one",
 	}, "run record " + missing + " is missing"
+}
+
+func resolveRunBinForEnv(bin string) string {
+	bin = strings.TrimSpace(bin)
+	if bin == "" {
+		return ""
+	}
+	if strings.ContainsRune(bin, filepath.Separator) {
+		if abs, err := filepath.Abs(bin); err == nil {
+			return abs
+		}
+		return bin
+	}
+	if p, err := exec.LookPath(bin); err == nil {
+		return p
+	}
+	return ""
 }

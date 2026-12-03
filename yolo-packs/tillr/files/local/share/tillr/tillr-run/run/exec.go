@@ -19,6 +19,7 @@ import (
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
+	"github.com/mschulkind-oss/tillr/siblings"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -562,15 +563,9 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		}
 	}
 	if os.Getenv("TILLR_RUN_BIN") == "" {
-		if exe, err := os.Executable(); err == nil && exe != "" {
-			if filepath.Base(exe) == "tillr-run" {
-				env = append(withoutEnv(env, "TILLR_RUN_BIN"), "TILLR_RUN_BIN="+exe)
-			} else {
-				sibling := filepath.Join(filepath.Dir(exe), "tillr-run")
-				if info, err := os.Stat(sibling); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
-					env = append(withoutEnv(env, "TILLR_RUN_BIN"), "TILLR_RUN_BIN="+sibling)
-				}
-			}
+		exe, _ := os.Executable()
+		if resolved := ResolveTillrRunBin(exe, lookupEnvValue(env, "PATH")); resolved != "" {
+			env = append(withoutEnv(env, "TILLR_RUN_BIN"), "TILLR_RUN_BIN="+resolved)
 		}
 	}
 	env = append(env,
@@ -1479,4 +1474,77 @@ func callerDeployedPiAgentDir() string {
 		return dir
 	}
 	return os.Getenv("PI_CODING_AGENT_DIR")
+}
+
+// IsTillrRunExecutable reports whether base names a tillr-run binary, including
+// content-hashed pack cache binaries (`tillr-run-<hash>` and `current-tillr-run-<hash>`).
+func IsTillrRunExecutable(base string) bool {
+	if base == "tillr-run" {
+		return true
+	}
+	if strings.HasSuffix(base, ".test") {
+		return false
+	}
+	if strings.HasPrefix(base, "tillr-run-") {
+		return isHexDigest(strings.TrimPrefix(base, "tillr-run-"))
+	}
+	if strings.HasPrefix(base, "current-tillr-run-") {
+		return isHexDigest(strings.TrimPrefix(base, "current-tillr-run-"))
+	}
+	return false
+}
+
+// ResolveTillrRunBin resolves the real tillr-run binary when TILLR_RUN_BIN is unset,
+// checking exe itself, content-hashed or plain siblings beside exe, and PATH excluding
+// any lane shim bin directory.
+func ResolveTillrRunBin(exe, pathEnv string) string {
+	if exe != "" {
+		if IsTillrRunExecutable(filepath.Base(exe)) {
+			return exe
+		}
+		if real, err := filepath.EvalSymlinks(exe); err == nil && IsTillrRunExecutable(filepath.Base(real)) {
+			return real
+		}
+	}
+	resolved, err := siblings.Resolve("", exe, "tillr-run", func(name string) (string, error) {
+		return lookPathExcludingShims(name, pathEnv)
+	})
+	if err == nil && resolved != "" {
+		return resolved
+	}
+	return ""
+}
+
+func lookPathExcludingShims(name, pathEnv string) (string, error) {
+	for _, dir := range filepath.SplitList(pathEnv) {
+		if dir == "" || isLaneShimBinDir(dir) {
+			continue
+		}
+		candidate := filepath.Join(dir, name)
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+			return candidate, nil
+		}
+	}
+	return "", exec.ErrNotFound
+}
+
+func isLaneShimBinDir(dir string) bool {
+	clean := filepath.Clean(dir)
+	if filepath.Base(clean) != laneShimsBinName {
+		return false
+	}
+	parent := filepath.Dir(clean)
+	return filepath.Base(parent) == laneShimsDirName || statIsFile(filepath.Join(parent, laneShimsConfig))
+}
+
+func isHexDigest(s string) bool {
+	if len(s) < 8 || len(s) > 64 {
+		return false
+	}
+	for _, r := range s {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
 }

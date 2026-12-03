@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"github.com/mschulkind-oss/tillr/docquestions"
 	"github.com/mschulkind-oss/tillr/handaction"
+	"github.com/mschulkind-oss/tillr/siblings"
 	"io"
 	"os"
 	"os/exec"
@@ -739,6 +740,13 @@ func resumeFace(args []string) int {
 	}
 	// A resume judges nothing, so the step set is the run face alone: an item-state or gate
 	// binary here would be a step this face never calls.
+	if *runBin == "tillr-run" {
+		self, _ := selfExecutable()
+		if found, err := siblings.Resolve(*runBin, self, "tillr-run", lookPath); err == nil {
+			*runBin = found
+		}
+	}
+	propagateRunBinEnv(*runBin)
 	steps := &drain.ProcessSteps{
 		RunBin: *runBin, Store: *path, LaneRoot: *laneRoot, Root: *root,
 		BackendsDir: *backendsDir, Now: at,
@@ -1292,6 +1300,7 @@ func loopFace(args []string) int {
 		return failStartup(err)
 	}
 	*runBin = runBinVal
+	propagateRunBinEnv(*runBin)
 
 	itemBinVal, itemBinSrc, itemBinDetail, err := resolveProgramOption(
 		"item-bin", explicitSteps, *itemBin,
@@ -1933,4 +1942,24 @@ func resolveLaneRoot(root, explicit string) (path, reason string) {
 		return legacy, fmt.Sprintf("%s already exists", legacy)
 	}
 	return filepath.Join(root, ".tillr", "items"), "default"
+}
+
+func propagateRunBinEnv(runBin string) {
+	if os.Getenv("TILLR_RUN_BIN") != "" {
+		return
+	}
+	runBin = strings.TrimSpace(runBin)
+	if runBin == "" {
+		return
+	}
+	if strings.ContainsRune(runBin, filepath.Separator) {
+		if abs, err := filepath.Abs(runBin); err == nil {
+			runBin = abs
+		}
+		_ = os.Setenv("TILLR_RUN_BIN", runBin)
+		return
+	}
+	if resolved, err := lookPath(runBin); err == nil && resolved != "" {
+		_ = os.Setenv("TILLR_RUN_BIN", resolved)
+	}
 }

@@ -67,6 +67,7 @@ func Resolve(explicit, selfExe, target string, lookPath func(string) (string, er
 	}
 	deleted := strings.HasSuffix(selfExe, deletedSuffix)
 	exe := strings.TrimSuffix(selfExe, deletedSuffix)
+	origDir, origBase := filepath.Dir(exe), filepath.Base(exe)
 	if real, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = real
 	}
@@ -87,6 +88,16 @@ func Resolve(explicit, selfExe, target string, lookPath func(string) (string, er
 			return cached, nil
 		}
 	}
+	if cur := currentDigest(base); cur != "" {
+		if cached := filepath.Join(dir, "current-"+target+"-"+cur); executableFile(cached) {
+			return cached, nil
+		}
+	}
+	if cur := currentDigest(origBase); cur != "" {
+		if cached := filepath.Join(origDir, "current-"+target+"-"+cur); executableFile(cached) {
+			return cached, nil
+		}
+	}
 	if lazy == "" && plainTillr(base) && hasOtherPlainTillr(dir, base) {
 		return "", &Error{Code: record.ExitExternal, Msg: fmt.Sprintf(
 			"%s is missing: %s sits in a bundle directory with other tillr programs, so it will not fall back to PATH; install the whole bundle or the missing program beside it",
@@ -104,6 +115,28 @@ func LazyDigest(base string) string {
 	}
 	suffix := base[i+1:]
 	if len(suffix) != sha256.Size*2 {
+		return ""
+	}
+	for _, r := range suffix {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return ""
+		}
+	}
+	return suffix
+}
+
+// currentDigest is the hex root-key suffix in a pack launcher's `current-<program>-<digest>`
+// cache file or symlink name, or "" for any other name.
+func currentDigest(base string) string {
+	if !strings.HasPrefix(base, "current-") {
+		return ""
+	}
+	i := strings.LastIndexByte(base, '-')
+	if i < 0 {
+		return ""
+	}
+	suffix := base[i+1:]
+	if len(suffix) < 8 || len(suffix) > sha256.Size*2 {
 		return ""
 	}
 	for _, r := range suffix {
