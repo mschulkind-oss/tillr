@@ -281,7 +281,7 @@ func (e Evaluator) EndWait(ctx context.Context, owner string, start time.Time) e
 	})
 }
 
-// UnsettledReminders returns unsettled episodes (including resolved ones) routed
+// UnsettledReminders returns live (not resolved) unsettled episodes routed
 // or escalated to the operating session whose reminder interval has elapsed.
 // Episodes escalated to the owner or already pending for owner are excluded.
 func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindAfter time.Duration) ([]UnsettledReminder, error) {
@@ -389,7 +389,8 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 			COALESCE(NULLIF(a.settlement_state, ''), 'uninvestigated'),
 			` + unsettledExpr + `, ` + remindedExpr + `, ` + escalatedExpr + `, ` + triageExpr + `, ` + trackingExpr + `, ` + quietWakeExpr + `, ` + rungExpr + `, a.bundle_json
 			FROM alert_episodes a
-			WHERE COALESCE(NULLIF(a.settlement_state, ''), 'uninvestigated') <> 'settled'`
+			WHERE COALESCE(NULLIF(a.settlement_state, ''), 'uninvestigated') <> 'settled'
+			AND a.state <> 'resolved'`
 		var args []any
 		if hasDelivery {
 			query += ` AND NOT (

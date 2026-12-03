@@ -168,10 +168,15 @@ receiver = "subscribers"
 		t.Fatalf("expected second reminder at 30m: %+v, %v", rem, err)
 	}
 
-	// Auto-resolution leaves the episode unsettled, so reminders still fire.
-	watchSQL(t, s, `UPDATE alert_episodes SET state='resolved', resolved_reason='condition-cleared' WHERE alert_id=?`, alertID)
-	if rem, err := e.UnsettledReminders(ctx, "operator-session", 15*time.Minute); err != nil || len(rem) != 1 || rem[0].State != "resolved" {
-		t.Fatalf("resolved-but-unsettled alert must still remind: %+v, %v", rem, err)
+	// Auto-resolution leaves the episode unsettled but stops its reminders
+	// (D-TW-AF3); recurrence reopens it and reminders resume.
+	watchSQL(t, s, `UPDATE alert_episodes SET state='resolved', resolved_reason='item-landed' WHERE alert_id=?`, alertID)
+	if rem, err := e.UnsettledReminders(ctx, "operator-session", 15*time.Minute); err != nil || len(rem) != 0 {
+		t.Fatalf("resolved alert must not remind: %+v, %v", rem, err)
+	}
+	watchSQL(t, s, `UPDATE alert_episodes SET state='open', resolved_reason=NULL WHERE alert_id=?`, alertID)
+	if rem, err := e.UnsettledReminders(ctx, "operator-session", 15*time.Minute); err != nil || len(rem) != 1 {
+		t.Fatalf("reopened alert must remind again: %+v, %v", rem, err)
 	}
 
 	// Active triage claim excludes from foreground reminders.

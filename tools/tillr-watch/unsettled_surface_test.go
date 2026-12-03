@@ -288,3 +288,44 @@ func TestWatchStatusUnsettledWithoutRootWithShippedGitRefRules(t *testing.T) {
 		t.Fatalf("status --unsettled output missing stored unsettled alert:\n%s", out.String())
 	}
 }
+
+func TestWatchWaitResolvedUnsettledDoesNotRemind(t *testing.T) {
+	s, rules := fixture(t, false)
+	ctx := t.Context()
+
+	var out, stderr bytes.Buffer
+	if code := run(ctx, []string{"eval", "--once", "--store", s.Path(), "--rules", rules, "--no-shipped-rules"}, &out, &stderr); code != 0 {
+		t.Fatalf("baseline eval: %d %s", code, &stderr)
+	}
+	fact(t, s, `{"item_id":"item-a"}`)
+	fact(t, s, `{"item_id":"item-a"}`)
+
+	now := time.Now().UTC().Add(time.Second)
+	clockNow := now
+	hooks := &waitTestHooks{clock: func() time.Time { return clockNow }}
+
+	out.Reset()
+	stderr.Reset()
+	if code := runWithWaitHooks(ctx, []string{"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--timeout", "1s", "--no-notify"}, &out, &stderr, nil, hooks); code != 0 {
+		t.Fatalf("first wait: code=%d stderr=%q", code, &stderr)
+	}
+	var through int64
+	if _, err := fmt.Sscanf(out.String(), "TILLR_WATCH_NOTICE 1 pending, through_seq %d", &through); err != nil {
+		t.Fatalf("expected TILLR_WATCH_NOTICE: %s", &out)
+	}
+
+	// The episode resolves (for example its item landed) but stays unsettled.
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE alert_episodes SET state='resolved', resolved_reason='item-landed'`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	clockNow = now.Add(5 * time.Hour)
+	out.Reset()
+	stderr.Reset()
+	code := runWithWaitHooks(ctx, []string{"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--seen-through", fmt.Sprint(through), "--timeout", "30ms", "--no-notify"}, &out, &stderr, nil, hooks)
+	if code != record.ExitNegative || strings.Contains(out.String(), "UNSETTLED") {
+		t.Fatalf("resolved unsettled alert must not remind: code=%d out=%q err=%q", code, &out, &stderr)
+	}
+}

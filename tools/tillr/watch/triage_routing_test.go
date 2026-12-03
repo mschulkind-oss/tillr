@@ -187,8 +187,9 @@ func TestPerOwnerDeliveryIsolationAndNoTimerPromotion(t *testing.T) {
 
 	// OQ-AT3: No timer promotes an untriaged alert. Advance clock by 24h:
 	// rule-triage remains untriaged and MUST NOT appear in operator-session Pending or UnsettledReminders.
+	// No evaluation pass runs here: re-evaluating after the 1h windows lapse would
+	// resolve the episodes, and resolved episodes never remind (D-TW-AF3).
 	now = now.Add(24 * time.Hour)
-	evaluateLifecycle(t, &e)
 
 	if opsAfter24h, err := e.Pending(ctx, "operator-session"); err != nil || len(opsAfter24h) != 0 {
 		t.Fatalf("operator-session Pending promoted untriaged alert after 24h: %+v, %v", opsAfter24h, err)
