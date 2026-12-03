@@ -2,11 +2,11 @@
 title: "The Mechanic Agent and Automatic Threshold Escalation Chain — implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-02
+updated: 2026-12-03
 planning-actions: none
 depends-on:
   - tillr-mechanic-escalation.md
-summary: "Companion implementation plan for tillr-mechanic-escalation.md: Tasks s1 (b69225ac), s2 (df35b7da), and s3 (ab4baa3f) are built on HEAD; Tasks s4, s6, and s7 dispatch immediately with zero open questions under OQ-PR8 while holding s5 on OQ-MC2, s8 on OQ-MC1, and s9 on OQ-MC3."
+summary: "Companion implementation plan for tillr-mechanic-escalation.md: Tasks s1 (b69225ac), s2 (df35b7da), and s3 (ab4baa3f) are built on HEAD; Tasks s4, s5, s6, s7, and s8 dispatch immediately with zero open questions under OQ-PR8 (OQ-MC1 and OQ-MC2 settled as Option A designer's decisions under the open-question gate) while holding only s9 on OQ-MC3."
 vantage:
   status-chip: true
 ---
@@ -14,14 +14,14 @@ vantage:
 # The Mechanic Agent and Automatic Threshold Escalation Chain — implementation plan
 
 **Design:** [`tillr-mechanic-escalation.md`](./tillr-mechanic-escalation.md)
-**Design stamped at:** `7bba5c1437b0f6706b412cd53b2c1c8a81d2fabf`
-**Tree surveyed at:** `67e32e5576fa` (2026-12-02)
+**Design stamped at:** `513a2242ad9b40d1bb4613ddc7144dcf78705cd5`
+**Tree surveyed at:** `f4459250caf9` (2026-12-03)
 
 ## Provenance and integration invariants on `HEAD`
 
-[`R-MC1`](./tillr-mechanic-escalation.md#R-MC1) records the owner's 2026-11-27 authorization for a dedicated mechanic agent with real repair abilities and automatic fixed-threshold escalation that neither bothers the owner nor stops unrelated progress. [`OQ-MC1`](./tillr-mechanic-escalation.md#OQ-MC1), [`OQ-MC2`](./tillr-mechanic-escalation.md#OQ-MC2), and [`OQ-MC3`](./tillr-mechanic-escalation.md#OQ-MC3) remain open for the owner's decision. Every engineering mechanism in [`D-MC1`](./tillr-mechanic-escalation.md#D-MC1)–[`D-MC10`](./tillr-mechanic-escalation.md#D-MC10) and every task boundary (`s1`–`s9`), package placement, CLI flag, store event schema, and verification criterion in this plan is a **designer's decision that the owner may overturn**.
+[`R-MC1`](./tillr-mechanic-escalation.md#R-MC1) records the owner's 2026-11-27 authorization for a dedicated mechanic agent with real repair abilities and automatic fixed-threshold escalation that neither bothers the owner nor stops unrelated progress. [`OQ-MC1`](./tillr-mechanic-escalation.md#OQ-MC1) and [`OQ-MC2`](./tillr-mechanic-escalation.md#OQ-MC2) are settled as Option A designer's decisions (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents)); [`OQ-MC3`](./tillr-mechanic-escalation.md#OQ-MC3) remains open for the owner's decision. Every engineering mechanism in [`D-MC1`](./tillr-mechanic-escalation.md#D-MC1)–[`D-MC10`](./tillr-mechanic-escalation.md#D-MC10), [`OQ-MC1`](./tillr-mechanic-escalation.md#OQ-MC1)–[`OQ-MC2`](./tillr-mechanic-escalation.md#OQ-MC2), and every task boundary (`s1`–`s9`), package placement, CLI flag, store event schema, and verification criterion in this plan is a **designer's decision that the owner may overturn**.
 
-Under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) and [`tillr-per-step-question-holds.md`](./tillr-per-step-question-holds.md), Tasks `s1` (`b69225ac`), `s2` (`df35b7da`), and `s3` (`ab4baa3f`) are built on `HEAD`; Tasks `s4`, `s6`, and `s7` depend on zero open questions and dispatch immediately; Task `s5` waits only on [`OQ-MC2`](./tillr-mechanic-escalation.md#OQ-MC2), Task `s8` waits only on [`OQ-MC1`](./tillr-mechanic-escalation.md#OQ-MC1), and Task `s9` waits only on [`OQ-MC3`](./tillr-mechanic-escalation.md#OQ-MC3).
+Under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) and [`tillr-per-step-question-holds.md`](./tillr-per-step-question-holds.md), Tasks `s1` (`b69225ac`), `s2` (`df35b7da`), and `s3` (`ab4baa3f`) are built on `HEAD`; Tasks `s4`, `s5`, `s6`, `s7`, and `s8` depend on zero open questions and dispatch immediately; only Task `s9` waits on [`OQ-MC3`](./tillr-mechanic-escalation.md#OQ-MC3).
 
 Key live-tree invariants that every task must preserve:
 
@@ -101,16 +101,15 @@ Implement abilities 5, 6, and 7 of [`D-MC6`](./tillr-mechanic-escalation.md#D-MC
 
 ### Task s5: Implement gated `mechanic-revert` through `tools/tillr-land`
 
-Implement ability 4 (`revert-landing`) of [`D-MC6`](./tillr-mechanic-escalation.md#D-MC6) ([Section 4.1](./tillr-mechanic-escalation.md#41-summary-of-the-seven-abilities-their-limits-and-their-store-records-d-mc6) and [Section 4.2](./tillr-mechanic-escalation.md#42-behavioral-rules-for-each-ability)) once the owner settles [`OQ-MC2`](./tillr-mechanic-escalation.md#OQ-MC2) (ordered leaf-first chain of up to `3` unproved landings including remedies/dependents vs single non-remedy landing with zero landed dependents).
+Implement ability 4 (`revert-landing`) of [`D-MC6`](./tillr-mechanic-escalation.md#D-MC6) ([Section 4.1](./tillr-mechanic-escalation.md#41-summary-of-the-seven-abilities-their-limits-and-their-store-records-d-mc6) and [Section 4.2](./tillr-mechanic-escalation.md#42-behavioral-rules-for-each-ability)) per [`OQ-MC2`](./tillr-mechanic-escalation.md#OQ-MC2) Option A (designer's decision pruned under the open-question gate; owner may overturn): ordered leaf-first gated revert of `1`–`3` unproved post-green landings (including a broken fixer landing and its unproved landed dependents) in one lander transaction.
 
 - **Seat:** build
 - **Workflow:** planned-build@v1
 - **After:** s3
-- **Waits on questions:**
-  - [`docs/design/tillr-mechanic-escalation.md#OQ-MC2`](./tillr-mechanic-escalation.md#OQ-MC2) — settles whether `mechanic-revert` may revert an ordered leaf-first chain of `1`–`3` unproved landings (including a broken fixer or landed dependents) or only a single non-remedy landing with zero landed dependents
+- **Waits on questions:** none
 - **Verify:** `go test -C tools/tillr ./tillrdocs ./packsync && go test -C tools/tillr-drain . ./internal/mechanic ./drain -run 'TestArchitecture|Test.*Revert|Test.*Mechanic'`
 - **Criteria:**
-  - **c1:** `tillr drain mechanic-revert --landing <sha>... --check <id>... --reason <text>` serializes under `revertMu` and `land.lock` ([`tools/tillr-drain/drain/heavy_revert.go`](../../tools/tillr-drain/drain/heavy_revert.go)), refuses any commit at/before `refs/tillr/green` or absent from `landings`, enforces `1` revert transaction per mechanic run, and enforces the exact remedy/dependent scope ruled in [`OQ-MC2`](./tillr-mechanic-escalation.md#OQ-MC2).
+  - **c1:** `tillr drain mechanic-revert --landing <sha>... --check <id>... --reason <text>` serializes under `revertMu` and `land.lock` ([`tools/tillr-drain/drain/heavy_revert.go`](../../tools/tillr-drain/drain/heavy_revert.go)), refuses any commit at/before `refs/tillr/green` or absent from `landings`, enforces `1` revert transaction per mechanic run, and allows ordered leaf-first revert of `1`–`3` unproved post-green landings (including a broken fixer landing and its unproved landed dependents) per [`OQ-MC2`](./tillr-mechanic-escalation.md#OQ-MC2) Option A.
   - **c2:** The inverse tree must apply cleanly on the current trunk tip and pass both the fast gate and every named `--check` before squash-landing via [`tools/tillr-land`](../../tools/tillr-land/) with `LandingIdentity`; failed checks leave trunk untouched and record `drain.mechanic-action` (`outcome: "refused"`).
   - **c3:** On land, `drain.revert` (`actor: "mechanic"`, `mechanic_run_id`) and `drain.mechanic-action` (`ability: "revert-landing"`, `outcome: "ok"`) are appended, every reverted item returns to `in-queue` (`landing-reverted`) with the diagnosis and `requiredChecks` attached, [`tools/tillr-drain/README.md`](../../tools/tillr-drain/README.md) is updated, and `just pack-sync` passes.
 
@@ -143,19 +142,18 @@ Implement the status and UI surfaces of [`D-MC9`](./tillr-mechanic-escalation.md
   - **c2:** `tillr view waiting` and `tillr view status` display mechanic pool occupancy (`mechanics: M/K running`), items queued or running on `mechanic`, and items held in `mechanic-dependency-paused` with their exact clearing mover, while keeping `tillr view alarms` clear of normal escalation states.
   - **c3:** Observatory (`tools/tillr-view/web`, `ItemRunPages.tsx`) renders the 5-rung escalation indicator, `[mechanic]` threshold gauges labeled `fixed by ruling` beside `candidate_size` (`S1`), `drain.mechanic-action` entries linked to child items/reverts/logs, and scoped dependency-pause badges, verified by Vitest tests and `just pack-sync`.
 
-### Task s8: Apply the ruled mechanic queue-reordering scope
+### Task s8: Enforce derived-only mechanic queue reordering
 
-Implement the queue-reordering clause of ability 5 in [`D-MC6`](./tillr-mechanic-escalation.md#D-MC6) ([Section 4.1](./tillr-mechanic-escalation.md#41-summary-of-the-seven-abilities-their-limits-and-their-store-records-d-mc6) and [Section 4.2](./tillr-mechanic-escalation.md#42-behavioral-rules-for-each-ability)) once the owner rules on [`OQ-MC1`](./tillr-mechanic-escalation.md#OQ-MC1).
+Implement the queue-reordering clause of ability 5 in [`D-MC6`](./tillr-mechanic-escalation.md#D-MC6) ([Section 4.1](./tillr-mechanic-escalation.md#41-summary-of-the-seven-abilities-their-limits-and-their-store-records-d-mc6) and [Section 4.2](./tillr-mechanic-escalation.md#42-behavioral-rules-for-each-ability)) per [`OQ-MC1`](./tillr-mechanic-escalation.md#OQ-MC1) Option A (designer's decision pruned under the open-question gate; owner may overturn).
 
 - **Seat:** build
 - **Workflow:** planned-build@v1
 - **After:** s4
-- **Waits on questions:**
-  - [`docs/design/tillr-mechanic-escalation.md#OQ-MC1`](./tillr-mechanic-escalation.md#OQ-MC1) — settles whether mechanic item reordering stays strictly derived from `blocked_by` edges and trunk-red priority or also adds bounded `tillr drain mechanic-prioritize` on unpinned generated/split items
+- **Waits on questions:** none
 - **Verify:** `go test -C tools/tillr ./tillrdocs ./packsync && go test -C tools/tillr-drain . ./internal/mechanic ./drain -run 'TestArchitecture|Test.*Prioritize|Test.*Reorder|Test.*Mechanic'`
 - **Criteria:**
-  - **c1:** Implements the exact option chosen by the owner in [`OQ-MC1`](./tillr-mechanic-escalation.md#OQ-MC1): under Option A, keeps stored queue order strictly owner-owned (`tillr item dep --add` + trunk-red priority only, refusing direct rank-mutation commands from `TILLR_SEAT=mechanic`); under Option B, adds `tillr drain mechanic-prioritize --item <id> --reason <text>` capped at `3` promotions/run on generated/split items within unpinned work while refusing owner-pinned items.
-  - **c2:** Records `drain.mechanic-action` (`ability: "reorder-item"`, `"ok"` or `"refused"`), updates [`tools/tillr-drain/README.md`](../../tools/tillr-drain/README.md) if Option B adds `mechanic-prioritize`, and keeps `TestArchitecture` and `just pack-sync` green.
+  - **c1:** Locks in [`OQ-MC1`](./tillr-mechanic-escalation.md#OQ-MC1) Option A: keeps stored queue order strictly owner-owned (`tillr item dep --add` + trunk-red priority only, refusing direct queue-rank mutation commands from `TILLR_SEAT=mechanic`).
+  - **c2:** Records `drain.mechanic-action` (`ability: "reorder-item"`, `"ok"` or `"refused"`) for dependency-derived blocker promotion and refused rank-mutation calls, and keeps `TestArchitecture` and `just pack-sync` green.
 
 ### Task s9: Apply the ruled `SeatMechanic` profile escalation policy
 
