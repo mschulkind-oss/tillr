@@ -258,7 +258,19 @@ func (l *Loop) rollChanged(ctx context.Context, r settings.Roll, changed, tip st
 			if len(envArgs) > 0 {
 				program, args = "env", append(append(envArgs, program), args...)
 			}
-			output, err := actionCommand(ctx, l.cfg.Root, program, args...)
+			rollStarted := time.Now().UnixMilli()
+			output, cpuMS, cpuSource, err := actionCommandWithCPU(ctx, l.cfg.Root, program, args...)
+			if cpuMS != nil {
+				recordLaneCPU(context.WithoutCancel(ctx), l.cfg.Root, l.cfg.Store, LaneCPUFact{
+					LaneID:       "trunk",
+					Category:     CPUCategoryBuild,
+					Step:         "roll",
+					CPUTimeMS:    *cpuMS,
+					CPUSource:    cpuSource,
+					StartedAtMS:  rollStarted,
+					FinishedAtMS: time.Now().UnixMilli(),
+				})
+			}
 			if err == nil {
 				roles := []string{restart.RoleView, restart.RoleDrain}
 				for _, line := range strings.Split(output, "\n") {
@@ -599,14 +611,20 @@ func (l *Loop) recordPush(ctx context.Context, what, tip string, failure error) 
 }
 
 func actionCommand(ctx context.Context, root, program string, args ...string) (string, error) {
+	out, _, _, err := actionCommandWithCPU(ctx, root, program, args...)
+	return out, err
+}
+
+func actionCommandWithCPU(ctx context.Context, root, program string, args ...string) (string, *int64, string, error) {
 	cmd := exec.CommandContext(ctx, program, args...)
 	cmd.Dir = root
 	cmd.Env = withoutProcessEnv(os.Environ(), "TILLR_SQLITE_TRACE")
 	output, err := cmd.CombinedOutput()
+	cpuMS, cpuSource := cmdCPUMS(cmd)
 	if err != nil {
-		return "", fmt.Errorf("%s: %w: %s", program, err, summarizeActionOutput(output))
+		return "", cpuMS, cpuSource, fmt.Errorf("%s: %w: %s", program, err, summarizeActionOutput(output))
 	}
-	return string(output), nil
+	return string(output), cpuMS, cpuSource, nil
 }
 
 func appendUnique(dst []string, seen map[string]bool, items ...string) []string {

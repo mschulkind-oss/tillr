@@ -357,9 +357,11 @@ func (s *ProcessSteps) Run(ctx context.Context, req run.Request) (run.Record, st
 	if readErr != nil {
 		return run.Record{}, "", readErr
 	}
-	if spanErr := s.recordStep(req.RunID, stepSpan("run", append([]string{s.RunBin}, args...), cmd, started, diagnostic)); spanErr != nil {
+	runSpan := stepSpan("run", append([]string{s.RunBin}, args...), cmd, started, diagnostic)
+	if spanErr := s.recordStep(req.RunID, runSpan); spanErr != nil {
 		return run.Record{}, "", spanErr
 	}
+	s.recordLaneCPUForSpan(ctx, req.LaneID, req.RunID, req.ItemID, runSpan)
 	out, readErr := os.ReadFile(filepath.Join(dir, RunRecordFile))
 	if errors.Is(readErr, os.ErrNotExist) {
 		// The record file is gone: the run was cut off before it wrote one (an
@@ -474,6 +476,8 @@ type detachedGateDone struct {
 	Interrupted         bool     `json:"interrupted,omitempty"`
 	StdoutFile          string   `json:"stdout_file"`
 	StderrTail          string   `json:"stderr_tail"`
+	CPUTimeMS           *int64   `json:"cpu_time_ms,omitempty"`
+	CPUSource           string   `json:"cpu_source,omitempty"`
 }
 
 type detachedGateSpec struct {
@@ -923,10 +927,14 @@ func (s *ProcessSteps) finishDetachedGate(ctx context.Context, candidate Candida
 		FinishedAtMS: done.FinishedAtMS,
 		ExitCode:     exitCodePtr,
 		StderrTail:   done.StderrTail,
+		CPUTimeMS:    done.CPUTimeMS,
+		CPUSource:    done.CPUSource,
+		Category:     CPUCategoryPreGate,
 	}
 	if err := s.recordStep(candidate.RunID, span); err != nil {
 		return GateOutcome{}, err
 	}
+	s.recordLaneCPUForSpan(ctx, candidate.LaneID, candidate.RunID, candidate.ItemID, span)
 	if done.MeasureTiming {
 		s.recordGateTiming(context.WithoutCancel(ctx), candidate, span)
 	}
@@ -1314,6 +1322,7 @@ waitLoop:
 	done.FinishedAtMS = time.Now().UnixMilli()
 	if child.ProcessState != nil {
 		done.ExitCode = child.ProcessState.ExitCode()
+		done.CPUTimeMS, done.CPUSource = processStateCPUMS(child.ProcessState)
 	}
 	done.StderrTail = readStderrTailFile(spec.StderrFile)
 	_ = writeJSONAtomic(spec.DoneFile, done)
@@ -1495,9 +1504,11 @@ func (s *ProcessSteps) itemState(ctx context.Context, itemID, runID, state strin
 	} else {
 		out, err = cmd.Output()
 	}
-	if spanErr := s.recordStep(runID, stepSpan("item-state", append([]string{s.ItemBin}, args...), cmd, started, stderr.String())); spanErr != nil {
+	itemSpan := stepSpan("item-state", append([]string{s.ItemBin}, args...), cmd, started, stderr.String())
+	if spanErr := s.recordStep(runID, itemSpan); spanErr != nil {
 		return spanErr
 	}
+	s.recordLaneCPUForSpan(ctx, "", runID, itemID, itemSpan)
 	if err != nil {
 		var rejection struct {
 			Kind    string `json:"kind"`
@@ -1620,6 +1631,7 @@ func (s *ProcessSteps) programWithEnv(ctx context.Context, step, dir, program st
 	if spanErr := s.recordStep(candidate.RunID, span); spanErr != nil {
 		return 0, "", span, spanErr
 	}
+	s.recordLaneCPUForSpan(ctx, candidate.LaneID, candidate.RunID, candidate.ItemID, span)
 	if step != "land" && ctx.Err() != nil {
 		return 0, "", span, ctx.Err()
 	}
@@ -1734,11 +1746,37 @@ func stderrReason(span StepSpan) string {
 // stepSpan assembles one finished command's span. FinishedAtMS is read here rather than at the
 // call site so a span's end is the moment the command's own wait returned.
 func stepSpan(step string, argv []string, cmd *exec.Cmd, started int64, stderr string) StepSpan {
+	cpuMS, cpuSource := cmdCPUMS(cmd)
 	return StepSpan{
 		Step: step, Argv: argv, Cwd: cwdOf(cmd),
 		StartedAtMS: started, FinishedAtMS: time.Now().UnixMilli(),
 		ExitCode: exitCodeOf(cmd), StderrTail: stderr,
+		CPUTimeMS: cpuMS, CPUSource: cpuSource, Category: stepCategory(step),
 	}
+}
+
+func (s *ProcessSteps) recordLaneCPUForSpan(ctx context.Context, laneID, runID, itemID string, span StepSpan) {
+	if s == nil || span.CPUTimeMS == nil || span.CPUSource == "" {
+		return
+	}
+	cat := span.Category
+	if cat == "" {
+		cat = stepCategory(span.Step)
+	}
+	if cat == "" {
+		return
+	}
+	recordLaneCPU(context.WithoutCancel(ctx), s.Root, s.Store, LaneCPUFact{
+		LaneID:       laneID,
+		RunID:        runID,
+		ItemID:       itemID,
+		Category:     cat,
+		Step:         span.Step,
+		CPUTimeMS:    *span.CPUTimeMS,
+		CPUSource:    span.CPUSource,
+		StartedAtMS:  span.StartedAtMS,
+		FinishedAtMS: span.FinishedAtMS,
+	})
 }
 
 // recordStep appends one step's span to the run's step file. A step that ran and cannot be
@@ -2079,6 +2117,7 @@ func (s *ProcessSteps) Replay(ctx context.Context, candidate Candidate, rev stri
 		var combined bytes.Buffer
 		cmd.Stdout = io.MultiWriter(&combined, &stdout)
 		cmd.Stderr = io.MultiWriter(&combined, &stderr)
+		replayStarted := time.Now().UnixMilli()
 		runErr := runCheckGroupStarted(cmd, func(pid int) {
 			storelog.UpdateReplayMetaPGID(metaPath, pid)
 		})
@@ -2089,6 +2128,19 @@ func (s *ProcessSteps) Replay(ctx context.Context, candidate Candidate, rev stri
 		if cmd.ProcessState == nil {
 			return ReplayOutcome{Rev: rev, Known: false}, Externalf("replaying %s on %s: %v: %s",
 				check, shortSHA(rev), runErr, stderr.String())
+		}
+		if cpuMS, cpuSource := cmdCPUMS(cmd); cpuMS != nil {
+			recordLaneCPU(context.WithoutCancel(ctx), s.Root, s.Store, LaneCPUFact{
+				LaneID:       candidate.LaneID,
+				RunID:        candidate.RunID,
+				ItemID:       candidate.ItemID,
+				Category:     CPUCategoryPreGate,
+				Step:         "replay",
+				CPUTimeMS:    *cpuMS,
+				CPUSource:    cpuSource,
+				StartedAtMS:  replayStarted,
+				FinishedAtMS: time.Now().UnixMilli(),
+			})
 		}
 		code := cmd.ProcessState.ExitCode()
 		classified := s.classify(ctx, checkresult.Observation{
@@ -2377,6 +2429,7 @@ func (s *ProcessSteps) Rolling(ctx context.Context, baseSHA, tipSHA string) (Rol
 	if rollingLogErr != "" {
 		_ = recordSideDutyEvent(ctx, s.Store, rollingNow(), "rolling-log", rollingLogErr, true)
 	}
+	rollingStarted := time.Now().UnixMilli()
 	runErr := runOwnedHeavy(ctx, cmd, "legacy")
 	if ctx.Err() != nil {
 		return RollingOutcome{}, ctx.Err()
@@ -2386,6 +2439,17 @@ func (s *ProcessSteps) Rolling(ctx context.Context, baseSHA, tipSHA string) (Rol
 		_ = s.classify(ctx, checkresult.Observation{Source: checkresult.JudgingProgram})
 		return RollingOutcome{Known: false, ExitCode: -1,
 			Detail: fmt.Sprintf("rolling program did not start: %v: %s", runErr, stderr.String())}, nil
+	}
+	if cpuMS, cpuSource := cmdCPUMS(cmd); cpuMS != nil {
+		recordLaneCPU(context.WithoutCancel(ctx), s.Root, s.Store, LaneCPUFact{
+			LaneID:       "trunk",
+			Category:     CPUCategoryPostGate,
+			Step:         "rolling",
+			CPUTimeMS:    *cpuMS,
+			CPUSource:    cpuSource,
+			StartedAtMS:  rollingStarted,
+			FinishedAtMS: time.Now().UnixMilli(),
+		})
 	}
 	exitNum := cmd.ProcessState.ExitCode()
 	classified := s.classify(ctx, checkresult.Observation{Source: checkresult.JudgingProgram, ExitCode: &exitNum})

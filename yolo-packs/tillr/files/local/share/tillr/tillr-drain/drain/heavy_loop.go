@@ -1015,6 +1015,16 @@ func (l *Loop) settleDetachedHeavyProof(ctx context.Context, dir string, done he
 		l.clearDetachedHeavyFiles(dir)
 		return nil
 	}
+	if done.CPUTimeMS != nil && done.CPUSource != "" {
+		recordLaneCPU(context.WithoutCancel(ctx), l.cfg.Root, l.cfg.Store, LaneCPUFact{
+			LaneID:       "trunk",
+			Category:     CPUCategoryPostGate,
+			Step:         "heavy",
+			CPUTimeMS:    *done.CPUTimeMS,
+			CPUSource:    done.CPUSource,
+			FinishedAtMS: done.FinishedAtMS,
+		})
+	}
 	if lockErr := l.checkRestartAdmission(ctx, false); lockErr != nil {
 		// Leave heavy-attempt.done.json on disk so the post-exec image settles it.
 		return lockErr

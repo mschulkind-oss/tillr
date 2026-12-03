@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"time"
 
@@ -23,6 +24,9 @@ type (
 	AcceptRewriteRequest = drainmodel.AcceptRewriteRequest
 	RewriteAcceptance    = drainmodel.RewriteAcceptance
 	StepSpan             = drainmodel.StepSpan
+	LaneCPUFact          = drainmodel.LaneCPUFact
+	LaneCPUSummary       = drainmodel.LaneCPUSummary
+	LaneCPUAccumulator   = drainmodel.LaneCPUAccumulator
 	stderrTail           = drainmodel.StderrTail
 	runPinError          = drainmodel.RunPinError
 	landingCallChoice    = drainmodel.LandingCallChoice
@@ -118,6 +122,14 @@ const (
 	LoopDirName                     = drainmodel.LoopDirName
 	StepsFile                       = drainmodel.StepsFile
 	StderrTailBytes                 = drainmodel.StderrTailBytes
+	LaneCPUKind                     = drainmodel.LaneCPUKind
+	LaneCPUFile                     = drainmodel.LaneCPUFile
+	CPUSourceProcessRusage          = drainmodel.CPUSourceProcessRusage
+	CPUCategoryAgent                = drainmodel.CPUCategoryAgent
+	CPUCategoryBuild                = drainmodel.CPUCategoryBuild
+	CPUCategoryPreGate              = drainmodel.CPUCategoryPreGate
+	CPUCategoryPostGate             = drainmodel.CPUCategoryPostGate
+	CPUCategoryStagingGit           = drainmodel.CPUCategoryStagingGit
 	DefaultGateBudget               = drainmodel.DefaultGateBudget
 	PassDDL                         = drainmodel.PassDDL
 	GateBudgetItemPrefix            = drainmodel.GateBudgetItemPrefix
@@ -326,3 +338,27 @@ func IsDisableItem(itemID string) bool { return drainmodel.IsDisableItem(itemID)
 func IsDefectItem(itemID string) bool { return drainmodel.IsDefectItem(itemID) }
 
 func inputHash(v any) (string, error) { return drainmodel.InputHash(v) }
+
+func stepCategory(step string) string { return drainmodel.StepCategory(step) }
+
+func processStateCPUMS(ps *os.ProcessState) (*int64, string) {
+	return drainmodel.ProcessStateCPUMS(ps)
+}
+
+func cmdCPUMS(cmd *exec.Cmd) (*int64, string) { return drainmodel.CmdCPUMS(cmd) }
+
+func recordLaneCPU(ctx context.Context, root, storePath string, fact LaneCPUFact) {
+	drainmodel.RecordLaneCPU(ctx, root, storePath, fact)
+}
+
+func ReadLaneCPUSummary(r *store.Reader, since time.Time) ([]LaneCPUSummary, error) {
+	return drainmodel.ReadLaneCPUSummary(r, since)
+}
+
+func withLaneCPUAccumulator(ctx context.Context) (context.Context, *LaneCPUAccumulator) {
+	return drainmodel.WithLaneCPUAccumulator(ctx)
+}
+
+func addLaneCPUToContext(ctx context.Context, cmd *exec.Cmd) {
+	drainmodel.AddLaneCPUToContext(ctx, cmd)
+}

@@ -120,6 +120,7 @@
         "drain.judge.landed",
         "drain.judge.request",
         "drain.lane-copy-cleared",
+        "drain.lane-cpu",
         "drain.lane-dirty-restored",
         "drain.lane-discarded",
         "drain.lane-kept",

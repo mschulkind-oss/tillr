@@ -2602,6 +2602,23 @@ func (l *Loop) beginLaneStaging(lane string) func() {
 func (l *Loop) stageLane(ctx context.Context, spec StageSpec) error {
 	end := l.beginLaneStaging(spec.LaneID)
 	defer end()
+	started := time.Now().UnixMilli()
+	ctx, acc := withLaneCPUAccumulator(ctx)
+	defer func() {
+		if totalMS, ok := acc.Total(); ok {
+			recordLaneCPU(context.WithoutCancel(ctx), l.cfg.Root, l.cfg.Store, LaneCPUFact{
+				LaneID:       spec.LaneID,
+				RunID:        spec.RunID,
+				ItemID:       spec.ItemID,
+				Category:     CPUCategoryStagingGit,
+				Step:         "stage",
+				CPUTimeMS:    totalMS,
+				CPUSource:    CPUSourceProcessRusage,
+				StartedAtMS:  started,
+				FinishedAtMS: time.Now().UnixMilli(),
+			})
+		}
+	}()
 	return stagelaunch.RetryGitConfigLock(ctx, waitFor, func() error {
 		return l.cfg.Stage.Stage(ctx, spec)
 	})
@@ -6832,6 +6849,7 @@ func (l *Loop) git(ctx context.Context, dir string, args ...string) (string, err
 		var stderr strings.Builder
 		cmd.Stderr = &stderr
 		out, err := cmd.Output()
+		addLaneCPUToContext(ctx, cmd)
 		if err != nil {
 			return "", Externalf("git %s in %s: %v: %s", strings.Join(args, " "), dir, err, strings.TrimSpace(stderr.String()))
 		}

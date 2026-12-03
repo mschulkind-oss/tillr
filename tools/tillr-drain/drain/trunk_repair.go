@@ -223,6 +223,23 @@ func (l *Loop) preRebaseRepairedTrunk(ctx context.Context, candidate Candidate) 
 	if l.nonLanding || l.cfg.Root == "" || candidate.Worktree == "" || candidate.BaseSHA == "" {
 		return candidate, nil
 	}
+	started := time.Now().UnixMilli()
+	ctx, acc := withLaneCPUAccumulator(ctx)
+	defer func() {
+		if totalMS, ok := acc.Total(); ok {
+			recordLaneCPU(context.WithoutCancel(ctx), l.cfg.Root, l.cfg.Store, LaneCPUFact{
+				LaneID:       candidate.LaneID,
+				RunID:        candidate.RunID,
+				ItemID:       candidate.ItemID,
+				Category:     CPUCategoryStagingGit,
+				Step:         "rebase",
+				CPUTimeMS:    totalMS,
+				CPUSource:    CPUSourceProcessRusage,
+				StartedAtMS:  started,
+				FinishedAtMS: time.Now().UnixMilli(),
+			})
+		}
+	}()
 	if IsTrunkFixer(candidate.ItemID) || IsRemoteSyncItem(candidate.ItemID) {
 		return candidate, nil
 	}

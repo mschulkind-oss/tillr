@@ -89,6 +89,13 @@ type StepSpan struct {
 	// StderrTail is the end of what the step wrote on stderr, at most StderrTailBytes with
 	// a leading ellipsis when more was dropped.
 	StderrTail string `json:"stderr_tail"`
+	// CPUTimeMS is the kernel-measured process-tree CPU time for this step in milliseconds.
+	CPUTimeMS *int64 `json:"cpu_time_ms,omitempty"`
+	// CPUSource identifies the measurement source (e.g., "process rusage").
+	CPUSource string `json:"cpu_source,omitempty"`
+	// Category is the rough activity category for this step: agent, build, pre-gate,
+	// post-gate, or staging/git.
+	Category string `json:"category,omitempty"`
 }
 
 // appendStepSpan adds one span to a run's step file. It appends because one run's steps are

@@ -90,6 +90,8 @@ type HeavyProofDone struct {
 	Interrupted  bool           `json:"interrupted,omitempty"`
 	CancelReason string         `json:"cancel_reason,omitempty"`
 	FinishedAtMS int64          `json:"finished_at_ms"`
+	CPUTimeMS    *int64         `json:"cpu_time_ms,omitempty"`
+	CPUSource    string         `json:"cpu_source,omitempty"`
 }
 
 // HeavyEarlyRequest asks the active Loop to execute l.revertLanding for a culprit. No
@@ -447,11 +449,14 @@ func SuperviseHeavyProof(args []string, cb HeavyProofCallbacks) int {
 	if reason == "" && wasInterrupted {
 		reason = HeavyCancelReason(ctx, runErr)
 	}
+	cpuMS, cpuSource := supervisorProcessTreeCPUMS()
 	done := HeavyProofDone{
 		Attempt:      attempt,
 		Interrupted:  wasInterrupted,
 		CancelReason: reason,
 		FinishedAtMS: time.Now().UnixMilli(),
+		CPUTimeMS:    cpuMS,
+		CPUSource:    cpuSource,
 	}
 	fixMu.Lock()
 	if len(attempt.Runs) > 0 {
@@ -467,4 +472,21 @@ func SuperviseHeavyProof(args []string, cb HeavyProofCallbacks) int {
 	}
 	_ = PublishHeavyJSON(spec.Dir, HeavyAttemptDoneFile, done)
 	return 0
+}
+
+func supervisorProcessTreeCPUMS() (*int64, string) {
+	var self, children syscall.Rusage
+	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &self); err != nil {
+		return nil, ""
+	}
+	if err := syscall.Getrusage(syscall.RUSAGE_CHILDREN, &children); err != nil {
+		return nil, ""
+	}
+	totalUS := (int64(self.Utime.Sec)+int64(self.Stime.Sec)+int64(children.Utime.Sec)+int64(children.Stime.Sec))*1_000_000 +
+		int64(self.Utime.Usec) + int64(self.Stime.Usec) + int64(children.Utime.Usec) + int64(children.Stime.Usec)
+	ms := totalUS / 1000
+	if ms < 0 {
+		ms = 0
+	}
+	return &ms, "process rusage"
 }
