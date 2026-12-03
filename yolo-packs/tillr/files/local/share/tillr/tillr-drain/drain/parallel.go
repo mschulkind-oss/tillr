@@ -391,7 +391,7 @@ func (l *Loop) runParallel(ctx context.Context, d Decision, result *LoopResult, 
 			if c.err != nil || (outcome != "running" && outcome != "interrupted") {
 				return
 			}
-			log := logTail(*rec)
+			log := logTail(rec.ArtifactRefs)
 			// An adapter refusal can release a lane. Leave that group-level disposition
 			// behind the collective boundary, even though the reader has already ended.
 			class := ClassifyAttempt(*rec, log)
@@ -530,7 +530,7 @@ func (l *Loop) settleParallel(ctx context.Context, work *pendingWork, result *Lo
 				return fmt.Errorf("parallel node %s has no terminal record", node.RunRequest.RunID)
 			}
 			recs[i] = *rec
-			logs[i] = logTail(*rec)
+			logs[i] = logTail(rec.ArtifactRefs)
 		}
 		rows, e := r.Query(`SELECT run_id FROM read_only_runs WHERE group_id=?`, d.RunRequest.ReadOnlyGroup)
 		if e != nil {
@@ -667,12 +667,10 @@ func (l *Loop) settleParallelReader(ctx context.Context, work *pendingWork, node
 	target, head := l.laneTarget(d.LaneID), d.NodeBaseSHA
 	var err error
 	stage := node.Workflow.Stages[node.NodeIndex]
-	isObstacle := false
 	if stage.Kind == "agent" {
-		if obs, obsFound, obsErr := l.offeredObstacle(ctx, rec.RunID); obsErr != nil {
+		if obs, isObstacle, obsErr := l.offeredObstacle(ctx, rec.RunID); obsErr != nil {
 			return node, rec, log, "", laneOutcome{err: obsErr}
-		} else if obsFound {
-			isObstacle = true
+		} else if isObstacle {
 			log = formatObstacleReport(obs)
 		}
 	}
@@ -748,13 +746,6 @@ func (l *Loop) settleParallelReader(ctx context.Context, work *pendingWork, node
 				return updated, rec, log, "workflow-node-restart", laneOutcome{}
 			}
 			outcome = "fault"
-		case !isObstacle && !evaluatorNode(node) && agentReportMissing(rec):
-			outcome = "refused"
-			detail := missingOutputDetail("run " + rec.RunID + " exited 0 and wrote no report")
-			c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: work.BaseSHA, HeadSHA: head, RefusalDetail: detail}
-			if err = l.refuse(ctx, c, result, RefusalReportMissing); err != nil {
-				return node, rec, log, "", laneOutcome{err: err}
-			}
 		case !readableFooter(reportFooter(log)):
 			// No footer, or one naming no ending, is no answer: this reader alone runs
 			// again and its finished siblings are kept, without counting a normal exit
@@ -880,7 +871,7 @@ func (l *Loop) settleParallelWriters(ctx context.Context, work *pendingWork, res
 				return fmt.Errorf("parallel writer %s has no terminal record", node.RunRequest.RunID)
 			}
 			recs[i] = *rec
-			logs[i] = logTail(*rec)
+			logs[i] = logTail(rec.ArtifactRefs)
 		}
 		rows, e := r.Query(`SELECT run_id FROM read_only_runs WHERE group_id=?`, d.RunRequest.ReadOnlyGroup)
 		if e != nil {
@@ -924,9 +915,6 @@ func (l *Loop) settleParallelWriters(ctx context.Context, work *pendingWork, res
 
 	var firstErr error
 	for i, node := range nodes {
-		if len(d.Parallel) > 0 && len(node.Parallel) == 0 {
-			node.Parallel = d.Parallel
-		}
 		offered := false
 		_, sErr := l.settleNode(ctx, node, recs[i], logs[i], work.BaseSHA, result, offered)
 		if sErr != nil && firstErr == nil {
@@ -938,7 +926,6 @@ func (l *Loop) settleParallelWriters(ctx context.Context, work *pendingWork, res
 	}
 
 	allPassed := true
-	superseded := false
 	if err := l.readStore(ctx, func(r *store.Reader) error {
 		for _, node := range nodes {
 			var outcome string
@@ -949,23 +936,11 @@ func (l *Loop) settleParallelWriters(ctx context.Context, work *pendingWork, res
 				allPassed = false
 			}
 		}
-		if !allPassed && d.RunRequest != nil && d.RunRequest.RunID != "" {
-			works, err := readPending(r)
-			if err != nil {
-				return err
-			}
-			if cur := works[d.ItemID]; cur != nil && cur.Decision.RunRequest != nil && cur.Decision.RunRequest.RunID != d.RunRequest.RunID {
-				superseded = true
-			}
-		}
 		return nil
 	}); err != nil {
 		return laneOutcome{err: err}
 	}
 	if !allPassed {
-		if superseded {
-			return laneOutcome{}
-		}
 		return laneOutcome{err: l.markExamined(ctx, d)}
 	}
 

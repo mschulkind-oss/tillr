@@ -175,7 +175,8 @@ func OutOfFence(durableDir string) string {
 // brief's header carries, and the commit the worktree is pinned to.
 type StageSpec struct {
 	Policy                 *Policy // policy in force at dispatch; seats are brief context, not adapter options
-	Isolated               bool    // parallel readers keep their own adapter metadata
+	Kind                   string
+	Isolated               bool // parallel readers keep their own adapter metadata
 	Continue               bool
 	PreviousRunID          string
 	Node                   *WorkflowStage
@@ -336,7 +337,7 @@ type LaneStager struct {
 // a block-conflict or split-call run, a comment, an item with no design document, and a
 // document with nothing open.
 func (s *LaneStager) openQuestionsSection(ctx context.Context, recorded stagedItem, spec StageSpec) (string, error) {
-	if s.Questions == nil || recorded.DesignDoc == "" || strings.HasPrefix(recorded.ItemID, "item-design-") || spec.BlockConflict != nil || spec.SplitCall != nil || spec.RewriteCall != nil || spec.FilingRead || item.IsCommentItem(recorded.ItemID) {
+	if s.Questions == nil || recorded.DesignDoc == "" || isDesignItem(recorded.Kind, recorded.ItemID) || spec.BlockConflict != nil || spec.SplitCall != nil || spec.RewriteCall != nil || spec.FilingRead || item.IsCommentItem(recorded.ItemID) {
 		return "", nil
 	}
 	r, err := store.OpenRead(ctx, s.Store)
@@ -770,7 +771,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 			}
 		}
 	}
-	if strings.HasPrefix(spec.ItemID, "item-design-") {
+	if isDesignItem(spec.Kind, spec.ItemID) {
 		nhFacts, err := s.needsHelpFindings(ctx, spec.ItemID)
 		if err != nil {
 			return err
@@ -1270,6 +1271,7 @@ func checkLaneID(laneID string) error {
 type stagedItem struct {
 	Delivery     deliveryDecision `json:"-"`
 	ItemID       string           `json:"item_id"`
+	Kind         string           `json:"kind"`
 	Title        string           `json:"title"`
 	BodyRef      string           `json:"body_ref"`
 	Task         string           `json:"task"`

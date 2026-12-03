@@ -13,7 +13,7 @@ import (
 // Queue only this node, on its original backend. Admission waits for recorded
 // recovery; staging preserves earlier node commits and the graph's original base.
 func (l *Loop) holdFailedWorkflowNode(ctx context.Context, d Decision, base string, rec run.Record, result *LoopResult) error {
-	log := logTail(rec)
+	log := logTail(rec.ArtifactRefs)
 	if classifyDecisionAttempt(d, rec, log) != AttemptInfrastructure {
 		footer := reportFooter(log)
 		if readableFooter(footer) {
@@ -194,6 +194,6 @@ func (l *Loop) unreadReportRepeats(ctx context.Context, d Decision, rec run.Reco
 	if prior == nil || prior.State != run.StateExited || prior.ExitCode == nil || *prior.ExitCode != 0 {
 		return false, nil
 	}
-	log := logTail(*prior)
+	log := logTail(prior.ArtifactRefs)
 	return classifyDecisionAttempt(d, *prior, log) != AttemptInfrastructure && !readableFooter(reportFooter(log)), nil
 }

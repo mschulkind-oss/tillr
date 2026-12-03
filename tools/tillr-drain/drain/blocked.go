@@ -686,7 +686,7 @@ func (l *Loop) definitionChanged(ctx context.Context, c Candidate, ref string) (
 // a worker editing its own item block, and no mirrored design item could land.
 func (l *Loop) mirroredDesign(ctx context.Context, c Candidate, ref string) (bool, error) {
 	file, anchor, _ := strings.Cut(ref, "#")
-	if anchor != "" || (!strings.HasPrefix(c.ItemID, "item-design-") && !strings.HasPrefix(c.ItemID, "item-graduate-design-")) {
+	if anchor != "" || (!isDesignItem(c.Kind, c.ItemID) && !strings.HasPrefix(c.ItemID, "item-graduate-design-")) {
 		return false, nil
 	}
 	raw, err := l.fileAt(ctx, c.Worktree, c.BaseSHA, file)

@@ -1,8 +1,6 @@
 package policy
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -109,45 +107,5 @@ func TestClassifyAttemptAdapterFaultIsInfrastructure(t *testing.T) {
 		if got := ClassifyAttempt(rec, "RESULT: done"); got != AttemptInfrastructure {
 			t.Errorf("exit %d: ClassifyAttempt = %s, want infrastructure", exit, got)
 		}
-	}
-}
-
-func TestLogTailReadsOnlyReportForAgentAndAllowsLogForCommand(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	rawLog := filepath.Join(dir, "raw.log")
-	report := filepath.Join(dir, "report.md")
-	if err := os.WriteFile(rawLog, []byte("brief echo\nRESULT: done\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(report, []byte("report body\nRESULT: blocked\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	agentLogOnly := run.Record{
-		Backend:      "pi-build",
-		ArtifactRefs: []run.ArtifactRef{{Kind: "log", Ref: rawLog}},
-	}
-	if got := LogTail(agentLogOnly); got != "" {
-		t.Fatalf("LogTail(agent with log only) = %q, want empty", got)
-	}
-
-	agentWithReport := run.Record{
-		Backend: "pi-build",
-		ArtifactRefs: []run.ArtifactRef{
-			{Kind: "log", Ref: rawLog},
-			{Kind: "report", Ref: report},
-		},
-	}
-	if got := LogTail(agentWithReport); got != "report body\nRESULT: blocked\n" {
-		t.Fatalf("LogTail(agent with report) = %q, want report body", got)
-	}
-
-	cmdLogOnly := run.Record{
-		Backend:      "command",
-		ArtifactRefs: []run.ArtifactRef{{Kind: "log", Ref: rawLog}},
-	}
-	if got := LogTail(cmdLogOnly); got != "brief echo\nRESULT: done\n" {
-		t.Fatalf("LogTail(command with log only) = %q, want raw log", got)
 	}
 }

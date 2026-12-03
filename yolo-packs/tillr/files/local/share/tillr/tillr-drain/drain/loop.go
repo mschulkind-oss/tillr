@@ -232,6 +232,7 @@ type Candidate struct {
 	FilingRead      bool              `json:"filing_read,omitempty"`
 	SplitDonorRunID string            `json:"-"`
 	ItemID          string            `json:"item_id"`
+	Kind            string            `json:"kind,omitempty"`
 	LaneID          string            `json:"lane_id"`
 	RunID           string            `json:"run_id"`
 	TickID          string            `json:"tick_id,omitempty"`
@@ -1707,6 +1708,9 @@ func (l *Loop) refreshDocuments(ctx context.Context, result *LoopResult) (string
 			}
 			return "", err
 		}
+		if result.Sync != nil && result.Sync.CharterSyncError != "" {
+			return sha, nil
+		}
 		after, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
 		if err != nil {
 			return "", err
@@ -1885,6 +1889,10 @@ func (l *Loop) syncDocuments(ctx context.Context, result *LoopResult) error {
 	}
 	for _, n := range outcome.Findings {
 		l.reportf("loop: sync finding: %s\n", n)
+	}
+	if outcome.CharterSyncError != "" {
+		tip, _ := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+		l.recordSyncRefused(ctx, tip, fmt.Errorf("charter-sync-failed: %s", outcome.CharterSyncError))
 	}
 	for itemID, detail := range outcome.ItemFaults {
 		if err := l.holdItemFault(ctx, Candidate{ItemID: itemID}, ReasonDefinitionSyncFailed, detail); err != nil {
@@ -2642,6 +2650,7 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 		spec := StageSpec{
 			EndingCapability: endingCapability,
 			Policy:           l.currentPolicy(),
+			Kind:             decision.Kind,
 			LaneID:           decision.LaneID, ItemID: request.ItemID, RunID: request.RunID,
 			Backend: request.Backend, BaseSHA: mainSHA, WorkingDir: request.WorkingDir,
 			TimeoutMS: request.TimeoutMS, BlockConflict: decision.BlockConflict, SplitCall: decision.SplitCall, RewriteCall: decision.RewriteCall, FilingRead: decision.FilingRead,
@@ -3428,7 +3437,7 @@ func (l *Loop) countSpend(result *LoopResult, rec run.Record) {
 	result.recountSpend()
 	l.mu.Unlock()
 	if rec.State == run.StateExited && rec.ExitCode != nil && *rec.ExitCode == adapterRefusedExit {
-		if words, ok := RecordAdapterRefusal(rec, logTail(rec)); ok {
+		if words, ok := RecordAdapterRefusal(rec, logTail(rec.ArtifactRefs)); ok {
 			l.reportf("loop: %s refused: %s\n", who, words)
 			return
 		}
@@ -3573,7 +3582,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	}
 	for _, ref := range record.ArtifactRefs {
 		if ref.Kind == "report" {
-			log = logTail(record)
+			log = logTail(record.ArtifactRefs)
 			break
 		}
 	}
@@ -3641,7 +3650,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 				fresh, err := terminalRecord(r, request.RunID)
 				if err == nil && fresh != nil {
 					record = *fresh
-					log = logTail(record)
+					log = logTail(record.ArtifactRefs)
 				}
 				return err
 			}); readErr != nil {
@@ -3766,20 +3775,6 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 			l.forgetSegment(request.RunID)
 			return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "resolved elsewhere: rerun passed")}
 		}
-	}
-	if decision.Workflow == nil && decision.BlockConflict == nil && decision.DeskDocument == "" && !offered && !evaluatorNode(decision) && agentReportMissing(record) {
-		target := l.laneTarget(lane)
-		baseSHA := l.settleBase(lane, mainSHA)
-		headSHA, err := l.revParse(ctx, target, "HEAD")
-		if err != nil {
-			return laneOutcome{err: &runPinError{Ref: pinRef(request.RunID), Err: fmt.Errorf("reading lane %s HEAD: %w", lane, err)}}
-		}
-		detail := missingOutputDetail("run " + record.RunID + " exited 0 and wrote no report")
-		c := Candidate{ItemID: request.ItemID, LaneID: lane, RunID: record.RunID, TickID: tick, Worktree: target, BaseSHA: baseSHA, HeadSHA: headSHA, Request: &request, Seat: decision.Seat, RefusalDetail: detail}
-		if err := l.refuse(ctx, c, result, RefusalReportMissing); err != nil {
-			return laneOutcome{err: err}
-		}
-		return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, headSHA, baseSHA, detail)}
 	}
 	// A run that answers `blocked` is the model's own statement that the item cannot be
 	// done as written: a spec conflict, not a failing candidate. The item is blocked for a
@@ -4078,11 +4073,36 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 			return laneOutcome{stop: l.abandon(ctx, lane, "", "")}
 		}
 		if decision.Seat == "scout" && l.cfg.Policy != nil && slices.Contains(l.cfg.Policy.ReadOnlySeats, "scout") && footer == "done" && record.ExitCode != nil && *record.ExitCode == 0 && len(paths) == 0 {
-			candidate := Candidate{ItemID: request.ItemID, LaneID: lane, RunID: request.RunID, Worktree: target, BaseSHA: baseSHA, HeadSHA: headSHA}
+			candidate := Candidate{ItemID: request.ItemID, Kind: decision.Kind, LaneID: lane, RunID: request.RunID, Worktree: target, BaseSHA: baseSHA, HeadSHA: headSHA}
 			if err := l.settleReadOnlyScout(ctx, candidate, record); err != nil {
 				return laneOutcome{err: err}
 			}
 			return laneOutcome{stop: l.abandon(ctx, lane, "", "")}
+		}
+		if footer == "done" && record.ExitCode != nil && *record.ExitCode == 0 && len(paths) == 0 {
+			if _, lc, hasLC, lcErr := l.itemKindLifecycle(ctx, request.ItemID, decision.Kind); lcErr != nil {
+				return laneOutcome{err: lcErr}
+			} else if hasLC && lc.AllowsResolvedElsewhere {
+				candidate := Candidate{ItemID: request.ItemID, Kind: decision.Kind, LaneID: lane, RunID: request.RunID, TickID: tick, Worktree: target, BaseRef: baseRef, BaseSHA: baseSHA, HeadSHA: headSHA}
+				if len(lc.CandidateCheck) > 0 {
+					detail, checkErr := l.runCandidateCheck(ctx, candidate, lc.CandidateCheck)
+					if checkErr != nil {
+						return laneOutcome{err: checkErr}
+					}
+					if detail != "" {
+						candidate.RefusalDetail = detail
+						step, _, _ := strings.Cut(detail, ":")
+						if err := l.refuse(ctx, candidate, result, step); err != nil {
+							return laneOutcome{err: err}
+						}
+						return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, headSHA, detail)}
+					}
+				}
+				if err := l.resolveKindElsewhere(ctx, candidate); err != nil {
+					return laneOutcome{err: err}
+				}
+				return laneOutcome{stop: l.abandon(ctx, lane, "", "")}
+			}
 		}
 		if class == AttemptUnjudged {
 			// A wall cut the run short with nothing committed. The lane still holds this
@@ -4701,12 +4721,21 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			}
 			return "", false, nil
 		}
-		if detail, err := l.validateIdea(ctx, worker); err != nil {
-			return "", false, err
-		} else if detail != "" {
-			candidate.RefusalDetail = detail
-			step, _, _ := strings.Cut(detail, ":")
-			l.reportf("loop: refusing %s before the gate: %s\n", candidate.ItemID, detail)
+		var candidateCheckDetail string
+		var candidateCheckErr error
+		if def, lc, hasLC, lcErr := l.itemKindLifecycle(ctx, worker.ItemID, worker.Kind); lcErr != nil {
+			return "", false, lcErr
+		} else if hasLC && len(lc.CandidateCheck) > 0 {
+			candidateCheckDetail, candidateCheckErr = l.runCandidateCheck(ctx, worker, lc.CandidateCheck)
+		} else if len(def.Kinds) == 0 {
+			candidateCheckDetail, candidateCheckErr = l.validateIdea(ctx, worker)
+		}
+		if candidateCheckErr != nil {
+			return "", false, candidateCheckErr
+		} else if candidateCheckDetail != "" {
+			candidate.RefusalDetail = candidateCheckDetail
+			step, _, _ := strings.Cut(candidateCheckDetail, ":")
+			l.reportf("loop: refusing %s before the gate: %s\n", candidate.ItemID, candidateCheckDetail)
 			if err := l.refuse(ctx, candidate, result, step); err != nil {
 				return "", false, err
 			}
@@ -5466,7 +5495,7 @@ func (l *Loop) settleDurableLandedRun(ctx context.Context, candidate Candidate, 
 		terminal.Landed = true
 		return "", false, terminal
 	}
-	alreadyCompleted := strings.HasPrefix(candidate.ItemID, "item-design-")
+	alreadyCompleted := isDesignItem(candidate.Kind, candidate.ItemID)
 	if !alreadyCompleted && l.cfg.Store != "" {
 		s, err := store.OpenRead(ctx, l.cfg.Store)
 		if err != nil {
@@ -5836,7 +5865,7 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 	if err := l.completeNeedsHelpItem(ctx, candidate.ItemID, run.Record{RunID: candidate.RunID, LaneID: candidate.LaneID}); err != nil {
 		l.reportf("loop: needs_help completion for %s: %v\n", candidate.ItemID, err)
 	}
-	if strings.HasPrefix(candidate.ItemID, "item-design-") {
+	if isDesignItem(candidate.Kind, candidate.ItemID) {
 		if err := l.consumeNeedsHelpItems(ctx, candidate.ItemID); err != nil {
 			l.reportf("loop: consume needs_help for %s: %v\n", candidate.ItemID, err)
 		}
@@ -5939,17 +5968,6 @@ func (l *Loop) pinLane(ctx context.Context, lane, itemID, runID, sha string) err
 	repo := l.lanePinRepository(lane)
 	if err := writeRunPin(ctx, l.git, repo, runID, sha, false); err != nil {
 		return err
-	}
-	base := l.laneBase(lane)
-	if base == "" && itemID != "" {
-		base, _ = l.pendingItemBase(ctx, itemID)
-	}
-	if itemID != "" && base != "" && sha == base {
-		existing, err := l.git(ctx, repo, "rev-parse", "--verify", "-q", itemPinRef(itemID)+"^{commit}")
-		existing = strings.TrimSpace(existing)
-		if err == nil && existing != "" && existing != base {
-			return nil
-		}
 	}
 	return writeItemPin(ctx, l.git, repo, itemID, sha)
 }

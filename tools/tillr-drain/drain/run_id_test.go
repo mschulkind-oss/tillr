@@ -215,10 +215,10 @@ func TestAdapterRefusalInRawLogOverridesEmptyExtractedReport(t *testing.T) {
 			{Kind: "report", Ref: reportPath},
 		},
 	}
-	if got := ClassifyAttempt(rec, logTail(rec)); got != AttemptRefused {
+	if got := ClassifyAttempt(rec, logTail(rec.ArtifactRefs)); got != AttemptRefused {
 		t.Fatalf("ClassifyAttempt = %q, want %q", got, AttemptRefused)
 	}
-	if words, ok := RecordAdapterRefusal(rec, logTail(rec)); !ok || words != want {
+	if words, ok := RecordAdapterRefusal(rec, logTail(rec.ArtifactRefs)); !ok || words != want {
 		t.Fatalf("RecordAdapterRefusal = (%q, %v), want (%q, true)", words, ok, want)
 	}
 }

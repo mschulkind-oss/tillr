@@ -60,7 +60,7 @@ func classifyUnsavedBackendOutcomes(r *store.Reader, out []backendOutcome, offer
 			continue
 		}
 		rec := out[i].Rec
-		log := logTail(rec)
+		log := logTail(rec.ArtifactRefs)
 		out[i].Class = classifyWorkAttempt(byRun[rec.RunID], rec, log)
 		closes := out[i].Class == AttemptInfrastructure && !answeredByAnotherRule(rec, interrupted, byRun)
 		if closes && isUnknownFaceFailure(rec, log) {

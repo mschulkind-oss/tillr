@@ -653,7 +653,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 			}
 			d.DeferredBy = ""
 			d.From = "held"
-		} else if d.Action == ActionHold && strings.HasPrefix(it.ItemID, "item-design-") && isLoopWideHold(d.Reason) {
+		} else if d.Action == ActionHold && isDesignItem(it.Kind, it.ItemID) && isLoopWideHold(d.Reason) {
 			if docHold, ok := details.designDocHolds[it.ItemID]; ok {
 				d.Reason = docHold.Reason
 				d.QuestionID = docHold.QuestionID
@@ -1776,6 +1776,8 @@ func whyPresentation(d Decision) (class, where, mover string) {
 		return "needs you", where, "restore the item's design document"
 	case ReasonNoPolicy:
 		return "needs you", where, "supply the loop's --policy file"
+	case ReasonCharterSyncFailed:
+		return "needs you", where, "owner; fix config/tillr/charter.json on trunk"
 	case ReasonNoFence:
 		return "needs you", where, "tillr item apply: give the item allowed_paths"
 	case ReasonNotReady:
@@ -2666,12 +2668,12 @@ func applyQuestionHolds(r *store.Reader, questions QuestionSource, it itemRow, d
 		return nil
 	}
 	switch {
-	case d.Reason == ReasonQuestionOpen && len(d.QuestionRefs) > 0 && !strings.HasPrefix(it.ItemID, "item-design-"):
+	case d.Reason == ReasonQuestionOpen && len(d.QuestionRefs) > 0 && !isDesignItem(it.Kind, it.ItemID):
 		holds := questionwhy.Holds(questions, d.QuestionRefs, it.QuestionWaits)
 		waitingOn, why, mover := questionwhy.Task(holds)
 		row.QuestionHolds, row.WaitingOn, row.Mover = holds, waitingOn, mover
 		row.Why = ReasonQuestionOpen + ": " + why
-	case (d.Reason == ReasonQuestionOpen || d.Reason == ReasonWaitsOnPieces) && strings.HasPrefix(it.ItemID, "item-design-") && it.DesignDoc != "":
+	case (d.Reason == ReasonQuestionOpen || d.Reason == ReasonWaitsOnPieces) && isDesignItem(it.Kind, it.ItemID) && it.DesignDoc != "":
 		design, err := questionwhy.ReadRollup(r, questions, it.DesignDoc)
 		if err != nil || design.Total == 0 {
 			return err
@@ -2710,6 +2712,7 @@ func isLoopWideHold(reason string) bool {
 		ReasonTrunkUnproved,
 		ReasonObstacleTrunk,
 		ReasonNoPolicy,
+		ReasonCharterSyncFailed,
 		ReasonNoLane,
 		ReasonAgentLimit,
 		ReasonDeskCapacity,

@@ -88,7 +88,7 @@ var GeneralHolds = map[string]string{
 	drainmodel.ReasonDesignDocMissing: definition.PrerequisiteDesignDocument,
 	ReasonDesignUnderComment:          definition.PrerequisiteDesignQuestions,
 	ReasonVantageUnavailable:          definition.PrerequisiteDesignQuestions,
-	drainmodel.ReasonItemUnstagleable: "", drainmodel.ReasonStagingFailed: "", runhistory.ReasonDefinitionSyncFailed: "",
+	drainmodel.ReasonItemUnstagleable: "", drainmodel.ReasonStagingFailed: "", runhistory.ReasonDefinitionSyncFailed: "", drainmodel.ReasonCharterSyncFailed: "",
 	workflow.ReasonNodeScopeOutsideFence: "",
 	drainmodel.ReasonLaneUnlandedChange:  "", drainmodel.ReasonLaneBranchHeld: "", drainmodel.ReasonLaneUncommittedWork: "", drainmodel.ReasonLaneChildren: "",
 	drainmodel.ReasonPreserveFailed: "", drainmodel.ReasonPreserveIncomplete: "", drainmodel.ReasonPreservedWorkMissing: "", procguard.ReasonRunProcessesLive: "",

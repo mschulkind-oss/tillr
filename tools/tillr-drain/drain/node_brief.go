@@ -90,7 +90,7 @@ func (s *LaneStager) workflowNodeBrief(spec StageSpec, brief string, landing boo
 	if spec.Node.Prompt != "" {
 		brief += "\nNode task: " + spec.Node.Prompt + "\n"
 	}
-	if landing && spec.Node.ID == "plan" && strings.HasPrefix(spec.ItemID, "item-design-") {
+	if landing && spec.Node.ID == "plan" && isDesignItem(spec.Kind, spec.ItemID) {
 		brief += "\n## Mirrored design instructions\n\n" +
 			"This item mirrors a design document (`" + spec.ItemID + "`):\n" +
 			"- If the design is already satisfied on HEAD through other commits, leave the target clean at base, write no proposal, and end with CAUSE:, EVIDENCE:, WHY_NO_CHANGE:, and RESULT: no_change. Once verify confirms no_change, the loop stamps the design document (and any `<stem>-plan.md`) `stage: BUILT` and closes this item without building it a second time.\n" +

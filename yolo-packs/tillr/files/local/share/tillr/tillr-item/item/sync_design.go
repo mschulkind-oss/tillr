@@ -73,6 +73,16 @@ func isDesignItemID(id string) bool {
 	return strings.HasPrefix(id, designItemPrefix)
 }
 
+func declaredDesignKind(d definition.Definition) string {
+	if len(d.Kinds) == 0 {
+		return ""
+	}
+	if _, ok := d.Kinds["design"]; ok {
+		return "design"
+	}
+	return d.DefaultKind
+}
+
 func graduateItemID(docPath string) string {
 	return graduateItemPrefix + designSlug(docPath)
 }
@@ -349,7 +359,7 @@ func companionCandidates(rd routedDesigns, held map[string]storedState, finished
 		add(target)
 	}
 	for id, st := range held {
-		if !isDesignItemID(id) || st.designDoc == "" {
+		if !isDesignStoredItem(id, st) || st.designDoc == "" {
 			continue
 		}
 		if finished(st.state) && !(st.filedBy == DesignLandingFiler && st.state == "landed") {
@@ -403,7 +413,7 @@ func designIndexNeeded(rd routedDesigns, held map[string]storedState, finished f
 
 	hasUnfinishedDesignItem := false
 	for id, st := range held {
-		if !isDesignItemID(id) {
+		if !isDesignStoredItem(id, st) {
 			continue
 		}
 		if !finished(st.state) {
@@ -557,7 +567,7 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 	var unroutedIDs []string
 	var standaloneTargets []string
 	for id, st := range held {
-		if !isDesignItemID(id) {
+		if !isDesignStoredItem(id, st) {
 			continue
 		}
 		target, _, _ := strings.Cut(st.designDoc, "#")
@@ -729,6 +739,7 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 		if !exists {
 			payload := itemPayload{
 				ItemID:    id,
+				Kind:      declaredDesignKind(d),
 				Title:     designTitle(target, byPath[target].Content),
 				BodyRef:   target,
 				DesignDoc: target,
@@ -962,6 +973,7 @@ func planDesignGraduations(rd routedDesigns, index vantage.VantageIndex, held ma
 
 		payload := itemPayload{
 			ItemID:    gradID,
+			Kind:      declaredDesignKind(d),
 			Title:     fmt.Sprintf("Graduate %s", designTitle(target, rd.byPath[target].Content)),
 			BodyRef:   target,
 			DesignDoc: target,
@@ -1061,6 +1073,7 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 		keys := appendKeys(last, 1)
 		payload := itemPayload{
 			ItemID:    id,
+			Kind:      declaredDesignKind(d),
 			Title:     designTitle(target, content),
 			BodyRef:   target,
 			DesignDoc: target,

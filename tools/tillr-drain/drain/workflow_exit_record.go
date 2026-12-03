@@ -485,7 +485,7 @@ func (l *Loop) releaseLegacyNeedsCompanionPlanSliceFaults(ctx context.Context) e
 }
 
 func (l *Loop) stampMirroredDesignBuiltOnNoChange(ctx context.Context, d Decision, c Candidate, result *LoopResult) (bool, Candidate, error) {
-	if !strings.HasPrefix(c.ItemID, "item-design-") || l.nonLanding || c.Worktree == "" {
+	if !isDesignItem(c.Kind, c.ItemID) || l.nonLanding || c.Worktree == "" {
 		return false, Candidate{}, nil
 	}
 	var designDoc string
@@ -641,29 +641,9 @@ func (l *Loop) releaseUnsettledExaminationFaults(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			// A run settles now when it wrote no report, when it is the pre-fix retry
-			// shape that settlement refuses (a checkout lacking the item's kept work),
-			// or when it is a concurrent writer whose examination now completes (D-JL38).
-			settlesNow := rec != nil && (agentReportMissing(*rec) ||
-				(rec.State == run.StateExited && rec.ExitCode != nil && *rec.ExitCode == 0 && l.bareRetryNow(ctx, w.Decision)))
-			if !settlesNow && rec != nil && isParallelWriterDecision(w.Decision) {
-				settlesNow = true
-				for _, node := range parallelNodes(w.Decision) {
-					if node.RunRequest == nil {
-						settlesNow = false
-						break
-					}
-					nrec, nErr := terminalRecord(tx.Reader(), node.RunRequest.RunID)
-					if nErr != nil {
-						return nErr
-					}
-					if nrec == nil {
-						settlesNow = false
-						break
-					}
-				}
-			}
-			if !settlesNow {
+			// A run settles now when it wrote no report, or when it is the pre-fix retry
+			// shape that settlement refuses: a checkout lacking the item's kept work.
+			if rec == nil || !(agentReportMissing(*rec) || (rec.State == run.StateExited && rec.ExitCode != nil && *rec.ExitCode == 0 && l.bareRetryNow(ctx, w.Decision))) {
 				continue
 			}
 			if err := clearItemFault(tx, f, at); err != nil {

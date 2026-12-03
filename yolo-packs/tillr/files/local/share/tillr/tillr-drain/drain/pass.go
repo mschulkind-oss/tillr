@@ -4426,7 +4426,7 @@ func (l *Loop) examineClaimed(ctx context.Context, d Decision, work *pendingWork
 		}
 		if err == nil {
 			l.countSettledSpend(local, *rec, work.LoopID)
-			log := logTail(*rec)
+			log := logTail(rec.ArtifactRefs)
 			quotaPaused := false
 			if quotaSingleRun(d) {
 				quotaPaused, err = l.quotaInterrupted(ctx, rec.RunID)

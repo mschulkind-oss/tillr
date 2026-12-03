@@ -15,6 +15,7 @@ import (
 // Item is the part of a store item a design roll-up reads.
 type Item struct {
 	ItemID    string
+	Kind      string
 	State     string
 	DesignDoc string
 }
@@ -63,8 +64,11 @@ func CompanionSlug(design string) string {
 // IsCompanionTask reports whether the item is a companion task of the design: it names the
 // design, carries the design's `item-<slug>-` id stem and is not a design-seat item.
 func IsCompanionTask(it Item, design string) bool {
-	return it.DesignDoc == design && strings.HasPrefix(it.ItemID, CompanionTaskPrefix(design)) &&
-		!strings.HasPrefix(it.ItemID, "item-design-")
+	isDesign := strings.HasPrefix(it.ItemID, "item-design-")
+	if it.Kind != "" {
+		isDesign = it.Kind == "design"
+	}
+	return it.DesignDoc == design && strings.HasPrefix(it.ItemID, CompanionTaskPrefix(design)) && !isDesign
 }
 
 func rollupLanded(state string) bool { return state == "landed" }

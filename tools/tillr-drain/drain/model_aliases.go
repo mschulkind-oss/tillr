@@ -57,6 +57,7 @@ const (
 	ReasonGateReplay                = drainmodel.ReasonGateReplay
 	ReasonLandRefused               = drainmodel.ReasonLandRefused
 	ReasonNoPolicy                  = drainmodel.ReasonNoPolicy
+	ReasonCharterSyncFailed         = drainmodel.ReasonCharterSyncFailed
 	ReasonNoLane                    = drainmodel.ReasonNoLane
 	ReasonAgentLimit                = drainmodel.ReasonAgentLimit
 	ReasonExclusiveBusy             = drainmodel.ReasonExclusiveBusy

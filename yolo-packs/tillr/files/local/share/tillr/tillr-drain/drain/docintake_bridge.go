@@ -190,6 +190,10 @@ func (l *Loop) validateIdea(ctx context.Context, c Candidate) (string, error) {
 	return docintake.ValidateIdea(ctx, l.cfg.Store, c.ItemID, c.Worktree, c.BaseSHA, c.HeadSHA, l.git)
 }
 
+func (l *Loop) runCandidateCheck(ctx context.Context, c Candidate, argv []string) (string, error) {
+	return docintake.RunCandidateCheck(ctx, l.cfg.Root, l.cfg.Store, c.ItemID, c.RunID, c.Worktree, c.BaseSHA, c.HeadSHA, argv)
+}
+
 func (l *Loop) validateProseRewrite(ctx context.Context, c Candidate, ref string) (string, error) {
 	return docintake.ValidateProseRewrite(ctx, c.ItemID, c.Worktree, c.BaseSHA, c.HeadSHA, ref, l.git)
 }

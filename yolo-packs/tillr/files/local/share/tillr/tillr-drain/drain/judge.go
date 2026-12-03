@@ -315,12 +315,12 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 			return c, false, evalStatErr
 		}
 		quotaRefusal := rec != nil && judgeQuotaRefusal(*rec)
-		if evalMissing && rec != nil && (quotaRefusal || judgeBackendFailure(c, *rec, logTail(*rec))) {
+		if evalMissing && rec != nil && (quotaRefusal || judgeBackendFailure(c, *rec, logTail(rec.ArtifactRefs))) {
 			if quotaRefusal {
 				if err := l.recordBackendWindow(ctx, *rec); err != nil {
 					return c, false, err
 				}
-			} else if err := l.holdJudgeInfrastructure(ctx, c, receipt, *rec, logTail(*rec)); err != nil {
+			} else if err := l.holdJudgeInfrastructure(ctx, c, receipt, *rec, logTail(rec.ArtifactRefs)); err != nil {
 				return c, false, err
 			}
 			req := receipt.Request
@@ -391,7 +391,7 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 				req.ResumePrompt = fmt.Sprintf("The earlier judge session ran on %s, and the active profile moved seat %s to %s. Continue reviewing the same candidate in a fresh session and write the verdict.", move.FromBackend, move.Seat, move.ToBackend)
 			}
 			resumedRequest = &req
-		} else if evalMissing && rec != nil && ClassifyAttempt(*rec, logTail(*rec)) == AttemptInterrupted {
+		} else if evalMissing && rec != nil && ClassifyAttempt(*rec, logTail(rec.ArtifactRefs)) == AttemptInterrupted {
 			req := receipt.Request
 			req.RunID = markRunID(req.RunID, "interrupted")
 			req, move, open, err := l.resolveJudgeRequest(ctx, req)
@@ -627,7 +627,7 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 			if waitErr != nil {
 				executionError = waitErr
 			} else {
-				judgeRec, judgeLog = rec, logTail(rec)
+				judgeRec, judgeLog = rec, logTail(rec.ArtifactRefs)
 				l.countSpend(result, rec)
 			}
 		}

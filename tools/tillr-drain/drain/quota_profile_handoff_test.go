@@ -166,7 +166,7 @@ func TestQuotaPausedRunStartsAtOnceOnTheSwitchedAwayProfile(t *testing.T) {
 	// uncommitted files in the lane. Without a later pass or a clock change, the
 	// same settle switches to the fallback profile and restarts the attempt there.
 	var result LoopResult
-	out := l.settle(context.Background(), d, rec, logTail(rec), l.laneBase(d.LaneID), "tick", steps.at, &result, &PassTiming{}, nil, false)
+	out := l.settle(context.Background(), d, rec, logTail(rec.ArtifactRefs), l.laneBase(d.LaneID), "tick", steps.at, &result, &PassTiming{}, nil, false)
 	if out.err != nil || out.stop != "" {
 		t.Fatalf("settle: %+v", out)
 	}
@@ -203,7 +203,7 @@ func TestQuotaPausedRunStartsAtOnceOnThePreferredProfileWhenItReopens(t *testing
 	// loop puts the preferred profile back in force (D-QPS3) and the run waits
 	// in quota_pauses: its seat's backend there, beta, is still shut.
 	var result LoopResult
-	out := l.settle(context.Background(), d, rec, logTail(rec), l.laneBase(d.LaneID), "tick", steps.at, &result, &PassTiming{}, nil, false)
+	out := l.settle(context.Background(), d, rec, logTail(rec.ArtifactRefs), l.laneBase(d.LaneID), "tick", steps.at, &result, &PassTiming{}, nil, false)
 	if out.err != nil || out.stop != "" {
 		t.Fatalf("settle: %+v", out)
 	}

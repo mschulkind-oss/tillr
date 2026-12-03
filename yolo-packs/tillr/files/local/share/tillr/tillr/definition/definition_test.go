@@ -615,3 +615,92 @@ func TestReadAcceptsReleaseRunHook(t *testing.T) {
 		t.Fatalf("Hooks.Names = %v", d.Hooks.Names)
 	}
 }
+
+func TestKindsGitLandingFields(t *testing.T) {
+	charter := `{
+	  "definition": "test-landing",
+	  "version": 1,
+	  "states": ["not-started", "blocked", "in-queue", "landed", "resolved-elsewhere", "closed"],
+	  "ready": "in-queue",
+	  "blocked": "blocked",
+	  "closed": "closed",
+	  "finished": ["landed", "resolved-elsewhere", "closed"],
+	  "transitions": [
+	    {"from": "in-queue", "to": "landed"},
+	    {"from": "in-queue", "to": "resolved-elsewhere"},
+	    {"from": "in-queue", "to": "closed"}
+	  ],
+	  "default_kind": "build",
+	  "kinds": {
+	    "idea": {
+	      "default_seat": "design",
+	      "express": true,
+	      "candidate_check": ["scripts/check-idea.sh", "--strict"],
+	      "allows_resolved_elsewhere": true
+	    },
+	    "design": {
+	      "default_seat": "design",
+	      "default_workflow": "scouted-design@v1"
+	    },
+	    "build": {}
+	  },
+	  "completes": "landing",
+	  "retention": "keep"
+	}`
+	d, err := Read(strings.NewReader(charter))
+	if err != nil {
+		t.Fatalf("Read charter: %v", err)
+	}
+	ideaLC, ok := d.LifecycleFor("idea")
+	if !ok {
+		t.Fatal("LifecycleFor(idea) missing")
+	}
+	if ideaLC.DefaultSeat != "design" || !ideaLC.Express || !ideaLC.AllowsResolvedElsewhere || !reflect.DeepEqual(ideaLC.CandidateCheck, []string{"scripts/check-idea.sh", "--strict"}) {
+		t.Fatalf("unexpected idea lifecycle: %+v", ideaLC)
+	}
+	if !ideaLC.HasState("in-queue") || !ideaLC.IsFinished("resolved-elsewhere") {
+		t.Fatalf("idea should inherit top-level lifecycle states: %+v", ideaLC)
+	}
+	designLC, ok := d.LifecycleFor("design")
+	if !ok || designLC.DefaultSeat != "design" || designLC.DefaultWorkflow != "scouted-design@v1" || designLC.Express {
+		t.Fatalf("unexpected design lifecycle: ok=%v %+v", ok, designLC)
+	}
+	buildLC, ok := d.LifecycleFor("")
+	if !ok || buildLC.DefaultSeat != "" || buildLC.Express || buildLC.AllowsResolvedElsewhere {
+		t.Fatalf("unexpected default build lifecycle: ok=%v %+v", ok, buildLC)
+	}
+
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{
+			name: "empty candidate_check",
+			raw:  strings.Replace(charter, `"scripts/check-idea.sh", "--strict"`, ``, 1),
+			want: "candidate_check: must name a program",
+		},
+		{
+			name: "dotdot candidate_check",
+			raw:  strings.Replace(charter, `"scripts/check-idea.sh"`, `"../evil.sh"`, 1),
+			want: "must not contain '..'",
+		},
+		{
+			name: "untrimmed default_seat",
+			raw:  strings.Replace(charter, `"default_seat": "design"`, `"default_seat": " design "`, 1),
+			want: "default_seat: must be trimmed",
+		},
+		{
+			name: "untrimmed default_workflow",
+			raw:  strings.Replace(charter, `"default_workflow": "scouted-design@v1"`, `"default_workflow": " scouted-design@v1"`, 1),
+			want: "default_workflow: must be trimmed",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Read(strings.NewReader(tc.raw))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got err=%v, want substring %q", err, tc.want)
+			}
+		})
+	}
+}

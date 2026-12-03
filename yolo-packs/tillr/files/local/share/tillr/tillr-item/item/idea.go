@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
@@ -184,7 +185,19 @@ func IdeaWithDenyList(ctx context.Context, tx *store.Tx, words []byte, hash, int
 	fail := func(err error) (record.Envelope, error) {
 		return record.Envelope{}, Rejectionf("intake-store-failed", id, "words saved at %s; item was not saved: %v", file, err)
 	}
-	payload := itemPayload{ItemID: id, Title: ideaTitle(string(words)), State: "in-queue", Seat: "design", AllowedPaths: allowedPaths, Criteria: []criterion{
+	kind := ""
+	seat := "design"
+	if declared, defErr := definition.ForReader(tx.Reader()); defErr == nil && len(declared.Parsed.Kinds) > 0 {
+		if _, ok := declared.Parsed.Kinds["idea"]; ok {
+			kind = "idea"
+		} else if declared.Parsed.DefaultKind != "" {
+			kind = declared.Parsed.DefaultKind
+		}
+		if lc, ok := declared.Parsed.LifecycleFor(kind); ok && lc.DefaultSeat != "" {
+			seat = lc.DefaultSeat
+		}
+	}
+	payload := itemPayload{ItemID: id, Kind: kind, Title: ideaTitle(string(words)), State: "in-queue", Seat: seat, AllowedPaths: allowedPaths, Criteria: []criterion{
 		{CriterionID: "c1", Text: "The words are in the tree at the idea's words path, byte for byte as saved."},
 		{CriterionID: "c2", Text: "Every piece of work the words ask for is an item block that carries from this idea, written to the prose guide, with paths and criteria; or the design document says it is deliberately not done, and why."},
 		{CriterionID: "c3", Text: "Anything only the owner can decide is an open question in a design document, with options and a leaning. Nothing the owner must decide is guessed."},

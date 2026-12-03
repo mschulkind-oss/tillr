@@ -157,7 +157,7 @@ func TestDesignRunTransportErrorRecordsBackendFailureWithoutRefusalOrConflict(t 
 			fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
 
 			var res LoopResult
-			out := l.settle(ctx, d, rec, logTail(rec), base, "tick", l.cfg.Now(), &res, &PassTiming{}, nil, false)
+			out := l.settle(ctx, d, rec, logTail(rec.ArtifactRefs), base, "tick", l.cfg.Now(), &res, &PassTiming{}, nil, false)
 			if out.err != nil {
 				t.Fatalf("settle: %+v", out)
 			}
@@ -263,7 +263,7 @@ func TestDesignRunNoCommitWithoutTransportErrorStillRecordsNoOpRefusal(t *testin
 	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
 
 	var res LoopResult
-	out := l.settle(ctx, d, rec, logTail(rec), base, "tick", l.cfg.Now(), &res, &PassTiming{}, nil, false)
+	out := l.settle(ctx, d, rec, logTail(rec.ArtifactRefs), base, "tick", l.cfg.Now(), &res, &PassTiming{}, nil, false)
 	if out.err != nil {
 		t.Fatalf("settle: %+v", out)
 	}

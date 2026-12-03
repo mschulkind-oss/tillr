@@ -80,14 +80,19 @@ func ValidIntakeSource(source string) bool {
 }
 
 // Lifecycle declares one state vocabulary, its role states, finished states,
-// and allowed transitions.
+// and allowed transitions, plus optional per-kind dispatch and candidate-check settings.
 type Lifecycle struct {
-	States      []string     `json:"states"`
-	Ready       string       `json:"ready"`
-	Blocked     string       `json:"blocked"`
-	Closed      string       `json:"closed"`
-	Finished    []string     `json:"finished"`
-	Transitions []Transition `json:"transitions"`
+	States                  []string     `json:"states"`
+	Ready                   string       `json:"ready"`
+	Blocked                 string       `json:"blocked"`
+	Closed                  string       `json:"closed"`
+	Finished                []string     `json:"finished"`
+	Transitions             []Transition `json:"transitions"`
+	DefaultSeat             string       `json:"default_seat,omitempty"`
+	DefaultWorkflow         string       `json:"default_workflow,omitempty"`
+	Express                 bool         `json:"express,omitempty"`
+	CandidateCheck          []string     `json:"candidate_check,omitempty"`
+	AllowsResolvedElsewhere bool         `json:"allows_resolved_elsewhere,omitempty"`
 }
 
 // HasState reports whether the lifecycle declares the state.
@@ -216,7 +221,13 @@ func (d Definition) LifecycleFor(kind string) (Lifecycle, bool) {
 		return Lifecycle{}, false
 	}
 	if len(lc.States) == 0 {
-		return d.topLifecycle(), true
+		top := d.topLifecycle()
+		top.DefaultSeat = lc.DefaultSeat
+		top.DefaultWorkflow = lc.DefaultWorkflow
+		top.Express = lc.Express
+		top.CandidateCheck = slices.Clone(lc.CandidateCheck)
+		top.AllowsResolvedElsewhere = lc.AllowsResolvedElsewhere
+		return top, true
 	}
 	return lc, true
 }
@@ -532,6 +543,20 @@ func (d Definition) Validate() error {
 			} else {
 				if err := lc.validate("kinds." + k + "."); err != nil {
 					return err
+				}
+			}
+			if lc.DefaultSeat != "" && strings.TrimSpace(lc.DefaultSeat) != lc.DefaultSeat {
+				return fmt.Errorf("kinds.%s.default_seat: must be trimmed", k)
+			}
+			if lc.DefaultWorkflow != "" && strings.TrimSpace(lc.DefaultWorkflow) != lc.DefaultWorkflow {
+				return fmt.Errorf("kinds.%s.default_workflow: must be trimmed", k)
+			}
+			if lc.CandidateCheck != nil {
+				if len(lc.CandidateCheck) == 0 || strings.TrimSpace(lc.CandidateCheck[0]) == "" {
+					return fmt.Errorf("kinds.%s.candidate_check: must name a program", k)
+				}
+				if slices.Contains(strings.Split(strings.ReplaceAll(lc.CandidateCheck[0], "\\", "/"), "/"), "..") {
+					return fmt.Errorf("kinds.%s.candidate_check[0]: must not contain '..' segment", k)
 				}
 			}
 		}

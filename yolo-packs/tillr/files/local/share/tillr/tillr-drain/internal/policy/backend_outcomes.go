@@ -544,7 +544,7 @@ func RecordBackendOutcomesWith(
 		if !o.Saved {
 			pending = append(pending, o)
 			if o.Closes && infraDetail != nil {
-				causes[o.Seq] = infraDetail(o.Rec, LogTail(o.Rec))
+				causes[o.Seq] = infraDetail(o.Rec, LogTail(o.Rec.ArtifactRefs))
 			}
 		}
 	}

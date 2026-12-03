@@ -178,7 +178,7 @@ func (l *Loop) settleUnansweredDesignRuns(ctx context.Context) error {
 					continue
 				}
 				f := designFinding{conflict: c, runID: c.DesignRunID, base: w.BaseSHA}
-				log := logTail(*rec)
+				log := logTail(rec.ArtifactRefs)
 				if designInterrupted(w, ClassifyAttempt(*rec, log), rec.EndCause) {
 					f.interrupted = true
 					found = append(found, f)

@@ -241,7 +241,7 @@ func unreadFooterReason(footer string) string  { return policy.UnreadFooterReaso
 func readRunJudgmentsAndEndings(r *store.Reader) (map[string]bool, map[string]int64, map[string][]byte, error) {
 	return policy.ReadRunJudgmentsAndEndings(r)
 }
-func logTail(rec run.Record) string            { return policy.LogTail(rec) }
+func logTail(refs []run.ArtifactRef) string    { return policy.LogTail(refs) }
 func rawLogTail(refs []run.ArtifactRef) string { return policy.RawLogTail(refs) }
 func readFileTail(path string) string          { return policy.ReadFileTail(path) }
 

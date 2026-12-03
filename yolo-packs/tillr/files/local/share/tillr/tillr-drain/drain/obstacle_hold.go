@@ -286,7 +286,7 @@ func (l *Loop) releaseTrunkObstacleHolds(ctx context.Context) error {
 // any other owner obstacle, which keeps the ordinary owner-obstacle path (design Section 4.2
 // Layer 1).
 func (l *Loop) holdOnCitedQuestion(ctx context.Context, d Decision, obs Obstacle) (bool, error) {
-	if strings.HasPrefix(d.ItemID, "item-design-") {
+	if isDesignItem(d.Kind, d.ItemID) {
 		return false, nil
 	}
 	r, err := store.OpenRead(ctx, l.cfg.Store)

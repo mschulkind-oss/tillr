@@ -1,6 +1,8 @@
 package drain
 
 import (
+	"strings"
+
 	"github.com/mschulkind-oss/tillr-drain/internal/docintake"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
@@ -29,6 +31,13 @@ func lifecycleFor(d definition.Definition, kind string) definition.Lifecycle {
 		Finished:    d.Finished,
 		Transitions: d.Transitions,
 	}
+}
+
+func isDesignItem(kind, itemID string) bool {
+	if kind != "" {
+		return kind == "design"
+	}
+	return strings.HasPrefix(itemID, "item-design-")
 }
 
 func (p *planner) lands() bool                { return p.rules().Completes == "landing" }

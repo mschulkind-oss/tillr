@@ -59,6 +59,7 @@ const (
 	ReasonGateReplay                = "gate-replay"
 	ReasonLandRefused               = "land-refused"
 	ReasonNoPolicy                  = "no-policy"
+	ReasonCharterSyncFailed         = "charter-sync-failed"
 	ReasonNoLane                    = "no-lane"
 	ReasonAgentLimit                = "agent-limit"
 	ReasonExclusiveBusy             = "exclusive-busy"

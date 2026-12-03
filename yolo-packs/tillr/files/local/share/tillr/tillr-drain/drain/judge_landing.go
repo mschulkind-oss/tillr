@@ -628,7 +628,7 @@ type postGateRoute struct {
 // (docs/design/tillr-early-design-landing.md) has no cut node in the drain yet, so a design
 // item's own landing is the designer's cut; every other landing is an item's final merge.
 func postGateStage(c Candidate) string {
-	if c.LandingKind == "early" || strings.HasPrefix(c.ItemID, "item-design-") {
+	if c.LandingKind == "early" || isDesignItem(c.Kind, c.ItemID) {
 		return reviewrules.StageEarlyCut
 	}
 	return reviewrules.StageFinalMerge
@@ -1165,7 +1165,7 @@ func (l *Loop) restoreLaneWorktree(ctx context.Context, c Candidate, group, head
 // before the worker's turn: the item's writer is a worker and the first batch is the
 // designer's (D-RJ4). A design item's own session repairs both in one turn.
 func postGateDesignerStaged(c Candidate, route postgatereview.Route) bool {
-	return route.DesignerFirst && !strings.HasPrefix(c.ItemID, "item-design-")
+	return route.DesignerFirst && !isDesignItem(c.Kind, c.ItemID)
 }
 
 // stagePostGateDesignerRepair raises the designer's batch to the design seat as a

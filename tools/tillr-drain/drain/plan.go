@@ -230,6 +230,7 @@ type Decision struct {
 	PassID     string       `json:"pass_id,omitempty"`
 	DecisionID string       `json:"decision_id"`
 	ItemID     string       `json:"item_id"`
+	Kind       string       `json:"kind,omitempty"`
 	Action     string       `json:"action"`
 	Reason     string       `json:"reason"`
 	DueAt      *int64       `json:"due_at,omitempty"`
@@ -281,10 +282,12 @@ type Decision struct {
 type itemRow struct {
 	OwnerOwed *ownercriteria.OwnerCriterion
 	// Express is read from the stored definition before workflow seat routing.
-	Express   bool
-	Exclusive bool
-	JudgeMode string
-	Designer  *lastDesigner
+	Express             bool
+	StoredExpress       bool
+	Exclusive           bool
+	KindDefaultWorkflow string
+	JudgeMode           string
+	Designer            *lastDesigner
 	// Designers holds every saved designer for the item's document, one per
 	// (backend, route), so dispatch resumes the one the seat now maps to.
 	Designers []*lastDesigner
@@ -971,6 +974,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var initialActiveOrdinary map[string]string
 	var initialActiveMechanic map[string]string
 	var initialActiveExcl, initialExclBusy []exclusiveBlocker
+	var charterSyncError string
 	exclByID := exclusiveByIDFromRows(items)
 	if err := readTx(func(r *store.Reader) error {
 		var err error
@@ -982,6 +986,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		if err != nil {
 			return readFailure(err)
 		}
+		_ = r.QueryRow(`SELECT value FROM meta WHERE key = ?`, item.CharterSyncErrorMetaKey).Scan(&charterSyncError)
 		return nil
 	}); err != nil {
 		return nil, err
@@ -1037,6 +1042,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		}
 		p := &planner{
 			definition:          &def,
+			charterSyncError:    charterSyncError,
 			commentHolds:        commentHolds,
 			needsHelpReady:      needsHelpReady,
 			documentRoot:        root,
@@ -2173,11 +2179,12 @@ type planner struct {
 	items         []itemRow
 	classifyCheck func(checkresult.Observation) checkresult.Result
 	// Shadow evaluation shares routing without consuming lanes, desks or forks.
-	captureStart  func(itemRow, Decision) error
-	workerLanes   map[string]string
-	retryLaneWait map[string]bool // only populated for why, in the final planning round
-	maskedWorkers map[string]Decision
-	definition    *definition.Definition
+	captureStart     func(itemRow, Decision) error
+	workerLanes      map[string]string
+	retryLaneWait    map[string]bool // only populated for why, in the final planning round
+	maskedWorkers    map[string]Decision
+	definition       *definition.Definition
+	charterSyncError string
 	// An open review batch holds new build dispatches for its document; workers
 	// already running settle normally, without being interrupted by intake.
 	commentHolds   map[string]string
@@ -2283,7 +2290,7 @@ func (p *planner) designDocumentHolds(items []itemRow, root string, def definiti
 	out := map[string]Decision{}
 	for _, it := range items {
 		lc := lifecycleFor(def, it.Kind)
-		if !strings.HasPrefix(it.ItemID, "item-design-") || lc.IsFinished(it.State) {
+		if !isDesignItem(it.Kind, it.ItemID) || lc.IsFinished(it.State) {
 			continue
 		}
 		if len(p.iceboxDocs) > 0 && holdEnabled(def, ReasonIcebox) {
@@ -2408,7 +2415,7 @@ func (p *planner) notDue(item itemRow) bool {
 
 func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 	lc := lifecycleFor(p.rules(), item.Kind)
-	decision := Decision{ItemID: item.ItemID, Seat: item.Seat}
+	decision := Decision{ItemID: item.ItemID, Kind: item.Kind, Seat: item.Seat}
 	if item.State == lc.Ready && p.notDue(item) {
 		due := *item.DueAt
 		decision.Action = ActionHold
@@ -2594,6 +2601,8 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 	case p.lands() && forkHeld:
 		decision.Action, decision.Reason = ActionHold, ReasonForkHeld
 		decision.DeferredBy = heldBy
+	case p.charterSyncError != "":
+		decision.Action, decision.Reason, decision.DeferredBy = ActionHold, ReasonCharterSyncFailed, p.charterSyncError
 	case item.Command == nil && p.policy == nil:
 		decision.Action, decision.Reason = ActionHold, ReasonNoPolicy
 	case item.Command == nil && attempt.backend != "" && !policyHasBackend(p.policy, attempt.backend):
@@ -2989,7 +2998,7 @@ func (p *planner) questionState(item itemRow) questionState {
 	if item.DesignDoc == "" {
 		// A standalone request names no design document, but it may still record the
 		// questions it waits on; those are evaluated, with no document to be missing.
-		if checkQuestions && item.QuestionWaits != nil && !strings.HasPrefix(item.ItemID, "item-design-") {
+		if checkQuestions && item.QuestionWaits != nil && !isDesignItem(item.Kind, item.ItemID) {
 			return p.recordedQuestionState(item)
 		}
 		return questionState{}
@@ -3004,7 +3013,7 @@ func (p *planner) questionState(item itemRow) questionState {
 	var err error
 	// An item with recorded waits needs the index only for the questions it names, so its
 	// own document is read for presence alone.
-	recorded := item.QuestionWaits != nil && !strings.HasPrefix(item.ItemID, "item-design-")
+	recorded := item.QuestionWaits != nil && !isDesignItem(item.Kind, item.ItemID)
 	if source, ok := p.questions.(interface {
 		DocumentPresence(string) (DocumentQuestions, error)
 	}); ok && (!checkQuestions || recorded) {
@@ -3026,7 +3035,7 @@ func (p *planner) questionState(item itemRow) questionState {
 	if checkQuestions && recorded {
 		return p.recordedQuestionState(item)
 	}
-	if checkQuestions && strings.HasPrefix(item.ItemID, "item-design-") {
+	if checkQuestions && isDesignItem(item.Kind, item.ItemID) {
 		if item.Seat == "design" && p.needsHelpReady[item.ItemID] {
 			return questionState{}
 		}
@@ -3046,7 +3055,7 @@ func (p *planner) questionState(item itemRow) questionState {
 	if question, ok := firstUnanswered(withoutQuestions(answer.Questions, p.publishedForOthers(item))); checkQuestions && ok {
 		return questionState{reason: ReasonQuestionOpen, questionID: question.ID}
 	}
-	if checkQuestions && strings.HasPrefix(item.ItemID, "item-design-") {
+	if checkQuestions && isDesignItem(item.Kind, item.ItemID) {
 		return p.decidedDesignState(item)
 	}
 	return questionState{}
@@ -3062,7 +3071,7 @@ func (p *planner) decidedDesignState(item itemRow) questionState {
 	}
 	prefix := "item-" + companionSlug(item.DesignDoc) + "-"
 	for _, row := range p.items {
-		if row.DesignDoc != item.DesignDoc || row.ItemID == item.ItemID || !strings.HasPrefix(row.ItemID, prefix) || strings.HasPrefix(row.ItemID, "item-design-") {
+		if row.DesignDoc != item.DesignDoc || row.ItemID == item.ItemID || !strings.HasPrefix(row.ItemID, prefix) || isDesignItem(row.Kind, row.ItemID) {
 			continue
 		}
 		if p.finishedFor(row.Kind, row.State) {
@@ -3089,7 +3098,7 @@ func (p *planner) openDesignState(item itemRow, open Question) questionState {
 	}
 	prefix := "item-" + companionSlug(item.DesignDoc) + "-"
 	for _, row := range p.items {
-		if row.DesignDoc != item.DesignDoc || row.ItemID == item.ItemID || !strings.HasPrefix(row.ItemID, prefix) || strings.HasPrefix(row.ItemID, "item-design-") {
+		if row.DesignDoc != item.DesignDoc || row.ItemID == item.ItemID || !strings.HasPrefix(row.ItemID, prefix) || isDesignItem(row.Kind, row.ItemID) {
 			continue
 		}
 		if p.finishedFor(row.Kind, row.State) {
@@ -3439,7 +3448,7 @@ func (p *planner) staticClaims(it itemRow, d Decision) []string {
 	if d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) {
 		seat = d.Workflow.Stages[d.NodeIndex].Seat
 	}
-	mirrored := strings.HasPrefix(it.ItemID, "item-design-")
+	mirrored := isDesignItem(it.Kind, it.ItemID)
 	return pathclaims.Union(splitPaths, pathclaims.StaticDocPaths(pathclaims.StaticDoc{
 		Seat: seat, DocumentIntake: mirrored || item.IsCommentItem(it.ItemID), MirroredDesign: mirrored,
 		DesignDoc: it.DesignDoc, BodyRef: it.BodyRef, Allowed: it.Allowed,
@@ -4918,8 +4927,24 @@ func scanItemRow(scanner interface{ Scan(...any) error }) (itemRow, error) {
 	if row.Allowed, err = decodeFence(allowed); err != nil {
 		return itemRow{}, err
 	}
+	row.StoredExpress = row.Express
 	row.Express = !itemIsComment(row.ItemID) && (row.Express || strings.HasPrefix(row.ItemID, "item-idea-") || IsRemoteSyncItem(row.ItemID))
 	return row, nil
+}
+
+func applyKindDefaults(row *itemRow, def definition.Definition) {
+	if len(def.Kinds) == 0 {
+		return
+	}
+	lc, ok := def.LifecycleFor(row.Kind)
+	if !ok {
+		return
+	}
+	row.Express = !itemIsComment(row.ItemID) && (row.StoredExpress || lc.Express || IsRemoteSyncItem(row.ItemID))
+	if row.Seat == "" && lc.DefaultSeat != "" {
+		row.Seat = lc.DefaultSeat
+	}
+	row.KindDefaultWorkflow = lc.DefaultWorkflow
 }
 
 func readItems(r *store.Reader) ([]itemRow, error) {
@@ -4948,12 +4973,17 @@ func readItems(r *store.Reader) ([]itemRow, error) {
 		return nil, readFailure(err)
 	}
 	defer rows.Close()
+	def, err := definition.ForReader(r)
+	if err != nil {
+		return nil, readFailure(err)
+	}
 	items := []itemRow{}
 	for rows.Next() {
 		row, err := scanItemRow(rows)
 		if err != nil {
 			return nil, err
 		}
+		applyKindDefaults(&row, def.Parsed)
 		row.OwnerOwed = owed[row.ItemID]
 		row.Delivery = deliveries[row.ItemID]
 		row.FixerPackages = fixerPackages[row.ItemID]
@@ -5131,6 +5161,10 @@ func readOpenItems(r *store.Reader, def definition.Definition, extraIDs ...strin
 		return nil, readFailure(err)
 	}
 	defer rows.Close()
+	declaredDef, err := definition.ForReader(r)
+	if err != nil {
+		return nil, readFailure(err)
+	}
 	items := []itemRow{}
 	var itemIDs []string
 	for rows.Next() {
@@ -5138,6 +5172,7 @@ func readOpenItems(r *store.Reader, def definition.Definition, extraIDs ...strin
 		if err != nil {
 			return nil, err
 		}
+		applyKindDefaults(&row, declaredDef.Parsed)
 		items = append(items, row)
 		itemIDs = append(itemIDs, row.ItemID)
 	}
@@ -5246,6 +5281,10 @@ func readItemByID(r *store.Reader, id string) (itemRow, bool, error) {
 	if err != nil {
 		return itemRow{}, false, err
 	}
+	def, err := definition.ForReader(r)
+	if err != nil {
+		return itemRow{}, false, err
+	}
 	row, err := scanItemRow(r.QueryRow(query+`WHERE item_id=?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return itemRow{}, false, nil
@@ -5253,6 +5292,7 @@ func readItemByID(r *store.Reader, id string) (itemRow, bool, error) {
 	if err != nil {
 		return itemRow{}, false, err
 	}
+	applyKindDefaults(&row, def.Parsed)
 	row.OwnerOwed, err = ownercriteria.ReadOwnerCriteriaForItem(r, id)
 	if err != nil {
 		return itemRow{}, false, readFailure(err)

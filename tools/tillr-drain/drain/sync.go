@@ -47,6 +47,8 @@ type SyncOutcome struct {
 	StaleDocBlocks int                `json:"stale_doc_blocks"`
 	// Skipped names why no sync ran, for a step set that drives no repository.
 	Skipped string `json:"skipped,omitempty"`
+	// CharterSyncError holds the charter-sync-failed detail when trunk charter.json failed sync.
+	CharterSyncError string `json:"charter_sync_error,omitempty"`
 }
 
 // Line is the outcome as the loop's one summary line.
@@ -198,6 +200,12 @@ func (s *ProcessSteps) Sync(ctx context.Context) (SyncOutcome, error) {
 	}
 	for _, n := range p.Findings {
 		outcome.Findings = append(outcome.Findings, n.String())
+		if n.Rule == item.RuleCharterSyncFailed {
+			if outcome.CharterSyncError != "" {
+				outcome.CharterSyncError += "; "
+			}
+			outcome.CharterSyncError += n.Message
+		}
 	}
 	for _, n := range append(p.Frozen, p.Findings...) {
 		if n.ItemID != "" {
@@ -719,7 +727,7 @@ func (l *Loop) syncPostLanding(ctx context.Context, candidate Candidate, trunkAf
 	l.actors.SyncMu.Lock()
 	defer l.actors.SyncMu.Unlock()
 
-	if ((itemSeat == "design" && !strings.HasPrefix(candidate.ItemID, "item-design-")) || item.IsCommentItem(candidate.ItemID)) && len(designDocs) > 0 {
+	if ((itemSeat == "design" && !isDesignItem(candidate.Kind, candidate.ItemID)) || item.IsCommentItem(candidate.ItemID)) && len(designDocs) > 0 {
 		s, err := store.Open(ctx, l.cfg.Store, true)
 		if err != nil {
 			l.reportf("loop: post-landing design sync open store: %v\n", err)

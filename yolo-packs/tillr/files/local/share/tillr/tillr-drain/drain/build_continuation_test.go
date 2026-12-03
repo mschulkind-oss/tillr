@@ -78,7 +78,7 @@ func TestBuildRestartContinuesCannotResumeBackendInFreshSessionAndJudgesOnce(t *
 		if err != nil {
 			return err
 		}
-		log := logTail(*rec)
+		log := logTail(rec.ArtifactRefs)
 		for _, want := range []string{"stopped for a restart", "Transcript:", "Worktree:", "RESULT: done"} {
 			if !strings.Contains(log, want) {
 				t.Errorf("fresh session missing %q: %s", want, log)

@@ -74,6 +74,9 @@ type SyncInput struct {
 	QuestionsCmd []string
 	// Index supplies a pre-read VantageIndex (primarily for tests).
 	Index *vantage.VantageIndex
+	// TrunkRef overrides the committed trunk ref used to read config/tillr/charter.json
+	// (defaults to refs/heads/main).
+	TrunkRef string
 }
 
 // SyncNote is one finding, warning or frozen definition, located where an author has to look:
@@ -225,9 +228,16 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 	if len(in.Roadmaps) > 0 {
 		in.Partial = true
 	}
+	charterNote, err := syncCharter(ctx, r, tx, in.Root, in.TrunkRef)
+	if err != nil {
+		return SyncReport{}, err
+	}
 	plan, err := planSync(ctx, r, in)
 	if err != nil {
 		return SyncReport{}, err
+	}
+	if charterNote != nil {
+		plan.report.Findings = append(plan.report.Findings, *charterNote)
 	}
 	if tx == nil {
 		plan.report.DryRun = true
@@ -1107,6 +1117,7 @@ func orderFileWrites(perFile map[string]*fileWrites, order []string) ([]fileWrit
 
 // storedState is the part of a stored item the counters read.
 type storedState struct {
+	kind      string
 	state     string
 	designDoc string
 	bodyRef   string
@@ -1118,10 +1129,27 @@ type storedState struct {
 	storeDeclared bool
 }
 
+func isDesignStoredItem(id string, st storedState) bool {
+	if st.kind != "" {
+		return st.kind == "design"
+	}
+	return isDesignItemID(id)
+}
+
 func readStoredStates(r *store.Reader) (map[string]storedState, error) {
 	var hasArgs bool
 	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'workflow_args')`).Scan(&hasArgs); err != nil {
 		return nil, Internalf("checking workflow arguments: %v", err)
+	}
+	var hasKind bool
+	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'kind')`).Scan(&hasKind); err != nil {
+		return nil, Internalf("checking item kind: %v", err)
+	}
+	kindColumn := "''"
+	designCond := "item_id LIKE 'item-design-%'"
+	if hasKind {
+		kindColumn = "COALESCE(kind, '')"
+		designCond = "(COALESCE(kind, '') = 'design' OR (COALESCE(kind, '') = '' AND item_id LIKE 'item-design-%'))"
 	}
 	argsColumn := "0"
 	if hasArgs {
@@ -1134,7 +1162,7 @@ func readStoredStates(r *store.Reader) (map[string]storedState, error) {
 	if hasRequests {
 		argsColumn = "(" + argsColumn + " OR item_id IN (SELECT item_id FROM request_words))"
 	}
-	rows, err := r.Query(`SELECT item_id, state, COALESCE(updated_at, 0), COALESCE(design_doc, ''), COALESCE(body_ref, ''), CASE WHEN item_id LIKE 'item-design-%' THEN COALESCE((SELECT json_extract(payload, '$.filed_by') FROM events WHERE kind = ? AND object_id = items.item_id ORDER BY seq ASC LIMIT 1), '') ELSE '' END, `+argsColumn+` FROM items`, AddKind)
+	rows, err := r.Query(`SELECT item_id, `+kindColumn+`, state, COALESCE(updated_at, 0), COALESCE(design_doc, ''), COALESCE(body_ref, ''), CASE WHEN `+designCond+` THEN COALESCE((SELECT json_extract(payload, '$.filed_by') FROM events WHERE kind = ? AND object_id = items.item_id ORDER BY seq ASC LIMIT 1), '') ELSE '' END, `+argsColumn+` FROM items`, AddKind)
 	if err != nil {
 		return nil, Internalf("reading the stored items: %v", err)
 	}
@@ -1143,7 +1171,7 @@ func readStoredStates(r *store.Reader) (map[string]storedState, error) {
 	for rows.Next() {
 		var id string
 		var st storedState
-		if err := rows.Scan(&id, &st.state, &st.updatedAt, &st.designDoc, &st.bodyRef, &st.filedBy, &st.storeDeclared); err != nil {
+		if err := rows.Scan(&id, &st.kind, &st.state, &st.updatedAt, &st.designDoc, &st.bodyRef, &st.filedBy, &st.storeDeclared); err != nil {
 			return nil, Internalf("reading a stored item: %v", err)
 		}
 		held[id] = st
@@ -1226,7 +1254,7 @@ func unsharedOpenFromDocs(docs []SyncDocument, held map[string]storedState, fini
 	oldestSet := false
 	for _, id := range ids {
 		st := held[id]
-		if !unshared[id] || ProseRewriteOriginal(id) != "" || st.storeDeclared || isDesignItemID(id) || isGraduateItemID(id) || IsDisabledRepairID(id) {
+		if !unshared[id] || ProseRewriteOriginal(id) != "" || st.storeDeclared || isDesignStoredItem(id, st) || isGraduateItemID(id) || IsDisabledRepairID(id) {
 			continue
 		}
 		unsharedIDs = append(unsharedIDs, id)

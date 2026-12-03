@@ -131,7 +131,7 @@ printf '%%s\n' '{"type":"result","subtype":"success","is_error":false,"num_turns
 	}
 
 	var result LoopResult
-	out := l.settle(context.Background(), d, rec1, logTail(rec1), l.laneBase(d.LaneID), "tick-1", steps.at, &result, &PassTiming{}, nil, false)
+	out := l.settle(context.Background(), d, rec1, logTail(rec1.ArtifactRefs), l.laneBase(d.LaneID), "tick-1", steps.at, &result, &PassTiming{}, nil, false)
 	if out.err != nil || out.stop != "" {
 		t.Fatalf("settle paused: %+v", out)
 	}
@@ -201,7 +201,7 @@ exit 1
 	}
 
 	var result LoopResult
-	out := l.settle(context.Background(), d, rec, logTail(rec), l.laneBase(d.LaneID), "tick-1", steps.at, &result, &PassTiming{}, nil, false)
+	out := l.settle(context.Background(), d, rec, logTail(rec.ArtifactRefs), l.laneBase(d.LaneID), "tick-1", steps.at, &result, &PassTiming{}, nil, false)
 	if out.err != nil || out.stop != "" {
 		t.Fatalf("settle paused: %+v", out)
 	}

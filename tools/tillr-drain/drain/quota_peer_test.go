@@ -19,7 +19,7 @@ func TestQuotaFirstMessageRefusalHasNoContinuation(t *testing.T) {
 				settleContinuation(t, l, &result)
 			} else {
 				ctx := context.Background()
-				out := l.settle(ctx, d, rec, logTail(rec), l.laneBase(d.LaneID), "tick", steps.at, &result, &PassTiming{}, nil, false)
+				out := l.settle(ctx, d, rec, logTail(rec.ArtifactRefs), l.laneBase(d.LaneID), "tick", steps.at, &result, &PassTiming{}, nil, false)
 				if out.err != nil || out.stop != "" {
 					t.Fatalf("settle: %+v", out)
 				}
