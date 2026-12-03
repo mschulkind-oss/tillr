@@ -329,6 +329,11 @@ func (l *Loop) captureSession(ctx context.Context, c Candidate, allowClassificat
 		return nil, err
 	}
 	session, err := ReadSessionID(RunDir(l.cfg.Root, writerID))
+	if (err != nil || session == "") && (req.Resume || req.SessionTurn) {
+		// A resumed run continues the lane's staged session and stages nothing of its own,
+		// so its run directory holds no session-id; the lane's is the session it ran under.
+		session, err = ReadSessionID(l.laneDirPath(c.LaneID))
+	}
 	if err != nil || session == "" {
 		return nil, l.candidateRecordIncomplete(ctx, c, fmt.Sprintf("missing worker session ID in %s (%v)", RunDir(l.cfg.Root, writerID), err))
 	}

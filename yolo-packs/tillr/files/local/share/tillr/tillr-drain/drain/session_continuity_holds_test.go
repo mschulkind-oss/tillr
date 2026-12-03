@@ -326,6 +326,30 @@ func TestCaptureWorkerSessionRequiresSingleAuthoritativeSources(t *testing.T) {
 	}
 }
 
+// A resumed run stages nothing of its own, so its run directory holds no session-id;
+// the lane's staged session is the one it ran under, and that is not an incomplete record.
+func TestCaptureWorkerSessionResumedRunReadsLaneSession(t *testing.T) {
+	f, l, first, base := returnedSessionFixture(t, RefusalGate)
+	runID := first.decision.RunRequest.RunID
+	lane := first.decision.LaneID
+	head := runGit(t, l.laneTarget(lane), "rev-parse", "HEAD")
+	if err := os.Remove(filepath.Join(RunDir(f.root, runID), SessionIDFile)); err != nil {
+		t.Fatal(err)
+	}
+	resumed := first.decision
+	req := *first.decision.RunRequest
+	req.Resume = true
+	resumed.RunRequest = &req
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, dispatchStartedKind, runID, pendingWork{Decision: resumed, BaseSHA: base}, l.cfg.Now())
+	})
+	c := Candidate{ItemID: "item-a", LaneID: lane, RunID: runID, BaseSHA: base, HeadSHA: head, Request: first.decision.RunRequest}
+	got, err := l.captureWorkerSession(context.Background(), c)
+	if err != nil || got == nil || got.SessionID != "11111111-1111-4111-8111-111111111111" {
+		t.Fatalf("captureWorkerSession(resumed) = (%+v, %v), want the lane session", got, err)
+	}
+}
+
 func TestPlannedBuildVerifyNamedCandidateLandsWithoutVerifySessionID(t *testing.T) {
 	f, l, base := plannedFixture(t)
 	steps := &quickWaySteps{workflowSteps: base, mode: "normal"}
