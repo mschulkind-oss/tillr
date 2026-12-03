@@ -22,7 +22,7 @@ depends-on:
 
 # Companion implementation plan for the fallback inventory
 
-**Design stamped at:** ee5db18d331347fcb6d8342920aba0aab5d72847
+**Design stamped at:** 0bc5a2dea5a1fadec9de58e82142e0731e6de5b9
 
 This companion plan stages the work in [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) ([`D-FB1`](./tillr-fallback-inventory.md#D-FB1) to [`D-FB6`](./tillr-fallback-inventory.md#D-FB6)) into concrete build tasks under [per-step question holds](./tillr-per-step-question-holds.md). Following the open-question-gate rulings in `c52263be` ([`OQ-FB1`](./tillr-fallback-inventory.md#OQ-FB1)–[`OQ-FB8`](./tillr-fallback-inventory.md#OQ-FB8)) and `6b4b896e` ([`OQ-JL5`](./tillr-judge-and-lifecycle.md#OQ-JL5)), twenty-one tasks carry `Waits on questions: none` — eleven of the original twelve remove slices have already landed on `HEAD`, `ending-protocol-pinning` was reverted in `6a805440` and remains owed, and the nine newly settled tasks are released with concrete criteria — while `heavy-second-stall-policy` continues to wait on [`OQ-PR19`](../tillr/decision-provenance-review.md#OQ-PR19).
 
