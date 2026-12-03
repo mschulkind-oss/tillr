@@ -181,10 +181,11 @@ Third by rule 2: each of these is a place where a red check costs more than the 
   minutes.
 
 - [Per-check targeted green, scope-aware `red_cap`, and fail-fast targeted fixer re-proof](../design/per-check-targeted-green.md):
-  prioritized at the front of section 3 per the owner's 2026-12-01 direction. Slices `TG-B1`,
-  `TG-B2`, `TG-B4`, and `TG-B5` wait on no open question; `TG-B3` and `TG-B6` wait on
-  [`OQ-TG1`](../design/per-check-targeted-green.md#OQ-TG1) through
-  [`OQ-TG4`](../design/per-check-targeted-green.md#OQ-TG4).
+  prioritized at the front of section 3 per the owner's 2026-12-01 direction. All four open
+  questions ([`OQ-TG1`](../design/per-check-targeted-green.md#OQ-TG1) through
+  [`OQ-TG4`](../design/per-check-targeted-green.md#OQ-TG4)) are settled as Option A; slices
+  `TG-B1` (`875ca24d`), `TG-B2` (`45345b6b`), `TG-B3` (`fbdc5ed0`), and `TG-B4` (`d461ef57`) are
+  built on `main`, and remaining slices `TG-B5` and `TG-B6` are unblocked.
 
 7. **Attribute a red Go suite to its failing tests.** A declared Go suite (the `go-test-*.json`
    files under [`tools/gate/checks/`](../../tools/gate/checks/)) reports one verdict for a whole

@@ -3,19 +3,19 @@ title: "Per-check targeted green, scope-aware red_cap, and fail-fast targeted fi
 status: accepted
 stage: DECIDED
 created: 2026-12-01
-updated: 2026-12-02
+updated: 2026-12-03
 tags: [design, tillr, drain, gate, heavy-proof, red-cap, fixer, plan]
 depends-on:
   - per-check-targeted-green.md
 planning-actions: none
-summary: "Companion build plan for per-check-targeted-green.md cut into six single-commit build tasks (tg1 through tg6). All four open questions (OQ-TG1 through OQ-TG4) are settled as Option A; tg1 (875ca24d), tg2 (45345b6b), and tg4 (d461ef57) are built, and tg3, tg5, and tg6 are unblocked."
+summary: "Companion build plan for per-check-targeted-green.md cut into six single-commit build tasks (tg1 through tg6). All four open questions (OQ-TG1 through OQ-TG4) are settled as Option A; tg1 (875ca24d), tg2 (45345b6b), tg3 (fbdc5ed0), and tg4 (d461ef57) are built, and tg5 and tg6 are unblocked."
 ---
 
 # Per-check targeted green, scope-aware `red_cap`, and fail-fast targeted fixer re-proof — companion build plan
 
-**Design:** [`per-check-targeted-green.md`](./per-check-targeted-green.md) | **Design stamped at:** `3774ddf0565f4e45c491ecd4d02eb8d41ab15199`
+**Design:** [`per-check-targeted-green.md`](./per-check-targeted-green.md) | **Design stamped at:** `ca9b57c19c63d22718d8970baf219eb4c99df83a`
 
-Companion build plan for [Per-check targeted green, scope-aware `red_cap`, and fail-fast targeted fixer re-proof](./per-check-targeted-green.md). Every task cut, package path, schema layout, and verification command below is a **designer's decision** implementing [`D-TG1`](./per-check-targeted-green.md#decision-ledger) through [`D-TG7`](./per-check-targeted-green.md#decision-ledger) (alongside the verbatim 2026-12-01 owner direction quoted in [Section 1.1](./per-check-targeted-green.md#11-owner-direction-2026-12-01-verbatim)), never an owner ruling, and the owner may overturn any of them. Owner rulings [`OQ-TG1`](./per-check-targeted-green.md#OQ-TG1) through [`OQ-TG4`](./per-check-targeted-green.md#OQ-TG4) are settled as Option A in the parent design's [Decision Ledger](./per-check-targeted-green.md#decision-ledger), so no task waits on an open question. Tasks `tg1` (`875ca24d`), `tg2` (`45345b6b`), and `tg4` (`d461ef57`) are built on `main`; `tg3`, `tg5`, and `tg6` remain to build. Binary installation under [`D-GR5`](../reference/gate.md#D-GR5) stays bound to global `refs/tillr/green` per [`OQ-TG3`](./per-check-targeted-green.md#OQ-TG3).
+Companion build plan for [Per-check targeted green, scope-aware `red_cap`, and fail-fast targeted fixer re-proof](./per-check-targeted-green.md). Every task cut, package path, schema layout, and verification command below is a **designer's decision** implementing [`D-TG1`](./per-check-targeted-green.md#decision-ledger) through [`D-TG7`](./per-check-targeted-green.md#decision-ledger) (alongside the verbatim 2026-12-01 owner direction quoted in [Section 1.1](./per-check-targeted-green.md#11-owner-direction-2026-12-01-verbatim)), never an owner ruling, and the owner may overturn any of them. Owner rulings [`OQ-TG1`](./per-check-targeted-green.md#OQ-TG1) through [`OQ-TG4`](./per-check-targeted-green.md#OQ-TG4) are settled as Option A in the parent design's [Decision Ledger](./per-check-targeted-green.md#decision-ledger), so no task waits on an open question. Tasks `tg1` (`875ca24d`), `tg2` (`45345b6b`), `tg3` (`fbdc5ed0`), and `tg4` (`d461ef57`) are built on `main`; `tg5` and `tg6` remain to build. Binary installation under [`D-GR5`](../reference/gate.md#D-GR5) stays bound to global `refs/tillr/green` per [`OQ-TG3`](./per-check-targeted-green.md#OQ-TG3).
 
 ## Standing build rules
 
