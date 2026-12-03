@@ -375,8 +375,9 @@ person who did not need to be asked.
   [`OQ-QR3`](../design/tillr-queue-rescue.md#OQ-QR3); awaiting owner release from the Icebox.
 
 - **Counting process slots, stopping shim loops, and reaping or holding run survivors**
-  ([design](../design/process-slot-bounds-and-run-reaping.md)). Tasks `s1` through `s4` wait on no
-  question; delegating writable per-run cgroup v2 subtrees with hard `pids.max` caps waits on
+  ([design](../design/process-slot-bounds-and-run-reaping.md)). Tasks `s1` through `s4` are built
+  on `main` (`bdfdf5a6`, `ca3577fd`, `e68efe37`, `b99942f6`, `dc59194c`); delegating writable
+  per-run cgroup v2 subtrees with hard `pids.max` caps (Task `s5`) waits on
   [`OQ-PSB1`](../design/process-slot-bounds-and-run-reaping.md#OQ-PSB1).
 
 - **What a builder does on a trunk-repair task when the task text is wrong or the base is red**

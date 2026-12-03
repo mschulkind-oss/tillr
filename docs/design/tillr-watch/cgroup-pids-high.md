@@ -2,12 +2,12 @@
 title: "Alert when container cgroup task utilization climbs toward pids.max"
 author: "Agent"
 date: 2026-11-29
-status: in-review
-stage: DECIDED
-stage-since: 2026-11-29
+status: accepted
+stage: BUILT
+stage-since: 2026-12-03
 tags: [tillr, watch, drain, process, cgroup, design]
-summary: "Watch 1-minute drain.cgroup-pids events recorded by tillr-drain's procguard sampler with an unwindowed predicate_match rule (drain-cgroup-pids-high) grouped by cgroup_path, opening a high-severity alert when finite cgroup task utilization reaches 50% (16,384 of 32,768 kernel tasks) or when pids.events records any fork failure, and resolving automatically once utilization drops below 50%."
-next: "Build Task s2 in ../process-slot-bounds-and-run-reaping-plan.md — adding drain.cgroup-pids in tools/tillr-drain/internal/procguard/cgroup_pids.go, registering it in tools/tillr/watch/testdata/shipped_watch_kinds.json, and shipping tools/tillr-watch/rules/drain-cgroup-pids-high.toml with evaluation tests; the owner may review D-TW-CPH1."
+summary: "Watch 1-minute drain.cgroup-pids events recorded by tillr-drain's procguard sampler with an unwindowed predicate_match rule (drain-cgroup-pids-high) grouped by cgroup_path, opening a high-severity alert when finite cgroup task utilization reaches 50% (16,384 of 32,768 kernel tasks) or when pids.events records any fork failure, and resolving automatically once utilization drops below 50%. Built on main in e68efe37 (delivery reclassified in f8a45056)."
+next: "Graduate to docs/reference/ once ready (built in e68efe37, delivery reclassified in f8a45056; zero open questions remain, and the owner may still overturn D-TW-CPH1)."
 depends-on:
   - ../tillr-watch.md
   - ../tillr-watch.md#D-TW2
@@ -37,7 +37,7 @@ vantage:
 
 # Alert when container cgroup task utilization climbs toward `pids.max`
 
-**Status:** 2026-11-29, verified at `80199e2b1b7b`. Nothing specified in [`D-TW-CPH1`](#D-TW-CPH1) is built yet (`rg -n 'cgroup-pids' tools config yolo-packs` returns nothing on 2026-11-29, and `test -f tools/tillr-watch/rules/drain-cgroup-pids-high.toml` exits non-zero). Per owner ruling [`R-TW-DR1`](./decision-record-files.md#R-TW-DR1) and [`D-TW-DR1`](./decision-record-files.md#D-TW-DR1), this standalone decision record lives in its own file under `docs/design/tillr-watch/` with zero edits to [`../tillr-watch.md`](../tillr-watch.md) or any existing file in `docs/design/tillr-watch/`.
+**Status:** 2026-12-03, verified at `95833c6ab0cc`. Built on `main` in `e68efe37` (`tools/tillr-drain/internal/procguard/cgroup_pids.go`, `tools/tillr/eventcontract/contract.json`, `tools/tillr-watch/rules/drain-cgroup-pids-high.toml`, and `tools/tillr-watch/cgroup_pids_rule_test.go`; rule delivery reclassified to `remediation = "escalate"` / `receiver = "operator-session"` in `f8a45056`). MEASURED: `tools/tillr-drain/internal/procguard/cgroup_pids_test.go` and `tools/tillr-watch/cgroup_pids_rule_test.go` pass on `e68efe37` and `95833c6ab0cc`. Per owner ruling [`R-TW-DR1`](./decision-record-files.md#R-TW-DR1) and [`D-TW-DR1`](./decision-record-files.md#D-TW-DR1), this standalone decision record lives in its own file under `docs/design/tillr-watch/` with zero edits to [`../tillr-watch.md`](../tillr-watch.md) or any other existing file in `docs/design/tillr-watch/`.
 
 > **In short.** On 2026-11-29 at about 07:12 ET, the container exhausted its `pids.max = 32768` cgroup v2 task budget and died, killing both `tillr-drain` and the operator session with zero prior warning because no event or watch rule read `/sys/fs/cgroup/pids.current` or `/sys/fs/cgroup/pids.max`. Having `tillr-drain` sample cgroup v2 task counts once at startup and every minute into `drain.cgroup-pids` ([`D-PSB2`](../process-slot-bounds-and-run-reaping.md#D-PSB2)) lets an unwindowed `predicate_match` rule (`drain-cgroup-pids-high`) grouped by `cgroup_path` fire a `high`-severity alert at `50%` utilization (`16,384` of `32,768` tasks — `3.48x` above the measured 10-lane peak of `4,698` tasks) or on any kernel `pids.events` fork refusal, and resolve automatically once utilization returns below `50%`.
 
@@ -45,7 +45,7 @@ vantage:
 
 **The shape.** `tillr-drain` (`tools/tillr-drain/internal/procguard/cgroup_pids.go`) appends `drain.cgroup-pids` with integer `utilization_pct` and `utilization_bps` fields on the existing 1-minute `RecordProcessCPUIfDue` cadence ([Section 2](#2-recorded-fact-read-by-the-rule-draincgroup-pids-d-tw-cph1)), and `tools/tillr-watch/rules/drain-cgroup-pids-high.toml` evaluates it with unwindowed `predicate_match` ([Section 3](#3-landed-pattern-and-rule-contract-drain-cgroup-pids-high-d-tw-cph1)), requiring zero rule-language or schema changes.
 
-**Cost.** One shipped TOML rule file (`tools/tillr-watch/rules/drain-cgroup-pids-high.toml`), one entry in [`tools/tillr/watch/testdata/shipped_watch_kinds.json`](../../../tools/tillr/watch/testdata/shipped_watch_kinds.json), and unit evaluation tests alongside the `drain.cgroup-pids` sampler in Task `s2` of [`../process-slot-bounds-and-run-reaping-plan.md`](../process-slot-bounds-and-run-reaping-plan.md).
+**Cost.** One shipped TOML rule file (`tools/tillr-watch/rules/drain-cgroup-pids-high.toml`), one entry in [`tools/tillr/eventcontract/contract.json`](../../../tools/tillr/eventcontract/contract.json), and unit evaluation tests alongside the `drain.cgroup-pids` sampler in Task `s2` of [`../process-slot-bounds-and-run-reaping-plan.md`](../process-slot-bounds-and-run-reaping-plan.md).
 
 **Start at [Section 2](#2-recorded-fact-read-by-the-rule-draincgroup-pids-d-tw-cph1)** for the integer payload contract and threshold measurement, and [Section 3](#3-landed-pattern-and-rule-contract-drain-cgroup-pids-high-d-tw-cph1) for the exact TOML rule specification.
 
@@ -84,7 +84,7 @@ Everything in [`D-TW-CPH1`](#D-TW-CPH1) is **the designer's decision from an ope
 
 *Designer's decision (from an operator request, paired with [`D-PSB2`](../process-slot-bounds-and-run-reaping.md#D-PSB2)); the owner may overturn any part of this section.*
 
-- **Event kind and registration:** `CgroupPidsKind = "drain.cgroup-pids"`, registered in `tools/tillr-drain/internal/procguard/cgroup_pids.go` via `event.Register(CgroupPidsKind, drainmodel.Utility)` and listed in [`tools/tillr/watch/testdata/shipped_watch_kinds.json`](../../../tools/tillr/watch/testdata/shipped_watch_kinds.json) so `TestShippedWatchKinds` in [`tools/tillr-watch/shipped_kinds_test.go`](../../../tools/tillr-watch/shipped_kinds_test.go) and `LoadRulesFS` validate the shipped rule. Appended with `object_type = "cgroup"` and `object_id = &cgroupPath` ([`D-TW6`](../tillr-watch.md#D-TW6)).
+- **Event kind and registration:** `CgroupPidsKind = "drain.cgroup-pids"`, registered in `tools/tillr-drain/internal/procguard/cgroup_pids.go` via `event.Register(CgroupPidsKind, drainmodel.Utility)` and listed in [`tools/tillr/eventcontract/contract.json`](../../../tools/tillr/eventcontract/contract.json) so event-contract and `LoadRulesFS` checks validate the shipped rule. Appended with `object_type = "cgroup"` and `object_id = &cgroupPath` ([`D-TW6`](../tillr-watch.md#D-TW6)).
 - **Integer numeric contract for `expression.go`:** Because `compare` in [`tools/tillr/watch/expression.go`](../../../tools/tillr/watch/expression.go) parses `<`, `<=`, `>`, `>=` operands exclusively via `integer(v)` (`json.Number.Int64()`), every numeric field in `CgroupPidsFact` is an `int64` JSON integer (never a decimal float):
 
 | Field | Go / JSON type | Meaning |
@@ -115,7 +115,7 @@ Everything in [`D-TW-CPH1`](#D-TW-CPH1) is **the designer's decision from an ope
    - `match = '(event.limited == true and event.utilization_pct >= 50) or event.fork_failures_max_delta > 0'`
    - `clear_when = '(event.limited == false or event.utilization_pct < 50) and event.fork_failures_max_delta == 0'`
    - Unlike a rolling-window `consecutive_count` rule (which takes 10 minutes to fire — far too slow when a runaway tree climbs toward `32,768` — and resolves falsely if the drain pauses longer than `window`), unwindowed `predicate_match` fires on the very first 1-minute sample at or above `50%` and holds open until a sample observes utilization back below `50%` with zero new fork failures.
-3. **Severity `high` and foreground delivery:** Exhausting `pids.max` kills the container and the attached operator session, so `severity = "high"` and `receiver = "foreground"` (`also_notify = ["subscribers"]`) wake the attached session immediately.
+3. **Severity `high` and escalation delivery:** Exhausting `pids.max` kills the container and the attached operator session, so `severity = "high"`, `remediation = "escalate"`, and `receiver = "operator-session"` (`also_notify = ["subscribers"]`, reclassified from `receiver = "foreground"` in `f8a45056`) wake the attached session immediately.
 
 ### 3.2 Rule specification (`tools/tillr-watch/rules/drain-cgroup-pids-high.toml`)
 
@@ -154,7 +154,8 @@ do = [
 ]
 
 [rule.delivery]
-receiver = "foreground"
+remediation = "escalate"
+receiver = "operator-session"
 also_notify = ["subscribers"]
 ```
 
@@ -178,8 +179,8 @@ None. (Per-run writable cgroup delegation and `pids.max` partitioning are owned 
 
 ## 6. Decision Ledger
 
-[`D-TW-CPH1`](#D-TW-CPH1) is a decision from the 2026-11-29 operator request and the designer; it is **not** an owner ruling, and the owner may overturn any part of it. `Built` is checked against `80199e2b1b7b`.
+[`D-TW-CPH1`](#D-TW-CPH1) is a decision from the 2026-11-29 operator request and the designer; it is **not** an owner ruling, and the owner may overturn any part of it. `Built` is checked against `95833c6ab0cc`.
 
 | ID | Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
-| <a id="D-TW-CPH1"></a>**[D-TW-CPH1](#D-TW-CPH1)** | **Operator request and designer decision (not an owner ruling; owner may overturn):** Watch `drain.cgroup-pids` (`CgroupPidsFact` integer payload fields `pids_current`, `pids_max`, `pids_peak`, `utilization_pct`, `utilization_bps`, `fork_failures_max`, `fork_failures_max_delta`, boolean `limited`, and `cgroup_path`, registered in `tools/tillr-drain/internal/procguard/cgroup_pids.go` and `tools/tillr/watch/testdata/shipped_watch_kinds.json`) with shipped rule `tools/tillr-watch/rules/drain-cgroup-pids-high.toml` (`severity = "high"`, `scope = "core"`, `receiver = "foreground"`, `also_notify = ["subscribers"]`) using unwindowed `predicate_match` grouped by `cgroup_path`, opening when `(event.limited == true and event.utilization_pct >= 50) or event.fork_failures_max_delta > 0` and clearing when `(event.limited == false or event.utilization_pct < 50) and event.fork_failures_max_delta == 0`. | 2026-11-29 | [Section 2](#2-recorded-fact-read-by-the-rule-draincgroup-pids-d-tw-cph1), [Section 3](#3-landed-pattern-and-rule-contract-drain-cgroup-pids-high-d-tw-cph1), [Section 4](#4-rejected-alternatives) | no |
+| <a id="D-TW-CPH1"></a>**[D-TW-CPH1](#D-TW-CPH1)** | **Operator request and designer decision (not an owner ruling; owner may overturn):** Watch `drain.cgroup-pids` (`CgroupPidsFact` integer payload fields `pids_current`, `pids_max`, `pids_peak`, `utilization_pct`, `utilization_bps`, `fork_failures_max`, `fork_failures_max_delta`, boolean `limited`, and `cgroup_path`, registered in `tools/tillr-drain/internal/procguard/cgroup_pids.go` and `tools/tillr/eventcontract/contract.json`) with shipped rule `tools/tillr-watch/rules/drain-cgroup-pids-high.toml` (`severity = "high"`, `scope = "core"`, `remediation = "escalate"`, `receiver = "operator-session"`, `also_notify = ["subscribers"]`) using unwindowed `predicate_match` grouped by `cgroup_path`, opening when `(event.limited == true and event.utilization_pct >= 50) or event.fork_failures_max_delta > 0` and clearing when `(event.limited == false or event.utilization_pct < 50) and event.fork_failures_max_delta == 0`. | 2026-11-29 | [Section 2](#2-recorded-fact-read-by-the-rule-draincgroup-pids-d-tw-cph1), [Section 3](#3-landed-pattern-and-rule-contract-drain-cgroup-pids-high-d-tw-cph1), [Section 4](#4-rejected-alternatives) | Yes (`e68efe37`, delivery updated `f8a45056`) |
