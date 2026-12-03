@@ -117,7 +117,7 @@ const (
 	FlakyRepairPrefix    = "flaky-"
 	RevertItemPrefix     = "revert-main-"
 	// DisableItemPrefix is the landing id of the commit that lists the tests a trunk proof
-	// disabled; it is the `disable` landing kind (design trunk-proof-per-test-flaky-judgment, D-TPF9).
+	// disabled; it is the `disable` landing kind (reference docs/reference/trunk-proof-per-test-flaky-judgment.md, D-TPF9).
 	DisableItemPrefix = "disable-main-"
 	DefectItemPrefix  = "defect-"
 )

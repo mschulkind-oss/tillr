@@ -25,7 +25,7 @@ depends-on:
   - ../reference/gate.md#D-GR5
   - ../reference/gate.md#D-GR6
 related:
-  - ./trunk-proof-per-test-flaky-judgment.md
+  - ../reference/trunk-proof-per-test-flaky-judgment.md
   - ../reference/tillr-restart.md#detached-trunk-proofs-across-a-loop-restart
   - ../tillr/decision-provenance-review.md
 vantage:

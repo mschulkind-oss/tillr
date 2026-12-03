@@ -36,7 +36,7 @@ depends-on:
   - ../tillr/decision-provenance-review.md#decision-ledger
 related:
   - ./tillr-item-split.md
-  - ./trunk-proof-per-test-flaky-judgment.md
+  - ../reference/trunk-proof-per-test-flaky-judgment.md
 vantage:
   status-chip: true
 ---

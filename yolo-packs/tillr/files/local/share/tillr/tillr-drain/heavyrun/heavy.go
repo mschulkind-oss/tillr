@@ -876,8 +876,8 @@ func (r HeavyRunner) judgeTip(ctx context.Context, run HeavyRun) (HeavyRun, erro
 		return run, err
 	}
 	// A red check is filed against the tip: the proof does not bisect for a culprit or
-	// revert a landing. Whether to do either is the mechanic's call (design
-	// trunk-proof-per-test-flaky-judgment, Section 3.4).
+	// revert a landing. Whether to do either is the mechanic's call (reference
+	// docs/reference/trunk-proof-per-test-flaky-judgment.md, Section 2.1).
 	byLanding := map[string][]HeavyCheck{}
 	order := []string{}
 	earlyMu.Lock()

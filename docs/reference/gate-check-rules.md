@@ -120,12 +120,12 @@ never a verdict that it passes.
 
 The one mechanism that does this is the **tracked disabled list**, defined in
 [the gate design](./gate.md#a-contradicted-check-is-disabled): under the owner's 2026-11-28
-rulings ([`OQ-TPF1`](../design/trunk-proof-per-test-flaky-judgment.md#OQ-TPF1): `"say any failed test on the trunk gets disbaled always withot any rerun, and sent to a generic mechanic/fixer agent"`, `"yes, absolutely the disalbed test lives in the repo. as little as possible should 'only live in the store'"`, `"treat as green, yes"`), any test that fails once in the trunk proof is disabled at once without a contradiction step or rerun, and the rest of the suite decides the proof.
+rulings ([`OQ-TPF1`](./trunk-proof-per-test-flaky-judgment.md#OQ-TPF1): `"say any failed test on the trunk gets disbaled always withot any rerun, and sent to a generic mechanic/fixer agent"`, `"yes, absolutely the disalbed test lives in the repo. as little as possible should 'only live in the store'"`, `"treat as green, yes"`), any test that fails once in the trunk proof is disabled at once without a contradiction step or rerun, and the rest of the suite decides the proof.
 
 - **It is narrow.** Entries live in the repository's tracked JSON file set by `[gate] disabled_tests`
   in `.tillr.toml` (`tools/gate/disabled-tests.json` here), at leaf subtest granularity
   (`go-test:<module>:<pkg>:<Parent>/<Sub>`, widening to `<Parent>` only when `<Parent>` fails
-  outside subtests; [`OQ-TPF2`](../design/trunk-proof-per-test-flaky-judgment.md#OQ-TPF2) option A,
+  outside subtests; [`OQ-TPF2`](./trunk-proof-per-test-flaky-judgment.md#OQ-TPF2) option A,
   2026-11-28) or as a whole check id. `tillr-gate shards`, `tillr-gate go-affected`, and
   `tillr-gate disabled-args` exclude listed Go tests, and `tillr-gate` skips listed whole checks.
 - **It carries the item that repairs it.** Each proof run with disabled tests or an unpinnable
@@ -134,7 +134,7 @@ rulings ([`OQ-TPF1`](../design/trunk-proof-per-test-flaky-judgment.md#OQ-TPF1): 
   at `HEAD` (`"this also means that a tillr sync should find disabled tests and queue them for fixing I think"`,
   2026-11-28). A candidate that removes entries passes `settleRepairGate` (refusing absent or
   skipped tests, and accepting on one passing run with `-count=1`;
-  [`OQ-TPF3`](../design/trunk-proof-per-test-flaky-judgment.md#OQ-TPF3), 2026-11-28:
+  [`OQ-TPF3`](./trunk-proof-per-test-flaky-judgment.md#OQ-TPF3), 2026-11-28:
   `"after the fix, we run it again, if it passes, that's good neough"`). `tillr-gate enable --check <selector>`
   removes an entry from a worktree's tracked list.
 - **It lapses only when an entry is removed.** An entry in `[gate] disabled_tests` stays

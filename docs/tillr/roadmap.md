@@ -232,27 +232,21 @@ Third by rule 2: each of these is a place where a red check costs more than the 
     [`OQ-GC1`](../design/gate-test-caching.md#OQ-GC1)–[`OQ-GC5`](../design/gate-test-caching.md#OQ-GC5)
     settled on Option A under the open-question gate.
 
-15. [Judging flaky tests one test at a time in the trunk proof](../design/trunk-proof-per-test-flaky-judgment.md):
-    after moving-trunk repair and test caching, which it depends on, and ahead of landing velocity
-    because one flaky test otherwise disables a whole module suite check. The owner ruled on
-    2026-11-28 that a failed trunk test is disabled without a rerun, listed in the repository and
-    sent to the mechanic; no question is open, so every slice may start.
-
-16. [Detached trunk proofs across a loop restart](../reference/tillr-restart.md#detached-trunk-proofs-across-a-loop-restart):
+15. [Detached trunk proofs across a loop restart](../reference/tillr-restart.md#detached-trunk-proofs-across-a-loop-restart):
     built on `main` in `745c6cba` under the owner's 2026-11-27 Option A ruling
     ([`OQ-TPS1`](../reference/tillr-restart.md#OQ-TPS1)) and graduated into
     [the restart reference](../reference/tillr-restart.md#detached-trunk-proofs-across-a-loop-restart)
     and [the gate reference](../reference/gate.md#after-merge-proof-and-the-green-pointer).
 
-17. Landing velocity: a landing tier that runs before the trunk moves and a rolling tier that runs
+16. Landing velocity: a landing tier that runs before the trunk moves and a rolling tier that runs
     on the trunk, built in shadow first. It has no design document; the gate it would change is
     described in [the gate reference](../reference/gate.md).
 
-18. [A failure is diagnosed, not waited out](../design/tillr-judge-and-lifecycle.md#424-diagnosing-a-repeated-failure-the-unbuilt-mechanism): a
+17. [A failure is diagnosed, not waited out](../design/tillr-judge-and-lifecycle.md#424-diagnosing-a-repeated-failure-the-unbuilt-mechanism): a
     failure is fingerprinted from its own text, and a deterministic one blocks its items on one
     diagnosis ticket. After landing velocity because it reads that tier's results.
 
-19. [The trunk fixer's gate](../reference/gate.md#the-trunk-fixers-gate): the fixer gets the gate any candidate
+18. [The trunk fixer's gate](../reference/gate.md#the-trunk-fixers-gate): the fixer gets the gate any candidate
     gets plus the checks it names. Its fork-release reporting leaves with entry 4.
 
 - **Bringing the fast gate back under its forty-second median**
@@ -277,6 +271,11 @@ Third by rule 2: each of these is a place where a red check costs more than the 
   and `tillr-drain/internal/liverun` lease/bisection) and Tasks `lp5` through `lp7` are unblocked
   after [`OQ-LP1`](../design/tillr-owed-live-proof.md#OQ-LP1)–[`OQ-LP3`](../design/tillr-owed-live-proof.md#OQ-LP3)
   were pruned under the open-question gate.
+
+- **Test-runner adapters: keeping the gate generic while supporting Go, Node, Rust, and Python**
+  ([design](../design/test-runner-adapters.md)). Settled under
+  [`OQ-TRA1`](../design/test-runner-adapters.md#OQ-TRA1)–[`OQ-TRA3`](../design/test-runner-adapters.md#OQ-TRA3)
+  (zero open questions).
 
 - **A passing verifier judgment survives a clean loop rebase onto a newer trunk**
   ([design](../design/tillr-verifier-judgment-across-rebase.md),

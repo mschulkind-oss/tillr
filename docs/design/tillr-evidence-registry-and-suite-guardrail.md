@@ -15,7 +15,7 @@ related:
   - ./tillr-diff-review.md
   - ./tillr-judge-and-lifecycle.md
   - ./tillr-per-step-question-holds.md
-  - ./trunk-proof-per-test-flaky-judgment.md
+  - ../reference/trunk-proof-per-test-flaky-judgment.md
 vantage:
   status-chip: true
 ---
@@ -161,7 +161,7 @@ Before a runner trusts or publishes a check entry:
 
 A pass and a failure for one fingerprint is a contradiction. The owner's ruling ([`OQ-ER3`](#OQ-ER3)): "The correct move for a flaky test is disable it, file an item to fix it, and don't let it block anything. It is not considered green, but it also doesn't let you block other things."
 
-The rule and its mechanism are stated once, in [the gate reference](../reference/gate.md#a-contradicted-check-is-disabled), and implemented in [`tools/tillr-gate/enable.go`](../../tools/tillr-gate/enable.go) (while individual Go tests that fail in the trunk proof are disabled per test in the tracked list under [`trunk-proof-per-test-flaky-judgment.md`](./trunk-proof-per-test-flaky-judgment.md)). Under the registry, whole-check contradiction reads:
+The rule and its mechanism are stated once, in [the gate reference](../reference/gate.md#a-contradicted-check-is-disabled), and implemented in [`tools/tillr-gate/enable.go`](../../tools/tillr-gate/enable.go) (while individual Go tests that fail in the trunk proof are disabled per test in the tracked list under [`trunk-proof-per-test-flaky-judgment.md`](../reference/trunk-proof-per-test-flaky-judgment.md)). Under the registry, whole-check contradiction reads:
 
 - **A contradiction disables the check.** No runner reuses the pass, and none runs the check for a verdict. Its result is `disabled`, which is never reported as passed, refuses no landing and does not turn the trunk red. The check stays disabled until its repair lands. A tombstone beside a pass is a forced re-run, not a contradiction.
 - **Both records are kept**, with their runs, times and logs, and the runner emits an event naming the check, the fingerprint, the failing case and both logs.

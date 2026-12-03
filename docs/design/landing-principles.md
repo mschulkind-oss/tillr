@@ -422,9 +422,9 @@ hand action.
 
 ## 17. Disable a flaky check, file its repair, and count it neither green nor blocking
 
-Under the owner's 2026-11-28 rulings ([`OQ-TPF1`](./trunk-proof-per-test-flaky-judgment.md#OQ-TPF1),
-[`OQ-TPF2`](./trunk-proof-per-test-flaky-judgment.md#OQ-TPF2),
-[`OQ-TPF3`](./trunk-proof-per-test-flaky-judgment.md#OQ-TPF3), amending `D-GR21` of 2026-11-21 in
+Under the owner's 2026-11-28 rulings ([`OQ-TPF1`](../reference/trunk-proof-per-test-flaky-judgment.md#OQ-TPF1),
+[`OQ-TPF2`](../reference/trunk-proof-per-test-flaky-judgment.md#OQ-TPF2),
+[`OQ-TPF3`](../reference/trunk-proof-per-test-flaky-judgment.md#OQ-TPF3), amending `D-GR21` of 2026-11-21 in
 [the gate reference](../reference/gate.md#a-contradicted-check-is-disabled)), a test that fails
 once in the trunk proof is disabled at once — no contradiction and no rerun is needed (`"say any
 failed test on the trunk gets disbaled always withot any rerun, and sent to a generic
@@ -454,7 +454,7 @@ of `go-test-tillr-drain` on `50e065bc`, disabled nothing, and stalled `refs/till
   (`TestDisabledCheckExcludedFromPassAndFailCountsAndListedAsDisabled`).
 - **Tracked disabled list and exclusion.** Disabled leaf Go test selectors
   (`go-test:<module>:<pkg>:<Parent>/<Sub>`, widening to `<Parent>` only when `<Parent>` fails
-  outside subtests; [`OQ-TPF2`](./trunk-proof-per-test-flaky-judgment.md#OQ-TPF2) option A) and whole check ids live in `[gate] disabled_tests`
+  outside subtests; [`OQ-TPF2`](../reference/trunk-proof-per-test-flaky-judgment.md#OQ-TPF2) option A) and whole check ids live in `[gate] disabled_tests`
   ([`tools/gate/disabled-tests.json`](../../tools/gate/disabled-tests.json) here;
   [`disabledtests.go`](../../tools/tillr/disabledtests/disabledtests.go)), validated by
   [`tools/gate/checks/disabled-tests.json`](../../tools/gate/checks/disabled-tests.json).
