@@ -2399,9 +2399,14 @@ func TestDocumentsDesignWorkflowPromptsRequireRoadmapLinkWithoutPriority(t *test
 			}
 			found = true
 			lower := strings.ToLower(s.Prompt)
-			for _, want := range []string{"roadmap", "same change", "active section", "never place a design in the roadmap's icebox"} {
+			for _, want := range []string{"do not edit", "docs/tillr/roadmap.md", "never place a design in the roadmap's icebox"} {
 				if !strings.Contains(lower, want) {
 					t.Errorf("%s stage %s prompt missing %q: %s", tc.file, tc.stageID, want, s.Prompt)
+				}
+			}
+			for _, forbid := range []string{"add a link to the design from the appropriate active section of a tracked roadmap in the same change"} {
+				if strings.Contains(lower, forbid) {
+					t.Errorf("%s stage %s prompt still requires direct roadmap edit %q: %s", tc.file, tc.stageID, forbid, s.Prompt)
 				}
 			}
 		}
