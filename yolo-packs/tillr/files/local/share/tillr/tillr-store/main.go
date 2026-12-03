@@ -17,11 +17,23 @@ import (
 	"path/filepath"
 	"time"
 
-	// Each utility owns its schema registration. Link all owners here so init
-	// creates the whole store without asking any read face to migrate it.
-	_ "github.com/mschulkind-oss/tillr-drain/drain"
+	// Each utility owns its schema registration, in a leaf schema package. Link all four
+	// here so init creates the whole store without asking any read face to migrate it, and
+	// without linking the drain loop or the landing transaction: an edit to either must not
+	// select this module's tests.
+	_ "github.com/mschulkind-oss/tillr-drain/schema"
+	_ "github.com/mschulkind-oss/tillr-item/schema"
+	_ "github.com/mschulkind-oss/tillr-land/schema"
+	_ "github.com/mschulkind-oss/tillr-run/schema"
+
+	// The watch tables were linked through the drain loop before the schema leaves; link
+	// them directly so init output is unchanged.
+	_ "github.com/mschulkind-oss/tillr/watch"
+
+	// item and run also register the record→row mappings `seed` materializes through
+	// (tools/tillr/store/fixture.go), which cannot live in a schema-only package because
+	// they call item.Apply and run.Apply.
 	_ "github.com/mschulkind-oss/tillr-item/item"
-	_ "github.com/mschulkind-oss/tillr-land/land"
 	_ "github.com/mschulkind-oss/tillr-run/run"
 
 	"github.com/mschulkind-oss/tillr-store/trials"
@@ -42,6 +54,17 @@ const version = "0.1.0"
 // main flushes the SQLite trace on every route out of the process: before os.Exit,
 // which skips defers, and through the deferred call when a panic unwinds this
 // goroutine. Tracing off, each flush is one atomic load.
+// init registers the one index drain's read faces rely on over run's table. It lives here
+// rather than in the run leaf because a store whose runs table predates a column must stay
+// migratable, and here rather than only in the drain loop so init output keeps the index.
+func init() {
+	if err := store.RegisterDDL("run-indexes", `
+CREATE INDEX IF NOT EXISTS runs_item_started ON runs (item_id, started_at);
+`); err != nil {
+		panic(err)
+	}
+}
+
 func main() {
 	defer store.FlushSQLiteTraceAtExit()
 	code, ran := trials.MaybeRole() // a trial writer, worker or reader runs its role

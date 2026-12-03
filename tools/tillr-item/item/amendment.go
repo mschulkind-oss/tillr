@@ -966,33 +966,4 @@ func init() {
 			panic(err)
 		}
 	}
-	if err := store.RegisterDDL("request-rewrite-calls", `CREATE TABLE IF NOT EXISTS request_rewrite_calls (
- call_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, caller TEXT NOT NULL, flaws_json TEXT NOT NULL,
- evidence TEXT NOT NULL, status TEXT NOT NULL, design_run_id TEXT NOT NULL DEFAULT '',
- amendment_id TEXT NOT NULL DEFAULT '', no_change_reason TEXT NOT NULL DEFAULT '',
- created_at TEXT NOT NULL, answered_at TEXT NOT NULL DEFAULT ''
- );
- CREATE INDEX IF NOT EXISTS request_rewrite_calls_item ON request_rewrite_calls(item_id, status);`); err != nil {
-		panic(err)
-	}
-	if err := store.RegisterDDL("request-amendments", `CREATE TABLE IF NOT EXISTS request_amendments (
- amendment_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, seq INTEGER NOT NULL, design_run_id TEXT NOT NULL,
- call_ids_json TEXT NOT NULL, statement_json TEXT NOT NULL, content_hash TEXT NOT NULL, created_at TEXT NOT NULL,
- UNIQUE(item_id, content_hash)
- );`); err != nil {
-		panic(err)
-	}
-	if err := store.RegisterDDL("request-criterion-replacements", `CREATE TABLE IF NOT EXISTS request_criterion_replacements (
- amendment_id TEXT NOT NULL, item_id TEXT NOT NULL, criterion_id TEXT NOT NULL, action TEXT NOT NULL,
- old_text TEXT NOT NULL, new_text TEXT NOT NULL DEFAULT '', followup_id TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL,
- PRIMARY KEY(amendment_id, criterion_id)
- );`); err != nil {
-		panic(err)
-	}
-	if err := store.RegisterDDL("request-filing-reads", `CREATE TABLE IF NOT EXISTS request_filing_reads (
- item_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, clean INTEGER NOT NULL,
- call_id TEXT NOT NULL DEFAULT '', read_at TEXT NOT NULL
- );`); err != nil {
-		panic(err)
-	}
 }

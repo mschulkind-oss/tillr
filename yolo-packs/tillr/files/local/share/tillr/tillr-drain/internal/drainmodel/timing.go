@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-drain/schema/ddl"
 	"strings"
 	"time"
 
@@ -91,27 +92,7 @@ func (t PassTiming) IsOverBudget() bool {
 // claim a transition that did not happen (the same reason plan asserts none). It is written
 // by the loop and read by the board, which is what makes "the gate got slower" a number with
 // a date instead of an impression.
-const PassDDL = `
-CREATE TABLE IF NOT EXISTS drain_passes (
-  tick_id          TEXT PRIMARY KEY,
-  started_at       INTEGER NOT NULL,
-  claim_ms         INTEGER,
-  stage_ms         INTEGER NOT NULL,
-  dispatch_ms      INTEGER NOT NULL,
-  gate_ms          INTEGER NOT NULL,
-  gate_max_ms      INTEGER NOT NULL DEFAULT 0,
-  land_ms          INTEGER NOT NULL,
-  gate_budget_ms   INTEGER NOT NULL,
-  gate_over_budget INTEGER NOT NULL,
-  ended_at         INTEGER,
-  decision_counts  TEXT,
-  applied_count    INTEGER,
-  gate_count       INTEGER,
-  runner_gate_count INTEGER NOT NULL DEFAULT 0,
-  runner_gate_ms    INTEGER NOT NULL DEFAULT 0,
-  runner_land_ms    INTEGER NOT NULL DEFAULT 0
-);
-`
+const PassDDL = ddl.PassDDL
 
 // legacyPassMigrationDDL retains the old table only as a migration source.
 // The store inserts its schema version after adding registered columns. A BEFORE
@@ -127,21 +108,7 @@ CREATE TABLE IF NOT EXISTS drain_passes (
 // would have made every other program's schema look stale, and opens would have gone on
 // taking the write lock to migrate. Dropping a trigger that is already gone changes
 // nothing.
-var LegacyPassMigrationDDL = strings.Replace(PassDDL, "drain_passes", "drain_ticks", 1) + `
-DROP TRIGGER IF EXISTS drain_copy_legacy_passes;
-DROP TRIGGER IF EXISTS drain_copy_legacy_runner_passes;
-CREATE TRIGGER IF NOT EXISTS drain_copy_legacy_claim_passes
-BEFORE INSERT ON schema_migrations BEGIN
- INSERT OR IGNORE INTO drain_passes
- (tick_id, started_at, claim_ms, stage_ms, dispatch_ms, gate_ms, land_ms,
-  gate_budget_ms, gate_over_budget, ended_at, decision_counts, applied_count, gate_count,
-  runner_gate_count, runner_gate_ms, runner_land_ms)
- SELECT tick_id, started_at, claim_ms, stage_ms, dispatch_ms, gate_ms, land_ms,
- gate_budget_ms, gate_over_budget, ended_at, decision_counts, applied_count, gate_count,
- runner_gate_count, runner_gate_ms, runner_land_ms
- FROM drain_ticks;
-END;
-`
+var LegacyPassMigrationDDL = ddl.LegacyPassMigrationDDL
 
 // recordPassTiming writes phases under their correlation identity. Legacy tick
 // measurements replace their row; independent loop examinations add measurements

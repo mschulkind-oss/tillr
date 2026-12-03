@@ -49,19 +49,6 @@ type CommentBatch struct {
 }
 
 func init() {
-	if err := store.RegisterDDL("item-comments", `CREATE TABLE IF NOT EXISTS comment_batches (
- item_id TEXT PRIMARY KEY REFERENCES items(item_id), document TEXT NOT NULL, batch TEXT NOT NULL
- );
- CREATE TABLE IF NOT EXISTS comment_taken (
- document TEXT NOT NULL, comment_id TEXT NOT NULL, turns INTEGER NOT NULL, changed REAL NOT NULL,
- PRIMARY KEY(document,comment_id,turns,changed));
- CREATE TABLE IF NOT EXISTS comment_intake (
- id INTEGER PRIMARY KEY CHECK(id=1), first_intake TEXT NOT NULL, last_answer TEXT NOT NULL DEFAULT '', unavailable INTEGER NOT NULL DEFAULT 0);
- CREATE TABLE IF NOT EXISTS comment_intake_documents (
- document TEXT PRIMARY KEY, older INTEGER NOT NULL DEFAULT 0);
- `); err != nil {
-		panic(err)
-	}
 }
 
 func IsCommentItem(id string) bool { return docshare.IsCommentItem(id) }

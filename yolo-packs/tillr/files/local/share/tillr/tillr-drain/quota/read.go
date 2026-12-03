@@ -3,6 +3,7 @@ package quota
 
 import (
 	"encoding/json"
+	"github.com/mschulkind-oss/tillr-drain/schema/ddl"
 	"github.com/mschulkind-oss/tillr/store"
 	"strings"
 	"time"
@@ -10,14 +11,7 @@ import (
 
 const ProbeInterval = time.Minute
 
-const DDL = `CREATE TABLE IF NOT EXISTS backend_quota (
- backend TEXT PRIMARY KEY, command TEXT NOT NULL, observed_at INTEGER NOT NULL,
- reserve REAL NOT NULL, windows TEXT NOT NULL, error TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS backend_quota_readings (
- seq INTEGER PRIMARY KEY, backend TEXT NOT NULL, command TEXT NOT NULL,
- observed_at INTEGER NOT NULL, reserve REAL NOT NULL, windows TEXT NOT NULL, error TEXT NOT NULL
-);`
+const DDL = ddl.QuotaDDL
 
 // QuotaWindow is a fraction used and an absolute reset reported by the backend.
 type QuotaWindow struct {

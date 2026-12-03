@@ -430,16 +430,4 @@ func readAppliedChecklists(r *store.Reader, itemID string) ([]AppliedChecklist, 
 }
 
 func init() {
-	if err := store.RegisterDDL("item-checklist-criteria", `CREATE TABLE IF NOT EXISTS item_checklist_criteria (
- item_id TEXT NOT NULL REFERENCES items(item_id),
- criterion_id TEXT NOT NULL,
- checklist_name TEXT NOT NULL,
- checklist_sha256 TEXT NOT NULL,
- step_index INTEGER NOT NULL,
- step_id TEXT NOT NULL DEFAULT '',
- PRIMARY KEY (item_id, criterion_id),
- FOREIGN KEY (item_id, criterion_id) REFERENCES item_criteria(item_id, criterion_id) ON DELETE CASCADE
-);`); err != nil {
-		panic(err)
-	}
 }

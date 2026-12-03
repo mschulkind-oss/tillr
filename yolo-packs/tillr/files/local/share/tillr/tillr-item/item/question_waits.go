@@ -41,36 +41,6 @@ func init() {
 	if err := event.Register(QuestionWaitKind, Utility); err != nil {
 		panic(err)
 	}
-	if err := store.RegisterDDL("item-question-waits", `CREATE TABLE IF NOT EXISTS item_question_waits (
-		item_id TEXT NOT NULL,
-		ref_key TEXT NOT NULL,
-		doc_path TEXT NOT NULL,
-		question_id TEXT NOT NULL DEFAULT '',
-		heading_slug TEXT NOT NULL DEFAULT '',
-		quoted_question TEXT NOT NULL DEFAULT '',
-		section_sha256 TEXT NOT NULL DEFAULT '',
-		reason TEXT NOT NULL DEFAULT '',
-		source TEXT NOT NULL DEFAULT 'plan',
-		PRIMARY KEY (item_id, ref_key)
-	)`); err != nil {
-		panic(err)
-	}
-	if err := store.RegisterDDL("item-question-overrides", `CREATE TABLE IF NOT EXISTS item_question_overrides (
-		item_id TEXT NOT NULL,
-		ref_key TEXT NOT NULL,
-		op TEXT NOT NULL CHECK (op IN ('add', 'drop')),
-		doc_path TEXT NOT NULL DEFAULT '',
-		question_id TEXT NOT NULL DEFAULT '',
-		heading_slug TEXT NOT NULL DEFAULT '',
-		quoted_question TEXT NOT NULL DEFAULT '',
-		section_sha256 TEXT NOT NULL DEFAULT '',
-		reason TEXT NOT NULL DEFAULT '',
-		actor TEXT NOT NULL DEFAULT '',
-		created_at TEXT NOT NULL DEFAULT '',
-		PRIMARY KEY (item_id, ref_key)
-	)`); err != nil {
-		panic(err)
-	}
 }
 
 // QuestionRef is one question an item waits on. QuestionID is empty for an unmarked prose

@@ -37,29 +37,6 @@ var validHoldCauses = []string{
 	HoldCauseBackendWindow,
 }
 
-// HoldsDDL creates the holds table for the Hold state machine.
-const HoldsDDL = `CREATE TABLE IF NOT EXISTS holds (
-  hold_id               TEXT PRIMARY KEY,
-  item_id               TEXT NOT NULL,
-  state                 TEXT NOT NULL DEFAULT 'active',
-  generation            INTEGER NOT NULL DEFAULT 1,
-  cause                 TEXT NOT NULL,
-  authorized_mover      TEXT NOT NULL,
-  release_predicate     TEXT NOT NULL DEFAULT '',
-  release_after_attempt INTEGER NOT NULL DEFAULT 0,
-  release_tip_sha       TEXT NOT NULL DEFAULT '',
-  input_digest          TEXT NOT NULL DEFAULT '',
-  created_at            INTEGER NOT NULL,
-  updated_at            INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS holds_item_state ON holds (item_id, state);`
-
-func init() {
-	if err := store.RegisterDDL("item-holds", HoldsDDL); err != nil {
-		panic(err)
-	}
-}
-
 // DeclaredHoldMachine returns the state machine governing holds.
 func DeclaredHoldMachine() statemachine.Declaration {
 	return statemachine.Declaration{

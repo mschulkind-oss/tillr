@@ -391,14 +391,4 @@ func init() {
 			panic(err)
 		}
 	}
-	if err := store.RegisterDDL("request-left-undone", `CREATE TABLE IF NOT EXISTS request_left_undone (
- entry_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, run_id TEXT NOT NULL, head_sha TEXT NOT NULL,
- seq INTEGER NOT NULL, quote TEXT NOT NULL DEFAULT '', criterion_id TEXT NOT NULL DEFAULT '',
- reason TEXT NOT NULL, evidence TEXT NOT NULL, status TEXT NOT NULL,
- design_run_id TEXT NOT NULL DEFAULT '', amendment_id TEXT NOT NULL DEFAULT '',
- answer_note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, answered_at TEXT NOT NULL DEFAULT ''
- );
- CREATE INDEX IF NOT EXISTS request_left_undone_item ON request_left_undone(item_id, status);`); err != nil {
-		panic(err)
-	}
 }

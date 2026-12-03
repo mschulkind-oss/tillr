@@ -408,6 +408,11 @@ func missingGoReads(reads []string, root string) map[string][]string {
 			if p == r || (strings.HasSuffix(r, "/") && strings.HasPrefix(p, r)) {
 				return true
 			}
+			// A dependency whose go.mod is read by exact path is a narrowed read: the
+			// declaration names the dependency's packages itself instead of the whole module.
+			if r == p+"go.mod" {
+				return true
+			}
 		}
 		return false
 	}
@@ -456,6 +461,9 @@ func TestTreeDeclarationReadingGoModuleReadsInRepoDependencies(t *testing.T) {
 	}
 	if m2 := missingGoReads([]string{"tools/app/", "tools/lib/"}, fixture); len(m2) != 0 {
 		t.Fatalf("expected empty, got %v", m2)
+	}
+	if m3 := missingGoReads([]string{"tools/app/", "tools/lib/pkg/", "tools/lib/go.mod"}, fixture); len(m3) != 0 {
+		t.Fatalf("a dependency narrowed to exact paths plus its go.mod is covered, got %v", m3)
 	}
 
 	root, _ := loadTestContext(t)

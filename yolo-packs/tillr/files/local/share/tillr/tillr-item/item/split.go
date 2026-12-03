@@ -1687,54 +1687,7 @@ func init() {
 			panic(err)
 		}
 	}
-	if err := store.RegisterDDL("item-splits", `CREATE TABLE IF NOT EXISTS item_splits (
-		parent_id TEXT PRIMARY KEY REFERENCES items(item_id), statement BLOB NOT NULL
-	)`); err != nil {
-		panic(err)
-	}
-	if err := store.RegisterDDL("item-split-gaps", `CREATE TABLE IF NOT EXISTS item_split_gaps (
-		gap_id TEXT PRIMARY KEY,
-		parent_id TEXT NOT NULL REFERENCES items(item_id),
-		from_part_id TEXT NOT NULL REFERENCES items(item_id),
-		from_part_label TEXT NOT NULL,
-		sibling_id TEXT NOT NULL REFERENCES items(item_id),
-		sibling_label TEXT NOT NULL,
-		case_text TEXT NOT NULL,
-		paths TEXT NOT NULL,
-		evidence TEXT NOT NULL,
-		evaluated_head TEXT NOT NULL,
-		actor TEXT NOT NULL,
-		recorded_at INTEGER NOT NULL
-	);
-	CREATE INDEX IF NOT EXISTS item_split_gaps_parent ON item_split_gaps(parent_id, recorded_at, gap_id);
-	CREATE INDEX IF NOT EXISTS item_split_gaps_sibling ON item_split_gaps(sibling_id, recorded_at, gap_id);`); err != nil {
-		panic(err)
-	}
 	if err := event.Register(SplitGapKind, Utility); err != nil {
-		panic(err)
-	}
-	if err := store.RegisterDDL("item-split-calls", `CREATE TABLE IF NOT EXISTS split_calls (
-		call_id INTEGER PRIMARY KEY AUTOINCREMENT,
-		item_id TEXT NOT NULL REFERENCES items(item_id),
-		caller TEXT NOT NULL,
-		run_id TEXT NOT NULL,
-		donor_ref TEXT NOT NULL DEFAULT '',
-		donor_sha TEXT NOT NULL DEFAULT '',
-		base_sha TEXT NOT NULL DEFAULT '',
-		signals BLOB NOT NULL,
-		status TEXT NOT NULL,
-		design_run_id TEXT NOT NULL DEFAULT '',
-		amendment_id TEXT NOT NULL DEFAULT '',
-		no_split_reason TEXT NOT NULL DEFAULT '',
-		last_rejection_reason TEXT NOT NULL DEFAULT '',
-		created_at TEXT NOT NULL,
-		answered_at TEXT NOT NULL DEFAULT ''
-	);
-	CREATE INDEX IF NOT EXISTS split_calls_item_status_idx ON split_calls(item_id, status);
-	CREATE INDEX IF NOT EXISTS split_calls_donor_idx ON split_calls(donor_ref) WHERE donor_ref != '';`); err != nil {
-		panic(err)
-	}
-	if err := store.RegisterColumn("item-split-calls", "split_calls", "amendment_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		panic(err)
 	}
 }

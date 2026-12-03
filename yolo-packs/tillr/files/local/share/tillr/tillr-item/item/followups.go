@@ -1251,39 +1251,4 @@ func init() {
 			panic(err)
 		}
 	}
-	if err := store.RegisterDDL("item-followups", `CREATE TABLE IF NOT EXISTS item_followups (
-		followup_link_id TEXT PRIMARY KEY,
-		source_item_id   TEXT NOT NULL REFERENCES items(item_id),
-		source_run_id    TEXT NOT NULL,
-		origin_kind      TEXT NOT NULL DEFAULT 'worker-outside-work',
-		mode             TEXT NOT NULL DEFAULT 'continue',
-		block_reason     TEXT NOT NULL DEFAULT '',
-		saved_ref        TEXT NOT NULL DEFAULT '',
-		entry_seq        INTEGER NOT NULL DEFAULT 0,
-		entry_hash       TEXT NOT NULL,
-		title            TEXT NOT NULL,
-		words            BLOB NOT NULL,
-		criteria_json    TEXT NOT NULL DEFAULT '[]',
-		paths_json       TEXT NOT NULL DEFAULT '[]',
-		seat             TEXT NOT NULL DEFAULT 'build',
-		dedup_key        TEXT NOT NULL DEFAULT '',
-		disposition      TEXT NOT NULL,
-		target_item_id   TEXT REFERENCES items(item_id),
-		triage_run_id    TEXT NOT NULL DEFAULT '',
-		limit_scope      TEXT NOT NULL DEFAULT '',
-		limit_value      INTEGER NOT NULL DEFAULT 0,
-		decided_by       TEXT NOT NULL DEFAULT '',
-		decided_reason   TEXT NOT NULL DEFAULT '',
-		created_at       TEXT NOT NULL,
-		updated_at       TEXT NOT NULL,
-		UNIQUE(source_run_id, origin_kind, entry_hash)
-	);
-	CREATE INDEX IF NOT EXISTS idx_item_followups_source ON item_followups(source_item_id, created_at, entry_seq);
-	CREATE INDEX IF NOT EXISTS idx_item_followups_target ON item_followups(target_item_id) WHERE target_item_id IS NOT NULL;
-	CREATE INDEX IF NOT EXISTS idx_item_followups_pending_triage ON item_followups(disposition, source_item_id) WHERE disposition = 'pending-triage';`); err != nil {
-		panic(err)
-	}
-	if err := store.RegisterColumn("item-followups", "item_followups", "triage_run_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		panic(err)
-	}
 }

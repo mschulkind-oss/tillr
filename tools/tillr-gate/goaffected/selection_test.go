@@ -527,6 +527,16 @@ func TestSelectionRules(t *testing.T) {
 		}},
 		{"tools/gate/checks/go-build.py", []string{"github.com/mschulkind-oss/tillr-gate"}},
 	}
+	// A read the edges file narrows with read_tests selects only the declared tests, so the
+	// unscoped assertion below does not apply to the packages named here.
+	narrowedReads := map[string][]string{
+		"config/tillr/backend-policy.json": {"github.com/mschulkind-oss/tillr-drain"},
+		"tools/gate/checks/go-build.py":    {"github.com/mschulkind-oss/tillr-gate"},
+		"tools/tillr-run/backends/pi/extract-report": {
+			"github.com/mschulkind-oss/tillr-run",
+			"github.com/mschulkind-oss/tillr-run/run",
+		},
+	}
 	for _, rc := range readCases {
 		sel, err := goaffected.SelectAffectedPackages(root, []string{rc.changed}, nil, rootGraph, nil)
 		if err != nil {
@@ -552,7 +562,7 @@ func TestSelectionRules(t *testing.T) {
 			}
 		}
 		for _, item := range sel.Selected {
-			if slices.Contains(preMergeExpected, item.ImportPath) && item.SelectedTests != nil {
+			if slices.Contains(preMergeExpected, item.ImportPath) && !slices.Contains(narrowedReads[rc.changed], item.ImportPath) && item.SelectedTests != nil {
 				t.Fatalf("unscoped read %s narrowed %+v", rc.changed, item)
 			}
 		}
@@ -755,8 +765,10 @@ func TestSelectionRules(t *testing.T) {
 		t.Fatalf("SelectAffectedPackages(selUnscoped): %v", err)
 	}
 	byPkg = byImportPath(selUnscoped)
-	if byPkg["github.com/mschulkind-oss/tillr-drain"].SelectedTests != nil || byPkg[drainPkg].SelectedTests != nil {
-		t.Fatalf("selUnscoped drain should not be narrowed: %+v", byPkg)
+	// The edges file narrows the backend-policy read for the drain root package, so the root is
+	// selected with its declared tests; the drain subpackage stays unscoped.
+	if byPkg["github.com/mschulkind-oss/tillr-drain"].SelectedTests == nil || byPkg[drainPkg].SelectedTests != nil {
+		t.Fatalf("selUnscoped drain root should be narrowed and the subpackage unscoped: %+v", byPkg)
 	}
 	if !reflect.DeepEqual(byPkg[gatePkg].SelectedTests, gateReaders) {
 		t.Fatalf("selUnscoped gate: %+v", byPkg[gatePkg])

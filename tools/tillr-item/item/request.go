@@ -627,21 +627,4 @@ func RequestSeatExplicit(r *store.Reader, itemID string) (bool, error) {
 // a non-unique index on words_hash lets edited or re-filed open items keep their IDs without
 // colliding with earlier or closed requests (OQ-RA2, §6.6).
 func init() {
-	if err := store.RegisterDDL("request-words", `CREATE TABLE IF NOT EXISTS request_words (
- item_id TEXT PRIMARY KEY REFERENCES items(item_id), words_hash TEXT NOT NULL,
- words BLOB NOT NULL, input_hash TEXT NOT NULL,
- filed_by TEXT NOT NULL DEFAULT '', dedup_key TEXT NOT NULL DEFAULT ''
- );
- CREATE INDEX IF NOT EXISTS request_words_hash ON request_words(words_hash);`); err != nil {
-		panic(err)
-	}
-	if err := store.RegisterColumn("request-words", "request_words", "filed_by", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		panic(err)
-	}
-	if err := store.RegisterColumn("request-words", "request_words", "dedup_key", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		panic(err)
-	}
-	if err := store.RegisterColumn("request-words", "request_words", "seat_explicit", "INTEGER NOT NULL DEFAULT 0"); err != nil {
-		panic(err)
-	}
 }

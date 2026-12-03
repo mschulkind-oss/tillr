@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/mschulkind-oss/tillr-drain/schema/ddl"
 	"os/exec"
 	"strings"
 
@@ -18,13 +19,7 @@ const (
 	// LostTrunkRef pins the lost trunk tip when a rewrite is detected.
 	LostTrunkRef = "refs/tillr/trunk-history/lost"
 	// TrunkHistoryDDL creates the trunk_history table.
-	TrunkHistoryDDL = `
-CREATE TABLE IF NOT EXISTS trunk_history (
- id INTEGER PRIMARY KEY CHECK (id = 1),
- observed_tip TEXT NOT NULL,
- lost_tip TEXT NOT NULL DEFAULT ''
-);
-`
+	TrunkHistoryDDL = ddl.TrunkHistoryDDL
 )
 
 // ErrTrunkRewritten is returned when landing waits on restored trunk history.

@@ -278,10 +278,4 @@ func queuePosition(r *store.Reader, kind, id string, at time.Time) (record.Envel
 // Keep intake metadata separate from the ordinary item definition, which sync and
 // placement may rewrite. The unique hash makes concurrent retries one item.
 func init() {
-	if err := store.RegisterDDL("idea-intake", `CREATE TABLE IF NOT EXISTS idea_intake (
- item_id TEXT PRIMARY KEY REFERENCES items(item_id), words_hash TEXT NOT NULL UNIQUE,
- words_size INTEGER NOT NULL, words_path TEXT NOT NULL, intake_path TEXT NOT NULL
- );`); err != nil {
-		panic(err)
-	}
 }

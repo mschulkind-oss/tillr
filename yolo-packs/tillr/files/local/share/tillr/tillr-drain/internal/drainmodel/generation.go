@@ -3,6 +3,7 @@ package drainmodel
 
 import (
 	"fmt"
+	"github.com/mschulkind-oss/tillr-drain/schema/ddl"
 
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -10,11 +11,7 @@ import (
 // generationDDL stores one ordinal per pass that applied work. Allocation is in
 // the first applied transition's transaction (including a lease reap), so empty
 // and stale passes consume none.
-const GenerationDDL = `
-CREATE TABLE IF NOT EXISTS drain_generations (
- generation INTEGER PRIMARY KEY
-);
-`
+const GenerationDDL = ddl.GenerationDDL
 
 func AllocateGeneration(tx *store.Tx) (string, error) {
 	var n int64

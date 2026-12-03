@@ -89,23 +89,6 @@ func init() {
 	if err := event.Register(EditedKind, Utility); err != nil {
 		panic(err)
 	}
-	if err := store.RegisterColumn("item", "items", "edit_revision", "INTEGER NOT NULL DEFAULT 0"); err != nil {
-		panic(err)
-	}
-	if err := store.RegisterDDL("item-edit-history", `CREATE TABLE IF NOT EXISTS item_edit_history (
-  edit_id TEXT PRIMARY KEY,
-  item_id TEXT NOT NULL REFERENCES items(item_id),
-  revision INTEGER NOT NULL,
-  edited_by TEXT NOT NULL,
-  reason TEXT NOT NULL DEFAULT '',
-  edited_at TEXT NOT NULL,
-  before_json TEXT NOT NULL,
-  after_json TEXT NOT NULL,
-  wording_changed INTEGER NOT NULL DEFAULT 0
-);
-CREATE INDEX IF NOT EXISTS item_edit_history_item ON item_edit_history(item_id, revision DESC);`); err != nil {
-		panic(err)
-	}
 }
 
 // ensureRequestWordsNonUnique migrates legacy request_words tables that still carry a

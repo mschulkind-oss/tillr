@@ -4,6 +4,7 @@ package storelog
 import (
 	"database/sql"
 	"errors"
+	"github.com/mschulkind-oss/tillr-drain/schema/ddl"
 	"strings"
 	"time"
 
@@ -12,89 +13,7 @@ import (
 )
 
 // DispatchDDL is drain's core dispatches, seat, workflow selection, and node tables.
-const DispatchDDL = `
-CREATE TABLE IF NOT EXISTS dispatches (
-  decision_id   TEXT PRIMARY KEY,
-  item_id       TEXT NOT NULL,
-  lane_id       TEXT,
-  run_id        TEXT,
-  action        TEXT NOT NULL,
-  reason        TEXT NOT NULL,
-  dispatched_at INTEGER NOT NULL,
-  deferred_by   TEXT,
-  seat          TEXT,
-  pass_id       TEXT,
-  backend       TEXT
-);
-CREATE INDEX IF NOT EXISTS dispatches_item ON dispatches (item_id);
-CREATE TABLE IF NOT EXISTS seat_dispatches (
-  ordinal INTEGER PRIMARY KEY AUTOINCREMENT,
-  run_id TEXT NOT NULL UNIQUE,
-  seat TEXT NOT NULL,
-  backend TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS seat_dispatches_counts ON seat_dispatches(seat, backend);
-CREATE INDEX IF NOT EXISTS seat_dispatches_order ON seat_dispatches(seat, ordinal);
-CREATE TABLE IF NOT EXISTS seat_waiting_choices (
-  run_id TEXT PRIMARY KEY,
-  seat TEXT NOT NULL,
-  backend TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS workflow_selections (
- item_id TEXT PRIMARY KEY,
- workflow TEXT NOT NULL,
- source TEXT NOT NULL,
- graph TEXT NOT NULL,
- judge_graph TEXT NOT NULL DEFAULT '',
- judge_attempt INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS node_runs (
- item_id TEXT NOT NULL,
- attempt INTEGER NOT NULL,
- node_id TEXT NOT NULL,
- run_id TEXT NOT NULL UNIQUE,
- outcome TEXT NOT NULL,
- seat TEXT,
- model TEXT,
- quick_way INTEGER NOT NULL DEFAULT 0,
- PRIMARY KEY(item_id,attempt,node_id)
-);
-CREATE TABLE IF NOT EXISTS node_artifacts (
- item_id TEXT NOT NULL,
- attempt INTEGER NOT NULL,
- node_id TEXT NOT NULL,
- run_id TEXT NOT NULL,
- name TEXT NOT NULL,
- type TEXT NOT NULL,
- sha256 TEXT NOT NULL,
- location TEXT NOT NULL,
- PRIMARY KEY(item_id,attempt,node_id,name)
-);
-CREATE TABLE IF NOT EXISTS node_endings (
- item_id TEXT NOT NULL,
- attempt INTEGER NOT NULL,
- node_id TEXT NOT NULL,
- run_id TEXT NOT NULL,
- node_kind TEXT NOT NULL,
- cause TEXT NOT NULL,
- next_actor TEXT NOT NULL DEFAULT '',
- evidence TEXT NOT NULL DEFAULT '',
- source TEXT NOT NULL DEFAULT '',
- recorded_at INTEGER NOT NULL,
- PRIMARY KEY(item_id,attempt,node_id)
-);
-CREATE TABLE IF NOT EXISTS node_exceptions (
- id INTEGER PRIMARY KEY AUTOINCREMENT,
- item_id TEXT NOT NULL,
- attempt INTEGER NOT NULL,
- node_id TEXT NOT NULL,
- run_id TEXT NOT NULL,
- kind TEXT NOT NULL,
- observation TEXT NOT NULL,
- recorded_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS node_exceptions_node ON node_exceptions (item_id, attempt, node_id);
-`
+const DispatchDDL = ddl.DispatchDDL
 
 // DecisionCollisionError is a decision whose id the store already holds with other columns.
 type DecisionCollisionError struct {

@@ -2,6 +2,7 @@ package storelog
 
 import (
 	"context"
+	"github.com/mschulkind-oss/tillr-drain/schema/ddl"
 
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -10,17 +11,7 @@ import (
 // PassSpendDDL is the table attributing run spend to the pass that settles it.
 // Spend belongs to the pass that settles it, but its origin remains the loop
 // that started it. One run per pass prevents a replayed settlement inflating it.
-const PassSpendDDL = `
-CREATE TABLE IF NOT EXISTS drain_pass_spend (
- pass_id TEXT NOT NULL,
- run_id TEXT NOT NULL,
- carried_over INTEGER NOT NULL,
- settled_loop TEXT NOT NULL,
- usage_tokens INTEGER,
- usage_cost_usd REAL,
- PRIMARY KEY(pass_id, run_id)
-);
-`
+const PassSpendDDL = ddl.PassSpendDDL
 
 // RecordSettlementSpend writes or refreshes the drain_pass_spend row for a settled run.
 func RecordSettlementSpend(ctx context.Context, storePath, sessionID, passID, origin string, rec run.Record) error {

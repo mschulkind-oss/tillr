@@ -6,6 +6,37 @@
       "github.com/mschulkind-oss/tillr-watch"
     ],
     "build_tests": {
+      "github.com/mschulkind-oss/tillr-item": [
+        "TestDrainCurrentPackBinaryPropagatesTillrRunBin",
+        "TestExpressItemRunsWithoutExpressDirAndPlanWhyNameItemDir",
+        "TestLoopAndExamineRefuseHeldAndExamplePolicies",
+        "TestLoopCollectsEndedItemWorktreeAndScratchWhilePreservingRunningScratch",
+        "TestLoopDefaultLaneRootKeepsExistingLanes",
+        "TestLoopDefaultLaneRootUsesItemsOnFreshCheckout",
+        "TestLoopExplicitLaneRootWinsInBothCases",
+        "TestLoopInvalidEnvOrSettingsRefusesStartup",
+        "TestLoopProfileStartLineAndWaitingStatusLine",
+        "TestLoopRunsItemInItemWorktreeWithoutStagingPoolLanes",
+        "TestLoopStartOptionsPrecedenceAndReporting",
+        "TestProfileListPrecedenceRefusalsAndValidation",
+        "TestWhyLoadsTheShippedExamplePolicyReadOnly"
+      ],
+      "github.com/mschulkind-oss/tillr-run": [
+        "TestDrainCurrentPackBinaryPropagatesTillrRunBin",
+        "TestExpressItemRunsWithoutExpressDirAndPlanWhyNameItemDir",
+        "TestLoopAndExamineRefuseHeldAndExamplePolicies",
+        "TestLoopCollectsEndedItemWorktreeAndScratchWhilePreservingRunningScratch",
+        "TestLoopDefaultLaneRootKeepsExistingLanes",
+        "TestLoopDefaultLaneRootUsesItemsOnFreshCheckout",
+        "TestLoopExplicitLaneRootWinsInBothCases",
+        "TestLoopInvalidEnvOrSettingsRefusesStartup",
+        "TestLoopProfileStartLineAndWaitingStatusLine",
+        "TestLoopRunsItemInItemWorktreeWithoutStagingPoolLanes",
+        "TestLoopStartOptionsPrecedenceAndReporting",
+        "TestLoopSupportFileAndRevisionVerification",
+        "TestProfileListPrecedenceRefusalsAndValidation",
+        "TestWhyLoadsTheShippedExamplePolicyReadOnly"
+      ],
       "github.com/mschulkind-oss/tillr-watch": [
         "TestUnsettledWatchAlertsCommandRunsWithoutRoot"
       ]
@@ -19,10 +50,17 @@
       "tools/tillr-watch/rules/"
     ],
     "read_tests": {
+      "config/tillr/backend-policy.json": [
+        "TestPolicyFaceAcceptsEveryShippedPolicy",
+        "TestWhyLoadsTheShippedExamplePolicyReadOnly"
+      ],
       "config/tillr/brief-template.md": [
         "TestRepoBriefTellsDrainWorkersToRunArchitectureTest"
       ],
       "tools/gate/go-test-edges.json": [
+        "TestArchitecture"
+      ],
+      "tools/tillr-drain/": [
         "TestArchitecture"
       ],
       "tools/tillr-drain/contract/": [
@@ -32,9 +70,6 @@
         "TestContractNameSets",
         "TestContractReaderSymbols",
         "TestContractWhyExamples"
-      ],
-      "tools/tillr-drain/": [
-        "TestArchitecture"
       ],
       "tools/tillr-watch/rules/": [
         "TestDrainRepeatedItemConflictsRuleCountsDistinctConflictIDsAcrossRetryReraise",
@@ -817,6 +852,48 @@
       "github.com/mschulkind-oss/tillr-drain",
       "github.com/mschulkind-oss/tillr-gate"
     ],
+    "build_tests": {
+      "github.com/mschulkind-oss/tillr-drain": [
+        "TestAGenuineFailingDeclaredPackageTestIsAFailure",
+        "TestDiffTouchingNoPackageSkipsPackageTests",
+        "TestFailingBuildSkipsQualityExecution",
+        "TestIncrementalCandidateTestsOnlyPackagesTouchedByCandidate",
+        "TestMiseInvalidCargoShimInDirectRunQualityIsAnError",
+        "TestMiseInvalidCargoShimInNestedNpmScriptIsAnError",
+        "TestMissingPackageTestDeclarationIsAnError",
+        "TestOfflineNpmExecCannotResolveDeclaredRunner",
+        "TestPassingBuildAndFailingQualityFailsWithoutCacheSource",
+        "TestPassingBuildAndPassingQualityWritesCacheSource",
+        "TestPiSessionSearchOfflineEndToEnd",
+        "TestPiSubagentsOfflineEndToEnd",
+        "TestQualityBoundsVitestAndGoWorkerParallelism",
+        "TestQualityChecksDoNotSeeCallerHomeOrCredentials",
+        "TestRebasedCandidateTestsOnlyPatchPackagesNotUpstreamChanges",
+        "TestTouchedPackagesRunTheirDeclaredTestsNotUntouchedPackages",
+        "TestUnavailablePackageRunnerIsAnErrorNotATestFailure",
+        "TestUnlistedForkKeepsBuildOnlyVerdictAndReportsIt"
+      ],
+      "github.com/mschulkind-oss/tillr-gate": [
+        "TestAGenuineFailingDeclaredPackageTestIsAFailure",
+        "TestDiffTouchingNoPackageSkipsPackageTests",
+        "TestFailingBuildSkipsQualityExecution",
+        "TestIncrementalCandidateTestsOnlyPackagesTouchedByCandidate",
+        "TestMiseInvalidCargoShimInDirectRunQualityIsAnError",
+        "TestMiseInvalidCargoShimInNestedNpmScriptIsAnError",
+        "TestMissingPackageTestDeclarationIsAnError",
+        "TestOfflineNpmExecCannotResolveDeclaredRunner",
+        "TestPassingBuildAndFailingQualityFailsWithoutCacheSource",
+        "TestPassingBuildAndPassingQualityWritesCacheSource",
+        "TestPiSessionSearchOfflineEndToEnd",
+        "TestPiSubagentsOfflineEndToEnd",
+        "TestQualityBoundsVitestAndGoWorkerParallelism",
+        "TestQualityChecksDoNotSeeCallerHomeOrCredentials",
+        "TestRebasedCandidateTestsOnlyPatchPackagesNotUpstreamChanges",
+        "TestTouchedPackagesRunTheirDeclaredTestsNotUntouchedPackages",
+        "TestUnavailablePackageRunnerIsAnErrorNotATestFailure",
+        "TestUnlistedForkKeepsBuildOnlyVerdictAndReportsIt"
+      ]
+    },
     "reads": []
   },
   "github.com/mschulkind-oss/tillr-drain/internal/boundary": {
@@ -836,6 +913,20 @@
       "github.com/mschulkind-oss/tillr-loop"
     ],
     "build_tests": {
+      "github.com/mschulkind-oss/tillr-drain": [
+        "TestJustTillrRestartEndToEndRecordsRequestAndQuietsAlert",
+        "TestKeeperPropagatesInstallRootToLoopAndGateAdapter",
+        "TestRestartDrainWaitsForSlowLoopExitThenBuildsAndRelaunches",
+        "TestRestartInConsumerUsesPathProgramsWithoutTillrBuild",
+        "TestRestartRebuildsFromHeadAndPreservesPolicyAndLanes",
+        "TestRestartRefusesBeforeStoppingWhenPathDoesNotResolveBuiltBinaries",
+        "TestRestartStopsSecondLoopFromAnotherBinaryPathAndPackCachedBinary",
+        "TestRestartWhenNoLoopIsRunningUsesRecordedLaunchAndSucceeds",
+        "TestStopAbsentIsNoopAndHelpDoesNotStart",
+        "TestStopLeavesAdoptedLoopAndPreventsSecondKeeper",
+        "TestStopLeavesLaunchedLoopRunning",
+        "TestWaitForKeeperPIDFileFailsFastOnImmediateExit"
+      ],
       "github.com/mschulkind-oss/tillr-loop": [
         "TestKeeperPropagatesInstallRootToLoopAndGateAdapter"
       ]
@@ -845,18 +936,74 @@
       "mise.toml",
       "tools/tillr-watch/rules/drain-unrequested-start.toml",
       "yolo-packs/tillr/programs/tillr-drain/run"
-    ]
+    ],
+    "read_tests": {
+      ".justfile": [
+        "TestJustRecipeKeepsEmptyLoopArgument",
+        "TestJustTillrRestartEndToEndRecordsRequestAndQuietsAlert",
+        "TestRestartRebuildsFromHeadAndPreservesPolicyAndLanes",
+        "TestRestartRefusesBeforeStoppingWhenPathDoesNotResolveBuiltBinaries",
+        "TestRestartStopsSecondLoopFromAnotherBinaryPathAndPackCachedBinary",
+        "TestRestartWhenNoLoopIsRunningUsesRecordedLaunchAndSucceeds",
+        "TestStopAbsentIsNoopAndHelpDoesNotStart",
+        "TestStopLeavesLaunchedLoopRunning"
+      ],
+      "mise.toml": [
+        "TestRestartRebuildsFromHeadAndPreservesPolicyAndLanes",
+        "TestRestartRefusesBeforeStoppingWhenPathDoesNotResolveBuiltBinaries",
+        "TestRestartStopsSecondLoopFromAnotherBinaryPathAndPackCachedBinary",
+        "TestRestartWhenNoLoopIsRunningUsesRecordedLaunchAndSucceeds"
+      ],
+      "tools/tillr-watch/rules/drain-unrequested-start.toml": [
+        "TestRestartDrainRecordsRequestAndQuietsAlert"
+      ],
+      "yolo-packs/tillr/programs/tillr-drain/run": [
+        "TestKeeperPropagatesInstallRootToLoopAndGateAdapter"
+      ]
+    }
   },
   "github.com/mschulkind-oss/tillr-gate": {
     "builds": [
       "github.com/mschulkind-oss/tillr-loop"
     ],
+    "build_tests": {
+      "github.com/mschulkind-oss/tillr-loop": [
+        "TestTheLoopWritesTheChangeRecordTheFaceWrites"
+      ]
+    },
     "reads": [
       "tools/gate/checks/",
       "tools/tillr-drain/",
       "tools/tillr-gate/"
     ],
     "read_tests": {
+      "tools/gate/checks/": [
+        "TestADeclarationIDCarriesNoCountAndNoAbsolutePath",
+        "TestBudgetDeclarationsPlanAndRunTheirOwnDirectory",
+        "TestChangeGateConsumerRepoWithoutGoBuild",
+        "TestChangeGateProbesInstalledRunnerBeforeOptionalFlag",
+        "TestChecksDirClassifyRepoLoader",
+        "TestChecksDirFaceAndOverrideAndRefusal",
+        "TestChecksDirReadersIgnoreUnknownSettings",
+        "TestClassifyFaceAggregateOrdersMatchPackageAndPlainChecks",
+        "TestClassifyFaceOrderedBatch",
+        "TestClassifySelectorResolutionCommitWorktreeAndPerUnitFingerprint",
+        "TestClassifyStoreContradictionDoesNotWriteStoreMarker",
+        "TestClassifyTrackedDisabledListDisablesNewTreeAndProveDisabledRunsRule4",
+        "TestDisabledTestsSettingsReaderIgnoresUnknownKeysAndTables",
+        "TestDocumentsDeclarationDelegatesTheCallerRange",
+        "TestEnableRemovesSelectorFromDisabledListAndIsIdempotent",
+        "TestEveryDeclarationIsSelectedBySomething",
+        "TestLiveCheckUnknownClassificationAndTimeoutTarget",
+        "TestLiveChecksExcludedFromNonLiveModes",
+        "TestLiveChecksFaceExecution",
+        "TestModuleSuiteSelectionInLaneGatePlan",
+        "TestPlainClassifyWithoutRepoOrStoreStaysPure",
+        "TestPlanSelectsTheGoToolSteps",
+        "TestRunSkipsWholeCheckInDisabledListAndProveDisabledRunsIt",
+        "TestStoredRecordLogRefAndLegacyRecordCompatibility",
+        "TestTreeCheckClassificationPairsAndIdentity"
+      ],
       "tools/tillr-drain/": [
         "TestClassificationScanGoSites"
       ],
@@ -902,8 +1049,33 @@
       "tools/tillr-watch/"
     ],
     "read_tests": {
-      "tools/tillr/": [
-        "TestEdgesFileHonestAndEnvRead"
+      "tools/gate/checks/": [
+        "TestCandidateGateFailsOnUndeclaredGoModule",
+        "TestCheckDeclarationsCoverSelectionInputs",
+        "TestSelectionRules"
+      ],
+      "tools/gate/go-test-edges.json": [
+        "TestBinaryWatchdogConstantsAndSampleRule",
+        "TestCLIHelperFlagsMissingEdgesEdgeDigestAndScanTests",
+        "TestCandidateGateFailsOnUndeclaredGoModule",
+        "TestCfixRegateReusesUnchangedPackageVerdicts",
+        "TestCheckDeclarationsCoverSelectionInputs",
+        "TestConcurrentRunsDoNotShareScratchAndPreserveCache",
+        "TestCrossModuleSourceScanningEdges",
+        "TestDiscoverModules",
+        "TestDrainSubpackageIsolation",
+        "TestEdgesFileHonestAndEnvRead",
+        "TestGitShimBypassAndAutoMaintenanceOff",
+        "TestGoAffectedFailsWhenTestRunsUvxEvenWithUvxOnHostPath",
+        "TestGoTmpdirInsideSlotScratchAndCleanedOnSignal",
+        "TestHeavyFailuresReplay",
+        "TestNoLeftoverProcessesAfterCheckFinishes",
+        "TestReadsEdge",
+        "TestResolveDeferredPackagesPreGateBudgetAndRepo",
+        "TestSelectionRules",
+        "TestStalledGoTestBinaryReceivesSigquitAndBusyBinaryIsNotSignalled",
+        "TestStalledRunPrintsNothingWithoutTestEvents",
+        "TestStreamsProgressLinesBeforeRunEnds"
       ],
       "tools/tillr-cli/": [
         "TestEdgesFileHonestAndEnvRead"
@@ -936,6 +1108,9 @@
         "TestEdgesFileHonestAndEnvRead"
       ],
       "tools/tillr-watch/": [
+        "TestEdgesFileHonestAndEnvRead"
+      ],
+      "tools/tillr/": [
         "TestEdgesFileHonestAndEnvRead"
       ]
     }
@@ -973,6 +1148,13 @@
       "tools/tillr-item/contract/"
     ],
     "read_tests": {
+      "config/tillr/workflows/": [
+        "TestAfterEdgesRetiredOnCLIAndApply",
+        "TestDocTriageFaceFilesTheItem",
+        "TestRequestBlockedByFlag",
+        "TestRequestFaceFilesTheWords",
+        "TestRequestFaceUsesInstalledWorkflowsWhenRepoHasNone"
+      ],
       "tools/tillr-item/contract/": [
         "TestContractIdeaFaceAndWordsPlace",
         "TestContractItemRecord",
@@ -988,7 +1170,42 @@
     "builds": [],
     "reads": [
       "config/tillr/workflows/"
-    ]
+    ],
+    "read_tests": {
+      "config/tillr/workflows/": [
+        "TestAFiledRequestIsNotUnshared",
+        "TestAStoreDeclaredItemIsNotUnshared",
+        "TestChecklistValidationAndCriteriaBudget",
+        "TestDocTriageExpandsARoadmapToTheDesignsItRoutes",
+        "TestDocTriageFilesOneItemForTheNamedDocuments",
+        "TestDocTriageRefusesBeforeWriting",
+        "TestEditItemAuditHistoryAndRevisionReset",
+        "TestEditItemRefusals",
+        "TestEditItemsBatchAtomicRollback",
+        "TestFileRequestFilesEachShape",
+        "TestFileRequestIsIdempotent",
+        "TestFileRequestOrdinaryAndIdempotence",
+        "TestFileRequestRecordsSeatExplicit",
+        "TestFileRequestRefusesBeforeWriting",
+        "TestFilingLeavesItemUnchangedWhenNoDeclaredPathMatchesDenyList",
+        "TestFilingRefusesDeclaredPathUnderDenyListWithEntryReason",
+        "TestLeftUndoneValidationAndRecording",
+        "TestRecordAmendmentDeferralAndMove",
+        "TestRecordAmendmentDeferralRollbackOnFollowupFailure",
+        "TestRecordAmendmentRefusals",
+        "TestRecordAmendmentRefusesAFrozenCriterionAndAKeepKeepsIt",
+        "TestRecordAmendmentWritesAtomicallyAndKeepsTheWordsAndIsIdempotent",
+        "TestRecordFilingReadAtMostOnceAndShow",
+        "TestRecordJudgeDeferredGapsAndReleaseDeferred",
+        "TestRequestWorkflowCheckFallsBackToInstallation",
+        "TestRewriteCallRefusesUnknownFlawsSplitParentsAndNonRequests",
+        "TestRewriteCallsCoalesceOntoThePendingCall",
+        "TestShowProjectsAmendmentsNewestFirstAndRewriteCalls",
+        "TestVerdictBindsTheLatestAmendment",
+        "TestVerdictEditRevisionBindingAndExportRoundTrip",
+        "TestWordsHashRelaxationAndLegacyMigration"
+      ]
+    }
   },
   "github.com/mschulkind-oss/tillr-land": {
     "builds": [
@@ -1096,6 +1313,22 @@
     "build_tests": {
       "github.com/mschulkind-oss/tillr-drain/drain": [
         "TestHookDispatchMatchesDrainFlagCases"
+      ],
+      "github.com/mschulkind-oss/tillr-gate": [
+        "TestEveryArgvDrainSendsIsAccepted",
+        "TestGateDerivesChangeWithGateBinary",
+        "TestGateExitMapping",
+        "TestGateNamesGateProgramAndArgv",
+        "TestGatePlansAgainstCandidateDeclarations",
+        "TestGateUsesExplicitTillrGateForClassify",
+        "TestInstallRootAndDecoyRejection",
+        "TestLandExitMappingAndFlags",
+        "TestLandWithoutVerdictRefuses",
+        "TestRevisionHooksAndFixerGate",
+        "TestSelfCheckAndMissingJudge",
+        "TestVerdictFlowAndBuildNames",
+        "TestVerdictSkipsLiveRunCriteria",
+        "TestWorktreeRootAgreementAndNoRootRefusal"
       ]
     },
     "reads": [
@@ -1137,17 +1370,113 @@
     "builds": [],
     "reads": [
       "tools/tillr-run/backends/"
-    ]
+    ],
+    "read_tests": {
+      "tools/tillr-run/backends/": [
+        "TestARequestFromTheRequestFaceExecutesAsItStands",
+        "TestBriefPreflightRequiresSeats",
+        "TestClaudeAdapterRecordsSubagentDiscovery",
+        "TestClaudeAdapterTranslatesSubagentPolicyToAgents",
+        "TestClaudeAnswerIsDeliveredAsTheDeferredCallsResultWhenHeld",
+        "TestClaudeAnswerTravelsAsAMessageWhenNoDeferredCallIsHeld",
+        "TestClaudeCallSuspendsMergesSettingsUnsetsDisableAndHandlesResolvedAndMissingTranscripts",
+        "TestClaudeCallSuspendsRunGetsTheDeliveryServerAndHooks",
+        "TestClaudeContinuationUsesResumeAndKeepsSessionFlagOrder",
+        "TestClaudeFooterRunGetsNoDeliveryServer",
+        "TestClaudeRefusedReplayFallsBackToTheAnswerAsAMessage",
+        "TestCommandRunUsesAndRemovesPerRunTmpDir",
+        "TestDefaultBriefTemplateHasNoRepoSpecificRules",
+        "TestEachAdapterPreflightAcceptsABracePairStagingStated",
+        "TestEveryAdapterDeclaresPauseKindAndREADMEAgrees",
+        "TestExecRunsPlainCommandsStandalone",
+        "TestInstallDefaults",
+        "TestKeepGoingAnswersAnEndingThatMissesTheGoal",
+        "TestNoRunAdapterExportsOrInheritsGitTrace2",
+        "TestNonLandingAdaptersNeverRunGitRevParseOrWriteEnclosingRepo",
+        "TestNonLandingBriefTemplatePassesPiPreflight",
+        "TestPiAcceptedLandFinishesWithoutWaitingForBackgroundCommand",
+        "TestPiAdapterOutsideMattRepoUsesDeployed",
+        "TestPiAdapterRefusesMissingPackagesSettingsAndNode",
+        "TestPiAdapterResolvesRebuiltPiPrivatelyAndRecordsHarness",
+        "TestPiAdapterScopesChildDiscoveryAndBriefNamesProgress",
+        "TestPiAdapterSelectsTrunkAgentDirAndRecordsExtensionSet",
+        "TestPiAdapterSubagentPolicyAndDesignSkills",
+        "TestPiAutoRetryGiveUpIsAProviderError",
+        "TestPiCompactByIDReportsMeasurements",
+        "TestPiContinuationRequiresExistingSession",
+        "TestPiHarnessSideDutyFailures",
+        "TestPiLandingCallAdapterTests",
+        "TestPiLastTurnProviderErrorIsAFailedRun",
+        "TestPiPauseAtGapAndStraggler",
+        "TestPiRecoveredProviderErrorIsAnOrdinaryExit",
+        "TestPiRunPreservesOuterTmpDirWhenNested",
+        "TestPiRunRemovesTmpDirOnNonZeroExit",
+        "TestPiRunUsesAndRemovesPerRunTmpDir",
+        "TestPiSettledHarnessThatNeverExitsIsEndedByTheAdapter",
+        "TestPolicyAdapterNamesUseInstalledExecutables",
+        "TestPolicyAdapterSourceAndExplicitPaths",
+        "TestPolicyAdapterSourceBinaryFromConsumer",
+        "TestRequestFaceAttemptFlagAndRefusal",
+        "TestRequestFaceRecordsSeatWorkflowAndNode",
+        "TestRunnerManagedAdaptersPrependNoWallWrapper",
+        "TestStandaloneAdaptersEnforceTheWallWithoutGNUTimeout",
+        "TestStatusReportsInterruptedAfterStandaloneSIGKILL",
+        "TestTheClaudeAdapterAcceptsASeatAliasAndPassesItsHarnessArgs",
+        "TestTheClaudeAdapterAccountSubscriptionStripsBedrockEnvAndPassesSettings",
+        "TestThePiAdapterAcceptsASeatAliasAndItsExtractorReadsTheReport",
+        "TestThePiAdapterDeliversLargeBriefsWithoutArgvLimits",
+        "TestThePiAdapterLoadsKeepGoingOnlyForALaneWorktreeWriter",
+        "TestThePiAdapterRefusesAPiWithoutParkedToolCalls",
+        "TestThePiAdapterRefusesWhenTheFeatureProbeFails",
+        "TestThePiAdapterRetriesAFailedFeatureProbeOnceThenRuns",
+        "TestThePiAdapterRunsAPiThatListsParkedToolCalls",
+        "TestThePiAdapterTakesStatedFeaturesWithoutProbing",
+        "TestThePiAdapterWaitsForASlowFeatureProbe",
+        "TestTheRequestFaceRefusesWhatItCannotDerive",
+        "TestTriageBriefTemplatePreflightAndNoLandingHooks"
+      ]
+    }
   },
   "github.com/mschulkind-oss/tillr-run/native": {
     "builds": [
       "github.com/mschulkind-oss/tillr-run"
     ],
+    "build_tests": {
+      "github.com/mschulkind-oss/tillr-run": [
+        "TestExecColdStartWritesHarnessSessionReportAndUsage",
+        "TestExecPauseAtTurnGapAndResumeContinuesSameSession",
+        "TestExecRateLimitRefusedWindowAndModelTimeoutEvent",
+        "TestLoopbackAndBedrockMockCallSuspendsEndings",
+        "TestLoopbackAndBedrockMockCrashEndsTheAttempt",
+        "TestLoopbackAndBedrockMockPauseBarrierThenResume",
+        "TestLoopbackAndBedrockMockQuotaWindowRefusesTheRun",
+        "TestLoopbackAndBedrockMockRepeatCallEndsTheRun",
+        "TestLoopbackAndBedrockMockStallHitsTheRunWall",
+        "TestLoopbackAndBedrockMockWorkspaceToolsAndFooter",
+        "TestNativeTrunkGreenNoticesRebaseTrunkAndObstacleGuard",
+        "TestRepeatingCallRecoveryAndEndRepeatingCallViaRunExec",
+        "TestRunNativeGoalBaseHandling"
+      ]
+    },
     "reads": [
       "tools/tillr-run/backends/",
       "tools/tillr/fakes/"
     ],
     "read_tests": {
+      "tools/tillr-run/backends/": [
+        "TestExecColdStartWritesHarnessSessionReportAndUsage",
+        "TestExecPauseAtTurnGapAndResumeContinuesSameSession",
+        "TestExecRateLimitRefusedWindowAndModelTimeoutEvent",
+        "TestLoopbackAndBedrockMockCallSuspendsEndings",
+        "TestLoopbackAndBedrockMockCrashEndsTheAttempt",
+        "TestLoopbackAndBedrockMockPauseBarrierThenResume",
+        "TestLoopbackAndBedrockMockQuotaWindowRefusesTheRun",
+        "TestLoopbackAndBedrockMockRepeatCallEndsTheRun",
+        "TestLoopbackAndBedrockMockStallHitsTheRunWall",
+        "TestLoopbackAndBedrockMockWorkspaceToolsAndFooter",
+        "TestRepeatingCallRecoveryAndEndRepeatingCallViaRunExec",
+        "TestRunNativeGoalBaseHandling"
+      ],
       "tools/tillr/fakes/": [
         "TestLoopbackAndBedrockMockWorkspaceToolsAndFooter",
         "TestLoopbackAndBedrockMockCallSuspendsEndings",
@@ -1163,9 +1492,32 @@
     "builds": [
       "github.com/mschulkind-oss/tillr-run"
     ],
+    "build_tests": {
+      "github.com/mschulkind-oss/tillr-run": [
+        "TestExecSetsTillrRunBinFromContentHashedBinary",
+        "TestLaneConfinementShippedAdaptersWriteLaneFiles",
+        "TestResolveTillrRunBinPackCache"
+      ]
+    },
     "reads": [
       "tools/tillr-run/backends/"
-    ]
+    ],
+    "read_tests": {
+      "tools/tillr-run/backends/": [
+        "TestALoopDetectedStreamEndsAsRepeatingCall",
+        "TestAStreamWithoutLoopDetectedIsAnOrdinaryExit",
+        "TestFinalReportFromCommitOffer",
+        "TestLaneConfinementShippedAdaptersWriteLaneFiles",
+        "TestNonZeroPiWorkerRecordsStderrTail",
+        "TestResolveBackendsDirAndBriefTemplate",
+        "TestResolveExecAdapterUsesBackendsDir",
+        "TestSettledLingeringHarnessEndsAsAnswered",
+        "TestSettledResumeCannotUsePriorSegmentReport",
+        "TestShippedEndingCapabilities",
+        "TestStderrTailTruncatesToLastLinesWithinLimit",
+        "TestZeroExitAndStaleStreamErrDoNotLeakStderrTail"
+      ]
+    }
   },
   "github.com/mschulkind-oss/tillr-store": {
     "builds": [
@@ -1174,7 +1526,36 @@
       "github.com/mschulkind-oss/tillr-land",
       "github.com/mschulkind-oss/tillr-run",
       "github.com/mschulkind-oss/tillr-view"
-    ]
+    ],
+    "build_tests": {
+      "github.com/mschulkind-oss/tillr-drain": [
+        "TestAnOldCoreOnlyStoreStillOpensAndDrains",
+        "TestDefinitionLegacyDefault",
+        "TestInitAloneSupportsEveryReadFace",
+        "TestInitSchemaMatchesEveryOwnerAndTheLoop"
+      ],
+      "github.com/mschulkind-oss/tillr-item": [
+        "TestAnOldCoreOnlyStoreStillOpensAndDrains",
+        "TestDefinitionLegacyDefault",
+        "TestInitAloneSupportsEveryReadFace",
+        "TestInitSchemaMatchesEveryOwnerAndTheLoop"
+      ],
+      "github.com/mschulkind-oss/tillr-land": [
+        "TestAnOldCoreOnlyStoreStillOpensAndDrains",
+        "TestDefinitionLegacyDefault",
+        "TestInitAloneSupportsEveryReadFace",
+        "TestInitSchemaMatchesEveryOwnerAndTheLoop"
+      ],
+      "github.com/mschulkind-oss/tillr-run": [
+        "TestAnOldCoreOnlyStoreStillOpensAndDrains",
+        "TestDefinitionLegacyDefault",
+        "TestInitAloneSupportsEveryReadFace",
+        "TestInitSchemaMatchesEveryOwnerAndTheLoop"
+      ],
+      "github.com/mschulkind-oss/tillr-view": [
+        "TestInitAloneSupportsEveryReadFace"
+      ]
+    }
   },
   "github.com/mschulkind-oss/tillr-view": {
     "builds": [
@@ -1190,7 +1571,8 @@
       ],
       "github.com/mschulkind-oss/tillr-drain": [
         "TestEveryNonLandingOutcomeRecoversAndAgreesWithView",
-        "TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan"
+        "TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan",
+        "TestWaitingAndQuestionsCarryStructuredBlockersAndNotices"
       ],
       "github.com/mschulkind-oss/tillr-item": [
         "TestActualSyncToStoreStatusShowsUnsharedCount",
@@ -1198,6 +1580,7 @@
         "TestIdeasHTTPSavesWordsAndShowsIntake",
         "TestItemHistoryShowsBlockedRelease",
         "TestPlaceHTTPRunsTheItemCommand",
+        "TestQuestionWaitHTTPIsWriteGatedValidatedAndRunsTheWriter",
         "TestSyncResidueStatusFromBuiltSync",
         "TestWaitingOrderSurvivesSyncMissingKeys"
       ],
@@ -1205,6 +1588,10 @@
         "TestCopiedUsageAbsentLeavesEverySpendViewUnchanged",
         "TestCopiedUsageCorrectionLowersItemAndObservatoryTotals",
         "TestCopiedUsagePassCorrectionMatchesOnlyInvalidatedPair"
+      ],
+      "github.com/mschulkind-oss/tillr-trace": [
+        "TestRunSlowEndpoint",
+        "TestTraceReadsTheRunArtifactsWithNoIndex"
       ]
     },
     "reads": [
@@ -1221,8 +1608,19 @@
       "tools/tillr-item/contract/": [
         "TestContractItemExpectations"
       ],
+      "tools/tillr-trace/": [
+        "TestRunSlowEndpoint",
+        "TestTraceReadsTheRunArtifactsWithNoIndex"
+      ],
       "tools/tillr-view/": [
         "TestArchitecture"
+      ],
+      "yolo-packs/tillr/programs/": [
+        "TestShippedLauncherServeRefusesWhenFrontEndMissing",
+        "TestShippedLauncherServesObservatoryWithoutNodeOnReadOnlyInstall",
+        "TestShippedLauncherTableFaceSkipsFrontEndBuildWithoutNodeModules",
+        "TestSourceLauncherTillrViewResolvesAndRefusesForeignSlot",
+        "TestViewRestartThroughTheShippedLauncherMovesOntoChangedSource"
       ]
     }
   },
@@ -1230,15 +1628,135 @@
     "builds": [
       "github.com/mschulkind-oss/tillr-store"
     ],
+    "build_tests": {
+      "github.com/mschulkind-oss/tillr-store": [
+        "TestAgentWatchEditRejectsInvalidAndRemedy",
+        "TestClaudeRearmDelivery",
+        "TestDrainTrunkFixerProvedQueuedRule",
+        "TestExitCodeIncompatibleSchema",
+        "TestExitCodesAcrossBackends",
+        "TestFailedPublicationDoesNotAdvanceShown",
+        "TestFastGateSlowRules",
+        "TestFollowDelivery",
+        "TestFollowDoesNotSpinOnOwnWALWrites",
+        "TestFollowEmptyRulesAttach",
+        "TestFollowLaterArrivalBeforeConfirmation",
+        "TestFollowRejectsTimeout",
+        "TestGitLagBehindOpensAndClearsWithStateAlone",
+        "TestGitRefUpdatedWakesWait",
+        "TestNoticeOutputDoesNotHoldStoreWriteLock",
+        "TestOperatorWaitReceivesTriageAlertWithNoTriageReceiver",
+        "TestShippedRulesRejectUnknownTillrKinds",
+        "TestStatusSurfacesLinkedItemAndQuietMetadata",
+        "TestStoreModeKeepsTheTillrNoticeHeaderAndForegroundOwner",
+        "TestSubscribeCLIValidation",
+        "TestSubscribeStoreStreamAndRestart",
+        "TestTriageAndOperatorSessionWaitAndLintCLI",
+        "TestTriageCLIClaimRecordWaitAndStatusRecent",
+        "TestTrunkProofLagFiresAtNinetyFiveMinutesUnprovedAge",
+        "TestTrunkProofLagReopensOnRedProofCLI",
+        "TestTrunkProofLagRule",
+        "TestTrunkProofLagStaysQuietAcrossTwoWorkingProofs",
+        "TestTrunkProofLagWithoutProvedPointer",
+        "TestTrunkProofNeverGreenRule",
+        "TestTrunkProofRulesStayQuietDuringActiveFifteenMinuteProofWithNormalLandings",
+        "TestTrunkProofStalledFiresAtTenMinutesWithoutProgressAndResolves",
+        "TestTrunkProofStalledFiresWhenCheckReportsNothingForTenMinuteWindow",
+        "TestTrunkProofStalledStaysQuietDuring28e0b8a725TenMinuteShardedCheck",
+        "TestWaitEndsWhenInstalledBinaryReplacedAndReexecDisabled",
+        "TestWaitFallsBackToExit3WhenExecFails",
+        "TestWaitKeepsWaitingWhenOnlyBinaryTimestampChanges",
+        "TestWaitReexecPreservesSeenThroughCursor",
+        "TestWaitReexecsInPlaceWhenInstalledBinaryReplaced",
+        "TestWakeDetectsCommitPublishedAfterBeginPass",
+        "TestWakeHonorsDeadlineWhileWaitingForWriter",
+        "TestWatchAckNextCommandReply",
+        "TestWatchAckSingleInstanceWakeAndItemRefusal",
+        "TestWatchCLILoadBaselineSuppressesPreloadBurstAndAlertsOnPostLoad",
+        "TestWatchCLIRuleChangeResolvesNonMatchingOpenAlert",
+        "TestWatchCLISettleExternalFix",
+        "TestWatchCLISettleInvestigateAndNoticeFooter",
+        "TestWatchCLISilenceItemLandStaysQuietAndReopensAfterLanding",
+        "TestWatchDaemonRejectsLiveRule",
+        "TestWatchDaemonTick",
+        "TestWatchDaemonWALAndSignals",
+        "TestWatchDaemonWakesWhenWALPrecedesIndexPublish",
+        "TestWatchDisabledRuleDiagnostics",
+        "TestWatchEpisodeFaces",
+        "TestWatchEpisodeFingerprintSilenceAndWait",
+        "TestWatchEvalAndWaitUseEffectiveRules",
+        "TestWatchExplicitRootWinsOverGitEnvironment",
+        "TestWatchRuleCommands",
+        "TestWatchRuleRefusesGitRevision",
+        "TestWatchRuleRequiresExistingStoreAndLeavesSidecarsUntouched",
+        "TestWatchStatusCheckpointedWALLeavesStoreUntouched",
+        "TestWatchStatusCountsLatestOpeningNotice",
+        "TestWatchStatusMissingTablesJSON",
+        "TestWatchStatusOccurrenceCountAndHistoricalDuplicates",
+        "TestWatchStatusProcessAttachment",
+        "TestWatchStatusReadOnly",
+        "TestWatchStatusReadsCommittedLiveWAL",
+        "TestWatchStatusRejectsInvalidStoredRule",
+        "TestWatchStatusReopenedShowsOpenedAndUnsettledAt",
+        "TestWatchStatusScopeDiagnostics",
+        "TestWatchStatusSortedStoredRows",
+        "TestWatchStatusUnsettledAndSilenceLines",
+        "TestWatchStatusUnsettledWithoutRootWithShippedGitRefRules",
+        "TestWatchStatusVarsAndUnmigratedStore",
+        "TestWatchTuneDisableResolvesEpisode",
+        "TestWatchWaitAlertParityWithRelayAbsent",
+        "TestWatchWaitDeliversAlertCommittedBeforeTimeoutDuringWALBurst",
+        "TestWatchWaitExitsWithNoticeOnReopenRoutedToOwner",
+        "TestWatchWaitFlagValidationAndRearm",
+        "TestWatchWaitFromQuietToFiring",
+        "TestWatchWaitIdleUnderStoreWritesAndDeliversAlert",
+        "TestWatchWaitKeepsFileReceiverForNotices",
+        "TestWatchWaitPreservesEvalCacheUnderStoreWrites",
+        "TestWatchWaitReconnectsAndEvaluatesImmediatelyAfterRelayKill",
+        "TestWatchWaitRefusesConflictingLock",
+        "TestWatchWaitRidesOutLockingProtocolError",
+        "TestWatchWaitSkipsEvalAndStoreOpenWhenUnchanged",
+        "TestWatchWaitStatusAndLintWithUnregisteredEventKind",
+        "TestWatchWaitStoreErrorExitsDistinctlyWithStoppedNotice",
+        "TestWatchWaitUnsettledReminderAndFooter",
+        "TestWatchWaitWaitsForWriteLockAndDeliversNextAlert",
+        "TestWatchWaitWakesOnRelayedFrameAndFallback",
+        "TestWatchWritableFacesRequireExistingStore"
+      ]
+    },
     "reads": [
       "tools/tillr/examples/",
       "tools/tillr/watch/testdata/"
-    ]
+    ],
+    "read_tests": {
+      "tools/tillr/examples/": [
+        "TestDrainRepeatedItemConflictsRule",
+        "TestShippedRulesCoexistenceAndRecordedVerdictEvalWithoutRoot",
+        "TestWatchLintRecordedVerdictExample"
+      ],
+      "tools/tillr/watch/testdata/": [
+        "TestWatchRuleRefusesGitRevision"
+      ]
+    }
   },
   "github.com/mschulkind-oss/tillr/bench": {
     "builds": [
       "github.com/mschulkind-oss/tillr-store"
-    ]
+    ],
+    "build_tests": {
+      "github.com/mschulkind-oss/tillr-store": [
+        "TestDryRunDeletesTheReplayRootOnGateErrorAndCancellation",
+        "TestDryRunDropsATaskWhoseCheckFailsInIsolation",
+        "TestDryRunDropsOnRegistryDigestMismatch",
+        "TestDryRunDropsWhenTheCandidateTreeIsNotTheGatedTree",
+        "TestDryRunNotRunIsNotPassAndNotFail",
+        "TestDryRunReproducesRecordedGatePass",
+        "TestDryRunWithoutAnIdentityDropsRatherThanInventsOne",
+        "TestReplayRootIsStandaloneFromInputsAlone",
+        "TestReplayRootLeavesNothingOnFailure",
+        "TestReplayRootStagedAfresh"
+      ]
+    }
   },
   "github.com/mschulkind-oss/tillr/cmd/tillr-bench": {
     "builds": [
@@ -1308,10 +1826,32 @@
     "builds": [
       "github.com/mschulkind-oss/tillr/cmd/pre-commit-hook"
     ],
+    "build_tests": {
+      "github.com/mschulkind-oss/tillr/cmd/pre-commit-hook": [
+        "TestPreCommitAuthorAndCommitterOverridesAreRefused",
+        "TestPreCommitLaneAndDetachedCommitsAreNotGuarded",
+        "TestPreCommitLocalHookIsChained",
+        "TestPreCommitLocalIdentityCannotReplaceTheOwner"
+      ]
+    },
     "reads": [
       "bin/hooks-install",
       "hooks/"
-    ]
+    ],
+    "read_tests": {
+      "bin/hooks-install": [
+        "TestPreCommitAuthorAndCommitterOverridesAreRefused",
+        "TestPreCommitLaneAndDetachedCommitsAreNotGuarded",
+        "TestPreCommitLocalHookIsChained",
+        "TestPreCommitLocalIdentityCannotReplaceTheOwner"
+      ],
+      "hooks/": [
+        "TestPreCommitAuthorAndCommitterOverridesAreRefused",
+        "TestPreCommitLaneAndDetachedCommitsAreNotGuarded",
+        "TestPreCommitLocalHookIsChained",
+        "TestPreCommitLocalIdentityCannotReplaceTheOwner"
+      ]
+    }
   },
   "github.com/mschulkind-oss/tillr/store": {
     "builds": [],
@@ -1372,7 +1912,12 @@
     "builds": [],
     "reads": [
       "tools/tillr-watch/rules/"
-    ]
+    ],
+    "read_tests": {
+      "tools/tillr-watch/rules/": [
+        "TestShippedWatchRulesVariableDerivation"
+      ]
+    }
   },
   "github.com/mschulkind-oss/tillr/fakes": {
     "builds": [

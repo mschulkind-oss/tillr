@@ -290,4 +290,68 @@ func assertSameSchema(t *testing.T, a, b string) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("schema differs: init %v; owners/loop %v", got, want)
 	}
+	if gi, wi := schemaIndexes(t, a), schemaIndexes(t, b); !reflect.DeepEqual(gi, wi) {
+		t.Fatalf("indexes differ: init %v; owners/loop %v", gi, wi)
+	}
+}
+
+// schemaIndexes lists every named index with its table and SQL, so a registered index
+// that one process links and another does not is caught.
+func schemaIndexes(t *testing.T, path string) []string {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	rows, err := db.Query(`SELECT name, tbl_name, sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL ORDER BY name`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var name, table, def string
+		if err := rows.Scan(&name, &table, &def); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, name+"|"+table+"|"+def)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// TestStoreProgramDoesNotLinkTheDrainLoopOrTheLander pins the reason the schema leaf
+// packages exist: tillr-store needs the four utilities' tables, and linking their
+// implementation packages would make every edit to the drain loop or the landing
+// transaction select this module's tests.
+func TestStoreProgramDoesNotLinkTheDrainLoopOrTheLander(t *testing.T) {
+	out, err := exec.Command("go", "list", "-deps", ".").CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list -deps: %v: %s", err, out)
+	}
+	deps := map[string]bool{}
+	for _, line := range strings.Fields(string(out)) {
+		deps[line] = true
+	}
+	for _, banned := range []string{
+		"github.com/mschulkind-oss/tillr-drain/drain",
+		"github.com/mschulkind-oss/tillr-land/land",
+	} {
+		if deps[banned] {
+			t.Errorf("tillr-store links %s; link its schema package instead", banned)
+		}
+	}
+	for _, want := range []string{
+		"github.com/mschulkind-oss/tillr-drain/schema",
+		"github.com/mschulkind-oss/tillr-item/schema",
+		"github.com/mschulkind-oss/tillr-land/schema",
+		"github.com/mschulkind-oss/tillr-run/schema",
+	} {
+		if !deps[want] {
+			t.Errorf("tillr-store does not link %s", want)
+		}
+	}
 }

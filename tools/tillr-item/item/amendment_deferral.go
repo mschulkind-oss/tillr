@@ -742,28 +742,4 @@ func init() {
 			panic(err)
 		}
 	}
-	if err := store.RegisterDDL("request-amendment-deferrals", `CREATE TABLE IF NOT EXISTS request_amendment_deferrals (
- amendment_id TEXT NOT NULL, item_id TEXT NOT NULL, label TEXT NOT NULL,
- is_remaining INTEGER NOT NULL DEFAULT 0, case_text TEXT NOT NULL, followup_id TEXT NOT NULL,
- existing INTEGER NOT NULL DEFAULT 0,
- PRIMARY KEY (amendment_id, label)
- );
- CREATE INDEX IF NOT EXISTS request_amendment_deferrals_item ON request_amendment_deferrals(item_id);
- CREATE INDEX IF NOT EXISTS request_amendment_deferrals_followup ON request_amendment_deferrals(followup_id);`); err != nil {
-		panic(err)
-	}
-	if err := store.RegisterDDL("request-amendment-gaps", `CREATE TABLE IF NOT EXISTS request_amendment_gaps (
- gap_id TEXT PRIMARY KEY, amendment_id TEXT NOT NULL, item_id TEXT NOT NULL,
- followup_id TEXT NOT NULL, followup_label TEXT NOT NULL, case_text TEXT NOT NULL,
- evidence TEXT NOT NULL, evaluated_head TEXT NOT NULL, actor TEXT NOT NULL, recorded_at INTEGER NOT NULL
- );
- CREATE INDEX IF NOT EXISTS request_amendment_gaps_item ON request_amendment_gaps(item_id);
- CREATE INDEX IF NOT EXISTS request_amendment_gaps_followup ON request_amendment_gaps(followup_id);`); err != nil {
-		panic(err)
-	}
-	if err := store.RegisterDDL("request-deferred-releases", `CREATE TABLE IF NOT EXISTS request_deferred_releases (
- followup_id TEXT PRIMARY KEY, owner_words TEXT NOT NULL, released_by TEXT NOT NULL, released_at TEXT NOT NULL
- );`); err != nil {
-		panic(err)
-	}
 }

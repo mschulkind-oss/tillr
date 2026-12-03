@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-drain/schema/ddl"
 	"time"
 
 	"github.com/mschulkind-oss/tillr/statemachine"
@@ -18,12 +19,7 @@ const (
 )
 
 // TrunkProofsDDL creates the trunk_proofs table keyed by (trunk_sha, proof_epoch).
-const TrunkProofsDDL = `CREATE TABLE IF NOT EXISTS trunk_proofs (
-  trunk_sha   TEXT PRIMARY KEY,
-  proof_epoch INTEGER NOT NULL DEFAULT 1,
-  state       TEXT NOT NULL DEFAULT 'unproved',
-  updated_at  INTEGER NOT NULL DEFAULT 0
-);`
+const TrunkProofsDDL = ddl.TrunkProofsDDL
 
 func init() {
 	if err := store.RegisterDDL("trunkproof", TrunkProofsDDL); err != nil {

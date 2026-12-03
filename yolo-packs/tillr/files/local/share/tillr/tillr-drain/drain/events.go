@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	_ "github.com/mschulkind-oss/tillr-drain/schema"
 	"os"
 	"path/filepath"
 	"sort"
