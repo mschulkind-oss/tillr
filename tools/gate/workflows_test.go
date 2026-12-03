@@ -334,3 +334,128 @@ func TestWorkflowsRecordedVerdictCommitRequiredWorkflowFailsStep3(t *testing.T) 
 		t.Fatalf("code=%d out=%s err=%s", code, out, errOut)
 	}
 }
+
+func TestWorkflowsChecklistsAbsentDirPasses(t *testing.T) {
+	repo, bin, base := setupWorkflowRepo(t)
+	// Modify a file under config/tillr/ to trigger the workflows check while config/tillr/checklists/ is absent.
+	if err := os.WriteFile(filepath.Join(repo, "config", "tillr", "commands.json"), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	head := commitWorkflowChange(t, repo, "chore: update commands without checklists dir")
+	if code, out, errOut := runWorkflowsCheck(t, bin, repo, base, head); code != 0 {
+		t.Fatalf("expected pass with absent checklists dir, got code=%d out=%s err=%s", code, out, errOut)
+	}
+}
+
+func TestWorkflowsChecklistsValidFilePasses(t *testing.T) {
+	repo, bin, base := setupWorkflowRepo(t)
+	clDir := filepath.Join(repo, "config", "tillr", "checklists")
+	if err := os.MkdirAll(clDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	valid := `{
+  "checklist": "deliverable-procedure",
+  "version": 1,
+  "summary": "Reproduction and scenario runs required before landing.",
+  "steps": [
+    {
+      "id": "repro-base",
+      "text": "First reproduction run is executed and its result is recorded."
+    },
+    {
+      "id": "scenario-e2e",
+      "text": "One end-to-end scenario run passes and its output is recorded.",
+      "claim_class": "verification-only"
+    },
+    {
+      "id": "owner-signoff",
+      "text": "Owner decision recorded for live rollout.",
+      "claim_class": "owner-only"
+    }
+  ]
+}
+`
+	if err := os.WriteFile(filepath.Join(clDir, "deliverable-procedure.json"), []byte(valid), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	head := commitWorkflowChange(t, repo, "feat: add valid deliverable-procedure checklist")
+	if code, out, errOut := runWorkflowsCheck(t, bin, repo, base, head); code != 0 {
+		t.Fatalf("expected valid checklist to pass, got code=%d out=%s err=%s", code, out, errOut)
+	}
+}
+
+func TestWorkflowsChecklistsInvalidFilesFail(t *testing.T) {
+	cases := []struct {
+		name     string
+		filename string
+		content  string
+		wantErr  string
+	}{
+		{
+			name:     "invalid slug filename",
+			filename: "Bad_Name.json",
+			content:  `{"checklist":"Bad_Name","version":1,"steps":[{"text":"One step."}]}`,
+			wantErr:  "checklist-name",
+		},
+		{
+			name:     "mismatched checklist name",
+			filename: "good-slug.json",
+			content:  `{"checklist":"other-slug","version":1,"steps":[{"text":"One step."}]}`,
+			wantErr:  "\"checklist\" must equal \"good-slug\"",
+		},
+		{
+			name:     "wrong version",
+			filename: "good-slug.json",
+			content:  `{"checklist":"good-slug","version":2,"steps":[{"text":"One step."}]}`,
+			wantErr:  "\"version\" must equal 1",
+		},
+		{
+			name:     "unknown key",
+			filename: "good-slug.json",
+			content:  `{"checklist":"good-slug","version":1,"extra":true,"steps":[{"text":"One step."}]}`,
+			wantErr:  "unknown key \"extra\"",
+		},
+		{
+			name:     "duplicate key",
+			filename: "good-slug.json",
+			content:  `{"checklist":"good-slug","version":1,"version":1,"steps":[{"text":"One step."}]}`,
+			wantErr:  "duplicate key \"version\"",
+		},
+		{
+			name:     "too many steps",
+			filename: "good-slug.json",
+			content:  `{"checklist":"good-slug","version":1,"steps":[{"text":"1"},{"text":"2"},{"text":"3"},{"text":"4"},{"text":"5"},{"text":"6"},{"text":"7"},{"text":"8"},{"text":"9"}]}`,
+			wantErr:  "1..8 entries",
+		},
+		{
+			name:     "invalid claim class",
+			filename: "good-slug.json",
+			content:  `{"checklist":"good-slug","version":1,"steps":[{"text":"One step.","claim_class":"bogus"}]}`,
+			wantErr:  "claim_class",
+		},
+		{
+			name:     "untyped owner criterion",
+			filename: "good-slug.json",
+			content:  `{"checklist":"good-slug","version":1,"steps":[{"text":"Owner decision recorded for rollout."}]}`,
+			wantErr:  "owner-criterion-untyped",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, bin, base := setupWorkflowRepo(t)
+			clDir := filepath.Join(repo, "config", "tillr", "checklists")
+			if err := os.MkdirAll(clDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(clDir, tc.filename), []byte(tc.content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			head := commitWorkflowChange(t, repo, "feat: invalid checklist "+tc.name)
+			code, out, errOut := runWorkflowsCheck(t, bin, repo, base, head)
+			if code != 1 || !strings.Contains(errOut, tc.wantErr) {
+				t.Fatalf("case %s: code=%d out=%s err=%s (want %q in stderr)", tc.name, code, out, errOut, tc.wantErr)
+			}
+		})
+	}
+}

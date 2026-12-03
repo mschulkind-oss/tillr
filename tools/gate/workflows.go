@@ -1,13 +1,19 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 var workflowExactTriggers = map[string]bool{
@@ -159,6 +165,11 @@ func cmdWorkflows(args []string) int {
 		}
 	}
 
+	if err := validateChecklistsDir(root); err != nil {
+		fmt.Fprintf(os.Stderr, "workflows: %v\n", err)
+		return 1
+	}
+
 	configDir := filepath.Join(root, "config", "tillr")
 	policies, _ := filepath.Glob(filepath.Join(configDir, "backend-policy*.json"))
 	sort.Strings(policies)
@@ -236,4 +247,258 @@ func cmdWorkflows(args []string) int {
 	}
 
 	return 0
+}
+
+const (
+	checklistVersion         = 1
+	maxChecklistSteps        = 8
+	maxChecklistSummaryBytes = 300
+	maxChecklistStepBytes    = 500
+)
+
+var (
+	checklistNamePattern   = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
+	checklistStepIDPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+	checklistOwnerRe       = regexp.MustCompile(`(?i)^owner decision recorded\b`)
+	validChecklistClaims   = map[string]bool{
+		"verification-only": true,
+		"live-run":          true,
+		"red-gate-triage":   true,
+		"direction":         true,
+		"owner-only":        true,
+	}
+)
+
+type gateChecklistStep struct {
+	ID         string `json:"id,omitempty"`
+	Text       string `json:"text"`
+	ClaimClass string `json:"claim_class,omitempty"`
+}
+
+type gateChecklist struct {
+	Checklist string              `json:"checklist"`
+	Version   int                 `json:"version"`
+	Summary   string              `json:"summary,omitempty"`
+	Steps     []gateChecklistStep `json:"steps"`
+}
+
+func validateChecklistsDir(root string) error {
+	checklistsDir := filepath.Join(root, "config", "tillr", "checklists")
+	info, err := os.Lstat(checklistsDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("checklists: %w", err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("config/tillr/checklists must be a directory")
+	}
+
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return fmt.Errorf("resolving repository root %q: %w", root, err)
+	}
+	evalRoot, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		return fmt.Errorf("resolving repository root %q: %w", root, err)
+	}
+
+	entries, err := os.ReadDir(checklistsDir)
+	if err != nil {
+		return fmt.Errorf("reading config/tillr/checklists: %w", err)
+	}
+
+	var errs []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		relPath := filepath.ToSlash(filepath.Join("config", "tillr", "checklists", name))
+		stem := strings.TrimSuffix(name, ".json")
+		if !checklistNamePattern.MatchString(stem) {
+			errs = append(errs, fmt.Sprintf("%s: checklist-name: filename stem %q must match ^[a-z][a-z0-9-]{0,62}$", relPath, stem))
+			continue
+		}
+
+		fullPath := filepath.Join(checklistsDir, name)
+		evalFile, err := filepath.EvalSymlinks(fullPath)
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("%s: checklist-name: %v", relPath, err))
+			continue
+		}
+		rel, err := filepath.Rel(evalRoot, evalFile)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+			errs = append(errs, fmt.Sprintf("%s: checklist-name: escapes repository root", relPath))
+			continue
+		}
+		fileInfo, err := os.Stat(evalFile)
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", relPath, err))
+			continue
+		}
+		if fileInfo.IsDir() || !fileInfo.Mode().IsRegular() {
+			errs = append(errs, fmt.Sprintf("%s: checklist-name: not a regular file", relPath))
+			continue
+		}
+		raw, err := os.ReadFile(evalFile)
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", relPath, err))
+			continue
+		}
+		if err := validateChecklistBytes(stem, relPath, raw); err != nil {
+			errs = append(errs, err.Error())
+		}
+	}
+	if len(errs) > 0 {
+		return errors.New(strings.Join(errs, "\n"))
+	}
+	return nil
+}
+
+func validateChecklistBytes(stem, relPath string, raw []byte) error {
+	if !utf8.Valid(raw) {
+		return fmt.Errorf("%s: checklist-invalid: content must be valid UTF-8", relPath)
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	var rawObj json.RawMessage
+	if err := dec.Decode(&rawObj); err != nil {
+		return fmt.Errorf("%s: checklist-invalid: invalid JSON: %v", relPath, err)
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		if err == nil {
+			return fmt.Errorf("%s: checklist-invalid: expected one JSON object, found trailing tokens", relPath)
+		}
+		return fmt.Errorf("%s: checklist-invalid: trailing data: %v", relPath, err)
+	}
+	if err := checkChecklistJSONKeys(rawObj, reflect.TypeFor[gateChecklist](), "checklist"); err != nil {
+		return fmt.Errorf("%s: checklist-invalid: %v", relPath, err)
+	}
+	var cl gateChecklist
+	strict := json.NewDecoder(bytes.NewReader(rawObj))
+	strict.DisallowUnknownFields()
+	if err := strict.Decode(&cl); err != nil {
+		return fmt.Errorf("%s: checklist-invalid: %v", relPath, err)
+	}
+	if cl.Checklist != stem {
+		return fmt.Errorf("%s: checklist-invalid: \"checklist\" must equal %q (got %q)", relPath, stem, cl.Checklist)
+	}
+	if cl.Version != checklistVersion {
+		return fmt.Errorf("%s: checklist-invalid: \"version\" must equal %d (got %d)", relPath, checklistVersion, cl.Version)
+	}
+	summary := strings.TrimSpace(cl.Summary)
+	if strings.ContainsAny(summary, "\r\n") || len(summary) > maxChecklistSummaryBytes {
+		return fmt.Errorf("%s: checklist-invalid: \"summary\" must be a single line of at most %d bytes", relPath, maxChecklistSummaryBytes)
+	}
+	if len(cl.Steps) == 0 || len(cl.Steps) > maxChecklistSteps {
+		return fmt.Errorf("%s: checklist-invalid: \"steps\" must contain 1..%d entries (got %d)", relPath, maxChecklistSteps, len(cl.Steps))
+	}
+	seenIDs := make(map[string]bool, len(cl.Steps))
+	seenTexts := make(map[string]bool, len(cl.Steps))
+	for i, st := range cl.Steps {
+		if st.ID != "" {
+			if !checklistStepIDPattern.MatchString(st.ID) {
+				return fmt.Errorf("%s: checklist-invalid: steps[%d].id %q must match ^[a-z][a-z0-9-]{0,31}$", relPath, i, st.ID)
+			}
+			if seenIDs[st.ID] {
+				return fmt.Errorf("%s: checklist-invalid: steps[%d].id %q is duplicated", relPath, i, st.ID)
+			}
+			seenIDs[st.ID] = true
+		}
+		text := strings.TrimSpace(st.Text)
+		if text == "" || len(text) > maxChecklistStepBytes || strings.ContainsAny(text, "\r\n") {
+			return fmt.Errorf("%s: checklist-invalid: steps[%d].text must be a non-empty single line of at most %d bytes", relPath, i, maxChecklistStepBytes)
+		}
+		if strings.Contains(text, "{{") {
+			return fmt.Errorf("%s: checklist-invalid: steps[%d].text carries literal `{{`, which the brief template reads as a placeholder", relPath, i)
+		}
+		if seenTexts[text] {
+			return fmt.Errorf("%s: checklist-invalid: steps[%d].text duplicates an earlier step", relPath, i)
+		}
+		seenTexts[text] = true
+		if st.ClaimClass != "" {
+			if st.ClaimClass == "qa-verification" {
+				return fmt.Errorf("%s: checklist-invalid: steps[%d].claim_class %q is retired", relPath, i, st.ClaimClass)
+			}
+			if !validChecklistClaims[st.ClaimClass] {
+				return fmt.Errorf("%s: checklist-invalid: steps[%d].claim_class %q is invalid", relPath, i, st.ClaimClass)
+			}
+		}
+		if checklistOwnerRe.MatchString(text) && st.ClaimClass != "owner-only" {
+			return fmt.Errorf("%s: owner-criterion-untyped: steps[%d] is an owner decision criterion and must have claim_class \"owner-only\"", relPath, i)
+		}
+	}
+	return nil
+}
+
+func checkChecklistJSONKeys(raw json.RawMessage, shape reflect.Type, key string) error {
+	if shape.Kind() == reflect.Pointer {
+		shape = shape.Elem()
+	}
+	switch shape.Kind() {
+	case reflect.String, reflect.Int, reflect.Bool:
+		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			return fmt.Errorf("%s: null is not a %s", key, shape.Kind())
+		}
+	case reflect.Struct:
+		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			return fmt.Errorf("%s: expected an object, got null", key)
+		}
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		opening, err := dec.Token()
+		if err != nil || opening != json.Delim('{') {
+			return fmt.Errorf("%s: expected an object", key)
+		}
+		fields := make(map[string]reflect.Type, shape.NumField())
+		for i := 0; i < shape.NumField(); i++ {
+			field := shape.Field(i)
+			name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+			if name == "" || name == "-" {
+				continue
+			}
+			fields[name] = field.Type
+		}
+		seen := make(map[string]bool, len(fields))
+		for dec.More() {
+			tok, err := dec.Token()
+			if err != nil {
+				return fmt.Errorf("%s: %w", key, err)
+			}
+			name, ok := tok.(string)
+			if !ok {
+				return fmt.Errorf("%s: expected a key", key)
+			}
+			if seen[name] {
+				return fmt.Errorf("%s: duplicate key %q", key, name)
+			}
+			seen[name] = true
+			fieldType, ok := fields[name]
+			if !ok {
+				return fmt.Errorf("%s: unknown key %q", key, name)
+			}
+			var val json.RawMessage
+			if err := dec.Decode(&val); err != nil {
+				return fmt.Errorf("%s.%s: %w", key, name, err)
+			}
+			if err := checkChecklistJSONKeys(val, fieldType, key+"."+name); err != nil {
+				return err
+			}
+		}
+	case reflect.Slice:
+		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			return fmt.Errorf("%s: expected an array, got null", key)
+		}
+		var entries []json.RawMessage
+		if err := json.Unmarshal(raw, &entries); err != nil {
+			return fmt.Errorf("%s: %w", key, err)
+		}
+		for i, entry := range entries {
+			if err := checkChecklistJSONKeys(entry, shape.Elem(), fmt.Sprintf("%s[%d]", key, i)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
