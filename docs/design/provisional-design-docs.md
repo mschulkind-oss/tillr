@@ -2,14 +2,14 @@
 title: "Turn an idea into a provisional design doc in minutes, then work the design later"
 status: in-review
 stage: DESIGN
-updated: 2026-12-02
+updated: 2026-12-03
 tags:
   - tillr
   - design
   - intake
   - latency
   - vantage
-summary: "Grounded against HEAD (800b9f20ecb4) with stamped companion plan provisional-design-docs-plan.md: splits design authoring into Step 1 provisional capture (verbatim owner prompt, bounded verified context, initial open questions, and a roadmap link landed within two to three minutes with zero upfront tree research) and Step 2 worked design promotion, integrates with roadmap mirroring and per-step question holds via ReasonDesignProvisional, and asks the owner who writes provisional documents, how they are marked, when Step 2 runs, and whether the design-doc skill adopts them."
+summary: "Grounded against HEAD (4e08b1eb81f5) with stamped companion plan provisional-design-docs-plan.md: splits design authoring into Step 1 provisional capture (verbatim owner prompt, bounded verified context, initial open questions, and a roadmap link landed within two to three minutes with zero upfront tree research) and Step 2 worked design promotion, integrates with roadmap mirroring and per-step question holds via ReasonDesignProvisional, and asks the owner who writes provisional documents, how they are marked, when Step 2 runs, and whether the design-doc skill adopts them."
 next: "The owner rules on OQ-PD1 through OQ-PD4 and may overturn D-PD1 through D-PD5; tasks pd1 through pd4 in provisional-design-docs-plan.md wait on those rulings."
 depends-on:
   - tillr-idea-pipeline.md
@@ -25,7 +25,7 @@ vantage:
 
 # Turn an idea into a provisional design doc in minutes, then work the design later
 
-**Status:** Worked design pass refreshed against `800b9f20ecb4` (2026-12-02), with stamped companion implementation plan in [`provisional-design-docs-plan.md`](./provisional-design-docs-plan.md). Nothing in `tools/` or `config/` is built yet (`rg -i '\bprovisional\b' tools/tillr-item tools/tillr-view tools/tillr-drain config/tillr -g '*.go' -g '*.json'` returns nothing). [`R-PD1`](#R-PD1) records the owner's 2026-11-20 prompt verbatim; [`D-PD1`](#D-PD1) through [`D-PD5`](#D-PD5) in [the Decision Ledger](#decision-ledger) are the designer's decisions that the owner may overturn; tasks `pd1` through `pd4` in [`provisional-design-docs-plan.md`](./provisional-design-docs-plan.md) wait on the owner's rulings on [`OQ-PD1`](#OQ-PD1) through [`OQ-PD4`](#OQ-PD4).
+**Status:** Worked design pass refreshed against `4e08b1eb81f5` (2026-12-03), with stamped companion implementation plan in [`provisional-design-docs-plan.md`](./provisional-design-docs-plan.md). Nothing in `tools/` or `config/` is built yet (`rg -i '\bprovisional\b' tools/tillr-item tools/tillr-view tools/tillr-drain config/tillr -g '*.go' -g '*.json'` returns nothing). [`R-PD1`](#R-PD1) records the owner's 2026-11-20 prompt verbatim; [`D-PD1`](#D-PD1) through [`D-PD5`](#D-PD5) in [the Decision Ledger](#decision-ledger) are the designer's decisions that the owner may overturn; tasks `pd1` through `pd4` in [`provisional-design-docs-plan.md`](./provisional-design-docs-plan.md) wait on the owner's rulings on [`OQ-PD1`](#OQ-PD1) through [`OQ-PD4`](#OQ-PD4).
 
 > **In short.** A design thought reaches `.tillr/state.db` in seconds, then stays invisible to Vantage and to other agents until a `design` run finishes researching the tree and writing a full file. Splitting design into **Step 1, provisional capture** (quoting the owner's prompt, bounded context links already in hand, initial `OQ-*` questions, and an unranked roadmap link, with zero new tree research) and **Step 2, the worked design pass** puts a real, marked planning document on `main` within two to three minutes while keeping premature planning and build runs safely held.
 
@@ -75,14 +75,14 @@ A **provisional design document** *(coined here)* is a valid Vantage planning fi
 | :--- | :--- |
 | **Must contain (`D-PD1`)** | 1. **Verbatim owner prompt:** an opening `## Owner prompt` section quoting the owner's dated words verbatim (matched against `.tillr/intake/<id>.txt`, `request_words.words`, or the supplied prompt bytes).<br>2. **Bounded verified context:** two to five links to documents or code files already in hand, verified on `HEAD` by `design-citations`, and a concise problem statement — **zero new tree-wide searching**.<br>3. **Initial open questions (`OQ-*`) when choices are visible:** Vantage `question` directives with concrete options and a leaning.<br>4. **Roadmap routing link:** an unranked link added in the same commit to an unparked intake section of a mirrored roadmap ([`docs/tillr/roadmap.md`](../tillr/roadmap.md)), satisfying `"planning/unrouted" = "error"` in [`.vantage.toml`](../../.vantage.toml). |
 | **Must not claim (`D-PD1`)** | No settled rulings or `## Decision Ledger` `D-*` rows; no `stage: DECIDED` or `stage: BUILT`; no unverified assertions about unread code; no companion `<topic>-plan.md` file (so `companion_sync.go` cannot import premature build tasks). The `design-doc` skill's completeness floor is waived while provisional. |
-| **How it is marked ([`OQ-PD2`](#OQ-PD2))** | Under Option B, frontmatter sets `status: draft` and `stage: PROVISIONAL` (`PROVISIONAL = "open"` in [`.vantage.toml`](../../.vantage.toml) and `docquestions.DefaultStages`), which `parseFrontmatter` in [`frontmatter.go`](../../tools/tillr-view/internal/frontmatter/frontmatter.go) and `docquestions.Index` in [`docquestions.go`](../../tools/tillr/docquestions/docquestions.go) (aliased as `VantageIndex` in [`vantage.go`](../../tools/tillr/vantage/vantage.go)) read from frontmatter/index JSON without scanning body prose. Under Option A (or Option C), frontmatter keeps `stage: DESIGN` (or `SKETCH`) with `status: draft`, and a dedicated status-line reader scans the opening `**Status:**` paragraph after `# Title` for `PROVISIONAL` (`parseFrontmatter` stops at the closing `---` fence today and never reads body prose). |
+| **How it is marked ([`OQ-PD2`](#OQ-PD2))** | Under Option B, frontmatter sets `status: draft` and `stage: PROVISIONAL` (`PROVISIONAL = "open"` in [`.vantage.toml`](../../.vantage.toml) and `docquestions.DefaultStages`), which `ParseFrontmatter` in [`frontmatter.go`](../../tools/tillr-view/internal/frontmatter/frontmatter.go) and `docquestions.Index` in [`docquestions.go`](../../tools/tillr/docquestions/docquestions.go) (aliased as `VantageIndex` in [`vantage.go`](../../tools/tillr/vantage/vantage.go)) read from frontmatter/index JSON without scanning body prose. Under Option A (or Option C), frontmatter keeps `stage: DESIGN` (or `SKETCH`) with `status: draft`, and a dedicated status-line reader scans the opening `**Status:**` paragraph after `# Title` for `PROVISIONAL` (`ParseFrontmatter` stops at the closing `---` fence today and never reads body prose). |
 | **Promotion (`D-PD2`)** | Step 2 edits `docs/design/<topic>.md` in place on the `design` seat: it researches the tree (using cheap scouts per [designer scouts](./tillr-designer-scouts.md)), walks edge and failure modes, adds `## Decision Ledger` (labeling `D-*` rows as designer decisions), refines `OQ-*` questions, removes the provisional marker, moves frontmatter to `status: in-review` and `stage: DESIGN` (when `>= 1` `OQ-*` remains) or `status: accepted` and `stage: DECIDED` (when zero `OQ-*` remain per [`tillr-design-to-planning-transition.md`](./tillr-design-to-planning-transition.md) `D-DT1`), and cuts `<topic>-plan.md` when open questions still hold only specific slices ([per-step question holds](../reference/tillr-per-step-question-holds.md)). **`## Owner prompt` is exempt from compaction** through `DESIGN` and `DECIDED` until a `BUILT` design graduates to `docs/reference/`. |
 
 ---
 
 ## 2. Why the gap still exists on `HEAD`, and who writes Step 1
 
-### 2.1 Ground truth on `HEAD` (`800b9f20ecb4`)
+### 2.1 Ground truth on `HEAD` (`4e08b1eb81f5`)
 
 Since fast-tier gating landed in `aaea453e` ([the gate reference](../reference/gate.md)), pre-merge landing checks are **no longer** what delays a `docs/`-only commit: a `docs/`-only candidate runs only fast checks whose `reads` cover `docs/` (`documents`, `design-citations`, `citations`, `scratch`, `tracked-tillr`, `file-size`, `elapsed-time`, `no-python`, and `commit-identity` in [`tools/gate/checks/`](../../tools/gate/checks/)) and skips every `tier: "heavy"` Go suite before landing. Single-pass Markdown generation itself takes **31.6 to 39.7 seconds**.
 
@@ -214,10 +214,10 @@ The `design-doc` skill lives outside this repository. Adopting provisional captu
 
 2. 💬 **OQ-PD2: Is `PROVISIONAL` a status-line marker under `stage: DESIGN`, or a new stage in `.vantage.toml`?**
 
-   [`.vantage.toml`](../../.vantage.toml) declares seven stages; `parseFrontmatter` in [`frontmatter.go`](../../tools/tillr-view/internal/frontmatter/frontmatter.go) reads only YAML frontmatter scalars, and [`docquestions.go`](../../tools/tillr/docquestions/docquestions.go) (aliased by [`vantage.go`](../../tools/tillr/vantage/vantage.go)) reads `stage` from frontmatter or `vantage-check index --format json` without body prose.
+   [`.vantage.toml`](../../.vantage.toml) declares seven stages; `ParseFrontmatter` in [`frontmatter.go`](../../tools/tillr-view/internal/frontmatter/frontmatter.go) reads only YAML frontmatter scalars, and [`docquestions.go`](../../tools/tillr/docquestions/docquestions.go) (aliased by [`vantage.go`](../../tools/tillr/vantage/vantage.go)) reads `stage` from frontmatter or `vantage-check index --format json` without body prose.
 
    - **A: keep `stage: DESIGN` and `status: draft`, and mark the opening `**Status:**` line `PROVISIONAL`.** Zero change to `.vantage.toml`; `tillr-view`, `tillr-item`, and `tillr-drain` detect `PROVISIONAL` by reading the opening status paragraph from the tracked file.
-   - **B: add `PROVISIONAL = "open"` to `[planning.stages]` in `.vantage.toml`.** `stage: PROVISIONAL` becomes first-class in Vantage badges, `parseFrontmatter`, and `VantageIndex.Stage(path)` with zero prose-body parsing.
+   - **B: add `PROVISIONAL = "open"` to `[planning.stages]` in `.vantage.toml`.** `stage: PROVISIONAL` becomes first-class in Vantage badges, `ParseFrontmatter`, and `VantageIndex.Stage(path)` with zero prose-body parsing.
    - **C: reuse `stage: SKETCH` with the `PROVISIONAL` status-line marker.** Uses an existing word, though `SKETCH` in `.vantage.toml` signals early notes rather than active intake owing Step 2.
 
    <!-- vantage: question id=OQ-PD2 leaning="B if the design-doc skill adopts provisional docs officially (else A locally first) — stage answers 'what does this doc owe someone?', 'owes a worked design pass' is distinct from both SKETCH and worked DESIGN, and frontmatter/index detection avoids prose parsing." -->
