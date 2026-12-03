@@ -105,6 +105,8 @@ type AlertStatus struct {
 	SettledRef           string             `json:"settled_ref,omitempty"`
 	SettledReason        string             `json:"settled_reason,omitempty"`
 	EscalatedTo          string             `json:"escalated_to,omitempty"`
+	EscalationRung       int                `json:"escalation_rung,omitempty"`
+	EscalationReason     string             `json:"escalation_reason,omitempty"`
 	By                   *string            `json:"by,omitempty"`
 	Until                string             `json:"until,omitempty"`
 	ItemID               *string            `json:"item_id,omitempty"`
@@ -521,6 +523,14 @@ func (s *Status) readAlerts(rd StateQuerier, now time.Time, opts StatusOptions) 
 	if err != nil {
 		return err
 	}
+	hasEscRung, err := alertEpisodesHasColumn(rd, "escalation_rung")
+	if err != nil {
+		return err
+	}
+	hasEscReason, err := alertEpisodesHasColumn(rd, "escalation_reason")
+	if err != nil {
+		return err
+	}
 	hasExternal, err := hasExternalSettleColumns(rd)
 	if err != nil {
 		return err
@@ -596,6 +606,12 @@ func (s *Status) readAlerts(rd StateQuerier, now time.Time, opts StatusOptions) 
 	if hasEscalated {
 		cols += ", COALESCE(escalated_to, '')"
 	}
+	if hasEscRung {
+		cols += ", COALESCE(escalation_rung, 0)"
+	}
+	if hasEscReason {
+		cols += ", COALESCE(escalation_reason, '')"
+	}
 	if hasExternal {
 		cols += ", COALESCE(outcome, ''), COALESCE(settled_by, ''), COALESCE(settled_repo, ''), COALESCE(settled_commit, ''), COALESCE(settled_ref, ''), COALESCE(settled_reason, '')"
 	}
@@ -661,6 +677,12 @@ func (s *Status) readAlerts(rd StateQuerier, now time.Time, opts StatusOptions) 
 		}
 		if hasEscalated {
 			dest = append(dest, &escalated)
+		}
+		if hasEscRung {
+			dest = append(dest, &alert.EscalationRung)
+		}
+		if hasEscReason {
+			dest = append(dest, &alert.EscalationReason)
 		}
 		var ext struct{ outcome, by, repo, commit, ref, reason string }
 		if hasExternal {
@@ -851,6 +873,10 @@ func (owner *OwnerStatus) readPending(rd StateQuerier, rules []Rule, triageAccep
 	if err != nil {
 		return err
 	}
+	hasEscRung, err := alertEpisodesHasColumn(rd, "escalation_rung")
+	if err != nil {
+		return err
+	}
 	hasTriageState, err := alertEpisodesHasColumn(rd, "triage_state")
 	if err != nil {
 		return err
@@ -867,6 +893,10 @@ func (owner *OwnerStatus) readPending(rd StateQuerier, rules []Rule, triageAccep
 	if hasEscalated {
 		escalatedExpr = "COALESCE(a.escalated_to, '')"
 	}
+	rungExpr := "0"
+	if hasEscRung {
+		rungExpr = "COALESCE(a.escalation_rung, 0)"
+	}
 	triageStateExpr := "'untriaged'"
 	if hasTriageState {
 		triageStateExpr = "COALESCE(NULLIF(a.triage_state, ''), 'untriaged')"
@@ -879,7 +909,7 @@ func (owner *OwnerStatus) readPending(rd StateQuerier, rules []Rule, triageAccep
         AND n.object_id IS NOT NULL
       GROUP BY n.object_id
    )
-   SELECT v.kind,a.rule_id,a.state,`+settlementExpr+`,`+activeTriageExpr+`,`+escalatedExpr+`,`+triageStateExpr+`
+   SELECT v.kind,a.rule_id,a.state,`+settlementExpr+`,`+activeTriageExpr+`,`+escalatedExpr+`,`+rungExpr+`,`+triageStateExpr+`
    FROM latest_notice m
    JOIN alert_episodes a ON a.alert_id=m.alert_id
    JOIN `+t.Events+` v ON v.seq=m.seq`, openedKind, reopenedKind, escalatedKind, owner.Owner)
@@ -889,11 +919,13 @@ func (owner *OwnerStatus) readPending(rd StateQuerier, rules []Rule, triageAccep
 	defer rows.Close()
 	for rows.Next() {
 		var kind, ruleID, epState, settlement, activeRun, escalatedTo, triageState string
-		if err := rows.Scan(&kind, &ruleID, &epState, &settlement, &activeRun, &escalatedTo, &triageState); err != nil {
+		var escRung int
+		if err := rows.Scan(&kind, &ruleID, &epState, &settlement, &activeRun, &escalatedTo, &escRung, &triageState); err != nil {
 			return err
 		}
 		if kind == escalatedKind {
-			if acceptsEscalations && escalatedTo != "owner" {
+			if acceptsEscalations && escalatedTo != "owner" && !(escRung == 1 && escalatedTo == "") &&
+				(escRung < 2 || (epState == "open" && settlement != "settled" && receiverMatchesOwner(escalatedTo, owner.Owner))) {
 				owner.Pending++
 			}
 			continue
@@ -906,7 +938,7 @@ func (owner *OwnerStatus) readPending(rd StateQuerier, rules []Rule, triageAccep
 				continue
 			}
 		} else {
-			if epState != "open" || settlement == "settled" || activeRun != "" || escalatedTo == "owner" {
+			if epState != "open" || settlement == "settled" || activeRun != "" || escalatedTo == "owner" || (escRung == 1 && escalatedTo == "") {
 				continue
 			}
 		}

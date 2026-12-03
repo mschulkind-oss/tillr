@@ -194,14 +194,24 @@ func TestDrainLaneRefusedRule(t *testing.T) {
 
 	// 4. Episodes stay open across elapsed wall time (hours later) without auto-resolving.
 	now = now.Add(6 * time.Hour)
-	hoursLater := evaluatePending()
-	if len(hoursLater) != 4 {
-		t.Fatalf("episodes should remain open hours later without drain.lane-restored, got %d: %+v", len(hoursLater), hoursLater)
+	_ = evaluatePending()
+	st, err := e.ReadStatus(ctx, func(string) (bool, error) { return false, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Alerts) != 4 {
+		t.Fatalf("episodes should remain open hours later without drain.lane-restored, got %d: %+v", len(st.Alerts), st.Alerts)
 	}
 	for subject, wantID := range alertIDs {
-		n, ok := findNotice(hoursLater, subject)
-		if !ok || n.AlertID != wantID {
-			t.Fatalf("subject %q AlertID changed after elapsed time: got %+v, want %q", subject, n, wantID)
+		var found *watch.AlertStatus
+		for i := range st.Alerts {
+			if st.Alerts[i].Subject == subject {
+				found = &st.Alerts[i]
+				break
+			}
+		}
+		if found == nil || found.ID != wantID || found.State != "open" {
+			t.Fatalf("subject %q AlertID changed after elapsed time: got %+v, want %q", subject, found, wantID)
 		}
 	}
 

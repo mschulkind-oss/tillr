@@ -114,14 +114,14 @@ func TestDrainLoopFaultRule(t *testing.T) {
 		t.Fatalf("unexpected guidance on loop fault notice: %+v", guidance)
 	}
 
-	now = now.Add(22 * time.Minute)
+	now = now.Add(10 * time.Minute)
 	loopEnded("", wire.StopFault, "repeat loop fault without session_id", 1, now)
 	repeated := pending()
 	if len(repeated) != 1 || repeated[0].AlertID != first[0].AlertID {
 		t.Fatalf("repeat loop fault inside window should keep one episode: first %+v, repeated %+v", first, repeated)
 	}
 
-	now = now.Add(61 * time.Minute)
+	now = now.Add(65 * time.Minute)
 	if aged := pending(); len(aged) != 0 {
 		t.Fatalf("episode should resolve once loop faults age past the window, got %+v", aged)
 	}

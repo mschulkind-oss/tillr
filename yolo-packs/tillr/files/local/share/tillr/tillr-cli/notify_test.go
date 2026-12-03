@@ -125,3 +125,36 @@ func TestNotifyServeSubcommandRelaysFramesAndExitsOnIdle(t *testing.T) {
 	}
 	_ = os.Remove(notify.LockPath(sockPath))
 }
+
+func TestNotifyOwnerValidationAndDispatch(t *testing.T) {
+	emptyPath := t.TempDir()
+
+	// Refuses "Please run X" approval-monkey prompts and missing evidence/options.
+	for _, argv := range [][]string{
+		{"notify", "owner", "--reason", "bound-exceeded"},
+		{"notify", "owner", "--reason", "bound-exceeded", "--evidence", "loop down 16m"},
+		{"notify", "owner", "--reason", "bound-exceeded", "--evidence", "loop down 16m", "--option", "Please run tillr drain start"},
+	} {
+		code, stdout, stderr := runWrapper(t, emptyPath, "", argv...)
+		if code != 2 || stdout != "" || stderr == "" {
+			t.Fatalf("argv %v: code=%d stdout=%q stderr=%q, want exit 2 on stderr", argv, code, stdout, stderr)
+		}
+	}
+
+	code, stdout, stderr := runWrapper(t, emptyPath, "",
+		"notify", "owner",
+		"--alert", "alrt-1",
+		"--rule", "drain-loop-fault",
+		"--reason", "loop-down-owner-bound-exceeded",
+		"--evidence", "drain-loop-fault open 16m with no whale attached",
+		"--option", "Inspect briefing: tillr operator brief --json",
+		"--option", "Restart drain loop and inspect fault logs",
+		"--json",
+	)
+	if code != 0 || stderr != "" {
+		t.Fatalf("notify owner --json: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, `"alert_id":"alrt-1"`) || !strings.Contains(stdout, `"reason":"loop-down-owner-bound-exceeded"`) {
+		t.Fatalf("unexpected notify owner --json output: %s", stdout)
+	}
+}

@@ -110,6 +110,8 @@ type AlertEpisodeRecord struct {
 	AckedAt               *int64            `json:"acked_at,omitempty"`
 	AckedNote             string            `json:"acked_note,omitempty"`
 	EscalatedTo           string            `json:"escalated_to,omitempty"`
+	EscalationRung        int               `json:"escalation_rung,omitempty"`
+	EscalationReason      string            `json:"escalation_reason,omitempty"`
 	TriageState           string            `json:"triage_state,omitempty"`
 	TriageOutcome         string            `json:"triage_outcome,omitempty"`
 	TriageOutcomeKind     string            `json:"triage_outcome_kind,omitempty"`
@@ -460,7 +462,7 @@ func scanEpisodeRecords(rd StateQuerier, whereClause string, args ...any) ([]Ale
 		%s, %s, %s, %s,
 		%s, %s, %s,
 		COALESCE(acked_by, ''), acked_at, COALESCE(acked_note, ''),
-		%s,
+		%s, %s, %s,
 		%s, %s, %s, %s, %s, %s, %s,
 		%s,
 		bundle_json
@@ -480,6 +482,8 @@ func scanEpisodeRecords(rd StateQuerier, whereClause string, args ...any) ([]Ale
 		colOrNull("settled_at", "NULL"),
 		colOrNull("settled_seq", "NULL"),
 		colOrNull("escalated_to", "NULL"),
+		colOrNull("escalation_rung", "0"),
+		colOrNull("escalation_reason", "NULL"),
 		colOrNull("triage_state", "''"),
 		colOrNull("triage_outcome", "NULL"),
 		colOrNull("triage_outcome_kind", "NULL"),
@@ -501,7 +505,8 @@ func scanEpisodeRecords(rd StateQuerier, whereClause string, args ...any) ([]Ale
 			ep                                                         AlertEpisodeRecord
 			resSeq, resAt, invAt, setAt, setSeq, ackAt, triagedAt      sql.NullInt64
 			outcome, linkKind, tracking, silID, invBy, invCause, invEv sql.NullString
-			setBy, escTo                                               sql.NullString
+			setBy, escTo, escReason                                    sql.NullString
+			escRung                                                    sql.NullInt64
 			triageState, triageOutcome, triageOutcomeKind              sql.NullString
 			triageRunID, triageFinding, activeTriageRunID              sql.NullString
 			quietWakeCause                                             sql.NullString
@@ -514,7 +519,7 @@ func scanEpisodeRecords(rd StateQuerier, whereClause string, args ...any) ([]Ale
 			&invBy, &invAt, &invCause, &invEv,
 			&setBy, &setAt, &setSeq,
 			&ep.AckedBy, &ackAt, &ep.AckedNote,
-			&escTo,
+			&escTo, &escRung, &escReason,
 			&triageState, &triageOutcome, &triageOutcomeKind, &triageRunID, &triageFinding, &activeTriageRunID, &triagedAt,
 			&quietWakeCause,
 			&ep.BundleJSON,
@@ -558,6 +563,10 @@ func scanEpisodeRecords(rd StateQuerier, whereClause string, args ...any) ([]Ale
 		ep.InvestigationEvidence = invEv.String
 		ep.SettledBy = setBy.String
 		ep.EscalatedTo = escTo.String
+		if escRung.Valid {
+			ep.EscalationRung = int(escRung.Int64)
+		}
+		ep.EscalationReason = escReason.String
 		ep.TriageState = triageState.String
 		ep.TriageOutcome = triageOutcome.String
 		ep.TriageOutcomeKind = triageOutcomeKind.String

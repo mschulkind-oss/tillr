@@ -65,6 +65,10 @@ func (e Evaluator) Pending(ctx context.Context, owner string) ([]Notice, error) 
 		if err != nil {
 			return err
 		}
+		hasEscalationRung, err := alertEpisodesHasColumn(rd, "escalation_rung")
+		if err != nil {
+			return err
+		}
 		settlementExpr := "'uninvestigated'"
 		if hasSettlement {
 			settlementExpr = "COALESCE(NULLIF(a.settlement_state, ''), 'uninvestigated')"
@@ -81,6 +85,10 @@ func (e Evaluator) Pending(ctx context.Context, owner string) ([]Notice, error) 
 		if hasTriageState {
 			triageStateExpr = "COALESCE(NULLIF(a.triage_state, ''), 'untriaged')"
 		}
+		rungExpr := "0"
+		if hasEscalationRung {
+			rungExpr = "COALESCE(a.escalation_rung, 0)"
+		}
 		rows, err := rd.Query(`WITH latest_notice AS (
       SELECT n.object_id AS alert_id, MAX(n.seq) AS seq
       FROM `+t.Events+` n
@@ -89,7 +97,7 @@ func (e Evaluator) Pending(ctx context.Context, owner string) ([]Notice, error) 
         AND n.object_id IS NOT NULL
       GROUP BY n.object_id
    )
-   SELECT v.seq,v.kind,a.alert_id,a.rule_id,a.state,`+settlementExpr+`,`+activeTriageExpr+`,`+escalatedExpr+`,`+triageStateExpr+`,a.bundle_json
+   SELECT v.seq,v.kind,a.alert_id,a.rule_id,a.state,`+settlementExpr+`,`+activeTriageExpr+`,`+escalatedExpr+`,`+triageStateExpr+`,`+rungExpr+`,a.bundle_json
    FROM latest_notice m
    JOIN alert_episodes a ON a.alert_id=m.alert_id
    JOIN `+t.Events+` v ON v.seq=m.seq
@@ -102,12 +110,16 @@ func (e Evaluator) Pending(ctx context.Context, owner string) ([]Notice, error) 
 		for rows.Next() {
 			var n Notice
 			var kind, id, epState, settlement, activeRun, escalatedTo, triageState string
+			var escalationRung int
 			var bundle []byte
-			if err := rows.Scan(&n.Seq, &kind, &n.AlertID, &id, &epState, &settlement, &activeRun, &escalatedTo, &triageState, &bundle); err != nil {
+			if err := rows.Scan(&n.Seq, &kind, &n.AlertID, &id, &epState, &settlement, &activeRun, &escalatedTo, &triageState, &escalationRung, &bundle); err != nil {
 				return err
 			}
 			if kind == escalatedKind {
-				if !acceptsEscalations || escalatedTo == "owner" {
+				if !acceptsEscalations || escalatedTo == "owner" || (escalationRung == 1 && escalatedTo == "") {
+					continue
+				}
+				if escalationRung >= 2 && (epState != "open" || settlement == "settled" || !receiverMatchesOwner(escalatedTo, owner)) {
 					continue
 				}
 			} else {
@@ -119,7 +131,7 @@ func (e Evaluator) Pending(ctx context.Context, owner string) ([]Notice, error) 
 						continue
 					}
 				} else {
-					if epState != "open" || settlement == "settled" || activeRun != "" || escalatedTo == "owner" {
+					if epState != "open" || settlement == "settled" || activeRun != "" || escalatedTo == "owner" || (escalationRung == 1 && escalatedTo == "") {
 						continue
 					}
 				}
@@ -324,6 +336,10 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 		if err != nil {
 			return err
 		}
+		hasEscalationRung, err := alertEpisodesHasColumn(rd, "escalation_rung")
+		if err != nil {
+			return err
+		}
 		var hasItems bool
 		if e.Store != nil {
 			hasItems, err = tableExists(rd, "items")
@@ -363,10 +379,14 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 		if hasQuietWake {
 			quietWakeExpr = "COALESCE(a.quiet_wake_cause, '')"
 		}
+		rungExpr := "0"
+		if hasEscalationRung {
+			rungExpr = "COALESCE(a.escalation_rung, 0)"
+		}
 
 		query := `SELECT a.alert_id, a.rule_id, a.subject_key, a.state, a.severity,
 			COALESCE(NULLIF(a.settlement_state, ''), 'uninvestigated'),
-			` + unsettledExpr + `, ` + remindedExpr + `, ` + escalatedExpr + `, ` + triageExpr + `, ` + trackingExpr + `, ` + quietWakeExpr + `, a.bundle_json
+			` + unsettledExpr + `, ` + remindedExpr + `, ` + escalatedExpr + `, ` + triageExpr + `, ` + trackingExpr + `, ` + quietWakeExpr + `, ` + rungExpr + `, a.bundle_json
 			FROM alert_episodes a
 			WHERE COALESCE(NULLIF(a.settlement_state, ''), 'uninvestigated') <> 'settled'`
 		var args []any
@@ -403,18 +423,16 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 			var unsettledAt int64
 			var lastReminded sql.NullInt64
 			var escalatedTo, triageRunID, trackingItemID, quietWakeCause string
+			var escalationRung int
 			var bundle []byte
 			if err := rows.Scan(&r.AlertID, &r.RuleID, &r.Subject, &r.State, &r.Severity, &r.Settlement,
-				&unsettledAt, &lastReminded, &escalatedTo, &triageRunID, &trackingItemID, &quietWakeCause, &bundle); err != nil {
+				&unsettledAt, &lastReminded, &escalatedTo, &triageRunID, &trackingItemID, &quietWakeCause, &escalationRung, &bundle); err != nil {
 				return err
 			}
-			if escalatedTo == "owner" {
+			if escalatedTo == "owner" || (escalationRung == 1 && escalatedTo == "") || triageRunID != "" {
 				continue
 			}
 			if escalatedTo != "operator-session" {
-				if triageRunID != "" {
-					continue
-				}
 				if !effectiveMatched[r.RuleID] {
 					continue
 				}

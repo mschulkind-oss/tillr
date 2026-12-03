@@ -98,9 +98,18 @@ func TestDrainTrunkFixerFiledRule(t *testing.T) {
 
 	fixerOne := wire.TrunkFixerID("9083abc6f62ef057bb4eb15f9b94ab3c052a77ec")
 	appendItemAdd(fixerOne, "fix the broken trunk at 9083abc6f62e", "000", "build", now.Add(-5*time.Minute))
+	// Within fixer_start_grace (10m), Rung 1 keeps operator-session quiet.
+	if quiet := pending(); len(quiet) != 0 {
+		t.Fatalf("want Rung 1 quietness within fixer_start_grace for %s, got %+v", fixerOne, quiet)
+	}
+	// Advance past fixer_start_grace (10m) so Rung 1 fixer promotes to Rung 2.
+	now = now.Add(11 * time.Minute)
 	first := pending()
 	if len(first) != 1 || first[0].Bundle.RuleID != ruleID || first[0].Bundle.Subject != fixerOne || first[0].Bundle.Severity != "warning" {
-		t.Fatalf("want one warning notice for %s, got %+v", fixerOne, first)
+		t.Fatalf("want one Rung 2 warning notice after fixer_start_grace for %s, got %+v", fixerOne, first)
+	}
+	if first[0].Bundle.Escalation == nil || first[0].Bundle.Escalation.EscalationRung != 2 {
+		t.Fatalf("want escalation_rung=2 on promoted fixer notice, got %+v", first[0].Bundle.Escalation)
 	}
 	guidance := first[0].Bundle.Guidance
 	checkText := strings.ToLower(strings.Join(guidance.Check, " "))
@@ -112,15 +121,19 @@ func TestDrainTrunkFixerFiledRule(t *testing.T) {
 		t.Fatalf("guidance lacks heavy-run failing-checks pointer or fixer id: %+v", guidance)
 	}
 
-	// Re-evaluating inside the window keeps the single open alert; a second fixer opens its own.
+	// Re-evaluating inside the window keeps the single open alert; a second fixer opens at Rung 1 and promotes after grace.
 	if again := pending(); len(again) != 1 || again[0].AlertID != first[0].AlertID {
 		t.Fatalf("repeat evaluation inside window must keep the same alert open: first=%+v again=%+v", first, again)
 	}
 	fixerTwo := wire.TrunkFixerID("1111222233334444555566667777888899990000")
 	appendItemAdd(fixerTwo, "fix the broken trunk at 111122223333", "000", "build", now.Add(-1*time.Minute))
+	if onlyOne := pending(); len(onlyOne) != 1 {
+		t.Fatalf("second fixer within fixer_start_grace should stay quiet at Rung 1, got %+v", onlyOne)
+	}
+	now = now.Add(11 * time.Minute)
 	both := pending()
 	if len(both) != 2 {
-		t.Fatalf("want two open notices across two filed trunk fixers, got %+v", both)
+		t.Fatalf("want two open notices across two filed trunk fixers after grace, got %+v", both)
 	}
 
 	now = now.Add(61 * time.Minute)

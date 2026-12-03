@@ -119,10 +119,10 @@ func TestShippedRestartUnansweredRuleWithRealProducer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		*now = t0.Add(67 * time.Minute)
-		at67m := pending()
-		if len(at67m) != 1 || at67m[0].AlertID != first[0].AlertID || at67m[0].Bundle.Subject != req1.ID {
-			t.Fatalf("want same open episode for %s at 67m (while %s is 27m old), got %+v", req1.ID, req2.ID, at67m)
+		*now = t0.Add(45 * time.Minute)
+		at45m := pending()
+		if len(at45m) != 1 || at45m[0].AlertID != first[0].AlertID || at45m[0].Bundle.Subject != req1.ID {
+			t.Fatalf("want same open episode for %s at 45m (while %s is 5m old), got %+v", req1.ID, req2.ID, at45m)
 		}
 
 		// Settling answers older requests with superseded and the newest with restarted, resolving the episode.

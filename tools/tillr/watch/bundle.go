@@ -38,14 +38,38 @@ type TriageHeader struct {
 	Options      []string `json:"options,omitempty"`
 }
 
+type ActiveFixerSummary struct {
+	ItemID         string `json:"item_id"`
+	State          string `json:"state"`
+	WaitingOn      string `json:"waiting_on,omitempty"`
+	Started        bool   `json:"started"`
+	LastActivityAt string `json:"last_activity_at,omitempty"`
+	Stalled        bool   `json:"stalled,omitempty"`
+}
+
+type EscalationPayload struct {
+	EscalationRung int                  `json:"escalation_rung"`
+	AlertID        string               `json:"alert_id"`
+	RuleID         string               `json:"rule_id"`
+	Reason         string               `json:"reason,omitempty"`
+	EscalatedTo    string               `json:"escalated_to,omitempty"`
+	TrunkStatus    string               `json:"trunk_status,omitempty"`
+	ActiveFixers   []ActiveFixerSummary `json:"active_fixers,omitempty"`
+	RemedyCommand  string               `json:"remedy_command,omitempty"`
+	BriefCommand   string               `json:"brief_command,omitempty"`
+	Evidence       string               `json:"evidence,omitempty"`
+	Options        []string             `json:"options,omitempty"`
+}
+
 type Bundle struct {
-	RuleID   string         `json:"rule_id"`
-	Subject  string         `json:"subject"`
-	Severity string         `json:"severity"`
-	Triage   *TriageHeader  `json:"triage,omitempty"`
-	Guidance bundleGuidance `json:"guidance"`
-	Events   []observation  `json:"events"`
-	Omitted  omission       `json:"omitted"`
+	RuleID     string             `json:"rule_id"`
+	Subject    string             `json:"subject"`
+	Severity   string             `json:"severity"`
+	Triage     *TriageHeader      `json:"triage,omitempty"`
+	Escalation *EscalationPayload `json:"escalation,omitempty"`
+	Guidance   bundleGuidance     `json:"guidance"`
+	Events     []observation      `json:"events"`
+	Omitted    omission           `json:"omitted"`
 }
 
 func trackedPersistPrefix(itemID, itemState string) string {

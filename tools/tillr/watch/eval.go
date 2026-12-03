@@ -17,6 +17,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -69,6 +70,8 @@ func init() {
 		{"triaged_at", "INTEGER"},
 		{"occurrence_count", "INTEGER NOT NULL DEFAULT 1"},
 		{"quiet_wake_cause", "TEXT"},
+		{"escalation_rung", "INTEGER NOT NULL DEFAULT 0"},
+		{"escalation_reason", "TEXT"},
 	} {
 		if err := store.RegisterColumn("watch", "alert_episodes", col.name, col.decl); err != nil {
 			panic(err)
@@ -154,7 +157,9 @@ CREATE TABLE IF NOT EXISTS alert_episodes (
  triage_action_needed TEXT,
  triage_question TEXT,
  triage_options_json TEXT,
- triaged_at INTEGER
+ triaged_at INTEGER,
+ escalation_rung INTEGER NOT NULL DEFAULT 0,
+ escalation_reason TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS alert_episodes_one_active
     ON alert_episodes(rule_id, subject_key) WHERE state != 'resolved';
@@ -170,7 +175,7 @@ const foregroundDeliveryDDL = `CREATE TABLE IF NOT EXISTS foreground_delivery (
 );
 `
 
-const schema = alertEpisodesDDL + foregroundDeliveryDDL + watchSilencesDDL + ruleOverridesDDL + ruleBaselinesDDL + alertItemLinksDDL
+const schema = alertEpisodesDDL + foregroundDeliveryDDL + watchSilencesDDL + ruleOverridesDDL + ruleBaselinesDDL + alertItemLinksDDL + alertEscalationsDDL
 
 // Evaluator derives rule conditions from a single store snapshot per pass.
 // Only the watch episode transitions and their corresponding events are written.
@@ -193,6 +198,13 @@ type Evaluator struct {
 	// thresholds when positive (defaulting to 2h and 10m).
 	FixStallAfter time.Duration
 	UnqueuedGrace time.Duration
+
+	// OwnerAttached reports whether an owner handle (such as "operator-session")
+	// is currently attached. When nil, attachment is checked from flock/delivery state.
+	OwnerAttached func(owner string) bool
+	// OwnerNotifier dispatches Rung 3 owner notifications after commit. When nil,
+	// Store-backed evaluators use notify.DispatchOwnerEscalation.
+	OwnerNotifier func(ctx context.Context, n notify.OwnerEscalationNotice) error
 
 	// Test seams for concurrent commits before and during planning, and for
 	// observing event queries and Git subprocesses without timing.
@@ -625,6 +637,7 @@ func (e *Evaluator) evaluateRules(ctx context.Context, live bool) ([]RuleResult,
 			e.afterGit()
 		}
 		var results []RuleResult
+		var ownerNotices []notify.OwnerEscalationNotice
 		err = e.Store.ApplyPlan(ctx, func(rd *store.Reader) (func(*store.Tx) error, error) {
 			rules, disabledOverrides, err := readRules(rd)
 			if err != nil {
@@ -699,13 +712,25 @@ func (e *Evaluator) evaluateRules(ctx context.Context, live bool) ([]RuleResult,
 				fullRules = e.Rules
 			}
 			changes.planBaselines(rules, results, fullRules, live, baselines, startHead, now)
-			if len(changes) == 0 {
+			escTransitions, err := e.planEscalations(rd, rules, now)
+			if err != nil {
+				return nil, err
+			}
+			if len(changes) == 0 && len(escTransitions) == 0 {
 				return nil, nil
 			}
 			if e.afterPlan != nil {
 				e.afterPlan()
 			}
-			return func(tx *store.Tx) error { return changes.apply(storeWriter(tx)) }, nil
+			return func(tx *store.Tx) error {
+				w := storeWriter(tx)
+				if err := changes.apply(w); err != nil {
+					return err
+				}
+				var err error
+				ownerNotices, err = e.applyEscalationsTx(w, rules, now)
+				return err
+			}, nil
 		})
 		if errors.Is(err, errNewGitFact) || errors.Is(err, store.ErrStalePlan) {
 			// No mutation was made. Re-derive from current facts, not from the
@@ -714,6 +739,9 @@ func (e *Evaluator) evaluateRules(ctx context.Context, live bool) ([]RuleResult,
 		}
 		if err != nil {
 			return nil, err
+		}
+		if len(ownerNotices) > 0 {
+			_ = e.dispatchOwnerNotices(ctx, ownerNotices)
 		}
 		return results, nil
 	}
@@ -2403,9 +2431,20 @@ func (changes *episodeChanges) open(rd StateQuerier, r Rule, key string, c *cond
 					sets = append(sets, "settlement_state='uninvestigated'")
 				}
 			}
+			if hasEsc, err := alertEpisodesHasColumn(tx, "escalated_to"); err != nil {
+				return err
+			} else if hasEsc {
+				sets = append(sets, "escalated_to=NULL")
+			}
+			sets, err = appendEscalationResetSets(tx, sets)
+			if err != nil {
+				return err
+			}
 			args = append(args, id)
-			_, err = tx.Exec("UPDATE alert_episodes SET "+strings.Join(sets, ",")+" WHERE alert_id=?", args...)
-			return err
+			if _, err = tx.Exec("UPDATE alert_episodes SET "+strings.Join(sets, ",")+" WHERE alert_id=?", args...); err != nil {
+				return err
+			}
+			return resetEscalationOnReopen(tx, id)
 		}, func(tx StateWriter, seq int64) error {
 			if plan.Silence == nil {
 				return nil

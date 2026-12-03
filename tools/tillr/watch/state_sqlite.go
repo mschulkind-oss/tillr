@@ -39,6 +39,7 @@ var sqliteStateTables = []string{
 	"watch_silences",
 	"alert_item_links",
 	"agent_watches",
+	"alert_escalations",
 }
 
 const sqliteStateMetaDDL = `
@@ -91,7 +92,7 @@ CREATE TABLE IF NOT EXISTS delivery_cursors (
 `
 
 const sqliteStateSchema = sqliteStateMetaDDL + sourceCursorsDDL + alertEpisodesDDL + watchEventsDDL +
-	deliveryCursorsDDL + ruleBaselinesDDL + ruleOverridesDDL + watchSilencesDDL + alertItemLinksDDL + agentWatchesDDL
+	deliveryCursorsDDL + ruleBaselinesDDL + ruleOverridesDDL + watchSilencesDDL + alertItemLinksDDL + agentWatchesDDL + alertEscalationsDDL
 
 // SQLiteState is the standalone watch state: one self-initializing SQLite WAL
 // file named by --state. Reads run on a deferred snapshot connection and writes
@@ -251,6 +252,9 @@ func (s *SQLiteState) initialize(ctx context.Context) error {
 		if _, err := tx.ExecContext(ctx, agentWatchesDDL); err != nil {
 			return fmt.Errorf("watch: adding agent_watches to state %s: %w", s.path, err)
 		}
+		if _, err := tx.ExecContext(ctx, alertEscalationsDDL); err != nil {
+			return fmt.Errorf("watch: adding alert_escalations to state %s: %w", s.path, err)
+		}
 		var hasOcc int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('alert_episodes') WHERE name='occurrence_count'`).Scan(&hasOcc); err != nil {
 			return fmt.Errorf("watch: checking occurrence_count on state %s: %w", s.path, err)
@@ -260,13 +264,19 @@ func (s *SQLiteState) initialize(ctx context.Context) error {
 				return fmt.Errorf("watch: adding occurrence_count to state %s: %w", s.path, err)
 			}
 		}
-		var hasQuietWake int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('alert_episodes') WHERE name='quiet_wake_cause'`).Scan(&hasQuietWake); err != nil {
-			return fmt.Errorf("watch: checking quiet_wake_cause on state %s: %w", s.path, err)
-		}
-		if hasQuietWake == 0 {
-			if _, err := tx.ExecContext(ctx, `ALTER TABLE alert_episodes ADD COLUMN quiet_wake_cause TEXT`); err != nil {
-				return fmt.Errorf("watch: adding quiet_wake_cause to state %s: %w", s.path, err)
+		for _, col := range []struct{ name, decl string }{
+			{"quiet_wake_cause", "TEXT"},
+			{"escalation_rung", "INTEGER NOT NULL DEFAULT 0"},
+			{"escalation_reason", "TEXT"},
+		} {
+			var hasCol int
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('alert_episodes') WHERE name=?`, col.name).Scan(&hasCol); err != nil {
+				return fmt.Errorf("watch: checking %s on state %s: %w", col.name, s.path, err)
+			}
+			if hasCol == 0 {
+				if _, err := tx.ExecContext(ctx, `ALTER TABLE alert_episodes ADD COLUMN `+col.name+` `+col.decl); err != nil {
+					return fmt.Errorf("watch: adding %s to state %s: %w", col.name, s.path, err)
+				}
 			}
 		}
 		return tx.Commit()

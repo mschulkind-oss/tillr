@@ -13,10 +13,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
 	"github.com/mschulkind-oss/tillr-drain/internal/settleddecisions"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -214,7 +216,8 @@ func (l *Loop) saveBlockConflictWithQuota(ctx context.Context, c item.Conflict, 
 		return err
 	}
 	defer s.Close()
-	return s.WriteTx(ctx, func(tx *store.Tx) error {
+	var ownerNotice *notify.OwnerEscalationNotice
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		// Recording a conflict moves the item to blocked, which item refuses for a
 		// terminal item. Such an item gets no conflict: its run is settled unjudged.
 		if err := refuseTerminalItem(tx.Reader(), c.ItemID, "blocked-report"); err != nil {
@@ -227,11 +230,12 @@ func (l *Loop) saveBlockConflictWithQuota(ctx context.Context, c item.Conflict, 
 		if hasLanded {
 			c.Text = obstacles.StripCloseRemedy(c.Text)
 		}
-		if err := item.RecordConflict(tx, c, l.cfg.Now().UTC()); err != nil {
+		now := l.cfg.Now().UTC()
+		if err := item.RecordConflict(tx, c, now); err != nil {
 			return err
 		}
 		if backend != "" {
-			if err := appendEffect(tx, designQuotaRefusedKind, c.DesignRunID, backend, l.cfg.Now().UTC()); err != nil {
+			if err := appendEffect(tx, designQuotaRefusedKind, c.DesignRunID, backend, now); err != nil {
 				return err
 			}
 		}
@@ -241,11 +245,21 @@ func (l *Loop) saveBlockConflictWithQuota(ctx context.Context, c item.Conflict, 
 				return err
 			}
 			if obstacleCall {
-				return l.answerLandingRefusal(tx, Candidate{RunID: c.RunID}, refusalPayload{Step: IdenticalRepeatPrefix, Detail: c.Text}, refusalEvidence{}, l.cfg.Now().UTC())
+				return l.answerLandingRefusal(tx, Candidate{RunID: c.RunID}, refusalPayload{Step: IdenticalRepeatPrefix, Detail: c.Text}, refusalEvidence{}, now)
+			}
+		}
+		if c.WaitingOn == "owner" && c.Status == "owner" {
+			ownerNotice, err = escalation.PromoteOwnerHoldInTx(ctx, tx, c.ItemID, "obstacle-owner", c.Text, nil, now)
+			if err != nil {
+				return err
 			}
 		}
 		return nil
 	})
+	if err == nil && ownerNotice != nil {
+		_ = notify.DispatchOwnerEscalation(ctx, l.cfg.Store, *ownerNotice)
+	}
+	return err
 }
 
 func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error {

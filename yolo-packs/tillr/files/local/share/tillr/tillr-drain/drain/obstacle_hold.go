@@ -8,11 +8,13 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
 	"github.com/mschulkind-oss/tillr-drain/internal/openquestions"
 	"github.com/mschulkind-oss/tillr-drain/internal/triage"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -215,6 +217,7 @@ func (l *Loop) recordObstacleHold(ctx context.Context, d Decision, obs Obstacle)
 	defer s.Close()
 	at := l.cfg.Now().UTC()
 	var hold obstacles.Hold
+	var ownerNotice *notify.OwnerEscalationNotice
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		if err := refuseTerminalItem(tx.Reader(), d.ItemID, "blocked-report"); err != nil {
 			return err
@@ -244,16 +247,25 @@ func (l *Loop) recordObstacleHold(ctx context.Context, d Decision, obs Obstacle)
 			return err
 		}
 		id := d.ItemID
-		_, err = tx.Append(event.Event{
+		if _, err := tx.Append(event.Event{
 			Kind:       obstacles.HeldKind,
 			ObjectType: "item",
 			ObjectID:   &id,
 			Payload:    body,
 			At:         at,
-		})
-		return err
+		}); err != nil {
+			return err
+		}
+		if obs.Kind == ObstacleOwner || obs.Kind == ObstacleAccess {
+			ownerNotice, err = escalation.PromoteOwnerHoldInTx(ctx, tx, d.ItemID, hold.ReasonCode(), hold.Reason, nil, at)
+			return err
+		}
+		return nil
 	})
 	if err == nil {
+		if ownerNotice != nil {
+			_ = notify.DispatchOwnerEscalation(ctx, l.cfg.Store, *ownerNotice)
+		}
 		l.reportf("loop: %s held %s (%s): %s\n", d.ItemID, hold.ReasonCode(), hold.Mover, hold.Reason)
 		if IsRemoteSyncItem(d.ItemID) && hold.Mover == "owner" {
 			l.escalateRemoteSyncPushState(ctx, d.ItemID, "owner", obs.Kind)

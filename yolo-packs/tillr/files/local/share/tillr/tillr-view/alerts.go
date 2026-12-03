@@ -95,6 +95,8 @@ type alertEpisodeView struct {
 	AckedAt               *int64               `json:"acked_at,omitempty"`
 	AckedNote             string               `json:"acked_note,omitempty"`
 	EscalatedTo           string               `json:"escalated_to,omitempty"`
+	EscalationRung        int                  `json:"escalation_rung,omitempty"`
+	EscalationReason      string               `json:"escalation_reason,omitempty"`
 	Triage                *alertTriageView     `json:"triage,omitempty"`
 	BundleJSON            string               `json:"bundle_json,omitempty"`
 	QuietWakeCause        string               `json:"quiet_wake_cause,omitempty"`
@@ -283,6 +285,8 @@ func projectAlertEpisode(ep watch.AlertEpisodeRecord, meta map[string]linkedItem
 		AckedAt:               ep.AckedAt,
 		AckedNote:             ep.AckedNote,
 		EscalatedTo:           ep.EscalatedTo,
+		EscalationRung:        ep.EscalationRung,
+		EscalationReason:      ep.EscalationReason,
 		Triage:                triage,
 		BundleJSON:            ep.BundleJSON,
 		QuietWakeCause:        ep.QuietWakeCause,

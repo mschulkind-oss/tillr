@@ -84,7 +84,7 @@ func appendTriageResetSets(rd StateQuerier, sets []string) ([]string, error) {
 			"triaged_at=NULL",
 		)
 	}
-	return sets, nil
+	return appendEscalationResetSets(rd, sets)
 }
 
 // RecordTriageOptions configures Evaluator.RecordTriage.

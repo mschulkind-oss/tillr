@@ -182,9 +182,13 @@ func TestGateDrainStallsRule(t *testing.T) {
 
 	now = now.Add(147 * time.Minute)
 	appendVerdict(s, "run-fixer-main-a1", treeD, "stalled", now)
-	retained := pending()
-	if len(retained) != 1 || retained[0].AlertID != opened[0].AlertID {
-		t.Fatalf("fourth distinct-tree stall within 4h should retain episode %s, got %+v", opened[0].AlertID, retained)
+	_ = pending()
+	st, err := e.ReadStatus(ctx, func(string) (bool, error) { return false, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Alerts) != 1 || st.Alerts[0].ID != opened[0].AlertID || st.Alerts[0].State != "open" {
+		t.Fatalf("fourth distinct-tree stall within 4h should retain episode %s, got %+v", opened[0].AlertID, st.Alerts)
 	}
 
 	// Once fewer than 3 stalled verdicts remain in the 4h window, the episode resolves.

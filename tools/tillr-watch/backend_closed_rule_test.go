@@ -194,15 +194,28 @@ func TestDrainBackendClosedRule(t *testing.T) {
 	appendOutcome(primaryBack, "interrupted", false, "", false, now.Add(2*time.Minute))
 	now = now.Add(26 * time.Hour)
 
-	stillOpen := evaluatePending()
-	if len(stillOpen) != 2 {
-		t.Fatalf("episodes should remain open across repeats, failed probe, interrupted run, and >24h, got %+v", stillOpen)
+	_ = evaluatePending()
+	st, err := e.ReadStatus(ctx, func(string) (bool, error) { return false, nil })
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got, ok := findNotice(stillOpen, primaryBack); !ok || got.AlertID != piFirst.AlertID {
-		t.Fatalf("pi AlertID changed while still closed: got %+v, want %q", got, piFirst.AlertID)
+	if len(st.Alerts) != 2 {
+		t.Fatalf("episodes should remain open across repeats, failed probe, interrupted run, and >24h, got %+v", st.Alerts)
 	}
-	if got, ok := findNotice(stillOpen, secondaryBck); !ok || got.AlertID != claudeFirst.AlertID {
-		t.Fatalf("claude AlertID changed while still closed: got %+v, want %q", got, claudeFirst.AlertID)
+	var gotPi, gotClaude *watch.AlertStatus
+	for i := range st.Alerts {
+		switch st.Alerts[i].Subject {
+		case primaryBack:
+			gotPi = &st.Alerts[i]
+		case secondaryBck:
+			gotClaude = &st.Alerts[i]
+		}
+	}
+	if gotPi == nil || gotPi.ID != piFirst.AlertID || gotPi.State != "open" {
+		t.Fatalf("pi AlertID/state changed while still closed: got %+v, want %q", gotPi, piFirst.AlertID)
+	}
+	if gotClaude == nil || gotClaude.ID != claudeFirst.AlertID || gotClaude.State != "open" {
+		t.Fatalf("claude AlertID/state changed while still closed: got %+v, want %q", gotClaude, claudeFirst.AlertID)
 	}
 
 	// 4. Reopening pi via drain.backend-probe (success == true) resolves pi's episode as

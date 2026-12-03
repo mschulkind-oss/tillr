@@ -626,6 +626,36 @@ func printTriageHeader(buf *bytes.Buffer, t *watch.TriageHeader) {
 	}
 }
 
+func printEscalationHeader(buf *bytes.Buffer, esc *watch.EscalationPayload) {
+	if esc == nil {
+		return
+	}
+	line := fmt.Sprintf("  escalation: rung=%d alert_id=%s rule_id=%s", esc.EscalationRung, esc.AlertID, esc.RuleID)
+	if esc.EscalatedTo != "" {
+		line += " escalated_to=" + esc.EscalatedTo
+	}
+	if esc.TrunkStatus != "" {
+		line += " trunk_status=" + esc.TrunkStatus
+	}
+	if len(esc.ActiveFixers) > 0 {
+		ids := make([]string, 0, len(esc.ActiveFixers))
+		for _, f := range esc.ActiveFixers {
+			ids = append(ids, f.ItemID+"("+f.State+")")
+		}
+		line += " active_fixers=" + strings.Join(ids, ",")
+	}
+	buf.WriteString(line + "\n")
+	if esc.Reason != "" {
+		fmt.Fprintf(buf, "  escalation_reason: %s\n", esc.Reason)
+	}
+	if esc.RemedyCommand != "" {
+		fmt.Fprintf(buf, "  remedy_command: %s\n", esc.RemedyCommand)
+	}
+	if esc.BriefCommand != "" {
+		fmt.Fprintf(buf, "  brief: %s\n", esc.BriefCommand)
+	}
+}
+
 func printNoticesAndReminders(out io.Writer, opts waitOptions, notices []watch.Notice, reminders []watch.UnsettledReminder, through int64) error {
 	var buf bytes.Buffer
 	if len(notices) > 0 {
@@ -634,6 +664,7 @@ func printNoticesAndReminders(out io.Writer, opts waitOptions, notices []watch.N
 			b := n.Bundle
 			fmt.Fprintf(&buf, "[alert %s %s %s, %s] %s\n", n.AlertID, b.RuleID, b.Subject, b.Severity, b.Guidance.Summary)
 			printTriageHeader(&buf, b.Triage)
+			printEscalationHeader(&buf, b.Escalation)
 			printBundleGuidance(&buf, b)
 			printAlertActions(&buf, opts, n.AlertID)
 		}
@@ -645,6 +676,7 @@ func printNoticesAndReminders(out io.Writer, opts waitOptions, notices []watch.N
 			fmt.Fprintf(&buf, "UNSETTLED [alert %s %s %s, %s state=%s settlement=%s unsettled_for=%s] %s\n",
 				r.AlertID, r.RuleID, r.Subject, r.Severity, r.State, r.Settlement, r.UnsettledFor, b.Guidance.Summary)
 			printTriageHeader(&buf, b.Triage)
+			printEscalationHeader(&buf, b.Escalation)
 			printBundleGuidance(&buf, b)
 			printAlertActions(&buf, opts, r.AlertID)
 		}
