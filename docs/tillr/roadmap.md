@@ -266,10 +266,12 @@ Third by rule 2: each of these is a place where a red check costs more than the 
   [build plan](../design/tillr-owed-live-proof-plan.md)). Adds `claim_class: "live-run"` so an item
   lands once its pre-merge criteria are met while staying on an owed-proof surface in `tillr-view
   waiting` and the Web Observatory, and runs declared `tier: "live"` checks post-landing under a
-  single per-environment lease outside worker lanes. Tasks `lp1` through `lp4` (`tillr-gate --live`,
-  `tillr-item` `live-run` class with `human`/`agent` provenance, `tillr-view` owed-proof surfaces,
-  and `tillr-drain/internal/liverun` lease/bisection) and Tasks `lp5` through `lp7` are unblocked
-  after [`OQ-LP1`](../design/tillr-owed-live-proof.md#OQ-LP1)–[`OQ-LP3`](../design/tillr-owed-live-proof.md#OQ-LP3)
+  single per-environment lease outside worker lanes. Tasks `lp1` (`95833c6a`, `tillr-gate --live`)
+  and `lp2` (`90a3e2c8`, `tillr-item` `live-run` class with `human`/`agent` provenance) are built
+  on `main`; remaining Tasks `lp3` through `lp7` (`tillr-view` owed-proof surfaces,
+  `tillr-drain/internal/liverun` lease/bisection, mechanical verdict authority, dependent holding
+  and flagging, and forward-repair failure reopen) carry zero open-question waits after
+  [`OQ-LP1`](../design/tillr-owed-live-proof.md#OQ-LP1)–[`OQ-LP3`](../design/tillr-owed-live-proof.md#OQ-LP3)
   were pruned under the open-question gate.
 
 - **Test-runner adapters: keeping the gate generic while supporting Go, Node, Rust, and Python**

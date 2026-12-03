@@ -2,11 +2,11 @@
 title: "An item can land owing a live-environment proof, stay visible until proved, and take its own failure back — implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-02
+updated: 2026-12-03
 planning-actions: none
 depends-on:
   - tillr-owed-live-proof.md
-summary: "Seven-task implementation plan (lp1–lp7) for docs/design/tillr-owed-live-proof.md: tillr-gate tier: live schema and --live runner (lp1), tillr-item live-run claim class, live_check column, landing barrier, and human/agent verdict provenance (lp2), tillr-view owed-proof and dependent-flag surfaces plus TestDependentItemFlaggedWhileLiveProofOwedAndReleasedWhenRecorded (lp3), tillr-drain/internal/liverun per-environment lease, tip coalescing, failure bisection, events, CLI, and live-env-unavailable watch rule (lp4), plus three question-gated tasks for mechanical live-run verdict authority (lp5, OQ-LP1), default dependent holding vs. flagging (lp6, OQ-LP2), and closed-loop failure reopen with clean-tip revert vs. forward-only repair (lp7, OQ-LP3)."
+summary: "Seven-task implementation plan (lp1–lp7) for docs/design/tillr-owed-live-proof.md: tillr-gate tier: live schema and --live runner (lp1, built on main in 95833c6a) and tillr-item live-run claim class, live_check column, landing barrier, and human/agent verdict provenance (lp2, built on main in 90a3e2c8); remaining tasks lp3–lp7 — tillr-view owed-proof and dependent-flag surfaces plus TestDependentItemFlaggedWhileLiveProofOwedAndReleasedWhenRecorded (lp3), tillr-drain/internal/liverun per-environment lease, tip coalescing, failure bisection, events, CLI, and live-env-unavailable watch rule (lp4), mechanical live-run verdict authority (lp5, OQ-LP1 Option A), default dependent holding of blocked_by and flagging of after (lp6, OQ-LP2 Option A), and closed-loop forward-repair failure reopen (lp7, OQ-LP3 Option A) — carry zero open-question waits."
 vantage:
   status-chip: true
 ---
@@ -14,9 +14,10 @@ vantage:
 # An item can land owing a live-environment proof, stay visible until proved, and take its own failure back — implementation plan
 
 **Design:** [`tillr-owed-live-proof.md`](./tillr-owed-live-proof.md)
-**Design stamped at:** `2d055f214c10ceefaf6a1d6bc9d6a865ac707f26`
+**Design stamped at:** `fc00cf5fe0424b889d68368c40277ef88aa26471`
+**Tree surveyed at:** `39a2a59eec54` (2026-12-03)
 
-**Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`lp1` through `lp7`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-LP1`](./tillr-owed-live-proof.md#D-LP1)–[`D-LP7`](./tillr-owed-live-proof.md#D-LP7)) translating [Section 7.4 of the parent design](./tillr-owed-live-proof.md#74-sequencing). Under [per-step question holds](./tillr-per-step-question-holds.md) and [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8), tasks `lp1` through `lp4` wait on no open question (`Waits on questions: none`) and are immediately dispatchable; tasks `lp5`, `lp6`, and `lp7` wait on [`OQ-LP1`](./tillr-owed-live-proof.md#OQ-LP1), [`OQ-LP2`](./tillr-owed-live-proof.md#OQ-LP2), and [`OQ-LP3`](./tillr-owed-live-proof.md#OQ-LP3) respectively.
+**Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`lp1` through `lp7`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-LP1`](./tillr-owed-live-proof.md#D-LP1)–[`D-LP7`](./tillr-owed-live-proof.md#D-LP7)) translating [Section 7.4 of the parent design](./tillr-owed-live-proof.md#74-sequencing), reconciled with the 2026-12-02 open-question-gate pruning of [`OQ-LP1`](./tillr-owed-live-proof.md#OQ-LP1), [`OQ-LP2`](./tillr-owed-live-proof.md#OQ-LP2), and [`OQ-LP3`](./tillr-owed-live-proof.md#OQ-LP3) (all Option A, designer's decisions; owner may overturn). **Tasks `lp1` (`95833c6a`) and `lp2` (`90a3e2c8`) are built on `main`.** All remaining tasks (`lp3` through `lp7`) carry zero open-question waits (`Waits on questions: none`).
 
 Sequential `After:` edges (`lp1` and `lp2` independent, `lp2 -> lp3`, `lp1, lp3 -> lp4`, `lp4 -> lp5`, `lp4 -> lp6`, `lp5, lp6 -> lp7`) keep each landing small ([Landing Principle §15](./landing-principles.md#15-land-the-smallest-functional-change)), satisfy [`D-GR32`](../reference/gate.md#result-classification) by landing `tillr-gate` `tier: "live"` support standalone first, and avoid concurrent-lane collisions across `tools/tillr-gate/`, `tools/tillr-item/`, `tools/tillr-view/`, `tools/tillr-drain/`, and `tools/tillr/`.
 
@@ -86,38 +87,38 @@ Every task below modifies `tools/tillr*` and must honor four repository invarian
   - **c4:** [`tools/tillr-drain/main.go`](../../tools/tillr-drain/main.go) exposes `tillr drain live-run [--environment <E>]` to wake or run owed live checks on demand (documented in [`tools/tillr-drain/README.md`](../../tools/tillr-drain/README.md) without a flag table), and `tools/tillr-watch/rules/live-env-unavailable.toml` opens one deduplicated episode per `environment` on `drain.live-env-error` cleared by `drain.live-env-ok`.
   - **c5:** Targeted unit tests in `tools/tillr-drain/internal/liverun` cover capacity-1 lease exclusion, coalesced happy-path batching, $\lceil \log_2 k \rceil$ failure bisection, pre-existing baseline failure attribution, `EX_TEMPFAIL` backoff/recovery, and log scrubbing; `TestArchitecture`, `eventcontract`, `just format`, and `just pack-sync` pass.
 
-### Task lp5: Settle mechanical vs. evaluator-only verdict authority for `live-run` criteria
+### Task lp5: Wire mechanical verdict authority for `live-run` criteria
 
 - **Seat:** build
 - **Workflow:** planned-build@v1
 - **After:** lp4
-- **Waits on questions:** [`docs/design/tillr-owed-live-proof.md#OQ-LP1`](./tillr-owed-live-proof.md#OQ-LP1)
+- **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-item test ./item -run 'LiveRun|Verdict' && go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/liverun ./drain -run 'LiveRun.*Verdict|LiveRun.*Pass' && tools/gate/repo-gate pack-sync`
 - **Criteria:**
-  - **c1:** Wire [`tools/tillr-item/item/verdict.go`](../../tools/tillr-item/item/verdict.go) and `tools/tillr-drain/internal/liverun/` to the owner's ruling on [`OQ-LP1`](./tillr-owed-live-proof.md#OQ-LP1): under Option A, accept `actor_kind: "mechanical"` (`done` / `not-done` only) backed by a stored `drain.live-run` event matching `check_id`, `result`, and `covered_items` for `(item_id, L_sha)` and have `internal/liverun` record `done` directly on passing runs; under Option B, keep `mechanical` refused (`claim-class-actor`) and dispatch a post-landing read-only evaluator run carrying the `live-run:<id>` receipt and scrubbed log ([Section 3.2](./tillr-owed-live-proof.md#32-who-may-record-the-proof)).
-  - **c2:** Targeted tests in `tools/tillr-item` and `tools/tillr-drain` verify the ruled verdict actor path and confirm pre-merge `gate.verdict.json` and self-judging lanes remain unconditionally refused; `TestArchitecture`, `just format`, and `just pack-sync` pass.
+  - **c1:** Wire [`tools/tillr-item/item/verdict.go`](../../tools/tillr-item/item/verdict.go) and `tools/tillr-drain/internal/liverun/` per [`OQ-LP1`](./tillr-owed-live-proof.md#OQ-LP1) (Option A, designer's decision): accept `actor_kind: "mechanical"` (`done` / `not-done` only) backed by a stored `drain.live-run` event matching `check_id`, `result`, and `covered_items` for `(item_id, L_sha)` and have `internal/liverun` record `done` directly on passing runs ([Section 3.2](./tillr-owed-live-proof.md#32-who-may-record-the-proof)).
+  - **c2:** Targeted tests in `tools/tillr-item` and `tools/tillr-drain` verify the mechanical verdict actor path and confirm pre-merge `gate.verdict.json` and self-judging lanes remain unconditionally refused; `TestArchitecture`, `just format`, and `just pack-sync` pass.
 
-### Task lp6: Wire default dependent holding vs. flagging while a live proof is owed
+### Task lp6: Wire default dependent holding (`blocked_by`) and flagging (`after`) while a live proof is owed
 
 - **Seat:** build
 - **Workflow:** planned-build@v1
 - **After:** lp4
 - **Creates:** `tools/tillr-drain/drain/live_proof_test.go`
-- **Waits on questions:** [`docs/design/tillr-owed-live-proof.md#OQ-LP2`](./tillr-owed-live-proof.md#OQ-LP2)
+- **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/lanepool ./drain -run 'TestDrainDependentFlaggedOrHeldWhileLiveProofOwedAndReleasedWhenRecorded|LiveProofBlocker' && tools/gate/repo-gate pack-sync`
 - **Criteria:**
-  - **c1:** Implement `LiveProofBlockersPure` in [`tools/tillr-drain/internal/lanepool/lane_base.go`](../../tools/tillr-drain/internal/lanepool/lane_base.go) (modeled on `UnprovedBlockersPure`) and wire it into [`tools/tillr-drain/drain/plan.go`](../../tools/tillr-drain/drain/plan.go) and [`tools/tillr-drain/drain/pass.go`](../../tools/tillr-drain/drain/pass.go) using the edge policy ruled in [`OQ-LP2`](./tillr-owed-live-proof.md#OQ-LP2) (Option A: hold `blocked_by` with `ReasonLiveProofOwed` and flag `after` without holding; Option B: flag both without holding; Option C: hold both `blocked_by` and `after`) while leaving unrelated items unaffected ([Section 3.4](./tillr-owed-live-proof.md#34-holding-versus-flagging-dependent-items-while-the-proof-is-owed)).
-  - **c2:** `tools/tillr-drain/drain/live_proof_test.go` implements `TestDrainDependentFlaggedOrHeldWhileLiveProofOwedAndReleasedWhenRecorded` proving the ruled edge policy while `live-run` is owed and immediate dispatch release once `done` is recorded; `TestArchitecture`, `just format`, and `just pack-sync` pass.
+  - **c1:** Implement `LiveProofBlockersPure` in [`tools/tillr-drain/internal/lanepool/lane_base.go`](../../tools/tillr-drain/internal/lanepool/lane_base.go) (modeled on `UnprovedBlockersPure`) and wire it into [`tools/tillr-drain/drain/plan.go`](../../tools/tillr-drain/drain/plan.go) and [`tools/tillr-drain/drain/pass.go`](../../tools/tillr-drain/drain/pass.go) per [`OQ-LP2`](./tillr-owed-live-proof.md#OQ-LP2) (Option A, designer's decision): hold `blocked_by` dependents with `ReasonLiveProofOwed` and flag `after` dependents without holding, while leaving unrelated items unaffected ([Section 3.4](./tillr-owed-live-proof.md#34-holding-versus-flagging-dependent-items-while-the-proof-is-owed)).
+  - **c2:** `tools/tillr-drain/drain/live_proof_test.go` implements `TestDrainDependentFlaggedOrHeldWhileLiveProofOwedAndReleasedWhenRecorded` proving `blocked_by` holding and `after` flagging while `live-run` is owed and immediate dispatch release once `done` is recorded; `TestArchitecture`, `just format`, and `just pack-sync` pass.
 
 ### Task lp7: Closed-loop live-run failure reopen, `<run-scratch>/live.logs/` repair brief, and dependent failure reconciliation
 
 - **Seat:** build
 - **Workflow:** planned-build@v1
 - **After:** lp5, lp6
-- **Waits on questions:** [`docs/design/tillr-owed-live-proof.md#OQ-LP3`](./tillr-owed-live-proof.md#OQ-LP3)
+- **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/liverun ./drain -run 'TestFailedLiveRunReopensLandedItemAndReconcilesDependents|LiveRun.*Fail|UpstreamLiveFailed' && tools/gate/repo-gate pack-sync`
 - **Criteria:**
-  - **c1:** On an attributed live-run failure in `tools/tillr-drain/internal/liverun/` and [`tools/tillr-drain/drain/heavy_revert.go`](../../tools/tillr-drain/drain/heavy_revert.go), implement the ruled commit policy from [`OQ-LP3`](./tillr-owed-live-proof.md#OQ-LP3) (Option A: always leave $L_1$ on `main` and repair forward; Option B: cleanly revert $L_1$ and call `WithdrawVerdicts` when zero landed items depend on it, else repair forward), then in one `store.WriteTx` append `drain.live-run` (`fail`), record `not-done` on the `live-run` criterion, move the **same item** `landed -> in-queue` via `SetStateWithReceipt`, and append `drain.refusal` (`step = "live-run"`) ([Section 5.1](./tillr-owed-live-proof.md#51-effect-on-the-item-that-already-landed), [`D-LP6`](./tillr-owed-live-proof.md#D-LP6)).
+  - **c1:** On an attributed live-run failure in `tools/tillr-drain/internal/liverun/` per [`OQ-LP3`](./tillr-owed-live-proof.md#OQ-LP3) (Option A, designer's decision: always leave $L_1$ on `main` and repair forward on the same item rather than reverting), in one `store.WriteTx` append `drain.live-run` (`fail`), record `not-done` on the `live-run` criterion, move the **same item** `landed -> in-queue` via `SetStateWithReceipt`, and append `drain.refusal` (`step = "live-run"`) ([Section 5.1](./tillr-owed-live-proof.md#51-effect-on-the-item-that-already-landed), [`D-LP6`](./tillr-owed-live-proof.md#D-LP6)).
   - **c2:** [`tools/tillr-drain/drain/stage.go`](../../tools/tillr-drain/drain/stage.go) copies the scrubbed failure log into `<run-scratch>/live.logs/<L_1>-<C>.log` and briefs the reopened item's worker (resuming its warm session when available) on current trunk tip, while [`tools/tillr-drain/drain/returned.go`](../../tools/tillr-drain/drain/returned.go) escalates repeated identical normalized live failures to `design` via `repeatedEnding`.
   - **c3:** [`tools/tillr-drain/drain/plan.go`](../../tools/tillr-drain/drain/plan.go) and [`tools/tillr-drain/drain/pass.go`](../../tools/tillr-drain/drain/pass.go) reconcile all three dependent cohorts per [`D-LP7`](./tillr-owed-live-proof.md#D-LP7): queued dependents block immediately via `unmetBlocker`, in-flight dependents retain their lane work and hold before landing under `ReasonUpstreamLiveFailed`, and already-landed dependents surface `live_proof_flags` (`status: "failed"`) without mass revert and clear automatically once the upstream forward fix passes live proof at the combined tip ([Section 5.2](./tillr-owed-live-proof.md#52-effect-on-items-that-depend-on-the-failed-item)).
   - **c4:** `tools/tillr-drain/drain/live_proof_test.go` implements `TestFailedLiveRunReopensLandedItemAndReconcilesDependents` exercising the full loop (`L1` lands $\to$ live check fails $\to$ same item reopens with `<run-scratch>/live.logs/` and all three dependent cohorts reconcile $\to$ forward fix `L2` lands $\to$ live check passes $\to$ all dependents release); `TestArchitecture`, `just format`, and `just pack-sync` pass.
