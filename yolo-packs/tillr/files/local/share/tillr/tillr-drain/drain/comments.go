@@ -189,6 +189,13 @@ func documentDesk(lane string) bool {
 	return strings.HasPrefix(lane, "desk-") && lane != "desk-trunk-fixer"
 }
 
+func commentsMaxRunning(c *settings.Comments) int64 {
+	if c != nil && c.MaxRunning > 0 {
+		return c.MaxRunning
+	}
+	return 3
+}
+
 func countDocumentDesks(held, assigned map[string]bool) int64 {
 	busy := map[string]bool{}
 	for lane, held := range held {

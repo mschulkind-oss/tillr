@@ -297,10 +297,34 @@ func TakeCommentsWithSource(ctx context.Context, tx *store.Tx, root, doc, source
 	if len(pending) == 0 {
 		return "", nil
 	}
-	var open string
-	err = tx.Reader().QueryRow(`SELECT b.item_id FROM comment_batches b JOIN items i USING(item_id) WHERE b.document=? AND i.state NOT IN ('landed','closed','resolved-elsewhere')`, doc).Scan(&open)
+	var inQueueID, existingRaw string
+	err = tx.Reader().QueryRow(`SELECT b.item_id, b.batch FROM comment_batches b JOIN items i USING(item_id) WHERE b.document=? AND i.state='in-queue' ORDER BY i.rowid DESC LIMIT 1`, doc).Scan(&inQueueID, &existingRaw)
 	if err == nil {
-		return "", nil
+		var existing CommentBatch
+		if err = json.Unmarshal([]byte(existingRaw), &existing); err != nil {
+			return "", err
+		}
+		if existing.Source == "" {
+			existing.Source = source
+		}
+		existing.Comments = append(existing.Comments, pending...)
+		updatedRaw, err := json.Marshal(existing)
+		if err != nil {
+			return "", err
+		}
+		if _, err = tx.Exec("UPDATE comment_batches SET batch=? WHERE item_id=?", string(updatedRaw), inQueueID); err != nil {
+			return "", err
+		}
+		newTitle := fmt.Sprintf("Answer %d review comments on %s", len(existing.Comments), title)
+		if _, err = tx.Exec("UPDATE items SET title=?, updated_at=?, event_seq=event_seq+1 WHERE item_id=?", newTitle, at.UnixMilli(), inQueueID); err != nil {
+			return "", err
+		}
+		for _, c := range pending {
+			if _, err = tx.Exec("INSERT INTO comment_taken(document,comment_id,turns,changed) VALUES(?,?,?,?)", doc, c.ID, len(c.Reactions), ReviewChanged(c)); err != nil {
+				return "", err
+			}
+		}
+		return inQueueID, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", err
@@ -314,24 +338,6 @@ func TakeCommentsWithSource(ctx context.Context, tx *store.Tx, root, doc, source
 		return "", err
 	}
 	id := fmt.Sprintf("item-comments-%s-%d", name, count+1)
-	// Keep ordinary ranks unchanged; append a character below the first ordinary rank.
-	rank := "0m"
-	var first string
-	err = tx.Reader().QueryRow("SELECT rank FROM items WHERE rank<>'' AND item_id NOT LIKE 'fixer-main-%' ORDER BY rank LIMIT 1").Scan(&first)
-	if err == nil {
-		rank = ""
-		for i := 0; i < len(first); i++ {
-			if first[i] > '0' {
-				rank = first[:i] + "0m"
-				break
-			}
-		}
-		if rank == "" {
-			return "", Usagef("no rank available above %q; move the leading item before taking comments", first)
-		}
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return "", err
-	}
 	fence := []string{doc}
 	plan := strings.TrimSuffix(doc, filepath.Ext(doc)) + "-plan" + filepath.Ext(doc)
 	if info, e := os.Stat(filepath.Join(root, plan)); e == nil && info.Mode().IsRegular() {
@@ -367,7 +373,7 @@ func TakeCommentsWithSource(ctx context.Context, tx *store.Tx, root, doc, source
 	if err != nil {
 		return "", err
 	}
-	payload := itemPayload{ItemID: id, Title: fmt.Sprintf("Answer %d review comments on %s", len(pending), title), State: "in-queue", DesignDoc: doc, AllowedPaths: fence, Rank: rank, Seat: SeatDesign, Criteria: []criterion{
+	payload := itemPayload{ItemID: id, Title: fmt.Sprintf("Answer %d review comments on %s", len(pending), title), State: "in-queue", DesignDoc: doc, AllowedPaths: fence, Seat: SeatDesign, Criteria: []criterion{
 		{CriterionID: "c1", Text: fmt.Sprintf("Every comment in the batch is addressed in %s (or answered with zero diff) and summarized in replies.jsonl.", doc), State: "not-started"},
 		{CriterionID: "c2", Text: fmt.Sprintf("The configured document gate checks pass on %s.", doc), State: "not-started"},
 		{CriterionID: "c3", Text: "replies.jsonl contains one valid JSON line per comment ID in the batch, and no other.", State: "not-started"},

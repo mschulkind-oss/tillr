@@ -98,6 +98,14 @@ func selectWorkflow(r *store.Reader, root string, row itemRow, defaults map[stri
 		w, err := loadSingleWorkerWorkflow(root, seat, policy)
 		return w, singleWorkerWorkflow, "repair", err
 	}
+	if item.IsCommentItem(row.ItemID) {
+		seat := row.Seat
+		if seat == "" {
+			seat = "design"
+		}
+		w, err := loadSingleWorkerWorkflow(root, seat, policy)
+		return w, singleWorkerWorkflow, "comment", err
+	}
 	selected, source, graph, err := item.ReadWorkflowSelection(r, row.ItemID)
 	if err != nil {
 		return nil, "", "", err
@@ -113,6 +121,14 @@ func selectWorkflowFromStored(stored storedWorkflowSelection, root string, row i
 		}
 		w, err := loadSingleWorkerWorkflow(root, seat, policy)
 		return w, singleWorkerWorkflow, "repair", err
+	}
+	if item.IsCommentItem(row.ItemID) {
+		seat := row.Seat
+		if seat == "" {
+			seat = "design"
+		}
+		w, err := loadSingleWorkerWorkflow(root, seat, policy)
+		return w, singleWorkerWorkflow, "comment", err
 	}
 	selected, source, graph := stored.selected, stored.source, stored.graph
 	var err error

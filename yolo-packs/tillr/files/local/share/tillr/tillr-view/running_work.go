@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-item/docshare"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -310,7 +311,7 @@ func buildRunningWork(r *store.Reader, root, laneRoot, loopDir string, session *
 		if startedAt == 0 && hasAlloc {
 			startedAt = alloc.StartedAtMS
 		}
-		isExpress := expressItems[itemID] || strings.HasPrefix(laneID, "express-")
+		isExpress := expressItems[itemID] || strings.HasPrefix(laneID, "express-") || docshare.IsCommentItem(itemID)
 		var leasedUntil *int64
 		leaseNoExpiry := false
 		if entry.lane != nil && entry.lane.State == laneStateLeased {

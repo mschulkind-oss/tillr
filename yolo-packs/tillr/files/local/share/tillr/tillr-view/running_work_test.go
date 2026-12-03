@@ -190,3 +190,29 @@ func TestItemNodeExecutionsIncludeSegmentsLogLeaseEndingSpend(t *testing.T) {
 		t.Fatalf("spend = %#v", spendObj)
 	}
 }
+
+// A running comment desk borrows express capacity, so the Observatory counts it in
+// express_running rather than leaving it out of every capacity row.
+func TestRunningWorkCountsCommentDeskAsExpress(t *testing.T) {
+	h := newServeHarness(t)
+	h.srv.root = t.TempDir()
+	h.srv.obs.laneRoot = t.TempDir()
+	now := h.srv.clock()
+	h.exec(`UPDATE items SET item_id = 'item-comments-example-1', express = 0 WHERE item_id = 'item-seed-03'`)
+	h.exec(`DELETE FROM lanes`)
+	h.exec(`DELETE FROM runs`)
+	h.exec(`ALTER TABLE runs ADD COLUMN seat TEXT`)
+	h.exec(`ALTER TABLE runs ADD COLUMN node TEXT`)
+	h.exec(`INSERT INTO lanes(lane_id,state,run_id,leased_until) VALUES('desk-example','leased','run-desk',?)`, now.Add(5*time.Minute).UnixMilli())
+	h.exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,seat,node,state,started_at,finished_at,event_seq) VALUES
+		('run-desk','item-comments-example-1','desk-example','pi','design','n1','running',?,0,0)`, now.Add(-10*time.Second).UnixMilli())
+
+	status, body, raw := h.get("/api/v1/snapshot")
+	if status != 200 {
+		t.Fatalf("GET /api/v1/snapshot = %d: %s", status, raw)
+	}
+	rw := body["data"].(map[string]any)["running_work"].(map[string]any)
+	if rw["express_running"].(float64) != 1 || rw["ordinary_running"].(float64) != 0 {
+		t.Fatalf("express_running = %v, ordinary_running = %v; want the comment desk counted as express 1, ordinary 0", rw["express_running"], rw["ordinary_running"])
+	}
+}

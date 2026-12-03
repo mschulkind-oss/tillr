@@ -2757,7 +2757,8 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 			// Capacity is a dispatch invariant, not just a snapshot prediction.
 			// The writer transaction excludes a competing claim until this one
 			// records its lease and pending work.
-			if comments := l.commentsSettings(); d.DeskDocument != "" && comments != nil {
+			if d.DeskDocument != "" {
+				comments := l.commentsSettings()
 				held, err := readLanes(tx.Reader(), at)
 				if err != nil {
 					return err
@@ -2771,7 +2772,7 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 				// reservation does not spend another slot; competing owners and
 				// live leases on this desk were rejected above.
 				delete(held, d.LaneID)
-				if countDocumentDesks(held, nil) >= comments.MaxRunning {
+				if countDocumentDesks(held, nil) >= commentsMaxRunning(comments) {
 					return decline("document desks are at capacity", "a document desk to become free")
 				}
 			}

@@ -68,7 +68,7 @@ func TestCommentsTakeZeroOneFive(t *testing.T) {
 				if err := r.QueryRow("SELECT seat,title,allowed_paths,rank FROM items WHERE item_id=?", id).Scan(&seat, &title, &fence, &rank); err != nil {
 					return err
 				}
-				if seat != "design" || title != fmt.Sprintf("Answer %d review comments on Example design", n) || !strings.Contains(fence, doc) || rank == "" {
+				if seat != "design" || title != fmt.Sprintf("Answer %d review comments on Example design", n) || !strings.Contains(fence, doc) || rank != "" {
 					t.Fatalf("item %s %s %s %s", seat, title, fence, rank)
 				}
 				var count int

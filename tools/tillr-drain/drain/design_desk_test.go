@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -242,5 +243,166 @@ func TestWritingSessionAnswersFirstComment(t *testing.T) {
 	}
 	if len(steps.sessions) != 2 || steps.sessions[1] != writingSession {
 		t.Fatalf("staged sessions %v", steps.sessions)
+	}
+}
+
+func TestCommentDesksOverflowExpressUpToMaxRunning(t *testing.T) {
+	f, l, _ := commentFixture(t, "")
+	l.cfg.Lanes = []string{"lane-1", "express-1"}
+	l.cfg.Comments = nil
+	for i := 0; i < 4; i++ {
+		writeForkFile(t, filepath.Join(f.root, fmt.Sprintf("docs/design/ov-%d.md", i)), "# Design\n")
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		for i := 0; i < 4; i++ {
+			doc := fmt.Sprintf("docs/design/ov-%d.md", i)
+			if _, err := item.TakeComments(context.Background(), tx, f.root, doc, []item.ReviewComment{{ID: fmt.Sprintf("c%d", i), Comment: "Why?"}}, time.Now()); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	dispatched := 0
+	for _, p := range mustPlan(t, l) {
+		d := p.decision
+		if itemIsComment(d.ItemID) && d.Action == ActionDispatch {
+			dispatched++
+			if strings.HasPrefix(d.LaneID, "express-") || d.LaneID == "lane-1" {
+				t.Fatalf("desk took a pool lane: %+v", d)
+			}
+		}
+	}
+	if dispatched != 3 {
+		t.Fatalf("comment desks dispatched = %d, want default max_running 3 with the express slot borrowed", dispatched)
+	}
+}
+
+// A comment desk spends the one idle express slot first, so an unrelated express item
+// waits for express capacity instead of starting beside it.
+func TestCommentDeskBorrowsIdleExpressSlotInItemWorktreeMode(t *testing.T) {
+	f, l := passFixture(t, "item-comments-example-1", "item-exp")
+	at := l.cfg.Now().UTC()
+	l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
+	setDesignFenceAndDoc(t, f, "item-comments-example-1", "docs/design/example.md", "docs/design/example.md")
+	setItemExpress(t, f, "item-exp", true)
+	lanes := []string{"lane-1", "lane-2"}
+	tick := func(limit int) map[string]Decision {
+		return planDecisionByItem(t, f, Pass{
+			Now:            at.Format(time.RFC3339Nano),
+			AvailableLanes: &lanes,
+			ItemWorktrees:  true,
+			ExpressLimit:   limit,
+			Build:          &l.build,
+		}, l.cfg.Policy)
+	}
+	got := tick(1)
+	if d := got["item-comments-example-1"]; d.Action != ActionDispatch || d.LaneID != "desk-example" {
+		t.Fatalf("comment desk = %+v, want dispatch on desk-example", d)
+	}
+	if d := got["item-exp"]; d.Action != ActionHold || d.Reason != ReasonAgentLimit {
+		t.Fatalf("express item = %+v, want hold/%s: the comment desk borrowed the only express slot", d, ReasonAgentLimit)
+	}
+	// A second express slot is still free for the express item.
+	if d := tick(2)["item-exp"]; d.Action != ActionDispatch {
+		t.Fatalf("express item with two slots = %+v, want dispatch", d)
+	}
+}
+
+// With named lanes, a comment desk consumes the idle express-* lane for the pass.
+func TestCommentDeskBorrowsIdleExpressLaneInNamedLaneMode(t *testing.T) {
+	f, l := passFixture(t, "item-comments-example-1", "item-exp")
+	at := l.cfg.Now().UTC()
+	l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
+	setDesignFenceAndDoc(t, f, "item-comments-example-1", "docs/design/example.md", "docs/design/example.md")
+	setItemExpress(t, f, "item-exp", true)
+	lanes := []string{"lane-1", "express-1"}
+	got := planDecisionByItem(t, f, Pass{
+		Now:            at.Format(time.RFC3339Nano),
+		AvailableLanes: &lanes,
+		Build:          &l.build,
+	}, l.cfg.Policy)
+	if d := got["item-comments-example-1"]; d.Action != ActionDispatch || d.LaneID != "desk-example" {
+		t.Fatalf("comment desk = %+v, want dispatch on desk-example", d)
+	}
+	if d := got["item-exp"]; d.LaneID == "express-1" {
+		t.Fatalf("express item = %+v, took express-1 that the comment desk borrowed", d)
+	}
+}
+
+// Express items fill every express slot; four waiting comment documents still start
+// three desks at once (default comments.max_running) and take none of the express slots.
+func TestCommentDesksOverflowExpressInItemWorktreeMode(t *testing.T) {
+	ids := []string{"item-exp-a", "item-exp-b"}
+	for i := 0; i < 4; i++ {
+		ids = append(ids, fmt.Sprintf("item-comments-ov%d-1", i))
+	}
+	f, l := passFixture(t, ids...)
+	at := l.cfg.Now().UTC()
+	l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
+	for i := 0; i < 4; i++ {
+		doc := fmt.Sprintf("docs/design/ov%d.md", i)
+		setDesignFenceAndDoc(t, f, fmt.Sprintf("item-comments-ov%d-1", i), doc, doc)
+	}
+	for _, id := range []string{"item-exp-a", "item-exp-b"} {
+		setItemExpress(t, f, id, true)
+		req := run.Request{RunID: "run-" + id + "-a1-n1", ItemID: id, LaneID: id, Backend: "fixture"}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := run.ClaimLease(context.Background(), tx, req, id, at); err != nil {
+				return err
+			}
+			return appendEffect(tx, dispatchStartedKind, req.RunID, &pendingWork{Decision: Decision{ItemID: id, LaneID: id, Action: ActionDispatch, Attempt: 1, RunRequest: &req}}, at)
+		})
+	}
+	lanes := []string{"lane-1", "lane-2"}
+	got := planDecisionByItem(t, f, Pass{
+		Now:            at.Format(time.RFC3339Nano),
+		AvailableLanes: &lanes,
+		ItemWorktrees:  true,
+		ExpressLimit:   2,
+		Build:          &l.build,
+	}, l.cfg.Policy)
+	desks := 0
+	for i := 0; i < 4; i++ {
+		d := got[fmt.Sprintf("item-comments-ov%d-1", i)]
+		if d.Action == ActionDispatch {
+			desks++
+		} else if d.Reason != ReasonDeskCapacity {
+			t.Fatalf("waiting comment desk = %+v, want hold/%s", d, ReasonDeskCapacity)
+		}
+	}
+	if desks != 3 {
+		t.Fatalf("comment desks dispatched = %d, want 3 (default comments.max_running)", desks)
+	}
+	for _, id := range []string{"item-exp-a", "item-exp-b"} {
+		if d := got[id]; d.Action == ActionDispatch {
+			t.Fatalf("running express item %s planned a second start: %+v", id, d)
+		}
+	}
+}
+
+// A comment desk already running holds its borrowed express slot in later passes.
+func TestRunningCommentDeskHoldsBorrowedExpressSlot(t *testing.T) {
+	f, l := passFixture(t, "item-comments-example-1", "item-exp")
+	at := l.cfg.Now().UTC()
+	l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
+	setDesignFenceAndDoc(t, f, "item-comments-example-1", "docs/design/example.md", "docs/design/example.md")
+	setItemExpress(t, f, "item-exp", true)
+	req := run.Request{RunID: "run-item-comments-example-1-a1-n1", ItemID: "item-comments-example-1", LaneID: "desk-example", Backend: "fixture"}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := run.ClaimLease(context.Background(), tx, req, "desk-example", at); err != nil {
+			return err
+		}
+		return appendEffect(tx, dispatchStartedKind, req.RunID, &pendingWork{Decision: Decision{ItemID: req.ItemID, LaneID: req.LaneID, Action: ActionDispatch, Attempt: 1, RunRequest: &req, DeskDocument: "docs/design/example.md"}}, at)
+	})
+	lanes := []string{"lane-1", "lane-2"}
+	got := planDecisionByItem(t, f, Pass{
+		Now:            at.Format(time.RFC3339Nano),
+		AvailableLanes: &lanes,
+		ItemWorktrees:  true,
+		ExpressLimit:   1,
+		Build:          &l.build,
+	}, l.cfg.Policy)
+	if d := got["item-exp"]; d.Action != ActionHold || d.Reason != ReasonAgentLimit {
+		t.Fatalf("express item = %+v, want hold/%s behind the running comment desk", d, ReasonAgentLimit)
 	}
 }

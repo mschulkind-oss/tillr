@@ -93,7 +93,7 @@ func DocumentPrerequisites(r *store.Reader, root string, proseRewrite *bool, que
 			// not requested by anyone: its brief is its criteria, and it has no block of its
 			// own to declare it in. Triage would send it to the owner for a document it can
 			// never have.
-			if isGenerated(id) || strings.HasPrefix(id, "item-design-") {
+			if isGenerated(id) || strings.HasPrefix(id, "item-design-") || item.IsCommentItem(id) {
 				continue
 			}
 			intake, err := ReadIdeaIntake(r, id)
@@ -108,6 +108,9 @@ func DocumentPrerequisites(r *store.Reader, root string, proseRewrite *bool, que
 		}
 	}
 	for id, notes := range item.ProseRewriteFindings(report) {
+		if item.IsCommentItem(id) {
+			continue
+		}
 		var state string
 		rewrite := "rewrite-" + id
 		err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, rewrite).Scan(&state)
@@ -146,7 +149,7 @@ func DocumentPrerequisitesFromInputs(root string, syncState item.SyncStoreState,
 	}
 	if fed {
 		for _, id := range unsharedOpenIDs {
-			if isGenerated(id) || strings.HasPrefix(id, "item-design-") {
+			if isGenerated(id) || strings.HasPrefix(id, "item-design-") || item.IsCommentItem(id) {
 				continue
 			}
 			res := intakes[id]
@@ -159,6 +162,9 @@ func DocumentPrerequisitesFromInputs(root string, syncState item.SyncStoreState,
 		}
 	}
 	for id, notes := range proseFindings {
+		if item.IsCommentItem(id) {
+			continue
+		}
 		rewrite := "rewrite-" + id
 		state, exists := itemStates[rewrite]
 		if !exists {

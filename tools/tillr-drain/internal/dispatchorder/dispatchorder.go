@@ -14,7 +14,8 @@ const (
 	ClassOrdinary = 0
 	ClassExpress  = 1
 	ClassRewrite  = 2
-	ClassFixer    = 3
+	ClassComment  = 3
+	ClassFixer    = 4
 )
 
 // ReadyStep orders ready workflow steps by remaining distance to landing within a

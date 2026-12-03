@@ -252,3 +252,47 @@ func TestSplitPartWorkflowShortCircuitAndPreservation(t *testing.T) {
 		t.Fatalf("in-flight split part = (%+v, %q, %q, %v), want preserved graph", w, selected, source, err)
 	}
 }
+
+func TestCommentItemPinnedToSingleWorkerAheadOfDefaults(t *testing.T) {
+	defaults := map[string]string{"design": "scouted-design@v1"}
+	row := itemRow{ItemID: "item-comments-doc-1", Seat: "design"}
+	f, l, _ := workflowLoopFixture(t, "")
+	l.cfg.Policy.Seats["design"] = "fixture"
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		w, selected, source, err := selectWorkflow(tx.Reader(), f.root, row, defaults, l.cfg.Policy)
+		if err != nil || w == nil || w.Name != "single-worker" || selected != singleWorkerWorkflow || source != "comment" {
+			t.Fatalf("selectWorkflow comment pin = (%v, %q, %q, %v), want single-worker %q from comment", w, selected, source, err, singleWorkerWorkflow)
+		}
+		return nil
+	})
+	w, selected, source, err := selectWorkflowFromStored(storedWorkflowSelection{selected: "scouted-design@v1", source: "default"}, t.TempDir(), row, defaults, nil)
+	if err != nil || w == nil || w.Name != "single-worker" || selected != singleWorkerWorkflow || source != "comment" {
+		t.Fatalf("comment pin = (%v, %q, %q, %v), want single-worker %q from comment", w, selected, source, err, singleWorkerWorkflow)
+	}
+}
+
+func TestCommentItemsQueueFIFOAfterFixerAheadOfRewriteAndExpress(t *testing.T) {
+	f, _ := passFixture(t, "item-ordinary", "item-express", "rewrite-item-x", "item-comments-b-1", "fixer-main-z", "item-comments-a-1")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET express=1 WHERE item_id='item-express'; UPDATE items SET rank='000' WHERE item_id IN ('item-ordinary','item-express','rewrite-item-x')`); err != nil {
+			return err
+		}
+		rows, err := readItems(tx.Reader())
+		if err != nil {
+			return err
+		}
+		var got []string
+		for _, r := range rows {
+			switch r.ItemID {
+			case "item-ordinary", "item-express", "rewrite-item-x", "item-comments-b-1", "fixer-main-z", "item-comments-a-1":
+				got = append(got, r.ItemID)
+			}
+		}
+		// FIFO by creation (rowid), not by name: b-1 was filed before a-1.
+		want := []string{"fixer-main-z", "item-comments-b-1", "item-comments-a-1", "rewrite-item-x", "item-express", "item-ordinary"}
+		if strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Fatalf("queue order = %v, want %v", got, want)
+		}
+		return nil
+	})
+}

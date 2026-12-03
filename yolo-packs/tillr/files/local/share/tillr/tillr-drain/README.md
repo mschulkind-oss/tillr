@@ -284,7 +284,10 @@ The `[lanes]` table of `.tillr.toml` parses `express = <n>` (default zero) and r
 item past the cap holds on `agent-limit` until one finishes, independently of the ordinary
 limit. Zero leaves express work uncapped. Review-comment work stays at its document's
 [desk](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-designer-sessions.md#the-desk), a lane assigned to that
-document, and counts against neither limit.
+document, and never waits on the ordinary limit. A running comment desk borrows an idle
+express slot first (an `express-*` lane with named lanes, one of the `n` with item
+directories), so an express item can wait behind it; once every express slot is busy, comment
+desks still start, bounded only by `comments.max_running`.
 
 ## Backend policy changes
 
@@ -1378,8 +1381,10 @@ and writes it beside the brief as `session-id`. `resume` names the id it continu
 
 An item created by `tillr item comments take` dispatches on the design seat to its
 document's desk. New build dispatches for that document wait with `design-under-comment`
-until the batch settles. `comments.max_running` bounds occupied desks; an item beyond it
-waits with `waits on a desk`.
+until the batch settles. `comments.max_running` (default 3) bounds occupied desks; an item
+beyond it waits with `waits on a desk`. Comment items queue after trunk fixers and ahead of
+rewrites, express and ordinary work, first in first out, and always run the
+`single-worker@v1` workflow whatever `[workflows.default]` names.
 
 The session is chosen by the reference's
 [dispatch table](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-designer-sessions.md#choosing-at-dispatch). Only

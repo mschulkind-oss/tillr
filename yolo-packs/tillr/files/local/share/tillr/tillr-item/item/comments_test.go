@@ -108,8 +108,8 @@ func TestCommentsIntakeFenceRankAndSync(t *testing.T) {
 		if err := r.QueryRow("SELECT rank,allowed_paths FROM items WHERE item_id=?", id).Scan(&rank, &raw); err != nil {
 			return err
 		}
-		if !("000" < rank && rank < "m") {
-			t.Fatalf("comment rank %q not between fixer and ordinary item", rank)
+		if rank != "" {
+			t.Fatalf("comment rank = %q, want empty (no rank string)", rank)
 		}
 		batch, err := item.ReadCommentBatch(r, id)
 		if err != nil {
@@ -131,6 +131,111 @@ func TestCommentsIntakeFenceRankAndSync(t *testing.T) {
 			if unshared == id {
 				t.Fatal("sync reported a loop-created batch as unshared")
 			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCommentBatchCoalescingAndSplit(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	for _, doc := range []string{"docs/design/alpha.md", "docs/design/beta.md"} {
+		full := filepath.Join(root, doc)
+		if err := os.MkdirAll(filepath.Dir(full), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("# "+doc+"\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := store.Open(ctx, filepath.Join(root, "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	// Multi-document intake in one transaction creates K independent items.
+	var idA1, idB1 string
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		var e error
+		idA1, e = item.TakeCommentsWithSource(ctx, tx, root, "docs/design/alpha.md", "cli", []item.ReviewComment{{ID: "c1", Comment: "First on alpha", CreatedAt: 1}}, time.Now())
+		if e != nil {
+			return e
+		}
+		idB1, e = item.TakeCommentsWithSource(ctx, tx, root, "docs/design/beta.md", "cli", []item.ReviewComment{{ID: "c2", Comment: "First on beta", CreatedAt: 2}}, time.Now())
+		return e
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if idA1 != "item-comments-alpha-1" || idB1 != "item-comments-beta-1" {
+		t.Fatalf("created IDs = (%q, %q), want (item-comments-alpha-1, item-comments-beta-1)", idA1, idB1)
+	}
+
+	// New comment on alpha while alpha-1 is still in-queue appends to alpha-1.
+	var coalescedID string
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		var e error
+		coalescedID, e = item.TakeCommentsWithSource(ctx, tx, root, "docs/design/alpha.md", "cli", []item.ReviewComment{{ID: "c3", Comment: "Second on alpha", CreatedAt: 3}}, time.Now())
+		return e
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if coalescedID != idA1 {
+		t.Fatalf("coalescedID = %q, want %q", coalescedID, idA1)
+	}
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		batch, err := item.ReadCommentBatch(r, idA1)
+		if err != nil {
+			return err
+		}
+		if batch == nil || len(batch.Comments) != 2 || batch.Comments[0].ID != "c1" || batch.Comments[1].ID != "c3" {
+			t.Fatalf("coalesced batch = %+v, want [c1, c3]", batch)
+		}
+		var title string
+		if err := r.QueryRow("SELECT title FROM items WHERE item_id=?", idA1).Scan(&title); err != nil {
+			return err
+		}
+		if !strings.Contains(title, "Answer 2 review comments") {
+			t.Fatalf("title after coalescing = %q, want Answer 2 review comments...", title)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Once alpha-1 has dispatched (no longer in-queue), a new comment opens alpha-2.
+	var idA2 string
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec("UPDATE items SET state='running' WHERE item_id=?", idA1); err != nil {
+			return err
+		}
+		var e error
+		idA2, e = item.TakeCommentsWithSource(ctx, tx, root, "docs/design/alpha.md", "cli", []item.ReviewComment{{ID: "c4", Comment: "Third on alpha", CreatedAt: 4}}, time.Now())
+		return e
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if idA2 != "item-comments-alpha-2" {
+		t.Fatalf("idA2 = %q, want item-comments-alpha-2", idA2)
+	}
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		b1, err := item.ReadCommentBatch(r, idA1)
+		if err != nil {
+			return err
+		}
+		b2, err := item.ReadCommentBatch(r, idA2)
+		if err != nil {
+			return err
+		}
+		if len(b1.Comments) != 2 || len(b2.Comments) != 1 || b2.Comments[0].ID != "c4" {
+			t.Fatalf("batches after dispatch: b1=%d b2=%+v", len(b1.Comments), b2)
 		}
 		return nil
 	})

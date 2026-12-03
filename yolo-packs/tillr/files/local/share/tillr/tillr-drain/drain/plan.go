@@ -615,7 +615,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	}
 	readyRows := make([]itemRow, 0)
 	for _, row := range items {
-		if !tick.plansItem(row.ItemID, works[row.ItemID]) || row.State != lifecycleFor(def, row.Kind).Ready || unshared[row.ItemID] {
+		if !tick.plansItem(row.ItemID, works[row.ItemID]) || row.State != lifecycleFor(def, row.Kind).Ready || (!itemIsComment(row.ItemID) && unshared[row.ItemID]) {
 			continue
 		}
 		readyRows = append(readyRows, row)
@@ -1121,6 +1121,13 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		if _, err := p.reserveDrainingWork(items, edges); err != nil {
 			return nil, readFailure(err)
 		}
+		// Running comment desks borrow idle express capacity after the real express
+		// agents (collectActiveExpressAgents) are counted, so express work keeps its slots.
+		for _, lane := range slices.Sorted(maps.Keys(p.held)) {
+			if p.held[lane] && documentDesk(lane) && itemIsComment(p.deskOwners[lane]) {
+				p.borrowExpressSlot(lane)
+			}
+		}
 		decisions, claimed, err := p.planItems(items, edges, faults, works, inputs, retries, rewriteOwnerHolds, rewriteHolds, unshared, hasNodes, buildHash, policy, shut, tick, root, def, at)
 		if err != nil {
 			return nil, err
@@ -1586,7 +1593,7 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 			depHold = depHold || liveHold
 			// An unmapped item seat bars another launch, not settlement of work
 			// already started under an earlier policy.
-			if err == nil && !ownerNextNode && !depHold && isDispatch(decision) && !unshared[item.ItemID] {
+			if err == nil && !ownerNextNode && !depHold && isDispatch(decision) && (!unshared[item.ItemID] || itemIsComment(item.ItemID)) {
 				if hold, ok := unmappedSeatHold(policy, item, decision.Attempt); ok {
 					decision = hold
 				}
@@ -1821,7 +1828,7 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 		} else if rewriteOwnerHolds[item.ItemID] != "" && !lc.IsFinished(item.State) {
 			decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: rewriteOwnerHolds[item.ItemID], From: "held", Attempt: p.nextAttempt(item.ItemID)}
 			identifyDecision(&decision)
-		} else if rewriteHolds[item.ItemID] != "" && !lc.IsFinished(item.State) {
+		} else if rewriteHolds[item.ItemID] != "" && !itemIsComment(item.ItemID) && !lc.IsFinished(item.State) {
 			decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: ReasonAwaitsRewrite, DeferredBy: rewriteHolds[item.ItemID], From: "held", Attempt: p.nextAttempt(item.ItemID)}
 			identifyDecision(&decision)
 		} else if iceboxReason, iceboxErr := func() (string, error) {
@@ -1839,7 +1846,7 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 		} else if iceboxReason != "" {
 			decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: iceboxReason, From: "held", Attempt: p.nextAttempt(item.ItemID)}
 			identifyDecision(&decision)
-		} else if unshared[item.ItemID] && !lc.IsFinished(item.State) {
+		} else if unshared[item.ItemID] && !itemIsComment(item.ItemID) && !lc.IsFinished(item.State) {
 			// Only an open item needs triage. A cached unshared set (DocPrereqsCache) can
 			// predate the landing that retired the item's block, so it is re-read against
 			// the item's state here rather than trusted.
@@ -2754,7 +2761,7 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 				decision.DeferredBy = p.deskOwners[lane]
 				break
 			}
-			if p.tick.Comments != nil && countDocumentDesks(p.held, p.assigned) >= p.tick.Comments.MaxRunning {
+			if countDocumentDesks(p.held, p.assigned) >= commentsMaxRunning(p.tick.Comments) {
 				decision.Action, decision.Reason = ActionHold, ReasonDeskCapacity
 				decision.DeferredBy = doc
 				break
@@ -2784,6 +2791,9 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 			break
 		}
 		p.assignLane(lane)
+		if itemIsComment(item.ItemID) {
+			p.borrowExpressSlot(lane)
+		}
 		if p.captureStart == nil && p.needsNewWorktree(item.ItemID) {
 			p.plannedNewWorktrees++
 		}
@@ -4162,6 +4172,40 @@ func (p *planner) assignLane(lane string) {
 	}
 }
 
+// borrowExpressSlot spends one idle express slot on a running or newly dispatched comment
+// desk, so comment work uses express capacity first. A desk that finds every express slot
+// taken still runs (overflow): document desks are bounded only by comments.max_running.
+// In item-worktree mode the slot is an entry in the [lanes] express count; with named
+// lanes it is an idle express-* lane marked assigned for the pass.
+func (p *planner) borrowExpressSlot(desk string) {
+	if p.captureStart != nil {
+		return
+	}
+	if p.tick.ItemWorktrees {
+		if p.tick.ExpressLimit <= 0 {
+			return
+		}
+		key := "desk:" + desk
+		if p.activeExpressAgents[key] != "" || len(p.activeExpressAgents) >= p.tick.ExpressLimit {
+			return
+		}
+		if p.activeExpressAgents == nil {
+			p.activeExpressAgents = map[string]string{}
+		}
+		p.activeExpressAgents[key] = desk
+		return
+	}
+	if p.tick.AvailableLanes == nil {
+		return
+	}
+	for _, lane := range *p.tick.AvailableLanes {
+		if isExpressLane(lane) && !p.assigned[lane] && !p.held[lane] && p.workerLanes[lane] == "" {
+			p.assigned[lane] = true
+			return
+		}
+	}
+}
+
 func isMechanicDecision(d Decision, row itemRow) bool {
 	if d.Seat == item.SeatMechanic || row.Seat == item.SeatMechanic {
 		return true
@@ -5081,7 +5125,8 @@ func decisionEnvelope(decision Decision, at time.Time) (record.Envelope, error) 
 // its own class instead of a token at the start of the alphabet: an unranked item sorts
 // after every ranked one whatever its token, and item_id keeps the order total among the
 // unranked. Both halves are the query's because both are comparisons on the rows it reads.
-const queueOrderSQL = `ORDER BY CASE WHEN item_id LIKE 'fixer-main-%' THEN 0 WHEN item_id LIKE 'rewrite-item-%' THEN 1 ELSE 2 END,
+const queueOrderSQL = `ORDER BY CASE WHEN item_id LIKE 'fixer-main-%' THEN 0 WHEN item_id LIKE 'item-comments-%' THEN 1 WHEN item_id LIKE 'rewrite-item-%' THEN 2 ELSE 3 END,
+		  CASE WHEN item_id LIKE 'item-comments-%' THEN rowid ELSE 0 END,
 		  COALESCE(rank, '') = '', COALESCE(rank, ''), item_id`
 
 func itemSelect(r *store.Reader) (string, error) {
@@ -5244,6 +5289,8 @@ func dispatchClass(row itemRow) int {
 	switch {
 	case IsTrunkFixer(row.ItemID):
 		return dispatchorder.ClassFixer
+	case itemIsComment(row.ItemID):
+		return dispatchorder.ClassComment
 	case strings.HasPrefix(row.ItemID, "rewrite-item-"):
 		return dispatchorder.ClassRewrite
 	case row.Express:
