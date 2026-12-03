@@ -243,6 +243,9 @@ func TestFailedStagingCanMoveToAnotherLane(t *testing.T) {
 
 func TestRoutineHoldEscalatesToDeduplicatedDefectItem(t *testing.T) {
 	f, l := passFixture(t, "item-a", "item-b")
+	if err := os.MkdirAll(filepath.Join(f.root, "tools", "tillr-drain"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := l.holdItemFault(context.Background(), Candidate{ItemID: "item-a", RunID: "run-a1", LaneID: "lane-1"}, ReasonStageFailed, "broken worktree"); err != nil {
 		t.Fatal(err)
 	}
@@ -268,6 +271,34 @@ func TestRoutineHoldEscalatesToDeduplicatedDefectItem(t *testing.T) {
 		}
 		if count != 1 {
 			t.Fatalf("defect item count = %d, want 1", count)
+		}
+		return nil
+	})
+}
+
+func TestRoutineHoldDoesNotEscalateInConsumerRepo(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	if err := l.holdItemFault(context.Background(), Candidate{ItemID: "item-a", RunID: "run-a1", LaneID: "lane-1"}, ReasonSettleFailed, "outside-work seat error"); err != nil {
+		t.Fatal(err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		fa, ok := faults["item-a"]
+		if !ok {
+			t.Fatalf("expected active item fault for item-a")
+		}
+		if fa.ClearKind == "item" || fa.ClearItem != "" {
+			t.Fatalf("consumer repo fault = %+v, want no ClearItem escalation", fa)
+		}
+		var count int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM items WHERE title LIKE 'Fix drain %'`).Scan(&count); err != nil {
+			return err
+		}
+		if count != 0 {
+			t.Fatalf("consumer repo filed %d Fix drain defect item(s), want 0", count)
 		}
 		return nil
 	})

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -104,7 +105,7 @@ func (l *Loop) appendItemFaultTx(tx *store.Tx, f ItemFault) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	if isRoutineDefectEscalatable(f.Reason) && (f.ClearKind == "" || f.ClearKind == "none") && !l.nonLanding && f.ItemID != "" && !IsDefectItem(f.ItemID) && !IsTrunkFixer(f.ItemID) {
+	if isRoutineDefectEscalatable(f.Reason) && (f.ClearKind == "" || f.ClearKind == "none") && !l.nonLanding && f.ItemID != "" && !IsDefectItem(f.ItemID) && !IsTrunkFixer(f.ItemID) && l.hasDrainSource() {
 		if defectID := l.fileRoutineHoldDefectTx(tx, f); defectID != "" {
 			f.ClearKind = "item"
 			f.ClearItem = defectID
@@ -148,7 +149,20 @@ func isRoutineDefectEscalatable(reason string) bool {
 	}
 }
 
+// hasDrainSource reports whether the operated repository holds tillr-drain's source
+// at tools/tillr-drain/.
+func (l *Loop) hasDrainSource() bool {
+	if l.cfg.Root == "" {
+		return false
+	}
+	info, err := os.Stat(filepath.Join(l.cfg.Root, "tools", "tillr-drain"))
+	return err == nil && info.IsDir()
+}
+
 func (l *Loop) fileRoutineHoldDefectTx(tx *store.Tx, f ItemFault) string {
+	if !l.hasDrainSource() {
+		return ""
+	}
 	dedupKey := "drain-hold:" + f.Reason
 	title := fmt.Sprintf("Fix drain %s hold", f.Reason)
 	words := fmt.Sprintf("Item %s hit %s (run %s, lane %s): %s\n\nDiagnose and fix the underlying drain/machinery fault so %s clears automatically.\n",
