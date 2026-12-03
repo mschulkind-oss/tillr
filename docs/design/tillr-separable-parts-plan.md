@@ -1,19 +1,19 @@
 ---
 title: "What tillr promises a consumer, what it changes for one, and what it will not change — implementation plan"
 status: accepted
-stage: DECIDED
-updated: 2026-11-30
+stage: BUILT
+updated: 2026-12-03
 planning-actions: none
 depends-on:
   - tillr-separable-parts.md
-summary: "Surveyed at commit aab7689f9734: P1 (recorded-verdict example) and P5 (terminal and charter-state guards) are built, and blocked OQ-FQ7 and OQ-FQ8 wait on AutoQA leaving the Icebox and hold none of the remaining consumer work. Five sequential single-commit tasks (s1 through s5) make standalone plain-command tillr run exec work without an external backends directory and ship a stock command adapter (P3), document and mechanically check the explicit-store standalone recipe (P2), publish docs/reference/tillr-consumer-contract.md with tillrdocs verification and a dated Changes feed (P4), emit drain.node-output-accepted events and surface accepted node outputs and no_commit receipts on tillr item show (D-FQ3), and share dead-process /proc liveness in tillr-run so tillr run status reports vanished runs as interrupted without tillr-drain (P6)."
+summary: "Verified at commit 3e35c17dc7d5: all five sequential single-commit tasks (s1 through s5) have landed on HEAD — standalone plain-command tillr run exec and stock command adapter (s1 / P3, 7aca104c), explicit-store standalone recipe and tillrdocs check (s2 / P2, e375b693, 8035a56e), published docs/reference/tillr-consumer-contract.md with tillrdocs verification and dated Changes feed (s3 / P4, c988c8df), drain.node-output-accepted events and accepted node outputs and no_commit receipts on tillr item show (s4 / D-FQ3, a3f0cb26), and shared /proc liveness in tillr-run so tillr run status reports vanished runs as interrupted without tillr-drain (s5 / P6, d6454051) — while blocked OQ-FQ7 and OQ-FQ8 remain parked on AutoQA leaving the Icebox."
 ---
 
 # What tillr promises a consumer, and what it will not change — implementation plan
 
 **Design:** [`tillr-separable-parts.md`](./tillr-separable-parts.md)
-**Design stamped at:** `b94118604577b9d70e016aafbbc2ef0d8f5bd827`
-**Tree surveyed at:** `aab7689f9734` (2026-11-29)
+**Design stamped at:** `b6f8b99deb765b4949445505e921db3c853e8198`
+**Tree verified at:** `3e35c17dc7d5` (2026-12-03)
 
 Only [`OQ-FQ1`](./tillr-separable-parts.md#OQ-FQ1) (2026-11-17)
 and the 2026-11-17 graph-change ruling ([Section 7.2](./tillr-separable-parts.md#72-graph-change))
@@ -29,42 +29,45 @@ remain blocked until [`tillr-autoqa.md`](./tillr-autoqa.md) leaves the Icebox; u
 
 ## Ground truth on HEAD
 
-- **Built and verified on `aab7689f9734`:** `P1` ([`tools/tillr/examples/recorded-verdict/`](../../tools/tillr/examples/recorded-verdict/))
-  and `P5` (`checkTerminalEvidence` in [`terminal_evidence.go`](../../tools/tillr-item/item/terminal_evidence.go),
+Verified against `HEAD` (`3e35c17dc7d5`, 2026-12-03) — all five tasks (`s1` through `s5`) have
+landed:
+
+- **Pre-existing baseline (`P1`, `P5`, `R3-3`–`R3-10`):** `P1`
+  ([`tools/tillr/examples/recorded-verdict/`](../../tools/tillr/examples/recorded-verdict/)) and
+  `P5` (`checkTerminalEvidence` in [`terminal_evidence.go`](../../tools/tillr-item/item/terminal_evidence.go),
   `State` in [`state.go`](../../tools/tillr-item/item/state.go), and `--require-verdicts` in
   [`hook_completion.go`](../../tools/tillr-drain/drain/hook_completion.go)) are built, along with
   `R3-3` through `R3-10` and `--root` command-registry lookup (`ResolveCommand` in
   [`workflow.go`](../../tools/tillr-drain/workflow/workflow.go)).
-- **Standalone plain-command `tillr run exec` fails without an installed backends directory (`P3`):**
-  `Exec` in [`exec.go`](../../tools/tillr-run/run/exec.go) already supports `req.Backend == "command"`
-  (`Command`, lane-relative `WorkingDir`, `Route: ""`, and `spend_status: "not-applicable"`),
-  skipping adapter-script reads when `req.Backend == "command"`. However, `execFace` in
-  [`tools/tillr-run/main.go`](../../tools/tillr-run/main.go) calls `run.ResolveBackendsDir()`
-  whenever `--backends-dir` is empty without checking `req.Backend` (exiting `4` when
-  `TILLR_INSTALL_ROOT` is absent outside a source checkout), and `ls tools/tillr-run/backends`
-  holds no `command/` adapter directory for callers passing `--backends-dir`.
-- **No explicit-store standalone recipe (`P2`) or published consumer contract (`P4`):**
-  `fd -i 'changelog|consumer-contract' tools docs` returns nothing, and
-  [`SKILL.md`](../../yolo-packs/tillr/skills/tillr-operating/SKILL.md) has no standalone
-  explicit-store `tillr run exec` recipe naming the single-dispatcher invariant and
-  `run-link-missing`.
-- **Missing [`D-FQ3`](./tillr-separable-parts.md#D-FQ3) output event and CLI output/receipt read
-  surfaces:** `acceptNodeSettlementWithDelivery` in
-  [`node_outputs.go`](../../tools/tillr-drain/drain/node_outputs.go) inserts accepted outputs into
-  `node_artifacts` without appending a store event (`rg -n 'node-output' tools/tillr-drain` matches
-  only `node-output-missing` / `node-output-invalid`), and only the HTTP Item route (`readItemNodes`
-  in [`item_nodes.go`](../../tools/tillr-view/item_nodes.go)) reads `node_artifacts` while
-  `Show` in [`show.go`](../../tools/tillr-item/item/show.go) prints neither `node_artifacts` nor the
-  `drain.graph-completed` `no_commit` receipt (`rg -n 'node_artifacts|graph-completed' tools/tillr-item`
-  returns nothing).
-- **Dead-PID detection lives only inside `tillr-drain` (`P6`):** `LiveRunIDs` and
-  `LiveRunProcessIDs` live in
-  [`orphan.go`](../../tools/tillr-drain/internal/procguard/orphan.go) (paired with
-  [`presence`](../../tools/tillr-drain/presence)) and match `/proc/<pid>/environ` on both
-  `TILLR_RUN_ID` and `TILLR_LOOP_STORE`, while standalone `tillr run exec` sets `TILLR_RUN_ID` on
-  its child without setting `TILLR_LOOP_STORE` or recording its own runner process identity, and
-  `StatusRecord` in [`read.go`](../../tools/tillr-run/run/read.go) returns `state: "running"`
-  forever after a standalone runner is killed with `SIGKILL`.
+- **Task `s1` (`P3`, built in `7aca104c`):** `execFace` in
+  [`tools/tillr-run/main.go`](../../tools/tillr-run/main.go) skips `run.ResolveBackendsDir()` when
+  `--backends-dir` is empty and `req.Backend == "command"`, and
+  [`tools/tillr-run/backends/command/`](../../tools/tillr-run/backends/command/) ships `pause-kind`
+  (`cannot-resume`) and `extract-report`.
+- **Task `s2` (`P2`, built in `e375b693`, `8035a56e`):**
+  [`SKILL.md`](../../yolo-packs/tillr/skills/tillr-operating/SKILL.md) carries the explicit-store
+  standalone recipe naming the single-dispatcher invariant and `run-link-missing`, exercised
+  hermetically by [`tools/tillr/tillrdocs`](../../tools/tillr/tillrdocs).
+- **Task `s3` (`P4`, built in `c988c8df`):**
+  [`docs/reference/tillr-consumer-contract.md`](../reference/tillr-consumer-contract.md) publishes
+  the consumer contract and dated `## Changes` feed, verified by
+  [`tools/tillr/tillrdocs`](../../tools/tillr/tillrdocs).
+- **Task `s4` ([`D-FQ3`](./tillr-separable-parts.md#D-FQ3), built in `a3f0cb26`):**
+  `acceptNodeSettlementWithDelivery` in
+  [`node_outputs.go`](../../tools/tillr-drain/drain/node_outputs.go) appends
+  `drain.node-output-accepted` in the same write transaction as `node_artifacts`, and `Show` in
+  [`show.go`](../../tools/tillr-item/item/show.go) prints accepted `node_outputs` and the latest
+  `drain.graph-completed` `no_commit` receipt (`graph_completed`).
+- **Task `s5` (`P6`, built in `d6454051`):**
+  [`tools/tillr-run/run/liveness.go`](../../tools/tillr-run/run/liveness.go) owns shared `/proc`
+  and runner-owner liveness (`ProcessStoreIdentity`, `ProcessStart`, `LiveRunProcessIDs`), `Exec`
+  stamps `TILLR_LOOP_STORE` when unset and records `runner_pid` / `runner_start`,
+  `StatusRecordWithLiveness` in [`read.go`](../../tools/tillr-run/run/read.go) reports vanished
+  runs as `interrupted` without mutating SQLite bytes, and
+  [`orphan.go`](../../tools/tillr-drain/internal/procguard/orphan.go) delegates to `tillr-run/run`.
+- **Remaining unheld tasks:** none. [`OQ-FQ7`](./tillr-separable-parts.md#OQ-FQ7) and
+  [`OQ-FQ8`](./tillr-separable-parts.md#OQ-FQ8) remain blocked until
+  [`tillr-autoqa.md`](./tillr-autoqa.md) leaves the Icebox.
 
 ## Map and traps
 
@@ -203,3 +206,9 @@ run `just format`, and run `just pack-sync`.
   - **c1:** `tools/tillr-run/run/` owns the Linux `/proc` marked-run and runner-owner liveness helpers (`ProcessStoreIdentity`, `ProcessStart`, `LiveRunProcessIDs`), `Exec` in `tools/tillr-run/run/exec.go` stamps `TILLR_LOOP_STORE` (resolved from `s.Path()`) on child environments when unset and records the `tillr-run exec` runner's `runner_pid` and `runner_start` via `store.RegisterColumn` in `tools/tillr-run/run/schema.go` (preserving compatibility with unmigrated read-only stores via `pragma_table_info('runs')`), and `tools/tillr-drain/internal/procguard/orphan.go` calls `tillr-run/run` instead of maintaining a duplicate `/proc` process scan (`TestArchitecture` passes).
   - **c2:** `statusFace` in `tools/tillr-run/main.go` (via `run.StatusRecordWithLiveness`) reports `state: "interrupted"` and `end_cause: "interrupted"` without modifying SQLite bytes when a stored `running` row has no live recorded runner process (`runner_pid` / `runner_start` check rejecting recycled PIDs) and no live marked worker in `LiveRunIDs(storePath)`, while reporting `state: "running"` while the runner or child is alive.
   - **c3:** A test in `tools/tillr-run` starts a standalone `tillr-run exec` process with no `tillr-drain`, kills the runner and child with `SIGKILL` so no `run.finish` is written, and asserts `tillr-run status --store <db> --run <id>` reports `interrupted`; `docs/reference/tillr-consumer-contract.md` logs the update under `## Changes`, `docs/design/tillr-separable-parts.md` marks `s1`–`s5` built with `docs/design/tillr-separable-parts-plan.md` re-stamped, and `just format` plus `just pack-sync` leave zero drift.
+
+---
+
+## Reconciliation record
+
+- **2026-12-03 (stage `BUILT` settlement, `3e35c17dc7d5`):** Verified all five tasks landed on `HEAD` — `s1` (`7aca104c`), `s2` (`e375b693`, `8035a56e`), `s3` (`c988c8df`), `s4` (`a3f0cb26`), and `s5` (`d6454051`). Advanced both [`tillr-separable-parts.md`](./tillr-separable-parts.md) (`status: in-review` while [`OQ-FQ7`](./tillr-separable-parts.md#OQ-FQ7) and [`OQ-FQ8`](./tillr-separable-parts.md#OQ-FQ8) remain blocked on AutoQA leaving the Icebox) and this companion plan to `stage: BUILT`, updated the body and evidence sections, and restamped the plan to `b6f8b99deb765b4949445505e921db3c853e8198`.

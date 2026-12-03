@@ -629,7 +629,10 @@ Last because it changes how tillr is delivered and nothing about what it does.
 
 71. [What tillr changes for a consuming pipeline](../design/tillr-separable-parts.md) and
     [the unbuilt units of the core and charter split](../design/tillr-core-and-git-landing.md#85-the-unbuilt-units):
-    four small pieces of work and ten units are not queued.
+    all five separable-parts slices (`s1`–`s5`: `7aca104c`, `e375b693`, `c988c8df`, `a3f0cb26`,
+    `d6454051`) have landed while [`OQ-FQ7`](../design/tillr-separable-parts.md#OQ-FQ7) and
+    [`OQ-FQ8`](../design/tillr-separable-parts.md#OQ-FQ8) remain blocked on AutoQA leaving the
+    Icebox; the five unbuilt units in the core-and-charter split remain.
 
 72. [Per-kind charter lifecycles, recorded decision moves and owner handoffs](../design/tillr-charter-kinds-moves-and-owner-handoff.md):
     after the consuming-pipeline and core-and-charter split entry because it resolves a
