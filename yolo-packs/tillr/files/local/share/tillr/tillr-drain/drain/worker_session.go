@@ -377,18 +377,8 @@ func (l *Loop) captureSession(ctx context.Context, c Candidate, allowClassificat
 // session is not evidence of the worker that produced it.
 func (l *Loop) captureLandedWorkerSession(ctx context.Context, c Candidate) (*WorkerSession, error) {
 	writerID := judgeWriterRun(c)
-	dir := RunDir(l.cfg.Root, writerID)
-	id, err := ReadSessionID(dir)
-	if err != nil || id == "" {
-		return nil, l.candidateRecordIncomplete(ctx, c, fmt.Sprintf("missing worker session ID in %s (%v)", dir, err))
-	}
-	rawBase, err := os.ReadFile(filepath.Join(dir, ItemBaseSHAFile))
-	if err != nil || strings.TrimSpace(string(rawBase)) == "" {
-		return nil, l.candidateRecordIncomplete(ctx, c, fmt.Sprintf("missing whole-item base in %s (%v)", filepath.Join(dir, ItemBaseSHAFile), err))
-	}
-	base := strings.TrimSpace(string(rawBase))
 	var decision Decision
-	err = l.readStore(ctx, func(r *store.Reader) error {
+	err := l.readStore(ctx, func(r *store.Reader) error {
 		_, d, _, ok, err := readStartedWorkForRun(r, writerID)
 		if err != nil || !ok {
 			return err
@@ -403,6 +393,26 @@ func (l *Loop) captureLandedWorkerSession(ctx context.Context, c Candidate) (*Wo
 		return nil, l.candidateRecordIncomplete(ctx, c, fmt.Sprintf("missing dispatch record for %s", writerID))
 	}
 	req := decision.RunRequest
+	dir := RunDir(l.cfg.Root, writerID)
+	id, err := ReadSessionID(dir)
+	laneID := req.LaneID
+	if laneID == "" {
+		laneID = c.LaneID
+	}
+	if (err != nil || id == "") && (req.Resume || req.SessionTurn) && !c.LaneReleasedForReplay() && (c.LaneID == "" || c.LaneID == laneID) && laneID != "" {
+		// A resumed run continues the lane's staged session and stages nothing of its own,
+		// so its run directory holds no session-id; the lane's is the session it ran under
+		// as long as the candidate has not been moved or its lane released.
+		id, err = ReadSessionID(l.laneDirPath(laneID))
+	}
+	if err != nil || id == "" {
+		return nil, l.candidateRecordIncomplete(ctx, c, fmt.Sprintf("missing worker session ID in %s (%v)", dir, err))
+	}
+	rawBase, err := os.ReadFile(filepath.Join(dir, ItemBaseSHAFile))
+	if err != nil || strings.TrimSpace(string(rawBase)) == "" {
+		return nil, l.candidateRecordIncomplete(ctx, c, fmt.Sprintf("missing whole-item base in %s (%v)", filepath.Join(dir, ItemBaseSHAFile), err))
+	}
+	base := strings.TrimSpace(string(rawBase))
 	head := c.WorkerHeadSHA
 	if head == "" {
 		head = c.HeadSHA
