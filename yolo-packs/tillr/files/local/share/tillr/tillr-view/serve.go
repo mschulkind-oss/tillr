@@ -1773,6 +1773,7 @@ type itemData struct {
 	ConflictEvidence string                 `json:"conflict_evidence,omitempty"`
 	Amendments       []amendmentView        `json:"amendments,omitempty"`
 	RewriteCalls     []rewriteCallView      `json:"rewrite_calls,omitempty"`
+	FilingRead       *filingReadView        `json:"filing_read,omitempty"`
 	DeferralSummary  *deferralSummaryView   `json:"deferral_summary,omitempty"`
 	DeferredFrom     *deferralOriginView    `json:"deferred_from,omitempty"`
 	AmendmentGaps    []amendmentGapView     `json:"amendment_gaps,omitempty"`
@@ -1919,6 +1920,10 @@ func (s *server) itemPayload(r *store.Reader, req *http.Request) (any, *apiFailu
 		return nil, unreadable(err)
 	}
 	out.Amendments, out.RewriteCalls, err = readItemAmendmentsAndCalls(r, id)
+	if err != nil {
+		return nil, unreadable(err)
+	}
+	out.FilingRead, err = readItemFilingRead(r, id)
 	if err != nil {
 		return nil, unreadable(err)
 	}
@@ -2921,6 +2926,31 @@ type rewriteCallView struct {
 	NoChangeReason string   `json:"no_change_reason,omitempty"`
 	CreatedAt      string   `json:"created_at"`
 	AnsweredAt     string   `json:"answered_at,omitempty"`
+}
+
+type filingReadView struct {
+	RunID  string `json:"run_id"`
+	Clean  bool   `json:"clean"`
+	CallID string `json:"call_id,omitempty"`
+	ReadAt string `json:"read_at"`
+}
+
+func readItemFilingRead(r *store.Reader, itemID string) (*filingReadView, error) {
+	var hasTable bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_filing_reads')`).Scan(&hasTable); err != nil || !hasTable {
+		return nil, err
+	}
+	var out filingReadView
+	var cleanInt int
+	err := r.QueryRow(`SELECT run_id, clean, call_id, read_at FROM request_filing_reads WHERE item_id=?`, itemID).Scan(&out.RunID, &cleanInt, &out.CallID, &out.ReadAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out.Clean = cleanInt != 0
+	return &out, nil
 }
 
 func readItemAmendmentsAndCalls(r *store.Reader, itemID string) ([]amendmentView, []rewriteCallView, error) {

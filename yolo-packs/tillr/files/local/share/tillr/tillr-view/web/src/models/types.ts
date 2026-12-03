@@ -1192,6 +1192,7 @@ export interface ItemData {
   conflict_evidence?: string;
   amendments?: AmendmentView[];
   rewrite_calls?: RewriteCallView[];
+  filing_read?: { run_id: string; clean: boolean; call_id?: string; read_at: string };
   deferral_summary?: DeferralSummary;
   deferred_from?: DeferralOrigin;
   amendment_gaps?: AmendmentGap[];

@@ -172,6 +172,7 @@ type Decision struct {
 	BlockConflict         *item.Conflict         `json:"block_conflict,omitempty"`
 	SplitCall             *item.SplitCall        `json:"split_call,omitempty"`
 	RewriteCall           *item.RewriteCall      `json:"rewrite_call,omitempty"`
+	FilingRead            bool                   `json:"filing_read,omitempty"`
 	RewriteWorkflow       *Workflow              `json:"rewrite_workflow,omitempty"`
 	RewriteNodeIndex      int                    `json:"rewrite_node_index,omitempty"`
 	RewriteNodeBase       string                 `json:"rewrite_node_base,omitempty"`
@@ -728,6 +729,8 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var amendedSplitCalls map[string]amendedSplitCall
 	var rewriteCalls map[string]item.RewriteCall
 	var answeredRewriteRuns map[string]bool
+	var filingReads map[string]item.FilingRead
+	var filedRequests map[string]bool
 	var pendingLeftUndone map[string][]item.LeftUndoneEntry
 	var splits map[string]item.SplitStatement
 	if err := readTx(func(r *store.Reader) error {
@@ -787,6 +790,14 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			if err != nil {
 				return readFailure(err)
 			}
+		}
+		filingReads, err = readFilingReadsForItems(r, openItemIDs)
+		if err != nil {
+			return readFailure(err)
+		}
+		filedRequests, err = readFiledRequestsForItems(r, openItemIDs)
+		if err != nil {
+			return readFailure(err)
 		}
 		if details != nil && details.pendingLeftUndone != nil {
 			pendingLeftUndone = details.pendingLeftUndone
@@ -1035,6 +1046,9 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			amendedSplitCalls:   amendedSplitCalls,
 			rewriteCalls:        rewriteCalls,
 			answeredRewriteRuns: answeredRewriteRuns,
+			filingReads:         filingReads,
+			filedRequests:       filedRequests,
+			workflowHasPlan:     map[string]bool{},
 			pendingLeftUndone:   pendingLeftUndone,
 			splitStatements:     splits,
 			splitParts:          splitParts,
@@ -1803,6 +1817,9 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 				})
 				w = planDelivery(w, selected, item, known, p.unanchored(item), seatExplicit)
 			}
+			if loadErr == nil && workflowHasPlanStage(w) {
+				p.workflowHasPlan[item.ItemID] = true
+			}
 			routed := item
 			resumeNode := 0
 			retainedGraph := false
@@ -2168,6 +2185,9 @@ type planner struct {
 	amendedSplitCalls    map[string]amendedSplitCall
 	rewriteCalls         map[string]item.RewriteCall
 	answeredRewriteRuns  map[string]bool
+	filingReads          map[string]item.FilingRead
+	filedRequests        map[string]bool
+	workflowHasPlan      map[string]bool
 	pendingLeftUndone    map[string][]item.LeftUndoneEntry
 	splitStatements      map[string]item.SplitStatement
 	splitParts           map[string]item.SplitPartMembership
@@ -2398,6 +2418,9 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 	}
 	if rc, ok := p.rewriteCalls[item.ItemID]; ok && p.lands() && item.State == lc.Ready && !p.dependencyBlocked(edges) {
 		return p.rewriteCallDecision(item, rc, nil)
+	}
+	if p.needsFilingRead(item, lc.Ready, p.dependencyBlocked(edges)) {
+		return p.filingReadDecision(item)
 	}
 	// Resolve the last run's disposition and any operator retry before testing resources.
 	attempt := p.attempt(item)
@@ -3617,6 +3640,9 @@ func (p *planner) mayBeARetry(itemID string) bool {
 		return false
 	}
 	if p.answeredRewriteRuns[p.latest[itemID]] {
+		return false
+	}
+	if fr, ok := p.filingReads[itemID]; ok && fr.RunID == p.latest[itemID] {
 		return false
 	}
 	if p.history.reopenedAfterRun[itemID] {

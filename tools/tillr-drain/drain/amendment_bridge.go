@@ -12,10 +12,12 @@ import (
 const (
 	ReasonRewriteCallDesign = amendment.ReasonRewriteCallDesign
 	ReasonLeftUndoneDesign  = amendment.ReasonLeftUndoneDesign
+	ReasonFilingRead        = amendment.ReasonFilingRead
 	amendmentStatementFile  = amendment.AmendmentStatementFile
 	rewriteSplitFile        = amendment.SplitStatementFile
 	leftUndoneAnswerFile    = amendment.LeftUndoneAnswerFile
 	flawCallFile            = amendment.FlawCallFile
+	filingReadFile          = amendment.FilingReadFile
 )
 
 type (
@@ -27,6 +29,7 @@ type (
 	amendedSplitCall       = amendment.AmendedSplitCall
 	plannerFlawCall        = amendment.PlannerFlawCall
 	plannerFlawCallError   = amendment.PlannerFlawCallError
+	filingReadResult       = amendment.FilingReadResult
 )
 
 const (
@@ -88,6 +91,13 @@ var (
 	recordObstacleAmendment       = amendment.RecordObstacleAmendment
 	recordObstacleNoAmendment     = amendment.RecordObstacleNoAmendment
 	refuseObstacleStatement       = amendment.RefuseObstacleStatement
+	parseFilingReadResult         = amendment.ParseFilingReadResult
+	filingReadBriefTask           = amendment.FilingReadBriefTask
+	filingReadBriefCriteria       = amendment.FilingReadBriefCriteria
+	filingReadBriefFacts          = amendment.FilingReadBriefFacts
+	filingReadBriefSettled        = amendment.FilingReadBriefSettled
+	readFilingReadsForItems       = item.ReadFilingReadsForItems
+	readFiledRequestsForItems     = item.ReadFiledRequestsForItems
 )
 
 func recordRewriteCallRejection(ctx context.Context, tx *store.Tx, itemID, callID, runID, reason string, at time.Time) error {
@@ -108,4 +118,8 @@ func markLeftUndoneOwner(ctx context.Context, tx *store.Tx, itemID, runID string
 
 func recordPlannerFlawCall(ctx context.Context, tx *store.Tx, itemID string, call plannerFlawCall, at time.Time) (item.RewriteCall, bool, error) {
 	return amendment.RecordPlannerFlawCall(ctx, tx, itemID, call, at)
+}
+
+func recordFilingReadOutcome(ctx context.Context, tx *store.Tx, itemID, runID string, res filingReadResult, at time.Time) (item.RewriteCall, bool, error) {
+	return amendment.RecordFilingReadOutcome(ctx, tx, itemID, runID, res, at)
 }

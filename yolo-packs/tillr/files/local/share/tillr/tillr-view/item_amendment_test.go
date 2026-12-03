@@ -162,3 +162,24 @@ func TestItemRouteCarriesLeftUndoneListsAndAnswers(t *testing.T) {
 		t.Fatalf("unexpected left_undone entry: %v", lu)
 	}
 }
+
+func TestItemRouteCarriesFilingRead(t *testing.T) {
+	h := newServeHarness(t)
+	h.seed(item.SeedItem{ItemID: "item-fr-1", Title: "Filing read test", State: "in-queue"})
+	h.exec(`CREATE TABLE IF NOT EXISTS request_filing_reads (
+		item_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, clean INTEGER NOT NULL,
+		call_id TEXT NOT NULL DEFAULT '', read_at TEXT NOT NULL
+	)`)
+	h.exec(`INSERT INTO request_filing_reads(item_id, run_id, clean, call_id, read_at)
+		VALUES ('item-fr-1','run-fr-1',1,'','2026-12-03T00:00:00Z')`)
+
+	status, body, raw := h.get("/api/v1/items/item-fr-1")
+	if status != http.StatusOK {
+		t.Fatalf("status=%d raw=%s", status, raw)
+	}
+	data := body["data"].(map[string]any)
+	fr, ok := data["filing_read"].(map[string]any)
+	if !ok || fr["run_id"] != "run-fr-1" || fr["clean"] != true {
+		t.Fatalf("unexpected filing_read: %v (%s)", data["filing_read"], raw)
+	}
+}

@@ -229,6 +229,7 @@ type Candidate struct {
 	BlockConflict   *item.Conflict    `json:"block_conflict,omitempty"`
 	SplitCall       *item.SplitCall   `json:"split_call,omitempty"`
 	RewriteCall     *item.RewriteCall `json:"rewrite_call,omitempty"`
+	FilingRead      bool              `json:"filing_read,omitempty"`
 	SplitDonorRunID string            `json:"-"`
 	ItemID          string            `json:"item_id"`
 	LaneID          string            `json:"lane_id"`
@@ -2643,7 +2644,7 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			Policy:           l.currentPolicy(),
 			LaneID:           decision.LaneID, ItemID: request.ItemID, RunID: request.RunID,
 			Backend: request.Backend, BaseSHA: mainSHA, WorkingDir: request.WorkingDir,
-			TimeoutMS: request.TimeoutMS, BlockConflict: decision.BlockConflict, SplitCall: decision.SplitCall, RewriteCall: decision.RewriteCall,
+			TimeoutMS: request.TimeoutMS, BlockConflict: decision.BlockConflict, SplitCall: decision.SplitCall, RewriteCall: decision.RewriteCall, FilingRead: decision.FilingRead,
 			LeftUndone: decision.LeftUndone,
 			Returned:   decision.Returned, RepeatedCall: decision.RepeatedCall,
 			RetryCandidate: decision.RetryCandidate,
@@ -3663,7 +3664,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	// pi ended the session because the model kept repeating one identical call. That
 	// conversation is not continued and the ending is not judged: the item starts again
 	// fresh, fails over, or is held for the operator (repeating_call.go).
-	if record.EndCause == run.EndRepeatingCall && !offered && decision.BlockConflict == nil && decision.DeskDocument == "" && decision.SplitCall == nil && decision.RewriteCall == nil {
+	if record.EndCause == run.EndRepeatingCall && !offered && decision.BlockConflict == nil && decision.DeskDocument == "" && decision.SplitCall == nil && decision.RewriteCall == nil && !decision.FilingRead {
 		return l.settleRepeatingCall(ctx, decision, record, lane)
 	}
 	// A usage refusal says nothing about the conflict. Release it for the next
@@ -3734,13 +3735,16 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	l.mu.Lock()
 	l.infraStreak = 0
 	l.mu.Unlock()
-	if decision.RewriteCall != nil {
+	if decision.RewriteCall != nil || decision.FilingRead {
 		if _, _, _, refused := refusedWindow(record); refused {
 			if err := l.recordBackendWindow(ctx, record); err != nil {
 				return laneOutcome{err: err}
 			}
-			return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "rewrite-call design run refused by backend quota")}
+			return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "pre-worker run refused by backend quota")}
 		}
+	}
+	if decision.FilingRead {
+		return l.settleFilingReadRun(ctx, decision, request, record, lane, log, at)
 	}
 	if decision.SplitCall != nil {
 		return l.settleSplitCallRun(ctx, decision, request, record, lane, log, at)

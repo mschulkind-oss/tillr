@@ -1282,3 +1282,136 @@ func (l *Loop) settleLeftUndoneRun(ctx context.Context, decision Decision, reque
 		return laneOutcome{err: l.markExamined(ctx, decision)}
 	}
 }
+
+func workflowHasPlanStage(w *Workflow) bool {
+	if w == nil {
+		return false
+	}
+	for _, s := range w.Stages {
+		if (s.Kind == "" || s.Kind == "agent") && s.Seat == "plan" {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *planner) needsFilingRead(row itemRow, readyState string, depBlocked bool) bool {
+	if !p.lands() || row.State != readyState || depBlocked {
+		return false
+	}
+	if IsGeneratedRepair(row.ItemID) || isForkRebaseItem(row.ItemID) {
+		return false
+	}
+	if !p.filedRequests[row.ItemID] {
+		return false
+	}
+	if _, alreadyRead := p.filingReads[row.ItemID]; alreadyRead {
+		return false
+	}
+	if p.workflowHasPlan[row.ItemID] || p.latest[row.ItemID] != "" {
+		return false
+	}
+	return p.policy != nil && len(p.policy.SeatList(item.SeatScout)) > 0
+}
+
+func (p *planner) filingReadDecision(row itemRow) Decision {
+	d := Decision{
+		ItemID:     row.ItemID,
+		Seat:       item.SeatScout,
+		Attempt:    p.nextAttempt(row.ItemID),
+		From:       "held",
+		Action:     ActionHold,
+		Reason:     ReasonFilingRead,
+		FilingRead: true,
+	}
+	switch {
+	case p.policy == nil:
+	case len(p.policy.SeatList(item.SeatScout)) == 0:
+	default:
+		backend := p.policy.SeatList(item.SeatScout)[0]
+		if !policyHasBackend(p.policy, backend) {
+			d.DeferredBy = backend
+			break
+		}
+		if !p.policy.SeatMayStart(row.ItemID, item.SeatScout, backend, p.shut) {
+			d.Reason, d.DeferredBy = ReasonBackendWindow, backend
+			break
+		}
+		if p.tick.MaxDispatches != nil && p.dispatched >= *p.tick.MaxDispatches {
+			d.Reason = ReasonNoLane
+			break
+		}
+		if exclReason, exclDeferred := p.exclusiveStartHold(row.ItemID, row.Exclusive); exclReason != "" {
+			d.Reason, d.DeferredBy = exclReason, exclDeferred
+			break
+		}
+		if p.tick.ItemWorktrees && !p.ordinaryAgentSlotOpen(row.Express, false, "") {
+			d.Reason = ReasonAgentLimit
+			break
+		}
+		lane, ok := p.freeLaneForItem(row.ItemID, row.Express)
+		if !ok {
+			d.Reason = ReasonNoLane
+			break
+		}
+		p.assignLane(lane)
+		d.Action, d.From, d.To, d.LaneID = ActionDispatch, "queued", "running", lane
+		d.SelectSeat = true
+		d.RunRequest = p.request(row.ItemID, lane, backend)
+		d.RunRequest.NodeID = ReasonFilingRead
+		stampDecisionRequest(d, d.RunRequest)
+		if p.tick.ItemWorktrees {
+			p.claimOrdinaryAgentSlot(row.Express, false, lane, d.RunRequest.RunID)
+		}
+		p.recordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
+	}
+	identifyDecision(&d)
+	return d
+}
+
+func (l *Loop) readFilingReadOutput(lane, runID string) []byte {
+	dirs := []string{run.DurableDir(filepath.Join(l.cfg.LaneRoot, lane), runID)}
+	if l.cfg.Root != "" {
+		dirs = append(dirs, nodeOutputsDir(l.cfg.Root, runID))
+	}
+	for _, dir := range dirs {
+		if raw, err := os.ReadFile(filepath.Join(dir, filingReadFile)); err == nil {
+			return raw
+		}
+	}
+	return nil
+}
+
+func (l *Loop) settleFilingReadRun(ctx context.Context, decision Decision, request run.Request, record run.Record, lane, log string, at time.Time) laneOutcome {
+	if record.State != run.StateExited || record.ExitCode == nil || *record.ExitCode != 0 {
+		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "filing read run failed")}
+	}
+	raw := l.readFilingReadOutput(lane, request.RunID)
+	res, err := parseFilingReadResult(raw)
+	if err != nil {
+		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "malformed filing-read output: "+err.Error())}
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return laneOutcome{err: err}
+	}
+	var suppressed bool
+	writeErr := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, sup, err := recordFilingReadOutcome(ctx, tx, request.ItemID, request.RunID, res, at)
+		suppressed = sup
+		return err
+	})
+	s.Close()
+	if writeErr != nil {
+		return laneOutcome{err: writeErr}
+	}
+	outcome := "filing read clean"
+	if !res.Clean {
+		if suppressed {
+			outcome = "filing read flaws suppressed (no-change)"
+		} else {
+			outcome = "filing read flagged flaws"
+		}
+	}
+	return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), outcome)}
+}

@@ -102,7 +102,7 @@ var GeneralHolds = map[string]string{
 	drainmodel.ReasonObstacleAccess:          "", drainmodel.ReasonObstacleOwner: "", drainmodel.ReasonObstacleTooling: "",
 	drainmodel.ReasonObstacleSeat: "", drainmodel.ReasonObstacleDefinition: "",
 	ReasonIcebox: "", drainmodel.ReasonNeedsCompanionPlanSlice: "", drainmodel.ReasonWaitsOnPieces: "",
-	ReasonSplitCallDesign: "", amendment.ReasonRewriteCallDesign: "", amendment.ReasonLeftUndoneDesign: "",
+	ReasonSplitCallDesign: "", amendment.ReasonRewriteCallDesign: "", amendment.ReasonLeftUndoneDesign: "", amendment.ReasonFilingRead: "",
 }
 
 func HasPrerequisite(d definition.Definition, name string) bool {

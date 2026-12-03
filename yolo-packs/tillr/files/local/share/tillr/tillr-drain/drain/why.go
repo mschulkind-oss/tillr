@@ -705,6 +705,13 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 			row.tableReason = row.Why
 			row.Mover = "design"
 		}
+		if d.Reason == ReasonFilingRead || (d.Reason == ReasonRunLive && (d.FilingRead || (d.RunRequest != nil && d.RunRequest.NodeID == ReasonFilingRead))) {
+			row.Why = "being read"
+			row.tableReason = row.Why
+			if d.Reason == ReasonFilingRead {
+				row.Mover = item.SeatScout
+			}
+		}
 		if d.Reason == ReasonGateReplay && examinerDead {
 			row.Class = "waits on the loop"
 			row.Where = "gate"
@@ -1779,6 +1786,8 @@ func whyPresentation(d Decision) (class, where, mover string) {
 		return "waits on work", where, "design"
 	case ReasonSplitCallDesign, ReasonRewriteCallDesign, ReasonLeftUndoneDesign:
 		return "waits on work", where, "design"
+	case ReasonFilingRead:
+		return "waits on work", where, item.SeatScout
 	default:
 		// A reason with a recorded rule and no case above is shown by that rule. Only a
 		// reason with no rule at all is a run to diagnose.

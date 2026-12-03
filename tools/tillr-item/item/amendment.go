@@ -27,6 +27,7 @@ const (
 	RewriteCallKind   = "item.rewrite-call"
 	RewriteAnswerKind = "item.rewrite-answer"
 	AmendedKind       = "item.request-amended"
+	FilingReadKind    = "item.filing-read"
 
 	RewriteCallerFiling   = "filing"
 	RewriteCallerPlanner  = "planner"
@@ -790,7 +791,167 @@ func addAmendmentFields(r *store.Reader, id string, fields map[string]json.RawMe
 	if err := addDeferralFields(r, id, fields); err != nil {
 		return err
 	}
-	return addLeftUndoneFields(r, id, fields)
+	if err := addLeftUndoneFields(r, id, fields); err != nil {
+		return err
+	}
+	fr, err := ReadFilingRead(r, id)
+	if err != nil {
+		return err
+	}
+	if fr != nil {
+		if fields["filing_read"], err = json.Marshal(fr); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// FilingRead records the one-time pre-worker flaw check on a filed request.
+type FilingRead struct {
+	ItemID string    `json:"item_id"`
+	RunID  string    `json:"run_id"`
+	Clean  bool      `json:"clean"`
+	CallID string    `json:"call_id,omitempty"`
+	ReadAt time.Time `json:"read_at"`
+}
+
+// RecordFilingRead marks a filed request as having completed its pre-worker flaw read.
+// It records at most once per item_id (s9 c2).
+func RecordFilingRead(ctx context.Context, tx *store.Tx, in FilingRead) error {
+	if strings.TrimSpace(in.ItemID) == "" {
+		return Usagef("a filing read needs an item id")
+	}
+	if strings.TrimSpace(in.RunID) == "" {
+		return Usagef("a filing read needs a run id")
+	}
+	if err := requireFiledRequest(tx.Reader(), in.ItemID); err != nil {
+		return err
+	}
+	at := in.ReadAt.UTC()
+	if in.ReadAt.IsZero() {
+		at = time.Now().UTC()
+	}
+	cleanInt := 0
+	if in.Clean {
+		cleanInt = 1
+	}
+	res, err := tx.Exec(
+		`INSERT INTO request_filing_reads(item_id, run_id, clean, call_id, read_at) VALUES(?, ?, ?, ?, ?)
+		 ON CONFLICT(item_id) DO NOTHING`,
+		in.ItemID, in.RunID, cleanInt, strings.TrimSpace(in.CallID), at.Format(time.RFC3339Nano),
+	)
+	if err != nil {
+		return Internalf("recording filing read: %v", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return Internalf("checking filing read rows: %v", err)
+	}
+	if n == 0 {
+		return nil
+	}
+	in.ReadAt = at
+	body, err := json.Marshal(in)
+	if err != nil {
+		return Internalf("encoding the %s event: %v", FilingReadKind, err)
+	}
+	id := in.ItemID
+	if _, err := tx.Append(event.Event{Kind: FilingReadKind, ObjectType: "item", ObjectID: &id, Payload: body, At: at}); err != nil {
+		return Internalf("appending the %s event: %v", FilingReadKind, err)
+	}
+	return nil
+}
+
+// ReadFilingRead returns the recorded filing read for one item, or nil when unread.
+func ReadFilingRead(r *store.Reader, itemID string) (*FilingRead, error) {
+	if ok, err := tableExists(r, "request_filing_reads"); err != nil || !ok {
+		return nil, err
+	}
+	var fr FilingRead
+	var cleanInt int
+	var readAt string
+	err := r.QueryRow(
+		`SELECT item_id, run_id, clean, call_id, read_at FROM request_filing_reads WHERE item_id=?`, itemID,
+	).Scan(&fr.ItemID, &fr.RunID, &cleanInt, &fr.CallID, &readAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, Internalf("reading filing read for %s: %v", itemID, err)
+	}
+	fr.Clean = cleanInt != 0
+	fr.ReadAt, _ = time.Parse(time.RFC3339Nano, readAt)
+	return &fr, nil
+}
+
+// ReadFilingReadsForItems returns recorded filing reads keyed by item_id.
+func ReadFilingReadsForItems(r *store.Reader, itemIDs []string) (map[string]FilingRead, error) {
+	out := map[string]FilingRead{}
+	if len(itemIDs) == 0 {
+		return out, nil
+	}
+	if ok, err := tableExists(r, "request_filing_reads"); err != nil || !ok {
+		return out, err
+	}
+	placeholders := strings.Repeat("?,", len(itemIDs))
+	placeholders = placeholders[:len(placeholders)-1]
+	args := make([]any, len(itemIDs))
+	for i, id := range itemIDs {
+		args[i] = id
+	}
+	rows, err := r.Query(
+		`SELECT item_id, run_id, clean, call_id, read_at FROM request_filing_reads WHERE item_id IN (`+placeholders+`)`,
+		args...,
+	)
+	if err != nil {
+		return nil, Internalf("reading filing reads: %v", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var fr FilingRead
+		var cleanInt int
+		var readAt string
+		if err := rows.Scan(&fr.ItemID, &fr.RunID, &cleanInt, &fr.CallID, &readAt); err != nil {
+			return nil, Internalf("scanning filing read: %v", err)
+		}
+		fr.Clean = cleanInt != 0
+		fr.ReadAt, _ = time.Parse(time.RFC3339Nano, readAt)
+		out[fr.ItemID] = fr
+	}
+	return out, rows.Err()
+}
+
+// ReadFiledRequestsForItems reports which item_ids in the slice have saved request words.
+func ReadFiledRequestsForItems(r *store.Reader, itemIDs []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(itemIDs) == 0 {
+		return out, nil
+	}
+	if ok, err := tableExists(r, "request_words"); err != nil || !ok {
+		return out, err
+	}
+	placeholders := strings.Repeat("?,", len(itemIDs))
+	placeholders = placeholders[:len(placeholders)-1]
+	args := make([]any, len(itemIDs))
+	for i, id := range itemIDs {
+		args[i] = id
+	}
+	rows, err := r.Query(
+		`SELECT item_id FROM request_words WHERE item_id IN (`+placeholders+`)`,
+		args...,
+	)
+	if err != nil {
+		return nil, Internalf("reading filed requests: %v", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, Internalf("scanning filed request: %v", err)
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
 }
 
 // RewriteCallEnvelope wraps a call for a face to print.
@@ -799,7 +960,7 @@ func RewriteCallEnvelope(call RewriteCall, at time.Time) (record.Envelope, error
 }
 
 func init() {
-	for _, kind := range []string{RewriteCallKind, RewriteAnswerKind, AmendedKind} {
+	for _, kind := range []string{RewriteCallKind, RewriteAnswerKind, AmendedKind, FilingReadKind} {
 		if err := event.Register(kind, Utility); err != nil {
 			panic(err)
 		}
@@ -824,6 +985,12 @@ func init() {
  amendment_id TEXT NOT NULL, item_id TEXT NOT NULL, criterion_id TEXT NOT NULL, action TEXT NOT NULL,
  old_text TEXT NOT NULL, new_text TEXT NOT NULL DEFAULT '', followup_id TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL,
  PRIMARY KEY(amendment_id, criterion_id)
+ );`); err != nil {
+		panic(err)
+	}
+	if err := store.RegisterDDL("request-filing-reads", `CREATE TABLE IF NOT EXISTS request_filing_reads (
+ item_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, clean INTEGER NOT NULL,
+ call_id TEXT NOT NULL DEFAULT '', read_at TEXT NOT NULL
  );`); err != nil {
 		panic(err)
 	}

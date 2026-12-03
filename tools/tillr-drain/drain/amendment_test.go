@@ -1206,3 +1206,135 @@ func TestPlannerFlawCallLifecycle(t *testing.T) {
 		}
 	})
 }
+
+func TestFilingReadPreWorkerAndPlannerIntegration(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("planned-build skips redundant pre-read", func(t *testing.T) {
+		f, l := generatedFixture(t)
+		l.cfg.Policy.Seats["scout"] = "fixture"
+		l.cfg.Policy.Seats["plan"] = "fixture"
+		l.cfg.Policy.Seats["verify"] = "fixture"
+		l.cfg.Policy.Seats["edit"] = "fixture"
+		l.cfg.Policy.Seats["test-write"] = "fixture"
+		l.cfg.Policy.Seats["test-run"] = "fixture"
+		l.cfg.Policy.Seats["docs"] = "fixture"
+		l.cfg.Policy.Seats["review"] = "fixture"
+		l.cfg.Policy.ReadOnlySeats = []string{"scout", "verify", "review", "test-run"}
+		rawWF, err := os.ReadFile("../../../config/tillr/workflows/planned-build@v1.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(f.root, "config/tillr/workflows"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/planned-build@v1.json"), string(rawWF))
+		runGit(t, f.root, "add", "config/tillr/workflows/planned-build@v1.json")
+		runGit(t, f.root, "commit", "-qm", "add planned-build@v1")
+		id := fileFixtureRequestWith(t, f, "Implement feature with plan.\n", "build", "planned-build@v1", []string{"docs/notes.md"}, false)
+		d := planFor(t, l, id)
+		if d.Action != ActionDispatch || d.Seat != "plan" || d.FilingRead || d.Reason == ReasonFilingRead {
+			t.Fatalf("planned-build must dispatch plan directly without pre-read, got %+v", d)
+		}
+	})
+
+	t.Run("single-worker clean filing read proceeds to build and surfaces being read", func(t *testing.T) {
+		f, l := generatedFixture(t)
+		l.cfg.Policy.Seats["scout"] = "fixture"
+		id := fileFixtureRequestWith(t, f, "Update docs/notes.md cleanly.\n", "build", item.SingleWorkerWorkflow, []string{"docs/notes.md"}, false)
+
+		d := planFor(t, l, id)
+		if d.Action != ActionDispatch || d.Seat != item.SeatScout || d.Reason != ReasonFilingRead || !d.FilingRead || d.RunRequest == nil || d.RunRequest.NodeID != ReasonFilingRead {
+			t.Fatalf("expected filing-read dispatch on scout, got %+v", d)
+		}
+
+		// Queue status displays "being read" for ReasonFilingRead.
+		var ans WhyAnswer
+		lanes := []string{d.LaneID}
+		if err := l.readStore(ctx, func(r *store.Reader) error {
+			var werr error
+			ans, werr = Why(r, Pass{AvailableLanes: &lanes}, l.cfg.Policy, nil)
+			return werr
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var foundWhy string
+		for _, r := range ans.Rows {
+			if r.ItemID == id {
+				foundWhy = r.Why
+			}
+		}
+		if !strings.Contains(foundWhy, "being read") {
+			t.Fatalf("Why row for filing read = %q, want 'being read'", foundWhy)
+		}
+
+		// Stage the filing read brief and verify outputs/words/flaws.
+		stager := &LaneStager{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md")}
+		spec := StageSpec{
+			ItemID: d.ItemID, LaneID: d.LaneID, RunID: d.RunRequest.RunID, Backend: d.RunRequest.Backend,
+			WorkingDir: WorktreeDir, BaseSHA: runGit(t, f.root, "rev-parse", TrunkRef), FilingRead: true,
+		}
+		if err := stager.Stage(ctx, spec); err != nil {
+			t.Fatal(err)
+		}
+		briefBytes, err := os.ReadFile(filepath.Join(f.laneRoot, d.LaneID, BriefFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(briefBytes), "filing-read.json") || !strings.Contains(string(briefBytes), "Update docs/notes.md cleanly.") {
+			t.Fatalf("unexpected filing-read brief:\n%s", briefBytes)
+		}
+
+		// Write clean filing-read.json and settle.
+		outDir := nodeOutputsDir(f.root, d.RunRequest.RunID)
+		if err := os.WriteFile(filepath.Join(outDir, filingReadFile), []byte(`{"clean": true}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		exit0 := 0
+		ts := l.cfg.Now().Format(time.RFC3339)
+		rec := run.Record{RunID: d.RunRequest.RunID, ItemID: id, LaneID: d.LaneID, Backend: d.RunRequest.Backend, State: run.StateExited, ExitCode: &exit0, StartedAt: ts, FinishedAt: ts}
+		fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+		out := l.settleFilingReadRun(ctx, d, *d.RunRequest, rec, d.LaneID, "RESULT: done\n", l.cfg.Now())
+		if out.err != nil {
+			t.Fatalf("settleFilingReadRun error = %v", out.err)
+		}
+
+		// Next tick dispatches the build worker.
+		next := planFor(t, l, id)
+		if next.Action != ActionDispatch || next.Seat != "build" || next.FilingRead {
+			t.Fatalf("expected build dispatch after clean filing read, got %+v", next)
+		}
+	})
+
+	t.Run("single-worker flawed filing read routes to design seat", func(t *testing.T) {
+		f, l := generatedFixture(t)
+		l.cfg.Policy.Seats["scout"] = "fixture"
+		id := fileFixtureRequestWith(t, f, "Update slice table to mark Slice 9 built.\n", "build", item.SingleWorkerWorkflow, []string{"docs/notes.md"}, false)
+
+		d := planFor(t, l, id)
+		if d.Action != ActionDispatch || !d.FilingRead {
+			t.Fatalf("expected filing-read dispatch, got %+v", d)
+		}
+		outDir := nodeOutputsDir(f.root, d.RunRequest.RunID)
+		if err := os.MkdirAll(outDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(outDir, filingReadFile), []byte(`{"clean": false, "flaws": [{"flaw": "F1", "quote": "mark Slice 9 built", "evidence": "design seat only"}]}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		exit0 := 0
+		ts := l.cfg.Now().Format(time.RFC3339)
+		rec := run.Record{RunID: d.RunRequest.RunID, ItemID: id, LaneID: d.LaneID, Backend: d.RunRequest.Backend, State: run.StateExited, ExitCode: &exit0, StartedAt: ts, FinishedAt: ts}
+		fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+		out := l.settleFilingReadRun(ctx, d, *d.RunRequest, rec, d.LaneID, "RESULT: done\n", l.cfg.Now())
+		if out.err != nil {
+			t.Fatalf("settleFilingReadRun error = %v", out.err)
+		}
+
+		// Next tick routes to design (ReasonRewriteCallDesign) with caller "filing".
+		next := planFor(t, l, id)
+		if next.Action != ActionDispatch || next.Seat != "design" || next.Reason != ReasonRewriteCallDesign || next.RewriteCall == nil || next.RewriteCall.Caller != item.RewriteCallerFiling {
+			t.Fatalf("expected filing ReasonRewriteCallDesign on design seat, got %+v", next)
+		}
+	})
+}

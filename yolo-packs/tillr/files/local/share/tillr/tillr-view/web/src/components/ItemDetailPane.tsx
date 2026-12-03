@@ -716,6 +716,13 @@ export function ItemDetailPane({
               <div className="section__head">
                 <h2 className="section__title">Saved request words</h2>
                 {item.filed_by ? <span className="section__note chip">filed by {item.filed_by}</span> : null}
+                {item.filing_read ? (
+                  <span className="section__note chip">
+                    {item.filing_read.clean ? "filing read: clean" : `filing read: flagged (${item.filing_read.call_id})`}
+                  </span>
+                ) : item.runs?.some((r) => r.state === "running" && r.node === "filing-read") || item.decisions?.[0]?.reason === "filing-read" ? (
+                  <span className="section__note chip">being read</span>
+                ) : null}
               </div>
               <pre className="request-words">{item.request_words}</pre>
             </section>

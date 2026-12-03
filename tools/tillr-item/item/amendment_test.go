@@ -424,3 +424,60 @@ func TestVerdictBindsTheLatestAmendment(t *testing.T) {
 		t.Fatalf("a verdict under the latest amendment: %v", err)
 	}
 }
+
+func TestRecordFilingReadAtMostOnceAndShow(t *testing.T) {
+	s, id := openAmendStore(t)
+	if err := write(t, s, func(ctx context.Context, tx *store.Tx) error {
+		if err := item.RecordFilingRead(ctx, tx, item.FilingRead{
+			ItemID: id, RunID: "run-read-1", Clean: true, ReadAt: triageAt,
+		}); err != nil {
+			return err
+		}
+		// Second write for the same item_id is a no-op (at-most-once).
+		return item.RecordFilingRead(ctx, tx, item.FilingRead{
+			ItemID: id, RunID: "run-read-2", Clean: false, CallID: "call-ignored", ReadAt: triageAt,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		fr, err := item.ReadFilingRead(r, id)
+		if err != nil {
+			return err
+		}
+		if fr == nil || !fr.Clean || fr.RunID != "run-read-1" {
+			t.Fatalf("ReadFilingRead = %+v, want clean run-read-1", fr)
+		}
+		batch, err := item.ReadFilingReadsForItems(r, []string{id, "missing"})
+		if err != nil {
+			return err
+		}
+		if len(batch) != 1 || batch[id].RunID != "run-read-1" {
+			t.Fatalf("ReadFilingReadsForItems = %+v", batch)
+		}
+		filed, err := item.ReadFiledRequestsForItems(r, []string{id, "missing"})
+		if err != nil {
+			return err
+		}
+		if !filed[id] || filed["missing"] {
+			t.Fatalf("ReadFiledRequestsForItems = %+v", filed)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var payload []byte
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		env, err := item.ShowWithQuestions(r, id, "", nil)
+		if err != nil {
+			return err
+		}
+		payload = env.Payload
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(payload), `"filing_read"`) || !strings.Contains(string(payload), `"run-read-1"`) {
+		t.Fatalf("ShowWithQuestions missing filing_read:\n%s", payload)
+	}
+}
