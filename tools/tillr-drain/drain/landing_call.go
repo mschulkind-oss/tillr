@@ -235,6 +235,10 @@ func (l *Loop) intakeLandingOffer(ctx context.Context, d Decision, rec run.Recor
 		return landingOfferAbsent, fmt.Errorf("reading landing offer: %w", err)
 	}
 	if strings.TrimSpace(offer.CallID) == "" || offer.Base == "" {
+		if offer.toolName() == "land" {
+			// An incomplete landing offer is a no-op refusal the lane retries, not a settle fault.
+			return landingOfferMissingCommit, nil
+		}
 		return landingOfferAbsent, Externalf("landing offer for %s is missing its call id or base", rec.RunID)
 	}
 	switch offer.toolName() {

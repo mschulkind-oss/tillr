@@ -1232,6 +1232,24 @@ func TestLandingOfferMissingCommitAutoRetries(t *testing.T) {
 		}
 	})
 
+	t.Run("intake refuses an offer missing its call id or base", func(t *testing.T) {
+		_, l, _, d := continuationDispatchFixture(t, "set -- first\n"+standInLandingOffer, false)
+		base := l.laneBase(d.LaneID)
+		dir := run.DurableDir(l.laneDirPath(d.LaneID), d.RunRequest.RunID)
+		for name, offer := range map[string]landingOffer{
+			"no call id": {Base: base, Commit: base},
+			"no base":    {CallID: "call-no-base", Commit: base},
+		} {
+			if err := writeLandingArtifact(dir, landingOfferFile, offer); err != nil {
+				t.Fatal(err)
+			}
+			got, err := l.intakeLandingOffer(ctx, d, run.Record{RunID: d.RunRequest.RunID}, base)
+			if err != nil || got != landingOfferMissingCommit {
+				t.Fatalf("intakeLandingOffer(%s) = (%v, %v), want (%v, nil)", name, got, err, landingOfferMissingCommit)
+			}
+		}
+	})
+
 	t.Run("intake refuses an offer naming the staged base as its commit", func(t *testing.T) {
 		_, l, _, d := continuationDispatchFixture(t, "set -- first\n"+standInLandingOffer, false)
 		base := l.laneBase(d.LaneID)
