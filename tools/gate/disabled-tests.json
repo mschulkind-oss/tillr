@@ -74,24 +74,6 @@
       "first_line": "split_carving_test.go:437: judgeCalls = 0, want 2"
     },
     {
-      "selector": "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestTrunkObstacleGateCheckUnknownIDAndPlainCommand/named-gate-check",
-      "source": "trunk-proof",
-      "failed_on": "b605fa54b23a97b4c7ed202a28141e4c7e500c25",
-      "first_line": "obstacle_hold_test.go:626: work node did not report: runs=[run-item-request-239065d550-a1]"
-    },
-    {
-      "selector": "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestTrunkObstacleGateCheckUnknownIDAndPlainCommand/plain-command",
-      "source": "trunk-proof",
-      "failed_on": "b605fa54b23a97b4c7ed202a28141e4c7e500c25",
-      "first_line": "obstacle_hold_test.go:684: work node did not report: runs=[run-item-request-239065d550-a1]"
-    },
-    {
-      "selector": "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestTrunkObstacleGateCheckUnknownIDAndPlainCommand/unknown-check-id",
-      "source": "trunk-proof",
-      "failed_on": "b605fa54b23a97b4c7ed202a28141e4c7e500c25",
-      "first_line": "obstacle_hold_test.go:654: work node did not report: runs=[run-item-request-239065d550-a1]"
-    },
-    {
       "selector": "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestTrunkObstacleGateCheckWithProseKeptAsEvidence/known-id-followed-by-prose",
       "source": "trunk-proof",
       "failed_on": "b605fa54b23a97b4c7ed202a28141e4c7e500c25",
