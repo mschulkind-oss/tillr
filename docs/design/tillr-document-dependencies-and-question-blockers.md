@@ -3,7 +3,7 @@ title: "Acting on document dependencies and question blockers without holding on
 status: accepted
 stage: DECIDED
 created: 2026-12-01
-updated: 2026-12-02
+updated: 2026-12-03
 tags:
   - tillr
   - vantage
@@ -14,7 +14,7 @@ tags:
   - dependencies
   - design
 summary: "Preserves vantage-check 0.12's structured question blockers (target vs external), extends depends-on question holds to any indexed question fragment without falsely holding settled decisions or headings, delivers trunk-diff change notices for whole-document dependencies without holding anything (2026-11-30 owner ruling), and diagnoses cycles and missing targets explicitly instead of dropping them."
-next: "Rule OQ-DDQ1 through OQ-DDQ4; Tasks ddq1 and ddq3 in the companion plan landed on trunk (67293339, 81e0a35e), and ddq2, ddq4, ddq5, and ddq6 wait on those rulings."
+next: "Tasks ddq1 (67293339, 2127d3a5) and ddq3 (81e0a35e) landed on trunk; OQ-DDQ1 through OQ-DDQ4 were settled on 2026-12-02 as Option A designer's decisions under the open-question gate, unblocking ddq2, ddq4, ddq5, and ddq6 in the companion plan."
 depends-on:
   - tillr-per-step-question-holds.md
   - landing-principles.md
@@ -26,7 +26,7 @@ vantage:
 
 # Acting on document dependencies and question blockers without holding on whole documents
 
-**Status:** 2026-12-02. Partially built at `67e32e55`: Tasks `ddq1` (`67293339`, moved to `tools/tillr/docquestions` with `tools/tillr/vantage` aliases in `2127d3a5`) and `ddq3` (`81e0a35e`) are landed on trunk; Tasks `ddq2`, `ddq4`, `ddq5`, and `ddq6` remain unbuilt awaiting [`OQ-DDQ1`](#OQ-DDQ1) through [`OQ-DDQ4`](#OQ-DDQ4). Baseline measurements verified on `7d6e9401` (`vantage-check 0.12.0`).
+**Status:** 2026-12-03. Partially built at `49e90632`: Tasks `ddq1` (`67293339`, moved to `tools/tillr/docquestions` with `tools/tillr/vantage` aliases in `2127d3a5`) and `ddq3` (`81e0a35e`) are landed on trunk; [`OQ-DDQ1`](#OQ-DDQ1)–[`OQ-DDQ4`](#OQ-DDQ4) were settled on 2026-12-02 as Option A designer's decisions under the open-question gate, unblocking Tasks `ddq2`, `ddq4`, `ddq5`, and `ddq6` in the companion plan (`rg -n 'ReasonQuestionBlocked|ReasonDependencyCycle|ReasonDependencyTargetMissing|depgraph|depnotice' tools/` returns nothing at `49e90632`). Baseline measurements verified on `7d6e9401` (`vantage-check 0.12.0`).
 
 > **In short.** Keeping `vantage-check` 0.12's structured `blockedOn` entries end-to-end, matching any indexed question fragment regardless of prefix, delivering trunk-diff notices (never holds) on whole-document changes, and diagnosing cycles and missing targets turns declared document dependencies into truthful queue state without raising per-tick cost with trunk activity.
 
@@ -44,7 +44,7 @@ vantage:
 
 **Start at:** [Section 2](#2-keeping-the-blocker-structure-d-ddq1) (the data model) and [Section 4](#4-whole-document-dependencies-and-designer-notices-r-ddq1-d-ddq3).
 
-**Needs your ruling:** [`OQ-DDQ1`](#OQ-DDQ1), [`OQ-DDQ2`](#OQ-DDQ2), [`OQ-DDQ3`](#OQ-DDQ3), [`OQ-DDQ4`](#OQ-DDQ4). Six designer's decisions (`D-DDQ1` to `D-DDQ6`) in [the ledger](#decision-ledger) may be overturned by the owner.
+**Awaits your review:** the pruned open-question decisions [`OQ-DDQ1`](#OQ-DDQ1)–[`OQ-DDQ4`](#OQ-DDQ4) and six designer's decisions (`D-DDQ1` to `D-DDQ6`) in [the ledger](#decision-ledger). The owner may overturn any of them.
 
 **Reads with:** [the companion build plan](./tillr-document-dependencies-and-question-blockers-plan.md) (six single-commit build tasks, `ddq1` to `ddq6`), [per-step question holds](./tillr-per-step-question-holds.md) (the settled intra-document question-hold design this extends), and [landing principles](./landing-principles.md) (the durable rulings every proposal here is checked against).
 
@@ -54,13 +54,13 @@ vantage:
 
 ### 1.1 Why this is a new design document
 
-[Per-step question holds](./tillr-per-step-question-holds.md) is `status: accepted`, `stage: DECIDED`, `384` lines long, with all four of its build slices shipped and verified. It governs **intra-document** task planning: how a single design's tasks in `<topic>-plan.md` map to questions in `<topic>.md`. This design governs **inter-document** dependencies (`depends-on`), structured question blockers (`blockedOn`), whole-document change notices, cycles, and missing targets, and introduces four new owner open questions ([`OQ-DDQ1`](#OQ-DDQ1) through [`OQ-DDQ4`](#OQ-DDQ4)). Placing open questions inside a `DECIDED` document would trip `vantage-check`'s `planning/stage-disagrees` rule and overload a settled document. Keeping this as a sibling document linked to [per-step question holds](./tillr-per-step-question-holds.md) preserves both documents' focus.
+[Per-step question holds](./tillr-per-step-question-holds.md) is `status: accepted`, `stage: DECIDED`, `384` lines long, with all four of its build slices shipped and verified. It governs **intra-document** task planning: how a single design's tasks in `<topic>-plan.md` map to questions in `<topic>.md`. This design governs **inter-document** dependencies (`depends-on`), structured question blockers (`blockedOn`), whole-document change notices, cycles, and missing targets, and originally opened four design choices ([`OQ-DDQ1`](#OQ-DDQ1) through [`OQ-DDQ4`](#OQ-DDQ4), settled on 2026-12-02 as Option A designer's decisions under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents)). Placing that scope inside an already-`DECIDED` document would overload a settled specification. Keeping this as a sibling document linked to [per-step question holds](./tillr-per-step-question-holds.md) preserves both documents' focus.
 
-### 1.2 What exists in the code today (`67e32e55`, 2026-12-02)
+### 1.2 What exists in the code today (`49e90632`, 2026-12-03)
 
 - **Built (`67293339`, refactored into `docquestions` in `2127d3a5` — Task `ddq1`):** [`tools/tillr/docquestions/docquestions.go`](../../tools/tillr/docquestions/docquestions.go) (re-exported via type aliases in [`tools/tillr/vantage/vantage.go`](../../tools/tillr/vantage/vantage.go)) preserves structured `Blockers` (`[]Blocker` carrying `Kind`, `Name`, `Raw`, `Target`, `Fragment`, and `Display()`), decodes `.index.documents[].ids` into `DocumentQuestions.AnchorIDs` (distinguishing settled HTML-anchored IDs such as [`OQ-TW2`](./tillr-watch.md#OQ-TW2), [`OQ-GR1`](../reference/gate.md#OQ-GR1), and [`OQ-GR7`](../reference/gate.md#OQ-GR7) from missing fragments), matches any indexed question ID prefix in `DesignUnansweredQuestions` without holding on settled `D-*`, `R-*`, heading slugs, `ledgerIds`, or `ids`, and exposes `ResolveFragment`.
 - **Built (`81e0a35e` — Task `ddq3`):** [`tools/tillr-item/item/schema.go`](../../tools/tillr-item/item/schema.go) and [`tools/tillr-item/item/dependency_notices.go`](../../tools/tillr-item/item/dependency_notices.go) add `document_dependencies` and `document_change_notices`, project whole-document `depends-on` edges in `tillr item sync` without holding anything, register `item.dependency-notice` in [`contract.json`](../../tools/tillr/eventcontract/contract.json), filter whitespace- and stamp-only diffs, and widen `- **Waits on questions:**` parsing in [`tools/tillr-item/item/companion_plan.go`](../../tools/tillr-item/item/companion_plan.go) to accept any indexed question ID prefix.
-- **Not yet built (`ddq2`, `ddq4`, `ddq5`, `ddq6`):** Nothing in `tools/tillr-drain` reads `BlockedOn`, resolves transitive target chains, detects question-level cycles, holds on missing targets, runs trunk-diff `git diff-tree` notice emission, or injects notices into designer briefs. [`tools/tillr-view/questions.go`](../../tools/tillr-view/questions.go) still flattens `q.BlockedOn` via `b.Display()` into `[]string`, `QuestionsView.tsx` omits `blocked_on` entirely, and [`tools/tillr-item/item/show.go`](../../tools/tillr-item/item/show.go) does not emit structured `blocked_on`.
+- **Not yet built (`ddq2`, `ddq4`, `ddq5`, `ddq6`):** Nothing in `tools/tillr-drain` reads `BlockedOn`, resolves transitive target chains, detects question-level cycles, holds on missing targets, runs trunk-diff `git diff-tree` notice emission, or injects notices into designer briefs (`rg -n 'ReasonQuestionBlocked|ReasonDependencyCycle|ReasonDependencyTargetMissing|depgraph|depnotice' tools/` returns nothing at `49e90632`). [`tools/tillr-view/questions.go`](../../tools/tillr-view/questions.go) still flattens `q.BlockedOn` via `b.Display()` into `[]string`, [`tools/tillr-view/web/src/components/QuestionsView.tsx`](../../tools/tillr-view/web/src/components/QuestionsView.tsx) omits `blocked_on` entirely, and [`tools/tillr-item/item/show.go`](../../tools/tillr-item/item/show.go) does not emit structured `blocked_on` (`rg -n 'BlockedOn|blocked_on' tools/tillr-item/item/show.go tools/tillr-view/web/src/components/QuestionsView.tsx` returns nothing at `49e90632`).
 
 ### 1.3 Repository measurements (2026-12-01, commit `7d6e9401`)
 
@@ -144,7 +144,7 @@ type Blocker struct {
 | `tools/tillr-drain` (`internal/questionwhy`, `drain/why.go`) | `WhyRow.QuestionHolds` gains optional `blocked_on: []BlockerDetail` (`kind`, `target`, `fragment`, `name`, `display`) plus `cycle_path` and `missing_target` diagnostic fields | Existing `waiting_on`, `why`, `mover` remain human-readable strings |
 | `tools/tillr-item` (`item/show.go`) | `tillr item show --json` emits structured `blocked_on` objects on each question | Plain-text `tillr item show` prints `Blocker.Display()` |
 | `tools/tillr-view` (`questions.go`, `waiting.go`, `status.go`, HTTP `/api/v1/*`) | `Question.BlockedOn` emits `[]Blocker`; `WaitingRow` carries structured blocker details and advisory `dependency_notices` | Web client TypeScript models (`types.ts`) accept structured `Blocker` objects (and degrade gracefully on bare strings during rolling deploys) |
-| `tools/tillr-view/web` | `QuestionsView.tsx` renders `blocked_on` badges (closing today's omission); `ItemDetailPane.tsx`, `Home.tsx`, `ItemsPasses.tsx`, and `DesignRollup.tsx` render clickable target links and external condition chips | Zero manual refresh needed; reads live `/api/v1/*` payloads |
+| `tools/tillr-view/web` | `src/components/QuestionsView.tsx` renders `blocked_on` badges (closing today's omission); `src/components/ItemDetailPane.tsx`, `src/components/Home.tsx`, `src/components/ItemsPasses.tsx`, and `src/components/DesignRollup.tsx` render clickable target links and external condition chips | Zero manual refresh needed; reads live `/api/v1/*` payloads |
 
 ---
 
@@ -207,7 +207,7 @@ The 2026-12-01 measurement on `7d6e9401` confirms why this ruling is structurall
    ```
 
    `last_seen_blob` is initialized from `git ls-tree HEAD <dependency_doc>` on first sync (producing zero backfill storm on rollout).
-2. **Trunk-advance detection (O(changed files)):** When `Loop.refreshTrunk` observes trunk moving from `trunkBefore` to `trunkAfter`, `tillr-drain` runs one `git diff-tree -r --name-only <trunkBefore> <trunkAfter>`. Only paths that match a `dependency_doc` row in `document_dependencies` are inspected. Per-tick cost when no dependency document changed is zero.
+2. **Trunk-advance detection (O(changed files)):** When `Loop.refreshTrunkCache` (`tools/tillr-drain/drain/heavy_loop.go`) observes trunk moving from `trunkBefore` to `trunkAfter`, `tillr-drain` runs one `git diff-tree -r --name-only <trunkBefore> <trunkAfter>`. Only paths that match a `dependency_doc` row in `document_dependencies` are inspected. Per-tick cost when no dependency document changed is zero.
 3. **What counts as a change worth a notice:**
    - **Filtered out (no notice):**
      - Whitespace- or formatting-only diffs (`git diff -w <oldBlob> <newBlob>` is empty).
@@ -242,13 +242,13 @@ The 2026-12-01 measurement on `7d6e9401` confirms why this ruling is structurall
 - **How it is delivered:**
   - When `item-design-<dependent>` is staged on the `design` or `plan` seat (reusing its `desk-<doc>` and `last_designers` session where present), the brief stager appends a `## Dependency documents changed on trunk` section listing all unacknowledged notices for `dependent_doc`, sets `delivered_run_id` when the run starts, and sets `acknowledged_at` when the run finishes cleanly.
   - On `tillr drain why`, `tillr view waiting`, and `tillr item show`, unacknowledged notices appear as an **advisory** line — never in `waiting_on`, never changing `class` or `mover`, and never blocking dispatch.
-  - Whether a substantive change also *wakes* a resting or already-`DECIDED` dependent design item is left to the owner in [`OQ-DDQ1`](#OQ-DDQ1).
+  - Under [`OQ-DDQ1`](#OQ-DDQ1) Option A (designer's decision; owner may overturn), a substantive change delivers notices into the brief of the next active `design` or `plan` run and records an advisory notice without waking resting or `DECIDED` dependent designs.
 
 ---
 
 ## 5. Blocked questions: target chains and external names (`D-DDQ4`)
 
-*Designer's decision (`D-DDQ4`); the owner may overturn this. Owner choices in [`OQ-DDQ2`](#OQ-DDQ2) and [`OQ-DDQ3`](#OQ-DDQ3).*
+*Designer's decision (`D-DDQ4`, [`OQ-DDQ2`](#OQ-DDQ2) Option A, [`OQ-DDQ3`](#OQ-DDQ3) Option A); the owner may overturn any of these.*
 
 ### 5.1 Measured `blockedOn` landscape (2026-12-01, `7d6e9401`)
 
@@ -264,10 +264,10 @@ All `13` blocked questions in the repository carry `18` `blockedOn` entries:
      - If `B` or `Q2` does not exist -> report `dependency-target-missing` ([Section 7](#7-cycles-and-missing-targets-d-ddq6)).
      - If `B#Q2` is an unanswered question -> follow `B#Q2`'s own `BlockedOn` list (with a visited set for cycle detection) to identify the root upstream blocker(s).
      - If `B#Q2` is a whole-document target (`fragment == ""`) -> treated as satisfied when `B`'s stage role is `ready` (`DECIDED`), `built`, or `done` and `B` has zero unanswered questions; otherwise `B` (and its first unanswered question, if any) is named as the upstream blocker.
-   - **When the target `B#Q2` becomes answered or satisfied:** Under [`OQ-DDQ2`](#OQ-DDQ2) (leaning Option A), answering `B#Q2` lifts the upstream blocker on `A#Q1` so `A#Q1` transitions from `question-blocked` (naming `B#Q2`) to `question-open` (naming `A#Q1` directly for the owner to answer). The item's hold lifts once `A#Q1` itself is answered in `A` (or compacted into `ledgerIds`/`ids`), or immediately if the owner chooses Option B on [`OQ-DDQ2`](#OQ-DDQ2).
+   - **When the target `B#Q2` becomes answered or satisfied:** Under [`OQ-DDQ2`](#OQ-DDQ2) Option A (designer's decision; owner may overturn), answering `B#Q2` lifts the upstream blocker on `A#Q1` so `A#Q1` transitions from `question-blocked` (naming `B#Q2`) to `question-open` (naming `A#Q1` directly for the owner to answer). The item's hold lifts once `A#Q1` itself is answered in `A` (or compacted into `ledgerIds`/`ids`).
 2. **External blockers (`kind: "external"`):**
    - External names describe human or operational prerequisites outside Vantage's index. Under [Landing Principle 11](./landing-principles.md#11-a-failure-is-diagnosed-not-waited-out), [Principle 13](./landing-principles.md#13-a-held-state-names-a-mover-that-can-still-act), and [Principle 16](./landing-principles.md#16-what-the-operator-can-settle-is-settled-inside-tillr), an external blocker waits on **the owner alone** — never the operator, never a timer, and never a fallback.
-   - Under [`OQ-DDQ3`](#OQ-DDQ3) (leaning Option A), the hold lifts when the owner edits the design document (answering the question or removing the `blocked-on` condition) or explicitly drops a task's wait with `tillr item wait-question --drop <ref> --reason <why>`.
+   - Under [`OQ-DDQ3`](#OQ-DDQ3) Option A (designer's decision; owner may overturn), the hold lifts when the owner edits the saved design document (answering the question or removing the `blocked-on` condition) or explicitly drops a task's wait with `tillr item wait-question --drop <ref> --reason <why>`, keeping saved Markdown as the sole source of truth.
 3. **Mixed `blockedOn` lists (like [`OQ-PT7`](./tillr-planning-node-model-tiering.md#OQ-PT7)):** When a question lists both a `target` and an `external` blocker, all unsatisfied entries are reported together; satisfying only one removes that entry from the waiting line while the remaining entry continues to hold.
 
 ---
@@ -283,7 +283,7 @@ Every held item's waiting line across `tillr drain why`, `tillr view waiting`, `
 | Open question (own or `depends-on` fragment) | `question-open` | `waits on <doc>#<id> ("<title>")` (plus `— <reason>` when from companion plan) | `owner; answer <doc>#<id>` |
 | Question blocked on upstream target | `question-blocked` | `<docA>#<qA> blocked on <docB>#<qB> ("<titleB>")` (appending `-> external: "<name>"` if `<qB>` is externally blocked) | `owner; answer <root-target>` (or satisfy external + answer) |
 | Question blocked on external name | `question-blocked-external` | `<doc>#<id> blocked on external "<name>"` | `owner; satisfy "<name>" and answer <doc>#<id>` |
-| Missing target document or fragment | `dependency-target-missing` | `<source-doc> references missing <target>[#<fragment>]` | `designer; fix broken reference in <source-doc>` (or `owner` per [`OQ-DDQ4`](#OQ-DDQ4)) |
+| Missing target document or fragment | `dependency-target-missing` | `<source-doc> references missing <target>[#<fragment>]` | `designer; fix broken reference in <source-doc>` (one `design`-seat repair turn under [`OQ-DDQ4`](#OQ-DDQ4) Option A, escalating to `owner` if intentionally deleted) |
 | Question dependency cycle | `dependency-cycle` | `cycle: <A#Q1> -> <B#Q2> -> <A#Q1>` | `owner; break question dependency cycle` |
 | Whole-document change (advisory, never a hold) | *(none — item stays runnable)* | `notice: dependency <dep-doc> changed at <short-sha>` | *(unchanged)* |
 
@@ -291,7 +291,7 @@ Every held item's waiting line across `tillr drain why`, `tillr view waiting`, `
 
 ## 7. Cycles and missing targets (`D-DDQ6`)
 
-*Designer's decision (`D-DDQ6`); the owner may overturn this. Routing choice for missing targets in [`OQ-DDQ4`](#OQ-DDQ4).*
+*Designer's decision (`D-DDQ6`, [`OQ-DDQ4`](#OQ-DDQ4) Option A); the owner may overturn these.*
 
 ### 7.1 Cycles
 
@@ -316,7 +316,7 @@ Measured on `7d6e9401`, steps 1–4 resolve all `300` existing fragment dependen
 
 | Principle in [`landing-principles.md`](./landing-principles.md) | How this design satisfies it |
 | :--- | :--- |
-| **Preamble (trunk-activity polarity)** | Whole-document change detection uses one `git diff-tree` per trunk advance (`O(changed files)`), never re-walking all `207` documents per tick. Leaning Option A on [`OQ-DDQ1`](#OQ-DDQ1) avoids waking `50+` dependents when [`landing-principles.md`](./landing-principles.md) changes. |
+| **Preamble (trunk-activity polarity)** | Whole-document change detection uses one `git diff-tree` per trunk advance (`O(changed files)`), never re-walking all `207` documents per tick. [`OQ-DDQ1`](#OQ-DDQ1) Option A avoids waking `50+` dependents when [`landing-principles.md`](./landing-principles.md) changes. |
 | **[§1 A refusal must be a verdict](./landing-principles.md#1-a-refusal-must-be-a-verdict)** | Missing targets and cycles produce explicit diagnostic holds (`dependency-target-missing`, `dependency-cycle`) rather than failing candidate verdicts. |
 | **[§4 Every outcome is state-changing](./landing-principles.md#4-every-outcome-is-state-changing)** | Notices deduplicate on `(dependent_doc, dependency_doc, new_blob)` and `last_seen_blob` advances once; holds re-evaluate only when inputs change. |
 | **[§5 Only verdicts charge](./landing-principles.md#5-only-verdicts-charge)** | Dependency holds, blocker holds, missing-target holds, and cycle holds never consume standing or attempt budgets. |
@@ -339,9 +339,9 @@ Per [`decision-provenance-review.md` §6](../tillr/decision-provenance-review.md
 | :--- | :--- | :--- | :--- | :--- |
 | <a id="R-DDQ1"></a>`R-DDQ1` | **Owner ruling (2026-11-30, verbatim from request):** *"a `depends-on` entry naming a whole document holds nothing. Instead, when a design that other documents depend on changes, the designer working on each dependent document is told, and the two are left to settle it between them."* | 2026-11-30 | [§4.1](#41-owner-ruling-and-measured-graph-shape) | Partial (`81e0a35e` store projection; drain delivery pending `ddq4`) |
 | <a id="OQ-DDQ1"></a>[`OQ-DDQ1`](#OQ-DDQ1) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard doc-dependency engineering; owner may overturn).** Deliver whole-document dependency change notices into the brief of the next active `design` or `plan` run and record an advisory notice without waking resting or `DECIDED` designs (Option A). | 2026-12-02, designer | [§4.3](#43-notice-storage-payload-and-delivery-d-ddq3-and-oq-ddq1) | `ddq4` unblocked |
-| <a id="OQ-DDQ2"></a>[`OQ-DDQ2`](#OQ-DDQ2) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard blocker semantics; owner may overturn).** Answering `B#Q2` moves `A#Q1` from `question-blocked` to `question-open` for the owner's answer rather than bypassing `A#Q1` (Option A). | 2026-12-02, designer | [§5](#5-blocked-questions-target-chains-and-external-names-d-ddq4) | `ddq2` unblocked |
-| <a id="OQ-DDQ3"></a>[`OQ-DDQ3`](#OQ-DDQ3) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — single source of truth; owner may overturn).** External blockers lift by editing the saved Markdown document (or `tillr item wait-question --drop`), keeping saved Markdown as the sole source of truth (Option A). | 2026-12-02, designer | [§5](#5-blocked-questions-target-chains-and-external-names-d-ddq4) | `ddq2` unblocked |
-| <a id="OQ-DDQ4"></a>[`OQ-DDQ4`](#OQ-DDQ4) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard obstacle routing; owner may overturn).** When a `depends-on` or `blocked-on` target document or fragment is missing, hold on `dependency-target-missing` and route one `design`-seat repair turn (escalating to owner if intentionally deleted; Option A). | 2026-12-02, designer | [§7.2](#72-missing-targets-and-missing-fragments) | `ddq3` unblocked |
+| <a id="OQ-DDQ2"></a>[`OQ-DDQ2`](#OQ-DDQ2) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard blocker semantics; owner may overturn).** Answering `B#Q2` moves `A#Q1` from `question-blocked` to `question-open` for the owner's answer rather than bypassing `A#Q1` (Option A). | 2026-12-02, designer | [§5](#5-blocked-questions-target-chains-and-external-names-d-ddq4) | `ddq2`, `ddq5` unblocked |
+| <a id="OQ-DDQ3"></a>[`OQ-DDQ3`](#OQ-DDQ3) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — single source of truth; owner may overturn).** External blockers lift by editing the saved Markdown document (or `tillr item wait-question --drop`), keeping saved Markdown as the sole source of truth (Option A). | 2026-12-02, designer | [§5](#5-blocked-questions-target-chains-and-external-names-d-ddq4) | `ddq2`, `ddq5` unblocked |
+| <a id="OQ-DDQ4"></a>[`OQ-DDQ4`](#OQ-DDQ4) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard obstacle routing; owner may overturn).** When a `depends-on` or `blocked-on` target document or fragment is missing, hold on `dependency-target-missing` and route one `design`-seat repair turn (escalating to owner if intentionally deleted; Option A). | 2026-12-02, designer | [§7.2](#72-missing-targets-and-missing-fragments) | `ddq2` unblocked |
 | <a id="D-DDQ1"></a>`D-DDQ1` | **Designer's decision; the owner may overturn this.** Replace `vantage.Blockers []string` with structured `[]Blocker` preserving `kind` (`target`, `external`, `unknown`), `target`, `fragment`, and `name`, preserve `.index.documents[].ids` as `DocumentQuestions.AnchorIDs`, and carry structured blockers across `tillr-drain`, `tillr-item`, `tillr-view`, and the observatory UI (including `QuestionsView.tsx`). | 2026-12-01 | [§2](#2-keeping-the-blocker-structure-d-ddq1) | Partial (`67293339`, `2127d3a5` types; CLI/API/UI pending `ddq5`–`ddq6`) |
 | <a id="D-DDQ2"></a>`D-DDQ2` | **Designer's decision; the owner may overturn this.** A `depends-on` fragment of any prefix holds an item iff it matches an unanswered question in the target document's Vantage `questions[]` list; settled `D-*`, `R-*`, heading slugs, `ledgerIds[]`, and `ids[]` anchors hold nothing, and answering or compacting the target question lifts the hold. | 2026-12-01 | [§3](#3-question-fragments-of-any-prefix-d-ddq2) | Built (`67293339`, `2127d3a5`, `81e0a35e`) |
 | <a id="D-DDQ3"></a>`D-DDQ3` | **Designer's decision; the owner may overturn this.** Project whole-document `depends-on` edges into `document_dependencies` during `tillr item sync`, detect substantive trunk changes via O(changed files) `git diff-tree` (filtering whitespace- and stamp-only diffs), record deduplicated notices in `document_change_notices` and `item.dependency-notice` events, and inject unacknowledged notices into dependent designer briefs without ever holding the item. | 2026-12-01 | [§4.2](#42-trunk-diff-detection-and-what-counts-as-a-change-worth-a-notice-d-ddq3), [§4.3](#43-notice-storage-payload-and-delivery-d-ddq3-and-oq-ddq1) | Partial (`81e0a35e` store/sync/filter; drain diff & brief injection pending `ddq4`) |

@@ -3,19 +3,19 @@ title: "Acting on document dependencies and question blockers — companion buil
 status: accepted
 stage: DECIDED
 created: 2026-12-01
-updated: 2026-12-02
+updated: 2026-12-03
 tags: [design, tillr, vantage, drain, item, view, questions, dependencies, plan]
 depends-on:
   - tillr-document-dependencies-and-question-blockers.md
 planning-actions: none
-summary: "Companion build plan for tillr-document-dependencies-and-question-blockers.md cut into six single-commit build tasks (ddq1 through ddq6). Tasks ddq1 (67293339) and ddq3 (81e0a35e) landed on trunk; ddq2, ddq4, and ddq5 wait on OQ-DDQ1 through OQ-DDQ4."
+summary: "Companion build plan for tillr-document-dependencies-and-question-blockers.md cut into six single-commit build tasks (ddq1 through ddq6). Tasks ddq1 (67293339, 2127d3a5) and ddq3 (81e0a35e) landed on trunk; ddq2, ddq4, ddq5, and ddq6 are all unblocked (Waits on questions: none) after OQ-DDQ1 through OQ-DDQ4 were settled as Option A designer's decisions on 2026-12-02."
 ---
 
 # Acting on document dependencies and question blockers — companion build plan
 
-**Design:** [`tillr-document-dependencies-and-question-blockers.md`](./tillr-document-dependencies-and-question-blockers.md) | **Design stamped at:** `7095dc3967f0dd8bcf6be90f894fd3d1ed4317ae`
+**Design:** [`tillr-document-dependencies-and-question-blockers.md`](./tillr-document-dependencies-and-question-blockers.md) | **Design stamped at:** `6b4828fd337385b4272ca90255e6e75cd28ccf1e`
 
-Companion build plan for [Acting on document dependencies and question blockers without holding on whole documents](./tillr-document-dependencies-and-question-blockers.md). Every task cut, package path, schema layout, and verification command below is a **designer's decision** implementing [`R-DDQ1`](./tillr-document-dependencies-and-question-blockers.md#R-DDQ1) and [`D-DDQ1`](./tillr-document-dependencies-and-question-blockers.md#D-DDQ1) through [`D-DDQ6`](./tillr-document-dependencies-and-question-blockers.md#D-DDQ6), never an owner ruling, and the owner may overturn any of them. Owner open questions [`OQ-DDQ1`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ1) through [`OQ-DDQ4`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ4) live in the parent design: Tasks `ddq1` (`67293339`, refactored to `tools/tillr/docquestions` in `2127d3a5`) and `ddq3` (`81e0a35e`) are landed on trunk, while `ddq2`, `ddq4`, and `ddq5` name the exact questions they wait on ([per-step question holds](./tillr-per-step-question-holds.md)).
+Companion build plan for [Acting on document dependencies and question blockers without holding on whole documents](./tillr-document-dependencies-and-question-blockers.md). Every task cut, package path, schema layout, and verification command below is a **designer's decision** implementing [`R-DDQ1`](./tillr-document-dependencies-and-question-blockers.md#R-DDQ1), [`OQ-DDQ1`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ1) through [`OQ-DDQ4`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ4) (settled on 2026-12-02 as Option A designer's decisions under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents)), and [`D-DDQ1`](./tillr-document-dependencies-and-question-blockers.md#D-DDQ1) through [`D-DDQ6`](./tillr-document-dependencies-and-question-blockers.md#D-DDQ6), never an owner ruling except `R-DDQ1`, and the owner may overturn any designer's decision. Tasks `ddq1` (`67293339`, refactored to `tools/tillr/docquestions` in `2127d3a5`) and `ddq3` (`81e0a35e`) are landed on trunk, and all remaining tasks (`ddq2`, `ddq4`, `ddq5`, `ddq6`) now declare `Waits on questions: none`.
 
 ## Standing build rules
 
@@ -41,20 +41,17 @@ Implement [`D-DDQ1`](./tillr-document-dependencies-and-question-blockers.md#D-DD
 
 ### Task ddq2: Add transitive `blockedOn` resolution, DFS cycle detection, and missing-target holds in `tillr-drain`
 
-Implement [`D-DDQ4`](./tillr-document-dependencies-and-question-blockers.md#D-DDQ4) and [`D-DDQ6`](./tillr-document-dependencies-and-question-blockers.md#D-DDQ6) in a new internal package `tools/tillr-drain/internal/depgraph` (with `doc.go` declaring `// tillr-arch: layer=1 imports=openquestions`) and wire it into `planner.questionState` in [`tools/tillr-drain/drain/plan.go`](../../tools/tillr-drain/drain/plan.go) and `tools/tillr-drain/internal/drainmodel/constants.go` while obeying `TestArchitecture` (no new domain `.go` files in `drain/`, `struct Loop` within ceilings). Honor the owner's rulings on [`OQ-DDQ2`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ2), [`OQ-DDQ3`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ3), and [`OQ-DDQ4`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ4).
+Implement [`D-DDQ4`](./tillr-document-dependencies-and-question-blockers.md#D-DDQ4) and [`D-DDQ6`](./tillr-document-dependencies-and-question-blockers.md#D-DDQ6) in a new internal package `tools/tillr-drain/internal/depgraph` (with `doc.go` declaring `// tillr-arch: layer=1 imports=openquestions`) and wire it into `planner.questionState` in [`tools/tillr-drain/drain/plan.go`](../../tools/tillr-drain/drain/plan.go) and `tools/tillr-drain/internal/drainmodel/constants.go` while obeying `TestArchitecture` (no new domain `.go` files in `drain/`, `struct Loop` within ceilings). Implement Option A for [`OQ-DDQ2`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ2), [`OQ-DDQ3`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ3), and [`OQ-DDQ4`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ4).
 
 - **After:** ddq1
 - **Seat:** build
 - **Creates:** `tools/tillr-drain/internal/depgraph`
-- **Waits on questions:**
-  - [`docs/design/tillr-document-dependencies-and-question-blockers.md#OQ-DDQ2`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ2) — decides whether answering a `blockedOn` target lifts only the upstream blocker (keeping the hold until the question itself is answered) or lifts the queue hold immediately
-  - [`docs/design/tillr-document-dependencies-and-question-blockers.md#OQ-DDQ3`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ3) — decides whether external blockers lift solely by editing Markdown or also through a store-level owner command
-  - [`docs/design/tillr-document-dependencies-and-question-blockers.md#OQ-DDQ4`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ4) — decides whether a missing target routes a `design`-seat repair turn or holds directly for the owner
+- **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test ./internal/depgraph ./drain -run 'TestResolveBlockedOn|TestDetectQuestionDependencyCycle|TestMissingTarget|TestArchitecture' && go -C tools/tillr-drain test . -run '^TestArchitecture$'`
 - **Criteria:**
-  - **c1:** `internal/depgraph` resolves `blockedOn` `kind: "target"` chains transitively (including multi-hop chains ending in an external blocker such as `Q1 -> Q2 -> external`) and emits `ReasonQuestionBlocked` / `ReasonQuestionBlockedExternal` according to [`OQ-DDQ2`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ2) and [`OQ-DDQ3`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ3), with zero timers, retry counts, or expiry fallbacks; proved by `TestResolveBlockedOnTargetChainAndExternalRoot`.
+  - **c1:** `internal/depgraph` resolves `blockedOn` `kind: "target"` chains transitively (including multi-hop chains ending in an external blocker such as `Q1 -> Q2 -> external`) and emits `ReasonQuestionBlocked` / `ReasonQuestionBlockedExternal`: under [`OQ-DDQ2`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ2) Option A, answering `B#Q2` moves `A#Q1` from `question-blocked` to `question-open` rather than lifting the hold past unanswered `A#Q1`; under [`OQ-DDQ3`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ3) Option A, external blockers lift only when the saved Markdown document changes (or via `tillr item wait-question --drop`), with zero timers, retry counts, or expiry fallbacks; proved by `TestResolveBlockedOnTargetChainAndExternalRoot`.
   - **c2:** `internal/depgraph` detects question-level cycles via bounded DFS (`O(V + E)`), halts without looping, and holds every item waiting on a cycle node with `ReasonDependencyCycle` naming the exact cycle path and `mover: owner`; proved by `TestDetectQuestionDependencyCycleWithoutLooping`.
-  - **c3:** Missing target documents and unresolved fragments in `depends-on` or `blockedOn` hold with `ReasonDependencyTargetMissing` (naming source doc and missing target/fragment) and route according to [`OQ-DDQ4`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ4) instead of silently skipping; proved by `TestMissingTargetAndMissingFragmentHoldWithDiagnostic`.
+  - **c3:** Missing target documents and unresolved fragments in `depends-on` or `blockedOn` hold with `ReasonDependencyTargetMissing` (naming source doc and missing target/fragment) and, under [`OQ-DDQ4`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ4) Option A, route one `design`-seat repair turn (escalating to `owner` if intentionally deleted) instead of silently skipping; proved by `TestMissingTargetAndMissingFragmentHoldWithDiagnostic`.
   - **c4:** `go -C tools/tillr-drain test . -run '^TestArchitecture$'`, `just format`, and `just pack-sync` pass.
 
 ### Task ddq3: Project whole-document dependencies and change-notice tables in `tillr-item`
@@ -73,29 +70,26 @@ Implement [`R-DDQ1`](./tillr-document-dependencies-and-question-blockers.md#R-DD
 
 ### Task ddq4: Detect trunk dependency changes via `git diff-tree` and inject designer brief notices in `tillr-drain`
 
-Implement the runtime half of [`D-DDQ3`](./tillr-document-dependencies-and-question-blockers.md#D-DDQ3) in a new internal package `tools/tillr-drain/internal/depnotice` (with `doc.go` declaring its `tillr-arch` layer) and wire it into `Loop.refreshTrunk` and `LaneStager` in `tools/tillr-drain/drain/` while obeying `TestArchitecture`. Honor the owner's ruling on [`OQ-DDQ1`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ1) for whether a substantive change wakes resting or `DECIDED` dependent designs.
+Implement the runtime half of [`D-DDQ3`](./tillr-document-dependencies-and-question-blockers.md#D-DDQ3) in a new internal package `tools/tillr-drain/internal/depnotice` (with `doc.go` declaring its `tillr-arch` layer) and wire it into `Loop.refreshTrunkCache` (`tools/tillr-drain/drain/heavy_loop.go`) and `LaneStager` (`tools/tillr-drain/drain/stage.go`) while obeying `TestArchitecture`. Implement [`OQ-DDQ1`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ1) Option A: passive brief delivery on the next active `design` or `plan` run plus advisory record, without waking resting or `DECIDED` dependent designs.
 
 - **After:** ddq3
 - **Seat:** build
 - **Creates:** `tools/tillr-drain/internal/depnotice`
-- **Waits on questions:**
-  - [`docs/design/tillr-document-dependencies-and-question-blockers.md#OQ-DDQ1`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ1) — decides whether a substantive change to a whole-document dependency only delivers notices on the next active design run or wakes resting / `DECIDED` dependent designs
+- **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test ./internal/depnotice ./drain -run 'TestTrunkDiffEmitsNotices|TestDesignerBriefInjects|TestWholeDocumentDependencyNeverHolds|TestArchitecture' && go -C tools/tillr-drain test . -run '^TestArchitecture$'`
 - **Criteria:**
   - **c1:** When trunk advances from `trunkBefore` to `trunkAfter`, `internal/depnotice` runs one `git diff-tree -r --name-only` (`O(changed files)`), inspects only paths present in `document_dependencies.dependency_doc`, advances `last_seen_blob`, and inserts deduplicated `document_change_notices` rows only for substantive changes; proved by `TestTrunkDiffEmitsNoticesOnlyForChangedDependencyDocs`.
   - **c2:** When `item-design-<dependent>` is staged on the `design` or `plan` seat, the brief stager appends `## Dependency documents changed on trunk` listing unacknowledged notices (with `trunk_sha`, diffstat, and changed headings/IDs), stamps `delivered_run_id` on launch, and sets `acknowledged_at` on clean run completion; proved by `TestDesignerBriefInjectsAndAcknowledgesDependencyNotices`.
-  - **c3:** Whole-document dependencies and unacknowledged notices never hold an item or add `waiting_on`, and wake behavior matches [`OQ-DDQ1`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ1); proved by `TestWholeDocumentDependencyNeverHoldsItem`.
+  - **c3:** Whole-document dependencies and unacknowledged notices never hold an item or add `waiting_on`, and under [`OQ-DDQ1`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ1) Option A, substantive changes never wake resting or `DECIDED` dependent designs; proved by `TestWholeDocumentDependencyNeverHoldsItem`.
   - **c4:** `go -C tools/tillr-drain test . -run '^TestArchitecture$'`, `just format`, and `just pack-sync` pass.
 
 ### Task ddq5: Surface structured blockers, cycles, missing targets, and advisory notices in CLI and HTTP APIs
 
-Implement [`D-DDQ1`](./tillr-document-dependencies-and-question-blockers.md#D-DDQ1) and [`D-DDQ5`](./tillr-document-dependencies-and-question-blockers.md#D-DDQ5) across `tools/tillr-drain/internal/questionwhy`, `tools/tillr-drain/drain/why.go`, `tools/tillr-item/item/show.go`, and `tools/tillr-view` (`questions.go`, `waiting.go`, `status.go`, `why.go`) so every CLI and JSON face reports structured `blocked_on` objects, transitive target chains, external condition names, cycle paths, missing targets, and non-blocking dependency notices.
+Implement [`D-DDQ1`](./tillr-document-dependencies-and-question-blockers.md#D-DDQ1) and [`D-DDQ5`](./tillr-document-dependencies-and-question-blockers.md#D-DDQ5) across `tools/tillr-drain/internal/questionwhy`, `tools/tillr-drain/drain/why.go`, `tools/tillr-item/item/show.go`, and `tools/tillr-view` (`questions.go`, `waiting.go`, `status.go`, `why.go`) so every CLI and JSON face reports structured `blocked_on` objects, transitive target chains, external condition names, cycle paths, missing targets, and non-blocking dependency notices under [`OQ-DDQ2`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ2) Option A and [`OQ-DDQ3`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ3) Option A.
 
 - **After:** ddq2, ddq4
 - **Seat:** build
-- **Waits on questions:**
-  - [`docs/design/tillr-document-dependencies-and-question-blockers.md#OQ-DDQ2`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ2) — shapes the `why` and `mover` text when a `blockedOn` target is answered
-  - [`docs/design/tillr-document-dependencies-and-question-blockers.md#OQ-DDQ3`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ3) — shapes the `mover` text for external blockers
+- **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test ./internal/questionwhy ./drain -run 'TestWhyNamesTargetChain|TestArchitecture' && go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-item test ./item -run 'TestShowReturnsStructuredBlockedOn' && go -C tools/tillr-view test . -run 'TestWaitingAndQuestionsCarryStructuredBlockersAndNotices'`
 - **Criteria:**
   - **c1:** `tillr drain why` (plain and `--json`) renders `question-blocked` target chains (including downstream external roots), `question-blocked-external`, `dependency-cycle`, `dependency-target-missing`, and non-blocking `dependency_notices` with the exact `why` and `mover` strings from [Section 6](./tillr-document-dependencies-and-question-blockers.md#6-what-the-owner-sees-d-ddq5); proved by `TestWhyNamesTargetChainExternalBlockerCycleAndMissingTarget`.
@@ -105,7 +99,7 @@ Implement [`D-DDQ1`](./tillr-document-dependencies-and-question-blockers.md#D-DD
 
 ### Task ddq6: Render structured blockers and advisory notices in the observatory UI
 
-Implement the frontend half of [`D-DDQ1`](./tillr-document-dependencies-and-question-blockers.md#D-DDQ1) and [`D-DDQ5`](./tillr-document-dependencies-and-question-blockers.md#D-DDQ5) in `tools/tillr-view/web/src/` (`models/types.ts`, `QuestionsView.tsx`, `ItemDetailPane.tsx`, `DesignRollup.tsx`, `Home.tsx`, `ItemsPasses.tsx`).
+Implement the frontend half of [`D-DDQ1`](./tillr-document-dependencies-and-question-blockers.md#D-DDQ1) and [`D-DDQ5`](./tillr-document-dependencies-and-question-blockers.md#D-DDQ5) in `tools/tillr-view/web/src/models/types.ts` and `tools/tillr-view/web/src/components/` (`QuestionsView.tsx`, `ItemDetailPane.tsx`, `DesignRollup.tsx`, `Home.tsx`, `ItemsPasses.tsx`).
 
 - **After:** ddq5
 - **Seat:** build
