@@ -532,7 +532,7 @@ func RecordAmendment(ctx context.Context, tx *store.Tx, in AmendmentInput) (Amen
 				return Amendment{}, Rejectionf("criterion-unaccounted", id, "criterion %s of the request is neither kept nor replaced: nothing is dropped", c.CriterionID)
 			}
 			if ac.Action != AmendActionKeep {
-				return Amendment{}, Rejectionf("criterion-checklist", id, "criterion %s comes from a tracked checklist and cannot be changed or moved while OQ-IC1 is open", c.CriterionID)
+				return Amendment{}, Rejectionf("criterion-checklist", id, "criterion %s comes from a tracked checklist and is locked like c1-c4 (keep only): waiving it requires editing the checklist on trunk or an owner release", c.CriterionID)
 			}
 			continue
 		}

@@ -265,7 +265,7 @@ func TestChecklistValidationAndCriteriaBudget(t *testing.T) {
 	})
 	assertRejectionCode(t, err, "checklist-claim-conflict")
 
-	// 6. RecordAmendment refuses replace on a checklist-derived criterion with criterion-checklist while OQ-IC1 is open.
+	// 6. RecordAmendment refuses replace and move on checklist-derived criteria with criterion-checklist and allows keep (locked like c1-c4 per OQ-IC1 Option A).
 	stmtMap := map[string]any{
 		"reasons": []map[string]string{{"flaw": "F1", "evidence": "Words are ambiguous"}},
 		"criteria": map[string]map[string]string{
@@ -294,6 +294,70 @@ func TestChecklistValidationAndCriteriaBudget(t *testing.T) {
 		return err
 	})
 	assertRejectionCode(t, err, "criterion-checklist")
+	if !strings.Contains(err.Error(), "c1-c4") || !strings.Contains(err.Error(), "keep only") {
+		t.Fatalf("criterion-checklist error = %q, want lock explanation referencing c1-c4 and keep only", err.Error())
+	}
+
+	// Moving a checklist-derived criterion is also refused with criterion-checklist.
+	moveStmtMap := map[string]any{
+		"reasons": []map[string]string{{"flaw": "F1", "evidence": "Words are ambiguous"}},
+		"criteria": map[string]map[string]string{
+			"c5":  {"action": "move", "followup": "f1", "reason": "Try moving checklist step"},
+			"c6":  {"action": "keep"},
+			"c7":  {"action": "keep"},
+			"c8":  {"action": "keep"},
+			"c9":  {"action": "keep"},
+			"c10": {"action": "keep"},
+			"c11": {"action": "keep"},
+			"c12": {"action": "keep"},
+			"c13": {"action": "keep"},
+			"c14": {"action": "keep"},
+			"c15": {"action": "keep"},
+			"c16": {"action": "keep"},
+		},
+	}
+	moveStmtBytes, _ := json.Marshal(moveStmtMap)
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := item.RecordAmendment(ctx, tx, item.AmendmentInput{
+			ItemID:      reqRes.ItemID,
+			DesignRunID: "run-design-1",
+			Statement:   moveStmtBytes,
+			At:          time.Date(2026, 12, 3, 10, 5, 0, 0, time.UTC),
+		})
+		return err
+	})
+	assertRejectionCode(t, err, "criterion-checklist")
+
+	// Keeping checklist-derived criteria (c5..c12) succeeds.
+	keepStmtMap := map[string]any{
+		"reasons": []map[string]string{{"flaw": "F1", "evidence": "Words are ambiguous"}},
+		"criteria": map[string]map[string]string{
+			"c5":  {"action": "keep"},
+			"c6":  {"action": "keep"},
+			"c7":  {"action": "keep"},
+			"c8":  {"action": "keep"},
+			"c9":  {"action": "keep"},
+			"c10": {"action": "keep"},
+			"c11": {"action": "keep"},
+			"c12": {"action": "keep"},
+			"c13": {"action": "replace", "new_text": "Clarified filer 1", "reason": "Clarify filer criterion while keeping checklist steps"},
+			"c14": {"action": "keep"},
+			"c15": {"action": "keep"},
+			"c16": {"action": "keep"},
+		},
+	}
+	keepStmtBytes, _ := json.Marshal(keepStmtMap)
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := item.RecordAmendment(ctx, tx, item.AmendmentInput{
+			ItemID:      reqRes.ItemID,
+			DesignRunID: "run-design-1",
+			Statement:   keepStmtBytes,
+			At:          time.Date(2026, 12, 3, 10, 5, 0, 0, time.UTC),
+		})
+		return err
+	}); err != nil {
+		t.Fatalf("RecordAmendment keeping checklist criteria: %v", err)
+	}
 
 	// 7. SortCriteria natural c<N> ordering places c1..c16 in numeric order and non-c<N> lexically after.
 	ids := []string{"c10", "trunk-green", "c2", "c16", "c1", "alpha"}
