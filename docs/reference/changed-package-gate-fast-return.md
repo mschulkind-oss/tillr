@@ -32,7 +32,7 @@ A **changed-package fast return** *(coined here)* skips the drain's clean-base r
 | Returned brief failure summary (`gateFailingChecks`, `FailureSummary`) | `tools/tillr-drain/drain` (`returned.go`), `tools/tillr-drain/internal/runhistory` |
 | Clean-base obstacle replay escape (`routeObstacle`) | `tools/tillr-drain/drain` (`obstacle_route.go`) |
 
-**Reads with:** [`landing-principles.md`](../design/landing-principles.md#14-convict-a-run-on-what-it-did-not-on-what-happened-while-it-ran) (Landing Principle 14), [`test-runner-adapters.md`](../design/test-runner-adapters.md) (`D-TRA1`–`D-TRA2`), [`gate-test-capacity.md`](../design/gate-test-capacity.md), [`repeated-refusal-shared-cause.md`](./tillr-watch/repeated-refusal-shared-cause.md), [`tillr-graph-is-the-path.md`](../design/tillr-graph-is-the-path.md#decision-ledger) ([`OQ-GP7`](../design/tillr-graph-is-the-path.md#decision-ledger)), and [`tillr-utility-contracts.md`](../design/tillr-utility-contracts.md).
+**Reads with:** [`landing-principles.md`](../design/landing-principles.md#14-convict-a-run-on-what-it-did-not-on-what-happened-while-it-ran) (Landing Principle 14), [`test-runner-adapters.md`](../design/test-runner-adapters.md) (`D-TRA1`–`D-TRA2`), [`gate-test-capacity.md`](./gate-test-capacity.md), [`repeated-refusal-shared-cause.md`](./tillr-watch/repeated-refusal-shared-cause.md), [`tillr-graph-is-the-path.md`](../design/tillr-graph-is-the-path.md#decision-ledger) ([`OQ-GP7`](../design/tillr-graph-is-the-path.md#decision-ledger)), and [`tillr-utility-contracts.md`](../design/tillr-utility-contracts.md).
 
 ---
 

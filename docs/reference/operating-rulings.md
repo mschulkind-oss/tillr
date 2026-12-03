@@ -45,7 +45,7 @@ scheduling trades how soon one candidate lands against how soon the whole queue 
 total throughput: keep lanes busy and avoid global serialization or unnecessary freezes.
 
 *Enforced by:* parallel candidate gates without a cross-run lock
-([Gate test capacity](../design/gate-test-capacity.md)), removal of pre-dispatch
+([Gate test capacity](./gate-test-capacity.md)), removal of pre-dispatch
 `shared-path-held` serialization, and removal of the global `fixerOpen` ordinary-dispatch freeze.
 
 ### 1.4 Standing restart authority and lane-target sanctity

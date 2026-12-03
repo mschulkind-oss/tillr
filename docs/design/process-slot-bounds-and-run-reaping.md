@@ -40,7 +40,7 @@ depends-on:
 related:
   - ./tillr-watch/cgroup-pids-high.md
   - ./process-slot-bounds-and-run-reaping-plan.md
-  - ./gate-test-capacity.md
+  - ../reference/gate-test-capacity.md
 vantage:
   status-chip: true
 ---
@@ -205,7 +205,7 @@ To respect `TestArchitecture` in [`tools/tillr-drain/architecture_test.go`](../.
 3. **Why integer `utilization_pct` and `utilization_bps` are mandatory:**
    - In [`tools/tillr/watch/expression.go`](../../tools/tillr/watch/expression.go), relational operators (`<`, `<=`, `>`, `>=`) evaluate operands through `integer(v)`, which calls `json.Number.Int64()` and returns `false` on any JSON number containing a decimal point! Emitting integer `utilization_pct` (`int64`) and `utilization_bps` (`int64`) ensures `tillr-watch` predicates (`event.utilization_pct >= 50`, `event.utilization_pct < 50`) evaluate deterministically with zero floating-point parse failures.
 4. **Sampling cadence and event registration:**
-   - Register `CgroupPidsKind = "drain.cgroup-pids"` in `tools/tillr-drain/internal/procguard/cgroup_pids.go` (`event.Register(CgroupPidsKind, drainmodel.Utility)`), re-export `CgroupPidsKind` and `CgroupPidsFact` in [`tools/tillr-drain/drain/procguard_bridge.go`](../../tools/tillr-drain/drain/procguard_bridge.go), and add `"drain.cgroup-pids"` in sorted order to [`tools/tillr/watch/testdata/shipped_watch_kinds.json`](../../tools/tillr/watch/testdata/shipped_watch_kinds.json).
+   - Register `CgroupPidsKind = "drain.cgroup-pids"` in `tools/tillr-drain/internal/procguard/cgroup_pids.go` (`event.Register(CgroupPidsKind, drainmodel.Utility)`), re-export `CgroupPidsKind` and `CgroupPidsFact` in [`tools/tillr-drain/drain/procguard_bridge.go`](../../tools/tillr-drain/drain/procguard_bridge.go), and add `"drain.cgroup-pids"` in sorted order to [`tools/tillr/eventcontract/contract.json`](../../tools/tillr/eventcontract/contract.json).
    - Unlike `drain.process-cpu` (which needs two tick snapshots a minute apart before emitting its first delta), cgroup `pids.current` and `pids.max` are instantaneous gauges: emit one `drain.cgroup-pids` event immediately on first sample after loop session initialization and once every minute thereafter inside `RecordProcessCPUIfDue` (`object_type = "cgroup"`, `object_id = &cgroupPath`), logging store write errors via `Reportf` without stopping the loop.
 
 ```json

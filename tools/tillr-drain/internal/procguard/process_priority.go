@@ -376,7 +376,7 @@ func (p *ProcessPriority) Summary() ProcessPrioritySummary {
 	return out
 }
 
-// LogLine returns the single startup log line specified by gate-test-capacity.md §4.3.
+// LogLine returns the single startup log line specified by docs/reference/gate-test-capacity.md §3.3.
 func (p *ProcessPriority) LogLine() string {
 	if p == nil {
 		return ""

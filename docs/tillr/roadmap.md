@@ -211,43 +211,40 @@ Third by rule 2: each of these is a place where a red check costs more than the 
     are built, leaving only the unbuilt upstream drift probe
     ([`D-GR12`](../reference/gate.md#D-GR12)).
 
-11. [Gate test capacity](../design/gate-test-capacity.md): how many test processes run at once
-    and which class of work gets the processors first. Behind its four open questions.
-
-12. [Repairing a red trunk proof while newer landings advance the trunk](../design/trunk-repair-on-moving-trunk.md):
+11. [Repairing a red trunk proof while newer landings advance the trunk](../design/trunk-repair-on-moving-trunk.md):
     first among these proof and gate designs because unverified input-touch deferrals leave a red
     trunk proof unrepaired while newer landings keep advancing the trunk. The build waits on the
     owner's choice of repair rule.
 
-13. [Catching same-tool documentation and contract regressions in the pre-merge gate](../design/fast-gate-same-tool-proof-misses.md):
+12. [Catching same-tool documentation and contract regressions in the pre-merge gate](../design/fast-gate-same-tool-proof-misses.md):
     ahead of the larger test-caching and flaky-judgment builds because wiring static documentation
     checks and fast drain contract tests into pre-merge selection is a small change that stops
     landings from turning the trunk proof red in the tool they edited. The build waits on the
     owner's pre-merge gate choice.
 
-14. [Skipping test work whose result is proved unchanged](../design/gate-test-caching.md):
-    after gate test capacity and ahead of per-test flaky judgment because its content-keyed input
+13. [Skipping test work whose result is proved unchanged](../design/gate-test-caching.md):
+    after [gate test capacity](../reference/gate-test-capacity.md) and ahead of per-test flaky judgment because its content-keyed input
     digests and read sandboxing are the substrate that cross-commit test skipping and flaky-test
     fingerprinting build on. Tasks `gc1`–`gc4` and `gc7` are built on `main`; remaining tasks
     `gc5`–`gc6` in the [companion plan](../design/gate-test-caching-plan.md) wait on zero open
     questions after [`OQ-GC1`](../design/gate-test-caching.md#OQ-GC1)–[`OQ-GC5`](../design/gate-test-caching.md#OQ-GC5)
     settled on Option A under the open-question gate.
 
-15. [Detached trunk proofs across a loop restart](../reference/tillr-restart.md#detached-trunk-proofs-across-a-loop-restart):
+14. [Detached trunk proofs across a loop restart](../reference/tillr-restart.md#detached-trunk-proofs-across-a-loop-restart):
     built on `main` in `745c6cba` under the owner's 2026-11-27 Option A ruling
     ([`OQ-TPS1`](../reference/tillr-restart.md#OQ-TPS1)) and graduated into
     [the restart reference](../reference/tillr-restart.md#detached-trunk-proofs-across-a-loop-restart)
     and [the gate reference](../reference/gate.md#after-merge-proof-and-the-green-pointer).
 
-16. Landing velocity: a landing tier that runs before the trunk moves and a rolling tier that runs
+15. Landing velocity: a landing tier that runs before the trunk moves and a rolling tier that runs
     on the trunk, built in shadow first. It has no design document; the gate it would change is
     described in [the gate reference](../reference/gate.md).
 
-17. [A failure is diagnosed, not waited out](../design/tillr-judge-and-lifecycle.md#424-diagnosing-a-repeated-failure-the-unbuilt-mechanism): a
+16. [A failure is diagnosed, not waited out](../design/tillr-judge-and-lifecycle.md#424-diagnosing-a-repeated-failure-the-unbuilt-mechanism): a
     failure is fingerprinted from its own text, and a deterministic one blocks its items on one
     diagnosis ticket. After landing velocity because it reads that tier's results.
 
-18. [The trunk fixer's gate](../reference/gate.md#the-trunk-fixers-gate): the fixer gets the gate any candidate
+17. [The trunk fixer's gate](../reference/gate.md#the-trunk-fixers-gate): the fixer gets the gate any candidate
     gets plus the checks it names. Its fork-release reporting leaves with entry 4.
 
 - **Bringing the fast gate back under its forty-second median**

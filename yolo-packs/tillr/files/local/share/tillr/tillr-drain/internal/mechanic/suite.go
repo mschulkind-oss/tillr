@@ -52,7 +52,7 @@ type SuiteResult struct {
 }
 
 // SuiteProcessClass returns repair for trunk fixer items and worker for ordinary items
-// per gate-test-capacity.md and tillr-mechanic-escalation.md §4.2.2.
+// per docs/reference/gate-test-capacity.md and tillr-mechanic-escalation.md §4.2.2.
 func SuiteProcessClass(itemID string) procguard.ProcessClass {
 	if strings.HasPrefix(itemID, "fixer-main-") {
 		return procguard.ProcessClassRepair

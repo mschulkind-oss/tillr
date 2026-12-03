@@ -16,7 +16,7 @@ summary: "Specifies repo-configurable test-budget targets in gate-policy.json, e
 next: "All four open questions (OQ-TB1 through OQ-TB4) are ruled Option A. Author the companion implementation plan and prioritize TB-B1 through TB-B6 so this repository runs the first live test of the load-invariant profiling, budgets, and auto-filed drift maintenance loop."
 depends-on:
   - ./landing-principles.md
-  - ./gate-test-capacity.md
+  - ../reference/gate-test-capacity.md
   - ./fast-gate-runtime.md
   - ../reference/tillr-watch-alert-workflow.md
   - ../tillr/decision-provenance-review.md
@@ -68,7 +68,7 @@ host load.
 
 **Reads with:** [landing principles](./landing-principles.md) (convicting only on candidate fault),
 [fast-gate runtime](./fast-gate-runtime.md) (baseline runqueue-wait measurements), and
-[gate test capacity](./gate-test-capacity.md) (kernel scheduling and stall-watchdog rulings).
+[gate test capacity](../reference/gate-test-capacity.md) (kernel scheduling and stall-watchdog rulings).
 
 ---
 
@@ -130,11 +130,11 @@ machinery and active, load-invariant test-budget control:
 Any design for active test-budget pressure must stay inside six settled owner rulings and landing
 principles:
 
-- **[`D-GR15`](../reference/gate.md#D-GR15) / [`R-GTC4`](./gate-test-capacity.md#R-GTC4)
+- **[`D-GR15`](../reference/gate.md#D-GR15) / [`R-GTC4`](../reference/gate-test-capacity.md#R-GTC4)
   (owner ruling, 2026-11-17):** *"target budgets, watch for stalls, but don't let 'load is high'
   cause failures that would otherwise finish just fine."* Wall-clock elapsed time must never
   convict a candidate.
-- **[`R-GTC5`](./gate-test-capacity.md#R-GTC5) (owner ruling, 2026-11-24):** The kernel schedules
+- **[`R-GTC5`](../reference/gate-test-capacity.md#R-GTC5) (owner ruling, 2026-11-24):** The kernel schedules
   runnable threads; tillr never reads `/proc/loadavg` or waits for an idle machine before starting
   or judging a gate.
 - **[Landing Principle 1](./landing-principles.md#1-a-refusal-must-be-a-verdict) and
@@ -181,7 +181,7 @@ every load-invariant measurement available to tillr, its failure modes, and what
 | Source | Mechanism | Load invariance | Caveats and failure modes | Safe for pre-merge refusal? |
 | :--- | :--- | :--- | :--- | :--- |
 | **Linux `perf_event_open`** (built in `cpu_linux.go`) | `PERF_COUNT_SW_TASK_CLOCK` with `inherit` + `enable_on_exec` | High: counts on-CPU nanoseconds across all descendants, excluding runqueue wait | Denied (`EPERM`/`EACCES`) in default unprivileged containers without `CAP_PERFMON`; minor (~5–10%) variance from shared L3 cache/TLB contention and CPU frequency scaling under heavy load | No — advisory and drift only ([`OQ-TB1`](#OQ-TB1)) |
-| **Cgroup v2 `cpu.stat` (`usage_usec`)** (not yet wired) | Read `usage_usec` (`user_usec + system_usec`) on a per-check delegated sub-cgroup | High: exact kernel process-tree CPU without `perf_event_open` or `/proc` scanning | Requires delegated cgroup v2 subtree (see [gate test capacity §4.2](./gate-test-capacity.md#42-operating-jail-cgroup-facts-and-yolo-cglimit)); same minor cache/frequency variance | No — advisory and drift only ([`OQ-TB1`](#OQ-TB1)) |
+| **Cgroup v2 `cpu.stat` (`usage_usec`)** (not yet wired) | Read `usage_usec` (`user_usec + system_usec`) on a per-check delegated sub-cgroup | High: exact kernel process-tree CPU without `perf_event_open` or `/proc` scanning | Requires delegated cgroup v2 subtree (see [gate test capacity §3.2](../reference/gate-test-capacity.md#32-startup-cgroup-v2-probe-and-operating-jail-behavior)); same minor cache/frequency variance | No — advisory and drift only ([`OQ-TB1`](#OQ-TB1)) |
 | **`/proc` fallback** (built in `cpu_linux.go`) | 1 s scan of `/proc/<pid>/stat` and `task/<tid>/schedstat` | Low-medium: approximates CPU time | 1 s polling misses short-lived subprocesses whose parent exits between ticks; `cutime`/`cstime` quantized to 10 ms ticks; high procfs overhead under load | **Never** — advisory profiling only |
 | **Non-Linux (`cpu_other.go`)** | Unavailable today (`getrusage(RUSAGE_CHILDREN)` possible post-exit) | N/A | No kernel task-clock API; `RUSAGE_CHILDREN` is post-wait only and coarse | **Never** — advisory profiling only |
 
@@ -223,7 +223,7 @@ Tests blocked on lock contention, slow SQLite syncs, filesystem churn, or subpro
 almost zero CPU, so pure CPU budgets miss them. Yet refusing a candidate on wall-clock time
 violates [`D-GR15`](../reference/gate.md#D-GR15) and
 [Landing Principle 14](./landing-principles.md#14-convict-a-run-on-what-it-did-not-on-what-happened-while-it-ran),
-and waiting for an idle host violates [`R-GTC5`](./gate-test-capacity.md#R-GTC5).
+and waiting for an idle host violates [`R-GTC5`](../reference/gate-test-capacity.md#R-GTC5).
 
 This design resolves the tension with a strict **two-plane architecture** ([`D-TB1`](#D-TB1)):
 
@@ -546,7 +546,7 @@ None — all open questions are settled in the [Decision Ledger](#decision-ledge
 | :--- | :--- | :--- | :--- | :--- |
 | `D-GR15` | Target budgets, watch for stalls, never let high host load fail valid work ([gate reference](../reference/gate.md#D-GR15)). | 2026-11-17 | [Section 1.2](#12-governing-rulings-and-landing-principles) | Yes |
 | `D-GR38` | Keep ~40 s median fast-gate target with continuous performance monitoring ([gate reference](../reference/gate.md#D-GR38)). | 2026-11-21 | [Section 1.2](#12-governing-rulings-and-landing-principles) | Yes |
-| `R-GTC5` | Kernel schedules runnable threads; never infer host load or wait for a quiet machine ([gate test capacity](./gate-test-capacity.md#R-GTC5)). | 2026-11-24 | [Section 1.2](#12-governing-rulings-and-landing-principles) | Yes |
+| `R-GTC5` | Kernel schedules runnable threads; never infer host load or wait for a quiet machine ([gate test capacity](../reference/gate-test-capacity.md#R-GTC5)). | 2026-11-24 | [Section 1.2](#12-governing-rulings-and-landing-principles) | Yes |
 | `R-AW2` | Watch rules apply no automatic remedies ([watch alert workflow](../reference/tillr-watch-alert-workflow.md#R-AW2)). | 2026-11-21 | [Section 5.2](#52-deduplicated-drift-maintenance-filing-d-tb6) | Yes |
 
 ### Designer's decisions in this document

@@ -6,7 +6,7 @@ updated: 2026-11-30
 tags: [design, tillr, gate, performance, testing]
 depends-on:
   - landing-principles.md
-  - gate-test-capacity.md
+  - ../reference/gate-test-capacity.md
   - gate-test-caching.md
   - workspace-tmpfs-scratch.md
   - ../reference/fast-gate-tillr-drain-options.md

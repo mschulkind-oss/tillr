@@ -14,7 +14,7 @@ tags:
 summary: "Moving ephemeral storage to tmpfs in tillr's separate repository stops /tmp churn from hitting btrfs, provided concurrent /tmp occupancy and leaks stay small enough for host RAM. Measuring all 15 candidate-gate checks and all 28 trunk-proof checks in an isolated mount namespace shows a 1,142,629,379-byte serial proof peak (go-test-tillr-drain), a 137,276,802-byte cold-gate peak (go-build), and 13,307,888 bytes across 2,117 files leaked per clean proof pass (plus 1,034,861,473 bytes across 44,151 entries accumulated on the live ten-lane drain). Per-execution /tmp directories with lifeline cleanup, single-binary package compilation in tillr-gate shards, NODE_DISABLE_COMPILE_CACHE=1, and notify lockfile cleanup cut ten-lane /tmp bursts below 1.3 GiB with zero steady-state leaks, within a 2 GiB (2,147,483,648-byte) ceiling watched on drain.tmp-usage. Nothing is built; Slices 1 through 4 are planned in workspace-tmpfs-scratch-plan.md with no question wait."
 next: "Implement Slices 1 through 6 in workspace-tmpfs-scratch-plan.md (OQ-WT1 and OQ-WT2 pruned under §2.2a as standard infrastructure engineering)."
 depends-on:
-  - gate-test-capacity.md
+  - ../reference/gate-test-capacity.md
   - tillr-per-step-question-holds.md
   - tillr-utility-contracts.md
   - tillr-watch.md
@@ -47,7 +47,7 @@ vantage:
 
 **Awaits your review:** the designer's decisions `D-WT1` through `D-WT7` in the [Decision Ledger](#decision-ledger). You may overturn any of them.
 
-**Reads with:** [gate test capacity](./gate-test-capacity.md) (whose process-concurrency and memory-pressure rulings bound simultaneous gate and proof runs on the 125 GiB host), [utility contracts](./tillr-utility-contracts.md) (whose `D-UC18` ports `go-test-shards.py` into `tillr-gate shards`), [tillr-watch](./tillr-watch.md) (whose standing rule keeps watch alerts observational), [landing principles](./landing-principles.md), and [authority, not approval](../reference/authority-not-approval.md).
+**Reads with:** [gate test capacity](../reference/gate-test-capacity.md) (whose process-concurrency and memory-pressure rulings bound simultaneous gate and proof runs on the 125 GiB host), [utility contracts](./tillr-utility-contracts.md) (whose `D-UC18` ports `go-test-shards.py` into `tillr-gate shards`), [tillr-watch](./tillr-watch.md) (whose standing rule keeps watch alerts observational), [landing principles](./landing-principles.md), and [authority, not approval](../reference/authority-not-approval.md).
 
 **Words.** Lane, candidate, gate, and trunk proof keep their meanings in [the vocabulary](./tillr-vocabulary.md#5-the-words). Two measurement terms are used with exact meanings here:
 
@@ -65,7 +65,7 @@ Two verbatim statements by the owner on 2026-11-24 set the goal and boundary of 
 - **`R-WT1` (2026-11-24, owner):** *"we're chrning a ton of files that is causing btrfs issues, and we can eithe rget our own subvlume, or fix this churn, or both."*
 - **`R-WT2` (2026-11-24, owner):** *"when we move to the separate repo, you can set ephemeral storage to tmpfs so we don't destroy btrfs with our /tmp usage and if we shrink /tmp usage enough we won't destroy ram either."*
 
-In addition, the owner's 2026-11-25 rulings in [gate test capacity](./gate-test-capacity.md) ([`OQ-GTC1`](./gate-test-capacity.md#OQ-GTC1), [`OQ-GTC2`](./gate-test-capacity.md#OQ-GTC2), and [`OQ-GTC3`](./gate-test-capacity.md#OQ-GTC3), amended by [`OQ-GR7`](../reference/gate.md#OQ-GR7)) keep per-gate shard ceilings without cross-run slot locks, leave memory enforcement to kernel and container limits without swap polling, and weight CPU share across four process classes (`repair > proof > gate > worker`). Six Go test suites also carry a founding comment attributing to the owner the rule that suite scratch lives under the workspace's durable root rather than `/tmp` so failure evidence survives `/tmp` cleanup (`main_test.go` in `tillr-drain`, `tillr-land`, `tillr-item`, and `tillr-run`; `plan_test.go` in `tillr-gate`; `conformance_test.go` in `tillr`). Under [the provenance review](../tillr/decision-provenance-review.md#decision-ledger), only the owner may decide how `R-WT1`–`R-WT2` compose with that earlier suite-scratch rule ([`OQ-WT2`](#OQ-WT2)).
+In addition, the owner's 2026-11-25 rulings in [gate test capacity](../reference/gate-test-capacity.md) ([`OQ-GTC1`](../reference/gate-test-capacity.md#OQ-GTC1), [`OQ-GTC2`](../reference/gate-test-capacity.md#OQ-GTC2), and [`OQ-GTC3`](../reference/gate-test-capacity.md#OQ-GTC3), amended by [`OQ-GR7`](../reference/gate.md#OQ-GR7)) keep per-gate shard ceilings without cross-run slot locks, leave memory enforcement to kernel and container limits without swap polling, and weight CPU share across four process classes (`repair > proof > gate > worker`). Six Go test suites also carry a founding comment attributing to the owner the rule that suite scratch lives under the workspace's durable root rather than `/tmp` so failure evidence survives `/tmp` cleanup (`main_test.go` in `tillr-drain`, `tillr-land`, `tillr-item`, and `tillr-run`; `plan_test.go` in `tillr-gate`; `conformance_test.go` in `tillr`). Under [the provenance review](../tillr/decision-provenance-review.md#decision-ledger), only the owner may decide how `R-WT1`–`R-WT2` compose with that earlier suite-scratch rule ([`OQ-WT2`](#OQ-WT2)).
 
 ### 1.2 Jail ephemeral storage and live 2026-11-25 host baseline
 
@@ -76,7 +76,7 @@ Running `yolo config-ref` inside the environment documents `ephemeral_storage`:
 
 Measured on the 32-core, 125 GiB RAM host (`go1.27.3 linux/amd64`, `node v24.19.0`) on 2026-11-25 while ten worker lanes (`lane-1`..`lane-10`), `express-1`..`express-2`, `tillr-drain loop`, `tillr-view serve`, and `tillr-watch wait` were active:
 
-- **Host memory:** `125 GiB` total RAM; `83–101 GiB` `MemAvailable` during normal ten-lane operation on 2026-11-25, compared with `125 GB` total, `52 GB` available, `21 GB` swap in use, and `4.1%` five-minute `some` memory pressure at 10:50 ET on 2026-11-24 ([gate test capacity §1](./gate-test-capacity.md)).
+- **Host memory:** `125 GiB` total RAM; `83–101 GiB` `MemAvailable` during normal ten-lane operation on 2026-11-25, compared with `125 GB` total, `52 GB` available, `21 GB` swap in use, and `4.1%` five-minute `some` memory pressure at 10:50 ET on 2026-11-24 ([gate test capacity §1](../reference/gate-test-capacity.md)).
 - **Daemon and adapter environment (`/proc/<pid>/environ`):** `tillr-drain loop`, `tillr-view serve`, `tillr-watch wait`, `--tillr-gate-supervisor`, and `--tillr-heavy-supervisor` all run with `TMPDIR`, `GOTMPDIR`, `NODE_COMPILE_CACHE`, and `XDG_RUNTIME_DIR` **unset**. Commit `a0eacfea` (2026-11-24) gave `go_affected.py` per-slot `GOTMPDIR` under the workspace's durable root, and commit `28cef00c` (2026-11-25) pointed `run-pi`'s `TMPDIR` at `<lane>/durable/<run_id>/tmp` on disk (leaving `run-claude`, `run-muse`, and `command` runs with `TMPDIR` unset).
 - **Live `/tmp` accumulation (`1,034,861,473` bytes across `44,151` entries):**
   - `/tmp/go-build*`: `670,301,914` bytes across `10` directories (`2,702` entries) — orphaned `37.4 MB` `drain.test` binaries, `_pkg_.a` archives up to `74.4 MB`, and `27–40 MB` `testlog.txt` files left behind when `go test` or `go build` children were killed without a parent-reaped `GOTMPDIR`.
@@ -261,7 +261,7 @@ Component-by-component simultaneous worst case after `D-WT1` through `D-WT5` (in
 | :--- | ---: | ---: | :--- |
 | Daemons (`tillr-drain`, `tillr-view`, `tillr-watch`) + `mise-cache` | `< 1 MiB` | `1 MiB` | `1` notify socket + `mise-cache` (`< 1 KiB`) |
 | 1 serial trunk proof (`JudgeHeavy` on `.rolling`) | `40–180 MiB` | `256 MiB` | Single-binary `-ldflags="-s -w"` package shards (`D-WT2`), hardlinked fixtures & bounded WAL (`D-WT3`), `0 B` Node compile cache (`D-WT4`) |
-| Concurrent candidate gates (bounded by [gate test capacity](./gate-test-capacity.md)) | `10–120 MiB` | `640 MiB` | Warm gate `< 1 MiB`; cold `go-build` `<= 50 MiB`; active Go-testing `go-affected` slots `~40–80 MiB` each across concurrent gates |
+| Concurrent candidate gates (bounded by [gate test capacity](../reference/gate-test-capacity.md)) | `10–120 MiB` | `640 MiB` | Warm gate `< 1 MiB`; cold `go-build` `<= 50 MiB`; active Go-testing `go-affected` slots `~40–80 MiB` each across concurrent gates |
 | Up to 10 active worker runs (`/tmp/tr-<pid>-<seq>`) | `50–200 MiB` | `400 MiB` | Worker transcripts and landing state live on disk under `<lane>/scratch/<run_id>/`; targeted `go test` in lanes uses `~15–40 MiB` per active Go worker |
 | **Total across the workspace** | **`~150–450 MiB`** | **`~1,297 MiB` (`1.27 GiB`)** | **`0 B` cumulative leak across completed checks and runs** |
 
@@ -304,7 +304,7 @@ type TmpUsageFact struct {
 - When `/tmp` is mounted as `tmpfs` (`f_type == 0x01021994`, `fstype == "tmpfs"`), `FSUsedBytes` (`(Blocks - Bfree) * Bsize`) is an $O(1)$ kernel accounting figure that **includes open-but-unlinked files** holding RAM pages in `/tmp`.
 - Before `ephemeral_storage = "tmpfs"` is enabled (`fstype == "btrfs"`), `statfs("/tmp")` would report the entire host root volume's hundreds of gigabytes. Setting `FSUsedBytes = 0` when `fstype != "tmpfs"` and defining **`tmp_used_bytes = max(tree_alloc_bytes, fs_used_bytes)`** makes the single predicate `event.tmp_used_bytes > 2147483648` accurate both before and after the workspace move, while `top_writers` names the exact `/tmp/<prefix>` culprit (or reveals an unlinked open file whenever `fs_used_bytes > tree_alloc_bytes`).
 
-**Shipped watch rule (`tools/tillr-watch/rules/drain-tmp-usage-high.toml`, with `"drain.tmp-usage"` added to [`shipped_watch_kinds.json`](../../tools/tillr/watch/testdata/shipped_watch_kinds.json)):**
+**Shipped watch rule (`tools/tillr-watch/rules/drain-tmp-usage-high.toml`, with `"drain.tmp-usage"` added to [`contract.json`](../../tools/tillr/eventcontract/contract.json)):**
 
 ```toml
 [[rule]]
@@ -400,13 +400,13 @@ Why [`OQ-WT2`](#OQ-WT2) matters: today `go-affected` ([`tools/tillr-gate/goaffec
 Per the request boundaries, three adjacent topics are intentionally left to their own items:
 - Moving tillr into its own repository and workspace (which has no design document under `docs/` yet, and is the place where `ephemeral_storage = "tmpfs"` is enabled in `yolo-jail.toml` once Slices 1–5 land).
 - Provisioning a separate btrfs subvolume for the previous shared workspace (`R-WT1`).
-- Changing worker lane counts or test shard counts (owned by [gate test capacity](./gate-test-capacity.md)).
+- Changing worker lane counts or test shard counts (owned by [gate test capacity](../reference/gate-test-capacity.md)).
 
 ---
 
 ## Decision Ledger
 
-**Who decided each row.** `R-WT1` and `R-WT2` record dated verbatim statements by the owner; inherited rulings on test concurrency and process priority remain in [gate test capacity](./gate-test-capacity.md). Rows [`OQ-WT1`](#OQ-WT1) and [`OQ-WT2`](#OQ-WT2) were pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) as standard infrastructure engineering decisions (the owner may overturn any `D-WT*` or `OQ-WT*` row).
+**Who decided each row.** `R-WT1` and `R-WT2` record dated verbatim statements by the owner; inherited rulings on test concurrency and process priority remain in [gate test capacity](../reference/gate-test-capacity.md). Rows [`OQ-WT1`](#OQ-WT1) and [`OQ-WT2`](#OQ-WT2) were pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) as standard infrastructure engineering decisions (the owner may overturn any `D-WT*` or `OQ-WT*` row).
 
 | ID | Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |

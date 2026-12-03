@@ -232,7 +232,7 @@ specified three things, and two remain:
 
 1. **Slot-wait recording is retired (`D-SR5`, the designer's decision).** `D-SR1` had the test
    runner append one line per test-slot wait to `slot-waits.jsonl`. The owner's ruling
-   [`OQ-GTC1`](./gate-test-capacity.md#OQ-GTC1) of 2026-11-25 removed the limit those waits came
+   [`OQ-GTC1`](../reference/gate-test-capacity.md#OQ-GTC1) of 2026-11-25 removed the limit those waits came
    from: tillr imposes no machine-wide limit on concurrent test processes, and the cross-run slot
    pool was deleted with its recording. Nothing writes the file now
    (`rg 'slot-waits' tools -g '*.go' -g '!*_test.go'` finds only readers in
@@ -515,5 +515,5 @@ waits on any of them:
 | D-SR2 | The reader takes tokens and dollars from the run record for every backend and tool calls from the run log through a parser for each backend's log shape; an unrecognized log reads `unreadable`. **Rejected:** per-backend usage arithmetic in the reader; splitting a run's dollars across models by token share. Designer's decision; the owner may overturn it | 2026-11-27 | [Section 4.5](#45-one-reader-for-every-backend-d-sr2) | No: only the `pi` log shape is read |
 | D-SR3 | Every line the shim writes is valid JSON whatever the command contains. Designer's decision; the owner may overturn it | 2026-11-27 | [Section 7.1](#71-four-mechanical-fail-open-guarantees) | No |
 | D-SR4 | `run-agy` and `run-muse` set the shim as the other three adapters do, which completes [`OQ-SR2`](#122-decision-ledger). Designer's decision; the owner may overturn it | 2026-11-27 | [Section 2.2](#22-architectural-ruling-collector-commandgit-shim-and-in-process-hook-no-network-proxy) | No |
-| D-SR5 | Slot-wait recording is retired, and its readers are removed, because the owner's ruling [`OQ-GTC1`](./gate-test-capacity.md#OQ-GTC1) of 2026-11-25 deleted the cross-run slot pool. **Rejected:** keeping a wait that reads `not recorded` on every run. Designer's decision; the owner may overturn it | 2026-11-27 | [Section 4.4](#44-worker-test-slot-wait-recording-run-wall-time-split-and-chronological-scheduling-decisions-d-sr1) | No: the readers remain in `tools/tillr-view` |
+| D-SR5 | Slot-wait recording is retired, and its readers are removed, because the owner's ruling [`OQ-GTC1`](../reference/gate-test-capacity.md#OQ-GTC1) of 2026-11-25 deleted the cross-run slot pool. **Rejected:** keeping a wait that reads `not recorded` on every run. Designer's decision; the owner may overturn it | 2026-11-27 | [Section 4.4](#44-worker-test-slot-wait-recording-run-wall-time-split-and-chronological-scheduling-decisions-d-sr1) | No: the readers remain in `tools/tillr-view` |
 | D-SR6 | Seven earlier proposals are dropped: interactive sessions, a store of command output, a retention policy of this design's own, the `llm.retry`, `tick.stage` and `boundary.check` rows with written claim verdicts, restoring staged inputs, multi-workspace queries, and scrubbing at the emitter. Designer's decision; the owner may overturn any of them | 2026-11-27 | [Section 10.2](#102-what-is-not-built) | Nothing to build |

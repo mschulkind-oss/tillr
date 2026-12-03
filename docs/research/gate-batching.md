@@ -16,8 +16,8 @@ vantage:
 # Gate batching vs. per-candidate gates: schedule comparison and the 2026-11-25 burst measurement
 
 On 2026-11-25, after reading the comparison of gate schedules in
-[Section 5 of the gate capacity design](../design/gate-test-capacity.md#5-arrival-order-and-batching-against-running-ready-gates-at-once),
-the owner closed [`OQ-GTC4`](../design/gate-test-capacity.md#OQ-GTC4):
+[the gate test capacity reference](../reference/gate-test-capacity.md#23-unbatched-per-candidate-gates),
+the owner closed [`OQ-GTC4`](../reference/gate-test-capacity.md#OQ-GTC4):
 
 > "ok, so let's not batch. close it with a resaerch report recorded for the future I guess?"
 
@@ -36,7 +36,7 @@ under which reopening the question with new data would make sense.
 
 When several finished candidates reach the gate close together, three schedules are possible:
 
-- **A. Start every ready gate (chosen in [`OQ-GTC4`](../design/gate-test-capacity.md#OQ-GTC4)).**
+- **A. Start every ready gate (chosen in [`OQ-GTC4`](../reference/gate-test-capacity.md#OQ-GTC4)).**
   Each candidate starts its own gate immediately when its worker exits, and the kernel schedules all
   runnable test processes across the machine's processors.
 - **B. One Go gate at a time in arrival order (rejected).** Gates that run Go package tests
@@ -47,7 +47,7 @@ When several finished candidates reach the gate close together, three schedules 
   tree and gated together once; if any check fails, the batch is bisected (split repeatedly and
   re-gated) until the failing candidate or candidates are isolated.
 
-In [Section 5 of the gate capacity design](../design/gate-test-capacity.md#5-arrival-order-and-batching-against-running-ready-gates-at-once),
+In [the gate test capacity reference](../reference/gate-test-capacity.md#23-unbatched-per-candidate-gates),
 the three schedules were compared against the baseline measured on 2026-11-24 on a 32-processor
 machine, where a Go gate running alone took 5 to 8 minutes and six Go gates running together beside
 an after-merge [trunk proof](../reference/gate.md#after-merge-proof-and-the-green-pointer) took 18
@@ -79,7 +79,7 @@ Batching lost to per-candidate gates on two independent grounds:
    minutes — slower in expectation than six independent gates running concurrently (20 to 26
    minutes). Under staggered arrivals, assembling a batch also requires holding a finished candidate
    idle while waiting for others to finish, which violates the owner ruling against artificial
-   barriers ([`R-GTC3`](../design/gate-test-capacity.md#R-GTC3)).
+   barriers ([`R-GTC3`](../reference/gate-test-capacity.md#R-GTC3)).
 2. **A red batch names no candidate, breaking single-candidate verdicts and clean attribution.**
    - [Landing principle 3 (Gate what will be the tip, once)](../design/landing-principles.md#3-gate-what-will-be-the-tip-once)
      and [landing principle 2](../design/landing-principles.md#2-re-application-preserves-the-change-not-the-patch)
@@ -98,7 +98,7 @@ Batching lost to per-candidate gates on two independent grounds:
 
 ### Baseline before the ruling (2026-11-24)
 
-As recorded in [the gate capacity design](../design/gate-test-capacity.md), on a 32-processor
+As recorded in [the gate test capacity reference](../reference/gate-test-capacity.md), on a 32-processor
 machine a Go gate running alone finished in 5 to 8 minutes. Six Go gates running concurrently
 beside a trunk proof finished in 18 to 21 minutes each at a load average of 130 to 180, with
 container memory pressure at 0.00 and 81 GB free; a separate host-wide reading under five or six
@@ -118,9 +118,9 @@ while the full after-merge trunk proof was also running:
 - **Gate outcomes and durations:** the first three gates to finish all passed; the two with recorded
   times took 1,503 seconds (25.1 minutes) and 1,573 seconds (26.2 minutes) against a 330-second
   target budget (`DefaultGateBudget` in
-  [`tools/tillr-drain/drain/timing.go`](../../tools/tillr-drain/drain/timing.go); budgets are
+  [`tools/tillr-drain/internal/drainmodel/timing.go`](../../tools/tillr-drain/internal/drainmodel/timing.go); budgets are
   targets rather than kill deadlines under [`D-GR15`](../reference/gate.md#D-GR15) and
-  [`R-GTC4`](../design/gate-test-capacity.md#R-GTC4), and only a lack of progress trips
+  [`R-GTC4`](../reference/gate-test-capacity.md#R-GTC4), and only a lack of progress trips
   [the stall watchdog](../reference/gate.md#budgets-and-the-stall-watchdog)).
 - **Reliability under saturation:** no test failed because of the load.
 - **Watch alerts observed:** the [`tillr-watch`](../design/tillr-watch.md) alerts
@@ -132,11 +132,11 @@ while the full after-merge trunk proof was also running:
   per-gate wall time and proof progress intervals.
 
 This 2026-11-25 burst matches the `Start every ready gate` row of
-[Section 5 of the gate capacity design](../design/gate-test-capacity.md#5-arrival-order-and-batching-against-running-ready-gates-at-once)
+[the gate test capacity reference](../reference/gate-test-capacity.md#23-unbatched-per-candidate-gates)
 (18 to 21 minutes for the first done and 20 to 26 minutes across six gates together) and is
 somewhat slower on the first finishes (25.1 and 26.2 minutes alongside a running full trunk proof).
 Under ordinary operation without a store reset — and with the restart-wait hold already removed
-([Section 2.1 of the gate capacity design](../design/gate-test-capacity.md#21-what-makes-several-gates-start-at-once))
+([unbatched per-candidate gates](../reference/gate-test-capacity.md#23-unbatched-per-candidate-gates))
 — candidates finish staggered rather than arriving five at once.
 
 ---
@@ -163,8 +163,8 @@ ruling binding the owner):
    [landing principle 14](../design/landing-principles.md#14-convict-a-run-on-what-it-did-not-on-what-happened-while-it-ran).
 3. **Frequent natural bursts without holding ready work.** Even with low failure rates or direct
    attribution, holding a ready candidate idle to wait for batchmates adds latency to staggered
-   arrivals ([`R-GTC3`](../design/gate-test-capacity.md#R-GTC3)). Batching is only worth revisiting
+   arrivals ([`R-GTC3`](../reference/gate-test-capacity.md#R-GTC3)). Batching is only worth revisiting
    if steady-state lane throughput produces multiple Go-affecting candidates waiting at the gate at
    the same time without a store reset or restart hold, and concurrent per-candidate gates become a
    measured throughput or memory bottleneck even after the per-process hygiene and priority choices
-   in [the gate capacity design](../design/gate-test-capacity.md) settle.
+   in [the gate test capacity reference](../reference/gate-test-capacity.md) settle.
