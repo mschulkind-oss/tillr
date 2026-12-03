@@ -9,7 +9,7 @@ depends-on:
 
 # Implementation plan: a review before every code landing
 
-**Design stamped at:** `8e61d5bd87c31a55e155fc17a6461be1309b36c5`
+**Design stamped at:** `6070ac159b3415387d87ec5c1155dc2d9aa5bdbe`
 
 Companion implementation plan for [`docs/design/tillr-diff-review.md`](./tillr-diff-review.md). Each task under `## Tasks` mirrors into a child item (`item-tillr-diff-review-<id>`) when `tillr item sync` reads the repository.
 
