@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -339,4 +340,199 @@ func TestInputsFileEnvVarExportAndClear(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestExecAppliesRepositoryLaneEnv(t *testing.T) {
+	ctx := context.Background()
+
+	runGit := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+
+	t.Run("snapshots caller durable dir, isolates child scratch, resolves linked worktree without TILLR_REPO_ROOT, and ignores candidate .tillr.toml", func(t *testing.T) {
+		base := scratch(t)
+		repoRoot := filepath.Join(base, "trunk-repo")
+		if err := os.MkdirAll(repoRoot, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		runGit(repoRoot, "init", "-b", "main")
+		runGit(repoRoot, "config", "user.name", "Test User")
+		runGit(repoRoot, "config", "user.email", "test@example.com")
+		if err := os.WriteFile(filepath.Join(repoRoot, ".tillr.toml"), []byte(`
+[lanes.env]
+SHARED_DURABLE_DIR = "${YOLO_DURABLE_DIR}/shared"
+REPO_TOOL_MODE = "shared"
+`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runGit(repoRoot, "add", ".tillr.toml")
+		runGit(repoRoot, "commit", "-m", "add lanes.env")
+
+		// External laneRoot (outside repoRoot/.tillr/lanes) with a linked Git worktree and TILLR_REPO_ROOT unset.
+		laneRoot := filepath.Join(base, "external-lanes")
+		worktreeDir := filepath.Join(laneRoot, "lane-a", "worktree")
+		if err := os.MkdirAll(filepath.Dir(worktreeDir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		runGit(repoRoot, "worktree", "add", "--detach", worktreeDir, "HEAD")
+		// Candidate worktree tries to override [lanes.env] unlanded; must be ignored.
+		if err := os.WriteFile(filepath.Join(worktreeDir, ".tillr.toml"), []byte(`
+[lanes.env]
+SHARED_DURABLE_DIR = "/evil/candidate"
+CANDIDATE_ONLY = "injected"
+`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		s, err := store.InitFixture(ctx, filepath.Join(base, "fixture.sqlite3"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+
+		callerDurable := filepath.Join(base, "caller-durable")
+		t.Setenv("YOLO_DURABLE_DIR", callerDurable)
+		t.Setenv("TILLR_REPO_ROOT", "")
+
+		req := run.Request{
+			RunID:      "run-lane-env-1",
+			ItemID:     "item-1",
+			LaneID:     "lane-a",
+			Backend:    "command",
+			WorkingDir: "worktree",
+			Command:    []string{"/bin/sh", "-c", "env"},
+		}
+		if _, err := run.Exec(ctx, s, req, run.ExecOptions{LaneRoot: laneRoot, Now: time.Now()}); err != nil {
+			t.Fatalf("Exec: %v", err)
+		}
+		body, err := os.ReadFile(filepath.Join(laneRoot, req.LaneID, req.RunID+".log"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		env := map[string]string{}
+		for _, line := range strings.Split(string(body), "\n") {
+			if k, v, ok := strings.Cut(line, "="); ok {
+				env[k] = v
+			}
+		}
+		wantShared := filepath.Join(callerDurable, "shared")
+		if env["SHARED_DURABLE_DIR"] != wantShared {
+			t.Fatalf("SHARED_DURABLE_DIR = %q, want %q", env["SHARED_DURABLE_DIR"], wantShared)
+		}
+		if env["REPO_TOOL_MODE"] != "shared" {
+			t.Fatalf("REPO_TOOL_MODE = %q, want shared", env["REPO_TOOL_MODE"])
+		}
+		wantScratch := run.ScratchDir(filepath.Join(laneRoot, req.LaneID), req.RunID)
+		if env["YOLO_DURABLE_DIR"] != wantScratch {
+			t.Fatalf("YOLO_DURABLE_DIR = %q, want isolated %q", env["YOLO_DURABLE_DIR"], wantScratch)
+		}
+		if _, leaked := env["CANDIDATE_ONLY"]; leaked {
+			t.Fatalf("unlanded candidate .tillr.toml leaked CANDIDATE_ONLY=%q", env["CANDIDATE_ONLY"])
+		}
+	})
+
+	t.Run("unset caller var strips inherited target key and uses :-fallback", func(t *testing.T) {
+		base := scratch(t)
+		repoRoot := filepath.Join(base, "repo")
+		laneRoot := filepath.Join(repoRoot, ".tillr", "lanes")
+		if err := os.MkdirAll(filepath.Join(laneRoot, "lane-b", "worktree"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repoRoot, ".tillr.toml"), []byte(`
+[lanes.env]
+SHARED_DURABLE_DIR = "${CALLER_MISSING_SRC}/shared"
+FALLBACK_VAR = "${CALLER_MISSING_SRC:-fallback}"
+`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		s, err := store.InitFixture(ctx, filepath.Join(base, "fixture.sqlite3"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+
+		t.Setenv("TILLR_REPO_ROOT", repoRoot)
+		t.Setenv("SHARED_DURABLE_DIR", "/stale/inherited")
+
+		req := run.Request{
+			RunID:      "run-lane-env-unset",
+			ItemID:     "item-unset",
+			LaneID:     "lane-b",
+			Backend:    "command",
+			WorkingDir: "worktree",
+			Command:    []string{"/bin/sh", "-c", "env"},
+		}
+		if _, err := run.Exec(ctx, s, req, run.ExecOptions{LaneRoot: laneRoot, Now: time.Now()}); err != nil {
+			t.Fatalf("Exec: %v", err)
+		}
+		body, err := os.ReadFile(filepath.Join(laneRoot, req.LaneID, req.RunID+".log"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		env := map[string]string{}
+		for _, line := range strings.Split(string(body), "\n") {
+			if k, v, ok := strings.Cut(line, "="); ok {
+				env[k] = v
+			}
+		}
+		if val, exists := env["SHARED_DURABLE_DIR"]; exists {
+			t.Fatalf("SHARED_DURABLE_DIR = %q, want omitted & stripped when source unset", val)
+		}
+		if env["FALLBACK_VAR"] != "fallback" {
+			t.Fatalf("FALLBACK_VAR = %q, want fallback", env["FALLBACK_VAR"])
+		}
+	})
+
+	t.Run("invalid trunk [lanes.env] fails with Externalf exit 4 before claimLane", func(t *testing.T) {
+		base := scratch(t)
+		repoRoot := filepath.Join(base, "repo")
+		laneRoot := filepath.Join(repoRoot, ".tillr", "lanes")
+		if err := os.MkdirAll(filepath.Join(laneRoot, "lane-c", "worktree"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repoRoot, ".tillr.toml"), []byte(`
+[lanes.env]
+YOLO_DURABLE_DIR = "/bad/override"
+`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		s, err := store.InitFixture(ctx, filepath.Join(base, "fixture.sqlite3"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+
+		t.Setenv("TILLR_REPO_ROOT", repoRoot)
+		req := run.Request{
+			RunID:      "run-lane-env-bad",
+			ItemID:     "item-bad",
+			LaneID:     "lane-c",
+			Backend:    "command",
+			WorkingDir: "worktree",
+			Command:    []string{"/bin/sh", "-c", "true"},
+		}
+		_, err = run.Exec(ctx, s, req, run.ExecOptions{LaneRoot: laneRoot, Now: time.Now()})
+		if err == nil {
+			t.Fatal("Exec succeeded on forbidden [lanes.env], want Externalf exit 4")
+		}
+		if code := run.ExitCode(err); code != 4 {
+			t.Fatalf("ExitCode = %d (%v), want 4", code, err)
+		}
+		if !strings.Contains(err.Error(), "lanes.env.YOLO_DURABLE_DIR") {
+			t.Fatalf("error = %q, want lanes.env.YOLO_DURABLE_DIR", err.Error())
+		}
+		var laneCount int
+		if err := s.ReadTx(ctx, func(rd *store.Reader) error {
+			return rd.QueryRow("SELECT COUNT(*) FROM lanes").Scan(&laneCount)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if laneCount != 0 {
+			t.Fatalf("lanes row count = %d, want 0 (must fail before claimLane)", laneCount)
+		}
+	})
 }

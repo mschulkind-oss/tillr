@@ -222,6 +222,8 @@ func (l *Loop) reloadSettingsOnLanding(ctx context.Context, tip string) {
 	l.cfg.PostLanding.Mechanic = next.Mechanic
 	l.cfg.PostLanding.CI = next.CI
 	l.cfg.PostLanding.OutsideWork = next.OutsideWork
+	l.cfg.PostLanding.Lanes.ProtectedPaths = next.Lanes.ProtectedPaths
+	l.cfg.PostLanding.Lanes.Env = next.Lanes.Env
 	l.cfg.Comments = next.Comments
 	l.cfg.VantageURL = vantageURL
 	l.cfg.VantageRepo = vantageRepo

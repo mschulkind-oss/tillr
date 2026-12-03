@@ -130,6 +130,7 @@ func (s *LaneStager) stagePlain(ctx context.Context, spec StageSpec, def definit
 			facts = note
 		}
 	}
+	facts = appendLaneEnvFacts(s.Root, durableDir, facts)
 	values := briefValues{
 		{placeholder: "ITEM_ID", text: recorded.ItemID, field: "item_id"},
 		{placeholder: "TITLE", text: recorded.Title, field: "title"},

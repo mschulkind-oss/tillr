@@ -3,9 +3,12 @@ package drain
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -421,5 +424,121 @@ func TestLandedWorktreesBoundsReloadWithoutRestart(t *testing.T) {
 	}
 	if whyOut := readSettingsAlarms(t, l.cfg.Store); strings.Contains(whyOut, alarms.SettingsDrift) {
 		t.Fatalf("unexpected settings-drift alarm after reloadable [worktrees] change:\n%s", whyOut)
+	}
+}
+
+var (
+	settingsReloadDrainBinOnce sync.Once
+	settingsReloadDrainBinPath string
+	settingsReloadDrainBinErr  error
+)
+
+func settingsReloadDrainBin(t *testing.T) string {
+	t.Helper()
+	settingsReloadDrainBinOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "tillr-drain-reload-bin-")
+		if err != nil {
+			settingsReloadDrainBinErr = err
+			return
+		}
+		bin := filepath.Join(dir, "tillr-drain")
+		out, err := exec.Command("go", "build", "-o", bin, "..").CombinedOutput()
+		if err != nil {
+			settingsReloadDrainBinErr = fmt.Errorf("go build tillr-drain: %v\n%s", err, out)
+			return
+		}
+		settingsReloadDrainBinPath = bin
+	})
+	if settingsReloadDrainBinErr != nil {
+		t.Fatal(settingsReloadDrainBinErr)
+	}
+	return settingsReloadDrainBinPath
+}
+
+func TestSettingsReloadAppliesAndGuardsLaneEnv(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := actionCommand(ctx, root, "git", args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(out)
+	}
+	git("init", "-b", TrunkRef)
+	git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "initial")
+	l := &Loop{cfg: LoopConfig{Root: root, Store: filepath.Join(t.TempDir(), "store.db"), Now: time.Now, Report: &strings.Builder{}}}
+	if st, err := store.Open(ctx, l.cfg.Store, true); err != nil {
+		t.Fatal(err)
+	} else {
+		st.Close()
+	}
+
+	// 1. tillr-drain loop --check exits 2 naming .tillr.toml and lanes.env.<KEY> when [lanes.env] names a denied variable.
+	checkRoot := t.TempDir()
+	if err := os.WriteFile(filepath.Join(checkRoot, ".tillr.toml"), []byte("[lanes.env]\nYOLO_DURABLE_DIR = \"/bad\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	checkStore := filepath.Join(checkRoot, "store.sqlite3")
+	st, err := store.InitFixture(ctx, checkStore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	policy := filepath.Join(checkRoot, "policy.json")
+	if err := os.WriteFile(policy, []byte(`{"default_backend":"fixture","preference":["fixture"],"backends":{"fixture":{"adapter":"/bin/true","model":"fixture"}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binPath := settingsReloadDrainBin(t)
+	checkCmd := exec.Command(binPath, "loop", "--check", "--root", checkRoot, "--store", checkStore, "--policy", policy,
+		"--gate", "/bin/true", "--land", "/bin/true", "--verdict", "/bin/true")
+	out, err := checkCmd.CombinedOutput()
+	exitErr, ok := err.(*exec.ExitError)
+	if !ok || exitErr.ExitCode() != 2 {
+		t.Fatalf("loop --check err = %v, want exit 2: %s", err, out)
+	}
+	if !strings.Contains(string(out), ".tillr.toml") || !strings.Contains(string(out), "lanes.env.YOLO_DURABLE_DIR") {
+		t.Fatalf("loop --check output = %q, want .tillr.toml and lanes.env.YOLO_DURABLE_DIR", out)
+	}
+
+	// 2. Landing a valid [lanes.env] commit updates l.postLandingSettings().Lanes.Env live without restart.
+	initial, err := settings.Read(l.cfg.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.cfg.PostLanding = initial
+
+	validTip := commitSettingsFile(t, l.cfg.Root, git, `
+[lanes.env]
+SHARED_DURABLE_DIR = "${YOLO_DURABLE_DIR}/shared"
+REPO_TOOL_MODE = "shared"
+`, "configure lanes.env")
+	l.afterLanding(ctx, validTip)
+
+	gotEnv := l.postLandingSettings().Lanes.Env
+	if gotEnv["SHARED_DURABLE_DIR"] != "${YOLO_DURABLE_DIR}/shared" || gotEnv["REPO_TOOL_MODE"] != "shared" {
+		t.Fatalf("reloaded Lanes.Env = %#v, want SHARED_DURABLE_DIR and REPO_TOOL_MODE", gotEnv)
+	}
+	if whyOut := readSettingsAlarms(t, l.cfg.Store); strings.Contains(whyOut, alarms.SettingsDrift) {
+		t.Fatalf("unexpected settings-drift alarm after valid [lanes.env] reload:\n%s", whyOut)
+	}
+
+	// 3. A trunk commit carrying a denied [lanes.env] key emits settings-drift naming .tillr.toml and lanes.env.<KEY> while retaining prior valid Settings.
+	badTip := commitSettingsFile(t, l.cfg.Root, git, `
+[lanes.env]
+PATH = "/evil/bin"
+`, "land forbidden lanes.env")
+	l.afterLanding(ctx, badTip)
+
+	retained := l.postLandingSettings().Lanes.Env
+	if retained["SHARED_DURABLE_DIR"] != "${YOLO_DURABLE_DIR}/shared" || retained["REPO_TOOL_MODE"] != "shared" {
+		t.Fatalf("prior valid Lanes.Env not retained after bad landing: %#v", retained)
+	}
+	whyOut := readSettingsAlarms(t, l.cfg.Store)
+	for _, want := range []string{alarms.SettingsDrift, ".tillr.toml", "lanes.env.PATH"} {
+		if !strings.Contains(whyOut, want) {
+			t.Fatalf("expected settings-drift alarm naming %q, got:\n%s", want, whyOut)
+		}
 	}
 }

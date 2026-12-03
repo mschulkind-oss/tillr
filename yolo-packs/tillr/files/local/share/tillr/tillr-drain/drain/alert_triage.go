@@ -542,6 +542,7 @@ func (l *Loop) stageTriageBrief(
 		}
 		return nil
 	})
+	corrCtx = appendLaneEnvFacts(l.cfg.Root, durableDir, corrCtx)
 
 	epMeta := fmt.Sprintf(
 		"- **alert_id:** %s\n- **rule_id:** %s\n- **subject_key:** %s\n- **state:** %s\n- **severity:** %s\n- **condition_fingerprint:** %s\n- **repeat_count:** %d\n- **reopen_count_for_item:** %d\n- **tracking_item_id:** %s\n- **variables:** `%s`",

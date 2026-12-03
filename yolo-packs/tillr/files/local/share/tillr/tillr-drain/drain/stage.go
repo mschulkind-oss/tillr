@@ -28,6 +28,7 @@ import (
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -711,6 +712,11 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 	values, err := briefValuesFor(recorded, spec, target, targetKind, baseSHA, durableDir, now().UTC())
 	if err != nil {
 		return err
+	}
+	for i := range values {
+		if values[i].placeholder == "FACTS" {
+			values[i].text = appendLaneEnvFacts(s.Root, durableDir, values[i].text)
+		}
 	}
 	evidenceDigest := s.stageEvidence(ctx, spec, baseSHA, durableDir, values)
 	ideaTask, ideaWords, err := s.ideaTask(ctx, spec.ItemID)
@@ -2642,4 +2648,24 @@ func (s *LaneStager) stageEvidence(ctx context.Context, spec StageSpec, baseSHA,
 		}
 	}
 	return ""
+}
+
+func appendLaneEnvFacts(root, durableDir, facts string) string {
+	if root == "" {
+		return facts
+	}
+	decls, err := settings.ReadLaneEnv(root)
+	if err != nil || len(decls) == 0 {
+		return facts
+	}
+	resolved := settings.ResolveLaneEnv(decls, os.LookupEnv)
+	section := settings.FormatLaneEnvBriefSection(resolved, durableDir)
+	if section == "" {
+		return facts
+	}
+	trimmed := strings.TrimSpace(facts)
+	if trimmed == "" || strings.HasPrefix(facts, "None carried:") || trimmed == "(none)" {
+		return section
+	}
+	return strings.TrimRight(facts, "\n") + "\n\n" + section
 }

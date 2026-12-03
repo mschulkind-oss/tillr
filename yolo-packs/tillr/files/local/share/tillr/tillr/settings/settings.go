@@ -320,6 +320,7 @@ func DefaultCandidateSizeLimits() CandidateSizeLimits {
 type Lanes struct {
 	Express        int64
 	ProtectedPaths []string
+	Env            map[string]string
 }
 
 // EffectivePaths returns configured comment paths, defaulting to ["docs/design"]
@@ -489,6 +490,12 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 					return Settings{}, err
 				}
 				s.Lanes.ProtectedPaths = paths
+			case "lanes.env":
+				env, err := parseLaneEnv(path, value)
+				if err != nil {
+					return Settings{}, err
+				}
+				s.Lanes.Env = env
 			case "worktrees.disk_budget_bytes":
 				n, ok := value.(int64)
 				if !ok || n <= 0 {
@@ -1144,6 +1151,10 @@ func (s Settings) StartupLine() string {
 	if len(s.Lanes.ProtectedPaths) > 0 {
 		protected, _ := json.Marshal(s.Lanes.ProtectedPaths)
 		line += " lanes.protected_paths=" + string(protected)
+	}
+	if len(s.Lanes.Env) > 0 {
+		envKeys, _ := json.Marshal(sortedMapKeys(s.Lanes.Env))
+		line += " lanes.env=" + string(envKeys)
 	}
 	if s.Worktrees.DiskBudgetSet {
 		line += fmt.Sprintf(" worktrees.disk_budget_bytes=%d", s.Worktrees.DiskBudgetBytes)

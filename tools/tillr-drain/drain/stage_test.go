@@ -783,3 +783,77 @@ func TestConflictFixBriefRequiresTargetedTestsForResolvedPaths(t *testing.T) {
 		t.Fatalf("conflict-fix brief missing Verification commands section:\n%s", brief)
 	}
 }
+
+func TestStageBriefReportsDeclaredLaneEnv(t *testing.T) {
+	// Baseline without [lanes.env] is byte-identical.
+	fBase := newStageFixture(t, fencedItemRecord("item_041", "in-queue", "tools/tillr-drain"))
+	if err := fBase.stager().Stage(context.Background(), fBase.spec("lane-base")); err != nil {
+		t.Fatal(err)
+	}
+	baseBrief := readAll(t, filepath.Join(fBase.laneRoot, "lane-base", "brief.md"))
+	if strings.Contains(baseBrief, "Repository lane environment") {
+		t.Fatalf("unset repository brief unexpectedly included lane env block:\n%s", baseBrief)
+	}
+
+	// Trunk .tillr.toml with [lanes.env] reports sorted variables, unset-caller notes, and scratch isolation.
+	f := newStageFixture(t, fencedItemRecord("item_041", "in-queue", "tools/tillr-drain"))
+	writeFile(t, filepath.Join(f.root, ".tillr.toml"), `
+[lanes.env]
+SHARED_DURABLE_DIR = "${YOLO_DURABLE_DIR}/shared-tools"
+REPO_TOOL_MODE = "shared"
+OPTIONAL_ENDPOINT = "${OPTIONAL_HOST}/api"
+`)
+	git(t, f.root, "add", ".tillr.toml")
+	git(t, f.root, "commit", "-m", "add lanes.env")
+	f.base = git(t, f.root, "rev-parse", "main")
+
+	// Unlanded candidate edit on a branch must be ignored by staging.
+	git(t, f.root, "checkout", "-b", "cand")
+	writeFile(t, filepath.Join(f.root, ".tillr.toml"), `
+[lanes.env]
+CANDIDATE_LEAK = "should-not-appear"
+`)
+	git(t, f.root, "add", ".tillr.toml")
+	git(t, f.root, "commit", "-m", "candidate edit")
+	candSHA := git(t, f.root, "rev-parse", "HEAD")
+	git(t, f.root, "checkout", "main")
+
+	callerDurable := filepath.Join(scratch(t, "caller-durable"), "shared")
+	t.Setenv("YOLO_DURABLE_DIR", callerDurable)
+
+	spec := f.spec("lane-env")
+	spec.BaseSHA = candSHA
+	if err := f.stager().Stage(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	brief := readAll(t, filepath.Join(f.laneRoot, "lane-env", "brief.md"))
+	factsIdx := strings.Index(brief, "## Facts carried")
+	if factsIdx < 0 {
+		t.Fatalf("brief missing ## Facts carried:\n%s", brief)
+	}
+	factsBody := brief[factsIdx:]
+	wantMode := "- `REPO_TOOL_MODE=\"shared\"` (exported from `.tillr.toml` `[lanes.env]`)"
+	wantShared := fmt.Sprintf("- `SHARED_DURABLE_DIR=%q` (exported from `.tillr.toml` `[lanes.env]`)", filepath.Join(callerDurable, "shared-tools"))
+	wantOptional := "- `OPTIONAL_ENDPOINT`: not set in this run (`OPTIONAL_HOST` was unset in the caller environment; declared in `.tillr.toml` `[lanes.env]`)"
+	for _, want := range []string{
+		"Repository lane environment (declared in `.tillr.toml` `[lanes.env]`):",
+		wantOptional,
+		wantMode,
+		wantShared,
+		"Note: `YOLO_DURABLE_DIR` remains this run's isolated scratch directory",
+	} {
+		if !strings.Contains(factsBody, want) {
+			t.Fatalf("Facts carried missing %q:\n%s", want, factsBody)
+		}
+	}
+	// Sorted order: OPTIONAL_ENDPOINT < REPO_TOOL_MODE < SHARED_DURABLE_DIR.
+	idxOpt := strings.Index(factsBody, "OPTIONAL_ENDPOINT")
+	idxMode := strings.Index(factsBody, "REPO_TOOL_MODE")
+	idxShared := strings.Index(factsBody, "SHARED_DURABLE_DIR")
+	if !(idxOpt < idxMode && idxMode < idxShared) {
+		t.Fatalf("lane env entries not sorted: opt=%d mode=%d shared=%d\n%s", idxOpt, idxMode, idxShared, factsBody)
+	}
+	if strings.Contains(brief, "CANDIDATE_LEAK") {
+		t.Fatalf("brief leaked unlanded candidate .tillr.toml:\n%s", brief)
+	}
+}

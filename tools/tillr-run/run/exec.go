@@ -267,6 +267,21 @@ func makeRunTmpDir() string {
 	return dir
 }
 
+func resolveExecRepoRoot(laneRoot, workDir string, env []string, nonLanding bool) string {
+	if v := lookupEnvValue(env, "TILLR_REPO_ROOT"); v != "" {
+		if abs, err := filepath.Abs(v); err == nil {
+			return abs
+		}
+		return v
+	}
+	if !nonLanding && workDir != "" {
+		if commonDir := discoverGitCommonDir(workDir, env); commonDir != "" && filepath.Base(commonDir) == ".git" {
+			return filepath.Dir(commonDir)
+		}
+	}
+	return triageRepoRoot(laneRoot, env)
+}
+
 func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (record.Envelope, error) {
 	if err := checkRequest(req); err != nil {
 		return record.Envelope{}, err
@@ -315,12 +330,22 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	if err := os.MkdirAll(durableDir, 0o755); err != nil {
 		return record.Envelope{}, Internalf("creating the run's scratch directory %q: %v", durableDir, err)
 	}
-	repoRoot := triageRepoRoot(root, os.Environ())
+	callerEnv := os.Environ()
+	nonLanding := false
+	if completes, err := s.Completes(ctx); err == nil && completes != "landing" {
+		nonLanding = true
+	}
+	repoRoot := resolveExecRepoRoot(root, workDir, callerEnv, nonLanding)
 	var protectedPaths []string
+	var laneEnvDecls map[string]string
 	if repoRoot != "" {
 		protectedPaths, err = settings.ReadLaneProtectedPaths(repoRoot)
 		if err != nil {
 			return record.Envelope{}, Externalf("reading lane protected paths: %v", err)
+		}
+		laneEnvDecls, err = settings.ReadLaneEnv(repoRoot)
+		if err != nil {
+			return record.Envelope{}, Externalf("reading lane env: %v", err)
 		}
 	}
 	// A resumed run continues the session staging pinned, and a resume with no session to
@@ -462,17 +487,24 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	// Build the child environment and complete pre-launch setup (including git-guard
 	// discovery and worker record initialization) before starting the wall clock, so
 	// setup latency does not consume a short TimeoutMS before cmd.Start().
-	env := os.Environ()
+	env := append([]string(nil), callerEnv...)
+	if len(laneEnvDecls) > 0 {
+		resolvedLaneEnv := settings.ResolveLaneEnv(laneEnvDecls, func(k string) (string, bool) {
+			return settings.LookupEnv(callerEnv, k)
+		})
+		for _, entry := range resolvedLaneEnv {
+			env = withoutEnv(env, entry.Name)
+			if !entry.SkippedUnset {
+				env = append(env, entry.Name+"="+entry.Value)
+			}
+		}
+	}
 	piBuildsDir, hasPiBuilds := os.LookupEnv("TILLR_PI_BUILDS_DIR")
 	if !hasPiBuilds {
 		if callerDurable := os.Getenv("YOLO_DURABLE_DIR"); callerDurable != "" {
 			piBuildsDir = filepath.Join(callerDurable, "pi-builds")
 			hasPiBuilds = true
 		}
-	}
-	nonLanding := false
-	if completes, err := s.Completes(ctx); err == nil && completes != "landing" {
-		nonLanding = true
 	}
 	for _, key := range []string{"TILLR_RUN_ID", "TILLR_ITEM_ID", "TILLR_NODE_ID", "TILLR_LANE_ID", "TILLR_SESSION_MODE", "TILLR_RESUME_PROMPT_FILE", "TILLR_PAUSE_REQUEST", "TILLR_PROGRESS_FILE", "TILLR_EVIDENCE_FILE", "TILLR_CHILD_SESSIONS_ROOT", "TILLR_CHILD_SESSIONS_MARKER", "TILLR_READ_ONLY_GROUP", "TILLR_ACCESS", "TILLR_SEAT", "TILLR_OUTPUTS_DIR", "TILLR_INPUTS_FILE", "TILLR_PI_BUILDS_DIR", "TILLR_DEPLOYED_PI_AGENT_DIR", "TILLR_HARNESS_RECORD_FILE", "TILLR_RUN_EXEC_ID", "TILLR_LANE_EXEC_ID", "TILLR_NON_LANDING", "GOTMPDIR", "NODE_DISABLE_COMPILE_CACHE"} {
 		env = withoutEnv(env, key)
