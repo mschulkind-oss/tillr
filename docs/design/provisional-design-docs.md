@@ -196,17 +196,17 @@ The `design-doc` skill lives outside this repository. Adopting provisional captu
 
 ## Open Questions
 
-1. 💬 **OQ-PD1: Who writes Step 1, and does the design-seat writer rule change?**
+1. 💬 **OQ-PD1: Who should write the quick first draft of a provisional design doc?**
 
-   `DesignDocumentRule` in [`stage.go`](../../tools/tillr-drain/drain/stage.go) restricts `docs/design/*.md` edits to the `design` seat, and `RequestDefaultWorkflow["design"]` in [`request.go`](../../tools/tillr-item/item/request.go) runs the two-node `scouted-design@v1` workflow.
+   Right now, only the frontier design seat is allowed to create or edit design docs, and it runs a multi-step research-and-write pass. For a quick provisional capture, we have three choices:
 
-   - **A: a one-node `provisional-design@v1` workflow on the `design` seat.** Keeps the `design`-only writer rule intact and seeds a `design`-seat `last_designers` session; lands in two to three minutes as an express item (`Express: true`, `JudgeMode: "mechanical"`) with search tools off.
-   - **B: a dedicated mid-tier `provisional` seat.** Carves out creation of new provisional files (+ one roadmap link) so Step 1 never waits on frontier `design` quota; existing design edits and `last_designers` desk sessions stay `design`-only.
-   - **C: a foreground CLI helper (`tillr item provisional` / session agent) serialized through `tillr-land`.** Fastest (60 to 90 seconds, zero Drain pass wait), at the cost of an explicit foreground creation exception.
+   - **A — The design seat, in a single fast no-research pass.** Keeps the rule that only the design seat writes design docs; lands in roughly two to three minutes.
+   - **B — A cheaper, faster capture seat.** Lets a lighter model create the initial provisional file so capturing an idea never waits on frontier design quota, while leaving the real design pass and review comments on the design seat.
+   - **C — A foreground command run directly from your interactive session.** Fastest (about a minute, no drain wait), at the cost of adding a direct-write path outside the normal design lane.
 
-   <!-- vantage: question id=OQ-PD1 leaning="A first (or C when dictated live in an interactive session) — a one-node express design workflow with mechanical verification hits ~2 minutes with zero writer-rule erosion, and an optional foreground helper can later shave the remaining minute." -->
+   <!-- vantage: question id=OQ-PD1 leaning="A first (or C when dictated live in an interactive session) — a single fast pass on the design seat keeps one writer rule for design docs, and a foreground command can be added later if two minutes still feels slow." -->
 
-   _Leaning:_ A first (or C when dictated live in an interactive session) — a one-node express design workflow with mechanical verification hits ~2 minutes with zero writer-rule erosion, and an optional foreground helper can later shave the remaining minute.
+   _Leaning:_ A first (or C when dictated live in an interactive session) — a single fast pass on the design seat keeps one writer rule for design docs, and a foreground command can be added later if two minutes still feels slow.
 
    **Answer:**
 
@@ -243,16 +243,16 @@ The `design-doc` skill lives outside this repository. Adopting provisional captu
 
    > _(empty — fill in when decided)_
 
-4. 💬 **OQ-PD4: Does the `design-doc` skill adopt provisional capture as an official operation?**
+4. 💬 **OQ-PD4: Should "provisional design doc" be added to your shared `design-doc` skill across all repos, or stay a tillr-only convention?**
 
-   The external `design-doc` skill requires its completeness checklist on every drafted design document and compacts deliberation history across revisions.
+   Right now, your shared `design-doc` skill expects every design doc to be fully researched and complete, and it summarizes away your original prompt over revisions. Provisional design docs deliberately skip upfront research and keep your original prompt verbatim until the doc is built.
 
-   - **A: add provisional capture to the `design-doc` skill.** Officially waives completeness while provisional, standardizes the marker across repositories, and exempts `## Owner prompt` from compaction until graduation.
-   - **B: keep provisional documents a tillr-local convention.** Leaves the external `design-doc` skill untouched and scopes the completeness waiver and `## Owner prompt` rule to tillr's brief instructions and gate checks.
+   - **A — Add provisional capture to the shared `design-doc` skill.** Every repo you use gets the same lightweight capture format and keeps your original prompt intact.
+   - **B — Keep it tillr-only.** Leave the shared `design-doc` skill unchanged and apply the provisional rules only inside tillr.
 
-   <!-- vantage: question id=OQ-PD4 leaning="A — the gap between dumping a raw design thought and having a clean, marked doc on the trunk happens in interactive non-tillr repos too, and preserving the verbatim owner prompt helps every design doc." -->
+   <!-- vantage: question id=OQ-PD4 leaning="A — capturing a rough idea quickly without losing the original prompt is useful in any repo, not just tillr." -->
 
-   _Leaning:_ A — the gap between dumping a raw design thought and having a clean, marked doc on the trunk happens in interactive non-tillr repos too, and preserving the verbatim owner prompt helps every design doc.
+   _Leaning:_ A — capturing a rough idea quickly without losing the original prompt is useful in any repo, not just tillr.
 
    **Answer:**
 

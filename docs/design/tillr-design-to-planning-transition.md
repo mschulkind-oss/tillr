@@ -1,7 +1,7 @@
 ---
 title: "A design with no open questions moves straight to planning, and owner review comments end in open questions or planning"
-status: in-review
-stage: DESIGN
+status: accepted
+stage: DECIDED
 tags:
   - tillr
   - drain
@@ -9,8 +9,8 @@ tags:
   - planning
   - comments
   - workflows
-summary: "The owner ruled that a design with no open questions moves to the planning stage without anyone deciding to release it, and that owner review comments go to the designer, who ends in one of two outcomes: questions remain open, or the design goes straight to planning. Slices 1 through 5 (Tasks s1 through s4) are built on HEAD: shared question/stage-role reads, zero-OQ stage enforcement and DECIDED prose-hold checks, --check-plan + plan-task-missing-path validation, item-design-* reopening and standalone design-landing sync, synchronous post-landing sync with zero-OQ waits-on-pieces and BUILT completion, and binary comment-batch settlement with needs_help movers and re-plan. Only Slice 6 remains: Task s5 waits on OQ-DT1 and Task s6 waits on OQ-DT2."
-next: "Rule OQ-DT1 (for Task s5) and OQ-DT2 (for Task s6); Tasks s1 through s4 are built on HEAD."
+summary: "The owner ruled that a design with no open questions moves to the planning stage without anyone deciding to release it, and that owner review comments go to the designer, who ends in one of two outcomes: questions remain open, or the design goes straight to planning. Slices 1 through 5 (Tasks s1 through s4) are built on HEAD, and OQ-DT1 and OQ-DT2 are now settled (2026-12-03), unblocking Slice 6 (Tasks s5 and s6)."
+next: "Build Slice 6 (Tasks s5 and s6) now that OQ-DT1 and OQ-DT2 are settled; Tasks s1 through s4 are built on HEAD."
 depends-on:
   - operator-decisions-inside-tillr.md
   - tillr-queue-mirrors-designs.md
@@ -472,78 +472,39 @@ Task `s5` waits on [OQ-DT1](#OQ-DT1), and Task `s6` waits on [OQ-DT2](#OQ-DT2).
 | 3 | `s2` *(built in `5c2a724e`, `2fd67b4e`, `e9604b8e`)* | `--check-plan` validator (`CheckCompanionPlanWithOptions`) and pre-landing / `landCandidate` check (`ValidateCompanionPlans`), finished `item-design-*` reopening (`WithdrawVerdicts`), and standalone design-landing registration (`SyncDesignLanding`) (`D-DT3`, `D-DT5`; roadmap mirroring and `companion_sync.go` built in `f9f5129a` / `c3aa9b2a`) | 1 |
 | 4 | `s3` *(built in `8cb47e54`)* | Synchronous post-landing design/plan sync (`syncPostLanding`), zero-question `DECIDED` `waits-on-pieces` hold, and final `BUILT` completion pass (`D-DT4`, `D-DT5`; `planned-build@v1` dispatch and open-question `waits-on-pieces` built in `7aa1b377` / `c3aa9b2a`) | 2, 3 |
 | 5 | `s4` *(built in `98155657`)* | The binary settlement of comment batches in [`tools/tillr-drain/internal/designsettle/comment_settle.go`](../../tools/tillr-drain/internal/designsettle/comment_settle.go) and [`comments.go`](../../tools/tillr-drain/drain/comments.go): Outcome 1 with its three movers (`needs_help.json`), Outcome 2 with re-plan (`D-DT6` to `D-DT8`) | 2, 4 |
-| 6 | `s5`, `s6` *(unbuilt)* | Handling of running pieces under a late comment (`s5`), and the cutover of existing documents (`s6`) | 5, [OQ-DT1](#OQ-DT1) (`s5`), [OQ-DT2](#OQ-DT2) (`s6`) |
+| 6 | `s5`, `s6` *(unbuilt; unblocked)* | Handling of running/gating/landed pieces under a late comment (`s5`, [`OQ-DT1`](#OQ-DT1)), and the cutover of existing documents (`s6`, [`OQ-DT2`](#OQ-DT2)) | 5 |
+
+---
+
+## Late comments on active slices and rollout of existing designs ([`OQ-DT1`](#OQ-DT1), [`OQ-DT2`](#OQ-DT2))
+
+Both remaining design questions were settled by the owner on 2026-12-03:
+
+- **Active slices when a review comment arrives ([`OQ-DT1`](#OQ-DT1)):**
+  - If the slice's worker is **still running**, forward the comments directly to the running worker so it can incorporate them in place.
+  - If the slice is **in the gate**, send it back to the worker with the comments for rework instead of landing it.
+  - If the slice is **already done / landed**, never revert `main` — file a new follow-up item for the change.
+- **Existing `docs/design/` backlog cutover ([`OQ-DT2`](#OQ-DT2)):** Convert any remaining prose owner holds into `OQ-*` question directives and fix unlinked child/deprecated metadata first, then auto-promote all unparked zero-OQ designs on [`docs/tillr/roadmap.md`](../tillr/roadmap.md) in roadmap order while leaving unrouted drafts out of the queue.
 
 ---
 
 ## Open Questions
 
-1. 💬 **OQ-DT1: When an owner review comment arrives on a design whose slices are already running on lanes, what happens to those in-flight runs?**
-
-   Unstarted pieces are held while the comment turn runs, and rewriting the trunk is reserved
-   to the owner. That leaves pieces that are mid-run, possibly after earlier pieces landed.
-
-   - **A — Let running pieces finish, hold their landing until the comment settles, never
-     revert the trunk.** A prose comment wastes nothing; if the comment overturned a decision,
-     the obsolete candidates are closed unlanded and the re-plan writes tasks on top of what
-     already landed.
-   - **B — Stop running pieces when the comment arrives.** Saves the rest of each run, and
-     discards nearly finished work whenever the comment was only a question.
-   - **C — Let running pieces finish and land.** Simplest, and lands a commit the owner just
-     objected to.
-
-   <!-- vantage: question id=OQ-DT1 leaning="A — hold landing during the ~60s comment turn without killing active workers or auto-reverting main: prose comments waste zero in-flight work, contradicted candidates never hit main, and already-landed commits are amended forward by the re-plan." -->
-
-   _Leaning:_ A — hold landing during the ~60s comment turn without killing active workers or auto-reverting `main`: prose comments waste zero in-flight work, contradicted candidates never hit `main`, and already-landed commits are amended forward by the re-plan.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-DT2: How should rollout treat the existing backlog of zero-question `DESIGN` and `DECIDED` documents?**
-
-   When the transition is switched on, `docs/design/` already holds documents in both
-   mismatches of [Section 2.2](#22-the-two-mismatches-the-rule-removes): designs at `DESIGN`
-   with no unanswered question, some linked from [`docs/tillr/roadmap.md`](../tillr/roadmap.md)
-   and others unrouted (alongside [`tools/gate/unrouted-questions-backlog.json`](../../tools/gate/unrouted-questions-backlog.json)),
-   and `DECIDED` documents carrying prose-only owner holds (`D-GR45` in
-   [the gate reference](../reference/gate.md#OQ-GR4) was converted to
-   [`OQ-GR4`](../reference/gate.md#OQ-GR4) and ruled on 2026-11-25, while legacy unrouted
-   designs remain under `docs/design/`). While
-   [OQ-QM2](./tillr-queue-mirrors-designs.md#OQ-QM2) and
-   [OQ-PSH2](../reference/tillr-per-step-question-holds.md#OQ-PSH2) settled that unparked roadmap-routed
-   designs dispatch automatically, rollout still must choose how to treat the existing unrouted
-   `docs/design/` backlog and any remaining prose holds when `D-DT2` and `D-DT3` switch on.
-
-   - **A — Fix the metadata first, then promote what the roadmap routes.** Convert any
-     remaining prose hold to a question directive, add missing `depends-on` links and terminal
-     stages, link the active designs from [`docs/tillr/roadmap.md`](../tillr/roadmap.md), then
-     let every unparked zero-question design on the roadmap promote in roadmap order while
-     leaving unrouted drafts out of the queue.
-   - **B — Forward only.** Convert any remaining prose holds; apply automatic transition only
-     to designs written or commented on after rollout.
-   - **C — Promote every zero-question file under `docs/design/`.** Risks planning stale
-     drafts and unlinked sketches.
-
-   <!-- vantage: question id=OQ-DT2 leaning="A — convert any remaining prose owner holds into OQ-* question directives and fix unlinked child/deprecated metadata first, then auto-promote all unparked zero-OQ designs on docs/tillr/roadmap.md in roadmap order while leaving unrouted drafts out of the queue." -->
-
-   _Leaning:_ A — convert any remaining prose owner holds into `OQ-*` question directives and fix unlinked child/deprecated metadata first, then auto-promote all unparked zero-OQ designs on [`docs/tillr/roadmap.md`](../tillr/roadmap.md) in roadmap order while leaving unrouted drafts out of the queue.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
+None. [`OQ-DT1`](#OQ-DT1) and [`OQ-DT2`](#OQ-DT2) were ruled by the owner on 2026-12-03 and compacted into the [Decision Ledger](#decision-ledger).
 
 ---
 
 ## Decision Ledger
 
-`R-DT1` records the owner's dated ruling verbatim. `D-DT1` to `D-DT8` are the designer's
+`R-DT1`, [`OQ-DT1`](#OQ-DT1), and [`OQ-DT2`](#OQ-DT2) record the owner's dated rulings. `D-DT1` to `D-DT8` are the designer's
 decisions of 2026-11-22 (grounded against `HEAD` on 2026-11-28); the owner may overturn any of
 them.
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
-| R-DT1 | **Owner ruling.** *"Design should absolutely transition on their own. Like once a design has no more open questions, it should immediately move to the planning stage ... So like I dump in review comments, they go to the designer, the designer handles them, and then the designer can either say this needs more help because there's still open questions or it should go right to planning and it shouldn't be a you decision."* | 2026-11-22, owner | [Section 1.1](#11-the-2026-11-22-ruling) | Partly (Slices 1–5 built in `f9f5129a`..`98155657`; Tasks `s5`–`s6` wait on [`OQ-DT1`](#OQ-DT1) / [`OQ-DT2`](#OQ-DT2)) |
+| R-DT1 | **Owner ruling.** *"Design should absolutely transition on their own. Like once a design has no more open questions, it should immediately move to the planning stage ... So like I dump in review comments, they go to the designer, the designer handles them, and then the designer can either say this needs more help because there's still open questions or it should go right to planning and it shouldn't be a you decision."* | 2026-11-22, owner | [Section 1.1](#11-the-2026-11-22-ruling) | Partly (Slices 1–5 built in `f9f5129a`..`98155657`; Tasks `s5`–`s6` unblocked) |
+| <a id="OQ-DT1"></a>[`OQ-DT1`](#OQ-DT1) | **Owner ruling.** When an owner review comment arrives on a design with active slices: if the worker is still running, send it the comments; if the slice is in the gate, send it back with the comments for rework; if it is already done/landed, file a new follow-up item (never revert `main`). | 2026-12-03, owner | [Late comments on active slices and rollout of existing designs](#late-comments-on-active-slices-and-rollout-of-existing-designs-oq-dt1-oq-dt2) | No (Task `s5`) |
+| <a id="OQ-DT2"></a>[`OQ-DT2`](#OQ-DT2) | **Owner ruling (Option A).** Convert any remaining prose owner holds into `OQ-*` question directives and fix unlinked child/deprecated metadata first, then auto-promote all unparked zero-OQ designs on [`docs/tillr/roadmap.md`](../tillr/roadmap.md) in roadmap order while leaving unrouted drafts out of the queue. | 2026-12-03, owner | [Late comments on active slices and rollout of existing designs](#late-comments-on-active-slices-and-rollout-of-existing-designs-oq-dt1-oq-dt2) | No (Task `s6`) |
 | D-DT1 | **Designer's decision; the owner may overturn it.** Designer `D-*` decisions are labeled overturnable and never hold a design out of planning; a live design with zero unanswered `question` directives, its `depends-on` `#OQ-*` fragments included, is `accepted` and `DECIDED`. **Rejected:** holding zero-question designs in review. | 2026-11-22, designer | [Section 4.1](#41-one-mechanical-test-for-owner-holds-unanswered-question-directives-d-dt1-d-dt2) | Yes (`f9f5129a`, `6d91530c`) |
 | D-DT2 | **Designer's decision; the owner may overturn it.** Directives, front matter and prose must agree: settlement (`tools/tillr-drain/internal/designsettle/`) refuses a changed design with no unanswered question left at role `open` (`SKETCH`, `DESIGN`) or `status: draft` / `in-review` (`design-zero-oq-stage-mismatch`), and the `documents` check (`tools/gate/change_common.go`) refuses a `DECIDED` design that reserves a choice to the owner without a directive. | 2026-11-22 (updated 2026-11-28), designer | [Section 4.1](#41-one-mechanical-test-for-owner-holds-unanswered-question-directives-d-dt1-d-dt2) | Yes (`6d91530c`) |
 | D-DT3 | **Designer's decision; the owner may overturn it.** The design item is registered both by roadmap sync (reopening finished `item-design-*` rows with `WithdrawVerdicts` while `<topic>.md` remains outstanding) and on landing of any `design`-seat run that creates or updates an unrouted design, taking the originating request's rank. **Rejected:** roadmap-only discovery. | 2026-11-22 (updated 2026-11-28), designer | [Section 4.2](#42-registering-designs-from-both-mirrored-roadmaps-and-standalone-design-runs-d-dt3) | Yes (`f9f5129a`, `5c2a724e`, `8cb47e54`) |

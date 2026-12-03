@@ -193,16 +193,16 @@ When a workflow stage (`plan` in `planned-build@v1` or `scouts` in `scouted-desi
 
 [`OQ-PSS1`](#OQ-PSS1) and [`OQ-PSS2`](#OQ-PSS2) were ruled by the owner on 2026-11-20 and are recorded in the [Decision Ledger](#decision-ledger). One question remains open:
 
-1. 💬 **OQ-PSS3: May a `build` run's subagent policy permit a read-only `oracle` above the builder's own model, or is the builder's model the strict ceiling for all children?**
+1. 💬 **OQ-PSS3: When a build worker gets stuck, may it ask a stronger read-only "advisor" model for one hint, or should its own model be the strict ceiling for any helper it spawns?**
 
-   Under [`D-PSS4`](#D-PSS4) and [`D-PSS7`](#D-PSS7), a `build` run spawns read-only `scout` children on a fast model and write-capable `worker` children on a mini model that can escalate up to the parent builder's own model (`req.Route()`). When `build` itself runs on a mid-tier model profile and hits a subtle cross-cutting invariant, two policies are possible:
+   Inside a build run, the parent builder can already spawn two cheaper helper roles: **scouts** (fast, read-only helpers that search and summarize files — read-only so cheap parallel searchers cannot accidentally edit code or create conflicting changes while the builder owns the worktree) and **workers** (small edit helpers that can step up to the builder's own model if needed). The open question is only about going *above* the builder's own model:
 
-   - **A — Strict parent-model ceiling.** No child role on `build` may use a model tier above the parent `build` run's own selected model (`worker` escalates up to `parent_model`, and `oracle` is not in `seat_subagents["build"]`). If the parent builder itself is outclassed, it reports `OBSTACLE: seat` (`TRIED:`, `MISSING:`) so the drain's `policy.Escalate["build"]` ladder ([escalation ladder](./escalation-ladder.md)) moves the whole item to a stronger backend visibly in the store.
-   - **B — Permit a bounded read-only `oracle` exception.** Allow `seat_subagents["build"]` to include a read-only `oracle` role mapped in `Backend.Subagents["oracle"]` to a frontier reasoning model above `parent_model`, capped at one call per run (`max_calls: 1` enforced in `subagent-policy.ts` and `claude-landing pre-tool-use`) before the builder falls back to `OBSTACLE: seat`.
+   - **A — Strict ceiling at the builder's own model.** A build run can never spawn a helper stronger than itself. If the task is too hard for the builder, it stops and reports a seat obstacle so the drain routes the problem visibly to the design seat.
+   - **B — Allow one read-only "advisor" call to a stronger model.** A stuck builder may ask a stronger reasoning model one read-only question per run to get unstuck before escalating the item back to the drain.
 
-   <!-- vantage: question id=OQ-PSS3 leaning="A — keeps all cross-tier escalation above the builder seat visible to tillr-drain via OBSTACLE: seat and backend-policy.json rather than hidden inside subagent calls." -->
+   <!-- vantage: question id=OQ-PSS3 leaning="A — keeps escalation above the build tier visible to the drain instead of hidden inside a subagent call." -->
 
-   _Leaning:_ A — keeps all cross-tier escalation above the builder seat visible to `tillr-drain` via `OBSTACLE: seat` and `backend-policy.json` rather than hidden inside subagent calls.
+   _Leaning:_ A — keeps escalation above the build tier visible to the drain instead of hidden inside a subagent call.
 
    **Answer:**
 
