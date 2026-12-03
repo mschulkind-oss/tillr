@@ -2,11 +2,11 @@
 title: "Started-item step dispatch order and pass-over recording — implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-02
+updated: 2026-12-03
 planning-actions: none
 depends-on:
   - started-item-step-dispatch-order.md
-summary: "Four-task implementation plan (s1–s4) for docs/design/started-item-step-dispatch-order.md: transition-only store recording for ready-step pass-over holds (s1), surfacing current and historical pass-overs in tillr-drain why, tillr-view waiting, and item history (s2), started-item ready-step dispatch precedence within priority class gated on OQ-SSD1 (s3), and conditional build-outage first-step throttling gated on OQ-SSD2 (s4)."
+summary: "Three-task implementation plan (s1–s3) for docs/design/started-item-step-dispatch-order.md, all unblocked (Waits on questions: none) after OQ-SSD1 (Option A) and OQ-SSD2 (Option A) were pruned on 2026-12-02: transition-only store recording for ready-step pass-over holds (s1), surfacing current and historical pass-overs in tillr-drain why, tillr-view waiting, and item history (s2), and started-item ready-step dispatch precedence within priority class (s3). Conditional Slice S4 is not scheduled under OQ-SSD2 Option A."
 vantage:
   status-chip: true
 ---
@@ -14,11 +14,12 @@ vantage:
 # Started-item step dispatch order and pass-over recording — implementation plan
 
 **Design:** [`started-item-step-dispatch-order.md`](./started-item-step-dispatch-order.md)
-**Design stamped at:** `8b20d607d56d7a3811bb373e51b02ecba00db819`
+**Design stamped at:** `1db7cec27258ac2dc2d076640fb65cee2f30f833`
+**Tree verified at:** `62bc99696b0b` (2026-12-03)
 
-**Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`s1` through `s4`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-SSD1`](./started-item-step-dispatch-order.md#D-SSD1)–[`D-SSD3`](./started-item-step-dispatch-order.md#D-SSD3)) translating [Section 5 of the parent design](./started-item-step-dispatch-order.md#5-follow-up-build-items). Under [per-step question holds](./tillr-per-step-question-holds.md), tasks `s1` and `s2` wait on no open question (`Waits on questions: none`) and are immediately dispatchable; task `s3` waits on [`OQ-SSD1`](./started-item-step-dispatch-order.md#OQ-SSD1), and conditional task `s4` waits on [`OQ-SSD2`](./started-item-step-dispatch-order.md#OQ-SSD2).
+**Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`s1` through `s3`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`OQ-SSD1`](./started-item-step-dispatch-order.md#OQ-SSD1)–[`OQ-SSD2`](./started-item-step-dispatch-order.md#OQ-SSD2) Option A pruned on 2026-12-02 under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents), and [`D-SSD1`](./started-item-step-dispatch-order.md#D-SSD1)–[`D-SSD3`](./started-item-step-dispatch-order.md#D-SSD3)) translating [Section 5 of the parent design](./started-item-step-dispatch-order.md#5-follow-up-build-items). All three tasks (`s1`–`s3`) declare `Waits on questions: none` and are immediately dispatchable in `After:` order. Conditional Slice `S4` (build-outage first-step throttling) is not scheduled under [`OQ-SSD2`](./started-item-step-dispatch-order.md#OQ-SSD2) Option A (keep dispatch work-conserving during `build` backend window closures).
 
-Sequential `After:` edges (`s1 -> s2`, `s3 -> s4`) keep each landing small ([Landing Principle 15](./landing-principles.md#15-land-the-smallest-functional-change)) and separate pass-over observability from dispatch ordering.
+Sequential `After:` edges (`s1 -> s2`, with `s3` independent) keep each landing small ([Landing Principle 15](./landing-principles.md#15-land-the-smallest-functional-change)) and separate pass-over observability from dispatch ordering.
 
 ## Shared repository and architecture constraints
 
@@ -26,7 +27,7 @@ Every task below modifies `tools/tillr*` and must honor three repository invaria
 
 1. **`tillr-drain` architecture bounds (`TestArchitecture` in [`tools/tillr-drain/architecture_test.go`](../../tools/tillr-drain/architecture_test.go)).** Every task touching `tools/tillr-drain` must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'`: add **no** new non-test domain `.go` file directly in `tools/tillr-drain/drain/` (place new ready-step-hold transition logic under `tools/tillr-drain/internal/readystephold/` with a `// tillr-arch:` header in `doc.go`), keep any `*_bridge.go` or `*_aliases.go` forwarding wrappers in `drain/` to at most 10 lines, and keep `struct Loop` within its standing field and mutex ceilings.
 2. **Event contract, pack mirror, Go formatting, and `tillrdocs`.** Register `drain.ready-step-held` in both [`tools/tillr-drain/internal/storelog/events.go`](../../tools/tillr-drain/internal/storelog/events.go) and [`tools/tillr/eventcontract/contract.json`](../../tools/tillr/eventcontract/contract.json). Stage new Go files first, run `just format`, and run `just pack-sync` so `yolo-packs/tillr/files/local/share/tillr/` and `tools/tillr/buildstamp/support-revision` match `tools/` in the same commit. Never add a Markdown flag table or indented `--flag` option list to any `tools/*/README.md`.
-3. **Companion stamp stability.** Tasks `s1` through `s4` must **not** edit [`started-item-step-dispatch-order.md`](./started-item-step-dispatch-order.md), keeping `**Design stamped at:**` valid while sibling tasks sync.
+3. **Companion stamp stability.** Tasks `s1` through `s3` must **not** edit [`started-item-step-dispatch-order.md`](./started-item-step-dispatch-order.md), keeping `**Design stamped at:**` valid while sibling tasks sync.
 
 ## Tasks
 
@@ -61,20 +62,9 @@ Every task below modifies `tools/tillr*` and must honor three repository invaria
 - **Seat:** build
 - **Workflow:** planned-build@v1
 - **After:** none
-- **Waits on questions:** [`docs/design/started-item-step-dispatch-order.md#OQ-SSD1`](./started-item-step-dispatch-order.md#OQ-SSD1)
+- **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/dispatchorder ./drain -run 'Promote|DispatchOrder|ReadyStep|StartedItem' && tools/gate/repo-gate pack-sync`
 - **Criteria:**
-  - **c1:** [`tools/tillr-drain/internal/dispatchorder/dispatchorder.go`](../../tools/tillr-drain/internal/dispatchorder/dispatchorder.go) and [`tools/tillr-drain/drain/plan.go`](../../tools/tillr-drain/drain/plan.go) implement started-item ready-step precedence per the owner's ruling on [`OQ-SSD1`](./started-item-step-dispatch-order.md#OQ-SSD1) (default design [`D-SSD1`](./started-item-step-dispatch-order.md#D-SSD1): within the same priority class — ordinary with ordinary, express with express, trunk fixers and rewrites unchanged above both — dispatchable ready later steps outrank unstarted first steps, ordered by remaining distance to landing with `verify`/evaluator before `work`, then `promoteBlockers`, `rank`, and `item_id`).
-  - **c2:** Dispatch remains strictly work-conserving: a started item's ready later step held by `ReasonPathHeld`, `ReasonForkHeld`, or `ReasonBackendWindow` never stalls a disjoint unstarted item from claiming an open slot ([Section 3](./started-item-step-dispatch-order.md#3-testing-dispatch-order-against-total-landed-work)).
+  - **c1:** [`tools/tillr-drain/internal/dispatchorder/dispatchorder.go`](../../tools/tillr-drain/internal/dispatchorder/dispatchorder.go) and [`tools/tillr-drain/drain/plan.go`](../../tools/tillr-drain/drain/plan.go) implement started-item ready-step precedence per [`OQ-SSD1`](./started-item-step-dispatch-order.md#OQ-SSD1) Option A and [`D-SSD1`](./started-item-step-dispatch-order.md#D-SSD1) (designer's decision; owner may overturn): within the same priority class — ordinary with ordinary, express with express, trunk fixers and rewrites unchanged above both — any dispatchable ready later step outranks any unstarted first step regardless of rank, ordered by remaining distance to landing with `verify`/evaluator before `work`, then `promoteBlockers`, `rank`, and `item_id`; `express` remains the preemption mechanism for urgent new work.
+  - **c2:** Dispatch remains strictly work-conserving: a started item's ready later step held by `ReasonPathHeld`, `ReasonForkHeld`, or `ReasonBackendWindow` never stalls a disjoint unstarted item from claiming an open slot ([Section 3](./started-item-step-dispatch-order.md#3-testing-dispatch-order-against-total-landed-work)), and under [`OQ-SSD2`](./started-item-step-dispatch-order.md#OQ-SSD2) Option A, `build` backend window closures do not throttle independent `classify`/`plan` first steps.
   - **c3:** Targeted planner unit and multi-pass loop tests cover ready-later-step vs. unstarted-first-step ordering, `verify` before `work`, path-held work-conserving skip, blocker promotion, express/fixer class isolation, `TestArchitecture`, `just format`, and `just pack-sync`.
-
-### Task s4: Cap unstarted `classify`/`plan` first steps during `build` backend window closures (conditional)
-
-- **Seat:** build
-- **Workflow:** planned-build@v1
-- **After:** s3
-- **Waits on questions:** [`docs/design/started-item-step-dispatch-order.md#OQ-SSD2`](./started-item-step-dispatch-order.md#OQ-SSD2)
-- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./drain -run 'BackendWindow|ReadyBuildWIP|Throttle' && tools/gate/repo-gate pack-sync`
-- **Criteria:**
-  - **c1:** Built only if the owner selects Option B of [`OQ-SSD2`](./started-item-step-dispatch-order.md#OQ-SSD2) (cancelled/empty under Option A). When `seat=build` is closed on `ReasonBackendWindow` and the count of ready-for-build items held on `ReasonBackendWindow` reaches the configured multiple of `ordinary_lanes`, [`tools/tillr-drain/drain/plan.go`](../../tools/tillr-drain/drain/plan.go) holds new unstarted `classify`/`plan` first steps while continuing to dispatch non-build work and unblocked ready steps.
-  - **c2:** Targeted tests cover threshold enforcement, release when `build` reopens, `TestArchitecture`, `just format`, and `just pack-sync`.

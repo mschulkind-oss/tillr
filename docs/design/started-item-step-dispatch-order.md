@@ -2,7 +2,7 @@
 title: "Started-item step dispatch order and pass-over recording"
 status: accepted
 stage: DECIDED
-updated: 2026-12-02
+updated: 2026-12-03
 tags:
   - tillr
   - drain
@@ -10,8 +10,8 @@ tags:
   - scheduling
   - observability
   - design
-summary: "Explains from the planner code and the 2026-11-29 to 2026-11-30 store why ready build steps waited 188 to 342 minutes while other items started their first steps, decides that dispatchable ready later steps of already-started items outrank unstarted items' first steps within the same priority class (D-SSD1) under the owner's total-landed-work preference, specifies transition-based store recording whenever a ready step is passed over (D-SSD2, D-SSD3), leaves two owner-only policy boundaries open (OQ-SSD1, OQ-SSD2), and names the follow-up build items."
-next: "Build Tasks s1 and s2 in started-item-step-dispatch-order-plan.md (no open-question wait); rule OQ-SSD1 (Task s3, started-item dispatch ordering) and OQ-SSD2 (optional Task s4, build-outage first-step throttling)."
+summary: "Explains from the planner code and the 2026-11-29 to 2026-11-30 store why ready build steps waited 188 to 342 minutes while other items started their first steps, decides that dispatchable ready later steps of already-started items outrank unstarted items' first steps within the same priority class (D-SSD1) under the owner's total-landed-work preference, specifies transition-based store recording whenever a ready step is passed over (D-SSD2, D-SSD3), settles the rank-inversion and build-outage boundaries as Option A designer's decisions under the open-question gate (OQ-SSD1, OQ-SSD2), and names the follow-up build slices (S1–S3)."
+next: "Build Tasks s1, s2, and s3 in started-item-step-dispatch-order-plan.md (all unblocked after OQ-SSD1 and OQ-SSD2 were pruned as Option A designer's decisions under the open-question gate; optional S4 is not built under OQ-SSD2 Option A)."
 depends-on:
   - ./landing-principles.md
   - ./momentum-principle.md
@@ -26,19 +26,25 @@ vantage:
 
 # Started-item step dispatch order and pass-over recording
 
-**Status:** 2026-12-02. Proposed; nothing specified here is built at `2127d3a570d1`
-(`rg -n 'ready-step-held|ready_step_holds|ReadyStepHeld' tools/` returns nothing). Decisions
-[`D-SSD1`](#D-SSD1) through [`D-SSD3`](#D-SSD3) in the [Decision Ledger](#decision-ledger) are
-**the designer's decisions, not owner rulings**, and the owner may overturn any of them
+**Status:** 2026-12-03. Decided, not built at `62bc99696b0b`
+(`rg -n 'ready-step-held|ready_step_holds|ReadyStepHold|readystephold' tools/` returns nothing on
+2026-12-03). Decisions [`D-SSD1`](#D-SSD1) through [`D-SSD3`](#D-SSD3) and pruned
+[`OQ-SSD1`](#OQ-SSD1)–[`OQ-SSD2`](#OQ-SSD2) (settled on 2026-12-02 as Option A under the
+[open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents))
+in the [Decision Ledger](#decision-ledger) are **the designer's decisions, not owner rulings**, and
+the owner may overturn any of them
 ([decision provenance review](../tillr/decision-provenance-review.md#6-how-this-stops-happening)).
 Companion build plan: [`started-item-step-dispatch-order-plan.md`](./started-item-step-dispatch-order-plan.md)
-(Tasks `s1`–`s2` wait on no open question; Tasks `s3`–`s4` wait on [`OQ-SSD1`](#OQ-SSD1) and
-[`OQ-SSD2`](#OQ-SSD2)).
+(Tasks `s1`–`s3` all wait on zero open questions; conditional `S4` is not built under
+[`OQ-SSD2`](#OQ-SSD2) Option A).
 
-**Needs your ruling:** [`OQ-SSD1`](#OQ-SSD1) and [`OQ-SSD2`](#OQ-SSD2).
+**Awaits your review:** the pruned open-question decisions [`OQ-SSD1`](#OQ-SSD1) and
+[`OQ-SSD2`](#OQ-SSD2) and designer's decisions [`D-SSD1`](#D-SSD1)–[`D-SSD3`](#D-SSD3) in the
+[Decision Ledger](#decision-ledger). The owner may overturn any of them.
 
 **Reads with:** [`started-item-step-dispatch-order-plan.md`](./started-item-step-dispatch-order-plan.md)
-(implementation plan: Tasks `s1`–`s2` ready, `s3`–`s4` question-gated),
+(implementation plan: Tasks `s1`–`s3` all unblocked after [`OQ-SSD1`](#OQ-SSD1) and
+[`OQ-SSD2`](#OQ-SSD2) Option A),
 [`landing-principles.md`](./landing-principles.md),
 [`momentum-principle.md`](./momentum-principle.md), and
 [`tillr-shared-path-serialization.md`](../reference/tillr-shared-path-serialization.md).
@@ -243,8 +249,8 @@ however, it is a **total-throughput optimization** for three concrete reasons:
   ordinary first steps; express ready later steps ahead of express first steps).
 - **Never stall on a held ready step:** if a started item's ready `work` step is path-held or
   waiting on a closed backend, skipping it for a disjoint unstarted item preserves parallelism.
-  (Whether to cap new `plan`/`classify` first steps when `build` itself is closed is a separate
-  WIP-vs-prewarming tradeoff left to [`OQ-SSD2`](#OQ-SSD2).)
+  (Under [`OQ-SSD2`](#OQ-SSD2) Option A — designer's decision, owner may overturn — dispatch stays
+  work-conserving and does not throttle `plan`/`classify` first steps during a `build` outage.)
 
 ### Ordering among multiple ready later steps
 
@@ -302,8 +308,8 @@ for items with a ready next step (`work.Ready == true`):
 
 | ID | Decision | Authority | Status |
 | :--- | :--- | :--- | :--- |
-| <a id="D-SSD1"></a>`D-SSD1` | **Started-item ready-step precedence within priority class.** Within the same priority class (ordinary with ordinary; express with express; trunk fixers and rewrites unchanged above both), `Plan` dispatches an already-started item's dispatchable ready later step ahead of any unstarted item's first step. Among ready later steps, order by remaining distance to landing (`verify`/evaluator before `work`), then `promoteBlockers`, `rank`, and `item_id`. Keep dispatch work-conserving: a ready later step held by `ReasonPathHeld`, `ReasonForkHeld`, or `ReasonBackendWindow` never stalls a disjoint unstarted item. | Designer's decision (subject to owner override; rank-inversion boundary gated by [`OQ-SSD1`](#OQ-SSD1)) | Proposed |
-| <a id="D-SSD2"></a>`D-SSD2` | **Transition-only store recording for ready-step pass-overs.** Persist `drain.ready-step-held` events and a `ready_step_holds` projection whenever a ready next step (`work.Ready == true`) resolves to `ActionHold` (covering `ReasonPathHeld` with `DeferredBy` and `ContendedPaths`, `ReasonAgentLimit`, `ReasonNoLane`, `ReasonWorktreeBound`, `ReasonForkHeld`, and `ReasonBackendWindow`), writing only when the hold begins or its `(reason, deferred_by)` changes and clearing when dispatched or no longer ready. | Designer's decision (observability; no policy tradeoff) | Proposed |
+| <a id="D-SSD1"></a>`D-SSD1` | **Started-item ready-step precedence within priority class.** Within the same priority class (ordinary with ordinary; express with express; trunk fixers and rewrites unchanged above both), `Plan` dispatches an already-started item's dispatchable ready later step ahead of any unstarted item's first step. Among ready later steps, order by remaining distance to landing (`verify`/evaluator before `work`), then `promoteBlockers`, `rank`, and `item_id`. Keep dispatch work-conserving: a ready later step held by `ReasonPathHeld`, `ReasonForkHeld`, or `ReasonBackendWindow` never stalls a disjoint unstarted item. | Designer's decision (subject to owner override; rank-inversion boundary settled as Option A in [`OQ-SSD1`](#OQ-SSD1)) | Accepted |
+| <a id="D-SSD2"></a>`D-SSD2` | **Transition-only store recording for ready-step pass-overs.** Persist `drain.ready-step-held` events and a `ready_step_holds` projection whenever a ready next step (`work.Ready == true`) resolves to `ActionHold` (covering `ReasonPathHeld` with `DeferredBy` and `ContendedPaths`, `ReasonAgentLimit`, `ReasonNoLane`, `ReasonWorktreeBound`, `ReasonForkHeld`, and `ReasonBackendWindow`), writing only when the hold begins or its `(reason, deferred_by)` changes and clearing when dispatched or no longer ready. | Designer's decision (observability; no policy tradeoff) | Accepted |
 | <a id="D-SSD3"></a>`D-SSD3` | **Surface recorded pass-overs in `tillr-drain why`, `tillr-view waiting`, and item history.** Read `ready_step_holds` and `drain.ready-step-held` in `tools/tillr-drain/drain/why.go`, `tools/tillr-view/waiting.go`, and `tools/tillr-view/item_history.go` so live and post-mortem inspections report the exact sequence of pass-over reasons and path holders without reconstructing historical planner state. | Designer's decision | Accepted |
 | <a id="OQ-SSD1"></a>[`OQ-SSD1`](#OQ-SSD1) | **Started-item ready later step outranks unstarted ordinary first step (Option A).** Within the ordinary class, any dispatchable ready later step outranks any unstarted ordinary first step regardless of rank; `express` remains the preemption mechanism for urgent new work. | Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard queue-scheduling engineering; owner may overturn) | Accepted |
 | <a id="OQ-SSD2"></a>[`OQ-SSD2`](#OQ-SSD2) | **Keep dispatch work-conserving when `build` backend window is closed (Option A).** Do not throttle independent `classify`/`plan` work during a `build` outage; rely on [`D-SSD1`](#D-SSD1) to drain ready `work` steps first once `build` reopens and [`D-SSD2`](#D-SSD2) to record `ReasonBackendWindow`. | Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — settled by the [momentum principle](./momentum-principle.md#what-this-forbids); owner may overturn) | Accepted |
@@ -316,5 +322,5 @@ for items with a ready next step (`work.Ready == true`):
 | :--- | :--- | :--- | :--- |
 | `S1` | Record transition-only ready-step pass-over holds in the store | Add `drain.ready-step-held` event registration in [`tools/tillr-drain/internal/storelog/events.go`](../../tools/tillr-drain/internal/storelog/events.go) and [`tools/tillr/eventcontract/contract.json`](../../tools/tillr/eventcontract/contract.json), register the `ready_step_holds` projection table via `store.RegisterDDL` in [`tools/tillr-drain/internal/storelog/schema.go`](../../tools/tillr-drain/internal/storelog/schema.go), and wire transition-based emission/clearing in `tools/tillr-drain/internal/readystephold/` called from [`tools/tillr-drain/drain/pass.go`](../../tools/tillr-drain/drain/pass.go) (`(*Loop).passMode` / `(*Loop).applyPlanRecorded`) for every `work.Ready == true` `ActionHold` (`ReasonPathHeld` with `DeferredBy` and `ContendedPaths`, `ReasonAgentLimit`, `ReasonNoLane`, `ReasonWorktreeBound`, `ReasonForkHeld`, `ReasonBackendWindow`), with tests verifying zero duplicate writes on unchanged consecutive passes and immediate clear on dispatch. | Nothing (Task `s1` in [`started-item-step-dispatch-order-plan.md`](./started-item-step-dispatch-order-plan.md)) |
 | `S2` | Surface ready-step pass-over holds in `tillr-drain why`, `tillr-view waiting`, and item history | Read `ready_step_holds` and `drain.ready-step-held` in [`tools/tillr-drain/drain/why.go`](../../tools/tillr-drain/drain/why.go), [`tools/tillr-view/waiting.go`](../../tools/tillr-view/waiting.go), and [`tools/tillr-view/item_history.go`](../../tools/tillr-view/item_history.go), showing current hold reason, path holder, contended files, and hold duration alongside historical pass-over transitions for an item. | `S1` (Task `s2` in [`started-item-step-dispatch-order-plan.md`](./started-item-step-dispatch-order-plan.md)) |
-| `S3` | Dispatch dispatchable ready later steps ahead of unstarted first steps within priority class | Implement [`D-SSD1`](#D-SSD1) in [`tools/tillr-drain/drain/plan.go`](../../tools/tillr-drain/drain/plan.go) and [`tools/tillr-drain/internal/dispatchorder/dispatchorder.go`](../../tools/tillr-drain/internal/dispatchorder/dispatchorder.go) so within the same priority class (`ordinary`, `express`), dispatchable ready later steps (`verify`/evaluator before `work`, then `promoteBlockers`, `rank`, `item_id`) are selected ahead of unstarted items' first steps while preserving work-conserving skip when a ready later step is held by `ReasonPathHeld`, `ReasonForkHeld`, or `ReasonBackendWindow`. Add planner unit and multi-pass loop tests covering contention, rank order, blocker promotion, and express isolation. | [`OQ-SSD1`](#OQ-SSD1) (Task `s3` in [`started-item-step-dispatch-order-plan.md`](./started-item-step-dispatch-order-plan.md)) |
-| `S4` *(conditional)* | Cap unstarted `classify`/`plan` first steps during `build` backend window closures | Only if the owner chooses Option B in [`OQ-SSD2`](#OQ-SSD2): bound newly started `classify`/`plan` dispatches when ready-for-build items held on `ReasonBackendWindow` exceed the configured WIP multiple of `ordinary_lanes`. | [`OQ-SSD2`](#OQ-SSD2) (Option B only; Task `s4` in [`started-item-step-dispatch-order-plan.md`](./started-item-step-dispatch-order-plan.md)) |
+| `S3` | Dispatch dispatchable ready later steps ahead of unstarted first steps within priority class | Implement [`D-SSD1`](#D-SSD1) and [`OQ-SSD1`](#OQ-SSD1) Option A in [`tools/tillr-drain/drain/plan.go`](../../tools/tillr-drain/drain/plan.go) and [`tools/tillr-drain/internal/dispatchorder/dispatchorder.go`](../../tools/tillr-drain/internal/dispatchorder/dispatchorder.go) so within the same priority class (`ordinary`, `express`), dispatchable ready later steps (`verify`/evaluator before `work`, then `promoteBlockers`, `rank`, `item_id`) are selected ahead of unstarted items' first steps while preserving work-conserving skip when a ready later step is held by `ReasonPathHeld`, `ReasonForkHeld`, or `ReasonBackendWindow`. Add planner unit and multi-pass loop tests covering contention, rank order, blocker promotion, and express isolation. | Nothing — [`OQ-SSD1`](#OQ-SSD1) settled as Option A (Task `s3` in [`started-item-step-dispatch-order-plan.md`](./started-item-step-dispatch-order-plan.md)) |
+| `S4` *(not built)* | Cap unstarted `classify`/`plan` first steps during `build` backend window closures | Not built under [`OQ-SSD2`](#OQ-SSD2) Option A (keep dispatch work-conserving during `build` backend window closures). Retained here only as a record of the Option B alternative if the owner overturns [`OQ-SSD2`](#OQ-SSD2). | Not scheduled (cancelled under [`OQ-SSD2`](#OQ-SSD2) Option A) |
