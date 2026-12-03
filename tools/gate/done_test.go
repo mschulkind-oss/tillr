@@ -132,6 +132,7 @@ func flagVal(call []string, flag string) string {
 }
 
 func TestDoneTwoPassesRunInOrderAndCleanTreePasses(t *testing.T) {
+	t.Parallel()
 	f := newDoneFixture(t)
 	code, out, errOut, calls := f.runDone(nil)
 	if code != 0 || len(calls) != 2 {
@@ -152,6 +153,7 @@ func TestDoneTwoPassesRunInOrderAndCleanTreePasses(t *testing.T) {
 }
 
 func TestDoneUncommittedChangesRefusedBeforeAnyCheck(t *testing.T) {
+	t.Parallel()
 	f := newDoneFixture(t)
 	if err := os.WriteFile(filepath.Join(f.repo, "file.txt"), []byte("edited\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -163,6 +165,7 @@ func TestDoneUncommittedChangesRefusedBeforeAnyCheck(t *testing.T) {
 }
 
 func TestDoneFailedCheckNamedWithLogAndHeavyStillRuns(t *testing.T) {
+	t.Parallel()
 	f := newDoneFixture(t)
 	code, out, errOut, calls := f.runDone(map[string]any{
 		"fast": map[string]any{"code": 1, "checks": [][]string{{"one", "pass"}, {"two", "fail"}}},
@@ -179,6 +182,7 @@ func TestDoneFailedCheckNamedWithLogAndHeavyStillRuns(t *testing.T) {
 }
 
 func TestDoneSkippedAndRememberedCountAsPassed(t *testing.T) {
+	t.Parallel()
 	f := newDoneFixture(t)
 	code, out, _, _ := f.runDone(map[string]any{
 		"heavy": map[string]any{"code": 0, "checks": [][]string{{"a", "skipped: no changed path is read"}, {"b", "remembered pass"}}},
@@ -189,6 +193,7 @@ func TestDoneSkippedAndRememberedCountAsPassed(t *testing.T) {
 }
 
 func TestDoneNoVerdictIsCouldNotJudgeAndStopsBeforeHeavy(t *testing.T) {
+	t.Parallel()
 	f := newDoneFixture(t)
 	for _, ans := range []map[string]any{
 		{"code": 4, "silent": true},
@@ -202,6 +207,7 @@ func TestDoneNoVerdictIsCouldNotJudgeAndStopsBeforeHeavy(t *testing.T) {
 }
 
 func TestDoneFastAndOnlyEachRunOnePass(t *testing.T) {
+	t.Parallel()
 	f := newDoneFixture(t)
 	code, _, _, calls := f.runDone(nil, "--fast")
 	if code != 0 || len(calls) != 1 || calls[0][1] != "--fast-tree" {
@@ -214,6 +220,7 @@ func TestDoneFastAndOnlyEachRunOnePass(t *testing.T) {
 }
 
 func TestDoneBaseIsSinceThenProvedRefWhenHeadDescends(t *testing.T) {
+	t.Parallel()
 	f := newDoneFixture(t)
 	f.git("update-ref", "refs/tillr/green", f.first)
 	_, _, _, calls := f.runDone(nil, "--fast")
