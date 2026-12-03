@@ -350,24 +350,6 @@
       "first_line": "planned_build_test.go:1127: verify brief missing plan piece placeholder \"{{event.NAME}}\":"
     },
     {
-      "selector": "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestPlannedWritePieceAlreadySatisfied/call-suspends",
-      "source": "trunk-proof",
-      "failed_on": "8f7ab433f6d950f7375f14733d914d98af138ef5",
-      "first_line": "planned_build_test.go:844: landed=1 mirror=\"\" verifies=1"
-    },
-    {
-      "selector": "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestPlannedWritePieceAlreadySatisfied/footer",
-      "source": "trunk-proof",
-      "failed_on": "8f7ab433f6d950f7375f14733d914d98af138ef5",
-      "first_line": "planned_build_test.go:844: landed=1 mirror=\"\" verifies=1"
-    },
-    {
-      "selector": "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestPlannedWritePieceAlreadySatisfied/uncommitted-changes-refused",
-      "source": "trunk-proof",
-      "failed_on": "8f7ab433f6d950f7375f14733d914d98af138ef5",
-      "first_line": "planned_build_test.go:839: rejected=0 mirror=\"\" verifies=1"
-    },
-    {
       "selector": "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestRaisingItemDispatchedAgainInPassAfterDefectLands",
       "source": "trunk-proof",
       "failed_on": "f860315267a720cc57c2a695f14603cc98877a79",
