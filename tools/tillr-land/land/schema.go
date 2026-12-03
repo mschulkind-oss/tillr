@@ -16,6 +16,10 @@ const (
 	// because they name the same fact: the row is what a reader queries, and the event is
 	// what a reader follows in stream order.
 	LandingKind = "land.landing"
+	// ReconciliationFaultKind is the structured reconciliation fault event emitted after
+	// startup landing recovery and during publication preflight when ReconcileSnapshot
+	// detects (or clears) contradictory tuples.
+	ReconciliationFaultKind = "land.reconciliation-fault"
 	// VerdictKind is the record `pass` consumes. It is gate's kind, not land's: land reads
 	// it from a file and never appends it, so it is deliberately not registered here —
 	// registering it would claim a transition land does not make, and would collide with
@@ -171,6 +175,9 @@ func init() {
 		panic(err)
 	}
 	if err := event.Register(FaultKind, "land"); err != nil {
+		panic(err)
+	}
+	if err := event.Register(ReconciliationFaultKind, "land"); err != nil {
 		panic(err)
 	}
 }

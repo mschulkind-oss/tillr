@@ -30,6 +30,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/postgatereview"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
+	"github.com/mschulkind-oss/tillr-drain/internal/statepartition"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-drain/restart"
 	"github.com/mschulkind-oss/tillr-drain/spend"
@@ -1377,6 +1378,11 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	if l.cfg.Store != "" && l.cfg.Root != "" {
 		if db, err := store.Open(ctx, l.cfg.Store, false); err == nil {
 			_, _ = candland.RecoverPublishingClaims(ctx, db, l.cfg.Root, l.cfg.Now())
+			if blast, recErr := statepartition.EvaluateAndRecord(ctx, db, "drain-startup", l.cfg.Now()); recErr != nil {
+				l.reportf("loop: startup reconciliation check failed: %v\n", recErr)
+			} else if blast.HasFaults() {
+				l.reportf("loop: startup reconciliation detected %d fault(s) (global_halt=%v)\n", len(blast.Faults), blast.GlobalHalt)
+			}
 			_ = db.Close()
 		}
 	}

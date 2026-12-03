@@ -22,6 +22,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/holdrelease"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/readystephold"
+	"github.com/mschulkind-oss/tillr-drain/internal/statepartition"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -3725,6 +3726,18 @@ func (l *Loop) pass(ctx context.Context, result *LoopResult) (string, error) {
 	return stop, err
 }
 
+func (l *Loop) reconcileBeforeAdmission(ctx context.Context, at time.Time) (statepartition.BlastRadius, error) {
+	if l.cfg.Store == "" {
+		return statepartition.BlastRadius{Quarantined: map[string]bool{}}, nil
+	}
+	s, err := store.Open(ctx, l.cfg.Store, false)
+	if err != nil {
+		return statepartition.BlastRadius{}, err
+	}
+	defer s.Close()
+	return statepartition.EvaluateAndRecord(ctx, s, "drain-pass", at)
+}
+
 func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, err error) {
 	defer func() {
 		if errors.Is(err, errRestartPending) {
@@ -4029,6 +4042,10 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 		}
 		l.releasedHoldsChecked = true
 	}
+	blast, err := l.reconcileBeforeAdmission(ctx, at)
+	if err != nil {
+		return "", err
+	}
 plans:
 	for i := 0; i < len(plans); i++ {
 		if err := l.timePassPhase("check_stop_requested", func() error { return l.checkStopRequested(ctx) }); err != nil {
@@ -4088,6 +4105,16 @@ plans:
 			if write := holdWriter(p, at); write != nil {
 				holdWrites = append(holdWrites, write)
 			}
+			continue
+		}
+		if (d.Action == ActionDispatch || d.Action == ActionRetry) && blast.HasFaults() && !blast.AllowsItem(d.ItemID) {
+			reason := blast.RefusalReason(d.ItemID)
+			l.reportf("loop: refusing admission for %s: %s\n", d.ItemID, reason)
+			d.Action = ActionHold
+			d.Reason = ReasonBlocked
+			d.RunRequest = nil
+			plans[i].decision = d
+			holds = append(holds, d)
 			continue
 		}
 		if (d.Action == ActionDispatch || d.Action == ActionRetry) && l.rollBlocksDispatch() {

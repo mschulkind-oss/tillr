@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/redcap"
+	"github.com/mschulkind-oss/tillr-drain/shadowpartition"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
@@ -72,6 +73,9 @@ const (
 	// ReasonRedCap means the candidate overlaps a red-capped trunk check past its
 	// configured landing or time bound and did not already prove that check green.
 	ReasonRedCap = redcap.Reason
+	// ReasonReconciliationFault means ReconcileSnapshot detected a contradictory tuple
+	// whose blast radius covers this item (or a shared-state global halt).
+	ReasonReconciliationFault = "reconciliation-fault"
 )
 
 // Reasons answers every refusal reason this utility can emit.
@@ -84,6 +88,7 @@ func Reasons() []string {
 		ReasonPatchRewind,
 		ReasonPatchAtHead,
 		ReasonRedCap,
+		ReasonReconciliationFault,
 		ReasonItemNotLandable,
 		ReasonTrunkRewritten,
 		ReasonAlreadyOnTrunk,
@@ -699,6 +704,7 @@ func prepareLanding(ctx context.Context, s *store.Store, t *Trunk, landing Landi
 	}
 	notLandable, markerRecorded := false, false
 	var claimedBefore string
+	var blast shadowpartition.BlastRadius
 	err := s.ReadTx(ctx, func(r *store.Reader) error {
 		var err error
 		if notLandable, err = itemNotLandable(r, req.ItemID); err != nil {
@@ -729,7 +735,11 @@ func prepareLanding(ctx context.Context, s *store.Store, t *Trunk, landing Landi
 		}
 		if req.ObservedTrunk != "" {
 			p.historyBefore, err = readHistory(r)
+			if err != nil {
+				return err
+			}
 		}
+		blast, err = shadowpartition.AssessSnapshot(r)
 		return err
 	})
 	if err != nil || p.stored != nil {
@@ -796,6 +806,14 @@ func prepareLanding(ctx context.Context, s *store.Store, t *Trunk, landing Landi
 	}
 	if notLandable {
 		p.landing.Result, p.landing.Reason = ResultRefused, ReasonItemNotLandable
+	}
+	if !p.recovered && p.landing.Landed() {
+		if err := recordReconciliationFaultEvent(ctx, s, "land-preflight", blast, req.At); err != nil {
+			return p, err
+		}
+		if !blast.AllowsItem(req.ItemID) {
+			p.landing.Result, p.landing.Reason = ResultRefused, ReasonReconciliationFault
+		}
 	}
 	if p.landing.Landed() && req.ObservedTrunk != "" {
 		p.observationRef, p.observationTip = req.BaseRef, trunkBefore

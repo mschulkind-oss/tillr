@@ -1,3 +1,5 @@
+AssessSnapshot
+BlastRadius
 BucketActive
 BucketHeld
 BucketInvalid
@@ -9,3 +11,6 @@ Diagnose
 Diagnostic
 Partition
 PartitionSnapshot
+ReconcileSnapshot
+ScopeItem
+ScopeShared

@@ -156,6 +156,7 @@
         "drain.quota-updated",
         "drain.read-face-timing",
         "drain.ready-step-held",
+        "drain.reconciliation-fault",
         "drain.red-cap",
         "drain.refusal",
         "drain.remote-roll-claimed",
@@ -296,7 +297,8 @@
       ],
       "kinds": [
         "land.fault",
-        "land.landing"
+        "land.landing",
+        "land.reconciliation-fault"
       ]
     },
     "tillr-run": {

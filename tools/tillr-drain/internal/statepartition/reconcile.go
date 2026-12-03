@@ -1,27 +1,42 @@
 package statepartition
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
+)
+
+// The scopes of a reconciliation fault (OQ-TSM3 Option B).
+const (
+	ScopeItem   = "item"
+	ScopeShared = "shared"
 )
 
 // The kinds of contradictory tuple.
 const (
-	FaultBlockedRunning       = "blocked-with-running-attempt"
-	FaultBlockedLeased        = "blocked-with-leased-checkout"
-	FaultLandedNoReceipt      = "landed-without-final-receipt"
-	FaultFinalReceiptOpen     = "final-receipt-on-open-item"
-	FaultHoldViolatedByRun    = "hold-violated-by-newer-attempt"
-	itemLanded                = "landed"
-	receiptLanded             = "landed"
-	receiptFinal              = "final"
-	stateBlocked, statePaused = "blocked", "paused"
+	FaultBlockedRunning              = "blocked-with-running-attempt"
+	FaultBlockedLeased               = "blocked-with-leased-checkout"
+	FaultLandedNoReceipt             = "landed-without-final-receipt"
+	FaultFinalReceiptOpen            = "final-receipt-on-open-item"
+	FaultHoldViolatedByRun           = "hold-violated-by-newer-attempt"
+	FaultCrossItemLeaseCollision     = "cross-item-lease-collision"
+	FaultTrunkProofContradiction     = "trunk-proof-contradiction"
+	FaultBackendClosureContradiction = "backend-closure-contradiction"
+	itemLanded                       = "landed"
+	receiptLanded                    = "landed"
+	receiptFinal                     = "final"
+	stateBlocked, statePaused        = "blocked", "paused"
 )
 
-// Fault is one contradictory tuple: what kind, of which item, why, and the rows that show it.
+// Fault is one contradictory tuple: what kind, its blast-radius scope, of which item(s),
+// why, and the rows that show it.
 type Fault struct {
 	Kind     string   `json:"kind"`
+	Scope    string   `json:"scope"`
 	ItemID   string   `json:"item_id"`
+	ItemIDs  []string `json:"item_ids,omitempty"`
 	Reason   string   `json:"reason"`
 	Evidence []string `json:"evidence"`
 }
@@ -66,32 +81,263 @@ func Reconcile(s Snapshot) []Fault {
 	for _, it := range s.Items {
 		if heldState(it.State) {
 			if ev := runs[it.ItemID]; len(ev) > 0 {
-				out = append(out, Fault{FaultBlockedRunning, it.ItemID, fmt.Sprintf("item is %s while an attempt is running", it.State), withItem(it.ItemID, ev)})
+				out = append(out, Fault{Kind: FaultBlockedRunning, Scope: ScopeItem, ItemID: it.ItemID, Reason: fmt.Sprintf("item is %s while an attempt is running", it.State), Evidence: withItem(it.ItemID, ev)})
 			}
 			if ev := leases[it.ItemID]; len(ev) > 0 {
-				out = append(out, Fault{FaultBlockedLeased, it.ItemID, fmt.Sprintf("item is %s while its checkout holds a live lease", it.State), withItem(it.ItemID, ev)})
+				out = append(out, Fault{Kind: FaultBlockedLeased, Scope: ScopeItem, ItemID: it.ItemID, Reason: fmt.Sprintf("item is %s while its checkout holds a live lease", it.State), Evidence: withItem(it.ItemID, ev)})
 			}
 		}
 		if it.State == itemLanded && len(final[it.ItemID]) == 0 {
-			out = append(out, Fault{FaultLandedNoReceipt, it.ItemID, "item is landed with no final landed receipt", []string{"items:" + it.ItemID}})
+			out = append(out, Fault{Kind: FaultLandedNoReceipt, Scope: ScopeItem, ItemID: it.ItemID, Reason: "item is landed with no final landed receipt", Evidence: []string{"items:" + it.ItemID}})
 		}
 		if openStates[it.State] && len(final[it.ItemID]) > 0 {
-			out = append(out, Fault{FaultFinalReceiptOpen, it.ItemID, fmt.Sprintf("item is %s but a final landed receipt exists", it.State), withItem(it.ItemID, final[it.ItemID])})
+			out = append(out, Fault{Kind: FaultFinalReceiptOpen, Scope: ScopeItem, ItemID: it.ItemID, Reason: fmt.Sprintf("item is %s but a final landed receipt exists", it.State), Evidence: withItem(it.ItemID, final[it.ItemID])})
 		}
 	}
 	for _, h := range s.Holds {
 		if newest[h.ItemID] > h.AfterAttempt {
-			out = append(out, Fault{FaultHoldViolatedByRun, h.ItemID, fmt.Sprintf("hold releases after attempt %d but attempt %d is running", h.AfterAttempt, newest[h.ItemID]),
-				[]string{"holds:" + h.HoldID, fmt.Sprintf("node_runs:%s/%d", h.ItemID, newest[h.ItemID])}})
+			out = append(out, Fault{Kind: FaultHoldViolatedByRun, Scope: ScopeItem, ItemID: h.ItemID, Reason: fmt.Sprintf("hold releases after attempt %d but attempt %d is running", h.AfterAttempt, newest[h.ItemID]),
+				Evidence: []string{"holds:" + h.HoldID, fmt.Sprintf("node_runs:%s/%d", h.ItemID, newest[h.ItemID])}})
 		}
 	}
+
+	// Shared-state checks: cross-item lease collisions, Trunk proof, and Backend closure.
+	runningByLane := map[string][]Run{}
+	for _, r := range s.Runs {
+		if r.LaneID != "" {
+			runningByLane[r.LaneID] = append(runningByLane[r.LaneID], r)
+		}
+	}
+	for laneID, laneRuns := range runningByLane {
+		if len(laneRuns) > 1 {
+			ev := []string{"lanes:" + laneID}
+			var items []string
+			for _, r := range laneRuns {
+				ev = append(ev, "runs:"+r.RunID)
+				if r.ItemID != "" {
+					items = append(items, r.ItemID)
+				}
+			}
+			out = append(out, Fault{
+				Kind:     FaultCrossItemLeaseCollision,
+				Scope:    ScopeShared,
+				ItemIDs:  sortedUnique(items...),
+				Reason:   fmt.Sprintf("lane %s has %d running runs concurrently", laneID, len(laneRuns)),
+				Evidence: ev,
+			})
+		}
+	}
+	lanesByRun := map[string][]string{}
+	for _, c := range s.Checkouts {
+		if c.RunID != "" {
+			lanesByRun[c.RunID] = append(lanesByRun[c.RunID], c.LaneID)
+		}
+		if c.LaneID != "" && c.RunID != "" {
+			for _, r := range runningByLane[c.LaneID] {
+				if r.RunID != c.RunID {
+					out = append(out, Fault{
+						Kind:     FaultCrossItemLeaseCollision,
+						Scope:    ScopeShared,
+						ItemIDs:  sortedUnique(c.ItemID, r.ItemID),
+						Reason:   fmt.Sprintf("lane %s is leased to run %s while run %s is running on it", c.LaneID, c.RunID, r.RunID),
+						Evidence: []string{"lanes:" + c.LaneID, "runs:" + c.RunID, "runs:" + r.RunID},
+					})
+				}
+			}
+		}
+	}
+	runItems := map[string]string{}
+	for _, r := range s.Runs {
+		if r.ItemID != "" {
+			runItems[r.RunID] = r.ItemID
+		}
+	}
+	for _, c := range s.Checkouts {
+		if c.ItemID != "" {
+			runItems[c.RunID] = c.ItemID
+		}
+	}
+	for runID, laneIDs := range lanesByRun {
+		if len(laneIDs) > 1 {
+			ev := []string{"runs:" + runID}
+			for _, lid := range laneIDs {
+				ev = append(ev, "lanes:"+lid)
+			}
+			out = append(out, Fault{
+				Kind:     FaultCrossItemLeaseCollision,
+				Scope:    ScopeShared,
+				ItemIDs:  sortedUnique(runItems[runID]),
+				Reason:   fmt.Sprintf("run %s holds %d leased lanes concurrently", runID, len(laneIDs)),
+				Evidence: ev,
+			})
+		}
+	}
+
+	validTrunkProofStates := map[string]bool{"unproved": true, "proving": true, "proved": true, "failed": true}
+	for _, tp := range s.TrunkProofs {
+		if tp.TrunkSHA == "" || !validTrunkProofStates[tp.State] || tp.ProofEpoch < 1 {
+			out = append(out, Fault{
+				Kind:     FaultTrunkProofContradiction,
+				Scope:    ScopeShared,
+				Reason:   fmt.Sprintf("trunk_proofs row %q has invalid state %q or proof_epoch %d", tp.TrunkSHA, tp.State, tp.ProofEpoch),
+				Evidence: []string{"trunk_proofs:" + tp.TrunkSHA},
+			})
+		}
+	}
+
+	validBackendClosureStates := map[string]bool{"open": true, "closed": true}
+	for _, bw := range s.BackendWindows {
+		if bw.Backend == "" || !validBackendClosureStates[bw.ClosureState] || bw.WindowGen < 1 || (bw.ClosureState == "closed" && bw.ResetAt <= 0) {
+			out = append(out, Fault{
+				Kind:     FaultBackendClosureContradiction,
+				Scope:    ScopeShared,
+				Reason:   fmt.Sprintf("backend_windows row %q has invalid closure_state %q, window_gen %d, or reset_at %d", bw.Backend, bw.ClosureState, bw.WindowGen, bw.ResetAt),
+				Evidence: []string{"backend_windows:" + bw.Backend},
+			})
+		}
+	}
+
 	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Scope != out[j].Scope {
+			return out[i].Scope < out[j].Scope
+		}
 		if out[i].ItemID != out[j].ItemID {
 			return out[i].ItemID < out[j].ItemID
 		}
-		return out[i].Kind < out[j].Kind
+		if out[i].Kind != out[j].Kind {
+			return out[i].Kind < out[j].Kind
+		}
+		return out[i].Reason < out[j].Reason
 	})
 	return out
+}
+
+func sortedUnique(ids ...string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, id := range ids {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// BlastRadius is the OQ-TSM3 Option B fault isolation classification of a snapshot:
+// shared-state faults halt all admission and publication globally, while per-item faults
+// quarantine only the faulty item and its dependent subgraph.
+type BlastRadius struct {
+	Faults      []Fault         `json:"faults"`
+	GlobalHalt  bool            `json:"global_halt"`
+	Quarantined map[string]bool `json:"quarantined"`
+}
+
+// HasFaults reports whether any reconciliation faults were detected.
+func (b BlastRadius) HasFaults() bool { return len(b.Faults) > 0 }
+
+// AllowsItem reports whether new admission or publication for itemID is allowed.
+func (b BlastRadius) AllowsItem(itemID string) bool {
+	if b.GlobalHalt {
+		return false
+	}
+	return !b.Quarantined[itemID]
+}
+
+// QuarantinedItems returns the sorted list of quarantined item IDs.
+func (b BlastRadius) QuarantinedItems() []string {
+	out := make([]string, 0, len(b.Quarantined))
+	for id, ok := range b.Quarantined {
+		if ok {
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// RefusalReason returns a human-readable refusal explanation when itemID is disallowed, or "".
+func (b BlastRadius) RefusalReason(itemID string) string {
+	if b.AllowsItem(itemID) {
+		return ""
+	}
+	var kinds []string
+	for _, f := range b.Faults {
+		if b.GlobalHalt && f.Scope == ScopeShared {
+			kinds = append(kinds, fmt.Sprintf("%s (%s)", f.Kind, f.Reason))
+		} else if f.ItemID == itemID {
+			kinds = append(kinds, fmt.Sprintf("%s (%s)", f.Kind, f.Reason))
+		}
+	}
+	if len(kinds) == 0 && b.Quarantined[itemID] {
+		return fmt.Sprintf("item %s is quarantined as part of a faulty dependency subgraph", itemID)
+	}
+	if b.GlobalHalt {
+		return "global reconciliation halt: " + strings.Join(kinds, "; ")
+	}
+	return "reconciliation quarantine: " + strings.Join(kinds, "; ")
+}
+
+// Digest identifies the faults of b, so an unchanged fault set is recorded once.
+func (b BlastRadius) Digest() string {
+	raw, _ := json.Marshal(b.Faults)
+	return fmt.Sprintf("%x", sha256.Sum256(raw))
+}
+
+// AssessBlastRadius evaluates Reconcile(s) and computes the OQ-TSM3 Option B blast radius.
+func AssessBlastRadius(s Snapshot) BlastRadius {
+	faults := Reconcile(s)
+	b := BlastRadius{
+		Faults:      faults,
+		Quarantined: map[string]bool{},
+	}
+	for _, f := range faults {
+		if f.Scope == ScopeShared {
+			b.GlobalHalt = true
+		}
+		if f.Kind == FaultFinalReceiptOpen {
+			// An item reopened/continued after an earlier landing, or continuing after a
+			// design/plan landing, carries FaultFinalReceiptOpen; allow admission and
+			// publication while refusing genuine cross-table contradictions.
+			continue
+		}
+		if f.ItemID != "" {
+			b.Quarantined[f.ItemID] = true
+		}
+		for _, id := range f.ItemIDs {
+			if id != "" {
+				b.Quarantined[id] = true
+			}
+		}
+	}
+	if len(b.Quarantined) > 0 && len(s.Blockers) > 0 {
+		for changed := true; changed; {
+			changed = false
+			for itemID, blockers := range s.Blockers {
+				if b.Quarantined[itemID] {
+					continue
+				}
+				for _, by := range blockers {
+					if b.Quarantined[by] {
+						b.Quarantined[itemID] = true
+						changed = true
+						break
+					}
+				}
+			}
+		}
+	}
+	return b
+}
+
+// AssessSnapshot reads one snapshot through r and computes its BlastRadius without mutating rows.
+func AssessSnapshot(r Reader) (BlastRadius, error) {
+	s, err := ReadSnapshot(r)
+	if err != nil {
+		return BlastRadius{}, err
+	}
+	return AssessBlastRadius(s), nil
 }
 
 func withItem(id string, evidence []string) []string {

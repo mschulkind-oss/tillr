@@ -16,11 +16,19 @@ import (
 // A recording with no faults says the earlier mismatch cleared.
 const MismatchKind = "drain.state-partition-mismatch"
 
+// ReconciliationFaultKind is the structured reconciliation fault event recorded before
+// admitting new runs and after startup landing recovery when ReconcileSnapshot detects
+// (or clears) contradictory tuples.
+const ReconciliationFaultKind = "drain.reconciliation-fault"
+
 // ShadowInterval is the least time between two shadow evaluations of one store by Observe.
 const ShadowInterval = 15 * time.Second
 
 func init() {
 	if err := event.Register(MismatchKind, "drain"); err != nil {
+		panic(err)
+	}
+	if err := event.Register(ReconciliationFaultKind, "drain"); err != nil {
 		panic(err)
 	}
 }
@@ -108,4 +116,60 @@ func Observe(ctx context.Context, storePath string, now time.Time) error {
 		_, err := tx.Append(event.Event{Kind: MismatchKind, ObjectType: "queue", Payload: body, At: now.UTC()})
 		return err
 	})
+}
+
+// ReconciliationEventPayload is the structured payload emitted for ReconciliationFaultKind.
+type ReconciliationEventPayload struct {
+	Source           string   `json:"source"`
+	Faults           []Fault  `json:"faults"`
+	GlobalHalt       bool     `json:"global_halt"`
+	QuarantinedItems []string `json:"quarantined_items"`
+	Digest           string   `json:"digest"`
+}
+
+// EvaluateAndRecord evaluates ReconcileSnapshot (via AssessSnapshot) in a read transaction,
+// emits a structured ReconciliationFaultKind event when the fault set changes (or clears),
+// and never mutates any state rows or kills live workers.
+func EvaluateAndRecord(ctx context.Context, s *store.Store, source string, now time.Time) (BlastRadius, error) {
+	if s == nil {
+		return BlastRadius{Quarantined: map[string]bool{}}, nil
+	}
+	var blast BlastRadius
+	var previous string
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		blast, err = AssessSnapshot(r)
+		if err != nil {
+			return err
+		}
+		_ = r.QueryRow(`SELECT coalesce(json_extract(payload,'$.digest'),'') FROM events WHERE kind=? ORDER BY seq DESC LIMIT 1`, ReconciliationFaultKind).Scan(&previous)
+		return nil
+	}); err != nil {
+		return BlastRadius{}, err
+	}
+	digest := blast.Digest()
+	if digest == previous || (previous == "" && !blast.HasFaults()) {
+		return blast, nil
+	}
+	faults := blast.Faults
+	if faults == nil {
+		faults = []Fault{}
+	}
+	body, err := json.Marshal(ReconciliationEventPayload{
+		Source:           source,
+		Faults:           faults,
+		GlobalHalt:       blast.GlobalHalt,
+		QuarantinedItems: blast.QuarantinedItems(),
+		Digest:           digest,
+	})
+	if err != nil {
+		return blast, err
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Append(event.Event{Kind: ReconciliationFaultKind, ObjectType: "queue", Payload: body, At: now.UTC()})
+		return err
+	}); err != nil {
+		return blast, err
+	}
+	return blast, nil
 }

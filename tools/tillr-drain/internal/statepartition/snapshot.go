@@ -15,7 +15,7 @@ type Reader interface {
 
 // Run is a runs row that is running now.
 type Run struct {
-	RunID, ItemID string
+	RunID, ItemID, LaneID string
 }
 
 // Attempt is a node_runs row whose outcome is running.
@@ -50,17 +50,34 @@ type Item struct {
 	ItemID, State string
 }
 
+// TrunkProof is a trunk_proofs row.
+type TrunkProof struct {
+	TrunkSHA   string
+	ProofEpoch int64
+	State      string
+}
+
+// BackendWindow is a backend_windows row.
+type BackendWindow struct {
+	Backend      string
+	ClosureState string
+	WindowGen    int64
+	ResetAt      int64
+}
+
 // Snapshot is everything the reconciler and the partition read, taken in one transaction.
 type Snapshot struct {
-	Items         []Item
-	Runs          []Run
-	Attempts      []Attempt
-	Checkouts     []Checkout
-	Receipts      []Receipt
-	Claims        map[string]string // landing_claims: item id to run id
-	Holds         []Hold
-	Blockers      map[string][]string // item id to the items it waits on
-	BlockerStates map[string]string   // optional state lookup for blockers outside Items
+	Items          []Item
+	Runs           []Run
+	Attempts       []Attempt
+	Checkouts      []Checkout
+	Receipts       []Receipt
+	Claims         map[string]string // landing_claims: item id to run id
+	Holds          []Hold
+	Blockers       map[string][]string // item id to the items it waits on
+	BlockerStates  map[string]string   // optional state lookup for blockers outside Items
+	TrunkProofs    []TrunkProof
+	BackendWindows []BackendWindow
 }
 
 func tables(r Reader) (map[string]bool, error) {
@@ -120,14 +137,14 @@ func ReadSnapshot(r Reader) (Snapshot, error) {
 	}
 	runItem := map[string]string{}
 	if have["runs"] {
-		if err := each(`SELECT run_id, coalesce(item_id,''), state FROM runs`, func(rows *sql.Rows) error {
-			var id, item, state string
-			if err := rows.Scan(&id, &item, &state); err != nil {
+		if err := each(`SELECT run_id, coalesce(item_id,''), coalesce(lane_id,''), state FROM runs`, func(rows *sql.Rows) error {
+			var id, item, laneID, state string
+			if err := rows.Scan(&id, &item, &laneID, &state); err != nil {
 				return err
 			}
 			runItem[id] = item
 			if state == "running" {
-				s.Runs = append(s.Runs, Run{RunID: id, ItemID: item})
+				s.Runs = append(s.Runs, Run{RunID: id, ItemID: item, LaneID: laneID})
 			}
 			return nil
 		}); err != nil {
@@ -248,6 +265,42 @@ func ReadSnapshot(r Reader) (Snapshot, error) {
 			return Snapshot{}, err
 		}
 	}
+	if have["trunk_proofs"] {
+		if err := each(`SELECT coalesce(trunk_sha,''), proof_epoch, coalesce(state,'') FROM trunk_proofs ORDER BY trunk_sha`, func(rows *sql.Rows) error {
+			var tp TrunkProof
+			err := rows.Scan(&tp.TrunkSHA, &tp.ProofEpoch, &tp.State)
+			s.TrunkProofs = append(s.TrunkProofs, tp)
+			return err
+		}); err != nil {
+			return Snapshot{}, err
+		}
+	}
+	if have["backend_windows"] {
+		hasClosure, err := hasColumn(r, "backend_windows", "closure_state")
+		if err != nil {
+			return Snapshot{}, err
+		}
+		hasGen, err := hasColumn(r, "backend_windows", "window_gen")
+		if err != nil {
+			return Snapshot{}, err
+		}
+		closureExpr := `'closed'`
+		if hasClosure {
+			closureExpr = `coalesce(closure_state,'')`
+		}
+		genExpr := `1`
+		if hasGen {
+			genExpr = `window_gen`
+		}
+		if err := each(`SELECT coalesce(backend,''), `+closureExpr+`, `+genExpr+`, reset_at FROM backend_windows ORDER BY backend`, func(rows *sql.Rows) error {
+			var bw BackendWindow
+			err := rows.Scan(&bw.Backend, &bw.ClosureState, &bw.WindowGen, &bw.ResetAt)
+			s.BackendWindows = append(s.BackendWindows, bw)
+			return err
+		}); err != nil {
+			return Snapshot{}, err
+		}
+	}
 	return s, nil
 }
 
@@ -299,13 +352,13 @@ func ReadSnapshotForItems(r Reader, itemIDs []string) (Snapshot, error) {
 	}
 	runItem := map[string]string{}
 	if have["runs"] {
-		if err := each(`SELECT run_id, coalesce(item_id,''), state FROM runs WHERE item_id IN (`+ph+`) AND state = 'running'`, func(rows *sql.Rows) error {
-			var id, item, state string
-			if err := rows.Scan(&id, &item, &state); err != nil {
+		if err := each(`SELECT run_id, coalesce(item_id,''), coalesce(lane_id,''), state FROM runs WHERE item_id IN (`+ph+`) AND state = 'running'`, func(rows *sql.Rows) error {
+			var id, item, laneID, state string
+			if err := rows.Scan(&id, &item, &laneID, &state); err != nil {
 				return err
 			}
 			runItem[id] = item
-			s.Runs = append(s.Runs, Run{RunID: id, ItemID: item})
+			s.Runs = append(s.Runs, Run{RunID: id, ItemID: item, LaneID: laneID})
 			return nil
 		}, itemArgs...); err != nil {
 			return Snapshot{}, err

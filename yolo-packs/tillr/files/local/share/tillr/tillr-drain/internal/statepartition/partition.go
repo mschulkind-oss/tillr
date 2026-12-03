@@ -50,8 +50,17 @@ func PartitionOf(s Snapshot) Partition {
 	faults := Reconcile(s)
 	bad := map[string]Fault{}
 	for _, f := range faults {
-		if _, ok := bad[f.ItemID]; !ok {
-			bad[f.ItemID] = f
+		if f.ItemID != "" {
+			if _, ok := bad[f.ItemID]; !ok {
+				bad[f.ItemID] = f
+			}
+		}
+		for _, id := range f.ItemIDs {
+			if id != "" {
+				if _, ok := bad[id]; !ok {
+					bad[id] = f
+				}
+			}
 		}
 	}
 	state := map[string]string{}
@@ -83,7 +92,11 @@ func PartitionOf(s Snapshot) Partition {
 		}
 		switch f, flagged := bad[it.ItemID]; {
 		case flagged:
-			place(BucketInvalid, f.Kind, f.Evidence[1:]...)
+			ev := f.Evidence
+			if len(ev) > 0 && ev[0] == "items:"+it.ItemID {
+				ev = ev[1:]
+			}
+			place(BucketInvalid, f.Kind, ev...)
 		case terminalStates[it.State]:
 			place(BucketTerminal, "item state "+it.State)
 		case len(running[it.ItemID]) > 0:

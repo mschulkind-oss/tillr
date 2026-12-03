@@ -3,9 +3,12 @@ package land
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/shadowpartition"
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/statemachine"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -303,7 +306,66 @@ func RecoverPublishingClaims(ctx context.Context, s *store.Store, t *Trunk, at t
 			return report, err
 		}
 	}
+	if err := evaluateReconciliationAfterRecovery(ctx, s, at); err != nil {
+		return report, err
+	}
 	return report, nil
+}
+
+func evaluateReconciliationAfterRecovery(ctx context.Context, s *store.Store, at time.Time) error {
+	var blast shadowpartition.BlastRadius
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		blast, err = shadowpartition.AssessSnapshot(r)
+		return err
+	}); err != nil {
+		return err
+	}
+	return recordReconciliationFaultEvent(ctx, s, "land-startup-recovery", blast, at)
+}
+
+func recordReconciliationFaultEvent(ctx context.Context, s *store.Store, source string, blast shadowpartition.BlastRadius, at time.Time) error {
+	if s == nil {
+		return nil
+	}
+	digest := blast.Digest()
+	var previous string
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		_ = r.QueryRow(`SELECT coalesce(json_extract(payload,'$.digest'),'') FROM events WHERE kind=? ORDER BY seq DESC LIMIT 1`, ReconciliationFaultKind).Scan(&previous)
+		return nil
+	}); err != nil {
+		return err
+	}
+	if digest == previous || (previous == "" && !blast.HasFaults()) {
+		return nil
+	}
+	faults := blast.Faults
+	if faults == nil {
+		faults = []shadowpartition.Fault{}
+	}
+	if at.IsZero() {
+		at = time.Now().UTC()
+	}
+	body, err := json.Marshal(struct {
+		Source           string                  `json:"source"`
+		Faults           []shadowpartition.Fault `json:"faults"`
+		GlobalHalt       bool                    `json:"global_halt"`
+		QuarantinedItems []string                `json:"quarantined_items"`
+		Digest           string                  `json:"digest"`
+	}{
+		Source:           source,
+		Faults:           faults,
+		GlobalHalt:       blast.GlobalHalt,
+		QuarantinedItems: blast.QuarantinedItems(),
+		Digest:           digest,
+	})
+	if err != nil {
+		return err
+	}
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Append(event.Event{Kind: ReconciliationFaultKind, ObjectType: "queue", Payload: body, At: at.UTC()})
+		return err
+	})
 }
 
 func settleCandidateOnRecoveryTx(tx *store.Tx, itemID, kind, to string, at time.Time) error {

@@ -2,12 +2,12 @@ package statepartition
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 	"time"
 
 	_ "github.com/mschulkind-oss/tillr-item/item"
-	_ "github.com/mschulkind-oss/tillr-land/land"
 	_ "github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -22,7 +22,12 @@ func newStore(t *testing.T, stmts ...string) string {
 	}
 	defer s.Close()
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-		stmts = append([]string{"CREATE TABLE IF NOT EXISTS node_runs (item_id TEXT NOT NULL, attempt INTEGER NOT NULL, node_id TEXT NOT NULL, run_id TEXT NOT NULL UNIQUE, outcome TEXT NOT NULL, PRIMARY KEY(item_id,attempt,node_id))"}, stmts...)
+		stmts = append([]string{
+			"CREATE TABLE IF NOT EXISTS node_runs (item_id TEXT NOT NULL, attempt INTEGER NOT NULL, node_id TEXT NOT NULL, run_id TEXT NOT NULL UNIQUE, outcome TEXT NOT NULL, PRIMARY KEY(item_id,attempt,node_id))",
+			"CREATE TABLE IF NOT EXISTS landings (landing_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, run_id TEXT NOT NULL, verdict_id TEXT NOT NULL, result TEXT NOT NULL, base_sha TEXT NOT NULL, head_sha TEXT NOT NULL, trunk_before TEXT NOT NULL, trunk_after TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'final')",
+			"CREATE TABLE IF NOT EXISTS backend_windows (backend TEXT PRIMARY KEY, kind TEXT NOT NULL, fraction REAL NOT NULL, status TEXT NOT NULL, reset_at INTEGER NOT NULL, run_id TEXT NOT NULL, closure_state TEXT NOT NULL DEFAULT 'closed', window_gen INTEGER NOT NULL DEFAULT 1)",
+			"CREATE TABLE IF NOT EXISTS trunk_proofs (trunk_sha TEXT PRIMARY KEY, proof_epoch INTEGER NOT NULL DEFAULT 1, state TEXT NOT NULL DEFAULT 'unproved', updated_at INTEGER NOT NULL DEFAULT 0)",
+		}, stmts...)
 		for _, q := range stmts {
 			if _, err := tx.Exec(q); err != nil {
 				return err
@@ -220,4 +225,171 @@ func TestObserveRecordsAMismatchOnceAndLeavesItemsAlone(t *testing.T) {
 			t.Fatalf("state = %q, err %v", state, err)
 		}
 	})
+}
+
+func TestReconcileDetectsSharedStateContradictions(t *testing.T) {
+	t.Parallel()
+	t.Run("cross-item-lease-collision", func(t *testing.T) {
+		t.Parallel()
+		path := newStore(t,
+			item("item-a", "in-queue"), run("r1", "item-a", "l1", "running"),
+			item("item-b", "in-queue"), run("r2", "item-b", "l1", "running"),
+			lane("l1", "r1", "99"),
+		)
+		read(t, path, func(r *store.Reader) {
+			blast, err := AssessSnapshot(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !blast.GlobalHalt {
+				t.Fatalf("expected GlobalHalt on cross-item lease collision, got %+v", blast)
+			}
+			found := false
+			for _, f := range blast.Faults {
+				if f.Kind == FaultCrossItemLeaseCollision && f.Scope == ScopeShared {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("expected FaultCrossItemLeaseCollision with ScopeShared, got %+v", blast.Faults)
+			}
+		})
+	})
+
+	t.Run("trunk-proof-contradiction", func(t *testing.T) {
+		t.Parallel()
+		path := newStore(t,
+			item("item-ok", "in-queue"),
+			`INSERT INTO trunk_proofs (trunk_sha, proof_epoch, state, updated_at) VALUES ('deadbeef', 0, 'corrupt', 1)`,
+		)
+		read(t, path, func(r *store.Reader) {
+			blast, err := AssessSnapshot(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !blast.GlobalHalt || blast.AllowsItem("item-ok") {
+				t.Fatalf("expected GlobalHalt on trunk_proofs contradiction, got %+v", blast)
+			}
+			if len(blast.Faults) != 1 || blast.Faults[0].Kind != FaultTrunkProofContradiction || blast.Faults[0].Scope != ScopeShared {
+				t.Fatalf("faults = %+v", blast.Faults)
+			}
+		})
+	})
+
+	t.Run("backend-closure-contradiction", func(t *testing.T) {
+		t.Parallel()
+		path := newStore(t,
+			item("item-ok", "in-queue"),
+			`INSERT INTO backend_windows (backend, kind, fraction, status, reset_at, run_id, closure_state, window_gen) VALUES ('pi', 'five_hour', 1.0, 'rejected', 0, 'r1', 'closed', 1)`,
+		)
+		read(t, path, func(r *store.Reader) {
+			blast, err := AssessSnapshot(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !blast.GlobalHalt || blast.AllowsItem("item-ok") {
+				t.Fatalf("expected GlobalHalt on backend_windows contradiction, got %+v", blast)
+			}
+			if len(blast.Faults) != 1 || blast.Faults[0].Kind != FaultBackendClosureContradiction || blast.Faults[0].Scope != ScopeShared {
+				t.Fatalf("faults = %+v", blast.Faults)
+			}
+		})
+	})
+}
+
+func TestAssessBlastRadiusOQTSM3(t *testing.T) {
+	t.Parallel()
+	path := newStore(t,
+		item("bad", "blocked"), run("r1", "bad", "l1", "running"),
+		item("dep", "in-queue"), `INSERT INTO item_edges (item_id, blocked_by) VALUES ('dep', 'bad')`,
+		item("ok", "in-queue"),
+	)
+	read(t, path, func(r *store.Reader) {
+		blast, err := AssessSnapshot(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if blast.GlobalHalt {
+			t.Fatalf("per-item contradiction must not trigger GlobalHalt: %+v", blast)
+		}
+		if blast.AllowsItem("bad") {
+			t.Fatalf("faulty item 'bad' must be quarantined")
+		}
+		if blast.AllowsItem("dep") {
+			t.Fatalf("dependent item 'dep' in faulty subgraph must be quarantined")
+		}
+		if !blast.AllowsItem("ok") {
+			t.Fatalf("independent item 'ok' must be allowed under OQ-TSM3 Option B")
+		}
+	})
+}
+
+func TestEvaluateAndRecordEmitsStructuredEventAndClearsWithoutMutation(t *testing.T) {
+	t.Parallel()
+	path := newStore(t,
+		item("bad", "blocked"), run("r1", "bad", "l1", "running"),
+		item("ok", "in-queue"),
+	)
+	ctx := context.Background()
+	s, err := store.Open(ctx, path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	blast, err := EvaluateAndRecord(ctx, s, "test-source", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !blast.HasFaults() || blast.GlobalHalt || blast.AllowsItem("bad") || !blast.AllowsItem("ok") {
+		t.Fatalf("unexpected blast radius: %+v", blast)
+	}
+	// Repeat evaluation with identical faults must not append a duplicate event.
+	if _, err := EvaluateAndRecord(ctx, s, "test-source", now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	var raw string
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind=?`, ReconciliationFaultKind).Scan(&count); err != nil {
+			return err
+		}
+		return r.QueryRow(`SELECT payload FROM events WHERE kind=? ORDER BY seq DESC LIMIT 1`, ReconciliationFaultKind).Scan(&raw)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("reconciliation event count = %d, want 1", count)
+	}
+	var payload ReconciliationEventPayload
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Source != "test-source" || payload.GlobalHalt || len(payload.Faults) != 1 || len(payload.QuarantinedItems) != 1 || payload.QuarantinedItems[0] != "bad" {
+		t.Fatalf("unexpected payload: %+v", payload)
+	}
+
+	// Clear the contradiction and verify EvaluateAndRecord emits a cleared event.
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE runs SET state='done' WHERE run_id='r1'`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	blast2, err := EvaluateAndRecord(ctx, s, "test-source", now.Add(2*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if blast2.HasFaults() || !blast2.AllowsItem("bad") {
+		t.Fatalf("expected cleared blast radius, got %+v", blast2)
+	}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT count(*) FROM events WHERE kind=?`, ReconciliationFaultKind).Scan(&count)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 {
+		t.Fatalf("reconciliation event count after clear = %d, want 2", count)
+	}
 }

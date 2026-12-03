@@ -18,8 +18,17 @@ type Placement = statepartition.Placement
 // Fault is one impossible cross-table tuple flagged by the reconciler.
 type Fault = statepartition.Fault
 
+// BlastRadius is the OQ-TSM3 Option B fault isolation classification of a snapshot.
+type BlastRadius = statepartition.BlastRadius
+
 // Reader is the read side of one store read transaction.
 type Reader = statepartition.Reader
+
+// Fault scopes for OQ-TSM3 Option B blast-radius enforcement.
+const (
+	ScopeItem   = statepartition.ScopeItem
+	ScopeShared = statepartition.ScopeShared
+)
 
 // Status buckets in precedence order.
 const (
@@ -32,8 +41,14 @@ const (
 	BucketInvalid  = statepartition.BucketInvalid
 )
 
+// AssessSnapshot reads one snapshot through r and computes its BlastRadius without mutating rows.
+func AssessSnapshot(r Reader) (BlastRadius, error) { return statepartition.AssessSnapshot(r) }
+
 // Diagnose reads one snapshot through r and answers its diagnostic without writing.
 func Diagnose(r Reader, source string) (Diagnostic, error) { return statepartition.Diagnose(r, source) }
 
 // PartitionSnapshot reads one snapshot through r and places every item in it.
 func PartitionSnapshot(r Reader) (Partition, error) { return statepartition.PartitionSnapshot(r) }
+
+// ReconcileSnapshot reads one snapshot through r and answers its contradictory tuples.
+func ReconcileSnapshot(r Reader) ([]Fault, error) { return statepartition.ReconcileSnapshot(r) }
