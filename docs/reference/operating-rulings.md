@@ -146,8 +146,10 @@ the design.
 ### 2.3 Edit items in place and publish only proved commits
 *Settled 2026-11-25 and 2026-11-27.*
 
-- **Publish only proved commits:** Only commits at or below `refs/tillr/green` are published to
-  `origin/main`.
+- **Publish mode (`[push] what`) clarity:** Support explicit push modes `after-land` (push after
+  every landing, with guarantee strength governed by pre-gate settings) and `after-post-gate`
+  (push after a heavy post-gate run passes; keep `green` as a backward-compatible alias). This
+  repository uses `after-land`.
 - **Hand-made trunk commits must work:** Direct human commits on `main` are a core requirement
   and must never jam the drain (the drain accepts a trunk tip that moved outside `tillr-land`).
 - **In-place edits:** Items should be editable in place at any stage short of `landed`, notifying
@@ -194,10 +196,14 @@ checks in `tools/tillr-drain` and `tools/tillr-item`.
   post-gate, with fixers deduplicated by culprit commit.
 
 - **Heavy tests run on a schedule/commit threshold and stay out of trunk red/green:** Explicitly
-  `post-merge` heavy suites run on a repo-configured schedule or commit-count threshold rather
-  than gating trunk red/green. In normal operation, heavy-suite failures are repaired best-effort
+  `post-merge` heavy suites run on a repo-configured schedule or commit-count threshold (here:
+  every **2 hours or 30 landings**, `interval_minutes: 120, commit_threshold: 30`) rather than
+  gating trunk red/green. In normal operation, heavy-suite failures are repaired best-effort
   (deduplicated repair items) alongside ordinary work without declaring trunk red or blocking
   other lanes.
+- **Pre-gate vs. post-gate and per-lane CPU accounting:** Track load-invariant CPU time spent on
+  pre-gates vs. post-gates so we can compare their cost directly, and track CPU time spent by each
+  lane broken down by rough activity category (builds, pre-gate, post-gate, agent, staging/git).
 - **Release mode (v1: hold trunk merges while stabilizing):** Provide an explicit release mode
   that holds new ordinary merges to trunk while running the heavy gate and landing only
   stabilization fixes until the heavy gate passes cleanly (v1 holds merges rather than landing to
