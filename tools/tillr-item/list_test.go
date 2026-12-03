@@ -15,6 +15,8 @@ type listedItem struct {
 	ItemID    string   `json:"item_id"`
 	Title     string   `json:"title"`
 	State     string   `json:"state"`
+	DesignDoc string   `json:"design_doc,omitempty"`
+	Seat      string   `json:"seat,omitempty"`
 	BlockedBy []string `json:"blocked_by"`
 	After     []string `json:"after,omitempty"`
 	UpdatedAt string   `json:"updated_at"`
@@ -65,9 +67,9 @@ func TestListItemsOrderedAndFiltered(t *testing.T) {
 		t.Fatalf("close exited %d: %s", code, out)
 	}
 	want := []listedItem{
-		{"item-a", "title item-a", "not-started", []string{}, nil, "2026-11-10T00:00:00Z"},
-		{"item-b", "title item-b", "in-queue", []string{"item-a"}, nil, "2026-11-11T01:02:03Z"},
-		{"item-c", "title item-c", "closed", []string{}, nil, "2026-11-12T00:00:00Z"},
+		{ItemID: "item-a", Title: "title item-a", State: "not-started", BlockedBy: []string{}, UpdatedAt: "2026-11-10T00:00:00Z"},
+		{ItemID: "item-b", Title: "title item-b", State: "in-queue", BlockedBy: []string{"item-a"}, UpdatedAt: "2026-11-11T01:02:03Z"},
+		{ItemID: "item-c", Title: "title item-c", State: "closed", BlockedBy: []string{}, UpdatedAt: "2026-11-12T00:00:00Z"},
 	}
 	before := eventsOfKind(t, db, "item.update")
 	for _, tc := range []struct {
@@ -168,5 +170,70 @@ func TestListItemsTable(t *testing.T) {
 	lines = strings.Split(strings.TrimRight(string(out), "\n"), "\n")
 	if len(lines) != 2 || !strings.Contains(lines[1], "item-b") {
 		t.Fatalf("filtered table = %q", out)
+	}
+}
+
+func TestListItemsDesignDocAndSeat(t *testing.T) {
+	db := filepath.Join(scratch(t, "list-design-seat"), "board.sqlite3")
+
+	withFields := base("item-with-fields", "With design_doc and seat")
+	withFields.DesignDoc = "docs/design/example.md"
+	withFields.Seat = "design"
+	if code, out := apply(t, db, envelope(t, "item.record", withFields.ItemID, withFields)); code != 0 {
+		t.Fatalf("apply withFields exited %d: %s", code, out)
+	}
+
+	withoutFields := base("item-without-fields", "Without design_doc or seat")
+	if code, out := apply(t, db, envelope(t, "item.record", withoutFields.ItemID, withoutFields)); code != 0 {
+		t.Fatalf("apply withoutFields exited %d: %s", code, out)
+	}
+
+	got := listItems(t, db)
+	want := []listedItem{
+		{
+			ItemID:    "item-with-fields",
+			Title:     "With design_doc and seat",
+			State:     "not-started",
+			DesignDoc: "docs/design/example.md",
+			Seat:      "design",
+			BlockedBy: []string{},
+			UpdatedAt: "2026-11-10T00:00:00Z",
+		},
+		{
+			ItemID:    "item-without-fields",
+			Title:     "Without design_doc or seat",
+			State:     "not-started",
+			BlockedBy: []string{},
+			UpdatedAt: "2026-11-10T00:00:00Z",
+		},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("list = %#v, want %#v", got, want)
+	}
+
+	// Verify raw JSON payload keys are present when set and omitted when empty.
+	code, raw := run(t, "list", "--store", db)
+	if code != 0 {
+		t.Fatalf("list exited %d: %s", code, raw)
+	}
+	var env struct {
+		Payload struct {
+			Items []map[string]any `json:"items"`
+		} `json:"payload"`
+	}
+	if err := json.Unmarshal(raw, &env); err != nil {
+		t.Fatalf("unmarshal raw list: %v", err)
+	}
+	if env.Payload.Items[0]["design_doc"] != "docs/design/example.md" {
+		t.Fatalf("item[0].design_doc = %v, want docs/design/example.md", env.Payload.Items[0]["design_doc"])
+	}
+	if env.Payload.Items[0]["seat"] != "design" {
+		t.Fatalf("item[0].seat = %v, want design", env.Payload.Items[0]["seat"])
+	}
+	if _, ok := env.Payload.Items[1]["design_doc"]; ok {
+		t.Fatalf("item[1] unexpectedly had design_doc: %v", env.Payload.Items[1]["design_doc"])
+	}
+	if _, ok := env.Payload.Items[1]["seat"]; ok {
+		t.Fatalf("item[1] unexpectedly had seat: %v", env.Payload.Items[1]["seat"])
 	}
 }

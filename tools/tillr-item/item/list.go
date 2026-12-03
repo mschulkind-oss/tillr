@@ -21,6 +21,8 @@ type ItemSummary struct {
 	Title           string   `json:"title"`
 	Kind            string   `json:"kind,omitempty"`
 	State           string   `json:"state"`
+	DesignDoc       string   `json:"design_doc,omitempty"`
+	Seat            string   `json:"seat,omitempty"`
 	BlockedBy       []string `json:"blocked_by"`
 	After           []string `json:"after,omitempty"`
 	DueAt           *int64   `json:"due_at,omitempty"`
@@ -42,16 +44,22 @@ func ListSummaries(r *store.Reader, states []string) ([]ItemSummary, error) {
 
 // ListSummariesForKinds reads every item matching the requested states and kinds, ordered by id.
 func ListSummariesForKinds(r *store.Reader, states, kinds []string) ([]ItemSummary, error) {
-	var hasSchedule, hasKind bool
+	var hasSchedule, hasKind, hasSeat bool
 	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'due_at')`).Scan(&hasSchedule); err != nil {
 		return nil, Internalf("checking schedule columns: %v", err)
 	}
 	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'kind')`).Scan(&hasKind); err != nil {
 		return nil, Internalf("checking kind column: %v", err)
 	}
-	cols := "item_id, title, state, updated_at"
+	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'seat')`).Scan(&hasSeat); err != nil {
+		return nil, Internalf("checking seat column: %v", err)
+	}
+	cols := "item_id, title, state, COALESCE(design_doc, ''), updated_at"
 	if hasKind {
 		cols += ", COALESCE(kind, '')"
+	}
+	if hasSeat {
+		cols += ", COALESCE(seat, '')"
 	}
 	if hasSchedule {
 		cols += ", due_at, recur_interval_ms"
@@ -92,9 +100,12 @@ func ListSummariesForKinds(r *store.Reader, states, kinds []string) ([]ItemSumma
 		var summary ItemSummary
 		var updatedAt int64
 		var dueAt, recurIntervalMs sql.NullInt64
-		dest := []any{&summary.ItemID, &summary.Title, &summary.State, &updatedAt}
+		dest := []any{&summary.ItemID, &summary.Title, &summary.State, &summary.DesignDoc, &updatedAt}
 		if hasKind {
 			dest = append(dest, &summary.Kind)
+		}
+		if hasSeat {
+			dest = append(dest, &summary.Seat)
 		}
 		if hasSchedule {
 			dest = append(dest, &dueAt, &recurIntervalMs)

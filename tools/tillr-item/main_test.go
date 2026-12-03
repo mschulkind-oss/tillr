@@ -87,6 +87,7 @@ type itemInput struct {
 	BlockedBy []string    `json:"blocked_by"`
 	After     []string    `json:"after,omitempty"`
 	DesignDoc string      `json:"design_doc,omitempty"`
+	Seat      string      `json:"seat,omitempty"`
 	// Rank is the queue's order (item/rank.go); the rank face changes it independently.
 	Rank string `json:"rank,omitempty"`
 }

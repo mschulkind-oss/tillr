@@ -90,8 +90,8 @@ func TestAfterEdgesLegacyRowsToleratedOnReadAndRemove(t *testing.T) {
 
 	items := listItems(t, db)
 	want := []listedItem{
-		{"first", "first item", "not-started", []string{}, nil, "2026-11-10T00:00:00Z"},
-		{"second", "second item", "not-started", []string{}, []string{"first"}, "2026-11-10T00:00:00Z"},
+		{ItemID: "first", Title: "first item", State: "not-started", BlockedBy: []string{}, UpdatedAt: "2026-11-10T00:00:00Z"},
+		{ItemID: "second", Title: "second item", State: "not-started", BlockedBy: []string{}, After: []string{"first"}, UpdatedAt: "2026-11-10T00:00:00Z"},
 	}
 	if !slices.EqualFunc(items, want, func(a, b listedItem) bool {
 		return a.ItemID == b.ItemID && a.Title == b.Title && a.State == b.State &&
