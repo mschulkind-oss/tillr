@@ -433,7 +433,8 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
     the design seat writes an amendment beside the saved words (with in-place editing + audit
     history per [`OQ-RA2`](../design/tillr-request-amendment.md#OQ-RA2) and planner-integrated /
     pre-worker flaw review per [`OQ-RA1`](../design/tillr-request-amendment.md#OQ-RA1)). Slices 1
-    to 8 are built; Slice 9 and in-place editing are unblocked.
+    to 9 and the filing-time deny-list check are built; Slice 10 (in-place editing, `s10a`–`s10c`)
+    is queued.
 
 43. [Criterion repair](../design/criterion-repair.md): a criterion that was wrong when written is
     superseded with a reason, instead of closing its item.
