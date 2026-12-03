@@ -2,7 +2,7 @@
 title: "Operating rulings — standing owner policy for running the drain"
 status: accepted
 stage: CURRENT
-verified: 2026-12-02
+verified: 2026-12-03
 tags: [tillr, operating, rulings, whale, policy, reference]
 summary: "Standing owner rulings that govern how the whale operates tillr, prioritizes the queue, manages capacity and alerts, and keeps tillr core language-agnostic. Each entry states the ruling, when it was settled, and what enforces it today."
 ---
@@ -21,11 +21,19 @@ states a standing rule in chat, record it here (or in the owning design doc) and
 
 ## 1. Operating the whale
 
-### 1.1 Drive toward exception-only, event-driven operation
-*Settled 2026-12-02.* Steady-state drain activity — including automatic `tillr-roll` upgrades,
-routine full-lane dispatch declines, and resolved transient noise — must not wake or involve the
-whale. The whale is for exceptions. When a steady-state mechanism repeatedly wakes the operator,
-file and land a structural fix rather than normalizing manual re-arms or check-ins.
+### 1.1 The whale is optional — abolish `operator_next`
+*Settled 2026-12-02, strengthened 2026-12-03.* **The whale is optional.** Steady-state drain
+activity — including automatic `tillr-roll` upgrades, routine full-lane dispatch declines, and
+resolved transient noise — must not wake or involve the whale. The whale is for exceptions, not
+the common path — and whale-for-exceptions is itself only a stopgap until `tillr` hits stability,
+after which the whale is **only the interlocutor** between the owner and `tillr`.
+
+- **No `operator_next` category:** Remove `operator_next` entirely. Every routine lifecycle or
+  machinery hold (`run-link-missing`, `settle-failed`, `resume-failed`, `judge-unreadable`,
+  `stage-failed`, `infrastructure-repeat`, `boundary-scope-escape`, etc.) must be settled inside
+  `tillr` (automatic drain recovery, mechanic/builder/design seat) rather than stopping and
+  waiting for an operator CLI command. Only genuine owner product/policy decisions wait on the
+  owner (`owner_waiting`).
 
 *Enforced by:* convention today; being codified by
 [Whale operating model and alert escalation](../design/whale-operating-model-and-alert-escalation.md),
@@ -144,6 +152,21 @@ the design.
   running workers rather than forcing close-and-refile cycles.
 
 *Enforced by:* `tools/tillr-drain` publish-green path and `tillr item apply` / amendment machinery.
+
+### 2.4 Companion plans are general advice — no design-blob restamping
+*Settled 2026-12-03.* Companion implementation plans (`docs/design/<topic>-plan.md`) are
+**general advice** where agents record implementation ideas and details as they design — **not**
+a strict audited chain of evidence. Implementers can fill in details as they go.
+
+- **No restamping machinery:** Do not track design-doc git blob SHAs (`Design stamped at`) or
+  dispatch restamp/reconcile runs when a design doc changes (such as link rewrites or
+  graduations).
+- **Update in place, planner as last defense:** Whatever edits a design document should update
+  the companion plan in the same change when relevant; the `plan` seat serves as the last
+  defense on plan quality without extra stamp-verification machinery.
+
+*Enforced by:* design review; removal of `planStampPattern` / `companionPlanCurrent` blob-SHA
+checks in `tools/tillr-drain` and `tools/tillr-item`.
 
 ---
 
