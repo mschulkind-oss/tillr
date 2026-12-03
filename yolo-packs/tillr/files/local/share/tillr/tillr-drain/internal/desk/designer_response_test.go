@@ -1,4 +1,4 @@
-package drain
+package desk
 
 import (
 	"os"
@@ -32,7 +32,7 @@ func TestFailedDesignerResumeRequiresNoModelResponse(t *testing.T) {
 				t.Fatal(err)
 			}
 			rec := run.Record{State: tc.state, ExitCode: &tc.exit, ArtifactRefs: []run.ArtifactRef{{Kind: "log", Ref: file}}}
-			got, err := failedDesignerResume(Decision{DesignerReason: tc.reason}, rec)
+			got, err := FailedDesignerResume(ResumeFacts{DesignerReason: tc.reason}, rec)
 			if err != nil || got != tc.retry {
 				t.Fatalf("%v %v", got, err)
 			}

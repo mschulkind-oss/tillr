@@ -1,30 +1,49 @@
-package drain
+package desk
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
 func TestFirstStagingRecordsCommentArrivals(t *testing.T) {
-	f, l, _ := commentFixture(t, "")
+	root := t.TempDir()
+	storePath := filepath.Join(root, "state.db")
+	s, err := store.Open(context.Background(), storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error { _, e := tx.Exec(storelog.RollingDDL); return e }); err != nil {
+		t.Fatal(err)
+	}
 	ctx := context.Background()
 	last := time.Unix(1000, 0).UTC()
 	lifetime := 60
-	prior := &lastDesigner{SessionID: "11111111-1111-4111-8111-111111111111", LastRequest: last.Format(time.RFC3339Nano), CacheLifetimeSeconds: &lifetime}
+	prior := &LastDesigner{SessionID: "11111111-1111-4111-8111-111111111111", LastRequest: last.Format(time.RFC3339Nano), CacheLifetimeSeconds: &lifetime}
 	var ids []string
-	fixtureWrite(t, f, func(tx *store.Tx) error {
+	if err := os.MkdirAll(filepath.Join(root, "docs/design"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "docs/design/example.md"), []byte("# Example\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		for i, ts := range []float64{1020, 1100, 900, 1020} {
 			doc := "docs/design/example.md"
 			if i > 0 {
 				doc = fmt.Sprintf("docs/design/example%d.md", i)
-				writeForkFile(t, filepath.Join(f.root, doc), "# Example\n")
+				if err := os.WriteFile(filepath.Join(root, doc), []byte("# Example\n"), 0o644); err != nil {
+					return err
+				}
 			}
 			comment := item.ReviewComment{ID: fmt.Sprint(i), Comment: "Why?", CreatedAt: ts}
 			if i == 0 {
@@ -36,36 +55,33 @@ func TestFirstStagingRecordsCommentArrivals(t *testing.T) {
 				comment.CreatedAt = 900
 				comment.EditedAt = 1100
 			}
-			id, err := item.TakeComments(ctx, tx, f.root, doc, []item.ReviewComment{comment}, last)
+			id, err := item.TakeComments(ctx, tx, root, doc, []item.ReviewComment{comment}, last)
 			if err != nil {
 				return err
 			}
 			ids = append(ids, id)
 		}
 		return nil
-	})
-	for i, id := range ids {
-		d := Decision{ItemID: id, LaneID: "desk", DesignerReason: "resumed-warm", DesignerSessionID: prior.SessionID, Designer: prior}
-		if i == 3 {
-			d.Designer = nil
-			d.DesignerSessionID = ""
-			d.DesignerReason = "no-designer"
-		}
-		d.RunRequest = l.cfg.Policy.Request(id, "desk", fmt.Sprintf("r%d", i), "fixture")
-		spec := StageSpec{}
-		if err := l.stageComment(ctx, &d, &spec); err != nil {
+	}); err != nil {
+		t.Fatal(err)
+	}
+	record := func(id string, designer *LastDesigner, reason string) {
+		t.Helper()
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error { return RecordCommentArrivals(tx, id, designer, reason) }); err != nil {
 			t.Fatal(err)
 		}
+	}
+	for i, id := range ids {
+		designer, reason := prior, "resumed-warm"
+		if i == 3 {
+			designer, reason = nil, "no-designer"
+		}
+		record(id, designer, reason)
 		if i == 0 {
-			d.RunRequest.RunID = "retry"
-			d.Designer = nil
-			d.DesignerReason = "transcript-missing"
-			if err := l.stageComment(ctx, &d, &spec); err != nil {
-				t.Fatal(err)
-			}
+			record(id, nil, "transcript-missing")
 		}
 	}
-	st, err := store.OpenRead(ctx, f.storePath)
+	st, err := store.OpenRead(ctx, storePath)
 	if err != nil {
 		t.Fatal(err)
 	}

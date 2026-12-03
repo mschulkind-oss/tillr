@@ -1,9 +1,7 @@
 package drain
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -130,38 +128,4 @@ func (l *Loop) prepareDesignContinuation(ctx context.Context, r *store.Reader, d
 	}
 	d.BlockConflict = &next
 	return nil
-}
-
-// Adapters that record a transcript path let us distinguish a retained UUID from
-// a deleted session. Without that metadata the adapter checks on SessionTurn.
-func designTranscriptAvailable(rec *run.Record) bool {
-	if rec == nil {
-		return false
-	}
-	transcript := ""
-	for _, ref := range rec.ArtifactRefs {
-		switch ref.Kind {
-		case "transcript":
-			transcript = ref.Ref
-		case "log":
-			f, err := os.Open(ref.Ref)
-			if err != nil {
-				continue
-			}
-			scan := bufio.NewScanner(f)
-			scan.Buffer(make([]byte, 64<<10), 16<<20)
-			for scan.Scan() {
-				var event struct{ Type, Transcript string }
-				if json.Unmarshal(scan.Bytes(), &event) == nil && event.Type == "session" && event.Transcript != "" {
-					transcript = event.Transcript
-				}
-			}
-			f.Close()
-		}
-	}
-	if transcript == "" {
-		return true
-	}
-	info, err := os.Stat(transcript)
-	return err == nil && info.Mode().IsRegular()
 }

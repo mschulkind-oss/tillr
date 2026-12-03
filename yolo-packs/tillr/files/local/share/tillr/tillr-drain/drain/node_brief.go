@@ -19,9 +19,7 @@ func plannedWritePiece(node WorkflowStage) bool {
 	return node.Kind == "agent" && node.Access == "write" && path.Base(node.CopiesOf) == "piece"
 }
 
-// designCauseAnswerContradiction is the cause of a design-unanswered record written when a
-// conflict answer's check found a contradiction.
-const designCauseAnswerContradiction = "answer-contradiction"
+// designCauseAnswerContradiction is bridged in desk_bridge.go.
 
 // conflictCheckNode answers whether spec stages the read-only check of a conflict answer.
 func conflictCheckNode(spec StageSpec) bool {

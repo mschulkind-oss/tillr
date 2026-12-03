@@ -1,0 +1,170 @@
+package desk
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/policy"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
+	"github.com/mschulkind-oss/tillr-drain/obstacles"
+	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+// RetryCommand is the exact command this face accepts for itemID and runID. The two
+// placeholders are the only words an operator supplies.
+func RetryCommand(itemID, runID, ack string) string {
+	cmd := fmt.Sprintf("tillr drain retry --item %s --run %s --by <who> --why <reason>", itemID, runID)
+	if ack != "" {
+		cmd += " --acknowledge " + ack
+	}
+	return cmd
+}
+
+// NoRetryCommand states that no retry command is accepted, and who moves.
+func NoRetryCommand(mover string) string {
+	return "No retry command is accepted: " + mover + "."
+}
+
+// AcceptedAck is the acknowledgment a run's record demands: gate-failed for a run whose
+// gate failed, unjudged for a wall-cut run with no verdict, and none otherwise.
+func AcceptedAck(judged, gateFailed bool, class policy.AttemptClass) string {
+	switch {
+	case gateFailed:
+		return runhistory.RetryAckGateFailed
+	case !judged && class == policy.AttemptUnjudged:
+		return runhistory.RetryAckUnjudged
+	}
+	return ""
+}
+
+// LatestRunCommand names the item's latest finished run as the run a retry would name, or
+// states that the item has none.
+func LatestRunCommand(r *store.Reader, itemID string) string {
+	var runID string
+	err := r.QueryRow(
+		`SELECT run_id FROM runs WHERE item_id = ? AND state IN (?, ?, ?)
+		  ORDER BY started_at DESC, event_seq DESC, rowid DESC LIMIT 1`,
+		itemID, run.StateExited, run.StateFailedToStart, run.StateTimedOut,
+	).Scan(&runID)
+	if err != nil || runID == "" {
+		return NoRetryCommand(fmt.Sprintf("item %q has no finished run, so the loop moves: it dispatches the item on the next pass that admits it", itemID))
+	}
+	return fmt.Sprintf("Item %q's latest finished run is %s. A retry names it: %s", itemID, runID, RetryCommand(itemID, runID, ""))
+}
+
+// AuthorizeDesignRetry is the retry face's design form. When the named run is a design
+// run of the item's conflict, it answers the authorization (or the refusal), and the
+// caller writes nothing else; it answers nil, nil when the run is no design run, so the
+// build retry applies.
+func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.RetryRequest, at time.Time, refuseTerminal func(*store.Reader, string, string) error) (*runhistory.Retry, error) {
+	r := tx.Reader()
+	designRuns, err := DesignRunsOf(r, req.ItemID)
+	if err != nil {
+		return nil, err
+	}
+	if !designRuns[req.RunID] {
+		return nil, nil
+	}
+	conflicts, err := item.ReadConflicts(r)
+	if err != nil {
+		return nil, storelog.ReadFailure(err)
+	}
+	c := conflicts[req.ItemID]
+	switch {
+	case c.TriageVersion != "":
+		remedy := "the owner moves: amend the request (tillr item apply), or release or close the item"
+		if hasLanded, err := obstacles.HasLanded(r, req.ItemID); err == nil && hasLanded {
+			remedy = "the owner moves: amend the request (tillr item apply), or release the item"
+		}
+		return nil, drainmodel.Usagef("run %q is a triage run of item %q's request: a triage conflict is raised again when the request changes. %s", req.RunID, req.ItemID, NoRetryCommand(remedy))
+	case c.Status == "owner" && c.DesignRunID == req.RunID:
+	case c.Status == "owner" && c.DesignRunID != "":
+		return nil, drainmodel.Usagef("design run %q is not the one item %q's conflict %s now names: that is design run %s. The accepted command: %s", req.RunID, req.ItemID, c.ConflictID, c.DesignRunID, RetryCommand(req.ItemID, c.DesignRunID, ""))
+	case c.Status == "awaiting" || c.Status == "raised":
+		wait, _, err := item.ReadWaitingOn(r, req.ItemID)
+		if err != nil {
+			return nil, storelog.ReadFailure(err)
+		}
+		if c.HasIndependentWait(wait) {
+			blocker, err := item.LandedBlocker(r, wait)
+			if err != nil {
+				return nil, storelog.ReadFailure(err)
+			}
+			if blocker != "" {
+				return nil, drainmodel.Usagef("item %q's blocker %s landed. %s", req.ItemID, blocker,
+					NoRetryCommand(fmt.Sprintf("the loop releases the wait on its next pass, or use tillr item state --item %s --state in-queue", req.ItemID)))
+			}
+		}
+		waits := "the design seat's next dispatch"
+		if c.Status == "awaiting" {
+			waits = "the settlement of design run " + c.DesignRunID
+		}
+		return nil, drainmodel.Usagef("item %q's conflict %s is %s, waiting on %s. %s", req.ItemID, c.ConflictID, c.Status, waits, NoRetryCommand("the loop moves"))
+	default:
+		return nil, drainmodel.Usagef("design run %q no longer holds item %q: its conflict %s is %q. %s", req.RunID, req.ItemID, c.ConflictID, c.Status, NoRetryCommand("the loop moves, from the conflict's own state (tillr drain why)"))
+	}
+	if refuseTerminal != nil {
+		if err := refuseTerminal(r, req.ItemID, "design-retry"); err != nil {
+			return nil, drainmodel.Usagef("%v. %s", err, NoRetryCommand("the owner moves: tillr item reopen puts the item back first"))
+		}
+	}
+	retry := runhistory.Retry{
+		RetryID:          "retry-design-" + req.ItemID + "-" + req.RunID,
+		ItemID:           req.ItemID,
+		SupersedesRunID:  req.RunID,
+		RequestedBy:      req.By,
+		Reason:           req.Why,
+		RequestedAt:      at,
+		ReraisesConflict: c.ConflictID,
+	}
+	c.Text += "\n\n" + req.By + " raised the conflict again after design run " + req.RunID + " (tillr drain retry): " + req.Why + ". The design seat gets one more design run; the owner decides again only if it objects naming the owner."
+	c.Status, c.WaitingOn, c.DesignRunID = "raised", "design", ""
+	if err := item.RecordConflict(tx, c, at); err != nil {
+		return nil, drainmodel.Internalf("raising conflict %s for %q: %v", c.ConflictID, req.ItemID, err)
+	}
+	body, err := json.Marshal(retry)
+	if err != nil {
+		return nil, drainmodel.Internalf("encoding the design retry for %q: %v", req.ItemID, err)
+	}
+	id := req.RunID
+	if _, err := tx.Append(event.Event{Kind: runhistory.DesignRetryKind, ObjectType: "run", ObjectID: &id, Payload: body, At: at}); err != nil {
+		return nil, drainmodel.Internalf("recording the design retry for %q: %v", req.ItemID, err)
+	}
+	return &retry, nil
+}
+
+// DesignRunsOf answers every design run any of the item's conflict transitions has named.
+func DesignRunsOf(r *store.Reader, itemID string) (map[string]bool, error) {
+	rows, err := r.Query(`SELECT payload FROM events WHERE kind = ? ORDER BY seq`, item.ConflictKind)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return map[string]bool{}, nil
+		}
+		return nil, storelog.ReadFailure(err)
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, storelog.ReadFailure(err)
+		}
+		var c item.Conflict
+		if err := json.Unmarshal(raw, &c); err != nil {
+			return nil, drainmodel.Internalf("reading a conflict transition: %v", err)
+		}
+		if c.ItemID == itemID && c.DesignRunID != "" {
+			out[c.DesignRunID] = true
+		}
+	}
+	return out, rows.Err()
+}
