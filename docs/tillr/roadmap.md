@@ -406,11 +406,11 @@ person who did not need to be asked.
   ([design](../design/tillr-trunk-conflict-cost.md),
   [build plan](../design/tillr-trunk-conflict-cost-plan.md)). Settled under designer's decisions
   [`D-TCC1`](../design/tillr-trunk-conflict-cost.md#D-TCC1) through
-  [`D-TCC4`](../design/tillr-trunk-conflict-cost.md#D-TCC4) from an operator request (which the
-  owner may overturn). Tasks `tcc1` through `tcc3` are unblocked after
-  [`OQ-TCC1`](../design/tillr-trunk-conflict-cost.md#OQ-TCC1) and
-  [`OQ-CAR1`](../design/tillr-conflict-avoidance-and-repair.md#OQ-CAR1) were pruned under the
-  open-question gate.
+  [`D-TCC4`](../design/tillr-trunk-conflict-cost.md#D-TCC4) and
+  [`OQ-TCC1`](../design/tillr-trunk-conflict-cost.md#OQ-TCC1) Option A (`12efcd7a`) from an
+  operator request (which the owner may overturn). Task `tcc1` is built on `main` (`95bd48b0`,
+  alongside sibling `s4` in `339795ff` and `JudgeReceipt` carry-over in `d24bb8f0`); remaining
+  tasks `tcc2` and `tcc3` are unblocked with zero open questions.
 
 - **Started-item step dispatch order and pass-over recording**
   ([design](../design/started-item-step-dispatch-order.md)). Dispatches dispatchable ready

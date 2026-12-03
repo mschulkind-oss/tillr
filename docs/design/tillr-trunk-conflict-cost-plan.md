@@ -2,7 +2,7 @@
 title: "Cutting trunk-conflict cost: implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-02
+updated: 2026-12-03
 planning-actions: none
 depends-on:
   - tillr-trunk-conflict-cost.md
@@ -14,7 +14,7 @@ tags:
   - conflict
   - rebase
   - plan
-summary: "Three-task companion build plan (tcc1–tcc3) for docs/design/tillr-trunk-conflict-cost.md surveyed at 2127d3a570d1: in-place conflict repair for workflow candidates plus non-cfix Go package verdict inheritance (tcc1, unblocked), pre-verify worktree-free merge-tree conflict check plus live detached-gate reattach regression test (tcc2, unblocked), and structural layout of docs/tillr/roadmap.md and docs/reference/gate.md (tcc3, waiting on OQ-TCC1). Earlier sketch TCC-B3 is retired after f2217ef5 removed pre-dispatch ReasonPathHeld serialization."
+summary: "Three-task companion build plan (tcc1–tcc3) for docs/design/tillr-trunk-conflict-cost.md surveyed at 0166d86adff6: in-place conflict repair for workflow candidates plus non-cfix Go package verdict inheritance (tcc1, built in 95bd48b0), pre-verify worktree-free merge-tree conflict check plus live detached-gate reattach regression test (tcc2, unblocked), and structural layout of docs/tillr/roadmap.md and docs/reference/gate.md (tcc3, unblocked under OQ-TCC1 Option A pruned in 12efcd7a). Earlier sketch TCC-B3 is retired after f2217ef5 removed pre-dispatch ReasonPathHeld serialization."
 vantage:
   status-chip: true
 ---
@@ -22,12 +22,12 @@ vantage:
 # Cutting trunk-conflict cost: implementation plan
 
 **Design:** [`tillr-trunk-conflict-cost.md`](./tillr-trunk-conflict-cost.md)
-**Design stamped at:** `814e8b82f05ea4e66308f3ed385afbfd68ebf197`
-**Tree surveyed at:** `2127d3a570d1` (2026-12-02)
+**Design stamped at:** `1a97a1a272334ee4afc6cf489a9a04a2ab6ed6f4`
+**Tree surveyed at:** `0166d86adff6` (2026-12-03)
 
-**Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`tcc1` through `tcc3`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-TCC1`](./tillr-trunk-conflict-cost.md#D-TCC1)–[`D-TCC4`](./tillr-trunk-conflict-cost.md#D-TCC4)) translating [Section 7.1 of the parent design](./tillr-trunk-conflict-cost.md#71-net-new-build-items-in-tillr-trunk-conflict-cost-planmd). Under [per-step question holds](./tillr-per-step-question-holds.md) and [`OQ-PR8`](../tillr/decision-provenance-review.md#decision-ledger), tasks `tcc1` and `tcc2` wait on no open question (`Waits on questions: none`) and are immediately dispatchable; task `tcc3` waits on [`OQ-TCC1`](./tillr-trunk-conflict-cost.md#OQ-TCC1).
+**Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`tcc1` through `tcc3`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-TCC1`](./tillr-trunk-conflict-cost.md#D-TCC1)–[`D-TCC4`](./tillr-trunk-conflict-cost.md#D-TCC4) and [`OQ-TCC1`](./tillr-trunk-conflict-cost.md#OQ-TCC1) Option A, pruned in `12efcd7a` under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents)) translating [Section 7.1 of the parent design](./tillr-trunk-conflict-cost.md#71-net-new-build-items-in-tillr-trunk-conflict-cost-planmd). Task `tcc1` is built on `main` (`95bd48b0`); tasks `tcc2` and `tcc3` wait on no open question (`Waits on questions: none`) and are immediately dispatchable.
 
-Sibling tasks already planned in [`tillr-verifier-judgment-across-rebase-plan.md`](./tillr-verifier-judgment-across-rebase-plan.md) (`s2` unblocked; `s1` landed in `d90a0b77`), [`tillr-conflict-avoidance-and-repair-plan.md`](./tillr-conflict-avoidance-and-repair-plan.md) (`s1`–`s3` landed in `5a25a56e`, `1b85946c`, `d41e0ecc`; `s4`–`s6` waiting on owner questions), and [`tillr-green-trunk-worker-rebase.md`](../reference/tillr-green-trunk-worker-rebase.md) (built and graduated to `CURRENT`) are not duplicated here. Earlier sketch `TCC-B3` (`StaticDocPaths` / `ReasonPathHeld` roadmap serialization) is retired after `f2217ef5` removed pre-dispatch `ReasonPathHeld` holds.
+Sibling tasks already planned in [`tillr-verifier-judgment-across-rebase-plan.md`](./tillr-verifier-judgment-across-rebase-plan.md) (`s1` landed in `d90a0b77`, `s2` landed in `d24bb8f0`), [`tillr-conflict-avoidance-and-repair-plan.md`](./tillr-conflict-avoidance-and-repair-plan.md) (`s1`–`s4` landed in `5a25a56e`, `1b85946c`, `d41e0ecc`, `339795ff`; `s5` unblocked under [`OQ-CAR3`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR3) Option A; `s6` cancelled under [`OQ-CAR2`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR2) Option A), and [`tillr-green-trunk-worker-rebase.md`](../reference/tillr-green-trunk-worker-rebase.md) (built and graduated to `CURRENT` in `2ebbeca8`) are not duplicated here. Earlier sketch `TCC-B3` (`StaticDocPaths` / `ReasonPathHeld` roadmap serialization) is retired after `f2217ef5` removed pre-dispatch `ReasonPathHeld` holds.
 
 ## Shared repository and architecture constraints
 
@@ -39,6 +39,8 @@ Sibling tasks already planned in [`tillr-verifier-judgment-across-rebase-plan.md
 ## Tasks
 
 ### Task tcc1: In-place conflict repair for workflow candidates and non-`-cfix` Go package verdict inheritance
+
+*(Landed in `95bd48b0`.)*
 
 - **Seat:** build
 - **Workflow:** `planned-build@v1`
@@ -68,9 +70,8 @@ Sibling tasks already planned in [`tillr-verifier-judgment-across-rebase-plan.md
 - **Workflow:** `planned-build@v1`
 - **After:** none
 - **Creates:** `docs/reference/gate/`
-- **Waits on questions:**
-  - [`docs/design/tillr-trunk-conflict-cost.md#OQ-TCC1`](./tillr-trunk-conflict-cost.md#OQ-TCC1) — chooses whether to decouple design-run roadmap links and split `docs/reference/gate.md` volatile tables into `docs/reference/gate/` (Option `A`), keep both as single files relying on low-cost conflict recovery (Option `B`, which cancels this task), or decouple `docs/tillr/roadmap.md` only (Option `C`)
+- **Waits on questions:** none
 - **Verify:** `uvx vantage-check check --strict docs/tillr/roadmap.md docs/reference/gate.md && tools/gate/repo-gate documents && tools/gate/repo-gate pack-sync`
 - **Criteria:**
-  - **c1:** Execute the owner's ruling on [`OQ-TCC1`](./tillr-trunk-conflict-cost.md#OQ-TCC1) (cancelled under Option `B`): under Option `A` or `C`, update [`config/tillr/workflows/design-from-scouts@v1.json`](../../config/tillr/workflows/design-from-scouts@v1.json) and [`config/tillr/workflows/scouted-design@v1.json`](../../config/tillr/workflows/scouted-design@v1.json) (plus any matching workflow prompt check and pack mirror via `just pack-sync`) so design runs no longer append links to [`docs/tillr/roadmap.md`](../tillr/roadmap.md) directly; under Option `A`, also split [`docs/reference/gate.md`](../reference/gate.md)'s volatile gap and decision tables into topic-scoped files under `docs/reference/gate/` while preserving or updating every inbound anchor link ([Section 5.2](./tillr-trunk-conflict-cost.md#52-two-layer-defense-low-cost-recovery-d-tcc4-and-owner-layout-choice), [`D-TCC4`](./tillr-trunk-conflict-cost.md#D-TCC4)).
+  - **c1:** Execute [`OQ-TCC1`](./tillr-trunk-conflict-cost.md#OQ-TCC1) Option A (designer's decision pruned in `12efcd7a`; owner may overturn): update [`config/tillr/workflows/design-from-scouts@v1.json`](../../config/tillr/workflows/design-from-scouts@v1.json) and [`config/tillr/workflows/scouted-design@v1.json`](../../config/tillr/workflows/scouted-design@v1.json) (plus any matching workflow prompt check and pack mirror via `just pack-sync`) so design runs no longer append links to [`docs/tillr/roadmap.md`](../tillr/roadmap.md) directly, and split [`docs/reference/gate.md`](../reference/gate.md)'s volatile gap and decision tables into topic-scoped files under `docs/reference/gate/` while preserving or updating every inbound anchor link ([Section 5.2](./tillr-trunk-conflict-cost.md#52-two-layer-defense-low-cost-recovery-d-tcc4-and-owner-layout-choice), [`D-TCC4`](./tillr-trunk-conflict-cost.md#D-TCC4)).
   - **c2:** Verify zero broken links or anchor regressions across the repository, passing `uvx vantage-check check --strict` on every touched Markdown file, `tools/gate/repo-gate documents`, `tools/gate/repo-gate citations`, `tools/gate/repo-gate pack-sync`, and `go -C tools/tillr test ./tillrdocs`.
