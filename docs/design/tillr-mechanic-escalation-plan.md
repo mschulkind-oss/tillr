@@ -14,8 +14,8 @@ vantage:
 # The Mechanic Agent and Automatic Threshold Escalation Chain — implementation plan
 
 **Design:** [`tillr-mechanic-escalation.md`](./tillr-mechanic-escalation.md)
-**Design stamped at:** `fe84d8705a932f63bade53ba27202bd0ae3521d6`
-**Tree surveyed at:** `95833c6ab0cc` (2026-12-03)
+**Design stamped at:** `39a506b25ee4ceda3eed61757f74829166cdd198`
+**Tree surveyed at:** `4d8b7eef1a89` (2026-12-03)
 
 ## Provenance and integration invariants on `HEAD`
 
