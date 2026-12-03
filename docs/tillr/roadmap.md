@@ -167,9 +167,10 @@ Third by rule 2: each of these is a place where a red check costs more than the 
   prioritized at the front of section 3 per the owner's 2026-12-01 direction. All four open
   questions ([`OQ-TB1`](../design/load-invariant-test-budgets-and-slowness-profiling.md#OQ-TB1)
   through [`OQ-TB4`](../design/load-invariant-test-budgets-and-slowness-profiling.md#OQ-TB4)) are
-  settled as Option A; all six slices (`TB-B1` through `TB-B6`) are unblocked to give tillr its
-  first live test of language-agnostic CPU accounting, `gate.slowness-profile.json`,
-  `tillr-trace slow`, and auto-filed `slow-check-<slug>` maintenance items.
+  settled as Option A; slices `TB-B1`–`TB-B4` and `TB-B6` are built on `main` (`32e29dcf`,
+  `e9d5b5ba`, `34f2f6e7`, `aed9e76b`, `78ff1b2e`), and only `TB-B5` (`tb-b5` in the
+  [companion plan](../design/load-invariant-test-budgets-and-slowness-profiling-plan.md)) remains
+  for rolling drift detection and auto-filed `slow-check-<slug>` maintenance items.
 
 - [Sub-package boundaries and native `t.Parallel()` test isolation for `tools/tillr-drain/drain`](../design/drain-subpackages-and-parallel-tests.md):
   prioritized alongside test budgets per the owner's 2026-12-01 direction. All open questions

@@ -2,8 +2,9 @@
 title: "Load-invariant test-budget targets and machine-readable slowness profiling — implementation plan"
 status: accepted
 stage: DECIDED
+updated: 2026-12-03
 planning-actions: none
-summary: "Ordered build tasks (tb-b1 through tb-b6) for load-invariant-test-budgets-and-slowness-profiling.md against HEAD df35b7da94ec: CPU timing propagation and cgroup v2 accounting, gate.slowness-profile.json emission, tillr-trace slow and tillr-view projection, test_budgets policy and diff-scoped structural checks, deduplicated slow-check-<slug> drift maintenance filing, and repository baseline configuration."
+summary: "Ordered build tasks (tb-b1 through tb-b6) for load-invariant-test-budgets-and-slowness-profiling.md against HEAD 95833c6ab0cc: tasks tb-b1 through tb-b4 and tb-b6 are built on main (32e29dcf, e9d5b5ba, 34f2f6e7, aed9e76b, 78ff1b2e), and only task tb-b5 (deduplicated slow-check-<slug> drift maintenance filing and fast-gate-slow.toml guidance) remains unblocked."
 depends-on:
   - load-invariant-test-budgets-and-slowness-profiling.md
 vantage:
@@ -13,14 +14,14 @@ vantage:
 # Load-invariant test-budget targets and machine-readable slowness profiling — implementation plan
 
 **Design:** [`load-invariant-test-budgets-and-slowness-profiling.md`](./load-invariant-test-budgets-and-slowness-profiling.md)
-**Design stamped at:** `0efdd765495b41b35c2340f048f77ac6349072d5`
-**Tree stamped at:** `df35b7da94ec79c91f134608e9217033573ff6d1`
+**Design stamped at:** `c813deedd4e1be7fc5256a6aafff23e776c2c9a6`
+**Tree stamped at:** `95833c6ab0cc8e6738f2fcd354dd81fa14f3df70`
 
 Companion build plan for [Load-invariant test-budget targets and machine-readable slowness profiling](./load-invariant-test-budgets-and-slowness-profiling.md). All four owner open questions ([`OQ-TB1`](./load-invariant-test-budgets-and-slowness-profiling.md#OQ-TB1) through [`OQ-TB4`](./load-invariant-test-budgets-and-slowness-profiling.md#OQ-TB4)) are settled as Option A; zero open questions remain. Every task boundary, dependency edge, verification command, and acceptance criterion below implements [`D-TB1`](./load-invariant-test-budgets-and-slowness-profiling.md#D-TB1) through [`D-TB6`](./load-invariant-test-budgets-and-slowness-profiling.md#D-TB6) and the four settled owner rulings.
 
 ## Map and traps
 
-- **Nothing in this design is built at `df35b7da94ec79c91f134608e9217033573ff6d1`** (`rg -n 'test_budgets|slowness-profile|slow-check-|forbid_explicit_sleep|forbid_redundant_builds|require_parallel_tests' tools/ config/` returns nothing).
+- **Built status at `95833c6ab0cc8e6738f2fcd354dd81fa14f3df70`:** Tasks `tb-b1` (`32e29dcf`), `tb-b2` (`e9d5b5ba`), `tb-b3` (`34f2f6e7`), `tb-b4` (`aed9e76b`), and `tb-b6` (`78ff1b2e`) are built on `main`. Only Task `tb-b5` (rolling drift evaluation, deduplicated `slow-check-<slug>` maintenance filing, and `fast-gate-slow.toml` guidance) remains unbuilt (`rg -n 'SlowCheckPrefix|IsSlowCheckItem|slow-check-' tools/tillr-drain/ tools/tillr-watch/` returns nothing).
 - **`tools/tillr-drain` architecture rules (`TestArchitecture`):** `tools/tillr-drain/architecture_test.go` forbids adding new domain `.go` files in `tools/tillr-drain/drain/` (new domain code belongs in `tools/tillr-drain/internal/<pkg>`), limits `*_bridge.go` / `*_aliases.go` wrappers to `<= 10` lines, and caps `struct Loop` at `159` fields and `26` mutexes. Every task touching `tools/tillr-drain` must keep `go -C tools/tillr-drain test . -run '^TestArchitecture$'` green without weakening any ceiling.
 - **Pack mirror (`just pack-sync`) and formatting (`just format`):** Every commit touching `tools/tillr*` must stage new files, run `just format`, and run `just pack-sync` in the same commit so the pack mirror matches.
 - **Sidecar env-var cache exclusions:** Any new profile sidecar env var (such as `TILLR_GATE_PROFILE_OUT`) passed to `go-affected` or `shards` must be excluded from cache/fingerprint env lists alongside `TILLR_GO_AFFECTED_EVIDENCE_OUT` in [`tools/tillr-gate/shards/edges.go`](../../tools/tillr-gate/shards/edges.go) and [`tools/tillr-gate/goaffected/discovery.go`](../../tools/tillr-gate/goaffected/discovery.go) so changing a temp output path does not bust test result caches.
