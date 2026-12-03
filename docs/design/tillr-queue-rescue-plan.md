@@ -14,8 +14,8 @@ vantage:
 # One clean way to run only the rescue work, hold the rest, and put it all back — implementation plan
 
 **Design:** [`tillr-queue-rescue.md`](./tillr-queue-rescue.md)
-**Design stamped at:** `b029656162eeda767d3e42cb8a20ee3c42956952`
-**Tree surveyed at:** `7fbd6b84beb8` (2026-12-03)
+**Design stamped at:** `5e4897b8025345ace16e33630cc1ac053d3e7cc8`
+**Tree surveyed at:** `8c0bd2ac8c26` (2026-12-03)
 
 **Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`qr1` through `qr7`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-QR1`](./tillr-queue-rescue.md#D-QR1)–[`D-QR7`](./tillr-queue-rescue.md#D-QR7)) translating [Section 9 of the parent design](./tillr-queue-rescue.md#9-build-slices), reconciled with the owner's 2026-12-02 rulings on [`OQ-QR1`](./tillr-queue-rescue.md#OQ-QR1), [`OQ-QR2`](./tillr-queue-rescue.md#OQ-QR2), and [`OQ-QR3`](./tillr-queue-rescue.md#OQ-QR3). **Task `qr7` (`tillr item class`, [`OQ-QR3`](./tillr-queue-rescue.md#OQ-QR3)) is built on `main` (`ef2b8519`).** Remaining tasks (`qr1` through `qr6`) carry zero open-question waits (`Waits on questions: none`).
 
