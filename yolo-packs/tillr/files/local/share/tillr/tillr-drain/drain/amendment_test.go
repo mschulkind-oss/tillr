@@ -1284,6 +1284,13 @@ func TestFilingReadPreWorkerAndPlannerIntegration(t *testing.T) {
 		if !strings.Contains(string(briefBytes), "filing-read.json") || !strings.Contains(string(briefBytes), "Update docs/notes.md cleanly.") {
 			t.Fatalf("unexpected filing-read brief:\n%s", briefBytes)
 		}
+		accessBytes, err := os.ReadFile(filepath.Join(f.laneRoot, d.LaneID, AccessFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.TrimSpace(string(accessBytes)); got != run.AccessReadOnly {
+			t.Fatalf("filing-read staged access = %q, want %q", got, run.AccessReadOnly)
+		}
 
 		// Write clean filing-read.json and settle.
 		outDir := nodeOutputsDir(f.root, d.RunRequest.RunID)

@@ -1098,7 +1098,9 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 		body string
 	}
 	stagedAccess := run.AccessWrite
-	if spec.Node != nil && spec.Node.Access != "" {
+	if spec.FilingRead {
+		stagedAccess = run.AccessReadOnly
+	} else if spec.Node != nil && spec.Node.Access != "" {
 		stagedAccess = spec.Node.Access
 	} else if stagedSeat(recorded, spec) == "triage" {
 		stagedAccess = run.AccessReadOnly
@@ -2185,7 +2187,10 @@ func carriesDesignDecisionRule(seat string) bool {
 
 // stagedSeat answers the seat that a staged run acts on.
 func stagedSeat(recorded stagedItem, spec StageSpec) string {
-	if spec.BlockConflict != nil || spec.SplitCall != nil || spec.RewriteCall != nil || spec.FilingRead || len(spec.LeftUndone) > 0 {
+	if spec.FilingRead {
+		return item.SeatScout
+	}
+	if spec.BlockConflict != nil || spec.SplitCall != nil || spec.RewriteCall != nil || len(spec.LeftUndone) > 0 {
 		return "design"
 	}
 	if spec.Node != nil {
