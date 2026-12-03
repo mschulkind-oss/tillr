@@ -864,3 +864,56 @@ func TestAlertsOccurrenceCountSurfaced(t *testing.T) {
 		t.Fatalf("CLI detail missing 'occ 7':\n%s", detailOut)
 	}
 }
+
+func TestAlertsSurfacesQuietAndLinkedItemMetadata(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "state.db")
+	st, err := store.Open(ctx, dbPath, true)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	st.Close()
+	schema, err := os.ReadFile(filepath.Join("testdata", "serve-fixture.sql"))
+	if err != nil {
+		t.Fatalf("read serve-fixture.sql: %v", err)
+	}
+	rawDB, err := sql.Open("sqlite", "file:"+dbPath+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	if _, err := rawDB.Exec(string(schema)); err != nil {
+		rawDB.Close()
+		t.Fatalf("exec serve-fixture.sql: %v", err)
+	}
+	now := time.Now().UTC()
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO items(item_id, title, body_ref, design_doc, state, updated_at, event_seq) VALUES ('item-q', 'Active Fix', 'ref', '', 'in-queue', ?, 1)`, []any{now.UnixMilli()}},
+		{`INSERT INTO alert_episodes (alert_id, rule_id, subject_key, episode_num, state, settlement_state, severity, condition_fingerprint, opened_seq, opened_at, last_observed_seq, last_observed_at, observation_count, occurrence_count, bundle_json, quiet_wake_cause) VALUES ('alrt-quiet-1', 'r-quiet', 'subj-quiet', 1, 'open', 'uninvestigated', 'warning', 'fp-1', 1, ?, 1, ?, 1, 1, '{}', '')`, []any{now.UnixMilli(), now.UnixMilli()}},
+		{`INSERT INTO alert_item_links(alert_id, item_id, relation, linked_at, event_seq) VALUES ('alrt-quiet-1', 'item-q', 'filed', ?, 1)`, []any{now.UnixMilli()}},
+	} {
+		if _, err := rawDB.Exec(q.sql, q.args...); err != nil {
+			rawDB.Close()
+			t.Fatalf("seed exec failed: %v", err)
+		}
+	}
+	rawDB.Close()
+
+	code, jsonOut, cliErr := runAlertsCLI(t, "--store", dbPath, "--now", now.Format(time.RFC3339), "--json")
+	if code != record.ExitOK {
+		t.Fatalf("CLI --json exited %d: %s", code, cliErr)
+	}
+	var data alertsData
+	if err := json.Unmarshal([]byte(jsonOut), &data); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(data.Episodes) != 1 {
+		t.Fatalf("episodes = %+v, want 1", data.Episodes)
+	}
+	ep := data.Episodes[0]
+	if ep.LinkedItemID != "item-q" || ep.LinkedItemState != "in-queue" || !ep.QuietActive || ep.QuietReason != "active-fix-item" {
+		t.Fatalf("unexpected episode quiet metadata: %+v", ep)
+	}
+}

@@ -59,6 +59,7 @@ type waitOptions struct {
 	deadline             <-chan time.Time
 	fallbackPoll         time.Duration
 	unsettledRemindAfter time.Duration
+	fixStallAfter        time.Duration
 	follow               bool
 	noNotify             bool
 	ticks                <-chan time.Time
@@ -693,6 +694,9 @@ func (o waitOptions) rearm(through int64) string {
 	}
 	if o.unsettledRemindAfter > 0 && o.unsettledRemindAfter != watch.DefaultUnsettledRemindAfter {
 		cmd += " --unsettled-remind-after " + o.unsettledRemindAfter.String()
+	}
+	if o.fixStallAfter > 0 && o.fixStallAfter != watch.DefaultFixStallAfter {
+		cmd += " --fix-stall-after " + o.fixStallAfter.String()
 	}
 	if o.noNotify {
 		cmd += " --no-notify"

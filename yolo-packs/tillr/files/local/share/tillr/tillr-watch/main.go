@@ -138,7 +138,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 	f.SetOutput(io.Discard)
 	tgt := bindTarget(f)
 	var dir, owner, root, recentStr string
-	var timeout, fallbackPoll, unsettledRemindAfter, recent time.Duration
+	var timeout, fallbackPoll, unsettledRemindAfter, fixStallAfter, recent time.Duration
 	var cursor int64
 	var once, follow, noNotify, asJSON, onlyUnsettled, noShipped bool
 	switch face {
@@ -163,6 +163,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 		f.BoolVar(&follow, "follow", false, "remain attached after notices")
 		f.DurationVar(&fallbackPoll, "fallback-poll", defaultFallbackPoll, "fallback poll interval")
 		f.DurationVar(&unsettledRemindAfter, "unsettled-remind-after", watch.DefaultUnsettledRemindAfter, "re-emit unsettled alerts after this interval")
+		f.DurationVar(&fixStallAfter, "fix-stall-after", watch.DefaultFixStallAfter, "wake quiet item-linked alerts after this idle duration")
 		f.BoolVar(&noNotify, "no-notify", false, "disable notification socket subscription")
 		f.Int64Var(&cursor, "seen-through", -1, "confirm a previously shown cursor before evaluation")
 	case "seen":
@@ -209,6 +210,9 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 	}
 	if set["unsettled-remind-after"] && unsettledRemindAfter <= 0 {
 		return fail(usagef("unsettled-remind-after must be positive"))
+	}
+	if set["fix-stall-after"] && fixStallAfter <= 0 {
+		return fail(usagef("fix-stall-after must be positive"))
 	}
 	if set["owner"] && owner == "" {
 		return fail(usagef("owner must not be empty"))
@@ -279,6 +283,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 			timeout:              timeout,
 			fallbackPoll:         fallbackPoll,
 			unsettledRemindAfter: unsettledRemindAfter,
+			fixStallAfter:        fixStallAfter,
 			follow:               follow,
 			noNotify:             noNotify,
 			ticks:                ticks,
@@ -321,7 +326,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 				return failWaitStore(err)
 			}
 			defer s.Close()
-			e := watch.Evaluator{Store: s, Rules: rules, Root: root}
+			e := watch.Evaluator{Store: s, Rules: rules, Root: root, FixStallAfter: fixStallAfter}
 			if hooks != nil && hooks.clock != nil {
 				e.Clock = hooks.clock
 			}

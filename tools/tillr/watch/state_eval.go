@@ -304,7 +304,7 @@ func (e *Evaluator) evaluateStateRules(ctx context.Context, live bool) ([]RuleRe
 				}
 				reconciled[rule.ID] = true
 				loadedSeq := effectiveLoadedSeq(rule, baselines, baselineHead)
-				if err := changes.reconcile(tx, rule, subjects, activeSnap.forRule(rule.ID), startHead, startHead, loadedSeq, defChanged, now, lookup, silences); err != nil {
+				if err := changes.reconcile(tx, rule, subjects, activeSnap.forRule(rule.ID), startHead, startHead, loadedSeq, defChanged, now, lookup, silences, nil); err != nil {
 					return fmt.Errorf("rule %s: %w", rule.ID, err)
 				}
 			}

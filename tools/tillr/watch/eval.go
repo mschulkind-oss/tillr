@@ -68,6 +68,7 @@ func init() {
 		{"triage_options_json", "TEXT"},
 		{"triaged_at", "INTEGER"},
 		{"occurrence_count", "INTEGER NOT NULL DEFAULT 1"},
+		{"quiet_wake_cause", "TEXT"},
 	} {
 		if err := store.RegisterColumn("watch", "alert_episodes", col.name, col.decl); err != nil {
 			panic(err)
@@ -108,6 +109,7 @@ CREATE TABLE IF NOT EXISTS alert_episodes (
  last_observed_at INTEGER NOT NULL,
  observation_count INTEGER NOT NULL DEFAULT 1,
  occurrence_count INTEGER NOT NULL DEFAULT 1,
+ quiet_wake_cause TEXT,
  acked_by TEXT,
  acked_note TEXT,
  acked_at INTEGER,
@@ -186,6 +188,11 @@ type Evaluator struct {
 	// Root is the repository whose Git refs projections read. It must be explicit.
 	Root  string
 	Clock func() time.Time
+
+	// FixStallAfter and UnqueuedGrace override the item-linked quiet-period
+	// thresholds when positive (defaulting to 2h and 10m).
+	FixStallAfter time.Duration
+	UnqueuedGrace time.Duration
 
 	// Test seams for concurrent commits before and during planning, and for
 	// observing event queries and Git subprocesses without timing.
@@ -679,7 +686,8 @@ func (e *Evaluator) evaluateRules(ctx context.Context, live bool) ([]RuleResult,
 				}
 				reconciled[rule.ID] = true
 				loadedSeq := effectiveLoadedSeq(rule, baselines, startHead)
-				if err := changes.reconcile(rd, rule, subjects, activeSnap.forRule(rule.ID), startHead, snapHead, loadedSeq, defChanged, now, lookup, silences); err != nil {
+				qCfg := e.quietConfig()
+				if err := changes.reconcile(rd, rule, subjects, activeSnap.forRule(rule.ID), startHead, snapHead, loadedSeq, defChanged, now, lookup, silences, &qCfg); err != nil {
 					return nil, fmt.Errorf("rule %s: %w", rule.ID, err)
 				}
 			}
@@ -989,6 +997,7 @@ type episode struct {
 	settledLagPair       sql.NullString
 	reopenCountForItem   int64
 	hasSettlementCols    bool
+	quietWakeCause       sql.NullString
 }
 
 func (ep episode) reopenCause(r Rule, now time.Time, newest observation, lagPair string, silences silenceEvalState) string {
@@ -1202,6 +1211,13 @@ func loadActiveEpisodes(rd StateQuerier, cache *evalCache) (activeSnapshot, erro
 	if hasVarsCol {
 		cols += ",variables_json"
 	}
+	hasQuietWakeCol, err := alertEpisodesHasColumn(rd, "quiet_wake_cause")
+	if err != nil {
+		return activeSnapshot{}, err
+	}
+	if hasQuietWakeCol {
+		cols += ",quiet_wake_cause"
+	}
 	rows, err := rd.Query("SELECT " + cols + " FROM alert_episodes WHERE state!='resolved'")
 	if err != nil {
 		if isMissingTableError(err, "alert_episodes") {
@@ -1234,6 +1250,9 @@ func loadActiveEpisodes(rd StateQuerier, cache *evalCache) (activeSnapshot, erro
 		}
 		if hasVarsCol {
 			dest = append(dest, &row.ep.variablesJSON)
+		}
+		if hasQuietWakeCol {
+			dest = append(dest, &row.ep.quietWakeCause)
 		}
 		scanErr := rows.Scan(dest...)
 		if scanErr != nil {
@@ -1519,7 +1538,7 @@ func preserveBundleTriage(rd StateQuerier, alertID string, bundle []byte) []byte
 	return merged
 }
 
-func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[string]*condition, episodes map[string]episode, startHead, snapHead, loadedSeq int64, definitionChanged bool, now time.Time, lookup itemTerminalChecker, silences silenceEvalState) error {
+func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[string]*condition, episodes map[string]episode, startHead, snapHead, loadedSeq int64, definitionChanged bool, now time.Time, lookup itemTerminalChecker, silences silenceEvalState, quietCfg *QuietConfig) error {
 	keys := make([]string, 0, len(subjects)+len(episodes))
 	for key := range subjects {
 		keys = append(keys, key)
@@ -1613,6 +1632,46 @@ func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[s
 		} else {
 			newest = conditionNewest(r, c, ep.last)
 		}
+		var qDec QuietDecision
+		if quietCfg != nil {
+			govItemID, err := governingFixItemID(rd, ep.id, ep.trackingItem.String)
+			if err != nil {
+				return err
+			}
+			if govItemID != "" {
+				qItem, activeLease, lastActivityAt, err := loadQuietItemInfo(rd, govItemID, now)
+				if err != nil {
+					return err
+				}
+				if qItem.ItemID != "" {
+					postLanding := false
+					if qItem.Exists && (qItem.State == "landed" || qItem.State == "resolved-elsewhere") {
+						if r.When.Pattern == LagBehind {
+							postLanding = (ep.settledLagPair.Valid && currentLagPair != ep.settledLagPair.String) ||
+								(ep.trackedLagPair.Valid && ep.trackedLagPair.String != "" && currentLagPair != ep.trackedLagPair.String) ||
+								(c.lag != nil && c.lag.reopenEvent != nil && c.lag.reopenEvent.Seq > qItem.EventSeq)
+						} else if r.isProjectionPredicateMatch() {
+							settledFP := ep.conditionFingerprint
+							if ep.settledFingerprint.Valid {
+								settledFP = ep.settledFingerprint.String
+							}
+							postLanding = c.subjectSeq > qItem.EventSeq || newest.fingerprint != settledFP
+						} else {
+							postLanding = newest.Seq > qItem.EventSeq
+						}
+					}
+					qDec = evaluateItemQuietState(qItem, activeLease, lastActivityAt, QuietEpisode{
+						AlertID:               ep.id,
+						State:                 ep.state,
+						SettlementState:       ep.settlementState,
+						Outcome:               ep.outcome.String,
+						QuietWakeCause:        ep.quietWakeCause.String,
+						ConditionFiring:       true,
+						PostLandingRecurrence: postLanding,
+					}, now, *quietCfg)
+				}
+			}
+		}
 		if silenceItemLandedState != "" {
 			trackedID := ep.trackingItem.String
 			postLanding := false
@@ -1680,6 +1739,47 @@ func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[s
 					trackedID := ep.trackingItem.String
 					itemState, itemExists, err := lookup.stateOf(trackedID)
 					if err == nil && itemExists && !lookup.terminal(trackedID, itemState) {
+						if qDec.QuietActive {
+							bundle, err := makeBundle(r, key, ep.id, c)
+							if err != nil {
+								return err
+							}
+							bundle = preserveBundleTriage(rd, ep.id, bundle)
+							varsJSON := encodeVariablesJSON(extractVariables(r, key, c))
+							clearWake := ep.quietWakeCause.String != ""
+							epID := ep.id
+							*changes = append(*changes, func(tx StateWriter) error {
+								hasVarsCol, err := alertEpisodesHasColumn(tx, "variables_json")
+								if err != nil {
+									return err
+								}
+								hasLagPair, err := alertEpisodesHasColumn(tx, "tracked_lag_pair")
+								if err != nil {
+									return err
+								}
+								hasQuietCol, err := alertEpisodesHasColumn(tx, "quiet_wake_cause")
+								if err != nil {
+									return err
+								}
+								sets := []string{"last_observed_seq=?", "last_observed_at=?", "observation_count=observation_count+1", "bundle_json=?"}
+								args := []any{nextSeq, now.UnixMilli(), string(bundle)}
+								if hasVarsCol {
+									sets = append(sets, "variables_json=?")
+									args = append(args, varsJSON)
+								}
+								if hasLagPair {
+									sets = append(sets, "tracked_lag_pair=?")
+									args = append(args, currentLagPair)
+								}
+								if clearWake && hasQuietCol {
+									sets = append(sets, "quiet_wake_cause=''")
+								}
+								args = append(args, epID)
+								_, err = tx.Exec("UPDATE alert_episodes SET "+strings.Join(sets, ",")+" WHERE alert_id=?", args...)
+								return err
+							})
+							continue
+						}
 						if err := changes.reopenLagWhenSettledOpenItem(r, key, ep.id, c, currentLagPair, nextSeq, trackedID, now); err != nil {
 							return err
 						}
@@ -1778,6 +1878,20 @@ func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[s
 				trackedID := ep.trackingItem.String
 				itemState, itemExists, err := lookup.stateOf(trackedID)
 				if err == nil && itemExists && !lookup.terminal(trackedID, itemState) {
+					if qDec.QuietActive && len(r.When.Fingerprint) == 0 && (ep.outcome.String == "fix-fault" || ep.outcome.String == "fix-rule") {
+						if ep.quietWakeCause.String != "" {
+							epID := ep.id
+							*changes = append(*changes, func(tx StateWriter) error {
+								hasQuietCol, err := alertEpisodesHasColumn(tx, "quiet_wake_cause")
+								if err != nil || !hasQuietCol {
+									return err
+								}
+								_, err = tx.Exec(`UPDATE alert_episodes SET quiet_wake_cause='' WHERE alert_id=?`, epID)
+								return err
+							})
+						}
+						continue
+					}
 					if err := changes.reopenSettledOpenItem(r, key, ep.id, c, newest.fingerprint, currentLagPair, cause, trackedID, now); err != nil {
 						return err
 					}
@@ -1824,6 +1938,60 @@ func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[s
 					_, err := tx.Exec(`UPDATE alert_episodes SET acked_seq=?,acked_fingerprint=condition_fingerprint,acked_lag_pair=? WHERE alert_id=? AND state='acknowledged' AND acked_seq IS NULL`, ackedSeq, backfillLag, ep.id)
 					return err
 				})
+			}
+			if ep.state == "open" && ep.settlementState != "settled" && qDec.ItemID != "" {
+				if qDec.QuietActive && ep.quietWakeCause.String != "" {
+					epID := ep.id
+					*changes = append(*changes, func(tx StateWriter) error {
+						hasQuietCol, err := alertEpisodesHasColumn(tx, "quiet_wake_cause")
+						if err != nil || !hasQuietCol {
+							return err
+						}
+						_, err = tx.Exec(`UPDATE alert_episodes SET quiet_wake_cause='' WHERE alert_id=?`, epID)
+						return err
+					})
+				} else if qDec.ShouldEmitWake {
+					body := map[string]any{
+						"cause":      qDec.WakeCause,
+						"item_id":    qDec.ItemID,
+						"item_state": qDec.ItemState,
+					}
+					if qDec.WaitingOn != "" {
+						body["waiting_on"] = qDec.WaitingOn
+					}
+					if qDec.IdleDuration > 0 {
+						body["idle_duration"] = formatDurationCompact(qDec.IdleDuration)
+					}
+					wakeCause := qDec.WakeCause
+					epID := ep.id
+					if err := changes.transition(r, key, epID, reopenedKind, now, body, func(tx StateWriter) error {
+						hasQuietCol, err := alertEpisodesHasColumn(tx, "quiet_wake_cause")
+						if err != nil {
+							return err
+						}
+						hasReminded, err := alertEpisodesHasColumn(tx, "last_reminded_at")
+						if err != nil {
+							return err
+						}
+						var sets []string
+						var args []any
+						if hasQuietCol {
+							sets = append(sets, "quiet_wake_cause=?")
+							args = append(args, wakeCause)
+						}
+						if hasReminded {
+							sets = append(sets, "last_reminded_at=NULL")
+						}
+						if len(sets) == 0 {
+							return nil
+						}
+						args = append(args, epID)
+						_, err = tx.Exec("UPDATE alert_episodes SET "+strings.Join(sets, ",")+" WHERE alert_id=?", args...)
+						return err
+					}); err != nil {
+						return err
+					}
+				}
 			}
 		}
 	}
@@ -2384,6 +2552,10 @@ func (changes *episodeChanges) reopen(r Rule, key, id string, c *condition, fing
 		if err != nil {
 			return err
 		}
+		hasQuietWake, err := alertEpisodesHasColumn(tx, "quiet_wake_cause")
+		if err != nil {
+			return err
+		}
 		sets := []string{
 			"state='open'",
 			"silence_until_ms=NULL",
@@ -2438,6 +2610,10 @@ func (changes *episodeChanges) reopen(r Rule, key, id string, c *condition, fing
 		if hasVars {
 			sets = append(sets, "variables_json=?")
 			args = append(args, varsJSON)
+		}
+		if hasQuietWake && strings.HasPrefix(cause, "silence-item-") {
+			sets = append(sets, "quiet_wake_cause=?")
+			args = append(args, cause)
 		}
 		args = append(args, id)
 		_, err = tx.Exec("UPDATE alert_episodes SET "+strings.Join(sets, ",")+" WHERE alert_id=?", args...)
@@ -2561,6 +2737,10 @@ func (changes *episodeChanges) reopenSettledTerminal(r Rule, key, id string, c *
 		if err != nil {
 			return err
 		}
+		hasQuietWake, err := alertEpisodesHasColumn(tx, "quiet_wake_cause")
+		if err != nil {
+			return err
+		}
 		sets := []string{
 			"state='open'",
 			"tracking_item_id=NULL",
@@ -2614,6 +2794,10 @@ func (changes *episodeChanges) reopenSettledTerminal(r Rule, key, id string, c *
 		if hasVars {
 			sets = append(sets, "variables_json=?")
 			args = append(args, varsJSON)
+		}
+		if hasQuietWake && cause != "" {
+			sets = append(sets, "quiet_wake_cause=?")
+			args = append(args, cause)
 		}
 		args = append(args, id)
 		_, err = tx.Exec("UPDATE alert_episodes SET "+strings.Join(sets, ",")+" WHERE alert_id=?", args...)

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -549,6 +550,61 @@ func TestWatchStatusOccurrenceCountAndHistoricalDuplicates(t *testing.T) {
 		t.Fatalf("status --unsettled --json = %d, stderr=%s", code, &stderr)
 	}
 	for _, want := range []string{`"historical_duplicates":2`, `"occurrence_count":10`} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("status --unsettled --json missing %q:\n%s", want, out.String())
+		}
+	}
+}
+
+func TestStatusSurfacesLinkedItemAndQuietMetadata(t *testing.T) {
+	ctx := t.Context()
+	s, rulesPath := fixture(t, false)
+
+	now := time.Now().UTC()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS items(item_id TEXT PRIMARY KEY, state TEXT NOT NULL, seat TEXT, waiting_on TEXT, updated_at INTEGER NOT NULL DEFAULT 0, event_seq INTEGER NOT NULL DEFAULT 0)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at, event_seq) VALUES ('item-q', 'Fix Q', 'in-queue', ?, 1), ('item-b', 'Fix B', 'blocked', ?, 2)`, now.UnixMilli(), now.UnixMilli()); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO alert_episodes(
+			alert_id, rule_id, subject_key, episode_num, state, severity, condition_fingerprint,
+			opened_seq, opened_at, last_observed_seq, last_observed_at, observation_count, occurrence_count,
+			bundle_json, settlement_state, quiet_wake_cause)
+			VALUES
+			('alrt-q', 'refusals', 'subj-q', 1, 'open', 'warning', 'fpq', 1, ?, 1, ?, 1, 1, '{}', 'uninvestigated', ''),
+			('alrt-b', 'refusals', 'subj-b', 1, 'open', 'warning', 'fpb', 2, ?, 2, ?, 1, 1, '{}', 'uninvestigated', 'linked-item-blocked')`,
+			now.UnixMilli(), now.UnixMilli(), now.UnixMilli(), now.UnixMilli()); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO alert_item_links(alert_id, item_id, relation, linked_at, event_seq)
+			VALUES ('alrt-q', 'item-q', 'filed', ?, 1), ('alrt-b', 'item-b', 'filed', ?, 2)`,
+			now.UnixMilli(), now.UnixMilli()); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, stderr bytes.Buffer
+	args := []string{"status", "--store", s.Path(), "--rules", rulesPath, "--unsettled"}
+	if code := run(ctx, args, &out, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("status --unsettled = %d, stderr=%s", code, &stderr)
+	}
+	text := out.String()
+	for _, want := range []string{`linked_item="item-q"`, `item_state=in-queue`, `quiet=active-fix-item`, `linked_item="item-b"`, `item_state=blocked`, `quiet_wake_cause=linked-item-blocked`} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("status --unsettled text missing %q:\n%s", want, text)
+		}
+	}
+
+	out.Reset()
+	if code := run(ctx, append(args, "--json"), &out, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("status --unsettled --json = %d, stderr=%s", code, &stderr)
+	}
+	for _, want := range []string{`"linked_item_id":"item-q"`, `"linked_item_state":"in-queue"`, `"quiet_active":true`, `"quiet_reason":"active-fix-item"`, `"quiet_wake_cause":"linked-item-blocked"`} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("status --unsettled --json missing %q:\n%s", want, out.String())
 		}

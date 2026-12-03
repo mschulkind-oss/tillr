@@ -126,6 +126,18 @@ func renderStatus(s watch.Status, onlyUnsettled bool, recent time.Duration, asJS
 		if a.ItemID != nil {
 			suffix += " item=" + jsonString(*a.ItemID)
 		}
+		if a.LinkedItemID != "" && (a.ItemID == nil || *a.ItemID != a.LinkedItemID) {
+			suffix += " linked_item=" + jsonString(a.LinkedItemID)
+		}
+		if a.LinkedItemState != "" {
+			suffix += " item_state=" + a.LinkedItemState
+		}
+		if a.QuietActive {
+			suffix += " quiet=" + a.QuietReason
+		}
+		if a.QuietWakeCause != "" {
+			suffix += " quiet_wake_cause=" + a.QuietWakeCause
+		}
 		if a.Triage != nil {
 			suffix += " triage_state=" + a.Triage.State
 			if a.Triage.Outcome != "" {

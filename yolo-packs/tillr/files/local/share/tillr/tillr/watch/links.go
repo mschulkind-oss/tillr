@@ -118,6 +118,11 @@ type AlertEpisodeRecord struct {
 	ActiveTriageRunID     string            `json:"active_triage_run_id,omitempty"`
 	TriagedAt             *int64            `json:"triaged_at,omitempty"`
 	BundleJSON            string            `json:"bundle_json,omitempty"`
+	QuietWakeCause        string            `json:"quiet_wake_cause,omitempty"`
+	QuietActive           bool              `json:"quiet_active,omitempty"`
+	QuietReason           string            `json:"quiet_reason,omitempty"`
+	LinkedItemID          string            `json:"linked_item_id,omitempty"`
+	LinkedItemState       string            `json:"linked_item_state,omitempty"`
 	LinkedItems           []AlertItemLink   `json:"linked_items,omitempty"`
 	LatestTransition      *AlertTransition  `json:"latest_transition,omitempty"`
 }
@@ -457,6 +462,7 @@ func scanEpisodeRecords(rd StateQuerier, whereClause string, args ...any) ([]Ale
 		COALESCE(acked_by, ''), acked_at, COALESCE(acked_note, ''),
 		%s,
 		%s, %s, %s, %s, %s, %s, %s,
+		%s,
 		bundle_json
 		FROM alert_episodes %s`,
 		colOrNull("settlement_state", "'uninvestigated'"),
@@ -481,6 +487,7 @@ func scanEpisodeRecords(rd StateQuerier, whereClause string, args ...any) ([]Ale
 		colOrNull("triage_finding", "NULL"),
 		colOrNull("active_triage_run_id", "NULL"),
 		colOrNull("triaged_at", "NULL"),
+		colOrNull("quiet_wake_cause", "NULL"),
 		whereClause,
 	)
 	rows, err := rd.Query(query, args...)
@@ -497,6 +504,7 @@ func scanEpisodeRecords(rd StateQuerier, whereClause string, args ...any) ([]Ale
 			setBy, escTo                                               sql.NullString
 			triageState, triageOutcome, triageOutcomeKind              sql.NullString
 			triageRunID, triageFinding, activeTriageRunID              sql.NullString
+			quietWakeCause                                             sql.NullString
 		)
 		if err := rows.Scan(
 			&ep.AlertID, &ep.RuleID, &ep.SubjectKey, &ep.EpisodeNum, &ep.State, &ep.SettlementState, &ep.Severity, &ep.ConditionFingerprint,
@@ -508,6 +516,7 @@ func scanEpisodeRecords(rd StateQuerier, whereClause string, args ...any) ([]Ale
 			&ep.AckedBy, &ackAt, &ep.AckedNote,
 			&escTo,
 			&triageState, &triageOutcome, &triageOutcomeKind, &triageRunID, &triageFinding, &activeTriageRunID, &triagedAt,
+			&quietWakeCause,
 			&ep.BundleJSON,
 		); err != nil {
 			return nil, err
@@ -555,10 +564,54 @@ func scanEpisodeRecords(rd StateQuerier, whereClause string, args ...any) ([]Ale
 		ep.TriageRunID = triageRunID.String
 		ep.TriageFinding = triageFinding.String
 		ep.ActiveTriageRunID = activeTriageRunID.String
+		ep.QuietWakeCause = quietWakeCause.String
 		ep.Variables = decodeVariablesJSON(ep.VariablesJSON)
 		out = append(out, ep)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	hasItems, err := tableExists(rd, "items")
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	qCfg := QuietConfig{}.effective()
+	for i := range out {
+		govItemID, err := governingFixItemID(rd, out[i].AlertID, out[i].TrackingItemID)
+		if err != nil {
+			return nil, err
+		}
+		if govItemID == "" {
+			continue
+		}
+		out[i].LinkedItemID = govItemID
+		if !hasItems {
+			continue
+		}
+		qItem, activeLease, lastActivityAt, err := loadQuietItemInfo(rd, govItemID, now)
+		if err != nil {
+			return nil, err
+		}
+		if qItem.Exists {
+			out[i].LinkedItemState = qItem.State
+		} else if qItem.ItemID != "" {
+			out[i].LinkedItemState = "missing"
+		}
+		dec := evaluateItemQuietState(qItem, activeLease, lastActivityAt, QuietEpisode{
+			AlertID:         out[i].AlertID,
+			State:           out[i].State,
+			SettlementState: out[i].SettlementState,
+			Outcome:         out[i].Outcome,
+			QuietWakeCause:  out[i].QuietWakeCause,
+			ConditionFiring: out[i].State == "open",
+		}, now, qCfg)
+		if dec.QuietActive {
+			out[i].QuietActive = true
+			out[i].QuietReason = dec.QuietReason
+		}
+	}
+	return out, nil
 }
 
 // ReadAlertEpisodes returns the read-only alert ledger and active silences.

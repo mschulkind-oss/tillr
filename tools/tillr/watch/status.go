@@ -25,6 +25,7 @@ type Status struct {
 	// triageAccepting is whether a live triage receiver can take alerts when
 	// the snapshot was read.
 	triageAccepting bool
+	quietCfg        QuietConfig
 }
 
 // sourceNotes asks a source whether it is ready.
@@ -107,6 +108,11 @@ type AlertStatus struct {
 	By                   *string            `json:"by,omitempty"`
 	Until                string             `json:"until,omitempty"`
 	ItemID               *string            `json:"item_id,omitempty"`
+	LinkedItemID         string             `json:"linked_item_id,omitempty"`
+	LinkedItemState      string             `json:"linked_item_state,omitempty"`
+	QuietActive          bool               `json:"quiet_active,omitempty"`
+	QuietReason          string             `json:"quiet_reason,omitempty"`
+	QuietWakeCause       string             `json:"quiet_wake_cause,omitempty"`
 	Triage               *AlertTriageStatus `json:"triage,omitempty"`
 	// NextTaker is who is expected to take this unsettled alert next:
 	// "triage", "operator-session", "owner" or the rule's receiver.
@@ -168,7 +174,7 @@ func (e Evaluator) ReadStatusWithOptions(ctx context.Context, attached func(stri
 		return s, nil
 	}
 	if opts.OnlyUnsettled || opts.Recent > 0 {
-		s := Status{Alerts: []AlertStatus{}, Silences: []SilenceStatus{}, Owners: []OwnerStatus{}, triageAccepting: e.triageAccepting()}
+		s := Status{Alerts: []AlertStatus{}, Silences: []SilenceStatus{}, Owners: []OwnerStatus{}, triageAccepting: e.triageAccepting(), quietCfg: e.quietConfig()}
 		if err := e.Store.ReadTx(ctx, func(rd *store.Reader) error {
 			rules, _, err := readEffectiveRules(rd, e.Rules)
 			if err != nil {
@@ -192,7 +198,7 @@ func (e Evaluator) ReadStatusWithOptions(ctx context.Context, attached func(stri
 	}); err != nil {
 		return Status{}, err
 	}
-	s := Status{Alerts: []AlertStatus{}, Silences: []SilenceStatus{}, Owners: []OwnerStatus{}, triageAccepting: e.triageAccepting()}
+	s := Status{Alerts: []AlertStatus{}, Silences: []SilenceStatus{}, Owners: []OwnerStatus{}, triageAccepting: e.triageAccepting(), quietCfg: e.quietConfig()}
 	err := e.readEvaluation(ctx, rules, charterName, func(rd *store.Reader, results []RuleResult) error {
 		s.Rules = results
 		return s.readRows(rd, rules, now, opts)
@@ -540,6 +546,14 @@ func (s *Status) readAlerts(rd StateQuerier, now time.Time, opts StatusOptions) 
 	if err != nil {
 		return err
 	}
+	hasQuietWake, err := alertEpisodesHasColumn(rd, "quiet_wake_cause")
+	if err != nil {
+		return err
+	}
+	hasItems, err := tableExists(rd, "items")
+	if err != nil {
+		return err
+	}
 	type ruleSubj struct{ ruleID, subject string }
 	dupCounts := map[ruleSubj]int{}
 	if hasSettlement && opts.Recent == 0 {
@@ -587,6 +601,9 @@ func (s *Status) readAlerts(rd StateQuerier, now time.Time, opts StatusOptions) 
 	}
 	if hasTriage {
 		cols += ", COALESCE(NULLIF(triage_state, ''), 'untriaged'), COALESCE(triage_outcome, ''), COALESCE(triage_outcome_kind, ''), COALESCE(triage_run_id, ''), COALESCE(triage_finding, '')"
+	}
+	if hasQuietWake {
+		cols += ", COALESCE(quiet_wake_cause, '')"
 	}
 	var where string
 	var args []any
@@ -651,6 +668,9 @@ func (s *Status) readAlerts(rd StateQuerier, now time.Time, opts StatusOptions) 
 		}
 		if hasTriage {
 			dest = append(dest, &triageState, &triageOutcome, &triageOutcomeKind, &triageRunID, &triageFinding)
+		}
+		if hasQuietWake {
+			dest = append(dest, &alert.QuietWakeCause)
 		}
 		if err := rows.Scan(dest...); err != nil {
 			return err
@@ -731,10 +751,49 @@ func (s *Status) readAlerts(rd StateQuerier, now time.Time, opts StatusOptions) 
 			}
 			s.Alerts = append(s.Alerts, item.alert)
 		}
-		return nil
+	} else {
+		for _, item := range scanned {
+			s.Alerts = append(s.Alerts, item.alert)
+		}
 	}
-	for _, item := range scanned {
-		s.Alerts = append(s.Alerts, item.alert)
+	rows.Close()
+	for i := range s.Alerts {
+		a := &s.Alerts[i]
+		trackingID := ""
+		if a.ItemID != nil {
+			trackingID = *a.ItemID
+		}
+		govItemID, err := governingFixItemID(rd, a.ID, trackingID)
+		if err != nil {
+			return err
+		}
+		if govItemID == "" {
+			continue
+		}
+		a.LinkedItemID = govItemID
+		if !hasItems {
+			continue
+		}
+		qItem, activeLease, lastActivityAt, err := loadQuietItemInfo(rd, govItemID, now)
+		if err != nil {
+			return err
+		}
+		if qItem.Exists {
+			a.LinkedItemState = qItem.State
+		} else if qItem.ItemID != "" {
+			a.LinkedItemState = "missing"
+		}
+		dec := evaluateItemQuietState(qItem, activeLease, lastActivityAt, QuietEpisode{
+			AlertID:         a.ID,
+			State:           a.State,
+			SettlementState: a.Settlement,
+			QuietWakeCause:  a.QuietWakeCause,
+			ConditionFiring: a.State == "open",
+		}, now, s.quietCfg)
+		if dec.QuietActive {
+			a.QuietActive = true
+			a.QuietReason = dec.QuietReason
+		}
 	}
 	return nil
 }

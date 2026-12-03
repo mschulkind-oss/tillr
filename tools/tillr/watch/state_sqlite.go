@@ -260,6 +260,15 @@ func (s *SQLiteState) initialize(ctx context.Context) error {
 				return fmt.Errorf("watch: adding occurrence_count to state %s: %w", s.path, err)
 			}
 		}
+		var hasQuietWake int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('alert_episodes') WHERE name='quiet_wake_cause'`).Scan(&hasQuietWake); err != nil {
+			return fmt.Errorf("watch: checking quiet_wake_cause on state %s: %w", s.path, err)
+		}
+		if hasQuietWake == 0 {
+			if _, err := tx.ExecContext(ctx, `ALTER TABLE alert_episodes ADD COLUMN quiet_wake_cause TEXT`); err != nil {
+				return fmt.Errorf("watch: adding quiet_wake_cause to state %s: %w", s.path, err)
+			}
+		}
 		return tx.Commit()
 	}
 	if tables > 0 {

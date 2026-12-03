@@ -316,6 +316,21 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 		if err != nil {
 			return err
 		}
+		hasTracking, err := alertEpisodesHasColumn(rd, "tracking_item_id")
+		if err != nil {
+			return err
+		}
+		hasQuietWake, err := alertEpisodesHasColumn(rd, "quiet_wake_cause")
+		if err != nil {
+			return err
+		}
+		var hasItems bool
+		if e.Store != nil {
+			hasItems, err = tableExists(rd, "items")
+			if err != nil {
+				return err
+			}
+		}
 		rules, err := ReadEffectiveRules(rd, e.Rules)
 		if err != nil {
 			return err
@@ -340,10 +355,18 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 		if hasUnsettledAt {
 			unsettledExpr = "COALESCE(a.unsettled_at, a.opened_at)"
 		}
+		trackingExpr := "''"
+		if hasTracking {
+			trackingExpr = "COALESCE(a.tracking_item_id, '')"
+		}
+		quietWakeExpr := "''"
+		if hasQuietWake {
+			quietWakeExpr = "COALESCE(a.quiet_wake_cause, '')"
+		}
 
 		query := `SELECT a.alert_id, a.rule_id, a.subject_key, a.state, a.severity,
 			COALESCE(NULLIF(a.settlement_state, ''), 'uninvestigated'),
-			` + unsettledExpr + `, ` + remindedExpr + `, ` + escalatedExpr + `, ` + triageExpr + `, a.bundle_json
+			` + unsettledExpr + `, ` + remindedExpr + `, ` + escalatedExpr + `, ` + triageExpr + `, ` + trackingExpr + `, ` + quietWakeExpr + `, a.bundle_json
 			FROM alert_episodes a
 			WHERE COALESCE(NULLIF(a.settlement_state, ''), 'uninvestigated') <> 'settled'`
 		var args []any
@@ -369,14 +392,20 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 			return err
 		}
 		defer rows.Close()
+		type pendingReminder struct {
+			reminder       UnsettledReminder
+			trackingItemID string
+			quietWakeCause string
+		}
+		var candidates []pendingReminder
 		for rows.Next() {
 			var r UnsettledReminder
 			var unsettledAt int64
 			var lastReminded sql.NullInt64
-			var escalatedTo, triageRunID string
+			var escalatedTo, triageRunID, trackingItemID, quietWakeCause string
 			var bundle []byte
 			if err := rows.Scan(&r.AlertID, &r.RuleID, &r.Subject, &r.State, &r.Severity, &r.Settlement,
-				&unsettledAt, &lastReminded, &escalatedTo, &triageRunID, &bundle); err != nil {
+				&unsettledAt, &lastReminded, &escalatedTo, &triageRunID, &trackingItemID, &quietWakeCause, &bundle); err != nil {
 				return err
 			}
 			if escalatedTo == "owner" {
@@ -409,9 +438,45 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 				}
 			}
 			r.UnsettledFor = formatDurationCompact(now.Sub(time.UnixMilli(unsettledAt)))
-			reminders = append(reminders, r)
+			candidates = append(candidates, pendingReminder{
+				reminder:       r,
+				trackingItemID: trackingItemID,
+				quietWakeCause: quietWakeCause,
+			})
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		rows.Close()
+		qCfg := e.quietConfig()
+		for _, c := range candidates {
+			if e.Store != nil && hasItems {
+				govItemID, err := governingFixItemID(rd, c.reminder.AlertID, c.trackingItemID)
+				if err != nil {
+					return err
+				}
+				if govItemID != "" {
+					qItem, activeLease, lastActivityAt, err := loadQuietItemInfo(rd, govItemID, now)
+					if err != nil {
+						return err
+					}
+					if qItem.ItemID != "" {
+						dec := evaluateItemQuietState(qItem, activeLease, lastActivityAt, QuietEpisode{
+							AlertID:         c.reminder.AlertID,
+							State:           c.reminder.State,
+							SettlementState: c.reminder.Settlement,
+							QuietWakeCause:  c.quietWakeCause,
+							ConditionFiring: c.reminder.State == "open",
+						}, now, qCfg)
+						if dec.QuietActive {
+							continue
+						}
+					}
+				}
+			}
+			reminders = append(reminders, c.reminder)
+		}
+		return nil
 	})
 	return reminders, err
 }

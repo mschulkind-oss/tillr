@@ -97,6 +97,11 @@ type alertEpisodeView struct {
 	EscalatedTo           string               `json:"escalated_to,omitempty"`
 	Triage                *alertTriageView     `json:"triage,omitempty"`
 	BundleJSON            string               `json:"bundle_json,omitempty"`
+	QuietWakeCause        string               `json:"quiet_wake_cause,omitempty"`
+	QuietActive           bool                 `json:"quiet_active,omitempty"`
+	QuietReason           string               `json:"quiet_reason,omitempty"`
+	LinkedItemID          string               `json:"linked_item_id,omitempty"`
+	LinkedItemState       string               `json:"linked_item_state,omitempty"`
 	LinkedItems           []alertItemLinkView  `json:"linked_items"`
 	LatestTransition      *alertTransitionView `json:"latest_transition,omitempty"`
 }
@@ -280,6 +285,11 @@ func projectAlertEpisode(ep watch.AlertEpisodeRecord, meta map[string]linkedItem
 		EscalatedTo:           ep.EscalatedTo,
 		Triage:                triage,
 		BundleJSON:            ep.BundleJSON,
+		QuietWakeCause:        ep.QuietWakeCause,
+		QuietActive:           ep.QuietActive,
+		QuietReason:           ep.QuietReason,
+		LinkedItemID:          ep.LinkedItemID,
+		LinkedItemState:       ep.LinkedItemState,
 		LinkedItems:           projectAlertItemLinks(ep.LinkedItems, meta),
 		LatestTransition:      latest,
 	}
