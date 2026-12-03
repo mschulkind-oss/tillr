@@ -48,6 +48,9 @@ const (
 	// CandidateRegateKind records an operator's authorization to gate a refused
 	// candidate's same head again without a worker run.
 	CandidateRegateKind = "drain.candidate-regate"
+	// ReadyStepHeldKind records a transition into or between pass-over holds for a
+	// ready workflow step.
+	ReadyStepHeldKind = "drain.ready-step-held"
 )
 
 const (
@@ -92,6 +95,7 @@ func init() {
 		FastGateTimingKind,
 		ReadFaceTimingKind,
 		CandidateRegateKind,
+		ReadyStepHeldKind,
 	} {
 		if err := event.Register(kind, drainmodel.Utility); err != nil {
 			panic(err)

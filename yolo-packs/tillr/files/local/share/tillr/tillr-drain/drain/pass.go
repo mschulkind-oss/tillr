@@ -20,6 +20,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdrelease"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
+	"github.com/mschulkind-oss/tillr-drain/internal/readystephold"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -2309,6 +2310,149 @@ func (l *Loop) checkReleasedHolds(ctx context.Context, plans []plannedApplicatio
 	return nil
 }
 
+func readyStepHoldObservation(p plannedApplication, passID string) readystephold.Observation {
+	d := p.decision
+	ready := p.work != nil && p.work.Ready
+	runID, node, seat, backend := "", "", d.Seat, ""
+	if d.RunRequest != nil {
+		runID = d.RunRequest.RunID
+		node = d.RunRequest.Node
+		if node == "" {
+			node = d.RunRequest.NodeID
+		}
+		if seat == "" {
+			seat = d.RunRequest.Seat
+		}
+		backend = d.RunRequest.Backend
+	}
+	if p.work != nil && p.work.Decision.RunRequest != nil {
+		orig := p.work.Decision.RunRequest
+		if runID == "" {
+			runID = orig.RunID
+		}
+		if node == "" {
+			node = orig.Node
+			if node == "" {
+				node = orig.NodeID
+			}
+		}
+		if seat == "" {
+			seat = orig.Seat
+		}
+		if backend == "" {
+			backend = orig.Backend
+		}
+	}
+	if seat == "" && p.work != nil {
+		seat = p.work.Decision.Seat
+	}
+	if node == "" {
+		wf := d.Workflow
+		idx := d.NodeIndex
+		if wf == nil && p.work != nil {
+			wf = p.work.Decision.Workflow
+			idx = p.work.Decision.NodeIndex
+		}
+		if wf != nil && idx >= 0 && idx < len(wf.Stages) {
+			node = wf.Stages[idx].ID
+		}
+	}
+	if backend == "" && d.Reason == ReasonBackendWindow {
+		backend = d.DeferredBy
+	}
+	if passID == "" {
+		passID = d.PassID
+	}
+	return readystephold.Observation{
+		ItemID:         d.ItemID,
+		RunID:          runID,
+		Node:           node,
+		Seat:           seat,
+		Backend:        backend,
+		PassID:         passID,
+		Ready:          ready,
+		Action:         d.Action,
+		Reason:         d.Reason,
+		DeferredBy:     d.DeferredBy,
+		ContendedPaths: d.ContendedPaths,
+	}
+}
+
+func (l *Loop) reconcileReadyStepHoldItem(ctx context.Context, p plannedApplication, at time.Time, passID string) error {
+	if l.cfg.Store == "" || p.decision.ItemID == "" {
+		return nil
+	}
+	obs := readyStepHoldObservation(p, passID)
+	sr, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return err
+	}
+	var delta readystephold.Delta
+	err = sr.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		delta, err = readystephold.PlanItemDelta(r, obs)
+		return err
+	})
+	sr.Close()
+	if err != nil || delta.Empty() {
+		return err
+	}
+	sw, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer sw.Close()
+	return l.writeTx(ctx, sw, func(tx *store.Tx) error {
+		d, err := readystephold.PlanItemDelta(tx.Reader(), obs)
+		if err != nil || d.Empty() {
+			return err
+		}
+		return readystephold.ApplyDelta(tx, d, at, obs.PassID)
+	})
+}
+
+func (l *Loop) reconcileReadyStepHolds(ctx context.Context, plans []plannedApplication, at time.Time, passID string) error {
+	if l.cfg.Store == "" {
+		return nil
+	}
+	observations := make([]readystephold.Observation, 0, len(plans))
+	for _, p := range plans {
+		if p.decision.ItemID == "" {
+			continue
+		}
+		if l.planStillActive(p) {
+			continue
+		}
+		observations = append(observations, readyStepHoldObservation(p, passID))
+	}
+	sr, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return err
+	}
+	var delta readystephold.Delta
+	err = sr.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		delta, err = readystephold.PlanPassDelta(r, observations)
+		return err
+	})
+	sr.Close()
+	if err != nil || delta.Empty() {
+		return err
+	}
+	sw, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer sw.Close()
+	return l.writeTx(ctx, sw, func(tx *store.Tx) error {
+		d, err := readystephold.PlanPassDelta(tx.Reader(), observations)
+		if err != nil || d.Empty() {
+			return err
+		}
+		return readystephold.ApplyDelta(tx, d, at, passID)
+	})
+}
+
 func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, mainSHA *string, at time.Time, generation *string) (ok bool, result *pendingWork, applyErr error) {
 	start := time.Now()
 	var reason, waitingOn string
@@ -2342,10 +2486,23 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 	}
 	if p.decision.Action == ActionHold {
 		if write := holdWriter(p, at); write != nil {
-			return false, nil, l.writeHolds(ctx, []func(*store.Tx) error{write})
+			if err := l.writeHolds(ctx, []func(*store.Tx) error{write}); err != nil {
+				return false, nil, err
+			}
+		}
+		if err := l.reconcileReadyStepHoldItem(ctx, p, at, *generation); err != nil {
+			return false, nil, err
 		}
 		return false, nil, nil
 	}
+	defer func() {
+		if !ok || applyErr != nil {
+			return
+		}
+		if err := l.reconcileReadyStepHoldItem(ctx, p, at, *generation); err != nil {
+			applyErr = err
+		}
+	}()
 	purePass := l.actorsActive() || (p.start != nil && p.start.purePass)
 	// Refresh before claiming; a claimed dispatch is never checked after staging.
 	if !purePass && (p.decision.Action == ActionDispatch || p.decision.Action == ActionRetry) && p.decision.RunRequest != nil {
@@ -3888,6 +4045,7 @@ plans:
 				}
 				d.Action = ActionHold
 				d.Reason = ReasonVantageUnavailable
+				plans[i].decision = d
 				holds = append(holds, d)
 				continue
 			}
@@ -3998,6 +4156,11 @@ plans:
 		}
 	}
 	if err := l.timePassPhase("write_holds", func() error { return l.writeHolds(ctx, holdWrites) }); err != nil {
+		return "", err
+	}
+	if err := l.timePassPhase("reconcile_ready_step_holds", func() error {
+		return l.reconcileReadyStepHolds(ctx, plans, at, timing.TickID)
+	}); err != nil {
 		return "", err
 	}
 	if !purePass {

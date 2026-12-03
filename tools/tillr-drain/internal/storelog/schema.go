@@ -142,8 +142,23 @@ const RuntimeConfigSchema = `CREATE TABLE IF NOT EXISTS drain_runtime_config (
   updated_by TEXT NOT NULL
 )`
 
+// ReadyStepHoldsDDL is the current-state projection of ready workflow steps held on a pass.
+const ReadyStepHoldsDDL = `
+CREATE TABLE IF NOT EXISTS ready_step_holds (
+  item_id              TEXT PRIMARY KEY,
+  run_id               TEXT NOT NULL DEFAULT '',
+  node                 TEXT NOT NULL DEFAULT '',
+  seat                 TEXT NOT NULL DEFAULT '',
+  reason               TEXT NOT NULL,
+  deferred_by          TEXT NOT NULL DEFAULT '',
+  contended_paths_json TEXT NOT NULL DEFAULT '[]',
+  first_held_at        INTEGER NOT NULL,
+  last_pass_id         TEXT NOT NULL DEFAULT ''
+);
+`
+
 func init() {
-	if err := store.RegisterDDL("drain", DispatchDDL+GraphRevisionDDL+drainmodel.PassDDL+PassSpendDDL+drainmodel.LegacyPassMigrationDDL+SessionDDL+RetryDDL+GateSpanDDL+RollingDDL+fixer.TrunkHistoryDDL+heavy.RewritesDDL+drainmodel.GenerationDDL+BackendWindowDDL+quota.DDL+BackendOutcomesDDL); err != nil {
+	if err := store.RegisterDDL("drain", DispatchDDL+GraphRevisionDDL+drainmodel.PassDDL+PassSpendDDL+drainmodel.LegacyPassMigrationDDL+SessionDDL+RetryDDL+GateSpanDDL+RollingDDL+fixer.TrunkHistoryDDL+heavy.RewritesDDL+drainmodel.GenerationDDL+BackendWindowDDL+quota.DDL+BackendOutcomesDDL+ReadyStepHoldsDDL); err != nil {
 		panic(err)
 	}
 	for name, decl := range map[string]string{"judge_graph": "TEXT NOT NULL DEFAULT ''", "judge_attempt": "INTEGER NOT NULL DEFAULT 0"} {

@@ -152,6 +152,7 @@
         "drain.profile-switched",
         "drain.quota-updated",
         "drain.read-face-timing",
+        "drain.ready-step-held",
         "drain.red-cap",
         "drain.refusal",
         "drain.remote-roll-claimed",
