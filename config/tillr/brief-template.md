@@ -104,6 +104,16 @@ Never raise or weaken a ceiling or rule in that test to make a change fit. Measu
 24 hours to 6:21 AM ET on 2026-11-28: the gate refused 19 candidates on this test, each
 already planned, built and verified.
 
+**Fast checks and repository-wide guard tests.** Before calling `land`, commit your
+change and run `just fast-checks` to verify the fast change checks (elapsed-time,
+documents, pack-sync, format) on the candidate. When you changed Go code, also run the
+repository-wide guard tests: `go -C tools/tillr-drain test . -run '^TestArchitecture$'`
+(when `tools/tillr-drain` changed), `go -C tools/tillr-gate test . -run
+'^TestClassificationScanGoSites$'`, `go -C tools/tillr-gate test ./goaffected -run
+'^TestEdgesFileHonestAndEnvRead$'`, `go -C tools/tillr test ./definition -run
+'^TestNameOnlyInOneConstantAndOnlyLifecycleConsumers$'`, and `go -C tools/tillr test
+./store -run '^TestEveryStoreProgramFlushesTheSQLiteTraceOnExit$'`.
+
 ## Seats
 
 These are seats tillr runs as nodes; a worker cannot start one.

@@ -380,3 +380,40 @@ func TestCaseWebDist(t *testing.T) {
 		t.Fatalf("expected stale web/dist error, got %v", err)
 	}
 }
+
+func TestShippedPackWorkflowsAreRepoAgnostic(t *testing.T) {
+	root := findRepoRoot()
+	wfDir := filepath.Join(root, "yolo-packs", "tillr", "files", "local", "share", "tillr", "workflows")
+	entries, err := os.ReadDir(wfDir)
+	if err != nil {
+		t.Fatalf("read %s: %v", wfDir, err)
+	}
+	if len(entries) == 0 {
+		t.Fatalf("no workflows found in %s", wfDir)
+	}
+	forbidden := []string{
+		"just fast-checks",
+		"tools/tillr",
+		"TestArchitecture",
+		"TestClassificationScanGoSites",
+		"TestEdgesFileHonestAndEnvRead",
+		"TestNameOnlyInOneConstantAndOnlyLifecycleConsumers",
+		"TestEveryStoreProgramFlushesTheSQLiteTraceOnExit",
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		p := filepath.Join(wfDir, entry.Name())
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatalf("read %s: %v", p, err)
+		}
+		text := string(raw)
+		for _, bad := range forbidden {
+			if strings.Contains(text, bad) {
+				t.Errorf("shipped workflow %s hardcodes tillr-repo-only reference %q", entry.Name(), bad)
+			}
+		}
+	}
+}

@@ -35,4 +35,15 @@ func TestRepoBriefTellsDrainWorkersToRunArchitectureTest(t *testing.T) {
 	if strings.Index(brief, "**The drain has an architecture test.**") > strings.Index(brief, "## Seats") {
 		t.Errorf("architecture-test paragraph must precede ## Seats")
 	}
+	for _, want := range []string{
+		"just fast-checks",
+		"TestClassificationScanGoSites",
+		"TestEdgesFileHonestAndEnvRead",
+		"TestNameOnlyInOneConstantAndOnlyLifecycleConsumers",
+		"TestEveryStoreProgramFlushesTheSQLiteTraceOnExit",
+	} {
+		if !strings.Contains(brief, want) {
+			t.Errorf("config/tillr/brief-template.md omits %q", want)
+		}
+	}
 }
