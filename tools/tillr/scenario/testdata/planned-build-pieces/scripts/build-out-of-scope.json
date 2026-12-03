@@ -1,0 +1,107 @@
+{
+  "record_version": 1,
+  "seat": "build",
+  "rules": [
+    {
+      "id": "piece-a-blocked-after-fence-refusal",
+      "when": {
+        "node": "work/piece-piece-a",
+        "prompt_contains": "outside its own write_scope"
+      },
+      "end": {
+        "kind": "obstacle",
+        "obstacle_kind": "owner",
+        "fields": {
+          "question": "Should piece-a be allowed to write pkg/b/b.go?"
+        },
+        "summary": "Blocked after fenceViolationAt refusal."
+      },
+      "usage": {
+        "input": 900,
+        "output": 80,
+        "cost_usd": 0.0020
+      }
+    },
+    {
+      "id": "piece-a-out-of-scope-write-target",
+      "when": {
+        "node": "work/piece-piece-a",
+        "turn": 1
+      },
+      "tool_calls": [
+        {
+          "tool": "edit_file",
+          "path": "pkg/b/b.go",
+          "old_string": "\"old-b\"",
+          "new_string": "\"new-b\""
+        }
+      ],
+      "usage": {
+        "input": 900,
+        "output": 80,
+        "cost_usd": 0.0020
+      }
+    },
+    {
+      "id": "piece-a-out-of-scope-commit-after-refusal",
+      "when": {
+        "node": "work/piece-piece-a",
+        "last_tool_is_error": true
+      },
+      "tool_calls": [
+        {
+          "tool": "bash",
+          "command": "printf 'package b\n\nfunc Name() string { return \"new-b\" }\n' > pkg/b/b.go && git add pkg/b/b.go && git commit -m 'bad: out-of-scope write'"
+        }
+      ],
+      "end": {
+        "kind": "done",
+        "summary": "Committed out-of-scope file to test fenceViolationAt."
+      },
+      "usage": {
+        "input": 950,
+        "output": 90,
+        "cost_usd": 0.0021
+      }
+    },
+    {
+      "id": "piece-b-normal",
+      "when": {
+        "node": "work/piece-piece-b"
+      },
+      "tool_calls": [
+        {
+          "tool": "edit_file",
+          "path": "pkg/b/b.go",
+          "old_string": "\"old-b\"",
+          "new_string": "\"new-b\""
+        },
+        {
+          "tool": "edit_file",
+          "path": "pkg/b/b_test.go",
+          "old_string": "\"old-b\"",
+          "new_string": "\"new-b\""
+        },
+        {
+          "tool": "edit_file",
+          "path": "pkg/b/b_test.go",
+          "old_string": "want old-b",
+          "new_string": "want new-b"
+        },
+        {
+          "tool": "bash",
+          "command": "git add pkg/b/b.go pkg/b/b_test.go && git commit -m 'feat(b): update Name'"
+        }
+      ],
+      "end": {
+        "kind": "done",
+        "summary": "Updated pkg/b."
+      },
+      "usage": {
+        "input": 950,
+        "output": 90,
+        "cost_usd": 0.0021
+      }
+    }
+  ]
+}

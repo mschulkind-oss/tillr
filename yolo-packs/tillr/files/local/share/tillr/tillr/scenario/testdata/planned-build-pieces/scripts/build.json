@@ -1,0 +1,102 @@
+{
+  "record_version": 1,
+  "seat": "build",
+  "rules": [
+    {
+      "id": "build-piece-a",
+      "when": {
+        "node": "work/piece-piece-a"
+      },
+      "tool_calls": [
+        {
+          "tool": "edit_file",
+          "path": "pkg/a/a.go",
+          "old_string": "\"old-a\"",
+          "new_string": "\"new-a\""
+        },
+        {
+          "tool": "edit_file",
+          "path": "pkg/a/a_test.go",
+          "old_string": "\"old-a\"",
+          "new_string": "\"new-a\""
+        },
+        {
+          "tool": "edit_file",
+          "path": "pkg/a/a_test.go",
+          "old_string": "want old-a",
+          "new_string": "want new-a"
+        },
+        {
+          "tool": "bash",
+          "command": "cd pkg && go test ./a -run '^TestA$'"
+        },
+        {
+          "tool": "report_progress",
+          "criterion": "c1"
+        },
+        {
+          "tool": "bash",
+          "command": "git add pkg/a/a.go pkg/a/a_test.go && git commit -m 'feat(a): update Name'"
+        }
+      ],
+      "end": {
+        "kind": "done",
+        "summary": "Updated pkg/a and verified TestA."
+      },
+      "usage": {
+        "input": 1100,
+        "output": 150,
+        "cache_read": 600,
+        "cost_usd": 0.0031
+      }
+    },
+    {
+      "id": "build-piece-b",
+      "when": {
+        "node": "work/piece-piece-b"
+      },
+      "tool_calls": [
+        {
+          "tool": "edit_file",
+          "path": "pkg/b/b.go",
+          "old_string": "\"old-b\"",
+          "new_string": "\"new-b\""
+        },
+        {
+          "tool": "edit_file",
+          "path": "pkg/b/b_test.go",
+          "old_string": "\"old-b\"",
+          "new_string": "\"new-b\""
+        },
+        {
+          "tool": "edit_file",
+          "path": "pkg/b/b_test.go",
+          "old_string": "want old-b",
+          "new_string": "want new-b"
+        },
+        {
+          "tool": "bash",
+          "command": "cd pkg && go test ./b -run '^TestB$'"
+        },
+        {
+          "tool": "report_progress",
+          "criterion": "c2"
+        },
+        {
+          "tool": "bash",
+          "command": "git add pkg/b/b.go pkg/b/b_test.go && git commit -m 'feat(b): update Name'"
+        }
+      ],
+      "end": {
+        "kind": "done",
+        "summary": "Updated pkg/b and verified TestB."
+      },
+      "usage": {
+        "input": 1100,
+        "output": 150,
+        "cache_read": 600,
+        "cost_usd": 0.0031
+      }
+    }
+  ]
+}

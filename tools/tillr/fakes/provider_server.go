@@ -483,12 +483,17 @@ func (p *Provider) buildReply(r *Rule, turn int) (reply, error) {
 	if r.RepeatCall != nil {
 		calls = append(calls, r.RepeatCall.ToolCall)
 	}
+	tag := callIDTag(p.opts.RunID, p.opts.Key)
 	for i, c := range calls {
 		name, in, err := lowerCall(c, p.opts.OutputsDir)
 		if err != nil {
 			return reply{}, err
 		}
-		rep.Tools = append(rep.Tools, toolUse{ID: fmt.Sprintf("toolu_%03d_%d", turn, i+1), Name: name, Input: in})
+		id := fmt.Sprintf("toolu_%03d_%d", turn, i+1)
+		if tag != "" {
+			id = fmt.Sprintf("toolu_%s_%03d_%d", tag, turn, i+1)
+		}
+		rep.Tools = append(rep.Tools, toolUse{ID: id, Name: name, Input: in})
 	}
 	if e := r.End; e != nil {
 		end := PendingEnd{}
@@ -517,7 +522,11 @@ func (p *Provider) buildReply(r *Rule, turn int) (reply, error) {
 		} else {
 			rep.Text = joinText(rep.Text, end.Text)
 			if end.Tool != "" {
-				rep.Tools = append(rep.Tools, toolUse{ID: fmt.Sprintf("toolu_%03d_1", turn), Name: end.Tool, Input: end.Input})
+				id := fmt.Sprintf("toolu_%03d_1", turn)
+				if tag != "" {
+					id = fmt.Sprintf("toolu_%s_%03d_1", tag, turn)
+				}
+				rep.Tools = append(rep.Tools, toolUse{ID: id, Name: end.Tool, Input: end.Input})
 			}
 		}
 	}
@@ -637,7 +646,11 @@ func (p *Provider) serve(w http.ResponseWriter, r *http.Request) {
 		rep = reply{Text: end.Text, Stop: "end_turn", Usage: UsageSpec{Input: 100, Output: 20}}
 		if end.Tool != "" {
 			_, n := p.engine.Position()
-			rep.Tools = []toolUse{{ID: fmt.Sprintf("toolu_%03d_1", n), Name: end.Tool, Input: end.Input}}
+			id := fmt.Sprintf("toolu_%03d_1", n)
+			if tag := callIDTag(p.opts.RunID, p.opts.Key); tag != "" {
+				id = fmt.Sprintf("toolu_%s_%03d_1", tag, n)
+			}
+			rep.Tools = []toolUse{{ID: id, Name: end.Tool, Input: end.Input}}
 			rep.Stop = "tool_use"
 		}
 	} else {

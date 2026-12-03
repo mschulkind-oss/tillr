@@ -1,0 +1,91 @@
+{
+  "record_version": 1,
+  "name": "planned-build-pieces",
+  "description": "plan writes build-pieces@v1 proposal -> parallel write_scope pieces build and join -> verify -> gate -> land",
+  "seed": {
+    "files": {
+      "pkg/go.mod": "module example.com/pkg\n\ngo 1.22\n",
+      "pkg/a/a.go": "package a\n\nfunc Name() string { return \"old-a\" }\n",
+      "pkg/a/a_test.go": "package a\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {\n\tif Name() != \"old-a\" {\n\t\tt.Fatalf(\"got %q, want old-a\", Name())\n\t}\n}\n",
+      "pkg/b/b.go": "package b\n\nfunc Name() string { return \"old-b\" }\n",
+      "pkg/b/b_test.go": "package b\n\nimport \"testing\"\n\nfunc TestB(t *testing.T) {\n\tif Name() != \"old-b\" {\n\t\tt.Fatalf(\"got %q, want old-b\", Name())\n\t}\n}\n"
+    },
+    "fast_checks": [
+      {
+        "id": "unit-fast",
+        "scope": "change",
+        "reads": ["pkg/"],
+        "command": ["sh", "-c", "cd pkg && go test ./..."]
+      }
+    ],
+    "heavy_checks": [
+      {
+        "id": "suite-heavy",
+        "scope": "tree",
+        "reads": ["."],
+        "command": ["sh", "-c", "cd pkg && go test -count=1 ./..."]
+      }
+    ]
+  },
+  "seat_profile": {
+    "tiers": {
+      "plan": "planner",
+      "build": "worker",
+      "verify": "verifier",
+      "design": "designer"
+    }
+  },
+  "items": [
+    {
+      "id_alias": "pieces_item",
+      "intake": "apply",
+      "seat": "build",
+      "workflow": "planned-build@v1",
+      "title": "Update pkg/a and pkg/b in parallel pieces",
+      "paths": ["pkg/"],
+      "criteria": [
+        {
+          "id": "c1",
+          "text": "pkg/a/a.go Name() returns \"new-a\" and TestA passes.",
+          "claim_class": "verification-only"
+        },
+        {
+          "id": "c2",
+          "text": "pkg/b/b.go Name() returns \"new-b\" and TestB passes.",
+          "claim_class": "verification-only"
+        }
+      ],
+      "words": "Update pkg/a and pkg/b in parallel pieces."
+    }
+  ],
+  "scripts": {
+    "plan": "scripts/plan.json",
+    "build": "scripts/build.json",
+    "verify": "scripts/verify.json"
+  },
+  "expect": {
+    "items": {
+      "pieces_item": {
+        "state": "landed",
+        "all_criteria_done": true
+      }
+    },
+    "trunk": {
+      "commits_added": 1,
+      "green_matches_head": true,
+      "file_contains": {
+        "pkg/a/a.go": "\"new-a\"",
+        "pkg/b/b.go": "\"new-b\""
+      },
+      "no_trailers": ["Tillr-Item:"]
+    },
+    "events_in_order": [
+      "item.add",
+      "run.allocate",
+      "run.finish",
+      "gate.verdict",
+      "land.landing",
+      "item.verdict"
+    ]
+  }
+}

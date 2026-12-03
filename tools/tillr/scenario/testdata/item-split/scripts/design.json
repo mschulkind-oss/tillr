@@ -1,0 +1,29 @@
+{
+  "record_version": 1,
+  "seat": "design",
+  "rules": [
+    {
+      "id": "design-emit-split-statement",
+      "when": {
+        "turn": 1
+      },
+      "tool_calls": [
+        {
+          "tool": "bash",
+          "command": "printf '{\"parts\":[{\"label\":\"a\",\"title\":\"Part A\",\"share\":\"Update Alpha in mod/a.go and mod/a_test.go\",\"leaves\":{\"b\":\"Update Beta in mod/b.go\"},\"required\":true},{\"label\":\"b\",\"title\":\"Part B\",\"share\":\"Update Beta in mod/b.go and mod/b_test.go\",\"leaves\":{\"a\":\"Update Alpha in mod/a.go\"},\"follows\":[\"a\"],\"required\":true}],\"coverage\":{\"c5\":[{\"part\":\"a\"}],\"c6\":[{\"part\":\"b\"}]}}\\n' > \"$YOLO_DURABLE_DIR/split-statement.json\""
+        }
+      ],
+      "end": {
+        "kind": "footer",
+        "footer": "done",
+        "summary": "Filed split-statement.json dividing parent into Part A and Part B."
+      },
+      "usage": {
+        "input": 900,
+        "output": 130,
+        "cache_read": 400,
+        "cost_usd": 0.0023
+      }
+    }
+  ]
+}

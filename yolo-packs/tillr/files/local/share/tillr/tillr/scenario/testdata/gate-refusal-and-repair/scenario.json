@@ -1,0 +1,94 @@
+{
+  "record_version": 1,
+  "name": "gate-refusal-and-repair",
+  "description": "work commits broken test -> gate refuses -> worker repairs on same session (call-suspends) or fresh run (footer) -> gate passes -> land",
+  "seed": {
+    "files": {
+      "greet/go.mod": "module example.com/greet\n\ngo 1.22\n",
+      "greet/greet.go": "package greet\n\nfunc Hello() string { return \"hello\" }\n",
+      "greet/greet_test.go": "package greet\n\nimport \"testing\"\n\nfunc TestGreet(t *testing.T) {\n\tif Hello() != \"hello\" {\n\t\tt.Fatalf(\"got %q, want hello\", Hello())\n\t}\n}\n"
+    },
+    "fast_checks": [
+      {
+        "id": "unit-fast",
+        "scope": "change",
+        "reads": ["greet/"],
+        "command": ["sh", "-c", "cd greet && go test ./..."]
+      }
+    ],
+    "heavy_checks": [
+      {
+        "id": "suite-heavy",
+        "scope": "tree",
+        "reads": ["."],
+        "command": ["sh", "-c", "cd greet && go test -count=1 ./..."]
+      }
+    ]
+  },
+  "seat_profile": {
+    "tiers": {
+      "classify": "fast",
+      "build": "worker"
+    }
+  },
+  "items": [
+    {
+      "id_alias": "greet_item",
+      "intake": "apply",
+      "seat": "build",
+      "workflow": "single-worker@v1",
+      "title": "Change greeting to salutations with gate repair",
+      "paths": ["greet/"],
+      "criteria": [
+        {
+          "id": "c1",
+          "text": "Hello() in greet/greet.go and TestGreet return \"salutations\".",
+          "claim_class": "verification-only"
+        }
+      ],
+      "words": "Change Hello() in greet/greet.go and its test to return \"salutations\"."
+    }
+  ],
+  "scripts": {
+    "classify": "scripts/classify.json",
+    "build": "scripts/build.json"
+  },
+  "expect": {
+    "items": {
+      "greet_item": {
+        "state": "landed",
+        "all_criteria_done": true
+      }
+    },
+    "trunk": {
+      "commits_added": 1,
+      "green_matches_head": true,
+      "file_contains": {
+        "greet/greet.go": "\"salutations\""
+      },
+      "no_trailers": ["Tillr-Item:"]
+    },
+    "events_in_order": [
+      "item.add",
+      "run.allocate",
+      "gate.verdict",
+      "land.landing",
+      "item.verdict"
+    ],
+    "when_ending_capability": {
+      "call-suspends": {
+        "events_in_order": [
+          "call.offered",
+          "call.answered",
+          "call.landed"
+        ]
+      },
+      "footer": {
+        "events_in_order": [
+          "drain.refusal",
+          "land.landing"
+        ]
+      }
+    }
+  }
+}

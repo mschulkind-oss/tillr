@@ -353,6 +353,9 @@ func runPiCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			if env.endingCapability == "call-suspends" && rule.End.Kind != "footer" && env.durableDir != "" {
 				inv, _ := eng.Position()
 				callID := fmt.Sprintf("call_%d_%d_end", inv, turnNum)
+				if tag := callIDTag(env.runID, sessionID); tag != "" {
+					callID = fmt.Sprintf("call_%s_%d_%d_end", tag, inv, turnNum)
+				}
 				toolName, offer := endingOfferPayload(rule.End, callID, sessionID, sessPath, workDir, env.goalBase)
 				if toolName == "land" && workDir != "" {
 					if out, err := exec.Command("git", "-C", workDir, "rev-parse", "HEAD").Output(); err == nil {

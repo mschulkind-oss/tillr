@@ -1,0 +1,38 @@
+{
+  "record_version": 1,
+  "seat": "plan",
+  "rules": [
+    {
+      "id": "plan-propose-parallel-pieces",
+      "when": {
+        "turn": 1
+      },
+      "tool_calls": [
+        {
+          "tool": "read_file",
+          "path": "pkg/a/a.go"
+        },
+        {
+          "tool": "write_output",
+          "name": "delivery",
+          "content": "{\"kind\": \"repo\", \"write_paths\": [\"pkg/a/a.go\", \"pkg/a/a_test.go\", \"pkg/b/b.go\", \"pkg/b/b_test.go\"]}\n"
+        },
+        {
+          "tool": "write_output",
+          "name": "proposal",
+          "content": "{\"target\":\"work\",\"workflow\":\"build-pieces@v1\",\"args\":{\"pieces\":[{\"id\":\"piece-a\",\"seat\":\"build\",\"access\":\"write\",\"after\":[],\"write_scope\":[\"pkg/a/\"],\"prompt\":\"Update pkg/a/a.go and pkg/a/a_test.go so Name() returns new-a.\"},{\"id\":\"piece-b\",\"seat\":\"build\",\"access\":\"write\",\"after\":[],\"write_scope\":[\"pkg/b/\"],\"prompt\":\"Update pkg/b/b.go and pkg/b/b_test.go so Name() returns new-b.\"}]}}\n"
+        }
+      ],
+      "end": {
+        "kind": "done",
+        "summary": "Proposed two parallel write pieces with disjoint write_scope."
+      },
+      "usage": {
+        "input": 800,
+        "output": 140,
+        "cache_read": 400,
+        "cost_usd": 0.0024
+      }
+    }
+  ]
+}

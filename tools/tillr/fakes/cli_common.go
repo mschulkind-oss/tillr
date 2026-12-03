@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -396,4 +398,16 @@ func intEnvOrDefault(name string, def int) int {
 		}
 	}
 	return def
+}
+
+func callIDTag(runID, fallback string) string {
+	src := strings.TrimSpace(runID)
+	if src == "" {
+		src = strings.TrimSpace(fallback)
+	}
+	if src == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(src))
+	return hex.EncodeToString(sum[:4])
 }

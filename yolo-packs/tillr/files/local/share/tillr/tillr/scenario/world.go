@@ -15,6 +15,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr/fakes"
 	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 // ScenarioBundle is the declarative, backend-independent specification of a
@@ -32,10 +33,18 @@ type ScenarioBundle struct {
 
 // SeedSpec describes the initial throwaway repository contents and gate checks.
 type SeedSpec struct {
-	Files       map[string]string `json:"files,omitempty"`
-	FastChecks  []CheckSpec       `json:"fast_checks,omitempty"`
-	HeavyChecks []CheckSpec       `json:"heavy_checks,omitempty"`
-	Roadmaps    []string          `json:"roadmaps,omitempty"`
+	Files           map[string]string  `json:"files,omitempty"`
+	FastChecks      []CheckSpec        `json:"fast_checks,omitempty"`
+	HeavyChecks     []CheckSpec        `json:"heavy_checks,omitempty"`
+	Roadmaps        []string           `json:"roadmaps,omitempty"`
+	DefaultWorkflow string             `json:"default_workflow,omitempty"`
+	CandidateSize   *CandidateSizeSpec `json:"candidate_size,omitempty"`
+}
+
+// CandidateSizeSpec overrides [candidate_size] in .tillr.toml.
+type CandidateSizeSpec struct {
+	FileLimit      int `json:"file_limit"`
+	AddedLineLimit int `json:"added_line_limit"`
 }
 
 // CheckSpec describes one fast or heavy gate check in tools/gate/checks/.
@@ -531,7 +540,14 @@ func (w *World) initRepo(ctx context.Context) error {
 	tomlBuf.WriteString("[brief]\ntemplate = \"config/tillr/brief-template.md\"\n\n")
 	tomlBuf.WriteString("[lanes]\nexpress = 1\n\n")
 	tomlBuf.WriteString("[gate]\nchecks_dir = \"tools/gate/checks\"\n\n")
-	tomlBuf.WriteString("[workflows.default]\nworkflow = \"single-worker@v1\"\n")
+	defaultWF := w.Bundle.Seed.DefaultWorkflow
+	if defaultWF == "" {
+		defaultWF = "single-worker@v1"
+	}
+	fmt.Fprintf(&tomlBuf, "[workflows.default]\nworkflow = %q\n", defaultWF)
+	if cs := w.Bundle.Seed.CandidateSize; cs != nil {
+		fmt.Fprintf(&tomlBuf, "\n[candidate_size]\nfile_limit = %d\nadded_line_limit = %d\n", cs.FileLimit, cs.AddedLineLimit)
+	}
 	if len(w.Bundle.Seed.Roadmaps) > 0 {
 		quoted := make([]string, 0, len(w.Bundle.Seed.Roadmaps))
 		for _, r := range w.Bundle.Seed.Roadmaps {
@@ -658,6 +674,7 @@ func (w *World) initStore(ctx context.Context) error {
 	if err := json.Unmarshal(raw, &def); err != nil {
 		return err
 	}
+	delete(def, "intake_sources")
 	def["hooks"] = map[string]any{
 		"argv":  []string{"tillr-loop"},
 		"names": []string{"gate", "land", "verdict", "fixer-gate", "replay", "rolling"},
@@ -769,6 +786,20 @@ func (w *World) intakeItems(ctx context.Context, now time.Time) error {
 			if it.IDAlias != "" {
 				if id := extractItemIDFromOutput(out); id != "" {
 					w.ItemAliases[it.IDAlias] = id
+					if it.Workflow != "" {
+						s, serr := store.Open(ctx, w.StorePath, false)
+						if serr != nil {
+							return fmt.Errorf("opening store to set request workflow: %w", serr)
+						}
+						err = s.WriteTx(ctx, func(tx *store.Tx) error {
+							_, uerr := tx.Exec(`UPDATE items SET workflow = ? WHERE item_id = ?`, it.Workflow, id)
+							return uerr
+						})
+						_ = s.Close()
+						if err != nil {
+							return fmt.Errorf("setting request workflow %q on %s: %w", it.Workflow, id, err)
+						}
+					}
 				}
 			}
 

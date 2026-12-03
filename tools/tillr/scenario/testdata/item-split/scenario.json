@@ -1,0 +1,98 @@
+{
+  "record_version": 1,
+  "name": "item-split",
+  "description": "oversized request item -> verifier S1 split call -> design split statement -> part-1 and part-2 land separately -> split closing check closes parent",
+  "seed": {
+    "default_workflow": "planned-build@v1",
+    "candidate_size": {
+      "file_limit": 2,
+      "added_line_limit": 5
+    },
+    "files": {
+      "mod/go.mod": "module example.com/mod\n\ngo 1.22\n",
+      "mod/a.go": "package mod\n\nfunc Alpha() string { return \"old-alpha\" }\n",
+      "mod/a_test.go": "package mod\n\nimport \"testing\"\n\nfunc TestAlpha(t *testing.T) {\n\tif Alpha() != \"old-alpha\" {\n\t\tt.Fatalf(\"got %q, want old-alpha\", Alpha())\n\t}\n}\n",
+      "mod/b.go": "package mod\n\nfunc Beta() string { return \"old-beta\" }\n",
+      "mod/b_test.go": "package mod\n\nimport \"testing\"\n\nfunc TestBeta(t *testing.T) {\n\tif Beta() != \"old-beta\" {\n\t\tt.Fatalf(\"got %q, want old-beta\", Beta())\n\t}\n}\n"
+    },
+    "fast_checks": [
+      {
+        "id": "unit-fast",
+        "scope": "change",
+        "reads": ["mod/"],
+        "command": ["sh", "-c", "cd mod && go test ./..."]
+      }
+    ],
+    "heavy_checks": [
+      {
+        "id": "suite-heavy",
+        "scope": "tree",
+        "reads": ["."],
+        "command": ["sh", "-c", "cd mod && go test -count=1 ./..."]
+      }
+    ]
+  },
+  "seat_profile": {
+    "tiers": {
+      "classify": "fast",
+      "plan": "planner",
+      "build": "worker",
+      "verify": "verifier",
+      "design": "designer",
+      "review": "verifier"
+    }
+  },
+  "items": [
+    {
+      "id_alias": "parent_item",
+      "intake": "request",
+      "seat": "build",
+      "workflow": "planned-build@v1",
+      "title": "Implement Alpha and Beta",
+      "criteria": [
+        {
+          "id": "c1",
+          "text": "Alpha() in mod/a.go returns \"new-alpha\" and TestAlpha passes."
+        },
+        {
+          "id": "c2",
+          "text": "Beta() in mod/b.go returns \"new-beta\" and TestBeta passes."
+        }
+      ],
+      "words": "Update Alpha in mod/a.go and Beta in mod/b.go with tests."
+    }
+  ],
+  "scripts": {
+    "classify": "scripts/classify.json",
+    "scout": "scripts/classify.json",
+    "plan": "scripts/plan.json",
+    "build": "scripts/build.json",
+    "verify": "scripts/verify.json",
+    "design": "scripts/design.json",
+    "review": "scripts/review.json"
+  },
+  "expect": {
+    "items": {
+      "parent_item": {
+        "state": "landed",
+        "all_criteria_done": true
+      }
+    },
+    "trunk": {
+      "commits_added": 2,
+      "green_matches_head": true,
+      "file_contains": {
+        "mod/a.go": "\"new-alpha\"",
+        "mod/b.go": "\"new-beta\""
+      },
+      "no_trailers": ["Tillr-Item:"]
+    },
+    "events_in_order": [
+      "item.add",
+      "run.allocate",
+      "gate.verdict",
+      "land.landing",
+      "item.verdict"
+    ]
+  }
+}

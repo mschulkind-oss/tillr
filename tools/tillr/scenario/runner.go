@@ -139,6 +139,13 @@ func (sp *ScenarioProvider) providerFor(key string, meta briefMeta) (*fakes.Prov
 	if meta.access == "read_only" {
 		endCap = "footer"
 	}
+	if meta.runID != "" && sp.world != nil && sp.world.RepoDir != "" {
+		if capBytes, err := os.ReadFile(filepath.Join(sp.world.RepoDir, ".tillr", "loop", meta.runID, "ending-capability")); err == nil {
+			if trimmed := strings.TrimSpace(string(capBytes)); trimmed != "" {
+				endCap = trimmed
+			}
+		}
+	}
 	p, err := fakes.NewProvider(fakes.ProviderOptions{
 		Script:           script,
 		StateDir:         sp.world.FakeStateDir,
@@ -173,22 +180,31 @@ var (
 	reItem       = regexp.MustCompile(`(?m)^- \*\*Item:\*\*\s*(\S+)`)
 	reRun        = regexp.MustCompile(`(?m)^- \*\*Run:\*\*\s*(\S+)`)
 	reTarget     = regexp.MustCompile(`(?m)^- \*\*Target:\*\*\s*(\S+)`)
-	reJudgeHdr   = regexp.MustCompile(`(?m)^Item:\s*([^;]+);\s*run:\s*([^;]+);\s*seat:\s*([^;]+);\s*target:\s*(\S+)`)
+	reJudgeHdr   = regexp.MustCompile(`(?m)^Item:\s*([^;]+);\s*run:\s*([^;]+);\s*seat:\s*([^;]+);(?:\s*node:\s*([^;]+);)?\s*target:\s*(\S+)`)
 	reNodeSeat   = regexp.MustCompile(`Run only node (\S+) on the (\S+) seat;\s*access:\s*(\S+?)\.`)
 	reOutputsDir = regexp.MustCompile(`Write declared outputs only in your output directory:\s*(\S+)\.\s`)
 )
 
 func parseBriefMeta(text string) briefMeta {
 	var m briefMeta
-	if strings.HasPrefix(strings.TrimSpace(text), "# Judge candidate") {
+	trimmed := strings.TrimSpace(text)
+	if strings.HasPrefix(trimmed, "# Judge candidate") || strings.HasPrefix(trimmed, "# Split Closing Check") {
 		m.isJudge = true
 		m.access = "read_only"
 	}
-	if g := reJudgeHdr.FindStringSubmatch(text); len(g) == 5 {
+	if g := reJudgeHdr.FindStringSubmatch(text); len(g) == 6 {
 		m.itemID = strings.TrimSpace(g[1])
 		m.runID = strings.TrimSpace(g[2])
 		m.seat = strings.TrimSpace(g[3])
-		m.workDir = strings.TrimSpace(g[4])
+		if n := strings.TrimSpace(g[4]); n != "" {
+			m.node = n
+		}
+		m.workDir = strings.TrimSpace(g[5])
+	}
+	if strings.Contains(text, "split-statement.json") {
+		m.seat = "design"
+		m.node = "split-call"
+		m.access = "read_only"
 	}
 	if g := reItem.FindStringSubmatch(text); len(g) == 2 {
 		m.itemID = g[1]

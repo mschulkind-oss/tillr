@@ -1,0 +1,80 @@
+{
+  "record_version": 1,
+  "seat": "verify",
+  "rules": [
+    {
+      "id": "verify-part-a",
+      "when": {
+        "prompt_contains": "Part A"
+      },
+      "tool_calls": [
+        {
+          "tool": "bash",
+          "command": "cd mod && go test . -run '^TestAlpha$'"
+        },
+        {
+          "tool": "bash",
+          "command": "brief=\"${BOARD_DRAIN_BRIEF:-../brief.md}\"; eval_out=\"$YOLO_DURABLE_DIR/eval.output\"; ehead=$(git rev-parse HEAD); etree=$(git rev-parse 'HEAD^{tree}'); vs=''; for cid in $(sed -n 's/^- \\(c[0-9]*\\):.*/\\1/p' \"$brief\"); do ch=$(sed -n \"s/^- $cid:.*criterion_hash=\\([^)]*\\)).*/\\1/p\" \"$brief\" | head -n1); cc=$(sed -n \"s/^- $cid:.*claim_class=\\([^,]*\\),.*/\\1/p\" \"$brief\" | head -n1); item='{\"criterion_id\":\"'\"$cid\"'\",\"criterion_hash\":\"'\"$ch\"'\",\"verdict\":\"done\",\"claim_class\":\"'\"$cc\"'\",\"reason\":\"Verified node:work TestAlpha\",\"evidence\":[\"node:work\",\"cmd:go-test-TestAlpha\"]}'; vs=\"${vs:+$vs,}$item\"; done; printf '{\"evaluated_head\":\"%s\",\"evaluated_tree\":\"%s\",\"outcome\":\"pass\",\"verdicts\":[%s]}\\n' \"$ehead\" \"$etree\" \"$vs\" > \"$eval_out\""
+        }
+      ],
+      "end": {
+        "kind": "done",
+        "summary": "Verified Part A."
+      },
+      "usage": {
+        "input": 800,
+        "output": 100,
+        "cache_read": 400,
+        "cost_usd": 0.0020
+      }
+    },
+    {
+      "id": "verify-part-b",
+      "when": {
+        "prompt_contains": "Part B"
+      },
+      "tool_calls": [
+        {
+          "tool": "bash",
+          "command": "cd mod && go test . -run '^TestBeta$'"
+        },
+        {
+          "tool": "bash",
+          "command": "brief=\"${BOARD_DRAIN_BRIEF:-../brief.md}\"; eval_out=\"$YOLO_DURABLE_DIR/eval.output\"; ehead=$(git rev-parse HEAD); etree=$(git rev-parse 'HEAD^{tree}'); vs=''; for cid in $(sed -n 's/^- \\(c[0-9]*\\):.*/\\1/p' \"$brief\"); do ch=$(sed -n \"s/^- $cid:.*criterion_hash=\\([^)]*\\)).*/\\1/p\" \"$brief\" | head -n1); cc=$(sed -n \"s/^- $cid:.*claim_class=\\([^,]*\\),.*/\\1/p\" \"$brief\" | head -n1); item='{\"criterion_id\":\"'\"$cid\"'\",\"criterion_hash\":\"'\"$ch\"'\",\"verdict\":\"done\",\"claim_class\":\"'\"$cc\"'\",\"reason\":\"Verified node:work TestBeta\",\"evidence\":[\"node:work\",\"cmd:go-test-TestBeta\"]}'; vs=\"${vs:+$vs,}$item\"; done; printf '{\"evaluated_head\":\"%s\",\"evaluated_tree\":\"%s\",\"outcome\":\"pass\",\"verdicts\":[%s]}\\n' \"$ehead\" \"$etree\" \"$vs\" > \"$eval_out\""
+        }
+      ],
+      "end": {
+        "kind": "done",
+        "summary": "Verified Part B."
+      },
+      "usage": {
+        "input": 800,
+        "output": 100,
+        "cache_read": 400,
+        "cost_usd": 0.0020
+      }
+    },
+    {
+      "id": "verify-parent-not-done",
+      "when": {
+        "turn": 1
+      },
+      "tool_calls": [
+        {
+          "tool": "bash",
+          "command": "brief=\"${BOARD_DRAIN_BRIEF:-../brief.md}\"; eval_out=\"$YOLO_DURABLE_DIR/eval.output\"; ehead=$(git rev-parse HEAD); etree=$(git rev-parse 'HEAD^{tree}'); vs=''; for cid in $(sed -n 's/^- \\(c[0-9]*\\):.*/\\1/p' \"$brief\"); do ch=$(sed -n \"s/^- $cid:.*criterion_hash=\\([^)]*\\)).*/\\1/p\" \"$brief\" | head -n1); cc=$(sed -n \"s/^- $cid:.*claim_class=\\([^,]*\\),.*/\\1/p\" \"$brief\" | head -n1); if [ \"$cid\" = \"c6\" ]; then item='{\"criterion_id\":\"'\"$cid\"'\",\"criterion_hash\":\"'\"$ch\"'\",\"verdict\":\"not-done\",\"claim_class\":\"'\"$cc\"'\",\"reason\":\"Beta is still old-beta\",\"evidence\":[\"file:mod/b.go\"],\"findings\":[{\"kind\":\"gap\",\"case\":\"TestBeta\",\"paths\":[\"file:mod/b.go\"]}]}'; else item='{\"criterion_id\":\"'\"$cid\"'\",\"criterion_hash\":\"'\"$ch\"'\",\"verdict\":\"done\",\"claim_class\":\"'\"$cc\"'\",\"reason\":\"Verified Alpha\",\"evidence\":[\"node:work\",\"file:mod/a.go\"]}'; fi; vs=\"${vs:+$vs,}$item\"; done; printf '{\"evaluated_head\":\"%s\",\"evaluated_tree\":\"%s\",\"outcome\":\"fail\",\"examined\":{\"whole\":true},\"verdicts\":[%s]}\\n' \"$ehead\" \"$etree\" \"$vs\" > \"$eval_out\""
+        }
+      ],
+      "end": {
+        "kind": "done",
+        "summary": "Parent candidate missing Beta; triggers S1 split call."
+      },
+      "usage": {
+        "input": 900,
+        "output": 120,
+        "cache_read": 400,
+        "cost_usd": 0.0022
+      }
+    }
+  ]
+}

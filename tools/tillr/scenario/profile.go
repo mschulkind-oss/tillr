@@ -125,7 +125,7 @@ func CompileSeatProfile(profile SeatProfile, targetBackend string) (*PolicyDocum
 		ReadOnlySeats:  append([]string(nil), defaultReadOnlySeats...),
 		SeatPurposes:   purposes,
 		Escalate: map[string][]string{
-			"build":  {defaultBackend},
+			"build":  {},
 			"triage": {},
 		},
 		Backends: backends,

@@ -1,0 +1,30 @@
+{
+  "record_version": 1,
+  "seat": "classify",
+  "rules": [
+    {
+      "id": "classify-repo",
+      "when": {
+        "turn": 1
+      },
+      "max_matches": "unbounded",
+      "tool_calls": [
+        {
+          "tool": "write_output",
+          "name": "delivery",
+          "content": "{\"kind\": \"repo\", \"write_paths\": [\"mod/a.go\", \"mod/a_test.go\", \"mod/b.go\", \"mod/b_test.go\", \"mod/extra.go\"]}\n"
+        }
+      ],
+      "end": {
+        "kind": "done",
+        "summary": "Delivery is to the repository."
+      },
+      "usage": {
+        "input": 400,
+        "output": 60,
+        "cache_read": 200,
+        "cost_usd": 0.0010
+      }
+    }
+  ]
+}

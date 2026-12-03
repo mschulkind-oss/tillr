@@ -1,0 +1,34 @@
+{
+  "record_version": 1,
+  "seat": "plan",
+  "rules": [
+    {
+      "id": "plan-proceed",
+      "when": {
+        "turn": 1
+      },
+      "max_matches": "unbounded",
+      "tool_calls": [
+        {
+          "tool": "read_file",
+          "path": "mod/a.go"
+        },
+        {
+          "tool": "write_output",
+          "name": "delivery",
+          "content": "{\"kind\": \"repo\", \"write_paths\": [\"mod/a.go\", \"mod/a_test.go\", \"mod/b.go\", \"mod/b_test.go\", \"mod/extra.go\"]}\n"
+        }
+      ],
+      "end": {
+        "kind": "done",
+        "summary": "Proceed to work."
+      },
+      "usage": {
+        "input": 700,
+        "output": 80,
+        "cache_read": 300,
+        "cost_usd": 0.0018
+      }
+    }
+  ]
+}

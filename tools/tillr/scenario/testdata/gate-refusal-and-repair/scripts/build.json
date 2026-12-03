@@ -1,0 +1,182 @@
+{
+  "record_version": 1,
+  "seat": "build",
+  "rules": [
+    {
+      "id": "repair-after-gate-refusal-call-suspends",
+      "when": {
+        "last_tool_result_contains": "unit-fast"
+      },
+      "thinking": "Gate refused because TestGreet still expects hello. Update greet.go and greet_test.go and commit.",
+      "tool_calls": [
+        {
+          "tool": "edit_file",
+          "path": "greet/greet.go",
+          "old_string": "\"hello\"",
+          "new_string": "\"salutations\""
+        },
+        {
+          "tool": "edit_file",
+          "path": "greet/greet_test.go",
+          "old_string": "\"hello\"",
+          "new_string": "\"salutations\""
+        },
+        {
+          "tool": "edit_file",
+          "path": "greet/greet_test.go",
+          "old_string": "want hello",
+          "new_string": "want salutations"
+        },
+        {
+          "tool": "bash",
+          "command": "cd greet && go test . -run '^TestGreet$'"
+        },
+        {
+          "tool": "report_progress",
+          "criterion": "c1"
+        },
+        {
+          "tool": "bash",
+          "command": "git add greet/greet.go greet/greet_test.go && git commit -m 'fix(greet): update greeting and test'"
+        }
+      ],
+      "end": {
+        "kind": "done",
+        "summary": "Fixed greet.go and greet_test.go after gate refusal and verified TestGreet."
+      },
+      "usage": {
+        "input": 1300,
+        "output": 150,
+        "cache_read": 600,
+        "cost_usd": 0.0030
+      }
+    },
+    {
+      "id": "repair-after-gate-refusal-prompt",
+      "when": {
+        "prompt_contains": "unit-fast"
+      },
+      "thinking": "Gate refused because TestGreet still expects hello. Update greet.go and greet_test.go and commit.",
+      "tool_calls": [
+        {
+          "tool": "edit_file",
+          "path": "greet/greet.go",
+          "old_string": "\"hello\"",
+          "new_string": "\"salutations\""
+        },
+        {
+          "tool": "edit_file",
+          "path": "greet/greet_test.go",
+          "old_string": "\"hello\"",
+          "new_string": "\"salutations\""
+        },
+        {
+          "tool": "edit_file",
+          "path": "greet/greet_test.go",
+          "old_string": "want hello",
+          "new_string": "want salutations"
+        },
+        {
+          "tool": "bash",
+          "command": "cd greet && go test . -run '^TestGreet$'"
+        },
+        {
+          "tool": "report_progress",
+          "criterion": "c1"
+        },
+        {
+          "tool": "bash",
+          "command": "git add greet/greet.go greet/greet_test.go && git commit -m 'fix(greet): update greeting and test'"
+        }
+      ],
+      "end": {
+        "kind": "done",
+        "summary": "Fixed greet.go and greet_test.go after gate refusal and verified TestGreet."
+      },
+      "usage": {
+        "input": 1300,
+        "output": 150,
+        "cache_read": 600,
+        "cost_usd": 0.0030
+      }
+    },
+    {
+      "id": "repair-after-gate-refusal-resume",
+      "when": {
+        "session_mode": "resume"
+      },
+      "thinking": "Resumed after gate refusal. Update greet.go and greet_test.go and commit.",
+      "tool_calls": [
+        {
+          "tool": "edit_file",
+          "path": "greet/greet.go",
+          "old_string": "\"hello\"",
+          "new_string": "\"salutations\""
+        },
+        {
+          "tool": "edit_file",
+          "path": "greet/greet_test.go",
+          "old_string": "\"hello\"",
+          "new_string": "\"salutations\""
+        },
+        {
+          "tool": "edit_file",
+          "path": "greet/greet_test.go",
+          "old_string": "want hello",
+          "new_string": "want salutations"
+        },
+        {
+          "tool": "bash",
+          "command": "cd greet && go test . -run '^TestGreet$'"
+        },
+        {
+          "tool": "report_progress",
+          "criterion": "c1"
+        },
+        {
+          "tool": "bash",
+          "command": "git add greet/greet.go greet/greet_test.go && git commit -m 'fix(greet): update greeting and test'"
+        }
+      ],
+      "end": {
+        "kind": "done",
+        "summary": "Fixed greet.go and greet_test.go after gate refusal and verified TestGreet."
+      },
+      "usage": {
+        "input": 1300,
+        "output": 150,
+        "cache_read": 600,
+        "cost_usd": 0.0030
+      }
+    },
+    {
+      "id": "initial-commit-missing-test-fix",
+      "when": {
+        "turn": 1
+      },
+      "thinking": "Update greet.go and commit.",
+      "tool_calls": [
+        {
+          "tool": "edit_file",
+          "path": "greet/greet.go",
+          "old_string": "\"hello\"",
+          "new_string": "\"salutations\""
+        },
+        {
+          "tool": "bash",
+          "command": "git add greet/greet.go && git commit -m 'feat(greet): update greeting'"
+        }
+      ],
+      "end": {
+        "kind": "done",
+        "summary": "Updated greet.go."
+      },
+      "usage": {
+        "input": 1000,
+        "output": 120,
+        "cache_read": 400,
+        "cost_usd": 0.0025
+      }
+    }
+  ]
+}

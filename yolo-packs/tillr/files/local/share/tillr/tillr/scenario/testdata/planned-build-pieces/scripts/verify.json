@@ -1,0 +1,32 @@
+{
+  "record_version": 1,
+  "seat": "verify",
+  "rules": [
+    {
+      "id": "verify-joined-pieces",
+      "when": {
+        "turn": 1
+      },
+      "tool_calls": [
+        {
+          "tool": "bash",
+          "command": "cd pkg && go test ./a -run '^TestA$' && go test ./b -run '^TestB$'"
+        },
+        {
+          "tool": "bash",
+          "command": "brief=\"${BOARD_DRAIN_BRIEF:-../brief.md}\"; eval_out=\"$YOLO_DURABLE_DIR/eval.output\"; ehead=$(git rev-parse HEAD); etree=$(git rev-parse 'HEAD^{tree}'); c1h=$(sed -n 's/^- c1:.*criterion_hash=\\([^)]*\\)).*/\\1/p' \"$brief\" | head -n1); c1c=$(sed -n 's/^- c1:.*claim_class=\\([^,]*\\),.*/\\1/p' \"$brief\" | head -n1); c2h=$(sed -n 's/^- c2:.*criterion_hash=\\([^)]*\\)).*/\\1/p' \"$brief\" | head -n1); c2c=$(sed -n 's/^- c2:.*claim_class=\\([^,]*\\),.*/\\1/p' \"$brief\" | head -n1); printf '{\"evaluated_head\":\"%s\",\"evaluated_tree\":\"%s\",\"outcome\":\"pass\",\"verdicts\":[{\"criterion_id\":\"c1\",\"criterion_hash\":\"%s\",\"verdict\":\"done\",\"claim_class\":\"%s\",\"reason\":\"Verified node:piece-a\",\"evidence\":[\"node:piece-a\",\"cmd:go-test-pkg-a\"]},{\"criterion_id\":\"c2\",\"criterion_hash\":\"%s\",\"verdict\":\"done\",\"claim_class\":\"%s\",\"reason\":\"Verified node:piece-b\",\"evidence\":[\"node:piece-b\",\"cmd:go-test-pkg-b\"]}]}\\n' \"$ehead\" \"$etree\" \"$c1h\" \"$c1c\" \"$c2h\" \"$c2c\" > \"$eval_out\""
+        }
+      ],
+      "end": {
+        "kind": "done",
+        "summary": "Verified joined pieces node:piece-a and node:piece-b."
+      },
+      "usage": {
+        "input": 950,
+        "output": 120,
+        "cache_read": 500,
+        "cost_usd": 0.0025
+      }
+    }
+  ]
+}
