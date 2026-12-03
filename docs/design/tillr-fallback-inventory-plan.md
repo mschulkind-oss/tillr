@@ -17,14 +17,14 @@ depends-on:
   - ./tillr-fallback-inventory.md
   - ../reference/tillr-judge-and-lifecycle.md
   - ../reference/gate-test-capacity.md
-  - ./tillr-per-step-question-holds.md
+  - ../reference/tillr-per-step-question-holds.md
 ---
 
 # Companion implementation plan for the fallback inventory
 
 **Design stamped at:** a1452c42a44793b2a85a88c28a10705c1c0cc415
 
-This companion plan stages the work in [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) ([`D-FB1`](./tillr-fallback-inventory.md#D-FB1) to [`D-FB6`](./tillr-fallback-inventory.md#D-FB6)) into concrete build tasks under [per-step question holds](./tillr-per-step-question-holds.md). Following the open-question-gate rulings in `c52263be` ([`OQ-FB1`](./tillr-fallback-inventory.md#OQ-FB1)–[`OQ-FB8`](./tillr-fallback-inventory.md#OQ-FB8)) and `6b4b896e` ([`OQ-JL5`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5)), twenty-one tasks carry `Waits on questions: none` — eleven of the original twelve remove slices have already landed on `HEAD`, `ending-protocol-pinning` was reverted in `6a805440` and remains owed, and the nine newly settled tasks are released with concrete criteria — while `heavy-second-stall-policy` continues to wait on [`OQ-PR19`](../tillr/decision-provenance-review.md#OQ-PR19).
+This companion plan stages the work in [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) ([`D-FB1`](./tillr-fallback-inventory.md#D-FB1) to [`D-FB6`](./tillr-fallback-inventory.md#D-FB6)) into concrete build tasks under [per-step question holds](../reference/tillr-per-step-question-holds.md). Following the open-question-gate rulings in `c52263be` ([`OQ-FB1`](./tillr-fallback-inventory.md#OQ-FB1)–[`OQ-FB8`](./tillr-fallback-inventory.md#OQ-FB8)) and `6b4b896e` ([`OQ-JL5`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5)), twenty-one tasks carry `Waits on questions: none` — eleven of the original twelve remove slices have already landed on `HEAD`, `ending-protocol-pinning` was reverted in `6a805440` and remains owed, and the nine newly settled tasks are released with concrete criteria — while `heavy-second-stall-policy` continues to wait on [`OQ-PR19`](../tillr/decision-provenance-review.md#OQ-PR19).
 
 ## Already built or owned elsewhere on `HEAD`
 

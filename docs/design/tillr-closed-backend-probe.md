@@ -10,7 +10,7 @@ depends-on:
   - operator-decisions-inside-tillr.md
   - ../reference/tillr-alert-triage-seat.md
   - ../reference/tillr-judge-and-lifecycle.md
-  - tillr-per-step-question-holds.md
+  - ../reference/tillr-per-step-question-holds.md
   - tillr-watch.md
 vantage:
   status-chip: true

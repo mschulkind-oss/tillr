@@ -16,7 +16,7 @@ tags:
 summary: "Preserves vantage-check 0.12's structured question blockers (target vs external), extends depends-on question holds to any indexed question fragment without falsely holding settled decisions or headings, delivers trunk-diff change notices for whole-document dependencies without holding anything (2026-11-30 owner ruling), and diagnoses cycles and missing targets explicitly instead of dropping them. All six tasks (ddq1–ddq6) are built on HEAD (e50cef15)."
 next: "None — Tasks ddq1 through ddq6 are built on HEAD (67293339, 2127d3a5, 81e0a35e, f47b2a9a, b4cc372c, 56f34a57, e50cef15); ready to graduate to a reference document."
 depends-on:
-  - tillr-per-step-question-holds.md
+  - ../reference/tillr-per-step-question-holds.md
   - landing-principles.md
   - tillr-queue-mirrors-designs.md
   - ../tillr/decision-provenance-review.md#OQ-PR8
@@ -32,7 +32,7 @@ vantage:
 
 **Why it matters.** Across `207` tracked documents on `7d6e9401`, designs already declare `849` `depends-on` entries (`549` whole-document, `300` fragment) and `13` blocked questions carrying `18` `blockedOn` entries (`17` external, `1` target). Dropping structure hides why a question cannot be answered yet (including two-hop chains such as [`OQ-PT7`](./tillr-planning-node-model-tiering.md#OQ-PT7) -> [`OQ-TS1`](./tillr-storage.md#OQ-TS1) -> external), while silently skipping a broken target mistakes a missing dependency for an answered question.
 
-**The shape.** Five mechanisms sitting beside [per-step question holds](./tillr-per-step-question-holds.md):
+**The shape.** Five mechanisms sitting beside [per-step question holds](../reference/tillr-per-step-question-holds.md):
 
 - **Structured blockers (`D-DDQ1`).** `vantage.Blocker` preserves `kind` (`target`, `external`, `unknown`), `target`, `fragment`, and `name` end-to-end across `vantage`, `tillr-drain`, `tillr-item`, and `tillr-view` (including the observatory's Questions page).
 - **Prefix-agnostic question fragments (`D-DDQ2`).** A `depends-on` fragment holds an item iff it resolves to an unanswered question in the target document's Vantage `questions[]` list (any prefix); settled `D-*`, `R-*`, heading slugs, `ledgerIds`, and `ids` anchors hold nothing.
@@ -46,7 +46,7 @@ vantage:
 
 **Awaits your review:** the pruned open-question decisions [`OQ-DDQ1`](#OQ-DDQ1)–[`OQ-DDQ4`](#OQ-DDQ4) and six designer's decisions (`D-DDQ1` to `D-DDQ6`) in [the ledger](#decision-ledger). The owner may overturn any of them.
 
-**Reads with:** [the companion build plan](./tillr-document-dependencies-and-question-blockers-plan.md) (six single-commit build tasks, `ddq1` to `ddq6`), [per-step question holds](./tillr-per-step-question-holds.md) (the settled intra-document question-hold design this extends), and [landing principles](./landing-principles.md) (the durable rulings every proposal here is checked against).
+**Reads with:** [the companion build plan](./tillr-document-dependencies-and-question-blockers-plan.md) (six single-commit build tasks, `ddq1` to `ddq6`), [per-step question holds](../reference/tillr-per-step-question-holds.md) (the settled intra-document question-hold design this extends), and [landing principles](./landing-principles.md) (the durable rulings every proposal here is checked against).
 
 ---
 
@@ -54,7 +54,7 @@ vantage:
 
 ### 1.1 Why this is a new design document
 
-[Per-step question holds](./tillr-per-step-question-holds.md) is `status: accepted`, `stage: DECIDED`, `384` lines long, with all four of its build slices shipped and verified. It governs **intra-document** task planning: how a single design's tasks in `<topic>-plan.md` map to questions in `<topic>.md`. This design governs **inter-document** dependencies (`depends-on`), structured question blockers (`blockedOn`), whole-document change notices, cycles, and missing targets, and originally opened four design choices ([`OQ-DDQ1`](#OQ-DDQ1) through [`OQ-DDQ4`](#OQ-DDQ4), settled on 2026-12-02 as Option A designer's decisions under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents)). Placing that scope inside an already-`DECIDED` document would overload a settled specification. Keeping this as a sibling document linked to [per-step question holds](./tillr-per-step-question-holds.md) preserves both documents' focus.
+[Per-step question holds](../reference/tillr-per-step-question-holds.md) is `status: accepted`, `stage: DECIDED`, `384` lines long, with all four of its build slices shipped and verified. It governs **intra-document** task planning: how a single design's tasks in `<topic>-plan.md` map to questions in `<topic>.md`. This design governs **inter-document** dependencies (`depends-on`), structured question blockers (`blockedOn`), whole-document change notices, cycles, and missing targets, and originally opened four design choices ([`OQ-DDQ1`](#OQ-DDQ1) through [`OQ-DDQ4`](#OQ-DDQ4), settled on 2026-12-02 as Option A designer's decisions under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents)). Placing that scope inside an already-`DECIDED` document would overload a settled specification. Keeping this as a sibling document linked to [per-step question holds](../reference/tillr-per-step-question-holds.md) preserves both documents' focus.
 
 ### 1.2 What exists in the code (`e50cef15`, 2026-12-03)
 
@@ -177,8 +177,8 @@ Grouping all `300` fragment entries in `dependsOn` across the `207` tracked docu
 1. **What holds an item:** A `depends-on` fragment `<target>#<fragment>` (of **any** prefix — `OQ-*`, `Q-*`, `RFC-*`, or any future Vantage question ID) holds an item iff `<fragment>` matches a question in `<target>`'s Vantage `questions[]` list (case-insensitive ID match) whose `state != "answered"`.
 2. **What does not hold:** Any fragment that is absent from `<target>`'s `questions[]` list and resolves to `<target>`'s `ledgerIds[]`, `ids[]`, an HTML `<a id="<fragment>">` anchor, or an ATX heading slug holds nothing.
 3. **What lifts the hold:** The target question's `state` changes to `"answered"` in Vantage's index, or the question is compacted out of `questions[]` into `ledgerIds[]` or `ids[]`.
-4. **Scope across item kinds (integrating with [per-step question holds](./tillr-per-step-question-holds.md)):**
-   - **Design items (`item-design-<slug>`):** `DesignUnansweredQuestions` evaluates own unanswered questions plus any unanswered question fragment in `<topic>.md`'s `depends-on` list (any prefix). Under [per-step question holds](./tillr-per-step-question-holds.md), `item-design-<slug>` still runs `plan` to cut independent tasks and rests on `question-open` only when `<topic>-plan.md` is current and every remaining task is held.
+4. **Scope across item kinds (integrating with [per-step question holds](../reference/tillr-per-step-question-holds.md)):**
+   - **Design items (`item-design-<slug>`):** `DesignUnansweredQuestions` evaluates own unanswered questions plus any unanswered question fragment in `<topic>.md`'s `depends-on` list (any prefix). Under [per-step question holds](../reference/tillr-per-step-question-holds.md), `item-design-<slug>` still runs `plan` to cut independent tasks and rests on `question-open` only when `<topic>-plan.md` is current and every remaining task is held.
    - **Companion-plan tasks (`item-<slug>-<local_id>`):** The `plan` run reads `<topic>.md`'s `depends-on` question fragments and records them in `- **Waits on questions:**` only on the tasks that depend on them (lifting the `^OQ-` regex restriction in `companion_plan.go` to accept any Vantage question ID present in the target's `questions[]`). Independent tasks remain unheld.
    - **Legacy / standalone items without recorded `item_question_waits`:** Evaluated against own questions plus `depends-on` question fragments of their `design_doc`.
 
@@ -192,7 +192,7 @@ Grouping all `300` fragment entries in `dependsOn` across the `207` tracked docu
 
 > *"a `depends-on` entry naming a whole document holds nothing. Instead, when a design that other documents depend on changes, the designer working on each dependent document is told, and the two are left to settle it between them."*
 
-The 2026-12-01 measurement on `7d6e9401` confirms why this ruling is structurally necessary: `165` documents declare `549` whole-document `depends-on` entries, forming **`16` direct 2-node mutual cycles** (including [`tillr-seat-profiles.md`](./tillr-seat-profiles.md) <-> [`tillr-quota-profile-switching.md`](../reference/tillr-quota-profile-switching.md) and [`tillr-design-to-planning-transition.md`](./tillr-design-to-planning-transition.md) <-> [`tillr-per-step-question-holds.md`](./tillr-per-step-question-holds.md)). Holding on whole-document entries would deadlock the queue immediately.
+The 2026-12-01 measurement on `7d6e9401` confirms why this ruling is structurally necessary: `165` documents declare `549` whole-document `depends-on` entries, forming **`16` direct 2-node mutual cycles** (including [`tillr-seat-profiles.md`](./tillr-seat-profiles.md) <-> [`tillr-quota-profile-switching.md`](../reference/tillr-quota-profile-switching.md) and [`tillr-design-to-planning-transition.md`](./tillr-design-to-planning-transition.md) <-> [`tillr-per-step-question-holds.md`](../reference/tillr-per-step-question-holds.md)). Holding on whole-document entries would deadlock the queue immediately.
 
 ### 4.2 Trunk-diff detection and what counts as a change worth a notice (`D-DDQ3`)
 

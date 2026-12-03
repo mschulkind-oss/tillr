@@ -31,7 +31,7 @@ depends-on:
   - ../reference/tillr-worker-outside-work.md
   - ./tillr-outside-condition-holds.md
   - ./tillr-lane-env.md
-  - ./tillr-per-step-question-holds.md
+  - ../reference/tillr-per-step-question-holds.md
   - ../tillr/decision-provenance-review.md#OQ-PR8
   - ../tillr/decision-provenance-review.md#6-how-this-stops-happening
   - ../tillr/decision-provenance-review.md#decision-ledger
@@ -291,7 +291,7 @@ Three named automated test suites verify brief carryover (`c6`), obstacle interc
 
 ### 8.2 Build slices (overview)
 
-Under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) ([per-step question holds](./tillr-per-step-question-holds.md)), Slices 1 through 3 build safely with explicit `[working_methods]` configuration (defaulting worker submissions to `candidate` until [`OQ-WM1`](#OQ-WM1) is ruled, and supporting all three `brief_scope` modes for [`OQ-WM2`](#OQ-WM2)):
+Under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) ([per-step question holds](../reference/tillr-per-step-question-holds.md)), Slices 1 through 3 build safely with explicit `[working_methods]` configuration (defaulting worker submissions to `candidate` until [`OQ-WM1`](#OQ-WM1) is ruled, and supporting all three `brief_scope` modes for [`OQ-WM2`](#OQ-WM2)):
 
 1. **Slice 1 (`tools/tillr`, `tools/tillr-item`):** `[working_methods]` settings in [`settings.go`](../../tools/tillr/settings/settings.go), Markdown parser/renderer for `config/tillr/working-methods.md`, SQLite tables and `tillr item sync` projection in `tools/tillr-item/item/working_methods.go`, and `TestWorkingMethodsTrackedSyncAndRetirement`.
 2. **Slice 2 (`tools/tillr-run`):** `working_methods` validation and serialization on `land` and `no_change` across `pi`, `claude`, and `native`, `WORKING-METHODS:` footer extraction in [`report.go`](../../tools/tillr-run/extract/report.go), and brief template ending instructions.

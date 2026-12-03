@@ -1,4 +1,4 @@
-// Architecture and invariants: docs/design/tillr-per-step-question-holds.md Section 2.3
+// Architecture and invariants: docs/reference/tillr-per-step-question-holds.md Section 1.2
 package main
 
 import (

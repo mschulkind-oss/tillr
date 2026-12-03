@@ -14,7 +14,7 @@ related:
   - ./tillr-plan-step-and-seat-selection.md
   - ./tillr-diff-review.md
   - ../reference/tillr-judge-and-lifecycle.md
-  - ./tillr-per-step-question-holds.md
+  - ../reference/tillr-per-step-question-holds.md
   - ../reference/trunk-proof-per-test-flaky-judgment.md
 vantage:
   status-chip: true

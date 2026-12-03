@@ -894,7 +894,7 @@ and document routes carry their comment and designer details.
 A routed design's companion tasks (items that name the design and carry the `item-<slug>-`
 id stem) each wait on their own open questions, recorded by `tillr-item wait-question` and
 the companion plan. The faces show it without writing anything
-([design](../../docs/design/tillr-per-step-question-holds.md), Section 5):
+([reference](../../docs/reference/tillr-per-step-question-holds.md), Section 4):
 
 - `tillr view waiting` and `GET /api/v1/waiting`: a question-held task row reads
   `question-open: waits on <doc>#<id> ("title") — reason`, with `Mover` `owner; answer <refs>`.

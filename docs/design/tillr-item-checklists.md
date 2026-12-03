@@ -20,7 +20,7 @@ depends-on:
   - ./tillr-intake-paths.md
   - ./tillr-intake-paths.md#1-the-shape-every-door-ends-in
   - ../reference/tillr-worker-outside-work.md
-  - ./tillr-per-step-question-holds.md
+  - ../reference/tillr-per-step-question-holds.md
   - ../reference/tillr-judge-and-lifecycle.md
   - ./landing-principles.md
   - ../reference/authority-not-approval.md

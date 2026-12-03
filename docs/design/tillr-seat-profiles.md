@@ -13,7 +13,7 @@ next: "Drain tasks sp4 through sp7 from tillr-seat-profiles-plan.md (sp1 through
 depends-on:
   - ./tillr-live-drain-config.md
   - ../reference/tillr-quota-profile-switching.md
-  - ./tillr-per-step-question-holds.md
+  - ../reference/tillr-per-step-question-holds.md
   - ../reference/tillr-claude-backend.md
 vantage:
   status-chip: true
@@ -35,7 +35,7 @@ vantage:
 
 **Needs your ruling:** [OQ-DSP1](#OQ-DSP1), [OQ-DSP2](#OQ-DSP2) (both govern the owner's personal `claude-sub` file outside this repository; tasks `sp1`–`sp3` are built and remaining tasks `sp4` through `sp7` in [`tillr-seat-profiles-plan.md`](./tillr-seat-profiles-plan.md) wait on neither, nor on [`OQ-FB8`](./tillr-fallback-inventory.md#OQ-FB8)).
 
-**Reads with:** [Implementation plan](./tillr-seat-profiles-plan.md), [tillr-live-drain-config.md](./tillr-live-drain-config.md) (the runtime configuration table, its precedence and the reload at a pass boundary, which this design uses), [tillr-quota-profile-switching.md](../reference/tillr-quota-profile-switching.md) (ordered profile lists and automatic subscription quota switching), [tillr-fallback-inventory.md](./tillr-fallback-inventory.md) ([OQ-FB8](./tillr-fallback-inventory.md#OQ-FB8) on continuing interrupted runs in their recorded session and row `X10` in [§3](./tillr-fallback-inventory.md#3-the-inventory) on keeping a saved share draw), [tillr-per-step-question-holds.md](./tillr-per-step-question-holds.md) (planning repository tasks ahead of personal-profile questions), [tillr-claude-backend.md](../reference/tillr-claude-backend.md) (the `run-claude` adapter and the subscription's quota windows), and [tillr-convergence.md](./tillr-convergence.md) (whose [OQ-TC2](./tillr-convergence.md#OQ-TC2) this design revises).
+**Reads with:** [Implementation plan](./tillr-seat-profiles-plan.md), [tillr-live-drain-config.md](./tillr-live-drain-config.md) (the runtime configuration table, its precedence and the reload at a pass boundary, which this design uses), [tillr-quota-profile-switching.md](../reference/tillr-quota-profile-switching.md) (ordered profile lists and automatic subscription quota switching), [tillr-fallback-inventory.md](./tillr-fallback-inventory.md) ([OQ-FB8](./tillr-fallback-inventory.md#OQ-FB8) on continuing interrupted runs in their recorded session and row `X10` in [§3](./tillr-fallback-inventory.md#3-the-inventory) on keeping a saved share draw), [tillr-per-step-question-holds.md](../reference/tillr-per-step-question-holds.md) (planning repository tasks ahead of personal-profile questions), [tillr-claude-backend.md](../reference/tillr-claude-backend.md) (the `run-claude` adapter and the subscription's quota windows), and [tillr-convergence.md](./tillr-convergence.md) (whose [OQ-TC2](./tillr-convergence.md#OQ-TC2) this design revises).
 
 ## 1. Context and Goal
 

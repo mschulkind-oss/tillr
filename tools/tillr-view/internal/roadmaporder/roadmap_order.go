@@ -1,4 +1,4 @@
-// Architecture and invariants: docs/design/tillr-per-step-question-holds.md Section 5.3
+// Architecture and invariants: docs/reference/tillr-per-step-question-holds.md Section 4.3
 package roadmaporder
 
 import (

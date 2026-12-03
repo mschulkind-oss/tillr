@@ -24,7 +24,7 @@ overturn ([`D-PR2`](../tillr/decision-provenance-review.md#decision-ledger)).
 [`OQ-FQ7`](./tillr-separable-parts.md#OQ-FQ7) and [`OQ-FQ8`](./tillr-separable-parts.md#OQ-FQ8)
 remain blocked until [`tillr-autoqa.md`](./tillr-autoqa.md) leaves the Icebox; under
 [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) (2026-11-27,
-[per-step question holds](./tillr-per-step-question-holds.md)), neither question holds any of Tasks
+[per-step question holds](../reference/tillr-per-step-question-holds.md)), neither question holds any of Tasks
 `s1` through `s5`.
 
 ## Ground truth on HEAD

@@ -43,7 +43,7 @@ summary: "Stamps tillr-utility-contracts.md into nineteen unblocked tasks (t01 t
    - Any test in `tools/tillr/conformance` that walks `tools/tillr*/` must register in `sourceScanningEdges` (`tools/gate/go_edges.go`) and declare `reads` / `read_tests` for every module in `tools/gate/go-test-edges.json`.
 4. **Pack mirror sync and formatting:**
    - Every task modifying `tools/tillr*` must run `just format` and `just pack-sync` so `yolo-packs/tillr/files/local/share/tillr/` (including `contract/` directories and `support-revision`) stays in sync.
-5. **Per-step question holds ([`tillr-per-step-question-holds.md`](./tillr-per-step-question-holds.md)):**
+5. **Per-step question holds ([`tillr-per-step-question-holds.md`](../reference/tillr-per-step-question-holds.md)):**
    - [`OQ-UC1`](./tillr-utility-contracts.md#OQ-UC1) and [`OQ-UC2`](./tillr-utility-contracts.md#OQ-UC2) were pruned on 2026-12-02 (`41bd6a87`) under the open-question gate as internal Go architecture decisions (Option A for both; owner may overturn). Already-landed tasks (`t01`, `t04`, `t05`) were built under `D-UC15` (Option A) and require no rework. Every task (`t01` through `t19`) now declares `- **Waits on questions:** none`, with `t13` through `t17` and `t19` specifying Option A directly.
 
 ## Tasks

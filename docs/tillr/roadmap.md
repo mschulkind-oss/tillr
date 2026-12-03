@@ -460,9 +460,10 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
     five slices wait on neither of its questions.
 
 45. [The queue mirrors the roadmap's outstanding designs](../design/tillr-queue-mirrors-designs.md)
-    and [per-step question holds](../design/tillr-per-step-question-holds.md):
-    every unfinished design a roadmap routes has one item in the queue, build steps live in a
-    companion plan, and an unanswered question holds only the steps that depend on its answer.
+    and [per-step question holds](../reference/tillr-per-step-question-holds.md) (built and
+    graduated to reference): every unfinished design a roadmap routes has one item in the queue,
+    build steps live in a companion plan, and an unanswered question holds only the steps that
+    depend on its answer.
 
 46. [Early design landing](../design/tillr-early-design-landing.md): a question and the design
     it is about land ahead of the item that raised them.

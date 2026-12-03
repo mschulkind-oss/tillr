@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// Post-answer reconciliation (docs/design/tillr-per-step-question-holds.md Section 6, steps 3-4):
+// Post-answer reconciliation (docs/reference/tillr-per-step-question-holds.md Section 5):
 // the reconciled DECIDED plan lands and `tillr item sync` applies it.
 
 const reconcileBeforeTasks = `## Tasks

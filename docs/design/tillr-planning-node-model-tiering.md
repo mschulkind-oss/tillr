@@ -385,7 +385,7 @@ Each row says which kind it is. An **owner ruling** records dated verbatim words
 
 1. 🔒 **OQ-PT7: Do you want an item's runtime piece plan committed as a document, as well as shown on the item's page?**
 
-   Design-level companion plans (`<topic>-plan.md`) already commit in Git ([per-step question holds](./tillr-per-step-question-holds.md)). When `planned-build@v1` splits a single item into runtime pieces, the item's page shows the pieces, any refusal and each revision from the store, and nothing extra is committed. A committed runtime plan could be read in Vantage and outlive the store, at the cost of an extra file per split item.
+   Design-level companion plans (`<topic>-plan.md`) already commit in Git ([per-step question holds](../reference/tillr-per-step-question-holds.md)). When `planned-build@v1` splits a single item into runtime pieces, the item's page shows the pieces, any refusal and each revision from the store, and nothing extra is committed. A committed runtime plan could be read in Vantage and outlive the store, at the cost of an extra file per split item.
 
    - **A — The item's page only**, as built. Nothing extra lands with the item.
    - **B — Committed too.** A short runtime plan document rides in the item's commit.

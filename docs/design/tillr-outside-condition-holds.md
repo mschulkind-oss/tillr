@@ -12,7 +12,7 @@ next: "Build Tasks oc1–oc4 in tillr-outside-condition-holds-plan.md (all unblo
 related:
   - ./landing-principles.md
   - ./operator-decisions-inside-tillr.md
-  - ./tillr-per-step-question-holds.md
+  - ../reference/tillr-per-step-question-holds.md
   - ./tillr-queue-rescue.md
   - ./general-agent-watch.md
   - ../reference/tillr-alert-triage-seat.md
@@ -37,7 +37,7 @@ vantage:
 
 **Awaits your review.** The pruned open-question decisions [`OQ-OC1`](#OQ-OC1)–[`OQ-OC3`](#OQ-OC3) and the designer's decisions [`D-OC1`](#D-OC1)–[`D-OC9`](#D-OC9) in the [Decision Ledger](#decision-ledger). You may overturn any of them.
 
-**Reads with.** [Implementation plan](./tillr-outside-condition-holds-plan.md) (Tasks `oc1`–`oc4` all unblocked after [`OQ-OC1`](#OQ-OC1)–[`OQ-OC3`](#OQ-OC3) were pruned under the open-question gate), [Landing principles](./landing-principles.md) ([§7](./landing-principles.md#7-a-surface-that-hides-parked-work-is-a-false-report), [§8](./landing-principles.md#8-a-gate-that-cannot-answer-must-say-which), [§11](./landing-principles.md#11-a-failure-is-diagnosed-not-waited-out), [§13](./landing-principles.md#13-a-held-state-names-a-mover-that-can-still-act), [§16](./landing-principles.md#16-what-the-operator-can-settle-is-settled-inside-tillr)), [operator decisions inside tillr](./operator-decisions-inside-tillr.md), [per-step question holds](./tillr-per-step-question-holds.md), [queue rescue](./tillr-queue-rescue.md), [general agent watch](./general-agent-watch.md), and [alert triage seat](../reference/tillr-alert-triage-seat.md).
+**Reads with.** [Implementation plan](./tillr-outside-condition-holds-plan.md) (Tasks `oc1`–`oc4` all unblocked after [`OQ-OC1`](#OQ-OC1)–[`OQ-OC3`](#OQ-OC3) were pruned under the open-question gate), [Landing principles](./landing-principles.md) ([§7](./landing-principles.md#7-a-surface-that-hides-parked-work-is-a-false-report), [§8](./landing-principles.md#8-a-gate-that-cannot-answer-must-say-which), [§11](./landing-principles.md#11-a-failure-is-diagnosed-not-waited-out), [§13](./landing-principles.md#13-a-held-state-names-a-mover-that-can-still-act), [§16](./landing-principles.md#16-what-the-operator-can-settle-is-settled-inside-tillr)), [operator decisions inside tillr](./operator-decisions-inside-tillr.md), [per-step question holds](../reference/tillr-per-step-question-holds.md), [queue rescue](./tillr-queue-rescue.md), [general agent watch](./general-agent-watch.md), and [alert triage seat](../reference/tillr-alert-triage-seat.md).
 
 **Words.**
 - **Outside condition** *(coined here)* — a named fact about the host machine, local environment, or external world outside the repository's commit graph and Markdown planning ledgers (for example, `"models present"` or `"cuda runtime installed"`) whose absence prevents one or more items from running or finishing and whose arrival lets them proceed. *Excludes:* an unanswered owner question in a tracked document (`<doc>#<OQ>`), a dependency on another stored item (`blocked_by` or `after`), and a broken trunk or repository check (`obstacle-trunk` or `obstacle-tooling`).
@@ -45,7 +45,7 @@ vantage:
 - **Condition wait** *(coined here)* — one active row in `item_condition_waits` binding an open `item_id` (and optional `held_run_id`) to a `condition_key`, removed for all waiting items together when that `condition_key` is answered or proved true. *Excludes:* `item_deps` item-to-item edges in [`dep.go`](../../tools/tillr-item/item/dep.go) and `item_question_waits` document-question edges in [`question_waits.go`](../../tools/tillr-item/item/question_waits.go).
 - **Condition probe** *(coined here)* — an optional, repository-declared, read-only shell-less `argv` command under `[conditions."<key>"]` in [`.tillr.toml`](../../.tillr.toml) whose exit code reports whether the outside condition now holds (`0`), is still absent (`1`), or failed to evaluate (`>= 2` or timeout). *Excludes:* shell command strings, worker-supplied commands, and watch remedy hooks forbidden by [`OQ-TW2`](./tillr-watch.md#OQ-TW2).
 - **Clearing fact** ([defined in operator decisions inside tillr](./operator-decisions-inside-tillr.md#54-a-fault-cleared-and-an-item-whose-fault-returned)) — a recorded statement of what changed in the world that ended a hold or fault, rather than a bare command to try again. *Excludes:* unreasoned retries and permanent exemptions if the condition later fails again.
-- **Item**, **drain**, and **store** follow [the tillr vocabulary](./tillr-vocabulary.md#1-what-an-item-is); **companion plan** follows [per-step question holds](./tillr-per-step-question-holds.md).
+- **Item**, **drain**, and **store** follow [the tillr vocabulary](./tillr-vocabulary.md#1-what-an-item-is); **companion plan** follows [per-step question holds](../reference/tillr-per-step-question-holds.md).
 
 ---
 
@@ -66,7 +66,7 @@ Outside condition holds do **not** replace question holds, item dependencies, or
 
 | Waiting primitive | Code / design home | What the item waits on | Authoritative clearing evidence | Why it is the wrong tool for `"models present"` |
 | :--- | :--- | :--- | :--- | :--- |
-| **Per-step question hold** | [`question_waits.go`](../../tools/tillr-item/item/question_waits.go), [`tillr-per-step-question-holds.md`](./tillr-per-step-question-holds.md) | An unanswered owner ruling `<doc>#<OQ>` in a tracked Markdown design ([`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8)) | The owner's answer saved in that Markdown document ([`OQ-PR22`](../tillr/decision-provenance-review.md#OQ-PR22)) | Local model weights are a host environment fact, not a policy question in a tracked design file. |
+| **Per-step question hold** | [`question_waits.go`](../../tools/tillr-item/item/question_waits.go), [`tillr-per-step-question-holds.md`](../reference/tillr-per-step-question-holds.md) | An unanswered owner ruling `<doc>#<OQ>` in a tracked Markdown design ([`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8)) | The owner's answer saved in that Markdown document ([`OQ-PR22`](../tillr/decision-provenance-review.md#OQ-PR22)) | Local model weights are a host environment fact, not a policy question in a tracked design file. |
 | **Item dependency** (`blocked_by` / `after`) | [`dep.go`](../../tools/tillr-item/item/dep.go), `dependencyBlocked` in [`plan.go`](../../tools/tillr-drain/drain/plan.go) | Another item in `.tillr/state.db` landing (`blocked_by`) or reaching a terminal state (`after`) | `items.state` of the target item + `item.wait-released` ([`wait_release.go`](../../tools/tillr-item/item/wait_release.go)) | Chaining four independent items with `blocked_by` fabricates false causal edges: if item 1 later fails its gate or hits a design conflict, items 2–4 stay falsely blocked even though the models are present. |
 | **Trunk check obstacle** | `releaseTrunkObstacleHolds` in [`obstacle_hold.go`](../../tools/tillr-drain/drain/obstacle_hold.go) | Named gate checks in `tools/gate/checks/*.json` broken on trunk | A green trunk proof past `redCommit` | Outside host resources are neither trunk regressions nor gate check IDs tied to a red commit SHA. |
 | **Outside condition hold (this design)** | `tools/tillr-item/item/condition_waits.go`, `tools/tillr-drain/internal/conditionhold/` | A short-named outside fact `condition_key` (e.g., `"models present"`) | One `item.AnswerCondition` clearing fact or one exit-`0` condition probe | Purpose-built: zero false edges between sibling items, one group in `tillr drain why`, and one atomic release into normal queue ordering. |
@@ -333,7 +333,7 @@ The build splits into four small slices that each compile, pass tests, and land 
 ### 8.2 What this design does not do
 
 - Does **not** execute provisioning or remedy scripts to install missing resources automatically ([`OQ-TW2`](./tillr-watch.md#OQ-TW2)).
-- Does **not** replace `<doc>#<OQ>` question holds ([`tillr-per-step-question-holds.md`](./tillr-per-step-question-holds.md)) or `item_deps` (`blocked_by` / `after`) between items whose code changes genuinely depend on one another.
+- Does **not** replace `<doc>#<OQ>` question holds ([`tillr-per-step-question-holds.md`](../reference/tillr-per-step-question-holds.md)) or `item_deps` (`blocked_by` / `after`) between items whose code changes genuinely depend on one another.
 - Does **not** allow lane workers to supply shell commands or probe binaries from inside a worktree.
 
 ### 8.3 Alternatives considered and rejected

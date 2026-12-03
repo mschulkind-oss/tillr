@@ -8,7 +8,7 @@ summary: "Design for publication-driven, host-neutral CI watching in tillr-drain
 next: "Build the remaining slices (s3–s5) in tillr-hosted-ci-watch-plan.md (s1–s2 landed in f8847346 and 46d640fa; OQ-CI1–OQ-CI3 pruned under the open-question gate as standard CI-watch engineering; owner may overturn any row)."
 depends-on:
   - landing-principles.md
-  - tillr-per-step-question-holds.md
+  - ../reference/tillr-per-step-question-holds.md
   - tillr-watch.md
   - ../reference/tillr-watch-alert-workflow.md
   - ../reference/tillr-alert-triage-seat.md
@@ -37,7 +37,7 @@ vantage:
 
 **Settled under the open-question gate:** [OQ-CI1](#OQ-CI1), [OQ-CI2](#OQ-CI2), and [OQ-CI3](#OQ-CI3) are recorded alongside `D-CI1` through `D-CI10` in the [Decision Ledger](#decision-ledger) as designer's decisions that the owner may overturn.
 
-**Reads with:** [landing principles](./landing-principles.md), [per-step question holds](./tillr-per-step-question-holds.md), [the companion build plan](./tillr-hosted-ci-watch-plan.md), [the tillr-watch design](./tillr-watch.md), [the alert investigation and outcome workflow](../reference/tillr-watch-alert-workflow.md), [the alert triage seat](../reference/tillr-alert-triage-seat.md), [the general agent watch design](./general-agent-watch.md), [operator decisions inside tillr](./operator-decisions-inside-tillr.md), [the gate reference](../reference/gate.md), [the restart reference](../reference/tillr-restart.md), and [refused pushes](../reference/tillr-refused-push.md).
+**Reads with:** [landing principles](./landing-principles.md), [per-step question holds](../reference/tillr-per-step-question-holds.md), [the companion build plan](./tillr-hosted-ci-watch-plan.md), [the tillr-watch design](./tillr-watch.md), [the alert investigation and outcome workflow](../reference/tillr-watch-alert-workflow.md), [the alert triage seat](../reference/tillr-alert-triage-seat.md), [the general agent watch design](./general-agent-watch.md), [operator decisions inside tillr](./operator-decisions-inside-tillr.md), [the gate reference](../reference/gate.md), [the restart reference](../reference/tillr-restart.md), and [refused pushes](../reference/tillr-refused-push.md).
 
 ---
 

@@ -14,7 +14,7 @@ next: "Rule OQ-DT1 (for Task s5) and OQ-DT2 (for Task s6); Tasks s1 through s4 a
 depends-on:
   - operator-decisions-inside-tillr.md
   - tillr-queue-mirrors-designs.md
-  - tillr-per-step-question-holds.md
+  - ../reference/tillr-per-step-question-holds.md
   - tillr-review-comments.md
   - ../reference/tillr-conflict-answer-check.md
   - ../reference/tillr-shared-path-serialization.md
@@ -60,7 +60,7 @@ a planning run per task.
 [operator decisions inside tillr](./operator-decisions-inside-tillr.md),
 [the queue mirrors the designs](./tillr-queue-mirrors-designs.md) (the design item
 `item-design-<slug>` and the companion plan),
-[per-step question holds](./tillr-per-step-question-holds.md) (independent slices planned in `<topic>-plan.md` while open questions hold only dependent tasks),
+[per-step question holds](../reference/tillr-per-step-question-holds.md) (independent slices planned in `<topic>-plan.md` while open questions hold only dependent tasks),
 [owner review comments](./tillr-review-comments.md)
 (the comment track), [the conflict-answer check](../reference/tillr-conflict-answer-check.md),
 [shared-path serialization](../reference/tillr-shared-path-serialization.md),
@@ -114,7 +114,7 @@ Everything the words leave open is either a designer's decision below or one of
   2026-11-19: *"A: it keeps what you wanted, not being asked the same thing twice, and stops
   an agent's own leaning from counting as a principle"*; and
   [OQ-PR8](../tillr/decision-provenance-review.md#OQ-PR8), 2026-11-27: *"B: today a step waits
-  on a question that is not about it"*). Under [per-step question holds](./tillr-per-step-question-holds.md),
+  on a question that is not about it"*). Under [per-step question holds](../reference/tillr-per-step-question-holds.md),
   an open-question design may already plan and build its independent tasks through
   `<topic>-plan.md` while `<topic>.md` stays at `stage: DESIGN`; zero unanswered questions
   remains the exact threshold where `<topic>.md` itself stamps `status: accepted` and
@@ -124,7 +124,7 @@ Everything the words leave open is either a designer's decision below or one of
   ([the queue mirrors the designs](./tillr-queue-mirrors-designs.md): `D-QM1` to `D-QM3`,
   2026-11-18; `D-QM23`, 2026-11-25; [OQ-QM2](./tillr-queue-mirrors-designs.md#OQ-QM2),
   2026-11-27: *"if I don't want to build it, it shoudl be in the icebox, otherwise, if it has
-  no OQs, it's ready to build"*; and [OQ-PSH2](./tillr-per-step-question-holds.md#OQ-PSH2),
+  no OQs, it's ready to build"*; and [OQ-PSH2](../reference/tillr-per-step-question-holds.md#OQ-PSH2),
   2026-11-28: *"sketch nad draft will be removed from matt-craft, so just ignore them for
   now"*).
 - **Review comments go to the document's designer while unstarted steps wait**
@@ -258,7 +258,7 @@ flowchart TD
      The designer adds the missing directive or advances the front matter (`status: accepted`,
      `stage: DECIDED`). The opposite case, `DECIDED` over an unanswered question, is already
      `planning/stage-disagrees` in `vantage-check`. (While planners ignore `SKETCH` and
-     `draft` on untouched backlog files per [OQ-PSH2](./tillr-per-step-question-holds.md#OQ-PSH2),
+     `draft` on untouched backlog files per [OQ-PSH2](../reference/tillr-per-step-question-holds.md#OQ-PSH2),
      a newly committed zero-question design revision must still stamp `accepted` and `DECIDED`
      so the file's own header matches its zero-question state.)
    - **In the fast `documents` check ([`change_common.go`](../../tools/gate/change_common.go)):**
@@ -414,7 +414,7 @@ and no directive is unanswered (`D-DT6`, `D-DT8`):
      with the reason `"superseded by comment re-plan"` (while a stale `DECIDED` plan's
      newly-answered tasks hold on `awaiting-replan` and reconcile via
      `- **Cancelled by ruling:**` or updated criteria per
-     [per-step question holds](./tillr-per-step-question-holds.md#6-when-the-owners-answer-contradicts-already-built-work)),
+     [per-step question holds](../reference/tillr-per-step-question-holds.md#5-post-answer-reconciliation-and-rework)),
      landed pieces are kept immutable, and `item-design-<slug>`'s `plan` run dispatches on the
      same pass ([Section 4.3](#43-immediate-transition-to-the-plan-stage-and-automatic-slice-filing-d-dt4-d-dt5)).
    - Plan still `DECIDED` and stamped at the landed `<topic>.md` blob: waiting pieces are
@@ -511,7 +511,7 @@ Task `s5` waits on [OQ-DT1](#OQ-DT1), and Task `s6` waits on [OQ-DT2](#OQ-DT2).
    [`OQ-GR4`](../reference/gate.md#OQ-GR4) and ruled on 2026-11-25, while legacy unrouted
    designs remain under `docs/design/`). While
    [OQ-QM2](./tillr-queue-mirrors-designs.md#OQ-QM2) and
-   [OQ-PSH2](./tillr-per-step-question-holds.md#OQ-PSH2) settled that unparked roadmap-routed
+   [OQ-PSH2](../reference/tillr-per-step-question-holds.md#OQ-PSH2) settled that unparked roadmap-routed
    designs dispatch automatically, rollout still must choose how to treat the existing unrouted
    `docs/design/` backlog and any remaining prose holds when `D-DT2` and `D-DT3` switch on.
 

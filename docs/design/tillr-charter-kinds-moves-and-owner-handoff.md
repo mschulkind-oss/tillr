@@ -8,7 +8,7 @@ depends-on:
   - tillr-core-and-git-landing.md
   - tillr-idea-pipeline.md
   - tillr-separable-parts.md
-  - tillr-per-step-question-holds.md
+  - ../reference/tillr-per-step-question-holds.md
   - ../reference/authority-not-approval.md
   - ../tillr/decision-provenance-review.md
 tags:
@@ -40,7 +40,7 @@ vantage:
 
 **Awaits your review:** the pruned open-question decisions [`OQ-CK1`](#OQ-CK1)–[`OQ-CK3`](#OQ-CK3) and the six designer's decisions [`D-CK1`](#D-CK1) through [`D-CK6`](#D-CK6) in the [Decision Ledger](#decision-ledger). You may overturn any of them.
 
-**Reads with:** [the core and the `git-landing` charter](./tillr-core-and-git-landing.md) (charter direction, `D-CG3`, and `complete-item`), [what tillr promises a consumer](./tillr-separable-parts.md) (`R3-1`, `R3-2`, `R3-8`, and consumer stability), [the idea-to-code pipeline](./tillr-idea-pipeline.md) (`D-IP1` and `D-IP2` on `items.kind` and single-store edges), [non-landing workflow machinery](../reference/tillr-non-landing-workflow-gaps.md) (non-landing `evaluator_slot` and plain-lane boundaries), [per-step question holds](./tillr-per-step-question-holds.md) ([`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) companion-plan holds), and [charters guide](../guide/charters.md) (authoring `version: 1` charters).
+**Reads with:** [the core and the `git-landing` charter](./tillr-core-and-git-landing.md) (charter direction, `D-CG3`, and `complete-item`), [what tillr promises a consumer](./tillr-separable-parts.md) (`R3-1`, `R3-2`, `R3-8`, and consumer stability), [the idea-to-code pipeline](./tillr-idea-pipeline.md) (`D-IP1` and `D-IP2` on `items.kind` and single-store edges), [non-landing workflow machinery](../reference/tillr-non-landing-workflow-gaps.md) (non-landing `evaluator_slot` and plain-lane boundaries), [per-step question holds](../reference/tillr-per-step-question-holds.md) ([`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) companion-plan holds), and [charters guide](../guide/charters.md) (authoring `version: 1` charters).
 
 **Words.** Item, run, criterion, verdict, hold, and lane keep their meanings in [the vocabulary](./tillr-vocabulary.md#5-the-words); charter ("definition" in code), role state, finished state, store that does not land, and completion hook (`complete-item`) keep their meanings in [the core and `git-landing`](./tillr-core-and-git-landing.md#the-words-this-document-uses); consumer keeps its meaning in [separable parts](./tillr-separable-parts.md#the-words-this-document-uses). Three terms are used with exact meanings here:
 
@@ -76,7 +76,7 @@ Four settled rulings in the repository bound any design here:
   - under `D-CG3`, core additions must leave `git-landing` behaving identically, existing suites green, and older stores openable.
 - **Item kinds and single-store edges** ([`D-IP1` and `D-IP2` in The idea-to-code pipeline §6](./tillr-idea-pipeline.md#6-decisions-and-open-questions)) already chose a `kind` column on `items` and an `item_edges` table in one SQLite store for tillr's own unbuilt `idea`, `design`, and `build` kinds, rather than separate stores per kind.
 - **Provenance discipline** ([`D-PR2`, `OQ-PR21`, and `OQ-PR22` in Decision provenance review](../tillr/decision-provenance-review.md#OQ-PR21)) requires that choices affecting what the owner writes, sees, or operates be put to the owner as open questions, and that designer-originated mechanisms be labeled as designer's decisions the owner may overturn.
-- **Per-step question holds** ([`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8), 2026-11-27, implemented in [per-step question holds](./tillr-per-step-question-holds.md)) allows a `stage: DESIGN` document to pair with a stamped `stage: DECIDED` companion plan in which each build task declares only the open question(s) whose answer governs that task's code.
+- **Per-step question holds** ([`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8), 2026-11-27, implemented in [per-step question holds](../reference/tillr-per-step-question-holds.md)) allows a `stage: DESIGN` document to pair with a stamped `stage: DECIDED` companion plan in which each build task declares only the open question(s) whose answer governs that task's code.
 
 ---
 

@@ -415,7 +415,7 @@ These are the same change the interface later makes structural, so none is throw
 
 ### 9.4 Companion implementation plan
 
-Buildable task definitions live in [`tillr-storage-plan.md`](./tillr-storage-plan.md) rather than inline blocks ([`tillr-per-step-question-holds.md`](./tillr-per-step-question-holds.md)):
+Buildable task definitions live in [`tillr-storage-plan.md`](./tillr-storage-plan.md) rather than inline blocks ([`tillr-per-step-question-holds.md`](../reference/tillr-per-step-question-holds.md)):
 
 | Plan task | Stage | Status / waits on questions | Summary |
 | :--- | :--- | :--- | :--- |

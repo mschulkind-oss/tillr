@@ -2,7 +2,7 @@
 // open question) and formats the one-line summary every surface shows. It is pure: it reads
 // no store, so a program that must not register tillr-item's tables can import it.
 //
-// Architecture and invariants: docs/design/tillr-per-step-question-holds.md Section 5
+// Architecture and invariants: docs/reference/tillr-per-step-question-holds.md Section 4
 package rollup
 
 import (

@@ -1,7 +1,7 @@
 // A partly built design on the queue: the segmented bar, the child tasks it expands to,
 // each waiting task's questions as links into Vantage, and (under --write only) the
 // Release, Release all and Hold controls that change a task's question waits
-// (docs/design/tillr-per-step-question-holds.md Section 5.1 and Section 4.1).
+// (docs/reference/tillr-per-step-question-holds.md Section 4.1 and Section 3.1).
 
 import { useState } from "react";
 import { postQuestionWait } from "../models/api";

@@ -14,7 +14,7 @@ summary: "Each of the eight queue entities that change state gets one declared s
 # Declared state machines for the queue
 
 **Companion plan:** [`tillr-state-machines-plan.md`](./tillr-state-machines-plan.md)
-**Reads with:** [`tillr-vocabulary.md`](./tillr-vocabulary.md), [`tillr-graph-is-the-path.md`](./tillr-graph-is-the-path.md), [`tillr-early-design-landing.md`](./tillr-early-design-landing.md), [`tillr-per-step-question-holds.md`](./tillr-per-step-question-holds.md), [`tillr-storage.md`](./tillr-storage.md), [`tillr-watch.md`](./tillr-watch.md), and [`docs/tillr/decision-provenance-review.md`](../tillr/decision-provenance-review.md)
+**Reads with:** [`tillr-vocabulary.md`](./tillr-vocabulary.md), [`tillr-graph-is-the-path.md`](./tillr-graph-is-the-path.md), [`tillr-early-design-landing.md`](./tillr-early-design-landing.md), [`tillr-per-step-question-holds.md`](../reference/tillr-per-step-question-holds.md), [`tillr-storage.md`](./tillr-storage.md), [`tillr-watch.md`](./tillr-watch.md), and [`docs/tillr/decision-provenance-review.md`](../tillr/decision-provenance-review.md)
 **Status:** Grounded against `HEAD` (`c926753ee84f`, 2026-11-29). Nothing from this design is built yet: `rg -n 'RAISE\(ABORT\)' tools -g '*.go'` and `rg -n 'TestDeclaredItemMachineRejectsUndeclaredSQLMove' tools` return nothing on 2026-11-29, and `tools/tillr/statemachine` does not exist. Only [`R-TSM1`](#R-TSM1) and the parent owner rulings closing [`OQ-TSM1`](#OQ-TSM1) ([`R-VO2`](./tillr-vocabulary.md#R-VO2)) and [`OQ-TSM2`](#OQ-TSM2) ([`OQ-GP6`](./tillr-graph-is-the-path.md#OQ-GP6), [`OQ-EL1`](./tillr-early-design-landing.md#OQ-EL1)) are owner rulings; [`D1`](#D1) through [`D9`](#D9) are the designer's decisions, which the owner may overturn.
 
 ## Owner prompt

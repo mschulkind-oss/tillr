@@ -21,7 +21,7 @@ depends-on:
   - landing-principles.md#2-re-application-preserves-the-change-not-the-patch
   - landing-principles.md#3-gate-what-will-be-the-tip-once
   - landing-principles.md#15-land-the-smallest-functional-change
-  - tillr-per-step-question-holds.md
+  - ../reference/tillr-per-step-question-holds.md
   - ../reference/tillr-green-trunk-worker-rebase.md
 vantage:
   status-chip: true

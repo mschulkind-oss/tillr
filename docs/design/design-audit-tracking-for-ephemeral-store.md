@@ -15,7 +15,7 @@ summary: "Adds a mechanical, Vantage-compatible top-level `design-audit` frontma
 next: "Plan and build Slices DA-B1 through DA-B4 (canonical `design-audit` reader/writer, `planDesignMirror` and `SyncDesignLanding` audit-blocked state machine, `tillr-drain` mechanical stamping and `tillr item stamp-audit` backfill CLI, and strict non-design folder routing)."
 depends-on:
   - tillr-queue-mirrors-designs.md
-  - tillr-per-step-question-holds.md
+  - ../reference/tillr-per-step-question-holds.md
   - provisional-design-docs.md
 vantage:
   status-chip: true
@@ -40,7 +40,7 @@ vantage:
 
 **Needs your ruling:** None (zero open questions under [Section 2.2a of the operating rulings](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); `D-DA1` through `D-DA5` in [the Decision Ledger](#decision-ledger) are designer's decisions that the owner may overturn).
 
-**Reads with:** [the queue mirrors the roadmap's designs](./tillr-queue-mirrors-designs.md) (`item-design-<slug>` mirror invariant), [per-step question holds](./tillr-per-step-question-holds.md) ([`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) Option B companion-plan task holds and the 2026-12-01 `D-PSH3` routing amendment), [provisional design documents](./provisional-design-docs.md) (`PROVISIONAL` stage and `design-provisional` hold), [landing principles](./landing-principles.md) (why codebase commits do not trigger re-audits), and [queue persistence](../reference/tillr-queue-persistence.md) (what lives in Git versus `.tillr/state.db`).
+**Reads with:** [the queue mirrors the roadmap's designs](./tillr-queue-mirrors-designs.md) (`item-design-<slug>` mirror invariant), [per-step question holds](../reference/tillr-per-step-question-holds.md) ([`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) Option B companion-plan task holds and the 2026-12-01 `D-PSH3` routing amendment), [provisional design documents](./provisional-design-docs.md) (`PROVISIONAL` stage and `design-provisional` hold), [landing principles](./landing-principles.md) (why codebase commits do not trigger re-audits), and [queue persistence](../reference/tillr-queue-persistence.md) (what lives in Git versus `.tillr/state.db`).
 
 ---
 
@@ -122,7 +122,7 @@ A pure function in [`tools/tillr/docquestions`](../../tools/tillr/docquestions/)
   4. Canonicalize, deduplicate, and sort `liveUnanswered` into `liveKeys` and `design-audit.open-oqs` into `stampedKeys`. If `liveKeys != stampedKeys`: return `Fresh: false, Reason: "open-oqs-changed"`.
   5. Otherwise: return `Present: true, Fresh: true, Status: normalizedStatus, OpenKeys: liveKeys`.
 
-**Frontmatter-free designs (`R-PSH1`):** A plain Markdown design without opening `---` YAML frontmatter has `Present: false, Fresh: false`. `tillr` **never** injects YAML frontmatter into a frontmatter-free design; as specified in [`D-PSH3`](./tillr-per-step-question-holds.md#31-working-with-any-markdown-design-document-d-psh3), a frontmatter-free design records its planned/audited state in its companion `<topic>-plan.md` (`**Design stamped at:** <git-blob-sha>`), which [§3.2](#32-interaction-with-companion-plans-and-per-step-question-holds) honors directly.
+**Frontmatter-free designs (`R-PSH1`):** A plain Markdown design without opening `---` YAML frontmatter has `Present: false, Fresh: false`. `tillr` **never** injects YAML frontmatter into a frontmatter-free design; as specified in [`D-PSH3`](../reference/tillr-per-step-question-holds.md#21-roadmap-discovery-design-directories-and-reference-only-links), a frontmatter-free design records its planned/audited state in its companion `<topic>-plan.md` (`**Design stamped at:** <git-blob-sha>`), which [§3.2](#32-interaction-with-companion-plans-and-per-step-question-holds) honors directly.
 
 ---
 
@@ -207,7 +207,7 @@ Ordinary codebase commits on `main` **do not** invalidate `design-audit` or re-a
 
 ## 5. Tightening non-design folder routing in `collectRoutedDesigns` (`D-DA5`)
 
-*Designer's decision (reconciling and completing the unbuilt 2026-12-01 `D-PSH3` amendment in [`tillr-per-step-question-holds.md`](./tillr-per-step-question-holds.md#31-working-with-any-markdown-design-document-d-psh3)); the owner may overturn this.*
+*Designer's decision (reconciling and completing the unbuilt 2026-12-01 `D-PSH3` amendment in [`tillr-per-step-question-holds.md`](../reference/tillr-per-step-question-holds.md#21-roadmap-discovery-design-directories-and-reference-only-links)); the owner may overturn this.*
 
 ### 5.1 The generic allowlist-or-`stage:` rule
 

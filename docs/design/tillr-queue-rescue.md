@@ -29,7 +29,7 @@ depends-on:
   - ./tillr-live-drain-config.md
   - ../reference/tillr-judge-and-lifecycle.md
   - ./tillr-graph-is-the-path.md
-  - ./tillr-per-step-question-holds.md
+  - ../reference/tillr-per-step-question-holds.md
   - ./tillr-vocabulary.md
   - ../tillr/decision-provenance-review.md
   - ../tillr/decision-provenance-review.md#OQ-PR8

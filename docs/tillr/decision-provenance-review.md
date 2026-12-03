@@ -282,7 +282,7 @@ product or user-facing decisions, and an open question holds only the steps that
 answer.** Any decision that touches the owner's documents, repository, money, models or what
 the owner sees is put to the owner as an open question, and no work that depends on that
 question is built until the owner answers; steps of the design that do not depend on the
-question are built ([per-step question holds](../design/tillr-per-step-question-holds.md)).
+question are built ([per-step question holds](../reference/tillr-per-step-question-holds.md)).
 Engineering detail is marked as the agent's decision and may be built on without stopping the
 queue.
 
@@ -313,7 +313,7 @@ It refuses:
 [`tools/gate/checks/provenance.json`](../../tools/gate/checks/provenance.json)), turning off
 `[prose] rewrite` in `.tillr.toml` ([OQ-PR14](#OQ-PR14), `b21feee7`), and the sync and planner
 rules for [OQ-PR21](#OQ-PR21) and [OQ-PR8](#OQ-PR8)
-([per-step question holds](../design/tillr-per-step-question-holds.md), `bc481231`, `c3aa9b2a`,
+([per-step question holds](../reference/tillr-per-step-question-holds.md), `bc481231`, `c3aa9b2a`,
 `d1d56756`, `99bdb8cb`). Nothing else in this document waits to be built until the owner
 answers one of the nine open questions.
 
@@ -328,7 +328,7 @@ answers one of the nine open questions.
 | OQ-PR3 | **Owner ruling:** A piece of work may run as a series of steps laid out in workflow files under `config/tillr/workflows/`, with a seat per step and file inclusion. The owner took option A: *"A: your rulings on the item graph, made after this was built, already assume it."* | 2026-11-20 | [Item graphs](../reference/tillr-item-graphs.md) | Yes |
 | OQ-PR4 | **Owner ruling:** How the loop steps through the queue is left to the engineers as engineering detail. The owner took option A: *"A: you have said engineering detail is the agent's to decide, and nothing you see changes with it."* | 2026-11-20 | [Drain successor reference](../reference/tillr-drain-successor.md) | Yes |
 | OQ-PR5 | **Owner ruling:** The observatory's layout (dedicated linked pages, stepping keys, home-page grouping by who must act, and fixed queue order) stays as the base, with changes requested as the owner uses it. The owner took option A: *"A: you use it daily and already ask for changes directly, which tests it better than rereading the alternatives."* | 2026-11-20 | [Observatory reference](../reference/observatory-redesign.md) | Yes |
-| <a id="OQ-PR8"></a>[OQ-PR8](#OQ-PR8) | **Owner ruling:** An unanswered question holds only the work that depends on its answer; the other steps of the design are built, and the owner accepts that an answer may cause some of that work to be redone. The owner took option B on 2026-11-27: *"B: today a step waits on a question that is not about it."* (*"B — Only what the question touches waits. The steps that name the question wait, and the other four are built. If your answer changes something they assumed, that work is redone."*) | 2026-11-27 | [Per-step question holds](../design/tillr-per-step-question-holds.md) | Yes (`bc481231`, `c3aa9b2a`, `d1d56756`, `99bdb8cb` in `companion_plan.go`, `companion_sync.go` and `plan.go`) |
+| <a id="OQ-PR8"></a>[OQ-PR8](#OQ-PR8) | **Owner ruling:** An unanswered question holds only the work that depends on its answer; the other steps of the design are built, and the owner accepts that an answer may cause some of that work to be redone. The owner took option B on 2026-11-27: *"B: today a step waits on a question that is not about it."* (*"B — Only what the question touches waits. The steps that name the question wait, and the other four are built. If your answer changes something they assumed, that work is redone."*) | 2026-11-27 | [Per-step question holds](../reference/tillr-per-step-question-holds.md) | Yes (`bc481231`, `c3aa9b2a`, `d1d56756`, `99bdb8cb` in `companion_plan.go`, `companion_sync.go` and `plan.go`) |
 | OQ-PR12 | **Owner ruling:** Comments on a design in Vantage become work for that document's design agent, and while that comment work is open, unstarted steps of that design wait. The owner took option A: *"A: comment work closes quickly, and building on a design you have just objected to wastes runs."* | 2026-11-20 | [Designer sessions](../reference/tillr-designer-sessions.md) | Yes |
 | OQ-PR13 | **Owner ruling:** *"database only."* The hand-dragged queue order lives only in the store (`.tillr/state.db`), never in a tracked file. | 2026-11-20 | [Observatory actions](../reference/observatory-actions.md) | Yes: no tracked order file or setting remains, and `retired_order.go` in the drain retires an in-flight order record without landing it |
 | <a id="OQ-PR14"></a>[OQ-PR14](#OQ-PR14) | **Owner ruling:** No cheap model rewrites wording inside the owner's human-read design documents; prose shaping happens only on tillr's side or inside the agent-only companion `<topic>-plan.md`. The owner took option B: *"B, already settled by [OQ-QM1](../design/tillr-queue-mirrors-designs.md#OQ-QM1); confirm: human-read design documents hold no build steps, so no cheap model rewrites wording inside them."* | 2026-11-20 | [Section 2](#2-questions-for-the-owner) | Yes (`b21feee7` removed `[prose] rewrite = true` from `.tillr.toml`) |

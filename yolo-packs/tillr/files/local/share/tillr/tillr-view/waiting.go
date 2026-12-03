@@ -67,8 +67,8 @@ type waitingRow struct {
 	SplitParent *whySplitParent `json:"split_parent,omitempty"`
 	SplitPart   *whySplitPart   `json:"split_part,omitempty"`
 	// QuestionRefs are the open questions a question-held companion task waits on, each with
-	// its title and the planner's dependency reason (docs/design/tillr-per-step-question-holds.md
-	// Section 5.1). Rollup is the landed / draining / waiting count on a design's own item.
+	// its title and the planner's dependency reason (docs/reference/tillr-per-step-question-holds.md
+	// Section 4.1). Rollup is the landed / draining / waiting count on a design's own item.
 	QuestionRefs         []rollup.Question         `json:"question_refs,omitempty"`
 	BlockedOn            []rollup.BlockerDetail    `json:"blocked_on,omitempty"`
 	CyclePath            []string                  `json:"cycle_path,omitempty"`

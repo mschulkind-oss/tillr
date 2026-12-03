@@ -13,7 +13,7 @@ depends-on:
 
 **Design stamped at:** `d20b818550a0c62a2ab4d2c8429476c8aca7efd7`
 
-This companion implementation plan pairs with [`decision-provenance-review.md`](./decision-provenance-review.md) (`planning-actions: none` per [`OQ-QM1`](../design/tillr-queue-mirrors-designs.md#OQ-QM1) and [`tillr-per-step-question-holds.md`](../design/tillr-per-step-question-holds.md)).
+This companion implementation plan pairs with [`decision-provenance-review.md`](./decision-provenance-review.md) (`planning-actions: none` per [`OQ-QM1`](../design/tillr-queue-mirrors-designs.md#OQ-QM1) and [`tillr-per-step-question-holds.md`](../reference/tillr-per-step-question-holds.md)).
 
 ## Settled ground truth on `HEAD`
 

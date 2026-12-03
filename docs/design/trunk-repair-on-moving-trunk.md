@@ -36,7 +36,7 @@ depends-on:
   - ../reference/fast-gate-tillr-drain-options.md
   - ../reference/fast-gate-tillr-drain-options.md#OQ-DFG1
   - ../reference/trunk-proof-per-test-flaky-judgment.md
-  - tillr-per-step-question-holds.md
+  - ../reference/tillr-per-step-question-holds.md
   - ../tillr/decision-provenance-review.md
   - ../reference/authority-not-approval.md
 related:

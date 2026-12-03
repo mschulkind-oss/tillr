@@ -19,7 +19,7 @@ depends-on:
   - ../reference/tillr-designer-sessions.md
   - tillr-design-document-check.md
   - tillr-graph-is-the-path.md
-  - tillr-per-step-question-holds.md
+  - ../reference/tillr-per-step-question-holds.md
   - ../tillr/decision-provenance-review.md
 vantage:
   status-chip: true
@@ -57,7 +57,7 @@ cost to the run record.
 [named drain seat profiles](./tillr-seat-profiles.md),
 [designer sessions](../reference/tillr-designer-sessions.md#the-desk) (warm document desks),
 [the design document check](./tillr-design-document-check.md),
-[per-step question holds](./tillr-per-step-question-holds.md), and
+[per-step question holds](../reference/tillr-per-step-question-holds.md), and
 [plan step and seat selection](./tillr-plan-step-and-seat-selection.md).
 
 **Terms.** A **scout** is a read-only subagent on the cheapest model tier that answers a
@@ -316,7 +316,7 @@ owner may overturn) matches parent tool rules to the planner's model tier:
   ([`run-pi`](../../tools/tillr-run/backends/pi/run-pi) and
   [`run-claude`](../../tools/tillr-run/backends/claude/run-claude)).
 - Requiring human-authored designs to be written with a skill
-  ([per-step question holds](./tillr-per-step-question-holds.md)) or failing on standalone
+  ([per-step question holds](../reference/tillr-per-step-question-holds.md)) or failing on standalone
   installs that lack personal skill packs
   ([installing tillr outside yolo](./installing-tillr-outside-yolo.md)); [`D-RD2`](#D-RD2)
   loads installed authoring skills when present on disk and skips absent ones cleanly.

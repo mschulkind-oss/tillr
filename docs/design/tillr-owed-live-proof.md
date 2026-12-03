@@ -17,7 +17,7 @@ next: "Build remaining Tasks lp3 through lp7 in tillr-owed-live-proof-plan.md (l
 depends-on:
   - landing-principles.md
   - ../reference/tillr-judge-and-lifecycle.md
-  - tillr-per-step-question-holds.md
+  - ../reference/tillr-per-step-question-holds.md
   - tillr-hosted-ci-watch.md
   - ../reference/authority-not-approval.md
   - ../reference/gate.md

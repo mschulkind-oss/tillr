@@ -19,7 +19,7 @@ depends-on:
   - ../reference/fast-gate-tillr-drain-options.md
   - ../reference/trunk-proof-per-test-flaky-judgment.md
   - tillr-drain-package-decomposition.md
-  - tillr-per-step-question-holds.md
+  - ../reference/tillr-per-step-question-holds.md
   - ../tillr/decision-provenance-review.md#OQ-PR8
 vantage:
   status-chip: true

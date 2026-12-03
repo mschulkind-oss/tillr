@@ -11,7 +11,7 @@ depends-on:
   - ./tillr-vocabulary.md
   - ./tillr-early-design-landing.md
   - ./tillr-design-to-planning-transition.md
-  - ./tillr-per-step-question-holds.md
+  - ../reference/tillr-per-step-question-holds.md
   - ./tillr-queue-mirrors-designs.md
   - ./tillr-scheduling-and-notifications.md
   - ../tillr/decision-provenance-review.md
@@ -40,7 +40,7 @@ related:
 
 **Needs your ruling:** None in this document ([OQ-RC1](#OQ-RC1) to [OQ-RC4](#OQ-RC4) are ruled in the [Decision Ledger](#7-decision-ledger)); eight designer's decisions (`D-RC1` to `D-RC8`) in the [Decision Ledger](#7-decision-ledger) may be overturned by the owner.
 
-**Reads with:** [implementation plan](./tillr-review-comments-plan.md) (concrete build tasks `rc1` through `rc4`), [designer sessions](../reference/tillr-designer-sessions.md) (what is in the tree today), [design to planning](./tillr-design-to-planning-transition.md) (the two-way exit from a comment turn into open questions or `DECIDED` planning), [per-step question holds](./tillr-per-step-question-holds.md) ([OQ-PR8](../tillr/decision-provenance-review.md#OQ-PR8)), [the queue mirrors the designs](./tillr-queue-mirrors-designs.md) (`item-design-<slug>`), and [the decision provenance review](../tillr/decision-provenance-review.md) ([OQ-PR12](../tillr/decision-provenance-review.md#OQ-PR12), [OQ-PR14](../tillr/decision-provenance-review.md#OQ-PR14), [OQ-PR21](../tillr/decision-provenance-review.md#OQ-PR21), [OQ-PR22](../tillr/decision-provenance-review.md#OQ-PR22)).
+**Reads with:** [implementation plan](./tillr-review-comments-plan.md) (concrete build tasks `rc1` through `rc4`), [designer sessions](../reference/tillr-designer-sessions.md) (what is in the tree today), [design to planning](./tillr-design-to-planning-transition.md) (the two-way exit from a comment turn into open questions or `DECIDED` planning), [per-step question holds](../reference/tillr-per-step-question-holds.md) ([OQ-PR8](../tillr/decision-provenance-review.md#OQ-PR8)), [the queue mirrors the designs](./tillr-queue-mirrors-designs.md) (`item-design-<slug>`), and [the decision provenance review](../tillr/decision-provenance-review.md) ([OQ-PR12](../tillr/decision-provenance-review.md#OQ-PR12), [OQ-PR14](../tillr/decision-provenance-review.md#OQ-PR14), [OQ-PR21](../tillr/decision-provenance-review.md#OQ-PR21), [OQ-PR22](../tillr/decision-provenance-review.md#OQ-PR22)).
 
 ---
 

@@ -12,7 +12,7 @@ summary: "How a question for the owner, and the design documents it is about, la
 next: "Tasks el1 through el5 (2c03f827, 1477521f, 6a64102c, a7f881d5, 84ded70a), document_paths (ee9aa561), and post-gate early_cut compliance + live-design audit (7324c8b2, 6c788339, 850ea0dd, ff8c177d) are built; finish task el6 (tillr-view display and utility/reference/status docs) from tillr-early-design-landing-plan.md; review D-EL1 to D-EL7; unblock OQ-EL3 once giving an item up is designed."
 depends-on:
   - tillr-graph-is-the-path.md
-  - tillr-per-step-question-holds.md
+  - ../reference/tillr-per-step-question-holds.md
 ---
 
 # A question and its design reach the trunk ahead of their item, and nothing is rebased
@@ -31,7 +31,7 @@ depends-on:
 
 **Needs your ruling:** None. **Blocked:** [OQ-EL3](#OQ-EL3), until giving an item up is designed.
 
-**Reads with:** [Implementation plan](./tillr-early-design-landing-plan.md), [review rules](./tillr-review-rules.md) and [the compliance officer](./tillr-design-document-check.md) (post-gate compliance and the `review`-seat live-design fact-and-ledger audit [`OQ-RJ4`](./tillr-review-rules.md#OQ-RJ4) before an early-landed live design merges), [the graph design](./tillr-graph-is-the-path.md) (the parent: every node kind and rule used here is its own, and [Section 8](#8-amendments-to-the-parent) lists what it carries for this design), [per-step question holds](./tillr-per-step-question-holds.md) (planning buildable tasks ahead of blocked [`OQ-EL3`](#OQ-EL3)), [the landing principles](./landing-principles.md) (a landing change is checked against them).
+**Reads with:** [Implementation plan](./tillr-early-design-landing-plan.md), [review rules](./tillr-review-rules.md) and [the compliance officer](./tillr-design-document-check.md) (post-gate compliance and the `review`-seat live-design fact-and-ledger audit [`OQ-RJ4`](./tillr-review-rules.md#OQ-RJ4) before an early-landed live design merges), [the graph design](./tillr-graph-is-the-path.md) (the parent: every node kind and rule used here is its own, and [Section 8](#8-amendments-to-the-parent) lists what it carries for this design), [per-step question holds](../reference/tillr-per-step-question-holds.md) (planning buildable tasks ahead of blocked [`OQ-EL3`](#OQ-EL3)), [the landing principles](./landing-principles.md) (a landing change is checked against them).
 
 ---
 

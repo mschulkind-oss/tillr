@@ -10,7 +10,7 @@ depends-on:
   - landing-principles.md
   - operator-decisions-inside-tillr.md
   - ../reference/tillr-judge-and-lifecycle.md
-  - tillr-per-step-question-holds.md
+  - ../reference/tillr-per-step-question-holds.md
   - tillr-watch.md
   - ../reference/tillr-watch-alert-workflow.md
   - ../reference/tillr-alert-triage-seat.md
@@ -88,7 +88,7 @@ Only dated owner rulings govern this design as settled policy:
    > "I guess a working principle should be that if you ever feel that you as [the operator] could solve some problem, and it wouldn't need to be escalated to me, then that problem should escalate to... a similarly responsible agent, process, ticket, whatever, within Tiller, rather than popping up to you."
    Alongside [authority, not approval](../reference/authority-not-approval.md#what-owner-only-is-for), deleting a ref whose bytes are already on the trunk or held elsewhere destroys nothing and is mechanical bookkeeping, whereas discarding the last copy of unpublished work is irreversible loss and belongs to the owner unless settled policy classifies it cleanly.
 4. **No timers, TTLs, or arbitrary count caps ([Landing Principle 11](./landing-principles.md#11-a-failure-is-diagnosed-not-waited-out), `R-AW3`).** A saved ref never expires by age or because `N` newer saves arrived.
-5. **Decision provenance and per-step question holds ([provenance review §6](../tillr/decision-provenance-review.md#6-how-this-stops-happening), [per-step question holds](./tillr-per-step-question-holds.md)).** Under [`OQ-PR21`](../tillr/decision-provenance-review.md#OQ-PR21) and [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) (ruled 2026-11-27, Option B), only the build tasks that depend on [`OQ-EW1`](#OQ-EW1), [`OQ-EW2`](#OQ-EW2), or [`OQ-EW3`](#OQ-EW3) wait on those owner rulings, while question-independent tasks build immediately from [`tillr-ended-item-saves-plan.md`](./tillr-ended-item-saves-plan.md); under `D-PR2`, every engineering and mechanism choice proposed here (`D-EW1` to `D-EW6`) is marked as the designer's decision for the owner to keep or overturn.
+5. **Decision provenance and per-step question holds ([provenance review §6](../tillr/decision-provenance-review.md#6-how-this-stops-happening), [per-step question holds](../reference/tillr-per-step-question-holds.md)).** Under [`OQ-PR21`](../tillr/decision-provenance-review.md#OQ-PR21) and [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) (ruled 2026-11-27, Option B), only the build tasks that depend on [`OQ-EW1`](#OQ-EW1), [`OQ-EW2`](#OQ-EW2), or [`OQ-EW3`](#OQ-EW3) wait on those owner rulings, while question-independent tasks build immediately from [`tillr-ended-item-saves-plan.md`](./tillr-ended-item-saves-plan.md); under `D-PR2`, every engineering and mechanism choice proposed here (`D-EW1` to `D-EW6`) is marked as the designer's decision for the owner to keep or overturn.
 
 ---
 

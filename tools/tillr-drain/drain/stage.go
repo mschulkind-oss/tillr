@@ -335,7 +335,7 @@ type LaneStager struct {
 }
 
 // openQuestionsSection is the worker brief's open-question guard (design
-// tillr-per-step-question-holds Section 4.2 Layer 1). It is empty for a design plan run,
+// docs/reference/tillr-per-step-question-holds.md Section 3.2). It is empty for a design plan run,
 // a block-conflict or split-call run, a comment, an item with no design document, and a
 // document with nothing open.
 func (s *LaneStager) openQuestionsSection(ctx context.Context, recorded stagedItem, spec StageSpec) (string, error) {
