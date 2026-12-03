@@ -39,8 +39,18 @@ func (s *outsideWorkTestSteps) Gate(ctx context.Context, c Candidate) (GateOutco
 	}
 	return GateOutcome{Outcome: GatePassed}, nil
 }
-func (s *outsideWorkTestSteps) Land(_ context.Context, c Candidate) (LandOutcome, error) {
+func (s *outsideWorkTestSteps) Land(ctx context.Context, c Candidate) (LandOutcome, error) {
 	s.landed = append(s.landed, c)
+	st, err := store.Open(ctx, s.storePath, true)
+	if err != nil {
+		return LandOutcome{}, err
+	}
+	defer st.Close()
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		return recordFixtureLanding(tx, c.ItemID, c.RunID, c.HeadSHA, 1)
+	}); err != nil {
+		return LandOutcome{}, err
+	}
 	return LandOutcome{Result: "landed", TrunkAfter: c.HeadSHA}, nil
 }
 func (s *outsideWorkTestSteps) Verdict(context.Context, Candidate, string) error { return nil }
@@ -848,6 +858,221 @@ func TestPostCompletionOutsideWorkBatchesToTriageAgent(t *testing.T) {
 		})
 		if failedEvents != 2 || faults != 0 || len(recs) != 1 || recs[0].Disposition != item.OutsideWorkDispositionPendingTriage || recs[0].TriageRunID != "" {
 			t.Fatalf("failed triage run: failedEvents=%d faults=%d recs=%+v", failedEvents, faults, recs)
+		}
+	})
+}
+
+func TestOutsideWorkPolicySeatsAndInvalidSeatsInDrain(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("accepts configured edit seat in outside_work on land", func(t *testing.T) {
+		steps := &outsideWorkTestSteps{}
+		steps.onRun = func(_ context.Context, req run.Request, laneDir, target, base string) (run.Record, error) {
+			durable := run.DurableDir(laneDir, req.RunID)
+			_ = os.MkdirAll(durable, 0o755)
+			writeForkFile(t, filepath.Join(laneDir, SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
+			_ = os.MkdirAll(filepath.Join(target, "tools", "item-a"), 0o755)
+			writeForkFile(t, filepath.Join(target, "tools", "item-a", "work.txt"), "done\n")
+			runGit(t, target, "add", "tools/item-a/work.txt")
+			runGit(t, target, "commit", "-m", "implement item-a")
+			head := runGit(t, target, "rev-parse", "HEAD")
+			offer := landingOffer{
+				CallID: "call-land-edit",
+				Tool:   "land",
+				Base:   base,
+				Commit: head,
+				OutsideWork: []item.OutsideWorkEntry{{
+					Title: "Apply settled edit",
+					Words: "Apply the settled edit in follow-up.",
+					Seat:  "edit",
+				}},
+			}
+			if err := writeLandingArtifact(durable, landingOfferFile, offer); err != nil {
+				return run.Record{}, err
+			}
+			code := 0
+			return run.Record{
+				RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend,
+				State: run.StateExited, ExitCode: &code,
+				StartedAt: "2026-12-03T12:00:00Z", FinishedAt: "2026-12-03T12:00:01Z",
+			}, nil
+		}
+
+		f, l := setupOutsideWorkLoopFixture(t, []string{"lane-1"}, steps, "item-a")
+		pol := *l.currentPolicy()
+		pol.Seats = map[string]string{
+			item.SeatBuild:  "fixture",
+			item.SeatDesign: "fixture",
+			"edit":          "fixture",
+		}
+		l.cfg.Policy = &pol
+
+		if _, err := l.pass(ctx, &LoopResult{}); err != nil {
+			t.Fatalf("pass: %v", err)
+		}
+		drainActiveRuns(t, l, &LoopResult{})
+
+		var faults int
+		var recs []item.OutsideWorkRecord
+		fixtureRead(t, f, func(r *store.Reader) error {
+			if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind = ?`, itemFaultKind).Scan(&faults); err != nil {
+				return err
+			}
+			var err error
+			recs, err = item.ListOutsideWork(r, item.OutsideWorkFilter{SourceItemID: "item-a"})
+			return err
+		})
+		if faults != 0 {
+			t.Fatalf("faults = %d, want 0", faults)
+		}
+		if len(recs) != 1 || recs[0].Seat != "edit" || recs[0].Disposition != item.OutsideWorkDispositionPendingTriage {
+			t.Fatalf("followups = %+v, want 1 edit-seat pending-triage", recs)
+		}
+	})
+
+	t.Run("refuses invalid seat in mid-run surface_work without settle-failed hold", func(t *testing.T) {
+		var seenAnswers []landingAnswer
+		segment := 0
+		steps := &outsideWorkTestSteps{}
+		steps.onRun = func(_ context.Context, req run.Request, laneDir, target, base string) (run.Record, error) {
+			segment++
+			durable := run.DurableDir(laneDir, req.RunID)
+			_ = os.MkdirAll(durable, 0o755)
+			writeForkFile(t, filepath.Join(laneDir, SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
+			code := 0
+			if segment == 1 {
+				offer := landingOffer{
+					CallID: "call-sw-bad-seat",
+					Tool:   "surface_work",
+					Base:   base,
+					SurfaceWork: &item.OutsideWorkEntry{
+						Title: "Bad seat handoff",
+						Words: "Should be refused in-turn.",
+						Seat:  "bogus",
+						Mode:  item.OutsideWorkModeContinue,
+					},
+				}
+				if err := writeLandingArtifact(durable, landingOfferFile, offer); err != nil {
+					return run.Record{}, err
+				}
+				return run.Record{
+					RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend,
+					State: run.StateExited, ExitCode: &code,
+					StartedAt: "2026-12-03T12:00:00Z", FinishedAt: "2026-12-03T12:00:01Z",
+				}, nil
+			}
+			rawAns, err := os.ReadFile(filepath.Join(durable, landingAnswerFile))
+			if err != nil {
+				return run.Record{}, err
+			}
+			var ans landingAnswer
+			if err := json.Unmarshal(rawAns, &ans); err != nil {
+				return run.Record{}, err
+			}
+			seenAnswers = append(seenAnswers, ans)
+			_ = os.Remove(filepath.Join(durable, landingAnswerFile))
+
+			_ = os.MkdirAll(filepath.Join(target, "tools", "item-a"), 0o755)
+			writeForkFile(t, filepath.Join(target, "tools", "item-a", "work.txt"), "done\n")
+			runGit(t, target, "add", "tools/item-a/work.txt")
+			runGit(t, target, "commit", "-m", "implement item-a")
+			head := runGit(t, target, "rev-parse", "HEAD")
+			offer := landingOffer{
+				CallID: "call-land-after-refusal",
+				Tool:   "land",
+				Base:   base,
+				Commit: head,
+			}
+			if err := writeLandingArtifact(durable, landingOfferFile, offer); err != nil {
+				return run.Record{}, err
+			}
+			return run.Record{
+				RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend,
+				State: run.StateExited, ExitCode: &code,
+				StartedAt: "2026-12-03T12:00:02Z", FinishedAt: "2026-12-03T12:00:03Z",
+			}, nil
+		}
+
+		f, l := setupOutsideWorkLoopFixture(t, []string{"lane-1"}, steps, "item-a")
+		pol := *l.currentPolicy()
+		pol.Seats = map[string]string{
+			item.SeatBuild:  "fixture",
+			item.SeatDesign: "fixture",
+		}
+		l.cfg.Policy = &pol
+		if _, err := l.pass(ctx, &LoopResult{}); err != nil {
+			t.Fatalf("pass: %v", err)
+		}
+		drainActiveRuns(t, l, &LoopResult{})
+		if segment != 2 {
+			t.Fatalf("segments = %d, want 2 (refused in-turn and continued)", segment)
+		}
+		if len(seenAnswers) != 1 || seenAnswers[0].Kind != "refused" {
+			t.Fatalf("seenAnswers = %+v, want 1 refused answer", seenAnswers)
+		}
+		var faults int
+		fixtureRead(t, f, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT count(*) FROM events WHERE kind = ?`, itemFaultKind).Scan(&faults)
+		})
+		if faults != 0 {
+			t.Fatalf("faults = %d, want 0", faults)
+		}
+	})
+
+	t.Run("records malformed for invalid seat in outside_work on land without settle-failed hold", func(t *testing.T) {
+		steps := &outsideWorkTestSteps{}
+		steps.onRun = func(_ context.Context, req run.Request, laneDir, target, base string) (run.Record, error) {
+			durable := run.DurableDir(laneDir, req.RunID)
+			_ = os.MkdirAll(durable, 0o755)
+			writeForkFile(t, filepath.Join(laneDir, SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
+			_ = os.MkdirAll(filepath.Join(target, "tools", "item-a"), 0o755)
+			writeForkFile(t, filepath.Join(target, "tools", "item-a", "work.txt"), "done\n")
+			runGit(t, target, "add", "tools/item-a/work.txt")
+			runGit(t, target, "commit", "-m", "implement item-a")
+			head := runGit(t, target, "rev-parse", "HEAD")
+			offer := landingOffer{
+				CallID: "call-land-bad-seat",
+				Tool:   "land",
+				Base:   base,
+				Commit: head,
+				OutsideWork: []item.OutsideWorkEntry{{
+					Title: "Bad seat on land",
+					Words: "Should be recorded malformed without hold.",
+					Seat:  "bogus",
+				}},
+			}
+			if err := writeLandingArtifact(durable, landingOfferFile, offer); err != nil {
+				return run.Record{}, err
+			}
+			code := 0
+			return run.Record{
+				RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend,
+				State: run.StateExited, ExitCode: &code,
+				StartedAt: "2026-12-03T12:00:00Z", FinishedAt: "2026-12-03T12:00:01Z",
+			}, nil
+		}
+
+		f, l := setupOutsideWorkLoopFixture(t, []string{"lane-1"}, steps, "item-a")
+		pol := *l.currentPolicy()
+		pol.Seats = map[string]string{
+			item.SeatBuild:  "fixture",
+			item.SeatDesign: "fixture",
+		}
+		l.cfg.Policy = &pol
+		if _, err := l.pass(ctx, &LoopResult{}); err != nil {
+			t.Fatalf("pass: %v", err)
+		}
+		drainActiveRuns(t, l, &LoopResult{})
+
+		var faults, malformed int
+		fixtureRead(t, f, func(r *store.Reader) error {
+			if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind = ?`, itemFaultKind).Scan(&faults); err != nil {
+				return err
+			}
+			return r.QueryRow(`SELECT count(*) FROM events WHERE kind = ?`, item.OutsideWorkMalformedKind).Scan(&malformed)
+		})
+		if faults != 0 || malformed != 1 {
+			t.Fatalf("faults=%d malformed=%d, want 0 and 1", faults, malformed)
 		}
 	})
 }

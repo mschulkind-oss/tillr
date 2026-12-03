@@ -386,10 +386,6 @@ func (l *Loop) validateLandingOffer(ctx context.Context, d Decision, rec run.Rec
 		if offer.Base != base {
 			return landingCall{}, Externalf("surface_work call for %s does not match its staged base", rec.RunID)
 		}
-		entry := *offer.SurfaceWork
-		if err := item.ValidateOutsideWorkEntry(&entry, item.OutsideWorkModeContinue); err != nil {
-			return landingCall{}, Externalf("surface_work call for %s is invalid: %v", rec.RunID, err)
-		}
 	default:
 		if offer.Commit != head || offer.Base != base || head == base || head == settledBase ||
 			(d.Workflow != nil && d.NodeBaseSHA != "" && head == d.NodeBaseSHA && !wholeItemWriter) {
@@ -719,6 +715,32 @@ func (l *Loop) settleSurfaceWorkOffer(
 		_ = os.Remove(filepath.Join(RunDir(l.cfg.Root, request.RunID), landingOfferFile))
 		l.reportf("loop: %s %s\n", request.RunID, formatOutsideWorkSummary(item.OutsideWorkResult{}, 1))
 		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "parked on surfaced blocker "+reasonTarget)}
+	}
+
+	if err := l.validateOutsideWorkEntry(&entry, item.OutsideWorkModeContinue); err != nil {
+		_ = l.recordOutsideWorkMalformed(ctx, request.ItemID, request.RunID, err.Error(), entry.Title)
+		ans := landingAnswer{
+			CallID: swCall.CallID,
+			Kind:   "refused",
+			Mode:   entry.Mode,
+			Text:   err.Error(),
+		}
+		if err := l.answerSurfaceWorkCall(ctx, swCall, ans); err != nil {
+			return laneOutcome{err: err}
+		}
+		if err := l.stageSurfaceWorkAnswer(lane, request.RunID, swCall, ans); err != nil {
+			return laneOutcome{err: err}
+		}
+		contReq := request
+		contReq.SessionTurn = true
+		resumed, resumedLog, stop, err := l.runContinuation(ctx, lane, contReq, worktree, record, tick, at, result, watched, "surface_work refused")
+		if err != nil || stop != "" {
+			return laneOutcome{err: err, stop: stop}
+		}
+		if resumed.RunID == "" {
+			return laneOutcome{}
+		}
+		return l.settle(ctx, decision, resumed, resumedLog, mainSHA, tick, at, result, timing, watched, deferJudge)
 	}
 
 	res, err := l.settleOutsideWorkContinue(ctx, request.ItemID, request.RunID, []item.OutsideWorkEntry{entry})

@@ -508,3 +508,100 @@ func TestOutsideWorkPastOwnerLimitKeepsAndShowsReport(t *testing.T) {
 		t.Fatalf("target unblocks = %+v, want [item-alpha]", targetShow2["unblocks"])
 	}
 }
+
+func TestValidateOutsideWorkEntrySeats(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		seat     string
+		wantSeat string
+		wantErr  bool
+	}{
+		{name: "empty defaults to build", seat: "", wantSeat: "build"},
+		{name: "build", seat: "build", wantSeat: "build"},
+		{name: "design", seat: "design", wantSeat: "design"},
+		{name: "edit", seat: "edit", wantSeat: "edit"},
+		{name: "test-write", seat: "test-write", wantSeat: "test-write"},
+		{name: "uppercase rejected", seat: "Edit", wantErr: true},
+		{name: "spaces rejected", seat: "bad seat", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := item.OutsideWorkEntry{
+				Title: "Fix something",
+				Words: "Details about the fix.",
+				Seat:  tc.seat,
+			}
+			err := item.ValidateOutsideWorkEntry(&e, item.OutsideWorkModeContinue)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("ValidateOutsideWorkEntry(%q) = nil, want error", tc.seat)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ValidateOutsideWorkEntry(%q): %v", tc.seat, err)
+			}
+			if e.Seat != tc.wantSeat {
+				t.Fatalf("e.Seat = %q, want %q", e.Seat, tc.wantSeat)
+			}
+		})
+	}
+}
+
+func TestRecordAndPromoteOutsideWorkWithEditSeat(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, root := openFollowupTestStore(t)
+	seedTestItem(t, s, "item-alpha", "Title for item-alpha", "in-queue")
+	at := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+
+	var linkID string
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		res, err := item.RecordOutsideWork(ctx, tx, item.OutsideWorkInput{
+			SourceItemID: "item-alpha",
+			SourceRunID:  "run-edit-1",
+			Entries: []item.OutsideWorkEntry{{
+				Title: "Apply edit handoff",
+				Words: "Apply the settled edit.",
+				Seat:  "edit",
+			}},
+			At:  at,
+			By:  "tillr-drain",
+			Via: "outside-work",
+		})
+		if err != nil {
+			return err
+		}
+		if len(res.Results) != 1 || res.Results[0].Disposition != item.OutsideWorkDispositionPendingTriage {
+			t.Fatalf("RecordOutsideWork(edit) = %+v", res)
+		}
+		linkID = res.Results[0].FollowupLinkID
+		return nil
+	}); err != nil {
+		t.Fatalf("RecordOutsideWork: %v", err)
+	}
+
+	var promotedTarget string
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		pres, err := item.PromoteOutsideWork(ctx, tx, item.PromoteOutsideWorkInput{
+			FollowupLinkID: linkID,
+			By:             "owner",
+			At:             at.Add(time.Second),
+		})
+		if err != nil {
+			return err
+		}
+		promotedTarget = pres.Record.TargetItemID
+		return nil
+	}); err != nil {
+		t.Fatalf("PromoteOutsideWork: %v", err)
+	}
+
+	targetShow := readShowMap(t, s, root, promotedTarget)
+	if targetShow["seat"] != "edit" {
+		t.Fatalf("promoted item seat = %v, want edit", targetShow["seat"])
+	}
+	if targetShow["workflow"] != item.SingleWorkerWorkflow {
+		t.Fatalf("promoted item workflow = %v, want %s", targetShow["workflow"], item.SingleWorkerWorkflow)
+	}
+}

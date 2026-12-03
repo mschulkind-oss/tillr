@@ -280,10 +280,10 @@ func ValidateOutsideWorkEntry(e *OutsideWorkEntry, defaultMode string) error {
 
 	e.Seat = strings.TrimSpace(e.Seat)
 	if e.Seat == "" {
-		e.Seat = "build"
+		e.Seat = SeatBuild
 	}
-	if e.Seat != "build" && e.Seat != "design" {
-		return Rejectionf("outside-work-seat", "", "outside-work seat %q must be \"build\" or \"design\"", e.Seat)
+	if !ValidSeatName(e.Seat) {
+		return Rejectionf("outside-work-seat", "", "outside-work seat %q must be a valid seat name", e.Seat)
 	}
 
 	e.Mode = strings.TrimSpace(e.Mode)
@@ -312,6 +312,13 @@ func ValidateOutsideWorkEntry(e *OutsideWorkEntry, defaultMode string) error {
 		e.BlockReason = ""
 	}
 	return nil
+}
+
+func outsideWorkWorkflowForSeat(seat string) string {
+	if wf := RequestDefaultWorkflow[seat]; wf != "" {
+		return wf
+	}
+	return SingleWorkerWorkflow
 }
 
 func sha256Hex(b []byte) string {
@@ -644,8 +651,8 @@ func RecordOutsideWork(ctx context.Context, tx *store.Tx, in OutsideWorkInput) (
 			Words:        outsideWorkProvenanceWords(entry.Words, sourceItemID, sourceRunID),
 			Title:        entry.Title,
 			Seat:         entry.Seat,
-			SeatExplicit: entry.Seat == "design",
-			Workflow:     RequestDefaultWorkflow[entry.Seat],
+			SeatExplicit: entry.Seat != "" && entry.Seat != SeatBuild,
+			Workflow:     outsideWorkWorkflowForSeat(entry.Seat),
 			Paths:        entry.Paths,
 			DenyList:     in.DenyList,
 			Criteria:     entry.Criteria,
@@ -830,8 +837,8 @@ func PromoteOutsideWork(ctx context.Context, tx *store.Tx, in PromoteOutsideWork
 			Words:        outsideWorkProvenanceWords(rec.Words, rec.SourceItemID, rec.SourceRunID),
 			Title:        rec.Title,
 			Seat:         rec.Seat,
-			SeatExplicit: rec.Seat == "design",
-			Workflow:     RequestDefaultWorkflow[rec.Seat],
+			SeatExplicit: rec.Seat != "" && rec.Seat != SeatBuild,
+			Workflow:     outsideWorkWorkflowForSeat(rec.Seat),
 			Paths:        rec.Paths,
 			DenyList:     in.DenyList,
 			Criteria:     rec.Criteria,

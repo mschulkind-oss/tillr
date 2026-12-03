@@ -247,3 +247,97 @@ func TestOutsideWorkCycleAndDepthGuards(t *testing.T) {
 		t.Fatalf("SettleSurfaceBlock(depth 3) = %+v, want chain-depth-exceeded", resCD)
 	}
 }
+
+func TestOutsideWorkPolicySeatsAcceptedAndInvalidSeatsRejectedCleanly(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dbPath, now := setupOutsideWorkStore(t, "item-a", "item-b")
+	cfg := settings.OutsideWorkSettings{
+		MaxPerRun:          5,
+		MaxOpen:            10,
+		MaxBlockChainDepth: 3,
+	}
+	seatAllowed := func(seat string) bool {
+		return seat == "build" || seat == "design" || seat == "edit"
+	}
+
+	if err := RequestWorkflowCheckForEntries(t.TempDir(), []item.OutsideWorkEntry{{
+		Title: "Edit handoff",
+		Words: "Apply edit.",
+		Seat:  "edit",
+	}}); err != nil {
+		t.Fatalf("RequestWorkflowCheckForEntries(edit): %v", err)
+	}
+
+	// Continue: valid "edit" seat accepted alongside invalid "bogus" seat (recorded malformed, no error).
+	res, err := SettleContinueWithPolicy(ctx, "", dbPath, "item-a", "run-a-1", []item.OutsideWorkEntry{
+		{
+			Title: "Valid edit handoff",
+			Words: "Apply the edit.",
+			Seat:  "edit",
+		},
+		{
+			Title: "Invalid bogus handoff",
+			Words: "Should be rejected cleanly.",
+			Seat:  "bogus",
+		},
+	}, cfg, seatAllowed, now)
+	if err != nil {
+		t.Fatalf("SettleContinueWithPolicy: %v", err)
+	}
+	if res.PendingTriage != 1 || len(res.Results) != 1 {
+		t.Fatalf("SettleContinueWithPolicy results = %+v, want 1 pending-triage", res)
+	}
+
+	// Block: invalid "bogus" seat returns clean refusal without error, valid "edit" seat succeeds.
+	blockRefused, err := SettleSurfaceBlockWithPolicy(ctx, "", dbPath, "item-a", "run-a-2", item.OutsideWorkEntry{
+		Title: "Blocked by bogus seat",
+		Words: "Should refuse cleanly.",
+		Seat:  "bogus",
+	}, cfg, seatAllowed, now)
+	if err != nil {
+		t.Fatalf("SettleSurfaceBlockWithPolicy(bogus): %v", err)
+	}
+	if !blockRefused.Refused {
+		t.Fatalf("SettleSurfaceBlockWithPolicy(bogus) = %+v, want Refused=true", blockRefused)
+	}
+
+	blockEdit, err := SettleSurfaceBlockWithPolicy(ctx, "", dbPath, "item-a", "run-a-3", item.OutsideWorkEntry{
+		Title: "Blocked by edit seat",
+		Words: "Needs edit first.",
+		Seat:  "edit",
+	}, cfg, seatAllowed, now)
+	if err != nil || blockEdit.Refused || blockEdit.TargetItemID == "" {
+		t.Fatalf("SettleSurfaceBlockWithPolicy(edit) = %+v, err=%v", blockEdit, err)
+	}
+
+	sr, err := store.OpenRead(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("store.OpenRead: %v", err)
+	}
+	defer sr.Close()
+	var malformedCount, refusedCount int
+	var followups []item.OutsideWorkRecord
+	if err := sr.ReadTx(ctx, func(r *store.Reader) error {
+		if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind = ?`, item.OutsideWorkMalformedKind).Scan(&malformedCount); err != nil {
+			return err
+		}
+		if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind = ?`, item.OutsideWorkBlockRefusedKind).Scan(&refusedCount); err != nil {
+			return err
+		}
+		var err error
+		followups, err = item.ListOutsideWork(r, item.OutsideWorkFilter{SourceItemID: "item-a"})
+		return err
+	}); err != nil {
+		t.Fatalf("ReadTx: %v", err)
+	}
+	if malformedCount != 1 {
+		t.Fatalf("malformed events = %d, want 1", malformedCount)
+	}
+	if refusedCount != 1 {
+		t.Fatalf("block refused events = %d, want 1", refusedCount)
+	}
+	if len(followups) != 2 || followups[0].Seat != "edit" || followups[1].Seat != "edit" {
+		t.Fatalf("followups = %+v, want 2 edit-seat followups", followups)
+	}
+}

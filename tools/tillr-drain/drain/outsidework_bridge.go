@@ -26,12 +26,24 @@ func outsideWorkSettingsForStore(ctx context.Context, dbPath string, base settin
 	return outsidework.SettingsForStore(ctx, dbPath, base)
 }
 
+func (l *Loop) outsideWorkSeatAllowed(seat string) bool {
+	p := l.cfg.Policy
+	if p == nil || (len(p.Seats) == 0 && len(p.SeatLists) == 0) {
+		return true
+	}
+	return seat == item.SeatBuild || seat == item.SeatDesign || len(p.SeatList(seat)) > 0
+}
+
+func (l *Loop) validateOutsideWorkEntry(entry *item.OutsideWorkEntry, defaultMode string) error {
+	return outsidework.ValidateEntryForPolicy(entry, defaultMode, l.outsideWorkSeatAllowed)
+}
+
 func (l *Loop) settleOutsideWorkContinue(ctx context.Context, itemID, runID string, entries []item.OutsideWorkEntry) (item.OutsideWorkResult, error) {
-	return outsidework.SettleContinue(ctx, l.cfg.Root, l.cfg.Store, itemID, runID, entries, l.outsideWorkSettings(), l.cfg.Now().UTC())
+	return outsidework.SettleContinueWithPolicy(ctx, l.cfg.Root, l.cfg.Store, itemID, runID, entries, l.outsideWorkSettings(), l.outsideWorkSeatAllowed, l.cfg.Now().UTC())
 }
 
 func (l *Loop) settleSurfaceBlock(ctx context.Context, itemID, runID string, entry item.OutsideWorkEntry) (outsideWorkBlockSettlement, error) {
-	return outsidework.SettleSurfaceBlock(ctx, l.cfg.Root, l.cfg.Store, itemID, runID, entry, l.outsideWorkSettings(), l.cfg.Now().UTC())
+	return outsidework.SettleSurfaceBlockWithPolicy(ctx, l.cfg.Root, l.cfg.Store, itemID, runID, entry, l.outsideWorkSettings(), l.outsideWorkSeatAllowed, l.cfg.Now().UTC())
 }
 
 func (l *Loop) recordOutsideWorkSavedRef(ctx context.Context, linkID, savedRef string) error {

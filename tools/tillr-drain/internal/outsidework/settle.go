@@ -126,6 +126,34 @@ func ConvertExtractEntries(in []extract.OutsideWorkEntry) []item.OutsideWorkEntr
 	return out
 }
 
+// SeatConfigured reports whether seat is a valid, configured seat under seatAllowed.
+// When seatAllowed is nil, any valid seat name is allowed.
+func SeatConfigured(seatAllowed func(string) bool, seat string) bool {
+	seat = strings.TrimSpace(seat)
+	if seat == "" {
+		seat = item.SeatBuild
+	}
+	if !item.ValidSeatName(seat) {
+		return false
+	}
+	if seatAllowed == nil {
+		return true
+	}
+	return seatAllowed(seat)
+}
+
+// ValidateEntryForPolicy validates and normalizes one outside-work entry against both
+// structural rules and seatAllowed (when non-nil).
+func ValidateEntryForPolicy(e *item.OutsideWorkEntry, defaultMode string, seatAllowed func(string) bool) error {
+	if err := item.ValidateOutsideWorkEntry(e, defaultMode); err != nil {
+		return err
+	}
+	if !SeatConfigured(seatAllowed, e.Seat) {
+		return item.Rejectionf("outside-work-seat", "", "outside-work seat %q is not configured in backend policy", e.Seat)
+	}
+	return nil
+}
+
 // RequestWorkflowCheckForEntries validates target workflows on disk before opening WriteTx.
 func RequestWorkflowCheckForEntries(root string, entries []item.OutsideWorkEntry) error {
 	if strings.TrimSpace(root) == "" || len(entries) == 0 {
@@ -135,10 +163,13 @@ func RequestWorkflowCheckForEntries(root string, entries []item.OutsideWorkEntry
 	for _, e := range entries {
 		seat := strings.TrimSpace(e.Seat)
 		if seat == "" {
-			seat = "build"
+			seat = item.SeatBuild
 		}
 		wf := item.RequestDefaultWorkflow[seat]
-		if wf == "" || seen[wf] {
+		if wf == "" {
+			wf = item.SingleWorkerWorkflow
+		}
+		if seen[wf] {
 			continue
 		}
 		seen[wf] = true
@@ -151,16 +182,31 @@ func RequestWorkflowCheckForEntries(root string, entries []item.OutsideWorkEntry
 
 // SettleContinue records one or more surface-and-continue entries inside a single WriteTx.
 func SettleContinue(ctx context.Context, root, dbPath, sourceItemID, sourceRunID string, entries []item.OutsideWorkEntry, cfg settings.OutsideWorkSettings, at time.Time) (item.OutsideWorkResult, error) {
+	return SettleContinueWithPolicy(ctx, root, dbPath, sourceItemID, sourceRunID, entries, cfg, nil, at)
+}
+
+// SettleContinueWithPolicy validates entries against seatAllowed, records malformed entries without
+// failing settlement, and records valid surface-and-continue entries inside a single WriteTx.
+func SettleContinueWithPolicy(ctx context.Context, root, dbPath, sourceItemID, sourceRunID string, entries []item.OutsideWorkEntry, cfg settings.OutsideWorkSettings, seatAllowed func(string) bool, at time.Time) (item.OutsideWorkResult, error) {
 	var out item.OutsideWorkResult
 	if len(entries) == 0 {
 		return out, nil
 	}
-	norm := make([]item.OutsideWorkEntry, len(entries))
-	for i, e := range entries {
+	valid := make([]item.OutsideWorkEntry, 0, len(entries))
+	for _, e := range entries {
 		e.Mode = item.OutsideWorkModeContinue
-		norm[i] = e
+		if err := ValidateEntryForPolicy(&e, item.OutsideWorkModeContinue, seatAllowed); err != nil {
+			if recErr := RecordMalformed(ctx, dbPath, sourceItemID, sourceRunID, err.Error(), e.Title, at); recErr != nil {
+				return out, recErr
+			}
+			continue
+		}
+		valid = append(valid, e)
 	}
-	if err := RequestWorkflowCheckForEntries(root, norm); err != nil {
+	if len(valid) == 0 {
+		return out, nil
+	}
+	if err := RequestWorkflowCheckForEntries(root, valid); err != nil {
 		return out, err
 	}
 	resolved, err := SettingsForStore(ctx, dbPath, cfg)
@@ -177,7 +223,7 @@ func SettleContinue(ctx context.Context, root, dbPath, sourceItemID, sourceRunID
 		out, recErr = item.RecordOutsideWork(ctx, tx, item.OutsideWorkInput{
 			SourceItemID: sourceItemID,
 			SourceRunID:  sourceRunID,
-			Entries:      norm,
+			Entries:      valid,
 			MaxPerRun:    resolved.MaxPerRun,
 			MaxOpen:      resolved.MaxOpen,
 			At:           at,
@@ -192,10 +238,36 @@ func SettleContinue(ctx context.Context, root, dbPath, sourceItemID, sourceRunID
 // SettleSurfaceBlock settles one surface-and-block-self call inside a single WriteTx,
 // enforcing self-block, transitive BFS cycle detection, and max_block_chain_depth.
 func SettleSurfaceBlock(ctx context.Context, root, dbPath, sourceItemID, sourceRunID string, entry item.OutsideWorkEntry, cfg settings.OutsideWorkSettings, at time.Time) (BlockSettlement, error) {
+	return SettleSurfaceBlockWithPolicy(ctx, root, dbPath, sourceItemID, sourceRunID, entry, cfg, nil, at)
+}
+
+// SettleSurfaceBlockWithPolicy settles one surface-and-block-self call inside a single WriteTx,
+// validating against seatAllowed and returning a clean refusal for invalid entries/seats.
+func SettleSurfaceBlockWithPolicy(ctx context.Context, root, dbPath, sourceItemID, sourceRunID string, entry item.OutsideWorkEntry, cfg settings.OutsideWorkSettings, seatAllowed func(string) bool, at time.Time) (BlockSettlement, error) {
 	var out BlockSettlement
 	entry.Mode = item.OutsideWorkModeBlock
-	if err := item.ValidateOutsideWorkEntry(&entry, item.OutsideWorkModeBlock); err != nil {
-		return out, err
+	if at.IsZero() {
+		at = time.Now().UTC()
+	}
+	if err := ValidateEntryForPolicy(&entry, item.OutsideWorkModeBlock, seatAllowed); err != nil {
+		if strings.TrimSpace(dbPath) != "" {
+			if db, openErr := store.Open(ctx, dbPath, true); openErr == nil {
+				_ = db.WriteTx(ctx, func(tx *store.Tx) error {
+					return appendBlockEvent(tx, item.OutsideWorkBlockRefusedKind, sourceItemID, map[string]any{
+						"source_item_id": sourceItemID,
+						"source_run_id":  sourceRunID,
+						"reason":         "invalid-entry",
+						"detail":         err.Error(),
+					}, at)
+				})
+				_ = db.Close()
+			}
+		}
+		return BlockSettlement{
+			Refused:       true,
+			RefusalReason: "invalid-entry",
+			RefusalDetail: err.Error(),
+		}, nil
 	}
 	if err := RequestWorkflowCheckForEntries(root, []item.OutsideWorkEntry{entry}); err != nil {
 		return out, err
@@ -207,9 +279,6 @@ func SettleSurfaceBlock(ctx context.Context, root, dbPath, sourceItemID, sourceR
 	maxDepth := resolved.MaxBlockChainDepth
 	if maxDepth <= 0 {
 		maxDepth = settings.DefaultOutsideWorkMaxBlockChainDepth
-	}
-	if at.IsZero() {
-		at = time.Now().UTC()
 	}
 
 	db, err := store.Open(ctx, dbPath, true)
