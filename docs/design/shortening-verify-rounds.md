@@ -20,14 +20,14 @@ summary: >
   lines), or crossed distinct-failing-causes thresholds without paging the owner
   or holding on the operator.
 next: >
-  Build the seven follow-on items in Section 7 (B1 through B7); B3 and B4 are
-  already planned as Tasks s1 and s2 in tillr-verifier-judgment-across-rebase-plan.md,
-  and the optional per-check offer field remains owned by OQ-OCH1 in
-  tillr-offer-checks.md.
+  Build the remaining follow-on items in Section 7 (B1, B2, B5, B6, B7); B3 and
+  B4 are built on main (d90a0b77, d24bb8f0) and graduated to
+  ../reference/tillr-verifier-judgment-across-rebase.md, and the optional
+  per-check offer field remains owned by OQ-OCH1 in tillr-offer-checks.md.
 depends-on:
   - landing-principles.md
   - tillr-offer-checks.md
-  - tillr-verifier-judgment-across-rebase.md
+  - ../reference/tillr-verifier-judgment-across-rebase.md
   - tillr-item-split.md
   - tillr-mechanic-escalation.md
   - tillr-judge-and-lifecycle.md
@@ -88,9 +88,8 @@ per-check `"offer"` manifest override remains open under
 standing rules every decision here is checked against),
 [`tillr-offer-checks.md`](./tillr-offer-checks.md) (in-session `land` offer
 checks and [`OQ-OCH1`](./tillr-offer-checks.md#OQ-OCH1)),
-[`tillr-verifier-judgment-across-rebase.md`](./tillr-verifier-judgment-across-rebase.md)
-and [`tillr-verifier-judgment-across-rebase-plan.md`](./tillr-verifier-judgment-across-rebase-plan.md)
-(clean-rebase judgment carry-over and its two planned build tasks),
+[`tillr-verifier-judgment-across-rebase.md`](../reference/tillr-verifier-judgment-across-rebase.md)
+(clean-rebase judgment carry-over, built in `d90a0b77` and `d24bb8f0` and graduated to `CURRENT`),
 [`tillr-item-split.md`](./tillr-item-split.md) (candidate-size signal `S1` and
 split filing), and
 [`tillr-mechanic-escalation.md`](./tillr-mechanic-escalation.md) (fixed
@@ -220,11 +219,11 @@ the rebased `(new_base, prepared_tree)`.** Verify from scratch runs only when a
 rebase changes authored semantics or invalidates the binding.
 
 This decision aligns with and extends
-[`tillr-verifier-judgment-across-rebase.md`](./tillr-verifier-judgment-across-rebase.md)
-([`D-VJR1`](./tillr-verifier-judgment-across-rebase.md#D-VJR1),
-[`D-VJR2`](./tillr-verifier-judgment-across-rebase.md#D-VJR2), and
+[`tillr-verifier-judgment-across-rebase.md`](../reference/tillr-verifier-judgment-across-rebase.md)
+([`D-VJR1`](../reference/tillr-verifier-judgment-across-rebase.md#D-VJR1),
+[`D-VJR2`](../reference/tillr-verifier-judgment-across-rebase.md#D-VJR2), and
 [Landing Principle §18](./landing-principles.md#18-a-passing-verifier-judgment-survives-a-clean-loop-rebase-the-gate-runs-once-on-the-rebased-tree)),
-whose build tasks remain unbuilt at `f30d066303a4`.
+built on `main` in `d90a0b77` and `d24bb8f0` and graduated to `CURRENT`.
 
 ### 3.1 Why not "re-run the earlier commands" and why not "verify from scratch"
 
@@ -413,8 +412,8 @@ Each build item lands independently and respects `TestArchitecture` in
 | :--- | :--- | :--- | :--- |
 | **B1. `tillr-gate checks --offer` cheap-check selector** | Add `--offer` flag to `checksFace` in [`tools/tillr-gate/checks.go`](../../tools/tillr-gate/checks.go) selecting all `tier: "fast"` checks matching `--scope-to-change` (with optional `"offer"` field deferred to [`OQ-OCH1`](./tillr-offer-checks.md#OQ-OCH1)); preserve `treeFingerprint` caching and `checkresult` classification. | None | [`tillr-offer-checks.md`](./tillr-offer-checks.md) |
 | **B2. Pre-verify cheap checks (`tillr-run offer-check` + drain backstop)** | Wire `tillr-run offer-check` into `land` (`claude/landing.go`, `native/ending.go`, `backends/pi/land.ts`) recording `run.offer-check` with zero gate refusal counting, and add the pre-verify `--offer` backstop in `Loop.stepWorkflow` / `advanceGraph` ([`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go)) routing failures back to `build` before `verify`. | B1 | [`tillr-offer-checks.md`](./tillr-offer-checks.md) |
-| **B3. Worktree-free rebase tree-equivalence helper** | Add `RebasePreservesTree` and `InferPreUpgradeJudgedBase` in [`tools/tillr-drain/internal/joinmerge/`](../../tools/tillr-drain/internal/joinmerge/) with unit tests for single-commit, multi-commit, same-file disjoint-hunk, chained-rebase, pack-mirror-only, and tampered-tree cases. | None | [`Task s1`](./tillr-verifier-judgment-across-rebase-plan.md#task-s1-add-worktree-free-rebase-tree-equivalence-verification-in-internaljoinmerge) |
-| **B4. Verifier judgment carry-over across clean loop rebases** | Add `JudgedBase` and run pins; carry passing `JudgeReceipt` across `preRebaseRepairedTrunk`, `repairMirrorOnlyConflict`, and `rebaseCandidateOntoTip` in `Loop.judgeCandidate`, `Loop.checkJudgeForLanding`, `bindSavedJudge`, `Loop.recordLandedJudge`, and `settleJudgeCandidate`. | B3 | [`Task s2`](./tillr-verifier-judgment-across-rebase-plan.md#task-s2-carry-passing-judgereceipts-across-clean-loop-rebases-and-enforce-binding-at-gate-and-land) |
+| **B3. Worktree-free rebase tree-equivalence helper** | Add `RebasePreservesTree` and `InferPreUpgradeJudgedBase` in [`tools/tillr-drain/internal/joinmerge/`](../../tools/tillr-drain/internal/joinmerge/) with unit tests for single-commit, multi-commit, same-file disjoint-hunk, chained-rebase, pack-mirror-only, and tampered-tree cases. | None | Built (`d90a0b77`); graduated to [`tillr-verifier-judgment-across-rebase.md`](../reference/tillr-verifier-judgment-across-rebase.md) |
+| **B4. Verifier judgment carry-over across clean loop rebases** | Add `JudgedBase` and run pins; carry passing `JudgeReceipt` across `preRebaseRepairedTrunk`, `repairMirrorOnlyConflict`, and `rebaseCandidateOntoTip` in `Loop.judgeCandidate`, `Loop.checkJudgeForLanding`, `bindSavedJudge`, `Loop.recordLandedJudge`, and `settleJudgeCandidate`. | B3 | Built (`d24bb8f0`); graduated to [`tillr-verifier-judgment-across-rebase.md`](../reference/tillr-verifier-judgment-across-rebase.md) |
 | **B5. Escalate twice-refused unfixed criterion to `design` and retire operator `verify-triage` hold** | Update `collectVerifyFeedback` ([`tools/tillr-drain/drain/verify_triage.go`](../../tools/tillr-drain/drain/verify_triage.go)), `appendRefusal` ([`tools/tillr-drain/drain/events.go`](../../tools/tillr-drain/drain/events.go)), and [`tools/tillr-drain/holdrules/holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go) to route consecutive `not-done` + `"not-fixed"` criteria (with or without snapshot change) automatically to `design`. | None | — |
 | **B6. Pre-verify and refusal-time `S1` split call across all item kinds** | Measure `MeasureCandidateSize` before `verify` on unjudged first candidates (and on `RefusalVerifyNotDone`/`RefusalGate`); remove the `requestWordsFor == nil` and `repeatedFinding != ""` gates in `verifierSplitCall` ([`tools/tillr-drain/drain/split.go`](../../tools/tillr-drain/drain/split.go)) while respecting `S1AnsweredNoSplit`. | None | [`tillr-item-split.md`, Slice 8](./tillr-item-split.md#14-the-build-in-slices-that-each-land-alone) |
 | **B7. Post-settlement mechanic/design router for `distinct_failing_causes` and `non_converging_refusals`** | Wire `DistinctFailingCauses.Held` (`>= 4`) and `NonConvergingRefusals.Held` (`>= 5`) into post-settlement planning in [`tools/tillr-drain/drain/plan.go`](../../tools/tillr-drain/drain/plan.go) and [`tools/tillr-drain/drain/events.go`](../../tools/tillr-drain/drain/events.go) to dispatch `SeatMechanic` (or `design` fallback) automatically. | None | [`tillr-mechanic-escalation.md`](./tillr-mechanic-escalation.md) |

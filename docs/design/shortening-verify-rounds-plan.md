@@ -7,11 +7,11 @@ planning-actions: none
 depends-on:
   - shortening-verify-rounds.md
 summary: >
-  Surveyed at commit 806bb501babf: B3 is already built on HEAD, B4 is tracked in
-  tillr-verifier-judgment-across-rebase-plan.md (Task s2), and B7 is tracked in
-  tillr-mechanic-escalation-plan.md (Task s6). Decomposes the remaining four
-  build items from shortening-verify-rounds.md (D-VRS1, D-VRS3) into four
-  build tasks (s1-s4) with zero open questions holding any task.
+  Surveyed at commit 806bb501babf: B3 and B4 are built on main (d90a0b77,
+  d24bb8f0) and graduated to ../reference/tillr-verifier-judgment-across-rebase.md,
+  and B7 is tracked in tillr-mechanic-escalation-plan.md (Task s6). Decomposes
+  the remaining four build items from shortening-verify-rounds.md (D-VRS1,
+  D-VRS3) into four build tasks (s1-s4) with zero open questions holding any task.
 vantage:
   status-chip: true
 ---
@@ -19,7 +19,7 @@ vantage:
 # Shortening verify rounds: Implementation Plan
 
 **Design:** [`shortening-verify-rounds.md`](./shortening-verify-rounds.md)
-**Design stamped at:** `152e0f10a37321e7996fe02a5369d7e74862a057`
+**Design stamped at:** `240fe903a7ac4a7e4b0c766fdf33cfc49e0e88a2`
 **Tree surveyed at:** `806bb501babf` (2026-12-02)
 
 The task cuts below implement the unbuilt and unplanned work from [`shortening-verify-rounds.md`](./shortening-verify-rounds.md) ([`D-VRS1`](./shortening-verify-rounds.md#D-VRS1) and [`D-VRS3`](./shortening-verify-rounds.md#D-VRS3), designer's decisions from the 2026-12-01 request; the owner may overturn any of them). Zero open questions hold `s1`–`s4`.
@@ -36,7 +36,7 @@ The task cuts below implement the unbuilt and unplanned work from [`shortening-v
 Seven build items (`B1`–`B7`) are listed in [Section 7 of `shortening-verify-rounds.md`](./shortening-verify-rounds.md#7-build-items-that-follow). Three are already built or planned elsewhere and are intentionally excluded from `## Tasks` below so concurrent items do not collide:
 
 - **B3 (`RebasePreservesTree` and `InferPreUpgradeJudgedBase`):** Already built on HEAD (`806bb501babf`) in [`tools/tillr-drain/internal/joinmerge/rebase_preserves.go`](../../tools/tillr-drain/internal/joinmerge/rebase_preserves.go).
-- **B4 (verifier judgment carry-over across clean loop rebases, [`D-VRS2`](./shortening-verify-rounds.md#D-VRS2)):** Already planned as [`Task s2`](./tillr-verifier-judgment-across-rebase-plan.md#task-s2-carry-passing-judgereceipts-across-clean-loop-rebases-and-enforce-binding-at-gate-and-land) in [`tillr-verifier-judgment-across-rebase-plan.md`](./tillr-verifier-judgment-across-rebase-plan.md) (`After: s1`, `Waits on questions: none`), covering [`tools/tillr-drain/drain/judge.go`](../../tools/tillr-drain/drain/judge.go), [`tools/tillr-drain/drain/judge_landing.go`](../../tools/tillr-drain/drain/judge_landing.go), and [`tools/tillr-drain/drain/trunk_repair.go`](../../tools/tillr-drain/drain/trunk_repair.go).
+- **B4 (verifier judgment carry-over across clean loop rebases, [`D-VRS2`](./shortening-verify-rounds.md#D-VRS2)):** Built on `main` (`d24bb8f0`) and graduated to [`tillr-verifier-judgment-across-rebase.md`](../reference/tillr-verifier-judgment-across-rebase.md), covering [`tools/tillr-drain/drain/judge.go`](../../tools/tillr-drain/drain/judge.go), [`tools/tillr-drain/drain/judge_landing.go`](../../tools/tillr-drain/drain/judge_landing.go), and [`tools/tillr-drain/drain/trunk_repair.go`](../../tools/tillr-drain/drain/trunk_repair.go).
 - **B7 (post-settlement mechanic/design router for `distinct_failing_causes` and `non_converging_refusals`, [`D-VRS3`](./shortening-verify-rounds.md#D-VRS3) Signal C):** Already planned as [`Task s6`](./tillr-mechanic-escalation-plan.md#task-s6-wire-the-unified-escalation-chain-router-and-drainescalated-store-events) in [`tillr-mechanic-escalation-plan.md`](./tillr-mechanic-escalation-plan.md) (`After: s1, s4`, `Waits on questions: none`), covering [`tools/tillr-drain/drain/plan.go`](../../tools/tillr-drain/drain/plan.go) and [`tools/tillr-drain/drain/events.go`](../../tools/tillr-drain/drain/events.go).
 
 ## Map and Traps

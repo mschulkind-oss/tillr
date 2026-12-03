@@ -280,11 +280,13 @@ Third by rule 2: each of these is a place where a red check costs more than the 
   (zero open questions).
 
 - **A passing verifier judgment survives a clean loop rebase onto a newer trunk**
-  ([design](../design/tillr-verifier-judgment-across-rebase.md),
-  [build plan](../design/tillr-verifier-judgment-across-rebase-plan.md)). Settled under designer's
-  decisions [`D-VJR1`](../design/tillr-verifier-judgment-across-rebase.md#D-VJR1) and
-  [`D-VJR2`](../design/tillr-verifier-judgment-across-rebase.md#D-VJR2) from an operator request
-  (which the owner may overturn). Tasks `s1` and `s2` wait on no open question.
+  ([reference](../reference/tillr-verifier-judgment-across-rebase.md)): built on `main`
+  (`d90a0b77`, `d24bb8f0` under designer's decisions
+  [`D-VJR1`](../reference/tillr-verifier-judgment-across-rebase.md#D-VJR1) and
+  [`D-VJR2`](../reference/tillr-verifier-judgment-across-rebase.md#D-VJR2) from an operator
+  request, which the owner may overturn) and graduated to `CURRENT`. Completed passing
+  `JudgeReceipt`s carry over across clean loop rebases via worktree-free `RebasePreservesTree`
+  verification so only the gate runs on the rebased candidate.
 
 ## 4. A drain that runs unattended
 

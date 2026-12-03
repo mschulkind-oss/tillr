@@ -493,8 +493,8 @@ when a non-mirror conflict sends the candidate to `conflictFix` (`-cfix`) where 
 new resolution ([`D-DR8`](./tillr-diff-review.md#D-DR8)), or when `item.CheckJudge` in
 [`judge.go`](../../tools/tillr-item/item/judge.go) refuses a changed `CriterionHash`,
 `EvaluatorBinding`, or `AmendmentID`. This entry is a designer's decision from an operator request
-of 2026-11-30 ([`D-VJR1`](./tillr-verifier-judgment-across-rebase.md#D-VJR1) and
-[`D-VJR2`](./tillr-verifier-judgment-across-rebase.md#D-VJR2)), which the owner may overturn.
+of 2026-11-30 ([`D-VJR1`](../reference/tillr-verifier-judgment-across-rebase.md#D-VJR1) and
+[`D-VJR2`](../reference/tillr-verifier-judgment-across-rebase.md#D-VJR2)), which the owner may overturn.
 
 - **Which evidence runs again (comparing the three alternatives against [Section 2](#2-re-application-preserves-the-change-not-the-patch) and [Section 3](#3-gate-what-will-be-the-tip-once)).**
   1. *The gate only (chosen).* `Trunk.Squash` in [`trunk.go`](../../tools/tillr-land/land/trunk.go)

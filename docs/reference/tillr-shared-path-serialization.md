@@ -39,7 +39,7 @@ The drain tracks exact repository-relative file paths (plus one-to-one generated
 | Stranded same-owner examination and item-lane lease reclamation | [`tools/tillr-drain/drain/restart_examination.go`](../../tools/tillr-drain/drain/restart_examination.go) (`reclaimDetachedGateExaminationsWith`) |
 | `ReasonPathHeld` constant, hold rule, and read-face surfacing | [`tools/tillr-drain/internal/drainmodel/constants.go`](../../tools/tillr-drain/internal/drainmodel/constants.go), [`tools/tillr-drain/holdrules/holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go), [`tools/tillr-drain/drain/why.go`](../../tools/tillr-drain/drain/why.go), [`tools/tillr-view/waiting.go`](../../tools/tillr-view/waiting.go) |
 
-**Reads with:** [Landing principles](../design/landing-principles.md), [Item graphs](./tillr-item-graphs.md), [Gate reference](./gate.md), [Plan step skip and overlapping pieces](./plan-step-skip-and-overlapping-pieces.md), [Seat and plan-step selection](../design/tillr-plan-step-and-seat-selection.md), [Conflict-answer check](./tillr-conflict-answer-check.md), and [Verifier judgment across rebase](../design/tillr-verifier-judgment-across-rebase.md).
+**Reads with:** [Landing principles](../design/landing-principles.md), [Item graphs](./tillr-item-graphs.md), [Gate reference](./gate.md), [Plan step skip and overlapping pieces](./plan-step-skip-and-overlapping-pieces.md), [Seat and plan-step selection](../design/tillr-plan-step-and-seat-selection.md), [Conflict-answer check](./tillr-conflict-answer-check.md), and [Verifier judgment across a clean loop rebase](./tillr-verifier-judgment-across-rebase.md).
 
 ---
 
