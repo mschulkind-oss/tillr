@@ -450,6 +450,9 @@ type LoopConfig struct {
 	ItemWorktrees bool
 	// ClassifyUnanchored classifies write_paths for unanchored repository requests (Pass.ClassifyUnanchored).
 	ClassifyUnanchored bool
+	// DisableFilingRead skips the pre-worker filing flaw reader in tests whose mock Steps
+	// do not simulate filing-read.json.
+	DisableFilingRead bool
 	// WorktreeCountOverride optionally overrides [worktrees] max_count (--worktree-count).
 	WorktreeCountOverride int
 	// WorktreeDiskBudgetOverride optionally overrides [worktrees] disk_budget_bytes (--worktree-disk-budget).

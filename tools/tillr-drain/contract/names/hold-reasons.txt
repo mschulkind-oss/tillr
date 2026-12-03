@@ -16,6 +16,7 @@ candidate-no-op
 candidate-record-incomplete
 candidate-record-mismatch
 capacity
+charter-sync-failed
 command-fault
 complete-item-fault
 conflict-answered
@@ -39,6 +40,7 @@ exclusive-waiting
 failover
 failover: the earlier sessions repeated one identical call
 fence-overlap
+filing-read
 fixer-package-busy
 fork-held
 gate-failed

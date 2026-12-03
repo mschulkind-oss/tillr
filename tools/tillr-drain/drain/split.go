@@ -1296,7 +1296,7 @@ func workflowHasPlanStage(w *Workflow) bool {
 }
 
 func (p *planner) needsFilingRead(row itemRow, readyState string, depBlocked bool) bool {
-	if !p.lands() || row.State != readyState || depBlocked {
+	if p.tick.DisableFilingRead || !p.lands() || row.State != readyState || depBlocked {
 		return false
 	}
 	if IsGeneratedRepair(row.ItemID) || isForkRebaseItem(row.ItemID) || strings.HasPrefix(row.ItemID, "item-part-") {

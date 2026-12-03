@@ -102,6 +102,8 @@ type Pass struct {
 	// ClassifyUnanchored makes an unanchored repository request classify its write_paths
 	// before a lane is allocated, even with no fork catalog. Off by default.
 	ClassifyUnanchored bool `json:"classify_unanchored,omitempty"`
+	// DisableFilingRead skips pre-worker filing flaw reads when set by test fixtures.
+	DisableFilingRead bool `json:"disable_filing_read,omitempty"`
 	// OutLanes are the lanes a staging refusal took out of rotation. A node waiting to
 	// start on one is planned onto a free lane.
 	OutLanes      map[string]bool `json:"-"`

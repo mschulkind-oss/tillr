@@ -1344,6 +1344,18 @@ func TestFilingReadPreWorkerAndPlannerIntegration(t *testing.T) {
 			t.Fatalf("expected filing ReasonRewriteCallDesign on design seat, got %+v", next)
 		}
 	})
+
+	t.Run("DisableFilingRead skips pre-worker filing read", func(t *testing.T) {
+		f, l := generatedFixture(t)
+		l.cfg.Policy.Seats["scout"] = "fixture"
+		l.cfg.DisableFilingRead = true
+		id := fileFixtureRequestWith(t, f, "Update docs/notes.md cleanly.\n", "build", item.SingleWorkerWorkflow, []string{"docs/notes.md"}, false)
+
+		d := planFor(t, l, id)
+		if d.Action != ActionDispatch || d.Seat != "build" || d.FilingRead || d.Reason == ReasonFilingRead {
+			t.Fatalf("DisableFilingRead must skip filing-read and dispatch build directly, got %+v", d)
+		}
+	})
 }
 
 func TestCancelStaleEditedRunAndRedispatchCleanly(t *testing.T) {

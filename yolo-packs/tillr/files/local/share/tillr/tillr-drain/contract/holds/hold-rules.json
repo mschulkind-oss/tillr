@@ -108,6 +108,12 @@
     "mover": "the next pass"
   },
   {
+    "reason": "charter-sync-failed",
+    "class": "needs you",
+    "where": "queue",
+    "mover": "the operator; repair the charter sync error and clear the fault"
+  },
+  {
     "reason": "command-fault",
     "class": "needs a cause",
     "where": "lane",
@@ -244,6 +250,12 @@
     "class": "waits on work",
     "where": "queue",
     "mover": "the item holding the overlapping fence to land"
+  },
+  {
+    "reason": "filing-read",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "the pre-worker filing flaw reader"
   },
   {
     "reason": "fixer-package-busy",

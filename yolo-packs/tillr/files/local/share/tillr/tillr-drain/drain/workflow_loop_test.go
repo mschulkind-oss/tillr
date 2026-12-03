@@ -163,6 +163,7 @@ func workflowLoopFixtureWithLanes(t *testing.T, laneCount int, mode string) (ref
 	holdWALKeeper(t, f.storePath)
 	l.cfg.Lanes = []string{"lane-1"}
 	l.cfg.Policy.Seats = map[string]string{"scout": "fixture", "build": "fixture"}
+	l.cfg.DisableFilingRead = true
 	return f, l, steps
 }
 
