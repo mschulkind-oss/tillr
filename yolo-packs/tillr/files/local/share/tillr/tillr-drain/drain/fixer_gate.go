@@ -1,21 +1,19 @@
 package drain
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/fixer"
+	"github.com/mschulkind-oss/tillr-drain/internal/fixerloop"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr/checkresult"
-	"github.com/mschulkind-oss/tillr/disabledtests"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
@@ -466,54 +464,7 @@ func (l *Loop) reenabledSelectors(ctx context.Context, c Candidate) ([]string, e
 	if c.BaseRef != "" || c.BaseSHA == "" || c.HeadSHA == "" {
 		return nil, nil
 	}
-	cfg, err := settings.Read(l.cfg.Root)
-	if err != nil {
-		return nil, err
-	}
-	path := filepath.ToSlash(cfg.DisabledTestsPath())
-	base, err := disabledListAt(ctx, l.cfg.Root, c.BaseSHA, path)
-	if err != nil {
-		return nil, fmt.Errorf("disabled-test list at base %s: %w", shortSHA(c.BaseSHA), err)
-	}
-	if len(base.Disabled) == 0 {
-		return nil, nil
-	}
-	head, err := disabledListAt(ctx, l.cfg.Root, c.HeadSHA, path)
-	if err != nil {
-		return nil, fmt.Errorf("disabled-test list at head %s: %w", shortSHA(c.HeadSHA), err)
-	}
-	kept := make(map[string]bool, len(head.Disabled))
-	for _, e := range head.Disabled {
-		kept[e.Selector] = true
-	}
-	var removed []string
-	for _, e := range base.Disabled {
-		if !kept[e.Selector] {
-			removed = append(removed, e.Selector)
-		}
-	}
-	return removed, nil
-}
-
-// disabledListAt reads the list at commit:path. A path absent at the commit is an empty
-// list, as disabledtests.Load treats a missing file.
-func disabledListAt(ctx context.Context, dir, commit, path string) (disabledtests.List, error) {
-	var listed, lsErr bytes.Buffer
-	ls := exec.CommandContext(ctx, "git", "-C", dir, "ls-tree", "--name-only", commit, "--", path)
-	ls.Stdout, ls.Stderr = &listed, &lsErr
-	if err := ls.Run(); err != nil {
-		return disabledtests.List{}, fmt.Errorf("git ls-tree %s: %v: %s", shortSHA(commit), err, strings.TrimSpace(lsErr.String()))
-	}
-	if strings.TrimSpace(listed.String()) != path {
-		return disabledtests.List{Version: disabledtests.Version}, nil
-	}
-	var stdout, stderr bytes.Buffer
-	show := exec.CommandContext(ctx, "git", "-C", dir, "show", commit+":"+path)
-	show.Stdout, show.Stderr = &stdout, &stderr
-	if err := show.Run(); err != nil {
-		return disabledtests.List{}, fmt.Errorf("git show %s:%s: %v: %s", shortSHA(commit), path, err, strings.TrimSpace(stderr.String()))
-	}
-	return disabledtests.Parse(stdout.Bytes())
+	return fixerloop.RemovedSelectors(ctx, l.cfg.Root, c.BaseSHA, c.HeadSHA)
 }
 
 // settleRepairGate is the one-run repair gate (D-TPF4, OQ-TPF3): after the ordinary gate

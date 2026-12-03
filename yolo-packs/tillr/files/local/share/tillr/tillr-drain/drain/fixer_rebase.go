@@ -2,54 +2,20 @@ package drain
 
 import (
 	"context"
-	"database/sql"
-	"errors"
-	"fmt"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/fixerloop"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
-
-// fixerRebaseConflict is a trunk fixer whose pre-landing rebase onto the trunk tip
-// conflicted. The rebase is already aborted and the lane is back on the fixer's own head
-// when this is answered, so nothing downstream finds the lane mid-rebase.
-//
-// On 2026-11-18 (build 4f1ac49ab) the loop answered this as an external fault and exited
-// with lane-1 left mid-rebase: the next start could not preserve its unmerged index, and
-// the operator had to run `git rebase --abort` by hand.
-type fixerRebaseConflict struct {
-	ItemID, Tip string
-	// Reports are the conflicted paths spelled as git's CONFLICT lines, the form a
-	// landing conflict carries (LandOutcome.ConflictPaths), so the two key alike.
-	Reports []string
-	Cause   error
-}
-
-func (e *fixerRebaseConflict) Error() string {
-	return fmt.Sprintf("rebasing the fixer %s onto %s failed: %v", e.ItemID, shortSHA(e.Tip), e.Cause)
-}
-
-func asFixerRebaseConflict(err error) *fixerRebaseConflict {
-	var c *fixerRebaseConflict
-	if errors.As(err, &c) {
-		return c
-	}
-	return nil
-}
 
 // abortFixerRebase reads the conflicted paths of a failed fixer rebase, then aborts it and
 // puts the lane back on the fixer's head in the same step. A rebase that fails for any
 // reason is aborted: the loop never leaves a lane mid-rebase.
 func (l *Loop) abortFixerRebase(ctx context.Context, candidate Candidate, tip string, cause error) error {
 	unmerged, _ := l.git(ctx, candidate.Worktree, "diff", "--name-only", "--diff-filter=U")
-	reports := []string{}
-	for _, line := range strings.Split(unmerged, "\n") {
-		if path := strings.TrimSpace(line); path != "" {
-			reports = append(reports, "CONFLICT (content): Merge conflict in "+path)
-		}
-	}
+	reports := fixerloop.ConflictReports(unmerged)
 	_, _ = l.git(ctx, candidate.Worktree, "rebase", "--abort")
 	if candidate.HeadSHA != "" {
 		if _, err := l.git(ctx, candidate.Worktree, "reset", "-q", "--hard", candidate.HeadSHA); err != nil {
@@ -116,18 +82,12 @@ func (l *Loop) fixerNamedChecks(ctx context.Context, fixer string) ([]string, er
 		return nil, err
 	}
 	defer s.Close()
-	var text string
-	err = s.ReadTx(ctx, func(r *store.Reader) error {
-		err := r.QueryRow(`SELECT text FROM item_criteria WHERE item_id=? AND criterion_id='trunk-green'`, fixer).Scan(&text)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		return err
+	var checks []string
+	err = s.ReadTx(ctx, func(r *store.Reader) (e error) {
+		checks, e = fixerloop.NamedChecks(r, fixer)
+		return e
 	})
-	if err != nil {
-		return nil, err
-	}
-	return fixerChecks(text), nil
+	return checks, err
 }
 
 func (l *Loop) isIntermittentFixer(ctx context.Context, fixer string) (bool, error) {
