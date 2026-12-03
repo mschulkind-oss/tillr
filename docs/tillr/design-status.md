@@ -215,7 +215,7 @@ Each reference describes code that is in the tree and names it in its `covers` l
 | [General agent watch](../design/general-agent-watch.md) | The watch engine separated from the store, so any agent can wait on structured conditions. | Open questions: [OQ-GW1](../design/general-agent-watch.md#OQ-GW1) to [OQ-GW3](../design/general-agent-watch.md#OQ-GW3) | not shipped |
 | [Read-face timing](../design/tillr-read-face-timing.md) | A sampler in the drain loop times the read faces so a slow one raises an alert. | Designed, not built | not shipped |
 | [Session recording](../design/session-recording.md) | Record what a run was shown and what it executed, and query it later. | Decided, partly built: the shim, the per-run record directory and the query commands, which answer in full only for a `pi` run. Four slices are owed | shipped |
-| [Storage](../design/tillr-storage.md) | A log per item written by one process, with SQL as a rebuildable index. | Designed, not built; [OQ-TS1](../design/tillr-storage.md#OQ-TS1) and [OQ-TS3](../design/tillr-storage.md#OQ-TS3) are blocked | not shipped |
+| [Storage](../design/tillr-storage.md) | A log per item written by one process, with SQL as a rebuildable index. | Partly built: S1 usage faults, `graphstore` (S2) and Trials 1 to 6 landed; [OQ-TS1](../design/tillr-storage.md#OQ-TS1) is open for ruling and [OQ-TS3](../design/tillr-storage.md#OQ-TS3) waits on it | not shipped |
 | [Declared state machines](../design/tillr-state-machines.md) | One declared machine and one transition writer for each of the eight things that change state. | Open questions: [OQ-TSM1](../design/tillr-state-machines.md#OQ-TSM1) to [OQ-TSM4](../design/tillr-state-machines.md#OQ-TSM4) | not shipped |
 
 ## Designs: utility contracts

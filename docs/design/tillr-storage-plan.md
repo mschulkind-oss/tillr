@@ -5,29 +5,29 @@ stage: DECIDED
 planning-actions: none
 depends-on:
   - tillr-storage.md
-summary: "Companion implementation plan for docs/design/tillr-storage.md. Tasks t1 to t4 (shared per-path store handles, read-phase plan input gathering, the narrow graphstore package and conformance suite, and the repository storage trial harness recording Trials 1 to 6 in docs/reference/tillr-storage-trials.md) wait on no open question and drain immediately; tasks t5 to t7 record their per-step waits on OQ-TS1 and OQ-TS3."
+summary: "Companion implementation plan for docs/design/tillr-storage.md. Tasks t1 to t4 (shared per-path store handles, read-phase plan input gathering, the narrow graphstore package and conformance suite, and the repository storage trial harness recording Trials 1 to 6 in docs/reference/tillr-storage-trials.md) have landed (52213689, ba0854e6, eda4a3df, 984a6b76); tasks t5 to t7 remain held on OQ-TS1 (now open for owner ruling) and OQ-TS3 (blocked on OQ-TS1)."
 ---
 
 # The item graph's record is a log per item, written by one process — implementation plan
 
 **Design:** [`tillr-storage.md`](./tillr-storage.md)
-**Design stamped at:** `590dccd9eed2609386465e8b200ca20504232a91`
-**Tree surveyed at:** `cff6605765d3` (2026-11-28)
+**Design stamped at:** `687e842aafae65cd8dd0d58639d934af3714f84e`
+**Tree surveyed at:** `145af3e43e19` (2026-12-03)
 
-The task cuts, package boundaries, and engineering mechanisms below implement the designer's decisions [`D-TS1`](./tillr-storage.md#D-TS1) to [`D-TS10`](./tillr-storage.md#D-TS10) and [`OQ-TS2`](./tillr-storage.md#OQ-TS2) in [`tillr-storage.md`](./tillr-storage.md) (**not** owner rulings; the owner may overturn any of them). Open questions [`OQ-TS1`](./tillr-storage.md#OQ-TS1) and [`OQ-TS3`](./tillr-storage.md#OQ-TS3) remain open for the owner's ruling once `t1` to `t4` finish.
+The task cuts, package boundaries, and engineering mechanisms below implement the designer's decisions [`D-TS1`](./tillr-storage.md#D-TS1) to [`D-TS10`](./tillr-storage.md#D-TS10) and [`OQ-TS2`](./tillr-storage.md#OQ-TS2) in [`tillr-storage.md`](./tillr-storage.md) (**not** owner rulings; the owner may overturn any of them). Tasks `t1` through `t4` have landed on `main`; [`OQ-TS1`](./tillr-storage.md#OQ-TS1) is now open for the owner's ruling using [`tillr-storage-trials.md`](../reference/tillr-storage-trials.md), and [`OQ-TS3`](./tillr-storage.md#OQ-TS3) remains blocked on [`OQ-TS1`](./tillr-storage.md#OQ-TS1).
 
-## Ground truth on `HEAD` (`cff6605765d3`)
+## Ground truth on `HEAD` (`145af3e43e19`)
 
-1. **Already built from [Section 9.1](./tillr-storage.md#91-what-is-fixed-first-whatever-is-ruled):**
+1. **Built from [Section 9.1](./tillr-storage.md#91-what-is-fixed-first-whatever-is-ruled) (all four S1 usage faults):**
    - **Landing ref move outside `WriteTx`:** `publishLanding`, `claimLanding`, and `recordPublished` in [`tools/tillr-land/land/landing.go`](../../tools/tillr-land/land/landing.go), verified by `TestFinalMoveHoldsNoStoreWriteAndTheClaimRefusesClose` and `TestGitPreparationAllowsHeartbeatAndClose` in [`tools/tillr-land/contention_test.go`](../../tools/tillr-land/contention_test.go).
-   - **High-frequency unread event kind (`c0aeaa95`):** `run.child-session` writes in [`tools/tillr-run/run/progress.go`](../../tools/tillr-run/run/progress.go) now emit only on child start and completion (`progress_internal_test.go`).
-2. **Remaining usage faults (`t1`, `t2`):**
-   - [`tools/tillr/store/writequeue.go`](../../tools/tillr/store/writequeue.go) serializes in-process `WriteTx` FIFO per canonical store path and [`store-checkpoint-restart.md`](../reference/store-checkpoint-restart.md) bounds WAL restart behind `readFence`, while `tillr-drain` ([`tools/tillr-drain/drain/loop.go`](../../tools/tillr-drain/drain/loop.go), [`tools/tillr-drain/drain/pass.go`](../../tools/tillr-drain/drain/pass.go)) still calls `store.Open` and `store.OpenRead` per operation, creating fresh `*sql.DB` pools and sidecars repeatedly.
-   - `Plan` runs read-only and `eventcache.go` + `narrowcache.go` (`97d6dc88`, `dd8ceaee`) removed whole-log folds under the write lock (`TestAPlanApplicationReadsNoWholeLogUnderTheWriteLock`), while `(*Loop).applyPlanRecorded` in [`tools/tillr-drain/drain/pass.go`](../../tools/tillr-drain/drain/pass.go) still enters bare `writeGathered` (rolling back `BEGIN IMMEDIATE` on each `GatherMiss` instead of pre-gathering in a read phase with `GatheringFor` + `writeGatheredFrom` as [`trunk_release.go`](../../tools/tillr-drain/drain/trunk_release.go) does), and `runhistory.Gather` in [`tools/tillr-drain/internal/runhistory/gathered.go`](../../tools/tillr-drain/internal/runhistory/gathered.go) still calls observing `store.ReportIO` instead of `store.CheckIO`.
-3. **Graph interface, trial report, and question holds (`t3` to `t7`):**
-   - `t3` builds `tools/tillr/graphstore` — the narrow `Store` interface of [Section 6](./tillr-storage.md#6-the-interface-the-rest-of-tillr-sees), pure fog-of-war refusal checks ([`tillr-graph-is-the-path.md` §4.3](./tillr-graph-is-the-path.md#43-what-the-store-refuses)), `request_id` deduplication, SQLite implementation over today's store, and reusable `Store` conformance tests ([`OQ-TS2`](./tillr-storage.md#OQ-TS2)). Rewiring `tillr-drain` callers onto `graphstore` remains Step 3 of [`tillr-graph-is-the-path.md` §13](./tillr-graph-is-the-path.md#13-migration-order) after Steps 1 and 2 add one-node templates and stated endings.
-   - `t4` builds the trial harness under `tools/tillr-store/trials` and writes the measured report to `docs/reference/tillr-storage-trials.md` (outside `docs/design/` so it neither creates an unrouted design file nor invalidates this plan's `Design stamped at` sha on [`tillr-storage.md`](./tillr-storage.md)).
-   - `t5` (S3 single writer over SQLite) waits on [`OQ-TS1`](./tillr-storage.md#OQ-TS1) and uses the standing unbounded-wait client rule until [`OQ-TS3`](./tillr-storage.md#OQ-TS3) is ruled; `t6` (S4 per-item logs) waits on [`OQ-TS1`](./tillr-storage.md#OQ-TS1); `t7` (stuck-writer action) waits on [`OQ-TS3`](./tillr-storage.md#OQ-TS3).
+   - **High-frequency unread event kind (`c0aeaa95`):** `run.child-session` writes in [`tools/tillr-run/run/progress.go`](../../tools/tillr-run/run/progress.go) emit only on child start and completion (`progress_internal_test.go`).
+   - **Shared per-path store handles (`t1`, `52213689`):** `tools/tillr/store` shares one reference-counted writable `*sql.DB` (plus sidecar) and one read `*sql.DB` pool per canonical store path while held open, and `(*Loop).Run` in [`tools/tillr-drain/drain/loop.go`](../../tools/tillr-drain/drain/loop.go) holds a process-lifetime lease.
+   - **Read-phase plan input gathering and `store.CheckIO` (`t2`, `ba0854e6`):** `(*Loop).applyPlanRecorded` in [`tools/tillr-drain/drain/pass.go`](../../tools/tillr-drain/drain/pass.go) pre-gathers Git and file inputs via `GatheringFor` + `writeGatheredFrom`, and `runhistory.Gather` in [`tools/tillr-drain/internal/runhistory/gathered.go`](../../tools/tillr-drain/internal/runhistory/gathered.go) enforces `store.CheckIO`.
+2. **Built from S2 and Trials (`t3`, `t4`):**
+   - **`tools/tillr/graphstore` (`t3`, `eda4a3df`):** implements the narrow `Store` interface of [Section 6](./tillr-storage.md#6-the-interface-the-rest-of-tillr-sees), pure fog-of-war refusal checks ([`tillr-graph-is-the-path.md` §4.3](./tillr-graph-is-the-path.md#43-what-the-store-refuses)), `request_id` deduplication, SQLite implementation over `tools/tillr/store`, and reusable `storetest` conformance tests ([`OQ-TS2`](./tillr-storage.md#OQ-TS2)). Rewiring `tillr-drain` callers onto `graphstore` remains Step 3 of [`tillr-graph-is-the-path.md` §13](./tillr-graph-is-the-path.md#13-migration-order).
+   - **Repository storage trial harness and report (`t4`, `984a6b76`, graduated in `60b476c4`):** `tools/tillr-store/trials` (`tillr store trials`) ran Trials 1 to 6 on a verified healthy btrfs file system on 2026-11-30 with zero violations and recorded the measurements in [`tillr-storage-trials.md`](../reference/tillr-storage-trials.md) (`CURRENT`, verified at `fe64192683ca`).
+3. **Held tasks (`t5` to `t7`):**
+   - `t5` (S3 single writer over SQLite) and `t6` (S4 per-item logs) wait on [`OQ-TS1`](./tillr-storage.md#OQ-TS1); `t7` (stuck-writer action) waits on [`OQ-TS3`](./tillr-storage.md#OQ-TS3). If [`OQ-TS1`](./tillr-storage.md#OQ-TS1) selects Option A (stop at S2), `t5` to `t7` and [`OQ-TS3`](./tillr-storage.md#OQ-TS3) are retired.
 
 ## Standing architecture and mirror rules
 

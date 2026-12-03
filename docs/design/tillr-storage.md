@@ -8,8 +8,8 @@ tags:
   - graphs
   - drain
   - design
-summary: "A proposal for the store the item graph needs. One process applies every write; the record is an append-only log per item, in which a change and its event are the same line; SQL becomes a rebuildable index nothing waits on. The rest of tillr sees a narrow interface with no way to run its own code inside a write, so the structure behind it can change again. Two usage faults are now fixed on HEAD, all 69 tables of state.db are classified, and companion plan tillr-storage-plan.md stages the remaining fault fixes, narrow interface and trials ahead of OQ-TS1 and OQ-TS3."
-next: "Drain companion plan tillr-storage-plan.md tasks t1 to t4 (shared per-path store handles, read-phase plan input gathering, the narrow graphstore package and conformance suite, and the repository trial harness recording Trials 1 to 6 in docs/reference/tillr-storage-trials.md); the owner is then asked OQ-TS1, and OQ-TS3 if a single writer is chosen. The designer's decisions D-TS1 to D-TS10, and the one recorded as OQ-TS2, await the owner's review."
+summary: "A proposal for the store the item graph needs. One process applies every write; the record is an append-only log per item, in which a change and its event are the same line; SQL becomes a rebuildable index nothing waits on. The rest of tillr sees a narrow interface with no way to run its own code inside a write, so the structure behind it can change again. All four S1 usage faults, the narrow graphstore package (S2), and Trials 1 to 6 (docs/reference/tillr-storage-trials.md) are now built on HEAD, unblocking OQ-TS1 for the owner's ruling."
+next: "Rule OQ-TS1 using the measured Trial 1 to 6 results in docs/reference/tillr-storage-trials.md (stop at S2 behind graphstore, or proceed to S4 per-item logs); OQ-TS3 stays blocked on OQ-TS1 and is withdrawn if S2 is chosen. Tasks t1 to t4 of tillr-storage-plan.md are built; tasks t5 to t7 remain held on OQ-TS1 and OQ-TS3. The designer's decisions D-TS1 to D-TS10 and OQ-TS2 await the owner's review."
 depends-on:
   - tillr-graph-is-the-path.md
   - ../reference/store-checkpoint-restart.md
@@ -17,18 +17,20 @@ depends-on:
 
 # The item graph's record is a log per item, written by one process
 
-**Status:** Two of the four usage faults of [Section 9.1](#91-what-is-fixed-first-whatever-is-ruled)
-are built (`tools/tillr-land`'s ref move outside `WriteTx` and `c0aeaa95`'s lifecycle-only
-`run.child-session` writes), and in-process `writeQueue` plus [`store-checkpoint-restart.md`](../reference/store-checkpoint-restart.md)
-narrow the remaining SQLite lock window. Every multi-record act in [the graph design](./tillr-graph-is-the-path.md)
-is walked in [Section 4.2](#42-does-the-model-need-a-write-across-two-items), and all 69 tables of
-`state.db` are classified one by one in [Section 9.3](#93-how-existing-state-is-carried-over).
-The case for a new storage structure is still unmade until the trials of
-[Section 10](#10-trials-owed-before-building) run from the repository: companion plan
-[`tillr-storage-plan.md`](./tillr-storage-plan.md) dispatches the remaining usage-fault fixes
-(`t1`, `t2`), the narrow `graphstore` package (`t3`), and the trial harness (`t4`) now while
-holding `t5` to `t7` on [OQ-TS1](#OQ-TS1) and [OQ-TS3](#OQ-TS3). The `D-TS` rows of the ledger
-(and [OQ-TS2](#OQ-TS2)) are the designer's decisions, not owner rulings; the owner may overturn any of them.
+**Status:** 2026-12-03, verified at `145af3e43e19`. All four usage faults of
+[Section 9.1](#91-what-is-fixed-first-whatever-is-ruled) are built (`publishLanding`, `c0aeaa95`,
+`52213689` / `t1`, and `ba0854e6` / `t2`), the narrow `tools/tillr/graphstore` package and
+conformance suite are built (`eda4a3df` / `t3`), and Trials 1 to 6 of
+[Section 10](#10-trials-owed-before-building) ran on a verified healthy btrfs file system
+(`984a6b76` / `t4`) and are recorded in [`tillr-storage-trials.md`](../reference/tillr-storage-trials.md)
+(`CURRENT`, verified at `fe64192683ca`). Every multi-record act in
+[the graph design](./tillr-graph-is-the-path.md) is walked in
+[Section 4.2](#42-does-the-model-need-a-write-across-two-items), and all 69 tables of `state.db`
+at `cff6605765d3` are classified in [Section 9.3](#93-how-existing-state-is-carried-over).
+With `t1` to `t4` landed, [`OQ-TS1`](#OQ-TS1) is now open for the owner's ruling while `t5` to `t7`
+in [`tillr-storage-plan.md`](./tillr-storage-plan.md) wait on [`OQ-TS1`](#OQ-TS1) and
+[`OQ-TS3`](#OQ-TS3). The `D-TS` rows of the ledger (and [`OQ-TS2`](#OQ-TS2)) are the designer's decisions,
+not owner rulings; the owner may overturn any of them.
 
 > **In short.** The model already says a graph is a history, so the record should be that history: one append-only log per item, where a change and its event are a single line. One process applies every write, which turns the fog-of-war checks and every cross-item check into ordinary code with nothing to lock. SQL survives as an index that can be deleted at any moment.
 
@@ -40,9 +42,9 @@ holding `t5` to `t7` on [OQ-TS1](#OQ-TS1) and [OQ-TS3](#OQ-TS3). The `D-TS` rows
 
 **Start at [Section 5](#5-the-recommended-structure)**, the structure. [Section 4](#4-the-structures-against-the-needs) is why, and [Section 11](#11-what-would-change-the-recommendation) is what would change it.
 
-**Needs your ruling:** None open. **Blocked:** [OQ-TS1](#OQ-TS1) and [OQ-TS3](#OQ-TS3), until the trials are run. **Decided by the designer, for the owner's review:** [OQ-TS2](#OQ-TS2).
+**Needs your ruling:** [OQ-TS1](#OQ-TS1). **Blocked:** [OQ-TS3](#OQ-TS3), until [OQ-TS1](#OQ-TS1) decides whether a single writer is built. **Decided by the designer, for the owner's review:** [OQ-TS2](#OQ-TS2).
 
-**Reads with:** [the companion implementation plan](./tillr-storage-plan.md) (buildable tasks `t1` to `t7`), [the graph design](./tillr-graph-is-the-path.md) (the model this store serves; its Section 10 lists the needs), [store checkpoint restart](../reference/store-checkpoint-restart.md) (bounded `readFence` WAL restart on today's SQLite store), [the store contention reference](../reference/tillr-store-contention.md) (the residual limit in landing), [the store's own reference](../../tools/tillr-store/README.md) (today's checkpoint scheme, which S4 deletes if chosen).
+**Reads with:** [the measured storage trials](../reference/tillr-storage-trials.md) (Trials 1 to 6 across A, B and L on a verified healthy btrfs file system), [the companion implementation plan](./tillr-storage-plan.md) (`t1` to `t4` built; `t5` to `t7` held on [OQ-TS1](#OQ-TS1) and [OQ-TS3](#OQ-TS3)), [the graph design](./tillr-graph-is-the-path.md) (the model this store serves; its Section 10 lists the needs), [store checkpoint restart](../reference/store-checkpoint-restart.md) (bounded `readFence` WAL restart on today's SQLite store), [the store contention reference](../reference/tillr-store-contention.md) (the residual limit in landing), [the store's own reference](../../tools/tillr-store/README.md) (today's checkpoint scheme, which S4 deletes if chosen).
 
 ---
 
@@ -52,22 +54,50 @@ holding `t5` to `t7` on [OQ-TS1](#OQ-TS1) and [OQ-TS3](#OQ-TS3). The `D-TS` rows
 
 **A status command is a read.** It needs no write lock, and a writer does not block it.
 
-**What is left to choose once the usage faults are gone is not known.** The case for changing the structure cannot rest on lock errors. It rests on four claims, none of them measured on a healthy file system:
+**What the trials settled once the usage faults were fixed.** All four usage faults of
+[Section 9.1](#91-what-is-fixed-first-whatever-is-ruled) and the narrow `graphstore` interface
+(`tools/tillr/graphstore`, `eda4a3df`) are now built, and Trials 1 to 6 ran on a verified healthy
+btrfs file system ([`tillr-storage-trials.md`](../reference/tillr-storage-trials.md)):
 
-- **An interface that makes the fault impossible.** If no call takes a function, a statement or a transaction, no caller can do other work under the lock. This is the structural form of the owner's rule. It needs no new structure, and it is worth building whatever the trials show.
-- **Cross-item checks without locks.** With one writer, "is this lane in use" is a read of that process's memory.
-- **One representation.** In a log, a change and its event are the same line.
-- **Cheap test stores.**
+- **Today's shape (`A`) had zero lock errors.** Across 3,600 burst writes, 3,000 20-way claims,
+  and 150 random `SIGKILL` rounds under heavy host load (1/5/15-min load averages 100/57/39),
+  `A` recorded `0` lock errors, `0` other errors, `0` double claims, and `0` lost acknowledged
+  writes. That satisfies [Section 11](#11-what-would-change-the-recommendation)'s pre-committed
+  stop condition: stop at **S2** (the narrow `graphstore` interface over today's SQLite file).
+- **One writer over SQLite (`B` / S3) was slower than both `A` and `L` on every Trial 1 workload**
+  (10,548 ms vs 3,934 ms / 2,138 ms burst; 38,526 ms vs 12,834 ms / 2,495 ms 20-way claim race;
+  67.5 ms vs 43.3 ms / 0.1 ms throwaway test stores; 3.35 GiB at 100× volume), so `B` is no
+  longer an attractive stopping point on its own.
+- **One writer over per-item logs (`L` / S4) passed all six trials with zero violations**
+  (0 lock errors, 0 double claims, 0 lost writes, 0 Trial 3 cross-item counterexamples across 46
+  kill points, 200/200 Trial 5 crash recoveries, clean Trial 6 cross-namespace exclusion) and
+  was materially faster and smaller than `A`: **0.1 ms / 354 B** vs **43.3 ms / 894 KB** per
+  throwaway test store, **2.5 s** vs **12.8 s** on the 20-way claim race, **2.1 s** vs **3.9 s**
+  on the burst workload, and **15.8 MiB** at 100× volume (with 614.5 ms cold start at 10,000
+  items / 50,000 events).
 
-**The proposal, if the trials support a change:**
+**What remains for the owner ([OQ-TS1](#OQ-TS1)).** Because lock errors are gone in Trial 1, the
+choice is no longer about SQLite lock failures. It is whether to **stop at S2** (keep
+multi-process SQLite behind `graphstore` and retire S3/S4) or **proceed to S4** for throwaway
+test-store speed, 5× faster contention, single-representation logs, and item-scoped fault
+isolation at the cost of owning the log layer, the writer daemon ([OQ-TS3](#OQ-TS3)), and
+migrating existing tables.
 
-1. **The interface comes first and is the expensive part.** Every structure worth choosing needs callers to stop composing transactions. Once they have, the structure behind the interface is a few hundred lines and can change again.
-2. **One process writes.** Not as the least change, and not to cure a lock held too long, but because the model's cross-item checks (a lane used once, a premise on another item's node) become reads of that process's memory instead of locks across files.
-3. **The record is a log per item**, with one more log for the queue. PostgreSQL and SQLite both provide the needs of the graph design; the logs provide them with less machinery, cheaper tests, no flush on the write path and a fault that stays inside one item.
-4. **The path there passes through the runner-up.** One writer over today's SQLite file is the second step of the migration and a complete stopping point. If the trials of [Section 10](#10-trials-owed-before-building) go against the logs, the work stops there with nothing wasted.
-5. **Migration cost is stated, not used as a reason.** Under the graph design most of today's tables stop existing, so their SQL is rewritten once whatever is chosen. The choice is only what it is rewritten into.
+**The proposal, if [OQ-TS1](#OQ-TS1) chooses S4:**
 
-**If the trials show no failure left** in today's shape once the faults are fixed, the work stops after the interface, and neither a single writer nor the logs is built on the strength of lock errors.
+1. **The interface comes first and is already built.** `tools/tillr/graphstore` (`eda4a3df`) puts
+   every write behind a narrow interface with no caller code inside a write, so the structure
+   behind it can change without rewriting callers again.
+2. **One process writes.** Not to cure a lock held too long, but because the model's cross-item
+   checks (a lane used once, a premise on another item's node) become reads of that process's
+   memory instead of locks across files.
+3. **The record is a log per item**, with one more log for the queue (plus `watch.jsonl` and
+   `intake.jsonl` per [`D-TS10`](#D-TS10)). The logs pass every graph-design need with less
+   machinery, 430× faster test stores, no flush on the write path, and a fault that stays inside
+   one item.
+4. **Migration cost is stated, not used as a reason.** Under the graph design most of today's
+   tables stop existing, so their SQL is rewritten once whatever is chosen. The choice is only
+   what it is rewritten into.
 
 ## 2. What the store must do
 
@@ -118,10 +148,17 @@ Four structures were prototyped behind one Go interface (claim a node, append an
 | C | One append-only log file per item; a writer holds a kernel lock on that log for one `write`; no SQLite. C-sync adds a flush before each acknowledgement |
 | D | PostgreSQL, rootless, unix socket; one stored function per write. D-async turns off the wait for the flush |
 
-> [!WARNING]
-> **No timing from those runs may rank the structures.** The file system under them was later found faulty, each variant ran once, in sequence, on a machine under moving load. Trial 1 of [Section 10](#10-trials-owed-before-building) replaces them, along with the counts below.
+> [!NOTE]
+> **Replaced by repository trials.** No timing from those pre-repository runs may rank the
+> structures: the file system under them was later found faulty and each variant ran once in
+> sequence. Those runs still eliminated **C** (multi-process logs without a writer) and **D**
+> (PostgreSQL) on non-timing grounds below. Structures **A**, **B**, and **L** were then built
+> behind `tools/tillr/graphstore` in [`tools/tillr-store/trials`](../../tools/tillr-store/trials/)
+> (`984a6b76`) and measured across all six trials on a verified healthy btrfs file system on
+> 2026-11-30 ([`tillr-storage-trials.md`](../reference/tillr-storage-trials.md), `CURRENT`,
+> verified at `fe64192683ca`).
 
-What the runs showed that does not rest on timing:
+What the earlier pre-repository runs showed that did not rest on timing:
 
 - **Exactly once.** With 20 processes each trying to claim the same 1,000 nodes, no variant recorded a double claim. A claim made against a revision that had since moved was refused in every variant.
 - **Kills.** With 8 writers and any server sent SIGKILL in random order, 50 times, A, B, C, C-sync and D lost no acknowledged write. D-async lost about 15,855 of 1,544,382.
@@ -129,13 +166,33 @@ What the runs showed that does not rest on timing:
 - **C:** no write can span two items; listing ready nodes costs a directory read and a `stat` of every log. Its kill result rests on the page cache, which survives a process kill; its torn records were injected (46, all repaired by the next writer), not natural.
 - **D:** PostgreSQL refuses to run as root, and the drain's container runs as uid 0 in a user namespace, so it needed a mapped uid and a preloaded library. After a kill its next start failed with "pre-existing shared memory block is still in use" in 14 of 50 rounds, and a wrapper had to start it again until it stayed up.
 
-**Not run:** a daemon that is stuck and not dead; an out-of-process CLI cursor reader during the workload; any write across two items; power loss; a shared SQLite index over the logs; more than 20 concurrent agents; and the structure recommended here.
+**What the repository trials (`tillr store trials`, 2026-11-30) measured across A, B, and L:**
+three interleaved rounds on a verified healthy btrfs file system (under host load 100/57/39)
+recorded **zero violations** across all six trials:
+
+- **Trial 1 (burst, 20-way race, 150 kills, test stores, 1×/10×/100× startup):** `A`, `B`, and `L`
+  all recorded `0` lock errors, `0` double claims, `0` lost acknowledged writes, and `0` gaps.
+  Medians: burst `A` 3,934 ms, `B` 10,548 ms, `L` 2,138 ms; 20-way claim race `A` 12,834 ms,
+  `B` 38,526 ms, `L` 2,495 ms; throwaway test stores `A` 43.3 ms (893,856 B), `B` 67.5 ms
+  (893,882 B), `L` 0.1 ms (354 B); startup at 100× (10,000 items / 50,000 events) `B` 33.7 ms
+  (3.35 GiB on disk), `L` 614.5 ms (15.8 MiB on disk).
+- **Trials 2 to 6:** `0` second writers across all six stuck-writer scenarios (`SIGSTOP`, blocked
+  `write`, in-check spin), with 37–74 ms restart and direct `L` log reads succeeding while stopped;
+  `46/46` cross-item kill points converged with `0` counterexamples on `L` and `B`; `900/900`
+  events delivered in order to out-of-process Go readers; `200/200` simulated crash cuts recovered
+  to a prior consistent state (and `200/200` refused without cutting when `boot_id` was unchanged);
+  and `CLONE_NEWPID` cross-namespace exclusion and mismatch reporting passed (`100/100` writes).
+
+**Still not run:** a real host-vs-container run across separate mounts (the command is documented
+in [`tillr-storage-trials.md`](../reference/tillr-storage-trials.md#trial-6-across-pid-namespaces)),
+the watch-state alert-ID check inside Trial 3 (watch state is outside `graphstore`), power loss,
+a shared SQLite index over the logs, and more than 20 concurrent agents.
 
 ## 4. The structures against the needs
 
 ### 4.1 Need by need
 
-Three structures are compared: **B**, one writer over SQLite; **D**, PostgreSQL with its flush on, since without it acknowledged writes were lost; and **L**, the structure of [Section 5](#5-the-recommended-structure), one writer over a log per item. L was not trialed whole: its file layer is C's and its lifecycle is B's.
+Three structures are compared: **B**, one writer over SQLite; **D**, PostgreSQL with its flush on, since without it acknowledged writes were lost; and **L**, the structure of [Section 5](#5-the-recommended-structure), one writer over a log per item. **A** (today's multi-process SQLite behind `graphstore`), **B**, and **L** have all been trialed whole in [`tillr-storage-trials.md`](../reference/tillr-storage-trials.md).
 
 | Need | B: one writer, SQLite | D: PostgreSQL | L: one writer, a log per item |
 | :--- | :--- | :--- | :--- |
@@ -176,19 +233,19 @@ C has none, and L keeps that limit on purpose. With one writer, the question spl
 | **Hoisting a dispatched child subagent** ([graph §9](./tillr-graph-is-the-path.md#9-subagent-hoisting)) | `Create an item` on the new child log (or intra-item node transform under `R-GP1`) | `Note` on the parent's running node naming the hoisted child | Child exists without parent note; retry with the same `request_id` reuses the child and records the parent note |
 | **Filing a request linked to a watch alert** (`tillr item request --alert`) | Writer verifies the alert ID in watch's in-memory episodes before any write, then appends `Create an item` (carrying `linked_alerts`) | Link record appended to `watch.jsonl` | Invalid alert IDs fail before step 1 with zero writes; a kill before step 2 leaves `linked_alerts` on the item log, which rebuilds `alert_item_links` and completes on retry |
 
-So the model needs no multi-item atomic write. Trial 3 of [Section 10](#10-trials-owed-before-building) exercises every two-step row above by killing the writer between step 1 and step 2 and verifying recovery. If Trial 3 uncovers a counterexample, the on-disk form falls back to one log for the whole store behind the same writer and interface ([Section 8](#8-alternatives-inside-the-recommendation)).
+So the model needs no multi-item atomic write. Trial 3 ([`tillr-storage-trials.md`](../reference/tillr-storage-trials.md#trial-3-acts-that-touch-two-items-or-an-item-and-the-queue)) exercised all ten rows above across 46 kill points on both L and B with **0 counterexamples** (the watch-state alert-ID check before step 1 was not exercised because watch state is outside `graphstore`). The single-store-log fallback ([Section 8](#8-alternatives-inside-the-recommendation)) was not needed.
 
 ### 4.3 The verdicts
 
 | Structure | Verdict |
 | :--- | :--- |
-| **A — many processes, one SQLite file** | Not shown to be enough, and not shown to fail. Whether it still fails once the usage faults are fixed is the first thing the trials must show |
-| **B — one writer over SQLite** | The runner-up, and the second step of the migration. It removes cross-process lock failures by construction. It keeps the engine's log restart on the write path, a second representation of every change (the row and its event), and a costlier test store |
+| **A — many processes, one SQLite file (behind `graphstore`, S2)** | **Live option A in [OQ-TS1](#OQ-TS1).** Trial 1 recorded `0` lock errors, `0` double claims, and `0` lost writes under host load 100/57/39 once `t1` and `t2` landed, meeting [Section 11](#11-what-would-change-the-recommendation)'s stop condition. Costs slower/larger test stores (43.3 ms / 894 KB vs L's 0.1 ms / 354 B) and 5× slower 20-way contention (12.8 s vs 2.5 s) |
+| **B — one writer over SQLite (S3)** | **No longer attractive as a stopping point.** Removes cross-process lock failures by construction, but Trial 1 measured it slower than both A and L on every workload (10.5 s burst vs 3.9 s A / 2.1 s L; 38.5 s claim race vs 12.8 s A / 2.5 s L; 67.5 ms test store; 3.35 GiB at 100×). Useful only as an optional stepping stone if S4 is chosen |
 | **C as trialed — many processes, a log per item, no writer** | Rejected. It has no daemon to go wrong, which is a real merit in a container. But every cross-item check then needs several file locks taken in order, the store-wide sequence needs a lock every write holds, and every short command rebuilds the cross-item picture for itself |
 | **D — PostgreSQL** | Rejected. It buys concurrent writers for a workload that commits a few times a minute. The price is a flush on every commit (or lost writes), a server that failed to restart after a kill until a wrapper insisted, a preloaded library to get past its refusal of uid 0, a server all tests share, and a data migration at each major version |
 | **Other servers** (Redis or Valkey, NATS JetStream, etcd, FoundationDB, a durable-execution engine) | Rejected from a survey, without trials. Each replaces the relational record with keys or streams, so each costs the same rewrite as L, and adds a server, a flush policy to get right and a lifecycle |
 | **Other embedded engines** (LMDB, bbolt, DuckDB, the SQLite branches with two logs or concurrent writers) | Rejected from a survey. LMDB and bbolt have one writer too; DuckDB allows one writing process; the SQLite branches are not in any Go driver |
-| **L — one writer over a log per item, SQL as a derived index** | Recommended, subject to the trials of [Section 10](#10-trials-owed-before-building) |
+| **L — one writer over a log per item, SQL as a derived index (S4)** | **Live option B in [OQ-TS1](#OQ-TS1).** Passed all six trials with `0` violations and beat A and B on burst (2.1 s), 20-way claims (2.5 s), test stores (0.1 ms / 354 B), and 100× disk size (15.8 MiB), at the cost of owning the log layer, writer daemon ([OQ-TS3](#OQ-TS3)), 614.5 ms 100× cold start, and migrating existing tables |
 
 > [!WARNING]
 > "One writer over SQLite keeps the callers' SQL" is true only if the daemon accepts SQL and lets a caller hold a transaction open across requests. That keeps the fault this design exists to remove: a caller doing slow work inside a write, now with a socket in the middle and a killed client to clean up after. A daemon with a narrow interface costs the callers the same rewrite as the logs do.
@@ -248,11 +305,11 @@ It never calls a flush, never runs a command, never touches git, and never waits
 ### 5.6 The writer's life
 
 - **Starting.** A client that cannot connect to the socket in the store directory starts the writer detached and connects when it is listening. Any number may start one at once; all but the holder of the lock exit at once.
-- **At start** the writer takes the lock, removes a socket left by a dead predecessor (safe, because it holds the lock), reads the logs, cuts torn tails, and listens. It reads every log; [trial 1](#10-trials-owed-before-building) measures that at 10 and 100 times today's volume, and a derived list of finished items may let it skip them.
+- **At start** the writer takes the lock, removes a socket left by a dead predecessor (safe, because it holds the lock), reads the logs, cuts torn tails, and listens. It reads every log; [Trial 1](../reference/tillr-storage-trials.md#writer-startup-against-volume) measured start-to-first-answer at 37.0 ms (1×, 100 items), 96.1 ms (10×, 1,000 items), and 614.5 ms (100×, 10,000 items / 50,000 events), and a derived list of finished items may let it skip them if needed.
 - **Stopping.** It exits after 60 seconds with no client connected, a setting. It needs no clean shutdown and has none.
 - **In a test** the writer runs inside the test process on a temporary directory, with no socket. It is the same code holding the same lock.
 - **Waiting is never a failure.** A client waits for the writer with no time limit and says what it is waiting on. What may be done about a writer that has stopped answering is [OQ-TS3](#OQ-TS3).
-- **Host and container** share the store directory and one kernel, so the lock and the socket work across them. Process ids do not, so a client on one side cannot signal a writer on the other; it can only wait and say so. Not trialed.
+- **Host and container** share the store directory and one kernel, so the lock and the socket work across them. Process ids do not, so a client on one side cannot signal a writer on the other; it can only wait and say so. [Trial 6](../reference/tillr-storage-trials.md#trial-6-across-pid-namespaces) verified this across `CLONE_NEWPID` namespaces (`100/100` writes, `flock` excluded a second writer, client detected the namespace mismatch and refused to signal pid 1); a real host-vs-container run is documented there and not yet run.
 
 ### 5.7 Failures and edge cases
 
@@ -320,11 +377,11 @@ Three rules, for the view's index and any later one:
 
 Each of these is a usage fault under the owner's standing rule that a lock failure gets a root cause and a fix, and none waits on anything in this document.
 
-| Fault | Repair | Status on `HEAD` (`cff6605765d3`) |
+| Fault | Repair | Status on `HEAD` (`145af3e43e19`) |
 | :--- | :--- | :--- |
 | A landing holds the store's write lock while git moves the trunk ref | A short claim write, the git move with nothing held, and a short receipt write; a marker ref makes a repeat harmless | **Built:** `publishLanding`, `claimLanding` and `recordPublished` in `tools/tillr-land/land/landing.go`, pinned by `TestFinalMoveHoldsNoStoreWriteAndTheClaimRefusesClose` and `TestGitPreparationAllowsHeartbeatAndClose` |
-| A process opens the store once per operation, so it repeats open/pragma work and manages dozens of `*sql.DB` pools | Share one reference-counted writable `*sql.DB` and read pool per canonical store path while held open (with `CheckpointOwner`'s dedicated keeper handle alongside [`store-checkpoint-restart.md`](../reference/store-checkpoint-restart.md)) | **Partial; remainder in [`tillr-storage-plan.md`](./tillr-storage-plan.md) `t1`:** `writeQueue` (`tools/tillr/store/writequeue.go`) orders in-process `WriteTx` FIFO and `OpenWithoutMigration` skips repeat schema checks on heartbeats, while `tillr-drain` (`pass.go`, `loop.go`) still opens fresh `*sql.DB` handles per operation |
-| A planning application discovers uncached Git/file inputs inside `WriteTx` | Pre-gather Git and file inputs in a read phase (`GatheringFor` + `writeGatheredFrom`), enforce `store.CheckIO` in `runhistory.Gather`, and run only state checks plus mutations inside `WriteTx` | **Partial; remainder in [`tillr-storage-plan.md`](./tillr-storage-plan.md) `t2`:** `Plan` runs read-only and `eventcache.go` + `narrowcache.go` (`97d6dc88`, `dd8ceaee`) removed whole-log folds under the write lock (`TestAPlanApplicationReadsNoWholeLogUnderTheWriteLock`), while `applyPlanRecorded` (`pass.go`) still calls bare `writeGathered` (rolling back `BEGIN IMMEDIATE` on each `GatherMiss`) and `Gather` calls observing `ReportIO` |
+| A process opens the store once per operation, so it repeats open/pragma work and manages dozens of `*sql.DB` pools | Share one reference-counted writable `*sql.DB` and read pool per canonical store path while held open (with `CheckpointOwner`'s dedicated keeper handle alongside [`store-checkpoint-restart.md`](../reference/store-checkpoint-restart.md)) | **Built (`52213689`, `t1`):** `tools/tillr/store` shares one reference-counted writable `*sql.DB` (plus sidecar) and read pool per canonical path, and `(*Loop).Run` in `tools/tillr-drain/drain/loop.go` holds a process-lifetime lease |
+| A planning application discovers uncached Git/file inputs inside `WriteTx` | Pre-gather Git and file inputs in a read phase (`GatheringFor` + `writeGatheredFrom`), enforce `store.CheckIO` in `runhistory.Gather`, and run only state checks plus mutations inside `WriteTx` | **Built (`ba0854e6`, `t2`):** `applyPlanRecorded` in `tools/tillr-drain/drain/pass.go` pre-gathers inputs via `GatheringFor` + `writeGatheredFrom`, and `runhistory.Gather` in `tools/tillr-drain/internal/runhistory/gathered.go` enforces `store.CheckIO` (alongside `eventcache.go` + `narrowcache.go` in `97d6dc88`, `dd8ceaee`) |
 | One event kind written far more often than anything reads it | Fixed where the event is written; no structure should absorb it | **Built (`c0aeaa95`):** `run.child-session` (which had accounted for 1,267,132 of 1,294,976 events in the store on 2026-11-19) now writes only on child start and completion in `tools/tillr-run/run/progress.go` (`progress_internal_test.go`) |
 
 These are the same change the interface later makes structural, so none is thrown away.
@@ -360,28 +417,30 @@ These are the same change the interface later makes structural, so none is throw
 
 Buildable task definitions live in [`tillr-storage-plan.md`](./tillr-storage-plan.md) rather than inline blocks ([`tillr-per-step-question-holds.md`](./tillr-per-step-question-holds.md)):
 
-| Plan task | Stage | Waits on questions | Summary |
+| Plan task | Stage | Status / waits on questions | Summary |
 | :--- | :--- | :--- | :--- |
-| `t1` | **S1** | `none` | Share one reference-counted writable `*sql.DB` and read pool per canonical store path across operations |
-| `t2` | **S1** | `none` | Pre-gather `applyPlanRecorded` Git/file inputs in a read phase (`GatheringFor` + `writeGatheredFrom`) and enforce `store.CheckIO` in `runhistory.Gather` |
-| `t3` | **S2** | `none` | Add `tools/tillr/graphstore` implementing [Section 6](#6-the-interface-the-rest-of-tillr-sees), pure fog-of-war refusal checks, `request_id` idempotency, SQLite adapter, and `Store` conformance tests ([`OQ-TS2`](#OQ-TS2); graph caller cutover stays in [graph step 3](./tillr-graph-is-the-path.md#13-migration-order)) |
-| `t4` | **Trials** | `none` | Add `tools/tillr-store/trials` and record Trials 1 to 6 of [Section 10](#10-trials-owed-before-building) in `docs/reference/tillr-storage-trials.md` on a verified healthy file system |
-| `t5` | **S3** | [`OQ-TS1`](#OQ-TS1) | Run every `graphstore` write in one per-store writer process over a Unix socket and `flock` (waiting with no time limit when busy) |
-| `t6` | **S4** | [`OQ-TS1`](#OQ-TS1) | Move records item by item to `items/<id>.jsonl`, `queue.jsonl`, `watch.jsonl` and `intake.jsonl`, turning `state.db` into the detached view index |
-| `t7` | **S3/S4** | [`OQ-TS3`](#OQ-TS3) | Apply the owner's stuck-writer policy to writer clients and `tillr store` |
+| `t1` | **S1** | **Built (`52213689`)** | Share one reference-counted writable `*sql.DB` and read pool per canonical store path across operations |
+| `t2` | **S1** | **Built (`ba0854e6`)** | Pre-gather `applyPlanRecorded` Git/file inputs in a read phase (`GatheringFor` + `writeGatheredFrom`) and enforce `store.CheckIO` in `runhistory.Gather` |
+| `t3` | **S2** | **Built (`eda4a3df`)** | Add `tools/tillr/graphstore` implementing [Section 6](#6-the-interface-the-rest-of-tillr-sees), pure fog-of-war refusal checks, `request_id` idempotency, SQLite adapter, and `Store` conformance tests ([`OQ-TS2`](#OQ-TS2); graph caller cutover stays in [graph step 3](./tillr-graph-is-the-path.md#13-migration-order)) |
+| `t4` | **Trials** | **Built (`984a6b76`, `60b476c4`)** | Add `tools/tillr-store/trials` and record Trials 1 to 6 of [Section 10](#10-trials-owed-before-building) in [`tillr-storage-trials.md`](../reference/tillr-storage-trials.md) on a verified healthy file system |
+| `t5` | **S3** | Waits on [`OQ-TS1`](#OQ-TS1) | Run every `graphstore` write in one per-store writer process over a Unix socket and `flock` (waiting with no time limit when busy) |
+| `t6` | **S4** | Waits on [`OQ-TS1`](#OQ-TS1) | Move records item by item to `items/<id>.jsonl`, `queue.jsonl`, `watch.jsonl` and `intake.jsonl`, turning `state.db` into the detached view index |
+| `t7` | **S3/S4** | Waits on [`OQ-TS3`](#OQ-TS3) | Apply the owner's stuck-writer policy to writer clients and `tillr store` |
 
 ## 10. Trials owed before building
 
-| # | Trial | What it settles |
-| :--- | :--- | :--- |
-| 1 | **Today's shape with its faults fixed, and the recommended structure, whole.** First, structure A after the usage faults are fixed: does any lock failure or stall remain? Then one writer over a log per item with text lines, behind the same interface, through the same four trials: the workload, the race, 50 kill rounds, and the cost of a test store. All variants interleaved and repeated, on a file system checked healthy first. Plus the writer's start time at 1, 10 and 100 times today's volume | Whether any change of structure is still warranted, and whether the combination behaves like its parts. Today's support is C for the files and B for the lifecycle |
-| 2 | **A writer that is stuck and not dead.** Stop the writer with SIGSTOP; block it inside a `write`; make it spin in a check. For each: what clients see, whether a second writer can ever run beside it, and what a restart costs | The writer lock, and the facts [OQ-TS3](#OQ-TS3) is ruled on |
-| 3 | **Cross-item acts.** Walk every act in the graph design that touches two items or an item and the queue, and write each as single-log writes. Kill between every pair of writes and evaluate again | Whether the model needs a write across items ([Section 4.2](#42-does-the-model-need-a-write-across-two-items)), and so whether the logs are per item or one |
-| 4 | **An out-of-process CLI cursor reader.** A separate command process reads JSON events since a cursor and reads item logs directly during the workload (exercising the surface `tillr-trace`, `tillr-view` and operator `jq` scripts use) | That no second parser or direct database attachment is needed |
-| 5 | **A simulated machine crash.** Cut random amounts off the tails of random logs, start the writer with a new simulated boot id, and check that what remains is a consistent state the store once held | The cut rule of [Section 5.5](#55-kills-and-a-machine-crash). A real power loss is outside the durability requirement |
-| 6 | **Cross-PID-namespace / bind-mount writer and client.** Run a writer and client across distinct PID namespaces sharing a bind-mounted store directory (`CLONE_NEWPID` where permitted, plus an operator command for real host/container runs) | The `flock` and Unix domain socket across a shared mount when PIDs do not cross namespaces |
+All six trials ran on 2026-11-30 from [`tools/tillr-store/trials`](../../tools/tillr-store/trials/) (`984a6b76`) on a verified healthy btrfs file system and are recorded in full in [`tillr-storage-trials.md`](../reference/tillr-storage-trials.md) (`CURRENT`, verified at `fe64192683ca`):
 
-The 69-table classification of [Section 9.3](#93-how-existing-state-is-carried-over) is complete (`0` unclassified tables).
+| # | Trial | What it settled | Measured outcome (`tillr-storage-trials.md`) |
+| :--- | :--- | :--- | :--- |
+| 1 | **Today's shape with its faults fixed, and the recommended structure, whole.** Interleaved burst, 20-way race, 50-round `SIGKILL` (×3), throwaway test stores, and 1×/10×/100× startup across A, B, and L on a verified healthy file system | Whether any change of structure is still warranted, and whether L behaves like its parts | **0 violations across A, B, and L** (`0` lock errors, `0` double claims, `0` lost writes). `A` met the stop-at-S2 condition; `B` was slowest everywhere; `L` was fastest and smallest (0.1 ms / 354 B test store vs A's 43.3 ms / 894 KB; 2.5 s vs 12.8 s race; 614.5 ms 100× startup) |
+| 2 | **A writer that is stuck and not dead.** `SIGSTOP`, blocked `write`, and spin in check for B and L | The writer lock, and the facts [OQ-TS3](#OQ-TS3) is ruled on | **`0` second writers** across all 6 scenarios (`flock` held); `0` lost writes; 37–74 ms restart; direct `L` log reads answered while writer was stopped |
+| 3 | **Cross-item acts.** All ten rows of [Section 4.2](#42-does-the-model-need-a-write-across-two-items) as single-log writes with kills between every pair | Whether the model needs a write across items, and so per-item logs vs one store log | **46/46 kill points converged, `0` counterexamples** on L and B (watch-state alert-ID check not exercised because watch state is outside `graphstore`) |
+| 4 | **An out-of-process CLI cursor reader.** Separate Go command process polling JSON events since a cursor and reading item logs during the burst workload | That no second parser or direct database attachment is needed | **900/900 events in order, `0` duplicates, `0` revision mismatches** across A, B, and L (mean poll 31.4 ms on L direct read, 41.7 ms on B, 78.7 ms on A) |
+| 5 | **A simulated machine crash.** Random tail cuts on 1–5 logs across 200 rounds with a changed simulated `boot_id` | The cut rule of [Section 5.5](#55-kills-and-a-machine-crash) | **200/200 recovered** to the exact prior consistent state at first missing sequence − 1; **200/200 refused** without cutting when `boot_id` was unchanged |
+| 6 | **Cross-PID-namespace / bind-mount writer and client.** Writer and client in distinct `CLONE_NEWPID` namespaces over one directory | `flock` and Unix domain socket across namespaces when PIDs do not cross | **Passed (`CLONE_NEWPID` permitted):** 100/100 writes, `flock` excluded a second writer, client detected namespace mismatch and refused to signal pid 1 (real host-vs-container command documented, not yet run) |
+
+The 69-table classification of [Section 9.3](#93-how-existing-state-is-carried-over) is complete (`0` unclassified tables at `cff6605765d3`).
 
 ## 11. What would change the recommendation
 
@@ -395,6 +454,8 @@ The 69-table classification of [Section 9.3](#93-how-existing-state-is-carried-o
 | The store must serve more than one machine | PostgreSQL |
 | Trial 2 shows the writer lock cannot be made to exclude a second writer in some reachable case | No single-writer structure stands, B included; the question returns to C with ordered locks or to D |
 
+**How Trials 1 to 6 landed against the table above:** Row 1 triggered (`A` had `0` lock errors and `0` lost writes in Trial 1), while Rows 2, 3, 4, and 7 did not trigger against `L` (`L` lost `0` writes, beat `B` on every workload except 100× startup at 614.5 ms vs 33.7 ms, had `0` Trial 3 counterexamples across 46 kill points, and excluded every second writer in Trial 2). That is why [`OQ-TS1`](#OQ-TS1) now asks the owner directly whether to honor Row 1 (stop at S2) or proceed to S4 for test-store cost, contention speed, and single-representation logs.
+
 ## 12. What this does not cover
 
 - How leases, lanes and the scheduler behave beyond what the store must hold; that is the graph design's.
@@ -406,11 +467,10 @@ The 69-table classification of [Section 9.3](#93-how-existing-state-is-carried-o
 
 | Risk | What is done about it |
 | :--- | :--- |
-| **tillr owns a storage layer**, and hand-built file stores fail at torn tails, ordering and recovery | The layer is one append per write with one writer. Trials 1, 2 and 5 exercise exactly those three. B stays one step back as a complete fallback |
-| **The writer is a single point of liveness** | Reads of an item do not need it; a dead writer is replaced by the next client; a stuck one is [OQ-TS3](#OQ-TS3) |
-| **The recommendation rests on a combination that was not measured** | Trial 1 is the first thing built, and S1 to S3 are worth doing whatever it shows |
-| **The case for a new structure collapses** once the usage faults are fixed | Trial 1 tests exactly that first, and S2 is a complete stopping point |
-| **The cross-item argument is wrong somewhere** | Trial 3, and a fallback that changes only the on-disk form |
+| **tillr owns a storage layer**, and hand-built file stores fail at torn tails, ordering and recovery | The layer is one append per write with one writer. Trials 1, 2 and 5 exercised all three with `0` violations (`tillr-storage-trials.md`). Stopping at S2 avoids owning it |
+| **The writer is a single point of liveness** | Reads of an item do not need it (confirmed in Trial 2); a dead writer is replaced by the next client; a stuck one is [OQ-TS3](#OQ-TS3) |
+| **The case for a new structure collapses** once the usage faults are fixed | Trial 1 confirmed `0` lock errors in `A`, so S2 is a complete stopping point ([OQ-TS1](#OQ-TS1) Option A) |
+| **The cross-item argument is wrong somewhere** | Trial 3 exercised 46 kill points across all ten acts with `0` counterexamples; single-log store remains the fallback if a counterexample appears |
 | **Ad hoc SQL over the record is lost** | The index answers the same questions, and it says how far behind it is |
 | **Two structures exist during S4** | An item is in exactly one; the comparison check runs throughout; moves stop on the first difference |
 | **The interim SQLite implementation of the interface is thrown away** | It is kept as the reference the logs are tested against |
@@ -419,40 +479,45 @@ The 69-table classification of [Section 9.3](#93-how-existing-state-is-carried-o
 
 ## Decision Ledger
 
-The `D-TS` rows are the designer's decisions, made so that the proposal is complete. None of them is the owner's ruling; the owner may overturn any of them, and all await review. None is built. [OQ-TS2](#OQ-TS2) was asked as a question and is recorded here as a designer's decision, because evidence settles it.
+The `D-TS` rows are the designer's decisions, made so that the proposal is complete. None of them is the owner's ruling; the owner may overturn any of them, and all await review. [OQ-TS2](#OQ-TS2) was asked as a question and is recorded here as a designer's decision, because evidence settles it.
 
 | ID | Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
-| <a id="D-TS1"></a>`D-TS1` | **Designer's decision; the owner may overturn this.** The rest of tillr writes the store through a narrow interface in the graph design's words, with no call that takes a statement, a function or a transaction. **Rejected:** passing SQL through a daemon, which keeps caller work inside a write. | 2026-11-17 | [Section 6](#6-the-interface-the-rest-of-tillr-sees) | — |
-| <a id="D-TS2"></a>`D-TS2` | **Designer's decision; the owner may overturn this.** The writer is whichever process holds a kernel lock; clients start one on demand; tests run it in-process; it exits when idle. **Rejected:** a command writing for itself when no writer runs, and the loop as the writer. | 2026-11-17 | [Section 5.6](#56-the-writers-life) | — |
-| <a id="D-TS3"></a>`D-TS3` | **Designer's decision; the owner may overturn this.** The write path never calls a flush, and the durability requirement is a process kill. **Rejected:** a flush per acknowledgement, which makes every write wait on the file system for a power-loss guarantee outside the standing baseline. | 2026-11-17 | [Section 2.1](#21-standing-constraints-and-owner-rulings) | — |
-| <a id="D-TS4"></a>`D-TS4` | **Designer's decision; the owner may overturn this.** No write spans two logs. Cross-item checks are reads of the writer's memory; cross-item effects are an ending followed by an idempotent rule or sync step across all ten acts of [Section 4.2](#42-does-the-model-need-a-write-across-two-items). **Rejected for now:** one log for the whole store, which stays the fallback if Trial 3 finds a counterexample. | 2026-11-17, updated 2026-11-28 | [Section 4.2](#42-does-the-model-need-a-write-across-two-items) | — |
+| <a id="D-TS1"></a>`D-TS1` | **Designer's decision; the owner may overturn this.** The rest of tillr writes the store through a narrow interface in the graph design's words, with no call that takes a statement, a function or a transaction. **Rejected:** passing SQL through a daemon, which keeps caller work inside a write. | 2026-11-17 | [Section 6](#6-the-interface-the-rest-of-tillr-sees) | Partial (`eda4a3df` `graphstore`; caller cutover in graph step 3) |
+| <a id="D-TS2"></a>`D-TS2` | **Designer's decision; the owner may overturn this.** The writer is whichever process holds a kernel lock; clients start one on demand; tests run it in-process; it exits when idle. **Rejected:** a command writing for itself when no writer runs, and the loop as the writer. | 2026-11-17 | [Section 5.6](#56-the-writers-life) | — (trialed in `984a6b76`) |
+| <a id="D-TS3"></a>`D-TS3` | **Designer's decision; the owner may overturn this.** The write path never calls a flush, and the durability requirement is a process kill. **Rejected:** a flush per acknowledgement, which makes every write wait on the file system for a power-loss guarantee outside the standing baseline. | 2026-11-17 | [Section 2.1](#21-standing-constraints-and-owner-rulings) | — (trialed in `984a6b76`) |
+| <a id="D-TS4"></a>`D-TS4` | **Designer's decision; the owner may overturn this.** No write spans two logs. Cross-item checks are reads of the writer's memory; cross-item effects are an ending followed by an idempotent rule or sync step across all ten acts of [Section 4.2](#42-does-the-model-need-a-write-across-two-items). **Rejected for now:** one log for the whole store, which stays the fallback if Trial 3 finds a counterexample. | 2026-11-17, updated 2026-11-28 | [Section 4.2](#42-does-the-model-need-a-write-across-two-items) | — (46/46 kill points converged in `984a6b76`) |
 | <a id="D-TS5"></a>`D-TS5` | **Designer's decision; the owner may overturn this.** Liveness is a kernel lock the runner holds, not a stored row. **Rejected:** a heartbeat record, which is a frequent write in today's store and carries nothing anyone reads later. | 2026-11-17 | [Section 5.2](#52-the-record) | — |
 | <a id="D-TS6"></a>`D-TS6` | **Designer's decision; the owner may overturn this.** Derived data is rebuildable, off the write path, and never waited on by the loop; each index shows its size against a ceiling and how far behind it is. **Rejected:** the loop reading an index to decide. | 2026-11-17 | [Section 7](#7-derived-data) | — |
-| <a id="D-TS7"></a>`D-TS7` | **Designer's decision; the owner may overturn this.** After a machine crash the writer cuts the store back to the first gap in the store sequence by itself and reports what it set aside. **Rejected:** stopping for a person, which the no-hand-repair rule excludes. | 2026-11-17 | [Section 5.5](#55-kills-and-a-machine-crash) | — |
-| <a id="D-TS8"></a>`D-TS8` | **Designer's decision; the owner may overturn this.** Storage is staged across the graph design's steps: usage faults (`t1`, `t2`), the narrow `graphstore` package and pure fog checks (`t3`) plus the repository trial harness (`t4`), one writer over SQLite (`t5`), then logs item by item (`t6`). **Rejected:** building the new store beside the drain and switching over. | 2026-11-17, updated 2026-11-28 | [Section 9.2](#92-the-order-against-the-graph-designs-sixteen-steps), [Section 9.4](#94-companion-implementation-plan) | Partial (S1 landing ref move + `c0aeaa95`) |
+| <a id="D-TS7"></a>`D-TS7` | **Designer's decision; the owner may overturn this.** After a machine crash the writer cuts the store back to the first gap in the store sequence by itself and reports what it set aside. **Rejected:** stopping for a person, which the no-hand-repair rule excludes. | 2026-11-17 | [Section 5.5](#55-kills-and-a-machine-crash) | — (200/200 rounds in `984a6b76`) |
+| <a id="D-TS8"></a>`D-TS8` | **Designer's decision; the owner may overturn this.** Storage is staged across the graph design's steps: usage faults (`t1`, `t2`), the narrow `graphstore` package and pure fog checks (`t3`) plus the repository trial harness (`t4`), one writer over SQLite (`t5`), then logs item by item (`t6`). **Rejected:** building the new store beside the drain and switching over. | 2026-11-17, updated 2026-12-03 | [Section 9.2](#92-the-order-against-the-graph-designs-sixteen-steps), [Section 9.4](#94-companion-implementation-plan) | Partial (`t1`–`t4` built: `52213689`, `ba0854e6`, `eda4a3df`, `984a6b76`) |
 | <a id="D-TS9"></a>`D-TS9` | **Designer's decision; the owner may overturn this.** PostgreSQL, the other servers and the other embedded engines are rejected, with the reasons of the verdict table. | 2026-11-17 | [Section 4.3](#43-the-verdicts) | — |
 | <a id="D-TS10"></a>`D-TS10` | **Designer's decision; the owner may overturn this.** Under S4, the 10 non-graph operational tables in `state.db` (`alert_episodes`, `alert_item_links`, `watch_silences`, `watch_rule_overrides`, `watch_rule_baselines`, `mail_deliveries`, `foreground_delivery`, and `comment_intake`, `comment_intake_documents`, `comment_confirmation`) live in two small sibling logs (`watch.jsonl` and `intake.jsonl`) under the same single writer process and store sequence rather than keeping `state.db` writable beside the item logs; `tillr item request --alert` checks `alert_episodes` in the writer's memory before appending `Create an item` (carrying `linked_alerts`) and the `watch.jsonl` link record. **Rejected:** leaving a writable SQLite file for watch/comment-intake while graph items move to logs, which keeps two primary storage engines and SQLite's writer lock alive; and folding watch silences or poller timestamps into `queue.jsonl`, which pollutes the policy function's queue log with non-graph operational noise. | 2026-11-28 | [Section 9.3](#93-how-existing-state-is-carried-over) | — |
-| `OQ-TS2` | **Designer's decision, not the owner's ruling. The owner may overturn this.** The graph design's third step builds its store checks on today's SQLite file, behind the new interface (`t3` in [`tillr-storage-plan.md`](./tillr-storage-plan.md)). **Evidence:** the interface is what stops a caller from doing other work under the lock, and it is needed whatever the structure; the checks are pure functions written once, so only a thin layer is replaced if the structure changes; and no graph step then waits on trials. **Rejected:** waiting for the new store, whose only effect is to delay every later step of the graph design. | 2026-11-18 | [Section 9.2](#92-the-order-against-the-graph-designs-sixteen-steps) | — |
+| `OQ-TS2` | **Designer's decision; the owner may overturn this.** The graph design's third step builds its store checks on today's SQLite file, behind the new interface (`t3` in [`tillr-storage-plan.md`](./tillr-storage-plan.md)). **Evidence:** the interface is what stops a caller from doing other work under the lock, and it is needed whatever the structure; the checks are pure functions written once, so only a thin layer is replaced if the structure changes; and no graph step then waits on trials. **Rejected:** waiting for the new store, whose only effect is to delay every later step of the graph design. | 2026-11-18 | [Section 9.2](#92-the-order-against-the-graph-designs-sixteen-steps) | Built (`eda4a3df`) |
 
 ---
 
 ## Open Questions
 
-1. 🔒 **OQ-TS1: Is any change to how tillr stores its record still worth making once the lock faults are fixed, and if so which?**
+1. 💬 **OQ-TS1: With all four usage faults fixed and Trials 1 to 6 measured, should tillr stop at S2 (SQLite behind `graphstore`) or build S4 (single writer over per-item logs)?**
 
-   <!-- vantage: question id=OQ-TS1 blocked-on="the usage faults fixed, then the storage trials run on a healthy file system from the repository" -->
+   <!-- vantage: question id=OQ-TS1 leaning="Stop at S2 (Option A) unless throwaway test-store speed and single-representation logs justify owning a custom storage layer: Trial 1 recorded zero lock errors and zero lost writes in A under load 100/57/39, meeting Section 11's stop condition, while graphstore (t3) keeps S4 cheap to revisit later." -->
 
-   Waits on two things. First the remaining usage faults are fixed; no structure fixes those. Then today's store and the proposed structures are run through one workload on a healthy file system, from a harness kept in the repository, counting lock failures and stalls. If today's store shows no failure left, you are asked nothing and the work stops at the interface. If it does, you are asked one thing: whether tillr keeps one writer process over today's SQLite file, or owns a small storage layer of its own, a text log per item. Nothing built before then depends on the answer.
+   _Leaning:_ Stop at S2 (Option A) unless throwaway test-store speed and single-representation logs justify owning a custom storage layer: Trial 1 recorded zero lock errors and zero lost writes in A under load 100/57/39, meeting [Section 11](#11-what-would-change-the-recommendation)'s stop condition, while `graphstore` (`t3`) keeps S4 cheap to revisit later.
+
+   All four S1 usage faults (`publishLanding`, `c0aeaa95`, `52213689`, `ba0854e6`) and `tools/tillr/graphstore` (`eda4a3df`) are built, and Trials 1 to 6 ran on a verified healthy btrfs file system ([`tillr-storage-trials.md`](../reference/tillr-storage-trials.md), `CURRENT`, verified `fe64192683ca`):
+
+   - **Option A — Stop at S2 (keep multi-process SQLite behind `graphstore`, retire S3/S4 and withdraw [OQ-TS3](#OQ-TS3)).** Trial 1 recorded `0` lock errors, `0` double claims, and `0` lost writes in `A` across 3,600 burst writes, 3,000 20-way claims, and 150 `SIGKILL` rounds under load 100/57/39. Tillr avoids owning a custom storage layer, a writer daemon lifecycle, and a 69-table migration, while `graphstore` (`t3`) already gives Step 3 of the graph design its narrow interface and pure fog checks.
+   - **Option B — Proceed to S4 (single writer over per-item logs `items/<id>.jsonl` + `queue.jsonl` + `watch.jsonl` + `intake.jsonl`, SQLite as detached view index; unblocks [OQ-TS3](#OQ-TS3)).** `L` passed all six trials with `0` violations (`0` Trial 3 cross-item counterexamples across 46 kill points, `200/200` Trial 5 crash recoveries, clean Trial 6 cross-namespace exclusion) and beat `A` on throwaway test stores (**0.1 ms / 354 B** vs **43.3 ms / 894 KB**), 20-way contention (**2.5 s** vs **12.8 s**), burst writes (**2.1 s** vs **3.9 s**), and 100× disk size (**15.8 MiB** vs B's **3.35 GiB**), at the cost of owning the log layer, the writer daemon, a 614.5 ms 100× cold start, and migrating existing tables. (Structure `B` / S3 was slower than both `A` and `L` in every Trial 1 workload and is not recommended as a stopping point on its own.)
 
    **Answer:**
    > _(empty — fill in when decided)_
 
 2. 🔒 **OQ-TS3: When the store's writer process stops answering, may a command kill it?**
 
-   <!-- vantage: question id=OQ-TS3 blocked-on="a decision to build a single writer process at all, that writer existing, and the trial of a writer that is stuck and not dead" -->
+   <!-- vantage: question id=OQ-TS3 blocked-on="./tillr-storage.md#OQ-TS1" -->
 
-   Waits on a single writer process being chosen and built, and on the trial of a writer that is stuck and not dead. If the trials show that no single writer is needed, this question is withdrawn. Until then nobody knows what a stuck writer looks like from outside, and your standing rule holds: a command waits with no time limit and says what it is waiting on, and a stuck writer is a defect to diagnose.
+   [Trial 2](../reference/tillr-storage-trials.md#trial-2-a-writer-that-is-stuck-and-not-dead) and [Trial 6](../reference/tillr-storage-trials.md#trial-6-across-pid-namespaces) are now measured: `flock` excluded a second writer in all six stuck scenarios (`SIGSTOP`, blocked `write`, in-check spin), restart to first write took 37–74 ms, direct reads of `L` logs succeeded while the writer was stopped, and a client in another PID namespace detected the mismatch and refused to signal pid 1. This question now waits solely on [OQ-TS1](#OQ-TS1): if Option A (stop at S2) is chosen, this question is withdrawn; if Option B (S4) is chosen, this question opens for ruling while the standing rule (wait with no time limit and report the writer's pid and state) holds.
 
    **Answer:**
    > _(empty — fill in when decided)_
