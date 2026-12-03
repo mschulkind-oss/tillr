@@ -22,6 +22,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
+	"github.com/mschulkind-oss/tillr-drain/internal/depgraph"
 	"github.com/mschulkind-oss/tillr-drain/internal/pathclaims"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
@@ -2298,8 +2299,8 @@ func (p *planner) designDocumentHolds(items []itemRow, root string, def definiti
 		}
 		if it.State == lc.Ready {
 			qs := p.questionState(it)
-			if qs.reason == ReasonQuestionOpen || qs.reason == ReasonQuestionsUnknown || qs.reason == ReasonWaitsOnPieces {
-				out[it.ItemID] = Decision{ItemID: it.ItemID, Action: ActionHold, Reason: qs.reason, QuestionID: qs.questionID, QuestionRefs: qs.questionRefs, From: "held"}
+			if isQuestionHoldReason(qs.reason) || qs.reason == ReasonQuestionsUnknown || qs.reason == ReasonWaitsOnPieces {
+				out[it.ItemID] = Decision{ItemID: it.ItemID, Action: ActionHold, Reason: qs.reason, QuestionID: qs.questionID, QuestionRefs: qs.questionRefs, DeferredBy: qs.deferredBy, From: "held"}
 			}
 		}
 	}
@@ -2563,6 +2564,9 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 		decision.Action, decision.Reason = ActionHold, questions.reason
 		decision.QuestionID = questions.questionID
 		decision.QuestionRefs = questions.questionRefs
+		if questions.deferredBy != "" {
+			decision.DeferredBy = questions.deferredBy
+		}
 	case retry != nil && retry.refusal != "":
 		// The operator claimed this run was the harness's failure and the store says
 		// otherwise: the claim is recorded, and the decision names why it does not hold.
@@ -2734,6 +2738,11 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 		}
 		decision.Action = ActionDispatch
 		decision.Reason = ReasonReady
+		if questions.repairMissingTarget {
+			decision.Reason = ReasonDependencyTargetMissing
+			decision.QuestionRefs = questions.questionRefs
+			decision.DeferredBy = questions.deferredBy
+		}
 		if attempt.infrastructureFailure && !attempt.quotaRoute {
 			decision.InfrastructureFrom = attempt.failedRun
 		}
@@ -2953,9 +2962,51 @@ func identifyDecision(decision *Decision) {
 // questionState is what the planner learned about one item's design document: the hold the
 // document answers with, if any, and the question that hold names.
 type questionState struct {
-	reason       string
-	questionID   string
-	questionRefs []string
+	reason              string
+	questionID          string
+	questionRefs        []string
+	deferredBy          string
+	repairMissingTarget bool
+}
+
+func isQuestionHoldReason(reason string) bool {
+	switch reason {
+	case ReasonQuestionOpen,
+		ReasonQuestionBlocked,
+		ReasonQuestionBlockedExternal,
+		ReasonDependencyCycle,
+		ReasonDependencyTargetMissing:
+		return true
+	default:
+		return false
+	}
+}
+
+func (p *planner) depgraphResolver() *depgraph.Resolver {
+	return depgraph.NewResolver(p.documentRoot, depgraph.SourceFromQuestionSource(p.questions))
+}
+
+func (p *planner) missingTargetRepairAttempted(itemID string) bool {
+	for _, prior := range p.priors[itemID] {
+		if d := p.inputDecision(prior.RunID); d.Reason == ReasonDependencyTargetMissing {
+			return true
+		}
+	}
+	for _, w := range p.designHistory {
+		if w != nil && w.Decision.ItemID == itemID && w.Decision.Reason == ReasonDependencyTargetMissing {
+			return true
+		}
+	}
+	return false
+}
+
+func questionStateFromDepgraph(res depgraph.Result) questionState {
+	return questionState{
+		reason:       res.Reason,
+		questionID:   res.QuestionID,
+		questionRefs: res.QuestionRefs,
+		deferredBy:   res.DeferredDetail(),
+	}
 }
 
 // questionState answers what the item's design document still asks, from the questions
@@ -3022,24 +3073,59 @@ func (p *planner) questionState(item itemRow) questionState {
 		if item.Seat == "design" && p.needsHelpReady[item.ItemID] {
 			return questionState{}
 		}
+		var designUnanswered []Question
 		if designSource, ok := p.questions.(interface {
 			DesignUnansweredQuestions(string) ([]Question, error)
 		}); ok {
-			designUnanswered, err := designSource.DesignUnansweredQuestions(item.DesignDoc)
+			var err error
+			designUnanswered, err = designSource.DesignUnansweredQuestions(item.DesignDoc)
 			if err != nil {
 				return questionState{reason: ReasonQuestionsUnknown}
 			}
+		}
+		res, err := p.depgraphResolver().EvaluateDocument(item.DesignDoc, p.publishedForOthers(item))
+		if err != nil {
+			return questionState{reason: ReasonQuestionsUnknown}
+		}
+		switch res.Reason {
+		case ReasonDependencyCycle:
+			return questionStateFromDepgraph(res)
+		case ReasonDependencyTargetMissing:
+			if item.Seat == "design" && !p.missingTargetRepairAttempted(item.ItemID) {
+				return questionState{
+					repairMissingTarget: true,
+					questionRefs:        res.QuestionRefs,
+					deferredBy:          res.DeferredDetail(),
+				}
+			}
+			return questionStateFromDepgraph(res)
+		case "":
 			if question, ok := firstUnanswered(withoutQuestions(designUnanswered, p.publishedForOthers(item))); ok {
-				return p.openDesignState(item, question)
+				return p.openDesignState(item, questionState{reason: ReasonQuestionOpen, questionID: question.ID})
 			}
 			return p.decidedDesignState(item)
+		default:
+			return p.openDesignState(item, questionStateFromDepgraph(res))
 		}
 	}
-	if question, ok := firstUnanswered(withoutQuestions(answer.Questions, p.publishedForOthers(item))); checkQuestions && ok {
-		return questionState{reason: ReasonQuestionOpen, questionID: question.ID}
-	}
-	if checkQuestions && isDesignItem(item.Kind, item.ItemID) {
-		return p.decidedDesignState(item)
+	if checkQuestions {
+		res, err := p.depgraphResolver().EvaluateDocument(item.DesignDoc, p.publishedForOthers(item))
+		if err != nil {
+			return questionState{reason: ReasonQuestionsUnknown}
+		}
+		if res.Reason != "" {
+			return questionStateFromDepgraph(res)
+		}
+		if question, ok := firstUnanswered(withoutQuestions(answer.Questions, p.publishedForOthers(item))); ok {
+			qRes, err := p.depgraphResolver().EvaluateQuestion(item.DesignDoc, question)
+			if err != nil {
+				return questionState{reason: ReasonQuestionsUnknown}
+			}
+			if qRes.Reason != "" {
+				return questionStateFromDepgraph(qRes)
+			}
+			return questionState{reason: ReasonQuestionOpen, questionID: question.ID}
+		}
 	}
 	return questionState{}
 }
@@ -3075,7 +3161,7 @@ func (p *planner) decidedDesignState(item itemRow) questionState {
 //   - the plan is current and every unfinished task is held on a question, or there are none:
 //     rest on `question-open`, naming the first open question. `plan` runs again only when the
 //     design's blob changes, because that is what makes the stamp stale.
-func (p *planner) openDesignState(item itemRow, open Question) questionState {
+func (p *planner) openDesignState(item itemRow, open questionState) questionState {
 	if !p.companionPlanCurrent(item.DesignDoc) {
 		return questionState{}
 	}
@@ -3087,12 +3173,12 @@ func (p *planner) openDesignState(item itemRow, open Question) questionState {
 		if p.finishedFor(row.Kind, row.State) {
 			continue
 		}
-		if held := p.questionState(row).reason; held == ReasonQuestionOpen || held == ReasonQuestionRemoved {
+		if held := p.questionState(row).reason; isQuestionHoldReason(held) || held == ReasonQuestionRemoved {
 			continue
 		}
 		return questionState{reason: ReasonWaitsOnPieces}
 	}
-	return questionState{reason: ReasonQuestionOpen, questionID: open.ID}
+	return open
 }
 
 var (
@@ -3158,6 +3244,7 @@ func (p *planner) recordedQuestionState(it itemRow) questionState {
 	}
 	docs := map[string]DocumentQuestions{}
 	var open, replan []item.QuestionRef
+	var activeRefs []depgraph.QuestionRefInput
 	for _, ref := range refs {
 		if ref.QuestionID == "" {
 			text, err := os.ReadFile(plannerDocumentPath(p.documentRoot, ref.DocPath))
@@ -3195,12 +3282,22 @@ func (p *planner) recordedQuestionState(it itemRow) questionState {
 		switch {
 		case found && state != QuestionAnswered:
 			open = append(open, ref)
-		case found || slices.Contains(answer.LedgerIDs, ref.QuestionID):
+			activeRefs = append(activeRefs, depgraph.QuestionRefInput{DocPath: ref.DocPath, QuestionID: ref.QuestionID})
+		case found || slices.Contains(answer.LedgerIDs, ref.QuestionID) || slices.Contains(answer.AnchorIDs, ref.QuestionID):
 			if p.awaitingReplan(it, ref.DocPath) {
 				replan = append(replan, ref)
 			}
 		default:
 			return removedQuestion(ref)
+		}
+	}
+	if len(activeRefs) > 0 {
+		res, err := p.depgraphResolver().EvaluateRefs(activeRefs)
+		if err != nil {
+			return questionState{reason: ReasonQuestionsUnknown}
+		}
+		if res.Reason == ReasonDependencyCycle || res.Reason == ReasonDependencyTargetMissing || res.Reason == ReasonQuestionBlocked || res.Reason == ReasonQuestionBlockedExternal {
+			return questionStateFromDepgraph(res)
 		}
 	}
 	reason := ReasonQuestionOpen

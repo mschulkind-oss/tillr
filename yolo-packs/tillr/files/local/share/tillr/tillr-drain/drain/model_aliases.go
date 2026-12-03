@@ -82,7 +82,11 @@ const (
 	ReasonRetryJudged               = drainmodel.ReasonRetryJudged
 	ReasonRetryUnjudged             = drainmodel.ReasonRetryUnjudged
 	ReasonQuestionOpen              = drainmodel.ReasonQuestionOpen
+	ReasonQuestionBlocked           = drainmodel.ReasonQuestionBlocked
+	ReasonQuestionBlockedExternal   = drainmodel.ReasonQuestionBlockedExternal
 	ReasonQuestionsUnknown          = drainmodel.ReasonQuestionsUnknown
+	ReasonDependencyCycle           = drainmodel.ReasonDependencyCycle
+	ReasonDependencyTargetMissing   = drainmodel.ReasonDependencyTargetMissing
 	ReasonAwaitingReplan            = drainmodel.ReasonAwaitingReplan
 	ReasonNeedsCompanionPlanSlice   = drainmodel.ReasonNeedsCompanionPlanSlice
 	ReasonWaitsOnPieces             = drainmodel.ReasonWaitsOnPieces

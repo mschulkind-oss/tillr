@@ -180,6 +180,18 @@
     "mover": "the worker lands the fork before offering the repository candidate"
   },
   {
+    "reason": "dependency-cycle",
+    "class": "needs you",
+    "where": "queue",
+    "mover": "owner; break question dependency cycle"
+  },
+  {
+    "reason": "dependency-target-missing",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "designer; fix broken reference in source document"
+  },
+  {
     "reason": "design-doc-missing",
     "class": "needs you",
     "where": "queue",
@@ -580,6 +592,18 @@
     "class": "needs you",
     "where": "queue",
     "mover": "the owner; reconcile the original criteria"
+  },
+  {
+    "reason": "question-blocked",
+    "class": "needs you",
+    "where": "queue",
+    "mover": "owner; answer the upstream question blocker"
+  },
+  {
+    "reason": "question-blocked-external",
+    "class": "needs you",
+    "where": "queue",
+    "mover": "owner; satisfy the external blocker and answer the question"
   },
   {
     "reason": "question-open",

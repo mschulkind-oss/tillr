@@ -28,6 +28,8 @@ criteria-unjudged
 decision-collision
 definition-sync-failed
 delivery-order
+dependency-cycle
+dependency-target-missing
 design-doc-missing
 design-under-comment
 eval-failed
@@ -95,6 +97,8 @@ preserve-failed
 preserve-incomplete
 preserved-work-missing
 prose-criteria-count
+question-blocked
+question-blocked-external
 question-open
 question-removed
 questions-unknown
