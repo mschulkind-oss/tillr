@@ -12,7 +12,7 @@ summary: "Companion build plan for fast-gate-runtime.md declaring five concrete 
 
 # Fast Gate Runtime — Companion Build Plan
 
-**Design:** [`fast-gate-runtime.md`](./fast-gate-runtime.md) | **Design stamped at:** `9b5e12ffa8c6375cf9ff7dbc3971336696ec796e`
+**Design:** [`fast-gate-runtime.md`](./fast-gate-runtime.md) | **Design stamped at:** `e72dc7a1c8b10a19f46ed80a5dc1ed3124ea6cd8`
 
 ## Tasks
 
