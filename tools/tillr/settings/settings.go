@@ -279,9 +279,27 @@ func (s Settings) TrunkRef() string {
 	return "refs/heads/" + s.TrunkBranch()
 }
 
+// DefaultDesignDirs is the default design-directory list when [sync] design_dirs is unset.
+var DefaultDesignDirs = []string{"docs/design/"}
+
 // Sync selects the roadmaps and their direct links read at each loop sync.
 // Empty Roadmaps leaves sync unrestricted; the sync command validates paths.
-type Sync struct{ Roadmaps []string }
+// DesignDirs selects directories whose unstaged Markdown files route as designs;
+// when DesignDirsSet is false, EffectiveDesignDirs returns DefaultDesignDirs.
+type Sync struct {
+	Roadmaps      []string
+	DesignDirs    []string
+	DesignDirsSet bool
+}
+
+// EffectiveDesignDirs returns the configured design directories, or DefaultDesignDirs
+// when [sync] design_dirs is unset.
+func (s Sync) EffectiveDesignDirs() []string {
+	if s.DesignDirsSet {
+		return s.DesignDirs
+	}
+	return append([]string(nil), DefaultDesignDirs...)
+}
 
 // Prose enables automatic rewrite items; its zero value leaves findings advisory.
 type Prose struct{ Rewrite bool }
@@ -603,7 +621,7 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 				case "comments.repo":
 					s.Comments.Repo = str
 				}
-			case "roll.paths", "comments.paths", "intake.paths", "sync.roadmaps":
+			case "roll.paths", "comments.paths", "intake.paths", "sync.roadmaps", "sync.design_dirs":
 				list, ok := value.([]any)
 				if !ok {
 					return Settings{}, refuse(full, "an array of strings")
@@ -617,7 +635,12 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 					paths[i] = str
 				}
 				if table == "sync" {
-					s.Sync.Roadmaps = paths
+					if key == "design_dirs" {
+						s.Sync.DesignDirs = paths
+						s.Sync.DesignDirsSet = true
+					} else {
+						s.Sync.Roadmaps = paths
+					}
 				} else if table == "intake" {
 					s.Intake.Paths = paths
 				} else if table == "comments" {
@@ -908,7 +931,7 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 					expected = "a known outside_work key (max_per_run, max_open or max_block_chain_depth)"
 				}
 				if table == "sync" {
-					expected = "a known sync key (roadmaps)"
+					expected = "a known sync key (roadmaps or design_dirs)"
 				}
 				if table == "intake" {
 					expected = "a known intake key (dir or paths)"
@@ -1111,6 +1134,12 @@ func (s Settings) StartupLine() string {
 	}
 	scope, _ := json.Marshal(roadmaps)
 	line += " sync.roadmaps=" + string(scope)
+	designDirs := s.Sync.EffectiveDesignDirs()
+	if designDirs == nil {
+		designDirs = []string{}
+	}
+	encodedDesignDirs, _ := json.Marshal(designDirs)
+	line += " sync.design_dirs=" + string(encodedDesignDirs)
 	line += fmt.Sprintf(" prose.rewrite=%t lanes.express=%d", s.Prose.Rewrite, s.Lanes.Express)
 	if len(s.Lanes.ProtectedPaths) > 0 {
 		protected, _ := json.Marshal(s.Lanes.ProtectedPaths)

@@ -49,6 +49,7 @@ var (
 	itemIDShape    = regexp.MustCompile(`^item-[a-z0-9-]+$`)
 	cloneIDShape   = regexp.MustCompile(`^(item-[a-z0-9-]+)-v[0-9]+$`)
 	linkTarget     = regexp.MustCompile(`\]\(([^)\s]+)`)
+	linkWithTitle  = regexp.MustCompile(`\]\(([^)\s]+)(?:\s+(?:"([^"]*)"|'([^']*)'))?\s*\)`)
 )
 
 // parkedSections are the roadmap section headings that park the documents they link to. A
@@ -77,6 +78,9 @@ type SyncInput struct {
 	// TrunkRef overrides the committed trunk ref used to read config/tillr/charter.json
 	// (defaults to refs/heads/main).
 	TrunkRef string
+	// DesignDirs overrides [sync] design_dirs from .tillr.toml when non-nil;
+	// nil reads .tillr.toml at Root (defaulting to ["docs/design/"]).
+	DesignDirs []string
 }
 
 // SyncNote is one finding, warning or frozen definition, located where an author has to look:

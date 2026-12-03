@@ -11,6 +11,7 @@ import (
 	"github.com/mschulkind-oss/tillr-item/docshare"
 	"github.com/mschulkind-oss/tillr-item/rollup"
 	"github.com/mschulkind-oss/tillr-view/internal/roadmaporder"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
@@ -66,11 +67,15 @@ func readRoadmapEntries(root string, r *store.Reader, source vantage.QuestionSou
 	if err != nil {
 		return nil, err
 	}
+	cfg, err := settings.Read(root)
+	if err != nil {
+		return nil, err
+	}
 	rollups, err := readQuestionRollups(r, source)
 	if err != nil {
 		return nil, err
 	}
-	return buildRoadmap(roadmaporder.RoadmapDesignOrder(docs, scope), rollups), nil
+	return buildRoadmap(roadmaporder.RoadmapDesignOrderWithDirs(docs, scope, cfg.Sync.EffectiveDesignDirs()), rollups), nil
 }
 
 func (s *server) roadmapPayload(r *store.Reader, req *http.Request) (any, *apiFailure) {

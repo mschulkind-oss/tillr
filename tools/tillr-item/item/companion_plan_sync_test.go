@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha1" //nolint:gosec // git's blob identity
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -244,18 +246,98 @@ func TestCompanionPlanSyncParksAndUnparksWithTheDesign(t *testing.T) {
 	}
 }
 
-func TestSyncRoutesUnstagedMarkdownOutsideDesignDirectory(t *testing.T) {
-	s := syncStore(t)
-	idx := companionIndex(map[string]string{})
-	report := syncWithIndex(t, s, idx, syncAt,
-		doc("docs/roadmap.md", "# Roadmap\n- [Notes](notes/plain.md)\n- [Ref](reference/page.md)\n"),
-		doc("docs/notes/plain.md", "# A plain note with no frontmatter\n"),
-		doc("docs/reference/page.md", "# A reference page\n"))
-	if n := count(t, s, `SELECT count(*) FROM items WHERE item_id='item-design-notes-plain'`); n != 1 {
-		t.Fatalf("unstaged note not routed; created = %v", report.Created)
+func TestSyncRoutesOnlyDesignsAndSkipsReferenceLinks(t *testing.T) {
+	stages := map[string]string{"SKETCH": "open", "DESIGN": "open", "DECIDED": "ready", "BUILT": "built", "CURRENT": "done"}
+	idx := indexForStages(stages, map[string]string{
+		"docs/tillr/review.md":     "DESIGN",
+		"docs/tillr/staged-ref.md": "DESIGN",
+	})
+
+	roadmap := doc("docs/roadmap.md", strings.Join([]string{
+		"# Roadmap",
+		"- [Bug](bugs/bug-1.md)",
+		"- [Packet](packets/p1.md)",
+		"- [Packet Index](packets/index.md)",
+		"- [Confirmed](confirmed-bugs.md)",
+		"- [Ref](reference/page.md)",
+		"- [Default Design](design/plain.md)",
+		"- [RFC Design](rfcs/plain.md)",
+		"- [Staged Design](tillr/review.md)",
+		`- [Background](design/bg.md "reference")`,
+		`- [Staged Ref](tillr/staged-ref.md 'reference')`,
+		"- [Background Routed](design/bg.md)",
+		"",
+		"## Reference",
+		"- [In Reference](design/in-ref.md)",
+		"### Reference Subheading",
+		"- [In Reference Sub](design/in-ref-sub.md)",
+		"",
+		"## References",
+		"- [In References](design/in-refs.md)",
+		"",
+		"## What this page does not cover",
+		"- [Not Covered Page](design/not-page.md)",
+		"",
+		"## What this file does not cover",
+		"- [Not Covered File](design/not-file.md)",
+		"",
+		"## Later Spine",
+		"- [Resumed](design/resumed.md)",
+	}, "\n")+"\n")
+
+	docs := []item.SyncDocument{
+		roadmap,
+		doc("docs/bugs/bug-1.md", "# Bug 1\n"),
+		doc("docs/packets/p1.md", "# Packet 1\n"),
+		doc("docs/packets/index.md", "# Packet Index\n"),
+		doc("docs/confirmed-bugs.md", "# Confirmed Bugs\n"),
+		doc("docs/reference/page.md", "# A reference page\n"),
+		doc("docs/design/plain.md", "# A plain design in docs/design\n"),
+		doc("docs/rfcs/plain.md", "# A plain RFC in docs/rfcs\n"),
+		doc("docs/tillr/review.md", "---\nstage: DESIGN\n---\n# Review\n"),
+		doc("docs/design/bg.md", "# Background\n"),
+		doc("docs/tillr/staged-ref.md", "---\nstage: DESIGN\n---\n# Staged Ref\n"),
+		doc("docs/design/in-ref.md", "# In Reference\n"),
+		doc("docs/design/in-ref-sub.md", "# In Reference Sub\n"),
+		doc("docs/design/in-refs.md", "# In References\n"),
+		doc("docs/design/not-page.md", "# Not Covered Page\n"),
+		doc("docs/design/not-file.md", "# Not Covered File\n"),
+		doc("docs/design/resumed.md", "# Resumed\n"),
 	}
-	if n := count(t, s, `SELECT count(*) FROM items WHERE item_id LIKE 'item-design-reference%'`); n != 0 {
-		t.Fatalf("unstaged reference page routed")
+
+	rootDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(rootDir, ".tillr.toml"), []byte("[sync]\ndesign_dirs = [\"docs/design/\", \"docs/rfcs\"]\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	s := syncStore(t)
+	var report item.SyncReport
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		var err error
+		report, err = item.Sync(context.Background(), tx.Reader(), tx, item.SyncInput{
+			Root:      rootDir,
+			Documents: docs,
+			Index:     idx,
+			At:        syncAt,
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	wantRouted := map[string]bool{
+		"item-design-design-plain":   true,
+		"item-design-rfcs-plain":     true,
+		"item-design-tillr-review":   true,
+		"item-design-design-bg":      true,
+		"item-design-design-resumed": true,
+	}
+	for id := range wantRouted {
+		if n := count(t, s, `SELECT count(*) FROM items WHERE item_id=?`, id); n != 1 {
+			t.Errorf("expected %s to be routed (count=%d); created=%v", id, n, report.Created)
+		}
+	}
+	if n := count(t, s, `SELECT count(*) FROM items WHERE item_id LIKE 'item-design-%'`); n != len(wantRouted) {
+		t.Errorf("routed design count = %d, want %d; created=%v", n, len(wantRouted), report.Created)
 	}
 }
 

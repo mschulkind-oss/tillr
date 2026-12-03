@@ -3,6 +3,7 @@ package roadmaporder
 
 import (
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -10,11 +11,11 @@ import (
 )
 
 var (
-	roadmapLinkPattern    = regexp.MustCompile(`\]\(([^)\s]+)\)`)
+	roadmapLinkPattern    = regexp.MustCompile(`\]\(([^)\s]+)(?:\s+(?:"([^"]*)"|'([^']*)'))?\s*\)`)
 	roadmapHeadingPattern = regexp.MustCompile(`^(#{1,6})[ \t]+(.*?)[ \t#]*$`)
 	roadmapFencePattern   = regexp.MustCompile("^[ \t]{0,3}(```|~~~)")
 	roadmapParked         = []string{"Icebox", "Exploration"}
-	roadmapExcluded       = []string{"What this page does not cover", "What this file does not cover"}
+	roadmapExcluded       = []string{"What this page does not cover", "What this file does not cover", "Reference"}
 )
 
 // RoadmapDesignOrder is the ordered list of designs the mirrored roadmaps link outside their
@@ -24,6 +25,15 @@ var (
 // view's own copy of that rule, because importing tillr-item's package would register its
 // tables in every store this program opens.
 func RoadmapDesignOrder(docs []docshare.Document, scope []string) []string {
+	return RoadmapDesignOrderWithDirs(docs, scope, nil)
+}
+
+// RoadmapDesignOrderWithDirs is RoadmapDesignOrder with an explicit designDirs list
+// (nil defaults to ["docs/design/"], matching [sync] design_dirs in .tillr.toml).
+func RoadmapDesignOrderWithDirs(docs []docshare.Document, scope, designDirs []string) []string {
+	if designDirs == nil {
+		designDirs = []string{"docs/design/"}
+	}
 	byPath := make(map[string]docshare.Document, len(docs))
 	for _, d := range docs {
 		byPath[d.Path] = d
@@ -94,6 +104,9 @@ func RoadmapDesignOrder(docs []docshare.Document, scope []string) []string {
 				continue
 			}
 			for _, m := range roadmapLinkPattern.FindAllStringSubmatch(line, -1) {
+				if isReferenceLinkTitle(m) {
+					continue
+				}
 				target := roadmapLinkTarget(rm.Path, m[1])
 				if target == "" || !strings.HasPrefix(target, "docs/") || seen[target] || isRoadmap(target) {
 					continue
@@ -107,7 +120,7 @@ func RoadmapDesignOrder(docs []docshare.Document, scope []string) []string {
 						continue
 					}
 				}
-				if strings.HasPrefix(target, "docs/reference/") && !strings.HasPrefix(string(doc.Content), "---") {
+				if !hasDesignStage(doc.Content) && !inDesignDir(target, designDirs) {
 					continue
 				}
 				seen[target] = true
@@ -137,4 +150,58 @@ func roadmapLinkTarget(file, target string) string {
 	}
 	target, _, _ = strings.Cut(target, "#")
 	return path.Clean(path.Join(path.Dir(file), target))
+}
+
+func isReferenceLinkTitle(m []string) bool {
+	if len(m) < 4 {
+		return false
+	}
+	title := m[2]
+	if title == "" {
+		title = m[3]
+	}
+	return strings.EqualFold(strings.TrimSpace(title), "reference")
+}
+
+func inDesignDir(target string, dirs []string) bool {
+	target = path.Clean(filepath.ToSlash(target))
+	for _, d := range dirs {
+		d = strings.TrimSpace(filepath.ToSlash(d))
+		if d == "" {
+			continue
+		}
+		d = path.Clean(d)
+		if d == "." {
+			continue
+		}
+		prefix := strings.TrimSuffix(d, "/") + "/"
+		if strings.HasPrefix(target, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasDesignStage(content []byte) bool {
+	lines := strings.Split(strings.ReplaceAll(string(content), "\r\n", "\n"), "\n")
+	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
+		return false
+	}
+	for _, line := range lines[1:] {
+		if strings.TrimSpace(line) == "---" {
+			return false
+		}
+		if !strings.HasPrefix(line, "stage:") {
+			continue
+		}
+		value := strings.TrimSpace(strings.TrimPrefix(line, "stage:"))
+		if i := strings.Index(value, " #"); i >= 0 {
+			value = strings.TrimSpace(value[:i])
+		}
+		if len(value) >= 2 && ((value[0] == '\'' && value[len(value)-1] == '\'') || (value[0] == '"' && value[len(value)-1] == '"')) {
+			value = value[1 : len(value)-1]
+		}
+		return value != ""
+	}
+	return false
 }

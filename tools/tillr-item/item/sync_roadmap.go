@@ -16,7 +16,7 @@ func isRoadmap(file string, selected ...[]string) bool {
 	return strings.HasPrefix(file, "docs/") && path.Base(file) == "roadmap.md"
 }
 
-var excludedSections = []string{"What this page does not cover", "What this file does not cover"}
+var excludedSections = []string{"What this page does not cover", "What this file does not cover", "Reference"}
 
 // roadmapSections visits prose outside code fences, tracking parked and scope-exclusion
 // headings and all their descendants until a heading at the same or a higher level ends them.

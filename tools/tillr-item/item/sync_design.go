@@ -12,6 +12,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/docquestions"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
@@ -216,7 +217,50 @@ type routedDesigns struct {
 	iceboxNoDoc         int
 }
 
+func effectiveDesignDirs(in SyncInput) []string {
+	if in.DesignDirs != nil {
+		return in.DesignDirs
+	}
+	if in.Root != "" {
+		if cfg, err := settings.Read(in.Root); err == nil {
+			return cfg.Sync.EffectiveDesignDirs()
+		}
+	}
+	return settings.DefaultDesignDirs
+}
+
+func inDesignDir(target string, dirs []string) bool {
+	target = path.Clean(filepath.ToSlash(target))
+	for _, d := range dirs {
+		d = strings.TrimSpace(filepath.ToSlash(d))
+		if d == "" {
+			continue
+		}
+		d = path.Clean(d)
+		if d == "." {
+			continue
+		}
+		prefix := strings.TrimSuffix(d, "/") + "/"
+		if strings.HasPrefix(target, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func isReferenceLinkTitle(m []string) bool {
+	if len(m) < 4 {
+		return false
+	}
+	title := m[2]
+	if title == "" {
+		title = m[3]
+	}
+	return strings.EqualFold(strings.TrimSpace(title), "reference")
+}
+
 func collectRoutedDesigns(in SyncInput) routedDesigns {
+	designDirs := effectiveDesignDirs(in)
 	rd := routedDesigns{
 		byPath:       make(map[string]SyncDocument, len(in.Documents)),
 		routed:       map[string]bool{},
@@ -261,7 +305,7 @@ func collectRoutedDesigns(in SyncInput) routedDesigns {
 			if inExcluded {
 				return
 			}
-			matches := linkTarget.FindAllStringSubmatch(text, -1)
+			matches := linkWithTitle.FindAllStringSubmatch(text, -1)
 			if inParked && isIceboxHeading(heading) && listMarker.MatchString(strings.TrimSpace(text)) {
 				hasDoc := false
 				for _, m := range matches {
@@ -278,6 +322,9 @@ func collectRoutedDesigns(in SyncInput) routedDesigns {
 				}
 			}
 			for _, m := range matches {
+				if isReferenceLinkTitle(m) {
+					continue
+				}
 				target := roadmapLink(rm.Path, m[1])
 				if target == "" || !strings.HasPrefix(target, "docs/") {
 					continue
@@ -292,9 +339,9 @@ func collectRoutedDesigns(in SyncInput) routedDesigns {
 				if isPairedCompanionPlan(target, rd.byPath) {
 					continue
 				}
-				// Unstaged Markdown outside docs/design/ is routed too, so a design needs no
-				// frontmatter vocabulary (D-PSH3); an unstaged reference page is not a design.
-				if designStage(targetDoc.Content) == "" && strings.HasPrefix(target, "docs/reference/") {
+				// Route only if the document declares a stage: key or lives under a
+				// configured design directory (docs/design/ by default, D-PSH3).
+				if designStage(targetDoc.Content) == "" && !inDesignDir(target, designDirs) {
 					continue
 				}
 				rd.routed[target] = true
