@@ -1849,13 +1849,8 @@ func (s *ProcessSteps) gateFailureContextChecked(candidate Candidate, requireRec
 		}
 		spansPath := filepath.Join(runDir, GateSpansFile)
 		remaining, remainingWatches, err := readMatchingSpansWithClassifier(spansPath, checkresult.Fail, "", nil, s.ClassifyCheck)
-		if err != nil {
-			if !os.IsNotExist(err) {
-				return nil, nil, nil, Externalf("unreadable gate spans %s: %v", spansPath, err)
-			}
-			if requireRecords {
-				return nil, nil, nil, Externalf("missing gate spans %s: %v", spansPath, err)
-			}
+		if err != nil && !os.IsNotExist(err) {
+			return nil, nil, nil, Externalf("unreadable gate spans %s: %v", spansPath, err)
 		}
 		actual = append(actual, remaining...)
 		for id, paths := range remainingWatches {

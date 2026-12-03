@@ -449,3 +449,62 @@ func TestCaptureLandedWorkerSessionVerifyNamedCandidate(t *testing.T) {
 		})
 	}
 }
+
+func TestCaptureLandedWorkerSessionParallelSiblingWriter(t *testing.T) {
+	f, l, first, base := returnedSessionFixture(t, RefusalGate)
+	primaryRunID := first.decision.RunRequest.RunID
+	siblingRunID := "run-item-a-a1-n3"
+	siblingSession := "11111111-2222-3333-4444-555555555555"
+	lane := first.decision.LaneID
+	target := l.laneTarget(lane)
+	head := runGit(t, target, "rev-parse", "HEAD")
+
+	siblingDir := RunDir(f.root, siblingRunID)
+	if err := os.MkdirAll(siblingDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(siblingDir, SessionIDFile), siblingSession+"\n")
+	writeForkFile(t, filepath.Join(siblingDir, ItemBaseSHAFile), base+"\n")
+
+	siblingReq := *first.decision.RunRequest
+	siblingReq.RunID = siblingRunID
+	siblingReq.NodeID = "work/p2"
+	siblingDec := first.decision
+	siblingDec.RunRequest = &siblingReq
+	siblingDec.Parallel = nil
+
+	primaryDec := first.decision
+	primaryDec.Parallel = []Decision{siblingDec}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, dispatchStartedKind, primaryRunID, &pendingWork{
+			Decision: primaryDec,
+			BaseSHA:  base,
+		}, l.cfg.Now())
+	})
+
+	c := Candidate{
+		ItemID:   "item-a",
+		LaneID:   lane,
+		RunID:    "run-item-a-a1-n5-g1-verify",
+		BaseSHA:  base,
+		HeadSHA:  head,
+		Worktree: target,
+		Writers: []JudgeWriter{
+			{NodeID: "work/p1", RunID: primaryRunID, SessionID: "sess-1", Backend: first.decision.RunRequest.Backend},
+			{NodeID: "work/p2", RunID: siblingRunID, SessionID: siblingSession, Backend: siblingReq.Backend},
+		},
+	}
+
+	got, err := l.captureLandedWorkerSession(context.Background(), c)
+	if err != nil {
+		t.Fatalf("captureLandedWorkerSession(parallel sibling): %v", err)
+	}
+	if got == nil || got.RunID != siblingRunID || got.SessionID != siblingSession {
+		t.Fatalf("got = %+v, want RunID=%s SessionID=%s", got, siblingRunID, siblingSession)
+	}
+
+	dec, found, err := l.startedDecision(context.Background(), siblingRunID)
+	if err != nil || !found || dec.RunRequest == nil || dec.RunRequest.RunID != siblingRunID {
+		t.Fatalf("startedDecision(%s) = (%+v, %v, %v), want RunID=%s", siblingRunID, dec, found, err, siblingRunID)
+	}
+}

@@ -110,6 +110,40 @@ func (l *Loop) capturePlanSession(ctx context.Context, c Candidate) (*WorkerSess
 	return l.captureSession(ctx, c, true)
 }
 
+// readStartedWorkForRun finds the latest drain.started event for runID, whether
+// runID was the primary dispatch (object_id = runID) or a parallel sibling
+// recorded under decision.parallel of the primary dispatch.
+func readStartedWorkForRun(r *store.Reader, runID string) (int64, Decision, pendingWork, bool, error) {
+	if runID == "" {
+		return 0, Decision{}, pendingWork{}, false, nil
+	}
+	var seq int64
+	var raw []byte
+	err := r.QueryRow(`SELECT seq, payload FROM events WHERE kind=? AND object_type='run' AND object_id=? ORDER BY seq DESC LIMIT 1`, dispatchStartedKind, runID).Scan(&seq, &raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = r.QueryRow(`SELECT seq, payload FROM events WHERE kind=? AND object_type='run' AND json_type(payload, '$.decision.parallel')='array' AND EXISTS (SELECT 1 FROM json_each(payload, '$.decision.parallel') WHERE json_extract(value, '$.run_request.run_id')=?) ORDER BY seq DESC LIMIT 1`, dispatchStartedKind, runID).Scan(&seq, &raw)
+	}
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, Decision{}, pendingWork{}, false, nil
+		}
+		return 0, Decision{}, pendingWork{}, false, err
+	}
+	var w pendingWork
+	if err := json.Unmarshal(raw, &w); err != nil {
+		return 0, Decision{}, pendingWork{}, false, err
+	}
+	if w.Decision.RunRequest != nil && w.Decision.RunRequest.RunID == runID {
+		return seq, w.Decision, w, true, nil
+	}
+	for _, p := range w.Decision.Parallel {
+		if p.RunRequest != nil && p.RunRequest.RunID == runID {
+			return seq, p, w, true, nil
+		}
+	}
+	return seq, w.Decision, w, true, nil
+}
+
 func (l *Loop) startedDecision(ctx context.Context, runID string) (Decision, bool, error) {
 	if runID == "" {
 		return Decision{}, false, nil
@@ -117,18 +151,11 @@ func (l *Loop) startedDecision(ctx context.Context, runID string) (Decision, boo
 	var decision Decision
 	found := false
 	err := l.readStore(ctx, func(r *store.Reader) error {
-		var raw []byte
-		if err := r.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_type='run' AND object_id=? ORDER BY seq DESC LIMIT 1`, dispatchStartedKind, runID).Scan(&raw); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return nil
-			}
+		_, d, _, ok, err := readStartedWorkForRun(r, runID)
+		if err != nil || !ok {
 			return err
 		}
-		var w pendingWork
-		if err := json.Unmarshal(raw, &w); err != nil {
-			return err
-		}
-		decision, found = w.Decision, true
+		decision, found = d, true
 		return nil
 	})
 	return decision, found, err
@@ -317,27 +344,20 @@ func (l *Loop) captureSession(ctx context.Context, c Candidate, allowClassificat
 	var req *run.Request
 	var decision Decision
 	err = db.ReadTx(ctx, func(r *store.Reader) error {
-		var raw []byte
-		if err := r.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_type='run' AND object_id=? ORDER BY seq DESC LIMIT 1`, dispatchStartedKind, writerID).Scan(&raw); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return nil
-			}
-			return err
-		}
-		var w pendingWork
-		if err := json.Unmarshal(raw, &w); err != nil {
+		_, d, _, ok, err := readStartedWorkForRun(r, writerID)
+		if err != nil || !ok {
 			return err
 		}
 		var writingNode, planNode bool
-		if w.Decision.Workflow != nil && w.Decision.NodeIndex >= 0 && w.Decision.NodeIndex < len(w.Decision.Workflow.Stages) {
-			stage := w.Decision.Workflow.Stages[w.Decision.NodeIndex]
+		if d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) {
+			stage := d.Workflow.Stages[d.NodeIndex]
 			writingNode = stage.Access == "write"
 			planNode = allowClassification && classificationNode(stage)
 		}
-		eligible := w.Decision.Seat == "" || w.Decision.Seat == "build" || ((writingNode || planNode) && w.Decision.BlockConflict == nil && w.Decision.DeskDocument == "")
-		if w.Decision.RunRequest != nil && w.Decision.RunRequest.RunID == writerID && eligible {
-			req = w.Decision.RunRequest
-			decision = w.Decision
+		eligible := d.Seat == "" || d.Seat == "build" || ((writingNode || planNode) && d.BlockConflict == nil && d.DeskDocument == "")
+		if d.RunRequest != nil && d.RunRequest.RunID == writerID && eligible {
+			req = d.RunRequest
+			decision = d
 		}
 		return nil
 	})
@@ -398,24 +418,22 @@ func (l *Loop) captureLandedWorkerSession(ctx context.Context, c Candidate) (*Wo
 		return nil, l.candidateRecordIncomplete(ctx, c, fmt.Sprintf("missing whole-item base in %s (%v)", filepath.Join(dir, ItemBaseSHAFile), err))
 	}
 	base := strings.TrimSpace(string(rawBase))
-	var work pendingWork
+	var decision Decision
 	err = l.readStore(ctx, func(r *store.Reader) error {
-		var raw []byte
-		if err := r.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_type='run' AND object_id=? ORDER BY seq DESC LIMIT 1`, dispatchStartedKind, writerID).Scan(&raw); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return nil
-			}
+		_, d, _, ok, err := readStartedWorkForRun(r, writerID)
+		if err != nil || !ok {
 			return err
 		}
-		return json.Unmarshal(raw, &work)
+		decision = d
+		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	if work.Decision.RunRequest == nil || work.Decision.RunRequest.RunID != writerID {
+	if decision.RunRequest == nil || decision.RunRequest.RunID != writerID {
 		return nil, l.candidateRecordIncomplete(ctx, c, fmt.Sprintf("missing dispatch record for %s", writerID))
 	}
-	req := work.Decision.RunRequest
+	req := decision.RunRequest
 	head := c.WorkerHeadSHA
 	if head == "" {
 		head = c.HeadSHA
@@ -423,7 +441,7 @@ func (l *Loop) captureLandedWorkerSession(ctx context.Context, c Candidate) (*Wo
 	if head == "" {
 		return nil, l.candidateRecordIncomplete(ctx, c, fmt.Sprintf("missing worker head on candidate %s", c.RunID))
 	}
-	nodeBase := work.Decision.NodeBaseSHA
+	nodeBase := decision.NodeBaseSHA
 	if !l.nonLanding && nodeBase != "" && c.Worktree != "" {
 		itemBase := c.BaseSHA
 		if itemBase == "" {
@@ -431,7 +449,7 @@ func (l *Loop) captureLandedWorkerSession(ctx context.Context, c Candidate) (*Wo
 		}
 		nodeBase = l.nodeBaseOnCandidate(ctx, c.Worktree, itemBase, head, nodeBase)
 	}
-	return &WorkerSession{RunID: req.RunID, SessionID: id, LaneDir: l.laneDirPath(req.LaneID), LaneID: req.LaneID, BaseSHA: base, HeadSHA: head, Backend: req.Backend, Route: req.Route(), Workflow: work.Decision.Workflow, NodeIndex: work.Decision.NodeIndex, NodeBaseSHA: nodeBase, Attempt: work.Decision.Attempt}, nil
+	return &WorkerSession{RunID: req.RunID, SessionID: id, LaneDir: l.laneDirPath(req.LaneID), LaneID: req.LaneID, BaseSHA: base, HeadSHA: head, Backend: req.Backend, Route: req.Route(), Workflow: decision.Workflow, NodeIndex: decision.NodeIndex, NodeBaseSHA: nodeBase, Attempt: decision.Attempt}, nil
 }
 
 // landedWorkerSession reads the snapshot made before the landing released its lane.
@@ -465,16 +483,25 @@ func (l *Loop) retainedWorkerSession(ctx context.Context, runID string) (*Worker
 	var session *WorkerSession
 	var triaged bool
 	err = db.ReadTx(ctx, func(r *store.Reader) error {
+		startedSeq, _, _, startedFound, err := readStartedWorkForRun(r, runID)
+		if err != nil {
+			return err
+		}
 		var raw []byte
 		// A judge refusal belongs to the judge run. Read its writer link only
 		// after this writer was dispatched, not across the board's history.
-		if err := r.QueryRow(`SELECT payload FROM (
+		if startedFound {
+			err = r.QueryRow(`SELECT payload FROM (
  SELECT seq,payload FROM events WHERE kind=? AND object_type='run' AND object_id=?
  UNION ALL
  SELECT seq,payload FROM events WHERE kind=? AND object_type='run' AND object_id<>?
-   AND seq > (SELECT MAX(seq) FROM events WHERE kind=? AND object_type='run' AND object_id=?)
+   AND seq > ?
    AND json_extract(payload,'$.writer_run_id')=? AND json_type(payload,'$.worker_session')='object'
-) ORDER BY seq DESC LIMIT 1`, RefusalKind, runID, RefusalKind, runID, dispatchStartedKind, runID, runID).Scan(&raw); err != nil {
+) ORDER BY seq DESC LIMIT 1`, RefusalKind, runID, RefusalKind, runID, startedSeq, runID).Scan(&raw)
+		} else {
+			err = r.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_type='run' AND object_id=? ORDER BY seq DESC LIMIT 1`, RefusalKind, runID).Scan(&raw)
+		}
+		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil
 			}

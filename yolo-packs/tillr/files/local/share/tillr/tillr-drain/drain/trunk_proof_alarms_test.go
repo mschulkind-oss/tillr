@@ -249,6 +249,41 @@ exit 1
 	if out.Outcome != GateErrored || !strings.Contains(out.ErrorDetail, GatePlanRecord) {
 		t.Fatalf("Gate(missing plan) = (%s, %q), want (%s, naming %s)", out.Outcome, out.ErrorDetail, GateErrored, GatePlanRecord)
 	}
+
+	// 4. Missing gate.spans.json when gate.verdict.json and gate.plan.json exist -> allowed even with requireRecords=true
+	// (tillr-loop gate writes gate.verdict.json and gate.plan.json, never gate.spans.json).
+	verdictFailEnvelope, _ := json.Marshal(map[string]any{
+		"record_version": 1,
+		"kind":           "gate.verdict",
+		"id":             "v-fail",
+		"producer":       map[string]any{"system": "tillr", "utility": "tillr-gate", "version": "0.1.0"},
+		"created_at":     "2026-12-01T00:00:00Z",
+		"payload": map[string]any{
+			"checks": []map[string]any{{"check_id": "unit", "result": "fail"}},
+		},
+	})
+	planEnvelope, _ := json.Marshal(map[string]any{
+		"record_version": 1,
+		"kind":           "gate.plan",
+		"id":             "p-1",
+		"producer":       map[string]any{"system": "tillr", "utility": "tillr-gate", "version": "0.1.0"},
+		"created_at":     "2026-12-01T00:00:00Z",
+		"payload": map[string]any{
+			"checks": []map[string]any{{"check_id": "unit", "reads": []string{"a.go"}, "writes": []string{}}},
+		},
+	})
+	writeRunFile("run-no-spans", GateVerdictRecord, string(verdictFailEnvelope))
+	writeRunFile("run-no-spans", GatePlanRecord, string(planEnvelope))
+	failing, _, watches, ferr := steps.gateFailureContextChecked(Candidate{ItemID: "item-1", LaneID: "lane-1", RunID: "run-no-spans", Worktree: root}, true)
+	if ferr != nil {
+		t.Fatalf("gateFailureContextChecked(no spans, requireRecords=true) err = %v, want nil", ferr)
+	}
+	if len(failing) != 1 || failing[0] != "unit" {
+		t.Fatalf("failing checks = %v, want [unit]", failing)
+	}
+	if len(watches["unit"]) != 1 || watches["unit"][0] != "a.go" {
+		t.Fatalf("watches[unit] = %v, want [a.go]", watches["unit"])
+	}
 }
 
 func TestTrunkProofAlarms_CleanupErrors(t *testing.T) {
