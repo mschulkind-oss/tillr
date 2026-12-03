@@ -1871,6 +1871,7 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 			id, state, fence, text string
 		}
 		var matches []openFixerMatch
+		var selfFallback *openFixerMatch
 		for rows.Next() {
 			var id, state, paths, text string
 			if err := rows.Scan(&id, &state, &paths, &text); err != nil {
@@ -1883,8 +1884,10 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 			if IsTrunkFixer(id) && greenSHA != "" && fixerSupersededByGreenCommit(ctx, l.cfg.Root, greenSHA, id) {
 				continue
 			}
-			if (id == fixerID && (len(scopeChecks) == 0 || id == waitingCandidate)) || fixerTextOverlapsChecks(text, scopeChecks, l.cfg.Root) {
+			if (id == fixerID && len(scopeChecks) == 0) || fixerTextOverlapsChecks(text, scopeChecks, l.cfg.Root) {
 				matches = append(matches, openFixerMatch{id: id, state: state, fence: paths, text: text})
+			} else if id == fixerID && id == waitingCandidate {
+				selfFallback = &openFixerMatch{id: id, state: state, fence: paths, text: text}
 			}
 		}
 		readErr := rows.Err()
@@ -1894,6 +1897,9 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 		}
 		pickMatch := func() (openFixerMatch, bool) {
 			if len(matches) == 0 {
+				if selfFallback != nil {
+					return *selfFallback, true
+				}
 				return openFixerMatch{}, false
 			}
 			for _, m := range matches {
@@ -1922,6 +1928,7 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 			}
 			if cycle {
 				attached = waitingCandidate
+				matches = nil
 				if err := tx.QueryRow(`SELECT i.allowed_paths,c.text FROM items i JOIN item_criteria c USING(item_id) WHERE i.item_id=? AND c.criterion_id='trunk-green'`, attached).Scan(&oldFence, &oldText); err != nil {
 					return err
 				}

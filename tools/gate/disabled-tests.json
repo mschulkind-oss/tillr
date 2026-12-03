@@ -14,12 +14,6 @@
       "first_line": "fast_checks_test.go:152: ../base_sha: code=4 out=fast-checks: checking d0df44996c72..fe9ef0deb396 (base: ../base_sha)"
     },
     {
-      "selector": "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestFixerInheritedGateFailure/other",
-      "source": "trunk-proof",
-      "failed_on": "735d521d442339f420d76df4d1862ebb9172110d",
-      "first_line": "fixer_gate_test.go:73: outcome=\"\" held=false err=\u003cnil\u003e"
-    },
-    {
       "selector": "go-test:tools/tillr:github.com/mschulkind-oss/tillr/scenario:TestPlannedBuildHappy/agy",
       "source": "trunk-proof",
       "failed_on": "66dd4c4974c49f869966ca2725e011d6069ee76b",
