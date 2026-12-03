@@ -256,19 +256,6 @@ func TestConflictAnswerUsesDefinitionBlockedState(t *testing.T) {
 	}
 }
 
-func TestCommentDispatchSkipsUnselectedPrerequisite(t *testing.T) {
-	_, l := passFixture(t, "item-comments-example")
-	d := defaultDefinition()
-	d.Prerequisites = nil
-	l.cfg.VantageURL = "http://127.0.0.1:1"
-	ready, closed, err := l.checkCommentDispatch(context.Background(), plannedApplication{
-		decision: Decision{ItemID: "item-comments-example"}, definition: &d,
-	}, l.cfg.Now())
-	if err != nil || !ready || closed {
-		t.Fatalf("unselected comment prerequisite checked: ready=%v closed=%v err=%v", ready, closed, err)
-	}
-}
-
 func TestDocumentOnlyPrerequisiteFailsClosed(t *testing.T) {
 	d := defaultDefinition()
 	d.Prerequisites = []string{definition.PrerequisiteDesignDocument}

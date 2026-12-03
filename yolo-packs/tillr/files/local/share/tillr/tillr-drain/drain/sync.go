@@ -387,12 +387,6 @@ func (l *Loop) runSyncStep(ctx context.Context, result *LoopResult, startup bool
 			return err
 		}
 	}
-	if err := l.intakeComments(ctx); err != nil {
-		return err
-	}
-	if err := l.confirmCommentReplies(ctx); err != nil {
-		return err
-	}
 	if err := l.flushCommentDeliveries(ctx); err != nil {
 		return err
 	}
@@ -410,12 +404,6 @@ func (l *Loop) runSyncStep(ctx context.Context, result *LoopResult, startup bool
 		if err != nil {
 			return err
 		}
-	}
-	if changed, err := l.refreshCommentReadiness(ctx); err != nil {
-		return err
-	} else if changed {
-		l.actors.DocsGen.Add(1)
-		l.signalPassWake()
 	}
 	if startup || l.actorsActive() || syncedSHA != "" {
 		if changed, err := l.refreshSyncPlannerCaches(ctx); err != nil {
@@ -440,74 +428,6 @@ func (l *Loop) runSyncStep(ctx context.Context, result *LoopResult, startup bool
 		}
 	}
 	return nil
-}
-
-// refreshCommentReadiness evaluates checkCommentDispatch for queued/blocked
-// comment items outside the scheduling pass and caches readiness for the pass.
-func (l *Loop) refreshCommentReadiness(ctx context.Context) (bool, error) {
-	if l.cfg.Store == "" {
-		return false, nil
-	}
-	s, err := store.OpenRead(ctx, l.cfg.Store)
-	if err != nil {
-		return false, err
-	}
-	defer s.Close()
-
-	var checks []plannedApplication
-	err = s.ReadTx(ctx, func(r *store.Reader) error {
-		declared, err := definition.ForReader(r)
-		if err != nil {
-			return err
-		}
-		if !holdEnabled(declared.Parsed, ReasonVantageUnavailable) {
-			return nil
-		}
-		rows, err := readItems(r)
-		if err != nil {
-			return err
-		}
-		folds, err := readVersionFolds(r)
-		if err != nil {
-			return err
-		}
-		for _, row := range rows {
-			if !item.IsCommentItem(row.ItemID) || (row.State != StateInQueue && row.State != StateBlocked) {
-				continue
-			}
-			d := Decision{ItemID: row.ItemID, Action: ActionHold}
-			version, err := inputVersionFrom(r, d, folds)
-			if err != nil {
-				return err
-			}
-			checks = append(checks, plannedApplication{
-				decision:      d,
-				version:       version,
-				definition:    &declared.Parsed,
-				definitionSHA: declared.SHA256,
-			})
-		}
-		return nil
-	})
-	if err != nil {
-		return false, err
-	}
-	readyMap := make(map[string]bool, len(checks))
-	at := l.cfg.Now().UTC()
-	closedAny := false
-	for _, p := range checks {
-		if l.planStillActive(p) {
-			continue
-		}
-		ready, closed, err := l.checkCommentDispatch(ctx, p, at)
-		if err != nil {
-			return false, err
-		}
-		readyMap[p.decision.ItemID] = ready
-		closedAny = closedAny || closed
-	}
-	changed := l.actors.SetCachedCommentReady(readyMap)
-	return changed || closedAny, nil
 }
 
 // refreshSyncPlannerCaches preloads Vantage questions and document-sharing

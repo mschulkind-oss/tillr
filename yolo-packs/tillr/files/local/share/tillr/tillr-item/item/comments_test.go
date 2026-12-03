@@ -111,6 +111,13 @@ func TestCommentsIntakeFenceRankAndSync(t *testing.T) {
 		if !("000" < rank && rank < "m") {
 			t.Fatalf("comment rank %q not between fixer and ordinary item", rank)
 		}
+		batch, err := item.ReadCommentBatch(r, id)
+		if err != nil {
+			return err
+		}
+		if batch == nil || batch.Source != "vantage" {
+			t.Fatalf("TakeComments source = %+v, want vantage", batch)
+		}
 		for path := range files {
 			if !strings.Contains(raw, path) {
 				t.Errorf("fence lacks %s: %s", path, raw)

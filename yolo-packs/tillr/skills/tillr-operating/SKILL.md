@@ -412,12 +412,19 @@ Worker-surfaced outside-work reports (`item_followups`) are inspected and settle
   reversibly marks a `pending-triage` or `held-at-limit` report as `dismissed`.
 - `tillr item show` projects outbound `followups`, inbound `followup_origins`, and `unblocks`.
 
-### Take a review batch by hand
+### Relay owner comments and question rulings
 
-`tillr item comments take`
+**Standing rule:** When the owner comments on a design or planning document or rules on an
+open question in a session, relay the owner's exact words within seconds using
+`tillr item comment` (`--doc`, `--question` or `--anchor`, `--body`, `--batch <file-or-stdin>`,
+`--wait`, and `show`). **Never** scout the repository first, **never** edit the design
+document from the operator session, and **never** use `tillr item request` for owner
+comments or question rulings (`tillr item request` refuses `--question` and directs callers
+to `tillr item comment`).
 
-This reads one document's pending review threads from Vantage and prints the new item id,
-or nothing when none is pending. The loop runs that batch on the design seat at a fixed
+For delivered Vantage review threads, `tillr item comments take` reads one document's
+pending review threads from Vantage and prints the new item id, or nothing when none is
+pending. The loop runs comment batches on the design seat at a fixed
 [document desk](../../../../docs/reference/tillr-designer-sessions.md#the-desk), reusing its last
 recorded designer rather than a numbered lane's unrelated session. A desk has a worktree
 only during its run. Session selection follows the ordered
@@ -426,13 +433,13 @@ warm sessions resume unchanged; expired ones over 40,000 tokens compact only whe
 provides that step. The compaction receipt records reported cost against the comment item.
 A resume that fails before any model response is dispatched once more to a new session,
 with the old transcript named in its brief. Deleted or done-role documents lose their rows,
-not their transcripts. When `[comments]` is configured in `.tillr.toml`, the loop also polls
-Vantage automatically after each document's quiet period.
+not their transcripts. The drain performs zero runtime Vantage HTTP calls (no automatic
+polling, pre-claim HTTP check, or post-delivery HTTP confirmation).
 
 A committed revision delivers replies after its recorded landing and after the served
-checkout matches it. An answer-only run records `answered`, skips gate and landing, delivers
-its replies, and closes the item. Delivery waiting on an owner's edit remains in the store
-for a later pass; repeated delivery retains the same nonce.
+checkout matches it (writing `.vantage/inbox/<item_id>.jsonl` through `ReviewAdapter`). An
+answer-only run records `answered`, skips gate and landing, delivers its replies, and
+closes the item. Delivery waiting on an owner's edit remains in the store for a later pass.
 
 To file fork work, use `tillr item request`. Name the fork and the change in the words
 on standard input and supply `--title`. The ignored `--path` flag does not select a

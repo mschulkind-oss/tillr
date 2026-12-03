@@ -22,6 +22,7 @@ import (
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/vantage"
 )
 
 const commentRepliesFile = "replies.jsonl"
@@ -622,36 +623,7 @@ func (l *Loop) writeCommentDelivery(ctx context.Context, d commentDelivery) erro
 	if err != nil {
 		return err
 	}
-	dir := filepath.Join(l.cfg.Root, ".vantage", "inbox")
-	if err = os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".tillr-*.writing")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	defer os.Remove(tmpPath)
-	if _, err = tmp.WriteString(d.Body); err == nil {
-		err = tmp.Sync()
-	}
-	closeErr := tmp.Close()
-	if err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	if err = os.Rename(tmpPath, filepath.Join(dir, d.ItemID+".jsonl")); err != nil {
-		return err
-	}
-	directory, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	err = directory.Sync()
-	directory.Close()
-	if err != nil {
+	if err = (vantage.ReviewAdapter{}).DeliverReplies(l.cfg.Root, d.ItemID, d.Body); err != nil {
 		return err
 	}
 	s, err := store.Open(ctx, l.cfg.Store, true)

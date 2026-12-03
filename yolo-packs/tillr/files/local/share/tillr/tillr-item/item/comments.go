@@ -44,6 +44,7 @@ type ReviewComment struct {
 type CommentBatch struct {
 	ItemID   string          `json:"item_id"`
 	Document string          `json:"document"`
+	Source   string          `json:"source,omitempty"`
 	Comments []ReviewComment `json:"comments"`
 }
 
@@ -207,6 +208,18 @@ func ReadCommentBatch(r *store.Reader, id string) (*CommentBatch, error) {
 
 // TakeComments writes a loop-owned batch and its ordinary item in the same transaction.
 func TakeComments(ctx context.Context, tx *store.Tx, root, doc string, comments []ReviewComment, at time.Time) (string, error) {
+	return TakeCommentsWithSource(ctx, tx, root, doc, "vantage", comments, at)
+}
+
+// TakeCommentsWithSource writes a loop-owned batch with an explicit arrival source
+// ("cli" or "vantage") and its ordinary item in the same transaction.
+func TakeCommentsWithSource(ctx context.Context, tx *store.Tx, root, doc, source string, comments []ReviewComment, at time.Time) (string, error) {
+	if source == "" {
+		source = "vantage"
+	}
+	if source != "cli" && source != "vantage" {
+		return "", Usagef("invalid comment source %q: want cli or vantage", source)
+	}
 	if !filepath.IsLocal(doc) || filepath.ToSlash(filepath.Clean(doc)) != doc {
 		return "", Usagef("--doc needs a clean repository-relative document path")
 	}
@@ -355,9 +368,9 @@ func TakeComments(ctx context.Context, tx *store.Tx, root, doc string, comments 
 		return "", err
 	}
 	payload := itemPayload{ItemID: id, Title: fmt.Sprintf("Answer %d review comments on %s", len(pending), title), State: "in-queue", DesignDoc: doc, AllowedPaths: fence, Rank: rank, Seat: SeatDesign, Criteria: []criterion{
-		{CriterionID: "c1", Text: "The reply file holds exactly one reply for each comment in the batch, and no other.", State: "not-started"},
-		{CriterionID: "c2", Text: "The document passes uvx vantage-check.", State: "not-started"},
-		{CriterionID: "c3", Text: "The document reads as if written with the comment's point known from the start: no sentence refers to a reviewer, a comment, or an earlier wording.", State: "not-started"},
+		{CriterionID: "c1", Text: fmt.Sprintf("Every comment in the batch is addressed in %s (or answered with zero diff) and summarized in replies.jsonl.", doc), State: "not-started"},
+		{CriterionID: "c2", Text: fmt.Sprintf("The configured document gate checks pass on %s.", doc), State: "not-started"},
+		{CriterionID: "c3", Text: "replies.jsonl contains one valid JSON line per comment ID in the batch, and no other.", State: "not-started"},
 	}}
 	env, err := envelopeOf(RecordKind, id, at, payload)
 	if err != nil {
@@ -366,7 +379,7 @@ func TakeComments(ctx context.Context, tx *store.Tx, root, doc string, comments 
 	if _, err = ApplyFiledWithSource(ctx, tx, env, "comment-intake", IntakeSourceComment); err != nil {
 		return "", err
 	}
-	batch, err := json.Marshal(CommentBatch{ItemID: id, Document: doc, Comments: pending})
+	batch, err := json.Marshal(CommentBatch{ItemID: id, Document: doc, Source: source, Comments: pending})
 	if err != nil {
 		return "", err
 	}

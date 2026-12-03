@@ -81,6 +81,8 @@ func run(args []string) int {
 		return reconcileFace(rest)
 	case "comments":
 		return commentsFace(rest)
+	case "comment":
+		return commentFace(rest)
 	case "judge":
 		return judgeFace(rest)
 	case "list":
@@ -1588,7 +1590,7 @@ func parseBatchEditInputs(raw []byte, defaultBy, defaultReason string, defaultAt
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "apply, rank, dep, schedule, wait-question, sync, reconcile, comments, list, show, state, place, idea, doc-triage, request, edit, close, reopen, supersede, class, decision, mail, verdict, judge, amend-call, release-deferred, outside-work, export or import"
+const faceList = "apply, rank, dep, schedule, wait-question, sync, reconcile, comments, comment, list, show, state, place, idea, doc-triage, request, edit, close, reopen, supersede, class, decision, mail, verdict, judge, amend-call, release-deferred, outside-work, export or import"
 
 // errHelp is what parseFlags answers for a `--help`. A face's flags are the layer-1
 // surface (docs/reference/tillr-distribution.md, "Documentation split"), so a help request is an answer

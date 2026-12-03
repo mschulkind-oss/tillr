@@ -1,9 +1,18 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"flag"
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -109,4 +118,308 @@ func commentsFace(args []string) int {
 		fmt.Println(id)
 	}
 	return 0
+}
+
+type commentBatchEntry struct {
+	Doc      string `json:"doc"`
+	Question string `json:"question,omitempty"`
+	Anchor   string `json:"anchor,omitempty"`
+	Body     string `json:"body"`
+}
+
+type commentShowOutput struct {
+	ItemID       string               `json:"item_id"`
+	Document     string               `json:"document"`
+	Source       string               `json:"source,omitempty"`
+	State        string               `json:"state"`
+	Title        string               `json:"title,omitempty"`
+	Comments     []item.ReviewComment `json:"comments"`
+	Delivered    bool                 `json:"delivered"`
+	LandedCommit string               `json:"landed_commit,omitempty"`
+	Replies      []json.RawMessage    `json:"replies,omitempty"`
+}
+
+func commentFace(args []string) int {
+	if len(args) > 0 && args[0] == "show" {
+		return commentShowFace(args[1:])
+	}
+	fs := newFlagSet("comment")
+	path := fs.String("store", "", "the store to write")
+	root := fs.String("root", ".", "the repository root")
+	doc := fs.String("doc", "", "the repository-relative document")
+	question := fs.String("question", "", "optional open question ID (e.g. OQ-1)")
+	anchor := fs.String("anchor", "", "optional quoted anchor text in the document")
+	body := fs.String("body", "", "the comment or ruling body")
+	batch := fs.String("batch", "", "NDJSON file path or - for stdin with {doc, question?, anchor?, body} lines")
+	wait := fs.Bool("wait", false, "wait for settlement/delivery and print the reply summary")
+	timeout := fs.Duration("timeout", 5*time.Minute, "wait timeout when --wait is set")
+	now := fs.String("now", "", "the injected clock, RFC 3339")
+	if err := parseFlags(fs, args); err != nil {
+		return fail(err)
+	}
+	if fs.NArg() != 0 {
+		return fail(item.Usagef("comment takes flags or `show <item-id>`; unexpected arguments"))
+	}
+	if *path == "" {
+		*path = filepath.Join(*root, ".tillr", "state.db")
+	}
+	at := time.Now().UTC()
+	if *now != "" {
+		var err error
+		at, err = time.Parse(time.RFC3339, *now)
+		if err != nil {
+			return fail(item.Usagef("--now: %v", err))
+		}
+	}
+
+	var entries []commentBatchEntry
+	if *batch != "" {
+		if *doc != "" || *question != "" || *anchor != "" || *body != "" {
+			return fail(item.Usagef("--batch cannot be combined with --doc, --question, --anchor, or --body"))
+		}
+		var data []byte
+		var err error
+		if *batch == "-" {
+			data, err = io.ReadAll(io.LimitReader(os.Stdin, 8<<20))
+		} else {
+			data, err = os.ReadFile(*batch)
+		}
+		if err != nil {
+			return fail(item.Usagef("reading --batch: %v", err))
+		}
+		scanner := bufio.NewScanner(bytes.NewReader(data))
+		scanner.Buffer(make([]byte, 4096), 8<<20)
+		lineNo := 0
+		for scanner.Scan() {
+			lineNo++
+			line := strings.TrimSpace(scanner.Text())
+			if line == "" {
+				continue
+			}
+			var e commentBatchEntry
+			if err := json.Unmarshal([]byte(line), &e); err != nil {
+				return fail(item.Usagef("--batch line %d: %v", lineNo, err))
+			}
+			if strings.TrimSpace(e.Doc) == "" || strings.TrimSpace(e.Body) == "" {
+				return fail(item.Usagef("--batch line %d: doc and body are required", lineNo))
+			}
+			entries = append(entries, e)
+		}
+		if err := scanner.Err(); err != nil {
+			return fail(item.Usagef("reading --batch: %v", err))
+		}
+		if len(entries) == 0 {
+			return fail(item.Usagef("--batch contained no entries"))
+		}
+	} else {
+		if strings.TrimSpace(*doc) == "" || strings.TrimSpace(*body) == "" {
+			return fail(item.Usagef("comment needs --doc and --body (or --batch <file-or-stdin>)"))
+		}
+		entries = []commentBatchEntry{{
+			Doc:      *doc,
+			Question: *question,
+			Anchor:   *anchor,
+			Body:     *body,
+		}}
+	}
+
+	var docOrder []string
+	byDoc := map[string][]item.ReviewComment{}
+	for idx, e := range entries {
+		d := filepath.ToSlash(filepath.Clean(strings.TrimSpace(e.Doc)))
+		if _, ok := byDoc[d]; !ok {
+			docOrder = append(docOrder, d)
+		}
+		rc := item.ReviewComment{
+			ID:            fmt.Sprintf("cli-%d-%d", at.UnixNano(), idx+1),
+			Comment:       e.Body,
+			CreatedAt:     float64(at.UnixNano()) / 1e9,
+			QuestionID:    strings.TrimSpace(e.Question),
+			SelectedText:  e.Anchor,
+			CapturedBlock: e.Anchor,
+			Reactions:     []json.RawMessage{},
+		}
+		byDoc[d] = append(byDoc[d], rc)
+	}
+
+	ctx := context.Background()
+	s, err := store.Open(ctx, *path, true)
+	if err != nil {
+		return fail(openFailure(err))
+	}
+	defer s.Close()
+
+	var createdIDs []string
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, d := range docOrder {
+			id, e := item.TakeCommentsWithSource(ctx, tx, *root, d, "cli", byDoc[d], at)
+			if e != nil {
+				return e
+			}
+			if id != "" {
+				createdIDs = append(createdIDs, id)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return fail(err)
+	}
+	if !*wait {
+		for _, id := range createdIDs {
+			fmt.Println(id)
+		}
+		return 0
+	}
+	if len(createdIDs) == 0 {
+		return 0
+	}
+
+	deadline := time.Now().Add(*timeout)
+	outputs := make([]commentShowOutput, 0, len(createdIDs))
+	for {
+		outputs = outputs[:0]
+		allDone := true
+		err = s.ReadTx(ctx, func(r *store.Reader) error {
+			for _, id := range createdIDs {
+				out, e := readCommentShowOutput(r, id)
+				if e != nil {
+					return e
+				}
+				outputs = append(outputs, out)
+				if !out.Delivered && !isTerminalCommentState(out.State) {
+					allDone = false
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return fail(err)
+		}
+		if allDone {
+			break
+		}
+		if *timeout > 0 && time.Now().After(deadline) {
+			return fail(item.Internalf("timed out waiting for comment items %s", strings.Join(createdIDs, ", ")))
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	for _, out := range outputs {
+		raw, err := json.Marshal(out)
+		if err != nil {
+			return fail(err)
+		}
+		fmt.Println(string(raw))
+	}
+	return 0
+}
+
+func isTerminalCommentState(state string) bool {
+	switch state {
+	case "landed", "closed", "resolved-elsewhere", "answered":
+		return true
+	default:
+		return false
+	}
+}
+
+func commentShowFace(args []string) int {
+	fs := newFlagSet("comment show")
+	path := fs.String("store", "", "the store to read")
+	root := fs.String("root", ".", "the repository root")
+	itemID := fs.String("item", "", "the comment item id")
+	var positionalID string
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		positionalID = args[0]
+		args = args[1:]
+	}
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			printHelp(fs)
+			return 0
+		}
+		return fail(item.Usagef("%v", err))
+	}
+	id := *itemID
+	if id == "" {
+		id = positionalID
+	}
+	if id == "" && fs.NArg() == 1 {
+		id = fs.Arg(0)
+	} else if fs.NArg() > 0 {
+		return fail(item.Usagef("comment show takes at most one positional <item-id>"))
+	}
+	if id == "" {
+		return fail(item.Usagef("comment show needs --item <id> or <item-id>"))
+	}
+	if *path == "" {
+		*path = filepath.Join(*root, ".tillr", "state.db")
+	}
+	ctx := context.Background()
+	s, err := store.OpenRead(ctx, *path)
+	if err != nil {
+		return fail(openFailure(err))
+	}
+	defer s.Close()
+
+	var out commentShowOutput
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		var e error
+		out, e = readCommentShowOutput(r, id)
+		return e
+	})
+	if err != nil {
+		return fail(err)
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		return fail(err)
+	}
+	fmt.Println(string(raw))
+	return 0
+}
+
+func readCommentShowOutput(r *store.Reader, id string) (commentShowOutput, error) {
+	batch, err := item.ReadCommentBatch(r, id)
+	if err != nil {
+		return commentShowOutput{}, err
+	}
+	if batch == nil {
+		return commentShowOutput{}, item.Usagef("comment batch not found for %s", id)
+	}
+	out := commentShowOutput{
+		ItemID:   batch.ItemID,
+		Document: batch.Document,
+		Source:   batch.Source,
+		Comments: batch.Comments,
+	}
+	if err := r.QueryRow("SELECT state, title FROM items WHERE item_id=?", id).Scan(&out.State, &out.Title); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return commentShowOutput{}, err
+	}
+	var hasDeliveries bool
+	if err := r.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='comment_deliveries')").Scan(&hasDeliveries); err != nil {
+		return commentShowOutput{}, err
+	}
+	if hasDeliveries {
+		var runID, body string
+		var written int
+		err := r.QueryRow("SELECT run_id, body, written FROM comment_deliveries WHERE item_id=? ORDER BY run_id DESC LIMIT 1", id).Scan(&runID, &body, &written)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return commentShowOutput{}, err
+		}
+		if err == nil {
+			out.Delivered = written != 0
+			for _, line := range strings.Split(body, "\n") {
+				line = strings.TrimSpace(line)
+				if line != "" {
+					out.Replies = append(out.Replies, json.RawMessage(line))
+				}
+			}
+			var hasLandings bool
+			if err := r.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='landings')").Scan(&hasLandings); err == nil && hasLandings {
+				_ = r.QueryRow("SELECT trunk_after FROM landings WHERE run_id=? ORDER BY rowid DESC LIMIT 1", runID).Scan(&out.LandedCommit)
+			}
+		}
+	}
+	return out, nil
 }

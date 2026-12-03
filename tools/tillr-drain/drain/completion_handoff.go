@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -189,12 +188,6 @@ func (l *Loop) finishRunStepHandoff(ctx context.Context, c runCompletion, result
 	}
 	if d.Action == ActionJudge && l.coordinatorOwnsJudge(p.work) {
 		return "", nil
-	}
-	if p.checksComments() && item.IsCommentItem(d.ItemID) && isDispatch(d) {
-		ready, _, err := l.checkCommentDispatch(ctx, p, at)
-		if err != nil || !ready {
-			return "", err
-		}
 	}
 	answers, counts, err := passAnswers(plans)
 	if err != nil {

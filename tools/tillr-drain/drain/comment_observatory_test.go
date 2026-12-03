@@ -4,9 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -14,110 +11,6 @@ import (
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
 )
-
-func TestReplyConfirmationFromReview(t *testing.T) {
-	f, l, _ := commentFixture(t, "")
-	ctx := context.Background()
-	calls, fail := 0, false
-	nullReview := false
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
-		if nullReview {
-			fmt.Fprint(w, "null")
-			return
-		}
-		if r.URL.Path != "/api/r/fixture/review" || r.URL.Query().Get("path") != "docs/design/example.md" {
-			t.Errorf("request %s", r.URL)
-		}
-		if fail {
-			w.WriteHeader(503)
-			return
-		}
-		fmt.Fprint(w, `{"comments":[{"id":"answered","reactions":[{"actor":"agent","kind":"addressed","answers_round":2}]},{"id":"read","reactions":[{"actor":"agent","kind":"noted","answers_round":2}]},{"id":"wrong-round","reactions":[{"actor":"agent","kind":"addressed","answers_round":1}]}]}`)
-	}))
-	defer server.Close()
-	l.cfg.VantageURL, l.cfg.VantageRepo = server.URL, "fixture"
-	body := ""
-	for _, id := range []string{"answered", "deleted", "read", "wrong-round"} {
-		raw, _ := json.Marshal(commentReply{ID: id, Round: 2, Summary: "answer"})
-		body += string(raw) + "\n"
-	}
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec("INSERT INTO comment_deliveries(run_id,item_id,document,blob_id,body,written) VALUES('r','i','docs/design/example.md','blob',?,1)", body)
-		return err
-	})
-	inbox := filepath.Join(f.root, ".vantage/inbox/i.jsonl")
-	if err := os.MkdirAll(filepath.Dir(inbox), 0755); err != nil {
-		t.Fatal(err)
-	}
-	writeForkFile(t, inbox, body)
-	if err := l.confirmCommentReplies(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if calls != 0 {
-		t.Fatal("asked server while inbox exists")
-	}
-	assertReplyState(t, f, "answered", "written")
-	if err := os.Remove(inbox); err != nil {
-		t.Fatal(err)
-	}
-	fail = true
-	if err := l.confirmCommentReplies(ctx); err != nil {
-		t.Fatal(err)
-	}
-	assertReplyState(t, f, "answered", "written")
-	fail = false
-	nullReview = true
-	if err := l.confirmCommentReplies(ctx); err != nil {
-		t.Fatal(err)
-	}
-	assertReplyState(t, f, "answered", "written")
-	nullReview = false
-	if err := l.confirmCommentReplies(ctx); err != nil {
-		t.Fatal(err)
-	}
-	assertReplyState(t, f, "answered", "delivered")
-	assertReplyState(t, f, "deleted", "dropped")
-	assertReplyState(t, f, "read", "not confirmed")
-	assertReplyState(t, f, "wrong-round", "not confirmed")
-	fail = true
-	if err := l.confirmCommentReplies(ctx); err != nil {
-		t.Fatal(err)
-	}
-	assertReplyState(t, f, "read", "not confirmed")
-}
-
-func assertReplyState(t *testing.T, f refusalLoopFixture, id, want string) {
-	t.Helper()
-	st, err := store.OpenRead(context.Background(), f.storePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	err = st.ReadTx(context.Background(), func(r *store.Reader) error {
-		var state string
-		err := r.QueryRow("SELECT state FROM comment_reply_states WHERE run_id='r' AND comment_id=?", id).Scan(&state)
-		if err == nil && state != want {
-			t.Errorf("%s: %s, want %s", id, state, want)
-		}
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestRepliesWithoutServerStayWritten(t *testing.T) {
-	f, l, _ := commentFixture(t, "")
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO comment_deliveries(run_id,item_id,document,blob_id,body,written) VALUES('r','i','docs/design/example.md','blob','{"id":"answered","round":0,"summary":"answer"}',1)`)
-		return err
-	})
-	if err := l.confirmCommentReplies(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	assertReplyState(t, f, "answered", "written")
-}
 
 func TestFirstStagingRecordsCommentArrivals(t *testing.T) {
 	f, l, _ := commentFixture(t, "")

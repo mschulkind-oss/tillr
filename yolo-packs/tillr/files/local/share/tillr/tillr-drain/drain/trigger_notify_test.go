@@ -363,12 +363,12 @@ func TestConfirmCommentRepliesDoesNotWakeTrigger(t *testing.T) {
 		woke <- nil
 	}()
 
-	if err := l.confirmCommentReplies(ctx); err != nil {
-		t.Fatalf("confirmCommentReplies: %v", err)
+	if err := l.flushCommentDeliveries(ctx); err != nil {
+		t.Fatalf("flushCommentDeliveries: %v", err)
 	}
 	select {
 	case err := <-woke:
-		t.Fatalf("confirmCommentReplies unexpectedly woke waitForTrigger (err=%v)", err)
+		t.Fatalf("flushCommentDeliveries unexpectedly woke waitForTrigger (err=%v)", err)
 	case <-time.After(150 * time.Millisecond):
 	}
 }

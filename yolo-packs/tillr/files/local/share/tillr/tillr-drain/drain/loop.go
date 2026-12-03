@@ -844,7 +844,6 @@ type Loop struct {
 		nextExpiry time.Time
 	}
 	idleState                *idlePlanState
-	nextCommentPoll          time.Time
 	hasAnswers               bool
 	pollOnly                 bool // test seam: suppress accelerators, retain store polling
 	triggerNotify            *triggerNotify
@@ -2111,31 +2110,7 @@ func (l *Loop) backOff(ctx context.Context) (bool, error) {
 	if err := l.beat(ctx, l.cfg.Now().Add(delay)); err != nil {
 		return false, err
 	}
-	if l.commentsSettings() == nil {
-		return waitFor(ctx, delay), nil
-	}
-	// Keep infrastructure retry backoff intact while review intake remains awake.
-	deadline := time.Now().Add(delay)
-	for {
-		left := time.Until(deadline)
-		if left <= 0 {
-			return true, nil
-		}
-		c := l.commentsSettings()
-		if c == nil {
-			return waitFor(ctx, left), nil
-		}
-		interval := time.Duration(c.PollSeconds) * time.Second
-		if left < interval {
-			interval = left
-		}
-		if !waitFor(ctx, interval) {
-			return false, nil
-		}
-		if err := l.intakeComments(ctx); err != nil {
-			return false, err
-		}
-	}
+	return waitFor(ctx, delay), nil
 }
 
 // planNothing is the tick's stop check: a full tick that dispatched nothing is either the
@@ -7011,10 +6986,6 @@ func (l *Loop) cachedTrunkAndGreen() (string, string, bool) {
 
 func (l *Loop) cachedWorktreeSnapshot() *worktreebudget.Snapshot {
 	return l.actors.CachedWorktreeSnapshot()
-}
-
-func (l *Loop) cachedCommentReadyMap() map[string]bool {
-	return l.actors.CachedCommentReady()
 }
 
 func (l *Loop) cachedDocPrereqs() *bgactors.DocPrereqsCache {

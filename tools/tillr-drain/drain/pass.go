@@ -1642,15 +1642,6 @@ func (s *startRefs) proved(ctx context.Context, root, mode string) (string, erro
 	return s.green, nil
 }
 
-func (p plannedApplication) checksComments() bool {
-	d := p.definition
-	if d == nil {
-		fallback := defaultDefinition() // Direct application fixtures predate definitions.
-		d = &fallback
-	}
-	return holdEnabled(*d, ReasonVantageUnavailable)
-}
-
 // currentDefinition refuses a stale application before it claims a run or records
 // a hold. The pass reads the declaration once; applications revalidate it in their
 // write transaction alongside the item's other input versions.
@@ -3957,40 +3948,6 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 			l.reportf("loop: end terminal item run: %s\n", line)
 		}
 	}
-	var commentReady map[string]bool
-	if purePass {
-		commentReady = l.cachedCommentReadyMap()
-	} else {
-		// Resolve batches that disappeared before applying this snapshot. Closing a
-		// comment item changes dispatch eligibility for its document's build items,
-		// so take a fresh snapshot in this same pass, not at the next wake.
-		commentReady = map[string]bool{}
-		for {
-			closedBatch := false
-			for _, p := range plans {
-				d := p.decision
-				if !p.checksComments() || !item.IsCommentItem(d.ItemID) || l.planStillActive(p) ||
-					(d.Action != ActionDispatch && d.Action != ActionRetry && d.Action != ActionHold) {
-					continue
-				}
-				endCheckComment := l.startPassPhase("check_comment_dispatch")
-				ready, closed, checkErr := l.checkCommentDispatch(ctx, p, at)
-				endCheckComment()
-				if checkErr != nil {
-					return "", checkErr
-				}
-				commentReady[d.ItemID] = ready
-				closedBatch = closedBatch || closed
-			}
-			if !closedBatch {
-				break
-			}
-			plans, leases, err = plan(ctx, at, &timing.TickID)
-			if err != nil {
-				return "", err
-			}
-		}
-	}
 	answers, counts, err := passAnswers(plans)
 	if err != nil {
 		return "", err
@@ -4080,36 +4037,6 @@ plans:
 			// The completion owns the next decision for this item. This snapshot
 			// has nothing to decline: even a sent completion may still be queued.
 			continue
-		}
-		if p.checksComments() && item.IsCommentItem(d.ItemID) && (isDispatch(d) || d.Action == ActionHold) {
-			if !commentReady[d.ItemID] {
-				if base, _, err := l.commentServer(); err == nil && base == "" {
-					commentReady[d.ItemID] = true
-				}
-			}
-			if !commentReady[d.ItemID] {
-				if isDispatch(d) {
-					if err := l.timePassPhase("apply_plans", func() error {
-						return l.recordDispatchDecline(ctx, d, at, "the Vantage comment is not ready", "Vantage to make the comment available")
-					}); err != nil {
-						if !stoppedByOperator(ctx, err) && ctx.Err() == nil && !isStoreReadFailure(err) && l.cfg.Store != "" {
-							if holdErr := l.holdItemFault(ctx, Candidate{ItemID: d.ItemID, LaneID: d.LaneID}, ReasonSettleFailed, "record dispatch decline: "+err.Error()); holdErr == nil {
-								d.Action = ActionHold
-								d.Reason = ReasonSettleFailed
-								plans[i].decision = d
-								holds = append(holds, d)
-								continue
-							}
-						}
-						return "", err
-					}
-				}
-				d.Action = ActionHold
-				d.Reason = ReasonVantageUnavailable
-				plans[i].decision = d
-				holds = append(holds, d)
-				continue
-			}
 		}
 		if d.Action == ActionHold {
 			if err := l.releasePathHeldCandidate(ctx, p); err != nil {

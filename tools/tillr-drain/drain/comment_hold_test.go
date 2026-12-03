@@ -89,7 +89,7 @@ func (s *commentReleaseStager) Stage(_ context.Context, spec StageSpec) error {
 }
 
 func TestCommentClosureReleasesBuildInSamePass(t *testing.T) {
-	for _, mode := range []string{"resolved", "deleted", "owner-closed", "landed", "resolved-elsewhere", "answered"} {
+	for _, mode := range []string{"owner-closed", "landed", "resolved-elsewhere", "answered"} {
 		t.Run(mode, func(t *testing.T) {
 			f, l, _ := commentFixture(t, "")
 			comments := []item.ReviewComment{{ID: "a", Comment: "Why?", CreatedAt: 1}}
@@ -103,10 +103,6 @@ func TestCommentClosureReleasesBuildInSamePass(t *testing.T) {
 				return err
 			})
 			switch mode {
-			case "resolved":
-				comments[0].Resolved = true
-			case "deleted":
-				comments = nil
 			case "landed", "resolved-elsewhere":
 				fixtureWrite(t, f, func(tx *store.Tx) error {
 					_, err := tx.Exec("UPDATE items SET state=? WHERE item_id=?", mode, id)

@@ -55,8 +55,16 @@ func requestFace(args []string) (record.Envelope, int) {
 	due := fs.String("due", "", "due instant (RFC 3339 / ISO-8601 or relative +duration such as +7d)")
 	every := fs.String("every", "", "recurrence interval (e.g. 7d, 36h)")
 	now := fs.String("now", "", "injected RFC 3339 clock")
+	var questionSet bool
+	fs.Func("question", "not supported here; use `tillr item comment`", func(string) error {
+		questionSet = true
+		return nil
+	})
 	if err := parseFlags(fs, args); err != nil {
 		return record.Envelope{}, fail(err)
+	}
+	if questionSet {
+		return record.Envelope{}, fail(item.Usagef("tillr item request does not accept --question; use `tillr item comment` to relay owner comments or question rulings"))
 	}
 	byExplicit := false
 	fs.Visit(func(fl *flag.Flag) {
