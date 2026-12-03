@@ -6,7 +6,7 @@ updated: 2026-12-03
 planning-actions: none
 depends-on:
   - tillr-item-checklists.md
-summary: "Five-task implementation plan (ic1–ic5) for docs/design/tillr-item-checklists.md: ic1 (ba9b8cd4, tools/tillr-item loader, provenance table, 4+8+4 budget, numeric c<N> ordering, CLI/apply/show, and fail-closed amendment guard) and ic2 (08eb9f5b, tools/gate/workflows.go checklist validation) are built on main; remaining tasks ic3 (tools/tillr-drain and tools/tillr-view natural c<N> ordering and end-to-end verify refusal test), ic4 (worker OutsideWorkEntry checklists wiring), and ic5 (finalize permanent Option A criterion-checklist lock in amendment.go per pruned OQ-IC1) wait on zero open questions."
+summary: "Five-task implementation plan (ic1–ic5) for docs/design/tillr-item-checklists.md: ic1 (ba9b8cd4, tools/tillr-item loader, provenance table, 4+8+4 budget, numeric c<N> ordering, CLI/apply/show, and fail-closed amendment guard), ic2 (08eb9f5b, tools/gate/workflows.go checklist validation), and ic5 (3841c332, permanent Option A criterion-checklist lock wording and replace/move/keep tests in amendment.go/checklist_test.go per pruned OQ-IC1) are built on main; remaining tasks ic3 (tools/tillr-drain and tools/tillr-view natural c<N> ordering and end-to-end verify refusal test) and ic4 (worker OutsideWorkEntry checklists wiring) wait on zero open questions."
 vantage:
   status-chip: true
 ---
@@ -14,10 +14,10 @@ vantage:
 # An item names a tracked checklist, and each required step becomes a criterion at filing — implementation plan
 
 **Design:** [`tillr-item-checklists.md`](./tillr-item-checklists.md)
-**Design stamped at:** `2b15704c09d2245db3fa18cde14099ddda8854f3`
-**Tree surveyed at:** `49e90632` (2026-12-03)
+**Design stamped at:** `1ee3fd3997ab1090bbef1ca23e9df60290db130c`
+**Tree surveyed at:** `3ae136d2` (2026-12-03)
 
-**Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`ic1` through `ic5`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-IC1`](./tillr-item-checklists.md#D-IC1)–[`D-IC5`](./tillr-item-checklists.md#D-IC5) plus [`OQ-IC1`](./tillr-item-checklists.md#OQ-IC1) Option A, pruned under the open-question gate on 2026-12-02) translating [Section 6 of the parent design](./tillr-item-checklists.md#6-verification-named-tests-and-build-slices). Tasks `ic1` (`ba9b8cd4`) and `ic2` (`08eb9f5b`) are built on `main`; remaining tasks `ic3`, `ic4`, and `ic5` wait on zero open questions (`Waits on questions: none`).
+**Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`ic1` through `ic5`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-IC1`](./tillr-item-checklists.md#D-IC1)–[`D-IC5`](./tillr-item-checklists.md#D-IC5) plus [`OQ-IC1`](./tillr-item-checklists.md#OQ-IC1) Option A, pruned under the open-question gate on 2026-12-02) translating [Section 6 of the parent design](./tillr-item-checklists.md#6-verification-named-tests-and-build-slices). Tasks `ic1` (`ba9b8cd4`), `ic2` (`08eb9f5b`), and `ic5` (`3841c332`) are built on `main`; remaining tasks `ic3` and `ic4` wait on zero open questions (`Waits on questions: none`).
 
 Sequential `After:` edges (`ic1 -> ic2`, `ic1 -> ic3 -> ic4`, and `ic1 -> ic5`) keep each landing small ([Landing Principle 15](./landing-principles.md#15-land-the-smallest-functional-change)) and avoid concurrent-lane collisions across `tools/tillr-item/`, `tools/gate/`, `tools/tillr-drain/`, `tools/tillr-view/`, and `tools/tillr-run/`.
 
