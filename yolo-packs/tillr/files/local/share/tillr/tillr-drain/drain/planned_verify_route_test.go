@@ -210,14 +210,18 @@ func TestPlannedVerifyReturnsThenHoldsForRepeatedFinding(t *testing.T) {
 			t.Errorf("design conflicts: %d, want zero", n)
 		}
 		holds, err := ReadItemFaults(r)
-		if err == nil && holds["item-a"].Reason != reasonVerifyTriage {
-			t.Errorf("expected verifier triage hold, got %+v", holds["item-a"])
+		if err == nil && len(holds) != 0 {
+			t.Errorf("expected no operator ItemFault, got %+v", holds["item-a"])
+		}
+		pending, perr := readPendingVerifyRepeatedUnfixedForItems(r, []string{"item-a"})
+		if perr != nil || pending["item-a"].RepeatedFinding == "" {
+			t.Errorf("expected Signal A escalation, got %+v (err=%v)", pending["item-a"], perr)
 		}
 		return err
 	})
 	for _, p := range mustPlan(t, l) {
-		if p.decision.ItemID == "item-a" && p.decision.Action == ActionDispatch {
-			t.Fatalf("triaged item dispatched %s again", p.decision.Seat)
+		if p.decision.ItemID == "item-a" && (p.decision.Seat != "design" || p.decision.Reason != ReasonVerifyRepeatedUnfixed) {
+			t.Fatalf("escalated item decision = %+v, want design / %s", p.decision, ReasonVerifyRepeatedUnfixed)
 		}
 	}
 	if steps.plans != 1 || steps.works != 2 || steps.gates != 0 {

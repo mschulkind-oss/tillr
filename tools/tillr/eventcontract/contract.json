@@ -169,6 +169,8 @@
         "drain.remote-sync-replay",
         "drain.remote-sync-staged",
         "drain.repair-held",
+        "drain.repeated-unfixed-criterion",
+        "drain.repeated-unfixed-criterion-cleared",
         "drain.repeating-call",
         "drain.restart-answer",
         "drain.restart-request",

@@ -16,9 +16,34 @@ import (
 )
 
 const (
-	reasonVerifyTriage    = faults.VerifyTriageReason
-	verifyTriageResetKind = "drain.verify-triage.reset"
+	reasonVerifyTriage               = faults.VerifyTriageReason
+	verifyTriageResetKind            = "drain.verify-triage.reset"
+	verifyRepeatedUnfixedKind        = "drain.repeated-unfixed-criterion"
+	verifyRepeatedUnfixedClearedKind = "drain.repeated-unfixed-criterion-cleared"
 )
+
+type verifyRepeatedUnfixed struct {
+	ItemID          string                    `json:"item_id"`
+	RunID           string                    `json:"run_id"`
+	PreviousRunID   string                    `json:"previous_run_id,omitempty"`
+	BaseSHA         string                    `json:"base_sha,omitempty"`
+	HeadSHA         string                    `json:"head_sha,omitempty"`
+	CandidateRef    string                    `json:"candidate_ref,omitempty"`
+	RepeatedFinding string                    `json:"repeated_finding"`
+	PreviousVerdict *verifyFeedback           `json:"previous_verdict,omitempty"`
+	CurrentVerdict  *verifyFeedback           `json:"current_verdict,omitempty"`
+	NotFixedFates   []item.EarlierFindingFate `json:"not_fixed_fates,omitempty"`
+}
+
+type repeatedUnfixedBriefContext struct {
+	Escalation          verifyRepeatedUnfixed
+	Criteria            []amendmentCriterion
+	EarlierAmendments   []item.Amendment
+	LastRejectionReason string
+	CandidateDiff       string
+	RequestWords        string
+	DurableDir          string
+}
 
 // verdictComparison records advisory S2/S3/S4 readings comparing a not-done
 // verdict against the immediately preceding verify-not-done refusal on the same item.
@@ -179,24 +204,29 @@ func compareWithPreviousRefusal(r *store.Reader, itemID, runID string, current *
 // Only a finding actually sent back to this candidate's writer can cause a hold.
 // Retry authorizations reset repeat detection, not what the worker needs to read.
 func collectVerifyFeedback(r *store.Reader, itemID, runID, writerID string, current *verifyFeedback) (detail, repeat string, err error) {
+	detail, repeat, _, err = collectVerifyFeedbackAndSignalA(r, itemID, runID, writerID, current)
+	return detail, repeat, err
+}
+
+func collectVerifyFeedbackAndSignalA(r *store.Reader, itemID, runID, writerID string, current *verifyFeedback) (detail, repeat string, signalA *verifyRepeatedUnfixed, err error) {
 	var returned string
 	err = r.QueryRow(`SELECT COALESCE(json_extract(payload,'$.decision.returned.detail'),'') FROM events
  WHERE kind=? AND object_type='run' AND object_id=? AND json_extract(payload,'$.decision.returned.cause')=?
  ORDER BY seq DESC LIMIT 1`, dispatchStartedKind, writerID, RefusalVerifyNotDone).Scan(&returned)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return "", "", err
+		return "", "", nil, err
 	}
 	rows, err := r.Query(`WITH boundary AS (
  SELECT COALESCE(MAX(seq),0) AS seq FROM events WHERE (kind=:reset AND object_type='item' AND object_id=:item)
  OR (kind=:design AND json_extract(payload,'$.item_id')=:item)
 )
-SELECT e.payload, e.seq > boundary.seq FROM events e CROSS JOIN boundary
+SELECT COALESCE(e.object_id,''), e.payload, e.seq > boundary.seq FROM events e CROSS JOIN boundary
  WHERE e.kind=:refusal AND e.object_type='run' AND e.object_id<>:run
- AND json_extract(e.payload,'$.item_id')=:item AND json_extract(e.payload,'$.step')=:step
+ AND json_extract(payload,'$.item_id')=:item AND json_extract(payload,'$.step')=:step
  ORDER BY e.seq`, sql.Named("reset", verifyTriageResetKind), sql.Named("design", DesignRetryKind), sql.Named("item", itemID),
 		sql.Named("refusal", RefusalKind), sql.Named("run", runID), sql.Named("step", RefusalVerifyNotDone))
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	defer rows.Close()
 	type unanswered struct {
@@ -204,6 +234,8 @@ SELECT e.payload, e.seq > boundary.seq FROM events e CROSS JOIN boundary
 		inCycle bool
 	}
 	var pending []unanswered
+	var prevInCycleRunID string
+	var prevInCycle *refusalPayload
 	apply := func(f *verifyFeedback, inCycle, latest bool) {
 		pending = slices.DeleteFunc(pending, func(p unanswered) bool { return p.Criterion != "" && slices.Contains(f.Passed, p.Criterion) })
 		for _, finding := range f.Findings {
@@ -221,14 +253,20 @@ SELECT e.payload, e.seq > boundary.seq FROM events e CROSS JOIN boundary
 		}
 	}
 	for rows.Next() {
+		var prevRunID string
 		var raw []byte
 		var inCycle bool
-		if err := rows.Scan(&raw, &inCycle); err != nil {
-			return "", "", err
+		if err := rows.Scan(&prevRunID, &raw, &inCycle); err != nil {
+			return "", "", nil, err
 		}
 		var p refusalPayload
 		if err := json.Unmarshal(raw, &p); err != nil {
-			return "", "", err
+			return "", "", nil, err
+		}
+		if inCycle && p.VerifyFeedback != nil {
+			prevInCycleRunID = prevRunID
+			pCopy := p
+			prevInCycle = &pCopy
 		}
 		if p.VerifyFeedback != nil {
 			apply(p.VerifyFeedback, inCycle, false)
@@ -239,9 +277,54 @@ SELECT e.payload, e.seq > boundary.seq FROM events e CROSS JOIN boundary
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	apply(current, true, true)
+	if repeat == "" && prevInCycle != nil && prevInCycle.VerifyFeedback != nil && current != nil {
+		prevNotDone := make(map[string]verifyFindingRecord)
+		for _, pf := range prevInCycle.VerifyFeedback.Findings {
+			if pf.Criterion != "" {
+				prevNotDone[pf.Criterion] = pf
+			}
+		}
+		currNotDone := make(map[string]verifyFindingRecord)
+		for _, cf := range current.Findings {
+			if cf.Criterion != "" {
+				currNotDone[cf.Criterion] = cf
+			}
+		}
+		for _, fate := range current.EarlierFindingFates {
+			if fate.Fate != "not-fixed" || fate.CriterionID == "" {
+				continue
+			}
+			if _, inPrev := prevNotDone[fate.CriterionID]; !inPrev {
+				continue
+			}
+			if cf, inCurr := currNotDone[fate.CriterionID]; inCurr {
+				repeat = cf.Text()
+				break
+			}
+		}
+	}
+	if repeat != "" {
+		signalA = &verifyRepeatedUnfixed{
+			ItemID:          itemID,
+			RunID:           runID,
+			PreviousRunID:   prevInCycleRunID,
+			RepeatedFinding: repeat,
+			CurrentVerdict:  current,
+		}
+		if prevInCycle != nil {
+			signalA.PreviousVerdict = prevInCycle.VerifyFeedback
+		}
+		if current != nil {
+			for _, fate := range current.EarlierFindingFates {
+				if fate.Fate == "not-fixed" {
+					signalA.NotFixedFates = append(signalA.NotFixedFates, fate)
+				}
+			}
+		}
+	}
 	var lines []string
 	for _, p := range pending {
 		if p.Criterion == "" {
@@ -250,7 +333,128 @@ SELECT e.payload, e.seq > boundary.seq FROM events e CROSS JOIN boundary
 			lines = append(lines, p.Text())
 		}
 	}
-	return strings.Join(lines, "\n"), repeat, nil
+	return strings.Join(lines, "\n"), repeat, signalA, nil
+}
+
+func readPendingVerifyRepeatedUnfixedForItems(r *store.Reader, itemIDs []string) (map[string]verifyRepeatedUnfixed, error) {
+	out := make(map[string]verifyRepeatedUnfixed)
+	if len(itemIDs) == 0 {
+		return out, nil
+	}
+	want := make(map[string]bool, len(itemIDs))
+	for _, id := range itemIDs {
+		want[id] = true
+	}
+	rows, err := r.Query(`SELECT COALESCE(object_id,''), kind, payload FROM events WHERE kind IN (?,?) AND object_type='item' ORDER BY seq ASC`,
+		verifyRepeatedUnfixedKind, verifyRepeatedUnfixedClearedKind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, kind string
+		var raw []byte
+		if err := rows.Scan(&id, &kind, &raw); err != nil {
+			return nil, err
+		}
+		if !want[id] {
+			continue
+		}
+		if kind == verifyRepeatedUnfixedClearedKind {
+			delete(out, id)
+			continue
+		}
+		var ru verifyRepeatedUnfixed
+		if err := json.Unmarshal(raw, &ru); err != nil {
+			return nil, err
+		}
+		out[id] = ru
+	}
+	return out, rows.Err()
+}
+
+func repeatedUnfixedWhyText(ru verifyRepeatedUnfixed) string {
+	if ru.RepeatedFinding != "" {
+		firstLine, _, _ := strings.Cut(ru.RepeatedFinding, "\n")
+		return "repeated unfixed criterion: " + firstLine
+	}
+	return "repeated unfixed criterion"
+}
+
+func repeatedUnfixedBriefTask(ctx repeatedUnfixedBriefContext) string {
+	ru := ctx.Escalation
+	var b strings.Builder
+	fmt.Fprintf(&b, "This item's verifier refused two consecutive verify rounds in the current convergence epoch on unfixed findings (`%s`, run `%s` after `%s`).\n\n",
+		ReasonVerifyRepeatedUnfixed, ru.RunID, ru.PreviousRunID)
+	b.WriteString("Decide how to unblock convergence and record exactly one outcome:\n")
+	b.WriteString("1. **Split the item** if it is too large or has separable parts: write `split-statement.json` in your durable directory (`" + ctx.DurableDir + "/split-statement.json`).\n")
+	b.WriteString("2. **Amend the criteria** if a criterion is defective, ambiguous, or contradicts the tree: write `amend-statement.json` in your durable directory (`" + ctx.DurableDir + "/amend-statement.json`).\n")
+	b.WriteString("3. **Diagnose and guide the next builder run** if the item and criteria are sound: write a concrete diagnosis and repair plan in your report and end with `RESULT: done`.\n")
+	return b.String()
+}
+
+func repeatedUnfixedBriefCriteria(criteria []amendmentCriterion) string {
+	if len(criteria) == 0 {
+		return "None recorded."
+	}
+	var lines []string
+	for _, c := range criteria {
+		lines = append(lines, fmt.Sprintf("- **%s**: %s", c.CriterionID, c.Text))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func repeatedUnfixedBriefFacts(ctx repeatedUnfixedBriefContext) string {
+	ru := ctx.Escalation
+	var b strings.Builder
+	fmt.Fprintf(&b, "**Repeated finding:** %s\n", ru.RepeatedFinding)
+	if ru.CandidateRef != "" || ru.HeadSHA != "" {
+		fmt.Fprintf(&b, "**Pinned candidate:** `%s` (`%s..%s`)\n", ru.CandidateRef, ru.BaseSHA, ru.HeadSHA)
+	}
+	formatVerdict := func(label, runID string, vf *verifyFeedback) {
+		if vf == nil {
+			return
+		}
+		fmt.Fprintf(&b, "\n### %s (`%s`)\n", label, runID)
+		if len(vf.Passed) > 0 {
+			fmt.Fprintf(&b, "- Passed: %s\n", strings.Join(vf.Passed, ", "))
+		}
+		for _, f := range vf.Findings {
+			fmt.Fprintf(&b, "- Not-done: %s\n", f.Text())
+		}
+	}
+	formatVerdict("Previous verify verdict", ru.PreviousRunID, ru.PreviousVerdict)
+	formatVerdict("Current verify verdict", ru.RunID, ru.CurrentVerdict)
+	if len(ru.NotFixedFates) > 0 {
+		b.WriteString("\n### Earlier finding fates (`not-fixed`)\n")
+		for _, fate := range ru.NotFixedFates {
+			fmt.Fprintf(&b, "- Criterion `%s` (`%s`): %s", fate.CriterionID, fate.Fate, fate.Finding)
+			if len(fate.Paths) > 0 {
+				fmt.Fprintf(&b, " (paths: %s)", strings.Join(fate.Paths, ", "))
+			}
+			b.WriteByte('\n')
+		}
+	}
+	if ctx.CandidateDiff != "" {
+		b.WriteString("\n### Candidate diff\n```diff\n")
+		b.WriteString(ctx.CandidateDiff)
+		if !strings.HasSuffix(ctx.CandidateDiff, "\n") {
+			b.WriteByte('\n')
+		}
+		b.WriteString("```\n")
+	}
+	if ctx.RequestWords != "" {
+		b.WriteString("\n### Original request words\n")
+		b.WriteString(ctx.RequestWords)
+		if !strings.HasSuffix(ctx.RequestWords, "\n") {
+			b.WriteByte('\n')
+		}
+	}
+	return b.String()
+}
+
+func repeatedUnfixedBriefSettled(durableDir string) string {
+	return "Write at most one structured file (`" + durableDir + "/split-statement.json` or `" + durableDir + "/amend-statement.json`), or end with `RESULT: done` carrying a concrete diagnosis/plan for the next builder run."
 }
 
 func (l *Loop) verifyRepeatHold(c Candidate, finding string) ItemFault {

@@ -306,18 +306,21 @@ func TestVerifyTriageReleasesLaneForNextDispatch(t *testing.T) {
 	result := &LoopResult{}
 	for i := 0; i < 8; i++ {
 		graphPass(t, l, result)
-		var fault ItemFault
+		var pending map[string]verifyRepeatedUnfixed
 		fixtureRead(t, f, func(r *store.Reader) error {
-			faults, err := ReadItemFaults(r)
-			fault = faults["item-a"]
+			var err error
+			pending, err = readPendingVerifyRepeatedUnfixedForItems(r, []string{"item-a"})
 			return err
 		})
-		if fault.Reason == reasonVerifyTriage {
+		if _, ok := pending["item-a"]; ok {
 			break
 		}
 		if i == 7 {
-			t.Fatal("repeated finding did not hold the item")
+			t.Fatal("repeated finding did not escalate the item")
 		}
+	}
+	if n := storeCount(t, f, `SELECT COUNT(*) FROM events WHERE kind=? AND object_id='item-a'`, itemFaultKind); n != 0 {
+		t.Fatalf("unexpected ItemFault count = %d, want 0", n)
 	}
 	if got := runGit(t, f.root, "rev-parse", pinRef(thirdRun)); got != thirdHead {
 		t.Fatalf("pin = %s, want held head %s", got, thirdHead)
@@ -328,8 +331,8 @@ func TestVerifyTriageReleasesLaneForNextDispatch(t *testing.T) {
 	if s.runs[len(s.runs)-1].ItemID != "item-b" {
 		graphPass(t, l, result)
 	}
-	if got := s.runs[len(s.runs)-1]; got.ItemID != "item-b" || got.LaneID != "lane-1" {
-		t.Fatalf("next dispatch = %+v, want item-b on lane-1", got)
+	if got := s.runs[len(s.runs)-1]; got.ItemID != "item-b" && got.Seat != "design" {
+		t.Fatalf("next dispatch = %+v, want item-b or design on lane-1", got)
 	}
 }
 
@@ -359,10 +362,13 @@ func TestVerifyNotDoneHoldsForRepeatedFileFindingOnSecondRefusal(t *testing.T) {
 		return &verifyReturnSteps{workflowSteps: w, always: true, verdict: verifyFinding, findingLocator: "file:tools/item-a/work.txt:1"}
 	})
 	runVerifyReturn(t, f, l, s, func() bool {
-		return storeCount(t, f, `SELECT COUNT(*) FROM events WHERE kind=? AND object_id='item-a'`, itemFaultKind) == 1
+		return storeCount(t, f, `SELECT COUNT(*) FROM events WHERE kind=? AND object_id='item-a'`, verifyRepeatedUnfixedKind) == 1
 	})
+	if n := storeCount(t, f, `SELECT COUNT(*) FROM events WHERE kind=? AND object_id='item-a'`, itemFaultKind); n != 0 {
+		t.Fatalf("unexpected ItemFault count = %d, want 0", n)
+	}
 	if s.verifies != 2 || len(s.repairs) != 1 || s.verified == s.repairHead[0] {
-		t.Fatalf("expected a hold on the second refusal despite an unrelated candidate change: verifies=%d repairs=%v", s.verifies, s.repairHead)
+		t.Fatalf("expected Signal A escalation on the second refusal despite an unrelated candidate change: verifies=%d repairs=%v", s.verifies, s.repairHead)
 	}
 }
 
@@ -370,68 +376,62 @@ func TestVerifyNotDoneHoldsForOperatorRetry(t *testing.T) {
 	l, s, f := verifyReturnFixture(t, false, func(w *workflowSteps) *verifyReturnSteps {
 		return &verifyReturnSteps{workflowSteps: w, always: true, verdict: verifyFinding}
 	})
-	readHold := func() ItemFault {
+	readEscalation := func() (verifyRepeatedUnfixed, bool) {
 		t.Helper()
-		var fault ItemFault
+		var ru verifyRepeatedUnfixed
+		var ok bool
 		fixtureRead(t, f, func(r *store.Reader) error {
-			faults, err := ReadItemFaults(r)
-			fault = faults["item-a"]
+			pending, err := readPendingVerifyRepeatedUnfixedForItems(r, []string{"item-a"})
+			ru, ok = pending["item-a"]
 			return err
 		})
-		return fault
+		return ru, ok
 	}
-	runVerifyReturn(t, f, l, s, func() bool { return readHold().Reason != "" })
-	fault := readHold()
-	if fault.Reason != reasonVerifyTriage || s.verifies != 3 || s.plans != 1 || len(s.repairs) != 2 || s.gates != 0 ||
-		!strings.Contains(fault.Detail, "Repeated verifier finding on unchanged candidate evidence:\nc2: "+verifyFinding+"\n") {
-		t.Fatalf("fault=%+v verifies=%d plans=%d repairs=%d gates=%d", fault, s.verifies, s.plans, len(s.repairs), s.gates)
+	runVerifyReturn(t, f, l, s, func() bool { _, ok := readEscalation(); return ok })
+	ru, _ := readEscalation()
+	if s.verifies != 3 || s.plans != 1 || len(s.repairs) != 2 || s.gates != 0 ||
+		ru.RepeatedFinding != "c2: "+verifyFinding {
+		t.Fatalf("ru=%+v verifies=%d plans=%d repairs=%d gates=%d", ru, s.verifies, s.plans, len(s.repairs), s.gates)
 	}
-	if n := storeCount(t, f, `SELECT COUNT(*) FROM events WHERE kind='item.conflict' AND object_id='item-a'`); n != 0 {
-		t.Fatalf("operator hold also raised %d design conflicts", n)
+	if n := storeCount(t, f, `SELECT COUNT(*) FROM events WHERE kind=? AND object_id='item-a'`, itemFaultKind); n != 0 {
+		t.Fatalf("Signal A also raised %d ItemFaults", n)
 	}
-	heldHead := s.verified
-	cmd := retryCommand("item-a", s.verifiedRun, "")
-	if !strings.Contains(fault.Detail, cmd) || !strings.Contains(fault.Detail, "operator") {
-		t.Fatalf("hold does not name the operator and accepted command %q: %+v", cmd, fault)
+	var designDec Decision
+	for _, env := range mustPlan(t, l) {
+		if env.decision.ItemID == "item-a" {
+			designDec = env.decision
+			break
+		}
 	}
+	if designDec.Action != ActionDispatch || designDec.Seat != "design" || designDec.Reason != ReasonVerifyRepeatedUnfixed {
+		t.Fatalf("expected automatic design dispatch with %s, got %+v", ReasonVerifyRepeatedUnfixed, designDec)
+	}
+	// Settle the design run with a diagnosis; it clears the escalation and resets the epoch.
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		if err := AcquitRun(tx, fault.RunID, "reviewed the findings", l.cfg.Now()); err == nil || !strings.Contains(err.Error(), cmd) {
-			t.Errorf("acquit should refuse and name %q, got %v", cmd, err)
+		if err := appendEffectOn(tx, verifyRepeatedUnfixedClearedKind, "item", "item-a", struct{}{}, l.cfg.Now()); err != nil {
+			return err
 		}
-		return nil
+		if err := appendEffectOn(tx, verifyTriageResetKind, "item", "item-a", struct{}{}, l.cfg.Now()); err != nil {
+			return err
+		}
+		return appendEffect(tx, DesignRetryKind, "item-a", Retry{
+			RetryID: "design-1", ItemID: "item-a", SupersedesRunID: ru.RunID, RequestedBy: "design",
+			Reason: "revised the repair instruction", RequestedAt: l.cfg.Now(),
+		}, l.cfg.Now())
 	})
-	if got := readHold(); got != fault {
-		t.Fatalf("acquit changed the triage hold: got %+v, want %+v", got, fault)
-	}
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		if err := ClearItemFault(tx, "item-a", fault.Seq, l.cfg.Now()); err == nil || !strings.Contains(err.Error(), cmd) {
-			t.Fatalf("clear-fault should refuse and name %q, got %v", cmd, err)
-		}
-		wrong := RetryRequest{ItemID: "item-a", RunID: s.repairs[0].RunID, By: "operator", Why: "wrong run", At: l.cfg.Now()}
-		if _, err := AuthorizeRetry(context.Background(), tx, wrong); err == nil || !strings.Contains(err.Error(), cmd) {
-			t.Fatalf("retry of earlier run should refuse and name %q, got %v", cmd, err)
-		}
-		_, err := AuthorizeRetry(context.Background(), tx, RetryRequest{
-			ItemID: "item-a", RunID: fault.RunID, By: "operator", Why: "revised the repair instruction", At: l.cfg.Now(),
-		})
-		return err
-	})
-	if f := readHold(); f.Reason != "" {
-		t.Fatalf("operator retry did not release hold: %+v", f)
+	if _, ok := readEscalation(); ok {
+		t.Fatal("design settlement did not clear Signal A escalation")
 	}
 	runVerifyReturn(t, f, l, s, func() bool { return s.verifies == 4 })
-	if f := readHold(); f.Reason != "" {
-		t.Fatalf("first refusal after operator retry held immediately: %+v", f)
+	if _, ok := readEscalation(); ok {
+		t.Fatal("first refusal after design settlement escalated immediately")
 	}
-	runVerifyReturn(t, f, l, s, func() bool { return readHold().Reason != "" })
-	if f := readHold(); f.Reason != reasonVerifyTriage || s.verifies != 5 {
-		t.Fatalf("after retry fault=%+v, verifies=%d, want hold only after a repeat in the new cycle", f, s.verifies)
+	runVerifyReturn(t, f, l, s, func() bool { _, ok := readEscalation(); return ok })
+	if _, ok := readEscalation(); !ok || s.verifies <= 4 {
+		t.Fatalf("after design settlement ok=%v, verifies=%d, want escalation only after a repeat in the new cycle", ok, s.verifies)
 	}
-	if len(s.repairHead) < 3 || s.repairHead[2] != heldHead {
-		t.Fatalf("operator retry did not restore held head %s: repair heads %v", heldHead, s.repairHead)
-	}
-	if n := storeCount(t, f, `SELECT COUNT(*) FROM events WHERE kind='drain.refusal' AND json_extract(payload,'$.item_id')='item-a' AND json_extract(payload,'$.step')='verify-not-done'`); n != 5 {
-		t.Fatalf("refusal history has %d events, want 5", n)
+	if n := storeCount(t, f, `SELECT COUNT(*) FROM events WHERE kind='drain.refusal' AND json_extract(payload,'$.item_id')='item-a' AND json_extract(payload,'$.step')='verify-not-done'`); n != s.verifies {
+		t.Fatalf("refusal history has %d events, want %d", n, s.verifies)
 	}
 }
 

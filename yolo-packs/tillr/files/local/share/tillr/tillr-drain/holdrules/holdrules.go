@@ -68,11 +68,13 @@ var Rules = map[string]Rule{
 	"item-definition-fault":       {"needs you", "queue", "design seat; inspect the missing item body source in the hold detail and restore or name it, then tillr drain clear-fault"},
 	"stale-base":                  {"needs you", "queue", "design seat; inspect what was searched in the hold detail and update the item's base or landing, then tillr drain clear-fault"},
 	"decision-collision":          {"needs a cause", "loop", "fix the drain defect the fault names, then tillr drain clear-fault"},
-	"verify-triage":               {"needs you", "lane", "the operator addresses the repeated finding and runs the retry command in the hold detail"},
-	"adapter-refused":             {"needs you", "lane", "correct what the adapter's words name, then tillr drain clear-fault"},
-	"stage-failed":                {"waits on work", "lane", "drain; retry staging or file a deduplicated defect item"},
-	"store-read-failed":           {"waits on work", "queue", "drain; retry store read or file a deduplicated defect item"},
-	"settle-failed":               {"waits on work", "loop", "drain; recover settlement or file a deduplicated defect item"},
+	// History only: Signal A now routes repeated unfixed criteria directly to design.
+	"verify-triage":              {"waits on work", "queue", "design"},
+	"repeated-unfixed-criterion": {"waits on work", "queue", "design"},
+	"adapter-refused":            {"needs you", "lane", "correct what the adapter's words name, then tillr drain clear-fault"},
+	"stage-failed":               {"waits on work", "lane", "drain; retry staging or file a deduplicated defect item"},
+	"store-read-failed":          {"waits on work", "queue", "drain; retry store read or file a deduplicated defect item"},
+	"settle-failed":              {"waits on work", "loop", "drain; recover settlement or file a deduplicated defect item"},
 	// Every backend on the seat's list ended a session repeating one identical call (pi's
 	// loop_detected): nothing automatic is left to try.
 	"repeating-call":       {"waits on work", "lane", "drain; start a fresh session or file a deduplicated defect item"},

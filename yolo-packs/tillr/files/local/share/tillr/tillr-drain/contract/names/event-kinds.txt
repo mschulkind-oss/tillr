@@ -95,6 +95,8 @@ drain.missing-worktree-settled
 drain.no-change
 drain.no-change-closed
 drain.node-advanced
+drain.node-ending
+drain.node-exception
 drain.node-output-accepted
 drain.obstacle-hold
 drain.obstacle-hold-cleared
@@ -125,6 +127,8 @@ drain.remote-roll-pending
 drain.remote-sync-replay
 drain.remote-sync-staged
 drain.repair-held
+drain.repeated-unfixed-criterion
+drain.repeated-unfixed-criterion-cleared
 drain.repeating-call
 drain.restart-answer
 drain.restart-request

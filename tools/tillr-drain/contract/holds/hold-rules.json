@@ -684,6 +684,12 @@
     "mover": "release mode stabilization; wait for the heavy gate to turn green or disable release mode"
   },
   {
+    "reason": "repeated-unfixed-criterion",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "design"
+  },
+  {
     "reason": "repeating-call",
     "class": "waits on work",
     "where": "lane",
@@ -907,9 +913,9 @@
   },
   {
     "reason": "verify-triage",
-    "class": "needs you",
-    "where": "lane",
-    "mover": "the operator addresses the repeated finding and runs the retry command in the hold detail"
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "design"
   },
   {
     "reason": "waits on a desk",

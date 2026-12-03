@@ -418,6 +418,143 @@ func (p *planner) splitCallDecision(row itemRow, sc item.SplitCall) Decision {
 	return d
 }
 
+func (p *planner) repeatedUnfixedDecision(row itemRow, ru verifyRepeatedUnfixed) Decision {
+	d := Decision{
+		ItemID:          row.ItemID,
+		Seat:            "design",
+		Attempt:         p.nextAttempt(row.ItemID),
+		From:            "held",
+		Action:          ActionHold,
+		Reason:          ReasonVerifyRepeatedUnfixed,
+		RepeatedUnfixed: &ru,
+	}
+	switch {
+	case p.policy == nil:
+	case len(p.policy.SeatList("design")) == 0:
+	default:
+		backend := p.policy.SeatList("design")[0]
+		if !policyHasBackend(p.policy, backend) {
+			d.DeferredBy = backend
+			break
+		}
+		if !p.policy.SeatMayStart(row.ItemID, "design", backend, p.shut) {
+			d.DeferredBy = backend
+			break
+		}
+		if p.tick.MaxDispatches != nil && p.dispatched >= *p.tick.MaxDispatches {
+			break
+		}
+		if exclReason, exclDeferred := p.exclusiveStartHold(row.ItemID, row.Exclusive); exclReason != "" {
+			d.Reason, d.DeferredBy = exclReason, exclDeferred
+			break
+		}
+		if p.tick.ItemWorktrees && !p.ordinaryAgentSlotOpen(row.Express, false, "") {
+			break
+		}
+		lane, ok := p.freeLaneForItem(row.ItemID, row.Express)
+		if !ok {
+			break
+		}
+		p.assignLane(lane)
+		d.Action, d.From, d.To, d.LaneID = ActionDispatch, "queued", "running", lane
+		d.SelectSeat = true
+		d.RunRequest = p.request(row.ItemID, lane, backend)
+		stampDecisionRequest(d, d.RunRequest)
+		if p.tick.ItemWorktrees {
+			p.claimOrdinaryAgentSlot(row.Express, false, lane, d.RunRequest.RunID)
+		}
+		p.recordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
+	}
+	identifyDecision(&d)
+	return d
+}
+
+func (l *Loop) settleRepeatedUnfixedRun(ctx context.Context, decision Decision, request run.Request, record run.Record, lane, log string, at time.Time) laneOutcome {
+	if record.State != run.StateExited || record.ExitCode == nil || *record.ExitCode != 0 {
+		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "repeated-unfixed design run failed")}
+	}
+	amendRaw, splitRaw := l.readRewriteAnswerFiles(lane, request.RunID)
+	if len(splitRaw) > 0 {
+		statement, err := parseSplitStatement(splitRaw)
+		if err != nil {
+			return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "malformed split statement")}
+		}
+		s, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			return laneOutcome{err: err}
+		}
+		writeErr := s.WriteTx(ctx, func(tx *store.Tx) error {
+			if _, err := item.FileSplit(ctx, tx, request.ItemID, statement, at); err != nil {
+				return err
+			}
+			if err := appendEffectOn(tx, verifyRepeatedUnfixedClearedKind, "item", request.ItemID, struct{}{}, at); err != nil {
+				return err
+			}
+			return appendEffectOn(tx, verifyTriageResetKind, "item", request.ItemID, struct{}{}, at)
+		})
+		s.Close()
+		if writeErr != nil {
+			return laneOutcome{err: writeErr}
+		}
+		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "split statement filed")}
+	}
+	if len(amendRaw) > 0 {
+		s, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			return laneOutcome{err: err}
+		}
+		writeErr := s.WriteTx(ctx, func(tx *store.Tx) error {
+			if _, err := item.RecordAmendment(ctx, tx, item.AmendmentInput{
+				ItemID:      request.ItemID,
+				DesignRunID: request.RunID,
+				Statement:   amendRaw,
+				At:          at,
+			}); err != nil {
+				return err
+			}
+			if err := appendEffectOn(tx, verifyRepeatedUnfixedClearedKind, "item", request.ItemID, struct{}{}, at); err != nil {
+				return err
+			}
+			return appendEffectOn(tx, verifyTriageResetKind, "item", request.ItemID, struct{}{}, at)
+		})
+		s.Close()
+		if writeErr != nil {
+			return laneOutcome{err: writeErr}
+		}
+		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "amendment recorded")}
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return laneOutcome{err: err}
+	}
+	writeErr := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if err := appendEffectOn(tx, verifyRepeatedUnfixedClearedKind, "item", request.ItemID, struct{}{}, at); err != nil {
+			return err
+		}
+		if err := appendEffectOn(tx, verifyTriageResetKind, "item", request.ItemID, struct{}{}, at); err != nil {
+			return err
+		}
+		ru := decision.RepeatedUnfixed
+		refRunID := request.RunID
+		if ru != nil && ru.RunID != "" {
+			refRunID = ru.RunID
+		}
+		return appendEffect(tx, DesignRetryKind, request.ItemID, Retry{
+			RetryID:         request.RunID,
+			ItemID:          request.ItemID,
+			SupersedesRunID: refRunID,
+			RequestedBy:     "design",
+			Reason:          strings.TrimSpace(log),
+			RequestedAt:     at,
+		}, at)
+	})
+	s.Close()
+	if writeErr != nil {
+		return laneOutcome{err: writeErr}
+	}
+	return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "design diagnosis recorded")}
+}
+
 func (l *Loop) recordSplitCallRejection(ctx context.Context, itemID, designRunID, reason string) error {
 	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {

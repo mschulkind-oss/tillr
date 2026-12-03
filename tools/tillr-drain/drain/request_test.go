@@ -636,10 +636,17 @@ func TestRequestPlannedVerifyIdenticalRepeatHoldsForOwner(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		hold := holds[id]
-		if hold.Reason != reasonVerifyTriage || hold.RunID != steps.runs[len(steps.runs)-1].RunID ||
-			!strings.Contains(hold.Detail, "Repeated verifier finding on unchanged candidate evidence:\nc1: first verify finding for c1") {
-			t.Fatalf("expected operator hold naming the repeated finding and verify run, got %+v", hold)
+		if len(holds) != 0 {
+			t.Fatalf("expected no operator ItemFault, got %+v", holds)
+		}
+		pending, err := readPendingVerifyRepeatedUnfixedForItems(r, []string{id})
+		if err != nil {
+			return err
+		}
+		ru := pending[id]
+		if ru.RunID != steps.runs[len(steps.runs)-1].RunID ||
+			ru.RepeatedFinding != "c1: first verify finding for c1" {
+			t.Fatalf("expected Signal A escalation naming the repeated finding and verify run, got %+v", ru)
 		}
 		return nil
 	})

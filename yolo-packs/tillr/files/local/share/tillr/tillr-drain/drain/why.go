@@ -762,6 +762,11 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 			row.tableReason = row.Why
 			row.Mover = "design"
 		}
+		if d.Reason == ReasonVerifyRepeatedUnfixed && d.RepeatedUnfixed != nil {
+			row.Why = repeatedUnfixedWhyText(*d.RepeatedUnfixed)
+			row.tableReason = row.Why
+			row.Mover = "design"
+		}
 		if d.Reason == ReasonFilingRead || (d.Reason == ReasonRunLive && (d.FilingRead || (d.RunRequest != nil && d.RunRequest.NodeID == ReasonFilingRead))) {
 			row.Why = "being read"
 			row.tableReason = row.Why
@@ -1843,7 +1848,7 @@ func whyPresentation(d Decision) (class, where, mover string) {
 		return "needs you", where, "the owner"
 	case ReasonConflictDesign:
 		return "waits on work", where, "design"
-	case ReasonSplitCallDesign, ReasonRewriteCallDesign, ReasonLeftUndoneDesign:
+	case ReasonSplitCallDesign, ReasonRewriteCallDesign, ReasonLeftUndoneDesign, ReasonVerifyRepeatedUnfixed:
 		return "waits on work", where, "design"
 	case ReasonFilingRead:
 		return "waits on work", where, item.SeatScout

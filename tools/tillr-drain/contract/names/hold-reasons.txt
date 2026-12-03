@@ -112,6 +112,7 @@ readmission-exhausted
 ready
 red-cap
 release-mode
+repeated-unfixed-criterion
 repeating-call
 report-missing
 restaged: the earlier run's base lacked what made the item ready

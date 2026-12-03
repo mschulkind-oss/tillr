@@ -54,6 +54,8 @@ type StageSpec struct {
 	FilingReadAllowed      []string
 	LeftUndone             []item.LeftUndoneEntry
 	LeftUndoneBrief        *leftUndoneBriefContext
+	RepeatedUnfixed        *verifyRepeatedUnfixed
+	RepeatedUnfixedBrief   *repeatedUnfixedBriefContext
 	LaneID                 string
 	ItemID                 string
 	RunID                  string
@@ -169,7 +171,7 @@ type LaneStager struct {
 // a block-conflict or split-call run, a comment, an item with no design document, and a
 // document with nothing open.
 func (s *LaneStager) openQuestionsSection(ctx context.Context, recorded stagedItem, spec StageSpec) (string, error) {
-	if s.Questions == nil || recorded.DesignDoc == "" || isDesignItemStaged(recorded) || spec.BlockConflict != nil || spec.SplitCall != nil || spec.RewriteCall != nil || spec.FilingRead || item.IsCommentItem(recorded.ItemID) {
+	if s.Questions == nil || recorded.DesignDoc == "" || isDesignItemStaged(recorded) || spec.BlockConflict != nil || spec.SplitCall != nil || spec.RewriteCall != nil || spec.FilingRead || spec.RepeatedUnfixed != nil || item.IsCommentItem(recorded.ItemID) {
 		return "", nil
 	}
 	r, err := store.OpenRead(ctx, s.Store)
@@ -257,7 +259,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 	}
 	predictedAllowed := append([]string(nil), recorded.AllowedPaths...)
 	delivery := recorded.Delivery
-	if spec.BlockConflict != nil || spec.SplitCall != nil || spec.RewriteCall != nil || spec.FilingRead || len(spec.LeftUndone) > 0 || (spec.Node != nil && classificationNode(*spec.Node)) {
+	if spec.BlockConflict != nil || spec.SplitCall != nil || spec.RewriteCall != nil || spec.FilingRead || len(spec.LeftUndone) > 0 || spec.RepeatedUnfixed != nil || (spec.Node != nil && classificationNode(*spec.Node)) {
 		delivery = deliveryDecision{}
 	}
 	fork := checkoutForDelivery(s.Root, spec.LaneID, delivery)
@@ -526,6 +528,32 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 		}
 		spec.LeftUndoneBrief = &lctx
 	}
+	if spec.RepeatedUnfixed != nil {
+		if err := os.MkdirAll(durableDir, 0o755); err != nil {
+			return Externalf("creating repeated-unfixed scratch directory %s: %v", durableDir, err)
+		}
+		rctx := repeatedUnfixedBriefContext{
+			Escalation:   *spec.RepeatedUnfixed,
+			RequestWords: string(requestWords),
+			DurableDir:   durableDir,
+		}
+		if s.Store != "" {
+			if db, rerr := store.OpenRead(ctx, s.Store); rerr == nil {
+				_ = db.ReadTx(ctx, func(r *store.Reader) error {
+					rctx.Criteria, _ = readAmendmentCriteria(r, spec.ItemID)
+					rctx.EarlierAmendments, _ = item.Amendments(r, spec.ItemID)
+					return nil
+				})
+				db.Close()
+			}
+		}
+		if spec.RepeatedUnfixed.BaseSHA != "" && spec.RepeatedUnfixed.HeadSHA != "" && spec.RepeatedUnfixed.HeadSHA != spec.RepeatedUnfixed.BaseSHA && !isFork {
+			if diff, derr := s.git(ctx, target, "diff", spec.RepeatedUnfixed.BaseSHA+".."+spec.RepeatedUnfixed.HeadSHA); derr == nil {
+				rctx.CandidateDiff = diff
+			}
+		}
+		spec.RepeatedUnfixedBrief = &rctx
+	}
 	if spec.BlockConflict != nil && spec.BlockConflict.TriageVersion == "" && spec.BlockConflict.BodyRef == "" {
 		if err := os.MkdirAll(durableDir, 0o755); err != nil {
 			return Externalf("creating conflict scratch directory %s: %v", durableDir, err)
@@ -570,7 +598,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 			}
 		}
 	}
-	if requestWords != nil && spec.Conflict == nil && spec.BlockConflict == nil && spec.SplitCall == nil && spec.RewriteCall == nil && !spec.FilingRead {
+	if requestWords != nil && spec.Conflict == nil && spec.BlockConflict == nil && spec.SplitCall == nil && spec.RewriteCall == nil && !spec.FilingRead && spec.RepeatedUnfixed == nil {
 		for i := range values {
 			if values[i].Placeholder == "TASK" {
 				values[i].Text = requestTask(recorded)
@@ -727,7 +755,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 				return err
 			}
 		}
-	} else if spec.EndingCapability == run.EndingCallSuspends && !spec.Isolated && !isFork && spec.BlockConflict == nil && spec.SplitCall == nil && spec.RewriteCall == nil && !spec.FilingRead && !item.IsCommentItem(spec.ItemID) &&
+	} else if spec.EndingCapability == run.EndingCallSuspends && !spec.Isolated && !isFork && spec.BlockConflict == nil && spec.SplitCall == nil && spec.RewriteCall == nil && !spec.FilingRead && spec.RepeatedUnfixed == nil && !item.IsCommentItem(spec.ItemID) &&
 		((spec.Node == nil && (recorded.Seat == "" || recorded.Seat == "build")) ||
 			(spec.Node != nil && spec.Node.Kind == "agent" && spec.Node.Seat == "build" && spec.Node.Access == "write")) {
 		capability = run.EndingCallSuspends
@@ -951,7 +979,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 		stagedAccess = run.AccessReadOnly
 	} else if spec.Node != nil && spec.Node.Access != "" {
 		stagedAccess = spec.Node.Access
-	} else if spec.SplitCall != nil || spec.RewriteCall != nil || spec.FilingRead || stagedSeat(recorded, spec) == "triage" {
+	} else if spec.SplitCall != nil || spec.RewriteCall != nil || spec.FilingRead || spec.RepeatedUnfixed != nil || stagedSeat(recorded, spec) == "triage" {
 		stagedAccess = run.AccessReadOnly
 	}
 	files := []stagedFile{
@@ -1513,7 +1541,7 @@ func stagedSeat(recorded stagedItem, spec StageSpec) string {
 	if spec.FilingRead {
 		return item.SeatScout
 	}
-	if spec.BlockConflict != nil || spec.SplitCall != nil || spec.RewriteCall != nil || len(spec.LeftUndone) > 0 {
+	if spec.BlockConflict != nil || spec.SplitCall != nil || spec.RewriteCall != nil || len(spec.LeftUndone) > 0 || spec.RepeatedUnfixed != nil {
 		return "design"
 	}
 	if spec.Node != nil {
@@ -1654,6 +1682,14 @@ func briefValuesFor(recorded stagedItem, spec StageSpec, target, targetKind, bas
 		facts = leftUndoneBriefFacts(lctx)
 		settled = leftUndoneBriefSettled(durableDir)
 	}
+	if spec.RepeatedUnfixedBrief != nil {
+		rctx := *spec.RepeatedUnfixedBrief
+		rctx.DurableDir = durableDir
+		task = repeatedUnfixedBriefTask(rctx)
+		criteria = repeatedUnfixedBriefCriteria(rctx.Criteria)
+		facts = repeatedUnfixedBriefFacts(rctx)
+		settled = repeatedUnfixedBriefSettled(durableDir)
+	}
 	seat := stagedSeat(recorded, spec)
 	if carriesDesignDocumentRule(seat) {
 		settled += "\n\n" + DesignDocumentRule
@@ -1719,7 +1755,7 @@ func (s *LaneStager) stageEvidence(ctx context.Context, spec StageSpec, baseSHA,
 			values[i].Text = evidencebrief.RewriteVerification(values[i].Text, granted)
 		}
 	}
-	if spec.SplitCall != nil || spec.BlockConflict != nil || spec.RewriteCall != nil || spec.FilingRead || s.Root == "" {
+	if spec.SplitCall != nil || spec.BlockConflict != nil || spec.RewriteCall != nil || spec.FilingRead || spec.RepeatedUnfixed != nil || s.Root == "" {
 		return ""
 	}
 	root := ""

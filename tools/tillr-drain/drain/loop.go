@@ -2486,8 +2486,9 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			LaneID:           decision.LaneID, ItemID: request.ItemID, RunID: request.RunID,
 			Backend: request.Backend, BaseSHA: mainSHA, WorkingDir: request.WorkingDir,
 			TimeoutMS: request.TimeoutMS, BlockConflict: decision.BlockConflict, SplitCall: decision.SplitCall, RewriteCall: decision.RewriteCall, FilingRead: decision.FilingRead,
-			LeftUndone: decision.LeftUndone,
-			Returned:   decision.Returned, RepeatedCall: decision.RepeatedCall,
+			LeftUndone:      decision.LeftUndone,
+			RepeatedUnfixed: decision.RepeatedUnfixed,
+			Returned:        decision.Returned, RepeatedCall: decision.RepeatedCall,
 			RetryCandidate: decision.RetryCandidate,
 			UnreadFooter:   decision.UnreadFooter,
 			AllowsNoChange: l.allowsNoChangeDecision(decision),
@@ -3555,7 +3556,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	// pi ended the session because the model kept repeating one identical call. That
 	// conversation is not continued and the ending is not judged: the item starts again
 	// fresh, fails over, or is held for the operator (repeating_call.go).
-	if record.EndCause == run.EndRepeatingCall && !offered && decision.BlockConflict == nil && decision.DeskDocument == "" && decision.SplitCall == nil && decision.RewriteCall == nil && !decision.FilingRead {
+	if record.EndCause == run.EndRepeatingCall && !offered && decision.BlockConflict == nil && decision.DeskDocument == "" && decision.SplitCall == nil && decision.RewriteCall == nil && !decision.FilingRead && decision.RepeatedUnfixed == nil {
 		return l.settleRepeatingCall(ctx, decision, record, lane)
 	}
 	// A usage refusal says nothing about the conflict. Release it for the next
@@ -3645,6 +3646,9 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	}
 	if len(decision.LeftUndone) > 0 {
 		return l.settleLeftUndoneRun(ctx, decision, request, record, lane, log, at, result)
+	}
+	if decision.RepeatedUnfixed != nil {
+		return l.settleRepeatedUnfixedRun(ctx, decision, request, record, lane, log, at)
 	}
 	if IsTrunkFixer(request.ItemID) {
 		if resolved, err := l.resolveKeptProvedFixer(ctx, request.ItemID); err != nil {

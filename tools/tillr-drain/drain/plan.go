@@ -193,6 +193,7 @@ type Decision struct {
 	LeftUndoneWorkflow    *Workflow              `json:"left_undone_workflow,omitempty"`
 	LeftUndoneNodeIndex   int                    `json:"left_undone_node_index,omitempty"`
 	LeftUndoneNodeBase    string                 `json:"left_undone_node_base,omitempty"`
+	RepeatedUnfixed       *verifyRepeatedUnfixed `json:"repeated_unfixed,omitempty"`
 	SplitDonor            *item.SplitDonor       `json:"split_donor,omitempty"`
 	Inputs                *RunInputs             `json:"inputs,omitempty"`
 
@@ -411,6 +412,7 @@ type planDetails struct {
 	pendingRewriteCalls map[string]item.RewriteCall
 	answeredRewriteRuns map[string]bool
 	pendingLeftUndone   map[string][]item.LeftUndoneEntry
+	repeatedUnfixed     map[string]verifyRepeatedUnfixed
 	iceboxDocs          map[string]iceboxEntry
 	designDocHolds      map[string]Decision
 }
@@ -764,6 +766,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var filingReads map[string]item.FilingRead
 	var filedRequests map[string]bool
 	var pendingLeftUndone map[string][]item.LeftUndoneEntry
+	var repeatedUnfixed map[string]verifyRepeatedUnfixed
 	var splits map[string]item.SplitStatement
 	if err := readTx(func(r *store.Reader) error {
 		var err error
@@ -835,6 +838,14 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			pendingLeftUndone = details.pendingLeftUndone
 		} else {
 			pendingLeftUndone, err = readPendingLeftUndoneForItems(r, openItemIDs)
+			if err != nil {
+				return readFailure(err)
+			}
+		}
+		if details != nil && details.repeatedUnfixed != nil {
+			repeatedUnfixed = details.repeatedUnfixed
+		} else {
+			repeatedUnfixed, err = readPendingVerifyRepeatedUnfixedForItems(r, openItemIDs)
 			if err != nil {
 				return readFailure(err)
 			}
@@ -1096,6 +1107,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			filedRequests:       filedRequests,
 			workflowHasPlan:     map[string]bool{},
 			pendingLeftUndone:   pendingLeftUndone,
+			repeatedUnfixed:     repeatedUnfixed,
 			splitStatements:     splits,
 			splitParts:          splitParts,
 			shut:                shut,
@@ -2271,6 +2283,7 @@ type planner struct {
 	filedRequests        map[string]bool
 	workflowHasPlan      map[string]bool
 	pendingLeftUndone    map[string][]item.LeftUndoneEntry
+	repeatedUnfixed      map[string]verifyRepeatedUnfixed
 	splitStatements      map[string]item.SplitStatement
 	splitParts           map[string]item.SplitPartMembership
 	inputs               map[string]*RunInputs
@@ -2515,6 +2528,9 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 	}
 	if rc, ok := p.rewriteCalls[item.ItemID]; ok && p.lands() && item.State == lc.Ready && !p.dependencyBlocked(edges) {
 		return p.rewriteCallDecision(item, rc, nil)
+	}
+	if ru, ok := p.repeatedUnfixed[item.ItemID]; ok && p.lands() && item.State == lc.Ready && !p.dependencyBlocked(edges) {
+		return p.repeatedUnfixedDecision(item, ru)
 	}
 	if p.needsFilingRead(item, lc.Ready, p.dependencyBlocked(edges)) {
 		return p.filingReadDecision(item)

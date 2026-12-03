@@ -31,7 +31,7 @@ const (
 )
 
 func init() {
-	for _, kind := range []string{judgeRequestKind, judgeLandedKind, verifyTriageResetKind, "drain.graph-completed", nodeOutputAcceptedKind, baseAdvancedKind, RevertKind, callOffered, callAnswered, callLanded, callDelivered, callClosed, endingCapabilitiesKind, piFeaturesKind, splitClosingStartedKind, splitClosingFindingKind, splitClosingRefusedKind, splitClosingHeldKind, "drain.flake-quarantined", "drain.flake-claim-rejected"} {
+	for _, kind := range []string{judgeRequestKind, judgeLandedKind, verifyTriageResetKind, verifyRepeatedUnfixedKind, verifyRepeatedUnfixedClearedKind, "drain.graph-completed", nodeOutputAcceptedKind, baseAdvancedKind, RevertKind, callOffered, callAnswered, callLanded, callDelivered, callClosed, endingCapabilitiesKind, piFeaturesKind, splitClosingStartedKind, splitClosingFindingKind, splitClosingRefusedKind, splitClosingHeldKind, "drain.flake-quarantined", "drain.flake-claim-rejected"} {
 		if err := event.Register(kind, Utility); err != nil {
 			panic(err)
 		}
@@ -389,6 +389,7 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 	}
 	var repeated bool
 	var repeatedFinding string
+	var signalA *verifyRepeatedUnfixed
 	if payload.VerifyFeedback != nil {
 		db, err := store.OpenRead(ctx, l.cfg.Store)
 		if err != nil {
@@ -396,7 +397,7 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 		}
 		err = db.ReadTx(ctx, func(r *store.Reader) error {
 			var err error
-			payload.Detail, repeatedFinding, err = collectVerifyFeedback(r, candidate.ItemID, candidate.RunID, judgeWriterRun(candidate), payload.VerifyFeedback)
+			payload.Detail, repeatedFinding, signalA, err = collectVerifyFeedbackAndSignalA(r, candidate.ItemID, candidate.RunID, judgeWriterRun(candidate), payload.VerifyFeedback)
 			return err
 		})
 		db.Close()
@@ -439,11 +440,16 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 		if err != nil {
 			return err
 		}
-		if splitCall != nil {
-			// Pin the refused candidate head as the donor (even when VerifyReplan is true)
+		if splitCall != nil || signalA != nil {
+			// Pin the refused candidate head (even when VerifyReplan is true)
 			// and leave WorkerSession nil so abandon releases the lane cleanly.
 			if err := l.pinCandidateHead(ctx, candidate); err != nil {
 				return err
+			}
+			if signalA != nil {
+				signalA.BaseSHA = candidate.BaseSHA
+				signalA.HeadSHA = candidate.HeadSHA
+				signalA.CandidateRef = pinRef(candidate.RunID)
 			}
 		} else if !candidate.VerifyReplan {
 			// The next run is the build step, on the candidate the verifier read:
@@ -462,6 +468,9 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 	l.attachMechanicReadings(ctx, &payload)
 	evidence := l.readRefusalEvidence(candidate.RunID, payload)
 	return appendJudgmentThen(ctx, l.cfg.Store, RefusalKind, "run", candidate.RunID, payload, at, func(tx *store.Tx) error {
+		if signalA != nil {
+			return appendEffectOn(tx, verifyRepeatedUnfixedKind, "item", candidate.ItemID, *signalA, at)
+		}
 		if repeatedFinding != "" {
 			return l.recordItemFaultTx(tx, l.verifyRepeatHold(candidate, repeatedFinding))
 		}
