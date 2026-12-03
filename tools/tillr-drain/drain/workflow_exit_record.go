@@ -489,7 +489,7 @@ func (l *Loop) releaseLegacyNeedsCompanionPlanSliceFaults(ctx context.Context) e
 }
 
 func (l *Loop) stampMirroredDesignBuiltOnNoChange(ctx context.Context, d Decision, c Candidate, result *LoopResult) (bool, Candidate, error) {
-	if !isDesignItem(c.Kind, c.ItemID) || l.nonLanding || c.Worktree == "" {
+	if !isDesignItemWithSource(c.Kind, c.IntakeSource, c.ItemID) || l.nonLanding || c.Worktree == "" {
 		return false, Candidate{}, nil
 	}
 	var designDoc string

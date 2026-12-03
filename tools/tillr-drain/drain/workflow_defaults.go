@@ -114,7 +114,7 @@ func selectWorkflowFromStored(stored storedWorkflowSelection, root string, row i
 	if selected == "" {
 		selected, source = defaults[row.Seat], "default"
 	}
-	if selected == "" && row.Kind == "" && strings.HasPrefix(row.ItemID, "item-design-") && row.Seat == "plan" {
+	if selected == "" && row.Kind == "" && isDesignItemRow(row) && row.Seat == "plan" {
 		selected, source = "planned-build@v1", "default"
 	}
 	if selected == "" {

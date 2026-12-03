@@ -203,6 +203,7 @@ type Decision struct {
 	// Inputs (a design-seat or owner-question dispatch). The dispatch fact records it as
 	// its TillrBuild, so the dispatch records which build started it.
 	DispatchBuild string `json:"dispatch_build,omitempty"`
+	IntakeSource  string `json:"-"`
 	// Readmitted marked a dispatch the removed input-change rule allowed. No pass writes
 	// it since the owner's ruling of 2026-11-17; recorded decisions still carry it.
 	Readmitted bool `json:"readmitted,omitempty"`
@@ -300,6 +301,7 @@ type itemRow struct {
 	Command      *WorkflowStage
 	ItemID       string
 	Kind         string
+	IntakeSource string
 	Title        string
 	State        string
 	Rank         string
@@ -2282,7 +2284,7 @@ func (p *planner) designDocumentHolds(items []itemRow, root string, def definiti
 	out := map[string]Decision{}
 	for _, it := range items {
 		lc := lifecycleFor(def, it.Kind)
-		if !isDesignItem(it.Kind, it.ItemID) || lc.IsFinished(it.State) {
+		if !isDesignItemRow(it) || lc.IsFinished(it.State) {
 			continue
 		}
 		if len(p.iceboxDocs) > 0 && holdEnabled(def, ReasonIcebox) {
@@ -2401,7 +2403,7 @@ func (p *planner) notDue(item itemRow) bool {
 
 func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 	lc := lifecycleFor(p.rules(), item.Kind)
-	decision := Decision{ItemID: item.ItemID, Kind: item.Kind, Seat: item.Seat}
+	decision := Decision{ItemID: item.ItemID, Kind: item.Kind, IntakeSource: item.IntakeSource, Seat: item.Seat}
 	if item.State == lc.Ready && p.notDue(item) {
 		due := *item.DueAt
 		decision.Action = ActionHold
@@ -3032,7 +3034,7 @@ func (p *planner) questionState(item itemRow) questionState {
 	if item.DesignDoc == "" {
 		// A standalone request names no design document, but it may still record the
 		// questions it waits on; those are evaluated, with no document to be missing.
-		if checkQuestions && item.QuestionWaits != nil && !isDesignItem(item.Kind, item.ItemID) {
+		if checkQuestions && item.QuestionWaits != nil && !isDesignItemRow(item) {
 			return p.recordedQuestionState(item)
 		}
 		return questionState{}
@@ -3047,7 +3049,7 @@ func (p *planner) questionState(item itemRow) questionState {
 	var err error
 	// An item with recorded waits needs the index only for the questions it names, so its
 	// own document is read for presence alone.
-	recorded := item.QuestionWaits != nil && !isDesignItem(item.Kind, item.ItemID)
+	recorded := item.QuestionWaits != nil && !isDesignItemRow(item)
 	if source, ok := p.questions.(interface {
 		DocumentPresence(string) (DocumentQuestions, error)
 	}); ok && (!checkQuestions || recorded) {
@@ -3069,7 +3071,7 @@ func (p *planner) questionState(item itemRow) questionState {
 	if checkQuestions && recorded {
 		return p.recordedQuestionState(item)
 	}
-	if checkQuestions && isDesignItem(item.Kind, item.ItemID) {
+	if checkQuestions && isDesignItemRow(item) {
 		if item.Seat == "design" && p.needsHelpReady[item.ItemID] {
 			return questionState{}
 		}
@@ -3126,6 +3128,9 @@ func (p *planner) questionState(item itemRow) questionState {
 			}
 			return questionState{reason: ReasonQuestionOpen, questionID: question.ID}
 		}
+		if isDesignItemRow(item) {
+			return p.decidedDesignState(item)
+		}
 	}
 	return questionState{}
 }
@@ -3140,7 +3145,7 @@ func (p *planner) decidedDesignState(item itemRow) questionState {
 	}
 	prefix := "item-" + companionSlug(item.DesignDoc) + "-"
 	for _, row := range p.items {
-		if row.DesignDoc != item.DesignDoc || row.ItemID == item.ItemID || !strings.HasPrefix(row.ItemID, prefix) || isDesignItem(row.Kind, row.ItemID) {
+		if row.DesignDoc != item.DesignDoc || row.ItemID == item.ItemID || !strings.HasPrefix(row.ItemID, prefix) || isDesignItemRow(row) {
 			continue
 		}
 		if p.finishedFor(row.Kind, row.State) {
@@ -3167,7 +3172,7 @@ func (p *planner) openDesignState(item itemRow, open questionState) questionStat
 	}
 	prefix := "item-" + companionSlug(item.DesignDoc) + "-"
 	for _, row := range p.items {
-		if row.DesignDoc != item.DesignDoc || row.ItemID == item.ItemID || !strings.HasPrefix(row.ItemID, prefix) || isDesignItem(row.Kind, row.ItemID) {
+		if row.DesignDoc != item.DesignDoc || row.ItemID == item.ItemID || !strings.HasPrefix(row.ItemID, prefix) || isDesignItemRow(row) {
 			continue
 		}
 		if p.finishedFor(row.Kind, row.State) {
@@ -3192,6 +3197,14 @@ var (
 func companionSlug(design string) string {
 	slug := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(design)), "docs/")
 	slug = strings.TrimPrefix(slug, "design/")
+	slug = strings.TrimSuffix(slug, ".md")
+	return strings.Trim(slugRunPattern.ReplaceAllString(strings.ToLower(slug), "-"), "-")
+}
+
+// designSlug is the id stem of a mirrored design item: the design's path without docs/ or .md.
+// It mirrors tillr-item's designSlug, which that module does not export.
+func designSlug(design string) string {
+	slug := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(design)), "docs/")
 	slug = strings.TrimSuffix(slug, ".md")
 	return strings.Trim(slugRunPattern.ReplaceAllString(strings.ToLower(slug), "-"), "-")
 }
@@ -3528,7 +3541,7 @@ func (p *planner) staticClaims(it itemRow, d Decision) []string {
 	if d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) {
 		seat = d.Workflow.Stages[d.NodeIndex].Seat
 	}
-	mirrored := isDesignItem(it.Kind, it.ItemID)
+	mirrored := isDesignItemRow(it)
 	return pathclaims.Union(splitPaths, pathclaims.StaticDocPaths(pathclaims.StaticDoc{
 		Seat: seat, DocumentIntake: mirrored || item.IsCommentItem(it.ItemID), MirroredDesign: mirrored,
 		DesignDoc: it.DesignDoc, BodyRef: it.BodyRef, Allowed: it.Allowed,
@@ -4953,6 +4966,7 @@ func itemSelect(r *store.Reader) (string, error) {
 	dueCols := "NULL, NULL"
 	findingCol := "0"
 	kindCol := "''"
+	intakeSourceCol := "''"
 	if r != nil {
 		var hasSchedule bool
 		if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'due_at')`).Scan(&hasSchedule); err != nil {
@@ -4975,8 +4989,15 @@ func itemSelect(r *store.Reader) (string, error) {
 		if hasKind {
 			kindCol = "COALESCE(kind, '')"
 		}
+		hasIntakeSource, err := hasItemsColumn(r, "intake_source")
+		if err != nil {
+			return "", readFailure(err)
+		}
+		if hasIntakeSource {
+			intakeSourceCol = "COALESCE(intake_source, '')"
+		}
 	}
-	return `SELECT item_id, ` + kindCol + `, COALESCE(title, ''), state, COALESCE(rank, ''), COALESCE(allowed_paths, ''), COALESCE(design_doc, ''),
+	return `SELECT item_id, ` + kindCol + `, ` + intakeSourceCol + `, COALESCE(title, ''), state, COALESCE(rank, ''), COALESCE(allowed_paths, ''), COALESCE(design_doc, ''),
 	        COALESCE(seat, ''), COALESCE(workflow, ''), COALESCE(judge_mode, ''), COALESCE(express, 0), COALESCE(exclusive, 0), COALESCE(workflow_args, ''), COALESCE(body_ref, ''), ` + dueCols + `, ` + findingCol + ` FROM items `, nil
 }
 
@@ -4984,7 +5005,7 @@ func scanItemRow(scanner interface{ Scan(...any) error }) (itemRow, error) {
 	var row itemRow
 	var allowed, args string
 	var dueAt, recurIntervalMs sql.NullInt64
-	if err := scanner.Scan(&row.ItemID, &row.Kind, &row.Title, &row.State, &row.Rank, &allowed, &row.DesignDoc, &row.Seat, &row.Workflow, &row.JudgeMode, &row.Express, &row.Exclusive, &args, &row.BodyRef, &dueAt, &recurIntervalMs, &row.HasFinding); err != nil {
+	if err := scanner.Scan(&row.ItemID, &row.Kind, &row.IntakeSource, &row.Title, &row.State, &row.Rank, &allowed, &row.DesignDoc, &row.Seat, &row.Workflow, &row.JudgeMode, &row.Express, &row.Exclusive, &args, &row.BodyRef, &dueAt, &recurIntervalMs, &row.HasFinding); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return itemRow{}, err
 		}

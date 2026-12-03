@@ -727,7 +727,7 @@ func (l *Loop) syncPostLanding(ctx context.Context, candidate Candidate, trunkAf
 	l.actors.SyncMu.Lock()
 	defer l.actors.SyncMu.Unlock()
 
-	if ((itemSeat == "design" && !isDesignItem(candidate.Kind, candidate.ItemID)) || item.IsCommentItem(candidate.ItemID)) && len(designDocs) > 0 {
+	if ((itemSeat == "design" && !isDesignItemWithSource(candidate.Kind, candidate.IntakeSource, candidate.ItemID)) || item.IsCommentItem(candidate.ItemID)) && len(designDocs) > 0 {
 		s, err := store.Open(ctx, l.cfg.Store, true)
 		if err != nil {
 			l.reportf("loop: post-landing design sync open store: %v\n", err)

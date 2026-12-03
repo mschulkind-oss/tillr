@@ -11,6 +11,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -847,5 +848,84 @@ func TestDecidedDesignCompanionPlanCurrentHoldsOnWaitsOnPiecesAndCompletes(t *te
 	})
 	if d := decisionFor(t, l, id).decision; d.Action != ActionDispatch || d.RunRequest == nil || d.RunRequest.NodeID != "plan" {
 		t.Fatalf("after companion task finishes: decision = %s / %s (req=%+v), want dispatch plan", d.Action, d.Reason, d.RunRequest)
+	}
+}
+
+func TestDecidedDesignFilenamePrefixCompanionTaskHoldsOnWaitsOnPieces(t *testing.T) {
+	f, l, _, id := setupMirroredAcceptedDesignFixture(t, "design-workflow-open-step")
+	docPath := "docs/design/design-workflow-open-step.md"
+	planPath := "docs/design/design-workflow-open-step-plan.md"
+
+	blobSHA := strings.TrimSpace(runGit(t, f.root, "hash-object", docPath))
+	writeForkFile(t, filepath.Join(f.root, planPath), strings.Join([]string{
+		"---",
+		"title: \"Design Workflow Open Step Plan\"",
+		"status: accepted",
+		"stage: DECIDED",
+		"---",
+		"# Design Workflow Open Step Plan",
+		"",
+		"**Design stamped at:** `" + blobSHA + "`",
+		"",
+		"### Task dwo1: Verify shipped default",
+	}, "\n"))
+	runGit(t, f.root, "add", planPath)
+	runGit(t, f.root, "commit", "-qm", "add companion plan")
+
+	taskID := "item-design-workflow-open-step-dwo1"
+	payload, err := json.Marshal(map[string]any{
+		"item_id":       taskID,
+		"title":         "Task dwo1",
+		"state":         "in-queue",
+		"design_doc":    docPath,
+		"body_ref":      planPath + "#task-dwo1",
+		"seat":          "design",
+		"workflow":      "single-worker@v1",
+		"intake_source": item.IntakeSourceSyncPlan,
+		"allowed_paths": []string{docPath, planPath},
+		"criteria":      []map[string]string{{"criterion_id": "c1", "text": "Verify shipped default."}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := record.Envelope{
+		RecordVersion: 1,
+		Kind:          item.RecordKind,
+		ID:            "item-" + taskID,
+		Producer:      record.Producer{System: "tillr", Utility: Utility, Version: Version},
+		CreatedAt:     l.cfg.Now().UTC(),
+		Payload:       payload,
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := item.ApplyFiledWithSource(context.Background(), tx, env, Utility, item.IntakeSourceSyncPlan)
+		return err
+	})
+
+	if d := decisionFor(t, l, id).decision; d.Action != ActionHold || d.Reason != ReasonWaitsOnPieces {
+		t.Fatalf("with current plan and unfinished %s: decision = %s / %s, want hold / %s", taskID, d.Action, d.Reason, ReasonWaitsOnPieces)
+	}
+	if d := decisionFor(t, l, taskID).decision; d.Action != ActionDispatch || d.RunRequest == nil || d.RunRequest.Node != "worker" {
+		t.Fatalf("companion task %s decision = %s / %s (req=%+v), want dispatch worker", taskID, d.Action, d.Reason, d.RunRequest)
+	}
+}
+
+func TestIsDesignItemWithSourceAndRowDistinguishesCompanionTasks(t *testing.T) {
+	if isDesignItemWithSource("", "sync-plan", "item-design-workflow-open-step-dwo1") {
+		t.Fatal("sync-plan companion task must not be classified as a design item")
+	}
+	if !isDesignItemWithSource("", "sync-design", "item-design-design-design-workflow-open-step") {
+		t.Fatal("sync-design mirrored design item must be classified as a design item")
+	}
+	if isDesignItemRow(itemRow{
+		ItemID:    "item-design-workflow-open-step-dwo1",
+		DesignDoc: "docs/design/design-workflow-open-step.md",
+	}) {
+		t.Fatal("companion task whose design filename starts with design- must not be classified as a design item even without intake_source")
+	}
+	if !isDesignItemRow(itemRow{
+		ItemID:    "item-design-design-design-workflow-open-step",
+		DesignDoc: "docs/design/design-workflow-open-step.md",
+	}) {
+		t.Fatal("mirrored design item for design-* filename must be classified as a design item")
 	}
 }

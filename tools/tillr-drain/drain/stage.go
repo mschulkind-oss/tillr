@@ -177,6 +177,7 @@ func OutOfFence(durableDir string) string {
 type StageSpec struct {
 	Policy                 *Policy // policy in force at dispatch; seats are brief context, not adapter options
 	Kind                   string
+	IntakeSource           string
 	Isolated               bool // parallel readers keep their own adapter metadata
 	Continue               bool
 	PreviousRunID          string
@@ -338,7 +339,7 @@ type LaneStager struct {
 // a block-conflict or split-call run, a comment, an item with no design document, and a
 // document with nothing open.
 func (s *LaneStager) openQuestionsSection(ctx context.Context, recorded stagedItem, spec StageSpec) (string, error) {
-	if s.Questions == nil || recorded.DesignDoc == "" || isDesignItem(recorded.Kind, recorded.ItemID) || spec.BlockConflict != nil || spec.SplitCall != nil || spec.RewriteCall != nil || spec.FilingRead || item.IsCommentItem(recorded.ItemID) {
+	if s.Questions == nil || recorded.DesignDoc == "" || isDesignItemStaged(recorded) || spec.BlockConflict != nil || spec.SplitCall != nil || spec.RewriteCall != nil || spec.FilingRead || item.IsCommentItem(recorded.ItemID) {
 		return "", nil
 	}
 	r, err := store.OpenRead(ctx, s.Store)
@@ -772,7 +773,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 			}
 		}
 	}
-	if isDesignItem(spec.Kind, spec.ItemID) {
+	if isDesignItemWithSource(spec.Kind, spec.IntakeSource, spec.ItemID) {
 		nhFacts, err := s.needsHelpFindings(ctx, spec.ItemID)
 		if err != nil {
 			return err
@@ -1008,7 +1009,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 			return err
 		}
 		brief += guidance
-		if isDesignItem(recorded.Kind, recorded.ItemID) && recorded.DesignDoc != "" && s.Store != "" {
+		if isDesignItemStaged(recorded) && recorded.DesignDoc != "" && s.Store != "" {
 			seat := stagedSeat(recorded, spec)
 			if seat == "design" || seat == "plan" {
 				depSection, ids, depErr := depnotice.StageBriefSection(ctx, s.Store, recorded.DesignDoc)
@@ -1292,6 +1293,7 @@ type stagedItem struct {
 	Delivery     deliveryDecision `json:"-"`
 	ItemID       string           `json:"item_id"`
 	Kind         string           `json:"kind"`
+	IntakeSource string           `json:"intake_source"`
 	Title        string           `json:"title"`
 	BodyRef      string           `json:"body_ref"`
 	Task         string           `json:"task"`

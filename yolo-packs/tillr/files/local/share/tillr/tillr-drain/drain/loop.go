@@ -251,6 +251,7 @@ type Candidate struct {
 	// ObservedTrunk is the last observed trunk tip, checked under the land lock.
 	ObservedTrunk string `json:"observed_trunk,omitempty"`
 	LandingKind   string `json:"landing_kind,omitempty"`
+	IntakeSource  string `json:"-"`
 	BaseSHA       string `json:"base_sha"`
 	HeadSHA       string `json:"head_sha"`
 	// WorkerHeadSHA and RetirementTreeSHA bind loop-owned maintenance to the
@@ -2665,6 +2666,7 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			EndingCapability: endingCapability,
 			Policy:           l.currentPolicy(),
 			Kind:             decision.Kind,
+			IntakeSource:     decision.IntakeSource,
 			LaneID:           decision.LaneID, ItemID: request.ItemID, RunID: request.RunID,
 			Backend: request.Backend, BaseSHA: mainSHA, WorkingDir: request.WorkingDir,
 			TimeoutMS: request.TimeoutMS, BlockConflict: decision.BlockConflict, SplitCall: decision.SplitCall, RewriteCall: decision.RewriteCall, FilingRead: decision.FilingRead,
@@ -4087,7 +4089,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 			return laneOutcome{stop: l.abandon(ctx, lane, "", "")}
 		}
 		if decision.Seat == "scout" && l.cfg.Policy != nil && slices.Contains(l.cfg.Policy.ReadOnlySeats, "scout") && footer == "done" && record.ExitCode != nil && *record.ExitCode == 0 && len(paths) == 0 {
-			candidate := Candidate{ItemID: request.ItemID, Kind: decision.Kind, LaneID: lane, RunID: request.RunID, Worktree: target, BaseSHA: baseSHA, HeadSHA: headSHA}
+			candidate := Candidate{ItemID: request.ItemID, Kind: decision.Kind, IntakeSource: decision.IntakeSource, LaneID: lane, RunID: request.RunID, Worktree: target, BaseSHA: baseSHA, HeadSHA: headSHA}
 			if err := l.settleReadOnlyScout(ctx, candidate, record); err != nil {
 				return laneOutcome{err: err}
 			}
@@ -4097,7 +4099,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 			if _, lc, hasLC, lcErr := l.itemKindLifecycle(ctx, request.ItemID, decision.Kind); lcErr != nil {
 				return laneOutcome{err: lcErr}
 			} else if hasLC && lc.AllowsResolvedElsewhere {
-				candidate := Candidate{ItemID: request.ItemID, Kind: decision.Kind, LaneID: lane, RunID: request.RunID, TickID: tick, Worktree: target, BaseRef: baseRef, BaseSHA: baseSHA, HeadSHA: headSHA}
+				candidate := Candidate{ItemID: request.ItemID, Kind: decision.Kind, IntakeSource: decision.IntakeSource, LaneID: lane, RunID: request.RunID, TickID: tick, Worktree: target, BaseRef: baseRef, BaseSHA: baseSHA, HeadSHA: headSHA}
 				if len(lc.CandidateCheck) > 0 {
 					detail, checkErr := l.runCandidateCheck(ctx, candidate, lc.CandidateCheck)
 					if checkErr != nil {
@@ -5508,7 +5510,7 @@ func (l *Loop) settleDurableLandedRun(ctx context.Context, candidate Candidate, 
 		terminal.Landed = true
 		return "", false, terminal
 	}
-	alreadyCompleted := isDesignItem(candidate.Kind, candidate.ItemID)
+	alreadyCompleted := isDesignItemWithSource(candidate.Kind, candidate.IntakeSource, candidate.ItemID)
 	if !alreadyCompleted && l.cfg.Store != "" {
 		s, err := store.OpenRead(ctx, l.cfg.Store)
 		if err != nil {
@@ -5878,7 +5880,7 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 	if err := l.completeNeedsHelpItem(ctx, candidate.ItemID, run.Record{RunID: candidate.RunID, LaneID: candidate.LaneID}); err != nil {
 		l.reportf("loop: needs_help completion for %s: %v\n", candidate.ItemID, err)
 	}
-	if isDesignItem(candidate.Kind, candidate.ItemID) {
+	if isDesignItemWithSource(candidate.Kind, candidate.IntakeSource, candidate.ItemID) {
 		if err := l.consumeNeedsHelpItems(ctx, candidate.ItemID); err != nil {
 			l.reportf("loop: consume needs_help for %s: %v\n", candidate.ItemID, err)
 		}

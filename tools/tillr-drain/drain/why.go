@@ -680,7 +680,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 			}
 			d.DeferredBy = ""
 			d.From = "held"
-		} else if d.Action == ActionHold && isDesignItem(it.Kind, it.ItemID) && isLoopWideHold(d.Reason) {
+		} else if d.Action == ActionHold && isDesignItemRow(it) && isLoopWideHold(d.Reason) {
 			if docHold, ok := details.designDocHolds[it.ItemID]; ok {
 				d.Reason = docHold.Reason
 				d.QuestionID = docHold.QuestionID
@@ -2790,12 +2790,12 @@ func applyQuestionHolds(r *store.Reader, questions QuestionSource, it itemRow, d
 		return nil
 	}
 	switch {
-	case d.Reason == ReasonQuestionOpen && len(d.QuestionRefs) > 0 && !isDesignItem(it.Kind, it.ItemID):
+	case d.Reason == ReasonQuestionOpen && len(d.QuestionRefs) > 0 && !isDesignItemRow(it):
 		holds := questionwhy.Holds(questions, d.QuestionRefs, it.QuestionWaits)
 		waitingOn, why, mover := questionwhy.Task(holds)
 		row.QuestionHolds, row.WaitingOn, row.Mover = holds, waitingOn, mover
 		row.Why = ReasonQuestionOpen + ": " + why
-	case (d.Reason == ReasonQuestionOpen || d.Reason == ReasonWaitsOnPieces) && isDesignItem(it.Kind, it.ItemID) && it.DesignDoc != "":
+	case (d.Reason == ReasonQuestionOpen || d.Reason == ReasonWaitsOnPieces) && isDesignItemRow(it) && it.DesignDoc != "":
 		design, err := questionwhy.ReadRollup(r, questions, it.DesignDoc)
 		if err != nil || design.Total == 0 {
 			return err

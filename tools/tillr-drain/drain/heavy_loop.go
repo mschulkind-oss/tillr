@@ -1385,7 +1385,7 @@ func (l *Loop) recordTrunkProofState(ctx context.Context, tipSHA, state string) 
 }
 
 func (l *Loop) acknowledgeDependencyNotices(ctx context.Context, d Decision, runID string, at time.Time) error {
-	if l.cfg.Store == "" || runID == "" || !isDesignItem(d.Kind, d.ItemID) {
+	if l.cfg.Store == "" || runID == "" || !isDesignItemWithSource(d.Kind, d.IntakeSource, d.ItemID) {
 		return nil
 	}
 	seat := d.Seat
