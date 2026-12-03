@@ -47,7 +47,11 @@ func (s *plannedVerifySteps) Run(ctx context.Context, req run.Request) (run.Reco
 			if s.plans > 1 {
 				s.t.Errorf("a failed verify started a second plan: %s", brief)
 			}
-			proposalArtifact(s.t, s.f.root, req.RunID, pieceProposal([]map[string]any{piece("one", "build", "write"), piece("two", "edit", "write")}))
+			p1 := piece("one", "build", "write")
+			p1["write_scope"] = []string{"tools/item-a/one.txt", "tools/item-a/half-done.txt"}
+			p2 := piece("two", "edit", "write")
+			p2["write_scope"] = []string{"tools/item-a/two.txt"}
+			proposalArtifact(s.t, s.f.root, req.RunID, pieceProposal([]map[string]any{p1, p2}))
 		}
 	case "work":
 		// The build step, returned with the verifier's findings word for word.

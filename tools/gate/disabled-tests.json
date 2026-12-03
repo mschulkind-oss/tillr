@@ -206,18 +206,6 @@
       "first_line": "definition_already_fixed_test.go:242: closing-check runs = 0 in [run-item-request-5fc0856084-a1], want 1"
     },
     {
-      "selector": "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestDeliveryObstacleSettlesOnWorkflowWritingNodes/planned-build@v1/restage",
-      "source": "trunk-proof",
-      "failed_on": "8f7ab433f6d950f7375f14733d914d98af138ef5",
-      "first_line": "planned_verify_route_test.go:56: returned build brief lacks the finding: # item-a — the item item-a"
-    },
-    {
-      "selector": "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestDeliveryObstacleSettlesOnWorkflowWritingNodes/planned-build@v1/unknown",
-      "source": "trunk-proof",
-      "failed_on": "8f7ab433f6d950f7375f14733d914d98af138ef5",
-      "first_line": "planned_verify_route_test.go:56: returned build brief lacks the finding: # item-a — the item item-a"
-    },
-    {
       "selector": "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestDesignAmendmentLandsThenDispatchesOriginalSeat",
       "source": "trunk-proof",
       "failed_on": "f860315267a720cc57c2a695f14603cc98877a79",
@@ -360,12 +348,6 @@
       "source": "trunk-proof",
       "failed_on": "8f7ab433f6d950f7375f14733d914d98af138ef5",
       "first_line": "planned_build_test.go:1127: verify brief missing plan piece placeholder \"{{event.NAME}}\":"
-    },
-    {
-      "selector": "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestPlannedVerifyReturnsThenHoldsForRepeatedFinding",
-      "source": "trunk-proof",
-      "failed_on": "8f7ab433f6d950f7375f14733d914d98af138ef5",
-      "first_line": "planned_verify_route_test.go:56: returned build brief lacks the finding: # item-a — the item item-a"
     },
     {
       "selector": "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestPlannedWritePieceAlreadySatisfied/call-suspends",
