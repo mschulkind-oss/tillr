@@ -146,6 +146,8 @@ func TestPlannedBuildProposal(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f, l, base := plannedFixture(t)
 			pieces := []map[string]any{piece("a", "build", "write"), piece("b", "edit", "write"), piece("c", "scout", "read_only")}
+			pieces[0]["write_scope"] = []string{"tools/item-a/a.txt"}
+			pieces[1]["write_scope"] = []string{"tools/item-a/b.txt"}
 			pieces[0]["outputs"] = map[string]string{"notes": "markdown"}
 			if tc.change != nil {
 				tc.change(pieces)
@@ -322,7 +324,13 @@ func TestPlannedBuildProposalTaskContradictions(t *testing.T) {
 func TestPlannedBuildPieceScheduling(t *testing.T) {
 	_, l, base := plannedFixture(t)
 	l.cfg.Lanes = []string{"lane-1", "lane-2"}
-	pieces := []map[string]any{piece("one", "build", "write"), piece("two", "edit", "write"), piece("three", "build", "write"), piece("four", "scout", "read_only"), piece("five", "scout", "read_only")}
+	p1 := piece("one", "build", "write")
+	p1["write_scope"] = []string{"tools/item-a/2.txt"}
+	p2 := piece("two", "edit", "write")
+	p2["write_scope"] = []string{"tools/item-a/3.txt"}
+	p3 := piece("three", "build", "write")
+	p3["write_scope"] = []string{"tools/item-a/4.txt"}
+	pieces := []map[string]any{p1, p2, p3, piece("four", "scout", "read_only"), piece("five", "scout", "read_only")}
 	steps := &plannedSteps{workflowSteps: base, proposal: pieceProposal(pieces), overlap: make(chan struct{})}
 	l.cfg.Steps = steps
 	result := &LoopResult{}
@@ -825,9 +833,13 @@ func TestPlannedWritePieceAlreadySatisfied(t *testing.T) {
 
 			req := l.cfg.Policy.Request(id, "lane-1", "probe", l.cfg.Policy.FirstBackend(id, "build"))
 			l.endingCapabilities = map[string]string{req.Command[0]: tc.capability}
+			pA := piece("a", "build", "write")
+			pA["write_scope"] = []string{"tools/item-a/built.go"}
+			pMirror := piece("mirror", "build", "write")
+			pMirror["write_scope"] = []string{"tools/item-a/scratch"}
 			steps := &noSplitReportSteps{
 				workflowSteps: base, planReport: "RESULT: done\n", dirtyPiece: tc.dirty,
-				proposal: pieceProposal([]map[string]any{piece("a", "build", "write"), piece("mirror", "build", "write")}),
+				proposal: pieceProposal([]map[string]any{pA, pMirror}),
 			}
 			l.cfg.Steps = steps
 			result := &LoopResult{}
@@ -1056,8 +1068,10 @@ func TestPlannedBuildVerifyBriefWithPlanPieceBraces(t *testing.T) {
 	fileFixtureRequestWith(t, f, "Add the watch rule for lane-refused alerts.\n", "build", "planned-build@v1", []string{"tools/item-a/"}, false)
 
 	rulePiece := piece("a", "build", "write")
+	rulePiece["write_scope"] = []string{"tools/item-a/built.go"}
 	rulePiece["prompt"] = "Write the watch rule with double-brace guidance placeholders {{event.NAME}} and {{event.LANE}}."
 	mirrorPiece := piece("mirror", "build", "write")
+	mirrorPiece["write_scope"] = []string{"tools/item-a/scratch"}
 	mirrorPiece["prompt"] = "Keep the mirror clean with no placeholders."
 	pieces := []map[string]any{rulePiece, mirrorPiece}
 
