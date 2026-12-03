@@ -417,14 +417,14 @@ person who did not need to be asked.
   tasks `tcc2` and `tcc3` are unblocked with zero open questions.
 
 - **Started-item step dispatch order and pass-over recording**
-  ([design](../design/started-item-step-dispatch-order.md)). Dispatches dispatchable ready
+  ([design](../design/started-item-step-dispatch-order.md),
+  [build plan](../design/started-item-step-dispatch-order-plan.md)). Dispatches dispatchable ready
   later steps ahead of unstarted first steps within the same priority class
   ([`D-SSD1`](../design/started-item-step-dispatch-order.md#D-SSD1)) alongside transition-only
   pass-over recording ([`D-SSD2`](../design/started-item-step-dispatch-order.md#D-SSD2),
   [`D-SSD3`](../design/started-item-step-dispatch-order.md#D-SSD3)). All slices (`S1`–`S3`) are
-  unblocked after [`OQ-SSD1`](../design/started-item-step-dispatch-order.md#OQ-SSD1) and
-  [`OQ-SSD2`](../design/started-item-step-dispatch-order.md#OQ-SSD2) were pruned under the
-  open-question gate.
+  built on `main` (`22e115d2`, `07ef040b`, `aca24d3d`; optional `S4` not built under
+  [`OQ-SSD2`](../design/started-item-step-dispatch-order.md#OQ-SSD2) Option A).
 
 - **A repository declares once the environment variables every lane run receives**
   ([design](../design/tillr-lane-env.md)). Settled under designer's decisions

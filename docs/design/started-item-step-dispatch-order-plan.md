@@ -1,23 +1,24 @@
 ---
 title: "Started-item step dispatch order and pass-over recording — implementation plan"
 status: accepted
-stage: DECIDED
+stage: BUILT
 updated: 2026-12-03
 planning-actions: none
 depends-on:
   - started-item-step-dispatch-order.md
-summary: "Three-task implementation plan (s1–s3) for docs/design/started-item-step-dispatch-order.md, all unblocked (Waits on questions: none) after OQ-SSD1 (Option A) and OQ-SSD2 (Option A) were pruned on 2026-12-02: transition-only store recording for ready-step pass-over holds (s1), surfacing current and historical pass-overs in tillr-drain why, tillr-view waiting, and item history (s2), and started-item ready-step dispatch precedence within priority class (s3). Conditional Slice S4 is not scheduled under OQ-SSD2 Option A."
+summary: "Three-task implementation plan (s1–s3) for docs/design/started-item-step-dispatch-order.md against HEAD 5ba4dd1f: all three tasks (s1 in 22e115d2, s2 in 07ef040b, s3 in aca24d3d) are built on HEAD. Conditional Slice S4 is not scheduled under OQ-SSD2 Option A."
 vantage:
   status-chip: true
 ---
 
 # Started-item step dispatch order and pass-over recording — implementation plan
 
+**Status:** 2026-12-03 (verified at `5ba4dd1f`; `MEASURED: go -C tools/tillr test -timeout 60s ./eventcontract`, `go -C tools/tillr-drain test -timeout 60s ./internal/readystephold ./internal/storelog ./internal/dispatchorder`, `go -C tools/tillr-drain test -timeout 60s ./drain -run '^(TestReadyStepHold|TestStartedItem|TestWhyReadyStepHoldAndTransitions)'`, and `go -C tools/tillr-view test -timeout 60s . -run '^(TestWaitingReadyStepHoldAndDegradation|TestItemHistoryReadyStepHoldTransitionsAndMissingTable)$'` pass). Every task in this plan (`s1`–`s3`) has landed on `HEAD`.
 **Design:** [`started-item-step-dispatch-order.md`](./started-item-step-dispatch-order.md)
-**Design stamped at:** `1db7cec27258ac2dc2d076640fb65cee2f30f833`
-**Tree verified at:** `62bc99696b0b` (2026-12-03)
+**Design stamped at:** `843bfa6aa4a88313e763866f935964a920b1af61`
+**Tree verified at:** `5ba4dd1f` (2026-12-03)
 
-**Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`s1` through `s3`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`OQ-SSD1`](./started-item-step-dispatch-order.md#OQ-SSD1)–[`OQ-SSD2`](./started-item-step-dispatch-order.md#OQ-SSD2) Option A pruned on 2026-12-02 under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents), and [`D-SSD1`](./started-item-step-dispatch-order.md#D-SSD1)–[`D-SSD3`](./started-item-step-dispatch-order.md#D-SSD3)) translating [Section 5 of the parent design](./started-item-step-dispatch-order.md#5-follow-up-build-items). All three tasks (`s1`–`s3`) declare `Waits on questions: none` and are immediately dispatchable in `After:` order. Conditional Slice `S4` (build-outage first-step throttling) is not scheduled under [`OQ-SSD2`](./started-item-step-dispatch-order.md#OQ-SSD2) Option A (keep dispatch work-conserving during `build` backend window closures).
+**Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`s1` through `s3`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`OQ-SSD1`](./started-item-step-dispatch-order.md#OQ-SSD1)–[`OQ-SSD2`](./started-item-step-dispatch-order.md#OQ-SSD2) Option A pruned on 2026-12-02 under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents), and [`D-SSD1`](./started-item-step-dispatch-order.md#D-SSD1)–[`D-SSD3`](./started-item-step-dispatch-order.md#D-SSD3)) translating [Section 5 of the parent design](./started-item-step-dispatch-order.md#5-follow-up-build-items). All three tasks (`s1`–`s3`) are built on `HEAD` (`22e115d2`, `07ef040b`, `aca24d3d`). Conditional Slice `S4` (build-outage first-step throttling) is not scheduled under [`OQ-SSD2`](./started-item-step-dispatch-order.md#OQ-SSD2) Option A (keep dispatch work-conserving during `build` backend window closures).
 
 Sequential `After:` edges (`s1 -> s2`, with `s3` independent) keep each landing small ([Landing Principle 15](./landing-principles.md#15-land-the-smallest-functional-change)) and separate pass-over observability from dispatch ordering.
 
@@ -33,6 +34,8 @@ Every task below modifies `tools/tillr*` and must honor three repository invaria
 
 ### Task s1: Record transition-only ready-step pass-over holds in the store
 
+**Status:** Built (`22e115d2`).
+
 - **Seat:** build
 - **Workflow:** planned-build@v1
 - **After:** none
@@ -47,6 +50,8 @@ Every task below modifies `tools/tillr*` and must honor three repository invaria
 
 ### Task s2: Surface ready-step pass-over holds in `tillr-drain why`, `tillr-view waiting`, and item history
 
+**Status:** Built (`07ef040b`).
+
 - **Seat:** build
 - **Workflow:** planned-build@v1
 - **After:** s1
@@ -58,6 +63,8 @@ Every task below modifies `tools/tillr*` and must honor three repository invaria
   - **c3:** Targeted tests in `tools/tillr-drain/drain` and `tools/tillr-view` verify live `why` / `waiting` output, retrospective item-history transitions, missing-table degradation, `TestArchitecture`, `just format`, and `just pack-sync`.
 
 ### Task s3: Dispatch dispatchable ready later steps ahead of unstarted first steps within priority class
+
+**Status:** Built (`aca24d3d`).
 
 - **Seat:** build
 - **Workflow:** planned-build@v1
