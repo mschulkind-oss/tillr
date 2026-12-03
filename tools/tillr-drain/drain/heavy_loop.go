@@ -19,6 +19,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/heavyrun"
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
+	"github.com/mschulkind-oss/tillr-drain/internal/depnotice"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
 	"github.com/mschulkind-oss/tillr-drain/internal/mechanicjob"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkproof"
@@ -1290,11 +1291,17 @@ func (l *Loop) refreshTrunkCache(ctx context.Context, tip string) (bool, error) 
 	if l.nonLanding {
 		return l.actors.SetCachedTrunk(bgactors.TrunkCache{Valid: true}), nil
 	}
+	prev := l.actors.CachedTrunk()
 	if tip == "" {
 		var err error
 		tip, err = l.revParse(ctx, l.cfg.Root, l.trunkRef())
 		if err != nil {
 			return false, err
+		}
+	}
+	if l.cfg.Root != "" && l.cfg.Store != "" && prev.Tip != "" && tip != "" && prev.Tip != tip {
+		if _, err := depnotice.HandleTrunkAdvance(ctx, l.cfg.Root, l.cfg.Store, prev.Tip, tip, l.nowTimeUTC()); err != nil {
+			l.reportf("loop: dependency notices for %s..%s: %v\n", prev.Tip, tip, err)
 		}
 	}
 	green, err := provedLaneBaseAt(ctx, l.cfg.Root, l.gatePolicy.LaneBase, tip)
@@ -1375,4 +1382,32 @@ func (l *Loop) recordTrunkProofState(ctx context.Context, tipSHA, state string) 
 		}
 		return nil
 	})
+}
+
+func (l *Loop) acknowledgeDependencyNotices(ctx context.Context, d Decision, runID string, at time.Time) error {
+	if l.cfg.Store == "" || runID == "" || !isDesignItem(d.Kind, d.ItemID) {
+		return nil
+	}
+	seat := d.Seat
+	if d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) && d.Workflow.Stages[d.NodeIndex].Seat != "" {
+		seat = d.Workflow.Stages[d.NodeIndex].Seat
+	}
+	if seat != "design" && seat != "plan" {
+		return nil
+	}
+	designDoc := d.DeskDocument
+	if designDoc == "" {
+		db, err := store.OpenRead(ctx, l.cfg.Store)
+		if err != nil {
+			return err
+		}
+		_ = db.ReadTx(ctx, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT design_doc FROM items WHERE item_id = ?`, d.ItemID).Scan(&designDoc)
+		})
+		db.Close()
+	}
+	if designDoc == "" {
+		return nil
+	}
+	return depnotice.AcknowledgeForRun(ctx, l.cfg.Store, designDoc, runID, at)
 }

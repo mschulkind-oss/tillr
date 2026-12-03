@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-drain/internal/depnotice"
 	"github.com/mschulkind-oss/tillr-drain/internal/evidencebrief"
 	"github.com/mschulkind-oss/tillr-drain/internal/openquestions"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
@@ -995,6 +996,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 		}
 	}
 	fence := fenceText(recorded.AllowedPaths)
+	var depNoticeIDs []string
 	if classifyOnly {
 		brief, err = s.classifyBrief(spec, recorded, values, requestWords, ideaWords)
 		if err != nil {
@@ -1006,6 +1008,19 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 			return err
 		}
 		brief += guidance
+		if isDesignItem(recorded.Kind, recorded.ItemID) && recorded.DesignDoc != "" && s.Store != "" {
+			seat := stagedSeat(recorded, spec)
+			if seat == "design" || seat == "plan" {
+				depSection, ids, depErr := depnotice.StageBriefSection(ctx, s.Store, recorded.DesignDoc)
+				if depErr != nil {
+					return depErr
+				}
+				if depSection != "" {
+					brief += depSection
+					depNoticeIDs = ids
+				}
+			}
+		}
 		if conflictCheckNode(spec) {
 			if spec.checkInputs, err = s.conflictCheckInputs(ctx, spec, recorded, requestWords); err != nil {
 				return err
@@ -1211,6 +1226,11 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 	}
 	if err := clearStaleLandingOffer(durableDir, runDir, baseSHA); err != nil {
 		return Externalf("clearing stale landing offer for %s: %v", spec.RunID, err)
+	}
+	if len(depNoticeIDs) > 0 {
+		if err := depnotice.MarkDelivered(ctx, s.Store, depNoticeIDs, spec.RunID); err != nil {
+			return err
+		}
 	}
 	return nil
 }

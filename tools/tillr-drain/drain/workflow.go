@@ -1275,6 +1275,9 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		if err := l.nodeOutcome(ctx, d, "passed"); err != nil {
 			return true, err
 		}
+		if err := l.acknowledgeDependencyNotices(ctx, d, rec.RunID, l.nowTimeUTC()); err != nil {
+			return true, err
+		}
 		return false, nil
 	}
 	if !l.nonLanding && isConflictAnswerNode(d, "answer") && stage.Kind == "agent" {

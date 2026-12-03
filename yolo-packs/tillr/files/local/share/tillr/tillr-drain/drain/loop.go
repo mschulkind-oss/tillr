@@ -4244,6 +4244,9 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 			return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, candidate.HeadSHA, luErr.Error())}
 		}
 	}
+	if err := l.acknowledgeDependencyNotices(ctx, decision, request.RunID, at); err != nil {
+		return laneOutcome{err: err}
+	}
 	if deferJudge || len(leftUndone) > 0 {
 		if candidate.HeadSHA != "" && candidate.HeadSHA != candidate.BaseSHA {
 			if err := l.pinLane(ctx, lane, candidate.ItemID, request.RunID, candidate.HeadSHA); err != nil {
@@ -4338,6 +4341,9 @@ func (l *Loop) settleSingleWorkerNoChange(ctx context.Context, decision Decision
 	})
 	s.Close()
 	if err != nil {
+		return laneOutcome{err: err}
+	}
+	if err := l.acknowledgeDependencyNotices(ctx, decision, request.RunID, at); err != nil {
 		return laneOutcome{err: err}
 	}
 	candidate := Candidate{
