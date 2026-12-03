@@ -254,17 +254,16 @@ Third by rule 2: each of these is a place where a red check costs more than the 
   `tier: "fast"` by default with optional `"offer": true | false` overrides).
 
 - **An item can land owing a live-environment proof, stay visible until proved, and take its own failure back**
-  ([design](../design/tillr-owed-live-proof.md),
-  [build plan](../design/tillr-owed-live-proof-plan.md)). Adds `claim_class: "live-run"` so an item
-  lands once its pre-merge criteria are met while staying on an owed-proof surface in `tillr-view
-  waiting` and the Web Observatory, and runs declared `tier: "live"` checks post-landing under a
-  single per-environment lease outside worker lanes. Tasks `lp1` (`95833c6a`, `tillr-gate --live`)
-  and `lp2` (`90a3e2c8`, `tillr-item` `live-run` class with `human`/`agent` provenance) are built
-  on `main`; remaining Tasks `lp3` through `lp7` (`tillr-view` owed-proof surfaces,
-  `tillr-drain/internal/liverun` lease/bisection, mechanical verdict authority, dependent holding
-  and flagging, and forward-repair failure reopen) carry zero open-question waits after
-  [`OQ-LP1`](../design/tillr-owed-live-proof.md#OQ-LP1)–[`OQ-LP3`](../design/tillr-owed-live-proof.md#OQ-LP3)
-  were pruned under the open-question gate.
+  ([reference](../reference/tillr-owed-live-proof.md)): built on `main` across `lp1`–`lp7`
+  (`95833c6a`, `90a3e2c8`, `f0adb34e`, `8a66f473`, `1ff0f1d9`, `89f7fd9a`, `8720199b` under
+  designer's decisions
+  [`OQ-LP1`](../reference/tillr-owed-live-proof.md#OQ-LP1)–[`OQ-LP3`](../reference/tillr-owed-live-proof.md#OQ-LP3)
+  and [`D-LP1`](../reference/tillr-owed-live-proof.md#D-LP1)–[`D-LP7`](../reference/tillr-owed-live-proof.md#D-LP7),
+  which the owner may overturn) and graduated to `CURRENT`. Adds `claim_class: "live-run"`,
+  owed-proof surfaces in `tillr-view waiting` and the Web Observatory, declared `tier: "live"`
+  checks serialized per environment outside worker lanes with tip coalescing and bisection,
+  dependent holding (`blocked_by`) and flagging (`after`), and atomic forward-repair reopen of
+  the same item on failure.
 
 - **Test-runner adapters: keeping the gate generic while supporting Go, Node, Rust, and Python**
   ([design](../design/test-runner-adapters.md)). Settled under

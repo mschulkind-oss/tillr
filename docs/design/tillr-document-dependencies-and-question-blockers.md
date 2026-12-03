@@ -164,13 +164,13 @@ Grouping all `300` fragment entries in `dependsOn` across the `207` tracked docu
 | `D-*` (settled designer decisions) | `164` | HTML `<a id="D-...">` anchor (not in `questions[]`) | **No** (settled decision) |
 | Numbered heading slugs (e.g. `15-land-the-smallest-functional-change`) | `68` | ATX heading slug (not in `questions[]`) | **No** (prose section) |
 | `R-*` (settled owner rulings) | `27` | HTML `<a id="R-...">` anchor (not in `questions[]`) | **No** (settled ruling) |
-| `OQ-*` — open in `questions[]` | `3` | [`tillr-owed-live-proof-plan.md`](./tillr-owed-live-proof-plan.md) -> [`OQ-LP1`](./tillr-owed-live-proof.md#OQ-LP1), [`OQ-LP2`](./tillr-owed-live-proof.md#OQ-LP2), [`OQ-LP3`](./tillr-owed-live-proof.md#OQ-LP3) | **Yes** (already held today) |
+| `OQ-*` — open in `questions[]` | `3` | `tillr-owed-live-proof-plan.md` (later retired upon graduation) -> [`OQ-LP1`](../reference/tillr-owed-live-proof.md#OQ-LP1), [`OQ-LP2`](../reference/tillr-owed-live-proof.md#OQ-LP2), [`OQ-LP3`](../reference/tillr-owed-live-proof.md#OQ-LP3) | **Yes** (already held today) |
 | `OQ-*` — compacted in `ledgerIds[]` | `17` | Target document Decision Ledger | **No** (already settled) |
 | `OQ-*` — settled in `ids[]` anchors | `6` | `4x` [`tillr-watch.md#OQ-TW2`](./tillr-watch.md#OQ-TW2), `1x` [`gate.md#OQ-GR1`](../reference/gate.md#OQ-GR1), `1x` [`gate.md#OQ-GR7`](../reference/gate.md#OQ-GR7) | **No** (already settled) |
 | Named heading / anchor slugs (e.g. `decision-ledger`, `terms`) | `15` | Heading slug or HTML anchor (not in `questions[]`) | **No** (prose anchor) |
 | **Total** | **`300`** | **`0` missing; `3` open questions** | **`0` newly held items today** |
 
-**Measured effect on this repository's current documents:** Because all `143` indexed questions in this repository use the `OQ-` prefix and `0` of the `274` non-`OQ-` fragments match any entry in `questions[]`, replacing the hardcoded `OQ-` prefix filter with an index lookup against `questions[]` causes **zero additional items to hold today**. Only the `3` already-open [`OQ-LP1`](./tillr-owed-live-proof.md#OQ-LP1) to [`OQ-LP3`](./tillr-owed-live-proof.md#OQ-LP3) links hold. Conversely, holding on *any* fragment without checking `questions[]` would falsely paralyze `274` settled decision, ruling, and section references.
+**Measured effect on this repository's current documents:** Because all `143` indexed questions in this repository use the `OQ-` prefix and `0` of the `274` non-`OQ-` fragments match any entry in `questions[]`, replacing the hardcoded `OQ-` prefix filter with an index lookup against `questions[]` causes **zero additional items to hold today**. Only the `3` already-open [`OQ-LP1`](../reference/tillr-owed-live-proof.md#OQ-LP1) to [`OQ-LP3`](../reference/tillr-owed-live-proof.md#OQ-LP3) links hold. Conversely, holding on *any* fragment without checking `questions[]` would falsely paralyze `274` settled decision, ruling, and section references.
 
 ### 3.2 Exact hold and lift rules
 
