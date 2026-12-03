@@ -1007,6 +1007,129 @@ func repairedAtTipReleasedDetail(checks []string, base, tip string) string {
 	return fmt.Sprintf("Checks %s are red on this run's base %s but pass on the trunk tip %s: the trunk is repaired at %s. Take in the latest trunk and continue. The lane was released while checking the trunk, so the next run starts from the latest trunk.", strings.Join(checks, ", "), shortSHA(base), shortSHA(tip), shortSHA(tip))
 }
 
+// undeclaredAtTipDetail formats the D-GP18 refusal opening and tip-rebase continuation
+// when every failing check of a gate refusal is no longer declared on the trunk tip.
+func undeclaredAtTipDetail(checks []string, base, tip, moved string) string {
+	var cause string
+	if len(checks) == 1 {
+		cause = fmt.Sprintf("Check `%s` failed on this candidate's tree, but the trunk tip %s no longer declares it. This run started from %s, the last proved commit at the time, and the trunk has removed the check since. This is not a defect in the change.", checks[0], shortSHA(tip), shortSHA(base))
+	} else {
+		quoted := make([]string, len(checks))
+		for i, c := range checks {
+			quoted[i] = "`" + c + "`"
+		}
+		cause = fmt.Sprintf("Checks %s failed on this candidate's tree, but the trunk tip %s no longer declares them. This run started from %s, the last proved commit at the time, and the trunk has removed those checks since. This is not a defect in the change.", strings.Join(quoted, ", "), shortSHA(tip), shortSHA(base))
+	}
+	if moved != "" {
+		return cause + fmt.Sprintf(" The loop rebased this lane's commits onto %s, so the lane's base is now %s. Continue on the latest trunk.", shortSHA(tip), shortSHA(tip))
+	}
+	return cause + fmt.Sprintf(" The loop could not rebase this lane onto %s without a conflict, so the lane stays on %s.", shortSHA(tip), shortSHA(base))
+}
+
+// readDeclaredChecksAtCommit reads the check ids declared in checksDir/*.json on commit
+// rev without checking out rev. It returns (nil, false) when rev, checksDir, or any
+// declaration file cannot be read or parsed.
+func readDeclaredChecksAtCommit(ctx context.Context, root, rev, checksDir string) (map[string]bool, bool) {
+	if root == "" || rev == "" || checksDir == "" {
+		return nil, false
+	}
+	spec := rev + ":" + filepath.ToSlash(strings.TrimSuffix(checksDir, "/"))
+	typOut, err := exec.CommandContext(ctx, "git", "-C", root, "cat-file", "-t", spec).Output()
+	if err != nil || strings.TrimSpace(string(typOut)) != "tree" {
+		return nil, false
+	}
+	lsOut, err := exec.CommandContext(ctx, "git", "-C", root, "ls-tree", "-z", spec).Output()
+	if err != nil {
+		return nil, false
+	}
+	ids := map[string]bool{}
+	for _, entry := range strings.Split(string(lsOut), "\x00") {
+		if entry == "" {
+			continue
+		}
+		meta, name, ok := strings.Cut(entry, "\t")
+		if !ok || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		fields := strings.Fields(meta)
+		if len(fields) < 3 || fields[1] != "blob" {
+			continue
+		}
+		raw, err := exec.CommandContext(ctx, "git", "-C", root, "cat-file", "-p", fields[2]).Output()
+		if err != nil {
+			return nil, false
+		}
+		var decl struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(raw, &decl); err != nil {
+			return nil, false
+		}
+		if decl.ID != "" {
+			ids[decl.ID] = true
+		}
+	}
+	return ids, true
+}
+
+// handleUndeclaredAtTipGateRefusal implements the first slice of D-GP18: when every
+// failing check of a gate refusal was declared on the candidate's base and is absent from
+// tools/gate/checks/ on the trunk tip (with tip != base and a readable tip declaration
+// directory), it rebases the lane onto the tip via moveLaneOntoTip, attaches the D-GP18
+// cause and continuation detail, and files no fixer and no hold. Doubt keeps the ordinary
+// refusal.
+func (l *Loop) handleUndeclaredAtTipGateRefusal(ctx context.Context, candidate *Candidate, gate GateOutcome) (bool, error) {
+	if l.cfg.Root == "" || candidate.BaseRef != "" || IsRemoteSyncItem(candidate.ItemID) || IsTrunkFixer(candidate.ItemID) || gate.Outcome != GateFailed || len(gate.FailingChecks) == 0 {
+		return false, nil
+	}
+	base := candidate.BaseSHA
+	if base == "" {
+		base = l.laneBase(candidate.LaneID)
+	}
+	if base == "" {
+		return false, nil
+	}
+	tip, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+	if err != nil || tip == "" || tip == base {
+		return false, nil
+	}
+	checksDir := l.postLandingSettings().ChecksDir()
+	if configured, err := settings.ReadChecksDir(l.cfg.Root); err == nil && configured != "" {
+		checksDir = configured
+	}
+	if checksDir == "" {
+		checksDir = "tools/gate/checks"
+	}
+	tipChecks, tipOK := readDeclaredChecksAtCommit(ctx, l.cfg.Root, tip, checksDir)
+	if !tipOK {
+		return false, nil
+	}
+	baseChecks, baseOK := readDeclaredChecksAtCommit(ctx, l.cfg.Root, base, checksDir)
+	if !baseOK {
+		return false, nil
+	}
+	for _, id := range gate.FailingChecks {
+		if id == "" || !baseChecks[id] || tipChecks[id] {
+			return false, nil
+		}
+	}
+	from := candidate.WorkerHeadSHA
+	if from == "" {
+		from = candidate.HeadSHA
+	}
+	moved, err := l.moveLaneOntoTip(ctx, candidate.LaneID, from, tip)
+	if err != nil {
+		return false, err
+	}
+	detail := undeclaredAtTipDetail(gate.FailingChecks, base, tip, moved)
+	if moved != "" {
+		candidate.BaseSHA, candidate.HeadSHA, candidate.WorkerHeadSHA = tip, moved, moved
+	}
+	candidate.RefusalDetail = strings.TrimSpace(candidate.RefusalDetail + " " + detail)
+	l.reportf("loop: %s's failing gate checks (%s) are no longer declared at %s, so no fixer is filed\n", candidate.ItemID, strings.Join(gate.FailingChecks, ", "), shortSHA(tip))
+	return true, nil
+}
+
 // openTrunkRedNotice returns a brief notice naming any open trunk fixers and their
 // failing checks when staging a non-fixer run while the trunk is red (OQ-GP7).
 // Opened read-only, never under the store write lock.
@@ -1077,6 +1200,11 @@ const gateRebasedRepaired = "rebased-repaired"
 //   - Otherwise, file/attach the fixer and hold the item behind the fixer with a reason
 //     naming the check, fixer, and intersecting paths.
 func (l *Loop) settleTrunkAlreadyRed(ctx context.Context, candidate *Candidate, gate GateOutcome, result *LoopResult) (string, bool, error) {
+	if handled, err := l.handleUndeclaredAtTipGateRefusal(ctx, candidate, gate); err != nil {
+		return "", false, err
+	} else if handled {
+		return "", false, nil
+	}
 	reading, err := l.trunkAlreadyRed(ctx, *candidate, gate)
 	if err != nil {
 		return "", false, err

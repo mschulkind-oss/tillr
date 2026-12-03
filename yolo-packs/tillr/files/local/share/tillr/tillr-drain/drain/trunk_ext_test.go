@@ -295,6 +295,263 @@ func TestAGateFailureRedOnlyOnAnOldBaseFilesNoFixer(t *testing.T) {
 	}
 }
 
+// D-GP18 (first slice): when every failing check of a gate refusal is absent from
+// tools/gate/checks/ on the trunk tip (with tip != base and a readable tip declaration
+// directory), the refusal leads with the D-GP18 cause sentence, rebases the lane onto
+// the tip via moveLaneOntoTip (or leaves it on base on conflict), attaches the check
+// output, and files no fixer and no hold. Doubt keeps the ordinary refusal.
+func TestGateRefusalCheckRemovedAtTip(t *testing.T) {
+	const gateWhenUnitDeclared = `if [ -f tools/gate/checks/unit.json ]; then
+` + failingGateBody + `fi
+exit 0
+`
+	t.Run("clean_rebase_onto_tip", func(t *testing.T) {
+		f := newLoopFixture(t, stub(t, "adapter", committingAdapter)).withSeats()
+		fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
+		if err := os.MkdirAll(filepath.Join(f.root, "tools", "gate", "checks"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(f.root, "tools", "gate", "checks", "unit.json"), `{"id":"unit","kind":"unit"}`)
+		writeFile(t, filepath.Join(f.root, "tools", "gate", "checks", "lint.json"), `{"id":"lint","kind":"lint"}`)
+		git(t, f.root, "add", "tools/gate/checks/unit.json", "tools/gate/checks/lint.json")
+		git(t, f.root, "commit", "-qm", "declare unit and lint checks")
+		base := git(t, f.root, "rev-parse", "main")
+
+		// Advance trunk tip by removing unit.json while keeping tools/gate/checks/ readable.
+		git(t, f.root, "rm", "-q", "tools/gate/checks/unit.json")
+		git(t, f.root, "commit", "-qm", "remove unit check")
+		tip := git(t, f.root, "rev-parse", "main")
+
+		// Pin the item's starting base to the earlier commit via a green marker or lane base.
+		// Here we use a fresh run whose gate fails when unit.json is present; force item_041
+		// to start at base by setting refs/tillr/green to base and policy lane_base=green?
+		// Simpler: move main back to base, start the run, and advance main to tip on gate!
+		git(t, f.root, "update-ref", "refs/heads/main", base)
+		gateWithTrunkMove := `if [ -f tools/gate/checks/unit.json ]; then
+  if [ -z "${TRUNK_MOVED:-}" ]; then
+    git -C "` + f.root + `" update-ref refs/heads/main "` + tip + `"
+  fi
+` + failingGateBody + `fi
+exit 0
+`
+		steps := &trunkSteps{
+			ProcessSteps: f.steps(t, stub(t, "gate", gateWithTrunkMove), always(t, "land", 0), always(t, "verdict", 0)),
+			replays:      map[string]drain.ReplayOutcome{},
+		}
+		var report strings.Builder
+		result, err := runTrunkLoop(t, f, steps, &report)
+		if err != nil {
+			t.Fatalf("the loop failed: %v", err)
+		}
+		if result.Landed != 1 {
+			t.Fatalf("item_041 did not land after rebasing onto tip: %+v\n%s", result, report.String())
+		}
+		for _, sha := range []string{base, tip} {
+			if itemExists(t, f.store, drain.TrunkFixerID(sha)) {
+				t.Fatalf("a fixer was filed for %s", sha)
+			}
+		}
+		if replayCalls, _ := steps.calls(); len(replayCalls) != 0 {
+			t.Fatalf("unexpected base replays when check was removed at tip: base=%v", replayCalls)
+		}
+		refusal := refusalOf(t, f.store, drain.RefusalGate)
+		if refusal == nil {
+			t.Fatalf("no gate refusal was recorded: %v", kinds(eventsOf(t, f.store)))
+		}
+		detail, _ := refusal["detail"].(string)
+		wantCause := "Check `unit` failed on this candidate's tree, but the trunk tip " + tip[:12] + " no longer declares it. This run started from " + base[:12] + ", the last proved commit at the time, and the trunk has removed the check since. This is not a defect in the change."
+		if !strings.HasPrefix(detail, wantCause) {
+			t.Fatalf("refusal detail does not lead with D-GP18 cause:\ngot:  %q\nwant prefix: %q", detail, wantCause)
+		}
+		wantContinue := "The loop rebased this lane's commits onto " + tip[:12] + ", so the lane's base is now " + tip[:12] + ". Continue on the latest trunk."
+		if !strings.Contains(detail, wantContinue) {
+			t.Fatalf("refusal detail missing tip-rebase continuation %q:\n%s", wantContinue, detail)
+		}
+		if !strings.Contains(detail, "failing checks: unit") {
+			t.Fatalf("refusal detail missing check output evidence:\n%s", detail)
+		}
+		session, _ := refusal["worker_session"].(map[string]any)
+		if session == nil || session["base_sha"] != tip {
+			t.Fatalf("worker_session.base_sha = %v, want %s", session, tip)
+		}
+	})
+
+	t.Run("rebase_conflict_stays_on_base", func(t *testing.T) {
+		conflictAdapter := `echo "worker edit" > shared.txt
+git add shared.txt
+git commit -qm "worker edit shared.txt"
+`
+		f := newLoopFixture(t, stub(t, "adapter", conflictAdapter)).withSeats()
+		fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
+		if err := os.MkdirAll(filepath.Join(f.root, "tools", "gate", "checks"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(f.root, "tools", "gate", "checks", "unit.json"), `{"id":"unit","kind":"unit"}`)
+		writeFile(t, filepath.Join(f.root, "tools", "gate", "checks", "lint.json"), `{"id":"lint","kind":"lint"}`)
+		writeFile(t, filepath.Join(f.root, "shared.txt"), "base\n")
+		git(t, f.root, "add", "tools/gate/checks/unit.json", "tools/gate/checks/lint.json", "shared.txt")
+		git(t, f.root, "commit", "-qm", "base with unit, lint, shared.txt")
+		base := git(t, f.root, "rev-parse", "main")
+
+		git(t, f.root, "rm", "-q", "tools/gate/checks/unit.json")
+		writeFile(t, filepath.Join(f.root, "shared.txt"), "trunk edit\n")
+		git(t, f.root, "add", "shared.txt")
+		git(t, f.root, "commit", "-qm", "remove unit and edit shared.txt")
+		tip := git(t, f.root, "rev-parse", "main")
+
+		git(t, f.root, "update-ref", "refs/heads/main", base)
+		gateWithTrunkMove := `git -C "` + f.root + `" update-ref refs/heads/main "` + tip + `"
+` + failingGateBody
+		steps := &trunkSteps{
+			ProcessSteps: f.steps(t, stub(t, "gate", gateWithTrunkMove), always(t, "land", 0), always(t, "verdict", 0)),
+			replays:      map[string]drain.ReplayOutcome{},
+		}
+		if _, err := runTrunkLoop(t, f, steps, io.Discard); err != nil {
+			t.Fatalf("the loop failed: %v", err)
+		}
+		for _, sha := range []string{base, tip} {
+			if itemExists(t, f.store, drain.TrunkFixerID(sha)) {
+				t.Fatalf("a fixer was filed for %s", sha)
+			}
+		}
+		refusal := refusalOf(t, f.store, drain.RefusalGate)
+		if refusal == nil {
+			t.Fatalf("no gate refusal was recorded: %v", kinds(eventsOf(t, f.store)))
+		}
+		detail, _ := refusal["detail"].(string)
+		wantCause := "Check `unit` failed on this candidate's tree, but the trunk tip " + tip[:12] + " no longer declares it. This run started from " + base[:12] + ", the last proved commit at the time, and the trunk has removed the check since. This is not a defect in the change."
+		if !strings.HasPrefix(detail, wantCause) {
+			t.Fatalf("refusal detail does not lead with D-GP18 cause:\ngot:  %q\nwant prefix: %q", detail, wantCause)
+		}
+		wantConflict := "The loop could not rebase this lane onto " + tip[:12] + " without a conflict, so the lane stays on " + base[:12] + "."
+		if !strings.Contains(detail, wantConflict) {
+			t.Fatalf("refusal detail missing rebase conflict note %q:\n%s", wantConflict, detail)
+		}
+		session, _ := refusal["worker_session"].(map[string]any)
+		if session == nil || session["base_sha"] != base {
+			t.Fatalf("worker_session.base_sha = %v, want %s (lane should stay on base)", session, base)
+		}
+	})
+
+	t.Run("doubt_unreadable_tip_dir_keeps_ordinary_refusal", func(t *testing.T) {
+		f := newLoopFixture(t, stub(t, "adapter", committingAdapter)).withSeats()
+		fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
+		if err := os.MkdirAll(filepath.Join(f.root, "tools", "gate", "checks"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(f.root, "tools", "gate", "checks", "unit.json"), `{"id":"unit","kind":"unit"}`)
+		git(t, f.root, "add", "tools/gate/checks/unit.json")
+		git(t, f.root, "commit", "-qm", "declare unit")
+		base := git(t, f.root, "rev-parse", "main")
+
+		// Remove the only file in tools/gate/checks/ so the directory tree is absent on tip.
+		git(t, f.root, "rm", "-q", "tools/gate/checks/unit.json")
+		git(t, f.root, "commit", "-qm", "remove entire checks dir")
+		tip := git(t, f.root, "rev-parse", "main")
+
+		git(t, f.root, "update-ref", "refs/heads/main", base)
+		gateWithTrunkMove := `git -C "` + f.root + `" update-ref refs/heads/main "` + tip + `"
+` + failingGateBody
+		steps := &trunkSteps{
+			ProcessSteps: f.steps(t, stub(t, "gate", gateWithTrunkMove), always(t, "land", 0), always(t, "verdict", 0)),
+			replays:      map[string]drain.ReplayOutcome{},
+		}
+		if _, err := runTrunkLoop(t, f, steps, io.Discard); err != nil {
+			t.Fatalf("the loop failed: %v", err)
+		}
+		refusal := refusalOf(t, f.store, drain.RefusalGate)
+		if refusal == nil {
+			t.Fatalf("no gate refusal was recorded")
+		}
+		detail, _ := refusal["detail"].(string)
+		if strings.Contains(detail, "no longer declares") {
+			t.Fatalf("unreadable tip check directory triggered D-GP18 refusal: %q", detail)
+		}
+		if _, tipCalls := steps.calls(); len(replayCallsLen(steps)) == 0 {
+			_ = tipCalls
+			t.Fatal("ordinary refusal did not replay failing check on base")
+		}
+	})
+
+	t.Run("doubt_unmatched_failing_id_keeps_ordinary_refusal", func(t *testing.T) {
+		srcAdapter := `mkdir -p src
+echo "change" >> src/x.txt
+git add src/x.txt
+git commit -qm "edit src/x.txt"
+`
+		f := newLoopFixture(t, stub(t, "adapter", srcAdapter)).withSeats()
+		fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
+		if err := os.MkdirAll(filepath.Join(f.root, "tools", "gate", "checks"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(f.root, "tools", "gate", "checks", "other.json"), `{"id":"other","kind":"other"}`)
+		writeFile(t, filepath.Join(f.root, "tools", "gate", "checks", "lint.json"), `{"id":"lint","kind":"lint"}`)
+		git(t, f.root, "add", "tools/gate/checks/other.json", "tools/gate/checks/lint.json")
+		git(t, f.root, "commit", "-qm", "declare other and lint (not unit)")
+		base := git(t, f.root, "rev-parse", "main")
+
+		git(t, f.root, "rm", "-q", "tools/gate/checks/other.json")
+		git(t, f.root, "commit", "-qm", "remove other")
+		tip := git(t, f.root, "rev-parse", "main")
+
+		git(t, f.root, "update-ref", "refs/heads/main", base)
+		gateWithTrunkMove := `git -C "` + f.root + `" update-ref refs/heads/main "` + tip + `"
+` + failingGateBody
+		steps := &trunkSteps{
+			ProcessSteps: f.steps(t, stub(t, "gate", gateWithTrunkMove), always(t, "land", 0), always(t, "verdict", 0)),
+			replays:      map[string]drain.ReplayOutcome{},
+		}
+		if _, err := runTrunkLoop(t, f, steps, io.Discard); err != nil {
+			t.Fatalf("the loop failed: %v", err)
+		}
+		refusal := refusalOf(t, f.store, drain.RefusalGate)
+		if refusal == nil {
+			t.Fatalf("no gate refusal was recorded")
+		}
+		detail, _ := refusal["detail"].(string)
+		if strings.Contains(detail, "no longer declares") {
+			t.Fatalf("unmatched failing id triggered D-GP18 refusal: %q", detail)
+		}
+	})
+
+	t.Run("doubt_tip_equal_to_base_keeps_ordinary_refusal", func(t *testing.T) {
+		srcAdapter := `mkdir -p src
+echo "change" >> src/x.txt
+git add src/x.txt
+git commit -qm "edit src/x.txt"
+`
+		f := newLoopFixture(t, stub(t, "adapter", srcAdapter)).withSeats()
+		fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
+		if err := os.MkdirAll(filepath.Join(f.root, "tools", "gate", "checks"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(f.root, "tools", "gate", "checks", "lint.json"), `{"id":"lint","kind":"lint"}`)
+		git(t, f.root, "add", "tools/gate/checks/lint.json")
+		git(t, f.root, "commit", "-qm", "declare only lint")
+		steps := &trunkSteps{
+			ProcessSteps: f.steps(t, stub(t, "gate", failingGateBody), always(t, "land", 0), always(t, "verdict", 0)),
+			replays:      map[string]drain.ReplayOutcome{},
+		}
+		if _, err := runTrunkLoop(t, f, steps, io.Discard); err != nil {
+			t.Fatalf("the loop failed: %v", err)
+		}
+		refusal := refusalOf(t, f.store, drain.RefusalGate)
+		if refusal == nil {
+			t.Fatalf("no gate refusal was recorded")
+		}
+		detail, _ := refusal["detail"].(string)
+		if strings.Contains(detail, "no longer declares") {
+			t.Fatalf("tip equal to base triggered D-GP18 refusal: %q", detail)
+		}
+	})
+	_ = gateWhenUnitDeclared
+}
+
+func replayCallsLen(steps *trunkSteps) []string {
+	base, _ := steps.calls()
+	return base
+}
+
 // A gate failure whose failing checks are green on the base is the candidate's: the
 // ordinary gate refusal stands, no fixer is filed, and the item stays in the queue. The
 // replay is what makes the difference between the two, so a loop that could not replay
