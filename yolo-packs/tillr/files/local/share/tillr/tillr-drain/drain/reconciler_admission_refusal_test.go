@@ -3,6 +3,8 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"os/exec"
 	"sync"
 	"testing"
 	"time"
@@ -203,6 +205,175 @@ func TestReconcilerAdmissionRefusal(t *testing.T) {
 		}
 		if result.Dispatched != 1 {
 			t.Fatalf("expected item-ok to be admitted after clearing fault, dispatched=%d", result.Dispatched)
+		}
+	})
+
+	t.Run("blocked-with-dead-run-settled-before-reconcile", func(t *testing.T) {
+		steps := &admissionProbeSteps{ran: make(chan string, 4)}
+		f := newRefusalLoopFixture(t, "item-blocked", "item-ok")
+		l := f.loop(t, steps, &itemContentStager{})
+		l.staleRunsRepaired = true
+		holdWALKeeper(t, f.storePath)
+		ctx := context.Background()
+
+		// Seed item-blocked as blocked with a running run and node_runs row whose
+		// worker process is dead and whose lane lease is already absent/free.
+		s, err := store.Open(ctx, f.storePath, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			for _, q := range []string{
+				`UPDATE items SET state='blocked' WHERE item_id='item-blocked'`,
+				`INSERT INTO runs (run_id,item_id,lane_id,backend,state,started_at,finished_at) VALUES ('run-blocked-dead','item-blocked','lane-1','fixture','running',1,0)`,
+				`INSERT INTO node_runs (item_id,attempt,node_id,run_id,outcome) VALUES ('item-blocked',1,'build','run-blocked-dead','running')`,
+			} {
+				if _, err := tx.Exec(q); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			s.Close()
+			t.Fatal(err)
+		}
+		s.Close()
+
+		var result LoopResult
+		if _, err := l.pass(ctx, &result); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-steps.ran:
+		case <-time.After(hangGuard):
+			t.Fatal("timed out waiting for independent item-ok run")
+		}
+
+		s2, err := store.Open(ctx, f.storePath, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s2.Close()
+		var runState, endCause, nodeOutcome string
+		var faultCount int
+		if err := s2.ReadTx(ctx, func(r *store.Reader) error {
+			if err := r.QueryRow(`SELECT state, COALESCE(end_cause,'') FROM runs WHERE run_id='run-blocked-dead'`).Scan(&runState, &endCause); err != nil {
+				return err
+			}
+			if err := r.QueryRow(`SELECT outcome FROM node_runs WHERE run_id='run-blocked-dead'`).Scan(&nodeOutcome); err != nil {
+				return err
+			}
+			return r.QueryRow(`SELECT count(*) FROM events WHERE kind=?`, statepartition.ReconciliationFaultKind).Scan(&faultCount)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if runState != run.StateTimedOut || endCause != run.EndLeaseReclaimed {
+			t.Fatalf("dead run settled as (%q, %q), want (%q, %q)", runState, endCause, run.StateTimedOut, run.EndLeaseReclaimed)
+		}
+		if nodeOutcome != "interrupted" {
+			t.Fatalf("node_runs outcome = %q, want interrupted", nodeOutcome)
+		}
+		if faultCount != 0 {
+			t.Fatalf("reconciliation fault event count = %d, want 0 (cleared before reconcile)", faultCount)
+		}
+	})
+
+	t.Run("blocked-with-live-run-remains-quarantined", func(t *testing.T) {
+		steps := &admissionProbeSteps{ran: make(chan string, 4)}
+		f := newRefusalLoopFixture(t, "item-blocked-live", "item-ok")
+		l := f.loop(t, steps, &itemContentStager{})
+		holdWALKeeper(t, f.storePath)
+		ctx := context.Background()
+
+		storeID, err := run.ProcessStoreIdentity(f.storePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("sleep", "30")
+		cmd.Env = append(os.Environ(),
+			"TILLR_RUN_ID=run-blocked-live",
+			"TILLR_LOOP_STORE="+storeID,
+		)
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if cmd.Process != nil {
+				_ = cmd.Process.Kill()
+			}
+			_ = cmd.Wait()
+		})
+
+		// Seed item-blocked-live as blocked with a running run whose worker process
+		// is still alive, even though no lane lease is held.
+		s, err := store.Open(ctx, f.storePath, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			for _, q := range []string{
+				`UPDATE items SET state='blocked' WHERE item_id='item-blocked-live'`,
+				`INSERT INTO runs (run_id,item_id,lane_id,backend,state,started_at,finished_at) VALUES ('run-blocked-live','item-blocked-live','lane-1','fixture','running',1,0)`,
+				`INSERT INTO node_runs (item_id,attempt,node_id,run_id,outcome) VALUES ('item-blocked-live',1,'build','run-blocked-live','running')`,
+			} {
+				if _, err := tx.Exec(q); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			s.Close()
+			t.Fatal(err)
+		}
+		s.Close()
+
+		var result LoopResult
+		if _, err := l.pass(ctx, &result); err != nil {
+			t.Fatal(err)
+		}
+
+		s2, err := store.Open(ctx, f.storePath, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s2.Close()
+		var runState, nodeOutcome, rawPayload string
+		var faultCount int
+		if err := s2.ReadTx(ctx, func(r *store.Reader) error {
+			if err := r.QueryRow(`SELECT state FROM runs WHERE run_id='run-blocked-live'`).Scan(&runState); err != nil {
+				return err
+			}
+			if err := r.QueryRow(`SELECT outcome FROM node_runs WHERE run_id='run-blocked-live'`).Scan(&nodeOutcome); err != nil {
+				return err
+			}
+			if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind=?`, statepartition.ReconciliationFaultKind).Scan(&faultCount); err != nil {
+				return err
+			}
+			return r.QueryRow(`SELECT payload FROM events WHERE kind=? ORDER BY seq DESC LIMIT 1`, statepartition.ReconciliationFaultKind).Scan(&rawPayload)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if runState != run.StateRunning {
+			t.Fatalf("live run state = %q, want running", runState)
+		}
+		if nodeOutcome != "running" {
+			t.Fatalf("live node_runs outcome = %q, want running", nodeOutcome)
+		}
+		if faultCount != 1 {
+			t.Fatalf("reconciliation fault event count = %d, want 1", faultCount)
+		}
+		var payload statepartition.ReconciliationEventPayload
+		if err := json.Unmarshal([]byte(rawPayload), &payload); err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, flt := range payload.Faults {
+			if flt.Kind == statepartition.FaultBlockedRunning && flt.ItemID == "item-blocked-live" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("expected %s fault for item-blocked-live, got %+v", statepartition.FaultBlockedRunning, payload.Faults)
 		}
 	})
 }

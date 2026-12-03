@@ -1696,6 +1696,9 @@ func (l *Loop) releaseReapedRuns(ctx context.Context, s *store.Store, at time.Ti
 		for _, stale := range ev.StaleLeases {
 			add("", stale.RunID, "", stale.LaneID, "")
 		}
+		for _, cand := range ev.BlockedDeadRuns {
+			add(cand.ItemID, cand.RunID, cand.NodeID, cand.LaneID, "")
+		}
 		rows, err := r.Query(`SELECT lane_id, COALESCE(run_id, '') FROM lanes WHERE state = 'leased' AND leased_until IS NOT NULL AND leased_until <= ?`, at.UTC().UnixMilli())
 		if err != nil {
 			return err

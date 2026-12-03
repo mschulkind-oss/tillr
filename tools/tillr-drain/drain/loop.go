@@ -1178,6 +1178,9 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	l.recoverStaleTriageClaims(ctx)
 	l.reconcileOrphanedBaseReplays(ctx)
 	if l.cfg.Store != "" && l.cfg.Root != "" {
+		if _, reapErr := l.reapDeadAndExpired(ctx, l.cfg.Now(), nil); reapErr != nil {
+			l.reportf("loop: startup dead-run reap failed: %v\n", reapErr)
+		}
 		if db, err := store.Open(ctx, l.cfg.Store, false); err == nil {
 			_, _ = candland.RecoverPublishingClaims(ctx, db, l.cfg.Root, l.cfg.Now())
 			if blast, recErr := statepartition.EvaluateAndRecord(ctx, db, "drain-startup", l.cfg.Now()); recErr != nil {

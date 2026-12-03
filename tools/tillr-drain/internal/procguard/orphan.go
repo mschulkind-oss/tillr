@@ -50,6 +50,16 @@ type StaleLease struct {
 	Evidence string
 }
 
+// DeadBlockedRun describes a running attempt (runs.state='running' or
+// node_runs.outcome='running') on a blocked or paused item whose worker
+// process is proven dead/exited.
+type DeadBlockedRun struct {
+	RunID  string
+	ItemID string
+	LaneID string
+	NodeID string
+}
+
 type orphanedRunEffectPayload struct {
 	ResumeAfterRestart bool `json:"resume_after_restart,omitempty"`
 	// Provenance records why an orphaned run is continuing in its recorded session.
@@ -252,9 +262,10 @@ type ReapEvidence[W any] struct {
 	DetachedGates map[string]bool
 	// ReleaseFailed names runs whose charter release-run hook failed or timed out,
 	// so their lanes must remain leased/quarantined until retry succeeds.
-	ReleaseFailed map[string]bool
-	StaleLeases   []StaleLease
-	Reclaimed     *[]string
+	ReleaseFailed   map[string]bool
+	StaleLeases     []StaleLease
+	BlockedDeadRuns []DeadBlockedRun
+	Reclaimed       *[]string
 	// ReapedSingle collects single-worker runs reaped from a dead loop so the caller
 	// can finish their preservation, lane reset, and examination in Pass 1.
 	ReapedSingle *[]W
@@ -361,6 +372,8 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 		roMembers   []string
 	}
 	var staleCandidates []staleLeaseCandidate
+	var blockedRunningCandidates []DeadBlockedRun
+	blockedSeen := map[string]bool{}
 	here, err := CurrentLoopOwner()
 	if err != nil {
 		return ev, err
@@ -517,6 +530,77 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 				})
 			}
 		}
+		var hasItems, hasRuns int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='items'`).Scan(&hasItems); err != nil {
+			return err
+		}
+		if err := r.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='runs'`).Scan(&hasRuns); err != nil {
+			return err
+		}
+		if hasItems > 0 && hasRuns > 0 {
+			bRows, err := r.Query(`SELECT r.run_id, COALESCE(r.item_id,''), COALESCE(r.lane_id,''), COALESCE(r.node,'')
+				FROM runs r
+				JOIN items i ON i.item_id = r.item_id
+				WHERE i.state IN ('blocked', 'paused') AND r.state = ?`, run.StateRunning)
+			if err != nil {
+				return err
+			}
+			for bRows.Next() {
+				var cand DeadBlockedRun
+				if err := bRows.Scan(&cand.RunID, &cand.ItemID, &cand.LaneID, &cand.NodeID); err != nil {
+					bRows.Close()
+					return err
+				}
+				if cand.RunID == "" || h.IsActive(cand.RunID) || blockedSeen[cand.RunID] {
+					continue
+				}
+				blockedSeen[cand.RunID] = true
+				blockedRunningCandidates = append(blockedRunningCandidates, cand)
+			}
+			if err := bRows.Err(); err != nil {
+				bRows.Close()
+				return err
+			}
+			bRows.Close()
+			var hasNodes int
+			if err := r.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='node_runs'`).Scan(&hasNodes); err != nil {
+				return err
+			}
+			if hasNodes > 0 {
+				nRows, err := r.Query(`SELECT n.run_id, n.item_id, n.node_id
+					FROM node_runs n
+					JOIN items i ON i.item_id = n.item_id
+					WHERE i.state IN ('blocked', 'paused') AND n.outcome = 'running' AND n.run_id <> ''
+					  AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.run_id = n.run_id AND r.state <> ?)`, run.StateRunning)
+				if err != nil {
+					return err
+				}
+				for nRows.Next() {
+					var cand DeadBlockedRun
+					if err := nRows.Scan(&cand.RunID, &cand.ItemID, &cand.NodeID); err != nil {
+						nRows.Close()
+						return err
+					}
+					if cand.RunID == "" || h.IsActive(cand.RunID) || blockedSeen[cand.RunID] {
+						continue
+					}
+					blockedSeen[cand.RunID] = true
+					blockedRunningCandidates = append(blockedRunningCandidates, cand)
+				}
+				if err := nRows.Err(); err != nil {
+					nRows.Close()
+					return err
+				}
+				nRows.Close()
+			}
+			for _, work := range works {
+				if work.RunID != "" && blockedSeen[work.RunID] {
+					if _, exists := detachedCandidates[work.RunID]; !exists {
+						detachedCandidates[work.RunID] = work
+					}
+				}
+			}
+		}
 		return nil
 	}); err != nil {
 		return ev, err
@@ -549,7 +633,7 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 		ev.Dead[owner] = dead
 		anyDead = anyDead || dead
 	}
-	if anyDead || len(ev.Prior) > 0 || len(stuck) > 0 || len(resumed) > 0 || len(stranded) > 0 || len(staleCandidates) > 0 {
+	if anyDead || len(ev.Prior) > 0 || len(stuck) > 0 || len(resumed) > 0 || len(stranded) > 0 || len(staleCandidates) > 0 || len(blockedRunningCandidates) > 0 {
 		if ev.Live, ev.Faces, err = liveRunProcessIDs(h.StorePath, h.ProcScans); err != nil {
 			return ev, err
 		}
@@ -636,6 +720,17 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 				RunID:    cand.runID,
 				Evidence: cand.runEvidence + ", no live process, and nothing holding run output streams open for writing",
 			})
+		}
+		for _, cand := range blockedRunningCandidates {
+			if h.IsActive(cand.RunID) || ev.Live[cand.RunID] || ev.Faces[cand.RunID] || ev.DetachedGates[cand.RunID] {
+				continue
+			}
+			if h.RunOutputFiles != nil {
+				if open, err := streamsOpenForWriting(h.RunOutputFiles, cand.RunID); err != nil || open {
+					continue
+				}
+			}
+			ev.BlockedDeadRuns = append(ev.BlockedDeadRuns, cand)
 		}
 	}
 	return ev, nil
@@ -1225,6 +1320,85 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 		}
 		if ev.Reclaimed != nil {
 			*ev.Reclaimed = append(*ev.Reclaimed, fmt.Sprintf("loop: reclaimed lane %s: run %s has %s\n", stale.LaneID, stale.RunID, stale.Evidence))
+		}
+	}
+	var hasNodeRuns int
+	if len(ev.BlockedDeadRuns) > 0 {
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='node_runs'`).Scan(&hasNodeRuns); err != nil {
+			return err
+		}
+	}
+	for _, cand := range ev.BlockedDeadRuns {
+		var itemState string
+		err := tx.QueryRow(`SELECT state FROM items WHERE item_id = ?`, cand.ItemID).Scan(&itemState)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && itemState != "blocked" && itemState != "paused") {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		var runState, laneID, backend, seat, workflow, node string
+		var startedAtMS int64
+		err = tx.QueryRow(`SELECT state, COALESCE(lane_id,''), COALESCE(backend,''), COALESCE(seat,''), COALESCE(workflow,''), COALESCE(node,''), COALESCE(started_at,0) FROM runs WHERE run_id = ?`, cand.RunID).
+			Scan(&runState, &laneID, &backend, &seat, &workflow, &node, &startedAtMS)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		settledAny := false
+		if err == nil && runState == run.StateRunning {
+			if !ev.ReleaseFailed[cand.RunID] && laneID != "" && backend != "" {
+				startedAt := at.UTC()
+				if startedAtMS > 0 {
+					startedAt = time.UnixMilli(startedAtMS).UTC()
+				}
+				rec := run.Record{
+					RunID:        cand.RunID,
+					ItemID:       cand.ItemID,
+					LaneID:       laneID,
+					Backend:      backend,
+					Seat:         seat,
+					Workflow:     workflow,
+					Node:         node,
+					State:        run.StateTimedOut,
+					EndCause:     run.EndLeaseReclaimed,
+					StartedAt:    startedAt.Format(time.RFC3339),
+					FinishedAt:   at.UTC().Format(time.RFC3339),
+					ArtifactRefs: []run.ArtifactRef{},
+				}
+				body, mErr := json.Marshal(rec)
+				if mErr != nil {
+					return mErr
+				}
+				if _, aErr := run.Apply(ctx, tx, record.Envelope{
+					RecordVersion: record.SupportedVersion,
+					Kind:          run.RecordKind,
+					ID:            "run-record-" + cand.RunID + "-reap",
+					Producer:      record.Producer{System: record.System, Utility: drainmodel.Utility, Version: drainmodel.Version},
+					CreatedAt:     at.UTC(),
+					Subject:       &record.Subject{Kind: "run", ID: cand.RunID},
+					Payload:       body,
+				}); aErr != nil {
+					return aErr
+				}
+			} else {
+				if _, uErr := tx.Exec(`UPDATE runs SET state=?, end_cause=?, finished_at=? WHERE run_id=? AND state=?`,
+					run.StateTimedOut, run.EndLeaseReclaimed, at.UTC().UnixMilli(), cand.RunID, run.StateRunning); uErr != nil {
+					return uErr
+				}
+			}
+			settledAny = true
+		}
+		if hasNodeRuns > 0 {
+			res, nErr := tx.Exec(`UPDATE node_runs SET outcome = 'interrupted' WHERE run_id = ? AND outcome = 'running'`, cand.RunID)
+			if nErr != nil {
+				return nErr
+			}
+			if n, _ := res.RowsAffected(); n > 0 {
+				settledAny = true
+			}
+		}
+		if settledAny && ev.Reclaimed != nil {
+			*ev.Reclaimed = append(*ev.Reclaimed, fmt.Sprintf("loop: settled dead run %s for %s item %s: worker process is dead\n", cand.RunID, itemState, cand.ItemID))
 		}
 	}
 	return nil
