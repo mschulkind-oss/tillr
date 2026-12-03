@@ -302,3 +302,114 @@ func TestPreservationGitProbe(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestWorkflowBlockedPreservesWorkRef(t *testing.T) {
+	f, l, _ := workflowLoopFixture(t, "")
+	ctx := context.Background()
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	p := mustPlan(t, l)[0]
+	if ok, _, err := l.applyPlan(ctx, p, base, l.cfg.Now()); err != nil || !ok {
+		t.Fatalf("claim: %v %v", ok, err)
+	}
+	d := p.decision
+	seedRunRecordFiles(t, f.root, l.laneDirPath(d.LaneID), d.RunRequest.RunID, "", base)
+	writeForkFile(t, filepath.Join(l.laneDirPath(d.LaneID), FenceFile), "")
+	writeForkFile(t, filepath.Join(l.laneDirPath(d.LaneID), ItemFenceFile), "")
+	target := l.laneTarget(d.LaneID)
+	runGit(t, target, "reset", "--hard", base)
+	writeForkFile(t, filepath.Join(target, "partial.txt"), "uncommitted workflow work\n")
+	rec := run.Record{
+		RunID:      d.RunRequest.RunID,
+		ItemID:     d.ItemID,
+		LaneID:     d.LaneID,
+		Backend:    "fixture",
+		State:      run.StateExited,
+		EndCause:   run.EndNormalExit,
+		ExitCode:   code(0),
+		StartedAt:  "2026-12-03T06:00:00Z",
+		FinishedAt: "2026-12-03T06:00:05Z",
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+	report := "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: blocked mid-workflow\nRESULT: blocked\n"
+	if handled, err := l.settleNode(ctx, d, rec, report, base, &LoopResult{}, false); err != nil || !handled {
+		t.Fatalf("settleNode = (%v, %v)", handled, err)
+	}
+	ref := preservedPrefix + rec.RunID
+	if got := runGit(t, f.root, "show", ref+":partial.txt"); got != "uncommitted workflow work" {
+		t.Fatalf("preserved ref %s partial.txt = %q, want %q", ref, got, "uncommitted workflow work")
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		saved, err := ReadPreservedWork(r)
+		if err != nil {
+			return err
+		}
+		if len(saved) != 1 || saved[0].Ref != ref {
+			t.Fatalf("saved = %+v, want ref %s", saved, ref)
+		}
+		return nil
+	})
+}
+
+func TestParallelBlockedPreservesWorkRef(t *testing.T) {
+	f, l, steps := parallelFixture(t)
+	result := &LoopResult{}
+	if _, err := l.pass(context.Background(), result); err != nil {
+		t.Fatal(err)
+	}
+	drainOwned(t, l, result)
+	if steps.ended != 4 {
+		t.Fatalf("fixture ended = %d, want 4", steps.ended)
+	}
+	work := pendingForTest(t, f, "item-a")
+	d := work.Decision
+	target := l.laneTarget(d.LaneID)
+	// Commit a change on the lane branch ahead of BaseSHA while keeping the working tree clean,
+	// so parallel boundary check passes and settleParallel's blocked exit preserves the branch work.
+	writeForkFile(t, filepath.Join(target, "parallel-work.txt"), "kept on branch\n")
+	runGit(t, target, "add", "parallel-work.txt")
+	runGit(t, target, "commit", "-m", "branch work")
+	head := runGit(t, target, "rev-parse", "HEAD")
+	d.NodeBaseSHA = head
+	work.Decision = d
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE node_runs SET outcome=CASE node_id WHEN 'scout2' THEN 'blocked' ELSE 'passed' END WHERE item_id='item-a' AND attempt=1`)
+		return err
+	})
+	out := l.settleParallel(context.Background(), work, result, &PassTiming{TickID: "tick-1"}, nil)
+	if out.err != nil || out.stop != "" {
+		t.Fatalf("settleParallel = %+v", out)
+	}
+	ref := preservedPrefix + d.RunRequest.RunID
+	if got := runGit(t, f.root, "show", ref+":parallel-work.txt"); got != "kept on branch" {
+		t.Fatalf("preserved ref %s parallel-work.txt = %q, want %q", ref, got, "kept on branch")
+	}
+}
+
+func TestReturnToWorkerKeepsLiveEditsOnRetainedSession(t *testing.T) {
+	f, l, d, rec := savedFixture(t)
+	ctx := context.Background()
+	declareWorkerResumeFixture(t, l)
+	seedRunRecordFiles(t, f.root, l.laneDirPath(d.LaneID), d.RunRequest.RunID, "11111111-1111-4111-8111-111111111111", runGit(t, f.root, "rev-parse", TrunkRef))
+	target := l.laneTarget(d.LaneID)
+	writeForkFile(t, filepath.Join(target, "live.txt"), "live uncommitted edit\n")
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	obs := Obstacle{
+		Kind:   ObstacleTrunk,
+		Fields: map[string]string{"CHECKS": "not a valid check id", "BASE": base},
+	}
+	out, handled := l.routeObstacle(ctx, d, *d.RunRequest, d.LaneID, "tick-1", base, obs, &LoopResult{})
+	if !handled || out.err != nil || out.stop != "" {
+		t.Fatalf("routeObstacle = (stop:%q err:%v, %v)", out.stop, out.err, handled)
+	}
+	ref := preservedPrefix + rec.RunID
+	if got := runGit(t, f.root, "show", ref+":live.txt"); got != "live uncommitted edit" {
+		t.Fatalf("preserved ref %s live.txt = %q, want %q", ref, got, "live uncommitted edit")
+	}
+	gotLive, err := os.ReadFile(filepath.Join(target, "live.txt"))
+	if err != nil {
+		t.Fatalf("reading live.txt after returnToWorker: %v", err)
+	}
+	if string(gotLive) != "live uncommitted edit\n" {
+		t.Fatalf("live.txt = %q, want %q", string(gotLive), "live uncommitted edit\n")
+	}
+}

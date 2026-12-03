@@ -1193,7 +1193,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 				}
 			}
 		}
-		if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, "workflow node ended with "+footer); stop != "" {
+		if stop := l.abandonFromBase(ctx, d.LaneID, rec.RunID, head, l.settleBase(d.LaneID, base), "workflow node ended with "+footer); stop != "" {
 			return true, retainedAfter(d.LaneID, stop)
 		}
 		return true, l.markExamined(ctx, d)

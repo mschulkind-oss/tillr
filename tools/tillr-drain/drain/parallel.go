@@ -609,7 +609,7 @@ func (l *Loop) settleParallel(ctx context.Context, work *pendingWork, result *Lo
 		return laneOutcome{err: l.refuseParallelBoundary(ctx, d, work.BaseSHA, finalHead, result, false)}
 	}
 	if failed {
-		if stop := l.abandon(ctx, d.LaneID, d.RunRequest.RunID, head, "read-only nodes failed"); stop != "" {
+		if stop := l.abandonFromBase(ctx, d.LaneID, d.RunRequest.RunID, head, l.settleBase(d.LaneID, work.BaseSHA), "read-only nodes failed"); stop != "" {
 			return laneOutcome{stop: stop}
 		}
 		return laneOutcome{err: l.markExamined(ctx, d)}
@@ -639,7 +639,7 @@ func (l *Loop) settleParallel(ctx context.Context, work *pendingWork, result *Lo
 		if err := l.nodeOutcome(ctx, node, "blocked"); err != nil {
 			return laneOutcome{err: err}
 		}
-		if stop := l.abandon(ctx, d.LaneID, d.RunRequest.RunID, head, "read-only nodes failed"); stop != "" {
+		if stop := l.abandonFromBase(ctx, d.LaneID, d.RunRequest.RunID, head, l.settleBase(d.LaneID, work.BaseSHA), "read-only nodes failed"); stop != "" {
 			return laneOutcome{stop: stop}
 		}
 		return laneOutcome{err: l.markExamined(ctx, d)}

@@ -7,6 +7,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-run/run"
 )
 
 // The worker's endings are judged by two readers: this package, and the pi adapter's
@@ -215,6 +218,60 @@ func TestRequestObstacleDesignInstructionRespectsSettledDecisions(t *testing.T) 
 	for _, want := range []string{"owner ruling", "NEXT-ACTOR: build", "NEXT-ACTOR: owner", "has no item block"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("instruction omits %q:\n%s", want, text)
+		}
+	}
+}
+
+func TestNoResetRuleInObstacleContractAndStagedBriefs(t *testing.T) {
+	t.Parallel()
+	wants := []string{
+		"git checkout -- .",
+		"git restore .",
+		"git reset --hard",
+		"git clean",
+		"before raising an obstacle or parking",
+		"working tree",
+	}
+	for _, want := range wants {
+		if !strings.Contains(ObstacleContract, want) {
+			t.Errorf("ObstacleContract omits %q", want)
+		}
+	}
+	recorded := stagedItem{
+		ItemID: "item-test",
+		Title:  "Test item",
+		Task:   "Fix test.",
+		Criteria: []struct {
+			CriterionID string `json:"criterion_id"`
+			Text        string `json:"text"`
+		}{{CriterionID: "c1", Text: "Criterion one."}},
+	}
+	spec := StageSpec{
+		ItemID:     "item-test",
+		RunID:      "run-test",
+		Backend:    "fixture",
+		BaseSHA:    "0123456789abcdef0123456789abcdef01234567",
+		WorkingDir: WorktreeDir,
+	}
+	values, err := briefValuesFor(recorded, spec, "/tmp/lane/worktree", "lane worktree", "", "/tmp/durable", time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{
+		filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"),
+		filepath.Join("..", "..", "..", "config", "tillr", "brief-template.md"),
+	} {
+		for _, capability := range []string{run.EndingFooter, run.EndingCallSuspends} {
+			brief, err := renderBriefWithEnding(rel, "item-test", values, capability)
+			if err != nil {
+				t.Fatalf("renderBriefWithEnding(%s, %s): %v", rel, capability, err)
+			}
+			normalized := strings.Join(strings.Fields(brief), " ")
+			for _, want := range wants {
+				if !strings.Contains(normalized, want) {
+					t.Errorf("%s (%s) omits %q", rel, capability, want)
+				}
+			}
 		}
 	}
 }

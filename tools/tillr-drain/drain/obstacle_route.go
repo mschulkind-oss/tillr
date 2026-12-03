@@ -157,7 +157,7 @@ func (l *Loop) settleDeliveryObstacle(ctx context.Context, c Candidate, d Decisi
 			return true, "", err
 		}
 		l.forgetSegment(c.RunID)
-		if stop := l.abandon(ctx, c.LaneID, c.RunID, c.HeadSHA, "returned to its worker: delivery obstacle does not apply"); stop != "" || !node {
+		if stop := l.abandonFromBase(ctx, c.LaneID, c.RunID, c.HeadSHA, c.BaseSHA, "returned to its worker: delivery obstacle does not apply"); stop != "" || !node {
 			return true, stop, nil
 		}
 		return true, "", l.markExamined(ctx, d)

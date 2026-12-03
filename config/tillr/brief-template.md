@@ -233,6 +233,10 @@ merge conflict, a test that fails, a suite that takes long, and work not
 yet done. An obstacle the loop cannot confirm (a `trunk` claim the base replay does not
 reproduce, for instance) comes back to this run with what the loop found.
 
+Never run `git checkout -- .`, `git restore .`, `git reset --hard`, or `git clean` before
+raising an obstacle or parking: leave passing edits in the working tree (or committed on
+the lane branch) so the loop preserves them automatically.
+
 On a filed request, when you meet a sentence or criterion you cannot carry out (`other-seat`, `tree-does-not-establish`, `tree-contradicts`, or `ruling-forbids`) while other work can still be built, finish the rest, commit, and list what you left undone: in `LEFT-UNDONE:` as a JSON array of `{"quote" | "criterion_id", "reason", "evidence"}` objects immediately before `RESULT: done` (or in `left_undone` when calling `land`). End with `OBSTACLE: definition` only when nothing can be built.
 
 When you discover broken work outside this item, never touch `.tillr/` or `tillr item`; use one of two explicit choices with zero fault penalty:

@@ -164,6 +164,10 @@ merge conflict, a test that fails, a suite that takes long, and work not
 yet done. An obstacle the loop cannot confirm (a `trunk` claim the base replay does not
 reproduce, for instance) comes back to this run with what the loop found.
 
+Never run `git checkout -- .`, `git restore .`, `git reset --hard`, or `git clean` before
+raising an obstacle or parking: leave passing edits in the working tree (or committed on
+the lane branch) so the loop preserves them automatically.
+
 You cannot change what other lanes, gates, and proofs are doing. Do not wait or poll for
 the machine to become idle, for another run to end, or for an outside resource to appear.
 When a criterion cannot be met without such a condition, end at once with the obstacle

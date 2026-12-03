@@ -83,7 +83,7 @@ func RouteObstacle(ctx context.Context, in RouteInput, deps RouteDeps) RouteOutc
 			return RouteOutcome{Err: err, Handled: true}
 		} else if resolved {
 			deps.ForgetSegment(in.RunID)
-			return RouteOutcome{Stop: deps.Abandon(ctx, in.LaneID, in.RunID, head, "resolved elsewhere: rerun passed"), Handled: true}
+			return RouteOutcome{Stop: deps.AbandonFromBase(ctx, in.LaneID, in.RunID, head, in.BaseSHA, "resolved elsewhere: rerun passed"), Handled: true}
 		}
 	}
 	returnToWorker := func(detail, key string) RouteOutcome {
@@ -91,7 +91,7 @@ func RouteObstacle(ctx context.Context, in RouteInput, deps RouteDeps) RouteOutc
 			return RouteOutcome{Err: err, Handled: true}
 		}
 		deps.ForgetSegment(in.RunID)
-		return RouteOutcome{Stop: deps.Abandon(ctx, in.LaneID, in.RunID, head, "returned to its worker: "+o.Kind+" obstacle"), Handled: true}
+		return RouteOutcome{Stop: deps.AbandonFromBase(ctx, in.LaneID, in.RunID, head, in.BaseSHA, "returned to its worker: "+o.Kind+" obstacle"), Handled: true}
 	}
 	switch o.Kind {
 	case ObstacleTrunk:

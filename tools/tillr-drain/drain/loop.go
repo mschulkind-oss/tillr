@@ -3638,7 +3638,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 			if err := l.nodeOutcome(ctx, decision, "unjudged"); err != nil {
 				return laneOutcome{err: err}
 			}
-			return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "workflow node was cut short and remains unjudged")}
+			return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, l.headOf(ctx, lane), l.settleBase(lane, mainSHA), "workflow node was cut short and remains unjudged")}
 		}
 		var formatPrompt string
 		handled, nodeErr := l.settleNodeFormat(ctx, decision, record, log, mainSHA, result, offered, &formatPrompt)
@@ -3902,7 +3902,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 			if stale, err := l.staleBlockedReport(ctx, decision); err != nil {
 				return laneOutcome{err: err}
 			} else if stale {
-				return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "reported RESULT: blocked on a stale base")}
+				return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, l.headOf(ctx, lane), l.settleBase(lane, mainSHA), "reported RESULT: blocked on a stale base")}
 			}
 			if outcome, handled := l.routeObstacle(ctx, decision, request, lane, tick, mainSHA, parseObstacle(log), result); handled {
 				return outcome
@@ -3981,7 +3981,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 		if stale, err := l.staleBlockedReport(ctx, decision); err != nil {
 			return laneOutcome{err: err}
 		} else if stale {
-			return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "reported RESULT: blocked on a stale base")}
+			return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, l.headOf(ctx, lane), l.settleBase(lane, mainSHA), "reported RESULT: blocked on a stale base")}
 		}
 		written := recoveredOwnerQuestion
 		if !written {

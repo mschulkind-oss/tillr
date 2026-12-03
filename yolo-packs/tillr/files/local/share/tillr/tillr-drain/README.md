@@ -778,6 +778,12 @@ An **obstacle** is one of seven named reasons:
 | `seat` (`TRIED`, `MISSING`, and a change in the worktree) | Routes directly to the `design` seat (raising a design-seat conflict asking for a plan or split, or an owner hold for a generated repair item). |
 | `delivery` (`FORK`) | Restages the item onto the named fork checkout from `bin/pi-forks.list`. |
 
+Workers must never run `git checkout -- .`, `git restore .`, `git reset --hard`, or `git clean`
+before raising an obstacle or parking: passing edits must be left in the working tree (or
+committed on the lane branch) so `abandonFromBase` (`PreserveWorkFromBase`) preserves them
+automatically under `refs/tillr/preserved/<run-id>` before any lane reset, or leaves them
+live in the worktree on a same-session `returnToWorker` return.
+
 `RESULT: failed`, a blocked report without a complete obstacle, and a report with no footer
 are a missing output: with no commit the run is refused as `no-op` and returns to its
 worker. An `access` obstacle whose `MISSING` names an in-repository path or a declared gate
