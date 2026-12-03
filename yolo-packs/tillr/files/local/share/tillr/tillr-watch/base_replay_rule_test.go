@@ -67,7 +67,7 @@ func TestDrainBaseReplayRules(t *testing.T) {
 
 	wantEvents := []string{wire.BaseReplayStartedKind, wire.BaseReplayEndedKind}
 	if overlapRule.Scope != "core" || overlapRule.Severity != "warning" || !overlapRule.Enabled ||
-		overlapRule.Delivery.Receiver != "foreground" ||
+		overlapRule.Delivery.Receiver != "operator-session" ||
 		!slices.Equal(overlapRule.Delivery.AlsoNotify, []string{"subscribers"}) ||
 		!slices.Equal(overlapRule.Reads.Events, wantEvents) ||
 		overlapRule.When.GroupBy != "global" ||
@@ -76,7 +76,7 @@ func TestDrainBaseReplayRules(t *testing.T) {
 		t.Fatalf("unexpected %s configuration: %+v", overlapID, overlapRule)
 	}
 	if slowRule.Scope != "core" || slowRule.Severity != "warning" || !slowRule.Enabled ||
-		slowRule.Delivery.Receiver != "foreground" ||
+		slowRule.Delivery.Receiver != "operator-session" ||
 		!slices.Equal(slowRule.Delivery.AlsoNotify, []string{"subscribers"}) ||
 		!slices.Equal(slowRule.Reads.Events, wantEvents) ||
 		!slices.Equal(slowRule.Reads.Projections, []string{"items", "charter"}) ||
@@ -185,7 +185,7 @@ func TestDrainBaseReplayRules(t *testing.T) {
 					t.Fatalf("unexpected skipped events on %s: %+v", res.ID, res)
 				}
 			}
-			notices, err := e.Pending(ctx, "foreground")
+			notices, err := e.Pending(ctx, "operator-session")
 			if err != nil {
 				t.Fatal(err)
 			}

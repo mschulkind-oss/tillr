@@ -25,4 +25,5 @@ check = ["Read the land.landing events for {{subject}} (conflict_paths {{event.c
 do = ["Inspect the competing trunk commits touching {{event.conflict_paths}} and decide whether to hold, re-scope, or sequence the contending items by hand; this alert changes nothing about landing order."]
 
 [rule.delivery]
-receiver = "foreground"
+remediation = "auto-item"
+receiver = "triage"

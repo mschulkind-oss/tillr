@@ -40,6 +40,7 @@ summary = "unproved trunk"
 check = ["inspect"]
 do = ["consider"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 	seedStatusOverride(t, s, "lag", lag)

@@ -250,7 +250,7 @@ func TestTrunkProofLagRule(t *testing.T) {
 		if len(results) != 1 || results[0].ID != rule.ID || results[0].Diagnostic() != "" {
 			t.Fatalf("want readable trunk-proof-lag evaluation, got %+v", results)
 		}
-		notices, err := e.Pending(ctx, "tillr-triage")
+		notices, err := e.Pending(ctx, "operator-session")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -333,7 +333,7 @@ func TestDrainRevertRules(t *testing.T) {
 			if _, err := e.Evaluate(ctx); err != nil {
 				t.Fatal(err)
 			}
-			notices, err := e.Pending(ctx, "tillr-triage")
+			notices, err := e.Pending(ctx, "operator-session")
 			if err != nil {
 				t.Fatal(err)
 			}

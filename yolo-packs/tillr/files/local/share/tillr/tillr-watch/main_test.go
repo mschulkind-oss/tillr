@@ -37,6 +37,7 @@ summary="{{subject}} has {{count}} refusals"
 check=["read refusals"]
 do=["inspect evidence"]
 [rule.delivery]
+remediation="auto-item"
 receiver="foreground"
 `
 
@@ -383,6 +384,7 @@ summary = "core.worktree appeared in {{subject}}"
 check = ["inspect {{subject}}"]
 do = ["remove core.worktree"]
 [rule.delivery]
+remediation = "escalate"
 receiver = "foreground"
 `
 	if err := os.WriteFile(filepath.Join(rules, "drain-trunk-core-worktree.toml"), []byte(ruleDoc), 0600); err != nil {

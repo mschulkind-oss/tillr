@@ -105,6 +105,7 @@ summary = "{{subject}} behind"
 check = ["look"]
 do = ["consider"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `, leaderRef, followerRef, leader, follower)
 	}

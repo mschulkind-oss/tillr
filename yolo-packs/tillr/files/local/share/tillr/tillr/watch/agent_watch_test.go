@@ -103,6 +103,8 @@ window="1h"
 summary="s"
 check=["c"]
 do=["d"]
+[rule.delivery]
+remediation="escalate"
 `
 	path := filepath.Join(dir, "r.toml")
 	if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {

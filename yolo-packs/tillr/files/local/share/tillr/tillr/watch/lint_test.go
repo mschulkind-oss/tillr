@@ -96,6 +96,7 @@ check = ["Inspect {{subject}}."]
 do = ["Split the item if needed."]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 
@@ -516,6 +517,7 @@ check = ["check"]
 do = ["do"]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `)
 	findings, err := Lint(context.Background(), LintOptions{Root: root})
@@ -566,6 +568,7 @@ check = ["check"]
 do = ["do"]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `)
 	findings, err = Lint(context.Background(), LintOptions{Root: root2})
@@ -600,6 +603,7 @@ check = ["unclosed {{"]
 do = [""]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "drain:build"
 `)
 	// Duplicate ID across files + symlink .toml.
@@ -650,6 +654,7 @@ check = [
 do = ["Never run git reset --hard; inspect the refusal first"]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `)
 	cleanFindings, err := Lint(context.Background(), LintOptions{Root: cleanRoot})
@@ -772,6 +777,7 @@ check = ["Check {{rule_id}}"]
 do = ["Inspect {{subject}}"]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `)
 	findings, err = Lint(context.Background(), LintOptions{Root: rootExpr})
@@ -807,6 +813,7 @@ check = ["Inspect {{subject}}"]
 do = ["Resolve {{subject}}"]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `)
 	findings, err := Lint(context.Background(), LintOptions{Root: cleanRoot})
@@ -853,6 +860,7 @@ summary = "{{subject}}"
 check = ["inspect"]
 do = ["resolve"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 
 [[rule]]
@@ -870,6 +878,7 @@ summary = "{{subject}}"
 check = ["inspect"]
 do = ["resolve"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `)
 	findings, err = Lint(context.Background(), LintOptions{Root: hookRoot})
@@ -905,6 +914,7 @@ check = ["inspect"]
 do = ["resolve"]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `)
 	findings, err = Lint(context.Background(), LintOptions{Root: badRoot})
@@ -959,6 +969,7 @@ check = ["Check {{var.item_id}} on {{var.stage_alias}}."]
 do = ["Handle {{var.reason}} for {{var.item_id}}."]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 		findings, err := Lint(context.Background(), LintOptions{Root: newLintRoot(t, doc)})
@@ -995,6 +1006,7 @@ check = ["Inspect {{subject}}."]
 do = ["Fix {{subject}}."]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 		}
@@ -1023,6 +1035,7 @@ check = ["Check lag."]
 do = ["Advance proved."]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 
@@ -1075,6 +1088,7 @@ summary = "Unknown {{var.missing}}."
 check = ["Check {{var.item_id}}."]
 do = ["Fix {{var.item_id}}."]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 
@@ -1095,6 +1109,7 @@ summary = "Global {{var.item_id}}."
 check = ["Check global."]
 do = ["Fix global."]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 
@@ -1115,6 +1130,7 @@ summary = "Lag {{var.anything}}."
 check = ["Check lag."]
 do = ["Advance proved."]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 

@@ -29,7 +29,7 @@ func TestDrainCgroupPidsHighRule(t *testing.T) {
 	}
 	rule := allRules[idx]
 	if rule.Scope != "core" || rule.Severity != "high" || !rule.Enabled ||
-		rule.Delivery.Receiver != "foreground" ||
+		rule.Delivery.Receiver != "operator-session" ||
 		!slices.Equal(rule.Delivery.AlsoNotify, []string{"subscribers"}) ||
 		!slices.Equal(rule.Reads.Events, []string{wire.CgroupPidsKind}) ||
 		len(rule.Reads.Projections) != 0 ||
@@ -107,7 +107,7 @@ func TestDrainCgroupPidsHighRule(t *testing.T) {
 					t.Fatalf("unexpected %s evaluation result: %+v", ruleID, res)
 				}
 			}
-			notices, err := e.Pending(ctx, "foreground")
+			notices, err := e.Pending(ctx, "operator-session")
 			if err != nil {
 				t.Fatal(err)
 			}

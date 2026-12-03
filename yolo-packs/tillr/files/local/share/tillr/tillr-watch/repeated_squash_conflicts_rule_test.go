@@ -31,7 +31,7 @@ func TestLandRepeatedSquashConflictsRule(t *testing.T) {
 	if reason := rule.UnevaluatedReason(); reason != "" {
 		t.Fatalf("rule %s is unevaluated: %s", ruleID, reason)
 	}
-	if rule.Scope != "core" || rule.Severity != "warning" || rule.Delivery.Receiver != "foreground" ||
+	if rule.Scope != "core" || rule.Severity != "warning" || rule.Delivery.Receiver != "triage" ||
 		rule.When.Pattern != watch.ConsecutiveCount || rule.When.Threshold != 3 || rule.When.Window != 24*time.Hour {
 		t.Fatalf("unexpected %s configuration: %+v", ruleID, rule)
 	}
@@ -106,7 +106,7 @@ func TestLandRepeatedSquashConflictsRule(t *testing.T) {
 		if len(results) != 1 || results[0].ID != ruleID || results[0].Diagnostic() != "" || results[0].Skipped != 0 {
 			t.Fatalf("unexpected evaluation results: %+v", results)
 		}
-		notices, err := e.Pending(ctx, "foreground")
+		notices, err := e.Pending(ctx, "tillr-triage")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -241,9 +241,30 @@ func TestLandRepeatedSquashConflictsRule(t *testing.T) {
 	// 7. A clean landing on item-a resolves item-a's episode while item-b remains open.
 	now = now.Add(10 * time.Minute)
 	appendLanding("item-a", wire.ResultLanded, "", nil, now)
-	afterLanded := pending()
-	if len(afterLanded) != 1 || afterLanded[0].Bundle.Subject != "item-b" {
-		t.Fatalf("want item-a resolved on landed and item-b still open, got %+v", afterLanded)
+	if _, err := e.EvaluateRules(ctx); err != nil {
+		t.Fatal(err)
+	}
+	statusAfterLanded, err := e.ReadStatus(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var openSubjects []string
+	for _, a := range statusAfterLanded.Alerts {
+		if a.RuleID != ruleID {
+			continue
+		}
+		if a.State == "open" {
+			openSubjects = append(openSubjects, a.Subject)
+		}
+	}
+	var itemAState string
+	if err := s.ReadTx(ctx, func(rd *store.Reader) error {
+		return rd.QueryRow(`SELECT state FROM alert_episodes WHERE rule_id=? AND subject_key='item-a'`, ruleID).Scan(&itemAState)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if itemAState != "resolved" || !slices.Equal(openSubjects, []string{"item-b"}) {
+		t.Fatalf("want item-a resolved and only item-b open, got itemAState=%q open=%v", itemAState, openSubjects)
 	}
 
 	// 7. Worked replay of item-request-a386b7eb1b's 2026-11-22 timeline across all rules in config/tillr/watch.
@@ -311,10 +332,10 @@ func TestLandRepeatedSquashConflictsRule(t *testing.T) {
 		t.Fatalf("conflict #2: want 0 new notices, got %+v", n2)
 	}
 
-	// 12:02 PM ET (conflict #3): wakes foreground with land-repeated-squash-conflicts.
+	// 12:02 PM ET (conflict #3): wakes tillr-triage with land-repeated-squash-conflicts.
 	replayNow = replayNow.Add(13 * time.Minute)
 	appendLandingTo(allStore, incidentItem, wire.ResultSquashConflict, "", incidentPaths, replayNow)
-	n3 := evalAndConfirm("foreground")
+	n3 := evalAndConfirm("tillr-triage")
 	if len(n3) != 1 || n3[0].Bundle.RuleID != ruleID || n3[0].Bundle.Subject != incidentItem ||
 		!strings.Contains(n3[0].Bundle.Guidance.Summary, incidentItem) ||
 		!strings.Contains(n3[0].Bundle.Guidance.Summary, "3") ||

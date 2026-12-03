@@ -50,7 +50,7 @@ func TestDrainLaneKeptRule(t *testing.T) {
 	}
 	rule := allRules[idx]
 	if rule.Scope != "core" || rule.Severity != "warning" || !rule.Enabled ||
-		rule.Delivery.Receiver != "foreground" ||
+		rule.Delivery.Receiver != "operator-session" ||
 		!slices.Equal(rule.Reads.Events, []string{"drain.lane-kept", "drain.lane-released", "run.release"}) ||
 		rule.When.GroupBy != "lane_id" ||
 		rule.When.Pattern != watch.DurationWithoutEvent ||
@@ -94,7 +94,7 @@ func TestDrainLaneKeptRule(t *testing.T) {
 					t.Fatalf("unexpected %s evaluation result: %+v", ruleID, res)
 				}
 			}
-			notices, err := e.Pending(ctx, "foreground")
+			notices, err := e.Pending(ctx, "operator-session")
 			if err != nil {
 				t.Fatal(err)
 			}

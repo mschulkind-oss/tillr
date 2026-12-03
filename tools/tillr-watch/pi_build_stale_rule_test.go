@@ -39,6 +39,7 @@ do = [
 ]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 also_notify = ["subscribers"]
 `

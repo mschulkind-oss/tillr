@@ -29,7 +29,7 @@ func TestDrainTrunkFixerFiledRule(t *testing.T) {
 	if reason := rule.UnevaluatedReason(); reason != "" {
 		t.Fatalf("%s must evaluate under the landed engine, got unevaluated=%q", ruleID, reason)
 	}
-	if rule.Scope != "core" || rule.Severity != "warning" || rule.Delivery.Receiver != "triage" {
+	if rule.Scope != "core" || rule.Severity != "warning" || rule.Delivery.Receiver != "operator-session" {
 		t.Fatalf("unexpected %s metadata: scope=%q severity=%q receiver=%q", ruleID, rule.Scope, rule.Severity, rule.Delivery.Receiver)
 	}
 
@@ -51,7 +51,7 @@ func TestDrainTrunkFixerFiledRule(t *testing.T) {
 		if len(results) != 1 || results[0].ID != ruleID || results[0].Diagnostic() != "" || results[0].Skipped != 0 {
 			t.Fatalf("want clean %s evaluation, got %+v", ruleID, results)
 		}
-		notices, err := e.Pending(ctx, "tillr-triage")
+		notices, err := e.Pending(ctx, "operator-session")
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -31,7 +31,8 @@ do = [
 ]
 
 [rule.delivery]
-receiver = "foreground"
+remediation = "escalate"
+receiver = "operator-session"
 
 [[rule]]
 id = "run-ending-call-failed"
@@ -57,7 +58,8 @@ do = [
 ]
 
 [rule.delivery]
-receiver = "foreground"
+remediation = "escalate"
+receiver = "operator-session"
 
 [[rule]]
 id = "drain-run-committed-not-ended"
@@ -85,4 +87,5 @@ do = [
 ]
 
 [rule.delivery]
-receiver = "foreground"
+remediation = "escalate"
+receiver = "operator-session"

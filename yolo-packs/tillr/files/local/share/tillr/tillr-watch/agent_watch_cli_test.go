@@ -150,11 +150,11 @@ func TestAddCompilesEverySourceFlag(t *testing.T) {
 func TestLintStandaloneRulesInCleanDirectory(t *testing.T) {
 	dir := t.TempDir()
 	rules := writeRule(t, dir, "all.toml", strings.Join([]string{
-		stateRuleHead[:0] + strings.Replace(stateRuleHead, "%s", "j", 1) + stateRuleTail,
+		stateRuleHead[:0] + strings.Replace(stateRuleHead, "%s", "j", 1) + "[rule.delivery]\nremediation=\"escalate\"\n" + stateRuleTail,
 		strings.Replace(gitLagRule, "%s", dir, 1),
 		strings.Replace(refUpdatedRule, "%s", dir, 1),
 		strings.Replace(strings.Replace(processRule, "%s", "pid=1", 1), "proc-exited", "p", 1),
-		"[[rule]]\nid=\"l\"\nseverity=\"info\"\n[rule.source]\ntype=\"log\"\npath=\"a.log\"\nmatch=\"(?P<state>x)\"\n[rule.reads]\nevents=[\"line\"]\n[rule.when]\ngroup_by=\"global\"\npattern=\"predicate_match\"\nmatch='event.state == \"x\"'\nwindow=\"1h\"\n[rule.guidance]\nsummary=\"s\"\ncheck=[\"c\"]\ndo=[\"d\"]\n",
+		"[[rule]]\nid=\"l\"\nseverity=\"info\"\n[rule.source]\ntype=\"log\"\npath=\"a.log\"\nmatch=\"(?P<state>x)\"\n[rule.reads]\nevents=[\"line\"]\n[rule.when]\ngroup_by=\"global\"\npattern=\"predicate_match\"\nmatch='event.state == \"x\"'\nwindow=\"1h\"\n[rule.guidance]\nsummary=\"s\"\ncheck=[\"c\"]\ndo=[\"d\"]\n[rule.delivery]\nremediation=\"escalate\"\n",
 	}, "\n"))
 	t.Chdir(dir)
 	code, out, errOut := cli(t, "lint", "--rules", rules, "--no-shipped-rules")

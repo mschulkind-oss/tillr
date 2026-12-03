@@ -23,4 +23,5 @@ check = ["Inspect the installed tillr-gate digest ({{event.installed_digest}}) a
 do = ["{{event.remedy}}"]
 
 [rule.delivery]
-receiver = "foreground"
+remediation = "escalate"
+receiver = "operator-session"

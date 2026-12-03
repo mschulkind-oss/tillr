@@ -40,6 +40,7 @@ group_by = "detail.package"
 window = "1h"
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 
 [rule.guidance]
@@ -65,6 +66,7 @@ group_by = "global"
 window = "1h"
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 
 [rule.guidance]

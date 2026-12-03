@@ -21,60 +21,103 @@ func TestShippedRuleReceiversMatchAlertTriageDesign(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	wantReceiver := map[string]string{
-		// Group A (16 rules): settleable inside tillr.
-		"fast-gate-run-slow":               "triage",
-		"fast-gate-median-slow":            "triage",
-		"gate-repeated-stall":              "triage",
-		"land-squash-conflict":             "triage",
-		"drain-repeated-item-conflicts":    "triage",
-		"drain-repeated-verifier-refusals": "triage",
-		"drain-plan-output-unparseable":    "triage",
-		"drain-repeated-step-dispatches":   "triage",
-		"drain-dispatch-declined":          "triage",
-		"drain-pass-step-slow":             "triage",
-		"drain-item-fault":                 "triage",
-		"drain-judge-unreadable":           "triage",
-		"drain-store-busy":                 "triage",
-		"drain-trunk-fixer-filed":          "triage",
-		"drain-landing-reverted":           "triage",
-		"run-model-timeout":                "triage",
-		"run-adapter-fault":                "triage",
-		// Group B (11 rules): diagnose and file inside tillr, then escalate live action.
-		"drain-lane-refused":        "triage",
-		"drain-trunk-core-worktree": "triage",
-		"drain-revert-not-possible": "triage",
-		"drain-heavy-fault":         "triage",
-		"trunk-proof-lag":           "triage",
-		"trunk-proof-stalled":       "triage",
-		"drain-obstacle-hold":       "triage",
-		"drain-operator-hold":       "triage",
-		"drain-running-without-run": "triage",
-		"drain-backend-closed":      "triage",
-		"drain-unrequested-start":   "triage",
-		"drain-ended-work-saved":    "triage",
-		// Group D (2 rules): operator hand actions a taker now covers.
-		"operator-hand-action-item":  "triage",
-		"operator-hand-action-fault": "triage",
-		// Group C (2 rules): loop liveness.
-		"drain-loop-no-pass": "operator-session",
-		"drain-loop-fault":   "operator-session",
+	wantAutoItem := map[string]bool{
+		"drain-dispatch-declined":            true,
+		"drain-ended-work-large":             true,
+		"drain-ended-work-saved":             true,
+		"drain-fixer-held-new-attempt":       true,
+		"drain-fork-leftover":                true,
+		"drain-heavy-fault":                  true,
+		"drain-item-fault":                   true,
+		"drain-item-fifth-attempt":           true,
+		"drain-judge-unreadable":             true,
+		"drain-obstacle-hold":                true,
+		"drain-operator-hold":                true,
+		"drain-plan-output-unparseable":      true,
+		"drain-proved-fixer-gated":           true,
+		"drain-repeated-item-conflicts":      true,
+		"drain-repeated-refusal":             true,
+		"drain-repeated-step-dispatches":     true,
+		"drain-repeated-verifier-refusals":   true,
+		"drain-resolved-elsewhere-after-run": true,
+		"drain-trunk-fixer-proved-queued":    true,
+		"fast-gate-run-slow":                 true,
+		"fast-gate-median-slow":              true,
+		"gate-fail-then-pass":                true,
+		"land-repeated-squash-conflicts":     true,
+		"land-squash-conflict":               true,
+		"operator-hand-action-fault":         true,
+		"operator-hand-action-item":          true,
+	}
+	wantEscalate := map[string]bool{
+		"drain-loop-fault":                true,
+		"drain-loop-no-pass":              true,
+		"drain-restart-unanswered":        true,
+		"drain-roll-failed":               true,
+		"drain-running-without-run":       true,
+		"drain-store-busy":                true,
+		"drain-sync-refused":              true,
+		"drain-unrequested-start":         true,
+		"drain-checkpoint-not-restarted":  true,
+		"drain-pass-step-slow":            true,
+		"drain-invariant-alert":           true,
+		"trunk-proof-lag":                 true,
+		"trunk-proof-stalled":             true,
+		"trunk-proof-never-green":         true,
+		"drain-landing-reverted":          true,
+		"drain-revert-not-possible":       true,
+		"drain-trunk-core-worktree":       true,
+		"drain-trunk-fixer-filed":         true,
+		"gate-drain-stalls":               true,
+		"gate-repeated-stall":             true,
+		"gate-verdict-overdue":            true,
+		"drain-installed-gate-fault":      true,
+		"drain-base-replay-overlap":       true,
+		"drain-base-replay-slow":          true,
+		"drain-lane-kept":                 true,
+		"drain-lane-refused":              true,
+		"drain-process-cpu-high":          true,
+		"drain-cgroup-pids-high":          true,
+		"drain-worktree-budget-overshoot": true,
+		"drain-backend-closed":            true,
+		"run-adapter-fault":               true,
+		"run-model-timeout":               true,
+		"run-reprompted":                  true,
+		"run-ending-call-failed":          true,
+		"drain-run-committed-not-ended":   true,
+		"drain-settled-decision-conflict": true,
 	}
 
 	seen := map[string]bool{}
+	var autoCount, escCount int
 	for _, r := range rules {
 		seen[r.ID] = true
-		want, ok := wantReceiver[r.ID]
-		if !ok {
-			want = "foreground"
-		}
-		if r.Delivery.Receiver != want {
-			t.Errorf("rule %s receiver = %q, want %q", r.ID, r.Delivery.Receiver, want)
+		switch {
+		case wantAutoItem[r.ID]:
+			autoCount++
+			if r.Delivery.Remediation != watch.RemediationAutoItem || r.Delivery.Receiver != "triage" {
+				t.Errorf("rule %s: remediation=%q receiver=%q, want auto-item/triage", r.ID, r.Delivery.Remediation, r.Delivery.Receiver)
+			}
+		case wantEscalate[r.ID]:
+			escCount++
+			if r.Delivery.Remediation != watch.RemediationEscalate || r.Delivery.Receiver != "operator-session" {
+				t.Errorf("rule %s: remediation=%q receiver=%q, want escalate/operator-session", r.ID, r.Delivery.Remediation, r.Delivery.Receiver)
+			}
+		default:
+			t.Errorf("unexpected shipped rule %s (remediation=%q receiver=%q)", r.ID, r.Delivery.Remediation, r.Delivery.Receiver)
 		}
 	}
-	for id := range wantReceiver {
+	if autoCount != 26 || escCount != 36 || len(rules) != 62 {
+		t.Errorf("counts: total=%d auto-item=%d escalate=%d, want 62 (26 auto-item, 36 escalate)", len(rules), autoCount, escCount)
+	}
+	for id := range wantAutoItem {
 		if !seen[id] {
-			t.Errorf("sorted rule %s missing from tools/tillr-watch/rules", id)
+			t.Errorf("auto-item rule %s missing from tools/tillr-watch/rules", id)
+		}
+	}
+	for id := range wantEscalate {
+		if !seen[id] {
+			t.Errorf("escalate rule %s missing from tools/tillr-watch/rules", id)
 		}
 	}
 
@@ -110,7 +153,7 @@ func TestOperatorSessionWakeSurfaceWithCutoverShippedRules(t *testing.T) {
 		}
 		return out
 	}
-	rules := pick("drain-store-busy", "drain-loop-fault")
+	rules := pick("drain-dispatch-declined", "drain-loop-fault")
 
 	ctx := context.Background()
 	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
@@ -131,14 +174,14 @@ func TestOperatorSessionWakeSurfaceWithCutoverShippedRules(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	appendBusy := func(op string) {
+	appendDeclined := func(itemID string) {
 		t.Helper()
-		body, err := json.Marshal(map[string]any{"op": op, "error": "database is locked"})
+		body, err := json.Marshal(map[string]any{"item_id": itemID, "reason": "dirty worktree"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-			_, err := tx.Append(event.Event{Kind: "drain.store-busy", At: now, Payload: body})
+			_, err := tx.Append(event.Event{Kind: "drain.dispatch-declined", ObjectType: "item", ObjectID: &itemID, At: now, Payload: body})
 			return err
 		}); err != nil {
 			t.Fatal(err)
@@ -146,13 +189,15 @@ func TestOperatorSessionWakeSurfaceWithCutoverShippedRules(t *testing.T) {
 	}
 
 	// 1. A newly opened triage rule wakes tillr-triage and stays quiet for operator-session.
-	appendBusy("drain-pass")
+	appendDeclined("item-declined-1")
+	appendDeclined("item-declined-1")
+	appendDeclined("item-declined-1")
 	if _, err := e.EvaluateRules(ctx); err != nil {
 		t.Fatal(err)
 	}
 	triageNotices, err := e.Pending(ctx, "tillr-triage")
-	if err != nil || len(triageNotices) != 1 || triageNotices[0].Bundle.RuleID != "drain-store-busy" {
-		t.Fatalf("want 1 drain-store-busy notice for tillr-triage, got %+v (err=%v)", triageNotices, err)
+	if err != nil || len(triageNotices) != 1 || triageNotices[0].Bundle.RuleID != "drain-dispatch-declined" {
+		t.Fatalf("want 1 drain-dispatch-declined notice for tillr-triage, got %+v (err=%v)", triageNotices, err)
 	}
 	if opNotices, err := e.Pending(ctx, "operator-session"); err != nil || len(opNotices) != 0 {
 		t.Fatalf("untriaged triage alert must not wake operator-session: %+v (err=%v)", opNotices, err)
@@ -160,7 +205,7 @@ func TestOperatorSessionWakeSurfaceWithCutoverShippedRules(t *testing.T) {
 
 	// 2. Settling the triage episode keeps operator-session quiet.
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at, event_seq) VALUES ('item-fix-busy', 'fix store busy', 'in-queue', 1000, 0)`)
+		_, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at, event_seq) VALUES ('item-fix-declined', 'fix dispatch declined', 'in-queue', 1000, 0)`)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -173,8 +218,8 @@ func TestOperatorSessionWakeSurfaceWithCutoverShippedRules(t *testing.T) {
 		RunID:       "run-triage-1",
 		Outcome:     "filed",
 		OutcomeKind: "fix-fault",
-		ItemID:      "item-fix-busy",
-		Finding:     "drain-pass contended with concurrent store writer",
+		ItemID:      "item-fix-declined",
+		Finding:     "lane worktree had leftover untracked file",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -184,13 +229,15 @@ func TestOperatorSessionWakeSurfaceWithCutoverShippedRules(t *testing.T) {
 
 	// 3. Reopening and escalating a triage episode wakes operator-session with the triage header attached.
 	now = now.Add(time.Minute)
-	appendBusy("land-commit")
+	appendDeclined("item-declined-2")
+	appendDeclined("item-declined-2")
+	appendDeclined("item-declined-2")
 	if _, err := e.EvaluateRules(ctx); err != nil {
 		t.Fatal(err)
 	}
 	triageNotices, err = e.Pending(ctx, "tillr-triage")
-	if err != nil || len(triageNotices) != 1 || triageNotices[0].Bundle.RuleID != "drain-store-busy" {
-		t.Fatalf("want 1 reopened drain-store-busy triage notice, got %+v (err=%v)", triageNotices, err)
+	if err != nil || len(triageNotices) != 1 || triageNotices[0].Bundle.RuleID != "drain-dispatch-declined" {
+		t.Fatalf("want 1 reopened drain-dispatch-declined triage notice, got %+v (err=%v)", triageNotices, err)
 	}
 	escalatedID := triageNotices[0].AlertID
 	if err := e.ClaimTriage(ctx, escalatedID, "run-triage-2"); err != nil {
@@ -247,8 +294,8 @@ func TestDrainSettledDecisionConflictRule(t *testing.T) {
 		t.Fatal("missing drain-settled-decision-conflict rule")
 	}
 	rule := allRules[idx]
-	if rule.Delivery.Receiver != "foreground" {
-		t.Fatalf("receiver = %q, want foreground", rule.Delivery.Receiver)
+	if rule.Delivery.Remediation != watch.RemediationEscalate || rule.Delivery.Receiver != "operator-session" {
+		t.Fatalf("remediation=%q receiver=%q, want escalate/operator-session", rule.Delivery.Remediation, rule.Delivery.Receiver)
 	}
 
 	ctx := context.Background()
@@ -312,7 +359,7 @@ func TestDrainSettledDecisionConflictRule(t *testing.T) {
 	if _, err := e.EvaluateRules(ctx); err != nil {
 		t.Fatal(err)
 	}
-	notices, err := e.Pending(ctx, "foreground")
+	notices, err := e.Pending(ctx, "operator-session")
 	if err != nil || len(notices) != 1 {
 		t.Fatalf("want 1 foreground notice on first settled-decision conflict, got %+v (err=%v)", notices, err)
 	}
@@ -350,7 +397,7 @@ func TestDrainSettledDecisionConflictRule(t *testing.T) {
 	if _, err := e.EvaluateRules(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if notices, err := e.Pending(ctx, "foreground"); err != nil || len(notices) != 1 {
+	if notices, err := e.Pending(ctx, "operator-session"); err != nil || len(notices) != 1 {
 		t.Fatalf("want 1 foreground notice for item-sdc-2, got %+v (err=%v)", notices, err)
 	}
 	now = now.Add(time.Minute)

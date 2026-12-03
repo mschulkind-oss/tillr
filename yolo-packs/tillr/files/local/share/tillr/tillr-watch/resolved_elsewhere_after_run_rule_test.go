@@ -29,7 +29,7 @@ func TestResolvedElsewhereAfterRunRule(t *testing.T) {
 	}
 	rule := allRules[idx]
 	if rule.Scope != "core" || rule.Severity != "warning" || !rule.Enabled ||
-		rule.Delivery.Receiver != "foreground" ||
+		rule.Delivery.Receiver != "triage" ||
 		len(rule.Delivery.AlsoNotify) != 0 ||
 		!slices.Equal(rule.Reads.Events, []string{wire.AllocateKind, wire.UpdateKind}) ||
 		!slices.Equal(rule.Reads.Projections, []string{"items"}) ||

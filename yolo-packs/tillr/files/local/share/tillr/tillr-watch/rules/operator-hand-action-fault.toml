@@ -20,4 +20,5 @@ check = ["Run tillr drain why {{subject}} to see the fault's clearing fact."]
 do = ["File a defect for the drain failing to clear the fault itself."]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "triage"

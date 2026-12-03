@@ -335,6 +335,7 @@ summary = "global"
 check = ["c"]
 do = ["d"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 
 [[rule]]
@@ -353,6 +354,7 @@ summary = "composite"
 check = ["c"]
 do = ["d"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 
 [[rule]]
@@ -374,6 +376,7 @@ summary = "vars"
 check = ["c"]
 do = ["d"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 	if err := os.WriteFile(filepath.Join(rules, "nested", "multi.toml"), []byte(multiDoc), 0600); err != nil {

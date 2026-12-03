@@ -22,4 +22,5 @@ check = ["Read the verifier's findings for {{subject}} and check whether they ar
 do = ["If the findings are new each time, split the item so each part can be verified separately."]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "triage"

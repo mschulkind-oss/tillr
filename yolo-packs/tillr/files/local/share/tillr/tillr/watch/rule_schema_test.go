@@ -116,6 +116,7 @@ summary = "Fixer {{subject}} is still queued"
 check = ["inspect {{subject}}"]
 do = ["resolve {{subject}}"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 	for _, tc := range []struct{ name, old, value, wantKey string }{

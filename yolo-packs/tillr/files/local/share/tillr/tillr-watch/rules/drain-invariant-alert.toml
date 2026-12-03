@@ -24,4 +24,5 @@ check = ["Inspect the reported state for {{event.subject}}."]
 do = ["{{event.remedy}}"]
 
 [rule.delivery]
-receiver = "foreground"
+remediation = "escalate"
+receiver = "operator-session"

@@ -26,4 +26,5 @@ do = [
 ]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "triage"

@@ -58,7 +58,7 @@ func TestShippedRestartUnansweredRuleWithRealProducer(t *testing.T) {
 					t.Fatalf("unexpected %s evaluation result: %+v", ruleID, res)
 				}
 			}
-			notices, err := e.Pending(ctx, "foreground")
+			notices, err := e.Pending(ctx, "operator-session")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -171,7 +171,7 @@ func TestShippedRestartUnansweredRuleWithRealProducer(t *testing.T) {
 		if _, err := e.EvaluateRules(ctx); err != nil {
 			t.Fatal(err)
 		}
-		notices, err := e.Pending(ctx, "foreground")
+		notices, err := e.Pending(ctx, "operator-session")
 		if err != nil {
 			t.Fatal(err)
 		}

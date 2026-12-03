@@ -266,19 +266,16 @@ func TestDrainHostDeathRelaunchQuietsBothRules(t *testing.T) {
 		if _, err := e.EvaluateRules(ctx); err != nil {
 			t.Fatal(err)
 		}
-		triageNotices, err := e.Pending(ctx, "triage")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(triageNotices) != 1 || triageNotices[0].Bundle.RuleID != "drain-unrequested-start" {
-			t.Fatalf("expected drain-unrequested-start notice, got %+v", triageNotices)
-		}
 		opNotices, err := e.Pending(ctx, "operator-session")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(opNotices) != 1 || opNotices[0].Bundle.RuleID != "drain-loop-no-pass" {
-			t.Fatalf("expected drain-loop-no-pass notice, got %+v", opNotices)
+		gotIDs := map[string]bool{}
+		for _, n := range opNotices {
+			gotIDs[n.Bundle.RuleID] = true
+		}
+		if len(opNotices) != 2 || !gotIDs["drain-unrequested-start"] || !gotIDs["drain-loop-no-pass"] {
+			t.Fatalf("expected drain-unrequested-start and drain-loop-no-pass notices, got %+v", opNotices)
 		}
 	})
 

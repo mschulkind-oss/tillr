@@ -182,7 +182,7 @@ func isBuiltinReceiver(receiver string) bool {
 func rulesForOwner(owner string, rules []Rule) map[string]bool {
 	matched := map[string]bool{}
 	for _, r := range rules {
-		if receiverMatchesOwner(r.Delivery.Receiver, owner) {
+		if receiverMatchesOwner(r.Delivery.EffectiveReceiver(), owner) {
 			matched[r.ID] = true
 		}
 	}

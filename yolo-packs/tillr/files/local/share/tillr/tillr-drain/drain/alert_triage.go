@@ -210,7 +210,7 @@ func (l *Loop) triageRuleIDs(ctx context.Context) map[string]bool {
 	}
 	out := map[string]bool{}
 	for _, r := range effective {
-		if r.Enabled && r.Delivery.Receiver == "triage" {
+		if r.Enabled && r.Delivery.EffectiveReceiver() == "triage" {
 			out[r.ID] = true
 		}
 	}

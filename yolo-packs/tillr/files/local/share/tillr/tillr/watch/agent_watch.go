@@ -179,7 +179,7 @@ func (s AgentWatchSpec) Rule(id, owner string) (Rule, error) {
 			"check":   []string{"Read the observation behind this watch."},
 			"do":      []string{"Act on it, then confirm with `seen --through <seq>`."},
 		},
-		"delivery": map[string]any{"receiver": owner},
+		"delivery": map[string]any{"remediation": RemediationEscalate, "receiver": owner},
 	}
 	data, err := toml.Marshal(map[string]any{"rule": []any{table}})
 	if err != nil {

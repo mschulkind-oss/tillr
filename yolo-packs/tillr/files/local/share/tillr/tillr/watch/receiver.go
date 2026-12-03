@@ -140,7 +140,7 @@ func rulesForOwnerWithFallback(owner string, rules []Rule, triageAccepting bool)
 		return matched
 	}
 	for _, r := range rules {
-		if r.Delivery.Receiver == "triage" {
+		if r.Delivery.EffectiveReceiver() == "triage" {
 			matched[r.ID] = true
 		}
 	}
@@ -150,7 +150,7 @@ func rulesForOwnerWithFallback(owner string, rules []Rule, triageAccepting bool)
 func triageRuleIDs(rules []Rule) map[string]bool {
 	ids := map[string]bool{}
 	for _, r := range rules {
-		if r.Delivery.Receiver == "triage" {
+		if r.Delivery.EffectiveReceiver() == "triage" {
 			ids[r.ID] = true
 		}
 	}
@@ -162,7 +162,7 @@ func triageRuleIDs(rules []Rule) map[string]bool {
 func (s *Status) markNextTaker(rules []Rule) {
 	receiver := map[string]string{}
 	for _, r := range rules {
-		receiver[r.ID] = r.Delivery.Receiver
+		receiver[r.ID] = r.Delivery.EffectiveReceiver()
 	}
 	for i := range s.Alerts {
 		a := &s.Alerts[i]

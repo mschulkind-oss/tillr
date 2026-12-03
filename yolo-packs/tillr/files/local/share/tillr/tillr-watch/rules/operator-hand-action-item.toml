@@ -24,4 +24,5 @@ check = ["Run tillr drain why {{subject}} to see why the taker did not act first
 do = ["File a defect for the failed taker; hand-action kinds are 3 (close an item whose fix landed) and 4 (clear a fault)."]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "triage"

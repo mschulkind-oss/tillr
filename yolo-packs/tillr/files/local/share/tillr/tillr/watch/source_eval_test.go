@@ -790,6 +790,7 @@ summary = "{{subject}}"
 check = ["c"]
 do = ["d"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `)[0]
 	memEval := Evaluator{Source: memSrc, Root: root, Rules: []Rule{memRule}, Clock: src.Clock}
@@ -812,6 +813,7 @@ summary = "Fixer {{subject}} proved ({{count}} {{elapsed}})"
 check = ["c"]
 do = ["d"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `)
 	e := Evaluator{Source: src, Root: root, Rules: rules, Clock: src.Clock}

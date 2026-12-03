@@ -35,4 +35,5 @@ do = [
 ]
 
 [rule.delivery]
-receiver = "foreground"
+remediation = "escalate"
+receiver = "operator-session"

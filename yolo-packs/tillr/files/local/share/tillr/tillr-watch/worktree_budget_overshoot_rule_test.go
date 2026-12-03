@@ -63,7 +63,7 @@ func TestDrainWorktreeBudgetOvershootRule(t *testing.T) {
 	if _, err := e.Evaluate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if notices, err := e.Pending(ctx, "foreground"); err != nil {
+	if notices, err := e.Pending(ctx, "operator-session"); err != nil {
 		t.Fatal(err)
 	} else if len(notices) != 0 {
 		t.Fatalf("expected 0 notices after clear without overshoot, got %+v", notices)
@@ -80,7 +80,7 @@ func TestDrainWorktreeBudgetOvershootRule(t *testing.T) {
 	if _, err := e.Evaluate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	first, err := e.Pending(ctx, "foreground")
+	first, err := e.Pending(ctx, "operator-session")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestDrainWorktreeBudgetOvershootRule(t *testing.T) {
 	if _, err := e.Evaluate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	second, err := e.Pending(ctx, "foreground")
+	second, err := e.Pending(ctx, "operator-session")
 	if err != nil {
 		t.Fatal(err)
 	}

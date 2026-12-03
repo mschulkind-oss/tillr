@@ -84,8 +84,8 @@ func stateRules(t *testing.T, dir string) string {
 	if err := os.MkdirAll(rules, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	doc := strings.Replace(stateRuleHead, "%s", "builder-only", 1) + "[rule.delivery]\nreceiver=\"builder\"\n" + stateRuleTail +
-		"\n" + strings.Replace(stateRuleHead, "%s", "for-all", 1) + stateRuleTail
+	doc := strings.Replace(stateRuleHead, "%s", "builder-only", 1) + "[rule.delivery]\nremediation=\"escalate\"\nreceiver=\"builder\"\n" + stateRuleTail +
+		"\n" + strings.Replace(stateRuleHead, "%s", "for-all", 1) + "[rule.delivery]\nremediation=\"escalate\"\nreceiver=\"*\"\n" + stateRuleTail
 	if err := os.WriteFile(filepath.Join(rules, "state.toml"), []byte(doc), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +207,7 @@ func TestStateFacesRunEndToEndWithoutATillrDirectory(t *testing.T) {
 	}
 	mustCLI(t, append([]string{"rule", "reset", "for-all", "--by", "builder"}, common...)...)
 	added := filepath.Join(dir, "added.toml")
-	if err := os.WriteFile(added, []byte(strings.Replace(stateRuleHead, "%s", "added-rule", 1)+stateRuleTail), 0o600); err != nil {
+	if err := os.WriteFile(added, []byte(strings.Replace(stateRuleHead, "%s", "added-rule", 1)+"[rule.delivery]\nremediation=\"escalate\"\n"+stateRuleTail), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	mustCLI(t, append([]string{"rule", "add", added, "--by", "builder"}, common...)...)
@@ -371,7 +371,7 @@ func TestStateRefusesARuleWithoutASourceAndSkipsShippedRules(t *testing.T) {
 	if out := mustCLI(t, "rule", "list", "--state", state); out != "" {
 		t.Fatalf("rule list with no rules = %q, want none", out)
 	}
-	if err := os.WriteFile(filepath.Join(rules, "nosource.toml"), []byte(strings.Replace(stateRuleHead, "%s", "no-source", 1)), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(rules, "nosource.toml"), []byte(strings.Replace(stateRuleHead, "%s", "no-source", 1)+"[rule.delivery]\nremediation=\"escalate\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, face := range [][]string{{"eval", "--once"}, {"status"}, {"wait", "--timeout", "30ms"}, {"rule", "list"}} {

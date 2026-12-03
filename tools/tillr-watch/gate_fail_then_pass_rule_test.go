@@ -34,7 +34,7 @@ func TestGateFailThenPassRule(t *testing.T) {
 		t.Fatalf("rule %s is unevaluated: %s", ruleID, reason)
 	}
 	if rule.Scope != "core" || rule.Severity != "warning" || !rule.Enabled ||
-		rule.Delivery.Receiver != "foreground" ||
+		rule.Delivery.Receiver != "triage" ||
 		!slices.Equal(rule.Reads.Events, []string{verdictKind}) ||
 		rule.When.GroupBy != "tree_sha" ||
 		rule.When.Pattern != watch.AlternatingPair ||

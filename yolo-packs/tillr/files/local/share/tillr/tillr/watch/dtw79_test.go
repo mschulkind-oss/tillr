@@ -37,6 +37,7 @@ summary = "Rule fired for {{subject}}"
 check = ["inspect {{subject}}"]
 do = ["fix {{subject}}"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 	rules, err := LoadRuleDocument("valid.toml", []byte(validDoc))
@@ -171,6 +172,7 @@ summary = "lag {{subject}}"
 check = ["check"]
 do = ["do"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `,
 			wantCode: CodeWatchLintRuleSchema,
@@ -194,6 +196,7 @@ summary = "lag {{subject}}"
 check = ["check"]
 do = ["do"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `,
 			wantCode: CodeWatchLintRuleSchema,
@@ -246,6 +249,7 @@ summary = "Gate started for {{subject}} (run {{event.run_id}})"
 check = ["check {{subject}}"]
 do = ["fix {{subject}}"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 	rules := watchRules(t, doc)
@@ -345,6 +349,7 @@ summary = "violation on {{subject}}"
 check = ["check"]
 do = ["do"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 	rules := watchRules(t, doc)

@@ -24,4 +24,5 @@ check = ["Check that the drain loop process is alive, check the keeper (tillr-dr
 do = ["If the drain loop, keeper, or container has exited or stalled, inspect the last logged error and container status and restart the loop or container."]
 
 [rule.delivery]
+remediation = "escalate"
 receiver = "operator-session"

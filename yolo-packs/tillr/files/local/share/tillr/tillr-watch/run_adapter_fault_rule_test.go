@@ -55,7 +55,7 @@ func TestRunAdapterFaultRuleOpensOnTheFirstEventAndClearsOnFinish(t *testing.T) 
 		if _, err := e.EvaluateRules(ctx); err != nil {
 			t.Fatal(err)
 		}
-		notices, err := e.Pending(ctx, "tillr-triage")
+		notices, err := e.Pending(ctx, "operator-session")
 		if err != nil {
 			t.Fatal(err)
 		}

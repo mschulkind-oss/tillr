@@ -40,4 +40,5 @@ check = ["Run tillr drain why {{subject}} --store <path> and read run {{event.ru
 do = ["Find why {{event.run_id}} left {{subject}} counted as running (a reclaimed run whose result was never settled, or a claim that never launched) and settle or retry it."]
 
 [rule.delivery]
-receiver = "triage"
+remediation = "escalate"
+receiver = "operator-session"

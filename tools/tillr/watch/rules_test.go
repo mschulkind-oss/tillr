@@ -31,6 +31,7 @@ summary = "Found {{count}}"
 check = ["look"]
 do = ["consider"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 
@@ -347,6 +348,7 @@ summary = "Fixer {{subject}}"
 check = ["inspect"]
 do = ["resolve"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 	rules, err := LoadRuleDocument("test", []byte(ruleText))
@@ -501,15 +503,22 @@ do = ["consider"]
 
 func TestRuleOptionalScopeDeliveryAndImplicitSource(t *testing.T) {
 	register(t, "test.watch")
+	// Missing delivery.remediation is refused with a clear diagnostic.
 	dir := t.TempDir()
-	put(t, dir, "rule.toml", fmt.Sprintf(standaloneRuleBody, ""))
+	put(t, dir, "missing.toml", fmt.Sprintf(standaloneRuleBody, ""))
+	if _, err := LoadRules(dir); err == nil || !strings.Contains(err.Error(), `rule "case"`) || !strings.Contains(err.Error(), `"auto-item"`) || !strings.Contains(err.Error(), `"escalate"`) {
+		t.Fatalf("expected missing remediation refusal naming rule and valid values, got %v", err)
+	}
+
+	dir = t.TempDir()
+	put(t, dir, "rule.toml", fmt.Sprintf(standaloneRuleBody, "[rule.delivery]\nremediation = \"auto-item\"\n"))
 	rules, err := LoadRules(dir)
 	if err != nil || len(rules) != 1 {
 		t.Fatalf("rules=%+v err=%v", rules, err)
 	}
 	r := rules[0]
-	if r.Scope != "*" || r.Delivery.Receiver != "*" {
-		t.Fatalf("defaults: scope=%q receiver=%q", r.Scope, r.Delivery.Receiver)
+	if r.Scope != "*" || r.Delivery.Remediation != RemediationAutoItem || r.Delivery.Receiver != "triage" {
+		t.Fatalf("defaults: scope=%q remediation=%q receiver=%q", r.Scope, r.Delivery.Remediation, r.Delivery.Receiver)
 	}
 	if r.Source.Type != RuleSourceTypeTillr || !r.Source.Implicit {
 		t.Fatalf("store-mode source: %+v", r.Source)
@@ -518,9 +527,9 @@ func TestRuleOptionalScopeDeliveryAndImplicitSource(t *testing.T) {
 
 func TestRuleDeliveryAcceptsRoleHandles(t *testing.T) {
 	register(t, "test.watch")
-	for _, recv := range []string{"*", "builder", "reviewer-2", "foreground", "operator-session"} {
+	for _, recv := range []string{"*", "builder", "reviewer-2", "operator-session"} {
 		dir := t.TempDir()
-		put(t, dir, "rule.toml", fmt.Sprintf(standaloneRuleBody, "[rule.delivery]\nreceiver = \""+recv+"\"\nalso_notify = [\"builder\"]\n"))
+		put(t, dir, "rule.toml", fmt.Sprintf(standaloneRuleBody, "[rule.delivery]\nremediation = \"escalate\"\nreceiver = \""+recv+"\"\nalso_notify = [\"builder\"]\n"))
 		rules, err := LoadRules(dir)
 		if err != nil || len(rules) != 1 || rules[0].Delivery.Receiver != recv {
 			t.Fatalf("receiver %q: rules=%+v err=%v", recv, rules, err)
@@ -552,7 +561,7 @@ func TestRuleSourceAliasAndInline(t *testing.T) {
 type = "jsonl"
 path = ".logs/events.jsonl"
 kind_field = "event"
-`+fmt.Sprintf(standaloneRuleBody, "[rule.source]\nname = \"api\"\n"))
+`+fmt.Sprintf(standaloneRuleBody, "[rule.delivery]\nremediation = \"escalate\"\n[rule.source]\nname = \"api\"\n"))
 	rules, err := LoadRuleLayersWithOptions(nil, dir, RuleLoadOptions{NoTillrStore: true})
 	if err != nil || len(rules) != 1 {
 		t.Fatalf("alias: rules=%+v err=%v", rules, err)
@@ -563,7 +572,7 @@ kind_field = "event"
 	}
 
 	dir = t.TempDir()
-	put(t, dir, "rule.toml", fmt.Sprintf(standaloneRuleBody, "[rule.source]\ntype = \"log\"\npath = \"a.log\"\nmatch = \"x\"\n"))
+	put(t, dir, "rule.toml", fmt.Sprintf(standaloneRuleBody, "[rule.delivery]\nremediation = \"escalate\"\n[rule.source]\ntype = \"log\"\npath = \"a.log\"\nmatch = \"x\"\n"))
 	rules, err = LoadRuleLayersWithOptions(nil, dir, RuleLoadOptions{NoTillrStore: true})
 	if err != nil || rules[0].Source.Type != RuleSourceTypeLog || rules[0].Source.Alias != "" {
 		t.Fatalf("inline: rules=%+v err=%v", rules, err)
@@ -573,12 +582,12 @@ kind_field = "event"
 func TestRuleSourceRefusals(t *testing.T) {
 	register(t, "test.watch")
 	for _, tc := range []struct{ name, doc, want string }{
-		{"unknown-alias", fmt.Sprintf(standaloneRuleBody, "[rule.source]\nname = \"nope\"\n"), "no [source.nope]"},
-		{"unknown-type", fmt.Sprintf(standaloneRuleBody, "[rule.source]\ntype = \"ftp\"\n"), "unknown source type"},
-		{"missing-path", fmt.Sprintf(standaloneRuleBody, "[rule.source]\ntype = \"jsonl\"\n"), "path: required"},
-		{"unknown-key", fmt.Sprintf(standaloneRuleBody, "[rule.source]\ntype = \"git\"\nrepo = \".\"\nbogus = 1\n"), "bogus: unknown key"},
-		{"name-plus-key", "[source.a]\ntype = \"git\"\nrepo = \".\"\n" + fmt.Sprintf(standaloneRuleBody, "[rule.source]\nname = \"a\"\ntype = \"git\"\n"), "holds no other key"},
-		{"bad-alias-table", "[source.a]\ntype = \"nope\"\n" + fmt.Sprintf(standaloneRuleBody, ""), "source.a"},
+		{"unknown-alias", fmt.Sprintf(standaloneRuleBody, "[rule.delivery]\nremediation = \"escalate\"\n[rule.source]\nname = \"nope\"\n"), "no [source.nope]"},
+		{"unknown-type", fmt.Sprintf(standaloneRuleBody, "[rule.delivery]\nremediation = \"escalate\"\n[rule.source]\ntype = \"ftp\"\n"), "unknown source type"},
+		{"missing-path", fmt.Sprintf(standaloneRuleBody, "[rule.delivery]\nremediation = \"escalate\"\n[rule.source]\ntype = \"jsonl\"\n"), "path: required"},
+		{"unknown-key", fmt.Sprintf(standaloneRuleBody, "[rule.delivery]\nremediation = \"escalate\"\n[rule.source]\ntype = \"git\"\nrepo = \".\"\nbogus = 1\n"), "bogus: unknown key"},
+		{"name-plus-key", "[source.a]\ntype = \"git\"\nrepo = \".\"\n" + fmt.Sprintf(standaloneRuleBody, "[rule.delivery]\nremediation = \"escalate\"\n[rule.source]\nname = \"a\"\ntype = \"git\"\n"), "holds no other key"},
+		{"bad-alias-table", "[source.a]\ntype = \"nope\"\n" + fmt.Sprintf(standaloneRuleBody, "[rule.delivery]\nremediation = \"escalate\"\n"), "source.a"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -594,7 +603,7 @@ func TestRuleSourceRefusals(t *testing.T) {
 func TestRuleWithoutSourceRefusedWithoutStore(t *testing.T) {
 	register(t, "test.watch")
 	dir := t.TempDir()
-	put(t, dir, "rule.toml", fmt.Sprintf(standaloneRuleBody, ""))
+	put(t, dir, "rule.toml", fmt.Sprintf(standaloneRuleBody, "[rule.delivery]\nremediation = \"escalate\"\n"))
 	rules, err := LoadRuleLayersWithOptions(nil, dir, RuleLoadOptions{NoTillrStore: true})
 	if rules != nil || err == nil || !strings.Contains(err.Error(), "[rule.source]") || !strings.Contains(err.Error(), `rule "case"`) {
 		t.Fatalf("rules=%+v err=%v", rules, err)
@@ -603,7 +612,7 @@ func TestRuleWithoutSourceRefusedWithoutStore(t *testing.T) {
 
 func TestShippedRulesNeedExplicitRequestWithoutStore(t *testing.T) {
 	register(t, "test.watch")
-	shipped := fstest.MapFS{"a.toml": {Data: []byte(fmt.Sprintf(standaloneRuleBody, ""))}}
+	shipped := fstest.MapFS{"a.toml": {Data: []byte(fmt.Sprintf(standaloneRuleBody, "[rule.delivery]\nremediation = \"escalate\"\n"))}}
 	rules, err := LoadRuleLayersWithOptions(shipped, "", RuleLoadOptions{NoTillrStore: true})
 	if err != nil || len(rules) != 0 {
 		t.Fatalf("default: rules=%+v err=%v", rules, err)

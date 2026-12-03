@@ -118,6 +118,13 @@
       "kind": "backlog",
       "reason": "pre-existing writer pacing sleep in TestDenseShortReadsWithConcurrentWritersRestartEveryCycle touched only to repoint doc reference comment",
       "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-watch/file_source_cli_test.go",
+      "snippet": "time.Sleep(1500 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing window-expiry sleep in TestLogWindowCountSurvivesNewProcessesWithoutRestamping touched only to add mandatory delivery.remediation to the inline rule fixture",
+      "repair": "inject a test clock into CLI eval --once so the 1s window expiry does not need wall-clock sleep"
     }
   ]
 }

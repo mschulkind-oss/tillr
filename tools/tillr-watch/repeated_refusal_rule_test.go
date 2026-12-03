@@ -51,7 +51,7 @@ func TestDrainRepeatedRefusalRule(t *testing.T) {
 	if reason := rule.UnevaluatedReason(); reason != "" {
 		t.Fatalf("rule %s is unevaluated: %s", ruleID, reason)
 	}
-	if rule.Scope != "core" || rule.Severity != "warning" || rule.Delivery.Receiver != "foreground" {
+	if rule.Scope != "core" || rule.Severity != "warning" || rule.Delivery.Receiver != "triage" {
 		t.Fatalf("unexpected %s metadata: scope=%q severity=%q receiver=%q", ruleID, rule.Scope, rule.Severity, rule.Delivery.Receiver)
 	}
 	if rule.When.Pattern != watch.ConsecutiveCount ||

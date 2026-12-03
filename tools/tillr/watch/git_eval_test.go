@@ -158,6 +158,7 @@ summary = "{{subject}} {{count}} {{elapsed}} {{leader}} {{leader_short}} {{follo
 check = ["look"]
 do = ["consider"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 	for _, tc := range []struct {
@@ -293,6 +294,7 @@ summary = "Fixer {{subject}} proved"
 check = ["check"]
 do = ["do"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 	rules := watchRules(t, doc)
@@ -435,6 +437,7 @@ summary = "lag"
 check = ["look"]
 do = ["fix"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 	s := watchStore(t)

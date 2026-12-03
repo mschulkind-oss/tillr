@@ -27,6 +27,9 @@ const (
 	RuleSourceShipped = "shipped"
 	RuleSourceFile    = "file"
 	RuleSourceStore   = "store"
+
+	RemediationAutoItem = "auto-item"
+	RemediationEscalate = "escalate"
 )
 
 type Rule struct {
@@ -80,8 +83,32 @@ type Guidance struct {
 }
 
 type Delivery struct {
-	Receiver   string
-	AlsoNotify []string
+	Remediation string
+	Receiver    string
+	AlsoNotify  []string
+}
+
+// EffectiveReceiver returns the routing receiver derived from Delivery.Remediation
+// when set (preserving explicit "*", "subscribers", or custom <role> handles),
+// falling back to Receiver for in-memory rules without Remediation.
+func (d Delivery) EffectiveReceiver() string {
+	switch d.Remediation {
+	case RemediationEscalate:
+		if d.Receiver == "*" || d.Receiver == "subscribers" || (d.Receiver != "" && !isBuiltinReceiver(d.Receiver)) {
+			return d.Receiver
+		}
+		return "operator-session"
+	case RemediationAutoItem:
+		if d.Receiver == "*" || d.Receiver == "subscribers" || (d.Receiver != "" && !isBuiltinReceiver(d.Receiver)) {
+			return d.Receiver
+		}
+		return "triage"
+	default:
+		if d.Receiver != "" {
+			return d.Receiver
+		}
+		return "foreground"
+	}
 }
 
 // UnevaluatedReason reports eligibility for the legacy command-facing
@@ -782,18 +809,29 @@ func (c *ruleCheck) load(table map[string]any, kinds map[string]bool) (Rule, err
 		}
 	}
 	d := root.table("delivery")
-	d.only("receiver", "also_notify")
-	receiver := "*"
+	d.only("remediation", "receiver", "also_notify")
+	var remediation string
+	if _, present := d.values["remediation"]; !present {
+		d.reject("remediation", "expected \"auto-item\" or \"escalate\" (missing delivery.remediation)")
+	} else if s, ok := d.values["remediation"].(string); !ok || !isValidRemediation(s) {
+		d.reject("remediation", "expected \"auto-item\" or \"escalate\", got %v", d.values["remediation"])
+	} else {
+		remediation = s
+	}
+	var receiver string
 	if _, present := d.values["receiver"]; present {
 		receiver = d.text("receiver")
 	}
-	r.Delivery = Delivery{Receiver: receiver, AlsoNotify: d.strings("also_notify", false)}
+	r.Delivery = Delivery{Remediation: remediation, Receiver: receiver, AlsoNotify: d.strings("also_notify", false)}
 	checkReceiver := func(key, value string) {
 		if !isValidReceiver(value) {
 			d.reject(key, "receiver %q is not *, foreground, subscribers, triage, operator-session or a <role> handle", value)
 		}
 	}
-	checkReceiver("receiver", r.Delivery.Receiver)
+	if r.Delivery.Receiver != "" {
+		checkReceiver("receiver", r.Delivery.Receiver)
+	}
+	r.Delivery.Receiver = r.Delivery.EffectiveReceiver()
 	for _, value := range r.Delivery.AlsoNotify {
 		checkReceiver("also_notify", value)
 	}
@@ -809,6 +847,10 @@ func (c *ruleCheck) load(table map[string]any, kinds map[string]bool) (Rule, err
 		r.Source = RuleSource{Type: RuleSourceTypeTillr, Implicit: true}
 	}
 	return r, c.err
+}
+
+func isValidRemediation(value string) bool {
+	return value == RemediationAutoItem || value == RemediationEscalate
 }
 
 // isValidReceiver accepts "*", the four built-in receivers or any <role> handle.

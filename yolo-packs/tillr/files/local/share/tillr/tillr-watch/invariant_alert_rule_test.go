@@ -25,8 +25,8 @@ func TestDrainInvariantAlertRule(t *testing.T) {
 	if idx < 0 {
 		t.Fatalf("missing %s rule", ruleID)
 	}
-	if rules[idx].Delivery.Receiver != "foreground" {
-		t.Fatalf("receiver = %q, want foreground", rules[idx].Delivery.Receiver)
+	if rules[idx].Delivery.Receiver != "operator-session" {
+		t.Fatalf("receiver = %q, want operator-session", rules[idx].Delivery.Receiver)
 	}
 
 	ctx := context.Background()
@@ -56,7 +56,7 @@ func TestDrainInvariantAlertRule(t *testing.T) {
 		if _, err := e.Evaluate(ctx); err != nil {
 			t.Fatal(err)
 		}
-		notices, err := e.Pending(ctx, "tillr-foreground")
+		notices, err := e.Pending(ctx, "operator-session")
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -21,4 +21,5 @@ check = ["inspect {{subject}} in the queue, its trunk-green criterion, and the g
 do = ["check why the drain left {{subject}} in-queue instead of resolving it against the green proof, and resolve or close {{subject}}"]
 
 [rule.delivery]
-receiver = "foreground"
+remediation = "auto-item"
+receiver = "triage"

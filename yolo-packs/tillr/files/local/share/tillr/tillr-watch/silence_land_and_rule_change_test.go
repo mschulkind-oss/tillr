@@ -41,6 +41,7 @@ threshold = 2
 window = "1h"
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 
 [rule.guidance]
@@ -193,6 +194,7 @@ threshold = 2
 window = "1h"
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 
 [rule.guidance]

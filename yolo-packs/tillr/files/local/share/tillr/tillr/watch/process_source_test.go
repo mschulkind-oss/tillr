@@ -232,7 +232,7 @@ func TestProcessProjectionRuleLoadingRequiresProjectionAndPollFloor(t *testing.T
 	body := func(source, reads, match string) string {
 		return "[[rule]]\nid = \"p\"\nseverity = \"warning\"\n" + source + "\n[rule.reads]\nevents = [\"test.watch\"]\n" + reads +
 			"[rule.when]\npattern = \"predicate_match\"\ngroup_by = \"global\"\nmatch = '" + match + "'\nwindow = \"1h\"\n" +
-			"[rule.guidance]\nsummary = \"x\"\ncheck = [\"look\"]\ndo = [\"fix\"]\n"
+			"[rule.guidance]\nsummary = \"x\"\ncheck = [\"look\"]\ndo = [\"fix\"]\n[rule.delivery]\nremediation = \"escalate\"\n"
 	}
 	load := func(doc string) error {
 		dir := t.TempDir()

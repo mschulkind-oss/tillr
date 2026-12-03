@@ -323,9 +323,9 @@ threshold_duration = "7205s"
 		if _, err := e.EvaluateRules(ctx); err != nil {
 			t.Fatal(err)
 		}
-		notices, err := e.Pending(ctx, "foreground")
+		notices, err := e.Pending(ctx, "operator-session")
 		if err != nil || len(notices) != 2 {
-			t.Fatalf("expected 2 foreground alerts: notices=%+v err=%v", notices, err)
+			t.Fatalf("expected 2 operator-session alerts: notices=%+v err=%v", notices, err)
 		}
 		var replaySummary, gateSummary string
 		for _, n := range notices {

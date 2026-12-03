@@ -30,4 +30,5 @@ do = [
 ]
 
 [rule.delivery]
-receiver = "foreground"
+remediation = "auto-item"
+receiver = "triage"

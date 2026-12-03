@@ -89,6 +89,7 @@ check = ["Run tillr drain why {{subject}}."]
 do = ["Read the fault detail."]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 	if err := os.WriteFile(filepath.Join(rulesDir, "rule.toml"), []byte(ruleTOML), 0o644); err != nil {
@@ -389,6 +390,7 @@ check = ["Run tillr drain status."]
 do = ["Inspect backend health."]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 	if err := os.WriteFile(filepath.Join(root, "config", "tillr", "watch", "drain-backend-closed.toml"), []byte(ruleTOML), 0o644); err != nil {

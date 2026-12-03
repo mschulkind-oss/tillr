@@ -28,4 +28,5 @@ do = [
 ]
 
 [rule.delivery]
-receiver = "triage"
+remediation = "escalate"
+receiver = "operator-session"

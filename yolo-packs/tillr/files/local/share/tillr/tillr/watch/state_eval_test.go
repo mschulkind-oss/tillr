@@ -266,6 +266,7 @@ summary = "{{subject}}"
 check = ["c"]
 do = ["d"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "*"
 [rule.source]
 type = "jsonl"
@@ -372,6 +373,8 @@ window = "10m"
 summary = "{{subject}}"
 check = ["c"]
 do = ["d"]
+[rule.delivery]
+remediation = "escalate"
 `)
 	err = RuleStore{State: st}.Add(stateTestContext(t), "doc", doc, "builder")
 	if err == nil || !strings.Contains(err.Error(), "[rule.source]") {

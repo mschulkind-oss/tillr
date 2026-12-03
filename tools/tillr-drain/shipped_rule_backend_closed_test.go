@@ -89,7 +89,7 @@ func TestShippedBackendClosedRuleWithRealProducers(t *testing.T) {
 	if skipped[ruleID] != 0 {
 		t.Fatalf("expected 0 skipped events for %s, got %+v", ruleID, skipped)
 	}
-	allNotices, err := allEval.Pending(ctx, "tillr-triage")
+	allNotices, err := allEval.Pending(ctx, "operator-session")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestShippedBackendClosedRuleWithRealProducers(t *testing.T) {
 	if _, err := allEval.Evaluate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	stillPending, err := allEval.Pending(ctx, "tillr-triage")
+	stillPending, err := allEval.Pending(ctx, "operator-session")
 	if err != nil {
 		t.Fatal(err)
 	}

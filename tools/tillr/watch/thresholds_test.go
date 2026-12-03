@@ -40,6 +40,9 @@ window = "1h"
 summary = "Check {{subject}} took {{event.wall_ms}} ms (limit {{threshold.wall_ms}} ms, min {{threshold.min_ms}} ms, window {{when.window}})."
 check = ["Inspect {{subject}}."]
 do = ["Reduce runtime below {{threshold.wall_ms}} ms."]
+
+[rule.delivery]
+remediation = "auto-item"
 `)},
 	}
 
@@ -121,6 +124,9 @@ window = "1h"
 summary = "Slow."
 check = ["c"]
 do = ["d"]
+
+[rule.delivery]
+remediation = "auto-item"
 `))
 	if err != nil {
 		t.Fatal(err)
@@ -209,6 +215,9 @@ window = "1h"
 summary = "s"
 check = ["c"]
 do = ["d"]
+
+[rule.delivery]
+remediation = "auto-item"
 `,
 		},
 		{
@@ -230,6 +239,9 @@ window = "1h"
 summary = "s"
 check = ["c"]
 do = ["d"]
+
+[rule.delivery]
+remediation = "auto-item"
 `,
 		},
 		{
@@ -250,6 +262,9 @@ window = "1h"
 summary = "s"
 check = ["c"]
 do = ["d"]
+
+[rule.delivery]
+remediation = "auto-item"
 `,
 		},
 		{
@@ -271,6 +286,9 @@ window = "1h"
 summary = "s"
 check = ["c"]
 do = ["d"]
+
+[rule.delivery]
+remediation = "auto-item"
 `,
 		},
 		{
@@ -290,6 +308,9 @@ window = "1h"
 summary = "s"
 check = ["c"]
 do = ["d"]
+
+[rule.delivery]
+remediation = "auto-item"
 `,
 		},
 		{
@@ -312,6 +333,9 @@ window = "1h"
 summary = "s"
 check = ["c"]
 do = ["d"]
+
+[rule.delivery]
+remediation = "auto-item"
 `,
 		},
 		{
@@ -331,6 +355,9 @@ window = "1h"
 summary = "over {{threshold.missing}}"
 check = ["c"]
 do = ["d"]
+
+[rule.delivery]
+remediation = "auto-item"
 `,
 		},
 		{
@@ -350,6 +377,9 @@ window = "1h"
 summary = "over {{when.threshold}}"
 check = ["c"]
 do = ["d"]
+
+[rule.delivery]
+remediation = "auto-item"
 `,
 		},
 		{
@@ -369,6 +399,9 @@ window = "1h"
 summary = "over {{when.threshold_duration}}"
 check = ["c"]
 do = ["d"]
+
+[rule.delivery]
+remediation = "auto-item"
 `,
 		},
 	}
@@ -415,6 +448,9 @@ window = "1h"
 summary = "over {{threshold.wall_ms}}"
 check = ["c"]
 do = ["d"]
+
+[rule.delivery]
+remediation = "auto-item"
 `)},
 	}
 	overrideDir := t.TempDir()
@@ -510,6 +546,9 @@ window = "1h"
 summary = "Took over 60000 ms."
 check = ["c"]
 do = ["d"]
+
+[rule.delivery]
+remediation = "auto-item"
 `,
 		},
 		{
@@ -529,6 +568,9 @@ window = "1h"
 summary = "Took longer than 60 seconds."
 check = ["c"]
 do = ["d"]
+
+[rule.delivery]
+remediation = "auto-item"
 `,
 		},
 		{
@@ -550,6 +592,9 @@ window = "24h"
 summary = "Overdue {{elapsed}} (limit {{when.threshold_duration}})."
 check = ["c"]
 do = ["Exceeded 3,650 s limit."]
+
+[rule.delivery]
+remediation = "auto-item"
 `,
 		},
 		{
@@ -571,6 +616,9 @@ window = "24h"
 summary = "Overdue {{elapsed}} (limit 50m)."
 check = ["c"]
 do = ["d"]
+
+[rule.delivery]
+remediation = "auto-item"
 `,
 		},
 	}

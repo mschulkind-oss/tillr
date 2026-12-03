@@ -28,5 +28,6 @@ do = [
 ]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "triage"
 also_notify = ["subscribers"]

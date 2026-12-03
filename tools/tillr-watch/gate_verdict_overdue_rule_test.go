@@ -59,7 +59,7 @@ func TestGateVerdictOverdueRule(t *testing.T) {
 	}
 	rule := allRules[idx]
 	if rule.Scope != "core" || rule.Severity != "warning" || !rule.Enabled ||
-		rule.Delivery.Receiver != "foreground" ||
+		rule.Delivery.Receiver != "operator-session" ||
 		!slices.Equal(rule.Reads.Events, []string{wire.GateStartedKind, wire.GateVerdictKind, wire.GateStoppedKind, wire.RefusalKind, "drain.set-aside", "drain.candidate-superseded"}) ||
 		rule.When.GroupBy != "object_id" ||
 		rule.When.Pattern != watch.DurationWithoutEvent ||
@@ -152,7 +152,7 @@ func TestGateVerdictOverdueRule(t *testing.T) {
 					t.Fatalf("unexpected %s evaluation result: %+v", ruleID, res)
 				}
 			}
-			notices, err := e.Pending(ctx, "foreground")
+			notices, err := e.Pending(ctx, "operator-session")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -605,7 +605,7 @@ func TestGateVerdictOverdueRule(t *testing.T) {
 				t.Fatalf("unexpected skipped events on %s: %+v", res.ID, res)
 			}
 		}
-		notices, err := e.Pending(ctx, "foreground")
+		notices, err := e.Pending(ctx, "operator-session")
 		if err != nil {
 			t.Fatal(err)
 		}

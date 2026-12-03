@@ -64,6 +64,9 @@ threshold_commits=1
 summary="follower is {{count}} commits behind"
 check=["look at the branches"]
 do=["fast-forward the follower"]
+[rule.delivery]
+remediation="escalate"
+receiver="*"
 `
 
 const refUpdatedRule = `[[rule]]
@@ -83,6 +86,9 @@ window="1h"
 summary="{{subject}} moved"
 check=["look at the ref"]
 do=["review the move"]
+[rule.delivery]
+remediation="escalate"
+receiver="*"
 `
 
 func writeRule(t *testing.T, dir, name, doc string) string {
@@ -152,6 +158,9 @@ window="1h"
 summary="watched process exited"
 check=["look at the process"]
 do=["restart it"]
+[rule.delivery]
+remediation="escalate"
+receiver="*"
 `
 
 func TestProcessExitWakesWaitWithinPollInterval(t *testing.T) {

@@ -32,7 +32,7 @@ func TestDrainTrunkFixerProvedQueuedRule(t *testing.T) {
 	}
 	rule := rules[idx]
 	if rule.Scope != "charter:"+definition.GitLandingName || rule.Severity != "warning" || !rule.Enabled ||
-		rule.Delivery.Receiver != "foreground" ||
+		rule.Delivery.Receiver != "triage" ||
 		!slices.Equal(rule.Reads.Projections, []string{"items", "fixer_checks", "green_proof:refs/tillr/green"}) ||
 		len(rule.Reads.Events) != 0 ||
 		rule.When.Pattern != watch.PredicateMatch ||

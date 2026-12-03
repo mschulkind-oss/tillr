@@ -9,10 +9,27 @@ import (
 func TestLoadRuleDocumentAcceptsTriageAndOperatorSessionReceivers(t *testing.T) {
 	register(t, "watch-test.fact")
 
-	for _, receiver := range []string{"triage", "operator-session", "foreground", "subscribers"} {
+	for _, tc := range []struct {
+		name        string
+		remediation string
+		receiver    string
+		wantRecv    string
+	}{
+		{"auto-item-default", "auto-item", "", "triage"},
+		{"auto-item-triage", "auto-item", "triage", "triage"},
+		{"auto-item-retires-foreground", "auto-item", "foreground", "triage"},
+		{"escalate-default", "escalate", "", "operator-session"},
+		{"escalate-operator", "escalate", "operator-session", "operator-session"},
+		{"escalate-retires-triage", "escalate", "triage", "operator-session"},
+		{"escalate-subscribers", "escalate", "subscribers", "subscribers"},
+	} {
+		recvLine := ""
+		if tc.receiver != "" {
+			recvLine = "receiver = \"" + tc.receiver + "\"\n"
+		}
 		doc := `
 [[rule]]
-id = "recv-` + receiver + `"
+id = "recv-` + tc.name + `"
 scope = "core"
 severity = "warning"
 
@@ -30,15 +47,15 @@ check = ["check"]
 do = ["do"]
 
 [rule.delivery]
-receiver = "` + receiver + `"
-also_notify = ["operator-session", "triage"]
+remediation = "` + tc.remediation + `"
+` + recvLine + `also_notify = ["operator-session", "triage"]
 `
 		rules, err := LoadRuleDocument("test.toml", []byte(doc))
 		if err != nil {
-			t.Fatalf("LoadRuleDocument(receiver=%q): %v", receiver, err)
+			t.Fatalf("LoadRuleDocument(%s): %v", tc.name, err)
 		}
-		if len(rules) != 1 || rules[0].Delivery.Receiver != receiver {
-			t.Fatalf("got rules %+v, want receiver %q", rules, receiver)
+		if len(rules) != 1 || rules[0].Delivery.Remediation != tc.remediation || rules[0].Delivery.Receiver != tc.wantRecv {
+			t.Fatalf("%s: got rules %+v, want remediation=%q receiver=%q", tc.name, rules, tc.remediation, tc.wantRecv)
 		}
 	}
 }
@@ -358,6 +375,7 @@ check = ["Check drain loop."]
 do = ["Restart drain loop."]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "triage"
 `)
 		findings, err := Lint(ctx, LintOptions{Root: root})
@@ -367,7 +385,7 @@ receiver = "triage"
 		assertHasLintCode(t, findings, CodeWatchLintLivenessReceiver, "drain-loop-no-pass")
 	})
 
-	// 2. predicate_match watching drain.loop-ended routed to triage => rejected.
+	// 2. predicate_match watching drain.loop-ended with auto-item => rejected.
 	t.Run("rejects-loop-ended-on-triage", func(t *testing.T) {
 		root := t.TempDir()
 		writeLintFile(t, root, "config/tillr/watch/loop-fault.toml", `
@@ -391,6 +409,7 @@ check = ["Check drain loop log."]
 do = ["Diagnose fault."]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "triage"
 `)
 		findings, err := Lint(ctx, LintOptions{Root: root})
@@ -400,7 +419,7 @@ receiver = "triage"
 		assertHasLintCode(t, findings, CodeWatchLintLivenessReceiver, "drain-loop-fault")
 	})
 
-	// 3. Multi-event rule explicitly matching drain.loop-ended routed to triage => rejected.
+	// 3. Multi-event rule explicitly matching drain.loop-ended with auto-item => rejected.
 	t.Run("rejects-multi-event-loop-ended-on-triage", func(t *testing.T) {
 		root := t.TempDir()
 		writeLintFile(t, root, "config/tillr/watch/multi.toml", `
@@ -424,6 +443,7 @@ check = ["Check log."]
 do = ["Diagnose."]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "triage"
 `)
 		findings, err := Lint(ctx, LintOptions{Root: root})
@@ -458,6 +478,7 @@ check = ["Check drain loop."]
 do = ["Restart drain loop."]
 
 [rule.delivery]
+remediation = "escalate"
 receiver = "operator-session"
 
 [[rule]]
@@ -480,6 +501,7 @@ check = ["Check drain loop log."]
 do = ["Diagnose fault."]
 
 [rule.delivery]
+remediation = "escalate"
 receiver = "operator-session"
 `)
 		findings, err := Lint(ctx, LintOptions{Root: root})
@@ -491,34 +513,35 @@ receiver = "operator-session"
 		}
 	})
 
-	// 5. Non-liveness rule that only uses drain.loop-ended in clear_when (like trunk-proof-stalled)
-	// routed to triage => accepted.
+	// 5. Non-liveness rule that only uses drain.loop-ended in clear_when
+	// with remediation = "auto-item" => accepted.
 	t.Run("accepts-clear-when-loop-ended-on-triage", func(t *testing.T) {
 		root := t.TempDir()
-		writeLintFile(t, root, "config/tillr/watch/proof-stalled.toml", `
+		writeLintFile(t, root, "config/tillr/watch/item-stalled.toml", `
 [[rule]]
-id = "trunk-proof-stalled"
+id = "item-stalled-not-liveness"
 scope = "core"
 severity = "warning"
 
 [rule.reads]
-events = ["drain.heavy-progress", "drain.heavy-fault", "drain.loop-ended", "drain.build-started"]
+events = ["drain.item-fault", "drain.loop-ended"]
 
 [rule.when]
 group_by = "global"
 pattern = "duration_without_event"
-after = 'event.kind == "drain.heavy-progress" and event.phase in ["started", "progress"]'
-match = 'event.kind == "drain.heavy-progress" and event.phase == "ended"'
-clear_when = 'event.kind == "drain.heavy-fault" or event.kind == "drain.loop-ended" or (event.kind == "drain.build-started" and event.role == "drain")'
+after = 'event.kind == "drain.item-fault"'
+match = 'event.kind == "drain.item-fault"'
+clear_when = 'event.kind == "drain.loop-ended"'
 threshold_duration = "10m"
 window = "24h"
 
 [rule.guidance]
-summary = "Trunk proof stalled for {{elapsed}}."
-check = ["Check heavy runner."]
-do = ["Diagnose hung proof."]
+summary = "Item fault stalled for {{elapsed}}."
+check = ["Check item."]
+do = ["Diagnose."]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "triage"
 `)
 		findings, err := Lint(ctx, LintOptions{Root: root})
@@ -531,7 +554,7 @@ receiver = "triage"
 		}
 	})
 
-	// 6. Regular non-liveness rule routed to triage => accepted.
+	// 6. Regular non-liveness rule with remediation = "auto-item" => accepted.
 	t.Run("accepts-non-liveness-rule-on-triage", func(t *testing.T) {
 		root := t.TempDir()
 		writeLintFile(t, root, "config/tillr/watch/item-fault.toml", `
@@ -554,6 +577,7 @@ check = ["Check item."]
 do = ["File defect."]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "triage"
 `)
 		findings, err := Lint(ctx, LintOptions{Root: root})
@@ -564,4 +588,44 @@ receiver = "triage"
 			t.Fatalf("expected 0 findings, got %v", findings)
 		}
 	})
+
+	// 7. Store availability, backend closure, and trunk-proof stall rules with auto-item => rejected.
+	for _, tc := range []struct {
+		name, id, event string
+	}{
+		{"rejects-store-busy-on-auto-item", "drain-store-busy", "drain.store-busy"},
+		{"rejects-backend-closed-on-auto-item", "drain-backend-closed", "drain.backend-outcome"},
+		{"rejects-trunk-proof-stall-on-auto-item", "trunk-proof-stalled", "drain.heavy-progress"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeLintFile(t, root, "config/tillr/watch/meta.toml", `
+[[rule]]
+id = "`+tc.id+`"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["`+tc.event+`"]
+
+[rule.when]
+group_by = "global"
+pattern = "predicate_match"
+window = "1h"
+
+[rule.guidance]
+summary = "Meta failure."
+check = ["Check."]
+do = ["Escalate."]
+
+[rule.delivery]
+remediation = "auto-item"
+`)
+			findings, err := Lint(ctx, LintOptions{Root: root})
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertHasLintCode(t, findings, CodeWatchLintLivenessReceiver, tc.id)
+		})
+	}
 }

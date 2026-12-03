@@ -38,6 +38,7 @@ check = ["Inspect {{event.pid}}"]
 do = ["Profile {{event.pid}}"]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 
@@ -62,6 +63,7 @@ check = ["Check {{subject}}"]
 do = ["Investigate {{subject}}"]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 
@@ -113,6 +115,7 @@ summary = "lag"
 check = ["check"]
 do = ["do"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `,
 			lintCode: CodeWatchLintRuleSchema,
@@ -225,6 +228,7 @@ check = ["Inspect {{event.pid}}"]
 do = ["Profile {{event.pid}}"]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 

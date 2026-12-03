@@ -536,6 +536,7 @@ func lintOneRuleTable(path string, index int, table map[string]any, kinds map[st
 	// [rule.delivery]
 	deliveryMap, dOK := table["delivery"].(map[string]any)
 	if _, present := table["delivery"]; !present {
+		emit(CodeWatchLintRuleSchema, `delivery.remediation: expected "auto-item" or "escalate" (missing [rule.delivery])`)
 		r.Delivery = Delivery{Receiver: "*"}
 	} else if !dOK {
 		emit(CodeWatchLintForbiddenRemedy, "delivery: expected a table")
@@ -553,8 +554,8 @@ func lintOneRuleTable(path string, index int, table map[string]any, kinds map[st
 			}
 		}
 	}
-	if r.Delivery.Receiver == "triage" && isLivenessRule(r) {
-		emit(CodeWatchLintLivenessReceiver, "delivery.receiver: loop-liveness rule must not route to triage; use operator-session")
+	if (r.Delivery.Remediation == RemediationAutoItem || r.Delivery.EffectiveReceiver() == "triage") && isLivenessRule(r) {
+		emit(CodeWatchLintLivenessReceiver, `delivery.remediation: loop-liveness, store-availability, backend-closure, or trunk-proof-stall rule must not use remediation = "auto-item" or route to triage; use remediation = "escalate"`)
 	}
 
 	return r
@@ -1502,16 +1503,28 @@ func checkShippedRuleRepeatedThresholds(source string, r Rule, fc *findingCollec
 
 func lintRuleDelivery(dMap map[string]any, emit func(string, string)) Delivery {
 	for _, k := range slices.Sorted(maps.Keys(dMap)) {
-		if k != "receiver" && k != "also_notify" {
+		if k != "remediation" && k != "receiver" && k != "also_notify" {
 			emit(CodeWatchLintForbiddenRemedy, fmt.Sprintf("delivery.%s: unknown key", k))
 		}
 	}
-	d := Delivery{Receiver: "*"}
+	var d Delivery
+	if _, present := dMap["remediation"]; !present {
+		emit(CodeWatchLintRuleSchema, `delivery.remediation: expected "auto-item" or "escalate" (missing delivery.remediation)`)
+	} else if rem, ok := dMap["remediation"].(string); !ok || !isValidRemediation(rem) {
+		emit(CodeWatchLintRuleSchema, fmt.Sprintf(`delivery.remediation: expected "auto-item" or "escalate", got %v`, dMap["remediation"]))
+	} else {
+		d.Remediation = rem
+	}
 	if _, present := dMap["receiver"]; !present {
 	} else if rec, ok := dMap["receiver"].(string); !ok || !isValidReceiver(rec) {
 		emit(CodeWatchLintForbiddenRemedy, fmt.Sprintf("delivery.receiver: expected *, foreground, subscribers, triage, operator-session or a <role> handle, got %v", dMap["receiver"]))
 	} else {
 		d.Receiver = rec
+	}
+	if d.Remediation != "" {
+		d.Receiver = d.EffectiveReceiver()
+	} else if d.Receiver == "" {
+		d.Receiver = "*"
 	}
 	if rawAlso, present := dMap["also_notify"]; present {
 		list, ok := tomlStringList(rawAlso)
@@ -1529,8 +1542,10 @@ func lintRuleDelivery(dMap map[string]any, emit func(string, string)) Delivery {
 	return d
 }
 
-// isLivenessRule reports whether r watches the absence of drain.loop-pass or
-// watches drain.loop-ended as a trigger (rather than only as a clear/reset).
+// isLivenessRule reports whether r watches loop liveness (absence of
+// drain.loop-pass or drain.loop-ended as a trigger), store availability
+// (drain.store-busy), backend closure (drain.backend-outcome /
+// drain.backend-probe), or trunk-proof stall events (drain.heavy-progress).
 func isLivenessRule(r Rule) bool {
 	if r.When.Pattern == DurationWithoutEvent && slices.Contains(r.Reads.Events, "drain.loop-pass") {
 		if (r.When.After != nil && exprAllowsKind(r.When.After, "drain.loop-pass")) ||
@@ -1553,6 +1568,11 @@ func isLivenessRule(r Rule) bool {
 			if exprAllowsKind(r.When.Match, "drain.loop-ended") {
 				return true
 			}
+		}
+	}
+	for _, ev := range []string{"drain.store-busy", "drain.backend-outcome", "drain.backend-probe", "drain.heavy-progress"} {
+		if slices.Contains(r.Reads.Events, ev) {
+			return true
 		}
 	}
 	return false

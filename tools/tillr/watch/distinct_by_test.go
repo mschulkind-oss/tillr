@@ -43,6 +43,7 @@ check = ["Inspect {{distinct_values}} ({{event.step}})"]
 do = ["Fix shared failure for {{distinct_values}}"]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 
@@ -68,6 +69,7 @@ check = ["Inspect {{distinct_values}}"]
 do = ["Diagnose {{distinct_values}}"]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 
@@ -155,6 +157,7 @@ summary = "Lag {{elapsed}}"
 check = ["check"]
 do = ["do"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `,
 			loadKey:  "when.distinct_by",
@@ -307,6 +310,7 @@ check = ["Inspect {{distinct_values}}"]
 do = ["Diagnose {{distinct_values}}"]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 
@@ -490,6 +494,7 @@ summary = "{{count}}: {{distinct_values}}"
 check = ["check"]
 do = ["do"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `)[0]
 
@@ -579,6 +584,7 @@ check = ["check"]
 do = ["do"]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 	root := t.TempDir()

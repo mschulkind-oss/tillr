@@ -42,6 +42,7 @@ check = ["Inspect {{subject}}"]
 do = ["Fix {{subject}}"]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 
@@ -105,6 +106,7 @@ summary = "Lag"
 check = ["Check"]
 do = ["Fix"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `,
 			lintSub: "broadcast_events",
@@ -127,6 +129,7 @@ summary = "Held {{subject}}"
 check = ["Check"]
 do = ["Fix"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `,
 			lintSub: "broadcast_events",
@@ -212,6 +215,7 @@ check = ["Inspect {{subject}}"]
 do = ["Fix {{subject}}"]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 

@@ -29,7 +29,7 @@ func TestDrainFixerHeldNewAttemptRule(t *testing.T) {
 	if reason := rule.UnevaluatedReason(); reason != "" {
 		t.Fatalf("rule %s is unevaluated: %s", ruleID, reason)
 	}
-	if rule.Scope != "core" || rule.Severity != "warning" || rule.Delivery.Receiver != "foreground" ||
+	if rule.Scope != "core" || rule.Severity != "warning" || rule.Delivery.Receiver != "triage" ||
 		rule.When.Pattern != watch.PredicateMatch || rule.When.Window != 24*time.Hour {
 		t.Fatalf("unexpected %s configuration: %+v", ruleID, rule)
 	}

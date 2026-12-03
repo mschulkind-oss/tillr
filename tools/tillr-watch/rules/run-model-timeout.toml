@@ -26,5 +26,6 @@ do = [
 ]
 
 [rule.delivery]
-receiver = "triage"
+remediation = "escalate"
+receiver = "operator-session"
 also_notify = ["subscribers"]

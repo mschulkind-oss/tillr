@@ -22,4 +22,5 @@ check = ["Read the newest drain.sync-refused event: its detail names the item be
 do = ["Fix what the refusal names (for example give one of two items that share a rank key another key with tillr item rank), so the next scheduled sync can apply the documents."]
 
 [rule.delivery]
-receiver = "foreground"
+remediation = "escalate"
+receiver = "operator-session"

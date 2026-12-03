@@ -57,6 +57,7 @@ check = ["inspect {{subject}}"]
 do = ["fix {{subject}}"]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 	dir := writeRuleFile(t, validTOML)
@@ -125,6 +126,7 @@ summary = "s"
 check = ["c"]
 do = ["d"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `,
 			wantSub:   "when.reset: requires after on predicate_match",
@@ -149,6 +151,7 @@ summary = "s"
 check = ["c"]
 do = ["d"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `,
 			wantSub:   "when.match: required when after is set on predicate_match",
@@ -175,6 +178,7 @@ summary = "s"
 check = ["c"]
 do = ["d"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `,
 			wantSub:   "when.after: unknown key",
@@ -261,6 +265,7 @@ check = ["inspect {{subject}}"]
 do = ["fix {{subject}}"]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 	if err := os.WriteFile(filepath.Join(dir, "ordered.toml"), []byte(ruleBody), 0o644); err != nil {

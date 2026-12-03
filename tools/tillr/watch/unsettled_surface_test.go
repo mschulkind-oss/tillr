@@ -93,7 +93,7 @@ func TestWatchUnsettledReminders(t *testing.T) {
 	s := watchStore(t)
 	now := time.Unix(1700000000, 0).UTC()
 
-	doc := strings.ReplaceAll(validRule, `"test.watch"`, `"watch-test.fact"`) + `
+	doc := strings.NewReplacer(`"test.watch"`, `"watch-test.fact"`, `remediation = "auto-item"`, `remediation = "escalate"`).Replace(validRule) + `
 [[rule]]
 id = "bg-rule"
 scope = "core"
@@ -110,6 +110,7 @@ summary = "bg {{subject}}"
 check = ["check"]
 do = ["do"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "subscribers"
 `
 	rules := watchRules(t, doc)
@@ -121,7 +122,7 @@ receiver = "subscribers"
 	if _, err := e.EvaluateRules(ctx); err != nil {
 		t.Fatal(err)
 	}
-	pending, err := e.Pending(ctx, "foreground")
+	pending, err := e.Pending(ctx, "operator-session")
 	if err != nil || len(pending) != 1 {
 		t.Fatalf("initial pending = %+v, err=%v", pending, err)
 	}
@@ -129,27 +130,27 @@ receiver = "subscribers"
 
 	// While still pending (not yet seen), UnsettledReminders does not duplicate it.
 	e.Clock = func() time.Time { return now.Add(20 * time.Minute) }
-	if rem, err := e.UnsettledReminders(ctx, "foreground", 15*time.Minute); err != nil || len(rem) != 0 {
+	if rem, err := e.UnsettledReminders(ctx, "operator-session", 15*time.Minute); err != nil || len(rem) != 0 {
 		t.Fatalf("pending alert should not also appear as reminder: %+v, %v", rem, err)
 	}
 
 	// Confirm seen_seq past the opening event: Pending is now empty.
-	if err := e.Shown(ctx, "foreground", pending[0].Seq); err != nil {
+	if err := e.Shown(ctx, "operator-session", pending[0].Seq); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.Seen(ctx, "foreground", pending[0].Seq); err != nil {
+	if err := e.Seen(ctx, "operator-session", pending[0].Seq); err != nil {
 		t.Fatal(err)
 	}
 
 	// Before remind_after (10m < 15m): no reminder yet.
 	e.Clock = func() time.Time { return now.Add(10 * time.Minute) }
-	if rem, err := e.UnsettledReminders(ctx, "foreground", 15*time.Minute); err != nil || len(rem) != 0 {
+	if rem, err := e.UnsettledReminders(ctx, "operator-session", 15*time.Minute); err != nil || len(rem) != 0 {
 		t.Fatalf("reminder fired too early: %+v, %v", rem, err)
 	}
 
 	// At 15m: seen_seq alone does not suppress the reminder.
 	e.Clock = func() time.Time { return now.Add(15 * time.Minute) }
-	rem, err := e.UnsettledReminders(ctx, "foreground", 15*time.Minute)
+	rem, err := e.UnsettledReminders(ctx, "operator-session", 15*time.Minute)
 	if err != nil || len(rem) != 1 || rem[0].AlertID != alertID || rem[0].UnsettledFor != "15m" {
 		t.Fatalf("expected reminder at 15m: %+v, %v", rem, err)
 	}
@@ -159,30 +160,30 @@ receiver = "subscribers"
 		t.Fatal(err)
 	}
 	e.Clock = func() time.Time { return now.Add(20 * time.Minute) }
-	if rem, err := e.UnsettledReminders(ctx, "foreground", 15*time.Minute); err != nil || len(rem) != 0 {
+	if rem, err := e.UnsettledReminders(ctx, "operator-session", 15*time.Minute); err != nil || len(rem) != 0 {
 		t.Fatalf("reminder repeated before interval: %+v, %v", rem, err)
 	}
 	e.Clock = func() time.Time { return now.Add(30 * time.Minute) }
-	if rem, err := e.UnsettledReminders(ctx, "foreground", 15*time.Minute); err != nil || len(rem) != 1 {
+	if rem, err := e.UnsettledReminders(ctx, "operator-session", 15*time.Minute); err != nil || len(rem) != 1 {
 		t.Fatalf("expected second reminder at 30m: %+v, %v", rem, err)
 	}
 
 	// Auto-resolution leaves the episode unsettled, so reminders still fire.
 	watchSQL(t, s, `UPDATE alert_episodes SET state='resolved', resolved_reason='condition-cleared' WHERE alert_id=?`, alertID)
-	if rem, err := e.UnsettledReminders(ctx, "foreground", 15*time.Minute); err != nil || len(rem) != 1 || rem[0].State != "resolved" {
+	if rem, err := e.UnsettledReminders(ctx, "operator-session", 15*time.Minute); err != nil || len(rem) != 1 || rem[0].State != "resolved" {
 		t.Fatalf("resolved-but-unsettled alert must still remind: %+v, %v", rem, err)
 	}
 
 	// Active triage claim excludes from foreground reminders.
 	watchSQL(t, s, `UPDATE alert_episodes SET active_triage_run_id='triage-1' WHERE alert_id=?`, alertID)
-	if rem, err := e.UnsettledReminders(ctx, "foreground", 15*time.Minute); err != nil || len(rem) != 0 {
+	if rem, err := e.UnsettledReminders(ctx, "operator-session", 15*time.Minute); err != nil || len(rem) != 0 {
 		t.Fatalf("active triage claim should exclude reminder: %+v, %v", rem, err)
 	}
 	watchSQL(t, s, `UPDATE alert_episodes SET active_triage_run_id=NULL WHERE alert_id=?`, alertID)
 
 	// Escalation to owner excludes from reminders.
 	watchSQL(t, s, `UPDATE alert_episodes SET escalated_to='owner' WHERE alert_id=?`, alertID)
-	if rem, err := e.UnsettledReminders(ctx, "foreground", 15*time.Minute); err != nil || len(rem) != 0 {
+	if rem, err := e.UnsettledReminders(ctx, "operator-session", 15*time.Minute); err != nil || len(rem) != 0 {
 		t.Fatalf("owner-escalated alert must be excluded: %+v, %v", rem, err)
 	}
 
@@ -193,17 +194,17 @@ receiver = "subscribers"
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if rem, err := e.UnsettledReminders(ctx, "foreground", 15*time.Minute); err != nil || len(rem) != 0 {
+	if rem, err := e.UnsettledReminders(ctx, "operator-session", 15*time.Minute); err != nil || len(rem) != 0 {
 		t.Fatalf("subscribers rule must not remind foreground: %+v, %v", rem, err)
 	}
 	watchSQL(t, s, `UPDATE alert_episodes SET escalated_to='operator-session' WHERE alert_id=?`, bgID)
-	if rem, err := e.UnsettledReminders(ctx, "foreground", 15*time.Minute); err != nil || len(rem) != 1 || rem[0].AlertID != bgID {
+	if rem, err := e.UnsettledReminders(ctx, "operator-session", 15*time.Minute); err != nil || len(rem) != 1 || rem[0].AlertID != bgID {
 		t.Fatalf("operator-session escalation should remind foreground: %+v, %v", rem, err)
 	}
 
 	// Settling stops reminders.
 	watchSQL(t, s, `UPDATE alert_episodes SET settlement_state='settled' WHERE alert_id=?`, bgID)
-	if rem, err := e.UnsettledReminders(ctx, "foreground", 15*time.Minute); err != nil || len(rem) != 0 {
+	if rem, err := e.UnsettledReminders(ctx, "operator-session", 15*time.Minute); err != nil || len(rem) != 0 {
 		t.Fatalf("settled alert must not remind: %+v, %v", rem, err)
 	}
 }
@@ -238,6 +239,7 @@ check = ["check {{subject}}"]
 do = ["fix {{subject}}"]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `), 0o600); err != nil {
 		t.Fatal(err)
@@ -286,10 +288,10 @@ receiver = "foreground"
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.Shown(ctx, "foreground", openSeq+10); err != nil {
+	if err := e.Shown(ctx, "operator-session", openSeq+10); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.Seen(ctx, "foreground", openSeq+10); err != nil {
+	if err := e.Seen(ctx, "operator-session", openSeq+10); err != nil {
 		t.Fatal(err)
 	}
 
@@ -319,10 +321,10 @@ receiver = "foreground"
 		t.Fatal(err)
 	}
 	// Confirm delivery of the reopen notice so reminders are eligible after remindAfter.
-	if err := e.Shown(ctx, "foreground", reopenSeq+10); err != nil {
+	if err := e.Shown(ctx, "operator-session", reopenSeq+10); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.Seen(ctx, "foreground", reopenSeq+10); err != nil {
+	if err := e.Seen(ctx, "operator-session", reopenSeq+10); err != nil {
 		t.Fatal(err)
 	}
 
@@ -345,13 +347,13 @@ receiver = "foreground"
 	if al.UnsettledFor != "10m" {
 		t.Fatalf("UnsettledFor = %q, want 10m", al.UnsettledFor)
 	}
-	if rem, err := e.UnsettledReminders(ctx, "foreground", 15*time.Minute); err != nil || len(rem) != 0 {
+	if rem, err := e.UnsettledReminders(ctx, "operator-session", 15*time.Minute); err != nil || len(rem) != 0 {
 		t.Fatalf("expected no reminder at t1+10m, got %+v, %v", rem, err)
 	}
 
 	// 4. At t1 + 15m: reminder fires with UnsettledFor == "15m".
 	now = t1.Add(15 * time.Minute)
-	rem, err := e.UnsettledReminders(ctx, "foreground", 15*time.Minute)
+	rem, err := e.UnsettledReminders(ctx, "operator-session", 15*time.Minute)
 	if err != nil || len(rem) != 1 {
 		t.Fatalf("expected 1 reminder at t1+15m, got %+v, %v", rem, err)
 	}

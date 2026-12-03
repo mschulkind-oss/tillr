@@ -53,7 +53,7 @@ func TestGateDrainStallsRule(t *testing.T) {
 		t.Fatalf("rule %s is unevaluated: %s", ruleID, reason)
 	}
 	if rule.Scope != "core" || rule.Severity != "warning" || !rule.Enabled ||
-		rule.Delivery.Receiver != "foreground" ||
+		rule.Delivery.Receiver != "operator-session" ||
 		!slices.Equal(rule.Reads.Events, []string{verdictKind}) ||
 		rule.When.GroupBy != "global" ||
 		rule.When.Pattern != watch.CountInWindow ||
@@ -116,7 +116,7 @@ func TestGateDrainStallsRule(t *testing.T) {
 		if len(results) != 1 || results[0].ID != ruleID || results[0].Diagnostic() != "" || results[0].Skipped != 0 {
 			t.Fatalf("unexpected evaluation results: %+v", results)
 		}
-		notices, err := e.Pending(ctx, "foreground")
+		notices, err := e.Pending(ctx, "operator-session")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -218,7 +218,7 @@ func TestGateDrainStallsRule(t *testing.T) {
 	if _, err := allEval.EvaluateRules(ctx); err != nil {
 		t.Fatal(err)
 	}
-	allNotices, err := allEval.Pending(ctx, "foreground")
+	allNotices, err := allEval.Pending(ctx, "operator-session")
 	if err != nil {
 		t.Fatal(err)
 	}

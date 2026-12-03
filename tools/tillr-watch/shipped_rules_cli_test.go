@@ -121,6 +121,7 @@ check = ["check busy"]
 do = ["do busy"]
 
 [rule.delivery]
+remediation = "escalate"
 receiver = "foreground"
 
 [[rule]]
@@ -143,6 +144,7 @@ check = ["check custom"]
 do = ["do custom"]
 
 [rule.delivery]
+remediation = "escalate"
 receiver = "foreground"
 `), 0o644); err != nil {
 		t.Fatal(err)
@@ -212,6 +214,7 @@ check = ["check busy"]
 do = ["do busy"]
 
 [rule.delivery]
+remediation = "escalate"
 receiver = "foreground"
 
 [[rule]]
@@ -234,6 +237,7 @@ check = ["check custom"]
 do = ["do custom"]
 
 [rule.delivery]
+remediation = "escalate"
 receiver = "foreground"
 `), 0o644); err != nil {
 		t.Fatal(err)

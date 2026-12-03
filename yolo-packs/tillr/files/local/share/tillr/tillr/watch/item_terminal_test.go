@@ -52,6 +52,7 @@ summary = "{{subject}} hit {{count}}"
 check = ["check"]
 do = ["do"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 
 [[rule]]
@@ -71,6 +72,7 @@ summary = "{{subject}} hit {{count}}"
 check = ["check"]
 do = ["do"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 
 [[rule]]
@@ -90,6 +92,7 @@ summary = "global hit"
 check = ["check"]
 do = ["do"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 	rules := watchRules(t, doc)
@@ -190,8 +193,8 @@ receiver = "foreground"
 		var evReason, evReceiver string
 		var evSeq int64
 		lifecycleRead(t, s, fmt.Sprintf(`SELECT json_extract(payload,'$.reason'), json_extract(payload,'$.receiver'), json_extract(payload,'$.resolved_seq') FROM events WHERE object_id = %q AND kind = %q`, alertID, resolvedKind), &evReason, &evReceiver, &evSeq)
-		if evReason != wantReason || evReceiver != "foreground" || evSeq != headBeforeEval {
-			t.Fatalf("resolved event for %s: reason=%q receiver=%q seq=%d, want %q/foreground/%d", alertID, evReason, evReceiver, evSeq, wantReason, headBeforeEval)
+		if evReason != wantReason || evReceiver != "triage" || evSeq != headBeforeEval {
+			t.Fatalf("resolved event for %s: reason=%q receiver=%q seq=%d, want %q/triage/%d", alertID, evReason, evReceiver, evSeq, wantReason, headBeforeEval)
 		}
 	}
 
@@ -286,6 +289,7 @@ summary = "{{subject}}"
 check = ["c"]
 do = ["d"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "subscribers"
 
 [[rule]]
@@ -303,6 +307,7 @@ summary = "{{subject}}"
 check = ["c"]
 do = ["d"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 
 [[rule]]
@@ -320,6 +325,7 @@ summary = "{{subject}}"
 check = ["c"]
 do = ["d"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 	rules := watchRules(t, doc)
@@ -352,8 +358,8 @@ receiver = "foreground"
 		ruleID, subject, wantReason, wantReceiver string
 	}{
 		{"unloaded-single", "item-unloaded", "item-cancelled", "subscribers"},
-		{"unloaded-composite", "item%25slash/verify", "item-confirmed", "foreground"},
-		{"file-disabled", "item-disabled", "item-confirmed", "foreground"},
+		{"unloaded-composite", "item%25slash/verify", "item-confirmed", "triage"},
+		{"file-disabled", "item-disabled", "item-confirmed", "triage"},
 	} {
 		var state, reason string
 		lifecycleRead(t, s, fmt.Sprintf(`SELECT state, resolved_reason FROM alert_episodes WHERE rule_id = %q AND subject_key = %q`, tc.ruleID, tc.subject), &state, &reason)

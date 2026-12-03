@@ -29,7 +29,7 @@ func TestProvedFixerGatedRule(t *testing.T) {
 	}
 	rule := allRules[idx]
 	if rule.Scope != "core" || rule.Severity != "warning" || !rule.Enabled ||
-		rule.Delivery.Receiver != "foreground" ||
+		rule.Delivery.Receiver != "triage" ||
 		!slices.Equal(rule.Delivery.AlsoNotify, []string{"subscribers"}) ||
 		!slices.Equal(rule.Reads.Events, []string{wire.FixerProvedKind, wire.FixerAttachedKind, wire.GateStartedKind}) ||
 		!slices.Equal(rule.When.GroupByAny, []string{"item_id", "fixer_item", "object_id"}) ||

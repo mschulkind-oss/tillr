@@ -32,7 +32,7 @@ func TestDrainEndedWorkLargeRule(t *testing.T) {
 	}
 	rule := allRules[idx]
 	if rule.Scope != "core" || rule.Severity != "warning" || !rule.Enabled ||
-		rule.Delivery.Receiver != "foreground" ||
+		rule.Delivery.Receiver != "triage" ||
 		!slices.Equal(rule.Reads.Events, []string{"drain.ended-work-saved", "drain.ended-work-disposed", "drain.ended-work-pruned"}) ||
 		len(rule.Reads.Projections) != 0 ||
 		rule.When.Pattern != watch.PredicateMatch ||
@@ -91,7 +91,7 @@ func TestDrainEndedWorkLargeRule(t *testing.T) {
 					t.Fatalf("unexpected %s evaluation result: %+v", ruleID, res)
 				}
 			}
-			notices, err := e.Pending(ctx, "foreground")
+			notices, err := e.Pending(ctx, "tillr-triage")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -150,7 +150,15 @@ func TestDrainEndedWorkLargeRule(t *testing.T) {
 		KeptBytes:  limitByte + 1,
 	})
 	if notices := pending(); len(notices) != 0 {
-		t.Fatalf("small, boundary, and out-of-window saves must not alert: %+v", notices)
+		var large []watch.Notice
+		for _, n := range notices {
+			if n.Bundle.RuleID == ruleID {
+				large = append(large, n)
+			}
+		}
+		if len(large) != 0 {
+			t.Fatalf("small, boundary, and out-of-window saves must not alert: %+v", large)
+		}
 	}
 
 	// Oversized save over the 1 MiB limit must alert across config/tillr/watch.
@@ -166,7 +174,12 @@ func TestDrainEndedWorkLargeRule(t *testing.T) {
 		KeptFiles:  7190,
 		KeptBytes:  limitByte + 1,
 	})
-	notices := pending()
+	var notices []watch.Notice
+	for _, n := range pending() {
+		if n.Bundle.RuleID == ruleID {
+			notices = append(notices, n)
+		}
+	}
 	if len(notices) != 1 || notices[0].Bundle.RuleID != ruleID || notices[0].Bundle.Subject != largeRef {
 		t.Fatalf("want only %s for %s across config/tillr/watch, got %+v", ruleID, largeRef, notices)
 	}

@@ -36,7 +36,7 @@ func TestDrainBackendClosedRule(t *testing.T) {
 	if reason := rule.UnevaluatedReason(); reason != "" {
 		t.Fatalf("rule %s is unevaluated: %s", ruleID, reason)
 	}
-	if rule.Scope != "core" || rule.Severity != "high" || rule.Delivery.Receiver != "triage" ||
+	if rule.Scope != "core" || rule.Severity != "high" || rule.Delivery.Receiver != "operator-session" ||
 		!slices.Equal(rule.Delivery.AlsoNotify, []string{"subscribers"}) {
 		t.Fatalf("unexpected %s metadata: scope=%q severity=%q receiver=%q also_notify=%v",
 			ruleID, rule.Scope, rule.Severity, rule.Delivery.Receiver, rule.Delivery.AlsoNotify)
@@ -115,7 +115,7 @@ func TestDrainBackendClosedRule(t *testing.T) {
 		if len(results) != 1 || results[0].ID != ruleID || results[0].Diagnostic() != "" || results[0].Skipped != 0 {
 			t.Fatalf("unexpected evaluation results: %+v", results)
 		}
-		notices, err := e.Pending(ctx, "tillr-triage")
+		notices, err := e.Pending(ctx, "operator-session")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -152,8 +152,8 @@ func TestDrainBackendClosedRule(t *testing.T) {
 	if len(first) != 2 {
 		t.Fatalf("want 2 foreground notices for pi and claude, got %d: %+v", len(first), first)
 	}
-	if opNotices, err := e.Pending(ctx, "operator-session"); err != nil || len(opNotices) != 0 {
-		t.Fatalf("untriaged triage alert must not wake operator-session: %+v, %v", opNotices, err)
+	if triageNotices, err := e.Pending(ctx, "tillr-triage"); err != nil || len(triageNotices) != 0 {
+		t.Fatalf("escalate alert must not route to tillr-triage: %+v, %v", triageNotices, err)
 	}
 
 	piFirst, ok := findNotice(first, primaryBack)

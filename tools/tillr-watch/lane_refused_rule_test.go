@@ -98,7 +98,7 @@ func TestDrainLaneRefusedRule(t *testing.T) {
 		if len(results) != 1 || results[0].ID != ruleID || results[0].Diagnostic() != "" || results[0].Skipped != 0 {
 			t.Fatalf("unexpected evaluation results: %+v", results)
 		}
-		notices, err := e.Pending(ctx, "tillr-triage")
+		notices, err := e.Pending(ctx, "operator-session")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -133,8 +133,8 @@ func TestDrainLaneRefusedRule(t *testing.T) {
 	}
 
 	// Untriaged triage alerts must not wake the operating session.
-	if opNotices, err := e.Pending(ctx, "operator-session"); err != nil || len(opNotices) != 0 {
-		t.Fatalf("untriaged triage alert must not wake operator-session: %+v, %v", opNotices, err)
+	if triageNotices, err := e.Pending(ctx, "tillr-triage"); err != nil || len(triageNotices) != 0 {
+		t.Fatalf("escalate alert must not route to tillr-triage: %+v, %v", triageNotices, err)
 	}
 
 	alertIDs := map[string]string{}
@@ -302,7 +302,7 @@ func TestDrainLaneRefusedAlertTextNamesCurrentCause(t *testing.T) {
 	if _, err := e.EvaluateRules(ctx); err != nil {
 		t.Fatal(err)
 	}
-	first, err := e.Pending(ctx, "tillr-triage")
+	first, err := e.Pending(ctx, "operator-session")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,7 +321,7 @@ func TestDrainLaneRefusedAlertTextNamesCurrentCause(t *testing.T) {
 	if _, err := e.EvaluateRules(ctx); err != nil {
 		t.Fatal(err)
 	}
-	second, err := e.Pending(ctx, "tillr-triage")
+	second, err := e.Pending(ctx, "operator-session")
 	if err != nil {
 		t.Fatal(err)
 	}

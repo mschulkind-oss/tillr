@@ -210,6 +210,7 @@ check = ["Check log."]
 do = ["Restart."]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "triage"
 `
 	if err := os.WriteFile(filepath.Join(rulesSub, "loop-fault.toml"), []byte(badRule), 0o600); err != nil {
@@ -253,6 +254,7 @@ check = ["Check item."]
 do = ["File defect."]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "triage"
 
 [[rule]]
@@ -275,6 +277,7 @@ check = ["Check loop."]
 do = ["Restart loop."]
 
 [rule.delivery]
+remediation = "escalate"
 receiver = "operator-session"
 `
 	if err := os.WriteFile(filepath.Join(rulesDir, "routing.toml"), []byte(routingRules), 0o600); err != nil {
@@ -378,6 +381,7 @@ check = ["Check item."]
 do = ["File defect."]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "triage"
 `
 	if err := os.WriteFile(filepath.Join(rulesDir, "t.toml"), []byte(rule), 0o600); err != nil {

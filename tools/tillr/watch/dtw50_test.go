@@ -59,6 +59,7 @@ summary = "s"
 check = ["c"]
 do = ["d"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `,
 			wantGroup: "lane_id",
@@ -83,6 +84,7 @@ summary = "s"
 check = ["c"]
 do = ["d"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `,
 			wantGroup: "lane_id, reason",
@@ -108,6 +110,7 @@ summary = "s"
 check = ["c"]
 do = ["d"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `,
 			wantGroup: "a, b",
@@ -159,6 +162,7 @@ summary = "s"
 check = ["c"]
 do = ["d"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `,
 		},
@@ -179,6 +183,7 @@ summary = "s"
 check = ["c"]
 do = ["d"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `,
 		},
@@ -199,6 +204,7 @@ summary = "s"
 check = ["c"]
 do = ["d"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `,
 		},
@@ -219,6 +225,7 @@ summary = "s"
 check = ["c"]
 do = ["d"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `,
 		},
@@ -241,6 +248,7 @@ summary = "s"
 check = ["c"]
 do = ["d"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `,
 		},
@@ -261,6 +269,7 @@ summary = "s"
 check = ["c"]
 do = ["d"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `,
 		},
@@ -280,6 +289,7 @@ summary = "s"
 check = ["c"]
 do = ["d"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `,
 		},
@@ -301,6 +311,7 @@ summary = "s"
 check = ["c"]
 do = ["d"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `,
 		},
@@ -322,6 +333,7 @@ summary = "s"
 check = ["c"]
 do = ["d"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `,
 		},
@@ -368,6 +380,7 @@ summary = "Lane {{event.lane_id}} refused ({{event.reason}}) by {{event.left_by}
 check = ["check {{event.lane_id}}"]
 do = ["clean {{event.lane_id}}"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 	rules, err := LoadRuleDocument("lane-refused.toml", []byte(ruleTOML))

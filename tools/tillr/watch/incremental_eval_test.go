@@ -47,6 +47,7 @@ summary = "{{subject}} hit {{count}}"
 check = ["check"]
 do = ["do"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 
 [[rule]]
@@ -65,6 +66,7 @@ summary = "{{subject}} hit {{count}} in 10m"
 check = ["check"]
 do = ["do"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 	rules := watchRules(t, doc)
@@ -195,6 +197,7 @@ summary = "{{subject}} hit {{count}}"
 check = ["check"]
 do = ["do"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 	seedLiveOverride(t, s, "count-1h", override)
@@ -246,6 +249,7 @@ summary = "{{subject}} behind {{count}}"
 check = ["look"]
 do = ["consider"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 	var gitCalls [][]string
@@ -352,6 +356,7 @@ summary = "{{subject}} hit {{count}}"
 check = ["check"]
 do = ["do"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 
 `, i, kind)

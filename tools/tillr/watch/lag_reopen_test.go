@@ -64,6 +64,7 @@ reopen_summary = "proof failed on {{event.tip_sha}}: {{event.failing_checks}} (l
 check = ["inspect proof"]
 do = ["advance follower"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 	rules, err := LoadRuleDocument("valid.toml", []byte(validDoc))
@@ -97,6 +98,7 @@ summary = "s"
 check = ["c"]
 do = ["d"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `,
 		},
@@ -120,6 +122,7 @@ summary = "s"
 check = ["c"]
 do = ["d"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `,
 		},
@@ -143,6 +146,7 @@ reopen_summary = "reopened"
 check = ["c"]
 do = ["d"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `,
 		},
@@ -168,6 +172,7 @@ reopen_summary = "   "
 check = ["c"]
 do = ["d"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `,
 		},
@@ -270,6 +275,7 @@ reopen_summary = "red {{event.failing_checks}}"
 check = ["c"]
 do = ["d"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 	doc2 := strings.Replace(doc1, `red {{event.failing_checks}}`, `red2 {{event.failing_checks}}`, 1)
@@ -372,6 +378,7 @@ reopen_summary = "red {{event.tip_sha}} failed {{event.failing_checks}} (lag {{c
 check = ["inspect"]
 do = ["fix"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 		rule := watchRules(t, doc)[0]
@@ -591,6 +598,7 @@ reopen_summary = "red {{event.failing_checks}}"
 check = ["inspect"]
 do = ["fix"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 

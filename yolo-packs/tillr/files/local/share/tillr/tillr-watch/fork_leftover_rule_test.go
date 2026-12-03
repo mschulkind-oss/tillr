@@ -29,7 +29,7 @@ func TestDrainForkLeftoverRule(t *testing.T) {
 	}
 	rule := allRules[idx]
 	if rule.Scope != "core" || rule.Severity != "warning" || !rule.Enabled ||
-		rule.Delivery.Receiver != "foreground" ||
+		rule.Delivery.Receiver != "triage" ||
 		!slices.Equal(rule.Reads.Events, []string{wire.ForkLeftoverKind}) ||
 		len(rule.Reads.Projections) != 0 ||
 		rule.When.Pattern != watch.PredicateMatch ||

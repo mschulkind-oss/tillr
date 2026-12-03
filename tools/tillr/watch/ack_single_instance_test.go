@@ -49,6 +49,7 @@ summary = "{{subject}} had {{count}} refusals at {{event.step}}"
 check = ["inspect refusals"]
 do = ["investigate"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 		e := Evaluator{Store: s, Rules: watchRules(t, doc), Clock: func() time.Time { return now }}
@@ -156,6 +157,7 @@ summary = "{{subject}} had {{count}} refusals at {{event.step}}"
 check = ["inspect refusals"]
 do = ["investigate"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 		e.Rules = watchRules(t, tunedDoc)
@@ -323,6 +325,7 @@ summary = "follower {{follower_short}} lags leader {{leader_short}} by {{count}}
 check = ["inspect proof"]
 do = ["advance follower"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 

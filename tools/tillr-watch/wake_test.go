@@ -1877,6 +1877,7 @@ check = ["check {{subject}}"]
 do = ["fix {{subject}}"]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "operator-session"
 `), 0o600); err != nil {
 		t.Fatal(err)

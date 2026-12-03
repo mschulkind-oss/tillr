@@ -207,6 +207,7 @@ threshold = 5
 window = "10m"
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 
 [rule.guidance]
@@ -259,6 +260,7 @@ threshold = 2
 window = "5m"
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 
 [rule.guidance]

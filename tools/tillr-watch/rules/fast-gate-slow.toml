@@ -23,6 +23,7 @@ check = ["Read gate.timing.jsonl in the run's directory. If the subject is unmea
 do = ["Establish which check grew and what change made it grow."]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "triage"
 
 # D-TW43, docs/design/tillr-watch.md Section 5.5: 90 seconds starts above
@@ -51,4 +52,5 @@ check = ["Read the newest drain.fast-gate-timing events and the per-run alerts f
 do = ["Establish which checks grew and what changes made them grow."]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "triage"

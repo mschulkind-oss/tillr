@@ -23,4 +23,5 @@ check = ["Read the newest drain.post-landing-action event with action roll: its 
 do = ["Fix what the roll's failing step reports, then roll again, so the build in force includes the fixes that have landed."]
 
 [rule.delivery]
-receiver = "foreground"
+remediation = "escalate"
+receiver = "operator-session"

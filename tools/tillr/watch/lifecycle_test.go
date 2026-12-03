@@ -295,6 +295,7 @@ summary = "step"
 check = ["check"]
 do = ["do"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 
 [[rule]]
@@ -314,6 +315,7 @@ summary = "check"
 check = ["check"]
 do = ["do"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 	var queries int
@@ -446,6 +448,7 @@ summary = "attempt {{event.attempt}}"
 check = ["c"]
 do = ["d"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 
 [[rule]]
@@ -465,6 +468,7 @@ summary = "no fp"
 check = ["c"]
 do = ["d"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 	rules, err := LoadRuleDocument("test.toml", []byte(doc))
@@ -560,6 +564,7 @@ summary = "nil fp"
 check = ["c"]
 do = ["d"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 	nilRules, err := LoadRuleDocument("nil.toml", []byte(nilDoc))

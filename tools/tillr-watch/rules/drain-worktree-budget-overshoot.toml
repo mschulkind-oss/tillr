@@ -22,4 +22,5 @@ check = ["Run tillr drain why to inspect worktree and scratch usage and see whic
 do = ["Wait for running items to finish or free space in {{event.largest_scratch.0.path}}, or adjust [worktrees] disk_budget_bytes if the budget is too small for the active workload."]
 
 [rule.delivery]
-receiver = "foreground"
+remediation = "escalate"
+receiver = "operator-session"

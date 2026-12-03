@@ -108,6 +108,7 @@ summary = "Item {{var.item}} failed at {{var.node}}"
 check = ["Check {{var.item}} on {{var.node}}"]
 do = ["Inspect {{var.item}} ({{var.node}})"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 	rules, err := LoadRuleDocument("var-test.toml", []byte(doc))
@@ -287,6 +288,7 @@ summary = "item={{var.item_id}} stage={{var.stage_alias}} reason={{var.reason}}"
 check = ["check {{var.item_id}} {{var.stage_alias}} {{var.reason}}"]
 do = ["do {{var.item_id}} {{var.stage_alias}} {{var.reason}}"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 	rules, err := LoadRuleDocument("guidance-vars.toml", []byte(doc))

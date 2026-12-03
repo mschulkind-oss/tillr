@@ -112,7 +112,7 @@ func TestDrainUnrequestedStartRule(t *testing.T) {
 			if len(results) != 1 || results[0].Diagnostic() != "" || results[0].Skipped != 0 {
 				t.Fatalf("unexpected evaluation results: %+v", results)
 			}
-			notices, err := e.Pending(ctx, "tillr-triage")
+			notices, err := e.Pending(ctx, "operator-session")
 			if err != nil {
 				t.Fatal(err)
 			}

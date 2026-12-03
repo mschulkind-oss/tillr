@@ -56,7 +56,7 @@ func TestDrainCheckpointNotRestartedRule(t *testing.T) {
 		t.Fatalf("rule %s is unevaluated: %s", ruleID, reason)
 	}
 	if rule.Scope != "core" || rule.Severity != "warning" || !rule.Enabled ||
-		rule.Delivery.Receiver != "foreground" ||
+		rule.Delivery.Receiver != "operator-session" ||
 		!slices.Equal(rule.Reads.Events, []string{wire.CheckpointNotRestartedKind}) ||
 		len(rule.Reads.Projections) != 0 ||
 		rule.When.GroupBy != "global" ||
@@ -125,7 +125,7 @@ func TestDrainCheckpointNotRestartedRule(t *testing.T) {
 					t.Fatalf("unexpected %s evaluation result: %+v", ruleID, res)
 				}
 			}
-			notices, err := e.Pending(ctx, "foreground")
+			notices, err := e.Pending(ctx, "operator-session")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -315,7 +315,7 @@ func TestDrainCheckpointNotRestartedRule(t *testing.T) {
 		if _, err := e.Evaluate(ctx); err != nil {
 			t.Fatal(err)
 		}
-		notices, err := e.Pending(ctx, "foreground")
+		notices, err := e.Pending(ctx, "operator-session")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -360,7 +360,7 @@ func TestDrainCheckpointNotRestartedRule(t *testing.T) {
 		if _, err := e.Evaluate(ctx); err != nil {
 			t.Fatal(err)
 		}
-		notices, err = e.Pending(ctx, "foreground")
+		notices, err = e.Pending(ctx, "operator-session")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -383,7 +383,7 @@ func TestDrainCheckpointNotRestartedRule(t *testing.T) {
 		if _, err := e.Evaluate(ctx); err != nil {
 			t.Fatal(err)
 		}
-		reopened, err := e.Pending(ctx, "foreground")
+		reopened, err := e.Pending(ctx, "operator-session")
 		if err != nil {
 			t.Fatal(err)
 		}

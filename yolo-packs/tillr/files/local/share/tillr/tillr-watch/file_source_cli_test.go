@@ -16,7 +16,7 @@ func fileSourceRules(t *testing.T, dir, source string) string {
 	if err := os.MkdirAll(rules, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	doc := strings.Replace(stateRuleHead, "%s", "file-rule", 1) + source
+	doc := strings.Replace(stateRuleHead, "%s", "file-rule", 1) + "[rule.delivery]\nremediation=\"escalate\"\nreceiver=\"*\"\n" + source
 	if err := os.WriteFile(filepath.Join(rules, "file.toml"), []byte(doc), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -195,6 +195,7 @@ func TestLogWindowCountSurvivesNewProcessesWithoutRestamping(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc := strings.Replace(strings.Replace(stateRuleHead, "%s", "burst", 1), "threshold=1\nwindow=\"1h\"", "threshold=3\nwindow=\"1s\"", 1) +
+		"[rule.delivery]\nremediation=\"escalate\"\nreceiver=\"*\"\n" +
 		"[rule.source]\ntype=\"log\"\npath=\"" + log + "\"\nmatch='^FAIL (?P<pkg>\\w+)'\nline_kind=\"test.failed\"\n"
 	if err := os.WriteFile(filepath.Join(rules, "burst.toml"), []byte(doc), 0o600); err != nil {
 		t.Fatal(err)

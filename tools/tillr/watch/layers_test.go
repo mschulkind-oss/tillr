@@ -39,6 +39,7 @@ check = ["check shipped-a"]
 do = ["do shipped-a"]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 
@@ -62,6 +63,7 @@ check = ["check shipped-b"]
 do = ["do shipped-b"]
 
 [rule.delivery]
+remediation = "escalate"
 receiver = "foreground"
 `
 
@@ -99,6 +101,7 @@ check = ["check replaced-b"]
 do = ["do replaced-b"]
 
 [rule.delivery]
+remediation = "escalate"
 receiver = "foreground"
 
 [[rule]]
@@ -121,6 +124,7 @@ check = ["check repo-only"]
 do = ["do repo-only"]
 
 [rule.delivery]
+remediation = "escalate"
 receiver = "foreground"
 `), 0o644)
 	if err != nil {
@@ -283,6 +287,7 @@ check = ["dup"]
 do = ["dup"]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `,
 			want: "duplicate rule ID",
@@ -349,6 +354,7 @@ check = ["check lag"]
 do = ["do lag"]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `)},
 	}
@@ -443,6 +449,7 @@ check = ["check refusals"]
 do = ["do refusals"]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `)},
 		"rules/bad-shipped.toml": &fstest.MapFile{Data: []byte(`[[rule]]
@@ -465,6 +472,7 @@ check = ["check bad"]
 do = ["do bad"]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `)},
 	}

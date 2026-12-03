@@ -29,4 +29,5 @@ check = [
 do = ["Profile {{subject}} on a copy of the store (a CPU profile of that step), find the code that spent the time, and file or track the item that makes its cost independent of the store's size."]
 
 [rule.delivery]
-receiver = "triage"
+remediation = "escalate"
+receiver = "operator-session"

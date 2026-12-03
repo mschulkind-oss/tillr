@@ -29,4 +29,5 @@ do = [
 ]
 
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"

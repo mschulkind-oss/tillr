@@ -130,6 +130,7 @@ summary = "A dispatch was declined"
 check = ["Read the decline reason"]
 do = ["Check the item and lane state"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 	rules, err := watch.LoadRuleDocument("fixture-dispatch-declined.toml", []byte(document))

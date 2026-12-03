@@ -154,7 +154,7 @@ func (f *trunkProofFixture) pendingAt(at time.Time) []watch.Notice {
 			f.t.Fatalf("rule %s returned diagnostic %q", r.ID, r.Diagnostic())
 		}
 	}
-	notices, err := f.e.Pending(f.ctx, "tillr-triage")
+	notices, err := f.e.Pending(f.ctx, "operator-session")
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -571,7 +571,7 @@ func TestTrunkProofLagReopensOnRedProofCLI(t *testing.T) {
 					}
 				}
 				for _, o := range payload.Owners {
-					if o.Owner == "tillr-triage" {
+					if o.Owner == "operator-session" {
 						pending = o.Pending
 						break
 					}
@@ -605,12 +605,12 @@ func TestTrunkProofLagReopensOnRedProofCLI(t *testing.T) {
 			if code, out, errOut := invokeStore("eval", "--once", "--rules", rulesDir, "--root", root); code != 0 || errOut != "" {
 				t.Fatalf("open eval: code=%d out=%q err=%q", code, out, errOut)
 			}
-			code, firstOut, firstErr := invokeStore("wait", "--owner", "tillr-triage", "--rules", rulesDir, "--root", root, "--timeout", "2s")
+			code, firstOut, firstErr := invokeStore("wait", "--owner", "operator-session", "--rules", rulesDir, "--root", root, "--timeout", "2s")
 			if code != 0 || firstErr != "" || !strings.Contains(firstOut, "trunk-proof-lag") {
 				t.Fatalf("initial wait: code=%d out=%q err=%q", code, firstOut, firstErr)
 			}
 			seq1 := cursor(t, firstOut)
-			if code, seenOut, seenErr := invokeStore("seen", "--owner", "tillr-triage", "--through", fmt.Sprint(seq1)); code != 0 || seenErr != "" {
+			if code, seenOut, seenErr := invokeStore("seen", "--owner", "operator-session", "--through", fmt.Sprint(seq1)); code != 0 || seenErr != "" {
 				t.Fatalf("seen seq1: code=%d out=%q err=%q", code, seenOut, seenErr)
 			}
 
@@ -636,7 +636,7 @@ func TestTrunkProofLagReopensOnRedProofCLI(t *testing.T) {
 			if code, out, errOut := invokeStore("eval", "--once", "--rules", rulesDir, "--root", root); code != 0 || errOut != "" {
 				t.Fatalf("c6 eval: code=%d out=%q err=%q", code, out, errOut)
 			}
-			if code, out, errOut := invokeStore("wait", "--owner", "tillr-triage", "--rules", rulesDir, "--root", root, "--timeout", "30ms"); code != record.ExitNegative || errOut != "" || strings.Contains(out, "TILLR_WATCH_NOTICE") || strings.Contains(out, "trunk-proof-lag") {
+			if code, out, errOut := invokeStore("wait", "--owner", "operator-session", "--rules", rulesDir, "--root", root, "--timeout", "30ms"); code != record.ExitNegative || errOut != "" || strings.Contains(out, "TILLR_WATCH_NOTICE") || strings.Contains(out, "trunk-proof-lag") {
 				t.Fatalf("c6 wait expected silence (code 2), got code=%d out=%q err=%q", code, out, errOut)
 			}
 			if state, pending := readStatus(); state != wantState || pending != 0 {
@@ -658,7 +658,7 @@ func TestTrunkProofLagReopensOnRedProofCLI(t *testing.T) {
 			if reopenCause != "reopen-when" {
 				t.Fatalf("want watch.alert.reopened cause=reopen-when, got %q", reopenCause)
 			}
-			code, reopenOut, reopenErr := invokeStore("wait", "--owner", "tillr-triage", "--rules", rulesDir, "--root", root, "--timeout", "2s")
+			code, reopenOut, reopenErr := invokeStore("wait", "--owner", "operator-session", "--rules", rulesDir, "--root", root, "--timeout", "2s")
 			if code != 0 || reopenErr != "" {
 				t.Fatalf("c5 wait: code=%d out=%q err=%q", code, reopenOut, reopenErr)
 			}
@@ -666,7 +666,7 @@ func TestTrunkProofLagReopensOnRedProofCLI(t *testing.T) {
 				t.Fatalf("c5 wait output missing expected rule/check/tip_sha:\n%s", reopenOut)
 			}
 			seq2 := cursor(t, reopenOut)
-			if code, seenOut, seenErr := invokeStore("seen", "--owner", "tillr-triage", "--through", fmt.Sprint(seq2)); code != 0 || seenErr != "" {
+			if code, seenOut, seenErr := invokeStore("seen", "--owner", "operator-session", "--through", fmt.Sprint(seq2)); code != 0 || seenErr != "" {
 				t.Fatalf("seen seq2: code=%d out=%q err=%q", code, seenOut, seenErr)
 			}
 
@@ -674,7 +674,7 @@ func TestTrunkProofLagReopensOnRedProofCLI(t *testing.T) {
 			if code, out, errOut := invokeStore("eval", "--once", "--rules", rulesDir, "--root", root); code != 0 || errOut != "" {
 				t.Fatalf("dedup eval: code=%d out=%q err=%q", code, out, errOut)
 			}
-			if code, out, errOut := invokeStore("wait", "--owner", "tillr-triage", "--rules", rulesDir, "--root", root, "--timeout", "30ms"); code != record.ExitNegative || errOut != "" || strings.Contains(out, "TILLR_WATCH_NOTICE") || strings.Contains(out, "trunk-proof-lag") {
+			if code, out, errOut := invokeStore("wait", "--owner", "operator-session", "--rules", rulesDir, "--root", root, "--timeout", "30ms"); code != record.ExitNegative || errOut != "" || strings.Contains(out, "TILLR_WATCH_NOTICE") || strings.Contains(out, "trunk-proof-lag") {
 				t.Fatalf("dedup wait expected silence (code 2), got code=%d out=%q err=%q", code, out, errOut)
 			}
 			if state, pending := readStatus(); state != "open" || pending != 0 {
@@ -686,7 +686,7 @@ func TestTrunkProofLagReopensOnRedProofCLI(t *testing.T) {
 			if code, out, errOut := invokeStore("eval", "--once", "--rules", rulesDir, "--root", root); code != 0 || errOut != "" {
 				t.Fatalf("re-ack eval: code=%d out=%q err=%q", code, out, errOut)
 			}
-			if code, out, errOut := invokeStore("wait", "--owner", "tillr-triage", "--rules", rulesDir, "--root", root, "--timeout", "30ms"); code != record.ExitNegative || errOut != "" || strings.Contains(out, "TILLR_WATCH_NOTICE") || strings.Contains(out, "trunk-proof-lag") {
+			if code, out, errOut := invokeStore("wait", "--owner", "operator-session", "--rules", rulesDir, "--root", root, "--timeout", "30ms"); code != record.ExitNegative || errOut != "" || strings.Contains(out, "TILLR_WATCH_NOTICE") || strings.Contains(out, "trunk-proof-lag") {
 				t.Fatalf("re-ack wait expected silence (code 2), got code=%d out=%q err=%q", code, out, errOut)
 			}
 			if state, pending := readStatus(); state != wantState || pending != 0 {
@@ -702,7 +702,7 @@ func TestTrunkProofLagReopensOnRedProofCLI(t *testing.T) {
 			if code, out, errOut := invokeStore("eval", "--once", "--rules", rulesDir, "--root", root); code != 0 || errOut != "" {
 				t.Fatalf("second red eval: code=%d out=%q err=%q", code, out, errOut)
 			}
-			code, secondRedOut, secondRedErr := invokeStore("wait", "--owner", "tillr-triage", "--rules", rulesDir, "--root", root, "--timeout", "2s")
+			code, secondRedOut, secondRedErr := invokeStore("wait", "--owner", "operator-session", "--rules", rulesDir, "--root", root, "--timeout", "2s")
 			if code != 0 || secondRedErr != "" {
 				t.Fatalf("second red wait: code=%d out=%q err=%q", code, secondRedOut, secondRedErr)
 			}
@@ -868,7 +868,7 @@ func TestTrunkProofNeverGreenRule(t *testing.T) {
 	if _, err := e.EvaluateRules(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if notices, err := e.Pending(ctx, "foreground"); err != nil || len(notices) != 0 {
+	if notices, err := e.Pending(ctx, "operator-session"); err != nil || len(notices) != 0 {
 		t.Fatalf("initial pending = (%+v, %v), want empty", notices, err)
 	}
 
@@ -886,7 +886,7 @@ func TestTrunkProofNeverGreenRule(t *testing.T) {
 	if _, err := e.EvaluateRules(ctx); err != nil {
 		t.Fatal(err)
 	}
-	notices, err := e.Pending(ctx, "foreground")
+	notices, err := e.Pending(ctx, "operator-session")
 	if err != nil || len(notices) != 1 || notices[0].Bundle.RuleID != "trunk-proof-never-green" {
 		t.Fatalf("notices after cold-start check fail = (%+v, %v)", notices, err)
 	}

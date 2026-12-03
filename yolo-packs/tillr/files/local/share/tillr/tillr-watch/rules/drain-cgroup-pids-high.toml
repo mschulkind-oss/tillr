@@ -32,5 +32,6 @@ do = [
 ]
 
 [rule.delivery]
-receiver = "foreground"
+remediation = "escalate"
+receiver = "operator-session"
 also_notify = ["subscribers"]

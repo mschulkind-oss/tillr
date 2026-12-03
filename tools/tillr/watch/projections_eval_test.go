@@ -425,6 +425,7 @@ summary = "run {{subject}}"
 check = ["check"]
 do = ["do"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 	e := Evaluator{Store: s, Rules: watchRules(t, doc), Clock: func() time.Time { return now }}
@@ -517,6 +518,7 @@ summary = "Fixer {{subject}} proved ({{count}} {{elapsed}})"
 check = ["check"]
 do = ["do"]
 [rule.delivery]
+remediation = "auto-item"
 receiver = "foreground"
 `
 	rules := watchRules(t, doc)

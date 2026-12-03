@@ -78,7 +78,7 @@ func TestGateRepeatedStallRule(t *testing.T) {
 		if len(results) != 1 || results[0].ID != ruleID || results[0].Diagnostic() != "" || results[0].Skipped != 0 {
 			t.Fatalf("unexpected evaluation results: %+v", results)
 		}
-		notices, err := e.Pending(ctx, "tillr-triage")
+		notices, err := e.Pending(ctx, "operator-session")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -172,7 +172,7 @@ func TestGateRepeatedStallRule(t *testing.T) {
 	if skipped[ruleID] != 0 {
 		t.Fatalf("expected 0 skipped events for %s, got %+v", ruleID, skipped)
 	}
-	triageNotices, err := allEval.Pending(ctx, "tillr-triage")
+	opNotices, err := allEval.Pending(ctx, "operator-session")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,10 +181,10 @@ func TestGateRepeatedStallRule(t *testing.T) {
 		t.Fatal(err)
 	}
 	gotByRule := map[string]string{}
-	for _, n := range append(triageNotices, fgNotices...) {
+	for _, n := range opNotices {
 		gotByRule[n.Bundle.RuleID] = n.Bundle.Subject
 	}
-	if len(triageNotices) != 1 || len(fgNotices) != 1 || gotByRule[ruleID] != treeC || gotByRule["gate-drain-stalls"] != "global" {
-		t.Fatalf("want %s (%s) on triage and gate-drain-stalls (global) on foreground, got triage=%+v fg=%+v", ruleID, treeC, triageNotices, fgNotices)
+	if len(opNotices) != 2 || len(fgNotices) != 0 || gotByRule[ruleID] != treeC || gotByRule["gate-drain-stalls"] != "global" {
+		t.Fatalf("want %s (%s) and gate-drain-stalls (global) on operator-session, got op=%+v fg=%+v", ruleID, treeC, opNotices, fgNotices)
 	}
 }
