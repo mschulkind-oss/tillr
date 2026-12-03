@@ -28,10 +28,11 @@
         "transition_id": "transition-ready-a1-held",
         "attempt": 1,
         "from": "held",
-        "decision_id": "decision-ready-a1-held-781d238d6c71c3788caffb880abbe74b68c7bd46f2f4a7b004790abbca9ea7fa",
+        "decision_id": "decision-ready-a1-held-503e9ea58a3c4fe3250ea7379e2f242cdd2a6e9ffaca391d98b9e57cb8167fcc",
         "item_id": "ready",
         "action": "hold",
-        "reason": "no-policy"
+        "reason": "no-policy",
+        "seat": "build"
       }
     }
   ],

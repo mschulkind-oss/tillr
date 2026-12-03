@@ -718,7 +718,7 @@ func (l *Loop) stageWorkerSession(d *Decision, spec *StageSpec) error {
 		}
 	}
 	spec.SessionID = s.SessionID
-	if d.Returned.Cause == RefusalReverted && d.Workflow == nil && s.HeadSHA != "" && s.HeadSHA != spec.BaseSHA {
+	if d.Returned.Cause == RefusalReverted && (d.Workflow == nil || isSingleWorkerWorkflow(d.Workflow)) && s.HeadSHA != "" && s.HeadSHA != spec.BaseSHA {
 		// The revert answers the worker's open call, so the worker keeps its own
 		// branch: the item's worktree is cut at the reverted candidate (from its
 		// pins when idle collection removed the directory) and the offer boundary

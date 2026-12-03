@@ -107,11 +107,9 @@ func SeatCurrentBackend(policy *Policy, itemID, seat string) (string, bool) {
 		return name, hasBackend(policy, name)
 	}
 	if seat != "" {
-		list := policy.SeatList(seat)
-		if len(list) == 0 {
-			return "", false
+		if list := policy.SeatList(seat); len(list) > 0 {
+			return list[0], hasBackend(policy, list[0])
 		}
-		return list[0], hasBackend(policy, list[0])
 	}
 	if policy.DefaultBackend != "" {
 		return policy.DefaultBackend, hasBackend(policy, policy.DefaultBackend)
@@ -129,7 +127,9 @@ func SeatAllowsBackend(policy *Policy, itemID, seat, backend string) bool {
 		return name == backend
 	}
 	if seat != "" {
-		return slices.Contains(policy.SeatList(seat), backend)
+		if list := policy.SeatList(seat); len(list) > 0 {
+			return slices.Contains(list, backend)
+		}
 	}
 	return policy.DefaultBackend == backend
 }

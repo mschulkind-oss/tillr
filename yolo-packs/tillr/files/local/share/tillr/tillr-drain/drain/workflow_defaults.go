@@ -32,14 +32,28 @@ func WorkflowDefaultDiagnostics(root string, defaults map[string]string, policy 
 	return lines
 }
 
+func loadSingleWorkerWorkflow(root, seat string, policy *Policy) (*Workflow, error) {
+	if seat != "" && policy != nil && policy.Seats[seat] == "" {
+		return nil, fmt.Errorf("workflow-unknown-seat: work: seat %s is not mapped by policy; %s", seat, policy.SeatDeclaration())
+	}
+	w, err := loadWorkflow(root, singleWorkerWorkflow, nil)
+	if err != nil {
+		return nil, err
+	}
+	if seat != "" {
+		for i := range w.Stages {
+			if w.Stages[i].ID == "work" {
+				w.Stages[i].Seat = seat
+			}
+		}
+	}
+	return w, nil
+}
+
 func loadDefaultWorkflow(root, seat, ref string, policy *Policy) (*Workflow, error) {
 	key := "workflows.default." + seat
 	if !item.WorkflowRefValid(ref) {
 		return nil, fmt.Errorf("%s: workflow-reference: %q", key, ref)
-	}
-	// The built-in opt-out has no file and is always a single worker.
-	if ref == singleWorkerWorkflow {
-		return nil, nil
 	}
 	_, fromRepo, err := item.ResolveWorkflowFile(root, ref)
 	if err != nil {
@@ -52,7 +66,16 @@ func loadDefaultWorkflow(root, seat, ref string, policy *Policy) (*Workflow, err
 			return nil, fmt.Errorf("%s: workflow-missing-reference: %s: no tracked workflow defines %s", key, path, ref)
 		}
 	}
-	w, err := loadWorkflow(root, ref, policy)
+	var w *Workflow
+	if ref == singleWorkerWorkflow {
+		targetSeat := seat
+		if seat == conflictDesignSeat {
+			targetSeat = "design"
+		}
+		w, err = loadSingleWorkerWorkflow(root, targetSeat, policy)
+	} else {
+		w, err = loadWorkflow(root, ref, policy)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", key, err)
 	}
@@ -68,7 +91,12 @@ type storedWorkflowSelection struct {
 func selectWorkflow(r *store.Reader, root string, row itemRow, defaults map[string]string, policy *Policy) (*Workflow, string, string, error) {
 	// Generated repairs and rebase requests already specify their work and delivery.
 	if IsGeneratedRepair(row.ItemID) || isForkRebaseItem(row.ItemID) {
-		return nil, singleWorkerWorkflow, "repair", nil
+		seat := row.Seat
+		if seat == "" {
+			seat = "build"
+		}
+		w, err := loadSingleWorkerWorkflow(root, seat, policy)
+		return w, singleWorkerWorkflow, "repair", err
 	}
 	selected, source, graph, err := item.ReadWorkflowSelection(r, row.ItemID)
 	if err != nil {
@@ -79,12 +107,21 @@ func selectWorkflow(r *store.Reader, root string, row itemRow, defaults map[stri
 
 func selectWorkflowFromStored(stored storedWorkflowSelection, root string, row itemRow, defaults map[string]string, policy *Policy) (*Workflow, string, string, error) {
 	if IsGeneratedRepair(row.ItemID) || isForkRebaseItem(row.ItemID) {
-		return nil, singleWorkerWorkflow, "repair", nil
+		seat := row.Seat
+		if seat == "" {
+			seat = "build"
+		}
+		w, err := loadSingleWorkerWorkflow(root, seat, policy)
+		return w, singleWorkerWorkflow, "repair", err
 	}
 	selected, source, graph := stored.selected, stored.source, stored.graph
 	var err error
 	if source != "" {
 		if graph == "" {
+			if selected == "" || selected == singleWorkerWorkflow {
+				w, err := loadSingleWorkerWorkflow(root, row.Seat, policy)
+				return w, selected, source, err
+			}
 			return nil, selected, source, nil
 		}
 		var w Workflow
@@ -99,13 +136,15 @@ func selectWorkflowFromStored(stored storedWorkflowSelection, root string, row i
 			w.Exit.RequiresNodes = slices.DeleteFunc(w.Exit.RequiresNodes, func(s string) bool { return s == review })
 			w.Exit.EvaluatorSlot = ""
 			if len(w.Stages) == 0 && selected == singleWorkerWorkflow {
-				return nil, selected, source, nil
+				w, err := loadSingleWorkerWorkflow(root, row.Seat, policy)
+				return w, selected, source, err
 			}
 		}
 		return &w, selected, source, nil
 	}
 	if strings.HasPrefix(row.ItemID, "item-part-") {
-		return nil, singleWorkerWorkflow, "split-part", nil
+		w, err := loadSingleWorkerWorkflow(root, row.Seat, policy)
+		return w, singleWorkerWorkflow, "split-part", err
 	}
 	selected, source = row.Workflow, "block"
 	if selected == "" && row.KindDefaultWorkflow != "" {
@@ -118,10 +157,12 @@ func selectWorkflowFromStored(stored storedWorkflowSelection, root string, row i
 		selected, source = "planned-build@v1", "default"
 	}
 	if selected == "" {
-		return nil, singleWorkerWorkflow, "implicit", nil
+		w, err := loadSingleWorkerWorkflow(root, row.Seat, policy)
+		return w, singleWorkerWorkflow, "implicit", err
 	}
 	if selected == singleWorkerWorkflow {
-		return nil, selected, source, nil
+		w, err := loadSingleWorkerWorkflow(root, row.Seat, policy)
+		return w, selected, source, err
 	}
 	var w *Workflow
 	if source == "default" {
@@ -185,6 +226,9 @@ const (
 // It never reads or writes workflow_selections: that row is the blocked item's own.
 func conflictDesignWorkflow(root string, defaults map[string]string, policy *Policy) (*Workflow, error) {
 	if ref := defaults[conflictDesignSeat]; ref != "" {
+		if ref == singleWorkerWorkflow {
+			return nil, nil
+		}
 		return loadDefaultWorkflow(root, conflictDesignSeat, ref, policy)
 	}
 	if policy == nil || policy.Seats[conflictAnswerReviewSeat] == "" {

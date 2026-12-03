@@ -992,9 +992,17 @@ func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, i
 		if err != nil {
 			return Decision{}, err
 		}
-		// A completed node or a saved pause wins over an operator-stop marker.
-		// Otherwise replay only this node of the pinned attempt.
-		if len(leases) == 0 && (rec == nil || (rec.State != run.StatePaused && (rec.State != run.StateExited || rec.ExitCode == nil || *rec.ExitCode != 0))) {
+		// A completed node, a saved pause, or a quota-held single-worker run wins over an
+		// operator-stop marker. Otherwise replay only this node of the pinned attempt.
+		quotaHeld := false
+		if quotaSingleRun(d) && rec != nil {
+			if _, _, _, refused := refusedWindow(*rec); refused {
+				quotaHeld = true
+			} else if qb, qerr := quotaPauseBackend(r, rec.RunID); qerr == nil && qb != "" {
+				quotaHeld = true
+			}
+		}
+		if len(leases) == 0 && !quotaHeld && (rec == nil || (rec.State != run.StatePaused && (rec.State != run.StateExited || rec.ExitCode == nil || *rec.ExitCode != 0))) {
 			workCopy := *work
 			request := *d.RunRequest
 			// An evaluator with no record keeps its id, so a live judge's verdict is

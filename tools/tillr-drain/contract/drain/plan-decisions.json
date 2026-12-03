@@ -2,7 +2,7 @@
   {
     "record_version": 1,
     "kind": "drain.decision",
-    "id": "decision-ready-a1-queued-running",
+    "id": "decision-ready-a1-n1-queued-running",
     "producer": {
       "system": "tillr",
       "utility": "drain",
@@ -14,6 +14,31 @@
       "id": "ready"
     },
     "payload": {
+      "workflow": {
+        "max_parallel": 4,
+        "name": "single-worker",
+        "version": 1,
+        "stages": [
+          {
+            "id": "work",
+            "write_scope": "inherit",
+            "kind": "agent",
+            "seat": "build",
+            "access": "write"
+          }
+        ],
+        "edges": [],
+        "exit": {
+          "requires_nodes": [
+            "work"
+          ],
+          "requires_candidate": "commit_required"
+        },
+        "sha256": "e6dfec86c31f12c640b35186fef3b6c8a8c9f0ca138fae0c6cfd3a610c1bde70",
+        "sources": {
+          "single-worker@v1": "e6dfec86c31f12c640b35186fef3b6c8a8c9f0ca138fae0c6cfd3a610c1bde70"
+        }
+      },
       "selected_workflow": "single-worker@v1",
       "workflow_source": "implicit",
       "inputs": {
@@ -25,21 +50,23 @@
       },
       "position": "queued",
       "transition": "dispatch",
-      "transition_id": "transition-ready-a1-queued-running",
+      "transition_id": "transition-ready-a1-n1-queued-running",
       "attempt": 1,
       "from": "queued",
       "to": "running",
-      "decision_id": "decision-ready-a1-queued-running",
+      "decision_id": "decision-ready-a1-n1-queued-running",
       "item_id": "ready",
       "action": "dispatch",
       "reason": "ready",
       "lane_id": "ready",
       "run_request": {
-        "run_id": "run-ready-a1",
+        "run_id": "run-ready-a1-n1",
         "item_id": "ready",
         "attempt": 1,
+        "node_id": "work",
+        "seat": "build",
         "workflow": "single-worker@v1",
-        "node": "worker",
+        "node": "work",
         "lane_id": "ready",
         "backend": "fixture",
         "command": [
@@ -57,6 +84,7 @@
         "timeout_ms": 60000,
         "env_refs": []
       },
+      "seat": "build",
       "select_seat": true
     }
   }

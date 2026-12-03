@@ -19,7 +19,7 @@ import (
 type defaultWorkflowSteps struct{ *workflowSteps }
 
 func (s *defaultWorkflowSteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
-	if strings.Contains(req.RunID, "-n") {
+	if req.Workflow != singleWorkerWorkflow && strings.Contains(req.RunID, "-n") {
 		return s.workflowSteps.Run(ctx, req)
 	}
 	s.runs = append(s.runs, req)
@@ -194,7 +194,7 @@ func TestSeatWorkflowTrunkFixerIsOneNode(t *testing.T) {
 	})
 	for _, p := range mustPlan(t, l) {
 		if p.decision.ItemID == id {
-			if p.decision.Action != ActionDispatch || p.decision.Workflow != nil || p.decision.WorkflowSource != "repair" {
+			if p.decision.Action != ActionDispatch || p.decision.Workflow == nil || p.decision.Workflow.Name != "single-worker" || p.decision.WorkflowSource != "repair" {
 				t.Fatalf("fixer graph: %+v", p.decision)
 			}
 		}
@@ -204,7 +204,7 @@ func TestSeatWorkflowTrunkFixerIsOneNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	drainOwned(t, l, result)
-	if len(steps.runs) != 1 || strings.Contains(steps.runs[0].RunID, "-n1") {
+	if len(steps.runs) != 1 || !strings.HasSuffix(steps.runs[0].RunID, "-n1") {
 		t.Fatalf("fixer runs: %+v", steps.runs)
 	}
 }
@@ -237,8 +237,8 @@ func TestSplitPartWorkflowShortCircuitAndPreservation(t *testing.T) {
 
 	// Unstarted split part with no workflow_selections row short-circuits to single-worker@v1.
 	w, selected, source, err := selectWorkflowFromStored(storedWorkflowSelection{}, t.TempDir(), row, defaults, nil)
-	if err != nil || w != nil || selected != singleWorkerWorkflow || source != "split-part" {
-		t.Fatalf("unstarted split part = (%v, %q, %q, %v), want (nil, %q, %q, nil)", w, selected, source, err, singleWorkerWorkflow, "split-part")
+	if err != nil || w == nil || w.Name != "single-worker" || len(w.Stages) != 1 || w.Stages[0].ID != "work" || selected != singleWorkerWorkflow || source != "split-part" {
+		t.Fatalf("unstarted split part = (%v, %q, %q, %v), want (single-worker, %q, %q, nil)", w, selected, source, err, singleWorkerWorkflow, "split-part")
 	}
 
 	// In-flight split part with a recorded workflow_selections row preserves its graph.

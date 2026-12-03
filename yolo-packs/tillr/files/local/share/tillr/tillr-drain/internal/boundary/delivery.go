@@ -140,14 +140,21 @@ func PlanDelivery(
 	if (known == nil && !unanchored) || (isGeneratedRepair != nil && isGeneratedRepair(itemID)) {
 		return w
 	}
-	if w == nil && selected == singleWorkerWorkflow && delivery.Kind == "" {
+	if selected == singleWorkerWorkflow && delivery.Kind == "" && (w == nil || (len(w.Stages) > 0 && !ClassificationNode(w.Stages[0]))) {
 		if skipClassify {
 			return w
 		}
-		return &workflow.Workflow{Name: "single-worker", Version: 1, Stages: []workflow.WorkflowStage{
-			{ID: "classify", Kind: "agent", Access: "read_only", Seat: deliverySeat, Prompt: DeliveryPromptFor(known), Outputs: map[string]string{DeliveryOutput: "json"}},
-			{ID: "work", Kind: "agent", Access: "write", Seat: seat},
-		}, Edges: []workflow.WorkflowEdge{{From: "classify", To: "work"}}}
+		if w == nil {
+			return &workflow.Workflow{Name: "single-worker", Version: 1, Stages: []workflow.WorkflowStage{
+				{ID: "classify", Kind: "agent", Access: "read_only", Seat: deliverySeat, Prompt: DeliveryPromptFor(known), Outputs: map[string]string{DeliveryOutput: "json"}},
+				{ID: "work", Kind: "agent", Access: "write", Seat: seat},
+			}, Edges: []workflow.WorkflowEdge{{From: "classify", To: "work"}}}
+		}
+		copy := *w
+		targetID := w.Stages[0].ID
+		copy.Stages = append([]workflow.WorkflowStage{{ID: "classify", Kind: "agent", Access: "read_only", Seat: deliverySeat, Prompt: DeliveryPromptFor(known), Outputs: map[string]string{DeliveryOutput: "json"}}}, w.Stages...)
+		copy.Edges = append([]workflow.WorkflowEdge{{From: "classify", To: targetID}}, w.Edges...)
+		return &copy
 	}
 	if w != nil && selected == ConflictAnswerWorkflow && delivery.Kind == "" && unanchored &&
 		len(w.Stages) > 0 && w.Stages[0].ID == "answer" && !ClassificationNode(w.Stages[0]) {
