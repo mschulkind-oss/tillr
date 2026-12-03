@@ -1050,6 +1050,9 @@ func (l *Loop) landDisabledTests(ctx context.Context, run HeavyRun) error {
 		return fail("%v", err)
 	}
 	candidate := Candidate{ItemID: DisableItemID(run.TipSHA), LaneID: "disable", RunID: "run-disable-" + shortSHA(run.TipSHA) + "-" + shortSHA(tip), Worktree: work, BaseSHA: tip, HeadSHA: head}
+	if l.cfg.Steps == nil {
+		return fail("the fast gate could not judge the list change: no step runner configured")
+	}
 	gate, err := l.cfg.Steps.Gate(ctx, candidate)
 	if err != nil {
 		return fail("the fast gate could not judge the list change: %v", err)
