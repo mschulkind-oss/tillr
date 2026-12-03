@@ -2,6 +2,7 @@ package docquestions
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -52,6 +53,7 @@ type Question struct {
 	Preference bool     `json:"preference"`
 	Leaning    string   `json:"leaning"`
 	BlockedOn  Blockers `json:"blockedOn"`
+	SourceDoc  string   `json:"sourceDoc,omitempty"`
 }
 
 // BlockerKind classifies one entry in a question's blockedOn list.
@@ -208,14 +210,15 @@ type Dependency struct {
 
 // DocumentInfo holds all parsed planning metadata for one Markdown document.
 type DocumentInfo struct {
-	Path      string       `json:"path"`
-	Status    string       `json:"status"`
-	Stage     string       `json:"stage"`
-	StageRole string       `json:"stageRole,omitempty"`
-	DependsOn []Dependency `json:"dependsOn"`
-	Questions []Question   `json:"questions"`
-	LedgerIDs []string     `json:"ledgerIds"`
-	AnchorIDs []string     `json:"ids,omitempty"`
+	Path            string       `json:"path"`
+	Status          string       `json:"status"`
+	Stage           string       `json:"stage"`
+	StageRole       string       `json:"stageRole,omitempty"`
+	PlanningActions string       `json:"planningActions,omitempty"`
+	DependsOn       []Dependency `json:"dependsOn"`
+	Questions       []Question   `json:"questions"`
+	LedgerIDs       []string     `json:"ledgerIds"`
+	AnchorIDs       []string     `json:"ids,omitempty"`
 }
 
 // QuestionSource answers, for a design document an item names, whether the tree holds it
@@ -229,16 +232,17 @@ var errIndexNotRead = errors.New("the question index was never read")
 // Index holds parsed planning metadata for every indexed Markdown document in a tree.
 // Its zero value refuses all queries, failing closed.
 type Index struct {
-	stages     map[string]string
-	docs       []DocumentInfo
-	documents  map[string][]Question
-	ledger     map[string][]string
-	anchorIDs  map[string][]string
-	stageRoles map[string]string
-	statuses   map[string]string
-	dependsOn  map[string][]Dependency
-	read       bool
-	err        error
+	stages          map[string]string
+	docs            []DocumentInfo
+	documents       map[string][]Question
+	ledger          map[string][]string
+	anchorIDs       map[string][]string
+	stageRoles      map[string]string
+	statuses        map[string]string
+	planningActions map[string]string
+	dependsOn       map[string][]Dependency
+	read            bool
+	err             error
 }
 
 // ErrorIndex returns an Index that fails all queries with err.
@@ -254,6 +258,7 @@ func NewIndex(stages map[string]string, docs []DocumentInfo) Index {
 	anchorIDs := make(map[string][]string, len(docs))
 	stageRoles := make(map[string]string, len(docs))
 	statuses := make(map[string]string, len(docs))
+	planningActions := make(map[string]string, len(docs))
 	dependsOn := make(map[string][]Dependency, len(docs))
 	copiedDocs := make([]DocumentInfo, len(docs))
 	for i, doc := range docs {
@@ -269,21 +274,23 @@ func NewIndex(stages map[string]string, docs []DocumentInfo) Index {
 		ledger[key] = doc.LedgerIDs
 		anchorIDs[key] = doc.AnchorIDs
 		statuses[key] = doc.Status
+		planningActions[key] = doc.PlanningActions
 		dependsOn[key] = doc.DependsOn
 		if doc.StageRole != "" {
 			stageRoles[key] = doc.StageRole
 		}
 	}
 	return Index{
-		stages:     normStages,
-		docs:       copiedDocs,
-		documents:  documents,
-		ledger:     ledger,
-		anchorIDs:  anchorIDs,
-		stageRoles: stageRoles,
-		statuses:   statuses,
-		dependsOn:  dependsOn,
-		read:       true,
+		stages:          normStages,
+		docs:            copiedDocs,
+		documents:       documents,
+		ledger:          ledger,
+		anchorIDs:       anchorIDs,
+		stageRoles:      stageRoles,
+		statuses:        statuses,
+		planningActions: planningActions,
+		dependsOn:       dependsOn,
+		read:            true,
 	}
 }
 
@@ -377,6 +384,14 @@ func (idx Index) Status(p string) (string, error) {
 	return idx.statuses[cleanDocumentPath(p)], nil
 }
 
+// PlanningActions returns the document's top-level planning-actions frontmatter value.
+func (idx Index) PlanningActions(p string) (string, error) {
+	if err := idx.Err(); err != nil {
+		return "", err
+	}
+	return idx.planningActions[cleanDocumentPath(p)], nil
+}
+
 // DependsOn returns a copy of the document's depends-on entries.
 func (idx Index) DependsOn(p string) ([]Dependency, error) {
 	if err := idx.Err(); err != nil {
@@ -412,6 +427,7 @@ func (idx Index) DesignUnansweredQuestions(p string) ([]Question, error) {
 		k := qKey{doc: key, id: strings.ToUpper(q.ID)}
 		if !seen[k] {
 			seen[k] = true
+			q.SourceDoc = key
 			out = append(out, q)
 		}
 	}
@@ -434,6 +450,7 @@ func (idx Index) DesignUnansweredQuestions(p string) ([]Question, error) {
 			k := qKey{doc: targetKey, id: strings.ToUpper(q.ID)}
 			if !seen[k] {
 				seen[k] = true
+				q.SourceDoc = targetKey
 				out = append(out, q)
 			}
 			break
@@ -681,12 +698,13 @@ func (idx Index) MarshalJSON() ([]byte, error) {
 		return nil, err
 	}
 	type jsonDoc struct {
-		Path      string       `json:"path"`
-		Status    string       `json:"status,omitempty"`
-		Stage     string       `json:"stage,omitempty"`
-		DependsOn []Dependency `json:"dependsOn,omitempty"`
-		Questions []Question   `json:"questions"`
-		LedgerIDs []string     `json:"ledgerIds,omitempty"`
+		Path            string       `json:"path"`
+		Status          string       `json:"status,omitempty"`
+		Stage           string       `json:"stage,omitempty"`
+		PlanningActions string       `json:"planningActions,omitempty"`
+		DependsOn       []Dependency `json:"dependsOn,omitempty"`
+		Questions       []Question   `json:"questions"`
+		LedgerIDs       []string     `json:"ledgerIds,omitempty"`
 	}
 	docs := make([]jsonDoc, 0, len(idx.docs))
 	for _, d := range idx.docs {
@@ -695,12 +713,13 @@ func (idx Index) MarshalJSON() ([]byte, error) {
 			qs = []Question{}
 		}
 		docs = append(docs, jsonDoc{
-			Path:      d.Path,
-			Status:    d.Status,
-			Stage:     d.Stage,
-			DependsOn: d.DependsOn,
-			Questions: qs,
-			LedgerIDs: d.LedgerIDs,
+			Path:            d.Path,
+			Status:          d.Status,
+			Stage:           d.Stage,
+			PlanningActions: d.PlanningActions,
+			DependsOn:       d.DependsOn,
+			Questions:       qs,
+			LedgerIDs:       d.LedgerIDs,
 		})
 	}
 	payload := struct {
@@ -951,6 +970,11 @@ func (t *TreeQuestions) Status(p string) (string, error) {
 	return t.ensure().Status(p)
 }
 
+// PlanningActions returns the document's top-level planning-actions frontmatter value.
+func (t *TreeQuestions) PlanningActions(p string) (string, error) {
+	return t.ensure().PlanningActions(p)
+}
+
 // DependsOn returns the document's depends-on entries.
 func (t *TreeQuestions) DependsOn(p string) ([]Dependency, error) {
 	return t.ensure().DependsOn(p)
@@ -1159,6 +1183,9 @@ func parseFrontmatter(fmLines []string, relPath string, info *DocumentInfo) {
 				inDepends = false
 			}
 		}
+		if strings.HasPrefix(raw, " ") || strings.HasPrefix(raw, "\t") {
+			continue
+		}
 		colon := strings.IndexByte(trimmed, ':')
 		if colon <= 0 {
 			continue
@@ -1170,6 +1197,8 @@ func parseFrontmatter(fmLines []string, relPath string, info *DocumentInfo) {
 			info.Stage = unquoteYAML(val)
 		case "status":
 			info.Status = unquoteYAML(val)
+		case "planning-actions":
+			info.PlanningActions = unquoteYAML(val)
 		case "depends-on":
 			if val == "" {
 				inDepends = true
@@ -1374,4 +1403,384 @@ func hasFilledAnswerBlock(lines []string) bool {
 		return false
 	}
 	return false
+}
+
+// Design-audit status values recorded in top-level `design-audit:` YAML frontmatter.
+const (
+	DesignAuditStatusWaitingOnOwner = "waiting-on-owner"
+	DesignAuditStatusPlanReady      = "plan-ready"
+)
+
+// AuditEval is the pure evaluation outcome of a document's `design-audit:` frontmatter stamp
+// against its canonical content SHA-256 and live unanswered questions.
+type AuditEval struct {
+	Present  bool
+	Fresh    bool
+	Status   string
+	Reason   string
+	OpenKeys []string
+}
+
+// CanonicalDesignAuditKeys returns the deduplicated, sorted canonical open-question keys
+// for docPath: bare `<OQ-ID>` for own questions and `<repo-relative-target>#<OQ-ID>` for
+// inherited `depends-on` questions.
+func CanonicalDesignAuditKeys(docPath string, questions []Question) []string {
+	if len(questions) == 0 {
+		return nil
+	}
+	docKey := cleanDocumentPath(docPath)
+	seen := make(map[string]struct{}, len(questions))
+	keys := make([]string, 0, len(questions))
+	for _, q := range questions {
+		id := strings.TrimSpace(q.ID)
+		if id == "" {
+			continue
+		}
+		k := id
+		if src := strings.TrimSpace(q.SourceDoc); src != "" {
+			srcKey := cleanDocumentPath(src)
+			if srcKey != "." && srcKey != docKey {
+				k = srcKey + "#" + id
+			}
+		}
+		if _, ok := seen[k]; !ok {
+			seen[k] = struct{}{}
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// CanonicalDesignAuditSHA256 computes the SHA-256 hex digest of content's canonical audit bytes:
+// CRLF is normalized to LF and any top-level `design-audit:` mapping (with its indented child
+// lines) is stripped from the opening YAML frontmatter block.
+func CanonicalDesignAuditSHA256(content []byte) string {
+	lines, endIdx, ok := splitFrontmatter(content)
+	canonical := strings.Join(lines, "\n")
+	if ok {
+		fmLines := lines[1:endIdx]
+		if start, end, _, found := findTopLevelKeyRange(fmLines, "design-audit"); found {
+			kept := make([]string, 0, len(lines)-(end-start))
+			kept = append(kept, lines[:1+start]...)
+			kept = append(kept, lines[1+end:]...)
+			canonical = strings.Join(kept, "\n")
+		}
+	}
+	sum := sha256.Sum256([]byte(canonical))
+	return fmt.Sprintf("%x", sum)
+}
+
+// EvaluateDesignAudit evaluates a document's `design-audit:` frontmatter stamp against
+// CanonicalDesignAuditSHA256(content) and liveUnanswered.
+func EvaluateDesignAudit(docPath string, content []byte, liveUnanswered []Question) AuditEval {
+	liveKeys := CanonicalDesignAuditKeys(docPath, liveUnanswered)
+	lines, endIdx, hasFM := splitFrontmatter(content)
+	var (
+		start, end int
+		inlineVal  string
+		hasAudit   bool
+	)
+	if hasFM {
+		start, end, inlineVal, hasAudit = findTopLevelKeyRange(lines[1:endIdx], "design-audit")
+	}
+
+	if len(liveKeys) == 0 {
+		return AuditEval{
+			Present: hasAudit,
+			Fresh:   false,
+			Reason:  "no-open-oqs",
+		}
+	}
+	if !hasFM || !hasAudit {
+		return AuditEval{
+			Present:  false,
+			Fresh:    false,
+			Reason:   "missing-or-invalid",
+			OpenKeys: liveKeys,
+		}
+	}
+
+	contentSHA, openOQs, status, ok := parseDesignAuditBlock(lines[1+start:1+end], inlineVal)
+	if !ok {
+		return AuditEval{
+			Present:  true,
+			Fresh:    false,
+			Reason:   "missing-or-invalid",
+			OpenKeys: liveKeys,
+		}
+	}
+
+	if CanonicalDesignAuditSHA256(content) != contentSHA {
+		return AuditEval{
+			Present:  true,
+			Fresh:    false,
+			Status:   status,
+			Reason:   "content-changed",
+			OpenKeys: liveKeys,
+		}
+	}
+
+	stampedKeys := normalizeAuditKeyList(openOQs)
+	if !slices.Equal(liveKeys, stampedKeys) {
+		return AuditEval{
+			Present:  true,
+			Fresh:    false,
+			Status:   status,
+			Reason:   "open-oqs-changed",
+			OpenKeys: liveKeys,
+		}
+	}
+
+	return AuditEval{
+		Present:  true,
+		Fresh:    true,
+		Status:   status,
+		OpenKeys: liveKeys,
+	}
+}
+
+// StampDesignAudit writes or updates the top-level `design-audit:` frontmatter mapping in
+// content using CanonicalDesignAuditSHA256(content) and liveUnanswered. It returns an error
+// if content has no YAML frontmatter, has zero unanswered questions, or status is invalid.
+func StampDesignAudit(docPath string, content []byte, liveUnanswered []Question, status string) ([]byte, error) {
+	lines, endIdx, hasFM := splitFrontmatter(content)
+	if !hasFM {
+		return nil, errors.New("cannot stamp design-audit: document has no YAML frontmatter")
+	}
+	keys := CanonicalDesignAuditKeys(docPath, liveUnanswered)
+	if len(keys) == 0 {
+		return nil, errors.New("cannot stamp design-audit: document has no unanswered open questions")
+	}
+	normStatus := strings.TrimSpace(status)
+	switch normStatus {
+	case "", DesignAuditStatusWaitingOnOwner:
+		normStatus = ""
+	case DesignAuditStatusPlanReady:
+	default:
+		return nil, fmt.Errorf("cannot stamp design-audit: invalid status %q", status)
+	}
+
+	sha := CanonicalDesignAuditSHA256(content)
+	block := make([]string, 0, 4+len(keys))
+	block = append(block,
+		"design-audit:",
+		fmt.Sprintf("  content-sha256: %q", sha),
+		"  open-oqs:",
+	)
+	for _, k := range keys {
+		block = append(block, "    - "+formatYAMLScalar(k))
+	}
+	if normStatus != "" {
+		block = append(block, "  status: "+normStatus)
+	}
+
+	fmLines := lines[1:endIdx]
+	var outLines []string
+	if start, end, _, found := findTopLevelKeyRange(fmLines, "design-audit"); found {
+		outLines = make([]string, 0, len(lines)-(end-start)+len(block))
+		outLines = append(outLines, lines[:1+start]...)
+		outLines = append(outLines, block...)
+		outLines = append(outLines, lines[1+end:]...)
+	} else {
+		outLines = make([]string, 0, len(lines)+len(block))
+		outLines = append(outLines, lines[:endIdx]...)
+		outLines = append(outLines, block...)
+		outLines = append(outLines, lines[endIdx:]...)
+	}
+	return []byte(strings.Join(outLines, "\n")), nil
+}
+
+// ClearDesignAudit removes any top-level `design-audit:` frontmatter mapping from content.
+// If content has no YAML frontmatter or no `design-audit:` key, it is returned unchanged.
+func ClearDesignAudit(content []byte) ([]byte, error) {
+	lines, endIdx, hasFM := splitFrontmatter(content)
+	if !hasFM {
+		return content, nil
+	}
+	start, end, _, found := findTopLevelKeyRange(lines[1:endIdx], "design-audit")
+	if !found {
+		return content, nil
+	}
+	outLines := make([]string, 0, len(lines)-(end-start))
+	outLines = append(outLines, lines[:1+start]...)
+	outLines = append(outLines, lines[1+end:]...)
+	return []byte(strings.Join(outLines, "\n")), nil
+}
+
+func splitFrontmatter(content []byte) (lines []string, endIdx int, ok bool) {
+	normalized := strings.ReplaceAll(string(content), "\r\n", "\n")
+	lines = strings.Split(normalized, "\n")
+	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
+		return lines, -1, false
+	}
+	for i := 1; i < len(lines); i++ {
+		t := strings.TrimSpace(lines[i])
+		if t == "---" || t == "..." {
+			return lines, i, true
+		}
+	}
+	return lines, -1, false
+}
+
+func findTopLevelKeyRange(fmLines []string, targetKey string) (start, end int, val string, found bool) {
+	for i, raw := range fmLines {
+		if strings.HasPrefix(raw, " ") || strings.HasPrefix(raw, "\t") {
+			continue
+		}
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		colon := strings.IndexByte(trimmed, ':')
+		if colon <= 0 {
+			continue
+		}
+		if strings.TrimSpace(trimmed[:colon]) != targetKey {
+			continue
+		}
+		val = strings.TrimSpace(trimmed[colon+1:])
+		end = i + 1
+		for j := i + 1; j < len(fmLines); j++ {
+			line := fmLines[j]
+			if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
+				end = j + 1
+				continue
+			}
+			if strings.TrimSpace(line) == "" {
+				hasMoreIndented := false
+				for k := j + 1; k < len(fmLines); k++ {
+					if strings.TrimSpace(fmLines[k]) == "" {
+						continue
+					}
+					hasMoreIndented = strings.HasPrefix(fmLines[k], " ") || strings.HasPrefix(fmLines[k], "\t")
+					break
+				}
+				if hasMoreIndented {
+					end = j + 1
+					continue
+				}
+			}
+			break
+		}
+		return i, end, val, true
+	}
+	return 0, 0, "", false
+}
+
+func parseDesignAuditBlock(blockLines []string, inlineVal string) (contentSHA string, openOQs []string, status string, ok bool) {
+	if inlineVal != "" || len(blockLines) <= 1 {
+		return "", nil, "", false
+	}
+	inOpenOQs := false
+	openOQsIndent := 0
+	for _, raw := range blockLines[1:] {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		indent := len(raw) - len(strings.TrimLeft(raw, " \t"))
+		if indent == 0 {
+			return "", nil, "", false
+		}
+		if inOpenOQs {
+			if strings.HasPrefix(trimmed, "- ") || trimmed == "-" {
+				item := unquoteYAML(strings.TrimSpace(strings.TrimPrefix(trimmed, "-")))
+				if item != "" {
+					openOQs = append(openOQs, item)
+				}
+				continue
+			}
+			if indent <= openOQsIndent {
+				inOpenOQs = false
+			} else {
+				return "", nil, "", false
+			}
+		}
+		colon := strings.IndexByte(trimmed, ':')
+		if colon <= 0 {
+			return "", nil, "", false
+		}
+		k := strings.TrimSpace(trimmed[:colon])
+		v := strings.TrimSpace(trimmed[colon+1:])
+		switch k {
+		case "content-sha256":
+			contentSHA = unquoteYAML(v)
+		case "status":
+			status = unquoteYAML(v)
+		case "open-oqs":
+			if v == "" {
+				inOpenOQs = true
+				openOQsIndent = indent
+			} else if strings.HasPrefix(v, "[") && strings.HasSuffix(v, "]") {
+				inner := strings.TrimSpace(v[1 : len(v)-1])
+				if inner != "" {
+					for _, part := range strings.Split(inner, ",") {
+						item := unquoteYAML(strings.TrimSpace(part))
+						if item != "" {
+							openOQs = append(openOQs, item)
+						}
+					}
+				}
+			} else {
+				return "", nil, "", false
+			}
+		}
+	}
+	if !isLowerHexSHA256(contentSHA) {
+		return "", nil, "", false
+	}
+	if len(openOQs) == 0 {
+		return "", nil, "", false
+	}
+	switch status {
+	case "":
+		status = DesignAuditStatusWaitingOnOwner
+	case DesignAuditStatusWaitingOnOwner, DesignAuditStatusPlanReady:
+	default:
+		return "", nil, "", false
+	}
+	return contentSHA, openOQs, status, true
+}
+
+func isLowerHexSHA256(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func normalizeAuditKeyList(keys []string) []string {
+	seen := make(map[string]struct{}, len(keys))
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		k = strings.TrimSpace(k)
+		if k == "" {
+			continue
+		}
+		if _, ok := seen[k]; !ok {
+			seen[k] = struct{}{}
+			out = append(out, k)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func formatYAMLScalar(s string) string {
+	if s == "" || strings.ContainsAny(s, ":#[]{}&*!|>'\"%@`") || strings.Contains(s, " ") {
+		// Note: `#` without preceding space is valid in plain YAML, but quoting if needed is safe;
+		// wait: `<path>#<OQ-ID>` has `#` without space and is cleaner unquoted.
+		if !strings.Contains(s, " #") && !strings.HasPrefix(s, "#") && !strings.ContainsAny(s, ":[]{}&*!|>'\"%@` ") {
+			return s
+		}
+		return fmt.Sprintf("%q", s)
+	}
+	return s
 }

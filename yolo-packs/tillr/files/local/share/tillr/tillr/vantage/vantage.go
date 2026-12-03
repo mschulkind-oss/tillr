@@ -72,6 +72,32 @@ const (
 )
 
 type QuestionSource = docquestions.QuestionSource
+type AuditEval = docquestions.AuditEval
+
+const (
+	DesignAuditStatusWaitingOnOwner = docquestions.DesignAuditStatusWaitingOnOwner
+	DesignAuditStatusPlanReady      = docquestions.DesignAuditStatusPlanReady
+)
+
+func CanonicalDesignAuditKeys(docPath string, questions []Question) []string {
+	return docquestions.CanonicalDesignAuditKeys(docPath, questions)
+}
+
+func CanonicalDesignAuditSHA256(content []byte) string {
+	return docquestions.CanonicalDesignAuditSHA256(content)
+}
+
+func EvaluateDesignAudit(docPath string, content []byte, liveUnanswered []Question) AuditEval {
+	return docquestions.EvaluateDesignAudit(docPath, content, liveUnanswered)
+}
+
+func StampDesignAudit(docPath string, content []byte, liveUnanswered []Question, status string) ([]byte, error) {
+	return docquestions.StampDesignAudit(docPath, content, liveUnanswered, status)
+}
+
+func ClearDesignAudit(content []byte) ([]byte, error) {
+	return docquestions.ClearDesignAudit(content)
+}
 
 // VantageQuestions is the production QuestionSource: the tree decides whether a document is
 // there, and Vantage's index decides what it asks.
@@ -173,6 +199,15 @@ func (v *VantageQuestions) Status(path string) (string, error) {
 		return "", err
 	}
 	return v.index.Status(path)
+}
+
+// PlanningActions shares the lazy index with question reads and returns the document's
+// top-level planning-actions frontmatter value.
+func (v *VantageQuestions) PlanningActions(path string) (string, error) {
+	if _, err := v.questions(path); err != nil {
+		return "", err
+	}
+	return v.index.PlanningActions(path)
 }
 
 // DependsOn shares the lazy index with question reads and returns the document's dependsOn entries.
