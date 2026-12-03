@@ -14,7 +14,7 @@ tags:
   - conflict
   - rebase
   - plan
-summary: "Three-task companion build plan (tcc1–tcc3) for docs/design/tillr-trunk-conflict-cost.md surveyed at 0166d86adff6: in-place conflict repair for workflow candidates plus non-cfix Go package verdict inheritance (tcc1, built in 95bd48b0), pre-verify worktree-free merge-tree conflict check plus live detached-gate reattach regression test (tcc2, unblocked), and structural layout of docs/tillr/roadmap.md and docs/reference/gate.md (tcc3, unblocked under OQ-TCC1 Option A pruned in 12efcd7a). Earlier sketch TCC-B3 is retired after f2217ef5 removed pre-dispatch ReasonPathHeld serialization."
+summary: "Three-task companion build plan (tcc1–tcc3) for docs/design/tillr-trunk-conflict-cost.md surveyed at 3ae136d208c1: in-place conflict repair for workflow candidates plus non-cfix Go package verdict inheritance (tcc1, built in 95bd48b0), pre-verify worktree-free merge-tree conflict check plus live detached-gate reattach regression test (tcc2, unblocked), and structural layout of docs/tillr/roadmap.md and docs/reference/gate.md (tcc3, built in 4b9fecdb under OQ-TCC1 Option A pruned in 12efcd7a). Earlier sketch TCC-B3 is retired after f2217ef5 removed pre-dispatch ReasonPathHeld serialization."
 vantage:
   status-chip: true
 ---
@@ -22,10 +22,10 @@ vantage:
 # Cutting trunk-conflict cost: implementation plan
 
 **Design:** [`tillr-trunk-conflict-cost.md`](./tillr-trunk-conflict-cost.md)
-**Design stamped at:** `4d57a29875c6fca879b872c262c23bca44a1d633`
-**Tree surveyed at:** `0166d86adff6` (2026-12-03)
+**Design stamped at:** `110a66b86e12d7d19c5ef10059edc52370bdc96a`
+**Tree surveyed at:** `3ae136d208c1` (2026-12-03)
 
-**Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`tcc1` through `tcc3`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-TCC1`](./tillr-trunk-conflict-cost.md#D-TCC1)–[`D-TCC4`](./tillr-trunk-conflict-cost.md#D-TCC4) and [`OQ-TCC1`](./tillr-trunk-conflict-cost.md#OQ-TCC1) Option A, pruned in `12efcd7a` under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents)) translating [Section 7.1 of the parent design](./tillr-trunk-conflict-cost.md#71-net-new-build-items-in-tillr-trunk-conflict-cost-planmd). Task `tcc1` is built on `main` (`95bd48b0`); tasks `tcc2` and `tcc3` wait on no open question (`Waits on questions: none`) and are immediately dispatchable.
+**Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`tcc1` through `tcc3`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-TCC1`](./tillr-trunk-conflict-cost.md#D-TCC1)–[`D-TCC4`](./tillr-trunk-conflict-cost.md#D-TCC4) and [`OQ-TCC1`](./tillr-trunk-conflict-cost.md#OQ-TCC1) Option A, pruned in `12efcd7a` under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents)) translating [Section 7.1 of the parent design](./tillr-trunk-conflict-cost.md#71-net-new-build-items-in-tillr-trunk-conflict-cost-planmd). Tasks `tcc1` (`95bd48b0`) and `tcc3` (`4b9fecdb`) are built on `main`; task `tcc2` waits on no open question (`Waits on questions: none`) and is immediately dispatchable.
 
 Sibling tasks already built and graduated in [`tillr-verifier-judgment-across-rebase.md`](../reference/tillr-verifier-judgment-across-rebase.md) (`d90a0b77`, `d24bb8f0`, graduated to `CURRENT`), planned in [`tillr-conflict-avoidance-and-repair-plan.md`](./tillr-conflict-avoidance-and-repair-plan.md) (`s1`–`s4` landed in `5a25a56e`, `1b85946c`, `d41e0ecc`, `339795ff`; `s5` unblocked under [`OQ-CAR3`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR3) Option A; `s6` cancelled under [`OQ-CAR2`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR2) Option A), and built and graduated in [`tillr-green-trunk-worker-rebase.md`](../reference/tillr-green-trunk-worker-rebase.md) (graduated to `CURRENT` in `2ebbeca8`) are not duplicated here. Earlier sketch `TCC-B3` (`StaticDocPaths` / `ReasonPathHeld` roadmap serialization) is retired after `f2217ef5` removed pre-dispatch `ReasonPathHeld` holds.
 
@@ -65,6 +65,8 @@ Sibling tasks already built and graduated in [`tillr-verifier-judgment-across-re
   - **c3:** Focused tests in [`tools/tillr-drain/drain/`](../../tools/tillr-drain/drain/) verify that a candidate whose base already conflicts before `verify` never launches a `verify` run and enters conflict repair, that a disjoint trunk move still runs `verify` with zero rebases, and that `TestArchitecture`, `just format --check`, and `pack-sync` pass.
 
 ### Task tcc3: Structural split of `docs/tillr/roadmap.md` and `docs/reference/gate.md` append tails
+
+*(Landed in `4b9fecdb`.)*
 
 - **Seat:** build
 - **Workflow:** `planned-build@v1`
