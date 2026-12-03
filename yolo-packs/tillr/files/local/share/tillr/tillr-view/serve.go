@@ -900,15 +900,18 @@ type itemView struct {
 	DeferralSummary *deferralSummaryView `json:"deferral_summary,omitempty"`
 	DeferredFrom    *deferralOriginView  `json:"deferred_from,omitempty"`
 	UnblocksCount   int                  `json:"unblocks_count,omitempty"`
+	OwedProofs      []owedProof          `json:"owed_proofs,omitempty"`
+	LiveProofFlags  []liveProofFlag      `json:"live_proof_flags,omitempty"`
 }
 
 // snapshotData is the two-item drain view: every item projected, with its runs and the
 // stage each run reached.
 type snapshotData struct {
-	Completes       string         `json:"completes,omitempty"`
-	FinishedByState map[string]int `json:"finished_by_state,omitempty"`
-	Push            *pushSummary   `json:"push,omitempty"`
-	Alarms          []alarms.Alarm `json:"alarms,omitempty"`
+	Completes       string                  `json:"completes,omitempty"`
+	FinishedByState map[string]int          `json:"finished_by_state,omitempty"`
+	Push            *pushSummary            `json:"push,omitempty"`
+	Alarms          []alarms.Alarm          `json:"alarms,omitempty"`
+	OwedProofs      []queueOwedProofSummary `json:"owed_proofs,omitempty"`
 
 	Sources    sourceStates `json:"sources"`
 	Counts     boardCounts  `json:"counts"`
@@ -1119,6 +1122,13 @@ func (s *server) snapshotPayload(r *store.Reader, req *http.Request) (any, *apiF
 		}
 		wire["alarms"] = cleanAlarms
 	}
+	if len(built.data.OwedProofs) > 0 {
+		cleanOwed, err := marshalClean(built.data.OwedProofs)
+		if err != nil {
+			return nil, failure(codeStoreUnreadable, "encoding snapshot owed_proofs: %v", err)
+		}
+		wire["owed_proofs"] = cleanOwed
+	}
 	if pushVal != nil {
 		cleanPush, err := marshalClean(pushVal)
 		if err != nil {
@@ -1306,6 +1316,11 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 	if err != nil {
 		return nil, unreadable(err)
 	}
+	liveProofs, err := readLiveProofSnapshot(r, s.root, items, edgesByItem)
+	if err != nil {
+		return nil, unreadable(err)
+	}
+	out.OwedProofs = liveProofs.QueueOwed
 	out.Items = make([]itemView, 0, len(items))
 	for _, it := range items {
 		itemRuns := runsByItem[it.ItemID]
@@ -1368,6 +1383,12 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 		if sum, orig, derr := readItemDeferrals(r, it.ItemID); derr == nil {
 			view.DeferralSummary = sum
 			view.DeferredFrom = orig
+		}
+		if owed := liveProofs.OwedByItem[it.ItemID]; len(owed) > 0 {
+			view.OwedProofs = owed
+		}
+		if flags := transitiveLiveProofFlags(edgesByItem, it.ItemID, liveProofs); len(flags) > 0 {
+			view.LiveProofFlags = flags
 		}
 		out.Items = append(out.Items, view)
 	}
@@ -1797,9 +1818,12 @@ type itemData struct {
 	// Questions, QuestionsSource, and QuestionsState are the read-through of the design
 	// document the item points at (status_store.go). Omitted when the item names no
 	// design document.
-	Questions       []question `json:"questions,omitempty"`
-	QuestionsSource string     `json:"questions_source,omitempty"`
-	QuestionsState  string     `json:"questions_state,omitempty"`
+	Questions       []question      `json:"questions,omitempty"`
+	QuestionsSource string          `json:"questions_source,omitempty"`
+	QuestionsState  string          `json:"questions_state,omitempty"`
+	OwedProofs      []owedProof     `json:"owed_proofs,omitempty"`
+	LiveProofFlags  []liveProofFlag `json:"live_proof_flags,omitempty"`
+	LiveRuns        []liveRunView   `json:"live_runs,omitempty"`
 }
 
 // verdictView preserves each recorded judgment, not just the criterion's current state.
@@ -1854,6 +1878,8 @@ type criterionView struct {
 	CriterionID   string                      `json:"criterion_id"`
 	Text          string                      `json:"text"`
 	State         string                      `json:"state"`
+	ClaimClass    string                      `json:"claim_class,omitempty"`
+	LiveCheck     string                      `json:"live_check,omitempty"`
 	Supersessions []criterionSupersessionView `json:"supersessions,omitempty"`
 }
 
@@ -1995,6 +2021,8 @@ func (s *server) itemPayload(r *store.Reader, req *http.Request) (any, *apiFailu
 			CriterionID: c.CriterionID,
 			Text:        c.Text,
 			State:       c.State,
+			ClaimClass:  c.ClaimClass,
+			LiveCheck:   c.LiveCheck,
 		}
 		for _, cs := range supersessions[c.CriterionID] {
 			cv.Supersessions = append(cv.Supersessions, criterionSupersessionView{
@@ -2009,6 +2037,19 @@ func (s *server) itemPayload(r *store.Reader, req *http.Request) (any, *apiFailu
 			})
 		}
 		out.Criteria = append(out.Criteria, cv)
+	}
+	if allEdges, edgeAllErr := readAllEdges(r); edgeAllErr == nil {
+		if liveProofs, lpErr := readLiveProofSnapshot(r, s.root, items, allEdges); lpErr == nil {
+			if owed := liveProofs.OwedByItem[id]; len(owed) > 0 {
+				out.OwedProofs = owed
+			}
+			if flags := transitiveLiveProofFlags(allEdges, id, liveProofs); len(flags) > 0 {
+				out.LiveProofFlags = flags
+			}
+		}
+	}
+	if liveRuns, lrErr := readItemLiveRuns(r, id); lrErr == nil && len(liveRuns) > 0 {
+		out.LiveRuns = liveRuns
 	}
 	edges, _ := readEdges(r, id)
 	for _, e := range edges {

@@ -57,6 +57,60 @@ type criterion struct {
 	CriterionID string `json:"criterion_id"`
 	Text        string `json:"text"`
 	State       string `json:"state"`
+	ClaimClass  string `json:"claim_class,omitempty"`
+	LiveCheck   string `json:"live_check,omitempty"`
+}
+
+// owedProof is one unproved live-run criterion on a landed item, projected against
+// the item's latest unreverted landing sequence watermark (docs/design/tillr-owed-live-proof.md Section 3.3).
+type owedProof struct {
+	CriterionID string `json:"criterion_id"`
+	Text        string `json:"text"`
+	LiveCheck   string `json:"live_check,omitempty"`
+	Environment string `json:"environment,omitempty"`
+	LandedSHA   string `json:"landed_sha"`
+	LiveState   string `json:"live_state"`
+	LiveRunID   string `json:"live_run_id,omitempty"`
+	Mover       string `json:"mover"`
+	Since       string `json:"since"`
+}
+
+// queueOwedProofSummary is one landed item's owed-proof summary on SnapshotData, ordered
+// oldest-landed first.
+type queueOwedProofSummary struct {
+	ItemID         string   `json:"item_id"`
+	Title          string   `json:"title"`
+	LandedSHA      string   `json:"landed_sha"`
+	LandedSeq      int64    `json:"landed_seq,omitempty"`
+	CriterionIDs   []string `json:"criterion_ids"`
+	CriterionID    string   `json:"criterion_id,omitempty"`
+	LiveCheck      string   `json:"live_check,omitempty"`
+	Environment    string   `json:"environment,omitempty"`
+	LiveState      string   `json:"live_state"`
+	Mover          string   `json:"mover"`
+	Since          string   `json:"since"`
+	DependentCount int      `json:"dependent_count"`
+}
+
+// liveProofFlag marks a direct or transitive dependent whose upstream blocker owes or
+// failed a live-run proof.
+type liveProofFlag struct {
+	BlockerID   string `json:"blocker_id"`
+	CriterionID string `json:"criterion_id"`
+	LiveCheck   string `json:"live_check,omitempty"`
+	LandedSHA   string `json:"landed_sha"`
+	Status      string `json:"status"`
+}
+
+// liveRunView summarizes one recorded drain.live-run event for ItemDetailPane.
+type liveRunView struct {
+	LiveRunID       string `json:"live_run_id"`
+	CheckID         string `json:"check_id"`
+	Environment     string `json:"environment,omitempty"`
+	Result          string `json:"result"`
+	EvaluatedCommit string `json:"evaluated_commit"`
+	LogPath         string `json:"log_path,omitempty"`
+	RecordedAt      string `json:"recorded_at,omitempty"`
 }
 
 // candidate is the land.candidate payload, owned by tools/tillr-land/land (Candidate):

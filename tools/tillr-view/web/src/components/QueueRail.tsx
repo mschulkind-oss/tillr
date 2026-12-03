@@ -1,6 +1,7 @@
 
 import { FinishedBand } from "./FinishedBand";
 import { NowBand } from "./NowBand";
+import { OwedProofBand } from "./OwedProofBand";
 import { RefusalState } from "./RefusalState";
 import type { RefusalSentence } from "./RefusalState";
 import { StateGlyph } from "./StateGlyph";
@@ -116,6 +117,8 @@ function QueueRow({
   const open = typeof item.open_criteria === "number" ? item.open_criteria : null;
   const waitingTargets = (item.projected_state.waiting_on ?? []).map((w) => w.replace(/^item:/, ""));
   const unblocksCount = item.unblocks_count ?? 0;
+  const liveFlags = item.live_proof_flags ?? [];
+  const owedCount = item.owed_proofs?.length ?? 0;
   return (
     <li>
       <button
@@ -150,6 +153,24 @@ function QueueRow({
           {unblocksCount > 0 ? (
             <span className="queue-row__split">unblocks {unblocksCount}</span>
           ) : null}
+          {owedCount > 0 ? (
+            <span className="queue-row__flag" data-flag-status="owed">
+              owes live proof ({owedCount})
+            </span>
+          ) : null}
+          {liveFlags.map((flag) => (
+            <span
+              key={`${flag.blocker_id}:${flag.criterion_id}:${flag.status}`}
+              className="queue-row__flag"
+              data-flag-status={flag.status}
+            >
+              {hold === "live-proof-owed"
+                ? `held: live proof owed (${flag.blocker_id})`
+                : flag.status === "failed"
+                  ? `flagged: ${flag.blocker_id} failed live proof`
+                  : `flagged: ${flag.blocker_id} owes live proof`}
+            </span>
+          ))}
         </span>
         {open === null ? null : (
           <span className="queue-row__count" title={`${open} open criteria`}>
@@ -233,6 +254,9 @@ export function QueueRail({
        * above the filter because it is a summary of the board, not a member of the
        * narrowed set. */}
       <NowBand snapshot={snapshot} now={now} onSelectItem={onSelectItem} />
+      {view === "queue" ? (
+        <OwedProofBand snapshot={snapshot} onSelectItem={onSelectItem} />
+      ) : null}
       {/* The summary of what closed, on the queue only: the archive's own list is the
        * full answer, and a band over it would repeat the top of the screen. */}
       {view === "queue" ? (

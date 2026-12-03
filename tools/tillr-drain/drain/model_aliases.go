@@ -106,6 +106,8 @@ const (
 	ReasonCandidateLost             = drainmodel.ReasonCandidateLost
 	ReasonReleaseMode               = drainmodel.ReasonReleaseMode
 	ReasonHeldBehindReleaseCutoff   = drainmodel.ReasonHeldBehindReleaseCutoff
+	ReasonLiveProofOwed             = drainmodel.ReasonLiveProofOwed
+	ReasonUpstreamLiveFailed        = drainmodel.ReasonUpstreamLiveFailed
 	StateInQueue                    = drainmodel.StateInQueue
 	StateBlocked                    = drainmodel.StateBlocked
 	StateInProgress                 = drainmodel.StateInProgress

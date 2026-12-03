@@ -1,6 +1,10 @@
 package main
 
-import "github.com/mschulkind-oss/tillr-drain/shadowpartition"
+import (
+	"sort"
+
+	"github.com/mschulkind-oss/tillr-drain/shadowpartition"
+)
 
 // boardCountsOf is the header's four figures, computed from the store's rows alone.
 //
@@ -137,4 +141,88 @@ func unmetBlocker(stateOf map[string]string, edges map[string][]storeEdge, itemI
 		}
 	}
 	return false
+}
+
+// transitiveUpstreamBlockers returns all direct and transitive upstream item IDs
+// reached via blocked_by or after edges from itemID, deterministically ordered.
+func transitiveUpstreamBlockers(edges map[string][]storeEdge, itemID string) []string {
+	visited := map[string]bool{itemID: true}
+	queue := []string{itemID}
+	var out []string
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, edge := range edges[cur] {
+			if edge.BlockedBy == "" || visited[edge.BlockedBy] {
+				continue
+			}
+			visited[edge.BlockedBy] = true
+			out = append(out, edge.BlockedBy)
+			queue = append(queue, edge.BlockedBy)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// dependentCountsByBlocker counts distinct non-closed/non-resolved-elsewhere items
+// that directly or transitively depend on each blocker item.
+func dependentCountsByBlocker(items []storeItem, edges map[string][]storeEdge) map[string]int {
+	counts := map[string]int{}
+	for _, it := range items {
+		if it.State == "closed" || it.State == "resolved-elsewhere" {
+			continue
+		}
+		for _, blocker := range transitiveUpstreamBlockers(edges, it.ItemID) {
+			counts[blocker]++
+		}
+	}
+	return counts
+}
+
+// transitiveLiveProofFlags computes the live_proof_flags slice for itemID across all
+// direct and transitive upstream blockers (both blocked_by and after edges).
+func transitiveLiveProofFlags(edges map[string][]storeEdge, itemID string, live liveProofSnapshot) []liveProofFlag {
+	if len(live.OwedByItem) == 0 && len(live.FailedByItem) == 0 {
+		return nil
+	}
+	type key struct {
+		blockerID   string
+		criterionID string
+		status      string
+	}
+	seen := map[key]bool{}
+	var flags []liveProofFlag
+	for _, blocker := range transitiveUpstreamBlockers(edges, itemID) {
+		for _, owed := range live.OwedByItem[blocker] {
+			k := key{blocker, owed.CriterionID, "owed"}
+			if !seen[k] {
+				seen[k] = true
+				flags = append(flags, liveProofFlag{
+					BlockerID:   blocker,
+					CriterionID: owed.CriterionID,
+					LiveCheck:   owed.LiveCheck,
+					LandedSHA:   owed.LandedSHA,
+					Status:      "owed",
+				})
+			}
+		}
+		for _, failed := range live.FailedByItem[blocker] {
+			k := key{blocker, failed.CriterionID, failed.Status}
+			if !seen[k] {
+				seen[k] = true
+				flags = append(flags, failed)
+			}
+		}
+	}
+	sort.Slice(flags, func(i, j int) bool {
+		if flags[i].BlockerID != flags[j].BlockerID {
+			return flags[i].BlockerID < flags[j].BlockerID
+		}
+		if flags[i].CriterionID != flags[j].CriterionID {
+			return flags[i].CriterionID < flags[j].CriterionID
+		}
+		return flags[i].Status < flags[j].Status
+	})
+	return flags
 }

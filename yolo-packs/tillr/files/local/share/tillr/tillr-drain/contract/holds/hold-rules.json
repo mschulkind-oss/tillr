@@ -462,6 +462,12 @@
     "mover": "design"
   },
   {
+    "reason": "live-proof-owed",
+    "class": "waits on work",
+    "where": "live",
+    "mover": "the live runner or owner to record the owed live-run proof on the blocker"
+  },
+  {
     "reason": "needs-companion-plan-slice",
     "class": "needs you",
     "where": "queue",
@@ -564,6 +570,12 @@
     "mover": "dispatch the authorized retry"
   },
   {
+    "reason": "over-budget-throttle",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "over-budget check speedup to land so ordinary dispatch resumes"
+  },
+  {
     "reason": "owner-only-owed",
     "class": "needs you",
     "where": "queue",
@@ -658,6 +670,12 @@
     "class": "waits on work",
     "where": "land",
     "mover": "the heavy runner; prove trunk or file its fixer"
+  },
+  {
+    "reason": "release-mode",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "release mode stabilization; wait for the heavy gate to turn green or disable release mode"
   },
   {
     "reason": "repeating-call",
@@ -874,6 +892,12 @@
     "class": "waits on work",
     "where": "trunk",
     "mover": "the heavy runner; prove the trunk"
+  },
+  {
+    "reason": "upstream-live-failed",
+    "class": "waits on work",
+    "where": "land",
+    "mover": "reopened blocker to land its fix and pass live proof"
   },
   {
     "reason": "verify-triage",

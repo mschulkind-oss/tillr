@@ -375,6 +375,51 @@ export interface ItemProjection {
   hold?: string;
 }
 
+export interface OwedProof {
+  criterion_id: string;
+  text: string;
+  live_check?: string;
+  environment?: string;
+  landed_sha: string;
+  live_state: "queued" | "running" | "probe-error" | "manual";
+  live_run_id?: string;
+  mover: string;
+  since: string;
+}
+
+export interface QueueOwedProofSummary {
+  item_id: string;
+  title: string;
+  landed_sha: string;
+  landed_seq?: number;
+  criterion_ids: string[];
+  criterion_id?: string;
+  live_check?: string;
+  environment?: string;
+  live_state: "queued" | "running" | "probe-error" | "manual";
+  mover: string;
+  since: string;
+  dependent_count: number;
+}
+
+export interface LiveProofFlag {
+  blocker_id: string;
+  criterion_id: string;
+  live_check?: string;
+  landed_sha: string;
+  status: "owed" | "failed";
+}
+
+export interface LiveRunView {
+  live_run_id: string;
+  check_id: string;
+  environment?: string;
+  result: string;
+  evaluated_commit: string;
+  log_path?: string;
+  recorded_at?: string;
+}
+
 export interface ItemView {
   kind?: "idea";
   /** All recorded dependency edges, including completed blockers; absent on older servers. */
@@ -393,6 +438,8 @@ export interface ItemView {
   split_progress?: string;
   split_part?: WhySplitPart;
   unblocks_count?: number;
+  owed_proofs?: OwedProof[];
+  live_proof_flags?: LiveProofFlag[];
 }
 
 export interface PipelineStep {
@@ -715,6 +762,7 @@ export interface SnapshotData {
   finished_by_state?: Record<string, number>;
   push?: PushSummary;
   alarms?: BackendAlarm[];
+  owed_proofs?: QueueOwedProofSummary[];
   sources: SourceStates;
   /** The server's own counts, when the build that answered has them. */
   counts?: ServerCounts;
@@ -740,6 +788,8 @@ export interface CriterionView {
   criterion_id: string;
   text: string;
   state: string;
+  claim_class?: string;
+  live_check?: string;
   supersessions?: CriterionSupersession[];
 }
 
@@ -1354,6 +1404,9 @@ export interface ItemData {
   split?: ItemSplitView;
   questions?: Question[];
   questions_source?: string;
+  owed_proofs?: OwedProof[];
+  live_proof_flags?: LiveProofFlag[];
+  live_runs?: LiveRunView[];
   questions_state?: "questions-ok" | "questions-unknown" | "design-doc-missing";
 }
 

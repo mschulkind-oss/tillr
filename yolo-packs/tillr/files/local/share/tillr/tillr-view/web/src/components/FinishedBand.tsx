@@ -32,13 +32,23 @@ export function FinishedBand({ items, now, onSelectItem, onOpenArchive }: Finish
       <ul className="finished-band__list">
         {items.map((item) => {
           const state = item.projected_state.state;
+          const owedCount = item.owed_proofs?.length ?? 0;
+          const hasUpstreamFailed = item.live_proof_flags?.some((f) => f.status === "failed") ?? false;
+          const badge =
+            owedCount > 0
+              ? `landed · owes live proof (${owedCount})`
+              : hasUpstreamFailed
+                ? "landed · upstream live failed"
+                : stateLabel(state);
           return (
             <li key={item.item_id}>
               <button
                 type="button"
                 className="finished-band__row"
                 data-state={state}
-                title={`${item.item_id} — ${stateLabel(state)}, last changed ${relativeTime(item.updated_at_ms, now)}`}
+                data-owed={owedCount > 0 ? "true" : undefined}
+                data-upstream-failed={hasUpstreamFailed ? "true" : undefined}
+                title={`${item.item_id} — ${badge}, last changed ${relativeTime(item.updated_at_ms, now)}`}
                 onClick={() => onSelectItem(item.item_id)}
               >
                 <span className="finished-band__glyph">
@@ -58,7 +68,7 @@ export function FinishedBand({ items, now, onSelectItem, onOpenArchive }: Finish
                 {item.latest_run?.seat ? (
                   <span className="finished-band__seat">seat {item.latest_run.seat}</span>
                 ) : null}
-                <span className="finished-band__state">{stateLabel(state)}</span>
+                <span className="finished-band__state">{badge}</span>
                 <span className="finished-band__when">
                   {relativeTime(item.updated_at_ms, now)}
                 </span>

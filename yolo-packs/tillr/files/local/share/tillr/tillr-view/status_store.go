@@ -184,7 +184,13 @@ func (d *storeDomain) itemRecordOf(it storeItem) itemRecord {
 		IntakeSource: it.IntakeSource,
 	}
 	for _, c := range d.criteria[it.ItemID] {
-		record.Criteria = append(record.Criteria, criterion{c.CriterionID, c.Text, c.State})
+		record.Criteria = append(record.Criteria, criterion{
+			CriterionID: c.CriterionID,
+			Text:        c.Text,
+			State:       c.State,
+			ClaimClass:  c.ClaimClass,
+			LiveCheck:   c.LiveCheck,
+		})
 	}
 	for _, e := range d.edges[it.ItemID] {
 		record.BlockedBy = append(record.BlockedBy, e.BlockedBy)

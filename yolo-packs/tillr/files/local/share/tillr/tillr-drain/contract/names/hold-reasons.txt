@@ -75,6 +75,7 @@ lane-holds-uncommitted-work
 lane-holds-unlanded-change
 lane-run-children-live
 left-undone-design
+live-proof-owed
 needs-companion-plan-slice
 no-fence
 no-lane
@@ -92,6 +93,7 @@ obstacle-seat
 obstacle-tooling
 obstacle-trunk
 operator-retry
+over-budget-throttle
 owner-only-owed
 pack-sync-failed
 pi-extensions-build-failed
@@ -108,6 +110,7 @@ questions-unknown
 readmission-exhausted
 ready
 red-cap
+release-mode
 repeating-call
 report-missing
 restaged: the earlier run's base lacked what made the item ready
@@ -144,6 +147,7 @@ trunk-broken
 trunk-path-dirty
 trunk-rewritten
 trunk-unproved
+upstream-live-failed
 verify-triage
 waits on a desk
 waits on the document's desk

@@ -54,6 +54,12 @@ const (
 	// ReadyStepHeldKind records a transition into or between pass-over holds for a
 	// ready workflow step.
 	ReadyStepHeldKind = "drain.ready-step-held"
+	// LiveRunKind records one executed live-run check on a landed commit or tip.
+	LiveRunKind = "drain.live-run"
+	// LiveEnvErrorKind records a live environment readiness/probe error transition.
+	LiveEnvErrorKind = "drain.live-env-error"
+	// LiveEnvOKKind records a live environment readiness recovery transition.
+	LiveEnvOKKind = "drain.live-env-ok"
 )
 
 const (
@@ -100,6 +106,9 @@ func init() {
 		ReadFaceTimingKind,
 		CandidateRegateKind,
 		ReadyStepHeldKind,
+		LiveRunKind,
+		LiveEnvErrorKind,
+		LiveEnvOKKind,
 	} {
 		if err := event.Register(kind, drainmodel.Utility); err != nil {
 			panic(err)

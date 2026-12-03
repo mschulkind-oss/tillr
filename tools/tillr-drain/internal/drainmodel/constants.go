@@ -103,6 +103,8 @@ const (
 	ReasonCandidateLost             = "candidate-lost"
 	ReasonReleaseMode               = "release-mode"
 	ReasonHeldBehindReleaseCutoff   = "held behind release cutoff"
+	ReasonLiveProofOwed             = "live-proof-owed"
+	ReasonUpstreamLiveFailed        = "upstream-live-failed"
 )
 
 // Item and lane states read by drain.

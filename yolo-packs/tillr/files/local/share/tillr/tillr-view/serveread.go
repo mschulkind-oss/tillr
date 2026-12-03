@@ -3,10 +3,13 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
@@ -89,6 +92,8 @@ type storeCriterion struct {
 	CriterionID string
 	Text        string
 	State       string
+	ClaimClass  string
+	LiveCheck   string
 }
 
 // storeCriterionSupersession is one row of item_criterion_supersessions.
@@ -651,9 +656,42 @@ func readItem(r *store.Reader, itemID string) (storeItem, bool, error) {
 	return it, true, nil
 }
 
+func itemCriteriaColumns(r *store.Reader) (hasClaimClass, hasLiveCheck bool, err error) {
+	rows, err := r.Query(`SELECT name FROM pragma_table_info('item_criteria')`)
+	if err != nil {
+		return false, false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return false, false, err
+		}
+		switch name {
+		case "claim_class":
+			hasClaimClass = true
+		case "live_check":
+			hasLiveCheck = true
+		}
+	}
+	return hasClaimClass, hasLiveCheck, rows.Err()
+}
+
 // readCriteria answers every criterion of one item, in the item's own order.
 func readCriteria(r *store.Reader, itemID string) ([]storeCriterion, error) {
-	rows, err := r.Query(`SELECT item_id, criterion_id, text, state FROM item_criteria
+	hasClaimClass, hasLiveCheck, err := itemCriteriaColumns(r)
+	if err != nil {
+		return nil, err
+	}
+	claimSel := "''"
+	if hasClaimClass {
+		claimSel = "COALESCE(claim_class, '')"
+	}
+	liveSel := "''"
+	if hasLiveCheck {
+		liveSel = "COALESCE(live_check, '')"
+	}
+	rows, err := r.Query(`SELECT item_id, criterion_id, text, state, `+claimSel+`, `+liveSel+` FROM item_criteria
 		WHERE item_id = ? ORDER BY criterion_id`, itemID)
 	if err != nil {
 		return nil, err
@@ -662,7 +700,7 @@ func readCriteria(r *store.Reader, itemID string) ([]storeCriterion, error) {
 	var out []storeCriterion
 	for rows.Next() {
 		var c storeCriterion
-		if err := rows.Scan(&c.ItemID, &c.CriterionID, &c.Text, &c.State); err != nil {
+		if err := rows.Scan(&c.ItemID, &c.CriterionID, &c.Text, &c.State, &c.ClaimClass, &c.LiveCheck); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -2196,6 +2234,456 @@ func readGateSpans(r *store.Reader, runID string) ([]storeGateSpan, error) {
 			return nil, err
 		}
 		out = append(out, span)
+	}
+	return out, rows.Err()
+}
+
+type liveProofSnapshot struct {
+	OwedByItem   map[string][]owedProof
+	FailedByItem map[string][]liveProofFlag
+	QueueOwed    []queueOwedProofSummary
+}
+
+type currentLandingRow struct {
+	LandingID  string
+	TrunkAfter string
+	EventSeq   int64
+	SinceMS    int64
+}
+
+func criterionTextHash(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:])
+}
+
+func readCheckEnvironment(root, checkID string) string {
+	if root == "" || checkID == "" {
+		return ""
+	}
+	for _, candidate := range []string{
+		filepath.Join(root, "tools", "gate", "checks", checkID+".json"),
+	} {
+		data, err := os.ReadFile(candidate)
+		if err != nil {
+			continue
+		}
+		var doc struct {
+			Environment string `json:"environment"`
+		}
+		if json.Unmarshal(data, &doc) == nil && doc.Environment != "" {
+			return doc.Environment
+		}
+	}
+	return ""
+}
+
+func readCurrentLandingForItem(r *store.Reader, itemID string) (*currentLandingRow, error) {
+	var hasLandings, hasRewrites bool
+	if err := r.QueryRow(
+		`SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='landings'), EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='trunk_rewrites')`,
+	).Scan(&hasLandings, &hasRewrites); err != nil || !hasLandings {
+		return nil, err
+	}
+	var hasSeq, hasKind bool
+	colRows, err := r.Query(`SELECT name FROM pragma_table_info('landings')`)
+	if err != nil {
+		return nil, err
+	}
+	for colRows.Next() {
+		var name string
+		if err := colRows.Scan(&name); err != nil {
+			colRows.Close()
+			return nil, err
+		}
+		switch name {
+		case "event_seq":
+			hasSeq = true
+		case "kind":
+			hasKind = true
+		}
+	}
+	if err := colRows.Err(); err != nil {
+		colRows.Close()
+		return nil, err
+	}
+	colRows.Close()
+
+	finalFilter := ""
+	if hasKind {
+		finalFilter = ` AND COALESCE(l.kind, 'final') = 'final'`
+	}
+	commitMatch := `e.object_id = l.trunk_after`
+	if hasRewrites {
+		commitMatch = `e.object_id IN (
+			WITH RECURSIVE aliases(sha) AS (
+				SELECT l.trunk_after
+				UNION SELECT w.new_sha FROM trunk_rewrites w JOIN aliases a ON w.old_sha = a.sha
+			) SELECT sha FROM aliases
+		)`
+	}
+	seqCol := "0"
+	orderCol := "l.rowid DESC"
+	if hasSeq {
+		seqCol = "COALESCE(l.event_seq, 0)"
+		orderCol = "l.event_seq DESC"
+	}
+	query := `SELECT l.landing_id, COALESCE(l.trunk_after, ''), ` + seqCol + `
+		FROM landings l
+		WHERE l.item_id = ? AND l.result = 'landed'` + finalFilter + `
+		AND NOT EXISTS (
+			SELECT 1 FROM events e WHERE ` + commitMatch + `
+			AND e.kind = 'drain.revert' AND e.object_type = 'landing' AND e.object_id <> ''
+			AND json_extract(e.payload, '$.result') = 'reverted'
+			AND json_extract(e.payload, '$.landing') = +e.object_id
+			AND json_extract(e.payload, '$.item_id') = +l.item_id AND l.item_id <> ''
+			AND json_extract(e.payload, '$.run_id') = +l.run_id AND l.run_id <> ''
+		)
+		ORDER BY ` + orderCol + `, l.landing_id DESC LIMIT 1`
+	var row currentLandingRow
+	err = r.QueryRow(query, itemID).Scan(&row.LandingID, &row.TrunkAfter, &row.EventSeq)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if row.EventSeq > 0 {
+		var ts int64
+		if err := r.QueryRow(`SELECT COALESCE(MAX(ts), 0) FROM events WHERE seq = ?`, row.EventSeq).Scan(&ts); err == nil && ts > 0 {
+			row.SinceMS = ts
+		}
+	}
+	return &row, nil
+}
+
+func readLiveProofSnapshot(r *store.Reader, root string, items []storeItem, edges map[string][]storeEdge) (liveProofSnapshot, error) {
+	snap := liveProofSnapshot{
+		OwedByItem:   map[string][]owedProof{},
+		FailedByItem: map[string][]liveProofFlag{},
+	}
+	hasClaimClass, hasLiveCheck, err := itemCriteriaColumns(r)
+	if err != nil || !hasClaimClass {
+		return snap, err
+	}
+	liveSel := "''"
+	if hasLiveCheck {
+		liveSel = "COALESCE(live_check, '')"
+	}
+	rows, err := r.Query(`SELECT item_id, criterion_id, text, state, COALESCE(claim_class, ''), ` + liveSel + `
+		FROM item_criteria WHERE claim_class = 'live-run' ORDER BY item_id, criterion_id`)
+	if err != nil {
+		if isMissingTable(err) {
+			return snap, nil
+		}
+		return snap, err
+	}
+	criteriaByItem := map[string][]storeCriterion{}
+	for rows.Next() {
+		var c storeCriterion
+		if err := rows.Scan(&c.ItemID, &c.CriterionID, &c.Text, &c.State, &c.ClaimClass, &c.LiveCheck); err != nil {
+			rows.Close()
+			return snap, err
+		}
+		criteriaByItem[c.ItemID] = append(criteriaByItem[c.ItemID], c)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return snap, err
+	}
+	rows.Close()
+	if len(criteriaByItem) == 0 {
+		return snap, nil
+	}
+
+	itemByID := map[string]storeItem{}
+	for _, it := range items {
+		itemByID[it.ItemID] = it
+	}
+
+	// Read drain.live-run and drain.live-env-error / drain.live-env-ok events if any.
+	type liveRunEvent struct {
+		LiveRunID       string `json:"live_run_id"`
+		CheckID         string `json:"check_id"`
+		Environment     string `json:"environment"`
+		Result          string `json:"result"`
+		EvaluatedCommit string `json:"evaluated_commit"`
+		ItemID          string `json:"item_id"`
+	}
+	activeRunsByCheck := map[string]liveRunEvent{}
+	envByCheck := map[string]string{}
+	envErrors := map[string]bool{}
+	evRows, err := r.Query(`SELECT kind, payload FROM events WHERE kind IN ('drain.live-run', 'drain.live-env-error', 'drain.live-env-ok') ORDER BY seq`)
+	if err != nil {
+		return snap, err
+	}
+	for evRows.Next() {
+		var kind, raw string
+		if err := evRows.Scan(&kind, &raw); err != nil {
+			evRows.Close()
+			return snap, err
+		}
+		switch kind {
+		case "drain.live-run":
+			var ev liveRunEvent
+			if json.Unmarshal([]byte(raw), &ev) == nil {
+				if ev.CheckID != "" && ev.Environment != "" {
+					envByCheck[ev.CheckID] = ev.Environment
+				}
+				if ev.Result == "running" && ev.CheckID != "" {
+					activeRunsByCheck[ev.CheckID] = ev
+				} else if ev.CheckID != "" {
+					delete(activeRunsByCheck, ev.CheckID)
+				}
+			}
+		case "drain.live-env-error":
+			var ev struct {
+				Environment string `json:"environment"`
+			}
+			if json.Unmarshal([]byte(raw), &ev) == nil && ev.Environment != "" {
+				envErrors[ev.Environment] = true
+			}
+		case "drain.live-env-ok":
+			var ev struct {
+				Environment string `json:"environment"`
+			}
+			if json.Unmarshal([]byte(raw), &ev) == nil && ev.Environment != "" {
+				delete(envErrors, ev.Environment)
+			}
+		}
+	}
+	if err := evRows.Err(); err != nil {
+		evRows.Close()
+		return snap, err
+	}
+	evRows.Close()
+
+	depCounts := dependentCountsByBlocker(items, edges)
+
+	type owedSortEntry struct {
+		summary   queueOwedProofSummary
+		landedSeq int64
+	}
+	var summaries []owedSortEntry
+
+	for itemID, criteria := range criteriaByItem {
+		it, ok := itemByID[itemID]
+		if !ok {
+			continue
+		}
+		landing, err := readCurrentLandingForItem(r, itemID)
+		if err != nil {
+			return snap, err
+		}
+		var withdrawnSeq int64
+		if err := r.QueryRow(
+			`SELECT COALESCE(MAX(seq), 0) FROM events WHERE object_type = 'item' AND object_id = ? AND kind = 'item.verdicts-withdrawn'`,
+			itemID,
+		).Scan(&withdrawnSeq); err != nil {
+			return snap, err
+		}
+		var watermark int64
+		if landing != nil {
+			watermark = landing.EventSeq
+		}
+		if withdrawnSeq > watermark {
+			watermark = withdrawnSeq
+		}
+
+		type verdictEntry struct {
+			CriterionID   string `json:"criterion_id"`
+			CriterionHash string `json:"criterion_hash"`
+			Verdict       string `json:"verdict"`
+		}
+		provedByCrit := map[string]bool{}
+		latestVerdictByCrit := map[string]string{}
+		vRows, err := r.Query(
+			`SELECT payload FROM events WHERE kind = 'item.verdict' AND object_type = 'item' AND object_id = ? AND seq > ? ORDER BY seq`,
+			itemID, watermark,
+		)
+		if err != nil {
+			return snap, err
+		}
+		hashes := map[string]string{}
+		for _, c := range criteria {
+			hashes[c.CriterionID] = criterionTextHash(c.Text)
+		}
+		for vRows.Next() {
+			var raw string
+			if err := vRows.Scan(&raw); err != nil {
+				vRows.Close()
+				return snap, err
+			}
+			var v verdictEntry
+			if json.Unmarshal([]byte(raw), &v) != nil {
+				continue
+			}
+			if v.CriterionHash != "" && v.CriterionHash != hashes[v.CriterionID] {
+				continue
+			}
+			if v.Verdict == "done" {
+				provedByCrit[v.CriterionID] = true
+			} else if v.Verdict == "not-done" {
+				provedByCrit[v.CriterionID] = false
+			}
+			latestVerdictByCrit[v.CriterionID] = v.Verdict
+		}
+		if err := vRows.Err(); err != nil {
+			vRows.Close()
+			return snap, err
+		}
+		vRows.Close()
+
+		if it.State == "landed" && landing != nil {
+			sinceMS := landing.SinceMS
+			if sinceMS == 0 {
+				sinceMS = it.UpdatedAtMS
+			}
+			since := ""
+			if sinceMS > 0 {
+				since = time.UnixMilli(sinceMS).UTC().Format(time.RFC3339Nano)
+			}
+			var owedList []owedProof
+			var critIDs []string
+			for _, c := range criteria {
+				if provedByCrit[c.CriterionID] {
+					continue
+				}
+				env := envByCheck[c.LiveCheck]
+				if env == "" {
+					env = readCheckEnvironment(root, c.LiveCheck)
+				}
+				liveState := "queued"
+				mover := "drain; live runner"
+				liveRunID := ""
+				if c.LiveCheck == "" {
+					liveState = "manual"
+					mover = "the owner"
+				} else if active, ok := activeRunsByCheck[c.LiveCheck]; ok {
+					liveState = "running"
+					liveRunID = active.LiveRunID
+					if liveRunID != "" {
+						mover = "live-run:" + liveRunID
+					}
+				} else if env != "" && envErrors[env] {
+					liveState = "probe-error"
+					mover = "operator; check live environment " + env
+				}
+				owedList = append(owedList, owedProof{
+					CriterionID: c.CriterionID,
+					Text:        c.Text,
+					LiveCheck:   c.LiveCheck,
+					Environment: env,
+					LandedSHA:   landing.TrunkAfter,
+					LiveState:   liveState,
+					LiveRunID:   liveRunID,
+					Mover:       mover,
+					Since:       since,
+				})
+				critIDs = append(critIDs, c.CriterionID)
+			}
+			if len(owedList) > 0 {
+				snap.OwedByItem[itemID] = owedList
+				first := owedList[0]
+				summaries = append(summaries, owedSortEntry{
+					summary: queueOwedProofSummary{
+						ItemID:         itemID,
+						Title:          it.Title,
+						LandedSHA:      landing.TrunkAfter,
+						LandedSeq:      landing.EventSeq,
+						CriterionIDs:   critIDs,
+						CriterionID:    first.CriterionID,
+						LiveCheck:      first.LiveCheck,
+						Environment:    first.Environment,
+						LiveState:      first.LiveState,
+						Mover:          first.Mover,
+						Since:          first.Since,
+						DependentCount: depCounts[itemID],
+					},
+					landedSeq: landing.EventSeq,
+				})
+			}
+		} else if it.State != "closed" && it.State != "resolved-elsewhere" {
+			lSHA := ""
+			if landing != nil {
+				lSHA = landing.TrunkAfter
+			}
+			for _, c := range criteria {
+				if latestVerdictByCrit[c.CriterionID] == "not-done" {
+					snap.FailedByItem[itemID] = append(snap.FailedByItem[itemID], liveProofFlag{
+						BlockerID:   itemID,
+						CriterionID: c.CriterionID,
+						LiveCheck:   c.LiveCheck,
+						LandedSHA:   lSHA,
+						Status:      "failed",
+					})
+				}
+			}
+		}
+	}
+
+	sort.Slice(summaries, func(i, j int) bool {
+		if summaries[i].landedSeq != summaries[j].landedSeq {
+			return summaries[i].landedSeq < summaries[j].landedSeq
+		}
+		return summaries[i].summary.ItemID < summaries[j].summary.ItemID
+	})
+	for _, s := range summaries {
+		snap.QueueOwed = append(snap.QueueOwed, s.summary)
+	}
+	return snap, nil
+}
+
+func readItemLiveRuns(r *store.Reader, itemID string) ([]liveRunView, error) {
+	rows, err := r.Query(`SELECT ts, payload FROM events WHERE kind = 'drain.live-run' ORDER BY seq DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []liveRunView
+	for rows.Next() {
+		var ts int64
+		var raw string
+		if err := rows.Scan(&ts, &raw); err != nil {
+			return nil, err
+		}
+		var ev struct {
+			LiveRunID       string   `json:"live_run_id"`
+			CheckID         string   `json:"check_id"`
+			Environment     string   `json:"environment"`
+			Result          string   `json:"result"`
+			EvaluatedCommit string   `json:"evaluated_commit"`
+			LogPath         string   `json:"log_path"`
+			ItemID          string   `json:"item_id"`
+			CoveredItems    []string `json:"covered_items"`
+		}
+		if json.Unmarshal([]byte(raw), &ev) != nil {
+			continue
+		}
+		matched := ev.ItemID == itemID
+		if !matched {
+			for _, cid := range ev.CoveredItems {
+				if cid == itemID {
+					matched = true
+					break
+				}
+			}
+		}
+		if !matched {
+			continue
+		}
+		recordedAt := ""
+		if ts > 0 {
+			recordedAt = time.UnixMilli(ts).UTC().Format(time.RFC3339Nano)
+		}
+		out = append(out, liveRunView{
+			LiveRunID:       ev.LiveRunID,
+			CheckID:         ev.CheckID,
+			Environment:     ev.Environment,
+			Result:          ev.Result,
+			EvaluatedCommit: ev.EvaluatedCommit,
+			LogPath:         ev.LogPath,
+			RecordedAt:      recordedAt,
+		})
 	}
 	return out, rows.Err()
 }

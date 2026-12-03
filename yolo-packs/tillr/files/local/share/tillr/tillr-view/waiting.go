@@ -77,6 +77,8 @@ type waitingRow struct {
 	Rollup               *rollup.Design            `json:"rollup,omitempty"`
 	ReadyStepHold        *readyStepHoldView        `json:"ready_step_hold,omitempty"`
 	ReadyStepTransitions []readyStepTransitionView `json:"ready_step_transitions,omitempty"`
+	OwedProofs           []owedProof               `json:"owed_proofs,omitempty"`
+	LiveProofFlags       []liveProofFlag           `json:"live_proof_flags,omitempty"`
 }
 
 // waitingRule is the view's copy of a holdrules.Rule. The rules themselves live in
@@ -179,7 +181,11 @@ func waitingFace(args []string) (record.Envelope, int) {
 					return e
 				}
 				rows = append(rows, moves...)
-				return addGraphRevisionHistory(r, rows)
+				if e := addGraphRevisionHistory(r, rows); e != nil {
+					return e
+				}
+				rows, e = enrichWaitingLiveProofs(r, rows, *root, now)
+				return e
 			})
 			s.Close()
 		}
@@ -373,7 +379,7 @@ func assembleWaitingAt(r *store.Reader, questions vantage.QuestionSource, storeP
 	if err := attachWaitingDependencyNotices(r, rows); err != nil {
 		return nil, err
 	}
-	return rows, nil
+	return enrichWaitingLiveProofs(r, rows, filepath.Dir(filepath.Dir(storePath)), now)
 }
 
 func attachWaitingDependencyNotices(r *store.Reader, rows []waitingRow) error {
@@ -1565,6 +1571,15 @@ func printWaiting(w io.Writer, rows []waitingRow) error {
 }
 
 func printWaitingWithQuiet(w io.Writer, rows []waitingRow, quiet waitingQuietState) error {
+	var mainRows, owedRows []waitingRow
+	for _, row := range rows {
+		if row.Observation == "live-proof:owed" && len(row.OwedProofs) > 0 {
+			owedRows = append(owedRows, row)
+			continue
+		}
+		mainRows = append(mainRows, row)
+	}
+	rows = mainRows
 	owner, parked, drain, design, active := 0, 0, 0, 0, 0
 	for _, row := range rows {
 		if row.Class == "ready" || row.Class == "moving" {
@@ -1618,7 +1633,7 @@ func printWaitingWithQuiet(w io.Writer, rows []waitingRow, quiet waitingQuietSta
 			}
 		}
 	}
-	if active == 0 && owner == 0 && drain == 0 && design == 0 {
+	if active == 0 && owner == 0 && drain == 0 && design == 0 && len(owedRows) == 0 {
 		roadmapsText := "the mirrored roadmaps"
 		if len(quiet.Roadmaps) > 0 {
 			roadmapsText = strings.Join(quiet.Roadmaps, ", ")
@@ -1649,54 +1664,195 @@ func printWaitingWithQuiet(w io.Writer, rows []waitingRow, quiet waitingQuietSta
 			return nil
 		}
 	}
-	table := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	if _, err := fmt.Fprintln(table, "#\titem_id\tclass\twhere\twhy\tmover\tsince"); err != nil {
-		return err
-	}
-	for _, row := range rows {
-		place := placeText(row.Place)
-		// Quote control characters supplied by store text so one item stays one row.
-		why := row.Why
-		for _, change := range row.GraphChanges {
-			why += "; " + change
+	if len(rows) > 0 {
+		table := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+		if _, err := fmt.Fprintln(table, "#\titem_id\tclass\twhere\twhy\tmover\tsince"); err != nil {
+			return err
 		}
-		for _, n := range row.DependencyNotices {
-			shortSHA := n.TrunkSHA
-			if len(shortSHA) > 7 {
-				shortSHA = shortSHA[:7]
+		for _, row := range rows {
+			place := placeText(row.Place)
+			// Quote control characters supplied by store text so one item stays one row.
+			why := row.Why
+			for _, change := range row.GraphChanges {
+				why += "; " + change
 			}
-			why += fmt.Sprintf("; notice: dependency %s changed at %s", n.DependencyDoc, shortSHA)
-		}
-		if row.Waited != "" {
-			why += " (waited " + row.Waited + ")"
-		}
-		identity := row.ItemID
-		if row.SplitPart != nil && row.Document == "" && row.Observation == "" {
-			if row.SplitPart.ParentTitle != "" {
-				identity = fmt.Sprintf("%s (%s · part %s)", row.ItemID, row.SplitPart.ParentTitle, row.SplitPart.PartLabel)
-			} else {
-				identity = fmt.Sprintf("%s (part %s)", row.ItemID, row.SplitPart.PartLabel)
+			for _, n := range row.DependencyNotices {
+				shortSHA := n.TrunkSHA
+				if len(shortSHA) > 7 {
+					shortSHA = shortSHA[:7]
+				}
+				why += fmt.Sprintf("; notice: dependency %s changed at %s", n.DependencyDoc, shortSHA)
+			}
+			if row.Waited != "" {
+				why += " (waited " + row.Waited + ")"
+			}
+			identity := row.ItemID
+			if row.SplitPart != nil && row.Document == "" && row.Observation == "" {
+				if row.SplitPart.ParentTitle != "" {
+					identity = fmt.Sprintf("%s (%s · part %s)", row.ItemID, row.SplitPart.ParentTitle, row.SplitPart.PartLabel)
+				} else {
+					identity = fmt.Sprintf("%s (part %s)", row.ItemID, row.SplitPart.PartLabel)
+				}
+			}
+			if row.Document != "" {
+				identity = row.Document
+			}
+			if row.Observation != "" {
+				identity = row.Observation
+			}
+			class := row.Class
+			if class == "moving" && row.Position == "running" {
+				class += " (running)"
+			}
+			cells := []string{place, identity, class, row.Where, why, row.Mover, row.Since}
+			for i, cell := range cells {
+				cells[i] = strings.NewReplacer("\t", "\\t", "\n", "\\n", "\r", "\\r").Replace(cell)
+			}
+			if _, err := fmt.Fprintln(table, strings.Join(cells, "\t")); err != nil {
+				return err
 			}
 		}
-		if row.Document != "" {
-			identity = row.Document
-		}
-		if row.Observation != "" {
-			identity = row.Observation
-		}
-		class := row.Class
-		if class == "moving" && row.Position == "running" {
-			class += " (running)"
-		}
-		cells := []string{place, identity, class, row.Where, why, row.Mover, row.Since}
-		for i, cell := range cells {
-			cells[i] = strings.NewReplacer("\t", "\\t", "\n", "\\n", "\r", "\\r").Replace(cell)
-		}
-		if _, err := fmt.Fprintln(table, strings.Join(cells, "\t")); err != nil {
+		if err := table.Flush(); err != nil {
 			return err
 		}
 	}
-	return table.Flush()
+	if len(owedRows) == 0 {
+		return nil
+	}
+	if _, err := fmt.Fprintln(w, "\nOwed live proofs:"); err != nil {
+		return err
+	}
+	owedTable := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	if _, err := fmt.Fprintln(owedTable, "ITEM\tLANDED\tCRITERION\tCHECK\tWHERE\tCLASS\tMOVER\tWAITED"); err != nil {
+		return err
+	}
+	for _, row := range owedRows {
+		for _, op := range row.OwedProofs {
+			landed := op.LandedSHA
+			if len(landed) > 12 {
+				landed = landed[:12]
+			}
+			check := op.LiveCheck
+			if check == "" {
+				check = "manual"
+			} else if op.Environment != "" {
+				check += " @ " + op.Environment
+			}
+			waited := row.Waited
+			if waited == "" {
+				waited = "-"
+			}
+			cells := []string{row.ItemID, landed, op.CriterionID, check, "live", row.Class, op.Mover, waited}
+			for i, cell := range cells {
+				cells[i] = strings.NewReplacer("\t", "\\t", "\n", "\\n", "\r", "\\r").Replace(cell)
+			}
+			if _, err := fmt.Fprintln(owedTable, strings.Join(cells, "\t")); err != nil {
+				return err
+			}
+		}
+	}
+	return owedTable.Flush()
+}
+
+func enrichWaitingLiveProofs(r *store.Reader, rows []waitingRow, root string, now time.Time) ([]waitingRow, error) {
+	hasClaimClass, _, err := itemCriteriaColumns(r)
+	if err != nil {
+		if isMissingTable(err) {
+			return rows, nil
+		}
+		return nil, err
+	}
+	if !hasClaimClass {
+		return rows, nil
+	}
+	var hasLiveRun bool
+	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM item_criteria WHERE claim_class = 'live-run')`).Scan(&hasLiveRun); err != nil {
+		return nil, err
+	}
+	if !hasLiveRun {
+		return rows, nil
+	}
+	items, err := readItems(r)
+	if err != nil {
+		if isMissingTable(err) {
+			return rows, nil
+		}
+		return nil, err
+	}
+	edgesByItem, err := readAllEdges(r)
+	if err != nil {
+		if isMissingTable(err) {
+			return rows, nil
+		}
+		return nil, err
+	}
+	liveProofs, err := readLiveProofSnapshot(r, root, items, edgesByItem)
+	if err != nil {
+		return nil, err
+	}
+	if len(liveProofs.OwedByItem) == 0 && len(liveProofs.FailedByItem) == 0 {
+		return rows, nil
+	}
+	for i := range rows {
+		if rows[i].ItemID == "" {
+			continue
+		}
+		flags := transitiveLiveProofFlags(edgesByItem, rows[i].ItemID, liveProofs)
+		if len(flags) == 0 {
+			continue
+		}
+		rows[i].LiveProofFlags = flags
+		for _, f := range flags {
+			verb := "owes"
+			if f.Status == "failed" {
+				verb = "failed"
+			}
+			tag := fmt.Sprintf("[flagged: %s %s live proof %s]", f.BlockerID, verb, f.CriterionID)
+			if !strings.Contains(rows[i].Why, tag) {
+				if rows[i].Why == "" {
+					rows[i].Why = tag
+				} else {
+					rows[i].Why += " " + tag
+				}
+			}
+		}
+	}
+	for _, q := range liveProofs.QueueOwed {
+		class := "waits on the loop"
+		switch q.LiveState {
+		case "running":
+			class = "moving"
+		case "manual", "probe-error":
+			class = "needs you"
+		}
+		checkLabel := q.LiveCheck
+		if checkLabel == "" {
+			checkLabel = "manual"
+		}
+		waited := ""
+		if q.Since != "" {
+			if t, parseErr := time.Parse(time.RFC3339Nano, q.Since); parseErr == nil {
+				d := now.Sub(t).Round(time.Second)
+				if d < 0 {
+					d = 0
+				}
+				waited = d.String()
+			}
+		}
+		rows = append(rows, waitingRow{
+			Observation: "live-proof:owed",
+			ItemID:      q.ItemID,
+			Class:       class,
+			Where:       "live",
+			Why:         fmt.Sprintf("live-proof-owed: %s (%s)", strings.Join(q.CriterionIDs, ", "), checkLabel),
+			Mover:       q.Mover,
+			Since:       q.Since,
+			Waited:      waited,
+			ClassSource: "rule",
+			OwedProofs:  liveProofs.OwedByItem[q.ItemID],
+		})
+	}
+	return rows, nil
 }
 
 // The durable wait carries the check's observations and the concurrency change

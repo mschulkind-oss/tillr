@@ -85,6 +85,9 @@ drain.lane-kept
 drain.lane-refused
 drain.lane-released
 drain.lane-restored
+drain.live-env-error
+drain.live-env-ok
+drain.live-run
 drain.loop-ended
 drain.loop-pass
 drain.mechanic-action

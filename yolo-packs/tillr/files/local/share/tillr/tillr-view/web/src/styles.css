@@ -1195,6 +1195,110 @@ kbd {
   white-space: nowrap;
 }
 
+.owed-proof-band {
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-1);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.owed-proof-band__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3) 0;
+}
+
+.owed-proof-band__heading {
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.owed-proof-band__list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: var(--s1) 0 var(--s2);
+  list-style: none;
+}
+
+.owed-proof-band__row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 4px var(--s3);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.owed-proof-band__row:hover {
+  background: var(--surface-3);
+}
+
+.owed-proof-band__title {
+  color: var(--ink-1);
+  font-size: var(--t-12);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.owed-proof-band__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.owed-proof-band__state {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.queue-row__flag {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--surface-3);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.queue-row__flag[data-flag-status="failed"] {
+  color: var(--blocked);
+}
+
+.criterion__live {
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.live-proof-flags {
+  margin-top: var(--s2);
+  padding: var(--s2);
+  border-left: 2px solid var(--accent);
+  background: var(--surface-2);
+}
+
+.live-proof-flags__item {
+  margin: 0;
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
 /* ── Detail pane ───────────────────────────────────────────────────────────── */
 
 .detail {

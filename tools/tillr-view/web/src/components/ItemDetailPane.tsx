@@ -16,7 +16,7 @@ import { StateGlyph } from "./StateGlyph";
 import { relativeTime, stateLabel } from "../models/board";
 import { vantageLink } from "../models/document";
 import type { DocumentPaneProps } from "./DocumentPane";
-import type { CitedDecision, CriterionView, ItemData, ItemDetailHookData, ItemProjection, Question, RunSummary } from "../models/types";
+import type { CitedDecision, CriterionView, ItemData, ItemDetailHookData, ItemProjection, LiveProofFlag, LiveRunView, OwedProof, Question, RunSummary } from "../models/types";
 
 function CopyCommand({ command }: { command: string }) {
   const [copied, setCopied] = useState(false);
@@ -278,8 +278,19 @@ function WhyBlocked({
   );
 }
 
-function Criterion({ criterion, claimed }: { criterion: CriterionView; claimed: boolean }) {
+function Criterion({
+  criterion,
+  claimed,
+  owed,
+  latestLiveRun,
+}: {
+  criterion: CriterionView;
+  claimed: boolean;
+  owed?: OwedProof;
+  latestLiveRun?: LiveRunView;
+}) {
   const done = criterion.state === "done";
+  const isLiveRun = criterion.claim_class === "live-run";
   const supersessions = criterion.supersessions ?? [];
   return (
     <li className={done ? "criterion criterion--done" : "criterion"}>
@@ -298,6 +309,14 @@ function Criterion({ criterion, claimed }: { criterion: CriterionView; claimed: 
           <span className="criterion__state">
             ({done ? "done" : criterion.state === "" ? "open" : criterion.state}){claimed ? " · ~claimed · derived (worker report, not a verdict)" : ""}
           </span>
+          {isLiveRun ? (
+            <span className="criterion__live">
+              {" "}· live-run{criterion.live_check ? ` (${criterion.live_check})` : ""}
+              {owed ? ` · owed on ${owed.landed_sha.slice(0, 7)} (${owed.live_state}, ${owed.mover})` : ""}
+              {latestLiveRun ? ` · ${latestLiveRun.live_run_id} (${latestLiveRun.result})` : ""}
+              {latestLiveRun?.log_path ? ` · log: ${latestLiveRun.log_path}` : ""}
+            </span>
+          ) : null}
         </div>
         {supersessions.length > 0 ? (
           <ul className="criterion__supersessions" aria-label={`Supersession history for ${criterion.criterion_id}`}>
@@ -639,11 +658,34 @@ export function ItemDetailPane({
               </p>
             ) : (
               <ul className="render-list">
-                {item.criteria.map((criterion) => (
-                  <Criterion key={criterion.criterion_id} criterion={criterion} claimed={!!item.progress?.some(claim => claim.criterion_id === criterion.criterion_id)} />
-                ))}
+                {item.criteria.map((criterion) => {
+                  const owed = item.owed_proofs?.find((o) => o.criterion_id === criterion.criterion_id);
+                  const latestLiveRun = criterion.live_check
+                    ? item.live_runs?.find((lr) => lr.check_id === criterion.live_check)
+                    : item.live_runs?.[0];
+                  return (
+                    <Criterion
+                      key={criterion.criterion_id}
+                      criterion={criterion}
+                      claimed={!!item.progress?.some((claim) => claim.criterion_id === criterion.criterion_id)}
+                      owed={owed}
+                      latestLiveRun={latestLiveRun}
+                    />
+                  );
+                })}
               </ul>
             )}
+            {item.live_proof_flags && item.live_proof_flags.length > 0 ? (
+              <div className="live-proof-flags" aria-label="Upstream live proof flags">
+                {item.live_proof_flags.map((flag: LiveProofFlag) => (
+                  <p key={`${flag.blocker_id}:${flag.criterion_id}:${flag.status}`} className="live-proof-flags__item">
+                    {flag.status === "failed"
+                      ? `Upstream live failed: ${flag.blocker_id} (${flag.criterion_id}${flag.live_check ? ` · ${flag.live_check}` : ""}${flag.landed_sha ? ` @ ${flag.landed_sha.slice(0, 7)}` : ""})`
+                      : `Upstream live proof owed: ${flag.blocker_id} (${flag.criterion_id}${flag.live_check ? ` · ${flag.live_check}` : ""}${flag.landed_sha ? ` @ ${flag.landed_sha.slice(0, 7)}` : ""})`}
+                  </p>
+                ))}
+              </div>
+            ) : null}
           </Section>
 
           <Section title="Verdicts">

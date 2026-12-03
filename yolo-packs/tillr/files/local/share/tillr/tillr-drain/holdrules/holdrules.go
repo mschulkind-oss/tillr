@@ -209,6 +209,8 @@ var Rules = map[string]Rule{
 	"conflict-exhausted":         {"ready", "queue", "the next pass"},
 	"pi-extensions-build-failed": {"waits on work", "roll", "the next extension or patch-branch landing, or tillr-run pi-build-agent-dir"},
 	"held behind release cutoff": {"parked", "queue", "the owner; clear or advance the release cutoff with tillr-drain release-mode --clear-cutoff"},
+	"live-proof-owed":            {"waits on work", "live", "the live runner or owner to record the owed live-run proof on the blocker"},
+	"upstream-live-failed":       {"waits on work", "land", "reopened blocker to land its fix and pass live proof"},
 }
 
 // For resolves a recorded reason to its rule. Drain appends detail to a few reasons
