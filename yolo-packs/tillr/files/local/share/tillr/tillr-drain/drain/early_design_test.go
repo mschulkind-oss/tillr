@@ -470,3 +470,29 @@ func TestItemFinalLandingFiltersIgnoreEarlyLandings(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A pre-rebased candidate or branch design answer cut has no worker session
+// file in its run directory; the early landing must not hold the item for it.
+func TestEarlyCutCandidateWithoutSessionIDIsNotIncomplete(t *testing.T) {
+	f, l, base := earlyQuestionFixture(t, "docs/design/item-a.md#spec")
+	runID := "run-early-nosession"
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffectOn(tx, dispatchStartedKind, "run", runID, pendingWork{
+			Decision: Decision{
+				ItemID:     "item-a",
+				LaneID:     "item-a",
+				Seat:       "build",
+				RunRequest: &run.Request{RunID: runID, ItemID: "item-a", LaneID: "item-a", Backend: "fixture"},
+			},
+			BaseSHA: base,
+		}, time.Now().UTC())
+	})
+	if err := os.MkdirAll(RunDir(f.root, runID), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := Candidate{ItemID: "item-a", LaneID: "item-a", RunID: runID, BaseSHA: base, HeadSHA: base, LandingKind: "early"}
+	s, err := l.captureWorkerSession(context.Background(), c)
+	if err != nil || s != nil {
+		t.Fatalf("captureWorkerSession(early) = %+v, %v; want nil, nil", s, err)
+	}
+}

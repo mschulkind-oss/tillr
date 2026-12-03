@@ -291,7 +291,9 @@ func (l *Loop) candidateRecordIncomplete(ctx context.Context, c Candidate, detai
 }
 
 func (l *Loop) captureSession(ctx context.Context, c Candidate, allowClassification bool) (*WorkerSession, error) {
-	if c.laneReleasedForReplay() || l.nonLanding {
+	// An early landing cuts a branch design answer or pre-rebased candidate; it has
+	// no worker session to resume, so a missing session file is not an incomplete record.
+	if c.laneReleasedForReplay() || l.nonLanding || c.LandingKind == "early" {
 		return nil, nil
 	}
 	writerID := c.RunID
