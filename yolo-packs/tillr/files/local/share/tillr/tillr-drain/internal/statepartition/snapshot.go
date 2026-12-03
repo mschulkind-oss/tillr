@@ -166,7 +166,7 @@ func ReadSnapshot(r Reader) (Snapshot, error) {
 		}
 	}
 	if have["node_runs"] {
-		if err := each(`SELECT item_id, attempt, run_id FROM node_runs WHERE outcome='running' ORDER BY item_id, attempt, node_id`, func(rows *sql.Rows) error {
+		if err := each(`SELECT item_id, attempt, run_id FROM node_runs WHERE outcome='running'`+attemptRunLive(have)+` ORDER BY item_id, attempt, node_id`, func(rows *sql.Rows) error {
 			var a Attempt
 			err := rows.Scan(&a.ItemID, &a.Attempt, &a.RunID)
 			s.Attempts = append(s.Attempts, a)
@@ -365,7 +365,7 @@ func ReadSnapshotForItems(r Reader, itemIDs []string) (Snapshot, error) {
 		}
 	}
 	if have["node_runs"] {
-		if err := each(`SELECT item_id, attempt, run_id FROM node_runs WHERE item_id IN (`+ph+`) AND outcome='running' ORDER BY item_id, attempt, node_id`, func(rows *sql.Rows) error {
+		if err := each(`SELECT item_id, attempt, run_id FROM node_runs WHERE item_id IN (`+ph+`) AND outcome='running'`+attemptRunLive(have)+` ORDER BY item_id, attempt, node_id`, func(rows *sql.Rows) error {
 			var a Attempt
 			err := rows.Scan(&a.ItemID, &a.Attempt, &a.RunID)
 			s.Attempts = append(s.Attempts, a)
@@ -496,4 +496,14 @@ func ReadSnapshotForItems(r Reader, itemIDs []string) (Snapshot, error) {
 		}
 	}
 	return s, nil
+}
+
+// attemptRunLive narrows a node_runs scan to attempts whose run is not known to have
+// finished. A settle failure can leave the row `running` after its run exited; counting
+// it would partition the item active and refuse clear-fault and retry for good.
+func attemptRunLive(have map[string]bool) string {
+	if !have["runs"] {
+		return ""
+	}
+	return " AND NOT EXISTS (SELECT 1 FROM runs WHERE runs.run_id = node_runs.run_id AND runs.state <> 'running')"
 }

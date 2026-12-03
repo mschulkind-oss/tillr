@@ -393,3 +393,31 @@ func TestEvaluateAndRecordEmitsStructuredEventAndClearsWithoutMutation(t *testin
 		t.Fatalf("reconciliation event count after clear = %d, want 2", count)
 	}
 }
+
+// An attempt row left `running` after its run exited (a settle failure never closed it)
+// is not a live attempt: the item must not be partitioned active, or clear-fault and
+// retry refuse it forever.
+func TestExitedRunWithUnclosedAttemptIsNotActive(t *testing.T) {
+	t.Parallel()
+	path := newStore(t,
+		item("stuck", "in-queue"), run("nr-stuck1", "stuck", "l1", "exited"), attempt("stuck", "1"),
+		item("live", "in-queue"), run("nr-live1", "live", "l2", "running"), attempt("live", "1"),
+	)
+	read(t, path, func(r *store.Reader) {
+		for name, snap := range map[string]func() (Partition, error){
+			"full":   func() (Partition, error) { return PartitionSnapshot(r) },
+			"scoped": func() (Partition, error) { return PartitionSnapshotForItems(r, []string{"stuck", "live"}) },
+		} {
+			p, err := snap()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := p.Of("stuck"); got == BucketActive {
+				t.Errorf("%s: stuck item bucket = %q, want not active", name, got)
+			}
+			if got := p.Of("live"); got != BucketActive {
+				t.Errorf("%s: live item bucket = %q, want active", name, got)
+			}
+		}
+	})
+}

@@ -136,3 +136,21 @@ func TestADesignRetryOfAnUnsettledDesignRunIsTheLoops(t *testing.T) {
 		t.Fatalf("the refused retry moved the conflict: %+v", c)
 	}
 }
+
+// An exited design run whose settlement already failed (a settle-failed fault names it)
+// is not the loop's to move: waiting on the settlement is a catch-22, so a retry raises the
+// conflict again for a fresh design run.
+func TestADesignRetryOfASettleFailedDesignRunRaisesTheConflict(t *testing.T) {
+	f, l := designConflictFixture(t)
+	design := endDesignRun(t, f, l, RefusalGate)
+	if err := l.holdItemFault(context.Background(), Candidate{ItemID: "item-a", RunID: design}, ReasonSettleFailed, "landed conflict answer does not declare item"); err != nil {
+		t.Fatal(err)
+	}
+	retry, err := retryDesignRun(t, f, l, design)
+	if err != nil {
+		t.Fatalf("a settle-failed design run was refused: %v", err)
+	}
+	if c, _ := conflictOf(t, f, "item-a"); c.Status != "raised" || retry.SupersedesRunID != design {
+		t.Fatalf("the conflict was not raised again: %+v / %+v", c, retry)
+	}
+}
