@@ -547,6 +547,141 @@ git commit -qm "edit src/x.txt"
 	_ = gateWhenUnitDeclared
 }
 
+// D-GP18 (second slice): when a gate refusal has both failing checks no longer declared
+// at the trunk tip and failing checks still declared at the tip, the refusal names the
+// two groups apart (labeling the still-declared checks as "still declared at the trunk
+// tip and this change's to fix"), rebases the lane onto the tip via moveLaneOntoTip
+// when clean (or stays on base on conflict), and files no fixer for the removed checks.
+func TestGateRefusalMixedTipChecks(t *testing.T) {
+	const mixedFailingGateBody = `dir=$(dirname "$TILLR_GATE_SPANS_OUT")
+mkdir -p "$dir"
+printf '%s\n' '{"record_version":1,"kind":"gate.verdict","id":"verdict-1","producer":{"system":"tillr","utility":"gate","version":"0.1.0"},"created_at":"2026-11-13T06:21:56Z","payload":{"plan_id":"plan-1","registry_digest":"d1","base_sha":"b1","tree_sha":"t1","result":"fail","checks":[{"check_id":"unit","result":"fail","duration_ms":1,"log_ref":""},{"check_id":"lint","result":"fail","duration_ms":1,"log_ref":""}]}}' > "$dir/gate.verdict.json"
+printf '%s\n' '{"record_version":1,"kind":"gate.plan","id":"plan-1","producer":{"system":"tillr","utility":"gate","version":"0.1.0"},"created_at":"2026-11-13T06:21:56Z","payload":{"plan_id":"plan-1","base_sha":"b1","tree_sha":"t1","registry_digest":"d1","checks":[{"check_id":"unit","kind":"unit","label":"the unit suite","reads":["src/"],"writes":[]},{"check_id":"lint","kind":"lint","label":"the lint suite","reads":["candidate.txt"],"writes":[]}],"in_process":[]}}' > "$dir/gate.plan.json"
+exit 1
+`
+	t.Run("clean_rebase_onto_tip", func(t *testing.T) {
+		f := newLoopFixture(t, stub(t, "adapter", committingAdapter)).withSeats()
+		fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
+		if err := os.MkdirAll(filepath.Join(f.root, "tools", "gate", "checks"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(f.root, "tools", "gate", "checks", "unit.json"), `{"id":"unit","kind":"unit"}`)
+		writeFile(t, filepath.Join(f.root, "tools", "gate", "checks", "lint.json"), `{"id":"lint","kind":"lint"}`)
+		git(t, f.root, "add", "tools/gate/checks/unit.json", "tools/gate/checks/lint.json")
+		git(t, f.root, "commit", "-qm", "declare unit and lint checks")
+		base := git(t, f.root, "rev-parse", "main")
+
+		git(t, f.root, "rm", "-q", "tools/gate/checks/unit.json")
+		git(t, f.root, "commit", "-qm", "remove unit check")
+		tip := git(t, f.root, "rev-parse", "main")
+
+		git(t, f.root, "update-ref", "refs/heads/main", base)
+		gateWithTrunkMove := `if [ -f tools/gate/checks/unit.json ]; then
+  git -C "` + f.root + `" update-ref refs/heads/main "` + tip + `"
+` + mixedFailingGateBody + `fi
+exit 0
+`
+		steps := &trunkSteps{
+			ProcessSteps: f.steps(t, stub(t, "gate", gateWithTrunkMove), always(t, "land", 0), always(t, "verdict", 0)),
+			replays:      map[string]drain.ReplayOutcome{},
+		}
+		var report strings.Builder
+		if _, err := runTrunkLoop(t, f, steps, &report); err != nil {
+			t.Fatalf("the loop failed: %v\n%s", err, report.String())
+		}
+		for _, sha := range []string{base, tip} {
+			if itemExists(t, f.store, drain.TrunkFixerID(sha)) {
+				t.Fatalf("a fixer was filed for %s", sha)
+			}
+		}
+		if replayCalls, _ := steps.calls(); len(replayCalls) != 0 {
+			t.Fatalf("unexpected base replays when mixed refusal handled undeclared check: %v", replayCalls)
+		}
+		refusal := refusalOf(t, f.store, drain.RefusalGate)
+		if refusal == nil {
+			t.Fatalf("no gate refusal was recorded: %v\n%s", kinds(eventsOf(t, f.store)), report.String())
+		}
+		detail, _ := refusal["detail"].(string)
+		wantCause := "Check `unit` failed on this candidate's tree, but the trunk tip " + tip[:12] + " no longer declares it. This run started from " + base[:12] + ", the last proved commit at the time, and the trunk has removed the check since. This is not a defect in the change."
+		if !strings.HasPrefix(detail, wantCause) {
+			t.Fatalf("refusal detail does not lead with D-GP18 cause for undeclared check:\ngot:  %q\nwant prefix: %q", detail, wantCause)
+		}
+		wantStill := "Check `lint` is still declared at the trunk tip and this change's to fix."
+		if !strings.Contains(detail, wantStill) {
+			t.Fatalf("refusal detail missing still-declared group %q:\n%s", wantStill, detail)
+		}
+		wantContinue := "The loop rebased this lane's commits onto " + tip[:12] + ", so the lane's base is now " + tip[:12] + ". Continue on the latest trunk."
+		if !strings.Contains(detail, wantContinue) {
+			t.Fatalf("refusal detail missing tip-rebase continuation %q:\n%s", wantContinue, detail)
+		}
+		if !strings.Contains(detail, "failing checks: lint, unit") {
+			t.Fatalf("refusal detail missing check output evidence:\n%s", detail)
+		}
+		session, _ := refusal["worker_session"].(map[string]any)
+		if session == nil || session["base_sha"] != tip {
+			t.Fatalf("worker_session.base_sha = %v, want %s", session, tip)
+		}
+	})
+
+	t.Run("rebase_conflict_stays_on_base", func(t *testing.T) {
+		f := newLoopFixture(t, stub(t, "adapter", committingAdapter)).withSeats()
+		fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
+		if err := os.MkdirAll(filepath.Join(f.root, "tools", "gate", "checks"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(f.root, "tools", "gate", "checks", "unit.json"), `{"id":"unit","kind":"unit"}`)
+		writeFile(t, filepath.Join(f.root, "tools", "gate", "checks", "lint.json"), `{"id":"lint","kind":"lint"}`)
+		writeFile(t, filepath.Join(f.root, "candidate.txt"), "base\n")
+		git(t, f.root, "add", "tools/gate/checks/unit.json", "tools/gate/checks/lint.json", "candidate.txt")
+		git(t, f.root, "commit", "-qm", "base with unit, lint, candidate.txt")
+		base := git(t, f.root, "rev-parse", "main")
+
+		git(t, f.root, "rm", "-q", "tools/gate/checks/unit.json")
+		writeFile(t, filepath.Join(f.root, "candidate.txt"), "trunk edit\n")
+		git(t, f.root, "add", "candidate.txt")
+		git(t, f.root, "commit", "-qm", "remove unit and edit candidate.txt")
+		tip := git(t, f.root, "rev-parse", "main")
+
+		git(t, f.root, "update-ref", "refs/heads/main", base)
+		gateWithTrunkMove := `git -C "` + f.root + `" update-ref refs/heads/main "` + tip + `"
+` + mixedFailingGateBody
+		steps := &trunkSteps{
+			ProcessSteps: f.steps(t, stub(t, "gate", gateWithTrunkMove), always(t, "land", 0), always(t, "verdict", 0)),
+			replays:      map[string]drain.ReplayOutcome{},
+		}
+		var report strings.Builder
+		if _, err := runTrunkLoop(t, f, steps, &report); err != nil {
+			t.Fatalf("the loop failed: %v\n%s", err, report.String())
+		}
+		for _, sha := range []string{base, tip} {
+			if itemExists(t, f.store, drain.TrunkFixerID(sha)) {
+				t.Fatalf("a fixer was filed for %s", sha)
+			}
+		}
+		refusal := refusalOf(t, f.store, drain.RefusalGate)
+		if refusal == nil {
+			t.Fatalf("no gate refusal was recorded: %v\n%s", kinds(eventsOf(t, f.store)), report.String())
+		}
+		detail, _ := refusal["detail"].(string)
+		wantCause := "Check `unit` failed on this candidate's tree, but the trunk tip " + tip[:12] + " no longer declares it. This run started from " + base[:12] + ", the last proved commit at the time, and the trunk has removed the check since. This is not a defect in the change."
+		if !strings.HasPrefix(detail, wantCause) {
+			t.Fatalf("refusal detail does not lead with D-GP18 cause:\ngot:  %q\nwant prefix: %q", detail, wantCause)
+		}
+		wantStill := "Check `lint` is still declared at the trunk tip and this change's to fix."
+		if !strings.Contains(detail, wantStill) {
+			t.Fatalf("refusal detail missing still-declared group %q:\n%s", wantStill, detail)
+		}
+		wantConflict := "The loop could not rebase this lane onto " + tip[:12] + " without a conflict, so the lane stays on " + base[:12] + "."
+		if !strings.Contains(detail, wantConflict) {
+			t.Fatalf("refusal detail missing rebase conflict note %q:\n%s", wantConflict, detail)
+		}
+		session, _ := refusal["worker_session"].(map[string]any)
+		if session == nil || session["base_sha"] != base {
+			t.Fatalf("worker_session.base_sha = %v, want %s (lane should stay on base)", session, base)
+		}
+	})
+}
+
 func replayCallsLen(steps *trunkSteps) []string {
 	base, _ := steps.calls()
 	return base

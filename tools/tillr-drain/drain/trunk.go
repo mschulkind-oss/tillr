@@ -1007,18 +1007,29 @@ func repairedAtTipReleasedDetail(checks []string, base, tip string) string {
 	return fmt.Sprintf("Checks %s are red on this run's base %s but pass on the trunk tip %s: the trunk is repaired at %s. Take in the latest trunk and continue. The lane was released while checking the trunk, so the next run starts from the latest trunk.", strings.Join(checks, ", "), shortSHA(base), shortSHA(tip), shortSHA(tip))
 }
 
+func formatCheckList(checks []string) string {
+	quoted := make([]string, len(checks))
+	for i, c := range checks {
+		quoted[i] = "`" + c + "`"
+	}
+	return strings.Join(quoted, ", ")
+}
+
 // undeclaredAtTipDetail formats the D-GP18 refusal opening and tip-rebase continuation
-// when every failing check of a gate refusal is no longer declared on the trunk tip.
-func undeclaredAtTipDetail(checks []string, base, tip, moved string) string {
+// when some or all failing checks of a gate refusal are no longer declared on the trunk tip.
+func undeclaredAtTipDetail(undeclared, stillDeclared []string, base, tip, moved string) string {
 	var cause string
-	if len(checks) == 1 {
-		cause = fmt.Sprintf("Check `%s` failed on this candidate's tree, but the trunk tip %s no longer declares it. This run started from %s, the last proved commit at the time, and the trunk has removed the check since. This is not a defect in the change.", checks[0], shortSHA(tip), shortSHA(base))
+	if len(undeclared) == 1 {
+		cause = fmt.Sprintf("Check `%s` failed on this candidate's tree, but the trunk tip %s no longer declares it. This run started from %s, the last proved commit at the time, and the trunk has removed the check since. This is not a defect in the change.", undeclared[0], shortSHA(tip), shortSHA(base))
 	} else {
-		quoted := make([]string, len(checks))
-		for i, c := range checks {
-			quoted[i] = "`" + c + "`"
+		cause = fmt.Sprintf("Checks %s failed on this candidate's tree, but the trunk tip %s no longer declares them. This run started from %s, the last proved commit at the time, and the trunk has removed those checks since. This is not a defect in the change.", formatCheckList(undeclared), shortSHA(tip), shortSHA(base))
+	}
+	if len(stillDeclared) > 0 {
+		if len(stillDeclared) == 1 {
+			cause += fmt.Sprintf(" Check `%s` is still declared at the trunk tip and this change's to fix.", stillDeclared[0])
+		} else {
+			cause += fmt.Sprintf(" Checks %s are still declared at the trunk tip and this change's to fix.", formatCheckList(stillDeclared))
 		}
-		cause = fmt.Sprintf("Checks %s failed on this candidate's tree, but the trunk tip %s no longer declares them. This run started from %s, the last proved commit at the time, and the trunk has removed those checks since. This is not a defect in the change.", strings.Join(quoted, ", "), shortSHA(tip), shortSHA(base))
 	}
 	if moved != "" {
 		return cause + fmt.Sprintf(" The loop rebased this lane's commits onto %s, so the lane's base is now %s. Continue on the latest trunk.", shortSHA(tip), shortSHA(tip))
@@ -1072,12 +1083,13 @@ func readDeclaredChecksAtCommit(ctx context.Context, root, rev, checksDir string
 	return ids, true
 }
 
-// handleUndeclaredAtTipGateRefusal implements the first slice of D-GP18: when every
-// failing check of a gate refusal was declared on the candidate's base and is absent from
+// handleUndeclaredAtTipGateRefusal implements D-GP18: when one or more failing checks
+// of a gate refusal were declared on the candidate's base and are absent from
 // tools/gate/checks/ on the trunk tip (with tip != base and a readable tip declaration
 // directory), it rebases the lane onto the tip via moveLaneOntoTip, attaches the D-GP18
-// cause and continuation detail, and files no fixer and no hold. Doubt keeps the ordinary
-// refusal.
+// cause (naming any still-declared checks apart as this change's to fix) and
+// continuation detail, and files no fixer for the removed checks. Doubt keeps the
+// ordinary refusal.
 func (l *Loop) handleUndeclaredAtTipGateRefusal(ctx context.Context, candidate *Candidate, gate GateOutcome) (bool, error) {
 	if l.cfg.Root == "" || candidate.BaseRef != "" || IsRemoteSyncItem(candidate.ItemID) || IsTrunkFixer(candidate.ItemID) || gate.Outcome != GateFailed || len(gate.FailingChecks) == 0 {
 		return false, nil
@@ -1108,10 +1120,19 @@ func (l *Loop) handleUndeclaredAtTipGateRefusal(ctx context.Context, candidate *
 	if !baseOK {
 		return false, nil
 	}
+	var undeclared, stillDeclared []string
 	for _, id := range gate.FailingChecks {
-		if id == "" || !baseChecks[id] || tipChecks[id] {
+		if id == "" {
 			return false, nil
 		}
+		if baseChecks[id] && !tipChecks[id] {
+			undeclared = append(undeclared, id)
+		} else {
+			stillDeclared = append(stillDeclared, id)
+		}
+	}
+	if len(undeclared) == 0 {
+		return false, nil
 	}
 	from := candidate.WorkerHeadSHA
 	if from == "" {
@@ -1121,12 +1142,16 @@ func (l *Loop) handleUndeclaredAtTipGateRefusal(ctx context.Context, candidate *
 	if err != nil {
 		return false, err
 	}
-	detail := undeclaredAtTipDetail(gate.FailingChecks, base, tip, moved)
+	detail := undeclaredAtTipDetail(undeclared, stillDeclared, base, tip, moved)
 	if moved != "" {
 		candidate.BaseSHA, candidate.HeadSHA, candidate.WorkerHeadSHA = tip, moved, moved
 	}
 	candidate.RefusalDetail = strings.TrimSpace(candidate.RefusalDetail + " " + detail)
-	l.reportf("loop: %s's failing gate checks (%s) are no longer declared at %s, so no fixer is filed\n", candidate.ItemID, strings.Join(gate.FailingChecks, ", "), shortSHA(tip))
+	if len(stillDeclared) == 0 {
+		l.reportf("loop: %s's failing gate checks (%s) are no longer declared at %s, so no fixer is filed\n", candidate.ItemID, strings.Join(undeclared, ", "), shortSHA(tip))
+	} else {
+		l.reportf("loop: %s's failing gate checks (%s) are no longer declared at %s (still declared: %s), so no fixer is filed for the removed checks\n", candidate.ItemID, strings.Join(undeclared, ", "), shortSHA(tip), strings.Join(stillDeclared, ", "))
+	}
 	return true, nil
 }
 
