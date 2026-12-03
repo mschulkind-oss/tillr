@@ -228,9 +228,9 @@ Third by rule 2: each of these is a place where a red check costs more than the 
 14. [Skipping test work whose result is proved unchanged](../design/gate-test-caching.md):
     after gate test capacity and ahead of per-test flaky judgment because its content-keyed input
     digests and read sandboxing are the substrate that cross-commit test skipping and flaky-test
-    fingerprinting build on. Foundation tasks `gc1`–`gc3` are built on `main`; tasks `gc4`–`gc7`
-    in the [companion plan](../design/gate-test-caching-plan.md) wait on zero open questions after
-    [`OQ-GC1`](../design/gate-test-caching.md#OQ-GC1)–[`OQ-GC5`](../design/gate-test-caching.md#OQ-GC5)
+    fingerprinting build on. Tasks `gc1`–`gc4` and `gc7` are built on `main`; remaining tasks
+    `gc5`–`gc6` in the [companion plan](../design/gate-test-caching-plan.md) wait on zero open
+    questions after [`OQ-GC1`](../design/gate-test-caching.md#OQ-GC1)–[`OQ-GC5`](../design/gate-test-caching.md#OQ-GC5)
     settled on Option A under the open-question gate.
 
 15. [Detached trunk proofs across a loop restart](../reference/tillr-restart.md#detached-trunk-proofs-across-a-loop-restart):

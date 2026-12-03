@@ -2,11 +2,11 @@
 title: "Skip test work whose result is proved unchanged — implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-02
+updated: 2026-12-03
 planning-actions: none
 depends-on:
   - gate-test-caching.md
-summary: "Seven-task implementation plan for gate-test-caching.md: foundation tasks gc1–gc3 are built on main (82a8a26e, fd76cf16, ae8a995e), and tasks gc4–gc7 wait on zero open questions after OQ-GC1 through OQ-GC5 settled on Option A (Linux Landlock read/TCP enforcement, native shared content-keyed verdict store reused across gates/proofs/replays with no wall-clock expiry and drain kept after-merge, single-compile 20–30 s duration-targeted shard checkpointing, and opportunistic loop-free leaf package carving)."
+summary: "Seven-task implementation plan for gate-test-caching.md: tasks gc1–gc4 and gc7 are built on main (82a8a26e, fd76cf16, ae8a995e, 17531fad, 320ae483), and remaining tasks gc5–gc6 wait on zero open questions after OQ-GC1 through OQ-GC5 settled on Option A (Linux Landlock read/TCP enforcement, native shared content-keyed verdict store reused across gates/proofs/replays with no wall-clock expiry and drain kept after-merge, single-compile 20–30 s duration-targeted shard checkpointing, and opportunistic loop-free leaf package carving)."
 vantage:
   status-chip: true
 ---
@@ -14,12 +14,12 @@ vantage:
 # Skip test work whose result is proved unchanged — implementation plan
 
 **Design:** [`gate-test-caching.md`](./gate-test-caching.md)
-**Design stamped at:** `af8fc5fadc20206bd124d480e6d4699fecd611bb`
-**Tree surveyed at:** `cabd5b46dbdd` (2026-12-02)
+**Design stamped at:** `e15518b003fe5997f349ad9a3ec058bfd86d483a`
+**Tree surveyed at:** `569db3c8` (2026-12-03)
 
 **Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut, item identifier, seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-GC1`](./gate-test-caching.md#D-GC1)–[`D-GC6`](./gate-test-caching.md#D-GC6) plus [`OQ-GC1`](./gate-test-caching.md#OQ-GC1)–[`OQ-GC5`](./gate-test-caching.md#OQ-GC5) pruned as Option A under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents)) translating [`gate-test-caching.md`](./gate-test-caching.md). Only [`R-GC1`](./gate-test-caching.md#R-GC1) is an owner ruling; zero open questions remain in [`gate-test-caching.md` §7](./gate-test-caching.md#7-build-slices-and-decision-ledger).
 
-Under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) ([per-step question holds](./tillr-per-step-question-holds.md)), **Tasks `gc1` through `gc3` are built on `main`** (`82a8a26e`, `fd76cf16`, `ae8a995e`, alongside same-item Go package verdict reuse in `d41e0ecc`): they closed live cross-module and child-build edge omissions, moved all `14` Go module checks onto `shards --cache` + `disabled-tests.json` `-skip` + cache-hit telemetry, and hardened `ComputePackageVerdictDigest` `v2` and user-space child-environment scrubbing (`tools/tillr-gate/internal/userenv/userenv.go`) while keeping cross-worktree verdict skipping off pending `gc4`–`gc5`. **Tasks `gc4` through `gc7` wait on zero open questions (`Waits on questions: none`)** and are dispatchable per their `After:` edges under the settled Option A choices in [`gate-test-caching.md` §7](./gate-test-caching.md#7-build-slices-and-decision-ledger). Every task touching [`tools/tillr-gate`](../../tools/tillr-gate/) or [`tools/gate`](../../tools/gate/) obeys the pre-merge gate fence ([`I3`](../reference/gate.md#I3), [`D-GR32`](../reference/gate.md#D-GR32), [`D-GR50`](../reference/gate.md#D-GR50)), and every task touching `tools/tillr*` runs `just format` and `just pack-sync` in the same commit.
+Under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) ([per-step question holds](./tillr-per-step-question-holds.md)), **Tasks `gc1` through `gc4` and `gc7` are built on `main`** (`82a8a26e`, `fd76cf16`, `ae8a995e`, `17531fad`, `320ae483`, alongside same-item Go package verdict reuse in `d41e0ecc`): they closed live cross-module and child-build edge omissions, moved all `14` Go module checks onto `shards --cache` + `disabled-tests.json` `-skip` + cache-hit telemetry, hardened `ComputePackageVerdictDigest` `v2` and user-space child-environment scrubbing (`tools/tillr-gate/internal/userenv/userenv.go`), added Linux Landlock read/TCP boundary enforcement (`tools/tillr-gate/internal/landlock/`, `tillr-gate landlock-exec`, `--landlock`), and carved loop-free leaf subpackages in `tools/tillr-view` and `tools/tillr-drain` with parent import/build isolation tests, while keeping cross-worktree verdict skipping off pending `gc5`–`gc6`. **Remaining Tasks `gc5` and `gc6` wait on zero open questions (`Waits on questions: none`)** and are dispatchable per their `After:` edges under the settled Option A choices in [`gate-test-caching.md` §7](./gate-test-caching.md#7-build-slices-and-decision-ledger). Every task touching [`tools/tillr-gate`](../../tools/tillr-gate/) or [`tools/gate`](../../tools/gate/) obeys the pre-merge gate fence ([`I3`](../reference/gate.md#I3), [`D-GR32`](../reference/gate.md#D-GR32), [`D-GR50`](../reference/gate.md#D-GR50)), and every task touching `tools/tillr*` runs `just format` and `just pack-sync` in the same commit.
 
 ## Tasks
 
