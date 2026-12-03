@@ -15,6 +15,7 @@ import (
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
+	"github.com/mschulkind-oss/tillr/testbudgets"
 )
 
 // selectHeavyDeclarations selects the full heavy tree set even on an empty diff.
@@ -224,11 +225,20 @@ func checksFace(args []string) int {
 			fmt.Fprintln(os.Stderr, "tillr-gate checks: --only requires --heavy-tree or --live")
 			return record.ExitUsage
 		}
+		var policy testbudgets.Policy
+		if *fastTree && !*offer {
+			var perr error
+			policy, _, perr = ReadTestBudgetsPolicy(*root)
+			if perr != nil {
+				fmt.Fprintln(os.Stderr, "tillr-gate checks: could not judge:", perr)
+				return record.ExitExternal
+			}
+		}
 		changes := registry.Declarations[:0]
 		for _, check := range registry.Declarations {
 			include := check.Scope == "change" || *fastTree && check.Scope == "tree" && check.Tier == "fast"
 			laneGateSelected := false
-			if !include && *fastTree && !*offer && len(check.LaneGateSelects) > 0 {
+			if !include && *fastTree && !*offer && len(check.LaneGateSelects) > 0 && !checkExceedsPreGateBudget(policy, check.ID) {
 				selected, err := selectedPaths(check.LaneGateSelects, change.ChangedPaths, *root)
 				if err != nil {
 					fmt.Fprintln(os.Stderr, "tillr-gate checks: could not judge:", err)

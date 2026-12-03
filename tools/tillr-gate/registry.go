@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr/testbudgets"
 )
 
 // Registry is the check registry as data: the check *declarations* the gate can plan, and
@@ -177,10 +179,21 @@ type Check struct {
 // compute the same argv. `root` is the worktree the change is against, which a pattern that
 // requires a file to still exist reads.
 func (r *Registry) Plan(changed []string, root string) ([]Check, error) {
+	var policy testbudgets.Policy
+	if root != "" {
+		var err error
+		policy, _, err = ReadTestBudgetsPolicy(root)
+		if err != nil {
+			return nil, err
+		}
+	}
 	checks := make([]Check, 0, len(r.Declarations))
 	for _, decl := range r.Declarations {
 		selects := decl.Selects
 		if len(decl.LaneGateSelects) > 0 && decl.Forced == "" {
+			if checkExceedsPreGateBudget(policy, decl.ID) {
+				continue
+			}
 			selects = decl.LaneGateSelects
 		}
 		selected, err := selectedPaths(selects, changed, root)

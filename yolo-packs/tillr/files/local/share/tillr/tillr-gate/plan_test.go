@@ -426,12 +426,16 @@ func TestModuleSuiteSelectionInLaneGatePlan(t *testing.T) {
 		return got
 	}
 
-	// Every Go module under tools/tillr* must select its own whole suite and not an unrelated module's.
+	// Every Go module under tools/tillr* whose cpu_budget_ms <= pre_gate_budget_ms must select
+	// its own whole suite and not an unrelated module's; over-budget suites (such as
+	// go-test-tillr-drain at 4500000ms > pre_gate_budget_ms=120000ms) must be excluded from
+	// pre-merge lane gate plans.
 	entries, err := os.ReadDir(filepath.Join(repoRoot, "tools"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	checkedModules := 0
+	excludedOverBudget := 0
 	for _, entry := range entries {
 		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "tillr") {
 			continue
@@ -442,12 +446,17 @@ func TestModuleSuiteSelectionInLaneGatePlan(t *testing.T) {
 		}
 		checkedModules++
 		wantID := "go-test-" + entry.Name()
-		otherID := "go-test-tillr-drain"
+		otherID := "go-test-tillr-cli"
 		if wantID == otherID {
-			otherID = "go-test-tillr-cli"
+			otherID = "go-test-tillr-gate"
 		}
 		got := planFor("tools/" + entry.Name() + "/main.go")
-		if !got[wantID] {
+		if wantID == "go-test-tillr-drain" {
+			excludedOverBudget++
+			if got[wantID] {
+				t.Errorf("changing tools/%s/main.go unexpectedly included over-budget %s in lane gate plan", entry.Name(), wantID)
+			}
+		} else if !got[wantID] {
 			t.Errorf("changing tools/%s/main.go did not include %s in lane gate plan", entry.Name(), wantID)
 		}
 		if got[otherID] {
@@ -456,6 +465,9 @@ func TestModuleSuiteSelectionInLaneGatePlan(t *testing.T) {
 	}
 	if checkedModules == 0 {
 		t.Fatal("found no Go modules under tools/tillr*")
+	}
+	if excludedOverBudget == 0 {
+		t.Fatal("expected go-test-tillr-drain to be checked as over-budget")
 	}
 
 	// Changing tools/gate/ includes the gate's self-tests without adding tools/tillr* module suites.
@@ -622,6 +634,56 @@ func TestGatePlanChecksFaceIncludesModuleSuiteAndKeepsShortGate(t *testing.T) {
 	}
 	if _, ok := got["go-test-tillr-sample"]; ok {
 		t.Fatalf("gate change unexpectedly included go-test-tillr-sample: %v", got)
+	}
+
+	// 4. With pre_gate_budget_ms configured, over-budget lane_gate_selects checks are excluded
+	// from --fast-tree while under-budget checks remain included and --heavy-tree still runs all heavy checks.
+	writeFile("config/tillr/gate-policy.json", `{
+  "test_budgets": {
+    "pre_gate_budget_ms": 120000,
+    "checks": {
+      "go-test-tillr-sample": { "cpu_budget_ms": 30000 },
+      "go-test-gate": { "cpu_budget_ms": 4500000 }
+    }
+  }
+}`)
+	git("add", "config/tillr/gate-policy.json")
+	git("commit", "-qm", "add gate-policy")
+
+	writeFile("tools/gate/check.go", "package main\nfunc g2() {}\n")
+	git("commit", "-qam", "over-budget gate change")
+	got = runChecks("HEAD^", "--fast-tree")
+	if _, ok := got["go-test-gate"]; ok {
+		t.Fatalf("over-budget go-test-gate unexpectedly included in --fast-tree: %v", got)
+	}
+	heavyCode, heavyOut := run(t, "checks", "--heavy-tree", "--only", "go-test-gate", "--base", "HEAD^", "--head", "HEAD", "--worktree", root, "--checks", "checks", "--logs", scratch(t, "logs"))
+	if heavyCode != 0 {
+		t.Fatalf("checks --heavy-tree --only go-test-gate exited %d: %s", heavyCode, heavyOut)
+	}
+	var heavyVerdict struct {
+		Payload struct {
+			Checks []struct {
+				CheckID string `json:"check_id"`
+				Result  string `json:"result"`
+			} `json:"checks"`
+		} `json:"payload"`
+	}
+	if err := json.Unmarshal(heavyOut, &heavyVerdict); err != nil {
+		t.Fatalf("decode heavy verdict: %v\n%s", err, heavyOut)
+	}
+	heavyGot := map[string]string{}
+	for _, c := range heavyVerdict.Payload.Checks {
+		heavyGot[c.CheckID] = c.Result
+	}
+	if heavyGot["go-test-gate"] != "pass" {
+		t.Fatalf("over-budget go-test-gate = %q in --heavy-tree, want pass (%v)", heavyGot["go-test-gate"], heavyGot)
+	}
+
+	writeFile("tools/tillr-sample/main.go", "package main\nfunc f2() {}\n")
+	git("commit", "-qam", "under-budget sample change")
+	got = runChecks("HEAD^", "--fast-tree")
+	if got["go-test-tillr-sample"] != "pass" {
+		t.Fatalf("under-budget go-test-tillr-sample = %q in --fast-tree, want pass (%v)", got["go-test-tillr-sample"], got)
 	}
 }
 

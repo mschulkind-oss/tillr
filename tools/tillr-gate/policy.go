@@ -13,3 +13,11 @@ func ReadTestBudgetsPolicy(root string) (testbudgets.Policy, bool, error) {
 func ReadHeavyCadencePolicy(root string) (testbudgets.HeavyCadencePolicy, bool, error) {
 	return testbudgets.ReadHeavyCadenceRepo(root)
 }
+
+func checkExceedsPreGateBudget(policy testbudgets.Policy, checkID string) bool {
+	if policy.PreGateBudgetMS == nil {
+		return false
+	}
+	budget := policy.ResolveCheck(checkID)
+	return budget.CPUBudgetMS != nil && policy.PackageExceedsPreGateBudget(*budget.CPUBudgetMS)
+}
