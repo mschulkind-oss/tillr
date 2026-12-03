@@ -14,7 +14,7 @@ vantage:
 # Two item kinds in one charter, recorded decision moves, and hook handoffs to the owner — implementation plan
 
 **Design:** [`tillr-charter-kinds-moves-and-owner-handoff.md`](./tillr-charter-kinds-moves-and-owner-handoff.md)
-**Design stamped at:** `fbb3389414877f6558dbe7bdd3f9e617a4f21bb1`
+**Design stamped at:** `2001f83f22235cd4e6451067eab9817dade7a2d8`
 
 **Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`ck1` through `ck5`), item identifier, seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`OQ-CK1`](./tillr-charter-kinds-moves-and-owner-handoff.md#OQ-CK1)–[`OQ-CK3`](./tillr-charter-kinds-moves-and-owner-handoff.md#OQ-CK3) and [`D-CK1`](./tillr-charter-kinds-moves-and-owner-handoff.md#D-CK1)–[`D-CK6`](./tillr-charter-kinds-moves-and-owner-handoff.md#D-CK6)) translating [`tillr-charter-kinds-moves-and-owner-handoff.md`](./tillr-charter-kinds-moves-and-owner-handoff.md). Inherited owner rulings live in [§2 of the parent design](./tillr-charter-kinds-moves-and-owner-handoff.md#2-governing-rulings-and-invariants); [`OQ-CK1`](./tillr-charter-kinds-moves-and-owner-handoff.md#OQ-CK1), [`OQ-CK2`](./tillr-charter-kinds-moves-and-owner-handoff.md#OQ-CK2), and [`OQ-CK3`](./tillr-charter-kinds-moves-and-owner-handoff.md#OQ-CK3) were pruned on 2026-12-02 under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) as Option A designer's decisions in the [Decision Ledger of the parent design](./tillr-charter-kinds-moves-and-owner-handoff.md#decision-ledger).
 
