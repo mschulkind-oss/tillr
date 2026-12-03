@@ -572,12 +572,11 @@ Seventh because it lowers the cost of every run and stops nothing when it is mis
 Eighth: these report what sections 3 and 4 repair.
 
 - [Preventing alert fatigue in `tillr-watch`: episode deduplication, fix-linked quiet periods, and resolved-history wake suppression](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md):
-  prioritized at the front of section 8 per the owner's 2026-12-01 direction. Slices `B1` (episode
-  deduplication) and `B3` (resolved-history wake suppression and coalesced reminder batching) wait
-  on no open question; slice `B2` (item-linked quiet periods) waits on
-  [`OQ-TWAF1`](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md#OQ-TWAF1), and archival
-  in slice `B4` waits on
-  [`OQ-TWAF2`](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md#OQ-TWAF2).
+  prioritized at the front of section 8 per the owner's 2026-12-01 direction. Both open questions
+  ([`OQ-TWAF1`](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md#OQ-TWAF1) and
+  [`OQ-TWAF2`](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md#OQ-TWAF2)) are settled;
+  slice `B1` (episode deduplication) is built (`69e749ef`), and slices `B2` through `B4` are
+  unblocked in the companion build plan.
 
 63. [The alert triage seat](../design/tillr-alert-triage-seat.md): triage runs in a seat inside
     tillr on top of [the alert workflow](../reference/tillr-watch-alert-workflow.md).

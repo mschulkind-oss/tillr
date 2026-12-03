@@ -10,14 +10,14 @@ depends-on:
   - alert-dedup-and-reminder-lifecycle.md
   - ../tillr-watch.md
 planning-actions: none
-summary: "Companion build plan for alert-dedup-and-reminder-lifecycle.md declaring four concrete build tasks (b1 through b4) with zero open questions."
+summary: "Companion build plan for alert-dedup-and-reminder-lifecycle.md declaring four concrete build tasks (b1 built in 69e749ef; b2 through b4 remain) with zero open questions."
 vantage:
   status-chip: true
 ---
 
 # Collapse Repeat Watch Episodes, Pause Reminders During Active Fixes, and Keep Resolved History Off the Live Wake Channel — Companion Build Plan
 
-**Design:** [`alert-dedup-and-reminder-lifecycle.md`](./alert-dedup-and-reminder-lifecycle.md) | **Design stamped at:** `d7b44dc369c15e0afa5772e6d8f94eecebe0f7f1`
+**Design:** [`alert-dedup-and-reminder-lifecycle.md`](./alert-dedup-and-reminder-lifecycle.md) | **Design stamped at:** `14a09975e26501baac48fad94174bdd005e56320`
 
 ## Tasks
 
