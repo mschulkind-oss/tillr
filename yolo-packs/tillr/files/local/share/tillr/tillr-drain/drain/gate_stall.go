@@ -53,8 +53,8 @@ func (s *ProcessSteps) firstStallHold(ctx context.Context, c Candidate, observat
 		return nil, nil
 	}
 	count := 1
-	if c.gateCount != nil {
-		count = c.gateCount()
+	if c.GateCount != nil {
+		count = c.GateCount()
 	}
 	body, err := exec.CommandContext(ctx, "git", "-C", c.Worktree, "rev-parse", c.HeadSHA+"^{tree}").Output()
 	if err != nil {

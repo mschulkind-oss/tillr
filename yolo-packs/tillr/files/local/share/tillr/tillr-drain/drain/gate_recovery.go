@@ -843,7 +843,7 @@ func (l *Loop) acquitInstalledGateFault(ctx context.Context, c *Candidate, trigg
 		if err := l.holdConsumerInstalledGateFault(ctx, *c, trigger, detail); err != nil {
 			return false, err
 		}
-		c.trunkAcquitted = true
+		c.TrunkAcquitted = true
 		return true, nil
 	}
 	defectID, err := l.fileGateBinaryDefectItem(ctx, c.ItemID, trigger, detail)
@@ -853,7 +853,7 @@ func (l *Loop) acquitInstalledGateFault(ctx context.Context, c *Candidate, trigg
 	if err := l.holdBehindDefect(ctx, *c, defectID, gateBinaryDefectCommand); err != nil {
 		return false, err
 	}
-	c.trunkAcquitted = true
+	c.TrunkAcquitted = true
 	l.reportf("loop: acquitted %s behind %s after %s (direct checks passed)\n", c.ItemID, defectID, trigger)
 	return true, nil
 }

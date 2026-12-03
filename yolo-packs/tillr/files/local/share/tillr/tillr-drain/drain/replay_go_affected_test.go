@@ -425,7 +425,7 @@ sys.exit(0)
 		out, err := steps.Replay(context.Background(), Candidate{
 			RunID:           "run-triage-pass",
 			ItemID:          "item-1",
-			replayCheckLogs: map[string]string{checkID: logPath},
+			ReplayCheckLogs: map[string]string{checkID: logPath},
 		}, baseSHA, []string{checkID})
 		if err != nil {
 			t.Fatalf("Replay: %v", err)
@@ -449,7 +449,7 @@ sys.exit(0)
 		out, err := steps.Replay(context.Background(), Candidate{
 			RunID:           "run-triage-fail",
 			ItemID:          "item-2",
-			replayCheckLogs: map[string]string{checkID: logPath},
+			ReplayCheckLogs: map[string]string{checkID: logPath},
 		}, baseSHA, []string{checkID})
 		if err != nil {
 			t.Fatalf("Replay: %v", err)
@@ -473,7 +473,7 @@ sys.exit(0)
 		out, err := steps.Replay(context.Background(), Candidate{
 			RunID:           "run-triage-unnamed",
 			ItemID:          "item-3",
-			replayCheckLogs: map[string]string{checkID: logPath},
+			ReplayCheckLogs: map[string]string{checkID: logPath},
 		}, baseSHA, []string{checkID})
 		if err != nil {
 			t.Fatalf("Replay: %v", err)
@@ -500,8 +500,8 @@ sys.exit(0)
 		out, err := steps.Replay(context.Background(), Candidate{
 			RunID:            "run-whole-forced",
 			ItemID:           "item-4",
-			replayCheckLogs:  map[string]string{checkID: logPath},
-			wholeCheckReplay: true,
+			ReplayCheckLogs:  map[string]string{checkID: logPath},
+			WholeCheckReplay: true,
 		}, baseSHA, []string{checkID})
 		if err != nil {
 			t.Fatalf("Replay: %v", err)
@@ -529,7 +529,7 @@ sys.exit(0)
 		out, err := steps.Replay(context.Background(), Candidate{
 			RunID:           "run-triage-subtest-only",
 			ItemID:          "item-5",
-			replayCheckLogs: map[string]string{checkID: logPath},
+			ReplayCheckLogs: map[string]string{checkID: logPath},
 		}, baseSHA, []string{checkID})
 		if err != nil {
 			t.Fatalf("Replay: %v", err)

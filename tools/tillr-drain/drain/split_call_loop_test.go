@@ -31,7 +31,7 @@ func recordTestSplitCallFromRefusal(t *testing.T, f refusalLoopFixture, l *Loop,
 		BaseSHA:        base,
 		HeadSHA:        head,
 		VerifyReplan:   replan,
-		verifyFeedback: feedback,
+		VerifyFeedback: feedback,
 	}
 	if err := l.recordRefusal(ctx, c, RefusalVerifyNotDone); err != nil {
 		t.Fatal(err)

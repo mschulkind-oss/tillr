@@ -42,7 +42,7 @@ func candidateHeldWait(wait item.WaitingOn) bool {
 
 // holdForOpenTestFix holds a candidate whose gate failed only on tests that a
 // single open item names as tests it fixes. It records no refusal, blocks the
-// candidate on that item, and sets candidate.trunkAcquitted so the loop keeps
+// candidate on that item, and sets candidate.TrunkAcquitted so the loop keeps
 // the candidate's commit and releases its lane for re-gating once the fixing
 // item lands.
 func (l *Loop) holdForOpenTestFix(ctx context.Context, candidate *Candidate, gate GateOutcome, evidence string) (bool, error) {
@@ -68,7 +68,7 @@ func (l *Loop) recordOpenTestFixHold(ctx context.Context, candidate *Candidate, 
 	}
 	l.reportf("loop: %s held blocked by %s: gate failed only on %s, which %s fixes (trunk evidence: %s)\n",
 		candidate.ItemID, fixerID, matchedDesc, fixerID, evidence)
-	candidate.trunkAcquitted = true
+	candidate.TrunkAcquitted = true
 	return true, nil
 }
 

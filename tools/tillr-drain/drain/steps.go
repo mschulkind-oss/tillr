@@ -669,7 +669,7 @@ func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate 
 	if program == "" {
 		return detachedGateHandle{}, Usagef("the loop was given no program for this step: it cannot judge a candidate without one")
 	}
-	measureTiming := s.Root != "" && fork == candidate.BaseRef && !IsRevertItem(candidate.ItemID) && !IsDisableItem(candidate.ItemID) && !candidate.skipFastGateTiming
+	measureTiming := s.Root != "" && fork == candidate.BaseRef && !IsRevertItem(candidate.ItemID) && !IsDisableItem(candidate.ItemID) && !candidate.SkipFastGateTiming
 	timing := ""
 	if measureTiming {
 		timing = "1"
@@ -1061,7 +1061,7 @@ func (s *ProcessSteps) finishDetachedGate(ctx context.Context, candidate Candida
 		DurationMS: outcome.DurationMS,
 	}
 	verdictHandled = true
-	if (candidate.deferGateJudgment || len(outcome.ForkConflicts) > 0 || outcome.UnansweredFork) && (outcome.Outcome == GatePassed || outcome.Outcome == GatePassedInherited || outcome.Outcome == GateFailed) {
+	if (candidate.DeferGateJudgment || len(outcome.ForkConflicts) > 0 || outcome.UnansweredFork) && (outcome.Outcome == GatePassed || outcome.Outcome == GatePassedInherited || outcome.Outcome == GateFailed) {
 		outcome.Finish = func(final GateOutcome) error {
 			judgment.Outcome, judgment.DurationMS = final.Outcome, final.DurationMS
 			switch final.Outcome {
@@ -2065,7 +2065,7 @@ func (s *ProcessSteps) Replay(ctx context.Context, candidate Candidate, rev stri
 	// A grouped exit 1 says only that SOME check failed. Judge each id so a
 	// candidate's own red cannot hide behind a different red already on its base.
 	for _, check := range checks {
-		if isDefault && !candidate.wholeCheckReplay && isReplayGoCheck(check) {
+		if isDefault && !candidate.WholeCheckReplay && isReplayGoCheck(check) {
 			handled, red, known, output, replayErr := s.replayGoCheck(ctx, dir, candidate, rev, check)
 			if replayErr != nil {
 				return ReplayOutcome{Rev: rev, Known: false}, replayErr

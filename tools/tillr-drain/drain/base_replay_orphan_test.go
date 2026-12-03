@@ -50,7 +50,7 @@ func TestOrphanedBaseReplaySubprocessHelper(t *testing.T) {
 	case "go":
 		steps.ReplayProgram = DefaultReplayProgram
 		logPath := os.Getenv("TILLR_ORPHAN_GATE_LOG")
-		candidate.replayCheckLogs = map[string]string{
+		candidate.ReplayCheckLogs = map[string]string{
 			gatespans.GoAffectedCheckID: logPath,
 		}
 		checks = []string{gatespans.GoAffectedCheckID}

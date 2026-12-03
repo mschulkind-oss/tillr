@@ -720,7 +720,7 @@ func (l *Loop) postGateReview(ctx context.Context, c Candidate, result *LoopResu
 	}
 	// A lane released to waiting work during trunk replay no longer holds the candidate's
 	// checkout to read.
-	if c.laneReleasedForReplay() {
+	if c.LaneReleasedForReplay() {
 		l.reportf("loop: post-gate review of %s skipped: its lane was released during trunk replay\n", c.ItemID)
 		return true, nil
 	}
@@ -1266,7 +1266,7 @@ func (l *Loop) returnPostGateObjections(ctx context.Context, c Candidate, route 
 	if len(route.Batches) > 1 {
 		detail = postGateRepairOrder + "\n\n" + detail
 	}
-	c.verifyFeedback = feedback
+	c.VerifyFeedback = feedback
 	c.RefusalDetail = detail
 	if err := l.refuse(ctx, c, result, RefusalVerifyNotDone); err != nil {
 		return err

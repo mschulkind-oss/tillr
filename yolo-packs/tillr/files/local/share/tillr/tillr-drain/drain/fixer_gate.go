@@ -473,14 +473,14 @@ func (l *Loop) reenabledSelectors(ctx context.Context, c Candidate) ([]string, e
 // or skipped, refuses the candidate back to its worker. When the candidate is also a
 // trunk fixer, the fixer gate finishes the judgment after this one.
 func (l *Loop) settleRepairGate(ctx context.Context, c *Candidate, gate *GateOutcome, result *LoopResult) (bool, error) {
-	if c.reenabledErr != nil {
+	if c.ReenabledErr != nil {
 		if err := gate.FinishFailed(); err != nil {
 			return false, err
 		}
-		c.RefusalDetail = "the disabled-test list could not be read: " + c.reenabledErr.Error()
+		c.RefusalDetail = "the disabled-test list could not be read: " + c.ReenabledErr.Error()
 		return false, l.refuse(ctx, *c, result, RefusalGate)
 	}
-	ids := c.reenabled
+	ids := c.Reenabled
 	if len(ids) == 0 {
 		return true, nil
 	}
@@ -575,4 +575,3 @@ func (l *Loop) settleRepairGate(ctx context.Context, c *Candidate, gate *GateOut
 
 // reenablesTests reports whether the candidate removes disabled-list entries, or whether
 // the list could not be read, so the repair gate must answer before the gate verdict.
-func (c Candidate) reenablesTests() bool { return len(c.reenabled) > 0 || c.reenabledErr != nil }

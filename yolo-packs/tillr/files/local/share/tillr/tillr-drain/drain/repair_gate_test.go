@@ -100,12 +100,12 @@ func TestRepairGateRunsEachReenabledTestOnce(t *testing.T) {
 			steps := &countingRepairSteps{ProcessSteps: &ProcessSteps{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, Now: time.Now}}
 			l.cfg.Steps = steps
 			c := Candidate{ItemID: "item-a", RunID: "run-repair", BaseSHA: base, HeadSHA: head, Worktree: lane}
-			c.reenabled, c.reenabledErr = l.reenabledSelectors(ctx, c)
-			if c.reenabledErr != nil {
-				t.Fatal(c.reenabledErr)
+			c.Reenabled, c.ReenabledErr = l.reenabledSelectors(ctx, c)
+			if c.ReenabledErr != nil {
+				t.Fatal(c.ReenabledErr)
 			}
-			if c.reenablesTests() != (len(tc.wantRan) > 0) {
-				t.Fatalf("reenabled=%v, want the gate to run %v", c.reenabled, tc.wantRan)
+			if c.ReenablesTests() != (len(tc.wantRan) > 0) {
+				t.Fatalf("reenabled=%v, want the gate to run %v", c.Reenabled, tc.wantRan)
 			}
 			gate := GateOutcome{Outcome: GatePassed}
 			var result LoopResult
@@ -148,9 +148,9 @@ func TestRepairGateRefusesAnUnreadableList(t *testing.T) {
 	runGit(t, f.root, "commit", "-qam", "break the list")
 	head := runGit(t, f.root, "rev-parse", "HEAD")
 	c := Candidate{ItemID: "item-a", RunID: "run-repair", BaseSHA: base, HeadSHA: head}
-	c.reenabled, c.reenabledErr = l.reenabledSelectors(ctx, c)
-	if c.reenabledErr == nil || !c.reenablesTests() {
-		t.Fatalf("a malformed head list read as %v", c.reenabled)
+	c.Reenabled, c.ReenabledErr = l.reenabledSelectors(ctx, c)
+	if c.ReenabledErr == nil || !c.ReenablesTests() {
+		t.Fatalf("a malformed head list read as %v", c.Reenabled)
 	}
 	gate := GateOutcome{Outcome: GatePassed}
 	var result LoopResult

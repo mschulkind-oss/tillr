@@ -200,7 +200,7 @@ func TestGatedLegacyJudgeResumesOnlyWithMatchingEvaluator(t *testing.T) {
 			}
 			// Resume directly from a gate verdict with an old receipt.
 			checked.Judge.Options.EvaluatorBinding = item.EvaluatorBinding{}
-			checked.Judge.legacy = true
+			checked.Judge.Legacy = true
 			checked.Judge.Request.NodeID = tc.node
 			result := &LoopResult{}
 			_, landed, err := l.landCandidate(ctx, checked, result, nil)

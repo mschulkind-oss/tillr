@@ -317,13 +317,6 @@ func (l *Loop) pinCandidateHead(ctx context.Context, c Candidate) error {
 // A path outside the item's own scope, a deny-list entry, a dirty candidate and every other
 // boundary refusal are refused and held as boundary-scope-escape, as before.
 
-// pieceScopeEscape is a piece-scope fence refusal's return: the piece's session to run
-// again and the paths it changed outside its write_scope.
-type pieceScopeEscape struct {
-	session *WorkerSession
-	paths   []string
-}
-
 // pieceScopeReturn reports whether an ending sends the item back to one piece after that
 // piece wrote outside its own write_scope but inside its item's.
 func pieceScopeReturn(e *ReturnedEnding) bool {
@@ -518,7 +511,7 @@ func (l *Loop) settleReadOnlyBoundaryViolation(ctx context.Context, d Decision, 
 		c.RefusalDetail = readOnlyBoundaryDetail(stage.ID, rec.RunID, nodeBase, head, committedPaths, dirtyPaths, d.Returned.RunID)
 	} else {
 		c.RefusalDetail = readOnlyBoundaryDetail(stage.ID, rec.RunID, nodeBase, head, committedPaths, dirtyPaths, "")
-		c.readOnlyEscape = &WorkerSession{
+		c.ReadOnlyEscape = &WorkerSession{
 			RunID:       rec.RunID,
 			LaneDir:     l.laneDirPath(d.LaneID),
 			LaneID:      d.LaneID,

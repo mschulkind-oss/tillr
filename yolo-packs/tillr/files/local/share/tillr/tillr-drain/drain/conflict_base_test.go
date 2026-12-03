@@ -112,7 +112,7 @@ func TestConflictFixRunIsBasedOnTheTrunkTheConflictWasReadOn(t *testing.T) {
 // cleanly, the session is kept on the tip with the base advanced to match.
 func TestConflictFixResumesTheSessionOnTheTrunkTip(t *testing.T) {
 	l, c, _, stager := conflictBaseFixture(t, false)
-	c.mechanicalRebaseCount = 2
+	c.MechanicalRebaseCount = 2
 	tip := runGit(t, l.cfg.Root, "rev-parse", TrunkRef)
 	spec := conflictFixStaged(t, l, c, stager)
 	if spec.BaseSHA != tip || !spec.Continue || spec.SessionID == "" {

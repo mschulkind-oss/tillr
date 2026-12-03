@@ -46,7 +46,7 @@ func (l *Loop) fixerRebaseConflicted(ctx context.Context, candidate Candidate, c
 		}
 		// Proving a fixer is stale requires the whole check to pass on trunk tip,
 		// never a case-only replay from an earlier run log.
-		candidate.wholeCheckReplay = true
+		candidate.WholeCheckReplay = true
 		red, _, known, err := l.redOnTip(ctx, replay, candidate, conflict.Tip, checks)
 		if err != nil {
 			return "", false, err

@@ -1105,7 +1105,7 @@ func (l *Loop) closeFixerThatNoLongerReproduces(ctx context.Context, d Decision,
 	if err != nil {
 		return false, err
 	}
-	candidate := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, BaseSHA: tip, HeadSHA: tip, wholeCheckReplay: true}
+	candidate := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, BaseSHA: tip, HeadSHA: tip, WholeCheckReplay: true}
 	if d.RunRequest != nil {
 		candidate.RunID = d.RunRequest.RunID
 	}

@@ -1066,7 +1066,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 				step := RefusalPlanWrong
 				if !replan {
 					step = RefusalFence
-					c.pieceScope = &pieceScopeEscape{paths: escaped, session: &WorkerSession{
+					c.PieceScope = &pieceScopeEscape{Paths: escaped, Session: &WorkerSession{
 						RunID: rec.RunID, LaneDir: l.laneDirPath(d.LaneID), LaneID: d.LaneID,
 						BaseSHA: base, HeadSHA: nodeBase, NodeBaseSHA: nodeBase,
 						Workflow: d.Workflow, NodeIndex: d.NodeIndex, Attempt: d.Attempt,

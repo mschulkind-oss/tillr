@@ -257,7 +257,7 @@ func (s *ProcessSteps) replayConfig(c Candidate) gatespans.ReplayConfig {
 		Root: s.Root, LaneRoot: s.LaneRoot, SelfExe: s.selfExe, Priority: s.priority,
 		CheckProcessEnv: s.checkProcessEnv, RunID: c.RunID, ItemID: c.ItemID,
 		BaseSHA: c.BaseSHA, HeadSHA: c.HeadSHA,
-		CandidateChangedPaths: c.CandidateChangedPaths, ReplayCheckLogs: c.replayCheckLogs,
+		CandidateChangedPaths: c.CandidateChangedPaths, ReplayCheckLogs: c.ReplayCheckLogs,
 	}
 }
 func (s *ProcessSteps) replayChildEnv(c Candidate, extra ...string) []string {
@@ -268,7 +268,7 @@ func appendGitConfigEnv(env []string, pairs ...[2]string) []string {
 }
 func isReplayGoCheck(check string) bool { return gatespans.IsReplayGoCheck(check) }
 func readReplayGoFailingTests(root string, c Candidate, check string) (map[string][]string, bool) {
-	return gatespans.ReadReplayGoFailingTests(root, c.RunID, c.replayCheckLogs, check)
+	return gatespans.ReadReplayGoFailingTests(root, c.RunID, c.ReplayCheckLogs, check)
 }
 func parseTriageGoTests(content, check string) (map[string][]string, bool, bool) {
 	return gatespans.ParseTriageGoTests(content, check)

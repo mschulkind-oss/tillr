@@ -215,14 +215,14 @@ func (l *Loop) gateBuildSession(ctx context.Context, c Candidate) (*WorkerSessio
 	if head == "" {
 		head = c.HeadSHA
 	}
-	if head == "" && !c.laneReleasedForReplay() {
+	if head == "" && !c.LaneReleasedForReplay() {
 		head = l.headOf(ctx, c.LaneID)
 	}
 	if head == "" {
 		return nil, nil
 	}
 	base := c.BaseSHA
-	if base == "" && !c.laneReleasedForReplay() {
+	if base == "" && !c.LaneReleasedForReplay() {
 		base = l.laneBase(c.LaneID)
 	}
 	if base == "" {
@@ -293,7 +293,7 @@ func (l *Loop) candidateRecordIncomplete(ctx context.Context, c Candidate, detai
 func (l *Loop) captureSession(ctx context.Context, c Candidate, allowClassification bool) (*WorkerSession, error) {
 	// An early landing cuts a branch design answer or pre-rebased candidate; it has
 	// no worker session to resume, so a missing session file is not an incomplete record.
-	if c.laneReleasedForReplay() || l.nonLanding || c.LandingKind == "early" {
+	if c.LaneReleasedForReplay() || l.nonLanding || c.LandingKind == "early" {
 		return nil, nil
 	}
 	writerID := c.RunID

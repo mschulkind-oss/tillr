@@ -206,7 +206,7 @@ func (l *Loop) endingEvidence(ctx context.Context, c Candidate, step string) ([]
 	}
 	switch step {
 	case RefusalGate:
-		checks := c.requiredFailures
+		checks := c.RequiredFailures
 		if len(checks) == 0 {
 			checks = gateFailingChecks(RunDir(l.cfg.Root, c.RunID), c.RunID)
 		}

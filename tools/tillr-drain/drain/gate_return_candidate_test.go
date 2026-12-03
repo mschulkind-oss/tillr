@@ -279,7 +279,7 @@ func TestGateRefusalOnExpandedPiecesStagesWholeBuildOnCandidate(t *testing.T) {
 		Worktree: lane1Worktree, BaseSHA: base, HeadSHA: candHead,
 		RefusalDetail: refusalWords,
 		Writers:       []JudgeWriter{{NodeID: "work/piece-one", RunID: writerRunID, Backend: "fixture"}},
-		replayRelease: &replayLaneRelease{released: true},
+		ReplayRelease: &replayLaneRelease{Released: true},
 	}
 	if err := l.recordRefusal(ctx, cand, RefusalGate); err != nil {
 		t.Fatalf("recordRefusal: %v", err)

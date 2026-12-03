@@ -556,12 +556,12 @@ func (l *Loop) trunkAlreadyRed(ctx context.Context, candidate Candidate, gate Ga
 	// failure, consult the proof first; a fork base is outside that proof's scope.
 	useBaseProof := gate.Outcome == GateFailed && candidate.BaseRef == ""
 	if gate.Outcome == GateFailed && len(gate.CheckLogs) > 0 {
-		candidate.replayCheckLogs = gate.CheckLogs
+		candidate.ReplayCheckLogs = gate.CheckLogs
 	}
 	baseCandidate := candidate
-	if gate.Outcome == GateFailed && !gate.Unfinished && !IsRemoteSyncItem(candidate.ItemID) && !IsTrunkFixer(candidate.ItemID) && !candidate.reenablesTests() {
+	if gate.Outcome == GateFailed && !gate.Unfinished && !IsRemoteSyncItem(candidate.ItemID) && !IsTrunkFixer(candidate.ItemID) && !candidate.ReenablesTests() {
 		gateCopy := gate
-		baseCandidate.fastReturnGate = &gateCopy
+		baseCandidate.FastReturnGate = &gateCopy
 	}
 	out, source, err := l.judgeTrunkChecks(ctx, replay, baseCandidate, base, gate.FailingChecks, useBaseProof)
 	reading := trunkReading{Evidence: "base " + source}
@@ -731,10 +731,10 @@ func (l *Loop) judgeTrunkChecks(ctx context.Context, replay ReplayStep, candidat
 			}
 		}
 	}
-	if candidate.fastReturnGate != nil && l.canFastReturnChangedPackages(ctx, candidate, *candidate.fastReturnGate, rest) {
+	if candidate.FastReturnGate != nil && l.canFastReturnChangedPackages(ctx, candidate, *candidate.FastReturnGate, rest) {
 		return ReplayOutcome{Rev: rev, Known: false}, "changed-package fast return", nil
 	}
-	if err := candidate.releaseLaneBeforeReplay(ctx); err != nil {
+	if err := candidate.ReleaseLaneBeforeReplay(ctx); err != nil {
 		return ReplayOutcome{}, source, err
 	}
 	out, err := restartWork(ctx, l, func(child context.Context) (ReplayOutcome, error) {
@@ -1239,7 +1239,7 @@ func (l *Loop) settleTrunkAlreadyRed(ctx context.Context, candidate *Candidate, 
 			l.reportf("loop: %s trunk repair at %s not recorded: %v\n", candidate.ItemID, shortSHA(reading.RepairedAt), recErr)
 		}
 		oldBase := candidate.BaseSHA
-		if candidate.laneReleasedForReplay() {
+		if candidate.LaneReleasedForReplay() {
 			candidate.RestartOnTip = true
 			l.reportf("loop: %s's gate failure is red only on its base %s; the trunk is repaired at %s, so no fixer is filed (rebased onto %s for re-gate)\n", candidate.ItemID, shortSHA(oldBase), shortSHA(reading.RepairedAt), shortSHA(reading.RepairedAt))
 			return gateRebasedRepaired, false, nil
@@ -1323,8 +1323,8 @@ func (l *Loop) settleTrunkAlreadyRed(ctx context.Context, candidate *Candidate, 
 			candidate.ItemID, strings.Join(reading.Red, ", "), shortSHA(reading.RedSHA), strings.Join(changedPaths, ", "))
 		return GatePassedInherited, false, nil
 	}
-	if len(gate.CheckLogs) > 0 && len(candidate.replayCheckLogs) == 0 {
-		candidate.replayCheckLogs = gate.CheckLogs
+	if len(gate.CheckLogs) > 0 && len(candidate.ReplayCheckLogs) == 0 {
+		candidate.ReplayCheckLogs = gate.CheckLogs
 	}
 	gate.CheckLogs = preferReplayCheckLogs(gate.CheckLogs, reading.CheckLogs)
 	held, err := l.acquitRedWithPaths(ctx, candidate, gate, reading.RedSHA, reading.Red, intersecting, result)
@@ -1521,8 +1521,8 @@ func (l *Loop) acquitRedWithPaths(ctx context.Context, candidate *Candidate, gat
 		}
 		if open == "" {
 			if replay, ok := l.cfg.Steps.(ReplayStep); ok {
-				if len(gate.CheckLogs) > 0 && len(candidate.replayCheckLogs) == 0 {
-					candidate.replayCheckLogs = gate.CheckLogs
+				if len(gate.CheckLogs) > 0 && len(candidate.ReplayCheckLogs) == 0 {
+					candidate.ReplayCheckLogs = gate.CheckLogs
 				}
 				culprit, attrNote, bisected := l.culpritLandingAttribution(ctx, replay, *candidate, green, redSHA, redChecks)
 				redSHA, note = culprit, attrNote
@@ -1616,11 +1616,11 @@ func (l *Loop) acquitRedWithPaths(ctx context.Context, candidate *Candidate, gat
 	l.mu.Unlock()
 	l.reportf("loop: %s acquitted as trunk-already-red: replay found %s red on %s, so %s is held blocked by %s\n",
 		candidate.ItemID, strings.Join(redChecks, ", "), shortSHA(redSHA), candidate.ItemID, fixerID)
-	candidate.trunkAcquitted = true
-	candidate.trunkFixer = &trunkFixerHold{
-		fixerID:       fixerID,
-		redSHA:        redSHA,
-		failingChecks: append([]string(nil), redChecks...),
+	candidate.TrunkAcquitted = true
+	candidate.TrunkFixer = &trunkFixerHold{
+		FixerID:       fixerID,
+		RedSHA:        redSHA,
+		FailingChecks: append([]string(nil), redChecks...),
 	}
 	return true, nil
 }
@@ -1774,7 +1774,7 @@ func (l *Loop) canFastReturnChangedPackages(ctx context.Context, candidate Candi
 	}
 	checkLogs := gate.CheckLogs
 	if checkLogs == nil {
-		checkLogs = candidate.replayCheckLogs
+		checkLogs = candidate.ReplayCheckLogs
 	}
 	return changedPackagesCoverFailingTests(ChangedPackageAttribution{
 		Root:         l.cfg.Root,

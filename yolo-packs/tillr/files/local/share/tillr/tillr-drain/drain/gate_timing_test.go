@@ -70,7 +70,7 @@ func readTimingEvents(t *testing.T, path string) []observedTimingEvent {
 func TestGateTimingKeepsFreshAttemptsBeforeJudgment(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	c := Candidate{ItemID: "item-example", RunID: "run-example", Worktree: root, deferGateJudgment: true}
+	c := Candidate{ItemID: "item-example", RunID: "run-example", Worktree: root, DeferGateJudgment: true}
 	dir := RunDir(root, c.RunID)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		t.Fatal(err)
@@ -298,7 +298,7 @@ func TestGateTimingSingleGatePython3PathNamesSlowestCheck(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
-	c := Candidate{ItemID: "item-python3", RunID: "run-python3", Worktree: root, deferGateJudgment: true}
+	c := Candidate{ItemID: "item-python3", RunID: "run-python3", Worktree: root, DeferGateJudgment: true}
 	dir := RunDir(root, c.RunID)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		t.Fatal(err)
@@ -370,7 +370,7 @@ func TestSelfSuitePerTestTimingsAreRecordedInGateTiming(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
-	c := Candidate{ItemID: "item-example", RunID: "run-self-suite", Worktree: root, deferGateJudgment: true}
+	c := Candidate{ItemID: "item-example", RunID: "run-self-suite", Worktree: root, DeferGateJudgment: true}
 	dir := RunDir(root, c.RunID)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		t.Fatal(err)
@@ -422,7 +422,7 @@ func TestGateTimingCountsUnfinishedCheckWithoutFinishRecord(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
-	c := Candidate{ItemID: "fixer-main-example", RunID: "run-fixer-main-example-a1", Worktree: root, deferGateJudgment: true}
+	c := Candidate{ItemID: "fixer-main-example", RunID: "run-fixer-main-example-a1", Worktree: root, DeferGateJudgment: true}
 	dir := RunDir(root, c.RunID)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		t.Fatal(err)

@@ -152,138 +152,6 @@ func StopExitCode(reason string) int {
 // escape.
 const ScopeEscape = "boundary-scope-escape"
 
-// Candidate is one item's work on one lane, as the gate, land and verdict steps see it:
-// plain data, so a step that is a subprocess can be handed it on argv and a step that is a
-// stub in a test can read it as a value.
-//
-// TickID is not a property of the candidate: it is the tick the candidate was dispatched in,
-// carried here because the judgment events a step appends are correlated by run *and* tick,
-// and the step is handed nothing else that knows which tick it is serving.
-type Candidate struct {
-	Judge            *JudgeReceipt     `json:"judge,omitempty"`
-	Evaluator        *run.Request      `json:"-"`
-	Writers          []JudgeWriter     `json:"-"`
-	Producers        []JudgeWriter     `json:"-"`
-	EvaluatorInputs  map[string]string `json:"-"`
-	EvaluatorTask    string            `json:"-"`
-	EvaluatedDigest  string            `json:"-"`
-	ArtifactLocators []string          `json:"-"`
-	WorkPaths        []string          `json:"-"`
-	FlakeClaims      []FlakeClaimEntry `json:"flake_claims,omitempty"`
-	// VerifyReplan is set on a verify-not-done refusal whose findings say the plan was
-	// wrong (a reason beginning plan-wrong:); the item then returns to the plan step.
-	VerifyReplan bool `json:"-"`
-	// RestartOnTip is set when a gate failure was red only on an old base that the trunk
-	// has already repaired and the lane was released for replay, so the next run starts
-	// from the latest trunk rather than from the old candidate commit.
-	RestartOnTip   bool `json:"-"`
-	verifyFeedback *verifyFeedback
-	// pieceScope is set on a fence refusal of a piece that wrote outside its own
-	// write_scope but inside its item's: the session names the piece to run again, and
-	// the refusal records the escaped paths (verify_return.go).
-	pieceScope *pieceScopeEscape
-	// readOnlyEscape is set on a first read-only agent stage worktree boundary refusal:
-	// the session names the same read-only stage to run again cleanly at nodeBase (D-JL41).
-	readOnlyEscape *WorkerSession
-	// Runtime-only observation, sampled when the gate records a stall.
-	gateCount     func() int
-	RefusalDetail string `json:"refusal_detail,omitempty"`
-	// Required replays can fail even when the recorded fast gate passed.
-	requiredFailures []EndingCheck
-	// EvidenceKey, when set, is the returned ending's evidence key in place of the one its
-	// step derives: a seat obstacle keys its return by the backend it leaves, so climbing
-	// to the next backend is never read as an identical repeat (seat_escalation.go).
-	EvidenceKey     string            `json:"-"`
-	BlockConflict   *item.Conflict    `json:"block_conflict,omitempty"`
-	SplitCall       *item.SplitCall   `json:"split_call,omitempty"`
-	RewriteCall     *item.RewriteCall `json:"rewrite_call,omitempty"`
-	FilingRead      bool              `json:"filing_read,omitempty"`
-	SplitDonorRunID string            `json:"-"`
-	ItemID          string            `json:"item_id"`
-	Kind            string            `json:"kind,omitempty"`
-	LaneID          string            `json:"lane_id"`
-	RunID           string            `json:"run_id"`
-	TickID          string            `json:"tick_id,omitempty"`
-	// Worktree is the checkout the candidate's change lives in. For an ordinary lane it
-	// is the lane worktree; for a fork-series item it is the fork checkout the item's
-	// fence names, because that is where the run committed and where the gate's own
-	// change lives.
-	Worktree string `json:"worktree"`
-	// BaseRef is the ref a fork-series candidate's delivery moves, refs/heads/patch/<fork>.
-	// It is empty for an ordinary item, whose landing moves the trunk the land step reads.
-	BaseRef string `json:"base_ref,omitempty"`
-	// RebasedFromHead records the candidate's head before a drain-owned pre-gate rebase
-	// onto a repaired trunk, so a judgment saved for that head is re-run on the rebased
-	// candidate rather than held as belonging to a different candidate.
-	RebasedFromHead string `json:"rebased_from_head,omitempty"`
-	// ObservedTrunk is the last observed trunk tip, checked under the land lock.
-	ObservedTrunk string `json:"observed_trunk,omitempty"`
-	LandingKind   string `json:"landing_kind,omitempty"`
-	IntakeSource  string `json:"-"`
-	BaseSHA       string `json:"base_sha"`
-	HeadSHA       string `json:"head_sha"`
-	// WorkerHeadSHA and RetirementTreeSHA bind loop-owned maintenance to the
-	// worker commit and the exact staged tree. The intent is persisted before committing,
-	// so a restarted loop can recover HEAD without exempting any worker change from its fence.
-	WorkerHeadSHA      string            `json:"worker_head_sha,omitempty"`
-	RetirementTreeSHA  string            `json:"retirement_tree_sha,omitempty"`
-	WorkerSession      *WorkerSession    `json:"worker_session,omitempty"`
-	InheritedDrift     []forkObservation `json:"inherited_drift,omitempty"`
-	deferGateJudgment  bool              // an ordinary phase's result may not be the final gate verdict
-	reenabled          []string          // disabled-list entries the candidate removes; each runs once after the gate
-	reenabledErr       error             // the disabled list could not be read at base or head
-	gatedForLand       bool              // set by verifyOnly when candidateGatedKind committed and handed off to Step 5
-	skipFastGateTiming bool              // relandings are outside ordinary fast-gate timing
-	// Request is the run.request that produced this candidate. It is held so a
-	// conflict-fix run can be built from the same backend, command and timeout instead of
-	// inventing a second request. It is not persisted: the candidate is a value a step
-	// reads, and the run record is the persistent copy.
-	Request *run.Request `json:"-"`
-	// Seat is the seat the item asked for, carried so the conflict-fix run's decision
-	// names the same seat the original dispatch did.
-	Seat                  string             `json:"-"`
-	Workflow              string             `json:"workflow,omitempty"`
-	NoChange              *noChangeRecord    `json:"no_change,omitempty"`
-	CandidateChangedPaths []string           `json:"-"` // runtime-only: changed paths captured before replay releases the lane
-	replayCheckLogs       map[string]string  // runtime-only: failing check logs from the gate outcome for case-scoped replay
-	wholeCheckReplay      bool               // runtime-only: force whole-check replay (e.g. stale-fixer tip verification)
-	replayRelease         *replayLaneRelease // runtime-only: release the lane before a slow gate-failure replay
-	fastReturnGate        *GateOutcome       // runtime-only: gate failure context for changed-package fast return on base
-	trunkAcquitted        bool               // runtime-only: acquitted as trunk-already-red; keep candidate for re-gate
-	trunkFixer            *trunkFixerHold    // runtime-only: trunk fixer hold recorded for kept-candidate attribution
-	mirrorRepairCount     int                // runtime-only: bounds mechanical mirror-only conflict repairs in one pass
-	mechanicalRebaseCount int                // runtime-only: bounds mechanical conflict/pre-gate rebases in one pass
-}
-
-type trunkFixerHold struct {
-	fixerID       string
-	redSHA        string
-	failingChecks []string
-}
-
-type replayLaneRelease struct {
-	released bool
-	release  func(context.Context, Candidate) (bool, error)
-}
-
-func (c Candidate) releaseLaneBeforeReplay(ctx context.Context) error {
-	if c.replayRelease == nil || c.replayRelease.released || c.replayRelease.release == nil {
-		return nil
-	}
-	released, err := c.replayRelease.release(ctx, c)
-	if err != nil {
-		return err
-	}
-	if released {
-		c.replayRelease.released = true
-	}
-	return nil
-}
-
-func (c Candidate) laneReleasedForReplay() bool {
-	return c.replayRelease != nil && c.replayRelease.released
-}
-
 // Steps is what the loop drives and does not own: one run on a lane, then the gate, land
 // and verdict that turn a candidate into landed work.
 //
@@ -4510,9 +4378,9 @@ func (l *Loop) verify(ctx context.Context, prepared *Candidate, result *LoopResu
 }
 
 func (l *Loop) verifyOnly(ctx context.Context, prepared *Candidate, result *LoopResult, timing *PassTiming) (stop string, gated bool, alreadyLanded bool, err error) {
-	prepared.gatedForLand = false
+	prepared.GatedForLand = false
 	stop, landed, err := l.verifyStep(ctx, prepared, result, timing, true)
-	return stop, prepared.gatedForLand, landed, err
+	return stop, prepared.GatedForLand, landed, err
 }
 
 var errGateRebasedRepaired = errors.New("gate rebased onto repaired trunk")
@@ -4574,7 +4442,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 	}
 	if handled, err := l.recoverSecondGateStall(ctx, candidate); handled || err != nil {
 		if errors.Is(err, errTrunkAcquittedHeld) {
-			candidate.trunkAcquitted = true
+			candidate.TrunkAcquitted = true
 			return "", false, nil
 		}
 		return "", false, err
@@ -4591,7 +4459,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 	// A candidate reaching this point is a run that committed, and the count is taken here
 	// rather than at the dispatch so a run that produced no commit is never read as a
 	// candidate the loop refused.
-	if candidate.mirrorRepairCount == 0 && candidate.mechanicalRebaseCount == 0 {
+	if candidate.MirrorRepairCount == 0 && candidate.MechanicalRebaseCount == 0 {
 		l.mu.Lock()
 		result.Candidates++
 		l.mu.Unlock()
@@ -4943,7 +4811,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 	// not change when that path reads it or how its errors affect judgment.
 	// If we cannot establish ordinary eligibility, omit the observation.
 	required, _, timingErr := l.requiredChecks(ctx, candidate.ItemID)
-	candidate.skipFastGateTiming = timingErr != nil || len(required) != 0
+	candidate.SkipFastGateTiming = timingErr != nil || len(required) != 0
 	gateCtx, cancelGate := context.WithCancel(ctx)
 	defer cancelGate()
 	var active *activeGate
@@ -4989,9 +4857,9 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			candidate.FlakeClaims = claims
 		}
 	}
-	candidate.gateCount = l.gateCount
-	candidate.reenabled, candidate.reenabledErr = l.reenabledSelectors(ctx, candidate)
-	candidate.deferGateJudgment = IsTrunkFixer(candidate.ItemID) || candidate.reenablesTests()
+	candidate.GateCount = l.gateCount
+	candidate.Reenabled, candidate.ReenabledErr = l.reenabledSelectors(ctx, candidate)
+	candidate.DeferGateJudgment = IsTrunkFixer(candidate.ItemID) || candidate.ReenablesTests()
 	finishPreGate()
 	var fixerPhase1 *fixerPhase1Outcome
 	if IsTrunkFixer(candidate.ItemID) {
@@ -5177,7 +5045,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 		l.clearGateStartFailed(ctx)
 		if err := l.holdGateStall(ctx, candidate, gate, stalledGateCount); err != nil {
 			if errors.Is(err, errTrunkAcquittedHeld) {
-				candidate.trunkAcquitted = true
+				candidate.TrunkAcquitted = true
 				return "", false, nil
 			}
 			return "", false, err
@@ -5252,19 +5120,19 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			if err := gate.FinishJudgment(); err != nil {
 				return "", false, err
 			}
-			if candidate.laneReleasedForReplay() {
+			if candidate.LaneReleasedForReplay() {
 				return "", false, errCandidateLaneReleased
 			}
 			if !rebasedRepaired {
 				candidate.RefusalDetail = ""
 				candidate.InheritedDrift = nil
-				candidate.replayCheckLogs = nil
+				candidate.ReplayCheckLogs = nil
 				return "", false, errGateRebasedRepaired
 			}
 		}
 		if outcome == GatePassedInherited {
 			gate.Outcome = GatePassedInherited
-			if !IsTrunkFixer(candidate.ItemID) && !candidate.reenablesTests() {
+			if !IsTrunkFixer(candidate.ItemID) && !candidate.ReenablesTests() {
 				if err := gate.FinishJudgment(); err != nil {
 					return "", false, err
 				}
@@ -5292,8 +5160,8 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			return "", false, err
 		}
 		if acquitted {
-			if candidate.trunkFixer != nil && l.cfg.Store != "" && candidate.RunID != "" {
-				if err := l.recordKeptCandidateFixerAttached(ctx, candidate, *candidate.trunkFixer); err != nil {
+			if candidate.TrunkFixer != nil && l.cfg.Store != "" && candidate.RunID != "" {
+				if err := l.recordKeptCandidateFixerAttached(ctx, candidate, *candidate.TrunkFixer); err != nil {
 					return "", false, err
 				}
 			}
@@ -5351,7 +5219,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 	}
 	// Both ordinary passes and disjoint inherited passes must prove the named repairs.
 	// A refusal or hold above never invokes the named checks.
-	if candidate.reenablesTests() {
+	if candidate.ReenablesTests() {
 		accepted, err := l.settleRepairGate(ctx, &candidate, &gate, result)
 		if err != nil || !accepted {
 			return "", false, err
@@ -5378,7 +5246,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 	}); err != nil {
 		return "", false, err
 	}
-	if candidate.laneReleasedForReplay() {
+	if candidate.LaneReleasedForReplay() {
 		// The lane was released to waiting work while trunk replay ran. With
 		// candidateGatedKind recorded, the next pass assigns this pinned
 		// candidate to a free lane and lands it directly without re-gating.
@@ -5386,7 +5254,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 	}
 	finishPostGate()
 	if skipLand {
-		candidate.gatedForLand = true
+		candidate.GatedForLand = true
 		return "", false, nil
 	}
 	return l.landCandidate(ctx, candidate, result, timing)

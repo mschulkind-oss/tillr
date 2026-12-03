@@ -105,7 +105,7 @@ func (l *Loop) conflictFix(ctx context.Context, candidate Candidate, landed Land
 	if hasManifest {
 		filteredReports, mirrorModules := filterMirrorConflictReports(landed.ConflictPaths)
 		if len(landed.ConflictPaths) > 0 && len(filteredReports) == 0 && len(mirrorModules) > 0 {
-			if candidate.Worktree != "" && candidate.BaseSHA != "" && reapplyHead != "" && mainSHA != "" && mainSHA != candidate.BaseSHA && candidate.BaseRef == "" && candidate.mirrorRepairCount < 2 && markersErr == nil && tree != "" {
+			if candidate.Worktree != "" && candidate.BaseSHA != "" && reapplyHead != "" && mainSHA != "" && mainSHA != candidate.BaseSHA && candidate.BaseRef == "" && candidate.MirrorRepairCount < 2 && markersErr == nil && tree != "" {
 				nonMirrorMerge, _ := filterMirrorConflictReports(mergeReports)
 				if len(nonMirrorMerge) == 0 {
 					return l.repairMirrorOnlyConflict(ctx, candidate, mainSHA, reapplyHead, tree, mirrorModules, result, timing)
@@ -121,7 +121,7 @@ func (l *Loop) conflictFix(ctx context.Context, candidate Candidate, landed Land
 	if !resetCheckout && candidate.Worktree != "" && candidate.BaseSHA != "" && reapplyHead != "" &&
 		mainSHA != "" && mainSHA != candidate.BaseSHA &&
 		candidate.BaseRef == "" && !IsRemoteSyncItem(candidate.ItemID) &&
-		l.laneBasedOnTrunk(candidate.LaneID) && candidate.mechanicalRebaseCount < 2 {
+		l.laneBasedOnTrunk(candidate.LaneID) && candidate.MechanicalRebaseCount < 2 {
 		if markersErr == nil && tree != "" && len(mergeReports) == 0 {
 			return l.mechanicalRebaseFromTree(ctx, candidate, mainSHA, reapplyHead, tree, result, timing)
 		}
@@ -734,7 +734,7 @@ func (l *Loop) repairMirrorOnlyConflict(ctx context.Context, candidate Candidate
 	repaired.HeadSHA = newHead
 	repaired.WorkerHeadSHA = ""
 	repaired.RetirementTreeSHA = ""
-	repaired.mirrorRepairCount = candidate.mirrorRepairCount + 1
+	repaired.MirrorRepairCount = candidate.MirrorRepairCount + 1
 	if repaired.RebasedFromHead == "" && reapplyHead != "" && reapplyHead != newHead {
 		repaired.RebasedFromHead = reapplyHead
 	}
@@ -808,7 +808,7 @@ func (l *Loop) finishMechanicalRebase(ctx context.Context, candidate Candidate, 
 	rebased.HeadSHA = newHead
 	rebased.WorkerHeadSHA = ""
 	rebased.RetirementTreeSHA = ""
-	rebased.mechanicalRebaseCount = candidate.mechanicalRebaseCount + 1
+	rebased.MechanicalRebaseCount = candidate.MechanicalRebaseCount + 1
 	if rebased.RebasedFromHead == "" && reapplyHead != "" && reapplyHead != newHead {
 		rebased.RebasedFromHead = reapplyHead
 	}

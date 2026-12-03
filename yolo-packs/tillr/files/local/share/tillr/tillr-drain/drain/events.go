@@ -350,7 +350,7 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 				}
 			}
 		case RefusalVerifyNotDone:
-			payload.VerifyFeedback = candidate.verifyFeedback
+			payload.VerifyFeedback = candidate.VerifyFeedback
 			if candidate.VerifyReplan {
 				payload.Replan = true
 			}
@@ -363,14 +363,14 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 		case RefusalPlanWrong, RefusalDeliveryOrder:
 			// Return the feedback, not a session working on the wrong plan or target.
 		case RefusalFence:
-			if candidate.pieceScope != nil {
+			if candidate.PieceScope != nil {
 				// The piece runs again from its own start, with the escaped paths named.
-				payload.WorkerSession, payload.ScopeEscapes = candidate.pieceScope.session, candidate.pieceScope.paths
+				payload.WorkerSession, payload.ScopeEscapes = candidate.PieceScope.Session, candidate.PieceScope.Paths
 				break
 			}
-			if candidate.readOnlyEscape != nil {
+			if candidate.ReadOnlyEscape != nil {
 				// A first read-only agent worktree violation returns cleanly to the same step.
-				payload.WorkerSession, payload.ReadOnlyEscape = candidate.readOnlyEscape, true
+				payload.WorkerSession, payload.ReadOnlyEscape = candidate.ReadOnlyEscape, true
 				break
 			}
 			var err error
@@ -706,7 +706,7 @@ func (l *Loop) recordKeptCandidateFixerAttached(ctx context.Context, candidate C
 		return Incompatiblef("%v", err)
 	}
 	defer s.Close()
-	checks := hold.failingChecks
+	checks := hold.FailingChecks
 	if checks == nil {
 		checks = []string{}
 	}
@@ -714,8 +714,8 @@ func (l *Loop) recordKeptCandidateFixerAttached(ctx context.Context, candidate C
 		ItemID:        candidate.ItemID,
 		RunID:         candidate.RunID,
 		LaneID:        candidate.LaneID,
-		FixerItem:     hold.fixerID,
-		RedSHA:        hold.redSHA,
+		FixerItem:     hold.FixerID,
+		RedSHA:        hold.RedSHA,
 		FailingChecks: checks,
 		KeptCandidate: true,
 	}

@@ -64,7 +64,7 @@ func TestSiteD1GateUsesClassifier(t *testing.T) {
 		GateProgram: script,
 		Now:         time.Now,
 	}
-	c := Candidate{ItemID: "item-d1", RunID: "run-d1", Worktree: root, HeadSHA: "deadbeef1234", skipFastGateTiming: true}
+	c := Candidate{ItemID: "item-d1", RunID: "run-d1", Worktree: root, HeadSHA: "deadbeef1234", SkipFastGateTiming: true}
 
 	var mu sync.Mutex
 	var seen []checkresult.Observation
@@ -91,7 +91,7 @@ func TestSiteD1GateUsesClassifier(t *testing.T) {
 
 	// Also verify pass-inherited settlement stays intact when JudgingProgram answers Pass.
 	steps.ClassifyCheck = checkresult.Classify
-	c2 := Candidate{ItemID: "item-d1b", RunID: "run-d1b", Worktree: root, HeadSHA: "deadbeef1234", skipFastGateTiming: true}
+	c2 := Candidate{ItemID: "item-d1b", RunID: "run-d1b", Worktree: root, HeadSHA: "deadbeef1234", SkipFastGateTiming: true}
 	writeVerdictRecord(t, filepath.Join(RunDir(root, c2.RunID), GateVerdictRecord), map[string]any{
 		"result":             GatePassedInherited,
 		"inherited_failures": []map[string]string{{"check_id": "unit", "tip_sha": "abc", "output": "red on tip"}},
@@ -198,7 +198,7 @@ func TestSiteD3VerifySettlesClassifierGateOutcome(t *testing.T) {
 		Worktree:           target,
 		BaseSHA:            base,
 		HeadSHA:            head,
-		skipFastGateTiming: true,
+		SkipFastGateTiming: true,
 	}
 	var res LoopResult
 	if _, landed, err := l.verify(ctx, &c, &res, nil); err != nil || landed {

@@ -43,14 +43,6 @@ type landingOfferFinding struct {
 	WhyNoChange string `json:"why_no_change"`
 }
 
-// FlakeClaimEntry is a worker-submitted claim that a failing test is an
-// unrelated flake, with evidence for drain-side judgment.
-type FlakeClaimEntry struct {
-	Selector string `json:"selector"`
-	Evidence string `json:"evidence"`
-	Output   string `json:"output,omitempty"`
-}
-
 type landingOffer struct {
 	CallID      string                      `json:"call_id"`
 	Tool        string                      `json:"tool,omitempty"`

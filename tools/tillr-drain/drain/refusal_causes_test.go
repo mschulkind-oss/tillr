@@ -396,7 +396,7 @@ func TestHoldJudgePreservesWriterRunIDAndRefusalCauses(t *testing.T) {
 			BaseSHA: "aaaa",
 			HeadSHA: "bbbb",
 		}
-		c.verifyFeedback = tc.feedback
+		c.VerifyFeedback = tc.feedback
 		if err := l.holdJudge(ctx, c, tc.judgeID, tc.reason, "detail", result); err != nil {
 			t.Fatalf("holdJudge(%s): %v", tc.reason, err)
 		}

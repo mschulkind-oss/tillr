@@ -20,22 +20,6 @@ const (
 	verifyTriageResetKind = "drain.verify-triage.reset"
 )
 
-type verifyFindingRecord struct {
-	Criterion string               `json:"criterion"`
-	Reason    string               `json:"reason"`
-	Snapshot  string               `json:"snapshot,omitempty"`
-	Findings  item.VerdictFindings `json:"findings,omitempty"`
-}
-
-func (f verifyFindingRecord) text() string { return f.Criterion + ": " + f.Reason }
-
-type verifyFeedback struct {
-	Findings            []verifyFindingRecord    `json:"findings"`
-	Passed              []string                 `json:"passed,omitempty"`
-	EarlierFindingFates item.EarlierFindingFates `json:"earlier_finding_fates,omitempty"`
-	Examined            *item.VerdictExamined    `json:"examined,omitempty"`
-}
-
 // verdictComparison records advisory S2/S3/S4 readings comparing a not-done
 // verdict against the immediately preceding verify-not-done refusal on the same item.
 // Per P7 / D-SP15 these readings are displayed and stored only; nothing routes on them.
@@ -230,8 +214,8 @@ SELECT e.payload, e.seq > boundary.seq FROM events e CROSS JOIN boundary
 			}
 			prior := pending[ix]
 			if latest && repeat == "" && prior.inCycle && finding.Snapshot != "" && prior.Snapshot == finding.Snapshot &&
-				strings.Contains("\n"+returned+"\n", "\n"+prior.text()+"\n") {
-				repeat = finding.text()
+				strings.Contains("\n"+returned+"\n", "\n"+prior.Text()+"\n") {
+				repeat = finding.Text()
 			}
 			pending[ix] = unanswered{finding, inCycle}
 		}
@@ -263,7 +247,7 @@ SELECT e.payload, e.seq > boundary.seq FROM events e CROSS JOIN boundary
 		if p.Criterion == "" {
 			lines = append(lines, p.Reason)
 		} else {
-			lines = append(lines, p.text())
+			lines = append(lines, p.Text())
 		}
 	}
 	return strings.Join(lines, "\n"), repeat, nil

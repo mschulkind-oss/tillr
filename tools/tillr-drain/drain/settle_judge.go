@@ -15,8 +15,8 @@ import (
 func (l *Loop) runCandidateExamination(ctx context.Context, work *pendingWork, local *LoopResult, timing *PassTiming) laneOutcome {
 	c := *work.Candidate
 	c.TickID = timing.TickID
-	c.replayRelease = &replayLaneRelease{
-		release: func(rctx context.Context, cur Candidate) (bool, error) {
+	c.ReplayRelease = &replayLaneRelease{
+		Release: func(rctx context.Context, cur Candidate) (bool, error) {
 			if IsTrunkFixer(cur.ItemID) {
 				return false, nil
 			}
@@ -73,7 +73,7 @@ func (l *Loop) runCandidateExamination(ctx context.Context, work *pendingWork, l
 			stop, landed, err = l.landCandidate(ctx, c, local, timing)
 		} else {
 			stop, landed, err = l.verify(ctx, &c, local, timing)
-			if err == nil && stop == "" && c.trunkAcquitted {
+			if err == nil && stop == "" && c.TrunkAcquitted {
 				err = errTrunkAcquittedHeld
 			}
 		}
@@ -81,7 +81,7 @@ func (l *Loop) runCandidateExamination(ctx context.Context, work *pendingWork, l
 		stop, landed, err = l.landCandidate(ctx, c, local, timing)
 	} else {
 		stop, landed, err = l.verify(ctx, &c, local, timing)
-		if err == nil && stop == "" && c.trunkAcquitted {
+		if err == nil && stop == "" && c.TrunkAcquitted {
 			err = errTrunkAcquittedHeld
 		}
 	}
@@ -97,7 +97,7 @@ func (l *Loop) finishCandidateOutcome(ctx context.Context, work *pendingWork, c 
 		return laneOutcome{err: termErr}
 	}
 	if errors.Is(err, errRestartPending) || (l.keepsDetachedGateOnCancel() && errors.Is(err, context.Canceled)) {
-		if !c.laneReleasedForReplay() {
+		if !c.LaneReleasedForReplay() {
 			dir := detachedGateDir(l.cfg.Root, l.cfg.Store, c.Worktree, c.RunID)
 			if live, done := hasDetachedGateInDir(dir, *c, true); live || done {
 				return laneOutcome{stop: stopLaneRetained, err: errRestartPending}
@@ -132,7 +132,7 @@ func (l *Loop) finishCandidateOutcome(ctx context.Context, work *pendingWork, c 
 		}
 	}
 	var pinErr *runPinError
-	if (err != nil || stop != "") && !errors.As(err, &pinErr) && !c.laneReleasedForReplay() {
+	if (err != nil || stop != "") && !errors.As(err, &pinErr) && !c.LaneReleasedForReplay() {
 		endPin := timeHandoffPhase(ctx, "pin_candidate_head")
 		pinCand := *c
 		if c.LandingKind == "early" {
@@ -170,7 +170,7 @@ func (l *Loop) finishCandidateOutcome(ctx context.Context, work *pendingWork, c 
 			if landed {
 				l.reportRefSweepFailure(l.prunePreservedWork(ctx))
 			}
-		} else if c.laneReleasedForReplay() {
+		} else if c.LaneReleasedForReplay() {
 			if landed {
 				l.reportRefSweepFailure(l.prunePreservedWork(ctx))
 			}
@@ -919,8 +919,8 @@ func (l *Loop) executeGateCandidate(ctx context.Context, d Decision, work *pendi
 func (l *Loop) runCandidateGateOnly(ctx context.Context, work *pendingWork, local *LoopResult, timing *PassTiming) laneOutcome {
 	c := *work.Candidate
 	c.TickID = timing.TickID
-	c.replayRelease = &replayLaneRelease{
-		release: func(rctx context.Context, cur Candidate) (bool, error) {
+	c.ReplayRelease = &replayLaneRelease{
+		Release: func(rctx context.Context, cur Candidate) (bool, error) {
 			if IsTrunkFixer(cur.ItemID) {
 				return false, nil
 			}
@@ -946,7 +946,7 @@ func (l *Loop) runCandidateGateOnly(ctx context.Context, work *pendingWork, loca
 	}
 
 	stop, gated, alreadyLanded, err := l.verifyOnly(ctx, &c, local, timing)
-	if err == nil && stop == "" && c.trunkAcquitted {
+	if err == nil && stop == "" && c.TrunkAcquitted {
 		err = errTrunkAcquittedHeld
 	}
 	if err == nil && stop == "" && gated {

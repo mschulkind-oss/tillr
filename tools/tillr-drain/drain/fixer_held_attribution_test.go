@@ -135,7 +135,7 @@ func TestKeptCandidateFixerAttachedAfterGateVerdict(t *testing.T) {
 	// Idempotent when called again after the same gate verdict.
 	if err := l.recordKeptCandidateFixerAttached(ctx, Candidate{
 		ItemID: "item-new-fixer", RunID: "run-item-new-fixer-a1", LaneID: "lane-1",
-	}, trunkFixerHold{fixerID: fixer1, redSHA: base, failingChecks: []string{"go-test-tillr"}}); err != nil {
+	}, trunkFixerHold{FixerID: fixer1, RedSHA: base, FailingChecks: []string{"go-test-tillr"}}); err != nil {
 		t.Fatalf("second recordKeptCandidateFixerAttached: %v", err)
 	}
 	var dupCount int
@@ -185,15 +185,15 @@ func TestFixerAttachedAbsentOnOpenTestFixAndDefectAttachmentShape(t *testing.T) 
 	f, l, _ := workflowLoopFixture(t, "")
 	l.cfg.Now = func() time.Time { return time.Date(2026, 11, 25, 11, 0, 0, 0, time.UTC) }
 
-	// 1. holdForOpenTestFix must leave candidate.trunkFixer nil and emit no drain.fixer-attached.
+	// 1. holdForOpenTestFix must leave candidate.TrunkFixer nil and emit no drain.fixer-attached.
 	steps := &testFixSteps{obstacleRequestSteps: obstacleRequestSteps{t: t, f: f}}
 	l.cfg.Steps = steps
 	cand := Candidate{ItemID: "item-held-by-test", RunID: "run-item-held-by-test-a1", LaneID: "lane-1"}
 	if _, err := l.holdForOpenTestFix(ctx, &cand, GateOutcome{Outcome: GateFailed, FailingChecks: []string{"go-test-tillr"}}, "TestFoo failed"); err != nil {
 		t.Fatalf("holdForOpenTestFix: %v", err)
 	}
-	if cand.trunkFixer != nil {
-		t.Fatalf("expected candidate.trunkFixer == nil on open-test-fix hold, got %+v", cand.trunkFixer)
+	if cand.TrunkFixer != nil {
+		t.Fatalf("expected candidate.TrunkFixer == nil on open-test-fix hold, got %+v", cand.TrunkFixer)
 	}
 	if rows := readFixerAttachedRows(t, f); len(rows) != 0 {
 		t.Fatalf("expected 0 drain.fixer-attached rows on open-test-fix hold, got %+v", rows)
@@ -280,7 +280,7 @@ func TestGateJudgmentEpochAdvancesAcrossTrunkRedHolds(t *testing.T) {
 
 	// Kept-candidate drain.fixer-attached advances gateJudgmentEpoch so a post-hold gate.verdict is recorded.
 	if err := l.recordKeptCandidateFixerAttached(ctx, cand, trunkFixerHold{
-		fixerID: "fixer-main-111111111111", redSHA: "111111111111", failingChecks: []string{"go-test-tillr"},
+		FixerID: "fixer-main-111111111111", RedSHA: "111111111111", FailingChecks: []string{"go-test-tillr"},
 	}); err != nil {
 		t.Fatalf("recordKeptCandidateFixerAttached: %v", err)
 	}

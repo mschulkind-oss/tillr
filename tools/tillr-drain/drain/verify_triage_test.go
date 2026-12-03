@@ -29,7 +29,7 @@ func TestVerifyFeedbackKeepsOnlyUnansweredFindings(t *testing.T) {
 		t.Helper()
 		fixtureRead(t, f, func(r *store.Reader) error {
 			detail, repeat, err := collectVerifyFeedback(r, "item-a", "latest", "writer", current)
-			if err == nil && (detail != old.Findings[1].text()+"\nc3: new" || repeat != wantRepeat) {
+			if err == nil && (detail != old.Findings[1].Text()+"\nc3: new" || repeat != wantRepeat) {
 				t.Fatalf("detail=%q repeat=%q, wanted only c2 and c3, repeat=%q", detail, repeat, wantRepeat)
 			}
 			return err
@@ -37,11 +37,11 @@ func TestVerifyFeedbackKeepsOnlyUnansweredFindings(t *testing.T) {
 	}
 	check("") // A verifier cannot convict a writer who was not given this finding.
 	if err := appendJudgment(ctx, f.storePath, dispatchStartedKind, "run", "writer", pendingWork{
-		Decision: Decision{Returned: &ReturnedEnding{Cause: RefusalVerifyNotDone, RunID: "earlier", Detail: old.Findings[1].text()}},
+		Decision: Decision{Returned: &ReturnedEnding{Cause: RefusalVerifyNotDone, RunID: "earlier", Detail: old.Findings[1].Text()}},
 	}, l.cfg.Now()); err != nil {
 		t.Fatal(err)
 	}
-	check(old.Findings[1].text()) // The additional new finding neither causes nor masks the repeat.
+	check(old.Findings[1].Text()) // The additional new finding neither causes nor masks the repeat.
 	current.Findings[0].Snapshot = "changed"
 	check("")
 }

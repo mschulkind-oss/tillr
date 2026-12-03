@@ -793,7 +793,7 @@ func (l *Loop) judgeRequired(ctx context.Context, candidate *Candidate) (string,
 			} else {
 				text += "\nrequired replay output could not be retained"
 			}
-			candidate.requiredFailures = append(candidate.requiredFailures, evidence)
+			candidate.RequiredFailures = append(candidate.RequiredFailures, evidence)
 			failed = append(failed, text)
 		default:
 			l.reportf("loop: %s required check %s answered %s, not a verdict: %s\n", candidate.ItemID, id, check.Result, heavyBrief(check.Detail))
@@ -810,7 +810,7 @@ func (l *Loop) judgeRequired(ctx context.Context, candidate *Candidate) (string,
 func (l *Loop) keepRequiredFailure(candidate Candidate, id string, check HeavyCheck) EndingCheck {
 	evidence := EndingCheck{CheckID: id}
 	logDir := filepath.Join(RunDir(l.cfg.Root, candidate.RunID), "logs")
-	name := fmt.Sprintf("required-%02d-%s", len(candidate.requiredFailures), sanitizeLogComponent(id))
+	name := fmt.Sprintf("required-%02d-%s", len(candidate.RequiredFailures), sanitizeLogComponent(id))
 	for _, src := range []string{check.LogRef, check.LogPath} {
 		suffix := ".log"
 		if strings.HasSuffix(src, ".triage.log") {

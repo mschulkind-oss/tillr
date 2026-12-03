@@ -31,43 +31,6 @@ var (
 	errJudgePaused      = errors.New("judge run paused; resumes when a lane frees")
 )
 
-// JudgeReceipt retains the caller-owned identities and the exact checked bytes.
-// It travels with the gated candidate so a retained landing needs no second judge.
-type JudgeReceipt struct {
-	Build         string            `json:"tillr_build,omitempty"`
-	JudgedBase    string            `json:"judged_base,omitempty"`
-	Options       item.JudgeOptions `json:"options"`
-	Raw           json.RawMessage   `json:"raw,omitempty"`
-	Request       run.Request       `json:"request"`
-	JudgeSession  string            `json:"judge_session,omitempty"`
-	WorkerBrief   []byte            `json:"worker_brief"`
-	WorkerSession []byte            `json:"worker_session"`
-	Writers       []JudgeWriter     `json:"writers,omitempty"`
-	Producers     []JudgeWriter     `json:"producers,omitempty"`
-	Inputs        map[string]string `json:"inputs,omitempty"`
-	EvaluatorTask string            `json:"evaluator_task,omitempty"`
-	legacy        bool
-}
-
-// The retired field distinguishes pre-upgrade receipts from incomplete new
-// receipts. Its value is never used as authority or written back.
-func (r *JudgeReceipt) UnmarshalJSON(raw []byte) error {
-	type receipt JudgeReceipt
-	var decoded receipt
-	if err := json.Unmarshal(raw, &decoded); err != nil {
-		return err
-	}
-	var old struct {
-		Options struct{ GrantID json.RawMessage } `json:"options"`
-	}
-	if err := json.Unmarshal(raw, &old); err != nil {
-		return err
-	}
-	*r = JudgeReceipt(decoded)
-	r.legacy = old.Options.GrantID != nil
-	return nil
-}
-
 func checkCarriedJudgePreservesTree(ctx context.Context, repo string, receipt *JudgeReceipt, targetBase, candidateHead string) (bool, error) {
 	if repo == "" || receipt == nil || receipt.Options.Head == "" || targetBase == "" || candidateHead == "" {
 		return false, nil
@@ -109,7 +72,7 @@ func bindSavedJudge(ctx context.Context, r *store.Reader, repo string, c Candida
 			return item.Rejectionf("evaluator-candidate", c.ItemID, "saved judgment belongs to a different candidate")
 		}
 	}
-	if options.EvaluatorBinding != (item.EvaluatorBinding{}) || !receipt.legacy {
+	if options.EvaluatorBinding != (item.EvaluatorBinding{}) || !receipt.Legacy {
 		return nil // Intake checks the supplied binding against the persisted graph.
 	}
 	binding, err := item.ReadEvaluatorBinding(r, c.ItemID)
@@ -1070,7 +1033,7 @@ func (l *Loop) settleJudgeFailure(ctx context.Context, c Candidate, entry item.J
 		if l.nonLanding {
 			snapshotKey = options.EvaluatedDigest
 		}
-		c.verifyFeedback = l.checkedVerifyFeedback(ctx, c, snapshotKey, output)
+		c.VerifyFeedback = l.checkedVerifyFeedback(ctx, c, snapshotKey, output)
 		if c.NoChange != nil && c.NoChange.NodeID == "plan" {
 			c.VerifyReplan = true
 		}
@@ -1113,7 +1076,7 @@ func (l *Loop) settleJudgeFailure(ctx context.Context, c Candidate, entry item.J
 			c.RefusalDetail = detail
 			c.EvidenceKey = endingKey(ReasonEvalFailed, checks, "", writer)
 		}
-		c.verifyFeedback = judgeRefusalFindings(findings, output)
+		c.VerifyFeedback = judgeRefusalFindings(findings, output)
 		return l.holdJudge(ctx, c, c.Judge.Request.RunID, ReasonEvalFailed, detail, result)
 	}
 	if entry.Verdict == item.VerdictBlocked || entry.Verdict == item.VerdictDefective {
@@ -1171,7 +1134,7 @@ func (l *Loop) settleJudgeFailure(ctx context.Context, c Candidate, entry item.J
 		}
 	}
 	if reason == ReasonJudgeBlocked {
-		c.verifyFeedback = judgeRefusalFindings(verdicts, output)
+		c.VerifyFeedback = judgeRefusalFindings(verdicts, output)
 	}
 	return l.holdJudge(ctx, c, c.Judge.Request.RunID, reason, entry.Reason, result)
 }
@@ -1834,7 +1797,7 @@ func (l *Loop) holdJudge(ctx context.Context, c Candidate, judgeID, reason, deta
 		WriterRunID string `json:"writer_run_id"`
 	}{refusalPayload: refusalPayload{ItemID: c.ItemID, LaneID: c.LaneID, TickID: c.TickID, Step: reason, Detail: detail, Evidence: c.EvidenceKey, BaseSHA: c.BaseSHA, HeadSHA: c.HeadSHA}, WriterRunID: writer}
 	if reason == ReasonEvalFailed || reason == ReasonJudgeBlocked {
-		payload.VerifyFeedback = c.verifyFeedback
+		payload.VerifyFeedback = c.VerifyFeedback
 	}
 	payload.RefusalCauses = computeRefusalCauses(payload.refusalPayload)
 	if reason == ReasonEvalFailed {

@@ -43,8 +43,8 @@ func TestMechanicalConflictRebaseAdvancesOntoTrunkWithZeroWorkerRuns(t *testing.
 	if steps.gated[0].RebasedFromHead != origHead {
 		t.Fatalf("RebasedFromHead = %s, want %s", steps.gated[0].RebasedFromHead, origHead)
 	}
-	if steps.gated[0].mechanicalRebaseCount != 1 {
-		t.Fatalf("mechanicalRebaseCount = %d, want 1", steps.gated[0].mechanicalRebaseCount)
+	if steps.gated[0].MechanicalRebaseCount != 1 {
+		t.Fatalf("mechanicalRebaseCount = %d, want 1", steps.gated[0].MechanicalRebaseCount)
 	}
 	// Verify author and message were preserved on the worker commit.
 	workerHead := steps.gated[0].HeadSHA
@@ -152,7 +152,7 @@ func TestEffectiveBaseAvoidsFalseConflictOnWorkerRebasedCommit(t *testing.T) {
 
 func TestMechanicalRebasePassBoundExhaustionFallsThroughToConflictFix(t *testing.T) {
 	l, c, _, stager := conflictBaseFixture(t, false)
-	c.mechanicalRebaseCount = 2
+	c.MechanicalRebaseCount = 2
 	tip := runGit(t, l.cfg.Root, "rev-parse", TrunkRef)
 
 	spec := conflictFixStaged(t, l, c, stager)
