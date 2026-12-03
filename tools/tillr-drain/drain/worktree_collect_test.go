@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/settings"
@@ -705,5 +706,126 @@ func TestSettleActorsBeforeDrainedDetectsWorktreeSnapshotUnblock(t *testing.T) {
 	snap := l.cachedWorktreeSnapshot()
 	if snap == nil || snap.Idle != 1 {
 		t.Fatalf("cached snapshot after settle = %+v, want Idle=1", snap)
+	}
+}
+
+func TestWorktreeCollectSkipsPendingBetweenNodeContinuationAndRebase(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	l, _ := newWorktreeCollectTestLoop(t, f)
+	l.cfg.WorktreeCountOverride = 2
+	l.cfg.WorktreeDiskBudgetOverride = 100 * 1024 * 1024
+
+	// 1. Held lane with a pending between-node continuation held on stage-failed
+	// (even with pendingWork marked Done, as after an unlaunched claim retraction).
+	dirStageFailed, wtStageFailed, _, _, _ := stageFixtureItemDir(t, f, "item-stage-failed-cont", "run-sf-a4-n3")
+	// 2. Idle lane with an actionable trunk-green.json between-node rebase target.
+	dirTrunkGreen, wtTrunkGreen, _, _, _ := stageFixtureItemDir(t, f, "item-trunk-green-rebase", "run-tg-a1-n1")
+	// 3. Ordinary idle lane that should be evicted first under LRU pressure.
+	_, wtEvictable, _, _, _ := stageFixtureItemDir(t, f, "item-lru-evictable", "run-evict-1")
+
+	baseSHA := runGit(t, f.root, "rev-parse", "HEAD")
+	writeCollectFile(t, filepath.Join(dirTrunkGreen, ItemBaseSHAFile), baseSHA+"\n")
+	tgRaw, err := json.Marshal(trunkgreen.Status{
+		Seq:           1,
+		State:         trunkgreen.StateGreenAdvanced,
+		StagedBaseSHA: baseSHA,
+		TargetSHA:     strings.Repeat("a", 40),
+		UpdatedAt:     "2026-12-03T00:00:00Z",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeCollectFile(t, filepath.Join(dirTrunkGreen, trunkgreen.FileName), string(tgRaw))
+	_ = dirStageFailed
+
+	now := time.Now().UnixMilli()
+	wf := &Workflow{
+		Name: "scout-build", Version: 1,
+		Stages: []WorkflowStage{
+			{ID: "scout", Seat: "scout", Kind: "agent", Access: "read-only"},
+			{ID: "build", Seat: "build", Kind: "agent", Access: "write"},
+		},
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		// Make the two protected lanes older than item-lru-evictable so LRU would
+		// target them first if they were eligible.
+		if _, err := tx.Exec(`UPDATE runs SET finished_at=? WHERE run_id='run-sf-a4-n3'`, now-30000); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE runs SET finished_at=? WHERE run_id='run-tg-a1-n1'`, now-20000); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE runs SET finished_at=? WHERE run_id='run-evict-1'`, now-10000); err != nil {
+			return err
+		}
+		// Record a retracted/examined continuation at NodeIndex 1 and a stage-failed hold.
+		d := Decision{
+			ItemID:    "item-stage-failed-cont",
+			LaneID:    "item-stage-failed-cont",
+			Attempt:   5,
+			Workflow:  wf,
+			NodeIndex: 1,
+			RunRequest: &run.Request{
+				ItemID: "item-stage-failed-cont",
+				LaneID: "item-stage-failed-cont",
+				RunID:  "run-sf-a5-n2",
+			},
+		}
+		if err := appendEffect(tx, dispatchStartedKind, "run-sf-a5-n2", pendingWork{Decision: d, Done: true}, time.Now().UTC()); err != nil {
+			return err
+		}
+		if err := appendEffect(tx, examinationDoneKind, "run-sf-a5-n2", struct{}{}, time.Now().UTC()); err != nil {
+			return err
+		}
+		_, err := l.appendItemFaultTx(tx, ItemFault{
+			ItemID: "item-stage-failed-cont",
+			RunID:  "run-sf-a5-n2",
+			LaneID: "item-stage-failed-cont",
+			Reason: ReasonStageFailed,
+			Detail: "between-node rebase: merge conflict",
+		})
+		return err
+	})
+
+	snap, err := l.collectIdleWorktrees(ctx)
+	if err != nil {
+		t.Fatalf("collectIdleWorktrees: %v", err)
+	}
+	if _, err := os.Stat(wtStageFailed); err != nil {
+		t.Fatalf("expected stage-failed continuation worktree %s to be preserved: %v", wtStageFailed, err)
+	}
+	if _, err := os.Stat(wtTrunkGreen); err != nil {
+		t.Fatalf("expected actionable trunk-green worktree %s to be preserved: %v", wtTrunkGreen, err)
+	}
+	if _, err := os.Stat(wtEvictable); !os.IsNotExist(err) {
+		t.Fatalf("expected ordinary idle worktree %s to be collected under LRU bound, stat err=%v", wtEvictable, err)
+	}
+	if snap.OnDisk != 2 {
+		t.Fatalf("snap.OnDisk = %d, want 2", snap.OnDisk)
+	}
+	for _, id := range []string{"item-stage-failed-cont", "item-trunk-green-rebase"} {
+		inUse, err := l.isItemLaneInUseNow(ctx, id, id)
+		if err != nil || !inUse {
+			t.Fatalf("isItemLaneInUseNow(%q) = (%v, %v), want (true, nil)", id, inUse, err)
+		}
+	}
+
+	// Negative control: once trunk-green.json is already applied (TargetSHA == itemBase)
+	// and count bound tightens to 1, item-trunk-green-rebase becomes LRU-collectable.
+	writeCollectFile(t, filepath.Join(dirTrunkGreen, ItemBaseSHAFile), strings.Repeat("a", 40)+"\n")
+	l.cfg.WorktreeCountOverride = 1
+	snap, err = l.collectIdleWorktrees(ctx)
+	if err != nil {
+		t.Fatalf("collectIdleWorktrees (after rebase applied): %v", err)
+	}
+	if _, err := os.Stat(wtTrunkGreen); !os.IsNotExist(err) {
+		t.Fatalf("expected applied trunk-green worktree %s to be collected, stat err=%v", wtTrunkGreen, err)
+	}
+	if _, err := os.Stat(wtStageFailed); err != nil {
+		t.Fatalf("expected stage-failed continuation worktree %s to remain preserved: %v", wtStageFailed, err)
+	}
+	if snap.OnDisk != 1 {
+		t.Fatalf("snap.OnDisk = %d, want 1", snap.OnDisk)
 	}
 }

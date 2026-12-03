@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
+	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -199,6 +201,8 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 		idleMeta = map[string]idleWorktreeCandidate{}
 		leasedRunIDs := map[string]bool{}
 		busyItems := map[string]bool{}
+		var works, byRun map[string]*pendingWork
+		var faults map[string]ItemFault
 		var declaredDef definition.Definition
 		err = s.ReadTx(ctx, func(r *store.Reader) error {
 			rows, err := l.queryEndedLaneRows(r, `SELECT lane_id, COALESCE(run_id, '') FROM lanes WHERE state = 'leased'`)
@@ -222,7 +226,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 			}
 			rows.Close()
 
-			works, err := readPending(r)
+			works, byRun, err = readPendingHistory(r)
 			if err != nil {
 				return err
 			}
@@ -238,9 +242,10 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 					activeRunIDs[w.Decision.RunRequest.RunID] = true
 				}
 			}
-			if faults, fErr := ReadItemFaults(r); fErr != nil {
+			if fMap, fErr := ReadItemFaults(r); fErr != nil {
 				return fErr
 			} else {
+				faults = fMap
 				for itemID, f := range faults {
 					if !lanepool.IsPreserveHoldReason(f.Reason) {
 						continue
@@ -495,6 +500,28 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 					lastActive = startedAt
 				}
 
+				if !lifecycleFor(declaredDef, kind).IsFinished(state) &&
+					l.hasPendingBetweenNodeWork(r, laneID, itemID, works, byRun, faults) {
+					inUse[laneID] = true
+					for _, ps := range itemScratchByLane[laneID] {
+						collectable, _, _, _, psLastActive, psErr := l.isEndedRunScratchCollectable(r, ps.runID, leasedRunIDs, activeRunIDs)
+						if psErr != nil {
+							return psErr
+						}
+						if !collectable {
+							continue
+						}
+						poolScratchMeta = append(poolScratchMeta, idleWorktreeCandidate{
+							laneID:       ps.lane,
+							itemID:       itemID,
+							itemState:    state,
+							latestRunID:  ps.runID,
+							poolSub:      ps.sub,
+							lastActiveAt: psLastActive,
+						})
+					}
+					return nil
+				}
 				waitReason := l.classifyItemWaitForCollection(r, itemID, state, waitingOn, declaredDef)
 				idleMeta[laneID] = idleWorktreeCandidate{
 					laneID:       laneID,
@@ -797,7 +824,7 @@ func (l *Loop) isItemLaneInUseNow(ctx context.Context, laneID, itemID string) (b
 		if inUse {
 			return nil
 		}
-		works, err := readPending(r)
+		works, byRun, err := readPendingHistory(r)
 		if err != nil {
 			return err
 		}
@@ -807,21 +834,42 @@ func (l *Loop) isItemLaneInUseNow(ctx context.Context, laneID, itemID string) (b
 				return nil
 			}
 		}
-		if faults, fErr := ReadItemFaults(r); fErr != nil {
+		faults, fErr := ReadItemFaults(r)
+		if fErr != nil {
 			return fErr
-		} else {
-			for fItemID, f := range faults {
-				if !lanepool.IsPreserveHoldReason(f.Reason) {
-					continue
-				}
-				if (itemID != "" && fItemID == itemID) || (laneID != "" && (f.LaneID == laneID || fItemID == laneID)) {
-					inUse = true
-					return nil
-				}
+		}
+		for fItemID, f := range faults {
+			if !lanepool.IsPreserveHoldReason(f.Reason) {
+				continue
+			}
+			if (itemID != "" && fItemID == itemID) || (laneID != "" && (f.LaneID == laneID || fItemID == laneID)) {
+				inUse = true
+				return nil
 			}
 		}
 		if itemID == "" {
 			return nil
+		}
+		var state, waitingOn, kind string
+		hasKind, _ := hasItemsKindColumn(r)
+		var itemErr error
+		if hasKind {
+			itemErr = l.queryEndedLaneRow(r, `SELECT state, COALESCE(waiting_on, ''), COALESCE(kind, '') FROM items WHERE item_id = ?`, itemID).Scan(&state, &waitingOn, &kind)
+		} else {
+			itemErr = l.queryEndedLaneRow(r, `SELECT state, COALESCE(waiting_on, '') FROM items WHERE item_id = ?`, itemID).Scan(&state, &waitingOn)
+		}
+		if itemErr == nil {
+			declared, decErr := definition.ForReader(r)
+			if decErr != nil {
+				return decErr
+			}
+			if !lifecycleFor(declared.Parsed, kind).IsFinished(state) &&
+				l.hasPendingBetweenNodeWork(r, laneID, itemID, works, byRun, faults) {
+				inUse = true
+				return nil
+			}
+		} else if !errors.Is(itemErr, sql.ErrNoRows) {
+			return itemErr
 		}
 		var count int
 		if err := l.queryEndedLaneRow(r, `SELECT COUNT(*) FROM read_only_runs WHERE settled = 0 AND item_id = ?`, itemID).Scan(&count); err != nil {
@@ -846,6 +894,65 @@ func (l *Loop) isItemLaneInUseNow(ctx context.Context, laneID, itemID string) (b
 		return nil
 	})
 	return inUse, err
+}
+
+func (l *Loop) hasActionableTrunkGreenTarget(laneID string) bool {
+	if laneID == "" || l.cfg.LaneRoot == "" {
+		return false
+	}
+	tg, hasTG, err := trunkgreen.Read(l.laneDirPath(laneID))
+	if err != nil || !hasTG {
+		return false
+	}
+	if (tg.State != trunkgreen.StateGreenAdvanced && tg.State != trunkgreen.StateCheckRepairedOnTip) || tg.TargetSHA == "" {
+		return false
+	}
+	itemBase := l.laneFile(laneID, ItemBaseSHAFile)
+	if itemBase == "" {
+		itemBase = l.laneFile(laneID, BaseSHAFile)
+	}
+	if itemBase == "" {
+		itemBase = tg.StagedBaseSHA
+	}
+	return tg.TargetSHA != itemBase
+}
+
+func (l *Loop) hasPendingBetweenNodeWork(r *store.Reader, laneID, itemID string, works, byRun map[string]*pendingWork, faults map[string]ItemFault) bool {
+	if l.hasActionableTrunkGreenTarget(laneID) {
+		return true
+	}
+	if itemID == "" {
+		return false
+	}
+	if w := works[itemID]; w != nil && w.Decision.Workflow != nil && w.Decision.NodeIndex > 0 {
+		return true
+	}
+	if f, ok := faults[itemID]; ok && f.Reason == ReasonStageFailed {
+		if strings.Contains(f.Detail, "between-node") {
+			return true
+		}
+		if f.RunID != "" {
+			if w := byRun[f.RunID]; w != nil && w.Decision.Workflow != nil && w.Decision.NodeIndex > 0 {
+				return true
+			}
+		}
+		if hasPriorCompletedNodeRun(r, itemID) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasPriorCompletedNodeRun(r *store.Reader, itemID string) bool {
+	hasNodes, err := tableExists(r, "node_runs")
+	if err != nil || !hasNodes {
+		return false
+	}
+	var exists bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM node_runs WHERE item_id = ? AND outcome IN ('passed', 'completed', 'done'))`, itemID).Scan(&exists); err != nil {
+		return false
+	}
+	return exists
 }
 
 func (l *Loop) collectOneIdleWorktree(ctx context.Context, c idleWorktreeCandidate) bool {
