@@ -3,7 +3,7 @@ title: "Implementation plan: driving all of tillr with any backend through scrip
 status: accepted
 stage: DECIDED
 stage-since: 2026-11-30
-updated: 2026-12-02
+updated: 2026-12-03
 planning-actions: none
 tags:
   - tillr
@@ -13,8 +13,8 @@ tags:
   - fakes
   - scenarios
   - plan
-summary: "Stages nine ordered build tasks (sf1 to sf9) implementing tillr-scripted-fakes.md: sf1 to sf4 (DialectContract validators, model.script + loopback fake provider + TILLR_BEDROCK_MOCK_URL, tillr-fake-harness + TILLR_CLAUDE_QUOTA_URL, and hermetic throwaway world + internal tillr-scenario + planned-build-happy) are built at 67e32e5576fa, unblocked tasks sf5 to sf7 remain for the other nine multi-run lifecycle scenario bundles and attended capture-backend-fixture helper, while sf8 waits on OQ-SF1 and sf9 waits on OQ-SF2."
-next: "sf1 through sf4 (47835c68, c7df7835, 9f691de9, ec0b6e17, baa90e1e) are built; dispatch remaining unblocked tasks sf5 through sf7 in order; unhold and reconcile sf8 and sf9 when the owner rules on OQ-SF1 and OQ-SF2."
+summary: "Stages nine ordered build tasks (sf1 to sf9) implementing tillr-scripted-fakes.md: sf1 to sf4 (DialectContract validators, model.script + loopback fake provider + TILLR_BEDROCK_MOCK_URL, tillr-fake-harness + TILLR_CLAUDE_QUOTA_URL, and hermetic throwaway world + internal tillr-scenario + planned-build-happy) are built, and all remaining tasks sf5 to sf9 are unblocked (Waits on questions: none) after OQ-SF1 (Option A) and OQ-SF2 (Option A) were pruned under the open-question gate."
+next: "sf1 through sf4 (47835c68, c7df7835, 9f691de9, ec0b6e17, baa90e1e) are built; dispatch remaining unblocked tasks sf5 through sf9 in After: order (all Waits on questions: none after OQ-SF1 and OQ-SF2 were pruned as Option A designer's decisions)."
 depends-on:
   - ./tillr-scripted-fakes.md
   - ./tillr-design-to-planning-transition.md
@@ -27,14 +27,15 @@ vantage:
 
 # Implementation plan: driving all of tillr with any backend through scripted fakes
 
-**Design stamped at:** `718cf1837f5e6e5bdf793ab058b9ef23b1435e35`
+**Design stamped at:** `b0fe625b96b50344cf3e4e7d481b01fbee2b9c6b`
+**Tree verified at:** `fc53aecaf904` (2026-12-03)
 
-**Status:** 2026-12-02. Staged companion plan for [`tillr-scripted-fakes.md`](./tillr-scripted-fakes.md) ([`D-SF7`](./tillr-scripted-fakes.md#D-SF7), designer's sequencing decision; the owner may overturn this). Tasks `sf1` through `sf4` are built at `67e32e5576fa` (`47835c68`, `c7df7835`, `9f691de9`, `ec0b6e17`, `baa90e1e`); remaining unblocked tasks `sf5` through `sf7` depend on no open question ([`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8)) and dispatch in order; `sf8` waits on [`OQ-SF1`](./tillr-scripted-fakes.md#OQ-SF1) and `sf9` waits on [`OQ-SF2`](./tillr-scripted-fakes.md#OQ-SF2), allowing `item-design-design-tillr-scripted-fakes` to rest cleanly on `question-open` until the owner rules.
+**Status:** 2026-12-03. Staged companion plan for [`tillr-scripted-fakes.md`](./tillr-scripted-fakes.md) ([`D-SF7`](./tillr-scripted-fakes.md#D-SF7), designer's sequencing decision; the owner may overturn this). Tasks `sf1` through `sf4` are built (`47835c68`, `c7df7835`, `9f691de9`, `ec0b6e17`, `baa90e1e`); all remaining tasks `sf5` through `sf9` declare `Waits on questions: none` and dispatch in `After:` order after [`OQ-SF1`](./tillr-scripted-fakes.md#OQ-SF1) (Option A) and [`OQ-SF2`](./tillr-scripted-fakes.md#OQ-SF2) (Option A) were pruned on 2026-12-02 as designer's decisions under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents).
 
-> **In short.** Nine tasks (`sf1`–`sf9`) implement [§8 of `tillr-scripted-fakes.md`](./tillr-scripted-fakes.md#8-build-slices) 1-to-1 while keeping each candidate comfortably within repository file and line limits and serializing edits to [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json) and `yolo-packs/tillr/`. Tasks `sf1`–`sf7` build every fake, contract validator, throwaway sandbox, internal runner, and ten-scenario suite over the common adapter set required under both options of [`OQ-SF2`](./tillr-scripted-fakes.md#OQ-SF2), so neither owner ruling requires rolling back completed work.
+> **In short.** Nine tasks (`sf1`–`sf9`) implement [§8 of `tillr-scripted-fakes.md`](./tillr-scripted-fakes.md#8-build-slices) 1-to-1 while keeping each candidate comfortably within repository file and line limits and serializing edits to [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json) and `yolo-packs/tillr/`. Tasks `sf1`–`sf4` are built; `sf5`–`sf9` are all unblocked under Option A of [`OQ-SF1`](./tillr-scripted-fakes.md#OQ-SF1) and [`OQ-SF2`](./tillr-scripted-fakes.md#OQ-SF2).
 
-- **Start at:** [Tasks](#tasks) for the nine build slices (`sf1`–`sf9`) and [Reconciliation after the owner rules](#reconciliation-after-the-owner-rules) for how [`OQ-SF1`](./tillr-scripted-fakes.md#OQ-SF1) and [`OQ-SF2`](./tillr-scripted-fakes.md#OQ-SF2) map onto `sf8` and `sf9`.
-- **Needs your ruling:** [`OQ-SF1`](./tillr-scripted-fakes.md#OQ-SF1) and [`OQ-SF2`](./tillr-scripted-fakes.md#OQ-SF2) in the parent design.
+- **Start at:** [Tasks](#tasks) for the nine build slices (`sf1`–`sf9`) and [Reconciliation after the owner rules](#reconciliation-after-the-owner-rules) for how [`OQ-SF1`](./tillr-scripted-fakes.md#OQ-SF1) and [`OQ-SF2`](./tillr-scripted-fakes.md#OQ-SF2) Option A apply to `sf8` and `sf9`.
+- **Awaits your review:** pruned open-question decisions [`OQ-SF1`](./tillr-scripted-fakes.md#OQ-SF1) and [`OQ-SF2`](./tillr-scripted-fakes.md#OQ-SF2) (Option A) in the parent design; the owner may overturn either.
 - **Reads with:** [`tillr-scripted-fakes.md`](./tillr-scripted-fakes.md), [design-to-planning transition](./tillr-design-to-planning-transition.md), [landing principles](./landing-principles.md), and [the gate reference](../reference/gate.md).
 
 ---
@@ -63,7 +64,7 @@ vantage:
 - **After:** sf1
 - **Waits on questions:** none
 - **Criteria:**
-  - **c1:** Implement the `model.script` (`record_version: 1`) parser, predicate matcher, cursor persistence, deterministic barrier files (`barriers.go`), canonical workspace tool executor (`workspace.go`), and loopback HTTP fake provider (`provider_server.go` speaking both `LoopbackProvider` SSE and AWS Bedrock binary `application/vnd.amazon.eventstream` with SigV4/bearer validation) in `tools/tillr/fakes/` per [`tillr-scripted-fakes.md` §2.2](./tillr-scripted-fakes.md#22-the-modelscript-schema) and [§2.3](./tillr-scripted-fakes.md#23-where-the-fake-sits-for-each-adapter), failing closed on unmatched turns.
+  - **c1:** Implement the `model.script` (`record_version: 1`) parser, predicate matcher, cursor persistence, deterministic barrier files (`barriers.go`), canonical workspace tool executor (`workspace.go`), and loopback HTTP fake provider (`provider_server.go` speaking both `LoopbackProvider` SSE and AWS Bedrock binary eventstream with SigV4/bearer validation) in `tools/tillr/fakes/` per [`tillr-scripted-fakes.md` §2.2](./tillr-scripted-fakes.md#22-the-modelscript-schema) and [§2.3](./tillr-scripted-fakes.md#23-where-the-fake-sits-for-each-adapter), failing closed on unmatched turns.
   - **c2:** Wire loopback-validated `TILLR_BEDROCK_MOCK_URL` into `RunCLI` in [`tools/tillr-run/native/loop.go`](../../tools/tillr-run/native/loop.go) (`BedrockConfig.BaseURL`) sharing `isLoopbackHost` in [`tools/tillr-run/native/provider.go`](../../tools/tillr-run/native/provider.go) so any non-loopback scheme, host, or URL userinfo exits `ExitRefused` before network I/O while keeping [`TestNativeBackendEndToEndWithFakeProvider`](../../tools/tillr-drain/drain/native_e2e_test.go) untouched and green.
   - **c3:** Add `TestFakeProvider` in `tools/tillr/fakes/provider_server_test.go` and loopback refusal tests in `tools/tillr-run/native/loop_test.go` driving real `tillr-run exec` + `backends/native/run-native` over both `TILLR_NATIVE_MOCK_URL` and `TILLR_BEDROCK_MOCK_URL` across workspace tools, `call-suspends` (`land`, `obstacle`, `no_change`), `footer` mode, `repeat_call`, `quota_window`, `pause_barrier`, `stall`, and `crash`, checking every captured stream with Direction B `DialectContract`, cleaning up any shared test binary directory via `os.Exit(runTests(m))` in `TestMain` ([`tests/tillr-testmain_test.go`](../../tests/tillr-testmain_test.go)), updating [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json), and syncing `yolo-packs/tillr/`.
 - **Verify:**
@@ -110,6 +111,7 @@ vantage:
 - **Workflow:** `planned-build@v1`
 - **After:** sf4
 - **Waits on questions:** none
+- **Creates:** `tools/tillr/scenario/testdata/planned-build-pieces/`, `tools/tillr/scenario/testdata/gate-refusal-and-repair/`, `tools/tillr/scenario/testdata/item-split/`, `tools/tillr/scenario/workflows_test.go`
 - **Criteria:**
   - **c1:** Author `tools/tillr/scenario/testdata/planned-build-pieces/` (including a negative out-of-scope write sub-case refused by `CheckWriteTarget` / `fenceViolationAt`), `tools/tillr/scenario/testdata/gate-refusal-and-repair/`, and `tools/tillr/scenario/testdata/item-split/` per [`tillr-scripted-fakes.md` §5](./tillr-scripted-fakes.md#5-what-scenarios-cover-beyond-a-single-run) (scenarios 2, 3, and 10) with zero `time.Sleep` or elapsed-time assertions.
   - **c2:** Add `TestScenarioPieces`, `TestScenarioGateRefusal`, and `TestScenarioItemSplit` in `tools/tillr/scenario/workflows_test.go`, running core smoke scenario `gate-refusal-and-repair` across all five adapters plus `mixed` (verifying `call.offered` -> `call.answered` -> `call.landed` on the same `session_id` for `call-suspends` and `drain.refusal` -> `land.landing` for `footer`) and running `planned-build-pieces` and `item-split` across active adapters (`native`, `pi`, `claude`, `mixed`).
@@ -125,6 +127,7 @@ vantage:
 - **Workflow:** `planned-build@v1`
 - **After:** sf5
 - **Waits on questions:** none
+- **Creates:** `tools/tillr/scenario/testdata/trunk-proof-revert-and-reland/`, `tools/tillr/scenario/testdata/trunk-fixer-and-inherited-pass/`, `tools/tillr/scenario/testdata/conflict-repair/`, `tools/tillr/scenario/landing_lifecycle_test.go`
 - **Criteria:**
   - **c1:** Author `tools/tillr/scenario/testdata/trunk-proof-revert-and-reland/`, `tools/tillr/scenario/testdata/trunk-fixer-and-inherited-pass/`, and `tools/tillr/scenario/testdata/conflict-repair/` per [`tillr-scripted-fakes.md` §5](./tillr-scripted-fakes.md#5-what-scenarios-cover-beyond-a-single-run) (scenarios 4, 5, and 9) using barrier files under `<dir>/fake-state/barriers/` and zero `time.Sleep` or elapsed-time assertions.
   - **c2:** Add `TestScenarioTrunkProofRevert`, `TestScenarioTrunkFixer`, and `TestScenarioConflictRepair` in `tools/tillr/scenario/landing_lifecycle_test.go`, proving `SuperviseHeavyProof` culprit bisection + `revert-main-<sha12>` + repair re-land, `pass-inherited` + `fixer-gate --only` + `trunk-already-red` unblock, and two-lane `squash-conflict` rebase/merge repair across active adapters (`native`, `pi`, `claude`, `mixed`).
@@ -140,6 +143,7 @@ vantage:
 - **Workflow:** `planned-build@v1`
 - **After:** sf6
 - **Waits on questions:** none
+- **Creates:** `tools/tillr/scenario/testdata/restart-mid-run/`, `tools/tillr/scenario/testdata/restart-during-trunk-proof/`, `tools/tillr/scenario/testdata/quota-pause-and-resume/`, `tools/tillr/scenario/daemon_lifecycle_test.go`, `tools/tillr/cmd/capture-backend-fixture/`
 - **Criteria:**
   - **c1:** Author `tools/tillr/scenario/testdata/restart-mid-run/`, `tools/tillr/scenario/testdata/restart-during-trunk-proof/`, and `tools/tillr/scenario/testdata/quota-pause-and-resume/` (including the `quota-profile-switch` multi-profile variant) per [`tillr-scripted-fakes.md` §5](./tillr-scripted-fakes.md#5-what-scenarios-cover-beyond-a-single-run) (scenarios 6, 7, and 8) using barrier files and explicit `--now` / fake quota updates with zero `time.Sleep` or elapsed-time assertions.
   - **c2:** Add `TestScenarioRestartMidRun` (running across all five adapters + `mixed` to prove `stops-at-a-gap`, `stops-where-it-stands`, and `cannot-resume`), `TestScenarioRestartDuringTrunkProof`, and `TestScenarioQuotaPauseAndResume` (asserting `backend_windows`, `backend_quota`, `quota_pauses`, and `drain.profile-switched` across active adapters) in `tools/tillr/scenario/daemon_lifecycle_test.go`.
@@ -155,11 +159,11 @@ vantage:
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
 - **After:** sf4
-- **Waits on questions:**
-  - [`docs/design/tillr-scripted-fakes.md#OQ-SF1`](./tillr-scripted-fakes.md#OQ-SF1) — chooses between a repository-internal `.justfile` recipe (`just tillr-scenario ...`, Option A) and a public face on the installed `tillr` CLI (`tillr scenario ...`, Option B)
+- **Waits on questions:** none
+- **Creates:** `tools/tillr/scenario/README.md`
 - **Criteria:**
-  - **c1:** Under Option A of [`OQ-SF1`](./tillr-scripted-fakes.md#OQ-SF1), add a `tillr-scenario *args` recipe to `.justfile` invoking `go run -C tools/tillr ./cmd/tillr-scenario` and document `run`, `stage`, `check`, and `list` workflows in `tools/tillr/scenario/README.md` while keeping `tillr`'s public noun list in [`tools/tillr-cli/main.go`](../../tools/tillr-cli/main.go) unchanged; under Option B, wire `tillr scenario` (`run`, `stage`, `check`, `list`) into `tools/tillr-cli`, `yolo-packs/tillr`, and [`tools/tillr/tillrdocs/`](../../tools/tillr/tillrdocs/tillrdocs.go) `--help` / documentation checks.
-  - **c2:** Verify the ruled one-command entry point end to end (`list` plus staging and checking `planned-build-happy`) and run `go run -C tools/tillr ./cmd/pack-sync` if any `tools/tillr*` file changed.
+  - **c1:** Under [`OQ-SF1`](./tillr-scripted-fakes.md#OQ-SF1) Option A (designer's decision; owner may overturn), add a `tillr-scenario *args` recipe to `.justfile` invoking `go run -C tools/tillr ./cmd/tillr-scenario` and document `run`, `stage`, `check`, and `list` workflows in `tools/tillr/scenario/README.md` while keeping `tillr`'s public noun list in [`tools/tillr-cli/main.go`](../../tools/tillr-cli/main.go) unchanged.
+  - **c2:** Verify the one-command entry point end to end (`just tillr-scenario list` plus staging and checking `planned-build-happy`) and run `go run -C tools/tillr ./cmd/pack-sync` if any `tools/tillr*` file changed.
 - **Verify:**
   - `go test -C tools/tillr ./cmd/tillr-scenario ./tillrdocs`
   - `go run -C tools/tillr ./cmd/pack-sync-check`
@@ -169,10 +173,10 @@ vantage:
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
 - **After:** sf7
-- **Waits on questions:**
-  - [`docs/design/tillr-scripted-fakes.md#OQ-SF2`](./tillr-scripted-fakes.md#OQ-SF2) — chooses between path-triggered `agy`/`muse` expansion beyond the 3 core smoke scenarios (Option A) and running all 10 lifecycle scenarios across all 5 adapters unconditionally on every heavy proof (Option B)
+- **Waits on questions:** none
+- **Creates:** `tools/tillr/scenario/matrix_policy.go`, `tools/tillr/scenario/matrix_policy_test.go`
 - **Criteria:**
-  - **c1:** Implement `tools/tillr/scenario/matrix_policy.go` (plus unit tests) implementing the owner's [`OQ-SF2`](./tillr-scripted-fakes.md#OQ-SF2) ruling: under Option A, keep `DialectContract` plus the 3 core smoke scenarios (`planned-build-happy`, `gate-refusal-and-repair`, `restart-mid-run`) unconditional across all 5 adapters and expand the remaining 7 scenarios onto `agy` or `muse` automatically when `tools/tillr-run/backends/agy/` or `tools/tillr-run/backends/muse/` has changed (or when `TILLR_SCENARIO_FULL_MATRIX=1` is set); under Option B, include `agy` and `muse` unconditionally across all compatible scenarios in `workflows_test.go`, `landing_lifecycle_test.go`, and `daemon_lifecycle_test.go`.
+  - **c1:** Implement `tools/tillr/scenario/matrix_policy.go` (plus unit tests in `tools/tillr/scenario/matrix_policy_test.go`) per [`OQ-SF2`](./tillr-scripted-fakes.md#OQ-SF2) Option A (designer's decision; owner may overturn): keep `DialectContract` plus the 3 core smoke scenarios (`planned-build-happy`, `gate-refusal-and-repair`, `restart-mid-run`) unconditional across all 5 adapters and expand the remaining 7 scenarios onto `agy` or `muse` automatically when `tools/tillr-run/backends/agy/` or `tools/tillr-run/backends/muse/` has changed (or when `TILLR_SCENARIO_FULL_MATRIX=1` is set).
   - **c2:** Update [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json) if test names or read edges changed and run `go run -C tools/tillr ./cmd/pack-sync`.
 - **Verify:**
   - `go test -C tools/tillr ./scenario -run '^TestMatrixPolicy'`
@@ -185,7 +189,7 @@ vantage:
 
 | Open question | Ruling | Effect on staged tasks |
 | :--- | :--- | :--- |
-| [`OQ-SF1`](./tillr-scripted-fakes.md#OQ-SF1) | **Option A** *(designer's lean)* | Unhold `sf8` on the `.justfile` + `tools/tillr/scenario/README.md` branch; `sf1`–`sf7` unchanged |
-| [`OQ-SF1`](./tillr-scripted-fakes.md#OQ-SF1) | **Option B** | Unhold `sf8` on the `tools/tillr-cli` + `yolo-packs/tillr` + `tillrdocs` branch; `sf1`–`sf7` unchanged |
-| [`OQ-SF2`](./tillr-scripted-fakes.md#OQ-SF2) | **Option A** *(designer's lean)* | Unhold `sf9` on path-triggered `backends/{agy,muse}/` expansion over the 7 non-smoke scenarios; `sf1`–`sf7` unchanged |
-| [`OQ-SF2`](./tillr-scripted-fakes.md#OQ-SF2) | **Option B** | Unhold `sf9` to add `agy` and `muse` unconditionally across the remaining 7 lifecycle scenarios; `sf1`–`sf7` unchanged |
+| [`OQ-SF1`](./tillr-scripted-fakes.md#OQ-SF1) | **Option A** *(active designer's decision, pruned 2026-12-02; owner may overturn)* | `sf8` unblocked on the `.justfile` + `tools/tillr/scenario/README.md` branch; `sf1`–`sf7` unchanged |
+| [`OQ-SF1`](./tillr-scripted-fakes.md#OQ-SF1) | **Option B** *(if owner overturns)* | Re-scope `sf8` onto the `tools/tillr-cli` + `yolo-packs/tillr` + `tillrdocs` branch; `sf1`–`sf7` unchanged |
+| [`OQ-SF2`](./tillr-scripted-fakes.md#OQ-SF2) | **Option A** *(active designer's decision, pruned 2026-12-02; owner may overturn)* | `sf9` unblocked on path-triggered `backends/{agy,muse}/` expansion over the 7 non-smoke scenarios; `sf1`–`sf7` unchanged |
+| [`OQ-SF2`](./tillr-scripted-fakes.md#OQ-SF2) | **Option B** *(if owner overturns)* | Re-scope `sf9` to add `agy` and `muse` unconditionally across the remaining 7 lifecycle scenarios; `sf1`–`sf7` unchanged |
