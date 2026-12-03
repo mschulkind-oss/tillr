@@ -613,7 +613,10 @@ Eighth: these report what sections 3 and 4 repair.
     that reads a Claude run's log and every backend's run record.
 
 68. [A watch any agent can use without tillr](../design/general-agent-watch.md): lower priority
-    than the drain's own work by the owner's instruction. Seven slices wait on no question.
+    than the drain's own work by the owner's instruction. Slices 1 through 7 are built on `HEAD`;
+    the remaining three slices (`s8` to `s10`) wait on
+    [`OQ-GW1`](../design/general-agent-watch.md#OQ-GW1) to
+    [`OQ-GW3`](../design/general-agent-watch.md#OQ-GW3).
 
 ## 9. Packaging and contracts
 
