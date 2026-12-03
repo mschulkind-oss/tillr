@@ -91,8 +91,8 @@ func TestOutsideWorkViewAndRunSurfaces(t *testing.T) {
 	}
 	s.Close()
 
-	// 1. GET /api/v1/outside-work?disposition=held-at-limit
-	status, _, raw := h.get("/api/v1/outside-work?disposition=held-at-limit")
+	// 1. GET /api/v1/outside-work?disposition=pending-triage treats legacy held-at-limit alongside pending-triage.
+	status, _, raw := h.get("/api/v1/outside-work?disposition=pending-triage")
 	if status != 200 {
 		t.Fatalf("GET /api/v1/outside-work: status=%d body=%s", status, raw)
 	}
@@ -106,10 +106,10 @@ func TestOutsideWorkViewAndRunSurfaces(t *testing.T) {
 		t.Fatalf("decode /api/v1/outside-work: %v", err)
 	}
 	if owResp.Data.HeldCount != 1 || len(owResp.Data.Records) != 1 || owResp.Data.Records[0].FollowupLinkID != heldLinkID {
-		t.Fatalf("outside-work resp = %+v, want 1 held record %q", owResp.Data, heldLinkID)
+		t.Fatalf("outside-work resp = %+v, want 1 pending record %q", owResp.Data, heldLinkID)
 	}
 
-	// 2. GET /api/v1/snapshot: held_outside_work_count and unblocks_count
+	// 2. GET /api/v1/snapshot: pending_outside_work_count, held_outside_work_count, and unblocks_count
 	status, _, raw = h.get("/api/v1/snapshot")
 	if status != 200 {
 		t.Fatalf("GET /api/v1/snapshot: status=%d body=%s", status, raw)
@@ -117,7 +117,8 @@ func TestOutsideWorkViewAndRunSurfaces(t *testing.T) {
 	var snapResp struct {
 		Data struct {
 			Counts struct {
-				HeldOutsideWorkCount int `json:"held_outside_work_count"`
+				PendingOutsideWorkCount int `json:"pending_outside_work_count"`
+				HeldOutsideWorkCount    int `json:"held_outside_work_count"`
 			} `json:"counts"`
 			Items []struct {
 				ItemID        string `json:"item_id"`
@@ -128,8 +129,8 @@ func TestOutsideWorkViewAndRunSurfaces(t *testing.T) {
 	if err := json.Unmarshal(raw, &snapResp); err != nil {
 		t.Fatalf("decode snapshot: %v", err)
 	}
-	if snapResp.Data.Counts.HeldOutsideWorkCount != 1 {
-		t.Fatalf("held_outside_work_count = %d, want 1", snapResp.Data.Counts.HeldOutsideWorkCount)
+	if snapResp.Data.Counts.PendingOutsideWorkCount != 1 || snapResp.Data.Counts.HeldOutsideWorkCount != 1 {
+		t.Fatalf("pending/held_outside_work_count = %d/%d, want 1/1", snapResp.Data.Counts.PendingOutsideWorkCount, snapResp.Data.Counts.HeldOutsideWorkCount)
 	}
 	foundTargetUnblocks := false
 	for _, it := range snapResp.Data.Items {
@@ -162,7 +163,7 @@ func TestOutsideWorkViewAndRunSurfaces(t *testing.T) {
 	if status != 200 {
 		t.Fatalf("GET /api/v1/runs/%s: status=%d", runID, status)
 	}
-	if !strings.Contains(string(raw), "outside_work: 1 filed, 0 deduplicated, 1 held-at-limit, 1 blocked-self") {
+	if !strings.Contains(string(raw), "outside_work: 1 filed, 0 deduplicated, 1 pending-triage, 1 blocked-self") {
 		t.Fatalf("run payload missing outside_work_summary: %s", raw)
 	}
 
@@ -173,7 +174,7 @@ func TestOutsideWorkViewAndRunSurfaces(t *testing.T) {
 		t.Fatalf("runFace text exit code = %d", code)
 	}
 	for _, want := range []string{
-		"outside_work: 1 filed, 0 deduplicated, 1 held-at-limit, 1 blocked-self",
+		"outside_work: 1 filed, 0 deduplicated, 1 pending-triage, 1 blocked-self",
 		"parked_on=" + targetItemID,
 		"saved_ref=refs/tillr/ended/" + runID,
 	} {

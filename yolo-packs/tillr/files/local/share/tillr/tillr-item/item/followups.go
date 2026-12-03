@@ -26,10 +26,11 @@ const (
 	OutsideWorkModeContinue = "continue"
 	OutsideWorkModeBlock    = "block"
 
-	OutsideWorkDispositionFiled        = "filed"
-	OutsideWorkDispositionDeduplicated = "deduplicated"
-	OutsideWorkDispositionHeldAtLimit  = "held-at-limit"
-	OutsideWorkDispositionDismissed    = "dismissed"
+	OutsideWorkDispositionFiled         = "filed"
+	OutsideWorkDispositionDeduplicated  = "deduplicated"
+	OutsideWorkDispositionPendingTriage = "pending-triage"
+	OutsideWorkDispositionHeldAtLimit   = "held-at-limit"
+	OutsideWorkDispositionDismissed     = "dismissed"
 
 	MaxOutsideWorkPerCall          = 16
 	MaxOutsideWorkTitleBytes       = 200
@@ -45,13 +46,15 @@ const (
 
 // Event kinds registered for worker outside-work surfacing.
 const (
-	OutsideWorkDeduplicatedKind = "item.outside-work-deduplicated"
-	OutsideWorkHeldAtLimitKind  = "item.outside-work-held-at-limit"
-	OutsideWorkPromotedKind     = "item.outside-work-promoted"
-	OutsideWorkDismissedKind    = "item.outside-work-dismissed"
-	OutsideWorkMalformedKind    = "item.outside-work-malformed"
-	OutsideWorkBlockedSelfKind  = "item.outside-work-blocked-self"
-	OutsideWorkBlockRefusedKind = "item.outside-work-block-refused"
+	OutsideWorkDeduplicatedKind    = "item.outside-work-deduplicated"
+	OutsideWorkHeldAtLimitKind     = "item.outside-work-held-at-limit"
+	OutsideWorkQueuedForTriageKind = "item.outside-work-queued-for-triage"
+	OutsideWorkTriageFailedKind    = "item.outside-work-triage-failed"
+	OutsideWorkPromotedKind        = "item.outside-work-promoted"
+	OutsideWorkDismissedKind       = "item.outside-work-dismissed"
+	OutsideWorkMalformedKind       = "item.outside-work-malformed"
+	OutsideWorkBlockedSelfKind     = "item.outside-work-blocked-self"
+	OutsideWorkBlockRefusedKind    = "item.outside-work-block-refused"
 )
 
 // OutsideWorkEntry is one structured outside-work report emitted by a lane worker.
@@ -96,11 +99,12 @@ type OutsideWorkEntryResult struct {
 
 // OutsideWorkResult summarizes all entries settled by RecordOutsideWork.
 type OutsideWorkResult struct {
-	Results      []OutsideWorkEntryResult `json:"results"`
-	Filed        int                      `json:"filed"`
-	Deduplicated int                      `json:"deduplicated"`
-	HeldAtLimit  int                      `json:"held_at_limit"`
-	Skipped      int                      `json:"skipped"`
+	Results       []OutsideWorkEntryResult `json:"results"`
+	Filed         int                      `json:"filed"`
+	Deduplicated  int                      `json:"deduplicated"`
+	PendingTriage int                      `json:"pending_triage"`
+	HeldAtLimit   int                      `json:"held_at_limit"`
+	Skipped       int                      `json:"skipped"`
 }
 
 // OutsideWorkRecord is one stored row from item_followups.
@@ -121,6 +125,7 @@ type OutsideWorkRecord struct {
 	DedupKey       string   `json:"dedup_key,omitempty"`
 	Disposition    string   `json:"disposition"`
 	TargetItemID   string   `json:"target_item_id,omitempty"`
+	TriageRunID    string   `json:"triage_run_id,omitempty"`
 	LimitScope     string   `json:"limit_scope,omitempty"`
 	LimitValue     int64    `json:"limit_value,omitempty"`
 	DecidedBy      string   `json:"decided_by,omitempty"`
@@ -131,6 +136,7 @@ type OutsideWorkRecord struct {
 
 // OutsideWorkFilter restricts ListOutsideWork results.
 type OutsideWorkFilter struct {
+	PendingOnly  bool
 	HeldOnly     bool
 	Disposition  string
 	Mode         string
@@ -170,6 +176,7 @@ type ShowFollowup struct {
 	SavedRef       string   `json:"saved_ref,omitempty"`
 	Disposition    string   `json:"disposition"`
 	TargetItemID   string   `json:"target_item_id,omitempty"`
+	TriageRunID    string   `json:"triage_run_id,omitempty"`
 	LimitScope     string   `json:"limit_scope,omitempty"`
 	LimitValue     int64    `json:"limit_value,omitempty"`
 	Title          string   `json:"title"`
@@ -449,37 +456,6 @@ func findOpenOutsideWorkMatch(r *store.Reader, d definition.Definition, excludeI
 	return "", "", nil
 }
 
-func countOutsideWorkUsage(r *store.Reader, d definition.Definition, sourceRunID, originKind string) (perRunUsed, openUsed int64, err error) {
-	if err := r.QueryRow(
-		`SELECT count(*) FROM item_followups WHERE source_run_id = ? AND origin_kind = ? AND disposition = ?`,
-		sourceRunID, originKind, OutsideWorkDispositionFiled,
-	).Scan(&perRunUsed); err != nil {
-		return 0, 0, Internalf("counting per_run_used: %v", err)
-	}
-	rows, err := r.Query(
-		`SELECT DISTINCT f.target_item_id, i.state FROM item_followups f JOIN items i ON i.item_id = f.target_item_id
-		 WHERE f.origin_kind = ? AND f.disposition = ? AND f.target_item_id IS NOT NULL`,
-		originKind, OutsideWorkDispositionFiled,
-	)
-	if err != nil {
-		return 0, 0, Internalf("counting open_used: %v", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id, state string
-		if err := rows.Scan(&id, &state); err != nil {
-			return 0, 0, Internalf("scanning open_used: %v", err)
-		}
-		if isOpenState(d, state) {
-			openUsed++
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return 0, 0, Internalf("iterating open_used: %v", err)
-	}
-	return perRunUsed, openUsed, nil
-}
-
 // RecordOutsideWork settles one worker run's outside-work entries inside the caller's WriteTx.
 func RecordOutsideWork(ctx context.Context, tx *store.Tx, in OutsideWorkInput) (OutsideWorkResult, error) {
 	var out OutsideWorkResult
@@ -621,66 +597,46 @@ func RecordOutsideWork(ctx context.Context, tx *store.Tx, in OutsideWorkInput) (
 			continue
 		}
 
-		// 4. Limit check (pure state counting).
-		if !in.BypassCap {
-			perRunUsed, openUsed, err := countOutsideWorkUsage(r, def, sourceRunID, originKind)
-			if err != nil {
-				return out, err
+		// 4. Mode-specific settlement (numeric max_per_run / max_open caps retired per OQ-OW1 / OQ-OW3).
+		if entry.Mode == OutsideWorkModeContinue {
+			if _, err := tx.Exec(
+				`INSERT INTO item_followups(
+					followup_link_id, source_item_id, source_run_id, origin_kind, mode, block_reason,
+					saved_ref, entry_seq, entry_hash, title, words, criteria_json, paths_json, seat,
+					dedup_key, disposition, target_item_id, triage_run_id, limit_scope, limit_value,
+					decided_by, decided_reason, created_at, updated_at
+				) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,'','',0,'','',?,?)`,
+				linkID, sourceItemID, sourceRunID, originKind, entry.Mode, entry.BlockReason,
+				"", i, entryHash, entry.Title, []byte(entry.Words), string(criteriaJSON), string(pathsJSON), entry.Seat,
+				dedupKey, OutsideWorkDispositionPendingTriage,
+				nowStr, nowStr,
+			); err != nil {
+				return out, Internalf("inserting pending-triage followup %s: %v", linkID, err)
 			}
-			limitScope := ""
-			var limitValue int64
-			switch {
-			case perRunUsed >= in.MaxPerRun:
-				limitScope = "per-run"
-				limitValue = in.MaxPerRun
-			case openUsed >= in.MaxOpen:
-				limitScope = "max-open"
-				limitValue = in.MaxOpen
+			body, _ := json.Marshal(map[string]any{
+				"followup_link_id": linkID,
+				"source_item_id":   sourceItemID,
+				"source_run_id":    sourceRunID,
+				"mode":             entry.Mode,
+				"title":            entry.Title,
+			})
+			if _, err := tx.Append(event.Event{
+				Kind:       OutsideWorkQueuedForTriageKind,
+				ObjectType: "item",
+				ObjectID:   &sourceItemID,
+				Payload:    body,
+				At:         at,
+			}); err != nil {
+				return out, Internalf("appending %s event: %v", OutsideWorkQueuedForTriageKind, err)
 			}
-			if limitScope != "" {
-				if _, err := tx.Exec(
-					`INSERT INTO item_followups(
-						followup_link_id, source_item_id, source_run_id, origin_kind, mode, block_reason,
-						saved_ref, entry_seq, entry_hash, title, words, criteria_json, paths_json, seat,
-						dedup_key, disposition, target_item_id, limit_scope, limit_value,
-						decided_by, decided_reason, created_at, updated_at
-					) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?,?,?,?,?)`,
-					linkID, sourceItemID, sourceRunID, originKind, entry.Mode, entry.BlockReason,
-					"", i, entryHash, entry.Title, []byte(entry.Words), string(criteriaJSON), string(pathsJSON), entry.Seat,
-					dedupKey, OutsideWorkDispositionHeldAtLimit, limitScope, limitValue,
-					"", "", nowStr, nowStr,
-				); err != nil {
-					return out, Internalf("inserting held-at-limit followup %s: %v", linkID, err)
-				}
-				body, _ := json.Marshal(map[string]any{
-					"followup_link_id": linkID,
-					"source_item_id":   sourceItemID,
-					"source_run_id":    sourceRunID,
-					"mode":             entry.Mode,
-					"limit_scope":      limitScope,
-					"limit_value":      limitValue,
-					"title":            entry.Title,
-				})
-				if _, err := tx.Append(event.Event{
-					Kind:       OutsideWorkHeldAtLimitKind,
-					ObjectType: "item",
-					ObjectID:   &sourceItemID,
-					Payload:    body,
-					At:         at,
-				}); err != nil {
-					return out, Internalf("appending %s event: %v", OutsideWorkHeldAtLimitKind, err)
-				}
-				out.HeldAtLimit++
-				out.Results = append(out.Results, OutsideWorkEntryResult{
-					FollowupLinkID: linkID,
-					Mode:           entry.Mode,
-					BlockReason:    entry.BlockReason,
-					Disposition:    OutsideWorkDispositionHeldAtLimit,
-					LimitScope:     limitScope,
-					LimitValue:     limitValue,
-				})
-				continue
-			}
+			out.PendingTriage++
+			out.Results = append(out.Results, OutsideWorkEntryResult{
+				FollowupLinkID: linkID,
+				Mode:           entry.Mode,
+				BlockReason:    entry.BlockReason,
+				Disposition:    OutsideWorkDispositionPendingTriage,
+			})
+			continue
 		}
 
 		// 5. File new ordinary request item with provenance trailer.
@@ -747,7 +703,7 @@ func scanOutsideWorkRecord(scan func(dest ...any) error) (OutsideWorkRecord, err
 		&rec.FollowupLinkID, &rec.SourceItemID, &rec.SourceRunID, &rec.OriginKind,
 		&rec.Mode, &rec.BlockReason, &rec.SavedRef, &rec.EntrySeq,
 		&rec.Title, &rawWords, &criteriaJSON, &pathsJSON, &rec.Seat,
-		&rec.DedupKey, &rec.Disposition, &target, &rec.LimitScope, &rec.LimitValue,
+		&rec.DedupKey, &rec.Disposition, &target, &rec.TriageRunID, &rec.LimitScope, &rec.LimitValue,
 		&rec.DecidedBy, &rec.DecidedReason, &rec.CreatedAt, &rec.UpdatedAt,
 	); err != nil {
 		return OutsideWorkRecord{}, err
@@ -763,9 +719,9 @@ func scanOutsideWorkRecord(scan func(dest ...any) error) (OutsideWorkRecord, err
 func ListOutsideWork(r *store.Reader, filter OutsideWorkFilter) ([]OutsideWorkRecord, error) {
 	var clauses []string
 	var args []any
-	if filter.HeldOnly {
-		clauses = append(clauses, "disposition = ?")
-		args = append(args, OutsideWorkDispositionHeldAtLimit)
+	if filter.PendingOnly || filter.HeldOnly {
+		clauses = append(clauses, "disposition IN (?, ?)")
+		args = append(args, OutsideWorkDispositionPendingTriage, OutsideWorkDispositionHeldAtLimit)
 	} else if filter.Disposition != "" {
 		clauses = append(clauses, "disposition = ?")
 		args = append(args, filter.Disposition)
@@ -788,7 +744,7 @@ func ListOutsideWork(r *store.Reader, filter OutsideWorkFilter) ([]OutsideWorkRe
 	query := `SELECT followup_link_id, source_item_id, source_run_id, origin_kind,
 		mode, block_reason, saved_ref, entry_seq,
 		title, words, criteria_json, paths_json, seat,
-		dedup_key, disposition, target_item_id, limit_scope, limit_value,
+		dedup_key, disposition, target_item_id, triage_run_id, limit_scope, limit_value,
 		decided_by, decided_reason, created_at, updated_at
 		FROM item_followups`
 	if len(clauses) > 0 {
@@ -838,7 +794,7 @@ func PromoteOutsideWork(ctx context.Context, tx *store.Tx, in PromoteOutsideWork
 		`SELECT followup_link_id, source_item_id, source_run_id, origin_kind,
 			mode, block_reason, saved_ref, entry_seq,
 			title, words, criteria_json, paths_json, seat,
-			dedup_key, disposition, target_item_id, limit_scope, limit_value,
+			dedup_key, disposition, target_item_id, triage_run_id, limit_scope, limit_value,
 			decided_by, decided_reason, created_at, updated_at
 		 FROM item_followups WHERE followup_link_id = ?`,
 		linkID,
@@ -850,7 +806,9 @@ func PromoteOutsideWork(ctx context.Context, tx *store.Tx, in PromoteOutsideWork
 	if err != nil {
 		return res, Internalf("reading outside-work report %q: %v", linkID, err)
 	}
-	if rec.Disposition != OutsideWorkDispositionHeldAtLimit && rec.Disposition != OutsideWorkDispositionDismissed {
+	if rec.Disposition != OutsideWorkDispositionPendingTriage &&
+		rec.Disposition != OutsideWorkDispositionHeldAtLimit &&
+		rec.Disposition != OutsideWorkDispositionDismissed {
 		return res, Rejectionf("followup-already-settled", linkID, "outside-work report %q is already %s (target %s)", linkID, rec.Disposition, rec.TargetItemID)
 	}
 
@@ -900,7 +858,7 @@ func PromoteOutsideWork(ctx context.Context, tx *store.Tx, in PromoteOutsideWork
 	}
 
 	if _, err := tx.Exec(
-		`UPDATE item_followups SET disposition = ?, target_item_id = ?, decided_by = ?, decided_reason = '', updated_at = ?
+		`UPDATE item_followups SET disposition = ?, target_item_id = ?, triage_run_id = '', decided_by = ?, decided_reason = '', updated_at = ?
 		 WHERE followup_link_id = ?`,
 		newDisp, targetID, by, nowStr, linkID,
 	); err != nil {
@@ -908,17 +866,18 @@ func PromoteOutsideWork(ctx context.Context, tx *store.Tx, in PromoteOutsideWork
 	}
 	rec.Disposition = newDisp
 	rec.TargetItemID = targetID
+	rec.TriageRunID = ""
 	rec.DecidedBy = by
 	rec.DecidedReason = ""
 	rec.UpdatedAt = nowStr
 
-	// Coalesce sibling held-at-limit rows sharing dedup_key or normalized title.
+	// Coalesce sibling pending-triage / held-at-limit rows sharing dedup_key or normalized title.
 	heldRows, err := r.Query(
 		`SELECT followup_link_id, source_item_id, mode, block_reason, title, dedup_key
 		 FROM item_followups
-		 WHERE disposition = ? AND followup_link_id != ?
+		 WHERE disposition IN (?, ?) AND followup_link_id != ?
 		 ORDER BY created_at ASC, entry_seq ASC, followup_link_id ASC`,
-		OutsideWorkDispositionHeldAtLimit, linkID,
+		OutsideWorkDispositionPendingTriage, OutsideWorkDispositionHeldAtLimit, linkID,
 	)
 	if err != nil {
 		return res, Internalf("querying sibling held-at-limit rows: %v", err)
@@ -950,7 +909,7 @@ func PromoteOutsideWork(ctx context.Context, tx *store.Tx, in PromoteOutsideWork
 
 	for _, s := range toCoalesce {
 		if _, err := tx.Exec(
-			`UPDATE item_followups SET disposition = ?, target_item_id = ?, decided_by = ?, updated_at = ?
+			`UPDATE item_followups SET disposition = ?, target_item_id = ?, triage_run_id = '', decided_by = ?, updated_at = ?
 			 WHERE followup_link_id = ?`,
 			OutsideWorkDispositionDeduplicated, targetID, by, nowStr, s.linkID,
 		); err != nil {
@@ -1060,7 +1019,7 @@ func DismissOutsideWork(ctx context.Context, tx *store.Tx, in DismissOutsideWork
 		`SELECT followup_link_id, source_item_id, source_run_id, origin_kind,
 			mode, block_reason, saved_ref, entry_seq,
 			title, words, criteria_json, paths_json, seat,
-			dedup_key, disposition, target_item_id, limit_scope, limit_value,
+			dedup_key, disposition, target_item_id, triage_run_id, limit_scope, limit_value,
 			decided_by, decided_reason, created_at, updated_at
 		 FROM item_followups WHERE followup_link_id = ?`,
 		linkID,
@@ -1072,18 +1031,19 @@ func DismissOutsideWork(ctx context.Context, tx *store.Tx, in DismissOutsideWork
 	if err != nil {
 		return OutsideWorkRecord{}, Internalf("reading outside-work report %q: %v", linkID, err)
 	}
-	if rec.Disposition != OutsideWorkDispositionHeldAtLimit {
-		return OutsideWorkRecord{}, Rejectionf("followup-not-held", linkID, "outside-work report %q has disposition %q, not held-at-limit", linkID, rec.Disposition)
+	if rec.Disposition != OutsideWorkDispositionPendingTriage && rec.Disposition != OutsideWorkDispositionHeldAtLimit {
+		return OutsideWorkRecord{}, Rejectionf("followup-not-held", linkID, "outside-work report %q has disposition %q, not pending-triage or held-at-limit", linkID, rec.Disposition)
 	}
 
 	if _, err := tx.Exec(
-		`UPDATE item_followups SET disposition = ?, decided_by = ?, decided_reason = ?, updated_at = ?
+		`UPDATE item_followups SET disposition = ?, triage_run_id = '', decided_by = ?, decided_reason = ?, updated_at = ?
 		 WHERE followup_link_id = ?`,
 		OutsideWorkDispositionDismissed, by, reason, nowStr, linkID,
 	); err != nil {
 		return OutsideWorkRecord{}, Internalf("dismissing followup %s: %v", linkID, err)
 	}
 	rec.Disposition = OutsideWorkDispositionDismissed
+	rec.TriageRunID = ""
 	rec.DecidedBy = by
 	rec.DecidedReason = reason
 	rec.UpdatedAt = nowStr
@@ -1128,6 +1088,7 @@ func addFollowupFields(r *store.Reader, id string, fields map[string]json.RawMes
 					SavedRef:       rec.SavedRef,
 					Disposition:    rec.Disposition,
 					TargetItemID:   rec.TargetItemID,
+					TriageRunID:    rec.TriageRunID,
 					LimitScope:     rec.LimitScope,
 					LimitValue:     rec.LimitValue,
 					Title:          rec.Title,
@@ -1278,6 +1239,8 @@ func init() {
 	for _, kind := range []string{
 		OutsideWorkDeduplicatedKind,
 		OutsideWorkHeldAtLimitKind,
+		OutsideWorkQueuedForTriageKind,
+		OutsideWorkTriageFailedKind,
 		OutsideWorkPromotedKind,
 		OutsideWorkDismissedKind,
 		OutsideWorkMalformedKind,
@@ -1306,6 +1269,7 @@ func init() {
 		dedup_key        TEXT NOT NULL DEFAULT '',
 		disposition      TEXT NOT NULL,
 		target_item_id   TEXT REFERENCES items(item_id),
+		triage_run_id    TEXT NOT NULL DEFAULT '',
 		limit_scope      TEXT NOT NULL DEFAULT '',
 		limit_value      INTEGER NOT NULL DEFAULT 0,
 		decided_by       TEXT NOT NULL DEFAULT '',
@@ -1315,7 +1279,11 @@ func init() {
 		UNIQUE(source_run_id, origin_kind, entry_hash)
 	);
 	CREATE INDEX IF NOT EXISTS idx_item_followups_source ON item_followups(source_item_id, created_at, entry_seq);
-	CREATE INDEX IF NOT EXISTS idx_item_followups_target ON item_followups(target_item_id) WHERE target_item_id IS NOT NULL;`); err != nil {
+	CREATE INDEX IF NOT EXISTS idx_item_followups_target ON item_followups(target_item_id) WHERE target_item_id IS NOT NULL;
+	CREATE INDEX IF NOT EXISTS idx_item_followups_pending_triage ON item_followups(disposition, source_item_id) WHERE disposition = 'pending-triage';`); err != nil {
+		panic(err)
+	}
+	if err := store.RegisterColumn("item-followups", "item_followups", "triage_run_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		panic(err)
 	}
 }

@@ -1327,6 +1327,7 @@ func (l *Loop) runGCStepMode(ctx context.Context, result *LoopResult, generation
 	}
 	l.recoverStaleTriageClaims(ctx)
 	l.dispatchAlertTriage(ctx)
+	l.dispatchOutsideWorkTriage(ctx)
 	return nil
 }
 

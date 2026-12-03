@@ -4017,6 +4017,7 @@ plans:
 	}
 	if l.consumeTriageWake() {
 		l.dispatchAlertTriage(ctx)
+		l.dispatchOutsideWorkTriage(ctx)
 		l.idleWait.detail = ""
 		return "", nil
 	}
@@ -4038,6 +4039,7 @@ plans:
 	}
 	if l.consumeTriageWake() {
 		l.dispatchAlertTriage(ctx)
+		l.dispatchOutsideWorkTriage(ctx)
 		l.idleWait.detail = ""
 		return "", nil
 	}

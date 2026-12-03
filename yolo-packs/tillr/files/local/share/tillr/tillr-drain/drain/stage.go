@@ -758,6 +758,17 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 	if err != nil {
 		return err
 	}
+	if spec.BlockConflict == nil && spec.Conflict == nil {
+		if owFacts, owErr := outsideWorkSavedRefFacts(ctx, s.Store, s.Root, spec.ItemID, itemBaseSHA); owErr != nil {
+			return owErr
+		} else if owFacts != "" {
+			if earlier != "" {
+				earlier += "\n\n" + owFacts
+			} else {
+				earlier = owFacts
+			}
+		}
+	}
 	if strings.HasPrefix(spec.ItemID, "item-design-") {
 		nhFacts, err := s.needsHelpFindings(ctx, spec.ItemID)
 		if err != nil {

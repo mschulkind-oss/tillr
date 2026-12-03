@@ -68,6 +68,7 @@ type RequestFiling struct {
 	Alerts          []string
 	FiledBy         string
 	DedupKey        string
+	InitialState    string
 	Ordinary        bool
 	Exclusive       bool
 	DueAt           *int64
@@ -507,6 +508,11 @@ func insertRequest(ctx context.Context, tx *store.Tx, f RequestFiling, id, hash,
 	placed, err := Place(ctx, tx, id, f.Destination, f.At, f.By, f.Via)
 	if err != nil {
 		return record.Envelope{}, err
+	}
+	if f.InitialState != "" && f.InitialState != "in-queue" {
+		if _, err := SetState(ctx, tx, id, f.InitialState, f.At); err != nil {
+			return record.Envelope{}, err
+		}
 	}
 	for _, alertID := range f.Alerts {
 		if err := watchlinks.LinkAlertItemInTx(tx, alertID, id, watchlinks.LinkRelationFiled, f.By, "", f.At); err != nil {

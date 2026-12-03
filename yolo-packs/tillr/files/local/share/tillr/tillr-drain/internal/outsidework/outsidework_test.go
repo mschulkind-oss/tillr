@@ -133,13 +133,12 @@ func TestOutsideWorkConcurrentSettleContinueAndSavedRef(t *testing.T) {
 			t.Fatalf("SettleContinue[%d]: %v", i, err)
 		}
 	}
-	filed := results[0].Filed + results[1].Filed
-	dedup := results[0].Deduplicated + results[1].Deduplicated
-	if filed != 1 || dedup != 1 {
-		t.Fatalf("filed=%d dedup=%d, want 1 and 1", filed, dedup)
+	pending := results[0].PendingTriage + results[1].PendingTriage
+	if pending != 2 {
+		t.Fatalf("pending_triage=%d, want 2 (results=%+v)", pending, results)
 	}
-	if results[0].Results[0].TargetItemID != results[1].Results[0].TargetItemID {
-		t.Fatalf("targets differ: %q vs %q", results[0].Results[0].TargetItemID, results[1].Results[0].TargetItemID)
+	if results[0].Results[0].Disposition != item.OutsideWorkDispositionPendingTriage || results[1].Results[0].Disposition != item.OutsideWorkDispositionPendingTriage {
+		t.Fatalf("dispositions = %q, %q; want pending-triage", results[0].Results[0].Disposition, results[1].Results[0].Disposition)
 	}
 
 	// Verify RecordSavedRef updates saved_ref on item_followups.

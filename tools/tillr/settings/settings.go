@@ -223,7 +223,7 @@ type OutsideWorkSettings struct {
 }
 
 // DefaultOutsideWorkSettings returns the defaults used when [outside_work] is absent.
-// MaxOpen defaults to 0 (safe fallback until ow4 wires ruled defaults).
+// MaxPerRun and MaxOpen are retired legacy keys kept for config compatibility.
 func DefaultOutsideWorkSettings() OutsideWorkSettings {
 	return OutsideWorkSettings{
 		MaxPerRun:          0,

@@ -191,16 +191,16 @@ export function QueueRail({
   const rows = items ?? [];
 
   const atStoreTotal = storeTotal ?? total;
-  const heldOutsideWork = snapshot?.counts?.held_outside_work_count ?? 0;
+  const pendingOutsideWork = snapshot?.counts?.pending_outside_work_count ?? snapshot?.counts?.held_outside_work_count ?? 0;
   const viewWord = view === "archive" ? "finished" : "queue";
   const otherWord = view === "archive" ? "queue" : "finished";
   return (
     <aside className="pane pane--rail" aria-label={view === "archive" ? "Archive" : "Queue"}>
       <div className="pane__head">
         <h2 className="pane__title">{view === "archive" ? "Archive" : "Queue"}</h2>
-        {heldOutsideWork > 0 ? (
-          <span className="chip" title="Worker outside-work reports held at the configured limit">
-            {heldOutsideWork} held-at-limit
+        {pendingOutsideWork > 0 ? (
+          <span className="chip" title="Worker outside-work reports pending post-completion triage">
+            {pendingOutsideWork} pending-triage
           </span>
         ) : null}
         {/* Where finished work went, in one control. On the queue it is the way into the

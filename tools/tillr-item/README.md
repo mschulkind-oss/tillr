@@ -768,20 +768,21 @@ Vantage automatically after each document's quiet window; this command is the ha
 outside-work reports recorded in `item_followups`.
 
 ```sh
-tillr-item outside-work list --store .tillr/state.db [--held] [--mode continue|block]
+tillr-item outside-work list --store .tillr/state.db [--pending] [--mode continue|block]
 tillr-item outside-work file <followup_link_id> --store .tillr/state.db --by <who>
 tillr-item outside-work dismiss <followup_link_id> --store .tillr/state.db --by <who> --reason <text>
 ```
 
-`list` prints matching `item_followups` rows (`--held` restricts to `held-at-limit`
-reports, and `--mode` filters by `continue` or `block`). `file` promotes a
-`held-at-limit` or `dismissed` report into an ordinary queue item (or deduplicates
-against a matching open item), coalesces sibling `held-at-limit` duplicates sharing
+`list` prints matching `item_followups` rows (`--pending` restricts to `pending-triage`
+and legacy `held-at-limit` reports, `--held` is kept as a compatibility alias, and
+`--mode` filters by `continue` or `block`). `file` promotes a `pending-triage`,
+`held-at-limit`, or `dismissed` report into an ordinary queue item (or deduplicates
+against a matching open item), coalesces sibling pending duplicates sharing
 the same `dedup_key` or normalized title, and re-points any owner-parked
-`mode = "block"` waiters onto the target item. `dismiss` marks a `held-at-limit`
-report as `dismissed` while keeping its full row in `item_followups` so it remains
-auditable and promotable later. Run `tillr-item outside-work --help` for all verbs
-and flags.
+`mode = "block"` waiters onto the target item. `dismiss` marks a `pending-triage`
+or `held-at-limit` report as `dismissed` while keeping its full row in `item_followups`
+so it remains auditable and promotable later. Run `tillr-item outside-work --help` for
+all verbs and flags.
 
 ## Exporting and importing queue snapshots
 

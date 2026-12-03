@@ -378,6 +378,9 @@ func (l *Loop) idleUnchanged(ctx context.Context, at time.Time) bool {
 	if l.hasTriageSeat() && l.hasEligibleTriageEpisodes(ctx) {
 		return false
 	}
+	if ok, _ := hasPendingOutsideWorkTriage(ctx, l.cfg.Store); ok {
+		return false
+	}
 	if !idle.nextExpiry.IsZero() && !at.Before(idle.nextExpiry) {
 		return false
 	}

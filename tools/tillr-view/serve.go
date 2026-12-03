@@ -933,7 +933,9 @@ type boardCounts struct {
 	// OpenLandingCalls is the landing calls still parked on the worker: offered and neither
 	// answered nor closed, including one landed with the proof pending.
 	OpenLandingCalls int `json:"open_landing_calls"`
-	// HeldOutsideWorkCount is the count of item_followups rows with disposition = 'held-at-limit'.
+	// PendingOutsideWorkCount is the count of item_followups rows with disposition in ('pending-triage', 'held-at-limit').
+	PendingOutsideWorkCount int `json:"pending_outside_work_count,omitempty"`
+	// HeldOutsideWorkCount is kept as a compatibility alias for PendingOutsideWorkCount.
 	HeldOutsideWorkCount int `json:"held_outside_work_count,omitempty"`
 }
 
@@ -1292,6 +1294,7 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 	if err != nil {
 		return nil, unreadable(err)
 	}
+	counts.PendingOutsideWorkCount = heldOW
 	counts.HeldOutsideWorkCount = heldOW
 	places := itemPlaces(items)
 	states := itemStates(items)
@@ -3268,6 +3271,7 @@ type outsideWorkView struct {
 	DedupKey       string   `json:"dedup_key,omitempty"`
 	Disposition    string   `json:"disposition"`
 	TargetItemID   string   `json:"target_item_id,omitempty"`
+	TriageRunID    string   `json:"triage_run_id,omitempty"`
 	LimitScope     string   `json:"limit_scope,omitempty"`
 	LimitValue     int64    `json:"limit_value,omitempty"`
 	DecidedBy      string   `json:"decided_by,omitempty"`
@@ -3290,8 +3294,14 @@ func readHeldOutsideWorkCount(r *store.Reader) (int, error) {
 		return 0, err
 	}
 	var count int
-	err = r.QueryRow(`SELECT count(*) FROM item_followups WHERE disposition = 'held-at-limit'`).Scan(&count)
+	err = r.QueryRow(`SELECT count(*) FROM item_followups WHERE disposition IN ('pending-triage', 'held-at-limit')`).Scan(&count)
 	return count, err
+}
+
+func itemFollowupsHasTriageRunID(r *store.Reader) bool {
+	var has bool
+	_ = r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('item_followups') WHERE name = 'triage_run_id')`).Scan(&has)
+	return has
 }
 
 func listOutsideWork(r *store.Reader, disposition, mode, sourceItemID, targetItemID, sourceRunID string) ([]outsideWorkView, error) {
@@ -3301,7 +3311,9 @@ func listOutsideWork(r *store.Reader, disposition, mode, sourceItemID, targetIte
 	}
 	var clauses []string
 	var args []any
-	if disposition != "" {
+	if disposition == "pending-triage" {
+		clauses = append(clauses, "disposition IN ('pending-triage', 'held-at-limit')")
+	} else if disposition != "" {
 		clauses = append(clauses, "disposition = ?")
 		args = append(args, disposition)
 	}
@@ -3324,11 +3336,15 @@ func listOutsideWork(r *store.Reader, disposition, mode, sourceItemID, targetIte
 		clauses = append(clauses, "source_run_id = ?")
 		args = append(args, sourceRunID)
 	}
-	query := `SELECT followup_link_id, source_item_id, source_run_id, origin_kind, mode, block_reason, saved_ref,
+	triageCol := "''"
+	if itemFollowupsHasTriageRunID(r) {
+		triageCol = "triage_run_id"
+	}
+	query := fmt.Sprintf(`SELECT followup_link_id, source_item_id, source_run_id, origin_kind, mode, block_reason, saved_ref,
 		entry_seq, title, words, criteria_json, paths_json, seat, dedup_key, disposition,
-		COALESCE(target_item_id, ''), limit_scope, limit_value, decided_by, decided_reason,
+		COALESCE(target_item_id, ''), %s, limit_scope, limit_value, decided_by, decided_reason,
 		created_at, updated_at
-		FROM item_followups`
+		FROM item_followups`, triageCol)
 	if len(clauses) > 0 {
 		query += " WHERE " + strings.Join(clauses, " AND ")
 	}
@@ -3346,7 +3362,7 @@ func listOutsideWork(r *store.Reader, disposition, mode, sourceItemID, targetIte
 		if err := rows.Scan(
 			&rec.FollowupLinkID, &rec.SourceItemID, &rec.SourceRunID, &rec.OriginKind, &rec.Mode, &rec.BlockReason, &rec.SavedRef,
 			&rec.EntrySeq, &rec.Title, &words, &criteriaRaw, &pathsRaw, &rec.Seat, &rec.DedupKey, &rec.Disposition,
-			&rec.TargetItemID, &rec.LimitScope, &rec.LimitValue, &rec.DecidedBy, &rec.DecidedReason,
+			&rec.TargetItemID, &rec.TriageRunID, &rec.LimitScope, &rec.LimitValue, &rec.DecidedBy, &rec.DecidedReason,
 			&rec.CreatedAt, &rec.UpdatedAt,
 		); err != nil {
 			return nil, err
@@ -3380,21 +3396,21 @@ func readRunOutsideWork(r *store.Reader, runID string) ([]outsideWorkView, strin
 	if err != nil || len(records) == 0 {
 		return nil, "", err
 	}
-	var filed, dedup, held, blocked int
+	var filed, dedup, pending, blocked int
 	for _, rec := range records {
 		switch rec.Disposition {
 		case "filed":
 			filed++
 		case "deduplicated":
 			dedup++
-		case "held-at-limit":
-			held++
+		case "pending-triage", "held-at-limit":
+			pending++
 		}
 		if rec.Mode == "block" {
 			blocked++
 		}
 	}
-	summary := fmt.Sprintf("outside_work: %d filed, %d deduplicated, %d held-at-limit, %d blocked-self", filed, dedup, held, blocked)
+	summary := fmt.Sprintf("outside_work: %d filed, %d deduplicated, %d pending-triage, %d blocked-self", filed, dedup, pending, blocked)
 	return records, summary, nil
 }
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -242,8 +243,7 @@ func SettleSurfaceBlock(ctx context.Context, root, dbPath, sourceItemID, sourceR
 			SourceItemID: sourceItemID,
 			SourceRunID:  sourceRunID,
 			Entries:      []item.OutsideWorkEntry{entry},
-			MaxPerRun:    resolved.MaxPerRun,
-			MaxOpen:      resolved.MaxOpen,
+			BypassCap:    true,
 			At:           at,
 			By:           "tillr-drain",
 			Via:          "outside-work",
@@ -262,24 +262,6 @@ func SettleSurfaceBlock(ctx context.Context, root, dbPath, sourceItemID, sourceR
 		blockReason := strings.TrimSpace(entry.BlockReason)
 		if blockReason == "" {
 			blockReason = entry.Title
-		}
-
-		if entryRes.Disposition == item.OutsideWorkDispositionHeldAtLimit {
-			out.HeldAtLimit = true
-			waitReason := fmt.Sprintf("surfaced-blocker held-at-limit (%s): %s", entryRes.FollowupLinkID, clipString(blockReason, 160))
-			if _, err := item.SetState(ctx, tx, sourceItemID, "blocked", at, item.WaitingOn{
-				Waiter: "owner",
-				Reason: waitReason,
-			}); err != nil {
-				return err
-			}
-			return appendBlockEvent(tx, item.OutsideWorkBlockedSelfKind, sourceItemID, map[string]any{
-				"source_item_id":   sourceItemID,
-				"source_run_id":    sourceRunID,
-				"followup_link_id": entryRes.FollowupLinkID,
-				"disposition":      entryRes.Disposition,
-				"block_reason":     blockReason,
-			}, at)
 		}
 
 		targetID := entryRes.TargetItemID
@@ -402,8 +384,70 @@ func RecordMalformed(ctx context.Context, dbPath, sourceItemID, sourceRunID, err
 
 // FormatSummary formats the outside-work settlement summary line for logs and run views.
 func FormatSummary(res item.OutsideWorkResult, blockedSelf int) string {
-	return fmt.Sprintf("outside_work: %d filed, %d deduplicated, %d held-at-limit, %d blocked-self",
-		res.Filed, res.Deduplicated, res.HeldAtLimit, blockedSelf)
+	return fmt.Sprintf("outside_work: %d filed, %d deduplicated, %d pending-triage, %d blocked-self",
+		res.Filed, res.Deduplicated, res.PendingTriage, blockedSelf)
+}
+
+// SavedRefFacts returns a {{FACTS}} note for an auto-resumed self-blocked item
+// naming its most recent satisfied mode=block saved_ref and read-only git inspection
+// commands when the snapshot ref exists in root (omitting the note when absent).
+func SavedRefFacts(ctx context.Context, dbPath, root, itemID, baseSHA string) (string, error) {
+	if dbPath == "" || itemID == "" {
+		return "", nil
+	}
+	s, err := store.OpenRead(ctx, dbPath)
+	if err != nil {
+		return "", err
+	}
+	defer s.Close()
+
+	var savedRef, targetID string
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		var present bool
+		if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('item_followups'))`).Scan(&present); err != nil || !present {
+			return err
+		}
+		qErr := r.QueryRow(
+			`SELECT f.saved_ref, COALESCE(f.target_item_id, '')
+			 FROM item_followups f
+			 LEFT JOIN items t ON t.item_id = f.target_item_id
+			 WHERE f.source_item_id = ?
+			   AND f.mode = ?
+			   AND f.saved_ref != ''
+			   AND (t.state IS NULL OR t.state IN ('landed', 'closed', 'resolved-elsewhere'))
+			 ORDER BY f.created_at DESC, f.entry_seq DESC
+			 LIMIT 1`,
+			itemID, item.OutsideWorkModeBlock,
+		).Scan(&savedRef, &targetID)
+		if errors.Is(qErr, sql.ErrNoRows) {
+			return nil
+		}
+		return qErr
+	})
+	if err != nil || savedRef == "" {
+		return "", err
+	}
+	if root == "" {
+		return "", nil
+	}
+	cmd := exec.CommandContext(ctx, "git", "-C", root, "show-ref", "--verify", "--quiet", savedRef)
+	if err := cmd.Run(); err != nil {
+		return "", nil
+	}
+	diffBase := strings.TrimSpace(baseSHA)
+	if diffBase == "" {
+		diffBase = "HEAD"
+	}
+	if targetID != "" {
+		return fmt.Sprintf(
+			"Earlier partial work from before self-blocking on %s is preserved at `%s` (this worktree is a clean checkout of updated main). Inspect before reusing:\n- `git show --stat %s`\n- `git diff %s..%s`",
+			targetID, savedRef, savedRef, diffBase, savedRef,
+		), nil
+	}
+	return fmt.Sprintf(
+		"Earlier partial work from before self-blocking is preserved at `%s` (this worktree is a clean checkout of updated main). Inspect before reusing:\n- `git show --stat %s`\n- `git diff %s..%s`",
+		savedRef, savedRef, diffBase, savedRef,
+	), nil
 }
 
 func appendBlockEvent(tx *store.Tx, kind, itemID string, payload any, at time.Time) error {

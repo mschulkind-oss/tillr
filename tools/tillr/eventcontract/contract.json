@@ -266,6 +266,8 @@
         "item.outside-work-held-at-limit",
         "item.outside-work-malformed",
         "item.outside-work-promoted",
+        "item.outside-work-queued-for-triage",
+        "item.outside-work-triage-failed",
         "item.question-wait",
         "item.request-amended",
         "item.rewrite-answer",

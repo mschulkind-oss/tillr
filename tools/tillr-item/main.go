@@ -1195,7 +1195,8 @@ func outsideWorkFace(args []string) (record.Envelope, int) {
 func outsideWorkListFace(args []string) (record.Envelope, int) {
 	fs := newFlagSet("outside-work list")
 	path := fs.String("store", "", "the store to read")
-	held := fs.Bool("held", false, "show only held-at-limit reports")
+	pending := fs.Bool("pending", false, "show only pending-triage and held-at-limit reports")
+	held := fs.Bool("held", false, "compatibility alias for --pending")
 	mode := fs.String("mode", "", "filter by mode: continue or block")
 	sourceItem := fs.String("source-item", "", "filter by source item id")
 	targetItem := fs.String("target-item", "", "filter by target item id")
@@ -1207,6 +1208,7 @@ func outsideWorkListFace(args []string) (record.Envelope, int) {
 	}
 	return readStore(*path, func(ctx context.Context, r *store.Reader) (record.Envelope, error) {
 		records, err := item.ListOutsideWork(r, item.OutsideWorkFilter{
+			PendingOnly:  *pending || *held,
 			HeldOnly:     *held,
 			Mode:         *mode,
 			SourceItemID: *sourceItem,

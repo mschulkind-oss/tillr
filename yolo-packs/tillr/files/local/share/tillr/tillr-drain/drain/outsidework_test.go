@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,11 +58,12 @@ func (s *outsideWorkTestSteps) ItemState(ctx context.Context, id, _, state strin
 func (s *outsideWorkTestSteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
 	laneDir := filepath.Join(s.laneRoot, req.LaneID)
 	target := filepath.Join(laneDir, WorktreeDir)
-	rawBase, err := os.ReadFile(filepath.Join(laneDir, BaseSHAFile))
-	if err != nil {
+	var base string
+	if rawBase, err := os.ReadFile(filepath.Join(laneDir, BaseSHAFile)); err == nil {
+		base = strings.TrimSpace(string(rawBase))
+	} else if req.Seat != item.SeatTriage {
 		return run.Record{}, "", err
 	}
-	base := strings.TrimSpace(string(rawBase))
 	rec, err := s.onRun(ctx, req, laneDir, target, base)
 	if err != nil {
 		return rec, "", err
@@ -201,8 +203,8 @@ func TestMidRunSurfaceContinueAnswersInTurnWithoutEndingSession(t *testing.T) {
 		})
 		t.Fatalf("segments = %d, want 2 (resumed in-turn)", segment)
 	}
-	if len(seenAnswers) != 1 || seenAnswers[0].Kind != "surfaced" || seenAnswers[0].Disposition != item.OutsideWorkDispositionFiled || seenAnswers[0].TargetItemID == "" {
-		t.Fatalf("seenAnswers = %+v, want kind=surfaced disposition=filed target_item_id!=empty", seenAnswers)
+	if len(seenAnswers) != 1 || seenAnswers[0].Kind != "surfaced" || seenAnswers[0].Disposition != item.OutsideWorkDispositionPendingTriage || seenAnswers[0].TargetItemID != "" {
+		t.Fatalf("seenAnswers = %+v, want kind=surfaced disposition=pending-triage target_item_id=empty", seenAnswers)
 	}
 	var landOffers int
 	fixtureRead(t, f, func(r *store.Reader) error {
@@ -347,6 +349,46 @@ func TestTwoWorkersSelfBlockingOnSamePrerequisiteShareOneBlockerAndAutoResume(t 
 		}
 		return nil
 	})
+
+	// OQ-OW4: staging the resumed run on a clean checkout of updated main appends saved_ref + read-only
+	// inspection commands to {{FACTS}} when the snapshot ref exists, and omits the note when absent.
+	resumedRunID := "run-item-alpha-a2"
+	resumedSpec := StageSpec{
+		ItemID:     "item-alpha",
+		LaneID:     "lane-1",
+		RunID:      resumedRunID,
+		BaseSHA:    runGit(t, f.root, "rev-parse", "HEAD"),
+		WorkingDir: WorktreeDir,
+	}
+	if err := l.cfg.Stage.Stage(ctx, resumedSpec); err != nil {
+		t.Fatalf("Stage(resumed with saved_ref): %v", err)
+	}
+	briefWithRef, err := os.ReadFile(filepath.Join(l.cfg.LaneRoot, "lane-1", "brief.md"))
+	if err != nil {
+		t.Fatalf("read brief.md: %v", err)
+	}
+	wantRef := "refs/tillr/ended/" + runAlphaID
+	wantMarker := "Earlier partial work from before self-blocking on " + prereqID
+	if !strings.Contains(string(briefWithRef), wantMarker) ||
+		!strings.Contains(string(briefWithRef), wantRef) ||
+		!strings.Contains(string(briefWithRef), "git show --stat "+wantRef) ||
+		!strings.Contains(string(briefWithRef), "git diff ") {
+		t.Fatalf("resumed brief missing saved_ref %s or inspection commands:\n%s", wantRef, briefWithRef)
+	}
+
+	// When the snapshot ref is absent, staging omits the note cleanly.
+	runGit(t, f.root, "update-ref", "-d", wantRef)
+	resumedSpec.RunID = "run-item-alpha-a3"
+	if err := l.cfg.Stage.Stage(ctx, resumedSpec); err != nil {
+		t.Fatalf("Stage(resumed without saved_ref): %v", err)
+	}
+	briefWithoutRef, err := os.ReadFile(filepath.Join(l.cfg.LaneRoot, "lane-1", "brief.md"))
+	if err != nil {
+		t.Fatalf("read brief.md after ref delete: %v", err)
+	}
+	if strings.Contains(string(briefWithoutRef), wantMarker) {
+		t.Fatalf("resumed brief unexpectedly included saved_ref note after ref delete:\n%s", briefWithoutRef)
+	}
 }
 
 func TestSurfaceBlockRejectsTransitiveCycleAndChainDepthWithoutParking(t *testing.T) {
@@ -487,11 +529,10 @@ func TestDrainSettlesConcurrentWorkerOutsideWorkIntoOneItem(t *testing.T) {
 	if len(all) != 2 {
 		t.Fatalf("len(ListOutsideWork) = %d, want 2", len(all))
 	}
-	if all[0].TargetItemID == "" || all[0].TargetItemID != all[1].TargetItemID {
-		t.Fatalf("expected both workers to converge on one target item, got %+v", all)
-	}
-	if all[0].Disposition == all[1].Disposition {
-		t.Fatalf("expected one filed and one deduplicated, got %q and %q", all[0].Disposition, all[1].Disposition)
+	for _, rec := range all {
+		if rec.Disposition != item.OutsideWorkDispositionPendingTriage || rec.TargetItemID != "" {
+			t.Fatalf("expected pending-triage before post-completion triage, got %+v", rec)
+		}
 	}
 }
 
@@ -525,4 +566,288 @@ func TestOutsideWorkSettingsReloadAndRuntimeConfig(t *testing.T) {
 	if overridden.MaxPerRun != 11 || overridden.MaxOpen != 9 || overridden.MaxBlockChainDepth != 2 {
 		t.Fatalf("after runtime override: %+v, want (11, 9, 2)", overridden)
 	}
+}
+
+func TestPostCompletionOutsideWorkBatchesToTriageAgent(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("batches_after_completion_and_settles_into_triage_queue", func(t *testing.T) {
+		var triageRuns []run.Request
+		steps := &outsideWorkTestSteps{}
+		steps.onRun = func(_ context.Context, req run.Request, laneDir, target, base string) (run.Record, error) {
+			durable := run.DurableDir(laneDir, req.RunID)
+			_ = os.MkdirAll(durable, 0o755)
+			code := 0
+			if req.Seat == item.SeatTriage {
+				triageRuns = append(triageRuns, req)
+				// Read all pending-triage link IDs from the brief or DB via item.ListOutsideWork.
+				// The brief includes the followup_link_ids; we also test JSON output in durableDir.
+				briefRaw, err := os.ReadFile(filepath.Join(laneDir, "brief.md"))
+				if err != nil {
+					return run.Record{}, err
+				}
+				var linkIDs []string
+				for _, line := range strings.Split(string(briefRaw), "\n") {
+					if strings.HasPrefix(line, "### fup-") {
+						linkIDs = append(linkIDs, strings.TrimPrefix(line, "### "))
+					}
+				}
+				if len(linkIDs) != 4 {
+					return run.Record{}, fmt.Errorf("expected 4 pending-triage rows in brief, got %v", linkIDs)
+				}
+				out := map[string]any{
+					"decisions": []map[string]any{
+						{
+							"action":            "file",
+							"followup_link_ids": []string{linkIDs[0], linkIDs[1]},
+							"title":             "Deduplicated parser bug",
+							"queue":             "not-started",
+							"reason":            "Two workers reported the same parser bug",
+						},
+						{
+							"action":            "attach",
+							"followup_link_ids": []string{linkIDs[2]},
+							"target_item_id":    "item-open",
+							"reason":            "Already tracked by item-open",
+						},
+						{
+							"action":            "dismiss",
+							"followup_link_ids": []string{linkIDs[3]},
+							"reason":            "Transient noise",
+						},
+					},
+				}
+				rawOut, _ := json.Marshal(out)
+				writeForkFile(t, filepath.Join(durable, "outside-work-triage.json"), string(rawOut))
+				return run.Record{
+					RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend, Seat: req.Seat,
+					State: run.StateExited, ExitCode: &code,
+					StartedAt: "2026-12-02T12:00:05Z", FinishedAt: "2026-12-02T12:00:06Z",
+				}, nil
+			}
+
+			// Worker run for item-alpha emits 4 mode=continue entries (>3, uncapped) and lands.
+			writeForkFile(t, filepath.Join(laneDir, SessionIDFile), "55555555-5555-4555-8555-555555555555\n")
+			writeForkFile(t, filepath.Join(target, "alpha.txt"), "alpha\n")
+			runGit(t, target, "add", "alpha.txt")
+			runGit(t, target, "commit", "-m", "finish alpha")
+			head := runGit(t, target, "rev-parse", "HEAD")
+			offer := landingOffer{
+				CallID: "call-land-alpha",
+				Tool:   "land",
+				Base:   base,
+				Commit: head,
+				OutsideWork: []item.OutsideWorkEntry{
+					{Title: "Parser bug A", Words: "Parser bug details A.", CauseKey: "parser:bug-a"},
+					{Title: "Parser bug B", Words: "Parser bug details B.", CauseKey: "parser:bug-b"},
+					{Title: "Matches open item", Words: "Open item details.", CauseKey: "open:match"},
+					{Title: "Noisy warning", Words: "Harmless log noise.", CauseKey: "noise:warn"},
+				},
+			}
+			if err := writeLandingArtifact(durable, landingOfferFile, offer); err != nil {
+				return run.Record{}, err
+			}
+			return run.Record{
+				RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend,
+				State: run.StateExited, ExitCode: &code,
+				StartedAt: "2026-12-02T12:00:00Z", FinishedAt: "2026-12-02T12:00:01Z",
+			}, nil
+		}
+
+		f, l := setupOutsideWorkLoopFixture(t, []string{"lane-1"}, steps, "item-alpha", "item-open")
+		pol := *l.currentPolicy()
+		pol.Seats = map[string]string{
+			item.SeatBuild:  "fixture",
+			item.SeatTriage: "fixture",
+		}
+		pol.ReadOnlySeats = []string{item.SeatTriage}
+		pol.Escalate = map[string][]string{item.SeatTriage: {}}
+		l.cfg.Policy = &pol
+
+		// Record 4 mode=continue entries (>3, uncapped) while item-alpha is still open.
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`UPDATE items SET state = 'not-started' WHERE item_id = 'item-open'`); err != nil {
+				return err
+			}
+			res, err := item.RecordOutsideWork(ctx, tx, item.OutsideWorkInput{
+				SourceItemID: "item-alpha",
+				SourceRunID:  "run-alpha-1",
+				At:           time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC),
+				Entries: []item.OutsideWorkEntry{
+					{Title: "Parser bug A", Words: "Parser bug details A.", CauseKey: "parser:bug-a"},
+					{Title: "Parser bug B", Words: "Parser bug details B.", CauseKey: "parser:bug-b"},
+					{Title: "Matches open item", Words: "Open item details.", CauseKey: "open:match"},
+					{Title: "Noisy warning", Words: "Harmless log noise.", CauseKey: "noise:warn"},
+				},
+			})
+			if err != nil {
+				return err
+			}
+			if res.PendingTriage != 4 {
+				return fmt.Errorf("PendingTriage = %d, want 4", res.PendingTriage)
+			}
+			return nil
+		})
+
+		// While item-alpha is still open, dispatchOutsideWorkTriage must NOT dispatch.
+		l.dispatchOutsideWorkTriage(ctx)
+		l.triageWG.Wait()
+		if len(triageRuns) != 0 {
+			t.Fatalf("triageRuns while item-alpha open = %d, want 0", len(triageRuns))
+		}
+
+		// Verify all 4 rows are pending-triage before item-alpha finishes.
+		var before []item.OutsideWorkRecord
+		fixtureRead(t, f, func(r *store.Reader) error {
+			var err error
+			before, err = item.ListOutsideWork(r, item.OutsideWorkFilter{SourceItemID: "item-alpha"})
+			return err
+		})
+		if len(before) != 4 {
+			t.Fatalf("before triage len = %d, want 4", len(before))
+		}
+		for _, rec := range before {
+			if rec.Disposition != item.OutsideWorkDispositionPendingTriage {
+				t.Fatalf("before triage disposition = %q, want pending-triage", rec.Disposition)
+			}
+		}
+
+		// Finish item-alpha (landed), then dispatch post-completion outside-work triage.
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = 'item-alpha'`, StateLanded)
+			return err
+		})
+		l.dispatchOutsideWorkTriage(ctx)
+		l.triageWG.Wait()
+
+		if len(triageRuns) != 1 {
+			t.Fatalf("triageRuns = %d, want 1 batch run", len(triageRuns))
+		}
+		if triageRuns[0].Seat != item.SeatTriage || !strings.HasPrefix(triageRuns[0].LaneID, "triage-") {
+			t.Fatalf("triage run = %+v, want seat=triage and triage- slot", triageRuns[0])
+		}
+
+		var after []item.OutsideWorkRecord
+		var faults int
+		var filedState string
+		fixtureRead(t, f, func(r *store.Reader) error {
+			var err error
+			after, err = item.ListOutsideWork(r, item.OutsideWorkFilter{SourceItemID: "item-alpha"})
+			if err != nil {
+				return err
+			}
+			if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind = ?`, itemFaultKind).Scan(&faults); err != nil {
+				return err
+			}
+			for _, rec := range after {
+				if rec.Disposition == item.OutsideWorkDispositionFiled && rec.TargetItemID != "" {
+					return r.QueryRow(`SELECT state FROM items WHERE item_id = ?`, rec.TargetItemID).Scan(&filedState)
+				}
+			}
+			return nil
+		})
+		if faults != 0 {
+			t.Fatalf("faults = %d, want 0", faults)
+		}
+		if filedState != "not-started" {
+			fixtureRead(t, f, func(r *store.Reader) error {
+				rows, _ := r.Query(`SELECT kind, payload FROM events WHERE kind = ?`, item.OutsideWorkTriageFailedKind)
+				for rows.Next() {
+					var k, p string
+					_ = rows.Scan(&k, &p)
+					t.Logf("triage-failed event: %s %s", k, p)
+				}
+				rows.Close()
+				return nil
+			})
+			t.Fatalf("filedState = %q, want not-started (triage queue); after=%+v", filedState, after)
+		}
+		if after[0].Disposition != item.OutsideWorkDispositionFiled ||
+			after[1].Disposition != item.OutsideWorkDispositionDeduplicated ||
+			after[1].TargetItemID != after[0].TargetItemID ||
+			after[2].Disposition != item.OutsideWorkDispositionDeduplicated ||
+			after[2].TargetItemID != "item-open" ||
+			after[3].Disposition != item.OutsideWorkDispositionDismissed {
+			t.Fatalf("unexpected settled dispositions: %+v", after)
+		}
+		for _, rec := range after {
+			if rec.TriageRunID != "" {
+				t.Fatalf("expected triage_run_id cleared after settlement, got %+v", rec)
+			}
+		}
+	})
+
+	t.Run("triage_failure_and_missing_backend_clear_claim_without_dropping_rows", func(t *testing.T) {
+		steps := &outsideWorkTestSteps{}
+		steps.onRun = func(_ context.Context, req run.Request, laneDir, target, base string) (run.Record, error) {
+			code := 1
+			return run.Record{
+				RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend, Seat: req.Seat,
+				State: run.StateExited, ExitCode: &code,
+				StartedAt: "2026-12-02T12:00:05Z", FinishedAt: "2026-12-02T12:00:06Z",
+			}, nil
+		}
+
+		f, l := setupOutsideWorkLoopFixture(t, []string{"lane-1"}, steps, "item-alpha")
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = 'item-alpha'`, StateLanded); err != nil {
+				return err
+			}
+			_, err := item.RecordOutsideWork(ctx, tx, item.OutsideWorkInput{
+				SourceItemID: "item-alpha",
+				SourceRunID:  "run-alpha-1",
+				At:           time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC),
+				Entries: []item.OutsideWorkEntry{{
+					Title: "Pending defect",
+					Words: "Details of pending defect.",
+				}},
+			})
+			return err
+		})
+
+		// Case 1: missing SeatTriage backend -> emits item.outside-work-triage-failed without dropping row.
+		l.dispatchOutsideWorkTriage(ctx)
+		var failedEvents int
+		var recs []item.OutsideWorkRecord
+		fixtureRead(t, f, func(r *store.Reader) error {
+			if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind = ?`, item.OutsideWorkTriageFailedKind).Scan(&failedEvents); err != nil {
+				return err
+			}
+			var err error
+			recs, err = item.ListOutsideWork(r, item.OutsideWorkFilter{SourceItemID: "item-alpha"})
+			return err
+		})
+		if failedEvents != 1 || len(recs) != 1 || recs[0].Disposition != item.OutsideWorkDispositionPendingTriage || recs[0].TriageRunID != "" {
+			t.Fatalf("missing backend: failedEvents=%d recs=%+v", failedEvents, recs)
+		}
+
+		// Case 2: SeatTriage run fails -> clears triage_run_id, preserves row, increments triage-failed, 0 faults.
+		pol := *l.currentPolicy()
+		pol.Seats = map[string]string{
+			item.SeatBuild:  "fixture",
+			item.SeatTriage: "fixture",
+		}
+		pol.ReadOnlySeats = []string{item.SeatTriage}
+		pol.Escalate = map[string][]string{item.SeatTriage: {}}
+		l.cfg.Policy = &pol
+
+		l.dispatchOutsideWorkTriage(ctx)
+		l.triageWG.Wait()
+
+		var faults int
+		fixtureRead(t, f, func(r *store.Reader) error {
+			if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind = ?`, item.OutsideWorkTriageFailedKind).Scan(&failedEvents); err != nil {
+				return err
+			}
+			if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind = ?`, itemFaultKind).Scan(&faults); err != nil {
+				return err
+			}
+			var err error
+			recs, err = item.ListOutsideWork(r, item.OutsideWorkFilter{SourceItemID: "item-alpha"})
+			return err
+		})
+		if failedEvents != 2 || faults != 0 || len(recs) != 1 || recs[0].Disposition != item.OutsideWorkDispositionPendingTriage || recs[0].TriageRunID != "" {
+			t.Fatalf("failed triage run: failedEvents=%d faults=%d recs=%+v", failedEvents, faults, recs)
+		}
+	})
 }

@@ -283,6 +283,9 @@ func (l *Loop) recoverStaleTriageClaims(ctx context.Context) {
 	if l.cfg.Store == "" || ctx.Err() != nil {
 		return
 	}
+	if err := recoverStaleOutsideWorkTriageClaims(ctx, l.cfg.Store, l.isTriageRunActive, l.cfg.Now()); err != nil {
+		l.reportf("loop: outside-work triage stale claim recovery failed: %v\n", err)
+	}
 	rdStore, err := store.OpenRead(ctx, l.cfg.Store)
 	if err != nil {
 		return
@@ -703,4 +706,136 @@ func isTrackingItemOpen(rd *store.Reader, itemID string) bool {
 		return false
 	}
 	return state != "landed" && state != "closed" && state != "abandoned" && state != "deleted" && state != "resolved-elsewhere"
+}
+
+func (l *Loop) dispatchOutsideWorkTriage(ctx context.Context) {
+	if l.cfg.Store == "" || ctx.Err() != nil {
+		return
+	}
+	sources, err := listEligibleOutsideWorkTriageSources(ctx, l.cfg.Store)
+	if err != nil {
+		l.reportf("loop: outside-work triage read failed: %v\n", err)
+		return
+	}
+	if len(sources) == 0 {
+		return
+	}
+	now := l.cfg.Now().UTC()
+	policy := l.currentPolicy()
+	backendName := ""
+	if policy != nil {
+		backendName = strings.TrimSpace(policy.Seats[item.SeatTriage])
+	}
+	if policy == nil || backendName == "" {
+		for _, sourceID := range sources {
+			_ = recordMissingOutsideWorkTriageBackendOnce(ctx, l.cfg.Store, sourceID, "no SeatTriage backend configured in policy", now)
+		}
+		return
+	}
+	if _, ok := policy.Backends[backendName]; !ok {
+		for _, sourceID := range sources {
+			_ = recordMissingOutsideWorkTriageBackendOnce(ctx, l.cfg.Store, sourceID, fmt.Sprintf("SeatTriage backend %q missing from policy", backendName), now)
+		}
+		return
+	}
+	var shut map[string]bool
+	if rdStore, err := store.OpenRead(ctx, l.cfg.Store); err == nil {
+		_ = rdStore.ReadTx(ctx, func(rd *store.Reader) error {
+			shut, _ = readQuotaShutBackends(rd, now, policy)
+			return nil
+		})
+		_ = rdStore.Close()
+	}
+	if shut[backendName] {
+		for _, sourceID := range sources {
+			_ = recordMissingOutsideWorkTriageBackendOnce(ctx, l.cfg.Store, sourceID, fmt.Sprintf("triage backend %s is closed (quota-shut)", backendName), now)
+		}
+		return
+	}
+	for _, sourceID := range sources {
+		if ctx.Err() != nil {
+			return
+		}
+		if l.maxConcurrentTriage()-l.activeTriageCount() <= 0 {
+			return
+		}
+		slot := l.allocateTriageSlot()
+		if slot == "" {
+			return
+		}
+		seq := l.triageRT.seq.Add(1)
+		runID := fmt.Sprintf("ow-triage-%s-%d-%d", sourceID, now.UnixMilli(), seq)
+		claimed, err := claimOutsideWorkTriage(ctx, l.cfg.Store, sourceID, runID, now)
+		if err != nil || len(claimed) == 0 {
+			l.releaseTriageSlot(slot)
+			if err != nil {
+				l.reportf("loop: outside-work triage claim failed for %s: %v\n", sourceID, err)
+			}
+			continue
+		}
+		req := *policy.Request(sourceID, slot, runID, backendName)
+		req.Seat = item.SeatTriage
+		req.WorkingDir = "work"
+		laneDir := filepath.Join(l.cfg.LaneRoot, slot)
+		if err := stageOutsideWorkTriageBrief(ctx, l.cfg.Store, l.cfg.Root, laneDir, runID, sourceID, backendName, req.TimeoutMS, now, claimed); err != nil {
+			l.releaseTriageSlot(slot)
+			_ = failOutsideWorkTriage(ctx, l.cfg.Store, sourceID, runID, fmt.Sprintf("outside-work triage brief staging failed: %v", err), now)
+			continue
+		}
+		l.registerActiveTriage(runID, slot)
+		l.triageWG.Add(1)
+		go func(sourceID, slot, runID string, req run.Request) {
+			defer l.triageWG.Done()
+			rec, log, runErr := l.cfg.Steps.Run(ctx, req)
+			l.finishOutsideWorkTriage(ctx, sourceID, slot, runID, rec, log, runErr)
+		}(sourceID, slot, runID, req)
+	}
+}
+
+func (l *Loop) finishOutsideWorkTriage(
+	ctx context.Context,
+	sourceItemID, slot, runID string,
+	rec run.Record,
+	log string,
+	runErr error,
+) {
+	defer l.signalTriageWake()
+	defer l.releaseTriageRun(runID, slot)
+
+	if ctx.Err() != nil && (runErr != nil || errors.Is(runErr, context.Canceled)) {
+		return
+	}
+	now := l.cfg.Now().UTC()
+	timedOut := rec.EndCause == run.EndTimeLimit || rec.State == run.StateTimedOut
+	nonZeroExit := rec.ExitCode == nil || *rec.ExitCode != 0
+	if runErr != nil || nonZeroExit || timedOut {
+		var reason string
+		switch {
+		case runErr != nil:
+			reason = fmt.Sprintf("outside-work triage run %s failed: %v", runID, runErr)
+		case timedOut:
+			reason = fmt.Sprintf("outside-work triage run %s timed out", runID)
+		case rec.ExitCode == nil:
+			reason = fmt.Sprintf("outside-work triage run %s ended without an exit code (state=%s)", runID, rec.State)
+		default:
+			reason = fmt.Sprintf("outside-work triage run %s exited with code %d", runID, *rec.ExitCode)
+		}
+		if err := failOutsideWorkTriage(ctx, l.cfg.Store, sourceItemID, runID, reason, now); err != nil {
+			l.reportf("loop: outside-work triage failure recording failed for %s: %v\n", sourceItemID, err)
+		}
+		return
+	}
+	durableDir := run.DurableDir(filepath.Join(l.cfg.LaneRoot, slot), runID)
+	out, err := parseOutsideWorkTriageOutput(durableDir, log)
+	if err != nil {
+		if fErr := failOutsideWorkTriage(ctx, l.cfg.Store, sourceItemID, runID, err.Error(), now); fErr != nil {
+			l.reportf("loop: outside-work triage parse failure recording failed for %s: %v\n", sourceItemID, fErr)
+		}
+		return
+	}
+	if err := settleOutsideWorkTriage(ctx, l.cfg.Root, l.cfg.Store, sourceItemID, runID, out, now); err != nil {
+		if fErr := failOutsideWorkTriage(ctx, l.cfg.Store, sourceItemID, runID, fmt.Sprintf("outside-work triage settlement failed: %v", err), now); fErr != nil {
+			l.reportf("loop: outside-work triage settlement failure recording failed for %s: %v\n", sourceItemID, fErr)
+		}
+	}
 }

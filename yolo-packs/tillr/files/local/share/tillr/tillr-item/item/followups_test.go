@@ -103,6 +103,7 @@ func TestTwoWorkersReportingSameDefectProduceOneItem(t *testing.T) {
 					Words:    "Observed EOF in src/config/parser.go when trailing comment appears.",
 					CauseKey: "src/config/parser.go:trailing-comment-eof",
 					Paths:    []string{"src/config/parser.go"},
+					Mode:     item.OutsideWorkModeBlock,
 				}},
 			})
 			return err
@@ -231,6 +232,7 @@ func TestTwoWorkersReportingSameDefectProduceOneItem(t *testing.T) {
 					Title:    "Concurrent defect",
 					Words:    "Same defect discovered concurrently.",
 					CauseKey: "pkg/foo.go:panic",
+					Mode:     item.OutsideWorkModeBlock,
 				}},
 			},
 			{
@@ -243,6 +245,7 @@ func TestTwoWorkersReportingSameDefectProduceOneItem(t *testing.T) {
 					Title:    "Concurrent defect",
 					Words:    "Same defect discovered concurrently.",
 					CauseKey: "pkg/foo.go:panic",
+					Mode:     item.OutsideWorkModeBlock,
 				}},
 			},
 		}
@@ -298,6 +301,7 @@ func TestTwoWorkersReportingSameDefectProduceOneItem(t *testing.T) {
 						Title:    "Defect one",
 						Words:    "Defect one body",
 						CauseKey: "defect:1",
+						Mode:     item.OutsideWorkModeBlock,
 					}},
 				})
 				return err
@@ -322,6 +326,7 @@ func TestTwoWorkersReportingSameDefectProduceOneItem(t *testing.T) {
 					Title:    "Defect two",
 					Words:    "Defect two body",
 					CauseKey: "defect:2",
+					Mode:     item.OutsideWorkModeBlock,
 				}},
 			})
 			if err != nil {
@@ -358,6 +363,7 @@ func TestTwoWorkersReportingSameDefectProduceOneItem(t *testing.T) {
 					Title:    "Defect one",
 					Words:    "Defect one body",
 					CauseKey: "defect:1",
+					Mode:     item.OutsideWorkModeBlock,
 				}},
 			})
 			return err
@@ -377,7 +383,7 @@ func TestOutsideWorkPastOwnerLimitKeepsAndShowsReport(t *testing.T) {
 	seedTestItem(t, s, "item-alpha", "Alpha work", "in-queue")
 	seedTestItem(t, s, "item-bravo", "Bravo work", "in-queue")
 
-	// With max_open = 0, a non-duplicate report is stored as held-at-limit (target_item_id = NULL).
+	// With numeric caps retired (OQ-OW1), a non-duplicate mode=continue report is stored as pending-triage (target_item_id = NULL) even when MaxOpen = 0.
 	var resA, resB item.OutsideWorkResult
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		var err error
@@ -397,8 +403,8 @@ func TestOutsideWorkPastOwnerLimitKeepsAndShowsReport(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("RecordOutsideWork A: %v", err)
 	}
-	if resA.HeldAtLimit != 1 || resA.Results[0].Disposition != item.OutsideWorkDispositionHeldAtLimit || resA.Results[0].TargetItemID != "" {
-		t.Fatalf("resA = %+v, want held-at-limit with empty target_item_id", resA)
+	if resA.PendingTriage != 1 || resA.Results[0].Disposition != item.OutsideWorkDispositionPendingTriage || resA.Results[0].TargetItemID != "" {
+		t.Fatalf("resA = %+v, want pending-triage with empty target_item_id", resA)
 	}
 	heldID1 := resA.Results[0].FollowupLinkID
 

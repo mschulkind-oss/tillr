@@ -395,13 +395,15 @@ records the owner's release.
 
 Worker-surfaced outside-work reports (`item_followups`) are inspected and settled with
 `tillr item outside-work`:
-- `tillr item outside-work list --store <path> [--held] [--mode continue|block]` lists
-  worker-surfaced reports (`--held` shows only `held-at-limit` reports).
+- `tillr item outside-work list --store <path> [--pending] [--mode continue|block]` lists
+  worker-surfaced reports (`--pending` shows `pending-triage` and legacy `held-at-limit`
+  reports awaiting post-completion `SeatTriage` batching or manual settlement; `--held`
+  is kept as a compatibility alias).
 - `tillr item outside-work file <followup_link_id> --store <path> --by <who>` promotes a
-  `held-at-limit` or `dismissed` report, coalescing sibling held duplicates and re-pointing
-  any owner-parked `mode = "block"` waiters.
+  `pending-triage`, `held-at-limit`, or `dismissed` report, coalescing sibling pending
+  duplicates and re-pointing any owner-parked `mode = "block"` waiters.
 - `tillr item outside-work dismiss <followup_link_id> --store <path> --by <who> --reason <text>`
-  reversibly marks a `held-at-limit` report as `dismissed`.
+  reversibly marks a `pending-triage` or `held-at-limit` report as `dismissed`.
 - `tillr item show` projects outbound `followups`, inbound `followup_origins`, and `unblocks`.
 
 ### Take a review batch by hand

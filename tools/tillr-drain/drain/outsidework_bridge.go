@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/outsidework"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -47,4 +48,44 @@ func outsideWorkEntriesFromExtract(in []extract.OutsideWorkEntry) []item.Outside
 
 func formatOutsideWorkSummary(res item.OutsideWorkResult, blockedSelf int) string {
 	return outsidework.FormatSummary(res, blockedSelf)
+}
+
+func outsideWorkSavedRefFacts(ctx context.Context, dbPath, root, itemID, baseSHA string) (string, error) {
+	return outsidework.SavedRefFacts(ctx, dbPath, root, itemID, baseSHA)
+}
+
+func hasPendingOutsideWorkTriage(ctx context.Context, dbPath string) (bool, error) {
+	return outsidework.HasPendingTriage(ctx, dbPath)
+}
+
+func listEligibleOutsideWorkTriageSources(ctx context.Context, dbPath string) ([]string, error) {
+	return outsidework.ListEligibleTriageSources(ctx, dbPath)
+}
+
+func claimOutsideWorkTriage(ctx context.Context, dbPath, sourceItemID, triageRunID string, now time.Time) ([]item.OutsideWorkRecord, error) {
+	return outsidework.ClaimOutsideWorkTriage(ctx, dbPath, sourceItemID, triageRunID, now)
+}
+
+func stageOutsideWorkTriageBrief(ctx context.Context, dbPath, root, laneDir, runID, sourceItemID, backendName string, timeoutMS int, now time.Time, records []item.OutsideWorkRecord) error {
+	return outsidework.StageOutsideWorkTriageBrief(ctx, dbPath, root, laneDir, runID, sourceItemID, backendName, timeoutMS, now, records)
+}
+
+func parseOutsideWorkTriageOutput(durableDir, log string) (outsidework.TriageBatchOutput, error) {
+	return outsidework.ParseTriageBatchOutput(durableDir, log)
+}
+
+func settleOutsideWorkTriage(ctx context.Context, root, dbPath, sourceItemID, triageRunID string, out outsidework.TriageBatchOutput, now time.Time) error {
+	return outsidework.SettleOutsideWorkTriage(ctx, root, dbPath, sourceItemID, triageRunID, out, now)
+}
+
+func failOutsideWorkTriage(ctx context.Context, dbPath, sourceItemID, triageRunID, reason string, now time.Time) error {
+	return outsidework.FailOutsideWorkTriage(ctx, dbPath, sourceItemID, triageRunID, reason, now)
+}
+
+func recordMissingOutsideWorkTriageBackendOnce(ctx context.Context, dbPath, sourceItemID, reason string, now time.Time) error {
+	return outsidework.RecordMissingTriageBackendOnce(ctx, dbPath, sourceItemID, reason, now)
+}
+
+func recoverStaleOutsideWorkTriageClaims(ctx context.Context, dbPath string, isActive func(string) bool, now time.Time) error {
+	return outsidework.RecoverStaleOutsideWorkTriageClaims(ctx, dbPath, isActive, now)
 }

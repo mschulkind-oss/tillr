@@ -514,6 +514,7 @@ export interface ServerCounts {
    * question count is unknown rather than drawing zero. */
   question_holds?: number;
   open_landing_calls?: number;
+  pending_outside_work_count?: number;
   held_outside_work_count?: number;
 }
 
@@ -1171,8 +1172,9 @@ export interface OutsideWorkRecord {
   paths?: string[];
   seat: string;
   dedup_key?: string;
-  disposition: "filed" | "deduplicated" | "held-at-limit" | "dismissed" | string;
+  disposition: "pending-triage" | "filed" | "deduplicated" | "held-at-limit" | "dismissed" | string;
   target_item_id?: string;
+  triage_run_id?: string;
   limit_scope?: string;
   limit_value?: number;
   decided_by?: string;

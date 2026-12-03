@@ -80,17 +80,19 @@ func TestOutsideWorkCLI(t *testing.T) {
 		}
 	}
 
-	// list --held --mode continue
-	out, err := exec.Command(bin, "outside-work", "list", "--store", dbPath, "--held", "--mode", "continue").CombinedOutput()
-	if err != nil {
-		t.Fatalf("outside-work list failed: %v\n%s", err, out)
-	}
-	if !strings.Contains(string(out), heldID) {
-		t.Fatalf("outside-work list output missing %s:\n%s", heldID, out)
+	// list --pending --mode continue (and --held compatibility alias)
+	for _, flag := range []string{"--pending", "--held"} {
+		out, err := exec.Command(bin, "outside-work", "list", "--store", dbPath, flag, "--mode", "continue").CombinedOutput()
+		if err != nil {
+			t.Fatalf("outside-work list %s failed: %v\n%s", flag, err, out)
+		}
+		if !strings.Contains(string(out), heldID) {
+			t.Fatalf("outside-work list %s output missing %s:\n%s", flag, heldID, out)
+		}
 	}
 
 	// dismiss <followup_link_id> --by owner --reason "noisy"
-	out, err = exec.Command(bin, "outside-work", "dismiss", heldID, "--store", dbPath, "--by", "owner", "--reason", "noisy").CombinedOutput()
+	out, err := exec.Command(bin, "outside-work", "dismiss", heldID, "--store", dbPath, "--by", "owner", "--reason", "noisy").CombinedOutput()
 	if err != nil {
 		t.Fatalf("outside-work dismiss failed: %v\n%s", err, out)
 	}
