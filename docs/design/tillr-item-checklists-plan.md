@@ -2,11 +2,11 @@
 title: "An item names a tracked checklist, and each required step becomes a criterion at filing — implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-02
+updated: 2026-12-03
 planning-actions: none
 depends-on:
   - tillr-item-checklists.md
-summary: "Five-task implementation plan (ic1–ic5) for docs/design/tillr-item-checklists.md: add the pre-transaction checklist loader, provenance table, bounded 4+8+4 criteria budget, numeric c<N> ordering, CLI/apply/show surfaces, and fail-closed amendment guard in tools/tillr-item (ic1); validate committed config/tillr/checklists/*.json in tools/gate/workflows.go (ic2); switch tools/tillr-drain and tools/tillr-view item_criteria readers to natural c<N> ordering and add the end-to-end verify refusal test (ic3); wire checklists through worker OutsideWorkEntry and tillr-drain outside-work settlement (ic4); and settle RecordAmendment treatment of unjudged checklist-derived criteria once OQ-IC1 is ruled (ic5)."
+summary: "Five-task implementation plan (ic1–ic5) for docs/design/tillr-item-checklists.md: ic1 (ba9b8cd4, tools/tillr-item loader, provenance table, 4+8+4 budget, numeric c<N> ordering, CLI/apply/show, and fail-closed amendment guard) and ic2 (08eb9f5b, tools/gate/workflows.go checklist validation) are built on main; remaining tasks ic3 (tools/tillr-drain and tools/tillr-view natural c<N> ordering and end-to-end verify refusal test), ic4 (worker OutsideWorkEntry checklists wiring), and ic5 (finalize permanent Option A criterion-checklist lock in amendment.go per pruned OQ-IC1) wait on zero open questions."
 vantage:
   status-chip: true
 ---
@@ -14,11 +14,12 @@ vantage:
 # An item names a tracked checklist, and each required step becomes a criterion at filing — implementation plan
 
 **Design:** [`tillr-item-checklists.md`](./tillr-item-checklists.md)
-**Design stamped at:** `33b5f2711cd739a03ded394f7ee04046a057a19d`
+**Design stamped at:** `1bb0a7b767781de4ebb70bba1e7cba0de06430c0`
+**Tree surveyed at:** `49e90632` (2026-12-03)
 
-**Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`ic1` through `ic5`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-IC1`](./tillr-item-checklists.md#D-IC1)–[`D-IC5`](./tillr-item-checklists.md#D-IC5)) translating [Section 6 of the parent design](./tillr-item-checklists.md#6-verification-named-tests-and-build-slices). Under [per-step question holds](./tillr-per-step-question-holds.md) and [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8), tasks `ic1` through `ic4` wait on no open question (`Waits on questions: none`) and are immediately dispatchable; task `ic5` waits on [`OQ-IC1`](./tillr-item-checklists.md#OQ-IC1) and is a no-op if the owner selects option A.
+**Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`ic1` through `ic5`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-IC1`](./tillr-item-checklists.md#D-IC1)–[`D-IC5`](./tillr-item-checklists.md#D-IC5) plus [`OQ-IC1`](./tillr-item-checklists.md#OQ-IC1) Option A, pruned under the open-question gate on 2026-12-02) translating [Section 6 of the parent design](./tillr-item-checklists.md#6-verification-named-tests-and-build-slices). Tasks `ic1` (`ba9b8cd4`) and `ic2` (`08eb9f5b`) are built on `main`; remaining tasks `ic3`, `ic4`, and `ic5` wait on zero open questions (`Waits on questions: none`).
 
-Sequential `After:` edges (`ic1 -> ic2`, `ic1 -> ic3 -> ic4`, plus `ic1 -> ic5` held on [`OQ-IC1`](./tillr-item-checklists.md#OQ-IC1)) keep each landing small ([Landing Principle 15](./landing-principles.md#15-land-the-smallest-functional-change)) and avoid concurrent-lane collisions across `tools/tillr-item/`, `tools/gate/`, `tools/tillr-drain/`, `tools/tillr-view/`, and `tools/tillr-run/`.
+Sequential `After:` edges (`ic1 -> ic2`, `ic1 -> ic3 -> ic4`, and `ic1 -> ic5`) keep each landing small ([Landing Principle 15](./landing-principles.md#15-land-the-smallest-functional-change)) and avoid concurrent-lane collisions across `tools/tillr-item/`, `tools/gate/`, `tools/tillr-drain/`, `tools/tillr-view/`, and `tools/tillr-run/`.
 
 ## Shared repository and architecture constraints
 
@@ -87,8 +88,8 @@ Every task below modifies `tools/tillr*` or `tools/gate/` and must honor four re
 - **Seat:** build
 - **Workflow:** planned-build@v1
 - **After:** ic1
-- **Waits on questions:** [`docs/design/tillr-item-checklists.md#OQ-IC1`](./tillr-item-checklists.md#OQ-IC1)
+- **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-item test ./item -run 'Amend|Checklist' && tools/gate/repo-gate pack-sync`
 - **Criteria:**
-  - **c1:** If the owner rules option **A** on [`OQ-IC1`](./tillr-item-checklists.md#OQ-IC1), keep the fail-closed `criterion-checklist` lock in [`tools/tillr-item/item/amendment.go`](../../tools/tillr-item/item/amendment.go) permanent (no behavior change beyond updating any provisional comments referencing [`OQ-IC1`](./tillr-item-checklists.md#OQ-IC1)).
-  - **c2:** If the owner rules option **B** on [`OQ-IC1`](./tillr-item-checklists.md#OQ-IC1), allow `RecordAmendment` (`replace` / `move`) on unjudged checklist-derived criteria in [`tools/tillr-item/item/amendment.go`](../../tools/tillr-item/item/amendment.go) while preserving `item_checklist_criteria` provenance and showing both old and new texts plus the reason to `verify`, with targeted tests in `tools/tillr-item/item/checklist_test.go`; `just format` and `just pack-sync` pass.
+  - **c1:** Keep the fail-closed `criterion-checklist` lock in [`tools/tillr-item/item/amendment.go`](../../tools/tillr-item/item/amendment.go) permanent per [`OQ-IC1`](./tillr-item-checklists.md#OQ-IC1) Option A (designer's decision; owner may overturn), updating the provisional open-question rejection message and any provisional comments referencing an open [`OQ-IC1`](./tillr-item-checklists.md#OQ-IC1) in [`tools/tillr-item/item/amendment.go`](../../tools/tillr-item/item/amendment.go) and [`tools/tillr-item/item/checklist_test.go`](../../tools/tillr-item/item/checklist_test.go) so the error states that checklist-derived criteria are locked like `c1`–`c4` (`AmendActionKeep` only).
+  - **c2:** Targeted tests in [`tools/tillr-item/item/checklist_test.go`](../../tools/tillr-item/item/checklist_test.go) verify `RecordAmendment` refuses `replace` and `move` on checklist-derived criteria with `criterion-checklist` and allows `keep`; `just format` and `just pack-sync` pass.

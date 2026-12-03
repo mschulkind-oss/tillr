@@ -501,7 +501,9 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
   were pruned under the open-question gate.
 
 - **An item names a tracked checklist, and each required step becomes a criterion at filing**
-  ([design](../design/tillr-item-checklists.md)). All slices are unblocked after
+  ([design](../design/tillr-item-checklists.md),
+  [build plan](../design/tillr-item-checklists-plan.md)). Tasks `ic1` (`ba9b8cd4`) and `ic2`
+  (`08eb9f5b`) landed on `main`; remaining tasks `ic3`–`ic5` are unblocked after
   [`OQ-IC1`](../design/tillr-item-checklists.md#OQ-IC1) was pruned under the open-question gate.
 
 - **Acting on document dependencies and question blockers without holding on whole documents**
