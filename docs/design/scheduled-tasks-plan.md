@@ -16,7 +16,7 @@ vantage:
 
 # Scheduled items: an item not due yet is simply not ready — Companion Build Plan
 
-**Design:** [`scheduled-tasks.md`](./scheduled-tasks.md) | **Design stamped at:** `5226539fe6d273957e10e6f1beed5004bb0b6214`
+**Design:** [`scheduled-tasks.md`](./scheduled-tasks.md) | **Design stamped at:** `b82bb1c7f442ac54a5caa75c6914b5b487bec79e`
 
 ## Tasks
 
