@@ -172,6 +172,19 @@ a strict audited chain of evidence. Implementers can fill in details as they go.
 *Enforced by:* design review; removal of `planStampPattern` / `companionPlanCurrent` blob-SHA
 checks in `tools/tillr-drain` and `tools/tillr-item`.
 
+### 2.5 Roadmap-governed priority (roadmaps optional)
+*Settled 2026-12-03.* Roadmaps remain strictly optional: when `[sync] roadmaps` is not configured,
+every item is store-ranked via `tillr-item rank`. When `[sync] roadmaps` is configured:
+
+- **Roadmap-backed items:** Every `sync` derives deterministic ranks in a dedicated middle band
+  (`r-00010`, `r-00020`, …) from top-to-bottom roadmap order (with zero writes when order is
+  unchanged). `tillr-item rank` (and UI rank controls) refuses manual rank edits on roadmap-backed
+  items, directing callers to reorder the roadmap file instead so priority never drifts and
+  survives ephemeral store resets.
+- **Non-roadmap items:** Items not linked to a roadmap (`item-request-*`, `fixer-*`, `slow-check-*`,
+  `defect-*`) remain freely rankable above (`< "r-"`), below (`> "r-"`), or anchored before a
+  roadmap item (recomputed alongside that roadmap item on `sync`).
+
 ---
 
 ## 3. Verification, trunk health, and alerts
