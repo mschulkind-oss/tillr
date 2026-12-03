@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -100,6 +101,101 @@ func TestInterruptedDesignerCompactionReconcilesCheckpoint(t *testing.T) {
 			}
 			if _, err := os.Stat(marker); !os.IsNotExist(err) {
 				t.Fatal("repeated interrupted compaction")
+			}
+		})
+	}
+}
+
+func TestEnsureDesignerCompactionResolvesCommentAndNonCommentItems(t *testing.T) {
+	const doc = "docs/design/example.md"
+	const session = "11111111-1111-4111-8111-111111111111"
+
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, f refusalLoopFixture, serverURL string) (itemID, deskDoc string)
+	}{
+		{
+			name: "comment batch item",
+			setup: func(t *testing.T, f refusalLoopFixture, serverURL string) (string, string) {
+				return takeFixtureComment(t, f, serverURL), ""
+			},
+		},
+		{
+			name: "non-comment design item with DeskDocument",
+			setup: func(t *testing.T, f refusalLoopFixture, _ string) (string, string) {
+				return "item-design-example", doc
+			},
+		},
+		{
+			name: "non-comment graduate item resolved from item metadata",
+			setup: func(t *testing.T, f refusalLoopFixture, _ string) (string, string) {
+				const id = "item-graduate-example"
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					_, err := tx.Exec(
+						`INSERT INTO items(item_id, title, kind, state, rank, design_doc, seat, updated_at, event_seq) VALUES(?, ?, 'work', 'in-queue', '001', ?, 'design', 1, 1)`,
+						id, "Graduate example", doc,
+					)
+					return err
+				})
+				return id, ""
+			},
+		},
+	}
+
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l, _ := commentFixture(t, "")
+			number := 1
+			server := stubReview(t, &number)
+			defer server.Close()
+
+			id, deskDoc := tc.setup(t, f, server.URL)
+			dir := t.TempDir()
+			transcript := filepath.Join(dir, "session")
+			marker := filepath.Join(dir, "invoked")
+			writeForkFile(t, transcript, "{\"type\":\"session\"}\n")
+			putDesigner(t, f, lastDesigner{
+				Document:   doc,
+				SessionID:  session,
+				RunID:      "previous-run",
+				Transcript: transcript,
+			})
+			writeForkFile(t, filepath.Join(dir, "compact"), fmt.Sprintf("#!/bin/sh\ntouch '%s'\necho '{\"tokens_before\":50,\"tokens_after\":10}'\n", marker))
+			if err := os.Chmod(filepath.Join(dir, "compact"), 0755); err != nil {
+				t.Fatal(err)
+			}
+
+			runID := fmt.Sprintf("compacting-run-%d", i)
+			if err := os.MkdirAll(RunDir(f.root, runID), 0755); err != nil {
+				t.Fatal(err)
+			}
+			req := run.Request{
+				RunID:   runID,
+				ItemID:  id,
+				LaneID:  "desk-example",
+				Command: []string{filepath.Join(dir, "adapter")},
+			}
+			if err := os.MkdirAll(l.laneTarget(req.LaneID), 0755); err != nil {
+				t.Fatal(err)
+			}
+			decision := Decision{
+				ItemID:            id,
+				LaneID:            req.LaneID,
+				DeskDocument:      deskDoc,
+				DesignerSessionID: session,
+				DesignerReason:    "resumed-compacted",
+				RunRequest:        &req,
+			}
+
+			j, err := l.ensureDesignerCompaction(context.Background(), decision)
+			if err != nil {
+				t.Fatalf("ensureDesignerCompaction(%s): %v", id, err)
+			}
+			if j == nil || j.Receipt == nil || *j.Receipt.TokensBefore != 50 || *j.Receipt.TokensAfter != 10 {
+				t.Fatalf("unexpected compaction journal: %+v", j)
+			}
+			if _, err := os.Stat(marker); err != nil {
+				t.Fatalf("expected compact command to run: %v", err)
 			}
 		})
 	}

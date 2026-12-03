@@ -3,7 +3,9 @@ package drain
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -113,6 +115,44 @@ func recoverCompaction(j *compactionJournal) error {
 	return nil
 }
 
+func compactionDocument(r *store.Reader, d Decision) (string, error) {
+	if item.IsCommentItem(d.ItemID) {
+		batch, err := item.ReadCommentBatch(r, d.ItemID)
+		if err != nil {
+			return "", err
+		}
+		if batch == nil {
+			return "", fmt.Errorf("comment item %s has no batch", d.ItemID)
+		}
+		return batch.Document, nil
+	}
+	if d.DeskDocument != "" {
+		return d.DeskDocument, nil
+	}
+	var designDoc, seat, allowedRaw string
+	err := r.QueryRow(`SELECT COALESCE(design_doc, ''), COALESCE(seat, ''), COALESCE(allowed_paths, '') FROM items WHERE item_id = ?`, d.ItemID).Scan(&designDoc, &seat, &allowedRaw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("designer compaction item %s has no document", d.ItemID)
+	}
+	if err != nil {
+		return "", err
+	}
+	var allowed []string
+	if allowedRaw != "" {
+		if err := json.Unmarshal([]byte(allowedRaw), &allowed); err != nil {
+			return "", err
+		}
+	}
+	row := itemRow{ItemID: d.ItemID, DesignDoc: designDoc, Seat: seat, Allowed: allowed}
+	if doc := deskDocument(row, nil); doc != "" {
+		return doc, nil
+	}
+	if doc, ok := cleanDeskMarkdownPath(designDoc); ok {
+		return doc, nil
+	}
+	return "", fmt.Errorf("designer compaction item %s has no document", d.ItemID)
+}
+
 func (l *Loop) ensureDesignerCompaction(ctx context.Context, d Decision) (*compactionJournal, error) {
 	s, err := store.OpenRead(ctx, l.cfg.Store)
 	if err != nil {
@@ -125,16 +165,13 @@ func (l *Loop) ensureDesignerCompaction(ctx context.Context, d Decision) (*compa
 		if held, he = storelog.SessionHoldsCall(r, d.DesignerSessionID); he != nil {
 			return he
 		}
-		batch, e := item.ReadCommentBatch(r, d.ItemID)
+		doc, e := compactionDocument(r, d)
 		if e != nil {
 			return e
 		}
-		if batch == nil {
-			return fmt.Errorf("comment item %s has no batch", d.ItemID)
-		}
-		previous, e = readDesigner(r, batch.Document)
+		previous, e = readDesigner(r, doc)
 		if e == nil && d.RunRequest != nil {
-			if keyed, ke := readDesignerFor(r, batch.Document, d.RunRequest.Backend, d.RunRequest.Route()); ke != nil || keyed != nil {
+			if keyed, ke := readDesignerFor(r, doc, d.RunRequest.Backend, d.RunRequest.Route()); ke != nil || keyed != nil {
 				previous, e = keyed, ke
 			}
 		}
