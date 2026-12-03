@@ -550,7 +550,9 @@ section 5 because a review returns to an item through the graph that section bui
   [`OQ-OCH1`](../design/tillr-offer-checks.md#OQ-OCH1).
 
 55. [Review comments on a design](../design/tillr-review-comments.md): the fast track that sends
-    a comment to the session that wrote the document.
+    a comment to the session that wrote the document. All four slices (`rc1`–`rc4`) are built on
+    `main` (`2127d3a5`, `63022b94`, `0bef1e71`, `949cf458`; `stage: BUILT`, ready to graduate to a
+    reference document; see the [companion plan](../design/tillr-review-comments-plan.md)).
 
 ## 7. Seats and models
 

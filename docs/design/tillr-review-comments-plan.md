@@ -2,21 +2,24 @@
 title: "Owner Review Comments: Standing Rule, Fast Track, and Vantage Seam — Companion Build Plan"
 author: "Agent"
 date: 2026-12-02
+updated: 2026-12-03
 status: accepted
-stage: DECIDED
-stage-since: 2026-12-02
+stage: BUILT
+stage-since: 2026-12-03
 tags: [tillr, comments, design, drain, item, vantage, plan]
 depends-on:
   - tillr-review-comments.md
 planning-actions: none
-summary: "Companion build plan for tillr-review-comments.md declaring four concrete build tasks (rc1 through rc4) covering the native question reader and desk routing, the ReviewAdapter seam and tillr item comment CLI, the FIFO comment track and capacity rules, and post-save canonical reply receipts with zero open questions."
+summary: "Companion build plan for tillr-review-comments.md declaring four concrete build tasks (rc1 through rc4) covering the native question reader and desk routing, the ReviewAdapter seam and tillr item comment CLI, the FIFO comment track and capacity rules, and post-save canonical reply receipts. All four tasks are built on main (2127d3a5, 63022b94, 0bef1e71, 949cf458)."
 vantage:
   status-chip: true
 ---
 
 # Owner Review Comments: Standing Rule, Fast Track, and Vantage Seam — Companion Build Plan
 
-**Design:** [`tillr-review-comments.md`](./tillr-review-comments.md) | **Design stamped at:** `15c7fb658d20b4d9c6c270ef173225a543649104`
+**Design:** [`tillr-review-comments.md`](./tillr-review-comments.md) | **Design stamped at:** `9d1af5888219fe342635f141edbaa5f55a3ff066` | **Tree stamped at:** `949cf458aae7baabaec30cb4e0326e4d3d32e0a9`
+
+All four tasks (`rc1` in `2127d3a5`, `rc2` in `63022b94`, `rc3` in `0bef1e71`, and `rc4` in `949cf458`) are built on `main`. Zero tasks remain.
 
 ## Tasks
 
