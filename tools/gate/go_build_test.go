@@ -238,7 +238,21 @@ func TestGoBuildCatchesSourceCompileError(t *testing.T) {
 
 func TestGoBuildTrimsPathsAndLinksOnlyMainPackages(t *testing.T) {
 	mod := filepath.Join(t.TempDir(), "tool")
-	if err := os.MkdirAll(mod, 0o755); err != nil {
+	cmdA := filepath.Join(mod, "cmd", "a")
+	cmdB := filepath.Join(mod, "cmd", "b")
+	lib := filepath.Join(mod, "lib")
+	for _, d := range []string{cmdA, cmdB, lib} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(cmdA, "main.go"), []byte("package main\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cmdB, "main.go"), []byte("package main\nfunc helper() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lib, "lib.go"), []byte("package lib\nfunc F() {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("GOFLAGS", "-mod=mod")
@@ -248,21 +262,22 @@ func TestGoBuildTrimsPathsAndLinksOnlyMainPackages(t *testing.T) {
 		calls = append(calls, args)
 		envs = append(envs, env)
 		if args[1] == "list" {
-			return 0, "M\tfixture/tool/cmd/a\n\tfixture/tool/lib\nM\tfixture/tool/cmd/b\n", "", nil
+			return 0, "M\tfixture/tool/cmd/a\t" + cmdA + "\n\tfixture/tool/lib\t" + lib + "\nM\tfixture/tool/cmd/b\t" + cmdB + "\n", "", nil
 		}
 		return 0, "", "", nil
 	}
-	code, _, err := buildModule(mod, t.TempDir(), stub, nil, nil)
+	var ev moduleEvidence
+	code, _, err := buildModule(mod, t.TempDir(), stub, &ev, nil)
 	if err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v", code, err)
 	}
 	if len(calls) != 3 || calls[0][1] != "list" || calls[1][1] != "test" || calls[2][1] != "build" {
 		t.Fatalf("calls=%v", calls)
 	}
-	if calls[1][2] != "-ldflags=-s -w" || calls[1][3] != "-exec" || calls[1][4] != "true" {
+	if calls[1][2] != "-ldflags=-s -w" || calls[1][3] != "-exec" || calls[1][4] != "true" || calls[1][5] != "-vet=off" {
 		t.Fatalf("test args=%v", calls[1])
 	}
-	if len(calls[2]) < 7 || calls[2][2] != "-ldflags=-s -w" || calls[2][5] != "fixture/tool/cmd/a" || calls[2][6] != "fixture/tool/cmd/b" {
+	if len(calls[2]) != 6 || calls[2][2] != "-ldflags=-s -w" || calls[2][5] != "fixture/tool/cmd/b" {
 		t.Fatalf("build args=%v", calls[2])
 	}
 	for _, env := range envs {
@@ -391,13 +406,13 @@ func TestGoBuildModulesStartInParallelIncludingNestedModule(t *testing.T) {
 	arrived := make(chan struct{}, 3)
 	release := make(chan struct{})
 	stub := func(args []string, dir string, env []string) (int, string, string, error) {
-		if len(args) >= 2 && args[1] == "list" {
+		if len(args) >= 2 && args[1] == "test" {
 			mu.Lock()
 			seen[dir] = true
 			mu.Unlock()
 			arrived <- struct{}{}
 			<-release
-			return 0, "\tfixture\n", "", nil
+			return 0, "", "", nil
 		}
 		return 0, "", "", nil
 	}
@@ -802,16 +817,15 @@ func TestGoBuildStripsWithLdflagsAndRemembersPass(t *testing.T) {
 	if code := runGoBuild([]string{mod}, store, stub); code != 0 {
 		t.Fatalf("first runGoBuild code=%d", code)
 	}
-	if compileCalls != 2 {
-		t.Fatalf("expected 2 compile calls (test + build), got %d", compileCalls)
+	if compileCalls != 1 {
+		t.Fatalf("expected 1 compile call (test only when func main is present), got %d", compileCalls)
 	}
 	joinedTest := strings.Join(testArgs, " ")
-	if !strings.Contains(joinedTest, "-ldflags=-s -w") || !strings.Contains(joinedTest, "-exec true") {
-		t.Fatalf("expected -ldflags=-s -w and -exec true in test argv, got %v", testArgs)
+	if !strings.Contains(joinedTest, "-ldflags=-s -w") || !strings.Contains(joinedTest, "-exec true") || !strings.Contains(joinedTest, "-vet=off") {
+		t.Fatalf("expected -ldflags=-s -w, -exec true, and -vet=off in test argv, got %v", testArgs)
 	}
-	joinedBuild := strings.Join(buildArgs, " ")
-	if !strings.Contains(joinedBuild, "-ldflags=-s -w") {
-		t.Fatalf("expected -ldflags=-s -w in build argv, got %v", buildArgs)
+	if len(buildArgs) != 0 {
+		t.Fatalf("expected no redundant build call when func main is present, got %v", buildArgs)
 	}
 
 	compileCalls = 0

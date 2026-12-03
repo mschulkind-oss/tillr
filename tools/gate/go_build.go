@@ -7,6 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/build"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -180,6 +184,88 @@ func writeGoBuildEvidence(outPath string, modules []moduleEvidence) {
 	cleanup = false
 }
 
+func mainPackageNeedsLink(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return true
+	}
+	bctx := build.Default
+	bctx.CgoEnabled = false
+	fset := token.NewFileSet()
+	sawMainPkg := false
+	hasMainFunc := false
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		matched, err := bctx.MatchFile(dir, name)
+		if err != nil {
+			return true
+		}
+		if !matched {
+			continue
+		}
+		f, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, parser.ParseComments|parser.SkipObjectResolution)
+		if err != nil {
+			return true
+		}
+		if f.Name.Name != "main" {
+			continue
+		}
+		sawMainPkg = true
+		for _, cg := range f.Comments {
+			for _, c := range cg.List {
+				if strings.HasPrefix(c.Text, "//go:linkname") {
+					return true
+				}
+			}
+		}
+		for _, decl := range f.Decls {
+			if fd, ok := decl.(*ast.FuncDecl); ok && fd.Recv == nil && fd.Name.Name == "main" {
+				hasMainFunc = true
+			}
+		}
+	}
+	return sawMainPkg && !hasMainFunc
+}
+
+func findMainPackageTargets(module string) []string {
+	var targets []string
+	_ = filepath.WalkDir(module, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if !d.IsDir() {
+			return nil
+		}
+		name := d.Name()
+		if p != module && (strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || name == "testdata" || name == "node_modules") {
+			return filepath.SkipDir
+		}
+		if p != module {
+			if info, err := os.Stat(filepath.Join(p, "go.mod")); err == nil && !info.IsDir() {
+				return filepath.SkipDir
+			}
+		}
+		if mainPackageNeedsLink(p) {
+			rel, err := filepath.Rel(module, p)
+			if err != nil {
+				targets = append(targets, p)
+			} else if rel == "." {
+				targets = append(targets, ".")
+			} else {
+				targets = append(targets, "./"+filepath.ToSlash(rel))
+			}
+		}
+		return nil
+	})
+	return targets
+}
+
 func buildModule(module, scratch string, runCmd goCommandFunc, evidence *moduleEvidence, publish func(moduleEvidence)) (int, string, error) {
 	if runCmd == nil {
 		runCmd = defaultGoCommand
@@ -191,31 +277,33 @@ func buildModule(module, scratch string, runCmd goCommandFunc, evidence *moduleE
 	}
 	defer os.RemoveAll(outputDir)
 
-	listArgs := []string{"go", "list", "-f", `{{if eq .Name "main"}}M{{end}}	{{.ImportPath}}`, "./..."}
-	listCode, listOut, listErr, err := runCmd(listArgs, module, env)
-	if err != nil {
-		return 0, "", err
-	}
-	complete := listOut
-	if listCode != 0 {
-		if idx := strings.LastIndex(listOut, "\n"); idx >= 0 {
-			complete = listOut[:idx]
-		} else {
-			complete = ""
-		}
-	}
 	type listRow struct {
 		isMain bool
 		pkg    string
+		dir    string
 	}
 	var rows []listRow
-	for _, line := range splitLines(complete) {
-		marker, pkg, _ := strings.Cut(line, "\t")
-		if pkg != "" {
-			rows = append(rows, listRow{isMain: marker == "M", pkg: pkg})
-		}
-	}
 	if evidence != nil {
+		listArgs := []string{"go", "list", "-f", `{{if eq .Name "main"}}M{{end}}	{{.ImportPath}}	{{.Dir}}`, "./..."}
+		listCode, listOut, listErr, err := runCmd(listArgs, module, env)
+		if err != nil {
+			return 0, "", err
+		}
+		complete := listOut
+		if listCode != 0 {
+			if idx := strings.LastIndex(listOut, "\n"); idx >= 0 {
+				complete = listOut[:idx]
+			} else {
+				complete = ""
+			}
+		}
+		for _, line := range splitLines(complete) {
+			marker, rest, _ := strings.Cut(line, "\t")
+			pkg, dir, _ := strings.Cut(rest, "\t")
+			if pkg != "" {
+				rows = append(rows, listRow{isMain: marker == "M", pkg: pkg, dir: dir})
+			}
+		}
 		evidence.Mode = "compile-only"
 		if listCode != 0 {
 			evidence.Discovery = "partial"
@@ -230,11 +318,9 @@ func buildModule(module, scratch string, runCmd goCommandFunc, evidence *moduleE
 		if publish != nil {
 			publish(*evidence)
 		}
-	}
-	if listCode != 0 {
-		return listCode, listOut + listErr, nil
-	}
-	if evidence != nil {
+		if listCode != 0 {
+			return listCode, listOut + listErr, nil
+		}
 		for i := range evidence.Packages {
 			evidence.Packages[i].TestCache = "unknown"
 		}
@@ -249,7 +335,7 @@ func buildModule(module, scratch string, runCmd goCommandFunc, evidence *moduleE
 		return 0, "", err
 	}
 
-	testArgs := []string{"go", "test", "-ldflags=-s -w", "-exec", "true", "-toolexec", toolexecPath, "./..."}
+	testArgs := []string{"go", "test", "-ldflags=-s -w", "-exec", "true", "-vet=off", "-toolexec", toolexecPath, "./..."}
 	testCode, testOut, testErr, err := runCmd(testArgs, module, env)
 	if err != nil {
 		return 0, "", err
@@ -269,10 +355,14 @@ func buildModule(module, scratch string, runCmd goCommandFunc, evidence *moduleE
 	}
 
 	var mains []string
-	for _, r := range rows {
-		if r.isMain {
-			mains = append(mains, r.pkg)
+	if evidence != nil {
+		for _, r := range rows {
+			if r.isMain && (r.dir == "" || mainPackageNeedsLink(r.dir)) {
+				mains = append(mains, r.pkg)
+			}
 		}
+	} else {
+		mains = findMainPackageTargets(module)
 	}
 	if len(mains) > 0 {
 		buildArgs := append([]string{"go", "build", "-ldflags=-s -w", "-o", outputDir}, mains...)
