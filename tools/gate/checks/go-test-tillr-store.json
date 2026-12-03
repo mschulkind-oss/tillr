@@ -25,6 +25,9 @@
     ".tillr.toml",
     "tools/gate/disabled-tests.json"
   ],
+  "lane_gate_selects": [
+    "tools/tillr-store/"
+  ],
   "tools": [
     "sh",
     "go",

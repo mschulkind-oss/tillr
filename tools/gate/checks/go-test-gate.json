@@ -16,6 +16,9 @@
     "tools/tillr-gate/",
     ".tillr.toml"
   ],
+  "lane_gate_selects": [
+    "tools/gate/"
+  ],
   "tools": [
     "sh",
     "go",

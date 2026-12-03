@@ -22,6 +22,9 @@
     "tools/tillr/",
     "tools/tillr-roll/"
   ],
+  "lane_gate_selects": [
+    "tools/tillr-roll/"
+  ],
   "tools": [
     "sh",
     "git",

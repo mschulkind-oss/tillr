@@ -227,11 +227,23 @@ func checksFace(args []string) int {
 		changes := registry.Declarations[:0]
 		for _, check := range registry.Declarations {
 			include := check.Scope == "change" || *fastTree && check.Scope == "tree" && check.Tier == "fast"
+			laneGateSelected := false
+			if !include && *fastTree && !*offer && len(check.LaneGateSelects) > 0 {
+				selected, err := selectedPaths(check.LaneGateSelects, change.ChangedPaths, *root)
+				if err != nil {
+					fmt.Fprintln(os.Stderr, "tillr-gate checks: could not judge:", err)
+					return record.ExitExternal
+				}
+				if len(selected) > 0 {
+					include = true
+					laneGateSelected = true
+				}
+			}
 			if *offer {
 				include = isOfferCheck(check)
 			}
 			if include {
-				if *scopeToChange {
+				if *scopeToChange && !laneGateSelected {
 					if check.undeclaredReads || len(check.Watches) == 0 {
 						undeclared = append(undeclared, check.ID)
 						remember := false

@@ -22,6 +22,9 @@
     "tools/tillr/",
     "yolo-packs/tillr/programs/tillr-item/run"
   ],
+  "lane_gate_selects": [
+    "tools/tillr-loop/"
+  ],
   "tools": [
     "sh",
     "git",

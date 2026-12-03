@@ -104,6 +104,7 @@ type Declaration struct {
 	Kind                string            `json:"kind"`
 	Label               string            `json:"label"`
 	Selects             []Pattern         `json:"selects"`
+	LaneGateSelects     []Pattern         `json:"lane_gate_selects,omitempty"`
 	Command             []string          `json:"command"`
 	Watches             []Pattern         `json:"watches"`
 	Writes              []string          `json:"writes"`
@@ -176,7 +177,11 @@ type Check struct {
 func (r *Registry) Plan(changed []string, root string) ([]Check, error) {
 	checks := make([]Check, 0, len(r.Declarations))
 	for _, decl := range r.Declarations {
-		selected, err := selectedPaths(decl.Selects, changed, root)
+		selects := decl.Selects
+		if len(decl.LaneGateSelects) > 0 && decl.Forced == "" {
+			selects = decl.LaneGateSelects
+		}
+		selected, err := selectedPaths(selects, changed, root)
 		if err != nil {
 			return nil, err
 		}
@@ -325,6 +330,7 @@ func LoadRegistry(path string) (*Registry, error) {
 		}
 		seen[decl.ID] = true
 		compile(decl.Selects)
+		compile(decl.LaneGateSelects)
 		compile(decl.Watches)
 	}
 	for index := range reg.InProcess {

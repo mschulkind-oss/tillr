@@ -32,6 +32,7 @@ type checkFile struct {
 	BudgetMS            *int     `json:"budget_ms"`
 	TimeoutMS           *int     `json:"timeout_ms"`
 	Reads               []string `json:"reads"`
+	LaneGateSelects     []string `json:"lane_gate_selects"`
 	Tools               []string `json:"tools"`
 	Needs               []string `json:"needs"`
 	Remember            *bool    `json:"remember"`
@@ -133,6 +134,9 @@ func parseCheckDeclaration(path string, raw []byte) (Declaration, error) {
 			decl.Forced = "whole-tree"
 		}
 	}
+	for _, selectPath := range file.LaneGateSelects {
+		decl.LaneGateSelects = append(decl.LaneGateSelects, Pattern{Path: selectPath})
+	}
 	if file.Scope == "change" {
 		decl.Forced = "change"
 	}
@@ -200,25 +204,31 @@ func (file checkFile) validate() error {
 	for _, field := range []struct {
 		name   string
 		values []string
-	}{{"reads", file.Reads}, {"tools", file.Tools}, {"needs", file.Needs}, {"writes", file.Writes}} {
+	}{{"reads", file.Reads}, {"lane_gate_selects", file.LaneGateSelects}, {"tools", file.Tools}, {"needs", file.Needs}, {"writes", file.Writes}} {
 		for _, value := range field.values {
 			if strings.TrimSpace(value) == "" {
 				return fmt.Errorf("%s contains an empty value", field.name)
 			}
 		}
 	}
-	if len(file.Reads) > 0 {
+	for _, ruleField := range []struct {
+		name   string
+		values []string
+	}{{"reads", file.Reads}, {"lane_gate_selects", file.LaneGateSelects}} {
+		if len(ruleField.values) == 0 {
+			continue
+		}
 		included := 0
-		for _, value := range file.Reads {
+		for _, value := range ruleField.values {
 			if err := validateReadRule(value); err != nil {
-				return fmt.Errorf("reads %v", err)
+				return fmt.Errorf("%s %v", ruleField.name, err)
 			}
 			if !strings.HasPrefix(value, "!") {
 				included++
 			}
 		}
 		if included == 0 {
-			return fmt.Errorf("reads exclusions require at least one included path")
+			return fmt.Errorf("%s exclusions require at least one included path", ruleField.name)
 		}
 	}
 	return nil

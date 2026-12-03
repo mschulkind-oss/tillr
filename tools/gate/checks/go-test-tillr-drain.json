@@ -38,6 +38,9 @@
     "yolo-packs/tillr/pack.json",
     "yolo-packs/tillr/programs/"
   ],
+  "lane_gate_selects": [
+    "tools/tillr-drain/"
+  ],
   "tools": [
     "sh",
     "go",

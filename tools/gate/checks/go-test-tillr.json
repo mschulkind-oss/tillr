@@ -40,6 +40,9 @@
     "yolo-packs/tillr/skills/",
     "yolo-packs/tillr/tasks/"
   ],
+  "lane_gate_selects": [
+    "tools/tillr/"
+  ],
   "tools": [
     "sh",
     "go",

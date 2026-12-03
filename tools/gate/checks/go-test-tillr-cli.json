@@ -25,6 +25,9 @@
     "tools/tillr-run/",
     "tools/tillr/"
   ],
+  "lane_gate_selects": [
+    "tools/tillr-cli/"
+  ],
   "tools": [
     "sh",
     "go",

@@ -25,6 +25,9 @@
     "tools/tillr-watch/",
     "tools/tillr/"
   ],
+  "lane_gate_selects": [
+    "tools/tillr-watch/"
+  ],
   "tools": [
     "sh",
     "go",

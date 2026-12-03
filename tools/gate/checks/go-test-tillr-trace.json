@@ -19,6 +19,9 @@
     "tools/tillr/",
     "tools/tillr-trace/"
   ],
+  "lane_gate_selects": [
+    "tools/tillr-trace/"
+  ],
   "tools": [
     "sh",
     "go",

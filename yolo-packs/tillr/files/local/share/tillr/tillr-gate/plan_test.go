@@ -75,6 +75,7 @@ func run(t *testing.T, args ...string) (int, []byte) {
 // change is design §5.7's gate.change payload. A case varies changed_paths and leaves
 // the rest, so a selection difference is attributable to the paths the case names.
 type change struct {
+	HeadSHA      string   `json:"head_sha,omitempty"`
 	BaseSHA      string   `json:"base_sha"`
 	TreeSHA      string   `json:"tree_sha"`
 	ChangedPaths []string `json:"changed_paths"`
@@ -392,5 +393,231 @@ func TestHelpIsTheFaceSurface(t *testing.T) {
 	}
 	if code, out = run(t, "bogus", "--help"); code != 2 {
 		t.Errorf("a face that does not exist exited %d, want 2: %s", code, out)
+	}
+}
+
+func TestModuleSuiteSelectionInLaneGatePlan(t *testing.T) {
+	regDir, err := filepath.Abs(filepath.Join("..", "gate", "checks"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	planFor := func(changed ...string) map[string]bool {
+		t.Helper()
+		in := write(t, "change.json", envelope(t, "gate.change", "c-mod", change{
+			HeadSHA: "c0b4c69197", BaseSHA: "c0b4c69197", TreeSHA: "c0b4c69197",
+			ChangedPaths: changed,
+		}))
+		code, out := plan(t, regDir, repoRoot, in)
+		if code != 0 {
+			t.Fatalf("plan(%v) exited %d: %s", changed, code, out)
+		}
+		got := map[string]bool{}
+		for _, c := range decode(t, out).Payload.Checks {
+			got[c.CheckID] = true
+		}
+		return got
+	}
+
+	// Every Go module under tools/tillr* must select its own whole suite and not an unrelated module's.
+	entries, err := os.ReadDir(filepath.Join(repoRoot, "tools"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkedModules := 0
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "tillr") {
+			continue
+		}
+		modPath := filepath.Join(repoRoot, "tools", entry.Name(), "go.mod")
+		if _, err := os.Stat(modPath); err != nil {
+			continue
+		}
+		checkedModules++
+		wantID := "go-test-" + entry.Name()
+		otherID := "go-test-tillr-drain"
+		if wantID == otherID {
+			otherID = "go-test-tillr-cli"
+		}
+		got := planFor("tools/" + entry.Name() + "/main.go")
+		if !got[wantID] {
+			t.Errorf("changing tools/%s/main.go did not include %s in lane gate plan", entry.Name(), wantID)
+		}
+		if got[otherID] {
+			t.Errorf("changing tools/%s/main.go unexpectedly included %s in lane gate plan", entry.Name(), otherID)
+		}
+	}
+	if checkedModules == 0 {
+		t.Fatal("found no Go modules under tools/tillr*")
+	}
+
+	// Changing tools/gate/ includes the gate's self-tests without adding tools/tillr* module suites.
+	gatePlan := planFor("tools/gate/format.go")
+	if !gatePlan["go-test-gate"] {
+		t.Errorf("changing tools/gate/format.go did not include go-test-gate in lane gate plan")
+	}
+	if gatePlan["go-test-tillr-drain"] || gatePlan["go-test-tillr"] {
+		t.Errorf("changing tools/gate/format.go unexpectedly included tillr module suites: %+v", gatePlan)
+	}
+
+	// Changes outside tools/tillr* and tools/gate/ keep the short lane gate without adding module suites.
+	for _, outside := range []string{"docs/README.md", ".justfile", "config/tillr/backend-policy.json"} {
+		got := planFor(outside)
+		for id := range got {
+			if strings.HasPrefix(id, "go-test-") {
+				t.Errorf("changing %s unexpectedly included module suite %s in lane gate plan", outside, id)
+			}
+		}
+	}
+}
+
+func TestGatePlanChecksFaceIncludesModuleSuiteAndKeepsShortGate(t *testing.T) {
+	root := scratch(t, "lane-gate-checks")
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	writeFile := func(name, body string) {
+		t.Helper()
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	git("init", "-q")
+	writeFile("tools/tillr-sample/main.go", "package main\n")
+	writeFile("tools/gate/check.go", "package main\n")
+	writeFile("docs/README.md", "# Base\n")
+	writeFile(".justfile", "default:\n\t@true\n")
+
+	decls := []map[string]any{
+		{
+			"id":        "fast-ok",
+			"label":     "fast ok",
+			"scope":     "tree",
+			"tier":      "fast",
+			"budget_ms": 5000,
+			"reads":     []string{"."},
+			"remember":  false,
+			"command":   []string{"true"},
+		},
+		{
+			"id":                "go-test-tillr-sample",
+			"label":             "sample suite",
+			"scope":             "tree",
+			"tier":              "heavy",
+			"timeout_ms":        5000,
+			"reads":             []string{"tools/tillr-sample/", ".justfile"},
+			"lane_gate_selects": []string{"tools/tillr-sample/"},
+			"remember":          false,
+			"command":           []string{"true"},
+		},
+		{
+			"id":                "go-test-gate",
+			"label":             "gate self-tests",
+			"scope":             "tree",
+			"tier":              "heavy",
+			"timeout_ms":        5000,
+			"reads":             []string{"tools/gate/"},
+			"lane_gate_selects": []string{"tools/gate/"},
+			"remember":          false,
+			"command":           []string{"true"},
+		},
+		{
+			"id":         "other-heavy",
+			"label":      "other heavy",
+			"scope":      "tree",
+			"tier":       "heavy",
+			"timeout_ms": 5000,
+			"reads":      []string{"."},
+			"remember":   false,
+			"command":    []string{"false"},
+		},
+	}
+	for _, decl := range decls {
+		raw, err := json.Marshal(decl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile("checks/"+decl["id"].(string)+".json", string(raw))
+	}
+	git("add", ".")
+	git("commit", "-qm", "base")
+
+	runChecks := func(base string, mode string) map[string]string {
+		t.Helper()
+		code, out := run(t, "checks", mode, "--scope-to-change", "--base", base, "--head", "HEAD", "--worktree", root, "--checks", "checks", "--logs", scratch(t, "logs"))
+		if code != 0 {
+			t.Fatalf("checks %s exited %d: %s", mode, code, out)
+		}
+		var verdict struct {
+			Payload struct {
+				Checks []struct {
+					CheckID string `json:"check_id"`
+					Result  string `json:"result"`
+				} `json:"checks"`
+			} `json:"payload"`
+		}
+		if err := json.Unmarshal(out, &verdict); err != nil {
+			t.Fatalf("decode verdict: %v\n%s", err, out)
+		}
+		got := map[string]string{}
+		for _, c := range verdict.Payload.Checks {
+			got[c.CheckID] = c.Result
+		}
+		return got
+	}
+
+	// 1. Change outside tools/tillr* and tools/gate/ (even .justfile which is in go-test-tillr-sample's reads) keeps the short gate.
+	writeFile(".justfile", "default:\n\t@echo hi\n")
+	git("commit", "-qam", "justfile change")
+	got := runChecks("HEAD^", "--fast-tree")
+	if got["fast-ok"] != "pass" {
+		t.Fatalf("fast-ok = %q, want pass", got["fast-ok"])
+	}
+	for _, heavy := range []string{"go-test-tillr-sample", "go-test-gate", "other-heavy"} {
+		if _, ok := got[heavy]; ok {
+			t.Fatalf("outside change included heavy check %s: %v", heavy, got)
+		}
+	}
+
+	// 2. Change inside tools/tillr-sample/ includes go-test-tillr-sample in --fast-tree, but not in --offer.
+	writeFile("tools/tillr-sample/main.go", "package main\nfunc f() {}\n")
+	git("commit", "-qam", "tillr-sample change")
+	got = runChecks("HEAD^", "--fast-tree")
+	if got["go-test-tillr-sample"] != "pass" {
+		t.Fatalf("go-test-tillr-sample = %q, want pass (%v)", got["go-test-tillr-sample"], got)
+	}
+	if _, ok := got["go-test-gate"]; ok {
+		t.Fatalf("tillr-sample change unexpectedly included go-test-gate: %v", got)
+	}
+	if _, ok := got["other-heavy"]; ok {
+		t.Fatalf("tillr-sample change unexpectedly included other-heavy: %v", got)
+	}
+	offerGot := runChecks("HEAD^", "--offer")
+	if _, ok := offerGot["go-test-tillr-sample"]; ok {
+		t.Fatalf("--offer unexpectedly included heavy module suite: %v", offerGot)
+	}
+
+	// 3. Change inside tools/gate/ includes go-test-gate in --fast-tree.
+	writeFile("tools/gate/check.go", "package main\nfunc g() {}\n")
+	git("commit", "-qam", "gate change")
+	got = runChecks("HEAD^", "--fast-tree")
+	if got["go-test-gate"] != "pass" {
+		t.Fatalf("go-test-gate = %q, want pass (%v)", got["go-test-gate"], got)
+	}
+	if _, ok := got["go-test-tillr-sample"]; ok {
+		t.Fatalf("gate change unexpectedly included go-test-tillr-sample: %v", got)
 	}
 }
