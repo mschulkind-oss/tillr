@@ -49,6 +49,30 @@ which entry waits. A question that blocks nothing yet is reached through its des
 | How public releases and the Homebrew formula are published, whether `tillr-pi` ships prebuilt packages, and whether macOS bottles wait on Darwin loop supervision | [`OQ-HI1`](../design/installing-tillr-outside-yolo.md#OQ-HI1) to [`OQ-HI3`](../design/installing-tillr-outside-yolo.md#OQ-HI3) | Slices 2 to 5 of entry 75 |
 | Which recorded decisions the owner keeps | [The provenance review](./decision-provenance-review.md) | Nothing is held; a decision overturned there reopens the design that rests on it |
 
+## 0. Fast tests, caching, and drain decomposition
+
+Top priority per the owner's 2026-12-03 direction: bring `go-test-tillr-drain` and the fast gate under budget, parallelize and cache test work, and split the drain package into single-job internal packages before general feature work.
+
+1. [Sub-package boundaries and native `t.Parallel()` test isolation for `tools/tillr-drain/drain`](../design/drain-subpackages-and-parallel-tests.md):
+   shrinks `go-test-tillr-drain` below the two-minute pre-gate budget; all open questions
+   ([`OQ-DPT1`](../design/drain-subpackages-and-parallel-tests.md#OQ-DPT1) through
+   [`OQ-DPT3`](../design/drain-subpackages-and-parallel-tests.md#OQ-DPT3) and parent
+   [`OQ-DPD1`](../design/tillr-drain-package-decomposition.md#OQ-DPD1)) are settled and slices
+   `dpt-s8b` through `dpt-s8d` are unblocked.
+
+2. [Bringing the fast gate back under its forty-second median](../design/fast-gate-runtime.md)
+   ([build plan](../design/fast-gate-runtime-plan.md)): keeps pre-merge gate latency low as lane
+   count scales; tasks `fgs1` through `fgs5` wait on no open question.
+
+3. [Skipping test work whose result is proved unchanged](../design/gate-test-caching.md)
+   ([companion plan](../design/gate-test-caching-plan.md)): content-keyed input digests and read
+   sandboxing that eliminate redundant test runs across commits; remaining tasks `gc5`–`gc6` wait
+   on zero open questions.
+
+4. [Breaking the drain package into single-job internal packages](../design/tillr-drain-package-decomposition.md):
+   splits `tools/tillr-drain/drain` into single-job internal packages so test packages stay small,
+   parallel, and conflict-free (`e11`–`e22`).
+
 ## 1. A clone that builds and tests
 
 First by rule 3: every other entry is built and verified by someone who starts from a clone.
@@ -163,14 +187,6 @@ longer exists. Both are removed, and the first needs a seam to move behind.
 
 Third by rule 2: each of these is a place where a red check costs more than the fault behind it.
 
-- [Sub-package boundaries and native `t.Parallel()` test isolation for `tools/tillr-drain/drain`](../design/drain-subpackages-and-parallel-tests.md):
-  prioritized alongside test budgets per the owner's 2026-12-01 direction. All open questions
-  ([`OQ-DPT1`](../design/drain-subpackages-and-parallel-tests.md#OQ-DPT1) through
-  [`OQ-DPT3`](../design/drain-subpackages-and-parallel-tests.md#OQ-DPT3) and parent
-  [`OQ-DPD1`](../design/tillr-drain-package-decomposition.md#OQ-DPD1)) are settled; all eight
-  trunk-green slices (`S1` through `S8`) are unblocked to shrink `go-test-tillr-drain` below two
-  minutes.
-
 - [Per-check targeted green, scope-aware `red_cap`, and fail-fast targeted fixer re-proof](../design/per-check-targeted-green.md):
   prioritized at the front of section 3 per the owner's 2026-12-01 direction. All four open
   questions ([`OQ-TG1`](../design/per-check-targeted-green.md#OQ-TG1) through
@@ -215,14 +231,6 @@ Third by rule 2: each of these is a place where a red check costs more than the 
     landings from turning the trunk proof red in the tool they edited. The build waits on the
     owner's pre-merge gate choice.
 
-13. [Skipping test work whose result is proved unchanged](../design/gate-test-caching.md):
-    after [gate test capacity](../reference/gate-test-capacity.md) and ahead of per-test flaky judgment because its content-keyed input
-    digests and read sandboxing are the substrate that cross-commit test skipping and flaky-test
-    fingerprinting build on. Tasks `gc1`–`gc4` and `gc7` are built on `main`; remaining tasks
-    `gc5`–`gc6` in the [companion plan](../design/gate-test-caching-plan.md) wait on zero open
-    questions after [`OQ-GC1`](../design/gate-test-caching.md#OQ-GC1)–[`OQ-GC5`](../design/gate-test-caching.md#OQ-GC5)
-    settled on Option A under the open-question gate.
-
 14. [Detached trunk proofs across a loop restart](../reference/tillr-restart.md#detached-trunk-proofs-across-a-loop-restart):
     built on `main` in `745c6cba` under the owner's 2026-11-27 Option A ruling
     ([`OQ-TPS1`](../reference/tillr-restart.md#OQ-TPS1)) and graduated into
@@ -239,13 +247,6 @@ Third by rule 2: each of these is a place where a red check costs more than the 
 
 17. [The trunk fixer's gate](../reference/gate.md#the-trunk-fixers-gate): the fixer gets the gate any candidate
     gets plus the checks it names. Its fork-release reporting leaves with entry 4.
-
-- **Bringing the fast gate back under its forty-second median**
-  ([design](../design/fast-gate-runtime.md),
-  [build plan](../design/fast-gate-runtime-plan.md)). Settled under designer's decisions
-  [`D-FGS1`](../design/fast-gate-runtime.md#D-FGS1) through
-  [`D-FGS6`](../design/fast-gate-runtime.md#D-FGS6) from an operator request (which the owner may
-  overturn). Tasks `fgs1` through `fgs5` wait on no open question.
 
 - **Declared cheap checks that answer a worker inside its offer call before candidate intake**
   ([design](../design/tillr-offer-checks.md)). Settled under
@@ -668,13 +669,6 @@ Last because it changes how tillr is delivered and nothing about what it does.
     ahead of non-landing workflow gaps because charter item kinds and state transitions sit
     beneath workflow execution. The build items wait on the owner's charter-kind, move-reason
     and handoff-state rulings.
-
-73. [Breaking the drain package into single-job internal packages](../design/tillr-drain-package-decomposition.md):
-    after the utility-contract and consumer-boundary designs and ahead of host installation
-    packaging because splitting the drain package into single-job internal packages reshapes
-    internal module structure in conflict-free waves without changing external behavior.
-    Remaining extraction waves proceed alongside the owner's review and pre-merge selection
-    ruling.
 
 74. [Installing tillr without a yolo jail](../design/installing-tillr-outside-yolo.md): install
     prebuilt release archives on a Linux or macOS host through Homebrew or a POSIX install script
