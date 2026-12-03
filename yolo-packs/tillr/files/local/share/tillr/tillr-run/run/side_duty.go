@@ -118,7 +118,7 @@ func inspectReportSideDuties(report, backend string) (unparseable int, unknownFi
 			if n, err := strconv.Atoi(val); err == nil && n > 0 {
 				unparseable = n
 			}
-		case "tokens", "cost usd", "model":
+		case "tokens", "cost usd":
 			if backend != "command" && val == "unknown" {
 				unknownFields = append(unknownFields, key)
 			}

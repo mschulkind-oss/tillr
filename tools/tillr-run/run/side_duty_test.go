@@ -78,3 +78,64 @@ func TestRecordRunSideDuties(t *testing.T) {
 		t.Fatalf("cleared duties = %d, want %d", cleared, len(want))
 	}
 }
+
+func TestRecordRunSideDutiesMissingModelDoesNotLatch(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	storePath := filepath.Join(dir, "tillr.db")
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	sideDutyDir := filepath.Join(dir, "side-duties")
+	toks := int64(100)
+	cost := 0.01
+	t0 := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+
+	// Report with model: unknown but valid tokens and cost usd must not latch usage-extract.
+	reportUnknownModel := "# run report\n\nmodel: unknown\nunparseable lines: 0\ntokens: 100\ncost usd: 0.01\n\n---\nRESULT: done\n"
+	recordRunSideDuties(ctx, s, t0, "pi", StateExited, sideDutyDir, &Usage{Tokens: &toks, CostUSD: &cost}, "", []byte(reportUnknownModel), nil, nil)
+
+	// Report omitting the model line altogether must also not latch usage-extract.
+	reportOmittedModel := "# run report\n\nunparseable lines: 0\ntokens: 100\ncost usd: 0.01\n\n---\nRESULT: done\n"
+	recordRunSideDuties(ctx, s, t0.Add(time.Second), "pi", StateExited, sideDutyDir, &Usage{Tokens: &toks, CostUSD: &cost}, "", []byte(reportOmittedModel), nil, nil)
+
+	var failedCount int
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = ? AND object_id = 'usage-extract'`, SideDutyFailedKind).Scan(&failedCount)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if failedCount != 0 {
+		t.Fatalf("usage-extract failed events = %d, want 0", failedCount)
+	}
+
+	// Missing tokens still latches usage-extract (and does not include model in detail).
+	reportMissingTokens := "# run report\n\nmodel: unknown\nunparseable lines: 0\ntokens: unknown\ncost usd: 0.01\n\n---\nRESULT: done\n"
+	recordRunSideDuties(ctx, s, t0.Add(2*time.Second), "pi", StateExited, sideDutyDir, &Usage{CostUSD: &cost}, "", []byte(reportMissingTokens), nil, nil)
+
+	var detail string
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT json_extract(payload, '$.detail') FROM events WHERE kind = ? AND object_id = 'usage-extract' ORDER BY seq DESC LIMIT 1`, SideDutyFailedKind).Scan(&detail)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if detail != "report missing tokens" {
+		t.Fatalf("usage-extract detail = %q, want %q", detail, "report missing tokens")
+	}
+
+	// A subsequent run with model: unknown and valid tokens/cost clears the latched alarm.
+	recordRunSideDuties(ctx, s, t0.Add(3*time.Second), "pi", StateExited, sideDutyDir, &Usage{Tokens: &toks, CostUSD: &cost}, "", []byte(reportUnknownModel), nil, nil)
+
+	var clearedCount int
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = ? AND object_id = 'usage-extract'`, SideDutyClearedKind).Scan(&clearedCount)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if clearedCount != 1 {
+		t.Fatalf("usage-extract cleared events = %d, want 1", clearedCount)
+	}
+}
