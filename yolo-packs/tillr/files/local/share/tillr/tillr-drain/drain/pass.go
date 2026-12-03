@@ -3804,6 +3804,9 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 	if err := l.timePassPhase("cancel_stale_edited_runs", func() error { return l.cancelStaleEditedRuns(ctx) }); err != nil {
 		return "", err
 	}
+	if err := l.forwardOpenCommentsToRunningPieces(ctx); err != nil {
+		l.reportf("loop: forward open comments to running pieces: %v\n", err)
+	}
 	if err := l.timePassPhase("recover_cleared_settle_faults", func() error { return l.recoverClearedSettleFaultCandidates(ctx) }); err != nil {
 		return "", err
 	}

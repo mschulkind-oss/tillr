@@ -5566,6 +5566,9 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 	if !IsReleaseStabilizationItem(candidate.ItemID) && l.isReleaseMode(ctx) {
 		return "", false, l.holdReleaseMode(ctx, candidate)
 	}
+	if handled, err := l.gateAgainstDesignComment(ctx, candidate, result); handled || err != nil {
+		return "", false, err
+	}
 	// Retrying a durable verdict skips the gate, not the recorded-head guard.
 	if err := l.candidateInItsLane(ctx, candidate); err != nil {
 		return "", false, err

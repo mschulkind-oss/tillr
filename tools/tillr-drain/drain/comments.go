@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/internal/designsettle"
 	"github.com/mschulkind-oss/tillr-drain/internal/openquestions"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
@@ -243,7 +244,7 @@ func (l *Loop) stageComment(ctx context.Context, d *Decision, spec *StageSpec) e
 		return err
 	}
 	defer s.Close()
-	return s.WriteTx(ctx, func(tx *store.Tx) error {
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		if err := run.EnsureLaneFree(tx, d.LaneID); err != nil {
 			return err
 		}
@@ -260,7 +261,10 @@ func (l *Loop) stageComment(ctx context.Context, d *Decision, spec *StageSpec) e
 			return err
 		}
 		return desk.RecordCommentArrivals(tx, d.ItemID, d.Designer, d.DesignerReason)
-	})
+	}); err != nil {
+		return err
+	}
+	return l.forwardCommentsToRunningPieces(ctx, d.ItemID)
 }
 
 // recordDesigner reads only settled messages, never partial usage snapshots. Absent
@@ -744,6 +748,9 @@ func (l *Loop) answerCommentWithoutCommit(ctx context.Context, c Candidate, resu
 			if err := l.settleCommentOutcome2(ctx, batch.Document, out); err != nil {
 				return err
 			}
+			if err := l.fileCommentFollowups(ctx, c.ItemID, batch.Document, out); err != nil {
+				return err
+			}
 		}
 	}
 	l.signalPassWake()
@@ -811,7 +818,10 @@ func (l *Loop) settleCommentLanding(ctx context.Context, c Candidate, trunkAfter
 			return l.fileCommentNeedsHelp(ctx, c, batch.Document, out)
 		}
 	case 2:
-		return l.settleCommentOutcome2(ctx, batch.Document, out)
+		if err := l.settleCommentOutcome2(ctx, batch.Document, out); err != nil {
+			return err
+		}
+		return l.fileCommentFollowups(ctx, c.ItemID, batch.Document, out)
 	}
 	return nil
 }
@@ -1125,4 +1135,315 @@ func (s *LaneStager) needsHelpFindings(ctx context.Context, designItemID string)
 		return "", err
 	}
 	return "## Completed prerequisite findings (needs_help)\n\n" + strings.Join(sections, "\n\n"), nil
+}
+
+var errCommentInFlightHeld = errors.New("landing held while an owner review comment on the design is unsettled")
+
+// commentDocState reads, for one design document, whether a comment batch is still open and
+// the comment texts of its batches (latest batch last).
+func (l *Loop) commentDocState(ctx context.Context, doc string) (active, any bool, comments []string, err error) {
+	s, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return false, false, nil, err
+	}
+	defer s.Close()
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		rows, e := r.Query(`SELECT item_id, state FROM items WHERE design_doc = ? ORDER BY item_id`, doc)
+		if e != nil {
+			return e
+		}
+		type row struct{ id, state string }
+		var found []row
+		for rows.Next() {
+			var x row
+			if e = rows.Scan(&x.id, &x.state); e != nil {
+				rows.Close()
+				return e
+			}
+			if item.IsCommentItem(x.id) {
+				found = append(found, x)
+			}
+		}
+		rows.Close()
+		for _, x := range found {
+			any = true
+			if x.state != StateLanded && x.state != "closed" && x.state != StateResolvedElsewhere {
+				active = true
+			}
+			batch, e := item.ReadCommentBatch(r, x.id)
+			if e != nil {
+				return e
+			}
+			if batch != nil {
+				for _, c := range batch.Comments {
+					comments = append(comments, c.Comment)
+				}
+			}
+		}
+		return nil
+	})
+	return active, any, comments, err
+}
+
+func (l *Loop) itemDesignDoc(ctx context.Context, id string) (string, error) {
+	s, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return "", err
+	}
+	defer s.Close()
+	var doc sql.NullString
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT design_doc FROM items WHERE item_id = ?`, id).Scan(&doc)
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return doc.String, err
+}
+
+// gateAgainstDesignComment applies the OQ-DT1 ruling to a piece candidate at the gate: it
+// waits (no refusal, no wasted work) while a comment batch on its design is open, lands when
+// the settled comments left the plan current, and is sent back with the comments when they
+// demoted the plan. A landed commit is never touched.
+func (l *Loop) gateAgainstDesignComment(ctx context.Context, c Candidate, result *LoopResult) (bool, error) {
+	if item.IsCommentItem(c.ItemID) || l.cfg.Store == "" {
+		return false, nil
+	}
+	doc, err := l.itemDesignDoc(ctx, c.ItemID)
+	if err != nil || doc == "" || !designsettle.IsPieceID(doc, c.ItemID) {
+		return false, err
+	}
+	active, anyBatch, comments, err := l.commentDocState(ctx, doc)
+	if err != nil || !anyBatch {
+		return false, err
+	}
+	stage := ""
+	if !active {
+		stage = designsettle.PlanStageAtRef(ctx, l.cfg.Root, doc, l.trunkRef(), l.git)
+	}
+	switch designsettle.LandingVerdict(active, stage) {
+	case designsettle.LandingHold:
+		l.reportf("loop: %s held from landing while owner comments on %s are unsettled\n", c.ItemID, doc)
+		return true, errCommentInFlightHeld
+	case designsettle.LandingRework:
+		c.RefusalDetail = designsettle.ReworkDetail(doc, stage, comments)
+		return true, l.refuse(ctx, c, result, RefusalFence)
+	}
+	return false, nil
+}
+
+// forwardCommentsToRunningPieces writes all open batches' comments for the batch's design
+// into the scratch directory of every running piece of that design, so the worker can fold
+// them in place.
+func (l *Loop) forwardCommentsToRunningPieces(ctx context.Context, batchID string) error {
+	batch, err := l.commentBatch(ctx, batchID)
+	if err != nil || batch == nil {
+		return err
+	}
+	return l.forwardCommentsForDoc(ctx, batch.Document)
+}
+
+// forwardOpenCommentsToRunningPieces forwards comments from every unsettled comment batch
+// to any currently running companion pieces of its design.
+func (l *Loop) forwardOpenCommentsToRunningPieces(ctx context.Context) error {
+	if l.cfg.Store == "" {
+		return nil
+	}
+	s, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return err
+	}
+	var docs []string
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		rows, e := r.Query(`SELECT DISTINCT i.design_doc FROM runs r JOIN items i ON i.item_id = r.item_id
+			WHERE i.design_doc != '' AND r.state = 'running'`)
+		if e != nil {
+			return e
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var doc string
+			if e = rows.Scan(&doc); e != nil {
+				return e
+			}
+			docs = append(docs, doc)
+		}
+		return rows.Err()
+	})
+	_ = s.Close()
+	if err != nil || len(docs) == 0 {
+		return err
+	}
+	for _, doc := range docs {
+		if err := l.forwardCommentsForDoc(ctx, doc); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (l *Loop) forwardCommentsForDoc(ctx context.Context, doc string) error {
+	if l.cfg.Store == "" || doc == "" {
+		return nil
+	}
+	s, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	type target struct{ lane, run string }
+	var targets []target
+	var texts []string
+	if err = s.ReadTx(ctx, func(r *store.Reader) error {
+		rows, e := r.Query(`SELECT r.lane_id, r.run_id, i.item_id FROM runs r JOIN items i ON i.item_id = r.item_id
+			WHERE i.design_doc = ? AND r.state = 'running'`, doc)
+		if e != nil {
+			return e
+		}
+		for rows.Next() {
+			var t target
+			var id string
+			if e = rows.Scan(&t.lane, &t.run, &id); e != nil {
+				rows.Close()
+				return e
+			}
+			if designsettle.IsPieceID(doc, id) {
+				targets = append(targets, t)
+			}
+		}
+		if e = rows.Err(); e != nil {
+			rows.Close()
+			return e
+		}
+		rows.Close()
+		if len(targets) == 0 {
+			return nil
+		}
+		cRows, e := r.Query(`SELECT item_id, state FROM items WHERE design_doc = ? ORDER BY item_id`, doc)
+		if e != nil {
+			return e
+		}
+		var openIDs []string
+		for cRows.Next() {
+			var id, state string
+			if e = cRows.Scan(&id, &state); e != nil {
+				cRows.Close()
+				return e
+			}
+			if item.IsCommentItem(id) && state != StateLanded && state != "closed" && state != StateResolvedElsewhere {
+				openIDs = append(openIDs, id)
+			}
+		}
+		if e = cRows.Err(); e != nil {
+			cRows.Close()
+			return e
+		}
+		cRows.Close()
+		for _, id := range openIDs {
+			batch, e := item.ReadCommentBatch(r, id)
+			if e != nil {
+				return e
+			}
+			if batch != nil {
+				for _, c := range batch.Comments {
+					texts = append(texts, c.Comment)
+				}
+			}
+		}
+		return nil
+	}); err != nil || len(targets) == 0 || len(texts) == 0 {
+		return err
+	}
+	note := []byte(designsettle.ForwardNote(doc, texts))
+	for _, t := range targets {
+		dir := run.DurableDir(l.laneDirPath(t.lane), t.run)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+		path := filepath.Join(dir, designsettle.OwnerCommentsFile)
+		if prev, rErr := os.ReadFile(path); rErr == nil && string(prev) == string(note) {
+			continue
+		}
+		if err := os.WriteFile(path, note, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// fileCommentFollowups files one follow-up item per landed piece of the design when a
+// settled comment changed a requirement. Landed commits stay on main.
+func (l *Loop) fileCommentFollowups(ctx context.Context, batchID, docPath string, out commentOutcome) error {
+	if out.Outcome != 2 || !designsettle.RequirementChanged(out.PlanStage) {
+		return nil
+	}
+	batch, err := l.commentBatch(ctx, batchID)
+	if err != nil {
+		return err
+	}
+	var texts []string
+	if batch != nil {
+		for _, c := range batch.Comments {
+			texts = append(texts, c.Comment)
+		}
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		rows, err := tx.Query(`SELECT item_id FROM items WHERE design_doc = ? AND state = ?`, docPath, StateLanded)
+		if err != nil {
+			return err
+		}
+		var landed []string
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			if designsettle.IsPieceID(docPath, id) {
+				landed = append(landed, id)
+			}
+		}
+		rows.Close()
+		for _, piece := range landed {
+			id := designsettle.FollowupItemID(docPath, piece, batchID)
+			var n int
+			if err := tx.QueryRow(`SELECT count(*) FROM items WHERE item_id = ?`, id).Scan(&n); err != nil || n > 0 {
+				if err != nil {
+					return err
+				}
+				continue
+			}
+			payload, err := json.Marshal(map[string]any{
+				"item_id":    id,
+				"title":      "Follow up " + piece + " after owner comments on " + docPath,
+				"state":      StateInQueue,
+				"seat":       "build",
+				"design_doc": docPath,
+				"criteria": []map[string]string{{
+					"criterion_id": "c1",
+					"text":         "Bring the already-landed work of " + piece + " in line with the owner's review comments on " + docPath + " and its re-planned tasks, as a new change on top of the current trunk: " + strings.Join(texts, " | "),
+					"state":        "not-done",
+				}},
+			})
+			if err != nil {
+				return err
+			}
+			env := record.Envelope{RecordVersion: record.SupportedVersion, Kind: item.RecordKind, ID: id,
+				Producer:  record.Producer{System: record.System, Utility: Utility, Version: Version},
+				CreatedAt: l.cfg.Now().UTC(), Payload: payload}
+			if _, err := item.ApplyFiledWithSource(ctx, tx, env, Utility, item.IntakeSourceGenerated); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err == nil {
+		l.signalPassWake()
+	}
+	return err
 }
