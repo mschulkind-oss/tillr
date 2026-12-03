@@ -62,7 +62,9 @@ total throughput: keep lanes busy and avoid global serialization or unnecessary 
 - **Hand restarts:** The whale has standing permission to restart the keeper or loop whenever a
   restart clears a jam or picks up a critical build.
 - **Lane targets:** Never lower an owner-set lane target without asking. Current repository
-  target: `15` ordinary lanes (`tillr-drain scale`) and `3` express lanes (`.tillr.toml`).
+  target (updated 2026-12-03 during the pre-gate budget pivot): `3` ordinary lanes
+  (`tillr-drain scale`) and `2` express lanes (`.tillr.toml`), stepping up to `5` ordinary /
+  `2` express once pre-merge gating is in place.
 - **Seat profile failover:** If the active Claude quota exhausts, the whale may switch to the
   `gemini` seat profile and switch back at reset (until automatic quota profile switching lands).
 
@@ -172,18 +174,28 @@ checks in `tools/tillr-drain` and `tools/tillr-item`.
 
 ## 3. Verification, trunk health, and alerts
 
-### 3.1 Keep high landing velocity with scoped red/green
-*Settled 2026-12-01 and 2026-12-02.*
+### 3.1 Pre-gate budget dividing line and flake-only auto-disable
+*Settled 2026-12-03 (superseding the 2026-12-01/02 after-merge-only and unconditional-disable posture).*
 
-- Keep `after-merge` heavy proofs and change-scoped fast gates (`go-affected`); never return to
-  a pre-merge full gate.
-- Scope red/green holds and `fixer-main-*` filing/holds to the affected check or file scope rather
-  than freezing unrelated ordinary lanes behind one narrow or stuck fixer.
-- Keep global `red_cap` disabled by default while observing self-healing; alert per failing check
-  when red exceeds 30 minutes or 5 overlapping landings.
+- **Pre-gate budget as the dividing line:** Configure a load-invariant CPU-time pre-gate budget in
+  `config/tillr/gate-policy.json`. Changed-package unit and integration checks within the budget
+  run **pre-merge** before landing. Suites explicitly marked `post-merge` (such as cross-binary
+  end-to-end scenarios) and over-budget unit/integration packages run after merge; over-budget
+  unit/integration packages trigger automatic budget-pressure profiling and deduplicated speed-up
+  items (and may pause ordinary work on that package) until they fit back under the pre-gate line.
+- **Flakes are identified by judgment (pre-gate, post-gate, and by workers):** Do not
+  unconditionally disable failing tests on trunk proof. A test is quarantined as a flake only when
+  judgment — inspecting the failing test against the change at hand — finds it reasonable that the
+  change could not have caused the failure, just as a human engineer would. This judgment applies
+  both **pre-gate** and **post-gate**, and **implementation workers** may raise a flake claim with
+  evidence when an unrelated test fails during their run. Quarantine remains bounded by a
+  blast-radius and global cap (e.g., at most 3 failing tests per proof run); multi-test or
+  change-caused regressions refuse the candidate pre-gate or auto-revert the culprit landing
+  post-gate, with fixers deduplicated by culprit commit.
 
-*Enforced by:* `config/tillr/gate-policy.json`, `tools/tillr-drain/drain/plan.go`, and
-[Per-check targeted green](../design/per-check-targeted-green.md).
+*Enforced by:* `config/tillr/gate-policy.json`,
+[Load-invariant test budgets and slowness profiling](../design/load-invariant-test-budgets-and-slowness-profiling.md),
+and [Landing principles](../design/landing-principles.md#17-disable-a-flaky-check-file-its-repair-and-count-it-neither-green-nor-blocking).
 
 ### 3.2 Load-invariant test budgets and machine-readable profiling
 *Settled 2026-12-01.* Never fail a candidate gate due to host CPU contention or wait for a quiet

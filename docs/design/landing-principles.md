@@ -426,12 +426,19 @@ Under the owner's 2026-11-28 rulings ([`OQ-TPF1`](../reference/trunk-proof-per-t
 [`OQ-TPF2`](../reference/trunk-proof-per-test-flaky-judgment.md#OQ-TPF2),
 [`OQ-TPF3`](../reference/trunk-proof-per-test-flaky-judgment.md#OQ-TPF3), amending `D-GR21` of 2026-11-21 in
 [the gate reference](../reference/gate.md#a-contradicted-check-is-disabled)), a test that fails
-once in the trunk proof is disabled at once — no contradiction and no rerun is needed (`"say any
-failed test on the trunk gets disbaled always withot any rerun, and sent to a generic
-mechanic/fixer agent"`). The failure goes to the mechanic, the rest of the suite decides the
-proof, and the proved commit counts as green everywhere (`"treat as green, yes"`): `refs/tillr/green`
-advances, new lanes start from it, and it is published unless `[push] hold_while_disabled` is
-enabled.
+once in the trunk proof was disabled at once without rerun.
+
+**Amended 2026-12-03** ([operating rulings §3.1](../reference/operating-rulings.md#31-pre-gate-budget-dividing-line-and-flake-only-auto-disable)):
+Overnight evidence (2026-12-02/03) showed that unconditional single-failure disabling combined with
+after-merge-only Go testing let a single regression disable 100+ tests and spawn 52 duplicate fixers
+while advancing `refs/tillr/green`. Going forward: (1) changed-package unit/integration tests within
+the repository's pre-gate CPU budget run **pre-merge**, (2) **flakes are identified by judgment** —
+inspecting the failing test against the change at hand to determine that the change could not
+reasonably be responsible, just as a human would — across **pre-gate, post-gate, and implementation
+workers** (who may raise a flake claim with evidence), under a bounded blast-radius cap (`<= 3`
+failing tests per proof run) and global quarantine cap, and (3) change-caused or multi-test
+regressions refuse the candidate pre-gate or **auto-revert** the culprit landing post-gate instead
+of disabling tests, with fixers deduplicated by culprit commit.
 
 The listed test itself is still excluded from the pass, remembered and fail counts and reported
 apart as `disabled`, never `pass`. Its repair removes the entry from the tracked list and lands

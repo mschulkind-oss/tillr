@@ -526,6 +526,28 @@ When an existing check drifts over its declared `cpu_budget_ms` or `wall_target_
 
 ---
 
+### 5.3 Pre-gate budget as the pre-merge / post-merge dividing line (Owner ruling 2026-12-03)
+
+Under the owner's 2026-12-03 ruling
+([operating rulings §3.1](../reference/operating-rulings.md#31-pre-gate-budget-dividing-line-and-flake-only-auto-disable)),
+a repository-configured load-invariant CPU-time **pre-gate budget** (`pre_gate_budget_ms` in
+`config/tillr/gate-policy.json`) defines the dividing line between pre-merge and post-merge testing:
+
+1. **Under the pre-gate budget → pre-merge gate:** Changed-package unit and integration checks
+   whose measured CPU cost is within `pre_gate_budget_ms` run pre-merge before landing, catching
+   deterministic unit regressions before they touch `main`.
+2. **Explicitly `post-merge` suites:** Long cross-binary end-to-end suites (such as
+   `tools/tillr/scenario`) are marked `post-merge` explicitly and run on trunk proof without being
+   treated as budget violations.
+3. **Over-budget unit/integration packages → post-merge + budget pressure:** Any unit/integration
+   package whose CPU cost exceeds `pre_gate_budget_ms` (such as `tools/tillr-drain/drain` at 61.5m
+   CPU today) runs post-merge **and** triggers automatic `TB-B5` budget-pressure maintenance:
+   `tillr` attaches a `tillr-trace slow` profile, files/prioritizes one deduplicated
+   `slow-check-<slug>` speed-up/split item, and may throttle ordinary work on that package until
+   its CPU cost drops back under `pre_gate_budget_ms`.
+
+---
+
 ## Open Questions
 
 None — all open questions are settled in the [Decision Ledger](#decision-ledger) below.
