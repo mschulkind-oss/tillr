@@ -1838,10 +1838,22 @@ type itemDetail struct {
 	Projected itemProjection `json:"projected_state"`
 }
 
+type criterionSupersessionView struct {
+	Seq       int    `json:"seq"`
+	PriorText string `json:"prior_text"`
+	PriorHash string `json:"prior_hash,omitempty"`
+	NewText   string `json:"new_text"`
+	NewHash   string `json:"new_hash,omitempty"`
+	Reason    string `json:"reason"`
+	By        string `json:"by"`
+	At        string `json:"at"`
+}
+
 type criterionView struct {
-	CriterionID string `json:"criterion_id"`
-	Text        string `json:"text"`
-	State       string `json:"state"`
+	CriterionID   string                      `json:"criterion_id"`
+	Text          string                      `json:"text"`
+	State         string                      `json:"state"`
+	Supersessions []criterionSupersessionView `json:"supersessions,omitempty"`
 }
 
 // attemptView is one candidate with everything that judged it.
@@ -1973,8 +1985,29 @@ func (s *server) itemPayload(r *store.Reader, req *http.Request) (any, *apiFailu
 		return nil, unreadable(err)
 	}
 	criteria, _ := readCriteria(r, id)
+	supersessions, err := readCriterionSupersessions(r, id)
+	if err != nil {
+		return nil, unreadable(err)
+	}
 	for _, c := range criteria {
-		out.Criteria = append(out.Criteria, criterionView{c.CriterionID, c.Text, c.State})
+		cv := criterionView{
+			CriterionID: c.CriterionID,
+			Text:        c.Text,
+			State:       c.State,
+		}
+		for _, cs := range supersessions[c.CriterionID] {
+			cv.Supersessions = append(cv.Supersessions, criterionSupersessionView{
+				Seq:       cs.Seq,
+				PriorText: cs.PriorText,
+				PriorHash: cs.PriorHash,
+				NewText:   cs.NewText,
+				NewHash:   cs.NewHash,
+				Reason:    cs.Reason,
+				By:        cs.By,
+				At:        cs.At,
+			})
+		}
+		out.Criteria = append(out.Criteria, cv)
 	}
 	edges, _ := readEdges(r, id)
 	for _, e := range edges {

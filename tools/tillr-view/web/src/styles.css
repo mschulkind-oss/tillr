@@ -1488,6 +1488,29 @@ kbd {
   color: var(--ink-2);
 }
 
+.criterion__supersessions {
+  margin: var(--s2) 0 0;
+  padding-left: var(--s3);
+  border-left: 2px solid var(--line-strong);
+  list-style: none;
+  display: grid;
+  gap: var(--s1);
+}
+
+.criterion__supersession {
+  font-size: var(--t-11);
+  color: var(--ink-2);
+}
+
+.criterion__prior {
+  text-decoration: line-through;
+  color: var(--ink-3);
+}
+
+.criterion__supersession-meta {
+  color: var(--ink-3);
+}
+
 .blocked-reason {
   padding: var(--s3);
   border: 1px solid color-mix(in srgb, var(--blocked) 32%, var(--line));

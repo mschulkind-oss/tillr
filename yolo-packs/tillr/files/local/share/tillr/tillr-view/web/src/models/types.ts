@@ -688,10 +688,22 @@ export interface SnapshotData {
   recent_runs: RunSummary[];
 }
 
+export interface CriterionSupersession {
+  seq: number;
+  prior_text: string;
+  prior_hash?: string;
+  new_text: string;
+  new_hash?: string;
+  reason: string;
+  by: string;
+  at: string;
+}
+
 export interface CriterionView {
   criterion_id: string;
   text: string;
   state: string;
+  supersessions?: CriterionSupersession[];
 }
 
 export interface LandingView {

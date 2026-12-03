@@ -280,17 +280,44 @@ function WhyBlocked({
 
 function Criterion({ criterion, claimed }: { criterion: CriterionView; claimed: boolean }) {
   const done = criterion.state === "done";
+  const supersessions = criterion.supersessions ?? [];
   return (
     <li className={done ? "criterion criterion--done" : "criterion"}>
       <span className="criterion__mark" aria-hidden="true">
         {done ? "✓" : ""}
       </span>
-      <span>
-        <span className="criterion__id">{criterion.criterion_id} —</span> {criterion.text}{" "}
-        <span className="criterion__state">
-          ({done ? "done" : criterion.state === "" ? "open" : criterion.state}){claimed ? " · ~claimed · derived (worker report, not a verdict)" : ""}
-        </span>
-      </span>
+      <div>
+        <div>
+          <span className="criterion__id">{criterion.criterion_id} —</span>{" "}
+          {supersessions.length > 0 ? (
+            <>
+              <span className="chip">superseded ×{supersessions.length}</span>{" "}
+            </>
+          ) : null}
+          {criterion.text}{" "}
+          <span className="criterion__state">
+            ({done ? "done" : criterion.state === "" ? "open" : criterion.state}){claimed ? " · ~claimed · derived (worker report, not a verdict)" : ""}
+          </span>
+        </div>
+        {supersessions.length > 0 ? (
+          <ul className="criterion__supersessions" aria-label={`Supersession history for ${criterion.criterion_id}`}>
+            {supersessions.map((s) => (
+              <li key={s.seq} className="criterion__supersession">
+                <div>
+                  <strong>#{s.seq}</strong> <em>replaced</em>{" "}
+                  <span className="criterion__prior">{s.prior_text}</span>{" "}
+                  <span>with</span>{" "}
+                  <span className="criterion__replacement">{s.new_text}</span>
+                </div>
+                <div className="criterion__supersession-meta">
+                  Reason: {s.reason} · by {s.by || "not recorded"} ·{" "}
+                  <time dateTime={s.at}>{s.at}</time>
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </div>
     </li>
   );
 }

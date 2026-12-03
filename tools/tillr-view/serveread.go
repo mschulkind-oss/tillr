@@ -91,6 +91,20 @@ type storeCriterion struct {
 	State       string
 }
 
+// storeCriterionSupersession is one row of item_criterion_supersessions.
+type storeCriterionSupersession struct {
+	ItemID      string
+	CriterionID string
+	Seq         int
+	PriorText   string
+	PriorHash   string
+	NewText     string
+	NewHash     string
+	Reason      string
+	By          string
+	At          string
+}
+
 // Scheduling edge kinds stored in item_edges.kind.
 const (
 	edgeKindBlockedBy = "blocked_by"
@@ -652,6 +666,39 @@ func readCriteria(r *store.Reader, itemID string) ([]storeCriterion, error) {
 			return nil, err
 		}
 		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// readCriterionSupersessions answers every supersession of one item's criteria, keyed by
+// criterion_id in sequence order. Older stores without item_criterion_supersessions return
+// nil without error.
+func readCriterionSupersessions(r *store.Reader, itemID string) (map[string][]storeCriterionSupersession, error) {
+	var hasTable bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'item_criterion_supersessions')`).Scan(&hasTable); err != nil {
+		return nil, err
+	}
+	if !hasTable {
+		return nil, nil
+	}
+	rows, err := r.Query(
+		`SELECT item_id, criterion_id, seq, prior_text, prior_hash, new_text, new_hash, reason, "by", at
+		FROM item_criterion_supersessions
+		WHERE item_id = ?
+		ORDER BY criterion_id ASC, seq ASC`,
+		itemID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string][]storeCriterionSupersession)
+	for rows.Next() {
+		var cs storeCriterionSupersession
+		if err := rows.Scan(&cs.ItemID, &cs.CriterionID, &cs.Seq, &cs.PriorText, &cs.PriorHash, &cs.NewText, &cs.NewHash, &cs.Reason, &cs.By, &cs.At); err != nil {
+			return nil, err
+		}
+		out[cs.CriterionID] = append(out[cs.CriterionID], cs)
 	}
 	return out, rows.Err()
 }
