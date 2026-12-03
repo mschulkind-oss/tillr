@@ -100,7 +100,7 @@ func TestStagedWorkerBriefForbidsPollingForMachineOrOutsideCondition(t *testing.
 		if err != nil {
 			t.Fatal(err)
 		}
-		values = append(values, briefValue{placeholder: "DURABLE_DIR", text: "/lane/durable"})
+		values = append(values, briefValue{Placeholder: "DURABLE_DIR", Text: "/lane/durable"})
 		template, err := filepath.Abs(filepath.Join(backends, "brief-template-non-landing.md"))
 		if err != nil {
 			t.Fatal(err)

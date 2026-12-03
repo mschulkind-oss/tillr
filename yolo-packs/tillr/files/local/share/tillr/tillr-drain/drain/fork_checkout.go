@@ -2,39 +2,12 @@ package drain
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/preserved"
-	"github.com/mschulkind-oss/tillr/event"
-	"github.com/mschulkind-oss/tillr/record"
 )
-
-// forkCheckoutUnretainedError is a staging fault the operator can repair, not
-// an infrastructure failure that another attempt could resolve.
-type forkCheckoutUnretainedError struct {
-	checkout, head, tip string
-}
-
-func (e *forkCheckoutUnretainedError) Error() string {
-	return fmt.Sprintf("fork checkout %s has unretained commits at %s; staging will not reset it to %s. Preserve the commits on a branch and reset the checkout to the delivered tip", e.checkout, e.head, e.tip)
-}
-
-// forkCheckoutRefusalError is a fork-checkout staging refusal the operator must
-// repair before this item can stage, not an infrastructure failure.
-type forkCheckoutRefusalError struct {
-	*ExitError
-}
-
-func (e *forkCheckoutRefusalError) Unwrap() error { return e.ExitError }
-
-func forkCheckoutRefusalf(format string, args ...any) error {
-	return &forkCheckoutRefusalError{
-		ExitError: &ExitError{Code: record.ExitExternal, Msg: fmt.Sprintf(format, args...)},
-	}
-}
 
 // refreshForkCheckout makes a reused writer start at the delivered tip. It can
 // move a clean lane's main away from an earlier attempt only if the fork keeps it.
@@ -100,7 +73,7 @@ func (s *LaneStager) refreshForkCheckout(ctx context.Context, fork ForkTarget) e
 		return err
 	}
 	if strings.TrimSpace(refs) == "" && !oldSeries {
-		return &forkCheckoutUnretainedError{checkout: fork.Checkout, head: head, tip: tip}
+		return &forkCheckoutUnretainedError{Checkout: fork.Checkout, Head: head, Tip: tip}
 	}
 	// Do not replace a main we did not inspect (e.g. a detached rebase HEAD).
 	branch, err := s.git(ctx, fork.Checkout, "symbolic-ref", "--quiet", "HEAD")
@@ -130,20 +103,6 @@ func (s *LaneStager) refreshForkCheckout(ctx context.Context, fork ForkTarget) e
 // we would leave behind was delivered, even if this lane missed several moves.
 func (s *LaneStager) wasDeliveredForkHead(ctx context.Context, ref, head string) (bool, error) {
 	return wasDeliveredForkHead(ctx, s.git, s.Root, ref, head)
-}
-
-func wasDeliveredForkHead(ctx context.Context, git func(context.Context, string, ...string) (string, error), root, ref, head string) (bool, error) {
-	name, ok := strings.CutPrefix(ref, forkPatchPrefix)
-	if !ok || name == "" || strings.Contains(name, "/") {
-		return false, nil
-	}
-	// A private lane commit need not exist in the delivery repository at all.
-	if _, err := git(ctx, root, "--no-replace-objects", "cat-file", "-e", head+"^{commit}"); err != nil {
-		return false, ctx.Err()
-	}
-	refs, err := git(ctx, root, "--no-replace-objects", "for-each-ref", "--contains", head,
-		"--count=1", "--format=%(refname)", "refs/tillr/patch-history/"+name+"/")
-	return strings.TrimSpace(refs) != "", err
 }
 
 // restageForkAtKeptHead cuts a fork checkout at the retained candidate rather than
@@ -303,16 +262,6 @@ func (l *Loop) resetForkWork(ctx context.Context, target, runID, revision string
 	}
 	_, err = l.git(ctx, target, "checkout", "--no-overwrite-ignore", "-B", "main", revision)
 	return err
-}
-
-// forkCommitsKind records finished commits a fork checkout held that no ref other than
-// its own main branch contained when staging was about to move main off them.
-const forkCommitsKind = "drain.fork-commits-held"
-
-func init() {
-	if err := event.Register(forkCommitsKind, Utility); err != nil {
-		panic(err)
-	}
 }
 
 // guardForkCommits runs before resetForkWork moves main. Commits on HEAD that the target

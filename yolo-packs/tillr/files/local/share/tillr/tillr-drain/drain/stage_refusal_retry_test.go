@@ -414,7 +414,7 @@ func TestForkCheckoutRefusalVariantsArePerItemStageFailures(t *testing.T) {
 		forkCheckoutRefusalf("fork checkout /lanes/lane-1/pi has uncommitted work; staging will not overwrite it"),
 		forkCheckoutRefusalf("fork checkout /lanes/lane-1/pi is on refs/heads/topic, not main; staging will not reset it"),
 		forkCheckoutRefusalf("fork checkout /lanes/lane-1/pi has unlanded or divergent commits; staging will not reset it to abc"),
-		&forkCheckoutUnretainedError{checkout: "/lanes/lane-1/pi", head: "aaa", tip: "bbb"},
+		&forkCheckoutUnretainedError{Checkout: "/lanes/lane-1/pi", Head: "aaa", Tip: "bbb"},
 	}
 	for _, err := range cases {
 		if !isPerItemStageFailure(StageSpec{ItemID: "item-a", RunID: "run-item-a-a1"}, err) {

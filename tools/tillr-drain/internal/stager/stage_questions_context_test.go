@@ -1,4 +1,4 @@
-package drain
+package stager
 
 import (
 	"context"
@@ -46,7 +46,7 @@ func TestStagedItemReadsStoredFieldsWithoutIndex(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
-			got, err := readStagedItem(context.Background(), storePath, root, "item-a")
+			got, err := ReadStagedItem(context.Background(), storePath, root, "item-a")
 			if presence == "file" {
 				if err != nil {
 					t.Fatal(err)

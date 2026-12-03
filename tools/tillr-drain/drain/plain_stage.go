@@ -14,9 +14,6 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// PlainDir is the default working directory for definitions that finish without landing.
-const PlainDir = "work"
-
 // readDefinition closes the read transaction before staging does any file or process work.
 func (s *LaneStager) readDefinition(ctx context.Context) (definition.Definition, error) {
 	r, err := store.OpenRead(ctx, s.Store)
@@ -132,22 +129,22 @@ func (s *LaneStager) stagePlain(ctx context.Context, spec StageSpec, def definit
 	}
 	facts = appendLaneEnvFacts(s.Root, durableDir, facts)
 	values := briefValues{
-		{placeholder: "ITEM_ID", text: recorded.ItemID, field: "item_id"},
-		{placeholder: "TITLE", text: recorded.Title, field: "title"},
-		{placeholder: "TASK", text: taskSection(recorded), field: taskField(recorded)},
-		{placeholder: "CRITERION_1", text: criteria, field: "criteria"},
-		{placeholder: "RUN_ID", text: spec.RunID},
-		{placeholder: "BACKEND", text: spec.Backend},
-		{placeholder: "SEAT_LINES", text: seatLines(spec.Policy)},
-		{placeholder: "TARGET", text: target},
-		{placeholder: "TARGET_KIND", text: "plain directory"},
-		{placeholder: "DATE", text: now().UTC().Format("2006-01-02")},
-		{placeholder: "TIMEOUT_SECONDS", text: wallWords(spec.TimeoutMS)},
-		{placeholder: "DURABLE_DIR", text: durableDir},
-		{placeholder: "SETTLED", text: settled},
-		{placeholder: "FACTS", text: facts},
-		{placeholder: "METHOD", text: "The item states no method; the order of work is yours."},
-		{placeholder: "VERIFICATION", text: "None recorded: run targeted checks for the change."},
+		{Placeholder: "ITEM_ID", Text: recorded.ItemID, Field: "item_id"},
+		{Placeholder: "TITLE", Text: recorded.Title, Field: "title"},
+		{Placeholder: "TASK", Text: taskSection(recorded), Field: taskField(recorded)},
+		{Placeholder: "CRITERION_1", Text: criteria, Field: "criteria"},
+		{Placeholder: "RUN_ID", Text: spec.RunID},
+		{Placeholder: "BACKEND", Text: spec.Backend},
+		{Placeholder: "SEAT_LINES", Text: seatLines(spec.Policy)},
+		{Placeholder: "TARGET", Text: target},
+		{Placeholder: "TARGET_KIND", Text: "plain directory"},
+		{Placeholder: "DATE", Text: now().UTC().Format("2006-01-02")},
+		{Placeholder: "TIMEOUT_SECONDS", Text: wallWords(spec.TimeoutMS)},
+		{Placeholder: "DURABLE_DIR", Text: durableDir},
+		{Placeholder: "SETTLED", Text: settled},
+		{Placeholder: "FACTS", Text: facts},
+		{Placeholder: "METHOD", Text: "The item states no method; the order of work is yours."},
+		{Placeholder: "VERIFICATION", Text: "None recorded: run targeted checks for the change."},
 	}
 	brief, err := renderBrief(template, recorded.ItemID, values)
 	if err != nil {
@@ -205,11 +202,11 @@ func (s *LaneStager) stagePlain(ctx context.Context, spec StageSpec, def definit
 		metadataDir = run.NodeDir(laneDir, spec.RunID)
 	}
 	for _, copyFile := range fixerCopies {
-		if err := os.MkdirAll(filepath.Dir(copyFile.path), 0o755); err != nil {
-			return Externalf("creating fixer log directory %s: %v", filepath.Dir(copyFile.path), err)
+		if err := os.MkdirAll(filepath.Dir(copyFile.Path), 0o755); err != nil {
+			return Externalf("creating fixer log directory %s: %v", filepath.Dir(copyFile.Path), err)
 		}
-		if err := os.WriteFile(copyFile.path, copyFile.body, 0o644); err != nil {
-			return Externalf("writing fixer log %s: %v", copyFile.path, err)
+		if err := os.WriteFile(copyFile.Path, copyFile.Body, 0o644); err != nil {
+			return Externalf("writing fixer log %s: %v", copyFile.Path, err)
 		}
 	}
 	for _, dir := range []string{metadataDir, RunDir(s.Root, spec.RunID)} {

@@ -203,7 +203,7 @@ func isClassifyNode(spec StageSpec) bool {
 // full build brief, keeping the classify task, fork list (when present), and item words
 // while omitting build/commit instructions and carrying all ten sections preflight checks.
 func (s *LaneStager) classifyBrief(spec StageSpec, recorded stagedItem, values briefValues, requestWords, ideaWords []byte) (string, error) {
-	v := values.byName()
+	v := values.ByName()
 	dir := nodeOutputsDir(s.Root, spec.RunID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err

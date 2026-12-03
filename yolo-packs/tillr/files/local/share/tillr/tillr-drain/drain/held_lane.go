@@ -14,26 +14,8 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/lanestate"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
-	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
-
-const candidateLaneKind = "drain.candidate-lane"
-const candidateReleaseStartedKind = "drain.candidate-release-started"
-const candidateAssignedKind = "drain.candidate-assigned"
-const candidateStagedKind = "drain.candidate-staged"
-const workflowReleasedKind = "drain.workflow-released"
-
-// laneKeptKind records a lane kept for a finished candidate instead of released:
-// its object is the lane, and its payload is laneKept.
-const laneKeptKind = "drain.lane-kept"
-
-type laneKept struct {
-	LaneID string `json:"lane_id"`
-	ItemID string `json:"item_id"`
-	RunID  string `json:"run_id"`
-	Reason string `json:"reason"`
-}
 
 type candidateLane struct {
 	Candidate Candidate      `json:"candidate"`
@@ -43,26 +25,6 @@ type candidateLane struct {
 	ResetSHA  string         `json:"reset_sha,omitempty"`
 	Stage     *heldLaneStage `json:"stage,omitempty"`
 }
-
-// The stage-local fence is separate from the whole-item fence. Workflow
-// artifacts and reports already live in immutable run directories, not here.
-type heldLaneStage struct {
-	SourceLane string          `json:"source_lane"`
-	NodeFence  string          `json:"node_fence"`
-	NodeBase   string          `json:"node_base"`
-	Fork       *heldForkInputs `json:"fork,omitempty"`
-}
-
-func init() {
-	for _, kind := range []string{candidateReleaseStartedKind, candidateLaneKind, candidateAssignedKind, candidateStagedKind, laneKeptKind, workflowReleasedKind} {
-		if err := event.Register(kind, Utility); err != nil {
-			panic(err)
-		}
-	}
-}
-
-var errCandidateLaneReleased = errors.New("candidate lane released during gate-failure replay")
-var errTrunkAcquittedHeld = errors.New("candidate held behind trunk fixer")
 
 // retainLane enumerates examination outcomes that hold a pending candidate. Only
 // the repair handoff owns worktree-dependent progress; the others wait on inputs.
@@ -191,13 +153,6 @@ func clearCandidateRelease(tx *store.Tx, c Candidate, at time.Time) error {
 	}
 	return appendEffect(tx, examinationOwnerKind, c.RunID, (*LoopOwner)(nil), at)
 }
-
-// retiredHeadKeep keeps a lane whose HEAD is the loop's own document-retirement commit.
-// That commit is recorded but not pinned: the pin and a restaging carry the worker head
-// only, so releasing the lane would discard the retirement and leave the retry a
-// candidate-record mismatch. Kept, the retry examines the lane in place and gates the
-// retired head (TestRestartGatesAndLandsTheRetiredHead).
-const retiredHeadKeep = "lane holds the loop's retirement commit; the retry gates it in place"
 
 // recordedHeadKeep answers why a held candidate's lane HEAD keeps the lane, or "" when
 // the HEAD is one a release can restore: the candidate head, the reset a failed repair

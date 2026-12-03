@@ -10,8 +10,6 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/remotesync"
 )
 
-const forkPatchPrefix = remotesync.ForkPatchPrefix
-
 // The base must be an ancestor of the head, so one ref keeps both objects
 // reachable. The ref name binds the run to the original delivery ref and base;
 // neither changes when the patch branch advances or the lane is reassigned.
@@ -21,14 +19,6 @@ func candidatePinRef(c Candidate) string {
 
 func (l *Loop) heldForkTarget(c Candidate, lane string) (ForkTarget, error) {
 	return forkTargetAtLane(l.cfg.Root, c.BaseRef, lane)
-}
-
-func forkTargetAtLane(root, ref, lane string) (ForkTarget, error) {
-	t, err := remotesync.ForkTargetAtLane(root, ref, lane)
-	if err != nil {
-		return ForkTarget{}, Externalf("%v", err)
-	}
-	return t, nil
 }
 
 func (l *Loop) pinHeldFork(ctx context.Context, c Candidate) error {
@@ -199,13 +189,6 @@ func (l *Loop) admitHeldFork(ctx context.Context, c Candidate) (exists bool, err
 	return true, nil
 }
 
-func checkHeldStagePath(path string) error {
-	if err := remotesync.CheckHeldStagePath(path); err != nil {
-		return Externalf("%v", err)
-	}
-	return nil
-}
-
 func (l *Loop) materializeHeldFork(ctx context.Context, c Candidate, exists bool, inputs *heldForkInputs) error {
 	path := c.Worktree
 	if !exists {
@@ -261,10 +244,6 @@ func (l *Loop) saveHeldLaneStage(ctx context.Context, c Candidate) (*heldLaneSta
 		s.Fork, err = l.saveHeldForkInputs(ctx, c)
 	}
 	return s, err
-}
-
-func rebaseHeldPath(path, from, to string) string {
-	return remotesync.RebaseHeldPath(path, from, to)
 }
 
 func (l *Loop) stageHeldFork(ctx context.Context, work *pendingWork, c Candidate) error {
@@ -351,8 +330,4 @@ func (l *Loop) stageHeldFork(ctx context.Context, work *pendingWork, c Candidate
 		}
 	}
 	return nil
-}
-
-func rebindForkFence(body string, from, to ForkTarget) string {
-	return remotesync.RebindForkFence(body, from, to)
 }

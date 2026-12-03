@@ -58,7 +58,7 @@ func TestConflictFactsTellsWorkerToTestResolvedFilesAndKeepVerification(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := values.byName()["VERIFICATION"]; got == "" {
+	if got := values.ByName()["VERIFICATION"]; got == "" {
 		t.Fatal("conflict-fix brief cleared VERIFICATION")
 	}
 }

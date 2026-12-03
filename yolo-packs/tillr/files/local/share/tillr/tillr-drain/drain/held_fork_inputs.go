@@ -3,17 +3,7 @@ package drain
 import (
 	"context"
 	"strings"
-
-	"github.com/mschulkind-oss/tillr-drain/remotesync"
 )
-
-type heldForkInputs = remotesync.HeldForkInputs
-
-const heldForkRefFormat = remotesync.HeldForkRefFormat
-
-func forkRefLines(refs string) []string {
-	return remotesync.ForkRefLines(refs)
-}
 
 func (l *Loop) forkSupportRefs(ctx context.Context, dir string) (string, error) {
 	out, err := l.git(ctx, dir, "for-each-ref", heldForkRefFormat, "refs/remotes/upstream/", "refs/tags/")

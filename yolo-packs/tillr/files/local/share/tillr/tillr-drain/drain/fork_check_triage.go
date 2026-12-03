@@ -1,7 +1,6 @@
 package drain
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,81 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/mschulkind-oss/tillr-drain/remotesync"
-	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/store"
 )
-
-type (
-	forkCheckSpanMeta      = remotesync.ForkCheckSpanMeta
-	forkCheckTriageFile    = remotesync.ForkCheckTriageFile
-	forkCheckReportSection = remotesync.ForkCheckReportSection
-)
-
-func forkCheckDeclID(kind, label, root string) string {
-	return remotesync.ForkCheckDeclID(kind, label, root)
-}
-
-func readFailingSpanMeta(spansPath string) []forkCheckSpanMeta {
-	return remotesync.ReadFailingSpanMeta(spansPath)
-}
-
-func readFailingSpanMetaWith(spansPath string, classify func(checkresult.Observation) checkresult.Result) []forkCheckSpanMeta {
-	return remotesync.ReadFailingSpanMetaWith(spansPath, classify)
-}
-
-func spanMatchesKindLabel(span forkCheckSpanMeta, kind, label, dir string) bool {
-	return remotesync.SpanMatchesKindLabel(span, kind, label, dir)
-}
-
-func commitMatchesRev(recorded, rev string) bool {
-	return remotesync.CommitMatchesRev(recorded, rev)
-}
-
-func readForkCheckTriageJSON(commonDir, rev string) []FailingCheck {
-	return remotesync.ReadForkCheckTriageJSON(commonDir, rev)
-}
-
-func readForkCheckReportTxt(commonDir, rev string) []forkCheckReportSection {
-	return remotesync.ReadForkCheckReportTxt(commonDir, rev)
-}
-
-func readStdoutCheckSections(text string) []forkCheckReportSection {
-	return remotesync.ReadStdoutCheckSections(text)
-}
-
-func formatTriageBlock(checks []FailingCheck) string {
-	return remotesync.FormatTriageBlock(checks)
-}
-
-func parseTriageReader(scanner *bufio.Scanner) []FailingCheck {
-	return remotesync.ParseTriageReader(scanner)
-}
-
-func readTriageString(text string) []FailingCheck {
-	return remotesync.ReadTriageString(text)
-}
-
-func sanitizeLogComponent(id string) string {
-	return remotesync.SanitizeLogComponent(id)
-}
-
-func extractForkCheckLogs(ctx context.Context, dir, rev, spansPath, capturedLogPath, capturedText, outDir string) map[string]string {
-	return remotesync.ExtractForkCheckLogs(ctx, dir, rev, spansPath, capturedLogPath, capturedText, outDir)
-}
-
-func copyLogWithWhole(root, src, dstDir, dstName string) (string, bool) {
-	return remotesync.CopyLogWithWhole(root, src, dstDir, dstName)
-}
-
-type pendingLogCopy struct {
-	path string
-	body []byte
-}
-
-func fixerLogExcerpt(raw []byte) string {
-	return remotesync.FixerLogExcerpt(raw)
-}
 
 func (s *LaneStager) prepareTrunkFixerFacts(ctx context.Context, recorded stagedItem, spec StageSpec) (string, []pendingLogCopy, error) {
 	if !IsTrunkFixer(spec.ItemID) || s.Store == "" {
@@ -192,12 +118,12 @@ func (s *LaneStager) prepareTrunkFixerFacts(ctx context.Context, recorded staged
 			srcWhole := strings.TrimSuffix(resolvedSrc, ".triage.log") + ".log"
 			if wBody, wErr := os.ReadFile(srcWhole); wErr == nil {
 				dstWhole := strings.TrimSuffix(dst, ".triage.log") + ".log"
-				copies = append(copies, pendingLogCopy{path: dstWhole, body: wBody})
+				copies = append(copies, pendingLogCopy{Path: dstWhole, Body: wBody})
 				body = []byte(strings.ReplaceAll(string(body), srcWhole, dstWhole))
 				wholeBody = wBody
 			}
 		}
-		copies = append(copies, pendingLogCopy{path: dst, body: body})
+		copies = append(copies, pendingLogCopy{Path: dst, Body: body})
 		failing := readTriageString(string(wholeBody))
 		if len(failing) == 0 && len(wholeBody) != len(body) {
 			failing = readTriageString(string(body))
@@ -219,12 +145,4 @@ func (s *LaneStager) prepareTrunkFixerFacts(ctx context.Context, recorded staged
 		}
 	}
 	return strings.TrimRight(b.String(), "\n"), copies, nil
-}
-
-func writeReplayCheckLog(ctx context.Context, dir, rev, checkID, capturedText, outDir string) string {
-	return remotesync.WriteReplayCheckLog(ctx, dir, rev, checkID, capturedText, outDir)
-}
-
-func filterCheckLogs(logs map[string]string, allowed []string) map[string]string {
-	return remotesync.FilterCheckLogs(logs, allowed)
 }

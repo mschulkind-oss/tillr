@@ -67,8 +67,8 @@ func TestThinTriageRequestCanReachTheDesigner(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, v := range values {
-		if v.placeholder == "CRITERION_1" && !strings.Contains(v.text, "None stored") {
-			t.Fatalf("invented criteria: %s", v.text)
+		if v.Placeholder == "CRITERION_1" && !strings.Contains(v.Text, "None stored") {
+			t.Fatalf("invented criteria: %s", v.Text)
 		}
 	}
 }

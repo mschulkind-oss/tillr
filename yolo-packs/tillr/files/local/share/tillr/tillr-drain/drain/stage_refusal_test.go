@@ -30,7 +30,7 @@ func TestConflictBriefDistinguishesRetainedAndFreshCheckouts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		task := values.byName()["TASK"]
+		task := values.ByName()["TASK"]
 		if continued {
 			if !strings.Contains(task, "retained") || strings.Contains(task, "lane was reset") || strings.Contains(task, "Re-apply worker1") {
 				t.Fatalf("continued checkout described as fresh: %s", task)
@@ -60,7 +60,7 @@ func TestConflictCodeWithBracePairsSurvivesBriefPreflight(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	facts := values.byName()["FACTS"]
+	facts := values.ByName()["FACTS"]
 	markerPath := filepath.Join("/lane/durable", "conflict-markers.txt")
 	if !strings.Contains(facts, markerPath) || strings.Contains(facts, "{{") {
 		t.Fatalf("conflict facts must reference evidence without embedding code: %s", facts)
@@ -985,7 +985,7 @@ func refusalSpec(itemID string) StageSpec {
 func refusalTemplate(values briefValues) string {
 	names := make([]string, 0, len(values))
 	for _, value := range values {
-		names = append(names, "{{"+value.placeholder+"}}")
+		names = append(names, "{{"+value.Placeholder+"}}")
 	}
 	return strings.Join(names, "\n") + "\n"
 }

@@ -99,8 +99,8 @@ func TestTriageBriefOffersThreeResultsAndStoredRequest(t *testing.T) {
 	}
 	var text string
 	for _, v := range values {
-		if v.placeholder == "TASK" {
-			text = v.text
+		if v.Placeholder == "TASK" {
+			text = v.Text
 		}
 	}
 	for _, want := range []string{"Add the missing request", "docs/request.md#missing", "exactly one", "numbered question", "duplicates a named item", "already done", "prose=\"2\""} {

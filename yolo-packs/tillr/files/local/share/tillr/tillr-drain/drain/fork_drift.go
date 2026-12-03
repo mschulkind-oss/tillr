@@ -8,47 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/mschulkind-oss/tillr-drain/remotesync"
 	"github.com/mschulkind-oss/tillr-item/item"
-	"github.com/mschulkind-oss/tillr/checkresult"
-	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
-
-const (
-	forkDriftCheck      = remotesync.ForkDriftCheck
-	forkRebaseKind      = "drain.fork-rebase-request"
-	forkDriftNoticeKind = "drain.fork-drift-inherited"
-	forkRebasePrefix    = remotesync.ForkRebasePrefix
-	forkRebaseCriterion = "rebase-release"
-)
-
-func init() {
-	for _, kind := range []string{forkRebaseKind, forkDriftNoticeKind} {
-		if err := event.Register(kind, Utility); err != nil {
-			panic(err)
-		}
-	}
-}
-
-func isForkRebaseItem(id string) bool { return remotesync.IsForkRebaseItem(id) }
-
-type forkObservation = remotesync.ForkObservation
-
-var forkCommitPattern = remotesync.ForkCommitPattern
-
-func readForkConflicts(path string) (observations map[string]forkObservation, unfinished, unansweredFork bool) {
-	return remotesync.ReadForkConflicts(path)
-}
-
-func readForkConflictsWith(path string, classify func(checkresult.Observation) checkresult.Result) (observations map[string]forkObservation, unfinished, unansweredFork bool) {
-	return remotesync.ReadForkConflictsWith(path, classify)
-}
-
-func replayForkConflict(check, text string) (forkObservation, bool) {
-	return remotesync.ReplayForkConflict(check, text)
-}
 
 // settleGateFailure keeps INV-2 out of trunk blame. The upstream question is judged
 // on the candidate and its base, not by a replay on whatever trunk has since landed.
@@ -226,41 +189,6 @@ func (l *Loop) forkRebaseDelivery(ctx context.Context, o forkObservation) (deliv
 		}
 	}
 	return deliveryDecision{Kind: "both", Fork: o.Fork}, nil
-}
-
-func readForkRebaseState(r *store.Reader, o forkObservation) (open string, last forkObservation, seenRef string, foundRef bool, err error) {
-	events, err := r.EventsOfKind(0, forkRebaseKind)
-	if err != nil {
-		return "", forkObservation{}, "", false, err
-	}
-	for _, e := range events {
-		if e.Kind != forkRebaseKind {
-			continue
-		}
-		var prev forkObservation
-		if err := json.Unmarshal(e.Payload, &prev); err != nil {
-			return "", forkObservation{}, "", false, err
-		}
-		if prev.Fork != o.Fork {
-			continue
-		}
-		seen := *e.ObjectID
-		var state string
-		if err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, seen).Scan(&state); err != nil {
-			return "", forkObservation{}, "", false, err
-		}
-		active := state != StateLanded && state != "resolved-elsewhere" && state != "closed"
-		if active {
-			open, last = seen, prev
-		}
-		if prev.Ref == o.Ref {
-			if active {
-				seenRef = seen
-			}
-			return open, last, seenRef, true, nil
-		}
-	}
-	return open, last, "", false, nil
 }
 
 func (l *Loop) fileForkRebase(ctx context.Context, o forkObservation) (string, error) {
