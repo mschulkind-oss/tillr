@@ -158,6 +158,19 @@ func TestValidateCommentSettlementOutcome2(t *testing.T) {
 		t.Fatalf("got %+v", out)
 	}
 
+	// A DECIDED companion plan is current without a Design stamped at blob SHA.
+	planPath := filepath.Join(dir, "docs/design/feat-plan.md")
+	if err := os.WriteFile(planPath, []byte("---\nstatus: accepted\nstage: DECIDED\n---\n\n# Plan\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	out, detail, err = ValidateCommentSettlement(ctx, dir, docPath, "", []CommentReplySummary{{ID: "c1", Summary: "Updated section. Zero open questions remain; moved to planning; code is not built yet."}}, "", nil, &idx, nil)
+	if err != nil || detail != "" {
+		t.Fatalf("unexpected error=%v detail=%q", err, detail)
+	}
+	if out.Outcome != 2 || !out.PlanCurrent || !strings.EqualFold(out.PlanStage, "DECIDED") {
+		t.Fatalf("expected DECIDED companion plan to be current without blob stamp, got %+v", out)
+	}
+
 	// Missing "not built" disclosure is refused.
 	_, detail, err = ValidateCommentSettlement(ctx, dir, docPath, "", []CommentReplySummary{{ID: "c1", Summary: "Zero open questions remain; moved to planning."}}, "", nil, &idx, nil)
 	if err != nil || !strings.Contains(detail, "not built yet") {

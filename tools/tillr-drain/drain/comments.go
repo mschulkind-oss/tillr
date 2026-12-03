@@ -233,7 +233,7 @@ func commentThreadTask(batch *item.CommentBatch, moved, transcript, durable stri
 	b.WriteString("- Outcome 1 (questions remain open): keep >= 1 unanswered question directive (on the design or its #OQ-* depends-on), set `status: in-review` and `stage: DESIGN`, name the open question ID(s) in your reply summary, and state that nothing is built.\n")
 	fmt.Fprintf(&b, "  If a 🔒 question needs an out-of-scope investigation or tool defect fix, write %s with JSON fields: `kind` (`\"investigation\"` or `\"defect\"`), `question_id`, `title`, `prompt`, and optional `allowed_paths`.\n", filepath.Join(durable, "needs_help.json"))
 	b.WriteString("- Outcome 2 (zero open questions remain): resolve/compact all questions, set `status: accepted` and `stage: DECIDED`, and state in your reply summary that zero open questions remain, the design moved to planning, and the code is not built yet.\n")
-	b.WriteString("  If a companion `<topic>-plan.md` exists: set it back to `stage: SKETCH` (or leave `**Design stamped at:**` unstamped) when requirements or decisions changed; on pure prose clarifications, restamp `**Design stamped at:** <new-blob-sha>` in the same commit to keep it `DECIDED`.\n\n")
+	b.WriteString("  If a companion `<topic>-plan.md` exists: update it in the same commit when requirements or decisions changed (or set it back to `stage: SKETCH` when a full replan is needed); on pure prose clarifications or link rewrites, leave it `DECIDED` with no restamping needed (leave the `plan` seat as the last defense on plan quality).\n\n")
 	fmt.Fprintf(&b, "What moved: %s\n", moved)
 	if transcript != "" {
 		fmt.Fprintf(&b, "Previous session transcript (optional reading): %s\n", transcript)

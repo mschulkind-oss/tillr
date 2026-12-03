@@ -403,7 +403,7 @@ func TestMirroredAcceptedDesignDispatchesPlannedBuildAndRetiresNeedsCompanionPla
 	if steps.plans != 1 || steps.works != 0 || steps.gates != 0 || steps.lands != 0 {
 		t.Fatalf("counts = plans:%d works:%d gates:%d lands:%d, want 1/0/0/0", steps.plans, steps.works, steps.gates, steps.lands)
 	}
-	for _, want := range []string{"follow the Mirrored design instructions to write its companion plan <stem>-plan.md", "write ONLY its companion plan `<stem>-plan.md`", "stage: DECIDED", "**Design stamped at:**", "## Tasks", "**Waits on questions:**", "reconciliation pass", "rework task"} {
+	for _, want := range []string{"follow the Mirrored design instructions to write its companion plan <stem>-plan.md", "write ONLY its companion plan `<stem>-plan.md`", "stage: DECIDED", "## Tasks", "**Waits on questions:**", "reconciliation pass", "last defense on plan quality", "rework task"} {
 		if !strings.Contains(steps.planBrief, want) {
 			t.Fatalf("plan brief missing %q:\n%s", want, steps.planBrief)
 		}
@@ -813,16 +813,16 @@ func TestDecidedDesignCompanionPlanCurrentHoldsOnWaitsOnPiecesAndCompletes(t *te
 		t.Fatalf("with current plan and unfinished task: decision = %s / %s, want hold / %s", d.Action, d.Reason, ReasonWaitsOnPieces)
 	}
 
-	// 3. Stale stamp (design doc modified without re-stamping plan): dispatches again.
+	// 3. Design doc modified without restamping plan (e.g. link rewrite, graduation, or prose edit):
+	//    still holds on waits-on-pieces with zero plan/reconcile dispatch.
 	writeForkFile(t, filepath.Join(f.root, docPath), "---\ntitle: \"Accepted Design\"\nstatus: accepted\nstage: DECIDED\n---\n# Accepted Design\n\nUpdated body.\n")
 	runGit(t, f.root, "add", docPath)
 	runGit(t, f.root, "commit", "-qm", "update design doc")
-	if d := decisionFor(t, l, id).decision; d.Action != ActionDispatch || d.RunRequest == nil || d.RunRequest.NodeID != "plan" {
-		t.Fatalf("with stale companion plan stamp: decision = %s / %s (req=%+v), want dispatch plan", d.Action, d.Reason, d.RunRequest)
+	if d := decisionFor(t, l, id).decision; d.Action != ActionHold || d.Reason != ReasonWaitsOnPieces {
+		t.Fatalf("after design doc edit without restamp: decision = %s / %s, want hold / %s", d.Action, d.Reason, ReasonWaitsOnPieces)
 	}
 
-	// Re-stamp plan at the new blob SHA: holds again on waits-on-pieces while t1 is unfinished.
-	newBlobSHA := strings.TrimSpace(runGit(t, f.root, "hash-object", docPath))
+	// Unstamped DECIDED plan also holds on waits-on-pieces while t1 is unfinished.
 	writeForkFile(t, filepath.Join(f.root, planPath), strings.Join([]string{
 		"---",
 		"title: \"Planned Slice Plan\"",
@@ -831,14 +831,12 @@ func TestDecidedDesignCompanionPlanCurrentHoldsOnWaitsOnPiecesAndCompletes(t *te
 		"---",
 		"# Planned Slice Plan",
 		"",
-		"**Design stamped at:** `" + newBlobSHA + "`",
-		"",
 		"### Task t1: Build slice one",
 	}, "\n"))
 	runGit(t, f.root, "add", planPath)
-	runGit(t, f.root, "commit", "-qm", "re-stamp companion plan")
+	runGit(t, f.root, "commit", "-qm", "remove stamp from companion plan")
 	if d := decisionFor(t, l, id).decision; d.Action != ActionHold || d.Reason != ReasonWaitsOnPieces {
-		t.Fatalf("with re-stamped plan and unfinished task: decision = %s / %s, want hold / %s", d.Action, d.Reason, ReasonWaitsOnPieces)
+		t.Fatalf("with unstamped DECIDED plan and unfinished task: decision = %s / %s, want hold / %s", d.Action, d.Reason, ReasonWaitsOnPieces)
 	}
 
 	// 4. Companion task finishes: completion pass dispatches.

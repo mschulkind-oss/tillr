@@ -172,21 +172,21 @@ func TestRecordedWaitsHoldARequestWithNoDesignDoc(t *testing.T) {
 	}
 }
 
-func TestAnsweredWaitHoldsAwaitingReplanUntilPlanStamped(t *testing.T) {
+func TestAnsweredWaitReleasesWithoutPlanRestamp(t *testing.T) {
 	t.Parallel()
 	wait := []waitRow{{item: "item-d-a", ref: "docs/d.md#OQ-1", doc: "docs/d.md", qid: "OQ-1"}}
 	answered := map[string]string{"OQ-1": "answered"}
 	ids := []string{"item-d-a"}
-	stale := companionPlan("DECIDED", blobSHA("an older design\n"))
-	got, _ := questionWaitsPlanWith(t, twoOpen, stale, answered, ids, wait, nil)
-	if d := got["item-d-a"]; d.Action != "hold" || d.Reason != "awaiting-replan" || !reflect.DeepEqual(d.QuestionRefs, []string{"docs/d.md#OQ-1"}) {
-		t.Fatalf("an answer the plan has not absorbed must hold awaiting-replan: %+v", d)
+	olderStamp := companionPlan("DECIDED", blobSHA("an older design\n"))
+	got, _ := questionWaitsPlanWith(t, twoOpen, olderStamp, answered, ids, wait, nil)
+	if d := got["item-d-a"]; d.Action != "dispatch" {
+		t.Fatalf("an answered marked question must release without requiring a plan blob-SHA restamp: %+v", d)
 	}
 	got, _ = questionWaitsPlanWith(t, twoOpen, companionPlan("DECIDED", blobSHA(twoOpen)), answered, ids, wait, nil)
 	if d := got["item-d-a"]; d.Action != "dispatch" {
 		t.Fatalf("an answer the plan has absorbed releases the item: %+v", d)
 	}
-	got, _ = questionWaitsPlanWith(t, twoOpen, stale, map[string]string{"OQ-1": "open"}, ids, wait, nil)
+	got, _ = questionWaitsPlanWith(t, twoOpen, olderStamp, map[string]string{"OQ-1": "open"}, ids, wait, nil)
 	if d := got["item-d-a"]; d.Reason != "question-open" {
 		t.Fatalf("an open question stays question-open: %+v", d)
 	}

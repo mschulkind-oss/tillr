@@ -341,11 +341,9 @@ func TestSyncRoutesOnlyDesignsAndSkipsReferenceLinks(t *testing.T) {
 	}
 }
 
-func TestSyncFrontmatterFreeDesignFinishesWhenItsPlanIsBuiltAndStamped(t *testing.T) {
+func TestSyncFrontmatterFreeDesignFinishesWhenItsPlanIsBuilt(t *testing.T) {
 	design := "# Plain design\n\nNo frontmatter here.\n"
-	plan := func(stamp string) string {
-		return companionPlanDoc("BUILT", "**Design stamped at:** `"+stamp+"`\n\n"+companionTasks)
-	}
+	plan := companionPlanDoc("BUILT", companionTasks)
 	idx := companionIndex(map[string]string{"docs/design/foo-plan.md": "BUILT"})
 	roadmap := doc("docs/roadmap.md", companionRoadmap)
 
@@ -355,17 +353,23 @@ func TestSyncFrontmatterFreeDesignFinishesWhenItsPlanIsBuiltAndStamped(t *testin
 	if st := column(t, s, `SELECT state FROM items WHERE item_id='item-design-design-foo'`); st != "in-queue" {
 		t.Fatalf("design item state = %q", st)
 	}
-	// A BUILT plan stamped with the design's blob sha finishes it.
-	syncWithIndex(t, s, idx, syncAt.Add(time.Minute), roadmap, doc("docs/design/foo.md", design), doc("docs/design/foo-plan.md", plan(blobSHA(design))))
+	// A BUILT plan finishes it without requiring a Design stamped at blob SHA.
+	syncWithIndex(t, s, idx, syncAt.Add(time.Minute), roadmap, doc("docs/design/foo.md", design), doc("docs/design/foo-plan.md", plan))
 	if st := column(t, s, `SELECT state FROM items WHERE item_id='item-design-design-foo'`); st != "resolved-elsewhere" {
 		t.Fatalf("design item state = %q, want resolved-elsewhere", st)
 	}
 
-	// A stamp for other bytes leaves the design outstanding, and a new design gets an item.
+	// Editing the design doc (e.g. link rewrite or prose edit) does not reopen item-design-* when the plan is BUILT.
 	s2 := syncStore(t)
-	syncWithIndex(t, s2, idx, syncAt, roadmap, doc("docs/design/foo.md", design+"changed\n"), doc("docs/design/foo-plan.md", plan(blobSHA(design))))
-	if st := column(t, s2, `SELECT state FROM items WHERE item_id='item-design-design-foo'`); st != "in-queue" {
-		t.Fatalf("changed design state = %q, want in-queue", st)
+	syncWithIndex(t, s2, idx, syncAt, roadmap, doc("docs/design/foo.md", design+"changed\n"), doc("docs/design/foo-plan.md", plan))
+	var count int
+	if err := s2.ReadTx(context.Background(), func(r *store.Reader) error {
+		return r.QueryRow(`SELECT COUNT(*) FROM items WHERE item_id='item-design-design-foo'`).Scan(&count)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("edited design with BUILT plan created %d item-design-design-foo rows, want 0", count)
 	}
 }
 

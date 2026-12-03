@@ -3,7 +3,6 @@ package drain
 
 import (
 	"context"
-	"crypto/sha1" //nolint:gosec // git blob identity
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
@@ -3161,13 +3160,12 @@ func (p *planner) decidedDesignState(item itemRow) questionState {
 // openDesignState decides a routed design that still has an open question from its companion
 // plan, so one open question no longer keeps the whole design from planning:
 //
-//   - the companion plan is absent, not `stage: DECIDED`, or stamped for a different blob of
-//     the design than the one in the tree: no hold, so the item's `plan` run dispatches;
+//   - the companion plan is absent or not `stage: DECIDED`: no hold, so the item's `plan` run
+//     dispatches;
 //   - the plan is current and a declared task is unfinished and not itself held on a
 //     question: hold `waits-on-pieces`;
 //   - the plan is current and every unfinished task is held on a question, or there are none:
-//     rest on `question-open`, naming the first open question. `plan` runs again only when the
-//     design's blob changes, because that is what makes the stamp stale.
+//     rest on `question-open`, naming the first open question.
 func (p *planner) openDesignState(item itemRow, open questionState) questionState {
 	if !p.companionPlanCurrent(item.DesignDoc) {
 		return questionState{}
@@ -3189,7 +3187,6 @@ func (p *planner) openDesignState(item itemRow, open questionState) questionStat
 }
 
 var (
-	planStampPattern = regexp.MustCompile("\\*\\*Design stamped at:\\*\\*\\s*`?([0-9a-f]{40})`?")
 	planStagePattern = regexp.MustCompile(`(?m)^stage:\s*["']?([A-Za-z]+)["']?\s*$`)
 	slugRunPattern   = regexp.MustCompile(`[^a-z0-9]+`)
 )
@@ -3211,15 +3208,10 @@ func designSlug(design string) string {
 	return strings.Trim(slugRunPattern.ReplaceAllString(strings.ToLower(slug), "-"), "-")
 }
 
-// companionPlanCurrent answers whether the design's companion plan `<stem>-plan.md` exists, is
-// `stage: DECIDED` and carries the stamp of the design file's current git blob sha. Anything
-// unreadable is not current.
+// companionPlanCurrent answers whether the design's companion plan `<stem>-plan.md` exists and is
+// `stage: DECIDED`. Anything unreadable is not current.
 func (p *planner) companionPlanCurrent(design string) bool {
 	plan, err := os.ReadFile(plannerDocumentPath(p.documentRoot, strings.TrimSuffix(design, ".md")+"-plan.md"))
-	if err != nil {
-		return false
-	}
-	doc, err := os.ReadFile(plannerDocumentPath(p.documentRoot, design))
 	if err != nil {
 		return false
 	}
@@ -3229,28 +3221,17 @@ func (p *planner) companionPlanCurrent(design string) bool {
 	} else {
 		return false
 	}
-	if m := planStagePattern.FindStringSubmatch(front); m == nil || m[1] != "DECIDED" {
-		return false
-	}
-	m := planStampPattern.FindStringSubmatch(string(plan))
-	if m == nil {
-		return false
-	}
-	h := sha1.New() //nolint:gosec // git's blob identity is SHA-1; this is not a security use
-	fmt.Fprintf(h, "blob %d\x00", len(doc))
-	h.Write(doc)
-	return m[1] == fmt.Sprintf("%x", h.Sum(nil))
+	m := planStagePattern.FindStringSubmatch(front)
+	return m != nil && m[1] == "DECIDED"
 }
 
 // recordedQuestionState holds an item on the questions it recorded it waits on, and on no
 // other question in its design document. An empty list holds nothing. A marked reference
 // is open while the index reports it unanswered, satisfied once it is answered or ruled in
 // the ledger, and `question-removed` when the document no longer has it. An unmarked prose
-// reference is open while its heading's section is there and unchanged. A changed section,
-// and an answered marked reference that a companion plan of the design declares while the
-// plan's `Design stamped at` names an older blob than the design's, hold
-// `awaiting-replan`: the answer or edit is not yet reconciled into the plan, so nothing
-// dispatches on it. An open reference outranks the replan wait. The caller has already read
+// reference is open while its heading's section is there and unchanged; a changed section
+// holds `awaiting-replan` so nothing dispatches on the edited prose until reconciled.
+// An open reference outranks the replan wait. The caller has already read
 // the design document's presence.
 func (p *planner) recordedQuestionState(it itemRow) questionState {
 	refs := it.QuestionWaits.Refs
@@ -3299,9 +3280,7 @@ func (p *planner) recordedQuestionState(it itemRow) questionState {
 			open = append(open, ref)
 			activeRefs = append(activeRefs, depgraph.QuestionRefInput{DocPath: ref.DocPath, QuestionID: ref.QuestionID})
 		case found || slices.Contains(answer.LedgerIDs, ref.QuestionID) || slices.Contains(answer.AnchorIDs, ref.QuestionID):
-			if p.awaitingReplan(it, ref.DocPath) {
-				replan = append(replan, ref)
-			}
+			// Answered/ruled marked questions release waiting items without requiring a plan blob-SHA restamp.
 		default:
 			return removedQuestion(ref)
 		}
@@ -3331,32 +3310,6 @@ func (p *planner) recordedQuestionState(it itemRow) questionState {
 		out.questionID = open[0].HeadingSlug
 	}
 	return out
-}
-
-// awaitingReplan answers whether a companion plan of the design declares the item and is
-// stamped for an older blob of the design than the one in the tree. The plan declares the
-// item when the item names the design and carries the plan's id stem. A missing plan, a
-// plan with no stamp, or an item the plan does not declare is not awaiting anything.
-func (p *planner) awaitingReplan(it itemRow, design string) bool {
-	if it.DesignDoc != design || !strings.HasPrefix(it.ItemID, "item-"+companionSlug(design)+"-") {
-		return false
-	}
-	plan, err := os.ReadFile(plannerDocumentPath(p.documentRoot, strings.TrimSuffix(design, ".md")+"-plan.md"))
-	if err != nil {
-		return false
-	}
-	doc, err := os.ReadFile(plannerDocumentPath(p.documentRoot, design))
-	if err != nil {
-		return false
-	}
-	m := planStampPattern.FindStringSubmatch(string(plan))
-	if m == nil {
-		return false
-	}
-	h := sha1.New() //nolint:gosec // git's blob identity is SHA-1; this is not a security use
-	fmt.Fprintf(h, "blob %d\x00", len(doc))
-	h.Write(doc)
-	return m[1] != fmt.Sprintf("%x", h.Sum(nil))
 }
 
 // removedQuestion holds on `question-removed`, naming the reference that is gone.

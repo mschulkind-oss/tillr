@@ -3,7 +3,6 @@
 package item
 
 import (
-	"crypto/sha1" //nolint:gosec // git's blob identity is SHA-1; this is not a security use
 	"fmt"
 	"io/fs"
 	"os"
@@ -27,7 +26,6 @@ var (
 	localTaskID      = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 	metaBullet       = regexp.MustCompile(`^[-*+]\s+\*\*(.+?):\*\*[ \t]*(.*)$`)
 	questionDirOpen  = regexp.MustCompile(`^\s*<!--\s*vantage:\s*(question|oq)\b`)
-	stampedAt        = regexp.MustCompile("\\*\\*Design stamped at:\\*\\*\\s*`?([0-9a-f]{40})`?")
 	waitRefToken     = regexp.MustCompile("`([^`\\s#]+#[^`\\s]+)`")
 	waitQuoted       = regexp.MustCompile(`\(\s*"([^"]*)"\s*\)`)
 	waitSectionHash  = regexp.MustCompile(`\[section-sha256:\s*([0-9a-fA-F]*)\s*\]`)
@@ -182,29 +180,6 @@ func companionSlug(parent string) string {
 	slug = strings.TrimPrefix(slug, "design/")
 	slug = strings.TrimSuffix(slug, ".md")
 	return strings.Trim(reconcileSlugRun.ReplaceAllString(strings.ToLower(slug), "-"), "-")
-}
-
-// gitBlobSHA is the identity git gives content: the SHA-1 of `blob <size>\0` and the bytes.
-func gitBlobSHA(content []byte) string {
-	h := sha1.New() //nolint:gosec
-	fmt.Fprintf(h, "blob %d\x00", len(content))
-	h.Write(content)
-	return fmt.Sprintf("%x", h.Sum(nil))
-}
-
-// planStampedAt is the blob sha a plan says it was cut for, or "".
-func planStampedAt(content []byte) string {
-	lines := splitLines(content)
-	fence := fenceState{}
-	for _, line := range lines {
-		if fence.step(line) {
-			continue
-		}
-		if m := stampedAt.FindStringSubmatch(line); m != nil {
-			return m[1]
-		}
-	}
-	return ""
 }
 
 // frontmatterValues answers a top-level frontmatter key's scalar or list values.

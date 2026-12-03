@@ -2,7 +2,6 @@ package designsettle
 
 import (
 	"context"
-	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -48,8 +47,7 @@ type CommentOutcome struct {
 }
 
 var (
-	planStampRe = regexp.MustCompile("\\*\\*Design stamped at:\\*\\*\\s*`?([0-9a-f]{40})`?")
-	slugRunRe   = regexp.MustCompile(`[^a-z0-9]+`)
+	slugRunRe = regexp.MustCompile(`[^a-z0-9]+`)
 )
 
 // CompanionSlug returns the id stem of a design document (without docs/, design/, or .md).
@@ -287,7 +285,7 @@ func ValidateCommentSettlement(ctx context.Context, rootDir, docPath, headSHA st
 	}
 
 	planPath := strings.TrimSuffix(docPath, ".md") + "-plan.md"
-	planStage, planCurrent := inspectCompanionPlanState(ctx, rootDir, planPath, headSHA, docContent, git)
+	planStage, planCurrent := inspectCompanionPlanState(ctx, rootDir, planPath, headSHA, git)
 	return CommentOutcome{
 		Outcome:     2,
 		PlanStage:   planStage,
@@ -354,7 +352,7 @@ func questionLineContains(docContent, qid, marker string) bool {
 	return false
 }
 
-func inspectCompanionPlanState(ctx context.Context, rootDir, planPath, headSHA, docContent string, git GitRunner) (string, bool) {
+func inspectCompanionPlanState(ctx context.Context, rootDir, planPath, headSHA string, git GitRunner) (string, bool) {
 	var planContent string
 	if raw, err := os.ReadFile(filepath.Join(rootDir, filepath.FromSlash(planPath))); err == nil {
 		planContent = string(raw)
@@ -371,17 +369,7 @@ func inspectCompanionPlanState(ctx context.Context, rootDir, planPath, headSHA, 
 	if !hasStage {
 		return "", false
 	}
-	if !strings.EqualFold(planStage, "DECIDED") {
-		return planStage, false
-	}
-	m := planStampRe.FindStringSubmatch(planContent)
-	if m == nil {
-		return planStage, false
-	}
-	h := sha1.New() //nolint:gosec // git blob identity is SHA-1
-	fmt.Fprintf(h, "blob %d\x00", len(docContent))
-	h.Write([]byte(docContent))
-	return planStage, m[1] == fmt.Sprintf("%x", h.Sum(nil))
+	return planStage, strings.EqualFold(planStage, "DECIDED")
 }
 
 func joinReplySummaries(replies []CommentReplySummary) string {

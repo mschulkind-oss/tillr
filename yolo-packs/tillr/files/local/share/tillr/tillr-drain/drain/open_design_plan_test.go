@@ -76,19 +76,27 @@ func openDesignPlan(t *testing.T, designState, plan string, tasks map[string]str
 	return out
 }
 
-func TestOpenDesignPlansWhenCompanionPlanMissingStaleOrUndecided(t *testing.T) {
+func TestOpenDesignPlansWhenCompanionPlanMissingOrUndecided(t *testing.T) {
 	t.Parallel()
 	stamp := blobSHA(openDesign)
 	for name, plan := range map[string]string{
 		"absent":     "",
 		"undecided":  companionPlan("PROPOSED", stamp),
-		"stale":      companionPlan("DECIDED", blobSHA("an older design")),
-		"unstamped":  "---\nstage: DECIDED\n---\n\n# plan\n",
 		"no-section": "# plan with no frontmatter\n**Design stamped at:** " + stamp + "\n",
 	} {
 		got := openDesignPlan(t, "in-queue", plan, nil, nil)
 		if d := got["item-design-d"]; d.Action != "dispatch" {
 			t.Fatalf("%s: a design with an open question and no current plan must dispatch its plan run: %+v", name, d)
+		}
+	}
+	// A DECIDED companion plan without a matching blob-SHA stamp is still current and must NOT dispatch plan.
+	for name, plan := range map[string]string{
+		"different-blob": companionPlan("DECIDED", blobSHA("an older design")),
+		"unstamped":      "---\nstage: DECIDED\n---\n\n# plan\n",
+	} {
+		got := openDesignPlan(t, "in-queue", plan, nil, nil)
+		if d := got["item-design-d"]; d.Action == "dispatch" {
+			t.Fatalf("%s: a DECIDED companion plan must not trigger a restamp plan dispatch: %+v", name, d)
 		}
 	}
 }

@@ -547,8 +547,7 @@ func readDesignIndex(ctx context.Context, in SyncInput) (vantage.VantageIndex, e
 }
 
 // designRole is the stage role sync treats a routed design as holding. A design with no
-// frontmatter stage is finished when its companion plan is BUILT and stamped with the
-// design's current git blob sha; changing the design makes it outstanding again (D-PSH3).
+// frontmatter stage is finished when its companion plan is BUILT (no blob-SHA stamp required).
 func designRole(index vantage.VantageIndex, byPath map[string]SyncDocument, target string) (string, error) {
 	role, err := index.StageRole(target)
 	if err != nil || role != "" {
@@ -566,7 +565,7 @@ func designRole(index vantage.VantageIndex, byPath map[string]SyncDocument, targ
 	if err != nil {
 		return "", err
 	}
-	if planRole == vantage.StageRoleBuilt && planStampedAt(plan.Content) == gitBlobSHA(doc.Content) {
+	if planRole == vantage.StageRoleBuilt {
 		return vantage.StageRoleBuilt, nil
 	}
 	return role, nil

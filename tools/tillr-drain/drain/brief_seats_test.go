@@ -517,6 +517,15 @@ func TestBriefDesignOpenQuestionRuleBySeat(t *testing.T) {
 			t.Fatalf("DesignOpenQuestionRule missing %q: %q", want, DesignOpenQuestionRule)
 		}
 	}
+	for _, want := range []string{
+		"Companion plans (`<topic>-plan.md`) are general advice (§2.4)",
+		"update the companion plan in the same commit",
+		"leave the `plan` seat as the last defense on plan quality",
+	} {
+		if !strings.Contains(DesignCompanionPlanRule, want) {
+			t.Fatalf("DesignCompanionPlanRule missing %q: %q", want, DesignCompanionPlanRule)
+		}
+	}
 	template, err := filepath.Abs(filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"))
 	if err != nil {
 		t.Fatal(err)
@@ -542,12 +551,18 @@ func TestBriefDesignOpenQuestionRuleBySeat(t *testing.T) {
 		if brief := renderFor(recorded, spec, capability); !strings.Contains(brief, DesignOpenQuestionRule) {
 			t.Fatalf("capability=%s seat=design: expected open-question gate rule in brief:\n%s", capability, brief)
 		}
+		if brief := renderFor(recorded, spec, capability); !strings.Contains(brief, DesignCompanionPlanRule) {
+			t.Fatalf("capability=%s seat=design: expected companion plan rule in brief:\n%s", capability, brief)
+		}
 		for _, seat := range omitSeats {
 			recorded := refusalStagedItem("item-a")
 			recorded.Seat = seat
 			spec := refusalSpec(recorded.ItemID)
 			if brief := renderFor(recorded, spec, capability); strings.Contains(brief, DesignOpenQuestionRule) {
 				t.Fatalf("capability=%s seat=%q: unexpected open-question gate rule in brief", capability, seat)
+			}
+			if brief := renderFor(recorded, spec, capability); strings.Contains(brief, DesignCompanionPlanRule) {
+				t.Fatalf("capability=%s seat=%q: unexpected companion plan rule in brief", capability, seat)
 			}
 		}
 	}

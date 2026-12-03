@@ -2176,6 +2176,10 @@ const DesignProvenanceRule = "A decision the designer or operator made (includin
 // gate for design documents) in design-seat briefs.
 const DesignOpenQuestionRule = "Open-question gate (§2.2a): zero open questions is a valid and preferred outcome when standing rulings and standard engineering practice already decide the design. Apply standing rulings (Principle Zero / `R-OD1`, generic language-agnostic core, convention over configuration, no silent fallbacks) as hard constraints that prune options before writing any OQ. Open an OQ only for (a) a genuine unresolved product/policy call, or (b) a real contradiction between two standing rulings (naming the exact contradiction) — never to re-confirm an uncontested ruling or rubber-stamp standard engineering (such as exponential backoff)."
 
+// DesignCompanionPlanRule enforces docs/reference/operating-rulings.md §2.4 (companion
+// plans are general advice, updated in place without blob-SHA restamping) in design-seat briefs.
+const DesignCompanionPlanRule = "Companion plans (`<topic>-plan.md`) are general advice (§2.4): whenever you edit a design document and a companion `<topic>-plan.md` exists, update the companion plan in the same commit when requirements, decisions, or task scope changed (no `**Design stamped at:**` blob-SHA stamp is required; leave the `plan` seat as the last defense on plan quality)."
+
 // DesignDecisionRule instructs the build seat, on its first turn, to check the governing
 // design decisions and to hand a design change it needs to the design seat (D-PSS2).
 const DesignDecisionRule = "On turn 1, before editing code, check the governing docs/design/ decisions for this task. When fulfilling the task alters or requires a design decision those documents do not settle, stop immediately without editing and end with `OBSTACLE: definition` (with `CRITERIA:`, `EVIDENCE:`, and `DECISIONS:` where applicable) so the design seat updates docs/design/ first."
@@ -2219,6 +2223,11 @@ func carriesDesignProvenanceRule(seat string) bool {
 
 // carriesDesignOpenQuestionRule answers whether a seat's brief carries DesignOpenQuestionRule.
 func carriesDesignOpenQuestionRule(seat string) bool {
+	return seat == "design"
+}
+
+// carriesDesignCompanionPlanRule answers whether a seat's brief carries DesignCompanionPlanRule.
+func carriesDesignCompanionPlanRule(seat string) bool {
 	return seat == "design"
 }
 
@@ -2366,6 +2375,9 @@ func briefValuesFor(recorded stagedItem, spec StageSpec, target, targetKind, bas
 	}
 	if carriesDesignOpenQuestionRule(seat) {
 		settled += "\n\n" + DesignOpenQuestionRule
+	}
+	if carriesDesignCompanionPlanRule(seat) {
+		settled += "\n\n" + DesignCompanionPlanRule
 	}
 	if seat == "design" && spec.BlockConflict != nil && spec.BlockConflict.TriageVersion == "" {
 		settled += "\n\n" + policy.ConflictDesignTriage + "\n\n" + policy.ConflictDesignEarlyLanding
