@@ -83,6 +83,10 @@ type ProcessCPUSnapshot struct {
 	lastForkFailuresMax int64
 	lastTmpUsageAt      time.Time
 	hasTmpUsageBaseline bool
+	lastRunScratchAt    time.Time
+	hasRunScratchScan   bool
+	runScratchSeeded    bool
+	activeScratchRuns   map[string]scratchRunState
 }
 
 // CPUTrackerParams provides the loop state and callbacks needed by RecordProcessCPUIfDue.
@@ -93,6 +97,8 @@ type CPUTrackerParams struct {
 	CgroupRoot     string
 	TmpPath        string
 	TmpStatfs      func(string) (TmpStatfs, error)
+	LaneRoot       string
+	InFlightRunIDs func() map[string]bool
 	SelfPID        int
 	Now            func() time.Time
 	StorePath      string
@@ -149,10 +155,12 @@ func RecordProcessCPUIfDue(ctx context.Context, p CPUTrackerParams) {
 		}
 		recordCgroupPidsIfDue(ctx, p, *p.Last, procRoot, selfPID, at)
 		recordTmpUsageIfDue(ctx, p, *p.Last, at)
+		recordRunScratchProcessesIfDue(ctx, p, *p.Last, procRoot, selfPID, at)
 		return
 	}
 	recordCgroupPidsIfDue(ctx, p, *p.Last, procRoot, selfPID, at)
 	recordTmpUsageIfDue(ctx, p, *p.Last, at)
+	recordRunScratchProcessesIfDue(ctx, p, *p.Last, procRoot, selfPID, at)
 	elapsed := at.Sub((*p.Last).at)
 	if elapsed < processCPUInterval || p.StorePath == "" {
 		return
@@ -209,6 +217,10 @@ func RecordProcessCPUIfDue(ctx context.Context, p CPUTrackerParams) {
 	next.lastForkFailuresMax = (*p.Last).lastForkFailuresMax
 	next.lastTmpUsageAt = (*p.Last).lastTmpUsageAt
 	next.hasTmpUsageBaseline = (*p.Last).hasTmpUsageBaseline
+	next.lastRunScratchAt = (*p.Last).lastRunScratchAt
+	next.hasRunScratchScan = (*p.Last).hasRunScratchScan
+	next.runScratchSeeded = (*p.Last).runScratchSeeded
+	next.activeScratchRuns = (*p.Last).activeScratchRuns
 	*p.Last = next
 }
 

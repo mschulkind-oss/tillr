@@ -904,6 +904,34 @@ func (l *Loop) isActive(runID string) bool {
 	return l.active[runID] || l.stageLaunch.HasRun(runID) || l.examiningRuns[runID] || l.gateLand.HasRun(runID)
 }
 
+func (l *Loop) inFlightRunIDs() map[string]bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	seen := make(map[string]bool, len(l.active)+len(l.activeBrackets)+l.stageLaunch.RunCount()+len(l.examiningRuns)+l.gateLand.RunCount())
+	for id := range l.active {
+		seen[id] = true
+	}
+	for id := range l.activeBrackets {
+		seen[id] = true
+	}
+	for id := range l.stageLaunch.Stage.Runs {
+		seen[id] = true
+	}
+	for id := range l.stageLaunch.Launch.Runs {
+		seen[id] = true
+	}
+	for id := range l.examiningRuns {
+		seen[id] = true
+	}
+	for id := range l.gateLand.Gate.Runs {
+		seen[id] = true
+	}
+	for id := range l.gateLand.Land.Runs {
+		seen[id] = true
+	}
+	return seen
+}
+
 func (l *Loop) activeCount() int {
 	l.mu.Lock()
 	defer l.mu.Unlock()

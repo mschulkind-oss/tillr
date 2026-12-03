@@ -143,6 +143,7 @@ drain.run-committed
 drain.run-committed-cleared
 drain.run-ended-item-closed
 drain.run-released
+drain.run-scratch-process
 drain.run-superseded
 drain.running-without-run
 drain.running-without-run-cleared
