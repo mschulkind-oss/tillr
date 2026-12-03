@@ -195,6 +195,7 @@ const (
 	landingOfferSubmitted
 	landingOfferDuplicate
 	landingOfferSettled
+	landingOfferMissingCommit
 )
 
 func (l *Loop) intakeLandingOffer(ctx context.Context, d Decision, rec run.Record, mainSHA string) (landingOfferIntake, error) {
@@ -256,8 +257,8 @@ func (l *Loop) intakeLandingOffer(ctx context.Context, d Decision, rec run.Recor
 			return landingOfferAbsent, Externalf("surface_work call for %s is missing its surface_work payload", rec.RunID)
 		}
 	default:
-		if offer.Commit == "" {
-			return landingOfferAbsent, Externalf("landing offer for %s is missing its commit", rec.RunID)
+		if strings.TrimSpace(offer.Commit) == "" {
+			return landingOfferMissingCommit, nil
 		}
 	}
 	db, err := store.Open(ctx, l.cfg.Store, true)

@@ -1210,3 +1210,138 @@ func (s stepFunc) Run(ctx context.Context, req run.Request) (run.Record, string,
 	}
 	return s.Steps.Run(ctx, req)
 }
+
+func TestLandingOfferMissingCommitAutoRetries(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("intake returns landingOfferMissingCommit", func(t *testing.T) {
+		f, l, _, d := continuationDispatchFixture(t, "set -- first\n"+standInLandingOffer, false)
+		_ = f
+		base := l.laneBase(d.LaneID)
+		dir := run.DurableDir(l.laneDirPath(d.LaneID), d.RunRequest.RunID)
+		if err := writeLandingArtifact(dir, landingOfferFile, landingOffer{
+			CallID: "call-no-commit",
+			Base:   base,
+			Commit: "",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := l.intakeLandingOffer(ctx, d, run.Record{RunID: d.RunRequest.RunID}, base)
+		if err != nil || got != landingOfferMissingCommit {
+			t.Fatalf("intakeLandingOffer(missing commit) = (%v, %v), want (%v, nil)", got, err, landingOfferMissingCommit)
+		}
+	})
+
+	t.Run("recovers automatically on retry without settle-failed hold", func(t *testing.T) {
+		runCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		f := newRefusalLoopFixture(t, "item-a")
+		var attempt int
+		var steps *stepFunc
+		steps = &stepFunc{
+			Steps: &recordingSteps{},
+			runFn: func(ctx context.Context, req run.Request) (run.Record, string, error) {
+				attempt++
+				base := runGit(t, f.root, "rev-parse", TrunkRef)
+				laneDir := filepath.Join(f.laneRoot, req.LaneID)
+				dir := run.DurableDir(laneDir, req.RunID)
+				if err := os.MkdirAll(dir, 0700); err != nil {
+					return run.Record{}, "", err
+				}
+				if attempt == 1 {
+					// Worker exits without creating a commit on its landing offer.
+					if err := writeLandingArtifact(dir, landingOfferFile, landingOffer{
+						CallID: "call-1",
+						Base:   base,
+						Commit: "",
+					}); err != nil {
+						return run.Record{}, "", err
+					}
+					code := 0
+					rec := run.Record{
+						RunID:      req.RunID,
+						ItemID:     req.ItemID,
+						LaneID:     req.LaneID,
+						Backend:    req.Backend,
+						State:      run.StateExited,
+						ExitCode:   &code,
+						StartedAt:  "2026-12-03T12:00:00Z",
+						FinishedAt: "2026-12-03T12:00:01Z",
+						EndCause:   run.EndNormalExit,
+					}
+					fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+					return rec, "", nil
+				}
+				// Retry attempt creates a commit and offers it.
+				target := filepath.Join(laneDir, WorktreeDir)
+				writeForkFile(t, filepath.Join(target, "recovered.txt"), "recovered\n")
+				runGit(t, target, "add", "recovered.txt")
+				runGit(t, target, "commit", "-qm", "recover on retry")
+				head := runGit(t, target, "rev-parse", "HEAD")
+				if err := writeLandingArtifact(dir, landingOfferFile, landingOffer{
+					CallID: "call-2",
+					Base:   base,
+					Commit: head,
+				}); err != nil {
+					return run.Record{}, "", err
+				}
+				code := 0
+				rec := run.Record{
+					RunID:      req.RunID,
+					ItemID:     req.ItemID,
+					LaneID:     req.LaneID,
+					Backend:    req.Backend,
+					State:      run.StateExited,
+					ExitCode:   &code,
+					StartedAt:  "2026-12-03T12:00:02Z",
+					FinishedAt: "2026-12-03T12:00:03Z",
+					EndCause:   run.EndNormalExit,
+				}
+				fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+				return rec, "RESULT: done\n", nil
+			},
+		}
+		l := f.loop(t, steps, &LaneStager{
+			Root:     f.root,
+			LaneRoot: f.laneRoot,
+			Store:    f.storePath,
+			Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"),
+			Now:      func() time.Time { return time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC) },
+		})
+		var report bytes.Buffer
+		l.cfg.Report = &report
+		l.cfg.Policy.Backends = map[string]Backend{"fixture": {Adapter: "fixture"}}
+		holdWALKeeper(t, f.storePath)
+
+		res, err := l.Run(runCtx)
+		if err != nil {
+			t.Fatalf("Loop.Run: %v\nreport:\n%s", err, report.String())
+		}
+		if attempt != 2 {
+			t.Fatalf("worker attempts = %d, want 2\nreport:\n%s", attempt, report.String())
+		}
+		if res.Landed != 1 {
+			t.Fatalf("res.Landed = %d, want 1 (result=%+v)", res.Landed, res)
+		}
+		if res.RefusedSteps[RefusalNoOp] != 1 {
+			t.Fatalf("res.RefusedSteps[%s] = %d, want 1 (%+v)", RefusalNoOp, res.RefusedSteps[RefusalNoOp], res.RefusedSteps)
+		}
+		fixtureRead(t, f, func(r *store.Reader) error {
+			faults, err := ReadItemFaults(r)
+			if err != nil {
+				return err
+			}
+			if fault, ok := faults["item-a"]; ok {
+				t.Fatalf("unexpected item fault on item-a: %+v", fault)
+			}
+			var settleFailedCount int
+			if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND json_extract(payload,'$.reason')=?`, itemFaultKind, ReasonSettleFailed).Scan(&settleFailedCount); err != nil {
+				return err
+			}
+			if settleFailedCount != 0 {
+				t.Fatalf("settle-failed event count = %d, want 0", settleFailedCount)
+			}
+			return nil
+		})
+	})
+}

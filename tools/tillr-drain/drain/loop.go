@@ -3542,6 +3542,44 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	if err := RecordBackendOutcomes(ctx, l.cfg.Store); err != nil {
 		return laneOutcome{err: err}
 	}
+	if intake == landingOfferMissingCommit {
+		if err := l.checkItemTerminal(ctx, request.ItemID, "settle"); err != nil {
+			return laneOutcome{err: err}
+		}
+		var headSHA string
+		if !l.nonLanding {
+			if l.laneWorktreeMissing(lane) {
+				settled, err := l.settleMissingWorktreePreservation(ctx, lane, request.RunID, "lane worktree missing at settlement")
+				if err != nil {
+					return laneOutcome{err: err}
+				}
+				l.reportf("loop: %s lane worktree %s no longer exists (work kept: %t: %s); settling without preservation fault\n", request.RunID, l.laneTarget(lane), settled.WorkKept, settled.Reason)
+				return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, "", l.settleBase(lane, mainSHA), settled.Reason)}
+			}
+			var err error
+			headSHA, err = l.revParse(ctx, l.laneTarget(lane), "HEAD")
+			if err != nil {
+				return laneOutcome{err: &runPinError{Ref: pinRef(request.RunID), Err: fmt.Errorf("reading lane %s HEAD: %w", lane, err)}}
+			}
+		}
+		detail := fmt.Sprintf("landing offer for %s is missing its commit", record.RunID)
+		l.reportf("loop: %s produced a landing offer without a commit: recording a refusal\n", request.ItemID)
+		candidate := Candidate{
+			ItemID:        request.ItemID,
+			LaneID:        lane,
+			RunID:         record.RunID,
+			TickID:        tick,
+			Worktree:      l.laneTarget(lane),
+			BaseRef:       l.lanePatchRef(lane),
+			BaseSHA:       l.settleBase(lane, mainSHA),
+			HeadSHA:       headSHA,
+			RefusalDetail: detail,
+		}
+		if err := l.refuse(ctx, candidate, result, RefusalNoOp); err != nil {
+			return laneOutcome{err: err}
+		}
+		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, headSHA, detail)}
+	}
 	if !offered && quotaSingleRun(decision) {
 		interrupted, err := l.quotaInterrupted(ctx, record.RunID)
 		if err != nil {
