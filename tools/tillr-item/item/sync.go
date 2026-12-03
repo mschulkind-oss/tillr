@@ -823,10 +823,15 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 	report.IceboxWithoutDoc = designMirror.iceboxNoDoc
 
 	// Companion plans: the tasks of a DECIDED plan become items beside the design's own.
-	if !(in.Partial && len(in.Roadmaps) == 0) {
+	partialCompanionOnly := in.Partial && len(in.Roadmaps) == 0
+	if !partialCompanionOnly || hasCompanionPlanDoc(in.Documents) {
 		rd := collectRoutedDesigns(in)
 		report.MirroredRoadmaps = append([]string(nil), rd.mirroredRoadmaps...)
-		if len(companionCandidates(rd, held, finished)) > 0 {
+		candidates := companionCandidates(rd, held, finished)
+		if partialCompanionOnly {
+			candidates = partialCompanionCandidates(in.Documents)
+		}
+		if len(candidates) > 0 {
 			var index vantage.VantageIndex
 			if designMirror.index != nil {
 				index = *designMirror.index

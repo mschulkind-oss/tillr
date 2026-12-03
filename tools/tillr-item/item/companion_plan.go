@@ -90,6 +90,11 @@ func companionPlanPath(parent string) string {
 	return strings.TrimSuffix(parent, ".md") + "-plan.md"
 }
 
+// CompanionParentPath is the design a plan pairs with by filename, or "".
+func CompanionParentPath(plan string) string {
+	return companionParentPath(plan)
+}
+
 // companionParentPath is the design a plan pairs with by filename, or "".
 func companionParentPath(plan string) string {
 	if !strings.HasSuffix(plan, "-plan.md") {

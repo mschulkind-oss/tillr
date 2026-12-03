@@ -422,3 +422,33 @@ func TestSettleFailureFromUndeclaredAnswerHoldsAsDefinitionSyncFailed(t *testing
 		t.Fatal(err)
 	}
 }
+
+// A settle-failed hold written for a landed answer that could not sync its definition is
+// released by the loop's trunk-proof step, so it clears with no operator action; any other
+// settle-failed hold stands.
+func TestReleaseAnswerDefinitionSettleFaultsClearsOnlyThatHold(t *testing.T) {
+	f, l, _, _ := designAnswerFixture(t)
+	s, err := store.Open(context.Background(), f.storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedRefusalItem(t, s, "item-gone")
+	seedRefusalItem(t, s, "item-other")
+	s.Close()
+	ctx := context.Background()
+	if err := l.holdItemFault(ctx, Candidate{ItemID: "item-gone"}, ReasonSettleFailed, "judge: landed conflict answer c-1 does not declare item item-gone in doc.md"); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.holdItemFault(ctx, Candidate{ItemID: "item-other"}, ReasonSettleFailed, "judge: some other settle failure"); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.releaseAnswerDefinitionSettleFaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if fault, held := faultOf(t, f, "item-gone"); held {
+		t.Fatalf("the answer-definition settle hold stands: %+v", fault)
+	}
+	if _, held := faultOf(t, f, "item-other"); !held {
+		t.Fatal("an unrelated settle-failed hold was cleared")
+	}
+}

@@ -39,8 +39,13 @@ type companionResult struct {
 // declared names the ids document blocks already declare.
 func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index vantage.VantageIndex, held map[string]storedState, d definition.Definition, finished func(string) bool, declared map[string]bool) (companionResult, error) {
 	out := companionResult{waits: map[string][]QuestionRef{}, tasksByParent: map[string][]string{}}
+	partialNoRoadmap := in.Partial && len(in.Roadmaps) == 0
+	candidates := companionCandidates(rd, held, finished)
+	if partialNoRoadmap {
+		candidates = partialCompanionCandidates(in.Documents)
+	}
 	var plans []companionPlan
-	for _, planPath := range companionCandidates(rd, held, finished) {
+	for _, planPath := range candidates {
 		parent := companionParentPath(planPath)
 		planDoc := rd.byPath[planPath]
 		if line := planHasQuestionDirective(planDoc.Content); line > 0 {
@@ -52,6 +57,9 @@ func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index v
 		planRole, err := index.StageRole(planPath)
 		if err != nil {
 			return out, Externalf("index-unreadable: %v", err)
+		}
+		if partialNoRoadmap && planRole == "" && strings.EqualFold(designStage(planDoc.Content), "DECIDED") {
+			planRole = vantage.StageRoleReady
 		}
 		if planRole != vantage.StageRoleReady {
 			if planRole == vantage.StageRoleOpen || strings.EqualFold(designStage(planDoc.Content), "SKETCH") {
@@ -172,9 +180,9 @@ func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index v
 		id := t.payload.ItemID
 		out.ids = append(out.ids, id)
 		out.tasksByParent[parent] = append(out.tasksByParent[parent], id)
-		parkedOnly := rd.parkedLinked[parent] && !rd.spineLinked[parent]
+		parkedOnly := !partialNoRoadmap && rd.parkedLinked[parent] && !rd.spineLinked[parent]
 		desired := t.payload
-		if !parkedOnly {
+		if !partialNoRoadmap && !parkedOnly {
 			desired.RoadmapMilestone = rd.milestoneByTarget[parent]
 		}
 		st, exists := held[id]
@@ -208,8 +216,11 @@ func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index v
 		if err != nil {
 			return out, err
 		}
-		park := stored.State == lc.Ready && parkedOnly
-		unpark := stored.State == lc.Blocked && waiting != nil && waiting.Reason == "icebox" && !parkedOnly
+		park := !partialNoRoadmap && stored.State == lc.Ready && parkedOnly
+		unpark := !partialNoRoadmap && stored.State == lc.Blocked && waiting != nil && waiting.Reason == "icebox" && !parkedOnly
+		if partialNoRoadmap {
+			desired.RoadmapMilestone = stored.RoadmapMilestone
+		}
 		desired.AllowedPaths, desired.After = stored.AllowedPaths, stored.After
 		field := definitionDiff(desired, stored)
 		milestoneChanged := desired.RoadmapMilestone != stored.RoadmapMilestone

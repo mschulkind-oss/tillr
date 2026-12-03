@@ -404,3 +404,44 @@ func TestCompanionPlanSyncReportsRoadmapsAndPlanCounts(t *testing.T) {
 		t.Fatalf("SyncText missing companion_plans line:\n%s", text)
 	}
 }
+
+// A landed conflict answer is synced as a partial sync of its own document, with no roadmap.
+// A companion plan's task is declared by the plan, so that partial sync must declare it too:
+// the drain read "does not declare item" for such an answer and held the item as settle-failed.
+func TestPartialSyncWithoutRoadmapDeclaresACompanionPlansTasks(t *testing.T) {
+	s := syncStore(t)
+	idx := companionIndex(map[string]string{"docs/design/foo.md": "DESIGN", "docs/design/foo-plan.md": "DECIDED"})
+	var report item.SyncReport
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		var err error
+		report, err = item.Sync(context.Background(), tx.Reader(), tx, item.SyncInput{
+			Partial: true,
+			Index:   idx,
+			At:      syncAt,
+			Documents: []item.SyncDocument{
+				doc("docs/design/foo-plan.md", companionPlanDoc("DECIDED", companionTasks)),
+				doc("docs/design/foo.md", companionDesign),
+			},
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Findings) != 0 {
+		t.Fatalf("findings: %+v", report.Findings)
+	}
+	declared := map[string]bool{}
+	for _, ids := range [][]string{report.Created, report.Updated, report.Unchanged} {
+		for _, id := range ids {
+			declared[id] = true
+		}
+	}
+	for _, id := range []string{"item-foo-t1", "item-foo-t2", "item-foo-t3"} {
+		if !declared[id] {
+			t.Errorf("%s not declared by the partial sync: %+v", id, report)
+		}
+	}
+	if got := item.CompanionParentPath("docs/design/foo-plan.md"); got != "docs/design/foo.md" {
+		t.Errorf("CompanionParentPath = %q", got)
+	}
+}

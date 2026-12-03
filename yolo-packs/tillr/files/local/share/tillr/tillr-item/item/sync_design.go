@@ -435,6 +435,29 @@ func companionCandidates(rd routedDesigns, held map[string]storedState, finished
 	return plans
 }
 
+func hasCompanionPlanDoc(docs []SyncDocument) bool {
+	for _, doc := range docs {
+		if companionParentPath(doc.Path) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func partialCompanionCandidates(docs []SyncDocument) []string {
+	var plans []string
+	seen := map[string]bool{}
+	for _, doc := range docs {
+		if companionParentPath(doc.Path) == "" || seen[doc.Path] {
+			continue
+		}
+		seen[doc.Path] = true
+		plans = append(plans, doc.Path)
+	}
+	sort.Strings(plans)
+	return plans
+}
+
 func designIndexNeeded(rd routedDesigns, held map[string]storedState, finished func(string) bool) (map[string]bool, []string, bool, error) {
 	// Check slug collisions across all routed eligible designs before any read/write.
 	byID := make(map[string]string, len(rd.routedList))

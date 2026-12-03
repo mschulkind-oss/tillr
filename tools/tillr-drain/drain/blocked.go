@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -1037,7 +1038,13 @@ func (l *Loop) designRecordHeading(ctx context.Context, base, ref, path string) 
 // syncAnswerBlock syncs the landed document and refuses an answer whose document does not
 // declare the item as the trunk now holds it.
 func (l *Loop) syncAnswerBlock(ctx context.Context, tx *store.Tx, c item.Conflict, blockID, file, raw string) error {
-	report, err := item.Sync(ctx, tx.Reader(), tx, item.SyncInput{Root: l.cfg.Root, Partial: true, Documents: []item.SyncDocument{{Path: file, Content: []byte(raw)}}, At: l.cfg.Now().UTC()})
+	docs := []item.SyncDocument{{Path: file, Content: []byte(raw)}}
+	if parent := item.CompanionParentPath(file); parent != "" && l.cfg.Root != "" {
+		if parentRaw, err := os.ReadFile(filepath.Join(l.cfg.Root, filepath.FromSlash(parent))); err == nil {
+			docs = append(docs, item.SyncDocument{Path: parent, Content: parentRaw})
+		}
+	}
+	report, err := item.Sync(ctx, tx.Reader(), tx, item.SyncInput{Root: l.cfg.Root, Partial: true, Documents: docs, At: l.cfg.Now().UTC()})
 	if err != nil {
 		return err
 	}

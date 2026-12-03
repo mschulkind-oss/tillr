@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"strings"
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
@@ -112,6 +113,113 @@ func (l *Loop) settleDefinitionHolds(ctx context.Context, outcome SyncOutcome) e
 	}
 	for _, f := range superseded {
 		l.reportf("loop: %s: its block now syncs; definition-sync-failed hold %d cleared\n", f.ItemID, f.Seq)
+	}
+	return nil
+}
+
+func isAnswerDefinitionSettleDetail(detail string) bool {
+	return strings.Contains(detail, "landed conflict answer ") &&
+		(strings.Contains(detail, " does not declare item ") || strings.Contains(detail, " could not sync its definition: "))
+}
+
+// releaseAnswerDefinitionSettleFaults clears pre-fix settle-failed holds written when a
+// landed conflict answer could not sync its definition (for example, a companion-plan
+// item whose answer was synced without companion-plan support or held before
+// holdSettleFailure mapped answerDefinitionError to definition-sync-failed). Clearing
+// the hold lets pending examinations re-settle or answers re-apply without operator action.
+func (l *Loop) releaseAnswerDefinitionSettleFaults(ctx context.Context) error {
+	if l.cfg.Store == "" {
+		return nil
+	}
+	st, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	at := l.cfg.Now().UTC()
+	var cleared []ItemFault
+	var pendingAnswers []struct {
+		fault     ItemFault
+		candidate Candidate
+	}
+	err = st.WriteTx(ctx, func(tx *store.Tx) error {
+		faults, err := ReadItemFaults(tx.Reader())
+		if err != nil {
+			return err
+		}
+		var candidates []ItemFault
+		for _, f := range faults {
+			if f.Reason == ReasonSettleFailed && isAnswerDefinitionSettleDetail(f.Detail) {
+				candidates = append(candidates, f)
+			}
+		}
+		if len(candidates) == 0 {
+			return nil
+		}
+		works, err := readPending(tx.Reader())
+		if err != nil {
+			return err
+		}
+		conflicts, err := item.ReadConflicts(tx.Reader())
+		if err != nil {
+			return err
+		}
+		sort.Slice(candidates, func(i, j int) bool { return candidates[i].ItemID < candidates[j].ItemID })
+		for _, f := range candidates {
+			if w := works[f.ItemID]; w != nil && !w.Done && !w.LaneReleased {
+				if err := clearItemFault(tx, f, at); err != nil {
+					return err
+				}
+				cleared = append(cleared, f)
+				continue
+			}
+			if c, ok := conflicts[f.ItemID]; ok && c.Status == "awaiting" && c.DesignRunID != "" {
+				head, landed, err := examinedLanding(tx.Reader(), f.ItemID, c.DesignRunID)
+				if err != nil {
+					return err
+				}
+				if landed {
+					conflict := c
+					pendingAnswers = append(pendingAnswers, struct {
+						fault     ItemFault
+						candidate Candidate
+					}{
+						fault:     f,
+						candidate: Candidate{ItemID: f.ItemID, RunID: c.DesignRunID, LaneID: f.LaneID, HeadSHA: head, BlockConflict: &conflict},
+					})
+					continue
+				}
+			}
+			if err := clearItemFault(tx, f, at); err != nil {
+				return err
+			}
+			cleared = append(cleared, f)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, f := range cleared {
+		l.reportf("loop: cleared %s hold on %s: landed conflict answer now re-settles\n", f.Reason, f.ItemID)
+	}
+	for _, a := range pendingAnswers {
+		fault := a.fault
+		err := l.recordBlockAnswerThen(ctx, a.candidate, func(tx *store.Tx) error {
+			return clearCurrentFault(tx, fault, l.cfg.Now().UTC())
+		})
+		var held *answerDefinitionError
+		switch {
+		case errors.As(err, &held):
+			if err := l.holdItemFault(ctx, a.candidate, ReasonDefinitionSyncFailed, held.detail); err != nil {
+				return err
+			}
+		case asItemTerminal(err) != nil:
+		case err != nil:
+			return err
+		default:
+			l.reportf("loop: %s: landed design answer %s now applies; conflict %s answered for the build seat\n", a.candidate.ItemID, a.candidate.RunID, a.candidate.BlockConflict.ConflictID)
+		}
 	}
 	return nil
 }
