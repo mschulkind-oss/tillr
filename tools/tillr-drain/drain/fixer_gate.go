@@ -212,9 +212,9 @@ func (l *Loop) runFixerPhase1(ctx context.Context, c *Candidate, result *LoopRes
 		} else if err := fixer.WriteFixerPhase1Verdict(verdictPath, c.RunID, c.BaseSHA, verdictResult, checks); err != nil {
 			return err
 		}
-		if gate != nil && gate.finish != nil {
+		if gate != nil && gate.Finish != nil {
 			gate.Outcome = verdictResult
-			return gate.finishJudgment()
+			return gate.FinishJudgment()
 		}
 		return nil
 	}
@@ -273,7 +273,7 @@ func (l *Loop) runFixerPhase1(ctx context.Context, c *Candidate, result *LoopRes
 		checks = append(checks, entry)
 
 		if classified.Outcome == checkresult.Fail {
-			hadFinish := gate != nil && gate.finish != nil
+			hadFinish := gate != nil && gate.Finish != nil
 			if err := writePhase1Verdict(GateFailed, checks); err != nil {
 				return nil, false, err
 			}
@@ -286,7 +286,7 @@ func (l *Loop) runFixerPhase1(ctx context.Context, c *Candidate, result *LoopRes
 			return nil, false, l.refuse(ctx, *c, result, RefusalGate)
 		}
 		if classified.Outcome != checkresult.Pass {
-			hadFinish := gate != nil && gate.finish != nil
+			hadFinish := gate != nil && gate.Finish != nil
 			if err := writePhase1Verdict(GateErrored, checks); err != nil {
 				return nil, false, err
 			}
@@ -357,7 +357,7 @@ func (l *Loop) finishFixerPhase2(ctx context.Context, c *Candidate, gate *GateOu
 		}
 		gate.DurationMS += phase1.durationMS
 	}
-	return gate.finishJudgment()
+	return gate.FinishJudgment()
 }
 
 // settleFixerGate executes two-phase trunk fixer verification: Phase 1 runs targeted
@@ -386,27 +386,18 @@ func (l *Loop) settleFixerGate(ctx context.Context, c *Candidate, gate *GateOutc
 				}
 				c.RefusalDetail = strings.TrimSpace("phase 1 targeted checks passed; phase 2 ordinary pre-merge gate failed: " + c.RefusalDetail)
 			}
-			if err := gate.finishJudgment(); err != nil {
+			if err := gate.FinishJudgment(); err != nil {
 				return false, err
 			}
 			return false, l.refuse(ctx, *c, result, RefusalGate)
 		case GateErrored, GateStalled:
-			if err := gate.finishJudgment(); err != nil {
+			if err := gate.FinishJudgment(); err != nil {
 				return false, err
 			}
 			return false, l.gateFault(ctx, *c, gate.ErrorDetail)
 		}
 	}
 	return true, l.finishFixerPhase2(ctx, c, gate, phase1)
-}
-
-func (g *GateOutcome) finishJudgment() error {
-	if g.finish == nil {
-		return nil
-	}
-	finish := g.finish
-	g.finish = nil
-	return finish(*g)
 }
 
 func pendingFixerVerdict(path string) (func(string, []map[string]string) error, string, error) {
@@ -532,7 +523,7 @@ func disabledListAt(ctx context.Context, dir, commit, path string) (disabledtest
 // trunk fixer, the fixer gate finishes the judgment after this one.
 func (l *Loop) settleRepairGate(ctx context.Context, c *Candidate, gate *GateOutcome, result *LoopResult) (bool, error) {
 	if c.reenabledErr != nil {
-		if err := gate.finishFailed(); err != nil {
+		if err := gate.FinishFailed(); err != nil {
 			return false, err
 		}
 		c.RefusalDetail = "the disabled-test list could not be read: " + c.reenabledErr.Error()
@@ -552,7 +543,7 @@ func (l *Loop) settleRepairGate(ctx context.Context, c *Candidate, gate *GateOut
 			return err
 		}
 		gate.Outcome = outcome
-		return gate.finishJudgment()
+		return gate.FinishJudgment()
 	}
 	logDir := filepath.Join(runDir, "logs")
 	if err := os.MkdirAll(logDir, 0755); err != nil {
@@ -628,13 +619,7 @@ func (l *Loop) settleRepairGate(ctx context.Context, c *Candidate, gate *GateOut
 	if IsTrunkFixer(c.ItemID) {
 		return true, nil
 	}
-	return true, gate.finishJudgment()
-}
-
-// finishFailed publishes a deferred judgment as failed.
-func (g *GateOutcome) finishFailed() error {
-	g.Outcome = GateFailed
-	return g.finishJudgment()
+	return true, gate.FinishJudgment()
 }
 
 // reenablesTests reports whether the candidate removes disabled-list entries, or whether

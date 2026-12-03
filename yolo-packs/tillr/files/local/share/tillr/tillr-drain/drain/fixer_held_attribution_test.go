@@ -75,7 +75,7 @@ func TestKeptCandidateFixerAttachedAfterGateVerdict(t *testing.T) {
 			return GateOutcome{
 				Outcome:       GateFailed,
 				FailingChecks: []string{checkName},
-				finish: func(cur GateOutcome) error {
+				Finish: func(cur GateOutcome) error {
 					return ps.recordGateJudgment(ctx, c, gateStepJudgment{
 						TickID:   c.TickID,
 						Run:      runRef{RunID: c.RunID, ItemID: c.ItemID, LaneID: c.LaneID},

@@ -87,7 +87,7 @@ EOF
 `)}
 	ctx := context.Background()
 	outcome, err := s.Gate(ctx, c)
-	if err != nil || outcome.Outcome != GatePassed || outcome.finish == nil {
+	if err != nil || outcome.Outcome != GatePassed || outcome.Finish == nil {
 		t.Fatalf("Gate = %+v, %v", outcome, err)
 	}
 	type measuredCheck struct {

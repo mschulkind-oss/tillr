@@ -25,7 +25,7 @@ var slice1cDrainSites = []drainSiteRef{
 	{"drain/steps.go", "finishDetachedGate"},
 	// D2
 	{"drain/steps.go", "gateFailureContext"},
-	{"drain/returned.go", "gateFailingChecks"},
+	{"internal/steps/failing_checks.go", "GateFailingChecksWith"},
 	{"internal/gatespans/gate_spans.go", "ReadFastGateSpans"},
 	{"internal/gatespans/gate_spans.go", "ReadFailingSpans"},
 	{"internal/gatespans/gate_spans.go", "ReadSpansWithStatus"},

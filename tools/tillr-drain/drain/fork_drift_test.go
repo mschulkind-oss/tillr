@@ -71,7 +71,7 @@ func TestForkDriftDisposition(t *testing.T) {
 				replay.forkConflicts = map[string]forkObservation{driftID: prior}
 			}
 			l.cfg.Steps = &oqgp7ReplaySteps{recordingSteps: &recordingSteps{}, storePath: f.storePath, replays: map[string]ReplayOutcome{base: replay}}
-			gate := GateOutcome{Outcome: GateFailed, FailingChecks: []string{driftID}, forkConflicts: map[string]forkObservation{driftID: o}, CandidateChangedPaths: []string{tt.path}}
+			gate := GateOutcome{Outcome: GateFailed, FailingChecks: []string{driftID}, ForkConflicts: map[string]forkObservation{driftID: o}, CandidateChangedPaths: []string{tt.path}}
 			c := Candidate{ItemID: "item-doc", BaseSHA: base}
 			out, held, err := l.settleGateFailure(ctx, &c, gate, &LoopResult{})
 			if held {
@@ -165,7 +165,7 @@ func TestForkDriftUnansweredSpanIsNotRed(t *testing.T) {
 		t.Fatalf("unanswered span: %v, unfinished=%t, unanswered=%t", observations, unfinished, unansweredFork)
 	}
 	out, held, err := (&Loop{}).settleGateFailure(context.Background(), &Candidate{}, GateOutcome{
-		Outcome: GateFailed, FailingChecks: []string{"forks-check/pi"}, unfinished: unfinished, unansweredFork: unansweredFork,
+		Outcome: GateFailed, FailingChecks: []string{"forks-check/pi"}, Unfinished: unfinished, UnansweredFork: unansweredFork,
 	}, &LoopResult{})
 	if out != GateErrored || held || err != nil {
 		t.Fatalf("settlement=%s held=%t err=%v", out, held, err)
@@ -200,7 +200,7 @@ func TestForkDriftRequestCannotWaitForItself(t *testing.T) {
 		replays: map[string]ReplayOutcome{base: {Known: true, Red: []string{driftID}, forkConflicts: map[string]forkObservation{driftID: o}}},
 	}
 	c := Candidate{ItemID: id, BaseSHA: base}
-	gate := GateOutcome{Outcome: GateFailed, FailingChecks: []string{driftID}, forkConflicts: map[string]forkObservation{driftID: o}, CandidateChangedPaths: []string{o.Pin()}}
+	gate := GateOutcome{Outcome: GateFailed, FailingChecks: []string{driftID}, ForkConflicts: map[string]forkObservation{driftID: o}, CandidateChangedPaths: []string{o.Pin()}}
 	if result, held, err := l.settleGateFailure(ctx, &c, gate, &LoopResult{}); result != "" || held || err != nil {
 		t.Fatalf("the request's own red must refuse, not inherit or hold: %q %t %v", result, held, err)
 	}
@@ -263,7 +263,7 @@ func TestForkDriftLandsWithInheritedVerdict(t *testing.T) {
 	steps := &oqgp7ReplaySteps{recordingSteps: &recordingSteps{}, storePath: f.storePath,
 		replays: map[string]ReplayOutcome{base: {Known: true, Rev: base, Red: []string{driftID}, forkConflicts: map[string]forkObservation{driftID: o}}},
 		gateFn: func(Candidate) (GateOutcome, error) {
-			return GateOutcome{Outcome: GateFailed, FailingChecks: []string{driftID}, forkConflicts: map[string]forkObservation{driftID: o}, CandidateChangedPaths: []string{path}}, nil
+			return GateOutcome{Outcome: GateFailed, FailingChecks: []string{driftID}, ForkConflicts: map[string]forkObservation{driftID: o}, CandidateChangedPaths: []string{path}}, nil
 		},
 	}
 	l.cfg.Steps = steps
@@ -281,7 +281,7 @@ func TestForkDriftLandsWithInheritedVerdict(t *testing.T) {
 	c.ItemID, c.RunID = "item-no-verdict", "run-no-verdict"
 	// Unknown is routed to the existing retry hold rather than a failing candidate.
 	steps.replays = map[string]ReplayOutcome{base: {Rev: base, Known: false}}
-	if out, _, err := l.settleGateFailure(ctx, &c, GateOutcome{Outcome: GateFailed, FailingChecks: []string{driftID}, forkConflicts: map[string]forkObservation{driftID: o}}, &LoopResult{}); err != nil || out != GateErrored {
+	if out, _, err := l.settleGateFailure(ctx, &c, GateOutcome{Outcome: GateFailed, FailingChecks: []string{driftID}, ForkConflicts: map[string]forkObservation{driftID: o}}, &LoopResult{}); err != nil || out != GateErrored {
 		t.Fatalf("unknown classified %q %v", out, err)
 	}
 }

@@ -53,8 +53,8 @@ func replayForkConflict(check, text string) (forkObservation, bool) {
 // settleGateFailure keeps INV-2 out of trunk blame. The upstream question is judged
 // on the candidate and its base, not by a replay on whatever trunk has since landed.
 func (l *Loop) settleGateFailure(ctx context.Context, c *Candidate, gate GateOutcome, result *LoopResult) (string, bool, error) {
-	if len(gate.forkConflicts) == 0 {
-		if gate.unansweredFork {
+	if len(gate.ForkConflicts) == 0 {
+		if gate.UnansweredFork {
 			return GateErrored, false, nil
 		}
 		return l.settleTrunkAlreadyRed(ctx, c, gate, result)
@@ -71,7 +71,7 @@ func (l *Loop) settleGateFailure(ctx context.Context, c *Candidate, gate GateOut
 		base = l.laneBase(c.LaneID)
 	}
 	for _, check := range gate.FailingChecks {
-		observed, inv2 := gate.forkConflicts[check]
+		observed, inv2 := gate.ForkConflicts[check]
 		if !inv2 {
 			regular = append(regular, check)
 			continue
@@ -137,7 +137,7 @@ func (l *Loop) settleGateFailure(ctx context.Context, c *Candidate, gate GateOut
 	}
 	// A genuine refusal must still reach the worker. In particular a request's
 	// own repository part must pass INV-2, never clear its own failure by waiting.
-	if refused || (len(regular) > 0 && (unknown || gate.unfinished)) {
+	if refused || (len(regular) > 0 && (unknown || gate.Unfinished)) {
 		return "", false, nil
 	}
 	if unknown {
@@ -156,7 +156,7 @@ func (l *Loop) settleGateFailure(ctx context.Context, c *Candidate, gate GateOut
 		return "", true, l.cfg.Steps.ItemState(ctx, c.ItemID, c.RunID, StateBlocked, item.WaitingOn{Waiter: "item:" + id,
 			Reason: fmt.Sprintf("fork %s conflicts with %s (%s); waiting for %s", wait.Fork, wait.Ref, wait.CheckID, id)})
 	}
-	if gate.unfinished {
+	if gate.Unfinished {
 		return GateErrored, false, nil
 	}
 	if len(regular) > 0 {

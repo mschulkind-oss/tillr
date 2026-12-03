@@ -559,7 +559,7 @@ func (l *Loop) trunkAlreadyRed(ctx context.Context, candidate Candidate, gate Ga
 		candidate.replayCheckLogs = gate.CheckLogs
 	}
 	baseCandidate := candidate
-	if gate.Outcome == GateFailed && !gate.unfinished && !IsRemoteSyncItem(candidate.ItemID) && !IsTrunkFixer(candidate.ItemID) && !candidate.reenablesTests() {
+	if gate.Outcome == GateFailed && !gate.Unfinished && !IsRemoteSyncItem(candidate.ItemID) && !IsTrunkFixer(candidate.ItemID) && !candidate.reenablesTests() {
 		gateCopy := gate
 		baseCandidate.fastReturnGate = &gateCopy
 	}

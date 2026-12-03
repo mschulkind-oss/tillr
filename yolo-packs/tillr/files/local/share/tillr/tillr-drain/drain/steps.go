@@ -1010,7 +1010,7 @@ func (s *ProcessSteps) finishDetachedGate(ctx context.Context, candidate Candida
 		outcome.CheckReads = s.gateCheckReads(candidate, outcome.CheckWatches)
 		if s.Root != "" {
 			runDir := RunDir(s.Root, candidate.RunID)
-			outcome.forkConflicts, outcome.unfinished, outcome.unansweredFork = readForkConflicts(filepath.Join(runDir, GateSpansFile))
+			outcome.ForkConflicts, outcome.Unfinished, outcome.UnansweredFork = readForkConflicts(filepath.Join(runDir, GateSpansFile))
 			wrapperWholeLog := ""
 			for _, c := range gateFailingChecks(runDir, candidate.RunID) {
 				if c.LogRef == "" {
@@ -1061,8 +1061,8 @@ func (s *ProcessSteps) finishDetachedGate(ctx context.Context, candidate Candida
 		DurationMS: outcome.DurationMS,
 	}
 	verdictHandled = true
-	if (candidate.deferGateJudgment || len(outcome.forkConflicts) > 0 || outcome.unansweredFork) && (outcome.Outcome == GatePassed || outcome.Outcome == GatePassedInherited || outcome.Outcome == GateFailed) {
-		outcome.finish = func(final GateOutcome) error {
+	if (candidate.deferGateJudgment || len(outcome.ForkConflicts) > 0 || outcome.UnansweredFork) && (outcome.Outcome == GatePassed || outcome.Outcome == GatePassedInherited || outcome.Outcome == GateFailed) {
+		outcome.Finish = func(final GateOutcome) error {
 			judgment.Outcome, judgment.DurationMS = final.Outcome, final.DurationMS
 			switch final.Outcome {
 			case GatePassed, GatePassedInherited:

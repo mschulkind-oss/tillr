@@ -337,7 +337,7 @@ func TestSiteD6SettleGateFailureUsesClassifier(t *testing.T) {
 	gate := GateOutcome{
 		Outcome:               GateFailed,
 		FailingChecks:         []string{driftID},
-		forkConflicts:         map[string]forkObservation{driftID: o},
+		ForkConflicts:         map[string]forkObservation{driftID: o},
 		CandidateChangedPaths: []string{"yolo-packs/pi-fork/pack.json"},
 	}
 	outcome, held, err := l.settleGateFailure(ctx, &c, gate, &LoopResult{})
