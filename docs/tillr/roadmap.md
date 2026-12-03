@@ -294,13 +294,12 @@ person who did not need to be asked.
   ([plan](../design/tillr-worker-outside-work-plan.md)):
   prioritized at the front of section 4 per the owner's 2026-12-01 direction so lanes hitting
   broken prerequisites or out-of-scope defects have an immediate visible out mid-run and at run
-  end instead of hammering silently against a wall. Tasks `ow1` (`d8140c14`), `ow2`
-  (`b97001ff`), and `ow3` (`c01b6a26`) are built; task `ow4` (retiring provisional numeric caps
-  in favor of post-completion batched `SeatTriage` routing into the triage queue, uncapped
-  `mode = "block"` filing, and clean-checkout `saved_ref` handoff in resumed-run `{{FACTS}}`
-  under settled [`OQ-OW1`](../design/tillr-worker-outside-work.md#OQ-OW1) through
-  [`OQ-OW4`](../design/tillr-worker-outside-work.md#OQ-OW4)) waits on no open question and is
-  ready to build.
+  end instead of hammering silently against a wall. Built across all four tasks — `ow1`
+  (`d8140c14`), `ow2` (`b97001ff`), `ow3` (`c01b6a26`), and `ow4` (`28f03763`: retiring
+  provisional numeric caps in favor of post-completion batched `SeatTriage` routing into the
+  triage queue, uncapped `mode = "block"` filing, and clean-checkout `saved_ref` handoff in
+  resumed-run `{{FACTS}}`) — under settled [`OQ-OW1`](../design/tillr-worker-outside-work.md#OQ-OW1)
+  through [`OQ-OW4`](../design/tillr-worker-outside-work.md#OQ-OW4).
 
 20. [Why the drain cannot yet run a night alone](../design/unattended-drain.md): eight structural
     gaps, each with a rule and a permanent scenario. First because the others fill in its rules.

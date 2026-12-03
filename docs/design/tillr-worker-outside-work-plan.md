@@ -1,9 +1,9 @@
 ---
 title: "Lane workers surface broken work with two choices: surface-and-continue or surface-and-block-self — companion build plan"
 status: accepted
-stage: DECIDED
+stage: BUILT
 created: 2026-12-01
-updated: 2026-12-02
+updated: 2026-12-03
 tags:
   - tillr
   - drain
@@ -15,16 +15,16 @@ tags:
 depends-on:
   - tillr-worker-outside-work.md
 planning-actions: none
-summary: "Companion build plan for tillr-worker-outside-work.md cut into four single-commit build tasks (ow1 through ow4). Tasks ow1 (d8140c14), ow2 (b97001ff), and ow3 (c01b6a26) are built; ow4 is ready to build with zero open questions, implementing owner rulings OQ-OW1 through OQ-OW4 (retiring numeric caps in favor of post-completion batched SeatTriage routing into the triage queue, uncapped mode=block filing, and clean-checkout saved_ref handoff in resumed-run {{FACTS}})."
+summary: "Companion build plan for tillr-worker-outside-work.md cut into four single-commit build tasks (ow1 through ow4). All four tasks have landed on HEAD: ow1 (d8140c14), ow2 (b97001ff), ow3 (c01b6a26), and ow4 (28f03763, implementing owner rulings OQ-OW1 through OQ-OW4 — retiring numeric caps in favor of post-completion batched SeatTriage routing into the triage queue, uncapped mode=block filing, and clean-checkout saved_ref handoff in resumed-run {{FACTS}})."
 vantage:
   status-chip: true
 ---
 
 # Lane workers surface broken work with two choices: surface-and-continue or surface-and-block-self — companion build plan
 
-**Design:** [`tillr-worker-outside-work.md`](./tillr-worker-outside-work.md) | **Design stamped at:** `99d85be5cc7ff119de00ea1f6aaa12e4521eba5a`
+**Design:** [`tillr-worker-outside-work.md`](./tillr-worker-outside-work.md) | **Design stamped at:** `20762c31b6fb6afc4d3db2264528035f974565cd`
 
-Companion build plan for [Lane workers surface broken work with two choices: surface-and-continue or surface-and-block-self](./tillr-worker-outside-work.md). Every task cut, package path, schema layout, CLI flag, and verification command below is a **designer's decision** implementing [`D-OW1`](./tillr-worker-outside-work.md#D-OW1) through [`D-OW8`](./tillr-worker-outside-work.md#D-OW8) (under the verbatim 2026-12-01 owner direction in [§1](./tillr-worker-outside-work.md#1-why-workers-need-a-two-choice-out-and-what-exists-today) and owner rulings [`OQ-OW1`](./tillr-worker-outside-work.md#OQ-OW1) through [`OQ-OW4`](./tillr-worker-outside-work.md#OQ-OW4)), never an owner ruling, and the owner may overturn any of them. Tasks `ow1` (`d8140c14`), `ow2` (`b97001ff`), and `ow3` (`c01b6a26`) are built on `HEAD`; Task `ow4` waits on no open question and is ready to build.
+Companion build plan for [Lane workers surface broken work with two choices: surface-and-continue or surface-and-block-self](./tillr-worker-outside-work.md). Every task cut, package path, schema layout, CLI flag, and verification command below is a **designer's decision** implementing [`D-OW1`](./tillr-worker-outside-work.md#D-OW1) through [`D-OW8`](./tillr-worker-outside-work.md#D-OW8) (under the verbatim 2026-12-01 owner direction in [§1](./tillr-worker-outside-work.md#1-why-workers-need-a-two-choice-out-and-what-exists-today) and owner rulings [`OQ-OW1`](./tillr-worker-outside-work.md#OQ-OW1) through [`OQ-OW4`](./tillr-worker-outside-work.md#OQ-OW4)), never an owner ruling, and the owner may overturn any of them. All four tasks — `ow1` (`d8140c14`), `ow2` (`b97001ff`), `ow3` (`c01b6a26`), and `ow4` (`28f03763`) — have landed on `HEAD`.
 
 ## Standing build rules
 
@@ -90,3 +90,9 @@ Implement owner rulings [`OQ-OW1`](./tillr-worker-outside-work.md#OQ-OW1) throug
   - **c2:** After `source_item_id` reaches a finished state, `tillr-drain` atomically claims unclaimed `pending-triage` rows under one `triage_run_id`, dispatches one `SeatTriage` batch run outside build lanes, settles its file/attach/dismiss decisions into the triage queue in one `store.WriteTx` ([`OQ-OW1`](./tillr-worker-outside-work.md#OQ-OW1), [`OQ-OW2`](./tillr-worker-outside-work.md#OQ-OW2)), and clears `triage_run_id` with `item.outside-work-triage-failed` on failure or missing triage backend without dropping rows or charging the worker; proved by `TestPostCompletionOutsideWorkBatchesToTriageAgent`.
   - **c3:** Auto-resumed self-blocked items stage a clean checkout of updated main and append `saved_ref` + read-only inspection commands to `{{FACTS}}` in [`stage.go`](../../tools/tillr-drain/drain/stage.go) when the snapshot ref exists (and omit the note when absent) per [`OQ-OW4`](./tillr-worker-outside-work.md#OQ-OW4); proved by `TestTwoWorkersSelfBlockingOnSamePrerequisiteShareOneBlockerAndAutoResume`.
   - **c4:** `tillr item outside-work list --pending` (with `--held` alias), `tillr view run`, Observatory (`pending-triage` badge, treating legacy `held-at-limit` rows alongside `pending-triage`), [`tools/tillr-item/README.md`](../../tools/tillr-item/README.md), [`yolo-packs/tillr/skills/tillr-operating/SKILL.md`](../../yolo-packs/tillr/skills/tillr-operating/SKILL.md), `TestArchitecture`, `tillr-docs-check`, `just format`, and `just pack-sync` pass.
+
+---
+
+## Reconciliation record
+
+- **2026-12-03 (stage `BUILT` settlement, `28f0376336a3`):** Verified all four tasks landed on `HEAD` — `ow1` (`d8140c14`), `ow2` (`b97001ff`), `ow3` (`c01b6a26`), and `ow4` (`28f03763`). Advanced both [`tillr-worker-outside-work.md`](./tillr-worker-outside-work.md) and this companion plan to `stage: BUILT`, updated the design's slice overview and Decision Ledger `Built` column, and restamped the plan to `20762c31b6fb6afc4d3db2264528035f974565cd`.
