@@ -139,7 +139,7 @@ a defect by definition.
 Parks, provider failures, no-candidate lanes and machinery faults never consume an item's standing.
 The rule holds without a counter: a worker's ending is never counted, and numeric repair thresholds
 are rejected (owner ruling `D-JL10`, 2026-11-17, in
-[`tillr-judge-and-lifecycle.md`](./tillr-judge-and-lifecycle.md#44-how-a-worker-runs-ending-moves-its-item-d-jl10)).
+[`tillr-judge-and-lifecycle.md`](../reference/tillr-judge-and-lifecycle.md#44-how-a-worker-runs-ending-moves-its-item-d-jl10)).
 
 *Basis:* ten candidates sat with spent attempt budgets and none had a judged repair tree; four had
 spent the whole budget on provider failures.
@@ -160,7 +160,7 @@ Work that keeps failing escalates; it never stalls silently and never loops. Esc
 by an **identical repeat** or an explicit **named obstacle**, not by a number of attempts: neither
 worker runs nor design runs have numeric attempt thresholds (owner rulings `D-JL9` and `D-JL10`,
 2026-11-17, in the
-[judge and lifecycle decision ledger](./tillr-judge-and-lifecycle.md#decision-ledger)).
+[judge and lifecycle decision ledger](../reference/tillr-judge-and-lifecycle.md#decision-ledger)).
 
 *Enforced by:* [`tillr-drain`](../../tools/tillr-drain/). A refused worker run returns to its worker
 until an ending repeats an earlier ending of the same producer, cause and normalized evidence
@@ -274,7 +274,7 @@ retry, a design answer, or the recovery of a killed run. Infrastructure failures
 [recorded backend availability](../../tools/tillr-drain/README.md#recorded-backend-availability).
 
 *Not enforced:* the failure fingerprint store, the fleet trip and the drain's own probes specified
-in [the cooldown-removal design](./tillr-judge-and-lifecycle.md#424-diagnosing-a-repeated-failure-the-unbuilt-mechanism).
+in [the failure-diagnosis design](./tillr-failure-diagnosis.md).
 
 *Scope:* **not lander-scoped.** The lander dispatches no lanes and keeps no retry state.
 
@@ -308,7 +308,7 @@ already ended.
   [`unlaunched_claim.go`](../../tools/tillr-drain/drain/unlaunched_claim.go)).
 - **A design conflict awaiting an ended design run** is raised again for the design seat by how the
   run ended, never by a count
-  ([judge and lifecycle design, Section 4.3](./tillr-judge-and-lifecycle.md#43-how-a-design-runs-ending-moves-its-conflict-d-jl9);
+  ([judge and lifecycle design, Section 4.3](../reference/tillr-judge-and-lifecycle.md#43-how-a-design-runs-ending-moves-its-conflict-d-jl9);
   `settleUnansweredDesignRuns` in
   [`design_unanswered.go`](../../tools/tillr-drain/drain/design_unanswered.go)).
 - **An interrupted triage run** is triaged again rather than sent to the owner
@@ -328,7 +328,7 @@ already ended.
 *Not enforced:* the gate's trunk-already-red replay cannot judge a fast-gate check id, so a design
 run refused for the trunk's sake returns to the design seat until the trunk is fixed. The remaining
 drain-side work is under
-[`D-JL14`](./tillr-judge-and-lifecycle.md#47-offered-commits-own-candidate-lanes-unlaunched-claims-and-named-hold-movers-d-jl14).
+[`D-JL14`](../reference/tillr-judge-and-lifecycle.md#47-offered-commits-own-candidate-lanes-unlaunched-claims-and-named-hold-movers-d-jl14).
 
 *Scope:* **not lander-scoped.** This is the held-state half of
 [Section 11](#11-a-failure-is-diagnosed-not-waited-out): that section forbids waiting on time, this
@@ -500,7 +500,7 @@ of 2026-11-30 ([`D-VJR1`](../reference/tillr-verifier-judgment-across-rebase.md#
   1. *The gate only (chosen).* `Trunk.Squash` in [`trunk.go`](../../tools/tillr-land/land/trunk.go)
      already re-applies `base_sha..head_sha` onto a moved trunk after the gate (`landed_tree !=
      gated_tree`) with neither a second gate nor a second verifier
-     ([`D-JL28`](./tillr-judge-and-lifecycle.md#6-the-judge-is-a-step-in-the-flow)). Performing
+     ([`D-JL28`](../reference/tillr-judge-and-lifecycle.md#6-the-judge-is-a-step-in-the-flow)). Performing
      that same conflict-free three-way merge *before* the gate preserves the worker's authored
      change ([Section 2](#2-re-application-preserves-the-change-not-the-patch)) and is strictly
      stronger than post-gate `Trunk.Squash`, because the gate then checks compilation, types,
@@ -557,7 +557,7 @@ of 2026-11-30 ([`D-VJR1`](../reference/tillr-verifier-judgment-across-rebase.md#
   [Section 9](#9-fix-the-machinery-never-hand-carry-the-work). Under carry-over, clean loop rebases
   cause **zero** re-judgments regardless of trunk repair frequency, and genuine non-mirror merge
   conflicts routed to `conflictFix` (`-cfix`) remain bounded without a counter by `D-JL12` in
-  [`tillr-judge-and-lifecycle.md`](./tillr-judge-and-lifecycle.md#decision-ledger) (a second
+  [`tillr-judge-and-lifecycle.md`](../reference/tillr-judge-and-lifecycle.md#decision-ledger) (a second
   identical conflict restarts from trunk, and a further identical conflict parks for the operator).
 
 *Basis:* in the keeper session log of 2026-11-30, `pre-rebased <item> onto <tip> before gate`

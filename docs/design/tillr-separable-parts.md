@@ -13,7 +13,7 @@ next: "None for unheld consumer work — tasks s1 through s5 in tillr-separable-
 depends-on:
   - tillr-core-and-git-landing.md
   - ../reference/tillr-item-graphs.md
-  - tillr-judge-and-lifecycle.md
+  - ../reference/tillr-judge-and-lifecycle.md
   - tillr-idea-pipeline.md
 ---
 
@@ -65,7 +65,7 @@ this sits under, and its unbuilt units), [tillr-charter-kinds-moves-and-owner-ha
 [tillr-non-landing-workflow-gaps.md](../reference/tillr-non-landing-workflow-gaps.md) (non-landing `evaluator_slot`,
 skippable preconditions, `release-run` and plain-directory boundaries),
 [tillr-item-graphs.md](../reference/tillr-item-graphs.md) (graphs inside
-one item), [tillr-judge-and-lifecycle.md](./tillr-judge-and-lifecycle.md) (item states),
+one item), [tillr-judge-and-lifecycle.md](../reference/tillr-judge-and-lifecycle.md) (item states),
 [tillr-idea-pipeline.md](./tillr-idea-pipeline.md) (item kinds and child items),
 [board-utilities.md](../reference/board-utilities.md) (the process-and-record seam),
 [the vocabulary](./tillr-vocabulary.md) (which keeps this contract's lane names as aliases).
@@ -633,7 +633,7 @@ a person works the queue by hand, so a request that serves only unattended opera
    `blocked` with waiter `owner`, the `question-open` hold and `conflict-owner`. A node whose result
    is the owner's recorded answer is not built; the nearest parts are a human verdict under a
    grant, the decision ledger, and the owner-criterion hold in
-   [the lifecycle design](./tillr-judge-and-lifecycle.md).
+   [the lifecycle design](../reference/tillr-judge-and-lifecycle.md).
 2. **The concern behind the graph caps.** `D-IG4` gives one reason: runaway expansion, and the
    spend that follows it. Expansion is already finite another way, because a cycle among workflow
    files is refused. The guard proposed in its place is the graph's size shown before its first

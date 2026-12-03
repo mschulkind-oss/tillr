@@ -1,7 +1,7 @@
 ---
 title: "When a check run by the change gate fails on trunk content the candidate did not touch"
-status: in-review
-stage: DESIGN
+status: accepted
+stage: DECIDED
 updated: 2026-11-25
 tags:
   - tillr
@@ -17,7 +17,7 @@ depends-on:
   - landing-principles.md
   - ../reference/gate.md
   - ../reference/gate-check-rules.md
-  - tillr-judge-and-lifecycle.md
+  - ../reference/tillr-judge-and-lifecycle.md
   - tillr-graph-is-the-path.md
   - ../tillr/decision-provenance-review.md
 vantage:
@@ -26,7 +26,7 @@ vantage:
 
 # When a check run by the change gate fails on trunk content the candidate did not touch
 
-**Status:** Nothing here is built. In `tree_common.py`, `design_citation_findings` still checks `(root / candidate).is_file()` against the working tree (`rg -n 'is_file\(\)' tools/gate/checks/tree_common.py` matches that predicate); `selectHeavyDeclarations` in [`checks.go`](../../tools/tillr-gate/checks.go) and `heavyCheckDeclarations` in [`heavy_steps.go`](../../tools/tillr-drain/drain/heavy_steps.go) still select only `check.Scope == "tree" && check.Tier == "heavy"`; and `rg -n 'TILLR_REPLAY_PATHS|replay-change' tools` returns nothing. Decisions `D-CS1` through `D-CS5` in the [Decision Ledger](#decision-ledger) are designer's decisions from a filed operator request and may be overturned by the owner.
+**Status:** Nothing here is built. In `tree_common.py`, `design_citation_findings` still checks `(root / candidate).is_file()` against the working tree (`rg -n 'is_file\(\)' tools/gate/checks/tree_common.py` matches that predicate); `selectHeavyDeclarations` in [`checks.go`](../../tools/tillr-gate/checks.go) and `heavyCheckDeclarations` in [`heavy_steps.go`](../../tools/tillr-drain/internal/gatespans/heavy_steps.go) still select only `check.Scope == "tree" && check.Tier == "heavy"`; and `rg -n 'TILLR_REPLAY_PATHS|replay-change' tools` returns nothing. Decisions `D-CS1` through `D-CS5` in the [Decision Ledger](#decision-ledger) are designer's decisions from a filed operator request and may be overturned by the owner.
 
 > **In short.** On 2026-11-25 a consumer repository saw a design item land a `depends-on` citation to an untracked file, pass its own gate, and pass the trunk proof. Seven minutes later an unrelated documentation item failed `design-citations` on that untouched trunk line, reported `OBSTACLE: trunk` naming `design-citations`, and was bounced back twice (`$1.07` over three runs) with `"The run's trunk obstacle did not name only trunk check IDs: design-citations."` One cause is a plain defect in `tree_common.py` that reads the working-tree filesystem instead of Git's `HEAD` tree. Two structural gaps turned that slip into a queue trap: the after-merge trunk proof omits `tier: "fast"` whole-tree checks that every later change gate enforces across unchanged files, and the drain splits `OBSTACLE: trunk` between single-run `build` items and workflow or request items while lacking single-revision replay for `scope: "change"` declarations.
 
@@ -43,7 +43,7 @@ vantage:
 
 **Awaits your review:** five designer's decisions (`D-CS1` through `D-CS5`) in the [Decision Ledger](#decision-ledger), any of which the owner may overturn; no open question blocks engineering detail.
 
-**Reads with:** [Landing principles](./landing-principles.md) ([§1](./landing-principles.md#1-a-refusal-must-be-a-verdict), [§3](./landing-principles.md#3-gate-what-will-be-the-tip-once), [§4](./landing-principles.md#4-every-outcome-is-state-changing), [§11](./landing-principles.md#11-a-failure-is-diagnosed-not-waited-out), [§13](./landing-principles.md#13-a-held-state-names-a-mover-that-can-still-act), [§16](./landing-principles.md#16-what-the-operator-can-settle-is-settled-inside-tillr)), [the gate reference](../reference/gate.md), [gate check rules](../reference/gate-check-rules.md), [the judge and lifecycle design](./tillr-judge-and-lifecycle.md), [the roadmap](../tillr/roadmap.md#3-a-gate-that-names-what-failed), and [the decision provenance review](../tillr/decision-provenance-review.md#6-how-this-stops-happening).
+**Reads with:** [Landing principles](./landing-principles.md) ([§1](./landing-principles.md#1-a-refusal-must-be-a-verdict), [§3](./landing-principles.md#3-gate-what-will-be-the-tip-once), [§4](./landing-principles.md#4-every-outcome-is-state-changing), [§11](./landing-principles.md#11-a-failure-is-diagnosed-not-waited-out), [§13](./landing-principles.md#13-a-held-state-names-a-mover-that-can-still-act), [§16](./landing-principles.md#16-what-the-operator-can-settle-is-settled-inside-tillr)), [the gate reference](../reference/gate.md), [gate check rules](../reference/gate-check-rules.md), [the judge and lifecycle design](../reference/tillr-judge-and-lifecycle.md), [the roadmap](../tillr/roadmap.md#3-a-gate-that-names-what-failed), and [the decision provenance review](../tillr/decision-provenance-review.md#6-how-this-stops-happening).
 
 ---
 
@@ -97,7 +97,7 @@ Across the 39 JSON declarations in [`tools/gate/checks/`](../../tools/gate/check
 | Caller | Selector in code | Declarations selected in `tools/gate/checks/` | Evaluates unchanged trunk lines? |
 | :--- | :--- | :--- | :--- |
 | **Candidate change gate** (`change-gate.py` -> `tillr-gate checks --fast-tree --scope-to-change` in [`checks.go`](../../tools/tillr-gate/checks.go)) | `check.Scope == "change" \|\| *fastTree && check.Scope == "tree" && check.Tier == "fast"`, filtered by `readsChanged` | **8 `scope: "change"` checks:** `citations`, `commit-identity`, `documents`, `elapsed-time`, `file-size`, `gate-budget`, `go-affected`, `workflows`.<br>**5 `scope: "tree", tier: "fast"` checks** (sum `4,700 ms`): `design-citations` (`reads: ["."]`), `pack-sync` (`reads: ["."]`), `scratch` (`reads: ["."]`), `format` (`reads: [".justfile", "tools/", ...]`), `go-build` (`reads: ["tools/tillr/", ...]`). | **Yes.** `design-citations`, `pack-sync`, and `scratch` match every diff (`reads: ["."]`) and scan the whole tree; `format` and `go-build` scan whole subtrees; `documents`, `elapsed-time`, `gate-budget`, `workflows`, and `go-affected` read whole touched files, sibling declarations, or selected Go packages; and a consumer check mis-declared `scope: "change"` can scan the whole tree. |
-| **After-merge trunk proof** (`heavyCheckDeclarations` in [`heavy_steps.go`](../../tools/tillr-drain/drain/heavy_steps.go) and `selectHeavyDeclarations` in [`checks.go`](../../tools/tillr-gate/checks.go)) | `check.Scope == "tree" && check.Tier == "heavy"` (plus `RollingProgram`, which `DefaultRollingProgram` in [`trunk.go`](../../tools/tillr-drain/drain/trunk.go) sets to `""`) | **26 `scope: "tree", tier: "heavy"` checks:** Go module suites (`go-test-*`), adapter and script suites (`change-checks-test`, `tree-checks-test`, `tillr-docs`, `pack-sync-test`, `format-test`, etc.).<br>**0 `scope: "tree", tier: "fast"` checks.**<br>**0 `scope: "change"` checks.** | Only for invariants duplicated by a heavy test (`go-build` via `go-test-*`, `pack-sync` via `pack-sync-test`). Neither `design-citations` nor `scratch` nor `format` is run against the live tree by any heavy check (`tree-checks-test` and `format-test` test synthetic fixtures in temp directories). |
+| **After-merge trunk proof** (`heavyCheckDeclarations` in [`heavy_steps.go`](../../tools/tillr-drain/internal/gatespans/heavy_steps.go) and `selectHeavyDeclarations` in [`checks.go`](../../tools/tillr-gate/checks.go)) | `check.Scope == "tree" && check.Tier == "heavy"` (plus `RollingProgram`, which `DefaultRollingProgram` in [`trunk.go`](../../tools/tillr-drain/drain/trunk.go) sets to `""`) | **26 `scope: "tree", tier: "heavy"` checks:** Go module suites (`go-test-*`), adapter and script suites (`change-checks-test`, `tree-checks-test`, `tillr-docs`, `pack-sync-test`, `format-test`, etc.).<br>**0 `scope: "tree", tier: "fast"` checks.**<br>**0 `scope: "change"` checks.** | Only for invariants duplicated by a heavy test (`go-build` via `go-test-*`, `pack-sync` via `pack-sync-test`). Neither `design-citations` nor `scratch` nor `format` is run against the live tree by any heavy check (`tree-checks-test` and `format-test` test synthetic fixtures in temp directories). |
 
 ### 2.2 How the gap poisons `refs/tillr/green`
 
@@ -224,7 +224,7 @@ Each item below lands alone with its tests (and `just pack-sync` wherever `tools
    - **Depends on:** nothing.
 
 2. **Build item 2 (`D-CS1`): Include `scope: "tree", tier: "fast"` declarations in the trunk proof and support single-check tree execution in `tillr-gate checks`.**
-   - **Where:** [`tools/tillr-gate/checks.go`](../../tools/tillr-gate/checks.go) (and `tillr-gate` tests), [`tools/tillr-drain/drain/heavy_steps.go`](../../tools/tillr-drain/drain/heavy_steps.go) (and `heavy_steps_test.go`), `tools/tillr-loop/tillr-loop` (`revision_check`), [`docs/reference/gate.md`](../reference/gate.md), plus `just pack-sync`.
+   - **Where:** [`tools/tillr-gate/checks.go`](../../tools/tillr-gate/checks.go) (and `tillr-gate` tests), [`tools/tillr-drain/drain/heavy_steps.go`](../../tools/tillr-drain/internal/gatespans/heavy_steps.go) (and `heavy_steps_test.go`), `tools/tillr-loop/tillr-loop` (`revision_check`), [`docs/reference/gate.md`](../reference/gate.md), plus `just pack-sync`.
    - **Change:** Admit both `tier == "fast"` and `tier == "heavy"` `scope == "tree"` declarations in the trunk proof (`JudgeHeavy` / `tillr-gate checks`), reusing remembered passes from `<git-common-dir>/tillr-gate/results/` when `landed_tree == gated_tree`; allow `--only <id>` in `tillr-gate checks` for any `scope == "tree"` declaration (`fast` or `heavy`); and update `tillr-loop` (`replay` and `fixer-gate`) to call `tillr-gate checks` directly instead of `tools/gate/tree-check.py` so pack-installed consumer repositories need no unshipped script.
    - **Depends on:** nothing (independent of Item 1).
 

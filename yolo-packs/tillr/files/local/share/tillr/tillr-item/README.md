@@ -684,7 +684,7 @@ store is a usage error, not an empty queue. Run `tillr item list --help` for its
 ## Written judge verdicts
 
 `judge` is the shared intake for a judge's written verdict file, following
-[the judge output contract](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-judge-and-lifecycle.md#21-topology-relative-to-gate-and-land-d-jl1).
+[the judge output contract](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-judge-and-lifecycle.md#21-topology-relative-to-gate-and-land-d-jl1).
 It checks every stored criterion before recording any, then writes one `item.verdict`
 per criterion in a single transaction. It never moves the item's own state; the caller
 routes the outcome. A refused file changes no criterion and appends no verdict event.
@@ -755,7 +755,7 @@ An item directive can opt in with `judge="agent"`. Sync stores this as `judge_mo
 and show prints it (empty means no agent judge requested). Any other directive value,
 including an explicitly empty one, produces `invalid-judge`, naming its block.
 This request alone does not start a judge: dispatch and outcome routing are separate
-steps in [the judge build order](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-judge-and-lifecycle.md#8-build-order).
+steps in [the judge lifecycle invariants](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-judge-and-lifecycle.md#7-named-lifecycle-invariants).
 
 ## Hand-driven review comments
 

@@ -2,7 +2,7 @@
 title: "Count distinct conflict IDs in drain-repeated-item-conflicts so re-raising a conflict keeps the store truthful"
 author: "Agent"
 date: 2026-11-26
-status: in-review
+status: accepted
 stage: DECIDED
 stage-since: 2026-11-26
 tags: [tillr, watch, drain, conflict, retry, alert, design]
@@ -24,7 +24,7 @@ depends-on:
   - ../landing-principles.md#15-land-the-smallest-functional-change
 related:
   - ../escalation-ladder.md#13-decision-ledger
-  - ../tillr-judge-and-lifecycle.md#43-how-a-design-runs-ending-moves-its-conflict-d-jl9
+  - ../../reference/tillr-judge-and-lifecycle.md#43-how-a-design-runs-ending-moves-its-conflict-d-jl9
   - ./windowed-ack-reopen.md#D-TW-WAR1
 vantage:
   status-chip: true
@@ -46,7 +46,7 @@ vantage:
 
 **Needs your ruling:** None. Standing owner rulings [`R-TW-DR1`](./decision-record-files.md#R-TW-DR1), [`R-TW-DR2`](./decision-record-files.md#R-TW-DR2), [`OQ-TW2`](../tillr-watch.md#OQ-TW2), and [`D-TW73`](../tillr-watch.md#D-TW73) are preserved; [`D-TW-RIC1`](#D-TW-RIC1) comes from the 2026-11-25 filed request and the designer and may be overturned by the owner.
 
-**Reads with:** [`../tillr-watch.md`](../tillr-watch.md) (baseline rule [`D-TW51`](../tillr-watch.md#D-TW51) and `distinct_by` [`D-TW76`](../tillr-watch.md#D-TW76)), [`./decision-record-files.md`](./decision-record-files.md) (one-file-per-record rule), and [`../tillr-judge-and-lifecycle.md`](../tillr-judge-and-lifecycle.md#43-how-a-design-runs-ending-moves-its-conflict-d-jl9) (design conflict transitions).
+**Reads with:** [`../tillr-watch.md`](../tillr-watch.md) (baseline rule [`D-TW51`](../tillr-watch.md#D-TW51) and `distinct_by` [`D-TW76`](../tillr-watch.md#D-TW76)), [`./decision-record-files.md`](./decision-record-files.md) (one-file-per-record rule), and [`../../reference/tillr-judge-and-lifecycle.md`](../../reference/tillr-judge-and-lifecycle.md#43-how-a-design-runs-ending-moves-its-conflict-d-jl9) (design conflict transitions).
 
 ---
 

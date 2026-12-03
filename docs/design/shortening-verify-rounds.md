@@ -30,7 +30,7 @@ depends-on:
   - ../reference/tillr-verifier-judgment-across-rebase.md
   - tillr-item-split.md
   - tillr-mechanic-escalation.md
-  - tillr-judge-and-lifecycle.md
+  - ../reference/tillr-judge-and-lifecycle.md
 vantage:
   status-chip: true
 ---

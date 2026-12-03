@@ -612,7 +612,7 @@ func composeVerdict(ctx Ctx, dry bool, stdout io.Writer) ([]Step, error) {
 	if ctx.Verdict != "pass" && ctx.Verdict != "pass-inherited" {
 		return nil, &Refusal{
 			Code: ExitUsage,
-			Message: fmt.Sprintf("--verdict %q is refused: only pass or pass-inherited after a landing is allowed; a failed attempt must not freeze criteria. See docs/design/tillr-judge-and-lifecycle.md#prevent-a-failed-landing-from-freezing-the-items-criteria",
+			Message: fmt.Sprintf("--verdict %q is refused: only pass or pass-inherited after a landing is allowed; a failed attempt must not freeze criteria. See docs/reference/tillr-judge-and-lifecycle.md#prevent-a-failed-landing-from-freezing-the-items-criteria",
 				ctx.Verdict),
 		}
 	}

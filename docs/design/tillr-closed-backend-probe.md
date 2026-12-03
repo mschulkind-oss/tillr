@@ -9,7 +9,7 @@ depends-on:
   - landing-principles.md
   - operator-decisions-inside-tillr.md
   - ../reference/tillr-alert-triage-seat.md
-  - tillr-judge-and-lifecycle.md
+  - ../reference/tillr-judge-and-lifecycle.md
   - tillr-per-step-question-holds.md
   - tillr-watch.md
 vantage:
@@ -26,7 +26,7 @@ vantage:
 
 **Cost.** One minimal model turn per closing event, bounded backoff probes during transient outages, and one per change of the backend's inputs while closed. No worktree, no lane, and no tokens in normal operation.
 
-**Reads with:** [what the operator settled without the owner is settled inside tillr](./operator-decisions-inside-tillr.md), [the alert triage seat](../reference/tillr-alert-triage-seat.md), [a failure is diagnosed, not waited out](./tillr-judge-and-lifecycle.md#424-diagnosing-a-repeated-failure-the-unbuilt-mechanism), [the judge and lifecycle design](./tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27) and [the watch design](./tillr-watch.md).
+**Reads with:** [what the operator settled without the owner is settled inside tillr](./operator-decisions-inside-tillr.md), [the alert triage seat](../reference/tillr-alert-triage-seat.md), [a failure is diagnosed, not waited out](./tillr-failure-diagnosis.md), [the judge and lifecycle design](../reference/tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27) and [the watch design](./tillr-watch.md).
 
 **Words.** [The vocabulary](./tillr-vocabulary.md#5-the-words) defines item, lane, seat and verdict. **The operating session** is the foreground agent session that watches the drain. Three terms are used with exact meanings here:
 
@@ -41,8 +41,8 @@ vantage:
 Five dated statements of the owner bind the design verbatim:
 
 1. **`R-BP1` (2026-11-21, [landing principle 16](./landing-principles.md#16-what-the-operator-can-settle-is-settled-inside-tillr)).** What the operating session can settle without the owner belongs inside tillr: *"I guess a working principle should be that if you ever feel that you as the whale could solve some problem, and it wouldn't need to be escalated to me, then that problem should escalate to... a similarly responsible agent, process, ticket, whatever, within Tiller, rather than popping up to you."*
-2. **`R-BP2` (2026-11-20, [judge and lifecycle §4.15](./tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)).** No fallback to another model or backend: *"why does Terra having some error mean that we automatically flip to Sol? I don't like that. I hate fallbacks. Fallbacks are almost always wrong. We need deliberate choices, not fallbacks. We need to fix what's wrong. We don't need to just randomly try something else."*
-3. **`R-BP3` (2026-11-20, [judge and lifecycle §4.15](./tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)).** An unavailable backend or judge raises a visible alarm and is fixed: *"What does it mean for a judge's model to be unavailable? We have never had that. If it's unavailable, you raise a giant alarm and we fix it."*
+2. **`R-BP2` (2026-11-20, [judge and lifecycle §4.15](../reference/tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)).** No fallback to another model or backend: *"why does Terra having some error mean that we automatically flip to Sol? I don't like that. I hate fallbacks. Fallbacks are almost always wrong. We need deliberate choices, not fallbacks. We need to fix what's wrong. We don't need to just randomly try something else."*
+3. **`R-BP3` (2026-11-20, [judge and lifecycle §4.15](../reference/tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)).** An unavailable backend or judge raises a visible alarm and is fixed: *"What does it mean for a judge's model to be unavailable? We have never had that. If it's unavailable, you raise a giant alarm and we fix it."*
 4. **`R-BP4` (2026-11-21, [`OQ-TW2`](./tillr-watch.md#OQ-TW2)).** The watcher and alert triage apply no remedies: *"Every single one of these sounds like a fallback to cover an issue. We don't cover issues. We use this to find the issues and fix them."*
 5. **`R-BP5` (2026-11-22, [`D-TW64`](./tillr-watch.md#68-alert-investigation-mandatory-outcomes-tracking-item-links-and-variable-scoped-silences-d-tw64-d-tw65)).** Every alert gets an investigation and a recorded action: *"There shouldn't be a know about and don't file. There also shouldn't be an alert that we don't know why it fired, so we need an investigation and action."*
 
@@ -51,7 +51,7 @@ Probing the same backend is neither a fallback nor a cooldown:
 - **No fallback.** No item, step or judge moves off its configured backend. The closed backend is the one probed. If it answers, held work resumes on it; if not, it stays closed on an alarm.
 - **Bounded backoff for transient outages; immediate escalation for non-transient faults ([`OQ-BP1`](#OQ-BP1)).** A closing run was a full worker session. A minimal prompt against the same adapter and model tests whether the backend can answer at all. Transient external blips (network errors, 5xx responses, brief rate limits) recover without any local file changing, so the loop probes on a bounded exponential backoff (for example 15 s → 60 s → 5 m, alerting if still closed after the initial window) and also re-probes whenever the inputs digest changes. Auth, quota, and unrepairable failures escalate immediately without waiting out backoff, and the back-to-back guard ([§5.2](#52-the-back-to-back-guard)) stops endless reopen loops.
 
-This amends [`D-JL24`](./tillr-judge-and-lifecycle.md#a-failed-run-holds-with-its-cause-d-jl24), which names the operator as the only mover of a closed backend.
+This amends [`D-JL24`](../reference/tillr-judge-and-lifecycle.md#a-failed-run-holds-with-its-cause-d-jl24), which names the operator as the only mover of a closed backend.
 
 ## 2. What exists today
 
@@ -110,7 +110,7 @@ A provider can answer a ten-token prompt while failing every real run. Without a
 ### 5.3 What never triggers an automatic probe
 
 1. A falsified closure (`falsified-by-repeat`), until the inputs digest changes or a manual probe runs.
-2. A quota window: a refusal with a stated reset is governed by [`D-JL26`](./tillr-judge-and-lifecycle.md#quota-exhaustion-is-not-an-exception-d-jl26).
+2. A quota window: a refusal with a stated reset is governed by [`D-JL26`](../reference/tillr-judge-and-lifecycle.md#quota-exhaustion-is-not-an-exception-d-jl26).
 3. An auth/credential/billing failure, which escalates directly to the owner rather than spinning on backoff.
 4. An unrelated landing, which leaves the inputs digest unchanged.
 
@@ -170,7 +170,7 @@ Every upward notice carries what its reader needs without searching logs: the cl
 | The probe hangs | The timeout ends it as a failed probe; other backends and store readers are not blocked |
 | The loop stops during a probe | No event is recorded, and the next start runs the one probe still owed |
 | Policy is reloaded while the backend is closed | The inputs digest changes and one input-change probe runs |
-| The review seat's backend closes | Reopening the backend clears both its alarm and the judge-unavailable alarm derived from it, with the candidate's lane intact ([`D-JL27`](./tillr-judge-and-lifecycle.md#the-lane-release-for-judge-waits-is-dropped-d-jl27)) |
+| The review seat's backend closes | Reopening the backend clears both its alarm and the judge-unavailable alarm derived from it, with the candidate's lane intact ([`D-JL27`](../reference/tillr-judge-and-lifecycle.md#the-lane-release-for-judge-waits-is-dropped-d-jl27)) |
 | A credential is refreshed with no file changed | The digest never includes secret values, so nothing fires; the manual command tests and reopens the backend |
 
 ## 10. The build, in slices that each land alone

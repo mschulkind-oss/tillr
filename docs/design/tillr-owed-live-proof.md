@@ -16,7 +16,7 @@ summary: "Adds a fifth criterion claim class (live-run) that lets an item land o
 next: "Build remaining Tasks lp3 through lp7 in tillr-owed-live-proof-plan.md (lp1 built in 95833c6a, lp2 built in 90a3e2c8; OQ-LP1 through OQ-LP3 settled as Option A designer's decisions on 2026-12-02; zero open-question waits)."
 depends-on:
   - landing-principles.md
-  - tillr-judge-and-lifecycle.md
+  - ../reference/tillr-judge-and-lifecycle.md
   - tillr-per-step-question-holds.md
   - tillr-hosted-ci-watch.md
   - ../reference/authority-not-approval.md

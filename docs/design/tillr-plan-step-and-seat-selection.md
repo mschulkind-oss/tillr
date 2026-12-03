@@ -16,7 +16,7 @@ depends-on:
   - tillr-planning-node-model-tiering.md
   - escalation-ladder.md
   - ../reference/tillr-item-graphs.md
-  - tillr-judge-and-lifecycle.md
+  - ../reference/tillr-judge-and-lifecycle.md
   - tillr-design-to-planning-transition.md
   - ../reference/tillr-shared-path-serialization.md
   - tillr-seat-profiles.md

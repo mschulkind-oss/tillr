@@ -913,7 +913,7 @@ func TestVerdictFlowAndBuildNames(t *testing.T) {
 	}
 	f.clearLog()
 	code, _, stderr = f.runAdapter("verdict", "--verdict", "fail")
-	if code != ExitUsage || !strings.Contains(stderr, "docs/design/tillr-judge-and-lifecycle.md#prevent-a-failed-landing-from-freezing-the-items-criteria") || len(f.calls()) != 0 {
+	if code != ExitUsage || !strings.Contains(stderr, "docs/reference/tillr-judge-and-lifecycle.md#prevent-a-failed-landing-from-freezing-the-items-criteria") || len(f.calls()) != 0 {
 		t.Fatalf("verdict fail got %d stderr=%s calls=%v", code, stderr, f.calls())
 	}
 	if rem, _ := filepath.Glob(filepath.Join(f.runDir, "item.verdict.*.json")); len(rem) != 0 {

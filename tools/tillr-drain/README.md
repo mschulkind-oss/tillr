@@ -766,7 +766,7 @@ again. A claim without that evidence stays protected.
 
 A single-worker build run has two endings: its commit, or `RESULT: blocked` with a line
 `OBSTACLE: <kind>` and that kind's fields
-([the design](../../docs/design/tillr-judge-and-lifecycle.md#45-what-a-worker-may-end-with-d-jl11)).
+([the reference](../../docs/reference/tillr-judge-and-lifecycle.md#45-what-a-worker-may-end-with-d-jl11)).
 An **obstacle** is one of seven named reasons:
 
 | Kind and fields | Route |
@@ -796,7 +796,7 @@ the checks, and `tooling` and `seat` hold for the operator. `tillr drain why` re
 ### A refused run goes back to its worker
 
 A worker run's failure is not counted and does not park its item
-([the design](../../docs/design/tillr-judge-and-lifecycle.md#44-how-a-worker-runs-ending-moves-its-item-d-jl10)).
+([the reference](../../docs/reference/tillr-judge-and-lifecycle.md#44-how-a-worker-runs-ending-moves-its-item-d-jl10)).
 When the gate refuses a candidate, a run ends with no commit, a candidate escapes its
 fence, a landing is refused, a squash conflicts, or a landing is reverted, the item returns
 to its worker with evidence, dispatched as `returned-with-evidence`. The evidence is the
@@ -882,7 +882,7 @@ conflicts into document questions, prints each conversion or skipped report, and
 
 A raised conflict gets one design-seat dispatch, and the claim marks the conflict
 `awaiting` that run. Every ending moves the conflict and none is counted
-([the design, Section 4.3](../../docs/design/tillr-judge-and-lifecycle.md#43-how-a-design-runs-ending-moves-its-conflict-d-jl9)):
+([the reference, Section 4.3](../../docs/reference/tillr-judge-and-lifecycle.md#43-how-a-design-runs-ending-moves-its-conflict-d-jl9)):
 
 | Ending | Route |
 | :--- | :--- |

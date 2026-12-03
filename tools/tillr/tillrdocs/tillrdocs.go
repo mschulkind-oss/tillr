@@ -333,13 +333,13 @@ func CheckWorkerRefusalSessionDocumented(root string) (string, error) {
 			return "", fmt.Errorf("worker refusal continuation omits %q", phrase)
 		}
 	}
-	design, err := textOf(root, filepath.Join(root, "docs/design/tillr-judge-and-lifecycle.md"))
+	design, err := textOf(root, filepath.Join(root, "docs/reference/tillr-judge-and-lifecycle.md"))
 	if err != nil {
 		return "", err
 	}
 	tparts := strings.SplitN(design, "### 4.4 How a Worker Run's Ending", 2)
 	if len(tparts) < 2 {
-		return "", fmt.Errorf("docs/design/tillr-judge-and-lifecycle.md omits 4.4 table")
+		return "", fmt.Errorf("docs/reference/tillr-judge-and-lifecycle.md omits 4.4 table")
 	}
 	var ending string
 	for _, line := range splitLines(tparts[1]) {

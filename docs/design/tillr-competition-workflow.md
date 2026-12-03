@@ -11,7 +11,7 @@ depends-on:
   - ../reference/observatory-redesign.md
   - ../reference/observatory-actions.md
   - tillr-graph-is-the-path.md
-  - tillr-judge-and-lifecycle.md
+  - ../reference/tillr-judge-and-lifecycle.md
   - tillr-per-step-question-holds.md
   - model-benchmarks-from-drain-records.md
   - tillr-ended-item-saves.md
@@ -38,7 +38,7 @@ vantage:
 
 **Awaits your review:** the designer's decisions [`D-CW1`](#D-CW1) to [`D-CW10`](#D-CW10) and pruned [`OQ-CW1`](#OQ-CW1), [`OQ-CW2`](#OQ-CW2), [`OQ-CW4`](#OQ-CW4), and [`OQ-CW6`](#OQ-CW6) in the [Decision Ledger](#decision-ledger).
 
-**Reads with:** [the item-graphs reference](../reference/tillr-item-graphs.md) (built workflow rules, `repeat`, `may_replace`, and `evaluator_slot`), [the graph design](./tillr-graph-is-the-path.md) (fog-of-war invariant and isolated parallel writers), [the judge and lifecycle design](./tillr-judge-and-lifecycle.md) (terminal criterion verdicts), [per-step question holds](./tillr-per-step-question-holds.md) (building question-independent foundation tasks while open-question tasks wait), [the Observatory reference](../reference/observatory-redesign.md) and [Observatory actions](../reference/observatory-actions.md) (read projections and `--write` child commands), [the Observatory mockup competition](./observatory-mockups/index.md) (the 2026-11-26 hand-run two-round HTML tournament), [model benchmarks from drain records](./model-benchmarks-from-drain-records.md) (scratch packets vs. tracked opening pages), and [saved ended-item refs](./tillr-ended-item-saves.md) (pre-hash file bounds and ref cleanup).
+**Reads with:** [the item-graphs reference](../reference/tillr-item-graphs.md) (built workflow rules, `repeat`, `may_replace`, and `evaluator_slot`), [the graph design](./tillr-graph-is-the-path.md) (fog-of-war invariant and isolated parallel writers), [the judge and lifecycle design](../reference/tillr-judge-and-lifecycle.md) (terminal criterion verdicts), [per-step question holds](./tillr-per-step-question-holds.md) (building question-independent foundation tasks while open-question tasks wait), [the Observatory reference](../reference/observatory-redesign.md) and [Observatory actions](../reference/observatory-actions.md) (read projections and `--write` child commands), [the Observatory mockup competition](./observatory-mockups/index.md) (the 2026-11-26 hand-run two-round HTML tournament), [model benchmarks from drain records](./model-benchmarks-from-drain-records.md) (scratch packets vs. tracked opening pages), and [saved ended-item refs](./tillr-ended-item-saves.md) (pre-hash file bounds and ref cleanup).
 
 **Words.** Alongside [the tillr item-graphs glossary](../reference/tillr-item-graphs.md#the-words), this document uses:
 
@@ -188,7 +188,7 @@ To prevent post-hoc criteria drift and model-brand favoritism (`D-CW4`, which th
 
 ### 4.2 Ratings recorded as store data (`D-CW5`)
 
-Lane processes never open `.tillr/state.db` ([judge and lifecycle §2.1](./tillr-judge-and-lifecycle.md#21-topology-relative-to-gate-and-land-d-jl1)). Instead, `judge-<r>` writes `outputs.ratings` (`"json"`):
+Lane processes never open `.tillr/state.db` ([judge and lifecycle §2.1](../reference/tillr-judge-and-lifecycle.md#21-topology-relative-to-gate-and-land-d-jl1)). Instead, `judge-<r>` writes `outputs.ratings` (`"json"`):
 
 ```json
 {
@@ -223,10 +223,10 @@ The comparative competition judge (`judge-<r>`) and the existing terminal verdic
 | Aspect | Competition judge (`judge-<r>`) | Verdict judge (`exit.evaluator_slot` / `CheckJudge`) |
 | :--- | :--- | :--- |
 | **Purpose** | Rates rival entries `1`–`5` stars on craft and brief fit so the best `K` advance and the owner sees ranked options. | Verifies whether the item's final candidate at `(evaluated_head, evaluated_tree)` satisfies every stored `item_criteria` row. |
-| **When & how often** | Once per round (`R` times per attempt), over unlanded per-node bundles before any commit is needed on the lane branch. | At most once per attempt (`workflow-evaluator-access`), as the root graph's final leaf immediately before gate and `Trunk.Squash` (`D-JL1` in [judge and lifecycle](./tillr-judge-and-lifecycle.md#decision-ledger)). |
-| **Output & store table** | `ratings` JSON (`1..5` integer `overall_stars`, criterion scores, rank, notes) → `competition_ratings` as soon as the round settles. | `eval.output` (`outcome: pass\|fail`, per-criterion `done`, `not-done`, `blocked`, `defective`) → `verdicts` *after* landing (`D-JL1` in [judge and lifecycle](./tillr-judge-and-lifecycle.md#decision-ledger)). |
+| **When & how often** | Once per round (`R` times per attempt), over unlanded per-node bundles before any commit is needed on the lane branch. | At most once per attempt (`workflow-evaluator-access`), as the root graph's final leaf immediately before gate and `Trunk.Squash` (`D-JL1` in [judge and lifecycle](../reference/tillr-judge-and-lifecycle.md#decision-ledger)). |
+| **Output & store table** | `ratings` JSON (`1..5` integer `overall_stars`, criterion scores, rank, notes) → `competition_ratings` as soon as the round settles. | `eval.output` (`outcome: pass\|fail`, per-criterion `done`, `not-done`, `blocked`, `defective`) → `verdicts` *after* landing (`D-JL1` in [judge and lifecycle](../reference/tillr-judge-and-lifecycle.md#decision-ledger)). |
 | **Meaning of a low rating** | A `1 ★` or `2 ★` entry is a **passed** run that is simply not selected in `compete-select`; it triggers no retry or item hold. | `not-done` refuses landing and returns findings for repair; `blocked` holds on the named mover; `defective` closes the item. |
-| **Criterion authority** | **None.** Never retires `item_criteria` or authorizes landing. | Retires `verification-only` (and authorized) `item_criteria` upon landing ([judge and lifecycle §2.2](./tillr-judge-and-lifecycle.md#22-when-generic-judging-survives--and-closing-the-mechanical-stamp-hole-d-jl2)). |
+| **Criterion authority** | **None.** Never retires `item_criteria` or authorizes landing. | Retires `verification-only` (and authorized) `item_criteria` upon landing ([judge and lifecycle §2.2](../reference/tillr-judge-and-lifecycle.md#22-when-generic-judging-survives--and-closing-the-mechanical-stamp-hole-d-jl2)). |
 | **How both compose** | Narrows `E` entries through `R` rounds into ranked finalists. | Checks at graph exit that all `R` rounds settled, store ratings exist, and any landed index or promoted winner passes repository rules (e.g., `vantage-check` and `scratch` checks). |
 
 ---
@@ -266,7 +266,7 @@ Under [`OQ-CW4`](#OQ-CW4) Option B (pruned in `650205b2` as a designer's decisio
 Under `D-CW7` and [OQ-CW3](#OQ-CW3):
 
 - **Default (`--between-rounds judge`, owner at the end only):** All `R` rounds run unattended. The judge rates Round 1, `compete-select` advances the top `K` into Round 2 variations, the judge rates Round 2, and the owner reviews the finished top `S` entries once. This matches [`R-OD1`](./operator-decisions-inside-tillr.md#1-the-ruling) and avoids stalling multi-round runs on routine elimination cuts.
-- **Opt-in (`--between-rounds owner`, owner picks between rounds):** After `judge-<r>` (`r < R`) records its `1–5 ★` ratings, `compete-select` places the item on a derived `owner` hold (`competition-pick`), **releasing the lane immediately** ([judge and lifecycle §4.6](./tillr-judge-and-lifecycle.md#46-a-held-item-never-occupies-a-lane-d-jl13)). The owner inspects the rated Round `r` entries in the Observatory and runs `tillr item compete-pick --item <id> --entries <e_a,e_b> [--guidance "..."]` (or submits the pick form in `tillr-view serve --write`, following `placeHandler` in [`tools/tillr-view/serveplace.go`](../../tools/tillr-view/serveplace.go)), which settles `round-(r+1)`'s `graph.proposal` and returns the item to `in-queue`.
+- **Opt-in (`--between-rounds owner`, owner picks between rounds):** After `judge-<r>` (`r < R`) records its `1–5 ★` ratings, `compete-select` places the item on a derived `owner` hold (`competition-pick`), **releasing the lane immediately** ([judge and lifecycle §4.6](../reference/tillr-judge-and-lifecycle.md#46-a-held-item-never-occupies-a-lane-d-jl13)). The owner inspects the rated Round `r` entries in the Observatory and runs `tillr item compete-pick --item <id> --entries <e_a,e_b> [--guidance "..."]` (or submits the pick form in `tillr-view serve --write`, following `placeHandler` in [`tools/tillr-view/serveplace.go`](../../tools/tillr-view/serveplace.go)), which settles `round-(r+1)`'s `graph.proposal` and returns the item to `in-queue`.
 
 ### 5.3 Presentation: Observatory gallery, landed index, or both (`D-CW7`)
 

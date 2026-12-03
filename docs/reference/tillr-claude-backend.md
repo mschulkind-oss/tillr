@@ -51,7 +51,7 @@ an argument it does not know, as every adapter does.
 
 **Reads with:** [the backend adapter reference](./tillr-muse-backend.md) (what a
 backend is and the report shape), [the convergence design](../design/tillr-convergence.md) (where
-models are named), [the judge and lifecycle design](../design/tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)
+models are named), [the judge and lifecycle design](./tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)
 (why a refused run waits on its own backend), and
 [the adapter's README](../../tools/tillr-run/backends/claude/README.md).
 
@@ -183,7 +183,7 @@ own; nothing is copied into a second place.
 
 A run the subscription refuses exits nonzero and writes no `RESULT:` footer. **The run waits
 for its own backend's window, and no other backend is tried**
-([`D-JL24` and `D-JL26`](../design/tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)).
+([`D-JL24` and `D-JL26`](./tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)).
 A seat names one backend, and moving a seat to another backend is a policy edit by a person.
 
 - **A run that did work continues in place.** For a single-worker item whose refusing run
@@ -262,6 +262,6 @@ Claude Code before a later probe succeeds.
 | :--- | :--- | :--- |
 | `D-CB1` | The adapter always passes `--strict-mcp-config` | Measured: connector servers triple the prompt and let a worker act outside the repository |
 | `D-CB2` | A backend row carries `harness_args`, passed unchanged after `--` | The policy holds data and the adapter holds spelling; one permission vocabulary across harnesses is not designed |
-| `D-CB3` | A seat names one backend and nothing walks a list; [`D-JL24`](../design/tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27) owns the rule | A failure is fixed, not routed around |
-| `D-CB4` | A run the subscription refuses waits for that backend's own window; [`D-JL26`](../design/tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27) owns the rule | Quota exhaustion is not an exception to `D-JL24` |
+| `D-CB3` | A seat names one backend and nothing walks a list; [`D-JL24`](./tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27) owns the rule | A failure is fixed, not routed around |
+| `D-CB4` | A run the subscription refuses waits for that backend's own window; [`D-JL26`](./tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27) owns the rule | Quota exhaustion is not an exception to `D-JL24` |
 | `D-CB5` | Cost on this backend is recorded as the harness's estimate | The harness reports list-price dollars; a subscription is not billed per run |

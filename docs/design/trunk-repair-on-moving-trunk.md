@@ -32,7 +32,7 @@ depends-on:
   - tillr-graph-is-the-path.md#7-what-stops-repetition
   - tillr-graph-is-the-path.md#82-proof-and-a-red-trunk
   - tillr-graph-is-the-path.md#decision-ledger
-  - tillr-judge-and-lifecycle.md
+  - ../reference/tillr-judge-and-lifecycle.md
   - ../reference/fast-gate-tillr-drain-options.md
   - ../reference/fast-gate-tillr-drain-options.md#OQ-DFG1
   - ../reference/trunk-proof-per-test-flaky-judgment.md

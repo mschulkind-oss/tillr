@@ -29,7 +29,7 @@ next: "dr1 (ee9aa561) and post-gate [review] scope, diff-review runner, return r
 
 **Needs your ruling:** None. Eleven designer's decisions (`D-DR3` through `D-DR13`, with `D-DR6` superseded) await review in the [Decision Ledger](#decision-ledger); one question in [Open Questions](#open-questions) ([`OQ-DR3`](#OQ-DR3)) is blocked until live reviews run.
 
-**Reads with:** [implementation plan](./tillr-diff-review-plan.md), [which reviewer reads which change](./tillr-review-rules.md), [the compliance officer](./tillr-design-document-check.md), [who made the decisions](../tillr/decision-provenance-review.md), [judge and lifecycle](./tillr-judge-and-lifecycle.md), [the graph design](./tillr-graph-is-the-path.md), [the landing call](./tillr-landing-call.md) and [planning](./tillr-planning-node-model-tiering.md).
+**Reads with:** [implementation plan](./tillr-diff-review-plan.md), [which reviewer reads which change](./tillr-review-rules.md), [the compliance officer](./tillr-design-document-check.md), [who made the decisions](../tillr/decision-provenance-review.md), [judge and lifecycle](../reference/tillr-judge-and-lifecycle.md), [the graph design](./tillr-graph-is-the-path.md), [the landing call](./tillr-landing-call.md) and [planning](./tillr-planning-node-model-tiering.md).
 
 ---
 
@@ -56,7 +56,7 @@ So:
 
 **What an ordinary item's path does without it.** The worker commits; the deny-list check reads which paths changed; structural checks read the item's own text; the gate runs programs; the lander squashes the change onto the trunk; and every criterion is marked done by a mechanical actor with the gate's verdict as its evidence. Nothing in that list reads the change for sense. An agent reads a candidate only when the item asks for a judge or its workflow names an evaluator.
 
-"Mechanical by default" is [`OQ-JL1`](./tillr-judge-and-lifecycle.md#decision-ledger), a designer's decision. The owner's requirement is what that row rejected.
+"Mechanical by default" is [`OQ-JL1`](../reference/tillr-judge-and-lifecycle.md#decision-ledger), a designer's decision. The owner's requirement is what that row rejected.
 
 ## 2. The words
 
@@ -85,7 +85,7 @@ The reviewer runs in the item's worktree, read-only, at the head the gate just p
 | **What the gate ran** | The list of checks that passed, so the reviewer does not run the tests again |
 | **Earlier reviews of this item** | Each earlier objection and what the worker answered, when this is not the first review |
 
-**What is withheld is the writer's memory.** The reviewer is never the worker's session, never a resume or a fork of it, and is not given its transcript. The store refuses a judge that shares a run or a session with the writer, and the judge step starts every review in a new session ([`OQ-JL2`](./tillr-judge-and-lifecycle.md#decision-ledger)). Which model wrote the change has no bearing on which reviews it ([Section 3.3](#33-the-review-seat)).
+**What is withheld is the writer's memory.** The reviewer is never the worker's session, never a resume or a fork of it, and is not given its transcript. The store refuses a judge that shares a run or a session with the writer, and the judge step starts every review in a new session ([`OQ-JL2`](../reference/tillr-judge-and-lifecycle.md#decision-ledger)). Which model wrote the change has no bearing on which reviews it ([Section 3.3](#33-the-review-seat)).
 
 **Read-only is checked, not enforced:** after the review the loop compares the worktree with the head it started from, and a reviewer that changed anything has its changes saved and removed and its verdict discarded ([the judge step](../../tools/tillr-drain/drain/judge.go)).
 
@@ -325,7 +325,7 @@ There is no spend target ([`OQ-GP3`](./tillr-graph-is-the-path.md#decision-ledge
 - **Landings tillr does not make.** A commit put on the trunk by hand is outside the loop.
 - **What the gate runs,** and what may land while the trunk is red.
 - **Enforcing read-only.** It stays a check after the fact.
-- **Who may judge a class.** The proposal does not widen the [workflow rulebook](./tillr-judge-and-lifecycle.md#rulebook-and-its-enforcement) or let agents judge `owner-only` criteria.
+- **Who may judge a class.** The proposal does not widen the [workflow rulebook](../reference/tillr-judge-and-lifecycle.md#rulebook-and-its-enforcement) or let agents judge `owner-only` criteria.
 
 ## 11. Build order
 
@@ -351,7 +351,7 @@ Steps 1 to 4 map to concrete build tasks `dr1` through `dr6` in [`tillr-diff-rev
 
 These land with the build once the owner reviews the `D-DR` rows.
 
-- **[Judge and lifecycle](./tillr-judge-and-lifecycle.md):** [`OQ-JL1`](./tillr-judge-and-lifecycle.md#decision-ledger) is overturned for code landings, and mechanical retirement stays for documents-only landings; `D-JL1` puts the judge after the gate; [`D-JL2`](./tillr-judge-and-lifecycle.md#22-when-generic-judging-survives--and-closing-the-mechanical-stamp-hole-d-jl2) makes review the default for code landings; `D-JL8` no longer decides whether a code landing is reviewed; the judge's `not-done`, `defective` and unreadable outcomes take the routes of [Section 5](#5-the-three-outcomes).
+- **[Judge and lifecycle](../reference/tillr-judge-and-lifecycle.md):** [`OQ-JL1`](../reference/tillr-judge-and-lifecycle.md#decision-ledger) is overturned for code landings, and mechanical retirement stays for documents-only landings; `D-JL1` puts the judge after the gate; [`D-JL2`](../reference/tillr-judge-and-lifecycle.md#22-when-generic-judging-survives--and-closing-the-mechanical-stamp-hole-d-jl2) makes review the default for code landings; `D-JL8` no longer decides whether a code landing is reviewed; the judge's `not-done`, `defective` and unreadable outcomes take the routes of [Section 5](#5-the-three-outcomes).
 - **[The graph design](./tillr-graph-is-the-path.md):** [the starting rule table](./tillr-graph-is-the-path.md#53-the-starting-rule-table) adds a judge node after a passed gate run for a code landing; [the node kinds](./tillr-graph-is-the-path.md#31-node-kinds) give the judge a cannot-judge ending; [what stops repetition](./tillr-graph-is-the-path.md#7-what-stops-repetition) adds each finding's category and path to the judge's evidence key.
 - **[Planning](./tillr-planning-node-model-tiering.md):** the verify node is the landing review with that workflow's extra instruction, runs after the gate, and returns to the writer's session.
 - **`config/tillr/workflows/planned-build@v1.json`:** its `verify` stage's text. No other workflow file changes, because the loop adds the review.

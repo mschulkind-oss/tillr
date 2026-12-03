@@ -12,7 +12,7 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// D-JL12 (docs/design/tillr-judge-and-lifecycle.md, row 1a): the second identical squash
+// D-JL12 (docs/reference/tillr-judge-and-lifecycle.md, row 1a): the second identical squash
 // conflict of a retry cycle discards the candidate and returns the item so the planner
 // starts a fresh attempt of its workflow from the first stage, on the current trunk. Only
 // when that fresh attempt conflicts at landing does the item park for the operator. A

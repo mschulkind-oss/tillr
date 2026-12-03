@@ -4,7 +4,7 @@ import "regexp"
 
 var ownerCriterion = regexp.MustCompile(`(?i)^owner decision recorded\b`)
 
-// checkClaimMove enforces the authority order from tillr-judge-and-lifecycle.md:
+// checkClaimMove enforces the authority order from docs/reference/tillr-judge-and-lifecycle.md:
 // triage and direction are incomparable; only the owner may supersede either.
 func checkClaimMove(itemID string, held, next criterion) error {
 	if held.ClaimClass == next.ClaimClass || held.ClaimClass == ClaimVerification ||

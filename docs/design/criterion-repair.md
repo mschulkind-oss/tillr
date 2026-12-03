@@ -4,7 +4,7 @@ status: accepted
 stage: DECIDED
 next: "Plan and build the criterion supersession record, its judge and item-page display, and the route that sends a defective close to the design seat. No question is open."
 depends-on:
-  - tillr-judge-and-lifecycle.md
+  - ../reference/tillr-judge-and-lifecycle.md
 tags: [tillr, criterion, judge, design]
 summary: "Once a verdict is recorded against a criterion its text is frozen, so a criterion that was wrong when written, or true and later stale, cannot be corrected, and the only exit, a defective verdict, closes the item. The repair is a criterion supersession: an append-only record written by the design seat that replaces the whole text, keeps the replaced text and the reason in front of the judge, and refuses a verdict written against the old text. No question is open, and nothing of criterion supersession is built."
 vantage:
@@ -27,7 +27,7 @@ vantage:
 
 **Needs your ruling:** None.
 
-**Reads with:** [the judge and lifecycle design](./tillr-judge-and-lifecycle.md) (the verdicts, the judge step and the close and reopen commands this builds on), and [planning and model tiering](./tillr-planning-node-model-tiering.md), whose rule that a planner never edits what it is held to matches [OQ-CR7](#OQ-CR7)'s ruling that the design seat supersedes a frozen criterion.
+**Reads with:** [the judge and lifecycle design](../reference/tillr-judge-and-lifecycle.md) (the verdicts, the judge step and the close and reopen commands this builds on), and [planning and model tiering](./tillr-planning-node-model-tiering.md), whose rule that a planner never edits what it is held to matches [OQ-CR7](#OQ-CR7)'s ruling that the design seat supersedes a frozen criterion.
 
 **Words.** [The vocabulary](./tillr-vocabulary.md#5-the-words) defines item, criterion, criterion verdict and judge. Three more are used here:
 
@@ -48,7 +48,7 @@ The judge applies the criterion, so a writer free to rewrite the criterion after
 | **Hardening only.** A criterion's claim class may move toward `owner-only` and never back | A criterion being reclassified so that a weaker actor may retire it |
 | **A verdict names the text it judged.** Every entry a judge writes carries a hash of the criterion's text, and the intake refuses one that does not match the stored text | A verdict computed against one text being recorded against another |
 
-An attempt that did not land writes no verdict ([the judge design, section 4.1](./tillr-judge-and-lifecycle.md#41-attempt-outcomes-are-not-criterion-verdicts-d-jl5)), so the freeze begins only at a real grading: `done` after a landing, or `defective`.
+An attempt that did not land writes no verdict ([the judge design, section 4.1](../reference/tillr-judge-and-lifecycle.md#41-attempt-outcomes-are-not-criterion-verdicts-d-jl5)), so the freeze begins only at a real grading: `done` after a landing, or `defective`.
 
 ## 2. What tillr can do about a criterion today
 

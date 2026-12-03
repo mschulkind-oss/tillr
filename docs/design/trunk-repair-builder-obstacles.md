@@ -14,7 +14,7 @@ summary: "Defines the builder obstacle contract for trunk-repair tasks: which ob
 next: "Build Tasks trb1 through trb5 in trunk-repair-builder-obstacles-plan.md (no open-question wait; trb6 cancelled under OQ-TRB2 Option A)."
 depends-on:
   - landing-principles.md
-  - tillr-judge-and-lifecycle.md
+  - ../reference/tillr-judge-and-lifecycle.md
   - ../reference/tillr-conflict-answer-check.md
   - ../reference/tillr-shared-path-serialization.md
   - tillr-review-rules.md

@@ -242,7 +242,7 @@ Third by rule 2: each of these is a place where a red check costs more than the 
     on the trunk, built in shadow first. It has no design document; the gate it would change is
     described in [the gate reference](../reference/gate.md).
 
-16. [A failure is diagnosed, not waited out](../design/tillr-judge-and-lifecycle.md#424-diagnosing-a-repeated-failure-the-unbuilt-mechanism): a
+16. [A failure is diagnosed, not waited out](../design/tillr-failure-diagnosis.md): a
     failure is fingerprinted from its own text, and a deterministic one blocks its items on one
     diagnosis ticket. After landing velocity because it reads that tier's results.
 
@@ -360,8 +360,10 @@ person who did not need to be asked.
     each path that runs because the intended one failed is removed with a loud failure, or kept
     on the owner's acceptance. Behind its eight questions.
 
-35. [The judge and the item lifecycle](../design/tillr-judge-and-lifecycle.md): remove the
-    automatic move of a failed run to another model, and build the `delivery` obstacle.
+35. [The judge and the item lifecycle](../reference/tillr-judge-and-lifecycle.md): built and
+    graduated to reference (automatic escalation on tested `seat` obstacles removed in `3ec96100`
+    under [`OQ-JL5`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5); `delivery` obstacle built
+    in `0b93367d` and `9725b59f`).
 
 36. [The escalation ladder](../design/escalation-ladder.md): a worker whose plan disagrees with
     the tree records the conflict and it is routed to a seat with authority to answer.

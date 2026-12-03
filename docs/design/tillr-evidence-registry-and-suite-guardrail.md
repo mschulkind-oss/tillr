@@ -13,7 +13,7 @@ related:
   - ./session-recording.md
   - ./tillr-plan-step-and-seat-selection.md
   - ./tillr-diff-review.md
-  - ./tillr-judge-and-lifecycle.md
+  - ../reference/tillr-judge-and-lifecycle.md
   - ./tillr-per-step-question-holds.md
   - ../reference/trunk-proof-per-test-flaky-judgment.md
 vantage:
@@ -173,7 +173,7 @@ A worker handed a failure runs its single-case command and it passes. The entry 
 
 1. Read the recorded assertion and log, then probe the named case with repetition or the race detector, or beside its siblings in a small package. No whole-module run.
 2. If the unmodified base cannot fail that way, stop and report a trunk or tooling obstacle.
-3. The drain replays that one check on a clean checkout of the base. A pass there makes the fingerprint contradicted, which disables the check ([Section 4.2](#42-when-an-entry-is-contradicted-on-the-same-fingerprint-oq-er3)), and the hold is cleared or updated ([`D-JL16`](./tillr-judge-and-lifecycle.md#49-keeping-a-live-trunk-fixers-work-when-a-rerun-passes-d-jl16)).
+3. The drain replays that one check on a clean checkout of the base. A pass there makes the fingerprint contradicted, which disables the check ([Section 4.2](#42-when-an-entry-is-contradicted-on-the-same-fingerprint-oq-er3)), and the hold is cleared or updated ([`D-JL16`](../reference/tillr-judge-and-lifecycle.md#49-keeping-a-live-trunk-fixers-work-when-a-rerun-passes-d-jl16)).
 
 ---
 
@@ -266,7 +266,7 @@ tillr-shim (go): refused in lane worker (<lane>, <run>): whole-suite test run `g
 
 ### 7.4 The broad-change exception and how it is granted ([OQ-ER2](#OQ-ER2))
 
-Even on a cross-cutting change, most breakage is a compile or type error, which `go test -exec true ./...` catches in seconds, and a behavioral failure in a distant package is caught by the gate and returned to the same worker session without counting an attempt ([`D-JL10`](./tillr-judge-and-lifecycle.md#44-how-a-worker-runs-ending-moves-its-item-d-jl10)).
+Even on a cross-cutting change, most breakage is a compile or type error, which `go test -exec true ./...` catches in seconds, and a behavioral failure in a distant package is caught by the gate and returned to the same worker session without counting an attempt ([`D-JL10`](../reference/tillr-judge-and-lifecycle.md#44-how-a-worker-runs-ending-moves-its-item-d-jl10)).
 
 **An exception is never a flag or an environment variable the worker can set.** If the refusal named one, workers would add it on the next call.
 

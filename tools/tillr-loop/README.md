@@ -128,7 +128,7 @@ A red gate, a refused fence, or a landing that did not take records a run-level
 `drain.refusal`, not an `item.verdict`. Criteria are unchanged and unjudged text stays
 editable. An ordinary refused landing is held as `land-refused`, while a squash conflict
 gets a conflict-fix run and, when that is exhausted, the `conflict-exhausted` hold.
-Recorded `not-done` criteria remain unchanged. See [the landing refusal contract](../../docs/design/tillr-judge-and-lifecycle.md#prevent-a-failed-landing-from-freezing-the-items-criteria).
+Recorded `not-done` criteria remain unchanged. See [the landing refusal contract](../../docs/reference/tillr-judge-and-lifecycle.md#prevent-a-failed-landing-from-freezing-the-items-criteria).
 
 The loop appends the candidate to whatever program string it is given — one flag per
 field, `--item --lane --run --worktree --base --head --root` — and then the flags each

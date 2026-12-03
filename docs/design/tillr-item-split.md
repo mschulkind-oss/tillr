@@ -8,7 +8,7 @@ summary: "A change too big to land whole is broken up so the accepted parts land
 next: "Build the remaining slices of Section 14 (S11 remains advisory under OQ-SP2 until test-level refusal records settle a measured trigger)."
 depends-on:
   - landing-principles.md
-  - tillr-judge-and-lifecycle.md
+  - ../reference/tillr-judge-and-lifecycle.md
   - ../reference/tillr-item-graphs.md
 vantage:
   status-chip: true
@@ -32,7 +32,7 @@ vantage:
 
 **Awaits your review:** the designer's decisions `D-SP1` to [`D-SP18`](#D-SP18) in the [Decision Ledger](#decision-ledger).
 
-**Reads with:** [landing principles](./landing-principles.md) (the rules a split must not break), [the judge and lifecycle design](./tillr-judge-and-lifecycle.md) (verdicts, and the rule that no count of attempts routes work) and [item graphs](../reference/tillr-item-graphs.md) (pieces inside one item, which a split does not replace).
+**Reads with:** [landing principles](./landing-principles.md) (the rules a split must not break), [the judge and lifecycle design](../reference/tillr-judge-and-lifecycle.md) (verdicts, and the rule that no count of attempts routes work) and [item graphs](../reference/tillr-item-graphs.md) (pieces inside one item, which a split does not replace).
 
 **Words.** [The vocabulary](./tillr-vocabulary.md#5-the-words) defines item, criterion, candidate, lane and verdict. These are coined in this document:
 
@@ -69,7 +69,7 @@ Asked whether part of a change may land while a named case of the request is sti
 
 The first statement leaves open which seats say "split" and when, what the threshold is, and whether a split is several landings of one item or something else. Those are settled below as the designer's decisions.
 
-A third ruling bounds the thresholds (`R-SP2`, 2026-11-23): the owner objected to a size limit whose origin nobody could state, "we have random thresholds again breaking things?" His standing rule is that no arbitrary time limit, retry count or attempt limit routes or stops work ([`D-JL10`](./tillr-judge-and-lifecycle.md#44-how-a-worker-runs-ending-moves-its-item-d-jl10)). Applied here (`D-SP15`): **a signal acts on routing only once its trigger is measured from the store; until then it is shown, never acted on.**
+A third ruling bounds the thresholds (`R-SP2`, 2026-11-23): the owner objected to a size limit whose origin nobody could state, "we have random thresholds again breaking things?" His standing rule is that no arbitrary time limit, retry count or attempt limit routes or stops work ([`D-JL10`](../reference/tillr-judge-and-lifecycle.md#44-how-a-worker-runs-ending-moves-its-item-d-jl10)). Applied here (`D-SP15`): **a signal acts on routing only once its trigger is measured from the store; until then it is shown, never acted on.**
 
 ## 2. The case, measured
 
@@ -435,7 +435,7 @@ The other shape, "multiple judged landings out of one item", is rejected for thr
 
 ### 10.5 No count of attempts stops work
 
-No count of worker endings determines routing ([`D-JL10`](./tillr-judge-and-lifecycle.md#44-how-a-worker-runs-ending-moves-its-item-d-jl10)), and the attempt number and refusal tallies only describe history ([`D-JL21`](./tillr-judge-and-lifecycle.md#413-what-the-attempt-number-and-refusal-counts-tell-the-operator-d-jl21)). The question the owner asks of repeated refusals is "Are the refusals changing?"
+No count of worker endings determines routing ([`D-JL10`](../reference/tillr-judge-and-lifecycle.md#44-how-a-worker-runs-ending-moves-its-item-d-jl10)), and the attempt number and refusal tallies only describe history ([`D-JL21`](../reference/tillr-judge-and-lifecycle.md#413-what-the-attempt-number-and-refusal-counts-tell-the-operator-d-jl21)). The question the owner asks of repeated refusals is "Are the refusals changing?"
 
 The split signals follow both rules. None reads a tally of attempts, refusals or elapsed time, and none acts on an unmeasured threshold. `S1` measures candidate size against a 95th-percentile threshold read from the store. `S2` compares the evidence of two consecutive verdicts, and `S11` compares the failing check-and-test sets of two consecutive gate refusals in the same landing cycle — never whether the refusal is the second or the fifteenth — answering the owner's question at both the verifier and the gate on the item page while staying advisory until store history settles a cut-off ([`OQ-SP2`](#OQ-SP2)). And a split is the opposite of a stop: the work continues in a different shape, with no hold on the owner and no limit on how often a part may be repaired.
 

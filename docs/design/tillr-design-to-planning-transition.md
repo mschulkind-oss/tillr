@@ -19,7 +19,7 @@ depends-on:
   - ../reference/tillr-conflict-answer-check.md
   - ../reference/tillr-shared-path-serialization.md
   - ../reference/gate.md
-  - tillr-judge-and-lifecycle.md
+  - ../reference/tillr-judge-and-lifecycle.md
   - tillr-plan-step-and-seat-selection.md
   - ../tillr/decision-provenance-review.md
 vantage:
@@ -64,7 +64,7 @@ a planning run per task.
 [owner review comments](./tillr-review-comments.md)
 (the comment track), [the conflict-answer check](../reference/tillr-conflict-answer-check.md),
 [shared-path serialization](../reference/tillr-shared-path-serialization.md),
-[judge and lifecycle](./tillr-judge-and-lifecycle.md),
+[judge and lifecycle](../reference/tillr-judge-and-lifecycle.md),
 [plan step and seat selection](./tillr-plan-step-and-seat-selection.md), and
 [the decision provenance review](../tillr/decision-provenance-review.md)
 ([OQ-PR8](../tillr/decision-provenance-review.md#OQ-PR8),
@@ -133,7 +133,7 @@ Everything the words leave open is either a designer's decision below or one of
   [owner review comments](./tillr-review-comments.md)).
 - **A design run that commits nothing names the next actor** (2026-11-17 owner ruling in
   [`design_unanswered.go`](../../tools/tillr-drain/drain/design_unanswered.go), specified as
-  designer decision `D-JL9` in [judge and lifecycle](./tillr-judge-and-lifecycle.md)).
+  designer decision `D-JL9` in [judge and lifecycle](../reference/tillr-judge-and-lifecycle.md)).
 - **No planning node before every single-commit build**
   ([plan step and seat selection](./tillr-plan-step-and-seat-selection.md)): decomposing a
   multi-commit design into commits belongs at the boundary between `<topic>.md` and

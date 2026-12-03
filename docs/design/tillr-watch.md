@@ -11,7 +11,7 @@ next: "Build the shipped-versus-repository rule split in Section 10, agent watch
 related:
   - ./landing-principles.md
   - ../reference/run-wall-ruling.md
-  - ./tillr-judge-and-lifecycle.md
+  - ../reference/tillr-judge-and-lifecycle.md
   - ./tillr-state-machines.md
   - ./tillr-goal-monitor.md
   - ./tillr-live-drain-config.md
@@ -145,11 +145,11 @@ A rule may observe and tell. It may not stop a run, fail an item, remove a lane 
 impose a limit. Four rulings elsewhere say the same thing from their own side:
 
 - [Whether a run wall exists at all](../reference/run-wall-ruling.md#no-default-wall).
-- [Failure is diagnosed, not waited out](./tillr-judge-and-lifecycle.md#the-four-tests),
-  and its [restatement of admission](./tillr-judge-and-lifecycle.md#admission-after-a-failure).
+- [Failure is diagnosed, not waited out](./tillr-failure-diagnosis.md#the-four-tests),
+  and its [restatement of admission](./tillr-failure-diagnosis.md#admission-after-a-failure).
 - [Only verdicts charge](./landing-principles.md#5-only-verdicts-charge) and
   [a budget escalates, it does not loop](./landing-principles.md#6-a-budget-escalates-it-does-not-loop).
-- [How a worker run's ending moves its item](./tillr-judge-and-lifecycle.md#44-how-a-worker-runs-ending-moves-its-item-d-jl10).
+- [How a worker run's ending moves its item](../reference/tillr-judge-and-lifecycle.md#44-how-a-worker-runs-ending-moves-its-item-d-jl10).
 
 The linter enforces the boundary: a rule that names a remedy is refused with
 `watch-lint-forbidden-remedy` ([Section 7.2](#72-tillr-watch-lint-checking-a-workflows-whole-configuration-before-it-runs-d-tw10)).

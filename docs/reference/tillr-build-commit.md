@@ -41,7 +41,7 @@ and [preserved uncommitted work](../../tools/tillr-drain/README.md#earlier-uncom
 [`tools/tillr-run/README.md`](../../tools/tillr-run/README.md)
 ([pausing and continuation](../../tools/tillr-run/README.md#pausing-a-live-run)
 and [child environment](../../tools/tillr-run/README.md#child-environment)),
-[judge and lifecycle](../design/tillr-judge-and-lifecycle.md#44-how-a-worker-runs-ending-moves-its-item-d-jl10)
+[judge and lifecycle](./tillr-judge-and-lifecycle.md#44-how-a-worker-runs-ending-moves-its-item-d-jl10)
 (`D-JL10` uncounted worker endings and `ObstacleContract`),
 [the run wall ruling](./run-wall-ruling.md#why-its-this-way) (`D-RW3`
 same-attempt wall continuation), and
@@ -229,7 +229,7 @@ comma-separated fenced uncommitted paths, instructing the worker to preserve the
 work, finish applicable verification (waiting for any checks still running),
 make the one requested commit without bypassing failed checks or committing
 outside the fence, and appending `ObstacleContract`
-([`tools/tillr-drain/drain/obstacle.go`](../../tools/tillr-drain/drain/obstacle.go)).
+([`tools/tillr-drain/drain/obstacle.go`](../../tools/tillr-drain/internal/triage/obstacle.go)).
 
 `Loop.resumeAfterWall` delegates to `Loop.runContinuation`:
 
@@ -356,7 +356,7 @@ files behave; this table is the single place their literal values are stated.
 | :--- | :--- | :--- |
 | Resume claim event kind | `"run.resume"` | `ResumeKind` in [`tools/tillr-run/run/schema.go`](../../tools/tillr-run/run/schema.go) |
 | Pre-gate refusal event kind and no-commit step | `"drain.refusal"`, step `"no-op"` | `RefusalKind` in [`events.go`](../../tools/tillr-drain/drain/events.go), `RefusalNoOp` in [`refusal.go`](../../tools/tillr-drain/drain/refusal.go) |
-| Planner hold / return reason for no commit | `"candidate-no-op"` | `ReasonCandidateNoOp` in [`schema.go`](../../tools/tillr-drain/drain/schema.go) |
+| Planner hold / return reason for no commit | `"candidate-no-op"` | `ReasonCandidateNoOp` in [`schema.go`](../../tools/tillr-drain/internal/storelog/schema.go) |
 | Eligible seats | `""` (default build) and `"build"` | `Loop.settle` in [`tools/tillr-drain/drain/loop.go`](../../tools/tillr-drain/drain/loop.go) |
 | Staged lane files required to continue | `"brief.md"`, `"fence.txt"`, `"session-id"` (`0600` on rewrite) | `BriefFile`, `FenceFile` in [`stage.go`](../../tools/tillr-drain/drain/stage.go); `SessionIDFile` in [`exec.go`](../../tools/tillr-run/run/exec.go) |
 | Non-resumable adapter capability value | `"cannot-resume"` in adapter `pause-kind` | `PauseCannotResume` in [`tools/tillr-run/run/pause.go`](../../tools/tillr-run/run/pause.go) |
@@ -374,6 +374,6 @@ normative behavior above might otherwise undo.
 | Decision | Why it stays |
 | :--- | :--- |
 | Continue immediately in `Loop.settle` on the same attempt *(design decision, 2026-11-17; open to owner overturn)* | Brief wording alone cannot force a worker to commit before ending; a deferred pause state would add scheduling states for an exited process; keeping the decision in `tillr-drain` settlement rather than `tillr-run` reuses the write-boundary bracket and spend accounting while keeping read-only, design, and comment runs out of build recovery. |
-| Bound continuations by identical-repeat work evidence, never a count *(owner ruling, 2026-11-17; aligned with `D-JL10` in [judge and lifecycle](../design/tillr-judge-and-lifecycle.md#44-how-a-worker-runs-ending-moves-its-item-d-jl10))* | A fixed cap of one continuation discards real multi-step progress when a worker needs one turn to finish edits and another to fix a failing test before committing; stopping only when a segment leaves paths and bytes unchanged prevents infinite loops without arbitrary cutoffs. |
+| Bound continuations by identical-repeat work evidence, never a count *(owner ruling, 2026-11-17; aligned with `D-JL10` in [judge and lifecycle](./tillr-judge-and-lifecycle.md#44-how-a-worker-runs-ending-moves-its-item-d-jl10))* | A fixed cap of one continuation discards real multi-step progress when a worker needs one turn to finish edits and another to fix a failing test before committing; stopping only when a segment leaves paths and bytes unchanged prevents infinite loops without arbitrary cutoffs. |
 | Read durable `run.resume` claims (`continuationStarted`, `readPendingHistory`) in addition to `run.finish` | A continued process can be killed after claiming its lane lease and before writing `run.finish`, leaving the initial exit as the latest terminal record; folding `run.resume` keeps pending attempt state and refusal diagnostics accurate across crashes. |
 | Require a fenced path to continue, but list every uncommitted path on `no-op` refusal | Continuing for outside-fence-only edits would ask the worker to commit changes the fence check must reject, whereas omitting outside-fence paths from the `no-op` refusal detail would hide dirty worktree state from the returning worker and operator. |

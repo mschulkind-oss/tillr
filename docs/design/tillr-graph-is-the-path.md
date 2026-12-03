@@ -157,7 +157,7 @@ Every node ends with an explicit cause. The rules that apply to all kinds:
 2. **A process that ends by itself and states nothing has ended `missing-output`.** That is an event: the worker stopped without saying why. It returns to the same session with a message naming what is missing.
 3. **A process that was stopped has no ending.** That is an exception. The node resumes.
 4. **tillr's own checks at the end of a node can refuse it.** A dirty worktree or a missing commit is answered inside the `land` call and ends nothing. A write to protected state, or a missing or malformed declared output, ends the node `refused-by-check` with the check's output; so do the first two on an adapter with no tool. It returns to the same session.
-5. **An objection names its next actor.** One of: the design seat; the owner, with the anchor of the open question it wrote; another item, by id; the tooling, with evidence of the defect; a stronger seat, with what the worker tried and what it lacks. An objection that names none of these, or names the owner without a question, is `missing-output`. A worker's objections are the obstacle kinds of [`D-JL11`](./tillr-judge-and-lifecycle.md#45-what-a-worker-may-end-with-d-jl11). Its owner question reaches the owner through the design seat, which writes the question; the worker does not decide it.
+5. **An objection names its next actor.** One of: the design seat; the owner, with the anchor of the open question it wrote; another item, by id; the tooling, with evidence of the defect; a stronger seat, with what the worker tried and what it lacks. An objection that names none of these, or names the owner without a question, is `missing-output`. A worker's objections are the obstacle kinds of [`D-JL11`](../reference/tillr-judge-and-lifecycle.md#45-what-a-worker-may-end-with-d-jl11). Its owner question reaches the owner through the design seat, which writes the question; the worker does not decide it.
 6. **`backend-closed` is stated by the adapter** when the harness reports that the backend refuses work, with the reopening time when the backend gives one. It is never guessed from an exit code.
 
 ### 3.4 Assets and their reuse
@@ -690,7 +690,7 @@ The drain applies several of this design's rules as rules of its single-run path
 - **The waiting rule for a red trunk**, with no landing cap ([Section 8.2](#82-proof-and-a-red-trunk); [OQ-GP7](#OQ-GP7)).
 - **A gate that returns no verdict runs again** on the same commit, under a wait named `gate-no-verdict` whose mover is the loop.
 - **The proof after a merge judges every check**, and a fixer that is closed releases the items behind it once a proof passes its checks.
-- **A worker's run ends with a commit or a named obstacle** ([`D-JL11`](./tillr-judge-and-lifecycle.md#45-what-a-worker-may-end-with-d-jl11)).
+- **A worker's run ends with a commit or a named obstacle** ([`D-JL11`](../reference/tillr-judge-and-lifecycle.md#45-what-a-worker-may-end-with-d-jl11)).
 
 The drain is still a single-run path beside the graph executor: an item that names no workflow, and whose seat has no default, runs as one implicit worker.
 
@@ -731,7 +731,7 @@ Each of these is an amendment owed in the document that holds the row.
 | | `D-PT3`, `D-PT6` | Two rungs, one fix per rung and one re-plan are counts and are withdrawn. A stronger seat is named by a diagnosis |
 | | `D-PT7` | Kept as a scheduling choice: whether a resumed session is compacted |
 | [Designer sessions](../reference/tillr-designer-sessions.md#why-its-this-way) | `D-CD10` | "One automatic fallback" becomes row 18: each reason a session cannot resume is a stated fact |
-| [The judge and the lifecycle](./tillr-judge-and-lifecycle.md#return-a-design-runs-gate-refusal-to-its-own-session) | The gate refusal's return to its own session | Kept, and made the rule for every producer |
+| [The judge and the lifecycle](../reference/tillr-judge-and-lifecycle.md#return-a-design-runs-gate-refusal-to-its-own-session) | The gate refusal's return to its own session | Kept, and made the rule for every producer |
 | [The gate reference](../reference/gate.md#why-its-this-way) | `D-GR21`, a contradicted check is disabled | Kept; the attribution table of [Section 8.2](#82-proof-and-a-red-trunk) follows it |
 | | [OQ-GR1](../reference/gate.md#why-its-this-way), the red cap | Overturned by [OQ-GP7](#OQ-GP7) and replaced by the one waiting rule of [Section 8.2](#82-proof-and-a-red-trunk) |
 | | [OQ-GR2](../reference/gate.md#why-its-this-way), new work cut from the green pointer | Kept for new work by [`D-GR24`](../reference/gate.md#why-its-this-way): a new item starts from the green pointer once its blocker's landing is proved, and a trunk fixer starts from the tip. R8 states the same |

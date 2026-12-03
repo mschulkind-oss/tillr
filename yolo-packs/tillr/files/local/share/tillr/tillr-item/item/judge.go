@@ -39,7 +39,7 @@ type JudgeOptions struct {
 	EditRevision int
 }
 
-// JudgeOutput is the written verdict file defined by tillr-judge-and-lifecycle.md
+// JudgeOutput is the written verdict file defined by docs/reference/tillr-judge-and-lifecycle.md
 // Section 2.1. WaitingOn is retained for the caller's blocked-state routing; intake
 // records criteria only and never changes an item's disposition.
 type JudgeOutput struct {

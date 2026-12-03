@@ -26,7 +26,7 @@ unrelated `log-checkpoint.not-due` store reason).
 
 **Needs your ruling:** None: no question is open in this document. It holds 13 designer's decisions — [`D-1`](#D-1) to [`D-12`](#D-12) in [§11](#11-decision-ledger) and [`OQ-ST2`](#12-open-questions) — none of which is an owner ruling, and the owner may overturn any of them ([decision-provenance review](../tillr/decision-provenance-review.md#6-how-this-stops-happening)).
 
-**Reads with:** [the goal monitor](tillr-goal-monitor.md) (the downstream consumer in the Icebox, including [`D-GM11`](tillr-goal-monitor.md#8-a-not-due-item-when-the-loop-is-told-to-exit-once-drained) on `--exit-when-drained`), [scheduling and notifications](tillr-scheduling-and-notifications.md) (`DefaultFallbackPollInterval` and pure scheduling passes), [the judge and lifecycle design](tillr-judge-and-lifecycle.md) (`D-JL10` on uncounted worker endings), and [the queue mirrors the designs](tillr-queue-mirrors-designs.md) (its [Section 8](tillr-queue-mirrors-designs.md#8-retiring-the-hidden-comments-and-what-is-deleted) retires in-document item blocks, which is why a schedule is written on the store faces only).
+**Reads with:** [the goal monitor](tillr-goal-monitor.md) (the downstream consumer in the Icebox, including [`D-GM11`](tillr-goal-monitor.md#8-a-not-due-item-when-the-loop-is-told-to-exit-once-drained) on `--exit-when-drained`), [scheduling and notifications](tillr-scheduling-and-notifications.md) (`DefaultFallbackPollInterval` and pure scheduling passes), [the judge and lifecycle design](../reference/tillr-judge-and-lifecycle.md) (`D-JL10` on uncounted worker endings), and [the queue mirrors the designs](tillr-queue-mirrors-designs.md) (its [Section 8](tillr-queue-mirrors-designs.md#8-retiring-the-hidden-comments-and-what-is-deleted) retires in-document item blocks, which is why a schedule is written on the store faces only).
 
 **Terms.** *Due time* is the instant before which an item must not be dispatched. *Recurrence* is a
 fixed period after which a completed item becomes due again. *Drain* is the foreground loop process
@@ -320,7 +320,7 @@ schedule-specific attempt cap or backoff ([OQ-ST2](#12-open-questions)). That is
 "not forgotten" includes not silently skipping a period because the attempt broke.
 
 The ordinary failure handling is `D-JL10` (2026-11-17) in
-[the judge and lifecycle design](tillr-judge-and-lifecycle.md#decision-ledger): worker endings are
+[the judge and lifecycle design](../reference/tillr-judge-and-lifecycle.md#decision-ledger): worker endings are
 never counted, nothing re-runs because an input hash changed, a failed or refused worker run returns
 to its own session with its evidence, and only an identical repeat escalates to the design seat. The
 explicit operator return is `tillr drain retry`.
@@ -490,7 +490,7 @@ here rather than compacting into [§11](#11-decision-ledger) and remains open to
      silently stops being recurring.
    - **C — Measure first.**
 
-   _Settled (designer's decision on recorded principle at the owner's request; the owner may overturn it):_ A. A failing recurring item is governed by the drain-wide rule like any other item, with no schedule-specific cap. Under the owner's ruling (2026-11-17, `D-JL10` in [the judge and lifecycle design](tillr-judge-and-lifecycle.md#decision-ledger)), a failed worker run goes back to its own session with its evidence, uncounted, and only an identical repeat goes to the design seat.
+   _Settled (designer's decision on recorded principle at the owner's request; the owner may overturn it):_ A. A failing recurring item is governed by the drain-wide rule like any other item, with no schedule-specific cap. Under the owner's ruling (2026-11-17, `D-JL10` in [the judge and lifecycle design](../reference/tillr-judge-and-lifecycle.md#decision-ledger)), a failed worker run goes back to its own session with its evidence, uncounted, and only an identical repeat goes to the design seat.
 
 ## 13. What this does not decide
 

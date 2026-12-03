@@ -11,7 +11,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 )
 
-// A worker run has two endings (docs/design/tillr-judge-and-lifecycle.md, D-JL11). Its goal
+// A worker run has two endings (docs/reference/tillr-judge-and-lifecycle.md, D-JL11). Its goal
 // is the commit. The only other ending is an obstacle: a report that ends `RESULT: blocked`
 // and names, on an `OBSTACLE: <kind>` line, one of the kinds below together with that
 // kind's required fields. Each kind leads to a different action, and none of them sends the

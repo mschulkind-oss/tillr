@@ -10,7 +10,7 @@ depends-on:
   - ../reference/tillr-shared-path-serialization.md
   - ../reference/tillr-verifier-judgment-across-rebase.md
   - ../reference/tillr-green-trunk-worker-rebase.md
-  - tillr-judge-and-lifecycle.md
+  - ../reference/tillr-judge-and-lifecycle.md
   - ../reference/gate.md
 tags:
   - tillr
@@ -89,7 +89,7 @@ Instead of an unconditional last-step rebase, stale bases are addressed only whe
 
 ## 3. Post-verify conflicts: repair in place, never restart at `plan` (`D-TCC2`)
 
-**Decision ([`D-TCC2`](#D-TCC2), designer's decision from an operator request of 2026-12-01; the owner may overturn it):** A conflict on a candidate that already passed `verify` performs an **in-place repair on the verified candidate** — never a restart at `plan`. Restarting the workflow from `plan` occurs **only** on a second identical conflict in the same retry cycle, as owner ruling `D-JL12` ([`tillr-judge-and-lifecycle.md`](./tillr-judge-and-lifecycle.md#decision-ledger), `restartConflicted` in [`conflict_restart.go`](../../tools/tillr-drain/drain/conflict_restart.go)) already settles.
+**Decision ([`D-TCC2`](#D-TCC2), designer's decision from an operator request of 2026-12-01; the owner may overturn it):** A conflict on a candidate that already passed `verify` performs an **in-place repair on the verified candidate** — never a restart at `plan`. Restarting the workflow from `plan` occurs **only** on a second identical conflict in the same retry cycle, as owner ruling `D-JL12` ([`tillr-judge-and-lifecycle.md`](../reference/tillr-judge-and-lifecycle.md#decision-ledger), `restartConflicted` in [`conflict_restart.go`](../../tools/tillr-drain/drain/conflict_restart.go)) already settles.
 
 ### 3.1 Why 19 planned-build conflicts at `verify` restarted at `plan`
 

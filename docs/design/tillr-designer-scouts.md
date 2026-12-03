@@ -183,7 +183,7 @@ subagents during drafting with a post-commit `check` on `review` against the liv
 passing `check` artifact on `head_sha` satisfies
 [OQ-RJ4](./tillr-review-rules.md#decision-ledger)'s fact-and-ledger audit without running `review`
 twice, and whose `answer-contradiction` refusal returns to `answer`'s warm session under
-[`D-JL9`](./tillr-judge-and-lifecycle.md#43-how-a-design-runs-ending-moves-its-conflict-d-jl9)).
+[`D-JL9`](../reference/tillr-judge-and-lifecycle.md#43-how-a-design-runs-ending-moves-its-conflict-d-jl9)).
 Under [`D-RD5`](#D-RD5), both single-turn `conflict-design` dispatches
 ([`blocked.go`](../../tools/tillr-drain/drain/blocked.go),
 [`obstacle.go`](../../tools/tillr-drain/internal/triage/obstacle.go)) and the `answer` stage of

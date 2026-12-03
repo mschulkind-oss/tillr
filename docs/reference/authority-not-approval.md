@@ -31,7 +31,7 @@ violation today or whether the rule is a convention agents follow.
 | Routing a worker's obstacle to the design seat and then to the owner | `tools/tillr-drain/drain` (`ObstacleOwner`, `DesignNextActorField`) |
 | The operator's reporting rule | the operator's timed check-in skill (an operating skill kept outside this repository), *Reporting to the owner* |
 
-**Reads with:** [the judge design](../design/tillr-judge-and-lifecycle.md#6-the-judge-is-a-step-in-the-flow)
+**Reads with:** [the judge design](./tillr-judge-and-lifecycle.md#6-the-judge-is-a-step-in-the-flow)
 (the owner's ruling that a judge is a step in the flow), [item states](./tillr-item-states.md) (what `blocked` stores), and
 [landing principle 13](../design/landing-principles.md#13-a-held-state-names-a-mover-that-can-still-act)
 (a held state names a mover).
@@ -159,7 +159,7 @@ status field, not a check.
   record one only on a `verification-only` criterion. Both are refused as `claim-class-actor`.
 
 No stored grant stands between an agent and a verdict. The judge is a step in the workflow
-([the judge design](../design/tillr-judge-and-lifecycle.md#6-the-judge-is-a-step-in-the-flow)),
+([the judge design](./tillr-judge-and-lifecycle.md#6-the-judge-is-a-step-in-the-flow)),
 nothing is granted and nothing expires: a verdict that cites a `grant_id` is refused as
 `grant-retired`.
 

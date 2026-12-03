@@ -36,7 +36,7 @@ summary: "Seven utilities over one shared SQLite substrate — store, item, land
 | Store-free check planning and verdict execution | [`tools/tillr-gate`](../../tools/tillr-gate) (`goaffected`, `shards`) |
 | Read-only status, event streams, and observatory server | [`tools/tillr-view`](../../tools/tillr-view) |
 
-**Reads with:** [consumer contract](./tillr-consumer-contract.md) (the stable CLI and record surface), [distribution](./tillr-distribution.md) (the eleven `PATH` programs and pack mirror), [queue persistence](./tillr-queue-persistence.md) (`tillr item sync` and Vantage question reads), [landing principles](../design/landing-principles.md) (the landing rulings `land` implements), and [the judge and lifecycle design](../design/tillr-judge-and-lifecycle.md) (verdict authority). Additional binaries outside the seven (`tillr-watch`, `tillr-trace`, `tillr-loop`, `tillr-roll`) are covered in [distribution](./tillr-distribution.md) and [utility contracts](../design/tillr-utility-contracts.md).
+**Reads with:** [consumer contract](./tillr-consumer-contract.md) (the stable CLI and record surface), [distribution](./tillr-distribution.md) (the eleven `PATH` programs and pack mirror), [queue persistence](./tillr-queue-persistence.md) (`tillr item sync` and Vantage question reads), [landing principles](../design/landing-principles.md) (the landing rulings `land` implements), and [the judge and lifecycle design](./tillr-judge-and-lifecycle.md) (verdict authority). Additional binaries outside the seven (`tillr-watch`, `tillr-trace`, `tillr-loop`, `tillr-roll`) are covered in [distribution](./tillr-distribution.md) and [utility contracts](../design/tillr-utility-contracts.md).
 
 ---
 

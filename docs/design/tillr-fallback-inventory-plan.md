@@ -15,7 +15,7 @@ summary: "Concrete task graph and per-step question holds for docs/design/tillr-
 next: "Build ending-protocol-pinning (reverted in 6a805440) and the nine newly unblocked tasks (declared-fresh-sessions, side-duty-failure-policy, broader-verification-policy, cli-documented-defaults, gate-stall-detector-config, pi-settled-idle-policy, pi-harness-series-build, orphan-same-session-continuation, escalation-target-missing-hold); release heavy-second-stall-policy once OQ-PR19 is answered."
 depends-on:
   - ./tillr-fallback-inventory.md
-  - ./tillr-judge-and-lifecycle.md
+  - ../reference/tillr-judge-and-lifecycle.md
   - ../reference/gate-test-capacity.md
   - ./tillr-per-step-question-holds.md
 ---
@@ -24,15 +24,15 @@ depends-on:
 
 **Design stamped at:** 0bc5a2dea5a1fadec9de58e82142e0731e6de5b9
 
-This companion plan stages the work in [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) ([`D-FB1`](./tillr-fallback-inventory.md#D-FB1) to [`D-FB6`](./tillr-fallback-inventory.md#D-FB6)) into concrete build tasks under [per-step question holds](./tillr-per-step-question-holds.md). Following the open-question-gate rulings in `c52263be` ([`OQ-FB1`](./tillr-fallback-inventory.md#OQ-FB1)–[`OQ-FB8`](./tillr-fallback-inventory.md#OQ-FB8)) and `6b4b896e` ([`OQ-JL5`](./tillr-judge-and-lifecycle.md#OQ-JL5)), twenty-one tasks carry `Waits on questions: none` — eleven of the original twelve remove slices have already landed on `HEAD`, `ending-protocol-pinning` was reverted in `6a805440` and remains owed, and the nine newly settled tasks are released with concrete criteria — while `heavy-second-stall-policy` continues to wait on [`OQ-PR19`](../tillr/decision-provenance-review.md#OQ-PR19).
+This companion plan stages the work in [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) ([`D-FB1`](./tillr-fallback-inventory.md#D-FB1) to [`D-FB6`](./tillr-fallback-inventory.md#D-FB6)) into concrete build tasks under [per-step question holds](./tillr-per-step-question-holds.md). Following the open-question-gate rulings in `c52263be` ([`OQ-FB1`](./tillr-fallback-inventory.md#OQ-FB1)–[`OQ-FB8`](./tillr-fallback-inventory.md#OQ-FB8)) and `6b4b896e` ([`OQ-JL5`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5)), twenty-one tasks carry `Waits on questions: none` — eleven of the original twelve remove slices have already landed on `HEAD`, `ending-protocol-pinning` was reverted in `6a805440` and remains owed, and the nine newly settled tasks are released with concrete criteria — while `heavy-second-stall-policy` continues to wait on [`OQ-PR19`](../tillr/decision-provenance-review.md#OQ-PR19).
 
 ## Already built or owned elsewhere on `HEAD`
 
-- **Model failover rows (`S2`, `B2`, `B3`, `B4`):** Removed under [`D-JL24`](./tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27) and `D-JL26`.
+- **Model failover rows (`S2`, `B2`, `B3`, `B4`):** Removed under [`D-JL24`](../reference/tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27) and `D-JL26`.
 - **Backends directory resolution (`R1`):** Built in `ee5d0f5ab3` (`run.ResolveBackendsDir` in `tools/tillr-run/run/adapter.go` refuses via `run.Externalf` when the backends directory cannot be resolved).
 - **Worker process priority and cross-run test-slot locks (`R8`, `G23`, `G24`):** Settled and removed in `7e896facad` and `606b43306d` under [`OQ-GTC1`](../reference/gate-test-capacity.md#OQ-GTC1), [`OQ-GTC3`](../reference/gate-test-capacity.md#OQ-GTC3), and [`D-GTC8`](../reference/gate-test-capacity.md#D-GTC8).
-- **Landed remove slices from this plan (11 of 12):** `orphan-run-lost` (`eed5150f`), `pi-agent-dir-and-roots` (`9a49b279`), `gate-watchdog-unavailable-error` (`55855951`), `session-continuity-holds` (`757d5f54`), `trunk-proof-alarms` (`19df85dc`), `gate-and-heavy-unavailable-red` (`42244e96`), `run-and-adapter-refusals` (`89d20941`), `landing-and-candidate-guards` (`4ca0c824`), `store-and-git-read-errors` (`f7f84f30`), `preserved-work-and-lane-base-guards` (`9f9e8751`), and `remove-legacy-record-readers` (`c247c7bd`). Each landed slice is compatible with the settled [`OQ-FB1`](./tillr-fallback-inventory.md#OQ-FB1)–[`OQ-FB8`](./tillr-fallback-inventory.md#OQ-FB8) and [`OQ-JL5`](./tillr-judge-and-lifecycle.md#OQ-JL5) rulings; `ending-protocol-pinning` (`0a84d6bb`) was reverted in `6a805440` and still needs to land.
-- **Worker `seat` obstacle escalation (`B5`):** Owned by task `seat-obstacle-policy` in [`tillr-judge-and-lifecycle-plan.md`](./tillr-judge-and-lifecycle-plan.md), now settled to Option A (remove automatic `escalate` and route `seat` obstacles to the `design` seat) under [`OQ-JL5`](./tillr-judge-and-lifecycle.md#OQ-JL5) (`6b4b896e`); row `B6` is released below to delete the remaining escalation target lookup in `planner.firstBackend`.
+- **Landed remove slices from this plan (11 of 12):** `orphan-run-lost` (`eed5150f`), `pi-agent-dir-and-roots` (`9a49b279`), `gate-watchdog-unavailable-error` (`55855951`), `session-continuity-holds` (`757d5f54`), `trunk-proof-alarms` (`19df85dc`), `gate-and-heavy-unavailable-red` (`42244e96`), `run-and-adapter-refusals` (`89d20941`), `landing-and-candidate-guards` (`4ca0c824`), `store-and-git-read-errors` (`f7f84f30`), `preserved-work-and-lane-base-guards` (`9f9e8751`), and `remove-legacy-record-readers` (`c247c7bd`). Each landed slice is compatible with the settled [`OQ-FB1`](./tillr-fallback-inventory.md#OQ-FB1)–[`OQ-FB8`](./tillr-fallback-inventory.md#OQ-FB8) and [`OQ-JL5`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5) rulings; `ending-protocol-pinning` (`0a84d6bb`) was reverted in `6a805440` and still needs to land.
+- **Worker `seat` obstacle escalation (`B5`):** Built in `3ec96100` and graduated to [`tillr-judge-and-lifecycle.md`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5) under Option A (remove automatic `escalate` and route `seat` obstacles to the `design` seat); row `B6` is released below to delete the remaining escalation target lookup in `planner.firstBackend`.
 - **Over-long run ID digest pin (`D25`):** Stays in `tools/tillr-drain/internal/drainmodel/run_pin.go` (`PinRef`) until `D-JL17` bounds every run ID across emitters, as stated in row `D25` of [`tillr-fallback-inventory.md`](./tillr-fallback-inventory.md#3-the-inventory).
 
 ## Standing rules for every task
@@ -318,14 +318,14 @@ Implements settled [`OQ-FB8`](./tillr-fallback-inventory.md#OQ-FB8) (Option A) a
 
 ### Task escalation-target-missing-hold: Remove remaining escalation target lookup in planner.firstBackend
 
-Implements row `B6` under settled [`OQ-JL5`](./tillr-judge-and-lifecycle.md#OQ-JL5) (Option A — stop automatic escalation to a stronger model on a `seat` obstacle and route to the `design` seat instead; primary `seat` obstacle routing is owned by `seat-obstacle-policy` in [`tillr-judge-and-lifecycle-plan.md`](./tillr-judge-and-lifecycle-plan.md)). Respect `TestArchitecture` in `tools/tillr-drain`: add no new domain `.go` file in `drain/`, keep `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, and keep `struct Loop` within its field and mutex ceilings.
+Implements row `B6` under settled [`OQ-JL5`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5) (Option A — stop automatic escalation to a stronger model on a `seat` obstacle and route to the `design` seat instead; primary `seat` obstacle routing landed in `3ec96100`). Respect `TestArchitecture` in `tools/tillr-drain`: add no new domain `.go` file in `drain/`, keep `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, and keep `struct Loop` within its field and mutex ceilings.
 
 - **Seat:** build
 - **After:** store-and-git-read-errors
 - **Scope:** `tools/tillr-drain/drain/plan.go`, `tools/tillr-drain/holdrules/`
 - **Waits on questions:** none
 - **Criteria:**
-  - **c1:** Because [`OQ-JL5`](./tillr-judge-and-lifecycle.md#OQ-JL5) settled on Option A (removing automatic `escalate`), delete the remaining escalation target lookup (`p.escalated`, `readEscalationsForItems`, `escalatedBackend`) in `planner.firstBackend` (`B6`, `tools/tillr-drain/drain/plan.go`) so missing escalation targets can no longer be silently ignored or routed around.
+  - **c1:** Because [`OQ-JL5`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5) settled on Option A (removing automatic `escalate`), delete the remaining escalation target lookup (`p.escalated`, `readEscalationsForItems`, `escalatedBackend`) in `planner.firstBackend` (`B6`, `tools/tillr-drain/drain/plan.go`) so missing escalation targets can no longer be silently ignored or routed around.
   - **c2:** Update row `B6` in [`docs/design/tillr-fallback-inventory.md`](./tillr-fallback-inventory.md) and cover `planner.firstBackend` with unit tests plus `just format` and `just pack-sync`.
 - **Verify:** `go -C tools/tillr-drain test ./holdrules . -run 'TestArchitecture|Test.*Escalation|Test.*FirstBackend'`
 

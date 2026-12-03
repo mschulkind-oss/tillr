@@ -259,7 +259,7 @@ func TestRestagingACleanLaneIsIdempotent(t *testing.T) {
 
 // A lane whose worktree holds a file no commit carries and no preserved ref covers is refused,
 // not cleared: leftover work in a lane is an alert, never swept automatically (D-JL33 in
-// docs/design/tillr-judge-and-lifecycle.md, section 4.20). The refusal leaves the file, the
+// docs/reference/tillr-judge-and-lifecycle.md, section 4.20). The refusal leaves the file, the
 // head and the worktree registration alone, and once the file is removed by hand the same
 // lane stages again.
 //

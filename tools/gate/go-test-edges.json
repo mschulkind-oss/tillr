@@ -1523,7 +1523,7 @@
     "reads": [
       ".justfile",
       "config/tillr/brief-template.md",
-      "docs/design/tillr-judge-and-lifecycle.md",
+      "docs/reference/tillr-judge-and-lifecycle.md",
       "docs/reference/tillr-consumer-contract.md",
       "docs/reference/tillr-item-graphs.md",
       "tools/tillr-cli/",
@@ -1550,7 +1550,7 @@
         "TestCacheSafeWorkingLoopDocumented",
         "TestCheckRollingEnabled"
       ],
-      "docs/design/tillr-judge-and-lifecycle.md": [
+      "docs/reference/tillr-judge-and-lifecycle.md": [
         "TestWorkerRefusalSessionDocumented"
       ],
       "docs/reference/tillr-consumer-contract.md": [

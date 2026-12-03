@@ -1,6 +1,6 @@
 ---
 title: "Starting detached candidate gates while a pending loop restart waits on an active trunk proof"
-status: in-review
+status: accepted
 stage: DECIDED
 stage-since: 2026-11-25
 updated: 2026-11-25
@@ -18,7 +18,7 @@ depends-on:
   - landing-principles.md
   - ../reference/tillr-restart.md
   - ../reference/gate.md
-  - tillr-judge-and-lifecycle.md
+  - ../reference/tillr-judge-and-lifecycle.md
   - tillr-watch/decision-record-files.md
   - ../tillr/decision-provenance-review.md
 vantage:
@@ -77,7 +77,7 @@ No new owner question is opened because five settled owner rulings bound the sol
 
 - **A red proof names its landing before a restart** (enforced in commit `d7595176` by removing `BeforeReplay` from [`heavy_loop.go`](../../tools/tillr-drain/drain/heavy_loop.go), and paired with automatic culprit revert in [`D-GR6`](../reference/gate.md#D-GR6)). Once a trunk proof fails on a tip, its first-red search (`--heavy-tree --only <id>`) completes, names `first_red_landing`, and reverts or files `fixer-main-<sha>` before `heavyProofActive` clears and `gateRestartWith` replaces the loop.
 - **No fallbacks** ([`R-TW-DR2`](./tillr-watch/decision-record-files.md#R-TW-DR2), 2026-11-16: `"Explicitly, we NEVER want fallbacks anywhere in this project."`). Neither wait is worked around with a secondary mode or degraded path.
-- **No time limits, retry caps, or load cutoffs** ([`D-JL9`](./tillr-judge-and-lifecycle.md#43-how-a-design-runs-ending-moves-its-conflict-d-jl9) and [`D-JL10`](./tillr-judge-and-lifecycle.md#44-how-a-worker-runs-ending-moves-its-item-d-jl10), 2026-11-17; [`D-GR15`](../reference/gate.md#D-GR15), 2026-11-17: `"target budgets, watch for stalls, but don't let 'load is high' cause failures that would otherwise finish just fine."`; [`D-GR17`](../reference/gate.md#D-GR17), 2026-11-19). Coordination between gate starts, proofs, and `exec` uses exact state transitions, never grace timers or numeric caps.
+- **No time limits, retry caps, or load cutoffs** ([`D-JL9`](../reference/tillr-judge-and-lifecycle.md#43-how-a-design-runs-ending-moves-its-conflict-d-jl9) and [`D-JL10`](../reference/tillr-judge-and-lifecycle.md#44-how-a-worker-runs-ending-moves-its-item-d-jl10), 2026-11-17; [`D-GR15`](../reference/gate.md#D-GR15), 2026-11-17: `"target budgets, watch for stalls, but don't let 'load is high' cause failures that would otherwise finish just fine."`; [`D-GR17`](../reference/gate.md#D-GR17), 2026-11-19). Coordination between gate starts, proofs, and `exec` uses exact state transitions, never grace timers or numeric caps.
 - **In-place loop replacement without waiting on detached runs, triggered on every `roll.paths` landing** ([`D-RT3`](../reference/tillr-restart.md#why-its-this-way) and [`D-RT6`](../reference/tillr-restart.md#why-its-this-way), 2026-11-15). Landings under `tools/` keep requesting a restart on every commit, and running detached work survives `exec` rather than holding replacement or being restarted from scratch.
 - **Separation of owner rulings from engineering detail** ([`OQ-PR21`](../tillr/decision-provenance-review.md#decision-ledger) and `D-PR2` in [`decision-provenance-review.md`](../tillr/decision-provenance-review.md#6-how-this-stops-happening), 2026-11-19). Engineering choices within settled rulings are marked as the designer's so the owner may overturn them without holding the build.
 
@@ -220,7 +220,7 @@ None.
 
 ## Decision Ledger
 
-Governing owner rulings (`d7595176` on red-proof attribution before restart, [`D-GR6`](../reference/gate.md#D-GR6), [`R-TW-DR2`](./tillr-watch/decision-record-files.md#R-TW-DR2), [`D-JL9`](./tillr-judge-and-lifecycle.md#43-how-a-design-runs-ending-moves-its-conflict-d-jl9), [`D-JL10`](./tillr-judge-and-lifecycle.md#44-how-a-worker-runs-ending-moves-its-item-d-jl10), [`D-GR15`](../reference/gate.md#D-GR15), [`D-GR17`](../reference/gate.md#D-GR17), [`D-RT3`](../reference/tillr-restart.md#why-its-this-way), [`D-RT6`](../reference/tillr-restart.md#why-its-this-way), and [`OQ-PR21`](../tillr/decision-provenance-review.md#decision-ledger)) remain in their home ledgers and are cited in [Section 2.1](#21-settled-owner-rulings-that-constrain-this-design). Every row below is a designer's decision made on a filed request; none is an owner ruling, and the owner may overturn any of them.
+Governing owner rulings (`d7595176` on red-proof attribution before restart, [`D-GR6`](../reference/gate.md#D-GR6), [`R-TW-DR2`](./tillr-watch/decision-record-files.md#R-TW-DR2), [`D-JL9`](../reference/tillr-judge-and-lifecycle.md#43-how-a-design-runs-ending-moves-its-conflict-d-jl9), [`D-JL10`](../reference/tillr-judge-and-lifecycle.md#44-how-a-worker-runs-ending-moves-its-item-d-jl10), [`D-GR15`](../reference/gate.md#D-GR15), [`D-GR17`](../reference/gate.md#D-GR17), [`D-RT3`](../reference/tillr-restart.md#why-its-this-way), [`D-RT6`](../reference/tillr-restart.md#why-its-this-way), and [`OQ-PR21`](../tillr/decision-provenance-review.md#decision-ledger)) remain in their home ledgers and are cited in [Section 2.1](#21-settled-owner-rulings-that-constrain-this-design). Every row below is a designer's decision made on a filed request; none is an owner ruling, and the owner may overturn any of them.
 
 | ID | Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |

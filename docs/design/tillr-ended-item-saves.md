@@ -9,7 +9,7 @@ next: "Implement unblocked tasks t6 to t8 in tillr-ended-item-saves-plan.md (t1 
 depends-on:
   - landing-principles.md
   - operator-decisions-inside-tillr.md
-  - tillr-judge-and-lifecycle.md
+  - ../reference/tillr-judge-and-lifecycle.md
   - tillr-per-step-question-holds.md
   - tillr-watch.md
   - ../reference/tillr-watch-alert-workflow.md
@@ -34,7 +34,7 @@ vantage:
 
 **Awaits your review:** the designer's decisions `D-EW1` to `D-EW6` in the [Decision Ledger](#decision-ledger).
 
-**Reads with:** [judge and lifecycle §4.20](./tillr-judge-and-lifecycle.md#420-leftover-work-in-a-lane-is-an-alert-never-an-automatic-sweeper-d-jl33) (`D-JL33` on leftover work in lanes), [operator decisions inside tillr](./operator-decisions-inside-tillr.md#1-the-ruling) (`R-OD1`), [authority, not approval](../reference/authority-not-approval.md#what-owner-only-is-for) (irreversible loss versus mechanical redundancy), [tillr-watch](./tillr-watch.md#57-leftover-work-holding-a-lane-out-of-rotation-d-tw48-d-tw49-d-tw50), and [the alert workflow](../reference/tillr-watch-alert-workflow.md#1-condition-state-investigation-and-settlement).
+**Reads with:** [judge and lifecycle §4.20](../reference/tillr-judge-and-lifecycle.md#420-leftover-work-in-a-lane-is-an-alert-never-an-automatic-sweeper-d-jl33) (`D-JL33` on leftover work in lanes), [operator decisions inside tillr](./operator-decisions-inside-tillr.md#1-the-ruling) (`R-OD1`), [authority, not approval](../reference/authority-not-approval.md#what-owner-only-is-for) (irreversible loss versus mechanical redundancy), [tillr-watch](./tillr-watch.md#57-leftover-work-holding-a-lane-out-of-rotation-d-tw48-d-tw49-d-tw50), and [the alert workflow](../reference/tillr-watch-alert-workflow.md#1-condition-state-investigation-and-settlement).
 
 ---
 
@@ -82,7 +82,7 @@ Tasks `t2`, `t4`, and `t5` (`ae928631`, `0a2845a6`, `65a3f378`) closed the invis
 
 Only dated owner rulings govern this design as settled policy:
 
-1. **Leftover work in a lane is an alert, never a silent sweeper (`D-JL33` / `D-TW48`, 2026-11-21).** Recorded in [judge and lifecycle §4.20](./tillr-judge-and-lifecycle.md#420-leftover-work-in-a-lane-is-an-alert-never-an-automatic-sweeper-d-jl33) and [tillr-watch §5.7](./tillr-watch.md#57-leftover-work-holding-a-lane-out-of-rotation-d-tw48-d-tw49-d-tw50): leftover work in a lane raises an alert to trace to its root cause rather than disappearing into an unmonitored sweeper. Commit `9cb58a6279` (2026-11-24) noted that `reclaimEndedItemLanes` already reclaims ended-item lanes despite `D-JL33`; [§6](#6-reclaiming-ended-item-lanes-versus-d-jl33) and [OQ-EW3](#OQ-EW3) put that boundary directly to the owner.
+1. **Leftover work in a lane is an alert, never a silent sweeper (`D-JL33` / `D-TW48`, 2026-11-21).** Recorded in [judge and lifecycle §4.20](../reference/tillr-judge-and-lifecycle.md#420-leftover-work-in-a-lane-is-an-alert-never-an-automatic-sweeper-d-jl33) and [tillr-watch §5.7](./tillr-watch.md#57-leftover-work-holding-a-lane-out-of-rotation-d-tw48-d-tw49-d-tw50): leftover work in a lane raises an alert to trace to its root cause rather than disappearing into an unmonitored sweeper. Commit `9cb58a6279` (2026-11-24) noted that `reclaimEndedItemLanes` already reclaims ended-item lanes despite `D-JL33`; [§6](#6-reclaiming-ended-item-lanes-versus-d-jl33) and [OQ-EW3](#OQ-EW3) put that boundary directly to the owner.
 2. **Watching applies no remedy ([`OQ-TW2`](./tillr-watch.md#OQ-TW2) / [`R-AW2`](../reference/tillr-watch-alert-workflow.md#R-AW2), 2026-11-21), and every alert gets an investigation and a closed outcome ([`R-AW1`](../reference/tillr-watch-alert-workflow.md#R-AW1), [`OQ-AW2`](../reference/tillr-watch-alert-workflow.md#OQ-AW2), 2026-11-22 and 2026-11-23).** Recorded in [the alert workflow](../reference/tillr-watch-alert-workflow.md#why-its-this-way) ([§1](../reference/tillr-watch-alert-workflow.md#1-condition-state-investigation-and-settlement)) and in [tillr-watch §6.3](./tillr-watch.md#63-mode-a-mechanical-answers-inside-tillr-and-non-wasting-drain-triage-d-tw7-oq-tw2-oq-tw4): `tillr-watch` never mutates Git state or applies automatic remedies, and an alert episode whose condition clears automatically still requires an investigation and one of the three recorded outcomes (`silence`, `fix-rule`, or `fix-fault`).
 3. **Problems the operator could settle without the owner move inside tillr (`R-OD1`, 2026-11-21).** In [operator decisions inside tillr §1](./operator-decisions-inside-tillr.md#1-the-ruling), the owner ruled:
    > "I guess a working principle should be that if you ever feel that you as [the operator] could solve some problem, and it wouldn't need to be escalated to me, then that problem should escalate to... a similarly responsible agent, process, ticket, whatever, within Tiller, rather than popping up to you."
@@ -196,7 +196,7 @@ Because `preserveWork` (`refs/tillr/preserved/<run>`) shares `snapshotWork`, app
 
 When non-ignored untracked files exceed the `D-EW4` bound (such as the `7,190`-file build-output directories in the 2026-11-25 case), the drain faces a genuine trade-off between **preventing irreversible deletion of untracked source files** and **reclaiming lane capacity immediately**:
 
-- **Holding the lane or item worktree without cleaning (Option A of [OQ-EW2](#OQ-EW2), designer's leaning):** `saveEndedItemWork` saves tracked and staged edits (`git add -u`) to `refs/tillr/ended/<run>`, pins `HEAD`, skips hashing the oversized untracked tree, **does not** run `git clean -fd` on a pool lane or `git worktree remove --force` on an item-owned worktree, and holds that checkout with `drain.lane-refused` (`reason = "untracked-save-bound-exceeded"`, naming the item, run, untracked count, total bytes, and top directory prefixes). `drain-lane-refused` alerts immediately; zero untracked source files are ever deleted silently, `.git/objects/` is untouched, sibling lanes keep draining, and triage files the missing `.gitignore` or build-directory defect ([`D-JL33`](./tillr-judge-and-lifecycle.md#420-leftover-work-in-a-lane-is-an-alert-never-an-automatic-sweeper-d-jl33)).
+- **Holding the lane or item worktree without cleaning (Option A of [OQ-EW2](#OQ-EW2), designer's leaning):** `saveEndedItemWork` saves tracked and staged edits (`git add -u`) to `refs/tillr/ended/<run>`, pins `HEAD`, skips hashing the oversized untracked tree, **does not** run `git clean -fd` on a pool lane or `git worktree remove --force` on an item-owned worktree, and holds that checkout with `drain.lane-refused` (`reason = "untracked-save-bound-exceeded"`, naming the item, run, untracked count, total bytes, and top directory prefixes). `drain-lane-refused` alerts immediately; zero untracked source files are ever deleted silently, `.git/objects/` is untouched, sibling lanes keep draining, and triage files the missing `.gitignore` or build-directory defect ([`D-JL33`](../reference/tillr-judge-and-lifecycle.md#420-leftover-work-in-a-lane-is-an-alert-never-an-automatic-sweeper-d-jl33)).
 - **Omitting untracked files and resetting the lane (Option B of [OQ-EW2](#OQ-EW2)):** save tracked and staged edits to `refs/tillr/ended/<run>`, record the omitted untracked counts and top directory prefixes in `drain.ended-work-saved`, and run `git clean -fd` so the lane stays in rotation. Keeps full lane capacity unattended, at the cost of irreversibly deleting any new untracked source files that shared the worktree with the oversized build output.
 - **Never saving untracked files in ended-item saves (Option C of [OQ-EW2](#OQ-EW2)):** `saveEndedItemWork` saves tracked and staged edits only and cleans every untracked file. Simplest, and silently discards every brand-new file left uncommitted when an item ends.
 
@@ -213,7 +213,7 @@ Even when a save stays within bounds (or modifies hundreds of tracked files), `.
 
 ## 6. Reclaiming ended-item lanes versus `D-JL33`
 
-Commit `9cb58a6279` (2026-11-24) recorded an open tension between [`D-JL33`](./tillr-judge-and-lifecycle.md#420-leftover-work-in-a-lane-is-an-alert-never-an-automatic-sweeper-d-jl33) (2026-11-21: leftover work in a lane is an alert, never swept automatically) and `reclaimEndedItemLanes` (`a34334e21b`, 2026-11-22), which silently saved dirty idle ended-item lanes into `refs/tillr/ended/<run>` and reset them with no alert at all.
+Commit `9cb58a6279` (2026-11-24) recorded an open tension between [`D-JL33`](../reference/tillr-judge-and-lifecycle.md#420-leftover-work-in-a-lane-is-an-alert-never-an-automatic-sweeper-d-jl33) (2026-11-21: leftover work in a lane is an alert, never swept automatically) and `reclaimEndedItemLanes` (`a34334e21b`, 2026-11-22), which silently saved dirty idle ended-item lanes into `refs/tillr/ended/<run>` and reset them with no alert at all.
 
 Dirty ended-item lanes arise in two distinct ways:
 
