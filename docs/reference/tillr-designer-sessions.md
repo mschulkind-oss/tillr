@@ -23,7 +23,7 @@ related:
   - ./observatory-redesign.md
   - ./observatory-actions.md
   - ./tillr-item-states.md
-  - ../design/tillr-review-comments.md
+  - ./tillr-review-comments.md
   - ../tillr/decision-provenance-review.md
 ---
 
@@ -38,8 +38,9 @@ has not been measured beyond the cost comparison in
 observatory's pages and waiting classes),
 [observatory-actions.md](./observatory-actions.md) (idea intake and queue
 placement), [tillr-item-states.md](./tillr-item-states.md) (item states), and
-[tillr-review-comments.md](../design/tillr-review-comments.md) (a proposed
-comment command that needs no Vantage server).
+[tillr-review-comments.md](./tillr-review-comments.md) (the Vantage-free
+`tillr item comment` relay, FIFO `comment` track, `ReviewAdapter` seam, and
+canonical post-save reply receipts).
 
 ---
 

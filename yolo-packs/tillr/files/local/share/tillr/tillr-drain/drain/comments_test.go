@@ -487,8 +487,8 @@ func readFixtureReceipt(t *testing.T, f refusalLoopFixture, id string) *itemmeta
 	return receipt
 }
 
-// TestCommentCLISourceWritesReceiptWithoutInbox pins the source gate of design
-// docs/design/tillr-review-comments.md Section 4.1: a CLI batch is answered by the store
+// TestCommentCLISourceWritesReceiptWithoutInbox pins the source gate of reference
+// docs/reference/tillr-review-comments.md Section 4.1: a CLI batch is answered by the store
 // receipt alone, and the Vantage inbox file is written for a Vantage batch only. The
 // zero-diff `answered` run records a receipt on settlement with no landed commit.
 func TestCommentCLISourceWritesReceiptWithoutInbox(t *testing.T) {

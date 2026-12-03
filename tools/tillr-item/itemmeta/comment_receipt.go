@@ -17,7 +17,7 @@ type CommentReceiptSummary struct {
 }
 
 // CommentReceipt is the canonical reply receipt the drain writes in the store for one
-// comment run (design docs/design/tillr-review-comments.md Section 4.1). Delivered is
+// comment run (reference docs/reference/tillr-review-comments.md Section 4.1). Delivered is
 // false while the row waits on the save barrier; DeliveredAt and the origin sink exist
 // only once it is true. LandedCommit is empty for a zero-diff `answered` run.
 type CommentReceipt struct {

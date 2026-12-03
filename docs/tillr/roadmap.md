@@ -549,10 +549,10 @@ section 5 because a review returns to an item through the graph that section bui
   the optional per-check `"offer"` manifest override remains owned by
   [`OQ-OCH1`](../design/tillr-offer-checks.md#OQ-OCH1).
 
-55. [Review comments on a design](../design/tillr-review-comments.md): the fast track that sends
-    a comment to the session that wrote the document. All four slices (`rc1`–`rc4`) are built on
-    `main` (`2127d3a5`, `63022b94`, `0bef1e71`, `949cf458`; `stage: BUILT`, ready to graduate to a
-    reference document; see the [companion plan](../design/tillr-review-comments-plan.md)).
+55. [Review comments on a design](../reference/tillr-review-comments.md): built on `main` across
+    `rc1`–`rc4` (`2127d3a5`, `63022b94`, `0bef1e71`, `949cf458`) and graduated to `CURRENT`. The
+    standing rule, FIFO `comment` track at `desk-<doc>`, native `docquestions` reader,
+    `ReviewAdapter` seam, `tillr item comment` CLI, and post-save canonical reply receipts.
 
 ## 7. Seats and models
 
@@ -687,7 +687,7 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
 
 - **Fetching pending design comments from a Vantage server.** A server poller, its quiet window
   per document and its settings are outside
-  [the review comments design](../design/tillr-review-comments.md#OQ-RC4).
+  [the review comments reference](../reference/tillr-review-comments.md#OQ-RC4).
 
 - **Prices on the observatory.** The pages show usage and never a price
   ([usage without dollar prices](../reference/observatory-redesign.md#usage-without-dollar-prices)).

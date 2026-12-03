@@ -15,7 +15,7 @@ depends-on:
   - operator-decisions-inside-tillr.md
   - tillr-queue-mirrors-designs.md
   - ../reference/tillr-per-step-question-holds.md
-  - tillr-review-comments.md
+  - ../reference/tillr-review-comments.md
   - ../reference/tillr-conflict-answer-check.md
   - ../reference/tillr-shared-path-serialization.md
   - ../reference/gate.md
@@ -61,7 +61,7 @@ a planning run per task.
 [the queue mirrors the designs](./tillr-queue-mirrors-designs.md) (the design item
 `item-design-<slug>` and the companion plan),
 [per-step question holds](../reference/tillr-per-step-question-holds.md) (independent slices planned in `<topic>-plan.md` while open questions hold only dependent tasks),
-[owner review comments](./tillr-review-comments.md)
+[owner review comments](../reference/tillr-review-comments.md)
 (the comment track), [the conflict-answer check](../reference/tillr-conflict-answer-check.md),
 [shared-path serialization](../reference/tillr-shared-path-serialization.md),
 [judge and lifecycle](../reference/tillr-judge-and-lifecycle.md),
@@ -130,7 +130,7 @@ Everything the words leave open is either a designer's decision below or one of
 - **Review comments go to the document's designer while unstarted steps wait**
   ([OQ-PR12](../tillr/decision-provenance-review.md#OQ-PR12), 2026-11-20: *"A: comment work
   closes quickly, and building on a design you have just objected to wastes runs"*;
-  [owner review comments](./tillr-review-comments.md)).
+  [owner review comments](../reference/tillr-review-comments.md)).
 - **A design run that commits nothing names the next actor** (2026-11-17 owner ruling in
   [`design_unanswered.go`](../../tools/tillr-drain/drain/design_unanswered.go), specified as
   designer decision `D-JL9` in [judge and lifecycle](../reference/tillr-judge-and-lifecycle.md)).
@@ -357,7 +357,7 @@ unfinished pieces:
 
 Whether a comment answers a question, questions prose, or overturns a `D-*` decision, and
 whatever state the design is in, the path is the one in
-[owner review comments](./tillr-review-comments.md):
+[owner review comments](../reference/tillr-review-comments.md):
 
 1. **Intake with no triage.** A delivered comment creates or joins a queued comment batch for
    the document and wakes the drain. The operating session never filters comments, edits the
