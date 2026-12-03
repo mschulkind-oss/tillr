@@ -611,8 +611,11 @@ Eighth: these report what sections 3 and 4 repair.
 66. [Read-face timing](../design/tillr-read-face-timing.md): a slow read command is measured and
     alerted on without the read writing to the store.
 
-67. [Session recording](../design/session-recording.md): four owed slices, first the reader
-    that reads a Claude run's log and every backend's run record.
+67. [Session recording](../design/session-recording.md): slices `sr1` (`59aed743`, Claude logs and
+    `run.record.json` usage) and `sr2` (`313e3e84`, JSON-safe `bash-shim.sh`) are built on `main`;
+    two independent slices remain in the [companion plan](../design/session-recording-plan.md)
+    (`sr3` shim wiring for `run-agy` and `run-muse`, and `sr4` removing retired `slot-waits.jsonl`
+    readers).
 
 68. [A watch any agent can use without tillr](../design/general-agent-watch.md): lower priority
     than the drain's own work by the owner's instruction. Slices 1 through 7 are built on `HEAD`;

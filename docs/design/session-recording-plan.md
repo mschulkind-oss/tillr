@@ -2,6 +2,7 @@
 title: "Session Recording — Companion Build Plan"
 author: "Agent"
 date: 2026-12-02
+updated: 2026-12-03
 status: accepted
 stage: DECIDED
 stage-since: 2026-12-02
@@ -9,14 +10,18 @@ tags: [design, tillr, observability, recording, provenance, plan]
 depends-on:
   - session-recording.md
 planning-actions: none
-summary: "Companion build plan for session-recording.md declaring four independent build tasks (sr1 through sr4) covering multi-backend run-record usage and Claude log parsing (D-SR2), valid JSON escaping in bash-shim.sh (D-SR3), shim environment wiring in run-agy and run-muse (D-SR4), and retirement of slot-waits.jsonl readers and docs (D-SR5) with zero open questions."
+summary: "Companion build plan for session-recording.md declaring four independent build tasks (sr1 through sr4): sr1 (D-SR2, 59aed743) and sr2 (D-SR3, 313e3e84) are built on main, and remaining tasks sr3 (shim environment wiring in run-agy and run-muse, D-SR4) and sr4 (retirement of slot-waits.jsonl readers and docs, D-SR5) wait on zero open questions."
 vantage:
   status-chip: true
 ---
 
 # Session Recording — Companion Build Plan
 
-**Design:** [`session-recording.md`](./session-recording.md) | **Design stamped at:** `c686711b7a12afdf8ac5d11101c77600fc5829f1`
+**Design:** [`session-recording.md`](./session-recording.md) | **Design stamped at:** `54a08348452f1d2cad7608c479418d4ed16f0777`
+**Tree surveyed at:** `7fbd6b84` (2026-12-03)
+
+Tasks `sr1` (`59aed743`, `D-SR2`) and `sr2` (`313e3e84`, `D-SR3`) are built on `main`. Remaining
+tasks `sr3` (`D-SR4`) and `sr4` (`D-SR5`) wait on zero open questions (`Waits on questions: none`).
 
 ## Tasks
 

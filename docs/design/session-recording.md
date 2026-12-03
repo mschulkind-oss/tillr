@@ -2,8 +2,8 @@
 title: "Session Recording — How Do We Record Agent Work Once and Query Every Claim, Cost, and Tick Later?"
 status: accepted
 stage: DECIDED
-updated: 2026-12-02
-next: "Build the four slices in session-recording-plan.md (sr1 through sr4); no question is open."
+updated: 2026-12-03
+next: "Build the two remaining slices in session-recording-plan.md (sr3 and sr4; sr1 and sr2 landed in 59aed743 and 313e3e84); no question is open."
 tags: [design, tillr, observability, recording, provenance]
 summary: "A recording layer that fills two missing observation seams (a fail-open shell command shim and per-run preservation of staged inputs), correlates the stores a run already writes, and checks a lane's report against the commands that actually ran."
 vantage:
@@ -15,12 +15,14 @@ related:
 # Session Recording — How Do We Record Agent Work Once and Query Every Claim, Cost, and Tick Later?
 
 **Status:** Decided and planned in [`session-recording-plan.md`](./session-recording-plan.md) (`sr1`
-through `sr4`, 2026-12-02). Every decision is made; no question is open. The command shim, the
-per-run record directory and the [`tillr-trace`](../../tools/tillr-trace/README.md) query commands
-are built, and they answer in full only for a run on the `pi` backend. Four slices are owed and
-seven earlier proposals are dropped; [Section 10.2](#102-what-is-not-built) lists both. The
-decisions of 2026-11-27 (`D-SR2` to `D-SR6`) are the designer's, and the owner may overturn any of
-them. Where this document and the tillr-trace README differ, the README describes what runs.
+through `sr4`, reconciled on 2026-12-03 against `7fbd6b84`). Every decision is made; no question is
+open. The command shim (valid JSON on every line, `sr2` in `313e3e84`), the per-run record
+directory, and the [`tillr-trace`](../../tools/tillr-trace/README.md) query commands (reading
+`run.record.json` usage for every backend plus both `pi` and Claude logs, `sr1` in `59aed743`) are
+built. Two slices remain owed (`sr3` and `sr4`) and seven earlier proposals are dropped;
+[Section 10.2](#102-what-is-not-built) lists both. The decisions of 2026-11-27 (`D-SR2` to `D-SR6`)
+are the designer's, and the owner may overturn any of them. Where this document and the tillr-trace
+README differ, the README describes what runs.
 
 > **In short.** Do not build a network proxy and do not duplicate the stores a run already writes.
 > Add the two observations nothing else makes — every shell command a run starts, and the exact
@@ -253,15 +255,16 @@ writable store handle in `tillr-view`.
 
 ### 4.5 One reader for every backend (`D-SR2`)
 
-The reader was written against the `pi` backend's log and reads nothing from any other. Measured
-on 2026-11-27, `tillr-trace audit` of a finished run on the Claude backend reported the log `ok`
-with `0 rows`: no `llm.turn`, no `tool.call` and no claim verdict. `tillr-trace cost --runs 30`
-answered `no llm.turn row` while the run records of the same runs held their tokens and dollars.
-That is the answer [Section 4.3](#43-obsevent-jsonl-schema) says a recorder must never give by
-accident: an unread log shown as an empty one. Of the 300 most recent run record directories that
-day, 34 were Claude runs.
+**Built (`59aed743`).** The reader was originally written against the `pi` backend's log and read
+nothing from any other. Measured on 2026-11-27, `tillr-trace audit` of a finished run on the Claude
+backend reported the log `ok` with `0 rows`: no `llm.turn`, no `tool.call` and no claim verdict.
+`tillr-trace cost --runs 30` answered `no llm.turn row` while the run records of the same runs held
+their tokens and dollars. That is the answer [Section 4.3](#43-obsevent-jsonl-schema) says a
+recorder must never give by accident: an unread log shown as an empty one. Of the 300 most recent
+run record directories that day, 34 were Claude runs.
 
-`D-SR2` is the designer's decision of 2026-11-27, and the owner may overturn it:
+`D-SR2` is the designer's decision of 2026-11-27 (built in `59aed743`), and the owner may overturn
+it:
 
 1. **Tokens and dollars come from the run record, for every backend.** `tillr-run` already
    reduces each backend's usage report to one shape there, so the reader needs no per-backend
@@ -372,13 +375,12 @@ The recorder must not be able to fail a launch, a run or a landing.
 4. **Bounded capture.** Each command's recorded text is capped, and readers parse JSONL one line at
    a time, so peak memory is the rows kept, not the size of the largest file.
 
-**Owed (`D-SR3`, the designer's decision): every line the shim writes is valid JSON, whatever the
-command contains.** Measured on 2026-11-27, one multi-line command left a raw control character
-inside a JSON string, so 1 of a run's 655 `proc-exec.jsonl` lines did not parse and the run's whole
-command record read `corrupt`. The shim escapes or replaces every character JSON forbids in a
-string; which of the two is the implementer's choice, inside the same builtins-only budget and
-the same 512-byte cap. The slice is done when a command holding a tab, a newline and an escape
-character yields one row that parses.
+**Built (`D-SR3`, `313e3e84`, the designer's decision): every line the shim writes is valid JSON,
+whatever the command contains.** Measured on 2026-11-27, one multi-line command left a raw control
+character inside a JSON string, so 1 of a run's 655 `proc-exec.jsonl` lines did not parse and the
+run's whole command record read `corrupt`. The shim escapes or replaces every character JSON forbids
+in a string inside the same builtins-only budget and the same 512-byte cap (without splitting an
+escape sequence at the cap boundary). Verified in [`shim_test.go`](../../tools/tillr-trace/shim_test.go).
 
 ### 7.2 Overhead
 
@@ -447,26 +449,28 @@ when the record cannot answer it; absent evidence is never promoted to proof or 
 
 ### 10.1 Scope and Files Touched (`ESTIMATE: 3–4 hours`, ~430 LoC)
 
-The first slice is built and has three parts. Its reader answers in full only for a `pi` run
-([Section 4.5](#45-one-reader-for-every-backend-d-sr2)):
+The core slice plus `sr1` (`D-SR2`, `59aed743`) and `sr2` (`D-SR3`, `313e3e84`) are built across
+three parts:
 
 | Part | Where |
 | :--- | :--- |
 | Per-run record directory holding the staged brief, fence and base sha | [`tools/tillr-drain`](../../tools/tillr-drain/) |
-| Fail-open shell command shim, set by three of the five run adapters | [`bash-shim.sh`](../../tools/tillr-trace/bash-shim.sh), [`run-pi`](../../tools/tillr-run/backends/pi/run-pi), [`run-claude`](../../tools/tillr-run/backends/claude/run-claude), [`run-native`](../../tools/tillr-run/backends/native/run-native) |
-| Reader and query commands `tick`, `audit`, `run`, `cost`, `discrepancies` | [`tools/tillr-trace`](../../tools/tillr-trace/) |
+| Fail-open shell command shim with JSON-safe escaping (`313e3e84`), set by three of the five run adapters | [`bash-shim.sh`](../../tools/tillr-trace/bash-shim.sh), [`run-pi`](../../tools/tillr-run/backends/pi/run-pi), [`run-claude`](../../tools/tillr-run/backends/claude/run-claude), [`run-native`](../../tools/tillr-run/backends/native/run-native) |
+| Reader and query commands `tick`, `audit`, `run`, `cost`, `discrepancies` (`pi` + Claude logs and `run.record.json` usage in `59aed743`) | [`tools/tillr-trace`](../../tools/tillr-trace/) |
 
 ### 10.2 What is not built
 
-**Owed.** Four slices, none of which waits on another. The first restores answers the current
-backend has lost, so it goes first:
+**Built from the four planned slices:** `sr1` (`D-SR2`, `59aed743`: Claude log parser, `run.record.json`
+usage across backends, `mixed` multi-model attribution, and `unreadable` on unrecognized logs) and
+`sr2` (`D-SR3`, `313e3e84`: JSON-safe escaping and cap handling in `bash-shim.sh`).
+
+**Owed.** Two independent slices remain (`sr3` and `sr4` in
+[`session-recording-plan.md`](./session-recording-plan.md)):
 
 | Slice | Decision | Done when |
 | :--- | :--- | :--- |
-| The reader reads a Claude run's log and every backend's run record | `D-SR2`, [Section 4.5](#45-one-reader-for-every-backend-d-sr2) | The outcome stated at the end of that section |
-| Every `proc.exec` line is valid JSON | `D-SR3`, [Section 7.1](#71-four-mechanical-fail-open-guarantees) | The outcome stated there |
-| `run-agy` and `run-muse` set the shim | `D-SR4`, [Section 2.2](#22-architectural-ruling-collector-commandgit-shim-and-in-process-hook-no-network-proxy) | A run on either backend leaves a `proc-exec.jsonl` with its commands, or reads `missing` where the adapter's environment does not reach the agent's shells |
-| Remove what still reads slot waits | `D-SR5`, [Section 4.4](#44-worker-test-slot-wait-recording-run-wall-time-split-and-chronological-scheduling-decisions-d-sr1) | The run page and `GET /api/v1/runs/{id}` carry no test-slot wait, and no code or README under `tools/` names `slot-waits.jsonl` |
+| `run-agy` and `run-muse` set the shim (`sr3`) | `D-SR4`, [Section 2.2](#22-architectural-ruling-collector-commandgit-shim-and-in-process-hook-no-network-proxy) | A run on either backend leaves a `proc-exec.jsonl` with its commands, or reads `missing` where the adapter's environment does not reach the agent's shells |
+| Remove what still reads slot waits (`sr4`) | `D-SR5`, [Section 4.4](#44-worker-test-slot-wait-recording-run-wall-time-split-and-chronological-scheduling-decisions-d-sr1) | The run page and `GET /api/v1/runs/{id}` carry no test-slot wait, and no code or README under `tools/` names `slot-waits.jsonl` |
 
 **Dropped (`D-SR6`, the designer's decision of 2026-11-27; the owner may overturn any line).** Each
 was proposed in an earlier form of this design and none is built. Nothing in the tree reads or
@@ -494,7 +498,7 @@ waits on any of them:
 | A compound shell command hides a skipped or failed suite | One `proc.exec` row per command, independent of the outer shell's exit |
 | The recorder fails or slows a run | The fail-open guarantees of [Section 7.1](#71-four-mechanical-fail-open-guarantees) |
 | A new agent backend records nothing | The shim sits in the adapter's environment, below the agent binary, and every adapter sets it (`D-SR4`, owed for two) |
-| A backend's log is in a shape the reader does not parse, and the run reads as having done nothing | An unrecognized log reads `unreadable` and names the backend (`D-SR2`, owed) |
+| A backend's log is in a shape the reader does not parse, and the run reads as having done nothing | An unrecognized log reads `unreadable` and names the backend (`D-SR2`, built in `59aed743`) |
 
 ---
 
@@ -512,8 +516,8 @@ waits on any of them:
 | OQ-SR6 | Keep each run's brief, fence and base sha in a per-run directory | 2026-11-12 | [Section 3.2](#32-concrete-directory-layout) | Yes |
 | OQ-SR7 | `.tillr/state.db` is joined strictly read-only and stays the sole source of workflow state. No persistent index (owner ruling, 2026-11-18) | 2026-11-18 | [Section 6.3](#63-single-source-of-truth-which-store-is-authoritative-for-which-fact) | Yes |
 | D-SR1 | Record worker test-slot waits fail-open, and show a per-run wall-time split and the run's scheduling decisions. Designer's decision; the owner may overturn it | 2026-11-20 | [Section 4.4](#44-worker-test-slot-wait-recording-run-wall-time-split-and-chronological-scheduling-decisions-d-sr1) | The wall-time split and the schedule: `run_timing.go` and `run_schedule.go` in `tools/tillr-view`. The slot-wait recording is retired by `D-SR5` |
-| D-SR2 | The reader takes tokens and dollars from the run record for every backend and tool calls from the run log through a parser for each backend's log shape; an unrecognized log reads `unreadable`. **Rejected:** per-backend usage arithmetic in the reader; splitting a run's dollars across models by token share. Designer's decision; the owner may overturn it | 2026-11-27 | [Section 4.5](#45-one-reader-for-every-backend-d-sr2) | No: only the `pi` log shape is read |
-| D-SR3 | Every line the shim writes is valid JSON whatever the command contains. Designer's decision; the owner may overturn it | 2026-11-27 | [Section 7.1](#71-four-mechanical-fail-open-guarantees) | No |
+| D-SR2 | The reader takes tokens and dollars from the run record for every backend and tool calls from the run log through a parser for each backend's log shape; an unrecognized log reads `unreadable`. **Rejected:** per-backend usage arithmetic in the reader; splitting a run's dollars across models by token share. Designer's decision; the owner may overturn it | 2026-11-27 | [Section 4.5](#45-one-reader-for-every-backend-d-sr2) | Yes (`59aed743`, `sr1`) |
+| D-SR3 | Every line the shim writes is valid JSON whatever the command contains. Designer's decision; the owner may overturn it | 2026-11-27 | [Section 7.1](#71-four-mechanical-fail-open-guarantees) | Yes (`313e3e84`, `sr2`) |
 | D-SR4 | `run-agy` and `run-muse` set the shim as the other three adapters do, which completes [`OQ-SR2`](#122-decision-ledger). Designer's decision; the owner may overturn it | 2026-11-27 | [Section 2.2](#22-architectural-ruling-collector-commandgit-shim-and-in-process-hook-no-network-proxy) | No |
 | D-SR5 | Slot-wait recording is retired, and its readers are removed, because the owner's ruling [`OQ-GTC1`](../reference/gate-test-capacity.md#OQ-GTC1) of 2026-11-25 deleted the cross-run slot pool. **Rejected:** keeping a wait that reads `not recorded` on every run. Designer's decision; the owner may overturn it | 2026-11-27 | [Section 4.4](#44-worker-test-slot-wait-recording-run-wall-time-split-and-chronological-scheduling-decisions-d-sr1) | No: the readers remain in `tools/tillr-view` |
 | D-SR6 | Seven earlier proposals are dropped: interactive sessions, a store of command output, a retention policy of this design's own, the `llm.retry`, `tick.stage` and `boundary.check` rows with written claim verdicts, restoring staged inputs, multi-workspace queries, and scrubbing at the emitter. Designer's decision; the owner may overturn any of them | 2026-11-27 | [Section 10.2](#102-what-is-not-built) | Nothing to build |
