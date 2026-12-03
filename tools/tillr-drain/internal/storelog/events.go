@@ -499,11 +499,14 @@ type LiveRunPayload struct {
 	EvaluatedCommit string   `json:"evaluated_commit"`
 	ItemID          string   `json:"item_id,omitempty"`
 	CoveredItems    []string `json:"covered_items,omitempty"`
-	Attribution     string   `json:"attribution,omitempty"`
-	LogPath         string   `json:"log_path,omitempty"`
-	ExitCode        int      `json:"exit_code,omitempty"`
-	DurationMS      int64    `json:"duration_ms,omitempty"`
-	Detail          string   `json:"detail,omitempty"`
+	// LandedSHAs maps each covered item to the landed sha its proof binds, because
+	// a run evaluated at a later trunk tip proves each item at its own landing.
+	LandedSHAs  map[string]string `json:"landed_shas,omitempty"`
+	Attribution string            `json:"attribution,omitempty"`
+	LogPath     string            `json:"log_path,omitempty"`
+	ExitCode    int               `json:"exit_code,omitempty"`
+	DurationMS  int64             `json:"duration_ms,omitempty"`
+	Detail      string            `json:"detail,omitempty"`
 }
 
 // LiveEnvPayload is the JSON payload for drain.live-env-error and drain.live-env-ok events.

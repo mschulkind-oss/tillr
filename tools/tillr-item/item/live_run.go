@@ -93,18 +93,25 @@ type liveRunEventPayload struct {
 	EvaluatedCommit string            `json:"evaluated_commit"`
 	ItemID          string            `json:"item_id"`
 	CoveredItems    []json.RawMessage `json:"covered_items"`
+	// LandedSHAs maps a covered item to the landed sha its proof binds, for a run
+	// evaluated at a later trunk tip.
+	LandedSHAs map[string]string `json:"landed_shas"`
 }
 
 func checkLiveRunProvenance(r *store.Reader, v verdictPayload) error {
 	if v.ActorKind == ActorHuman {
 		return nil
 	}
-	if v.ActorKind != ActorAgent {
+	if v.ActorKind != ActorAgent && v.ActorKind != ActorMechanical {
 		return Rejectionf("claim-class-actor", v.ItemID,
 			"actor kind %q cannot judge criterion %q with stored class %q", v.ActorKind, v.CriterionID, ClaimLiveRun)
 	}
-	if err := checkLiveRunAgentIndependence(r, v); err != nil {
-		return err
+	// A mechanical verdict is carried by its drain.live-run event, so it needs no
+	// independence check; an agent verdict must also be independent of the authors.
+	if v.ActorKind == ActorAgent {
+		if err := checkLiveRunAgentIndependence(r, v); err != nil {
+			return err
+		}
 	}
 	landing, err := CurrentLanding(r, v.ItemID)
 	if err != nil {
@@ -112,7 +119,7 @@ func checkLiveRunProvenance(r *store.Reader, v verdictPayload) error {
 	}
 	if landing == nil || landing.TrunkAfter == "" {
 		return Rejectionf("live-evidence-missing", v.ItemID,
-			"live-run criterion %q requires a current unreverted landing before recording an agent verdict", v.CriterionID)
+			"live-run criterion %q requires a current unreverted landing before recording a %s verdict", v.CriterionID, v.ActorKind)
 	}
 	lSHA := landing.TrunkAfter
 	liveCheck, err := readCriterionLiveCheck(r, v.ItemID, v.CriterionID)
@@ -209,7 +216,13 @@ func evCoversItemAndSHA(ev liveRunEventPayload, itemID, lSHA string) bool {
 	for _, raw := range ev.CoveredItems {
 		var s string
 		if err := json.Unmarshal(raw, &s); err == nil {
-			if s == itemID && ev.EvaluatedCommit == lSHA {
+			if s != itemID {
+				continue
+			}
+			if landed, ok := ev.LandedSHAs[itemID]; ok {
+				return landed == lSHA
+			}
+			if ev.EvaluatedCommit == lSHA {
 				return true
 			}
 			continue

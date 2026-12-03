@@ -283,6 +283,10 @@ func TestEnvTempfailBackoffAndRecovery(t *testing.T) {
 		}
 	}
 
+	if n := countVerdicts(t, storePath); n != 0 {
+		t.Fatalf("verdictCount during faults = %d, want 0", n)
+	}
+
 	// Recover!
 	now = now.Add(300 * time.Second)
 	outcome = liverun.OutcomePass
@@ -297,15 +301,84 @@ func TestEnvTempfailBackoffAndRecovery(t *testing.T) {
 		t.Fatalf("env events = %v, want %v", envEvents, wantKinds)
 	}
 
-	// Verify zero item.verdict events were written during faults.
-	st, _ := store.Open(context.Background(), storePath, false)
+	if n := countVerdicts(t, storePath); n != 1 {
+		t.Fatalf("verdictCount after recovery pass = %d, want 1", n)
+	}
+}
+
+func countVerdicts(t *testing.T, storePath string) int {
+	t.Helper()
+	st, err := store.Open(context.Background(), storePath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer st.Close()
-	var verdictCount int
-	_ = st.ReadTx(context.Background(), func(r *store.Reader) error {
-		return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = 'item.verdict'`).Scan(&verdictCount)
+	var n int
+	if err := st.ReadTx(context.Background(), func(r *store.Reader) error {
+		return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = 'item.verdict'`).Scan(&n)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestLiveRunPassRecordsMechanicalVerdicts(t *testing.T) {
+	root, shas := initTestGitRepo(t, 4)
+	storePath := initTestStore(t, root)
+	writeLiveCheck(t, root, "product-live-smoke", "staging-product")
+	for i := 1; i <= 3; i++ {
+		insertLandedLiveItem(t, storePath, "item-"+string(rune('a'+i-1)), "c2", "product-live-smoke", shas[i], int64(i*10))
+	}
+	coord := liverun.NewCoordinator(liverun.Config{
+		Root: root, Store: storePath, Now: fixedClock(),
+		Runner: func(ctx context.Context, req liverun.RunRequest) liverun.RunResult {
+			return liverun.RunResult{Outcome: liverun.OutcomePass, RawOutput: "ok"}
+		},
 	})
-	if verdictCount != 0 {
-		t.Fatalf("verdictCount = %d, want 0", verdictCount)
+	if _, err := coord.Step(context.Background()); err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if n := countVerdicts(t, storePath); n != 3 {
+		t.Fatalf("verdicts = %d, want one per covered item (3)", n)
+	}
+	st, err := store.Open(context.Background(), storePath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var done int
+	if err := st.ReadTx(context.Background(), func(r *store.Reader) error {
+		return r.QueryRow(`SELECT COUNT(*) FROM item_criteria WHERE claim_class = 'live-run' AND state = 'done'`).Scan(&done)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if done != 3 {
+		t.Fatalf("done live-run criteria = %d, want 3", done)
+	}
+	var actorKind string
+	if err := st.ReadTx(context.Background(), func(r *store.Reader) error {
+		return r.QueryRow(`SELECT DISTINCT json_extract(payload, '$.actor_kind') FROM events WHERE kind = 'item.verdict'`).Scan(&actorKind)
+	}); err != nil || actorKind != "mechanical" {
+		t.Fatalf("actor_kind = %q err=%v, want mechanical", actorKind, err)
+	}
+}
+
+func TestLiveRunFailRecordsNoVerdict(t *testing.T) {
+	root, shas := initTestGitRepo(t, 2)
+	storePath := initTestStore(t, root)
+	writeLiveCheck(t, root, "product-live-smoke", "staging-product")
+	insertLandedLiveItem(t, storePath, "item-a", "c2", "product-live-smoke", shas[1], 10)
+	coord := liverun.NewCoordinator(liverun.Config{
+		Root: root, Store: storePath, Now: fixedClock(),
+		Runner: func(ctx context.Context, req liverun.RunRequest) liverun.RunResult {
+			return liverun.RunResult{Outcome: liverun.OutcomeFail, RawOutput: "red"}
+		},
+	})
+	if _, err := coord.Step(context.Background()); err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if n := countVerdicts(t, storePath); n != 0 {
+		t.Fatalf("verdicts = %d, want 0 on a failing run", n)
 	}
 }
 

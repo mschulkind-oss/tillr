@@ -532,6 +532,27 @@ func TestRecordVerdictLiveRunProvenance(t *testing.T) {
 			}); err != nil {
 				return err
 			}
+			evTip, _ := json.Marshal(map[string]any{
+				"check_id": "product-live-smoke", "environment": "staging", "result": "pass",
+				"evaluated_commit": tipSHA, "covered_items": []string{"item-prov"},
+				"landed_shas": map[string]string{"item-prov": lSHA},
+			})
+			oidTip := "lr-tip"
+			if _, err := tx.Append(event.Event{
+				Kind: "drain.live-run", ObjectType: "live-run", ObjectID: &oidTip, Payload: evTip, At: now,
+			}); err != nil {
+				return err
+			}
+			evFail, _ := json.Marshal(map[string]any{
+				"check_id": "product-live-smoke", "environment": "staging", "result": "fail",
+				"evaluated_commit": lSHA, "item_id": "item-prov", "covered_items": []string{"item-prov"},
+			})
+			oidFail := "lr-fail"
+			if _, err := tx.Append(event.Event{
+				Kind: "drain.live-run", ObjectType: "live-run", ObjectID: &oidFail, Payload: evFail, At: now,
+			}); err != nil {
+				return err
+			}
 			evWrongCheck, _ := json.Marshal(map[string]any{
 				"check_id": "other-check", "environment": "staging", "result": "pass",
 				"evaluated_commit": lSHA, "covered_items": []string{"item-prov"},
@@ -564,13 +585,68 @@ func TestRecordVerdictLiveRunProvenance(t *testing.T) {
 		}
 	}
 
-	t.Run("mechanical refused until OQ-LP1 settles", func(t *testing.T) {
-		s := setup(t)
+	mechanical := func() map[string]any {
 		p := base()
 		p["actor_kind"] = item.ActorMechanical
-		delete(p, "actor")
+		p["actor"] = "drain/live-run"
 		delete(p, "judged_actor")
-		assertRule(t, recordTestVerdict(t, s, p), "claim-class-actor")
+		return p
+	}
+
+	t.Run("mechanical citing matching live-run event accepted", func(t *testing.T) {
+		s := setup(t)
+		if err := recordTestVerdict(t, s, mechanical()); err != nil {
+			t.Fatalf("mechanical verdict refused: %v", err)
+		}
+	})
+
+	t.Run("mechanical citing tip run with landed_shas accepted", func(t *testing.T) {
+		s := setup(t)
+		p := mechanical()
+		p["evidence"] = []string{"live-run:lr-tip"}
+		if err := recordTestVerdict(t, s, p); err != nil {
+			t.Fatalf("mechanical tip verdict refused: %v", err)
+		}
+	})
+
+	t.Run("mechanical not-done citing failing live-run event accepted", func(t *testing.T) {
+		s := setup(t)
+		p := mechanical()
+		p["verdict"] = item.VerdictNotDone
+		p["evidence"] = []string{"live-run:lr-fail"}
+		if err := recordTestVerdict(t, s, p); err != nil {
+			t.Fatalf("mechanical not-done verdict refused: %v", err)
+		}
+	})
+
+	t.Run("mechanical done citing failing live-run event refused", func(t *testing.T) {
+		s := setup(t)
+		p := mechanical()
+		p["evidence"] = []string{"live-run:lr-fail"}
+		assertRule(t, recordTestVerdict(t, s, p), "live-evidence-missing")
+	})
+
+	t.Run("mechanical citing only gate.verdict.json refused", func(t *testing.T) {
+		s := setup(t)
+		p := mechanical()
+		p["evidence"] = []string{"gate.verdict.json"}
+		assertRule(t, recordTestVerdict(t, s, p), "live-evidence-missing")
+	})
+
+	t.Run("mechanical citing wrong check_id refused", func(t *testing.T) {
+		s := setup(t)
+		p := mechanical()
+		p["evidence"] = []string{"live-run:lr-wrong-check"}
+		assertRule(t, recordTestVerdict(t, s, p), "live-evidence-missing")
+	})
+
+	t.Run("mechanical blocked or defective refused", func(t *testing.T) {
+		for _, v := range []string{item.VerdictBlocked, item.VerdictDefective} {
+			s := setup(t)
+			p := mechanical()
+			p["verdict"] = v
+			assertRule(t, recordTestVerdict(t, s, p), "claim-class-actor")
+		}
 	})
 
 	t.Run("human empty evidence refused", func(t *testing.T) {

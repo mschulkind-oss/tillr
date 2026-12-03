@@ -261,7 +261,9 @@ func RecordVerdict(ctx context.Context, tx *store.Tx, env record.Envelope) (reco
 		return record.Envelope{}, Rejectionf("claim-class-mismatch", payload.ItemID,
 			"criterion %q is stored as %q, but this verdict claims %q", payload.CriterionID, class, payload.ClaimClass)
 	}
-	if payload.ActorKind == ActorMechanical && class != ClaimVerification || payload.ActorKind == ActorAgent && class == ClaimOwnerOnly {
+	mechanicalAllowed := class == ClaimVerification ||
+		class == ClaimLiveRun && (payload.Verdict == VerdictDone || payload.Verdict == VerdictNotDone)
+	if payload.ActorKind == ActorMechanical && !mechanicalAllowed || payload.ActorKind == ActorAgent && class == ClaimOwnerOnly {
 		return record.Envelope{}, Rejectionf("claim-class-actor", payload.ItemID,
 			"actor kind %q cannot judge criterion %q with stored class %q", payload.ActorKind, payload.CriterionID, class)
 	}

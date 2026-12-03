@@ -221,7 +221,7 @@ func (c *Coordinator) processBatch(ctx context.Context, decl LiveCheckDecl, item
 
 	if tipRes.Outcome == OutcomePass {
 		covered := itemIDs(items)
-		if err := c.appendLiveRun(ctx, storelog.LiveRunPayload{
+		if err := c.appendLivePass(ctx, storelog.LiveRunPayload{
 			LiveRunID:       c.nextRunID(),
 			CheckID:         decl.ID,
 			Environment:     decl.Environment,
@@ -231,7 +231,7 @@ func (c *Coordinator) processBatch(ctx context.Context, decl LiveCheckDecl, item
 			LogPath:         logPath,
 			ExitCode:        tipRes.ExitCode,
 			DurationMS:      tipRes.DurationMS,
-		}); err != nil {
+		}, items); err != nil {
 			return sum, 0, err
 		}
 		sum.Passed++
@@ -270,7 +270,7 @@ func (c *Coordinator) processBatch(ctx context.Context, decl LiveCheckDecl, item
 			if l1Res.Outcome == OutcomePass {
 				result = "pass"
 			}
-			if err := c.appendLiveRun(ctx, storelog.LiveRunPayload{
+			l1Payload := storelog.LiveRunPayload{
 				LiveRunID:       c.nextRunID(),
 				CheckID:         decl.ID,
 				Environment:     decl.Environment,
@@ -282,7 +282,13 @@ func (c *Coordinator) processBatch(ctx context.Context, decl LiveCheckDecl, item
 				ExitCode:        l1Res.ExitCode,
 				DurationMS:      l1Res.DurationMS,
 				Detail:          l1Res.Detail,
-			}); err != nil {
+			}
+			if result == "pass" {
+				err = c.appendLivePass(ctx, l1Payload, []OwedItem{last})
+			} else {
+				err = c.appendLiveRun(ctx, l1Payload)
+			}
+			if err != nil {
 				return sum, 0, err
 			}
 			if result == "pass" {
@@ -312,7 +318,7 @@ func (c *Coordinator) processBatch(ctx context.Context, decl LiveCheckDecl, item
 		}
 		if lkRes.Outcome == OutcomePass {
 			covered := itemIDs(items)
-			if err := c.appendLiveRun(ctx, storelog.LiveRunPayload{
+			if err := c.appendLivePass(ctx, storelog.LiveRunPayload{
 				LiveRunID:       c.nextRunID(),
 				CheckID:         decl.ID,
 				Environment:     decl.Environment,
@@ -322,7 +328,7 @@ func (c *Coordinator) processBatch(ctx context.Context, decl LiveCheckDecl, item
 				LogPath:         lkLog,
 				ExitCode:        lkRes.ExitCode,
 				DurationMS:      lkRes.DurationMS,
-			}); err != nil {
+			}, items); err != nil {
 				return sum, 0, err
 			}
 			sum.Passed++
@@ -394,7 +400,7 @@ func (c *Coordinator) processBatch(ctx context.Context, decl LiveCheckDecl, item
 
 	if lo > 0 {
 		passedItems := itemIDs(items[:lo])
-		if err := c.appendLiveRun(ctx, storelog.LiveRunPayload{
+		if err := c.appendLivePass(ctx, storelog.LiveRunPayload{
 			LiveRunID:       c.nextRunID(),
 			CheckID:         decl.ID,
 			Environment:     decl.Environment,
@@ -402,7 +408,7 @@ func (c *Coordinator) processBatch(ctx context.Context, decl LiveCheckDecl, item
 			EvaluatedCommit: items[lo-1].LandedSHA,
 			CoveredItems:    passedItems,
 			LogPath:         failLog,
-		}); err != nil {
+		}, items[:lo]); err != nil {
 			return sum, 0, err
 		}
 		sum.Passed++
