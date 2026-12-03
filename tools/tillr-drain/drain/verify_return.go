@@ -531,3 +531,35 @@ func (l *Loop) settleReadOnlyBoundaryViolation(ctx context.Context, d Decision, 
 	}
 	return l.markExamined(ctx, d)
 }
+
+// fenceReturnDetail is the refusal's words for a fence violation that returns to the
+// builder (or, on a repeat, to the plan step): the violation itself names the paths and
+// the rule, and the closing sentence says what the next run is to do.
+func fenceReturnDetail(escape string, replan bool) string {
+	if replan {
+		return escape + "\n" + PlanWrongPrefix + " the piece was returned once to repair this fence violation and could not; revise the plan so no piece needs the paths above."
+	}
+	return escape + "\nRepair the violation: redo the piece without touching the paths above and leave the worktree clean. If it cannot be finished without them, end with RESULT: blocked, OBSTACLE: definition, CRITERIA: plan, and EVIDENCE: plan-wrong: <the paths and why the piece needs them>."
+}
+
+// nodeChangedPaths lists the paths a node changed: committed since nodeBase, plus any
+// uncommitted or untracked ones.
+func (l *Loop) nodeChangedPaths(ctx context.Context, target, nodeBase, head string) ([]string, error) {
+	var paths []string
+	if head != "" && head != nodeBase {
+		raw, err := l.git(ctx, target, "diff", "--no-renames", "--name-only", "-z", nodeBase, head, "--")
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range strings.Split(raw, "\x00") {
+			if p != "" {
+				paths = append(paths, p)
+			}
+		}
+	}
+	pending, err := l.uncommittedPaths(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+	return append(paths, pending...), nil
+}

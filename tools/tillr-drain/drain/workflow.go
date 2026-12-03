@@ -1087,7 +1087,31 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 			if err := l.nodeOutcome(ctx, d, "refused"); err != nil {
 				return true, err
 			}
-			if err := l.refuse(ctx, c, result, RefusalFence); err != nil {
+			step := RefusalFence
+			if stage.Kind == "agent" {
+				// A fence violation the piece rule above did not take (a deny-listed path,
+				// a path outside the item's scope, a dirty worktree) is still the
+				// builder's to repair: the first returns to the builder naming the paths
+				// and the rule, a repeat goes to the plan step as a wrong plan.
+				paths, err := l.nodeChangedPaths(ctx, target, nodeBase, head)
+				if err != nil {
+					return true, err
+				}
+				replan := pieceScopeReturnTo(d, stage) && planStepReachable(d)
+				if len(paths) > 0 && (replan || !pieceScopeReturnTo(d, stage)) {
+					c.RefusalDetail = "node " + stage.ID + ": " + fenceReturnDetail(escape, replan)
+					if replan {
+						step = RefusalPlanWrong
+					} else {
+						c.PieceScope = &pieceScopeEscape{Paths: paths, Session: &WorkerSession{
+							RunID: rec.RunID, LaneDir: l.laneDirPath(d.LaneID), LaneID: d.LaneID,
+							BaseSHA: base, HeadSHA: nodeBase, NodeBaseSHA: nodeBase,
+							Workflow: d.Workflow, NodeIndex: d.NodeIndex, Attempt: d.Attempt,
+						}}
+					}
+				}
+			}
+			if err := l.refuse(ctx, c, result, step); err != nil {
 				return true, err
 			}
 			if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, c.RefusalDetail); stop != "" {

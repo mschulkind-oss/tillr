@@ -212,20 +212,41 @@ func TestPieceScopeEscapeInsideItemReturnsToPlanWhenThePieceCannotFinish(t *test
 	}
 }
 
-// A write outside the item's own scope (here a deny-listed path) is still refused as
-// boundary-scope-escape and held, with no return to the builder.
-func TestPieceScopeEscapeOutsideItemStillHolds(t *testing.T) {
-	f, l, steps := pieceScopeFixture(t, map[string][]string{"one": {"outside"}})
+// A write outside the item's own scope (here a deny-listed path) is a fence violation the
+// builder repairs: the refusal names the path and the rule, and the same piece runs again.
+func TestPieceScopeEscapeOutsideItemReturnsToBuilder(t *testing.T) {
+	f, l, steps := pieceScopeFixture(t, map[string][]string{"one": {"outside", "inside"}})
 	result, held := drivePieceScope(t, l)
-	if held.Reason != ReasonBoundaryScopeEscape || result.Landed != 0 {
+	if held.Reason != "" || result.Landed != 1 {
 		t.Fatalf("held=%+v result=%+v nodes=%v", held, result, steps.nodes)
 	}
-	if got := strings.Join(steps.nodes, ","); got != "plan,one" {
-		t.Fatalf("nodes ran %s, want plan,one", got)
+	if got := strings.Join(steps.nodes, ","); got != "plan,one,one,two" {
+		t.Fatalf("nodes ran %s, want plan,one,one,two", got)
 	}
 	refusals := pieceScopeRefusals(t, f)
-	if len(refusals) != 1 || refusals[0].Step != RefusalFence || len(refusals[0].ScopeEscapes) != 0 ||
+	if len(refusals) != 1 || refusals[0].Step != RefusalFence || strings.Join(refusals[0].ScopeEscapes, ",") != "outside/from-one.txt" ||
 		!strings.Contains(refusals[0].Detail, "boundary-scope-escape: outside/from-one.txt matches denied entry") {
+		t.Fatalf("refusals = %+v", refusals)
+	}
+	if returned := steps.briefs[2]; !strings.Contains(returned, "outside/from-one.txt matches denied entry") {
+		t.Fatalf("returned brief does not name the path and rule:\n%s", returned)
+	}
+}
+
+// A piece returned for a fence violation outside the item's scope that violates again goes
+// back to the plan step as a wrong plan, with no operator hold.
+func TestPieceScopeEscapeOutsideItemRepeatReturnsToPlan(t *testing.T) {
+	f, l, steps := pieceScopeFixture(t, map[string][]string{"one": {"outside", "outside", "inside"}})
+	result, held := drivePieceScope(t, l)
+	if held.Reason != "" || result.Landed != 1 {
+		t.Fatalf("held=%+v result=%+v nodes=%v refusals=%+v", held, result, steps.nodes, pieceScopeRefusals(t, f))
+	}
+	if got := strings.Join(steps.nodes, ","); got != "plan,one,one,plan,one,two" {
+		t.Fatalf("nodes ran %s, want plan,one,one,plan,one,two", got)
+	}
+	refusals := pieceScopeRefusals(t, f)
+	if len(refusals) != 2 || refusals[0].Step != RefusalFence || refusals[1].Step != RefusalPlanWrong ||
+		!strings.Contains(refusals[1].Detail, "outside/from-one.txt") {
 		t.Fatalf("refusals = %+v", refusals)
 	}
 }
