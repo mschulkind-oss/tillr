@@ -24,6 +24,13 @@ import (
 	"github.com/mschulkind-oss/tillr/settings"
 )
 
+func heavyArtifactsDir(only string) string {
+	if only == "" {
+		return "th-artifacts"
+	}
+	return "th-artifacts-" + only
+}
+
 var heavyStepTmpSeq atomic.Uint64
 
 func makeHeavyStepTmp() string {
@@ -287,9 +294,22 @@ func JudgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]
 		cmd := exec.CommandContext(ctx, bin, args...)
 		cmd.Dir = dir
 		cmd.Env = cfg.env(os.Environ(), extraEnv...)
+		stepFailed := false
 		if stepTmp := makeHeavyStepTmp(); stepTmp != "" {
-			defer os.RemoveAll(stepTmp)
+			artDest := ""
+			if logs != "" {
+				artDest = filepath.Join(logs, heavyArtifactsDir(only))
+			}
+			defer func() {
+				if stepFailed && artDest != "" {
+					PreserveTmpArtifacts(stepTmp, artDest, MaxHeavyArtifactsBytes)
+				}
+				_ = os.RemoveAll(stepTmp)
+			}()
 			cmd.Env = withHeavyStepTmp(cmd.Env, stepTmp)
+			if artDest != "" {
+				cmd.Env = append(cmd.Env, HeavyStepArtifactsEnv+"="+artDest)
+			}
 		}
 		if err := cfg.applyPriority(ctx, cmd); err != nil {
 			return nil, err
@@ -322,18 +342,28 @@ func JudgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]
 		}
 		disabled := readDisabledFailures(disabledPath)
 		if CleanupLost(runErr) {
+			stepFailed = true
 			return nil, runErr
 		}
 		if ctx.Err() != nil {
+			stepFailed = true
 			return nil, ctx.Err()
 		}
 		env, err := DecodeHeavyVerdict([]byte(stdout.String()))
 		if err != nil {
+			stepFailed = true
 			return nil, drainmodel.Externalf("heavy declaration judge gave no verdict: %v (%v): %s", err, runErr, stderr.String())
+		}
+		if runErr != nil {
+			stepFailed = true
 		}
 		errTail := strings.TrimSpace(stderr.String())
 		var outputReadErrs []string
 		for i := range env {
+			c := drainmodel.ClassifyCheckFromContext(ctx, checkresult.Observation{Check: env[i].CheckID, Source: checkresult.HeavyCheckWord, Word: env[i].Result})
+			if c.Outcome != checkresult.Pass {
+				stepFailed = true
+			}
 			meta := declared[env[i].CheckID]
 			if only != "" && len(env) == 1 {
 				env[i].Disabled = disabled
@@ -432,9 +462,23 @@ func RunHeavyLegacy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string)
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = dir
 	cmd.Env = cfg.env(os.Environ(), extraEnv...)
+	logPath := LegacyLogPath(ctx, cfg.LaneRoot, dir, only)
+	stepFailed := false
 	if stepTmp := makeHeavyStepTmp(); stepTmp != "" {
-		defer os.RemoveAll(stepTmp)
+		artDest := ""
+		if logPath != "" {
+			artDest = strings.TrimSuffix(logPath, filepath.Ext(logPath)) + "-artifacts"
+		}
+		defer func() {
+			if stepFailed && artDest != "" {
+				PreserveTmpArtifacts(stepTmp, artDest, MaxHeavyArtifactsBytes)
+			}
+			_ = os.RemoveAll(stepTmp)
+		}()
 		cmd.Env = withHeavyStepTmp(cmd.Env, stepTmp)
+		if artDest != "" {
+			cmd.Env = append(cmd.Env, HeavyStepArtifactsEnv+"="+artDest)
+		}
 	}
 	if err := cfg.applyPriority(ctx, cmd); err != nil {
 		return nil, err
@@ -443,7 +487,6 @@ func RunHeavyLegacy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string)
 	cmd.Stderr = &stderr
 	// The program's whole output goes to a file under the proof's log directory for
 	// this commit, so a failure that cannot be reproduced still leaves something to read.
-	logPath := LegacyLogPath(ctx, cfg.LaneRoot, dir, only)
 	logFailed := false
 	if logPath != "" {
 		if logFile, openErr := os.OpenFile(logPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY|os.O_APPEND, 0o644); openErr == nil {
@@ -471,16 +514,22 @@ func RunHeavyLegacy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string)
 		_ = os.Remove(replayProgressPath)
 	}
 	if CleanupLost(runErr) {
+		stepFailed = true
 		return nil, runErr
 	}
 	if ctx.Err() != nil {
+		stepFailed = true
 		return nil, ctx.Err()
 	}
 	if cmd.ProcessState == nil {
+		stepFailed = true
 		return nil, drainmodel.Externalf("legacy heavy program did not start: %v: %s", runErr, stderr.String())
 	}
 	exitNum := cmd.ProcessState.ExitCode()
 	exitClassified := drainmodel.ClassifyCheckFromContext(ctx, checkresult.Observation{Check: only, Source: checkresult.BinaryProgram, ExitCode: &exitNum})
+	if exitClassified.Outcome != checkresult.Pass {
+		stepFailed = true
+	}
 	if only != "" {
 		verdict := "error"
 		switch exitClassified.Outcome {

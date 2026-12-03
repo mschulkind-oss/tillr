@@ -105,3 +105,65 @@ func TestWithCheckTmpExportsNotifyDirUnlessOverridden(t *testing.T) {
 		}
 	}
 }
+
+func TestFailingCheckPreservesBoundedDiagnosticArtifactsAndPassingWritesNone(t *testing.T) {
+	workDir := scratch(t, "checktmp-artifacts-work")
+	passLogs := scratch(t, "checktmp-artifacts-pass")
+	gotPass := runCheck(PlanCheck{
+		CheckID: "pass-art",
+		Scope:   "change",
+		Command: []string{"sh", "-c", `echo ok > "$TMPDIR/diag.log"`},
+	}, workDir, passLogs, 0)
+	if gotPass.Result != ResultPass {
+		t.Fatalf("pass check: %+v", gotPass)
+	}
+	if matches, _ := filepath.Glob(filepath.Join(passLogs, "*-artifacts")); len(matches) != 0 {
+		t.Fatalf("passing check created artifacts dir: %v", matches)
+	}
+	if left := tcDirs(t); len(left) != 0 {
+		t.Fatalf("tc dirs left after pass: %v", left)
+	}
+
+	failLogs := scratch(t, "checktmp-artifacts-fail")
+	script := `set -eu
+mkdir -p "$TMPDIR/go-build123" "$TMPDIR/sub"
+echo skip > "$TMPDIR/go-build123/cache.txt"
+printf '\177ELFbinary' > "$TMPDIR/sub/fake.test"
+echo "failure detail" > "$TMPDIR/sub/diag.log"
+dd if=/dev/zero bs=1048576 count=17 2>/dev/null | tr '\0' 'A' > "$TMPDIR/sub/big.log"
+exit 2`
+	gotFail := runCheck(PlanCheck{
+		CheckID: "fail-art",
+		Scope:   "change",
+		Command: []string{"sh", "-c", script},
+	}, workDir, failLogs, 0)
+	if gotFail.Result != ResultFail {
+		t.Fatalf("fail check: %+v", gotFail)
+	}
+	if left := tcDirs(t); len(left) != 0 {
+		t.Fatalf("tc dirs left after fail: %v", left)
+	}
+	artDir := strings.TrimSuffix(gotFail.LogRef, filepath.Ext(gotFail.LogRef)) + "-artifacts"
+	if _, err := os.Stat(filepath.Join(artDir, "go-build123")); !os.IsNotExist(err) {
+		t.Fatalf("go-build123 should not be preserved, stat err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(artDir, "sub", "fake.test")); !os.IsNotExist(err) {
+		t.Fatalf("fake.test should not be preserved, stat err=%v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(artDir, "sub", "diag.log")); err != nil || strings.TrimSpace(string(data)) != "failure detail" {
+		t.Fatalf("diag.log = %q (err=%v), want failure detail", string(data), err)
+	}
+	var total int64
+	err := filepath.Walk(artDir, func(_ string, info os.FileInfo, err error) error {
+		if err == nil && !info.IsDir() {
+			total += info.Size()
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatalf("walk artifacts: %v", err)
+	}
+	if total == 0 || total > maxCheckArtifactsBytes {
+		t.Fatalf("preserved bytes = %d, want in (0, %d]", total, maxCheckArtifactsBytes)
+	}
+}

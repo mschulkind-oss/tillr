@@ -349,12 +349,12 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 	}
 	durable := opts.DurableDir
 	if durable == "" {
-		if v := rawEnvSnap["YOLO_DURABLE_DIR"]; v != "" {
+		if v := rawEnvSnap["TMPDIR"]; v != "" {
 			durable = v
-		} else if v := rawEnvSnap["TMPDIR"]; v != "" {
-			durable = v
-		} else {
+		} else if scratch != "" {
 			durable = scratch
+		} else {
+			durable = os.TempDir()
 		}
 	}
 

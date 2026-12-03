@@ -11,14 +11,10 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// scratch answers a directory under $YOLO_DURABLE_DIR, never /tmp: a suite that writes
-// to /tmp loses its evidence when the box is cleaned, and the owner refuses it.
+// conformanceScratch answers a directory under os.TempDir() (per-check /tmp on tmpfs).
 func conformanceScratch(t *testing.T) string {
 	t.Helper()
-	root := os.Getenv("YOLO_DURABLE_DIR")
-	if root == "" {
-		root = filepath.Join("..", "..", "..", ".yolo", "durable")
-	}
+	root := os.TempDir()
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatalf("cannot create the scratch root: %v", err)
 	}

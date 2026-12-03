@@ -295,14 +295,11 @@ func BuildEnv() map[string]string {
 		existing = append(existing, "-trimpath")
 	}
 	env["GOFLAGS"] = strings.Join(existing, " ")
-	durable := env["YOLO_DURABLE_DIR"]
+	durable := env["TMPDIR"]
 	if durable == "" {
-		durable = env["TMPDIR"]
+		durable = os.TempDir()
 	}
-	var scratchRoot string
-	if durable != "" {
-		scratchRoot = filepath.Join(durable, ".go-affected-scratch")
-	}
+	scratchRoot := filepath.Join(durable, ".go-affected-scratch")
 	return BypassGitShimEnv(env, SharedCacheDir(env), scratchRoot)
 }
 

@@ -31,10 +31,7 @@ var (
 )
 
 func scratchRoot() string {
-	root := os.Getenv("YOLO_DURABLE_DIR")
-	if root == "" {
-		root = filepath.Join("..", "..", "..", ".yolo", "durable")
-	}
+	root := os.TempDir()
 	if !filepath.IsAbs(root) {
 		if abs, err := filepath.Abs(root); err == nil {
 			root = abs

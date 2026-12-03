@@ -859,9 +859,9 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 	if err != nil {
 		return 1, "", initialEvidence, err
 	}
-	durable := baseEnvMap["YOLO_DURABLE_DIR"]
+	durable := baseEnvMap["TMPDIR"]
 	if durable == "" {
-		durable = baseEnvMap["TMPDIR"]
+		durable = os.TempDir()
 	}
 
 	type invocation struct {

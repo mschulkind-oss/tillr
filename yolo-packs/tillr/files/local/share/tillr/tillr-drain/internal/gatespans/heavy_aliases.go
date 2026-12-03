@@ -49,6 +49,12 @@ type (
 )
 
 const HeavyStepTmpEnv = heavyrun.HeavyStepTmpEnv
+const HeavyStepArtifactsEnv = heavyrun.HeavyStepArtifactsEnv
+const MaxHeavyArtifactsBytes = heavyrun.MaxHeavyArtifactsBytes
+
+func PreserveTmpArtifacts(srcDir, destDir string, budget int64) int64 {
+	return heavyrun.PreserveTmpArtifacts(srcDir, destDir, budget)
+}
 
 var (
 	ReadHeavyStatus                   = heavyrun.ReadHeavyStatus

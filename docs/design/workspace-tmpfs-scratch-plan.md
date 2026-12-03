@@ -4,7 +4,7 @@ status: accepted
 stage: DECIDED
 updated: 2026-12-03
 planning-actions: none
-summary: "Build tasks for workspace-tmpfs-scratch.md: Tasks s1 through s3 are built on main (123f510c, 2e3c666b, 70c72ed2, 1a172b7f, plus aab7689f for Observatory builds), and remaining Tasks s4 through s6 (single-binary stripped Go shards plus bounded test fixtures, drain.tmp-usage 2 GiB alerting, and moving ephemeral check/suite scratch to per-check /tmp with bounded failure-artifact preservation) carry no question waits after OQ-WT1 and OQ-WT2 settled on Option A."
+summary: "Build tasks for workspace-tmpfs-scratch.md: Tasks s1 through s6 are built (123f510c, 2e3c666b, 70c72ed2, 1a172b7f, aab7689f, cd69eafc, plus s4 and s6 in this tree), relying on yolo's default tmpfs mount plus the 2 GiB drain-tmp-usage-high watch alert without a hard mount cap per OQ-WT1 Option A."
 depends-on:
   - workspace-tmpfs-scratch.md
 vantage:
@@ -15,7 +15,7 @@ vantage:
 
 **Design stamped at:** `7a739c9d022d55ea586f2a2ac0b3e0e81d3bed18`
 
-Companion build plan for [RAM-backed `/tmp` for tillr's workspace, with `/tmp` use measured and shrunk to fit](./workspace-tmpfs-scratch.md) ([§6](./workspace-tmpfs-scratch.md#6-the-first-slice-and-the-build-order)). Every task boundary, item identifier, seat, dependency edge, verification command, and acceptance criterion here is a designer decision (`[designer]`) implementing `D-WT1` through `D-WT7`, never an owner ruling, and the owner may overturn any of them. **Tasks `s1` through `s3` are built on `main`** (`123f510c`, `2e3c666b`, `70c72ed2`, `1a172b7f`, plus `aab7689f` setting `NODE_DISABLE_COMPILE_CACHE=1` in [`tools/tillr-roll/roll/web.go`](../../tools/tillr-roll/roll/web.go)). [`OQ-WT1`](./workspace-tmpfs-scratch.md#OQ-WT1) and [`OQ-WT2`](./workspace-tmpfs-scratch.md#OQ-WT2) settled on Option A in the parent design's [Decision Ledger](./workspace-tmpfs-scratch.md#decision-ledger) (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); owner may overturn), so **remaining Tasks `s4` through `s6` carry no open-question holds**.
+Companion build plan for [RAM-backed `/tmp` for tillr's workspace, with `/tmp` use measured and shrunk to fit](./workspace-tmpfs-scratch.md) ([§6](./workspace-tmpfs-scratch.md#6-the-first-slice-and-the-build-order)). Every task boundary, item identifier, seat, dependency edge, verification command, and acceptance criterion here is a designer decision (`[designer]`) implementing `D-WT1` through `D-WT7`, never an owner ruling, and the owner may overturn any of them. **Tasks `s1` through `s6` are built** (`123f510c`, `2e3c666b`, `70c72ed2`, `1a172b7f`, `aab7689f`, `cd69eafc`, plus `s4` and `s6` in this tree). [`OQ-WT1`](./workspace-tmpfs-scratch.md#OQ-WT1) and [`OQ-WT2`](./workspace-tmpfs-scratch.md#OQ-WT2) settled on Option A in the parent design's [Decision Ledger](./workspace-tmpfs-scratch.md#decision-ledger) (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); owner may overturn), relying on `yolo`'s default `ephemeral_storage = "tmpfs"` mount plus the `2 GiB` `drain-tmp-usage-high` watch alert without a hard mount cap, and leaving `ephemeral_storage = "tmpfs"` to the separate repository's `yolo-jail.toml`.
 
 ## Tasks
 

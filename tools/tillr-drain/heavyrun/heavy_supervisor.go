@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -21,6 +24,96 @@ import (
 
 const HeavyNiceEnv = "TILLR_HEAVY_NICE"
 const HeavyStepTmpEnv = "TILLR_HEAVY_STEP_TMPDIR"
+const HeavyStepArtifactsEnv = "TILLR_HEAVY_STEP_ARTIFACTS_DIR"
+const MaxHeavyArtifactsBytes int64 = 16 << 20
+
+// PreserveTmpArtifacts copies bounded diagnostic logs and artifacts from a
+// failing check's private /tmp directory onto disk before /tmp/th-* teardown.
+func PreserveTmpArtifacts(srcDir, destDir string, budget int64) int64 {
+	if srcDir == "" || destDir == "" || budget <= 0 {
+		return 0
+	}
+	type candidate struct {
+		path string
+		rel  string
+		size int64
+	}
+	var candidates []candidate
+	_ = filepath.WalkDir(srcDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		rel, relErr := filepath.Rel(srcDir, path)
+		if relErr != nil || rel == "." {
+			return nil
+		}
+		if d.IsDir() {
+			base := d.Name()
+			if rel == "n" || strings.HasPrefix(base, "go-build") || strings.HasPrefix(base, ".go-link-cache-") || base == ".git" || base == "node_modules" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		switch strings.ToLower(filepath.Ext(d.Name())) {
+		case ".test", ".a", ".o", ".so", ".dylib", ".exe":
+			return nil
+		}
+		info, infoErr := d.Info()
+		if infoErr != nil {
+			return nil
+		}
+		candidates = append(candidates, candidate{path: path, rel: rel, size: info.Size()})
+		return nil
+	})
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].size != candidates[j].size {
+			return candidates[i].size < candidates[j].size
+		}
+		return candidates[i].rel < candidates[j].rel
+	})
+	remaining := budget
+	for _, c := range candidates {
+		if remaining <= 0 {
+			break
+		}
+		src, openErr := os.Open(c.path)
+		if openErr != nil {
+			continue
+		}
+		var hdr [4]byte
+		n, _ := io.ReadFull(src, hdr[:])
+		if n == 4 && string(hdr[:]) == "\x7fELF" {
+			_ = src.Close()
+			continue
+		}
+		if _, seekErr := src.Seek(0, io.SeekStart); seekErr != nil {
+			_ = src.Close()
+			continue
+		}
+		target := filepath.Join(destDir, c.rel)
+		if mkErr := os.MkdirAll(filepath.Dir(target), 0o755); mkErr != nil {
+			_ = src.Close()
+			continue
+		}
+		dst, createErr := os.Create(target)
+		if createErr != nil {
+			_ = src.Close()
+			continue
+		}
+		written, copyErr := io.Copy(dst, io.LimitReader(src, remaining))
+		_ = dst.Close()
+		_ = src.Close()
+		if copyErr != nil && written == 0 {
+			_ = os.Remove(target)
+			continue
+		}
+		remaining -= written
+	}
+	return budget - remaining
+}
 
 type HeavyOwnershipKey struct{}
 type HeavyOwnership struct {
@@ -62,7 +155,12 @@ func superviseHeavy(args []string) int {
 	defer lock.Close()
 	defer owner.Close()
 	stepTmp := os.Getenv(HeavyStepTmpEnv)
+	artifactsDir := os.Getenv(HeavyStepArtifactsEnv)
+	preserveArtifacts := false
 	defer func() {
+		if preserveArtifacts && artifactsDir != "" && stepTmp != "" && filepath.IsAbs(stepTmp) {
+			PreserveTmpArtifacts(stepTmp, artifactsDir, MaxHeavyArtifactsBytes)
+		}
 		if stepTmp != "" && filepath.IsAbs(stepTmp) {
 			_ = os.RemoveAll(stepTmp)
 		}
@@ -121,7 +219,7 @@ func superviseHeavy(args []string) int {
 	cmd.Stderr = os.Stderr
 	cmd.ExtraFiles = []*os.File{lock}
 	for _, value := range os.Environ() {
-		if !strings.HasPrefix(value, "TILLR_HEAVY_LOCK_FD=") && !strings.HasPrefix(value, HeavyNiceEnv+"=") && !strings.HasPrefix(value, HeavyStepTmpEnv+"=") {
+		if !strings.HasPrefix(value, "TILLR_HEAVY_LOCK_FD=") && !strings.HasPrefix(value, HeavyNiceEnv+"=") && !strings.HasPrefix(value, HeavyStepTmpEnv+"=") && !strings.HasPrefix(value, HeavyStepArtifactsEnv+"=") {
 			cmd.Env = append(cmd.Env, value)
 		}
 	}
@@ -156,6 +254,7 @@ func superviseHeavy(args []string) int {
 	if err == nil {
 		return 0
 	}
+	preserveArtifacts = true
 	if cmd.ProcessState != nil && cmd.ProcessState.ExitCode() >= 0 {
 		return cmd.ProcessState.ExitCode()
 	}
@@ -171,7 +270,12 @@ func superviseStep(args []string) int {
 	owner := os.NewFile(3, "step owner pipe")
 	defer owner.Close()
 	stepTmp := os.Getenv(HeavyStepTmpEnv)
+	artifactsDir := os.Getenv(HeavyStepArtifactsEnv)
+	preserveArtifacts := false
 	defer func() {
+		if preserveArtifacts && artifactsDir != "" && stepTmp != "" && filepath.IsAbs(stepTmp) {
+			PreserveTmpArtifacts(stepTmp, artifactsDir, MaxHeavyArtifactsBytes)
+		}
 		if stepTmp != "" && filepath.IsAbs(stepTmp) {
 			_ = os.RemoveAll(stepTmp)
 		}
@@ -198,7 +302,7 @@ func superviseStep(args []string) int {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	for _, value := range os.Environ() {
-		if !strings.HasPrefix(value, HeavyNiceEnv+"=") && !strings.HasPrefix(value, HeavyStepTmpEnv+"=") {
+		if !strings.HasPrefix(value, HeavyNiceEnv+"=") && !strings.HasPrefix(value, HeavyStepTmpEnv+"=") && !strings.HasPrefix(value, HeavyStepArtifactsEnv+"=") {
 			cmd.Env = append(cmd.Env, value)
 		}
 	}
@@ -219,6 +323,7 @@ func superviseStep(args []string) int {
 	if err == nil {
 		return 0
 	}
+	preserveArtifacts = true
 	if cmd.ProcessState != nil && cmd.ProcessState.ExitCode() >= 0 {
 		return cmd.ProcessState.ExitCode()
 	}

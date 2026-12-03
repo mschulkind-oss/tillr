@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -581,7 +582,16 @@ func runCheckWithPriorFail(check PlanCheck, root, logDir string, index int, prio
 	cmd.Dir = root
 	cmd.Env = env
 	if tmp := makeCheckTmp(); tmp != "" {
-		defer os.RemoveAll(tmp)
+		defer func() {
+			if logDir != "" && logPath != "" {
+				c := classifyCheck(checkresult.Observation{Check: check.CheckID, Source: checkresult.ResultWord, Word: outcome.Result})
+				if c.Outcome != checkresult.Pass {
+					destDir := strings.TrimSuffix(logPath, filepath.Ext(logPath)) + "-artifacts"
+					preserveCheckTmpArtifacts(tmp, destDir, maxCheckArtifactsBytes)
+				}
+			}
+			_ = os.RemoveAll(tmp)
+		}()
 		cmd.Env = withCheckTmp(cmd.Env, check, tmp)
 	}
 	var evidencePath string
@@ -978,6 +988,96 @@ func setEnvEntry(env *[]string, key, value string) {
 		}
 	}
 	*env = append(*env, prefix+value)
+}
+
+const maxCheckArtifactsBytes int64 = 16 << 20
+
+// preserveCheckTmpArtifacts copies bounded diagnostic logs and artifacts from a
+// failing check's private /tmp directory onto disk before /tmp/tc-* teardown.
+func preserveCheckTmpArtifacts(srcDir, destDir string, budget int64) int64 {
+	if srcDir == "" || destDir == "" || budget <= 0 {
+		return 0
+	}
+	type candidate struct {
+		path string
+		rel  string
+		size int64
+	}
+	var candidates []candidate
+	_ = filepath.WalkDir(srcDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		rel, relErr := filepath.Rel(srcDir, path)
+		if relErr != nil || rel == "." {
+			return nil
+		}
+		if d.IsDir() {
+			base := d.Name()
+			if rel == "n" || strings.HasPrefix(base, "go-build") || strings.HasPrefix(base, ".go-link-cache-") || base == ".git" || base == "node_modules" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		switch strings.ToLower(filepath.Ext(d.Name())) {
+		case ".test", ".a", ".o", ".so", ".dylib", ".exe":
+			return nil
+		}
+		info, infoErr := d.Info()
+		if infoErr != nil {
+			return nil
+		}
+		candidates = append(candidates, candidate{path: path, rel: rel, size: info.Size()})
+		return nil
+	})
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].size != candidates[j].size {
+			return candidates[i].size < candidates[j].size
+		}
+		return candidates[i].rel < candidates[j].rel
+	})
+	remaining := budget
+	for _, c := range candidates {
+		if remaining <= 0 {
+			break
+		}
+		src, openErr := os.Open(c.path)
+		if openErr != nil {
+			continue
+		}
+		var hdr [4]byte
+		n, _ := io.ReadFull(src, hdr[:])
+		if n == 4 && string(hdr[:]) == "\x7fELF" {
+			_ = src.Close()
+			continue
+		}
+		if _, seekErr := src.Seek(0, io.SeekStart); seekErr != nil {
+			_ = src.Close()
+			continue
+		}
+		target := filepath.Join(destDir, c.rel)
+		if mkErr := os.MkdirAll(filepath.Dir(target), 0o755); mkErr != nil {
+			_ = src.Close()
+			continue
+		}
+		dst, createErr := os.Create(target)
+		if createErr != nil {
+			_ = src.Close()
+			continue
+		}
+		written, copyErr := io.Copy(dst, io.LimitReader(src, remaining))
+		_ = dst.Close()
+		_ = src.Close()
+		if copyErr != nil && written == 0 {
+			_ = os.Remove(target)
+			continue
+		}
+		remaining -= written
+	}
+	return budget - remaining
 }
 
 var checkTmpSeq atomic.Uint64

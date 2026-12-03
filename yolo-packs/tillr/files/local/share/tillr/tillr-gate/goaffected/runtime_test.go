@@ -2296,3 +2296,53 @@ func TestWholePackageDurationBasedSharding(t *testing.T) {
 		}
 	}
 }
+
+func TestRunSelectedTestsUsesTmpdirNotDurableDir(t *testing.T) {
+	tmp := t.TempDir()
+	durable := filepath.Join(tmp, "durable")
+	checkTmp := filepath.Join(tmp, "check-tmp")
+	repo := filepath.Join(tmp, "repo")
+	for _, d := range []string{durable, checkTmp, filepath.Join(repo, "pkg")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/tmpcheck\n\ngo 1.23\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "pkg", "pkg_test.go"), []byte("package pkg\nimport \"testing\"\nfunc TestOne(t *testing.T) {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("YOLO_DURABLE_DIR", durable)
+	t.Setenv("TMPDIR", checkTmp)
+
+	var seenTmp string
+	sel := &goaffected.Selection{
+		Selected: []goaffected.SelectedPackage{{
+			Module:     ".",
+			ImportPath: "example.com/tmpcheck/pkg",
+			DirRel:     "pkg",
+			TestFiles:  []string{"pkg_test.go"},
+		}},
+	}
+	rc, out, _, err := goaffected.RunSelectedTests(repo, sel, goaffected.RunOptions{
+		DisableProgress: true,
+		RunCommand: func(_ []string, _ string, env []string, _ func(string)) (int, string, error) {
+			for _, e := range env {
+				if strings.HasPrefix(e, "TMPDIR=") {
+					seenTmp = strings.TrimPrefix(e, "TMPDIR=")
+				}
+			}
+			return 0, "{\"Action\":\"pass\",\"Package\":\"example.com/tmpcheck/pkg\"}\n", nil
+		},
+	})
+	if err != nil || rc != 0 {
+		t.Fatalf("RunSelectedTests: rc=%d err=%v\n%s", rc, err, out)
+	}
+	if !strings.HasPrefix(seenTmp, filepath.Join(checkTmp, ".go-affected-scratch")) {
+		t.Fatalf("TMPDIR = %q, want under %q/.go-affected-scratch", seenTmp, checkTmp)
+	}
+	if entries, rerr := os.ReadDir(durable); rerr != nil || len(entries) != 0 {
+		t.Fatalf("durable dir not empty: entries=%v err=%v", entries, rerr)
+	}
+}

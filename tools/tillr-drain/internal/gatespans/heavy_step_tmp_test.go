@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -130,4 +131,114 @@ while true; do sleep 1; done
 	t.Run("pass", func(t *testing.T) { runCase(t, "pass") })
 	t.Run("fail", func(t *testing.T) { runCase(t, "fail") })
 	t.Run("cancel", func(t *testing.T) { runCase(t, "cancel") })
+}
+
+func TestHeavyStepPreservesBoundedArtifactsOnlyOnFailure(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"config", "user.name", "Test"},
+		{"config", "user.email", "test@example.invalid"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	spansDir := filepath.Join(dir, ".tillr")
+	if err := os.MkdirAll(spansDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	spans := GateSpansFile{
+		CheckSpans: []GateSpan{{CheckID: "unit", Kind: "script", Label: "unit", Status: "PASS", AttributesJSON: `{}`}},
+	}
+	rawSpans, err := json.Marshal(spans)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(spansDir, "gate-spans.json"), rawSpans, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"add", "."},
+		{"commit", "-q", "-m", "init"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+
+	passLane := t.TempDir()
+	passScript := filepath.Join(dir, "pass.sh")
+	if err := os.WriteFile(passScript, []byte(fmt.Sprintf(`#!/bin/sh
+set -eu
+printf 'ok\n' > "$TMPDIR/diag.log"
+cp %q "$TILLR_GATE_SPANS_OUT"
+exit 0
+`, filepath.Join(spansDir, "gate-spans.json"))), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RunHeavyLegacy(context.WithValue(t.Context(), HeavyUnownedKey{}, true), HeavyJudgeConfig{
+		HeavyLegacyProgram: passScript,
+		LaneRoot:           passLane,
+	}, dir, ""); err != nil {
+		t.Fatalf("RunHeavyLegacy pass: %v", err)
+	}
+	var passArt []string
+	_ = filepath.Walk(passLane, func(p string, info os.FileInfo, walkErr error) error {
+		if walkErr == nil && info.IsDir() && strings.HasSuffix(p, "-artifacts") {
+			passArt = append(passArt, p)
+		}
+		return nil
+	})
+	if len(passArt) != 0 {
+		t.Fatalf("passing heavy step created artifacts dirs: %v", passArt)
+	}
+
+	failLane := t.TempDir()
+	failScript := filepath.Join(dir, "fail.sh")
+	if err := os.WriteFile(failScript, []byte(`#!/bin/sh
+set -eu
+mkdir -p "$TMPDIR/go-build99" "$TMPDIR/sub"
+printf 'skip\n' > "$TMPDIR/go-build99/cache.txt"
+printf 'heavy detail\n' > "$TMPDIR/sub/diag.log"
+dd if=/dev/zero bs=1048576 count=17 2>/dev/null | tr '\0' 'B' > "$TMPDIR/sub/big.log"
+exit 3
+`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RunHeavyLegacy(context.WithValue(t.Context(), HeavyUnownedKey{}, true), HeavyJudgeConfig{
+		HeavyLegacyProgram: failScript,
+		LaneRoot:           failLane,
+	}, dir, ""); err == nil {
+		t.Fatal("expected error from failing heavy step")
+	}
+	var artDir string
+	_ = filepath.Walk(failLane, func(p string, info os.FileInfo, walkErr error) error {
+		if walkErr == nil && info.IsDir() && strings.HasSuffix(p, "-artifacts") {
+			artDir = p
+		}
+		return nil
+	})
+	if artDir == "" {
+		t.Fatal("expected -artifacts dir under failLane")
+	}
+	if _, err := os.Stat(filepath.Join(artDir, "go-build99")); !os.IsNotExist(err) {
+		t.Fatalf("go-build99 should not be preserved, stat err=%v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(artDir, "sub", "diag.log")); err != nil || strings.TrimSpace(string(data)) != "heavy detail" {
+		t.Fatalf("diag.log = %q (err=%v), want heavy detail", string(data), err)
+	}
+	var total int64
+	if err := filepath.Walk(artDir, func(_ string, info os.FileInfo, walkErr error) error {
+		if walkErr == nil && !info.IsDir() {
+			total += info.Size()
+		}
+		return walkErr
+	}); err != nil {
+		t.Fatalf("walk artifacts: %v", err)
+	}
+	if total == 0 || total > MaxHeavyArtifactsBytes {
+		t.Fatalf("preserved bytes = %d, want in (0, %d]", total, MaxHeavyArtifactsBytes)
+	}
 }

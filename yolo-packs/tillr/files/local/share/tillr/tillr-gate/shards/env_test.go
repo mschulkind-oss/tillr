@@ -420,3 +420,35 @@ func TestChildEnvironmentsStripTillrLauncher(t *testing.T) {
 		t.Fatalf("BuildEnv leaked TILLR_LAUNCHER=%q", v)
 	}
 }
+
+func TestRunCachedUsesTmpdirNotDurableDir(t *testing.T) {
+	root := requireTempDir(t)
+	durable := filepath.Join(root, "durable")
+	checkTmp := filepath.Join(root, "check-tmp")
+	mod := filepath.Join(root, "mod")
+	for _, d := range []string{durable, checkTmp, mod} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(mod, "go.mod"), []byte("module example.com/shardtmp\n\ngo 1.23\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mod, "a_test.go"), []byte("package shardtmp\nimport \"testing\"\nfunc TestOne(t *testing.T) {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("YOLO_DURABLE_DIR", durable)
+	t.Setenv("TMPDIR", checkTmp)
+	t.Setenv("GOCACHE", filepath.Join(root, "gocache"))
+
+	evs, err := RunCached(mod, 2, map[string]map[string]float64{}, filepath.Join(checkTmp, "scratch"), "30s", RunOptions{Cache: true})
+	if err != nil {
+		t.Fatalf("RunCached: %v", err)
+	}
+	if len(evs) == 0 {
+		t.Fatal("expected test events from RunCached")
+	}
+	if entries, rerr := os.ReadDir(durable); rerr != nil || len(entries) != 0 {
+		t.Fatalf("durable dir not empty: entries=%v err=%v", entries, rerr)
+	}
+}

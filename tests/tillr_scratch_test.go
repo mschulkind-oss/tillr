@@ -69,6 +69,9 @@ func TestTillrScratchCleanup(t *testing.T) {
 	}
 	sort.Strings(added)
 	if len(added) > 0 {
-		t.Fatalf("suite left scratch entries: %s", fmt.Sprint(added))
+		t.Fatalf("suite left scratch entries in durableRoot: %s", fmt.Sprint(added))
+	}
+	if left := scratchEntries(tmpDir); len(left) > 0 {
+		t.Fatalf("suite left scratch entries in tmpDir: %v", left)
 	}
 }
