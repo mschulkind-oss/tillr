@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr/record"
 )
 
 func timingMetricOf(t *testing.T, data map[string]any, name string) map[string]any {
@@ -447,5 +449,53 @@ func TestMergeAndSubtractIntervals(t *testing.T) {
 	rest := subtractIntervals([]msInterval{{0, 100}}, []msInterval{{10, 20}, {50, 60}})
 	if sumIntervals(rest) != 80 {
 		t.Fatalf("rest = %+v", rest)
+	}
+}
+
+func TestRunFacePositionalRunID(t *testing.T) {
+	h := newServeHarness(t)
+	perfExec(t, h, `
+		INSERT INTO runs(run_id,item_id,lane_id,backend,state,exit_code,started_at,finished_at,artifact_refs,event_seq)
+		VALUES ('run-pos','item-seed-02','lane-a','pi','finished',0,1000,2000,'[]',20);
+	`)
+
+	var flagOut bytes.Buffer
+	if _, code := runFace([]string{"--store", h.store, "--run", "run-pos", "--lane-root", h.laneRoot, "--loop-dir", h.loopDir, "--json"}, &flagOut); code != record.ExitOK {
+		t.Fatalf("flag form exit = %d", code)
+	}
+
+	var afterOut bytes.Buffer
+	if _, code := runFace([]string{"--store", h.store, "--lane-root", h.laneRoot, "--loop-dir", h.loopDir, "--json", "run-pos"}, &afterOut); code != record.ExitOK {
+		t.Fatalf("positional-after-flags exit = %d", code)
+	}
+	if afterOut.String() != flagOut.String() {
+		t.Fatalf("positional-after-flags output mismatch:\ngot:  %s\nwant: %s", afterOut.String(), flagOut.String())
+	}
+
+	var beforeOut bytes.Buffer
+	if _, code := runFace([]string{"run-pos", "--store", h.store, "--lane-root", h.laneRoot, "--loop-dir", h.loopDir, "--json"}, &beforeOut); code != record.ExitOK {
+		t.Fatalf("positional-before-flags exit = %d", code)
+	}
+	if beforeOut.String() != flagOut.String() {
+		t.Fatalf("positional-before-flags output mismatch:\ngot:  %s\nwant: %s", beforeOut.String(), flagOut.String())
+	}
+
+	refused := [][]string{
+		{"--store", h.store, "--run", "run-pos", "run-pos"},
+		{"run-pos", "--store", h.store, "--run", "run-pos"},
+		{"--store", h.store, "run-pos", "extra"},
+		{"run-pos", "extra", "--store", h.store},
+		{"--store", h.store},
+	}
+	for _, args := range refused {
+		var out bytes.Buffer
+		if _, code := runFace(args, &out); code != record.ExitUsage {
+			t.Fatalf("runFace(%v) exit = %d, want %d (ExitUsage)", args, code, record.ExitUsage)
+		}
+	}
+
+	var helpOut bytes.Buffer
+	if _, code := runFace([]string{"run-pos", "--help"}, &helpOut); code != helpExit {
+		t.Fatalf("runFace(positional, --help) code = %d, want helpExit", code)
 	}
 }

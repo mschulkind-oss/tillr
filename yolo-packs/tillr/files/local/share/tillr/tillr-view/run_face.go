@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -26,15 +28,36 @@ type runFaceOutput struct {
 func runFace(args []string, stdout io.Writer) (record.Envelope, int) {
 	fs := newFlagSet("run")
 	storePath := fs.String("store", "", "the store to read (required)")
-	runID := fs.String("run", "", "the run id to inspect (required)")
+	runID := fs.String("run", "", "the run id to inspect (or pass as a positional argument)")
 	laneRoot := fs.String("lane-root", "", "the lanes directory (default: <store dir>/items, or <store dir>/lanes if it exists)")
 	loopDir := fs.String("loop-dir", "", "the loop result directory (default: <store dir>/loop)")
 	asJSON := fs.Bool("json", false, "print the run timing and schedule as JSON instead of text")
-	if code := parseFlags(fs, args); code != record.ExitOK {
-		return record.Envelope{}, code
+	// Go flags stop at the first positional. Accept the run ID before or after flags.
+	positional := ""
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		positional, args = args[0], args[1:]
+	}
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			printHelp(fs)
+			return record.Envelope{}, helpExit
+		}
+		return record.Envelope{}, usagef("%v", err)
+	}
+	if fs.NArg() > 0 {
+		if fs.NArg() > 1 || positional != "" || *runID != "" {
+			return record.Envelope{}, usagef("unexpected argument %q", fs.Arg(0))
+		}
+		positional = fs.Arg(0)
+	}
+	if positional != "" {
+		if *runID != "" {
+			return record.Envelope{}, usagef("run takes --run <run-id> or one positional argument, not both")
+		}
+		*runID = positional
 	}
 	if *storePath == "" || *runID == "" {
-		return record.Envelope{}, usagef("run needs --store <path> and --run <run-id>")
+		return record.Envelope{}, usagef("run needs --store <path> and <run-id> (or --run <run-id>)")
 	}
 	storeDir := filepath.Dir(*storePath)
 	if *laneRoot == "" {
