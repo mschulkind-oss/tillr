@@ -167,7 +167,7 @@ Each reference describes code that is in the tree and names it in its `covers` l
 
 | Document | Covers | Status | Pack |
 | :--- | :--- | :--- | :--- |
-| [Judge and lifecycle](../design/tillr-judge-and-lifecycle.md) | Who records a verdict, what an item's stored state means, what each ending of a run does to its item, and diagnosing a repeated failure. | Partly built; [OQ-JL5](../design/tillr-judge-and-lifecycle.md#OQ-JL5) is open | shipped |
+| [Judge and lifecycle](../design/tillr-judge-and-lifecycle.md) | Who records a verdict, what an item's stored state means, what each ending of a run does to its item, and diagnosing a repeated failure. | Built ([OQ-JL5](../design/tillr-judge-and-lifecycle.md#OQ-JL5) landed in `3ec96100`; Section 4.24 failure fingerprinting sequenced after landing velocity) | shipped |
 | [Criterion repair](../design/criterion-repair.md) | How a frozen criterion that is wrong or stale is superseded. | Designed, not built | shipped |
 | [Intake paths](../design/tillr-intake-paths.md) | Each way work enters ends in one stored item record; says what retiring the item comments removes from intake and what a saved idea's turn produces afterwards. | Partly built: the doors, `items.intake_source` (`in1`–`in2`), and charter `intake_sources` enforcement (`in5`) are built; id-prefix reader cleanup, triage-route retirement, and idea-turn update (`in3`–`in4`) remain | shipped |
 | [Idea pipeline](../design/tillr-idea-pipeline.md) | How a sentence the owner types becomes ranked work through scouting, design and a fenced build. | Partly built: intake, the question hold and the design turn; item kinds and lineage are not | shipped |

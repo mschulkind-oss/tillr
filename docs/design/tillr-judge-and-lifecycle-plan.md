@@ -1,23 +1,24 @@
 ---
 title: "The Item Judge and Lifecycle in Tillr — implementation plan"
 status: accepted
-stage: DECIDED
+stage: BUILT
 updated: 2026-12-03
 planning-actions: none
 depends-on:
   - tillr-judge-and-lifecycle.md
-summary: "Companion implementation plan for tillr-judge-and-lifecycle.md against HEAD f4459250: all prior tasks are built; OQ-JL5 settled on Option A (remove automatic seat escalation and route tested seat obstacles directly to the design seat), unblocking task seat-obstacle-policy."
+summary: "Companion implementation plan for tillr-judge-and-lifecycle.md against HEAD de8990ce49e3: every task is built, including seat-obstacle-policy (OQ-JL5 Option A, 3ec96100)."
 ---
 
 # The Item Judge and Lifecycle in Tillr — implementation plan
 
+**Status:** 2026-12-03 (verified at `de8990ce49e3`; `MEASURED: go test -C tools/tillr-drain -timeout 60s ./internal/policy ./internal/triage -run 'TestPolicyCheckRejectsNonEmptyEscalate|TestRouteObstacleSeatLeavesRoutingToDesignSeat' and go test -C tools/tillr-drain -timeout 60s ./drain -run '^(TestASeatObstacleRoutesDirectlyToDesignSeat|TestPolicyRejectsNonEmptyEscalate|TestTheShippedPoliciesPassCheckWithoutEscalation)$' pass`). Every task in this plan has landed on `HEAD`.
 **Design:** [`tillr-judge-and-lifecycle.md`](./tillr-judge-and-lifecycle.md)
-**Design stamped at:** `4ca2ddf96bddca0bce66067903b1c3aab568af82`
-**Tree stamped at:** `f4459250caf921c8e2955786fcc020d98ee36533`
+**Design stamped at:** `2967d597c004ed4bc18724076d381c1d3a46a6d5`
+**Tree stamped at:** `de8990ce49e3d8101138019b3ccbe062bc6c3640`
 
 ## Ground truth on the tree
 
-Surveyed against `f4459250caf921c8e2955786fcc020d98ee36533`:
+Surveyed against `de8990ce49e3d8101138019b3ccbe062bc6c3640`:
 
 - **Already built on `HEAD`:**
   - `D-JL15` and `D-JL40` ([`tillr-judge-and-lifecycle.md`](./tillr-judge-and-lifecycle.md#48-planning-time-fork-delivery-the-delivery-obstacle-and-patch-branch-refusal-d-jl15)): commits `0b93367d` and `9725b59f` add `ObstacleDelivery` (`FORK`) parsing across `tillr-run` and `tillr-drain`, brief templates, and shared obstacle test vectors, and route valid `delivery` obstacles in both `routeObstacle` and `settleNodeFormat` to restage items onto the named fork.
@@ -28,8 +29,9 @@ Surveyed against `f4459250caf921c8e2955786fcc020d98ee36533`:
   - `D-JL39` ([`tillr-judge-and-lifecycle.md`](./tillr-judge-and-lifecycle.md#427-provider-refused-turns-stopping-unreadable-report-restarts-and-parallel-reader-fault-races-d-jl39)): commits `ab4bfb37` and `3d56b735` classify final Pi `stopReason == "error"` turns as `EndProviderError` / `AttemptInfrastructure`, stop unreadable-report workflow restarts after one restart via `UnreadReportRestart` and `RefusalReportMissing` (`"report-missing"`), and synchronize `activeBrackets`, `claimParallelReplacement`, and stage/launch coordinators with examination and `ReadItemFaults`.
   - `D-JL41` ([`tillr-judge-and-lifecycle.md`](./tillr-judge-and-lifecycle.md#428-read-only-step-worktree-boundary-refusals-d-jl41)): commit `6ceb7f3b` returns a read-only agent step's first worktree boundary refusal to the same step cleanly at `nodeBase` (`readOnlyBoundaryReturn`, `readOnlyBoundaryReturnTo`, `ReadOnlyEscape`) while pinning unauthorized commits at `refs/tillr/runs/<run>` and preserving dirty edits at `refs/tillr/preserved/<run>` without advancing `refs/tillr/items/<item>`, holds on `boundary-scope-escape` on repeat, and pins the route with `TestReadOnlyBoundaryReturnAndRepeatHold` and updated `TestWorkflowReadOnlyEscapeStopsNextNode`.
   - `D-JL26` ([`tillr-judge-and-lifecycle.md`](./tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)): single-profile quota refusal waits as `backend-window`, while multi-profile `--profiles` switching landed in `37dc7d0a` and `52496df7` under [`tillr-quota-profile-switching.md`](../reference/tillr-quota-profile-switching.md#why-its-this-way).
+  - [`OQ-JL5`](./tillr-judge-and-lifecycle.md#OQ-JL5) / `seat-obstacle-policy`: commit `3ec96100` removes automatic model escalation on tested `seat` obstacles (`RouteObstacle`, `routeObstacle`, `plan.go`), refuses non-empty `escalate` entries in `Policy.CheckEscalate` while keeping `SeatEscalatedKind` registered for historical events, removes `"escalate"` from `config/tillr/backend-policy.json`, updates the brief templates and `tools/tillr-drain/README.md`, and pins the behavior with unit and loop tests.
 - **Ready to build in this plan (`Waits on questions: none`):**
-  - `seat-obstacle-policy`: remove automatic model escalation on tested `seat` obstacles per settled [`OQ-JL5`](./tillr-judge-and-lifecycle.md#OQ-JL5) (Option A).
+  - None (all tasks are built).
 - **Held on open questions:**
   - None ([`OQ-JL5`](./tillr-judge-and-lifecycle.md#OQ-JL5) was settled on 2026-12-02).
 
@@ -49,7 +51,7 @@ Surveyed against `f4459250caf921c8e2955786fcc020d98ee36533`:
 
 ### Task seat-obstacle-policy: Remove automatic seat escalation and route tested seat obstacles to design
 
-[`OQ-JL5`](./tillr-judge-and-lifecycle.md#OQ-JL5) settled on Option A (2026-12-02): stop automatic escalation to a stronger model on a worker's `seat` obstacle and route tested `seat` obstacles directly to the `design` seat to plan or split the work. Today `tools/tillr-drain/internal/triage/obstacle_route.go`, `tools/tillr-drain/drain/obstacle_route.go`, `tools/tillr-drain/internal/policy/seat_escalation.go`, and `tools/tillr-drain/drain/plan.go` still walk the policy's `escalate` list and record `drain.seat-escalated`.
+**Status:** Built (`3ec96100`). [`OQ-JL5`](./tillr-judge-and-lifecycle.md#OQ-JL5) settled on Option A (2026-12-02): stop automatic escalation to a stronger model on a worker's `seat` obstacle and route tested `seat` obstacles directly to the `design` seat to plan or split the work. Commit `3ec96100` updated `tools/tillr-drain/internal/triage/obstacle_route.go`, `tools/tillr-drain/drain/obstacle_route.go`, `tools/tillr-drain/internal/policy/seat_escalation.go`, `tools/tillr-drain/internal/policy/policy.go`, `tools/tillr-drain/drain/plan.go`, `config/tillr/backend-policy.json`, the brief templates, and `tools/tillr-drain/README.md`.
 
 - **Seat:** `build`
 - **After:** none
