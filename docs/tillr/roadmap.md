@@ -318,9 +318,13 @@ person who did not need to be asked.
 27. [Heading off landing conflicts early and repairing each at the lowest cost](../design/tillr-conflict-avoidance-and-repair.md):
     after worker rebase, which its turn-gap notice depends on, and ahead of conflict-answer
     checking because avoiding squash conflicts and repairing them in warm sessions prevents wasted
-    gate runs before a conflict reaches a designer. Standalone rebase, verdict-reuse and
-    path-serialization items proceed while its hot-file, gate-entry and overlap-notice rulings
-    hold the rest.
+    gate runs before a conflict reaches a designer. Tasks `s1`–`s4` (`5a25a56e`, `1b85946c`,
+    `d41e0ecc`, `339795ff`) and shared-path serialization (`36b0afd6`..`55da75f7`, graduated in
+    `1846ee0e`) are built on `main`, `s6` is cancelled under
+    [`OQ-CAR2`](../design/tillr-conflict-avoidance-and-repair.md#OQ-CAR2) Option A, and remaining
+    task `s5` (opt-in path-filtered `<lane>/trunk-overlap.json` turn-gap notices under
+    [`OQ-CAR3`](../design/tillr-conflict-avoidance-and-repair.md#OQ-CAR3) Option A) is unblocked
+    in the [companion plan](../design/tillr-conflict-avoidance-and-repair-plan.md).
 
 28. [A check on a designer's answer to a conflict](../reference/tillr-conflict-answer-check.md): an
     answer that names a symbol or key the tree does not have is caught before it lands.
