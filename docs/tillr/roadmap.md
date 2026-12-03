@@ -495,7 +495,8 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
     presentation ([`OQ-CW5`](../design/tillr-competition-workflow.md#OQ-CW5)).
 
 - **Several items hold on one named outside condition and leave it on one answer or probe**
-  ([design](../design/tillr-outside-condition-holds.md)). All slices are unblocked after
+  ([design](../design/tillr-outside-condition-holds.md),
+  [build plan](../design/tillr-outside-condition-holds-plan.md)). All slices are unblocked after
   [`OQ-OC1`](../design/tillr-outside-condition-holds.md#OQ-OC1)–[`OQ-OC3`](../design/tillr-outside-condition-holds.md#OQ-OC3)
   were pruned under the open-question gate.
 
