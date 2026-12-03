@@ -180,6 +180,7 @@ type Decision struct {
 	RewritePreviousReport string                 `json:"rewrite_previous_report,omitempty"`
 	RewriteProposal       bool                   `json:"rewrite_proposal,omitempty"`
 	RewriteCandidate      *Candidate             `json:"rewrite_candidate,omitempty"`
+	EditRevision          int                    `json:"edit_revision,omitempty"`
 	LeftUndone            []item.LeftUndoneEntry `json:"left_undone,omitempty"`
 	LeftUndoneCandidate   *Candidate             `json:"left_undone_candidate,omitempty"`
 	LeftUndoneWorkflow    *Workflow              `json:"left_undone_workflow,omitempty"`

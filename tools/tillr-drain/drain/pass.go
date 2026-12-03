@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -3460,6 +3461,7 @@ func (l *Loop) launchRun(ctx context.Context, d Decision, at time.Time, watch *l
 	result.Dispatched++
 	ticks := result.Ticks
 	l.mu.Unlock()
+	l.trackRunEditRevision(id, d.ItemID, d.EditRevision)
 
 	l.reportf("loop: tick %d dispatch %s -> %s on %s\n", ticks, d.ItemID, d.RunRequest.Backend, d.LaneID)
 	handoff := !l.nonLanding && !l.pollOnly && l.ownerMigrationItem == ""
@@ -3611,6 +3613,7 @@ func (l *Loop) takeCompletion(c runCompletion, result *LoopResult) (string, erro
 		}
 	}
 	l.mu.Unlock()
+	l.untrackRunEditRevision(c.id)
 	if c.dispatchTiming != nil {
 		l.countGeneration(result, c.timing.TickID)
 		if err := l.recordPass(c.timing); err != nil {
@@ -3729,6 +3732,9 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 		return "", err
 	}
 	if err := l.timePassPhase("clear_item_faults", func() error { return l.clearLandedItemFaults(ctx) }); err != nil {
+		return "", err
+	}
+	if err := l.timePassPhase("cancel_stale_edited_runs", func() error { return l.cancelStaleEditedRuns(ctx) }); err != nil {
 		return "", err
 	}
 	if err := l.timePassPhase("recover_cleared_settle_faults", func() error { return l.recoverClearedSettleFaultCandidates(ctx) }); err != nil {
@@ -4418,6 +4424,7 @@ func (l *Loop) launchExamination(ctx context.Context, d Decision, work *pendingW
 	}
 	l.activeCancels[d.RunRequest.RunID] = cancel
 	l.mu.Unlock()
+	l.trackRunEditRevision(d.RunRequest.RunID, d.ItemID, d.EditRevision)
 	l.examinations.Add(1)
 	timing := PassTiming{TickID: passTiming.TickID, AtMS: passTiming.AtMS, GateBudgetMS: passTiming.GateBudgetMS}
 	go func() {
@@ -5004,4 +5011,160 @@ func drainingLanes(works map[string]*pendingWork, offered []string) []DrainingLa
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].LaneID < out[j].LaneID })
 	return out
+}
+
+var loopEditTrackers sync.Map
+
+func (l *Loop) getEditTracker() *editTracker {
+	if l == nil {
+		return nil
+	}
+	if v, ok := loopEditTrackers.Load(l); ok {
+		return v.(*editTracker)
+	}
+	t := newEditTracker()
+	actual, _ := loopEditTrackers.LoadOrStore(l, t)
+	return actual.(*editTracker)
+}
+
+func (l *Loop) trackRunEditRevision(runID, itemID string, editRevision int) {
+	if runID == "" || itemID == "" {
+		return
+	}
+	l.getEditTracker().Track(runID, itemID, editRevision)
+}
+
+func (l *Loop) untrackRunEditRevision(runID string) {
+	if runID == "" {
+		return
+	}
+	if v, ok := loopEditTrackers.Load(l); ok {
+		v.(*editTracker).Untrack(runID)
+	}
+}
+
+func (l *Loop) cancelStaleEditedRuns(ctx context.Context) error {
+	if l.cfg.Store == "" {
+		return nil
+	}
+	v, ok := loopEditTrackers.Load(l)
+	if !ok {
+		return nil
+	}
+	tracker := v.(*editTracker)
+	if len(tracker.Snapshot()) == 0 {
+		return nil
+	}
+	var stale []activeRunEditState
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		var rerr error
+		stale, rerr = tracker.StaleRuns(r)
+		return rerr
+	}); err != nil {
+		return err
+	}
+	if len(stale) == 0 {
+		return nil
+	}
+	for _, st := range stale {
+		l.reportf("loop: %s run %s stale under edit_revision (staged %d); cancelling for re-dispatch\n", st.ItemID, st.RunID, st.EditRevision)
+		tracker.Untrack(st.RunID)
+		l.stopActiveFixerRun(st.RunID)
+		l.mu.Lock()
+		if !l.active[st.RunID] && l.activeItems[st.ItemID] == st.RunID {
+			delete(l.activeItems, st.ItemID)
+		}
+		l.mu.Unlock()
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	at := l.cfg.Now().UTC()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		r := tx.Reader()
+		hasReadOnly, err := tableExists(r, "read_only_runs")
+		if err != nil {
+			return err
+		}
+		hasNodes, err := tableExists(r, "node_runs")
+		if err != nil {
+			return err
+		}
+		hasPauses, err := tableExists(r, "quota_pauses")
+		if err != nil {
+			return err
+		}
+		for _, st := range stale {
+			if hasReadOnly {
+				if _, err := tx.Exec(`UPDATE read_only_runs SET settled=1 WHERE run_id=? AND settled=0`, st.RunID); err != nil {
+					return err
+				}
+			}
+			if hasNodes {
+				if _, err := tx.Exec(`UPDATE node_runs SET outcome='superseded' WHERE run_id=? AND outcome='running'`, st.RunID); err != nil {
+					return err
+				}
+			}
+			if hasPauses {
+				if _, err := tx.Exec(`DELETE FROM quota_pauses WHERE item_id=?`, st.ItemID); err != nil {
+					return err
+				}
+			}
+			var state string
+			err := r.QueryRow(`SELECT state FROM runs WHERE run_id=?`, st.RunID).Scan(&state)
+			if err == nil && !isTerminalRunState(state) {
+				if err := settleFixerRunRow(ctx, tx, st.RunID, at); err != nil {
+					return err
+				}
+			} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			var unexamined int
+			if err := r.QueryRow(
+				`SELECT EXISTS(
+					SELECT 1 FROM events e
+					WHERE e.kind=? AND e.object_type='run' AND e.object_id=?
+					  AND NOT EXISTS(SELECT 1 FROM events x WHERE x.kind=? AND x.object_type='run' AND x.object_id=e.object_id)
+				)`,
+				dispatchStartedKind, st.RunID, examinationDoneKind,
+			).Scan(&unexamined); err != nil {
+				return err
+			}
+			if unexamined != 0 {
+				if err := appendEffect(tx, examinationDoneKind, st.RunID, struct{}{}, at); err != nil {
+					return err
+				}
+			}
+			rows, err := r.Query(`SELECT lane_id FROM lanes WHERE state='leased' AND run_id=?`, st.RunID)
+			if err != nil {
+				return err
+			}
+			var leased []string
+			for rows.Next() {
+				var laneID string
+				if err := rows.Scan(&laneID); err != nil {
+					rows.Close()
+					return err
+				}
+				leased = append(leased, laneID)
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return err
+			}
+			rows.Close()
+			for _, laneID := range leased {
+				if _, err := run.ReleaseLaneInTx(ctx, tx, laneID, "item "+st.ItemID+" edited in place", at); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	l.signalPassWake()
+	return nil
 }

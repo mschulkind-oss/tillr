@@ -2600,6 +2600,18 @@ func (l *Loop) stageLane(ctx context.Context, spec StageSpec) error {
 func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSHA string, result *LoopResult) ([]Decision, error) {
 	staged := make([]Decision, 0, len(decisions))
 	for _, decision := range decisions {
+		if decision.ItemID != "" && l.cfg.Store != "" {
+			if err := l.readStore(ctx, func(r *store.Reader) error {
+				rev, rerr := item.CurrentEditRevision(r, decision.ItemID)
+				if rerr != nil {
+					return rerr
+				}
+				decision.EditRevision = rev
+				return nil
+			}); err != nil {
+				return nil, err
+			}
+		}
 		request := decision.RunRequest
 		if evaluatorNode(decision) && !verifyNoVerdictReturn(decision.Returned) && decision.SplitDonor == nil {
 			// The judge owns this node's staging, including the verdict location.

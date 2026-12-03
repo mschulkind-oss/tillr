@@ -126,6 +126,13 @@ func (l *Loop) checkJudgeForLanding(ctx context.Context, c Candidate) (*JudgeRec
 		if receipt.Options.AmendmentID != latest {
 			return item.Rejectionf("amendment-stale", c.ItemID, "saved judgment was judged under amendment %q, but latest is %q", receipt.Options.AmendmentID, latest)
 		}
+		currentRev, err := item.CurrentEditRevision(r, c.ItemID)
+		if err != nil {
+			return err
+		}
+		if receipt.Options.EditRevision != currentRev {
+			return item.Rejectionf("edit-stale", c.ItemID, "saved judgment was judged under edit_revision %d, but current is %d", receipt.Options.EditRevision, currentRev)
+		}
 		return nil
 	})
 	return &receipt, err

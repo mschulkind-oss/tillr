@@ -30,6 +30,8 @@ type (
 	plannerFlawCall        = amendment.PlannerFlawCall
 	plannerFlawCallError   = amendment.PlannerFlawCallError
 	filingReadResult       = amendment.FilingReadResult
+	editTracker            = amendment.EditTracker
+	activeRunEditState     = amendment.ActiveRunEditState
 )
 
 const (
@@ -98,6 +100,7 @@ var (
 	filingReadBriefSettled        = amendment.FilingReadBriefSettled
 	readFilingReadsForItems       = item.ReadFilingReadsForItems
 	readFiledRequestsForItems     = item.ReadFiledRequestsForItems
+	newEditTracker                = amendment.NewEditTracker
 )
 
 func recordRewriteCallRejection(ctx context.Context, tx *store.Tx, itemID, callID, runID, reason string, at time.Time) error {

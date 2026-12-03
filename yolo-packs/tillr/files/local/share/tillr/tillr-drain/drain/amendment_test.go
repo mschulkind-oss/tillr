@@ -1338,3 +1338,292 @@ func TestFilingReadPreWorkerAndPlannerIntegration(t *testing.T) {
 		}
 	})
 }
+
+func TestCancelStaleEditedRunAndRedispatchCleanly(t *testing.T) {
+	f, l, itemID := splitFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	// Ensure the item is a filed request with initial words and criteria.
+	t0 := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	var reqID string
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state='done' WHERE item_id=?`, itemID); err != nil {
+			return err
+		}
+		env, err := item.FileRequest(ctx, tx, item.RequestFiling{
+			Words:       []byte("Initial filed request wording."),
+			Title:       "Initial request",
+			Criteria:    []string{"initial criterion"},
+			Destination: item.Destination{To: "last"},
+			At:          t0,
+		})
+		if err != nil {
+			return err
+		}
+		reqID = env.ID
+		return nil
+	})
+	_ = itemID
+
+	firstStarted := make(chan struct{})
+	firstCanceled := make(chan struct{})
+	var runCount int
+	l.cfg.Steps = &amendmentTestSteps{
+		Steps: l.cfg.Steps,
+		runFn: func(runCtx context.Context, req run.Request) (run.Record, string, error) {
+			runCount++
+			if runCount == 1 {
+				close(firstStarted)
+				<-runCtx.Done()
+				close(firstCanceled)
+				return run.Record{RunID: req.RunID, State: run.StateInterrupted}, "", runCtx.Err()
+			}
+			return run.Record{RunID: req.RunID, State: run.StateExited, ExitCode: intPtr(0)}, "RESULT: done\n", nil
+		},
+	}
+
+	l.cfg.Policy = splitTestDesignPolicy(t, "designer")
+	l.cfg.Stage = &LaneStager{
+		Root:     f.root,
+		Store:    f.storePath,
+		LaneRoot: f.laneRoot,
+		Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"),
+	}
+
+	d1 := planFor(t, l, reqID)
+	if d1.Action != ActionDispatch || d1.RunRequest == nil {
+		t.Fatalf("expected initial dispatch, got %+v", d1)
+	}
+	mainSHA, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var res LoopResult
+	staged1, err := l.stageDispatches(ctx, []Decision{d1}, mainSHA, &res)
+	if err != nil || len(staged1) != 1 {
+		t.Fatalf("stageDispatches 1 failed: len=%d err=%v", len(staged1), err)
+	}
+	l.launchRun(ctx, staged1[0], l.cfg.Now(), nil, &res)
+
+	select {
+	case <-firstStarted:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for first run to start")
+	}
+
+	// Metadata-only edit (title) does NOT bump edit_revision -> must NOT cancel active run.
+	newTitle := "Renamed title only"
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := item.EditItem(ctx, tx, item.EditItemInput{
+			ItemID: reqID,
+			By:     "operator",
+			Reason: "metadata-only edit",
+			Title:  &newTitle,
+			At:     t0.Add(time.Minute),
+		})
+		return err
+	})
+	if err := l.cancelStaleEditedRuns(ctx); err != nil {
+		t.Fatalf("cancelStaleEditedRuns after metadata edit: %v", err)
+	}
+	select {
+	case <-firstCanceled:
+		t.Fatal("metadata-only edit must not cancel active run")
+	default:
+	}
+
+	// Wording + criteria edit bumps edit_revision -> must cancel active run cleanly without fault.
+	newWords := "Updated filed request wording for re-dispatch."
+	newCriteria := []string{"updated criterion text"}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := item.EditItem(ctx, tx, item.EditItemInput{
+			ItemID:       reqID,
+			By:           "operator",
+			Reason:       "clarify scope",
+			RequestWords: &newWords,
+			Criteria:     &newCriteria,
+			At:           t0.Add(2 * time.Minute),
+		})
+		return err
+	})
+	if err := l.cancelStaleEditedRuns(ctx); err != nil {
+		t.Fatalf("cancelStaleEditedRuns after wording edit: %v", err)
+	}
+	select {
+	case <-firstCanceled:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for active run cancellation on wording edit")
+	}
+
+	// Drain the canceled completion without worker fault.
+	if stop, err := l.drainCompletions(ctx, &res); err != nil || stop != "" {
+		t.Fatalf("drainCompletions after cancel: stop=%q err=%v", stop, err)
+	}
+	if res.Rejected != 0 {
+		t.Fatalf("expected Rejected == 0 after edit cancel, got %d", res.Rejected)
+	}
+	_ = l.readStore(ctx, func(r *store.Reader) error {
+		var cnt int
+		_ = r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind='drain.refusal' AND object_id=?`, d1.RunRequest.RunID).Scan(&cnt)
+		if cnt != 0 {
+			t.Fatalf("expected 0 drain.refusal events for canceled run, got %d", cnt)
+		}
+		return nil
+	})
+
+	// Re-dispatch cleanly with updated wording and criteria in the new brief.
+	d2 := planFor(t, l, reqID)
+	if d2.Action != ActionDispatch || d2.RunRequest == nil {
+		t.Fatalf("expected re-dispatch after edit cancel, got %+v", d2)
+	}
+	staged2, err := l.stageDispatches(ctx, []Decision{d2}, mainSHA, &res)
+	if err != nil || len(staged2) != 1 {
+		t.Fatalf("stageDispatches 2 failed: len=%d err=%v", len(staged2), err)
+	}
+	if staged2[0].EditRevision != 1 {
+		t.Fatalf("expected staged2[0].EditRevision = 1, got %d", staged2[0].EditRevision)
+	}
+	l.launchRun(ctx, staged2[0], l.cfg.Now(), nil, &res)
+	if stop, err := l.drainCompletions(ctx, &res); err != nil || stop != "" {
+		t.Fatalf("drainCompletions 2: stop=%q err=%v", stop, err)
+	}
+	rawSecondBrief, err := os.ReadFile(filepath.Join(f.laneRoot, d2.LaneID, BriefFile))
+	if err != nil {
+		t.Fatalf("read second brief: %v", err)
+	}
+	secondBrief := string(rawSecondBrief)
+	if !strings.Contains(secondBrief, newWords) || !strings.Contains(secondBrief, "updated criterion text") {
+		t.Fatalf("expected re-dispatched brief to contain updated words and criteria, got:\n%s", secondBrief)
+	}
+}
+
+func TestJudgeCandidatePassesEditRevisionAndRejudgesOnEditStale(t *testing.T) {
+	_, l, itemID := splitFixture(t)
+	ctx := context.Background()
+
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		wfJSON := `{"name":"test-wf","stages":[{"id":"build","kind":"agent","seat":"build","access":"write"},{"id":"verify","kind":"agent","seat":"review","access":"read_only"}]}`
+		if _, err := tx.Exec(`INSERT INTO workflow_selections(item_id, workflow, source, graph) VALUES(?,?,?,?) ON CONFLICT(item_id) DO UPDATE SET workflow=excluded.workflow, source=excluded.source, graph=excluded.graph`, itemID, "test-wf", "test", wfJSON); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET judge_mode='agent' WHERE item_id=?`, itemID); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	s.Close()
+
+	base, head := commitTestFiles(t, l.lanePath("lane-1"), 1, 1, "judge-edit-stale")
+	tree, err := l.revParse(ctx, l.lanePath("lane-1"), head+"^{tree}")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	readCriteria := func() (map[string]string, map[string]string) {
+		hashes := map[string]string{}
+		classes := map[string]string{}
+		_ = l.readStore(ctx, func(r *store.Reader) error {
+			rows, qerr := r.Query(`SELECT criterion_id, text, claim_class FROM item_criteria WHERE item_id=?`, itemID)
+			if qerr != nil {
+				return qerr
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var cid, text, cls string
+				if err := rows.Scan(&cid, &text, &cls); err != nil {
+					return err
+				}
+				hashes[cid] = item.CriterionHash(text)
+				classes[cid] = cls
+			}
+			return rows.Err()
+		})
+		return hashes, classes
+	}
+
+	var seenEvalRuns int
+	l.cfg.Steps = &amendmentTestSteps{
+		Steps: l.cfg.Steps,
+		runFn: func(ctx context.Context, req run.Request) (run.Record, string, error) {
+			seenEvalRuns++
+			hashes, classes := readCriteria()
+			dir := RunDir(l.cfg.Root, req.RunID)
+			_ = os.MkdirAll(dir, 0o755)
+			verdicts := make([]map[string]any, 0, len(hashes))
+			for cid, h := range hashes {
+				verdicts = append(verdicts, map[string]any{
+					"criterion_id":   cid,
+					"criterion_hash": h,
+					"verdict":        "done",
+					"claim_class":    classes[cid],
+					"reason":         "ok",
+					"evidence":       []string{"test"},
+				})
+			}
+			out := map[string]any{
+				"outcome":        "pass",
+				"evaluated_head": head,
+				"evaluated_tree": tree,
+				"verdicts":       verdicts,
+			}
+			raw, _ := json.Marshal(out)
+			_ = os.WriteFile(filepath.Join(dir, evalOutputFile), raw, 0o644)
+			if seenEvalRuns == 1 {
+				s2, err := store.Open(ctx, l.cfg.Store, true)
+				if err == nil {
+					newWords := "Edited wording mid-judgment."
+					_ = s2.WriteTx(ctx, func(tx *store.Tx) error {
+						_, err := item.EditItem(ctx, tx, item.EditItemInput{
+							ItemID:       itemID,
+							By:           "operator",
+							Reason:       "mid-judgment edit",
+							RequestWords: &newWords,
+							At:           time.Date(2026, 12, 3, 10, 5, 0, 0, time.UTC),
+						})
+						return err
+					})
+					s2.Close()
+				}
+			}
+			return run.Record{RunID: req.RunID, State: run.StateExited, ExitCode: intPtr(0)}, "RESULT: done\n", nil
+		},
+	}
+
+	l.cfg.Policy = splitTestDesignPolicy(t, "designer")
+	l.cfg.Policy.Seats["review"] = "builder"
+	b := l.cfg.Policy.Backends["builder"]
+	b.Model = "m1"
+	l.cfg.Policy.Backends["builder"] = b
+
+	if err := os.MkdirAll(l.laneDirPath("lane-1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(l.laneDirPath("lane-1"), BriefFile), []byte("worker brief"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(l.laneDirPath("lane-1"), SessionIDFile), []byte("sess-worker-1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := Candidate{
+		ItemID: itemID, LaneID: "lane-1", RunID: "run-worker-1", Worktree: l.lanePath("lane-1"), BaseSHA: base, HeadSHA: head,
+	}
+	var res LoopResult
+	cand, ok, err := l.judgeCandidate(ctx, c, &res)
+	if err != nil || !ok {
+		t.Fatalf("judgeCandidate failed: ok=%v err=%v seenEvalRuns=%d", ok, err, seenEvalRuns)
+	}
+	if seenEvalRuns != 2 {
+		t.Fatalf("expected 2 verifier runs (1 edit-stale at rev 0, 1 fresh at rev 1), got %d", seenEvalRuns)
+	}
+	if cand.Judge == nil || cand.Judge.Options.EditRevision != 1 {
+		t.Fatalf("expected final JudgeOptions.EditRevision = 1, got %+v", cand.Judge)
+	}
+}

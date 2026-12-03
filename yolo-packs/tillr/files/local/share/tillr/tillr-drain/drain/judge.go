@@ -624,10 +624,15 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 				req = &selected
 			}
 			var amendmentID string
+			var editRevision int
 			if l.cfg.Store != "" {
 				if aerr := l.readStore(ctx, func(r *store.Reader) error {
 					var rerr error
 					amendmentID, rerr = item.LatestAmendmentID(r, c.ItemID)
+					if rerr != nil {
+						return rerr
+					}
+					editRevision, rerr = item.CurrentEditRevision(r, c.ItemID)
 					return rerr
 				}); aerr != nil {
 					return c, false, aerr
@@ -644,6 +649,7 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 				JudgedActor:      "run=" + c.RunID + ";session=" + strings.TrimSpace(string(session)),
 				EvaluatorBinding: binding,
 				AmendmentID:      amendmentID,
+				EditRevision:     editRevision,
 				At:               l.cfg.Now(),
 			}
 			receipt = &JudgeReceipt{Build: buildHash, JudgedBase: c.BaseSHA, Request: *req, JudgeSession: judgeSession, WorkerBrief: brief, WorkerSession: session, Options: opts}
@@ -951,8 +957,8 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 			}
 			return c, true, nil
 		}
-		if isAmendmentStaleError(err) {
-			l.reportf("loop: %s judge verdict stale under new amendment (%s); re-judging\n", c.ItemID, err.Error())
+		if isAmendmentStaleError(err) || isEditStaleError(err) {
+			l.reportf("loop: %s judge verdict stale (%s); re-judging\n", c.ItemID, err.Error())
 			_ = os.Remove(receiptPath)
 			prevReq := receipt.Request
 			prevReq.RunID = markRunID(prevReq.RunID, "amended")
@@ -1946,6 +1952,11 @@ func (l *Loop) checkJudgeScope(c Candidate, entries []item.JudgeEntry) error {
 func isAmendmentStaleError(err error) bool {
 	rej, ok := item.RejectionOf(err)
 	return ok && rej.Rule == "amendment-stale"
+}
+
+func isEditStaleError(err error) bool {
+	rej, ok := item.RejectionOf(err)
+	return ok && rej.Rule == "edit-stale"
 }
 
 func isJudgeFormRejection(err error) bool {
