@@ -771,7 +771,7 @@ An **obstacle** is one of seven named reasons:
 
 | Kind and fields | Route |
 | :--- | :--- |
-| `definition` (`CRITERIA`, `EVIDENCE`, optional `DECISIONS`) | A design-seat conflict, or a direct first-conflict hold on `operator` (when a foreground watch session is attached) or `owner` (when unattended, owner-filed, or document-backed against an owner ruling) when `DECISIONS` or `EVIDENCE` cites a settled decision ([the design](../../docs/design/tillr-settled-decision-conflicts.md#32-first-conflict-routing-matrix-d-sdc1-d-sdc2)). |
+| `definition` (`CRITERIA`, `EVIDENCE`, optional `DECISIONS`) | A design-seat conflict, or a direct first-conflict hold on `operator` (when a foreground watch session is attached) or `owner` (when unattended, owner-filed, or document-backed against an owner ruling) when `DECISIONS` or `EVIDENCE` cites a settled decision ([the reference](../../docs/reference/tillr-settled-decision-conflicts.md#11-first-conflict-routing-matrix-d-sdc1-d-sdc2)). |
 | `owner` (`QUESTION`) | A design-seat conflict carrying the question; the design seat answers or objects `NEXT-ACTOR: owner`. |
 | `access` (`MISSING`, `EVIDENCE`) | Held for the owner in the same pass (`obstacle-access`, `waiting_on: owner`) with `<MISSING> (<EVIDENCE>)` as the question and no design run, on every item shape. |
 | `trunk` (`CHECKS`, `BASE`) | The named checks are replayed on the base and tip. All red: a trunk fixer is filed and the item waits on it. Red only on the base: the lane is rebased onto the tip and the session continues. |

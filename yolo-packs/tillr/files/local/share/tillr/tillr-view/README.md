@@ -244,7 +244,7 @@ decisions (`cited_decisions`), `waiting` attributes the mover from `c.Mover` (`o
 actions; `/api/v1/items/{id}` exposes `cited_decisions` and `mover`, and Observatory's
 `Home` and `ItemDetailPane` render the two-part comparison card above the raw run report.
 See the [document-fed workflow prerequisite](https://github.com/mschulkind-oss/tillr/blob/main/tillr-drain/README.md#document-fed-workflow-prerequisite)
-and [settled-decision conflicts](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-settled-decision-conflicts.md#5-what-the-operator-or-owner-is-shown).
+and [settled-decision conflicts](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-settled-decision-conflicts.md#3-surfacing-and-immediate-alert-d-sdc7).
 
 ### Conflict transitions in the event list
 

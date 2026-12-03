@@ -125,6 +125,7 @@ Each reference describes code that is in the tree and names it in its `covers` l
 | [Item states](../reference/tillr-item-states.md) | The item states and frozen criteria. | Built | shipped |
 | [Queue persistence](../reference/tillr-queue-persistence.md) | Item blocks in tracked Markdown and `tillr item sync`, roadmap placement, what stays private to the store, and landing receipts without commit trailers. | Built | shipped |
 | [Drain successor](../reference/tillr-drain-successor.md) | The per-item successor function, derived positions, clock-free identities and the trigger-driven loop. | Built | shipped |
+| [Settled-decision conflicts](../reference/tillr-settled-decision-conflicts.md) | Closed settled-decision index over active store decisions and tracked Markdown ledgers, first-conflict design-seat bypass (`operator` when attended, `owner` when unattended), immediate foreground watch alert, retry conflict closure, and side-by-side request/decision surfacing across `why`, `waiting`, `show`, and Observatory. | Built | not shipped |
 | [Build-commit continuation](../reference/tillr-build-commit.md) | How the drain continues a build run that exits with uncommitted fenced work until it commits or repeats. | Built | not shipped |
 | [Worker outside work](../reference/tillr-worker-outside-work.md) | Mid-run and run-end worker surfacing with two choices (`surface-and-continue` batched to `SeatTriage` after item completion, and `surface-and-block-self` with deduplicated prerequisite filing, cycle/depth guards, `saved_ref` snapshots, and clean-checkout auto-resume). | Built | not shipped |
 | [Run wall](../reference/run-wall-ruling.md) | No default wall-clock limit on a run; a committed candidate is judged whatever the wall says. | Built | shipped |
@@ -178,7 +179,6 @@ Each reference describes code that is in the tree and names it in its `covers` l
 | [Scheduled items](../design/scheduled-tasks.md) | A due time and a recurrence on the item; an item not yet due is not ready, with no daemon. | Designed, not built | not shipped |
 | [The escalation ladder](../design/escalation-ladder.md) | A lane that finds its plan or design wrong records the conflict and routes it to a seat with authority. | Partly built in a narrower shape; its seven questions await the owner | not shipped |
 | [Operator decisions inside tillr](../design/operator-decisions-inside-tillr.md) | Seven kinds of hand action by the operator, and who inside tillr takes each. | Open questions: [OQ-OD1](../design/operator-decisions-inside-tillr.md#OQ-OD1) to [OQ-OD3](../design/operator-decisions-inside-tillr.md#OQ-OD3) | not shipped |
-| [Settled-decision conflicts](../design/tillr-settled-decision-conflicts.md) | A worker conflict that cites a settled decision bypasses the design seat when the request did not name it or lacks authority, alerts immediately, and shows the request words beside the broken decisions. | Open questions: [OQ-SDC1](../design/tillr-settled-decision-conflicts.md#OQ-SDC1), [OQ-SDC2](../design/tillr-settled-decision-conflicts.md#OQ-SDC2) | not shipped |
 
 ## Designs: review and compliance
 

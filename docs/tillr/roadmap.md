@@ -335,11 +335,6 @@ person who did not need to be asked.
     taker inside tillr, `refs/tillr/ended/<run>` ends without hand deletion, and lane saves bound
     untracked files before Git hashes them. Ten slices of the first design wait on no question.
 
-31. [A conflict that cites a settled decision goes to the operator or owner first](../design/tillr-settled-decision-conflicts.md):
-    a blind request collision with a settled decision skips the design seat on the first report,
-    alerts at once, and shows the request words beside the broken decisions. Two slices wait on
-    neither of its questions.
-
 32. [RAM-backed `/tmp` for tillr's workspace, with `/tmp` use measured and shrunk to fit](../design/workspace-tmpfs-scratch.md):
     bound each check and run to a short private `/tmp` directory, compile one stripped test binary
     per sharded Go package, disable Node's `/tmp/node-compile-cache` in ephemeral runs, stop
