@@ -1,0 +1,40 @@
+# Reads registered kind drain.run-scratch-process (state-change events from 1-minute /proc scans in
+# tools/tillr-drain/internal/procguard/run_scratch_process.go). One episode per ended run: the
+# run_id is not an items key, so the episode stays open after item_id lands or closes, and a
+# silence --until-change wakes when the surviving (pid, start_time) set in process_keys changes.
+
+[[rule]]
+id = "drain-run-scratch-process-live"
+scope = "core"
+severity = "warning"
+
+[rule.variables]
+item_id = "item_id"
+lane_id = "lane_id"
+scratch_dir = "scratch_dir"
+process_keys = "process_keys"
+
+[rule.reads]
+events = ["drain.run-scratch-process"]
+
+[rule.when]
+group_by = "run_id"
+pattern = "predicate_match"
+match = 'event.live_count > 0'
+clear_when = 'event.live_count == 0'
+fingerprint = ["process_keys"]
+
+[rule.guidance]
+summary = "Ended run {{subject}} on {{event.lane_id}} still has {{event.live_count}} live process(es) naming {{event.scratch_dir}}: {{event.process_summary}}."
+check = [
+  "Verify /proc/<pid>/stat and /proc/<pid>/cmdline against process_keys ({{event.process_keys}}) to confirm each PID still belongs to the leaked process from {{subject}} (item {{event.item_id}}).",
+  "Inspect the run log and scratch directory {{event.scratch_dir}} to see which test, tool or background command detached without exiting when {{subject}} ended."
+]
+do = [
+  "End only verified leaked PIDs individually by exact PID (never pkill, killall or pgrep), and file or track the queue item fixing the detached-process leak."
+]
+
+[rule.delivery]
+remediation = "escalate"
+receiver = "operator-session"
+also_notify = ["subscribers"]
