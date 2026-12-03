@@ -81,8 +81,8 @@ func loopFiles(t *testing.T, root string) map[string]string {
 // (the goroutine dumps were of the git call then in flight; five runs alone all passed).
 // The fixture's clock does not move, so nothing a pass could write on a schedule is reached
 // by more passes: what this asserts, that repeating an empty pass changes nothing, is the
-// same at 100.
-const emptyPassRepeats = 100
+// same at 10.
+const emptyPassRepeats = 10
 
 func TestRepeatedEmptyPassesWriteNothing(t *testing.T) {
 	f, l := passFixture(t, "item-a")

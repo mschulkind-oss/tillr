@@ -17,7 +17,7 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-func TestDefaultWaitReportsFiveHoldsOnceAcrossOneHundredIdlePasses(t *testing.T) {
+func TestDefaultWaitReportsFiveHoldsOnceAcrossTenIdlePasses(t *testing.T) {
 	f, l := passFixture(t, "held-0", "held-1", "held-2", "held-3", "held-4", "held-5", "held-6")
 	l.cfg.ExitWhenDrained = false
 	l.cfg.StorePollInterval = time.Millisecond
@@ -51,11 +51,11 @@ func TestDefaultWaitReportsFiveHoldsOnceAcrossOneHundredIdlePasses(t *testing.T)
 			t.Fatalf("summary must name only the first five holds: %q", first)
 		}
 	}
-	for i := 0; i < 100; i++ {
+	for i := 0; i < emptyPassRepeats; i++ {
 		pass()
 	}
 	if report.String() != first {
-		t.Fatalf("100 idle passes added output: %q", report.String()[len(first):])
+		t.Fatalf("%d idle passes added output: %q", emptyPassRepeats, report.String()[len(first):])
 	}
 	// A reason changing beyond the five printed examples is still a changed queue.
 	fixtureWrite(t, f, func(tx *store.Tx) error {

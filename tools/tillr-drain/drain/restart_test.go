@@ -367,7 +367,7 @@ func TestARequestWrittenOfflineIsAnsweredByTheNextLoop(t *testing.T) {
 	}
 }
 
-func TestNoRequestMeansNoRestartAcrossAHundredPasses(t *testing.T) {
+func TestNoRequestMeansNoRestartAcrossTenPasses(t *testing.T) {
 	h := newRestartHarness(t, []byte("the binary was replaced on disk"), func(context.Context, string) error {
 		t.Fatal("checked a binary with no request")
 		return nil
@@ -375,7 +375,7 @@ func TestNoRequestMeansNoRestartAcrossAHundredPasses(t *testing.T) {
 	before := h.l.build
 	var report strings.Builder
 	h.l.cfg.Report = &report
-	for i := 0; i < 100; i++ {
+	for i := 0; i < emptyPassRepeats; i++ {
 		if stop, err := h.l.pass(context.Background(), &LoopResult{}); err != nil || stop == StopRestarted {
 			t.Fatalf("pass %d = %q, %v", i, stop, err)
 		}
