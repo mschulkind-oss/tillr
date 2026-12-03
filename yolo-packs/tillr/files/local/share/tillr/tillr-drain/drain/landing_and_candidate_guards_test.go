@@ -309,3 +309,137 @@ func TestStagePinnedCandidateReturnsRevParseHeadError(t *testing.T) {
 		t.Fatalf("stagePinnedCandidate overwrote HEAD (%q, %v)", string(rawHead), readErr)
 	}
 }
+
+func TestFenceIgnoresUnmergedDesignBranchHeadNotAncestorOfCandidate(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+
+	// Add a real item definition block in docs/design/item-a.md on trunk.
+	if err := os.MkdirAll(filepath.Join(f.root, "docs", "design"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	docRel := "docs/design/item-a.md"
+	writeForkFile(t, filepath.Join(f.root, docRel), "# Item A\n\n### Task\n\n<!-- tillr: item id=\"item-a\" paths=\"candidate.txt\" -->\n- **c1:** initial criterion\n")
+	runGit(t, f.root, "add", docRel)
+	runGit(t, f.root, "commit", "-qm", "add item-a doc")
+	trunkBase := runGit(t, f.root, "rev-parse", "HEAD")
+	runGit(t, f.root, "update-ref", GreenRef, trunkBase)
+
+	// Create an unmerged design-branch commit off trunkBase that edits the item-a block,
+	// and record it as DesignBranchHeadSHA on item-a's conflict row.
+	runGit(t, f.root, "checkout", "-q", "--detach", trunkBase)
+	writeForkFile(t, filepath.Join(f.root, docRel), "# Item A\n\n### Task\n\n<!-- tillr: item id=\"item-a\" paths=\"candidate.txt\" -->\n- **c1:** clarified on unmerged design branch\n")
+	runGit(t, f.root, "add", docRel)
+	runGit(t, f.root, "commit", "-qm", "unmerged design edit")
+	designHead := runGit(t, f.root, "rev-parse", "HEAD")
+	runGit(t, f.root, "checkout", "-q", "-")
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET body_ref = ? WHERE item_id = 'item-a'`, docRel+"#task")
+		return err
+	})
+	if err := l.saveBlockConflict(ctx, item.Conflict{
+		ConflictID:          "conflict-item-a",
+		ItemID:              "item-a",
+		RunID:               "run-design-1",
+		Status:              "answered",
+		WaitingOn:           "build",
+		DesignBranchHeadSHA: designHead,
+		Text:                "clarified",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Worker runs on a lane based at trunkBase (where designHead is NOT an ancestor) and
+	// touches only candidate.txt, leaving docs/ completely untouched.
+	d := stageFinishedCandidateOnLane(t, f, l, "item-a", "lane-1")
+	base := l.laneBase(d.LaneID)
+	target := l.laneTarget(d.LaneID)
+	head := runGit(t, target, "rev-parse", "HEAD")
+
+	c := Candidate{
+		ItemID:   "item-a",
+		LaneID:   d.LaneID,
+		RunID:    d.RunRequest.RunID,
+		Worktree: target,
+		BaseSHA:  base,
+		HeadSHA:  head,
+		Request:  d.RunRequest,
+	}
+	res := &LoopResult{}
+	stop, landed, err := l.verify(ctx, &c, res, nil)
+	if err != nil {
+		reason, detail, ok := readGuardItemFaultReason(t, f, "item-a")
+		t.Fatalf("verify: %v (fault ok=%v reason=%q detail=%q refusalDetail=%q)", err, ok, reason, detail, c.RefusalDetail)
+	}
+	if stop != "" || !landed || len(res.RefusedSteps) != 0 {
+		t.Fatalf("verify = (stop=%q, landed=%v, refused=%v, detail=%q), want landed without fence refusal", stop, landed, res.RefusedSteps, c.RefusalDetail)
+	}
+}
+
+func TestFenceUsesDesignBranchHeadAncestorOfCandidate(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+
+	if err := os.MkdirAll(filepath.Join(f.root, "docs", "design"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	docRel := "docs/design/item-a.md"
+	writeForkFile(t, filepath.Join(f.root, docRel), "# Item A\n\n### Task\n\n<!-- tillr: item id=\"item-a\" paths=\"candidate.txt\" -->\n- **c1:** initial criterion\n")
+	runGit(t, f.root, "add", docRel)
+	runGit(t, f.root, "commit", "-qm", "add item-a doc")
+	trunkBase := runGit(t, f.root, "rev-parse", "HEAD")
+	runGit(t, f.root, "update-ref", GreenRef, trunkBase)
+
+	d := stageFinishedCandidateOnLane(t, f, l, "item-a", "lane-1")
+	base := l.laneBase(d.LaneID)
+	target := l.laneTarget(d.LaneID)
+
+	// Simulate a design commit in the candidate's own ancestry (on top of base).
+	runGit(t, target, "reset", "--hard", base)
+	writeForkFile(t, filepath.Join(target, docRel), "# Item A\n\n### Task\n\n<!-- tillr: item id=\"item-a\" paths=\"candidate.txt\" -->\n- **c1:** clarified on design branch\n")
+	runGit(t, target, "add", docRel)
+	runGit(t, target, "commit", "-qm", "design edit")
+	designHead := runGit(t, target, "rev-parse", "HEAD")
+
+	// Worker commits on top of designHead without touching docs/.
+	writeForkFile(t, filepath.Join(target, "candidate.txt"), "worker change\n")
+	runGit(t, target, "add", "candidate.txt")
+	runGit(t, target, "commit", "-qm", "worker edit")
+	head := runGit(t, target, "rev-parse", "HEAD")
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET body_ref = ? WHERE item_id = 'item-a'`, docRel+"#task")
+		return err
+	})
+	if err := l.saveBlockConflict(ctx, item.Conflict{
+		ConflictID:          "conflict-item-a",
+		ItemID:              "item-a",
+		RunID:               "run-design-1",
+		Status:              "answered",
+		WaitingOn:           "build",
+		DesignBranchHeadSHA: designHead,
+		Text:                "clarified",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	c := Candidate{
+		ItemID:   "item-a",
+		LaneID:   d.LaneID,
+		RunID:    d.RunRequest.RunID,
+		Worktree: target,
+		BaseSHA:  base,
+		HeadSHA:  head,
+		Request:  d.RunRequest,
+	}
+	res := &LoopResult{}
+	stop, landed, err := l.verify(ctx, &c, res, nil)
+	if err != nil {
+		reason, detail, ok := readGuardItemFaultReason(t, f, "item-a")
+		t.Fatalf("verify: %v (fault ok=%v reason=%q detail=%q refusalDetail=%q)", err, ok, reason, detail, c.RefusalDetail)
+	}
+	if stop != "" || !landed || len(res.RefusedSteps) != 0 {
+		t.Fatalf("verify = (stop=%q, landed=%v, refused=%v, detail=%q), want landed without fence refusal", stop, landed, res.RefusedSteps, c.RefusalDetail)
+	}
+}

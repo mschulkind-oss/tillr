@@ -4657,8 +4657,14 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 		if candidate.BlockConflict == nil && l.cfg.Store != "" {
 			if conflict, ok, cErr := l.conflictForItem(ctx, candidate.ItemID); cErr != nil {
 				return "", false, cErr
-			} else if ok && conflict.DesignBranchHeadSHA != "" {
-				defCand.BaseSHA = conflict.DesignBranchHeadSHA
+			} else if ok && conflict.DesignBranchHeadSHA != "" && worker.HeadSHA != "" {
+				if _, ancErr := l.git(ctx, worker.Worktree, "merge-base", "--is-ancestor", conflict.DesignBranchHeadSHA, worker.HeadSHA); ancErr == nil {
+					if worker.BaseSHA == "" {
+						defCand.BaseSHA = conflict.DesignBranchHeadSHA
+					} else if _, baseAncErr := l.git(ctx, worker.Worktree, "merge-base", "--is-ancestor", conflict.DesignBranchHeadSHA, worker.BaseSHA); baseAncErr != nil {
+						defCand.BaseSHA = conflict.DesignBranchHeadSHA
+					}
+				}
 			}
 		}
 		changed, err := l.definitionChanged(ctx, defCand, ref)
