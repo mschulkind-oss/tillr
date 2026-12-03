@@ -134,6 +134,9 @@ func (s *oqgp7ReplaySteps) ItemState(ctx context.Context, itemID, _, state strin
 }
 
 func (s *oqgp7ReplaySteps) Gate(_ context.Context, c Candidate) (GateOutcome, error) {
+	if s.gateFn == nil {
+		return GateOutcome{Outcome: GatePassed}, nil
+	}
 	return s.gateFn(c)
 }
 
