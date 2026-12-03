@@ -6,7 +6,7 @@ updated: 2026-12-03
 planning-actions: none
 depends-on:
   - tillr-queue-rescue.md
-summary: "Seven-task implementation plan (qr1–qr7) for docs/design/tillr-queue-rescue.md: non-closing single-item holds and pause retention (qr1), queue rescue overlay and exact state restoration (qr2), mechanical --until trunk-green and set-finished auto-exit (qr3), rescue status read face and Observatory banners (qr4), drain-native automatic red-trunk stall entry plus .tillr.toml overrides and mechanic-mediated entry (qr5, OQ-QR1), scope-based non-interfering hold policy (qr6, OQ-QR2), and post-filing tillr item class edits (qr7, OQ-QR3). All seven tasks carry zero open-question waits."
+summary: "Seven-task implementation plan (qr1–qr7) for docs/design/tillr-queue-rescue.md: post-filing tillr item class edits (qr7, OQ-QR3) are built on main (ef2b8519); remaining tasks qr1–qr6 — non-closing single-item holds and pause retention (qr1), queue rescue overlay and exact state restoration (qr2), mechanical --until trunk-green and set-finished auto-exit (qr3), rescue status read face and Observatory banners (qr4), drain-native automatic red-trunk stall entry plus .tillr.toml overrides and mechanic-mediated entry (qr5, OQ-QR1), and scope-based non-interfering hold policy (qr6, OQ-QR2) — carry zero open-question waits."
 vantage:
   status-chip: true
 ---
@@ -14,9 +14,10 @@ vantage:
 # One clean way to run only the rescue work, hold the rest, and put it all back — implementation plan
 
 **Design:** [`tillr-queue-rescue.md`](./tillr-queue-rescue.md)
-**Design stamped at:** `630d7ac2768cb970270f0fde99e522f802509ff3`
+**Design stamped at:** `b029656162eeda767d3e42cb8a20ee3c42956952`
+**Tree surveyed at:** `7fbd6b84beb8` (2026-12-03)
 
-**Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`qr1` through `qr7`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-QR1`](./tillr-queue-rescue.md#D-QR1)–[`D-QR7`](./tillr-queue-rescue.md#D-QR7)) translating [Section 9 of the parent design](./tillr-queue-rescue.md#9-build-slices), reconciled with the owner's 2026-12-02 rulings on [`OQ-QR1`](./tillr-queue-rescue.md#OQ-QR1), [`OQ-QR2`](./tillr-queue-rescue.md#OQ-QR2), and [`OQ-QR3`](./tillr-queue-rescue.md#OQ-QR3). All seven tasks (`qr1` through `qr7`) carry zero open-question waits (`Waits on questions: none`).
+**Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`qr1` through `qr7`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-QR1`](./tillr-queue-rescue.md#D-QR1)–[`D-QR7`](./tillr-queue-rescue.md#D-QR7)) translating [Section 9 of the parent design](./tillr-queue-rescue.md#9-build-slices), reconciled with the owner's 2026-12-02 rulings on [`OQ-QR1`](./tillr-queue-rescue.md#OQ-QR1), [`OQ-QR2`](./tillr-queue-rescue.md#OQ-QR2), and [`OQ-QR3`](./tillr-queue-rescue.md#OQ-QR3). **Task `qr7` (`tillr item class`, [`OQ-QR3`](./tillr-queue-rescue.md#OQ-QR3)) is built on `main` (`ef2b8519`).** Remaining tasks (`qr1` through `qr6`) carry zero open-question waits (`Waits on questions: none`).
 
 Sequential `After:` edges (`qr1 -> qr2`, `qr2 -> qr3`, `qr2 -> qr4`, `qr3 -> qr5`, `qr2 -> qr6`, plus independent `qr7`) keep each landing small ([Landing Principle 15](./landing-principles.md#15-land-the-smallest-functional-change)) and avoid concurrent-lane collisions across `tools/tillr-drain/`, `tools/tillr-item/`, `tools/tillr-view/`, and `tools/tillr/`.
 

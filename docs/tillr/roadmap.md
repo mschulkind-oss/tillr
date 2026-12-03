@@ -378,8 +378,9 @@ person who did not need to be asked.
   Icebox by owner direction).
 
 - **One clean way to run only the rescue work, hold the rest, and put it all back**
-  ([design](../design/tillr-queue-rescue.md)). Settled at `DECIDED` with all seven tasks
-  (`qr1`–`qr7`) unblocked after the owner's 2026-12-02 rulings on
+  ([design](../design/tillr-queue-rescue.md)). Settled at `DECIDED`: Task `qr7` (`tillr item class`,
+  [`OQ-QR3`](../design/tillr-queue-rescue.md#OQ-QR3)) is built on `main` (`ef2b8519`), and remaining
+  tasks `qr1`–`qr6` are unblocked after the owner's 2026-12-02 rulings on
   [`OQ-QR1`](../design/tillr-queue-rescue.md#OQ-QR1) through
   [`OQ-QR3`](../design/tillr-queue-rescue.md#OQ-QR3); awaiting owner release from the Icebox.
 
