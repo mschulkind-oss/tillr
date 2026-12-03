@@ -34,8 +34,12 @@ var RequestDefaultWorkflow = map[string]string{
 	"build":  SingleWorkerWorkflow,
 }
 
-// MaxRequestCriteria bounds the fixed criteria plus the filer's own.
-const MaxRequestCriteria = 8
+// MaxRequestCriteria bounds the fixed criteria (4) plus checklist steps (8) plus filer criteria (4).
+const (
+	MaxRequestChecklistSteps = 8
+	MaxRequestFilerCriteria  = 4
+	MaxRequestCriteria       = 16
+)
 
 // requestCriteria are every request's criteria. They judge the work against the words and
 // the repository's rules, and never ask for an item block.
@@ -58,6 +62,7 @@ type RequestFiling struct {
 	Workflow        string
 	Paths           []string
 	DenyList        DenyList
+	Checklists      []Checklist
 	Criteria        []string
 	BlockedBy       []string
 	Alerts          []string
@@ -108,6 +113,17 @@ func RequestWorkflowCheck(root, ref string) error {
 // refile with the same words and the same choices is the same request.
 func requestInputHash(f RequestFiling) string {
 	fields := []any{string(f.Words), f.Title, f.Seat, f.Workflow, f.Paths, f.Criteria, f.Ordinary, f.BlockedBy, f.Alerts}
+	if len(f.Checklists) > 0 {
+		type checklistDigest struct {
+			Name   string `json:"name"`
+			SHA256 string `json:"sha256"`
+		}
+		digests := make([]checklistDigest, 0, len(f.Checklists))
+		for _, cl := range f.Checklists {
+			digests = append(digests, checklistDigest{Name: cl.Checklist, SHA256: cl.SHA256})
+		}
+		fields = append(fields, "checklists", digests)
+	}
 	if f.SeatExplicit {
 		fields = append(fields, "seat_explicit")
 	}
@@ -166,10 +182,34 @@ func normalizeRequest(f *RequestFiling) error {
 		}
 		criteria = append(criteria, c)
 	}
-	if len(requestCriteria)+len(criteria) > MaxRequestCriteria {
-		return Rejectionf("too-many-criteria", "", "a request carries %d fixed criteria and at most %d of its own", len(requestCriteria), MaxRequestCriteria-len(requestCriteria))
+	if len(criteria) > MaxRequestFilerCriteria {
+		return Rejectionf("too-many-criteria", "", "a request carries %d fixed criteria and at most %d of its own", len(requestCriteria), MaxRequestFilerCriteria)
 	}
 	f.Criteria = criteria
+	if len(f.Checklists) > 0 {
+		seenCL := make(map[string]bool, len(f.Checklists))
+		dedupCL := make([]Checklist, 0, len(f.Checklists))
+		totalSteps := 0
+		for _, cl := range f.Checklists {
+			if seenCL[cl.Checklist] {
+				continue
+			}
+			seenCL[cl.Checklist] = true
+			totalSteps += len(cl.Steps)
+			dedupCL = append(dedupCL, cl)
+		}
+		if totalSteps > MaxRequestChecklistSteps {
+			return Rejectionf("too-many-criteria", "", "a request carries at most %d checklist steps across all checklists (got %d)", MaxRequestChecklistSteps, totalSteps)
+		}
+		f.Checklists = dedupCL
+	}
+	expanded, err := expandRequestCriteria(f.Checklists, f.Criteria)
+	if err != nil {
+		return err
+	}
+	if len(expanded) > MaxRequestCriteria {
+		return Rejectionf("too-many-criteria", "", "a request carries at most %d total criteria (got %d)", MaxRequestCriteria, len(expanded))
+	}
 	seenDeps := map[string]bool{}
 	deps := []string{}
 	for _, dep := range f.BlockedBy {
@@ -338,12 +378,101 @@ func FileRequest(ctx context.Context, tx *store.Tx, f RequestFiling) (record.Env
 	return insertRequest(ctx, tx, f, id, hash, input)
 }
 
+type expandedRequestCriterion struct {
+	Text            string
+	ClaimClass      string
+	ChecklistName   string
+	ChecklistSHA256 string
+	StepIndex       int
+	StepID          string
+}
+
+func stricterClaimClass(a, b string) (string, bool) {
+	if a == "" {
+		a = ClaimVerification
+	}
+	if b == "" {
+		b = ClaimVerification
+	}
+	if a == b {
+		return a, true
+	}
+	if checkClaimMove("", criterion{ClaimClass: a}, criterion{ClaimClass: b}) == nil {
+		return b, true
+	}
+	if checkClaimMove("", criterion{ClaimClass: b}, criterion{ClaimClass: a}) == nil {
+		return a, true
+	}
+	return "", false
+}
+
+func expandRequestCriteria(checklists []Checklist, filerCriteria []string) ([]expandedRequestCriterion, error) {
+	out := make([]expandedRequestCriterion, 0, len(requestCriteria)+len(filerCriteria))
+	byText := make(map[string]int, len(requestCriteria)+len(filerCriteria))
+	for _, text := range requestCriteria {
+		byText[text] = len(out)
+		out = append(out, expandedRequestCriterion{
+			Text:       text,
+			ClaimClass: ClaimVerification,
+		})
+	}
+	for _, cl := range checklists {
+		for i, st := range cl.Steps {
+			cc := st.ClaimClass
+			if cc == "" {
+				cc = ClaimVerification
+			}
+			if idx, ok := byText[st.Text]; ok {
+				merged, compat := stricterClaimClass(out[idx].ClaimClass, cc)
+				if !compat {
+					return nil, Rejectionf("checklist-claim-conflict", "", "criterion %q has incomparable claim classes %q and %q", st.Text, out[idx].ClaimClass, cc)
+				}
+				out[idx].ClaimClass = merged
+				continue
+			}
+			byText[st.Text] = len(out)
+			out = append(out, expandedRequestCriterion{
+				Text:            st.Text,
+				ClaimClass:      cc,
+				ChecklistName:   cl.Checklist,
+				ChecklistSHA256: cl.SHA256,
+				StepIndex:       i,
+				StepID:          st.ID,
+			})
+		}
+	}
+	for _, text := range filerCriteria {
+		if idx, ok := byText[text]; ok {
+			merged, compat := stricterClaimClass(out[idx].ClaimClass, ClaimVerification)
+			if !compat {
+				return nil, Rejectionf("checklist-claim-conflict", "", "criterion %q has incomparable claim classes %q and %q", text, out[idx].ClaimClass, ClaimVerification)
+			}
+			out[idx].ClaimClass = merged
+			continue
+		}
+		byText[text] = len(out)
+		out = append(out, expandedRequestCriterion{
+			Text:       text,
+			ClaimClass: ClaimVerification,
+		})
+	}
+	return out, nil
+}
+
 // insertRequest writes a validated filing. Split parts have their own identity namespace;
 // their request words and criteria otherwise use the ordinary request path.
 func insertRequest(ctx context.Context, tx *store.Tx, f RequestFiling, id, hash, input string) (record.Envelope, error) {
-	criteria := []criterion{}
-	for i, text := range append(append([]string{}, requestCriteria...), f.Criteria...) {
-		criteria = append(criteria, criterion{CriterionID: fmt.Sprintf("c%d", i+1), Text: text})
+	expanded, err := expandRequestCriteria(f.Checklists, f.Criteria)
+	if err != nil {
+		return record.Envelope{}, err
+	}
+	criteria := make([]criterion, len(expanded))
+	for i, ec := range expanded {
+		criteria[i] = criterion{
+			CriterionID: fmt.Sprintf("c%d", i+1),
+			Text:        ec.Text,
+			ClaimClass:  ec.ClaimClass,
+		}
 	}
 	payload := itemPayload{
 		ItemID: id, Title: f.Title, State: "in-queue", Seat: f.Seat, Workflow: f.Workflow,
@@ -360,6 +489,17 @@ func insertRequest(ctx context.Context, tx *store.Tx, f RequestFiling, id, hash,
 	}
 	if _, err := ApplyWithReceipt(ctx, tx, env, MoveReceipt{FiledBy: f.FiledBy, By: f.By, IntakeSource: intakeSource}); err != nil {
 		return record.Envelope{}, err
+	}
+	for i, ec := range expanded {
+		if ec.ChecklistName == "" {
+			continue
+		}
+		if _, err := tx.Exec(
+			`INSERT INTO item_checklist_criteria (item_id, criterion_id, checklist_name, checklist_sha256, step_index, step_id) VALUES (?, ?, ?, ?, ?, ?)`,
+			id, criteria[i].CriterionID, ec.ChecklistName, ec.ChecklistSHA256, ec.StepIndex, ec.StepID,
+		); err != nil {
+			return record.Envelope{}, Internalf("saving checklist provenance for %s %s: %v", id, criteria[i].CriterionID, err)
+		}
 	}
 	if _, err := tx.Exec(`INSERT INTO request_words(item_id, words_hash, words, input_hash, filed_by, dedup_key, seat_explicit) VALUES(?,?,?,?,?,?,?)`, id, hash, f.Words, input, f.FiledBy, f.DedupKey, f.SeatExplicit); err != nil {
 		return record.Envelope{}, Internalf("saving the request's words: %v", err)

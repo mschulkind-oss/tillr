@@ -3,6 +3,7 @@ package main_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -202,5 +203,118 @@ func TestRequestFaceUsesInstalledWorkflowsWhenRepoHasNone(t *testing.T) {
 	code, out = requestRun(t, "Repo override wins.\n", "--store", path, "--root", root, "--title", "Repo wins", "--seat", "design")
 	if code == 0 || !strings.Contains(out, "workflow-needs-args") {
 		t.Fatalf("expected repo workflow to win and be refused with workflow-needs-args: %d %s", code, out)
+	}
+}
+
+func TestRequestFaceChecklistShowsStepsAndRejectsMissingFile(t *testing.T) {
+	path, s := placeFixture(t, "a")
+	root := scratch(t, "checklist-repo")
+	clDir := filepath.Join(root, "config", "tillr", "checklists")
+	if err := os.MkdirAll(clDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const clJSON = `{
+  "checklist": "deliverable-procedure",
+  "version": 1,
+  "summary": "Reproduction and scenario runs required before landing.",
+  "steps": [
+    {"id": "repro-base", "text": "First reproduction run is executed and recorded."},
+    {"id": "repro-repeat", "text": "Second independent reproduction run is executed and recorded."},
+    {"id": "scenario-e2e", "text": "End-to-end scenario run passes and its output is recorded."}
+  ]
+}`
+	if err := os.WriteFile(filepath.Join(clDir, "deliverable-procedure.json"), []byte(clJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	const words = "Deliver the feature with full checklist verification.\n"
+	code, out := requestRun(t, words, "--store", path, "--root", root, "--title", "Checklist request", "--checklist", "deliverable-procedure", "--now", "2026-12-03T10:00:00Z")
+	if code != 0 {
+		t.Fatalf("request with checklist exited %d: %s", code, out)
+	}
+	var reqEnv struct {
+		ItemID string `json:"item_id"`
+	}
+	var outer struct {
+		Payload json.RawMessage `json:"payload"`
+	}
+	if err := json.Unmarshal([]byte(out), &outer); err != nil {
+		t.Fatalf("unmarshal request output: %v (%s)", err, out)
+	}
+	if err := json.Unmarshal(outer.Payload, &reqEnv); err != nil {
+		t.Fatalf("unmarshal request payload: %v", err)
+	}
+	if reqEnv.ItemID == "" {
+		t.Fatalf("expected non-empty item_id in %s", out)
+	}
+
+	showCode, showOut := run(t, "show", "--store", path, "--item", reqEnv.ItemID)
+	if showCode != 0 {
+		t.Fatalf("show exited %d: %s", showCode, showOut)
+	}
+	var showOuter struct {
+		Payload struct {
+			Criteria []struct {
+				CriterionID string `json:"criterion_id"`
+				Text        string `json:"text"`
+				State       string `json:"state"`
+				ClaimClass  string `json:"claim_class"`
+			} `json:"criteria"`
+			Checklists []struct {
+				Name         string   `json:"name"`
+				SHA256       string   `json:"sha256"`
+				CriterionIDs []string `json:"criterion_ids"`
+			} `json:"checklists"`
+		} `json:"payload"`
+	}
+	if err := json.Unmarshal([]byte(showOut), &showOuter); err != nil {
+		t.Fatalf("unmarshal show output: %v (%s)", err, showOut)
+	}
+	if len(showOuter.Payload.Criteria) != 7 {
+		t.Fatalf("criteria count = %d, want 7: %+v", len(showOuter.Payload.Criteria), showOuter.Payload.Criteria)
+	}
+	wantSteps := map[string]string{
+		"c5": "First reproduction run is executed and recorded.",
+		"c6": "Second independent reproduction run is executed and recorded.",
+		"c7": "End-to-end scenario run passes and its output is recorded.",
+	}
+	for i, c := range showOuter.Payload.Criteria[4:] {
+		cid := []string{"c5", "c6", "c7"}[i]
+		if c.CriterionID != cid || c.Text != wantSteps[cid] || c.State != "" || c.ClaimClass != "verification-only" {
+			t.Errorf("criterion[%d] = %+v, want id=%s text=%q", i+4, c, cid, wantSteps[cid])
+		}
+	}
+	if len(showOuter.Payload.Checklists) != 1 || showOuter.Payload.Checklists[0].Name != "deliverable-procedure" || len(showOuter.Payload.Checklists[0].CriterionIDs) != 3 {
+		t.Fatalf("checklists = %+v", showOuter.Payload.Checklists)
+	}
+
+	// Count rows before missing-checklist request.
+	countRows := func() (int, int, int, int) {
+		var items, criteria, wordsCount, events int
+		if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+			_ = r.QueryRow(`SELECT count(*) FROM items`).Scan(&items)
+			_ = r.QueryRow(`SELECT count(*) FROM item_criteria`).Scan(&criteria)
+			_ = r.QueryRow(`SELECT count(*) FROM request_words`).Scan(&wordsCount)
+			_ = r.QueryRow(`SELECT count(*) FROM events`).Scan(&events)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return items, criteria, wordsCount, events
+	}
+	beforeItems, beforeCrit, beforeWords, beforeEvents := countRows()
+
+	// Missing checklist must fail with exit 1, item.rejected / checklist-missing, and zero store writes.
+	missCode, missStdout := requestRun(t, "Missing checklist request.\n", "--store", path, "--root", root, "--title", "Missing checklist", "--checklist", "missing-procedure")
+	if missCode != 1 {
+		t.Fatalf("missing checklist exit code = %d, want 1 (%s)", missCode, missStdout)
+	}
+	if !strings.Contains(missStdout, `"kind":"item.rejection"`) || !strings.Contains(missStdout, `"rule":"checklist-missing"`) || !strings.Contains(missStdout, "config/tillr/checklists/missing-procedure.json") {
+		t.Fatalf("unexpected missing checklist stdout: %s", missStdout)
+	}
+	afterItems, afterCrit, afterWords, afterEvents := countRows()
+	if afterItems != beforeItems || afterCrit != beforeCrit || afterWords != beforeWords || afterEvents != beforeEvents {
+		t.Fatalf("store mutated on checklist-missing: before=(%d,%d,%d,%d) after=(%d,%d,%d,%d)",
+			beforeItems, beforeCrit, beforeWords, beforeEvents, afterItems, afterCrit, afterWords, afterEvents)
 	}
 }

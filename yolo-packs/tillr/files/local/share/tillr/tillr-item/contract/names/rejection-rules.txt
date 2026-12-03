@@ -13,6 +13,11 @@ blocked-waiter-missing
 call-answered
 call-other-item
 call-unknown
+checklist-claim-conflict
+checklist-immutable
+checklist-invalid
+checklist-missing
+checklist-name
 claim-class-actor
 claim-class-mismatch
 claim-class-weakened
@@ -25,6 +30,7 @@ closed-use-reopen
 criteria-unjudged
 criterion-action
 criterion-braces
+criterion-checklist
 criterion-duplicate
 criterion-empty
 criterion-followup

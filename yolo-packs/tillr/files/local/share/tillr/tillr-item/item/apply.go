@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	pathpkg "path"
 	"path/filepath"
 	"reflect"
@@ -76,6 +77,7 @@ type itemPayload struct {
 	Unblocks        []string        `json:"unblocks,omitempty"`
 	Followups       json.RawMessage `json:"followups,omitempty"`
 	FollowupOrigins json.RawMessage `json:"followup_origins,omitempty"`
+	Checklists      json.RawMessage `json:"checklists,omitempty"`
 	// Seat is the role of the work the item asks for — one of the seats in seat.go — and
 	// never a model id. The backend policy maps the seat to a backend, and that backend
 	// names its model, so changing which model fills a seat is a policy edit and touches no
@@ -175,6 +177,8 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 	payload.Unblocks = nil
 	payload.Followups = nil
 	payload.FollowupOrigins = nil
+	rawChecklists := payload.Checklists
+	payload.Checklists = nil
 	if payload.ItemID == "" {
 		return record.Envelope{}, Usagef("an item.record needs an item_id")
 	}
@@ -192,6 +196,42 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 	d, err := itemDefinition(tx.Reader())
 	if err != nil {
 		return record.Envelope{}, err
+	}
+	existing, err := itemExists(ctx, tx.Reader(), payload.ItemID)
+	if err != nil {
+		return record.Envelope{}, err
+	}
+	checklistNames, appliedInput, err := parsePayloadChecklists(rawChecklists)
+	if err != nil {
+		return record.Envelope{}, err
+	}
+	var newChecklistRows []checklistCriterionRow
+	if len(checklistNames) > 0 {
+		loaded := receipt.Checklists
+		if len(loaded) == 0 && receipt.Root != "" {
+			loaded, err = ReadChecklists(receipt.Root, checklistNames)
+			if err != nil {
+				return record.Envelope{}, err
+			}
+		}
+		if existing {
+			storedApplied, err := readAppliedChecklists(tx.Reader(), payload.ItemID)
+			if err != nil {
+				return record.Envelope{}, err
+			}
+			if !appliedChecklistsMatch(storedApplied, loaded, appliedInput) {
+				return record.Envelope{}, Rejectionf("checklist-immutable", payload.ItemID,
+					"item %q is already stored and its checklists cannot be changed", payload.ItemID)
+			}
+		} else {
+			if len(loaded) == 0 {
+				return record.Envelope{}, Usagef("item %q names checklists %v without loaded checklist definitions", payload.ItemID, checklistNames)
+			}
+			payload.Criteria, newChecklistRows, err = expandApplyChecklists(payload.Criteria, loaded)
+			if err != nil {
+				return record.Envelope{}, err
+			}
+		}
 	}
 	if len(payload.Criteria) == 0 && len(d.DefaultCriteria) > 0 {
 		payload.Criteria = make([]criterion, len(d.DefaultCriteria))
@@ -211,10 +251,6 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 		return record.Envelope{}, err
 	}
 	payload.Criteria = criteria
-	existing, err := itemExists(ctx, tx.Reader(), payload.ItemID)
-	if err != nil {
-		return record.Envelope{}, err
-	}
 	from := ""
 	payload.CloseReason, payload.ClosedAt, payload.ClosedBy, payload.ClosedFrom = "", "", "", ""
 	payload.LifecycleReason, payload.LifecycleBy, payload.ResolvesVia = "", "", ""
@@ -455,6 +491,14 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 	}
 	if err := replaceCriteria(ctx, tx, payload); err != nil {
 		return record.Envelope{}, err
+	}
+	for _, row := range newChecklistRows {
+		if _, err := tx.Exec(
+			`INSERT INTO item_checklist_criteria (item_id, criterion_id, checklist_name, checklist_sha256, step_index, step_id) VALUES (?, ?, ?, ?, ?, ?)`,
+			payload.ItemID, row.CriterionID, row.ChecklistName, row.ChecklistSHA256, row.StepIndex, row.StepID,
+		); err != nil {
+			return record.Envelope{}, Internalf("saving checklist provenance for %s %s: %v", payload.ItemID, row.CriterionID, err)
+		}
 	}
 	if err := replaceEdges(ctx, tx, payload); err != nil {
 		return record.Envelope{}, err
@@ -833,12 +877,40 @@ func itemExists(ctx context.Context, r *store.Reader, id string) (bool, error) {
 	return found > 0, nil
 }
 
-// replaceCriteria writes the item's criteria as the record states them.
+// replaceCriteria writes the item's criteria as the record states them, preserving
+// checklist provenance rows for any criterion_id that remains on the item.
 func replaceCriteria(ctx context.Context, tx *store.Tx, payload itemPayload) error {
+	var saved []checklistCriterionRow
+	hasTable, err := hasChecklistCriteriaTable(tx.Reader())
+	if err != nil {
+		return err
+	}
+	if hasTable {
+		rows, err := tx.Query(
+			`SELECT criterion_id, checklist_name, checklist_sha256, step_index, step_id FROM item_checklist_criteria WHERE item_id = ?`,
+			payload.ItemID,
+		)
+		if err != nil {
+			return Internalf("reading checklist provenance: %v", err)
+		}
+		for rows.Next() {
+			var row checklistCriterionRow
+			if err := rows.Scan(&row.CriterionID, &row.ChecklistName, &row.ChecklistSHA256, &row.StepIndex, &row.StepID); err != nil {
+				rows.Close()
+				return Internalf("scanning checklist provenance: %v", err)
+			}
+			saved = append(saved, row)
+		}
+		if err := rows.Close(); err != nil {
+			return Internalf("reading checklist provenance: %v", err)
+		}
+	}
 	if _, err := tx.Exec(`DELETE FROM item_criteria WHERE item_id = ?`, payload.ItemID); err != nil {
 		return Internalf("clearing the criteria: %v", err)
 	}
+	present := make(map[string]bool, len(payload.Criteria))
 	for _, c := range payload.Criteria {
+		present[c.CriterionID] = true
 		if _, err := tx.Exec(
 			`INSERT INTO item_criteria (item_id, criterion_id, text, state, claim_class, live_check) VALUES (?, ?, ?, ?, ?, ?)`,
 			payload.ItemID, c.CriterionID, c.Text, c.State, c.ClaimClass, c.LiveCheck,
@@ -846,7 +918,127 @@ func replaceCriteria(ctx context.Context, tx *store.Tx, payload itemPayload) err
 			return Internalf("writing a criterion: %v", err)
 		}
 	}
+	for _, row := range saved {
+		if !present[row.CriterionID] {
+			continue
+		}
+		if _, err := tx.Exec(
+			`INSERT INTO item_checklist_criteria (item_id, criterion_id, checklist_name, checklist_sha256, step_index, step_id) VALUES (?, ?, ?, ?, ?, ?)`,
+			payload.ItemID, row.CriterionID, row.ChecklistName, row.ChecklistSHA256, row.StepIndex, row.StepID,
+		); err != nil {
+			return Internalf("restoring checklist provenance: %v", err)
+		}
+	}
 	return nil
+}
+
+type checklistCriterionRow struct {
+	CriterionID     string
+	ChecklistName   string
+	ChecklistSHA256 string
+	StepIndex       int
+	StepID          string
+}
+
+// ExtractRecordChecklists reads any checklist names declared on an item.record payload
+// so CLI callers can load and validate them before opening the store transaction.
+func ExtractRecordChecklists(raw json.RawMessage) ([]string, error) {
+	var envelope struct {
+		Checklists json.RawMessage `json:"checklists"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		return nil, nil
+	}
+	names, _, err := parsePayloadChecklists(envelope.Checklists)
+	return names, err
+}
+
+func parsePayloadChecklists(raw json.RawMessage) ([]string, []AppliedChecklist, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil, nil, nil
+	}
+	var names []string
+	if err := json.Unmarshal(trimmed, &names); err == nil {
+		return names, nil, nil
+	}
+	var applied []AppliedChecklist
+	if err := json.Unmarshal(trimmed, &applied); err == nil {
+		out := make([]string, 0, len(applied))
+		for _, ac := range applied {
+			out = append(out, ac.Name)
+		}
+		return out, applied, nil
+	}
+	return nil, nil, Rejectionf("checklist-invalid", "", "item.record checklists must be an array of checklist names")
+}
+
+func appliedChecklistsMatch(stored []AppliedChecklist, loaded []Checklist, appliedInput []AppliedChecklist) bool {
+	if len(appliedInput) > 0 {
+		if len(stored) != len(appliedInput) {
+			return false
+		}
+		for i := range stored {
+			if stored[i].Name != appliedInput[i].Name || stored[i].SHA256 != appliedInput[i].SHA256 {
+				return false
+			}
+		}
+		return true
+	}
+	if len(stored) != len(loaded) {
+		return false
+	}
+	for i := range stored {
+		if stored[i].Name != loaded[i].Checklist || stored[i].SHA256 != loaded[i].SHA256 {
+			return false
+		}
+	}
+	return true
+}
+
+func expandApplyChecklists(base []criterion, checklists []Checklist) ([]criterion, []checklistCriterionRow, error) {
+	out := slices.Clone(base)
+	byText := make(map[string]int, len(out))
+	maxNum := 0
+	for i, c := range out {
+		byText[strings.TrimSpace(c.Text)] = i
+		if n, ok := parseCriterionNum(c.CriterionID); ok && n > maxNum {
+			maxNum = n
+		}
+	}
+	var rows []checklistCriterionRow
+	for _, cl := range checklists {
+		for stepIdx, st := range cl.Steps {
+			cc := st.ClaimClass
+			if cc == "" {
+				cc = ClaimVerification
+			}
+			if idx, ok := byText[st.Text]; ok {
+				merged, compat := stricterClaimClass(out[idx].ClaimClass, cc)
+				if !compat {
+					return nil, nil, Rejectionf("checklist-claim-conflict", "", "criterion %q has incomparable claim classes %q and %q", st.Text, out[idx].ClaimClass, cc)
+				}
+				out[idx].ClaimClass = merged
+				continue
+			}
+			maxNum++
+			cid := fmt.Sprintf("c%d", maxNum)
+			byText[st.Text] = len(out)
+			out = append(out, criterion{
+				CriterionID: cid,
+				Text:        st.Text,
+				ClaimClass:  cc,
+			})
+			rows = append(rows, checklistCriterionRow{
+				CriterionID:     cid,
+				ChecklistName:   cl.Checklist,
+				ChecklistSHA256: cl.SHA256,
+				StepIndex:       stepIdx,
+				StepID:          st.ID,
+			})
+		}
+	}
+	return out, rows, nil
 }
 
 // replaceEdges writes the item's scheduling edges (blocked_by and after), refusing

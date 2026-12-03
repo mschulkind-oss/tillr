@@ -83,6 +83,9 @@ func ReadStored(r *store.Reader, id, root string) (record.Envelope, error) {
 	if err := addRequestFields(r, id, fields); err != nil {
 		return record.Envelope{}, err
 	}
+	if err := addChecklistFields(r, id, fields); err != nil {
+		return record.Envelope{}, err
+	}
 	if err := addAmendmentFields(r, id, fields); err != nil {
 		return record.Envelope{}, err
 	}
@@ -118,6 +121,22 @@ func addRequestFields(r *store.Reader, id string, fields map[string]json.RawMess
 		}
 		fields["filed_by"] = raw
 	}
+	return nil
+}
+
+func addChecklistFields(r *store.Reader, id string, fields map[string]json.RawMessage) error {
+	applied, err := readAppliedChecklists(r, id)
+	if err != nil {
+		return err
+	}
+	if len(applied) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(applied)
+	if err != nil {
+		return err
+	}
+	fields["checklists"] = raw
 	return nil
 }
 
@@ -511,9 +530,9 @@ func readCriteria(r *store.Reader, id string) ([]criterion, error) {
 	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('item_criteria') WHERE name = 'live_check')`).Scan(&hasLiveCheck); err != nil {
 		return nil, Internalf("checking live_check metadata: %v", err)
 	}
-	query := `SELECT criterion_id, text, state, claim_class FROM item_criteria WHERE item_id = ? ORDER BY criterion_id`
+	query := `SELECT criterion_id, text, state, claim_class FROM item_criteria WHERE item_id = ? ORDER BY ` + CriterionOrderSQL("criterion_id")
 	if hasLiveCheck {
-		query = `SELECT criterion_id, text, state, claim_class, live_check FROM item_criteria WHERE item_id = ? ORDER BY criterion_id`
+		query = `SELECT criterion_id, text, state, claim_class, live_check FROM item_criteria WHERE item_id = ? ORDER BY ` + CriterionOrderSQL("criterion_id")
 	}
 	rows, err := r.Query(query, id)
 	if err != nil {

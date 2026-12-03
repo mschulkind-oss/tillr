@@ -138,7 +138,7 @@ func run(args []string) int {
 func applyFace(args []string) (record.Envelope, int) {
 	fs := newFlagSet("apply")
 	path := fs.String("store", "", "the store to write")
-	root := fs.String("root", "", "the repository holding config/tillr/deny-list.json (default: parent of .tillr store, else .)")
+	root := fs.String("root", "", "the repository holding config/tillr/deny-list.json and config/tillr/checklists/ (default: parent of .tillr store, else .)")
 	input := fs.String("input", "", "the item.record to apply")
 	reason := fs.String("reason", "", "why a finished item leaves its state")
 	by := fs.String("by", "", "the actor authorizing a finished-state move")
@@ -158,15 +158,24 @@ func applyFace(args []string) (record.Envelope, int) {
 	if err != nil {
 		return record.Envelope{}, fail(err)
 	}
-	denyList, err := item.ReadDenyList(resolveApplyRoot(*root, *path))
+	applyRoot := resolveApplyRoot(*root, *path)
+	denyList, err := item.ReadDenyList(applyRoot)
 	if err != nil {
 		return record.Envelope{}, fail(err)
+	}
+	checklistNames, err := item.ExtractRecordChecklists(env.Payload)
+	if err != nil {
+		return rejectionOrFailure(err, at)
+	}
+	loadedChecklists, err := item.ReadChecklists(applyRoot, checklistNames)
+	if err != nil {
+		return rejectionOrFailure(err, at)
 	}
 	// The injected clock is the record's clock: updated_at and the event's timestamp
 	// both come from it, so two runs of one input produce the same bytes.
 	env.CreatedAt = at.UTC()
 	return writeStore(*path, at, func(ctx context.Context, tx *store.Tx) (record.Envelope, error) {
-		return item.ApplyWithReceipt(ctx, tx, env, item.MoveReceipt{Reason: *reason, By: *by, ResolvesVia: *resolvesVia, FiledBy: *by, IntakeSource: item.IntakeSourceApply, ReserveApplyIntakeSource: true, DenyList: denyList})
+		return item.ApplyWithReceipt(ctx, tx, env, item.MoveReceipt{Reason: *reason, By: *by, ResolvesVia: *resolvesVia, FiledBy: *by, IntakeSource: item.IntakeSourceApply, ReserveApplyIntakeSource: true, DenyList: denyList, Checklists: loadedChecklists, Root: applyRoot})
 	})
 }
 

@@ -35,6 +35,10 @@ type MoveReceipt struct {
 	Flags []string
 	// DenyList checks declared allowed_paths read before the store transaction opened.
 	DenyList DenyList
+	// Checklists holds tracked checklists pre-loaded before the store transaction opened.
+	Checklists []Checklist
+	// Root is the repository root used when a Go caller omits pre-loaded Checklists.
+	Root string
 	// conflictRelease permits RecordConflict to return an item to the queue in the same
 	// transaction that answers, publishes, or closes its conflict.
 	conflictRelease bool

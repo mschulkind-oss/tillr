@@ -496,6 +496,10 @@ func RecordAmendment(ctx context.Context, tx *store.Tx, in AmendmentInput) (Amen
 	if err != nil {
 		return Amendment{}, err
 	}
+	checklistCriteria, err := readChecklistCriterionIDs(r, id)
+	if err != nil {
+		return Amendment{}, err
+	}
 	held := map[string]criterion{}
 	for _, c := range stored {
 		held[c.CriterionID] = c
@@ -519,6 +523,15 @@ func RecordAmendment(ctx context.Context, tx *store.Tx, in AmendmentInput) (Amen
 		if standard {
 			if said && ac.Action != AmendActionKeep {
 				return Amendment{}, Rejectionf("criterion-standard", id, "criterion %s is one of the four standard criteria, the same for every request, and is not changed", c.CriterionID)
+			}
+			continue
+		}
+		if checklistCriteria[c.CriterionID] {
+			if !said {
+				return Amendment{}, Rejectionf("criterion-unaccounted", id, "criterion %s of the request is neither kept nor replaced: nothing is dropped", c.CriterionID)
+			}
+			if ac.Action != AmendActionKeep {
+				return Amendment{}, Rejectionf("criterion-checklist", id, "criterion %s comes from a tracked checklist and cannot be changed or moved while OQ-IC1 is open", c.CriterionID)
 			}
 			continue
 		}
@@ -735,7 +748,7 @@ func amendmentView(r *store.Reader, itemID string) ([]map[string]any, []RewriteC
 	var views []map[string]any
 	for _, a := range ams {
 		reps := []CriterionReplacement{}
-		rows, err := r.Query(`SELECT criterion_id, action, old_text, new_text, followup_id, reason FROM request_criterion_replacements WHERE amendment_id=? ORDER BY criterion_id`, a.AmendmentID)
+		rows, err := r.Query(`SELECT criterion_id, action, old_text, new_text, followup_id, reason FROM request_criterion_replacements WHERE amendment_id=? ORDER BY `+CriterionOrderSQL("criterion_id"), a.AmendmentID)
 		if err != nil {
 			return nil, nil, Internalf("reading replacements of %s: %v", a.AmendmentID, err)
 		}

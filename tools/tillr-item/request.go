@@ -22,9 +22,13 @@ func requestFace(args []string) (record.Envelope, int) {
 	root := fs.String("root", ".", "the repository holding config/tillr/workflows")
 	title := fs.String("title", "", "the item's one-line title")
 	seat := fs.String("seat", "", "optional override of the item's seat (default build); design runs scouted-design@v1, any other seat runs single-worker@v1")
-	var paths, criteria, blockedBy, alerts []string
+	var paths, checklists, criteria, blockedBy, alerts []string
 	fs.Func("path", "deprecated and ignored: items no longer use an allow-list", func(p string) error {
 		paths = append(paths, p)
+		return nil
+	})
+	fs.Func("checklist", "a tracked checklist under config/tillr/checklists/<name>.json; repeat for each", func(name string) error {
+		checklists = append(checklists, name)
 		return nil
 	})
 	fs.Func("criterion", "an extra criterion, judged with the fixed four; repeat for each (at most four)", func(c string) error {
@@ -109,7 +113,11 @@ func requestFace(args []string) (record.Envelope, int) {
 	if len(paths) > 0 {
 		fmt.Fprintln(os.Stderr, "notice: --path is deprecated and ignored; items no longer carry a list of allowed paths")
 	}
-	filing := item.RequestFiling{Words: words, Title: *title, Seat: *seat, SeatExplicit: *seat != "", Paths: paths, DenyList: denyList, Criteria: criteria, BlockedBy: blockedBy, Alerts: alerts, FiledBy: *filedBy, DedupKey: *dedupKey, Ordinary: *ordinary, Exclusive: *exclusive, DueAt: dueAt, RecurIntervalMs: recurMs, Destination: dest, At: at, By: actor, Via: *via}
+	loadedChecklists, err := item.ReadChecklists(*root, checklists)
+	if err != nil {
+		return rejectionOrFailure(err, at)
+	}
+	filing := item.RequestFiling{Words: words, Title: *title, Seat: *seat, SeatExplicit: *seat != "", Paths: paths, DenyList: denyList, Checklists: loadedChecklists, Criteria: criteria, BlockedBy: blockedBy, Alerts: alerts, FiledBy: *filedBy, DedupKey: *dedupKey, Ordinary: *ordinary, Exclusive: *exclusive, DueAt: dueAt, RecurIntervalMs: recurMs, Destination: dest, At: at, By: actor, Via: *via}
 	if filing.Seat == "" {
 		filing.Seat = "build"
 	}

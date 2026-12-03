@@ -45,7 +45,7 @@ func WithdrawVerdicts(ctx context.Context, tx *store.Tx, itemID, reason, by stri
 	if _, _, err := readStoredItem(tx.Reader(), itemID); err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(`SELECT criterion_id, state FROM item_criteria WHERE item_id = ? AND state != '' ORDER BY criterion_id`, itemID)
+	rows, err := tx.Query(`SELECT criterion_id, state FROM item_criteria WHERE item_id = ? AND state != '' ORDER BY `+CriterionOrderSQL("criterion_id"), itemID)
 	if err != nil {
 		return nil, Internalf("reading the criterion states of item %q: %v", itemID, err)
 	}

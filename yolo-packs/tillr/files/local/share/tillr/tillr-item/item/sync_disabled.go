@@ -210,7 +210,7 @@ func readOpenItemsForDisabledCoverage(r *store.Reader, d definition.Definition, 
 	rows.Close()
 
 	for _, row := range pending {
-		critRows, err := r.Query(`SELECT text FROM item_criteria WHERE item_id = ? ORDER BY criterion_id`, row.id)
+		critRows, err := r.Query(`SELECT text FROM item_criteria WHERE item_id = ? ORDER BY `+CriterionOrderSQL("criterion_id"), row.id)
 		if err != nil {
 			return nil, Internalf("reading criteria for %s: %v", row.id, err)
 		}
