@@ -23,6 +23,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/candland"
+	"github.com/mschulkind-oss/tillr-drain/internal/flakequarantine"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
 	"github.com/mschulkind-oss/tillr-drain/internal/invariants"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
@@ -202,6 +203,7 @@ type Candidate struct {
 	EvaluatedDigest  string            `json:"-"`
 	ArtifactLocators []string          `json:"-"`
 	WorkPaths        []string          `json:"-"`
+	FlakeClaims      []FlakeClaimEntry `json:"flake_claims,omitempty"`
 	// VerifyReplan is set on a verify-not-done refusal whose findings say the plan was
 	// wrong (a reason beginning plan-wrong:); the item then returns to the plan step.
 	VerifyReplan bool `json:"-"`
@@ -453,6 +455,8 @@ type LoopConfig struct {
 	// DisableFilingRead skips the pre-worker filing flaw reader in tests whose mock Steps
 	// do not simulate filing-read.json.
 	DisableFilingRead bool
+	// FlakeJudge optionally overrides the default diff-vs-test flake judgment.
+	FlakeJudge func(context.Context, flakequarantine.JudgmentInput) (flakequarantine.JudgmentResult, error)
 	// WorktreeCountOverride optionally overrides [worktrees] max_count (--worktree-count).
 	WorktreeCountOverride int
 	// WorktreeDiskBudgetOverride optionally overrides [worktrees] disk_budget_bytes (--worktree-disk-budget).
@@ -5028,6 +5032,11 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 	l.mu.Lock()
 	l.gatesInFlight++
 	l.mu.Unlock()
+	if len(candidate.FlakeClaims) == 0 && l.cfg.Store != "" && candidate.RunID != "" {
+		if claims, cerr := l.offeredFlakeClaims(ctx, candidate.RunID); cerr == nil && len(claims) > 0 {
+			candidate.FlakeClaims = claims
+		}
+	}
 	candidate.gateCount = l.gateCount
 	candidate.reenabled, candidate.reenabledErr = l.reenabledSelectors(ctx, candidate)
 	candidate.deferGateJudgment = IsTrunkFixer(candidate.ItemID) || candidate.reenablesTests()
@@ -5225,6 +5234,9 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 	case GatePassed, GatePassedInherited:
 		l.clearGateStartFailed(ctx)
 		l.clearInstalledGateFault(ctx, candidate.ItemID)
+		if err := l.evaluateWorkerFlakeClaims(ctx, candidate); err != nil {
+			return "", false, err
+		}
 		// An item whose landing was reverted must pass the check that proved it broke
 		// the trunk: the fast gate has shown it cannot see that failure.
 		detail, err := l.judgeRequired(ctx, &candidate)

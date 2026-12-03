@@ -43,6 +43,14 @@ type landingOfferFinding struct {
 	WhyNoChange string `json:"why_no_change"`
 }
 
+// FlakeClaimEntry is a worker-submitted claim that a failing test is an
+// unrelated flake, with evidence for drain-side judgment.
+type FlakeClaimEntry struct {
+	Selector string `json:"selector"`
+	Evidence string `json:"evidence"`
+	Output   string `json:"output,omitempty"`
+}
+
 type landingOffer struct {
 	CallID      string                      `json:"call_id"`
 	Tool        string                      `json:"tool,omitempty"`
@@ -53,6 +61,7 @@ type landingOffer struct {
 	LeftUndone  []item.LeftUndoneEntryInput `json:"left_undone,omitempty"`
 	OutsideWork []item.OutsideWorkEntry     `json:"outside_work,omitempty"`
 	SurfaceWork *item.OutsideWorkEntry      `json:"surface_work,omitempty"`
+	FlakeClaims []FlakeClaimEntry           `json:"flake_claims,omitempty"`
 	Transcript  string                      `json:"transcript,omitempty"`
 }
 
@@ -77,7 +86,8 @@ func (o landingOffer) equalOffer(other landingOffer) bool {
 		reflect.DeepEqual(o.Finding, other.Finding) &&
 		reflect.DeepEqual(o.LeftUndone, other.LeftUndone) &&
 		reflect.DeepEqual(o.OutsideWork, other.OutsideWork) &&
-		reflect.DeepEqual(o.SurfaceWork, other.SurfaceWork)
+		reflect.DeepEqual(o.SurfaceWork, other.SurfaceWork) &&
+		reflect.DeepEqual(o.FlakeClaims, other.FlakeClaims)
 }
 
 type landingCall struct {
@@ -535,6 +545,32 @@ func (l *Loop) offeredOutsideWork(ctx context.Context, runID string) ([]item.Out
 		return nil, err
 	}
 	return call.OutsideWork, nil
+}
+
+func (l *Loop) offeredFlakeClaims(ctx context.Context, runID string) ([]FlakeClaimEntry, error) {
+	db, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	var raw []byte
+	err = db.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(
+			`SELECT payload FROM events WHERE kind=? AND object_type='call' AND json_extract(payload,'$.run_id')=? AND COALESCE(json_extract(payload,'$.tool'),'') IN ('land','') ORDER BY seq DESC LIMIT 1`,
+			callOffered, runID,
+		).Scan(&raw)
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var call landingCall
+	if err := json.Unmarshal(raw, &call); err != nil {
+		return nil, err
+	}
+	return call.FlakeClaims, nil
 }
 
 func (l *Loop) offeredSurfaceWork(ctx context.Context, runID string) (landingCall, bool, error) {

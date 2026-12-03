@@ -1159,68 +1159,51 @@ func (l *Loop) fileMechanicJob(ctx context.Context, run HeavyRun, disabled []hea
 	if len(uncovered) == 0 {
 		return nil
 	}
-	bySelector := make(map[string]mechanicjob.Failure, len(uncovered))
-	inputs := make([]fixer.FailureInput, 0, len(uncovered))
+	// File ONE deduplicated flake-repair item for all uncovered quarantined tests in this run.
+	selectors := make([]string, 0, len(uncovered))
 	for _, f := range uncovered {
-		bySelector[f.Selector] = f
-		inputs = append(inputs, fixer.FailureInput{
-			CheckID:   f.Selector,
-			LogText:   f.Output,
-			FirstLine: f.FirstLine,
-		})
+		selectors = append(selectors, f.Selector)
 	}
-	scopes := fixer.GroupFailureScopes(inputs)
-	var filedIDs []string
-	for _, sc := range scopes {
-		scopeFailures := make([]mechanicjob.Failure, 0, len(sc.Checks))
-		for _, sel := range sc.Checks {
-			if f, ok := bySelector[sel]; ok {
-				scopeFailures = append(scopeFailures, f)
-			}
-		}
-		scopeProof := proof
-		scopeProof.Failures = scopeFailures
-		section := mechanicjob.Section(scopeProof)
-		scopedID := fixer.ScopedTrunkFixerID(run.TipSHA, sc.Key, len(scopes))
-		fallbackID := fixer.ScopedTrunkFixerID(run.TipSHA, sc.Key, 2)
-		id, err := l.fileSingleScopedFixer(ctx, scopedID, fallbackID, run.TipSHA, nil, sc.Checks, GateOutcome{}, section, "")
+	runProof := proof
+	runProof.Failures = uncovered
+	section := mechanicjob.Section(runProof)
+	fixerID := TrunkFixerID(run.TipSHA)
+	id, err := l.fileSingleScopedFixer(ctx, fixerID, "", run.TipSHA, nil, selectors, GateOutcome{}, section, "")
+	if err != nil {
+		return fail(err)
+	}
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		declared, err := definition.ForReader(tx.Reader())
 		if err != nil {
-			return fail(err)
-		}
-		err = s.WriteTx(ctx, func(tx *store.Tx) error {
-			declared, err := definition.ForReader(tx.Reader())
-			if err != nil {
-				return err
-			}
-			var state, text string
-			if err := tx.QueryRow(`SELECT i.state,c.text FROM items i JOIN item_criteria c USING(item_id) WHERE i.item_id=? AND c.criterion_id='trunk-green'`, id).Scan(&state, &text); err != nil {
-				if errors.Is(err, sql.ErrNoRows) {
-					return nil
-				}
-				return err
-			}
-			if finishedState(declared.Parsed, state) {
-				return nil
-			}
-			var missing []mechanicjob.Failure
-			for _, f := range scopeFailures {
-				if !mechanicjob.Covers(text, f.Selector) {
-					missing = append(missing, f)
-				}
-			}
-			if len(missing) == 0 {
-				return nil
-			}
-			scopeProof.Failures = missing
-			_, err = tx.Exec(`UPDATE item_criteria SET text=? WHERE item_id=? AND criterion_id='trunk-green'`, text+". "+mechanicjob.Section(scopeProof), id)
 			return err
-		})
-		if err != nil {
-			return fail(classifyWrite(err))
 		}
-		filedIDs = append(filedIDs, id)
+		var state, text string
+		if err := tx.QueryRow(`SELECT i.state,c.text FROM items i JOIN item_criteria c USING(item_id) WHERE i.item_id=? AND c.criterion_id='trunk-green'`, id).Scan(&state, &text); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			return err
+		}
+		if finishedState(declared.Parsed, state) {
+			return nil
+		}
+		var missing []mechanicjob.Failure
+		for _, f := range uncovered {
+			if !mechanicjob.Covers(text, f.Selector) {
+				missing = append(missing, f)
+			}
+		}
+		if len(missing) == 0 {
+			return nil
+		}
+		runProof.Failures = missing
+		_, err = tx.Exec(`UPDATE item_criteria SET text=? WHERE item_id=? AND criterion_id='trunk-green'`, text+". "+mechanicjob.Section(runProof), id)
+		return err
+	})
+	if err != nil {
+		return fail(classifyWrite(err))
 	}
-	l.reportf("loop: heavy %s disabled %d failed tests: their repair job is %s\n", shortSHA(run.TipSHA), len(uncovered), strings.Join(filedIDs, ", "))
+	l.reportf("loop: heavy %s quarantined %d failed tests: their repair job is %s\n", shortSHA(run.TipSHA), len(uncovered), id)
 	return nil
 }
 

@@ -572,6 +572,10 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
+		flakeClaims, err := validateFlakeClaimsList(toolInput["flake_claims"])
+		if err != nil {
+			return nil, err
+		}
 		offer := map[string]any{
 			"call_id":    req.CallID,
 			"commit":     head,
@@ -583,6 +587,9 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 		}
 		if len(outsideWork) > 0 {
 			offer["outside_work"] = outsideWork
+		}
+		if len(flakeClaims) > 0 {
+			offer["flake_claims"] = flakeClaims
 		}
 		return offer, nil
 
@@ -1031,6 +1038,46 @@ func validateOutsideWorkList(raw any, currentTitle string) ([]map[string]any, er
 		entry, err := ValidateOutsideWorkEntry(m, fmt.Sprintf("outside_work[%d]", i), false, currentTitle)
 		if err != nil {
 			return nil, err
+		}
+		out = append(out, entry)
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
+}
+
+func validateFlakeClaimsList(raw any) ([]map[string]any, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	arr, ok := raw.([]any)
+	if !ok {
+		return nil, &RefusalError{"flake_claims must be an array."}
+	}
+	if len(arr) > 3 {
+		return nil, &RefusalError{"flake_claims may have at most 3 entries per run."}
+	}
+	out := make([]map[string]any, 0, len(arr))
+	for i, item := range arr {
+		m, ok := item.(map[string]any)
+		if !ok || m == nil {
+			return nil, &RefusalError{fmt.Sprintf("flake_claims[%d] must be an object.", i)}
+		}
+		sel := strings.TrimSpace(strField(m, "selector"))
+		ev := strings.TrimSpace(strField(m, "evidence"))
+		if sel == "" {
+			return nil, &RefusalError{fmt.Sprintf("flake_claims[%d].selector must be non-empty.", i)}
+		}
+		if ev == "" {
+			return nil, &RefusalError{fmt.Sprintf("flake_claims[%d].evidence must be non-empty.", i)}
+		}
+		entry := map[string]any{
+			"selector": sel,
+			"evidence": ev,
+		}
+		if output := strings.TrimSpace(strField(m, "output")); output != "" {
+			entry["output"] = output
 		}
 		out = append(out, entry)
 	}
@@ -1613,6 +1660,20 @@ func mcpTools(allowNoChange bool) []map[string]any {
 						},
 					},
 					"outside_work": outsideWorkSchema,
+					"flake_claims": map[string]any{
+						"type":        "array",
+						"description": "Optional list of failing tests judged unrelated to this change, with evidence for flake quarantine.",
+						"items": map[string]any{
+							"type": "object",
+							"properties": map[string]any{
+								"selector": map[string]any{"type": "string"},
+								"evidence": map[string]any{"type": "string"},
+								"output":   map[string]any{"type": "string"},
+							},
+							"required":             []string{"selector", "evidence"},
+							"additionalProperties": false,
+						},
+					},
 				},
 				"additionalProperties": false,
 			},

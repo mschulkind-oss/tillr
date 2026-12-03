@@ -20,6 +20,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/heavyrun"
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/depnotice"
+	"github.com/mschulkind-oss/tillr-drain/internal/flakequarantine"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
 	"github.com/mschulkind-oss/tillr-drain/internal/mechanicjob"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkproof"
@@ -102,6 +103,8 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 				return step.JudgeHeavy(jctx, dir, only)
 			}, OnUnrecorded: func(uctx context.Context, sha string) {
 				l.recordUnrecordedTrunkCommit(uctx, sha)
+			}, OnQuarantine: func(qctx context.Context, res flakequarantine.JudgmentResult) {
+				l.recordFlakeJudgmentEvent(qctx, "", "", res)
 			}, Report: func(run HeavyRun) {
 				l.populateHeavyRunCheckTiers(&run)
 				l.reportHeavyRun(heavyCtx, run)
@@ -112,6 +115,11 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 				}
 				return l.fixHeavyChecks(ctx, sha, checks)
 			}}
+			if l.gatePolicy.AutoRevert {
+				runner.Revert = func(rctx context.Context, tip, landing string, checks []HeavyCheck, replay HeavyReplay) (RevertOutcome, error) {
+					return l.revertLanding(rctx, tip, landing, checks, replay)
+				}
+			}
 			runner.Progress = func(line string) { l.reportf("%s", line) }
 			runner.ReuseRed = l.heavyReuseRed
 			firstTip := true
@@ -427,12 +435,16 @@ func (l *Loop) fixHeavyChecks(ctx context.Context, sha string, checks []HeavyChe
 	// The job names the landings since the last pass, as the disabled-test job does
 	// (design D-TPF7): an unpinnable failure has no culprit, so these are the suspects.
 	landingsNote := mechanicjob.LandingsNote(green, sha, l.landingsSince(ctx, green, sha))
+	// Deduplicate trunk fixers by culprit landing commit (fixer-main-<culprit-sha>),
+	// combining all failing checks/scopes attributed to that commit into one fixer item.
+	var allChecks []string
+	var scopeChecks []HeavyCheck
+	watches := map[string][]string{}
+	notes := []string{}
+	detail := []string{}
 	for _, sc := range scopes {
-		var scopeChecks []HeavyCheck
-		watches := map[string][]string{}
-		notes := []string{}
-		detail := []string{}
 		for _, id := range sc.Checks {
+			allChecks = append(allChecks, id)
 			check := byID[id]
 			scopeChecks = append(scopeChecks, check)
 			watches[check.CheckID] = check.Reads
@@ -451,17 +463,16 @@ func (l *Loop) fixHeavyChecks(ctx context.Context, sha string, checks []HeavyChe
 				detail = append(detail, check.Detail)
 			}
 		}
-		notes = append(notes, landingsNote)
-		scopedID := fixer.ScopedTrunkFixerID(sha, sc.Key, len(scopes))
-		fallbackID := fixer.ScopedTrunkFixerID(sha, sc.Key, 2)
-		if _, err := l.fileSingleScopedFixer(ctx, scopedID, fallbackID, sha, sc.Checks, sc.Checks, GateOutcome{
-			SuspectPaths: paths,
-			CheckWatches: watches,
-			RepairDetail: strings.Join(detail, "; "),
-			CheckLogs:    l.heavyCheckLogs(tip, scopeChecks),
-		}, strings.Join(notes, ". "), ""); err != nil {
-			return err
-		}
+	}
+	notes = append(notes, landingsNote)
+	culpritID := TrunkFixerID(sha)
+	if _, err := l.fileSingleScopedFixer(ctx, culpritID, "", sha, allChecks, allChecks, GateOutcome{
+		SuspectPaths: paths,
+		CheckWatches: watches,
+		RepairDetail: strings.Join(detail, "; "),
+		CheckLogs:    l.heavyCheckLogs(tip, scopeChecks),
+	}, strings.Join(notes, ". "), ""); err != nil {
+		return err
 	}
 	return nil
 }

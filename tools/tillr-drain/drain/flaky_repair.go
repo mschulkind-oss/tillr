@@ -11,9 +11,14 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/internal/flakequarantine"
+	"github.com/mschulkind-oss/tillr-drain/internal/mechanicjob"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/disabledtests"
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/settings"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 const (
@@ -321,4 +326,294 @@ func isSubpath(path, dir string) bool {
 		return false
 	}
 	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func (l *Loop) judgeFlakes(ctx context.Context, in flakequarantine.JudgmentInput) flakequarantine.JudgmentResult {
+	if l.cfg.FlakeJudge != nil {
+		res, err := l.cfg.FlakeJudge(ctx, in)
+		if err != nil {
+			return flakequarantine.JudgmentResult{
+				Verdict: flakequarantine.VerdictCausedByChange,
+				Reason:  "flake judgment error: " + err.Error(),
+				Source:  in.Source,
+			}
+		}
+		return res
+	}
+	return flakequarantine.Judge(in)
+}
+
+func (l *Loop) recordFlakeJudgmentEvent(ctx context.Context, itemID, runID string, res flakequarantine.JudgmentResult) {
+	if l.cfg.Store == "" {
+		return
+	}
+	kind := flakequarantine.FlakeClaimRejectedKind
+	if res.Verdict == flakequarantine.VerdictUnrelated {
+		kind = flakequarantine.FlakeQuarantineEventKind
+	}
+	targets := res.QuarantineTargets
+	if len(targets) == 0 {
+		targets = res.CausedTargets
+	}
+	selectors := make([]string, 0, len(targets))
+	for _, t := range targets {
+		selectors = append(selectors, t.Selector)
+	}
+	objType, objID := "trunk", res.ChangeSHA
+	if itemID != "" {
+		objType, objID = "item", itemID
+	} else if objID == "" {
+		objID = res.Source
+	}
+	payloadMap := map[string]any{
+		"source":        res.Source,
+		"verdict":       string(res.Verdict),
+		"reason":        res.Reason,
+		"change_sha":    res.ChangeSHA,
+		"changed_paths": res.ChangedPaths,
+		"selectors":     selectors,
+	}
+	if itemID != "" {
+		payloadMap["item_id"] = itemID
+	}
+	if runID != "" {
+		payloadMap["run_id"] = runID
+	}
+	if res.WorkerEvidence != "" {
+		payloadMap["worker_evidence"] = res.WorkerEvidence
+	}
+	payload, err := json.Marshal(payloadMap)
+	if err != nil {
+		return
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return
+	}
+	defer s.Close()
+	now := l.nowTimeUTC()
+	_ = s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Append(event.Event{
+			Kind:       kind,
+			ObjectType: objType,
+			ObjectID:   &objID,
+			At:         now,
+			Payload:    payload,
+		})
+		return err
+	})
+}
+
+// quarantineJudgedFlakes records judgment evidence, quarantines the unrelated failing
+// tests in disabled-tests.json (when root/trunk is available), and files one
+// deduplicated flake-repair item.
+func (l *Loop) quarantineJudgedFlakes(ctx context.Context, itemID, runID, tipSHA string, res flakequarantine.JudgmentResult) error {
+	l.recordFlakeJudgmentEvent(ctx, itemID, runID, res)
+	if res.Verdict != flakequarantine.VerdictUnrelated || len(res.QuarantineTargets) == 0 {
+		return nil
+	}
+	dts := make([]heavy.DisabledTest, 0, len(res.QuarantineTargets))
+	for _, qt := range res.QuarantineTargets {
+		out := qt.Output
+		if out == "" && res.WorkerEvidence != "" {
+			out = "worker evidence: " + res.WorkerEvidence
+		}
+		if out == "" {
+			out = res.Reason
+		}
+		dts = append(dts, heavy.DisabledTest{
+			Selector:  qt.Selector,
+			FirstLine: qt.FirstLine,
+			Output:    mechanicjob.Slice(out),
+		})
+	}
+	if tipSHA == "" && l.cfg.Root != "" {
+		tipSHA, _ = heavyGitOutput(ctx, l.cfg.Root, "rev-parse", l.trunkRef()+"^{commit}")
+	}
+	if tipSHA == "" {
+		tipSHA = res.ChangeSHA
+	}
+	run := HeavyRun{
+		TipSHA: tipSHA,
+		Checks: []HeavyCheck{{
+			CheckID:  "flake-quarantine",
+			Result:   "pass",
+			Disabled: dts,
+		}},
+	}
+	return l.landDisabledTests(ctx, run)
+}
+
+func (l *Loop) preGateChangedPaths(ctx context.Context, candidate Candidate, gate GateOutcome) []string {
+	if len(gate.CandidateChangedPaths) > 0 {
+		return gate.CandidateChangedPaths
+	}
+	if len(gate.SuspectPaths) > 0 {
+		return gate.SuspectPaths
+	}
+	if len(candidate.CandidateChangedPaths) > 0 {
+		return candidate.CandidateChangedPaths
+	}
+	if candidate.BaseSHA != "" && candidate.Worktree != "" {
+		if ps, ok := l.cfg.Steps.(*ProcessSteps); ok {
+			if paths, err := ps.changedPaths(candidate); err == nil && len(paths) > 0 {
+				return paths
+			}
+		} else if paths := candidateChangedPaths(ctx, candidate); len(paths) > 0 {
+			return paths
+		}
+	}
+	return nil
+}
+
+func (l *Loop) tryPreGateFlakeQuarantine(ctx context.Context, candidate *Candidate, gate GateOutcome) (bool, error) {
+	if candidate == nil {
+		return false, nil
+	}
+	var failing []flakequarantine.FailingTest
+	seen := map[string]bool{}
+	add := func(ft flakequarantine.FailingTest) {
+		if ft.Selector == "" || seen[ft.Selector] {
+			return
+		}
+		seen[ft.Selector] = true
+		failing = append(failing, ft)
+	}
+	claimBySel := map[string]FlakeClaimEntry{}
+	var evidenceParts []string
+	for _, cl := range candidate.FlakeClaims {
+		if cl.Selector != "" {
+			claimBySel[cl.Selector] = cl
+		}
+		if strings.TrimSpace(cl.Evidence) != "" {
+			evidenceParts = append(evidenceParts, cl.Selector+": "+strings.TrimSpace(cl.Evidence))
+		}
+	}
+	for _, id := range gate.FailingChecks {
+		if logPath := strings.TrimSpace(gate.CheckLogs[id]); logPath != "" {
+			for _, fc := range readTriageBlock(logPath) {
+				for _, c := range fc.Cases {
+					sel := c.Name
+					if !disabledtests.ValidSelector(sel) && strings.HasPrefix(id, goTestPrefix) {
+						sel = id + ":" + c.Name
+					}
+					if disabledtests.ValidSelector(sel) {
+						ft := flakequarantine.FailingTest{
+							Selector:  sel,
+							CheckID:   id,
+							FirstLine: c.Assertion,
+						}
+						if cl, ok := claimBySel[sel]; ok && ft.Output == "" {
+							ft.Output = cl.Output
+						}
+						add(ft)
+					}
+				}
+			}
+		}
+		if disabledtests.ValidSelector(id) {
+			ft := flakequarantine.FailingTest{
+				Selector:  id,
+				CheckID:   id,
+				FirstLine: gate.RepairDetail,
+			}
+			if cl, ok := claimBySel[id]; ok {
+				ft.Output = cl.Output
+			}
+			add(ft)
+		}
+	}
+	for _, cl := range candidate.FlakeClaims {
+		if disabledtests.ValidSelector(cl.Selector) {
+			add(flakequarantine.FailingTest{
+				Selector:  cl.Selector,
+				FirstLine: firstLineStr(cl.Output),
+				Output:    cl.Output,
+			})
+		}
+	}
+	if len(failing) == 0 {
+		return false, nil
+	}
+	changedPaths := l.preGateChangedPaths(ctx, *candidate, gate)
+	checkReads := gate.CheckReads
+	if checkReads == nil {
+		checkReads = gate.CheckWatches
+	}
+	source := flakequarantine.SourcePreGate
+	if len(candidate.FlakeClaims) > 0 {
+		source = flakequarantine.SourceWorker
+	}
+	res := l.judgeFlakes(ctx, flakequarantine.JudgmentInput{
+		Source:             source,
+		ChangeSHA:          candidate.HeadSHA,
+		ChangedPaths:       changedPaths,
+		CheckReads:         checkReads,
+		FailingTests:       failing,
+		CurrentQuarantined: flakequarantine.CountQuarantined(ctx, l.cfg.Root, candidate.BaseSHA),
+		WorkerEvidence:     strings.Join(evidenceParts, "; "),
+		Now:                l.nowTimeUTC(),
+	})
+	if res.Verdict != flakequarantine.VerdictUnrelated {
+		if len(candidate.FlakeClaims) > 0 || l.cfg.FlakeJudge != nil {
+			l.recordFlakeJudgmentEvent(ctx, candidate.ItemID, candidate.RunID, res)
+		}
+		return false, nil
+	}
+	if err := l.quarantineJudgedFlakes(ctx, candidate.ItemID, candidate.RunID, candidate.BaseSHA, res); err != nil {
+		return false, err
+	}
+	if err := l.promoteVerdictPassInherited(ctx, *candidate, candidate.BaseSHA, gate.FailingChecks); err != nil {
+		return false, err
+	}
+	l.reportf("loop: %s pre-gate quarantined unrelated flake(s) [%s] (%s)\n",
+		candidate.ItemID, strings.Join(gate.FailingChecks, ", "), res.Reason)
+	return true, nil
+}
+
+func (l *Loop) evaluateWorkerFlakeClaims(ctx context.Context, candidate Candidate) error {
+	if len(candidate.FlakeClaims) == 0 {
+		return nil
+	}
+	var failing []flakequarantine.FailingTest
+	var evidenceParts []string
+	for _, cl := range candidate.FlakeClaims {
+		if strings.TrimSpace(cl.Selector) == "" {
+			continue
+		}
+		failing = append(failing, flakequarantine.FailingTest{
+			Selector:  cl.Selector,
+			FirstLine: firstLineStr(cl.Output),
+			Output:    cl.Output,
+		})
+		if strings.TrimSpace(cl.Evidence) != "" {
+			evidenceParts = append(evidenceParts, cl.Selector+": "+strings.TrimSpace(cl.Evidence))
+		}
+	}
+	if len(failing) == 0 {
+		return nil
+	}
+	changedPaths := l.preGateChangedPaths(ctx, candidate, GateOutcome{})
+	res := l.judgeFlakes(ctx, flakequarantine.JudgmentInput{
+		Source:             flakequarantine.SourceWorker,
+		ChangeSHA:          candidate.HeadSHA,
+		ChangedPaths:       changedPaths,
+		FailingTests:       failing,
+		CurrentQuarantined: flakequarantine.CountQuarantined(ctx, l.cfg.Root, candidate.BaseSHA),
+		WorkerEvidence:     strings.Join(evidenceParts, "; "),
+		Now:                l.nowTimeUTC(),
+	})
+	if res.Verdict != flakequarantine.VerdictUnrelated {
+		l.recordFlakeJudgmentEvent(ctx, candidate.ItemID, candidate.RunID, res)
+		return nil
+	}
+	return l.quarantineJudgedFlakes(ctx, candidate.ItemID, candidate.RunID, candidate.BaseSHA, res)
+}
+
+func firstLineStr(s string) string {
+	s = strings.TrimSpace(s)
+	if idx := strings.IndexByte(s, '\n'); idx >= 0 {
+		s = s[:idx]
+	}
+	return strings.TrimSpace(s)
 }

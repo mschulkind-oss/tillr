@@ -84,10 +84,32 @@ function validateLeftUndone(raw: unknown) {
 	return out.length > 0 ? out : undefined;
 }
 
+function validateFlakeClaims(raw: unknown): Record<string, string>[] | undefined {
+	if (raw === undefined) return undefined;
+	if (!Array.isArray(raw)) throw new Error("flake_claims must be an array.");
+	if (raw.length > 3) throw new Error("flake_claims may have at most 3 entries per run.");
+	const out: Record<string, string>[] = [];
+	for (let i = 0; i < raw.length; i++) {
+		const item = raw[i];
+		if (!item || typeof item !== "object" || Array.isArray(item)) {
+			throw new Error(`flake_claims[${i}] must be an object.`);
+		}
+		const rec = item as Record<string, unknown>;
+		const selector = typeof rec.selector === "string" ? rec.selector.trim() : "";
+		const evidence = typeof rec.evidence === "string" ? rec.evidence.trim() : "";
+		if (!selector) throw new Error(`flake_claims[${i}].selector must be non-empty.`);
+		if (!evidence) throw new Error(`flake_claims[${i}].evidence must be non-empty.`);
+		const entry: Record<string, string> = { selector, evidence };
+		if (typeof rec.output === "string" && rec.output.trim()) entry.output = rec.output.trim();
+		out.push(entry);
+	}
+	return out.length > 0 ? out : undefined;
+}
+
 export function executeLand(
 	callId: string, cwd: string, durable: string, base: string,
 	owedWakes: () => string[], answered: (id: string) => boolean = () => false, transcript = "",
-	leftUndone?: unknown, outsideWork?: unknown, briefPath?: string,
+	leftUndone?: unknown, outsideWork?: unknown, briefPath?: string, flakeClaims?: unknown,
 ) {
 	if (!durable || !base) throw new Error("The run's scratch or base is not staged.");
 	const effectiveBase = resolveEffectiveBase(durable, base);
@@ -142,10 +164,12 @@ export function executeLand(
 	if (wakes.length) throw new Error(`Wait for these background task wakes before calling land: ${wakes.join(", ")}.`);
 	const normalizedLeftUndone = validateLeftUndone(leftUndone);
 	const normalizedOutsideWork = validateOutsideWorkList(outsideWork, currentItemTitle(briefPath));
+	const normalizedFlakeClaims = validateFlakeClaims(flakeClaims);
 
 	const payload: Record<string, unknown> = { call_id: callId, commit, base: effectiveBase, transcript };
 	if (normalizedLeftUndone) payload.left_undone = normalizedLeftUndone;
 	if (normalizedOutsideWork) payload.outside_work = normalizedOutsideWork;
+	if (normalizedFlakeClaims) payload.flake_claims = normalizedFlakeClaims;
 
 	const temp = `${path}.${randomUUID()}`;
 	try {
@@ -186,18 +210,32 @@ export default function land(pi: any) {
 					description: "Optional list of outside-work defects discovered while working (surface-and-continue).",
 					items: outsideWorkEntrySchema,
 				},
+				flake_claims: {
+					type: "array",
+					description: "Optional list of failing tests judged unrelated to this change, with evidence for flake quarantine.",
+					items: {
+						type: "object",
+						properties: {
+							selector: { type: "string" },
+							evidence: { type: "string" },
+							output: { type: "string" },
+						},
+						required: ["selector", "evidence"],
+						additionalProperties: false,
+					},
+				},
 			},
 			additionalProperties: false,
 		},
 		// Pi settles execute's value with `.then`, so it must be a promise; async also turns a
 		// throw into a rejection.
-		async execute(callId: string, args: { left_undone?: unknown; outside_work?: unknown }, _signal: unknown, _update: unknown, ctx: { cwd: string; sessionManager: { getSessionId?(): string; getSessionFile(): string | undefined; getBranch(): { type: string; message?: { role: string; toolCallId?: string } }[] } }) {
+		async execute(callId: string, args: { left_undone?: unknown; outside_work?: unknown; flake_claims?: unknown }, _signal: unknown, _update: unknown, ctx: { cwd: string; sessionManager: { getSessionId?(): string; getSessionFile(): string | undefined; getBranch(): { type: string; message?: { role: string; toolCallId?: string } }[] } }) {
 			const { YOLO_DURABLE_DIR, TILLR_GOAL_BASE } = process.env;
 			if (!YOLO_DURABLE_DIR || !TILLR_GOAL_BASE) throw new Error("The run's scratch or base is not staged.");
 			const sessionId = typeof ctx.sessionManager.getSessionId === "function" ? ctx.sessionManager.getSessionId() : "";
 			return executeLand(callId, ctx.cwd, YOLO_DURABLE_DIR, TILLR_GOAL_BASE, () => queryOwedWakes(since, "offering", sessionId),
 				(id) => ctx.sessionManager.getBranch().some((entry) =>
-					entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolCallId === id), ctx.sessionManager.getSessionFile() ?? "", args?.left_undone, args?.outside_work);
+					entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolCallId === id), ctx.sessionManager.getSessionFile() ?? "", args?.left_undone, args?.outside_work, args?.flake_claims);
 		},
 	});
 }

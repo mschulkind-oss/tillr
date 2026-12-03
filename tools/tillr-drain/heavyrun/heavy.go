@@ -17,6 +17,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/internal/flakequarantine"
 	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/store"
@@ -39,7 +40,14 @@ type HeavyRunner struct {
 	Lock   *LoopLock
 	Judge  func(context.Context, string, string) ([]HeavyCheck, error)
 	Fix    func(context.Context, string, []HeavyCheck) error
-	Report func(HeavyRun)
+	Revert func(ctx context.Context, tip, landing string, checks []HeavyCheck, replay HeavyReplay) (RevertOutcome, error)
+	// QuarantineJudge optionally overrides the default diff-vs-test flake judgment.
+	QuarantineJudge func(context.Context, flakequarantine.JudgmentInput) (flakequarantine.JudgmentResult, error)
+	// OnQuarantine is called when post-gate judgment quarantines or rejects a flake.
+	OnQuarantine        func(context.Context, flakequarantine.JudgmentResult)
+	PerRunQuarantineCap int
+	GlobalQuarantineCap int
+	Report              func(HeavyRun)
 	// Progress receives one line as each step of a run ends: each check's verdict on the
 	// tip, the start of a culprit search, and each replay it makes with its outcome or the
 	// reason it gave no verdict. Report fires once, when the whole run ends; Progress is
@@ -328,7 +336,6 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 		}
 		activeStop = stopRunning
 		attemptCtx, storeProgress := r.StartStoreProgress(ctx, tip)
-		attemptCtx = WithHeavyDisabling(attemptCtx)
 		attemptCtx = context.WithValue(attemptCtx, HeavyProgressKey{}, progress)
 		attemptCtx = context.WithValue(attemptCtx, WatermarkStateKey{}, wmState)
 		supersede := newHeavySupersedeState(ctx, r, tip, wmState)
@@ -759,45 +766,10 @@ func unlockRegisteredWorktreeDefault(ctx context.Context, repo, common, work str
 }
 
 func (r HeavyRunner) judgeTip(ctx context.Context, run HeavyRun) (HeavyRun, error) {
-	var earlyMu sync.Mutex
-	earlyFixed := map[string]bool{}
-	var earlyFixErr error
 	err := r.inTree(ctx, run.TipSHA, func(dir string) error {
 		storeProgress, _ := ctx.Value(heavyStoreProgressKey{}).(*heavyStoreProgress)
 		wholeBefore := storeProgress.WholeStepCount()
-		judgeCtx := ctx
-		if r.Fix != nil {
-			prevEnded, _ := ctx.Value(HeavyCheckEndedKey{}).(func(HeavyCheck))
-			judgeCtx = context.WithValue(ctx, HeavyCheckEndedKey{}, func(check HeavyCheck) {
-				if prevEnded != nil {
-					prevEnded(check)
-				}
-				if check.CheckID == "" {
-					return
-				}
-				if ClassifyCheck(checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome != checkresult.Fail {
-					return
-				}
-				earlyMu.Lock()
-				already := earlyFixed[check.CheckID]
-				if !already {
-					earlyFixed[check.CheckID] = true
-				}
-				earlyMu.Unlock()
-				if already {
-					return
-				}
-				if fixErr := r.Fix(ctx, run.TipSHA, []HeavyCheck{check}); fixErr != nil {
-					earlyMu.Lock()
-					if earlyFixErr == nil {
-						earlyFixErr = fixErr
-					}
-					delete(earlyFixed, check.CheckID)
-					earlyMu.Unlock()
-				}
-			})
-		}
-		checks, err := r.Judge(judgeCtx, dir, "")
+		checks, err := r.Judge(ctx, dir, "")
 		if stopSupersede, _ := ctx.Value(stopSupersedeKey{}).(func()); stopSupersede != nil {
 			stopSupersede()
 		}
@@ -875,43 +847,8 @@ func (r HeavyRunner) judgeTip(ctx context.Context, run HeavyRun) (HeavyRun, erro
 	if err != nil {
 		return run, err
 	}
-	// A red check is filed against the tip: the proof does not bisect for a culprit or
-	// revert a landing. Whether to do either is the mechanic's call (reference
-	// docs/reference/trunk-proof-per-test-flaky-judgment.md, Section 2.1).
-	byLanding := map[string][]HeavyCheck{}
-	order := []string{}
-	earlyMu.Lock()
-	for i := range run.Checks {
-		check := &run.Checks[i]
-		if earlyFixed[check.CheckID] {
-			continue
-		}
-		if classifyCheckCtx(ctx, checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome != checkresult.Fail {
-			continue
-		}
-		if len(byLanding[run.TipSHA]) == 0 {
-			order = append(order, run.TipSHA)
-		}
-		byLanding[run.TipSHA] = append(byLanding[run.TipSHA], *check)
-	}
-	fixErr := earlyFixErr
-	earlyMu.Unlock()
-	if r.Fix != nil {
-		if len(order) > 0 {
-			order, err = r.RetainRedRepairs(ctx, &run, order, byLanding)
-			if err != nil {
-				return run, err
-			}
-			order = coalesceChecksByFailure(order, byLanding)
-			for _, sha := range order {
-				if err := r.Fix(ctx, sha, byLanding[sha]); err != nil {
-					return run, err
-				}
-			}
-		}
-		if fixErr != nil {
-			return run, fixErr
-		}
+	if err := r.settleHeavyRedChecks(ctx, &run); err != nil {
+		return run, err
 	}
 	return run, nil
 }

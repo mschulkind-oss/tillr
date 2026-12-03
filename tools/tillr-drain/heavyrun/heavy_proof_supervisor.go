@@ -3,6 +3,7 @@ package heavyrun
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -403,6 +404,34 @@ func SuperviseHeavyProof(args []string, cb HeavyProofCallbacks) int {
 			_ = PublishHeavyJSON(spec.Dir, HeavyEarlyFixFile, earlyFixes)
 			fixMu.Unlock()
 			return nil
+		},
+		Revert: func(rctx context.Context, tip, landing string, checks []HeavyCheck, _ HeavyReplay) (RevertOutcome, error) {
+			reqID := fmt.Sprintf("rev-%s-%d", ShortSHA(landing), time.Now().UnixNano())
+			req := HeavyEarlyRequest{
+				RequestID:   reqID,
+				TipSHA:      tip,
+				LandingSHA:  landing,
+				Checks:      append([]HeavyCheck(nil), checks...),
+				CreatedAtMS: time.Now().UnixMilli(),
+			}
+			if err := PublishHeavyJSON(spec.Dir, HeavyEarlyRequestFile, req); err != nil {
+				return RevertOutcome{}, err
+			}
+			ticker := time.NewTicker(50 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				if ans, ok := ReadHeavyEarlyAnswer(spec.Dir); ok && ans.RequestID == reqID {
+					if ans.Error != "" {
+						return ans.Outcome, errors.New(ans.Error)
+					}
+					return ans.Outcome, nil
+				}
+				select {
+				case <-rctx.Done():
+					return RevertOutcome{}, rctx.Err()
+				case <-ticker.C:
+				}
+			}
 		},
 	}
 	attempt, runErr := runner.RunAttempt(ctx, spec.RequestedTip)

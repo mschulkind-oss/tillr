@@ -138,14 +138,15 @@ printf '{"kind":"gate.verdict","payload":{"checks":[{"check_id":"%s","result":"p
 	if err != nil {
 		t.Fatal(err)
 	}
-	var found []heavy.DisabledTest
+	if _, err := os.Stat(asked); err == nil {
+		t.Fatal("the trunk proof must not ask the gate to unconditionally disable failed tests")
+	}
 	for _, run := range out.Runs {
 		for _, c := range run.Checks {
-			found = append(found, c.Disabled...)
+			if len(c.Disabled) != 0 {
+				t.Fatalf("the proof should not carry unconditionally disabled tests: %+v", out.Runs)
+			}
 		}
-	}
-	if len(found) != 1 || found[0].Selector != "go-test:tools/m:example.com/m:TestFlaky" || found[0].FirstLine != "boom" || found[0].Output != "long" {
-		t.Fatalf("the proof should carry the gate's disabled test onto its check: %+v", out.Runs)
 	}
 }
 
@@ -241,9 +242,8 @@ func TestARedProofCheckRepairedAtTheTipFilesNoFixer(t *testing.T) {
 	}
 }
 
-// Under D-TFS1, tests in the same package with distinct failure signatures file
-// separate scoped repair jobs (fixer-main-<sha12>-<scope6>), each naming its selector,
-// first line, output slice, and landings since the last proof that passed.
+// Under the 2026-12-03 ruling, quarantined tests in the same proof deduplicate into
+// one repair job (fixer-main-<sha12>), eliminating N-way per-test fixer fanouts.
 func TestTheProofFilesOneRepairJobForEveryTestItDisabled(t *testing.T) {
 	const a, b = "go-test:tools/m:example.com/m:TestA", "go-test:tools/m:example.com/m:TestB/sub"
 	judge := func(context.Context, string, string) ([]HeavyCheck, error) {
@@ -263,43 +263,25 @@ func TestTheProofFilesOneRepairJobForEveryTestItDisabled(t *testing.T) {
 	h.proof()
 
 	jobs := h.fixers()
-	if len(jobs) != 2 {
-		t.Fatalf("distinct failure signatures should file two scoped jobs: %v", jobs)
+	wantID := TrunkFixerID(proved)
+	if len(jobs) != 1 || jobs[0] != wantID {
+		t.Fatalf("quarantined tests should deduplicate into one job %q: got %v", wantID, jobs)
 	}
-	prefix := TrunkFixerID(proved) + "-"
-	var textA, textB string
-	for _, jobID := range jobs {
-		if !strings.HasPrefix(jobID, prefix) || len(jobID) != len(prefix)+6 {
-			t.Fatalf("scoped job ID = %q, want %s<scope6>", jobID, prefix)
-		}
-		text := h.fixerText(jobID)
-		if strings.Contains(text, "Disabled test: "+a) {
-			textA = text
-		}
-		if strings.Contains(text, "Disabled test: "+b) {
-			textB = text
-		}
-		if got := h.query(`SELECT rank||'/'||seat FROM items WHERE item_id=?`, jobID); len(got) != 1 || got[0] != TrunkFixerRank+"/"+TrunkFixerSeat {
-			t.Fatalf("the job dispatches ahead of other work on the fixer seat: %v", got)
-		}
-	}
-	if textA == "" || textB == "" {
-		t.Fatalf("expected one job for %s and one for %s; got %v", a, b, jobs)
+	text := h.fixerText(wantID)
+	if got := h.query(`SELECT rank||'/'||seat FROM items WHERE item_id=?`, wantID); len(got) != 1 || got[0] != TrunkFixerRank+"/"+TrunkFixerSeat {
+		t.Fatalf("the job dispatches ahead of other work on the fixer seat: %v", got)
 	}
 	for _, want := range []string{
 		"disabled these failed tests", "passed in the proof of " + green[:7],
 		"Landing: " + proved[:7] + " feat: item-c", "Landing: ", " feat: item-b",
-		"Disabled test: " + a, "First line: a_test.go:1: broke", "more of a",
+		"Disabled test: " + a, "Disabled test: " + b, "First line: a_test.go:1: broke", "more of a",
 	} {
-		if !strings.Contains(textA, want) {
-			t.Fatalf("job A text lacks %q:\n%s", want, textA)
+		if !strings.Contains(text, want) {
+			t.Fatalf("job text lacks %q:\n%s", want, text)
 		}
 	}
-	if strings.Contains(textA, "Disabled test: "+b) || strings.Contains(textB, "Disabled test: "+a) {
-		t.Fatalf("distinct signatures bundled together:\nA:\n%s\nB:\n%s", textA, textB)
-	}
-	if strings.Contains(textA, "feat: item-a") {
-		t.Fatalf("a landing at or before the last pass is not a suspect:\n%s", textA)
+	if strings.Contains(text, "feat: item-a") {
+		t.Fatalf("a landing at or before the last pass is not a suspect:\n%s", text)
 	}
 }
 
@@ -360,8 +342,8 @@ func TestAFailureThatRepeatsExtendsTheOpenJob(t *testing.T) {
 	}
 }
 
-// Under D-TFS1, a red unpinnable check and a disabled test in the same proof never
-// bundle into one job: each gets its own scoped fixer.
+// A red unpinnable check and a quarantined test in the same proof deduplicate into
+// one job for the culprit commit (fixer-main-<sha12>).
 func TestAnUnpinnableFailureAndADisabledTestShareOneJob(t *testing.T) {
 	const sel = "go-test:tools/m:example.com/m:TestFlaky"
 	judge := func(_ context.Context, _, only string) ([]HeavyCheck, error) {
@@ -377,24 +359,9 @@ func TestAnUnpinnableFailureAndADisabledTestShareOneJob(t *testing.T) {
 	h.proof()
 
 	jobs := h.fixers()
-	if len(jobs) != 2 {
-		t.Fatalf("expected separate jobs for disabled test and red check, got %v", jobs)
-	}
-	var hasDisabled, hasBuild bool
-	for _, jobID := range jobs {
-		if !strings.HasPrefix(jobID, TrunkFixerID(proved)) {
-			t.Fatalf("unexpected job ID %q", jobID)
-		}
-		text := h.fixerText(jobID)
-		if strings.Contains(text, "Disabled test: "+sel) && !strings.Contains(text, "(red: build)") {
-			hasDisabled = true
-		}
-		if strings.Contains(text, "(red: build)") && !strings.Contains(text, "Disabled test: "+sel) {
-			hasBuild = true
-		}
-	}
-	if !hasDisabled || !hasBuild {
-		t.Fatalf("expected one job for %s and one for build; got %v", sel, jobs)
+	wantID := TrunkFixerID(proved)
+	if len(jobs) != 1 || jobs[0] != wantID {
+		t.Fatalf("expected one deduplicated job %q, got %v", wantID, jobs)
 	}
 }
 
