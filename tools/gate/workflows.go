@@ -266,6 +266,12 @@ func hashWorkflowToolSources(toolName string, moduleDirs []string, env []string)
 }
 
 func ensureWorkflowToolBinary(toolName, moduleDir string, env []string, tmpFallbackDir string) (string, error) {
+	return ensureWorkflowToolPackage(toolName, moduleDir, ".", env, tmpFallbackDir)
+}
+
+// ensureWorkflowToolPackage builds pkg (a package path relative to moduleDir) into the
+// digest-keyed cache. A narrow pkg links fewer packages, so a cold build costs less.
+func ensureWorkflowToolPackage(toolName, moduleDir, pkg string, env []string, tmpFallbackDir string) (string, error) {
 	moduleDirs, err := collectWorkflowModuleDirs(moduleDir)
 	if err != nil {
 		return "", err
@@ -283,7 +289,7 @@ func ensureWorkflowToolBinary(toolName, moduleDir string, env []string, tmpFallb
 				if tmpErr == nil {
 					tmpPath := tmpFile.Name()
 					_ = tmpFile.Close()
-					build := exec.Command("go", "build", "-ldflags=-s -w", "-o", tmpPath, ".")
+					build := exec.Command("go", "build", "-ldflags=-s -w", "-o", tmpPath, pkg)
 					build.Dir = moduleDirs[0]
 					build.Env = env
 					build.Stdout = os.Stdout
@@ -303,7 +309,7 @@ func ensureWorkflowToolBinary(toolName, moduleDir string, env []string, tmpFallb
 	}
 
 	outBin := filepath.Join(tmpFallbackDir, toolName)
-	build := exec.Command("go", "build", "-ldflags=-s -w", "-o", outBin, ".")
+	build := exec.Command("go", "build", "-ldflags=-s -w", "-o", outBin, pkg)
 	build.Dir = moduleDirs[0]
 	build.Env = env
 	build.Stdout = os.Stdout
@@ -391,7 +397,7 @@ func cmdWorkflows(args []string) int {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			drainBin, drainBuildErr = ensureWorkflowToolBinary("tillr-drain", drainModule, env, tmp)
+			drainBin, drainBuildErr = ensureWorkflowToolPackage("tillr-workflow-check", drainModule, "./cmd/workflow-check", env, tmp)
 		}()
 	}
 	if runWatchLint {
@@ -408,7 +414,7 @@ func cmdWorkflows(args []string) int {
 			fmt.Fprintf(os.Stderr, "workflows: build tillr-drain: %v\n", drainBuildErr)
 			return 1
 		}
-		cmd := exec.Command(drainBin, "workflow", "check", workflowsDir)
+		cmd := exec.Command(drainBin, root, workflowsDir)
 		cmd.Dir = root
 		cmd.Env = env
 		cmd.Stdout = os.Stdout

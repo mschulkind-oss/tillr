@@ -22,12 +22,16 @@ func warmWorkflowToolBinaries(root string) {
 		}
 		defer os.RemoveAll(tmp)
 		var wg sync.WaitGroup
-		for _, name := range []string{"tillr-drain", "tillr-watch"} {
+		for _, tool := range [][2]string{{"tillr-workflow-check", "tillr-drain"}, {"tillr-watch", "tillr-watch"}} {
 			wg.Add(1)
-			go func(tool string) {
+			go func(name, module string) {
 				defer wg.Done()
-				_, _ = ensureWorkflowToolBinary(tool, resolveToolModule(root, tool), env, tmp)
-			}(name)
+				pkg := "."
+				if name == "tillr-workflow-check" {
+					pkg = "./cmd/workflow-check"
+				}
+				_, _ = ensureWorkflowToolPackage(name, resolveToolModule(root, module), pkg, env, tmp)
+			}(tool[0], tool[1])
 		}
 		wg.Wait()
 	})
