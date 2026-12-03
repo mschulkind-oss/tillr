@@ -14,7 +14,7 @@ vantage:
 # A red trunk proof is repaired even while newer landings keep touching the failing check's inputs — build plan
 
 **Design:** [`trunk-repair-on-moving-trunk.md`](./trunk-repair-on-moving-trunk.md)
-**Design stamped at:** `86fd9c899b851b0d9da3df55805e426d3a8c0388`
+**Design stamped at:** `6d2ab6b86240ad92c48ee590fc12015e595523f8`
 
 Companion build plan for [A red trunk proof is repaired even while newer landings keep touching the failing check's inputs](./trunk-repair-on-moving-trunk.md) ([Section 2](./trunk-repair-on-moving-trunk.md#2-mechanism-settled-under-recorded-rulings-d-trm1d-trm3) and [Section 3](./trunk-repair-on-moving-trunk.md#3-pre-merge-check-on-a-red-trunk-and-how-held-candidates-get-unheld)). Every task boundary, item identifier, seat, dependency edge, verification command, and acceptance criterion here is a designer decision (`[designer]`), never an owner ruling, and the owner may overturn any of them. Task `s1` ([`D-TRM1`](./trunk-repair-on-moving-trunk.md#D-TRM1), [`D-TRM2`](./trunk-repair-on-moving-trunk.md#D-TRM2)) landed in `6ae3f7be`; Task `s2` ([`D-TRM3`](./trunk-repair-on-moving-trunk.md#D-TRM3)) and Task `s3` (released by the owner's `2026-11-30` Option **B** ruling on [`OQ-TRM1`](./trunk-repair-on-moving-trunk.md#OQ-TRM1), plus [`D-TRM4`](./trunk-repair-on-moving-trunk.md#D-TRM4)) wait on no open question.
 
