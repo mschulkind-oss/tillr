@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/pathclaims"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -351,5 +352,84 @@ func TestWaitingCandidateJudgesAlongsideActiveOverlappingWriter(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSplitPartStaticClaimsAndClassifySkip(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "tools/tillr-item/item"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	partID := "item-part-1"
+	parentID := "item-parent-1"
+
+	exactPart := itemRow{ItemID: partID, Seat: "build"}
+	p := &planner{
+		root: root,
+		tick: Pass{ClassifyUnanchored: true},
+		items: []itemRow{
+			{ItemID: parentID, Delivery: deliveryDecision{Kind: "repo"}},
+			exactPart,
+		},
+		splitParts: map[string]item.SplitPartMembership{
+			partID: {
+				ParentID: parentID,
+				Label:    "p1",
+				Part: item.SplitPart{
+					Paths:       []string{"tools/tillr-item/item/split.go"},
+					SharedFiles: []string{"docs/x.md"},
+				},
+			},
+		},
+	}
+
+	got := p.staticClaims(exactPart, Decision{})
+	want := []string{
+		"tools/tillr-item/item/split.go",
+		"yolo-packs/tillr/files/local/share/tillr/tillr-item/item/split.go",
+		"docs/x.md",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("staticClaims = %v, want %v", got, want)
+	}
+	if p.unanchored(exactPart) {
+		t.Fatal("exact-file split part must not be unanchored")
+	}
+	if !p.splitPartSkipClassify(exactPart, nil) {
+		t.Fatal("expected classify skip when known == nil")
+	}
+	if !p.splitPartSkipClassify(exactPart, map[string]bool{"pi": true}) {
+		t.Fatal("expected classify skip when parent recorded delivery.Kind == repo")
+	}
+
+	// Non-repo parent delivery must not skip classify when fork catalog is present.
+	p.items[0].Delivery = deliveryDecision{Kind: "both", Fork: "pi"}
+	if p.splitPartSkipClassify(exactPart, map[string]bool{"pi": true}) {
+		t.Fatal("expected no classify skip when parent delivery is not repo")
+	}
+	p.items[0].Delivery = deliveryDecision{Kind: "repo"}
+
+	// Directory, glob, .., or empty paths fall back to unanchored classify.
+	for name, paths := range map[string][]string{
+		"empty":     nil,
+		"directory": {"tools/tillr-item/item"},
+		"slash":     {"tools/tillr-item/"},
+		"glob":      {"tools/tillr-item/*.go"},
+		"traversal": {"../outside.go"},
+	} {
+		p.splitParts[partID] = item.SplitPartMembership{
+			ParentID: parentID,
+			Label:    "p1",
+			Part:     item.SplitPart{Paths: paths},
+		}
+		if claims := p.staticClaims(exactPart, Decision{}); len(claims) != 0 {
+			t.Errorf("%s: staticClaims = %v, want empty", name, claims)
+		}
+		if !p.unanchored(exactPart) {
+			t.Errorf("%s: expected unanchored == true", name)
+		}
+		if p.splitPartSkipClassify(exactPart, map[string]bool{"pi": true}) {
+			t.Errorf("%s: expected no classify skip", name)
+		}
 	}
 }

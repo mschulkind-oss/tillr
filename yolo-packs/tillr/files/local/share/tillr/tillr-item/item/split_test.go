@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-item/requestmeta"
 	"github.com/mschulkind-oss/tillr/store"
 	_ "modernc.org/sqlite"
 )
@@ -729,5 +730,111 @@ func TestMarkSplitCallAmended(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestFileAndExtendSplitPartWorkflowAndSeat(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
+
+	for _, tc := range []struct {
+		parentSeat string
+		wantSeat   string
+	}{
+		{"build", "build"},
+		{"plan", "build"},
+		{"design", "design"},
+		{"docs", "docs"},
+	} {
+		t.Run(tc.parentSeat, func(t *testing.T) {
+			s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+
+			var parentID string
+			var ids map[string]string
+			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+				env, err := FileRequest(ctx, tx, RequestFiling{
+					Words:       []byte("Parent words"),
+					Title:       "Parent",
+					Criteria:    []string{"Parent works."},
+					Seat:        tc.parentSeat,
+					Workflow:    SingleWorkerWorkflow,
+					Destination: Destination{To: "last"},
+					At:          now,
+					By:          "owner",
+					Via:         "test",
+				})
+				if err != nil {
+					return err
+				}
+				parentID = env.ID
+				ids, err = FileSplit(ctx, tx, parentID, SplitStatement{
+					Parts: []SplitPart{
+						{
+							Label:    "p1",
+							Title:    "Part 1",
+							Share:    "Do part 1",
+							Required: boolPtr(true),
+						},
+						{
+							Label:    "p1b",
+							Title:    "Part 1b",
+							Share:    "Do part 1b",
+							Required: boolPtr(false),
+						},
+					},
+					Coverage: map[string][]SplitCoverage{
+						"c5": {{Part: "p1"}},
+					},
+				}, now.Add(time.Second))
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			extIDs := map[string]string{}
+			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+				var err error
+				extIDs, err = ExtendSplit(ctx, tx, parentID, SplitExtension{
+					Parts: []SplitPart{{
+						Label:    "p2",
+						Title:    "Part 2",
+						Share:    "Do part 2",
+						Required: boolPtr(true),
+					}},
+				}, now.Add(2*time.Second))
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := s.ReadTx(ctx, func(r *store.Reader) error {
+				for _, partID := range []string{ids["p1"], ids["p1b"], extIDs["p2"]} {
+					p, _, err := readStoredItem(r, partID)
+					if err != nil {
+						return err
+					}
+					if p.Workflow != SingleWorkerWorkflow {
+						t.Errorf("%s Workflow = %q, want %q", partID, p.Workflow, SingleWorkerWorkflow)
+					}
+					if p.Seat != tc.wantSeat {
+						t.Errorf("%s Seat = %q, want %q", partID, p.Seat, tc.wantSeat)
+					}
+					explicit, err := requestmeta.SeatExplicit(r, partID)
+					if err != nil {
+						return err
+					}
+					if !explicit {
+						t.Errorf("%s SeatExplicit = false, want true", partID)
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

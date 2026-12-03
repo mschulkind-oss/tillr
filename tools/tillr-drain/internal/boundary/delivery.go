@@ -133,7 +133,7 @@ func PlanDelivery(
 	isGeneratedRepair func(string) bool,
 	singleWorkerWorkflow string,
 	evaluatorSlot func(*workflow.Workflow) string,
-	unanchored, seatExplicit bool,
+	unanchored, seatExplicit, skipClassify bool,
 ) *workflow.Workflow {
 	// Without a fork catalog only an unanchored request classifies, and only as "repo":
 	// the classifier's write_paths are the item's claim, since no static path names one.
@@ -141,6 +141,9 @@ func PlanDelivery(
 		return w
 	}
 	if w == nil && selected == singleWorkerWorkflow && delivery.Kind == "" {
+		if skipClassify {
+			return w
+		}
 		return &workflow.Workflow{Name: "single-worker", Version: 1, Stages: []workflow.WorkflowStage{
 			{ID: "classify", Kind: "agent", Access: "read_only", Seat: deliverySeat, Prompt: DeliveryPromptFor(known), Outputs: map[string]string{DeliveryOutput: "json"}},
 			{ID: "work", Kind: "agent", Access: "write", Seat: seat},

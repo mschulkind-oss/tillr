@@ -5,6 +5,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
 )
 
 // mdFile answers the cleaned repository-relative Markdown file a reference names
@@ -96,4 +98,20 @@ func Union(a, b []string) []string {
 		out = addUnique(out, p)
 	}
 	return out
+}
+
+// SplitPartPaths returns the exact-file static claims (Source 3) for a split part's
+// Paths union SharedFiles, expanded via ClaimCompanionPaths. When the union is empty
+// or any entry fails NormalizeWritePaths (directory, glob, .., or outside root), it
+// returns nil so the part falls back to classify.
+func SplitPartPaths(root string, paths, sharedFiles []string) []string {
+	raw := Union(paths, sharedFiles)
+	if len(raw) == 0 {
+		return nil
+	}
+	normalized, err := boundary.NormalizeWritePaths(root, raw)
+	if err != nil || len(normalized) == 0 {
+		return nil
+	}
+	return boundary.ClaimCompanionPaths(normalized)
 }

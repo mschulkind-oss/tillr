@@ -1815,7 +1815,7 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 					seatExplicit, _ = requestmeta.SeatExplicit(r, item.ItemID)
 					return nil
 				})
-				w = planDelivery(w, selected, item, known, p.unanchored(item), seatExplicit)
+				w = planDelivery(w, selected, item, known, p.unanchored(item), seatExplicit, p.splitPartSkipClassify(item, known))
 			}
 			if loadErr == nil && workflowHasPlanStage(w) {
 				p.workflowHasPlan[item.ItemID] = true
@@ -3415,15 +3415,52 @@ func (p *planner) staticClaims(it itemRow, d Decision) []string {
 		c := d.BlockConflict
 		return pathclaims.ConflictDocPaths(p.root, c.BodyRef, it.DesignDoc, docsDocumentPattern.FindAllString(c.Text, -1))
 	}
+	var splitPaths []string
+	if strings.HasPrefix(it.ItemID, "item-part-") {
+		if mem, ok := p.splitParts[it.ItemID]; ok {
+			splitPaths = pathclaims.SplitPartPaths(p.root, mem.Part.Paths, mem.Part.SharedFiles)
+		}
+	}
 	seat := it.Seat
 	if d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) {
 		seat = d.Workflow.Stages[d.NodeIndex].Seat
 	}
 	mirrored := strings.HasPrefix(it.ItemID, "item-design-")
-	return pathclaims.StaticDocPaths(pathclaims.StaticDoc{
+	return pathclaims.Union(splitPaths, pathclaims.StaticDocPaths(pathclaims.StaticDoc{
 		Seat: seat, DocumentIntake: mirrored || item.IsCommentItem(it.ItemID), MirroredDesign: mirrored,
 		DesignDoc: it.DesignDoc, BodyRef: it.BodyRef, Allowed: it.Allowed,
+	}))
+}
+
+func (p *planner) splitPartSkipClassify(it itemRow, known map[string]bool) bool {
+	if !strings.HasPrefix(it.ItemID, "item-part-") {
+		return false
+	}
+	mem, ok := p.splitParts[it.ItemID]
+	if !ok || len(pathclaims.SplitPartPaths(p.root, mem.Part.Paths, mem.Part.SharedFiles)) == 0 {
+		return false
+	}
+	if known == nil {
+		return true
+	}
+	return p.parentRepoDelivery(mem.ParentID)
+}
+
+func (p *planner) parentRepoDelivery(parentID string) bool {
+	for _, row := range p.items {
+		if row.ItemID == parentID {
+			return row.Delivery.Kind == "repo"
+		}
+	}
+	var kind string
+	_ = p.withReader(func(r *store.Reader) error {
+		d, err := readDelivery(r, parentID)
+		if err == nil {
+			kind = d.Kind
+		}
+		return nil
 	})
+	return kind == "repo"
 }
 
 // declaredClaims is Source 4 for one dispatch: the exact files the delivery classifier

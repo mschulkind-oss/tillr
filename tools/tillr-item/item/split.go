@@ -744,6 +744,7 @@ func FileSplit(ctx context.Context, tx *store.Tx, parent string, statement Split
 	if err := checkSplitCoverage(parent, p.Criteria, statement.Coverage, ids, requiredParts); err != nil {
 		return nil, err
 	}
+	partSeat := splitPartSeat(p.Seat)
 	required := []string{}
 	for _, part := range order {
 		if *part.Required {
@@ -752,7 +753,7 @@ func FileSplit(ctx context.Context, tx *store.Tx, parent string, statement Split
 		// Parts cannot bypass dependencies that were already on the parent.
 		blockedBy := slices.Clone(p.BlockedBy)
 		blockedBy = append(blockedBy, p.After...)
-		f := RequestFiling{Words: splitPartWords(words, part), Title: part.Title, Criteria: part.Criteria,
+		f := RequestFiling{Words: splitPartWords(words, part), Title: part.Title, Seat: partSeat, SeatExplicit: true, Workflow: SingleWorkerWorkflow, Criteria: part.Criteria,
 			Ordinary: !p.Express, BlockedBy: blockedBy, Destination: Destination{Before: parent},
 			IntakeSource: IntakeSourceSplit, At: at, By: "design", Via: "split"}
 		for _, label := range part.Follows {
@@ -1054,6 +1055,7 @@ func ExtendSplit(ctx context.Context, tx *store.Tx, parent string, ext SplitExte
 		}
 	}
 
+	partSeat := splitPartSeat(p.Seat)
 	allRequired := []string{}
 	for _, part := range order {
 		if *part.Required && len(part.ReplacedBy) == 0 {
@@ -1065,6 +1067,9 @@ func ExtendSplit(ctx context.Context, tx *store.Tx, parent string, ext SplitExte
 		f := RequestFiling{
 			Words:        splitPartWords(words, part),
 			Title:        part.Title,
+			Seat:         partSeat,
+			SeatExplicit: true,
+			Workflow:     SingleWorkerWorkflow,
 			Criteria:     part.Criteria,
 			Ordinary:     !p.Express,
 			Destination:  Destination{Before: parent},
@@ -1137,6 +1142,15 @@ func ExtendSplit(ctx context.Context, tx *store.Tx, parent string, ext SplitExte
 		return nil, err
 	}
 	return newIDs, nil
+}
+
+func splitPartSeat(parentSeat string) string {
+	switch parentSeat {
+	case "design", "docs":
+		return parentSeat
+	default:
+		return "build"
+	}
 }
 
 // SplitRequiredParts reads the filed requirements, not a mutable queue edge.

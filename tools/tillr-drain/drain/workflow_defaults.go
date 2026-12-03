@@ -104,6 +104,9 @@ func selectWorkflowFromStored(stored storedWorkflowSelection, root string, row i
 		}
 		return &w, selected, source, nil
 	}
+	if strings.HasPrefix(row.ItemID, "item-part-") {
+		return nil, singleWorkerWorkflow, "split-part", nil
+	}
 	selected, source = row.Workflow, "block"
 	if selected == "" {
 		selected, source = defaults[row.Seat], "default"

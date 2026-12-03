@@ -226,3 +226,29 @@ func TestSeatWorkflowNoDefault(t *testing.T) {
 		t.Fatalf("legacy runs: %+v", steps.runs)
 	}
 }
+
+func TestSplitPartWorkflowShortCircuitAndPreservation(t *testing.T) {
+	defaults := map[string]string{"build": "planned-build@v1"}
+	row := itemRow{
+		ItemID:   "item-part-abc",
+		Seat:     "build",
+		Workflow: "planned-build@v1",
+	}
+
+	// Unstarted split part with no workflow_selections row short-circuits to single-worker@v1.
+	w, selected, source, err := selectWorkflowFromStored(storedWorkflowSelection{}, t.TempDir(), row, defaults, nil)
+	if err != nil || w != nil || selected != singleWorkerWorkflow || source != "split-part" {
+		t.Fatalf("unstarted split part = (%v, %q, %q, %v), want (nil, %q, %q, nil)", w, selected, source, err, singleWorkerWorkflow, "split-part")
+	}
+
+	// In-flight split part with a recorded workflow_selections row preserves its graph.
+	recordedGraph := `{"name":"planned-build","version":1,"stages":[{"id":"plan","kind":"agent","access":"read_only","seat":"plan"},{"id":"work","kind":"agent","access":"write","seat":"build"}],"edges":[{"from":"plan","to":"work"}]}`
+	w, selected, source, err = selectWorkflowFromStored(storedWorkflowSelection{
+		selected: "planned-build@v1",
+		source:   "default",
+		graph:    recordedGraph,
+	}, t.TempDir(), row, defaults, nil)
+	if err != nil || w == nil || len(w.Stages) != 2 || selected != "planned-build@v1" || source != "default" {
+		t.Fatalf("in-flight split part = (%+v, %q, %q, %v), want preserved graph", w, selected, source, err)
+	}
+}
