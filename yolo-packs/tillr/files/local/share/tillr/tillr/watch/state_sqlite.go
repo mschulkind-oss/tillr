@@ -40,6 +40,7 @@ var sqliteStateTables = []string{
 	"alert_item_links",
 	"agent_watches",
 	"alert_escalations",
+	"watch_consumers",
 }
 
 const sqliteStateMetaDDL = `
@@ -92,7 +93,16 @@ CREATE TABLE IF NOT EXISTS delivery_cursors (
 `
 
 const sqliteStateSchema = sqliteStateMetaDDL + sourceCursorsDDL + alertEpisodesDDL + watchEventsDDL +
-	deliveryCursorsDDL + ruleBaselinesDDL + ruleOverridesDDL + watchSilencesDDL + alertItemLinksDDL + agentWatchesDDL + alertEscalationsDDL
+	deliveryCursorsDDL + ruleBaselinesDDL + ruleOverridesDDL + watchSilencesDDL + alertItemLinksDDL + agentWatchesDDL + alertEscalationsDDL + watchConsumersDDL
+
+// watchConsumersDDL holds one last_seq cursor per named subscribe consumer.
+const watchConsumersDDL = `
+CREATE TABLE IF NOT EXISTS watch_consumers (
+ consumer_id TEXT PRIMARY KEY,
+ last_seq INTEGER NOT NULL DEFAULT 0,
+ updated_at INTEGER NOT NULL
+);
+`
 
 // SQLiteState is the standalone watch state: one self-initializing SQLite WAL
 // file named by --state. Reads run on a deferred snapshot connection and writes
@@ -254,6 +264,9 @@ func (s *SQLiteState) initialize(ctx context.Context) error {
 		}
 		if _, err := tx.ExecContext(ctx, alertEscalationsDDL); err != nil {
 			return fmt.Errorf("watch: adding alert_escalations to state %s: %w", s.path, err)
+		}
+		if _, err := tx.ExecContext(ctx, watchConsumersDDL); err != nil {
+			return fmt.Errorf("watch: adding watch_consumers to state %s: %w", s.path, err)
 		}
 		var hasOcc int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('alert_episodes') WHERE name='occurrence_count'`).Scan(&hasOcc); err != nil {

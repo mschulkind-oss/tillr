@@ -175,7 +175,7 @@ const foregroundDeliveryDDL = `CREATE TABLE IF NOT EXISTS foreground_delivery (
 );
 `
 
-const schema = alertEpisodesDDL + foregroundDeliveryDDL + watchSilencesDDL + ruleOverridesDDL + ruleBaselinesDDL + alertItemLinksDDL + alertEscalationsDDL
+const schema = alertEpisodesDDL + foregroundDeliveryDDL + watchSilencesDDL + ruleOverridesDDL + ruleBaselinesDDL + alertItemLinksDDL + alertEscalationsDDL + watchConsumersDDL
 
 // Evaluator derives rule conditions from a single store snapshot per pass.
 // Only the watch episode transitions and their corresponding events are written.

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -517,5 +518,182 @@ func (e Evaluator) MarkReminded(ctx context.Context, alertIDs []string) error {
 			}
 		}
 		return nil
+	})
+}
+
+// ConsumerTransition is one episode transition record emitted by subscribe.
+type ConsumerTransition struct {
+	Seq        int64           `json:"seq"`
+	Kind       string          `json:"kind"`
+	Transition string          `json:"transition"`
+	At         time.Time       `json:"at"`
+	AlertID    string          `json:"alert_id"`
+	RuleID     string          `json:"rule_id"`
+	Subject    string          `json:"subject"`
+	EpisodeNum int64           `json:"episode_num"`
+	State      string          `json:"state"`
+	Severity   string          `json:"severity"`
+	Settlement string          `json:"settlement,omitempty"`
+	Payload    json.RawMessage `json:"payload,omitempty"`
+	Bundle     *Bundle         `json:"bundle,omitempty"`
+}
+
+// ConsumerCursor returns the last_seq cursor stored in watch_consumers for
+// consumerID, or 0 if no cursor is recorded yet.
+func (e Evaluator) ConsumerCursor(ctx context.Context, consumerID string) (int64, error) {
+	if e.watchState() == nil {
+		return 0, fmt.Errorf("watch: ConsumerCursor requires Store or State")
+	}
+	if consumerID == "" {
+		return 0, fmt.Errorf("watch: consumer ID must not be empty")
+	}
+	var lastSeq int64
+	err := e.watchState().ReadState(ctx, func(rd StateReader) error {
+		hasConsumers, err := tableExists(rd, "watch_consumers")
+		if err != nil || !hasConsumers {
+			return err
+		}
+		err = rd.QueryRow(`SELECT COALESCE((SELECT last_seq FROM watch_consumers WHERE consumer_id = ?), 0)`, consumerID).Scan(&lastSeq)
+		return err
+	})
+	return lastSeq, err
+}
+
+// ConsumerTransitions returns episode transitions (watch.alert.*) with seq
+// strictly greater than the named consumer's stored last_seq cursor, in seq
+// order.
+func (e Evaluator) ConsumerTransitions(ctx context.Context, consumerID string) ([]ConsumerTransition, error) {
+	if e.watchState() == nil {
+		return nil, fmt.Errorf("watch: ConsumerTransitions requires Store or State")
+	}
+	if consumerID == "" {
+		return nil, fmt.Errorf("watch: consumer ID must not be empty")
+	}
+	var out []ConsumerTransition
+	err := e.watchState().ReadState(ctx, func(rd StateReader) error {
+		t := noticeTables(rd)
+		hasEvents, err := tableExists(rd, t.Events)
+		if err != nil || !hasEvents {
+			return err
+		}
+		var lastSeq int64
+		hasConsumers, err := tableExists(rd, "watch_consumers")
+		if err != nil {
+			return err
+		}
+		if hasConsumers {
+			if err := rd.QueryRow(`SELECT COALESCE((SELECT last_seq FROM watch_consumers WHERE consumer_id = ?), 0)`, consumerID).Scan(&lastSeq); err != nil {
+				return err
+			}
+		}
+		hasAlerts, err := tableExists(rd, "alert_episodes")
+		if err != nil {
+			return err
+		}
+		if !hasAlerts {
+			rows, err := rd.Query(
+				`SELECT seq, ts, kind, COALESCE(object_id, ''), payload
+				 FROM `+t.Events+`
+				 WHERE seq > ? AND kind LIKE 'watch.alert.%'
+				 ORDER BY seq ASC`,
+				lastSeq,
+			)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var tr ConsumerTransition
+				var tsMs int64
+				var payload []byte
+				if err := rows.Scan(&tr.Seq, &tsMs, &tr.Kind, &tr.AlertID, &payload); err != nil {
+					return err
+				}
+				tr.At = time.UnixMilli(tsMs).UTC()
+				tr.Transition = strings.TrimPrefix(tr.Kind, "watch.alert.")
+				if len(payload) > 0 && json.Valid(payload) {
+					tr.Payload = json.RawMessage(append([]byte(nil), payload...))
+				}
+				out = append(out, tr)
+			}
+			return rows.Err()
+		}
+		hasSettlement, err := alertEpisodesHasColumn(rd, "settlement_state")
+		if err != nil {
+			return err
+		}
+		settlementExpr := "'uninvestigated'"
+		if hasSettlement {
+			settlementExpr = "COALESCE(NULLIF(a.settlement_state, ''), 'uninvestigated')"
+		}
+		rows, err := rd.Query(
+			`SELECT e.seq, e.ts, e.kind, COALESCE(e.object_id, ''), e.payload,
+			        COALESCE(a.rule_id, ''), COALESCE(a.subject_key, ''), COALESCE(a.episode_num, 0),
+			        COALESCE(a.state, ''), COALESCE(a.severity, ''), `+settlementExpr+`, COALESCE(a.bundle_json, '')
+			 FROM `+t.Events+` e
+			 LEFT JOIN alert_episodes a ON a.alert_id = e.object_id
+			 WHERE e.seq > ? AND e.kind LIKE 'watch.alert.%'
+			 ORDER BY e.seq ASC`,
+			lastSeq,
+		)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var tr ConsumerTransition
+			var tsMs int64
+			var payload, bundleRaw []byte
+			if err := rows.Scan(
+				&tr.Seq, &tsMs, &tr.Kind, &tr.AlertID, &payload,
+				&tr.RuleID, &tr.Subject, &tr.EpisodeNum,
+				&tr.State, &tr.Severity, &tr.Settlement, &bundleRaw,
+			); err != nil {
+				return err
+			}
+			tr.At = time.UnixMilli(tsMs).UTC()
+			tr.Transition = strings.TrimPrefix(tr.Kind, "watch.alert.")
+			if len(payload) > 0 && json.Valid(payload) {
+				tr.Payload = json.RawMessage(append([]byte(nil), payload...))
+			}
+			if len(bundleRaw) > 0 {
+				var b Bundle
+				if err := json.Unmarshal(bundleRaw, &b); err != nil {
+					return err
+				}
+				tr.Bundle = &b
+			}
+			out = append(out, tr)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+// AdvanceConsumer persists consumerID's last_seq cursor in watch_consumers.
+func (e Evaluator) AdvanceConsumer(ctx context.Context, consumerID string, seq int64) error {
+	if e.watchState() == nil {
+		return fmt.Errorf("watch: AdvanceConsumer requires Store or State")
+	}
+	if consumerID == "" {
+		return fmt.Errorf("watch: consumer ID must not be empty")
+	}
+	if seq < 0 {
+		return fmt.Errorf("watch: consumer cursor must be nonnegative")
+	}
+	nowMs := e.now().UnixMilli()
+	return e.watchState().WriteState(ctx, func(tx StateWriter) error {
+		_, err := tx.Exec(
+			`INSERT INTO watch_consumers(consumer_id, last_seq, updated_at)
+			 VALUES (?, ?, ?)
+			 ON CONFLICT(consumer_id) DO UPDATE SET
+			     last_seq = MAX(watch_consumers.last_seq, excluded.last_seq),
+			     updated_at = CASE
+			         WHEN excluded.last_seq > watch_consumers.last_seq THEN excluded.updated_at
+			         ELSE watch_consumers.updated_at
+			     END`,
+			consumerID, seq, nowMs,
+		)
+		return err
 	})
 }

@@ -26,6 +26,7 @@ const help = `Usage:
   tillr watch eval --once (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules]
   tillr watch status (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules] [--unsettled] [--recent DUR] [--json]
   tillr watch daemon (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules]
+  tillr watch subscribe (--store PATH | --state PATH) --consumer ID [--once] [--timeout DUR] [--fallback-poll DUR] [--no-notify]
   tillr watch wait (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules] [--owner ID] [--timeout DUR | --follow] [--fallback-poll DUR] [--unsettled-remind-after DUR] [--no-notify] [--seen-through SEQ]
   tillr watch seen (--store PATH | --state PATH) --through SEQ [--owner ID]
   tillr watch ack ID (--store PATH | --state PATH) --by ACTOR [--note TEXT]
@@ -129,6 +130,11 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 		return 0
 	case "add", "list", "edit", "drop":
 		if err := runAgentWatch(ctx, face, args[1:], out); err != nil {
+			return fail(err)
+		}
+		return 0
+	case "subscribe":
+		if err := runSubscribe(ctx, args[1:], out, ticks); err != nil {
 			return fail(err)
 		}
 		return 0
