@@ -74,51 +74,52 @@ func TestTreeCheckAcquittalHoldsOnTheFixerWithoutAConflict(t *testing.T) {
 }
 
 func TestAcquittedTreeItemReturnsOnlyAfterItsFixerLands(t *testing.T) {
-	for _, state := range []string{"landed", "closed", "in-queue"} {
-		for _, check := range []string{"scratch", "unit"} {
-			t.Run(state+"/"+check, func(t *testing.T) {
-				f := newLoopFixture(t, stub(t, "adapter", committingAdapter)).withSeats()
-				fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
-				base := git(t, f.root, "rev-parse", "main")
-				body := failingTreeGateBody
-				if check == "unit" {
-					body = strings.ReplaceAll(failingGateBody, `"reads":["src/"]`, `"reads":["candidate.txt"]`)
+	// "landed" and "closed" take one release path, so each is paired with one check
+	// kind; the open fixer ("in-queue") keeps both.
+	for _, c := range [][2]string{{"landed", "scratch"}, {"closed", "unit"}, {"in-queue", "scratch"}, {"in-queue", "unit"}} {
+		state, check := c[0], c[1]
+		t.Run(state+"/"+check, func(t *testing.T) {
+			f := newLoopFixture(t, stub(t, "adapter", committingAdapter)).withSeats()
+			fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
+			base := git(t, f.root, "rev-parse", "main")
+			body := failingTreeGateBody
+			if check == "unit" {
+				body = strings.ReplaceAll(failingGateBody, `"reads":["src/"]`, `"reads":["candidate.txt"]`)
+			}
+			steps := &trunkSteps{ProcessSteps: f.steps(t, stub(t, "gate", body), always(t, "land", 0), always(t, "verdict", 0)),
+				replays: map[string]drain.ReplayOutcome{base: {Red: []string{check}, Known: true}}}
+			first, err := runTrunkLoop(t, f, steps, io.Discard)
+			if err != nil || first.TrunkAcquitted != 1 {
+				t.Fatalf("first=%+v err=%v", first, err)
+			}
+			fixer := drain.TrunkFixerID(base)
+			// Model the fixer's disposition without rewriting its frozen criteria.
+			if state == "in-queue" {
+				legacyItemState(t, f.store, fixer, "blocked")
+			} else {
+				legacyItemState(t, f.store, fixer, state)
+			}
+			git(t, f.root, "commit", "--allow-empty", "-m", "repaired trunk")
+			steps.ProcessSteps.GateProgram = always(t, "green", 0)
+			second, err := runTrunkLoop(t, f, steps, io.Discard)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if state == "landed" || state == "closed" {
+				if second.Dispatched != 0 || second.Candidates != 1 || second.Landed != 1 {
+					t.Fatalf("second=%+v", second)
 				}
-				steps := &trunkSteps{ProcessSteps: f.steps(t, stub(t, "gate", body), always(t, "land", 0), always(t, "verdict", 0)),
-					replays: map[string]drain.ReplayOutcome{base: {Red: []string{check}, Known: true}}}
-				first, err := runTrunkLoop(t, f, steps, io.Discard)
-				if err != nil || first.TrunkAcquitted != 1 {
-					t.Fatalf("first=%+v err=%v", first, err)
+				if itemStateOf(t, f.store, "item_041") != "landed" {
+					t.Fatal("released item did not land")
 				}
-				fixer := drain.TrunkFixerID(base)
-				// Model the fixer's disposition without rewriting its frozen criteria.
-				if state == "in-queue" {
-					legacyItemState(t, f.store, fixer, "blocked")
-				} else {
-					legacyItemState(t, f.store, fixer, state)
+				calls := strings.Join(lines(t, f.count), "\n")
+				if strings.Contains(calls, "--run run-item_041-a2") {
+					t.Fatalf("release dispatched a new run instead of re-gating the kept candidate: %s", calls)
 				}
-				git(t, f.root, "commit", "--allow-empty", "-m", "repaired trunk")
-				steps.ProcessSteps.GateProgram = always(t, "green", 0)
-				second, err := runTrunkLoop(t, f, steps, io.Discard)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if state == "landed" || state == "closed" {
-					if second.Dispatched != 0 || second.Candidates != 1 || second.Landed != 1 {
-						t.Fatalf("second=%+v", second)
-					}
-					if itemStateOf(t, f.store, "item_041") != "landed" {
-						t.Fatal("released item did not land")
-					}
-					calls := strings.Join(lines(t, f.count), "\n")
-					if strings.Contains(calls, "--run run-item_041-a2") {
-						t.Fatalf("release dispatched a new run instead of re-gating the kept candidate: %s", calls)
-					}
-				} else if second.Dispatched != 0 || itemStateOf(t, f.store, "item_041") != "blocked" {
-					t.Fatalf("open unproved fixer released the item: %+v", second)
-				}
-			})
-		}
+			} else if second.Dispatched != 0 || itemStateOf(t, f.store, "item_041") != "blocked" {
+				t.Fatalf("open unproved fixer released the item: %+v", second)
+			}
+		})
 	}
 }
 

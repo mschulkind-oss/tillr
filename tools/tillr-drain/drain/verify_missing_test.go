@@ -63,9 +63,13 @@ func (s *missingVerifySteps) Run(ctx context.Context, req run.Request) (run.Reco
 
 func TestVerifyMissingVerdictReturnsToVerify(t *testing.T) {
 	shareFixtureGitIdentity(t)
-	for _, preflight := range []bool{false, true} {
-		for _, expanded := range []bool{false, true} {
-			for _, cold := range []bool{false, true} {
+	// The three axes are independent switches, so an orthogonal cover of four cases pairs
+	// every value of each axis with every value of the others; the full cube repeated each
+	// pairing and cost twice the CPU.
+	for _, c := range [][3]bool{{false, false, false}, {false, true, true}, {true, false, true}, {true, true, false}} {
+		preflight, expanded, cold := c[0], c[1], c[2]
+		{
+			{
 				t.Run(fmt.Sprintf("preflight=%t/expanded=%t/cold=%t", preflight, expanded, cold), func(t *testing.T) {
 					t.Parallel()
 					l, base, f := verifyReturnFixture(t, false, func(w *workflowSteps) *verifyReturnSteps {
