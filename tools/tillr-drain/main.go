@@ -1214,7 +1214,7 @@ func loopFace(args []string) int {
 	path := fs.String("store", "", "the store to reap and plan from (default <root>/.tillr/state.db)")
 	maxAgents := fs.Int("max-agents", 2, "running-agent limit on a fresh start (replaces any saved scale target when set explicitly; express work runs outside the limit)")
 	laneCount := fs.Int("lanes", 2, "alias for --max-agents")
-	worktreeCount := fs.Int("worktree-count", 0, "worktree count bound (0 uses .tillr.toml or 2x running-agent limit)")
+	worktreeCount := fs.Int("worktree-count", 0, "worktree count bound (deprecated and ignored: worktrees are bounded by the disk budget only)")
 	worktreeDiskBudget := fs.Int64("worktree-disk-budget", 0, "worktree and scratch disk budget in bytes (0 uses .tillr.toml or 4 GiB * running-agent limit)")
 	maxConcurrentTriage := fs.Int("max-concurrent-triage", 2, "maximum concurrent alert triage runs dispatched outside build lanes (max_concurrent_triage)")
 	laneRoot := fs.String("lane-root", "", "where the lanes' worktrees live (default <root>/.tillr/items, or <root>/.tillr/lanes if it exists)")

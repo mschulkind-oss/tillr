@@ -12,7 +12,7 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-func TestWorktreeBoundCountAndDiskDeferReadyItemNamingRunningNode(t *testing.T) {
+func TestWorktreeBoundDiskDefersReadyItemAndCountNeverDoes(t *testing.T) {
 	ctx := context.Background()
 	f := newRefusalLoopFixtureWithLanes(t, 4, "lane-1", "lane-2", "lane-3", "lane-4")
 
@@ -63,7 +63,8 @@ func TestWorktreeBoundCountAndDiskDeferReadyItemNamingRunningNode(t *testing.T) 
 
 	lanes := []string{"lane-1", "lane-2", "lane-3", "lane-4"}
 
-	// Case 1: Count bound reached (2 on disk, 2 in use, 0 idle, limit 2).
+	// Case 1: many worktrees on disk and in use, none idle, disk budget not reached:
+	// a worktree count never refuses a new worktree, so item-c is not worktree-bound.
 	countTick := Pass{
 		Now:            now.Format(time.RFC3339),
 		Root:           f.root,
@@ -108,11 +109,8 @@ func TestWorktreeBoundCountAndDiskDeferReadyItemNamingRunningNode(t *testing.T) 
 	if rowC == nil {
 		t.Fatalf("item-c missing from Why rows: %+v", ans.Rows)
 	}
-	if rowC.Reason != ReasonWorktreeBound {
-		t.Fatalf("item-c Reason = %q, want %q (row=%+v)", rowC.Reason, ReasonWorktreeBound, *rowC)
-	}
-	if rowC.Mover != "run-item-a-a1-n1" && rowC.Mover != "run-item-a-a1-n1, run-item-b-a1-n1" {
-		t.Fatalf("item-c Mover = %q, want running node name", rowC.Mover)
+	if rowC.Reason == ReasonWorktreeBound {
+		t.Fatalf("item-c Reason = %q under a count only, want no worktree-bound hold (row=%+v)", rowC.Reason, *rowC)
 	}
 
 	// Case 2: Disk bound reached (1 on disk, 1 in use, 0 idle, TotalBytes >= DiskBudgetBytes).
@@ -149,4 +147,5 @@ func TestWorktreeBoundCountAndDiskDeferReadyItemNamingRunningNode(t *testing.T) 
 	if rowC == nil || rowC.Reason != ReasonWorktreeBound {
 		t.Fatalf("item-c on disk bound = %+v, want Reason=%q", rowC, ReasonWorktreeBound)
 	}
+
 }

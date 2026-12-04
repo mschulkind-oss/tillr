@@ -72,11 +72,11 @@ type WorktreeBudgetOvershootCleared struct {
 func (l *Loop) effectiveWorktreeBounds() (countLimit int, diskBudgetBytes int64) {
 	w := l.postLandingSettings().Worktrees
 	agentLimit := ordinaryLaneCount(l.lanes())
-	countLimit = w.EffectiveMaxCount(agentLimit)
+	// Rule 4 (OQ-UD2): the worker limit bounds running workers only. No worktree
+	// count bound exists; countLimit stays 0 (unbounded) and only the disk check
+	// refuses or collects worktrees. [worktrees] max_count and --worktree-count
+	// are still parsed for compatibility but no longer bound anything.
 	diskBudgetBytes = w.EffectiveDiskBudgetBytes(agentLimit)
-	if l.cfg.WorktreeCountOverride > 0 {
-		countLimit = l.cfg.WorktreeCountOverride
-	}
 	if l.cfg.WorktreeDiskBudgetOverride > 0 {
 		diskBudgetBytes = l.cfg.WorktreeDiskBudgetOverride
 	}
@@ -653,13 +653,9 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 		// Phase 3: other idle items (including landed-unproven) and ended pool-lane
 		// scratch, LRU first, while over bound.
 		for _, c := range lruCands {
-			overCount := countLimit > 0 && snap.OnDisk > countLimit
 			overDisk := diskBudgetBytes > 0 && snap.TotalBytes > diskBudgetBytes
-			if !overCount && !overDisk {
+			if !overDisk {
 				break
-			}
-			if c.poolSub != "" && !overDisk {
-				continue
 			}
 			c.waitReason = "lru-bound"
 			if l.collectOneIdleWorktree(ctx, c) {
@@ -1343,11 +1339,11 @@ func worktreeSnapshotUnblockedPlanner(before, after *worktreebudget.Snapshot) bo
 	if before == nil || after == nil {
 		return false
 	}
-	wasBound := before.Idle == 0 && ((before.CountLimit > 0 && before.OnDisk >= before.CountLimit) || before.DiskBoundHolding())
+	wasBound := before.Idle == 0 && before.DiskBoundHolding()
 	if !wasBound {
 		return false
 	}
-	nowBound := after.Idle == 0 && ((after.CountLimit > 0 && after.OnDisk >= after.CountLimit) || after.DiskBoundHolding())
+	nowBound := after.Idle == 0 && after.DiskBoundHolding()
 	return !nowBound
 }
 

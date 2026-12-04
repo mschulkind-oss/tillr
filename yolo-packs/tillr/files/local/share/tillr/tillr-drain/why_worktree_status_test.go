@@ -80,7 +80,7 @@ func TestWhyWorktreeStatusReportsCountsAndBytes(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("why human exit %d:\n%s", code, out)
 	}
-	if !strings.Contains(out, "worktrees: 2 on disk (1 in use, 1 idle; limit 6)") {
+	if !strings.Contains(out, "worktrees: 2 active (1 in use, 1 idle; no count limit, disk check only)") {
 		t.Fatalf("human output missing worktrees summary:\n%s", out)
 	}
 	if !strings.Contains(out, "512 B run logs") {
@@ -116,7 +116,7 @@ func TestWhyWorktreeStatusReportsCountsAndBytes(t *testing.T) {
 		OnDisk:          2,
 		InUse:           1,
 		Idle:            1,
-		CountLimit:      6,
+		CountLimit:      0,
 		WorktreeBytes:   3072,
 		ScratchBytes:    4096,
 		TotalBytes:      7168,

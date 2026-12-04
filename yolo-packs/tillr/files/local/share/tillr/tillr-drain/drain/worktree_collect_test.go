@@ -87,11 +87,11 @@ func TestWorktreeCollectImmediateOnOwnerAndItemWait(t *testing.T) {
 	}
 }
 
-func TestWorktreeCollectLRUOnCountAndDiskBound(t *testing.T) {
+func TestWorktreeCollectLRUOnDiskBoundNotCount(t *testing.T) {
 	ctx := context.Background()
 	f := newRefusalLoopFixture(t)
 	l, _ := newWorktreeCollectTestLoop(t, f)
-	l.cfg.WorktreeCountOverride = 2
+	l.cfg.WorktreeCountOverride = 2                      // deprecated: must not collect anything
 	l.cfg.WorktreeDiskBudgetOverride = 100 * 1024 * 1024 // 100 MiB (won't bind yet)
 
 	_, wtOldest, scOldest, _, headOldest := stageFixtureItemDir(t, f, "item-1-oldest", "run-1")
@@ -114,28 +114,18 @@ func TestWorktreeCollectLRUOnCountAndDiskBound(t *testing.T) {
 
 	snap, err := l.collectIdleWorktrees(ctx)
 	if err != nil {
-		t.Fatalf("collectIdleWorktrees (count bound): %v", err)
+		t.Fatalf("collectIdleWorktrees (count only): %v", err)
 	}
-	if snap.OnDisk != 2 {
-		t.Fatalf("snap.OnDisk = %d, want 2", snap.OnDisk)
+	if snap.OnDisk != 3 {
+		t.Fatalf("snap.OnDisk = %d, want 3 (a worktree count never collects)", snap.OnDisk)
 	}
-	if _, err := os.Stat(wtOldest); !os.IsNotExist(err) {
-		t.Fatalf("expected oldest worktree to be collected, stat err=%v", err)
-	}
-	if _, err := os.Stat(scOldest); !os.IsNotExist(err) {
-		t.Fatalf("expected oldest scratch to be collected, stat err=%v", err)
-	}
-	if got := runGit(t, f.root, "rev-parse", itemPinPrefix+"item-1-oldest"); got != headOldest {
-		t.Fatalf("oldest pin = %s, want %s", got, headOldest)
-	}
-	if _, err := os.Stat(wtMiddle); err != nil {
-		t.Fatalf("expected middle worktree to remain: %v", err)
-	}
-	if _, err := os.Stat(wtNewest); err != nil {
-		t.Fatalf("expected newest worktree to remain: %v", err)
+	for _, wt := range []string{wtOldest, wtMiddle, wtNewest} {
+		if _, err := os.Stat(wt); err != nil {
+			t.Fatalf("expected worktree %s to remain under a count bound: %v", wt, err)
+		}
 	}
 
-	// Now tighten disk budget below 2 worktrees so middle is collected by disk bound.
+	// Now tighten disk budget so the oldest and middle are collected by the disk bound.
 	writeCollectFile(t, filepath.Join(f.laneRoot, "item-2-middle", "scratch", "run-2", "big.bin"), strings.Repeat("x", 64*1024))
 	l.cfg.WorktreeCountOverride = 10
 	l.cfg.WorktreeDiskBudgetOverride = 32 * 1024 // 32 KiB
@@ -146,6 +136,15 @@ func TestWorktreeCollectLRUOnCountAndDiskBound(t *testing.T) {
 	}
 	if _, err := os.Stat(wtMiddle); !os.IsNotExist(err) {
 		t.Fatalf("expected middle worktree to be collected on disk bound, stat err=%v", err)
+	}
+	if _, err := os.Stat(wtOldest); !os.IsNotExist(err) {
+		t.Fatalf("expected oldest worktree to be collected on disk bound, stat err=%v", err)
+	}
+	if _, err := os.Stat(scOldest); !os.IsNotExist(err) {
+		t.Fatalf("expected oldest scratch to be collected, stat err=%v", err)
+	}
+	if got := runGit(t, f.root, "rev-parse", itemPinPrefix+"item-1-oldest"); got != headOldest {
+		t.Fatalf("oldest pin = %s, want %s", got, headOldest)
 	}
 	if _, err := os.Stat(wtNewest); err != nil {
 		t.Fatalf("expected newest worktree to remain: %v", err)
@@ -273,7 +272,7 @@ func TestWorktreeBoundsFollowSavedScaleTargetAndLiveScale(t *testing.T) {
 		}
 		var bounds settings.Worktrees
 		wantBudget := bounds.EffectiveDiskBudgetBytes(wantAgents)
-		wantCount := bounds.EffectiveMaxCount(wantAgents)
+		wantCount := 0 // no count bound: only the disk check limits worktrees
 		if snap.DiskBudgetBytes != wantBudget || snap.CountLimit != wantCount {
 			t.Fatalf("loop bounds = (%d, %d), want (%d, %d) for %d agents",
 				snap.CountLimit, snap.DiskBudgetBytes, wantCount, wantBudget, wantAgents)
@@ -713,8 +712,7 @@ func TestWorktreeCollectSkipsPendingBetweenNodeContinuationAndRebase(t *testing.
 	ctx := context.Background()
 	f := newRefusalLoopFixture(t)
 	l, _ := newWorktreeCollectTestLoop(t, f)
-	l.cfg.WorktreeCountOverride = 2
-	l.cfg.WorktreeDiskBudgetOverride = 100 * 1024 * 1024
+	l.cfg.WorktreeDiskBudgetOverride = 1 // always over the disk bound, so LRU collection runs
 
 	// 1. Held lane with a pending between-node continuation held on stage-failed
 	// (even with pendingWork marked Done, as after an unlaunched claim retraction).
@@ -799,7 +797,7 @@ func TestWorktreeCollectSkipsPendingBetweenNodeContinuationAndRebase(t *testing.
 		t.Fatalf("expected actionable trunk-green worktree %s to be preserved: %v", wtTrunkGreen, err)
 	}
 	if _, err := os.Stat(wtEvictable); !os.IsNotExist(err) {
-		t.Fatalf("expected ordinary idle worktree %s to be collected under LRU bound, stat err=%v", wtEvictable, err)
+		t.Fatalf("expected ordinary idle worktree %s to be collected under the disk bound, stat err=%v", wtEvictable, err)
 	}
 	if snap.OnDisk != 2 {
 		t.Fatalf("snap.OnDisk = %d, want 2", snap.OnDisk)
@@ -812,9 +810,8 @@ func TestWorktreeCollectSkipsPendingBetweenNodeContinuationAndRebase(t *testing.
 	}
 
 	// Negative control: once trunk-green.json is already applied (TargetSHA == itemBase)
-	// and count bound tightens to 1, item-trunk-green-rebase becomes LRU-collectable.
+	// item-trunk-green-rebase becomes LRU-collectable under the disk bound.
 	writeCollectFile(t, filepath.Join(dirTrunkGreen, ItemBaseSHAFile), strings.Repeat("a", 40)+"\n")
-	l.cfg.WorktreeCountOverride = 1
 	snap, err = l.collectIdleWorktrees(ctx)
 	if err != nil {
 		t.Fatalf("collectIdleWorktrees (after rebase applied): %v", err)

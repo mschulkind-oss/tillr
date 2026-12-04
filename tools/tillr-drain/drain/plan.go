@@ -4446,9 +4446,9 @@ func (p *planner) worktreeBoundReached(itemID string) (bool, string) {
 	if snap.Idle > 0 {
 		return false, ""
 	}
-	atCount := snap.CountLimit > 0 && snap.OnDisk+p.plannedNewWorktrees >= snap.CountLimit
-	atDisk := snap.DiskBoundHolding()
-	if !atCount && !atDisk {
+	// Only the disk check refuses a new worktree (Rule 4, OQ-UD2); a count of
+	// worktrees never does, so idle-held worktrees do not occupy worker slots.
+	if !snap.DiskBoundHolding() {
 		return false, ""
 	}
 	return true, p.worktreeBoundMover()

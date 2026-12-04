@@ -1842,7 +1842,7 @@ func whyPresentation(d Decision) (class, where, mover string) {
 	case ReasonExclusiveWaiting:
 		return "waits on work", where, "an earlier exclusive item waiting for idle capacity"
 	case ReasonWorktreeBound:
-		mover := "a running node holding a worktree to finish"
+		mover := "the worktree disk check (disk budget reached): a running node holding a worktree to finish"
 		if d.DeferredBy != "" {
 			mover = d.DeferredBy
 		}

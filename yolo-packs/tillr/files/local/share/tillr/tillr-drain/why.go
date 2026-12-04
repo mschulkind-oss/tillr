@@ -455,7 +455,7 @@ func measureWhyWorktrees(r *store.Reader, root string, availableLanes *[]string,
 	}
 	laneRoot, _ := resolveLaneRoot(root, "")
 	snap, _ := worktreebudget.MeasureLaneRoot(laneRoot, inUse)
-	snap.CountLimit = bounds.EffectiveMaxCount(agentLimit)
+	snap.CountLimit = 0 // no count bound: only the disk check limits worktrees
 	snap.DiskBudgetBytes = bounds.EffectiveDiskBudgetBytes(agentLimit)
 	snap.RunLogBytes = worktreebudget.MeasureRunLogs(root)
 	return snap
@@ -487,8 +487,8 @@ func formatWhyWorktrees(w *worktreebudget.Snapshot) string {
 	if w == nil {
 		return ""
 	}
-	line := fmt.Sprintf("worktrees: %d on disk (%d in use, %d idle; limit %d), %s worktrees + %s scratch / %s budget, %s run logs",
-		w.OnDisk, w.InUse, w.Idle, w.CountLimit,
+	line := fmt.Sprintf("worktrees: %d active (%d in use, %d idle; no count limit, disk check only), %s worktrees + %s scratch / %s budget, %s run logs",
+		w.OnDisk, w.InUse, w.Idle,
 		worktreebudget.FormatBytes(w.WorktreeBytes),
 		worktreebudget.FormatBytes(w.ScratchBytes),
 		worktreebudget.FormatBytes(w.DiskBudgetBytes),
