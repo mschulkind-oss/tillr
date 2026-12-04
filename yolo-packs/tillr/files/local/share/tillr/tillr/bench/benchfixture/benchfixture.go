@@ -5,10 +5,13 @@ package benchfixture
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr/event"
@@ -84,11 +87,75 @@ func write(t testing.TB, path, body string) {
 	}
 }
 
+// template is the fixture built once per test process and copied for each New, because
+// building it costs about fifteen git processes and every test wanted its own copy.
+var template struct {
+	once sync.Once
+	dir  string
+	repo Repo
+	err  string
+}
+
 // New creates the repository and an empty store in t.TempDir().
 func New(t testing.TB) *Repo {
 	t.Helper()
+	template.once.Do(buildTemplate)
+	if template.err != "" {
+		t.Fatal(template.err)
+	}
 	root := t.TempDir()
-	r := &Repo{Root: root}
+	if err := copyTree(template.dir, root); err != nil {
+		t.Fatal(err)
+	}
+	r := template.repo
+	r.Root = root
+	db, err := sql.Open("sqlite", filepath.Join(root, ".tillr", "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	r.DB = db
+	return &r
+}
+
+// buildTemplate builds the repository once. It records a failure rather than failing
+// the first test alone, so every test sees the same refusal.
+func buildTemplate() {
+	root, err := os.MkdirTemp("", "benchfixture-template-")
+	if err != nil {
+		template.err = err.Error()
+		return
+	}
+	template.dir = root
+	rec := &recorder{}
+	defer func() {
+		if x := recover(); x != nil && x != errRecorded {
+			panic(x)
+		}
+		template.err = rec.msg
+	}()
+	buildRepo(rec, root, &template.repo)
+}
+
+var errRecorded = &struct{ s string }{"recorded"}
+
+// recorder is a testing.TB that records a fatal message instead of failing a test.
+type recorder struct {
+	testing.TB
+	msg string
+}
+
+func (r *recorder) Helper() {}
+func (r *recorder) Fatal(args ...any) {
+	r.msg = fmt.Sprint(args...)
+	panic(errRecorded)
+}
+func (r *recorder) Fatalf(format string, args ...any) {
+	r.msg = fmt.Sprintf(format, args...)
+	panic(errRecorded)
+}
+
+func buildRepo(t testing.TB, root string, r *Repo) {
 	run(t, root, nil, "init", "-q", "-b", "main")
 	write(t, filepath.Join(root, "a.txt"), "one\ntwo\nthree\n")
 	write(t, filepath.Join(root, "d.txt"), "d\n")
@@ -121,7 +188,7 @@ func New(t testing.TB) *Repo {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.Close() })
+	defer db.Close()
 	for _, ddl := range []string{event.EventsDDL, `CREATE TABLE landings (
 	  landing_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, run_id TEXT NOT NULL, verdict_id TEXT NOT NULL,
 	  result TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', base_sha TEXT NOT NULL, head_sha TEXT NOT NULL,
@@ -132,8 +199,32 @@ func New(t testing.TB) *Repo {
 			t.Fatal(err)
 		}
 	}
-	r.DB = db
-	return r
+}
+
+// copyTree copies the regular files and directories under src into the existing dst.
+func copyTree(src, dst string) error {
+	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil || rel == "." {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		to := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(to, info.Mode().Perm())
+		}
+		body, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(to, body, info.Mode().Perm())
+	})
 }
 
 // AddRun records one run: its events, landing and loop directory.

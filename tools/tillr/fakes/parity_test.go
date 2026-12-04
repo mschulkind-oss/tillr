@@ -638,6 +638,7 @@ func TestFakeCLI(t *testing.T) {
 			{"muse", []string{filepath.Join(backendsDir, "muse", "run-muse"), "--backend", "muse", "--model", "fake-muse", "--effort", "medium"}, contracts.MuseDialectContract{}},
 		} {
 			t.Run(tc.backend, func(t *testing.T) {
+				t.Parallel()
 				outcomes := []struct {
 					name     string
 					script   string
@@ -653,6 +654,7 @@ func TestFakeCLI(t *testing.T) {
 				}
 				for _, oc := range outcomes {
 					t.Run(oc.name, func(t *testing.T) {
+						t.Parallel()
 						l := newCLITestLane(t)
 						l.setCapability("footer")
 						sp := l.writeScript(oc.script)
