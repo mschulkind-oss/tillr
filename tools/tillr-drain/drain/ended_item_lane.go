@@ -120,8 +120,9 @@ func (l *Loop) saveEndedItemWork(ctx context.Context, lane, runID, itemID, itemS
 	if err != nil {
 		return false, err
 	}
+	boundErr := snapshot.BoundError(lane, runID)
 	if len(snapshot.Files) == 0 && len(snapshot.IndexFiles) == 0 {
-		return false, nil
+		return false, boundErr
 	}
 	ref := endedWorkPrefix + runID
 	refs, err := l.git(ctx, target, "for-each-ref", "--format=%(refname)", ref)
@@ -212,6 +213,9 @@ func (l *Loop) saveEndedItemWork(ctx context.Context, lane, runID, itemID, itemS
 		if snapshot.IndexNote != "" {
 			p.Summary += "; " + snapshot.IndexNote
 		}
+		if boundErr != nil {
+			p.Summary += "; " + boundErr.Error()
+		}
 		if err := l.writeEndedWorkRef(ctx, target, p, args...); err != nil {
 			return false, err
 		}
@@ -226,7 +230,27 @@ func (l *Loop) saveEndedItemWork(ctx context.Context, lane, runID, itemID, itemS
 		}
 		l.reportf("loop: saved uncommitted work from ended item %s (%s) on %s at %s: %s\n", p.ItemID, p.ItemState, lane, p.Ref, p.Summary)
 	}
-	return true, nil
+	return true, boundErr
+}
+
+// endedSaveRefusal is the lane refusal for an ended item's save that failed. A save that
+// kept tracked edits but left over-bound untracked files on disk names that condition, so
+// triage fixes the ignore rules; any other failure keeps the uncommitted-work reason.
+func endedSaveRefusal(lane, runID, itemID, itemState string, err error) *LaneRefusalError {
+	if bound := lanepool.AsUntrackedBound(err); bound != nil {
+		refusal := asLaneRefusal(laneRefusalf(lane, ReasonUntrackedSaveBoundExceeded,
+			"add the build output to .gitignore or remove it, then clear the lane deliberately",
+			"lane %s holds untracked files from ended item %s (%s) that were not saved: %s",
+			lane, itemID, itemState, bound))
+		refusal.LeftBy = formatLeftBy(runID, itemID)
+		return refusal
+	}
+	refusal := asLaneRefusal(laneRefusalf(lane, ReasonLaneUncommittedWork,
+		"commit or remove the files, or reset the lane deliberately",
+		"lane %s holds uncommitted work from ended item %s (%s) that could not be saved: %v",
+		lane, itemID, itemState, err))
+	refusal.LeftBy = formatLeftBy(runID, itemID)
+	return refusal
 }
 
 func (l *Loop) queryEndedLaneRows(r *store.Reader, query string, args ...any) (*sql.Rows, error) {
@@ -976,11 +1000,7 @@ func (l *Loop) reclaimEndedItemLanes(ctx context.Context) error {
 		}
 		saved, err := l.saveEndedItemWork(ctx, c.lane, c.runID, c.itemID, c.itemState, "item ended ("+c.itemState+")")
 		if err != nil {
-			refusal := asLaneRefusal(laneRefusalf(c.lane, ReasonLaneUncommittedWork,
-				"commit or remove the files, or reset the lane deliberately",
-				"lane %s holds uncommitted work from ended item %s (%s) that could not be saved: %v",
-				c.lane, c.itemID, c.itemState, err))
-			refusal.LeftBy = formatLeftBy(c.runID, c.itemID)
+			refusal := endedSaveRefusal(c.lane, c.runID, c.itemID, c.itemState, err)
 			if rotErr := l.takeLaneOutOfRotation(ctx, refusal); rotErr != nil {
 				l.reportf("loop: lane %s holds uncommitted work from ended item %s (%s) that could not be saved: %v\n", c.lane, c.itemID, c.itemState, err)
 			}
@@ -1031,11 +1051,7 @@ func (l *Loop) collectEndedItemDir(ctx context.Context, c endedLaneCandidate, ep
 	if _, statErr := os.Stat(target); statErr == nil {
 		saved, err := l.saveEndedItemWork(ctx, c.lane, c.runID, c.itemID, c.itemState, "item ended ("+c.itemState+")")
 		if err != nil {
-			refusal := asLaneRefusal(laneRefusalf(c.lane, ReasonLaneUncommittedWork,
-				"commit or remove the files, or reset the lane deliberately",
-				"lane %s holds uncommitted work from ended item %s (%s) that could not be saved: %v",
-				c.lane, c.itemID, c.itemState, err))
-			refusal.LeftBy = formatLeftBy(c.runID, c.itemID)
+			refusal := endedSaveRefusal(c.lane, c.runID, c.itemID, c.itemState, err)
 			if rotErr := l.takeLaneOutOfRotation(ctx, refusal); rotErr != nil {
 				l.reportf("loop: lane %s holds uncommitted work from ended item %s (%s) that could not be saved: %v\n", c.lane, c.itemID, c.itemState, err)
 			}

@@ -2,6 +2,7 @@ package preserved
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -34,6 +35,47 @@ type UntrackedInventory struct {
 	// Skipped are paths that are neither regular files, symlinks nor directories
 	// (sockets, FIFOs, device nodes); they are left out of staging.
 	Skipped []string
+	// MaxFileBytes is the largest single regular file found.
+	MaxFileBytes int64
+	// Paths are the regular files, symlinks and directories to stage, in listing order.
+	Paths []string
+}
+
+// UntrackedBounds are the limits a save's untracked files must stay within before any of
+// them is hashed into .git/objects/. A zero field takes its default.
+type UntrackedBounds struct {
+	MaxFiles, MaxFileBytes, MaxTotalBytes int64
+}
+
+// WithDefaults fills each zero bound with its default: 256 files, 2 MiB for one file and
+// 16 MiB in all.
+func (b UntrackedBounds) WithDefaults() UntrackedBounds {
+	if b.MaxFiles <= 0 {
+		b.MaxFiles = 256
+	}
+	if b.MaxFileBytes <= 0 {
+		b.MaxFileBytes = 2 << 20
+	}
+	if b.MaxTotalBytes <= 0 {
+		b.MaxTotalBytes = 16 << 20
+	}
+	return b
+}
+
+// Exceeded answers which bound the inventory passes, or "" when it is within all three.
+func (inv UntrackedInventory) Exceeded(b UntrackedBounds) string {
+	b = b.WithDefaults()
+	var over []string
+	if inv.Files > b.MaxFiles {
+		over = append(over, fmt.Sprintf("%d files exceeds %d", inv.Files, b.MaxFiles))
+	}
+	if inv.MaxFileBytes > b.MaxFileBytes {
+		over = append(over, fmt.Sprintf("a %d-byte file exceeds %d bytes", inv.MaxFileBytes, b.MaxFileBytes))
+	}
+	if inv.Bytes > b.MaxTotalBytes {
+		over = append(over, fmt.Sprintf("%d bytes exceeds %d bytes in all", inv.Bytes, b.MaxTotalBytes))
+	}
+	return strings.Join(over, "; ")
 }
 
 // InventoryUntracked lstats each path (relative to dir) from git ls-files --others
@@ -52,8 +94,10 @@ func InventoryUntracked(dir string, paths []string) UntrackedInventory {
 			continue
 		}
 		inv.Files++
+		inv.Paths = append(inv.Paths, path)
 		if mode.IsRegular() {
 			inv.Bytes += info.Size()
+			inv.MaxFileBytes = max(inv.MaxFileBytes, info.Size())
 		}
 		top := "."
 		if first, _, ok := strings.Cut(strings.TrimSuffix(path, "/"), "/"); ok {

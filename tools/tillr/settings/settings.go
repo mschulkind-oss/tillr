@@ -201,6 +201,7 @@ type Settings struct {
 	// WorkflowDefaults maps seats to workflow references; the drain validates files.
 	WorkflowDefaults map[string]string
 	CandidateSize    CandidateSizeLimits
+	Preservation     Preservation
 	Review           Review
 	Mechanic         MechanicSettings
 	OutsideWork      OutsideWorkSettings
@@ -315,6 +316,20 @@ func DefaultCandidateSizeLimits() CandidateSizeLimits {
 	return CandidateSizeLimits{FileLimit: 27, AddedLineLimit: 1200}
 }
 
+// Preservation bounds the non-ignored untracked files a lane save stages ([preservation]
+// in .tillr.toml). A save whose untracked files pass any bound stages only tracked edits.
+type Preservation struct {
+	MaxUntrackedFiles      int64
+	MaxUntrackedFileBytes  int64
+	MaxUntrackedTotalBytes int64
+}
+
+// DefaultPreservation returns the bounds used without overrides: 256 files, 2 MiB for
+// one file and 16 MiB in all.
+func DefaultPreservation() Preservation {
+	return Preservation{MaxUntrackedFiles: 256, MaxUntrackedFileBytes: 2 << 20, MaxUntrackedTotalBytes: 16 << 20}
+}
+
 // Lanes configures lanes reserved for owner-facing work and repository-declared shared
 // paths that lane workers may not write (D-SIP1).
 type Lanes struct {
@@ -398,6 +413,7 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 		Roll:          Roll{PauseTimeoutSeconds: 120},
 		Push:          Push{What: PushNone},
 		CandidateSize: DefaultCandidateSizeLimits(),
+		Preservation:  DefaultPreservation(),
 		Mechanic:      DefaultMechanicSettings(),
 		OutsideWork:   DefaultOutsideWorkSettings(),
 	}
@@ -437,8 +453,8 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 	whatSet := false
 	commentsPathsSet := false
 	for _, table := range keys(tables) {
-		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "review" && table != "mechanic" && table != "outside_work" && table != "ci" {
-			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, prose, intake, lanes, worktrees, sync, candidate_size, review, mechanic, outside_work or ci)")
+		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "preservation" && table != "review" && table != "mechanic" && table != "outside_work" && table != "ci" {
+			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, prose, intake, lanes, worktrees, sync, candidate_size, preservation, review, mechanic, outside_work or ci)")
 		}
 		values, ok := tables[table].(map[string]any)
 		if !ok {
@@ -521,6 +537,19 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 					s.CandidateSize.FileLimit = n
 				} else {
 					s.CandidateSize.AddedLineLimit = n
+				}
+			case "preservation.max_untracked_files", "preservation.max_untracked_file_bytes", "preservation.max_untracked_total_bytes":
+				n, ok := value.(int64)
+				if !ok || n <= 0 {
+					return Settings{}, refuse(full, "a positive integer")
+				}
+				switch key {
+				case "max_untracked_files":
+					s.Preservation.MaxUntrackedFiles = n
+				case "max_untracked_file_bytes":
+					s.Preservation.MaxUntrackedFileBytes = n
+				default:
+					s.Preservation.MaxUntrackedTotalBytes = n
 				}
 			case "mechanic.non_converging_refusals", "mechanic.distinct_failing_causes", "mechanic.unproved_trunk_landings", "mechanic.mechanic_refusal_limit", "mechanic.max_concurrent":
 				n, ok := value.(int64)
@@ -929,6 +958,9 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 				}
 				if table == "candidate_size" {
 					expected = "a known candidate_size key (file_limit or added_line_limit)"
+				}
+				if table == "preservation" {
+					expected = "a known preservation key (max_untracked_files, max_untracked_file_bytes or max_untracked_total_bytes)"
 				}
 				if table == "review" {
 					expected = "a known review key (in_scope, out_of_scope or compliance_dir)"

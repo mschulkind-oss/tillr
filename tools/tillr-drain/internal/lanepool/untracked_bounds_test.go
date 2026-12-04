@@ -1,0 +1,125 @@
+package lanepool
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mschulkind-oss/tillr-drain/preserved"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+func boundsHost(t *testing.T, b preserved.UntrackedBounds) (RepoHost, string) {
+	t.Helper()
+	root, laneRoot, storePath := initGuardRepo(t)
+	h := guardHost(root, laneRoot, storePath)
+	h.Bounds = b
+	writeTestFile(t, filepath.Join(laneRoot, "lane-1", FenceFile), "")
+	return h, filepath.Join(laneRoot, "lane-1", "worktree")
+}
+
+func treeHas(t *testing.T, wt, tree, path string) bool {
+	t.Helper()
+	return exec.Command("git", "-C", wt, "cat-file", "-e", tree+":"+path).Run() == nil
+}
+
+func TestUntrackedWithinBoundsStagesTrackedEditsAndEnumeratedFiles(t *testing.T) {
+	t.Parallel()
+	h, wt := boundsHost(t, preserved.UntrackedBounds{})
+	writeTestFile(t, filepath.Join(wt, "base.txt"), "edited\n")
+	writeTestFile(t, filepath.Join(wt, "new/a.txt"), "a\n")
+	if err := os.Symlink("base.txt", filepath.Join(wt, "link")); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := h.SnapshotWork(context.Background(), "lane-1", "run-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.OverBound != "" || snap.BoundError("lane-1", "run-1") != nil {
+		t.Fatalf("within defaults: OverBound = %q", snap.OverBound)
+	}
+	for _, path := range []string{"base.txt", "new/a.txt", "link"} {
+		if !treeHas(t, wt, snap.Tree, path) {
+			t.Errorf("snapshot tree lacks %s", path)
+		}
+	}
+}
+
+func TestUntrackedOverBoundSavesTrackedEditsAndHashesNothing(t *testing.T) {
+	cases := map[string]struct {
+		bounds preserved.UntrackedBounds
+		files  map[string]string
+	}{
+		"file count":  {preserved.UntrackedBounds{MaxFiles: 2}, map[string]string{"build/1": "one", "build/2": "two", "build/3": "three"}},
+		"single file": {preserved.UntrackedBounds{MaxFileBytes: 8}, map[string]string{"build/big": "0123456789abcdef"}},
+		"total bytes": {preserved.UntrackedBounds{MaxTotalBytes: 8}, map[string]string{"build/x": "01234", "build/y": "56789"}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, wt := boundsHost(t, tc.bounds)
+			writeTestFile(t, filepath.Join(wt, "base.txt"), "edited\n")
+			for path, body := range tc.files {
+				writeTestFile(t, filepath.Join(wt, path), body)
+			}
+			snap, err := h.SnapshotWork(context.Background(), "lane-1", "run-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			bound := AsUntrackedBound(snap.BoundError("lane-1", "run-1"))
+			if bound == nil || snap.OverBound == "" {
+				t.Fatalf("over bound: OverBound = %q, want a hold", snap.OverBound)
+			}
+			if !treeHas(t, wt, snap.Tree, "base.txt") {
+				t.Error("tracked edit missing from the snapshot")
+			}
+			for path, body := range tc.files {
+				if treeHas(t, wt, snap.Tree, path) {
+					t.Errorf("untracked %s was staged", path)
+				}
+				cmd := exec.Command("git", "-C", wt, "hash-object", "--stdin")
+				cmd.Stdin = strings.NewReader(body)
+				sha, err := cmd.Output()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if exec.Command("git", "-C", wt, "cat-file", "-e", strings.TrimSpace(string(sha))).Run() == nil {
+					t.Errorf("untracked %s was hashed into .git/objects", path)
+				}
+				if _, err := os.Stat(filepath.Join(wt, path)); err != nil {
+					t.Errorf("untracked %s no longer on disk: %v", path, err)
+				}
+			}
+		})
+	}
+}
+
+func TestPreserveWorkOverBoundKeepsTrackedEditsAndReturnsHold(t *testing.T) {
+	t.Parallel()
+	h, wt := boundsHost(t, preserved.UntrackedBounds{MaxFiles: 1})
+	st, err := store.Open(context.Background(), h.Store, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO dispatches(decision_id,item_id,lane_id,run_id,action,reason,dispatched_at) VALUES('dec-1','item-a','lane-1','run-1','dispatch','ready',1)`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	writeTestFile(t, filepath.Join(wt, "base.txt"), "edited\n")
+	writeTestFile(t, filepath.Join(wt, "out/1"), "1")
+	writeTestFile(t, filepath.Join(wt, "out/2"), "2")
+	err = h.PreserveWorkFromBase(context.Background(), "lane-1", "run-1", "", "test")
+	bound := AsUntrackedBound(err)
+	if bound == nil || bound.Files != 2 || len(bound.TopDirs) != 1 || bound.TopDirs[0] != "out" {
+		t.Fatalf("PreserveWorkFromBase = %v, want an untracked-bound hold naming out/", err)
+	}
+	if !treeHas(t, wt, PreservedPrefix+"run-1", "base.txt") || treeHas(t, wt, PreservedPrefix+"run-1", "out/1") {
+		t.Error("preserved ref should hold the tracked edit and no untracked file")
+	}
+}

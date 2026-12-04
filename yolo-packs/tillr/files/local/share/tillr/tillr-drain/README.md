@@ -130,7 +130,7 @@ Read:
   `deny-list.json`, `commands.json` and `workflows/` in the same directory, and
   `plan-guidance.md` when present.
 - `<root>/.tillr.toml`: the tables `lanes`, `push`, `roll`, `comments`, `workflows`,
-  `prose`, `sync`, `candidate_size` and `ci` (`[[ci.target]]`).
+  `prose`, `sync`, `candidate_size`, `preservation` (untracked-file bounds of a lane save: 256 files, 2 MiB a file, 16 MiB in all) and `ci` (`[[ci.target]]`).
 - The installed `tillr-run` brief template (`$TILLR_INSTALL_ROOT/tillr-run/backends/brief-template.md`, or `tools/tillr-run/backends/brief-template.md` when run from tillr's source checkout; or the `--brief-template` file), from which staging renders each brief.
 - `bin/pi-forks.list` under the root, for [fork handling](#fork-handling).
 

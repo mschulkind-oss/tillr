@@ -106,7 +106,15 @@ func (l *Loop) lanepoolHost() lanepool.RepoHost {
 		LaneTarget: l.laneTarget, LaneBase: l.laneBase, LaneWorktreeMissing: l.laneWorktreeMissing,
 		ClearStaleIndexLock: l.clearStaleIndexLock, Reportf: l.reportf, TrunkRef: l.trunkRef,
 		SettleMissingWorktree: l.settleMissingWorktreeForLanepool,
+		Bounds:                l.preservationBounds(),
 	}
+}
+
+func (l *Loop) preservationBounds() preserved.UntrackedBounds {
+	l.settingsMu.RLock()
+	defer l.settingsMu.RUnlock()
+	p := l.cfg.PostLanding.Preservation
+	return preserved.UntrackedBounds{MaxFiles: p.MaxUntrackedFiles, MaxFileBytes: p.MaxUntrackedFileBytes, MaxTotalBytes: p.MaxUntrackedTotalBytes}
 }
 
 func (l *Loop) settleMissingWorktreeForLanepool(ctx context.Context, lane, runID, reason string) error {

@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -890,4 +891,42 @@ func TestSnapshotWorkInventoriesUntrackedAndSkipsSpecialFiles(t *testing.T) {
 	if len(snap.Files) != 3 {
 		t.Fatalf("files = %+v, want the three regular files", snap.Files)
 	}
+}
+
+func TestUntrackedOverBoundEndedSaveHoldsCheckoutWithTrackedEditsSaved(t *testing.T) {
+	f, l, _ := plannedFixture(t)
+	ctx := context.Background()
+	l.cfg.PostLanding.Preservation.MaxUntrackedFiles = 1
+	wt := l.lanePath("lane-1")
+	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), FenceFile), "")
+	writeForkFile(t, filepath.Join(wt, "tracked.txt"), "tracked")
+	runGit(t, wt, "add", "tracked.txt")
+	runGit(t, wt, "commit", "-qm", "add tracked file")
+	writeForkFile(t, filepath.Join(wt, "tracked.txt"), "edited")
+	if err := os.MkdirAll(filepath.Join(wt, "build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(wt, "build/a.o"), "a")
+	writeForkFile(t, filepath.Join(wt, "build/b.o"), "b")
+
+	saved, err := l.saveEndedItemWork(ctx, "lane-1", "run-item-a-a1-n1", "item-a", "closed", "ended-item-lane")
+	if !saved || lanepool.AsUntrackedBound(err) == nil {
+		t.Fatalf("saveEndedItemWork: saved=%v err=%v, want a saved tracked edit and an untracked-bound hold", saved, err)
+	}
+	if got := runGit(t, wt, "show", endedWorkPrefix+"run-item-a-a1-n1:tracked.txt"); got != "edited" {
+		t.Fatalf("saved tracked.txt = %q, want the tracked edit", got)
+	}
+	if out, err := exec.Command("git", "-C", wt, "cat-file", "-e", endedWorkPrefix+"run-item-a-a1-n1:build/a.o").CombinedOutput(); err == nil {
+		t.Fatalf("an over-bound untracked file was saved: %s", out)
+	}
+	for _, name := range []string{"build/a.o", "build/b.o"} {
+		if _, err := os.Stat(filepath.Join(wt, name)); err != nil {
+			t.Fatalf("untracked %s was removed: %v", name, err)
+		}
+	}
+	refusal := endedSaveRefusal("lane-1", "run-item-a-a1-n1", "item-a", "closed", err)
+	if refusal.Reason != ReasonUntrackedSaveBoundExceeded || !strings.Contains(refusal.Error(), "build") {
+		t.Fatalf("refusal = %q %q, want %s naming build", refusal.Reason, refusal.Error(), ReasonUntrackedSaveBoundExceeded)
+	}
+	_ = f
 }

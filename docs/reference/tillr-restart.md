@@ -362,6 +362,7 @@ value refuses loop startup and `tillr-drain loop --check`.
 | `[push] what`, `remote`, `ref` | `what = "none"` | `none`, `tip` or `green`. `after_landing = true` is an alternate spelling of `tip`, refused when `what` is also set. An empty `remote` or `ref` resolves from the trunk's configured upstream. |
 | `[lanes] express` | `0` | Count of lanes reserved for owner-facing work. |
 | `[candidate_size] file_limit`, `added_line_limit` | `27`, `1200` | Advisory size limits for a candidate. |
+| `[preservation] max_untracked_files`, `max_untracked_file_bytes`, `max_untracked_total_bytes` | `256`, `2097152`, `16777216` | Bounds on the untracked files a lane save stages; past any bound only tracked edits are saved and the checkout is held. |
 | `[sync] roadmaps` | none | Tracked roadmap paths the loop's document sync is scoped to. |
 | `[intake] dir`, `paths` | none | Clean repository-relative directory and path prefixes for saved ideas. |
 | `[comments]` | absent | Review-comment intake; see [`tillr-designer-sessions.md`](./tillr-designer-sessions.md#comment-intake-and-batch-items). |

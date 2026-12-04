@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -52,6 +53,8 @@ type RepoHost struct {
 	SettleMissingWorktree func(ctx context.Context, lane, runID, reason string) error
 	Reportf               func(format string, args ...any)
 	TrunkRef              func() string
+	// Bounds are the untracked-file limits of a save; zero fields take the defaults.
+	Bounds preserved.UntrackedBounds
 }
 
 func (h RepoHost) now() time.Time {
@@ -205,6 +208,39 @@ type WorkSnapshot struct {
 	Unmerged  []string
 	IndexNote string
 	Untracked preserved.UntrackedInventory
+	// OverBound names the untracked bound the worktree passed. When set, the snapshot
+	// holds tracked edits only: no untracked file was staged or hashed.
+	OverBound string
+}
+
+// UntrackedBoundError is a save that kept tracked edits but not the untracked files,
+// because they passed a [preservation] bound. The checkout must stay as it is.
+type UntrackedBoundError struct {
+	RunID, LaneID, Exceeded string
+	Files, Bytes            int64
+	TopDirs                 []string
+}
+
+func (e *UntrackedBoundError) Error() string {
+	return fmt.Sprintf("untracked files left unsaved and on disk (%s): %d files, %d bytes, top directories %s",
+		e.Exceeded, e.Files, e.Bytes, strings.Join(e.TopDirs, ", "))
+}
+
+// AsUntrackedBound answers the over-bound error in err's chain, or nil.
+func AsUntrackedBound(err error) *UntrackedBoundError {
+	var e *UntrackedBoundError
+	if errors.As(err, &e) {
+		return e
+	}
+	return nil
+}
+
+// BoundError is the hold a snapshot's over-bound worktree asks for, or nil within bounds.
+func (s WorkSnapshot) BoundError(lane, runID string) error {
+	if s.OverBound == "" {
+		return nil
+	}
+	return &UntrackedBoundError{RunID: runID, LaneID: lane, Exceeded: s.OverBound, Files: s.Untracked.Files, Bytes: s.Untracked.Bytes, TopDirs: s.Untracked.TopDirs}
 }
 
 // BaseInCheckout answers base when the lane's checkout holds it as a commit, and
@@ -324,11 +360,13 @@ func (h RepoHost) PreserveWorkFromBase(ctx context.Context, lane, runID, base, r
 	if err != nil {
 		return err
 	}
+	var boundErr error
 	if strings.TrimSpace(status) != "" {
 		snapshot, err := h.SnapshotWork(ctx, lane, runID)
 		if err != nil {
 			return err
 		}
+		boundErr = snapshot.BoundError(lane, runID)
 		if exists {
 			if err := h.SnapshotCovered(ctx, target, ref, snapshot.Tree, snapshot.Files); err != nil {
 				return err
@@ -358,7 +396,7 @@ func (h RepoHost) PreserveWorkFromBase(ctx context.Context, lane, runID, base, r
 				}
 			}
 			if len(snapshot.Files) == 0 && len(snapshot.IndexFiles) == 0 {
-				return nil
+				return boundErr
 			}
 			p = preserved.PreservedWork{RunID: runID, LaneID: lane, Ref: ref, Repository: target, Reason: reason, Files: snapshot.Files, Summary: snapshot.Summary, Unmerged: snapshot.Unmerged,
 				UntrackedFiles: snapshot.Untracked.Files, UntrackedBytes: snapshot.Untracked.Bytes, TopUntrackedDirs: snapshot.Untracked.TopDirs, SkippedSpecial: snapshot.Untracked.Skipped}
@@ -383,6 +421,9 @@ func (h RepoHost) PreserveWorkFromBase(ctx context.Context, lane, runID, base, r
 			}
 			if snapshot.IndexNote != "" {
 				p.Summary += "; " + snapshot.IndexNote
+			}
+			if boundErr != nil {
+				p.Summary += "; " + boundErr.Error()
 			}
 			if err := h.WritePreservedRef(ctx, target, p, args...); err != nil {
 				return err
@@ -426,7 +467,7 @@ func (h RepoHost) PreserveWorkFromBase(ctx context.Context, lane, runID, base, r
 		}
 	}
 	if !exists || old != nil {
-		return nil
+		return boundErr
 	}
 	if err := h.CopyPreservedRef(ctx, target, p); err != nil {
 		return err
@@ -435,7 +476,7 @@ func (h RepoHost) PreserveWorkFromBase(ctx context.Context, lane, runID, base, r
 		return err
 	}
 	h.reportf("loop: earlier work exists at %s: %s (%s)\n", p.Ref, p.Summary, p.Reason)
-	return nil
+	return boundErr
 }
 
 func (h RepoHost) PreservationItem(ctx context.Context, runID string) (string, error) {
@@ -584,12 +625,28 @@ func (h RepoHost) SnapshotWork(ctx context.Context, lane, runID string) (WorkSna
 		}
 	}
 	snapshot.Untracked = preserved.InventoryUntracked(target, untrackedPaths)
-	addArgs := []string{"add", "-A", "--", "."}
-	for _, path := range snapshot.Untracked.Skipped {
-		addArgs = append(addArgs, ":(exclude,literal)"+path)
-	}
-	if _, err := git(addArgs...); err != nil {
+	if _, err := git("add", "-u", "--", "."); err != nil {
 		return snapshot, err
+	}
+	// The temporary index starts at HEAD, so a file the lane staged as new is untracked to
+	// it; its working copy joins the paths below. Staging already hashed those files.
+	stagedNew, err := h.git(ctx, target, "diff", "--cached", "--name-only", "--no-renames", "--diff-filter=A", "-z")
+	if err != nil {
+		return snapshot, err
+	}
+	var add []string
+	for _, path := range strings.Split(stagedNew, "\x00") {
+		if info, err := os.Lstat(filepath.Join(target, path)); path != "" && err == nil && (info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0) {
+			add = append(add, path)
+		}
+	}
+	if snapshot.OverBound = snapshot.Untracked.Exceeded(h.Bounds); snapshot.OverBound == "" {
+		add = append(add, snapshot.Untracked.Paths...)
+	}
+	if len(add) > 0 {
+		if _, err := h.addPaths(ctx, target, name, add); err != nil {
+			return snapshot, drainmodel.Externalf("preserving %s: staging files: %v", runID, err)
+		}
 	}
 	tree, err := git("write-tree")
 	if err != nil {
@@ -616,6 +673,18 @@ func (h RepoHost) SnapshotWork(ctx context.Context, lane, runID string) (WorkSna
 	}
 	snapshot.IndexFiles, snapshot.IndexSummary, err = SnapshotSummary(stats, prefix, fence)
 	return snapshot, err
+}
+
+// addPaths stages exactly paths (never a pathspec pattern) into the index file.
+func (h RepoHost) addPaths(ctx context.Context, target, index string, paths []string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", "-C", target, "--literal-pathspecs", "add", "--pathspec-from-file=-", "--pathspec-file-nul")
+	cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+index, "GIT_OPTIONAL_LOCKS=0")
+	cmd.Stdin = strings.NewReader(strings.Join(paths, "\x00") + "\x00")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return string(out), nil
 }
 
 func (h RepoHost) StagedSnapshot(ctx context.Context, target, dir string, snapshot *WorkSnapshot, withIndex func(string, ...string) (string, error)) error {

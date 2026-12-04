@@ -37,6 +37,7 @@ func TestDefaultsAndTOML(t *testing.T) {
 		Trunk: settings.Trunk{Branch: settings.DefaultTrunkBranch},
 		Roll:  settings.Roll{PauseTimeoutSeconds: 120}, Push: settings.Push{What: "none"},
 		CandidateSize: settings.CandidateSizeLimits{FileLimit: 27, AddedLineLimit: 1200},
+		Preservation:  settings.DefaultPreservation(),
 		Mechanic:      settings.DefaultMechanicSettings(),
 		OutsideWork:   settings.DefaultOutsideWorkSettings(),
 	}
@@ -67,6 +68,7 @@ added_line_limit = 900
 		Roll:          settings.Roll{Paths: []string{"tools/tillr*/", "config/tillr/"}, Command: "just tillr-roll --no-request", PauseTimeoutSeconds: 45},
 		Push:          settings.Push{What: "after-post-gate", Remote: "origin", Ref: "refs/heads/main"},
 		CandidateSize: settings.CandidateSizeLimits{FileLimit: 42, AddedLineLimit: 900},
+		Preservation:  settings.DefaultPreservation(),
 		Mechanic:      settings.DefaultMechanicSettings(),
 		OutsideWork:   settings.DefaultOutsideWorkSettings(),
 	}
@@ -79,6 +81,33 @@ added_line_limit = 900
 	got, err = settings.Read(dir)
 	if want := (settings.CandidateSizeLimits{FileLimit: 0, AddedLineLimit: 1200}); err != nil || got.CandidateSize != want {
 		t.Fatalf("partial override = %+v, %v; want %+v", got.CandidateSize, err, want)
+	}
+}
+
+func TestPreservationBoundsParseWithDefaults(t *testing.T) {
+	dir := t.TempDir()
+	got, err := settings.Read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (settings.Preservation{MaxUntrackedFiles: 256, MaxUntrackedFileBytes: 2097152, MaxUntrackedTotalBytes: 16777216}); got.Preservation != want {
+		t.Fatalf("default preservation = %+v, want %+v", got.Preservation, want)
+	}
+	body := "[preservation]\nmax_untracked_files = 10\nmax_untracked_total_bytes = 4096\n"
+	if err := os.WriteFile(filepath.Join(dir, ".tillr.toml"), []byte(body), 0644); err != nil {
+		t.Fatal(err)
+	}
+	got, err = settings.Read(dir)
+	if want := (settings.Preservation{MaxUntrackedFiles: 10, MaxUntrackedFileBytes: 2097152, MaxUntrackedTotalBytes: 4096}); err != nil || got.Preservation != want {
+		t.Fatalf("partial preservation = %+v, %v; want %+v", got.Preservation, err, want)
+	}
+	for _, bad := range []string{"[preservation]\nmax_untracked_files = 0", "[preservation]\nmax_untracked_file_bytes = '2'", "[preservation]\nmax_files = 1"} {
+		if err := os.WriteFile(filepath.Join(dir, ".tillr.toml"), []byte(bad), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := settings.Read(dir); err == nil || !strings.Contains(err.Error(), "preservation.") {
+			t.Fatalf("Read(%q) = %v, want a preservation refusal", bad, err)
+		}
 	}
 }
 

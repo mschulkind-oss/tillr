@@ -226,6 +226,7 @@ func (l *Loop) reloadSettingsOnLanding(ctx context.Context, tip string) {
 	l.cfg.PostLanding.WorkflowDefaults = next.WorkflowDefaults
 	l.cfg.PostLanding.Sync = next.Sync
 	l.cfg.PostLanding.CandidateSize = next.CandidateSize
+	l.cfg.PostLanding.Preservation = next.Preservation
 	l.cfg.PostLanding.Prose = next.Prose
 	l.cfg.PostLanding.Intake = next.Intake
 	l.cfg.PostLanding.Worktrees = next.Worktrees

@@ -233,6 +233,10 @@ const (
 	// files when a pinned candidate is staged onto it (stagePinnedCandidate), which
 	// staging will not overwrite.
 	ReasonLaneUncommittedWork = "lane-holds-uncommitted-work"
+	// ReasonUntrackedSaveBoundExceeded is an ended item's lane or worktree whose untracked
+	// files passed a [preservation] bound: tracked edits are saved, the untracked files are
+	// neither hashed nor deleted, and the checkout is held (OQ-EW2, Option A).
+	ReasonUntrackedSaveBoundExceeded = "untracked-save-bound-exceeded"
 	// ReasonLaneUnlandedChange is a lane whose worktree or branch holds a commit the base
 	// does not contain (refuseUnlandedCommit): a candidate nobody landed, which staging
 	// will not reset.
