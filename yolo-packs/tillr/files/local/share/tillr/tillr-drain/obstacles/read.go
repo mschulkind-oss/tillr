@@ -365,12 +365,6 @@ func Read(r *store.Reader) (map[string]Hold, map[string]string, error) {
 	events, err := r.EventsOfKind(0,
 		HeldKind,
 		ClearedKind,
-		"item.state",
-		"item.reopen",
-		"item.close",
-		"item.retire",
-		"item.resolve",
-		"item.lifecycle",
 		"item.update",
 		"run.allocate",
 		"drain.started",
@@ -392,12 +386,6 @@ func ReadForItems(r *store.Reader, itemIDs, runIDs []string) (map[string]Hold, m
 	events, err := r.EventsForObjects(0, objectIDs,
 		HeldKind,
 		ClearedKind,
-		"item.state",
-		"item.reopen",
-		"item.close",
-		"item.retire",
-		"item.resolve",
-		"item.lifecycle",
 		"item.update",
 		"run.allocate",
 		"drain.started",
@@ -435,32 +423,6 @@ func foldObstacleEvents(r *store.Reader, events []event.Event) (map[string]Hold,
 			if h, ok := active[c.ItemID]; ok && (c.RunID == "" || c.RunID == h.RunID) {
 				delete(active, c.ItemID)
 				released[c.ItemID] = h.RunID
-			}
-		case "item.state", "item.reopen":
-			if e.ObjectType != "item" || e.ObjectID == nil {
-				continue
-			}
-			id := *e.ObjectID
-			h, ok := active[id]
-			if !ok || e.Seq <= h.Seq {
-				continue
-			}
-			var p struct {
-				State string `json:"state"`
-			}
-			if err := json.Unmarshal(e.Payload, &p); err != nil {
-				continue
-			}
-			switch p.State {
-			case "in-queue":
-				delete(active, id)
-				released[id] = h.RunID
-			case "closed", "resolved-elsewhere", "landed":
-				delete(active, id)
-			}
-		case "item.close", "item.retire", "item.resolve", "item.lifecycle":
-			if e.ObjectType == "item" && e.ObjectID != nil {
-				delete(active, *e.ObjectID)
 			}
 		case "item.update":
 			if e.ObjectType != "item" || e.ObjectID == nil {

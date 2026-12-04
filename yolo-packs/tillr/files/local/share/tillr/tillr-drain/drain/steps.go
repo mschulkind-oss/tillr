@@ -1517,7 +1517,7 @@ func (s *ProcessSteps) itemState(ctx context.Context, itemID, runID, state strin
 				Reason string `json:"reason"`
 			} `json:"payload"`
 		}
-		if json.Unmarshal(out, &rejection) == nil && rejection.Kind == "item.rejection" && rejection.Payload.Rule == ReasonCriteriaUnjudged {
+		if json.Unmarshal(out, &rejection) == nil && rejection.Kind == item.RejectionKind && rejection.Payload.Rule == ReasonCriteriaUnjudged {
 			return &completionFault{ReasonCriteriaUnjudged, rejection.Payload.Reason}
 		}
 		return Externalf("%s state %s %s: %v: %s %s",

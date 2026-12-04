@@ -1,0 +1,2 @@
+tillr drain retry --item <item> --run <run> --by <who> --why <reason>
+tillr drain retry --item <item> --run <run> --by <who> --why <reason> --acknowledge <acknowledgment>

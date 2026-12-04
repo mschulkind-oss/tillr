@@ -1146,7 +1146,7 @@ func (l *Loop) fileMechanicJob(ctx context.Context, run HeavyRun, disabled []hea
 			if err := tx.QueryRow(`SELECT text FROM item_criteria WHERE item_id=? AND criterion_id='trunk-green'`, id).Scan(&text); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(`UPDATE item_criteria SET text=? WHERE item_id=? AND criterion_id='trunk-green'`, text+". "+mechanicjob.Extension(repeat), id); err != nil {
+			if err := item.SetCriterionText(tx, id, "trunk-green", text+". "+mechanicjob.Extension(repeat)); err != nil {
 				return err
 			}
 			extended = append(extended, id)
@@ -1200,7 +1200,7 @@ func (l *Loop) fileMechanicJob(ctx context.Context, run HeavyRun, disabled []hea
 			return nil
 		}
 		runProof.Failures = missing
-		_, err = tx.Exec(`UPDATE item_criteria SET text=? WHERE item_id=? AND criterion_id='trunk-green'`, text+". "+mechanicjob.Section(runProof), id)
+		err = item.SetCriterionText(tx, id, "trunk-green", text+". "+mechanicjob.Section(runProof))
 		return err
 	})
 	if err != nil {

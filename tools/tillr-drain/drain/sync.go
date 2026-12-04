@@ -185,7 +185,7 @@ func (s *ProcessSteps) Sync(ctx context.Context) (SyncOutcome, error) {
 		Kind    string      `json:"kind"`
 		Payload syncPayload `json:"payload"`
 	}
-	if err := json.Unmarshal(out, &env); err != nil || env.Kind != "item.sync" {
+	if err := json.Unmarshal(out, &env); err != nil || env.Kind != item.SyncRecordKind {
 		return SyncOutcome{}, Externalf("%s sync answered no item.sync record (%v): %s", s.ItemBin, err, strings.TrimSpace(string(out)))
 	}
 	p := env.Payload

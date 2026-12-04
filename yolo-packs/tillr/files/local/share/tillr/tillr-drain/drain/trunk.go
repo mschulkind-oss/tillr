@@ -2158,7 +2158,7 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 			if err := item.UpdateAllowedPaths(tx, fixerID, string(raw)); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(`UPDATE item_criteria SET text=? WHERE item_id=? AND criterion_id='trunk-green'`, text, fixerID); err != nil {
+			if err := item.SetCriterionText(tx, fixerID, "trunk-green", text); err != nil {
 				return err
 			}
 			if len(checkLogs) > 0 {

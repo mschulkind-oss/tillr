@@ -153,22 +153,8 @@ func (s *ProcessSteps) checkHooks(ctx context.Context) error {
 		if s.ItemBin == "" {
 			return Usagef("configuration fault: complete-item requires an item binary with --require-verdicts")
 		}
-		cmd := exec.CommandContext(ctx, s.ItemBin, "state", "--help")
-		cmd.Dir = s.Root
-		cmd.Env = withGitCeilingEnv(os.Environ(), s.LaneRoot)
-		out, err := cmd.CombinedOutput()
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if err != nil {
-			return Usagef("configuration fault: item state --help: %v: %s", err, strings.TrimSpace(string(out)))
-		}
-		for _, flag := range []string{"--store", "--item", "--state", "--now", "--reason", "--by", "--resolves-via", "--require-verdicts"} {
-			// Go's flag help uses a single dash; both spellings parse identically.
-			if !strings.Contains(string(out), strings.TrimPrefix(flag, "-")) {
-				return Usagef("configuration fault: item state does not accept %s", flag)
-			}
-		}
+		// The state face's flags are pinned by tillr-item/contract/faces/state.json and
+		// tested there; the loop reads the contract, never the binary's help text.
 	}
 	return nil
 }

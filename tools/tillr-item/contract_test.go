@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -494,5 +495,136 @@ func TestContractReaderSymbols(t *testing.T) {
 				t.Errorf("%s lists %s, which is not an exported declaration of package %s", file, sym, pkg)
 			}
 		}
+	}
+}
+
+// helpOf runs one face's --help through the real dispatcher and answers what it printed.
+func helpOf(t *testing.T, face string) string {
+	t.Helper()
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := os.Stdout
+	os.Stdout = writer
+	code := run([]string{face, "--help"})
+	os.Stdout = saved
+	writer.Close()
+	var out bytes.Buffer
+	if _, err := out.ReadFrom(reader); err != nil {
+		t.Fatal(err)
+	}
+	if code != record.ExitOK {
+		t.Fatalf("%s --help exited %d", face, code)
+	}
+	return out.String()
+}
+
+// Every flag a contracted face names is a flag the face parses. This is the check the
+// drain used to make at run time by reading `state --help`; it is made here, where the flags
+// are declared, and the drain reads the committed list.
+func requireFaceFlags(t *testing.T, face string, flags []string) {
+	t.Helper()
+	help := helpOf(t, face)
+	for _, flag := range flags {
+		if !strings.Contains(help, strings.TrimPrefix(flag, "-")) {
+			t.Errorf("%s face does not accept %s", face, flag)
+		}
+	}
+}
+
+func TestContractStateFace(t *testing.T) {
+	flags := []string{"--store", "--item", "--state", "--now", "--reason", "--by", "--resolves-via", "--require-verdicts"}
+	requireFaceFlags(t, "state", flags)
+	doc := struct {
+		Face      string         `json:"face"`
+		Flags     []string       `json:"flags"`
+		ExitCodes map[string]int `json:"exit_codes"`
+		Record    string         `json:"record_kind"`
+		Rejection string         `json:"rejection_kind"`
+	}{
+		Face:  "state",
+		Flags: flags,
+		ExitCodes: map[string]int{
+			"ok":        record.ExitOK,
+			"rejection": record.ExitNegative,
+			"usage":     record.ExitUsage,
+		},
+		Record:    item.RecordKind,
+		Rejection: item.RejectionKind,
+	}
+	raw, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkContractFile(t, "faces/state.json", append(raw, '\n'))
+}
+
+func TestContractSyncFace(t *testing.T) {
+	flags := []string{"--store", "--root", "--now", "--json", "--roadmap", "--questions-cmd"}
+	requireFaceFlags(t, "sync", flags)
+	doc := struct {
+		Face      string         `json:"face"`
+		Flags     []string       `json:"flags"`
+		ExitCodes map[string]int `json:"exit_codes"`
+		Record    string         `json:"record_kind"`
+	}{
+		Face:  "sync",
+		Flags: flags,
+		ExitCodes: map[string]int{
+			"ok":           record.ExitOK,
+			"finding":      record.ExitNegative,
+			"usage":        record.ExitUsage,
+			"incompatible": record.ExitIncompatible,
+			"external":     record.ExitExternal,
+		},
+		Record: item.SyncRecordKind,
+	}
+	raw, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkContractFile(t, "faces/sync.json", append(raw, '\n'))
+}
+
+// Every table tillr-item lists as provided has its CREATE TABLE in the item utility's source.
+func TestContractProvidedTables(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("contract", "provides"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var source strings.Builder
+	err = filepath.WalkDir(".", func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && path != "." && (d.Name() == "contract" || d.Name() == "testdata" || strings.HasPrefix(d.Name(), ".")) {
+			return filepath.SkipDir
+		}
+		if !d.IsDir() && strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go") {
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			source.Write(b)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, line := range strings.Split(string(raw), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 2 || fields[0] != "table" {
+			continue
+		}
+		seen++
+		if !regexp.MustCompile(`(?i)CREATE TABLE (IF NOT EXISTS )?` + regexp.QuoteMeta(fields[1]) + `\b`).MatchString(source.String()) {
+			t.Errorf("provides table %s: no CREATE TABLE in the item utility's source", fields[1])
+		}
+	}
+	if seen == 0 {
+		t.Fatal("contract/provides lists no table entry")
 	}
 }

@@ -41,7 +41,6 @@ type reachInRule struct {
 var baselineReachInIDs = map[string]bool{
 	"RI-02": true, "RI-03": true, "RI-04": true,
 	"RI-16": true, "RI-17": true, "RI-18": true, "RI-19": true, "RI-20": true, "RI-21": true,
-	"RI-22": true, "RI-23": true, "RI-24": true, "RI-25": true, "RI-26": true,
 	"RI-27": true, "RI-28": true, "RI-29": true, "RI-30": true, "RI-31": true, "RI-32": true, "RI-33": true,
 	"RI-34": true, "RI-35": true, "RI-36": true, "RI-37": true, "RI-38": true, "RI-39": true,
 	"RI-40": true, "RI-41": true, "RI-42": true, "RI-43": true, "RI-44": true, "RI-45": true, "RI-46": true,
@@ -67,16 +66,6 @@ var currentReachInAllowlist = []reachInRule{
 	{ID: "RI-20", Consumer: "tillr-view", Provider: "tillr-run", Kind: riSQL},
 	{ID: "RI-20", Consumer: "tillr-item", Provider: "tillr-run", Kind: riExpect},
 	{ID: "RI-21", Consumer: "tillr-run", Provider: "tillr-drain", Kind: riSQL},
-
-	// Slice 7 (tillr-item <-> tillr-drain)
-	{ID: "RI-22", Consumer: "tillr-drain", Provider: "tillr-item", Kind: riImport},
-	{ID: "RI-22", Consumer: "tillr-item", Provider: "tillr-drain", Kind: riExpect},
-	{ID: "RI-23", Consumer: "tillr-drain", Provider: "tillr-item", Kind: riSQL},
-	{ID: "RI-23", Consumer: "tillr-item", Provider: "tillr-drain", Kind: riSQL},
-	{ID: "RI-23", Consumer: "tillr-item", Provider: "tillr-drain", Kind: riExpect},
-	{ID: "RI-24", Consumer: "tillr-item", Provider: "tillr-drain", Kind: riExpect},
-	{ID: "RI-25", Consumer: "tillr-item", Provider: "tillr-drain", Kind: riExpect},
-	{ID: "RI-26", Consumer: "tillr-drain", Provider: "tillr-item", Kind: riExec},
 
 	// Slice 8 (tillr-land <-> tillr-drain, tillr-item)
 	{ID: "RI-27", Consumer: "tillr-drain", Provider: "tillr-land", Kind: riImport},

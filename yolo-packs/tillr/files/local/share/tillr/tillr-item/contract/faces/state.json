@@ -1,0 +1,20 @@
+{
+  "face": "state",
+  "flags": [
+    "--store",
+    "--item",
+    "--state",
+    "--now",
+    "--reason",
+    "--by",
+    "--resolves-via",
+    "--require-verdicts"
+  ],
+  "exit_codes": {
+    "ok": 0,
+    "rejection": 1,
+    "usage": 2
+  },
+  "record_kind": "item.record",
+  "rejection_kind": "item.rejection"
+}

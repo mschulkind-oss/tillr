@@ -16,6 +16,11 @@ table tillr-land landing_claims
 table tillr-drain trunk_rewrites
 table tillr-drain retries
 table tillr-drain workflow_selections
+table tillr-drain dispatches
+table tillr-drain node_artifacts
+name-set tillr-drain retry-commands
+name-set tillr-drain acknowledgment-names
+name-set tillr-drain adapter-wall-exit
 event tillr-drain drain.revert
 event tillr-drain drain.graph-completed
 event tillr-drain drain.refusal

@@ -6,6 +6,9 @@ name-set hold-reasons names/hold-reasons.txt
 name-set hold-classes names/hold-classes.txt
 name-set mover-owners names/mover-owners.txt
 name-set obstacle-kinds names/obstacle-kinds.txt
+name-set retry-commands names/retry-commands.txt
+name-set acknowledgment-names names/acknowledgment-names.txt
+name-set adapter-wall-exit names/adapter-wall-exit.txt
 record why-answer why/empty-queue/why.json
 record why-answer why/full-queue/why.json
 record why-answer why/no-policy/why.json
@@ -36,3 +39,13 @@ package restart readers/restart.txt
 package shadowpartition readers/shadowpartition.txt
 package spend readers/spend.txt
 package stop readers/stop.txt
+# Tables and event kinds tillr-item reads; each is checked against the drain's own source by
+# TestContractProvidedTablesAndEvents.
+table retries
+table workflow_selections
+table dispatches
+table node_artifacts
+table trunk_rewrites
+event drain.revert
+event drain.graph-completed
+event drain.refusal

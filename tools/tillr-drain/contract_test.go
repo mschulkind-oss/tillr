@@ -19,12 +19,15 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-drain/internal/desk"
+	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
@@ -331,5 +334,166 @@ func TestContractEveryObstacleKindHasAnExample(t *testing.T) {
 		if _, err := os.Stat(filepath.Join("contract", "why", "obstacle-"+kind, "why.json")); err != nil {
 			t.Errorf("obstacle kind %q has no why example: %v", kind, err)
 		}
+	}
+}
+
+// The retry command, the two acknowledgment names a retry accepts and the adapter's wall
+// exit are the drain's; tillr-item reads them (RI-24) so it can refuse a direct
+// blocked-to-queue move and print the one command the drain accepts.
+func TestContractRetryNames(t *testing.T) {
+	checkContractFile(t, "names/retry-commands.txt", nameSet([]string{
+		desk.RetryCommand("<item>", "<run>", ""),
+		desk.RetryCommand("<item>", "<run>", "<acknowledgment>"),
+	}))
+	checkContractFile(t, "names/acknowledgment-names.txt", nameSet([]string{drain.RetryAckGateFailed, drain.RetryAckUnjudged}))
+	checkContractFile(t, "names/adapter-wall-exit.txt", []byte(strconv.Itoa(policy.AdapterWallExit)+"\n"))
+}
+
+// Every table and event kind the drain lists as provided exists: a table has its CREATE
+// TABLE in the drain's production source, and an event kind is registered by the drain.
+func TestContractProvidedTablesAndEvents(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("contract", "provides"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var source strings.Builder
+	err = filepath.WalkDir(".", func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && (d.Name() == "contract" || strings.HasPrefix(d.Name(), ".")) && path != "." {
+			return filepath.SkipDir
+		}
+		if !d.IsDir() && strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go") {
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			source.Write(b)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]bool{}
+	for _, k := range event.Kinds() {
+		kinds[k.Name] = true
+	}
+	seen := 0
+	for _, line := range strings.Split(string(raw), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || strings.HasPrefix(fields[0], "#") {
+			continue
+		}
+		switch fields[0] {
+		case "table":
+			seen++
+			if !regexp.MustCompile(`(?i)CREATE TABLE (IF NOT EXISTS )?` + regexp.QuoteMeta(fields[1]) + `\b`).MatchString(source.String()) {
+				t.Errorf("provides table %s: no CREATE TABLE in the drain's source", fields[1])
+			}
+		case "event":
+			seen++
+			if !kinds[fields[1]] {
+				t.Errorf("provides event %s: the drain registers no such kind", fields[1])
+			}
+		}
+	}
+	if seen == 0 {
+		t.Fatal("contract/provides lists no table or event entry")
+	}
+}
+
+// drainProductionFiles lists every non-test Go file of the drain module outside contract/.
+func drainProductionFiles(t *testing.T) []string {
+	t.Helper()
+	var files []string
+	err := filepath.WalkDir(".", func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if path != "." && (d.Name() == "contract" || d.Name() == "testdata" || strings.HasPrefix(d.Name(), ".")) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go") {
+			files = append(files, path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+// The drain calls only names tillr-item lists for the item package (RI-22, RI-23): a
+// selector on the package that is missing from contract/readers/item.txt is a name the item
+// utility never promised.
+func TestContractItemPackageNamesAreListed(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "tillr-item", "contract", "readers", "item.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := map[string]bool{}
+	for _, name := range strings.Fields(string(raw)) {
+		listed[name] = true
+	}
+	fset := token.NewFileSet()
+	for _, path := range drainProductionFiles(t) {
+		file, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		local := ""
+		for _, imp := range file.Imports {
+			if imp.Path.Value == `"github.com/mschulkind-oss/tillr-item/item"` {
+				local = "item"
+				if imp.Name != nil {
+					local = imp.Name.Name
+				}
+			}
+		}
+		if local == "" {
+			continue
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			sel, ok := n.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			if id, ok := sel.X.(*ast.Ident); ok && id.Name == local && id.Obj == nil && !listed[sel.Sel.Name] {
+				t.Errorf("%s: %s.%s is not listed in tillr-item/contract/readers/item.txt", path, local, sel.Sel.Name)
+			}
+			return true
+		})
+	}
+}
+
+// No production file of the drain writes the tables RI-22 names (items, item_criteria,
+// comment_intake, comment_intake_documents): each such write goes through a listed function
+// of the item package. The other item tables the drain still writes (item_edges,
+// item_followups, split_calls, request_rewrite_calls) are not RI-22's.
+func TestContractDrainWritesNoItemTable(t *testing.T) {
+	tables := []string{"items", "item_criteria", "comment_intake", "comment_intake_documents"}
+	write := regexp.MustCompile(`(?is)\b(INSERT\s+(OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM)\s+(` + strings.Join(tables, "|") + `)\b`)
+	fset := token.NewFileSet()
+	for _, path := range drainProductionFiles(t) {
+		file, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			lit, ok := n.(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return true
+			}
+			if s, err := strconv.Unquote(lit.Value); err == nil && write.MatchString(s) {
+				t.Errorf("%s: writes a tillr-item table: %s", path, write.FindString(s))
+			}
+			return true
+		})
 	}
 }

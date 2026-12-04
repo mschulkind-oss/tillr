@@ -7,10 +7,28 @@ record stored-wait records/stored-wait.json
 record item-record records/item-record.json
 face place faces/place.json
 face idea faces/idea.json
+face state faces/state.json
+face sync faces/sync.json
 place idea-words places/idea-words.txt
 package docshare readers/docshare.txt
+package item readers/item.txt
 package intakemeta readers/intakemeta.txt
 package itemmeta readers/itemmeta.txt
 package requestmeta readers/requestmeta.txt
 package rollup readers/rollup.txt
 package workflowmeta readers/workflowmeta.txt
+# Plain rows other utilities may read with their own SQL; every write goes through the item package.
+table items
+table item_criteria
+table item_edges
+table item_followups
+table item_question_waits
+table item_splits
+table request_amendments
+table request_criterion_replacements
+table request_rewrite_calls
+table request_words
+table split_calls
+table decisions
+table holds
+table idea_intake

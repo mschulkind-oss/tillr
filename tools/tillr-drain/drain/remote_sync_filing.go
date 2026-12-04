@@ -237,7 +237,7 @@ func (l *Loop) fileRemoteSyncStep(ctx context.Context, tx *store.Tx, st remoteSy
 }
 
 func (l *Loop) advanceRemoteSyncStep(ctx context.Context, tx *store.Tx, st remoteSyncState, priorBase string) error {
-	if _, err := tx.Exec(`UPDATE item_criteria SET text=? WHERE item_id=? AND criterion_id=?`, remoteSyncCriterionText(st), st.ItemID, RemoteSyncCriterion); err != nil {
+	if err := item.SetCriterionText(tx, st.ItemID, RemoteSyncCriterion, remoteSyncCriterionText(st)); err != nil {
 		return err
 	}
 	at := l.cfg.Now().UTC()
