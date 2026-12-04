@@ -149,6 +149,12 @@ type frontmatterEntry struct {
 }
 
 func frontmatterEntries(text string) []frontmatterEntry {
+	// Judge the first line before splitting the whole document: most Markdown has no
+	// front matter, and splitting every tracked file dominated the whole-tree scan.
+	first, _, _ := strings.Cut(text, "\n")
+	if strings.TrimSpace(first) != "---" {
+		return nil
+	}
 	lines := splitLines(text)
 	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
 		return nil
