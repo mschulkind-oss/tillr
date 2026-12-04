@@ -634,14 +634,21 @@ func (l *Loop) stageWorkerSession(d *Decision, spec *StageSpec) error {
 		return nil
 	}
 	// Missing handles are selected fresh by the planner. If the handle changes
-	// after the claim, refuse staging so re-planning can choose the fresh path,
-	// rather than opening the wrong session.
+	// after the claim, fall back to that same fresh path rather than opening the
+	// wrong session.
 	session, err := ReadSessionID(l.laneDirPath(d.LaneID))
 	if err != nil {
 		return err
 	}
 	if session != s.SessionID {
-		return Externalf("retained worker session %s disappeared from lane %s before staging", s.SessionID, d.LaneID)
+		// The planner treats a lost handle as a fresh start with the returned brief;
+		// do the same here rather than holding the item for a race it already handles.
+		d.WorkerSessionReason = ReasonSessionLost
+		if d.RunRequest != nil {
+			d.RunRequest.SessionTurn = false
+			d.RunRequest.ResumePrompt = ""
+		}
+		return nil
 	}
 	// A landed lane was released and reset; a revert or squash-conflict return
 	// continues the conversation on the current trunk, not the now-stale checkout

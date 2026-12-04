@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -184,4 +185,41 @@ func TestLegacyRecordReadersRemoved(t *testing.T) {
 			t.Fatalf("itemFencePath = %q, want %q", got, want)
 		}
 	})
+}
+
+// A handle that changes between planning and staging falls back to the fresh path the
+// planner uses for a lost session; it must not return an error, which holds the item as
+// stage-failed.
+func TestStageWorkerSessionHandleGoneFallsBackToFresh(t *testing.T) {
+	_, l := designSeatFixture(t)
+	const planned = "11111111-1111-4111-8111-111111111111"
+	for name, current := range map[string]string{"removed": "", "replaced": "22222222-2222-4222-8222-222222222222"} {
+		t.Run(name, func(t *testing.T) {
+			dir := l.laneDirPath("lane-1")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(dir, SessionIDFile)
+			os.Remove(file)
+			if current != "" {
+				writeForkFile(t, file, current+"\n")
+			}
+			d := &Decision{
+				LaneID:              "lane-1",
+				WorkerSessionReason: "resumed-worker",
+				Returned:            &ReturnedEnding{Cause: RefusalGate, WorkerSession: &WorkerSession{SessionID: planned}},
+				RunRequest:          &run.Request{SessionTurn: true, ResumePrompt: "brief"},
+			}
+			spec := StageSpec{}
+			if err := l.stageWorkerSession(d, &spec); err != nil {
+				t.Fatalf("stage held the item: %v", err)
+			}
+			if d.RunRequest.SessionTurn || d.RunRequest.ResumePrompt != "" || d.WorkerSessionReason != ReasonSessionLost {
+				t.Fatalf("not degraded to a fresh start: %+v %+v", d, d.RunRequest)
+			}
+			if spec.SessionID != "" || spec.Continue {
+				t.Fatalf("spec still continues the gone session: %+v", spec)
+			}
+		})
+	}
 }
