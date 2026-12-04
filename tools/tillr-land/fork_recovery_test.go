@@ -53,6 +53,7 @@ func TestForkAdvanceWhileWaitingForTheLockCannotBeOverwritten(t *testing.T) {
 }
 
 func TestForkReceiptRecoveryKeepsTheLaterDeliveryInTheCache(t *testing.T) {
+	t.Parallel()
 	for _, behind := range []bool{false, true} {
 		t.Run(fmt.Sprintf("cache-behind-%v", behind), func(t *testing.T) {
 			f := newFixture(t)

@@ -6,6 +6,7 @@ import (
 )
 
 func TestIdentityRewriteComparesEveryTreeMessageAndOrderedParent(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	tree := git(t, f.dir, "rev-parse", f.baseSHA+"^{tree}")
 	commit := func(name, msg, tr string, parents ...string) string {

@@ -6,6 +6,7 @@ import (
 )
 
 func TestLandingRestampsWorkerWithoutJudgingTrunkIdentity(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	foreign := gitAs(t, f.dir, "Other", "other@example.invalid", "commit-tree", f.baseSHA+"^{tree}", "-p", f.baseSHA, "-m", "foreign")
 	git(t, f.dir, "update-ref", "refs/heads/master", foreign, f.baseSHA)

@@ -490,6 +490,7 @@ func landingRow(t *testing.T, db, runID string) (result, reason, trunkBefore, tr
 // TestPassLandsAJudgedHead is the whole landing: one row, one event, one squashed commit
 // whose tree is the one the verdict judged and whose message names the item.
 func TestPassLandsAJudgedHead(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	db, code, out := f.land(t, "run-1", "pass")
 	if code != 0 {
@@ -533,6 +534,7 @@ func TestPassLandsAJudgedHead(t *testing.T) {
 // refuse a passing verdict. The change is squashed onto the new tip, and the landing
 // records that the tree the verdict judged is not the tree the trunk published.
 func TestAMovedTrunkSquashesTheChangeOntoTheNewTip(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	moved := f.advance(t)
 	_, code, out := f.land(t, "run-1", "pass")
@@ -561,6 +563,7 @@ func TestAMovedTrunkSquashesTheChangeOntoTheNewTip(t *testing.T) {
 // TestASquashConflictIsRecordedAndPinsTheHead: a change that conflicts with the moved trunk
 // lands nothing, records the conflict on the landing row, and pins the head so it survives.
 func TestASquashConflictIsRecordedAndPinsTheHead(t *testing.T) {
+	t.Parallel()
 	f := newConflictFixture(t)
 	db, code, out := f.land(t, "run-1", "pass")
 	if code != 1 {
@@ -591,6 +594,7 @@ func TestASquashConflictIsRecordedAndPinsTheHead(t *testing.T) {
 // TestAVerdictThatDoesNotBindTheHeadsTreeIsRefused: a verdict for another tree is no
 // judgment about this head, so nothing moves and the head is pinned.
 func TestAVerdictThatDoesNotBindTheHeadsTreeIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	other := f.verdict("pass")
 	other["tree_sha"] = strings.Repeat("0", 40)
@@ -616,6 +620,7 @@ func TestAVerdictThatDoesNotBindTheHeadsTreeIsRefused(t *testing.T) {
 
 // TestAVerdictThatDoesNotBindTheBaseIsRefused.
 func TestAVerdictThatDoesNotBindTheBaseIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	other := f.verdict("pass")
 	other["base_sha"] = strings.Repeat("0", 40)
@@ -638,6 +643,7 @@ func TestAVerdictThatDoesNotBindTheBaseIsRefused(t *testing.T) {
 // TestAFailedVerdictLandsNothing: a completed negative verdict is a refusal, and the trunk
 // does not move.
 func TestAFailedVerdictLandsNothing(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	_, code, out := f.land(t, "run-1", "fail")
 	if code != 1 {
@@ -655,6 +661,7 @@ func TestAFailedVerdictLandsNothing(t *testing.T) {
 // TestAnErrorVerdictIsRefusedRatherThanReadAsAFailure: §5.7 says an error verdict is never
 // a failure of the change, so it must not read as one.
 func TestAnErrorVerdictIsRefusedRatherThanReadAsAFailure(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	_, code, out := f.land(t, "run-1", "error")
 	if code != 1 {
@@ -668,6 +675,7 @@ func TestAnErrorVerdictIsRefusedRatherThanReadAsAFailure(t *testing.T) {
 
 // TestALandingRefusesARepositoryThatConfiguresNoIdentity.
 func TestALandingRefusesARepositoryThatConfiguresNoIdentity(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	identity := []string{"GIT_CONFIG_GLOBAL=" + deployedConfig(t, "", "")}
 	db := filepath.Join(scratch(t, "store"), "state.db")
@@ -685,6 +693,7 @@ func TestALandingRefusesARepositoryThatConfiguresNoIdentity(t *testing.T) {
 // TestALandingRefusesARepositoryLocalIdentityOverride: the identity a landing publishes is
 // the value a lane cannot write, and a local override is exactly that value.
 func TestALandingRefusesARepositoryLocalIdentityOverride(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	git(t, f.dir, "config", "--local", "user.name", "lane")
 	git(t, f.dir, "config", "--local", "user.email", "lane@example.invalid")
@@ -700,6 +709,7 @@ func TestALandingRefusesARepositoryLocalIdentityOverride(t *testing.T) {
 // TestAPatchBranchLandingAdvancesThePatchRef: a fork-series delivery moves the patch branch
 // rather than the trunk.
 func TestAPatchBranchLandingAdvancesThePatchRef(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	git(t, f.dir, "branch", "patch/pi", f.baseSHA)
 	cache := filepath.Join(f.dir, ".forks/pi")
@@ -730,6 +740,7 @@ func TestAPatchBranchLandingAdvancesThePatchRef(t *testing.T) {
 // TestAPatchBranchAtTheHeadIsRefused: the run's own export delivered the head, so a second
 // move would deliver one change twice.
 func TestAPatchBranchAtTheHeadIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	git(t, f.dir, "branch", "patch/pi", f.headSHA)
 	_, code, out := f.land(t, "run-1", "pass", "--base-ref", "patch/pi")
@@ -744,6 +755,7 @@ func TestAPatchBranchAtTheHeadIsRefused(t *testing.T) {
 // TestAPatchBranchThatRewindsIsRefused: a head that does not descend from the branch's tip
 // would drop the commits between them.
 func TestAPatchBranchThatRewindsIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	git(t, f.dir, "checkout", "-B", "patch/pi", f.headSHA)
 	write(t, filepath.Join(f.dir, "later.txt"), "later\n")
@@ -762,6 +774,7 @@ func TestAPatchBranchThatRewindsIsRefused(t *testing.T) {
 // TestALandingMovesTheTrunkWorktree: a landing is a write to the repository, not to a ref,
 // so the worktree that has the trunk checked out matches it afterwards.
 func TestALandingMovesTheTrunkWorktree(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	if _, code, out := f.land(t, "run-1", "pass"); code != 0 {
 		t.Fatalf("pass exited %d: %s", code, out)
@@ -776,6 +789,7 @@ func TestALandingMovesTheTrunkWorktree(t *testing.T) {
 
 // TestALandingLeavesUncommittedContentOnAnUntouchedPathAlone.
 func TestALandingLeavesUncommittedContentOnAnUntouchedPathAlone(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	write(t, filepath.Join(f.dir, "untouched.txt"), "mine\n")
 	if _, code, out := f.land(t, "run-1", "pass"); code != 0 {
@@ -790,6 +804,7 @@ func TestALandingLeavesUncommittedContentOnAnUntouchedPathAlone(t *testing.T) {
 // fast-forward would stop on the untracked file, and a landing that went through anyway
 // would leave it mixed into the trunk. The refusal is recorded on the landing row.
 func TestALandingIsRefusedWhenTheTrunkWorktreeHoldsUncommittedContentOnALandedPath(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	write(t, filepath.Join(f.dir, "candidate.txt"), "mine\n")
 	db, code, out := f.land(t, "run-1", "pass")
@@ -815,6 +830,7 @@ func TestALandingIsRefusedWhenTheTrunkWorktreeHoldsUncommittedContentOnALandedPa
 // TestALandingIntoARepositoryWithNoTrunkWorktreeMovesOnlyTheRef: with no worktree holding
 // the branch, the guarded update-ref is the whole of the move.
 func TestALandingIntoARepositoryWithNoTrunkWorktreeMovesOnlyTheRef(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	git(t, f.dir, "checkout", "--detach", f.baseSHA)
 	_, code, out := f.land(t, "run-1", "pass", "--base-ref", f.ref)
@@ -866,6 +882,7 @@ sys.exit(code)
 
 // TestOneGatesAndLandsABranch.
 func TestOneGatesAndLandsABranch(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	db := filepath.Join(scratch(t, "store"), "state.db")
 	code, out := run(t, "one", "--store", db, "--repo", f.dir, "--branch", "candidate",
@@ -969,6 +986,7 @@ func TestALandingIsExcludedWhileTheLockIsHeld(t *testing.T) {
 // TestHelpIsTheFaceSurface: the two faces are the whole surface, and the retired queue faces
 // are unknown.
 func TestHelpIsTheFaceSurface(t *testing.T) {
+	t.Parallel()
 	code, out := run(t, "--help")
 	if code != 0 {
 		t.Fatalf("--help exited %d: %s", code, out)
@@ -994,6 +1012,7 @@ func TestHelpIsTheFaceSurface(t *testing.T) {
 // The event a landing appends carries the whole landing, so a reader answers why an item did
 // not land without decoding a face's stdout.
 func TestTheLandingEventCarriesTheWholeLanding(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	db, code, out := f.land(t, "run-1", "pass")
 	if code != 0 {
@@ -1016,6 +1035,7 @@ func TestTheLandingEventCarriesTheWholeLanding(t *testing.T) {
 // TestTheClockIsAnInput: the --now a face is given is the clock its record and its event are
 // stamped with, so a fixture run is reproducible from the flag alone.
 func TestTheClockIsAnInput(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	db, code, out := f.land(t, "run-1", "pass")
 	if code != 0 {

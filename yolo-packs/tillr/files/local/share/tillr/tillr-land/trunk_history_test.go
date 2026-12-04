@@ -14,6 +14,7 @@ import (
 )
 
 func TestLockedLandingRefusesRewrittenObservedTipNotCandidateBase(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	observed := f.advance(t)
 	git(t, f.dir, "reset", "--hard", f.baseSHA)
@@ -33,6 +34,7 @@ func TestLockedLandingRefusesRewrittenObservedTipNotCandidateBase(t *testing.T) 
 }
 
 func TestLockedLandingAcceptsFastForwardBeyondObservedTip(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	observed := f.trunk(t)
 	moved := f.advance(t)
@@ -130,6 +132,7 @@ func TestLandingWaitingForLockReadsNewDurableRewrite(t *testing.T) {
 }
 
 func TestRestoringDurableLostTipStillChecksRequestObservation(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	lost := f.advance(t)
 	write(t, filepath.Join(f.dir, "later.txt"), "later observation\n")
@@ -177,6 +180,7 @@ func TestRestoringDurableLostTipStillChecksRequestObservation(t *testing.T) {
 }
 
 func TestStaleLandingObservationCannotBypassDurableRewrite(t *testing.T) {
+	t.Parallel()
 	for _, alreadyLost := range []bool{false, true} {
 		t.Run(map[bool]string{false: "newly-detected", true: "already-observed"}[alreadyLost], func(t *testing.T) {
 			f := newFixture(t)

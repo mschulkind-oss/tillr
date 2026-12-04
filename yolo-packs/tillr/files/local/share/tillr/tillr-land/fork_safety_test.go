@@ -7,6 +7,7 @@ import (
 )
 
 func TestForkDeliveryRequiresABuildCheckInTheVerdict(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	git(t, f.dir, "branch", "patch/pi", f.baseSHA)
 	verdict := f.verdict("pass")
@@ -22,6 +23,7 @@ func TestForkDeliveryRequiresABuildCheckInTheVerdict(t *testing.T) {
 }
 
 func TestForkDeliveryRefusesUnchangedTreeWithoutBuildCheck(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	git(t, f.dir, "checkout", "-q", "-B", "candidate", f.baseSHA)
 	git(t, f.dir, "commit", "-q", "--allow-empty", "-m", "audit: all commits still needed")
@@ -43,6 +45,7 @@ func TestForkDeliveryRefusesUnchangedTreeWithoutBuildCheck(t *testing.T) {
 }
 
 func TestTrunkLandingRefusesUnchangedTreeCandidate(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	git(t, f.dir, "checkout", "-q", "-B", "candidate", f.baseSHA)
 	git(t, f.dir, "commit", "-q", "--allow-empty", "-m", "audit: nothing to change")
@@ -60,6 +63,7 @@ func TestTrunkLandingRefusesUnchangedTreeCandidate(t *testing.T) {
 }
 
 func TestForkDeliveryNeverOverwritesDirtyCacheWork(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	git(t, f.dir, "branch", "patch/pi", f.baseSHA)
 	cache := filepath.Join(f.dir, ".forks/pi")
@@ -76,6 +80,7 @@ func TestForkDeliveryNeverOverwritesDirtyCacheWork(t *testing.T) {
 }
 
 func TestForkDeliveryRecoversAMoveBeforeTheReceiptAndRefreshesCache(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	git(t, f.dir, "branch", "patch/pi", f.headSHA)
 	git(t, f.dir, "update-ref", "refs/tillr/landed/run-recover", f.headSHA)
@@ -96,6 +101,7 @@ func TestForkDeliveryRecoversAMoveBeforeTheReceiptAndRefreshesCache(t *testing.T
 }
 
 func TestForkDeliveryAcceptsRestackedCacheWithSameTreeParent(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	git(t, f.dir, "branch", "patch/pi", f.baseSHA)
 	// Simulate a patch branch that was restacked to f.baseSHA with the same tree
@@ -126,6 +132,7 @@ func TestForkDeliveryAcceptsRestackedCacheWithSameTreeParent(t *testing.T) {
 }
 
 func TestForkDeliveryRefusesDivergentCacheWithDifferentTree(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	git(t, f.dir, "branch", "patch/pi", f.baseSHA)
 	cache := filepath.Join(f.dir, ".forks/pi")

@@ -9,6 +9,7 @@ import (
 )
 
 func TestNoRedCapWhenTrunkUnprovenOrRed(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	git(t, f.dir, "update-ref", "refs/tillr/green", f.baseSHA)
 	// Advance trunk without updating green (unproven trunk) and record a red heavy report.

@@ -83,6 +83,7 @@ func Last() int {
 // but do not build together land only the first. The second comes back as a squash
 // conflict that names the module and the compiler's complaint, and the trunk does not move.
 func TestAMergeThatDoesNotCompileIsRefusedAsAConflict(t *testing.T) {
+	t.Parallel()
 	f := newCompileTogetherFixture(t)
 	moved := f.trunk(t)
 	_, code, out := f.land(t, "run-1", "pass")
@@ -107,6 +108,7 @@ func TestAMergeThatDoesNotCompileIsRefusedAsAConflict(t *testing.T) {
 
 // TestAMergeThatCompilesStillLands: the check refuses only a tree that does not build.
 func TestAMergeThatCompilesStillLands(t *testing.T) {
+	t.Parallel()
 	f := newCompileTogetherFixture(t)
 	// Put the trunk back on the base and move it by an unrelated file, so the squash
 	// differs from the gated tree and the check runs and passes.

@@ -9,6 +9,7 @@ import (
 // A retained run may call pass again with its original verdict after the owner
 // resolves the path. Use the same store, run, head and verdict on both calls.
 func TestDirtyLandingRetriesOriginalVerdictAfterOwnerResolution(t *testing.T) {
+	t.Parallel()
 	for _, resolution := range []string{"restore", "commit"} {
 		t.Run(resolution, func(t *testing.T) {
 			f := newFixture(t)

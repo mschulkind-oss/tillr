@@ -12,6 +12,7 @@ import (
 // refs/heads/patch/<fork> for a pin-tracked fork, it records the new tip and its
 // upstream merge base in yolo-packs/fork-pins/<fork> in a landed trunk commit.
 func TestForkLandingWritesPinInTrunkCommit(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	upstreamBase := f.baseSHA
 	oldTip := f.headSHA
@@ -92,6 +93,7 @@ func TestForkLandingWritesPinInTrunkCommit(t *testing.T) {
 // rebase lands, yolo-packs/fork-pins/<fork> in the landed trunk commit holds both
 // the rebased tip and the new upstream release as its merge base.
 func TestForkRebaseLandingUpdatesPinTipAndMergeBase(t *testing.T) {
+	t.Parallel()
 	r := newRebaseFixture(t)
 	oldBase := git(t, r.dir, "rev-parse", r.release+"^")
 	const remote = "git@github.com:example/tillr"
@@ -141,6 +143,7 @@ func TestForkRebaseLandingUpdatesPinTipAndMergeBase(t *testing.T) {
 // edits to yolo-packs/fork-pins/<fork> on the trunk refuse the landing before
 // refs/heads/patch/<fork> moves.
 func TestForkLandingRefusesDirtyPinWithoutMovingPatchRef(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	upstreamBase := f.baseSHA
 	oldTip := f.headSHA

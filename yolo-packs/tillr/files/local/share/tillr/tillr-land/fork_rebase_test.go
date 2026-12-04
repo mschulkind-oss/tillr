@@ -136,6 +136,7 @@ func (r rebaseFixture) runGate(t *testing.T) string {
 }
 
 func TestForkReleaseRebaseLandsExactHead(t *testing.T) {
+	t.Parallel()
 	r := newRebaseFixture(t)
 	verdict := r.runGate(t)
 	db := filepath.Join(scratch(t, "rebase-store"), "state.db")
@@ -196,6 +197,7 @@ func (r rebaseFixture) unchanged(t *testing.T, tip, pin string) {
 }
 
 func TestForkReleaseRebaseRequiresPassingBoundVerdict(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, want string }{
 		{"missing-input", ""}, {"failed", "verdict-failed"}, {"wrong-tree", "verdict-mismatch"},
 		{"wrong-verdict-base", "verdict-mismatch"}, {"no-build", "verdict-mismatch"},
@@ -260,6 +262,7 @@ func TestForkReleaseRebaseRequiresPassingBoundVerdict(t *testing.T) {
 }
 
 func TestForkReleaseRebaseRequiresSelectedNewReleaseAndLinearRange(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"wrong-staged-base", "nonrelease", "same-release", "wrong-release", "merge-above-release"} {
 		t.Run(name, func(t *testing.T) {
 			r := newRebaseFixture(t)
@@ -300,6 +303,7 @@ func (r rebaseFixture) advanceFromRelease(t *testing.T) string {
 }
 
 func TestForkReleaseRebasePinsAtomically(t *testing.T) {
+	t.Parallel()
 	t.Run("conflicting", func(t *testing.T) {
 		r := newRebaseFixture(t)
 		git(t, r.dir, "update-ref", r.pin(), r.release)
@@ -325,6 +329,7 @@ func TestForkReleaseRebasePinsAtomically(t *testing.T) {
 }
 
 func TestForkReleaseRebaseGuardsCacheBeforeDelivery(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"dirty", "staged-only", "detached", "advanced-main", "advanced-patch"} {
 		t.Run(name, func(t *testing.T) {
 			r := newRebaseFixture(t)

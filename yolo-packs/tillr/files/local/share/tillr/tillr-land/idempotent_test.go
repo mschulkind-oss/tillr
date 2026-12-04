@@ -185,6 +185,7 @@ func commitsSince(t *testing.T, f fixture) []string {
 // the trunk took the squash, the receipt never committed, and the drain lands the same
 // gated candidate again. The second call records the commit the trunk already carries.
 func TestALandingKilledBetweenMoveAndReceiptIsRecordedNotRepeated(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	db := filepath.Join(scratch(t, "store"), "state.db")
 	args := f.passArgs(t, db, "item_042", "run-1")
@@ -216,6 +217,7 @@ func TestALandingKilledBetweenMoveAndReceiptIsRecordedNotRepeated(t *testing.T) 
 // top of the unrecorded commit before the retry. The retry still finds its own commit in
 // the trunk's history, records it, and adds nothing on top.
 func TestARecoveredLandingIsRecordedBeneathAnotherItemsLaterLanding(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	other := f.candidateFrom(t, "other-item", "second.txt", "second\n")
 	db := filepath.Join(scratch(t, "store"), "state.db")
@@ -252,6 +254,7 @@ func TestARecoveredLandingIsRecordedBeneathAnotherItemsLaterLanding(t *testing.T
 // during the final move, while the lander holds the checkout's index lock. The lock stays, as
 // a killed Git command's does, and says whose it is; the next landing removes it and lands.
 func TestALanderKilledWithTheIndexLockLeavesItNamedAndTheNextLandingRemovesIt(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	other := f.candidateFrom(t, "other-item", "second.txt", "second\n")
 	db := filepath.Join(scratch(t, "store"), "state.db")
@@ -271,6 +274,7 @@ func TestALanderKilledWithTheIndexLockLeavesItNamedAndTheNextLandingRemovesIt(t 
 // the killed landing and committed the same change by hand. Tree equality is not the
 // landing: the retry records no landing at either commit, and adds no empty commit.
 func TestAnUnrelatedCommitWithTheSameTreeIsNotTakenForTheLanding(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	db := filepath.Join(scratch(t, "store"), "state.db")
 	args := f.passArgs(t, db, "item_042", "run-1")
@@ -302,6 +306,7 @@ func TestAnUnrelatedCommitWithTheSameTreeIsNotTakenForTheLanding(t *testing.T) {
 // already carries squashes to the tip's own tree. That is a finding, not a commit: the
 // landing is refused as already-on-trunk, nothing moves, and the head is pinned.
 func TestAnEmptySquashIsRefusedAsAlreadyOnTrunk(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	db := filepath.Join(scratch(t, "store"), "state.db")
 	code, out, stderr := passBoth(t, f.passArgs(t, db, "item_042", "run-1"))
@@ -334,6 +339,7 @@ func TestAnEmptySquashIsRefusedAsAlreadyOnTrunk(t *testing.T) {
 // of run-1 is on the trunk, and run-1 is then asked to land a different head. The earlier
 // commit is not the squash of this head, so this is a new landing, not a recovery.
 func TestTheSameRunLandingADifferentHeadIsNotTakenForItsEarlierLanding(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	db := filepath.Join(scratch(t, "store"), "state.db")
 	earlier := killAfterMove(t, f, f.passArgs(t, db, "item_042", "run-1"))
@@ -364,6 +370,7 @@ func TestTheSameRunLandingADifferentHeadIsNotTakenForItsEarlierLanding(t *testin
 // store committed a landing and its trunk observation, and Git lost the commit (an OS crash
 // before Git flushed it). The next landing must say what was lost and move nothing.
 func TestAStoredTrunkTipGitNoLongerHasIsAnActionableExternalFailure(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	other := f.candidateFrom(t, "other-item", "second.txt", "second\n")
 	db := filepath.Join(scratch(t, "store"), "state.db")
@@ -417,6 +424,7 @@ func TestAStoredTrunkTipGitNoLongerHasIsAnActionableExternalFailure(t *testing.T
 // lands the same gated candidate again under the same run. That is the landing already
 // recorded: it is answered as stored, exit 0, with no second row, event or commit.
 func TestARetryOfARecordedLandingAnswersTheStoredRow(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	db := filepath.Join(scratch(t, "store"), "state.db")
 	args := f.passArgs(t, db, "item_042", "run-1")
@@ -449,6 +457,7 @@ func TestARetryOfARecordedLandingAnswersTheStoredRow(t *testing.T) {
 // the marker's parent reproduces the marker's tree, so only the receipt that already names
 // the marker's commit keeps it from being recorded as a second landing of that commit.
 func TestATwinHeadUnderARecordedRunIsNotRecordedAsASecondLanding(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	db := filepath.Join(scratch(t, "store"), "state.db")
 	code, out, stderr := passBoth(t, f.passArgs(t, db, "item_042", "run-1"))
@@ -475,6 +484,7 @@ func TestATwinHeadUnderARecordedRunIsNotRecordedAsASecondLanding(t *testing.T) {
 // marker's ref name, so an id carrying revision syntax would read a different object. It is
 // refused as a malformed request, before anything is read or moved.
 func TestARunIDThatIsNotARefComponentIsRefusedBeforeAnyGitRead(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	db := filepath.Join(scratch(t, "store"), "state.db")
 	code, out, stderr := passBoth(t, f.passArgs(t, db, "item_042", "x~1"))

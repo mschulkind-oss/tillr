@@ -7,6 +7,7 @@ import (
 )
 
 func TestConfiguredTrunkBranchWithoutMain(t *testing.T) {
+	t.Parallel()
 	dir := scratch(t, "repo-trunk-setting")
 	git(t, dir, "init", "-b", "dev")
 	write(t, filepath.Join(dir, "base.txt"), "base\n")

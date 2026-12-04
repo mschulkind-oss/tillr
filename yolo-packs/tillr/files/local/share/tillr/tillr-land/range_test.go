@@ -176,6 +176,7 @@ func TestSingleCommitWithVerbatimTrailingSpacesKeepsItsMessageUnchanged(t *testi
 }
 
 func TestDefaultCommitListKeepsTheTrunkWorktreeClean(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	_, code, out := f.land(t, "run-single", "pass")
 	if code != 0 {
@@ -201,6 +202,7 @@ func TestDefaultCommitListKeepsTheTrunkWorktreeClean(t *testing.T) {
 }
 
 func TestUnwritableCommitListDoesNotMoveTrunk(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dir := filepath.Join(scratch(t, "run-file"), "not-a-directory")
 	write(t, dir, "file\n")
@@ -214,6 +216,7 @@ func TestUnwritableCommitListDoesNotMoveTrunk(t *testing.T) {
 }
 
 func TestMessageSourceMustBeACommitInTheCandidateRange(t *testing.T) {
+	t.Parallel()
 	for _, invalid := range []string{"base", "outside", "blob", "missing"} {
 		t.Run(invalid, func(t *testing.T) {
 			f := newFixture(t)

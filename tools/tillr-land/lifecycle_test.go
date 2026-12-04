@@ -13,6 +13,7 @@ import (
 )
 
 func TestPassRefusesAnItemClosedAfterItsGate(t *testing.T) {
+	t.Parallel()
 	for _, disposition := range []string{"closed", "resolved-elsewhere"} {
 		t.Run(disposition, func(t *testing.T) {
 			f := newFixture(t)

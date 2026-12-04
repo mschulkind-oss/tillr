@@ -119,6 +119,7 @@ func (s sameTreeFixture) historyPin() string {
 }
 
 func TestForkSameTreeRewriteDeliversAndRecordsOldHead(t *testing.T) {
+	t.Parallel()
 	s := newSameTreeFixture(t)
 
 	// Track a fork pin on trunk to verify it updates alongside the same-tree rewrite.
@@ -187,6 +188,7 @@ func TestForkSameTreeRewriteDeliversAndRecordsOldHead(t *testing.T) {
 }
 
 func TestForkSameTreeRewriteRefusesDifferentTree(t *testing.T) {
+	t.Parallel()
 	s := newSameTreeFixture(t)
 	s.installSameReleaseTarget(t)
 
@@ -213,6 +215,7 @@ func TestForkSameTreeRewriteRefusesDifferentTree(t *testing.T) {
 }
 
 func TestForkSameTreeRewriteRefusesNonLinearHistory(t *testing.T) {
+	t.Parallel()
 	s := newSameTreeFixture(t)
 	s.installSameReleaseTarget(t)
 
@@ -233,6 +236,7 @@ func TestForkSameTreeRewriteRefusesNonLinearHistory(t *testing.T) {
 }
 
 func TestForkSameTreeRewriteRefusesRewrittenUpstreamBase(t *testing.T) {
+	t.Parallel()
 	t.Run("orphan", func(t *testing.T) {
 		s := newSameTreeFixture(t)
 		s.installSameReleaseTarget(t)
