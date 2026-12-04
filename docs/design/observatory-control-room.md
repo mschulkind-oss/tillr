@@ -5,7 +5,7 @@ stage: DECIDED
 stage-since: 2026-12-04
 updated: 2026-12-04
 tags: [tillr, observatory, view, drain, ux, design]
-summary: "Top-down redesign of the tillr observatory around two tiers — a plain-English human control room answering the operational questions currently asked of the whale, and an on-demand implementation drill-down — plus the upstream tillr contracts (work categories and priority bands, slot-level idle attribution, native efficiency and queue-trend rollups, and plain-English reason translation) needed to power it truthfully."
+summary: "Top-down redesign of the tillr observatory around two tiers — a plain-English human control room answering the operational questions currently asked of the whale, and an on-demand implementation drill-down — plus the upstream tillr contracts (work categories alongside existing roadmap milestones, slot-level idle attribution, native efficiency and queue-trend rollups, and plain-English reason translation) needed to power it truthfully."
 next: "Write the companion implementation plan (observatory-control-room-plan.md) and build the four upstream contracts and Control Room UI (OQ-OCR1 through OQ-OCR3 settled as Option A on 2026-12-04)."
 depends-on:
   - ../reference/observatory-redesign.md
@@ -87,8 +87,8 @@ Pulse is a **single-viewport summary** — no full tables or long scrolling list
    - **Capacity & Bottleneck** (→ `/queue`): `Active / Cap` lanes (e.g., `4 / 15 active`) + one-line breakdown of why idle slots are unused (e.g., *"6 trunk repair · 3 overlapping paths · 2 owner wait"*).
    - **Alerts & Backends** (→ `/alerts`): Active seat profile, quota alarms, and live alert-handling count (`N active: X being fixed, Y unhandled`) turning red whenever any alert is unhandled/ignored.
 2. **Attention Row (2 summary cards):**
-   - **OQ Runway & Owner Blockers** (→ `/queue?tab=owner-blocked` or **Open Vantage ↗**): One-line **OQ runway** (*"1 ready Tier 0–1 item left before spilling to Tier 3 or idle lanes"* vs. *"9 ready Tier 0–2 items of runway"*), total queued items held on open rulings, and the single highest-impact blocker by name. Never mirrors Vantage's full backlog.
-   - **Active Work & Anomalies** (→ `/queue` or `/anomalies`): One-line tier mix of running work (*"1 Fixer · 1 Tier 0 · 1 Tier 1 · 1 Request"*) plus the count and headlines of auto-flagged anomalies (long-running fixers, wheel-spinning items, retry loops, priority inversions).
+   - **OQ Runway & Owner Blockers** (→ `/queue?tab=owner-blocked` or **Open Vantage ↗**): One-line **OQ runway** anchored to the active roadmap milestone (*"1 ready item left in `Queue & Graph` before spilling into `Fast Tests` or idle lanes"* vs. *"9 ready items ahead of the first OQ-blocked work"*), total queued items held on open rulings, and the single highest-impact blocker by name. Never mirrors Vantage's full backlog.
+   - **Active Work & Anomalies** (→ `/queue` or `/anomalies`): One-line milestone/role mix of running work (*"1 Fixer · 1 Queue & Graph · 1 Fast Tests · 1 Request"*) plus the count and headlines of auto-flagged anomalies (long-running fixers, wheel-spinning items, retry loops, milestone spillover).
 3. **Outcomes Row (2 compact cards — multi-window numbers, no sparklines or single-window toggles):**
    - **Throughput & Queue** (→ `/trunk` or `/queue`): A compact tabular-numerals grid across `1h`, `24h`, `48h`, and `7d` showing landings broken down by `Features / Fixes / Docs`, items added, and net queue change (`start → now`).
    - **Speed & Efficiency** (→ Tier 2 `/performance`): Load-invariant gate CPU median, spend goodput, and wheel-spin rate across `24h` and `7d`.
@@ -104,7 +104,7 @@ Reached by clicking the **Alerts & Backends** card on Pulse (or the Alerts pill 
 
 Replaces `/items` and `/questions` as the primary planning audit surface:
 
-- **Tier Burn-Down Strip:** Counts of queued, running, blocked, and landed (24h) work per priority band (`Tier 0`, `Tier 1–2`, `Consumer Requests`, `Fixers`, `Tier 3+ / Backlog`), making it obvious whether top priorities are moving.
+- **Milestone Burn-Down Strip:** Counts of queued, running, blocked, and landed (24h) work grouped by the repository's own **`roadmap_milestone`** values in roadmap order (plus `Fixers` and `Requests` for non-roadmap work), making it immediately obvious whether the current milestone is moving without inventing a second tier vocabulary.
 - **Ordered Work List:** Plain-English titles in true priority order, showing category badge, plain-English state, and — whenever a higher-priority item is skipped — a plain-English reason (*"Waiting on open question in [Doc Title]"*, *"Waiting on [Other Item Title]"*, *"Shares files with active lane"*).
 - **Filter Tabs:** `Active Queue` (default), `Owner-Blocked` (items near the front of the queue held on an operational decision or Vantage question, with an **Open in Vantage ↗** handoff rather than mirroring all roadmap docs), `Blocked / Stuck`, and `Recently Landed`.
 - **Write Controls (when `--write` is enabled):** Reorder priority and file a new idea in plain words, keeping the existing `tillr-item` subprocess contract ([observatory actions](../reference/observatory-actions.md)).
@@ -140,12 +140,12 @@ Cutover replaces `/`, `/queue` (redirecting `/items` and `/questions`), `/trunk`
 
 A tree audit shows that ~75% of the required data is already recorded in `.tillr/state.db` and `.tillr/loop/` (item titles, push lag in `push_summary`, backend profile state in `profile_state`, load-invariant CPU events in `perf/cpu`, roadmap rollups, and watch alerts). Four small upstream contracts — plus one optional CI integration — are needed outside the React UI so Tier 1 is truthful and never guesses.
 
-### 5.1 Work Category and Priority Band
+### 5.1 Work Category and Roadmap Milestones
 
-Today `items` stores sparse `rank`, `kind`, `intake_source`, and `roadmap_milestone`, which is not enough to answer *"how many landings were real features vs. fixer churn?"* or *"why are Tier 3s running ahead of Tier 1s?"* without brittle string-prefix heuristics.
+Today `items` already stores `roadmap_milestone` (populated from the repository's roadmap) alongside `rank`, `kind`, and `intake_source`, which is enough to group work by milestone without inventing a duplicate tier taxonomy. What is missing is a clean **work category** to answer *"how many landings were real features vs. fixer or doc churn?"* without brittle string-prefix heuristics.
 
-- **Contract:** Derive **priority band** (`tier-0`, `tier-1-2`, `request`, `fixer`, `tier-3-plus`, `unranked`) dynamically from roadmap section + intake source at read/sync time, keeping priority strictly derived from the roadmap, and add one closed `category` column (`feature`, `fix`, `doc`, `maintenance`) on `items` populated by `tillr-item` at filing/sync time with deterministic fallback for legacy rows ([`OQ-OCR1`](#OQ-OCR1)).
-- **Writer:** `tillr-item` owns `items.category` (at sync/request/defect filing); `tillr-view` derives the priority band from roadmap order and intake metadata.
+- **Contract:** Use `items.roadmap_milestone` directly (with operational labels `Fixer`, `Request`, or `Unmilestoned` for non-roadmap items) as the sole priority grouping in Tier 1, and add one closed `category` column (`feature`, `fix`, `doc`, `maintenance`) on `items` populated by `tillr-item` at filing/sync time with deterministic fallback for legacy rows ([`OQ-OCR1`](#OQ-OCR1)).
+- **Writer:** `tillr-item` owns both `items.roadmap_milestone` (from roadmap sync) and `items.category` (at sync/request/defect filing).
 
 ### 5.2 Per-Pass Slot Capacity Attribution
 
@@ -203,7 +203,7 @@ Today `holdrules` and store events emit internal machine codes (`settling`, `def
 | D-OCR4 | Collapse 7-state provenance badges into one partial/estimated indicator in Tier 1; preserve all 7 states in Tier 2 ([§2](#2-design-principles-and-non-goals)) | Designer decision (owner may overturn) | Keeps truthfulness without visual clutter on triage screens. |
 | D-OCR5 | Compute queue trends, efficiency metrics (load-invariant gate CPU, goodput, wheel-spin), and slot-idle attribution in shared Go projections ([§5](#5-upstream-tillr-contracts-required)) | Designer decision (owner may overturn) | Eliminates ad-hoc whale scripts (`lane-metrics.py`) and guarantees CLI, whale briefing, and browser parity. |
 | D-OCR6 | Retain read-only SQLite handle, `--write` subprocess delegation, no-USD-price rule, three-way state encoding, and honest Pause ([§2](#2-design-principles-and-non-goals)) | Inherited from [observatory redesign](../reference/observatory-redesign.md) | Preserves proven safety and truthfulness guarantees across the redesign. |
-| OQ-OCR1 | Option A: derive priority band dynamically from roadmap section + intake source; add one closed `category` column (`feature`, `fix`, `doc`, `maintenance`) on `items` populated by `tillr-item` with legacy fallback ([§5.1](#51-work-category-and-priority-band)) | Owner ruling (2026-12-04) | Keeps priority strictly derived from the roadmap while making feature-vs-fix-vs-doc a clean, durable fact on each item. |
+| OQ-OCR1 | Option A (refined 2026-12-04): use existing `items.roadmap_milestone` directly (plus `Fixer` / `Request` / `Unmilestoned`) instead of a separate tier taxonomy; add one closed `category` column (`feature`, `fix`, `doc`, `maintenance`) on `items` populated by `tillr-item` with legacy fallback ([§5.1](#51-work-category-and-roadmap-milestones)) | Owner ruling (2026-12-04) | Avoids duplicating roadmap milestones with a second tier vocabulary, stays repo-agnostic, and makes feature-vs-fix-vs-doc a clean, durable fact on each item. |
 | OQ-OCR2 | Option A: replace `/`, `/queue` (redirecting `/items` and `/questions`), `/trunk`, `/item/<id>`, and top nav in place; keep existing forensic routes under Tier 2 links and the **Internals ▾** menu ([§4](#4-tier-2-on-demand-implementation-drill-down)) | Owner ruling (2026-12-04) | Avoids maintaining two UIs while preserving every existing forensic deep link and test. |
 | OQ-OCR3 | Option A: show a compact `CI: passing / failing (<workflow>)` chip on Pulse and `/trunk` when `drain.ci-run` events exist, hidden when unconfigured ([§5.5](#55-hosted-ci-integration)) | Owner ruling (2026-12-04) | Surfaces hosted CI failures directly in the Control Room while adding zero polling or credentials to `tillr-view`. |
 | D-OCR7 | Surface a first-class **Alerts & Handling** readout on Pulse showing what is alerting, whether it is being handled or ignored (`Being fixed`, `Fix queued`, `Triaging`, `Unhandled`), and the linked fix item by plain-English title ([§3.1](#31-pulse---is-the-system-healthy-and-what-needs-me)) | Owner direction (2026-12-04) | Lets the owner immediately verify that watch alerts are actively being fixed rather than silently ignored, without digging into raw alert episodes. |
