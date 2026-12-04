@@ -33,6 +33,13 @@ func init() {
 	}
 }
 
+// nonCommittingSeats are the seats that read or judge a lane's commit and never make one,
+// so a clean commit under them is the build's, not a run that failed to end. A verify run
+// on such a lane ran 32 minutes and was alerted at 15.
+var nonCommittingSeats = map[string]bool{
+	"verify": true, "review": true, "scout": true, "test-run": true, "classify": true,
+}
+
 // LaneCommitState is the git state of a live run's lane worktree.
 type LaneCommitState struct {
 	BaseSHA  string
@@ -64,19 +71,20 @@ type committedPayload struct {
 // PlanCommitted inspects live runs' lane worktrees and answers the drain.run-committed
 // and drain.run-committed-cleared events to record.
 func PlanCommitted(r *store.Reader, inspectLane func(laneID string) (LaneCommitState, error), at time.Time) ([]CommittedChange, error) {
-	rows, err := r.Query(`SELECT r.run_id, COALESCE(r.item_id, ''), COALESCE(r.lane_id, ''), COALESCE(i.title, r.item_id, ''), COALESCE(r.started_at, 0)
+	rows, err := r.Query(`SELECT r.run_id, COALESCE(r.item_id, ''), COALESCE(r.lane_id, ''), COALESCE(i.title, r.item_id, ''), COALESCE(r.started_at, 0), COALESCE(r.seat, '')
 FROM runs r LEFT JOIN items i ON i.item_id = r.item_id WHERE r.state = 'running'`)
 	if err != nil {
 		return nil, err
 	}
 	type liveRow struct {
 		runID, itemID, laneID, title string
+		seat                         string
 		startedMS                    int64
 	}
 	var live []liveRow
 	for rows.Next() {
 		var x liveRow
-		if err := rows.Scan(&x.runID, &x.itemID, &x.laneID, &x.title, &x.startedMS); err != nil {
+		if err := rows.Scan(&x.runID, &x.itemID, &x.laneID, &x.title, &x.startedMS, &x.seat); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -91,7 +99,7 @@ FROM runs r LEFT JOIN items i ON i.item_id = r.item_id WHERE r.state = 'running'
 	var changes []CommittedChange
 	active := map[string]bool{}
 	for _, x := range live {
-		if x.runID == "" || x.laneID == "" {
+		if x.runID == "" || x.laneID == "" || nonCommittingSeats[x.seat] {
 			continue
 		}
 		st, err := inspectLane(x.laneID)

@@ -21,7 +21,7 @@ func TestPlanCommitted(t *testing.T) {
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		for _, stmt := range []string{
 			`CREATE TABLE IF NOT EXISTS items (item_id TEXT PRIMARY KEY, title TEXT)`,
-			`CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, item_id TEXT, lane_id TEXT, state TEXT, started_at INTEGER)`,
+			`CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, item_id TEXT, lane_id TEXT, state TEXT, started_at INTEGER, seat TEXT)`,
 			`INSERT INTO items (item_id, title) VALUES ('item-1', 'My Item Title')`,
 			`INSERT INTO runs (run_id, item_id, lane_id, state) VALUES ('run-1', 'item-1', 'lane-1', 'running')`,
 		} {
@@ -128,7 +128,7 @@ func TestPlanCommittedSinceNotBeforeRunStart(t *testing.T) {
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		for _, stmt := range []string{
 			`CREATE TABLE IF NOT EXISTS items (item_id TEXT PRIMARY KEY, title TEXT)`,
-			`CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, item_id TEXT, lane_id TEXT, state TEXT, started_at INTEGER)`,
+			`CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, item_id TEXT, lane_id TEXT, state TEXT, started_at INTEGER, seat TEXT)`,
 			`INSERT INTO items (item_id, title) VALUES ('item-1', 'T')`,
 		} {
 			if _, err := tx.Exec(stmt); err != nil {
@@ -153,5 +153,51 @@ func TestPlanCommittedSinceNotBeforeRunStart(t *testing.T) {
 	}
 	if len(got) != 1 || !got[0].Since.Equal(startedAt) {
 		t.Fatalf("Since = %+v, want the run start %v, not the commit time %v", got, startedAt, commitAt)
+	}
+}
+
+// A verify, review or other judging run inspects a lane that already holds the build's
+// clean commit and never commits itself, so it must not open a not-ended clock: a verify
+// run on such a lane ran 32 minutes and was alerted at 15.
+func TestPlanCommittedSkipsSeatsThatDoNotCommit(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, stmt := range []string{
+			`CREATE TABLE IF NOT EXISTS items (item_id TEXT PRIMARY KEY, title TEXT)`,
+			`CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, item_id TEXT, lane_id TEXT, state TEXT, started_at INTEGER, seat TEXT)`,
+			`INSERT INTO items (item_id, title) VALUES ('item-1', 'T')`,
+			`INSERT INTO runs (run_id, item_id, lane_id, state, seat) VALUES ('run-build', 'item-1', 'lane-1', 'running', 'build')`,
+			`INSERT INTO runs (run_id, item_id, lane_id, state, seat) VALUES ('run-verify', 'item-1', 'lane-1', 'running', 'verify')`,
+			`INSERT INTO runs (run_id, item_id, lane_id, state, seat) VALUES ('run-review', 'item-1', 'lane-1', 'running', 'review')`,
+			`INSERT INTO runs (run_id, item_id, lane_id, state, seat) VALUES ('run-testrun', 'item-1', 'lane-1', 'running', 'test-run')`,
+		} {
+			if _, err := tx.Exec(stmt); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	inspect := func(string) (LaneCommitState, error) {
+		return LaneCommitState{BaseSHA: "base", HeadSHA: "head", Clean: true, CommitAt: time.Date(2026, 12, 4, 18, 0, 0, 0, time.UTC)}, nil
+	}
+	var got []CommittedChange
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		got, err = PlanCommitted(r, inspect, time.Date(2026, 12, 4, 19, 0, 0, 0, time.UTC))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].RunID != "run-build" {
+		t.Fatalf("got %+v, want only the build run", got)
 	}
 }
