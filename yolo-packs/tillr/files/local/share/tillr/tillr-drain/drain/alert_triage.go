@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	pol "github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -391,6 +392,8 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 	}
 	var eligible []watch.EligibleTriageEpisode
 	var shut map[string]bool
+	var closedPlans map[string]pol.ClosedBackendAlertPlan
+	now := l.cfg.Now().UTC()
 	readErr := rdStore.ReadTx(ctx, func(rd *store.Reader) error {
 		var qErr error
 		eligible, qErr = watch.ReadEligibleTriageEpisodes(rd, ruleIDs)
@@ -398,9 +401,25 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 			return qErr
 		}
 		if len(eligible) > 0 {
-			shut, qErr = readQuotaShutBackends(rd, l.cfg.Now().UTC(), policy)
+			shut, qErr = readQuotaShutBackends(rd, now, policy)
+			if qErr != nil {
+				return qErr
+			}
+			for _, ep := range eligible {
+				if ep.RuleID != "drain-backend-closed" {
+					continue
+				}
+				if closedPlans == nil {
+					closedPlans = map[string]pol.ClosedBackendAlertPlan{}
+				}
+				plan, pErr := pol.PrepareClosedBackendAlert(ctx, rd, policy, ep.SubjectKey, ep.AlertID, ep.TrackingItemID, shut, now)
+				if pErr != nil {
+					return pErr
+				}
+				closedPlans[ep.AlertID] = plan
+			}
 		}
-		return qErr
+		return nil
 	})
 	_ = rdStore.Close()
 	if readErr != nil {
@@ -419,11 +438,34 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 	defer wStore.Close()
 
 	eval := watch.Evaluator{Store: wStore, Clock: l.cfg.Now}
-	now := l.cfg.Now().UTC()
 
 	for _, ep := range eligible {
 		if ctx.Err() != nil {
 			return
+		}
+		if ep.RuleID == "drain-backend-closed" {
+			if plan, ok := closedPlans[ep.AlertID]; ok {
+				if plan.WaitingBackoff {
+					continue
+				}
+				if len(plan.BlockedRepairSeats) > 0 {
+					opts := watch.RecordTriageOptions{
+						RunID:        "drain-reachability-" + ep.AlertID,
+						Outcome:      "escalated",
+						EscalateTo:   "operator-session",
+						Finding:      plan.Packet.Format(),
+						ActionNeeded: plan.Packet.ActionNeeded,
+					}
+					if plan.Packet.LinkedItemID != "" {
+						opts.ItemID = plan.Packet.LinkedItemID
+						opts.OutcomeKind = "fix-fault"
+					}
+					if err := eval.RecordTriage(ctx, ep.AlertID, opts); err != nil {
+						l.reportf("loop: self-repair reachability escalation failed for %s: %v\n", ep.AlertID, err)
+					}
+					continue
+				}
+			}
 		}
 		if shut[backendName] {
 			finding := fmt.Sprintf("triage backend %s is closed (quota-shut)", backendName)
@@ -539,6 +581,16 @@ func (l *Loop) stageTriageBrief(
 	_ = s.ReadTx(ctx, func(rd *store.Reader) error {
 		if c, qErr := watch.ReadTriageCorrelationContext(rd, ep.AlertID, l.cfg.Now()); qErr == nil && c != "" {
 			corrCtx = c
+		}
+		if ep.RuleID == "drain-backend-closed" {
+			if plan, pErr := pol.PrepareClosedBackendAlert(ctx, rd, policy, ep.SubjectKey, ep.AlertID, ep.TrackingItemID, nil, l.cfg.Now().UTC()); pErr == nil {
+				pktCtx := plan.Packet.FormatForTriage(ep.AlertID, l.cfg.Store, runID)
+				if corrCtx == "(none)" {
+					corrCtx = pktCtx
+				} else {
+					corrCtx = corrCtx + "\n\n" + pktCtx
+				}
+			}
 		}
 		return nil
 	})
@@ -661,6 +713,15 @@ func (l *Loop) finishAlertTriage(
 			}
 		}
 
+		if ep.RuleID == "drain-backend-closed" {
+			_ = wStore.ReadTx(ctx, func(rd *store.Reader) error {
+				if plan, pErr := pol.PrepareClosedBackendAlert(ctx, rd, l.currentPolicy(), ep.SubjectKey, ep.AlertID, ep.TrackingItemID, nil, l.cfg.Now().UTC()); pErr == nil {
+					plan.Packet.TriageRunID = runID
+					reason = reason + "; " + plan.Packet.Format()
+				}
+				return nil
+			})
+		}
 		if err := eval.RecordTriageFailure(ctx, ep.AlertID, watch.TriageFailureOptions{
 			RunID:        runID,
 			Finding:      reason,

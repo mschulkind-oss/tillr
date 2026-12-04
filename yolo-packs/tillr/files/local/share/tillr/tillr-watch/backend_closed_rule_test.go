@@ -36,10 +36,10 @@ func TestDrainBackendClosedRule(t *testing.T) {
 	if reason := rule.UnevaluatedReason(); reason != "" {
 		t.Fatalf("rule %s is unevaluated: %s", ruleID, reason)
 	}
-	if rule.Scope != "core" || rule.Severity != "high" || rule.Delivery.Receiver != "operator-session" ||
-		!slices.Equal(rule.Delivery.AlsoNotify, []string{"subscribers"}) {
-		t.Fatalf("unexpected %s metadata: scope=%q severity=%q receiver=%q also_notify=%v",
-			ruleID, rule.Scope, rule.Severity, rule.Delivery.Receiver, rule.Delivery.AlsoNotify)
+	if rule.Scope != "core" || rule.Severity != "high" || rule.Delivery.Remediation != watch.RemediationAutoItem ||
+		rule.Delivery.Receiver != "triage" || !slices.Equal(rule.Delivery.AlsoNotify, []string{"subscribers"}) {
+		t.Fatalf("unexpected %s metadata: scope=%q severity=%q remediation=%q receiver=%q also_notify=%v",
+			ruleID, rule.Scope, rule.Severity, rule.Delivery.Remediation, rule.Delivery.Receiver, rule.Delivery.AlsoNotify)
 	}
 
 	ctx := context.Background()
@@ -52,7 +52,6 @@ func TestDrainBackendClosedRule(t *testing.T) {
 
 	now := time.Date(2026, 11, 22, 16, 30, 0, 0, time.UTC)
 	e := watch.Evaluator{Store: s, Rules: []watch.Rule{rule}, Clock: func() time.Time { return now }}
-	holdTriageReceiver(t, s)
 
 	var terminalSeq int64
 	appendOutcome := func(backend, class string, closes bool, cause string, includeCause bool, at time.Time) {
@@ -164,10 +163,18 @@ func TestDrainBackendClosedRule(t *testing.T) {
 
 	first := evaluatePending()
 	if len(first) != 2 {
-		t.Fatalf("want 2 foreground notices for pi and claude, got %d: %+v", len(first), first)
+		t.Fatalf("want 2 fallback operator-session notices for pi and claude when no triage lease is held, got %d: %+v", len(first), first)
 	}
-	if triageNotices, err := e.Pending(ctx, "tillr-triage"); err != nil || len(triageNotices) != 0 {
-		t.Fatalf("escalate alert must not route to tillr-triage: %+v, %v", triageNotices, err)
+	var eligible []watch.EligibleTriageEpisode
+	if err := s.ReadTx(ctx, func(rd *store.Reader) error {
+		var rErr error
+		eligible, rErr = watch.ReadEligibleTriageEpisodes(rd, map[string]bool{ruleID: true})
+		return rErr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(eligible) != 2 {
+		t.Fatalf("want 2 eligible triage episodes for pi and claude, got %d: %+v", len(eligible), eligible)
 	}
 
 	piFirst, ok := findNotice(first, primaryBack)

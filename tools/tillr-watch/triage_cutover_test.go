@@ -22,6 +22,7 @@ func TestShippedRuleReceiversMatchAlertTriageDesign(t *testing.T) {
 	}
 
 	wantAutoItem := map[string]bool{
+		"drain-backend-closed":               true,
 		"drain-dispatch-declined":            true,
 		"drain-ended-work-large":             true,
 		"drain-ended-work-saved":             true,
@@ -84,7 +85,6 @@ func TestShippedRuleReceiversMatchAlertTriageDesign(t *testing.T) {
 		"drain-run-scratch-process-live":  true,
 		"drain-cgroup-pids-high":          true,
 		"drain-worktree-budget-overshoot": true,
-		"drain-backend-closed":            true,
 		"run-adapter-fault":               true,
 		"run-model-timeout":               true,
 		"run-reprompted":                  true,
@@ -112,8 +112,8 @@ func TestShippedRuleReceiversMatchAlertTriageDesign(t *testing.T) {
 			t.Errorf("unexpected shipped rule %s (remediation=%q receiver=%q)", r.ID, r.Delivery.Remediation, r.Delivery.Receiver)
 		}
 	}
-	if autoCount != 27 || escCount != 40 || len(rules) != 67 {
-		t.Errorf("counts: total=%d auto-item=%d escalate=%d, want 67 (27 auto-item, 40 escalate)", len(rules), autoCount, escCount)
+	if autoCount != 28 || escCount != 39 || len(rules) != 67 {
+		t.Errorf("counts: total=%d auto-item=%d escalate=%d, want 67 (28 auto-item, 39 escalate)", len(rules), autoCount, escCount)
 	}
 	for id := range wantAutoItem {
 		if !seen[id] {

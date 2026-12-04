@@ -590,12 +590,11 @@ receiver = "triage"
 		}
 	})
 
-	// 7. Store availability, backend closure, and trunk-proof stall rules with auto-item => rejected.
+	// 7. Store availability and trunk-proof stall rules with auto-item => rejected.
 	for _, tc := range []struct {
 		name, id, event string
 	}{
 		{"rejects-store-busy-on-auto-item", "drain-store-busy", "drain.store-busy"},
-		{"rejects-backend-closed-on-auto-item", "drain-backend-closed", "drain.backend-outcome"},
 		{"rejects-trunk-proof-stall-on-auto-item", "trunk-proof-stalled", "drain.heavy-progress"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

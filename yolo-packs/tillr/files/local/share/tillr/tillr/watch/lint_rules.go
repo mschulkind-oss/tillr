@@ -560,7 +560,7 @@ func lintOneRuleTable(path string, index int, table map[string]any, kinds map[st
 		}
 	}
 	if (r.Delivery.Remediation == RemediationAutoItem || r.Delivery.EffectiveReceiver() == "triage") && isLivenessRule(r) {
-		emit(CodeWatchLintLivenessReceiver, `delivery.remediation: loop-liveness, store-availability, backend-closure, or trunk-proof-stall rule must not use remediation = "auto-item" or route to triage; use remediation = "escalate"`)
+		emit(CodeWatchLintLivenessReceiver, `delivery.remediation: loop-liveness, store-availability, or trunk-proof-stall rule must not use remediation = "auto-item" or route to triage; use remediation = "escalate"`)
 	}
 
 	return r
@@ -1559,8 +1559,7 @@ func lintRuleDelivery(dMap map[string]any, emit func(string, string)) Delivery {
 
 // isLivenessRule reports whether r watches loop liveness (absence of
 // drain.loop-pass or drain.loop-ended as a trigger), store availability
-// (drain.store-busy), backend closure (drain.backend-outcome /
-// drain.backend-probe), or trunk-proof stall events (drain.heavy-progress).
+// (drain.store-busy), or trunk-proof stall events (drain.heavy-progress).
 func isLivenessRule(r Rule) bool {
 	if r.When.Pattern == DurationWithoutEvent && slices.Contains(r.Reads.Events, "drain.loop-pass") {
 		if (r.When.After != nil && exprAllowsKind(r.When.After, "drain.loop-pass")) ||
@@ -1585,7 +1584,7 @@ func isLivenessRule(r Rule) bool {
 			}
 		}
 	}
-	for _, ev := range []string{"drain.store-busy", "drain.backend-outcome", "drain.backend-probe", "drain.heavy-progress"} {
+	for _, ev := range []string{"drain.store-busy", "drain.heavy-progress"} {
 		if slices.Contains(r.Reads.Events, ev) {
 			return true
 		}

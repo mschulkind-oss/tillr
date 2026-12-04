@@ -113,6 +113,29 @@ explicit `-- <command>`). If the same failure
 recurs, `infrastructure-repeat` names both runs. Reopening the backend does not
 clear that item hold; repair the cause before using `tillr drain clear-fault`.
 
+When `tillr-drain` probes a closed backend and the probe fails (after any bounded
+transient backoff), the `drain-backend-closed` alert routes by self-repair
+reachability and failure class:
+
+- **Blocked self-repair (`operator-session` immediate bypass):** If the closed backend
+  hosts `triage` or any seat required to land a repair (`plan`, `build`, `review`,
+  `verify`), `tillr-drain` bypasses quiet settlement and escalates immediately to
+  `operator-session` naming `blocked_repair_seats` (while still linking any filed
+  repair item).
+- **Reachable self-repair:** An in-repository adapter or configuration defect settles
+  inside `tillr` via one deduplicated express repair item whose landing changes
+  `inputs_digest` and triggers re-probing; host/process faults and
+  `falsified-by-repeat` probes escalate to `operator-session`; credential, billing,
+  subscription, or policy-switch failures escalate to `owner` with explicit options
+  and zero automatic model fallback.
+- **Handling the failed-probe escalation packet:** Every upward escalation carries the
+  closed backend, route, `affected_seats`, `held_items`, `closing_run_id` and
+  `closing_cause`, probe trigger/digest/exit code/duration/redacted summary/`probe_evidence_path`,
+  `triage_run_id`, `linked_item_id`, `blocked_repair_seats`, and `action_needed` or
+  `owner_question`. Inspect `probe_evidence_path` and `closing_run_id`, resolve the
+  reported fault (or put the `owner_question` options to the owner) without moving
+  seats to another model, and reopen with `tillr drain probe-backend --store .tillr/state.db --backend <name>`.
+
 After a jail relaunch, a starting loop recovers dead runs (including resumed runs) on
 its own: a run whose loop ended its session (or left its presence file unheld) and whose
 `run.record.json` and `run.stderr` no process holds open for writing is ended as
