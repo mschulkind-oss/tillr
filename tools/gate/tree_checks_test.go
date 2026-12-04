@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path"
@@ -608,5 +609,27 @@ func TestTreeGoTestShardsDeclarationsUseAcceptedFlags(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Fatal("expected at least one check declaration invoking tillr-gate shards")
+	}
+}
+
+func TestExcusedAsAnswersEveryPathOnItsOwnLine(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := os.Stdout
+	os.Stdout = w
+	code := cmdExcusedAs([]string{"docs/design/a.md", "yolo-packs/matt/README.md"})
+	os.Stdout = saved
+	w.Close()
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code != 0 || string(out) != "docs/design/a.md\nyolo-packs/matt/README.md\n" {
+		t.Fatalf("cmdExcusedAs = %d, %q", code, out)
+	}
+	if cmdExcusedAs(nil) != 2 {
+		t.Fatal("no path must be a usage error")
 	}
 }

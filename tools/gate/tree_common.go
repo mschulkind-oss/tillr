@@ -410,10 +410,12 @@ func cmdTrackedTillr(args []string) int {
 }
 
 func cmdExcusedAs(args []string) int {
-	if len(args) != 1 {
-		fmt.Fprintln(os.Stderr, "excused-as: expected <path>")
+	if len(args) < 1 {
+		fmt.Fprintln(os.Stderr, "excused-as: expected <path>...")
 		return 2
 	}
-	fmt.Println(excusedAs(args[0]))
+	for _, arg := range args {
+		fmt.Println(excusedAs(arg))
+	}
 	return 0
 }

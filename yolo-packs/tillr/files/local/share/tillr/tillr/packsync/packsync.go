@@ -758,14 +758,19 @@ func CaseDocsDeclaration(root string, stdout io.Writer) error {
 
 	// The copy-to-source rule every path-keyed allowance follows: it inverts Destination,
 	// and the gate's restatement of it (`tools/gate/repo-gate excused-as`) agrees on every shape.
-	gateExcusedAs := func(path string) (string, error) {
-		cmd := exec.Command(filepath.Join(root, "tools", "gate", "repo-gate"), "excused-as", path)
+	// One invocation judges every path: the launcher is the cost, not the rule.
+	gateExcusedAs := func(paths []string) ([]string, error) {
+		cmd := exec.Command(filepath.Join(root, "tools", "gate", "repo-gate"), append([]string{"excused-as"}, paths...)...)
 		cmd.Dir = root
 		out, err := cmd.Output()
 		if err != nil {
-			return "", fmt.Errorf("repo-gate excused-as %q: %w", path, err)
+			return nil, fmt.Errorf("repo-gate excused-as %q: %w", paths, err)
 		}
-		return strings.TrimRight(string(out), "\n"), nil
+		lines := strings.Split(strings.TrimRight(string(out), "\n"), "\n")
+		if len(lines) != len(paths) {
+			return nil, fmt.Errorf("repo-gate excused-as %q answered %d line(s), want %d", paths, len(lines), len(paths))
+		}
+		return lines, nil
 	}
 	relCopy, err := filepath.Rel(root, copyDir(root))
 	if err != nil {
@@ -774,6 +779,7 @@ func CaseDocsDeclaration(root string, stdout io.Writer) error {
 	if packdocs.DeliveredPrefix != filepath.ToSlash(relCopy)+"/" {
 		return fmt.Errorf("DeliveredPrefix %q != %q", packdocs.DeliveredPrefix, filepath.ToSlash(relCopy)+"/")
 	}
+	var copies, copySources []string
 	for _, src := range []string{
 		"docs/design/a.md",
 		"docs/tillr/design-status.md",
@@ -785,24 +791,24 @@ func CaseDocsDeclaration(root string, stdout io.Writer) error {
 		if got := packdocs.SourceOf(c); got != src {
 			return fmt.Errorf("SourceOf(%q) = %q, want %q", c, got, src)
 		}
-		gotGate, err := gateExcusedAs(c)
-		if err != nil {
-			return err
-		}
-		if gotGate != src {
-			return fmt.Errorf("repo-gate excused-as %q = %q, want %q", c, gotGate, src)
-		}
+		copies = append(copies, c)
+		copySources = append(copySources, src)
 	}
-	for _, outside := range []string{"docs/design/a.md", "tools/tillr-view/README.md", "yolo-packs/matt/README.md"} {
+	outsides := []string{"docs/design/a.md", "tools/tillr-view/README.md", "yolo-packs/matt/README.md"}
+	for _, outside := range outsides {
 		if got := packdocs.SourceOf(outside); got != outside {
 			return fmt.Errorf("SourceOf(%q) = %q, want %q", outside, got, outside)
 		}
-		gotGate, err := gateExcusedAs(outside)
-		if err != nil {
-			return err
-		}
-		if gotGate != outside {
-			return fmt.Errorf("repo-gate excused-as %q = %q, want %q", outside, gotGate, outside)
+	}
+	queries := append(append([]string{}, copies...), outsides...)
+	wants := append(append([]string{}, copySources...), outsides...)
+	gotGate, err := gateExcusedAs(queries)
+	if err != nil {
+		return err
+	}
+	for i, q := range queries {
+		if gotGate[i] != wants[i] {
+			return fmt.Errorf("repo-gate excused-as %q = %q, want %q", q, gotGate[i], wants[i])
 		}
 	}
 	ok(stdout, "the index declares exactly its `shipped` rows, names an undecided row, and agrees with this suite about which modules are mirrored; a delivered copy maps back to its source by one rule, which the gate's checks restate identically")
