@@ -94,5 +94,8 @@ if [ ! -x "$built" ]; then
 	trap - EXIT HUP INT TERM
 fi
 
+# Refresh the binary's mtime: a checkout makes every source newer than it, and the warm
+# path above compares sources against this file. Without it each run re-hashes every source.
+touch "$built" 2>/dev/null || :
 ln -sfn "$built" "$current"
 exec "$built" "$@"

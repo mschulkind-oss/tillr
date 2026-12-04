@@ -1,0 +1,66 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// TestRepoGateLauncherRefreshesCachedBinaryAfterDigestHit proves the launcher's warm path comes
+// back after a checkout touches every source: a digest hit must refresh the cached binary's
+// mtime, so the next run skips re-hashing every source file.
+func TestRepoGateLauncherRefreshesCachedBinaryAfterDigestHit(t *testing.T) {
+	root, _ := loadTestContext(t)
+	script, err := os.ReadFile(filepath.Join(root, "tools", "gate", "repo-gate"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	gateDir := filepath.Join(dir, "gate")
+	if err := os.MkdirAll(gateDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	launcher := filepath.Join(gateDir, "repo-gate")
+	for path, body := range map[string]string{
+		launcher:                          string(script),
+		filepath.Join(gateDir, "go.mod"):  "module fixture\n\ngo 1.21\n",
+		filepath.Join(gateDir, "main.go"): "package main\n\nfunc main() {}\n",
+	} {
+		if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cache := filepath.Join(dir, "cache")
+	run := func() {
+		t.Helper()
+		cmd := exec.Command(launcher)
+		cmd.Env = append(os.Environ(), "XDG_CACHE_HOME="+cache, "HOME="+dir)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("launcher: %v\n%s", err, out)
+		}
+	}
+	run() // cold: builds
+	current, err := filepath.Glob(filepath.Join(cache, "tillr", "repo-gate", "current-repo-gate-*"))
+	if err != nil || len(current) != 1 {
+		t.Fatalf("current link: %v %v", current, err)
+	}
+	// A checkout leaves the sources newer than the cached binary: age the binary.
+	old := time.Now().Add(-time.Hour)
+	target, err := filepath.EvalSymlinks(current[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(target, old, old); err != nil {
+		t.Fatal(err)
+	}
+	run() // digest hit with newer source
+	info, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.ModTime().Before(old.Add(time.Minute)) {
+		t.Fatalf("cached binary mtime %v is still aged after a digest hit: warm path stays cold", info.ModTime())
+	}
+}
