@@ -3783,6 +3783,14 @@ func (l *Loop) reconcileBeforeAdmission(ctx context.Context, at time.Time) (stat
 }
 
 func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, err error) {
+	if l.cfg.Store != "" && len(l.sessionOptions) == 0 {
+		if ws, werr := store.Open(ctx, l.cfg.Store, false); werr == nil {
+			defer ws.Close()
+		}
+		if rs, rerr := store.OpenRead(ctx, l.cfg.Store); rerr == nil {
+			defer rs.Close()
+		}
+	}
 	defer func() {
 		if errors.Is(err, errRestartPending) {
 			end := l.startPassPhase("gate_restart")

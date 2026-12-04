@@ -170,18 +170,20 @@ func (e SubdirectoryError) Error() string {
 
 // TrackedPaths lists tracked Markdown paths without opening their contents.
 func TrackedPaths(root string) ([]string, error) {
-	probe := exec.Command("git", "-C", root, "rev-parse", "--show-prefix")
-	var stderr bytes.Buffer
-	probe.Stderr = &stderr
-	prefix, err := probe.Output()
-	if err != nil {
-		return nil, fmt.Errorf("asking git whether %s is a repository: %v: %s", root, err, strings.TrimSpace(stderr.String()))
-	}
-	if p := strings.TrimSpace(string(prefix)); p != "" {
-		return nil, SubdirectoryError{root, p}
+	if _, err := os.Stat(filepath.Join(root, ".git")); err != nil {
+		probe := exec.Command("git", "-C", root, "rev-parse", "--show-prefix")
+		var stderr bytes.Buffer
+		probe.Stderr = &stderr
+		prefix, err := probe.Output()
+		if err != nil {
+			return nil, fmt.Errorf("asking git whether %s is a repository: %v: %s", root, err, strings.TrimSpace(stderr.String()))
+		}
+		if p := strings.TrimSpace(string(prefix)); p != "" {
+			return nil, SubdirectoryError{root, p}
+		}
 	}
 	cmd := exec.Command("git", "-C", root, "ls-files", "-z", "--", "docs")
-	stderr.Reset()
+	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
@@ -198,6 +200,11 @@ func TrackedPaths(root string) ([]string, error) {
 }
 
 func ReadTracked(root string) ([]Document, error) {
+	if _, err := os.Stat(filepath.Join(root, ".git")); err == nil {
+		if _, derr := os.Stat(filepath.Join(root, "docs")); errors.Is(derr, os.ErrNotExist) {
+			return []Document{}, nil
+		}
+	}
 	paths, err := TrackedPaths(root)
 	if err != nil {
 		return nil, err

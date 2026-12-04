@@ -36,16 +36,39 @@ func syncCharter(ctx context.Context, r *store.Reader, tx *store.Tx, root, trunk
 	if strings.TrimSpace(trunkRef) == "" {
 		trunkRef = "refs/heads/main"
 	}
-	lsCmd := exec.CommandContext(ctx, "git", "-C", root, "ls-tree", "-z", trunkRef, "--", CharterRelPath)
-	lsOut, lsErr := lsCmd.Output()
-	if lsErr != nil || len(bytes.TrimSpace(lsOut)) == 0 {
-		// Absent on trunkRef (or root is not a git repo with trunkRef): clear any prior error.
-		if tx != nil {
-			if _, err := tx.Exec(`DELETE FROM meta WHERE key = ?`, CharterSyncErrorMetaKey); err != nil {
-				return nil, Internalf("clearing charter sync error: %v", err)
+	commonDir, trunkSHA, fastOK := itemResolveLooseRefFast(root, trunkRef)
+	hasCharter := false
+	if fastOK {
+		if has, cached := cachedCommitHasPath(commonDir, trunkSHA, CharterRelPath); cached {
+			if !has {
+				if tx != nil {
+					if _, err := tx.Exec(`DELETE FROM meta WHERE key = ?`, CharterSyncErrorMetaKey); err != nil {
+						return nil, Internalf("clearing charter sync error: %v", err)
+					}
+				}
+				return nil, nil
 			}
+			hasCharter = true
 		}
-		return nil, nil
+	}
+	if !hasCharter {
+		lsCmd := exec.CommandContext(ctx, "git", "-C", root, "ls-tree", "-z", trunkRef, "--", CharterRelPath)
+		lsOut, lsErr := lsCmd.Output()
+		if lsErr != nil || len(bytes.TrimSpace(lsOut)) == 0 {
+			if fastOK && lsErr == nil {
+				storeCommitHasPath(commonDir, trunkSHA, CharterRelPath, false)
+			}
+			// Absent on trunkRef (or root is not a git repo with trunkRef): clear any prior error.
+			if tx != nil {
+				if _, err := tx.Exec(`DELETE FROM meta WHERE key = ?`, CharterSyncErrorMetaKey); err != nil {
+					return nil, Internalf("clearing charter sync error: %v", err)
+				}
+			}
+			return nil, nil
+		}
+		if fastOK {
+			storeCommitHasPath(commonDir, trunkSHA, CharterRelPath, true)
+		}
 	}
 	showCmd := exec.CommandContext(ctx, "git", "-C", root, "show", trunkRef+":"+CharterRelPath)
 	content, err := showCmd.Output()

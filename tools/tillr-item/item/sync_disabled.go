@@ -125,11 +125,20 @@ func loadDisabledListAtHead(root string) (disabledtests.List, error) {
 }
 
 func gitHasHead(root string) bool {
+	if _, _, ok := itemResolveLooseRefFast(root, "HEAD"); ok {
+		return true
+	}
 	cmd := exec.Command("git", "-C", root, "rev-parse", "--verify", "-q", "HEAD")
 	return cmd.Run() == nil
 }
 
 func gitHeadHasPath(root, rel string) (bool, error) {
+	commonDir, headSHA, fastOK := itemResolveLooseRefFast(root, "HEAD")
+	if fastOK {
+		if has, cached := cachedCommitHasPath(commonDir, headSHA, rel); cached {
+			return has, nil
+		}
+	}
 	cmd := exec.Command("git", "-C", root, "ls-tree", "-z", "--name-only", "HEAD", "--", rel)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -137,7 +146,11 @@ func gitHeadHasPath(root, rel string) (bool, error) {
 	if err != nil {
 		return false, Externalf("git ls-tree HEAD -- %s: %v: %s", rel, err, strings.TrimSpace(stderr.String()))
 	}
-	return len(bytes.TrimSpace(out)) > 0, nil
+	has := len(bytes.TrimSpace(out)) > 0
+	if fastOK {
+		storeCommitHasPath(commonDir, headSHA, rel, has)
+	}
+	return has, nil
 }
 
 func gitShowHead(root, rel string) ([]byte, error) {

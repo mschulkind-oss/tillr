@@ -4,6 +4,7 @@ package drain
 import (
 	"context"
 	"fmt"
+	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/depnotice"
 	"github.com/mschulkind-oss/tillr-drain/internal/evidencebrief"
 	"github.com/mschulkind-oss/tillr-drain/internal/gatespans"
@@ -1526,6 +1527,12 @@ func (s *LaneStager) clearWorktree(ctx context.Context, worktree string) error {
 func (s *LaneStager) git(ctx context.Context, dir string, args ...string) (string, error) {
 	if err := requireLaneWorktreeGit(dir, s.LaneRoot, args); err != nil {
 		return "", err
+	}
+	if out, err, handled := boundaryPkg.RevParseFast(dir, args...); handled {
+		if err != nil {
+			return "", Externalf("git %s in %s: %v", strings.Join(args, " "), dir, err)
+		}
+		return out, nil
 	}
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = withGitCeilingEnv(os.Environ(), s.LaneRoot)

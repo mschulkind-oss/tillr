@@ -85,6 +85,14 @@ func BoundaryGitEnv() []string {
 
 // RawGit runs git in dir and answers its stdout.
 func RawGit(ctx context.Context, dir string, stdin []byte, args ...string) (string, error) {
+	if stdin == nil {
+		if out, err, handled := heavy.RevParseFast(dir, args...); handled {
+			if err != nil {
+				return "", externalf("git %s in %s: %v", strings.Join(args, " "), dir, err)
+			}
+			return out, nil
+		}
+	}
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = BoundaryGitEnv()
 	if stdin != nil {

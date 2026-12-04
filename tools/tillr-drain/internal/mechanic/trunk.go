@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -18,6 +19,12 @@ const GreenRef = "refs/tillr/green"
 func ReadTrunk(ctx context.Context, root, trunkRef string, red bool) Trunk {
 	out := Trunk{TrunkRed: red}
 	sha := func(ref string) string {
+		if fastOut, fastErr, handled := heavy.RevParseFast(root, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); handled {
+			if fastErr != nil {
+				return ""
+			}
+			return strings.TrimSpace(fastOut)
+		}
 		raw, err := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--verify", "--quiet", ref+"^{commit}").Output()
 		if err != nil {
 			return ""

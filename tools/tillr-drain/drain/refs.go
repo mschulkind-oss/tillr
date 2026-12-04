@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -54,6 +55,9 @@ func sweepRefs(ctx context.Context, req RefSweepRequest, mode refSweepMode) ([]R
 
 func (l *Loop) pruneRunRefs(ctx context.Context) error {
 	// Proof and operator refs alone need no lifecycle replay on an idle pass.
+	if maybeAny, ok := boundaryPkg.HasAnyTillrRunOrLifecycleRefsFast(l.cfg.Root); ok && !maybeAny {
+		return l.prunePreservedRepositories(ctx, "", sweepIfUnlocked)
+	}
 	raw, err := l.git(ctx, l.cfg.Root, "for-each-ref", "--count=1", "--format=%(refname)", "refs/tillr/runs", "refs/tillr/landed", preservedPrefix, endedWorkPrefix, remoteSyncRefPrefix)
 	if err != nil {
 		return err

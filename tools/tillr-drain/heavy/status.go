@@ -192,6 +192,12 @@ func gitCommandContext(ctx context.Context, root string, args ...string) *exec.C
 }
 
 func GitOutput(ctx context.Context, root string, args ...string) (string, error) {
+	if out, err, handled := RevParseFast(root, args...); handled {
+		if err != nil {
+			return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+		}
+		return strings.TrimSpace(out), nil
+	}
 	cmd := gitCommandContext(ctx, root, args...)
 	raw, err := cmd.CombinedOutput()
 	if err != nil {

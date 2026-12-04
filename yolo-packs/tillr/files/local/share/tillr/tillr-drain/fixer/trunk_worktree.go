@@ -1,9 +1,11 @@
 package fixer
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -15,6 +17,11 @@ func CheckCoreWorktreeConfig(ctx context.Context, root string) (configPath, work
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
 		return "", "", false, err
+	}
+	if raw, err := os.ReadFile(filepath.Join(absRoot, ".git", "config")); err == nil {
+		if !bytes.Contains(bytes.ToLower(raw), []byte("worktree")) {
+			return "", "", false, nil
+		}
 	}
 	cmd := exec.CommandContext(ctx, "git", "-C", absRoot, "--work-tree="+absRoot,
 		"config", "--local", "--no-includes", "--show-origin", "--null", "--get", "core.worktree")

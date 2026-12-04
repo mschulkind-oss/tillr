@@ -106,6 +106,9 @@ func CheckRefsTillrWrite(dir string, args []string) error {
 // CheckRefsTillrWriteIn is CheckRefsTillrWrite for a caller that already knows it is about to
 // write refs/tillr/ names (a batched update-ref --stdin).
 func CheckRefsTillrWriteIn(dir string) error {
+	if commonDir, ok := GitCommonDirFast(dir); ok {
+		return RequireRefsTillrWriterLock(commonDir)
+	}
 	if commonDir, ok := resolveGitCommonDirFast(dir); ok {
 		return RequireRefsTillrWriterLock(commonDir)
 	}

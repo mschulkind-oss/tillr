@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/procguard"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
@@ -20,6 +21,12 @@ import (
 // ResolveCommit answers the full sha a fixer id's short sha names, or "" when the
 // repository holds no such commit.
 func ResolveCommit(ctx context.Context, root, sha string) (string, error) {
+	if out, err, handled := heavy.RevParseFast(root, "rev-parse", "--verify", "--quiet", sha+"^{commit}"); handled {
+		if err != nil {
+			return "", nil
+		}
+		return strings.TrimSpace(out), nil
+	}
 	cmd := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--verify", "--quiet", sha+"^{commit}")
 	out, err := cmd.Output()
 	if err == nil {

@@ -852,6 +852,9 @@ func ListWorktrees(ctx context.Context, repo string) ([]Worktree, error) {
 }
 
 func ListWorktreesLocked(ctx context.Context, repo string) ([]Worktree, error) {
+	if worktrees, ok := listWorktreesFast(repo); ok {
+		return worktrees, nil
+	}
 	out, err := BoundaryGit(ctx, repo, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, err
@@ -901,6 +904,9 @@ func ListWorktreesLocked(ctx context.Context, repo string) ([]Worktree, error) {
 // listRefs reads every ref and its object name in one command. A tag, a branch, a stash
 // and a remote-tracking ref are all the same question: did something move a pointer.
 func listRefs(ctx context.Context, repo string) (map[string]string, error) {
+	if refs, ok := listRefsFast(repo); ok {
+		return refs, nil
+	}
 	out, err := BoundaryGit(ctx, repo, "for-each-ref", "--format=%(refname) %(objectname)")
 	if err != nil {
 		return nil, err
@@ -971,6 +977,12 @@ func statStore(path string) (*StoreState, error) {
 // would quietly make every command answer about a different one — the exact silent wrong
 // answer an unattended loop cannot afford.
 func BoundaryGit(ctx context.Context, dir string, args ...string) (string, error) {
+	if out, err, handled := RevParseFast(dir, args...); handled {
+		if err != nil {
+			return "", drainmodel.Externalf("git %s in %s: %v", strings.Join(args, " "), dir, err)
+		}
+		return out, nil
+	}
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = BoundaryGitEnv()
 	var stderr bytes.Buffer

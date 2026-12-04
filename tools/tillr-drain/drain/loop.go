@@ -6659,10 +6659,11 @@ func (l *Loop) git(ctx context.Context, dir string, args ...string) (string, err
 		if err := boundaryPkg.CheckRefsTillrWrite(dir, args); err != nil {
 			return "", err
 		}
-		if len(args) == 2 && args[0] == "rev-parse" {
-			if sha, ok := revParseLooseFast(dir, args[1]); ok {
-				return sha + "\n", nil
+		if out, err, handled := boundaryPkg.RevParseFast(dir, args...); handled {
+			if err != nil {
+				return "", Externalf("git %s in %s: %v", strings.Join(args, " "), dir, err)
 			}
+			return out, nil
 		}
 		var cmd *exec.Cmd
 		if isGitUpdateRef(args) {
@@ -6688,46 +6689,12 @@ func (l *Loop) git(ctx context.Context, dir string, args ...string) (string, err
 	})
 }
 
+func gitLayoutFast(dir string) (gitDir, commonDir string, ok bool) {
+	return boundaryPkg.GitLayoutFast(dir)
+}
+
 func revParseLooseFast(dir, rev string) (string, bool) {
-	if dir == "" || rev == "" {
-		return "", false
-	}
-	dotGit := filepath.Join(dir, ".git")
-	info, err := os.Stat(dotGit)
-	if err != nil || !info.IsDir() {
-		return "", false
-	}
-	var ref string
-	switch {
-	case rev == TrunkRef:
-		ref = "refs/heads/" + TrunkRef
-	case strings.HasPrefix(rev, "refs/") && !strings.ContainsAny(rev, "^~:@{} "):
-		ref = rev
-	case rev == "HEAD":
-		rawHead, err := os.ReadFile(filepath.Join(dotGit, "HEAD"))
-		if err != nil {
-			return "", false
-		}
-		head := strings.TrimSpace(string(rawHead))
-		if target, ok := strings.CutPrefix(head, "ref: "); ok {
-			ref = strings.TrimSpace(target)
-		} else if len(head) == 40 || len(head) == 64 {
-			return head, true
-		} else {
-			return "", false
-		}
-	default:
-		return "", false
-	}
-	raw, err := os.ReadFile(filepath.Join(dotGit, filepath.FromSlash(ref)))
-	if err != nil {
-		return "", false
-	}
-	sha := strings.TrimSpace(string(raw))
-	if sha == "" || strings.HasPrefix(sha, "ref:") {
-		return "", false
-	}
-	return sha, true
+	return boundaryPkg.RevParseLooseFast(dir, rev)
 }
 
 func isGitUpdateRef(args []string) bool {
