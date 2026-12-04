@@ -387,7 +387,12 @@ func route(g graphstore.Graph, n graphstore.Node, f Facts) (add []graphstore.Nod
 			{Type: graphstore.EdgeResumes, From: p.ID, To: id},
 		}, nil, "row-16", "backend"
 	case cause == "objection": // rows 12 to 15
-		return objection(n, f)
+		return objection(g, n, f)
+	case n.Kind == graphstore.KindDesignAnswer && cause == "answered": // row 12, the way back
+		if add, edges, ok := answeredObjection(g, n); ok {
+			return add, edges, nil, "row-12", ""
+		}
+		return nil, nil, nil, "", ""
 	case cause == "answered" || cause == "pass" || cause == "joined" || cause == "clean" || cause == "cut" || cause == "empty":
 		if n.Kind == graphstore.KindCommand || n.Kind == graphstore.KindJoin || n.Kind == graphstore.KindTakeIn || n.Kind == graphstore.KindCut || n.Kind == graphstore.KindDesignAnswer || n.Kind == graphstore.KindOwnerQuestion {
 			// The graph holds no successor for it: the template's last node is final.
@@ -409,12 +414,17 @@ func redCheck(f Facts) (string, bool) {
 	return "", false
 }
 
-func objection(n graphstore.Node, f Facts) (add []graphstore.Node, edges []graphstore.Edge, waits []Wait, rule, fact string) {
+func objection(g graphstore.Graph, n graphstore.Node, f Facts) (add []graphstore.Node, edges []graphstore.Edge, waits []Wait, rule, fact string) {
 	switch n.Ending.NextActor {
 	case "design":
 		id := graphstore.NodeID("design-of-" + string(n.ID))
 		node := graphstore.Node{ID: id, Kind: graphstore.KindDesignAnswer, Seat: "design", Write: true, Brief: n.Ending.Evidence, Rule: "row-12", Premises: premiseOf(n.ID)}
-		return []graphstore.Node{node}, []graphstore.Edge{{Type: graphstore.EdgeAfter, From: n.ID, To: id}}, nil, "row-12", ""
+		edges := []graphstore.Edge{{Type: graphstore.EdgeAfter, From: n.ID, To: id}}
+		if d, ok := lastDesigner(g); ok {
+			// The document's last designer session is forked, not restarted.
+			edges = append(edges, graphstore.Edge{Type: graphstore.EdgeForks, From: d, To: id})
+		}
+		return []graphstore.Node{node}, edges, nil, "row-12", ""
 	case "owner":
 		for _, q := range f.QuestionsAnswered {
 			if q == n.Ending.Evidence {
@@ -427,4 +437,44 @@ func objection(n graphstore.Node, f Facts) (add []graphstore.Node, edges []graph
 	default:
 		return nil, nil, []Wait{{Reason: WaitItem, Mover: "the landing of item " + n.Ending.NextActor, Node: n.ID, Detail: n.Ending.Evidence}}, "row-14", "item-landed"
 	}
+}
+
+// lastDesigner is the design answer node whose session last answered on this branch: the
+// done design answer with the highest claim revision (ties by id), or none.
+func lastDesigner(g graphstore.Graph) (graphstore.NodeID, bool) {
+	var best graphstore.NodeID
+	var rev int64
+	found := false
+	for id, n := range g.Nodes {
+		if n.Kind != graphstore.KindDesignAnswer || n.CurrentState() != graphstore.StateDone || n.Claim == nil {
+			continue
+		}
+		if !found || n.Claim.Revision > rev || (n.Claim.Revision == rev && id > best) {
+			best, rev, found = id, n.Claim.Revision, true
+		}
+	}
+	return best, found
+}
+
+// answeredObjection is row 12's way back: a design answer ended `answered`, so the
+// objector that raised it resumes in its own warm session. The design answer committed
+// on the item branch, so the resume starts from that commit with no reset and no new
+// worker. It does not wait for row 27's cut.
+func answeredObjection(g graphstore.Graph, d graphstore.Node) ([]graphstore.Node, []graphstore.Edge, bool) {
+	if d.Rule != "row-12" || len(d.Premises) == 0 {
+		return nil, nil, false
+	}
+	o, ok := g.Nodes[d.Premises[0].Node]
+	if !ok || !isAgent(o.Kind) {
+		return nil, nil, false
+	}
+	id := graphstore.NodeID("resume-of-" + string(d.ID))
+	node := graphstore.Node{
+		ID: id, Kind: graphstore.KindResume, Seat: o.Seat, Write: o.Write,
+		Brief: d.Ending.Evidence, Rule: "row-12", Premises: premiseOf(d.ID),
+	}
+	return []graphstore.Node{node}, []graphstore.Edge{
+		{Type: graphstore.EdgeAfter, From: d.ID, To: id},
+		{Type: graphstore.EdgeResumes, From: o.ID, To: id},
+	}, true
 }

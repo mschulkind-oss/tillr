@@ -326,3 +326,63 @@ func TestTakeInCoversNodesTheSameCallAdds(t *testing.T) {
 		t.Fatalf("applied graph still gets %+v", again.Add)
 	}
 }
+
+// designRound builds a work node that objected to design, the design answer row 12 added,
+// and the answer's ending.
+func designRound(answer gs.Ending) gs.Graph {
+	g := graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "objection", NextActor: "design", Evidence: "d.md#x"}))
+	tr, _ := Evaluate(g, Facts{})
+	g = apply(g, tr)
+	d := g.Nodes["design-of-w"]
+	d.State = gs.StateDone
+	d.Ending = &answer
+	d.Claim = &gs.ClaimRecord{By: "t", Revision: 3}
+	g.Nodes[d.ID] = d
+	return g
+}
+
+func TestDesignAnswerRoundTrip(t *testing.T) {
+	g := designRound(gs.Ending{Cause: "answered", Evidence: "amended d.md#x at abc123"})
+	tr, waits := Evaluate(g, Facts{})
+	if len(waits) != 0 || len(tr.Add) != 1 {
+		t.Fatalf("added %+v waits %+v, want one resume", tr.Add, waits)
+	}
+	r := tr.Add[0]
+	if r.Kind != gs.KindResume || r.Rule != "row-12" || r.Seat != "build" || !r.Write || r.Brief != "amended d.md#x at abc123" {
+		t.Fatalf("resume = %+v", r)
+	}
+	// It resumes the objector's own session, after the design answer, with no cut awaited.
+	want := map[gs.Edge]bool{
+		{Type: gs.EdgeAfter, From: "design-of-w", To: r.ID}: true,
+		{Type: gs.EdgeResumes, From: "w", To: r.ID}:         true,
+	}
+	for _, e := range tr.AddEdges {
+		delete(want, e)
+	}
+	if len(want) != 0 || len(tr.AddEdges) != 2 {
+		t.Fatalf("edges = %+v", tr.AddEdges)
+	}
+	second, _ := Evaluate(apply(g, tr), Facts{})
+	if !second.Empty() {
+		t.Fatalf("second evaluation added %+v", second.Add)
+	}
+}
+
+func TestDesignObjectionForksLastDesigner(t *testing.T) {
+	g := designRound(gs.Ending{Cause: "answered", Evidence: "e"})
+	// The objector resumed and objected again.
+	tr, _ := Evaluate(g, Facts{})
+	g = apply(g, tr)
+	re := g.Nodes["resume-of-design-of-w"]
+	re.State, re.Ending = gs.StateDone, &gs.Ending{Cause: "objection", NextActor: "design", Evidence: "d.md#y"}
+	g.Nodes[re.ID] = re
+	tr, _ = Evaluate(g, Facts{})
+	fork := gs.Edge{Type: gs.EdgeForks, From: "design-of-w", To: "design-of-resume-of-design-of-w"}
+	found := false
+	for _, e := range tr.AddEdges {
+		found = found || e == fork
+	}
+	if !found {
+		t.Fatalf("edges = %+v, want %+v", tr.AddEdges, fork)
+	}
+}
