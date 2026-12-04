@@ -305,3 +305,24 @@ func TestSeedWithoutFindingAddsOnlyTheTemplate(t *testing.T) {
 		t.Fatalf("template changed: %+v", tr)
 	}
 }
+
+// TestTakeInCoversNodesTheSameCallAdds: with the trunk moved, a node a rule adds in
+// this call (a resume after a refused ending) gets its take-in in the same
+// transformation, so evaluating the applied graph adds nothing.
+func TestTakeInCoversNodesTheSameCallAdds(t *testing.T) {
+	g := graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "missing-output"}))
+	f := Facts{TrunkMoved: true}
+	tr, _ := Evaluate(g, f)
+	var take bool
+	for _, n := range tr.Add {
+		if n.ID == "take-in-before-resume-of-w" {
+			take = true
+		}
+	}
+	if !take {
+		t.Fatalf("no take-in before the added resume: %+v", tr.Add)
+	}
+	if again, _ := Evaluate(apply(g, tr), f); !again.Empty() {
+		t.Fatalf("applied graph still gets %+v", again.Add)
+	}
+}

@@ -116,7 +116,11 @@ func Evaluate(g graphstore.Graph, f Facts) (Transformation, []Wait) {
 		waits = append(waits, w...)
 	}
 	if f.TrunkMoved {
-		add, edges := scheduleTakeIns(g)
+		// Take-ins are scheduled on the graph as it will be once this transformation
+		// is applied, so a node the rules just added is covered in the same call and
+		// the next evaluation of the applied graph adds nothing.
+		after := graphstore.ApplyTransform(g, graphstore.TransformRequest{Add: t.Add, AddEdges: t.AddEdges})
+		add, edges := scheduleTakeIns(after)
 		if len(add) > 0 {
 			rules["R8"], facts["trunk-moved"] = true, true
 			t.Add = append(t.Add, add...)
