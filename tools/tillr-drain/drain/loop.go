@@ -2574,10 +2574,13 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			s := decision.Returned.WorkerSession
 			spec.KeptHeadSHA = s.HeadSHA
 			spec.KeptItemBaseSHA = s.BaseSHA
-		} else if decision.Reason == ReasonReturned && decision.Returned != nil && !request.SessionTurn &&
+		} else if (decision.Reason == ReasonReturned || (decision.Reason == ReasonConflictAnswered && conflictBuildReturn(decision.Returned))) && decision.Returned != nil && !request.SessionTurn &&
 			((decision.Returned.WorkerSession != nil && decision.LaneID == decision.Returned.WorkerSession.LaneID) ||
 				decision.Returned.Cause == RefusalConflict ||
 				(decision.Workflow != nil && decision.NodeIndex == 0)) {
+			// A conflict-answer run returned after a conflict carries ReasonConflictAnswered, not
+			// ReasonReturned, but it is reset the same way: left on its stale base it would
+			// repeat the identical rebase conflict on every attempt.
 			// A returned run that continues no session starts from a clean lane. A workflow
 			// restarted at its first stage is cut from the node base, so a commit the earlier
 			// candidate left on the lane (it stays pinned) cannot turn a read-only first stage
