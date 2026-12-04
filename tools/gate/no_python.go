@@ -20,19 +20,7 @@ func isExtensionless(path string) bool {
 }
 
 func noPythonFindings(root string) ([]string, error) {
-	pyOut, err := exec.Command("git", "-C", root, "ls-files", "-z", "--", "*.py").Output()
-	if err != nil {
-		return nil, fmt.Errorf("git ls-files '*.py': %w", err)
-	}
 	var findings []string
-	for _, raw := range bytes.Split(pyOut, []byte{0}) {
-		if len(raw) == 0 {
-			continue
-		}
-		p := string(raw)
-		findings = append(findings, fmt.Sprintf("tracked Python file: %s", p))
-	}
-
 	allOut, err := exec.Command("git", "-C", root, "ls-files", "-z").Output()
 	if err != nil {
 		return nil, fmt.Errorf("git ls-files: %w", err)
@@ -42,6 +30,10 @@ func noPythonFindings(root string) ([]string, error) {
 			continue
 		}
 		p := string(raw)
+		if strings.HasSuffix(p, ".py") {
+			findings = append(findings, fmt.Sprintf("tracked Python file: %s", p))
+			continue
+		}
 		if !isExtensionless(p) {
 			continue
 		}
