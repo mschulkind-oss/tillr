@@ -36,7 +36,9 @@ type Candidate struct {
 	// RestartOnTip is set when a gate failure was red only on an old base that the trunk
 	// has already repaired and the lane was released for replay, so the next run starts
 	// from the latest trunk rather than from the old candidate commit.
-	RestartOnTip   bool            `json:"-"`
+	RestartOnTip bool `json:"-"`
+	// TrunkMoved is set when the D-GP18 undeclared-at-tip path rebased the lane onto the tip.
+	TrunkMoved     bool            `json:"-"`
 	VerifyFeedback *VerifyFeedback `json:"-"`
 	// PieceScope is set on a fence refusal of a piece that wrote outside its own
 	// write_scope but inside its item's: the session names the piece to run again, and

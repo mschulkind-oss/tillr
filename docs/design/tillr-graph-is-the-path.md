@@ -821,7 +821,7 @@ From the built graph code:
 
 The running drain keeps working at every step. Two principles order the work.
 
-**Record first, route later.** Each act becomes a node in the record before the rule table decides anything about it. The item page shows the whole path early, and each routing rule then moves into the table alone, with the old mechanism deleted in the same item.
+**Record first, route later.** Each act becomes a node in the record before the rule table decides anything about it. The item page shows the whole path early, and each routing rule then moves into the table alone, with the old mechanism deleted in the same item — **exception for Step 7** (designer's engineering decision, 2026-12-04; the owner may overturn it): because Steps 3–4 landed `graphstore` and `graphpolicy` as a shadow projection written by `recordGraphEnding` without a fog-node dispatcher claiming `KindResume`, `KindTakeIn`, `KindGateRun`, or `KindLandAttempt` nodes yet, Step 7 records live gate refusals and applies rule row 9 (with `D-GP18` `TrunkMoved` `take-in` splicing) into `graphstore` while keeping the live legacy gate-refusal dispatch path (`gateBuildReturn`/`gateBuildSession`, `returnedBrief`, `handleUndeclaredAtTipGateRefusal`, and wall-cut `resumeAfterWall`/`Record.Resumed`) intact so the running drain keeps working at every step; retiring that legacy dispatch path moves to Step 9 together with the graph-driven fog-node dispatcher cutover.
 
 **Largest waste first.** After the base, mechanisms move in by the runs they waste. A count of runs in one store found 65 conflict-fix runs, 30 runs of 22 rewrite items and 11 judge runs through the bracket; each design conflict also discards a warm worker session and starts a new one from the trunk.
 
@@ -841,9 +841,9 @@ The running drain keeps working at every step. Two principles order the work.
 | 4 | Take-in, gate run and land attempt recorded as nodes | step 3 |
 | 5 | A landing or take-in conflict returns to its producer | step 4 |
 | 6 | The prose rewrite is a node; definition edits live on the item branch | step 4 |
-| 7 | A gate refusal returns to its producer | step 4 |
+| 7 | A gate refusal records as a `gate run` node and routes via rule row 9 to a `resume` node (with `D-GP18` `TrunkMoved` `take-in` splicing); legacy gate-refusal dispatch stays live until Step 9's fog-node dispatcher cutover (designer's engineering decision, 2026-12-04; the owner may overturn it) | step 4 |
 | 8 | An objection goes to a design answer on the item branch and back | step 6 |
-| 9 | Backend move; identical repeat and diagnosis; the old count and hash paths deleted | steps 5, 7, 8 |
+| 9 | Graph-driven fog-node dispatcher cutover (claiming fog `resume`, `take-in`, `gate run`, and `land attempt` nodes); backend move; identical repeat and diagnosis; legacy gate-refusal dispatch (`gateBuildReturn`/`gateBuildSession`/`returnedBrief`/`handleUndeclaredAtTipGateRefusal`) and the old count, hash, hold, and failover paths deleted | steps 5, 7, 8 |
 | 10 | The judge and triage are nodes | step 4 |
 | 11 | The item page draws the graph | step 4 |
 | 12 | Proof nodes, attribution, the waiting rule with its "passed, with inherited failures" verdict and its comparison of paths, the removal of the red cap, revert and mechanic. The revert and the waiting rule are built ahead of this step, as drain rules | step 4 |

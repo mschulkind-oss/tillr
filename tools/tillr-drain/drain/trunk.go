@@ -1147,6 +1147,7 @@ func (l *Loop) handleUndeclaredAtTipGateRefusal(ctx context.Context, candidate *
 		candidate.BaseSHA, candidate.HeadSHA, candidate.WorkerHeadSHA = tip, moved, moved
 	}
 	candidate.RefusalDetail = strings.TrimSpace(candidate.RefusalDetail + " " + detail)
+	candidate.TrunkMoved = true
 	if len(stillDeclared) == 0 {
 		l.reportf("loop: %s's failing gate checks (%s) are no longer declared at %s, so no fixer is filed\n", candidate.ItemID, strings.Join(undeclared, ", "), shortSHA(tip))
 	} else {

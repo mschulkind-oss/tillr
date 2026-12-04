@@ -431,3 +431,41 @@ func (w Writer) ImportLegacyRuns(ctx context.Context, itemID string, except ...s
 func isNoTable(err error) bool {
 	return err != nil && (errors.Is(err, sql.ErrNoRows) || strings.Contains(err.Error(), "no such table"))
 }
+
+// RecordGateRefusal records a live gate refusal on the item's graph: the fog gate run the
+// policy function added after the producer's submission is claimed and ended `refused`
+// with the gate's output, and policy row 9 then adds an uncounted resume of the producer
+// carrying that output. When trunkMoved is set (the D-GP18 undeclared-at-tip path rebased
+// the lane) the facts carry it, so R8 splices a take-in ahead of the resume. An item with
+// no graph, or no fog gate run, is left alone: the graph is a projection of the loop and
+// a refusal never fails the loop. Every call is one cycle; nothing counts cycles.
+func (w Writer) RecordGateRefusal(ctx context.Context, itemID, runID, evidence string, trunkMoved bool) error {
+	if _, err := w.ReadGraph(ctx, itemID); err != nil {
+		if errors.Is(err, graphstore.ErrNoSuchItem) {
+			return nil
+		}
+		return err
+	}
+	if _, err := w.Apply(ctx, itemID, graphpolicy.Facts{}); err != nil {
+		return err
+	}
+	g, err := w.ReadGraph(ctx, itemID)
+	if err != nil {
+		return err
+	}
+	var gate graphstore.NodeID
+	for _, id := range g.NodeIDs() {
+		if n := g.Nodes[id]; n.Kind == graphstore.KindGateRun && n.CurrentState() == graphstore.StateFog {
+			gate = id
+			break
+		}
+	}
+	if gate == "" {
+		return nil
+	}
+	if err := w.Execute(ctx, itemID, gate, Execution{Run: runID, Command: "gate", Result: "refused"}, graphstore.Ending{Cause: "refused", Evidence: evidence}); err != nil {
+		return err
+	}
+	_, err = w.Apply(ctx, itemID, graphpolicy.Facts{TrunkMoved: trunkMoved})
+	return err
+}

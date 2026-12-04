@@ -2,7 +2,7 @@
 title: "The item graph is the whole path, and one pure function decides what comes next — implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-03
+updated: 2026-12-04
 planning-actions: none
 depends-on:
   - tillr-graph-is-the-path.md
@@ -147,16 +147,21 @@ Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 6: im
 
 ### Task gp7: Route gate refusals back to the producer via policy rule row 9 and retire legacy refusal routing
 
-Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 7: route `gate run` `refused` endings (and `refused-by-check` / `missing-output` endings via rule rows 5 and 6) in `tools/tillr-drain/internal/graphpolicy/` via rule row 9 ([Section 5.3](./tillr-graph-is-the-path.md#53-the-starting-rule-table)) back to the producing session with the gate's output (delivered as the result of the open `land` call where supported), uncounted (R4), and delete the legacy drain-rule gate-refusal routing path in [`tools/tillr-drain/drain/`](../../tools/tillr-drain/drain/). Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+Execute the graph-recording and policy-routing slice of [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 7 across [`tools/tillr-drain/internal/graphpolicy/`](../../tools/tillr-drain/internal/graphpolicy/), [`tools/tillr-drain/internal/graphwire/`](../../tools/tillr-drain/internal/graphwire/), and [`tools/tillr-drain/drain/`](../../tools/tillr-drain/drain/) while keeping the running drain working (designer scope ruling, 2026-12-04; the owner may overturn it). Because `graphstore` is currently a shadow projection written by `recordGraphEnding` in `drain/workflow.go` and no fog-node dispatcher in `drain/` claims `KindResume` (or `KindTakeIn`/`KindGateRun`) nodes yet, **do not delete** the live legacy gate-refusal dispatch path (`gateBuildReturn` / `gateBuildSession` in `drain/worker_session.go`, `returnedBrief` in `drain/returned.go`, the `gateBuildReturn` branches in `drain/plan.go` and `drain/loop.go`, `handleUndeclaredAtTipGateRefusal` in `drain/trunk.go`, or `resumeAfterWall` / `Record.Resumed` in `drain/loop.go` and `drain/commit_continuation.go`, which govern wall-cut/paused/uncommitted continuations rather than gate refusals); retiring those legacy dispatch hooks waits for the graph-driven fog-node dispatcher cutover (tracked with the legacy routing retirement in `gp9`).
+
+Instead, wire live gate refusals (`RefusalGate` in `drain/events.go` / `drain/loop.go`) into `graphstore` and rule row 9 (with rows 5 and 6 already in `internal/graphpolicy/policy.go`):
+- Record each live gate refusal as a done `KindGateRun` node (claiming/executing the policy-added `gate-after-...` fog node via `graphwire.Writer.Execute` when present, or recording a `KindGateRun` node through `graphwire.Writer`) with `Ending{Cause: "refused", Evidence: <gate refusal detail>}` and call `graphwire.Writer.Apply` so rule row 9 adds an uncounted `KindResume` fog node (`EdgeResumes` to the last writer node via `producer`, with the refusal detail as `Brief`), continuing cleanly across multiple `gate -> resume -> gate -> resume` cycles with no count cap (R4).
+- **Mapping [`D-GP18`](./tillr-graph-is-the-path.md#D-GP18) onto row 9:** When `handleUndeclaredAtTipGateRefusal` in `drain/trunk.go` handles a gate refusal with one or more failing checks absent from `tools/gate/checks/` at the trunk tip (`tip != base` with a readable tip check directory), the recorded `KindGateRun` node's `refused` `Evidence` carries the `D-GP18` formatted detail (`undeclaredAtTipDetail`, leading with the removed-check cause, naming still-declared checks apart in mixed cases, and keeping the check output below) with no trunk fixer filed, and `graphwire.Writer.Apply` runs with `graphpolicy.Facts{TrunkMoved: true}` so `scheduleTakeIns` (`R8`) splices a `KindTakeIn` fog node ahead of the row-9 `KindResume` node in the same transformation (while `handleUndeclaredAtTipGateRefusal` continues performing `moveLaneOntoTip` for the live legacy dispatcher until fog-node dispatch cuts over).
+- Ensure no gate-refusal-specific count limit caps row-9 returns in `graphpolicy` or `drain/`. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
 
 - **After:** gp4
 - **Seat:** build
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... && go -C tools/tillr-drain test ./drain -run 'TestGateRefusalPolicyRow9'`
 - **Criteria:**
-  - **c1:** Policy rule rows 5, 6, and 9 add an uncounted `resume` of the producing session with the check/gate output (and handle `D-GP18` undeclared-at-tip checks cleanly through `take-in` / refusal formatting).
-  - **c2:** Legacy non-graph gate-refusal routing and one-continuation count logic are removed from `tools/tillr-drain/drain/`.
-  - **c3:** Tests verify uncounted gate refusal return to the producer across multiple cycles, `TestArchitecture` passes, and `just pack-sync` is clean.
+  - **c1:** Live gate refusals (`RefusalGate`) record a done `KindGateRun` (`refused`) node in `graphstore` and apply policy rule row 9 (alongside rows 5 and 6 for `refused-by-check` and `missing-output`) to add an uncounted `KindResume` fog node for the producing session carrying the gate output; when `D-GP18` (`handleUndeclaredAtTipGateRefusal`) triggers on undeclared-at-tip or mixed checks, the `KindGateRun` `Evidence` carries the `D-GP18` formatted detail with no fixer filed and `Apply` runs with `Facts{TrunkMoved: true}` so `R8` splices a `KindTakeIn` fog node ahead of the row-9 `KindResume` node.
+  - **c2:** The live legacy gate-refusal dispatch path (`gateBuildReturn`/`gateBuildSession`, `returnedBrief`, `handleUndeclaredAtTipGateRefusal`, and `resumeAfterWall`/`Record.Resumed`) stays intact while `graphstore` remains a shadow projection, and no count cap limits gate-refusal returns in `graphpolicy` or `drain/`.
+  - **c3:** `TestGateRefusalPolicyRow9` (and `internal/graphpolicy` tests) verify multi-cycle uncounted row-9 gate-refusal returns, rows 5/6, and `D-GP18` `TrunkMoved` `take-in` + `resume` graph state; `TestArchitecture` passes, and `just pack-sync` is clean.
 
 ### Task gp8: Route design objections to a `design answer` node on the item branch and back
 
@@ -173,16 +178,19 @@ Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 8: ro
 
 ### Task gp9: Implement `backend move`, identical-repeat diagnosis, and delete legacy count/hash/hold/failover paths
 
-Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 9: implement policy rule rows 16–18 (`backend-closed` -> `backend move` or wait naming backend + reopening; closed-backend or unavailable-session `resume` in fog -> wait or `backend move` reading transcript) and row 19 (`D-GP11` identical-repeat detection over cause and normalized evidence key across the full chain -> `design answer` diagnosis that must give a distinct instruction or object to owner/tooling) in `tools/tillr-drain/internal/graphpolicy/`, and delete all remaining legacy count, hash re-admission, hold-vocabulary, and failover-budget paths in [`tools/tillr-drain/`](../../tools/tillr-drain/) ([Section 7](./tillr-graph-is-the-path.md#7-what-stops-repetition), [Section 12.4](./tillr-graph-is-the-path.md#124-audit-findings)). Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 9 (amended 2026-12-04, designer scope ruling; the owner may overturn it):
+- Cut `tools/tillr-drain/drain/` over to a graph-driven fog-node dispatcher that claims ready fog `KindResume`, `KindTakeIn`, `KindGateRun`, and `KindLandAttempt` nodes from `graphstore` (resuming the producer session and delivering refusal/conflict output as the answer to an open `land` call where supported, with `KindTakeIn` replacing `moveLaneOntoTip`).
+- Implement policy rule rows 16–18 (`backend-closed` -> `backend move` or wait naming backend + reopening; closed-backend or unavailable-session `resume` in fog -> wait or `backend move` reading transcript) and row 19 (`D-GP11` identical-repeat detection over cause and normalized evidence key across the full chain -> `design answer` diagnosis that must give a distinct instruction or object to owner/tooling) in `tools/tillr-drain/internal/graphpolicy/`.
+- Retire the deferred legacy gate-refusal dispatch path from Step 7 (`gateBuildReturn` / `gateBuildSession` in `drain/worker_session.go`, the gate-refusal branch of `returnedBrief` in `drain/returned.go`, the `gateBuildReturn` branches in `drain/plan.go` and `drain/loop.go`, and `moveLaneOntoTip` inside `handleUndeclaredAtTipGateRefusal` in `drain/trunk.go` once `KindTakeIn` replaces it), together with all remaining legacy count (including the one-continuation `Record.Resumed` cap in `resumeAfterWall` / `drain/commit_continuation.go`), hash re-admission, hold-vocabulary, and failover-budget paths in [`tools/tillr-drain/`](../../tools/tillr-drain/) ([Section 7](./tillr-graph-is-the-path.md#7-what-stops-repetition), [Section 12.4](./tillr-graph-is-the-path.md#124-audit-findings)). Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
 
 - **After:** gp5, gp7, gp8
 - **Seat:** build
 - **Waits on questions:** none
-- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... && go -C tools/tillr-drain test ./drain -run 'TestBackendMove|TestIdenticalRepeatDiagnosis'`
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... && go -C tools/tillr-drain test ./drain -run 'TestBackendMove|TestIdenticalRepeatDiagnosis|TestFogNodeDispatcher'`
 - **Criteria:**
   - **c1:** Rule rows 16–18 handle `backend-closed` and unavailable sessions by emitting `backend move` nodes or derived waits naming the backend and its reopening time, with zero failover count limits.
   - **c2:** Rule row 19 detects identical repeats (cause + normalized evidence key matching any earlier ending in the chain, including `join` conflicts) and routes to a `design answer` diagnosis node whose repeated instruction is refused as `missing-output`.
-  - **c3:** Legacy attempt counts, whole-input hash re-admission, hold-vocabulary states, and failover-budget paths are deleted from `tools/tillr-drain/drain/`; tests, `TestArchitecture`, and `just pack-sync` pass.
+  - **c3:** `tools/tillr-drain/drain/` dispatches from `graphstore` fog nodes (`KindResume`, `KindTakeIn`, `KindGateRun`, `KindLandAttempt`), and the deferred legacy gate-refusal dispatch path (`gateBuildReturn`/`gateBuildSession`, `returnedBrief`, `handleUndeclaredAtTipGateRefusal`'s `moveLaneOntoTip` rebase) plus legacy attempt counts (`Record.Resumed`), whole-input hash re-admission, hold-vocabulary states, and failover-budget paths are deleted from `tools/tillr-drain/drain/`; tests, `TestArchitecture`, and `just pack-sync` pass.
 
 ### Task gp10: Make `judge` and `triage` graph nodes
 
