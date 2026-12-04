@@ -350,6 +350,9 @@ func TestTheClaudeAdapterAccountSubscriptionStripsBedrockEnvAndPassesSettings(t 
 	if err != nil {
 		t.Fatalf("reading env log failed: %v", err)
 	}
+	if !strings.Contains(string(recordedEnv), "CLAUDE_CODE_DROP_UNAVAILABLE_DEFERRED_TOOL=1\n") {
+		t.Fatalf("claude env does not carry CLAUDE_CODE_DROP_UNAVAILABLE_DEFERRED_TOOL=1:\n%s", recordedEnv)
+	}
 	for _, forbidden := range []string{
 		"CLAUDE_CODE_USE_BEDROCK=",
 		"ANTHROPIC_BEDROCK_REGION_PREFIX=",

@@ -180,6 +180,12 @@ export YOLO_NO_LAUNCH_FLAGS
 # itself, so the variable adds nothing a lane needs and it is never passed through.
 unset CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS
 
+# A promptless --resume of a session holding a deferred MCP call (such as mcp__tillr__obstacle)
+# exits 1 when that tool is no longer connected, which closed the backend. With this set the
+# harness drops the unavailable call and continues the session.
+CLAUDE_CODE_DROP_UNAVAILABLE_DEFERRED_TOOL=1
+export CLAUDE_CODE_DROP_UNAVAILABLE_DEFERRED_TOOL
+
 # --- the delivery call --------------------------------------------------------------
 #
 # A write node staged with the call-suspends ending ends its run with one MCP tool call,
