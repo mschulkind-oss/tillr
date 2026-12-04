@@ -921,3 +921,30 @@ func TestParseLocalReplacesFromGoModMatchesGoModEdit(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildModuleToolexecPathIsStableAcrossScratchDirs(t *testing.T) {
+	mod := t.TempDir()
+	t.Setenv("GOCACHE", t.TempDir())
+	var paths []string
+	stub := func(args []string, dir string, env []string) (int, string, string, error) {
+		if args[1] == "test" {
+			for i, a := range args {
+				if a == "-toolexec" {
+					paths = append(paths, args[i+1])
+				}
+			}
+		}
+		return 0, "", "", nil
+	}
+	for i := 0; i < 2; i++ {
+		if code, _, err := buildModule(mod, t.TempDir(), stub, nil, nil); err != nil || code != 0 {
+			t.Fatalf("run %d: code=%d err=%v", i, code, err)
+		}
+	}
+	if len(paths) != 2 || paths[0] != paths[1] {
+		t.Fatalf("toolexec paths differ across scratch dirs: %v", paths)
+	}
+	if b, err := os.ReadFile(paths[0]); err != nil || string(b) != toolexecScript {
+		t.Fatalf("wrapper missing or altered after both runs: %v", err)
+	}
+}

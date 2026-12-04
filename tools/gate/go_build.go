@@ -266,6 +266,59 @@ func findMainPackageTargets(module string) []string {
 	return targets
 }
 
+const toolexecScript = "#!/bin/sh\ntool=$1\nshift\ncase ${tool##*/} in\nlink|link.exe)\n  for a in \"$@\"; do\n    case $a in\n    -V*) exec \"$tool\" \"$@\" ;;\n    esac\n  done\n  while [ $# -gt 0 ]; do\n    case $1 in\n    -o) shift; : > \"$1\"; exit 0 ;;\n    esac\n    shift\n  done\n  exit 0\n  ;;\nesac\nexec \"$tool\" \"$@\"\n"
+
+// stableToolexecPath installs the no-op-link -toolexec wrapper at a path that
+// depends only on its content, so the path go hashes into every GOCACHE action
+// ID is the same on every run. Installation is atomic (temp file + rename) and
+// the file is never removed, so concurrent runs are safe.
+func stableToolexecPath() (string, error) {
+	sum := sha256.Sum256([]byte(toolexecScript))
+	name := "toolexec-noop-link-" + hex.EncodeToString(sum[:8]) + ".sh"
+	var bases []string
+	if c := os.Getenv("GOCACHE"); c != "" && c != "off" && filepath.IsAbs(c) {
+		bases = append(bases, c)
+	}
+	if c, err := os.UserCacheDir(); err == nil {
+		bases = append(bases, filepath.Join(c, "tillr-gate"))
+	}
+	bases = append(bases, filepath.Join(os.TempDir(), "tillr-gate-toolexec"))
+	var lastErr error
+	for _, base := range bases {
+		dir := filepath.Join(base, "toolexec")
+		path := filepath.Join(dir, name)
+		if existing, err := os.ReadFile(path); err == nil && string(existing) == toolexecScript {
+			return path, nil
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			lastErr = err
+			continue
+		}
+		tmp, err := os.CreateTemp(dir, ".toolexec-*")
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		_, werr := tmp.WriteString(toolexecScript)
+		cerr := tmp.Close()
+		if werr == nil && cerr == nil {
+			werr = os.Chmod(tmp.Name(), 0o755)
+		}
+		if werr != nil || cerr != nil {
+			os.Remove(tmp.Name())
+			lastErr = errors.Join(werr, cerr)
+			continue
+		}
+		if err := os.Rename(tmp.Name(), path); err != nil {
+			os.Remove(tmp.Name())
+			lastErr = err
+			continue
+		}
+		return path, nil
+	}
+	return "", lastErr
+}
+
 func buildModule(module, scratch string, runCmd goCommandFunc, evidence *moduleEvidence, publish func(moduleEvidence)) (int, string, error) {
 	if runCmd == nil {
 		runCmd = defaultGoCommand
@@ -329,9 +382,8 @@ func buildModule(module, scratch string, runCmd goCommandFunc, evidence *moduleE
 		}
 	}
 
-	toolexecPath := filepath.Join(outputDir, "toolexec-noop-link.sh")
-	const toolexecScript = "#!/bin/sh\ntool=$1\nshift\ncase ${tool##*/} in\nlink|link.exe)\n  for a in \"$@\"; do\n    case $a in\n    -V*) exec \"$tool\" \"$@\" ;;\n    esac\n  done\n  while [ $# -gt 0 ]; do\n    case $1 in\n    -o) shift; : > \"$1\"; exit 0 ;;\n    esac\n    shift\n  done\n  exit 0\n  ;;\nesac\nexec \"$tool\" \"$@\"\n"
-	if err := os.WriteFile(toolexecPath, []byte(toolexecScript), 0o755); err != nil {
+	toolexecPath, err := stableToolexecPath()
+	if err != nil {
 		return 0, "", err
 	}
 
