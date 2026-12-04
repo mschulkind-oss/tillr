@@ -129,7 +129,9 @@ func TestCommandWorkflowOutcomesAndPreservation(t *testing.T) {
 			base := runGit(t, f.root, "rev-parse", "HEAD")
 			count := runGit(t, f.root, "rev-list", "--count", "HEAD")
 			result := &LoopResult{}
-			for i := 0; i < 6; i++ {
+			// Every mode settles on the third pass (measured); the fourth proves the
+			// outcome is quiescent, so no later pass re-dispatches or re-gates.
+			for i := 0; i < 4; i++ {
 				if _, err := l.pass(context.Background(), result); err != nil {
 					t.Fatal(err)
 				}
