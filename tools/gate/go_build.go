@@ -1260,6 +1260,6 @@ func runGoBuild(toolDirs []string, memoryStore string, runCmd goCommandFunc) int
 	return 0
 }
 
-func cmdGoBuild(args []string) int {
+func cmdGoBuildTree(args []string) int {
 	return runGoBuild(goToolDirs, "", nil)
 }

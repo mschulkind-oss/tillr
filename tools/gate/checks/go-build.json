@@ -1,28 +1,15 @@
 {
   "id": "go-build",
-  "label": "Whole-tree go-build check",
+  "label": "Affected Go packages compile, test files included",
   "command": [
     "tools/gate/repo-gate",
     "go-build"
   ],
-  "scope": "tree",
-  "tier": "fast",
-  "budget_ms": 2300,
+  "scope": "change",
+  "tier": "heavy",
+  "timeout_ms": 600000,
   "reads": [
-    "tools/tillr/",
-    "tools/tillr-store/",
-    "tools/tillr-item/",
-    "tools/tillr-run/",
-    "tools/tillr-gate/",
-    "tools/tillr-view/",
-    "tools/tillr-land/",
-    "tools/tillr-loop/",
-    "tools/tillr-drain/",
-    "tools/tillr-cli/",
-    "tools/tillr-watch/",
-    "tools/tillr-trace/",
-    "tools/tillr-roll/",
-    "tools/gate/",
+    "tools/",
     "go.work",
     "go.work.sum"
   ],
@@ -30,5 +17,6 @@
     "go",
     "git",
     "true"
-  ]
+  ],
+  "remember": false
 }

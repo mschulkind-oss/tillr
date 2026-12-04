@@ -50,7 +50,7 @@ func supportsChangeScope(runner string) bool {
 }
 
 func goBuildNeeded(base, head string) bool {
-	raw, err := os.ReadFile(filepath.Join("tools", "gate", "checks", "go-build.json"))
+	raw, err := os.ReadFile(filepath.Join("tools", "gate", "checks", "go-build-tree.json"))
 	if err != nil {
 		return true
 	}
@@ -103,7 +103,7 @@ func warmTrimmedGoCache() {
 		return
 	}
 	fmt.Fprintf(os.Stderr, "change-gate: warming the trimmed Go build cache for %s, once, outside the fast tier's ceilings\n", version)
-	cmd := exec.Command(filepath.Join("tools", "gate", "repo-gate"), "go-build")
+	cmd := exec.Command(filepath.Join("tools", "gate", "repo-gate"), "go-build-tree")
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr
 	cmd.Env = checkEnvironment()

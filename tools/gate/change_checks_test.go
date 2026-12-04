@@ -1144,7 +1144,20 @@ func TestChangeMarkdownOnlyRemembersGoBuildWithoutStartingCompile(t *testing.T) 
 	runner := buildTillrGateForTest(t, root)
 	f := newChangeFixture(t, true)
 	f.setEnv("YOLO_DURABLE_DIR", t.TempDir())
-	raw, err := os.ReadFile(filepath.Join(root, "tools", "gate", "checks", "go-build.json"))
+	raw, err := os.ReadFile(filepath.Join(root, "tools", "gate", "checks", "go-build-tree.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The shipped declaration is heavy; this test drives the fast-tree runner, so it
+	// judges the same check with the tier swapped.
+	var decl map[string]any
+	if err := json.Unmarshal(raw, &decl); err != nil {
+		t.Fatal(err)
+	}
+	decl["tier"] = "fast"
+	delete(decl, "timeout_ms")
+	decl["budget_ms"] = 2300
+	raw, err = json.Marshal(decl)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1152,7 +1165,7 @@ func TestChangeMarkdownOnlyRemembersGoBuildWithoutStartingCompile(t *testing.T) 
 	if err := os.MkdirAll(regDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(regDir, "go-build.json"), raw, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(regDir, "go-build-tree.json"), raw, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	binBytes, _ := os.ReadFile(f.gateBin)

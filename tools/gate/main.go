@@ -40,6 +40,8 @@ func run(args []string) int {
 		return cmdGateBudget(rest)
 	case "go-build":
 		return cmdGoBuild(rest)
+	case "go-build-tree":
+		return cmdGoBuildTree(rest)
 	case "go-edges":
 		return cmdGoEdges(rest)
 	case "go-vet":

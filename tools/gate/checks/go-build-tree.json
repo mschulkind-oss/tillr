@@ -1,0 +1,34 @@
+{
+  "id": "go-build-tree",
+  "label": "Whole-tree go-build check",
+  "command": [
+    "tools/gate/repo-gate",
+    "go-build-tree"
+  ],
+  "scope": "tree",
+  "tier": "heavy",
+  "timeout_ms": 900000,
+  "reads": [
+    "tools/tillr/",
+    "tools/tillr-store/",
+    "tools/tillr-item/",
+    "tools/tillr-run/",
+    "tools/tillr-gate/",
+    "tools/tillr-view/",
+    "tools/tillr-land/",
+    "tools/tillr-loop/",
+    "tools/tillr-drain/",
+    "tools/tillr-cli/",
+    "tools/tillr-watch/",
+    "tools/tillr-trace/",
+    "tools/tillr-roll/",
+    "tools/gate/",
+    "go.work",
+    "go.work.sum"
+  ],
+  "tools": [
+    "go",
+    "git",
+    "true"
+  ]
+}

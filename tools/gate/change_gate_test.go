@@ -48,7 +48,7 @@ func TestChangeGateProbesInstalledRunnerBeforeOptionalFlag(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(repo, "tools", "gate", "checks"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(repo, "tools", "gate", "checks", "go-build.json"), []byte(`{"reads":["tools/tillr-gate/"]}`), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(repo, "tools", "gate", "checks", "go-build-tree.json"), []byte(`{"reads":["tools/tillr-gate/"]}`), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("base\n"), 0o644); err != nil {

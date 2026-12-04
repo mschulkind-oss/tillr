@@ -165,14 +165,14 @@ func cmdBenchmarkFastChecks(args []string) int {
 			_ = os.WriteFile(goPath, []byte(goText), 0o644)
 			commitFixture()
 			_, _ = runBenchCmd([]string{repoGateBin, "documents", base, "HEAD"}, fixture)
-			_, _ = runBenchCmd([]string{repoGateBin, "go-build"}, fixture)
+			_, _ = runBenchCmd([]string{repoGateBin, "go-build-tree"}, fixture)
 		}
 		for _, spec := range []struct {
 			label string
 			argv  []string
 		}{
 			{"documents", []string{repoGateBin, "documents", base, "HEAD"}},
-			{"go-build", []string{repoGateBin, "go-build"}},
+			{"go-build", []string{repoGateBin, "go-build-tree"}},
 		} {
 			var values []int64
 			for n := 0; n < 5; n++ {

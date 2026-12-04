@@ -442,6 +442,15 @@ may still revise) are:
   `tools/tillr-drain/drain/*_test.go` files in fast check `go-build` (`go test -exec true ./...`
   in `tools/gate/checks/go-build.py`), touches zero
   files under `tools/tillr-drain/drain/`, and must be stated in the build commit body.
+- **Where that compilation runs now.** `go-build` is a `scope: "change"` check
+  ([`tools/gate/checks/go-build.json`](../../tools/gate/checks/go-build.json)): it compiles,
+  test files included, the packages `base..head` changes and every package that transitively
+  imports one, across modules joined by a local `replace`, so a change to `tillr-drain/drain`
+  or to any package it imports still compiles `drain` and its `*_test.go` files before the
+  merge. A `go.mod`, `go.sum`, `go.work` or `go.work.sum` change, or a change no package
+  places, widens to the whole module. Whole-tree compilation stays enforced by
+  [`go-build-tree`](../../tools/gate/checks/go-build-tree.json), a `scope: "tree"` heavy check
+  that runs after the merge ([`D-CS2`](../design/tillr-change-scoped-checks.md#D-CS2)).
 - **`DeferredProofPackages` in `go-affected`
   ([`tools/tillr-gate/goaffected/select.go`](../../tools/tillr-gate/goaffected/select.go)).**
   `DeferredProofPackages` defaults `dropPackages` to

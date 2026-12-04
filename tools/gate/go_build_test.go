@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -959,6 +960,7 @@ func TestGoBuildCacheReusedAcrossWorktrees(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Both runs are real builds on purpose: the second must hit the shared GOCACHE.
 	build := func(dir string) string {
 		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module fixture/reuse\n\ngo 1.24\n"), 0o644); err != nil {
 			t.Fatal(err)
@@ -990,5 +992,113 @@ func TestGoBuildCacheReusedAcrossWorktrees(t *testing.T) {
 	}
 	if second := build(t.TempDir()); compiles(second) != 0 {
 		t.Fatalf("second worktree recompiled despite shared GOCACHE:\n%s", second)
+	}
+}
+
+func goBuildChangeFixture(t *testing.T) string {
+	t.Helper()
+	return initGoVetFixtureRepo(t, map[string]string{
+		"tools/tillr-drain/go.mod":              "module fixture/drain\n\ngo 1.24\n",
+		"tools/tillr-drain/lib/lib.go":          "package lib\n\nfunc Value() int { return 1 }\n",
+		"tools/tillr-drain/use/use.go":          "package use\n\nimport \"fixture/drain/lib\"\n\nfunc Twice() int { return lib.Value() * 2 }\n",
+		"tools/tillr-drain/drain/drain.go":      "package drain\n\nimport \"fixture/drain/use\"\n\nfunc Run() int { return use.Twice() }\n",
+		"tools/tillr-drain/drain/drain_test.go": "package drain\n\nimport \"testing\"\n\nfunc TestRun(t *testing.T) { _ = Run() }\n",
+		// other imports nothing from lib and does not compile: building it would fail.
+		"tools/tillr-drain/other/other.go": "package other\n\nfunc Broken() int { return missing }\n",
+		"docs/note.md":                     "# note\n",
+	})
+}
+
+type goBuildRecorder struct {
+	mu   sync.Mutex
+	args [][]string
+}
+
+func (r *goBuildRecorder) run(args []string, dir string, env []string) (int, string, string, error) {
+	r.mu.Lock()
+	r.args = append(r.args, append([]string(nil), args...))
+	r.mu.Unlock()
+	return defaultGoCommand(args, dir, env)
+}
+
+func (r *goBuildRecorder) testArgs() []string {
+	for _, a := range r.args {
+		if len(a) > 1 && a[0] == "go" && a[1] == "test" {
+			return a
+		}
+	}
+	return nil
+}
+
+func runGoBuildChangeForTest(t *testing.T, root, base, head string, rec *goBuildRecorder) (int, string) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	code := runGoBuildChange(root, base, head, t.TempDir(), rec.run, &out, &errOut)
+	return code, out.String() + errOut.String()
+}
+
+func TestGoBuildChangeCompilesChangedAndReverseDependentPackagesOnly(t *testing.T) {
+	root := goBuildChangeFixture(t)
+	writeGoVetFixtureFiles(t, root, map[string]string{
+		"tools/tillr-drain/lib/lib.go": "package lib\n\nfunc Value() int { return 2 }\n",
+	})
+	base, head := commitGoVetFixture(t, root, "change lib")
+	rec := &goBuildRecorder{}
+	code, out := runGoBuildChangeForTest(t, root, base, head, rec)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	got := strings.Join(rec.testArgs(), " ")
+	for _, want := range []string{"fixture/drain/lib", "fixture/drain/use", "fixture/drain/drain"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("go test args %q miss affected package %s", got, want)
+		}
+	}
+	if strings.Contains(got, "fixture/drain/other") || strings.Contains(got, "./...") {
+		t.Fatalf("go test args %q include an unaffected package or the whole module", got)
+	}
+}
+
+func TestGoBuildChangeCompilesReverseDependentTestFiles(t *testing.T) {
+	root := goBuildChangeFixture(t)
+	writeGoVetFixtureFiles(t, root, map[string]string{
+		// Run's signature changes, so drain_test.go (unchanged) no longer compiles.
+		"tools/tillr-drain/drain/drain.go":      "package drain\n\nimport \"fixture/drain/use\"\n\nfunc Run() (int, error) { return use.Twice(), nil }\n",
+		"tools/tillr-drain/drain/drain_test.go": "package drain\n\nimport \"testing\"\n\nfunc TestRun(t *testing.T) { var _ int = Run() }\n",
+	})
+	base, head := commitGoVetFixture(t, root, "break drain test")
+	code, out := runGoBuildChangeForTest(t, root, base, head, &goBuildRecorder{})
+	if code != 1 || !strings.Contains(out, "FAIL tools/tillr-drain") {
+		t.Fatalf("exit %d, want 1 naming the module: %s", code, out)
+	}
+}
+
+func TestGoBuildChangeBreakageOutsideTheAffectedSetIsNotCompiled(t *testing.T) {
+	root := goBuildChangeFixture(t)
+	writeGoVetFixtureFiles(t, root, map[string]string{
+		"tools/tillr-drain/use/use.go": "package use\n\nimport \"fixture/drain/lib\"\n\nfunc Twice() int { return lib.Value() * 3 }\n",
+	})
+	base, head := commitGoVetFixture(t, root, "change use")
+	rec := &goBuildRecorder{}
+	if code, out := runGoBuildChangeForTest(t, root, base, head, rec); code != 0 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	got := strings.Join(rec.testArgs(), " ")
+	if strings.Contains(got, "fixture/drain/lib") || strings.Contains(got, "fixture/drain/other") {
+		t.Fatalf("go test args %q include a package use does not reach", got)
+	}
+	if !strings.Contains(got, "fixture/drain/drain") {
+		t.Fatalf("go test args %q miss reverse dependent drain", got)
+	}
+}
+
+func TestGoBuildChangeMarkdownOnlyRunsNoGoCommand(t *testing.T) {
+	root := goBuildChangeFixture(t)
+	writeGoVetFixtureFiles(t, root, map[string]string{"docs/note.md": "# changed\n"})
+	base, head := commitGoVetFixture(t, root, "docs")
+	rec := &goBuildRecorder{}
+	code, out := runGoBuildChangeForTest(t, root, base, head, rec)
+	if code != 0 || len(rec.args) != 0 || !strings.Contains(out, "no affected Go modules") {
+		t.Fatalf("exit %d, commands %v: %s", code, rec.args, out)
 	}
 }

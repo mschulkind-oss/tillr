@@ -348,19 +348,20 @@ func TestTreeEveryGoModuleIsBuiltAndHasDeclaredSuite(t *testing.T) {
 	}
 
 	checksDir := filepath.Join(root, "tools", "gate", "checks")
-	buildRaw, err := os.ReadFile(filepath.Join(checksDir, "go-build.json"))
+	buildRaw, err := os.ReadFile(filepath.Join(checksDir, "go-build-tree.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var buildDecl struct {
 		Tier  string   `json:"tier"`
+		Scope string   `json:"scope"`
 		Reads []string `json:"reads"`
 	}
 	if err := json.Unmarshal(buildRaw, &buildDecl); err != nil {
 		t.Fatal(err)
 	}
-	if buildDecl.Tier != "fast" {
-		t.Fatalf("go-build tier=%q", buildDecl.Tier)
+	if buildDecl.Tier != "heavy" || buildDecl.Scope != "tree" {
+		t.Fatalf("go-build-tree tier=%q scope=%q", buildDecl.Tier, buildDecl.Scope)
 	}
 	readDirs := make(map[string]bool)
 	for _, r := range buildDecl.Reads {
@@ -370,7 +371,7 @@ func TestTreeEveryGoModuleIsBuiltAndHasDeclaredSuite(t *testing.T) {
 	}
 	for m := range modules {
 		if !readDirs[m+"/"] {
-			t.Fatalf("go-build.json reads missing %s/", m)
+			t.Fatalf("go-build-tree.json reads missing %s/", m)
 		}
 		suiteName := "go-test-" + path.Base(m)
 		suiteRaw, err := os.ReadFile(filepath.Join(checksDir, suiteName+".json"))
