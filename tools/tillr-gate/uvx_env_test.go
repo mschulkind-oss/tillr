@@ -203,3 +203,17 @@ func TestRunReportsToolNotDeclaredWhenStrippedToolOmittedAndRunsWhenDeclared(t *
 		}
 	})
 }
+
+func TestCheckEnvPinsSharedGoCacheWhenUnset(t *testing.T) {
+	t.Setenv("GOCACHE", "")
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	env := shards.EnvSliceToMap(checkEnv(PlanCheck{}))
+	if want := shards.SharedCacheDir(map[string]string{"XDG_CACHE_HOME": os.Getenv("XDG_CACHE_HOME")}); env["GOCACHE"] != want {
+		t.Fatalf("GOCACHE = %q, want %q", env["GOCACHE"], want)
+	}
+	shared := t.TempDir()
+	t.Setenv("GOCACHE", shared)
+	if got := shards.EnvSliceToMap(checkEnv(PlanCheck{}))["GOCACHE"]; got != shared {
+		t.Fatalf("explicit GOCACHE = %q, want %q", got, shared)
+	}
+}

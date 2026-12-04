@@ -948,3 +948,47 @@ func TestBuildModuleToolexecPathIsStableAcrossScratchDirs(t *testing.T) {
 		t.Fatalf("wrapper missing or altered after both runs: %v", err)
 	}
 }
+
+// TestGoBuildCacheReusedAcrossWorktrees builds the same module from two
+// different directories with one shared GOCACHE and the stable toolexec
+// wrapper; the second build must not run the compiler for any package.
+func TestGoBuildCacheReusedAcrossWorktrees(t *testing.T) {
+	cache := t.TempDir()
+	t.Setenv("GOCACHE", cache)
+	toolexec, err := stableToolexecPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	build := func(dir string) string {
+		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module fixture/reuse\n\ngo 1.24\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nfunc main() {}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("go", "build", "-x", "-o", os.DevNull, "-toolexec", toolexec, "./...")
+		cmd.Dir = dir
+		cmd.Env = append(buildEnvFrom(os.Environ()), "GOCACHE="+cache)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("go build in %s: %v\n%s", dir, err, out)
+		}
+		return string(out)
+	}
+	compiles := func(out string) int {
+		n := 0
+		for _, line := range strings.Split(out, "\n") {
+			if strings.Contains(line, "/compile ") && strings.Contains(line, "-o ") && strings.Contains(line, "-p ") {
+				n++
+			}
+		}
+		return n
+	}
+	first := build(t.TempDir())
+	if compiles(first) == 0 {
+		t.Fatalf("cold build ran no compile; probe is blind:\n%s", first)
+	}
+	if second := build(t.TempDir()); compiles(second) != 0 {
+		t.Fatalf("second worktree recompiled despite shared GOCACHE:\n%s", second)
+	}
+}

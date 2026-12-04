@@ -237,6 +237,13 @@
       "kind": "backlog",
       "reason": "a poll or settle pause in a process-spawning fault test that predates this change; the test file is touched only to inject configuration",
       "repair": "replace the pause with a condition wait on the file, process or store state the test polls for"
+    },
+    {
+      "file": "tools/gate/go_build_test.go",
+      "snippet": "cmd := exec.Command(\"go\", \"build\", \"-x\", \"-o\", os.DevNull, \"-toolexec\", toolexec, \"./...\")",
+      "kind": "backlog",
+      "reason": "the test's subject is a go build run twice from two directories against one GOCACHE; the second run must be a separate real build to prove cache reuse",
+      "repair": "none needed while the fixture module stays one stdlib-only package"
     }
   ]
 }

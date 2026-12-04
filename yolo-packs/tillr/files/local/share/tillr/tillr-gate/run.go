@@ -1010,6 +1010,13 @@ func checkEnvWithStripped(check PlanCheck) ([]string, []string) {
 	}
 	var stripped []string
 	envMap := shards.EnvSliceToMap(env)
+	if strings.TrimSpace(envMap["GOCACHE"]) == "" {
+		// Pin the shared build cache explicitly so every check in every gate
+		// worktree resolves the same directory, not a per-HOME default.
+		pinned := shards.SharedCacheDir(envMap)
+		setEnvEntry(&env, "GOCACHE", pinned)
+		envMap["GOCACHE"] = pinned
+	}
 	if pathVal, ok := envMap["PATH"]; ok {
 		currentPath := pathVal
 		for _, tool := range strippedTools {
