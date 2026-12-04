@@ -382,8 +382,8 @@ person who did not need to be asked.
     under [`OQ-JL5`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5); `delivery` obstacle built
     in `0b93367d` and `9725b59f`).
 
-36. [The escalation ladder](../design/escalation-ladder.md): a worker whose plan disagrees with
-    the tree records the conflict and it is routed to a seat with authority to answer.
+36. *The escalation ladder* — promoted to [Tier 0](#tier-0-queue-escalation-and-graph-correctness)
+    above.
 
 37. [The mechanic seat and automatic threshold escalation](../design/tillr-mechanic-escalation.md):
     after the escalation ladder and operator decisions inside tillr because it fits the dedicated
@@ -461,9 +461,10 @@ person who did not need to be asked.
 
 Fifth by rule 3: the item model is the substrate of sections 6 and 7.
 
-39. [The item graph is the whole path](../design/tillr-graph-is-the-path.md) and
-    [the vocabulary](../design/tillr-vocabulary.md): every act on an item is a node of its graph,
-    and worktrees and scratch belong to items. First because the entries below assume it.
+39. [The vocabulary](../design/tillr-vocabulary.md): worktrees and scratch belong to items
+    (*The item graph is the whole path* is promoted to
+    [Tier 0](#tier-0-queue-escalation-and-graph-correctness) above). First because the entries
+    below assume it.
 
 40. [Scheduling and notifications](../design/tillr-scheduling-and-notifications.md): the
     scheduling pass decides only which ready node runs next. Six slices, in order.
