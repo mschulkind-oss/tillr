@@ -4,25 +4,52 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-func buildUtility(t *testing.T, dir, name string) string {
+// builtUtility is one sibling binary built at most once per test process: the tests
+// only run it, so one build serves every test that needs it.
+type builtUtility struct {
+	once sync.Once
+	path string
+	err  error
+}
+
+var (
+	builtMu        sync.Mutex
+	builtUtilities = map[string]*builtUtility{}
+)
+
+func buildUtility(t *testing.T, _ string, name string) string {
 	t.Helper()
-	path := filepath.Join(dir, "tillr-"+name)
-	cmd := exec.Command("go", "build", "-o", path, ".")
-	cmd.Dir = filepath.Join("..", "tillr-"+name)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build %s: %v: %s", name, err, out)
+	builtMu.Lock()
+	u := builtUtilities[name]
+	if u == nil {
+		u = &builtUtility{}
+		builtUtilities[name] = u
 	}
-	return path
+	builtMu.Unlock()
+	u.once.Do(func() {
+		u.path = filepath.Join(filepath.Dir(bin), "tillr-"+name)
+		cmd := exec.Command("go", "build", "-o", u.path, ".")
+		cmd.Dir = filepath.Join("..", "tillr-"+name)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			u.err = fmt.Errorf("build %s: %v: %s", name, err, out)
+		}
+	})
+	if u.err != nil {
+		t.Fatal(u.err)
+	}
+	return u.path
 }
 
 func invokeUtility(t *testing.T, binary string, want int, args ...string) []byte {
