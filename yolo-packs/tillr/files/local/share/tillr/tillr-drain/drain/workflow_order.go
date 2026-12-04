@@ -265,6 +265,15 @@ func unreadAnswerHold(r *store.Reader, id string) (string, error) {
 	case "blocked", "trunk-broken":
 		return "", nil
 	}
+	// An answered conflict is the loop's to move: the retry face accepts no command for it,
+	// so holding the item for a retry would deadlock it.
+	conflicts, err := item.ReadConflictsForItems(r, []string{id})
+	if err != nil {
+		return "", err
+	}
+	if c, ok := conflicts[id]; ok && c.Status == "answered" {
+		return "", nil
+	}
 	return fmt.Sprintf("%s: %s", ReasonNodeAnswerUnread, node), nil
 }
 

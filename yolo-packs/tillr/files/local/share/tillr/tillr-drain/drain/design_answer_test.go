@@ -323,3 +323,28 @@ func TestARemovedBlockLeavesTheItemDispatchableToTheDesignSeatNotHeld(t *testing
 		t.Fatalf("the design seat is not dispatched again: %+v", next)
 	}
 }
+
+// An unread reader whose item's conflict is already answered is not held for a retry: the
+// retry face accepts none while the loop moves from the conflict's state, so the hold
+// named a command that was refused.
+func TestUnreadReaderHoldYieldsToAnAnsweredConflict(t *testing.T) {
+	f, l, _ := legacyUnreadReader(t)
+	hold := func() string {
+		var reason string
+		fixtureRead(t, f, func(r *store.Reader) error {
+			var err error
+			reason, err = unreadAnswerHold(r, "item-a")
+			return err
+		})
+		return reason
+	}
+	if got := hold(); got != ReasonNodeAnswerUnread+": scout2" {
+		t.Fatalf("without a conflict: %q", got)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return item.RecordConflict(tx, item.Conflict{ConflictID: "conflict-run-item-a-a1", ItemID: "item-a", RunID: "run-item-a-a1", BodyRef: "briefs/item-a.md", Text: "# run report\nanswered", Status: "answered", WaitingOn: "build"}, l.cfg.Now())
+	})
+	if got := hold(); got != "" {
+		t.Fatalf("with an answered conflict the item is still held: %q", got)
+	}
+}
