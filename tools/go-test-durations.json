@@ -2569,7 +2569,7 @@
     "TestStatusReportsTheLatestAttemptAndVerdict": 0,
     "TestStatusReportsUnknownQuestionsWhenTheIndexCannotAnswer": 0.01,
     "TestStatusShowsLatestUnsharedOpenCount": 0,
-    "TestStatusWritesNothing": 15.47,
+    "TestStatusWritesNothing": 0.05,
     "TestTheBoardCountsTicksNotDecisions": 0.02,
     "TestTheBoardReadsTheStopReasonFromTheLoopsResultFile": 0.03,
     "TestTheBoardShowsTheGateTimeAndItsTrend": 0.04,

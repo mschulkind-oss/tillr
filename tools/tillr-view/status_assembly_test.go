@@ -1058,7 +1058,11 @@ func TestStatusWritesNothing(t *testing.T) {
 		t.Fatalf("reading the records file: %v", err)
 	}
 
-	if code, out := runView(t, "status", "--records", path, "--item", "item_042", "--root", root); code != 0 {
+	// A stub index keeps the run off the real index program, which costs seconds and
+	// is no part of what this test pins.
+	index := `{"index":{"documents":[]}}`
+	if code, out := runView(t, "status", "--records", path, "--item", "item_042", "--root", root,
+		"--questions-cmd", stubQuestionsIndex(t, index)); code != 0 {
 		t.Fatalf("status exited %d: %s", code, out)
 	}
 
