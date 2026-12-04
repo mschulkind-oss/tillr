@@ -2,16 +2,13 @@ package main_test
 
 import (
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestVersion(t *testing.T) {
-	exe := filepath.Join(t.TempDir(), "tillr-item")
-	if out, err := exec.Command("go", "build", "-o", exe, ".").CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
-	}
+	// TestMain already built the binary from this directory; building it again costs a link.
+	exe := bin
 	out, err := exec.Command(exe, "--version").Output()
 	if err != nil {
 		t.Fatalf("--version: %v", err)
