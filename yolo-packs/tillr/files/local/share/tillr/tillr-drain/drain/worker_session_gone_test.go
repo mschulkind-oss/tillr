@@ -223,3 +223,18 @@ func TestStageWorkerSessionHandleGoneFallsBackToFresh(t *testing.T) {
 		})
 	}
 }
+
+// A gate refusal recorded because the trunk replay could not judge carries no worker_session;
+// it is an infrastructure refusal, not a legacy record, so retaining must not fault the item.
+func TestRetainedWorkerSessionAcceptsReplayUnjudgedGateRefusal(t *testing.T) {
+	f, l, _, _ := returnedSessionFixture(t, RefusalGate)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO events(kind, object_type, object_id, payload, ts) VALUES(?, 'run', 'replay-unjudged', ?, 3)`,
+			RefusalKind, `{"run_id":"replay-unjudged","step":"gate","detail":"trunk replay could not judge: go-affected is not a whole-tree declaration"}`)
+		return err
+	})
+	s, err := l.retainedWorkerSession(context.Background(), "replay-unjudged")
+	if err != nil || s != nil {
+		t.Fatalf("retainedWorkerSession = (%+v, %v), want (nil, nil)", s, err)
+	}
+}

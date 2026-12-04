@@ -471,6 +471,10 @@ func (l *Loop) landedWorkerSession(ctx context.Context, runID string) (*WorkerSe
 	return candidate.WorkerSession, nil
 }
 
+// replayUnjudgedDetail opens the refusal detail the gate records when the trunk replay
+// could not judge: an infrastructure refusal that holds no worker session by design.
+const replayUnjudgedDetail = "trunk replay could not judge"
+
 // retainedWorkerSession reports whether the refusal still needs its checkout.
 // A triage hold keeps the session in the refusal for retry, but not the lane:
 // the authorizing retry stages the returned session's head on an available lane.
@@ -513,7 +517,7 @@ func (l *Loop) retainedWorkerSession(ctx context.Context, runID string) (*Worker
 		}
 		session = p.WorkerSession
 		if session == nil {
-			if p.Step == RefusalGate && p.DesignHeadSHA == "" {
+			if p.Step == RefusalGate && p.DesignHeadSHA == "" && !strings.Contains(p.Detail, replayUnjudgedDetail) {
 				if decision, found, err := l.startedDecision(ctx, runID); err != nil || !found || (decision.BlockConflict == nil && decision.DeskDocument == "") {
 					return fmt.Errorf("refusal for %s has no worker_session", runID)
 				}
