@@ -80,27 +80,26 @@ The top navigation contains exactly **three primary destinations** (`Pulse`, `Qu
 
 ### 3.1 Pulse (`/`) — *"Is the system healthy, and what needs me?"*
 
-Pulse replaces the current seven-class waiting dump and raw lane strip with four synthesized bands:
+Pulse is a **single-viewport summary** — no full tables or long scrolling lists. Every panel is a tight 2–3 line executive readout that answers one question in five seconds and clicks through to its full detail view:
 
-1. **System Health Strip** (top band, scannable in five seconds):
-   - **Trunk & Push:** Green or Red, duration in current state, failing check/test name if red, active fixer duration if repairing, and commits ahead of `origin/main` and `refs/tillr/green` with any push blocker named in plain English.
-   - **Capacity & Bottleneck:** `Active / Cap` lanes (e.g., `4 / 15 active`) paired with a single plain-English breakdown of why the remaining slots are idle (e.g., *"11 idle: 6 held on trunk repair, 3 overlapping paths, 2 no eligible work"*).
-   - **Backends & Alerts:** Active seat profile, any active quota/backend alarm with reset time, and a live **alert-handling summary** (`N active: X being fixed, Y unhandled`) that flags any unhandled/ignored alert prominently.
-2. **Owner Blockers & Queue Impact** (replaces a full Vantage question list so the observatory never duplicates Vantage's planning page):
-   - **Operational holds only tillr knows about** (e.g., an escalated conflict or manual approval not tracked in Vantage) render directly as actionable rows.
-   - **Design-question impact & OQ runway** renders only as a **queue-impact summary** — showing how close the drain is to spilling into lower-priority work or idle lanes because of open rulings (**OQ runway**: e.g., *"2 ready Tier 0–1 items left before spilling into Tier 3 / idle lanes"*, or *"Already spilling into Tier 3 — 0 ready higher-priority items left"*), how many upcoming queue items are held on open Vantage questions, and at most the **top imminent / highest-blast-radius blockers** (showing queue position and downstream count, e.g., *"Blocks 4 queued items · nearest at #9"*) with a single **Open in Vantage ↗** handoff. Distant roadmap designs with open questions stay in Vantage and do not crowd Pulse.
-3. **Alerts & Handling** (compact plain-English table right on Pulse whenever any alert is active; collapses to *"✓ No active alerts"* when quiet):
-   - Surfaces **whether alerts are being handled or ignored**, answering three questions per active alert without raw rule jargon:
-     1. **What is alerting:** plain-English summary of the condition and how long it has been firing (with the raw rule ID muted).
-     2. **Handling status:** explicit three-way badge distinguishing `Being fixed` (linked fix item is running), `Fix queued` (linked fix item is in queue), `Triaging` (triage run active), and `Unhandled` (no active triage and no linked fix item, with age highlighted so ignored alerts stand out immediately).
-     3. **Fix item:** the linked repair item's **plain-English title** and current state (clicking opens its **Item Story**), or an explicit *"No fix item linked"* notice when unhandled.
-4. **Active Work & Anomalies** (two side-by-side panels):
-   - **Running Now:** Plain-English titles of active work, badged by priority tier (e.g., `Tier 0`, `Tier 1`, `Fixer`, `Request`) and elapsed time, so priority starvation is immediately visible.
-   - **Attention / Anomalies:** Auto-flagged outliers — long-running fixers, items wheel-spinning (≥ 3 attempts), repeated landing retries, or unexpected holds — each with a one-line plain-English explanation and a direct link to Tier 2 forensics.
-5. **Recent Outcomes (24h default, toggleable to 48h / 7d):**
-   - Landings split by **Features vs. Fixes vs. Docs/Maintenance**.
-   - **Queue-depth trend** (net change and compact sparkline/table over the window).
-   - **Speed & Efficiency summary:** Load-invariant gate CPU median (with trend arrow), spend goodput percentage, and wheel-spin rate.
+1. **System Health Row (3 cards):**
+   - **Trunk & Push** (→ `/trunk`): Green or Red, duration in current state, failing test name if red, commits ahead of `origin/main` and `refs/tillr/green`, and hosted CI chip when configured.
+   - **Capacity & Bottleneck** (→ `/queue`): `Active / Cap` lanes (e.g., `4 / 15 active`) + one-line breakdown of why idle slots are unused (e.g., *"6 trunk repair · 3 overlapping paths · 2 owner wait"*).
+   - **Alerts & Backends** (→ `/alerts`): Active seat profile, quota alarms, and live alert-handling count (`N active: X being fixed, Y unhandled`) turning red whenever any alert is unhandled/ignored.
+2. **Attention Row (2 summary cards):**
+   - **OQ Runway & Owner Blockers** (→ `/queue?tab=owner-blocked` or **Open Vantage ↗**): One-line **OQ runway** (*"1 ready Tier 0–1 item left before spilling to Tier 3 or idle lanes"* vs. *"9 ready Tier 0–2 items of runway"*), total queued items held on open rulings, and the single highest-impact blocker by name. Never mirrors Vantage's full backlog.
+   - **Active Work & Anomalies** (→ `/queue` or `/anomalies`): One-line tier mix of running work (*"1 Fixer · 1 Tier 0 · 1 Tier 1 · 1 Request"*) plus the count and headlines of auto-flagged anomalies (long-running fixers, wheel-spinning items, retry loops, priority inversions).
+3. **Outcomes Row (3 compact cards, 24h / 48h / 7d toggle):**
+   - **Landings** (→ `/trunk`): Features vs. Fixes vs. Docs stacked bar.
+   - **Queue Trend** (→ `/queue`): Net change and compact sparkline.
+   - **Speed & Efficiency** (→ Tier 2 `/performance`): Load-invariant gate CPU median (with trend), spend goodput, and wheel-spin rate.
+
+### 3.1a Alerts & Handling (`/alerts`) — *"Are alerts being fixed or ignored?"*
+
+Reached by clicking the **Alerts & Backends** card on Pulse (or the Alerts pill in navigation). Answers three questions per active alert in plain English without raw rule jargon:
+1. **Handling status:** `Being fixed` (linked fix item running), `Fix queued` (linked fix item in queue), `Triaging` (triage run active), or `Unhandled · <age>` highlighted in red so ignored alerts stand out immediately.
+2. **What is alerting:** Plain-English condition summary and firing duration (raw rule ID muted).
+3. **Fix item:** Linked repair item's **plain-English title** and current state (clicking opens its **Item Story**), or an explicit *"No fix item linked"* warning when unhandled.
 
 ### 3.2 Queue & Priorities (`/queue`) — *"Are we building the right things in the right order?"*
 
@@ -210,3 +209,4 @@ Today `holdrules` and store events emit internal machine codes (`settling`, `def
 | OQ-OCR3 | Option A: show a compact `CI: passing / failing (<workflow>)` chip on Pulse and `/trunk` when `drain.ci-run` events exist, hidden when unconfigured ([§5.5](#55-hosted-ci-integration)) | Owner ruling (2026-12-04) | Surfaces hosted CI failures directly in the Control Room while adding zero polling or credentials to `tillr-view`. |
 | D-OCR7 | Surface a first-class **Alerts & Handling** readout on Pulse showing what is alerting, whether it is being handled or ignored (`Being fixed`, `Fix queued`, `Triaging`, `Unhandled`), and the linked fix item by plain-English title ([§3.1](#31-pulse---is-the-system-healthy-and-what-needs-me)) | Owner direction (2026-12-04) | Lets the owner immediately verify that watch alerts are actively being fixed rather than silently ignored, without digging into raw alert episodes. |
 | D-OCR8 | Do not mirror Vantage's open-question list on Pulse; surface only **queue impact and OQ runway** (operational holds, how many ready higher-priority items remain before open rulings force lower-priority spillover or idle lanes, imminent/high-blast-radius blockers, and a handoff link to Vantage) ([§3.1](#31-pulse---is-the-system-healthy-and-what-needs-me)) | Owner direction (2026-12-04) | Vantage already owns the full roadmap question view; the observatory's unique value is showing how close open rulings are to starving lanes or forcing the drain onto lower-priority work. |
+| D-OCR9 | Keep Pulse a **single-viewport summary** of clickable cards with zero full tables; click through from each card to its dedicated detail view (`/alerts`, `/queue`, `/trunk`, `/performance`) ([§3.1](#31-pulse---is-the-system-healthy-and-what-needs-me)) | Owner direction (2026-12-04) | Prevents Pulse from becoming a long scroll; gives a 5-second overview with one-click drill-down into every detail list. |
