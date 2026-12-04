@@ -2,6 +2,7 @@ package alarms
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,7 +44,7 @@ func TestUnsettledWatchAlertsAlarm(t *testing.T) {
 
 	// Seed:
 	// - alrt-old: open, uninvestigated, 25m old -> included
-	// - alrt-res: resolved, investigated, 10m old -> included (resolved still unsettled)
+	// - alrt-res: resolved, investigated, 10m old -> excluded (resolved history is not a live alert)
 	// - alrt-triage: open, uninvestigated, under active triage claim -> excluded
 	// - alrt-owner: open, investigated, escalated to owner -> excluded
 	// - alrt-settled: open, settled -> excluded
@@ -74,26 +75,64 @@ func TestUnsettledWatchAlertsAlarm(t *testing.T) {
 		t.Fatalf("alarms = %+v, want one %s", got, UnsettledWatchAlerts)
 	}
 	rendered := got[0].String()
-	for _, want := range []string{"2 unsettled watch alert(s)", "oldest 25m", "alrt-old", "alrt-res"} {
+	for _, want := range []string{"1 unsettled watch alert(s)", "oldest 25m", "alrt-old"} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("alarm %q missing %q", rendered, want)
 		}
 	}
-	for _, excluded := range []string{"alrt-triage", "alrt-owner", "alrt-settled"} {
+	for _, excluded := range []string{"alrt-res", "alrt-triage", "alrt-owner", "alrt-settled"} {
 		if strings.Contains(rendered, excluded) {
 			t.Fatalf("alarm %q should exclude %q", rendered, excluded)
 		}
 	}
 
-	// Settling both included alerts clears the alarm.
+	// Settling the one live alert clears the alarm.
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE alert_episodes SET settlement_state='settled' WHERE alert_id IN ('alrt-old', 'alrt-res')`)
+		_, err := tx.Exec(`UPDATE alert_episodes SET settlement_state='settled' WHERE alert_id = 'alrt-old'`)
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if got := readAlarms(now); len(got) != 0 {
 		t.Fatalf("expected unsettled-watch-alerts alarm to clear, got %+v", got)
+	}
+}
+
+// Resolved unsettled episodes are audit history: fifty of them raise no alarm.
+func TestUnsettledWatchAlertsIgnoreFiftyResolvedEpisodes(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Date(2026, 11, 25, 15, 0, 0, 0, time.UTC)
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		for i := 0; i < 50; i++ {
+			id := fmt.Sprintf("alrt-res-%02d", i)
+			at := now.Add(-3 * time.Hour).UnixMilli()
+			if _, err := tx.Exec(`INSERT INTO alert_episodes(
+				alert_id, rule_id, subject_key, episode_num, state, severity, condition_fingerprint,
+				opened_seq, opened_at, last_observed_seq, last_observed_at, bundle_json,
+				settlement_state, escalated_to
+			) VALUES (?, 'r1', ?, 1, 'resolved', 'warning', 'fp', 1, ?, 1, ?, '{}', 'investigated', 'operator-session')`, id, id, at, at); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var active []Alarm
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		active, err = Read(r, now, nil)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(active) != 0 {
+		t.Fatalf("resolved episodes raised alarms: %+v", active)
 	}
 }
 

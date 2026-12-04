@@ -1946,6 +1946,7 @@ export interface AlertEpisodeView {
   last_observed_at: number;
   observation_count: number;
   unsettled_for_ms?: number;
+  historical?: boolean;
   resolved_seq?: number;
   resolved_at?: number;
   resolved_reason?: string;
@@ -2005,6 +2006,8 @@ export interface AlertCounts {
   silenced: number;
   resolved: number;
   unsettled: number;
+  live_unsettled?: number;
+  historical_unsettled?: number;
   uninvestigated: number;
   investigating: number;
   investigated: number;

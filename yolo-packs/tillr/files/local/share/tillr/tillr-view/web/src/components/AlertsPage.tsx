@@ -157,6 +157,7 @@ function AlertRow({
         <div>
           {ep.settlement_state}
           {unsettledAge ? ` · unsettled ${unsettledAge}` : ""}
+          {ep.historical ? " · historical (resolved)" : ""}
         </div>
       </td>
       <td>

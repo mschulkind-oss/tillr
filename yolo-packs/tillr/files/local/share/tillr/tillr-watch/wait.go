@@ -288,7 +288,7 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 					remindedIDs = append(remindedIDs, r.AlertID)
 				}
 				if timedOut, err := retryOnBusy(ctx, deadline, onBusy, func() error {
-					return e.MarkReminded(ctx, remindedIDs)
+					return e.MarkReminded(ctx, opts.owner, remindedIDs)
 				}); timedOut {
 					return timeoutWait(out, opts)
 				} else if err != nil {

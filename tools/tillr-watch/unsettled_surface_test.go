@@ -49,7 +49,7 @@ func TestWatchStatusUnsettledAndSilenceLines(t *testing.T) {
 		t.Fatalf("status: code=%d stderr=%q", code, &stderr)
 	}
 	text := out.String()
-	if !strings.HasPrefix(text, "summary unsettled=2 (uninvestigated=1 investigating=0 investigated=1) settled=1 active_silences=1\n") {
+	if !strings.HasPrefix(text, "summary unsettled=2 live_unsettled=1 historical_unsettled=1 (uninvestigated=1 investigating=0 investigated=1) settled=1 active_silences=1\n") {
 		t.Fatalf("missing summary header:\n%s", text)
 	}
 	if !strings.Contains(text, `alert alrt-open `) || !strings.Contains(text, `settlement=uninvestigated unsettled_for=`) {
@@ -64,18 +64,29 @@ func TestWatchStatusUnsettledAndSilenceLines(t *testing.T) {
 		t.Fatalf("status --unsettled: code=%d stderr=%q", code, &stderr)
 	}
 	unsettledText := out.String()
-	if !strings.HasPrefix(unsettledText, "summary unsettled=2 (uninvestigated=1 investigating=0 investigated=1) settled=1 active_silences=1\n") {
+	if !strings.HasPrefix(unsettledText, "summary unsettled=2 live_unsettled=1 historical_unsettled=1 (uninvestigated=1 investigating=0 investigated=1) settled=1 active_silences=1\n") {
 		t.Fatalf("missing summary header on --unsettled:\n%s", unsettledText)
 	}
-	if !strings.Contains(unsettledText, "alert alrt-open ") || !strings.Contains(unsettledText, "alert alrt-res-unsettled ") {
-		t.Fatalf("--unsettled must include both open and resolved unsettled episodes:\n%s", unsettledText)
+	if !strings.Contains(unsettledText, "alert alrt-open ") || strings.Contains(unsettledText, "alert alrt-res-unsettled ") {
+		t.Fatalf("--unsettled must list live alerts only:\n%s", unsettledText)
+	}
+	if !strings.Contains(unsettledText, "1 historical unsettled alert(s) hidden (resolved); add --include-resolved") {
+		t.Fatalf("--unsettled must end with the historical footer:\n%s", unsettledText)
+	}
+
+	out.Reset()
+	if code := run(ctx, []string{"status", "--unsettled", "--include-resolved", "--store", s.Path(), "--rules", rules, "--no-shipped-rules"}, &out, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("status --unsettled --include-resolved: code=%d stderr=%q", code, &stderr)
+	}
+	if text := out.String(); !strings.Contains(text, "alert alrt-open ") || !strings.Contains(text, "alert alrt-res-unsettled ") || strings.Contains(text, "hidden (resolved)") {
+		t.Fatalf("--include-resolved must list resolved unsettled alerts without the footer:\n%s", text)
 	}
 	if strings.Contains(unsettledText, "alert alrt-silenced ") || strings.Contains(unsettledText, "rule refusals") {
 		t.Fatalf("--unsettled should omit settled alerts and rule lines:\n%s", unsettledText)
 	}
 
 	out.Reset()
-	if code := run(ctx, []string{"status", "--unsettled", "--json", "--store", s.Path(), "--rules", rules, "--no-shipped-rules"}, &out, &stderr); code != 0 || stderr.Len() != 0 {
+	if code := run(ctx, []string{"status", "--unsettled", "--include-resolved", "--json", "--store", s.Path(), "--rules", rules, "--no-shipped-rules"}, &out, &stderr); code != 0 || stderr.Len() != 0 {
 		t.Fatalf("status --unsettled --json: code=%d stderr=%q", code, &stderr)
 	}
 	var report struct {

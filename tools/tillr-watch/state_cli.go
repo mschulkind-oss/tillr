@@ -327,18 +327,18 @@ func (s stateDaemonWake) beginPass(context.Context) error {
 // stateFace is a parsed eval, status, seen, daemon or wait command that keeps
 // its state in a --state file.
 type stateFace struct {
-	face, path            string
-	rules                 []watch.Rule
-	rulesDir, root        string
-	noShipped             bool
-	owner                 string
-	timeout, fallbackPoll time.Duration
-	unsettledRemindAfter  time.Duration
-	follow, noNotify      bool
-	cursor                int64
-	seenThrough           bool
-	asJSON, onlyUnsettled bool
-	recent                time.Duration
+	face, path                             string
+	rules                                  []watch.Rule
+	rulesDir, root                         string
+	noShipped                              bool
+	owner                                  string
+	timeout, fallbackPoll                  time.Duration
+	unsettledRemindAfter                   time.Duration
+	follow, noNotify                       bool
+	cursor                                 int64
+	seenThrough                            bool
+	asJSON, onlyUnsettled, includeResolved bool
+	recent                                 time.Duration
 }
 
 // runStateFace runs one of the main faces over a --state file with no tillr
@@ -374,11 +374,11 @@ func runStateFace(ctx context.Context, p stateFace, out, stderr io.Writer, ticks
 		statePath := resolveStatePath(p.path)
 		e := watch.Evaluator{State: st, Source: src, Rules: p.rules, Root: p.root, Clock: clock}
 		s, err := e.ReadStatusWithOptions(ctx, func(owner string) (bool, error) { return isAttached(statePath, owner) },
-			watch.StatusOptions{OnlyUnsettled: p.onlyUnsettled, Recent: p.recent})
+			watch.StatusOptions{OnlyUnsettled: p.onlyUnsettled, IncludeResolved: p.includeResolved, Recent: p.recent})
 		if err != nil {
 			return fail(err)
 		}
-		if err := renderStatus(s, p.onlyUnsettled, p.recent, p.asJSON, out, stderr); err != nil {
+		if err := renderStatus(s, p.onlyUnsettled, p.includeResolved, p.recent, p.asJSON, out, stderr); err != nil {
 			return fail(err)
 		}
 		return 0

@@ -77,6 +77,9 @@ func init() {
 			panic(err)
 		}
 	}
+	if err := store.RegisterColumn("watch", "foreground_delivery", "last_reminder_batch_at", "INTEGER"); err != nil {
+		panic(err)
+	}
 	if err := store.RegisterColumn("watch", "watch_rule_baselines", "eval_definition_hash", "TEXT"); err != nil {
 		panic(err)
 	}
@@ -171,7 +174,8 @@ const foregroundDeliveryDDL = `CREATE TABLE IF NOT EXISTS foreground_delivery (
  seen_seq INTEGER NOT NULL DEFAULT 0,
  shown_seq INTEGER NOT NULL DEFAULT 0,
  waiting_since INTEGER,
- last_wait_at INTEGER
+ last_wait_at INTEGER,
+ last_reminder_batch_at INTEGER
 );
 `
 

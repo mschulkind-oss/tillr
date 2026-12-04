@@ -48,7 +48,12 @@ type TriageSummary struct {
 
 // StatusSummary counts episodes by settlement state and active silences.
 type StatusSummary struct {
-	Unsettled            int           `json:"unsettled"`
+	Unsettled int `json:"unsettled"`
+	// LiveUnsettled counts unsettled episodes whose condition has not
+	// cleared; HistoricalUnsettled counts the resolved ones that still await
+	// settlement. They sum to Unsettled.
+	LiveUnsettled        int           `json:"live_unsettled"`
+	HistoricalUnsettled  int           `json:"historical_unsettled"`
 	Uninvestigated       int           `json:"uninvestigated"`
 	Investigating        int           `json:"investigating"`
 	Investigated         int           `json:"investigated"`
@@ -61,7 +66,10 @@ type StatusSummary struct {
 // StatusOptions controls what ReadStatusWithOptions returns.
 type StatusOptions struct {
 	OnlyUnsettled bool
-	Recent        time.Duration
+	// IncludeResolved lists resolved unsettled (historical) alerts too when
+	// OnlyUnsettled is set; by default only live unsettled alerts are listed.
+	IncludeResolved bool
+	Recent          time.Duration
 }
 
 // SilenceStatus describes one active silence in watch_silences.
@@ -393,21 +401,30 @@ func (s *Status) readSummary(rd StateQuerier) error {
 			} else {
 				s.Summary.Uninvestigated += n
 				s.Summary.Unsettled += n
+				s.Summary.LiveUnsettled += n
 				s.Summary.Triage.Untriaged += n
 			}
 		}
 		return rows.Err()
 	}
-	rows, err := rd.Query(`SELECT COALESCE(NULLIF(settlement_state, ''), 'uninvestigated'), COUNT(*) FROM alert_episodes GROUP BY 1`)
+	rows, err := rd.Query(`SELECT COALESCE(NULLIF(settlement_state, ''), 'uninvestigated'), state = 'resolved', COUNT(*) FROM alert_episodes GROUP BY 1, 2`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var sst string
+		var resolved bool
 		var n int
-		if err := rows.Scan(&sst, &n); err != nil {
+		if err := rows.Scan(&sst, &resolved, &n); err != nil {
 			return err
+		}
+		if sst != "settled" {
+			if resolved {
+				s.Summary.HistoricalUnsettled += n
+			} else {
+				s.Summary.LiveUnsettled += n
+			}
 		}
 		switch sst {
 		case "settled":
@@ -635,6 +652,9 @@ func (s *Status) readAlerts(rd StateQuerier, now time.Time, opts StatusOptions) 
 		if opts.OnlyUnsettled {
 			if hasSettlement {
 				where = "COALESCE(NULLIF(settlement_state, ''), 'uninvestigated')<>'settled'"
+				if !opts.IncludeResolved {
+					where += " AND state<>'resolved'"
+				}
 			}
 		}
 	}

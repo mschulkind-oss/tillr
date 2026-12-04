@@ -36,6 +36,26 @@ func (c QuietConfig) effective() QuietConfig {
 	return c
 }
 
+// AlertQuietActive reports whether an episode is paused behind an actively
+// progressing governing fix item (D-TW-AF2). trackingItemID is the episode's
+// tracking_item_id. A store without an items table, an episode with no
+// governing item, or a missing item is never quiet.
+func AlertQuietActive(rd StateQuerier, ep QuietEpisode, trackingItemID string, now time.Time, cfg QuietConfig) (bool, error) {
+	hasItems, err := tableExists(rd, "items")
+	if err != nil || !hasItems {
+		return false, err
+	}
+	govItemID, err := governingFixItemID(rd, ep.AlertID, trackingItemID)
+	if err != nil || govItemID == "" {
+		return false, err
+	}
+	qItem, activeLease, lastActivityAt, err := loadQuietItemInfo(rd, govItemID, now)
+	if err != nil || qItem.ItemID == "" {
+		return false, err
+	}
+	return evaluateItemQuietState(qItem, activeLease, lastActivityAt, ep, now, cfg.effective()).QuietActive, nil
+}
+
 func (e Evaluator) quietConfig() QuietConfig {
 	return QuietConfig{
 		FixStallAfter: e.FixStallAfter,

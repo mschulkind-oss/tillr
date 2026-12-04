@@ -348,6 +348,24 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 				return err
 			}
 		}
+		// One owner-level cooldown coalesces every reminder into a batch: no
+		// reminder is due until remindAfter has passed since the last batch.
+		if hasDelivery {
+			hasBatch, err := tableHasColumn(rd, t.Delivery, "last_reminder_batch_at")
+			if err != nil {
+				return err
+			}
+			if hasBatch {
+				var lastBatch sql.NullInt64
+				err := rd.QueryRow(`SELECT last_reminder_batch_at FROM `+t.Delivery+` WHERE owner_handle = ?`, owner).Scan(&lastBatch)
+				if err != nil && err != sql.ErrNoRows {
+					return err
+				}
+				if lastBatch.Valid && now.Sub(time.UnixMilli(lastBatch.Int64)) < remindAfter {
+					return nil
+				}
+			}
+		}
 		rules, err := ReadEffectiveRules(rd, e.Rules)
 		if err != nil {
 			return err
@@ -445,11 +463,10 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 					continue
 				}
 			}
-			anchor := unsettledAt
-			if lastReminded.Valid && lastReminded.Int64 > anchor {
-				anchor = lastReminded.Int64
-			}
-			if now.Sub(time.UnixMilli(anchor)) < remindAfter {
+			// The batch cooldown above replaces per-episode staggering; an
+			// episode joins the batch once it has itself been unsettled for
+			// remindAfter.
+			if now.Sub(time.UnixMilli(unsettledAt)) < remindAfter {
 				continue
 			}
 			if len(bundle) > 0 {
@@ -501,14 +518,28 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 	return reminders, err
 }
 
-// MarkReminded stamps last_reminded_at on the given episodes to prevent
-// repeated reminders until unsettled_remind_after elapses again.
-func (e Evaluator) MarkReminded(ctx context.Context, alertIDs []string) error {
+// MarkReminded stamps last_reminded_at on the given episodes and the owner's
+// last_reminder_batch_at, so no further reminder batch is due until
+// unsettled_remind_after elapses again.
+func (e Evaluator) MarkReminded(ctx context.Context, owner string, alertIDs []string) error {
 	if len(alertIDs) == 0 || e.watchState() == nil {
 		return nil
 	}
 	nowMs := e.now().UnixMilli()
 	return e.watchState().WriteState(ctx, func(tx StateWriter) error {
+		t := noticeTables(tx)
+		if hasDelivery, err := tableExists(tx, t.Delivery); err != nil {
+			return err
+		} else if hasDelivery {
+			if hasBatch, err := tableHasColumn(tx, t.Delivery, "last_reminder_batch_at"); err != nil {
+				return err
+			} else if hasBatch {
+				if _, err := tx.Exec(`INSERT INTO `+t.Delivery+`(owner_handle,last_reminder_batch_at) VALUES (?,?)
+   ON CONFLICT(owner_handle) DO UPDATE SET last_reminder_batch_at=excluded.last_reminder_batch_at`, owner, nowMs); err != nil {
+					return err
+				}
+			}
+		}
 		hasReminded, err := alertEpisodesHasColumn(tx, "last_reminded_at")
 		if err != nil || !hasReminded {
 			return err

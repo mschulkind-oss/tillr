@@ -24,7 +24,7 @@ import (
 
 const help = `Usage:
   tillr watch eval --once (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules]
-  tillr watch status (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules] [--unsettled] [--recent DUR] [--json]
+  tillr watch status (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules] [--unsettled [--include-resolved]] [--recent DUR] [--json]
   tillr watch daemon (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules]
   tillr watch subscribe (--store PATH | --state PATH) --consumer ID [--once] [--timeout DUR] [--fallback-poll DUR] [--no-notify]
   tillr watch wait (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules] [--owner ID] [--timeout DUR | --follow] [--fallback-poll DUR] [--unsettled-remind-after DUR] [--no-notify] [--seen-through SEQ]
@@ -147,7 +147,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 	var dir, owner, root, recentStr string
 	var timeout, fallbackPoll, unsettledRemindAfter, fixStallAfter, recent time.Duration
 	var cursor int64
-	var once, follow, noNotify, asJSON, onlyUnsettled, noShipped bool
+	var once, follow, noNotify, asJSON, onlyUnsettled, includeResolved, noShipped bool
 	switch face {
 	case "eval", "wait", "status", "daemon":
 		f.StringVar(&dir, "rules", "", "directory of TOML rules")
@@ -162,7 +162,8 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 		f.BoolVar(&once, "once", false, "evaluate once")
 	case "status":
 		f.BoolVar(&asJSON, "json", false, "print the status report as JSON")
-		f.BoolVar(&onlyUnsettled, "unsettled", false, "list every unsettled episode, including resolved ones")
+		f.BoolVar(&onlyUnsettled, "unsettled", false, "list live unsettled episodes (resolved ones with --include-resolved)")
+		f.BoolVar(&includeResolved, "include-resolved", false, "with --unsettled, also list resolved (historical) unsettled episodes")
 		f.StringVar(&recentStr, "recent", "", "list episodes opened, triaged, and resolved within this window")
 	case "wait":
 		f.StringVar(&owner, "owner", "", "delivery owner (foreground with --store, default with --state)")
@@ -261,7 +262,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 			face: face, path: dbPath, rules: rules, rulesDir: dir, root: root, noShipped: noShipped,
 			owner: owner, timeout: timeout, fallbackPoll: fallbackPoll, unsettledRemindAfter: unsettledRemindAfter,
 			follow: follow, noNotify: noNotify, cursor: cursor, seenThrough: set["seen-through"] || set["through"],
-			asJSON: asJSON, onlyUnsettled: onlyUnsettled, recent: recent,
+			asJSON: asJSON, onlyUnsettled: onlyUnsettled, includeResolved: includeResolved, recent: recent,
 		}, out, stderr, ticks, hooks)
 	}
 	var err error
@@ -275,7 +276,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 		}
 	}
 	if face == "status" {
-		if err := printStatus(ctx, watch.Evaluator{Rules: rules, Root: root}, storePath, onlyUnsettled, recent, asJSON, out, stderr); err != nil {
+		if err := printStatus(ctx, watch.Evaluator{Rules: rules, Root: root}, storePath, onlyUnsettled, includeResolved, recent, asJSON, out, stderr); err != nil {
 			return fail(err)
 		}
 		return 0

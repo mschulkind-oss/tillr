@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -915,5 +916,71 @@ func TestAlertsSurfacesQuietAndLinkedItemMetadata(t *testing.T) {
 	ep := data.Episodes[0]
 	if ep.LinkedItemID != "item-q" || ep.LinkedItemState != "in-queue" || !ep.QuietActive || ep.QuietReason != "active-fix-item" {
 		t.Fatalf("unexpected episode quiet metadata: %+v", ep)
+	}
+}
+
+// Resolved unsettled episodes stay in the audit history but are counted and
+// labelled as historical, apart from the live alert.
+func TestAlertsDistinguishHistoricalUnsettledFromLive(t *testing.T) {
+	ctx := context.Background()
+	now := time.Unix(1700000000, 0).UTC()
+	dbPath := filepath.Join(t.TempDir(), "state.db")
+	st, err := store.Open(ctx, dbPath, true)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		for i := 0; i < 51; i++ {
+			state, id := "resolved", fmt.Sprintf("alrt-res-%02d", i)
+			if i == 50 {
+				state, id = "open", "alrt-live"
+			}
+			if _, err := tx.Exec(`INSERT INTO alert_episodes (
+				alert_id, rule_id, subject_key, episode_num, state, settlement_state, severity, condition_fingerprint,
+				opened_seq, opened_at, last_observed_seq, last_observed_at, observation_count, bundle_json
+			) VALUES (?, 'r', ?, 1, ?, 'uninvestigated', 'warning', 'fp', 1, ?, 1, ?, 1, '{}')`,
+				id, id, state, now.UnixMilli(), now.UnixMilli()); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	st.Close()
+
+	ro, err := store.OpenRead(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("OpenRead: %v", err)
+	}
+	defer ro.Close()
+	var data alertsData
+	if err := ro.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		data, err = readAlertsData(r, watch.AlertFilter{}, now)
+		return err
+	}); err != nil {
+		t.Fatalf("readAlertsData: %v", err)
+	}
+	if len(data.Episodes) != 51 || data.Counts.Unsettled != 51 || data.Counts.LiveUnsettled != 1 || data.Counts.HistoricalUnsettled != 50 {
+		t.Fatalf("episodes=%d counts=%+v, want 51 listed, live 1, historical 50", len(data.Episodes), data.Counts)
+	}
+	historical := 0
+	for _, ep := range data.Episodes {
+		if ep.Historical {
+			historical++
+		} else if ep.AlertID != "alrt-live" {
+			t.Fatalf("episode %s not marked historical", ep.AlertID)
+		}
+	}
+	if historical != 50 {
+		t.Fatalf("historical episodes = %d, want 50", historical)
+	}
+	var text bytes.Buffer
+	if err := printAlertsLedger(&text, data); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text.String(), "live_unsettled=1 historical_unsettled=50") || !strings.Contains(text.String(), "resolved (historical)") {
+		t.Fatalf("text ledger:\n%s", text.String())
 	}
 }

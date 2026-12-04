@@ -60,21 +60,24 @@ type alertTriageView struct {
 
 // alertEpisodeView is the read-only projection of an alert episode shared by CLI and HTTP.
 type alertEpisodeView struct {
-	AlertID               string               `json:"alert_id"`
-	RuleID                string               `json:"rule_id"`
-	SubjectKey            string               `json:"subject_key"`
-	EpisodeNum            int64                `json:"episode_num"`
-	State                 string               `json:"state"`
-	SettlementState       string               `json:"settlement_state"`
-	Severity              string               `json:"severity"`
-	ConditionFingerprint  string               `json:"condition_fingerprint"`
-	OpenedSeq             int64                `json:"opened_seq"`
-	OpenedAt              int64                `json:"opened_at"`
-	LastObservedSeq       int64                `json:"last_observed_seq"`
-	LastObservedAt        int64                `json:"last_observed_at"`
-	ObservationCount      int64                `json:"observation_count"`
-	OccurrenceCount       int64                `json:"occurrence_count"`
-	UnsettledForMS        *int64               `json:"unsettled_for_ms,omitempty"`
+	AlertID              string `json:"alert_id"`
+	RuleID               string `json:"rule_id"`
+	SubjectKey           string `json:"subject_key"`
+	EpisodeNum           int64  `json:"episode_num"`
+	State                string `json:"state"`
+	SettlementState      string `json:"settlement_state"`
+	Severity             string `json:"severity"`
+	ConditionFingerprint string `json:"condition_fingerprint"`
+	OpenedSeq            int64  `json:"opened_seq"`
+	OpenedAt             int64  `json:"opened_at"`
+	LastObservedSeq      int64  `json:"last_observed_seq"`
+	LastObservedAt       int64  `json:"last_observed_at"`
+	ObservationCount     int64  `json:"observation_count"`
+	OccurrenceCount      int64  `json:"occurrence_count"`
+	UnsettledForMS       *int64 `json:"unsettled_for_ms,omitempty"`
+	// Historical marks a resolved episode still awaiting settlement: audit
+	// history, not a live alert.
+	Historical            bool                 `json:"historical,omitempty"`
 	ResolvedSeq           *int64               `json:"resolved_seq,omitempty"`
 	ResolvedAt            *int64               `json:"resolved_at,omitempty"`
 	ResolvedReason        string               `json:"resolved_reason,omitempty"`
@@ -137,20 +140,24 @@ type alertTriageCounts struct {
 
 // alertCounts summarizes the episodes and active silences in an alertsData response.
 type alertCounts struct {
-	Total          int               `json:"total"`
-	Active         int               `json:"active"`
-	Open           int               `json:"open"`
-	Acknowledged   int               `json:"acknowledged"`
-	Silenced       int               `json:"silenced"`
-	Resolved       int               `json:"resolved"`
-	Unsettled      int               `json:"unsettled"`
-	Uninvestigated int               `json:"uninvestigated"`
-	Investigating  int               `json:"investigating"`
-	Investigated   int               `json:"investigated"`
-	Settled        int               `json:"settled"`
-	Escalated      int               `json:"escalated"`
-	ActiveSilences int               `json:"active_silences"`
-	Triage         alertTriageCounts `json:"triage"`
+	Total        int `json:"total"`
+	Active       int `json:"active"`
+	Open         int `json:"open"`
+	Acknowledged int `json:"acknowledged"`
+	Silenced     int `json:"silenced"`
+	Resolved     int `json:"resolved"`
+	Unsettled    int `json:"unsettled"`
+	// LiveUnsettled and HistoricalUnsettled split Unsettled by whether the
+	// episode's condition has cleared (resolved).
+	LiveUnsettled       int               `json:"live_unsettled"`
+	HistoricalUnsettled int               `json:"historical_unsettled"`
+	Uninvestigated      int               `json:"uninvestigated"`
+	Investigating       int               `json:"investigating"`
+	Investigated        int               `json:"investigated"`
+	Settled             int               `json:"settled"`
+	Escalated           int               `json:"escalated"`
+	ActiveSilences      int               `json:"active_silences"`
+	Triage              alertTriageCounts `json:"triage"`
 }
 
 // alertsData is the payload of `GET /api/v1/alerts` and `tillr-view alerts --json`.
@@ -265,6 +272,7 @@ func projectAlertEpisode(ep watch.AlertEpisodeRecord, meta map[string]linkedItem
 		ObservationCount:      ep.ObservationCount,
 		OccurrenceCount:       occ,
 		UnsettledForMS:        unsettledFor,
+		Historical:            ep.State == "resolved" && ep.SettlementState != "settled",
 		ResolvedSeq:           ep.ResolvedSeq,
 		ResolvedAt:            ep.ResolvedAt,
 		ResolvedReason:        ep.ResolvedReason,
@@ -361,6 +369,13 @@ func computeAlertCounts(episodes []alertEpisodeView, silences []alertSilenceView
 		default:
 			c.Uninvestigated++
 			c.Unsettled++
+		}
+		if ep.SettlementState != "settled" {
+			if ep.State == "resolved" {
+				c.HistoricalUnsettled++
+			} else {
+				c.LiveUnsettled++
+			}
 		}
 		triageState := "untriaged"
 		if ep.Triage != nil && ep.Triage.State != "" {
@@ -669,14 +684,23 @@ func alertsFace(args []string) int {
 	return record.ExitOK
 }
 
+// alertStateLabel marks a resolved unsettled episode as historical so the
+// ledger does not read it as a live alert.
+func alertStateLabel(ep alertEpisodeView) string {
+	if ep.Historical {
+		return ep.State + " (historical)"
+	}
+	return ep.State
+}
+
 func printAlertsLedger(w io.Writer, data alertsData) error {
 	if data.Absent {
 		_, err := fmt.Fprintln(w, "alerts: none (store has no alert_episodes table)")
 		return err
 	}
 	c := data.Counts
-	if _, err := fmt.Fprintf(w, "summary unsettled=%d (uninvestigated=%d investigating=%d investigated=%d) settled=%d escalated=%d triage_settled=%d active=%d resolved=%d active_silences=%d\n",
-		c.Unsettled, c.Uninvestigated, c.Investigating, c.Investigated, c.Settled, c.Escalated, c.Triage.Settled, c.Active, c.Resolved, c.ActiveSilences); err != nil {
+	if _, err := fmt.Fprintf(w, "summary unsettled=%d live_unsettled=%d historical_unsettled=%d (uninvestigated=%d investigating=%d investigated=%d) settled=%d escalated=%d triage_settled=%d active=%d resolved=%d active_silences=%d\n",
+		c.Unsettled, c.LiveUnsettled, c.HistoricalUnsettled, c.Uninvestigated, c.Investigating, c.Investigated, c.Settled, c.Escalated, c.Triage.Settled, c.Active, c.Resolved, c.ActiveSilences); err != nil {
 		return err
 	}
 	if len(data.Episodes) == 0 {
@@ -694,7 +718,7 @@ func printAlertsLedger(w io.Writer, data alertsData) error {
 			triageText := formatTriageSummary(ep.Triage, ep.EscalatedTo)
 			items := formatLinkedItemsSummary(ep.LinkedItems)
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%d\t%d\t%s\t%s\n",
-				ep.AlertID, ep.RuleID, ep.SubjectKey, ep.Severity, ep.State, ep.SettlementState,
+				ep.AlertID, ep.RuleID, ep.SubjectKey, ep.Severity, alertStateLabel(ep), ep.SettlementState,
 				triageText, ep.EpisodeNum, ep.OccurrenceCount, ep.ObservationCount, latest, items)
 		}
 		if err := tw.Flush(); err != nil {

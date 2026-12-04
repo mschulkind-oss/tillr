@@ -70,8 +70,21 @@ func TestWatchStatusSummarySilencesAndUnsettledFilter(t *testing.T) {
 		t.Fatalf("alert[2] = %+v", got.Alerts[2])
 	}
 
-	// OnlyUnsettled includes resolved-but-unsettled and excludes settled episodes.
-	unsettled, err := e.ReadStatusWithOptions(ctx, func(string) (bool, error) { return false, nil }, StatusOptions{OnlyUnsettled: true})
+	if got.Summary.LiveUnsettled != 2 || got.Summary.HistoricalUnsettled != 1 {
+		t.Fatalf("live/historical split = %d/%d, want 2/1", got.Summary.LiveUnsettled, got.Summary.HistoricalUnsettled)
+	}
+
+	// OnlyUnsettled lists live unsettled episodes only; the resolved one is counted as historical.
+	live, err := e.ReadStatusWithOptions(ctx, func(string) (bool, error) { return false, nil }, StatusOptions{OnlyUnsettled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(live.Alerts) != 2 || live.Alerts[0].ID != "alrt-open" || live.Alerts[1].ID != "alrt-ack" || live.Summary.HistoricalUnsettled != 1 {
+		t.Fatalf("live unsettled alerts = %+v", live.Alerts)
+	}
+
+	// IncludeResolved adds resolved-but-unsettled and still excludes settled episodes.
+	unsettled, err := e.ReadStatusWithOptions(ctx, func(string) (bool, error) { return false, nil }, StatusOptions{OnlyUnsettled: true, IncludeResolved: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +169,7 @@ receiver = "subscribers"
 	}
 
 	// MarkReminded suppresses until another 15m elapses.
-	if err := e.MarkReminded(ctx, []string{alertID}); err != nil {
+	if err := e.MarkReminded(ctx, "operator-session", []string{alertID}); err != nil {
 		t.Fatal(err)
 	}
 	e.Clock = func() time.Time { return now.Add(20 * time.Minute) }
@@ -302,7 +315,7 @@ receiver = "foreground"
 
 	// Simulate an earlier reminder at t0+15m, then investigate and settle at t0+20m.
 	now = t0.Add(15 * time.Minute)
-	if err := e.MarkReminded(ctx, []string{alertID}); err != nil {
+	if err := e.MarkReminded(ctx, "operator-session", []string{alertID}); err != nil {
 		t.Fatal(err)
 	}
 	now = t0.Add(20 * time.Minute)

@@ -6,13 +6,25 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/watch"
 )
 
 const UnsettledWatchAlerts = "unsettled-watch-alerts"
 
+// unsettledWatchCandidate is one live (not resolved) unsettled episode. Whether
+// a linked fix item has paused it depends on the clock, so that is decided in
+// alarm, not when the store is read.
+type unsettledWatchCandidate struct {
+	id           string
+	since        int64
+	tracking     string
+	state        string
+	settlement   string
+	quietWakeCau string
+}
+
 type unsettledWatchSummary struct {
-	ids      []string
-	oldestAt int64
+	candidates []unsettledWatchCandidate
 }
 
 func readUnsettledWatchAlerts(r *store.Reader) (unsettledWatchSummary, error) {
@@ -45,12 +57,31 @@ func readUnsettledWatchAlerts(r *store.Reader) (unsettledWatchSummary, error) {
 		return unsettledWatchSummary{}, err
 	}
 
+	hasTracking, err := hasCol("tracking_item_id")
+	if err != nil {
+		return unsettledWatchSummary{}, err
+	}
+	hasQuietWake, err := hasCol("quiet_wake_cause")
+	if err != nil {
+		return unsettledWatchSummary{}, err
+	}
+
 	sinceExpr := "opened_at"
 	if hasUnsettledAt {
 		sinceExpr = "COALESCE(unsettled_at, opened_at)"
 	}
-	query := `SELECT alert_id, ` + sinceExpr + ` FROM alert_episodes
-		WHERE COALESCE(NULLIF(settlement_state, ''), 'uninvestigated') <> 'settled'`
+	trackingExpr, quietExpr := "''", "''"
+	if hasTracking {
+		trackingExpr = "COALESCE(tracking_item_id, '')"
+	}
+	if hasQuietWake {
+		quietExpr = "COALESCE(quiet_wake_cause, '')"
+	}
+	// A resolved episode is history, not a live alert: it never raises the alarm.
+	query := `SELECT alert_id, ` + sinceExpr + `, ` + trackingExpr + `, state,
+		COALESCE(NULLIF(settlement_state, ''), 'uninvestigated'), ` + quietExpr + ` FROM alert_episodes
+		WHERE COALESCE(NULLIF(settlement_state, ''), 'uninvestigated') <> 'settled'
+		AND state <> 'resolved'`
 	if hasTriage {
 		query += ` AND COALESCE(active_triage_run_id, '') = ''`
 	}
@@ -66,33 +97,52 @@ func readUnsettledWatchAlerts(r *store.Reader) (unsettledWatchSummary, error) {
 	defer rows.Close()
 	var out unsettledWatchSummary
 	for rows.Next() {
-		var id string
-		var openedAt int64
-		if err := rows.Scan(&id, &openedAt); err != nil {
+		var c unsettledWatchCandidate
+		if err := rows.Scan(&c.id, &c.since, &c.tracking, &c.state, &c.settlement, &c.quietWakeCau); err != nil {
 			return unsettledWatchSummary{}, err
 		}
-		if len(out.ids) == 0 || openedAt < out.oldestAt {
-			out.oldestAt = openedAt
-		}
-		out.ids = append(out.ids, id)
+		out.candidates = append(out.candidates, c)
 	}
 	return out, rows.Err()
 }
 
-func (u unsettledWatchSummary) alarm(now time.Time) *Alarm {
-	if len(u.ids) == 0 {
-		return nil
+// alarm raises the alarm for the live unsettled episodes that are not paused
+// behind an actively progressing linked fix item (D-TW-AF2).
+func (u unsettledWatchSummary) alarm(r *store.Reader, now time.Time) (*Alarm, error) {
+	var ids []string
+	var oldestAt int64
+	for _, c := range u.candidates {
+		quiet, err := watch.AlertQuietActive(r, watch.QuietEpisode{
+			AlertID:         c.id,
+			State:           c.state,
+			SettlementState: c.settlement,
+			QuietWakeCause:  c.quietWakeCau,
+			ConditionFiring: c.state == "open",
+		}, c.tracking, now, watch.QuietConfig{})
+		if err != nil {
+			return nil, err
+		}
+		if quiet {
+			continue
+		}
+		if len(ids) == 0 || c.since < oldestAt {
+			oldestAt = c.since
+		}
+		ids = append(ids, c.id)
 	}
-	oldest := time.UnixMilli(u.oldestAt)
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	oldest := time.UnixMilli(oldestAt)
 	age := now.Sub(oldest)
 	return &Alarm{
 		Kind:    UnsettledWatchAlerts,
 		Backend: "watch",
 		Since:   easternTime(oldest),
-		Cause:   fmt.Sprintf("%d unsettled watch alert(s), oldest %s [%s]", len(u.ids), formatWatchAge(age), strings.Join(u.ids, ", ")),
-		Clears:  "every unsettled watch alert is investigated and settled",
+		Cause:   fmt.Sprintf("%d unsettled watch alert(s), oldest %s [%s]", len(ids), formatWatchAge(age), strings.Join(ids, ", ")),
+		Clears:  "every live unsettled watch alert is investigated and settled",
 		Command: "run tillr watch status --unsettled and investigate/settle or silence each alert",
-	}
+	}, nil
 }
 
 func formatWatchAge(d time.Duration) string {

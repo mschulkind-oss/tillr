@@ -18,20 +18,20 @@ type statusRule struct {
 	OutOfScope string `json:"out_of_scope,omitempty"`
 }
 
-func printStatus(ctx context.Context, e watch.Evaluator, path string, onlyUnsettled bool, recent time.Duration, asJSON bool, out, stderr io.Writer) error {
+func printStatus(ctx context.Context, e watch.Evaluator, path string, onlyUnsettled, includeResolved bool, recent time.Duration, asJSON bool, out, stderr io.Writer) error {
 	var s watch.Status
 	if err := store.ReadWithoutCreating(ctx, path, func(db *store.Store) error {
 		e.Store = db
 		var err error
-		s, err = e.ReadStatusWithOptions(ctx, func(owner string) (bool, error) { return isAttached(path, owner) }, watch.StatusOptions{OnlyUnsettled: onlyUnsettled, Recent: recent})
+		s, err = e.ReadStatusWithOptions(ctx, func(owner string) (bool, error) { return isAttached(path, owner) }, watch.StatusOptions{OnlyUnsettled: onlyUnsettled, IncludeResolved: includeResolved, Recent: recent})
 		return err
 	}); err != nil {
 		return err
 	}
-	return renderStatus(s, onlyUnsettled, recent, asJSON, out, stderr)
+	return renderStatus(s, onlyUnsettled, includeResolved, recent, asJSON, out, stderr)
 }
 
-func renderStatus(s watch.Status, onlyUnsettled bool, recent time.Duration, asJSON bool, out, stderr io.Writer) error {
+func renderStatus(s watch.Status, onlyUnsettled, includeResolved bool, recent time.Duration, asJSON bool, out, stderr io.Writer) error {
 	rules := make([]statusRule, 0, len(s.Rules))
 	for _, r := range s.Rules {
 		if r.Unsupported != "" {
@@ -63,8 +63,8 @@ func renderStatus(s watch.Status, onlyUnsettled bool, recent time.Duration, asJS
 	if s.Summary.HistoricalDuplicates > 0 {
 		histDupSuffix = fmt.Sprintf(" historical_duplicates=%d", s.Summary.HistoricalDuplicates)
 	}
-	if _, err := fmt.Fprintf(out, "summary unsettled=%d (uninvestigated=%d investigating=%d investigated=%d) settled=%d active_silences=%d%s\n",
-		s.Summary.Unsettled, s.Summary.Uninvestigated, s.Summary.Investigating, s.Summary.Investigated,
+	if _, err := fmt.Fprintf(out, "summary unsettled=%d live_unsettled=%d historical_unsettled=%d (uninvestigated=%d investigating=%d investigated=%d) settled=%d active_silences=%d%s\n",
+		s.Summary.Unsettled, s.Summary.LiveUnsettled, s.Summary.HistoricalUnsettled, s.Summary.Uninvestigated, s.Summary.Investigating, s.Summary.Investigated,
 		s.Summary.Settled, s.Summary.ActiveSilences, histDupSuffix); err != nil {
 		return err
 	}
@@ -162,6 +162,11 @@ func renderStatus(s watch.Status, onlyUnsettled bool, recent time.Duration, asJS
 		}
 		varsJSON, _ := json.Marshal(varsMap)
 		if _, err := fmt.Fprintf(out, "alert %s rule=%s subject=%s state=%s severity=%s opened=%s observed=%d vars=%s%s\n", a.ID, a.RuleID, jsonString(a.Subject), a.State, a.Severity, a.Opened, a.Observed, string(varsJSON), suffix); err != nil {
+			return err
+		}
+	}
+	if onlyUnsettled && !includeResolved && recent == 0 && s.Summary.HistoricalUnsettled > 0 {
+		if _, err := fmt.Fprintf(out, "%d historical unsettled alert(s) hidden (resolved); add --include-resolved to list them\n", s.Summary.HistoricalUnsettled); err != nil {
 			return err
 		}
 	}

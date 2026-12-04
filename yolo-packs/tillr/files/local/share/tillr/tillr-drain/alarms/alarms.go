@@ -164,8 +164,12 @@ func (s *Stored) At(r *store.Reader, now time.Time, policy *Policy, current ...H
 		return nil, err
 	}
 	active := append(append(append(append(append(append(append(append(append(append(append([]Alarm(nil), s.infra...), windows...), s.rolls...), s.piBuilds...), s.piSettledIdle...), s.settingsDrift...), s.gateStart...), s.installedGateFault...), s.trunkProof...), s.unknownBackendState...), s.sideDuty...)
-	if a := s.unsettledWatch.alarm(now); a != nil {
-		active = append(active, *a)
+	unsettled, err := s.unsettledWatch.alarm(r, now)
+	if err != nil {
+		return nil, err
+	}
+	if unsettled != nil {
+		active = append(active, *unsettled)
 	}
 	if len(active) == 0 {
 		return active, nil

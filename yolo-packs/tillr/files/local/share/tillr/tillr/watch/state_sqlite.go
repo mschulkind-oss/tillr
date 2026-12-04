@@ -88,7 +88,8 @@ CREATE TABLE IF NOT EXISTS delivery_cursors (
  seen_seq INTEGER NOT NULL DEFAULT 0,
  shown_seq INTEGER NOT NULL DEFAULT 0,
  waiting_since INTEGER,
- last_wait_at INTEGER
+ last_wait_at INTEGER,
+ last_reminder_batch_at INTEGER
 );
 `
 
@@ -275,6 +276,15 @@ func (s *SQLiteState) initialize(ctx context.Context) error {
 		if hasOcc == 0 {
 			if _, err := tx.ExecContext(ctx, `ALTER TABLE alert_episodes ADD COLUMN occurrence_count INTEGER NOT NULL DEFAULT 1`); err != nil {
 				return fmt.Errorf("watch: adding occurrence_count to state %s: %w", s.path, err)
+			}
+		}
+		var hasBatchCol int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('delivery_cursors') WHERE name='last_reminder_batch_at'`).Scan(&hasBatchCol); err != nil {
+			return fmt.Errorf("watch: checking last_reminder_batch_at on state %s: %w", s.path, err)
+		}
+		if hasBatchCol == 0 {
+			if _, err := tx.ExecContext(ctx, `ALTER TABLE delivery_cursors ADD COLUMN last_reminder_batch_at INTEGER`); err != nil {
+				return fmt.Errorf("watch: adding last_reminder_batch_at to state %s: %w", s.path, err)
 			}
 		}
 		for _, col := range []struct{ name, decl string }{
