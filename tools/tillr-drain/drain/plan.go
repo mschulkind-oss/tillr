@@ -3094,7 +3094,10 @@ func identifyDecision(decision *Decision) {
 	if req := decision.RunRequest; req != nil {
 		// A detached quota retry stages fresh and clears WorkflowRestart. Its run
 		// still has its own turn at this attempt/node, including when it settles.
-		if decision.WorkflowRestart || (decision.Workflow != nil && runIDMarker.MatchString(req.RunID)) {
+		// A settle names the run it settles: two runs of one node at one attempt reach
+		// the same position, and their rows differ in columns.
+		if decision.WorkflowRestart || (decision.Workflow != nil && runIDMarker.MatchString(req.RunID)) ||
+			(decision.Workflow != nil && decision.Action == ActionSettle && decision.From == "running" && req.RunID != "") {
 			decision.TransitionID += "-" + req.RunID
 		}
 	}

@@ -301,3 +301,24 @@ func TestASettleErrorHoldsTheItemAndNotTheLoop(t *testing.T) {
 		t.Fatal("an unrecordable judgment was held on one item instead of failing the step")
 	}
 }
+
+// Two runs of one workflow node at one attempt settle to the same position. Measured
+// 2026-12-04: clearing a decision-collision fault re-recorded it on the next pass, because the
+// settle's decision id named only attempt, node and positions, so the second run's settle
+// met the first run's row with different columns. The settle's id names its run.
+func TestSettleDecisionIDNamesItsRun(t *testing.T) {
+	t.Parallel()
+	settle := func(runID string) Decision {
+		d := Decision{ItemID: "item-a", Action: ActionSettle, From: "running", To: "candidate", Attempt: 2, NodeIndex: 0,
+			Workflow: &Workflow{}, RunRequest: &run.Request{RunID: runID}}
+		identifyDecision(&d)
+		return d
+	}
+	first, second := settle("run-item-a-a2-n1"), settle("run-item-a-a2-n1-retry")
+	if first.DecisionID == second.DecisionID {
+		t.Fatalf("two runs of one node share decision id %s", first.DecisionID)
+	}
+	if again := settle("run-item-a-a2-n1"); again.DecisionID != first.DecisionID {
+		t.Fatalf("one run's settle changed id: %s then %s", first.DecisionID, again.DecisionID)
+	}
+}
