@@ -41,6 +41,11 @@ func (l *Loop) holdFailedWorkflowNode(ctx context.Context, d Decision, base stri
 	if held, err := l.recordInfrastructureFailure(ctx, d, rec, log); err != nil {
 		return err
 	} else if held {
+		// The item is held, so no restart will replace this run: settle the node rather
+		// than leave it running beside a held item.
+		if err := l.nodeOutcome(ctx, d, "fault"); err != nil {
+			return err
+		}
 		if stop := l.abandon(ctx, d.LaneID, rec.RunID, l.headOf(ctx, d.LaneID), ReasonInfrastructureRepeat); stop != "" {
 			return retainedAfter(d.LaneID, stop)
 		}
