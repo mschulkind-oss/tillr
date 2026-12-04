@@ -215,6 +215,9 @@ type VerifyFeedback struct {
 	Passed              []string                 `json:"passed,omitempty"`
 	EarlierFindingFates item.EarlierFindingFates `json:"earlier_finding_fates,omitempty"`
 	Examined            *item.VerdictExamined    `json:"examined,omitempty"`
+	// NoChange marks a verdict that refused a worker's no_change claim, so two
+	// consecutive identical refusals of such claims can be told from a repaired loop.
+	NoChange bool `json:"no_change,omitempty"`
 }
 
 // PieceScopeEscape is a piece-scope fence refusal's return: the piece's session to run

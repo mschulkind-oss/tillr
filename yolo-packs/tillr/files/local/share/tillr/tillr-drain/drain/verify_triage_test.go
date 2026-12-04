@@ -309,3 +309,47 @@ func TestSignalARoutesToDesignWithVerdictsFatesAndDiffAndSettles(t *testing.T) {
 		t.Fatalf("DesignRetryKind count = %d, want 1", n)
 	}
 }
+
+func TestSignalAEscalatesTwoIdenticalNoChangeRefusals(t *testing.T) {
+	l, _, f := verifyReturnFixture(t, false, func(w *workflowSteps) *verifyReturnSteps {
+		return &verifyReturnSteps{workflowSteps: w}
+	})
+	ctx := context.Background()
+	finding := func(snap string, noChange bool) *verifyFeedback {
+		return &verifyFeedback{NoChange: noChange, Findings: []verifyFindingRecord{
+			{Criterion: "c1", Reason: "the repository still needs a docs change", Snapshot: snap},
+		}}
+	}
+	// A first refusal has nothing to repeat.
+	fixtureRead(t, f, func(r *store.Reader) error {
+		_, repeat, signalA, err := collectVerifyFeedbackAndSignalA(r, "item-a", "verify-1", "writer-1", finding("", true))
+		if err != nil || repeat != "" || signalA != nil {
+			t.Fatalf("first refusal: repeat=%q signalA=%+v err=%v, want none", repeat, signalA, err)
+		}
+		return nil
+	})
+	if err := appendJudgment(ctx, f.storePath, RefusalKind, "run", "verify-1", refusalPayload{
+		ItemID: "item-a", Step: RefusalVerifyNotDone, VerifyFeedback: finding("", true),
+	}, l.cfg.Now()); err != nil {
+		t.Fatal(err)
+	}
+	// The second identical no_change refusal escalates, with no fates and no snapshot.
+	fixtureRead(t, f, func(r *store.Reader) error {
+		_, repeat, signalA, err := collectVerifyFeedbackAndSignalA(r, "item-a", "verify-2", "writer-2", finding("", true))
+		if err != nil {
+			return err
+		}
+		if repeat == "" || signalA == nil || signalA.PreviousRunID != "verify-1" || signalA.RunID != "verify-2" {
+			t.Fatalf("second identical no_change refusal: repeat=%q signalA=%+v, want escalation", repeat, signalA)
+		}
+		return nil
+	})
+	// A current refusal that is not a no_change claim is not this repeat.
+	fixtureRead(t, f, func(r *store.Reader) error {
+		_, repeat, signalA, err := collectVerifyFeedbackAndSignalA(r, "item-a", "verify-2", "writer-2", finding("", false))
+		if err != nil || repeat != "" || signalA != nil {
+			t.Fatalf("non-no_change refusal: repeat=%q signalA=%+v err=%v, want none", repeat, signalA, err)
+		}
+		return nil
+	})
+}

@@ -91,6 +91,7 @@ func (l *Loop) checkedVerifyFeedback(ctx context.Context, c Candidate, tree stri
 	f := &verifyFeedback{
 		EarlierFindingFates: output.EarlierFindingFates,
 		Examined:            output.Examined,
+		NoChange:            c.NoChange != nil,
 	}
 	for _, v := range output.Verdicts {
 		switch v.Verdict {
@@ -301,6 +302,22 @@ SELECT COALESCE(e.object_id,''), e.payload, e.seq > boundary.seq FROM events e C
 				continue
 			}
 			if cf, inCurr := currNotDone[fate.CriterionID]; inCurr {
+				repeat = cf.Text()
+				break
+			}
+		}
+	}
+	// A no_change claim changes nothing for the verifier to compare, so the snapshot and
+	// not-fixed fates above never fire. Two consecutive no_change refusals of the same
+	// criterion with the same reason are the repeat.
+	if repeat == "" && prevInCycle != nil && prevInCycle.VerifyFeedback != nil && prevInCycle.VerifyFeedback.NoChange && current != nil && current.NoChange {
+		for _, cf := range current.Findings {
+			if cf.Criterion == "" {
+				continue
+			}
+			if slices.ContainsFunc(prevInCycle.VerifyFeedback.Findings, func(pf verifyFindingRecord) bool {
+				return pf.Criterion == cf.Criterion && pf.Reason == cf.Reason
+			}) {
 				repeat = cf.Text()
 				break
 			}
