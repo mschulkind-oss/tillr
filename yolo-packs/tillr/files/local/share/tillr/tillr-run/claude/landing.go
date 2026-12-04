@@ -533,6 +533,15 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 	switch req.Tool {
 	case "land":
 		if head == effectiveBase {
+			// A restage after a refusal pins the node base at the refused commit, so HEAD
+			// equals it while the item's own base (item_base_sha) is still behind HEAD:
+			// that commit is the work to offer, and its refusal record (below) decides
+			// whether it may be offered again.
+			if itemBase := laneItemBase(req.DurableDir, req.CWD); itemBase != "" && itemBase != head && isAncestorOf(req.CWD, itemBase, head) && wasRefused(refusedList, head) {
+				effectiveBase = itemBase
+			}
+		}
+		if head == effectiveBase {
 			baseLabel := "staged base"
 			if effectiveBase != req.BaseSHA {
 				baseLabel = "current base"
@@ -2250,4 +2259,33 @@ func RunLanding(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return 0
 	}
+}
+
+// laneItemBase reads the lane's item_base_sha, the boundary of the whole item.
+func laneItemBase(durable, cwd string) string {
+	laneDir := run.ResolveLaneDir(durable, cwd)
+	if laneDir == "" {
+		return ""
+	}
+	raw, err := os.ReadFile(filepath.Join(laneDir, "item_base_sha"))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
+}
+
+func isAncestorOf(cwd, ancestor, descendant string) bool {
+	cmd := exec.Command("git", "merge-base", "--is-ancestor", ancestor, descendant)
+	cmd.Dir = cwd
+	return cmd.Run() == nil
+}
+
+func wasRefused(refused []any, commit string) bool {
+	for _, raw := range refused {
+		entry, _ := raw.(map[string]any)
+		if strField(entry, "commit") == commit {
+			return true
+		}
+	}
+	return false
 }

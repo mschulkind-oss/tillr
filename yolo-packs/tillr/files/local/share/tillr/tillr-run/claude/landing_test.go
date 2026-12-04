@@ -1259,3 +1259,29 @@ func TestClaudeTrunkGreenPostToolUseRebaseTrunkAndObstacleGuard(t *testing.T) {
 		t.Fatalf("expected lane-rebase --reconcile in stub args, got %q", string(logged))
 	}
 }
+
+func TestLandOffersARefusedCommitWhenTheNodeBaseWasRestagedAtIt(t *testing.T) {
+	f := newLandingFixture(t)
+	t.Setenv("TILLR_LANE_ROOT", "")
+	t.Setenv("TILLR_LANE_ID", "")
+	head := f.commit("2")
+	// The restage pinned the node base at the refused commit; the item base stays behind it.
+	if err := os.WriteFile(filepath.Join(f.root, "item_base_sha"), []byte(f.base+"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	f.base = head
+
+	if d, reason := f.pre("", "first", nil); d != "deny" || !strings.Contains(reason, "HEAD is still the staged base") {
+		t.Fatalf("never-refused commit: got (%q, %q)", d, reason)
+	}
+
+	statePath := filepath.Join(f.durable, "landing-state.json")
+	report := map[string]any{"commit": head, "answer": "Criterion c1: flaky", "report_only": true}
+	raw, _ := json.Marshal(map[string]any{"refused": []any{report}})
+	if err := os.WriteFile(statePath, raw, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if d, reason := f.pre("", "next", nil); d != "defer" || reason != "" {
+		t.Fatalf("report-only refused commit: got (%q, %q), want defer", d, reason)
+	}
+}
