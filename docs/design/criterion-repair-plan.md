@@ -1,11 +1,12 @@
 ---
 title: "Repairing a frozen criterion — implementation plan"
 status: accepted
-stage: DECIDED
+stage: BUILT
+updated: 2026-12-04
 planning-actions: none
 depends-on:
   - criterion-repair.md
-summary: "Implementation plan for criterion-repair.md (OQ-CR1 through OQ-CR7 settled): append-only criterion supersession store and tillr item supersede CLI (cr1), judge brief display and in-flight verdict invalidation (cr2), routing judge-defective closes to the design seat (cr3), item page display in tillr-view (cr4), and design audit/settlement to BUILT (cr5)."
+summary: "Implementation plan for criterion-repair.md (OQ-CR1 through OQ-CR7 settled and built on HEAD): append-only criterion supersession store and tillr item supersede CLI (cr1, 154bb082), judge brief display and in-flight verdict invalidation (cr2, c9d4e323), routing judge-defective closes to the design seat (cr3, 50999f3c), item page display in tillr-view (cr4, d55be1cf), and design audit/settlement to BUILT (cr5)."
 vantage:
   status-chip: true
 ---
@@ -13,17 +14,19 @@ vantage:
 # Repairing a frozen criterion — implementation plan
 
 **Design:** [`criterion-repair.md`](./criterion-repair.md)
-**Design stamped at:** `3737958d2cd818abaf4813cf5bda5591069b23db`
+**Design stamped at:** `0f571ec98e000dce4f09d858df69313936d07899`
 
-Every question in [`criterion-repair.md`](./criterion-repair.md) is settled in its [Decision Ledger](./criterion-repair.md#decision-ledger) ([`OQ-CR1`](./criterion-repair.md#decision-ledger) through [`OQ-CR7`](./criterion-repair.md#decision-ledger)).
+Every question in [`criterion-repair.md`](./criterion-repair.md) is settled in its [Decision Ledger](./criterion-repair.md#decision-ledger) ([`OQ-CR1`](./criterion-repair.md#decision-ledger) through [`OQ-CR7`](./criterion-repair.md#decision-ledger)). All four build tasks (`cr1`–`cr4`) are built on `HEAD`, and the completion audit (`cr5`, 2026-12-04) stamped this plan and its design `stage: BUILT`.
 
 ## Ground truth on HEAD
 
 - **Criterion freeze refusal (`criterion-frozen`) is built:** `carryCriteria` in [`tools/tillr-item/item/apply.go`](../../tools/tillr-item/item/apply.go), `RecordAmendment` in [`tools/tillr-item/item/amendment.go`](../../tools/tillr-item/item/amendment.go), and [`tools/tillr-item/item/amendment_deferral.go`](../../tools/tillr-item/item/amendment_deferral.go) refuse edits to any criterion that has a recorded verdict (`state != ""`) with rule `criterion-frozen`.
 - **Verdict hash enforcement (`CriterionHash`) is built:** `CriterionHash` in [`tools/tillr-item/item/verdict.go`](../../tools/tillr-item/item/verdict.go) and [`tools/tillr-item/item/judge.go`](../../tools/tillr-item/item/judge.go) binds every recorded verdict to the SHA-256 of the criterion text it judged, rejecting mismatches.
 - **Reopen is built:** `Reopen` (`tillr item reopen`) in [`tools/tillr-item/item/lifecycle.go`](../../tools/tillr-item/item/lifecycle.go) writes an append-only reopen record with a required reason and actor and restores the item to its pre-close state.
-- **`judge-defective` currently holds on `owner`:** [`tools/tillr-drain/drain/judge.go`](../../tools/tillr-drain/drain/judge.go), [`tools/tillr-drain/holdrules/holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go), [`tools/tillr-drain/contract/holds/hold-rules.json`](../../tools/tillr-drain/contract/holds/hold-rules.json), and [`tools/tillr-drain/contract/names/hold-reasons.txt`](../../tools/tillr-drain/contract/names/hold-reasons.txt) hold `defective` judge closes on `owner` rather than routing them to the `design` seat.
-- **No criterion supersession record exists:** `rg -n -i 'supersession|superseded' tools/tillr-item -g '!*_test.go'` finds only the unrelated owner-decision supersession record; there is no `item_criterion_supersessions` table, no `tillr item supersede` command, and no judge or item-page display of replaced criterion text and reason.
+- **Criterion supersession store, CLI, show, and export are built (`cr1`, `154bb082`):** `item_criterion_supersessions` in [`tools/tillr-item/schema/schema.go`](../../tools/tillr-item/schema/schema.go), `SupersedeCriterion` and `CriterionSupersessionsOf` in [`tools/tillr-item/item/supersede.go`](../../tools/tillr-item/item/supersede.go), `tillr item supersede` in [`tools/tillr-item/main.go`](../../tools/tillr-item/main.go), `show` projection in [`tools/tillr-item/item/show.go`](../../tools/tillr-item/item/show.go), and `export`/`import` round-tripping in [`tools/tillr-item/item/export.go`](../../tools/tillr-item/item/export.go).
+- **Judge brief supersession display and stale in-flight verdict invalidation are built (`cr2`, `c9d4e323`):** `criterionsupersession.Format` and `VerdictStale` in [`tools/tillr-drain/internal/criterionsupersession/supersession.go`](../../tools/tillr-drain/internal/criterionsupersession/supersession.go), wired into [`tools/tillr-drain/drain/judge.go`](../../tools/tillr-drain/drain/judge.go) and [`tools/tillr-drain/internal/splitclosing/split_closing.go`](../../tools/tillr-drain/internal/splitclosing/split_closing.go).
+- **`judge-defective` routes to `design` (`cr3`, `50999f3c`):** `routeDefectiveToDesign` in [`tools/tillr-drain/drain/judge.go`](../../tools/tillr-drain/drain/judge.go) reopens the item and raises a conflict waiting on `design` carrying the verdict reason and frozen criterion text, and [`tools/tillr-drain/holdrules/holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go) and [`tools/tillr-drain/contract/holds/hold-rules.json`](../../tools/tillr-drain/contract/holds/hold-rules.json) name the `design` seat as mover.
+- **Item page display is built (`cr4`, `d55be1cf`):** [`tools/tillr-view/serveread.go`](../../tools/tillr-view/serveread.go), [`tools/tillr-view/serve.go`](../../tools/tillr-view/serve.go), [`tools/tillr-view/web/src/models/types.ts`](../../tools/tillr-view/web/src/models/types.ts), and [`tools/tillr-view/web/src/components/ItemDetailPane.tsx`](../../tools/tillr-view/web/src/components/ItemDetailPane.tsx) project and render per-criterion supersession history.
 
 ## Tasks
 
