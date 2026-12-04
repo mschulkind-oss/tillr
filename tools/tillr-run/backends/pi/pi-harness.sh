@@ -355,7 +355,7 @@ pi_prepare_harness_env() {
         export PI_SUBAGENT_PI_BINARY
     fi
     if [ -n "${TILLR_HARNESS_RECORD_FILE:-}" ]; then
-        if ! _harness_err=$((printf '%s\n' "$PI_HARNESS_RECORD" > "$TILLR_HARNESS_RECORD_FILE") 2>&1); then
+        if ! _harness_err=$( (printf '%s\n' "$PI_HARNESS_RECORD" > "$TILLR_HARNESS_RECORD_FILE") 2>&1 ); then
             if command -v record_side_duty_failure >/dev/null 2>&1; then
                 record_side_duty_failure "harness-record" "writing $TILLR_HARNESS_RECORD_FILE failed: ${_harness_err:-write error}"
             else
