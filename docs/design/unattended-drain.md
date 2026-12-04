@@ -305,10 +305,37 @@ delivery.
 | Trunk red, no repair in flight | The proof is red and no revert or fixer for that check is running | 10 minutes |
 | Repair refused | A revert or fixer for the same check is refused a second time | 2 refusals |
 | Slot idle with work ready | A worker slot is free while a ready item waits | 2 minutes |
-| Held on a person | An item's mover is the operator or the owner | 15 minutes |
+| Held on a person | An item's mover is the operator or the owner | immediately (designer's refinement of `D-UD10`, which the owner may overturn; existing `drain-operator-hold.toml` and `drain-obstacle-hold.toml` already alert immediately) |
 | Loop exit | The loop ends without an operator stop | immediately |
 | Backend closed | A seat's backend refuses for quota or credentials | immediately |
 | Same class twice | A second incident is filed under a class that already has one this run | 2 incidents |
+
+**Rule 8 producer readiness (designer's split, which the owner may overturn).** Four of the seven
+rows are observable from events already in the store (`Trunk red, no repair in flight` via red
+`drain.heavy-progress` without a subsequent `drain.revert`, `item.add` for `fixer-main-*`, or green
+`drain.heavy-progress`; `Held on a person` via `drain-operator-hold.toml` and
+`drain-obstacle-hold.toml`; `Loop exit` via `drain-loop-fault.toml` and `drain-loop-no-pass.toml`;
+`Backend closed` via `drain-backend-closed.toml`). The other three require new producer fields or
+events before `tillr-watch` can observe them:
+
+- **Repair refused (per check):** `refusalPayload` in
+  [`tools/tillr-drain/drain/events.go`](../../tools/tillr-drain/drain/events.go) populates
+  `FailingChecks` only on trunk-already-red refusals, not on fixer or revert refusals (while
+  existing `drain-repeated-refusal.toml` groups all `drain.refusal` events by cause across distinct
+  items). Recording the repaired check ID on fixer and revert refusals is required before alerting
+  at 2 refusals for the same check.
+- **Slot idle with work ready:** `LoopPassFact` in
+  [`tools/tillr-drain/internal/storelog/loop_pass.go`](../../tools/tillr-drain/internal/storelog/loop_pass.go)
+  records only timing and `write_bytes`, and
+  [`tools/tillr/watch/rule_schema.go`](../../tools/tillr/watch/rule_schema.go) exposes no
+  worker-slot or ready-work projection. This alert depends on separating worker slots from
+  worktrees ([OQ-UD2](#OQ-UD2)) and emitting slot-idle-with-ready-work events from
+  `tools/tillr-drain`.
+- **Same class twice:** no event, item field, or watch projection in `tools/tillr-item`,
+  `tools/tillr-drain`, or `tools/tillr/watch` records an incident class (`rg -n
+  "incident_class|IncidentClass" tools/tillr-drain/ tools/tillr/ tools/tillr-watch/ --glob '*.go'`
+  returns nothing). Recording `incident_class` on item filing (`item.add`) is required before
+  alerting at 2 incidents of the same class.
 
 **Delivery.** When a shared subscription reaches its limit the operator and the designers stop, and
 for now that stop is accepted ([OQ-UD3](#OQ-UD3)): no route to the owner outside the session is
@@ -421,5 +448,5 @@ owner's to overturn. A dash in **Built** means not verified as built.
 | D-UD6 | An incident is closed only when its scenario exists | 2026-11-21 | [Rule 6](#66-rule-6-a-drain-build-runs-the-live-queue-only-after-it-passes-the-scenarios) | — |
 | D-UD7 | A hold reason whose mover is the operator declares the decision it reserves, and a test reads the table | 2026-11-21 | [Rule 7](#67-rule-7-a-hold-names-the-operator-only-for-a-decision-the-rulebook-reserves) | — |
 | D-UD9 | A refusal about the report amends the report and does not rebuild the candidate | 2026-11-21 | [Rule 7](#67-rule-7-a-hold-names-the-operator-only-for-a-decision-the-rulebook-reserves) | — |
-| D-UD10 | The first alert rules and their defaults | 2026-11-21 | [Rule 8](#68-rule-8-noticing-does-not-depend-on-anyone-being-awake) | — |
+| D-UD10 | The first alert rules and their defaults; refined on 2026-12-04 so "Held on a person" keeps the immediate default of existing `drain-operator-hold.toml` / `drain-obstacle-hold.toml`, and the three rules lacking producer events ("Repair refused" per check, "Slot idle with work ready", "Same class twice") wait on their producer changes. Designer's decision; the owner may overturn it | 2026-12-04 | [Rule 8](#68-rule-8-noticing-does-not-depend-on-anyone-being-awake) | Partial: `drain-backend-closed`, `drain-loop-fault`, `drain-operator-hold`, `drain-obstacle-hold` exist |
 | D-UD11 | Map a rewritten trunk landing to its unique patch-identical commit on `main` at pass start; with no unique match, hold `blocker-landing-not-on-trunk` on the owner and let `tillr drain accept-rewrite` map it. Designer's decision; the owner may overturn it | 2026-11-21 | [Rewritten blocker landings](#rewritten-blocker-landings) | Yes: `drain.trunk-rewrite-absorbed` and the hold rule in `tools/tillr-drain` |

@@ -2,11 +2,11 @@
 title: "Eight rules that let the drain run unattended — implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-03
+updated: 2026-12-04
 planning-actions: none
 depends-on:
   - unattended-drain.md
-summary: "Ground truth on HEAD and 9 build tasks (t1–t9) closing the remaining gaps across Rules 1–8 of docs/design/unattended-drain.md; all four owner questions (OQ-UD1–OQ-UD4) are ruled, so all tasks dispatch without question holds."
+summary: "Ground truth on HEAD and 10 build tasks (t1–t10) closing the remaining gaps across Rules 1–8 of docs/design/unattended-drain.md; all four owner questions (OQ-UD1–OQ-UD4) are ruled, so all tasks dispatch without question holds."
 vantage:
   status-chip: true
 ---
@@ -14,7 +14,6 @@ vantage:
 # Eight rules that let the drain run unattended — implementation plan
 
 **Design:** [`unattended-drain.md`](./unattended-drain.md)
-**Design stamped at:** `b3b56d7a52813ff0cfb1655486234ce21b891ca1`
 
 All four owner questions ([`OQ-UD1`](./unattended-drain.md#OQ-UD1) through [`OQ-UD4`](./unattended-drain.md#OQ-UD4)) were ruled on 2026-11-21 in [`docs/design/unattended-drain.md`](./unattended-drain.md), so no task waits on open questions. The task cuts, package placements, and verification steps below are the designer's engineering choices, which the owner may overturn.
 
@@ -26,7 +25,7 @@ All four owner questions ([`OQ-UD1`](./unattended-drain.md#OQ-UD1) through [`OQ-
 - **Already built — Rule 4 per-item worktrees and disk accounting (partial):** `<lane-root>/<item-id>/worktree`, [`tools/tillr-drain/internal/worktreebudget/`](../../tools/tillr-drain/internal/worktreebudget/), and [`tools/tillr-drain/why.go`](../../tools/tillr-drain/why.go) provide per-item worktrees and disk budget plumbing, while `--lanes` / `--max-agents` still bounds lanes rather than running workers only (`t9`).
 - **Already built — Rule 6 hermetic scenario harness and binary roll plumbing (partial):** [`tools/tillr/scenario/`](../../tools/tillr/scenario/) and [`tools/tillr-roll/roll/`](../../tools/tillr-roll/roll/) provide scenario harness and roll plumbing; the full Section 7 incident-class scenario suite (`t6`) and scenario-admitted binary rolling without holding worker starts (`t7`) remain.
 - **Already built — Rule 7 hold-rules table and operator-decision elimination (partial):** [`tools/tillr-drain/holdrules/holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go) (`TestEveryReasonConstantHasAHoldRule`) and [`docs/design/operator-decisions-inside-tillr-plan.md`](./operator-decisions-inside-tillr-plan.md) cover core hold rules; reserved-decision metadata validation, remaining fence retirement, report-only verifier refusal amendment, and `replaces` blocker tracking remain (`t3`).
-- **Already built — Rule 8 core `tillr-watch` rules (partial):** [`tools/tillr-watch/rules/drain-backend-closed.toml`](../../tools/tillr-watch/rules/drain-backend-closed.toml), [`drain-operator-hold.toml`](../../tools/tillr-watch/rules/drain-operator-hold.toml), [`drain-loop-fault.toml`](../../tools/tillr-watch/rules/drain-loop-fault.toml), [`drain-loop-no-pass.toml`](../../tools/tillr-watch/rules/drain-loop-no-pass.toml), [`drain-repeated-refusal.toml`](../../tools/tillr-watch/rules/drain-repeated-refusal.toml), and [`trunk-proof-lag.toml`](../../tools/tillr-watch/rules/trunk-proof-lag.toml) are present; aligning every Section 6.8 rule and default remains (`t8`).
+- **Already built — Rule 8 core `tillr-watch` rules (partial):** [`tools/tillr-watch/rules/drain-backend-closed.toml`](../../tools/tillr-watch/rules/drain-backend-closed.toml), [`drain-operator-hold.toml`](../../tools/tillr-watch/rules/drain-operator-hold.toml), [`drain-obstacle-hold.toml`](../../tools/tillr-watch/rules/drain-obstacle-hold.toml), [`drain-loop-fault.toml`](../../tools/tillr-watch/rules/drain-loop-fault.toml), [`drain-loop-no-pass.toml`](../../tools/tillr-watch/rules/drain-loop-no-pass.toml), [`drain-repeated-refusal.toml`](../../tools/tillr-watch/rules/drain-repeated-refusal.toml), and [`trunk-proof-lag.toml`](../../tools/tillr-watch/rules/trunk-proof-lag.toml) are present; adding the `trunk-red-no-repair` watch rule and verifying the observable Section 6.8 rules remains in `t8`, while emitting the missing producer events/fields (repaired check ID on repair refusals, free-worker-slot-with-ready-work state after `t9`, and `incident_class` on item filing) and adding their three watch rules is tracked in `t10`.
 
 ## Map and traps
 
@@ -122,15 +121,15 @@ Implement Rule 6's roll admission (`D-UD5`) across [`tools/tillr-roll/roll/`](..
 
 ### Task t8: Complete the Rule 8 `tillr-watch` alert rules and defaults
 
-Complete Rule 8 (`D-UD10`) in [`tools/tillr-watch/rules/`](../../tools/tillr-watch/rules/) so every alert rule and default threshold in Section 6.8 of [`docs/design/unattended-drain.md`](./unattended-drain.md) is configured and tested.
+Complete the watch-only portion of Rule 8 (`D-UD10`, designer's split, which the owner may overturn) in [`tools/tillr-watch/rules/`](../../tools/tillr-watch/rules/) covering every Section 6.8 row observable from events already in the store. The three Section 6.8 rows that require new producer fields or events (`Repair refused` per repaired check, `Slot idle with work ready`, and `Same class twice`) are split into `t10`.
 
 - **Seat:** `build`
 - **After:** none
 - **Waits on questions:** none
-- **Verify:** `go -C tools/tillr-watch test -timeout 60s ./...`
+- **Verify:** `go -C tools/tillr-watch test -timeout 60s . -run 'TrunkRedNoRepair|OperatorHold|ObstacleHold|LoopFault|BackendClosed|TriageCutover'`
 - **Criteria:**
-  - **c1:** [`tools/tillr-watch/rules/`](../../tools/tillr-watch/rules/) contains rules matching every row and default threshold in Section 6.8 of [`docs/design/unattended-drain.md`](./unattended-drain.md): trunk red with no repair in flight (`10m`), repair refused twice for the same check (`2` refusals), free worker slot idle with ready work (`2m`), item held on a person (`15m`), loop exit (immediately), backend closed (immediately), and same incident class twice in one run (`2` incidents).
-  - **c2:** Targeted tests verify each rule's firing condition and default threshold without executing autonomous remedies.
+  - **c1:** [`tools/tillr-watch/rules/`](../../tools/tillr-watch/rules/) includes a `trunk-red-no-repair` rule (`pattern = "duration_without_event"`, `group_by = "global"`, `threshold_duration = "10m"`, `window` longer than `10m`) that fires when a red `drain.heavy-progress` (`phase == "ended"` and `outcome == "red"`) goes `10m` without a `drain.revert`, an `item.add` matching `^fixer-main-`, or a green `drain.heavy-progress` (`phase == "ended"` and `outcome == "green"`), with its delivery classified in [`tools/tillr-watch/triage_cutover_test.go`](../../tools/tillr-watch/triage_cutover_test.go), while keeping the existing immediate Section 6.8 rules intact (`drain-operator-hold.toml`, `drain-obstacle-hold.toml`, `drain-loop-fault.toml`, `drain-backend-closed.toml`; do not delay `drain-operator-hold.toml` or `drain-obstacle-hold.toml` to `15m`).
+  - **c2:** Targeted tests in [`tools/tillr-watch/`](../../tools/tillr-watch/) verify that `trunk-red-no-repair` fires after `10m`, does not fire or clears when `drain.revert`, `fixer-main-*` `item.add`, or green `drain.heavy-progress` arrives within `10m`, and executes no autonomous remedies, while existing tests for `drain-operator-hold`, `drain-obstacle-hold`, `drain-loop-fault`, `drain-backend-closed`, and `triage_cutover_test.go` continue to pass.
 
 ### Task t9: Bound worktrees by disk check rather than a count multiplier
 
@@ -143,3 +142,15 @@ Implement Rule 4 ([`OQ-UD2`](./unattended-drain.md#OQ-UD2)) across [`tools/tillr
 - **Criteria:**
   - **c1:** `--lanes` / `--max-agents` in [`tools/tillr-drain/main.go`](../../tools/tillr-drain/main.go) limits running workers only; held, blocked, or gate-waiting items keep their worktree in [`tools/tillr-drain/internal/worktreebudget/`](../../tools/tillr-drain/internal/worktreebudget/) without counting against worker slots so ready items start whenever a worker slot is free.
   - **c2:** New worktrees are refused only when the disk check fails (naming the disk check), worktrees are removed when their item lands, closes, or is preserved to a ref, and [`tools/tillr-drain/why.go`](../../tools/tillr-drain/why.go) reports the active worktree count.
+
+### Task t10: Emit missing Rule 8 producer events and add the remaining `tillr-watch` alert rules
+
+Complete the remaining three Section 6.8 alert rules (`D-UD10`, designer's split, which the owner may overturn) by adding their producer events/fields in [`tools/tillr-drain/`](../../tools/tillr-drain/) and [`tools/tillr-item/`](../../tools/tillr-item/) and the corresponding rules and tests in [`tools/tillr-watch/`](../../tools/tillr-watch/).
+
+- **Seat:** `build`
+- **After:** t8, t9
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test -timeout 60s ./drain ./internal/storelog -run 'RepairRefusal|SlotIdle' && go -C tools/tillr-item test -timeout 60s . -run 'IncidentClass' && go -C tools/tillr-watch test -timeout 60s . -run 'RepairRefused|SlotIdle|SameClass|TriageCutover'`
+- **Criteria:**
+  - **c1:** [`tools/tillr-drain/`](../../tools/tillr-drain/) records the repaired check ID on fixer and revert refusals (without altering `drain-repeated-refusal.toml`'s cross-item cause grouping), emits slot-idle-with-ready-work state/transition events when a worker slot is free while a ready item waits (using `t9`'s worker-slot accounting), and [`tools/tillr-item/`](../../tools/tillr-item/) records `incident_class` on `item.add` events when supplied.
+  - **c2:** [`tools/tillr-watch/rules/`](../../tools/tillr-watch/rules/) adds rules and targeted tests for the three producer-backed Section 6.8 rows — repair refused twice for the same check (`2` refusals), free worker slot idle with ready work (`2m`), and same incident class twice in one run (`2` incidents) — with their delivery classified in [`tools/tillr-watch/triage_cutover_test.go`](../../tools/tillr-watch/triage_cutover_test.go) and without executing autonomous remedies.
