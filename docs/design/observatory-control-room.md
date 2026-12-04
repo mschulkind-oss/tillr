@@ -17,7 +17,7 @@ vantage:
 
 # Observatory Control Room: Human-First Introspection with On-Demand Drill-Down
 
-**Status:** 2026-12-04, all three open questions ([`OQ-OCR1`](#OQ-OCR1) through [`OQ-OCR3`](#OQ-OCR3)) ruled by the owner as Option A; ready for implementation planning. Interactive click-through mockup: [`control-room/index.html`](./observatory-mockups/control-room/index.html).
+**Status:** 2026-12-04, all three open questions ([`OQ-OCR1`](#OQ-OCR1) through [`OQ-OCR3`](#OQ-OCR3)) ruled by the owner as Option A; ready for implementation planning.
 
 > **In short.** The current observatory exposes tillr's internal tables, raw item slugs, and implementation jargon as flat peer pages, forcing the owner to ask the whale routine operational questions instead of reading the screen. This design replaces that layout with a two-tier architecture: a four-view **Human Control Room** in plain English by default, backed by **On-Demand Implementation Drill-Down** for forensics, plus four small upstream tillr contracts so capacity bottlenecks, priority tiers, efficiency trends, and anomalies are computed natively once rather than scripted in whale sessions.
 
