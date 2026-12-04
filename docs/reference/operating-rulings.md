@@ -268,3 +268,21 @@ triage queue.
   process (no separate login flow), while keeping the `pi` backend supported long-term.
 
 *Enforced by:* `tools/tillr-scenario` and the native backend design/implementation.
+
+### 3.6 Unified escalation ladder and complete state-handler map
+*Settled 2026-12-04.*
+
+- **One escalation ladder for virtually all conflict and hold paths:** Route non-trivial holds and
+  conflicts along `worker → designer → whale (if active/available) → owner`, rather than jumping
+  directly to `WaitingOn = "owner"` (`conflict-owner`). Only genuine owner-only decisions (such as
+  unrecorded product/architecture choices or explicit access/credential prompts) skip directly to
+  the owner; `whale` is a distinct rung rather than overloading `conflict-owner`.
+- **Complete state-and-transition diagram with a named executable handler for every non-terminal
+  state:** We must know every item, conflict, and hold path well enough to draw one clear diagram
+  of all states and transitions and directly name the live handler (`drain`, `worker`, `designer`,
+  `whale`, or `owner`) for every non-terminal state. No non-terminal state may declare a prose-only
+  `drain` mover without a verified executable transition in `tillr-drain loop`.
+
+*Enforced by:* [The escalation ladder](../design/escalation-ladder.md),
+[Whale operating model and alert escalation](../design/whale-operating-model-and-alert-escalation.md),
+and `tools/tillr-drain/contract/holds/hold-rules.json`.
