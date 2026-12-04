@@ -87,9 +87,39 @@ func alarmWaitingRows(active []alarms.Alarm, rows []waitingRow) []waitingRow {
 	if len(active) == 0 {
 		return rows
 	}
+	// A held item names the backend alarm's projected mover, not a fixed one.
+	for i := range rows {
+		if rows[i].Why != alarms.Closed {
+			continue
+		}
+		for _, a := range active {
+			if a.Kind != alarms.Closed || a.Mover == "" {
+				continue
+			}
+			for _, id := range a.Items {
+				if id == rows[i].ItemID {
+					a := a
+					rows[i].Mover, rows[i].Alarm = alarmMover(a), &a
+				}
+			}
+		}
+	}
 	first := make([]waitingRow, 0, len(active)+len(rows))
 	for _, a := range active {
-		first = append(first, waitingRow{ItemID: "alarm:" + a.Key(), Backend: a.Backend, Class: "alarm", Where: "backend", Why: a.Cause, Mover: "operator; " + a.Command, Since: a.Since, ClassSource: "store", Alarm: &a})
+		first = append(first, waitingRow{ItemID: "alarm:" + a.Key(), Backend: a.Backend, Class: "alarm", Where: "backend", Why: a.Cause, Mover: alarmMover(a), Since: a.Since, ClassSource: "store", Alarm: &a})
 	}
 	return append(first, rows...)
+}
+
+// alarmMover is the projected "<mover>; <action>" line, with the latest probe status.
+func alarmMover(a alarms.Alarm) string {
+	mover := a.Mover
+	if mover == "" {
+		mover = "operator"
+	}
+	out := mover + "; " + a.Command
+	if a.Probe != nil {
+		out += " (last probe " + a.Probe.String() + ")"
+	}
+	return out
 }

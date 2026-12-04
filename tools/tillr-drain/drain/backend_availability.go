@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -235,7 +236,13 @@ func describeBackendHoldWithClosed(r *store.Reader, d *Decision, p *Policy, at t
 		if d.BackendHoldCause == "" {
 			d.BackendHoldCause = infrastructureDetail(outcome.Rec, logTail(outcome.Rec.ArtifactRefs))
 		}
-		d.BackendHoldMover = "operator: repair the backend and record a successful tillr-drain probe-backend"
+		var probe *alarms.ProbeStatus
+		if d.BackendHoldMover, probe, err = alarms.ClosedMover(r, start, outcome.Seq); err != nil {
+			return err
+		}
+		if probe != nil {
+			d.BackendHoldCause += "; last probe " + probe.String()
+		}
 	} else if start != "" {
 		if err := describeQuotaHold(r, d, p, at); err != nil {
 			return err

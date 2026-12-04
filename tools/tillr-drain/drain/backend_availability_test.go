@@ -101,7 +101,7 @@ func TestWorkflowBackendFailureWaitsAndReopensSameNode(t *testing.T) {
 	wait := mustPlan(t, l)[0].decision
 	if wait.Action != ActionHold || wait.Reason != ReasonBackendClosed || wait.NodeIndex != d.NodeIndex ||
 		wait.DeferredBy != "fixture" || wait.RunRequest.Backend != "fixture" ||
-		!strings.Contains(wait.BackendHoldCause, d.RunRequest.RunID) || !strings.Contains(wait.BackendHoldMover, "operator") {
+		!strings.Contains(wait.BackendHoldCause, d.RunRequest.RunID) || !strings.HasPrefix(wait.BackendHoldMover, "drain; ") {
 		t.Fatalf("node did not wait: %+v", wait)
 	}
 	if err := ProbeBackend(context.Background(), f.storePath, f.root, "fixture", []string{"/bin/true"}); err != nil {

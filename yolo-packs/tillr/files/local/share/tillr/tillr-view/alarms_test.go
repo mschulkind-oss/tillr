@@ -63,7 +63,7 @@ func TestBackendAlarmsLeadQueueFacesAndClearOnEvidence(t *testing.T) {
 		return string(out)
 	}
 	out := check(1, "alarms")
-	for _, s := range []string{"ALARM backend-closed (fixture)", "ALARM backend-window (quota-peer)", "ALARM judge-backend-unavailable (fixture)", "EST", "1 item(s) [judged], 1 lane(s) [lane-2]", "run down (exited, exit 2)", "probe-backend", "provider reset"} {
+	for _, s := range []string{"ALARM backend-closed (fixture)", "ALARM backend-window (quota-peer)", "ALARM judge-backend-unavailable (fixture)", "EST", "1 item(s) [judged], 1 lane(s) [lane-2]", "run down (exited, exit 2)", "drain: the loop's probe of the closed backend", "provider reset"} {
 		if !strings.Contains(out, s) {
 			t.Errorf("alarm output lacks %q:\n%s", s, out)
 		}

@@ -1,8 +1,9 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
+import { BackendAlarms } from "../src/components/BackendAlarms";
 import { ObservatoryShell } from "../src/components/ObservatoryShell";
 import { waitingActors, waitingOrder } from "../src/models/waiting";
-import type { WaitingRow } from "../src/models/types";
+import type { BackendAlarm, WaitingRow } from "../src/models/types";
 import { envelope, snapshotData } from "./fixtures";
 
 afterEach(cleanup);
@@ -26,4 +27,29 @@ test("alarm rows sort before place and count only the held item, not a synthetic
   expect([regular, held].sort(waitingOrder)).toEqual([held, regular]);
   const synthetic: WaitingRow = { ...held, alarm: { kind: "backend-closed", backend: "pi", since: "", cause: "", items: ["held"], lanes: [], clears: "", command: "" } };
   expect(waitingActors([regular, held, synthetic])).toEqual({ owner: 0, drain: 1, design: 0 });
+});
+
+test("each backend-closed mover phase names its mover, action and latest probe status", () => {
+  const base: BackendAlarm = { kind: "backend-closed", backend: "pi", since: "2026-12-04 08:00:00 EST", cause: "down", items: [], lanes: [], clears: "a successful probe", command: "" };
+  const probe = { success: false, trigger: "closing-outcome", at: "2026-12-04 08:01:00 EST", summary: "invalid api key [redacted]" };
+  const phases: [BackendAlarm["phase"], string, string, boolean][] = [
+    ["probe-owed", "drain", "the loop's probe of the closed backend", false],
+    ["probe-backoff", "drain", "the loop's probe of the closed backend", true],
+    ["triage-pending", "triage", "the alert triage seat", true],
+    ["repair-tracked", "drain; item-fix", "the open repair item item-fix to land", true],
+    ["escalated", "operator-session", "rotate the key", true],
+    ["escalated", "owner", "spend more?", true],
+  ];
+  for (const [phase, mover, command, hasProbe] of phases) {
+    const { container, unmount } = render(<BackendAlarms alarms={[{ ...base, phase, mover, command, probe: hasProbe ? probe : undefined }]} />);
+    const text = container.textContent ?? "";
+    expect(text).toContain(`${mover}: ${command}`);
+    expect(text).not.toContain("operator: ");
+    if (hasProbe) {
+      expect(text).toContain("last probe failed 2026-12-04 08:01:00 EST (closing-outcome): invalid api key [redacted]");
+    } else {
+      expect(text).not.toContain("last probe");
+    }
+    unmount();
+  }
 });

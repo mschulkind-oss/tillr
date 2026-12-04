@@ -7,7 +7,9 @@ export function BackendAlarms({ alarms }: { alarms?: BackendAlarm[] }) {
       <strong>ALARM {alarm.kind} ({alarm.backend})</strong>, since {alarm.since}: {alarm.cause};{" "}
       {alarm.items.length} item(s){alarm.items.length ? ` [${alarm.items.join(", ")}]` : ""},{" "}
       {alarm.lanes.length} lane(s){alarm.lanes.length ? ` [${alarm.lanes.join(", ")}]` : ""};{" "}
-      clears: {alarm.clears}; operator: <code>{alarm.command}</code>
+      clears: {alarm.clears}; {alarm.mover || "operator"}: <code>{alarm.command}</code>
+      {alarm.probe ? <>; last probe {alarm.probe.success ? "succeeded" : "failed"} {alarm.probe.at}
+        {alarm.probe.trigger ? ` (${alarm.probe.trigger})` : ""}{alarm.probe.summary ? `: ${alarm.probe.summary}` : ""}</> : null}
     </li>)}</ul>
   </section>;
 }

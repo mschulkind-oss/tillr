@@ -39,13 +39,26 @@ type Alarm struct {
 	Command string   `json:"command"`
 	Items   []string `json:"items"`
 	Lanes   []string `json:"lanes"`
+	// Mover, Phase and Probe are set on backend-closed and judge-backend-unavailable alarms:
+	// who moves next, projected from store events, and the latest recorded probe.
+	Mover string       `json:"mover,omitempty"`
+	Phase string       `json:"phase,omitempty"`
+	Probe *ProbeStatus `json:"probe,omitempty"`
 }
 
 func (a Alarm) Key() string { return a.Kind + ":" + a.Backend }
 
 func (a Alarm) String() string {
-	return fmt.Sprintf("ALARM %s (%s), since %s: %s; %d item(s) [%s], %d lane(s) [%s]; clears: %s; operator: %s",
-		a.Kind, a.Backend, a.Since, a.Cause, len(a.Items), strings.Join(a.Items, ", "), len(a.Lanes), strings.Join(a.Lanes, ", "), a.Clears, a.Command)
+	mover := a.Mover
+	if mover == "" {
+		mover = "operator"
+	}
+	out := fmt.Sprintf("ALARM %s (%s), since %s: %s; %d item(s) [%s], %d lane(s) [%s]; clears: %s; %s: %s",
+		a.Kind, a.Backend, a.Since, a.Cause, len(a.Items), strings.Join(a.Items, ", "), len(a.Lanes), strings.Join(a.Lanes, ", "), a.Clears, mover, a.Command)
+	if a.Probe != nil {
+		out += "; last probe " + a.Probe.String()
+	}
+	return out
 }
 
 func Print(w io.Writer, active []Alarm) error {
@@ -266,10 +279,14 @@ func infrastructure(r *store.Reader) ([]Alarm, error) {
 				cause += ": " + strings.ReplaceAll(tail, "\n", " | ")
 			}
 		}
+		phase, mover, command, probe, err := closedMover(r, name, c.seq)
+		if err != nil {
+			return nil, err
+		}
 		out = append(out, Alarm{Kind: Closed, Backend: name, Since: easternTime(time.UnixMilli(c.ts)),
 			Cause:   cause,
 			Clears:  "a successful probe or a later non-infrastructure ending",
-			Command: fmt.Sprintf("fix the reported cause, then tillr drain probe-backend --store <store> --backend %s -- <smoke-check>", name)})
+			Command: command, Mover: mover, Phase: phase, Probe: probe})
 	}
 	return out, nil
 }

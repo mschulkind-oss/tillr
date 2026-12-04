@@ -644,8 +644,12 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 			row.Since = time.UnixMilli(since).UTC().Format(time.RFC3339Nano)
 			if deferredBy != "" {
 				row.Mover = deferredBy
-				if last.Reason == alarms.Closed || last.Reason == alarms.Window {
+				if last.Reason == alarms.Window {
 					row.Mover = "operator; " + deferredBy + ": " + strings.TrimPrefix(rule.mover, "operator; ")
+				}
+				if last.Reason == alarms.Closed {
+					// No closing outcome is recorded to project from: the loop owes the probe.
+					row.Mover = "drain; " + deferredBy + ": the loop's probe of the closed backend"
 				}
 			}
 			if last.Reason == "unrelated-failure-stop" {

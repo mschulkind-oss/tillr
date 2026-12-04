@@ -186,10 +186,10 @@ var Rules = map[string]Rule{
 	"failover":                  {"ready", "queue", "the next pass"},
 	"seat-degraded":             {"ready", "queue", "the next pass"},
 	"infrastructure-repeat":     {"waits on work", "backend", "drain; fail over backend or file a deduplicated defect item"},
-	"backend-closed":            {"alarm", "backend", "drain; record a successful tillr-drain probe-backend or a non-infrastructure run"},
+	"backend-closed":            {"alarm", "backend", "drain while a probe is owed or running; triage while triage is pending; drain; <item_id> while an open repair item tracks it; operator-session or owner with the required action or question once escalated"},
 	"backend-missing":           {"waits on work", "backend", "drain; fail over to an available backend or wait for policy"},
 	"seat-unmapped":             {"waits on work", "backend", "drain; wait for policy mapping the named seat"},
-	"judge-backend-unavailable": {"alarm", "judge", "drain; probe review backend or fail over"},
+	"judge-backend-unavailable": {"alarm", "judge", "drain while a probe of the closed review backend is owed or running; otherwise the projected mover of backend-closed, with the candidate's lane intact"},
 	"command-fault":             {"needs a cause", "lane", "repair the command process and authorize a retry"},
 
 	"judge-defective-evidence-mismatch": {"needs you", "judge", "inspect the verifier run and authorize a retry with the corrected verdict meaning"},

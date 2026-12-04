@@ -6,11 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"sort"
 	"sync"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
@@ -65,11 +65,6 @@ type closedProbeFacts struct {
 	Prior   *priorReopen
 }
 
-var (
-	authFailure      = regexp.MustCompile(`(?i)unauthori[sz]ed|forbidden|\b40[13]\b|credential|billing|payment|subscription|quota|invalid[ _-]?(api[ _-]?)?key|expired|permission denied|not logged in|login`)
-	transientFailure = regexp.MustCompile(`(?i)time(d)? ?out|deadline|connection (reset|refused|closed)|econn|\beof\b|network|unreachable|temporar|\b5\d\d\b|overloaded|rate.?limit|\b429\b|try again|dns|tls|no such host`)
-)
-
 // TransientProbeFailure reports whether a failed probe looks like an external,
 // self-healing outage. Auth, quota and anything unrecognized are not transient:
 // they escalate rather than spin on backoff.
@@ -77,10 +72,7 @@ func TransientProbeFailure(p BackendProbePayload) bool {
 	if p.Trigger == ProbeTriggerFalsified || p.Success {
 		return false
 	}
-	if authFailure.MatchString(p.Summary) {
-		return false
-	}
-	return transientFailure.MatchString(p.Summary)
+	return alarms.TransientSummary(p.Summary)
 }
 
 // decideClosedProbe says what the loop owes a closed backend now: a trigger to

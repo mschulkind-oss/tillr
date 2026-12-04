@@ -134,6 +134,14 @@ export interface ApiFailure {
   error: ApiErrorBody;
 }
 
+export interface BackendProbeStatus {
+  success: boolean;
+  trigger?: string;
+  actor?: string;
+  at: string;
+  summary?: string;
+}
+
 export interface BackendAlarm {
   kind: string;
   backend: string;
@@ -143,6 +151,10 @@ export interface BackendAlarm {
   command: string;
   items: string[];
   lanes: string[];
+  /** Who moves next, projected from store events (e.g. "drain", "triage", "drain; item-x", "operator-session", "owner"). */
+  mover?: string;
+  phase?: "probe-owed" | "probe-backoff" | "triage-pending" | "repair-tracked" | "escalated";
+  probe?: BackendProbeStatus;
 }
 
 export interface WhySplitHeldPart {

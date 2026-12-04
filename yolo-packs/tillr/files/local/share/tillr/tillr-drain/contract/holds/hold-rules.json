@@ -45,7 +45,7 @@
     "reason": "backend-closed",
     "class": "alarm",
     "where": "backend",
-    "mover": "drain; record a successful tillr-drain probe-backend or a non-infrastructure run"
+    "mover": "drain while a probe is owed or running; triage while triage is pending; drain; \u003citem_id\u003e while an open repair item tracks it; operator-session or owner with the required action or question once escalated"
   },
   {
     "reason": "backend-missing",
@@ -381,7 +381,7 @@
     "reason": "judge-backend-unavailable",
     "class": "alarm",
     "where": "judge",
-    "mover": "drain; probe review backend or fail over"
+    "mover": "drain while a probe of the closed review backend is owed or running; otherwise the projected mover of backend-closed, with the candidate's lane intact"
   },
   {
     "reason": "judge-blocked",
