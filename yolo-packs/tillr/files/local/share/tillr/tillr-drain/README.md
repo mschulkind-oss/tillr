@@ -53,7 +53,7 @@ The faces, each of which prints its own flags with `--help`:
 - `retry`, `clear-fault`, `acquit`, `examine` and `set-aside` are the operator's acts on a
   held item. `split` files a design seat's division of a request into parts.
 - `stop`, `restart` and `scale` act on a running loop. `resume` continues one run in its own
-  session.
+  session. `config` reads the runtime settings (see below).
 - `push`, `ci-status`, `live-run`, `accept-rewrite`, `rewrite-history`, `acknowledge-patch-move` and `sweep-refs` act on the trunk's
   publication, its hosted CI status, owed post-landing live checks, its history and tillr's refs. `probe-backend` records a smoke check of a
   backend.
@@ -1179,6 +1179,18 @@ before a candidate is recorded, a live or unsettled workflow member, a host-boun
 violation, a candidate-record mismatch, and an unverified pin or a failed preservation or
 reset. `tillr drain why` and both waiting views say `lane released` or `lane kept`, with the
 reason.
+
+### Reading and resetting the runtime configuration
+
+`tillr drain config --root .` prints each runtime setting (ordinary lanes, express lanes, the
+policy path, and the backend, seat and work caps) with its effective value, its transition
+status and the source that supplied it: `operator` for a row in `drain_runtime_config`,
+`.tillr.toml`, a `TILLR_DRAIN_*` variable, or the built-in default. `--json` prints the same
+settings as JSON. `tillr drain config --root . --reset alloc` deletes the operator rows of one
+group (`lanes`, `express`, `policy`, `alloc` or `all`) so the lower sources apply again; each
+deleted row appends a `drain.config-changed` event holding the cleared value. Every change to
+a runtime setting appends that event with the key, the previous and new values, the source, the
+actor and whether a loop was running.
 
 ### Changing the ordinary lane count with work in flight
 

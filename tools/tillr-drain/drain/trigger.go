@@ -385,7 +385,7 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 		}
 	}
 
-	completions := l.completions
+	completions := l.completions.Wake()
 	// Tests can suppress completion/expiry accelerators; polling alone must
 	// converge on the same durable outcomes. The next pass drains completions.
 	if l.pollOnly {
@@ -411,16 +411,20 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 		return false, "", nil
 	}
 	for {
-		select {
-		case c := <-completions:
-			if done, stop, err := handleCompletion(c); done {
-				return stop, err
+		if completions != nil {
+			if c, ok := l.completions.TryPop(); ok {
+				if done, stop, err := handleCompletion(c); done {
+					return stop, err
+				}
+				continue
 			}
-			continue
-		default:
 		}
 		select {
-		case c := <-completions:
+		case <-completions:
+			c, ok := l.completions.TryPop()
+			if !ok {
+				continue
+			}
 			if done, stop, err := handleCompletion(c); done {
 				return stop, err
 			}

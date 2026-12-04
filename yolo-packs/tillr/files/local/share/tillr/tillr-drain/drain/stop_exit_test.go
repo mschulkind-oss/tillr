@@ -71,9 +71,9 @@ func TestStopWaitsForProcessExitNotSessionReceipt(t *testing.T) {
 	}
 }
 
-func TestShutdownDoesNotWaitForCompletionChannelSpace(t *testing.T) {
+func TestShutdownDoesNotWaitForCompletionQueueSpace(t *testing.T) {
 	t.Parallel()
-	l := &Loop{completions: make(chan runCompletion, 1)}
+	l := &Loop{}
 	l.pushCompletion(runCompletion{id: "previous"})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -86,5 +86,8 @@ func TestShutdownDoesNotWaitForCompletionChannelSpace(t *testing.T) {
 	case <-done:
 	case <-time.After(hangGuard):
 		t.Fatal("examination could not exit because the stopped pass was not draining notifications")
+	}
+	if got := l.pendingCompletions(); got != 2 {
+		t.Fatalf("pendingCompletions = %d, want both completions queued", got)
 	}
 }

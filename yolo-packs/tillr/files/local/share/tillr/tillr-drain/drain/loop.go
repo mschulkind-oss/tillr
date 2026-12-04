@@ -23,6 +23,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/candland"
+	"github.com/mschulkind-oss/tillr-drain/internal/completionq"
 	"github.com/mschulkind-oss/tillr-drain/internal/flakequarantine"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
 	"github.com/mschulkind-oss/tillr-drain/internal/invariants"
@@ -568,7 +569,7 @@ type Loop struct {
 	activeItems   map[string]string // item -> local run or examination
 	activeCancels map[string]context.CancelFunc
 	stoppedRuns   map[string]bool
-	completions   chan runCompletion
+	completions   completionq.Queue[runCompletion]
 	laneChanges   map[string]int
 	stagingLanes  map[string]int
 	// segmentEvidence is each settling run's uncommitted-work evidence as it stood before
@@ -864,7 +865,6 @@ func NewLoop(cfg LoopConfig) (*Loop, error) {
 		stoppedRuns:      map[string]bool{},
 		laneConditions:   map[string]*laneCondition{},
 		infraLines:       map[string]string{},
-		completions:      make(chan runCompletion, max(4, len(cfg.Lanes)*2)),
 		laneChanges:      map[string]int{},
 		staleBaseChecked: map[string]bool{},
 		examineWake:      make(chan struct{}, 1),

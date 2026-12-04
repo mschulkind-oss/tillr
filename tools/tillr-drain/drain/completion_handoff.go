@@ -34,33 +34,28 @@ func (l *Loop) planStillActive(p plannedApplication) bool {
 		((d.Action == ActionSettle || d.Action == ActionJudge) && d.RunRequest != nil && (l.active[d.RunRequest.RunID] || l.stageLaunch.HasRun(d.RunRequest.RunID) || l.examiningRuns[d.RunRequest.RunID] || l.gateLand.HasRun(d.RunRequest.RunID)))
 }
 
-func (l *Loop) hasCompletionQueue() bool {
-	return l.completions != nil
-}
-
 func (l *Loop) pendingCompletions() int {
-	return len(l.completions)
+	return l.completions.Len()
 }
 
 func (l *Loop) pushCompletion(c runCompletion) {
-	l.completions <- c
+	l.completions.Push(c)
 }
 
 func (l *Loop) tryRecvCompletion() (runCompletion, bool) {
-	select {
-	case c := <-l.completions:
-		return c, true
-	default:
-		return runCompletion{}, false
-	}
+	return l.completions.TryPop()
 }
 
 func (l *Loop) recvCompletion(ctx context.Context) (runCompletion, bool) {
-	select {
-	case c := <-l.completions:
-		return c, true
-	case <-ctx.Done():
-		return runCompletion{}, false
+	for {
+		if c, ok := l.completions.TryPop(); ok {
+			return c, true
+		}
+		select {
+		case <-l.completions.Wake():
+		case <-ctx.Done():
+			return runCompletion{}, false
+		}
 	}
 }
 
@@ -70,21 +65,22 @@ func (l *Loop) waitCompletion(timeout time.Duration) (runCompletion, bool) {
 	}
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
-	select {
-	case c := <-l.completions:
-		return c, true
-	case <-timer.C:
-		return runCompletion{}, false
+	for {
+		if c, ok := l.completions.TryPop(); ok {
+			return c, true
+		}
+		select {
+		case <-l.completions.Wake():
+		case <-timer.C:
+			return runCompletion{}, false
+		}
 	}
 }
 
-// The pass may stop consuming notifications before shutdown joins examinations.
-// Their durable outcomes belong to the successor; they must not block this loop's exit.
-func (l *Loop) sendCompletion(ctx context.Context, c runCompletion) {
-	select {
-	case l.completions <- c:
-	case <-ctx.Done():
-	}
+// The unbounded queue never blocks a finishing worker, so a completion is always
+// recorded for the pass or its successor; ctx is kept for the callers' signature.
+func (l *Loop) sendCompletion(_ context.Context, c runCompletion) {
+	l.completions.Push(c)
 }
 
 func (l *Loop) drainCompletions(ctx context.Context, result *LoopResult) (string, error) {

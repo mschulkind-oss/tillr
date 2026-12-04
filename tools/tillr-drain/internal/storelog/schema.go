@@ -50,5 +50,8 @@ const BackendOutcomesDDL = ddl.BackendOutcomesDDL
 // RuntimeConfigSchema is the table of operator-configured runtime settings.
 const RuntimeConfigSchema = ddl.RuntimeConfigSchema
 
+// SeatShareEpochsDDL is the table of per-seat share epochs (D-LD7).
+const SeatShareEpochsDDL = ddl.SeatShareEpochsDDL
+
 // ReadyStepHoldsDDL is the current-state projection of ready workflow steps held on a pass.
 const ReadyStepHoldsDDL = ddl.ReadyStepHoldsDDL

@@ -49,6 +49,11 @@ func scratch(t *testing.T, prefix string) string {
 }
 
 func TestMain(m *testing.M) {
+	// The config face reads these; an owner's exported value must not reach its cases.
+	// An empty value is a usage error, so the variables are removed, not blanked.
+	for _, k := range []string{"TILLR_DRAIN_LANES", "TILLR_DRAIN_MAX_AGENTS", "TILLR_DRAIN_POLICY", "TILLR_DRAIN_PROFILE", "TILLR_DRAIN_PROFILES"} {
+		os.Unsetenv(k)
+	}
 	os.Exit(runTests(m))
 }
 

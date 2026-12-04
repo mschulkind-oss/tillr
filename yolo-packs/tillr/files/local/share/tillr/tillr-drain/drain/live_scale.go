@@ -16,11 +16,12 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
+	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-const configChangedKind = "drain.config-changed"
+const configChangedKind = runtimeconfig.ChangedKind
 
 func init() {
 	if err := event.Register(configChangedKind, Utility); err != nil {
@@ -37,32 +38,10 @@ func Scale(ctx context.Context, path string, count int) error {
 	if err != nil {
 		return err
 	}
-	s, err := store.Open(ctx, path, false)
-	if err != nil {
-		return err
-	}
-	defer s.Close()
 	at := time.Now().UTC()
-	return s.WriteTx(ctx, func(tx *store.Tx) error {
-		if _, err := tx.Exec(runtimeConfigSchema); err != nil {
-			return err
-		}
-		var previous *int
-		if err := tx.QueryRow(`SELECT value_json FROM drain_runtime_config WHERE key='ordinary_lanes'`).Scan(&previous); err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		if previous != nil && *previous == count {
-			return nil
-		}
-		if _, err := tx.Exec(`INSERT INTO drain_runtime_config(key,value_json,source,updated_at,updated_by)
-VALUES('ordinary_lanes',?,'operator',?,?) ON CONFLICT(key) DO UPDATE SET
-value_json=excluded.value_json,source=excluded.source,updated_at=excluded.updated_at,updated_by=excluded.updated_by`, count, at.Format(time.RFC3339Nano), operator.Username); err != nil {
-			return err
-		}
-		return appendEffectOn(tx, configChangedKind, "drain-config", "ordinary_lanes", map[string]any{
-			"key": "ordinary_lanes", "previous": previous, "value": count, "source": "operator", "updated_by": operator.Username,
-		}, at)
-	})
+	live, _ := HasLiveLoop(ctx, path, at)
+	_, err = runtimeconfig.Set(ctx, path, runtimeconfig.OrdinaryLanes, count, operator.Username, at, live)
+	return err
 }
 
 // lanes returns the immutable set of currently offered lanes, not the set of all
@@ -174,7 +153,7 @@ value_json=excluded.value_json,source=excluded.source,updated_at=excluded.update
 			}
 			if previous != nil && *previous != count {
 				return appendEffectOn(tx, configChangedKind, "drain-config", "ordinary_lanes", map[string]any{
-					"key": "ordinary_lanes", "previous": previous, "value": count, "source": "operator", "updated_by": operator.Username,
+					"key": "ordinary_lanes", "previous": previous, "value": count, "source": "operator", "updated_by": operator.Username, "loop_present": true,
 				}, at)
 			}
 			return nil
@@ -304,6 +283,7 @@ func SaveSeatProfile(ctx context.Context, path string, sel SeatProfileSelection)
 	}
 	defer s.Close()
 	at := time.Now().UTC()
+	loopPresent, _ := HasLiveLoop(ctx, path, at)
 	var previous *SeatProfileSelection
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		if _, err := tx.Exec(runtimeConfigSchema); err != nil {
@@ -327,13 +307,12 @@ value_json=excluded.value_json,source=excluded.source,updated_at=excluded.update
 			prevEvent = previous
 		}
 		return appendEffectOn(tx, configChangedKind, "drain-config", "seat_profile", map[string]any{
-			"key": "seat_profile", "previous": prevEvent, "value": sel, "source": "operator", "updated_by": operator.Username,
+			"key": "seat_profile", "previous": prevEvent, "value": sel, "source": "operator", "updated_by": operator.Username, "loop_present": loopPresent,
 		}, at)
 	}); err != nil {
 		return nil, false, err
 	}
-	live, _ := HasLiveLoop(ctx, path, at)
-	return previous, live, nil
+	return previous, loopPresent, nil
 }
 
 // HasLiveLoop reports whether an active loop session is currently alive
@@ -442,7 +421,7 @@ value_json=excluded.value_json,source=excluded.source,updated_at=excluded.update
 		}
 		if previous != nil && !previous.Equal(sel) {
 			return appendEffectOn(tx, configChangedKind, "drain-config", "seat_profile", map[string]any{
-				"key": "seat_profile", "previous": previous, "value": sel, "source": "operator", "updated_by": operator.Username,
+				"key": "seat_profile", "previous": previous, "value": sel, "source": "operator", "updated_by": operator.Username, "loop_present": true,
 			}, at)
 		}
 		return nil

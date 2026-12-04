@@ -131,6 +131,10 @@ func init() {
 		panic(err)
 	}
 
+	if err := store.RegisterDDL("drain-seat-share-epochs", ddl.SeatShareEpochsDDL); err != nil {
+		panic(err)
+	}
+
 	if err := store.RegisterDDL("drain-event-indexes", `
 CREATE INDEX IF NOT EXISTS events_call_offered_run ON events(json_extract(payload, '$.run_id')) WHERE kind = 'call.offered' AND json_valid(payload);
 CREATE INDEX IF NOT EXISTS events_drain_started_item ON events(json_extract(payload, '$.decision.item_id')) WHERE kind = 'drain.started' AND json_valid(payload);

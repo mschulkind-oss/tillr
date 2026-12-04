@@ -289,7 +289,7 @@ func (l *Loop) Examine(ctx context.Context, runID string) (LoopResult, error) {
 		return result, err
 	}
 	l.launchExamination(ctx, d, w, at, &PassTiming{TickID: d.PassID, AtMS: at.UnixMilli()}, nil)
-	completion := <-l.completions
+	completion := l.completions.Take()
 	l.examinations.Wait()
 	mergeExamination(&result, completion.result)
 	result.Stop = completion.outcome.stop

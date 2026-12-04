@@ -350,10 +350,7 @@ func (l *Loop) reportStageLaunchError(ctx context.Context, d Decision, err error
 		return
 	}
 	// The pass owns loop failure reporting, including when it is waiting idle.
-	select {
-	case l.completions <- runCompletion{itemID: d.ItemID, step: "start", outcome: laneOutcome{err: fmt.Errorf("start %s: %w", d.ItemID, err)}}:
-	case <-ctx.Done():
-	}
+	l.completions.Push(runCompletion{itemID: d.ItemID, step: "start", outcome: laneOutcome{err: fmt.Errorf("start %s: %w", d.ItemID, err)}})
 }
 
 // noteLaneWrite invalidates sibling observations of an authorized lane writer.

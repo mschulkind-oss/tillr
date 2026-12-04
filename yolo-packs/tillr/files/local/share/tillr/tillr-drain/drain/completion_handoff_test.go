@@ -10,8 +10,13 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-func (l *Loop) resetCompletions(capacity int) {
-	l.completions = make(chan runCompletion, capacity)
+// resetCompletions empties the queue; the queue is unbounded, so capacity is moot.
+func (l *Loop) resetCompletions(_ int) {
+	for {
+		if _, ok := l.completions.TryPop(); !ok {
+			return
+		}
+	}
 }
 
 func receiveHandoffCompletion(t *testing.T, l *Loop) runCompletion {
@@ -161,13 +166,6 @@ func TestPendingRestartDoesNotBlockPassesDuringMechanicalWork(t *testing.T) {
 
 func TestCompletionQueueHelpers(t *testing.T) {
 	l := &Loop{}
-	if l.hasCompletionQueue() {
-		t.Fatal("zero Loop reported hasCompletionQueue=true")
-	}
-	l.resetCompletions(4)
-	if !l.hasCompletionQueue() {
-		t.Fatal("resetCompletions did not initialize completion queue")
-	}
 	if got := l.pendingCompletions(); got != 0 {
 		t.Fatalf("pendingCompletions = %d, want 0", got)
 	}

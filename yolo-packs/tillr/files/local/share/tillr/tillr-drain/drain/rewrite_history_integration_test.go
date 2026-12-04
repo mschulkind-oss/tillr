@@ -329,18 +329,16 @@ func TestRewriteHistory20261125FiveCandidatesAndConflict(t *testing.T) {
 
 	drainDone := make(chan struct{})
 	defer close(drainDone)
-	if l.hasCompletionQueue() {
-		go func() {
-			for {
-				select {
-				case <-drainDone:
-					return
-				default:
-					l.waitCompletion(10 * time.Millisecond)
-				}
+	go func() {
+		for {
+			select {
+			case <-drainDone:
+				return
+			default:
+				l.waitCompletion(10 * time.Millisecond)
 			}
-		}()
-	}
+		}
+	}()
 
 	// Run loop pass: launches examination for all 5 carried candidates ->
 	// Gate -> Trunk.Squash with 0 worker runs; once lanes free, next plan dispatches only item-conflict.

@@ -27,6 +27,7 @@ ExitCode
 Externalf
 FileSplit
 GreenRef
+HasLiveLoop
 HasUnpublishedCommits
 Incompatiblef
 Internalf

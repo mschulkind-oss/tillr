@@ -256,6 +256,16 @@ const RuntimeConfigSchema = `CREATE TABLE IF NOT EXISTS drain_runtime_config (
   updated_by TEXT NOT NULL
 )`
 
+// SeatShareEpochsDDL records, per seat, the point from which its normalized share map
+// counts (D-LD7): deficits run only over dispatches at or after since_seq, so a share
+// change takes effect from the change while dispatch history stays intact.
+const SeatShareEpochsDDL = `CREATE TABLE IF NOT EXISTS seat_share_epochs (
+  seat       TEXT PRIMARY KEY,
+  since_seq  INTEGER NOT NULL,
+  shares_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+)`
+
 const ReadyStepHoldsDDL = `
 CREATE TABLE IF NOT EXISTS ready_step_holds (
   item_id              TEXT PRIMARY KEY,

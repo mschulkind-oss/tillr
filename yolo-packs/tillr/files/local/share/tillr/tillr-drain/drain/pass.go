@@ -4280,7 +4280,7 @@ plans:
 			return l.waitForTrigger(ctx, leases, at, result)
 		}
 	}
-	if stale || len(l.completions) > 0 {
+	if stale || l.completions.Len() > 0 {
 		return "", nil
 	}
 	if err := l.timePassPhase("check_stop_requested", func() error { return l.checkStopRequested(ctx) }); err != nil {
