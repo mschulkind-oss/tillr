@@ -39,6 +39,9 @@ const (
 	VerdictRecordKind = "item.verdict"
 	// GrantRecordKind registers historical grant events for reading only.
 	GrantRecordKind = "item.grant"
+	// DepKind is the event appended when an actor links waiters to a blocker
+	// (`tillr item dep --add --by <actor>`); it carries added_by.
+	DepKind = "item.dep"
 	// DependencyNoticeKind is the event appended when a substantive change to a
 	// whole-document dependency is recorded in document_change_notices.
 	DependencyNoticeKind = "item.dependency-notice"
@@ -121,7 +124,7 @@ func init() {
 	for _, kind := range []string{
 		AddKind, UpdateKind, DecisionRecordKind, DecisionRevokeKind, MailSendKind, MailAckKind,
 		VerdictRecordKind, GrantRecordKind, VerdictsWithdrawnKind, DependencyNoticeKind,
-		CriterionSupersededKind,
+		CriterionSupersededKind, DepKind,
 	} {
 		if err := event.Register(kind, "item"); err != nil {
 			panic(err)

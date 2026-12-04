@@ -314,6 +314,7 @@ func depFace(args []string) (record.Envelope, int) {
 		remove = append(remove, v)
 		return nil
 	})
+	by := fs.String("by", "", "actor linking the waiters (e.g. mechanic); with --add records added_by on an item.dep event")
 	now := fs.String("now", "", "the injected clock, RFC 3339 (default: wall clock)")
 	if err := parseFlags(fs, args); err != nil {
 		return record.Envelope{}, fail(err)
@@ -330,7 +331,7 @@ func depFace(args []string) (record.Envelope, int) {
 		at = parsed.UTC()
 	}
 	env, code := writeStore(*path, at, func(ctx context.Context, tx *store.Tx) (record.Envelope, error) {
-		return item.SetDeps(ctx, tx, *id, add, remove, at)
+		return item.SetDepsBy(ctx, tx, *id, add, remove, *by, at)
 	})
 	if code == record.ExitOK && env.Kind != "" {
 		var p struct {

@@ -273,6 +273,7 @@
         "item.conflict",
         "item.criterion-superseded",
         "item.deferred-released",
+        "item.dep",
         "item.dependency-notice",
         "item.edited",
         "item.filing-read",

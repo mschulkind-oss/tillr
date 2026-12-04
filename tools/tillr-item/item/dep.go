@@ -20,6 +20,12 @@ import (
 // and removed when named in remove or promoted to blocked_by when named in add.
 // Unchanged dependencies append no event.
 func SetDeps(ctx context.Context, tx *store.Tx, itemID string, add, remove []string, at time.Time) (record.Envelope, error) {
+	return SetDepsBy(ctx, tx, itemID, add, remove, "", at)
+}
+
+// SetDepsBy is SetDeps that, when by is set and a blocked_by edge is newly added, also
+// appends an item.dep event recording added_by.
+func SetDepsBy(ctx context.Context, tx *store.Tx, itemID string, add, remove []string, by string, at time.Time) (record.Envelope, error) {
 	if itemID == "" {
 		return record.Envelope{}, Usagef("an item dep write needs an item_id")
 	}
@@ -126,6 +132,25 @@ func SetDeps(ctx context.Context, tx *store.Tx, itemID string, add, remove []str
 		return record.Envelope{}, Internalf("recording the event sequence: %v", err)
 	}
 	payload.EventSeq = seq
+	if by = strings.TrimSpace(by); by != "" && addedBlockedBy {
+		var added []string
+		for _, dep := range nextBlockedBy {
+			if !prevBlockedSet[dep] {
+				added = append(added, dep)
+			}
+		}
+		depBody, err := json.Marshal(struct {
+			ItemID  string   `json:"item_id"`
+			Added   []string `json:"added"`
+			AddedBy string   `json:"added_by"`
+		}{itemID, added, by})
+		if err != nil {
+			return record.Envelope{}, Internalf("encoding the dep event: %v", err)
+		}
+		if _, err := tx.Append(event.Event{Kind: DepKind, ObjectType: "item", ObjectID: &payload.ItemID, Payload: depBody, At: at}); err != nil {
+			return record.Envelope{}, Internalf("appending the dep event: %v", err)
+		}
+	}
 	if addedBlockedBy {
 		warning, err := depInFlightWarning(tx.Reader(), itemID)
 		if err != nil {

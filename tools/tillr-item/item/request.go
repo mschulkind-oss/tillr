@@ -58,16 +58,18 @@ type RequestFiling struct {
 	IntakeSource string
 	// SeatExplicit is true when the filer named the seat (--seat) rather than taking
 	// the build default.
-	SeatExplicit    bool
-	Workflow        string
-	Paths           []string
-	DenyList        DenyList
-	Checklists      []Checklist
-	Criteria        []string
-	BlockedBy       []string
-	Alerts          []string
-	FiledBy         string
-	DedupKey        string
+	SeatExplicit bool
+	Workflow     string
+	Paths        []string
+	DenyList     DenyList
+	Checklists   []Checklist
+	Criteria     []string
+	BlockedBy    []string
+	Alerts       []string
+	FiledBy      string
+	DedupKey     string
+	// MechanicRunID names the mechanic run a --filed-by mechanic filing counts against.
+	MechanicRunID   string
 	InitialState    string
 	Ordinary        bool
 	Exclusive       bool
@@ -400,8 +402,27 @@ func FileRequest(ctx context.Context, tx *store.Tx, f RequestFiling) (record.Env
 	if id == "" {
 		return record.Envelope{}, Internalf("no unique request id for hash %s", hash)
 	}
+	if f.FiledBy == MechanicFiler {
+		if f.MechanicRunID == "" {
+			return record.Envelope{}, Usagef("--filed-by mechanic needs --mechanic-run-id <run-id> (or TILLR_RUN_ID)")
+		}
+		var filed int
+		if err := r.QueryRow(`SELECT count(*) FROM request_words WHERE filed_by = ? AND mechanic_run_id = ?`, MechanicFiler, f.MechanicRunID).Scan(&filed); err != nil {
+			return record.Envelope{}, Internalf("counting mechanic filings for run %q: %v", f.MechanicRunID, err)
+		}
+		if filed >= MechanicFilingCap {
+			return record.Envelope{}, Usagef("mechanic run %q already filed %d new items, the per-run cap; join an open item with --dedup-key or stop", f.MechanicRunID, filed)
+		}
+	}
 	return insertRequest(ctx, tx, f, id, hash, input)
 }
+
+// MechanicFiler is the --filed-by actor of the mechanic seat.
+const MechanicFiler = "mechanic"
+
+// MechanicFilingCap is the most new items one mechanic run may file. A filing that joins
+// an open item by dedup_key creates nothing and does not count.
+const MechanicFilingCap = 8
 
 type expandedRequestCriterion struct {
 	Text            string
@@ -512,7 +533,7 @@ func insertRequest(ctx context.Context, tx *store.Tx, f RequestFiling, id, hash,
 	if intakeSource == "" {
 		intakeSource = IntakeSourceRequest
 	}
-	if _, err := ApplyWithReceipt(ctx, tx, env, MoveReceipt{FiledBy: f.FiledBy, By: f.By, IntakeSource: intakeSource}); err != nil {
+	if _, err := ApplyWithReceipt(ctx, tx, env, MoveReceipt{FiledBy: f.FiledBy, DedupKey: f.DedupKey, By: f.By, IntakeSource: intakeSource}); err != nil {
 		return record.Envelope{}, err
 	}
 	for i, ec := range expanded {
@@ -526,7 +547,7 @@ func insertRequest(ctx context.Context, tx *store.Tx, f RequestFiling, id, hash,
 			return record.Envelope{}, Internalf("saving checklist provenance for %s %s: %v", id, criteria[i].CriterionID, err)
 		}
 	}
-	if _, err := tx.Exec(`INSERT INTO request_words(item_id, words_hash, words, input_hash, filed_by, dedup_key, seat_explicit) VALUES(?,?,?,?,?,?,?)`, id, hash, f.Words, input, f.FiledBy, f.DedupKey, f.SeatExplicit); err != nil {
+	if _, err := tx.Exec(`INSERT INTO request_words(item_id, words_hash, words, input_hash, filed_by, dedup_key, seat_explicit, mechanic_run_id) VALUES(?,?,?,?,?,?,?,?)`, id, hash, f.Words, input, f.FiledBy, f.DedupKey, f.SeatExplicit, f.MechanicRunID); err != nil {
 		return record.Envelope{}, Internalf("saving the request's words: %v", err)
 	}
 	placed, err := Place(ctx, tx, id, f.Destination, f.At, f.By, f.Via)

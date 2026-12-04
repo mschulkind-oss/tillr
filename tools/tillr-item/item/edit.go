@@ -118,6 +118,7 @@ func ensureRequestWordsNonUnique(ctx context.Context, tx *store.Tx) error {
   input_hash TEXT NOT NULL,
   filed_by TEXT NOT NULL DEFAULT '',
   dedup_key TEXT NOT NULL DEFAULT '',
+  mechanic_run_id TEXT NOT NULL DEFAULT '',
   seat_explicit INTEGER NOT NULL DEFAULT 0
 )`); err != nil {
 			return Internalf("creating migrated request_words: %v", err)

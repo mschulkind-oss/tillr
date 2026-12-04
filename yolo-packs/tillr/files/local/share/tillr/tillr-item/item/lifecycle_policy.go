@@ -22,6 +22,8 @@ type MoveReceipt struct {
 	// FiledBy names who filed an item the move creates. Empty leaves any `filed_by`
 	// field of the record itself.
 	FiledBy string
+	// DedupKey is the idempotence key a created item records on its item.add event.
+	DedupKey string
 	// IntakeSource names the door that created an item when the record itself omits
 	// intake_source. Ignored on updates to existing items.
 	IntakeSource string

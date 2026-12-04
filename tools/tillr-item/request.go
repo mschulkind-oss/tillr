@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -16,6 +17,13 @@ import (
 
 // requestFace files one request: the words on standard input become an item that runs an
 // existing workflow with no document block.
+func runIDOrEnv(v string) string {
+	if v = strings.TrimSpace(v); v != "" {
+		return v
+	}
+	return strings.TrimSpace(os.Getenv("TILLR_RUN_ID"))
+}
+
 func requestFace(args []string) (record.Envelope, int) {
 	fs := newFlagSet("request")
 	path := fs.String("store", "", "the store to write")
@@ -51,6 +59,7 @@ func requestFace(args []string) (record.Envelope, int) {
 	by := fs.String("by", "owner", "actor filing the request")
 	filedBy := fs.String("filed-by", "", "provenance actor filing the request (e.g. tillr-triage); defaults to --by")
 	dedupKey := fs.String("dedup-key", "", "idempotence key (<rule_id>:<cause_key>) to deduplicate open requests for one cause")
+	mechanicRunID := fs.String("mechanic-run-id", "", "mechanic run counted against the per-run cap of 8 new items with --filed-by mechanic (default: TILLR_RUN_ID)")
 	via := fs.String("via", "cli", "face filing the request")
 	due := fs.String("due", "", "due instant (RFC 3339 / ISO-8601 or relative +duration such as +7d)")
 	every := fs.String("every", "", "recurrence interval (e.g. 7d, 36h)")
@@ -125,7 +134,7 @@ func requestFace(args []string) (record.Envelope, int) {
 	if err != nil {
 		return rejectionOrFailure(err, at)
 	}
-	filing := item.RequestFiling{Words: words, Title: *title, Seat: *seat, SeatExplicit: *seat != "", Paths: paths, DenyList: denyList, Checklists: loadedChecklists, Criteria: criteria, BlockedBy: blockedBy, Alerts: alerts, FiledBy: *filedBy, DedupKey: *dedupKey, Ordinary: *ordinary, Exclusive: *exclusive, DueAt: dueAt, RecurIntervalMs: recurMs, Destination: dest, At: at, By: actor, Via: *via}
+	filing := item.RequestFiling{Words: words, Title: *title, Seat: *seat, SeatExplicit: *seat != "", Paths: paths, DenyList: denyList, Checklists: loadedChecklists, Criteria: criteria, BlockedBy: blockedBy, Alerts: alerts, FiledBy: *filedBy, DedupKey: *dedupKey, MechanicRunID: runIDOrEnv(*mechanicRunID), Ordinary: *ordinary, Exclusive: *exclusive, DueAt: dueAt, RecurIntervalMs: recurMs, Destination: dest, At: at, By: actor, Via: *via}
 	if filing.Seat == "" {
 		filing.Seat = "build"
 	}

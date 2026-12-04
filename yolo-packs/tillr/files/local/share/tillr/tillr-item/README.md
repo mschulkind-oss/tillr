@@ -107,6 +107,12 @@ the `warning` field on the returned `item.record` payload, and prints one warnin
 naming which of the two is true, the run id, and that the candidate will not be gated or
 landed until the blocker finishes. Run `tillr-item dep --help` for all flags.
 
+`--by <actor>` names who linked the waiters. With `--add` it also appends an `item.dep` event
+(`item_id`, `added`, `added_by`) when a `blocked_by` edge is newly added, so a repair filed by
+the mechanic carries `added_by: "mechanic"` and the blocker is promoted ahead of its waiters
+([`operator-decisions-inside-tillr.md` §5.6](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/operator-decisions-inside-tillr.md#56-a-blocking-defect-moved-to-the-front)).
+Without `--by`, only the usual `item.update` is written.
+
 ## Saving an idea
 
 `idea` reads the owner's words from standard input and accepts the same destinations
@@ -213,6 +219,8 @@ printf '%s\n' 'Add two rows to yolo-packs/copilot-models/pack.toml: ...' |
 ```
 
 The flags are `--title`, `--path`, `--seat`, `--criterion`, `--blocked-by`, `--ordinary`, `--exclusive`, `--to`, `--before` and `--after`; run `tillr-item request --help` for their details. `--title` is required; `--path` is checked against `config/tillr/deny-list.json` (`denied-path`) and then ignored with a notice, because an item carries no list of allowed paths. `--seat` is an optional override: omitting it files a `build` request and records `seat_explicit` as false, and naming a seat records it as true. There is no `--workflow` flag: `build`, `design`, and any other seat run the built-in `single-worker@v1` (one run on the item's seat). `--criterion` (repeatable, at most four) adds criteria after the fixed four. `--blocked-by` (repeatable) names an existing item this request waits on and stores the dependency when the item is filed so it never looks ready. `--ordinary` files the request for the ordinary lanes only; by default a filed request is marked `express` when the item is written so it is eligible for the express lanes. `--exclusive` marks the item `exclusive` (and ordinary) so the drain starts its nodes only when no other ordinary agent, candidate gate, base replay or trunk proof is running and starts nothing else until it ends. `--to`, `--before` and `--after` place the item in the queue order (last by default).
+
+`--filed-by <actor>` records who filed the item on its `item.add` event, and `--dedup-key <rule_id>:<cause_key>` records the key there too. A filing whose key matches an open or in-flight item joins that item, answers it with `deduplicated: true` and creates nothing. `--filed-by mechanic` also needs `--mechanic-run-id <run-id>` (default: `TILLR_RUN_ID`) and may create at most `8` new items per run; the ninth exits `2`. Joining an existing item does not count against the cap.
 
 The face reads `config/tillr/deny-list.json` and the workflow file before the store's write transaction opens, so the
 transaction does no I/O but the store's own. It writes the item (with `express` set unless
