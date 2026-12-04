@@ -173,7 +173,7 @@ func EndNonTerminalRunRow(ctx context.Context, tx *store.Tx, runID, reason strin
 	if hasPauses, err := TableExists(tx.Reader(), "quota_pauses"); err != nil {
 		return err
 	} else if hasPauses {
-		if _, err := tx.Exec(`DELETE FROM quota_pauses WHERE run_id = ?`, runID); err != nil {
+		if err := run.DeleteQuotaPauseForRun(tx, runID); err != nil {
 			return err
 		}
 	}
@@ -209,7 +209,7 @@ func AwaitBuildReader(ctx context.Context, storePath, id string, now func() time
 					if hasReadOnly, err := TableExists(tx.Reader(), "read_only_runs"); err != nil {
 						return err
 					} else if hasReadOnly {
-						if _, err := tx.Exec(`UPDATE read_only_runs SET settled=1 WHERE run_id=?`, id); err != nil {
+						if err := run.SettleReadOnlyRun(tx, id); err != nil {
 							return err
 						}
 					}

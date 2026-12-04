@@ -1279,8 +1279,7 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 				return err
 			}
 		} else {
-			if _, err := tx.Exec(`UPDATE runs SET state=?, end_cause=?, finished_at=? WHERE run_id=? AND state=?`,
-				run.StateTimedOut, run.EndLeaseReclaimed, at.UTC().UnixMilli(), id, run.StateRunning); err != nil {
+			if err := run.TimeOutLeaseReclaimedRun(tx, id, at); err != nil {
 				return err
 			}
 		}
@@ -1381,8 +1380,7 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 					return aErr
 				}
 			} else {
-				if _, uErr := tx.Exec(`UPDATE runs SET state=?, end_cause=?, finished_at=? WHERE run_id=? AND state=?`,
-					run.StateTimedOut, run.EndLeaseReclaimed, at.UTC().UnixMilli(), cand.RunID, run.StateRunning); uErr != nil {
+				if uErr := run.TimeOutLeaseReclaimedRun(tx, cand.RunID, at); uErr != nil {
 					return uErr
 				}
 			}

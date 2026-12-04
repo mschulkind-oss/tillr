@@ -151,7 +151,7 @@ func SettleFixerRunRow(ctx context.Context, tx *store.Tx, runID string, at time.
 	if hasPauses, err := runhistory.TableExists(tx.Reader(), "quota_pauses"); err != nil {
 		return err
 	} else if hasPauses {
-		if _, err := tx.Exec(`DELETE FROM quota_pauses WHERE run_id = ?`, runID); err != nil {
+		if err := run.DeleteQuotaPauseForRun(tx, runID); err != nil {
 			return err
 		}
 	}

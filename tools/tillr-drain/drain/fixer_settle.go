@@ -100,7 +100,7 @@ func (l *Loop) settleResolvedFixerRuns(ctx context.Context) error {
 		}
 		for _, fixerID := range fixers {
 			if hasReadOnly {
-				if _, err := tx.Exec(`UPDATE read_only_runs SET settled=1 WHERE item_id=? AND settled=0`, fixerID); err != nil {
+				if err := run.SettleReadOnlyRunsForItem(tx, fixerID); err != nil {
 					return err
 				}
 			}
@@ -110,7 +110,7 @@ func (l *Loop) settleResolvedFixerRuns(ctx context.Context) error {
 				}
 			}
 			if hasPauses {
-				if _, err := tx.Exec(`DELETE FROM quota_pauses WHERE item_id=?`, fixerID); err != nil {
+				if err := run.DeleteQuotaPausesForItem(tx, fixerID); err != nil {
 					return err
 				}
 			}

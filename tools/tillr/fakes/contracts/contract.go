@@ -167,6 +167,11 @@ func requireAll(where string, obj object, rules ...keyRule) error {
 // keyed by slash-separated path relative to that directory.
 type SharedFixtures map[string][]byte
 
+// providesKinds are the entry kinds a provides manifest may hold: the example and name
+// entries the adapters read, and the package, table and write-function entries the drain
+// links (docs/design/tillr-utility-contracts-plan.md, task t13).
+var providesKinds = map[string]bool{"record": true, "name-list": true, "name-set": true, "package": true, "table": true, "write-functions": true}
+
 // ValidateSharedFixtures checks the shared contract fixtures the drain and the
 // run adapters both read: every "provides" entry names a file that exists,
 // every run-report example carries the header keys in the listed order, every
@@ -186,7 +191,7 @@ func ValidateSharedFixtures(fx SharedFixtures) error {
 	}
 	for _, l := range dataLines(provides) {
 		f := strings.Fields(l)
-		if len(f) != 3 || (f[0] != "record" && f[0] != "name-list" && f[0] != "name-set") {
+		if len(f) != 3 || !providesKinds[f[0]] {
 			return fmt.Errorf("provides: malformed entry %q", l)
 		}
 		if _, ok := fx[f[2]]; !ok {

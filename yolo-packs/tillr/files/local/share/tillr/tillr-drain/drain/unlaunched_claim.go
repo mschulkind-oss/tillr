@@ -108,10 +108,10 @@ func retractClaim(tx *store.Tx, d Decision, at time.Time, markExamined bool) err
 		// on a lane this transaction releases, the rule run.freeLane keeps for a
 		// released group: an unsettled member reads back as a live run beside
 		// whatever claims the lane next.
-		if _, err := tx.Exec(`DELETE FROM read_only_runs WHERE run_id=? AND NOT EXISTS(SELECT 1 FROM runs WHERE run_id=?)`, id, id); err != nil {
+		if err := run.DeleteUnstartedReadOnlyRun(tx, id); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE read_only_runs SET settled=1 WHERE run_id=?`, id); err != nil {
+		if err := run.SettleReadOnlyRun(tx, id); err != nil {
 			return err
 		}
 		// startNode marked the node running; a node with no run behind it is no node.

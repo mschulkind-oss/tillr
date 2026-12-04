@@ -178,6 +178,13 @@ record obstacle-fields obstacle/fields.txt
 name-set ending-capability places/ending-capability.txt
 name-set pause-kind places/pause-kind.txt
 record exit-codes exit-codes.txt
+package run readers/run.txt
+package extract readers/extract.txt
+table runs tables/runs.txt
+table lanes tables/lanes.txt
+table read_only_runs tables/read_only_runs.txt
+table quota_pauses tables/quota_pauses.txt
+write-functions run-table-writes writes/table-writes.txt
 `)
 	checkContractFile(t, "expects", "# tillr-run contract: expects\n# tillr-run reads no other utility through this contract yet.\n")
 }

@@ -222,7 +222,7 @@ func endItemUnfinishedRunsInTx(ctx context.Context, tx *store.Tx, itemID, keepEx
 		_ = r.QueryRow(`SELECT group_id FROM read_only_runs WHERE run_id=?`, keepExaminingRunID).Scan(&keepGroupID)
 	}
 	if hasReadOnly {
-		if _, err := tx.Exec(`UPDATE read_only_runs SET settled=1 WHERE item_id=? AND settled=0`, itemID); err != nil {
+		if err := run.SettleReadOnlyRunsForItem(tx, itemID); err != nil {
 			return err
 		}
 	}
@@ -240,7 +240,7 @@ func endItemUnfinishedRunsInTx(ctx context.Context, tx *store.Tx, itemID, keepEx
 		return err
 	}
 	if hasPauses {
-		if _, err := tx.Exec(`DELETE FROM quota_pauses WHERE item_id=?`, itemID); err != nil {
+		if err := run.DeleteQuotaPausesForItem(tx, itemID); err != nil {
 			return err
 		}
 	}
@@ -360,7 +360,7 @@ func supersedeItemUnfinishedRunsInTxAt(ctx context.Context, tx *store.Tx, itemID
 		}
 		roRows.Close()
 		for _, id := range settleIDs {
-			if _, err := tx.Exec(`UPDATE read_only_runs SET settled=1 WHERE run_id=?`, id); err != nil {
+			if err := run.SettleReadOnlyRun(tx, id); err != nil {
 				return err
 			}
 		}
@@ -391,7 +391,7 @@ func supersedeItemUnfinishedRunsInTxAt(ctx context.Context, tx *store.Tx, itemID
 		}
 		pRows.Close()
 		for _, id := range pauseIDs {
-			if _, err := tx.Exec(`DELETE FROM quota_pauses WHERE run_id=?`, id); err != nil {
+			if err := run.DeleteQuotaPauseForRun(tx, id); err != nil {
 				return err
 			}
 		}
@@ -931,7 +931,7 @@ func (l *Loop) repairStaleRunRecords(ctx context.Context) error {
 			return nil
 		}
 		for _, id := range p.settleReadOnly {
-			if _, err := tx.Exec(`UPDATE read_only_runs SET settled=1 WHERE run_id=?`, id); err != nil {
+			if err := run.SettleReadOnlyRun(tx, id); err != nil {
 				return err
 			}
 			summary.SettledReadOnly = append(summary.SettledReadOnly, id)
@@ -968,7 +968,7 @@ func (l *Loop) repairStaleRunRecords(ctx context.Context) error {
 			summary.EndedRuns = append(summary.EndedRuns, er.runID)
 		}
 		for _, id := range p.clearPauses {
-			if _, err := tx.Exec(`DELETE FROM quota_pauses WHERE run_id=?`, id); err != nil {
+			if err := run.DeleteQuotaPauseForRun(tx, id); err != nil {
 				return err
 			}
 			summary.ClearedPauses = append(summary.ClearedPauses, id)

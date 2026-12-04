@@ -5140,7 +5140,7 @@ func (l *Loop) cancelStaleEditedRuns(ctx context.Context) error {
 		}
 		for _, st := range stale {
 			if hasReadOnly {
-				if _, err := tx.Exec(`UPDATE read_only_runs SET settled=1 WHERE run_id=? AND settled=0`, st.RunID); err != nil {
+				if err := run.SettleReadOnlyRun(tx, st.RunID); err != nil {
 					return err
 				}
 			}
@@ -5150,7 +5150,7 @@ func (l *Loop) cancelStaleEditedRuns(ctx context.Context) error {
 				}
 			}
 			if hasPauses {
-				if _, err := tx.Exec(`DELETE FROM quota_pauses WHERE item_id=?`, st.ItemID); err != nil {
+				if err := run.DeleteQuotaPausesForItem(tx, st.ItemID); err != nil {
 					return err
 				}
 			}

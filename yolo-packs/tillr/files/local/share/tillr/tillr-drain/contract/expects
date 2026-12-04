@@ -1,9 +1,11 @@
 # tillr-drain contract: expects (P1)
 # What tillr-drain reads from and writes through other utilities. Slice 7 lists tillr-item;
-# the reads of tillr-run, tillr-land, tillr-gate and tillr-loop are listed by slices 6, 8, 9 and 11
+# the reads of tillr-land, tillr-gate and tillr-loop are listed by slices 8, 9 and 11
 # of docs/design/tillr-utility-contracts.md, section 11.
 #
 # package tillr-item <pkg>   a library package linked from tillr-item
+# package/table tillr-run <name>   the run package and the runner tables the drain reads; it changes
+#                            them only through write-functions tillr-run run-table-writes
 # face tillr-item <face>     a face whose flags and exit codes are pinned by tillr-item/contract/faces
 # table tillr-item <name>    a plain row the drain reads with its own SQL; item writes and derived
 #                            reads go through the listed tillr-item/item functions instead
@@ -28,3 +30,10 @@ table tillr-item split_calls
 table tillr-item decisions
 table tillr-item holds
 table tillr-item idea_intake
+package tillr-run run
+package tillr-run extract
+table tillr-run runs
+table tillr-run lanes
+table tillr-run read_only_runs
+table tillr-run quota_pauses
+write-functions tillr-run run-table-writes

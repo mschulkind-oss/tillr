@@ -55,15 +55,11 @@ func RecordQuotaPeerPause(tx *store.Tx, runID, itemID, laneID, backend string, p
 	if live != 1 {
 		return nil
 	}
-	inserted, err := tx.Exec(`INSERT INTO quota_pauses(run_id,item_id,lane_id,backend,state,paused_at) VALUES(?,?,?,?,'requested',?) ON CONFLICT(run_id) DO NOTHING`, runID, itemID, laneID, backend, now.UnixMilli())
+	new, err := run.RequestQuotaPause(tx, runID, itemID, laneID, backend, now)
 	if err != nil {
 		return err
 	}
-	n, err := inserted.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n == 0 {
+	if !new {
 		return nil
 	}
 	return runhistory.AppendEffect(tx, run.PauseRequestKind, runID, map[string]int64{"timeout_ms": pauseTimeout * 1000}, now)
@@ -76,8 +72,7 @@ func HoldQuotaRun(ctx context.Context, storePath, runID, itemID, laneID, backend
 	}
 	defer s.Close()
 	return s.WriteTx(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO quota_pauses(run_id,item_id,lane_id,backend,state,paused_at) VALUES(?,?,?,?,'waiting',?) ON CONFLICT(run_id) DO UPDATE SET state='waiting'`, runID, itemID, laneID, backend, now.UnixMilli())
-		return err
+		return run.HoldQuotaPause(tx, runID, itemID, laneID, backend, now)
 	})
 }
 
@@ -87,5 +82,5 @@ func ClearQuotaPause(ctx context.Context, storePath, id string) error {
 		return err
 	}
 	defer s.Close()
-	return s.WriteTx(ctx, func(tx *store.Tx) error { _, err := tx.Exec(`DELETE FROM quota_pauses WHERE run_id=?`, id); return err })
+	return s.WriteTx(ctx, func(tx *store.Tx) error { return run.DeleteQuotaPauseForRun(tx, id) })
 }
