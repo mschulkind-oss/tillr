@@ -119,7 +119,9 @@ sys.exit(1 if mode in ('fail','report-fail') else 2 if mode=='fault' else 0)
 }
 
 func TestCommandWorkflowOutcomesAndPreservation(t *testing.T) {
-	for _, mode := range []string{"pass", "report-pass", "report-blocked-pass", "fail", "report-fail", "fault", "missing", "wall", "write", "dirty", "escape-commit"} {
+	// An exit-2 "fault" mode is not repeated here: the unopted exit-77 case below asserts the
+	// same command-fault hold, and "missing" and "wall" cover the two other fault causes.
+	for _, mode := range []string{"pass", "report-pass", "report-blocked-pass", "fail", "report-fail", "missing", "wall", "write", "dirty", "escape-commit"} {
 		t.Run(mode, func(t *testing.T) {
 			access := "read_only"
 			if mode == "write" || mode == "dirty" {
@@ -160,7 +162,7 @@ func TestCommandWorkflowOutcomesAndPreservation(t *testing.T) {
 					t.Fatal("failed command gated or moved trunk")
 				}
 				want := "node-failed: check"
-				if mode == "fault" || mode == "missing" || mode == "wall" {
+				if mode == "missing" || mode == "wall" {
 					want = ReasonCommandFault
 				}
 				if mode == "dirty" || mode == "escape-commit" {
