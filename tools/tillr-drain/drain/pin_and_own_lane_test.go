@@ -268,6 +268,7 @@ func TestContinuingWorkflowNodeStartsAfterTrunkMovesAndFromPin(t *testing.T) {
 }
 
 func TestPinLaneDoesNotCrossRepositoryBoundaries(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := scratchUnderDurable(t)
 	runGit(t, root, "init", "-q", "-b", "main")

@@ -128,6 +128,7 @@ func TestRefSweepRetainsItemPinRef(t *testing.T) {
 }
 
 func TestRunBoundaryExcusesItemPinMove(t *testing.T) {
+	t.Parallel()
 	own := Worktree{Path: "/lanes/own", Head: "base"}
 	longRef := itemPinRef("item/" + strings.Repeat("z", maxRefComponent))
 	before := &Boundary{

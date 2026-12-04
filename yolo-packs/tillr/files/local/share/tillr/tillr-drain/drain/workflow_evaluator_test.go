@@ -533,6 +533,7 @@ func TestWorkflowEvaluatorRefusalReplayAfterClockAdvance(t *testing.T) {
 }
 
 func TestWorkflowEvaluatorSingleVerdictReader(t *testing.T) {
+	t.Parallel()
 	paths, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
@@ -665,6 +666,7 @@ func TestSettleAfterEndingCallFailureWithoutErrNoRows(t *testing.T) {
 // snapshot looks for a worker session in the evaluator's own run directory and
 // holds candidate-record-incomplete.
 func TestJudgeWriterRunKeepsCandidateWritersWhenReceiptHasNone(t *testing.T) {
+	t.Parallel()
 	c := Candidate{
 		RunID:   "run-n3",
 		Writers: []JudgeWriter{{NodeID: "work", RunID: "run-n2"}},

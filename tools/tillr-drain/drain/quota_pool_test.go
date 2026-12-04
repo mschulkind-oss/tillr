@@ -305,6 +305,7 @@ func TestNewLoopRejectsConflictingQuotaGroupsAcrossProfiles(t *testing.T) {
 }
 
 func TestProfileStatusSuffixIncludesActiveAndFallbackReset(t *testing.T) {
+	t.Parallel()
 	resetAt := time.Date(2026, 11, 27, 20, 30, 0, 0, time.UTC)
 	l := &Loop{
 		policyState: PolicyState{

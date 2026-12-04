@@ -44,6 +44,7 @@ if args == ['describe']:
 func fmtPython(s string) string { raw, _ := json.Marshal(s); return string(raw) }
 
 func TestDefinitionHookArgumentsAndPreflight(t *testing.T) {
+	t.Parallel()
 	names := []string{"gate", "land", "verdict", "replay", "rolling", "fixer-gate", "complete-item", "after-completion", "detail"}
 	hooks, log := hookStub(t, names, "")
 	root := filepath.Dir(log)
@@ -135,6 +136,7 @@ func TestDefinitionHooksRefuseMissingHookAndFlag(t *testing.T) {
 }
 
 func TestDefinitionHooksExplicitAndAbsentSteps(t *testing.T) {
+	t.Parallel()
 	hooks, _ := hookStub(t, []string{"gate"}, "")
 	steps := &ProcessSteps{GateProgram: "explicit", ReplayProgram: DefaultReplayProgram, RollingProgram: DefaultRollingProgram, FixerGateProgram: DefaultFixerGateProgram}
 	steps.ConfigureHooks(hooks, map[string]bool{"gate": true, "verdict": true})
@@ -147,6 +149,7 @@ func TestDefinitionHooksExplicitAndAbsentSteps(t *testing.T) {
 }
 
 func TestDefinitionHookAtStandardAdapterPathIsNotReplaced(t *testing.T) {
+	t.Parallel()
 	hooks, log := hookStub(t, []string{"gate"}, "")
 	root := filepath.Dir(log)
 	raw, err := os.ReadFile(hooks.Argv[1])

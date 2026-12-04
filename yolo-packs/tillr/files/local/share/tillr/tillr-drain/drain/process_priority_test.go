@@ -19,6 +19,7 @@ import (
 )
 
 func TestInitProcessPriorityFakeCgroupDelegatedParent(t *testing.T) {
+	t.Parallel()
 	cgMount := t.TempDir()
 	initCG := filepath.Join(cgMount, "init")
 	if err := os.MkdirAll(initCG, 0o755); err != nil {
@@ -72,6 +73,7 @@ func TestInitProcessPriorityFakeCgroupDelegatedParent(t *testing.T) {
 }
 
 func TestInitProcessPriorityFakeCgroupSelfDelegated(t *testing.T) {
+	t.Parallel()
 	cgMount := t.TempDir()
 	if err := os.WriteFile(filepath.Join(cgMount, "cgroup.controllers"), []byte("cpu io\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -137,6 +139,7 @@ func readProcSelfNice(t *testing.T) int {
 }
 
 func TestInitProcessPriorityFallsBackToNiceOnUnavailableCgroup(t *testing.T) {
+	t.Parallel()
 	base := readProcSelfNice(t)
 	missingMount := filepath.Join(t.TempDir(), "missing-cgroup")
 	procCgroup := filepath.Join(t.TempDir(), "proc_cgroup")
@@ -167,6 +170,7 @@ func TestInitProcessPriorityFallsBackToNiceOnUnavailableCgroup(t *testing.T) {
 }
 
 func TestNewNicePriorityZeroBase(t *testing.T) {
+	t.Parallel()
 	prio := newNicePriorityWithBase(0, "read-only file system")
 	defer prio.Close()
 
@@ -189,6 +193,7 @@ func TestNewNicePriorityZeroBase(t *testing.T) {
 }
 
 func TestProofPriorityHigherThanCandidateGate(t *testing.T) {
+	t.Parallel()
 	wantOrder := []ProcessClass{
 		ProcessClassRepair,
 		ProcessClassProof,
@@ -356,6 +361,7 @@ func TestLoopRunLogsPriorityOncePersistsSessionAndWhyReportsIt(t *testing.T) {
 }
 
 func TestProcessPlacementCgroupMechanism(t *testing.T) {
+	t.Parallel()
 	cgMount := t.TempDir()
 	if err := os.WriteFile(filepath.Join(cgMount, "cgroup.controllers"), []byte("cpu\n"), 0o644); err != nil {
 		t.Fatal(err)

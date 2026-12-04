@@ -114,6 +114,7 @@ func TestOperatorRetryRestoresJudgeCandidate(t *testing.T) {
 }
 
 func TestJudgeRetryUsesOnlyItsRecordedLatestWriter(t *testing.T) {
+	t.Parallel()
 	for _, latest := range []string{"writer", "newer"} {
 		p := planner{
 			latest:  map[string]string{"item": "writer"},

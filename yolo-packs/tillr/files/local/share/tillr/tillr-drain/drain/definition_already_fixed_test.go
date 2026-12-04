@@ -15,6 +15,7 @@ import (
 )
 
 func TestDefinitionAlreadyFixedParsing(t *testing.T) {
+	t.Parallel()
 	claimCases := []struct {
 		name     string
 		evidence string

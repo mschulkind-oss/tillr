@@ -367,6 +367,7 @@ func TestRequestToolingDefect(t *testing.T) {
 }
 
 func TestTrunkObstacleChecksMustAllBeListed(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	putTrunkObstacleChecks(t, root)
 	l := &Loop{cfg: LoopConfig{Root: root}}

@@ -69,6 +69,7 @@ func TestABlockedDesignReportNamingNoActorGoesBackToTheDesignSeat(t *testing.T) 
 
 // The meaning of a design run's ending is one pure function of its evidence.
 func TestADesignRunsEndingHasOneReading(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		committed, exists bool
 		actor             string

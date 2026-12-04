@@ -13,6 +13,7 @@ import (
 // While a run the loop just started is claiming its lane, the loop's gathered writes do not
 // begin an attempt: the claim's write goes first, and the write begins once the gate closes.
 func TestAGatheredWriteWaitsWhileAStartedRunClaimsItsLane(t *testing.T) {
+	t.Parallel()
 	s := gatheredStore(t)
 	end := claimGateFor(s.Path()).begin()
 	began := make(chan struct{})
@@ -43,6 +44,7 @@ func TestAGatheredWriteWaitsWhileAStartedRunClaimsItsLane(t *testing.T) {
 // A goroutine already holding a store write does not wait for the gate: the claim cannot
 // proceed while it holds the lock, so waiting would only run the window out.
 func TestTheClaimGateDoesNotHoldAWriterThatAlreadyHoldsTheLock(t *testing.T) {
+	t.Parallel()
 	s := gatheredStore(t)
 	end := claimGateFor(s.Path()).begin()
 	defer end()
@@ -174,6 +176,7 @@ func TestItemStateLandedHoldsClaimGateAcrossChildCall(t *testing.T) {
 
 // Non-landed ItemState calls are out of scope and do not open the claim gate.
 func TestItemStateNonLandedDoesNotOpenClaimGate(t *testing.T) {
+	t.Parallel()
 	s := gatheredStore(t)
 	ctx := context.Background()
 

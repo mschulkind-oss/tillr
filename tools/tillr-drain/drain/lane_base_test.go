@@ -204,6 +204,7 @@ func TestLaneBaseForkBlockerUsesDeliveredPatchHistory(t *testing.T) {
 }
 
 func TestLaneBaseWaitingPresentationNamesProof(t *testing.T) {
+	t.Parallel()
 	_, where, mover := whyPresentation(Decision{Action: ActionHold, Reason: ReasonTrunkUnproved})
 	if where != "trunk" || mover != "the heavy runner; prove the trunk" {
 		t.Fatalf("waiting presentation: %q %q", where, mover)

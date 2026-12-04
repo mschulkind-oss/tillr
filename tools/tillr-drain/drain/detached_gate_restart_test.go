@@ -572,6 +572,7 @@ PY
 }
 
 func TestDetachedGateSupervisorReapsDescendantsWhenOwnerDies(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("TILLR_DETACHED_GATE_OWNER_HELPER") == "1" {
 		worktree := os.Getenv("TILLR_HELPER_WORKTREE")
 		gateProg := os.Getenv("TILLR_HELPER_GATE_PROG")

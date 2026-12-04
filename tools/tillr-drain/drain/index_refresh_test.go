@@ -106,6 +106,7 @@ func TestPassRecordNamesTheIndexAndItsAge(t *testing.T) {
 // package drain that the two roots reach by name and refuses any that starts a process or
 // runs the questions-index command.
 func TestPassPathStartsNoSubprocessInsideStoreTransaction(t *testing.T) {
+	t.Parallel()
 	fset := token.NewFileSet()
 	pkgs, err := parser.ParseDir(fset, ".", func(fi os.FileInfo) bool { return !strings.HasSuffix(fi.Name(), "_test.go") }, 0)
 	if err != nil {

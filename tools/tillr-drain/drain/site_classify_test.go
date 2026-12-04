@@ -54,6 +54,7 @@ func writeVerdictRecord(t *testing.T, path string, payload map[string]any) {
 }
 
 func TestSiteD1GateUsesClassifier(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	storePath := gateTimingStore(t, root)
@@ -110,6 +111,7 @@ func TestSiteD1GateUsesClassifier(t *testing.T) {
 }
 
 func TestSiteD2FailureContextAndSpansUseClassifier(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	c := Candidate{ItemID: "item-d2", RunID: "run-d2", Worktree: root, HeadSHA: "111122223333"}
 	runDir := RunDir(root, c.RunID)
@@ -273,6 +275,7 @@ func TestSiteD4StallContextAndPendingHistoryUseClassifier(t *testing.T) {
 }
 
 func TestSiteD5ReadForkConflictsUsesClassifier(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	spansPath := filepath.Join(dir, GateSpansFile)
 	raw, err := json.Marshal(gateSpansFile{
@@ -859,6 +862,7 @@ func TestSiteD34OpenTrunkRedNoticeUsesClassifier(t *testing.T) {
 }
 
 func TestSiteGateTimingReadsThroughClassifier(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeVerdictRecord(t, filepath.Join(dir, GateFastVerdictFile), map[string]any{
 		"result": "pass",

@@ -19,6 +19,7 @@ import (
 // planned run a13 under attempt 12, whose decision id was the a12 dispatch's, and the store's
 // refusal of the second row faulted the loop at every start.
 func TestAConflictsDesignDispatchNamesTheAttemptOfItsRun(t *testing.T) {
+	t.Parallel()
 	lanes := []string{"lane-1"}
 	priors := make([]priorRun, 11)
 	for i := range priors {

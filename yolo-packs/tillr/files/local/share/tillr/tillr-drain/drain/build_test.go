@@ -75,6 +75,7 @@ func TestTheLoopStampsItsOwnBuildInTheStartupLineAndTheRecord(t *testing.T) {
 // with nothing to say. This is the same distinction the observatory makes for a server with
 // no build block: the absence is the answer, and it is spelled out.
 func TestABuildStampThatNamesNothingIsDrawnAsUnnamed(t *testing.T) {
+	t.Parallel()
 	got := drain.BuildStamp{}.String()
 	for _, want := range []string{"no-revision", "no-digest", "unknown-exe"} {
 		if !strings.Contains(got, want) {

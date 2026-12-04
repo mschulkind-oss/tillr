@@ -15,6 +15,7 @@ import (
 )
 
 func TestParseSplitStatementDonorAndCarvingFields(t *testing.T) {
+	t.Parallel()
 	valid := []byte(`{
 		"donor": {"run_id": "r1", "ref": "refs/tillr/runs/r1", "sha": "abc123", "base_sha": "base000"},
 		"parts": [
@@ -61,6 +62,7 @@ func TestParseSplitStatementDonorAndCarvingFields(t *testing.T) {
 }
 
 func TestSplitPartCarvingAndJudgeBriefs(t *testing.T) {
+	t.Parallel()
 	donor := &item.SplitDonor{
 		RunID:   "run-donor-9",
 		Ref:     "refs/tillr/runs/run-donor-9",

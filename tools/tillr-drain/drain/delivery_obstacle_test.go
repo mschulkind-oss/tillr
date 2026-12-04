@@ -141,6 +141,7 @@ func TestDeliveryObstacleThatDoesNotApplyGoesBackToItsWorker(t *testing.T) {
 }
 
 func TestDeliveryObstacleCaseProblems(t *testing.T) {
+	t.Parallel()
 	known := map[string]bool{"pi-min": true}
 	for name, c := range map[string]boundary.DeliveryObstacleCase{
 		"generated": {Fork: "pi-min", Known: known, GeneratedRepair: true},

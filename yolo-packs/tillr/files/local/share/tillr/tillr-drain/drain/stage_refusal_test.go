@@ -21,6 +21,7 @@ import (
 )
 
 func TestConflictBriefDistinguishesRetainedAndFreshCheckouts(t *testing.T) {
+	t.Parallel()
 	recorded := refusalStagedItem("item-a")
 	for _, continued := range []bool{false, true} {
 		spec := refusalSpec(recorded.ItemID)
@@ -52,6 +53,7 @@ func TestConflictBriefDistinguishesRetainedAndFreshCheckouts(t *testing.T) {
 // that names "a value" is not different from the one this replaces, and only a case per
 // field proves the field is read rather than inferred.
 func TestConflictCodeWithBracePairsSurvivesBriefPreflight(t *testing.T) {
+	t.Parallel()
 	markers := "### tools/tillr-drain/drain/pass.go\n<<<<<<< trunk\nrows := []row{{ID: 1}}\n=======\nrows := []row{{ID: 2}}\n>>>>>>> candidate\n// Literal template-shaped evidence: {{TITLE}}\n"
 	recorded := refusalStagedItem("item-a")
 	spec := refusalSpec(recorded.ItemID)
@@ -180,6 +182,7 @@ func TestABracePairInAnItemFieldIsCarriedIntact(t *testing.T) {
 // refused naming the template, and it is not an item-content refusal — so the loop treats it
 // as infrastructure and backs off rather than holding every item staged from it.
 func TestABrokenTemplateIsRefusedNamingTheTemplate(t *testing.T) {
+	t.Parallel()
 	recorded := refusalStagedItem("item-a")
 	values, err := briefValuesFor(recorded, refusalSpec(recorded.ItemID), "/wt", "lane worktree", strings.Repeat("0", 40), "/lane/durable", time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC))
 	if err != nil {
@@ -395,6 +398,7 @@ func TestStagingRefusalPlansADifferentIdentityWithoutRecordingAHold(t *testing.T
 // the life of the process — while a record nobody touched stays held, which is what stops
 // the loop re-staging the same refusal on every tick.
 func TestTheHoldDropsWhenTheItemRecordIsWrittenAgain(t *testing.T) {
+	t.Parallel()
 	scratchDir := scratchUnderDurable(t)
 	storePath := filepath.Join(scratchDir, "board.sqlite3")
 	s, err := store.InitFixture(context.Background(), storePath)
@@ -784,6 +788,7 @@ func getRefusalTemplate(t *testing.T) string {
 }
 
 func TestRefusalTemplateDisablesBackgroundMaintenanceAndAutoGC(t *testing.T) {
+	t.Parallel()
 	tpl := getRefusalTemplate(t)
 	tplRepo := filepath.Join(tpl, "repo")
 	tplGitCfg := filepath.Join(tpl, "gitconfig")

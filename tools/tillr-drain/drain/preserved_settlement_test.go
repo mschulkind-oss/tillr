@@ -283,6 +283,7 @@ func TestPreservationGitOutsideWriteTransaction(t *testing.T) {
 }
 
 func TestPreservationGitProbe(t *testing.T) {
+	t.Parallel()
 	path := os.Getenv("TILLR_PRESERVE_PROBE")
 	if path == "" {
 		t.Skip("subprocess probe only")

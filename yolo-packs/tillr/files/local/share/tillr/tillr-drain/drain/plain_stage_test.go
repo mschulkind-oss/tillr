@@ -110,6 +110,7 @@ func TestNonLandingStagesPlainDirectory(t *testing.T) {
 }
 
 func TestGitLandingStagingRefusesOtherWorkingDirectory(t *testing.T) {
+	t.Parallel()
 	f := newStageFixture(t, fencedItemRecord("item_041", "in-queue", "docs/"))
 	spec := f.spec("lane-1")
 	spec.WorkingDir = "."
@@ -123,6 +124,7 @@ func TestGitLandingStagingRefusesOtherWorkingDirectory(t *testing.T) {
 }
 
 func TestPlainStageNumbersEveryCriterionInOrder(t *testing.T) {
+	t.Parallel()
 	root := scratch(t, "plain-criteria-root")
 	laneRoot := filepath.Join(scratch(t, "plain-criteria-lanes"), "lanes")
 	rec := envelope("item.record", "item-finding-multi", map[string]any{

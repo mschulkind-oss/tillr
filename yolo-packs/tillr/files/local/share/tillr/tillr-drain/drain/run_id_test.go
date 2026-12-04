@@ -13,6 +13,7 @@ import (
 // Repeated and mixed turns stay distinct, carry no repeated marker words, and remain
 // strictly under 120 characters even on long item stems.
 func TestARunIDDoesNotGrowPerFailoverOrRestart(t *testing.T) {
+	t.Parallel()
 	for _, kinds := range [][]string{{"failover"}, {"restart"}, {"failover", "restart"}, {"restart", "failover", "fresh", "interrupted"}} {
 		id := "run-item-a-a1-n2"
 		var second string
@@ -35,6 +36,7 @@ func TestARunIDDoesNotGrowPerFailoverOrRestart(t *testing.T) {
 }
 
 func TestARunRestartedOneHundredTimesStaysUnder120Characters(t *testing.T) {
+	t.Parallel()
 	seen := map[string]int{}
 	id := attemptRunID("item-request-b983843cc9", 1) + "-n1"
 	for turn := 1; turn <= 100; turn++ {
@@ -72,6 +74,7 @@ func TestARunRestartedOneHundredTimesStaysUnder120Characters(t *testing.T) {
 }
 
 func TestLongStemsJudgeAndConflictFixSuffixesStayBoundedUnder120Characters(t *testing.T) {
+	t.Parallel()
 	longItem := "item-request-" + strings.Repeat("very-long-component-", 10)
 	base := attemptRunID(longItem, 42)
 	if len(base) >= 120 {
@@ -118,6 +121,7 @@ func TestLongStemsJudgeAndConflictFixSuffixesStayBoundedUnder120Characters(t *te
 }
 
 func TestARunIDKeepsItsKindSuffixAndWalksBackToTheNodesFirstRun(t *testing.T) {
+	t.Parallel()
 	id := markRunID(markRunID(markRunID("run-x-n1", "restart"), "restart"), "restart")
 	if id != "run-x-n1-003-restart" {
 		t.Fatalf("the third restart is %q", id)
@@ -138,6 +142,7 @@ func TestARunIDKeepsItsKindSuffixAndWalksBackToTheNodesFirstRun(t *testing.T) {
 }
 
 func TestStagedNodeRunFindsArchiveAcrossMixedContinuationsAndBoundedStems(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	l := &Loop{cfg: LoopConfig{Root: root}}
 	longItem := "item-request-" + strings.Repeat("segment-", 12)
@@ -177,6 +182,7 @@ func TestStagedNodeRunFindsArchiveAcrossMixedContinuationsAndBoundedStems(t *tes
 }
 
 func TestAdapterRefusalWordsClassifyAnExit2AsRefusedNotInfrastructure(t *testing.T) {
+	t.Parallel()
 	code := 2
 	rec := run.Record{State: run.StateExited, ExitCode: &code}
 	log := "noise\nrun-pi: refused: the brief 'b' has no '## Fence' section\n"
@@ -195,6 +201,7 @@ func TestAdapterRefusalWordsClassifyAnExit2AsRefusedNotInfrastructure(t *testing
 }
 
 func TestAdapterRefusalInRawLogOverridesEmptyExtractedReport(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	rawLogPath := filepath.Join(dir, "run.log")
 	reportPath := filepath.Join(dir, "report.md")
@@ -224,6 +231,7 @@ func TestAdapterRefusalInRawLogOverridesEmptyExtractedReport(t *testing.T) {
 }
 
 func TestStampDecisionRequestCarriesAttemptAndOmitsZero(t *testing.T) {
+	t.Parallel()
 	wf := &Workflow{
 		Name:    "planned-build",
 		Version: 1,

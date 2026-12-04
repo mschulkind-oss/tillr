@@ -22,6 +22,7 @@ func gatheredStore(t *testing.T) *store.Store {
 // A gathered write's facts are fetched with no store write open, each once, and the write
 // that commits is the one that had them all: its row is written exactly once.
 func TestAGatheredWriteFetchesEachFactWithNoWriteOpen(t *testing.T) {
+	t.Parallel()
 	s := gatheredStore(t)
 	attempts := 0
 	fetches := map[string]int{}
@@ -66,6 +67,7 @@ func TestAGatheredWriteFetchesEachFactWithNoWriteOpen(t *testing.T) {
 // A read phase gathers what the write then asks again, so the write needs no fetch; a
 // fetched error is the answer too, given back exactly as it was fetched.
 func TestAGatheredWriteReusesTheReadPhasesAnswers(t *testing.T) {
+	t.Parallel()
 	s := gatheredStore(t)
 	boom := errors.New("git failed")
 	fetched := 0
@@ -86,6 +88,7 @@ func TestAGatheredWriteReusesTheReadPhasesAnswers(t *testing.T) {
 // A recording read phase run inside a store write is the fault itself, and is refused
 // before the I/O starts.
 func TestGatheringInsideAWriteIsRefused(t *testing.T) {
+	t.Parallel()
 	s := gatheredStore(t)
 	ran := false
 	err := s.WriteTx(context.Background(), func(*store.Tx) error {
@@ -103,6 +106,7 @@ func TestGatheringInsideAWriteIsRefused(t *testing.T) {
 // trimmed, and a trimmed rev-parse handed the other's answer named a commit that does not
 // exist (the lane-base ancestry check failed with "Not a valid object name").
 func TestTheSameGitCommandThroughTwoWrappersIsGatheredApart(t *testing.T) {
+	t.Parallel()
 	s := gatheredStore(t)
 	root := t.TempDir()
 	runGit(t, root, "init", "-q")
@@ -129,6 +133,7 @@ func TestTheSameGitCommandThroughTwoWrappersIsGatheredApart(t *testing.T) {
 // attempt: the attempt rolls back, the fact is fetched, and the write that commits is the
 // one that saw the real answer.
 func TestASwallowedGatherMissStillRollsTheAttemptBack(t *testing.T) {
+	t.Parallel()
 	s := gatheredStore(t)
 	attempts := 0
 	err := writeGathered(context.Background(), s, func(ctx context.Context, tx *store.Tx) error {

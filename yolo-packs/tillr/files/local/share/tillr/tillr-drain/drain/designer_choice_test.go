@@ -67,6 +67,7 @@ func TestDesignerDispatchChoices(t *testing.T) {
 }
 
 func TestDesignerLifetimeAndNoCompactAdapter(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC)
 	for _, lifetime := range []int{300, 3600} {
 		for _, delta := range []int{lifetime - 1, lifetime + 1} {

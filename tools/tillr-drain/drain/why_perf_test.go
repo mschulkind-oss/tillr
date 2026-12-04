@@ -358,6 +358,7 @@ func TestObstaclesReadSkipsPreHoldEvents(t *testing.T) {
 }
 
 func TestClonePendingHistoryForDeltaPreservesByParent(t *testing.T) {
+	t.Parallel()
 	parentRunID := "run-parent-cow"
 	childRunID := "run-child-cow"
 	childItemID := "item-child-cow"

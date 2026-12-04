@@ -140,6 +140,7 @@ func TestWhyDistinguishesAResumedSegmentFromItsFinishAndExamination(t *testing.T
 }
 
 func TestSavedQuestionsReadsSavedIndexAndNeverRunsCommand(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	docPath := filepath.Join(root, "docs", "design.md")
 	if err := os.MkdirAll(filepath.Dir(docPath), 0o755); err != nil {

@@ -127,6 +127,7 @@ func TestGreenProofHoldReadsRefsAndReplayFacts(t *testing.T) {
 }
 
 func TestBoundaryExcusesPublishedRefs(t *testing.T) {
+	t.Parallel()
 	ref := land.PublishedRefPrefix + "origin/main"
 	before := &Boundary{Refs: map[string]string{ref: strings.Repeat("a", 40)}}
 	after := &Boundary{Refs: map[string]string{ref: strings.Repeat("b", 40)}}

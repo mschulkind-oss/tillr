@@ -11,6 +11,7 @@ import (
 )
 
 func TestDefaultFixerGateDoesNotNeedAnAdapterCheckout(t *testing.T) {
+	t.Parallel()
 	// Selecting the built-in adapter needs neither a repository root nor a script
 	// path. The command still runs in the consumer's worktree.
 	steps := &ProcessSteps{}
@@ -110,6 +111,7 @@ func TestStandardStepsKeepTheirBuildAfterAnAdapterLanding(t *testing.T) {
 }
 
 func TestStandardAdapterSelectionOnlyReplacesTheScript(t *testing.T) {
+	t.Parallel()
 	root := scratchUnderDurable(t)
 	adapter := filepath.Join(root, "tools", "tillr-loop", "tillr-loop")
 	if err := os.MkdirAll(filepath.Dir(adapter), 0o755); err != nil {

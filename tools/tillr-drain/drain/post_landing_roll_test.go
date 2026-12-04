@@ -168,6 +168,7 @@ func TestPostLandingRollChecksReplacementWithRunningLoopPolicy(t *testing.T) {
 }
 
 func TestRollEnvNameMatchesRollProgram(t *testing.T) {
+	t.Parallel()
 	if rollargs.Env != roll.LoopArgsEnv {
 		t.Fatalf("drain writes %q, roll reads %q", rollargs.Env, roll.LoopArgsEnv)
 	}

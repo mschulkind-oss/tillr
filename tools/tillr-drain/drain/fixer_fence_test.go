@@ -61,6 +61,7 @@ exit 1`)
 }
 
 func TestLegacyDynamicWatchesIncludeWholeSelection(t *testing.T) {
+	t.Parallel()
 	root, _ := heavyRepo(t)
 	if err := os.MkdirAll(filepath.Join(root, "tools"), 0755); err != nil {
 		t.Fatal(err)
@@ -91,6 +92,7 @@ print(json.dumps({'declarations':[{'id':'dynamic','selected_by':[], 'selects':[{
 }
 
 func TestLegacyRegistryIncludesInProcessChecks(t *testing.T) {
+	t.Parallel()
 	root, _ := heavyRepo(t)
 	if err := os.MkdirAll(filepath.Join(root, "tools"), 0755); err != nil {
 		t.Fatal(err)

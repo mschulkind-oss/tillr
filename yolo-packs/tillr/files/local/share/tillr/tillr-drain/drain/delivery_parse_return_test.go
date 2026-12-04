@@ -14,6 +14,7 @@ import (
 )
 
 func TestPlanPromptShowsExactDeliveryObjectShape(t *testing.T) {
+	t.Parallel()
 	for _, want := range []string{
 		`{"kind": "repo", "write_paths": ["<file>"]}`,
 		`{"kind": "fork", "fork": "<name>"}`,
@@ -40,6 +41,7 @@ func TestPlanPromptShowsExactDeliveryObjectShape(t *testing.T) {
 }
 
 func TestClassifyDeliveryRejectsBareRepoString(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "bin"), 0755); err != nil {
 		t.Fatal(err)

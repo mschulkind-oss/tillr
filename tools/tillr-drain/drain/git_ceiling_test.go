@@ -165,6 +165,7 @@ func (r *ceilingRecordingTB) Fatalf(format string, args ...any) {
 }
 
 func TestRequireFixtureCommitRepoFailsOutsideOwnRepo(t *testing.T) {
+	t.Parallel()
 	tmp := scratchUnderDurable(t)
 	outer := filepath.Join(tmp, "outer")
 	if err := os.MkdirAll(outer, 0o755); err != nil {
@@ -195,6 +196,7 @@ func TestRequireFixtureCommitRepoFailsOutsideOwnRepo(t *testing.T) {
 }
 
 func TestLoopAndStagerGitRefuseLaneWorktreeWithoutDotGit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := scratchUnderDurable(t)
 	outer := filepath.Join(tmp, "outer")
@@ -225,6 +227,7 @@ func TestLoopAndStagerGitRefuseLaneWorktreeWithoutDotGit(t *testing.T) {
 }
 
 func TestCheckProcessEnvStripsWorkerRunMarkers(t *testing.T) {
+	t.Parallel()
 	steps := &ProcessSteps{}
 	got := steps.checkProcessEnv([]string{"TILLR_RUN_ID=run-1", "TILLR_RUN_EXEC_ID=exec-1", "KEEP=1"})
 	for _, entry := range got {

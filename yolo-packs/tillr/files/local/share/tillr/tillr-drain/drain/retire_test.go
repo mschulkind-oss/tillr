@@ -43,6 +43,7 @@ func TestPlanNeedsOnlyPolicyAndStore(t *testing.T) {
 }
 
 func TestStopDetailSeparatesHoldsAndDeferrals(t *testing.T) {
+	t.Parallel()
 	got := heldDetail([]Decision{
 		{ItemID: "blocked", Reason: ReasonBlocked},
 		{ItemID: "waiting", Reason: ReasonNoLane},

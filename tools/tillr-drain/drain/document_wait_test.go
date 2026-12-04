@@ -142,6 +142,7 @@ func TestWaitingDefaultStopsCleanlyOnOperatorSignals(t *testing.T) {
 }
 
 func TestLoopHelpNamesExitWhenDrained(t *testing.T) {
+	t.Parallel()
 	code, out := invoke(t, "loop", "--help")
 	if code != 0 || !strings.Contains(string(out), "-exit-when-drained") || strings.Contains(string(out), "-stay") {
 		t.Fatalf("loop --help does not expose only the exit opt-out: exit %d: %s", code, out)
@@ -149,6 +150,7 @@ func TestLoopHelpNamesExitWhenDrained(t *testing.T) {
 }
 
 func TestLoopHelpExposesFallbackPollAndNoNotify(t *testing.T) {
+	t.Parallel()
 	code, out := invoke(t, "loop", "--help")
 	text := string(out)
 	if code != 0 {
@@ -162,6 +164,7 @@ func TestLoopHelpExposesFallbackPollAndNoNotify(t *testing.T) {
 }
 
 func TestRemovedStayNamesTheDaemonDefault(t *testing.T) {
+	t.Parallel()
 	code, out := invoke(t, "loop", "--stay")
 	if code != 2 || !strings.Contains(string(out), "daemon by default") || !strings.Contains(string(out), "--exit-when-drained") {
 		t.Fatalf("removed --stay must explain the new default: exit %d: %s", code, out)

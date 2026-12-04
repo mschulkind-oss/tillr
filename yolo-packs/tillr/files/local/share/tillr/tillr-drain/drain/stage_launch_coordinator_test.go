@@ -224,6 +224,7 @@ func TestStageCoordinatorLockExclusionAndIdempotency(t *testing.T) {
 }
 
 func TestRetryGitConfigLockBackoff(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	attempts := 0
 	err := stagelaunch.RetryGitConfigLock(ctx, waitFor, func() error {

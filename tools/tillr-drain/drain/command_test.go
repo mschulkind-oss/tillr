@@ -115,6 +115,7 @@ func TestCommandRegistryOptionalForAgentWorkflow(t *testing.T) {
 }
 
 func TestCommandStageOutOfBoundsReturnsFalse(t *testing.T) {
+	t.Parallel()
 	wf := &Workflow{Stages: []WorkflowStage{{ID: "work", Kind: "agent"}}}
 	for _, idx := range []int{-1, 1, 5} {
 		if commandStage(Decision{Workflow: wf, NodeIndex: idx}) {

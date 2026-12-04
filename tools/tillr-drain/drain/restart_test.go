@@ -477,6 +477,7 @@ func TestTheRunningBuildIsPublishedAtStart(t *testing.T) {
 // Children inherited across an exec are reaped by pid, and a child the new image starts
 // itself keeps its exit status for its own Wait.
 func TestInheritedChildrenAreReapedWithoutStealingNewOnes(t *testing.T) {
+	t.Parallel()
 	proc, err := os.StartProcess("/bin/sh", []string{"sh", "-c", "exit 0"}, &os.ProcAttr{})
 	if err != nil {
 		t.Fatal(err)
@@ -543,6 +544,7 @@ func TestRestartRechecksABinaryRenamedAfterTheCheck(t *testing.T) {
 }
 
 func TestDiskDigestReadsTheBytesEvenAtADigestNamedPath(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "tillr-drain-"+strings.Repeat("a", 64))
 	if err := writeForkSafe(path, []byte("first image"), 0755); err != nil {
 		t.Fatal(err)

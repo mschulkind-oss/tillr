@@ -16,6 +16,7 @@ import (
 // read through the markers. `**RESULT: done**` read as `done**` is what held the
 // 2026-11-18 triage item at read-9 under run-link-missing.
 func TestReportFooterReadsTheAnswerThroughMarkdownEmphasis(t *testing.T) {
+	t.Parallel()
 	for log, want := range map[string]string{
 		"Findings.\n**RESULT: done**\n": "done",
 		"`RESULT: failed`":              "failed",

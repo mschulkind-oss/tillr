@@ -110,6 +110,7 @@ func TestHoldIdentityChangesWithReason(t *testing.T) {
 }
 
 func TestOnceReusesAnUnchangedHoldAcrossClocks(t *testing.T) {
+	t.Parallel()
 	path := fixture(t, itemRecord("item_041", "blocked"))
 	sink := filepath.Join(scratch(t, "hold-sink"), "requests.json")
 	for _, now := range []string{"2026-11-10T00:00:00Z", "2026-11-10T01:00:00Z"} {

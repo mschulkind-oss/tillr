@@ -453,6 +453,7 @@ const proofOwnerExecEnv = "TILLR_TEST_EXEC_OWNER_GO"
 // loop's restart does, over and over until the stop file appears, then ends as sleep.
 // Repeating keeps a supervisor poll landing in an exec window on most runs.
 func TestProofOwnerExecHelper(t *testing.T) {
+	t.Parallel()
 	goFile := os.Getenv(proofOwnerExecEnv)
 	if goFile == "" {
 		t.Skip("helper process")
@@ -487,6 +488,7 @@ func TestProofOwnerExecHelper(t *testing.T) {
 // An in-place restart execs the loop while its proof runs; the proof must be
 // adopted, not cancelled, and reach its verdict.
 func TestHeavyProofSurvivesOwnerExecInPlace(t *testing.T) {
+	t.Parallel()
 	root, _ := heavyRepo(t)
 	work := scratchUnderDurable(t)
 	checksDir := filepath.Join(root, "tools", "gate", "checks")

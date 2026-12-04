@@ -19,6 +19,7 @@ import (
 // has exited. Each fake child here records when it enters and leaves; started together, no
 // child may enter while another is inside.
 func TestTheLoopsStoreWritingChildrenNeverRunAtTheSameTime(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	log := filepath.Join(dir, "log")
 	child := func(name, tail string) string {

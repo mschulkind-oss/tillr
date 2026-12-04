@@ -33,6 +33,7 @@ func TestProcessStepsRunRefusesEmptyLaneRoot(t *testing.T) {
 // by something other than the tip) is not a failure of the tree. It is recorded as an
 // error naming the runner, so no trunk fixer is filed for it.
 func TestDecodeHeavyVerdictRecordsUnboundFailureAsStoppedByRunner(t *testing.T) {
+	t.Parallel()
 	raw, err := json.Marshal(map[string]any{
 		"kind": "gate.verdict",
 		"payload": map[string]any{"checks": []map[string]any{

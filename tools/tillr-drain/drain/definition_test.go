@@ -19,6 +19,7 @@ import (
 )
 
 func TestAllDefinedHoldReasonsAreClassified(t *testing.T) {
+	t.Parallel()
 	// Success/settlement reasons share the Reason prefix but never hold work.
 	nonHolds := map[string]bool{
 		"ready": true, "failover": true, "seat-degraded": true,
@@ -257,6 +258,7 @@ func TestConflictAnswerUsesDefinitionBlockedState(t *testing.T) {
 }
 
 func TestDocumentOnlyPrerequisiteFailsClosed(t *testing.T) {
+	t.Parallel()
 	d := defaultDefinition()
 	d.Prerequisites = []string{definition.PrerequisiteDesignDocument}
 	p := planner{definition: &d}
@@ -267,6 +269,7 @@ func TestDocumentOnlyPrerequisiteFailsClosed(t *testing.T) {
 }
 
 func TestLandingHoldsRequireLandingDefinition(t *testing.T) {
+	t.Parallel()
 	d, err := definition.GitLanding()
 	if err != nil {
 		t.Fatal(err)
@@ -295,6 +298,7 @@ func TestLandingHoldsRequireLandingDefinition(t *testing.T) {
 }
 
 func TestPendingLandingHoldsAreDefinitionScoped(t *testing.T) {
+	t.Parallel()
 	d, err := definition.GitLanding()
 	if err != nil {
 		t.Fatal(err)

@@ -225,6 +225,7 @@ func TestExpressDefinitionAndCommentsStaySeparate(t *testing.T) {
 }
 
 func TestExpressFallbackAndOrdinaryIsolation(t *testing.T) {
+	t.Parallel()
 	for _, held := range [][]string{nil, {"express-1"}, {"lane-1"}, {"express-1", "lane-1"}} {
 		p := planner{tick: Pass{AvailableLanes: &[]string{"lane-1", "express-1", "desk-doc"}}, held: map[string]bool{}, assigned: map[string]bool{}}
 		for _, lane := range held {

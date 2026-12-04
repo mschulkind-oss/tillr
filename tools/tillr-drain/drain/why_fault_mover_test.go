@@ -102,6 +102,7 @@ func TestFaultMoverNamesTheActiveFaultSequence(t *testing.T) {
 // A planner hold whose reason has a holdrules row and no case of its own shows that row,
 // not a generic "diagnose the run".
 func TestAPlannerHoldWithNoCaseShowsItsHoldRule(t *testing.T) {
+	t.Parallel()
 	class, where, mover := whyPresentation(Decision{Action: ActionHold, From: "held", Reason: ReasonToolingDefect})
 	if rule := holdrules.For(ReasonToolingDefect); class != rule.Class || where != rule.Where || mover != rule.Mover {
 		t.Fatalf("tooling-defect shown as %q/%q/%q, want %+v", class, where, mover, rule)

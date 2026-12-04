@@ -59,6 +59,7 @@ func TestHandReorderNeverChangesTrunk(t *testing.T) {
 }
 
 func TestLegacyRecorderCheckoutMayDisappearButNotAppear(t *testing.T) {
+	t.Parallel()
 	root := "/lanes"
 	ordinary := Worktree{Path: "/repo", Branch: "refs/heads/main"}
 	legacy := Worktree{Path: filepath.Join(root, ".order-record", "run-order-record-1-2", WorktreeDir)}

@@ -114,6 +114,7 @@ func TestBusyDispatchDeclineDoesNotFailThePass(t *testing.T) {
 }
 
 func TestWatchRuleDocumentAcceptsDispatchDeclined(t *testing.T) {
+	t.Parallel()
 	const document = `[[rule]]
 id = "fixture-dispatch-declined"
 scope = "core"

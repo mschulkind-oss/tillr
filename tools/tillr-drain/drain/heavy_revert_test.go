@@ -548,6 +548,7 @@ func TestRevertedItemsGateRunsTheFailingCheck(t *testing.T) {
 
 // The red cap never holds a revert, as it never holds a fixer.
 func TestRedCapExemptsARevert(t *testing.T) {
+	t.Parallel()
 	if !redcap.Exempt("main", RevertItemID("0123456789abcdef")) || redcap.Exempt("main", "item-ordinary") {
 		t.Fatal("the red cap exemption does not cover reverts only")
 	}
@@ -555,6 +556,7 @@ func TestRedCapExemptsARevert(t *testing.T) {
 
 // The reverted ending goes back to the worker as a returned ending with its own words.
 func TestRevertedEndingIsReturnedWithItsBrief(t *testing.T) {
+	t.Parallel()
 	if returnedReasons[ReasonLandingReverted] != RefusalReverted || !returnedCauses[RefusalReverted] {
 		t.Fatal("the reverted ending is not a returned cause")
 	}

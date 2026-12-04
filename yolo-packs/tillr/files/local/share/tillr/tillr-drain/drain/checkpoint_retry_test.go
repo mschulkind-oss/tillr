@@ -216,6 +216,7 @@ func TestABusyCheckpointWriteDoesNotFaultTheLoop(t *testing.T) {
 // skipped and counts the cycle as a missed restart, and the next heartbeat tries again,
 // because restartPending is !Restarted.
 func TestABusyPinIsReportedAsASkippedCycle(t *testing.T) {
+	t.Parallel()
 	report := &lockedBuffer{}
 	l := &Loop{}
 	l.cfg.Report = report
@@ -404,6 +405,7 @@ func TestRepeatedNotRestartedCheckpointsBackOffUpToCheckpointInterval(t *testing
 }
 
 func TestCheckpointRetryDelay(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		notRestarted int
 		want         time.Duration
@@ -429,6 +431,7 @@ func TestCheckpointRetryDelay(t *testing.T) {
 }
 
 func TestBusyCycleDuringBackoffRetriesAtNextHeartbeat(t *testing.T) {
+	t.Parallel()
 	base := time.Date(2026, 11, 23, 0, 0, 0, 0, time.UTC)
 	l := &Loop{walKeeper: &store.CheckpointOwner{}}
 
@@ -616,6 +619,7 @@ func TestNotRestartedCheckpointAppendsRegisteredEvent(t *testing.T) {
 // warning fires only once frames since the last restart reach LogReportFrames, and again
 // each time the frame count doubles, resetting on a restart.
 func TestGrowthWarningJudgesFramesNotHistoricalFileSize(t *testing.T) {
+	t.Parallel()
 	report := &lockedBuffer{}
 	l := &Loop{}
 	l.cfg.Report = report

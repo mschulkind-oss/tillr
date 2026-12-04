@@ -18,6 +18,7 @@ import (
 // continuing to 8 of 8. The brief also has to say that the run is unattended and what
 // its goal is, because a run that reports instead of working is read as finished.
 func TestARenderedBriefIsAddressedToAnUnattendedWorker(t *testing.T) {
+	t.Parallel()
 	recorded := refusalStagedItem("item-a")
 	spec := refusalSpec(recorded.ItemID)
 	values, err := briefValuesFor(recorded, spec, "/wt", "lane worktree", strings.Repeat("0", 40), "/lane/durable", time.Now())

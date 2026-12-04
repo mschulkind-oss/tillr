@@ -433,6 +433,7 @@ func TestPackMirrorDeletingWholeModuleDirectory(t *testing.T) {
 }
 
 func TestFilterMirrorConflictReports(t *testing.T) {
+	t.Parallel()
 	reports := []string{
 		"CONFLICT (content): Merge conflict in tools/tillr-drain/drain/conflict.go",
 		"CONFLICT (content): Merge conflict in " + tillrMirrorRoot + "tillr-drain/drain/conflict.go",

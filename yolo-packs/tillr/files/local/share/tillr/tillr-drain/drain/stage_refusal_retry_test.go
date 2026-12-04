@@ -408,6 +408,7 @@ func TestBuildRetryOfLatestFinishedRunClearsActiveStageFailedFault(t *testing.T)
 }
 
 func TestForkCheckoutRefusalVariantsArePerItemStageFailures(t *testing.T) {
+	t.Parallel()
 	cases := []error{
 		forkCheckoutRefusalf("fork checkout /lanes/lane-1/pi is missing its own Git directory or aliases another checkout"),
 		forkCheckoutRefusalf("fork checkout /lanes/lane-1/pi is not an isolated checkout"),

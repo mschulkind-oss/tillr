@@ -10,6 +10,7 @@ import (
 )
 
 func TestSeatSharesPolicyRoundTripAndDescription(t *testing.T) {
+	t.Parallel()
 	p := sharesPolicy(t, `{"backends":[{"backend":"builder-a","share":3},{"backend":"builder-b","share":1}],"pick":"random"}`)
 	raw, err := json.Marshal(p)
 	if err != nil {

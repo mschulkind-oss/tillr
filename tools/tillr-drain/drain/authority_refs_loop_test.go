@@ -49,6 +49,7 @@ func outsideWriterProbe(mode string) int {
 // inside Run (no loop authorization) is refused on a refs/tillr write, and the same write
 // inside the authorization Run takes is accepted.
 func TestLoopGitRefusesAnOutsideWriterAndAcceptsAScopedLoop(t *testing.T) {
+	t.Parallel()
 	for mode, want := range map[string]int{"outside": 3, "scoped": 0} {
 		cmd := exec.Command(os.Args[0])
 		cmd.Env = append(os.Environ(), "TILLR_DRAIN_OUTSIDE_WRITER_PROBE="+mode)
@@ -74,6 +75,7 @@ func TestLoopGitRefusesAnOutsideWriterAndAcceptsAScopedLoop(t *testing.T) {
 // `defer boundaryPkg.EnterLoop()()` makes the child hold the item settle-failed ("refs/tillr/*
 // write refused") and this test fail.
 func TestRunSettlePinAcceptedWithoutSuiteStandIn(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("TILLR_DRAIN_NO_LOOP_STANDIN") != "" {
 		t.Skip("this is the parent's case; the child runs the Run-driven one")
 	}

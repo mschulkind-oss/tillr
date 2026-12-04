@@ -124,6 +124,7 @@ func TestGateNoVerdictRegatesTheSameCandidate(t *testing.T) {
 
 // While the re-gate is pending, the hold names the loop as its mover, never a person.
 func TestGateNoVerdictHoldNamesTheLoop(t *testing.T) {
+	t.Parallel()
 	rule := holdrules.For(ReasonGateNoVerdict)
 	if rule.Class != "waits on the loop" || rule.Where != "gate" {
 		t.Fatalf("%s is shown as %+v, want the loop's own wait at the gate", ReasonGateNoVerdict, rule)

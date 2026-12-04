@@ -37,6 +37,7 @@ func TestAFixerNamingAKindAndItsLabelledCheckIsResolvedByTheLabelledPass(t *test
 // A bare kind with no labelled sibling is still a check of its own: a pass of some other
 // check does not answer it.
 func TestABareKindIsNotAnsweredByAnotherKindsPass(t *testing.T) {
+	t.Parallel()
 	if got := provableChecks([]string{"tillr-docs", "go-tool/unit"}); strings.Join(got, ",") != "tillr-docs,go-tool/unit" {
 		t.Fatalf("provable = %v", got)
 	}

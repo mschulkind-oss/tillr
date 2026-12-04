@@ -209,6 +209,7 @@ func TestDeliveryMixedContinuesAfterLoopRestart(t *testing.T) {
 }
 
 func TestDeliveryTargetDoesNotComeFromFence(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	target := checkoutForDelivery(root, "lane-7", deliveryDecision{Kind: "both", Fork: "pi"})
 	if target.Checkout != filepath.Join(root, ".forks", "lanes", "lane-7", "pi") || target.Ref != "refs/heads/patch/pi" {

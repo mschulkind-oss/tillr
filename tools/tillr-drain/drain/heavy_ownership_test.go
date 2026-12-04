@@ -210,6 +210,7 @@ func waitForHeavyOwnerChild(cmd *exec.Cmd, child string) (<-chan error, error) {
 }
 
 func TestHeavyKilledOwnerReportsHelperOutputOnEarlyExit(t *testing.T) {
+	t.Parallel()
 	child := filepath.Join(scratchUnderDurable(t), "child.pid")
 	cmd := exec.Command("sh", "-c", "echo stdout-clue; echo stderr-clue >&2; exit 7")
 	_, err := waitForHeavyOwnerChild(cmd, child)

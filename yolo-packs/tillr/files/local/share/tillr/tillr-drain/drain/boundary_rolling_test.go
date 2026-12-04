@@ -113,6 +113,7 @@ func TestARealRollingRunDuringASiblingRunConvictsNothing(t *testing.T) {
 // the run's bracket. Since the owner's 2026-11-17 ruling it is information, not a
 // conviction (CompareRunObserved); the loop's own places are not even observed.
 func TestAWorktreeOutsideTheLoopsReservedPlacesIsObserved(t *testing.T) {
+	t.Parallel()
 	mainWT := Worktree{Path: "/repo", Head: "aaa", Branch: "refs/heads/main"}
 	own := Worktree{Path: "/lanes/lane-1/worktree", Head: "aaa", Branch: "refs/heads/tillr/x/lane-1"}
 	for _, wt := range []Worktree{
@@ -156,6 +157,7 @@ func TestAWorktreeOutsideTheLoopsReservedPlacesIsObserved(t *testing.T) {
 // never covered it, and its branch — created by its first staging and re-pointed by every
 // later one — is the loop's lane branch, not a rogue ref.
 func TestTheLoopsReplayAndDeskWorktreesNeverConvict(t *testing.T) {
+	t.Parallel()
 	mainWT := Worktree{Path: "/repo", Head: "aaa", Branch: "refs/heads/main"}
 	own := Worktree{Path: "/lanes/lane-1/worktree", Head: "aaa", Branch: "refs/heads/tillr/x/lane-1"}
 	desk := Worktree{Path: "/lanes/desk-doc/worktree", Head: "bbb", Branch: "refs/heads/tillr/x/desk-doc"}
@@ -212,6 +214,7 @@ func TestTheLoopsReplayAndDeskWorktreesNeverConvict(t *testing.T) {
 // that was prunable when the run's bracket opened was gone before the run started, so its
 // pruning during the run is not the run's doing.
 func TestAPrunableRegistrationPrunedDuringARunDoesNotConvict(t *testing.T) {
+	t.Parallel()
 	mainWT := Worktree{Path: "/repo", Head: "aaa", Branch: "refs/heads/main"}
 	own := Worktree{Path: "/lanes/lane-1/worktree", Head: "aaa", Branch: "refs/heads/tillr/x/lane-1"}
 	stale := Worktree{Path: "/somewhere/abandoned", Head: "aaa", Prunable: true}
@@ -241,6 +244,7 @@ func TestAPrunableRegistrationPrunedDuringARunDoesNotConvict(t *testing.T) {
 // the patch branch; the lander did, and its marker names the commit exactly. A patch branch
 // moved to anything else is still convicted.
 func TestASiblingForkLandingsPatchBranchMoveDoesNotConvict(t *testing.T) {
+	t.Parallel()
 	mainWT := Worktree{Path: "/repo", Head: "aaa", Branch: "refs/heads/main"}
 	own := Worktree{Path: "/lanes/lane-1/worktree", Head: "aaa", Branch: "refs/heads/tillr/x/lane-1"}
 	snap := func(refs map[string]string) *Boundary {
@@ -397,6 +401,7 @@ signal.pause()
 }
 
 func TestAStoppedCheckThatIgnoresSIGTERMEscalatesToSIGKILL(t *testing.T) {
+	t.Parallel()
 	ready := filepath.Join(scratchUnderDurable(t), "ready")
 	program := executable(t, `exec python3 - <<'PY'
 import pathlib, signal

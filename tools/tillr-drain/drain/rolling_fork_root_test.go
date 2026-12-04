@@ -181,6 +181,7 @@ func TestTheCouldNotJudgeLineSaysWhenThereIsNoWatermarkAndCountsTheStreak(t *tes
 // A land or verdict program that fails says why; the error the loop stops with quotes the
 // stderr tail the span recorded, because "answered exit 4" alone sent an operator to the logs.
 func TestLandAndVerdictFailuresCarryTheStderrTail(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	program := executable(t, "echo 'the reason it failed' >&2\nexit 4")
 	steps := &ProcessSteps{Root: root, LandProgram: program, VerdictProgram: program, Store: filepath.Join(root, "s.db")}

@@ -212,6 +212,7 @@ func TestWorkflowRestartHoldsWhenItemSeatRemovedFromPolicy(t *testing.T) {
 }
 
 func TestWorkflowRestartDropsSessionTurnWhenRouteChanges(t *testing.T) {
+	t.Parallel()
 	policy := &Policy{
 		DefaultBackend: "pi",
 		Backends: map[string]Backend{

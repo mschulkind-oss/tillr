@@ -200,6 +200,7 @@ func TestRetriedPieceThatWritesNoReportContinuesFromKeptWork(t *testing.T) {
 }
 
 func TestStandardDoneReportIsNotMissing(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "run.report.md")
 	if err := os.WriteFile(path, []byte("# run report\n\nbackend: pi-build\nresult: done\n\n---\nRESULT: done\n"), 0o644); err != nil {
 		t.Fatal(err)

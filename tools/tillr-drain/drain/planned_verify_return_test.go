@@ -575,6 +575,7 @@ func TestVerifyReturnForkSeriesColdSecondLane(t *testing.T) {
 }
 
 func TestVerifyAndNotDoneRefusalPromptLines(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "tillr", "workflows", "planned-build@v1.json"))
 	if err != nil {
 		t.Fatalf("read planned-build@v1.json: %v", err)

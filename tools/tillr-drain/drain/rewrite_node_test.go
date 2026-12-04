@@ -24,6 +24,7 @@ func rewriteTemplate() graphpolicy.Template {
 // finding, runs the rewrite node, and reads back that the template waits behind it and
 // that the policy adds no standalone item or gate for the rewrite's ending.
 func TestRewriteNodeRunsAheadOfTheTemplate(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	w := graphwire.Writer{Path: filepath.Join(t.TempDir(), "store.db")}
 	if err := w.Seed(ctx, "item-p", graphpolicy.Facts{IntakeFinding: "prose-unmarked"}, rewriteTemplate()); err != nil {
@@ -72,6 +73,7 @@ func TestRewriteNodeRunsAheadOfTheTemplate(t *testing.T) {
 // TestDefinitionOnBranchPrecedesTrunkSync: a rewrite node's branch edit is the definition
 // in force, and a later trunk sync definition is recorded apart without replacing it.
 func TestDefinitionOnBranchPrecedesTrunkSync(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	w := graphwire.Writer{Path: filepath.Join(t.TempDir(), "store.db")}
 	if err := w.Seed(ctx, "item-d", graphpolicy.Facts{IntakeFinding: "prose-shape"}, rewriteTemplate()); err != nil {

@@ -232,6 +232,7 @@ func TestPreRebaseRepairedTrunkConflictRoutesToConflictFixWithoutGate(t *testing
 
 // A "trunk was rewritten" deferral note is not a trunk repair.
 func TestDeferredRepairPrefixesIgnoresTrunkRewrite(t *testing.T) {
+	t.Parallel()
 	got := deferredRepairPrefixes("repair deferred to proof of 51cd904b55b4: trunk was rewritten")
 	if len(got) != 0 {
 		t.Fatalf("deferredRepairPrefixes = %v, want empty", got)

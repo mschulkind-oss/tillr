@@ -908,6 +908,7 @@ func TestDecidedDesignFilenamePrefixCompanionTaskHoldsOnWaitsOnPieces(t *testing
 }
 
 func TestIsDesignItemWithSourceAndRowDistinguishesCompanionTasks(t *testing.T) {
+	t.Parallel()
 	if isDesignItemWithSource("", "sync-plan", "item-design-workflow-open-step-dwo1") {
 		t.Fatal("sync-plan companion task must not be classified as a design item")
 	}

@@ -193,6 +193,7 @@ func TestARelaunchedJailsKilledLoopIsJudgedByItsPresenceFile(t *testing.T) {
 }
 
 func TestOpenForWritingSeesAWriterAndNoReader(t *testing.T) {
+	t.Parallel()
 	dir := scratchUnderDurable(t)
 	path := filepath.Join(dir, "stream")
 	if state, err := openForWriting(path); err != nil || state != streamAbsent {

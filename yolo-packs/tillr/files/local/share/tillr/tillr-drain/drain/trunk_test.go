@@ -23,6 +23,7 @@ import (
 // case, and no more. It is the deduplication key, so two spellings of one sha that
 // disagreed would file two fixers that fight over one branch.
 func TestTrunkFixerIDNamesTwelveHexCharacters(t *testing.T) {
+	t.Parallel()
 	sha := "9083ABC6F62ED2C584BF31419BCC59FBC0C2FF0E"
 	want := "fixer-main-9083abc6f62e"
 	if got := TrunkFixerID(sha); got != want {
@@ -47,6 +48,7 @@ func TestTrunkFixerIDNamesTwelveHexCharacters(t *testing.T) {
 // real: a fixer that could edit the gate could make the red disappear by weakening the
 // judge, which is the one repair that must never be available.
 func TestGateCodePathsAreNeverInAFixerFence(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{
 		"tools/gate/done.py",
 		"tools/gate/checks/go-build.json",
@@ -76,6 +78,7 @@ func TestGateCodePathsAreNeverInAFixerFence(t *testing.T) {
 }
 
 func TestFixerFenceDropsAbsoluteAndTraversingPaths(t *testing.T) {
+	t.Parallel()
 	fence, dropped := trunkFixerPaths(
 		[]string{"src/app.go", "/durable/output", "../outside", "src/../../escape", "src/app.go"},
 		[]string{"src/", "/durable/output", "./src/", ".", ".."},
@@ -92,6 +95,7 @@ func TestFixerFenceDropsAbsoluteAndTraversingPaths(t *testing.T) {
 // The watched paths of the failing checks are taken in check-id order, so the same failure
 // produces the same fence twice.
 func TestCheckWatchesIsStableAndDeduplicated(t *testing.T) {
+	t.Parallel()
 	watches := map[string][]string{
 		"b": {"src/b.go", "src/shared.go"},
 		"a": {"src/a.go", "src/shared.go"},
@@ -106,6 +110,7 @@ func TestCheckWatchesIsStableAndDeduplicated(t *testing.T) {
 // An open fixer is the first fixer item the store holds in a non-terminal state; a landed
 // fixer releases the queue.
 func TestTrunkFixerOpenReadsOnlyNonTerminalFixers(t *testing.T) {
+	t.Parallel()
 	if got := trunkFixerOpen([]itemRow{{ItemID: "item_041", State: StateInQueue}}); got != "" {
 		t.Fatalf("an ordinary item was read as an open fixer: %q", got)
 	}
@@ -124,6 +129,7 @@ func TestTrunkFixerOpenReadsOnlyNonTerminalFixers(t *testing.T) {
 // fixer's fence is built from both, so this read is the hinge between the gate and the
 // repair.
 func TestGateFailureContextReadsTheVerdictAndPlan(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	runID := "run-1"
 	dir := filepath.Join(root, ".tillr", "loop", runID)
@@ -168,6 +174,7 @@ func writeDeclFixture(t *testing.T, toml string) string {
 }
 
 func TestGateDeclarationReadsIgnoreUnknownCandidateKeys(t *testing.T) {
+	t.Parallel()
 	wt := writeDeclFixture(t, "[gate]\nchecks_dir = \"custom/checks\"\ndisabled_tests = [\"pkg:TestX\"]\n[future]\nk = 1\n")
 	steps := &ProcessSteps{Root: t.TempDir()}
 	_, _, watches := steps.gateFailureContext(Candidate{Worktree: wt})
@@ -181,6 +188,7 @@ func TestGateDeclarationReadsIgnoreUnknownCandidateKeys(t *testing.T) {
 }
 
 func TestGateDeclarationReadsDoNotFallBackOnInvalidChecksDir(t *testing.T) {
+	t.Parallel()
 	wt := writeDeclFixture(t, "[gate]\nchecks_dir = \"../x\"\n")
 	steps := &ProcessSteps{Root: t.TempDir()}
 	_, _, watches := steps.gateFailureContext(Candidate{Worktree: wt})

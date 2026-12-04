@@ -111,6 +111,7 @@ resolve_target "$3"
 }
 
 func TestStagingDoesNotCarryTheItemsOldAllowList(t *testing.T) {
+	t.Parallel()
 	f := newStageFixture(t, fencedItemRecord("item_041", "in-queue", "tools/tillr-view"))
 	if err := f.stager().Stage(context.Background(), f.spec("lane-1")); err != nil {
 		t.Fatal(err)
@@ -128,6 +129,7 @@ func TestStagingDoesNotCarryTheItemsOldAllowList(t *testing.T) {
 // placeholder: it refuses with exit 2, so the clean pass in the first half is a pass the
 // preflight could have failed.
 func TestStagedLaneSatisfiesTheAdaptersPreflight(t *testing.T) {
+	t.Parallel()
 	f := newStageFixture(t, fencedItemRecord("item_041", "in-queue", "tools/tillr-drain"))
 	stager := f.stager()
 	spec := f.spec("lane-1")
@@ -200,6 +202,7 @@ func TestStagedLaneSatisfiesTheAdaptersPreflight(t *testing.T) {
 // The negative control is the message: a stager that shipped the brief anyway would produce
 // a lane whose fence is empty, and this assertion would fail on the missing field name.
 func TestLargeConflictEvidenceIsStoredOutsideTheBrief(t *testing.T) {
+	t.Parallel()
 	f := newStageFixture(t, fencedItemRecord("item_041", "in-queue", "tools/tillr-drain"))
 	spec := f.spec("lane-1")
 	markers := strings.Repeat("rows := []row{{ID: 1}} // {{TITLE}}\n", 20000)
@@ -222,6 +225,7 @@ func TestLargeConflictEvidenceIsStoredOutsideTheBrief(t *testing.T) {
 }
 
 func TestStagingAcceptsAnItemWithNoFence(t *testing.T) {
+	t.Parallel()
 	f := newStageFixture(t, fencedItemRecord("item_041", "in-queue"))
 	if err := f.stager().Stage(context.Background(), f.spec("lane-1")); err != nil {
 		t.Fatalf("staging an item with no allowed_paths failed: %v", err)
@@ -235,6 +239,7 @@ func TestStagingAcceptsAnItemWithNoFence(t *testing.T) {
 // A stage of a clean lane, run twice, is the same lane: same brief, same fence, same pinned
 // sha, one worktree. It is what makes a re-dispatched tick safe.
 func TestRestagingACleanLaneIsIdempotent(t *testing.T) {
+	t.Parallel()
 	f := newStageFixture(t, fencedItemRecord("item_041", "in-queue", "tools/tillr-drain"))
 	stager := f.stager()
 	ctx := context.Background()
@@ -267,6 +272,7 @@ func TestRestagingACleanLaneIsIdempotent(t *testing.T) {
 // is refused by name and left alone, because a candidate is a commit and resetting a lane
 // deletes the only copy of work nobody has judged.
 func TestRestagingADirtyLaneRefusesUncoveredFilesAndACommit(t *testing.T) {
+	t.Parallel()
 	f := newStageFixture(t, fencedItemRecord("item_041", "in-queue", "tools/tillr-drain"))
 	stager := f.stager()
 	ctx := context.Background()
@@ -334,6 +340,7 @@ func TestRestagingADirtyLaneRefusesUncoveredFilesAndACommit(t *testing.T) {
 // `fatal: cannot force update the branch 'tillr/lane-1' used by worktree at ...`, one tick
 // after a failed run, with no code change between them.
 func TestStagingClearsAStaleWorktreeRegistration(t *testing.T) {
+	t.Parallel()
 	f := newStageFixture(t, fencedItemRecord("item_041", "in-queue", "tools/tillr-drain"))
 	stager := f.stager()
 	ctx := context.Background()
@@ -371,6 +378,7 @@ func TestStagingClearsAStaleWorktreeRegistration(t *testing.T) {
 // The two roots are the shape the acceptance run measured: one outside the repository (the
 // fixture's own lane root) and one inside it (`<repo>/canary/lanes`).
 func TestTwoLaneRootsOfOneRepositoryStageTheSameLane(t *testing.T) {
+	t.Parallel()
 	f := newStageFixture(t, fencedItemRecord("item_041", "in-queue", "tools/tillr-drain"))
 	ctx := context.Background()
 	inside := f.stager()
@@ -409,6 +417,7 @@ func TestTwoLaneRootsOfOneRepositoryStageTheSameLane(t *testing.T) {
 // The negative control is the message: `git worktree move` leaves exactly the shape a crashed
 // or hand-moved lane does, and the case asserts the holder's path and no `fatal:` line.
 func TestAStaleBranchHolderIsRefusedByName(t *testing.T) {
+	t.Parallel()
 	f := newStageFixture(t, fencedItemRecord("item_041", "in-queue", "tools/tillr-drain"))
 	stager := f.stager()
 	ctx := context.Background()
@@ -590,6 +599,7 @@ func readAll(t *testing.T, path string) string {
 // it named no scratch directory at all, so a worker had only the coordinator's inherited
 // value to write.
 func TestTheBriefNamesTheRunsOwnScratchDirectory(t *testing.T) {
+	t.Parallel()
 	f := newStageFixture(t, fencedItemRecord("item_041", "in-queue", "tools/tillr-drain"))
 	spec := f.spec("lane-1")
 	if err := f.stager().Stage(context.Background(), spec); err != nil {
@@ -635,6 +645,7 @@ var sessionIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}
 // lane's id — a resume — names the id it continues. The negative control is the pinned value:
 // one that is not a UUID is refused rather than handed to a harness flag.
 func TestStagingMintsASessionPerRunAndKeepsAPinnedOne(t *testing.T) {
+	t.Parallel()
 	f := newStageFixture(t, fencedItemRecord("item_041", "in-queue", "tools/tillr-drain"))
 	stager := f.stager()
 	ctx := context.Background()
@@ -686,6 +697,7 @@ func TestStagingMintsASessionPerRunAndKeepsAPinnedOne(t *testing.T) {
 // says `none`: "0 seconds" would read as a wall that fires immediately, and a unit the
 // template appended would print "none seconds" (design D-RW1).
 func TestTheBriefStatesTheWallOrNone(t *testing.T) {
+	t.Parallel()
 	f := newStageFixture(t, fencedItemRecord("item_041", "in-queue", "tools/tillr-drain"))
 	stager := f.stager()
 	if err := stager.Stage(context.Background(), f.spec("lane-1")); err != nil {
@@ -712,6 +724,7 @@ func TestTheBriefStatesTheWallOrNone(t *testing.T) {
 }
 
 func TestStagingWritesAccessMode(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newStageFixture(t, fencedItemRecord("item_041", "in-queue", "tools/tillr-drain"))
 	stager := f.stager()
@@ -750,6 +763,7 @@ func TestStagingWritesAccessMode(t *testing.T) {
 }
 
 func TestConflictFixBriefRequiresTargetedTestsForResolvedPaths(t *testing.T) {
+	t.Parallel()
 	f := newStageFixture(t, fencedItemRecord("item_041", "in-queue", "tools/tillr-drain"))
 	spec := f.spec("lane-1")
 	spec.Conflict = &drain.ConflictBrief{
@@ -861,6 +875,7 @@ CANDIDATE_LEAK = "should-not-appear"
 // A slow-check item's recorded slowness profile is copied into the run's scratch directory and
 // named in the brief, because a lane worker cannot read the store or run tillr-trace.
 func TestStagingSlowCheckItemStagesItsProfile(t *testing.T) {
+	t.Parallel()
 	const id = "slow-check-go-test-x"
 	f := newStageFixture(t, fencedItemRecord(id, "in-queue", "tools/tillr-drain"))
 	profDir := filepath.Join(f.root, ".tillr", "profiles")

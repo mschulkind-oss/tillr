@@ -102,6 +102,7 @@ func TestHeavyRunnerFaultDoesNotConsumeTheTipsTrigger(t *testing.T) {
 }
 
 func TestHeavyStatusLineNamesFailingChecks(t *testing.T) {
+	t.Parallel()
 	line := heavyStatusLine(HeavyStatus{Result: "red", FailingChecks: []HeavyCheck{{CheckID: "a"}, {CheckID: "b"}}})
 	if !strings.Contains(line, "failing=a,b") {
 		t.Fatal(line)

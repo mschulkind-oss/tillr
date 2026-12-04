@@ -96,6 +96,7 @@ func (f forkLaneFixture) snapshot(t *testing.T, name string) string {
 // as the delivery, and the fork's own HEAD as the base. The lane worktree is still cut from
 // the trunk, because it is the worktree the boundary watches.
 func TestAForkLaneStagesTheCheckoutItNames(t *testing.T) {
+	t.Parallel()
 	f := newForkLaneFixture(t)
 	if err := f.stager().Stage(context.Background(), f.spec("lane-1")); err != nil {
 		t.Fatalf("staging a fork item failed: %v", err)
@@ -138,6 +139,7 @@ func TestAForkLaneStagesTheCheckoutItNames(t *testing.T) {
 // materializes it, not with a bare "no such directory": the delivery names a checkout
 // the loop cannot reach, and the operator needs the next step.
 func TestAForkLaneRefusesAMissingCheckoutByName(t *testing.T) {
+	t.Parallel()
 	f := newForkStageFixture(t)
 	err := f.stager().Stage(context.Background(), f.spec("lane-1"))
 	if err == nil {
@@ -365,6 +367,7 @@ func (s *forkTestSteps) Gate(context.Context, drain.Candidate) (drain.GateOutcom
 // a violation. Without it, the excuse above would pass whether or not the ref was actually
 // checked.
 func TestAForkLaneBoundaryRefusesAnUnexcusedPatchRef(t *testing.T) {
+	t.Parallel()
 	f := newForkLaneFixture(t)
 	if err := f.stager().Stage(context.Background(), f.spec("lane-1")); err != nil {
 		t.Fatalf("staging a fork item failed: %v", err)
@@ -397,6 +400,7 @@ func TestAForkLaneBoundaryRefusesAnUnexcusedPatchRef(t *testing.T) {
 // The fixture's stager writes a base sha the loop reads back; a fork item's base is the
 // fork's HEAD, so the candidate's no-op check compares against the right commit.
 func TestAForkLaneBaseIsTheForksHead(t *testing.T) {
+	t.Parallel()
 	f := newForkLaneFixture(t)
 	if err := f.stager().Stage(context.Background(), f.spec("lane-1")); err != nil {
 		t.Fatalf("staging a fork item failed: %v", err)

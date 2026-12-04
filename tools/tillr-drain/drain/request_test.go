@@ -1289,6 +1289,7 @@ func TestRequestPlannedVerifyCallSuspendsEndToEnd(t *testing.T) {
 }
 
 func TestVerifyPromptBansWholeSuiteAndBackgroundWait(t *testing.T) {
+	t.Parallel()
 	paths, err := filepath.Glob(filepath.Join("..", "..", "..", "config", "tillr", "workflows", "*.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -1330,6 +1331,7 @@ func TestVerifyPromptBansWholeSuiteAndBackgroundWait(t *testing.T) {
 }
 
 func TestDesignPromptBansSuitesShardsAndGoEdits(t *testing.T) {
+	t.Parallel()
 	paths, err := filepath.Glob(filepath.Join("..", "..", "..", "config", "tillr", "workflows", "*.json"))
 	if err != nil {
 		t.Fatal(err)

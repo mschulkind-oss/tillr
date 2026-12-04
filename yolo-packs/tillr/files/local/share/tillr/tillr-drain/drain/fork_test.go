@@ -10,6 +10,7 @@ import (
 )
 
 func TestForkFenceNarrowsOnlyTheRecordedTarget(t *testing.T) {
+	t.Parallel()
 	target := checkoutForDelivery(t.TempDir(), "lane-3", deliveryDecision{Kind: "fork", Fork: "pi"})
 	fence := itemDeliveryFence(target, []string{".forks/lanes/lane-1/pi-subagents/", ".forks/lanes/lane-1/pi/src/"})
 	if len(fence) != 1 || fence[0] != ".forks/lanes/lane-3/pi/src/" {
@@ -25,6 +26,7 @@ func TestForkFenceNarrowsOnlyTheRecordedTarget(t *testing.T) {
 // `/repo` that does not exist, which is why it could not tell "a checkout of another
 // repository" from "a path with .forks in it".
 func TestFencePrefixNamesOnlyACheckoutInsideTheRepository(t *testing.T) {
+	t.Parallel()
 	root := scratchUnderDurable(t)
 	runGit(t, root, "init", "-b", "main")
 	runGit(t, root, "config", "user.email", "test@example.com")
@@ -73,6 +75,7 @@ func TestFencePrefixNamesOnlyACheckoutInsideTheRepository(t *testing.T) {
 // file under the checkout is inside a fence that names the checkout, and a file the fence
 // does not name is reported with the repo-relative path an operator can find.
 func TestFenceViolationScopesAForkCheckoutToItsRepoRelativePath(t *testing.T) {
+	t.Parallel()
 	root := scratchUnderDurable(t)
 	runGit(t, root, "init", "-b", "main")
 	runGit(t, root, "config", "user.email", "test@example.com")
@@ -140,6 +143,7 @@ func TestFenceViolationScopesAForkCheckoutToItsRepoRelativePath(t *testing.T) {
 // own repo-relative path. This is the case the fork test above could not fail on, since
 // every checkout it builds is a separate repository.
 func TestFenceViolationAcceptsAMainRepoWorktree(t *testing.T) {
+	t.Parallel()
 	root := scratchUnderDurable(t)
 	runGit(t, root, "init", "-b", "main")
 	runGit(t, root, "config", "user.email", "test@example.com")

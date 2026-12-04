@@ -145,6 +145,7 @@ func getLoopRepoTemplate(t *testing.T) (string, string) {
 }
 
 func TestLoopRepoTemplateDisablesBackgroundMaintenanceAndAutoGC(t *testing.T) {
+	t.Parallel()
 	tplRepo, tplGitCfg := getLoopRepoTemplate(t)
 	raw, err := os.ReadFile(tplGitCfg)
 	if err != nil {
@@ -1096,6 +1097,7 @@ func TestTheLoopNamesTheWorktreeHoldingALanesBranch(t *testing.T) {
 // circuit breaker are gone by ruling (docs/design/momentum-principle.md), so there is no row
 // for them and a name that came back would not answer an exit code any case expects.
 func TestStopReasonsAnswerTheirExitStatuses(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		reason string
 		code   int
@@ -2278,6 +2280,7 @@ func waitForFileOrExit(t *testing.T, path string, timeout time.Duration, cmd *ex
 }
 
 func TestWaitForFileOrExitFailsFastOnImmediateExit(t *testing.T) {
+	t.Parallel()
 	missing := filepath.Join(t.TempDir(), "stub.pid")
 	var out strings.Builder
 	cmd := exec.Command("sh", "-c", "echo 'child failed early' >&2; exit 6")

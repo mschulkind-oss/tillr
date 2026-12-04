@@ -99,13 +99,6 @@
       "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
     },
     {
-      "file": "tools/tillr-drain/drain/checkpoint_retry_test.go",
-      "snippet": "time.Sleep(5 * time.Millisecond)",
-      "kind": "backlog",
-      "reason": "pre-existing writer pacing sleep in TestDenseInProcessLoopReadsDoNotPreventCheckpointRestart touched only to repoint doc reference comment",
-      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
-    },
-    {
       "file": "tools/tillr/store/checkpoint_cycle_test.go",
       "snippet": "time.Sleep(2 * time.Millisecond)",
       "kind": "backlog",
@@ -139,6 +132,55 @@
       "kind": "backlog",
       "reason": "pre-existing commit-pacing sleep in TestWatchWaitIdleUnderStoreWritesAndDeliversAlert touched only to bound its SQLite WAL padding",
       "repair": "replace wall-clock pacing loop with deterministic store write notifications"
+    },
+    {
+      "file": "tools/tillr-drain/drain/claim_gate_test.go",
+      "snippet": "time.Sleep(10 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing sleep in TestItemStateNonLandedDoesNotOpenClaimGate touched only to add t.Parallel()",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/detached_gate_restart_test.go",
+      "snippet": "time.Sleep(25 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing sleep in TestDetachedGateSupervisorReapsDescendantsWhenOwnerDies touched only to add t.Parallel()",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/heavy_cancel_test.go",
+      "snippet": "go func() { runtime.LockOSThread(); time.Sleep(time.Minute) }()",
+      "kind": "backlog",
+      "reason": "pre-existing sleep in TestProofOwnerExecHelper touched only to add t.Parallel()",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/heavy_cancel_test.go",
+      "snippet": "time.Sleep(5 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing sleep in TestProofOwnerExecHelper touched only to add t.Parallel()",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/heavy_cancel_test.go",
+      "snippet": "time.Sleep(4 * time.Second)",
+      "kind": "backlog",
+      "reason": "pre-existing sleep in TestHeavyProofSurvivesOwnerExecInPlace touched only to add t.Parallel()",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/heavy_cancel_test.go",
+      "snippet": "time.Sleep(300 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing sleep in TestHeavyProofSurvivesOwnerExecInPlace touched only to add t.Parallel()",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/restart_test.go",
+      "snippet": "time.Sleep(10 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing sleep in TestInheritedChildrenAreReapedWithoutStealingNewOnes touched only to add t.Parallel()",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
     }
   ]
 }

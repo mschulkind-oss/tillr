@@ -96,6 +96,7 @@ func runDrainTests(m *testing.M) int {
 }
 
 func TestTestMainStripsInheritedLauncher(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("TILLR_DRAIN_TEST_LAUNCHER_PROBE") == "1" {
 		if v, ok := os.LookupEnv("TILLR_LAUNCHER"); ok {
 			t.Fatalf("TILLR_LAUNCHER inherited from parent environment: %q", v)

@@ -482,6 +482,7 @@ func TestTrunkBranchStoreMismatchRefusal(t *testing.T) {
 }
 
 func TestTrunkBranchUnsetDefaultsToMain(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cmd := exec.Command("git", "-C", root, "init", "-b", "main")
 	if out, err := cmd.CombinedOutput(); err != nil {

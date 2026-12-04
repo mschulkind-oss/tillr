@@ -523,6 +523,7 @@ func TestCommentCLISourceWritesReceiptWithoutInbox(t *testing.T) {
 }
 
 func TestCommentBriefInventoriesTheDocument(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "docs/design"), 0o755); err != nil {
 		t.Fatal(err)
@@ -552,6 +553,7 @@ func TestCommentBriefInventoriesTheDocument(t *testing.T) {
 }
 
 func TestCommentBriefCarriesWholeThread(t *testing.T) {
+	t.Parallel()
 	thread := json.RawMessage(`{"actor":"reviewer","summary":"A second question.\\nVerbatim wording.","kind":"needs_clarification","timestamp":42}`)
 	batch := &item.CommentBatch{Document: "docs/design/example.md", Comments: []item.ReviewComment{{ID: "comment-1", Comment: "Original question.", Reactions: []json.RawMessage{thread}}}}
 	task := commentThreadTask(batch, "unchanged", "", "/scratch", "")

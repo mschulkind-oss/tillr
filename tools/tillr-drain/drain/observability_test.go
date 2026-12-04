@@ -51,6 +51,7 @@ func runInputs(t *testing.T, root, runID string) map[string]string {
 // read time answers the second run's brief — the exact "item 1 ran under item 2's brief" the
 // observatory design exists to make impossible.
 func TestStagingKeepsEachRunsBriefFenceAndBaseSHAAfterTheLaneMovesOn(t *testing.T) {
+	t.Parallel()
 	f := newStageFixture(t,
 		fencedItemRecord("item_041", "in-queue", "tools/tillr-drain/"),
 		fencedItemRecord("item_042", "in-queue", "tools/tillr-loop/"),

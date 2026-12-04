@@ -77,6 +77,7 @@ func TestWorkflowExpansionRejectsTrailingJSON(t *testing.T) {
 }
 
 func TestWorkflowScopeEquivalentDirectorySpellings(t *testing.T) {
+	t.Parallel()
 	for _, pair := range [][2]string{{"tools/item-a", "tools/item-a/"}, {"tools/item-a/", "tools/item-a"}} {
 		if !scopeWithin([]string{pair[0]}, []string{pair[1]}) {
 			t.Fatalf("scope %v", pair)

@@ -398,6 +398,7 @@ func TestNotDueTriggerWaitClamping(t *testing.T) {
 }
 
 func TestNotDueHeldDetailClause(t *testing.T) {
+	t.Parallel()
 	got := heldDetail([]Decision{
 		{ItemID: "item-blocked", Action: ActionHold, Reason: ReasonBlocked},
 		{ItemID: "item-nolane", Action: ActionHold, Reason: ReasonNoLane},

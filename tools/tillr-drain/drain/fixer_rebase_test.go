@@ -230,6 +230,7 @@ func TestATerminalItemsUnpreservableLaneIsDiscardedNotAFault(t *testing.T) {
 // A settlement step that cannot return a stop carries a retained lane as an error; the
 // completion turns it back into the lane's stop, and only a store failure stays a fault.
 func TestARetainedLaneFromASettlementStepIsTheLanesStop(t *testing.T) {
+	t.Parallel()
 	if got := retainedOutcome(laneOutcome{err: retainedAfter("lane-3", stopLaneRetained)}); got.err != nil || got.stop != stopLaneRetained {
 		t.Fatalf("a retained lane stayed an error: %+v", got)
 	}

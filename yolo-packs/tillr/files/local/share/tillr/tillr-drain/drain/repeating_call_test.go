@@ -173,6 +173,7 @@ func TestARepeatingCallAfterInRunRecoveryWithNoOtherBackendHolds(t *testing.T) {
 }
 
 func TestARepeatedCallBriefNamesTheCallAndThePreservedWork(t *testing.T) {
+	t.Parallel()
 	brief := repeatedCallBrief(RepeatedCall{RunID: "run-item-a-a1", Tool: "read", Args: repeatedArgs, Streak: 40, NextBackend: "second"})
 	for _, want := range []string{"## Your previous session", "run-item-a-a1", "40 times in a row", "read " + repeatedArgs, "new session on second", "not a count against the item", "refs/tillr/runs/run-item-a-a1", preservedPrefix + "run-item-a-a1"} {
 		if !strings.Contains(brief, want) {

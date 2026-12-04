@@ -92,6 +92,7 @@ func TestALandFailureCarriesTheLandersReasonAndNotTheStoreTrace(t *testing.T) {
 // A trace line is recognized however its writes are split, and a line that only looks like
 // trace at its start is kept.
 func TestTheStderrTailLeavesOutTraceLinesSplitAcrossWrites(t *testing.T) {
+	t.Parallel()
 	var tail stderrTail
 	for _, part := range []string{"first reason\ntillr-", "sqlite pid=1 tx=2\ntill", "r-git command=x\ntillr-sqlite-lookalike kept\n", "tillr-sqlite-stack frame\nlast", " reason"} {
 		if n, err := tail.Write([]byte(part)); err != nil || n != len(part) {

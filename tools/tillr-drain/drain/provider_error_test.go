@@ -23,6 +23,7 @@ func providerErrorRecord(runID, itemID, laneID, backend string, refs []run.Artif
 // A run whose provider refused the last model request is the backend's failure on every
 // seat and backend, and its own words are the cause.
 func TestProviderErrorRecordIsInfrastructureOnEverySeat(t *testing.T) {
+	t.Parallel()
 	for _, seat := range []string{"test-run", "build", "scout", "design"} {
 		rec := providerErrorRecord("run-"+seat, "item", "lane", "pi-scout", nil)
 		rec.Seat = seat
@@ -41,6 +42,7 @@ func TestProviderErrorRecordIsInfrastructureOnEverySeat(t *testing.T) {
 // Pre-fix logs on disk: pi exited 0 with a final assistant error and no auto_retry_end
 // (an HTTP 400 is never retried), on a seat that is not design.
 func TestPiTransportErrorReadsAFinalErrorWithoutRetryOnAnySeat(t *testing.T) {
+	t.Parallel()
 	log := filepath.Join(t.TempDir(), "run.log")
 	writeForkFile(t, log, `{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"`+providerRefusal+`","content":[]}}`+"\n"+
 		`{"type":"agent_end","messages":[{"role":"assistant","stopReason":"error","errorMessage":"`+providerRefusal+`","content":[]}]}`+"\n")

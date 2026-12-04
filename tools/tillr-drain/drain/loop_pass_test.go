@@ -213,6 +213,7 @@ func assertLoopPassSum(t *testing.T, fact LoopPassFact) {
 }
 
 func TestLoopPassTimerRemainderAndAccumulation(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
 	pt := newLoopPassTimer(func() time.Time { return now })
 

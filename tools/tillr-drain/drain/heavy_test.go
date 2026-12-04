@@ -96,6 +96,7 @@ func TestHeavyFirstRedFindsUnrecordedCommitWithoutAutoRevert(t *testing.T) {
 }
 
 func TestHeavyProofRefMovementDoesNotConvictALane(t *testing.T) {
+	t.Parallel()
 	if !landerRef(GreenRef) {
 		t.Fatal("heavy proof ref is not recognized as runner-owned")
 	}

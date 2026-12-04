@@ -48,6 +48,7 @@ with open(path, 'w') as f:
 
 // Sharding must not turn a fixture's initial deadline into a deadline on its resume.
 func TestWallContinuationFixtureClearsTheResumeWall(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "request.json")
 	writeFile(t, path, `{"payload":{"resume":true,"timeout_ms":100}}`)
 	if out, err := exec.Command("python3", "-c", shortWallRequest, path).CombinedOutput(); err != nil {

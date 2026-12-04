@@ -171,6 +171,7 @@ func successorPassCompleted(out string, wantRestarts int) bool {
 }
 
 func TestSuccessorPassCompletedRequiresNewRestart(t *testing.T) {
+	t.Parallel()
 	const planEnd = `tillr-sqlite operation="(*Loop).passPlansMode.func1" phase=end`
 	first := restartedInPlaceMarker + " build-1\n" + planEnd + "\n" + planEnd + "\n"
 	if !successorPassCompleted(first, 1) {

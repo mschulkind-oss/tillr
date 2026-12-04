@@ -42,6 +42,7 @@ func writeTriageRun(t *testing.T, whole string) (runDir, ref string) {
 }
 
 func TestGateFailingChecksReadsTheRecordedCases(t *testing.T) {
+	t.Parallel()
 	dir, ref := writeTriageRun(t, triageFixtureBlock)
 	verdict := mustJSON(map[string]any{"payload": map[string]any{"checks": []map[string]any{{"check_id": "gate:python3", "result": "fail", "log_ref": ref}}}})
 	if err := os.WriteFile(filepath.Join(dir, "gate.verdict.json"), []byte(verdict), 0600); err != nil {
@@ -61,6 +62,7 @@ func TestGateFailingChecksReadsTheRecordedCases(t *testing.T) {
 }
 
 func TestFailureSummaryNamesTheCaseAndTheCommand(t *testing.T) {
+	t.Parallel()
 	_, ref := writeTriageRun(t, triageFixtureBlock)
 	summary := failureSummary([]EndingCheck{{CheckID: "gate:python3", LogRef: ref, Failing: readTriageBlock(ref)}})
 	for _, want := range []string{failureHeading, "check go-drain", "case: TestGatheredWriteFairness",
@@ -76,6 +78,7 @@ func TestFailureSummaryNamesTheCaseAndTheCommand(t *testing.T) {
 }
 
 func TestFailureSummaryWithoutAPacketSaysSoAndKeepsThePointer(t *testing.T) {
+	t.Parallel()
 	_, ref := writeTriageRun(t, "tillr-gate: nothing printed a triage block\n")
 	if got := readTriageBlock(ref); len(got) != 0 {
 		t.Fatalf("invented %+v", got)
@@ -260,6 +263,7 @@ func TestFailureSummaryNamesDocumentsFindingsFromLog(t *testing.T) {
 }
 
 func TestFailureSummaryIsCutBetweenChecks(t *testing.T) {
+	t.Parallel()
 	var failing []FailingCheck
 	for i := 0; i < 200; i++ {
 		failing = append(failing, FailingCheck{ID: "c", Cases: []FailingCase{{Name: "TestA", Assertion: strings.Repeat("x", 190), Reproduce: "go test"}}})
@@ -271,6 +275,7 @@ func TestFailureSummaryIsCutBetweenChecks(t *testing.T) {
 }
 
 func TestReturnedBriefOpensWithTheGateAnswer(t *testing.T) {
+	t.Parallel()
 	_, ref := writeTriageRun(t, triageFixtureBlock)
 	checks := []EndingCheck{{CheckID: "gate:python3", LogRef: ref, Failing: readTriageBlock(ref)}}
 	brief := returnedBrief(ReturnedEnding{RunID: "run-x", Cause: RefusalGate, Checks: checks})

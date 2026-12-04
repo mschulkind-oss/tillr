@@ -18,6 +18,7 @@ import (
 )
 
 func TestBriefPolicySeatsAndPiIsolation(t *testing.T) {
+	t.Parallel()
 	template, err := filepath.Abs(filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"))
 	if err != nil {
 		t.Fatal(err)
@@ -144,6 +145,7 @@ func TestBriefPolicySeatsAndPiIsolation(t *testing.T) {
 }
 
 func TestBriefSeatLinesListOnlyAndMultilinePurpose(t *testing.T) {
+	t.Parallel()
 	p := &Policy{SeatLists: map[string][]string{"list-only": {"backend"}}, SeatPurposes: map[string]string{"list-only": "Find\n  evidence."}, ReadOnlySeats: []string{"list-only"}}
 	if got, want := seatLines(p), "- `list-only` (read-only) — Find evidence."; got != want {
 		t.Fatalf("seat line = %q; want %q", got, want)
@@ -480,6 +482,7 @@ func TestBriefDesignProvenanceRuleBySeat(t *testing.T) {
 }
 
 func TestBriefDesignDecisionRuleBySeat(t *testing.T) {
+	t.Parallel()
 	template, err := filepath.Abs(filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"))
 	if err != nil {
 		t.Fatal(err)
@@ -683,6 +686,7 @@ func TestBriefDesignOpenQuestionRuleBySeat(t *testing.T) {
 }
 
 func TestDesignWorkflowPromptsCarryOpenQuestionGate(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		file    string
 		stageID string

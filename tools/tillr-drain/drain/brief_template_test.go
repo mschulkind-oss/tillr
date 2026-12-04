@@ -70,6 +70,7 @@ func TestConsumerRepoBriefHasNoTillrRepoRules(t *testing.T) {
 }
 
 func TestLoopUsesBriefTemplateFromSettings(t *testing.T) {
+	t.Parallel()
 	f := newStageFixture(t, fencedItemRecord("item_041", "in-queue", "src/app.go"))
 	baseTemplate, err := os.ReadFile(filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"))
 	if err != nil {
@@ -152,6 +153,7 @@ func TestLoopUsesBriefTemplateFromSettings(t *testing.T) {
 }
 
 func TestPlainStageNonLandingBriefTemplatePassesPiPreflight(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(scratch(t, "non-landing-root"), "work")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)

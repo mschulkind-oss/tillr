@@ -18,6 +18,7 @@ const proposalWorkflow = `{"name":"scout-then-build","version":1,"stages":[{"id"
 const replacementBody = `"stages":[{"id":"scout","kind":"agent","seat":"scout","access":"read_only"},{"id":"join","kind":"agent","seat":"scout","access":"read_only"}],"edges":[{"from_node":"scout","to_node":"join"}]`
 
 func TestProposalStageDeclaration(t *testing.T) {
+	t.Parallel()
 	if _, err := decodeWorkflow([]byte(proposalWorkflow), "scout-then-build@v1"); err != nil {
 		t.Fatal(err)
 	}

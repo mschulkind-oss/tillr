@@ -133,6 +133,7 @@ func TestNotApplicableSpendIsNotCountedUnreported(t *testing.T) {
 // base after the first failure, doubled per consecutive one, and never longer than the cap.
 // A streak of zero is no wait, which is how a healthy loop is told from a broken one.
 func TestBackoffDelayDoublesUpToItsCap(t *testing.T) {
+	t.Parallel()
 	base := time.Second
 	for _, c := range []struct {
 		streak int
@@ -163,6 +164,7 @@ func TestBackoffDelayDoublesUpToItsCap(t *testing.T) {
 // The negative control is the assertion order below: a wait that ignored the context would
 // block for the whole hour on the second line and never answer false.
 func TestTheWaitGivesUpWhenTheContextIsDone(t *testing.T) {
+	t.Parallel()
 	done, cancel := context.WithCancel(context.Background())
 	cancel()
 	if waitFor(done, time.Hour) {

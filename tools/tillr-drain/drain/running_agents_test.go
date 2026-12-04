@@ -702,6 +702,7 @@ func TestCountedRunWithNoProcessStopsCountingAgainstRunningAgentLimitInNextPass(
 }
 
 func TestItemWorktreeOrdinaryAndExpressCapsAreIndependent(t *testing.T) {
+	t.Parallel()
 	p := &planner{tick: Pass{ItemWorktrees: true, ExpressLimit: 2}, runningAgentLimit: 5}
 	for i := 0; i < 5; i++ {
 		if !p.ordinaryAgentSlotOpen(false, false, "") {
@@ -738,6 +739,7 @@ func TestItemWorktreeOrdinaryAndExpressCapsAreIndependent(t *testing.T) {
 }
 
 func TestExpressUncappedWhenLimitZeroOrNotItemWorktrees(t *testing.T) {
+	t.Parallel()
 	for _, tick := range []Pass{{ItemWorktrees: true}, {ExpressLimit: 2}} {
 		p := &planner{tick: tick, runningAgentLimit: 1}
 		for i := 0; i < 6; i++ {

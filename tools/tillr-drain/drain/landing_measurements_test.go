@@ -30,6 +30,7 @@ func TestLandingSummaryMeasuresTheWholeHoldAndTheMedian(t *testing.T) {
 	}
 }
 func TestIncompleteLandingObservationDoesNotInventAHold(t *testing.T) {
+	t.Parallel()
 	for _, o := range []*LandObservation{nil, {}, {Events: []LandLockEvent{{Kind: "acquired", AtNS: 1}}}, {Events: []LandLockEvent{{Kind: "acquired", AtNS: 9}, {Kind: "released", AtNS: 2}}}, {Events: []LandLockEvent{{Kind: "waiting", AtNS: 1}, {Kind: "released", AtNS: 2}}}} {
 		if _, ok := o.holdNS(); ok {
 			t.Fatalf("accepted incomplete measurement: %+v", o)

@@ -214,6 +214,7 @@ func TestDeadLoopNeverReclaimsASurvivingWorker(t *testing.T) {
 }
 
 func TestProcessExitDuringScanIsNotARecoveryFault(t *testing.T) {
+	t.Parallel()
 	for _, err := range []error{os.ErrNotExist, syscall.ESRCH, fmt.Errorf("reading environment: %w", syscall.ESRCH)} {
 		if !processGone(err) {
 			t.Fatalf("exited process treated as fault: %v", err)
@@ -225,6 +226,7 @@ func TestProcessExitDuringScanIsNotARecoveryFault(t *testing.T) {
 }
 
 func TestProcessScanSkipsForeignUIDBeforeReadingPrivateEnvironment(t *testing.T) {
+	t.Parallel()
 	// This directory deliberately has no readable environment file. A different
 	// UID's process is excluded before attempting that read, even as root.
 	dir := scratchUnderDurable(t)
@@ -237,6 +239,7 @@ func TestProcessScanSkipsForeignUIDBeforeReadingPrivateEnvironment(t *testing.T)
 }
 
 func TestOwnerIdentityDoesNotMistakeALiveOrForeignProcessForDead(t *testing.T) {
+	t.Parallel()
 	owner, err := currentLoopOwner()
 	if err != nil {
 		t.Fatal(err)

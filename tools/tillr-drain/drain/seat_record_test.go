@@ -423,6 +423,7 @@ func TestDispatchStampsWorkflowAndSingleWorkerRunRecords(t *testing.T) {
 }
 
 func TestEndNonTerminalAndResumePreserveSeatWorkflowAndNode(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	storePath := filepath.Join(dir, "board.sqlite3")

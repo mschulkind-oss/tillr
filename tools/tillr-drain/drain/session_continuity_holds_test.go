@@ -206,6 +206,7 @@ func TestLoopStartupRefusesNonExecutableCompactDeclaration(t *testing.T) {
 
 // S7: workerSessionReason separates no-worker-session from session-lost.
 func TestWorkerSessionReasonSplitsNotOwedFromLost(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	adapter := filepath.Join(dir, "run-fixture")
 	writeForkFile(t, adapter, "#!/bin/sh\nexit 0\n")

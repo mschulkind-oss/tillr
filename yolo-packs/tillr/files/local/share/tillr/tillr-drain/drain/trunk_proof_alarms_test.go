@@ -187,6 +187,7 @@ func TestTrunkProofAlarms_BaseReplayUnjudged(t *testing.T) {
 }
 
 func TestTrunkProofAlarms_GateFailureContextMalformedOrMissing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	gateProg := executable(t, "exit 1\n")

@@ -358,6 +358,7 @@ func TestComputeRefusalCauses(t *testing.T) {
 }
 
 func TestHoldJudgePreservesWriterRunIDAndRefusalCauses(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	storePath := filepath.Join(dir, "state.db")

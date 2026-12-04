@@ -60,6 +60,7 @@ func copyModuleTree(t *testing.T, srcRoot, dstRoot string) {
 // Newly added tests have no recorded duration. A large fallback must not leave
 // five processes idle while a single process executes all of those tests.
 func TestShardRunnerBalancesUnrecordedTests(t *testing.T) {
+	t.Parallel()
 	declareSiblingInputs(t)
 	scratch := scratchUnderDurable(t)
 	tillrAbs, err := filepath.Abs(filepath.Join("..", "..", "tillr"))
@@ -145,6 +146,7 @@ func main() {
 }
 
 func TestShardRunnerFailureNamesFailingTestsAndOmitsPassingOutput(t *testing.T) {
+	t.Parallel()
 	declareSiblingInputs(t)
 	scratch := scratchUnderDurable(t)
 	modDir := filepath.Join(scratch, "fail-mod")

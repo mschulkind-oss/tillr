@@ -35,6 +35,7 @@ func generatedFixture(t *testing.T, generated ...string) (refusalLoopFixture, *L
 // One predicate names every item the loop or sync generates, so no caller keeps its own
 // partial list of prefixes.
 func TestOnePredicateNamesEveryGeneratedItem(t *testing.T) {
+	t.Parallel()
 	for id, want := range map[string]bool{
 		TrunkFixerID("c6614acf3c09aa"):   true,
 		DefectItemID("go test ./..."):    true,

@@ -43,6 +43,7 @@ func pathHeldPlanner(works map[string]*pendingWork, states map[string]string) *p
 }
 
 func TestPathHeldLivePathsSeedFromCommittedDiff(t *testing.T) {
+	t.Parallel()
 	root, base, head := pathHeldRepo(t, map[string]string{
 		"tools/tillr/foo.go":                      "package x",
 		"tools/tillr/buildstamp/support-revision": "rev",
@@ -75,6 +76,7 @@ func TestPathHeldLivePathsSeedFromCommittedDiff(t *testing.T) {
 }
 
 func TestPathHeldConflictRepairSerialIdleHoldersBlockLaterItemsOnly(t *testing.T) {
+	t.Parallel()
 	live := pathclaims.Live{}
 	paths := []string{"docs/a.md"}
 	live.Add(pathclaims.Holder{Item: "item-a", Order: 0}, paths)
@@ -99,6 +101,7 @@ func TestPathHeldConflictRepairSerialIdleHoldersBlockLaterItemsOnly(t *testing.T
 }
 
 func TestPathHeldDecisionNamesHolderAndPaths(t *testing.T) {
+	t.Parallel()
 	d := Decision{ItemID: "item-b", Action: ActionHold, Reason: ReasonPathHeld, DeferredBy: "item-a", ContendedPaths: []string{"docs/a.md"}}
 	if got := holdText(d); !strings.Contains(got, "item-a") || !strings.Contains(got, "docs/a.md") {
 		t.Fatalf("holdText = %q", got)
@@ -166,6 +169,7 @@ func TestConflictDesignItemsDispatchInParallel(t *testing.T) {
 }
 
 func TestDesignDeskWithoutCommentsStaticClaims(t *testing.T) {
+	t.Parallel()
 	p := &planner{}
 	design := itemRow{ItemID: "item-design-x", DesignDoc: "docs/x.md", Seat: "plan"}
 	if got := p.staticClaims(design, Decision{}); !slices.Equal(got, []string{"docs/x.md", "docs/x-plan.md"}) {
@@ -182,6 +186,7 @@ func TestDesignDeskWithoutCommentsStaticClaims(t *testing.T) {
 }
 
 func TestPieceWriteScopeClaimHoldsSecondItem(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	ready := defaultDefinition().Ready
 	items := []itemRow{
@@ -256,6 +261,7 @@ func TestOverlappingItemsDispatchInParallel(t *testing.T) {
 }
 
 func TestPathHeldLiveContendedRanksLiveThenOrderPerHolder(t *testing.T) {
+	t.Parallel()
 	live := pathclaims.Live{}
 	live.Add(pathclaims.Holder{Item: "idle-early", Order: 0}, []string{"a.go"})
 	live.Add(pathclaims.Holder{Item: "idle-late", Order: 3}, []string{"b.go"})
@@ -356,6 +362,7 @@ func TestWaitingCandidateJudgesAlongsideActiveOverlappingWriter(t *testing.T) {
 }
 
 func TestSplitPartStaticClaimsAndClassifySkip(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "tools/tillr-item/item"), 0o755); err != nil {
 		t.Fatal(err)

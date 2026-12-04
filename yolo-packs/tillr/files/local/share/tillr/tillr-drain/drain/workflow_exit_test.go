@@ -235,6 +235,7 @@ func TestWorkflowExitSkipsUnusedRepair(t *testing.T) {
 	})
 }
 func TestWorkflowExitRejectsContradiction(t *testing.T) {
+	t.Parallel()
 	raw := strings.Replace(exitRepair, `["check-again"]`, `["check","check-again"]`, 1)
 	if _, err := decodeWorkflow([]byte(raw), "scout-then-build@v1"); err == nil || !strings.Contains(err.Error(), "workflow-exit") {
 		t.Fatalf("contradictory exit: %v", err)

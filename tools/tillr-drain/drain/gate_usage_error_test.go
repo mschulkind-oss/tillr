@@ -77,6 +77,7 @@ func TestProcessStepsGateClassifiesUsageRefusal(t *testing.T) {
 }
 
 func TestGateBinaryDisagreementNamedWhenBothSidesChange(t *testing.T) {
+	t.Parallel()
 	both := []string{"tools/gate/change-gate.py", "tools/tillr-gate/run.go"}
 	msg := gateBinaryDisagreement(both)
 	for _, want := range []string{"tools/gate/", "tools/tillr-gate/", "installed tillr-gate", "land the binary change first"} {

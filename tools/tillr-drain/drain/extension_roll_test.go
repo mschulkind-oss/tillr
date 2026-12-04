@@ -58,6 +58,7 @@ func restartRoles(t *testing.T, l *Loop) map[string]bool {
 }
 
 func TestExtensionRollHoldRule(t *testing.T) {
+	t.Parallel()
 	if ReasonPiExtensionsBuildFailed != "pi-extensions-build-failed" {
 		t.Fatalf("ReasonPiExtensionsBuildFailed = %q", ReasonPiExtensionsBuildFailed)
 	}

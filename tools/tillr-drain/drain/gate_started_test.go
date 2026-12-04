@@ -15,6 +15,7 @@ import (
 )
 
 func TestGateStartedEventIsRegistered(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{drain.GateStartedKind, drain.GateStoppedKind} {
 		kind, err := event.Lookup(name)
 		if err != nil {
@@ -243,6 +244,7 @@ exit 0
 }
 
 func TestGateStoppedRecordedWhenGateExitsWithoutVerdict(t *testing.T) {
+	t.Parallel()
 	dir := scratch(t, "gate-stopped")
 	root := filepath.Join(dir, "repo")
 	worktree := filepath.Join(dir, "worktree")

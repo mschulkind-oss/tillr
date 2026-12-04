@@ -171,6 +171,7 @@ func TestQuotaProbeHoldsDefaultOnEitherWindowAndError(t *testing.T) {
 }
 
 func TestQuotaFreshInvalidatesResetAndChangedCommand(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 11, 17, 0, 0, 0, 0, time.UTC)
 	reset := at.Add(10 * time.Second)
 	q := QuotaStatus{ObservedAt: at, Command: "a", Windows: []QuotaWindow{{Kind: "five_hour", Fraction: .1, ResetAt: &reset}}}
@@ -189,6 +190,7 @@ func TestQuotaFreshInvalidatesResetAndChangedCommand(t *testing.T) {
 }
 
 func TestQuotaDocumentValidation(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 11, 17, 0, 0, 0, 0, time.UTC)
 	for _, raw := range []string{`{}`, `{"windows":[]}`, `{"windows":[{"kind":"five_hour","fraction":-1,"reset_at":"2026-11-18T00:00:00Z"}]}`, `{"windows":[{"kind":"five_hour","fraction":0.8}]}`, `{"windows":[{"kind":"five_hour","reset_at":"2026-11-18T00:00:00Z"}]}`} {
 		if _, err := decodeQuota([]byte(raw), at); err == nil {

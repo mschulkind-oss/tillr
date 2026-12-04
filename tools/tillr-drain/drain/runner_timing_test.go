@@ -67,6 +67,7 @@ func TestRunnerProofTimeIsCountedApartAndNeverFailsALanding(t *testing.T) {
 }
 
 func TestRunnerTimingUpgradeReplacesTheLegacyCopyTrigger(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(scratchUnderDurable(t), "legacy-trigger.db")
 	s, err := store.InitFixture(ctx, path)
@@ -123,6 +124,7 @@ END;`)
 }
 
 func TestRunnerChangePaths(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"tools/tillr-gate/main.go", "tools/gate/checks/go-build.py", "tools/gate/done.py", ".justfile", "yolo-packs/tillr/files/local/share/tillr/tillr-gate/main.go"} {
 		if !runnerProofPaths(path + "\x00") {
 			t.Errorf("runner path not classified: %s", path)
@@ -136,6 +138,7 @@ func TestRunnerChangePaths(t *testing.T) {
 }
 
 func TestClaimMSAndAsyncStageMSAccumulation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(scratchUnderDurable(t), "claim-timing.db")
 	s, err := store.InitFixture(ctx, path)

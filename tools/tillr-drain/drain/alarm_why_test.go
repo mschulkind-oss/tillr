@@ -20,6 +20,7 @@ import (
 )
 
 func TestWhyPrintsBackendAlarmBeforeDefinitionAndRows(t *testing.T) {
+	t.Parallel()
 	path := fixture(t, itemRecord("ready", "in-queue"))
 	ref := policyDoc(t, map[string]any{
 		"default_backend": "fixture",
@@ -460,6 +461,7 @@ func TestWhyStaleLoopBuildDistinguishesNormalWaitFromStarvation(t *testing.T) {
 }
 
 func TestWhyRaisesAndClearsUnsettledWatchAlertsAlarm(t *testing.T) {
+	t.Parallel()
 	path := fixture(t, itemRecord("ready", "in-queue"))
 	ctx := context.Background()
 	now := time.Date(2026, 11, 25, 16, 0, 0, 0, time.UTC)

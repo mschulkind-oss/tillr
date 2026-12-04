@@ -11,6 +11,7 @@ import (
 )
 
 func TestMechanicBypassesWriteScopeKeepingBoundaryAndDenyList(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	runGit(t, root, "init", "-b", "main")

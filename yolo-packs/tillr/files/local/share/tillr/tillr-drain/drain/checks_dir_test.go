@@ -99,6 +99,7 @@ func TestChecksDirHeavyDeclarationsAndJudgeHeavy(t *testing.T) {
 }
 
 func TestChecksDirFixerGateAndFence(t *testing.T) {
+	t.Parallel()
 	root := initDrainChecksDirRepo(t, "custom/checks", true)
 
 	if !fixerHeavyDeclaration(root, "heavy-check") {
@@ -133,6 +134,7 @@ func TestChecksDirFixerGateAndFence(t *testing.T) {
 }
 
 func TestChecksDirFormatCheck(t *testing.T) {
+	t.Parallel()
 	root := initDrainChecksDirRepo(t, "custom/checks", true)
 
 	// Absent format.json returns nil, nil.

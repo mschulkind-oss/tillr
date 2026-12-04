@@ -22,6 +22,7 @@ import (
 )
 
 func TestSurvivingRunProcessesScansMarkedLiveProcesses(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	storePath := filepath.Join(dir, "store.db")
 	if err := os.WriteFile(storePath, nil, 0o600); err != nil {
@@ -466,6 +467,7 @@ func TestSurvivingProcessesForTerminalItemHoldLaneWithoutTouchingWorktree(t *tes
 }
 
 func TestRecordLoopResultPreservesConsecutiveZeroGenerationRecords(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	t1 := time.Date(2026, 11, 20, 10, 0, 0, 111, time.UTC)
 	t2 := time.Date(2026, 11, 20, 10, 1, 0, 222, time.UTC)

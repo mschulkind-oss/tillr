@@ -190,6 +190,7 @@ func TestContinuedStepPreservedConflictStagesCleanPinnedTrunk(t *testing.T) {
 }
 
 func TestApplyMismatchDoesNotMaskIndexWriteFailure(t *testing.T) {
+	t.Parallel()
 	stderr := "Applied patch to 'kept.txt' with conflicts.\nerror: unable to write new index file\n"
 	if paths, contentFailure := applyMismatchPaths(stderr); contentFailure || len(paths) != 0 {
 		t.Fatalf("index write failure reported as content conflict: %v, %t", paths, contentFailure)

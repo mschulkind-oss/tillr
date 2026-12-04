@@ -17,6 +17,7 @@ import (
 // inside .forks/lanes/lane-9/pi, git refused the range, and the loop exited on every
 // restart. Staging an ordinary item must clear what the fork item left behind.
 func TestStagingAnOrdinaryItemClearsAForkTargetLeftInTheLane(t *testing.T) {
+	t.Parallel()
 	f := newStagingFixture(t, "candidate.txt")
 	laneDir := filepath.Join(f.laneRoot, "lane-1")
 	if err := os.MkdirAll(laneDir, 0o755); err != nil {
@@ -44,6 +45,7 @@ func TestStagingAnOrdinaryItemClearsAForkTargetLeftInTheLane(t *testing.T) {
 // crash on it after a restart: a target is the lane's only when the lane's own fence
 // names a path inside it, which staging guarantees for every fork-series item.
 func TestALaneTargetTheFenceDoesNotNameIsNotTheLanesTarget(t *testing.T) {
+	t.Parallel()
 	root := scratchUnderDurable(t)
 	laneRoot := filepath.Join(root, ".tillr", "lanes")
 	laneDir := filepath.Join(laneRoot, "lane-9")

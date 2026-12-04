@@ -391,6 +391,7 @@ func TestPlannedBuildPieceArguments(t *testing.T) {
 }
 
 func TestPlannedBuildSeatsMappedEveryPolicy(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join("..", "..", "..")
 	paths, err := filepath.Glob(filepath.Join(root, "config/tillr/backend-policy*.json"))
 	if err != nil || len(paths) == 0 {
@@ -1168,6 +1169,7 @@ func (s *verifyPreflightSteps) Run(ctx context.Context, req run.Request) (run.Re
 }
 
 func TestShippedWorkflowsBoundTestRuns(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join("..", "..", "..")
 	load := func(name string) Workflow {
 		t.Helper()
@@ -1246,6 +1248,7 @@ func TestShippedWorkflowsBoundTestRuns(t *testing.T) {
 }
 
 func TestBuildBriefTemplatesBackgroundWaitAndTimeout(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join("..", "..", "..")
 	for _, rel := range []string{
 		"config/tillr/brief-template.md",

@@ -284,6 +284,7 @@ func TestUnrelatedDirtyPathDoesNotDelayLanding(t *testing.T) {
 // The wait re-evaluates with the lander's prediction: dirt that restores cleanly on top of the
 // landed result is not a hold, and an owner edit on the same line is.
 func TestDirtyHoldPathsFollowThePredictionNotAnyOverlap(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(scratchUnderDurable(t), "hold")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)

@@ -584,6 +584,7 @@ func TestReclaimEndedItemLanesSkipsPendingFoldAndTempSorts(t *testing.T) {
 }
 
 func TestEndedLaneOwnerOrderingMatchesChronologicalTieBreak(t *testing.T) {
+	t.Parallel()
 	earlierEvent := endedLaneOwner{runID: "run-1", itemID: "item-a", seq: 10}
 	sameSeqRunEarly := endedLaneOwner{runID: "run-1a", itemID: "item-b", seq: 10, fromRuns: true, finishedAt: 100, startedAt: 50}
 	sameSeqRunLate := endedLaneOwner{runID: "run-1b", itemID: "item-c", seq: 10, fromRuns: true, finishedAt: 100, startedAt: 60}
@@ -845,6 +846,7 @@ func assertNoSQLiteTempSortOrEphemeral(t *testing.T, storePath string, queries [
 }
 
 func TestSnapshotWorkInventoriesUntrackedAndSkipsSpecialFiles(t *testing.T) {
+	t.Parallel()
 	laneRoot := t.TempDir()
 	wt := filepath.Join(laneRoot, "lane-1", WorktreeDir)
 	if err := os.MkdirAll(wt, 0o755); err != nil {

@@ -124,6 +124,7 @@ func TestRollingRecoversAnInitializingLockedDetachedWorktree(t *testing.T) {
 // The declared heavy checks are the after-merge proof, so no separate rolling program
 // runs unless an operator names one.
 func TestNoRollingProgramRunsByDefault(t *testing.T) {
+	t.Parallel()
 	if DefaultRollingProgram != "" {
 		t.Fatalf("the default rolling program is %q, want none", DefaultRollingProgram)
 	}

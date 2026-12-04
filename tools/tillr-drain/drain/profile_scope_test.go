@@ -146,6 +146,7 @@ func TestFallbackDesignerTurnKeepsThePreferredDesignerSession(t *testing.T) {
 }
 
 func TestPlanResumesThePreferredDesignerAfterSwitchBack(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	dir := t.TempDir()
 	transcript := filepath.Join(dir, "pref.jsonl")

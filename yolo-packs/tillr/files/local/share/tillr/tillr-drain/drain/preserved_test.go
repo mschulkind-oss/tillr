@@ -108,6 +108,7 @@ func TestAbandonCleanLaneCreatesNoPreservationRef(t *testing.T) {
 }
 
 func TestSiblingPreservationIsLanderRef(t *testing.T) {
+	t.Parallel()
 	own := Worktree{Path: "/lanes/own", Head: "base"}
 	before := &Boundary{Repo: "/repo", Targets: []string{own.Path}, Refs: map[string]string{}, Worktrees: []Worktree{own}}
 	after := &Boundary{Repo: before.Repo, Targets: before.Targets, Refs: map[string]string{"refs/tillr/preserved/run-sibling": "saved"}, Worktrees: before.Worktrees}

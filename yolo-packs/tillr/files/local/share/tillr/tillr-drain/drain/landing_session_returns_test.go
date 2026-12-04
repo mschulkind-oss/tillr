@@ -91,6 +91,7 @@ func TestRetainedLaneGoesToMatchingReturnedWorker(t *testing.T) {
 }
 
 func TestRetainedLaneReservationCannotBeStolen(t *testing.T) {
+	t.Parallel()
 	lanes := []string{"lane-1", "lane-2"}
 	p := &planner{tick: Pass{AvailableLanes: &lanes}, held: map[string]bool{}, assigned: map[string]bool{}, workerLanes: map[string]string{"lane-1": "item-b"}}
 	if p.retainedLaneFreeFor("lane-1", "item-a") || !p.retainedLaneFreeFor("lane-1", "item-b") {
@@ -124,6 +125,7 @@ func TestConflictWithoutRunSnapshotDoesNotBorrowLaneSession(t *testing.T) {
 }
 
 func TestConflictMovedCandidateCannotResumeAnotherLane(t *testing.T) {
+	t.Parallel()
 	dir := scratchUnderDurable(t)
 	adapter := filepath.Join(dir, "adapter")
 	writeForkFile(t, adapter, "#!/bin/sh\n")

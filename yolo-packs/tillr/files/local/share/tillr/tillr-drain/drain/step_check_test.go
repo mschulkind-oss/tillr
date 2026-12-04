@@ -13,6 +13,7 @@ import (
 )
 
 func TestStartupChecksEveryStepArgumentBranch(t *testing.T) {
+	t.Parallel()
 	root := scratchUnderDurable(t)
 	log := filepath.Join(root, "calls.jsonl")
 	program := filepath.Join(root, "step.py")
@@ -80,6 +81,7 @@ else:
 }
 
 func TestStartupChecksTheRealAdapterWithoutCandidateArtifacts(t *testing.T) {
+	t.Parallel()
 	_, _ = repositoryFile(t, "tools/tillr-loop/go.mod")
 	root := scratchUnderDurable(t)
 	steps := &ProcessSteps{Root: root, Store: filepath.Join(root, "absent-store"),

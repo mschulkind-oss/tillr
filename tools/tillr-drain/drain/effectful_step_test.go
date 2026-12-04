@@ -93,6 +93,7 @@ var effectfulStepFaultRows = []effectfulStepFaultRow{
 }
 
 func TestEffectfulPassStepsEnumerated(t *testing.T) {
+	t.Parallel()
 	requiredCategories := []string{"stage", "pin", "preserve", "record", "start_gate", "land", "clean_up"}
 	byName := make(map[string]effectfulPassStep, len(effectfulPassSteps))
 	byCategory := make(map[string]bool, len(requiredCategories))

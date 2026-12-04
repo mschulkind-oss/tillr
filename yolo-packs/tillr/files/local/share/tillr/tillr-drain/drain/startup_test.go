@@ -54,6 +54,7 @@ func readLoopResult(t *testing.T, root string) loopResult {
 // nobody kept: the policy it could not read, the status it answered with, and the file an
 // operator reads after the terminal is gone.
 func TestALoopThatCannotStartRecordsTheFaultItDiedOn(t *testing.T) {
+	t.Parallel()
 	root := scratch(t, "loop-startup")
 	policy := filepath.Join(root, "config", "tillr", "backend-policy.json")
 

@@ -596,6 +596,7 @@ func TestNewLoopFixtureHasNoWallLimit(t *testing.T) {
 }
 
 func TestCleanupStoreRunsEndsUnsignaledRunProcess(t *testing.T) {
+	t.Parallel()
 	dir := scratch(t, "cleanup-unsignaled-run")
 	storePath := filepath.Join(dir, "state.db")
 	writeFile(t, storePath, "not-a-sqlite-store")

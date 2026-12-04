@@ -136,6 +136,7 @@ exit 0`)
 }
 
 func TestSiteD19TriageSpanUsesClassifier(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	spansPath := filepath.Join(dir, "gate.spans.json")
 	raw, err := json.Marshal(gateSpansFile{
@@ -303,6 +304,7 @@ exit 0`)
 }
 
 func TestSiteD22JudgeHeavyGoUsesClassifier(t *testing.T) {
+	t.Parallel()
 	ctx := context.WithValue(context.Background(), heavyUnownedKey{}, true)
 	root := t.TempDir()
 	modDir := filepath.Join(root, "tools", "d22")

@@ -66,6 +66,7 @@ func landingCriteria(t *testing.T, path string) []landingCriterion {
 }
 
 func TestVerdictCountsIgnoreScratchNamesAndArguments(t *testing.T) {
+	t.Parallel()
 	invocations := []string{
 		"/scratch/no-verdict/gate --item item-land --root /scratch/no-verdict/repo",
 		"/scratch/no-verdict/land --item item-land --root /scratch/no-verdict/repo",

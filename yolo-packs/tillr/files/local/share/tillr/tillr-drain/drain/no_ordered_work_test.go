@@ -12,6 +12,7 @@ import (
 )
 
 func TestNoOrderedWorkEmptyQueueWhy(t *testing.T) {
+	t.Parallel()
 	root := fixtureRepo(t)
 	storePath := fixture(t)
 	pol := policy(t, "/bin/true")
@@ -48,6 +49,7 @@ func TestNoOrderedWorkEmptyQueueWhy(t *testing.T) {
 }
 
 func TestNoOrderedWorkWaitingOnOpenQuestionsWhy(t *testing.T) {
+	t.Parallel()
 	root := fixtureRepo(t)
 	if err := os.MkdirAll(filepath.Join(root, "docs"), 0o755); err != nil {
 		t.Fatal(err)
@@ -119,6 +121,7 @@ func TestNoOrderedWorkWaitingOnOpenQuestionsWhy(t *testing.T) {
 }
 
 func TestNoOrderedWorkOmittedWhenReadyWorkRemains(t *testing.T) {
+	t.Parallel()
 	root := fixtureRepo(t)
 	storePath := fixture(t, itemRecord("item-ready", "in-queue"))
 	pol := policy(t, "/bin/true")

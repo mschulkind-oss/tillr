@@ -52,6 +52,7 @@ func TestNodeScopeLoader(t *testing.T) {
 }
 
 func TestNodeScopePreservesNamedOutputWiring(t *testing.T) {
+	t.Parallel()
 	raw := strings.Replace(namedWorkflow, `"access":"write"`, `"access":"write","write_scope":["tools/item-a/"]`, 1)
 	w, err := decodeWorkflow([]byte(raw), "scout-then-build@v1")
 	if err != nil {
@@ -121,6 +122,7 @@ func TestNodeScopeLegacyContinuationKeepsItemBase(t *testing.T) {
 }
 
 func TestNodeScopeUsesItemExpansion(t *testing.T) {
+	t.Parallel()
 	w, err := decodeWorkflow([]byte(strings.Replace(workflowFixture, `"access":"write"`, `"access":"write","write_scope":["tools/tillr-drain/drain/"]`, 1)), "scout-then-build@v1")
 	if err != nil {
 		t.Fatal(err)

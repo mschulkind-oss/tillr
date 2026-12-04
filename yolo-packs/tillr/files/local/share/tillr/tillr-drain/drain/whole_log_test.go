@@ -93,6 +93,7 @@ func TestAPlanApplicationReadsNoWholeLogUnderTheWriteLock(t *testing.T) {
 // compares an event's Kind against (switch cases and ==/!= on e.Kind, including in same-package
 // fold helpers passed the selected events slice) are exactly the kinds it selects.
 func TestEveryFoldReadsTheKindsItSelects(t *testing.T) {
+	t.Parallel()
 	fset := token.NewFileSet()
 	dirs := []string{".", "../faults", "../preserved", "../workflow", "../remotesync", "../fixer", "../heavyrun", "../../tillr-run/run"}
 	if entries, err := os.ReadDir("../internal"); err == nil {
@@ -635,6 +636,7 @@ func TestAnApplicationSkipsStalePendingHistory(t *testing.T) {
 // kinds it correlates by kind (EventsOfKind) and joins them to the runs in memory.
 // Do not exempt shutdown spend: even one such query per loop can delay exit for minutes.
 func TestNoPassQueryCorrelatesTheEventsWithEachRun(t *testing.T) {
+	t.Parallel()
 	correlated := regexp.MustCompile(`object_id\s*=\s*runs\.run_id`)
 	err := filepath.WalkDir("..", func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
