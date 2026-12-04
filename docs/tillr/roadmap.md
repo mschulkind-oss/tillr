@@ -625,8 +625,10 @@ Eighth: these report what sections 3 and 4 repair.
   prioritized at the front of section 8 per the owner's 2026-12-01 direction. Both open questions
   ([`OQ-TWAF1`](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md#OQ-TWAF1) and
   [`OQ-TWAF2`](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md#OQ-TWAF2)) are settled;
-  slice `B1` (episode deduplication) is built (`69e749ef`), and slices `B2` through `B4` are
-  unblocked in the companion build plan.
+  all four slices are built: `B1` episode deduplication (`69e749ef`), `B2` fix-linked quiet
+  periods (`91f14b0b`), `B3` resolved-history wake suppression and batched reminders
+  (`1b914bca`), and `B4` auto-settlement and queue routing of resolved alerts (`654675cb`).
+  Next: graduate to `docs/reference/`.
 
 63. [The alert triage seat](../reference/tillr-alert-triage-seat.md): built; triage runs in a seat
     inside tillr on top of [the alert workflow](../reference/tillr-watch-alert-workflow.md).

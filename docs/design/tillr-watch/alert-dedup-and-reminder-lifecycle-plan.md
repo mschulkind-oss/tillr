@@ -3,21 +3,21 @@ title: "Collapse Repeat Watch Episodes, Pause Reminders During Active Fixes, and
 author: "Agent"
 date: 2026-12-02
 status: accepted
-stage: DECIDED
-stage-since: 2026-12-02
+stage: BUILT
+stage-since: 2026-12-04
 tags: [design, tillr, watch, alerting, deduplication, reminders, lifecycle, plan]
 depends-on:
   - alert-dedup-and-reminder-lifecycle.md
   - ../tillr-watch.md
 planning-actions: none
-summary: "Companion build plan for alert-dedup-and-reminder-lifecycle.md declaring four concrete build tasks (b1 built in 69e749ef; b2 through b4 remain) with zero open questions."
+summary: "Companion build plan for alert-dedup-and-reminder-lifecycle.md declaring four concrete build tasks, all built (b1 in 69e749ef, b2 in 91f14b0b, b3 in 1b914bca, b4 in 654675cb), with zero open questions."
 vantage:
   status-chip: true
 ---
 
 # Collapse Repeat Watch Episodes, Pause Reminders During Active Fixes, and Keep Resolved History Off the Live Wake Channel — Companion Build Plan
 
-**Design:** [`alert-dedup-and-reminder-lifecycle.md`](./alert-dedup-and-reminder-lifecycle.md) | **Design stamped at:** `14a09975e26501baac48fad94174bdd005e56320`
+**Design:** [`alert-dedup-and-reminder-lifecycle.md`](./alert-dedup-and-reminder-lifecycle.md) | **Design stamped at:** `9a1f558953affde260870f396d47bba0a3b9af84`
 
 ## Tasks
 
