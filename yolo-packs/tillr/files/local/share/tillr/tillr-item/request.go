@@ -56,6 +56,7 @@ func requestFace(args []string) (record.Envelope, int) {
 	after := fs.String("after", "", "place after this item")
 	ordinary := fs.Bool("ordinary", false, "file for the ordinary lanes only, not the express lanes")
 	exclusive := fs.Bool("exclusive", false, "run solo when no other ordinary agent, candidate gate, base replay or trunk proof is running")
+	trunkRepair := fs.Bool("trunk-repair", false, "file as a trunk-repair task (forbids trunk obstacles and omits the unproved-base warning)")
 	by := fs.String("by", "owner", "actor filing the request")
 	filedBy := fs.String("filed-by", "", "provenance actor filing the request (e.g. tillr-triage); defaults to --by")
 	dedupKey := fs.String("dedup-key", "", "idempotence key (<rule_id>:<cause_key>) to deduplicate open requests for one cause")
@@ -134,7 +135,7 @@ func requestFace(args []string) (record.Envelope, int) {
 	if err != nil {
 		return rejectionOrFailure(err, at)
 	}
-	filing := item.RequestFiling{Words: words, Title: *title, Seat: *seat, SeatExplicit: *seat != "", Paths: paths, DenyList: denyList, Checklists: loadedChecklists, Criteria: criteria, BlockedBy: blockedBy, Alerts: alerts, FiledBy: *filedBy, DedupKey: *dedupKey, MechanicRunID: runIDOrEnv(*mechanicRunID), Ordinary: *ordinary, Exclusive: *exclusive, DueAt: dueAt, RecurIntervalMs: recurMs, Destination: dest, At: at, By: actor, Via: *via}
+	filing := item.RequestFiling{Words: words, Title: *title, Seat: *seat, SeatExplicit: *seat != "", Paths: paths, DenyList: denyList, Checklists: loadedChecklists, Criteria: criteria, BlockedBy: blockedBy, Alerts: alerts, FiledBy: *filedBy, DedupKey: *dedupKey, MechanicRunID: runIDOrEnv(*mechanicRunID), Ordinary: *ordinary, Exclusive: *exclusive, TrunkRepair: *trunkRepair, DueAt: dueAt, RecurIntervalMs: recurMs, Destination: dest, At: at, By: actor, Via: *via}
 	if filing.Seat == "" {
 		filing.Seat = "build"
 	}

@@ -38,6 +38,9 @@ func storedItem(r *store.Reader, id string) (itemPayload, bool, error) {
 	if payload.Exclusive, err = readExclusive(r, id); err != nil {
 		return itemPayload{}, false, err
 	}
+	if payload.TrunkRepair, err = readTrunkRepair(r, id); err != nil {
+		return itemPayload{}, false, err
+	}
 	if payload.JudgeMode, err = readJudgeMode(r, id); err != nil {
 		return itemPayload{}, false, err
 	}

@@ -255,6 +255,7 @@ type StagedItem struct {
 	DesignDoc    string                    `json:"design_doc"`
 	Seat         string                    `json:"seat"`
 	Workflow     string                    `json:"workflow"`
+	TrunkRepair  bool                      `json:"trunk_repair"`
 	AllowedPaths []string                  `json:"allowed_paths"`
 	FiledRequest bool                      `json:"-"`
 	Criteria     []struct {

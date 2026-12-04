@@ -1403,6 +1403,8 @@ func definitionDiff(block, stored itemPayload) string {
 		return "express"
 	case block.Exclusive != stored.Exclusive:
 		return "exclusive"
+	case block.TrunkRepair != stored.TrunkRepair:
+		return "trunk_repair"
 	case block.JudgeMode != stored.JudgeMode:
 		return "judge"
 	case block.Workflow != stored.Workflow:
@@ -1631,6 +1633,12 @@ func parseItemBlocksScoped(file string, content []byte, skipLine func(int) bool)
 				bad("invalid-express", "express must be true or false")
 			}
 			b.payload.Express = express == "true"
+		}
+		if trunkRepair, named := attrs["trunk_repair"]; named {
+			if trunkRepair != "true" && trunkRepair != "false" {
+				bad("invalid-trunk-repair", "trunk_repair must be true or false")
+			}
+			b.payload.TrunkRepair = trunkRepair == "true"
 		}
 		if judge, named := attrs["judge"]; named {
 			if judge != "agent" {

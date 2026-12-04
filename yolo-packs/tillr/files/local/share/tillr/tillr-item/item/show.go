@@ -426,6 +426,9 @@ func readStoredItem(r *store.Reader, id string) (itemPayload, time.Time, error) 
 	if payload.Exclusive, err = readExclusive(r, id); err != nil {
 		return itemPayload{}, time.Time{}, err
 	}
+	if payload.TrunkRepair, err = readTrunkRepair(r, id); err != nil {
+		return itemPayload{}, time.Time{}, err
+	}
 	var hasTask bool
 	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'task')`).Scan(&hasTask); err != nil {
 		return itemPayload{}, time.Time{}, Internalf("checking task metadata: %v", err)
@@ -633,6 +636,20 @@ func readExclusive(r *store.Reader, id string) (bool, error) {
 		}
 	}
 	return exclusive, nil
+}
+
+// readTrunkRepair preserves the default for a read-only, pre-trunk_repair store.
+func readTrunkRepair(r *store.Reader, id string) (bool, error) {
+	var present, trunkRepair bool
+	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'trunk_repair')`).Scan(&present); err != nil {
+		return false, Internalf("checking trunk_repair metadata: %v", err)
+	}
+	if present {
+		if err := r.QueryRow(`SELECT trunk_repair FROM items WHERE item_id=?`, id).Scan(&trunkRepair); err != nil {
+			return false, Internalf("reading trunk_repair metadata: %v", err)
+		}
+	}
+	return trunkRepair, nil
 }
 
 // readJudgeMode is shared by the show and definition readers. A legacy store

@@ -105,7 +105,9 @@ type StageSpec struct {
 	// TrunkRedNotice carries open trunk-fixer notices when staging a non-fixer run
 	// while the trunk is red (OQ-GP7), so the worker does not spend its run on a failure
 	// it did not cause.
-	TrunkRedNotice  string
+	TrunkRedNotice string
+	// TrunkRepair marks a trunk-repair task (loaded from the stored item or set in tests).
+	TrunkRepair     bool
 	BaseAdvanceNote string
 	// AllowsNoChange is true on a single-worker@v1 work run or a planned-build@v1 plan run.
 	AllowsNoChange bool
@@ -258,6 +260,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 		endRead()
 		return err
 	}
+	spec.TrunkRepair = spec.TrunkRepair || recorded.TrunkRepair
 	if spec.BlockConflict != nil {
 		recorded.AllowedPaths = blockConflictPaths(recorded, *spec.BlockConflict)
 	}
@@ -726,9 +729,9 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 		earlier += guard
 	}
 	trunkNotice := spec.TrunkRedNotice
-	if IsRemoteSyncItem(spec.ItemID) {
+	if IsRemoteSyncItem(spec.ItemID) || IsTrunkFixer(spec.ItemID) || spec.TrunkRepair {
 		trunkNotice = ""
-	} else if trunkNotice == "" && !IsTrunkFixer(spec.ItemID) && s.Store != "" {
+	} else if trunkNotice == "" && s.Store != "" {
 		n, noticeErr := openTrunkRedNotice(ctx, s.Store)
 		if noticeErr != nil {
 			return storeReadErr(noticeErr)
@@ -773,7 +776,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 		capability = run.EndingCallSuspends
 	}
 	stagedUnprovedBase := trunkNotice != ""
-	if !isFork && !IsTrunkFixer(spec.ItemID) && !IsRemoteSyncItem(spec.ItemID) && s.Root != "" && itemBaseSHA != "" {
+	if !isFork && !IsTrunkFixer(spec.ItemID) && !spec.TrunkRepair && !IsRemoteSyncItem(spec.ItemID) && s.Root != "" && itemBaseSHA != "" {
 		green, greenErr := heavyGreen(ctx, s.Root)
 		if greenErr == nil {
 			if green == "" {
@@ -1059,7 +1062,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 		if err := trunkgreen.Reset(laneDir); err != nil {
 			return Externalf("resetting %s: %v", trunkgreen.FileName, err)
 		}
-		if stagedUnprovedBase && !isFork && !IsTrunkFixer(spec.ItemID) && !IsRemoteSyncItem(spec.ItemID) && itemBaseSHA != "" {
+		if stagedUnprovedBase && !isFork && !IsTrunkFixer(spec.ItemID) && !spec.TrunkRepair && !IsRemoteSyncItem(spec.ItemID) && itemBaseSHA != "" {
 			if err := trunkgreen.MarkStagedUnproved(laneDir, itemBaseSHA); err != nil {
 				return Externalf("marking unproved base on %s: %v", spec.LaneID, err)
 			}
@@ -1591,6 +1594,8 @@ func stagedSeat(recorded stagedItem, spec StageSpec) string {
 // with no title will have no title on every retry, so staging it again learns nothing and
 // backing the whole queue off for it stalls work that is fine. The loop holds that one
 // item; see loop.go.
+const trunkRepairBriefRule = "Trunk-repair task rule: `OBSTACLE: trunk` is forbidden (a red or unproved base is the work; leave unrelated red tests untouched). Commit every passing fix that leaves the trunk better and list any remaining, moved, already-passing, or other-cause named tests in `REMAINING-TESTS:` in your report instead of stopping to dispute stale task prose or partial failures. `OBSTACLE: definition` is allowed only as a last resort when zero named tests can be fixed without contradicting a settled design ruling or making an unsettled product-behavior choice."
+
 func briefValuesFor(recorded stagedItem, spec StageSpec, target, targetKind, baseSHA, durableDir string, at time.Time) (briefValues, error) {
 	if recorded.ItemID == "" {
 		return nil, Usagef("staging %s: the store holds no item %q, and a brief is about one item", spec.RunID, spec.ItemID)
@@ -1622,7 +1627,9 @@ func briefValuesFor(recorded stagedItem, spec StageSpec, target, targetKind, bas
 		settled = "This is the one conflict-fix run the item is allowed. The squash conflict is a fact about the moved trunk, not a verdict about the candidate, so do not redesign the item and do not treat the conflict as a failed attempt. Resolve the conflict and commit the resolution."
 	}
 	if IsTrunkFixer(recorded.ItemID) && spec.Conflict == nil {
-		settled = "This is a trunk fixer the loop filed for a red check: its criterion is the whole brief. A `trunk` obstacle is not open to it, since repairing the trunk is its work. " + GeneratedRepairRule
+		settled = "This is a trunk fixer the loop filed for a red check: its criterion is the whole brief. A `trunk` obstacle is not open to it, since repairing the trunk is its work. " + GeneratedRepairRule + "\n\n" + trunkRepairBriefRule
+	} else if (spec.TrunkRepair || recorded.TrunkRepair) && spec.Conflict == nil && spec.BlockConflict == nil && spec.SplitCall == nil && spec.RewriteCall == nil {
+		settled = trunkRepairBriefRule
 	}
 	if isForkRebaseItem(recorded.ItemID) && spec.Conflict == nil {
 		task = "Carry out the current fork rebase request's criterion. The lane's delivery target says which piece to perform; this request has no document block."

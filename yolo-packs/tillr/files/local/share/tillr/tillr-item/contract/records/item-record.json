@@ -31,6 +31,7 @@
     "judge_mode": "",
     "express": false,
     "exclusive": false,
+    "trunk_repair": false,
     "updated_at": "2026-11-16T00:00:00Z",
     "event_seq": 1
   }

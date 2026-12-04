@@ -73,6 +73,7 @@ type RequestFiling struct {
 	InitialState    string
 	Ordinary        bool
 	Exclusive       bool
+	TrunkRepair     bool
 	DueAt           *int64
 	RecurIntervalMs *int64
 	Destination     Destination
@@ -132,6 +133,9 @@ func requestInputHash(f RequestFiling) string {
 	}
 	if f.Exclusive {
 		fields = append(fields, "exclusive")
+	}
+	if f.TrunkRepair {
+		fields = append(fields, "trunk_repair")
 	}
 	if f.DueAt != nil {
 		fields = append(fields, "due_at", *f.DueAt)
@@ -380,7 +384,7 @@ func FileRequest(ctx context.Context, tx *store.Tx, f RequestFiling) (record.Env
 	rows.Close()
 	if matchedOpen {
 		if matchedHeld != input {
-			return record.Envelope{}, Rejectionf("request-differs", matchedID, "these words already filed %s with a different title, seat, workflow, criteria, express or exclusive choice or dependencies; change that item, or file different words", matchedID)
+			return record.Envelope{}, Rejectionf("request-differs", matchedID, "these words already filed %s with a different title, seat, workflow, criteria, express, exclusive or trunk-repair choice or dependencies; change that item, or file different words", matchedID)
 		}
 		return queuePosition(r, "item.request", matchedID, f.At)
 	}
@@ -522,7 +526,7 @@ func insertRequest(ctx context.Context, tx *store.Tx, f RequestFiling, id, hash,
 	}
 	payload := itemPayload{
 		ItemID: id, Title: f.Title, State: "in-queue", Seat: f.Seat, Workflow: f.Workflow,
-		AllowedPaths: f.Paths, BlockedBy: f.BlockedBy, Express: !f.Ordinary && !f.Exclusive, Exclusive: f.Exclusive,
+		AllowedPaths: f.Paths, BlockedBy: f.BlockedBy, Express: !f.Ordinary && !f.Exclusive, Exclusive: f.Exclusive, TrunkRepair: f.TrunkRepair,
 		DueAt: f.DueAt, RecurIntervalMs: f.RecurIntervalMs, Criteria: criteria,
 	}
 	env, err := envelopeOf(RecordKind, id, f.At, payload)
