@@ -35,6 +35,8 @@ Conflict
 ConflictKind
 CriterionHash
 CriterionReplacement
+CriterionSupersession
+CriterionSupersessionsOf
 CurrentEditRevision
 CurrentLanding
 DecidedByOwner

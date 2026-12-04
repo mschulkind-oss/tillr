@@ -162,3 +162,8 @@ func readCriterionSupersessions(r *store.Reader, itemID string) (map[string][]Cr
 	}
 	return out, nil
 }
+
+// CriterionSupersessionsOf answers an item's criterion supersessions by criterion id, oldest first.
+func CriterionSupersessionsOf(r *store.Reader, itemID string) (map[string][]CriterionSupersession, error) {
+	return readCriterionSupersessions(r, itemID)
+}

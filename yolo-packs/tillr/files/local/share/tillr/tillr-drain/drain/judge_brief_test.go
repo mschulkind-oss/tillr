@@ -297,3 +297,44 @@ func TestJudgeBriefVerdictShapeAcceptedOnFirstTry(t *testing.T) {
 		return nil
 	})
 }
+
+func TestJudgeBriefSupersessionShowsReplacedText(t *testing.T) {
+	f, l, c := heldCandidateFixture(t)
+	ctx := context.Background()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO item_criterion_supersessions (item_id, criterion_id, seq, prior_text, prior_hash, new_text, new_hash, reason, "by", at) VALUES (?, 'c1', 1, 'the unmeasurable first text', 'oldhash', 'the first criterion of item-a', 'newhash', 'text could not be checked', 'design', '2026-12-04T00:00:00Z')`, c.ItemID)
+		return err
+	})
+	receipt := JudgeReceipt{Request: run.Request{RunID: "next-judge"}, Options: item.JudgeOptions{Head: c.HeadSHA}}
+	if err := l.stageJudge(ctx, c, &receipt, "judge-session"); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(l.laneDirPath(c.LaneID), BriefFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"## Replaced criteria", "the unmeasurable first text", "text could not be checked", "not an added criterion", "Standing text of c1: the first criterion of item-a"} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("brief lacks %q:\n%s", want, raw)
+		}
+	}
+}
+
+func TestJudgeSupersessionStaleIsRecognized(t *testing.T) {
+	f, l, c := heldCandidateFixture(t)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO item_criterion_supersessions (item_id, criterion_id, seq, prior_text, prior_hash, new_text, new_hash, reason, "by", at) VALUES (?, 'c1', 1, 'old', 'oldhash', 'new', 'newhash', 'r', 'design', '2026-12-04T00:00:00Z')`, c.ItemID)
+		return err
+	})
+	hashErr := item.Rejectionf("criterion-hash", c.ItemID, "criterion hash differs for c1")
+	stale := []byte(`{"verdicts":[{"criterion_id":"c1","criterion_hash":"oldhash"}]}`)
+	if !l.supersessionStale(context.Background(), c.ItemID, stale, hashErr) {
+		t.Fatal("criterion-hash naming a replaced hash must be stale")
+	}
+	if l.supersessionStale(context.Background(), c.ItemID, []byte(`{"verdicts":[{"criterion_id":"c1","criterion_hash":"junk"}]}`), hashErr) {
+		t.Fatal("a hash no supersession replaced is a form error")
+	}
+	if l.supersessionStale(context.Background(), c.ItemID, stale, item.Rejectionf("judge-scope", c.ItemID, "x")) {
+		t.Fatal("only criterion-hash rejections are stale")
+	}
+}

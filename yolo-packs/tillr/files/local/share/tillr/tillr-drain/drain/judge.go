@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/criterionsupersession"
 	"github.com/mschulkind-oss/tillr-drain/internal/joinmerge"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -916,7 +917,7 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 			}
 			return c, true, nil
 		}
-		if isAmendmentStaleError(err) || isEditStaleError(err) {
+		if isAmendmentStaleError(err) || isEditStaleError(err) || l.supersessionStale(ctx, c.ItemID, receipt.Raw, err) {
 			l.reportf("loop: %s judge verdict stale (%s); re-judging\n", c.ItemID, err.Error())
 			_ = os.Remove(receiptPath)
 			prevReq := receipt.Request
@@ -1270,6 +1271,7 @@ func (l *Loop) stageJudge(ctx context.Context, c Candidate, receipt *JudgeReceip
 	var splitInfo *item.SplitPartInfo
 	var recordedGaps []item.RecordedSplitGap
 	var amendmentGaps []item.RecordedAmendmentGap
+	var replaced map[string][]item.CriterionSupersession
 	db, err := store.OpenRead(ctx, l.cfg.Store)
 	if err != nil {
 		return err
@@ -1291,6 +1293,10 @@ func (l *Loop) stageJudge(ctx context.Context, c Candidate, receipt *JudgeReceip
 			return err
 		}
 		history, err = judgeRefusalHistory(r, c.ItemID)
+		if err != nil {
+			return err
+		}
+		replaced, err = item.CriterionSupersessionsOf(r, c.ItemID)
 		if err != nil {
 			return err
 		}
@@ -1520,6 +1526,7 @@ Never change the worker's candidate.
 `, c.ItemID, receipt.Request.RunID, c.Worktree, output, receipt.Options.Head, receipt.Options.Tree, receipt.Options.Head, receipt.Options.Tree, candDir, candDir, candDir, receipt.Options.Head, seatLines(l.currentPolicy()), diffPath, c.BaseSHA, receipt.Options.Head, changedPaths, criteria.String())
 	}
 	brief += history
+	brief += criterionsupersession.Format(replaced)
 	if len(receipt.Writers) == 0 {
 		for _, producer := range receipt.Producers {
 			brief += fmt.Sprintf("\nRead-only producer: node:%s\n", producer.NodeID)
@@ -2026,4 +2033,21 @@ func judgeSessionFromActor(actor string) string {
 		}
 	}
 	return ""
+}
+
+// supersessionStale reports whether a criterion-hash rejection names a text a supersession
+// has since replaced, so the verdict is discarded and the item judged again on the new text.
+func (l *Loop) supersessionStale(ctx context.Context, itemID string, raw []byte, err error) bool {
+	if rej, ok := item.RejectionOf(err); !ok || rej.Rule != "criterion-hash" || l.cfg.Store == "" {
+		return false
+	}
+	var history map[string][]item.CriterionSupersession
+	if l.readStore(ctx, func(r *store.Reader) error {
+		var rerr error
+		history, rerr = item.CriterionSupersessionsOf(r, itemID)
+		return rerr
+	}) != nil {
+		return false
+	}
+	return criterionsupersession.VerdictStale(raw, history)
 }

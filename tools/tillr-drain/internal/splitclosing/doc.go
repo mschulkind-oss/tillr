@@ -1,4 +1,4 @@
-// tillr-arch: layer=2 imports=drainmodel,storelog,runhistory
+// tillr-arch: layer=2 imports=criterionsupersession,drainmodel,storelog,runhistory
 
 // Package splitclosing implements the split-design slice 7 closing check and
 // design-seat extension flow for split parent items.

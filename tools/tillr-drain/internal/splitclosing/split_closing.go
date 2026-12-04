@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-drain/internal/criterionsupersession"
 	"io"
 	"os"
 	"path/filepath"
@@ -117,6 +118,8 @@ type Criterion struct {
 	Text       string
 	ClaimClass string
 	Hash       string
+	// Replacements is the criterion's replaced-text history, oldest first.
+	Replacements []item.CriterionSupersession
 }
 
 type Record struct {
@@ -424,6 +427,13 @@ func readInputs(r *store.Reader, parent string) (words []byte, criteria []Criter
 		return nil, nil, nil, nil, err
 	}
 	rows.Close()
+	history, err := item.CriterionSupersessionsOf(r, parent)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	for i := range criteria {
+		criteria[i].Replacements = history[criteria[i].ID]
+	}
 	statement, _, err = item.ReadSplit(r, parent)
 	if err != nil {
 		return nil, nil, nil, nil, err
@@ -453,6 +463,7 @@ func FormatClosingBrief(parent, runID, target, head, tree, evalOut, seats string
 	for _, c := range criteria {
 		fmt.Fprintf(&b, "- %s (%s, hash=%s): %s\n", c.ID, c.ClaimClass, c.Hash, c.Text)
 	}
+	b.WriteString(replacedCriteria(criteria))
 	fmt.Fprintf(&b, "\n### Split Coverage Table\n")
 	covRaw, _ := json.MarshalIndent(statement.Coverage, "", "  ")
 	b.Write(covRaw)
@@ -492,6 +503,7 @@ func FormatExtensionBrief(parent, runID, target, outPath, seats string, words []
 	for _, c := range criteria {
 		fmt.Fprintf(&b, "- %s (%s, hash=%s): %s\n", c.ID, c.ClaimClass, c.Hash, c.Text)
 	}
+	b.WriteString(replacedCriteria(criteria))
 	fmt.Fprintf(&b, "\n### Existing Split Statement\n")
 	stmtRaw, _ := json.MarshalIndent(statement, "", "  ")
 	b.Write(stmtRaw)
@@ -623,6 +635,7 @@ func FormatDefectiveBrief(parent, runID, target, outPath, seats string, words []
 	for _, c := range criteria {
 		fmt.Fprintf(&b, "- %s (%s, hash=%s): %s\n", c.ID, c.ClaimClass, c.Hash, c.Text)
 	}
+	b.WriteString(replacedCriteria(criteria))
 	fmt.Fprintf(&b, "\n### Existing Split Statement\n")
 	stmtRaw, _ := json.MarshalIndent(statement, "", "  ")
 	b.Write(stmtRaw)
@@ -1348,4 +1361,13 @@ func settleExtend(ctx context.Context, env Env, s *store.Store, parent string, s
 		return refuseOrHold(err.Error())
 	}
 	return true, nil
+}
+
+// replacedCriteria renders the parent criteria's replaced-text history for a brief.
+func replacedCriteria(criteria []Criterion) string {
+	history := map[string][]item.CriterionSupersession{}
+	for _, c := range criteria {
+		history[c.ID] = c.Replacements
+	}
+	return criterionsupersession.Format(history)
 }
