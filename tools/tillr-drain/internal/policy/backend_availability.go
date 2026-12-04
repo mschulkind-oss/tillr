@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -144,6 +145,10 @@ func ProbeBackendProvenance(ctx context.Context, path, root, backend string, arg
 	} else if probeErr != nil {
 		p.ExitCode = -1
 	}
+	if probeErr != nil && prov.Actor == ProbeActorDrain && ctx.Err() != nil {
+		// Loop shutdown ended the probe; that says nothing about the backend.
+		return ctx.Err()
+	}
 	text := out.buf.String()
 	if probeErr != nil && strings.TrimSpace(text) == "" {
 		text = probeErr.Error()
@@ -155,10 +160,16 @@ func ProbeBackendProvenance(ctx context.Context, path, root, backend string, arg
 			return err
 		}
 	}
+	superseded := false
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		var err error
+		superseded = false
 		if p.ClosingOutcomeSeq, p.ClosingRunID, err = closingOutcome(tx, backend); err != nil {
 			return err
+		}
+		if prov.ExpectClosingSeq != 0 && p.ClosingOutcomeSeq != prov.ExpectClosingSeq {
+			superseded = true
+			return nil
 		}
 		payload, err := json.Marshal(p)
 		if err != nil {
@@ -175,6 +186,12 @@ func ProbeBackendProvenance(ctx context.Context, path, root, backend string, arg
 	})
 	if err != nil {
 		return err
+	}
+	if superseded {
+		if p.EvidencePath != "" {
+			_ = os.Remove(p.EvidencePath)
+		}
+		return nil
 	}
 	if probeErr != nil {
 		return drainmodel.Externalf("backend %s probe failed: %v; backend remains closed (evidence %s)", backend, probeErr, p.EvidencePath)

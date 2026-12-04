@@ -63,11 +63,13 @@ func TestStateCachesAndWakes(t *testing.T) {
 	s.SignalSync()
 	s.SignalTrunkProof()
 	s.SignalGC()
+	s.SignalClosedProbe()
 	for name, ch := range map[string]<-chan struct{}{
-		"pass":        s.PassWakeChan(),
-		"sync":        s.SyncWakeChan(),
-		"trunk-proof": s.TrunkProofWakeChan(),
-		"gc":          s.GCWakeChan(),
+		"pass":         s.PassWakeChan(),
+		"sync":         s.SyncWakeChan(),
+		"trunk-proof":  s.TrunkProofWakeChan(),
+		"gc":           s.GCWakeChan(),
+		"closed-probe": s.ClosedProbeWakeChan(),
 	} {
 		select {
 		case <-ch:

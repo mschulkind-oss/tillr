@@ -1248,6 +1248,7 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	stopGC := func() {}
 	stopCIWatch := func() {}
 	stopLiveRun := func() {}
+	stopClosedProbe := func() {}
 	stopReadFaceTiming := func() {}
 	if !l.pollOnly && l.ownerMigrationItem == "" {
 		if err := l.seedActorCaches(ctx, &result); err != nil {
@@ -1269,6 +1270,7 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 		if !l.nonLanding {
 			stopLiveRun = l.startLiveRunActor(ctx, &result)
 		}
+		stopClosedProbe = l.startClosedProbeActor(ctx)
 		stopReadFaceTiming = l.startReadFaceTimingActor(ctx)
 		stopStage = l.startStageCoordinator(ctx, &result)
 		stopLaunch = l.startLaunchCoordinator(ctx, &result)
@@ -1289,6 +1291,7 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	stopGC()
 	stopCIWatch()
 	stopLiveRun()
+	stopClosedProbe()
 	stopReadFaceTiming()
 	stopStage()
 	stopLaunch()
@@ -3341,6 +3344,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	if err := RecordBackendOutcomes(ctx, l.cfg.Store); err != nil {
 		return laneOutcome{err: err}
 	}
+	l.actors.SignalClosedProbe()
 	if intake == landingOfferMissingCommit {
 		if err := l.checkItemTerminal(ctx, request.ItemID, "settle"); err != nil {
 			return laneOutcome{err: err}

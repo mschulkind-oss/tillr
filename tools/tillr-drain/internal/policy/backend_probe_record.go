@@ -33,6 +33,10 @@ type ProbeProvenance struct {
 	Trigger      string
 	InputsDigest string
 	Route        string
+	// ExpectClosingSeq, when set, is the closing outcome the probe was started
+	// for. A probe that finds a different (newer) closure at record time is
+	// discarded, so a probe older than a newer closure cannot reopen it.
+	ExpectClosingSeq int64
 }
 
 // ManualProbeProvenance is the provenance of `probe-backend` run by an operator.
@@ -55,6 +59,10 @@ type BackendProbePayload struct {
 	DurationMS        int64  `json:"duration_ms"`
 	Summary           string `json:"summary,omitempty"`
 	EvidencePath      string `json:"evidence_path,omitempty"`
+	// PreviousRunID and PreviousOutcomeSeq name the earlier closure a
+	// falsified-by-repeat record compared against.
+	PreviousRunID      string `json:"previous_run_id,omitempty"`
+	PreviousOutcomeSeq int64  `json:"previous_outcome_seq,omitempty"`
 }
 
 var redactionRules = []struct {

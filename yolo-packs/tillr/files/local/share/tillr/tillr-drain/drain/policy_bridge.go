@@ -110,7 +110,9 @@ func CheckQuotaGroups(policies ...*Policy) error {
 
 func (l *Loop) refreshPolicy() error {
 	target := policy.ReloadTarget{PolicyRef: &l.cfg.PolicyRef, Profile: &l.cfg.PolicyProfile, Profiles: &l.cfg.PolicyProfiles, ProfileRefs: &l.cfg.PolicyProfileRefs, Loaded: &l.profilePolicies}
-	return policy.RefreshPolicyWithStore(context.Background(), l.cfg.Root, l.cfg.Store, target, l.cfg.Now, &l.policyMu, &l.cfg.Policy, &l.policyState, &l.policyRecorded, l.reportf)
+	err := policy.RefreshPolicyWithStore(context.Background(), l.cfg.Root, l.cfg.Store, target, l.cfg.Now, &l.policyMu, &l.cfg.Policy, &l.policyState, &l.policyRecorded, l.reportf)
+	l.actors.SignalClosedProbe()
+	return err
 }
 
 // Forwarding wrappers for seat_escalation.go.

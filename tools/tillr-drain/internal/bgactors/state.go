@@ -61,6 +61,7 @@ type State struct {
 	GC             Slot
 	CIWatch        Slot
 	LiveRun        Slot
+	ClosedProbe    Slot
 	ReadFaceTiming ReadFaceTimingState
 
 	ciWatchCancelMu sync.Mutex
@@ -104,6 +105,7 @@ func (s *State) Ensure() {
 	s.GC.Ensure()
 	s.CIWatch.Ensure()
 	s.LiveRun.Ensure()
+	s.ClosedProbe.Ensure()
 	s.ReadFaceTiming.Slot.Ensure()
 }
 
@@ -198,6 +200,24 @@ func (s *State) CancelCIWatch() {
 	if cancel != nil {
 		cancel()
 	}
+}
+
+// SignalClosedProbe wakes the closed-backend probe actor.
+func (s *State) SignalClosedProbe() {
+	s.Ensure()
+	s.cacheMu.RLock()
+	ch := s.ClosedProbe.Wake
+	s.cacheMu.RUnlock()
+	gateland.SignalWake(ch)
+}
+
+// ClosedProbeWakeChan returns the closed-backend probe actor's wake channel.
+func (s *State) ClosedProbeWakeChan() <-chan struct{} {
+	s.Ensure()
+	s.cacheMu.RLock()
+	ch := s.ClosedProbe.Wake
+	s.cacheMu.RUnlock()
+	return ch
 }
 
 // SignalLiveRun wakes the live-run coordinator actor.
