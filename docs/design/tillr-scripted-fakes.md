@@ -16,7 +16,7 @@ summary: "Specifies an offline end-to-end test and rehearsal harness that drives
 next: "Slices sf1 through sf4 (47835c68, c7df7835, 9f691de9, ec0b6e17, baa90e1e) are built; build remaining unblocked tasks sf5 through sf9 from tillr-scripted-fakes-plan.md (all Waits on questions: none after OQ-SF1 and OQ-SF2 were pruned as Option A designer's decisions under the open-question gate)."
 depends-on:
   - ./tillr-native-agent-backend.md
-  - ./tillr-landing-call.md
+  - ../reference/tillr-landing-call.md
   - ./tillr-seat-profiles.md
   - ../reference/tillr-quota-profile-switching.md
   - ./tillr-conflict-avoidance-and-repair.md
@@ -47,7 +47,7 @@ vantage:
 
 **Awaits your review:** the pruned open-question decisions [`OQ-SF1`](#OQ-SF1) and [`OQ-SF2`](#OQ-SF2) (Option A) and 7 designer's decisions [`D-SF1`](#D-SF1) to [`D-SF7`](#D-SF7) in [the ledger](#decision-ledger). The owner may overturn any of them.
 
-**Reads with:** [`tillr-scripted-fakes-plan.md`](./tillr-scripted-fakes-plan.md) (staged build tasks `sf1`–`sf9`), [the native agent backend](./tillr-native-agent-backend.md) (`TILLR_NATIVE_MOCK_URL`, `Provider`, and `BedrockProvider`), [the multi-model adapter reference](../reference/tillr-muse-backend.md) (`run-*` argv, report keys, and failover classes), [the Claude backend reference](../reference/tillr-claude-backend.md) (`claude-landing` MCP/hooks and `claude-quota`), [the landing call](./tillr-landing-call.md) (`call-suspends`, `landing-offer.json`, and `landing-answer.json`), [drain seat profiles](./tillr-seat-profiles.md) and [quota profile switching](../reference/tillr-quota-profile-switching.md) (`backend-policy.<name>.json`, quota pools, and profile switching), [conflict avoidance and repair](./tillr-conflict-avoidance-and-repair.md), [item split](./tillr-item-split.md), [restarting tillr](../reference/tillr-restart.md), and [gate check rules](../reference/gate-check-rules.md#a-check-asserts-what-was-recorded-never-elapsed-time).
+**Reads with:** [`tillr-scripted-fakes-plan.md`](./tillr-scripted-fakes-plan.md) (staged build tasks `sf1`–`sf9`), [the native agent backend](./tillr-native-agent-backend.md) (`TILLR_NATIVE_MOCK_URL`, `Provider`, and `BedrockProvider`), [the multi-model adapter reference](../reference/tillr-muse-backend.md) (`run-*` argv, report keys, and failover classes), [the Claude backend reference](../reference/tillr-claude-backend.md) (`claude-landing` MCP/hooks and `claude-quota`), [the landing call](../reference/tillr-landing-call.md) (`call-suspends`, `landing-offer.json`, and `landing-answer.json`), [drain seat profiles](./tillr-seat-profiles.md) and [quota profile switching](../reference/tillr-quota-profile-switching.md) (`backend-policy.<name>.json`, quota pools, and profile switching), [conflict avoidance and repair](./tillr-conflict-avoidance-and-repair.md), [item split](./tillr-item-split.md), [restarting tillr](../reference/tillr-restart.md), and [gate check rules](../reference/gate-check-rules.md#a-check-asserts-what-was-recorded-never-elapsed-time).
 
 **Words.** Item, node, run, session, seat, worktree, verdict, and charter keep their meanings in [the vocabulary](./tillr-vocabulary.md#5-the-words); split, part, parent, and donor candidate keep their meanings in [item split](./tillr-item-split.md). Seven terms are used with exact meanings here:
 

@@ -29,7 +29,7 @@ next: "dr1 (ee9aa561) and post-gate [review] scope, diff-review runner, return r
 
 **Needs your ruling:** None. Eleven designer's decisions (`D-DR3` through `D-DR13`, with `D-DR6` superseded) await review in the [Decision Ledger](#decision-ledger); one question in [Open Questions](#open-questions) ([`OQ-DR3`](#OQ-DR3)) is blocked until live reviews run.
 
-**Reads with:** [implementation plan](./tillr-diff-review-plan.md), [which reviewer reads which change](./tillr-review-rules.md), [the compliance officer](./tillr-design-document-check.md), [who made the decisions](../tillr/decision-provenance-review.md), [judge and lifecycle](../reference/tillr-judge-and-lifecycle.md), [the graph design](./tillr-graph-is-the-path.md), [the landing call](./tillr-landing-call.md) and [planning](./tillr-planning-node-model-tiering.md).
+**Reads with:** [implementation plan](./tillr-diff-review-plan.md), [which reviewer reads which change](./tillr-review-rules.md), [the compliance officer](./tillr-design-document-check.md), [who made the decisions](../tillr/decision-provenance-review.md), [judge and lifecycle](../reference/tillr-judge-and-lifecycle.md), [the graph design](./tillr-graph-is-the-path.md), [the landing call](../reference/tillr-landing-call.md) and [planning](./tillr-planning-node-model-tiering.md).
 
 ---
 

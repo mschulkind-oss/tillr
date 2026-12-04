@@ -36,7 +36,7 @@ depends-on:
 
 **Needs your ruling:** None.
 
-**Reads with:** [item graphs](../reference/tillr-item-graphs.md) (the built graph machinery this extends and partly overturns), [the drain's successor function](../reference/tillr-drain-successor.md) (the earlier pure function this splits in two), [the core and the landing definition](./tillr-core-and-git-landing.md) (why the rule table belongs to a definition), [the gate reference](../reference/gate.md) (the full-suite tier, the green pointer and the revert setting), [the landing principles](./landing-principles.md) (rulings a landing change is checked against), [early design landing](./tillr-early-design-landing.md) (how a question and its design reach the trunk ahead of their item), [the landing call](./tillr-landing-call.md) (how a worker states its ending), [the storage design](./tillr-storage.md) (the structure behind the store), [the vocabulary](./tillr-vocabulary.md) (one meaning for item, node, run, session and worktree; [Section 6](#6-scheduling) carries its text on worktrees).
+**Reads with:** [item graphs](../reference/tillr-item-graphs.md) (the built graph machinery this extends and partly overturns), [the drain's successor function](../reference/tillr-drain-successor.md) (the earlier pure function this splits in two), [the core and the landing definition](./tillr-core-and-git-landing.md) (why the rule table belongs to a definition), [the gate reference](../reference/gate.md) (the full-suite tier, the green pointer and the revert setting), [the landing principles](./landing-principles.md) (rulings a landing change is checked against), [early design landing](./tillr-early-design-landing.md) (how a question and its design reach the trunk ahead of their item), [the landing call](../reference/tillr-landing-call.md) (how a worker states its ending), [the storage design](./tillr-storage.md) (the structure behind the store), [the vocabulary](./tillr-vocabulary.md) (one meaning for item, node, run, session and worktree; [Section 6](#6-scheduling) carries its text on worktrees).
 
 ---
 
@@ -104,7 +104,7 @@ Each term is used throughout with exactly this meaning. Terms marked *(coined he
 | **Observed node** and **dispatched child** *(coined here)* | A sub-agent that tillr recorded but did not start, and one that tillr started. Both are nodes inside their parent. | An observed node is never the producer of a checked input. |
 | **Identical repeat** *(coined here)* | An ending whose cause and evidence key equal those of an earlier ending in the same chain. Defined in [Section 7](#7-what-stops-repetition). | Not "the second failure". Two different failures are not a repeat. |
 | **Cut** and **early landing** | A cut is a command node that builds a documents-only candidate on the trunk tip; an early landing is the landing of that candidate before the item's deliverable. Both are defined in [early design landing](./tillr-early-design-landing.md#2-the-words). | A cut is not a rebase: it writes nothing to the item branch. |
-| **Landing call** | The tool call by which a worker ends its run and offers its commit; a refusal comes back as that call's result. Defined in [the landing call](./tillr-landing-call.md#2-the-words). | Not a node. It is the stated ending of a work node. |
+| **Landing call** | The tool call by which a worker ends its run and offers its commit; a refusal comes back as that call's result. Defined in [the landing call](../reference/tillr-landing-call.md#1-the-words). | Not a node. It is the stated ending of a work node. |
 
 ---
 
@@ -153,7 +153,7 @@ A kind not in this table is refused when a template or a rule table is loaded. A
 
 Every node ends with an explicit cause. The rules that apply to all kinds:
 
-1. **An ending is written, never inferred.** An agent node states its ending in a structured record the adapter reads. That record is written by the tool the worker calls to end: `land` for `submitted`, `obstacle` for an objection ([the landing call](./tillr-landing-call.md)). Where the adapter's ending capability (what it declares about how its harness can end a run) is `footer`, the adapter writes the record from the report's footer. No result is read from the tail of a log.
+1. **An ending is written, never inferred.** An agent node states its ending in a structured record the adapter reads. That record is written by the tool the worker calls to end: `land` for `submitted`, `obstacle` for an objection ([the landing call](../reference/tillr-landing-call.md)). Where the adapter's ending capability (what it declares about how its harness can end a run) is `footer`, the adapter writes the record from the report's footer. No result is read from the tail of a log.
 2. **A process that ends by itself and states nothing has ended `missing-output`.** That is an event: the worker stopped without saying why. It returns to the same session with a message naming what is missing.
 3. **A process that was stopped has no ending.** That is an exception. The node resumes.
 4. **tillr's own checks at the end of a node can refuse it.** A dirty worktree or a missing commit is answered inside the `land` call and ends nothing. A write to protected state, or a missing or malformed declared output, ends the node `refused-by-check` with the check's output; so do the first two on an adapter with no tool. It returns to the same session.
@@ -362,7 +362,7 @@ This is the rule table for this repository's landing definition. "Producer" mean
 | 7 | A judge ended `fail`; or `pass` | A resume of the producer with the findings, delivered as the answer to the producer's open landing call; or a gate run |
 | 8 | A gate run ended `pass` | A land attempt, unless the trunk facts make it wait ([Section 8.2](#82-proof-and-a-red-trunk)) |
 | 9 | A gate run ended `refused` | A resume of the producer with the gate's output (R4), delivered as the answer to the producer's open landing call |
-| 10 | A land attempt for the item's deliverable ended `landed` | Nothing. The graph is complete. The producer's landing call stays open until the proof covers the landing, then closes; when the item's worktree is released is [the landing call's question](./tillr-landing-call.md#OQ-LC1) |
+| 10 | A land attempt for the item's deliverable ended `landed` | Nothing. The graph is complete. The producer's landing call stays open until the proof covers the landing, then closes; when the item's worktree is released is [the landing call's ruling](../reference/tillr-landing-call.md#OQ-LC1) |
 | 11 | A land attempt or a take-in ended `conflict` | A resume, on the latest trunk, of the session that last wrote the conflicting paths, with the paths, delivered as the answer to the producer's open landing call |
 | 12 | A node ended with an objection naming the design seat | A design answer that starts at the objector's head and forks the document's designer session; when it ends `answered`, a resume of the objector from the design's commit, which does not wait for row 27 |
 | 13 | A node ended with an objection naming the owner, with its question | A cut of the question's documents, its gate run and its land attempt, then an owner question node after the landing, or directly when the cut ends `empty`. When the owner question ends `answered`, a resume of the objector with the answer |
@@ -736,7 +736,7 @@ Each of these is an amendment owed in the document that holds the row.
 | | [OQ-GR1](../reference/gate.md#why-its-this-way), the red cap | Overturned by [OQ-GP7](#OQ-GP7) and replaced by the one waiting rule of [Section 8.2](#82-proof-and-a-red-trunk) |
 | | [OQ-GR2](../reference/gate.md#why-its-this-way), new work cut from the green pointer | Kept for new work by [`D-GR24`](../reference/gate.md#why-its-this-way): a new item starts from the green pointer once its blocker's landing is proved, and a trunk fixer starts from the tip. R8 states the same |
 | | `D-GR6`, automatic revert | On ([OQ-GP1](#OQ-GP1)); stated in [the gate reference](../reference/gate.md#a-red-proof) |
-| [The landing call](./tillr-landing-call.md) | Suspend and resume by a tool result | Designs "done is a suspended tool call" for tillr |
+| [The landing call](../reference/tillr-landing-call.md) | Suspend and resume by a tool result | Documents "done is a suspended tool call" for tillr |
 
 ### 12.3 Mechanisms of the drain
 

@@ -7,7 +7,7 @@ import (
 )
 
 // Landing-call states, as an operator reads them. A call's state is derived from its
-// call.* events (design: docs/design/tillr-landing-call.md, Sections 4 and 5.2): the drain
+// call.* events (reference: docs/reference/tillr-landing-call.md, Sections 3 and 4.1): the drain
 // is the only writer, and this module only reads.
 const (
 	callStateOpen      = "open"

@@ -27,7 +27,7 @@ depends-on:
   - ../reference/tillr-queue-persistence.md#what-lives-in-git-vs-the-store
   - ../reference/tillr-store-contention.md
   - ./tillr-vocabulary.md#5-the-words
-  - ./tillr-landing-call.md
+  - ../reference/tillr-landing-call.md
   - ../reference/tillr-worker-outside-work.md
   - ./tillr-outside-condition-holds.md
   - ../reference/tillr-lane-env.md
@@ -55,7 +55,7 @@ vantage:
 
 **Needs your ruling:** None; [`OQ-WM1`](#OQ-WM1), [`OQ-WM2`](#OQ-WM2), and [`OQ-WM3`](#OQ-WM3) are settled in the [Decision Ledger](#decision-ledger), and six designer's decisions [`D-WM1`](#D-WM1) to [`D-WM6`](#D-WM6) remain overturnable by the owner.
 
-**Reads with:** [implementation plan](./tillr-working-methods-plan.md) (Tasks `wm1`–`wm3` ready under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8); `wm4` held on [`OQ-WM1`](#OQ-WM1)–[`OQ-WM3`](#OQ-WM3)), [queue persistence](../reference/tillr-queue-persistence.md) (what lives in Git versus `.tillr/state.db`), [worker outside work](../reference/tillr-worker-outside-work.md) (sibling ending-call channel for filing separate defects), [outside condition holds](./tillr-outside-condition-holds.md) (holding items when a host resource is genuinely absent), [repository-declared lane environment variables](../reference/tillr-lane-env.md) (trunk-declared `[lanes.env]` variables known ahead of time), [the landing call](./tillr-landing-call.md) (`land`, `no_change`, and `obstacle` answers), [landing principles](./landing-principles.md), and [authority, not approval](../reference/authority-not-approval.md).
+**Reads with:** [implementation plan](./tillr-working-methods-plan.md) (Tasks `wm1`–`wm3` ready under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8); `wm4` held on [`OQ-WM1`](#OQ-WM1)–[`OQ-WM3`](#OQ-WM3)), [queue persistence](../reference/tillr-queue-persistence.md) (what lives in Git versus `.tillr/state.db`), [worker outside work](../reference/tillr-worker-outside-work.md) (sibling ending-call channel for filing separate defects), [outside condition holds](./tillr-outside-condition-holds.md) (holding items when a host resource is genuinely absent), [repository-declared lane environment variables](../reference/tillr-lane-env.md) (trunk-declared `[lanes.env]` variables known ahead of time), [the landing call](../reference/tillr-landing-call.md) (`land`, `no_change`, and `obstacle` answers), [landing principles](./landing-principles.md), and [authority, not approval](../reference/authority-not-approval.md).
 
 **Words.** **Item**, **run**, **lane**, **seat**, **candidate**, **verdict**, **store**, and **whale** (**operator**) keep their definitions in [the vocabulary](./tillr-vocabulary.md#5-the-words) and [authority, not approval](../reference/authority-not-approval.md#terms). Four terms are coined here:
 

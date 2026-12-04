@@ -28,7 +28,7 @@ depends-on:
 - **Start at:** [Section 4](#4-the-stages-of-a-change) for the stages, then the three sections before it for the three words.
 - **Needs your ruling:** None.
 - **Designer's decisions:** the `D-VO` rows of [the ledger](#decision-ledger) other than `D-VO3` are engineering decisions, not the owner's rulings, and the owner may overturn any of them. Under [`OQ-PR21`](../tillr/decision-provenance-review.md#OQ-PR21) they do not hold up building.
-- **Reads with:** [the graph design](./tillr-graph-is-the-path.md) (the direction these words must fit; its own terms are linked here, not redefined), [the direction document](./tillr-core-and-git-landing.md) (whose naming question is settled here as [OQ-VO4](#OQ-VO4) and [OQ-VO5](#OQ-VO5)), [the landing call](./tillr-landing-call.md) (keeping a worktree after landing rests on [Section 3.3](#33-the-life-of-a-worktree)). There is no companion plan: [Section 9](#9-drafted-items) holds the work this design surfaced.
+- **Reads with:** [the graph design](./tillr-graph-is-the-path.md) (the direction these words must fit; its own terms are linked here, not redefined), [the direction document](./tillr-core-and-git-landing.md) (whose naming question is settled here as [OQ-VO4](#OQ-VO4) and [OQ-VO5](#OQ-VO5)), [the landing call](../reference/tillr-landing-call.md) (keeping a worktree after landing rests on [Section 3.3](#33-the-life-of-a-worktree)). There is no companion plan: [Section 9](#9-drafted-items) holds the work this design surfaced.
 
 ---
 
@@ -392,7 +392,7 @@ What still catches the 2026-11-25 test-fixture walk-up fault is the first four r
 
 ### 5.7 Words for "a landing is a suspended tool call"
 
-[The landing call](./tillr-landing-call.md) works out that mechanism. These are the words it needs; nothing here decides how it works.
+[The landing call](../reference/tillr-landing-call.md) works out that mechanism. These are the words it needs; nothing here decides how it works.
 
 | Term | What it is | What it is not |
 | :--- | :--- | :--- |

@@ -420,7 +420,7 @@ Trunk-contained dirty-lane refusal in `ensureWorktree` ([`tools/tillr-drain/drai
 
 A worker whose reproductions show the repository needs no change ends with `no_change` on `planned-build@v1`, whether or not the request pre-stated that outcome.
 
-1. **Where it is offered.** The `plan` stage and the unsplit `work` stage of `planned-build@v1`, as the `no_change` tool ([the landing-call design](../design/tillr-landing-call.md#37-a-no-change-finding-is-a-third-tool-on-the-planned-build-workflow)) or the footer `RESULT: no_change`. A commit ending still requires a commit.
+1. **Where it is offered.** The `plan` stage and the unsplit `work` stage of `planned-build@v1`, as the `no_change` tool ([the landing-call reference](./tillr-landing-call.md#26-the-no_change-tool-on-planned-buildv1)) or the footer `RESULT: no_change`. A commit ending still requires a commit.
 2. **What it carries.** Three non-empty fields: `cause`, `evidence`, and `why_no_change`. It is refused when a commit exists or the worktree is dirty.
 3. **It never self-closes.** The finding goes to `verify`, which reproduces the claim at the base commit against every criterion and may not cite the worker's finding as its own evidence.
 4. **On a pass** the drain records the verdicts, stores the finding on the item (shown by `tillr item show`), and closes the item with reason `no_change: …`. The gate and the lander do not run, and no alert fires. **On `not-done`** the findings return to the stage that made the claim.

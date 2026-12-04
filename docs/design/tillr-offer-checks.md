@@ -16,7 +16,7 @@ summary: "Lets a repository declare seconds-long checks in [gate] checks_dir tha
 next: "Rule OQ-OCH1 on how check declarations in [gate] checks_dir select offer checks; once accepted, complete tillr-offer-checks-plan.md and build the slices in Section 7.3."
 depends-on:
   - landing-principles.md
-  - tillr-landing-call.md
+  - ../reference/tillr-landing-call.md
   - tillr-change-scoped-checks.md
   - ../reference/gate.md
   - ../reference/authority-not-approval.md
@@ -41,7 +41,7 @@ vantage:
 
 **Needs your ruling:** None; [`OQ-OCH1`](#OQ-OCH1) is settled in the [Decision Ledger](#decision-ledger), and designer's decisions [`D-OCH1`](#D-OCH1) through [`D-OCH4`](#D-OCH4) remain open to your review and overturn.
 
-**Reads with:** [the landing call](./tillr-landing-call.md) (the suspended `land` tool and immediate pre-park checks), [the gate reference](../reference/gate.md) (check declarations, budgets, fingerprinting, and `checkresult`), [change-scoped checks](./tillr-change-scoped-checks.md) (`readsChanged` scoping and base replay), [landing principles](./landing-principles.md) (verdicts vs. machinery faults), and [authority, not approval](../reference/authority-not-approval.md) (what waits on the owner).
+**Reads with:** [the landing call](../reference/tillr-landing-call.md) (the suspended `land` tool and immediate pre-park checks), [the gate reference](../reference/gate.md) (check declarations, budgets, fingerprinting, and `checkresult`), [change-scoped checks](./tillr-change-scoped-checks.md) (`readsChanged` scoping and base replay), [landing principles](./landing-principles.md) (verdicts vs. machinery faults), and [authority, not approval](../reference/authority-not-approval.md) (what waits on the owner).
 
 ---
 
@@ -59,7 +59,7 @@ Verified against `2c03f82700af` on 2026-11-30:
 
 ### 1.2 Governing principles
 
-- **P1. Answer inside the active `land` call before candidate intake.** A cheap check runs while the worker process is still alive and before `landing-offer.json` is written ([the landing call, Section 3.2](./tillr-landing-call.md#32-what-is-answered-at-once)). A commit that fails an offer check never becomes a candidate, never starts a gate, and never parks the session.
+- **P1. Answer inside the active `land` call before candidate intake.** A cheap check runs while the worker process is still alive and before `landing-offer.json` is written ([the landing call, Section 2.2](../reference/tillr-landing-call.md#22-immediate-pre-park-checks)). A commit that fails an offer check never becomes a candidate, never starts a gate, and never parks the session.
 - **P2. Declare once in `[gate] checks_dir`; plan, classify, and remember in `tillr-gate`.** No check command is hardcoded in `tillr-run` or duplicated in a second config file. `tillr-gate` remains the single loader, diff scoper, watchdog, fingerprint store, and `checkresult` classifier ([the gate reference](../reference/gate.md#invariants)).
 - **P3. Cache work done at offer time so the landing gate never pays twice.** Offer checks run only after the worktree is verified clean at `HEAD`, so every passing `scope: "tree"` check writes its `treeFingerprint` into `<git-common-dir>/tillr-gate/results/` and resolves as `remembered` in the pre-merge gate and trunk proof.
 - **P4. "Could not judge" never convicts the worker's commit.** By [Landing Principle §8](./landing-principles.md#8-a-gate-that-cannot-answer-must-say-which), a check that stalled or crashed is a statement about the machinery, not a failure of the worker's code; unless the worker's own diff broke a check declaration, `tillr-run` lets the offer proceed to the drain's candidate gate where stall reruns and machinery holds have named movers ([Landing Principle §13](./landing-principles.md#13-a-held-state-names-a-mover-that-can-still-act)).
@@ -69,7 +69,7 @@ Verified against `2c03f82700af` on 2026-11-30:
 
 ## 2. Vocabulary and state ownership
 
-Terms defined elsewhere keep their exact meanings from [the landing call](./tillr-landing-call.md#2-the-words) (**Offer**, **Landing call**, **Park**, **Answer**, **Ending capability**) and [the gate reference](../reference/gate.md) (**Check**, **Candidate**, **Fast tier**, **Fingerprint**). Three terms are introduced here:
+Terms defined elsewhere keep their exact meanings from [the landing call](../reference/tillr-landing-call.md#1-the-words) (**Offer**, **Landing call**, **Park**, **Answer**, **Ending capability**) and [the gate reference](../reference/gate.md) (**Check**, **Candidate**, **Fast tier**, **Fingerprint**). Three terms are introduced here:
 
 | Term | Meaning | What it is not |
 | :--- | :--- | :--- |
@@ -169,7 +169,7 @@ When `tillr-gate checks --offer` returns classified outcome `fail`, `tillr-run` 
 | **`pi`, Claude Code, `native` (`footer`)** | `keep-going.ts`, Claude `Stop` hook, [`tools/tillr-run/native/keep_going.go`](../../tools/tillr-run/native/keep_going.go) | When a worker stops with `RESULT: done` on a clean committed tree (`HEAD != base`), the stop hook runs `RunOfferChecks` and blocks the settle with a continuation message carrying the check output. If the worker repeats the identical `(HEAD, status, message)` fingerprint without changing the commit, the existing repeat guard lets the run exit so the candidate gate judges it |
 | **`muse`, `agy` (one-shot `footer`, no in-session hook)** | None in-session | The process exits once without a stop hook; `tillr-run exec` does not discard the committed candidate post-exit, leaving judgment to `repo-gate change-gate` |
 
-The refusal text follows the same output budget as [the landing call, Section 3.3](./tillr-landing-call.md#33-what-can-come-back):
+The refusal text follows the same output budget as [the landing call, Section 2.3](../reference/tillr-landing-call.md#23-closed-set-of-answers):
 
 - Lists each failing check's `id`, `label`, and `command`, followed by its output inline up to `30,000` characters per check (or the first `5,000` and last `25,000` characters when longer, plus the readable log path `<run-scratch>/offer-checks/<seq>/<id>.log`).
 - Tells the worker its two valid moves:

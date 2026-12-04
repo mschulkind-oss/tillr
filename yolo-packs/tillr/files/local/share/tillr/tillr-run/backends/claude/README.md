@@ -112,7 +112,7 @@ and refuse the `--`, as they refuse any argument they do not know.
 Capability: `call-suspends`, declared in [`ending-capability`](./ending-capability) and
 confirmed by the drain's probe of the installed `claude`; without the probe's answer the
 drain records `footer` and a run ends with the `RESULT:` footer. The design is
-[section 7.1 of the landing-call design](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-landing-call.md#71-the-mechanism-on-claude-code).
+[section 6.1 of the landing-call reference](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-landing-call.md#61-the-mechanism-on-claude-code).
 
 A write node in a lane worktree, staged with that ending, ends with one tool call, as a pi
 worker does with `land`. `run-claude` writes `claude-mcp.json` and `claude-settings.json` into

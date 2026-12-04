@@ -742,7 +742,7 @@ counter. A workflow node takes the same routes. Tests:
 ## Landing calls
 
 A **landing call** is a worker's request, made as a tool call, that the drain judge and land
-its commit ([the design](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-landing-call.md)). The drain owns one store
+its commit ([the reference](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-landing-call.md)). The drain owns one store
 record per call id: `call.offered` binds the offer to its run, session, worktree, base and
 head, and `call.answered` stores the one answer. The harness publishes `landing-offer.json`
 in the run's directory, and the drain writes `landing-answer.json` in the directory of the

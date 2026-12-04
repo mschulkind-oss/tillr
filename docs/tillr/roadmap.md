@@ -201,7 +201,7 @@ longer exists. Both are removed, and the first needs a seam to move behind.
      and `bin/pi-forks.list`. It raises `missing yolo-packs/matt/pack.json on trunk` without the
      first. The outcome includes an agent directory built from what the tree holds.
    - **Depends on:** entry 4 for the fork paths the builder reads.
-     [The landing call](../design/tillr-landing-call.md) owns the call form the features serve.
+     [The landing call](../reference/tillr-landing-call.md) owns the call form the features serve.
 
 ## 3. A gate that names what failed
 
@@ -604,8 +604,10 @@ Seventh because it lowers the cost of every run and stops nothing when it is mis
     switches while the drain runs.
 
 60. [The `claude` run adapter](../reference/tillr-claude-backend.md) and
-    [the landing call](../design/tillr-landing-call.md): the adapter's call-suspending ending
-    is the landing call's next build step.
+    [the landing call](../reference/tillr-landing-call.md): built on `main` across pi, Claude Code,
+    and `native` (`6079c019`, `c9455679`, `10302089`, `2bd05bd3`), with
+    [`OQ-LC1`](../reference/tillr-landing-call.md#OQ-LC1) settled (Option A, idle-until-proven
+    worktree retention), and graduated to `CURRENT`.
 
 61. [Replaying recorded tasks against several models](../design/model-benchmarks-from-drain-records.md):
     its first step, copying the shortlisted task records, runs no model.
