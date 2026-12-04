@@ -1129,7 +1129,13 @@ func (l *Loop) syncAnswerBlockReport(ctx context.Context, tx *store.Tx, c item.C
 			docs = append(docs, item.SyncDocument{Path: parent, Content: parentRaw})
 		}
 	}
-	report, err := item.Sync(ctx, tx.Reader(), tx, item.SyncInput{Root: l.cfg.Root, Partial: true, Documents: docs, At: l.cfg.Now().UTC()})
+	report, err := item.Sync(ctx, tx.Reader(), tx, item.SyncInput{
+		Root:         l.cfg.Root,
+		Partial:      true,
+		Documents:    docs,
+		QuestionsCmd: l.cfg.QuestionsCmd,
+		At:           l.cfg.Now().UTC(),
+	})
 	if err != nil {
 		return item.SyncReport{}, err
 	}

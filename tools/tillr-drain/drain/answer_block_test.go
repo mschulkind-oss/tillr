@@ -452,3 +452,67 @@ func TestReleaseAnswerDefinitionSettleFaultsClearsOnlyThatHold(t *testing.T) {
 		t.Fatal("an unrelated settle-failed hold was cleared")
 	}
 }
+
+// A landed conflict answer on a companion *-plan.md file whose tasks are declared as
+// ### Task ... headings (without legacy <!-- tillr: item ... --> comment blocks) loads
+// its companion design doc and syncs the amended task definition.
+func TestALandedAnswerOnACompanionPlanTaskSyncsAndAnswersConflict(t *testing.T) {
+	f, l := passFixture(t, "item-foo-t1")
+	l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
+	l.cfg.QuestionsCmd = []string{"sh", "-c", `printf '%s\n' '{"index":{"config":{"stages":{"DESIGN":"open","DECIDED":"ready"}},"documents":[{"path":"docs/design/foo.md","stage":"DESIGN","status":"in-review","questions":[]},{"path":"docs/design/foo-plan.md","stage":"DECIDED","status":"accepted","questions":[]}]}}'`}
+	ctx := context.Background()
+	if err := os.MkdirAll(filepath.Join(f.root, "docs/design"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, "docs/design/foo.md"), "---\ntitle: Foo\nstage: DESIGN\nstatus: in-review\n---\n\n# Foo\n")
+	writeForkFile(t, filepath.Join(f.root, "docs/design/foo-plan.md"), "---\ntitle: Foo plan\nstage: DECIDED\nstatus: accepted\nplanning-actions: none\ndepends-on:\n  - foo.md\n---\n\n## Tasks\n\n### Task t1: Build it\n\n- **Seat:** build\n- **After:** none\n- **Waits on questions:** none\n- **Criteria:**\n  - **c1:** the amended criterion\n")
+	runGit(t, f.root, "add", "docs/design/foo.md", "docs/design/foo-plan.md")
+	runGit(t, f.root, "commit", "-qm", "land companion plan answer")
+	head := runGit(t, f.root, "rev-parse", "HEAD")
+
+	c := item.Conflict{
+		ConflictID:      "conflict-run-item-foo-t1-a3",
+		ItemID:          "item-foo-t1",
+		RunID:           "run-item-foo-t1-a2",
+		Text:            "a conflict",
+		Status:          "awaiting",
+		WaitingOn:       "design",
+		DesignRunID:     "run-item-foo-t1-a3",
+		BodyRef:         "docs/design/foo-plan.md#task-t1-build-it",
+		BlockedCriteria: []string{},
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET body_ref = ?, design_doc = ? WHERE item_id = ?`, "docs/design/foo-plan.md#task-t1-build-it", "docs/design/foo.md", "item-foo-t1"); err != nil {
+			return err
+		}
+		return item.RecordConflict(tx, c, l.cfg.Now())
+	})
+
+	if err := l.answerBlock(ctx, Candidate{
+		ItemID:        "item-foo-t1",
+		RunID:         c.DesignRunID,
+		LaneID:        "lane-1",
+		BaseSHA:       head,
+		HeadSHA:       head,
+		BlockConflict: &c,
+	}); err != nil {
+		t.Fatalf("companion plan landed answer failed: %v", err)
+	}
+	if got, _ := conflictOf(t, f, "item-foo-t1"); got.Status != "answered" || got.WaitingOn != "build" || got.AnswerHead != head {
+		t.Fatalf("conflict was not answered: %+v", got)
+	}
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var text string
+		if err := r.QueryRow(`SELECT text FROM item_criteria WHERE item_id = ? AND criterion_id = 'c1'`, "item-foo-t1").Scan(&text); err != nil {
+			return err
+		}
+		if text != "the amended criterion" {
+			t.Fatalf("criterion c1 = %q, want %q", text, "the amended criterion")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
