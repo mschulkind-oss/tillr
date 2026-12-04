@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr/store"
@@ -61,18 +62,36 @@ func clearGitRepoEnv(env []string) []string {
 	return kept
 }
 
+// judgeGitCache holds each resolved ref: the checkout does not move while the suite runs,
+// and a rev-parse per fixture and per face call was a process spawn each.
+var judgeGitCache sync.Map
+
 func judgeGit(t *testing.T, ref string) string {
 	t.Helper()
+	if v, ok := judgeGitCache.Load(ref); ok {
+		return v.(string)
+	}
 	cmd := exec.Command("git", "rev-parse", ref)
 	cmd.Env = clearGitRepoEnv(os.Environ())
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("git: %v: %s", err, out)
 	}
-	return strings.TrimSpace(string(out))
+	sha := strings.TrimSpace(string(out))
+	judgeGitCache.Store(ref, sha)
+	return sha
 }
 
 func judgeFixture(t *testing.T) (string, map[string]any) {
+	t.Helper()
+	db, fresh := judgeSharedFixture(t)
+	return db, fresh()
+}
+
+// judgeSharedFixture builds the store once and returns a maker of fresh verdict files
+// over it, for a table of refusals: a refused judge writes nothing, so every case can
+// share one store, and each case still asserts that no verdict was written.
+func judgeSharedFixture(t *testing.T) (string, func() map[string]any) {
 	t.Helper()
 	db := filepath.Join(scratch(t, "judge"), "state.db")
 	p := base("item_042", "judge intake")
@@ -81,11 +100,14 @@ func judgeFixture(t *testing.T) (string, map[string]any) {
 		t.Fatalf("apply: %d %s", code, out)
 	}
 	selectEvaluator(t, db, selectedGraph)
-	entries := []any{}
-	for _, c := range p.Criteria {
-		entries = append(entries, map[string]any{"criterion_id": c.CriterionID, "criterion_hash": hashOf(c.Text), "claim_class": "verification-only", "verdict": "done", "reason": "tests pass", "evidence": []string{"commit:" + judgeGit(t, "HEAD")}})
+	head, tree := judgeGit(t, "HEAD"), judgeGit(t, "HEAD^{tree}")
+	return db, func() map[string]any {
+		entries := []any{}
+		for _, c := range p.Criteria {
+			entries = append(entries, map[string]any{"criterion_id": c.CriterionID, "criterion_hash": hashOf(c.Text), "claim_class": "verification-only", "verdict": "done", "reason": "tests pass", "evidence": []string{"commit:" + head}})
+		}
+		return map[string]any{"evaluated_head": head, "evaluated_tree": tree, "outcome": "pass", "verdicts": entries}
 	}
-	return db, map[string]any{"evaluated_head": judgeGit(t, "HEAD"), "evaluated_tree": judgeGit(t, "HEAD^{tree}"), "outcome": "pass", "verdicts": entries}
 }
 
 func judgeRun(t *testing.T, db string, file map[string]any, extra ...string) (int, []byte) {
@@ -212,6 +234,7 @@ func TestJudgeRecordsFindings(t *testing.T) {
 }
 
 func TestJudgeRefusesMalformedFindings(t *testing.T) {
+	db, fresh := judgeSharedFixture(t)
 	for _, tc := range []struct{ name, raw string }{
 		{"null", `null`},
 		{"empty-array", `[]`},
@@ -230,7 +253,7 @@ func TestJudgeRefusesMalformedFindings(t *testing.T) {
 		{"invalid-second-locator", `[{"kind":"gap","case":"Still absent.","paths":["file:code.go","file:"]}]`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			db, file := judgeFixture(t)
+			file := fresh()
 			file["outcome"] = "fail"
 			entry := file["verdicts"].([]any)[1].(map[string]any)
 			entry["verdict"] = "not-done"
@@ -515,6 +538,7 @@ func TestJudgeRecordsEarlierFindingFatesAndExamined(t *testing.T) {
 }
 
 func TestJudgeRefusesMalformedEarlierFindingFatesAndExamined(t *testing.T) {
+	db, fresh := judgeSharedFixture(t)
 	t.Run("fates", func(t *testing.T) {
 		for _, tc := range []struct{ name, raw string }{
 			{"null", `null`},
@@ -527,7 +551,7 @@ func TestJudgeRefusesMalformedEarlierFindingFatesAndExamined(t *testing.T) {
 			{"abs-locator", `[{"finding":"x","paths":["file:/abs.go"],"fate":"not-fixed"}]`},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				db, file := judgeFixture(t)
+				file := fresh()
 				file["outcome"] = "fail"
 				file["verdicts"].([]any)[1].(map[string]any)["verdict"] = "not-done"
 				file["earlier_finding_fates"] = json.RawMessage(tc.raw)
@@ -552,7 +576,7 @@ func TestJudgeRefusesMalformedEarlierFindingFatesAndExamined(t *testing.T) {
 			{"escaping-locator", `{"whole":false,"unexamined_paths":["file:../a.go"]}`},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				db, file := judgeFixture(t)
+				file := fresh()
 				file["outcome"] = "fail"
 				file["verdicts"].([]any)[1].(map[string]any)["verdict"] = "not-done"
 				file["examined"] = json.RawMessage(tc.raw)
