@@ -134,6 +134,34 @@ func TestRouteFilesOneOpenItemPerRule(t *testing.T) {
 	}
 }
 
+func TestRouteFilesAgainAfterInvestigationItemClosed(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	s := routeStore(t)
+	seedEpisode(t, s, "alrt-a1", "rule-a", "resolved", "uninvestigated", 1)
+	filed, err := Route(ctx, s, now, nil)
+	if err != nil || len(filed) != 1 {
+		t.Fatalf("first pass filed %+v, err %v; want one item", filed, err)
+	}
+	seedEpisode(t, s, "alrt-a2", "rule-a", "resolved", "uninvestigated", 2)
+	if held, err := Route(ctx, s, now.Add(time.Minute), nil); err != nil || len(held) != 0 {
+		t.Fatalf("filed %+v (err %v) while the item was open", held, err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id=?`, filed[0].ItemID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := Route(ctx, s, now.Add(2*time.Minute), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != 1 || after[0].AlertID != "alrt-a2" {
+		t.Fatalf("after closing filed %+v, want one item for alrt-a2", after)
+	}
+}
+
 func TestRouteBoundsHistoricalBackfillPerRule(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)

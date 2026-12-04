@@ -135,7 +135,7 @@ func ruleHasOpenItem(ctx context.Context, s *store.Store, rule string) (bool, er
 			JOIN alert_episodes e ON e.alert_id = l.alert_id
 			JOIN items i ON i.item_id = l.item_id
 			WHERE e.rule_id = ? AND l.relation IN ('filed', 'fix-fault', 'fix-rule')
-			AND i.state NOT IN ('landed', 'resolved-elsewhere')`, rule).Scan(&n)
+			AND i.state NOT IN ('landed', 'closed', 'resolved-elsewhere')`, rule).Scan(&n)
 	})
 	return n > 0, err
 }
