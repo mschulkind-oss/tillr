@@ -375,6 +375,34 @@ func TestCaptureLandedWorkerSessionResumedRunReadsLaneSession(t *testing.T) {
 	}
 }
 
+// A resumed run stages no item_base_sha of its own either, so the lane's whole-item base is
+// the one it ran against; that is not an incomplete candidate record.
+func TestCaptureLandedWorkerSessionResumedRunReadsLaneItemBase(t *testing.T) {
+	f, l, first, base := returnedSessionFixture(t, RefusalGate)
+	runID := first.decision.RunRequest.RunID
+	lane := first.decision.LaneID
+	head := runGit(t, l.laneTarget(lane), "rev-parse", "HEAD")
+	runDir := RunDir(f.root, runID)
+	writeForkFile(t, filepath.Join(l.laneDirPath(lane), ItemBaseSHAFile), base+"\n")
+	for _, name := range []string{SessionIDFile, ItemBaseSHAFile, BaseSHAFile} {
+		if err := os.Remove(filepath.Join(runDir, name)); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+	}
+	resumed := first.decision
+	req := *first.decision.RunRequest
+	req.Resume = true
+	resumed.RunRequest = &req
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, dispatchStartedKind, runID, pendingWork{Decision: resumed, BaseSHA: base}, l.cfg.Now())
+	})
+	c := Candidate{ItemID: "item-a", LaneID: lane, RunID: runID, BaseSHA: base, HeadSHA: head, Request: first.decision.RunRequest}
+	got, err := l.captureLandedWorkerSession(context.Background(), c)
+	if err != nil || got == nil || got.BaseSHA != base {
+		t.Fatalf("captureLandedWorkerSession(resumed, no run item base) = (%+v, %v), want the lane item base %s", got, err, base)
+	}
+}
+
 // A resumed workflow node may carry no Resume flag on its request; a run directory with no
 // staged brief is still a run that staged nothing, so the lane's session is the one it used.
 func TestCaptureWorkerSessionUnstagedRunReadsLaneSession(t *testing.T) {

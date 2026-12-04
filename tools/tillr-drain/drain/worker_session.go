@@ -412,7 +412,10 @@ func (l *Loop) captureLandedWorkerSession(ctx context.Context, c Candidate) (*Wo
 	if laneID == "" {
 		laneID = c.LaneID
 	}
-	if (err != nil || id == "") && (req.Resume || req.SessionTurn || runStagedNothing(dir)) && !c.LaneReleasedForReplay() && (c.LaneID == "" || c.LaneID == laneID) && laneID != "" {
+	continuesLane := (req.Resume || req.SessionTurn || runStagedNothing(dir)) && !c.LaneReleasedForReplay() && (c.LaneID == "" || c.LaneID == laneID) && laneID != ""
+	laneSession := false
+	if (err != nil || id == "") && continuesLane {
+		laneSession = true
 		// A resumed run continues the lane's staged session and stages nothing of its own,
 		// so its run directory holds no session-id; the lane's is the session it ran under
 		// as long as the candidate has not been moved or its lane released.
@@ -422,6 +425,11 @@ func (l *Loop) captureLandedWorkerSession(ctx context.Context, c Candidate) (*Wo
 		return nil, l.candidateRecordIncomplete(ctx, c, fmt.Sprintf("missing worker session ID in %s (%v)", dir, err))
 	}
 	rawBase, err := os.ReadFile(filepath.Join(dir, ItemBaseSHAFile))
+	if (err != nil || strings.TrimSpace(string(rawBase)) == "") && laneSession {
+		// A run that took the lane's session staged nothing of its own, so it has no
+		// whole-item base either; the lane's is the boundary it ran against.
+		rawBase, err = os.ReadFile(filepath.Join(l.laneDirPath(laneID), ItemBaseSHAFile))
+	}
 	if err != nil || strings.TrimSpace(string(rawBase)) == "" {
 		return nil, l.candidateRecordIncomplete(ctx, c, fmt.Sprintf("missing whole-item base in %s (%v)", filepath.Join(dir, ItemBaseSHAFile), err))
 	}
