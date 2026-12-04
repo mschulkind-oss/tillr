@@ -280,6 +280,19 @@ func (l *Loop) gateBuildSession(ctx context.Context, c Candidate) (*WorkerSessio
 	return session, nil
 }
 
+// runStagedNothing reports whether a run directory holds neither a staged brief nor a
+// staged whole-item base: a run that
+// continued the lane's session (a resumed workflow node) stages nothing of its own, even
+// when its request does not carry the Resume or SessionTurn flag.
+func runStagedNothing(dir string) bool {
+	for _, name := range []string{BriefFile, ItemBaseSHAFile} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			return false
+		}
+	}
+	return true
+}
+
 func (l *Loop) candidateRecordIncomplete(ctx context.Context, c Candidate, detail string) error {
 	if l.cfg.Store != "" && c.ItemID != "" {
 		if err := l.holdItemFault(ctx, c, ReasonCandidateRecordIncomplete, detail); err != nil {
@@ -329,7 +342,7 @@ func (l *Loop) captureSession(ctx context.Context, c Candidate, allowClassificat
 		return nil, err
 	}
 	session, err := ReadSessionID(RunDir(l.cfg.Root, writerID))
-	if (err != nil || session == "") && (req.Resume || req.SessionTurn) {
+	if (err != nil || session == "") && (req.Resume || req.SessionTurn || runStagedNothing(RunDir(l.cfg.Root, writerID))) {
 		// A resumed run continues the lane's staged session and stages nothing of its own,
 		// so its run directory holds no session-id; the lane's is the session it ran under.
 		session, err = ReadSessionID(l.laneDirPath(c.LaneID))
@@ -399,7 +412,7 @@ func (l *Loop) captureLandedWorkerSession(ctx context.Context, c Candidate) (*Wo
 	if laneID == "" {
 		laneID = c.LaneID
 	}
-	if (err != nil || id == "") && (req.Resume || req.SessionTurn) && !c.LaneReleasedForReplay() && (c.LaneID == "" || c.LaneID == laneID) && laneID != "" {
+	if (err != nil || id == "") && (req.Resume || req.SessionTurn || runStagedNothing(dir)) && !c.LaneReleasedForReplay() && (c.LaneID == "" || c.LaneID == laneID) && laneID != "" {
 		// A resumed run continues the lane's staged session and stages nothing of its own,
 		// so its run directory holds no session-id; the lane's is the session it ran under
 		// as long as the candidate has not been moved or its lane released.

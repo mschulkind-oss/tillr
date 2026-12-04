@@ -94,7 +94,7 @@ func TestFailedDesignerResumeHoldsInsteadOfReplacing(t *testing.T) {
 		return nil
 	})
 	rule := holdrules.For(ReasonResumeFailed)
-	if rule.Class != "needs you" || !strings.Contains(rule.Mover, "operator") {
+	if rule.Class != "waits on work" || !strings.HasPrefix(rule.Mover, "drain") {
 		t.Fatalf("unexpected holdrule for %s: %+v", ReasonResumeFailed, rule)
 	}
 }
@@ -165,7 +165,7 @@ func TestDesignerTranscriptLostAndPauseKindUnreadableHold(t *testing.T) {
 				if !strings.HasPrefix(got.Reason, ReasonSessionLost) || !strings.Contains(got.Reason, transcript) {
 					t.Fatalf("expected %s naming %s, got %q", ReasonSessionLost, transcript, got.Reason)
 				}
-				if rule := holdrules.For(got.Reason); rule.Class != "needs you" || !strings.Contains(rule.Mover, "operator") {
+				if rule := holdrules.For(got.Reason); rule.Class != "waits on work" || !strings.HasPrefix(rule.Mover, "drain") {
 					t.Fatalf("unexpected holdrule for %q: %+v", got.Reason, rule)
 				}
 			}
@@ -321,7 +321,7 @@ func TestCaptureWorkerSessionRequiresSingleAuthoritativeSources(t *testing.T) {
 		})
 	}
 	rule := holdrules.For(ReasonCandidateRecordIncomplete)
-	if rule.Class != "needs you" || !strings.Contains(rule.Mover, "operator") {
+	if rule.Class != "waits on work" || !strings.HasPrefix(rule.Mover, "drain") {
 		t.Fatalf("unexpected holdrule for %s: %+v", ReasonCandidateRecordIncomplete, rule)
 	}
 }
@@ -372,6 +372,25 @@ func TestCaptureLandedWorkerSessionResumedRunReadsLaneSession(t *testing.T) {
 	got, err := l.captureLandedWorkerSession(context.Background(), c)
 	if err != nil || got == nil || got.SessionID != "11111111-1111-4111-8111-111111111111" {
 		t.Fatalf("captureLandedWorkerSession(resumed) = (%+v, %v), want the lane session", got, err)
+	}
+}
+
+// A resumed workflow node may carry no Resume flag on its request; a run directory with no
+// staged brief is still a run that staged nothing, so the lane's session is the one it used.
+func TestCaptureWorkerSessionUnstagedRunReadsLaneSession(t *testing.T) {
+	f, l, first, base := returnedSessionFixture(t, RefusalGate)
+	runID := first.decision.RunRequest.RunID
+	lane := first.decision.LaneID
+	head := runGit(t, l.laneTarget(lane), "rev-parse", "HEAD")
+	for _, name := range []string{SessionIDFile, BriefFile, ItemBaseSHAFile} {
+		if err := os.Remove(filepath.Join(RunDir(f.root, runID), name)); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+	}
+	c := Candidate{ItemID: "item-a", LaneID: lane, RunID: runID, BaseSHA: base, HeadSHA: head, Request: first.decision.RunRequest}
+	got, err := l.captureWorkerSession(context.Background(), c)
+	if err != nil || got == nil || got.SessionID != "11111111-1111-4111-8111-111111111111" {
+		t.Fatalf("captureWorkerSession(unstaged) = (%+v, %v), want the lane session", got, err)
 	}
 }
 
