@@ -220,6 +220,7 @@ func SelectAffectedPackagesWithDrop(
 	}
 
 	changedPkgs := make(map[string]bool)
+	changedFiles := make(map[string][]string)
 	floorTriggers := make(map[string]bool)
 	wholePkgSelected := make(map[string]bool)
 	matchedScopedBuilds := make(map[string][]string)
@@ -270,6 +271,9 @@ func SelectAffectedPackagesWithDrop(
 				changedPkgs[placed] = true
 			}
 			if pkgInfo[placed].HasTests {
+				if PosixDirname(p) == pkgInfo[placed].DirRel {
+					changedFiles[placed] = append(changedFiles[placed], path.Base(p))
+				}
 				mark(placed, "changed")
 				wholePkgSelected[placed] = true
 			}
@@ -424,17 +428,32 @@ func SelectAffectedPackagesWithDrop(
 		if dropModules[info.Module] {
 			continue
 		}
+		var targetedTests []string
 		if dropPkgSet[ip] {
 			if postMergeSet[ip] {
 				deferredPostMerge = append(deferredPostMerge, ip)
-			} else if overBudgetSet[ip] {
-				deferredOverBudget = append(deferredOverBudget, ip)
+				continue
 			}
-			continue
+			if !overBudgetSet[ip] {
+				continue
+			}
+			// An over-budget package changed directly runs only the tests in the
+			// changed test files and in the test files paired with changed sources.
+			var err error
+			targetedTests, err = changedFileTests(resolvedRoot, info, changedFiles[ip])
+			if err != nil {
+				return nil, err
+			}
+			if len(targetedTests) == 0 {
+				deferredOverBudget = append(deferredOverBudget, ip)
+				continue
+			}
 		}
 		edge, hasEdge := edges[ip]
 		var selectedTests []string
-		if !wholePkgSelected[ip] {
+		if targetedTests != nil {
+			selectedTests = targetedTests
+		} else if !wholePkgSelected[ip] {
 			buildTargets := matchedScopedBuilds[ip]
 			readRules := matchedScopedReads[ip]
 			contractTests := matchedContractTests[ip]
@@ -532,6 +551,48 @@ func SelectAffectedPackagesWithDrop(
 		DeferredPostMerge:  deferredPostMerge,
 		DeferredOverBudget: deferredOverBudget,
 	}, nil
+}
+
+// changedFileTests returns the top-level Test* names declared in the changed
+// *_test.go files of a package and in the <stem>_test.go files paired with its
+// changed <stem>.go files. Names are in sorted file order, without duplicates.
+func changedFileTests(root string, info PkgInfo, changed []string) ([]string, error) {
+	have := make(map[string]bool, len(info.TestFiles))
+	for _, f := range info.TestFiles {
+		have[f] = true
+	}
+	wanted := make(map[string]bool)
+	for _, f := range changed {
+		if !strings.HasSuffix(f, ".go") {
+			continue
+		}
+		tf := f
+		if !strings.HasSuffix(f, "_test.go") {
+			tf = strings.TrimSuffix(f, ".go") + "_test.go"
+		}
+		if have[tf] {
+			wanted[tf] = true
+		}
+	}
+	if len(wanted) == 0 {
+		return nil, nil
+	}
+	files := make([]string, 0, len(wanted))
+	for f := range wanted {
+		files = append(files, f)
+	}
+	sort.Strings(files)
+	names, err := ScanPackageTests(root, info.DirRel, files)
+	if err != nil {
+		return nil, err
+	}
+	var tests []string
+	for _, n := range names {
+		if strings.HasPrefix(n, "Test") {
+			tests = append(tests, n)
+		}
+	}
+	return tests, nil
 }
 
 // ScanPackageTests scans top-level Test*, Fuzz*, and Example* functions from Go test source files.

@@ -317,8 +317,8 @@ func TestSelectionRules(t *testing.T) {
 		t.Fatalf("SelectAffectedPackages(drain/loop.go): %v", err)
 	}
 	byPkg := byImportPath(sel)
-	if _, ok := byPkg["github.com/mschulkind-oss/tillr-drain/drain"]; ok {
-		t.Fatalf("expected deferred drain to be omitted pre-merge, got %+v", byPkg)
+	if sp, ok := byPkg["github.com/mschulkind-oss/tillr-drain/drain"]; ok && !sameStringSet(sp.SelectedTests, drainTestsIn(t, root, "loop_test.go")) {
+		t.Fatalf("expected deferred drain to run only targeted tests pre-merge, got %+v", sp)
 	}
 	if byPkg["github.com/mschulkind-oss/tillr-drain"].Reason != "import" {
 		t.Fatalf("expected import for tillr-drain, got %+v", byPkg)
@@ -908,6 +908,82 @@ func TestSelectionRules(t *testing.T) {
 		if _, ok := byAll["github.com/mschulkind-oss/tillr-drain/drain"]; !ok {
 			t.Fatalf("%s (dropPackages={}): missing tillr-drain/drain", p)
 		}
+	}
+}
+
+const drainPkg = "github.com/mschulkind-oss/tillr-drain/drain"
+
+// drainTestsIn returns the top-level Test* names declared in the named drain test files.
+func drainTestsIn(t *testing.T, root string, files ...string) []string {
+	t.Helper()
+	var out []string
+	for _, f := range files {
+		raw, err := os.ReadFile(filepath.Join(root, "tools", "tillr-drain", "drain", f))
+		if err != nil {
+			continue
+		}
+		for _, m := range regexp.MustCompile(`(?m)^func (Test\w*)\(\w+ \*testing\.T\)`).FindAllStringSubmatch(string(raw), -1) {
+			if m[1] != "TestMain" {
+				out = append(out, m[1])
+			}
+		}
+	}
+	return out
+}
+
+func TestOverBudgetPackageRunsTargetedTestsPreMerge(t *testing.T) {
+	root := repoRoot(t)
+	graph := getRootGraph(t)
+	byImportPath := func(sel *goaffected.Selection) map[string]goaffected.SelectedPackage {
+		m := make(map[string]goaffected.SelectedPackage, len(sel.Selected))
+		for _, sp := range sel.Selected {
+			m[sp.ImportPath] = sp
+		}
+		return m
+	}
+	sel := func(changed ...string) *goaffected.Selection {
+		t.Helper()
+		s, err := goaffected.SelectAffectedPackages(root, changed, nil, graph, nil)
+		if err != nil {
+			t.Fatalf("SelectAffectedPackages(%v): %v", changed, err)
+		}
+		return s
+	}
+	want := drainTestsIn(t, root, "loop_test.go")
+	if len(want) == 0 {
+		t.Fatal("fixture: loop_test.go declares no tests")
+	}
+
+	// A changed test file selects only its own tests.
+	got, ok := byImportPath(sel("tools/tillr-drain/drain/loop_test.go"))[drainPkg]
+	if !ok || !sameStringSet(got.SelectedTests, want) {
+		t.Fatalf("changed loop_test.go: got %+v, want exactly %d tests of loop_test.go", got, len(want))
+	}
+
+	// A changed source selects the tests of its paired <stem>_test.go only.
+	got, ok = byImportPath(sel("tools/tillr-drain/drain/loop.go"))[drainPkg]
+	if !ok || !sameStringSet(got.SelectedTests, want) {
+		t.Fatalf("changed loop.go: got %+v, want exactly the tests of loop_test.go", got)
+	}
+	for _, name := range drainTestsIn(t, root, "blocked_test.go") {
+		if slices.Contains(got.SelectedTests, name) && !slices.Contains(want, name) {
+			t.Fatalf("unrelated test %s selected pre-merge", name)
+		}
+	}
+
+	// A changed source with no paired test file stays deferred to post-merge.
+	s := sel("tools/tillr-drain/drain/already_on_trunk.go")
+	if sp, ok := byImportPath(s)[drainPkg]; ok {
+		t.Fatalf("already_on_trunk.go has no paired tests; expected drain deferred, got %+v", sp)
+	}
+	if !slices.Contains(s.DeferredOverBudget, drainPkg) {
+		t.Fatalf("expected %s in DeferredOverBudget, got %v", drainPkg, s.DeferredOverBudget)
+	}
+
+	// An unchanged deferred package stays skipped.
+	s = sel("tools/tillr-gate/goaffected/select.go")
+	if _, ok := byImportPath(s)[drainPkg]; ok {
+		t.Fatalf("drain selected though unchanged: %+v", byImportPath(s)[drainPkg])
 	}
 }
 
@@ -1915,8 +1991,9 @@ func TestDrainSubpackageIsolation(t *testing.T) {
 		subpkgIPs["github.com/mschulkind-oss/tillr-drain/"+sub] = true
 	}
 
-	// 1. Changing drain production or test files defers tillr-drain/drain and selects none
-	//    of the extracted subpackages.
+	// 1. Changing drain production or test files runs only targeted tests of
+	//    tillr-drain/drain (never the whole package) and selects none of the extracted
+	//    subpackages.
 	for _, drainPath := range []string{
 		"tools/tillr-drain/drain/loop.go",
 		"tools/tillr-drain/drain/loop_test.go",
@@ -1926,8 +2003,8 @@ func TestDrainSubpackageIsolation(t *testing.T) {
 			t.Fatalf("SelectAffectedPackages(%s): %v", drainPath, err)
 		}
 		for _, item := range sel.Selected {
-			if item.ImportPath == "github.com/mschulkind-oss/tillr-drain/drain" {
-				t.Fatalf("%s unexpectedly selected deferred tillr-drain/drain", drainPath)
+			if item.ImportPath == "github.com/mschulkind-oss/tillr-drain/drain" && len(item.SelectedTests) == 0 {
+				t.Fatalf("%s selected the whole deferred tillr-drain/drain", drainPath)
 			}
 			if subpkgIPs[item.ImportPath] {
 				t.Fatalf("%s unexpectedly selected %s", drainPath, item.ImportPath)
