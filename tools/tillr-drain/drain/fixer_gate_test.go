@@ -135,6 +135,10 @@ func TestFixerGateJudgesOwnDiffThenNamedChecksAndLands(t *testing.T) {
 	tmp := fixerGateToolsDir(t, repo)
 	t.Setenv("PATH", tmp+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("TILLR_LOOP_REGISTRY", "")
+	// Environment is set once here so the independent cases below can run in parallel.
+	shareFixtureGitIdentity(t)
+	installRoot, _ := repositoryFile(t, "tools/tillr-loop/go.mod")
+	t.Setenv("TILLR_INSTALL_ROOT", filepath.Join(installRoot, "tools"))
 	const testPath = "tools/tillr-drain/repair_test.go"
 	const namedID = "fixture-suite"
 	const retiredID = "go-test:tools/tillr-drain:example.invalid/repair:TestVariants/failover=true"
@@ -153,6 +157,7 @@ func TestFixerGateJudgesOwnDiffThenNamedChecksAndLands(t *testing.T) {
 		{"phase 2 refuses after phase 1 passes", "repaired // ordinary red", "fail", []string{namedID}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f, l := passFixture(t)
 			write := func(path, text string) {
 				path = filepath.Join(f.root, path)
@@ -234,8 +239,6 @@ func TestVariants(t *testing.T) {
 			for _, file := range []string{FenceFile, ItemFenceFile} {
 				writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), file), testPath+"\n")
 			}
-			repoRoot, _ := repositoryFile(t, "tools/tillr-loop/go.mod")
-			t.Setenv("TILLR_INSTALL_ROOT", filepath.Join(repoRoot, "tools"))
 			steps := &ProcessSteps{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, Now: time.Now,
 				GateProgram: "tillr-loop gate", LandProgram: "tillr-loop land", FixerGateProgram: DefaultFixerGateProgram}
 			l.cfg.Steps = &fixerGateFixtureSteps{ProcessSteps: steps}
