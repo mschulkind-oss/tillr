@@ -37,7 +37,7 @@ after which the whale is **only the interlocutor** between the owner and `tillr`
 
 *Enforced by:* convention today; being codified by
 [Whale operating model and alert escalation](../design/whale-operating-model-and-alert-escalation.md),
-[Alert deduplication and reminder lifecycle](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md),
+[Alert deduplication and reminder lifecycle](./tillr-watch/alert-dedup-and-reminder-lifecycle.md),
 and in-place `tillr-watch wait` re-exec on `tillr-roll`.
 
 ### 1.2 Proactive ongoing queue prioritization
@@ -248,7 +248,7 @@ investigated still route into deduplicated auto-filed items so nothing disappear
 Meta-alarms escalate out of band.
 
 *Enforced by:*
-[Alert deduplication and reminder lifecycle](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md)
+[Alert deduplication and reminder lifecycle](./tillr-watch/alert-dedup-and-reminder-lifecycle.md)
 and [Whale operating model and alert escalation](../design/whale-operating-model-and-alert-escalation.md).
 
 ### 3.4 Lane workers always have an "out"

@@ -621,14 +621,13 @@ Seventh because it lowers the cost of every run and stops nothing when it is mis
 
 Eighth: these report what sections 3 and 4 repair.
 
-- [Preventing alert fatigue in `tillr-watch`: episode deduplication, fix-linked quiet periods, and resolved-history wake suppression](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md):
-  prioritized at the front of section 8 per the owner's 2026-12-01 direction. Both open questions
-  ([`OQ-TWAF1`](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md#OQ-TWAF1) and
-  [`OQ-TWAF2`](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md#OQ-TWAF2)) are settled;
-  all four slices are built: `B1` episode deduplication (`69e749ef`), `B2` fix-linked quiet
-  periods (`91f14b0b`), `B3` resolved-history wake suppression and batched reminders
-  (`1b914bca`), and `B4` auto-settlement and queue routing of resolved alerts (`654675cb`).
-  Next: graduate to `docs/reference/`.
+- [Alert episode deduplication, item-linked quiet periods, and reminder lifecycle](../reference/tillr-watch/alert-dedup-and-reminder-lifecycle.md):
+  built on `main` across all four slices — `B1` episode deduplication (`69e749ef`), `B2`
+  fix-linked quiet periods (`91f14b0b`), `B3` resolved-history wake suppression and batched
+  reminders (`1b914bca`), and `B4` auto-settlement and queue routing of resolved alerts
+  (`654675cb`) — with [`OQ-TWAF1`](../reference/tillr-watch/alert-dedup-and-reminder-lifecycle.md#OQ-TWAF1)
+  and [`OQ-TWAF2`](../reference/tillr-watch/alert-dedup-and-reminder-lifecycle.md#OQ-TWAF2)
+  settled, and graduated to `CURRENT`.
 
 63. [The alert triage seat](../reference/tillr-alert-triage-seat.md): built; triage runs in a seat
     inside tillr on top of [the alert workflow](../reference/tillr-watch-alert-workflow.md).
@@ -648,7 +647,7 @@ Eighth: these report what sections 3 and 4 repair.
   replaces the external `attended-drain` stopgap with a versioned, language-agnostic whale
   operating contract (`tillr operator contract`), binary `auto-item` vs. `escalate` watch
   remediation wired to
-  [`D-TW-AF1`](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md#D-TW-AF1)–[`D-TW-AF5`](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md#D-TW-AF5)
+  [`D-TW-AF1`](../reference/tillr-watch/alert-dedup-and-reminder-lifecycle.md#D-TW-AF1)–[`D-TW-AF5`](../reference/tillr-watch/alert-dedup-and-reminder-lifecycle.md#D-TW-AF5)
   and [`D-TB6`](../reference/load-invariant-test-budgets-and-slowness-profiling.md#D-TB6), a
   three-rung out-of-band escalation ladder, and one read-only machine-readable briefing command
   (`tillr operator brief --json`). All three open questions

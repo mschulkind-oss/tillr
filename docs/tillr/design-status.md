@@ -160,6 +160,7 @@ Each reference describes code that is in the tree and names it in its `covers` l
 | [Observatory pages and read faces](../reference/observatory-redesign.md) | Linked entity pages, the read faces and routes, waiting classes, the run span waterfall, and usage without prices. | Built | shipped |
 | [Observatory actions](../reference/observatory-actions.md) | Reordering the queue, saving an idea, and the HTTP write routes. | Built | shipped |
 | [Alert workflow](../reference/tillr-watch-alert-workflow.md) | Mandatory alert investigation, closed settlement outcomes (`silence`, `fix-rule`, `fix-fault`, `external-fix`), variable-scoped `watch_silences`, bidirectional `alert_item_links`, and Observatory alert faces. | Built | shipped |
+| [Alert deduplication and reminder lifecycle](../reference/tillr-watch/alert-dedup-and-reminder-lifecycle.md) | In-place unsettled episode reuse (`occurrence_count`), item-linked quiet periods and immediate re-wake triggers (`evaluateItemQuietState`), resolved-history wake suppression, owner-level coalesced reminders (`last_reminder_batch_at`), post-landing auto-settlement, and queue routing of uninvestigated resolved alerts (`alertroute`). | Built | not shipped |
 | [Alert triage seat](../reference/tillr-alert-triage-seat.md) | Read-only `SeatTriage` inside tillr, `triage_guard` boundary, receiver-lease fallback to waiting foreground watchers, and upward escalation for alerts triage cannot settle. | Built | shipped |
 
 ## Designs: direction, vocabulary and principles
