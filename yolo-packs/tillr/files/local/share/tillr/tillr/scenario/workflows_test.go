@@ -15,10 +15,13 @@ import (
 var activeWorkflowBackends = []string{"native", "pi", "claude", "mixed"}
 
 func TestScenarioPieces(t *testing.T) {
+	t.Parallel()
 	bundleDir := filepath.Join(sharedRoot, "tools", "tillr", "scenario", "testdata", "planned-build-pieces")
 	for _, target := range activeWorkflowBackends {
 		target := target
 		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+			acquireWorld(t)
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 			defer cancel()
 
@@ -39,6 +42,8 @@ func TestScenarioPieces(t *testing.T) {
 	}
 
 	t.Run("out-of-scope-refusal", func(t *testing.T) {
+		t.Parallel()
+		acquireWorld(t)
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 
@@ -99,11 +104,14 @@ func TestScenarioPieces(t *testing.T) {
 }
 
 func TestScenarioGateRefusal(t *testing.T) {
+	t.Parallel()
 	bundleDir := filepath.Join(sharedRoot, "tools", "tillr", "scenario", "testdata", "gate-refusal-and-repair")
 	targets := []string{"native", "pi", "claude", "agy", "muse", "mixed"}
 	for _, target := range targets {
 		target := target
 		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+			acquireWorld(t)
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
 
@@ -221,10 +229,13 @@ func TestScenarioGateRefusal(t *testing.T) {
 }
 
 func TestScenarioItemSplit(t *testing.T) {
+	t.Parallel()
 	bundleDir := filepath.Join(sharedRoot, "tools", "tillr", "scenario", "testdata", "item-split")
 	for _, target := range activeWorkflowBackends {
 		target := target
 		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+			acquireWorld(t)
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 			defer cancel()
 

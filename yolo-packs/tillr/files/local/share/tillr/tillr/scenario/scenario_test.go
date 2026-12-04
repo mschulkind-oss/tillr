@@ -19,6 +19,17 @@ var (
 	sharedRoot   string
 )
 
+// worldSlots bounds how many scenario worlds run at once: each world starts
+// several processes, so an unbounded fan-out only adds load.
+var worldSlots = make(chan struct{}, 6)
+
+// acquireWorld holds one slot until the calling (parallel) test finishes.
+func acquireWorld(t *testing.T) {
+	t.Helper()
+	worldSlots <- struct{}{}
+	t.Cleanup(func() { <-worldSlots })
+}
+
 func TestMain(m *testing.M) {
 	os.Exit(runTests(m))
 }
@@ -47,10 +58,13 @@ func runTests(m *testing.M) int {
 }
 
 func TestPlannedBuildHappy(t *testing.T) {
+	t.Parallel()
 	bundleDir := filepath.Join(sharedRoot, "tools", "tillr", "scenario", "testdata", "planned-build-happy")
 	for _, target := range scenario.AllTargetBackends {
 		target := target
 		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+			acquireWorld(t)
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
 
@@ -70,6 +84,8 @@ func TestPlannedBuildHappy(t *testing.T) {
 	}
 
 	t.Run("plan-do-it-now", func(t *testing.T) {
+		t.Parallel()
+		acquireWorld(t)
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 
