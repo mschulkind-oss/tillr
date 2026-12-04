@@ -79,6 +79,17 @@ Adjust lanes live with `tillr-drain scale --lanes <count>` (no restart required)
 
 ---
 
+## 🔔 Tuning Watch Rules (Keep the Bell Clean)
+
+An alert bell only works if every ring demands action. Treat every `tillr-watch wait` wake as both an incident check **and** a rule audit:
+
+1. **Audit every wake before re-arming:** Ask two questions — *is this a real, actionable fault right now?* and *did the rule match, deduplicate, and settle cleanly?* Never wave past a noisy alert and re-arm blindly; alert fatigue is a harbor defect.
+2. **Tighten or retire noisy rules immediately:** When a rule fires on a normal operating state (such as routine concurrency throttling), re-notifies on already-landed or superseded runs, duplicates another rule, or fires faster than it can be acted on, tighten its match/settlement predicate, fix its deduplication key, adjust its reminder cadence, or retire the rule if `tillr` now handles the condition automatically.
+3. **Add missing bells for silent failures:** Whenever a check-in uncovers a real stall, regression, or catch-22 that `tillr-watch` did not ring for, add or broaden a rule (verifying a registered event or projection carries the fact first; if not, file the event/design item first) so the bell catches it next time.
+4. **Reload after every rule change:** Restart `tillr-watch wait` whenever rules are edited or landed so the cleaned rule set takes effect immediately, and verify on the next tide that the spurious alert stays silent.
+
+---
+
 ## 📝 Filing Work & Watch Rules
 
 - File ad-hoc work with `tillr-item request --store .tillr/state.db --title "..."` (rank afterward with `tillr-item rank`; `request` has no `--rank` flag).
