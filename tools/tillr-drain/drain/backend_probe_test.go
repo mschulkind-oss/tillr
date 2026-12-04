@@ -98,3 +98,66 @@ func TestProbeBackendRecordsProvenanceAndEvidence(t *testing.T) {
 		t.Fatalf("evidence %v %v", fi, err)
 	}
 }
+
+func TestProbeBackendDerivedWithoutTrailingCommand(t *testing.T) {
+	t.Parallel()
+	path := fixture(t, itemRecord("item_042", "in-queue"), runRecord("broken", "item_042", "lane-9", "first", run.StateExited, exitCode(2), ""))
+	root := t.TempDir()
+	probeScript := filepath.Join(root, "derived-probe.sh")
+	marker := filepath.Join(root, "ran.txt")
+	if err := os.WriteFile(probeScript, []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" > '"+marker+"'\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	polPath := policyDoc(t, map[string]any{
+		"default_backend": "first",
+		"preference":      []string{"first"},
+		"backends": map[string]any{
+			"first": map[string]any{
+				"adapter": probeScript,
+				"model":   "route-alpha",
+				"effort":  "low",
+			},
+		},
+	})
+	tickPath := tick(t, "2026-11-18T00:00:00Z", []string{"lane-1"}, 1, polPath)
+	if got := plan(t, path, tickPath)[0].Payload; got.Reason != drain.ReasonBackendClosed {
+		t.Fatalf("before probe: %+v", got)
+	}
+	if code, out := invoke(t, "probe-backend", "--store", path, "--backend", "first", "--policy", polPath, "--root", root); code != 0 {
+		t.Fatalf("derived probe failed: %d %s", code, out)
+	}
+	argvBytes, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatalf("derived probe did not run adapter: %v", err)
+	}
+	argvText := string(argvBytes)
+	for _, want := range []string{"--probe", "--backend first", "--model route-alpha", "--effort low"} {
+		if !strings.Contains(argvText, want) {
+			t.Fatalf("derived probe argv %q missing %q", argvText, want)
+		}
+	}
+	if got := plan(t, path, tickPath)[0].Payload; got.Action != drain.ActionDispatch {
+		t.Fatalf("derived probe did not reopen: %+v", got)
+	}
+	s, err := store.Open(context.Background(), path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var payload map[string]any
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		var raw string
+		if err := r.QueryRow(`SELECT payload FROM events WHERE kind='drain.backend-probe' ORDER BY seq DESC LIMIT 1`).Scan(&raw); err != nil {
+			return err
+		}
+		return json.Unmarshal([]byte(raw), &payload)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if payload["route"] != "route-alpha" {
+		t.Fatalf("route = %v, want route-alpha", payload["route"])
+	}
+	if digest, _ := payload["inputs_digest"].(string); len(digest) != 64 {
+		t.Fatalf("inputs_digest = %q, want 64-char sha256 hex", digest)
+	}
+}

@@ -264,3 +264,8 @@ func describeQuotaHoldFromStatuses(d *Decision, b Backend, name string, statuses
 func ProbeBackendAs(ctx context.Context, path, root, backend string, argv []string, prov policy.ProbeProvenance) error {
 	return policy.ProbeBackendProvenance(ctx, path, root, backend, argv, prov, RecordBackendOutcomes)
 }
+
+// ProbeBackendDerived derives and runs the backend's smoke check from p.
+func ProbeBackendDerived(ctx context.Context, path, root, backend, route string, p *Policy) error {
+	return policy.ProbeBackendDerivedWith(ctx, path, root, backend, route, p, RecordBackendOutcomes)
+}

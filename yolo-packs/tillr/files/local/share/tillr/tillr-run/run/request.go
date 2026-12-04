@@ -59,6 +59,7 @@ type Backend struct {
 	WorkingDir     string   `json:"working_dir,omitempty"`
 	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
 	HarnessArgs    []string `json:"harness_args,omitempty"`
+	Probe          []string `json:"probe,omitempty"`
 }
 
 // WorktreeDir is the one working directory a lane's run may name: a git worktree of the
@@ -108,6 +109,11 @@ func (b Backend) Missing() string {
 	for _, arg := range b.Quota {
 		if arg == "" {
 			return "names an empty quota argument: quota is a nonempty command argv"
+		}
+	}
+	for _, arg := range b.Probe {
+		if arg == "" {
+			return "names an empty probe argument: probe is a nonempty command argv"
 		}
 	}
 	if b.Adapter == "" {

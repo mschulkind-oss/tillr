@@ -20,12 +20,13 @@ brief=../brief.md
 target=
 wall=
 session_override=
+probe=0
 
 usage() {
     cat <<'USAGE'
 usage: run-native --backend native --model ID [--effort LEVEL]
                   [--account SLUG] [--brief PATH] [--target PATH]
-                  [--timeout SECONDS] [--session-id UUID]
+                  [--timeout SECONDS] [--session-id UUID] [--probe]
 
   --backend     this adapter's name (`native`) or a seat alias (`native-<role>`)
   --model       the model id from the backend policy at staging
@@ -34,7 +35,8 @@ usage: run-native --backend native --model ID [--effort LEVEL]
   --brief       the staged brief; default ../brief.md
   --target      the named target; default the cwd, and it must BE the cwd
   --session-id  the stager-minted UUID; default the lane's session-id file
-  --timeout     the wall in seconds (validated here; enforced by tillr-run exec)
+  --timeout     the wall in seconds (validated here; enforced by tillr-run exec; 60s in --probe mode)
+  --probe       run a bounded, tool-free, sessionless single-turn smoke probe
 USAGE
 }
 
@@ -48,6 +50,7 @@ while [ $# -gt 0 ]; do
         --target) [ $# -ge 2 ] || refuse "--target needs a value"; target=$2; shift 2 ;;
         --timeout) [ $# -ge 2 ] || refuse "--timeout needs a value"; wall=$2; shift 2 ;;
         --session-id) [ $# -ge 2 ] || refuse "--session-id needs a value"; session_override=$2; shift 2 ;;
+        --probe) probe=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) refuse "unknown argument '$1'" ;;
     esac
@@ -55,9 +58,38 @@ done
 
 require_backend "$backend" native
 check_wall "$wall"
+if [ "$probe" -eq 1 ] && { [ -z "$wall" ] || [ "$wall" -eq 0 ]; }; then
+    wall=60
+fi
 require_opt --model "$model" "the model id comes from the backend policy at staging, and an adapter that supplied its own would put a model id in a tree that names no vendor"
-preflight_brief "$brief"
+if [ "$probe" -eq 0 ]; then
+    preflight_brief "$brief"
+fi
 target=$(resolve_target "$target")
+
+if [ "$probe" -eq 1 ]; then
+    set -- native-agent --probe --backend "$backend" --model "$model" --target "$target" --timeout "$wall"
+    if [ -n "$effort" ]; then
+        set -- "$@" --effort "$effort"
+    fi
+    if [ -n "$account" ]; then
+        set -- "$@" --account "$account"
+    fi
+    if [ -n "${TILLR_RUN_BIN:-}" ]; then
+        exec "$TILLR_RUN_BIN" "$@"
+    fi
+    mod=$(CDPATH= cd -- "$SELF_DIR/../.." && pwd)
+    if [ -f "$mod/go.mod" ] && [ "$(basename "$(dirname "$mod")")" = "tools" ] && command -v go >/dev/null 2>&1; then
+        tmp=$(mktemp "${TMPDIR:-/tmp}/tillr-run-XXXXXX")
+        trap 'rm -f "$tmp"' EXIT INT TERM
+        CGO_ENABLED=0 go build -C "$mod" -o "$tmp" .
+        set +e
+        "$tmp" "$@"
+        rc=$?
+        exit "$rc"
+    fi
+    exec tillr-run "$@"
+fi
 
 err=$(lane_path "$brief" stream.err)
 session=$session_override

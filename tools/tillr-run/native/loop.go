@@ -60,6 +60,7 @@ type Config struct {
 	PauseRequestPath    string
 	HarnessRecordPath   string
 	HarnessVersion      string
+	Probe               bool
 	MaxTurns            int
 	MaxKeepGoingNudges  int
 	RepeatWarnThreshold int
@@ -183,65 +184,84 @@ func Run(ctx context.Context, cfg Config, provider Provider, executor ToolExecut
 		mode = "new"
 	}
 
-	endingCfg := resolveEndingConfig(cfg)
+	endingCfg := endingConfig{}
+	if !cfg.Probe {
+		endingCfg = resolveEndingConfig(cfg)
+	}
 
 	var (
 		sess *Session
 		err  error
 	)
-	switch mode {
-	case "new":
-		sess, err = OpenNewSession(cfg.ArtifactDir, SessionHeader{
-			SessionID: cfg.SessionID,
-			Backend:   cfg.Backend,
-			Model:     cfg.Model,
-			Effort:    cfg.Effort,
-		})
-		if err != nil {
-			return ExitRefused
+	if cfg.Probe {
+		sess = &Session{
+			Header: SessionHeader{
+				SessionID: cfg.SessionID,
+				Backend:   cfg.Backend,
+				Model:     cfg.Model,
+				Effort:    cfg.Effort,
+			},
+			Messages: []Message{{
+				Role:    RoleUser,
+				Content: []ContentBlock{{Type: BlockText, Text: "Reply with one word: ok."}},
+			}},
 		}
-		promptPath := cfg.ResumePromptPath
-		if promptPath == "" {
-			promptPath = cfg.BriefPath
-		}
-		promptBytes, err := os.ReadFile(promptPath)
-		if err != nil {
-			return ExitRefused
-		}
-		if err := sess.AppendMessage(Message{
-			Role:    RoleUser,
-			Content: []ContentBlock{{Type: BlockText, Text: string(promptBytes)}},
-		}); err != nil {
-			return ExitFailed
-		}
-	case "resume":
-		sess, err = LoadSession(cfg.ArtifactDir, cfg.SessionID)
-		if err != nil {
-			return ExitRefused
-		}
-		replayed, err := replayLandingAnswer(sess, endingCfg.DurableDir, cfg.ResumePromptPath)
-		if err != nil {
-			return ExitFailed
-		}
-		if !replayed {
-			if _, err := sess.RepairInterruptedTools(); err != nil {
+		executor = nil
+	} else {
+		switch mode {
+		case "new":
+			sess, err = OpenNewSession(cfg.ArtifactDir, SessionHeader{
+				SessionID: cfg.SessionID,
+				Backend:   cfg.Backend,
+				Model:     cfg.Model,
+				Effort:    cfg.Effort,
+			})
+			if err != nil {
+				return ExitRefused
+			}
+			promptPath := cfg.ResumePromptPath
+			if promptPath == "" {
+				promptPath = cfg.BriefPath
+			}
+			promptBytes, err := os.ReadFile(promptPath)
+			if err != nil {
+				return ExitRefused
+			}
+			if err := sess.AppendMessage(Message{
+				Role:    RoleUser,
+				Content: []ContentBlock{{Type: BlockText, Text: string(promptBytes)}},
+			}); err != nil {
 				return ExitFailed
 			}
-			if cfg.ResumePromptPath != "" {
-				promptBytes, err := os.ReadFile(cfg.ResumePromptPath)
-				if err != nil {
-					return ExitRefused
-				}
-				if err := sess.AppendMessage(Message{
-					Role:    RoleUser,
-					Content: []ContentBlock{{Type: BlockText, Text: string(promptBytes)}},
-				}); err != nil {
+		case "resume":
+			sess, err = LoadSession(cfg.ArtifactDir, cfg.SessionID)
+			if err != nil {
+				return ExitRefused
+			}
+			replayed, err := replayLandingAnswer(sess, endingCfg.DurableDir, cfg.ResumePromptPath)
+			if err != nil {
+				return ExitFailed
+			}
+			if !replayed {
+				if _, err := sess.RepairInterruptedTools(); err != nil {
 					return ExitFailed
 				}
+				if cfg.ResumePromptPath != "" {
+					promptBytes, err := os.ReadFile(cfg.ResumePromptPath)
+					if err != nil {
+						return ExitRefused
+					}
+					if err := sess.AppendMessage(Message{
+						Role:    RoleUser,
+						Content: []ContentBlock{{Type: BlockText, Text: string(promptBytes)}},
+					}); err != nil {
+						return ExitFailed
+					}
+				}
 			}
+		default:
+			return ExitRefused
 		}
-	default:
-		return ExitRefused
 	}
 
 	emit := &streamEmitter{w: out}
@@ -257,7 +277,9 @@ func Run(ctx context.Context, cfg Config, provider Provider, executor ToolExecut
 	})
 
 	maxTurns := cfg.MaxTurns
-	if maxTurns <= 0 {
+	if cfg.Probe {
+		maxTurns = 1
+	} else if maxTurns <= 0 {
 		maxTurns = defaultMaxTurns
 	}
 	backoffBase := cfg.RetryBackoffBase
@@ -290,11 +312,13 @@ func Run(ctx context.Context, cfg Config, provider Provider, executor ToolExecut
 			return exitCode
 		}
 
-		if err := sess.AppendMessage(Message{
-			Role:    RoleAssistant,
-			Content: resp.Content,
-		}); err != nil {
-			return ExitFailed
+		if !cfg.Probe {
+			if err := sess.AppendMessage(Message{
+				Role:    RoleAssistant,
+				Content: resp.Content,
+			}); err != nil {
+				return ExitFailed
+			}
 		}
 
 		modelName := resp.Model
@@ -335,8 +359,11 @@ func Run(ctx context.Context, cfg Config, provider Provider, executor ToolExecut
 				toolCalls = append(toolCalls, blk)
 			}
 		}
-		if len(toolCalls) == 0 {
-			if !pauseRequested(cfg.PauseRequestPath) {
+		if len(toolCalls) == 0 || cfg.Probe {
+			if cfg.Probe && (stopReason == "error" || stopReason == "aborted") {
+				return ExitFailed
+			}
+			if !cfg.Probe && !pauseRequested(cfg.PauseRequestPath) {
 				if endingCfg.CallSuspends() && !endingCfg.ReadOnly && endingCfg.DurableDir != "" {
 					if notice, _ := run.CheckTurnGapTrunkGreen(endingCfg.DurableDir, cfg.WorkDir, endingCfg.BaseSHA, toolRebaseTrunk); notice != "" {
 						_ = emit.emit(map[string]any{
@@ -632,6 +659,7 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 	target := fs.String("target", "", "target working directory")
 	sessionID := fs.String("session-id", "", "stager-minted session UUID")
 	timeoutSec := fs.String("timeout", "", "optional run wall in seconds (enforced by tillr-run exec)")
+	probe := fs.Bool("probe", false, "run a bounded, tool-free, sessionless single-turn smoke probe")
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -647,12 +675,17 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: --backend and --model are required\n", prog)
 		return ExitRefused
 	}
+	var wallSec int
 	if *timeoutSec != "" {
 		n, err := strconv.Atoi(*timeoutSec)
 		if err != nil || n < 0 {
 			fmt.Fprintf(stderr, "%s: --timeout must be a non-negative integer, got %q\n", prog, *timeoutSec)
 			return ExitRefused
 		}
+		wallSec = n
+	}
+	if *probe && wallSec <= 0 {
+		wallSec = 60
 	}
 	workDir := strings.TrimSpace(*target)
 	if workDir == "" {
@@ -666,25 +699,32 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	briefAbs, err := filepath.Abs(*brief)
-	if err != nil {
-		fmt.Fprintf(stderr, "%s: resolving brief path: %v\n", prog, err)
-		return ExitRefused
-	}
-	artifactDir := filepath.Dir(briefAbs)
-
-	sid := strings.TrimSpace(*sessionID)
-	if sid == "" {
-		if raw, err := os.ReadFile(filepath.Join(artifactDir, "session-id")); err == nil {
-			sid = strings.TrimSpace(string(raw))
+	var briefAbs, artifactDir, sid string
+	if !*probe {
+		var err error
+		briefAbs, err = filepath.Abs(*brief)
+		if err != nil {
+			fmt.Fprintf(stderr, "%s: resolving brief path: %v\n", prog, err)
+			return ExitRefused
 		}
-	}
-	if !ValidateUUID(sid) {
-		fmt.Fprintf(stderr, "%s: refused: missing or invalid session-id %q\n", prog, sid)
-		return ExitRefused
+		artifactDir = filepath.Dir(briefAbs)
+
+		sid = strings.TrimSpace(*sessionID)
+		if sid == "" {
+			if raw, err := os.ReadFile(filepath.Join(artifactDir, "session-id")); err == nil {
+				sid = strings.TrimSpace(string(raw))
+			}
+		}
+		if !ValidateUUID(sid) {
+			fmt.Fprintf(stderr, "%s: refused: missing or invalid session-id %q\n", prog, sid)
+			return ExitRefused
+		}
+	} else {
+		sid = "probe"
 	}
 
 	var provider Provider
+	var err error
 	mockURL := strings.TrimSpace(os.Getenv("TILLR_NATIVE_MOCK_URL"))
 	bedrockMock := strings.TrimSpace(os.Getenv("TILLR_BEDROCK_MOCK_URL"))
 	if bedrockMock != "" {
@@ -728,22 +768,25 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 
 	seat := strings.TrimSpace(os.Getenv("TILLR_SEAT"))
 	access := strings.TrimSpace(os.Getenv("TILLR_ACCESS"))
-	readOnly := seat == "triage" || access == "read_only" || (access == "" && strings.TrimSpace(os.Getenv("TILLR_READ_ONLY_GROUP")) != "")
+	readOnly := *probe || seat == "triage" || access == "read_only" || (access == "" && strings.TrimSpace(os.Getenv("TILLR_READ_ONLY_GROUP")) != "")
 	nonLanding := strings.TrimSpace(os.Getenv("TILLR_NON_LANDING")) == "1"
 	durableDir := strings.TrimSpace(os.Getenv("YOLO_DURABLE_DIR"))
 	artifactsDir := strings.TrimSpace(os.Getenv("TILLR_OUTPUTS_DIR"))
-	toolset := NewToolsetWithBash(FencePolicy{
-		WorkDir:      workDir,
-		ArtifactDir:  artifactDir,
-		ArtifactsDir: artifactsDir,
-		DurableDir:   durableDir,
-		ProgressFile: strings.TrimSpace(os.Getenv("TILLR_PROGRESS_FILE")),
-		ReadOnly:     readOnly,
-	}, BashConfig{
-		RepoRoot:   strings.TrimSpace(os.Getenv("TILLR_REPO_ROOT")),
-		TraceDir:   strings.TrimSpace(os.Getenv("TILLR_TRACE_DIR")),
-		NonLanding: nonLanding,
-	})
+	var toolset ToolExecutor
+	if !*probe {
+		toolset = NewToolsetWithBash(FencePolicy{
+			WorkDir:      workDir,
+			ArtifactDir:  artifactDir,
+			ArtifactsDir: artifactsDir,
+			DurableDir:   durableDir,
+			ProgressFile: strings.TrimSpace(os.Getenv("TILLR_PROGRESS_FILE")),
+			ReadOnly:     readOnly,
+		}, BashConfig{
+			RepoRoot:   strings.TrimSpace(os.Getenv("TILLR_REPO_ROOT")),
+			TraceDir:   strings.TrimSpace(os.Getenv("TILLR_TRACE_DIR")),
+			NonLanding: nonLanding,
+		})
+	}
 
 	cfg := Config{
 		Backend:           *backend,
@@ -763,6 +806,13 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 		SessionMode:       os.Getenv("TILLR_SESSION_MODE"),
 		PauseRequestPath:  os.Getenv("TILLR_PAUSE_REQUEST"),
 		HarnessRecordPath: os.Getenv("TILLR_HARNESS_RECORD_FILE"),
+		Probe:             *probe,
 	}
-	return Run(context.Background(), cfg, provider, toolset, stdout)
+	runCtx := context.Background()
+	if *probe && wallSec > 0 {
+		var cancel context.CancelFunc
+		runCtx, cancel = context.WithTimeout(runCtx, time.Duration(wallSec)*time.Second)
+		defer cancel()
+	}
+	return Run(runCtx, cfg, provider, toolset, stdout)
 }

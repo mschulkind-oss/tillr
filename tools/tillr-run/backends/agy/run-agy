@@ -40,17 +40,19 @@ target=
 # run-wall-ruling.md). `--timeout N` still bounds this run, and N == 0 is the same as no
 # wall.
 wall=
+probe=0
 
 usage() {
     cat <<'USAGE'
 usage: run-agy --backend agy --model ID
-                     [--brief PATH] [--target PATH] [--timeout SECONDS]
+                     [--brief PATH] [--target PATH] [--timeout SECONDS] [--probe]
 
   --model     the model id, WITH the effort tier inside it (<model>-<tier>);
               this harness has no effort flag and this adapter refuses --effort
   --brief     the staged brief; default ../brief.md, fed to the harness on stdin
   --target    the named target; default the cwd, and it must BE the cwd
-  --timeout   the wall in seconds; omitted or 0 runs unbounded
+  --timeout   the wall in seconds; omitted or 0 runs unbounded (60s in --probe mode)
+  --probe     run a bounded, tool-free, sessionless single-turn smoke probe
 USAGE
 }
 
@@ -61,6 +63,7 @@ while [ $# -gt 0 ]; do
         --brief) [ $# -ge 2 ] || refuse "--brief needs a value"; brief=$2; shift 2 ;;
         --target) [ $# -ge 2 ] || refuse "--target needs a value"; target=$2; shift 2 ;;
         --timeout) [ $# -ge 2 ] || refuse "--timeout needs a value"; wall=$2; shift 2 ;;
+        --probe) probe=1; shift ;;
         --effort) refuse "this harness carries the effort tier inside the model id, so --effort is not a value this adapter can honour: name the tier in the model id in the backend policy" ;;
         -h|--help) usage; exit 0 ;;
         *) refuse "unknown argument '$1'" ;;
@@ -69,10 +72,30 @@ done
 
 require_backend "$backend" agy
 check_wall "$wall"
+if [ "$probe" -eq 1 ] && { [ -z "$wall" ] || [ "$wall" -eq 0 ]; }; then
+    wall=60
+fi
 require_opt --model "$model" "the model id comes from the backend policy at staging, and its suffix IS the effort tier; an adapter default would be a model id in a tree that names no vendor"
-preflight_brief "$brief"
+if [ "$probe" -eq 0 ]; then
+    preflight_brief "$brief"
+fi
 require_harness agy
 target=$(resolve_target "$target")
+
+if [ "$probe" -eq 1 ]; then
+    YOLO_NO_LAUNCH_FLAGS=1
+    export YOLO_NO_LAUNCH_FLAGS
+    set -- agy --print --output-format json --model "$model" --print-timeout "${wall}s" --dangerously-skip-permissions
+    if [ -z "${TILLR_RUN_EXEC_ID:-}" ] && [ -n "$wall" ] && [ "$wall" -gt 0 ]; then
+        set -- "${TILLR_RUN_BIN:-tillr-run}" wall "$wall" -- "$@"
+    fi
+    probe_prompt=$(mktemp "${TMPDIR:-/tmp}/tillr-probe-prompt.XXXXXX") || refuse "cannot create scratch file for probe prompt"
+    printf 'Reply with one word: ok. Do not use any tools.\n' > "$probe_prompt"
+    probe_rc=0
+    run_probe_harness agy "$probe_prompt" "$@" || probe_rc=$?
+    rm -f -- "$probe_prompt"
+    exit "$probe_rc"
+fi
 
 err=$(lane_path "$brief" stream.err)
 # A continuation replaces only the first prompt, never the staged brief.

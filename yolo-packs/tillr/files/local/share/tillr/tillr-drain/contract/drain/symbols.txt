@@ -49,6 +49,7 @@ PlainBoundarySpec
 Plan
 Policy
 ProbeBackend
+ProbeBackendDerived
 ProcessClassGate
 ProcessClassProof
 ProcessClassRepair

@@ -38,20 +38,22 @@ target=
 wall=
 profile=
 provider=
+probe=0
 
 usage() {
     cat <<'USAGE'
 usage: run-muse --backend muse --model ID --effort TIER
                      [--brief PATH] [--target PATH] [--timeout SECONDS]
-                     [--permission-profile ID] [--provider echo|meta]
+                     [--permission-profile ID] [--provider echo|meta] [--probe]
 
   --brief              the staged brief; default ../brief.md, a sibling of the lane
                        directory's worktree, which is this adapter's cwd
   --target             the named target; default the cwd, and it must BE the cwd
-  --timeout            the wall in seconds; omitted or 0 runs unbounded
+  --timeout            the wall in seconds; omitted or 0 runs unbounded (60s in --probe mode)
   --permission-profile the harness profile; passed through verbatim when staging
                        supplies one, and never --disable-sandbox or --yolo
   --provider           the harness's provider knob: `echo` is the no-token rehearsal
+  --probe              run a bounded, tool-free, sessionless single-turn smoke probe
 USAGE
 }
 
@@ -65,6 +67,7 @@ while [ $# -gt 0 ]; do
         --timeout) [ $# -ge 2 ] || refuse "--timeout needs a value"; wall=$2; shift 2 ;;
         --permission-profile) [ $# -ge 2 ] || refuse "--permission-profile needs a value"; profile=$2; shift 2 ;;
         --provider) [ $# -ge 2 ] || refuse "--provider needs a value"; provider=$2; shift 2 ;;
+        --probe) probe=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) refuse "unknown argument '$1'" ;;
     esac
@@ -72,11 +75,41 @@ done
 
 require_backend "$backend" muse
 check_wall "$wall"
+if [ "$probe" -eq 1 ] && { [ -z "$wall" ] || [ "$wall" -eq 0 ]; }; then
+    wall=60
+fi
 require_opt --model "$model" "the model id comes from the backend policy at staging, and an adapter that supplied its own would put a model id in a tree that names no vendor"
 require_opt --effort "$effort" "the effort tier comes from the backend policy at staging, with no default of its own"
-preflight_brief "$brief"
+if [ "$probe" -eq 0 ]; then
+    preflight_brief "$brief"
+fi
 require_harness muse
 target=$(resolve_target "$target")
+
+if [ "$probe" -eq 1 ]; then
+    if ! muse model-profile show "$model" --effort "$effort" >/dev/null 2>&1; then
+        refuse "the model id '$model' at effort '$effort' does not resolve: fix it in the backend policy, one line, and re-dispatch — never fall back to another model"
+    fi
+    probe_prompt=$(mktemp "${TMPDIR:-/tmp}/tillr-probe-prompt.XXXXXX") || refuse "cannot create scratch file for probe prompt"
+    printf 'Reply with one word: ok. Do not use any tools.\n' > "$probe_prompt"
+    set -- muse exec --json --prompt-file "$probe_prompt" --workspace "$target"
+    if [ -n "$provider" ]; then
+        set -- "$@" --provider "$provider"
+    fi
+    if [ -n "$profile" ]; then
+        set -- "$@" --permission-profile "$profile"
+    fi
+    if [ "$provider" != echo ]; then
+        set -- "$@" --model "$model" --reasoning-effort "$effort"
+    fi
+    if [ -z "${TILLR_RUN_EXEC_ID:-}" ] && [ -n "$wall" ] && [ "$wall" -gt 0 ]; then
+        set -- "${TILLR_RUN_BIN:-tillr-run}" wall "$wall" -- "$@"
+    fi
+    probe_rc=0
+    run_probe_harness muse "$probe_prompt" "$@" || probe_rc=$?
+    rm -f -- "$probe_prompt"
+    exit "$probe_rc"
+fi
 
 err=$(lane_path "$brief" stream.err)
 # A continuation replaces only the first prompt, never the staged brief.

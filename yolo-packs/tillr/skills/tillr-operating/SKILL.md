@@ -107,7 +107,9 @@ retry. Repeated stops need no authorization.
 
 An infrastructure failure holds the item on the backend that failed. Read the
 run and cause in `tillr drain why` or `tillr view waiting`, repair the backend,
-then record a successful `tillr drain probe-backend`. If the same failure
+then record a successful `tillr drain probe-backend --store .tillr/state.db --backend <name>`
+(which derives the adapter's `--probe` smoke check from the active policy, or accepts an
+explicit `-- <command>`). If the same failure
 recurs, `infrastructure-repeat` names both runs. Reopening the backend does not
 clear that item hold; repair the cause before using `tillr drain clear-fault`.
 

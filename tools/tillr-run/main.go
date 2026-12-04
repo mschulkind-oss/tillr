@@ -88,6 +88,8 @@ func dispatch(args []string) int {
 		return pihelper.RunLandingCallHeld(rest, os.Stdout)
 	case "extract-report":
 		return extract.RunCLI(rest, os.Stdin, os.Stdout, os.Stderr)
+	case "probe-check":
+		return probeCheckFace(rest)
 	case "native-agent":
 		return native.RunCLI(rest, os.Stdout, os.Stderr)
 	default:
@@ -525,7 +527,27 @@ func printRecord(env record.Envelope) int {
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "exec, wall, pause, request, lanes, status, release, lane-rebase, mark-copied-usage, copied-usage, claude-landing, claude-quota, pi-build-agent-dir, pi-stop-at-gap, pi-compact, pi-landing-call-held, extract-report or native-agent"
+const faceList = "exec, wall, pause, request, lanes, status, release, lane-rebase, mark-copied-usage, copied-usage, claude-landing, claude-quota, pi-build-agent-dir, pi-stop-at-gap, pi-compact, pi-landing-call-held, extract-report, probe-check or native-agent"
+
+func probeCheckFace(args []string) int {
+	fs := newFlagSet("probe-check")
+	backend := fs.String("backend", "", "adapter backend name: pi, claude, agy, muse, or native (required)")
+	if err := parseFlags(fs, args); err != nil {
+		return fail(err)
+	}
+	if *backend == "" || fs.NArg() > 0 {
+		return fail(run.Usagef("probe-check needs --backend <name> and reads the harness output from stdin"))
+	}
+	raw, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		return fail(err)
+	}
+	if err := extract.ValidateProbeOutput(*backend, string(raw)); err != nil {
+		fmt.Fprintf(os.Stderr, "%s\n", err)
+		return record.ExitNegative
+	}
+	return record.ExitOK
+}
 
 func laneRebaseFace(args []string) int {
 	fs := newFlagSet("lane-rebase")

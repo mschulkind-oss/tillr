@@ -889,10 +889,14 @@ failure (backend, end cause and normalized error words) holds the item as
 work on a closed backend.
 
 ```sh
+tillr-drain probe-backend --store .tillr/state.db --backend <name> [--policy <path> | --profile <name>] [--route <model>]
 tillr-drain probe-backend --store .tillr/state.db --backend <name> -- <smoke-check-command> <args>
 ```
 
-Use a command that exercises that backend's harness and route. Exit zero records a
+When `-- <smoke-check-command>` is omitted, `probe-backend` derives the backend's smoke
+check from the policy entry's `probe` override or the adapter's `--probe` mode (running
+sessionlessly from the repository root with tools disabled and bounded wall time) and
+records `inputs_digest` and `route` on `drain.backend-probe`. Exit zero records a
 successful `drain.backend-probe` and clears the closure and any active refusal window
 (`drain.backend-quota-reopened`); every other exit records a failed probe.
 

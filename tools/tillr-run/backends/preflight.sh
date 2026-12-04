@@ -194,3 +194,22 @@ record_side_duty_failure() {
     fi
     unset _duty _detail
 }
+
+# run_probe_harness <adapter> <prompt_file> <cmd...> -- runs a bounded --probe command,
+# preserves stdout/stderr for evidence capture, and rejects zero-exit error envelopes.
+run_probe_harness() {
+    _probe_adapter=$1
+    _probe_prompt_file=$2
+    shift 2
+    _probe_out=$(mktemp "${TMPDIR:-/tmp}/tillr-probe.XXXXXX") || refuse "cannot create scratch file for probe output"
+    _probe_rc=0
+    "$@" <"$_probe_prompt_file" >"$_probe_out" || _probe_rc=$?
+    cat -- "$_probe_out"
+    if [ "$_probe_rc" -eq 0 ]; then
+        if ! "${TILLR_RUN_BIN:-tillr-run}" probe-check --backend "$_probe_adapter" <"$_probe_out"; then
+            _probe_rc=1
+        fi
+    fi
+    rm -f -- "$_probe_out"
+    return "$_probe_rc"
+}
