@@ -95,9 +95,7 @@ func TestRollHelperProcess(t *testing.T) {
 		t.Fatalf("live/tillr-drain = %q, want %q", string(got), "build tillr-drain")
 	}
 
-	if err := os.Unsetenv("TILLR_ROLL_VERIFICATION"); err != nil {
-		t.Fatal(err)
-	}
+	deps.GetEnv = func(string) string { return "" }
 	if _, err := roll.RollCommit(root, live, "manual", true, storePath, deps); err == nil || !strings.Contains(err.Error(), "roll suite should belong to after-merge proof") {
 		t.Fatalf("expected after-merge proof error for standalone roll, got %v", err)
 	}
@@ -105,19 +103,19 @@ func TestRollHelperProcess(t *testing.T) {
 }
 
 func TestAfterMergeLandingRollInstallsWithoutRepeatingProof(t *testing.T) {
+	t.Parallel()
 	l, _, commit := actionFixture(t)
 	ctx := context.Background()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("ROLL_FIXTURE_STORE", l.cfg.Store)
 	l.gatePolicy.LandingStrategy = "after-merge"
 	// Exercise the actual roll orchestration. Replace the external build and smoke
 	// commands with fixtures; attempting a suite would fail instead of installing.
 	l.cfg.PostLanding.Roll = settings.Roll{
 		Paths:   []string{"tools/tillr*/"},
-		Command: fmt.Sprintf("GO_WANT_ROLL_HELPER=post-landing %q -test.run='^TestRollHelperProcess$'", exe),
+		Command: fmt.Sprintf("GO_WANT_ROLL_HELPER=post-landing ROLL_FIXTURE_STORE=%q %q -test.run='^TestRollHelperProcess$'", l.cfg.Store, exe),
 	}
 	l.afterLanding(ctx, commit("tools/tillr-drain/change"))
 	waitAction(t, &l.rollAction)
@@ -143,19 +141,18 @@ func TestAfterMergeLandingRollInstallsWithoutRepeatingProof(t *testing.T) {
 // A loop started with --policy rolls even when the tracked policy of the repository is an
 // example: the replacement's check is given the policy the running loop uses.
 func TestPostLandingRollChecksReplacementWithRunningLoopPolicy(t *testing.T) {
+	t.Parallel()
 	l, _, commit := actionFixture(t)
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	policy := filepath.Join(t.TempDir(), "policy.json")
-	t.Setenv("ROLL_FIXTURE_STORE", l.cfg.Store)
-	t.Setenv("ROLL_FIXTURE_POLICY", policy)
 	l.gatePolicy.LandingStrategy = "after-merge"
 	l.cfg.Restart = &RestartConfig{Argv: []string{"/bin/tillr-drain", "loop", "--root", l.cfg.Root, "--policy", policy}}
 	l.cfg.PostLanding.Roll = settings.Roll{
 		Paths:   []string{"tools/tillr*/"},
-		Command: fmt.Sprintf("GO_WANT_ROLL_HELPER=post-landing %q -test.run='^TestRollHelperProcess$'", exe),
+		Command: fmt.Sprintf("GO_WANT_ROLL_HELPER=post-landing ROLL_FIXTURE_STORE=%q ROLL_FIXTURE_POLICY=%q %q -test.run='^TestRollHelperProcess$'", l.cfg.Store, policy, exe),
 	}
 	l.afterLanding(context.Background(), commit("tools/tillr-drain/change"))
 	waitAction(t, &l.rollAction)

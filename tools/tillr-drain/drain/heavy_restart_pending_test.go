@@ -47,6 +47,7 @@ func (s *fixerLandingHeavySteps) JudgeHeavy(ctx context.Context, dir, only strin
 // a new trunk proof (from a fixer landing or maybeRolling) must wait for the
 // pending restart to be answered rather than starting and extending the wait.
 func TestHeavyProofWaitsForPendingRestartWhileCandidateGatesRun(t *testing.T) {
+	t.Parallel()
 	h := newRestartHarness(t, []byte("next build"), func(context.Context, string) error { return nil }, "fixer-main-deadbeef")
 	h.l.gatePolicy.LandingStrategy = "after-merge"
 	h.l.gatePolicy.LaneBase = "green"
@@ -172,6 +173,7 @@ func (s *gateCountingHeavySteps) JudgeHeavy(ctx context.Context, dir, only strin
 }
 
 func TestPendingRestartWaitsForBusyPostLandingActionBeforeNextProof(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		action func(*Loop) *landingAction
@@ -374,8 +376,7 @@ func TestPendingRestartWaitsForBusyPostLandingActionBeforeNextProof(t *testing.T
 				t.Fatal("replacement did not exec")
 			}
 
-			t.Setenv(restart.RequestEnv, req.ID)
-			t.Setenv(restart.FromEnv, "old-build")
+			h.l.cfg.GetEnv = mapEnv(map[string]string{restart.RequestEnv: req.ID, restart.FromEnv: "old-build"})
 			if err := h.l.adoptRestart(ctx); err != nil {
 				t.Fatalf("adoptRestart: %v", err)
 			}
@@ -389,6 +390,7 @@ func TestPendingRestartWaitsForBusyPostLandingActionBeforeNextProof(t *testing.T
 // With no restart pending, a busy post-landing roll or push action does not delay
 // starting the next tip's proof when the current proof ends green.
 func TestNoPendingRestartStartsNextProofWhilePostLandingActionBusy(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		action func(*Loop) *landingAction
@@ -535,6 +537,7 @@ func newDetachedProofLoopFixture(t *testing.T, root, work, storePath, gateBin st
 }
 
 func TestPendingRestartDoesNotHoldDispatchWhileProofRuns(t *testing.T) {
+	t.Parallel()
 	root, _ := heavyRepo(t)
 	work := scratchUnderDurable(t)
 	checksDir := filepath.Join(root, "tools", "gate", "checks")
@@ -662,6 +665,7 @@ printf '{"kind":"gate.verdict","payload":{"checks":[{"check_id":"unit","result":
 }
 
 func TestDetachedHeavyProofSurvivesExecDuringJudgeTip(t *testing.T) {
+	t.Parallel()
 	root, _ := heavyRepo(t)
 	work := scratchUnderDurable(t)
 	checksDir := filepath.Join(root, "tools", "gate", "checks")

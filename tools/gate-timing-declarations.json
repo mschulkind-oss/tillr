@@ -169,13 +169,6 @@
       "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
     },
     {
-      "file": "tools/tillr-drain/drain/restart_test.go",
-      "snippet": "time.Sleep(10 * time.Millisecond)",
-      "kind": "backlog",
-      "reason": "pre-existing sleep in TestInheritedChildrenAreReapedWithoutStealingNewOnes touched only to add t.Parallel()",
-      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
-    },
-    {
       "file": "tools/tillr-drain/drain/completion_collect_dispatch_test.go",
       "snippet": "time.Sleep(25 * time.Millisecond)",
       "kind": "backlog",
@@ -244,6 +237,48 @@
       "kind": "backlog",
       "reason": "the test's subject is a go build run twice from two directories against one GOCACHE; the second run must be a separate real build to prove cache reuse",
       "repair": "none needed while the fixture module stays one stdlib-only package"
+    },
+    {
+      "file": "tools/tillr-drain/drain/build_judge_test.go",
+      "snippet": "time.Sleep(15 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing sleep in TestLiveJudgeRunSurvivesLoopRestartAndIsEnteredOnce touched only to add t.Parallel() and inject restart state",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/build_judge_test.go",
+      "snippet": "time.Sleep(250 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing sleep in TestLiveJudgeRunSurvivesLoopRestartAndIsEnteredOnce touched only to add t.Parallel() and inject restart state",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/build_judge_test.go",
+      "snippet": "buildRun := exec.Command(\"go\", \"build\", \"-o\", runBin, \".\")",
+      "kind": "backlog",
+      "reason": "pre-existing per-test build in TestLiveJudgeRunSurvivesLoopRestartAndIsEnteredOnce touched only to add t.Parallel() and inject restart state",
+      "repair": "move the go build into TestMain or a shared sync.Once helper"
+    },
+    {
+      "file": "tools/tillr-drain/drain/detached_gate_restart_test.go",
+      "snippet": "time.Sleep(15 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing sleeps in the detached gate restart tests touched only to add t.Parallel() and inject restart state",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/restart_rejudgment_test.go",
+      "snippet": "buildRun := exec.Command(\"go\", \"build\", \"-o\", runBin, \".\")",
+      "kind": "backlog",
+      "reason": "pre-existing per-test build in TestLiveRejudgmentRunSurvivesLoopRestartAndAdoptsVerdict touched only to add t.Parallel() and inject restart state",
+      "repair": "move the go build into TestMain or a shared sync.Once helper"
+    },
+    {
+      "file": "tools/tillr-drain/drain/schema_roll_test.go",
+      "snippet": "cmd := exec.Command(\"go\", \"build\", \"-overlay\", overlay, \"-o\", filepath.Join(dir, \"next-\"+module), \".\")",
+      "kind": "backlog",
+      "reason": "pre-existing version-raising builds in schemaRollFixture touched only to return the install root and pass roll state inline",
+      "repair": "move the go build into TestMain or a shared sync.Once helper"
     }
   ]
 }

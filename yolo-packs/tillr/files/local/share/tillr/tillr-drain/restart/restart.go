@@ -400,6 +400,11 @@ type Restarter struct {
 	// message is the one line a refusal records.
 	Check func(ctx context.Context, executable string) error
 	Now   func() time.Time
+	// GetEnv reads the carried restart request and origin build; nil reads the process
+	// environment. Unsetenv clears them after adoption; with a non-nil GetEnv it is the only
+	// clearing done, so the process environment is never touched.
+	GetEnv   func(string) string
+	Unsetenv func(string) error
 }
 
 // NewRestarter constructs a Restarter, refusing to build one without a Check callback.
@@ -573,13 +578,20 @@ func (rs *Restarter) Refuse(ctx context.Context, request Request, detail string)
 // was started to answer, it records `restarted` naming both builds and clears the
 // environment so nothing it launches inherits the request. It reports whether it adopted.
 func (rs *Restarter) Adopt(ctx context.Context) (bool, error) {
-	id := os.Getenv(RequestEnv)
+	getenv := os.Getenv
+	unset := os.Unsetenv
+	if rs.GetEnv != nil {
+		getenv, unset = rs.GetEnv, rs.Unsetenv
+	}
+	id := getenv(RequestEnv)
 	if id == "" {
 		return false, nil
 	}
-	from := os.Getenv(FromEnv)
-	os.Unsetenv(RequestEnv)
-	os.Unsetenv(FromEnv)
+	from := getenv(FromEnv)
+	if unset != nil {
+		unset(RequestEnv)
+		unset(FromEnv)
+	}
 	return true, rs.record(ctx, Answer{RequestID: id, Answer: AnswerRestarted, FromBuild: from, ToBuild: rs.Running.Line, ToDigest: rs.Running.Digest})
 }
 
@@ -711,8 +723,17 @@ func InvokedExecutable(args0, selfExe string, lookPath func(string) (string, err
 // is the candidate. A launcher that cannot answer is an error, never a silent fallback to
 // the immutable file this process runs from.
 func LauncherCandidate(fallback string) func(ctx context.Context) (string, error) {
+	return LauncherCandidateWith(fallback, nil)
+}
+
+// LauncherCandidateWith is LauncherCandidate reading TILLR_LAUNCHER through getEnv; nil
+// reads the process environment.
+func LauncherCandidateWith(fallback string, getEnv func(string) string) func(ctx context.Context) (string, error) {
+	if getEnv == nil {
+		getEnv = os.Getenv
+	}
 	return func(ctx context.Context) (string, error) {
-		launcher := os.Getenv(LauncherEnv)
+		launcher := getEnv(LauncherEnv)
 		if launcher == "" {
 			return fallback, nil
 		}

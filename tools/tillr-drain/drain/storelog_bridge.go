@@ -102,6 +102,7 @@ func (l *Loop) activateSchemaRoll(ctx context.Context) error {
 		Dir: l.StagedSchemaPrograms(), StorePath: l.cfg.Store, Executable: l.build.Executable,
 		BuildString: l.build.String(), Now: l.cfg.Now, PassInterval: PassInterval,
 		RefreshSession: l.refreshSession, Restarter: l.restarter, Reportf: l.reportf,
+		GetEnv: l.cfg.GetEnv,
 	})
 }
 

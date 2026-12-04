@@ -13,6 +13,7 @@ import (
 )
 
 func TestSuccessorPublishesGreenWhileNextProofRuns(t *testing.T) {
+	t.Parallel()
 	h := newRestartHarness(t, []byte("next build"), func(context.Context, string) error { return nil }, "")
 	h.l.cfg.Report = &strings.Builder{}
 	root := h.f.root
@@ -60,10 +61,9 @@ func TestSuccessorPublishesGreenWhileNextProofRuns(t *testing.T) {
 		t.Fatalf("at replacement: green=%s, remote=%s; want %s, %s", got, remoteTip(), tip, base)
 	}
 
-	t.Setenv(restart.RequestEnv, req.ID)
-	t.Setenv(restart.FromEnv, "old-build")
 	enteredNext := make(chan struct{})
 	cfg := h.l.cfg
+	cfg.GetEnv = mapEnv(map[string]string{restart.RequestEnv: req.ID, restart.FromEnv: "old-build"})
 	cfg.Report = &strings.Builder{}
 	cfg.Steps = &gateCountingHeavySteps{judge: func(ctx context.Context, _, _ string) ([]HeavyCheck, error) {
 		close(enteredNext)
@@ -102,6 +102,7 @@ func TestSuccessorPublishesGreenWhileNextProofRuns(t *testing.T) {
 }
 
 func TestGreenAdvanceWithPushDisabledIsReported(t *testing.T) {
+	t.Parallel()
 	l, git, commit := actionFixture(t)
 	tip := commit("proved")
 	git("update-ref", GreenRef, tip)
@@ -112,6 +113,7 @@ func TestGreenAdvanceWithPushDisabledIsReported(t *testing.T) {
 }
 
 func TestGreenPushReportsCoalescedAdvance(t *testing.T) {
+	t.Parallel()
 	l, git, commit := actionFixture(t)
 	remote := filepath.Join(t.TempDir(), "upstream.git")
 	git("init", "--bare", remote)

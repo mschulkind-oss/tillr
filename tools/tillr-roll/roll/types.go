@@ -107,6 +107,8 @@ type RunOpts struct {
 
 // Deps holds optional injectable dependencies for testing.
 type Deps struct {
+	// GetEnv reads TILLR_ROLL_VERIFICATION; nil reads the process environment.
+	GetEnv        func(string) string
 	Run           func(args []string, opts RunOpts) (CmdResult, error)
 	Git           func(dir string, args ...string) (string, error)
 	Builds        func(store string) (map[string]BuildFact, error)
@@ -120,6 +122,13 @@ type Deps struct {
 	Stdout        io.Writer
 	Stderr        io.Writer
 	OnWait        func()
+}
+
+func (d *Deps) getenv(key string) string {
+	if d != nil && d.GetEnv != nil {
+		return d.GetEnv(key)
+	}
+	return os.Getenv(key)
 }
 
 func (d *Deps) stdout() io.Writer {

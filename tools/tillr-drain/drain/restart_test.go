@@ -26,7 +26,6 @@ type restartHarness struct {
 
 func newRestartHarness(t *testing.T, onDisk []byte, check func(context.Context, string) error, items ...string) *restartHarness {
 	t.Helper()
-	t.Setenv(restart.LauncherEnv, "")
 	if len(items) == 0 {
 		items = []string{"item-a"}
 	} else if items[0] == "" {

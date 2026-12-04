@@ -10,6 +10,7 @@ import (
 )
 
 func TestHeavyReplacementKeepsProofAndReplayResults(t *testing.T) {
+	t.Parallel()
 	for _, hold := range []string{"proof", "replay"} {
 		t.Run(hold, func(t *testing.T) {
 			h := newRestartHarness(t, []byte("replacement"), func(context.Context, string) error { return nil }, "")
@@ -78,8 +79,7 @@ func TestHeavyReplacementKeepsProofAndReplayResults(t *testing.T) {
 				}
 				r2.Store = h.l.cfg.Store
 				next := &Loop{cfg: h.l.cfg}
-				t.Setenv(restart.RequestEnv, request.ID)
-				t.Setenv(restart.FromEnv, "old-build")
+				next.cfg.GetEnv = mapEnv(map[string]string{restart.RequestEnv: request.ID, restart.FromEnv: "old-build"})
 				if err := next.adoptRestart(ctx); err != nil {
 					t.Fatal(err)
 				}
@@ -117,8 +117,7 @@ func TestHeavyReplacementKeepsProofAndReplayResults(t *testing.T) {
 				t.Error("replacement reran the completed proof")
 				return []HeavyCheck{{CheckID: "unit", Result: "pass"}}, nil
 			}}
-			t.Setenv(restart.RequestEnv, request.ID)
-			t.Setenv(restart.FromEnv, "old-build")
+			next.cfg.GetEnv = mapEnv(map[string]string{restart.RequestEnv: request.ID, restart.FromEnv: "old-build"})
 			if err := next.adoptRestart(ctx); err != nil {
 				t.Fatal(err)
 			}
@@ -134,6 +133,7 @@ func TestHeavyReplacementKeepsProofAndReplayResults(t *testing.T) {
 }
 
 func TestRedProofFinishesBeforePendingRestartAndFindFirstRedReusesReplays(t *testing.T) {
+	t.Parallel()
 	h := newRestartHarness(t, []byte("replacement"), func(context.Context, string) error { return nil }, "")
 	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
@@ -229,8 +229,7 @@ func TestRedProofFinishesBeforePendingRestartAndFindFirstRedReusesReplays(t *tes
 	}
 	next := &Loop{cfg: h.l.cfg}
 	next.cfg.Steps = heavyTestSteps{judge: nextJudge}
-	t.Setenv(restart.RequestEnv, req.ID)
-	t.Setenv(restart.FromEnv, "old-build")
+	next.cfg.GetEnv = mapEnv(map[string]string{restart.RequestEnv: req.ID, restart.FromEnv: "old-build"})
 	if err := next.adoptRestart(ctx); err != nil {
 		t.Fatal(err)
 	}

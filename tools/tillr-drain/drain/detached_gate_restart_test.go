@@ -154,6 +154,7 @@ func assertLaneLeasedTo(t *testing.T, storePath, laneID, wantRunID string) {
 }
 
 func TestDetachedGateSurvivesLoopRestartAndSettlesWithoutRerunning(t *testing.T) {
+	t.Parallel()
 	t.Run("finishes_after_successor_starts", func(t *testing.T) {
 		testDetachedGateSurvivesLoopRestart(t, false)
 	})
@@ -164,9 +165,6 @@ func TestDetachedGateSurvivesLoopRestartAndSettlesWithoutRerunning(t *testing.T)
 
 func testDetachedGateSurvivesLoopRestart(t *testing.T, releaseBeforeSuccessor bool) {
 	t.Helper()
-	t.Setenv("TILLR_LOOP_STORE", "")
-	t.Setenv(restart.RequestEnv, "")
-	t.Setenv(restart.FromEnv, "")
 
 	f := newRefusalLoopFixtureWithLanes(t, 1, "item-a")
 	holdWALKeeper(t, f.storePath)
@@ -273,11 +271,9 @@ func testDetachedGateSurvivesLoopRestart(t *testing.T, releaseBeforeSuccessor bo
 		waitForPath(t, filepath.Join(runDir, GateDoneFile), make(chan struct{}))
 	}
 
-	t.Setenv(restart.RequestEnv, reqEnv)
-	t.Setenv(restart.FromEnv, fromEnv)
-
 	steps2 := detachedGateTestSteps(t, f, time.Now, gateProg)
 	l2 := configureDetachedGateLoop(t, f, steps2)
+	l2.cfg.GetEnv = mapEnv(map[string]string{restart.RequestEnv: reqEnv, restart.FromEnv: fromEnv})
 	selfExe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -367,8 +363,8 @@ func testDetachedGateSurvivesLoopRestart(t *testing.T, releaseBeforeSuccessor bo
 }
 
 func TestSiblingFastGateLandsWhileLaneOneGateBlocksAndRestartIsPending(t *testing.T) {
+	t.Parallel()
 	t.Run("concurrent_blocked_gate", func(t *testing.T) {
-		t.Setenv("TILLR_LOOP_STORE", "")
 		f := newRefusalLoopFixtureWithLanes(t, 2, "item-a", "item-b")
 		holdWALKeeper(t, f.storePath)
 
@@ -454,7 +450,6 @@ PY
 	})
 
 	t.Run("sibling_admission_under_settlement_and_pending_restart", func(t *testing.T) {
-		t.Setenv("TILLR_LOOP_STORE", "")
 		f := newRefusalLoopFixtureWithLanes(t, 2, "item-a", "item-b")
 		holdWALKeeper(t, f.storePath)
 
@@ -686,9 +681,7 @@ PY
 }
 
 func TestDetachedGateSurvivesLoopRestartForAgentJudgedCandidate(t *testing.T) {
-	t.Setenv("TILLR_LOOP_STORE", "")
-	t.Setenv(restart.RequestEnv, "")
-	t.Setenv(restart.FromEnv, "")
+	t.Parallel()
 
 	f := newRefusalLoopFixtureWithLanes(t, 1, "item-a")
 	holdWALKeeper(t, f.storePath)
@@ -856,8 +849,6 @@ func TestDetachedGateSurvivesLoopRestartForAgentJudgedCandidate(t *testing.T) {
 	reqEnv := readRestartEnvValue(capturedEnv, restart.RequestEnv)
 	fromEnv := readRestartEnvValue(capturedEnv, restart.FromEnv)
 	execMu.Unlock()
-	t.Setenv(restart.RequestEnv, reqEnv)
-	t.Setenv(restart.FromEnv, fromEnv)
 
 	steps2 := detachedGateTestSteps(t, f, time.Now, gateProg)
 	steps2.VerdictProgram = executable(t, "exit 1\n")
@@ -876,6 +867,7 @@ print(%q)
 PY
 `, f.storePath, c.RunID, c.ItemID, c.RunID, c.BaseSHA, c.HeadSHA, c.BaseSHA, c.HeadSHA, landedRecord))
 	l2 := configureDetachedGateLoop(t, f, steps2)
+	l2.cfg.GetEnv = mapEnv(map[string]string{restart.RequestEnv: reqEnv, restart.FromEnv: fromEnv})
 	selfExe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -955,9 +947,9 @@ PY
 }
 
 func TestDetachedGateStopWithRestartConfigReapsDescendantsSynchronously(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"stop_requested", "ctx_cancel"} {
 		t.Run(mode, func(t *testing.T) {
-			t.Setenv("TILLR_LOOP_STORE", "")
 			f := newRefusalLoopFixtureWithLanes(t, 1, "item-a")
 			holdWALKeeper(t, f.storePath)
 
@@ -1087,7 +1079,7 @@ PY
 }
 
 func TestReadyCandidateGateWaitsWhileRestartPendingUntilLoopReplaces(t *testing.T) {
-	t.Setenv("TILLR_LOOP_STORE", "")
+	t.Parallel()
 	f := newRefusalLoopFixtureWithLanes(t, 2, "item-a")
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET body_ref = ''`)
@@ -1209,10 +1201,9 @@ PY
 	if err := os.WriteFile(releaseGate, []byte("go\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(restart.RequestEnv, req.ID)
-	t.Setenv(restart.FromEnv, "old-build")
 	steps2 := detachedGateTestSteps(t, f, time.Now, gateProg)
 	l2 := configureDetachedGateLoop(t, f, steps2)
+	l2.cfg.GetEnv = mapEnv(map[string]string{restart.RequestEnv: req.ID, restart.FromEnv: "old-build"})
 	l2.cfg.Restart = &RestartConfig{
 		Executable: exe,
 		Check:      func(context.Context, string) error { return nil },

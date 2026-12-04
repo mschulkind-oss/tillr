@@ -55,6 +55,8 @@ type SchemaRollActivation struct {
 	RefreshSession func(ctx context.Context, next time.Time) error
 	Restarter      func() *restart.Restarter
 	Reportf        func(format string, args ...any)
+	// GetEnv reads the carried restart request; nil reads the process environment.
+	GetEnv func(string) string
 }
 
 // ActivateSchemaRoll promotes staged companion binaries after the store migration
@@ -75,15 +77,19 @@ func ActivateSchemaRoll(ctx context.Context, p SchemaRollActivation) (resultErr 
 	if now == nil {
 		now = time.Now
 	}
+	getenv := p.GetEnv
+	if getenv == nil {
+		getenv = os.Getenv
+	}
 	step := "store migration"
 	defer func() {
 		if resultErr == nil || ctx.Err() != nil {
 			return
 		}
 		AlarmStoreRoll(ctx, p.StorePath, roll.Commit, step, resultErr, now(), p.Reportf)
-		if id := os.Getenv(restart.RequestEnv); id != "" && p.Restarter != nil {
+		if id := getenv(restart.RequestEnv); id != "" && p.Restarter != nil {
 			if err := p.Restarter().Record(ctx, restart.Answer{
-				RequestID: id, Answer: restart.AnswerRefused, FromBuild: os.Getenv(restart.FromEnv),
+				RequestID: id, Answer: restart.AnswerRefused, FromBuild: getenv(restart.FromEnv),
 				ToBuild: p.BuildString, Detail: resultErr.Error(),
 			}); err != nil && p.Reportf != nil {
 				p.Reportf("loop: could not record the schema roll refusal: %v\n", err)

@@ -52,6 +52,7 @@ func (s *heldBuildJudge) Run(ctx context.Context, req run.Request) (run.Record, 
 }
 
 func TestRestartAnswersDuringAgentJudgeAndReplacementJudgesCandidateOnce(t *testing.T) {
+	t.Parallel()
 	h := newRestartHarness(t, []byte("next build"), func(context.Context, string) error { return nil })
 	f, l, steps := judgeRouteFixture(t, "pass")
 	l.cfg.Restart = h.l.cfg.Restart
@@ -81,8 +82,7 @@ func TestRestartAnswersDuringAgentJudgeAndReplacementJudgesCandidateOnce(t *test
 	next.cfg.Restart = l.cfg.Restart
 	next.build.Revision = "replacement"
 	h.l = next
-	t.Setenv(restart.RequestEnv, request.ID)
-	t.Setenv(restart.FromEnv, "old-build")
+	next.cfg.GetEnv = mapEnv(map[string]string{restart.RequestEnv: request.ID, restart.FromEnv: "old-build"})
 	if err := next.adoptRestart(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -163,6 +163,7 @@ func (s *liveJudgeRestartSteps) Run(ctx context.Context, req run.Request) (run.R
 }
 
 func TestLiveJudgeRunSurvivesLoopRestartAndIsEnteredOnce(t *testing.T) {
+	t.Parallel()
 	runBin := filepath.Join(scratchUnderDurable(t), "tillr-run")
 	buildRun := exec.Command("go", "build", "-o", runBin, ".")
 	buildRun.Dir = filepath.Join("..", "..", "tillr-run")
@@ -279,8 +280,7 @@ echo '{"type":"tillr_run_report","outcome":"ok"}'
 	next.cfg.Report = report
 	next.build.Revision = "replacement"
 	h.l = next
-	t.Setenv(restart.RequestEnv, request.ID)
-	t.Setenv(restart.FromEnv, "old-build")
+	next.cfg.GetEnv = mapEnv(map[string]string{restart.RequestEnv: request.ID, restart.FromEnv: "old-build"})
 	if err := next.adoptRestart(ctx); err != nil {
 		t.Fatalf("adoptRestart: %v", err)
 	}

@@ -73,6 +73,7 @@ func (s *rejudgeRestartSteps) Run(ctx context.Context, req run.Request) (run.Rec
 }
 
 func TestRestartDuringPreGateRebaseRejudgmentReachesGate(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		timeoutMS int
@@ -247,8 +248,7 @@ startExamination:
 		t.Fatalf("NewLoop: %v", err)
 	}
 	l2.build = BuildStamp{Digest: "next-build"}
-	t.Setenv(restart.RequestEnv, restartReq.ID)
-	t.Setenv(restart.FromEnv, "old-build")
+	l2.cfg.GetEnv = mapEnv(map[string]string{restart.RequestEnv: restartReq.ID, restart.FromEnv: "old-build"})
 	if _, err := l2.restarter().Adopt(ctx); err != nil {
 		t.Fatalf("Adopt: %v", err)
 	}
@@ -303,6 +303,7 @@ func (s *liveRejudgeRestartSteps) Run(ctx context.Context, req run.Request) (run
 }
 
 func TestLiveRejudgmentRunSurvivesLoopRestartAndAdoptsVerdict(t *testing.T) {
+	t.Parallel()
 	runBin := filepath.Join(scratchUnderDurable(t), "tillr-run")
 	buildRun := exec.Command("go", "build", "-o", runBin, ".")
 	buildRun.Dir = filepath.Join("..", "..", "tillr-run")
@@ -544,8 +545,7 @@ startExamination:
 	}
 	l2.build = BuildStamp{Digest: "next-build"}
 	if inPlace {
-		t.Setenv(restart.RequestEnv, restartReq.ID)
-		t.Setenv(restart.FromEnv, "old-build")
+		l2.cfg.GetEnv = mapEnv(map[string]string{restart.RequestEnv: restartReq.ID, restart.FromEnv: "old-build"})
 		if _, err := l2.restarter().Adopt(ctx); err != nil {
 			t.Fatalf("Adopt: %v", err)
 		}

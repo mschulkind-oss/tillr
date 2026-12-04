@@ -15,6 +15,7 @@ import (
 )
 
 func TestNamedRollWatchInstallation(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	runGit(t, root, "init", "-q")
 	writePackFixture(t, root, "revision", "pre-watch\n")
@@ -26,8 +27,6 @@ func TestNamedRollWatchInstallation(t *testing.T) {
 	runGit(t, root, "add", ".")
 	runGit(t, root, "commit", "-m", "with watch")
 	current := runGit(t, root, "rev-parse", "HEAD")
-
-	t.Setenv("TILLR_ROLL_VERIFICATION", "after-merge")
 
 	live := filepath.Join(root, "bin")
 	rolled := filepath.Join(root, roll.Rolled)
@@ -82,6 +81,7 @@ func TestNamedRollWatchInstallation(t *testing.T) {
 	var removeHook func(path string) error
 
 	deps := &roll.Deps{
+		GetEnv: mapEnv(map[string]string{"TILLR_ROLL_VERIFICATION": "after-merge"}),
 		Run: func(args []string, opts roll.RunOpts) (roll.CmdResult, error) {
 			if len(args) >= 2 && args[0] == "go" && args[1] == "build" {
 				target := ""

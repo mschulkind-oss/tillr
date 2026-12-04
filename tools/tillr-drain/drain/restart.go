@@ -52,11 +52,20 @@ func (l *Loop) restarter() *restart.Restarter {
 	rs, err := restart.NewRestarter(restart.Restarter{Store: l.cfg.Store, Role: restart.RoleDrain,
 		Running:    restart.Build{Line: l.build.String(), Digest: l.build.Digest},
 		Executable: rc.Executable, Disk: DiskDigest, Check: check,
-		Candidate: restart.LauncherCandidate(rc.Executable), Now: l.cfg.Now})
+		Candidate: restart.LauncherCandidateWith(rc.Executable, l.cfg.GetEnv), Now: l.cfg.Now,
+		GetEnv: l.cfg.GetEnv})
 	if err != nil {
 		panic(err)
 	}
 	return rs
+}
+
+// getenv reads an environment variable through LoopConfig.GetEnv, else the process.
+func (l *Loop) getenv(key string) string {
+	if l.cfg.GetEnv != nil {
+		return l.cfg.GetEnv(key)
+	}
+	return os.Getenv(key)
 }
 
 func (l *Loop) publishDrainBuild(ctx context.Context) error {
@@ -69,7 +78,7 @@ func (l *Loop) publishDrainBuild(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	carriedRestart := os.Getenv(restart.RequestEnv)
+	carriedRestart := l.getenv(restart.RequestEnv)
 	fact := restart.BuildFact{
 		Role: restart.RoleDrain, Revision: l.build.Revision, Time: l.build.Time,
 		Modified: l.build.Modified, Digest: l.build.Digest, Executable: l.build.Executable,

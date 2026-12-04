@@ -25,11 +25,11 @@ func TestSchemaRollHelperProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	live := os.Getenv("SCHEMA_ROLL_LIVE")
-	if installRoot := os.Getenv("SCHEMA_ROLL_INSTALL_ROOT"); installRoot != "" {
-		t.Setenv("TILLR_INSTALL_ROOT", installRoot)
-	}
 	storePath := os.Getenv("SCHEMA_ROLL_STORE")
-	policyJSON := os.Getenv("SCHEMA_ROLL_POLICY")
+	policyJSON, err := os.ReadFile(os.Getenv("SCHEMA_ROLL_POLICY"))
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	db, err := sql.Open("sqlite", "file:"+storePath+"?mode=ro&_pragma=busy_timeout(5000)")
 	if err != nil {
@@ -65,7 +65,7 @@ func TestSchemaRollHelperProcess(t *testing.T) {
 			if err := os.MkdirAll(filepath.Dir(policy), 0o755); err != nil {
 				return err
 			}
-			return os.WriteFile(policy, []byte(policyJSON), 0o644)
+			return os.WriteFile(policy, policyJSON, 0o644)
 		},
 		TestCommit: func(rootDir, source, work, tip, storeDir string, old map[string]roll.BuildFact, buildEnv []string) error {
 			return nil
@@ -128,7 +128,7 @@ func TestSchemaRollHelperProcess(t *testing.T) {
 // Build real replacement binaries with a higher schema version. The Go test
 // helper supplies those builds to the real roller; it does not fake --check,
 // installation, the restart request, migration, or worker completion.
-func schemaRollFixture(t *testing.T, f loopFixture, live string) string {
+func schemaRollFixture(t *testing.T, f loopFixture, live string) (command, installRoot string) {
 	t.Helper()
 	dir := filepath.Dir(live)
 	schema, err := filepath.Abs("../../tillr/store/schema.go")
@@ -170,9 +170,9 @@ CREATE TABLE IF NOT EXISTS schema_migrations`, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("SCHEMA_ROLL_STORE", f.store)
-	t.Setenv("SCHEMA_ROLL_POLICY", string(policy))
-	installRoot := filepath.Join(dir, "install")
+	policyPath := filepath.Join(dir, "schema-roll-policy.json")
+	writeFile(t, policyPath, string(policy))
+	installRoot = filepath.Join(dir, "install")
 	installedTemplate := filepath.Join(installRoot, "tillr-run", "backends", "brief-template.md")
 	if err := os.MkdirAll(filepath.Dir(installedTemplate), 0755); err != nil {
 		t.Fatal(err)
@@ -183,8 +183,5 @@ CREATE TABLE IF NOT EXISTS schema_migrations`, 1)
 		t.Fatal(err)
 	}
 	copyFile(t, "../../tillr/buildstamp/support-revision", installedRev, nil)
-	t.Setenv("TILLR_INSTALL_ROOT", installRoot)
-	t.Setenv("SCHEMA_ROLL_INSTALL_ROOT", installRoot)
-	t.Setenv("SCHEMA_ROLL_LIVE", dir)
-	return fmt.Sprintf(`GO_WANT_SCHEMA_ROLL_HELPER=1 "%s" -test.run=^TestSchemaRollHelperProcess$`, exe)
+	return fmt.Sprintf(`GO_WANT_SCHEMA_ROLL_HELPER=1 SCHEMA_ROLL_STORE="%s" SCHEMA_ROLL_POLICY="%s" SCHEMA_ROLL_LIVE="%s" TILLR_INSTALL_ROOT="%s" "%s" -test.run=^TestSchemaRollHelperProcess$`, f.store, policyPath, dir, installRoot, exe), installRoot
 }

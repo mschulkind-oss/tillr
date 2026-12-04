@@ -45,6 +45,7 @@ func awaitRestartTest(t *testing.T, ch <-chan struct{}, what string) {
 }
 
 func TestRestartAnswersWhileUnboundedWorkIsStillInflight(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"worker", "rolling"} {
 		t.Run(kind, func(t *testing.T) {
 			h := newRestartHarness(t, []byte("next build"), func(context.Context, string) error { return nil }, "")
@@ -77,8 +78,7 @@ func TestRestartAnswersWhileUnboundedWorkIsStillInflight(t *testing.T) {
 			if err != nil || done != StopRestarted {
 				t.Fatalf("replacement=%s/%v", done, err)
 			}
-			t.Setenv(restart.RequestEnv, request.ID)
-			t.Setenv(restart.FromEnv, "old-build")
+			h.l.cfg.GetEnv = mapEnv(map[string]string{restart.RequestEnv: request.ID, restart.FromEnv: "old-build"})
 			if err := h.l.adoptRestart(ctx); err != nil {
 				t.Fatal(err)
 			}
@@ -105,6 +105,7 @@ func TestRestartAnswersWhileUnboundedWorkIsStillInflight(t *testing.T) {
 }
 
 func TestPendingRestartPreventsSecondGateFromStarvingReplacement(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name             string
 		gateRestartFirst bool
@@ -198,6 +199,7 @@ func TestPendingRestartPreventsSecondGateFromStarvingReplacement(t *testing.T) {
 }
 
 func TestPendingRestartAnsweredWithoutReplacingUnblocksWaitingGate(t *testing.T) {
+	t.Parallel()
 	for _, answer := range []string{restart.AnswerAlreadyCurrent, restart.AnswerRefused} {
 		t.Run(answer, func(t *testing.T) {
 			var disk []byte
@@ -279,6 +281,7 @@ func TestPendingRestartAnsweredWithoutReplacingUnblocksWaitingGate(t *testing.T)
 }
 
 func TestPendingRestartWhileDeferredAllowsNewGateHold(t *testing.T) {
+	t.Parallel()
 	h := newRestartHarness(t, []byte("next build"), func(context.Context, string) error { return nil })
 	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
@@ -325,6 +328,7 @@ func TestPendingRestartWhileDeferredAllowsNewGateHold(t *testing.T) {
 }
 
 func TestPendingRestartNotStarvedByNewGateStarts(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name             string
 		gateRestartFirst bool
@@ -509,6 +513,7 @@ func TestPendingRestartNotStarvedByNewGateStarts(t *testing.T) {
 }
 
 func TestPendingRestartDoesNotWaitOnActiveTrunkProof(t *testing.T) {
+	t.Parallel()
 	t.Run("exec_does_not_wait_for_active_proof", func(t *testing.T) {
 		h := newRestartHarness(t, []byte("next build"), func(context.Context, string) error { return nil })
 		ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
@@ -573,9 +578,9 @@ func TestPendingRestartDoesNotWaitOnActiveTrunkProof(t *testing.T) {
 }
 
 func TestRestartMechanicalNotHeldDuringGateOrLandExecution(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []string{"gate", "land"} {
 		t.Run(phase, func(t *testing.T) {
-			t.Setenv("TILLR_LOOP_STORE", "")
 			f := newRefusalLoopFixtureWithLanes(t, 2, "item-a")
 			fixtureWrite(t, f, func(tx *store.Tx) error {
 				_, err := tx.Exec(`UPDATE items SET body_ref = ''`)

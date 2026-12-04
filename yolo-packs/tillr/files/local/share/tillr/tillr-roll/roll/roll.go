@@ -535,7 +535,7 @@ func InstallCommit(root, live, tip string, noRequest bool, store string, retirem
 		return 1, err
 	}
 
-	afterMerge := noRequest && os.Getenv("TILLR_ROLL_VERIFICATION") == "after-merge"
+	afterMerge := noRequest && deps.getenv("TILLR_ROLL_VERIFICATION") == "after-merge"
 	baseEnv := filteredEnv(os.Environ(), "TILLR_SQLITE_TRACE", "TILLR_ROLL_VERIFICATION")
 	buildEnv := append(append([]string(nil), baseEnv...), "CGO_ENABLED=0")
 

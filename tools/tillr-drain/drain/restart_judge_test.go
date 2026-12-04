@@ -20,6 +20,7 @@ import (
 )
 
 func TestRefusedAndCurrentRestartKeepTheInflightJudge(t *testing.T) {
+	t.Parallel()
 	for _, answer := range []string{restart.AnswerAlreadyCurrent, restart.AnswerRefused} {
 		t.Run(answer, func(t *testing.T) {
 			var disk []byte
@@ -63,6 +64,7 @@ func TestRefusedAndCurrentRestartKeepTheInflightJudge(t *testing.T) {
 }
 
 func TestRestartDuringOlderJudgeTerminationDoesNotWaitForTheProcess(t *testing.T) {
+	t.Parallel()
 	h := newRestartHarness(t, []byte("next build"), func(context.Context, string) error { return nil })
 	f, l, s := judgeRouteFixture(t, "pass")
 	persistFixtureJudgeSelection(t, f)
@@ -127,8 +129,7 @@ func TestRestartDuringOlderJudgeTerminationDoesNotWaitForTheProcess(t *testing.T
 	case <-time.After(hangGuard):
 		t.Fatal("older judge termination held the next restart")
 	}
-	t.Setenv(restart.RequestEnv, request.ID)
-	t.Setenv(restart.FromEnv, "old-build")
+	l.cfg.GetEnv = mapEnv(map[string]string{restart.RequestEnv: request.ID, restart.FromEnv: "old-build"})
 	// This fake exec did not inherit the parent's exec.Cmd waiter. Exercise the
 	// protocol adoption without treating that test-owned process as inherited.
 	if _, err := l.restarter().Adopt(context.Background()); err != nil {
@@ -143,6 +144,7 @@ func TestRestartDuringOlderJudgeTerminationDoesNotWaitForTheProcess(t *testing.T
 }
 
 func TestRetainedJudgeWaitAnswersAnotherRestart(t *testing.T) {
+	t.Parallel()
 	h := newRestartHarness(t, []byte("next build"), func(context.Context, string) error { return nil })
 	fixtureWrite(t, h.f, func(tx *store.Tx) error {
 		if err := applyTerminal(tx, run.Record{RunID: "saved-judge", ItemID: "item-a", LaneID: "lane-1", Backend: "fixture", State: run.StateExited, ExitCode: countPtr(0), StartedAt: h.l.cfg.Now().Format(time.RFC3339), FinishedAt: h.l.cfg.Now().Format(time.RFC3339), ArtifactRefs: []run.ArtifactRef{}}); err != nil {
@@ -170,8 +172,7 @@ func TestRetainedJudgeWaitAnswersAnotherRestart(t *testing.T) {
 	case <-time.After(hangGuard):
 		t.Fatal("retained judge wait held the replacement")
 	}
-	t.Setenv(restart.RequestEnv, request.ID)
-	t.Setenv(restart.FromEnv, "old-build")
+	h.l.cfg.GetEnv = mapEnv(map[string]string{restart.RequestEnv: request.ID, restart.FromEnv: "old-build"})
 	if err := h.l.adoptRestart(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -181,6 +182,7 @@ func TestRetainedJudgeWaitAnswersAnotherRestart(t *testing.T) {
 }
 
 func TestStagedJudgeReceiptWithoutAHandoffCanStartOnTheSameBuild(t *testing.T) {
+	t.Parallel()
 	f, l, s := judgeRouteFixture(t, "pass")
 	persistFixtureJudgeSelection(t, f)
 	l.cfg.Restart = &RestartConfig{Check: func(context.Context, string) error { return nil }}
@@ -226,6 +228,7 @@ func TestStagedJudgeReceiptWithoutAHandoffCanStartOnTheSameBuild(t *testing.T) {
 }
 
 func TestJudgeCandidateAdoptsActiveResumedSegmentInsteadOfResumingAgain(t *testing.T) {
+	t.Parallel()
 	f, l, s := judgeRouteFixture(t, "pass")
 	persistFixtureJudgeSelection(t, f)
 	l.cfg.Restart = &RestartConfig{Check: func(context.Context, string) error { return nil }}

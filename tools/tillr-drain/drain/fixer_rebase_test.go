@@ -85,6 +85,7 @@ func assertLaneClean(t *testing.T, dir, head string) {
 // fixer is stale: it is resolved elsewhere, its waiters are released, and the run settles
 // as one whose item is terminal — not a loop fault.
 func TestAFixerWhoseRebaseConflictsIsResolvedWhenItsCheckPassesOnTheTip(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f, l, c, tip, report := conflictingFixer(t)
 	fixtureWrite(t, f, func(tx *store.Tx) error {
@@ -126,6 +127,7 @@ func TestAFixerWhoseRebaseConflictsIsResolvedWhenItsCheckPassesOnTheTip(t *testi
 // conflict like any other (conflictFix): recorded with its paths for the producer, under
 // the evidence key the identical-repeat rule compares, and never a loop stop.
 func TestAFixerWhoseRebaseConflictsIsALandingConflictWhenStillNeeded(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f, l, c, _, report := conflictingFixer(t)
 	for i := 0; i < 2; i++ { // the second pass finds the same conflict, again without a fault
@@ -156,6 +158,7 @@ func TestAFixerWhoseRebaseConflictsIsALandingConflictWhenStillNeeded(t *testing.
 // left mid-rebase with unmerged paths, as on 2026-11-18 — is not a loop fault: what it held
 // is recorded and discarded, the run pin retired, and the lane reset and returned to rotation.
 func TestATerminalItemsUnpreservableLaneIsDiscardedNotAFault(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f, l, d, rec := savedFixture(t)
 	lane := l.laneTarget(d.LaneID)
@@ -245,6 +248,7 @@ func TestARetainedLaneFromASettlementStepIsTheLanesStop(t *testing.T) {
 }
 
 func TestPreRebaseFixerSkipsDisjointTrunkMovesAndRebasesOnOverlap(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	setupFixer := func(t *testing.T, trunkMove func(t *testing.T, root string)) (*Loop, Candidate, string, string, string) {
@@ -344,9 +348,7 @@ func TestPreRebaseFixerSkipsDisjointTrunkMovesAndRebasesOnOverlap(t *testing.T) 
 }
 
 func TestTrunkFixerDetachedGateSurvivesLoopRestartAndConcurrentDisjointLanding(t *testing.T) {
-	t.Setenv("TILLR_LOOP_STORE", "")
-	t.Setenv(restart.RequestEnv, "")
-	t.Setenv(restart.FromEnv, "")
+	t.Parallel()
 
 	f, _, fixer, _ := fixerRoutingFixture(t)
 	holdWALKeeper(t, f.storePath)
@@ -502,12 +504,11 @@ PY
 	reqEnv := readRestartEnvValue(capturedEnv, restart.RequestEnv)
 	fromEnv := readRestartEnvValue(capturedEnv, restart.FromEnv)
 	execMu.Unlock()
-	t.Setenv(restart.RequestEnv, reqEnv)
-	t.Setenv(restart.FromEnv, fromEnv)
 
 	steps2 := detachedGateTestSteps(t, f, time.Now, gateProg)
 	steps2.FixerGateProgram = fixerGateProg
 	l2 := configureDetachedGateLoop(t, f, steps2)
+	l2.cfg.GetEnv = mapEnv(map[string]string{restart.RequestEnv: reqEnv, restart.FromEnv: fromEnv})
 	selfExe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

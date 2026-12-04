@@ -1051,7 +1051,7 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	// A schema roll is acknowledged only after migration and installation.
 	// Adopt before starting any new child, so inherited-child collection cannot
 	// steal a status from this image's subprocess waiters.
-	inPlaceRestart := os.Getenv(restart.RequestEnv) != ""
+	inPlaceRestart := l.getenv(restart.RequestEnv) != ""
 	if err := l.adoptRestart(ctx); err != nil {
 		return faultResult(result, err)
 	}

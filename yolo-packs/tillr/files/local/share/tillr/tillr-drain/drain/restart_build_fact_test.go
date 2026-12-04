@@ -55,9 +55,9 @@ func readLatestDrainBuildFields(t *testing.T, storePath string) recordedBuildFie
 }
 
 func TestDrainBuildStartedRecordsCarriedRestartRequest(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newRestartHarness(t, []byte("drain build"), func(context.Context, string) error { return nil })
-	t.Setenv(restart.RequestEnv, "")
 	adopt := func() recordedBuildFields {
 		t.Helper()
 		if err := h.l.adoptRestart(ctx); err != nil {
@@ -81,7 +81,7 @@ func TestDrainBuildStartedRecordsCarriedRestartRequest(t *testing.T) {
 	}
 
 	req := h.request(t, 1)[0]
-	t.Setenv(restart.RequestEnv, req.ID)
+	h.l.cfg.GetEnv = mapEnv(map[string]string{restart.RequestEnv: req.ID})
 	carried := adopt()
 	if carried.restartType.String != "text" || carried.restartVal.String != req.ID {
 		t.Fatalf("replacement build-started restart_request = %s %q, want %q", carried.restartType.String, carried.restartVal.String, req.ID)
@@ -92,9 +92,9 @@ func TestDrainBuildStartedRecordsCarriedRestartRequest(t *testing.T) {
 }
 
 func TestDrainBuildStartedStopProvenanceLifecycle(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newRestartHarness(t, []byte("drain build"), func(context.Context, string) error { return nil })
-	t.Setenv(restart.RequestEnv, "")
 
 	publishView := func() {
 		t.Helper()
@@ -213,8 +213,8 @@ func TestDrainBuildStartedStopProvenanceLifecycle(t *testing.T) {
 }
 
 func TestDrainBuildStartedPreEventSessionFallback(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	t.Setenv(restart.RequestEnv, "")
 
 	for _, tc := range []struct {
 		name     string
@@ -249,9 +249,9 @@ func TestDrainBuildStartedPreEventSessionFallback(t *testing.T) {
 }
 
 func TestDrainBuildStartedRecordsSessionIDAndLoopOwnerBeforeRefresh(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newRestartHarness(t, []byte("drain build"), func(context.Context, string) error { return nil })
-	t.Setenv(restart.RequestEnv, "")
 
 	if err := h.l.adoptRestart(ctx); err != nil {
 		t.Fatal(err)
@@ -295,8 +295,8 @@ func TestDrainBuildStartedRecordsSessionIDAndLoopOwnerBeforeRefresh(t *testing.T
 }
 
 func TestDrainBuildStartedSessionRelaunchProvenance(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	t.Setenv(restart.RequestEnv, "")
 
 	publishPrior := func(t *testing.T, f refusalLoopFixture, sessionID string, owner *presence.Owner) {
 		t.Helper()
@@ -516,9 +516,9 @@ func TestDrainBuildStartedSessionRelaunchProvenance(t *testing.T) {
 }
 
 func TestDrainBuildStartedPendingRestartRequest(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newRestartHarness(t, []byte("drain build"), func(context.Context, string) error { return nil })
-	t.Setenv(restart.RequestEnv, "")
 
 	adopt := func() recordedBuildFields {
 		t.Helper()
