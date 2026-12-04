@@ -985,7 +985,7 @@ func resolveVantageCommand() (string, []string, string) {
 				rec.UVCacheMtimeNS == rkyvMtime &&
 				rec.VantageBin != "" &&
 				rec.Version != "" &&
-				time.Now().Unix()-rec.ResolvedAtUnix < 3600 {
+				vantageCacheFresh(rec.ResolvedAtUnix, time.Now().Unix()) {
 				if vInfo, err := os.Stat(rec.VantageBin); err == nil &&
 					vInfo.ModTime().UnixNano() == rec.VantageMtimeNS &&
 					vInfo.Size() == rec.VantageSize {
@@ -1940,4 +1940,14 @@ func runChangeCheck(kind string, args []string) int {
 	default:
 		return failJudge(fmt.Errorf("unknown change check %s", kind))
 	}
+}
+
+// vantageCacheTTL bounds how long a resolved renderer stays trusted. The record
+// is already invalidated by the mtime and size of uvx, the uv cache index and the
+// renderer binary, so the age limit is only a backstop; a short one made roughly
+// one run in ten pay the several uvx launches of a cold resolution.
+const vantageCacheTTL = 24 * 3600
+
+func vantageCacheFresh(resolvedAtUnix, nowUnix int64) bool {
+	return nowUnix-resolvedAtUnix < vantageCacheTTL
 }
