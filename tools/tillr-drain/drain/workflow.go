@@ -991,7 +991,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 			}
 		}
 	}
-	if stage.Kind == "agent" && !offered && !classificationValid && (agentReportMissing(rec) || (effectiveAccess == "write" && !l.nonLanding && rec.Backend != "command" && l.bareRetryOverKeptWork(ctx, d, head, nodeBase, base))) {
+	if stage.Kind == "agent" && !offered && !classificationValid && footer != "blocked" && (agentReportMissing(rec) || (effectiveAccess == "write" && !l.nonLanding && rec.Backend != "command" && l.bareRetryOverKeptWork(ctx, d, head, nodeBase, base))) {
 		// An exit-zero agent run with no report is a refusal to its builder, never a read
 		// of the raw log and never a settle-failed fault (D-JL38).
 		if classifyDecisionAttempt(d, rec, log) != AttemptInfrastructure {

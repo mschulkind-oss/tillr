@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -232,5 +234,107 @@ func TestDeliveryRecordedSettleFaultClears(t *testing.T) {
 			t.Fatal("unrelated settle-failed fault was cleared")
 		}
 		return err
+	})
+}
+
+type bareObstacleRetrySteps struct {
+	*workflowSteps
+	fired   bool
+	bareRun string
+}
+
+func (s *bareObstacleRetrySteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
+	s.fired = true
+	s.bareRun = req.RunID
+	target := filepath.Join(s.f.laneRoot, req.LaneID, WorktreeDir)
+	head := runGit(s.t, target, "rev-parse", "HEAD")
+	laneDir := filepath.Join(s.f.laneRoot, req.LaneID)
+	durable := run.DurableDir(laneDir, req.RunID)
+	if err := os.MkdirAll(durable, 0o755); err != nil {
+		return run.Record{}, "", err
+	}
+	offer := landingOffer{
+		CallID:   "call-" + req.RunID,
+		Tool:     "obstacle",
+		Base:     head,
+		Obstacle: &landingOfferObstacle{Kind: ObstacleOwner, Fields: map[string]string{"question": "Proceed with kept work?"}},
+	}
+	raw, err := json.Marshal(offer)
+	if err != nil {
+		return run.Record{}, "", err
+	}
+	if err := os.WriteFile(filepath.Join(durable, landingOfferFile), raw, 0o644); err != nil {
+		return run.Record{}, "", err
+	}
+	reportPath := filepath.Join(durable, "run.report.md")
+	report := "# run report\n\nbackend: pi-build\nexit code: 0\n\n---\n"
+	if err := os.WriteFile(reportPath, []byte(report), 0o644); err != nil {
+		return run.Record{}, "", err
+	}
+	rec := run.Record{
+		RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend,
+		State: run.StateExited, ExitCode: countPtr(0),
+		StartedAt: "2026-11-15T00:00:00Z", FinishedAt: "2026-11-15T00:00:00Z",
+		ArtifactRefs: []run.ArtifactRef{
+			{Kind: "lane-root", Ref: laneDir},
+			{Kind: "scratch", Ref: durable},
+			{Kind: "report", Ref: reportPath},
+		},
+	}
+	st, err := store.Open(ctx, s.f.storePath, true)
+	if err != nil {
+		return rec, "", err
+	}
+	defer st.Close()
+	return rec, report, st.WriteTx(ctx, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+}
+
+func TestRetriedPieceWithToolObstacleRoutesObstacle(t *testing.T) {
+	f, l, base := workflowLoopFixture(t, "")
+	raw := `{"name":"build-only","version":1,"stages":[{"id":"build","kind":"agent","seat":"build","access":"write"}],"edges":[]}`
+	writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/build-only@v1.json"), raw)
+	runGit(t, f.root, "add", "config")
+	runGit(t, f.root, "commit", "-qm", "build-only workflow")
+	trunk := runGit(t, f.root, "rev-parse", "HEAD")
+	kept := conflictTestCommit(t, f.root, "kept.txt", "kept\n", "kept work")
+	runGit(t, f.root, "update-ref", drainmodel.ItemPinRef("item-a"), kept)
+	runGit(t, f.root, "reset", "--hard", trunk)
+	runGit(t, f.root, "update-ref", TrunkRef, trunk)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id='item-b'`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET workflow='build-only@v1' WHERE item_id='item-a'`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO retries(retry_id,item_id,supersedes_run_id,requested_by,reason,requested_at) VALUES(?,?,?,?,?,?)`,
+			"retry-item-a-a1-n1", "item-a", "run-item-a-a1-n1", "operator", "retry", l.cfg.Now().UnixMilli())
+		return err
+	})
+	steps := &bareObstacleRetrySteps{workflowSteps: base}
+	l.cfg.Steps = steps
+	result := passUntil(t, l, 6, func(r *LoopResult) bool { return steps.fired })
+	if !steps.fired {
+		t.Fatalf("the bare obstacle retry run never ran: %+v", result)
+	}
+	if result.RefusedSteps[RefusalReportMissing] != 0 {
+		t.Fatalf("refused steps = %+v, want no %s", result.RefusedSteps, RefusalReportMissing)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var outcome string
+		if err := r.QueryRow(`SELECT outcome FROM node_runs WHERE run_id=?`, steps.bareRun).Scan(&outcome); err != nil {
+			return err
+		}
+		if outcome != "blocked" {
+			t.Fatalf("node_runs outcome = %q, want blocked (refused=%+v)", outcome, result.RefusedSteps)
+		}
+		var conflictPayload string
+		if err := r.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_id='item-a' ORDER BY seq DESC LIMIT 1`, item.ConflictKind).Scan(&conflictPayload); err != nil {
+			return err
+		}
+		if !strings.Contains(conflictPayload, "Proceed with kept work?") {
+			t.Fatalf("conflict payload = %s, want obstacle question", conflictPayload)
+		}
+		return nil
 	})
 }
