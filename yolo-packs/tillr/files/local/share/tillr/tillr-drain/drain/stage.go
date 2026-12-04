@@ -259,7 +259,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 	}
 	predictedAllowed := append([]string(nil), recorded.AllowedPaths...)
 	delivery := recorded.Delivery
-	if spec.BlockConflict != nil || spec.SplitCall != nil || spec.RewriteCall != nil || spec.FilingRead || len(spec.LeftUndone) > 0 || spec.RepeatedUnfixed != nil || (spec.Node != nil && classificationNode(*spec.Node)) {
+	if spec.BlockConflict != nil || spec.SplitCall != nil || spec.RewriteCall != nil || spec.FilingRead || len(spec.LeftUndone) > 0 || repeatedUnfixedApplies(spec) || (spec.Node != nil && classificationNode(*spec.Node)) {
 		delivery = deliveryDecision{}
 	}
 	fork := checkoutForDelivery(s.Root, spec.LaneID, delivery)
@@ -528,7 +528,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 		}
 		spec.LeftUndoneBrief = &lctx
 	}
-	if spec.RepeatedUnfixed != nil {
+	if repeatedUnfixedApplies(spec) {
 		if err := os.MkdirAll(durableDir, 0o755); err != nil {
 			return Externalf("creating repeated-unfixed scratch directory %s: %v", durableDir, err)
 		}
@@ -1537,11 +1537,18 @@ func (s *LaneStager) git(ctx context.Context, dir string, args ...string) (strin
 }
 
 // stagedSeat answers the seat that a staged run acts on.
+// repeatedUnfixedApplies reports whether the repeated-unfixed escalation brief governs this
+// step. The escalation rides on the decision, so a later workflow node (a build node with
+// write access) carries it too; that node builds, and is not asked to diagnose.
+func repeatedUnfixedApplies(spec StageSpec) bool {
+	return spec.RepeatedUnfixed != nil && (spec.Node == nil || spec.Node.Seat == "design")
+}
+
 func stagedSeat(recorded stagedItem, spec StageSpec) string {
 	if spec.FilingRead {
 		return item.SeatScout
 	}
-	if spec.BlockConflict != nil || spec.SplitCall != nil || spec.RewriteCall != nil || len(spec.LeftUndone) > 0 || spec.RepeatedUnfixed != nil {
+	if spec.BlockConflict != nil || spec.SplitCall != nil || spec.RewriteCall != nil || len(spec.LeftUndone) > 0 || repeatedUnfixedApplies(spec) {
 		return "design"
 	}
 	if spec.Node != nil {

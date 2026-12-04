@@ -3647,7 +3647,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	if len(decision.LeftUndone) > 0 {
 		return l.settleLeftUndoneRun(ctx, decision, request, record, lane, log, at, result)
 	}
-	if decision.RepeatedUnfixed != nil {
+	if decision.RepeatedUnfixed != nil && (decision.Workflow == nil || decision.Workflow.Stages[decision.NodeIndex].Seat == "design") {
 		return l.settleRepeatedUnfixedRun(ctx, decision, request, record, lane, log, at)
 	}
 	if IsTrunkFixer(request.ItemID) {
