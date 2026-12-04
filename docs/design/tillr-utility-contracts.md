@@ -27,7 +27,7 @@ vantage:
 
 **Start at** [§4](#4-the-six-rules), the rules, then [§5](#5-what-a-contract-holds-and-how-each-kind-is-pinned).
 
-**Needs your ruling:** [OQ-UC1](#OQ-UC1), [OQ-UC2](#OQ-UC2).
+**Needs your ruling:** None; [OQ-UC1](#OQ-UC1) and [OQ-UC2](#OQ-UC2) are settled in the [Decision Ledger](#decision-ledger), and designer's decisions `D-UC1` through `D-UC16` remain overturnable by the owner.
 
 **Reads with:** [`tillr-utility-contracts-plan.md`](./tillr-utility-contracts-plan.md) (the companion implementation plan), [the common contract](../reference/board-utilities.md#the-shared-substrate-and-boundary-contract) (the four contract pieces the conformance suite holds), [landing principles](./landing-principles.md) (what the gate may and may not rest on), and the thirteen contract files in [§8](#8-the-thirteen-contracts).
 

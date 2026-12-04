@@ -1,7 +1,7 @@
 ---
 title: "Contract: tillr-gate"
-status: in-review
-stage: DESIGN
+status: accepted
+stage: DECIDED
 updated: 2026-11-28
 tags: [tillr, contract, gate]
 summary: "What tillr-gate provides and expects: nine faces on HEAD (`shards` under `D-UC18` and `go-affected` under `D-UC19` now landed, plus `change-gate` and `tree-check` under `D-UC24`), four record kinds, seven exit codes with the stall code 6, and the remembered-results directory. Its record types are in a `main` package nobody can import, so five utilities each hold a copy. It expects the check declarations (`[gate] checks_dir` in `.tillr.toml` under `D-UC23`) and the registry from the operated repository. By `D-UC16` and `D-UC24` the default gate runners move into compiled `tillr-gate change-gate` and `tillr-gate tree-check` faces with the Python runner scripts deleted, by `D-UC18` `tools/go-test-shards.py` moved into `tillr-gate shards`, and by `D-UC19` `tools/gate/go_affected.py` moved into `tillr-gate go-affected`."

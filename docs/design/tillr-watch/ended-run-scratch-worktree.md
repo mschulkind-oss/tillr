@@ -2,7 +2,7 @@
 title: "Alert when a registered worktree remains under an ended run's scratch directory"
 author: "Agent"
 date: 2026-11-26
-status: in-review
+status: accepted
 stage: DECIDED
 stage-since: 2026-11-26
 tags: [tillr, watch, drain, worktree, scratch, design]

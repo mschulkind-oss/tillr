@@ -41,13 +41,13 @@ that make it hold: derive every copy, give every hold a mover, show every decisi
 
 **Start at [Section 2](#2-the-three-causes)** — the causes. The target falls out of it.
 
-**Needs your ruling:** No open `OQ-*` directive in this document. Removed-block retirement versus
-triage of an unshared open item (`D-TC2`) is a design decision owed here,
-`D-TC5` waits on [`OQ-SH2`](tillr-selfhosted-build.md#OQ-SH2), and the agent-authored decisions in
+**Needs your ruling:** None; the designer's decisions `D-TC1` through `D-TC5` in
 the [Decision Ledger](#decision-ledger) remain open to the owner's review and overturn (tracked in
 [`decision-provenance-review.md`](../tillr/decision-provenance-review.md):
 [`OQ-PR6`](../tillr/decision-provenance-review.md#OQ-PR6),
-[`OQ-PR10`](../tillr/decision-provenance-review.md#OQ-PR10)).
+[`OQ-PR10`](../tillr/decision-provenance-review.md#OQ-PR10)). Removed-block retirement versus
+triage of an unshared open item (`D-TC2`) is a design decision owed here, and
+`D-TC5` rests on [`OQ-SH2`](tillr-selfhosted-build.md#OQ-SH2) (ruled 2026-11-20).
 
 **Reads with:** [queue persistence](../reference/tillr-queue-persistence.md) (documents are the
 intake), [`tillr-queue-mirrors-designs.md`](tillr-queue-mirrors-designs.md)

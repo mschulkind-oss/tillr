@@ -2,7 +2,7 @@
 title: "Alert when a running gate's test binary stops using CPU"
 author: "Agent"
 date: 2026-11-25
-status: in-review
+status: accepted
 stage: DECIDED
 stage-since: 2026-11-25
 tags: [tillr, watch, drain, gate, cpu, design]

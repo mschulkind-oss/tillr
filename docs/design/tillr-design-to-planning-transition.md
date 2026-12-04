@@ -54,7 +54,7 @@ a planning run per task.
 
 **Start at [Section 4](#4-automatic-transition-from-zero-open-questions-to-queued-slices).**
 
-**Needs your ruling:** [OQ-DT1](#OQ-DT1) (for Task `s5`) and [OQ-DT2](#OQ-DT2) (for Task `s6`). Tasks `s1` through `s4` in [`tillr-design-to-planning-transition-plan.md`](./tillr-design-to-planning-transition-plan.md) are built on `HEAD`.
+**Needs your ruling:** None; [OQ-DT1](#OQ-DT1) and [OQ-DT2](#OQ-DT2) were ruled by the owner on 2026-12-03, and designer's decisions `D-DT1` through `D-DT8` in the [Decision Ledger](#decision-ledger) remain overturnable by the owner. Tasks `s1` through `s4` in [`tillr-design-to-planning-transition-plan.md`](./tillr-design-to-planning-transition-plan.md) are built on `HEAD`.
 
 **Reads with:** [Implementation plan](./tillr-design-to-planning-transition-plan.md),
 [operator decisions inside tillr](./operator-decisions-inside-tillr.md),

@@ -1,7 +1,7 @@
 ---
 title: "Contract: tillr-drain"
-status: in-review
-stage: DESIGN
+status: accepted
+stage: DECIDED
 tags: [tillr, contract, drain]
 summary: "What tillr-drain provides to the other tillr utilities and what it expects from them: its faces, its reader packages, the planner's answer, the hold reasons and their rules, its tables, its event kinds and the run directory. It is the largest provider and the largest consumer, and the pair it forms with tillr-view is the first slice of the build."
 depends-on:

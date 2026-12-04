@@ -38,7 +38,7 @@ minutes, not the seconds every other change gets. Lanes stop being a fixed count
 
 **Start at [Section 5](#5-the-eight-gaps)**: the diagnosis. The rules fall out of it.
 
-**Needs your ruling:** nothing. The designer's decisions in [the ledger](#14-decision-ledger) are
+**Needs your ruling:** None; the designer's decisions (`D-UD1` through `D-UD11`) in [the ledger](#14-decision-ledger) are
 the owner's to overturn.
 
 **Reads with:** [`landing-principles.md`](./landing-principles.md) (the settled rulings these rules

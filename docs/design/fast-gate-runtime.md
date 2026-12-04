@@ -1,5 +1,6 @@
 ---
 title: "Bringing the Fast Gate Back Under Its Forty-Second Median"
+status: accepted
 stage: DECIDED
 created: 2026-11-30
 updated: 2026-11-30

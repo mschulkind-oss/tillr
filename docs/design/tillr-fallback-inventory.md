@@ -33,7 +33,7 @@ depends-on:
 
 **Start at [Section 3](#3-the-inventory).** The rows the owner named are `S1`, `S13`, `B2`, `B5`, `D1`, `P8` and `D6`.
 
-**Needs your ruling:** [OQ-FB1](#OQ-FB1), [OQ-FB2](#OQ-FB2), [OQ-FB3](#OQ-FB3), [OQ-FB4](#OQ-FB4), [OQ-FB5](#OQ-FB5), [OQ-FB6](#OQ-FB6), [OQ-FB7](#OQ-FB7), [OQ-FB8](#OQ-FB8).
+**Needs your ruling:** None; [OQ-FB1](#OQ-FB1) through [OQ-FB8](#OQ-FB8) are settled in the [Decision Ledger](#decision-ledger), and designer's decisions `D-FB1` through `D-FB6` remain overturnable by the owner.
 
 **Reads with:** [the judge and lifecycle design](../reference/tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27) (it decides model failover as `D-JL24` to `D-JL27` and asks about escalation; this document links those rows and does not repeat them), [a failure is diagnosed, not waited out](./tillr-failure-diagnosis.md) (the rule that nothing re-runs without evidence), and [the landing principles](./landing-principles.md#11-a-failure-is-diagnosed-not-waited-out).
 

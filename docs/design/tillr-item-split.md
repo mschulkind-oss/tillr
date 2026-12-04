@@ -28,7 +28,7 @@ vantage:
 
 **Start at** [§4](#4-the-rules-a-split-keeps), the seven rules, [§7.7](#77-items-with-no-verifier-trunk-fixers-first), how items with no verifier split, and [§8](#8-how-a-verdict-accepts-part-of-a-candidate).
 
-**Needs your ruling:** [`OQ-SP2`](#OQ-SP2).
+**Needs your ruling:** None; [`OQ-SP2`](#OQ-SP2) is settled in the [Decision Ledger](#decision-ledger), and designer's decisions `D-SP1` to [`D-SP18`](#D-SP18) remain overturnable by the owner.
 
 **Awaits your review:** the designer's decisions `D-SP1` to [`D-SP18`](#D-SP18) in the [Decision Ledger](#decision-ledger).
 

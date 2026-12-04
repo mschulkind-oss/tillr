@@ -1,7 +1,7 @@
 ---
 title: "Contract: tillr-view"
-status: in-review
-stage: DESIGN
+status: accepted
+stage: DECIDED
 updated: 2026-11-30
 tags: [tillr, contract, view]
 summary: "What tillr-view provides and expects, read from the code: twelve faces, three record kinds, and the HTTP API its own web client reads. It owns no table and is the largest consumer: it names thirty-three tables in its own SQL, links fourteen drain packages, runs four other programs, and its tests write other utilities' rows by hand in 96 files. All three heavy failures were its suite."

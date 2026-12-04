@@ -1,5 +1,6 @@
 ---
 title: "Fast Gate Runtime — Companion Build Plan"
+status: accepted
 stage: DECIDED
 created: 2026-11-30
 updated: 2026-12-03

@@ -1,7 +1,7 @@
 ---
 title: "Contract: tillr-roll"
-status: in-review
-stage: DESIGN
+status: accepted
+stage: DECIDED
 updated: 2026-11-25
 tags: [tillr, contract, roll]
 summary: "What tillr-roll provides and expects: the Go roller in tools/tillr-roll/ that builds and installs new binaries (ported from Python by D-UC17 while keeping its CLI, file, event and watch-retirement contracts). The keeper moved to tillr-drain keep. The roller expects faces of the drain and the view, printed lines matched character for character, one event kind read and one written, and the `landings` table."

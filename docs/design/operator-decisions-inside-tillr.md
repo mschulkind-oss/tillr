@@ -1,11 +1,11 @@
 ---
 title: "What the operator settled without the owner is settled inside tillr: seven kinds of hand action, and who takes each"
-status: in-review
-stage: DESIGN
-updated: 2026-12-01
+status: accepted
+stage: DECIDED
+updated: 2026-12-04
 tags: [tillr, drain, operator, holds, faults, design]
-summary: "The owner ruled that a problem the operating agent could solve without him goes to a similarly responsible agent, process or ticket inside tillr, and not to the operating agent. This design sorts the operator's hand actions into seven kinds and gives each one of three takers inside tillr: the drain when a recorded fact decides, the design seat when an item's words or shape must be judged, and a filed defect item when tillr itself is wrong — except that drain invariant findings (`D-OD8`, amended 2026-12-01 from an operator request) route host/Git/store/external-tool states and consumer-repository findings to operator alerts carrying a remedy command rather than unbuildable defect items. It lists what stays with the owner, including direct same-pass owner holds (`OBSTACLE: access`, `D-OD13`) when access outside the repository is missing. Everything but his quoted words is the designer's decision. Three questions are open. Only the `no_change` close, defect filing for document-backed items, Slice 11's initial invariant checks, and `OBSTACLE: access` (`D-OD13`) are built."
-next: "Rule OQ-OD1, OQ-OD2 and OQ-OD3. Slices 1 to 9 and 11 of Section 12 wait on none of them and can be filed now."
+summary: "The owner ruled that a problem the operating agent could solve without him goes to a similarly responsible agent, process or ticket inside tillr, and not to the operating agent. This design sorts the operator's hand actions into seven kinds and gives each one of three takers inside tillr: the drain when a recorded fact decides, the design seat when an item's words or shape must be judged, and a filed defect item when tillr itself is wrong — except that drain invariant findings (`D-OD8`, amended 2026-12-01 from an operator request) route host/Git/store/external-tool states and consumer-repository findings to operator alerts carrying a remedy command rather than unbuildable defect items. It lists what stays with the owner, including direct same-pass owner holds (`OBSTACLE: access`, `D-OD13`) when access outside the repository is missing. Everything but his quoted words is the designer's decision. All three open questions (`OQ-OD1` through `OQ-OD3`) were ruled on 2026-12-02 (Option A). Only the `no_change` close, defect filing for document-backed items, Slice 11's initial invariant checks, and `OBSTACLE: access` (`D-OD13`) are built."
+next: "Cut and build the remaining unbuilt slices in Section 12 now that OQ-OD1, OQ-OD2, and OQ-OD3 are settled."
 depends-on:
   - landing-principles.md
   - tillr-item-split.md
@@ -29,7 +29,7 @@ vantage:
 
 **Start at** [§4](#4-the-rules), then the table in [§5](#5-the-seven-kinds).
 
-**Needs your ruling:** [OQ-OD1](#OQ-OD1) (may a tillr program repair its own stuck state), [OQ-OD2](#OQ-OD2) (what tillr does when no ordered work remains), [OQ-OD3](#OQ-OD3) (which seat takes these decisions).
+**Needs your ruling:** None; [OQ-OD1](#OQ-OD1), [OQ-OD2](#OQ-OD2), and [OQ-OD3](#OQ-OD3) were ruled by the owner on 2026-12-02 (Option A), and designer's decisions `D-OD1` through `D-OD13` in the [Decision Ledger](#decision-ledger) remain overturnable by the owner.
 
 **Awaits your review:** the designer's decisions `D-OD1` to `D-OD13` (`D-OD8` as amended and `D-OD13` from operator requests) in the [Decision Ledger](#decision-ledger).
 

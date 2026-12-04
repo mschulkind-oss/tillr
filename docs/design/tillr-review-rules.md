@@ -30,7 +30,7 @@ depends-on:
 
 **Start at [Section 3](#3-the-routing-matrix-by-kind-of-change)** for the routing table, [Section 4](#4-extending-the-compliance-officers-policies) for the new compliance policies, and [Section 6](#6-do-design-documents-want-a-review-agent) for the limits of the design audit.
 
-**Needs your ruling:** [OQ-RJ5](#OQ-RJ5).
+**Needs your ruling:** None; [OQ-RJ5](#OQ-RJ5) is settled in the [Decision Ledger](#decision-ledger), and designer's decisions `D-RJ1` through `D-RJ6` remain overturnable by the owner.
 
 **Reads with:** [the companion implementation plan](./tillr-review-rules-plan.md) (slices `rj1` through `rj6`), [the landing review](./tillr-diff-review.md) (the substantive `review`-seat check on code landings), [the compliance officer](./tillr-design-document-check.md) (the `compliance`-seat policy checker), [the queue mirrors designs](./tillr-queue-mirrors-designs.md) and [per-step question holds](../reference/tillr-per-step-question-holds.md) (companion `<topic>-plan.md` files and `Waits on questions` holds that drive worker dispatch), [conflict-answer checking](../reference/tillr-conflict-answer-check.md) (`conflict-answer@v1`, which audits `conflict-design` answers on `review`), and [designer sessions](../reference/tillr-designer-sessions.md) (how the owner's review comments return to a document's designer).
 

@@ -1,7 +1,7 @@
 ---
 title: "Contract: tillr-trace"
-status: in-review
-stage: DESIGN
+status: accepted
+stage: DECIDED
 updated: 2026-11-29
 tags: [tillr, contract, trace]
 summary: "What tillr-trace provides and expects: a Go program at tools/tillr-trace with six subcommands, of which `run` prints the one JSON document the view reads, and a shell shim that writes one line per command an agent runs. It expects two tables of the runner and the drain, the run directory, and the gate's records, and it turns every SQL error into an empty answer."

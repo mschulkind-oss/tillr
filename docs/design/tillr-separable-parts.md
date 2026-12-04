@@ -1,6 +1,6 @@
 ---
 title: "What tillr promises a consumer, what it changes for one, and what it will not change"
-status: in-review
+status: accepted
 stage: BUILT
 updated: 2026-12-03
 tags:

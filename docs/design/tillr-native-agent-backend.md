@@ -33,7 +33,7 @@ vantage:
 
 **Start at:** [§2](#2-how-it-fits-the-adapter-contract) for the adapter seam, [§3](#3-provider-wire-interfaces-aws-bedrock-and-github-copilot) and [§5](#5-credentials-borrowed-from-the-environment-and-pi-with-zero-stored-secrets) for Bedrock/Copilot protocols and credential borrowing, and [§8](#8-build-slices-smallest-first) for the build slices.
 
-**Needs your ruling:** No open questions remain ([`OQ-NAB1`](#OQ-NAB1) through [`OQ-NAB3`](#OQ-NAB3) were ruled on 2026-11-27); the six designer's decisions [`D-NAB1`](#D-NAB1) to [`D-NAB6`](#D-NAB6) in the [Decision Ledger](#decision-ledger) remain open to your review and overturn.
+**Needs your ruling:** None; [`OQ-NAB1`](#OQ-NAB1) through [`OQ-NAB3`](#OQ-NAB3) were ruled on 2026-11-27, and the six designer's decisions [`D-NAB1`](#D-NAB1) to [`D-NAB6`](#D-NAB6) in the [Decision Ledger](#decision-ledger) remain open to your review and overturn.
 
 **Awaits your review:** the six designer's decisions [`D-NAB1`](#D-NAB1) to [`D-NAB6`](#D-NAB6) in the [Decision Ledger](#decision-ledger). You may overturn any of them.
 

@@ -2,7 +2,7 @@
 title: "Cancelling the tip-watcher during an automatic revert never orphans packed-refs.lock"
 author: "Agent"
 date: 2026-11-26
-status: in-review
+status: accepted
 stage: DECIDED
 stage-since: 2026-11-26
 tags: [tillr, drain, gate, revert, git, design]

@@ -2,7 +2,7 @@
 title: "Each new tillr-watch decision record lives in its own file, and adding one edits nothing shared"
 author: "Agent"
 date: 2026-11-25
-status: in-review
+status: accepted
 stage: DECIDED
 stage-since: 2026-11-25
 tags: [tillr, watch, design, documents, landing, gate]

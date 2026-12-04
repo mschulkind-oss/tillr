@@ -2,7 +2,7 @@
 title: "One unanswered loop restart stretch raises one alert measured from its oldest pending request"
 author: "Agent"
 date: 2026-11-26
-status: in-review
+status: accepted
 stage: DECIDED
 stage-since: 2026-11-26
 tags: [tillr, watch, drain, restart, alerting, design]
@@ -204,7 +204,7 @@ Why each key in this rule has this exact form:
 Per repository delivery rules ([`D-TW41`](../tillr-watch.md#D-TW41), [`D-TW42`](../tillr-watch.md#D-TW42), [`landing-principles.md` §15](../landing-principles.md#15-land-the-smallest-functional-change)), that single build commit includes:
 
 1. [`tools/tillr-drain/restart/restart.go`](../../../tools/tillr-drain/restart/restart.go) and unit tests in `tools/tillr-drain/restart/` covering `OldestPendingID` on single and multi-request stretches, `Settle` `"superseded"` answers leaving `newest` pending, final settlement omitting `oldest_pending_id`, and `exec`-window handoff answers;
-2. [`config/tillr/watch/drain-restart-unanswered.toml`](../../../tools/tillr-watch/rules/drain-restart-unanswered.toml) (preserving the 2026-11-23 measurement comment, adding the 2026-11-24 multi-request incident comment, and keeping `threshold_duration = "35m"`) and scratch-store rule tests in [`tools/tillr-watch/restart_unanswered_rule_test.go`](../../../tools/tillr-watch/restart_unanswered_rule_test.go) verifying:
+2. [`config/tillr/watch/drain-restart-unanswered.toml`](../../../tools/tillr-watch/rules/drain-restart-unanswered.toml) (preserving the 2026-11-23 measurement comment, adding the 2026-11-24 multi-request incident comment, and keeping `threshold_duration = "35m"`) and scratch-store rule tests in `tools/tillr-watch/restart_unanswered_rule_test.go` verifying:
    - five unanswered `drain` requests (matching the 2026-11-24 `07:52`–`08:30 ET` cadence) open **one** alert at `t0 + 35m` on subject `"drain"` naming `req1.ID`, do **not** reset the clock when `req2..req5` arrive before `35m`, and do **not** open a second episode or reopen an acknowledged episode when `req2..req5` each pass `35m` of age;
    - `Restarter.Settle` answering `req1..req4` `"superseded"` while `req5` remains unanswered (simulating `l.restartDeferred()` after `Settle`) neither clears the episode nor resets its elapsed timer;
    - answering `req5` with `"restarted"` (or `"already-current"` / `"refused"`) resolves the single episode;

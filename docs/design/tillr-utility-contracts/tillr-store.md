@@ -1,7 +1,7 @@
 ---
 title: "Contract: tillr-store"
-status: in-review
-stage: DESIGN
+status: accepted
+stage: DECIDED
 tags: [tillr, contract, store]
 summary: "What tillr-store provides and expects: eight faces that create, check, recover and inventory the store, three record kinds, and five exit codes. It owns no table. It expects the item, run, land and drain packages to register their tables and kinds when loaded, and it types their table, ref and file names in its inventory."
 depends-on:

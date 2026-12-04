@@ -1,7 +1,7 @@
 ---
 title: "Contract: tillr-run"
-status: in-review
-stage: DESIGN
+status: accepted
+stage: DECIDED
 updated: 2026-11-30
 tags: [tillr, contract, run]
 summary: "What tillr-run provides and expects, read from the code. It has two parts: the Go program and `run` package, which give the drain the run record, lanes, run states and end causes (plus, under `D-UC21`, four `pi-*` faces porting the Pi adapter helpers to Go, and under `D-UC22`, the `extract-report` face and `extract` package porting the backend report extractors and shared report/usage modules to Go); and the adapter scripts, which give the Go part the report, the pause kind and the ending capability across a process boundary. The drain writes three of its four tables, and the report footer has three parsers with three grammars."

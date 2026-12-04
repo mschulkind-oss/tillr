@@ -1,7 +1,7 @@
 ---
 title: "Contract: tillr (the library)"
-status: in-review
-stage: DESIGN
+status: accepted
+stage: DECIDED
 tags: [tillr, contract, library]
 summary: "What the tillr library provides to every other tillr utility and what it expects: the record envelope, the six exit codes, the event log, the store opener and its three registries, the board definition, settings, the Vantage index reader and the watch rules. It expects nothing from another utility by design, and reads four of their tables."
 depends-on:

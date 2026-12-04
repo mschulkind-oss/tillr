@@ -39,7 +39,7 @@ vantage:
 
 **Start at [Section 4](#4-which-program-runs-them-and-how-a-failure-reaches-the-workers-session)** — the boundary between `tillr-run` and `tillr-gate` and how a failure returns inside the active turn.
 
-**Needs your ruling:** [`OQ-OCH1`](#OQ-OCH1), plus review of designer's decisions [`D-OCH1`](#D-OCH1) through [`D-OCH4`](#D-OCH4).
+**Needs your ruling:** None; [`OQ-OCH1`](#OQ-OCH1) is settled in the [Decision Ledger](#decision-ledger), and designer's decisions [`D-OCH1`](#D-OCH1) through [`D-OCH4`](#D-OCH4) remain open to your review and overturn.
 
 **Reads with:** [the landing call](./tillr-landing-call.md) (the suspended `land` tool and immediate pre-park checks), [the gate reference](../reference/gate.md) (check declarations, budgets, fingerprinting, and `checkresult`), [change-scoped checks](./tillr-change-scoped-checks.md) (`readsChanged` scoping and base replay), [landing principles](./landing-principles.md) (verdicts vs. machinery faults), and [authority, not approval](../reference/authority-not-approval.md) (what waits on the owner).
 

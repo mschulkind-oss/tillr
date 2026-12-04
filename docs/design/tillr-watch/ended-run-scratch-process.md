@@ -2,7 +2,7 @@
 title: "Alert when a process remains alive naming an ended run's scratch directory"
 author: "Agent"
 date: 2026-11-26
-status: in-review
+status: accepted
 stage: DECIDED
 stage-since: 2026-11-25
 tags: [tillr, watch, drain, process, scratch, design]
@@ -63,8 +63,8 @@ vantage:
 
 On 2026-11-24, the operator filed alert-rule request `item-request-ccd99e5fbb` worded `"one rule, one new file, change nothing else"` for a process whose command line names a path under an ended run's scratch directory while still alive (and not belonging to a live run), then closed it before a worker ran because no recorded event or projection tracked live processes by ended-run scratch path:
 
-1. **`drain.process-cpu` monitors only three daemon roles.** `ProcessCPUKind` in [`tools/tillr-drain/drain/process_cpu.go`](../../../tools/tillr-drain/drain/process_cpu.go) samples 1-minute CPU tick deltas for `drain-loop`, `tillr-watch-wait`, and `tillr-view-serve`. Mixing arbitrary leaked worker subprocesses into `drain.process-cpu` would conflate daemon CPU profiling with ended-run scratch-path liveness and rewrite unrelated monitoring.
-2. **`survivingRunProcesses` checks environment markers at settlement only.** `survivingRunProcesses` in [`tools/tillr-drain/drain/surviving_processes.go`](../../../tools/tillr-drain/drain/surviving_processes.go) scans `/proc/<pid>/environ` for `TILLR_RUN_ID=<run_id>` and `TILLR_LOOP_STORE=<resolved_store>` during run settlement (`checkSurvivingRunProcesses` and landing-offer intake), holding the item via `drain.item-fault` (`reason = "run-processes-live"`). It misses detached or environment-scrubbed processes whose `/proc/<pid>/cmdline` names `<lane-dir>/durable/<run-id>`, misses runs started without `TILLR_LOOP_STORE` or processes inspected after settlement, and records no clearing event when the process exits.
+1. **`drain.process-cpu` monitors only three daemon roles.** `ProcessCPUKind` in [`tools/tillr-drain/internal/procguard/process_cpu.go`](../../../tools/tillr-drain/internal/procguard/process_cpu.go) samples 1-minute CPU tick deltas for `drain-loop`, `tillr-watch-wait`, and `tillr-view-serve`. Mixing arbitrary leaked worker subprocesses into `drain.process-cpu` would conflate daemon CPU profiling with ended-run scratch-path liveness and rewrite unrelated monitoring.
+2. **`survivingRunProcesses` checks environment markers at settlement only.** `survivingRunProcesses` in [`tools/tillr-drain/internal/procguard/surviving_processes.go`](../../../tools/tillr-drain/internal/procguard/surviving_processes.go) scans `/proc/<pid>/environ` for `TILLR_RUN_ID=<run_id>` and `TILLR_LOOP_STORE=<resolved_store>` during run settlement (`checkSurvivingRunProcesses` and landing-offer intake), holding the item via `drain.item-fault` (`reason = "run-processes-live"`). It misses detached or environment-scrubbed processes whose `/proc/<pid>/cmdline` names `<lane-dir>/durable/<run-id>`, misses runs started without `TILLR_LOOP_STORE` or processes inspected after settlement, and records no clearing event when the process exits.
 3. **Projections do not read `/proc`.** The watch projections in [`tools/tillr/watch/rule_schema.go`](../../../tools/tillr/watch/rule_schema.go) (`items`, `charter`, `git_refs:`, `fixer_checks`, `green_proof:`) read store tables and Git refs rather than `/proc`, and `tillr-watch` rules remain pure declarative store readers ([`D-TW4`](../tillr-watch.md#D-TW4)).
 
 ### 1.2 Placement, backward-only migration, and authority boundary

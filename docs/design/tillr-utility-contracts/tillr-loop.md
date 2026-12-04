@@ -1,7 +1,7 @@
 ---
 title: "Contract: tillr-loop"
-status: in-review
-stage: DESIGN
+status: accepted
+stage: DECIDED
 updated: 2026-11-28
 tags: [tillr, contract, loop, adapter]
 summary: "What tillr-loop provides and expects: a Go program and `loop` package with eight faces, five exit codes, and the `describe` answer the drain checks at start (ported from Python under D-UC20 with its Python script, Python test suite, sync helper and synced drain copy removed, amended under D-UC23 for `.tillr.toml` `[gate] checks_dir`, and amended under D-UC24 to invoke compiled `tillr-gate change-gate` and `tillr-gate tree-check` faces rather than `python3` runner scripts). Its provided side is held by a generated file of real argument lists; its expected side types the flags of the gate, land and item programs and tests against stand-ins."

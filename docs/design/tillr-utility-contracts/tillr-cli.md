@@ -1,7 +1,7 @@
 ---
 title: "Contract: tillr-cli"
-status: in-review
-stage: DESIGN
+status: accepted
+stage: DECIDED
 updated: 2026-11-24
 tags: [tillr, contract, cli]
 summary: "What tillr-cli provides and expects: the one command `tillr <noun>`, eight nouns it hands to another program, one it answers itself, and three exit codes of its own. It expects one program per dispatched noun on the path, and the list of programs is typed in four places that do not agree."

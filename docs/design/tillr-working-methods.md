@@ -53,7 +53,7 @@ vantage:
 
 **Start at** [§2](#2-where-working-methods-live-and-who-may-write-one) for how tracked durability and same-hour sibling speed fit together, then [§5](#5-checking-obstacle-tooling-against-recorded-methods-before-holding) for the pre-hold check on `OBSTACLE: tooling`.
 
-**Needs your ruling:** [`OQ-WM1`](#OQ-WM1), [`OQ-WM2`](#OQ-WM2), and [`OQ-WM3`](#OQ-WM3) (plus six designer's decisions [`D-WM1`](#D-WM1) to [`D-WM6`](#D-WM6) in the [Decision Ledger](#decision-ledger), which the owner may overturn).
+**Needs your ruling:** None; [`OQ-WM1`](#OQ-WM1), [`OQ-WM2`](#OQ-WM2), and [`OQ-WM3`](#OQ-WM3) are settled in the [Decision Ledger](#decision-ledger), and six designer's decisions [`D-WM1`](#D-WM1) to [`D-WM6`](#D-WM6) remain overturnable by the owner.
 
 **Reads with:** [implementation plan](./tillr-working-methods-plan.md) (Tasks `wm1`–`wm3` ready under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8); `wm4` held on [`OQ-WM1`](#OQ-WM1)–[`OQ-WM3`](#OQ-WM3)), [queue persistence](../reference/tillr-queue-persistence.md) (what lives in Git versus `.tillr/state.db`), [worker outside work](../reference/tillr-worker-outside-work.md) (sibling ending-call channel for filing separate defects), [outside condition holds](./tillr-outside-condition-holds.md) (holding items when a host resource is genuinely absent), [repository-declared lane environment variables](../reference/tillr-lane-env.md) (trunk-declared `[lanes.env]` variables known ahead of time), [the landing call](./tillr-landing-call.md) (`land`, `no_change`, and `obstacle` answers), [landing principles](./landing-principles.md), and [authority, not approval](../reference/authority-not-approval.md).
 

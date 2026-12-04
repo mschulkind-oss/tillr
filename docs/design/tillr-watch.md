@@ -57,7 +57,7 @@ for how `tillr` ships its own rules and merges a consumer's, and
 [Section 5.3](#53-which-rules-belong-to-tillr-and-which-stay-with-a-repository-d-tw83) for the
 sorted rule catalog.
 
-**Needs your ruling:** nothing in [Section 8](#8-open-questions); the designer's decisions in the
+**Needs your ruling:** None in [Section 8](#8-open-questions); the designer's decisions in the
 [decision ledger](#9-decision-ledger) — including [D-TW83](#D-TW83) to [D-TW88](#D-TW88) on shipped
 versus repository watch rules and [D-TW89](#D-TW89) on live processes under an ended run's scratch
 directory — have no owner ruling on the mechanism and may be overturned.

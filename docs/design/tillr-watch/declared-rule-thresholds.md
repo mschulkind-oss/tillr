@@ -2,7 +2,7 @@
 title: "Declare named rule thresholds once and print active limits and observed values in watch alerts"
 author: "Agent"
 date: 2026-11-30
-status: in-review
+status: accepted
 stage: DECIDED
 stage-since: 2026-11-30
 tags: [tillr, watch, rules, thresholds, overrides, guidance, lint, design]

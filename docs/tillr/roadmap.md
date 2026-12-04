@@ -333,7 +333,9 @@ person who did not need to be asked.
 30. [What the operator settles is settled inside tillr](../design/operator-decisions-inside-tillr.md)
     and [ended-item saves](../design/tillr-ended-item-saves.md): each kind of hand action gets a
     taker inside tillr, `refs/tillr/ended/<run>` ends without hand deletion, and lane saves bound
-    untracked files before Git hashes them. Ten slices of the first design wait on no question.
+    untracked files before Git hashes them. All slices wait on no question after
+    [`OQ-OD1`](../design/operator-decisions-inside-tillr.md#OQ-OD1)–[`OQ-OD3`](../design/operator-decisions-inside-tillr.md#OQ-OD3)
+    were ruled on 2026-12-02.
 
 32. [RAM-backed `/tmp` for tillr's workspace, with `/tmp` use measured and shrunk to fit](../reference/workspace-tmpfs-scratch.md):
     built and graduated to reference. Bounds each check and run to a short private `/tmp`
@@ -452,7 +454,9 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
     superseded with a reason, instead of closing its item.
 
 44. [A design with no open questions moves straight to planning](../design/tillr-design-to-planning-transition.md):
-    five slices wait on neither of its questions.
+    Slices 1 through 5 are built on `HEAD`, and [`OQ-DT1`](../design/tillr-design-to-planning-transition.md#OQ-DT1)
+    and [`OQ-DT2`](../design/tillr-design-to-planning-transition.md#OQ-DT2) were ruled on 2026-12-03,
+    unblocking Slice 6.
 
 45. [The queue mirrors the roadmap's outstanding designs](../design/tillr-queue-mirrors-designs.md)
     and [per-step question holds](../reference/tillr-per-step-question-holds.md) (built and

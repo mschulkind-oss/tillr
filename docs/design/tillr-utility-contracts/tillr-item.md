@@ -1,7 +1,7 @@
 ---
 title: "Contract: tillr-item"
-status: in-review
-stage: DESIGN
+status: accepted
+stage: DECIDED
 updated: 2026-11-24
 tags: [tillr, contract, item]
 summary: "What tillr-item provides and expects: nineteen faces, eleven record kinds, eleven event kinds, three packages, fifteen tables, and the names of states, verdicts, claim classes and rejection rules. The drain links its `item` package and also writes some of its tables with its own SQL. It expects rows of the run, land and drain utilities."

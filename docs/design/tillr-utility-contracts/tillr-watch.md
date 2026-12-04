@@ -1,7 +1,7 @@
 ---
 title: "Contract: tillr-watch"
-status: in-review
-stage: DESIGN
+status: accepted
+stage: DECIDED
 updated: 2026-11-29
 tags: [tillr, contract, watch]
 summary: "What tillr-watch provides and expects: evaluation, status, wait/seen, episode lifecycle and triage faces (ack, investigate, settle, claim-triage, record-triage, silence), live rule overrides (rule), and pre-flight lint, with agent-readable notice and status formats and the library's exit codes `0` to `5`."

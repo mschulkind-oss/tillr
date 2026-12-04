@@ -1,7 +1,7 @@
 ---
 title: "Contract: tillr-land"
-status: in-review
-stage: DESIGN
+status: accepted
+stage: DECIDED
 updated: 2026-11-24
 tags: [tillr, contract, land]
 summary: "What tillr-land provides and expects: two faces, the `land.landing` record, the `land` package, two live tables, three results and nine refusal reasons, six ref prefixes and the land lock. It expects the gate's verdict, the item utility's states, and two of the drain's tables, one of which it writes; and its module and the drain's require each other."
