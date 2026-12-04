@@ -58,3 +58,70 @@ func TestRoutineHoldsDoNotNameOperator(t *testing.T) {
 		}
 	}
 }
+
+// drainTransitions are the verbs a drain-owned mover may open a clause with. Each is an
+// action a loop pass takes by itself (re-dispatch, recovery, backend failover, defect
+// filing, or waiting on a recorded condition); none is a person reading something.
+var drainTransitions = []string{
+	"wait for", "fail over", "record a successful", "file a deduplicated defect item",
+	"retry", "restart", "restage", "recover", "rebuild", "reset", "start a fresh", "start fresh", "a non-infrastructure run",
+	"re-judge", "probe", "reconcile",
+}
+
+// proseOnly are verbs that describe a manual inspection; a drain mover opening a clause
+// with one has no transition behind it (the boundary-scope-escape dead end).
+var proseOnly = []string{"inspect", "check", "review", "diagnose", "look", "read", "examine", "investigate", "verify", "see "}
+
+// A "drain; ..." mover promises the loop will act. Every clause of it (split on " or ")
+// must open with a known executable transition, and none with a manual inspection.
+func TestDrainMoversNameAnExecutableTransition(t *testing.T) {
+	rules := map[string]Rule{"Unknown": Unknown}
+	for reason, rule := range Rules {
+		rules[reason] = rule
+	}
+	checked := 0
+	for reason, rule := range rules {
+		action, ok := strings.CutPrefix(rule.Mover, "drain; ")
+		if !ok {
+			continue
+		}
+		checked++
+		for _, clause := range strings.Split(action, " or ") {
+			clause = strings.ToLower(strings.TrimSpace(clause))
+			for _, bad := range proseOnly {
+				if strings.HasPrefix(clause, bad) {
+					t.Errorf("%q: drain mover clause %q is a manual inspection with no drain transition", reason, clause)
+				}
+			}
+			known := false
+			for _, verb := range drainTransitions {
+				if strings.HasPrefix(clause, verb) {
+					known = true
+				}
+			}
+			if !known {
+				t.Errorf("%q: drain mover clause %q opens with no known drain transition; name the owner or add the transition", reason, clause)
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no drain-owned mover was checked")
+	}
+}
+
+func TestProseOnlyDrainMoverIsRefused(t *testing.T) {
+	for _, mover := range []string{"drain; inspect the boundary report", "drain; check the logs or retry"} {
+		action, _ := strings.CutPrefix(mover, "drain; ")
+		refused := false
+		for _, clause := range strings.Split(action, " or ") {
+			for _, bad := range proseOnly {
+				if strings.HasPrefix(strings.ToLower(clause), bad) {
+					refused = true
+				}
+			}
+		}
+		if !refused {
+			t.Errorf("%q passes the prose-only screen", mover)
+		}
+	}
+}

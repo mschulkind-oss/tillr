@@ -1821,8 +1821,14 @@ func whyPresentation(d Decision) (class, where, mover string) {
 		return "needs a cause", "fence", "inspect the idea outcome and authorize a retry"
 	case RefusalDesignZeroOQStageMismatch:
 		return "waits on work", "design", "add an unanswered question directive or set status: accepted and stage: DECIDED"
-	case ReasonBoundaryScopeEscape, StopHostBoundaryViolation:
-		return "needs a cause", "fence", "inspect the boundary report"
+	case ReasonBoundaryScopeEscape:
+		// Nothing in the loop acts on a boundary report, and a no-split answer leaves a
+		// cohesive candidate the item's fence cannot hold, so the hold names the owner
+		// and two commands that move it: widen the fence, or authorize another attempt.
+		return "needs you", "fence", "owner; widen the item's allowed_paths to cover the whole change (tillr item apply), then tillr drain retry --item " + d.ItemID + "; or close the item"
+	case StopHostBoundaryViolation:
+		rule := holdrules.For(d.Reason)
+		return rule.Class, rule.Where, rule.Mover
 	case ReasonInfraExhausted:
 		return "waits on work", "backend", "a successful tillr-drain probe-backend or a non-infrastructure run"
 	case ReasonCommandFault:

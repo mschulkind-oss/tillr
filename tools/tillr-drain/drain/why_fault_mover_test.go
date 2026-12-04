@@ -173,3 +173,20 @@ func TestRunAwaitsRecoveryMoverNamesLoopAndNextPass(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A boundary-scope-escape hold has no loop pass that reads a boundary report, so its
+// mover must be the owner with commands that move the item, never "inspect" as drain.
+func TestBoundaryScopeEscapeHoldNamesOwnerAndRealCommands(t *testing.T) {
+	class, where, mover := whyPresentation(Decision{Action: ActionHold, Reason: ReasonBoundaryScopeEscape, ItemID: "item-x"})
+	if class != "needs you" || where != "fence" {
+		t.Fatalf("class, where = %q, %q, want needs you, fence", class, where)
+	}
+	for _, want := range []string{"owner; ", "tillr item apply", "tillr drain retry --item item-x"} {
+		if !strings.Contains(mover, want) {
+			t.Errorf("mover %q lacks %q", mover, want)
+		}
+	}
+	if strings.Contains(mover, "inspect the boundary report") {
+		t.Errorf("mover %q is the prose-only dead end", mover)
+	}
+}
