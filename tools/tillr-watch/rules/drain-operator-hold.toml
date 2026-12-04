@@ -15,7 +15,7 @@
 #   - judge-unreadable: drain-judge-unreadable
 #   - gate-stalled: gate-drain-stalls and gate-repeated-stall
 #   - adapter-refused: run-adapter-fault
-#   - backend-closed and backend-window: drain-backend-closed
+#   - backend-closed and backend-window: drain-backend-closed (alerts on a failed probe)
 [[rule]]
 id = "drain-operator-hold"
 scope = "core"

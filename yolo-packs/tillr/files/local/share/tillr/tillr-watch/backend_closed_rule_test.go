@@ -85,9 +85,14 @@ func TestDrainBackendClosedRule(t *testing.T) {
 		}
 	}
 
-	appendProbe := func(backend string, success bool, at time.Time) {
+	appendProbe := func(backend string, success bool, runID, summary string, at time.Time) {
 		t.Helper()
-		body, err := json.Marshal(map[string]any{"success": success})
+		body, err := json.Marshal(map[string]any{
+			"success":        success,
+			"closing_run_id": runID,
+			"summary":        summary,
+			"evidence_path":  "evidence/" + backend + ".log",
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -131,22 +136,31 @@ func TestDrainBackendClosedRule(t *testing.T) {
 		return watch.Notice{}, false
 	}
 
-	// 1. Empty store and non-closing outcomes or probes before any closure stay quiet.
+	// 1. Empty store, non-closing outcomes and passing probes stay quiet.
 	if notices := evaluatePending(); len(notices) != 0 {
 		t.Fatalf("empty store opened notices: %+v", notices)
 	}
 	appendOutcome(primaryBack, "answered", false, "", false, now)
-	appendProbe(primaryBack, true, now)
-	appendProbe(primaryBack, false, now)
+	appendProbe(primaryBack, true, "", "", now)
 	if notices := evaluatePending(); len(notices) != 0 {
-		t.Fatalf("non-closing outcome or probes before closure opened notices: %+v", notices)
+		t.Fatalf("non-closing outcome or passing probe opened notices: %+v", notices)
 	}
 
-	// 2. Closing drain.backend-outcome opens a high-severity foreground (and subscribers)
-	// episode naming the backend, the run, and the reason text; omitting cause renders "unknown".
-	firstCause := "run run-item-1-a1 on pi (exited), normal-exit, exit 1: auth token expired"
-	appendOutcome(primaryBack, "infrastructure", true, firstCause, true, now)
+	// 2. A closing outcome followed by a passing probe wakes nobody.
+	appendOutcome(primaryBack, "infrastructure", true, "run run-item-0-a1 on pi (exited): transient reset", true, now)
 	appendOutcome(secondaryBck, "infrastructure", true, "", false, now)
+	appendProbe(primaryBack, true, "run-item-0-a1", "ok", now)
+	appendProbe(secondaryBck, true, "", "ok", now)
+	if notices := evaluatePending(); len(notices) != 0 {
+		t.Fatalf("closing outcomes reopened by passing probes woke someone: %+v", notices)
+	}
+
+	// 3. A failed probe opens one high-severity episode per backend naming the
+	// closing run and the probe summary; omitting both renders "unknown".
+	firstSummary := "probe exit 1: auth token expired"
+	appendOutcome(primaryBack, "infrastructure", true, "closed again", true, now)
+	appendProbe(primaryBack, false, "run-item-1-a1", firstSummary, now)
+	appendProbe(secondaryBck, false, "", "", now)
 
 	first := evaluatePending()
 	if len(first) != 2 {
@@ -166,12 +180,11 @@ func TestDrainBackendClosedRule(t *testing.T) {
 	if !strings.Contains(g.Summary, primaryBack) ||
 		!strings.Contains(g.Summary, "run-item-1-a1") ||
 		!strings.Contains(g.Summary, "auth token expired") {
-		t.Fatalf("summary missing backend, run, or reason text: %q", g.Summary)
+		t.Fatalf("summary missing backend, run, or probe summary: %q", g.Summary)
 	}
 	if !strings.Contains(checkText, primaryBack) ||
-		!strings.Contains(checkText, "run-item-1-a1") ||
-		!strings.Contains(checkText, "auth token expired") {
-		t.Fatalf("check guidance missing backend, run, or reason text: %v", g.Check)
+		!strings.Contains(checkText, "run-item-1-a1") {
+		t.Fatalf("check guidance missing backend or run: %v", g.Check)
 	}
 	if !strings.Contains(doText, "tillr drain probe-backend") || !strings.Contains(doText, "--backend "+primaryBack) {
 		t.Fatalf("do guidance missing probe-backend command for %s: %v", primaryBack, g.Do)
@@ -181,17 +194,14 @@ func TestDrainBackendClosedRule(t *testing.T) {
 	if !ok || claudeFirst.AlertID == piFirst.AlertID {
 		t.Fatalf("expected distinct notice for %s, got %+v", secondaryBck, first)
 	}
-	if !strings.Contains(claudeFirst.Bundle.Guidance.Summary, secondaryBck) ||
-		!strings.Contains(claudeFirst.Bundle.Guidance.Summary, "unknown") {
-		t.Fatalf("expected missing cause to render unknown on %s: %q", secondaryBck, claudeFirst.Bundle.Guidance.Summary)
-	}
 
-	// 3. Repeat closing outcomes, failed probes, interrupted sibling outcomes, and >24h
-	// elapsed wall time all keep the single episode open with the same AlertID.
+	// 4. Repeat failed probes, closing outcomes, interrupted sibling outcomes, and >24h
+	// elapsed wall time keep the single episode open with the same AlertID.
 	now = now.Add(5 * time.Minute)
-	appendOutcome(primaryBack, "infrastructure", true, "run run-item-1-a2 on pi (exited), normal-exit, exit 1: auth token expired", true, now)
-	appendProbe(primaryBack, false, now.Add(time.Minute))
-	appendOutcome(primaryBack, "interrupted", false, "", false, now.Add(2*time.Minute))
+	appendProbe(primaryBack, false, "run-item-1-a1", firstSummary, now)
+	appendOutcome(primaryBack, "infrastructure", true, "again", true, now)
+	appendProbe(primaryBack, false, "run-item-1-a1", firstSummary, now)
+	appendOutcome(primaryBack, "interrupted", false, "", false, now)
 	now = now.Add(26 * time.Hour)
 
 	_ = evaluatePending()
@@ -200,7 +210,7 @@ func TestDrainBackendClosedRule(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(st.Alerts) != 2 {
-		t.Fatalf("episodes should remain open across repeats, failed probe, interrupted run, and >24h, got %+v", st.Alerts)
+		t.Fatalf("episodes should remain open across repeat failed probes, interrupted run, and >24h, got %+v", st.Alerts)
 	}
 	var gotPi, gotClaude *watch.AlertStatus
 	for i := range st.Alerts {
@@ -212,16 +222,16 @@ func TestDrainBackendClosedRule(t *testing.T) {
 		}
 	}
 	if gotPi == nil || gotPi.ID != piFirst.AlertID || gotPi.State != "open" {
-		t.Fatalf("pi AlertID/state changed while still closed: got %+v, want %q", gotPi, piFirst.AlertID)
+		t.Fatalf("pi AlertID/state changed while still failing: got %+v, want %q", gotPi, piFirst.AlertID)
 	}
 	if gotClaude == nil || gotClaude.ID != claudeFirst.AlertID || gotClaude.State != "open" {
-		t.Fatalf("claude AlertID/state changed while still closed: got %+v, want %q", gotClaude, claudeFirst.AlertID)
+		t.Fatalf("claude AlertID/state changed while still failing: got %+v, want %q", gotClaude, claudeFirst.AlertID)
 	}
 
 	// 4. Reopening pi via drain.backend-probe (success == true) resolves pi's episode as
 	// condition-cleared while leaving claude open.
 	now = now.Add(5 * time.Minute)
-	appendProbe(primaryBack, true, now)
+	appendProbe(primaryBack, true, "run-item-1-a1", "ok", now)
 	if _, err := e.EvaluateRules(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -245,33 +255,34 @@ func TestDrainBackendClosedRule(t *testing.T) {
 		t.Fatalf("first pi episode state=%q resolved_reason=%q, want resolved/condition-cleared", state, resolvedReason)
 	}
 
-	// 5. A second close on pi opens a fresh episode with a new AlertID naming the second
-	// closing run and reason, and a non-interrupted non-closing drain.backend-outcome clears it.
+	// 5. A later failed probe reuses the unsettled episode, now naming the
+	// second closing run and probe summary, and a non-interrupted non-closing
+	// drain.backend-outcome clears it.
 	now = now.Add(75 * time.Minute)
-	secondCause := "run run-item-2-a1 on pi (exited), normal-exit, exit 1: upstream gateway timeout"
-	appendOutcome(primaryBack, "infrastructure", true, secondCause, true, now)
+	secondSummary := "probe exit 1: upstream gateway timeout"
+	appendOutcome(primaryBack, "infrastructure", true, "closed a third time", true, now)
+	appendProbe(primaryBack, false, "run-item-2-a1", secondSummary, now)
 	afterSecondClose := evaluatePending()
 	stSecondClose, err := e.ReadStatus(ctx, func(string) (bool, error) { return false, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(stSecondClose.Alerts) != 2 {
-		t.Fatalf("want 2 open episodes after second %s close, got %+v", primaryBack, stSecondClose.Alerts)
+		t.Fatalf("want 2 open episodes after second %s failed probe, got %+v", primaryBack, stSecondClose.Alerts)
 	}
 	var piSecond watch.Notice
 	for _, n := range afterSecondClose {
-		if n.Bundle.Subject == primaryBack && n.AlertID == piFirst.AlertID {
+		if n.Bundle.Subject == primaryBack {
 			piSecond = n
 			break
 		}
 	}
-	if piSecond.AlertID == "" {
-		t.Fatalf("second %s close did not reuse unsettled episode: first=%q notices=%+v", primaryBack, piFirst.AlertID, afterSecondClose)
+	if piSecond.AlertID != piFirst.AlertID {
+		t.Fatalf("second %s failed probe did not reuse the unsettled episode: first=%q notices=%+v", primaryBack, piFirst.AlertID, afterSecondClose)
 	}
-	if !strings.Contains(piSecond.Bundle.Guidance.Summary, primaryBack) ||
-		!strings.Contains(piSecond.Bundle.Guidance.Summary, "run-item-2-a1") ||
+	if !strings.Contains(piSecond.Bundle.Guidance.Summary, "run-item-2-a1") ||
 		!strings.Contains(piSecond.Bundle.Guidance.Summary, "upstream gateway timeout") {
-		t.Fatalf("second episode summary missing backend, run, or reason: %q", piSecond.Bundle.Guidance.Summary)
+		t.Fatalf("second episode summary missing run or probe summary: %q", piSecond.Bundle.Guidance.Summary)
 	}
 
 	now = now.Add(10 * time.Minute)

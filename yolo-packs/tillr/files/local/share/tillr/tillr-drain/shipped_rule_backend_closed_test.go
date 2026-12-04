@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -89,6 +88,20 @@ func TestShippedBackendClosedRuleWithRealProducers(t *testing.T) {
 	if skipped[ruleID] != 0 {
 		t.Fatalf("expected 0 skipped events for %s, got %+v", ruleID, skipped)
 	}
+	quiet, err := allEval.Pending(ctx, "operator-session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(quiet) != 0 {
+		t.Fatalf("a closing outcome alone must wake nobody, got %+v", quiet)
+	}
+
+	if err := drain.ProbeBackend(ctx, allStorePath, scratchDir, primaryBack, []string{"/bin/false"}); err == nil {
+		t.Fatal("expected /bin/false probe to return an error")
+	}
+	if _, err := allEval.Evaluate(ctx); err != nil {
+		t.Fatal(err)
+	}
 	allNotices, err := allEval.Pending(ctx, "operator-session")
 	if err != nil {
 		t.Fatal(err)
@@ -96,13 +109,9 @@ func TestShippedBackendClosedRuleWithRealProducers(t *testing.T) {
 	if len(allNotices) != 1 || allNotices[0].Bundle.RuleID != ruleID || allNotices[0].Bundle.Subject != primaryBack {
 		t.Fatalf("want only %s for %s across config/tillr/watch, got %+v", ruleID, primaryBack, allNotices)
 	}
-	if !strings.Contains(allNotices[0].Bundle.Guidance.Summary, "run-item-real-a1") ||
-		!strings.Contains(allNotices[0].Bundle.Guidance.Summary, "provider rate socket closed") {
-		t.Fatalf("real RecordBackendOutcomes notice missing run or stderr reason: %q", allNotices[0].Bundle.Guidance.Summary)
-	}
 
 	if err := drain.ProbeBackend(ctx, allStorePath, scratchDir, primaryBack, []string{"/bin/false"}); err == nil {
-		t.Fatal("expected /bin/false probe to return an error")
+		t.Fatal("expected repeat /bin/false probe to return an error")
 	}
 	if _, err := allEval.Evaluate(ctx); err != nil {
 		t.Fatal(err)
@@ -112,7 +121,7 @@ func TestShippedBackendClosedRuleWithRealProducers(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(stillPending) != 1 || stillPending[0].AlertID != allNotices[0].AlertID {
-		t.Fatalf("failed ProbeBackend should keep episode open: got %+v", stillPending)
+		t.Fatalf("repeat failed ProbeBackend should keep one episode open: got %+v", stillPending)
 	}
 
 	if err := drain.ProbeBackend(ctx, allStorePath, scratchDir, primaryBack, []string{"/bin/true"}); err != nil {
