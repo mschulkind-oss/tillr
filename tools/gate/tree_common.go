@@ -110,6 +110,11 @@ func scratchCitations(root string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
+		// Most documents never name the scratch directory: skip the line walk
+		// for them. These literals are the only text scratchRe can match.
+		if !bytes.Contains(data, []byte(".yolo/durable")) && !bytes.Contains(data, []byte("YOLO_DURABLE_DIR")) {
+			continue
+		}
 		inFence := false
 		for i, line := range splitLines(string(data)) {
 			number := i + 1
