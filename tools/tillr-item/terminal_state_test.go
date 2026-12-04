@@ -88,6 +88,7 @@ func TestTerminalApplyChanges(t *testing.T) {
 					continue
 				}
 				t.Run(from+"/"+c.name+map[bool]string{true: "/mixed"}[mixed], func(t *testing.T) {
+					t.Parallel()
 					db := filepath.Join(scratch(t, "terminal-apply"), "state.db")
 					p := base("item_042", "finished work")
 					p.State = from

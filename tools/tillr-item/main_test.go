@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr/definition"
@@ -157,6 +158,9 @@ func input(t *testing.T, record string) string {
 func allowApplyInCharterIfUnset(t *testing.T, db string) {
 	t.Helper()
 	ctx := context.Background()
+	if _, err := os.Stat(db); err != nil && copyCharterTemplate(t, db) {
+		return
+	}
 	s, err := store.Open(ctx, db, true)
 	if err != nil {
 		t.Fatalf("open store for charter: %v", err)
@@ -183,6 +187,58 @@ func allowApplyInCharterIfUnset(t *testing.T, db string) {
 	if _, err := definition.Set(ctx, s, raw); err != nil {
 		t.Fatalf("set charter: %v", err)
 	}
+}
+
+var (
+	charterTemplateOnce sync.Once
+	charterTemplate     string
+)
+
+// copyCharterTemplate puts a copy of a store that already holds the charter at db, so a
+// fresh store skips the migration and charter write each case would otherwise repeat.
+// It reports false, leaving db absent, when no clean template exists.
+func copyCharterTemplate(t *testing.T, db string) bool {
+	t.Helper()
+	charterTemplateOnce.Do(func() {
+		path := filepath.Join(filepath.Dir(bin), "charter-template.db")
+		if err := buildCharterTemplate(path); err != nil {
+			return
+		}
+		for _, side := range []string{"-wal", "-shm"} {
+			if _, err := os.Stat(path + side); err == nil {
+				return
+			}
+		}
+		charterTemplate = path
+	})
+	if charterTemplate == "" {
+		return false
+	}
+	raw, err := os.ReadFile(charterTemplate)
+	if err != nil {
+		return false
+	}
+	return os.WriteFile(db, raw, 0o644) == nil
+}
+
+func buildCharterTemplate(path string) error {
+	ctx := context.Background()
+	s, err := store.Open(ctx, path, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	d, err := definition.GitLanding()
+	if err != nil {
+		return err
+	}
+	d.IntakeSources = nil
+	raw, err := json.Marshal(d)
+	if err != nil {
+		return err
+	}
+	_, err = definition.Set(ctx, s, raw)
+	return err
 }
 
 // apply runs the apply face against one input record.
