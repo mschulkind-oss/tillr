@@ -60,7 +60,8 @@ func (cfg ReplayConfig) baseEnv() []string {
 }
 
 // ReplayChildEnv builds the environment for every child process ProcessSteps.Replay
-// spawns: it identifies the candidate run and item for ps, omits TILLR_LANE_ID (the
+// spawns: it identifies the candidate item, omits TILLR_RUN_ID (so whole-suite replay
+// checks are not refused as lane workers), TILLR_LANE_ID (the
 // lane is released and replay runs in .replay/<rev>) and TILLR_LOOP_STORE (so replay
 // is never mistaken for a surviving worker process), and disables background git gc and
 // maintenance on historical checkouts.
@@ -72,9 +73,9 @@ func ReplayChildEnv(cfg ReplayConfig, extra ...string) []string {
 		"TILLR_LANE_ID",
 		"TILLR_LOOP_STORE",
 	)
-	if cfg.RunID != "" {
-		env = append(env, "TILLR_RUN_ID="+cfg.RunID)
-	}
+	// TILLR_RUN_ID is deliberately not re-added: tillr-gate shards refuses any
+	// invocation that carries it without a worker suite grant, and a trusted
+	// replay is not a lane worker.
 	if cfg.ItemID != "" {
 		env = append(env, "TILLR_ITEM_ID="+cfg.ItemID)
 	}
