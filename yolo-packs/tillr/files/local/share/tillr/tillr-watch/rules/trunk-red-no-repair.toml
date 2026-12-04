@@ -1,0 +1,32 @@
+# Rule 8 (docs/design/unattended-drain.md Section 6.8): alert when a red trunk
+# proof goes 10m without a drain.revert, a fixer-main-* item.add, or a green
+# drain.heavy-progress.
+[[rule]]
+id = "trunk-red-no-repair"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["drain.heavy-progress", "drain.revert", "item.add"]
+
+[rule.when]
+group_by = "global"
+pattern = "duration_without_event"
+after = 'event.kind == "drain.heavy-progress" and event.phase == "ended" and event.outcome == "red"'
+match = 'event.kind == "drain.revert" or (event.kind == "item.add" and event.item_id matches "^fixer-main-") or (event.kind == "drain.heavy-progress" and event.phase == "ended" and event.outcome == "green")'
+threshold_duration = "10m"
+window = "24h"
+
+[rule.guidance]
+summary = "Trunk proof on {{event.tip_sha}} ended red ({{event.failing_checks}}) and no revert, fixer-main-* item, or green proof arrived for {{elapsed}}."
+check = [
+  "Inspect the latest drain.heavy-progress ended/red event on {{event.tip_sha}}, .git/tillr-gate/heavy.json, and tillr drain why.",
+  "Check whether a drain.revert or fixer-main-* item was filed or why repair did not start.",
+]
+do = [
+  "Diagnose why no revert or fixer-main-* repair started for the red trunk proof and clear the blocker.",
+]
+
+[rule.delivery]
+remediation = "escalate"
+receiver = "operator-session"
