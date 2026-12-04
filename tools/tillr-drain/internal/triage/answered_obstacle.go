@@ -76,8 +76,19 @@ func RepeatedAnsweredObstacle(previous, next item.Conflict, current Obstacle) bo
 	case ObstacleOwner:
 		return CollapseSingleLine(first.Field("QUESTION")) == CollapseSingleLine(current.Field("QUESTION"))
 	default:
-		return true
+		// A distinct obstacle on the same criteria (different evidence, paths or checks)
+		// is a new finding the design seat has not answered, not a repeat.
+		return CollapseSingleLine(first.Field("EVIDENCE")) == CollapseSingleLine(current.Field("EVIDENCE")) &&
+			slices.Equal(sortedList(first, "PATHS"), sortedList(current, "PATHS")) &&
+			slices.Equal(sortedList(first, "CHECKS"), sortedList(current, "CHECKS"))
 	}
+}
+
+// sortedList answers a list field's entries sorted and without duplicates.
+func sortedList(o Obstacle, name string) []string {
+	ids := o.List(name)
+	slices.Sort(ids)
+	return slices.Compact(ids)
 }
 
 // AnsweredObstacleCounts counts answered-obstacle transitions once per conflict.
