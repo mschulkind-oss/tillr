@@ -722,6 +722,9 @@ func (e *Evaluator) evaluateRules(ctx context.Context, live bool) ([]RuleResult,
 			if err := changes.resolveTerminalRemaining(rd, activeSnap, ruleByID, reconciled, snapHead, now, lookup); err != nil {
 				return nil, err
 			}
+			if err := changes.autoSettleInvestigated(rd, now); err != nil {
+				return nil, err
+			}
 			fullRules := rules
 			if !live {
 				fullRules = e.Rules

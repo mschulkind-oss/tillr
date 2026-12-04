@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/alertroute"
 	pol "github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -280,6 +281,23 @@ func (l *Loop) fileTriageDefect(ctx context.Context, s *store.Store, alertID, de
 	return itemID
 }
 
+// routeResolvedAlerts files an investigation item for each resolved alert nobody
+// investigated and no item answers, leaving rules a runnable triage seat owns to it.
+func (l *Loop) routeResolvedAlerts(ctx context.Context) {
+	var skip map[string]bool
+	if l.hasRunnableTriageSeat() {
+		skip = l.triageRuleIDs(ctx)
+	}
+	wStore, err := store.Open(ctx, l.cfg.Store, false)
+	if err != nil {
+		return
+	}
+	defer wStore.Close()
+	if _, err := alertroute.Route(ctx, wStore, l.cfg.Now(), skip); err != nil {
+		l.reportf("loop: alert routing failed: %v\n", err)
+	}
+}
+
 func (l *Loop) recoverStaleTriageClaims(ctx context.Context) {
 	if l.cfg.Store == "" || ctx.Err() != nil {
 		return
@@ -369,6 +387,7 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 	if l.cfg.Store == "" || ctx.Err() != nil {
 		return
 	}
+	l.routeResolvedAlerts(ctx)
 	l.syncTriageReceiver()
 	policy := l.currentPolicy()
 	if policy == nil {

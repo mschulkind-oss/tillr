@@ -1,0 +1,96 @@
+package alertroute
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/watch"
+)
+
+// MaxPerPass bounds how many items one pass files, so a burst of resolved alerts
+// cannot flood the queue in one write; the rest follow on later passes.
+const MaxPerPass = 10
+
+// DedupKey is the filing key for an alert's investigation item.
+func DedupKey(alertID string) string { return "alert-investigate:" + alertID }
+
+// Filed is one item filed (or found again by its dedup key) for an alert.
+type Filed struct {
+	AlertID string
+	ItemID  string
+}
+
+// Route files an investigation/fix item for every resolved uninvestigated alert
+// without a linked item, skipping rules in skipRules (those a triage seat owns).
+// Filing links the alert to the item, so the episode drops out of the next read;
+// DedupKey makes a repeated filing return the same item.
+func Route(ctx context.Context, s *store.Store, now time.Time, skipRules map[string]bool) ([]Filed, error) {
+	var eps []watch.UnroutedEpisode
+	if err := s.ReadTx(ctx, func(rd *store.Reader) error {
+		var err error
+		eps, err = watch.ReadUnroutedResolvedEpisodes(rd)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	var out []Filed
+	for _, ep := range eps {
+		if len(out) >= MaxPerPass {
+			break
+		}
+		if skipRules[ep.RuleID] {
+			continue
+		}
+		var itemID string
+		err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			env, err := item.FileRequest(ctx, tx, item.RequestFiling{
+				Words:       []byte(Words(ep)),
+				Title:       fmt.Sprintf("Investigate resolved watch alert from rule %s", ep.RuleID),
+				Seat:        item.SeatBuild,
+				Workflow:    item.SingleWorkerWorkflow,
+				Alerts:      []string{ep.AlertID},
+				FiledBy:     "tillr-alert-route",
+				DedupKey:    DedupKey(ep.AlertID),
+				Ordinary:    true,
+				Destination: item.Destination{To: "last"},
+				At:          now.UTC(),
+				By:          "tillr-alert-route",
+				Via:         "tillr-drain",
+			})
+			if err != nil {
+				return err
+			}
+			var payload struct {
+				ItemID string `json:"item_id"`
+			}
+			if err := json.Unmarshal(env.Payload, &payload); err != nil {
+				return err
+			}
+			itemID = payload.ItemID
+			return nil
+		})
+		if err != nil {
+			return out, fmt.Errorf("alertroute: file item for alert %s: %w", ep.AlertID, err)
+		}
+		out = append(out, Filed{AlertID: ep.AlertID, ItemID: itemID})
+	}
+	return out, nil
+}
+
+// Words is the filed item's body. It asks the worker to record the investigation
+// on the alert: the evaluator settles a resolved alert only once it is
+// investigated and its linked item has landed.
+func Words(ep watch.UnroutedEpisode) string {
+	return fmt.Sprintf(`Watch alert %s (rule %s, subject %s, severity %s) resolved without anyone investigating it.
+
+Find why it fired, fix the fault or the rule if one is at fault, and record the finding on the alert before finishing:
+
+    tillr watch investigate %s --by <you> --cause <cause> --evidence <evidence>
+
+The alert settles on its own once this item lands.
+`, ep.AlertID, ep.RuleID, ep.SubjectKey, ep.Severity, ep.AlertID)
+}

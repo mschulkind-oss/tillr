@@ -655,3 +655,33 @@ func TestTriageReceiverLeaseFollowsPolicy(t *testing.T) {
 		t.Fatal("lease held after shutdown release")
 	}
 }
+
+func TestRouteResolvedAlertsFilesOneItemWithoutATriageSeat(t *testing.T) {
+	f := newRefusalLoopFixture(t)
+	l := f.loop(t, &triageSteps{}, &itemContentStager{})
+	l.cfg.Now = func() time.Time { return triageTestBaseNow }
+	s := openWritableFixture(t, f.storePath)
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO alert_episodes(alert_id, rule_id, subject_key, episode_num, state, severity, condition_fingerprint, opened_seq, opened_at, last_observed_seq, last_observed_at, bundle_json, settlement_state)
+			VALUES ('alrt-dead', 'some-rule', 'global', 1, 'resolved', 'warning', 'fp', 1, 1, 1, 1, '{}', 'uninvestigated')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	l.routeResolvedAlerts(context.Background())
+	l.routeResolvedAlerts(context.Background())
+
+	rs := openWritableFixture(t, f.storePath)
+	defer rs.Close()
+	var linked int
+	if err := rs.ReadTx(context.Background(), func(rd *store.Reader) error {
+		return rd.QueryRow(`SELECT COUNT(*) FROM alert_item_links WHERE alert_id='alrt-dead' AND relation='filed'`).Scan(&linked)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if linked != 1 {
+		t.Fatalf("filed links for alrt-dead = %d, want 1", linked)
+	}
+}
