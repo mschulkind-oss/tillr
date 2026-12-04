@@ -174,6 +174,12 @@ export BOARD_DRAIN_BRIEF BOARD_DRAIN_RUN BOARD_DRAIN_SESSION
 YOLO_NO_LAUNCH_FLAGS=1
 export YOLO_NO_LAUNCH_FLAGS
 
+# The harness exits 1 at startup when this variable is set (its warning names Claude in
+# Chrome), which ended every run of a lane with the same infrastructure ending until the
+# drain held it as infrastructure-repeat. The adapter passes --dangerously-skip-permissions
+# itself, so the variable adds nothing a lane needs and it is never passed through.
+unset CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS
+
 # --- the delivery call --------------------------------------------------------------
 #
 # A write node staged with the call-suspends ending ends its run with one MCP tool call,

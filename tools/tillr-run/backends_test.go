@@ -329,6 +329,7 @@ func TestTheClaudeAdapterAccountSubscriptionStripsBedrockEnvAndPassesSettings(t 
 		"STUB_STREAM="+stream,
 		"STUB_ARGV="+argvLog,
 		"STUB_ENV="+envLog,
+		"CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1",
 		"CLAUDE_CODE_USE_BEDROCK=1",
 		"ANTHROPIC_BEDROCK_REGION_PREFIX=global",
 		"ANTHROPIC_SMALL_FAST_MODEL=fixture-small",
@@ -355,6 +356,9 @@ func TestTheClaudeAdapterAccountSubscriptionStripsBedrockEnvAndPassesSettings(t 
 		"ANTHROPIC_SMALL_FAST_MODEL=",
 		"ANTHROPIC_DEFAULT_MODEL=",
 		"ANTHROPIC_DEFAULT_CUSTOM_MODEL=",
+		// The harness refuses to start headless when this is set (exit 1), and the
+		// adapter already passes --dangerously-skip-permissions itself.
+		"CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=",
 	} {
 		if strings.Contains(string(recordedEnv), forbidden) {
 			t.Fatalf("subscription run leaked %q into claude env", forbidden)
