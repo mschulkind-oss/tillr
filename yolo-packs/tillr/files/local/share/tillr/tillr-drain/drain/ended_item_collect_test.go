@@ -611,3 +611,62 @@ func TestCollectPreservesScratchFilesReadByDrainReaders(t *testing.T) {
 		t.Errorf("unexpected replies after collection: batch=%+v replies=%+v", batch, replies)
 	}
 }
+
+// OQ-EW3 (Option A): an ended item's directory is saved and reclaimed within the
+// [preservation] bound, and held in place when untracked files pass it.
+func TestCollectEndedItemDirHoldsOverBoundUntrackedFilesInPlace(t *testing.T) {
+	f := newRefusalLoopFixtureWithLanes(t, 1, "lane-1")
+	var reports bytes.Buffer
+	l := &Loop{cfg: LoopConfig{
+		Root:     f.root,
+		Store:    f.storePath,
+		LaneRoot: f.laneRoot,
+		Lanes:    []string{"lane-1"},
+		Report:   &reports,
+		Now:      func() time.Time { return time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC) },
+	}}
+	l.cfg.PostLanding.Preservation.MaxUntrackedFiles = 1
+
+	itemID := "item-collect-bound"
+	runID := "run-item-collect-bound-a1-n1"
+	itemDir, worktree, scratchDir, _, _ := stageFixtureItemDir(t, f, itemID, runID)
+	writeForkFile(t, filepath.Join(worktree, itemID+".txt"), "edited tracked\n")
+	writeCollectFile(t, filepath.Join(worktree, "build/a.o"), "a")
+	writeCollectFile(t, filepath.Join(worktree, "build/b.o"), "b")
+
+	ctx := context.Background()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := item.Close(ctx, tx, itemID, "done elsewhere", "owner", l.cfg.Now())
+		return err
+	})
+	if err := l.reclaimEndedItemLanes(ctx); err != nil {
+		t.Fatalf("reclaimEndedItemLanes: %v", err)
+	}
+
+	// Held in place: the checkout, its untracked files, and the scratch all remain.
+	for _, kept := range []string{worktree, filepath.Join(worktree, "build/a.o"), filepath.Join(worktree, "build/b.o"), scratchDir} {
+		if _, err := os.Stat(kept); err != nil {
+			t.Errorf("expected %s held in place: %v", kept, err)
+		}
+	}
+	if _, err := os.Stat(itemDir); err != nil {
+		t.Errorf("item directory removed: %v", err)
+	}
+	// The tracked edit is still saved, and the untracked build output is not.
+	if got := runGit(t, f.root, "show", endedWorkPrefix+runID+":"+itemID+".txt"); got != "edited tracked" {
+		t.Errorf("saved tracked edit = %q", got)
+	}
+	if !l.hasLaneCondition(itemID, ReasonUntrackedSaveBoundExceeded) {
+		t.Errorf("lane %s not held with %s", itemID, ReasonUntrackedSaveBoundExceeded)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var n int
+		if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind = ? AND object_id = ?`, endedWorktreeCollectedKind, itemID).Scan(&n); err != nil {
+			return err
+		}
+		if n != 0 {
+			t.Errorf("collection recorded %d times for a held directory", n)
+		}
+		return nil
+	})
+}

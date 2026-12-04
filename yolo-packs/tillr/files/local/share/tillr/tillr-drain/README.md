@@ -1274,6 +1274,15 @@ still pending keeps its directory until `refs/tillr/green` advances past it.
 - **Pool lane (`lane-*`, `express-*`, `desk-*`):** deletes `scratch/<run>` and `durable/<run>`
   for any ended run whose item has ended, while keeping the pool lane's worktree and `lanes`
   row.
+- **Save, then reclaim; or hold in place:** an idle ended-item checkout whose uncommitted work
+  is within the `[preservation]` untracked bounds is saved under `refs/tillr/ended/<run>` and
+  then reclaimed (the item directory is deleted, the pool lane is reset), so no byte is lost and
+  the lane stays available. Every save opens a watch alert (`drain-ended-work-saved`) that is
+  cleared only by a recorded disposition or a prune, so the cause is still investigated. When
+  untracked files pass a bound, or the save fails, nothing is deleted or reset: the tracked edits
+  are still saved, the checkout stays as it is, and the lane is held with
+  `untracked-save-bound-exceeded` (or `lane-holds-uncommitted-work`) in `drain.lane-refused` until
+  the build output is ignored or removed and the lane is cleared deliberately.
 - **Safety:** nothing is deleted while any node of the item is running, leased, or interrupted
   without an ending, or while a child process still holds the directory.
 - **Kept:** the item ref (`refs/tillr/items/<item>`), run pins (`refs/tillr/runs/<run>`), run

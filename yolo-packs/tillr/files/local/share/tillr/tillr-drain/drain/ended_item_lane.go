@@ -485,6 +485,10 @@ func (l *Loop) recordCleanEndedLane(lane, runID string, epochBefore int, restore
 	l.endedLanes.cleanLanes[lane] = reclaimedCleanLane{runID: runID, epoch: epochNow}
 }
 
+// Policy (OQ-EW3, Option A): within the [preservation] bounds, save then reclaim, with the
+// standing drain-ended-work-saved alert; over a bound or on a failed save, hold the checkout
+// in place with a lane refusal and delete or reset nothing.
+//
 // reclaimEndedItemLanes saves uncommitted work left in idle lanes whose most recent run
 // belonged to an item that has ended for good (closed, resolved-elsewhere, landed, or
 // removed), records drain.ended-work-saved, and restores each pool lane's worktree so the
