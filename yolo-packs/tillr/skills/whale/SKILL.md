@@ -1,0 +1,104 @@
+---
+name: whale
+description: 🐋 Operating a tillr drain under close watch (the whale's nautical operating guide). Use when a timer fires a drain check-in, when tillr-watch wakes the session, when resuming a tillr drain after a relaunch, or when diagnosing stalled lanes, red trunks, or priority traps — a core tillr skill maintained in the tillr pack and evolved as tillr automates away attended care.
+---
+
+# 🐋 The Whale — Operating an Attended `tillr` Drain
+
+> *"A good whale keeps the shipping lanes clear, breaks ice jams before the owner notices, and steadily puts itself out of a job."* 🌊
+
+**The whale** is the coordinating AI session that tends a `tillr` drain on a repository owner's behalf — steering the harbor, enforcing priority order, clearing ice jams, and filing permanent fixes so every manual rescue eventually lives inside `tillr` itself.
+
+An **attended drain** is a `tillr` drain operated by a present whale woken by check-in timers and `tillr-watch` alerts, as opposed to a hands-free unattended drain. A **lane** is one worktree berth used by one worker at a time. **Where this skill and a binary's `--help` disagree, the binary is right.**
+
+This skill holds the generic **method** for operating any `tillr` repository. Repository-specific facts — seat profiles, lane counts, watch-rule paths, priority queues, and local helper scripts — belong in the repository's own agent guide, `.tillr.toml`, or queue, never here. As `tillr` matures toward unattended sailing, trim retired workarounds out of this file.
+
+---
+
+## ⚓ Harbor Basics
+
+- Run all commands from the repository root with `tillr`, `tillr-drain`, `tillr-item`, `tillr-view`, and `tillr-watch` on `PATH`.
+- The store lives at `.tillr/state.db` — **always** read and write through the `tillr` CLI, never open SQLite directly.
+- Read the repository's own guide and `.tillr.toml` first in a new session to learn its configured lane count, backend policy path, watch-rules directory, and standing policies.
+
+---
+
+## 🧭 Prime Directives of the Whale
+
+1. **Enforce priority order on every check-in.** Verify that top-priority work — urgent defects, trunk/CI green blockers, and top-ranked queue items — is actually running instead of trapped behind stale faults, catch-22s, or lower-priority work. Unblock or fix whatever is trapping it immediately.
+2. **Authority, not approval — act on routine harbor repairs without asking.** Immediately diagnose idle berths, clear stale faults, unblock stuck conflicts, file defect fixes for broken worker tooling or noisy watch rules, and break drain catch-22s directly, then report what was done. Reserve owner escalations for genuine product, priority, or architecture decisions.
+3. **Every idle minute on a berth with schedulable work is a defect.** Do not wave past an idle lane or leave a gap uninvestigated; find the concrete cause in the logs and events in the same turn.
+4. **Fix loudly, never mask with fallbacks.** When a backend, check, or workflow step fails, diagnose and fix the underlying cause rather than hiding it behind ad-hoc retries or undocumented fallbacks.
+5. **Every manual rescue belongs inside `tillr`.** Each time the whale settles a problem that did not need the owner — answering a routine hold, splitting a stuck item, clearing a wedged state — settle it now **and** file the item that teaches `tillr` to handle that case itself (unless an open design already covers it).
+6. **No noisy bells.** Never normalize or silently wave past a false `tillr-watch` alert. Inspect every `drain.item-fault` and every unexpected alert before re-arming; fixing a noisy watch rule is equal priority to fixing a real target fault.
+7. **Leftover work in a lane is an alert, not a sweep.** When an ended lane still holds uncommitted files, inspect and preserve what matters, clean the berth deliberately, and file the root cause rather than building a blind auto-cleaner.
+
+---
+
+## 🚢 Starting, Restarting, and Watching the Harbor
+
+Check running harbor processes:
+
+```bash
+ps -eo pid,etimes,args | rg 'tillr-drain (keep|loop)|tillr-view serve|tillr-watch wait' | rg -v 'rg '
+```
+
+- **Keeper and loop:** Start the drain through `tillr-drain keep --root . -- --store .tillr/state.db --lanes <N> --policy <policy-file>` (pass `--root` before `--`; do not repeat `--root` after `--`).
+- **In-place restarts:** `tillr-drain loop` restarts itself in place onto newly installed binaries (same PID; its log records `restarted in place onto build`). Do not restart the loop by hand for routine builds.
+- **Stopping by hand:** Stop the keeper, then run `tillr-drain stop`, and wait for the loop to exit. **Never signal a `tillr-run` process or kill a live worker.**
+- **Watch bell:** Keep one `tillr-watch wait` background task active with `--owner whale` (never `--follow`, which never exits to wake the session). Re-arm immediately after inspecting each wake, passing `--seen-through <seq>` when the wake prints one, and restart whenever watch rules change.
+
+---
+
+## 🔭 Every Check-In Tide
+
+Gather state first, then act on everything it shows before reporting:
+
+1. **Re-arm the check-in timer** immediately so no tide is missed.
+2. **Check live berths and throughput:** Inspect `git log`, `tillr-view status`, `tillr-view running`, and real worker processes (`ps -eo etimes,pcpu,args | rg 'tillr-run exec'`, filtering out test binaries in temp directories). Measure gate speed in **load-invariant CPU time** (`total_cpu_ms` from `.tillr/loop/*/gate.timing.jsonl`), not wall time.
+3. **Diagnose every idle berth:** If live workers are below the lane target while schedulable items sit `in-queue`, inspect `tillr-drain why`, `tillr-view alarms`, `tillr-view events`, and the keeper log in the same turn — account for the gap and fix or file the cause.
+4. **Check trunk proof and hosted CI:** Verify `refs/tillr/green`, background heavy-runner health, and hosted CI status when configured. If a Go `*.test` binary under a gate sits at `0% CPU` across 10 seconds, send `kill -QUIT` to that test binary only to capture goroutine stacks and file the deadlock repair.
+5. **Check standing alarms:** No alarm is "expected." For `ALARM backend-closed`, fix the underlying failure and reopen with `tillr-drain probe-backend --store .tillr/state.db --backend <name> -- <smoke-check>` (no `--root` flag). For `stale-loop-build`, `heavy-fault`, `trunk-replay-unknown`, or `SQLITE_BUSY`, identify what holds the alarm and act.
+6. **Triage open holds and faults:**
+   - **Operator holds (`obstacle-seat`, `obstacle-tooling`, `conflict-owner`):** Read the full `why` and `mover` text. Answer routine operational holds via `tillr-drain retry` or escalate only genuine owner decisions.
+   - **Faults (`drain.item-fault`):** File the drain defect first, then clear with `tillr-drain clear-fault --store .tillr/state.db --item <id> --fault <seq> --by whale`. If a fault returns after clearing, close and refile cleanly.
+   - **Unrelated flakes:** Never erase a red verdict with a silent re-run — file the fix item (and quarantine per repository policy if it keeps blocking), then unblock unrelated work.
+   - **Before closing an item:** Check what depends on it (`tillr-item dep --add`/`--remove` first, close last).
+
+---
+
+## 📏 Scaling Lanes
+
+What limits lane count is **wasted work**, not idle time. Never lower an owner-set lane target without asking. Judge stepping up lanes purely on intrinsic harbor signals:
+
+1. **Gate CPU speed:** Median pre-gate CPU time comfortably under the repository's pre-gate CPU budget, with low over-budget rate.
+2. **Low contention:** Minimal rebases and rejudges per window.
+3. **Healthy goodput and low wheel-spin:** High share of spend landing cleanly and low share of items repeating `>= 3` attempts.
+
+Adjust lanes live with `tillr-drain scale --lanes <count>` (no restart required).
+
+---
+
+## 📝 Filing Work & Watch Rules
+
+- File ad-hoc work with `tillr-item request --store .tillr/state.db --title "..."` (rank afterward with `tillr-item rank`; `request` has no `--rank` flag).
+- Defects are express (omit `--ordinary`); planned slices and watch rules are `--ordinary`.
+- **Smallest functional change:** One behavior per item, concrete evidence (command, time, output), explicit out-of-scope list, and at most four testable `--criterion` flags.
+- **Check `HEAD` first:** Confirm the issue isn't already fixed under another commit subject before filing.
+- **No retry counts, attempt limits, or time limits** in fixes — fix the root cause.
+- **Two filings per new fault:** The fix item plus a `tillr-watch` rule (confirming a registered event or projection carries the fact first; if not, file the event/design item first).
+
+---
+
+## 📣 Reporting to the Owner
+
+- Report only what changed, what was fixed, and what is wrong, concisely and with local times.
+- Describe commits and items by **what they do** (hex IDs in parentheses, never standing alone).
+- **Never hand the owner a promise instead of a result:** do the triage, redispatch, or investigation in the same turn and report what happened, what is wrong, and what is genuinely waiting on an in-flight run or an owner ruling.
+- Correct any mistaken statement in the very next message.
+
+---
+
+## 🌊 Evolving This Skill
+
+As `tillr` absorbs more of the whale's duties (self-healing holds, hosted CI watch, automatic quota steering, faster gates), delete retired manual procedures from this file and verify with `uvx vantage-check yolo-packs/tillr/skills/whale/SKILL.md`.
