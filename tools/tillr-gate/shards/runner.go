@@ -327,6 +327,9 @@ type RunOptions struct {
 	UncachedEvents   *[]TestEvent
 	// Disabled lists the tests the tracked disabled list excludes from this run; nil excludes none.
 	Disabled *DisabledSet
+	// Parallel marks the package of one job as t.Parallel()-enabled: the job then runs with Go's
+	// native parallelism (no -parallel 1, no GOMAXPROCS=1). The zero value keeps serial execution.
+	Parallel bool
 	// Landlock enables the Linux Landlock `go test -exec` sandbox when available.
 	Landlock bool
 	// LandlockAvailable overrides landlock.Available in tests; nil uses landlock.Available.
@@ -618,7 +621,9 @@ func RunShard(
 	if err != nil {
 		return nil, err
 	}
-	envMap["GOMAXPROCS"] = "1"
+	if !opts.Parallel {
+		envMap["GOMAXPROCS"] = "1"
+	}
 	if !isExecutableFile(binary) {
 		return nil, &ShardError{Message: fmt.Sprintf("%s cannot start: test binary is missing or not executable: %s", label, binary)}
 	}
@@ -629,8 +634,11 @@ func RunShard(
 	pattern := "^(" + strings.Join(quoted, "|") + ")$"
 	command := []string{
 		"go", "tool", "test2json", "-t", "-p", pkg, binary,
-		"-test.v=test2json", "-test.count=1", "-test.parallel=1",
+		"-test.v=test2json", "-test.count=1",
 		"-test.timeout=" + timeout, "-test.run=" + pattern,
+	}
+	if !opts.Parallel {
+		command = append(command, "-test.parallel=1")
 	}
 	if skip := opts.Disabled.SkipFor(pkg); skip != "" {
 		command = append(command, "-test.skip="+skip)
@@ -855,12 +863,13 @@ func RunUncached(module string, count int, durations map[string]map[string]float
 	}
 
 	type shardJob struct {
-		pkg     string
-		dir     string
-		binary  string
-		names   []string
-		index   int
-		scratch string
+		pkg      string
+		dir      string
+		binary   string
+		names    []string
+		index    int
+		scratch  string
+		parallel bool
 	}
 	var testNumbers []int
 	for number, pkg := range packages {
@@ -928,17 +937,19 @@ func RunUncached(module string, count int, durations map[string]map[string]float
 						progress.RecordPackage("discovered " + pkg.ImportPath)
 					}
 					names = opts.Disabled.Plan(pkg.ImportPath, names)
+					pkgParallel := PackageUsesParallel(pkg.Dir, pkg.TestGoFiles, pkg.XTestGoFiles)
 					groups := Assign(names, durations[pkg.ImportPath], count)
 					var localJobs []shardJob
 					for idx, group := range groups {
 						if len(group) > 0 || (len(names) == 0 && idx == 0) {
 							localJobs = append(localJobs, shardJob{
-								pkg:     pkg.ImportPath,
-								dir:     pkg.Dir,
-								binary:  binary,
-								names:   group,
-								index:   idx,
-								scratch: filepath.Join(scratch, fmt.Sprintf("package-%d-shard-%d", number, idx)),
+								pkg:      pkg.ImportPath,
+								dir:      pkg.Dir,
+								binary:   binary,
+								names:    group,
+								index:    idx,
+								scratch:  filepath.Join(scratch, fmt.Sprintf("package-%d-shard-%d", number, idx)),
+								parallel: pkgParallel,
 							})
 						}
 					}
@@ -984,7 +995,9 @@ func RunUncached(module string, count int, durations map[string]map[string]float
 		wg.Add(1)
 		go func(idx int, j shardJob) {
 			defer wg.Done()
-			evs, rerr := runShard(j.pkg, j.dir, j.binary, j.names, j.index, j.scratch, timeout, gitValues, opts, progress)
+			shardOpts := opts
+			shardOpts.Parallel = j.parallel
+			evs, rerr := runShard(j.pkg, j.dir, j.binary, j.names, j.index, j.scratch, timeout, gitValues, shardOpts, progress)
 			resCh <- jobResult{jobIndex: idx, events: evs, err: rerr}
 		}(i, job)
 	}

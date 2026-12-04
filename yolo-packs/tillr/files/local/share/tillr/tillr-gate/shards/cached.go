@@ -84,7 +84,10 @@ func runCachedGroupWithLandlock(
 ) ([]TestEvent, string, error) {
 	opts = opts.normalized()
 	label := fmt.Sprintf("%s shard %d", pkg, index)
-	command := []string{"go", "test", "-json", "-ldflags=-s -w", "-timeout", timeout, "-p", "1", "-parallel", "1"}
+	command := []string{"go", "test", "-json", "-ldflags=-s -w", "-timeout", timeout, "-p", "1"}
+	if !opts.Parallel {
+		command = append(command, "-parallel", "1")
+	}
 	if runPattern != "" {
 		command = append(command, "-run", runPattern)
 	}
@@ -99,7 +102,11 @@ func runCachedGroupWithLandlock(
 	defer scratchCleanup()
 
 	env := BypassGitShimEnv(baseEnv, scratchDir)
-	env["GOMAXPROCS"] = "1"
+	if opts.Parallel {
+		delete(env, "GOMAXPROCS")
+	} else {
+		env["GOMAXPROCS"] = "1"
+	}
 	userenv.Apply(env, scratchDir)
 	gitconfig, err := WritePrivateGitConfig(scratchDir, gitValues, env)
 	if err != nil {
@@ -447,6 +454,7 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 		edgeDigest string
 		runPattern string
 		llOpts     *landlock.PolicyOptions
+		parallel   bool
 	}
 	var jobs []cachedJob
 	plannedGroups := make(map[string]int)
@@ -469,6 +477,7 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 		}
 		sort.Strings(testFiles)
 
+		pkgParallel := PackageUsesParallel(pkg.Dir, pkg.TestGoFiles, pkg.XTestGoFiles)
 		names := ScanPackageTests(pkg.Dir, ".", ip, "", testFiles)
 		allNames := len(names)
 		names = opts.Disabled.Plan(ip, names)
@@ -486,6 +495,7 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 				runPattern = namesPattern(names)
 			}
 			jobs = append(jobs, cachedJob{
+				parallel:   pkgParallel,
 				ip:         ip,
 				names:      names,
 				shardIdx:   0,
@@ -525,6 +535,7 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 			}
 			pattern := namesPattern(shardNames)
 			jobs = append(jobs, cachedJob{
+				parallel:   pkgParallel,
 				ip:         ip,
 				names:      shardNames,
 				shardIdx:   shardIdx,
@@ -584,6 +595,7 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 		wg.Add(1)
 		jobOpts := opts
 		jobOpts.linkCacheDir = pkgLinkCacheDirs[job.ip]
+		jobOpts.Parallel = job.parallel
 		go func(idx int, j cachedJob, jo RunOptions) {
 			defer wg.Done()
 			sem <- struct{}{}

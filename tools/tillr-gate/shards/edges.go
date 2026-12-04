@@ -933,3 +933,40 @@ func AcquireInvocationScratch(durable, scratchKey string) (string, func(), error
 	}
 	return scratchDir, cleanup, nil
 }
+
+// PackageUsesParallel reports whether any of the package's test files calls t.Parallel() (or
+// any receiver's Parallel method with no arguments) in a function body. A package with no such
+// call keeps serial execution (-parallel 1, GOMAXPROCS=1); one with a call runs natively.
+func PackageUsesParallel(pkgDir string, testFileSets ...[]string) bool {
+	fset := token.NewFileSet()
+	for _, files := range testFileSets {
+		for _, name := range files {
+			file, err := parser.ParseFile(fset, filepath.Join(pkgDir, name), nil, parser.SkipObjectResolution)
+			if err != nil {
+				data, readErr := os.ReadFile(filepath.Join(pkgDir, name))
+				if readErr == nil && strings.Contains(string(data), ".Parallel()") {
+					return true
+				}
+				continue
+			}
+			found := false
+			ast.Inspect(file, func(n ast.Node) bool {
+				if found {
+					return false
+				}
+				call, ok := n.(*ast.CallExpr)
+				if !ok || len(call.Args) != 0 {
+					return true
+				}
+				if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Parallel" {
+					found = true
+				}
+				return !found
+			})
+			if found {
+				return true
+			}
+		}
+	}
+	return false
+}

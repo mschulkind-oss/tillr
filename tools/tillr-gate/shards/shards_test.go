@@ -1274,3 +1274,103 @@ print('{"Action":"pass","Package":"example.com/pkg"}')
 		t.Fatalf("expected GOMAXPROCS=1 in RunCachedGroup, got %q", capGroup.GOMAXPROCS)
 	}
 }
+
+func TestParallelPackageOmitsSerialForcing(t *testing.T) {
+	root := requireTempDir(t)
+	fakeBin := filepath.Join(root, "bin")
+	if err := os.MkdirAll(fakeBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	captureFile := filepath.Join(root, "captured.json")
+	writeFakeScript(t, fakeBin, "go", "#!/usr/bin/env python3", fmt.Sprintf(`
+import json, os, sys
+with open(%q, 'w') as f:
+    json.dump({'argv': sys.argv[1:], 'GOMAXPROCS': os.environ.get('GOMAXPROCS')}, f)
+print('{"Action":"pass","Package":"example.com/pkg","Test":"TestOne"}')
+print('{"Action":"pass","Package":"example.com/pkg"}')
+`, captureFile))
+	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(root, "absent-gitconfig"))
+	t.Setenv("GOMAXPROCS", "7")
+
+	capture := func() (argv []string, gomax *string) {
+		raw, err := os.ReadFile(captureFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var c struct {
+			Argv       []string `json:"argv"`
+			GOMAXPROCS *string  `json:"GOMAXPROCS"`
+		}
+		if err := json.Unmarshal(raw, &c); err != nil {
+			t.Fatal(err)
+		}
+		return c.Argv, c.GOMAXPROCS
+	}
+	has := func(argv []string, flag string) bool {
+		for _, a := range argv {
+			if a == flag {
+				return true
+			}
+		}
+		return false
+	}
+
+	pkgTest := writeFakeScript(t, root, "pkg.test", "#!/bin/sh", "exit 0\n")
+	shardScratch := filepath.Join(root, "shard-scratch")
+	if err := os.MkdirAll(shardScratch, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RunShard("example.com/pkg", root, pkgTest, []string{"TestOne"}, 0, shardScratch, "10s", nil, RunOptions{Parallel: true}, nil); err != nil {
+		t.Fatalf("RunShard failed: %v", err)
+	}
+	argv, gomax := capture()
+	if has(argv, "-test.parallel=1") {
+		t.Fatalf("parallel package must not get -test.parallel=1: %v", argv)
+	}
+	if gomax != nil && *gomax == "1" {
+		t.Fatalf("parallel package must not get GOMAXPROCS=1")
+	}
+
+	durable := filepath.Join(root, "durable")
+	if err := os.MkdirAll(durable, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	baseEnv := map[string]string{"PATH": fakeBin + string(os.PathListSeparator) + os.Getenv("PATH")}
+	if _, _, err := RunCachedGroup("example.com/pkg", root, []string{"TestOne"}, 0, "k1", durable, "10s", baseEnv, nil, false, "", "^TestOne$", RunOptions{Parallel: true}, nil); err != nil {
+		t.Fatalf("RunCachedGroup failed: %v", err)
+	}
+	argv, gomax = capture()
+	if has(argv, "-parallel") {
+		t.Fatalf("parallel package must not get -parallel: %v", argv)
+	}
+	if !has(argv, "-p") {
+		t.Fatalf("-p 1 package-level serialization must stay: %v", argv)
+	}
+	if gomax != nil && *gomax == "1" {
+		t.Fatalf("parallel package must not get GOMAXPROCS=1")
+	}
+}
+
+func TestPackageUsesParallelDetectsTParallel(t *testing.T) {
+	dir := requireTempDir(t)
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("serial_test.go", "package p\nimport \"testing\"\nfunc TestA(t *testing.T) {}\n")
+	write("par_test.go", "package p\nimport \"testing\"\nfunc TestB(t *testing.T) { t.Parallel() }\n")
+	if PackageUsesParallel(dir, []string{"serial_test.go"}) {
+		t.Fatal("serial-only package must not be parallel")
+	}
+	if !PackageUsesParallel(dir, []string{"serial_test.go"}, []string{"par_test.go"}) {
+		t.Fatal("package with t.Parallel() must be parallel")
+	}
+}
+
+func TestSubThresholdPackageRunsAsOneGroup(t *testing.T) {
+	if ShardThreshold != 100 {
+		t.Fatalf("ShardThreshold = %d, want 100", ShardThreshold)
+	}
+}
