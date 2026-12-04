@@ -48,7 +48,8 @@ const (
 	// (e.g. "You ended without calling land or obstacle"), naming the run and count.
 	RepromptKind = "run.reprompt"
 	// EndingCallFailedKind is the event appended whenever a land or obstacle call in a
-	// run returns an error, naming the run, the tool, and the error's first line.
+	// run returns an error other than a gate answer ("ANSWER: ..."), naming the run, the tool, and
+	// the error's first line.
 	EndingCallFailedKind = "run.ending-call-failed"
 	SideDutyFailedKind   = "run.side-duty-failed"
 	SideDutyClearedKind  = "run.side-duty-cleared"

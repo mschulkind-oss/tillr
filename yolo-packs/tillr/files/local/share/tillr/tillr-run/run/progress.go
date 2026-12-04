@@ -731,6 +731,13 @@ func normalizeEndingToolName(name string) string {
 	}
 }
 
+// isGateAnswer reports whether a land or obstacle result is one of the loop's answers
+// (refused, conflict, reverted, design-answer). The call settled and the worker can act
+// on it, so it is not a failed call even where the harness marks the result as an error.
+func isGateAnswer(text string) bool {
+	return strings.HasPrefix(firstNonEmptyLine(text), "ANSWER:")
+}
+
 func firstNonEmptyLine(text string) string {
 	for _, line := range strings.Split(text, "\n") {
 		if trimmed := strings.TrimSpace(line); trimmed != "" {
@@ -857,6 +864,9 @@ func (w *workerRecords) observeRunStuckEvents(ctx context.Context) error {
 						if errText == "" {
 							errText = entry.Error
 						}
+						if isGateAnswer(errText) {
+							break
+						}
 						count := w.endingCallFailures + 1
 						payload := w.baseRunEventPayload()
 						payload["tool"] = tool
@@ -896,6 +906,9 @@ func (w *workerRecords) observeRunStuckEvents(ctx context.Context) error {
 							if b.Type == "tool_result" && b.IsError {
 								if tool := w.endingToolCalls[b.ToolUseID]; tool != "" {
 									errText := extractJSONText(b.Content)
+									if isGateAnswer(errText) {
+										continue
+									}
 									count := w.endingCallFailures + 1
 									payload := w.baseRunEventPayload()
 									payload["tool"] = tool

@@ -58,6 +58,11 @@ func TestWorkerRunStuckEventsObservation(t *testing.T) {
 		`{"type":"tool_execution_end","toolCallId":"c0","toolName":"land","isError":false}`,
 		// Pi/native keep-going reprompt.
 		`{"type":"message_end","message":{"role":"custom","customType":"tillr-goal","content":"You ended without calling ` + "`land`" + ` or ` + "`obstacle`" + `. Call land when your commit is ready."}}`,
+		// A gate answer (refused, conflict, reverted) is how land settles, not a failed call,
+		// even though the harness marks the result as an error.
+		`{"type":"tool_execution_end","toolCallId":"c1a","toolName":"land","isError":true,"result":{"content":[{"type":"text","text":"ANSWER: refused\nStage: judge\nc2: detail"}]}}`,
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_0","name":"mcp__tillr__land","input":{}}]}}`,
+		`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_0","is_error":true,"content":"ANSWER: conflict\npaths"}]}}`,
 		// Pi/native failed land call with multiline error.
 		`{"type":"tool_execution_end","toolCallId":"c1","toolName":"land","isError":true,"result":{"content":[{"type":"text","text":"land refused: dirty tree\nsecond line detail"}]}}`,
 		// Claude tool_use + failed tool_result for obstacle.
