@@ -12,6 +12,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/earlycut"
+	"github.com/mschulkind-oss/tillr-drain/internal/graphwire"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -320,6 +321,7 @@ func (l *Loop) settleOwnerQuestionCut(ctx context.Context, d Decision, request r
 		if err := l.recordOwnerQuestionEmptyCut(ctx, d, request, trunkTip, branchHead); err != nil {
 			return laneOutcome{err: err}
 		}
+		l.recordEarlyCutGraph(ctx, d.ItemID, request.RunID, "empty", "")
 		return laneOutcome{stop: l.releaseItemLaneWithoutReset(ctx, lane, d, request.RunID, branchHead)}
 	case earlycut.OutcomeCut:
 		cutWT, err := l.prepareCutWorktree(ctx, lane, cutRes.Commit)
@@ -327,6 +329,7 @@ func (l *Loop) settleOwnerQuestionCut(ctx context.Context, d Decision, request r
 			return laneOutcome{err: err}
 		}
 
+		l.recordEarlyCutGraph(ctx, d.ItemID, request.RunID, "cut", cutRes.Commit)
 		bc := copyBlockConflict(d.BlockConflict, d.ConflictID)
 		bc.DesignRunID = request.RunID
 		bc.DesignBranchHeadSHA = branchHead
@@ -387,6 +390,21 @@ func (l *Loop) settleOwnerQuestionCut(ctx context.Context, d Decision, request r
 	}
 }
 
+// recordEarlyCutGraph projects an owner question's cut, early landing and conflicts onto
+// the item graph (rows 13, 23 to 25). The graph is a projection of the loop, so a
+// refusal is dropped and never fails it.
+func (l *Loop) recordEarlyCutGraph(ctx context.Context, itemID, runID, outcome, evidence string) {
+	w := graphwire.Writer{Path: l.cfg.Store}
+	switch outcome {
+	case "landed":
+		_ = w.EarlyLanded(ctx, itemID, runID)
+	case "conflict":
+		_ = w.EarlyConflict(ctx, itemID, runID, evidence)
+	default:
+		_ = w.EarlyCut(ctx, itemID, runID, outcome, evidence)
+	}
+}
+
 func (l *Loop) releaseItemLaneWithoutReset(ctx context.Context, lane string, d Decision, runID, headSHA string) string {
 	if l.nonLanding {
 		return ""
@@ -424,6 +442,7 @@ func (l *Loop) recordOwnerQuestionEmptyCut(ctx context.Context, d Decision, requ
 }
 
 func (l *Loop) handleEarlyCutConflict(ctx context.Context, d Decision, request run.Request, lane, target, branchHead, trunkTip string, conflictPaths []string) laneOutcome {
+	l.recordEarlyCutGraph(ctx, d.ItemID, request.RunID, "conflict", strings.Join(conflictPaths, ", "))
 	if d.BlockConflict != nil && d.BlockConflict.QuestionRef == "" && l.itemHasRunningWriter(ctx, d.ItemID) {
 		l.queueEarlyCutRepair(ctx, bgactors.EarlyCutRepair{
 			Kind:          bgactors.EarlyCutRepairConflict,

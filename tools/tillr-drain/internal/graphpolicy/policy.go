@@ -127,6 +127,9 @@ func Evaluate(g graphstore.Graph, f Facts) (Transformation, []Wait) {
 			t.AddEdges = append(t.AddEdges, edges...)
 		}
 	}
+	// A question the rules just added is ready in the graph as it will be, so the item
+	// enters "Needs you" in the same call.
+	waits = append(waits, ownerQuestionWaits(graphstore.ApplyTransform(g, graphstore.TransformRequest{Add: t.Add, AddEdges: t.AddEdges}))...)
 	t.Rule = joinKeys(rules)
 	t.Facts = keys(facts)
 	return t, waits
@@ -210,8 +213,8 @@ func scheduleTakeIns(g graphstore.Graph) ([]graphstore.Node, []graphstore.Edge) 
 				continue
 			}
 			p := g.Nodes[e.From]
-			if p.Kind == graphstore.KindTakeIn {
-				taken = true
+			if p.Kind == graphstore.KindTakeIn || (n.Kind == graphstore.KindGateRun && p.Kind == graphstore.KindCut) {
+				taken = true // a cut is made on the tip, so its gate run takes nothing in
 			}
 			if p.CurrentState() != graphstore.StateDone {
 				ready = false
@@ -351,6 +354,9 @@ func route(g graphstore.Graph, n graphstore.Node, f Facts) (add []graphstore.Nod
 	case cause == "missing-output" && isAgent(n.Kind): // row 6
 		add, edges = resume(g, n, "row-6", "missing output: "+n.Ending.Evidence)
 		return add, edges, nil, "row-6", ""
+	case cause == "submitted" && isWriterKind(n.Kind) && repairsCut(g, n): // row 24: a repaired cut is cut again
+		add, edges = command(n, "cut-after-", graphstore.KindCut, "cut", "row-24")
+		return add, edges, nil, "row-24", ""
 	case cause == "submitted" && isWriterKind(n.Kind): // row 4
 		add, edges = command(n, "gate-after-", graphstore.KindGateRun, "gate", "row-4")
 		return add, edges, nil, "row-4", ""
@@ -365,11 +371,35 @@ func route(g graphstore.Graph, n graphstore.Node, f Facts) (add []graphstore.Nod
 			return nil, nil, []Wait{{Reason: WaitCheck, Mover: mover, Node: n.ID, Detail: "trunk check red"}}, "row-8", "trunk-check"
 		}
 		add, edges = command(n, "land-after-", graphstore.KindLandAttempt, "land", "row-8")
+		if _, early := cutOf(g, n); early {
+			add[0].Brief = EarlyLanding
+		}
 		return add, edges, nil, "row-8", "trunk-check"
 	case n.Kind == graphstore.KindGateRun && cause == "refused": // row 9
 		add, edges = resume(g, n, "row-9", n.Ending.Evidence)
 		return add, edges, nil, "row-9", ""
-	case n.Kind == graphstore.KindLandAttempt && cause == "landed": // row 10: complete
+	case n.Kind == graphstore.KindLandAttempt && cause == "landed": // rows 10 and 25
+		if _, early := cutOf(g, n); early {
+			if add, edges, ok := ownerQuestion(g, n, "row-25"); ok {
+				return add, edges, nil, "row-25", ""
+			}
+		}
+		return nil, nil, nil, "", ""
+	case n.Kind == graphstore.KindCut && cause == "cut": // row 23: gate the cut, no take-in, no judge
+		add, edges = command(n, "gate-after-", graphstore.KindGateRun, "gate", "row-23")
+		return add, edges, nil, "row-23", ""
+	case n.Kind == graphstore.KindCut && cause == "empty": // row 25: nothing to land
+		if add, edges, ok := ownerQuestion(g, n, "row-25"); ok {
+			return add, edges, nil, "row-25", ""
+		}
+		return nil, nil, nil, "", ""
+	case n.Kind == graphstore.KindCut && cause == "conflict": // row 24: as row 11, then a new cut
+		add, edges = resume(g, n, "row-24", n.Ending.Evidence)
+		return add, edges, nil, "row-24", ""
+	case n.Kind == graphstore.KindOwnerQuestion && cause == "answered": // row 13, the way back
+		if add, edges, ok := answeredOwnerQuestion(g, n); ok {
+			return add, edges, nil, "row-13", ""
+		}
 		return nil, nil, nil, "", ""
 	case cause == "conflict" && (n.Kind == graphstore.KindTakeIn || n.Kind == graphstore.KindLandAttempt): // row 11
 		add, edges = resume(g, n, "row-11", n.Ending.Evidence)
@@ -426,12 +456,10 @@ func objection(g graphstore.Graph, n graphstore.Node, f Facts) (add []graphstore
 		}
 		return []graphstore.Node{node}, edges, nil, "row-12", ""
 	case "owner":
-		for _, q := range f.QuestionsAnswered {
-			if q == n.Ending.Evidence {
-				return nil, nil, nil, "", "question"
-			}
-		}
-		return nil, nil, []Wait{{Reason: WaitOwner, Mover: "the owner's answer to " + n.Ending.Evidence, Node: n.ID, Detail: n.Ending.Evidence}}, "row-13", "question"
+		// Row 13: the owner is asked after the question's documents are cut and landed.
+		// The item is not in "Needs you" until its owner question node is ready.
+		add, edges := command(n, "cut-of-", graphstore.KindCut, "cut", "row-13")
+		return add, edges, nil, "row-13", "question"
 	case "tooling":
 		return nil, nil, []Wait{{Reason: WaitTooling, Mover: "the defect item for " + n.Ending.Evidence, Node: n.ID, Detail: n.Ending.Evidence}}, "row-15", ""
 	default:

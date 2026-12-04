@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/earlycut"
+	"github.com/mschulkind-oss/tillr-drain/internal/graphwire"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/docquestions"
 	"github.com/mschulkind-oss/tillr/store"
@@ -222,6 +223,7 @@ func (l *Loop) settleOwnerAnswers(ctx context.Context, sha string) error {
 		l.ownerAnswerBlobs[c.ConflictID] = blob
 		switch {
 		case answered:
+			l.recordOwnerAnswerGraph(ctx, c.ItemID, answerText, didMergeTakeIn, mergedConflict)
 			l.reportf("loop: %s owner answered %s at %s; conflict %s is answered\n", c.ItemID, c.QuestionRef, sha, c.ConflictID)
 		case removedHead != "":
 			l.reportf("loop: %s question %s was removed without a ruling at %s\n", c.ItemID, c.QuestionRef, sha)
@@ -230,6 +232,19 @@ func (l *Loop) settleOwnerAnswers(ctx context.Context, sha string) error {
 		}
 	}
 	return nil
+}
+
+// recordOwnerAnswerGraph projects an answer committed on the trunk onto the item graph:
+// the owner question ends `answered` with the answer text, and the take-in the answer
+// triggered ends clean or in conflict, which leaves the objector's resume (row 13).
+func (l *Loop) recordOwnerAnswerGraph(ctx context.Context, itemID, answer string, merged bool, conflicts []string) {
+	w := graphwire.Writer{Path: l.cfg.Store}
+	if w.OwnerQuestionAnswered(ctx, itemID, "", answer) != nil {
+		return
+	}
+	if merged || len(conflicts) > 0 {
+		_ = w.TakeInDone(ctx, itemID, "", strings.Join(conflicts, ", "))
+	}
 }
 
 func (l *Loop) ownerAnswerItemTarget(ctx context.Context, c item.Conflict) string {

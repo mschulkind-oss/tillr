@@ -5769,6 +5769,7 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 	}
 	if candidate.LandingKind == "early" {
 		l.cleanupCutWorktree(ctx, candidate.LaneID)
+		l.recordEarlyCutGraph(ctx, candidate.ItemID, candidate.RunID, "landed", "")
 	}
 	l.syncPostLanding(ctx, candidate, landed.TrunkAfter, result)
 	return "", true, nil

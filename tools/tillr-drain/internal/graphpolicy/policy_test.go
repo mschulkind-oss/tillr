@@ -57,7 +57,7 @@ func TestEvaluateRuleTable(t *testing.T) {
 		{"row9 gate refused -> resume", graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "submitted"}), ended("g", gs.KindGateRun, gs.Ending{Cause: "refused", Evidence: "out"})), Facts{}, "resume-of-g", gs.KindResume, "row-9", ""},
 		{"row11 land conflict -> resume", graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "submitted"}), ended("l", gs.KindLandAttempt, gs.Ending{Cause: "conflict", Evidence: "a.go"})), Facts{}, "resume-of-l", gs.KindResume, "row-11", ""},
 		{"row12 design objection -> design answer", graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "objection", NextActor: "design", Evidence: "d.md#x"})), Facts{}, "design-of-w", gs.KindDesignAnswer, "row-12", ""},
-		{"row13 owner objection waits", graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "objection", NextActor: "owner", Evidence: "d.md#OQ-1"})), Facts{}, "", "", "row-13", WaitOwner},
+		{"row13 owner objection -> cut", graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "objection", NextActor: "owner", Evidence: "d.md#OQ-1"})), Facts{}, "cut-of-w", gs.KindCut, "row-13", ""},
 		{"row14 item objection waits", graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "objection", NextActor: "item-b", Evidence: "e"})), Facts{}, "", "", "row-14", WaitItem},
 		{"row15 tooling objection waits", graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "objection", NextActor: "tooling", Evidence: "e"})), Facts{}, "", "", "row-15", WaitTooling},
 		{"row16 backend move", graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "backend-closed"})), Facts{NextBackend: map[string]string{"build": "other"}}, "move-of-w", gs.KindBackendMove, "row-16", ""},
@@ -147,7 +147,7 @@ func TestEveryEndingIsAnsweredWaitedOrFinal(t *testing.T) {
 }
 
 func TestEveryWaitReasonNamesAMover(t *testing.T) {
-	g := graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "objection", NextActor: "owner", Evidence: "q"}))
+	g := fogAfter(graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "cut", Evidence: "q"})), "w", "q1", gs.KindOwnerQuestion)
 	_, waits := Evaluate(g, Facts{})
 	if len(waits) != 1 || strings.TrimSpace(waits[0].Mover) == "" {
 		t.Fatalf("waits = %+v", waits)
