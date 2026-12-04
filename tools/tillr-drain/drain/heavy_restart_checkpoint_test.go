@@ -63,7 +63,7 @@ func TestHeavyReplacementKeepsProofAndReplayResults(t *testing.T) {
 			close(release)
 			h.l.heavyWG.Wait()
 			if hold == "replay" {
-				wantOld := []string{":" + tip, "unit:" + tip2}
+				wantOld := []string{":" + tip, "unit:" + base, "unit:" + tip, "unit:" + tip2}
 				if !reflect.DeepEqual(calls, wantOld) {
 					t.Fatalf("old image calls=%v want=%v", calls, wantOld)
 				}
@@ -92,7 +92,7 @@ func TestHeavyReplacementKeepsProofAndReplayResults(t *testing.T) {
 				}
 				return
 			}
-			wantOld := []string{":" + tip}
+			wantOld := []string{":" + tip, "unit:" + base, "unit:" + tip}
 			if !reflect.DeepEqual(calls, wantOld) {
 				t.Fatalf("old image calls=%v want=%v", calls, wantOld)
 			}

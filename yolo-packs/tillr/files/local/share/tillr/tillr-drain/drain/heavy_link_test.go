@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -113,7 +114,13 @@ func TestHeavyProofLinksMatchingOpenItemInsteadOfFilingFixer(t *testing.T) {
 		ctx := context.Background()
 		root, base := heavyRepo(t)
 		heavyGit(t, root, "update-ref", GreenRef, base)
-		tip := heavyCommit(t, root, "tip")
+		if err := os.MkdirAll(filepath.Join(root, "tools/tillr-drain/drain"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, filepath.Join(root, "tools/tillr-drain/drain/trigger.go"), "package drain\n")
+		runGit(t, root, "add", "tools/tillr-drain/drain/trigger.go")
+		runGit(t, root, "commit", "-qm", "tip")
+		tip := heavyGit(t, root, "rev-parse", TrunkRef)
 		s, err := store.InitFixture(ctx, filepath.Join(scratchUnderDurable(t), "store.db"))
 		if err != nil {
 			t.Fatal(err)
@@ -145,7 +152,7 @@ func TestHeavyProofLinksMatchingOpenItemInsteadOfFilingFixer(t *testing.T) {
 		l.heavyWG.Wait()
 
 		if fixers := readFixerItems(t, s); len(fixers) != 0 {
-			t.Fatalf("fixers=%v, want none", fixers)
+			t.Fatalf("fixers=%v, want none; log=%s", fixers, log.String())
 		}
 		links := readLinkedFailures(t, s)
 		if len(links) != 1 {
@@ -305,7 +312,13 @@ func TestHeavyProofLinksMatchingCheckAndFilesFixerForUnmatchedCheck(t *testing.T
 	ctx := context.Background()
 	root, base := heavyRepo(t)
 	heavyGit(t, root, "update-ref", GreenRef, base)
-	tip := heavyCommit(t, root, "tip")
+	if err := os.MkdirAll(filepath.Join(root, "tools/tillr-drain/drain"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(root, "tools/tillr-drain/drain/trigger.go"), "package drain\n")
+	runGit(t, root, "add", "tools/tillr-drain/drain/trigger.go")
+	runGit(t, root, "commit", "-qm", "tip")
+	tip := heavyGit(t, root, "rev-parse", TrunkRef)
 	s, err := store.InitFixture(ctx, filepath.Join(scratchUnderDurable(t), "store.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -483,17 +496,25 @@ func TestHeavyProofCoalescesTwoChecksWithSameFailingTestAndFailureLine(t *testin
 	l.heavyWG.Wait()
 
 	fixers := readFixerItems(t, s)
-	if len(fixers) != 1 || fixers[0] != TrunkFixerID(second) {
-		t.Fatalf("fixers=%v, want [%s]", fixers, TrunkFixerID(second))
+	wantFixers := []string{TrunkFixerID(first), TrunkFixerID(second)}
+	slices.Sort(wantFixers)
+	if !slices.Equal(fixers, wantFixers) {
+		t.Fatalf("fixers=%v, want %v", fixers, wantFixers)
 	}
-	var criteria string
-	if err := s.ReadTx(ctx, func(r *store.Reader) error {
-		return r.QueryRow(`SELECT text FROM item_criteria WHERE item_id = ? AND criterion_id = 'trunk-green'`, fixers[0]).Scan(&criteria)
-	}); err != nil {
-		t.Fatal(err)
+	readCriteria := func(id string) string {
+		var criteria string
+		if err := s.ReadTx(ctx, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT text FROM item_criteria WHERE item_id = ? AND criterion_id = 'trunk-green'`, id).Scan(&criteria)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return criteria
 	}
-	if !strings.Contains(criteria, checkAlpha) || !strings.Contains(criteria, checkBeta) {
-		t.Fatalf("fixer criteria=%q, want both %s and %s", criteria, checkAlpha, checkBeta)
+	if c := readCriteria(TrunkFixerID(first)); !strings.Contains(c, checkAlpha) {
+		t.Fatalf("first fixer criteria=%q, want %s", c, checkAlpha)
+	}
+	if c := readCriteria(TrunkFixerID(second)); !strings.Contains(c, checkBeta) {
+		t.Fatalf("second fixer criteria=%q, want %s", c, checkBeta)
 	}
 }
 

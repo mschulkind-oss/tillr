@@ -71,6 +71,8 @@ func TestFailedDesignerResumeHoldsInsteadOfReplacing(t *testing.T) {
 		StderrTail:   "Agent is already processing",
 		ArtifactRefs: []run.ArtifactRef{{Kind: "log", Ref: logFile}},
 	}
+	// A second failed resume (already carrying ReasonResumeFailed) holds rather than replacing again.
+	p.decision.Reason = ReasonResumeFailed
 	outcome := l.settle(context.Background(), p.decision, rec, "", base, "tick", l.cfg.Now(), &LoopResult{}, nil, nil, false)
 	if outcome.err != nil || outcome.stop != "" {
 		t.Fatalf("settle failed resume: %+v", outcome)

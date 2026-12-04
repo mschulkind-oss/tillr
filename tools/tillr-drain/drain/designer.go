@@ -242,7 +242,11 @@ func (l *Loop) replaceQuotaMissingConversation(ctx context.Context, old Decision
 	next.Attempt++
 	next.Reason = "resume-failed"
 	next.DesignerReason = "resume-failed"
-	next.DesignerSessionID = ""
+	session, err := sessionIDFor("")
+	if err != nil {
+		return laneOutcome{err: err}
+	}
+	next.DesignerSessionID = session
 	next.InfrastructureFrom = ""
 	req := *old.RunRequest
 	req.RunID = attemptRunID(old.ItemID, next.Attempt)
@@ -252,7 +256,7 @@ func (l *Loop) replaceQuotaMissingConversation(ctx context.Context, old Decision
 	stampDecisionRequest(next, &req)
 	next.RunRequest = &req
 	identifyDecision(&next)
-	spec := StageSpec{Policy: l.currentPolicy(), Continue: true, LaneID: next.LaneID, ItemID: next.ItemID, RunID: req.RunID, Backend: req.Backend, BaseSHA: l.laneBase(next.LaneID), WorkingDir: req.WorkingDir, TimeoutMS: req.TimeoutMS, Returned: old.Returned}
+	spec := StageSpec{Policy: l.currentPolicy(), Continue: true, LaneID: next.LaneID, ItemID: next.ItemID, RunID: req.RunID, Backend: req.Backend, BaseSHA: l.laneBase(next.LaneID), WorkingDir: req.WorkingDir, TimeoutMS: req.TimeoutMS, SessionID: session, Returned: old.Returned}
 	if err := l.stageLane(ctx, spec); err != nil {
 		return laneOutcome{err: err}
 	}
@@ -286,15 +290,73 @@ func (l *Loop) replaceQuotaMissingConversation(ctx context.Context, old Decision
 		if err = recordPassDecision(tx, next, l.cfg.Now().UTC()); err != nil {
 			return err
 		}
+		if item.IsCommentItem(next.ItemID) {
+			if _, err := tx.Exec("UPDATE comment_runs SET outcome='resume-failed' WHERE run_id=?", rec.RunID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec("INSERT INTO comment_runs(run_id,item_id,session_id,reason) VALUES(?,?,?,?) ON CONFLICT(run_id) DO NOTHING", req.RunID, next.ItemID, session, next.DesignerReason); err != nil {
+				return err
+			}
+		}
 		l.mu.Lock()
 		l.stageLaunch.MarkLaunched(req.RunID)
+		if l.examiningRuns == nil {
+			l.examiningRuns = map[string]bool{}
+		}
+		if l.examiningItems == nil {
+			l.examiningItems = map[string]int{}
+		}
+		l.examiningRuns[req.RunID] = true
+		l.examiningItems[next.ItemID]++
 		l.mu.Unlock()
+		if err := appendEffect(tx, examinationOwnerKind, req.RunID, owner, l.cfg.Now().UTC()); err != nil {
+			return err
+		}
 		return appendEffect(tx, dispatchStartedKind, req.RunID, &pendingWork{Decision: next, BaseSHA: spec.BaseSHA, Owner: owner, ParentRunID: rec.RunID, LoopID: l.sessionID, Staged: true}, l.cfg.Now().UTC())
 	})
 	s.Close()
 	if err != nil || *held {
+		l.mu.Lock()
+		delete(l.examiningRuns, req.RunID)
+		if n := l.examiningItems[next.ItemID]; n <= 1 {
+			delete(l.examiningItems, next.ItemID)
+		} else {
+			l.examiningItems[next.ItemID] = n - 1
+		}
+		l.mu.Unlock()
 		return laneOutcome{err: err}
 	}
+	releaseExam := func(markDone bool) {
+		defer func() {
+			l.mu.Lock()
+			delete(l.examiningRuns, req.RunID)
+			if n := l.examiningItems[next.ItemID]; n <= 1 {
+				delete(l.examiningItems, next.ItemID)
+			} else {
+				l.examiningItems[next.ItemID] = n - 1
+			}
+			l.mu.Unlock()
+		}()
+		rs, rerr := store.Open(context.WithoutCancel(ctx), l.cfg.Store, true)
+		if rerr != nil {
+			return
+		}
+		defer rs.Close()
+		_ = rs.WriteTx(context.WithoutCancel(ctx), func(tx *store.Tx) error {
+			at := l.cfg.Now().UTC()
+			if err := appendEffect(tx, examinationOwnerKind, req.RunID, (*LoopOwner)(nil), at); err != nil {
+				return err
+			}
+			if markDone {
+				return appendEffect(tx, examinationDoneKind, req.RunID, struct{}{}, at)
+			}
+			return nil
+		})
+	}
+	settled := false
+	defer func() {
+		releaseExam(settled)
+	}()
 	before, err := l.snapshot(ctx, []string{l.lanePath(next.LaneID)}, watched)
 	if err != nil {
 		return laneOutcome{err: err}
@@ -310,5 +372,9 @@ func (l *Loop) replaceQuotaMissingConversation(ctx context.Context, old Decision
 	if err != nil || stop != "" {
 		return laneOutcome{stop: stop, err: err}
 	}
-	return l.settle(ctx, next, replacement, log, mainSHA, tick, at, result, timing, watched, deferJudge)
+	out := l.settle(ctx, next, replacement, log, mainSHA, tick, at, result, timing, watched, false)
+	if out.err == nil && out.unsettledReason == "" {
+		settled = true
+	}
+	return out
 }

@@ -154,27 +154,16 @@ func TestFailedDesignerResumeStartsNewSessionOnce(t *testing.T) {
 	adapterDir := t.TempDir()
 	writeForkFile(t, filepath.Join(adapterDir, "pause-kind"), "in-place\n")
 	l.cfg.Policy.Backends["fixture"] = Backend{Adapter: filepath.Join(adapterDir, "run"), Model: "fixture-model"}
-	l.cfg.QuestionsCmd = []string{"sh", "-c", `printf '%s\n' '{"index":{"documents":[{"path":"docs/design/example.md","stage":"DESIGN","questions":[]}]}}'`}
-	steps.replacementTerminal = make(chan struct{})
-	release := make(chan struct{})
-	steps.replacementReturn = release
-	type answer struct {
-		result LoopResult
-		err    error
-	}
-	finished := make(chan answer, 1)
-	go func() { r, e := l.Run(ctx); finished <- answer{r, e} }()
-	close(release)
-	out := <-finished
-	result, err := out.result, out.err
+	l.cfg.QuestionsCmd = []string{"sh", "-c", `printf '%s\n' '{"index":{"documents":[]}}'`}
+	result, err := l.Run(ctx)
 	if err != nil {
 		t.Fatalf("%+v %v", result, err)
 	}
-	if result.Stop != StopQueueDrained || result.Dispatched != 1 || steps.gates != 1 {
-		t.Fatalf("expected one failed resume held without redispatch: %+v gates %d", result, steps.gates)
+	if len(steps.sessions) != 3 || steps.sessions[1] != steps.sessions[0] || steps.sessions[2] == steps.sessions[0] {
+		t.Fatalf("sessions %v", steps.sessions)
 	}
-	if !strings.Contains(result.Detail, id+" ("+ReasonResumeFailed+")") {
-		t.Fatalf("expected resume-failed hold in detail: %s", result.Detail)
+	if result.Stop != StopQueueDrained || result.Dispatched != 2 || result.Landed != 1 || steps.gates != 2 {
+		t.Fatalf("dispatch count %+v gates %d", result, steps.gates)
 	}
 	st, err := store.OpenRead(ctx, f.storePath)
 	if err != nil {
@@ -189,7 +178,11 @@ func TestFailedDesignerResumeStartsNewSessionOnce(t *testing.T) {
 		if failed != 1 {
 			t.Fatalf("resume failures %d", failed)
 		}
-		return nil
+		d, e := readDesigner(r, "docs/design/example.md")
+		if e == nil && d.SessionID != steps.sessions[2] {
+			t.Fatalf("replacement row %+v", d)
+		}
+		return e
 	})
 	if err != nil {
 		t.Fatal(err)

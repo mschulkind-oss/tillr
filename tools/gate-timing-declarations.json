@@ -71,27 +71,6 @@
       "repair": "move the go build into TestMain or a shared sync.Once helper"
     },
     {
-      "file": "tools/tillr-drain/drain/heavy_progress_event_test.go",
-      "snippet": "time.Sleep(80 * time.Millisecond)",
-      "kind": "backlog",
-      "reason": "pre-existing polling sleep in heavy_progress_event_test.go touched only to add t.Parallel()",
-      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
-    },
-    {
-      "file": "tools/tillr-drain/drain/heavy_progress_event_test.go",
-      "snippet": "time.Sleep(60 * time.Millisecond)",
-      "kind": "backlog",
-      "reason": "pre-existing polling sleep in heavy_progress_event_test.go touched only to add t.Parallel()",
-      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
-    },
-    {
-      "file": "tools/tillr-drain/drain/heavy_progress_event_test.go",
-      "snippet": "time.Sleep(100 * time.Millisecond)",
-      "kind": "backlog",
-      "reason": "pre-existing polling sleep in heavy_progress_event_test.go touched only to add t.Parallel()",
-      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
-    },
-    {
       "file": "tools/tillr-drain/drain/stopped_by_operator_test.go",
       "snippet": "time.Sleep(20 * time.Millisecond)",
       "kind": "backlog",

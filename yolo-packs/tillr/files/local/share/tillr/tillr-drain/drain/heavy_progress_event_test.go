@@ -188,6 +188,9 @@ func TestHeavyProgressEventsEmitStartedProgressAndEnded(t *testing.T) {
 	wantRed := []HeavyProgressFact{
 		{TipSHA: tipRed, Phase: "started"},
 		{TipSHA: tipRed, Phase: "progress", CheckID: "unit", Outcome: "fail"},
+		{TipSHA: tipRed, Phase: "progress", CheckID: "unit", Outcome: "pass"},
+		{TipSHA: tipRed, Phase: "progress", CheckID: "unit", Outcome: "fail"},
+		{TipSHA: tipRed, Phase: "progress", CheckID: "unit", Outcome: "fail"},
 		{TipSHA: tipRed, Phase: "ended", Outcome: "red", FailingChecks: "unit"},
 	}
 	if len(redEvents) != len(wantRed) {

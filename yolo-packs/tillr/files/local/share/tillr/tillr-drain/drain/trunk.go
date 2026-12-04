@@ -1056,10 +1056,12 @@ func (l *Loop) settleTrunkAlreadyRed(ctx context.Context, candidate *Candidate, 
 			if held {
 				return "", true, nil
 			}
-			if quarantined, qerr := l.tryPreGateFlakeQuarantine(ctx, candidate, gate); qerr != nil {
-				return "", false, qerr
-			} else if quarantined {
-				return GatePassedInherited, false, nil
+			if !strings.HasPrefix(reading.Evidence, "the fixer names ") {
+				if quarantined, qerr := l.tryPreGateFlakeQuarantine(ctx, candidate, gate); qerr != nil {
+					return "", false, qerr
+				} else if quarantined {
+					return GatePassedInherited, false, nil
+				}
 			}
 		}
 		if reading.ReplayUnjudged != "" {
@@ -1765,8 +1767,10 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 			if IsTrunkFixer(id) && greenSHA != "" && fixerSupersededByGreenCommit(ctx, l.cfg.Root, greenSHA, id) {
 				continue
 			}
-			if id == fixerID || fixerTextOverlapsChecks(text, scopeChecks, l.cfg.Root) {
+			if (id == fixerID && len(scopeChecks) == 0) || fixerTextOverlapsChecks(text, scopeChecks, l.cfg.Root) {
 				matches = append(matches, openFixerMatch{id: id, state: state, fence: paths, text: text})
+			} else if id == fixerID && id == waitingCandidate {
+				selfFallback = &openFixerMatch{id: id, state: state, fence: paths, text: text}
 			}
 		}
 		readErr := rows.Err()

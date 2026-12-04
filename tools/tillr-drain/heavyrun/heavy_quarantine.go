@@ -132,14 +132,16 @@ func (r HeavyRunner) settleHeavyRedChecks(ctx context.Context, run *HeavyRun) er
 
 	// 1. Find culprit landing commit via FirstRed bisection when base != tip.
 	culpritByCheck := make(map[string]string, len(failingIndices))
+	attributed := make(map[string]bool, len(failingIndices))
 	for _, idx := range failingIndices {
 		c := &run.Checks[idx]
 		if c.FirstRedLanding != "" {
 			culpritByCheck[c.CheckID] = c.FirstRedLanding
+			attributed[c.FirstRedLanding] = true
 			continue
 		}
 		culprit := ""
-		if run.BaseSHA != "" && run.BaseSHA != run.TipSHA {
+		if run.BaseSHA != "" && run.BaseSHA != run.TipSHA && c.CheckID != "" {
 			red, fault, reason, err := r.FindFirstRed(ctx, *run, *c)
 			if err != nil {
 				return err
@@ -147,6 +149,7 @@ func (r HeavyRunner) settleHeavyRedChecks(ctx context.Context, run *HeavyRun) er
 			if !fault && red != "" {
 				culprit = red
 				c.FirstRedLanding = red
+				attributed[red] = true
 			} else if reason != "" && c.Detail == "" {
 				c.Detail = reason
 			}
@@ -305,7 +308,7 @@ func (r HeavyRunner) settleHeavyRedChecks(ctx context.Context, run *HeavyRun) er
 	unRevertedByLanding := map[string][]HeavyCheck{}
 	for _, culprit := range order {
 		checks := byLanding[culprit]
-		if r.Revert != nil && culprit != "" {
+		if r.Revert != nil && culprit != "" && attributed[culprit] {
 			replay := func(rctx context.Context, sha, id string) (bool, error) {
 				return r.Replay(rctx, sha, id, "revert-check")
 			}

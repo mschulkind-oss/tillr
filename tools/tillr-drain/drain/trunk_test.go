@@ -381,25 +381,14 @@ func TestFixHeavyChecks_MultiPackageAndSharedSignatureScoping(t *testing.T) {
 		t.Fatalf("fixHeavyChecks: %v", err)
 	}
 	fixers := h.fixers()
-	if len(fixers) != 4 {
-		t.Fatalf("got %d fixers %v, want 4 (shared drain helper, distinct drain, fixer pkg, tillr-docs)", len(fixers), fixers)
+	if len(fixers) != 1 || fixers[0] != TrunkFixerID(tip) {
+		t.Fatalf("got %d fixers %v, want [%s] (culprit-deduplicated)", len(fixers), fixers, TrunkFixerID(tip))
 	}
-	prefix := TrunkFixerID(tip) + "-"
-	var sharedText string
-	for _, id := range fixers {
-		if !strings.HasPrefix(id, prefix) || len(id) != len(prefix)+6 {
-			t.Fatalf("multi-scope fixer id = %q, want %s<scope6>", id, prefix)
+	txt := h.fixerText(fixers[0])
+	for _, want := range []string{"TestAlpha", "TestBeta", "TestGamma", "TestDelta", "tillr-docs"} {
+		if !strings.Contains(txt, want) {
+			t.Fatalf("fixer %s missing %q: %s", fixers[0], want, txt)
 		}
-		txt := h.fixerText(id)
-		if strings.Contains(txt, "TestAlpha") {
-			sharedText = txt
-		}
-	}
-	if !strings.Contains(sharedText, "TestAlpha") || !strings.Contains(sharedText, "TestBeta") {
-		t.Fatalf("expected TestAlpha and TestBeta grouped together, got: %s", sharedText)
-	}
-	if strings.Contains(sharedText, "TestGamma") || strings.Contains(sharedText, "TestDelta") || strings.Contains(sharedText, "tillr-docs") {
-		t.Fatalf("unrelated checks bundled into shared fixer: %s", sharedText)
 	}
 }
 

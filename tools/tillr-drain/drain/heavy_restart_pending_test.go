@@ -49,6 +49,7 @@ func (s *fixerLandingHeavySteps) JudgeHeavy(ctx context.Context, dir, only strin
 func TestHeavyProofWaitsForPendingRestartWhileCandidateGatesRun(t *testing.T) {
 	t.Parallel()
 	h := newRestartHarness(t, []byte("next build"), func(context.Context, string) error { return nil }, "fixer-main-deadbeef")
+	h.l.cfg.Policy.Seats = map[string]string{"build": "fixture"}
 	h.l.gatePolicy.LandingStrategy = "after-merge"
 	h.l.gatePolicy.LaneBase = "green"
 
