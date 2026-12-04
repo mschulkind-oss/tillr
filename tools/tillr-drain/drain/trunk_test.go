@@ -279,6 +279,26 @@ func TestBlockedSupersededFixerAutoResolvesAndAllowsNewFixer(t *testing.T) {
 	}
 }
 
+// A generated fixer-main-* item is filed express, so a red trunk check never waits on
+// the ordinary lane pool behind lower-priority roadmap work.
+func TestFiledTrunkFixerIsExpress(t *testing.T) {
+	ctx := context.Background()
+	f, l, _, _ := fixerRoutingFixture(t)
+	runGit(t, f.root, "commit", "--allow-empty", "-qm", "another red tip")
+	red := runGit(t, f.root, "rev-parse", TrunkRef)
+	id, err := l.fileTrunkFixer(ctx, red, []string{"go-tool/unit"}, GateOutcome{SuspectPaths: []string{"base.txt"}})
+	if err != nil {
+		t.Fatalf("fileTrunkFixer: %v", err)
+	}
+	var express bool
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return tx.QueryRow(`SELECT express FROM items WHERE item_id=?`, id).Scan(&express)
+	})
+	if !express {
+		t.Fatalf("%s filed with express=false, want true", id)
+	}
+}
+
 // An open fixer-main-* must not globally freeze unrelated ordinary items: when a fixer
 // is open (queued or running), ordinary items continue dispatching onto available lanes,
 // and the fixer still dispatches with priority.

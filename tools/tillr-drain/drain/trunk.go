@@ -1979,6 +1979,7 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 			"state":         StateInQueue,
 			"blocked_by":    []string{},
 			"rank":          TrunkFixerRank,
+			"express":       true,
 			"allowed_paths": fence,
 			"seat":          TrunkFixerSeat,
 			"criteria": []map[string]string{{
