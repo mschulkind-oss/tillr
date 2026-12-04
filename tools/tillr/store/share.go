@@ -156,7 +156,10 @@ func (e *sharedEntry) lease() *Store {
 		s.lock, _ = openOwnerLock(s.path)
 	}
 	if s.writable {
-		s.stampDB = leaseStamp(context.Background(), &s)
+		if e.proto.stampDB == nil {
+			e.proto.stampDB = leaseStamp(context.Background(), &e.proto)
+		}
+		s.stampDB = e.proto.stampDB
 	}
 	return &s
 }
@@ -289,9 +292,6 @@ func (e *sharedEntry) releaseLease(s *Store) error {
 	}
 	var trace *sqliteTraceSpan
 	var err error
-	if s.writable && s.stampDB != nil {
-		defer s.stampDB.Close()
-	}
 	if s.writable {
 		trace = startSQLiteTrace(s.path, "close")
 		err = s.checkpointIfDue(context.Background(), trace)
@@ -308,6 +308,10 @@ func (e *sharedEntry) releaseLease(s *Store) error {
 		return err
 	}
 	if s.writable {
+		if e.proto.stampDB != nil {
+			err = errors.Join(err, e.proto.stampDB.Close())
+			e.proto.stampDB = nil
+		}
 		err = errors.Join(err, s.release(trace))
 		trace.finish(err)
 	} else {

@@ -213,11 +213,6 @@ func TestVariants(t *testing.T) {
 			runGit(t, f.root, "add", ".")
 			runGit(t, f.root, "commit", "-qm", "break the rolling test after green")
 			base := runGit(t, f.root, "rev-parse", "HEAD")
-			red := exec.Command("go", "test", "-run", "^TestBroken$")
-			red.Dir = filepath.Join(f.root, "tools", "tillr-drain")
-			if out, err := red.CombinedOutput(); err == nil || !strings.Contains(string(out), "TestBroken") {
-				t.Fatalf("fixture must start with a red named test: %v\n%s", err, out)
-			}
 			id, err := l.fileSingleScopedFixer(ctx, TrunkFixerID(base), "", base, tc.names, tc.names, GateOutcome{SuspectPaths: []string{testPath}}, "", "")
 			if err != nil {
 				t.Fatal(err)

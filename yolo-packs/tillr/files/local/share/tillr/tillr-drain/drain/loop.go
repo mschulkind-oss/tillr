@@ -1006,6 +1006,9 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	if release, leaseErr := store.Lease(ctx, l.cfg.Store); leaseErr == nil {
 		defer release()
 	}
+	if rs, rerr := store.OpenRead(ctx, l.cfg.Store); rerr == nil {
+		defer rs.Close()
+	}
 	l.mu.Lock()
 	l.loopCtx = ctx
 	l.mu.Unlock()

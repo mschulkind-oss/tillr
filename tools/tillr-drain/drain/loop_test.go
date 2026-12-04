@@ -415,7 +415,9 @@ func fixtureAt(t *testing.T, path string, records ...string) {
 		s   *store.Store
 		err error
 	)
-	if _, statErr := os.Stat(path); os.IsNotExist(statErr) {
+	_, statErr := os.Stat(path)
+	created := os.IsNotExist(statErr)
+	if created {
 		cloneFixtureStoreTemplate(t, path)
 		if len(records) == 0 {
 			return
@@ -427,7 +429,11 @@ func fixtureAt(t *testing.T, path string, records ...string) {
 	if err != nil {
 		t.Fatalf("creating the fixture store failed: %v", err)
 	}
-	defer s.Close()
+	if created {
+		t.Cleanup(func() { _ = s.Close() })
+	} else {
+		defer s.Close()
+	}
 	if len(records) == 0 {
 		return
 	}

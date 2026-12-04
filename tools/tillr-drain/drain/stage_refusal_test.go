@@ -678,7 +678,10 @@ func newRefusalLoopFixtureWithLanes(t *testing.T, laneCount int, ids ...string) 
 		if err != nil {
 			t.Fatalf("opening the fixture store failed: %v", err)
 		}
-		defer s.Close()
+		t.Cleanup(func() { _ = s.Close() })
+		if rs, rerr := store.OpenRead(context.Background(), f.storePath); rerr == nil {
+			t.Cleanup(func() { _ = rs.Close() })
+		}
 		for _, id := range ids {
 			seedRefusalItem(t, s, id)
 		}

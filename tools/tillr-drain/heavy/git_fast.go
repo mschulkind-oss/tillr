@@ -6,8 +6,10 @@ import (
 	"compress/zlib"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -352,13 +354,25 @@ func forEachRefFast(dir string, rest []string) (string, bool) {
 		}
 		return sha + "\n", true
 	}
-	// Case 2: empty prefix checks (for-each-ref [--merged=...] [--count=1] --format=... <refs/...>...)
+	// Case 2: empty prefix checks or loose-only refs/tillr walks.
 	var prefixes []string
+	var format string
+	hasMerged := false
+	count1 := false
 	for _, a := range rest {
-		if strings.HasPrefix(a, "--format=") || strings.HasPrefix(a, "--merged=") || a == "--count=1" {
+		if strings.HasPrefix(a, "--format=") {
+			format = strings.TrimPrefix(a, "--format=")
 			continue
 		}
-		if strings.HasPrefix(a, "-") || !strings.HasPrefix(a, "refs/") {
+		if strings.HasPrefix(a, "--merged=") {
+			hasMerged = true
+			continue
+		}
+		if a == "--count=1" {
+			count1 = true
+			continue
+		}
+		if strings.HasPrefix(a, "-") || !strings.HasPrefix(a, "refs/") || strings.ContainsAny(a, "*?[") {
 			return "", false
 		}
 		prefixes = append(prefixes, a)
@@ -370,6 +384,7 @@ func forEachRefFast(dir string, rest []string) (string, bool) {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", false
 	}
+	allEmpty := true
 	for _, p := range prefixes {
 		clean := strings.TrimSuffix(p, "/")
 		if len(packed) > 0 && bytes.Contains(packed, []byte(clean)) {
@@ -377,11 +392,76 @@ func forEachRefFast(dir string, rest []string) (string, bool) {
 		}
 		entries, rerr := os.ReadDir(filepath.Join(commonDir, filepath.FromSlash(clean)))
 		if rerr == nil && len(entries) > 0 {
-			return "", false
-		}
-		if rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+			allEmpty = false
+		} else if rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
 			return "", false
 		}
 	}
-	return "", true
+	if allEmpty {
+		return "", true
+	}
+	if hasMerged || (format != "%(refname) %(objectname)" && !(count1 && format == "%(refname)")) {
+		return "", false
+	}
+	type refEntry struct {
+		name string
+		sha  string
+	}
+	seen := map[string]bool{}
+	var refs []refEntry
+	for _, p := range prefixes {
+		clean := strings.TrimSuffix(p, "/")
+		base := filepath.Join(commonDir, filepath.FromSlash(clean))
+		if _, serr := os.Stat(base); errors.Is(serr, os.ErrNotExist) {
+			continue
+		}
+		werr := filepath.WalkDir(base, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				return nil
+			}
+			if d.Type()&fs.ModeSymlink != 0 || strings.HasSuffix(d.Name(), ".lock") {
+				return fs.ErrInvalid
+			}
+			raw, rerr := os.ReadFile(path)
+			if rerr != nil {
+				return rerr
+			}
+			sha := strings.TrimSpace(string(raw))
+			if !isHexSHA(sha) {
+				return fs.ErrInvalid
+			}
+			rel, rerr := filepath.Rel(commonDir, path)
+			if rerr != nil {
+				return rerr
+			}
+			name := filepath.ToSlash(rel)
+			if !seen[name] {
+				seen[name] = true
+				refs = append(refs, refEntry{name: name, sha: sha})
+			}
+			return nil
+		})
+		if werr != nil {
+			return "", false
+		}
+	}
+	sort.Slice(refs, func(i, j int) bool { return refs[i].name < refs[j].name })
+	if count1 && len(refs) > 1 {
+		refs = refs[:1]
+	}
+	var out strings.Builder
+	for _, r := range refs {
+		if format == "%(refname)" {
+			out.WriteString(r.name)
+		} else {
+			out.WriteString(r.name)
+			out.WriteByte(' ')
+			out.WriteString(r.sha)
+		}
+		out.WriteByte('\n')
+	}
+	return out.String(), true
 }
