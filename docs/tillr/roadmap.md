@@ -473,9 +473,10 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
 41. [An oversized item lands in parts](../design/tillr-item-split.md): the accepted parts of a
     change land without the part objected to.
 
-43. [Criterion repair](../design/criterion-repair.md) (built): a criterion that was wrong when
-    written is superseded with a reason by the design seat (`154bb082`, `c9d4e323`, `50999f3c`,
-    `d55be1cf`), instead of closing its item.
+43. [Criterion repair](../reference/criterion-repair.md): built on `main` across all four
+    slices (`154bb082`, `c9d4e323`, `50999f3c`, `d55be1cf`) and graduated to `CURRENT`; a
+    frozen criterion that was wrong when written or later stale is superseded with a reason by
+    the design seat instead of closing its item.
 
 44. [A design with no open questions moves straight to planning](../reference/tillr-design-to-planning-transition.md):
     built on `main` across all six slices (`s1`–`s6`) and graduated to `CURRENT`, including

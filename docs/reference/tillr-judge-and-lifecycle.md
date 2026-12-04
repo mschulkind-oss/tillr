@@ -68,7 +68,7 @@ vantage:
 
 **Start at [Section 4](#4-a-failed-attempt-is-never-a-verdict-and-never-a-count)**, which specifies what each ending of a run does.
 
-**Reads with:** [tillr-item-graphs.md](./tillr-item-graphs.md) (the graph and evaluator contract this judges inside), [the item-states reference](./tillr-item-states.md) (the seven displayed states), [the graph design](../design/tillr-graph-is-the-path.md#33-endings) (the closed set of next actors an objection may name), [criterion-repair.md](../design/criterion-repair.md) (repairing a criterion a verdict has frozen), [tillr-failure-diagnosis.md](../design/tillr-failure-diagnosis.md) (unbuilt failure fingerprinting and diagnosis tickets sequenced after landing velocity), and [tillr-autoqa.md](../design/tillr-autoqa.md) (the external client of [Section 5](#5-core-boundary-for-external-autoqa-d-jl7)).
+**Reads with:** [tillr-item-graphs.md](./tillr-item-graphs.md) (the graph and evaluator contract this judges inside), [the item-states reference](./tillr-item-states.md) (the seven displayed states), [the graph design](../design/tillr-graph-is-the-path.md#33-endings) (the closed set of next actors an objection may name), [criterion-repair.md](./criterion-repair.md) (repairing a criterion a verdict has frozen), [tillr-failure-diagnosis.md](../design/tillr-failure-diagnosis.md) (unbuilt failure fingerprinting and diagnosis tickets sequenced after landing velocity), and [tillr-autoqa.md](../design/tillr-autoqa.md) (the external client of [Section 5](#5-core-boundary-for-external-autoqa-d-jl7)).
 
 **Terms.** [The vocabulary](../design/tillr-vocabulary.md) defines item, criterion, fence, gate, candidate, judge, seat, backend, objection, and mover. This document also uses:
 
@@ -134,7 +134,7 @@ Exactly one of three routes judges an item:
 
 **A mechanical actor cannot retire an `owner-only` or `direction` criterion.** Three rules hold that:
 
-1. **The class is stored on the criterion.** It defaults to `verification-only` and is declared in the item's block with the attribute `claims`. It may harden toward `owner-only` and is never weakened by `tillr item apply` (`checkClaimMove` in [`tools/tillr-item/item/claim.go`](../../tools/tillr-item/item/claim.go); see also [criterion-repair.md](../design/criterion-repair.md)).
+1. **The class is stored on the criterion.** It defaults to `verification-only` and is declared in the item's block with the attribute `claims`. It may harden toward `owner-only` and is never weakened by `tillr item apply` (`checkClaimMove` in [`tools/tillr-item/item/claim.go`](../../tools/tillr-item/item/claim.go); see also [criterion-repair.md](./criterion-repair.md)).
 2. **The store checks the actor against the class.** A verdict claiming a different class than the stored one is refused (`claim-class-mismatch`); an actor without authority is refused (`claim-class-actor`):
 
    | Stored class | `mechanical` | `agent` | `human` |
@@ -186,7 +186,7 @@ A receipt is current only if it follows the item's latest return from `landed` t
 
 A criterion's text freezes once a verdict is recorded against it, so that nobody lowers a bar a judge has graded. An attempt that did not land is not a grading: it writes no verdict and leaves the text editable.
 
-Two endings do write a verdict: `done`, recorded only after the landing, and `defective`, a judge's finding that the criterion's premise is false, which closes the item with the judge's reason. [Criterion repair](../design/criterion-repair.md) covers its frozen text.
+Two endings do write a verdict: `done`, recorded only after the landing, and `defective`, a judge's finding that the criterion's premise is false, which closes the item with the judge's reason. [Criterion repair](./criterion-repair.md) covers its frozen text.
 
 ### 4.2 Sending a Failed Item Again Under Its Own Id (`D-JL6`, `D-JL8`)
 
