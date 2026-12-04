@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr/event"
@@ -63,6 +64,13 @@ func TestWorkerRunStuckEventsObservation(t *testing.T) {
 		`{"type":"tool_execution_end","toolCallId":"c1a","toolName":"land","isError":true,"result":{"content":[{"type":"text","text":"ANSWER: refused\nStage: judge\nc2: detail"}]}}`,
 		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_0","name":"mcp__tillr__land","input":{}}]}}`,
 		`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_0","is_error":true,"content":"ANSWER: conflict\npaths"}]}}`,
+		// A pre-call hook refusal (here: the branch lacks the staged base) is an instruction the
+		// worker can act on, like a gate answer, so it is not a failed call.
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_h","name":"mcp__tillr__land","input":{}}]}}`,
+		`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_h","is_error":true,"content":"PreToolUse:mcp__tillr__land hook error: This branch does not contain the staged base abc, which moved ahead of where the branch started."}]}}`,
+		// A hook that itself failed is a fault and still counts.
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_f","name":"mcp__tillr__land","input":{}}]}}`,
+		`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_f","is_error":true,"content":"PreToolUse:mcp__tillr__land hook error: landing: the adapter's hook failed, and this call is blocked: boom"}]}}`,
 		// Pi/native failed land call with multiline error.
 		`{"type":"tool_execution_end","toolCallId":"c1","toolName":"land","isError":true,"result":{"content":[{"type":"text","text":"land refused: dirty tree\nsecond line detail"}]}}`,
 		// Claude tool_use + failed tool_result for obstacle.
@@ -170,13 +178,16 @@ func TestWorkerRunStuckEventsObservation(t *testing.T) {
 		}
 	}
 
-	if len(failures) != 2 {
-		t.Fatalf("recorded %d ending failures, want 2: %+v", len(failures), failures)
+	if len(failures) != 3 {
+		t.Fatalf("recorded %d ending failures, want 3: %+v", len(failures), failures)
 	}
-	if failures[0].Tool != "land" || failures[0].Error != "land refused: dirty tree" || failures[0].Count != 1 || failures[0].ItemTitle != "Fix stuck run alert" {
-		t.Fatalf("failures[0] = %+v", failures[0])
+	if failures[0].Tool != "land" || !strings.Contains(failures[0].Error, "the adapter's hook failed") || failures[0].Count != 1 {
+		t.Fatalf("failures[0] = %+v, want the hook fault only, not the hook refusal", failures[0])
 	}
-	if failures[1].Tool != "obstacle" || failures[1].Error != "obstacle missing fields" || failures[1].Count != 2 {
+	if failures[1].Tool != "land" || failures[1].Error != "land refused: dirty tree" || failures[1].Count != 2 || failures[1].ItemTitle != "Fix stuck run alert" {
 		t.Fatalf("failures[1] = %+v", failures[1])
+	}
+	if failures[2].Tool != "obstacle" || failures[2].Error != "obstacle missing fields" || failures[2].Count != 3 {
+		t.Fatalf("failures[2] = %+v", failures[2])
 	}
 }

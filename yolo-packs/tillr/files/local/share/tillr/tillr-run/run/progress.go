@@ -732,10 +732,19 @@ func normalizeEndingToolName(name string) string {
 }
 
 // isGateAnswer reports whether a land or obstacle result is one of the loop's answers
-// (refused, conflict, reverted, design-answer). The call settled and the worker can act
+// (refused, conflict, reverted, design-answer) or a pre-call hook refusal. The call settled and the worker can act
 // on it, so it is not a failed call even where the harness marks the result as an error.
 func isGateAnswer(text string) bool {
-	return strings.HasPrefix(firstNonEmptyLine(text), "ANSWER:")
+	first := firstNonEmptyLine(text)
+	return strings.HasPrefix(first, "ANSWER:") || isHookRefusal(first)
+}
+
+// isHookRefusal reports whether a result is the pre-call landing hook refusing the call with
+// an instruction (for example, merge the staged base) that the worker can act on. A hook that
+// itself failed says "the adapter's hook failed" and stays a failed call.
+func isHookRefusal(first string) bool {
+	return strings.HasPrefix(first, "PreToolUse:") && strings.Contains(first, " hook error: ") &&
+		!strings.Contains(first, "the adapter's hook failed")
 }
 
 func firstNonEmptyLine(text string) string {
