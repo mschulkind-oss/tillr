@@ -343,8 +343,24 @@ if [ -z "${TILLR_RUN_EXEC_ID:-}" ] && [ -n "$wall" ] && [ "$wall" -gt 0 ]; then
     set -- "${TILLR_RUN_BIN:-tillr-run}" wall "$wall" -- "$@"
 fi
 
+# A resumed session whose transcript ends in a deferred call to a tool this run does not
+# serve (an `mcp__tillr__*` call from an earlier call-suspends run, resumed by a run staged
+# without the MCP server) exits 1 with "isn't available, so its deferred call didn't run"
+# and has run nothing. That ending is the same on every retry, so the drain held the item
+# as an identical infrastructure repeat. The harness names the way out: resume with a prompt
+# and CLAUDE_CODE_DROP_UNAVAILABLE_DEFERRED_TOOL=1, which drops the call and continues.
 if [ -z "$landing_answer_retry" ]; then
-    exec "$@" <"$prompt" 2>"$err"
+    if [ "${TILLR_SESSION_MODE:-new}" != resume ] || [ "$prompt" = /dev/null ]; then
+        exec "$@" <"$prompt" 2>"$err"
+    fi
+    status=0
+    "$@" <"$prompt" 2>"$err" || status=$?
+    if [ "$status" -ne 0 ] && grep -q "isn't available, so its deferred call didn't run" "$err"; then
+        CLAUDE_CODE_DROP_UNAVAILABLE_DEFERRED_TOOL=1
+        export CLAUDE_CODE_DROP_UNAVAILABLE_DEFERRED_TOOL
+        exec "$@" <"$prompt" 2>"$err"
+    fi
+    exit "$status"
 fi
 
 # A promptless replay the harness refuses ("No deferred tool marker found") has run nothing:

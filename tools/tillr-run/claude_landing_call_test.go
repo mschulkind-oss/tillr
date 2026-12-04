@@ -1,6 +1,7 @@
 package main_test
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -257,5 +258,32 @@ func TestClaudeCallSuspendsMergesSettingsUnsetsDisableAndHandlesResolvedAndMissi
 		if !strings.Contains(string(reportOut), want) {
 			t.Fatalf("deferred report lacks %q:\n%s", want, reportOut)
 		}
+	}
+}
+
+func TestClaudeResumeDropsAnUnavailableDeferredToolAndContinues(t *testing.T) {
+	adapter, dir, worktree, durable, bin := stageClaudeLane(t)
+	stub := "#!/bin/sh\ncat > \"$STUB_CALL\"\n" +
+		"if [ -z \"$CLAUDE_CODE_DROP_UNAVAILABLE_DEFERRED_TOOL\" ]; then echo \"mcp__tillr__obstacle isn't available, so its deferred call didn't run.\" >&2; exit 1; fi\n" +
+		"cp \"$STUB_CALL\" \"$STUB_INPUT\"\n"
+	writeExecutable(t, filepath.Join(bin, "claude"), stub)
+	input := filepath.Join(dir, "input")
+	runClaudeAdapter(t, adapter, worktree, durable, bin, "resume", "STUB_INPUT="+input, "STUB_CALL="+filepath.Join(dir, "call"))
+	if strings.TrimSpace(readFile(t, input)) == "" {
+		t.Fatalf("the retry ran with an empty prompt")
+	}
+}
+
+func TestClaudeResumeKeepsOtherFailuresAsTheyAre(t *testing.T) {
+	adapter, dir, worktree, durable, bin := stageClaudeLane(t)
+	writeExecutable(t, filepath.Join(bin, "claude"), "#!/bin/sh\ncat >/dev/null\necho 'boom' >&2\nexit 3\n")
+	cmd := exec.Command(adapter, "--backend", "claude", "--model", "fixture-model", "--effort", "medium")
+	cmd.Dir = worktree
+	cmd.Env = append(os.Environ(), "PATH="+withTillrRunPath(bin), "YOLO_DURABLE_DIR="+durable,
+		"TILLR_SESSION_MODE=resume", "TILLR_RESUME_PROMPT_FILE=", "TILLR_READ_ONLY_GROUP=", "TILLR_PAUSE_REQUEST=")
+	err := cmd.Run()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 3 {
+		t.Fatalf("err = %v, want exit 3 (dir %s)", err, dir)
 	}
 }
