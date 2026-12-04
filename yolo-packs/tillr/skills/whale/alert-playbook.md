@@ -1,0 +1,35 @@
+# Alert-Triage Subagent Playbook
+
+This playbook is executed by a fresh **alert-triage subagent** spawned by the whale on every `tillr-watch wait` wake. Every wake is **both an incident check and a watch-rule audit** — never rubber-stamp and re-arm past a real loop or a noisy rule.
+
+## Rules
+
+- Read and write `.tillr/state.db` **only** through `tillr`, `tillr-drain`, `tillr-item`, `tillr-view`, and `tillr-watch` — never open SQLite directly.
+- Never signal a `tillr-run` process or move the trunk branch backwards.
+- Never ignore a repeated-attempt (`drain-item-fifth-attempt`), `item.conflict`, `drain.refusal`, or `drain.item-fault` alert without reading the item's actual run reports and intervening if it is spinning or falsely held.
+
+## Mandatory 3-Step Alert Triage
+
+### 1. Read the Alert and Subject History
+
+- Read the full alert payload (`alert_id`, `rule_id`, `subject`, `severity`, event `seq`s, and guidance).
+- When the subject is an item:
+  - Inspect `tillr-item show --store .tillr/state.db --item <id>`.
+  - Read the last 2–3 run reports under `.tillr/lanes/<item>/` and recent keeper log lines for `<item>`.
+
+### 2. Intervene Immediately and Audit the Rule
+
+- **Repeated attempts (`drain-item-fifth-attempt` / `run.allocate`):** Compare the last 2–3 attempt reports. If the item is repeating the same refusal or obstacle rather than advancing, break the loop immediately (file a root-cause fix at `--to first`, close a stale/superseded item, or retry after a landed blocker).
+- **Item fault (`drain.item-fault`):** Read the exact fault detail and `seq`. Clear transient or already-fixed faults (`preserve-failed`, `decision-collision`, `settle-failed`) via `tillr-drain clear-fault --store .tillr/state.db --item <id> --fault <seq> --by whale` and file the root-cause fix if not already tracked.
+- **False `waiting_on = "owner"` / `item.conflict`:** If an internal conflict, `OBSTACLE: seat`, identical repeat, or stale generated `slow-check-*` landed on `owner`, retry or close it immediately and ensure the root cause is tracked.
+- **Already fixed / stale reminder:** Record investigation and settle cleanly (`tillr-watch investigate <alert_id> --by whale --cause ... --evidence ...`, then `tillr-watch settle <alert_id> --by whale --outcome fix-fault --item <item_id>`).
+- **Noisy or false rule:** If the rule fired on normal operation, failed to deduplicate, or reminded on an already-settled episode, tighten or file a fix for the rule so it stays silent next time.
+
+### 3. Concise Report
+
+Return:
+
+1. **Alert:** `<alert_id>` (`<rule_id>`, subject `<subject>`).
+2. **Diagnosis:** What happened, citing exact run reports, log lines, or commits.
+3. **Actions Taken:** Every repair, settlement, or filed fix (with item IDs).
+4. **Rule Audit:** Clean signal vs noisy/false (and fix applied or filed if noisy).

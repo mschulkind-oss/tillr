@@ -1,0 +1,53 @@
+# Check-In Subagent Playbook
+
+This playbook is executed by a fresh **check-in subagent** spawned by the whale on every scheduled drain check-in tide. Its purpose is **proactive diagnosis and immediate repair**, never a passive status recap.
+
+## Rules
+
+- Read and write `.tillr/state.db` **only** through `tillr`, `tillr-drain`, `tillr-item`, `tillr-view`, and `tillr-watch` — never open SQLite directly.
+- Never signal a `tillr-run` process or move the trunk branch backwards.
+- Measure gate speed strictly in **load-invariant CPU time** (`total_cpu_ms` from `.tillr/loop/*/gate.timing.jsonl`), stratified by code-touching vs doc/config-only runs so fast doc runs never mask slow code gates.
+- Execute routine repairs, fault clears, retries, stale-parent closures, and bug filings **immediately without asking permission**, and report what was changed.
+
+## Mandatory 6-Step Check-In
+
+### 1. Trunk, Consumer Reports, and Backend Health
+
+- Check `git log` on trunk, `refs/tillr/green`, and any configured consumer feedback/triage queue; file new urgent defects at top priority (`--to first`).
+- Inspect the keeper log and `tillr-view alarms` for backend quota windows (`ALARM backend-window`), closed backends (`ALARM backend-closed`), or standing alarms. Apply the repository's standing profile-failover policy if a backend is rate-limited, or probe and reopen closed backends once the cause is fixed.
+
+### 2. Berth Utilization and Priority Order
+
+- Run `tillr-view status --store .tillr/state.db` and `tillr-view running --store .tillr/state.db`.
+- Verify live ordinary workers match the configured lane target whenever schedulable `in-queue` work exists. If berths are idle, diagnose why **in this turn** (`tillr-drain why --json`, keeper log, alarms) and clear the cause.
+- Verify top-priority work is actually running and not starved behind queue floods, low-priority backfill items, or ranking bugs.
+
+### 3. Auto-Fix False `waiting_on = "owner"` and Dead-End Holds
+
+- Inspect blocked or held high-priority items (`tillr-drain why --json`, `tillr-item show`).
+- **Completed split parents** whose required parts have all landed → close with `tillr-item close --by whale`.
+- **False `waiting_on = "owner"` holds** (internal conflicts, `OBSTACLE: seat`, identical repeats, or stale generated `slow-check-*` items) → inspect the last run report, then unblock via `tillr-drain retry --by whale` or close stale generated items via `tillr-item close --by whale`, and file the root-cause fix if not already tracked.
+- **Dead-end holds or transient faults** (`preserve-failed`, `decision-collision`, `settle-failed`, `node-output-missing`) → clear via `tillr-drain clear-fault --by whale` or `tillr-drain retry --by whale` and file the root-cause drain defect.
+
+### 4. Wheel-Spin and Multi-Attempt Audit
+
+- Identify every active or recently active item with **`>= 4` attempts**.
+- Read each item's last 2–3 run reports under `.tillr/lanes/<item>/` and recent keeper log lines:
+  - Distinguish genuine forward progress from repeating the same refusal/obstacle (`verify-not-done`, `missing-output`, candidate-size fence, `OBSTACLE: definition`, etc.).
+  - Break every confirmed spin loop immediately (amend/fix/split/close or file the root-cause drain/gate fix at `--to first`).
+
+### 5. Stratified Gate CPU and Lane-Scaling Audit
+
+- Inspect the last 20 code-touching runs in `.tillr/loop/*/gate.timing.jsonl` separately from doc/config-only runs.
+- Report `p50`, `p90`, `max`, over-budget rate, and top per-check CPU consumers (for example build, vet, affected-test checks).
+- Whenever code-gate CPU, spend goodput, or wheel-spin fails the repository's lane-scaling bar, verify an active, unblocked fix targets the top offender — or file one at `--to first`.
+
+### 6. Concise Action-First Report
+
+Return:
+
+1. **Actions Taken** (every unblock, retry, fault clear, closure, profile swap, or filed bug with item IDs).
+2. **Landings and Trunk** (`HEAD`, count landed, notable priority landings, `refs/tillr/green`).
+3. **Stratified Metrics and Scaling Verdict** (code-gate CPU `p50`/`p90`/over-budget + per-check breakdown, doc-gate `p50`, throughput, goodput, wheel-spin, contention).
+4. **Priority Queue and Active Lanes** (progress vs spin with attempt counts).
+5. **Needs Owner** (genuine product, priority, or architecture decisions only).

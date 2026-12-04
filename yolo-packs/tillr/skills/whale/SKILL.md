@@ -50,12 +50,17 @@ ps -eo pid,etimes,args | rg 'tillr-drain (keep|loop)|tillr-view serve|tillr-watc
 
 ---
 
-## 🔭 Every Check-In Tide
+## 🔭 Every Check-In Tide (Subagent-Driven by Default)
 
-Gather state first, then act on everything it shows before reporting:
+Long-lived coordinating sessions drift toward lazy stat recaps. **Delegate every scheduled check-in to a fresh subagent** instructed to follow [`checkin-playbook.md`](./checkin-playbook.md) end-to-end:
 
 1. **Re-arm the check-in timer** immediately so no tide is missed.
-2. **Check live berths and throughput:** Inspect `git log`, `tillr-view status`, `tillr-view running`, and real worker processes (`ps -eo etimes,pcpu,args | rg 'tillr-run exec'`, filtering out test binaries in temp directories). Measure gate speed in **load-invariant CPU time** (`total_cpu_ms` from `.tillr/loop/*/gate.timing.jsonl`), not wall time.
+2. **Spawn a fresh subagent** (async) with [`checkin-playbook.md`](./checkin-playbook.md) plus the repository's local context (lane target, policy paths, priority queue). The subagent runs the full 6-step diagnostic and repair pass — checking trunk and consumer reports, berth utilization, false `waiting_on = "owner"` and dead-end holds, `>= 4`-attempt wheel-spin loops, and stratified code-vs-doc gate CPU time — and executes routine repairs without asking.
+3. **Verify and relay:** When the subagent finishes, verify its actions and relay a concise action-first report to the owner.
+
+The manual checklist below remains the underlying standard each check-in subagent enforces:
+
+1. **Check live berths and throughput:** Inspect `git log`, `tillr-view status`, `tillr-view running`, and real worker processes (`ps -eo etimes,pcpu,args | rg 'tillr-run exec'`, filtering out test binaries in temp directories). Measure gate speed in **load-invariant CPU time** (`total_cpu_ms` from `.tillr/loop/*/gate.timing.jsonl`), stratified by code-touching vs doc/config-only runs.
 3. **Diagnose every idle berth:** If live workers are below the lane target while schedulable items sit `in-queue`, inspect `tillr-drain why`, `tillr-view alarms`, `tillr-view events`, and the keeper log in the same turn — account for the gap and fix or file the cause.
 4. **Check trunk proof and hosted CI:** Verify `refs/tillr/green`, background heavy-runner health, and hosted CI status when configured. If a Go `*.test` binary under a gate sits at `0% CPU` across 10 seconds, send `kill -QUIT` to that test binary only to capture goroutine stacks and file the deadlock repair.
 5. **Check standing alarms:** No alarm is "expected." For `ALARM backend-closed`, fix the underlying failure and reopen with `tillr-drain probe-backend --store .tillr/state.db --backend <name> -- <smoke-check>` (no `--root` flag). For `stale-loop-build`, `heavy-fault`, `trunk-replay-unknown`, or `SQLITE_BUSY`, identify what holds the alarm and act.
@@ -80,14 +85,16 @@ Adjust lanes live with `tillr-drain scale --lanes <count>` (no restart required)
 
 ---
 
-## 🔔 Tuning Watch Rules (Keep the Bell Clean)
+## 🔔 Tuning Watch Rules (Subagent-Driven Alert Triage)
 
-An alert bell only works if every ring demands action. Treat every `tillr-watch wait` wake as both an incident check **and** a rule audit:
+An alert bell only works if every ring demands action. **Never blindly re-arm `tillr-watch wait` past a wake.** On every `tillr-watch wait` completion:
 
-1. **Audit every wake before re-arming:** Ask two questions — *is this a real, actionable fault right now?* and *did the rule match, deduplicate, and settle cleanly?* Never wave past a noisy alert and re-arm blindly; alert fatigue is a harbor defect.
-2. **Tighten or retire noisy rules immediately:** When a rule fires on a normal operating state (such as routine concurrency throttling), re-notifies on already-landed or superseded runs, duplicates another rule, or fires faster than it can be acted on, tighten its match/settlement predicate, fix its deduplication key, adjust its reminder cadence, or retire the rule if `tillr` now handles the condition automatically.
-3. **Add missing bells for silent failures:** Whenever a check-in uncovers a real stall, regression, or catch-22 that `tillr-watch` did not ring for, add or broaden a rule (verifying a registered event or projection carries the fact first; if not, file the event/design item first) so the bell catches it next time.
-4. **Reload after every rule change:** Restart `tillr-watch wait` whenever rules are edited or landed so the cleaned rule set takes effect immediately, and verify on the next tide that the spurious alert stays silent.
+1. **Re-arm `tillr-watch wait`** immediately with the returned `--seen-through <seq>` so no subsequent event is missed.
+2. **Spawn a fresh alert-triage subagent** (async) with [`alert-playbook.md`](./alert-playbook.md) and the completed wake's alert log/payload so every wake receives both an incident check **and** a watch-rule audit:
+   - **Audit every wake:** Ask *is this a real, actionable fault or spin loop right now?* and *did the rule match, deduplicate, and settle cleanly?* Never wave past repeated-attempt (`drain-item-fifth-attempt`), conflict, refusal, or fault alerts without reading the item's run reports and breaking confirmed loops.
+   - **Tighten or retire noisy rules immediately:** When a rule fires on a normal operating state (such as routine concurrency throttling), re-notifies on already-landed or superseded runs, duplicates another rule, or fires faster than it can be acted on, tighten its match/settlement predicate, fix its deduplication key, adjust its reminder cadence, or retire the rule if `tillr` now handles the condition automatically.
+   - **Add missing bells for silent failures:** Whenever a check-in uncovers a real stall, regression, or catch-22 that `tillr-watch` did not ring for, add or broaden a rule (verifying a registered event or projection carries the fact first; if not, file the event/design item first) so the bell catches it next time.
+   - **Reload after every rule change:** Restart `tillr-watch wait` whenever rules are edited or landed so the cleaned rule set takes effect immediately, and verify on the next tide that the spurious alert stays silent.
 
 ---
 
