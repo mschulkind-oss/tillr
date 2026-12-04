@@ -47,6 +47,7 @@ which entry waits. A question that blocks nothing yet is reached through its des
 | The watcher's command name, whether a rule may run a probe, and where its episodes live | [`OQ-GW1`](../design/general-agent-watch.md#OQ-GW1) to [`OQ-GW3`](../design/general-agent-watch.md#OQ-GW3) | The later slices of entry 68 |
 | How public releases and the Homebrew formula are published, whether `tillr-pi` ships prebuilt packages, and whether macOS bottles wait on Darwin loop supervision | [`OQ-HI1`](../design/installing-tillr-outside-yolo.md#OQ-HI1) to [`OQ-HI3`](../design/installing-tillr-outside-yolo.md#OQ-HI3) | Slices 2 to 5 of entry 75 |
 | Which recorded decisions the owner keeps | [The provenance review](./decision-provenance-review.md) | Nothing is held; a decision overturned there reopens the design that rests on it |
+| Observatory work taxonomy, UI cutover strategy, and hosted CI strip | [`OQ-OCR1`](../design/observatory-control-room.md#OQ-OCR1) to [`OQ-OCR3`](../design/observatory-control-room.md#OQ-OCR3) | [Observatory Control Room](../design/observatory-control-room.md) |
 
 ## 0. Queue, escalation, graph correctness, fast tests, and drain decomposition
 
@@ -653,6 +654,15 @@ Eighth: these report what sections 3 and 4 repair.
   four slices (`WO-B3` through `WO-B6`) remain in the
   [companion plan](../design/whale-operating-model-and-alert-escalation-plan.md) (promoted from
   Icebox by owner direction).
+
+- [Observatory Control Room: human-first introspection with on-demand drill-down](../design/observatory-control-room.md):
+  top-down redesign of the observatory into a plain-English four-view Control Room (`Pulse`,
+  `Queue & Priorities`, `Trunk & Releases`, `Item Story`) backed by Tier 2 implementation
+  forensics and four upstream tillr contracts (work category and priority band, per-pass
+  slot-capacity attribution, native efficiency and queue-trend rollups, and plain-English reason
+  and anomaly translation). Placed in the Tier 3 watching band below the Tier 0–2 speed work;
+  planning waits on [`OQ-OCR1`](../design/observatory-control-room.md#OQ-OCR1) through
+  [`OQ-OCR3`](../design/observatory-control-room.md#OQ-OCR3).
 
 66. [Read-face timing](../design/tillr-read-face-timing.md): a slow read command is measured and
     alerted on without the read writing to the store. Slice 1 (`rft1`, `c857afb9`, single-flight

@@ -1,0 +1,231 @@
+---
+title: "Observatory Control Room: Human-First Introspection with On-Demand Drill-Down"
+status: in-review
+stage: DESIGN
+updated: 2026-12-04
+tags: [tillr, observatory, view, drain, ux, design]
+summary: "Top-down redesign of the tillr observatory around two tiers — a plain-English human control room answering the operational questions currently asked of the whale, and an on-demand implementation drill-down — plus the upstream tillr contracts (work categories and priority bands, slot-level idle attribution, native efficiency and queue-trend rollups, and plain-English reason translation) needed to power it truthfully."
+next: "Rule OQ-OCR1 through OQ-OCR3 to settle the work taxonomy, UI cutover strategy, and hosted CI boundary before planning."
+depends-on:
+  - ../reference/observatory-redesign.md
+  - ./whale-operating-model-and-alert-escalation.md
+  - ./tillr-hosted-ci-watch.md
+vantage:
+  status-chip: true
+---
+
+# Observatory Control Room: Human-First Introspection with On-Demand Drill-Down
+
+**Status:** 2026-12-04, initial design draft grounded in an audit of the workspace's Pi and Claude Code whale sessions.
+
+**Needs your ruling:** 3 open questions ([`OQ-OCR1`](#OQ-OCR1) through [`OQ-OCR3`](#OQ-OCR3)).
+
+> **In short.** The current observatory exposes tillr's internal tables, raw item slugs, and implementation jargon as flat peer pages, forcing the owner to ask the whale routine operational questions instead of reading the screen. This design replaces that layout with a two-tier architecture: a four-view **Human Control Room** in plain English by default, backed by **On-Demand Implementation Drill-Down** for forensics, plus four small upstream tillr contracts so capacity bottlenecks, priority tiers, efficiency trends, and anomalies are computed natively once rather than scripted in whale sessions.
+
+**Why it matters.** Across ~280+ human turns in the workspace's whale sessions, the owner repeatedly interrupted the coordinating agent to ask the same seven operational questions — trunk green/red status and push lag, real feature vs. fixer velocity, priority-tier execution, idle-lane root causes, owner-blocked items in plain English, backend/alert health, and stuck-fixer anomalies — because the observatory buried or omitted them behind internal IDs and machinery terms.
+
+**The shape.** Four default Tier 1 surfaces (`Pulse`, `Queue & Priorities`, `Trunk & Releases`, `Item Story`) replace the current flat 14-route navigation, while existing forensic surfaces (`Run Forensics`, `Lane Live View`, `Gate & Efficiency`, `Loop & Store Internals`) remain reachable through contextual links and a secondary internals menu. Upstream, `tillr-drain` records a per-pass slot-capacity summary, `items` carry a clean category and priority band, and `tillr-view` computes queue trends, scaling metrics, and plain-English reason translations in one shared Go projection used by both CLI and browser.
+
+**Cost.** One lightweight per-pass capacity record in `tillr-drain`, additive category/band projection on items, and a shared Go rollup package in `tillr-view`; read-only store discipline, zero polling when idle, and zero external dependencies stay unchanged.
+
+**Start at** [§3](#3-tier-1-the-default-human-control-room), [§5](#5-upstream-tillr-contracts-required), and [§7](#7-open-questions).
+
+**Reads with:** [the current observatory reference](../reference/observatory-redesign.md), [observatory truthfulness and shared primitives](../reference/observatory-design.md), [observatory actions](../reference/observatory-actions.md), [the whale operating model](./whale-operating-model-and-alert-escalation.md), and [hosted CI watching](./tillr-hosted-ci-watch.md).
+
+---
+
+## 1. Problem and Evidence
+
+The current observatory ([observatory redesign](../reference/observatory-redesign.md)) succeeded at building a truthful, read-only forensic layer — per-run archives, a single-axis span waterfall, WebSocket cache invalidation, and explicit provenance marks. It failed as a human-facing inspection tool for three structural reasons:
+
+1. **Internal data model as navigation.** Human triage views (`/`, `/items`, `/trunk`, `/questions`) sit as flat peers beside tillr's internal machinery (`/passes`, `/runs`, `/designs`, `/admin`).
+2. **IDs and jargon ahead of meaning.** Screens lead with opaque slugs (`item-request-82bea8c668`) and internal terms (`passes`, `dispatches`, `settling`, `unobserved_seam`, `epistemic_state`) instead of human-readable titles and outcomes.
+3. **Raw rows instead of synthesis.** The UI lists every lane, every pass, and every held item, leaving the human to mentally join four pages — or ask the whale — to answer whether the system is healthy and organized right.
+
+An audit of the workspace's Pi and Claude Code whale sessions (2026-11-27 to 2026-12-04, ~280+ human turns) showed seven recurring questions the owner asks the whale that the observatory should answer directly:
+
+| # | Human question | What the whale had to look up |
+| :--- | :--- | :--- |
+| 1 | Is trunk green, why is it red, and what is holding up push/proof? | Failing test name, last green proof, active fixer duration, commits ahead of `origin/main` and `refs/tillr/green`. |
+| 2 | What got done since I last looked, and is it real progress? | Recent landings split into **features vs. fixes/docs**, plus 24–48h queue-depth trend. |
+| 3 | Are we working on the right priorities? | Head of queue in plain-English titles, and why lower-tier work is landing while Tier 0–1 or consumer requests wait. |
+| 4 | Why are lanes idle, and is scaling paying off? | Active vs. cap (`X / Y`), slot-level reason each idle lane isn't running, load-invariant gate CPU median, spend goodput, and wheel-spin rate. |
+| 5 | What is blocked on *me* vs. stuck on a bug? | Priority-ranked design questions and owner holds with full plain-English context, separated from mechanical/bug holds. |
+| 6 | Why didn't automation fire, or why is it noisy? | Active backend/quota profile, skipped profiles and reset times, active deduplicated watch alerts, and whether fixers/splitters triggered. |
+| 7 | When something smells off, why? | Anomalies — fixers running unusually long, repeated landing retries, or slow test shards — with a direct jump into run forensics. |
+
+---
+
+## 2. Design Principles and Non-Goals
+
+### Principles
+
+- **D-OCR1 — Two-tier progressive disclosure.** The default experience is a **Human Control Room** (4 views) scoped to what a human audits: health, priorities, progress, and decisions owed. Every implementation artifact — span waterfalls, model turns, inter-tool exchanges, planning passes, dependency graphs, raw store tables — lives in **Tier 2 Drill-Down**, reached via contextual links from Tier 1 or a secondary *Internals* menu, never competing in the primary navigation.
+- **D-OCR2 — Plain English first; IDs are secondary.** Every item, decision, alert, and landing leads with its human-readable title and plain-language status. Internal IDs remain visible in muted secondary styling and linkable for copy-paste or debugging, never as the primary label.
+- **D-OCR3 — Zero tillr jargon in Tier 1.** Internal machinery vocabulary (`pass`, `dispatch`, `settling`, `epistemic_state`, `unobserved_seam`, `lane_copy`, `operator_next`) does not appear in Tier 1 prose or labels. Tier 1 uses plain outcomes (`Running`, `Waiting`, `Blocked`, `Needs you`, `Failing`, `Landed`) and plain-language causes.
+- **D-OCR4 — Collapse provenance noise in Tier 1, keep full rigor in Tier 2.** Truthfulness remains absolute: missing data is never shown as `0`, and worker self-reports are never shown as verdicts. In Tier 1, however, the seven-state provenance taxonomy collapses into a single clear **partial / estimated** marker (`~` or a muted warning chip with hover explanation); full seven-state provenance badges render in Tier 2 forensics.
+- **D-OCR5 — Compute rollups natively once.** Every metric the whale currently scripts by hand (queue-depth trend, feature-vs-fixer landing split, slot-level idle attribution, load-invariant gate CPU median, spend goodput, wheel-spin rate) is computed in one shared Go projection inside `tillr-view` so CLI faces, `tillr operator brief`, and the web UI never disagree.
+- **D-OCR6 — Preserve core observatory invariants.** `tillr-view` stays strictly read-only on `.tillr/state.db` (delegating `--write` actions to `tillr-item` subprocesses), strips all USD prices, encodes status three ways (color, symbol, word), and freezes the screen honestly on Pause.
+
+### Non-Goals
+
+- **Not a second Vantage:** Design documents are still authored, read, and answered in Vantage; Tier 1 links directly to the relevant document/question without rendering Markdown prose.
+- **Not a whale replacement for autonomous repairs:** The observatory surfaces anomalies and owner actions; it does not execute repair workflows or mutate git/store state directly.
+- **Not a multi-repo aggregator or auth system:** One `tillr-view serve` instance continues to serve one checkout on loopback.
+
+---
+
+## 3. Tier 1: The Default Human Control Room
+
+The top navigation contains exactly **three primary destinations** (`Pulse`, `Queue`, `Trunk`) plus a subtle **Internals ▾** dropdown for Tier 2 and the existing connection/pause controls. **Item Story** (`/item/<id>`) is the fourth Tier 1 view, opened by clicking any work item.
+
+### 3.1 Pulse (`/`) — *"Is the system healthy, and what needs me?"*
+
+Pulse replaces the current seven-class waiting dump and raw lane strip with four synthesized bands:
+
+1. **System Health Strip** (top band, scannable in five seconds):
+   - **Trunk & Push:** Green or Red, duration in current state, failing check/test name if red, active fixer duration if repairing, and commits ahead of `origin/main` and `refs/tillr/green` with any push blocker named in plain English.
+   - **Capacity & Bottleneck:** `Active / Cap` lanes (e.g., `4 / 15 active`) paired with a single plain-English breakdown of why the remaining slots are idle (e.g., *"11 idle: 6 held on trunk repair, 3 overlapping paths, 2 no eligible work"*).
+   - **Backends & Alerts:** Active seat profile, any active quota/backend alarm with reset time, and count of unacknowledged watch alerts (linking to the deduplicated alert list).
+2. **Needs You** (actionable owner queue, hidden when empty with an explicit *"Nothing waiting on you"* confirmation):
+   - Priority-ranked list of items and design documents waiting on an owner ruling, showing the human title, a one-line summary of what is owed, how many downstream items it blocks, and a direct **Open in Vantage** or action link.
+3. **Active Work & Anomalies** (two side-by-side panels):
+   - **Running Now:** Plain-English titles of active work, badged by priority tier (e.g., `Tier 0`, `Tier 1`, `Fixer`, `Request`) and elapsed time, so priority starvation is immediately visible.
+   - **Attention / Anomalies:** Auto-flagged outliers — long-running fixers, items wheel-spinning (≥ 3 attempts), repeated landing retries, or unexpected holds — each with a one-line plain-English explanation and a direct link to Tier 2 forensics.
+4. **Recent Outcomes (24h default, toggleable to 48h / 7d):**
+   - Landings split by **Features vs. Fixes vs. Docs/Maintenance**.
+   - **Queue-depth trend** (net change and compact sparkline/table over the window).
+   - **Speed & Efficiency summary:** Load-invariant gate CPU median (with trend arrow), spend goodput percentage, and wheel-spin rate.
+
+### 3.2 Queue & Priorities (`/queue`) — *"Are we building the right things in the right order?"*
+
+Replaces `/items` and `/questions` as the primary planning audit surface:
+
+- **Tier Burn-Down Strip:** Counts of queued, running, blocked, and landed (24h) work per priority band (`Tier 0`, `Tier 1–2`, `Consumer Requests`, `Fixers`, `Tier 3+ / Backlog`), making it obvious whether top priorities are moving.
+- **Ordered Work List:** Plain-English titles in true priority order, showing category badge, plain-English state, and — whenever a higher-priority item is skipped — a plain-English reason (*"Waiting on open question in [Doc Title]"*, *"Waiting on [Other Item Title]"*, *"Shares files with active lane"*).
+- **Filter Tabs:** `Active Queue` (default), `Waiting on You` (integrates Vantage open questions blocking items), `Blocked / Stuck`, and `Recently Landed`.
+- **Write Controls (when `--write` is enabled):** Reorder priority and file a new idea in plain words, keeping the existing `tillr-item` subprocess contract ([observatory actions](../reference/observatory-actions.md)).
+
+### 3.3 Trunk & Releases (`/trunk`) — *"Is main safe, and what's shipping?"*
+
+- **Trunk & Proof Banner:** Local trunk green/red status, current heavy-proof commit and elapsed time vs. median, failing test names if red, active trunk fixer link, push lag to `origin/main`, and hosted CI status if enabled by [`OQ-OCR3`](#OQ-OCR3).
+- **Landing Stream:** Chronological list of landings leading with the item's plain-English title, work category (`Feature`, `Fix`, `Doc`), post-landing check outcome, and link to the commit/landing detail.
+
+### 3.4 Item Story (`/item/<id>`) — *"What's the full story on this piece of work?"*
+
+- **Header:** Plain-English title, priority band, category, plain-language state, and muted item ID.
+- **Why It's Here:** One-sentence explanation of its current state or blocker, naming prerequisite items by title (including prerequisites closed without landing).
+- **Scope & Criteria:** Human description, linked design document metadata + **Open in Vantage** button, and criteria checklist (explicitly marking worker self-reports as *claimed, not yet verified*).
+- **Attempt History:** Compact timeline of attempts (started, duration, plain-English outcome, why it retried) — where clicking any attempt opens Tier 2 **Run Forensics**.
+
+---
+
+## 4. Tier 2: On-Demand Implementation Drill-Down
+
+Tier 2 keeps every forensic capability already built in `tillr-view`, organized under contextual links from Tier 1 and an **Internals ▾** menu in the top bar:
+
+| Surface | Reached from | Purpose |
+| :--- | :--- | :--- |
+| **Run Forensics** (`/run/<id>`) | Any attempt on Item Story, any active row on Pulse, or any anomaly | Single-axis span waterfall (stages, model turns, tools, subprocesses, gate checks), wall-time split, token usage, claim audits, raw artifacts, and full 7-state epistemic provenance. |
+| **Lane Live View** (`/lane/<id>`) | Clicking an active worker or capacity slot on Pulse | Worker lease, current step, quiet-age warning, and live output tail. |
+| **Gate & Efficiency** (`/performance`, `/check/<id>`) | Clicking the Speed & Efficiency summary on Pulse | Load-invariant pre-gate vs. post-gate CPU trends, per-lane CPU breakdown, slow checks (P95), goodput, and wheel-spin breakdown. |
+| **Loop & Store Internals** (`/internals/passes`, `/internals/graph`, `/internals/alerts`, `/internals/designs`, `/internals/admin`) | **Internals ▾** menu | Folded planning-pass ledger, dependency DAG, raw watch-alert episodes, designer session cache, and read-only SQLite table browser. |
+
+---
+
+## 5. Upstream Tillr Contracts Required
+
+A tree audit shows that ~75% of the required data is already recorded in `.tillr/state.db` and `.tillr/loop/` (item titles, push lag in `push_summary`, backend profile state in `profile_state`, load-invariant CPU events in `perf/cpu`, roadmap rollups, and watch alerts). Four small upstream contracts — plus one optional CI integration — are needed outside the React UI so Tier 1 is truthful and never guesses.
+
+### 5.1 Work Category and Priority Band
+
+Today `items` stores sparse `rank`, `kind`, `intake_source`, and `roadmap_milestone`, which is not enough to answer *"how many landings were real features vs. fixer churn?"* or *"why are Tier 3s running ahead of Tier 1s?"* without brittle string-prefix heuristics.
+
+- **Contract:** Define a closed **work category** (`feature`, `fix`, `doc`, `maintenance`) and a derived **priority band** (`tier-0`, `tier-1-2`, `request`, `fixer`, `tier-3-plus`, `unranked`) populated deterministically at item filing/sync time (and projected consistently for existing rows via fallback rules until backfilled).
+- **Writer:** `tillr-item` (at sync/request/defect filing). Exact taxonomy and storage shape are open in [`OQ-OCR1`](#OQ-OCR1).
+
+### 5.2 Per-Pass Slot Capacity Attribution
+
+Today `tillr-drain` records why each *item* held, but not why each *idle lane slot* went unused. Reconstructing slot attribution in the UI would duplicate planner logic and drift.
+
+- **Contract:** At the end of each planning pass in `tillr-drain`, emit a compact capacity summary on the pass record (or a dedicated lightweight `drain.capacity` event emitted only when counts or reasons change, avoiding row spam): `lane_cap`, `active_ordinary`, `active_express`, and an `idle_reasons` map summing to `lane_cap - active_ordinary` with closed keys (`trunk_repair_lock`, `path_fence`, `dependency_wait`, `owner_wait`, `backend_alarm`, `no_eligible_work`, `other`).
+- **Writer:** `tillr-drain` planner (single writer).
+
+### 5.3 Native Efficiency and Queue-Trend Projections
+
+Today scaling metrics (load-invariant gate CPU median, spend goodput, wheel-spin rate, rebase/rejudge contention) and 24–48h queue-depth trends live in external whale scripts (`lane-metrics.py` and check-in diffs).
+
+- **Contract:** Move these rollups into a shared Go projection package consumed by `tillr-view` (HTTP + CLI) and `tillr operator brief` ([whale operating model](./whale-operating-model-and-alert-escalation.md)):
+  - **Queue-depth trend:** Hourly bucketed counts of `in_queue`, `blocked`, and `landed` over the requested window (`24h`, `48h`, `7d`), reconstructed from `events` (or from lightweight hourly snapshots recorded by `tillr-drain` if event scans prove slow).
+  - **Efficiency metrics:** Load-invariant gate CPU median and over-budget rate, spend goodput (% of run tokens/time belonging to items that landed), wheel-spin rate (% of active/recent items with ≥ 3 attempts), and rebase/rejudge contention counts.
+- **Invariant:** Every metric reports its sample size and marks incomplete windows with the `~` partial indicator rather than fabricating `0`.
+
+### 5.4 Plain-English Reason and Anomaly Layer
+
+Today `holdrules` and store events emit internal machine codes (`settling`, `definition-sync-failed`, `unobserved_seam`).
+
+- **Contract:** Extend the shared `holdrules` / projection layer with:
+  1. A **human phrase** for every hold reason and stop cause (enforced by the same completeness test that ensures every `Reason` constant has a rule), keeping the raw code attached as metadata for Tier 2.
+  2. A deterministic **anomaly detector** returning typed, plain-English anomaly rows for Tier 1 Pulse:
+     - *Long-running fixer:* a `fixer-*` run exceeding `30m` wall time (configurable default, unit: minutes).
+     - *Wheel-spinning item:* an open item with `>= 3` failed/aborted attempts.
+     - *Retry loop:* an item or landing with `>= 5` consecutive retries on the same base/reason.
+     - *Priority inversion:* an active lower-band item running while a higher-band item is `ready` (not blocked or fenced) for `>= 2` consecutive passes.
+     - *Unmapped hold:* any recorded hold reason missing from `holdrules` (surfaces loudly so nothing hides).
+
+### 5.5 Hosted CI Integration (Boundary)
+
+[Hosted CI watching](./tillr-hosted-ci-watch.md) records `drain.ci-run` events in `.tillr/state.db` for published commits. Whether Pulse's Trunk & Push strip reads `drain.ci-run` directly or stays strictly local-trunk only is decided in [`OQ-OCR3`](#OQ-OCR3).
+
+---
+
+## 6. Completeness: Failure Modes, Concurrency, and Degenerate States
+
+- **Empty or fresh store:** Pulse renders an explicit healthy empty state (*"Queue is empty; 0 active lanes; no landings in the last 24h"*) — never blank panels or `NaN` percentages.
+- **Unreadable store / hot rollback journal:** Preserves the existing 503 `store-unreadable` refusal with the exact recovery command (`tillr-store recover --store <path>`).
+- **Missing Vantage index (`uvx` unavailable):** `Needs You` displays an explicit warning banner (*"Design question counts unavailable — Vantage index could not be read"*) instead of claiming *"Nothing waiting on you."*
+- **Historical rows lacking new fields:** Items or passes created before the upstream contracts ship project via deterministic fallbacks and carry the `~` partial marker on rollups where older data is missing — no backfill migration is required to boot the UI.
+- **Concurrency and live updates:** `tillr-view` remains single-snapshot-per-request over SQLite WAL (`store.OpenRead`). Tier 1 tables keep the existing row-stability guarantee (scrolling or focusing freezes row order while updating values in place, queuing arrivals behind a banner), and Pause freezes both WebSocket invalidations and polling.
+- **What done looks like:** An operator can open `/` on a live drain and answer all seven questions in [§1](#1-problem-and-evidence) in under 30 seconds without opening a terminal, reading a raw item slug, or asking the whale — and can click any anomaly or item attempt to inspect the full Tier 2 waterfall and raw artifacts.
+
+---
+
+## 7. Open Questions
+
+- 💬 **OQ-OCR1: How should work category and priority band be defined and stored?**
+  - **Option A:** Derive **priority band** dynamically from roadmap section + intake source (`tier-0`, `tier-1-2`, `request`, `fixer`, `tier-3-plus`) at read/sync time, and add one closed `category` column (`feature`, `fix`, `doc`, `maintenance`) on `items` populated by `tillr-item` at filing/sync time (with deterministic fallback for legacy rows).
+  - **Option B:** Store both `category` and `priority_band` explicitly on `items` and allow manual overrides via `tillr-item`.
+  - **Option C:** Compute both purely heuristically in `tillr-view` from existing `kind`, `intake_source`, `rank`, and title prefixes with no `tillr-item` schema change.
+
+  <!-- vantage: question id=OQ-OCR1 leaning="Option A — keeps priority strictly derived from the roadmap (matching the standing roadmap-rank ruling) while making feature-vs-fix-vs-doc a clean, durable fact on each item." -->
+
+  _Leaning:_ Option A — keeps priority strictly derived from the roadmap (matching the standing roadmap-rank ruling) while making feature-vs-fix-vs-doc a clean, durable fact on each item.
+
+- 💬 **OQ-OCR2: How should the UI cut over from the current 14-route observatory?**
+  - **Option A:** Replace `/` (`Pulse`), `/queue` (redirecting `/items` and `/questions`), `/trunk`, `/item/<id>`, and the top navigation in place, while keeping all existing forensic routes (`/run/<id>`, `/lane/<id>`, `/performance`, `/check/<id>`, `/passes`, `/graph`, `/alerts`, `/designs`, `/admin`) intact under Tier 2 links and the **Internals ▾** menu.
+  - **Option B:** Ship the new Control Room behind a `--v2` / `/v2` toggle side-by-side until a timed operator session confirms it replaces the old Home, then delete the old Home.
+
+  <!-- vantage: question id=OQ-OCR2 leaning="Option A — you have no preference for the current layout, and keeping the existing forensic routes as Tier 2 preserves every deep link and test without maintaining two UIs." -->
+
+  _Leaning:_ Option A — you have no preference for the current layout, and keeping the existing forensic routes as Tier 2 preserves every deep link and test without maintaining two UIs.
+
+- 💬 **OQ-OCR3: Should Pulse's Trunk & Push strip include hosted CI status from `drain.ci-run`?**
+  - **Option A:** Yes — when `drain.ci-run` events exist in the store (populated by [hosted CI watching](./tillr-hosted-ci-watch.md)), show a compact `CI: passing / failing (<workflow>)` chip beside local trunk health and push lag; hide the chip when no CI targets are configured.
+  - **Option B:** No — keep the observatory strictly scoped to local trunk proofs and git push state, leaving hosted CI to GitHub and `tillr-watch` alerts.
+
+  <!-- vantage: question id=OQ-OCR3 leaning="Option A — hosted CI failures were a recurring question in the whale sessions, and reading `drain.ci-run` adds zero polling or credentials to `tillr-view`." -->
+
+  _Leaning:_ Option A — hosted CI failures were a recurring question in the whale sessions, and reading `drain.ci-run` adds zero polling or credentials to `tillr-view`.
+
+---
+
+## 8. Decision Ledger
+
+| ID | Decision | Origin / Status | Rationale |
+| :--- | :--- | :--- | :--- |
+| D-OCR1 | Two-tier observatory: 4-view Human Control Room by default, implementation forensics on demand | Owner direction (2026-12-04) | Default mode must serve human introspection into system health and organization; implementation detail stays one click away. |
+| D-OCR2 | Plain-English titles and descriptions lead every row; internal IDs are secondary | Owner direction (2026-12-04) | Bare slugs (`item-request-...`) are unreadable to humans and forced repeated whale lookups. |
+| D-OCR3 | Zero internal tillr jargon in Tier 1 labels and copy | Owner direction (2026-12-04) | Terms like `pass`, `dispatch`, `settling`, and `unobserved_seam` obscure meaning during routine triage. |
+| D-OCR4 | Collapse 7-state provenance badges into one partial/estimated indicator in Tier 1; preserve all 7 states in Tier 2 | Designer decision (owner may overturn) | Keeps truthfulness without visual clutter on triage screens. |
+| D-OCR5 | Compute queue trends, efficiency metrics (load-invariant gate CPU, goodput, wheel-spin), and slot-idle attribution in shared Go projections | Designer decision (owner may overturn) | Eliminates ad-hoc whale scripts (`lane-metrics.py`) and guarantees CLI, whale briefing, and browser parity. |
+| D-OCR6 | Retain read-only SQLite handle, `--write` subprocess delegation, no-USD-price rule, three-way state encoding, and honest Pause | Inherited from [observatory redesign](../reference/observatory-redesign.md) | Preserves proven safety and truthfulness guarantees across the redesign. |
