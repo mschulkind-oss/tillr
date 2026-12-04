@@ -152,7 +152,7 @@ func (s *LaneStager) workflowNodeBrief(spec StageSpec, brief string, landing boo
 		}
 	}
 	if spec.Node.Seat == "plan" {
-		brief += formatPlannerFlawCallNote(filepath.Join(dir, flawCallFile))
+		brief += formatPlannerFlawCallNote(filepath.Join(dir, flawCallFile), spec.DocumentBlockItem)
 	}
 	if len(spec.InputPaths) > 0 {
 		inputsDir := RunDir(s.Root, spec.RunID)

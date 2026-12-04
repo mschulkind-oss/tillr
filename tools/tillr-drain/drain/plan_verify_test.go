@@ -40,3 +40,25 @@ func TestPlanGuidanceBrief(t *testing.T) {
 	}
 	_ = os.Remove(filepath.Join(root, "config/tillr/plan-guidance.md"))
 }
+
+func TestPlanBriefDocumentBlockItemAvoidsRequestOnlyEdits(t *testing.T) {
+	t.Parallel()
+	s := &LaneStager{Root: t.TempDir()}
+	node := &WorkflowStage{ID: "plan", Seat: "plan", Access: "read_only"}
+	brief, err := s.workflowNodeBrief(StageSpec{RunID: "run-a", Node: node, DocumentBlockItem: true}, "brief", true, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(brief, "On a filed request, if the request's words") {
+		t.Fatalf("document-block brief invites a flaw call: %q", brief)
+	}
+	for _, want := range []string{"keeps its existing path", "Do not write", "request-only path edit"} {
+		if !strings.Contains(brief, want) {
+			t.Fatalf("document-block brief missing %q: %q", want, brief)
+		}
+	}
+	brief, err = s.workflowNodeBrief(StageSpec{RunID: "run-a", Node: node}, "brief", true, "")
+	if err != nil || !strings.Contains(brief, "On a filed request, if the request's words") {
+		t.Fatalf("filed-request brief lost the flaw call: %q %v", brief, err)
+	}
+}

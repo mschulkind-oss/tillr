@@ -33,6 +33,7 @@ type StageSpec struct {
 	Policy                 *Policy // policy in force at dispatch; seats are brief context, not adapter options
 	Kind                   string
 	IntakeSource           string
+	DocumentBlockItem      bool // declared by a document block: no filed request words
 	Isolated               bool // parallel readers keep their own adapter metadata
 	Continue               bool
 	PreviousRunID          string
@@ -407,6 +408,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 		return err
 	}
 	recorded.FiledRequest = requestWords != nil
+	spec.DocumentBlockItem = requestWords == nil
 	if spec.SplitCall != nil {
 		if spec.SplitCallWords == "" && requestWords != nil {
 			spec.SplitCallWords = string(requestWords)

@@ -24,3 +24,7 @@ On a filed request, if the request's words or criteria have a flaw from
 (`{flaws: [{flaw, quote, evidence}]}`) in the node output directory either alongside
 `proposal.json` (planning the rest of the work) or alone when `F5` or a whole-request
 flaw prevents cutting pieces; no write piece starts until the design seat answers.
+
+An item declared by a block in a document is not a filed request and keeps its existing
+path: write no `flaw-call.json` and emit no amendment or other request-only path edit for
+it, because the loop rejects those as "not a filed request".

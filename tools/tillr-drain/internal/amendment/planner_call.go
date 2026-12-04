@@ -123,7 +123,15 @@ func AmendmentAltersPlan(st item.AmendmentStatement) bool {
 }
 
 // FormatPlannerFlawCallInstruction returns the node-brief instruction for flaw-call.json.
-func FormatPlannerFlawCallInstruction(flawCallPath string) string {
+// documentBlock marks an item declared by a block in a document: it keeps its existing path,
+// so the instruction forbids the request-only flaw call and amendment edits.
+func FormatPlannerFlawCallInstruction(flawCallPath string, documentBlock bool) string {
+	if documentBlock {
+		return fmt.Sprintf(
+			"This item is declared by a block in a document, not a filed request: it keeps its existing path. Do not write `%s`, and do not emit amendments, criteria edits, scope edits or any other request-only path edit for it; the loop rejects them as \"not a filed request\". Plan the work as written.\n",
+			flawCallPath,
+		)
+	}
 	return fmt.Sprintf(
 		"On a filed request, if the request's words or criteria have a flaw from `config/tillr/request-flaws.json` (F1–F7), write `%s` (`{\"flaws\": [{\"flaw\": \"F...\", \"quote\": \"...\", \"evidence\": \"...\"}]}`) to `%s` — either alongside `proposal.json` (planning the rest of the work) or alone when `F5` or a whole-request flaw prevents cutting pieces. No write piece starts until the design seat answers the flaw call.\n",
 		FlawCallFile, flawCallPath,
