@@ -89,10 +89,9 @@ Pulse is a **single-viewport summary** — no full tables or long scrolling list
 2. **Attention Row (2 summary cards):**
    - **OQ Runway & Owner Blockers** (→ `/queue?tab=owner-blocked` or **Open Vantage ↗**): One-line **OQ runway** (*"1 ready Tier 0–1 item left before spilling to Tier 3 or idle lanes"* vs. *"9 ready Tier 0–2 items of runway"*), total queued items held on open rulings, and the single highest-impact blocker by name. Never mirrors Vantage's full backlog.
    - **Active Work & Anomalies** (→ `/queue` or `/anomalies`): One-line tier mix of running work (*"1 Fixer · 1 Tier 0 · 1 Tier 1 · 1 Request"*) plus the count and headlines of auto-flagged anomalies (long-running fixers, wheel-spinning items, retry loops, priority inversions).
-3. **Outcomes Row (3 compact cards, 24h / 48h / 7d toggle):**
-   - **Landings** (→ `/trunk`): Features vs. Fixes vs. Docs stacked bar.
-   - **Queue Trend** (→ `/queue`): Net change and compact sparkline.
-   - **Speed & Efficiency** (→ Tier 2 `/performance`): Load-invariant gate CPU median (with trend), spend goodput, and wheel-spin rate.
+3. **Outcomes Row (2 compact cards — multi-window numbers, no sparklines or single-window toggles):**
+   - **Throughput & Queue** (→ `/trunk` or `/queue`): A compact tabular-numerals grid across `1h`, `24h`, `48h`, and `7d` showing landings broken down by `Features / Fixes / Docs`, items added, and net queue change (`start → now`).
+   - **Speed & Efficiency** (→ Tier 2 `/performance`): Load-invariant gate CPU median, spend goodput, and wheel-spin rate across `24h` and `7d`.
 
 ### 3.1a Alerts & Handling (`/alerts`) — *"Are alerts being fixed or ignored?"*
 
