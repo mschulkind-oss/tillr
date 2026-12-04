@@ -365,7 +365,7 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 			if err != nil {
 				return err
 			}
-		case RefusalPlanWrong, RefusalDeliveryOrder:
+		case RefusalPlanWrong, RefusalDeliveryOrder, RefusalNodeOutput:
 			// Return the feedback, not a session working on the wrong plan or target.
 		case RefusalFence:
 			if candidate.PieceScope != nil {

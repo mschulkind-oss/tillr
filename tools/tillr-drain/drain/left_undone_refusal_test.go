@@ -102,8 +102,8 @@ func TestOfferedLeftUndoneNeverRefusesAsFence(t *testing.T) {
 		if d.Reason == ReasonBoundaryScopeEscape {
 			t.Fatalf("item must not be held on %s, got %+v", ReasonBoundaryScopeEscape, d)
 		}
-		if d.Action != ActionHold || d.Reason != ReasonNodeOutputMissing {
-			t.Fatalf("expected hold on %s, got %+v", ReasonNodeOutputMissing, d)
+		if d.Action != ActionDispatch || d.Reason != ReasonReturned || d.Returned == nil || d.Returned.Cause != RefusalNodeOutput {
+			t.Fatalf("expected a retry carrying the %s refusal, got %+v", RefusalNodeOutput, d)
 		}
 	})
 

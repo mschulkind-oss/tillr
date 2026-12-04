@@ -91,6 +91,8 @@ func returnedBrief(e ReturnedEnding) string {
 		} else {
 			b.WriteString("Its `delivery` output did not parse. Write the `delivery` output again as a JSON object (not a bare string) matching one of: " + deliveryShape + ` (omit "fork" for "repo").`)
 		}
+	case RefusalNodeOutput:
+		b.WriteString("It ended without a usable declared output: a declared output file was missing or invalid JSON, or its `LEFT-UNDONE` list was rejected. Read the refusal below, write the named output again in the declared output directory, and end the run as this brief states.")
 	case RefusalNoOp:
 		b.WriteString("It ended without committing anything, so there was no candidate to judge.")
 	case RefusalFence:
