@@ -145,7 +145,7 @@ var Rules = map[string]Rule{
 	"judge-unreadable":             {"waits on work", "judge", "drain; re-judge or file a deduplicated defect item"},
 	"eval-failed":                  {"waits on work", "judge", "amend the candidate against the judge's reason"},
 	"judge-blocked":                {"waits on work", "judge", "the recorded waiter; answer the judge's blocker"},
-	"judge-defective":              {"needs you", "judge", "owner; reopen the closed item only if its premise is corrected"},
+	"judge-defective":              {"waits on work", "judge", "the design seat; supersede the defective criterion and return the item to the queue"},
 	"gate-failed":                  {"needs a cause", "gate", "inspect the gate verdict; the item's worker repairs the failing check"},
 	"gate-replay":                  {"waits on the loop", "gate", "the loop's post-verdict trunk replay for the candidate to finish and record its refusal or inherited pass"},
 	"red-cap":                      {"waits on work", "land", "the heavy runner; prove trunk or file its fixer"},

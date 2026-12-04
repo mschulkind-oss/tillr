@@ -110,6 +110,7 @@ func TestJudgeFailingDispositions(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				f, l, s := judgeRouteFixture(t, "pass")
+				l.cfg.Policy.Seats["design"] = "reviewer"
 				trunk := runGit(t, f.root, "rev-parse", "HEAD")
 				verdicts := append([]string(nil), tc.verdicts...)
 				if reverse {
@@ -180,8 +181,17 @@ func TestJudgeFailingDispositions(t *testing.T) {
 						if refusal.VerifyFeedback != nil {
 							t.Errorf("already recorded findings duplicated in refusal: %s", raw)
 						}
-						if state != "closed" || reason != "defective: "+controlling+": "+controlling+" judge reason" || !strings.Contains(by, "-judge;") {
+						// The defective close is routed to the design seat: the item is reopened and
+						// raised as a conflict waiting on design, with the reason and frozen text.
+						if state == "closed" || reason != "defective: "+controlling+": "+controlling+" judge reason" || !strings.Contains(by, "-judge;") {
 							t.Errorf("closure %s / %s / %s", state, reason, by)
+						}
+						var conflict string
+						if err := r.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_id='item-a' ORDER BY seq LIMIT 1`, item.ConflictKind).Scan(&conflict); err != nil {
+							return err
+						}
+						if !strings.Contains(conflict, `"waiting_on":"design"`) || !strings.Contains(conflict, controlling+" judge reason") {
+							t.Errorf("defective close did not raise a design conflict with the verdict reason: %s", conflict)
 						}
 						if n != len(verdicts) {
 							t.Errorf("intake recorded %d verdicts, want %d", n, len(verdicts))

@@ -1118,8 +1118,11 @@ func (l *Loop) settleJudgeFailure(ctx context.Context, c Candidate, entry item.J
 				return err
 			}
 			_, err := item.Close(ctx, tx, c.ItemID, "defective: "+entry.CriterionID+": "+entry.Reason, options.Actor, options.At)
-			_, closeRefused = item.RejectionOf(err)
-			return err
+			if err != nil {
+				_, closeRefused = item.RejectionOf(err)
+				return err
+			}
+			return routeDefectiveToDesign(ctx, tx, c, entry, options)
 		})
 		db.Close()
 		if err != nil {
@@ -2050,4 +2053,28 @@ func (l *Loop) supersessionStale(ctx context.Context, itemID string, raw []byte,
 		return false
 	}
 	return criterionsupersession.VerdictStale(raw, history)
+}
+
+// routeDefectiveToDesign hands a defective close to the design seat rather than the owner: the
+// item is reopened and raised as a conflict waiting on design, carrying the verdict's reason and
+// the criterion's frozen text, so the design seat can supersede the criterion and return the
+// item to the queue.
+func routeDefectiveToDesign(ctx context.Context, tx *store.Tx, c Candidate, entry item.JudgeEntry, options item.JudgeOptions) error {
+	var frozen string
+	if err := tx.Reader().QueryRow(`SELECT text FROM item_criteria WHERE item_id=? AND criterion_id=?`, c.ItemID, entry.CriterionID).Scan(&frozen); err != nil {
+		return err
+	}
+	reason := "judge found " + entry.CriterionID + " defective; reopening to supersede it"
+	if _, err := item.Reopen(ctx, tx, c.ItemID, reason, options.Actor, options.At); err != nil {
+		return err
+	}
+	text := fmt.Sprintf("The judge closed this item as defective on criterion %s.\n\nVerdict reason: %s\n\nFrozen criterion text: %s\n\nSupersede the criterion with replacement text and a reason (tillr item supersede), then return the item to the queue. The owner is not asked.", entry.CriterionID, entry.Reason, frozen)
+	var bodyRef string
+	if err := tx.Reader().QueryRow(`SELECT COALESCE(body_ref, '') FROM items WHERE item_id=?`, c.ItemID).Scan(&bodyRef); err != nil {
+		return err
+	}
+	return item.RecordConflict(tx, item.Conflict{
+		ConflictID: "conflict-" + c.Judge.Request.RunID, ItemID: c.ItemID, RunID: c.Judge.Request.RunID,
+		BodyRef: bodyRef, Text: text, Status: "raised", WaitingOn: "design", BlockedCriteria: []string{entry.CriterionID},
+	}, options.At)
 }

@@ -391,9 +391,9 @@
   },
   {
     "reason": "judge-defective",
-    "class": "needs you",
+    "class": "waits on work",
     "where": "judge",
-    "mover": "owner; reopen the closed item only if its premise is corrected"
+    "mover": "the design seat; supersede the defective criterion and return the item to the queue"
   },
   {
     "reason": "judge-defective-close-refused",
