@@ -816,7 +816,12 @@ func TestRevisionHooksAndFixerGate(t *testing.T) {
 		}
 	}
 
-	for _, refused := range []string{"change-one", "absent"} {
+	f.clearLog()
+	if code, _, stderr := runMain("replay", "--only", "change-one"); code != ExitPass || !strings.Contains(stderr, "diff-scoped") || len(f.calls()) != 0 {
+		t.Fatalf("change-one replay: code=%d stderr=%s calls=%v", code, stderr, f.calls())
+	}
+
+	for _, refused := range []string{"absent"} {
 		f.clearLog()
 		code, _, stderr := runMain("replay", "--only", refused)
 		if code != ExitExternal || !strings.Contains(stderr, "is not a whole-tree declaration") || len(f.calls()) != 0 {

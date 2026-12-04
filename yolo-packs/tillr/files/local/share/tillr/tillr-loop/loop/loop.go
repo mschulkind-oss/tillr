@@ -1032,6 +1032,12 @@ func revisionCheck(kind string, args parsedArgs, stdin io.Reader, stdout, stderr
 				scope, tier = decl.Scope, decl.Tier
 			}
 		}
+		if scope == "change" {
+			// A whole-tree replay has no diff (base == head), so a diff-scoped
+			// check has nothing to judge: skip it rather than refuse.
+			fmt.Fprintf(stderr, "tillr-loop replay: %s is a diff-scoped (change) check; nothing to judge on a whole-tree replay, skipped\n", args.only)
+			return ExitPass, nil
+		}
 		if scope != "tree" {
 			return 0, &Refusal{
 				Code:    ExitExternal,
