@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -518,6 +519,15 @@ func (l *Loop) retainedWorkerSession(ctx context.Context, runID string) (*Worker
 		session = p.WorkerSession
 		if session == nil {
 			if p.Step == RefusalGate && p.DesignHeadSHA == "" && !strings.Contains(p.Detail, replayUnjudgedDetail) {
+				// A split call recorded for this run clears the session on purpose.
+				var split bool
+				if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind=? AND object_type='item' AND object_id=?
+ AND json_extract(payload,'$.run_id')=?)`, item.SplitCallKind, p.ItemID, runID).Scan(&split); err != nil {
+					return err
+				}
+				if split {
+					return nil
+				}
 				if decision, found, err := l.startedDecision(ctx, runID); err != nil || !found || (decision.BlockConflict == nil && decision.DeskDocument == "") {
 					return fmt.Errorf("refusal for %s has no worker_session", runID)
 				}

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -236,5 +237,33 @@ func TestRetainedWorkerSessionAcceptsReplayUnjudgedGateRefusal(t *testing.T) {
 	s, err := l.retainedWorkerSession(context.Background(), "replay-unjudged")
 	if err != nil || s != nil {
 		t.Fatalf("retainedWorkerSession = (%+v, %v), want (nil, nil)", s, err)
+	}
+}
+
+// A gate refusal that triggered a split call clears its worker_session on purpose so abandon
+// releases the lane; retaining must accept it rather than fault the item with preserve-failed.
+func TestRetainedWorkerSessionAcceptsSplitCallGateRefusal(t *testing.T) {
+	f, l, _, _ := returnedSessionFixture(t, RefusalGate)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO events(kind, object_type, object_id, payload, ts) VALUES(?, 'run', 'split-gate', ?, 3)`,
+			RefusalKind, `{"run_id":"split-gate","item_id":"item-a","step":"gate","detail":"gate refused"}`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO events(kind, object_type, object_id, payload, ts) VALUES(?, 'item', 'item-a', ?, 4)`,
+			item.SplitCallKind, `{"item_id":"item-a","run_id":"split-gate","caller":"verifier","status":"pending"}`)
+		return err
+	})
+	s, err := l.retainedWorkerSession(context.Background(), "split-gate")
+	if err != nil || s != nil {
+		t.Fatalf("retainedWorkerSession = (%+v, %v), want (nil, nil)", s, err)
+	}
+	// Without the split call the same refusal is still a legacy record.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO events(kind, object_type, object_id, payload, ts) VALUES(?, 'run', 'no-split-gate', ?, 5)`,
+			RefusalKind, `{"run_id":"no-split-gate","item_id":"item-a","step":"gate","detail":"gate refused"}`)
+		return err
+	})
+	if _, err := l.retainedWorkerSession(context.Background(), "no-split-gate"); err == nil {
+		t.Fatal("refusal with no worker_session and no split call was accepted")
 	}
 }

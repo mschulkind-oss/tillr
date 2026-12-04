@@ -200,6 +200,7 @@ SetState
 SetStateWithReceipt
 SingleWorkerWorkflow
 SplitCall
+SplitCallKind
 SplitCallStatusAmended
 SplitCallStatusNoSplit
 SplitCallStatusPending
