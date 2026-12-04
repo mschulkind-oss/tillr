@@ -1197,8 +1197,27 @@ actor and whether a loop was running.
 `tillr drain scale --root . --max-agents 3` (or its alias `--lanes 3`) saves the running-agent limit; the running loop
 applies it on its next pass without signaling workers. An explicit `--max-agents` (or `--lanes`) on a fresh
 start replaces the saved target. Lowering it stops fresh ordinary dispatches once active ordinary
-agents reach the new limit; running items keep serving the work they hold. Express work runs
-outside the limit and is unchanged.
+agents reach the new limit; running items keep serving the work they hold.
+
+`tillr drain scale` also takes:
+
+- `--express M` saves the express-agent limit (`express_lanes`). In item-worktree mode the loop
+  stops new express starts at the limit, and `0` stops them all; express work already running,
+  workflows, and unlanded candidates finish. Without a saved value, `[lanes] express` applies
+  and `0` there still means uncapped.
+- `--pause` (with a running loop) asks the newest running single-worker runs above a lowered
+  limit to pause their session, bounded by `roll.pause_timeout_seconds`. Each enters a durable
+  scale-pause hold (the `scale_pauses` table, beside its `quota_pauses` row), so it stays
+  dormant across loop restarts until running concurrency in its pool drops below the limit or
+  the limit is raised. It then resumes in place, ahead of any fresh start. Workflow runs above
+  the limit are not paused; they finish.
+- `--wait` blocks until a running loop has applied the saved limit on a pass (and applied a
+  queued `--pause`), or until `--wait-timeout` (default one minute). On timeout the saved limit
+  is kept, the command says so and exits 1.
+- `--json` prints the result, including `loop_present`, `pause_queued`, `acknowledged` and
+  `timed_out`.
+
+At least one of `--max-agents`/`--lanes` or `--express` is required, and `0` is valid for either.
 
 ## Lanes that staging refuses
 

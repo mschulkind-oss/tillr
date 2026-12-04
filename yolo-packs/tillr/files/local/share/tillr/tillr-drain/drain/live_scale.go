@@ -13,10 +13,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
+	"github.com/mschulkind-oss/tillr-drain/internal/scalepause"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -29,19 +32,122 @@ func init() {
 	}
 }
 
+// ScaleRequest is what `tillr drain scale` saves: an ordinary-lane target, an express
+// target, or both (nil leaves a pool alone), and whether workers above a lowered target
+// are paused rather than left to finish.
+type ScaleRequest struct {
+	Ordinary *int
+	Express  *int
+	Pause    bool
+}
+
+// ScaleResult reports what a ScaleTargets call saved and whether a loop was running.
+type ScaleResult struct {
+	Ordinary    *int `json:"ordinary_lanes"`
+	Express     *int `json:"express_lanes"`
+	Pause       bool `json:"pause"`
+	LoopPresent bool `json:"loop_present"`
+	// PauseQueued is true when a running loop will pause workers above a lowered target
+	// on its next pass.
+	PauseQueued bool `json:"pause_queued"`
+}
+
 // Scale saves an ordinary-lane target without claiming lanes or signaling workers.
 func Scale(ctx context.Context, path string, count int) error {
-	if count < 0 {
-		return Usagef("scale needs --max-agents N (N >= 0)")
+	_, err := ScaleTargets(ctx, path, ScaleRequest{Ordinary: &count})
+	return err
+}
+
+// ScaleTargets saves the requested pool targets in drain_runtime_config. Zero is a valid
+// count for either pool. With Pause and a running loop it also records a pause request
+// that the loop's next pass applies to workers above a lowered target.
+func ScaleTargets(ctx context.Context, path string, req ScaleRequest) (ScaleResult, error) {
+	res := ScaleResult{Ordinary: req.Ordinary, Express: req.Express, Pause: req.Pause}
+	if req.Ordinary == nil && req.Express == nil {
+		return res, Usagef("scale needs --max-agents N, --lanes N or --express M")
+	}
+	for _, count := range []*int{req.Ordinary, req.Express} {
+		if count != nil && *count < 0 {
+			return res, Usagef("scale counts must be zero or more, got %d", *count)
+		}
 	}
 	operator, err := user.Current()
 	if err != nil {
-		return err
+		return res, err
 	}
 	at := time.Now().UTC()
-	live, _ := HasLiveLoop(ctx, path, at)
-	_, err = runtimeconfig.Set(ctx, path, runtimeconfig.OrdinaryLanes, count, operator.Username, at, live)
-	return err
+	res.LoopPresent, _ = HasLiveLoop(ctx, path, at)
+	if req.Ordinary != nil {
+		if _, err := runtimeconfig.Set(ctx, path, runtimeconfig.OrdinaryLanes, *req.Ordinary, operator.Username, at, res.LoopPresent); err != nil {
+			return res, err
+		}
+	}
+	if req.Express != nil {
+		if _, err := runtimeconfig.Set(ctx, path, runtimeconfig.ExpressLanes, *req.Express, operator.Username, at, res.LoopPresent); err != nil {
+			return res, err
+		}
+	}
+	if req.Pause && res.LoopPresent {
+		for pool, count := range map[string]*int{scalepause.Ordinary: req.Ordinary, scalepause.Express: req.Express} {
+			if count == nil {
+				continue
+			}
+			if err := scalepause.RequestPause(ctx, path, pool, at); err != nil {
+				return res, err
+			}
+			res.PauseQueued = true
+		}
+	}
+	return res, nil
+}
+
+// WaitScale blocks until a running loop has acknowledged every target in res (and applied
+// any queued pause request), or until timeout. It returns false on timeout, leaving the
+// stored targets in place. With no running loop there is nothing to wait for and it
+// returns true: the targets apply at the next start.
+func WaitScale(ctx context.Context, path string, res ScaleResult, timeout, poll time.Duration) (bool, error) {
+	if !res.LoopPresent {
+		return true, nil
+	}
+	want := map[string]int{}
+	if res.Ordinary != nil {
+		want[scalepause.Ordinary] = *res.Ordinary
+	}
+	if res.Express != nil {
+		want[scalepause.Express] = *res.Express
+	}
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	for {
+		acks, intents, err := scalepause.ReadAcks(ctx, path)
+		if err != nil {
+			return false, err
+		}
+		done := true
+		for pool, value := range want {
+			if a, ok := acks[pool]; !ok || a.Value != value || intents[pool] {
+				done = false
+			}
+		}
+		if done {
+			return true, nil
+		}
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-deadline.C:
+			return false, nil
+		case <-time.After(poll):
+		}
+	}
+}
+
+// scaleState is the loop's live-scale state: the saved express target, the target each
+// pool last acknowledged, and the gate that serializes scale-pause resumes.
+type scaleState struct {
+	express atomic.Pointer[int]
+	mu      sync.Mutex
+	acked   map[string]int
 }
 
 // lanes returns the immutable set of currently offered lanes, not the set of all
@@ -77,6 +183,10 @@ func (l *Loop) targetLanesForOrdinaryCount(count int) []string {
 }
 
 func readSavedOrdinaryLaneTarget(ctx context.Context, path string) (int, bool, error) {
+	return readSavedLaneTarget(ctx, path, runtimeconfig.OrdinaryLanes)
+}
+
+func readSavedLaneTarget(ctx context.Context, path, key string) (int, bool, error) {
 	s, err := store.OpenRead(ctx, path)
 	if err != nil {
 		return 0, false, err
@@ -89,7 +199,7 @@ func readSavedOrdinaryLaneTarget(ctx context.Context, path string) (int, bool, e
 		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='drain_runtime_config')`).Scan(&exists); err != nil || !exists {
 			return err
 		}
-		err := r.QueryRow(`SELECT value_json FROM drain_runtime_config WHERE key='ordinary_lanes'`).Scan(&count)
+		err := r.QueryRow(`SELECT value_json FROM drain_runtime_config WHERE key=?`, key).Scan(&count)
 		found = err == nil
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
@@ -220,7 +330,7 @@ func FormatStartOptionsLine(opts []StartOption) string {
 	return "loop: start-options: " + strings.Join(parts, ", ")
 }
 
-func (l *Loop) refreshLaneCount(ctx context.Context, startup bool) error {
+func (l *Loop) refreshOrdinaryLaneCount(ctx context.Context, startup bool) error {
 	if !l.cfg.LiveScale {
 		return nil
 	}
@@ -426,4 +536,231 @@ value_json=excluded.value_json,source=excluded.source,updated_at=excluded.update
 		}
 		return nil
 	})
+}
+
+// refreshLaneCount applies the saved pool targets at a pass boundary: the ordinary lane
+// set, the express limit, any queued scale-pause request, and the acknowledgements a
+// waiting `scale --wait` reads.
+func (l *Loop) refreshLaneCount(ctx context.Context, startup bool) error {
+	if err := l.refreshOrdinaryLaneCount(ctx, startup); err != nil {
+		return err
+	}
+	if !l.cfg.LiveScale {
+		return nil
+	}
+	if err := l.refreshExpressTarget(ctx); err != nil {
+		return err
+	}
+	if !startup {
+		if err := l.applyScalePauses(ctx); err != nil {
+			return err
+		}
+	}
+	return l.acknowledgeScale(ctx)
+}
+
+func (l *Loop) refreshExpressTarget(ctx context.Context) error {
+	count, found, err := readSavedLaneTarget(ctx, l.cfg.Store, runtimeconfig.ExpressLanes)
+	if err != nil {
+		return err
+	}
+	if !found {
+		if l.scale.express.Swap(nil) != nil {
+			l.signalPassWake()
+		}
+		return nil
+	}
+	if count < 0 {
+		return Usagef("invalid saved express lane count %d", count)
+	}
+	if prev := l.scale.express.Load(); prev == nil || *prev != count {
+		l.scale.express.Store(&count)
+		l.signalPassWake()
+		l.reportf("loop: express lane target is now %d\n", count)
+	}
+	return nil
+}
+
+// scaleTarget is the live concurrency target of pool, and whether the pool is bounded.
+func (l *Loop) scaleTarget(pool string) (int, bool) {
+	if pool == scalepause.Express {
+		return l.expressAgentLimit()
+	}
+	return ordinaryLaneCount(l.lanes()), true
+}
+
+// acknowledgeScale records each saved target this loop now enforces, so `scale --wait`
+// can tell the next pass saw it. It writes only when a value changed.
+func (l *Loop) acknowledgeScale(ctx context.Context) error {
+	for _, pool := range scalepause.Pools {
+		key := runtimeconfig.OrdinaryLanes
+		if pool == scalepause.Express {
+			key = runtimeconfig.ExpressLanes
+		}
+		saved, found, err := readSavedLaneTarget(ctx, l.cfg.Store, key)
+		if err != nil || !found {
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		l.scale.mu.Lock()
+		last, seen := l.scale.acked[pool]
+		l.scale.mu.Unlock()
+		if seen && last == saved {
+			continue
+		}
+		if err := scalepause.Acknowledge(ctx, l.cfg.Store, pool, saved, l.cfg.Now().UTC()); err != nil {
+			return err
+		}
+		l.scale.mu.Lock()
+		if l.scale.acked == nil {
+			l.scale.acked = map[string]int{}
+		}
+		l.scale.acked[pool] = saved
+		l.scale.mu.Unlock()
+	}
+	return nil
+}
+
+// applyScalePauses answers a `scale --pause` request: for each requested pool it asks the
+// newest running single-worker runs above the target to pause their session (bounded by
+// roll.pause_timeout_seconds) and records a scale pause for each beside its quota pause,
+// so the pause survives a restart. Workflow runs above the target finish gracefully.
+func (l *Loop) applyScalePauses(ctx context.Context) error {
+	rd, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return err
+	}
+	var intents map[string]bool
+	err = rd.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		intents, err = scalepause.Intents(r)
+		return err
+	})
+	rd.Close()
+	if err != nil || len(intents) == 0 {
+		return err
+	}
+	s, err := store.Open(ctx, l.cfg.Store, false)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	now := l.cfg.Now()
+	timeout := l.pauseTimeoutSeconds()
+	var paused []string
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		paused = nil
+		if err := scalepause.EnsureSchema(tx); err != nil {
+			return err
+		}
+		if err := scalepause.Prune(tx); err != nil {
+			return err
+		}
+		works, err := readPending(tx.Reader())
+		if err != nil {
+			return err
+		}
+		single := map[string]Decision{}
+		for _, w := range works {
+			if !w.Done && quotaSingleRun(w.Decision) {
+				single[w.Decision.RunRequest.RunID] = w.Decision
+			}
+		}
+		for _, pool := range scalepause.Pools {
+			if !intents[pool] {
+				continue
+			}
+			if target, bounded := l.scaleTarget(pool); bounded {
+				running, err := scalepause.Running(tx.Reader(), pool, now)
+				if err != nil {
+					return err
+				}
+				excess := len(running) - target
+				for _, w := range running {
+					if excess <= 0 {
+						break
+					}
+					excess--
+					d, ok := single[w.RunID]
+					if !ok {
+						continue
+					}
+					if err := policy.RecordQuotaPeerPause(tx, w.RunID, d.ItemID, d.LaneID, w.Backend, timeout, now); err != nil {
+						return err
+					}
+					if backend, err := policy.QuotaPauseBackend(tx.Reader(), w.RunID); err != nil {
+						return err
+					} else if backend == "" {
+						continue
+					}
+					if err := scalepause.Record(tx, w, pool, now); err != nil {
+						return err
+					}
+					paused = append(paused, w.RunID)
+				}
+			}
+			if err := scalepause.ClearIntent(tx, pool); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, id := range paused {
+		l.reportf("loop: scale pause requested for run %s\n", id)
+	}
+	return nil
+}
+
+// scaleHold reports whether a paused run must stay dormant: it holds a scale pause and its
+// pool is still at or over target. When the pool has room it releases the hold, under the
+// scale gate so two held runs cannot both take the one open slot, and the caller resumes
+// the run in place.
+func (l *Loop) scaleHold(ctx context.Context, d Decision, runID string) (bool, error) {
+	rd, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return false, err
+	}
+	var hold *scalepause.Hold
+	err = rd.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		hold, err = scalepause.Lookup(r, runID)
+		return err
+	})
+	rd.Close()
+	if err != nil || hold == nil {
+		return false, err
+	}
+	l.scale.mu.Lock()
+	defer l.scale.mu.Unlock()
+	s, err := store.Open(ctx, l.cfg.Store, false)
+	if err != nil {
+		return false, err
+	}
+	defer s.Close()
+	held := false
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		target, bounded := l.scaleTarget(hold.Pool)
+		running, err := scalepause.Running(tx.Reader(), hold.Pool, l.cfg.Now())
+		if err != nil {
+			return err
+		}
+		if bounded && len(running) >= target {
+			held = true
+			return nil
+		}
+		return scalepause.Release(tx, runID)
+	})
+	if err != nil || !held {
+		return false, err
+	}
+	backend := ""
+	if d.RunRequest != nil {
+		backend = d.RunRequest.Backend
+	}
+	return true, l.holdQuotaRun(ctx, d, backend)
 }

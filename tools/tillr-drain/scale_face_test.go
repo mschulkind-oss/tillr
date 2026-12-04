@@ -1,0 +1,70 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
+)
+
+func runScaleFace(t *testing.T, args ...string) (int, string) {
+	t.Helper()
+	old := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout = w
+	done := make(chan string)
+	go func() { b, _ := io.ReadAll(r); done <- string(b) }()
+	code := scaleFace(args)
+	os.Stdout = old
+	_ = w.Close()
+	return code, <-done
+}
+
+func TestScaleFaceNeedsATargetAndAcceptsZeroForEitherPool(t *testing.T) {
+	root, storePath := configFixture(t)
+	if code, _ := runScaleFace(t, "--root", root, "--store", storePath); code == 0 {
+		t.Fatal("scale with no target succeeded")
+	}
+	if code, _ := runScaleFace(t, "--root", root, "--store", storePath, "--pause"); code == 0 {
+		t.Fatal("scale --pause alone succeeded")
+	}
+	if code, out := runScaleFace(t, "--root", root, "--store", storePath, "--express", "0", "--lanes", "0", "--json"); code != 0 {
+		t.Fatalf("scale to zero exit %d: %s", code, out)
+	} else {
+		var res map[string]any
+		if err := json.Unmarshal([]byte(out), &res); err != nil {
+			t.Fatalf("scale --json is not JSON: %v: %q", err, out)
+		}
+		if res["ordinary_lanes"] != float64(0) || res["express_lanes"] != float64(0) || res["loop_present"] != false || res["timed_out"] != false {
+			t.Errorf("scale --json = %v", res)
+		}
+	}
+	rows, err := runtimeconfig.Read(context.Background(), storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows[runtimeconfig.OrdinaryLanes].Value != float64(0) || rows[runtimeconfig.ExpressLanes].Value != float64(0) {
+		t.Errorf("saved targets = %+v, want both zero", rows)
+	}
+	if code, _ := runScaleFace(t, "--root", root, "--store", storePath, "--express", "-3"); code == 0 {
+		t.Error("a negative express target was accepted")
+	}
+}
+
+func TestScaleFaceWaitWithNoLoopReturnsAtOnceAndPauseSaysItHadNothingToPause(t *testing.T) {
+	root, storePath := configFixture(t)
+	code, out := runScaleFace(t, "--root", root, "--store", storePath, "--express", "1", "--pause", "--wait")
+	if code != 0 {
+		t.Fatalf("scale --wait with no loop exit %d: %s", code, out)
+	}
+	if !strings.Contains(out, "no loop is running") {
+		t.Errorf("output does not say no loop is running: %q", out)
+	}
+}

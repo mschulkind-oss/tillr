@@ -375,3 +375,24 @@ CREATE TABLE IF NOT EXISTS node_exceptions (
 );
 CREATE INDEX IF NOT EXISTS node_exceptions_node ON node_exceptions (item_id, attempt, node_id);
 `
+
+// ScalePauseDDL holds the live-scale state of the running-agent pools: scale_pauses names
+// each worker paused because its pool target was lowered (a durable hold parallel to
+// quota_pauses), scale_pause_intents records a `scale --pause` request until a loop pass
+// applies it, and scale_acks records the target each pool's loop last applied.
+const ScalePauseDDL = `CREATE TABLE IF NOT EXISTS scale_pauses (
+  run_id TEXT PRIMARY KEY,
+  item_id TEXT NOT NULL,
+  lane_id TEXT NOT NULL,
+  pool TEXT NOT NULL CHECK (pool IN ('ordinary','express')),
+  paused_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS scale_pause_intents (
+  pool TEXT PRIMARY KEY CHECK (pool IN ('ordinary','express')),
+  requested_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS scale_acks (
+  pool TEXT PRIMARY KEY CHECK (pool IN ('ordinary','express')),
+  value INTEGER NOT NULL,
+  acked_at INTEGER NOT NULL
+)`

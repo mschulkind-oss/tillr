@@ -21,9 +21,8 @@ func quotaSingleRun(d Decision) bool {
 	return d.RunRequest != nil && (d.Workflow == nil || isSingleWorkerWorkflow(d.Workflow)) && len(d.Parallel) == 0 && d.BlockConflict == nil && d.RunRequest.Backend != "command"
 }
 
-// Called in the refusal-window transaction, so every peer's reason survives a
-// loop restart along with its pause request. Reserves/probe errors never call it.
-func (l *Loop) pauseQuotaPeers(tx *store.Tx, backend, refusing string) error {
+// pauseTimeoutSeconds is roll.pause_timeout_seconds, the bound on a session-pause request.
+func (l *Loop) pauseTimeoutSeconds() int64 {
 	pauseTimeout := l.postLandingSettings().Roll.PauseTimeoutSeconds
 	if pauseTimeout <= 0 {
 		if cfg, err := settings.Read(l.cfg.Root); err == nil {
@@ -32,6 +31,13 @@ func (l *Loop) pauseQuotaPeers(tx *store.Tx, backend, refusing string) error {
 			pauseTimeout = 120
 		}
 	}
+	return pauseTimeout
+}
+
+// Called in the refusal-window transaction, so every peer's reason survives a
+// loop restart along with its pause request. Reserves/probe errors never call it.
+func (l *Loop) pauseQuotaPeers(tx *store.Tx, backend, refusing string) error {
+	pauseTimeout := l.pauseTimeoutSeconds()
 	works, err := readPending(tx.Reader())
 	if err != nil {
 		return err

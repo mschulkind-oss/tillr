@@ -1011,6 +1011,11 @@ func scaleFace(args []string) int {
 	path := fs.String("store", "", "the loop's store (default: <root>/.tillr/state.db)")
 	maxAgents := fs.Int("max-agents", -1, "running-agent limit (0 stops new ordinary starts)")
 	lanes := fs.Int("lanes", -1, "alias for --max-agents")
+	express := fs.Int("express", -1, "express-agent limit (0 stops new express starts)")
+	pause := fs.Bool("pause", false, "pause the newest running workers above a lowered limit and hold them until there is room")
+	wait := fs.Bool("wait", false, "block until a running loop acknowledges the target on its next pass")
+	waitTimeout := fs.Duration("wait-timeout", time.Minute, "how long --wait blocks before giving up (the saved target is kept)")
+	asJSON := fs.Bool("json", false, "emit the result as JSON")
 	if err := parseFlags(fs, args); err != nil {
 		return fail(err)
 	}
@@ -1022,14 +1027,71 @@ func scaleFace(args []string) int {
 	}
 	setFlags := map[string]bool{}
 	fs.Visit(func(set *flag.Flag) { setFlags[set.Name] = true })
-	target, _, err := resolveAgentLimit(setFlags, *maxAgents, *lanes, -1)
+	target, hasOrdinary, err := resolveAgentLimit(setFlags, *maxAgents, *lanes, -1)
 	if err != nil {
 		return fail(err)
 	}
-	if err := drain.Scale(context.Background(), *path, target); err != nil {
+	if !hasOrdinary && !setFlags["express"] {
+		return fail(drain.Usagef("scale needs --max-agents N (or --lanes N), --express M, or both (counts >= 0)"))
+	}
+	if (hasOrdinary && target < 0) || (setFlags["express"] && *express < 0) {
+		return fail(drain.Usagef("scale counts must be zero or more"))
+	}
+	req := drain.ScaleRequest{Pause: *pause}
+	if hasOrdinary {
+		req.Ordinary = &target
+	}
+	if setFlags["express"] {
+		req.Express = express
+	}
+	ctx := context.Background()
+	res, err := drain.ScaleTargets(ctx, *path, req)
+	if err != nil {
 		return fail(err)
 	}
-	fmt.Printf("loop: saved ordinary lane target %d; takes effect on the next pass or start\n", target)
+	out := struct {
+		drain.ScaleResult
+		Waited       bool `json:"waited"`
+		Acknowledged bool `json:"acknowledged"`
+		TimedOut     bool `json:"timed_out"`
+	}{ScaleResult: res}
+	if *wait {
+		out.Waited = res.LoopPresent
+		ok, err := drain.WaitScale(ctx, *path, res, *waitTimeout, 250*time.Millisecond)
+		if err != nil {
+			return fail(err)
+		}
+		out.Acknowledged = ok && res.LoopPresent
+		out.TimedOut = !ok
+	}
+	if *asJSON {
+		if err := json.NewEncoder(os.Stdout).Encode(out); err != nil {
+			return fail(err)
+		}
+	} else {
+		if req.Ordinary != nil {
+			fmt.Printf("loop: saved ordinary lane target %d; takes effect on the next pass or start\n", *req.Ordinary)
+		}
+		if req.Express != nil {
+			fmt.Printf("loop: saved express lane target %d; takes effect on the next pass or start\n", *req.Express)
+		}
+		if res.PauseQueued {
+			fmt.Println("loop: workers above a lowered target will be paused on the next pass and held until there is room")
+		} else if *pause && !res.LoopPresent {
+			fmt.Println("loop: no loop is running, so --pause has no workers to pause")
+		}
+		switch {
+		case out.Acknowledged:
+			fmt.Println("loop: acknowledged by the running loop")
+		case out.TimedOut:
+			fmt.Printf("loop: no acknowledgement within %s; the saved target is kept and applies on the next pass\n", *waitTimeout)
+		case *wait:
+			fmt.Println("loop: no loop is running; the target applies at the next start")
+		}
+	}
+	if out.TimedOut {
+		return record.ExitNegative
+	}
 	return record.ExitOK
 }
 

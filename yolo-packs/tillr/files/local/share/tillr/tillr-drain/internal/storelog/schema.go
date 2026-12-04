@@ -50,6 +50,9 @@ const BackendOutcomesDDL = ddl.BackendOutcomesDDL
 // RuntimeConfigSchema is the table of operator-configured runtime settings.
 const RuntimeConfigSchema = ddl.RuntimeConfigSchema
 
+// ScalePauseDDL holds the live-scale pause holds, pause requests and acknowledgements.
+const ScalePauseDDL = ddl.ScalePauseDDL
+
 // SeatShareEpochsDDL is the table of per-seat share epochs (D-LD7).
 const SeatShareEpochsDDL = ddl.SeatShareEpochsDDL
 

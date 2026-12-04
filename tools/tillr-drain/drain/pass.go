@@ -23,6 +23,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/holdrelease"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/readystephold"
+	"github.com/mschulkind-oss/tillr-drain/internal/scalepause"
 	"github.com/mschulkind-oss/tillr-drain/internal/statepartition"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -1386,6 +1387,14 @@ func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, i
 				}
 				_, _, _, refused := refusedWindow(*rec)
 				if backend != "" && (rec.State == run.StatePaused || refused) {
+					if held, err := scalepause.Binding(r, rec.RunID, at); err != nil {
+						return Decision{}, err
+					} else if held {
+						// A scale pause keeps the run dormant until its pool has room.
+						d.Action, d.Reason, d.To = ActionHold, ReasonAgentLimit, ""
+						identifyDecision(&d)
+						return d, nil
+					}
 					if policy == nil {
 						d.Action, d.Reason, d.To = ActionHold, ReasonBackendWindow, ""
 						identifyDecision(&d)
@@ -1868,8 +1877,9 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		}
 		syncRoadmaps := l.syncRoadmapsSettings()
 		proseRewrite := l.proseRewriteSettings()
+		expressLimit, expressLimitSet := l.expressAgentLimit()
 		replaysInFlight, proofInFlight := l.exclusiveInFlightState()
-		tick = Pass{examineItem: onlyItem, ownerMigration: l.ownerMigrationItem != "", loopHolds: loopHolds, startRefs: refs, Comments: l.commentsSettings(), Mechanic: l.mechanicSettings(), WorkflowDefaults: l.workflowDefaultsSettings(), SyncRoadmaps: &syncRoadmaps, ProseRewrite: &proseRewrite, GatesInFlight: l.gateCount(), baseReplaysInFlight: replaysInFlight, trunkProofInFlight: proofInFlight, Build: &l.build, Now: at.Format(time.RFC3339Nano), AvailableLanes: &available, ItemWorktrees: l.cfg.ItemWorktrees, ExpressLimit: l.expressAgentLimit(), ClassifyUnanchored: l.cfg.ClassifyUnanchored, DisableFilingRead: l.cfg.DisableFilingRead, WorktreeSnapshot: wtSnap, OutLanes: l.outLanes()}
+		tick = Pass{examineItem: onlyItem, ownerMigration: l.ownerMigrationItem != "", loopHolds: loopHolds, startRefs: refs, Comments: l.commentsSettings(), Mechanic: l.mechanicSettings(), WorkflowDefaults: l.workflowDefaultsSettings(), SyncRoadmaps: &syncRoadmaps, ProseRewrite: &proseRewrite, GatesInFlight: l.gateCount(), baseReplaysInFlight: replaysInFlight, trunkProofInFlight: proofInFlight, Build: &l.build, Now: at.Format(time.RFC3339Nano), AvailableLanes: &available, ItemWorktrees: l.cfg.ItemWorktrees, ExpressLimit: expressLimit, ExpressLimitSet: expressLimitSet, ClassifyUnanchored: l.cfg.ClassifyUnanchored, DisableFilingRead: l.cfg.DisableFilingRead, WorktreeSnapshot: wtSnap, OutLanes: l.outLanes()}
 		if refs != nil && refs.purePass {
 			tick.docPrereqs = l.cachedDocPrereqs()
 		}

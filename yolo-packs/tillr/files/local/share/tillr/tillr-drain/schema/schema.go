@@ -131,6 +131,10 @@ func init() {
 		panic(err)
 	}
 
+	if err := store.RegisterDDL("drain-scale-pause", ddl.ScalePauseDDL); err != nil {
+		panic(err)
+	}
+
 	if err := store.RegisterDDL("drain-seat-share-epochs", ddl.SeatShareEpochsDDL); err != nil {
 		panic(err)
 	}

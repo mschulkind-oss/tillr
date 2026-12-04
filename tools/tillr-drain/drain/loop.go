@@ -450,6 +450,7 @@ type LoopResult struct {
 // are only this process's wake triggers. Each run retains its own boundary bracket.
 type Loop struct {
 	liveLanes                            atomic.Pointer[[]string]
+	scale                                scaleState   // saved express target and the scale-pause gate
 	laneOfferMu                          sync.RWMutex // orders target publication against claims
 	reportedAlarms                       []string     // Previous pass's display, not an availability input.
 	actors                               bgactors.State
@@ -3419,6 +3420,9 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 		}
 		if interrupted && (refused || record.State == run.StatePaused) {
 			prepared = true
+			if held, err := l.scaleHold(ctx, decision, record.RunID); err != nil || held {
+				return laneOutcome{err: err}
+			}
 			resumed, resumedLog, stop, expectedBackend, err := l.resumeQuotaRun(ctx, decision, record, tick, at, result, watched)
 			if err != nil || stop != "" || resumed.RunID == "" {
 				return laneOutcome{stop: stop, err: err}

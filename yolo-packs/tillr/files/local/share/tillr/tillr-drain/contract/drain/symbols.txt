@@ -89,7 +89,9 @@ RetryEnvelope
 RetryRequest
 Runner
 SaveSeatProfile
-Scale
+ScaleRequest
+ScaleResult
+ScaleTargets
 SchemaRollCheckLine
 SeatProfileSelection
 SetReleaseCutoff
@@ -105,6 +107,7 @@ TakePlainBoundary
 TrunkRef
 Usagef
 VantageQuestions
+WaitScale
 WhyAnswer
 WhyForItem
 WhyRow

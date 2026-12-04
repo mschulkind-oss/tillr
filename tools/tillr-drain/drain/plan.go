@@ -42,6 +42,9 @@ import (
 	"github.com/mschulkind-oss/tillr/testbudgets"
 )
 
+// expressBounded reports whether the express pool has a limit, including a limit of zero.
+func (t Pass) expressBounded() bool { return t.ExpressLimit > 0 || t.ExpressLimitSet }
+
 // Pass is the pure planner's input. The store supplies lanes when none are offered.
 // MaxDispatches optionally limits a simulation; the live loop never sets it.
 // Now optionally supplies observation metadata, never an identity.
@@ -51,8 +54,11 @@ type Pass struct {
 	// Mechanic is the repository's [mechanic] settings, not a caller-supplied pass field.
 	Mechanic *settings.MechanicSettings `json:"-"`
 	// ExpressLimit is the [lanes] express cap on concurrent express agents in item-worktree
-	// mode. Zero leaves express work uncapped.
+	// mode. Zero leaves express work uncapped unless ExpressLimitSet is true.
 	ExpressLimit int `json:"-"`
+	// ExpressLimitSet makes ExpressLimit binding at zero: an operator's saved express
+	// target of 0 stops new express starts, where an unset limit leaves them uncapped.
+	ExpressLimitSet bool `json:"-"`
 	// Operator examination considers one item's next step while still reading
 	// every existing lane reservation and readiness dependency. It must not
 	// allocate free lanes to sibling plans that this command will not execute.
@@ -1070,7 +1076,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		if err != nil {
 			return err
 		}
-		if tick.ItemWorktrees && tick.ExpressLimit > 0 {
+		if tick.ItemWorktrees && tick.expressBounded() {
 			initialActiveExpress, err = collectActiveExpressAgents(r, at, works, designHistory, expressByIDFromRows(items))
 			if err != nil {
 				return err
@@ -4265,7 +4271,7 @@ func (p *planner) borrowExpressSlot(desk string) {
 		return
 	}
 	if p.tick.ItemWorktrees {
-		if p.tick.ExpressLimit <= 0 {
+		if !p.tick.expressBounded() {
 			return
 		}
 		key := "desk:" + desk
@@ -4379,7 +4385,7 @@ func (p *planner) ordinaryAgentSlotOpen(express, isCommand bool, runKey string) 
 // expressCapped reports whether an express start is bounded by [lanes] express: only in
 // item-worktree mode, where express work has no express-* directory to bound it.
 func (p *planner) expressCapped(express, isCommand bool) bool {
-	return express && !isCommand && p.captureStart == nil && p.tick.ItemWorktrees && p.tick.ExpressLimit > 0
+	return express && !isCommand && p.captureStart == nil && p.tick.ItemWorktrees && p.tick.expressBounded()
 }
 
 func (p *planner) claimOrdinaryAgentSlot(express, isCommand bool, lane, runKey string) {

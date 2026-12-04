@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/scalepause"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -412,6 +413,9 @@ func (l *Loop) settlementHeldByBackendOrWait(r *store.Reader, d Decision, rec *r
 		}
 		_, _, _, refused := refusedWindow(*rec)
 		if backend != "" && (rec.State == run.StatePaused || refused) {
+			if held, err := scalepause.Binding(r, rec.RunID, at); err != nil || held {
+				return held, err
+			}
 			if policy == nil {
 				return true, nil
 			}
