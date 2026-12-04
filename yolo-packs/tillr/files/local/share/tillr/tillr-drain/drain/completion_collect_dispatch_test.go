@@ -96,10 +96,10 @@ func TestReadyWorkDispatchesBeforeCollectionBacklogCompletes(t *testing.T) {
 	defer stopGC()
 
 	// Queue a completion so drainCompletionsCount drains drained > 0 before dispatch.
-	l.completions <- runCompletion{
+	l.pushCompletion(runCompletion{
 		id:     "run-prior-completed",
 		itemID: "",
-	}
+	})
 
 	passDone := make(chan error, 1)
 	result := &LoopResult{}
@@ -213,10 +213,10 @@ func TestInlinePassDispatchesReadyWorkBeforeCollectionBacklog(t *testing.T) {
 		}
 	}()
 
-	l.completions <- runCompletion{
+	l.pushCompletion(runCompletion{
 		id:     "run-prior-inline",
 		itemID: "",
-	}
+	})
 
 	passDone := make(chan error, 1)
 	result := &LoopResult{}
@@ -294,10 +294,10 @@ func TestDrainCompletionsSignalsGCAndRecordsSteps(t *testing.T) {
 	l.endedLaneMu.Lock()
 	defer l.endedLaneMu.Unlock()
 
-	l.completions <- runCompletion{
+	l.pushCompletion(runCompletion{
 		id:     "run-step-timing",
 		itemID: "",
-	}
+	})
 
 	endPhase := l.startPassPhase("drain_completions")
 	drained, stop, err := l.drainCompletionsCount(context.Background(), &LoopResult{})

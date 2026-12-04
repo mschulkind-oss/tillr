@@ -5,6 +5,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -33,6 +34,50 @@ func (l *Loop) planStillActive(p plannedApplication) bool {
 		((d.Action == ActionSettle || d.Action == ActionJudge) && d.RunRequest != nil && (l.active[d.RunRequest.RunID] || l.stageLaunch.HasRun(d.RunRequest.RunID) || l.examiningRuns[d.RunRequest.RunID] || l.gateLand.HasRun(d.RunRequest.RunID)))
 }
 
+func (l *Loop) hasCompletionQueue() bool {
+	return l.completions != nil
+}
+
+func (l *Loop) pendingCompletions() int {
+	return len(l.completions)
+}
+
+func (l *Loop) pushCompletion(c runCompletion) {
+	l.completions <- c
+}
+
+func (l *Loop) tryRecvCompletion() (runCompletion, bool) {
+	select {
+	case c := <-l.completions:
+		return c, true
+	default:
+		return runCompletion{}, false
+	}
+}
+
+func (l *Loop) recvCompletion(ctx context.Context) (runCompletion, bool) {
+	select {
+	case c := <-l.completions:
+		return c, true
+	case <-ctx.Done():
+		return runCompletion{}, false
+	}
+}
+
+func (l *Loop) waitCompletion(timeout time.Duration) (runCompletion, bool) {
+	if timeout <= 0 {
+		return l.tryRecvCompletion()
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case c := <-l.completions:
+		return c, true
+	case <-timer.C:
+		return runCompletion{}, false
+	}
+}
+
 // The pass may stop consuming notifications before shutdown joins examinations.
 // Their durable outcomes belong to the successor; they must not block this loop's exit.
 func (l *Loop) sendCompletion(ctx context.Context, c runCompletion) {
@@ -51,10 +96,9 @@ func (l *Loop) drainCompletionsCount(ctx context.Context, result *LoopResult) (i
 	// Drain only the completions already queued at entry so newly arriving
 	// completions wait for the next pass instead of postponing planning.
 	ctx = withPassStepTimer(ctx, l.passTimer)
-	limit := len(l.completions)
+	limit := l.pendingCompletions()
 	if limit == 0 {
-		select {
-		case c := <-l.completions:
+		if c, ok := l.tryRecvCompletion(); ok {
 			endStep := startPassStep(ctx, "finish_run_step")
 			stop, err := l.finishRunStepHandoff(ctx, c, result, false)
 			endStep()
@@ -67,28 +111,25 @@ func (l *Loop) drainCompletionsCount(ctx context.Context, result *LoopResult) (i
 				endSignal()
 			}
 			return 1, "", nil
-		default:
-			return 0, "", nil
 		}
+		return 0, "", nil
 	}
 	drained := 0
 	for drained < limit {
-		select {
-		case c := <-l.completions:
-			drained++
-			endStep := startPassStep(ctx, "finish_run_step")
-			// The pass drain only records each outcome: a handoff plans every open item,
-			// and the pass's own plan follows this drain and advances the reservation.
-			stop, err := l.finishRunStepHandoff(ctx, c, result, false)
-			endStep()
-			if stop != "" || err != nil {
-				return drained, stop, err
-			}
-		default:
-			goto done
+		c, ok := l.tryRecvCompletion()
+		if !ok {
+			break
+		}
+		drained++
+		endStep := startPassStep(ctx, "finish_run_step")
+		// The pass drain only records each outcome: a handoff plans every open item,
+		// and the pass's own plan follows this drain and advances the reservation.
+		stop, err := l.finishRunStepHandoff(ctx, c, result, false)
+		endStep()
+		if stop != "" || err != nil {
+			return drained, stop, err
 		}
 	}
-done:
 	if drained > 0 && l.cfg.ItemWorktrees && !l.nonLanding && !l.pollOnly {
 		endSignal := startPassStep(ctx, "signal_gc_collect")
 		l.signalGCWake()

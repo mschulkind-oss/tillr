@@ -103,7 +103,7 @@ func TestHeavyProofWaitsForPendingRestartWhileCandidateGatesRun(t *testing.T) {
 	}()
 
 	// Land the fixer through launchExamination.
-	h.l.completions = make(chan runCompletion, 1)
+	h.l.resetCompletions(1)
 	d := Decision{
 		Action:     ActionJudge,
 		ItemID:     c.ItemID,
@@ -113,10 +113,8 @@ func TestHeavyProofWaitsForPendingRestartWhileCandidateGatesRun(t *testing.T) {
 	work := &pendingWork{Decision: d, Candidate: &c, BaseSHA: c.BaseSHA, Gated: true}
 	h.l.launchExamination(ctx, d, work, h.l.cfg.Now(), &PassTiming{}, nil)
 
-	var completion runCompletion
-	select {
-	case completion = <-h.l.completions:
-	case <-time.After(hangGuard):
+	completion, ok := h.l.waitCompletion(hangGuard)
+	if !ok {
 		t.Fatal("fixer examination did not complete")
 	}
 	h.l.examinations.Wait()

@@ -10,15 +10,18 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+func (l *Loop) resetCompletions(capacity int) {
+	l.completions = make(chan runCompletion, capacity)
+}
+
 func receiveHandoffCompletion(t *testing.T, l *Loop) runCompletion {
 	t.Helper()
-	select {
-	case c := <-l.completions:
-		return c
-	case <-time.After(hangGuard):
+	c, ok := l.waitCompletion(hangGuard)
+	if !ok {
 		t.Fatal("loop did not publish the expected completion")
 		return runCompletion{}
 	}
+	return c
 }
 
 func TestCompletionHandsOffWorkflowWithoutAnotherFullPass(t *testing.T) {
@@ -33,7 +36,7 @@ func TestCompletionHandsOffWorkflowWithoutAnotherFullPass(t *testing.T) {
 		t.Fatalf("initial pass: %q, %v", stop, err)
 	}
 	first := receiveHandoffCompletion(t, l)
-	l.completions <- first
+	l.pushCompletion(first)
 	if stop, err := l.waitForTrigger(ctx, nil, l.cfg.Now(), result); stop != "" || err != nil {
 		t.Fatalf("worker handoff: %q, %v", stop, err)
 	}
@@ -89,7 +92,7 @@ func TestCompletedParentDoesNotRefuseNextDispatch(t *testing.T) {
 	completion := receiveHandoffCompletion(t, l)
 	// Deliver during the pass, after its first completion drain. The store
 	// already has the node advance that makes the parent's successor eligible.
-	l.cfg.Steps = handoffSyncSteps{Steps: steps, onSync: func() { l.completions <- completion }}
+	l.cfg.Steps = handoffSyncSteps{Steps: steps, onSync: func() { l.pushCompletion(completion) }}
 	l.syncedSHA = ""
 	if _, err := l.pass(ctx, result); err != nil {
 		t.Fatal(err)
@@ -153,5 +156,50 @@ func TestPendingRestartDoesNotBlockPassesDuringMechanicalWork(t *testing.T) {
 	locked = false
 	if stop, err := h.l.pass(ctx, result); stop != StopRestarted || err != nil {
 		t.Fatalf("deferred restart after mechanical work: %q, %v", stop, err)
+	}
+}
+
+func TestCompletionQueueHelpers(t *testing.T) {
+	l := &Loop{}
+	if l.hasCompletionQueue() {
+		t.Fatal("zero Loop reported hasCompletionQueue=true")
+	}
+	l.resetCompletions(4)
+	if !l.hasCompletionQueue() {
+		t.Fatal("resetCompletions did not initialize completion queue")
+	}
+	if got := l.pendingCompletions(); got != 0 {
+		t.Fatalf("pendingCompletions = %d, want 0", got)
+	}
+	if _, ok := l.tryRecvCompletion(); ok {
+		t.Fatal("tryRecvCompletion succeeded on empty queue")
+	}
+	if _, ok := l.waitCompletion(5 * time.Millisecond); ok {
+		t.Fatal("waitCompletion succeeded on empty queue")
+	}
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, ok := l.recvCompletion(canceled); ok {
+		t.Fatal("recvCompletion succeeded on canceled context")
+	}
+
+	l.pushCompletion(runCompletion{id: "run-1"})
+	l.pushCompletion(runCompletion{id: "run-2"})
+	if got := l.pendingCompletions(); got != 2 {
+		t.Fatalf("pendingCompletions = %d, want 2", got)
+	}
+	if c, ok := l.tryRecvCompletion(); !ok || c.id != "run-1" {
+		t.Fatalf("tryRecvCompletion = (%+v, %v), want run-1", c, ok)
+	}
+	if c, ok := l.waitCompletion(time.Second); !ok || c.id != "run-2" {
+		t.Fatalf("waitCompletion = (%+v, %v), want run-2", c, ok)
+	}
+
+	l.pushCompletion(runCompletion{id: "run-3"})
+	if c, ok := l.recvCompletion(context.Background()); !ok || c.id != "run-3" {
+		t.Fatalf("recvCompletion = (%+v, %v), want run-3", c, ok)
+	}
+	if got := l.pendingCompletions(); got != 0 {
+		t.Fatalf("pendingCompletions after drain = %d, want 0", got)
 	}
 }

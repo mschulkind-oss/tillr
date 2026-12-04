@@ -93,7 +93,7 @@ func TestProfileChangeBetweenBuildAndVerifyDispatchesVerifyOnCurrentBackend(t *t
 	defer func() {
 		close(steps.release)
 		for len(l.active) > 0 {
-			c := <-l.completions
+			c, _ := l.recvCompletion(context.Background())
 			delete(l.active, c.id)
 		}
 	}()
@@ -108,9 +108,10 @@ func TestProfileChangeBetweenBuildAndVerifyDispatchesVerifyOnCurrentBackend(t *t
 		if req.ItemID != "item-a" || req.NodeID != "verify" || req.Backend != "pi" {
 			t.Fatalf("verify dispatch = %+v, want item-a verify on pi", req)
 		}
-	case c := <-l.completions:
-		t.Fatalf("verify completed without running: %+v", c.outcome)
 	case <-time.After(hangGuard):
+		if c, ok := l.tryRecvCompletion(); ok {
+			t.Fatalf("verify completed without running: %+v", c.outcome)
+		}
 		t.Fatalf("verify did not dispatch after profile switch; result=%+v active=%d plan=%+v", result, len(l.active), planFor(t, l, "item-a"))
 	}
 
@@ -258,7 +259,7 @@ func TestQuotaHeldItemMovesToCurrentBackendAfterProfileChange(t *testing.T) {
 			defer func() {
 				close(steps.release)
 				for len(l.active) > 0 {
-					c := <-l.completions
+					c, _ := l.recvCompletion(context.Background())
 					delete(l.active, c.id)
 				}
 			}()
@@ -369,7 +370,7 @@ func TestProfileChangeWithRecordedVerifyRunDispatchesOnNewBackendWithoutRefusal(
 	defer func() {
 		close(steps.release)
 		for len(l.active) > 0 {
-			c := <-l.completions
+			c, _ := l.recvCompletion(context.Background())
 			delete(l.active, c.id)
 		}
 	}()
@@ -384,9 +385,10 @@ func TestProfileChangeWithRecordedVerifyRunDispatchesOnNewBackendWithoutRefusal(
 		if req.ItemID != "item-a" || req.NodeID != "verify" || req.Backend != "pi" || req.RunID != runID {
 			t.Fatalf("verify dispatch = %+v, want item-a verify %s on pi", req, runID)
 		}
-	case c := <-l.completions:
-		t.Fatalf("verify completed without running: %+v", c.outcome)
 	case <-time.After(hangGuard):
+		if c, ok := l.tryRecvCompletion(); ok {
+			t.Fatalf("verify completed without running: %+v", c.outcome)
+		}
 		t.Fatalf("verify did not dispatch after profile switch; result=%+v active=%d plan=%+v", result, len(l.active), planFor(t, l, "item-a"))
 	}
 

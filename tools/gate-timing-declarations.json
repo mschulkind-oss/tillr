@@ -141,13 +141,6 @@
       "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
     },
     {
-      "file": "tools/tillr-drain/drain/detached_gate_restart_test.go",
-      "snippet": "time.Sleep(25 * time.Millisecond)",
-      "kind": "backlog",
-      "reason": "pre-existing sleep in TestDetachedGateSupervisorReapsDescendantsWhenOwnerDies touched only to add t.Parallel()",
-      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
-    },
-    {
       "file": "tools/tillr-drain/drain/heavy_cancel_test.go",
       "snippet": "go func() { runtime.LockOSThread(); time.Sleep(time.Minute) }()",
       "kind": "backlog",
@@ -180,6 +173,34 @@
       "snippet": "time.Sleep(10 * time.Millisecond)",
       "kind": "backlog",
       "reason": "pre-existing sleep in TestInheritedChildrenAreReapedWithoutStealingNewOnes touched only to add t.Parallel()",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/completion_collect_dispatch_test.go",
+      "snippet": "time.Sleep(25 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing sleep in TestReadyWorkDispatchesBeforeCollectionBacklogCompletes touched only to migrate .completions",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/examine_coordinator_test.go",
+      "snippet": "time.Sleep(5 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing sleep in TestExamineCoordinatorClaimsOnRunExitedWithoutQueuePass touched only to migrate .completions",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/examine_coordinator_test.go",
+      "snippet": "time.Sleep(50 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing sleep in TestExamineCoordinatorClaimsOnRunExitedWithoutQueuePass touched only to migrate .completions",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/examine_coordinator_test.go",
+      "snippet": "time.Sleep(30 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing sleep in TestExamineCoordinatorFallbackPollWithNotificationsOff touched only to migrate .completions",
       "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
     }
   ]

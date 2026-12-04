@@ -349,8 +349,8 @@ func TestWorkflowReleaseAfterItemClosedSavesUncommittedHandoff(t *testing.T) {
 			t.Fatalf("advance to n2: stop=%q err=%v", stop, err)
 		}
 		if l.activeCount() > 0 {
-			c := <-l.completions
-			l.completions <- c
+			c, _ := l.recvCompletion(context.Background())
+			l.pushCompletion(c)
 		}
 	}
 	// Close item-a immediately after n2 completed (before n2 settles / n3 runs).

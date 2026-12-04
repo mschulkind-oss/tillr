@@ -90,7 +90,7 @@ func TestPolicyChangeRemovingBackendHoldsInProgressWorkflowItemAndContinuesLoop(
 	defer func() {
 		close(steps.release)
 		for len(l.active) > 0 {
-			c := <-l.completions
+			c, _ := l.recvCompletion(context.Background())
 			delete(l.active, c.id)
 		}
 	}()
@@ -185,7 +185,7 @@ func TestPolicyChangeRemovingSeatHoldsInProgressWorkflowItemAndContinuesLoop(t *
 	defer func() {
 		close(steps.release)
 		for len(l.active) > 0 {
-			c := <-l.completions
+			c, _ := l.recvCompletion(context.Background())
 			delete(l.active, c.id)
 		}
 	}()
@@ -262,7 +262,7 @@ func TestPolicyChangeRemovingBackendHoldsFailedItemAndContinuesLoop(t *testing.T
 	defer func() {
 		close(steps.release)
 		for len(l.active) > 0 {
-			c := <-l.completions
+			c, _ := l.recvCompletion(context.Background())
 			delete(l.active, c.id)
 		}
 	}()
@@ -345,7 +345,7 @@ func TestPolicyChangeRemovingDesignBackendHoldsConflictAndContinuesLoop(t *testi
 	defer func() {
 		close(steps.release)
 		for len(l.active) > 0 {
-			c := <-l.completions
+			c, _ := l.recvCompletion(context.Background())
 			delete(l.active, c.id)
 		}
 	}()

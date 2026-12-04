@@ -153,19 +153,18 @@ func TestExamineCoordinatorClaimsOnRunExitedWithoutQueuePass(t *testing.T) {
 	})
 
 	// Wait for the examine coordinator to complete examination without any queue pass.
-	select {
-	case c := <-l.completions:
-		if !c.fromExamineCoordinator {
-			t.Fatalf("expected completion from examine coordinator, got %+v", c)
-		}
-		if c.outcome.err != nil {
-			t.Fatalf("examine coordinator error: %v", c.outcome.err)
-		}
-		if c.itemID != d.ItemID || c.id != d.RunRequest.RunID {
-			t.Fatalf("unexpected completion: item=%q run=%q, want (%q, %q)", c.itemID, c.id, d.ItemID, d.RunRequest.RunID)
-		}
-	case <-time.After(hangGuard):
+	c, ok := l.waitCompletion(hangGuard)
+	if !ok {
 		t.Fatal("examine coordinator did not claim and examine run on run.exited without a queue pass")
+	}
+	if !c.fromExamineCoordinator {
+		t.Fatalf("expected completion from examine coordinator, got %+v", c)
+	}
+	if c.outcome.err != nil {
+		t.Fatalf("examine coordinator error: %v", c.outcome.err)
+	}
+	if c.itemID != d.ItemID || c.id != d.RunRequest.RunID {
+		t.Fatalf("unexpected completion: item=%q run=%q, want (%q, %q)", c.itemID, c.id, d.ItemID, d.RunRequest.RunID)
 	}
 
 	// Slice 3 settlement does not call planDefinition; Slice 4's claimSettledCandidateJudge
@@ -302,25 +301,22 @@ func TestExamineCoordinatorFallbackPollWithNotificationsOff(t *testing.T) {
 	})
 
 	// With notifications off and no timer tick yet, the run must remain unclaimed.
-	select {
-	case c := <-l.completions:
+	if c, ok := l.waitCompletion(50 * time.Millisecond); ok {
 		t.Fatalf("unexpected completion before fallback poll tick: %+v", c)
-	case <-time.After(50 * time.Millisecond):
 	}
 
 	// Fire the 15s fallback poll tick.
 	timerCh <- at.Add(DefaultFallbackPollInterval)
 
-	select {
-	case c := <-l.completions:
-		if !c.fromExamineCoordinator || c.outcome.err != nil {
-			t.Fatalf("unexpected fallback poll completion: %+v", c)
-		}
-		if c.id != d.RunRequest.RunID {
-			t.Fatalf("completion run_id = %q, want %q", c.id, d.RunRequest.RunID)
-		}
-	case <-time.After(hangGuard):
+	c, ok := l.waitCompletion(hangGuard)
+	if !ok {
 		t.Fatal("examine coordinator did not claim run on fallback poll with notifications off")
+	}
+	if !c.fromExamineCoordinator || c.outcome.err != nil {
+		t.Fatalf("unexpected fallback poll completion: %+v", c)
+	}
+	if c.id != d.RunRequest.RunID {
+		t.Fatalf("completion run_id = %q, want %q", c.id, d.RunRequest.RunID)
 	}
 }
 
@@ -653,7 +649,7 @@ func TestExamineCoordinatorPendingRestartAndRollDoesNotSpinVerifyRun(t *testing.
 		l.cfg.Policy.Seats = map[string]string{"build": "fixture", "verify": "fixture"}
 		l.cfg.StorePollInterval = 25 * time.Millisecond
 		l.cfg.Report = &report
-		l.completions = make(chan runCompletion, 16)
+		l.resetCompletions(16)
 
 		exe := filepath.Join(t.TempDir(), "tillr-drain-next")
 		if err := writeForkSafe(exe, []byte("next build"), 0o755); err != nil {

@@ -303,13 +303,12 @@ func TestRunningGateStopsImmediatelyWhenTrunkLandingConflicts(t *testing.T) {
 
 	completed := map[string]runCompletion{}
 	for len(completed) < 3 {
-		select {
-		case done := <-l.completions:
-			delete(l.active, done.id)
-			completed[done.id] = done
-		case <-guard.C:
+		done, ok := l.waitCompletion(hangGuard)
+		if !ok {
 			t.Fatalf("timed out waiting for examinations to finish; completed %d/3", len(completed))
 		}
+		delete(l.active, done.id)
+		completed[done.id] = done
 	}
 
 	if disjointCanceled.Load() {

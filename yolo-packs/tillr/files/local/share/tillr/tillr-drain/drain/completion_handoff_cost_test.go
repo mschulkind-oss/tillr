@@ -22,7 +22,7 @@ func handoffRows(t *testing.T, history, queued, openItems int) int64 {
 	steps := &policyRunSteps{requests: make(chan run.Request, 4), release: make(chan struct{})}
 	l.cfg.Steps = steps
 	l.cfg.Lanes = []string{"lane-1"}
-	l.completions = make(chan runCompletion, 16)
+	l.resetCompletions(16)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	defer close(steps.release)
@@ -46,7 +46,7 @@ func handoffRows(t *testing.T, history, queued, openItems int) int64 {
 	})
 	enqueue := func(n int) {
 		for i := 0; i < n; i++ {
-			l.completions <- runCompletion{id: fmt.Sprintf("run-done-%d", i), itemID: "item-b", step: ActionSettle, fromExamineCoordinator: true}
+			l.pushCompletion(runCompletion{id: fmt.Sprintf("run-done-%d", i), itemID: "item-b", step: ActionSettle, fromExamineCoordinator: true})
 		}
 	}
 	// A first drain warms the loop's incremental history fold, as the running loop's

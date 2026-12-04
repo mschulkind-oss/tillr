@@ -1176,16 +1176,15 @@ PY
 		t.Fatalf("claimCandidateGate while restart pending = (%v, %v); want refused", gateClaimed.claimed, err)
 	}
 
-	l.completions = make(chan runCompletion, 2)
+	l.resetCompletions(2)
 	l.launchExamination(ctx, d, &pendingWork{Decision: d, Candidate: &c, BaseSHA: c.BaseSHA}, l.cfg.Now(), &PassTiming{}, nil)
 
-	select {
-	case comp := <-l.completions:
-		if !errors.Is(comp.outcome.err, errRestartPending) {
-			t.Fatalf("completion while restart pending = %+v, want errRestartPending", comp.outcome)
-		}
-	case <-time.After(hangGuard):
+	comp, ok := l.waitCompletion(hangGuard)
+	if !ok {
 		t.Fatal("examination did not defer while restart was pending")
+	}
+	if !errors.Is(comp.outcome.err, errRestartPending) {
+		t.Fatalf("completion while restart pending = %+v, want errRestartPending", comp.outcome)
 	}
 	l.examinations.Wait()
 

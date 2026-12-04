@@ -183,7 +183,7 @@ func TestSeatDispatchConflictDeclineHoldsOnlyItsItemAndLoopKeepsPassing(t *testi
 	defer func() {
 		close(steps.release)
 		for len(l.active) > 0 {
-			c := <-l.completions
+			c, _ := l.recvCompletion(context.Background())
 			delete(l.active, c.id)
 		}
 	}()

@@ -183,16 +183,14 @@ func TestDesignConflictCandidateGatedAndRecordedByCoordinators(t *testing.T) {
 	l.scanAndLand(ctx, &result)
 	l.examinations.Wait()
 	for {
-		select {
-		case comp := <-l.completions:
-			if comp.outcome.err != nil || comp.outcome.stop != "" {
-				t.Fatalf("coordinator completion: step=%s stop=%q err=%v", comp.step, comp.outcome.stop, comp.outcome.err)
-			}
-		default:
-			goto drained
+		comp, ok := l.tryRecvCompletion()
+		if !ok {
+			break
+		}
+		if comp.outcome.err != nil || comp.outcome.stop != "" {
+			t.Fatalf("coordinator completion: step=%s stop=%q err=%v", comp.step, comp.outcome.stop, comp.outcome.err)
 		}
 	}
-drained:
 	if steps.lands.Load() != 1 {
 		t.Fatalf("land coordinator ran %d land(s) for design conflict candidate, want 1", steps.lands.Load())
 	}
@@ -461,16 +459,14 @@ func TestConflictAnswerCandidateGatedAndLandedWhileBlocked(t *testing.T) {
 	l.scanAndLand(ctx, &result)
 	l.examinations.Wait()
 	for {
-		select {
-		case comp := <-l.completions:
-			if comp.outcome.err != nil || comp.outcome.stop != "" {
-				t.Fatalf("coordinator completion: step=%s stop=%q err=%v", comp.step, comp.outcome.stop, comp.outcome.err)
-			}
-		default:
-			goto drained
+		comp, ok := l.tryRecvCompletion()
+		if !ok {
+			break
+		}
+		if comp.outcome.err != nil || comp.outcome.stop != "" {
+			t.Fatalf("coordinator completion: step=%s stop=%q err=%v", comp.step, comp.outcome.stop, comp.outcome.err)
 		}
 	}
-drained:
 	if steps.lands.Load() != 1 {
 		t.Fatalf("land coordinator ran %d land(s) for conflict-answer@v1 candidate, want 1", steps.lands.Load())
 	}
@@ -589,16 +585,14 @@ func TestRestartedLoopPicksUpStoredConflictAnswerCandidate(t *testing.T) {
 	l2.scanAndLand(ctx, &result)
 	l2.examinations.Wait()
 	for {
-		select {
-		case comp := <-l2.completions:
-			if comp.outcome.err != nil || comp.outcome.stop != "" {
-				t.Fatalf("coordinator completion: step=%s stop=%q err=%v", comp.step, comp.outcome.stop, comp.outcome.err)
-			}
-		default:
-			goto drained
+		comp, ok := l2.tryRecvCompletion()
+		if !ok {
+			break
+		}
+		if comp.outcome.err != nil || comp.outcome.stop != "" {
+			t.Fatalf("coordinator completion: step=%s stop=%q err=%v", comp.step, comp.outcome.stop, comp.outcome.err)
 		}
 	}
-drained:
 	if steps.lands.Load() != 1 {
 		t.Fatalf("fresh loop ran %d land(s) on stored conflict-answer candidate, want 1", steps.lands.Load())
 	}

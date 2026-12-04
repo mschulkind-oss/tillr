@@ -204,14 +204,13 @@ func TestGateFailedReplayReleasesLaneToWaitingWork(t *testing.T) {
 
 			// Release both base and tip replays so item-a finishes its examination.
 			close(steps.release)
-			select {
-			case done := <-l.completions:
-				delete(l.active, done.id)
-				if done.outcome.err != nil || done.outcome.stop != "" {
-					t.Fatalf("item-a examination finished with error: %+v", done.outcome)
-				}
-			case <-time.After(hangGuard):
+			done, ok := l.waitCompletion(hangGuard)
+			if !ok {
 				t.Fatal("item-a examination did not finish")
+			}
+			delete(l.active, done.id)
+			if done.outcome.err != nil || done.outcome.stop != "" {
+				t.Fatalf("item-a examination finished with error: %+v", done.outcome)
 			}
 
 			// item-a must remain pending with LaneReleased=true (awaiting a free lane to
@@ -291,14 +290,13 @@ func TestGateFailedReplayPassInheritedRestagesAndLands(t *testing.T) {
 		t.Fatalf("claim restage: %v / %v", ok, err)
 	}
 	l.launchExamination(context.Background(), p.decision, work, l.cfg.Now(), &PassTiming{}, nil)
-	select {
-	case done := <-l.completions:
-		delete(l.active, done.id)
-		if done.outcome.err != nil || done.outcome.stop != "" {
-			t.Fatalf("restage land failed: %+v", done.outcome)
-		}
-	case <-time.After(hangGuard):
+	done, ok := l.waitCompletion(hangGuard)
+	if !ok {
 		t.Fatal("restage land did not finish")
+	}
+	delete(l.active, done.id)
+	if done.outcome.err != nil || done.outcome.stop != "" {
+		t.Fatalf("restage land failed: %+v", done.outcome)
 	}
 	if steps.gateCalls != 1 || steps.landCalls != 1 {
 		t.Fatalf("gateCalls=%d landCalls=%d, want 1/1 (no second gate)", steps.gateCalls, steps.landCalls)
@@ -447,13 +445,12 @@ func TestGateFailedReplayRecordsRefusalAndRedispatchesInSamePass(t *testing.T) {
 
 			// Let replay finish so item-a records drain.refusal and drain.run-examined.
 			close(steps.release)
-			select {
-			case done := <-l.completions:
-				if stop, err := l.takeCompletion(done, &LoopResult{}); err != nil || stop != "" {
-					t.Fatalf("item-a examination finished with error: stop=%q err=%v", stop, err)
-				}
-			case <-time.After(hangGuard):
+			done, ok := l.waitCompletion(hangGuard)
+			if !ok {
 				t.Fatal("item-a examination did not finish")
+			}
+			if stop, err := l.takeCompletion(done, &LoopResult{}); err != nil || stop != "" {
+				t.Fatalf("item-a examination finished with error: stop=%q err=%v", stop, err)
 			}
 
 			// When base was green, drain.refusal (step=gate) and drain.run-examined are
@@ -493,13 +490,12 @@ func TestGateFailedReplayRecordsRefusalAndRedispatchesInSamePass(t *testing.T) {
 				if regateRes.Dispatched != 0 {
 					t.Fatalf("re-gate pass Dispatched = %d (stop=%q), want 0 (no worker run before re-gate)", regateRes.Dispatched, stop)
 				}
-				select {
-				case done := <-l.completions:
-					if stop, err := l.takeCompletion(done, regateRes); err != nil || stop != "" {
-						t.Fatalf("item-a tip re-gate finished with error: stop=%q err=%v", stop, err)
-					}
-				case <-time.After(hangGuard):
+				done, ok := l.waitCompletion(hangGuard)
+				if !ok {
 					t.Fatal("item-a tip re-gate did not finish")
+				}
+				if stop, err := l.takeCompletion(done, regateRes); err != nil || stop != "" {
+					t.Fatalf("item-a tip re-gate finished with error: stop=%q err=%v", stop, err)
 				}
 				if steps.gateCalls != 2 {
 					t.Fatalf("gateCalls after tip re-gate = %d, want 2", steps.gateCalls)
@@ -524,13 +520,12 @@ func TestGateFailedReplayRecordsRefusalAndRedispatchesInSamePass(t *testing.T) {
 			if res.Dispatched != 1 {
 				t.Fatalf("l.pass Dispatched = %d (stop=%q res=%+v), want 1 (plans=%+v)", res.Dispatched, stop, res, mustPlan(t, l))
 			}
-			select {
-			case done := <-l.completions:
-				if stop, err := l.takeCompletion(done, res); err != nil || stop != "" {
-					t.Fatalf("dispatched retry worker finished with error: stop=%q err=%v", stop, err)
-				}
-			case <-time.After(hangGuard):
+			done, ok = l.waitCompletion(hangGuard)
+			if !ok {
 				t.Fatal("dispatched retry worker did not finish")
+			}
+			if stop, err := l.takeCompletion(done, res); err != nil || stop != "" {
+				t.Fatalf("dispatched retry worker finished with error: stop=%q err=%v", stop, err)
 			}
 			if got := steps.ranOn("item-a"); len(got) != 1 || got[0] != "lane-2" {
 				t.Fatalf("item-a retry lanes = %v, want [lane-2]", got)
@@ -628,10 +623,8 @@ func TestWhyNeverReportsRunLiveAfterFinalVerdictWithoutProcess(t *testing.T) {
 		}
 		defer func() {
 			close(steps.release)
-			select {
-			case done := <-l.completions:
+			if done, ok := l.waitCompletion(hangGuard); ok {
 				delete(l.active, done.id)
-			case <-time.After(hangGuard):
 			}
 		}()
 

@@ -58,9 +58,8 @@ func TestIntermediateHandoffDoesNotWaitForSiblingLanding(t *testing.T) {
 	runGit(t, f.root, "update-ref", pinRef("run-sweep-fixture"), "HEAD")
 	close(workerRelease)
 	var worker runCompletion
-	select {
-	case worker = <-l.completions:
-	case <-time.After(hangGuard):
+	var ok bool
+	if worker, ok = l.waitCompletion(hangGuard); !ok {
 		t.Fatal("worker could not close its boundary")
 	}
 	if worker.outcome.err != nil || worker.outcome.stop != "" {

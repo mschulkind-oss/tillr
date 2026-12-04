@@ -192,7 +192,7 @@ func TestATerminalItemsUnpreservableLaneIsDiscardedNotAFault(t *testing.T) {
 		t.Fatalf("claim examination: %v/%v", ok, err)
 	}
 	l.launchExamination(ctx, p.decision, work, l.cfg.Now(), &PassTiming{}, nil)
-	done := <-l.completions
+	done, _ := l.recvCompletion(ctx)
 	l.examinations.Wait()
 	if done.outcome.err != nil || done.outcome.stop != "" {
 		t.Fatalf("a terminal item's unpreservable lane stopped the loop: %q/%v\n%s", done.outcome.stop, done.outcome.err, report.String())

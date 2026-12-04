@@ -87,7 +87,8 @@ func runPassAndDrain(t *testing.T, ctx context.Context, l *Loop) {
 		t.Fatal(err)
 	}
 	for len(l.active) > 0 {
-		if _, err := l.takeCompletion(<-l.completions, &res); err != nil {
+		c, _ := l.recvCompletion(context.Background())
+		if _, err := l.takeCompletion(c, &res); err != nil {
 			t.Fatal(err)
 		}
 	}
