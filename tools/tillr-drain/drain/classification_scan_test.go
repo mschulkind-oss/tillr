@@ -63,7 +63,7 @@ var slice1cDrainSites = []drainSiteRef{
 	{"drain/steps.go", "Replay"},
 	// D13
 	{"drain/trunk.go", "settleTrunkAlreadyRed"},
-	{"drain/trunk.go", "intersectingRedPaths"},
+	{"internal/trunkland/trunk.go", "IntersectingRedPaths"},
 	{"drain/trunk.go", "acquitRedWithPaths"},
 	// D14
 	{"drain/trunk.go", "promoteVerdictPassInherited"},
@@ -76,7 +76,7 @@ var slice1cDrainSites = []drainSiteRef{
 	{"fixer/fixer_gate.go", "FixerCheckOverlaps"},
 	{"remotesync/fork_check_triage.go", "ForkCheckDeclID"},
 	// D34
-	{"drain/trunk.go", "openTrunkRedNotice"},
+	{"internal/trunkland/trunk.go", "OpenTrunkRedNotice"},
 	// Fast-gate timing check reader
 	{"internal/gatespans/gate_timing.go", "ReadGateTimingChecks"},
 }

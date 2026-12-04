@@ -141,8 +141,8 @@ func (l *Loop) prepareActiveGate(ctx context.Context, candidate Candidate, cance
 			return nil, conflicts, tip, nil
 		}
 		l.activeGatesMu.Lock()
-		if l.lastLandedTip != "" && l.lastLandedTip != tip {
-			tip = l.lastLandedTip
+		if last := l.trunkState.LastLandedTip(); last != "" && last != tip {
+			tip = last
 			l.activeGatesMu.Unlock()
 			continue
 		}
@@ -174,7 +174,7 @@ func (l *Loop) checkActiveGatesOnTrunkMove(ctx context.Context, tip string) {
 		return
 	}
 	l.activeGatesMu.Lock()
-	l.lastLandedTip = tip
+	l.trunkState.SetLastLandedTip(tip)
 	var toCheck []*activeGate
 	for g := range l.activeGates {
 		if g.checkedTip != tip && !g.hasConflict() {

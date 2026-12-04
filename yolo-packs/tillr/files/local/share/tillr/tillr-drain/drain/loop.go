@@ -33,6 +33,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
 	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
 	"github.com/mschulkind-oss/tillr-drain/internal/statepartition"
+	"github.com/mschulkind-oss/tillr-drain/internal/trunkland"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-drain/restart"
 	"github.com/mschulkind-oss/tillr-drain/spend"
@@ -483,7 +484,6 @@ type Loop struct {
 	heavyMu                     sync.Mutex
 	activeGatesMu               sync.Mutex
 	activeGates                 map[*activeGate]struct{}
-	lastLandedTip               string
 	baseReplayMu                sync.Mutex
 	activeBaseReplays           int
 	splitClosing                splitClosingState
@@ -505,15 +505,11 @@ type Loop struct {
 	// Each examination has its own result, transferred to the pass at completion.
 	mu      sync.Mutex
 	loopCtx context.Context
-	// historyPinned records that this process has initialized object retention.
-	// mu guards it; unchanged observations then need only a read transaction.
-	historyPinned bool
-	// landingRewriteChecked caches unmapped trunk landings already checked against a
-	// trunk tip (old_sha -> tip), so an unmatchable commit does not re-scan git log -p
-	// on unchanged tips. mu guards it.
-	landingRewriteChecked map[string]string
-	endedLaneMu           sync.Mutex
-	endedLanes            endedLaneHistory
+	// trunkState holds the trunk-history bookkeeping: retention pinning, the
+	// unmapped-landing rewrite cache and the newest landed tip, each guarded inside it.
+	trunkState  trunkland.HistoryState
+	endedLaneMu sync.Mutex
+	endedLanes  endedLaneHistory
 	// reportMu serializes the loop's report writes, so a caller's io.Writer need not be
 	// safe for concurrent use.
 	reportMu sync.Mutex
@@ -670,7 +666,6 @@ type Loop struct {
 	restartPollMu        sync.Mutex
 	lastRestartPoll      time.Time
 	// Document inputs belong to the pass goroutine, never its asynchronous workers.
-	historyMu        sync.Mutex
 	nonLanding       bool
 	syncedSHA        string
 	syncClearSeq     int64

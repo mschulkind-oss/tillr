@@ -51,9 +51,10 @@ var goSites = map[string][]string{
 	"tools/tillr-drain/drain/remote_sync_landing.go":      {"landRemoteSync"},
 	"tools/tillr-drain/internal/steps/failing_checks.go":  {"GateFailingChecksWith"},
 	"tools/tillr-drain/drain/steps.go":                    {"Gate", "finishDetachedGate", "gateFailureContext", "Replay", "Rolling"},
+	"tools/tillr-drain/internal/trunkland/trunk.go":       {"OpenTrunkRedNotice", "IntersectingRedPaths"},
 	"tools/tillr-drain/drain/trunk.go": {
-		"judgeTrunkChecks", "openTrunkRedNotice", "trunkAlreadyRed", "redOnTip",
-		"settleTrunkAlreadyRed", "promoteVerdictPassInherited", "intersectingRedPaths",
+		"judgeTrunkChecks", "trunkAlreadyRed", "redOnTip",
+		"settleTrunkAlreadyRed", "promoteVerdictPassInherited",
 		"acquitRedWithPaths", "culpritLanding", "openFixerFor", "routeTrunkFixer",
 		"maybeRolling", "recordRollingRun", "repeatedRollingStalls", "rollingUnknownStreak",
 	},

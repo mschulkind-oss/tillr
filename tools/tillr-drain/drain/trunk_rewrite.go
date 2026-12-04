@@ -125,18 +125,11 @@ func updateLandedMarkers(ctx context.Context, root string, mapped map[string]str
 }
 
 func (l *Loop) landingRewriteIsChecked(old, tip string) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.landingRewriteChecked[old] == tip
+	return l.trunkState.RewriteChecked(old, tip)
 }
 
 func (l *Loop) markLandingRewriteChecked(old, tip string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.landingRewriteChecked == nil {
-		l.landingRewriteChecked = map[string]string{}
-	}
-	l.landingRewriteChecked[old] = tip
+	l.trunkState.MarkRewriteChecked(old, tip)
 }
 
 // reconcileRewrittenLandings maps unmapped trunk landings whose recorded trunk_after is no

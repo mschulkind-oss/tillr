@@ -45,11 +45,9 @@ func (l *Loop) observeTrunkWith(ctx context.Context, expected string, known *rew
 		return trunkHistory{}, nil
 	}
 	registerRewriteStore(l.cfg.Root, l.cfg.Store)
-	l.historyMu.Lock()
-	defer l.historyMu.Unlock()
-	l.mu.Lock()
-	ready := l.historyPinned
-	l.mu.Unlock()
+	l.trunkState.Observe.Lock()
+	defer l.trunkState.Observe.Unlock()
+	ready := l.trunkState.Pinned()
 	if ready && known == nil {
 		// Commit ancestry is immutable. An unchanged observed tip cannot restore
 		// a lost tip or introduce a rewrite. Do not migrate or take the writer
@@ -267,9 +265,7 @@ func (l *Loop) observeTrunkLocked(ctx context.Context, expected string, known *r
 		}
 	}
 	if err == nil {
-		l.mu.Lock()
-		l.historyPinned = true
-		l.mu.Unlock()
+		l.trunkState.MarkPinned()
 	}
 	return h, err
 }

@@ -49,7 +49,8 @@ var movedRunnerSites = map[string][]string{
 	"tools/tillr-drain/drain/remote_sync_landing.go":      {"landRemoteSync"},
 	"tools/tillr-drain/internal/steps/failing_checks.go":  {"GateFailingChecksWith"},
 	"tools/tillr-drain/drain/steps.go":                    {"Gate", "finishDetachedGate", "gateFailureContext", "Replay", "Rolling"},
-	"tools/tillr-drain/drain/trunk.go":                    {"judgeTrunkChecks", "openTrunkRedNotice", "trunkAlreadyRed", "redOnTip", "settleTrunkAlreadyRed", "promoteVerdictPassInherited", "intersectingRedPaths", "acquitRedWithPaths", "culpritLanding", "openFixerFor", "routeTrunkFixer", "maybeRolling", "recordRollingRun", "repeatedRollingStalls", "rollingUnknownStreak"},
+	"tools/tillr-drain/internal/trunkland/trunk.go":       {"OpenTrunkRedNotice", "IntersectingRedPaths"},
+	"tools/tillr-drain/drain/trunk.go":                    {"judgeTrunkChecks", "trunkAlreadyRed", "redOnTip", "settleTrunkAlreadyRed", "promoteVerdictPassInherited", "acquitRedWithPaths", "culpritLanding", "openFixerFor", "routeTrunkFixer", "maybeRolling", "recordRollingRun", "repeatedRollingStalls", "rollingUnknownStreak"},
 	"tools/tillr-drain/drain/trunk_release.go":            {"repairedTrunkWaiter", "releaseTrunkAcquittals"},
 	"tools/tillr-drain/heavy/status.go":                   {"ReadStatus"},
 }
