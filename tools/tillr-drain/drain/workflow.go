@@ -382,6 +382,11 @@ func (l *Loop) advanceNode(ctx context.Context, d Decision, base, report string)
 		return fmt.Errorf("workflow seat %s cannot build a request", stage.Seat)
 	}
 	next.RunRequest.NodeID = stage.ID
+	// The finished node's pinned designer session belongs to the harness that created it;
+	// a successor on another backend starts fresh from the handoff instead of resuming it.
+	if next.DesignerSessionID != "" && d.RunRequest != nil && d.RunRequest.Backend != next.RunRequest.Backend {
+		next.DesignerSessionID = ""
+	}
 	next.RunRequest.WorkingDir = d.RunRequest.WorkingDir
 	stampDecisionRequest(next, next.RunRequest)
 	identifyDecision(&next)

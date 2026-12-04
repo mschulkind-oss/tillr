@@ -550,3 +550,51 @@ func TestAdvanceFromConflictAnswerKeepsTheConflict(t *testing.T) {
 		t.Fatalf("check lost the conflict: %+v", w.Decision)
 	}
 }
+
+// TestAdvanceNodeDropsDesignerSessionAcrossHarnesses: a successor stage on another backend
+// (conflict-answer answer on pi-designer -> check on claude) must not inherit the finished
+// node's pinned session, which would be passed to the other harness as --resume.
+func TestAdvanceNodeDropsDesignerSessionAcrossHarnesses(t *testing.T) {
+	for _, tc := range []struct {
+		name, prev, want string
+	}{
+		{"cross-harness", "pi-designer", ""},
+		{"same-backend", "fixture", "pi-session-1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRefusalLoopFixture(t, "item-a")
+			l := f.loop(t, &recordingSteps{}, &LaneStager{
+				Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot,
+				Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"),
+			})
+			ctx := context.Background()
+			if err := l.stageLanes(ctx); err != nil {
+				t.Fatal(err)
+			}
+			base := runGit(t, f.root, "rev-parse", TrunkRef)
+			wf := &Workflow{Name: "conflict-answer", Version: 1, Stages: []WorkflowStage{
+				{ID: "answer", Seat: "design", Kind: "agent", Access: "write"},
+				{ID: "check", Seat: "review", Kind: "agent", Access: "read_only"},
+			}, Edges: []WorkflowEdge{{From: "answer", To: "check"}}}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES('item-a',1,'answer','run-item-a-a1-n1','passed')`)
+				return err
+			})
+			d := Decision{
+				ItemID: "item-a", LaneID: "lane-1", Action: ActionDispatch, Attempt: 1,
+				Workflow: wf, NodeIndex: 0, NodeBaseSHA: base, ConflictID: "conflict-1",
+				BlockConflict:          &item.Conflict{ConflictID: "conflict-1", WaitingOn: "design"},
+				DesignContinuationFrom: "run-origin", DesignerSessionID: "pi-session-1",
+				RunRequest: &run.Request{ItemID: "item-a", LaneID: "lane-1", RunID: "run-item-a-a1-n1", Backend: tc.prev, WorkingDir: WorktreeDir},
+			}
+			l.cfg.Policy.Seats = map[string]string{"design": tc.prev, "review": "fixture"}
+			if err := l.advanceNode(ctx, d, base, ""); err != nil {
+				t.Fatalf("advanceNode: %v", err)
+			}
+			w := advancedWork(t, f)
+			if w.Decision.DesignerSessionID != tc.want || w.Decision.RunRequest.Resume || w.Decision.RunRequest.SessionTurn {
+				t.Fatalf("check stage session = %q resume=%v turn=%v, want %q and no resume", w.Decision.DesignerSessionID, w.Decision.RunRequest.Resume, w.Decision.RunRequest.SessionTurn, tc.want)
+			}
+		})
+	}
+}
