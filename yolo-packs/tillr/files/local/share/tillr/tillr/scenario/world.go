@@ -49,24 +49,27 @@ type CandidateSizeSpec struct {
 
 // CheckSpec describes one fast or heavy gate check in tools/gate/checks/.
 type CheckSpec struct {
-	ID      string   `json:"id"`
-	Label   string   `json:"label,omitempty"`
-	Scope   string   `json:"scope"`
-	Reads   []string `json:"reads"`
-	Command []string `json:"command"`
+	ID            string   `json:"id"`
+	Label         string   `json:"label,omitempty"`
+	Scope         string   `json:"scope"`
+	Reads         []string `json:"reads"`
+	OutsideInputs []string `json:"outside_inputs,omitempty"`
+	Command       []string `json:"command"`
 }
 
 // ItemSpec describes one queued item intaken into the throwaway store.
 type ItemSpec struct {
-	IDAlias  string          `json:"id_alias"`
-	Intake   string          `json:"intake"` // "apply", "request", or "roadmap"
-	Seat     string          `json:"seat,omitempty"`
-	Workflow string          `json:"workflow,omitempty"`
-	Title    string          `json:"title,omitempty"`
-	Paths    []string        `json:"paths,omitempty"`
-	Criteria []CriterionSpec `json:"criteria,omitempty"`
-	Words    string          `json:"words,omitempty"`
-	Roadmap  string          `json:"roadmap,omitempty"`
+	ID        string          `json:"id,omitempty"`
+	IDAlias   string          `json:"id_alias"`
+	Intake    string          `json:"intake"` // "apply", "request", or "roadmap"
+	Seat      string          `json:"seat,omitempty"`
+	Workflow  string          `json:"workflow,omitempty"`
+	Title     string          `json:"title,omitempty"`
+	Paths     []string        `json:"paths,omitempty"`
+	BlockedBy []string        `json:"blocked_by,omitempty"`
+	Criteria  []CriterionSpec `json:"criteria,omitempty"`
+	Words     string          `json:"words,omitempty"`
+	Roadmap   string          `json:"roadmap,omitempty"`
 }
 
 // CriterionSpec is one acceptance criterion on an ItemSpec.
@@ -652,6 +655,9 @@ func (w *World) writeCheckFile(c CheckSpec, tier string) error {
 		"reads":   c.Reads,
 		"tools":   []string{"sh"},
 	}
+	if len(c.OutsideInputs) > 0 {
+		doc["outside_inputs"] = c.OutsideInputs
+	}
 	if tier == "fast" {
 		doc["budget_ms"] = 10000
 	} else {
@@ -700,7 +706,10 @@ func (w *World) intakeItems(ctx context.Context, now time.Time) error {
 		}
 		switch intake {
 		case "apply":
-			itemID := fmt.Sprintf("item-scen-%02d", i+1)
+			itemID := it.ID
+			if itemID == "" {
+				itemID = fmt.Sprintf("item-scen-%02d", i+1)
+			}
 			criteria := make([]map[string]any, 0, len(it.Criteria))
 			for _, c := range it.Criteria {
 				cc := c.ClaimClass
@@ -722,12 +731,20 @@ func (w *World) intakeItems(ctx context.Context, now time.Time) error {
 			if paths == nil {
 				paths = []string{}
 			}
+			blockedBy := make([]string, 0, len(it.BlockedBy))
+			for _, b := range it.BlockedBy {
+				if resolved := w.ItemAliases[b]; resolved != "" {
+					blockedBy = append(blockedBy, resolved)
+				} else {
+					blockedBy = append(blockedBy, b)
+				}
+			}
 			payloadRaw, err := json.Marshal(map[string]any{
 				"item_id":       itemID,
 				"title":         it.Title,
 				"task":          it.Words,
 				"state":         "in-queue",
-				"blocked_by":    []string{},
+				"blocked_by":    blockedBy,
 				"rank":          "",
 				"allowed_paths": paths,
 				"criteria":      criteria,
