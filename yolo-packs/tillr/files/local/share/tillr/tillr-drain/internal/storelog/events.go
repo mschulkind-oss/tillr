@@ -60,6 +60,14 @@ const (
 	LiveEnvErrorKind = "drain.live-env-error"
 	// LiveEnvOKKind records a live environment readiness recovery transition.
 	LiveEnvOKKind = "drain.live-env-ok"
+	// FailureObservedKind records a classified failed-run observation.
+	FailureObservedKind = "drain.failure-observed"
+	// DiagnosisTicketOpenedKind records opening a fingerprint diagnosis ticket.
+	DiagnosisTicketOpenedKind = "drain.diagnosis-ticket-opened"
+	// DiagnosisTicketUpdatedKind records an update to a diagnosis ticket.
+	DiagnosisTicketUpdatedKind = "drain.diagnosis-ticket-updated"
+	// DiagnosisTicketClosedKind records closing a diagnosis ticket once cleared.
+	DiagnosisTicketClosedKind = "drain.diagnosis-ticket-closed"
 )
 
 const (
@@ -109,6 +117,10 @@ func init() {
 		LiveRunKind,
 		LiveEnvErrorKind,
 		LiveEnvOKKind,
+		FailureObservedKind,
+		DiagnosisTicketOpenedKind,
+		DiagnosisTicketUpdatedKind,
+		DiagnosisTicketClosedKind,
 	} {
 		if err := event.Register(kind, drainmodel.Utility); err != nil {
 			panic(err)

@@ -58,3 +58,6 @@ const SeatShareEpochsDDL = ddl.SeatShareEpochsDDL
 
 // ReadyStepHoldsDDL is the current-state projection of ready workflow steps held on a pass.
 const ReadyStepHoldsDDL = ddl.ReadyStepHoldsDDL
+
+// DiagnosisDDL is the additive schema for failure observations and diagnosis tickets.
+const DiagnosisDDL = ddl.DiagnosisDDL

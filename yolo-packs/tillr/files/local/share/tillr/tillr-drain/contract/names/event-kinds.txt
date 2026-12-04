@@ -31,6 +31,9 @@ drain.delivery-partial
 drain.design-quota-refused
 drain.design-unanswered
 drain.designer-compacted
+drain.diagnosis-ticket-closed
+drain.diagnosis-ticket-opened
+drain.diagnosis-ticket-updated
 drain.dispatch-declined
 drain.dispatch-stop
 drain.early-cut-repair-cleared
@@ -45,6 +48,7 @@ drain.examination-claimed
 drain.examination-released
 drain.examination.owner
 drain.examined
+drain.failure-observed
 drain.fast-gate-timing
 drain.fixer-attached
 drain.fixer-fence-widened

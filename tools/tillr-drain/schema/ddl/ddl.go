@@ -280,6 +280,44 @@ CREATE TABLE IF NOT EXISTS ready_step_holds (
 );
 `
 
+const DiagnosisDDL = `
+CREATE TABLE IF NOT EXISTS failure_observations (
+  observation_id     INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id             TEXT NOT NULL,
+  item_id            TEXT NOT NULL,
+  drain_session_id   TEXT NOT NULL DEFAULT '',
+  failing_stage      TEXT NOT NULL,
+  quoted_error_lines TEXT NOT NULL,
+  exit_code          INTEGER NOT NULL,
+  duration_ms        INTEGER NOT NULL,
+  candidate_produced INTEGER NOT NULL DEFAULT 0,
+  inputs_hash        TEXT NOT NULL,
+  fingerprint        TEXT NOT NULL,
+  tier               TEXT NOT NULL DEFAULT '',
+  recorded_at        INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS failure_observations_item ON failure_observations (item_id, recorded_at);
+CREATE INDEX IF NOT EXISTS failure_observations_fingerprint ON failure_observations (fingerprint, drain_session_id);
+CREATE INDEX IF NOT EXISTS failure_observations_inputs_hash ON failure_observations (inputs_hash);
+
+CREATE TABLE IF NOT EXISTS diagnosis_tickets (
+  fingerprint           TEXT PRIMARY KEY,
+  status                TEXT NOT NULL DEFAULT 'open',
+  cause                 TEXT NOT NULL DEFAULT '',
+  quoted_evidence       TEXT NOT NULL DEFAULT '',
+  implicated_inputs     TEXT NOT NULL DEFAULT '[]',
+  clearing_condition    TEXT NOT NULL DEFAULT '',
+  remedy                TEXT NOT NULL DEFAULT '',
+  inputs_hash           TEXT NOT NULL DEFAULT '',
+  suspended_inputs_hash TEXT NOT NULL DEFAULT '',
+  diagnosis_run_id      TEXT NOT NULL DEFAULT '',
+  opened_at             INTEGER NOT NULL,
+  updated_at            INTEGER NOT NULL,
+  closed_at             INTEGER
+);
+CREATE INDEX IF NOT EXISTS diagnosis_tickets_status ON diagnosis_tickets (status);
+`
+
 const PassSpendDDL = `
 CREATE TABLE IF NOT EXISTS drain_pass_spend (
  pass_id TEXT NOT NULL,
