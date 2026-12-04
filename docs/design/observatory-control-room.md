@@ -85,13 +85,18 @@ Pulse replaces the current seven-class waiting dump and raw lane strip with four
 1. **System Health Strip** (top band, scannable in five seconds):
    - **Trunk & Push:** Green or Red, duration in current state, failing check/test name if red, active fixer duration if repairing, and commits ahead of `origin/main` and `refs/tillr/green` with any push blocker named in plain English.
    - **Capacity & Bottleneck:** `Active / Cap` lanes (e.g., `4 / 15 active`) paired with a single plain-English breakdown of why the remaining slots are idle (e.g., *"11 idle: 6 held on trunk repair, 3 overlapping paths, 2 no eligible work"*).
-   - **Backends & Alerts:** Active seat profile, any active quota/backend alarm with reset time, and count of unacknowledged watch alerts (linking to the deduplicated alert list).
+   - **Backends & Alerts:** Active seat profile, any active quota/backend alarm with reset time, and a live **alert-handling summary** (`N active: X being fixed, Y unhandled`) that flags any unhandled/ignored alert prominently.
 2. **Needs You** (actionable owner queue, hidden when empty with an explicit *"Nothing waiting on you"* confirmation):
    - Priority-ranked list of items and design documents waiting on an owner ruling, showing the human title, a one-line summary of what is owed, how many downstream items it blocks, and a direct **Open in Vantage** or action link.
-3. **Active Work & Anomalies** (two side-by-side panels):
+3. **Alerts & Handling** (compact plain-English table right on Pulse whenever any alert is active; collapses to *"✓ No active alerts"* when quiet):
+   - Surfaces **whether alerts are being handled or ignored**, answering three questions per active alert without raw rule jargon:
+     1. **What is alerting:** plain-English summary of the condition and how long it has been firing (with the raw rule ID muted).
+     2. **Handling status:** explicit three-way badge distinguishing `Being fixed` (linked fix item is running), `Fix queued` (linked fix item is in queue), `Triaging` (triage run active), and `Unhandled` (no active triage and no linked fix item, with age highlighted so ignored alerts stand out immediately).
+     3. **Fix item:** the linked repair item's **plain-English title** and current state (clicking opens its **Item Story**), or an explicit *"No fix item linked"* notice when unhandled.
+4. **Active Work & Anomalies** (two side-by-side panels):
    - **Running Now:** Plain-English titles of active work, badged by priority tier (e.g., `Tier 0`, `Tier 1`, `Fixer`, `Request`) and elapsed time, so priority starvation is immediately visible.
    - **Attention / Anomalies:** Auto-flagged outliers — long-running fixers, items wheel-spinning (≥ 3 attempts), repeated landing retries, or unexpected holds — each with a one-line plain-English explanation and a direct link to Tier 2 forensics.
-4. **Recent Outcomes (24h default, toggleable to 48h / 7d):**
+5. **Recent Outcomes (24h default, toggleable to 48h / 7d):**
    - Landings split by **Features vs. Fixes vs. Docs/Maintenance**.
    - **Queue-depth trend** (net change and compact sparkline/table over the window).
    - **Speed & Efficiency summary:** Load-invariant gate CPU median (with trend arrow), spend goodput percentage, and wheel-spin rate.
@@ -202,3 +207,4 @@ Today `holdrules` and store events emit internal machine codes (`settling`, `def
 | OQ-OCR1 | Option A: derive priority band dynamically from roadmap section + intake source; add one closed `category` column (`feature`, `fix`, `doc`, `maintenance`) on `items` populated by `tillr-item` with legacy fallback ([§5.1](#51-work-category-and-priority-band)) | Owner ruling (2026-12-04) | Keeps priority strictly derived from the roadmap while making feature-vs-fix-vs-doc a clean, durable fact on each item. |
 | OQ-OCR2 | Option A: replace `/`, `/queue` (redirecting `/items` and `/questions`), `/trunk`, `/item/<id>`, and top nav in place; keep existing forensic routes under Tier 2 links and the **Internals ▾** menu ([§4](#4-tier-2-on-demand-implementation-drill-down)) | Owner ruling (2026-12-04) | Avoids maintaining two UIs while preserving every existing forensic deep link and test. |
 | OQ-OCR3 | Option A: show a compact `CI: passing / failing (<workflow>)` chip on Pulse and `/trunk` when `drain.ci-run` events exist, hidden when unconfigured ([§5.5](#55-hosted-ci-integration)) | Owner ruling (2026-12-04) | Surfaces hosted CI failures directly in the Control Room while adding zero polling or credentials to `tillr-view`. |
+| D-OCR7 | Surface a first-class **Alerts & Handling** readout on Pulse showing what is alerting, whether it is being handled or ignored (`Being fixed`, `Fix queued`, `Triaging`, `Unhandled`), and the linked fix item by plain-English title ([§3.1](#31-pulse---is-the-system-healthy-and-what-needs-me)) | Owner direction (2026-12-04) | Lets the owner immediately verify that watch alerts are actively being fixed rather than silently ignored, without digging into raw alert episodes. |
