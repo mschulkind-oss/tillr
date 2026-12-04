@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -15,13 +14,7 @@ import (
 // the reader's fixture. Its process completes before any view read transaction.
 func copiedUsageBinary(t *testing.T, h *serveHarness) string {
 	t.Helper()
-	bin := filepath.Join(h.dir, "tillr-run")
-	cmd := exec.Command("go", "build", "-o", bin, ".")
-	cmd.Dir = "../tillr-run"
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build run face: %v\n%s", err, out)
-	}
-	return bin
+	return runBinary.build(t)
 }
 
 func copiedUsageCommand(t *testing.T, bin, path string, args ...string) string {

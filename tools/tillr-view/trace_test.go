@@ -321,13 +321,7 @@ func TestTraceObservationNanoseconds(t *testing.T) {
 // are scratch directories, so an index written to either default would be seen here.
 func TestTraceReadsTheRunArtifactsWithNoIndex(t *testing.T) {
 	h := newServeHarness(t)
-	bin := filepath.Join(t.TempDir(), "tillr-trace")
-	build := exec.Command("go", "build", "-o", bin, ".")
-	build.Dir = filepath.Join("..", "tillr-trace")
-	build.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build tillr-trace: %v\n%s", err, out)
-	}
+	bin := traceBinary.build(t)
 	traceRoot := filepath.Join(t.TempDir(), "trace-root")
 	stateHome := filepath.Join(t.TempDir(), "state")
 	t.Setenv("TILLR_TRACE_ROOT", traceRoot)

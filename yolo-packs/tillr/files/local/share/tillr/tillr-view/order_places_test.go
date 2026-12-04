@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -94,7 +93,7 @@ func TestWaitingOrderSurvivesSyncMissingKeys(t *testing.T) {
 	if !reflect.DeepEqual(before, want) {
 		t.Fatalf("before %v want %v", before, want)
 	}
-	bin := filepath.Join(t.TempDir(), "tillr-item")
+	bin := builtItemBinary(t)
 	command := func(dir string, args ...string) {
 		t.Helper()
 		cmd := exec.Command(args[0], args[1:]...)
@@ -104,7 +103,6 @@ func TestWaitingOrderSurvivesSyncMissingKeys(t *testing.T) {
 			t.Fatalf("%v: %v %s", args, err, out)
 		}
 	}
-	command("../tillr-item", "go", "build", "-o", bin, ".")
 	command(h.dir, "git", "init", "-q")
 	sync := func() {
 		command(h.dir, bin, "sync", "--store", h.store, "--root", h.dir, "--now", "2026-11-17T00:00:00Z", "--json")

@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -35,10 +34,7 @@ func TestRunSlowEndpoint(t *testing.T) {
 	}
 
 	// 3. 200 delegating to real tillr-trace binary (tillr-trace slow <id> --json)
-	traceBin := filepath.Join(t.TempDir(), "tillr-trace")
-	if out, err := exec.Command("go", "-C", "../tillr-trace", "build", "-o", traceBin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build tillr-trace: %v\n%s", err, out)
-	}
+	traceBin := traceBinary.build(t)
 
 	runDir := filepath.Join(h.loopDir, "run-1")
 	if err := os.MkdirAll(runDir, 0o755); err != nil {

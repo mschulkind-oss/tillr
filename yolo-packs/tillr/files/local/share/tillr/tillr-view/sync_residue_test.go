@@ -54,15 +54,13 @@ func TestSyncResidueStatusFromBuiltSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	syncBin := filepath.Join(root, "tillr-item")
-	command("../tillr-item", "go", "build", "-o", syncBin, ".")
+	syncBin := builtItemBinary(t)
 	command(root, syncBin, "sync", "--store", path, "--root", root, "--now", at.Format(time.RFC3339), "--json")
 	// The persisted observation survives deleting every document and needs no git tree.
 	if err := os.RemoveAll(filepath.Join(root, "docs")); err != nil {
 		t.Fatal(err)
 	}
-	viewBin := filepath.Join(root, "tillr-view")
-	command(".", "go", "build", "-o", viewBin, ".")
+	viewBin := builtViewBinary(t)
 	text := string(command(root, viewBin, "status", "--store", path, "--text", "--root", filepath.Join(root, "absent")))
 	if !regexp.MustCompile(`unshared_open: 1 \(oldest [0-9]+m\)`).MatchString(text) {
 		t.Fatalf("missing oldest age: %s", text)
