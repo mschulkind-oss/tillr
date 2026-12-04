@@ -21,7 +21,7 @@ func TestPlanCommitted(t *testing.T) {
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		for _, stmt := range []string{
 			`CREATE TABLE IF NOT EXISTS items (item_id TEXT PRIMARY KEY, title TEXT)`,
-			`CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, item_id TEXT, lane_id TEXT, state TEXT)`,
+			`CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, item_id TEXT, lane_id TEXT, state TEXT, started_at INTEGER)`,
 			`INSERT INTO items (item_id, title) VALUES ('item-1', 'My Item Title')`,
 			`INSERT INTO runs (run_id, item_id, lane_id, state) VALUES ('run-1', 'item-1', 'lane-1', 'running')`,
 		} {
@@ -109,5 +109,49 @@ func TestPlanCommitted(t *testing.T) {
 	// Re-planning after clear: nothing emitted.
 	if got := plan(); len(got) != 0 {
 		t.Fatalf("after clear: got %+v, want empty", got)
+	}
+}
+
+// A run that starts on a lane already holding an earlier run's clean commit must not
+// inherit that commit's age: the not-ended clock starts at the run's own start.
+func TestPlanCommittedSinceNotBeforeRunStart(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	commitAt := time.Date(2026, 12, 2, 8, 13, 4, 0, time.UTC)
+	startedAt := commitAt.Add(time.Hour)
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, stmt := range []string{
+			`CREATE TABLE IF NOT EXISTS items (item_id TEXT PRIMARY KEY, title TEXT)`,
+			`CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, item_id TEXT, lane_id TEXT, state TEXT, started_at INTEGER)`,
+			`INSERT INTO items (item_id, title) VALUES ('item-1', 'T')`,
+		} {
+			if _, err := tx.Exec(stmt); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(`INSERT INTO runs (run_id, item_id, lane_id, state, started_at) VALUES ('run-2', 'item-1', 'lane-1', 'running', ?)`, startedAt.UnixMilli())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	inspect := func(string) (LaneCommitState, error) {
+		return LaneCommitState{BaseSHA: "base", HeadSHA: "head", Clean: true, CommitAt: commitAt}, nil
+	}
+	var got []CommittedChange
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		got, err = PlanCommitted(r, inspect, startedAt.Add(time.Minute))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || !got[0].Since.Equal(startedAt) {
+		t.Fatalf("Since = %+v, want the run start %v, not the commit time %v", got, startedAt, commitAt)
 	}
 }

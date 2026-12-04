@@ -11,7 +11,7 @@ import (
 
 const (
 	// RunCommittedKind is appended when a live run's lane has its own commit and a clean
-	// worktree, with Since set to the commit's timestamp.
+	// worktree, with Since set to the later of the commit's timestamp and the run's start.
 	RunCommittedKind = "drain.run-committed"
 	// RunCommittedClearedKind is appended when that stops holding (new commit, dirty
 	// worktree, or the run is no longer running).
@@ -64,18 +64,19 @@ type committedPayload struct {
 // PlanCommitted inspects live runs' lane worktrees and answers the drain.run-committed
 // and drain.run-committed-cleared events to record.
 func PlanCommitted(r *store.Reader, inspectLane func(laneID string) (LaneCommitState, error), at time.Time) ([]CommittedChange, error) {
-	rows, err := r.Query(`SELECT r.run_id, COALESCE(r.item_id, ''), COALESCE(r.lane_id, ''), COALESCE(i.title, r.item_id, '')
+	rows, err := r.Query(`SELECT r.run_id, COALESCE(r.item_id, ''), COALESCE(r.lane_id, ''), COALESCE(i.title, r.item_id, ''), COALESCE(r.started_at, 0)
 FROM runs r LEFT JOIN items i ON i.item_id = r.item_id WHERE r.state = 'running'`)
 	if err != nil {
 		return nil, err
 	}
 	type liveRow struct {
 		runID, itemID, laneID, title string
+		startedMS                    int64
 	}
 	var live []liveRow
 	for rows.Next() {
 		var x liveRow
-		if err := rows.Scan(&x.runID, &x.itemID, &x.laneID, &x.title); err != nil {
+		if err := rows.Scan(&x.runID, &x.itemID, &x.laneID, &x.title, &x.startedMS); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -104,13 +105,22 @@ FROM runs r LEFT JOIN items i ON i.item_id = r.item_id WHERE r.state = 'running'
 				return nil, err
 			}
 			if !open || openSHA != st.HeadSHA {
+				// A commit left by an earlier run is not this run's idle time: the
+				// clock starts no earlier than the run itself (a1's hour-old commit
+				// opened an alert 40 seconds into a2).
+				since := st.CommitAt.UTC()
+				if x.startedMS > 0 {
+					if started := time.UnixMilli(x.startedMS).UTC(); started.After(since) {
+						since = started
+					}
+				}
 				changes = append(changes, CommittedChange{
 					RunID:     x.runID,
 					ItemID:    x.itemID,
 					ItemTitle: x.title,
 					LaneID:    x.laneID,
 					CommitSHA: st.HeadSHA,
-					Since:     st.CommitAt.UTC(),
+					Since:     since,
 				})
 			}
 		}
