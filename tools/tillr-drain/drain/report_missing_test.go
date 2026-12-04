@@ -209,3 +209,27 @@ func TestStandardDoneReportIsNotMissing(t *testing.T) {
 		t.Fatal("a worker's bare RESULT: done report was read as a missing report")
 	}
 }
+
+func TestDeliveryRecordedSettleFaultClears(t *testing.T) {
+	f, l, _ := workflowLoopFixture(t, "")
+	ctx := context.Background()
+	if err := l.holdItemFault(ctx, Candidate{ItemID: "item-a", RunID: "run-item-a-a1-n1", LaneID: "lane-1"}, ReasonSettleFailed, "settle: delivery for item-a is already recorded"); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.holdItemFault(ctx, Candidate{ItemID: "item-b", RunID: "run-item-b-a1-n1", LaneID: "lane-2"}, ReasonSettleFailed, "settle: some other failure"); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.releaseDeliveryRecordedSettleFaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if _, ok := faults["item-a"]; ok {
+			t.Fatalf("delivery-recorded fault still active: %+v", faults["item-a"])
+		}
+		if _, ok := faults["item-b"]; !ok {
+			t.Fatal("unrelated settle-failed fault was cleared")
+		}
+		return err
+	})
+}

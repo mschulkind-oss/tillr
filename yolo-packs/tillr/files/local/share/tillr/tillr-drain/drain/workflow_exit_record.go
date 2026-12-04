@@ -489,6 +489,51 @@ func (l *Loop) stampMirroredDesignBuiltOnNoChange(ctx context.Context, d Decisio
 	return false, Candidate{}, nil
 }
 
+// deliveryAlreadyRecordedDetail reports whether a settle-failed detail is the
+// pre-fix refusal of a re-run classification: settlement failed because the item
+// already had a different delivery record, which settlement now supersedes.
+func deliveryAlreadyRecordedDetail(f ItemFault) bool {
+	return strings.HasSuffix(f.Detail, "delivery for "+f.ItemID+" is already recorded")
+}
+
+// releaseDeliveryRecordedSettleFaults clears settle-failed holds written by the earlier
+// settlement that refused a re-run classification's delivery record, so the item
+// re-settles (the new record supersedes the old) without operator action.
+func (l *Loop) releaseDeliveryRecordedSettleFaults(ctx context.Context) error {
+	if l.cfg.Store == "" {
+		return nil
+	}
+	st, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	at := l.cfg.Now().UTC()
+	var cleared []ItemFault
+	err = st.WriteTx(ctx, func(tx *store.Tx) error {
+		faults, err := ReadItemFaults(tx.Reader())
+		if err != nil {
+			return err
+		}
+		for _, f := range faults {
+			if f.Reason != ReasonSettleFailed || !deliveryAlreadyRecordedDetail(f) {
+				continue
+			}
+			if err := clearItemFault(tx, f, at); err != nil {
+				return err
+			}
+			cleared = append(cleared, f)
+		}
+		return nil
+	})
+	if err == nil {
+		for _, f := range cleared {
+			l.reportf("loop: cleared %s hold on %s: a re-run classification now supersedes the recorded delivery\n", f.Reason, f.ItemID)
+		}
+	}
+	return err
+}
+
 // releaseUnsettledExaminationFaults clears settle-failed holds an examination wrote for a run
 // it released without settling, where that run is still pending: an exit-zero run with no
 // report, or a concurrent writer, now settles (D-JL38), so the item continues without an
