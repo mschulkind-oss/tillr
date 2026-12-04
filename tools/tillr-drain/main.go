@@ -34,6 +34,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/forkgate"
 	"github.com/mschulkind-oss/tillr-drain/internal/ciwatch"
 	"github.com/mschulkind-oss/tillr-drain/internal/liverun"
+	"github.com/mschulkind-oss/tillr-drain/internal/mechanic"
 	"github.com/mschulkind-oss/tillr-drain/keep"
 	"github.com/mschulkind-oss/tillr-drain/patchmoves"
 	"github.com/mschulkind-oss/tillr-drain/restart"
@@ -1988,8 +1989,18 @@ func restartFace(args []string) int {
 	root := fs.String("root", "", "the repository whose loop should restart")
 	path := fs.String("store", "", "the loop's store (default: <root>/.tillr/state.db)")
 	wait := fs.Bool("wait", false, "block until the loop answers the request, then print the answer")
+	role := fs.String("role", restart.RoleDrain, "the role to restart (only drain)")
+	by := fs.String("by", "", "who asks: empty for the operator, or mechanic (digest-guarded)")
+	reason := fs.String("reason", "", "why the restart is requested (required with --by mechanic)")
+	mechRunID := fs.String("mechanic-run-id", "", "mechanic run id with --by mechanic (default: $TILLR_RUN_ID)")
 	if err := parseFlags(fs, args); err != nil {
 		return fail(err)
+	}
+	if *by != "" && *by != "mechanic" {
+		return fail(drain.Usagef("restart --by takes mechanic or nothing"))
+	}
+	if *by == "" && *role != restart.RoleDrain {
+		return fail(drain.Usagef("restart --role takes drain"))
 	}
 	if *path == "" {
 		if *root == "" {
@@ -2002,7 +2013,17 @@ func restartFace(args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	request, err := restart.File(ctx, *path, restart.RoleDrain, time.Now())
+	var request restart.Request
+	var err error
+	if *by == "mechanic" {
+		exe, _ := os.Executable()
+		request, err = mechanic.RequestRestart(ctx, mechanic.RestartOptions{
+			StorePath: *path, Role: *role, Reason: *reason, MechanicRunID: *mechRunID,
+			Candidate: restart.LauncherCandidate(strings.TrimSuffix(exe, " (deleted)")),
+		})
+	} else {
+		request, err = restart.File(ctx, *path, restart.RoleDrain, time.Now())
+	}
 	if err != nil {
 		return fail(err)
 	}

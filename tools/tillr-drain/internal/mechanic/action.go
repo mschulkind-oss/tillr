@@ -18,6 +18,8 @@ const (
 	AbilityInspectLogs = "inspect-logs"
 	AbilityRunSuite    = "run-suite"
 	AbilitySplitItem   = "split-item"
+	// AbilityRequestRestart files a digest-guarded loop restart request.
+	AbilityRequestRestart = "request-restart"
 
 	OutcomeOK      = "ok"
 	OutcomeRefused = "refused"

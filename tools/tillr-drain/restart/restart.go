@@ -66,6 +66,12 @@ type Request struct {
 	By   string    `json:"by,omitempty"`
 	Why  string    `json:"why,omitempty"`
 	At   time.Time `json:"at"`
+	// RequestedBy, RunID, Reason and CandidateDigest are set by a mechanic request:
+	// who asked, the mechanic run, the words, and the sha256 of the binary it wants run.
+	RequestedBy     string `json:"requested_by,omitempty"`
+	RunID           string `json:"run_id,omitempty"`
+	Reason          string `json:"reason,omitempty"`
+	CandidateDigest string `json:"candidate_binary_digest,omitempty"`
 }
 
 // Answer is the one event that settles a request.
@@ -110,6 +116,13 @@ func FileWithOptions(ctx context.Context, storePath, role string, at time.Time, 
 // FileWithReason writes one request for role with who asked (by) and why, and returns it.
 // It needs no running loop: the next process of that role answers it at startup.
 func FileWithReason(ctx context.Context, storePath, role, by, why string, at time.Time, opts ...store.OpenOption) (Request, error) {
+	return FileRequest(ctx, storePath, Request{Role: role, By: by, Why: why}, at, opts...)
+}
+
+// FileRequest writes template as one request: its ID and time are minted here, and its
+// other fields are kept as given.
+func FileRequest(ctx context.Context, storePath string, template Request, at time.Time, opts ...store.OpenOption) (Request, error) {
+	role := template.Role
 	if err := validRole(role); err != nil {
 		return Request{}, err
 	}
@@ -117,13 +130,9 @@ func FileWithReason(ctx context.Context, storePath, role, by, why string, at tim
 	if _, err := rand.Read(suffix[:]); err != nil {
 		return Request{}, fmt.Errorf("minting a restart id: %v", err)
 	}
-	request := Request{
-		ID:   fmt.Sprintf("restart-%s-%d-%x", role, at.UnixMilli(), suffix),
-		Role: role,
-		By:   by,
-		Why:  why,
-		At:   at.UTC(),
-	}
+	request := template
+	request.ID = fmt.Sprintf("restart-%s-%d-%x", role, at.UnixMilli(), suffix)
+	request.At = at.UTC()
 	// The caller can already be the replacement build, while the old loop is
 	// still writing. Filing a request must never migrate its store.
 	s, err := store.Open(ctx, storePath, false, opts...)
