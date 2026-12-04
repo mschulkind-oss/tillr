@@ -283,7 +283,7 @@ func TestMissingWorktreeBoundarySnapshotHoldsItemAndContinuesPass(t *testing.T) 
 		result := &LoopResult{}
 		l.active[dA.RunRequest.RunID] = true
 		l.launchRun(ctx, dA, l.cfg.Now(), nil, result)
-		c := <-l.completions
+		c := receiveHandoffCompletion(t, l)
 		if c.outcome.err == nil || !strings.Contains(c.outcome.err.Error(), "boundary") {
 			t.Fatalf("expected boundary error in completion, got %+v", c)
 		}
@@ -330,7 +330,7 @@ func TestMissingWorktreeBoundarySnapshotHoldsItemAndContinuesPass(t *testing.T) 
 		result := &LoopResult{}
 		l.active[dA.RunRequest.RunID] = true
 		l.launchRun(ctx, dA, l.cfg.Now(), nil, result)
-		c := <-l.completions
+		c := receiveHandoffCompletion(t, l)
 		if c.outcome.err == nil || !strings.Contains(c.outcome.err.Error(), "run boundary after") {
 			t.Fatalf("expected run boundary after error in completion, got %+v", c)
 		}

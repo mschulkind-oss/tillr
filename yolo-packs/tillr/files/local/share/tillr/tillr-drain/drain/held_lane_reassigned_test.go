@@ -4,7 +4,6 @@ import (
 	"context"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -243,14 +242,13 @@ func TestPinnedCandidateRefusedByItsLaneLeavesTheLoopRunning(t *testing.T) {
 	}
 	l.launchExamination(context.Background(), p.decision, work, l.cfg.Now(), &PassTiming{}, nil)
 	var result LoopResult
-	select {
-	case done := <-l.completions:
-		stop, err := l.takeCompletion(done, &result)
-		if err != nil || stop != "" {
-			t.Fatalf("one lane's condition stopped the loop: %q/%v", stop, err)
-		}
-	case <-time.After(hangGuard):
+	done, ok := l.waitCompletion(hangGuard)
+	if !ok {
 		t.Fatal("examination did not finish")
+	}
+	stop, err := l.takeCompletion(done, &result)
+	if err != nil || stop != "" {
+		t.Fatalf("one lane's condition stopped the loop: %q/%v", stop, err)
 	}
 	if got := runGit(t, l.lanePath("lane-2"), "rev-parse", "HEAD"); got != sha {
 		t.Fatalf("the refused lane's only copy moved: %s", got)

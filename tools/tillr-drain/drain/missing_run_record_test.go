@@ -66,7 +66,7 @@ func TestClosingAnItemBeforeItsRunRecordLeavesTheLoopRunningAndTheItemClosed(t *
 	d := f.decisions()[0]
 	l.active[d.RunRequest.RunID] = true
 	l.launchRun(context.Background(), d, l.cfg.Now(), nil, result)
-	c := <-l.completions
+	c := receiveHandoffCompletion(t, l)
 	stop, err := l.takeCompletion(c, result)
 	if err != nil || result.StopItemID != "" {
 		t.Fatalf("a missing run record stopped the loop: stop=%q err=%v result=%+v", stop, err, result)

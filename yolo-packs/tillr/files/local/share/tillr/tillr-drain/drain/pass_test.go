@@ -240,13 +240,12 @@ func (s *persistentSteps) Gate(ctx context.Context, c Candidate) (GateOutcome, e
 func drainOwned(t *testing.T, l *Loop, result *LoopResult) {
 	t.Helper()
 	for len(l.active) > 0 {
-		select {
-		case c := <-l.completions:
-			if stop, err := l.takeCompletion(c, result); stop != "" || err != nil {
-				t.Fatalf("completion %s / %v", stop, err)
-			}
-		case <-time.After(hangGuard):
+		c, ok := l.waitCompletion(hangGuard)
+		if !ok {
 			t.Fatalf("owned transition did not finish%s", ownedTransitionTimeoutDiagnostic())
+		}
+		if stop, err := l.takeCompletion(c, result); stop != "" || err != nil {
+			t.Fatalf("completion %s / %v", stop, err)
 		}
 	}
 }
@@ -374,7 +373,7 @@ func TestAReplacementLoopSettlesTheStoredOutcomeWithoutRedispatch(t *testing.T) 
 	runGit(t, lane, "add", "candidate.txt")
 	runGit(t, lane, "commit", "-qm", "candidate")
 	close(steps.release)
-	<-l.completions
+	_ = receiveHandoffCompletion(t, l)
 	// No settlement by the original Loop: a second instance has only store facts.
 	replacement := f.loop(t, steps, &itemContentStager{})
 	replacement.cfg.Lanes = []string{"lane-1"}

@@ -82,7 +82,7 @@ func TestEndedRunWithMissingWorktreeSettlesWithoutPreserveFailedAndOffersItemAga
 			t.Fatalf("claim examination: %v / %v", ok, err)
 		}
 		l.launchExamination(ctx, p.decision, work, l.cfg.Now(), &PassTiming{}, nil)
-		done := <-l.completions
+		done := receiveHandoffCompletion(t, l)
 		l.examinations.Wait()
 		if done.outcome.err != nil || done.outcome.stop != "" {
 			t.Fatalf("settlement failed on missing worktree: stop=%q err=%v", done.outcome.stop, done.outcome.err)
@@ -141,7 +141,7 @@ func TestEndedRunWithMissingWorktreeSettlesWithoutPreserveFailedAndOffersItemAga
 			t.Fatalf("claim examination: %v / %v", ok, err)
 		}
 		l.launchExamination(ctx, p.decision, work, l.cfg.Now(), &PassTiming{}, nil)
-		done := <-l.completions
+		done := receiveHandoffCompletion(t, l)
 		l.examinations.Wait()
 		if done.outcome.err != nil || done.outcome.stop != "" {
 			t.Fatalf("settlement failed: stop=%q err=%v", done.outcome.stop, done.outcome.err)

@@ -32,7 +32,7 @@ func TestAPreservationFailureHoldsTheItemInsteadOfStoppingTheLoop(t *testing.T) 
 		t.Fatalf("claim examination: %v/%v", ok, err)
 	}
 	l.launchExamination(ctx, p.decision, work, l.cfg.Now(), &PassTiming{}, nil)
-	done := <-l.completions
+	done := receiveHandoffCompletion(t, l)
 	l.examinations.Wait()
 	if done.outcome.err != nil {
 		t.Fatalf("the settlement answered an error instead of retaining the lane: %v", done.outcome.err)

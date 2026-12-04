@@ -82,7 +82,7 @@ func onePass(t *testing.T, l *Loop) {
 		t.Fatalf("the pass failed: %v", err)
 	}
 	for len(l.active) > 0 {
-		c := <-l.completions
+		c := receiveHandoffCompletion(t, l)
 		if _, err := l.takeCompletion(c, &result); err != nil {
 			t.Fatalf("taking a completion failed: %v", err)
 		}
@@ -246,7 +246,7 @@ func TestAnItemReplannedOntoAnIdleLaneRunsThereWithoutAFault(t *testing.T) {
 		t.Fatalf("the pass stopped: %q/%v", stop, err)
 	}
 	for len(l.active) > 0 {
-		c := <-l.completions
+		c := receiveHandoffCompletion(t, l)
 		if stop, err := l.takeCompletion(c, &result); err != nil || stop != "" {
 			t.Fatalf("the re-planned run stopped the loop: %q/%v (%s)", stop, err, result.Detail)
 		}
@@ -400,7 +400,7 @@ func TestADispatchRefusedBeforeAWorkerStartsDoesNotRaiseTheAttemptNumber(t *test
 		t.Fatalf("the pass failed: %v", err)
 	}
 	for len(l.active) > 0 {
-		c := <-l.completions
+		c := receiveHandoffCompletion(t, l)
 		if _, err := l.takeCompletion(c, &result); err != nil {
 			t.Fatalf("taking a completion failed: %v", err)
 		}

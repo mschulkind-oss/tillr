@@ -75,14 +75,13 @@ func examineHeldCandidate(t *testing.T, l *Loop) {
 		t.Fatalf("claim examination: %v/%v", ok, err)
 	}
 	l.launchExamination(context.Background(), p.decision, work, l.cfg.Now(), &PassTiming{}, nil)
-	select {
-	case done := <-l.completions:
-		delete(l.active, done.id)
-		if done.outcome.err != nil || done.outcome.stop != "" {
-			t.Fatalf("examination: %+v", done.outcome)
-		}
-	case <-time.After(hangGuard):
+	done, ok := l.waitCompletion(hangGuard)
+	if !ok {
 		t.Fatal("examination did not finish")
+	}
+	delete(l.active, done.id)
+	if done.outcome.err != nil || done.outcome.stop != "" {
+		t.Fatalf("examination: %+v", done.outcome)
 	}
 }
 

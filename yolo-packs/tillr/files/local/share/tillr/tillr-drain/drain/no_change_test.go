@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-drain/remotesync"
@@ -519,13 +518,12 @@ func TestSingleWorkerNoChangeSettledOnceAcrossTwoPasses(t *testing.T) {
 		t.Fatalf("dispatch pass: %v", err)
 	}
 	for len(l.active) > 0 {
-		select {
-		case c := <-l.completions:
-			if stop, err := l.takeCompletion(c, result); stop != "" || (err != nil && !errors.Is(err, errRestartPending)) {
-				t.Fatalf("completion %s / %v", stop, err)
-			}
-		case <-time.After(hangGuard):
+		c, ok := l.waitCompletion(hangGuard)
+		if !ok {
 			t.Fatalf("owned transition did not finish%s", ownedTransitionTimeoutDiagnostic())
+		}
+		if stop, err := l.takeCompletion(c, result); stop != "" || (err != nil && !errors.Is(err, errRestartPending)) {
+			t.Fatalf("completion %s / %v", stop, err)
 		}
 	}
 	if steps.runs != 1 {

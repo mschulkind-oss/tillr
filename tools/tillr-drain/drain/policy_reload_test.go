@@ -66,7 +66,7 @@ func TestPolicyReloadAtPassBoundaryKeepsLiveRequest(t *testing.T) {
 		// drop notifications after cancellation.
 		close(steps.release)
 		for len(l.active) > 0 {
-			c := <-l.completions
+			c := receiveHandoffCompletion(t, l)
 			delete(l.active, c.id)
 		}
 	}()

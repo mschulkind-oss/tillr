@@ -338,13 +338,12 @@ func TestPausedRunWaitsForLiveDrainingWorkerAboveLaneCount(t *testing.T) {
 	// Advance item-a on lane-2 until its evaluate node pauses, while item-b remains live on lane-3.
 	for i := 0; i < 6 && !steps.pausedOnce; i++ {
 		for len(l.active) > 1 {
-			select {
-			case c := <-l.completions:
-				if stop, err := l.takeCompletion(c, result); stop != "" || err != nil {
-					t.Fatalf("completion %s / %v", stop, err)
-				}
-			case <-time.After(hangGuard):
+			c, ok := l.waitCompletion(hangGuard)
+			if !ok {
 				t.Fatal("timed out waiting for item-a step completion")
+			}
+			if stop, err := l.takeCompletion(c, result); stop != "" || err != nil {
+				t.Fatalf("completion %s / %v", stop, err)
 			}
 		}
 		if steps.pausedOnce {
@@ -355,7 +354,7 @@ func TestPausedRunWaitsForLiveDrainingWorkerAboveLaneCount(t *testing.T) {
 		}
 	}
 	for len(l.active) > 1 {
-		c := <-l.completions
+		c := receiveHandoffCompletion(t, l)
 		if stop, err := l.takeCompletion(c, result); stop != "" || err != nil {
 			t.Fatalf("completion %s / %v", stop, err)
 		}

@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -158,25 +157,24 @@ func TestMidPassSiblingLandingStartsUnrelatedItemOnDecidedTrunk(t *testing.T) {
 		hookStarted = true
 		hookMu.Unlock()
 		close(finishFirst)
-		select {
-		case c := <-l.completions:
-			l.completions <- c
-			if c.itemID != "item-a" || c.outcome.err != nil || c.outcome.stop != "" {
-				t.Fatalf("unexpected item-a completion: %+v", c)
-			}
-			fixtureRead(t, f, func(r *store.Reader) error {
-				var clean bool
-				err := r.QueryRow(`SELECT json_extract(payload, '$.clean') FROM events
-					WHERE kind=? AND json_extract(payload, '$.runs[0].run_id')=?`, BoundaryCheckKind, c.id).Scan(&clean)
-				if err != nil || !clean {
-					t.Fatalf("item-a did not record a clean boundary check: clean=%v err=%v", clean, err)
-				}
-				return nil
-			})
-			finishedDuringClaim = true
-		case <-time.After(hangGuard):
+		c, ok := l.waitCompletion(hangGuard)
+		if !ok {
 			t.Fatal("item-a did not finish while item-b gathered its claim")
 		}
+		l.pushCompletion(c)
+		if c.itemID != "item-a" || c.outcome.err != nil || c.outcome.stop != "" {
+			t.Fatalf("unexpected item-a completion: %+v", c)
+		}
+		fixtureRead(t, f, func(r *store.Reader) error {
+			var clean bool
+			err := r.QueryRow(`SELECT json_extract(payload, '$.clean') FROM events
+				WHERE kind=? AND json_extract(payload, '$.runs[0].run_id')=?`, BoundaryCheckKind, c.id).Scan(&clean)
+			if err != nil || !clean {
+				t.Fatalf("item-a did not record a clean boundary check: clean=%v err=%v", clean, err)
+			}
+			return nil
+		})
+		finishedDuringClaim = true
 	}
 
 	var result LoopResult

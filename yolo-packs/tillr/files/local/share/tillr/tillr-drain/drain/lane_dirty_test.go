@@ -81,7 +81,7 @@ func TestPinnedCandidateOnALaneWithUncommittedFilesLeavesTheLoopRunning(t *testi
 	}
 	l.launchExamination(context.Background(), p.decision, work, l.cfg.Now(), &PassTiming{}, nil)
 	var result LoopResult
-	stop, err := l.takeCompletion(<-l.completions, &result)
+	stop, err := l.takeCompletion(receiveHandoffCompletion(t, l), &result)
 	if err != nil || stop != "" {
 		t.Fatalf("one lane's uncommitted files stopped the loop: %q/%v (%s)", stop, err, result.Detail)
 	}

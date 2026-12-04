@@ -21,7 +21,7 @@ func TestDispatchWithoutAGateRecordsAPassAndDecision(t *testing.T) {
 	}
 	// Consume the worker's completion before the fixture worktrees are removed.
 	if len(l.active) > 0 {
-		if _, err := l.takeCompletion(<-l.completions, result); err != nil {
+		if _, err := l.takeCompletion(receiveHandoffCompletion(t, l), result); err != nil {
 			t.Fatal(err)
 		}
 	}

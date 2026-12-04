@@ -85,12 +85,11 @@ func TestSuccessfulBackendProbeReopensQuotaWindow(t *testing.T) {
 	if stop, err := l.pass(ctx, &result); err != nil || stop != "" || result.Dispatched != 1 {
 		t.Fatalf("next pass did not dispatch held work: stop=%q err=%v result=%+v", stop, err, result)
 	}
-	select {
-	case c := <-l.completions:
-		if c.itemID != "item-a" || c.outcome.err != nil {
-			t.Fatalf("unexpected run completion: item=%s err=%v", c.itemID, c.outcome.err)
-		}
-	case <-time.After(hangGuard):
+	c, ok := l.waitCompletion(hangGuard)
+	if !ok {
 		t.Fatal("dispatched run did not finish")
+	}
+	if c.itemID != "item-a" || c.outcome.err != nil {
+		t.Fatalf("unexpected run completion: item=%s err=%v", c.itemID, c.outcome.err)
 	}
 }
