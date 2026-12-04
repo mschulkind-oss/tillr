@@ -451,6 +451,31 @@ may still revise) are:
   places, widens to the whole module. Whole-tree compilation stays enforced by
   [`go-build-tree`](../../tools/gate/checks/go-build-tree.json), a `scope: "tree"` heavy check
   that runs after the merge ([`D-CS2`](../design/tillr-change-scoped-checks.md#D-CS2)).
+- **Measured CPU reduction of change-scoped `go-build` and `go-vet` (2026-12-04).** User plus
+  system CPU seconds measured via `os.wait4` (`ru_utime + ru_stime`) on a 32-core Linux host
+  (Go `1.27.3`) with shared `GOCACHE` (`~/.cache/go-build`, warm) against a representative
+  single-package `tools/tillr-drain` change editing `tools/tillr-drain/drain/workflow_order.go`,
+  `tools/tillr-drain/drain/design_answer_test.go`, and their pack mirror under
+  `tools/tillr/tillr-drain/drain/` (`HEAD~1..HEAD` of the measured checkout, which scopes to
+  `tools/tillr-drain` (2 packages) and `tools/tillr-cli` (whole module)). The change-scoped
+  commands were `tools/gate/repo-gate go-build HEAD~1 HEAD` and
+  `tools/gate/repo-gate go-vet HEAD~1 HEAD`. Because `tools/gate/repo-gate go-build-tree`
+  returns `remembered pass` for already-judged modules, the whole-tree baselines ran directly
+  in each of the 14 `tools/*/go.mod` modules:
+  `go test -ldflags=-s -w -exec true -vet=off ./...` followed by
+  `go build -ldflags=-s -w -o <tmpdir> ./...` for `go-build`, and `go vet ./...` for `go-vet`.
+
+  | Check | Whole-tree baseline (14 modules) | Change-scoped (`HEAD~1 HEAD`) | CPU reduction |
+  | --- | --- | --- | --- |
+  | `go-build` | 75.45 s (62.18 user + 13.28 sys) | 4.98 s (3.61 user + 1.38 sys) | 70.47 s (93.4%) |
+  | `go-vet` | 6.50 s (4.64 user + 1.86 sys) | 4.82 s (3.46 user + 1.36 sys) | 1.68 s (25.9%) |
+  | Combined | 81.96 s | 9.81 s | 72.15 s (88.0%) |
+
+  With shared `GOCACHE` warm, scoping removes the `go test -exec true` and `go build`
+  invocations across the 12 unchanged modules (cutting `go-build` by 93.4%), while `go vet`
+  already benefits from cached vet facts on unchanged packages and drops an additional 25.9%
+  from skipping unchanged modules. Combined `go-build` + `go-vet` CPU time drops to 9.81 s,
+  eliminating the ~190 s pre-gate CPU floor.
 - **`DeferredProofPackages` in `go-affected`
   ([`tools/tillr-gate/goaffected/select.go`](../../tools/tillr-gate/goaffected/select.go)).**
   `DeferredProofPackages` defaults `dropPackages` to
