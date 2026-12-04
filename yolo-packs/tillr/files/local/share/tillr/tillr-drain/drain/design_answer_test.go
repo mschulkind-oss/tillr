@@ -285,3 +285,41 @@ func TestDefinitionChangedIgnoresTrunkEditsBetweenStaleBaseAndHead(t *testing.T)
 	}
 	_ = trunkTip
 }
+
+// A design run that removes its item block leaves its conflict raised for the design seat.
+// Neither the planner nor the retry face may then disagree about who moves: the loop
+// dispatches the design seat again, and the item is never held as boundary-scope-escape.
+func TestARemovedBlockLeavesTheItemDispatchableToTheDesignSeatNotHeld(t *testing.T) {
+	f, l, d, base := designAnswerFixture(t)
+	target := l.laneTarget("lane-1")
+	writeForkFile(t, filepath.Join(target, "briefs/item-a.md"), "the block is gone\n")
+	runGit(t, target, "add", ".")
+	runGit(t, target, "commit", "-qm", "remove the block")
+	c := settleDesignReport(t, f, l, d, base, "RESULT: done\n")
+	if c.Status != "raised" || c.WaitingOn != "design" {
+		t.Fatalf("conflict not raised for design: %+v", c)
+	}
+	// The loop marks the design node refused when it raises the conflict again.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES(?,?,?,?,'refused')`, d.ItemID, 1, "design", d.RunRequest.RunID)
+		return err
+	})
+	var hold string
+	if err := l.readStore(context.Background(), func(r *store.Reader) error {
+		var e error
+		hold, e = commandNodeHold(r, d.ItemID)
+		return e
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if hold != "" {
+		t.Fatalf("commandNodeHold holds a raised design conflict as %q", hold)
+	}
+	next := decisionFor(t, l, "item-a").decision
+	if next.Action == ActionHold || next.Reason == ReasonBoundaryScopeEscape {
+		t.Fatalf("a raised design conflict is held as %q (%s): the loop never dispatches it", next.Reason, next.Action)
+	}
+	if !isDispatch(next) || next.BlockConflict == nil || next.BlockConflict.WaitingOn != "design" {
+		t.Fatalf("the design seat is not dispatched again: %+v", next)
+	}
+}

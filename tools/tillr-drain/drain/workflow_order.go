@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/mschulkind-oss/tillr-drain/workflow"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -193,6 +194,17 @@ func commandNodeHold(r *store.Reader, id string) (string, error) {
 		if step == RefusalFence && ((escapes.Valid && escapes.String != "" && escapes.String != "[]") || (readOnlyEscape.Valid && readOnlyEscape.Bool)) {
 			return "", nil
 		}
+		// A design run that was refused because it removed its item block leaves its conflict
+		// raised for the design seat: the loop dispatches that seat again with the refusal
+		// as feedback, so no boundary report holds the item. Holding it for the owner would
+		// disagree with the retry face, which accepts no retry while the loop moves.
+		raised, err := conflictRaisedForDesign(r, id)
+		if err != nil {
+			return "", err
+		}
+		if raised {
+			return "", nil
+		}
 		return ReasonBoundaryScopeEscape, nil
 	}
 	if outcome == "fault" {
@@ -270,4 +282,15 @@ func carryRetainedReaders(tx *store.Tx, d Decision) error {
 		}
 	}
 	return nil
+}
+
+// conflictRaisedForDesign reports whether the item's conflict is raised and waits on the
+// design seat's next dispatch.
+func conflictRaisedForDesign(r *store.Reader, itemID string) (bool, error) {
+	conflicts, err := item.ReadConflictsForItems(r, []string{itemID})
+	if err != nil {
+		return false, err
+	}
+	c, ok := conflicts[itemID]
+	return ok && c.Status == "raised" && c.WaitingOn == "design" && c.TriageVersion == "", nil
 }
