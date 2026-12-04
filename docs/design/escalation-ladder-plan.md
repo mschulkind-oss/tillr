@@ -1,7 +1,7 @@
 ---
 title: "The escalation ladder — implementation plan (unified ladder and executable handler map)"
-status: in-review
-stage: DESIGN
+status: accepted
+stage: DECIDED
 updated: 2026-12-04
 planning-actions: none
 depends-on:

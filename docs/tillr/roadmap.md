@@ -48,9 +48,30 @@ which entry waits. A question that blocks nothing yet is reached through its des
 | How public releases and the Homebrew formula are published, whether `tillr-pi` ships prebuilt packages, and whether macOS bottles wait on Darwin loop supervision | [`OQ-HI1`](../design/installing-tillr-outside-yolo.md#OQ-HI1) to [`OQ-HI3`](../design/installing-tillr-outside-yolo.md#OQ-HI3) | Slices 2 to 5 of entry 75 |
 | Which recorded decisions the owner keeps | [The provenance review](./decision-provenance-review.md) | Nothing is held; a decision overturned there reopens the design that rests on it |
 
-## 0. Fast tests, caching, and drain decomposition
+## 0. Queue, escalation, graph correctness, fast tests, and drain decomposition
 
-Top priority per the owner's 2026-12-03 direction: bring `go-test-tillr-drain` and the fast gate under budget, parallelize and cache test work, and split the drain package into single-job internal packages before general feature work.
+### Tier 0: Queue, escalation, and graph correctness
+
+Top priority per the owner's 2026-12-04 direction: make sure Tier 0 actually happens — unify every conflict and hold path onto `worker -> designer -> whale -> owner` with live executable handlers, and cut `tillr-drain` over to the graph executor and fog-of-war `graphpolicy` / `graphstore` transformations so design fixups run as normal downstream graph nodes instead of `blocked` side-channels.
+
+1. [The escalation ladder — unified operational ladder and complete state-handler map](../design/escalation-ladder.md)
+   ([build plan](../design/escalation-ladder-plan.md)): adds `waiting_on = "whale"` /
+   `conflict-whale`, migrates all 19 `WaitingOn = "owner"` sites in `tools/tillr-drain/drain/`
+   (plus 2 in `internal/amendment/`), binds every non-terminal item, conflict, and hold state to a
+   live registered executable handler, and enforces the anti-prose-mover invariant in CI (`ecl1`
+   through `ecl5`, zero open-question waits).
+
+2. [The item graph is the whole path, and one pure function decides what comes next](../design/tillr-graph-is-the-path.md)
+   ([build plan](../design/tillr-graph-is-the-path-plan.md)): cuts every item onto the graph
+   executor (`single-worker@v1`), separates stated endings from process exceptions, wires the pure
+   `graphpolicy` function and `tools/tillr/graphstore` fog-of-war checks into `tillr-drain`, models
+   `take-in`, `gate run`, `land attempt`, `rewrite`, and `design answer` fixups as normal
+   downstream graph nodes, and deletes the legacy count/hash/hold/failover side-channels (`gp1`
+   through `gp9`, zero open-question waits).
+
+### Tier 1–2: Fast tests, caching, and drain decomposition
+
+Second priority (2026-12-03 direction): bring `go-test-tillr-drain` and the fast gate under budget, parallelize and cache test work, and split the drain package into single-job internal packages before general feature work.
 
 1. [Sub-package boundaries and native `t.Parallel()` test isolation for `tools/tillr-drain/drain`](../design/drain-subpackages-and-parallel-tests.md):
    shrinks `go-test-tillr-drain` below the two-minute pre-gate budget; all open questions
