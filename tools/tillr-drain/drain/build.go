@@ -21,6 +21,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"strings"
+	"sync"
 )
 
 // greenRevision is supplied by just tillr-build's linker from the pinned proof ref.
@@ -101,7 +102,7 @@ func (b BuildStamp) String() string {
 // or VCS information answers an empty revision, because a loop that refuses to say what it
 // is running answers the question by not answering at all.
 var (
-	readBuildDigest     = fileDigest
+	readBuildDigest     = memoRunningDigest
 	readBuildStamp      = ReadBuildStamp
 	buildStampTestCheck bool
 )
@@ -147,6 +148,22 @@ func ReadBuildStamp() BuildStamp {
 		}
 	}
 	return stamp
+}
+
+// runningImageDigest memoizes the digest of /proc/self/exe: the running image cannot change
+// for the life of the process, and hashing a ~100 MB binary on every stamp read dominated
+// the loop's per-pass cost. Any other path is hashed fresh.
+var runningImageDigest struct {
+	once sync.Once
+	sum  string
+}
+
+func memoRunningDigest(path string) string {
+	if path != "/proc/self/exe" {
+		return fileDigest(path)
+	}
+	runningImageDigest.once.Do(func() { runningImageDigest.sum = fileDigest(path) })
+	return runningImageDigest.sum
 }
 
 // buildDigest reads the bytes on disk, even for a digest-named cache path.
