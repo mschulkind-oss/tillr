@@ -92,6 +92,7 @@ var (
 	readSplitCallsForPlanner         = docintake.ReadSplitCallsForPlanner
 	readSplitCallsForPlannerForItems = docintake.ReadSplitCallsForPlannerForItems
 	readSplitCallFindings            = docintake.ReadSplitCallFindings
+	readMechanicProposal             = docintake.ReadMechanicProposal
 	splitCallOutputPath              = docintake.SplitCallOutputPath
 	splitCallBriefTask               = docintake.SplitCallBriefTask
 	splitCallBriefFacts              = docintake.SplitCallBriefFacts

@@ -79,7 +79,7 @@ func CheckSplitJSONKeys(raw []byte) error {
 	if err := json.Unmarshal(raw, &top); err != nil {
 		return err
 	}
-	if err := keys(top, "donor", "parts", "coverage"); err != nil {
+	if err := keys(top, "donor", "parts", "coverage", "failing"); err != nil {
 		return err
 	}
 	if shape.Donor != nil {
@@ -88,7 +88,7 @@ func CheckSplitJSONKeys(raw []byte) error {
 		}
 	}
 	for _, part := range shape.Parts {
-		if err := keys(part, "label", "title", "share", "leaves", "criteria", "follows", "required", "takes", "paths", "shared_files", "inherited_findings"); err != nil {
+		if err := keys(part, "label", "title", "share", "leaves", "criteria", "follows", "required", "takes", "paths", "shared_files", "inherited_findings", "failing"); err != nil {
 			return err
 		}
 	}
@@ -280,6 +280,56 @@ func ReadSplitCallsForPlannerForItems(r *store.Reader, itemIDs []string) (pendin
 		}
 	}
 	return pending, noSplit, rows.Err()
+}
+
+// MechanicProposalHeading opens the cause-to-part section of a mechanic split call's brief.
+const MechanicProposalHeading = "Mechanic's proposed cause-to-part map (each cause the mechanic found, and the part it proposes to own it):"
+
+// ReadMechanicProposal reads the cause-to-part map the newest split-item
+// drain.mechanic-action of the call's run and item recorded, and renders it as sorted
+// `cause -> part` lines under MechanicProposalHeading. A call that is not the
+// mechanic's, or has no recorded map, answers "".
+func ReadMechanicProposal(ctx context.Context, storePath string, call item.SplitCall) (string, error) {
+	if storePath == "" || call.RunID == "" || call.Caller != item.SplitCallerMechanic {
+		return "", nil
+	}
+	s, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		return "", err
+	}
+	defer s.Close()
+	var raw []byte
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT json_extract(payload, '$.proposal') FROM events
+			WHERE kind='drain.mechanic-action'
+			  AND json_extract(payload, '$.mechanic_run_id')=?
+			  AND json_extract(payload, '$.item_id')=?
+			  AND json_extract(payload, '$.ability')='split-item'
+			  AND json_extract(payload, '$.outcome')='ok'
+			  AND json_extract(payload, '$.proposal') IS NOT NULL
+			ORDER BY seq DESC LIMIT 1`, call.RunID, call.ItemID).Scan(&raw)
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var causes map[string]string
+	if err := json.Unmarshal(raw, &causes); err != nil {
+		return "", err
+	}
+	keys := make([]string, 0, len(causes))
+	for k := range causes {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	var b strings.Builder
+	b.WriteString(MechanicProposalHeading)
+	for _, k := range keys {
+		fmt.Fprintf(&b, "\n%s -> %s", k, causes[k])
+	}
+	return b.String(), nil
 }
 
 func ReadSplitCallFindings(ctx context.Context, storePath, runID string) (string, error) {

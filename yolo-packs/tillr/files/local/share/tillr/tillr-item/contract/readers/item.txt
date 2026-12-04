@@ -204,6 +204,7 @@ SplitCallStatusAmended
 SplitCallStatusNoSplit
 SplitCallStatusPending
 SplitCallStatusSplit
+SplitCallerMechanic
 SplitCallerVerifier
 SplitClosingEvaluatorBinding
 SplitClosingNode

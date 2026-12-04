@@ -40,6 +40,8 @@ type SplitStatement struct {
 	Donor    *SplitDonor                `json:"donor,omitempty"`
 	Parts    []SplitPart                `json:"parts"`
 	Coverage map[string][]SplitCoverage `json:"coverage"`
+	// Failing is the failing set of a generated parent that names none in its criteria.
+	Failing []string `json:"failing,omitempty"`
 }
 
 type SplitPart struct {
@@ -54,7 +56,9 @@ type SplitPart struct {
 	Paths             []string          `json:"paths,omitempty"`
 	SharedFiles       []string          `json:"shared_files,omitempty"`
 	InheritedFindings []string          `json:"inherited_findings,omitempty"`
-	ReplacedBy        []string          `json:"replaced_by,omitempty"`
+	// Failing is the share of a generated parent's failing checks and tests this part owns.
+	Failing    []string `json:"failing,omitempty"`
+	ReplacedBy []string `json:"replaced_by,omitempty"`
 }
 
 // An empty Clause names the whole criterion. Otherwise quoted clauses exhaust
@@ -732,8 +736,15 @@ func FileSplit(ctx context.Context, tx *store.Tx, parent string, statement Split
 	if err != nil {
 		return nil, err
 	}
+	generated := false
 	if words == nil {
-		return nil, Rejectionf("split-parent", parent, "parent %q has no saved request words", parent)
+		if !IsGeneratedRepair(parent) {
+			return nil, Rejectionf("split-parent", parent, "parent %q has no saved request words", parent)
+		}
+		if err := checkGeneratedSplit(parent, p, statement); err != nil {
+			return nil, err
+		}
+		generated, words = true, generatedSplitWords(p)
 	}
 	requiredParts := map[string]bool{}
 	for _, part := range order {
@@ -753,7 +764,11 @@ func FileSplit(ctx context.Context, tx *store.Tx, parent string, statement Split
 		// Parts cannot bypass dependencies that were already on the parent.
 		blockedBy := slices.Clone(p.BlockedBy)
 		blockedBy = append(blockedBy, p.After...)
-		f := RequestFiling{Words: splitPartWords(words, part), Title: part.Title, Seat: partSeat, SeatExplicit: true, Workflow: SingleWorkerWorkflow, Criteria: part.Criteria,
+		partWords := splitPartWords(words, part)
+		if generated {
+			partWords = splitPartWordsGenerated(words, part)
+		}
+		f := RequestFiling{Words: partWords, Title: part.Title, Seat: partSeat, SeatExplicit: true, Workflow: SingleWorkerWorkflow, Criteria: part.Criteria,
 			Ordinary: !p.Express, BlockedBy: blockedBy, Destination: Destination{Before: parent},
 			IntakeSource: IntakeSourceSplit, At: at, By: "design", Via: "split"}
 		for _, label := range part.Follows {
@@ -761,6 +776,9 @@ func FileSplit(ctx context.Context, tx *store.Tx, parent string, statement Split
 		}
 		if err := normalizeRequest(&f); err != nil {
 			return nil, Rejectionf("split-part", parent, "part %q: %v", part.Label, err)
+		}
+		if generated {
+			f.Paths = slices.Clone(p.AllowedPaths)
 		}
 		id := ids[part.Label]
 		exists, err := itemExists(ctx, tx.Reader(), id)
@@ -1317,6 +1335,7 @@ const (
 	SplitAnswerKind = "item.split-answer"
 
 	SplitCallerVerifier = "verifier"
+	SplitCallerMechanic = "mechanic"
 
 	SplitCallStatusPending = "pending"
 	SplitCallStatusSplit   = "split"

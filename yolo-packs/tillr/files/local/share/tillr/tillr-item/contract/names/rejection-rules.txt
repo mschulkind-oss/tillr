@@ -187,6 +187,8 @@ split-cycle
 split-differs
 split-donor
 split-follows
+split-generated-failing
+split-generated-whole
 split-label
 split-no-call
 split-no-split

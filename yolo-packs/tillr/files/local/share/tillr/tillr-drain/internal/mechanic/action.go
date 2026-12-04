@@ -17,6 +17,7 @@ const ActionKind = "drain.mechanic-action"
 const (
 	AbilityInspectLogs = "inspect-logs"
 	AbilityRunSuite    = "run-suite"
+	AbilitySplitItem   = "split-item"
 
 	OutcomeOK      = "ok"
 	OutcomeRefused = "refused"
@@ -47,6 +48,8 @@ type ActionPayload struct {
 	DurationMS    int64    `json:"duration_ms,omitempty"`
 	ArtifactRef   string   `json:"artifact_ref,omitempty"`
 	LinkedIDs     []string `json:"linked_ids,omitempty"`
+	// Proposal is the cause-to-part map a split-call hands to the design seat.
+	Proposal map[string]string `json:"proposal,omitempty"`
 }
 
 // CountAbilityUsage counts prior "ok" invocations of ability for mechanicRunID in storePath.

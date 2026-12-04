@@ -47,24 +47,26 @@ type StageSpec struct {
 	SplitCall              *item.SplitCall
 	SplitCallWords         string
 	SplitCallFindings      string
-	SplitCallAmendments    []item.Amendment
-	RewriteCall            *item.RewriteCall
-	RewriteCallBrief       *amendmentBriefContext
-	FilingRead             bool
-	FilingReadCriteria     []amendmentCriterion
-	FilingReadOutDir       string
-	FilingReadAllowed      []string
-	LeftUndone             []item.LeftUndoneEntry
-	LeftUndoneBrief        *leftUndoneBriefContext
-	RepeatedUnfixed        *verifyRepeatedUnfixed
-	RepeatedUnfixedBrief   *repeatedUnfixedBriefContext
-	LaneID                 string
-	ItemID                 string
-	RunID                  string
-	Backend                string
-	BaseSHA                string
-	ItemBaseSHA            string
-	WorkingDir             string
+	// SplitCallProposal is a mechanic split call's cause-to-part map, rendered for the brief.
+	SplitCallProposal    string
+	SplitCallAmendments  []item.Amendment
+	RewriteCall          *item.RewriteCall
+	RewriteCallBrief     *amendmentBriefContext
+	FilingRead           bool
+	FilingReadCriteria   []amendmentCriterion
+	FilingReadOutDir     string
+	FilingReadAllowed    []string
+	LeftUndone           []item.LeftUndoneEntry
+	LeftUndoneBrief      *leftUndoneBriefContext
+	RepeatedUnfixed      *verifyRepeatedUnfixed
+	RepeatedUnfixedBrief *repeatedUnfixedBriefContext
+	LaneID               string
+	ItemID               string
+	RunID                string
+	Backend              string
+	BaseSHA              string
+	ItemBaseSHA          string
+	WorkingDir           string
 
 	// KeptItemBaseSHA is the offer boundary when a dispatch keeps a candidate.
 	// KeptHeadSHA, when set, materializes that candidate in the checkout; an
@@ -420,6 +422,13 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 				return ferr
 			}
 			spec.SplitCallFindings = findings
+		}
+		if spec.SplitCallProposal == "" {
+			proposal, perr := readMechanicProposal(ctx, s.Store, *spec.SplitCall)
+			if perr != nil {
+				return perr
+			}
+			spec.SplitCallProposal = proposal
 		}
 		if spec.SplitCallWords != "" && len(spec.SplitCallAmendments) == 0 {
 			db, err := store.OpenRead(ctx, s.Store)
@@ -1663,6 +1672,9 @@ func briefValuesFor(recorded stagedItem, spec StageSpec, target, targetKind, bas
 		task = splitCallBriefTask(*spec.SplitCall, durableDir)
 		criteria = splitCallBriefCriteria(recorded)
 		facts = splitCallBriefFacts(*spec.SplitCall, spec.SplitCallWords, spec.SplitCallFindings)
+		if spec.SplitCallProposal != "" {
+			facts += "\n\n" + spec.SplitCallProposal
+		}
 		settled = splitCallBriefSettled(durableDir)
 		if spec.SplitCallWords != "" {
 			task += "\n\n" + splitCallAmendmentTask(durableDir)
