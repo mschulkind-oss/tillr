@@ -102,6 +102,10 @@ type ProcessSteps struct {
 	// TraceWriter receives forwarded SQLite/Git trace lines from child processes.
 	// Nil defaults to os.Stderr.
 	TraceWriter io.Writer
+	// ChildEnv is per-instance environment (NAME=value entries) merged over the loop's own
+	// environment into every child this step set starts. A later entry wins. It is how a
+	// caller configures one ProcessSteps without mutating process-global state.
+	ChildEnv []string
 	// ClassifyCheck overrides the check-result classifier for this ProcessSteps.
 	ClassifyCheck func(checkresult.Observation) checkresult.Result
 	// GateProgram, LandProgram and VerdictProgram are the programs the loop runs, each in
@@ -124,6 +128,19 @@ type ProcessSteps struct {
 	FixerGateProgram string
 	priority         *ProcessPriority
 	selfExe          string
+}
+
+// childEnvValue reads one variable as this step set's children see it: the last ChildEnv
+// entry naming it, else the loop's own environment.
+func (s *ProcessSteps) childEnvValue(name string) string {
+	if s != nil {
+		for i := len(s.ChildEnv) - 1; i >= 0; i-- {
+			if v, ok := strings.CutPrefix(s.ChildEnv[i], name+"="); ok {
+				return v
+			}
+		}
+	}
+	return os.Getenv(name)
 }
 
 func (s *ProcessSteps) traceWriter() io.Writer {
@@ -1556,7 +1573,7 @@ func (s *ProcessSteps) programWithEnv(ctx context.Context, step, dir, program st
 		// The definition selects this exact executable, even at the legacy
 		// adapter path. Only CLI programs opt into the embedded adapter.
 		cmd = exec.CommandContext(ctx, argv[0], argv[1:]...)
-		baseEnv := os.Environ()
+		baseEnv := append(os.Environ(), s.ChildEnv...)
 		if gateCheck {
 			baseEnv = withoutProcessEnv(baseEnv, append([]string{"TILLR_SQLITE_TRACE", "PYTHONDONTWRITEBYTECODE"}, workerRunEnv...)...)
 		}
@@ -1582,7 +1599,7 @@ func (s *ProcessSteps) programWithEnv(ctx context.Context, step, dir, program st
 	cmd.Dir = dir
 	var stderr stderrTail
 	cmd.Stderr = &stderr
-	if os.Getenv("TILLR_SQLITE_TRACE") == "1" {
+	if s.childEnvValue("TILLR_SQLITE_TRACE") == "1" {
 		// The tail keeps what the step said; its trace goes where every other trace is.
 		traces := &sqliteTraceForwarder{Output: s.traceWriter()}
 		cmd.Stderr = io.MultiWriter(&stderr, traces)

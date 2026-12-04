@@ -111,7 +111,8 @@ func (s *ProcessSteps) stepCommand(ctx context.Context, argv []string, env []str
 	} else {
 		cmd = exec.CommandContext(ctx, argv[0], argv[1:]...)
 	}
-	cmd.Env = append(withoutProcessEnv(os.Environ(), "TILLR_LOOP_ADAPTER_BUILD", "TILLR_DRAIN_EXEC_LOOP_ADAPTER"), env...)
+	cmd.Env = append(withoutProcessEnv(os.Environ(), "TILLR_LOOP_ADAPTER_BUILD", "TILLR_DRAIN_EXEC_LOOP_ADAPTER"), s.ChildEnv...)
+	cmd.Env = append(cmd.Env, env...)
 	cmd.Env = append(cmd.Env, stepBuildEnv())
 	if index >= 0 {
 		cmd.Env = append(cmd.Env, execLoopAdapterEnv)

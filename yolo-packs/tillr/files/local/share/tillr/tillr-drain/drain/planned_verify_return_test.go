@@ -84,7 +84,7 @@ func (s *verifyReturnSteps) Run(ctx context.Context, req run.Request) (run.Recor
 		}
 		writeForkFile(s.t, filepath.Join(target, "tools/item-a", name), req.RunID)
 		runGit(s.t, target, "add", ".")
-		runGit(s.t, target, "commit", "-qm", "build "+name)
+		runGitEnv(s.t, target, fixedGitDates, "commit", "-qm", "build "+name)
 		return nil
 	}
 	switch {
@@ -147,18 +147,16 @@ func (s *verifyReturnSteps) Run(ctx context.Context, req run.Request) (run.Recor
 		} else if s.always {
 			// Rebuild the same repair commit, so subsequent verdicts see the same
 			// tree whether they repeat a finding or report a different one.
-			s.t.Setenv("GIT_AUTHOR_DATE", "2026-11-15T00:00:00Z")
-			s.t.Setenv("GIT_COMMITTER_DATE", "2026-11-15T00:00:00Z")
 			if s.candidate == "" {
 				s.candidate = runGit(s.t, target, "rev-parse", "HEAD")
 			}
-			runGit(s.t, target, "reset", "--hard", "-q", s.candidate)
+			runGitEnv(s.t, target, fixedGitDates, "reset", "--hard", "-q", s.candidate)
 			if err := os.MkdirAll(filepath.Join(target, "tools/item-a"), 0755); err != nil {
 				return run.Record{}, "", err
 			}
 			writeForkFile(s.t, filepath.Join(target, "tools/item-a/repair.txt"), "repair")
 			runGit(s.t, target, "add", ".")
-			runGit(s.t, target, "commit", "-qm", "repair")
+			runGitEnv(s.t, target, fixedGitDates, "commit", "-qm", "repair")
 		} else {
 			if err := commit("repair.txt"); err != nil {
 				return run.Record{}, "", err

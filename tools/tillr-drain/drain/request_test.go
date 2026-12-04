@@ -419,9 +419,7 @@ func (s *requestVerifySteps) Run(ctx context.Context, req run.Request) (run.Reco
 		}
 		s.workSessions = append(s.workSessions, sess)
 		if s.repeatSame {
-			s.t.Setenv("GIT_AUTHOR_DATE", "2026-11-15T00:00:00Z")
-			s.t.Setenv("GIT_COMMITTER_DATE", "2026-11-15T00:00:00Z")
-			runGit(s.t, target, "reset", "--hard", "-q", s.firstHead)
+			runGitEnv(s.t, target, fixedGitDates, "reset", "--hard", "-q", s.firstHead)
 		}
 		if err := os.MkdirAll(filepath.Join(target, "tools/item-a"), 0755); err != nil {
 			return run.Record{}, "", err
@@ -434,7 +432,7 @@ func (s *requestVerifySteps) Run(ctx context.Context, req run.Request) (run.Reco
 		}
 		writeForkFile(s.t, filepath.Join(target, "tools/item-a/result.txt"), body)
 		runGit(s.t, target, "add", ".")
-		runGit(s.t, target, "commit", "-qm", msg)
+		runGitEnv(s.t, target, fixedGitDates, "commit", "-qm", msg)
 	case "verify":
 		s.verifies++
 		head := runGit(s.t, target, "rev-parse", "HEAD")
@@ -783,7 +781,7 @@ func (s *requestSingleJudgeSteps) Run(ctx context.Context, req run.Request) (run
 		if s.offerBackend == "" || s.works == 1 {
 			writeForkFile(s.t, filepath.Join(target, "candidate.txt"), fmt.Sprintf("single %d\n", s.works))
 			runGit(s.t, target, "add", ".")
-			runGit(s.t, target, "commit", "-qm", fmt.Sprintf("single %d", s.works))
+			runGitEnv(s.t, target, fixedGitDates, "commit", "-qm", fmt.Sprintf("single %d", s.works))
 		}
 		if s.offerBackend != "" {
 			raw, err := os.ReadFile(filepath.Join(lane, BaseSHAFile))
@@ -1050,7 +1048,7 @@ func (s *requestVerifySuspendsSteps) Run(ctx context.Context, req run.Request) (
 			}
 			writeForkFile(s.t, filepath.Join(target, "tools/item-a/result.txt"), "work 1\n")
 			runGit(s.t, target, "add", ".")
-			runGit(s.t, target, "commit", "-qm", "work 1")
+			runGitEnv(s.t, target, fixedGitDates, "commit", "-qm", "work 1")
 			s.h1 = runGit(s.t, target, "rev-parse", "HEAD")
 
 			parked := `{"type":"session","id":` + strconv.Quote(sess) + "}\n" +
@@ -1104,7 +1102,7 @@ func (s *requestVerifySuspendsSteps) Run(ctx context.Context, req run.Request) (
 
 			writeForkFile(s.t, filepath.Join(target, "tools/item-a/result.txt"), "work 2\n")
 			runGit(s.t, target, "add", ".")
-			runGit(s.t, target, "commit", "-qm", "work 2")
+			runGitEnv(s.t, target, fixedGitDates, "commit", "-qm", "work 2")
 			s.h2 = runGit(s.t, target, "rev-parse", "HEAD")
 
 			offer, _ := json.Marshal(landingOffer{

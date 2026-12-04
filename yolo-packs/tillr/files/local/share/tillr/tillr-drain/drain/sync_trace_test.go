@@ -9,10 +9,10 @@ import (
 )
 
 func TestSyncForwardsOnlyOptInSQLiteDiagnosticsOnSuccess(t *testing.T) {
+	t.Parallel()
 	for _, trace := range []string{"", "1"} {
 		t.Run("trace="+trace, func(t *testing.T) {
-			t.Setenv("TILLR_SQLITE_TRACE", trace)
-			t.Setenv("TILLR_TRACE_SECRET_CONTROL", "environment-secret-must-not-appear")
+			t.Parallel()
 			dir := t.TempDir()
 			child := filepath.Join(dir, "item")
 			body := `#!/bin/sh
@@ -26,7 +26,8 @@ printf '{"kind":"item.sync","payload":{}}\n'
 				t.Fatal(err)
 			}
 			var capture bytes.Buffer
-			step := &ProcessSteps{ItemBin: child, Root: dir, Store: filepath.Join(dir, "fixture.db"), TraceWriter: &capture}
+			step := &ProcessSteps{ItemBin: child, Root: dir, Store: filepath.Join(dir, "fixture.db"), TraceWriter: &capture,
+				ChildEnv: []string{"TILLR_SQLITE_TRACE=" + trace, "TILLR_TRACE_SECRET_CONTROL=environment-secret-must-not-appear"}}
 			if _, err := step.Sync(context.Background()); err != nil {
 				t.Fatal(err)
 			}

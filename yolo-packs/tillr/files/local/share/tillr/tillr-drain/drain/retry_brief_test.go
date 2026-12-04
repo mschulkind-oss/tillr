@@ -142,7 +142,7 @@ func (s *ownerQuestionRequestSteps) Run(ctx context.Context, req run.Request) (r
 		}
 		writeForkFile(s.t, filepath.Join(target, "tools/item-a/cache.go"), "package cache\n")
 		runGit(s.t, target, "add", ".")
-		runGit(s.t, target, "commit", "-qm", "feat: implement cache policy")
+		runGitEnv(s.t, target, fixedGitDates, "commit", "-qm", "feat: implement cache policy")
 	case "verify":
 		s.verifies++
 		head := runGit(s.t, target, "rev-parse", "HEAD")
@@ -425,12 +425,10 @@ func (s *identicalRepeatRequestSteps) Run(ctx context.Context, req run.Request) 
 		}
 		// The verifier's repeated finding is only an identical repeat when it judges the
 		// same candidate, so every attempt rebuilds the same commit from the same base.
-		s.t.Setenv("GIT_AUTHOR_DATE", "2026-11-15T00:00:00Z")
-		s.t.Setenv("GIT_COMMITTER_DATE", "2026-11-15T00:00:00Z")
 		if s.base == "" {
 			s.base = runGit(s.t, target, "rev-parse", "HEAD")
 		}
-		runGit(s.t, target, "reset", "--hard", "-q", s.base)
+		runGitEnv(s.t, target, fixedGitDates, "reset", "--hard", "-q", s.base)
 		if err := os.MkdirAll(filepath.Join(target, "tools/item-a"), 0o755); err != nil {
 			return run.Record{}, "", err
 		}
@@ -439,7 +437,7 @@ func (s *identicalRepeatRequestSteps) Run(ctx context.Context, req run.Request) 
 			writeForkFile(s.t, filepath.Join(target, "tools/item-a/cache_test.go"), "package cache\n")
 		}
 		runGit(s.t, target, "add", ".")
-		runGit(s.t, target, "commit", "-qm", "feat: update cache")
+		runGitEnv(s.t, target, fixedGitDates, "commit", "-qm", "feat: update cache")
 	case "verify":
 		s.verifies++
 		head := runGit(s.t, target, "rev-parse", "HEAD")

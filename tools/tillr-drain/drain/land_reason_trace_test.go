@@ -38,12 +38,13 @@ func landTraceStub(t *testing.T) string {
 // what a program says by hundreds to one: the reason was buried in the middle, and a little
 // more trace after it would have pushed it out of the tail altogether.
 func TestALandFailureCarriesTheLandersReasonAndNotTheStoreTrace(t *testing.T) {
+	t.Parallel()
 	for _, trace := range []string{"", "1"} {
 		t.Run("trace="+trace, func(t *testing.T) {
-			t.Setenv("TILLR_SQLITE_TRACE", trace)
+			t.Parallel()
 			root := t.TempDir()
 			var capture bytes.Buffer
-			steps := &ProcessSteps{Root: root, LandProgram: landTraceStub(t), Store: filepath.Join(root, "s.db"), TraceWriter: &capture}
+			steps := &ProcessSteps{Root: root, LandProgram: landTraceStub(t), Store: filepath.Join(root, "s.db"), TraceWriter: &capture, ChildEnv: []string{"TILLR_SQLITE_TRACE=" + trace}}
 			_, landErr := steps.Land(context.Background(), Candidate{ItemID: "item-request-cfae4676fc", RunID: "run-item-request-cfae4676fc-a2"})
 			if landErr == nil {
 				t.Fatal("a land program that exited 4 was read as an answer")

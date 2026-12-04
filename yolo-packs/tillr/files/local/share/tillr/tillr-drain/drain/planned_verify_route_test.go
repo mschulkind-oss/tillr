@@ -64,32 +64,28 @@ func (s *plannedVerifySteps) Run(ctx context.Context, req run.Request) (run.Reco
 		}
 		// An identical repeat judges the same candidate, so every repair rebuilds the same
 		// commit from the candidate the first verifier read.
-		s.t.Setenv("GIT_AUTHOR_DATE", "2026-11-15T00:00:00Z")
-		s.t.Setenv("GIT_COMMITTER_DATE", "2026-11-15T00:00:00Z")
 		if s.candidate == "" {
 			s.candidate = runGit(s.t, target, "rev-parse", "HEAD")
 		}
-		runGit(s.t, target, "reset", "--hard", "-q", s.candidate)
+		runGitEnv(s.t, target, fixedGitDates, "reset", "--hard", "-q", s.candidate)
 		writeForkFile(s.t, filepath.Join(target, "tools/item-a/repair.txt"), "repair")
 		runGit(s.t, target, "add", ".")
-		runGit(s.t, target, "commit", "-qm", "repair")
+		runGitEnv(s.t, target, fixedGitDates, "commit", "-qm", "repair")
 	case "work/piece-one", "work/piece-two":
 		// An identical repeat judges the same candidate, so each attempt rebuilds the
 		// same commits from the same base.
-		s.t.Setenv("GIT_AUTHOR_DATE", "2026-11-15T00:00:00Z")
-		s.t.Setenv("GIT_COMMITTER_DATE", "2026-11-15T00:00:00Z")
 		if s.base == "" {
 			s.base = runGit(s.t, target, "rev-parse", "HEAD")
 		}
 		if req.NodeID == "work/piece-one" {
-			runGit(s.t, target, "reset", "--hard", "-q", s.base)
+			runGitEnv(s.t, target, fixedGitDates, "reset", "--hard", "-q", s.base)
 		}
 		if err := os.MkdirAll(filepath.Join(target, "tools/item-a"), 0755); err != nil {
 			return run.Record{}, "", err
 		}
 		writeForkFile(s.t, filepath.Join(target, "tools/item-a", strings.TrimPrefix(req.NodeID, "work/piece-")+".txt"), "piece")
 		runGit(s.t, target, "add", ".")
-		runGit(s.t, target, "commit", "-qm", "build piece")
+		runGitEnv(s.t, target, fixedGitDates, "commit", "-qm", "build piece")
 	case "verify":
 		s.verifies++
 		for _, want := range []string{"uncovered:", "node:<id>", "candidate.diff", "Node work/piece-one:", "Node work/piece-two:"} {
@@ -412,7 +408,7 @@ func (s *plannedRequestDesignSteps) Run(ctx context.Context, req run.Request) (r
 		}
 		writeForkFile(s.t, filepath.Join(target, "docs/design/example.md"), content)
 		runGit(s.t, target, "add", "docs/design/example.md")
-		runGit(s.t, target, "commit", "-qm", "update D-EX1 to 25")
+		runGitEnv(s.t, target, fixedGitDates, "commit", "-qm", "update D-EX1 to 25")
 	case strings.HasPrefix(req.NodeID, "work/piece-"):
 		s.order = append(s.order, req.NodeID)
 		s.workNodeID = req.NodeID
@@ -421,7 +417,7 @@ func (s *plannedRequestDesignSteps) Run(ctx context.Context, req run.Request) (r
 		}
 		writeForkFile(s.t, filepath.Join(target, "tools/item-req/limit.go"), "package itemreq\n\nconst BatchLimit = 25\n")
 		runGit(s.t, target, "add", "tools/item-req/limit.go")
-		runGit(s.t, target, "commit", "-qm", "raise batch limit to 25")
+		runGitEnv(s.t, target, fixedGitDates, "commit", "-qm", "raise batch limit to 25")
 	case req.NodeID == "verify":
 		s.order = append(s.order, "verify")
 		head := runGit(s.t, target, "rev-parse", "HEAD")

@@ -245,11 +245,21 @@ func requireFixtureCommitRepo(t testing.TB, dir string, args []string) {
 
 func runGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
+	return runGitEnv(t, dir, nil, args...)
+}
+
+// fixedGitDates pins both commit dates so a rebuilt commit has the same hash; it is passed to
+// runGitEnv as that one git child's environment rather than set on the whole process.
+var fixedGitDates = []string{"GIT_AUTHOR_DATE=2026-11-15T00:00:00Z", "GIT_COMMITTER_DATE=2026-11-15T00:00:00Z"}
+
+// runGitEnv is runGit with extra NAME=value entries for this one git child only.
+func runGitEnv(t *testing.T, dir string, env []string, args ...string) string {
+	t.Helper()
 	requireFixtureCommitRepo(t, dir, args)
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(clearGitRepoEnv(os.Environ()),
+	cmd.Env = append(append(clearGitRepoEnv(os.Environ()),
 		"GIT_AUTHOR_NAME=tillr", "GIT_AUTHOR_EMAIL=tillr@example.invalid",
-		"GIT_COMMITTER_NAME=tillr", "GIT_COMMITTER_EMAIL=tillr@example.invalid")
+		"GIT_COMMITTER_NAME=tillr", "GIT_COMMITTER_EMAIL=tillr@example.invalid"), env...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %v in %s failed: %v\n%s", args, dir, err, out)

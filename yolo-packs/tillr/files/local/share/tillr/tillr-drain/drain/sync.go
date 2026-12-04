@@ -155,7 +155,10 @@ func (s *ProcessSteps) Sync(ctx context.Context) (SyncOutcome, error) {
 	cmd := exec.CommandContext(ctx, s.ItemBin, args...)
 	var stderr stderrTail
 	cmd.Stderr = &stderr
-	if os.Getenv("TILLR_SQLITE_TRACE") == "1" {
+	if len(s.ChildEnv) > 0 {
+		cmd.Env = append(os.Environ(), s.ChildEnv...)
+	}
+	if s.childEnvValue("TILLR_SQLITE_TRACE") == "1" {
 		traces := &sqliteTraceForwarder{Output: s.traceWriter()}
 		cmd.Stderr = io.MultiWriter(&stderr, traces)
 		defer traces.Flush()
