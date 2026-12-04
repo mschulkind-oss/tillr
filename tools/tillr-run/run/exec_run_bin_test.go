@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -69,33 +68,12 @@ func TestResolveTillrRunBinPackCache(t *testing.T) {
 	})
 }
 
-var (
-	packTestRunBinOnce sync.Once
-	packTestRunBinPath string
-	packTestRunBinErr  error
-)
-
 func builtPackTestRunBin(t *testing.T) string {
 	t.Helper()
-	packTestRunBinOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "tillr-run-pack-test-")
-		if err != nil {
-			packTestRunBinErr = err
-			return
-		}
-		bin := filepath.Join(dir, "tillr-run")
-		cmd := exec.Command("go", "build", "-o", bin, "..")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			packTestRunBinErr = os.ErrInvalid
-			t.Logf("go build tillr-run: %v\n%s", err, out)
-			return
-		}
-		packTestRunBinPath = bin
-	})
-	if packTestRunBinErr != nil {
-		t.Fatal(packTestRunBinErr)
+	if testRunBin == "" {
+		t.Fatal("TestMain recorded no tillr-run binary")
 	}
-	return packTestRunBinPath
+	return testRunBin
 }
 
 func TestExecSetsTillrRunBinFromContentHashedBinary(t *testing.T) {

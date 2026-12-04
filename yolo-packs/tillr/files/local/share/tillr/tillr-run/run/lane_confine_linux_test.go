@@ -189,10 +189,9 @@ func TestLaneConfinementShippedAdaptersWriteLaneFiles(t *testing.T) {
 	}
 
 	binDir := canonicalPath(t.TempDir())
-	realTillrRun := filepath.Join(binDir, "tillr-run-real")
-	buildCmd := exec.Command("go", "build", "-o", realTillrRun, "..")
-	if out, err := buildCmd.CombinedOutput(); err != nil {
-		t.Fatalf("building tillr-run: %v\n%s", err, out)
+	realTillrRun := os.Getenv("TILLR_RUN_BIN") // built once by TestMain
+	if realTillrRun == "" {
+		t.Fatal("TestMain recorded no tillr-run binary")
 	}
 
 	agentDir := canonicalPath(t.TempDir())
