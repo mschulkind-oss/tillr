@@ -370,6 +370,9 @@ func (e Evaluator) readEvaluation(ctx context.Context, rules []Rule, charterName
 		if err != nil {
 			return err
 		}
+		if err := filterCheckMarksToLandings(ctx, e.Store, git); err != nil {
+			return err
+		}
 		ancestors, err := readFixerAncestors(ctx, e.Root, gitRules, git, &cache, fixerSHAs, e.gitCheckIO(), e.onGitExec)
 		if err != nil {
 			return err
@@ -494,6 +497,11 @@ func (e Evaluator) readSourceGit(ctx context.Context, rules []Rule, cache *gitCa
 	git, err := readGit(ctx, e.Root, rules, cache, e.gitCheckIO(), e.onGitExec)
 	if err != nil {
 		return gitSnapshot{}, nil, err
+	}
+	if ts, ok := e.Source.(*TillrStoreSource); ok && ts != nil {
+		if err := filterCheckMarksToLandings(ctx, ts.Store, git); err != nil {
+			return gitSnapshot{}, nil, err
+		}
 	}
 	ancestors, err := readFixerAncestors(ctx, e.Root, rules, git, cache, fixerSHAs, e.gitCheckIO(), e.onGitExec)
 	if err != nil {
@@ -627,6 +635,9 @@ func (e *Evaluator) evaluateRules(ctx context.Context, live bool) ([]RuleResult,
 		gitRules := rulesInCharterScope(rules, charterName)
 		git, err := readGit(ctx, e.Root, gitRules, &e.cache.git, e.gitCheckIO(), e.onGitExec)
 		if err != nil {
+			return nil, err
+		}
+		if err := filterCheckMarksToLandings(ctx, e.Store, git); err != nil {
 			return nil, err
 		}
 		ancestors, err := readFixerAncestors(ctx, e.Root, gitRules, git, &e.cache.git, fixerSHAs, e.gitCheckIO(), e.onGitExec)

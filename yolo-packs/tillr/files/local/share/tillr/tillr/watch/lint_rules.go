@@ -481,6 +481,10 @@ func lintOneRuleTable(path string, index int, table map[string]any, kinds map[st
 						} else {
 							proofRefs[ref] = true
 						}
+					case strings.HasPrefix(proj, checkWatermarksPrefix):
+						if ref := strings.TrimPrefix(proj, checkWatermarksPrefix); !validRef(ref) {
+							emit(CodeWatchLintUnknownSignal, fmt.Sprintf("reads.projections: invalid Git ref %q in %q", ref, proj))
+						}
 					default:
 						emit(CodeWatchLintUnknownSignal, fmt.Sprintf("reads.projections: unknown projection %q", proj))
 					}
@@ -490,8 +494,8 @@ func lintOneRuleTable(path string, index int, table map[string]any, kinds map[st
 		if pattern != LagBehind && pattern != PredicateMatch && len(r.Reads.Events) == 0 {
 			emit(CodeWatchLintUnknownSignal, "reads.events: expected a non-empty list of event kinds")
 		}
-		if pattern == PredicateMatch && len(r.Reads.Events) == 0 && !slices.Contains(r.Reads.Projections, "items") {
-			emit(CodeWatchLintUnknownSignal, "reads.projections: projection-only predicate_match requires \"items\"")
+		if pattern == PredicateMatch && len(r.Reads.Events) == 0 && !slices.Contains(r.Reads.Projections, "items") && !readsCheckWatermarks(r.Reads.Projections) {
+			emit(CodeWatchLintUnknownSignal, "reads.projections: projection-only predicate_match requires \"items\" or \"check_watermarks:<ref>\"")
 		}
 		if pattern == LagBehind && len(r.Reads.Events) == 0 && len(r.Reads.Projections) == 0 {
 			emit(CodeWatchLintUnknownSignal, "reads: lag_behind requires events or projections")
@@ -530,6 +534,7 @@ func lintOneRuleTable(path string, index int, table map[string]any, kinds map[st
 	if !gOK {
 		emit(CodeWatchLintEmptyGuidance, "guidance: expected a table")
 	} else {
+		r.When.readsChecks = readsCheckWatermarks(r.Reads.Projections)
 		r.Guidance = lintRuleGuidance(guidanceMap, r.When, r.Thresholds, len(r.Reads.Events) > 0, r.VariableNames(), emit)
 	}
 
@@ -745,8 +750,8 @@ func lintRuleWhen(whenMap map[string]any, scope string, reads Reads, refs, proof
 	}
 
 	projectionOnly := pattern == PredicateMatch && len(reads.Events) == 0
-	if projectionOnly && (w.GroupBy != "item_id" || len(w.GroupByList) != 0 || len(w.GroupByAny) != 0) {
-		emit(CodeWatchLintRuleSchema, "when.group_by: projection-only predicate_match requires group_by = \"item_id\"")
+	if projectionOnly && !validProjectionGroupBy(w, reads.Projections) {
+		emit(CodeWatchLintRuleSchema, "when.group_by: projection-only predicate_match requires group_by = \"item_id\" with items, or group_by = \"check_id\" with check_watermarks:<ref>")
 	}
 
 	if rawFP, present := whenMap["fingerprint"]; present {
@@ -1075,6 +1080,12 @@ func lintRuleExpr(whenMap map[string]any, key string, required bool, groupBy str
 			default:
 				emit(CodeWatchLintUnknownSignal, fmt.Sprintf("when.%s: unknown items operand %s", key, op.name))
 			}
+		case strings.HasPrefix(op.name, "check."):
+			if !slices.Contains(validCheckOperands, op.name) {
+				emit(CodeWatchLintUnknownSignal, fmt.Sprintf("when.%s: unknown check operand %s", key, op.name))
+			} else if groupBy != "check_id" || !readsCheckWatermarks(reads.Projections) {
+				emit(CodeWatchLintUnknownSignal, fmt.Sprintf("when.%s: %s requires group_by = \"check_id\" and check_watermarks:<ref> in reads.projections", key, op.name))
+			}
 		case strings.HasPrefix(op.name, "charter."):
 			switch op.name {
 			case "charter.name", "charter.ready", "charter.blocked", "charter.closed", "charter.states", "charter.finished":
@@ -1277,6 +1288,10 @@ func validGuidancePlaceholder(tok string, when When, thresholds map[string]int64
 		return true
 	case "leader", "follower", "leader_short", "follower_short":
 		return when.Pattern == LagBehind
+	case "lagging_checks":
+		return when.Pattern == LagBehind && when.readsChecks
+	case "check.id", "check.status", "check.red_minutes", "check.overlapping_landings", "check.fixer_item":
+		return when.GroupBy == "check_id" && when.readsChecks
 	case "pair_a", "pair_b":
 		return when.Pattern == AlternatingPair
 	case "distinct_values":
@@ -1602,7 +1617,7 @@ func lintRulesWithContext(rules []lintedRule, charter charterData, workflows []l
 		if charter.valid && charter.def.Completes != "landing" {
 			if r.Scope == "core" || r.Scope == "charter:"+charter.def.Name {
 				for _, proj := range r.Reads.Projections {
-					if strings.HasPrefix(proj, "git_refs:") || proj == "fixer_checks" || strings.HasPrefix(proj, "green_proof:") {
+					if strings.HasPrefix(proj, "git_refs:") || proj == "fixer_checks" || strings.HasPrefix(proj, "green_proof:") || strings.HasPrefix(proj, checkWatermarksPrefix) {
 						fc.add(lr.source, CodeWatchLintUnknownSignal, fmt.Sprintf("rule %q: projection %q is incompatible with charter %q (completes=%q)", r.ID, proj, charter.def.Name, charter.def.Completes))
 					}
 				}

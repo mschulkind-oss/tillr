@@ -19,7 +19,7 @@ severity = "warning"
 
 [rule.reads]
 events = ["land.landing", "drain.revert", "drain.heavy-progress"]
-projections = ["git_refs:refs/heads/main,refs/tillr/green"]
+projections = ["git_refs:refs/heads/main,refs/tillr/green", "check_watermarks:refs/heads/main"]
 
 [rule.when]
 group_by = "global"
@@ -30,8 +30,8 @@ threshold_duration = "95m"
 reopen_when = 'event.kind == "drain.heavy-progress" and event.phase == "ended" and event.outcome == "red"'
 
 [rule.guidance]
-summary = "The trunk has been unproved for {{elapsed}} ({{count}} commits ahead of the last green proof, {{follower_short}}..{{leader_short}})."
-reopen_summary = "Trunk proof for {{event.tip_sha}} finished red on {{event.failing_checks}} while the trunk remains unproved for {{elapsed}} ({{count}} commits ahead of {{follower_short}}..{{leader_short}})."
+summary = "The trunk has been unproved for {{elapsed}} ({{count}} commits ahead of the last green proof, {{follower_short}}..{{leader_short}}). Lagging checks: {{lagging_checks}}."
+reopen_summary = "Trunk proof for {{event.tip_sha}} finished red on {{event.failing_checks}} while the trunk remains unproved for {{elapsed}} ({{count}} commits ahead of {{follower_short}}..{{leader_short}}). Lagging checks: {{lagging_checks}}."
 check = ["Look at refs/heads/main, refs/tillr/green, and the heavy runner's latest proof run and logs."]
 do = ["Check whether the heavy runner is stalled, failing, or stopped, and clear the blocker so the green proof catches up."]
 
@@ -60,6 +60,33 @@ window = "24h"
 summary = "The running trunk proof for {{event.tip_sha}} has reported no progress for {{elapsed}}."
 check = ["Inspect the active heavy runner, its proof directory, and any running check subprocesses for a hung command."]
 do = ["Diagnose the hung check or proof step so the heavy runner resumes making progress or ends cleanly."]
+
+[rule.delivery]
+remediation = "escalate"
+receiver = "operator-session"
+
+# Optional per-check advisory (per-check-targeted-green OQ-TG4 Option A). It
+# tells the operator that one check has stayed red for more than 30 minutes or
+# across 5 or more scope-overlapping landings, so turning red_cap on may be
+# warranted. It never enables red_cap: that stays a manual decision.
+[[rule]]
+id = "trunk-check-red-cap-advisory"
+scope = "charter:git-landing"
+severity = "warning"
+thresholds = { red_minutes = 30, overlapping_landings = 5 }
+
+[rule.reads]
+projections = ["check_watermarks:refs/heads/main"]
+
+[rule.when]
+group_by = "check_id"
+pattern = "predicate_match"
+match = 'check.status == "red" and (check.red_minutes > threshold.red_minutes or check.overlapping_landings >= threshold.overlapping_landings)'
+
+[rule.guidance]
+summary = "Check {{check.id}} has been red for {{check.red_minutes}}m across {{check.overlapping_landings}} scope-overlapping landings (open fixer: {{check.fixer_item}}). red_cap stays off unless the owner enables it."
+check = ["Look at check {{check.id}} in the check watermarks and at its fixer item {{check.fixer_item}}."]
+do = ["Decide whether red_cap should be enabled for {{check.id}}; this advisory never enables it."]
 
 [rule.delivery]
 remediation = "escalate"

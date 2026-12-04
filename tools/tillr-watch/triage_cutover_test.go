@@ -66,6 +66,7 @@ func TestShippedRuleReceiversMatchAlertTriageDesign(t *testing.T) {
 		"drain-invariant-alert":           true,
 		"trunk-proof-lag":                 true,
 		"trunk-proof-stalled":             true,
+		"trunk-check-red-cap-advisory":    true,
 		"trunk-proof-never-green":         true,
 		"drain-landing-reverted":          true,
 		"drain-revert-not-possible":       true,
@@ -111,8 +112,8 @@ func TestShippedRuleReceiversMatchAlertTriageDesign(t *testing.T) {
 			t.Errorf("unexpected shipped rule %s (remediation=%q receiver=%q)", r.ID, r.Delivery.Remediation, r.Delivery.Receiver)
 		}
 	}
-	if autoCount != 27 || escCount != 39 || len(rules) != 66 {
-		t.Errorf("counts: total=%d auto-item=%d escalate=%d, want 66 (27 auto-item, 39 escalate)", len(rules), autoCount, escCount)
+	if autoCount != 27 || escCount != 40 || len(rules) != 67 {
+		t.Errorf("counts: total=%d auto-item=%d escalate=%d, want 67 (27 auto-item, 40 escalate)", len(rules), autoCount, escCount)
 	}
 	for id := range wantAutoItem {
 		if !seen[id] {

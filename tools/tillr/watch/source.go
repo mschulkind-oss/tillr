@@ -116,7 +116,7 @@ func prepareSourceRule(ctx context.Context, src ObservationSource, r Rule, g git
 	var customNames []string
 	for _, proj := range r.Reads.Projections {
 		switch {
-		case proj == "git_refs" || strings.HasPrefix(proj, "git_refs:") || strings.HasPrefix(proj, "green_proof:"):
+		case proj == "git_refs" || strings.HasPrefix(proj, "git_refs:") || strings.HasPrefix(proj, "green_proof:") || strings.HasPrefix(proj, checkWatermarksPrefix):
 		case proj == "items" || proj == "charter" || proj == "workflow_selections" || proj == "fixer_checks":
 			return nil, "", fmt.Sprintf("not evaluated: projection %q requires a tillr store source", proj), nil
 		default:

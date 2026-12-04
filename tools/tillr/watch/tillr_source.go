@@ -613,6 +613,10 @@ func (p *storeFacts) forRule(r Rule, g gitSnapshot, ancestors fixerAncestorFacts
 	return facts, "", nil
 }
 
+func (p tillrRuleFacts) checkWatermarks(r Rule) checkWatermarksFact {
+	return checkWatermarksFor(p.git, r)
+}
+
 func (p tillrRuleFacts) candidateSubjects(r Rule) []string {
 	onlyFixers := slices.Contains(r.Reads.Projections, "fixer_checks")
 	var ids []string

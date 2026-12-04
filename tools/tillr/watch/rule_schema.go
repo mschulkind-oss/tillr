@@ -96,6 +96,12 @@ func checkProjectionOperands(k keys, r Rule, refs, proofRefs map[string]bool) {
 				default:
 					k.reject(expr.key, "unknown items operand %s", operand.name)
 				}
+			case strings.HasPrefix(operand.name, "check."):
+				if !slices.Contains(validCheckOperands, operand.name) {
+					k.reject(expr.key, "unknown check operand %s", operand.name)
+				} else if r.When.GroupBy != "check_id" || !readsCheckWatermarks(r.Reads.Projections) {
+					k.reject(expr.key, "%s requires group_by = \"check_id\" and check_watermarks:<ref> in reads.projections", operand.name)
+				}
 			case strings.HasPrefix(operand.name, "charter."):
 				switch operand.name {
 				case "charter.name", "charter.ready", "charter.blocked", "charter.closed", "charter.states", "charter.finished":

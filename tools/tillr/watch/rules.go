@@ -73,6 +73,7 @@ type When struct {
 	Threshold, ThresholdCommits                int64
 	Window, ThresholdDuration                  time.Duration
 	Leader, Follower, Mode                     string
+	readsChecks                                bool // reads.projections lists check_watermarks:<ref>
 	Match, Reset, ClearWhen, After, ReopenWhen *Expression
 	KeepOnTerminalItem                         bool
 }
@@ -154,7 +155,7 @@ func (r Rule) evaluatorReason() string {
 	}
 	for _, projection := range r.Reads.Projections {
 		if projection != "items" && projection != "charter" && projection != "git_refs" && projection != "fixer_checks" && projection != ProcessProjection &&
-			!strings.HasPrefix(projection, "git_refs:") && !strings.HasPrefix(projection, "green_proof:") {
+			!strings.HasPrefix(projection, "git_refs:") && !strings.HasPrefix(projection, "green_proof:") && !strings.HasPrefix(projection, checkWatermarksPrefix) {
 			return fmt.Sprintf("unsupported projection %q", projection)
 		}
 	}
@@ -712,16 +713,22 @@ func (c *ruleCheck) load(table map[string]any, kinds map[string]bool) (Rule, err
 				reads.reject("projections", "invalid Git ref %q in %q", ref, projection)
 			}
 			proofRefs[ref] = true
+		} else if ref, ok := strings.CutPrefix(projection, checkWatermarksPrefix); ok {
+			if !validRef(ref) {
+				reads.reject("projections", "invalid Git ref %q in %q", ref, projection)
+			}
 		}
 	}
 	projectionOnly := pattern == PredicateMatch && len(r.Reads.Events) == 0
-	if projectionOnly && !slices.Contains(r.Reads.Projections, "items") {
-		reads.reject("projections", "projection-only predicate_match requires \"items\"")
+	readsChecks := readsCheckWatermarks(r.Reads.Projections)
+	if projectionOnly && !slices.Contains(r.Reads.Projections, "items") && !readsChecks {
+		reads.reject("projections", "projection-only predicate_match requires \"items\" or \"check_watermarks:<ref>\"")
 	}
 	r.When = loadWhen(when, pattern, refs, projectionOnly)
+	r.When.readsChecks = readsChecks
 	if projectionOnly {
-		if r.When.GroupBy != "item_id" || len(r.When.GroupByList) != 0 || len(r.When.GroupByAny) != 0 {
-			when.reject("group_by", "projection-only predicate_match requires group_by = \"item_id\"")
+		if !validProjectionGroupBy(r.When, r.Reads.Projections) {
+			when.reject("group_by", "projection-only predicate_match requires group_by = \"item_id\" with items, or group_by = \"check_id\" with check_watermarks:<ref>")
 		}
 		if r.When.Match != nil && r.When.Match.usesEvent {
 			when.reject("match", "projection-only predicate_match cannot reference event.*")
@@ -1084,6 +1091,22 @@ func loadGroupBy(k keys) (string, []string, []string) {
 		k.reject("group_by", "expected a non-empty string, a non-empty list of strings, or { any = [...] }")
 		return "", nil, nil
 	}
+}
+
+// validProjectionGroupBy reports whether a projection-only predicate_match
+// groups by the subject its projection supplies: items for item_id, the
+// check ledger for check_id.
+func validProjectionGroupBy(w When, projections []string) bool {
+	if len(w.GroupByList) != 0 || len(w.GroupByAny) != 0 {
+		return false
+	}
+	switch w.GroupBy {
+	case "item_id":
+		return slices.Contains(projections, "items")
+	case "check_id":
+		return readsCheckWatermarks(projections)
+	}
+	return false
 }
 
 func loadWhen(k keys, pattern string, refs map[string]bool, projectionOnly bool) When {

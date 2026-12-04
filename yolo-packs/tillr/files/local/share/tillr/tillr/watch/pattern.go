@@ -84,6 +84,7 @@ type condition struct {
 	lag             *lagCondition
 	projectionMatch bool
 	subjectSeq      int64
+	checkValues     map[string]string // {{check.*}} placeholders of a check_id subject
 }
 
 func (c *condition) fires(w When) bool {
@@ -1018,7 +1019,30 @@ type projectionSubjectFacts interface {
 	subjectSeq(subject string) int64
 }
 
+// checkSubjectFacts are the facts of a group_by = "check_id" rule: one subject per ledger row.
+type checkSubjectFacts interface {
+	checkWatermarks(r Rule) checkWatermarksFact
+}
+
+func deriveCheckMatch(r Rule, facts subjectFacts, now time.Time) (map[string]*condition, error) {
+	cf, ok := facts.(checkSubjectFacts)
+	if !ok {
+		return nil, fmt.Errorf("check_id predicate_match requires check_watermarks facts")
+	}
+	subjects := map[string]*condition{}
+	nowMillis := now.UnixMilli()
+	for _, m := range cf.checkWatermarks(r).checks {
+		if r.When.Match != nil && r.When.Match.eval(expressionValues{projection: m.lookup(now), nowMillis: nowMillis}) {
+			subjects[m.id] = &condition{projectionMatch: true, lag: &lagCondition{count: 1}, checkValues: m.values(now)}
+		}
+	}
+	return subjects, nil
+}
+
 func deriveProjectionMatch(r Rule, facts subjectFacts, now time.Time) (map[string]*condition, error) {
+	if r.When.GroupBy == "check_id" {
+		return deriveCheckMatch(r, facts, now)
+	}
 	pf, ok := facts.(projectionSubjectFacts)
 	if !ok {
 		return nil, fmt.Errorf("projection-only predicate_match requires item projection subjects")

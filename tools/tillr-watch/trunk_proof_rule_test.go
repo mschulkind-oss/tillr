@@ -39,7 +39,7 @@ func newTrunkProofFixture(t *testing.T) *trunkProofFixture {
 		t.Fatal(err)
 	}
 	var selected []watch.Rule
-	for _, want := range []string{"trunk-proof-lag", "trunk-proof-stalled"} {
+	for _, want := range []string{"trunk-proof-lag", "trunk-proof-stalled", "trunk-check-red-cap-advisory"} {
 		idx := slices.IndexFunc(rules, func(rule watch.Rule) bool { return rule.ID == want })
 		if idx < 0 {
 			t.Fatalf("missing %s rule in config/tillr/watch", want)
@@ -948,5 +948,79 @@ func TestTrunkProofNeverGreenRule(t *testing.T) {
 	}
 	if st, err := e.ReadStatus(ctx, func(string) (bool, error) { return false, nil }); err != nil || len(st.Alerts) != 0 {
 		t.Fatalf("alerts after green ref already set = (%+v, %v), want 0", st.Alerts, err)
+	}
+}
+
+func (f *trunkProofFixture) writeWatermarks(body string) {
+	f.t.Helper()
+	dir := filepath.Join(f.root, ".git", "tillr-gate")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "check-watermarks.json"), []byte(body), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *trunkProofFixture) watermarks(redAgo time.Duration, base string) string {
+	since := f.now.Add(-redAgo).UTC().Format(time.RFC3339)
+	return `{"version":1,"checks":{
+"go-test-tillr-drain":{"check_id":"go-test-tillr-drain","status":"red","red_since_commit":"` + base + `","red_since_at":"` + since + `","effective_reads":["."],"fixer_item":"fixer-main-abc"},
+"go-test-tillr-watch":{"check_id":"go-test-tillr-watch","status":"green","green_commit":"` + base + `","effective_reads":["tools/tillr-watch"]}}}`
+}
+
+func TestTrunkProofLagNamesLaggingChecksAndStaysCleanWithoutWatermarks(t *testing.T) {
+	f := newTrunkProofFixture(t)
+	t0 := f.now
+	f.landAt(t0.Add(time.Minute))
+
+	// No check-watermarks.json: the rule evaluates cleanly and names no check.
+	n := f.pendingAt(t0.Add(96 * time.Minute))
+	if len(n) != 1 || n[0].Bundle.RuleID != "trunk-proof-lag" || !strings.Contains(n[0].Bundle.Guidance.Summary, "Lagging checks: none.") {
+		t.Fatalf("want trunk-proof-lag with no lagging checks, got %+v", n)
+	}
+
+	g := newTrunkProofFixture(t)
+	gBase := g.head
+	g.landAt(g.now.Add(time.Minute))
+	g.writeWatermarks(g.watermarks(50*time.Minute, gBase))
+	got := g.pendingAt(g.now.Add(96 * time.Minute))
+	i := slices.IndexFunc(got, func(n watch.Notice) bool { return n.Bundle.RuleID == "trunk-proof-lag" })
+	if i < 0 || !strings.Contains(got[i].Bundle.Guidance.Summary, "go-test-tillr-drain (status red, red 146m, 1 overlapping landings)") || strings.Contains(got[i].Bundle.Guidance.Summary, "go-test-tillr-watch") {
+		t.Fatalf("lag summary must name only the red check: %+v", got)
+	}
+}
+
+func TestTrunkCheckRedCapAdvisoryFiresPerRedCheckAndNeverEnablesRedCap(t *testing.T) {
+	rules, err := watch.LoadRules("rules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(rules, func(r watch.Rule) bool { return r.ID == "trunk-check-red-cap-advisory" })
+	if i < 0 {
+		t.Fatal("missing trunk-check-red-cap-advisory")
+	}
+	if d := rules[i].Delivery; d.Remediation != watch.RemediationEscalate || d.Receiver != "operator-session" {
+		t.Fatalf("delivery = %+v, want escalate/operator-session", d)
+	}
+	if raw, _ := json.Marshal(rules[i]); bytes.Contains(raw, []byte("red_cap")) && bytes.Contains(raw, []byte(`"enabled":true`)) {
+		t.Fatalf("advisory must not enable red_cap: %s", raw)
+	}
+
+	f := newTrunkProofFixture(t)
+	t0 := f.now
+	base := f.head
+	f.landAt(t0.Add(time.Minute))
+	f.writeWatermarks(f.watermarks(29*time.Minute, base))
+	if n := f.pendingAt(t0); len(n) != 0 {
+		t.Fatalf("29m red with 1 landing must stay quiet, got %+v", n)
+	}
+	// 31 minutes red fires for the red check only; the green check stays quiet.
+	n := f.pendingAt(t0.Add(2 * time.Minute))
+	if len(n) != 1 || n[0].Bundle.RuleID != "trunk-check-red-cap-advisory" || n[0].Bundle.Subject != "go-test-tillr-drain" {
+		t.Fatalf("want one advisory for go-test-tillr-drain, got %+v", n)
+	}
+	if s := n[0].Bundle.Guidance.Summary; !strings.Contains(s, "red for 31m") || !strings.Contains(s, "fixer-main-abc") || !strings.Contains(s, "red_cap stays off") {
+		t.Fatalf("summary = %q", s)
 	}
 }

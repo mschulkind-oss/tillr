@@ -58,6 +58,7 @@ type gitCache struct {
 	proofs       map[string]greenProofCacheEntry
 	shortCommits map[string]projectionFact[string]
 	ancestors    map[oidPair]bool
+	watermarks   checkWatermarksCacheEntry
 }
 
 func (c *gitCache) reset(root string) {
@@ -70,6 +71,7 @@ func (c *gitCache) reset(root string) {
 	c.proofs = map[string]greenProofCacheEntry{}
 	c.shortCommits = map[string]projectionFact[string]{}
 	c.ancestors = map[oidPair]bool{}
+	c.watermarks = checkWatermarksCacheEntry{}
 }
 
 func resolveCommonDir(root string) (string, bool) {
@@ -438,6 +440,7 @@ type gitSnapshot struct {
 	refs        map[string]projectionFact[string]
 	pairs       map[refPair]projectionFact[lagFact]
 	greenProofs map[string]projectionFact[greenProofFact]
+	checkMarks  map[string]projectionFact[checkWatermarksFact]
 }
 
 func (r Rule) gitRefs() []string {
@@ -486,9 +489,24 @@ func (r Rule) greenProofRefs() []string {
 	return refs
 }
 
+func (r Rule) checkWatermarkRefs() []string {
+	var refs []string
+	for _, entry := range r.Reads.Projections {
+		if ref, ok := strings.CutPrefix(entry, checkWatermarksPrefix); ok && ref != "" && !slices.Contains(refs, ref) {
+			refs = append(refs, ref)
+		}
+	}
+	return refs
+}
+
 func (r Rule) refs() []string {
 	refs := r.gitRefs()
 	for _, ref := range r.greenProofRefs() {
+		if !slices.Contains(refs, ref) {
+			refs = append(refs, ref)
+		}
+	}
+	for _, ref := range r.checkWatermarkRefs() {
 		if !slices.Contains(refs, ref) {
 			refs = append(refs, ref)
 		}
@@ -514,6 +532,11 @@ func gitRequirements(rules []Rule) (refs []string, pairs []refPair, proofRefs []
 // for this pass and must not cause another evaluation attempt.
 func (g gitSnapshot) covers(rules []Rule) bool {
 	refs, pairs, proofRefs := gitRequirements(rules)
+	for _, ref := range checkWatermarkRequirements(rules) {
+		if _, ok := g.checkMarks[ref]; !ok {
+			return false
+		}
+	}
 	for _, ref := range refs {
 		if _, ok := g.refs[ref]; !ok {
 			return false
@@ -537,12 +560,15 @@ func readGit(ctx context.Context, root string, rules []Rule, cache *gitCache, ch
 		refs:        map[string]projectionFact[string]{},
 		pairs:       map[refPair]projectionFact[lagFact]{},
 		greenProofs: map[string]projectionFact[greenProofFact]{},
+		checkMarks:  map[string]projectionFact[checkWatermarksFact]{},
 	}
 	refs, pairs, proofRefs := gitRequirements(rules)
-	if cache == nil && (len(refs) > 0 || len(pairs) > 0 || len(proofRefs) > 0) {
+	markRefs := checkWatermarkRequirements(rules)
+	needGit := len(refs) > 0 || len(pairs) > 0 || len(proofRefs) > 0 || len(markRefs) > 0
+	if cache == nil && needGit {
 		cache = &gitCache{}
 	}
-	if cache != nil && (len(refs) > 0 || len(pairs) > 0 || len(proofRefs) > 0) && (cache.root != root || cache.peeled == nil) {
+	if cache != nil && needGit && (cache.root != root || cache.peeled == nil) {
 		cache.reset(root)
 	}
 	for _, ref := range refs {
@@ -575,12 +601,12 @@ func readGit(ctx context.Context, root string, rules []Rule, cache *gitCache, ch
 		}
 		g.pairs[pair] = projectionFact[lagFact]{lag, err}
 	}
-	if len(proofRefs) > 0 {
+	if len(proofRefs) > 0 || len(markRefs) > 0 {
 		commonDir, commonErr := cache.commonDir, error(nil)
 		if !cache.commonDirOK {
 			raw, err := gitOutputWith(ctx, root, checkIO, onExec, "rev-parse", "--git-common-dir")
 			if err != nil {
-				commonErr = unreadableProjection{"green_proof", err}
+				commonErr = err
 			} else {
 				commonDir = strings.TrimSpace(string(raw))
 				if !filepath.IsAbs(commonDir) {
@@ -589,12 +615,28 @@ func readGit(ctx context.Context, root string, rules []Rule, cache *gitCache, ch
 				commonDir = filepath.Clean(commonDir)
 			}
 		}
+		for _, ref := range markRefs {
+			if _, ok := g.checkMarks[ref]; ok {
+				continue
+			}
+			if commonErr != nil {
+				g.checkMarks[ref] = projectionFact[checkWatermarksFact]{err: unreadableProjection{"check_watermarks", commonErr}}
+				continue
+			}
+			refFact := g.refs[ref]
+			if refFact.err != nil {
+				g.checkMarks[ref] = projectionFact[checkWatermarksFact]{err: refFact.err}
+				continue
+			}
+			fact, err := cache.readCheckWatermarks(ctx, root, commonDir, refFact.value, checkIO, onExec)
+			g.checkMarks[ref] = projectionFact[checkWatermarksFact]{value: fact, err: err}
+		}
 		for _, ref := range proofRefs {
 			if _, ok := g.greenProofs[ref]; ok {
 				continue
 			}
 			if commonErr != nil {
-				g.greenProofs[ref] = projectionFact[greenProofFact]{err: commonErr}
+				g.greenProofs[ref] = projectionFact[greenProofFact]{err: unreadableProjection{"green_proof", commonErr}}
 				continue
 			}
 			refFact := g.refs[ref]
@@ -727,6 +769,8 @@ type lagCondition struct {
 	elapsed                time.Duration
 	leaderOID, followerOID string
 	reopenEvent            *observation
+	// laggingChecks is the {{lagging_checks}} text; empty unless the rule reads check_watermarks.
+	laggingChecks string
 }
 
 func deriveLag(r Rule, g gitSnapshot, now time.Time) (*condition, error) {
@@ -738,6 +782,13 @@ func deriveLag(r Rule, g gitSnapshot, now time.Time) (*condition, error) {
 	lag := &lagCondition{count: fact.value.count, leaderOID: g.refs[w.Leader].value, followerOID: g.refs[w.Follower].value}
 	if lag.count != 0 {
 		lag.elapsed = max(0, now.Sub(fact.value.oldest))
+	}
+	if refs := r.checkWatermarkRefs(); len(refs) > 0 {
+		marks := g.checkMarks[refs[0]]
+		if marks.err != nil {
+			return nil, marks.err
+		}
+		lag.laggingChecks = formatLaggingChecks(marks.value, now)
 	}
 	return &condition{lag: lag}, nil
 }
@@ -754,6 +805,13 @@ func (l lagCondition) fires(w When) bool {
 	return commits || duration
 }
 
+func checkWatermarksFor(g gitSnapshot, r Rule) checkWatermarksFact {
+	if refs := r.checkWatermarkRefs(); len(refs) > 0 {
+		return g.checkMarks[refs[0]].value
+	}
+	return checkWatermarksFact{}
+}
+
 func (g gitSnapshot) ruleError(r Rule) error {
 	for _, ref := range r.gitRefs() {
 		if fact := g.refs[ref]; fact.err != nil {
@@ -765,6 +823,11 @@ func (g gitSnapshot) ruleError(r Rule) error {
 	}
 	for _, ref := range r.greenProofRefs() {
 		if fact := g.greenProofs[ref]; fact.err != nil {
+			return fact.err
+		}
+	}
+	for _, ref := range r.checkWatermarkRefs() {
+		if fact := g.checkMarks[ref]; fact.err != nil {
 			return fact.err
 		}
 	}

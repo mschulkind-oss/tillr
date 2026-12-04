@@ -147,6 +147,12 @@ func encodeConditionBundle(r Rule, key, id string, c *condition, summaryTemplate
 		base["follower"] = r.When.Follower
 		base["leader_short"] = short(c.lag.leaderOID)
 		base["follower_short"] = short(c.lag.followerOID)
+		if c.lag.laggingChecks != "" {
+			base["lagging_checks"] = c.lag.laggingChecks
+		}
+	}
+	for name, val := range c.checkValues {
+		base[name] = val
 	}
 	if r.When.Pattern == AlternatingPair {
 		base["pair_a"] = c.pair[0]

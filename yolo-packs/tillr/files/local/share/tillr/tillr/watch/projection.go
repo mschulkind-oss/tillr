@@ -48,6 +48,10 @@ type gitRuleFacts struct {
 	extra map[string]any
 }
 
+func (p gitRuleFacts) checkWatermarks(r Rule) checkWatermarksFact {
+	return checkWatermarksFor(p.git, r)
+}
+
 func (p gitRuleFacts) forSubject(_ string) (lookup func(projectionOperand) any, inScope bool, err error) {
 	return func(op projectionOperand) any {
 		if op.name == "git.ref" {
