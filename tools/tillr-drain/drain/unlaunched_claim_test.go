@@ -48,7 +48,7 @@ func onePassNoStop(t *testing.T, l *Loop) {
 		t.Fatalf("the pass stopped: %q/%v", stop, err)
 	}
 	for len(l.active) > 0 {
-		c := <-l.completions
+		c := receiveHandoffCompletion(t, l)
 		if stop, err := l.takeCompletion(c, &result); err != nil || stop != "" {
 			t.Fatalf("a run stopped the loop: %q/%v (%s)", stop, err, result.Detail)
 		}

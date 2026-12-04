@@ -57,13 +57,12 @@ func TestRewriteHoldsLandingButLiveRunFinishes(t *testing.T) {
 	}
 	// Complete the examination, but leave the run waiting on its own release.
 	for l.active[candidate.RunID] {
-		select {
-		case c := <-l.completions:
-			if stop, err := l.takeCompletion(c, &result); err != nil || stop != "" {
-				t.Fatalf("examination: %s / %v", stop, err)
-			}
-		case <-time.After(hangGuard):
+		c, ok := l.waitCompletion(hangGuard)
+		if !ok {
 			t.Fatal("held examination did not finish")
+		}
+		if stop, err := l.takeCompletion(c, &result); err != nil || stop != "" {
+			t.Fatalf("examination: %s / %v", stop, err)
 		}
 	}
 	if steps.lands != 0 {

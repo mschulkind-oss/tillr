@@ -33,7 +33,7 @@ func TestARunThatCannotStartHoldsItsItemAndNotTheLoop(t *testing.T) {
 	d := f.decisions()[0]
 	l.active[d.RunRequest.RunID] = true
 	l.launchRun(context.Background(), d, l.cfg.Now(), nil, result)
-	c := <-l.completions
+	c := receiveHandoffCompletion(t, l)
 	if c.step != "run" || c.outcome.err == nil {
 		t.Fatalf("the start failure did not reach the completion: %+v", c)
 	}

@@ -157,7 +157,7 @@ func TestStagingRunDirWrapperFailureHoldsItemWithNamedMoverAndKeepsLoopRunning(t
 	var result LoopResult
 	stop, err := loop.pass(context.Background(), &result)
 	for len(loop.active) > 0 {
-		completion := <-loop.completions
+		completion := receiveHandoffCompletion(t, loop)
 		if _, cErr := loop.takeCompletion(completion, &result); cErr != nil {
 			t.Fatalf("takeCompletion failed: %v", cErr)
 		}
@@ -245,7 +245,7 @@ func TestStagingENAMETOOLONGFailureHoldsOnlyThatItemAndContinuesLoop(t *testing.
 
 	drainActive := func(res *LoopResult) {
 		for len(loop.active) > 0 {
-			completion := <-loop.completions
+			completion := receiveHandoffCompletion(t, loop)
 			if _, cErr := loop.takeCompletion(completion, res); cErr != nil {
 				t.Fatalf("takeCompletion failed: %v", cErr)
 			}

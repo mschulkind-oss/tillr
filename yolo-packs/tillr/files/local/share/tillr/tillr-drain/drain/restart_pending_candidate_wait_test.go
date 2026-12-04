@@ -80,7 +80,7 @@ exit 1
 		}
 	}()
 
-	l.completions = make(chan runCompletion, 16)
+	l.resetCompletions(16)
 
 	// Run several passes while the restart is held pending.
 	for i := 0; i < 5; i++ {
@@ -300,7 +300,7 @@ func TestPendingRestartHoldsConflictedGatedCandidate(t *testing.T) {
 		}
 	}()
 
-	l.completions = make(chan runCompletion, 16)
+	l.resetCompletions(16)
 
 	// Run several passes while the restart is held pending and trunk is unchanged.
 	for i := 0; i < 5; i++ {
@@ -435,7 +435,7 @@ func TestConflictedCandidateNotRelandedWithoutRepairOrTrunkMove(t *testing.T) {
 		}
 	}()
 
-	l.completions = make(chan runCompletion, 16)
+	l.resetCompletions(16)
 	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
 

@@ -74,7 +74,7 @@ func TestStopWaitsForProcessExitNotSessionReceipt(t *testing.T) {
 func TestShutdownDoesNotWaitForCompletionChannelSpace(t *testing.T) {
 	t.Parallel()
 	l := &Loop{completions: make(chan runCompletion, 1)}
-	l.completions <- runCompletion{id: "previous"}
+	l.pushCompletion(runCompletion{id: "previous"})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {

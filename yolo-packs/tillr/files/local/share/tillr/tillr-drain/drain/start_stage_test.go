@@ -103,13 +103,12 @@ func TestStageClaimedFailureReleasesLaneAndPreservesSiblingBoundary(t *testing.T
 			if err := l.stageAndLaunchClaimed(ctx, second, work.BaseSHA, l.cfg.Now(), &result); err != nil {
 				t.Fatal(err)
 			}
-			select {
-			case completion := <-l.completions:
-				if completion.id != second.RunRequest.RunID || completion.outcome.err != nil || completion.outcome.stop != "" || !steps.ran(second.ItemID) {
-					t.Fatalf("second staged run did not complete: %+v", completion)
-				}
-			case <-ctx.Done():
+			completion, ok := l.waitCompletion(hangGuard)
+			if !ok {
 				t.Fatal("second staged run did not launch")
+			}
+			if completion.id != second.RunRequest.RunID || completion.outcome.err != nil || completion.outcome.stop != "" || !steps.ran(second.ItemID) {
+				t.Fatalf("second staged run did not complete: %+v", completion)
 			}
 		})
 	}
@@ -192,13 +191,12 @@ func TestPendingRestartAnsweredDuringSlowStagePreservesStagedRun(t *testing.T) {
 				if stageErr != nil {
 					t.Fatalf("stageAndLaunchClaimed err = %v, want nil", stageErr)
 				}
-				select {
-				case completion := <-h.l.completions:
-					if completion.id != d.RunRequest.RunID || completion.outcome.err != nil || completion.outcome.stop != "" || !steps.ran(d.ItemID) {
-						t.Fatalf("staged run did not complete: id=%s stop=%q err=%v ran=%v", completion.id, completion.outcome.stop, completion.outcome.err, steps.ran(d.ItemID))
-					}
-				case <-time.After(hangGuard):
+				completion, ok := h.l.waitCompletion(hangGuard)
+				if !ok {
 					t.Fatal("staged run did not launch after non-replacing restart")
+				}
+				if completion.id != d.RunRequest.RunID || completion.outcome.err != nil || completion.outcome.stop != "" || !steps.ran(d.ItemID) {
+					t.Fatalf("staged run did not complete: id=%s stop=%q err=%v ran=%v", completion.id, completion.outcome.stop, completion.outcome.err, steps.ran(d.ItemID))
 				}
 				return
 			}

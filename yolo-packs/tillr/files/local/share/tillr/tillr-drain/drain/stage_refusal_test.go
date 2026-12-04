@@ -310,7 +310,7 @@ func TestAnItemItsOwnRecordRefusesIsHeldAndItsSiblingDispatches(t *testing.T) {
 	var result LoopResult
 	stop, err := loop.pass(context.Background(), &result)
 	if len(loop.active) > 0 {
-		completion := <-loop.completions
+		completion := receiveHandoffCompletion(t, loop)
 		loop.takeCompletion(completion, &result)
 	}
 	if err != nil {

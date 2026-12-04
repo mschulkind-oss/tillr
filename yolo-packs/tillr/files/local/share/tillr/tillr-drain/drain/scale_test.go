@@ -178,6 +178,7 @@ func testLanesLandWithoutWaitingOnEachOther(t *testing.T, n int) {
 		}
 		// The guard diagnoses a deadlocked regression. Passing depends on gate
 		// entries and landing completions, never on a measured duration.
+		deadline := time.Now().Add(hangGuard)
 		guard := time.NewTimer(hangGuard)
 		defer guard.Stop()
 		for i := range works {
@@ -192,25 +193,26 @@ func testLanesLandWithoutWaitingOnEachOther(t *testing.T, n int) {
 					t.Fatalf("unexpected gate entry %s", id)
 				}
 				entered[id] = true
-			case done := <-l.completions:
-				t.Fatalf("%s exited before all gates entered: stop=%q err=%v", done.id, done.outcome.stop, done.outcome.err)
 			case <-guard.C:
 				t.Fatalf("only %d/%d gates entered", len(entered), n)
+			}
+			if done, ok := l.tryRecvCompletion(); ok {
+				t.Fatalf("%s exited before all gates entered: stop=%q err=%v", done.id, done.outcome.stop, done.outcome.err)
 			}
 		}
 		complete := func() string {
 			t.Helper()
-			select {
-			case done := <-l.completions:
-				delete(l.active, done.id)
-				if done.outcome.err != nil || done.outcome.stop != "" || done.result.Landed != 1 {
-					t.Fatalf("%s did not land: stop=%q err=%v (landed=%d)", done.id, done.outcome.stop, done.outcome.err, done.result.Landed)
-				}
-				return done.id
-			case <-guard.C:
+			remaining := time.Until(deadline)
+			done, ok := l.waitCompletion(remaining)
+			if !ok {
 				t.Fatal("candidate examinations stopped making progress")
 				return ""
 			}
+			delete(l.active, done.id)
+			if done.outcome.err != nil || done.outcome.stop != "" || done.result.Landed != 1 {
+				t.Fatalf("%s did not land: stop=%q err=%v (landed=%d)", done.id, done.outcome.stop, done.outcome.err, done.result.Landed)
+			}
+			return done.id
 		}
 		// Every peer must actually land with the first gate still suspended.
 		// Release pairs to exercise the real land lock without launching a

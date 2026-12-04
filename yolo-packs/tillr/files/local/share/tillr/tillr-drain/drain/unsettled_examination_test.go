@@ -156,7 +156,7 @@ func TestUnsettledExaminationHoldsItemAndDoesNotReclaimOrStarveDispatch(t *testi
 	defer func() {
 		close(steps.release)
 		for len(l.active) > 0 {
-			c := <-l.completions
+			c := receiveHandoffCompletion(t, l)
 			delete(l.active, c.id)
 		}
 	}()
@@ -174,10 +174,8 @@ func TestUnsettledExaminationHoldsItemAndDoesNotReclaimOrStarveDispatch(t *testi
 	l.runCoordinatedExamination(ctx, "item-a", evalRunID, &result)
 
 	// Drain the examination completion (runCoordinatedExamination ran synchronously above).
-	var comp runCompletion
-	select {
-	case comp = <-l.completions:
-	default:
+	comp, ok := l.tryRecvCompletion()
+	if !ok {
 		t.Fatal("expected completion from runCoordinatedExamination")
 	}
 
@@ -279,15 +277,15 @@ func TestDrainCompletionsDoesNotPostponePlanningWhenCompletionsKeepArriving(t *t
 	var inPass atomic.Bool
 	inject := func() {
 		// Each time the drain starts or ends a step, push another completion onto
-		// l.completions to simulate completions arriving faster than they are consumed.
-		if inPass.Load() && len(l.completions) == 0 && injected.Load() < 5 {
+		// the completion queue to simulate completions arriving faster than they are consumed.
+		if inPass.Load() && l.pendingCompletions() == 0 && injected.Load() < 5 {
 			n := injected.Add(1)
-			l.completions <- runCompletion{
+			l.pushCompletion(runCompletion{
 				id:                     "run-churn",
 				itemID:                 "item-missing",
 				step:                   ActionSettle,
 				fromExamineCoordinator: true,
-			}
+			})
 			_ = n
 		}
 	}
@@ -302,18 +300,18 @@ func TestDrainCompletionsDoesNotPostponePlanningWhenCompletionsKeepArriving(t *t
 	defer func() {
 		close(steps.release)
 		for len(l.active) > 0 {
-			c := <-l.completions
+			c := receiveHandoffCompletion(t, l)
 			delete(l.active, c.id)
 		}
 	}()
 
 	// Seed one initial completion before the pass starts.
-	l.completions <- runCompletion{
+	l.pushCompletion(runCompletion{
 		id:                     "run-churn-0",
 		itemID:                 "item-missing",
 		step:                   ActionSettle,
 		fromExamineCoordinator: true,
-	}
+	})
 
 	inPass.Store(true)
 	var result LoopResult
@@ -327,7 +325,7 @@ func TestDrainCompletionsDoesNotPostponePlanningWhenCompletionsKeepArriving(t *t
 	if drained != 1 {
 		t.Fatalf("drainCompletionsCount drained %d completions, want 1 (newly arriving completions must not postpone planning)", drained)
 	}
-	if len(l.completions) == 0 {
+	if l.pendingCompletions() == 0 {
 		t.Fatal("expected newly arrived completion to remain queued for the next pass")
 	}
 

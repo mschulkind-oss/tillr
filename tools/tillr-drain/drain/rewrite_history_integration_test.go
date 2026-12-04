@@ -329,13 +329,14 @@ func TestRewriteHistory20261125FiveCandidatesAndConflict(t *testing.T) {
 
 	drainDone := make(chan struct{})
 	defer close(drainDone)
-	if l.completions != nil {
+	if l.hasCompletionQueue() {
 		go func() {
 			for {
 				select {
-				case <-l.completions:
 				case <-drainDone:
 					return
+				default:
+					l.waitCompletion(10 * time.Millisecond)
 				}
 			}
 		}()

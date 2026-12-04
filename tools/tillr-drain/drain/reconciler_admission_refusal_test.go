@@ -80,13 +80,13 @@ func TestReconcilerAdmissionRefusal(t *testing.T) {
 		s.Close()
 
 		// Queue an in-flight worker completion for item-inflight.
-		l.completions <- runCompletion{
+		l.pushCompletion(runCompletion{
 			id:      "run-inflight",
 			itemID:  "item-inflight",
 			laneID:  "lane-1",
 			step:    ActionSettle,
 			outcome: laneOutcome{},
-		}
+		})
 
 		stop, err := l.pass(ctx, &result)
 		if err != nil {
@@ -118,7 +118,7 @@ func TestReconcilerAdmissionRefusal(t *testing.T) {
 
 		// Verify: structured reconciliation fault event emitted, item-bad row untouched, and
 		// item-inflight completion was drained cleanly.
-		if len(l.completions) != 0 {
+		if l.pendingCompletions() != 0 {
 			t.Fatalf("in-flight completion was not drained cleanly")
 		}
 		s2, err := store.Open(ctx, f.storePath, false)

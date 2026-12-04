@@ -113,7 +113,7 @@ func TestWorkflowExitRecordRestart(t *testing.T) {
 	if _, err := l.pass(context.Background(), result); err != nil {
 		t.Fatal(err)
 	}
-	c := <-l.completions
+	c := receiveHandoffCompletion(t, l)
 	if _, err := l.takeCompletion(c, result); err == nil {
 		t.Fatal("expected interrupted state move")
 	}

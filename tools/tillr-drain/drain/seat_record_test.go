@@ -81,7 +81,7 @@ func (s *seatRecordSteps) ItemState(ctx context.Context, id, _, state string, _ 
 func drainActiveRuns(t *testing.T, l *Loop, result *LoopResult) {
 	t.Helper()
 	for len(l.active) > 0 {
-		c := <-l.completions
+		c := receiveHandoffCompletion(t, l)
 		if stop, err := l.takeCompletion(c, result); stop != "" || err != nil {
 			t.Fatalf("completion: %s %v", stop, err)
 		}

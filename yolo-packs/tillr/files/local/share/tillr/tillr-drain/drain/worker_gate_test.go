@@ -114,10 +114,11 @@ func TestWorkerEndStartsGateWithoutPassOrSiblingLanding(t *testing.T) {
 		if c.RunID != d.RunRequest.RunID {
 			t.Fatalf("gated the wrong run: %+v", c)
 		}
-	case completion := <-l.completions:
-		t.Fatalf("worker returned to the queue before starting its gate: step=%s outcome=%+v", completion.step, completion.outcome)
 	case <-time.After(hangGuard):
 		t.Fatal("gate did not start while the sibling was landing")
+	}
+	if completion, ok := l.tryRecvCompletion(); ok {
+		t.Fatalf("worker returned to the queue before starting its gate: step=%s outcome=%+v", completion.step, completion.outcome)
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		var finished, ready int64
@@ -307,13 +308,12 @@ func TestRestartLockWaitDuringConcurrentSlowStageAndRestartCheck(t *testing.T) {
 	case <-time.After(hangGuard):
 		t.Fatal("slow stage did not finish after release")
 	}
-	select {
-	case c := <-h.l.completions:
-		if c.outcome.err != nil {
-			t.Fatalf("staged run completion err = %v", c.outcome.err)
-		}
-	case <-time.After(hangGuard):
+	c, ok := h.l.waitCompletion(hangGuard)
+	if !ok {
 		t.Fatal("staged run did not complete")
+	}
+	if c.outcome.err != nil {
+		t.Fatalf("staged run completion err = %v", c.outcome.err)
 	}
 
 	timings := readHandoffTimings(t, h.f.root, dB.RunRequest.RunID)
