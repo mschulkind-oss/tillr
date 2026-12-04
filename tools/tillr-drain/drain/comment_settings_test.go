@@ -44,7 +44,7 @@ func TestLoopCommentsServerConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS comment_deliveries(run_id TEXT PRIMARY KEY,item_id TEXT NOT NULL,document TEXT NOT NULL,blob_id TEXT NOT NULL,body TEXT NOT NULL,written INTEGER NOT NULL DEFAULT 0);
- INSERT INTO comment_deliveries VALUES('reply-run','item-comments-example-1','docs/design/example.md','blob','{"id":"question","round":0,"summary":"answer"}',1);`)
+ INSERT INTO comment_deliveries(run_id,item_id,document,blob_id,body,written) VALUES('reply-run','item-comments-example-1','docs/design/example.md','blob','{"id":"question","round":0,"summary":"answer"}',1);`)
 	if err != nil {
 		t.Fatal(err)
 	}
