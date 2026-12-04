@@ -62,6 +62,7 @@ func statusText(p statusPayload) string {
 		fmt.Fprintf(&b, "item: %s [%s] %s\n", p.Item.ItemID, p.Item.State, p.Item.Title)
 		writeItemQuestions(&b, *p.Item)
 	}
+	writeLandingsText(&b, p)
 	if p.Found != nil && !*p.Found {
 		fmt.Fprintf(&b, "item: %s not found\n", p.Subject.ID)
 	}

@@ -716,6 +716,46 @@ export function ItemDetailPane({
             )}
           </Section>
 
+          {(item.early_landings?.length || item.early_cut_repairs?.length || item.final_landing) ? (
+            <Section title="Landings" note="early landings first, then the final landing">
+              {item.early_cut_repairs?.map((repair) => (
+                <p key={repair.seq} role="status" className="notice">
+                  Early-cut repair waiting on a running writer: {repair.kind}
+                  {repair.detail ? ` — ${repair.detail}` : ""}
+                  {repair.conflict_paths?.length ? ` (conflicts: ${repair.conflict_paths.join(", ")})` : ""}
+                  {repair.pulled_paths?.length ? ` (pulled: ${repair.pulled_paths.join(", ")})` : ""}
+                </p>
+              ))}
+              <ul className="timeline-list" aria-label="Early landings">
+                {item.early_landings?.map((early) => (
+                  <li key={early.landing_id}>
+                    <strong>early landing {early.landing_id}</strong> · {early.result}
+                    {early.reason ? ` · ${early.reason}` : ""}
+                    {early.trunk_after ? <> · trunk_after <code>{early.trunk_after.slice(0, 12)}</code></> : null}
+                    {early.cut_paths_state === "observed" ? (
+                      <ul className="chips" aria-label={`Cut paths of ${early.landing_id}`}>
+                        {early.cut_paths.map((path) => <li key={path} className="chip">{path}</li>)}
+                      </ul>
+                    ) : (
+                      <> · cut paths <EpistemicBadge state="absent" /></>
+                    )}
+                  </li>
+                ))}
+                {item.final_landing ? (
+                  <li key={`final-${item.final_landing.landing_id}`}>
+                    <strong>final landing</strong> · {item.final_landing.result}
+                    {item.final_landing.trunk_after ? <> · trunk_after <code>{item.final_landing.trunk_after.slice(0, 12)}</code></> : null}
+                  </li>
+                ) : item.attempts.flatMap((attempt) => attempt.landings ?? []).slice(-1).map((final) => (
+                  <li key={`final-${final.attempt_id}`}>
+                    <strong>final landing</strong> · {final.result}
+                    {final.trunk_after ? <> · trunk_after <code>{final.trunk_after.slice(0, 12)}</code></> : null}
+                  </li>
+                ))}
+              </ul>
+            </Section>
+          ) : null}
+
           {item.cited_decisions?.length ? (
             <SettledDecisionConflictCard
               itemId={detail.item_id}

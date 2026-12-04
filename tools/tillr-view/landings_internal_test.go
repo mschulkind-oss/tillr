@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 func landingFixture(t *testing.T, h *serveHarness) {
@@ -188,5 +191,194 @@ func TestLandingsHistoryShowsAnAutomaticRevert(t *testing.T) {
 	if len(reverts) != 2 || reverts[0].Result != "reverted" || reverts[0].RedSHA != "ddd" || reverts[0].TrunkAfter != "eee" || reverts[0].ItemID != "item-c" || len(reverts[0].FailingChecks) != 1 ||
 		reverts[1].Result != "not-possible" || reverts[1].Reason != "does not apply cleanly" {
 		t.Fatalf("reverts: %+v", reverts)
+	}
+}
+
+func TestLandingKindAndEarlyLandings(t *testing.T) {
+	h := newServeHarness(t)
+	db, err := sql.Open("sqlite", "file:"+h.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`CREATE TABLE landings (
+ landing_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, run_id TEXT NOT NULL,
+ verdict_id TEXT NOT NULL, result TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
+ base_sha TEXT NOT NULL, head_sha TEXT NOT NULL, trunk_before TEXT NOT NULL,
+ trunk_after TEXT NOT NULL, gated_tree TEXT NOT NULL DEFAULT '', landed_tree TEXT NOT NULL DEFAULT '',
+ conflict_paths TEXT NOT NULL DEFAULT '[]', gate_skipped_reason TEXT NOT NULL DEFAULT '', event_seq INTEGER NOT NULL DEFAULT 0, kind TEXT);
+ INSERT INTO landings(landing_id,item_id,run_id,verdict_id,result,base_sha,head_sha,trunk_before,trunk_after,event_seq,kind) VALUES
+ ('land-early','item-a','run-d','v1','landed','b','h','aaa','bbb',3,'early'),
+ ('land-final','item-a','run-f','v2','landed','b','h','bbb','ccc',2,NULL);
+ INSERT INTO events(seq,ts,kind,object_type,object_id,payload) VALUES
+ (201,10,'drain.early-cut-repair-queued','item','item-a','{"kind":"revert","run_id":"run-d","pulled_paths":["docs/design/a.md"]}'),
+ (202,11,'drain.early-cut-repair-cleared','item','item-a','{"item_id":"item-a","repairs":1}'),
+ (203,12,'drain.early-cut-repair-queued','item','item-a','{"kind":"conflict","run_id":"run-d","conflict_paths":["x.md"]}');`)
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, raw := h.get("/api/v1/landings")
+	var response struct {
+		Data struct {
+			Rows []landingRow `json:"rows"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &response); err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]string{}
+	for _, row := range response.Data.Rows {
+		if row.LandingID != "" {
+			kinds[row.LandingID] = row.LandingKind
+			if row.Kind != "landing" {
+				t.Fatalf("stream entry type changed: %+v", row)
+			}
+		}
+	}
+	if kinds["land-early"] != "early" || kinds["land-final"] != "final" {
+		t.Fatalf("landing kinds = %v: %s", kinds, raw)
+	}
+
+	s, err := store.OpenRead(context.Background(), h.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		landed, err := readLandedCommits(r)
+		if err != nil {
+			return err
+		}
+		if landed["item-a"].landingID != "land-final" {
+			t.Fatalf("part completion read %+v, want the final landing despite a later early one", landed["item-a"])
+		}
+		early, repairs, err := readItemEarly(r, "", "item-a")
+		if err != nil {
+			return err
+		}
+		if len(early) != 1 || early[0].LandingID != "land-early" || early[0].TrunkAfter != "bbb" || early[0].CutPathsState != "unknown" {
+			t.Fatalf("early landings = %+v", early)
+		}
+		fillCutPaths("repo", early, func(root string, args ...string) (string, int) {
+			if root != "repo" || args[len(args)-2] != "aaa" || args[len(args)-1] != "bbb" {
+				t.Fatalf("git %s %v", root, args)
+			}
+			return "docs/design/b.md\ndocs/design/a.md\n", 0
+		})
+		if early[0].CutPathsState != "observed" || len(early[0].CutPaths) != 2 || early[0].CutPaths[0] != "docs/design/a.md" {
+			t.Fatalf("cut paths = %+v", early[0])
+		}
+		if len(repairs) != 1 || repairs[0].Seq != 203 || repairs[0].Kind != "conflict" || repairs[0].ConflictPaths[0] != "x.md" {
+			t.Fatalf("waiting repairs = %+v (only a queued event after the latest cleared one waits)", repairs)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An item whose only landing so far is an early cut has not reached the trunk: the waiting stage
+// reads final landings only.
+func TestWaitingStageIgnoresEarlyLandings(t *testing.T) {
+	h := newServeHarness(t)
+	db, err := sql.Open("sqlite", "file:"+h.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`CREATE TABLE landings (landing_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, run_id TEXT NOT NULL,
+ result TEXT NOT NULL, event_seq INTEGER NOT NULL, kind TEXT);
+ INSERT INTO landings VALUES ('land-early','item-a','run-cut','landed',3,'early')`)
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.OpenRead(context.Background(), h.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		stage, err := waitingRecordedStage(r, "item-a", nil)
+		if err != nil {
+			return err
+		}
+		if stage == "trunk" {
+			t.Fatalf("an early landing reported stage %q", stage)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFinalLandingReadAndStatusText(t *testing.T) {
+	h := newServeHarness(t)
+	db, err := sql.Open("sqlite", "file:"+h.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`CREATE TABLE landings (landing_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, run_id TEXT NOT NULL,
+ result TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', head_sha TEXT NOT NULL DEFAULT '', trunk_before TEXT NOT NULL DEFAULT '', trunk_after TEXT NOT NULL DEFAULT '', event_seq INTEGER NOT NULL, kind TEXT);
+ INSERT INTO landings(landing_id,item_id,run_id,result,trunk_after,event_seq,kind) VALUES ('land-early','item-a','run-cut','landed','bbb',3,'early'),
+ ('land-final','item-a','run-b','landed','ccc',4,'final')`)
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.OpenRead(context.Background(), h.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		final, err := readFinalLanding(r, "item-a")
+		if err != nil {
+			return err
+		}
+		if final == nil || final.LandingID != "land-final" || final.TrunkAfter != "ccc" {
+			t.Fatalf("final landing = %+v", final)
+		}
+		early, _, err := readItemEarly(r, "", "item-a")
+		if err != nil {
+			return err
+		}
+		var b strings.Builder
+		writeLandingsText(&b, statusPayload{EarlyLandings: early, FinalLanding: final})
+		text := b.String()
+		e, f := strings.Index(text, "early landing land-early"), strings.Index(text, "final landing land-final")
+		if e < 0 || f < 0 || e > f {
+			t.Fatalf("early landing must print above the final landing:\n%s", text)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestItemPayloadCarriesEarlyAndFinalLandings(t *testing.T) {
+	h := newServeHarness(t)
+	db, err := sql.Open("sqlite", "file:"+h.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`CREATE TABLE landings (landing_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, run_id TEXT NOT NULL,
+ result TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', head_sha TEXT NOT NULL DEFAULT '', trunk_before TEXT NOT NULL DEFAULT '',
+ trunk_after TEXT NOT NULL DEFAULT '', event_seq INTEGER NOT NULL, kind TEXT);
+ INSERT INTO landings(landing_id,item_id,run_id,result,trunk_after,event_seq,kind) VALUES
+ ('land-early','item-seed-06','run-cut','landed','bbb',3,'early'),
+ ('land-final','item-seed-06','run-b','landed','ccc',4,'final')`)
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, body, raw := h.get("/api/v1/items/item-seed-06")
+	if status != 200 {
+		t.Fatalf("status %d: %s", status, raw)
+	}
+	data, _ := body["data"].(map[string]any)
+	early, _ := data["early_landings"].([]any)
+	final, _ := data["final_landing"].(map[string]any)
+	if len(early) != 1 || final["landing_id"] != "land-final" || final["trunk_after"] != "ccc" {
+		t.Fatalf("item payload early=%v final=%v", early, final)
 	}
 }

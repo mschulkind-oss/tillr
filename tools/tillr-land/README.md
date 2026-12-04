@@ -19,6 +19,12 @@ queue: there is no candidate to enqueue, list, show or cancel between the gate a
 trunk, and no state is carried across the landing except the `landings` row it writes and
 the head it pins when nothing lands.
 
+A landing row records its `kind`: `final` (the item's delivery, and what an absent kind means)
+or `early` (a cut of an item's design documents landed ahead of the item, written by the
+drain's early-cut node). An early landing is squashed onto the trunk by the same transaction as
+any other and is bound to its verdict the same way; only readers that ask for an item's landing
+distinguish the two, and they count `final` rows alone.
+
 The design that splits this surface into `--help`, this README and the composition skill is
 [`docs/reference/tillr-distribution.md`](../../docs/reference/tillr-distribution.md).
 

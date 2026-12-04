@@ -1428,7 +1428,12 @@ func waitingRecordedStage(r *store.Reader, itemID string, run *storeRun) (string
 		stage = waitingStages[step]
 	}
 	var result string
+	hasKind, kindErr := landingsHaveKind(r)
+	if kindErr != nil && !isMissingTable(kindErr) {
+		return "", kindErr
+	}
 	err := r.QueryRow(`SELECT result FROM landings WHERE item_id = ? AND (? = '' OR run_id = ?)
+  AND `+landingKindExpr(hasKind, "")+` = '`+landingKindFinal+`'
   ORDER BY event_seq DESC, landing_id DESC LIMIT 1`, itemID, runID, runID).Scan(&result)
 	if err != nil && !isMissingTable(err) && !errors.Is(err, sql.ErrNoRows) {
 		return "", err

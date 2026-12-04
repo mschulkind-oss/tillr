@@ -76,6 +76,12 @@ type statusPayload struct {
 	// suspended on an unanswered one. Both appear only in a store-backed subject report.
 	LandingCalls []landingCallView `json:"landing_calls,omitempty"`
 	ParkedOnCall *bool             `json:"parked_on_call,omitempty"`
+	// EarlyLandings and EarlyCutRepairs are the subject's early landings (listed above its final
+	// landing) and the cut repairs waiting on a running writer; a store-backed subject report only.
+	EarlyLandings   []earlyLandingView   `json:"early_landings,omitempty"`
+	EarlyCutRepairs []earlyCutRepairView `json:"early_cut_repairs,omitempty"`
+	// FinalLanding is the subject's latest final landing, shown beneath its early landings.
+	FinalLanding *earlyLandingView `json:"final_landing,omitempty"`
 	// Gate is the gate's own wall time: the most recent tick's, the budget it was measured
 	// against, and the recent trend, in a board report. A subject report carries none,
 	// because the gate is a property of the tick and not of one item. It is null for a source

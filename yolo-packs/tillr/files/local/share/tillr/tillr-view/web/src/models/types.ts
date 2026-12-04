@@ -893,6 +893,30 @@ export interface ArtifactPayload {
   searched_paths?: string[];
 }
 
+export interface EarlyLandingView {
+  landing_id: string;
+  run_id?: string;
+  result: string;
+  reason?: string;
+  head_sha?: string;
+  trunk_before?: string;
+  trunk_after?: string;
+  event_seq: number;
+  cut_paths: string[];
+  cut_paths_state: "observed" | "unknown";
+}
+
+export interface EarlyCutRepairView {
+  seq: number;
+  kind: string;
+  run_id?: string;
+  conflict_id?: string;
+  detail?: string;
+  conflict_paths?: string[];
+  pulled_paths?: string[];
+  reverted_sha?: string;
+}
+
 export interface AttemptView {
   candidate: StoreCandidate;
   landings: LandingView[] | null;
@@ -1448,6 +1472,9 @@ export interface ItemData {
   owner_decisions: OwnerDecisionView[];
   landing_calls?: LandingCallView[];
   parked_on_call?: boolean;
+  early_landings?: EarlyLandingView[];
+  early_cut_repairs?: EarlyCutRepairView[];
+  final_landing?: EarlyLandingView | null;
   item_fault?: { reason: string; detail: string; seq: number; clear_kind?: string; clearing_fact: string };
   state_moves: StateMoveView[];
   verify_refusals?: VerifyRefusalView[];

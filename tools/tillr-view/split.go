@@ -608,7 +608,12 @@ func readSplitItemMetaFor(r *store.Reader, itemIDs []string) (map[string]splitIt
 
 func readLandedCommits(r *store.Reader) (map[string]struct{ landingID, sha string }, error) {
 	out := map[string]struct{ landingID, sha string }{}
-	rows, err := r.Query(`SELECT item_id, landing_id, trunk_after FROM landings WHERE result = 'landed' ORDER BY event_seq DESC, landing_id DESC`)
+	hasKind, err := landingsHaveKind(r)
+	if err != nil {
+		return nil, err
+	}
+	// Part completion counts final landings only: an early landing is a cut of a design, not the part's delivery.
+	rows, err := r.Query(`SELECT item_id, landing_id, trunk_after FROM landings WHERE result = 'landed' AND ` + landingKindExpr(hasKind, "") + ` = 'final' ORDER BY event_seq DESC, landing_id DESC`)
 	if isMissingTable(err) {
 		return out, nil
 	}

@@ -1804,6 +1804,12 @@ type itemData struct {
 	// true while its session is suspended on an unanswered one.
 	LandingCalls []landingCallView `json:"landing_calls"`
 	ParkedOnCall bool              `json:"parked_on_call"`
+	// EarlyLandings are the item's early landings (cuts of its design documents that reached the
+	// trunk ahead of its final landing) and EarlyCutRepairs the cut repairs waiting on a running writer.
+	EarlyLandings   []earlyLandingView   `json:"early_landings"`
+	EarlyCutRepairs []earlyCutRepairView `json:"early_cut_repairs"`
+	// FinalLanding is the item's latest final landing, read from the landings table.
+	FinalLanding *earlyLandingView `json:"final_landing"`
 	// ItemFault is the item's active fault with its clearing fact; absent when none is active.
 	ItemFault            *itemFaultView            `json:"item_fault,omitempty"`
 	StateMoves           []stateMoveView           `json:"state_moves"`
@@ -2125,6 +2131,12 @@ func (s *server) itemPayload(r *store.Reader, req *http.Request) (any, *apiFailu
 	}
 	out.LandingCalls = callsForItem(itemCalls, id)
 	out.ParkedOnCall = parkedOnCall(out.LandingCalls)
+	if out.EarlyLandings, out.EarlyCutRepairs, err = readItemEarly(r, s.root, id); err != nil {
+		return nil, unreadable(err)
+	}
+	if out.FinalLanding, err = readFinalLanding(r, id); err != nil {
+		return nil, unreadable(err)
+	}
 	out.ItemFault, err = readItemFaultView(r, id)
 	if err != nil {
 		return nil, unreadable(err)

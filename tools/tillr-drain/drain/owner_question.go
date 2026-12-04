@@ -425,7 +425,7 @@ func (l *Loop) recordOwnerQuestionEmptyCut(ctx context.Context, d Decision, requ
 
 func (l *Loop) handleEarlyCutConflict(ctx context.Context, d Decision, request run.Request, lane, target, branchHead, trunkTip string, conflictPaths []string) laneOutcome {
 	if d.BlockConflict != nil && d.BlockConflict.QuestionRef == "" && l.itemHasRunningWriter(ctx, d.ItemID) {
-		l.actors.QueueEarlyCutRepair(bgactors.EarlyCutRepair{
+		l.queueEarlyCutRepair(ctx, bgactors.EarlyCutRepair{
 			Kind:          bgactors.EarlyCutRepairConflict,
 			ItemID:        d.ItemID,
 			LaneID:        lane,
@@ -513,7 +513,7 @@ func (l *Loop) handleEarlyCutGateRefusal(ctx context.Context, candidate Candidat
 		})
 	}
 	if candidate.BlockConflict.QuestionRef == "" && l.itemHasRunningWriter(ctx, candidate.ItemID) {
-		l.actors.QueueEarlyCutRepair(bgactors.EarlyCutRepair{
+		l.queueEarlyCutRepair(ctx, bgactors.EarlyCutRepair{
 			Kind:       bgactors.EarlyCutRepairGateRefusal,
 			ItemID:     candidate.ItemID,
 			LaneID:     candidate.LaneID,
@@ -868,7 +868,7 @@ func (l *Loop) handleEarlyCutRevert(ctx context.Context, of landingOf, landing, 
 		Detail:       detail,
 	}
 	if l.itemHasRunningWriter(ctx, of.itemID) {
-		l.actors.QueueEarlyCutRepair(repair)
+		l.queueEarlyCutRepair(ctx, repair)
 		return nil
 	}
 	return l.applyEarlyCutRevertRepair(ctx, repair)
@@ -910,6 +910,50 @@ func (l *Loop) applyEarlyCutRevertRepair(ctx context.Context, repair bgactors.Ea
 	return l.saveBlockConflict(ctx, c)
 }
 
+// earlyCutRepairQueuedPayload is the event payload tillr-view reads to show a cut repair waiting
+// on a running writer.
+type earlyCutRepairQueuedPayload struct {
+	Kind          string   `json:"kind"`
+	ItemID        string   `json:"item_id"`
+	LaneID        string   `json:"lane_id,omitempty"`
+	RunID         string   `json:"run_id,omitempty"`
+	ConflictID    string   `json:"conflict_id,omitempty"`
+	BranchHead    string   `json:"branch_head,omitempty"`
+	TrunkTip      string   `json:"trunk_tip,omitempty"`
+	Detail        string   `json:"detail,omitempty"`
+	ConflictPaths []string `json:"conflict_paths,omitempty"`
+	PulledPaths   []string `json:"pulled_paths,omitempty"`
+	RevertCommit  string   `json:"revert_commit,omitempty"`
+	RevertedSHA   string   `json:"reverted_sha,omitempty"`
+}
+
+// queueEarlyCutRepair holds a repair until the item's writer ends and records that it waits.
+func (l *Loop) queueEarlyCutRepair(ctx context.Context, r bgactors.EarlyCutRepair) {
+	l.actors.QueueEarlyCutRepair(r)
+	if l.cfg.Store == "" {
+		return
+	}
+	err := appendJudgment(ctx, l.cfg.Store, earlyCutRepairQueuedKind, "item", r.ItemID, earlyCutRepairQueuedPayload{
+		Kind: string(r.Kind), ItemID: r.ItemID, LaneID: r.LaneID, RunID: r.RunID, ConflictID: r.ConflictID,
+		BranchHead: r.BranchHead, TrunkTip: r.TrunkTip, Detail: r.Detail, ConflictPaths: r.ConflictPaths,
+		PulledPaths: r.PulledPaths, RevertCommit: r.RevertCommit, RevertedSHA: r.RevertedSHA,
+	}, l.cfg.Now().UTC())
+	if err != nil {
+		l.reportf("loop: record queued early cut repair %s: %v\n", r.ItemID, err)
+	}
+}
+
+// clearEarlyCutRepairs records that the waiting repairs for itemID were drained.
+func (l *Loop) clearEarlyCutRepairs(ctx context.Context, itemID string, drained []bgactors.EarlyCutRepair) {
+	if len(drained) == 0 || l.cfg.Store == "" {
+		return
+	}
+	payload := map[string]any{"item_id": itemID, "repairs": len(drained)}
+	if err := appendJudgment(ctx, l.cfg.Store, earlyCutRepairClearedKind, "item", itemID, payload, l.cfg.Now().UTC()); err != nil {
+		l.reportf("loop: record cleared early cut repairs %s: %v\n", itemID, err)
+	}
+}
+
 func (l *Loop) flushPendingEarlyCutRepairs(ctx context.Context) {
 	for _, itemID := range l.actors.ItemsWithEarlyCutRepairs() {
 		if l.itemHasRunningWriter(ctx, itemID) {
@@ -917,10 +961,11 @@ func (l *Loop) flushPendingEarlyCutRepairs(ctx context.Context) {
 		}
 		_, ended, err := l.terminalItemState(ctx, itemID)
 		if err == nil && ended {
-			l.actors.DrainEarlyCutRepairs(itemID)
+			l.clearEarlyCutRepairs(ctx, itemID, l.actors.DrainEarlyCutRepairs(itemID))
 			continue
 		}
 		repairs := l.actors.DrainEarlyCutRepairs(itemID)
+		l.clearEarlyCutRepairs(ctx, itemID, repairs)
 		for _, r := range repairs {
 			switch r.Kind {
 			case bgactors.EarlyCutRepairGateRefusal:

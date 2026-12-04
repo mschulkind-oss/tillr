@@ -513,7 +513,14 @@ func readRetryEvents(r *store.Reader, retryID, runID string, seenEventSeqs map[i
 }
 
 func readLandingSchedule(r *store.Reader, runID string, seenEventSeqs map[int64]bool) ([]scheduleEntry, error) {
-	rows, err := r.Query(`SELECT landing_id, item_id, COALESCE(verdict_id, ''), result, COALESCE(reason, ''), COALESCE(trunk_after, ''), COALESCE(event_seq, 0)
+	hasKind, err := landingsHaveKind(r)
+	if isMissingTable(err) || isMissingColumn(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rows, err := r.Query(`SELECT landing_id, item_id, COALESCE(verdict_id, ''), result, COALESCE(reason, ''), COALESCE(trunk_after, ''), COALESCE(event_seq, 0), `+landingKindExpr(hasKind, "")+`
  FROM landings WHERE run_id = ? ORDER BY event_seq, landing_id`, runID)
 	if isMissingTable(err) || isMissingColumn(err) {
 		return nil, nil
@@ -522,13 +529,13 @@ func readLandingSchedule(r *store.Reader, runID string, seenEventSeqs map[int64]
 		return nil, err
 	}
 	type landingRow struct {
-		id, itemID, verdictID, result, reason, trunkAfter string
-		eventSeq                                          int64
+		id, itemID, verdictID, result, reason, trunkAfter, kind string
+		eventSeq                                                int64
 	}
 	var lrows []landingRow
 	for rows.Next() {
 		var lr landingRow
-		if err := rows.Scan(&lr.id, &lr.itemID, &lr.verdictID, &lr.result, &lr.reason, &lr.trunkAfter, &lr.eventSeq); err != nil {
+		if err := rows.Scan(&lr.id, &lr.itemID, &lr.verdictID, &lr.result, &lr.reason, &lr.trunkAfter, &lr.eventSeq, &lr.kind); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -562,10 +569,13 @@ func readLandingSchedule(r *store.Reader, runID string, seenEventSeqs map[int64]
 			seqPtr = &s
 		}
 		parts := []string{"landing " + lr.id, "result: " + lr.result}
+		if lr.kind == landingKindEarly {
+			parts = append(parts, "early landing")
+		}
 		if lr.reason != "" {
 			parts = append(parts, "reason: "+lr.reason)
 		}
-		links := map[string]string{"landing_id": lr.id}
+		links := map[string]string{"landing_id": lr.id, "landing_kind": lr.kind}
 		if lr.itemID != "" {
 			links["item_id"] = lr.itemID
 		}

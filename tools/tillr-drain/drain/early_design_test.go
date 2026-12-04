@@ -404,6 +404,9 @@ func TestEarlyDesignRepairWaitsForRunningWriterAndRevertRestoresD1(t *testing.T)
 	if items := l.actors.ItemsWithEarlyCutRepairs(); len(items) != 1 || items[0] != "item-a" {
 		t.Fatalf("pending repairs = %v, want [item-a]", items)
 	}
+	if got := earlyCutRepairEventCount(t, l, earlyCutRepairQueuedKind); got != 1 {
+		t.Fatalf("queued events = %d, want 1", got)
+	}
 	// Flushing while writer is still running must keep repair queued.
 	l.flushPendingEarlyCutRepairs(context.Background())
 	if items := l.actors.ItemsWithEarlyCutRepairs(); len(items) != 1 {
@@ -420,6 +423,9 @@ func TestEarlyDesignRepairWaitsForRunningWriterAndRevertRestoresD1(t *testing.T)
 		t.Fatalf("pending repairs after writer ended = %v, want empty", items)
 	}
 
+	if got := earlyCutRepairEventCount(t, l, earlyCutRepairClearedKind); got != 1 {
+		t.Fatalf("cleared events = %d, want 1", got)
+	}
 	// Document in wt must be restored from D_1 and conflict raised for design.
 	gotDoc, err := os.ReadFile(filepath.Join(wt, "docs/design/item-a.md"))
 	if err != nil {
@@ -432,6 +438,22 @@ func TestEarlyDesignRepairWaitsForRunningWriterAndRevertRestoresD1(t *testing.T)
 	if !ok || c.Status != "raised" || c.WaitingOn != "design" || !strings.Contains(c.Text, "RestoreRevertedDocuments") {
 		t.Fatalf("conflict after revert repair = %+v (ok=%v)", c, ok)
 	}
+}
+
+func earlyCutRepairEventCount(t *testing.T, l *Loop, kind string) int {
+	t.Helper()
+	s, err := store.OpenRead(context.Background(), l.cfg.Store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	n := 0
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = ? AND object_type = 'item' AND object_id = 'item-a'`, kind).Scan(&n)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 func TestItemFinalLandingFiltersIgnoreEarlyLandings(t *testing.T) {

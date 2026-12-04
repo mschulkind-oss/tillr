@@ -32,6 +32,8 @@ drain.design-quota-refused
 drain.design-unanswered
 drain.designer-compacted
 drain.dispatch-declined
+drain.early-cut-repair-cleared
+drain.early-cut-repair-queued
 drain.ended-work-disposed
 drain.ended-work-pruned
 drain.ended-work-saved

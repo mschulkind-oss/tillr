@@ -217,6 +217,15 @@ func statusFaceFormat(args []string, asText *bool) (record.Envelope, int) {
 			for kind, n := range counts {
 				payload.HandActions[strconv.Itoa(int(kind))] = n
 			}
+			if subject != nil {
+				payload.EarlyLandings, payload.EarlyCutRepairs, err = readItemEarly(r, *root, subject.ID)
+				if err != nil {
+					return err
+				}
+				if payload.FinalLanding, err = readFinalLanding(r, subject.ID); err != nil {
+					return err
+				}
+			}
 			payload.Alarms, err = readAlarms(r, *root, *policy, now)
 			if err == nil && subject == nil {
 				payload.DisabledTests = readDisabledTests(context.Background(), r, *root, now)

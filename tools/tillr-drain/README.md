@@ -534,6 +534,27 @@ row. Non-committing `answer` objections and mechanical gate failures settle befo
 runs; a `"contradiction"` verdict withholds landing and returns to `answer`'s warm session
 under `answer-contradiction` (routing to `owner` on an identical repeat).
 
+### Early cuts of design documents
+
+When a `conflict-design` run (single-turn or `conflict-answer@v1`) or a non-terminal `design`
+stage on a build item ends `answered` having changed the item's `document_paths`, the loop
+queues an early landing: a cut of those whole documents that lands on the trunk ahead of the
+item ([the design](../../docs/design/tillr-early-design-landing.md)). The objector's session
+resumes on the designer's head at once and never waits for the cut's gate or landing. An answer
+that changed no document, and a design item's own deliverable, queue no cut. At most one cut per
+item gates and lands at a time; a second reads the latest pinned design head and ends `empty`
+when nothing new remains, and an unstarted cut is cancelled when the item's final candidate is
+submitted. The landing row carries `kind = 'early'`; every item-final query (required checks,
+test-fix holds, landed cost, ended-lane state) reads `COALESCE(kind, 'final') = 'final'`, so an
+early landing never counts as the item landing.
+
+A cut that is gate-refused, conflicts, or is reverted by the proof is repaired only once the
+item's running writer ends. While it waits, the loop records `drain.early-cut-repair-queued`
+(object type `item`, carrying the repair's kind, run, paths and detail) and, when the repair is
+applied or dropped on a terminal item, `drain.early-cut-repair-cleared`. A reverted early landing
+does not return the item as landed: the resumed designer is told to restore the pulled documents
+from the designer's head.
+
 ### Filing a design-seat split
 
 `tillr drain split --item <parent-id>` reads the design seat's statement on standard input.

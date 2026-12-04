@@ -41,15 +41,21 @@ type landingRow struct {
 	ParentID          string   `json:"parent_id,omitempty"`
 	ParentTitle       string   `json:"parent_title,omitempty"`
 	PartLabel         string   `json:"part_label,omitempty"`
+	// LandingKind is "final" or "early" for a recorded landing; Kind stays the stream entry type.
+	LandingKind string `json:"landing_kind,omitempty"`
 }
 
 // readLandingHistory reads the ledger, not the retired candidate queue. Events
 // provide both clocks and repair relationships; sequence order stays authoritative
 // even when a producer's wall clock went backward.
 func readLandingHistory(r *store.Reader) ([]landingRow, error) {
+	hasKind, err := landingsHaveKind(r)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := r.Query(`SELECT landing_id, item_id, run_id, verdict_id, result, reason,
  base_sha, head_sha, trunk_before, trunk_after, gated_tree, landed_tree,
- conflict_paths, gate_skipped_reason, event_seq FROM landings ORDER BY event_seq, landing_id`)
+ conflict_paths, gate_skipped_reason, event_seq, ` + landingKindExpr(hasKind, "") + ` FROM landings ORDER BY event_seq, landing_id`)
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +65,7 @@ func readLandingHistory(r *store.Reader) ([]landingRow, error) {
 		var paths string
 		if err := rows.Scan(&l.LandingID, &l.ItemID, &l.RunID, &l.VerdictID, &l.Result, &l.Reason,
 			&l.BaseSHA, &l.HeadSHA, &l.TrunkBefore, &l.TrunkAfter, &l.GatedTree, &l.LandedTree,
-			&paths, &l.GateSkippedReason, &l.EventSeq); err != nil {
+			&paths, &l.GateSkippedReason, &l.EventSeq, &l.LandingKind); err != nil {
 			rows.Close()
 			return nil, err
 		}

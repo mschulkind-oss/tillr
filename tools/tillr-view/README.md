@@ -153,6 +153,25 @@ timeline. See
 [the drain's verify-return rule](../tillr-drain/README.md#a-refused-run-goes-back-to-its-worker)
 for when a refusal returns to `work` versus `plan`.
 
+## Early landings on the item page
+
+Landing records carry `landing_kind` (`final`, or `early` for a cut of an item's design
+documents that landed ahead of the item). `COALESCE(kind, 'final')` is read everywhere the view
+reads `landings`, with a `pragma_table_info('landings')` check so a store from before the
+column, or a minimal test fixture, reads every row as `final`. `kind` in `/api/v1/landings`
+stays the stream entry type (`landing`, `acquittal`, `gap`); `landing_kind` is the landing's
+own. The run schedule marks an early landing in its summary and links `landing_kind`. Split
+part completion counts `final` landings only, so an early cut never completes a part.
+
+`GET /api/v1/items/{id}` and the subject report of `tillr-view status --item` add
+`early_landings`, `early_cut_repairs` and `final_landing` (the item's latest `final` row in
+`landings`; `--text` prints all three, early landings first). Each early landing lists its `trunk_after` and its cut
+paths, which are the files git reports changed between the landing's `trunk_before` and
+`trunk_after` (`cut_paths_state` is `unknown`, with no paths, when git cannot answer). A cut
+repair waiting on a running writer is a `drain.early-cut-repair-queued` event for the item with
+no later `drain.early-cut-repair-cleared`. The Item page's `Landings` section shows waiting
+repairs and the early landings above the item's final landing.
+
 ## In-place edit history on the item page
 
 `GET /api/v1/items/{id}` exposes `edit_revision` (`omitempty`) and `edit_history`
