@@ -161,6 +161,9 @@ func EdgeSatisfied(d definition.Definition, kind, state string, hasFinding ...bo
 	if state == "" {
 		return false
 	}
+	if kind == "replaces" {
+		return true
+	}
 	if kind == item.EdgeKindAfter {
 		return FinishedState(d, state)
 	}

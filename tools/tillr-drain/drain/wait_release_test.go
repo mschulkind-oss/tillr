@@ -146,3 +146,126 @@ func TestRetryNamesWorkingStateCommandForLandedWait(t *testing.T) {
 		t.Fatalf("an old release authorized a newer run: %+v", d)
 	}
 }
+
+func TestReplacesLinkFollowsClosedAndRefiledBlockerInPlanAndWhy(t *testing.T) {
+	f, l := passFixture(t, "old-blocker", "new-blocker", "waiter")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`
+			UPDATE items SET state='closed' WHERE item_id='old-blocker';
+			INSERT INTO item_edges(item_id, blocked_by, kind) VALUES
+				('waiter', 'old-blocker', 'blocked_by'),
+				('new-blocker', 'old-blocker', 'replaces');
+			INSERT INTO lanes(lane_id, state) VALUES ('lane-1', 'idle');
+		`)
+		return err
+	})
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+
+	// While new-blocker is in-queue, new-blocker is dispatchable (not blocked by old-blocker)
+	// and waiter is held on new-blocker (not on operator for a closed blocker).
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		envs, err := Plan(r, Pass{}, l.cfg.Policy, nil)
+		if err != nil {
+			return err
+		}
+		decisions := map[string]Decision{}
+		for _, env := range envs {
+			var d Decision
+			if err := json.Unmarshal(env.Payload, &d); err != nil {
+				return err
+			}
+			decisions[d.ItemID] = d
+		}
+		if got := decisions["new-blocker"]; got.Action != ActionDispatch {
+			t.Fatalf("new-blocker planned %+v, want dispatch (replaces link must not block replacement)", got)
+		}
+		if got := decisions["waiter"]; got.Action != ActionHold || got.Reason != ReasonBlocked {
+			t.Fatalf("waiter planned %+v, want hold (%s)", got, ReasonBlocked)
+		}
+		answer, err := Why(r, Pass{}, l.cfg.Policy, nil)
+		if err != nil {
+			return err
+		}
+		for _, row := range answer.Rows {
+			if row.ItemID == "waiter" {
+				if row.Class == "needs you" || strings.Contains(row.Why, "closed without landing") || strings.Contains(row.Mover, "operator") {
+					t.Fatalf("waiter row should follow new-blocker rather than holding on operator: %+v", row)
+				}
+				if len(row.WaitingOn) != 1 || row.WaitingOn[0] != "new-blocker" {
+					t.Fatalf("waiter WaitingOn = %v, want [new-blocker]", row.WaitingOn)
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Once new-blocker lands, waiter becomes dispatchable automatically.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='new-blocker'`)
+		return err
+	})
+	if d := decisionFor(t, l, "waiter").decision; d.Action != ActionDispatch {
+		t.Fatalf("waiter after replacement landed = %+v, want dispatch", d)
+	}
+}
+
+func TestReplacesLinkReleasesNamedItemWaitWhenReplacementLands(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "old-blocker", "mid-blocker", "new-blocker")
+	l.cfg.Policy.Seats = map[string]string{"build": "fixture"}
+	l.cfg.Policy.SeatLists = map[string][]string{"build": {"fixture"}}
+	id := fileFixtureRequestWith(t, f, "Wait for refiled blocker\n", "build", item.SingleWorkerWorkflow, requestFence, false)
+	at := l.cfg.Now()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`
+			UPDATE items SET state='closed' WHERE item_id='old-blocker';
+			UPDATE items SET state='closed' WHERE item_id='mid-blocker';
+			INSERT INTO item_edges(item_id, blocked_by, kind) VALUES
+				('mid-blocker', 'old-blocker', 'replaces'),
+				('new-blocker', 'mid-blocker', 'replaces');
+		`); err != nil {
+			return err
+		}
+		_, err := item.SetState(ctx, tx, id, StateBlocked, at, item.WaitingOn{Waiter: "item:old-blocker", Reason: "needs fix"})
+		return err
+	})
+
+	if err := l.runTrunkProofStep(ctx, &LoopResult{}, false); err != nil {
+		t.Fatal(err)
+	}
+	if d := decisionFor(t, l, id).decision; d.Action != ActionHold || d.Reason != ReasonBlocked {
+		t.Fatalf("waiter did not stay blocked while replacement is open: %+v", d)
+	}
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		answer, err := Why(r, Pass{}, l.cfg.Policy, nil)
+		if err != nil {
+			return err
+		}
+		for _, row := range answer.Rows {
+			if row.ItemID == id {
+				if row.Class == "needs you" || strings.Contains(row.Why, "closed without landing") {
+					t.Fatalf("waiter row should follow new-blocker rather than closed old-blocker: %+v", row)
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='new-blocker'`)
+		return err
+	})
+	if err := l.runTrunkProofStep(ctx, &LoopResult{}, false); err != nil {
+		t.Fatal(err)
+	}
+	if d := decisionFor(t, l, id).decision; d.Action != ActionDispatch || d.BlockConflict != nil {
+		t.Fatalf("waiter was not released after replacement landed: %+v", d)
+	}
+}

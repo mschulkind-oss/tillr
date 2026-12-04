@@ -664,12 +664,35 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			}
 		}
 	}
-	if len(edgeTargets) > 0 {
+	var replaces map[string]string
+	if err := readTx(func(r *store.Reader) error {
+		if len(edgeTargets) > 0 {
+			if err := readMissingItemStatesAndFindings(r, states, itemFindings, edgeTargets); err != nil {
+				return err
+			}
+		}
+		var rErr error
+		replaces, rErr = readReplacesMap(r)
+		return rErr
+	}); err != nil {
+		return nil, err
+	}
+	edges = resolveReplacedEdges(def, states, itemFindings, replaces, edges)
+	var replacedTargets []string
+	for _, blockers := range edges {
+		for _, edge := range blockers {
+			if _, ok := states[edge.Target]; !ok {
+				replacedTargets = append(replacedTargets, edge.Target)
+			}
+		}
+	}
+	if len(replacedTargets) > 0 {
 		if err := readTx(func(r *store.Reader) error {
-			return readMissingItemStatesAndFindings(r, states, itemFindings, edgeTargets)
+			return readMissingItemStatesAndFindings(r, states, itemFindings, replacedTargets)
 		}); err != nil {
 			return nil, err
 		}
+		edges = resolveReplacedEdges(def, states, itemFindings, replaces, edges)
 	}
 	plannedEdges := make(map[string][]itemEdge)
 	for id, blockers := range edges {
@@ -5663,9 +5686,96 @@ func unmappedSeatHold(policy *Policy, it itemRow, attempt int) (Decision, bool) 
 	return d, true
 }
 
+const edgeKindReplaces = "replaces"
+
 type itemEdge struct {
 	Target string
 	Kind   string
+}
+
+func buildReplacesMap(edges map[string][]itemEdge) map[string]string {
+	replaces := map[string]string{}
+	for itemID, itemEdges := range edges {
+		for _, e := range itemEdges {
+			if e.Kind == edgeKindReplaces && e.Target != "" {
+				if existing, ok := replaces[e.Target]; !ok || itemID > existing {
+					replaces[e.Target] = itemID
+				}
+			}
+		}
+	}
+	return replaces
+}
+
+func readReplacesMap(r *store.Reader) (map[string]string, error) {
+	hasEdges, err := tableExists(r, "item_edges")
+	if err != nil || !hasEdges {
+		return nil, err
+	}
+	var hasKind bool
+	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('item_edges') WHERE name = 'kind')`).Scan(&hasKind); err != nil {
+		return nil, readFailure(err)
+	}
+	if !hasKind {
+		return nil, nil
+	}
+	rows, err := r.Query(`SELECT item_id, blocked_by FROM item_edges WHERE kind = ? ORDER BY item_id ASC`, edgeKindReplaces)
+	if err != nil {
+		return nil, readFailure(err)
+	}
+	defer rows.Close()
+	replaces := map[string]string{}
+	for rows.Next() {
+		var itemID, target string
+		if err := rows.Scan(&itemID, &target); err != nil {
+			return nil, readFailure(err)
+		}
+		if target != "" {
+			replaces[target] = itemID
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, readFailure(err)
+	}
+	return replaces, nil
+}
+
+func resolveReplacedTarget(def definition.Definition, states map[string]string, findings map[string]bool, replaces map[string]string, target string) string {
+	if len(replaces) == 0 {
+		return target
+	}
+	cur := target
+	visited := map[string]bool{cur: true}
+	for {
+		state, found := states[cur]
+		if !found || !closedState(def, state) || edgeSatisfied(def, item.EdgeKindBlockedBy, state, findings[cur]) {
+			return cur
+		}
+		next, ok := replaces[cur]
+		if !ok || next == "" || visited[next] {
+			return cur
+		}
+		visited[next] = true
+		cur = next
+	}
+}
+
+func resolveReplacedEdges(def definition.Definition, states map[string]string, findings map[string]bool, replaces map[string]string, edges map[string][]itemEdge) map[string][]itemEdge {
+	if len(replaces) == 0 {
+		return edges
+	}
+	out := make(map[string][]itemEdge, len(edges))
+	for id, blockers := range edges {
+		resolved := make([]itemEdge, len(blockers))
+		for i, e := range blockers {
+			if e.Kind != edgeKindReplaces {
+				e.Target = resolveReplacedTarget(def, states, findings, replaces, e.Target)
+			}
+			resolved[i] = e
+		}
+		out[id] = resolved
+	}
+	return out
 }
 
 // readEdges answers every scheduling edge in the store, keyed by the dependent item.

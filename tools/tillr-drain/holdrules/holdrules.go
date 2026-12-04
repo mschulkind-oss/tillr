@@ -10,12 +10,49 @@
 // its row to Rules here. TestEveryReasonConstantHasAHoldRule fails until you do.
 package holdrules
 
-import "strings"
+import (
+	"sort"
+	"strings"
+)
 
 // Rule is how one reason is displayed: Class is one of "alarm", "needs you",
 // "parked", "waits on work", "needs a cause", "ready", "moving" or "waits on the loop";
 // Where is the stage; Mover is what clears it.
 type Rule struct{ Class, Where, Mover string }
+
+// IsOperatorMover reports whether a hold rule's mover names the operator.
+func IsOperatorMover(mover string) bool {
+	m := strings.ToLower(strings.TrimSpace(mover))
+	for _, p := range []string{"the operator", "operator"} {
+		if rest, ok := strings.CutPrefix(m, p); ok && (rest == "" || !isWordByte(rest[0])) {
+			return true
+		}
+	}
+	return false
+}
+
+func isWordByte(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '-'
+}
+
+// ReservedDecisions names, for each reason whose mover is the operator, the decision
+// the rulebook reserves to the operator (D-UD7). A reason moved by the operator with
+// no entry here fails the table tests; a reason moved by anyone else needs none.
+var ReservedDecisions = map[string]string{}
+
+// ReservedDecisionProblems lists every operator-moved row of rules that declares no
+// reserved decision in reserved. Both the table test here and the drain package's
+// reason test read the same check.
+func ReservedDecisionProblems(rules map[string]Rule, reserved map[string]string) []string {
+	var problems []string
+	for reason, rule := range rules {
+		if IsOperatorMover(rule.Mover) && strings.TrimSpace(reserved[reason]) == "" {
+			problems = append(problems, reason+": mover "+rule.Mover+" is the operator but no decision is reserved (D-UD7)")
+		}
+	}
+	sort.Strings(problems)
+	return problems
+}
 
 // Classes lists the valid Rule.Class spellings.
 var Classes = []string{"alarm", "needs you", "parked", "waits on work", "needs a cause", "ready", "moving", "waits on the loop"}

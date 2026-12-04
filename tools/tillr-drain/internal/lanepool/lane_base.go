@@ -308,6 +308,9 @@ func HasLandedBlocker(states map[string]string, edges map[string][]ItemEdge) boo
 			continue
 		}
 		for _, edge := range blockers {
+			if edge.Kind == "replaces" {
+				continue
+			}
 			if states[edge.Target] == drainmodel.StateLanded {
 				return true
 			}
@@ -332,6 +335,9 @@ func ReadLandedBlockerCommits(r *store.Reader, states map[string]string, edges m
 			continue
 		}
 		for _, edge := range blockers {
+			if edge.Kind == "replaces" {
+				continue
+			}
 			blocker := edge.Target
 			if states[blocker] != drainmodel.StateLanded {
 				continue
@@ -374,6 +380,9 @@ func UnprovedBlockersFromCommits(ctx context.Context, root, green, tip string, s
 			continue
 		}
 		for _, edge := range blockers {
+			if edge.Kind == "replaces" {
+				continue
+			}
 			blocker := edge.Target
 			if states[blocker] != drainmodel.StateLanded || seenBlocker[blocker] {
 				continue
@@ -429,6 +438,9 @@ func UnprovedBlockersFromCommits(ctx context.Context, root, green, tip string, s
 			continue
 		}
 		for _, edge := range blockers {
+			if edge.Kind == "replaces" {
+				continue
+			}
 			blocker := edge.Target
 			if states[blocker] != drainmodel.StateLanded {
 				continue

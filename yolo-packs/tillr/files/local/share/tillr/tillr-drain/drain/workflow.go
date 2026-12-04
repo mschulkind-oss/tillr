@@ -473,23 +473,54 @@ func itemDependencyBlocked(r *store.Reader, itemID string) (bool, error) {
 	if hasFindingCol {
 		findingCol = "COALESCE(i.finding, '') != ''"
 	}
-	query := `SELECT COALESCE(i.state, ''), COALESCE(NULLIF(e.kind, ''), '` + item.EdgeKindBlockedBy + `'), ` + findingCol + ` FROM item_edges e LEFT JOIN items i ON i.item_id = e.blocked_by WHERE e.item_id = ?`
+	query := `SELECT e.blocked_by, COALESCE(i.state, ''), COALESCE(NULLIF(e.kind, ''), '` + item.EdgeKindBlockedBy + `'), ` + findingCol + ` FROM item_edges e LEFT JOIN items i ON i.item_id = e.blocked_by WHERE e.item_id = ?`
 	rows, err := r.Query(query, itemID)
 	if err != nil {
 		return false, err
 	}
 	defer rows.Close()
+	type depRow struct {
+		target, state, kind string
+		hasFinding          bool
+	}
+	var deps []depRow
 	for rows.Next() {
-		var state, kind string
-		var hasFinding bool
-		if err := rows.Scan(&state, &kind, &hasFinding); err != nil {
+		var dep depRow
+		if err := rows.Scan(&dep.target, &dep.state, &dep.kind, &dep.hasFinding); err != nil {
 			return false, err
 		}
-		if state == "" || !edgeSatisfied(declared.Parsed, kind, state, hasFinding) {
+		deps = append(deps, dep)
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	for _, dep := range deps {
+		if dep.state == "" {
 			return true, nil
 		}
+		if edgeSatisfied(declared.Parsed, dep.kind, dep.state, dep.hasFinding) {
+			continue
+		}
+		if closedState(declared.Parsed, dep.state) {
+			rep, rerr := resolveBlockerReplacement(r, declared.Parsed, dep.target)
+			if rerr != nil {
+				return false, rerr
+			}
+			if rep != dep.target {
+				var repState string
+				var repFinding bool
+				repQuery := `SELECT state, 0 FROM items WHERE item_id = ?`
+				if hasFindingCol {
+					repQuery = `SELECT state, COALESCE(finding, '') != '' FROM items WHERE item_id = ?`
+				}
+				if err := r.QueryRow(repQuery, rep).Scan(&repState, &repFinding); err == nil && edgeSatisfied(declared.Parsed, dep.kind, repState, repFinding) {
+					continue
+				}
+			}
+		}
+		return true, nil
 	}
-	return false, rows.Err()
+	return false, nil
 }
 
 const (

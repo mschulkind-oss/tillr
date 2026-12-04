@@ -125,3 +125,25 @@ func TestProseOnlyDrainMoverIsRefused(t *testing.T) {
 		}
 	}
 }
+
+func TestOperatorMovedRulesDeclareReservedDecision(t *testing.T) {
+	if problems := ReservedDecisionProblems(Rules, ReservedDecisions); len(problems) > 0 {
+		t.Fatalf("operator-moved hold rules missing reserved decisions:\n%s", strings.Join(problems, "\n"))
+	}
+	// Negative controls: each operator spelling fails without a declaration, and passes with one.
+	for _, mover := range []string{"operator; do something", "the operator: inspect and retry", "Operator"} {
+		bad := map[string]Rule{"dummy-operator-hold": {"needs you", "queue", mover}}
+		if got := ReservedDecisionProblems(bad, nil); len(got) != 1 {
+			t.Fatalf("mover %q without a reserved decision produced %d problems, want 1: %v", mover, len(got), got)
+		}
+		if got := ReservedDecisionProblems(bad, map[string]string{"dummy-operator-hold": "retry"}); len(got) != 0 {
+			t.Fatalf("mover %q with a reserved decision produced %v, want none", mover, got)
+		}
+	}
+	for _, mover := range []string{"the owner", "operators-not", "drain; operator later"} {
+		ok := map[string]Rule{"dummy": {"needs you", "queue", mover}}
+		if got := ReservedDecisionProblems(ok, nil); len(got) != 0 {
+			t.Fatalf("mover %q is not the operator but produced %v", mover, got)
+		}
+	}
+}

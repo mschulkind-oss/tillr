@@ -367,6 +367,24 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 	if err := readMissingItemStatesAndFindings(r, states, findings, extraStateIDs); err != nil {
 		return answer, err
 	}
+	replaces, err := readReplacesMap(r)
+	if err != nil {
+		return answer, err
+	}
+	if len(replaces) > 0 {
+		var repIDs []string
+		for _, repID := range replaces {
+			if _, ok := states[repID]; !ok {
+				repIDs = append(repIDs, repID)
+			}
+		}
+		if len(repIDs) > 0 {
+			if err := readMissingItemStatesAndFindings(r, states, findings, repIDs); err != nil {
+				return answer, err
+			}
+		}
+		edges = resolveReplacedEdges(def, states, findings, replaces, edges)
+	}
 	titles := map[string]string{}
 	if len(splits) > 0 {
 		titleIDs := make([]string, 0, len(splits)+len(openItemIDs))
@@ -1199,35 +1217,40 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 				}
 				if waiting.Waiter == "owner" {
 					row.Class = "needs you"
-				} else if depID, ok := strings.CutPrefix(waiting.Waiter, "item:"); ok && closedState(def, states[depID]) {
-					row.Class = "needs you"
-					row.Why = depID + " closed without landing"
-					if strings.TrimSpace(waiting.Reason) != "" {
-						row.Why += ": " + waiting.Reason
-					}
-					row.Mover = "remove the dependency or reopen the closed item (" + depID + ")"
-					if testFixHeldWait(*waiting) {
+				} else if depID, ok := strings.CutPrefix(waiting.Waiter, "item:"); ok {
+					depID = resolveReplacedTarget(def, states, findings, replaces, depID)
+					if closedState(def, states[depID]) {
+						row.Class = "needs you"
+						row.Why = depID + " closed without landing"
+						if strings.TrimSpace(waiting.Reason) != "" {
+							row.Why += ": " + waiting.Reason
+						}
+						row.Mover = "remove the dependency or reopen the closed item (" + depID + ")"
+						if testFixHeldWait(*waiting) {
+							cmd, cmdErr := testFixClosedRetryCommand(r, it.ItemID, work)
+							if cmdErr != nil {
+								row.Why += "; lookup error: " + cmdErr.Error()
+							} else if cmd != "" {
+								row.Mover = cmd
+							}
+						}
+					} else if testFixHeldWait(*waiting) && finishedState(def, states[depID]) && states[depID] != StateLanded {
+						row.Class = "needs you"
+						row.Why = depID + " finished without landing (" + states[depID] + ")"
+						if strings.TrimSpace(waiting.Reason) != "" {
+							row.Why += ": " + waiting.Reason
+						}
 						cmd, cmdErr := testFixClosedRetryCommand(r, it.ItemID, work)
 						if cmdErr != nil {
 							row.Why += "; lookup error: " + cmdErr.Error()
+							row.Mover = "remove the dependency or reopen the closed item (" + depID + "); lookup error: " + cmdErr.Error()
 						} else if cmd != "" {
 							row.Mover = cmd
+						} else {
+							row.Mover = "remove the dependency or reopen the closed item (" + depID + ")"
 						}
-					}
-				} else if depID, ok := strings.CutPrefix(waiting.Waiter, "item:"); ok && testFixHeldWait(*waiting) && finishedState(def, states[depID]) && states[depID] != StateLanded {
-					row.Class = "needs you"
-					row.Why = depID + " finished without landing (" + states[depID] + ")"
-					if strings.TrimSpace(waiting.Reason) != "" {
-						row.Why += ": " + waiting.Reason
-					}
-					cmd, cmdErr := testFixClosedRetryCommand(r, it.ItemID, work)
-					if cmdErr != nil {
-						row.Why += "; lookup error: " + cmdErr.Error()
-						row.Mover = "remove the dependency or reopen the closed item (" + depID + "); lookup error: " + cmdErr.Error()
-					} else if cmd != "" {
-						row.Mover = cmd
-					} else {
-						row.Mover = "remove the dependency or reopen the closed item (" + depID + ")"
+					} else if len(closedBlockers) > 0 {
+						row.Why += "; " + strings.Join(closedBlockers, ", ") + " closed without landing"
 					}
 				} else if len(closedBlockers) > 0 {
 					row.Why += "; " + strings.Join(closedBlockers, ", ") + " closed without landing"
