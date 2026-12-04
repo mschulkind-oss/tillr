@@ -74,6 +74,7 @@
         "drain.design-unanswered",
         "drain.designer-compacted",
         "drain.dispatch-declined",
+        "drain.dispatch-stop",
         "drain.early-cut-repair-cleared",
         "drain.early-cut-repair-queued",
         "drain.ended-work-disposed",

@@ -912,6 +912,12 @@
     "mover": "the heavy runner; prove the trunk"
   },
   {
+    "reason": "unrelated-failure-stop",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "the defect item the stop names to land so dispatch resumes"
+  },
+  {
     "reason": "upstream-live-failed",
     "class": "waits on work",
     "where": "land",

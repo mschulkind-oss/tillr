@@ -648,6 +648,9 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 					row.Mover = "operator; " + deferredBy + ": " + strings.TrimPrefix(rule.mover, "operator; ")
 				}
 			}
+			if last.Reason == "unrelated-failure-stop" {
+				row.Why, row.Mover = waitingDispatchStopLine(r, deferredBy, row.Mover)
+			}
 			if last.Reason == "question-open" {
 				var excluded []string
 				for other, conflict := range conflicts {
@@ -2219,4 +2222,34 @@ func addWaitingCause(r *store.Reader, row *waitingRow, last storeDispatch) error
 	}
 	row.Cause = &cause
 	return nil
+}
+
+// waitingDispatchStopLine is the one line for an item held by the dispatch stop: that
+// dispatch is stopped, the failure that stopped it, and the defect item that releases it.
+// It reads the drain.dispatch-stop record the loop wrote when it filed that item. The
+// wording matches Stop.Line in tillr-drain/internal/unrelatedstop.
+func waitingDispatchStopLine(r *store.Reader, defect, mover string) (string, string) {
+	var payload string
+	query := `SELECT payload FROM events WHERE kind = 'drain.dispatch-stop' AND object_id = ? ORDER BY seq DESC LIMIT 1`
+	args := []any{defect}
+	if defect == "" {
+		// The dispatch record carries no deferred_by column in every store: the newest
+		// stop record names the item that releases it.
+		query = `SELECT payload FROM events WHERE kind = 'drain.dispatch-stop' ORDER BY seq DESC LIMIT 1`
+		args = nil
+	}
+	line := "unrelated-failure-stop: dispatch stopped; defect item " + defect + " releases it"
+	if err := r.QueryRow(query, args...).Scan(&payload); err != nil {
+		return line, mover
+	}
+	var stop struct {
+		Stage      string   `json:"stage"`
+		Error      string   `json:"error"`
+		Items      []string `json:"items"`
+		DefectItem string   `json:"defect_item"`
+	}
+	if json.Unmarshal([]byte(payload), &stop) != nil || stop.Stage == "" || len(stop.Items) < 2 || stop.DefectItem == "" {
+		return line, mover
+	}
+	return fmt.Sprintf("dispatch stopped: %s failure %q holds %s and %s; defect item %s releases it", stop.Stage, stop.Error, stop.Items[0], stop.Items[1], stop.DefectItem), stop.DefectItem
 }

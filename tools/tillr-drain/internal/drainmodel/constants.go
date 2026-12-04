@@ -95,6 +95,7 @@ const (
 	ReasonTrunkBroken               = "trunk-broken"
 	ReasonFixerPackageBusy          = "fixer-package-busy"
 	ReasonOverBudgetThrottle        = "over-budget-throttle"
+	ReasonUnrelatedFailureStop      = "unrelated-failure-stop"
 	ReasonConflictFix               = "conflict-fix"
 	ReasonConflictExhausted         = "conflict-exhausted"
 	ReasonItemUnstagleable          = "item-unstagleable"

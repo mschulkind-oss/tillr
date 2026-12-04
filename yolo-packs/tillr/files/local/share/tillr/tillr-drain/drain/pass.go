@@ -3802,6 +3802,9 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 	if err := l.timePassPhase("clear_item_faults", func() error { return l.clearLandedItemFaults(ctx) }); err != nil {
 		return "", err
 	}
+	if err := l.timePassPhase("unrelated_failure_stop", func() error { return l.fileUnrelatedFailureStop(ctx) }); err != nil {
+		l.reportf("loop: unrelated-failure stop check failed: %v\n", err)
+	}
 	if err := l.timePassPhase("whale_bound_promote", func() error {
 		_, err := escalation.PromoteWhaleBound(ctx, l.cfg.Store, l.cfg.Now().UTC(), 0)
 		return err

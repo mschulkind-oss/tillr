@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"github.com/mschulkind-oss/tillr-drain/internal/dispatchorder"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdcause"
+	"github.com/mschulkind-oss/tillr-drain/internal/unrelatedstop"
 	"maps"
 	"os"
 	"path/filepath"
@@ -1489,6 +1490,13 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 		}
 	}
 	p.items = items
+	if err := p.withReader(func(r *store.Reader) error {
+		var err error
+		p.dispatchStop, err = unrelatedstop.Find(context.Background(), r)
+		return err
+	}); err != nil {
+		return nil, nil, readFailure(err)
+	}
 	p.seedLivePaths(items, works, faults, root)
 	p.seedActiveFixers(items, works, faults)
 	known, err := deliveryCatalog(root)
@@ -2274,6 +2282,9 @@ func plannerDocumentKey(root, doc string) string {
 }
 
 type planner struct {
+	// dispatchStop is the stop in force when two unrelated items are held by one failure
+	// (internal/unrelatedstop); nil when dispatch is open.
+	dispatchStop *unrelatedstop.Stop
 	// items is every item row of this tick, for reading one design's companion tasks.
 	items         []itemRow
 	classifyCheck func(checkresult.Observation) checkresult.Result
@@ -2757,6 +2768,11 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 		if slowID := p.overBudgetThrottle(item); slowID != "" {
 			decision.Action, decision.Reason = ActionHold, ReasonOverBudgetThrottle
 			decision.DeferredBy = slowID
+			break
+		}
+		if p.dispatchStop != nil && !IsGeneratedItem(item.ItemID) && holdEnabled(p.rules(), ReasonUnrelatedFailureStop) {
+			decision.Action, decision.Reason = ActionHold, ReasonUnrelatedFailureStop
+			decision.DeferredBy = p.dispatchStop.DefectItem
 			break
 		}
 		isCommand := item.Command != nil

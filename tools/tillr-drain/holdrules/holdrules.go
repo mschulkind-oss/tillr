@@ -150,6 +150,7 @@ var Rules = map[string]Rule{
 	"gate-replay":                  {"waits on the loop", "gate", "the loop's post-verdict trunk replay for the candidate to finish and record its refusal or inherited pass"},
 	"red-cap":                      {"waits on work", "land", "the heavy runner; prove trunk or file its fixer"},
 	"over-budget-throttle":         {"waits on work", "queue", "over-budget check speedup to land so ordinary dispatch resumes"},
+	"unrelated-failure-stop":       {"waits on work", "queue", "the defect item the stop names to land so dispatch resumes"},
 	"release-mode":                 {"waits on work", "queue", "release mode stabilization; wait for the heavy gate to turn green or disable release mode"},
 	"land-refused":                 {"needs you", "land", "inspect the refused landing and authorize a retry"},
 	"delivery-order":               {"waits on work", "land", "the worker lands the fork before offering the repository candidate"},

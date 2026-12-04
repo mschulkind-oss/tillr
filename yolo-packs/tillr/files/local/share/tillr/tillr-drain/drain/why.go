@@ -196,6 +196,9 @@ type WhyAnswer struct {
 	LanesSource     string                   `json:"lanes_source,omitempty"`
 	Worktrees       *worktreebudget.Snapshot `json:"worktrees,omitempty"`
 	ProcessPriority *ProcessPrioritySummary  `json:"process_priority,omitempty"`
+	// DispatchStopLine is the one line that says new dispatch is stopped by a failure that
+	// holds two unrelated items, why, and which defect item releases it; empty when open.
+	DispatchStopLine string `json:"dispatch_stop_line,omitempty"`
 	// Draining lists the lanes above the offered count that still hold work, each with the
 	// item it holds. The loop serves them until that work lands or is released.
 	Draining []DrainingLane `json:"draining,omitempty"`

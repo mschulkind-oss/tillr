@@ -18,6 +18,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/internal/unrelatedstop"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/docquestions"
@@ -151,6 +152,11 @@ func whyFace(args []string) int {
 		if err == nil {
 			answer.LanesSource = lanesSource
 			answer.ProcessPriority = livePriority
+			if stop, serr := unrelatedstop.Find(ctx, r); serr != nil {
+				err = serr
+			} else if stop != nil {
+				answer.DispatchStopLine = stop.Line()
+			}
 		}
 		if err == nil && !*asJSON && itemID == "" {
 			err = landedCosts(r, &costs)
@@ -278,6 +284,9 @@ func whyFace(args []string) int {
 		}
 		if line := formatWhyReleaseMode(answer.ReleaseMode); err == nil && line != "" {
 			_, err = fmt.Fprintln(os.Stdout, line)
+		}
+		if err == nil && answer.DispatchStopLine != "" {
+			_, err = fmt.Fprintln(os.Stdout, answer.DispatchStopLine)
 		}
 		if err == nil {
 			_, err = fmt.Fprintln(os.Stdout, answer.Summary.String())

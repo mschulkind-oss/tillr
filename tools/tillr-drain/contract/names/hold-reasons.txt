@@ -150,6 +150,7 @@ trunk-broken
 trunk-path-dirty
 trunk-rewritten
 trunk-unproved
+unrelated-failure-stop
 upstream-live-failed
 verify-triage
 waits on a desk

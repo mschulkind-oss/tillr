@@ -13,6 +13,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/invariants"
 	"github.com/mschulkind-oss/tillr-drain/internal/triage"
+	"github.com/mschulkind-oss/tillr-drain/internal/unrelatedstop"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
@@ -317,4 +318,33 @@ func (l *Loop) checkInvariants(ctx context.Context, when string) {
 	for _, c := range routed.Cleared {
 		l.reportf("loop: invariant %s cleared (%s)\n", c.Kind, c.Subject)
 	}
+}
+
+// fileUnrelatedFailureStop files the one defect item for a failure that holds two items
+// whose allowed paths share nothing, and says that dispatch is stopped. The planner holds
+// each new dispatch behind that item; landing it ends the stop on the next pass. A third
+// item held by the same failure joins the same item and files nothing.
+func (l *Loop) fileUnrelatedFailureStop(ctx context.Context) error {
+	if l.cfg.Store == "" {
+		return nil
+	}
+	s, err := store.Open(ctx, l.cfg.Store, false)
+	if err != nil {
+		return err
+	}
+	var stop *unrelatedstop.Stop
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		stop, err = unrelatedstop.Find(ctx, r)
+		return err
+	})
+	s.Close()
+	if err != nil || stop == nil || stop.Filed {
+		return err
+	}
+	created, err := unrelatedstop.File(ctx, unrelatedstop.Filing{Store: l.cfg.Store, Rank: TrunkFixerRank, Seat: TrunkFixerSeat, Utility: Utility, Version: Version, Now: l.cfg.Now()}, *stop)
+	if created {
+		l.reportf("loop: %s\n", stop.Line())
+	}
+	return err
 }
