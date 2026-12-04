@@ -2,6 +2,7 @@ package alertroute
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -71,6 +72,94 @@ func TestRouteFilesDeduplicatedItemsForUninvestigatedResolvedAlerts(t *testing.T
 	}
 	if items != 1 {
 		t.Fatalf("items = %d, want 1", items)
+	}
+}
+
+func routeStore(t *testing.T) *store.Store {
+	t.Helper()
+	s, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func TestRouteFilesOneOpenItemPerRule(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	s := routeStore(t)
+	for i := 1; i <= 5; i++ {
+		seedEpisode(t, s, fmt.Sprintf("alrt-a%d", i), "rule-a", "resolved", "uninvestigated", i)
+	}
+	seedEpisode(t, s, "alrt-b1", "rule-b", "resolved", "uninvestigated", 6)
+	filed, err := Route(ctx, s, now, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(filed) != 2 {
+		t.Fatalf("filed = %+v, want one item per rule", filed)
+	}
+	var links int
+	if err := s.ReadTx(ctx, func(rd *store.Reader) error {
+		return rd.QueryRow(`SELECT COUNT(*) FROM alert_item_links WHERE relation='filed' AND alert_id LIKE 'alrt-a%'`).Scan(&links)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if links != 5 {
+		t.Fatalf("rule-a episodes linked = %d, want all 5 on the one item", links)
+	}
+	// A new resolved episode for a rule with an open item files nothing.
+	seedEpisode(t, s, "alrt-a6", "rule-a", "resolved", "uninvestigated", 7)
+	again, err := Route(ctx, s, now.Add(time.Minute), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(again) != 0 {
+		t.Fatalf("filed %+v while rule-a had an open item", again)
+	}
+	// Once the item lands, the rule may file again.
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id=?`, filed[0].ItemID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := Route(ctx, s, now.Add(2*time.Minute), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != 1 || after[0].AlertID != "alrt-a6" {
+		t.Fatalf("after landing filed %+v, want one item for alrt-a6", after)
+	}
+}
+
+func TestRouteBoundsHistoricalBackfillPerRule(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	s := routeStore(t)
+	total := MaxEpisodesPerRule + 15
+	for i := 1; i <= total; i++ {
+		seedEpisode(t, s, fmt.Sprintf("alrt-%03d", i), "rule-a", "resolved", "uninvestigated", i)
+	}
+	filed, err := Route(ctx, s, now, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(filed) != 1 || filed[0].AlertID != fmt.Sprintf("alrt-%03d", total) {
+		t.Fatalf("filed = %+v, want one item keyed on the newest episode", filed)
+	}
+	var links, oldest int
+	if err := s.ReadTx(ctx, func(rd *store.Reader) error {
+		if err := rd.QueryRow(`SELECT COUNT(*) FROM alert_item_links WHERE relation='filed'`).Scan(&links); err != nil {
+			return err
+		}
+		return rd.QueryRow(`SELECT COUNT(*) FROM alert_item_links WHERE alert_id='alrt-001'`).Scan(&oldest)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if links != MaxEpisodesPerRule || oldest != 0 {
+		t.Fatalf("linked %d episodes (oldest linked=%d), want the newest %d only", links, oldest, MaxEpisodesPerRule)
 	}
 }
 

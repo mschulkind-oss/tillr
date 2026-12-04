@@ -15,6 +15,11 @@ import (
 // cannot flood the queue in one write; the rest follow on later passes.
 const MaxPerPass = 10
 
+// MaxEpisodesPerRule bounds the historical backfill: per rule, only the newest
+// this many unrouted resolved episodes are considered on a pass, and all of them
+// are linked to the rule's one investigation item. Older episodes stay unrouted.
+const MaxEpisodesPerRule = 20
+
 // DedupKey is the filing key for an alert's investigation item.
 func DedupKey(alertID string) string { return "alert-investigate:" + alertID }
 
@@ -37,22 +42,47 @@ func Route(ctx context.Context, s *store.Store, now time.Time, skipRules map[str
 	}); err != nil {
 		return nil, err
 	}
-	var out []Filed
+	// Group by rule, oldest first within a rule; keep rule order of first appearance.
+	var order []string
+	byRule := map[string][]watch.UnroutedEpisode{}
 	for _, ep := range eps {
-		if len(out) >= MaxPerPass {
-			break
-		}
 		if skipRules[ep.RuleID] {
 			continue
 		}
+		if _, ok := byRule[ep.RuleID]; !ok {
+			order = append(order, ep.RuleID)
+		}
+		byRule[ep.RuleID] = append(byRule[ep.RuleID], ep)
+	}
+	var out []Filed
+	for _, rule := range order {
+		if len(out) >= MaxPerPass {
+			break
+		}
+		group := byRule[rule]
+		if len(group) > MaxEpisodesPerRule {
+			group = group[len(group)-MaxEpisodesPerRule:]
+		}
+		open, err := ruleHasOpenItem(ctx, s, rule)
+		if err != nil {
+			return out, err
+		}
+		if open {
+			continue
+		}
+		ep := group[len(group)-1]
+		alerts := make([]string, len(group))
+		for i, g := range group {
+			alerts[i] = g.AlertID
+		}
 		var itemID string
-		err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		err = s.WriteTx(ctx, func(tx *store.Tx) error {
 			env, err := item.FileRequest(ctx, tx, item.RequestFiling{
 				Words:       []byte(Words(ep)),
 				Title:       fmt.Sprintf("Investigate resolved watch alert from rule %s", ep.RuleID),
 				Seat:        item.SeatBuild,
 				Workflow:    item.SingleWorkerWorkflow,
-				Alerts:      []string{ep.AlertID},
+				Alerts:      alerts,
 				FiledBy:     "tillr-alert-route",
 				DedupKey:    DedupKey(ep.AlertID),
 				Ordinary:    true,
@@ -93,4 +123,19 @@ Find why it fired, fix the fault or the rule if one is at fault, and record the 
 
 The alert settles on its own once this item lands.
 `, ep.AlertID, ep.RuleID, ep.SubjectKey, ep.Severity, ep.AlertID)
+}
+
+// ruleHasOpenItem reports whether an item linked to any episode of the rule as
+// filed or fix work has not yet reached a terminal state: at most one open
+// investigation item per rule at a time.
+func ruleHasOpenItem(ctx context.Context, s *store.Store, rule string) (bool, error) {
+	var n int
+	err := s.ReadTx(ctx, func(rd *store.Reader) error {
+		return rd.QueryRow(`SELECT COUNT(*) FROM alert_item_links l
+			JOIN alert_episodes e ON e.alert_id = l.alert_id
+			JOIN items i ON i.item_id = l.item_id
+			WHERE e.rule_id = ? AND l.relation IN ('filed', 'fix-fault', 'fix-rule')
+			AND i.state NOT IN ('landed', 'resolved-elsewhere')`, rule).Scan(&n)
+	})
+	return n > 0, err
 }
