@@ -322,11 +322,19 @@ func formatCommaInt(n int) string {
 	return string(out)
 }
 
-func trackedTypeScriptLines(root, head string) []struct {
+func trackedTypeScriptLines(root, head string, only map[string]bool) []struct {
 	path  string
 	lines int
 } {
-	counted, _ := gitRun(root, false, "grep", "-c", "", head, "--", "*.ts")
+	args := []string{"grep", "-c", "", head, "--"}
+	if len(only) == 0 {
+		args = append(args, "*.ts")
+	} else {
+		for p := range only {
+			args = append(args, ":(literal)"+p)
+		}
+	}
+	counted, _ := gitRun(root, false, args...)
 	type item struct {
 		path  string
 		lines int
@@ -380,7 +388,6 @@ func addedTypeScript(root, base, head string) (map[string]bool, error) {
 }
 
 func typeScriptSizeFindings(root, base, head string) ([]string, []string, error) {
-	sizes := trackedTypeScriptLines(root, head)
 	var added map[string]bool
 	var err error
 	if base != "" {
@@ -388,7 +395,13 @@ func typeScriptSizeFindings(root, base, head string) ([]string, []string, error)
 		if err != nil {
 			return nil, nil, err
 		}
+		// With a base, only an added file can be refused, and the one caller reads
+		// refusals only. Count just the added files; none added means no scan at all.
+		if len(added) == 0 {
+			return nil, nil, nil
+		}
 	}
+	sizes := trackedTypeScriptLines(root, head, added)
 	var warnings, refusals []string
 	for _, s := range sizes {
 		if s.lines > tsSizeRefuseLines && added[s.path] {
