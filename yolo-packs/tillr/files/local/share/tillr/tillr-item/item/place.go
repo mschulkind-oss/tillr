@@ -285,6 +285,9 @@ func insertionKeys(rest []orderedItem, pos int) (string, []string) {
 	if keys := tiedRunKeys(rest, pos); keys != nil {
 		return "", keys
 	}
+	if keys := unrankedTailKeys(rest, pos); keys != nil {
+		return "", keys
+	}
 	// Eight base-36 digits leave wide gaps on both ends and between every pair.
 	const space int64 = 2821109907456 // 36^8
 	keys := make([]string, len(rest)+1)
@@ -380,6 +383,39 @@ func tiedRunKeys(rest []orderedItem, pos int) []string {
 	}
 	for _, v := range rest[end:] {
 		keys = append(keys, v.rank)
+	}
+	return keys
+}
+
+// unrankedTailKeys answers a placement at or after an unranked tail. Unranked
+// rows sort after every ranked one, so the generic respace would rewrite every
+// key, the roadmap r-... band included. Instead each ranked row keeps its key
+// and the unranked tail, with the new item, takes ascending keys above the last
+// ranked key. It is nil when the tail does not begin at or before pos, or the
+// keys run out of room.
+func unrankedTailKeys(rest []orderedItem, pos int) []string {
+	start := len(rest)
+	for start > 0 && rest[start-1].rank == "" {
+		start--
+	}
+	if start == len(rest) || pos < start {
+		return nil
+	}
+	lo := ""
+	if start > 0 {
+		lo = rest[start-1].rank
+	}
+	keys := make([]string, 0, len(rest)+1)
+	for _, v := range rest[:start] {
+		keys = append(keys, v.rank)
+	}
+	for i := start; i <= len(rest); i++ {
+		next, ok := betweenKeys(lo, "")
+		if !ok {
+			return nil
+		}
+		keys = append(keys, next)
+		lo = next
 	}
 	return keys
 }
