@@ -2,6 +2,7 @@
 package drain
 
 import (
+	"github.com/mschulkind-oss/tillr-drain/internal/holdcause"
 	"strings"
 	"time"
 
@@ -41,6 +42,11 @@ func recordPassDecision(tx *store.Tx, decision Decision, at time.Time) error {
 	}
 	if err := holdalert.Observe(tx, decision.ItemID, decision.Action, decision.Reason, at); err != nil {
 		return err
+	}
+	if decision.Action == ActionHold && decision.Cause != nil {
+		if err := holdcause.Record(tx, decision.DecisionID, *decision.Cause, at); err != nil {
+			return err
+		}
 	}
 	if decision.Action == ActionDispatch || decision.Action == ActionRetry {
 		for _, node := range parallelNodes(decision) {

@@ -247,6 +247,11 @@ func whyFace(args []string) int {
 			if _, err = fmt.Fprintf(os.Stdout, "%s\t%s\t%s\t%s\t%s\n", whyPlace(row.Place), whyRowLabel(row), row.Position, row.TableReason(), row.Mover); err != nil {
 				break
 			}
+			if line := row.CauseLine(); line != "" {
+				if _, err = fmt.Fprintf(os.Stdout, "\t%s\n", line); err != nil {
+					break
+				}
+			}
 		}
 		if err == nil {
 			for _, n := range answer.DependencyNotices {

@@ -95,7 +95,11 @@ func TestWaitingCLIAndAPI(t *testing.T) {
 	}
 	byID := map[string]map[string]any{}
 	for _, row := range got {
-		if len(row) != 10 || row["document"] != "" {
+		columns := len(row)
+		if _, ok := row["cause_note"]; ok {
+			columns-- // a post-run hold without a cause statement says so
+		}
+		if columns != 10 || row["document"] != "" {
 			t.Fatalf("want seven columns plus class_source, waited and an empty document on item rows: %v", row)
 		}
 		if row["class_source"] != "rule" {

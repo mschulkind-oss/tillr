@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-drain/internal/holdcause"
 	"github.com/mschulkind-oss/tillr-drain/internal/questionwhy"
 	"github.com/mschulkind-oss/tillr/handaction"
 	"maps"
@@ -139,7 +140,23 @@ type WhyRow struct {
 	Spend                *runhistory.ItemSpend      `json:"spend,omitempty"`
 	ReadyStepHold        *WhyReadyStepHold          `json:"ready_step_hold,omitempty"`
 	ReadyStepTransitions []readystephold.Transition `json:"ready_step_transitions,omitempty"`
-	tableReason          string
+	// Cause is a post-run hold's cause statement; CauseNote says so when such a hold
+	// carries none (a hold recorded before cause statements existed).
+	Cause       *HoldCause `json:"cause,omitempty"`
+	CauseNote   string     `json:"cause_note,omitempty"`
+	tableReason string
+}
+
+// CauseLine is the one-line cause of a post-run hold for the human table, or "" for a
+// row that is not one.
+func (row WhyRow) CauseLine() string {
+	if row.Cause != nil {
+		return "cause: stage " + row.Cause.Stage + ": " + row.Cause.Error
+	}
+	if row.CauseNote != "" {
+		return "cause: " + row.CauseNote
+	}
+	return ""
 }
 
 // TableReason is the short reason for the human-readable queue table. The
@@ -739,6 +756,11 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 		}
 		class, where, mover := whyPresentation(d)
 		row := WhyRow{Place: places[it.ItemID], ItemID: it.ItemID, Kind: it.Kind, Title: it.Title, FiledBy: requestFilers[it.ItemID], State: it.State, Position: d.Position, Reason: d.Reason, Why: d.Reason, Class: class, Where: where, Mover: mover, Since: "current plan", ClassSource: "planner", WaitingOn: []string{}, Decision: planned}
+		if _, post := holdcause.Stage(d.Reason); post && d.Action == ActionHold {
+			if row.Cause = d.Cause; row.Cause == nil {
+				row.CauseNote = "no cause statement"
+			}
+		}
 		if d.Reason == ReasonNotDue && d.DueAt != nil {
 			detail := "due " + time.UnixMilli(*d.DueAt).UTC().Format(time.RFC3339)
 			if it.RecurIntervalMs != nil {

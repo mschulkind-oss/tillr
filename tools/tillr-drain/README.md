@@ -824,6 +824,37 @@ the checks, and `tooling` and `seat` hold for the operator. `tillr drain why` re
 [`drain/why.go`](./drain/why.go), and
 [`internal/settleddecisions/`](./internal/settleddecisions/index.go).
 
+### A post-run hold records its cause
+
+Six holds follow a run that started: `boundary-scope-escape`, `candidate-no-op`,
+`conflict-exhausted`, `gate-failed`, `run-unjudged` and `run-link-missing`. Each is recorded with a
+**cause statement** (a term this README coins: the three facts a person needs to see why the held
+run failed without opening its log). The loop appends one `drain.hold-cause` event on the item when
+it first records the hold decision, and carries the same statement on the decision's `cause` field.
+The fields are:
+
+- `decision_id`, `item_id` and `reason`: the hold decision the statement belongs to, the item, and
+  one of the six reasons above.
+- `run_id`: the held run. It is context only; the error never contains it.
+- `stage`: where the run failed: `fence` (`boundary-scope-escape`), `no-op` (`candidate-no-op`),
+  `land` (`conflict-exhausted`), `gate` (`gate-failed`), `run` (`run-unjudged`) or `run-link`
+  (`run-link-missing`).
+- `error`: the failure's message, normalized to one line of at most 400 characters. Run ids, lane
+  paths, worktree paths, scratch paths, timestamps, durations, full hashes and temporary directories
+  are replaced by `<run>`, `<lane>`, `<worktree>`, `<tmp>`, `<time>`, `<duration>` and `<sha>`, so two
+  runs that fail the same check with the same message in different lanes at different times record
+  the same `error`.
+- `inputs`: the `RunInputs` (`item_block`, `workflow_definition`, `allowed_paths`, `backend_policy`
+  and `tillr_build`) that the loop recorded in the run's `drain.inputs` event at dispatch. They are
+  read from that event and never recomputed when the hold is recorded; the field is absent when the
+  run recorded none.
+
+`tillr drain why` prints `cause: stage <stage>: <error>` under a held row and
+`cause: no cause statement` under one of the six holds recorded without a statement (a hold from
+before cause statements existed). Its JSON row carries `cause` or `cause_note`. `tillr-view`'s
+waiting rows carry the same two fields, read from the `drain.hold-cause` event whose
+`decision_id` is the current hold's.
+
 ### A refused run goes back to its worker
 
 A worker run's failure is not counted and does not park its item

@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"github.com/mschulkind-oss/tillr-drain/internal/holdcause"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
@@ -26,6 +27,7 @@ type (
 	retryRow          = runhistory.RetryRow
 	retryAckPayload   = runhistory.RetryAckPayload
 	RunInputs         = runhistory.RunInputs
+	HoldCause         = holdcause.Statement
 	blockFields       = runhistory.BlockFields
 	storedBlockFields = runhistory.StoredBlockFields
 	RepeatedRefusal   = runhistory.RepeatedRefusal

@@ -54,12 +54,16 @@ type waitingRow struct {
 	LaneID           string                 `json:"lane_id,omitempty"`
 	Document         string                 `json:"document"`
 	// Observation identifies a repository condition, never an item or design document.
-	Observation string          `json:"observation,omitempty"`
-	Class       string          `json:"class"`
-	Position    string          `json:"position,omitempty"`
-	Where       string          `json:"where"`
-	Why         string          `json:"why"`
-	Mover       string          `json:"mover"`
+	Observation string `json:"observation,omitempty"`
+	Class       string `json:"class"`
+	Position    string `json:"position,omitempty"`
+	Where       string `json:"where"`
+	Why         string `json:"why"`
+	Mover       string `json:"mover"`
+	// Cause is a post-run hold's cause statement (stage and normalized error); CauseNote
+	// says so when such a hold was recorded without one.
+	Cause       *waitingCause   `json:"cause,omitempty"`
+	CauseNote   string          `json:"cause_note,omitempty"`
 	Since       string          `json:"since"`
 	Waited      string          `json:"waited"`
 	ClassSource string          `json:"class_source"`
@@ -632,6 +636,9 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 			row.Class, row.Why, row.Mover = rule.class, last.Reason, rule.mover
 			if strings.TrimSpace(row.Why) == "" {
 				row.Why = "reason not recorded"
+			}
+			if err := addWaitingCause(r, &row, last); err != nil {
+				return nil, err
 			}
 			row.Where = waitingFurtherStage(row.Where, rule.where)
 			row.Since = time.UnixMilli(since).UTC().Format(time.RFC3339Nano)
@@ -2172,4 +2179,44 @@ func formatWaitingSettledConflict(itemID, filedBy, requestWords, bodyRef, runID,
 
 	fmt.Fprintf(&b, "\nActions:\n  - Withdraw mistaken filing: %s\n  - Keep %s and clarify: %s\n  - Supersede %s: %s", closeCmd, idList, retryCmd, idList, supersede)
 	return b.String(), strings.Join([]string{closeCmd, retryCmd, supersede}, "; ")
+}
+
+// waitingCause is the stage and normalized error of a post-run hold's cause statement,
+// the part of tillr-drain's drain.hold-cause record the waiting face shows.
+type waitingCause struct {
+	Stage string `json:"stage"`
+	Error string `json:"error"`
+	RunID string `json:"run_id,omitempty"`
+}
+
+var postRunHoldReasons = map[string]bool{
+	"boundary-scope-escape": true, "candidate-no-op": true, "conflict-exhausted": true,
+	"gate-failed": true, "run-unjudged": true, "run-link-missing": true,
+}
+
+// addWaitingCause shows the cause statement recorded with a post-run hold, read by the
+// hold's decision id, or says that the hold has none.
+func addWaitingCause(r *store.Reader, row *waitingRow, last storeDispatch) error {
+	reason, _, _ := strings.Cut(last.Reason, ":")
+	if last.Action != "hold" || !postRunHoldReasons[reason] {
+		return nil
+	}
+	var payload string
+	err := r.QueryRow(`SELECT payload FROM events WHERE kind = 'drain.hold-cause' AND object_id = ?
+  AND json_extract(CASE WHEN json_valid(payload) THEN payload ELSE '{}' END, '$.decision_id') = ?
+  ORDER BY seq DESC LIMIT 1`, row.ItemID, last.DecisionID).Scan(&payload)
+	var cause waitingCause
+	switch {
+	case isMissingTable(err) || errors.Is(err, sql.ErrNoRows):
+		row.CauseNote = "no cause statement"
+		return nil
+	case err != nil:
+		return err
+	}
+	if json.Unmarshal([]byte(payload), &cause) != nil || cause.Stage == "" {
+		row.CauseNote = "no cause statement"
+		return nil
+	}
+	row.Cause = &cause
+	return nil
 }

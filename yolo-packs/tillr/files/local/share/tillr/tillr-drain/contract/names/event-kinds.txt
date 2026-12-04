@@ -66,6 +66,7 @@ drain.graph-completed
 drain.heavy-fault
 drain.heavy-fault-cleared
 drain.heavy-progress
+drain.hold-cause
 drain.hold-released
 drain.infrastructure-failure
 drain.inputs

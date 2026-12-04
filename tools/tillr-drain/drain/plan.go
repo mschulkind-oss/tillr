@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/mschulkind-oss/tillr-drain/internal/dispatchorder"
+	"github.com/mschulkind-oss/tillr-drain/internal/holdcause"
 	"maps"
 	"os"
 	"path/filepath"
@@ -196,6 +197,9 @@ type Decision struct {
 	RepeatedUnfixed       *verifyRepeatedUnfixed `json:"repeated_unfixed,omitempty"`
 	SplitDonor            *item.SplitDonor       `json:"split_donor,omitempty"`
 	Inputs                *RunInputs             `json:"inputs,omitempty"`
+	// Cause is a post-run hold's cause statement (internal/holdcause): the failed stage,
+	// the normalized error and the held run's dispatch-time inputs.
+	Cause *HoldCause `json:"cause,omitempty"`
 
 	// ReusedNodes are the read-only nodes a retry keeps from attempt ReusedAttempt: they
 	// passed there, no write node had run, so the new attempt starts at the first node not
@@ -2716,6 +2720,7 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 		if p.latestFinished[item.ItemID] != "" {
 			decision.SupersedesRunID = p.latestFinished[item.ItemID]
 		}
+		decision.Cause = p.holdCause(item.ItemID, decision.Reason)
 	case p.lands() && forkHeld:
 		decision.Action, decision.Reason = ActionHold, ReasonForkHeld
 		decision.DeferredBy = heldBy
@@ -4015,6 +4020,29 @@ func (p *planner) retryHoldReason(itemID string) string {
 		return ReasonRunUnjudged
 	}
 	return p.unclassifiedRunReason(itemID, latest)
+}
+
+// holdCause is the cause statement of a post-run hold, read from the latest run's own
+// records. Its inputs are the drain.inputs the loop recorded at dispatch, never a new
+// computation. It is nil for every hold that is not one of the six post-run reasons.
+func (p *planner) holdCause(itemID, reason string) *HoldCause {
+	if _, ok := holdcause.Stage(reason); !ok {
+		return nil
+	}
+	latest := p.latest[itemID]
+	facts := holdcause.Facts{HoldReason: reason}
+	e := p.history.endings[latest]
+	facts.Detail = e.Detail
+	facts.ConflictPaths = e.ConflictPaths
+	for _, c := range e.Checks {
+		facts.CheckIDs = append(facts.CheckIDs, c.CheckID)
+	}
+	for i := range p.priors[itemID] {
+		if prior := p.priors[itemID][i]; prior.RunID == latest {
+			facts.RunEnding = strings.TrimSuffix(prior.State+", "+prior.EndCause, ", ")
+		}
+	}
+	return holdcause.Build(reason, itemID, latest, holdcause.RawError(reason, facts), p.inputDecision(latest).Inputs)
 }
 
 // unclassifiedRunReason is the last fallthrough of retryHoldReason: the run found no
