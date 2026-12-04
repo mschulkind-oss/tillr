@@ -97,6 +97,11 @@ var SourceScanningEdges = []SourceScanningEdge{
 		TestName:          "TestEveryStoreProgramFlushesTheSQLiteTraceOnExit",
 		IncludeRootModule: false,
 	},
+	{
+		Package:           "github.com/mschulkind-oss/tillr/conformance",
+		TestName:          "TestContracts",
+		IncludeRootModule: true,
+	},
 }
 
 // GoListPackage holds the subset of `go list -deps -test -json ./...` fields used by goaffected.

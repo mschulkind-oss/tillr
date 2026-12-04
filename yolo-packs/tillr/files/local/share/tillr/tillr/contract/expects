@@ -1,0 +1,2 @@
+# tillr contract: expects (docs/design/tillr-utility-contracts.md, P1)
+# Baseline manifest (Slice 5). Upward table reads (RI-41) are removed in Slice 10.

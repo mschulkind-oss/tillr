@@ -1763,6 +1763,65 @@
       "github.com/mschulkind-oss/tillr-store"
     ]
   },
+  "github.com/mschulkind-oss/tillr/conformance": {
+    "builds": [],
+    "reads": [
+      "tools/tillr-cli/",
+      "tools/tillr-drain/",
+      "tools/tillr-gate/",
+      "tools/tillr-item/",
+      "tools/tillr-land/",
+      "tools/tillr-loop/",
+      "tools/tillr-roll/",
+      "tools/tillr-run/",
+      "tools/tillr-store/",
+      "tools/tillr-trace/",
+      "tools/tillr-view/",
+      "tools/tillr-watch/",
+      "tools/tillr/"
+    ],
+    "read_tests": {
+      "tools/tillr-cli/": [
+        "TestContracts"
+      ],
+      "tools/tillr-drain/": [
+        "TestContracts"
+      ],
+      "tools/tillr-gate/": [
+        "TestContracts"
+      ],
+      "tools/tillr-item/": [
+        "TestContracts"
+      ],
+      "tools/tillr-land/": [
+        "TestContracts"
+      ],
+      "tools/tillr-loop/": [
+        "TestContracts"
+      ],
+      "tools/tillr-roll/": [
+        "TestContracts"
+      ],
+      "tools/tillr-run/": [
+        "TestContracts"
+      ],
+      "tools/tillr-store/": [
+        "TestContracts"
+      ],
+      "tools/tillr-trace/": [
+        "TestContracts"
+      ],
+      "tools/tillr-view/": [
+        "TestContracts"
+      ],
+      "tools/tillr-watch/": [
+        "TestContracts"
+      ],
+      "tools/tillr/": [
+        "TestContracts"
+      ]
+    }
+  },
   "github.com/mschulkind-oss/tillr/definition": {
     "builds": [],
     "reads": [

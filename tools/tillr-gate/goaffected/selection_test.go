@@ -2253,12 +2253,17 @@ func TestCrossModuleSourceScanningEdges(t *testing.T) {
 		defTest   = "TestNameOnlyInOneConstantAndOnlyLifecycleConsumers"
 		storePkg  = "github.com/mschulkind-oss/tillr/store"
 		storeTest = "TestEveryStoreProgramFlushesTheSQLiteTraceOnExit"
+		confPkg   = "github.com/mschulkind-oss/tillr/conformance"
+		confTest  = "TestContracts"
 	)
 	if _, ok := edges[defPkg]; !ok {
 		t.Fatalf("missing %s in edges", defPkg)
 	}
 	if _, ok := edges[storePkg]; !ok {
 		t.Fatalf("missing %s in edges", storePkg)
+	}
+	if _, ok := edges[confPkg]; !ok {
+		t.Fatalf("missing %s in edges", confPkg)
 	}
 
 	for _, mod := range modules {
@@ -2412,6 +2417,8 @@ func TestCandidateGateFailsOnUndeclaredGoModule(t *testing.T) {
 		defTest   = "TestNameOnlyInOneConstantAndOnlyLifecycleConsumers"
 		storePkg  = "github.com/mschulkind-oss/tillr/store"
 		storeTest = "TestEveryStoreProgramFlushesTheSQLiteTraceOnExit"
+		confPkg   = "github.com/mschulkind-oss/tillr/conformance"
+		confTest  = "TestContracts"
 	)
 	edges := map[string]goaffected.EdgeSpec{
 		defPkg: {
@@ -2429,6 +2436,14 @@ func TestCandidateGateFailsOnUndeclaredGoModule(t *testing.T) {
 				"tools/tillr-existing/": {storeTest},
 			},
 		},
+		confPkg: {
+			Builds: []string{},
+			Reads:  []string{"tools/tillr-existing/", "tools/tillr/"},
+			ReadTests: map[string][]string{
+				"tools/tillr-existing/": {confTest},
+				"tools/tillr/":          {confTest},
+			},
+		},
 	}
 	edgesPath := filepath.Join(repo, "tools", "gate", "go-test-edges.json")
 	writeEdges := func() {
@@ -2440,7 +2455,7 @@ func TestCandidateGateFailsOnUndeclaredGoModule(t *testing.T) {
 			t.Fatal(werr)
 		}
 	}
-	for _, pkgDir := range []string{"definition", "store"} {
+	for _, pkgDir := range []string{"definition", "store", "conformance"} {
 		dir := filepath.Join(repo, "tools", "tillr", pkgDir)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
@@ -2553,6 +2568,10 @@ func TestCandidateGateFailsOnUndeclaredGoModule(t *testing.T) {
 	eStore.Reads = append(eStore.Reads, "tools/tillr-new/")
 	eStore.ReadTests["tools/tillr-new/"] = []string{storeTest}
 	edges[storePkg] = eStore
+	eConf := edges[confPkg]
+	eConf.Reads = append(eConf.Reads, "tools/tillr-new/")
+	eConf.ReadTests["tools/tillr-new/"] = []string{confTest}
+	edges[confPkg] = eConf
 	writeEdges()
 
 	git("add", "tools/gate/go-test-edges.json")
@@ -2566,5 +2585,79 @@ func TestCandidateGateFailsOnUndeclaredGoModule(t *testing.T) {
 	}
 	if checksPass["go-edges"]["result"] != "pass" {
 		t.Fatalf("expected go-edges pass, got %v", checksPass["go-edges"])
+	}
+}
+
+func TestSelectAffectedPackagesContractConsumers(t *testing.T) {
+	root := repoRoot(t)
+	rootGraph := getRootGraph(t)
+
+	// 1. Changing tools/tillr-drain/contract/... selects contract tests of consumers
+	//    declaring an expectation on tillr-drain (tillr-view, tillr-item).
+	selDrain, err := goaffected.SelectAffectedPackages(root, []string{"tools/tillr-drain/contract/why/empty-queue/why.json"}, nil, rootGraph, nil)
+	if err != nil {
+		t.Fatalf("SelectAffectedPackages(tillr-drain contract): %v", err)
+	}
+	byPkg := make(map[string]goaffected.SelectedPackage, len(selDrain.Selected))
+	for _, item := range selDrain.Selected {
+		byPkg[item.ImportPath] = item
+	}
+	for _, tc := range []struct {
+		pkg  string
+		want string
+	}{
+		{"github.com/mschulkind-oss/tillr-view", "TestContractProvidedSurface"},
+		{"github.com/mschulkind-oss/tillr-item", "TestContractItemStates"},
+	} {
+		sp, ok := byPkg[tc.pkg]
+		if !ok {
+			t.Fatalf("expected %s to be selected when tools/tillr-drain/contract/ changes", tc.pkg)
+		}
+		if sp.Reason != "edge" {
+			t.Fatalf("%s reason = %q, want edge", tc.pkg, sp.Reason)
+		}
+		if !slices.Contains(sp.SelectedTests, tc.want) {
+			t.Fatalf("%s SelectedTests = %v, want %s included", tc.pkg, sp.SelectedTests, tc.want)
+		}
+	}
+
+	// 2. Changing tools/tillr-item/contract/... selects contract tests of tillr-view
+	//    (declares item-* and delegate tillr-item), and does not select tillr-drain.
+	selItem, err := goaffected.SelectAffectedPackages(root, []string{"tools/tillr-item/contract/provides"}, nil, rootGraph, nil)
+	if err != nil {
+		t.Fatalf("SelectAffectedPackages(tillr-item contract): %v", err)
+	}
+	byItemPkg := make(map[string]goaffected.SelectedPackage, len(selItem.Selected))
+	for _, item := range selItem.Selected {
+		byItemPkg[item.ImportPath] = item
+	}
+	viewItem, ok := byItemPkg["github.com/mschulkind-oss/tillr-view"]
+	if !ok {
+		t.Fatalf("expected tillr-view to be selected when tools/tillr-item/contract/ changes")
+	}
+	if viewItem.Reason != "edge" || !slices.Contains(viewItem.SelectedTests, "TestContractItemExpectations") {
+		t.Fatalf("unexpected tillr-view selection: %+v", viewItem)
+	}
+	if _, ok := byItemPkg["github.com/mschulkind-oss/tillr-loop"]; ok {
+		t.Fatalf("did not expect tillr-loop to be selected when tools/tillr-item/contract/ changes")
+	}
+
+	// 3. When contract/ is untouched (e.g. tools/tillr-drain/why.go), no extra consumer
+	//    contract tests are selected on account of contracts (D-UC8).
+	selNonContract, err := goaffected.SelectAffectedPackages(root, []string{"tools/tillr-drain/why.go"}, nil, rootGraph, nil)
+	if err != nil {
+		t.Fatalf("SelectAffectedPackages(non-contract): %v", err)
+	}
+	for _, item := range selNonContract.Selected {
+		if item.ImportPath == "github.com/mschulkind-oss/tillr-view" || item.ImportPath == "github.com/mschulkind-oss/tillr-item" {
+			if len(item.SelectedTests) == 0 {
+				t.Fatalf("unexpected whole-package consumer %s selected when contract/ is untouched: %+v", item.ImportPath, item)
+			}
+			for _, tn := range item.SelectedTests {
+				if strings.Contains(tn, "Contract") {
+					t.Fatalf("unexpected contract test %s.%s selected when contract/ is untouched", item.ImportPath, tn)
+				}
+			}
+		}
 	}
 }

@@ -1,0 +1,2 @@
+# tillr-gate contract: provides (docs/design/tillr-utility-contracts.md, P1)
+# Baseline manifest (Slice 5). Populated with gate.change, gate.plan, gate.verdict, exit codes, and places in Slice 9a.

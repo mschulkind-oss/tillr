@@ -1753,6 +1753,8 @@ func TestChangeGoModuleAdditionAndRemovalSelectInventoryChecksInCandidateGate(t 
 	defTest := "TestNameOnlyInOneConstantAndOnlyLifecycleConsumers"
 	storePkg := "github.com/mschulkind-oss/tillr/store"
 	storeTest := "TestEveryStoreProgramFlushesTheSQLiteTraceOnExit"
+	confPkg := "github.com/mschulkind-oss/tillr/conformance"
+	confTest := "TestContracts"
 	edges := map[string]map[string]any{
 		defPkg: {
 			"builds": []string{},
@@ -1771,6 +1773,15 @@ func TestChangeGoModuleAdditionAndRemovalSelectInventoryChecksInCandidateGate(t 
 				"tools/tillr-gate/":     {storeTest},
 			},
 		},
+		confPkg: {
+			"builds": []string{},
+			"reads":  []string{"tools/tillr-existing/", "tools/tillr-gate/", "tools/tillr/"},
+			"read_tests": map[string][]string{
+				"tools/tillr-existing/": {confTest},
+				"tools/tillr-gate/":     {confTest},
+				"tools/tillr/":          {confTest},
+			},
+		},
 	}
 	writeEdges := func() {
 		raw, err := json.MarshalIndent(edges, "", "  ")
@@ -1781,7 +1792,7 @@ func TestChangeGoModuleAdditionAndRemovalSelectInventoryChecksInCandidateGate(t 
 			t.Fatal(err)
 		}
 	}
-	for _, pkgDir := range []string{"definition", "store"} {
+	for _, pkgDir := range []string{"definition", "store", "conformance"} {
 		dir := filepath.Join(f.repo, "tools", "tillr", pkgDir)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
@@ -1869,6 +1880,8 @@ func TestChangeGoModuleAdditionAndRemovalSelectInventoryChecksInCandidateGate(t 
 	edges[defPkg]["read_tests"].(map[string][]string)["tools/tillr-new/"] = []string{defTest}
 	edges[storePkg]["reads"] = []string{"tools/tillr-existing/", "tools/tillr-gate/", "tools/tillr-new/"}
 	edges[storePkg]["read_tests"].(map[string][]string)["tools/tillr-new/"] = []string{storeTest}
+	edges[confPkg]["reads"] = []string{"tools/tillr-existing/", "tools/tillr-gate/", "tools/tillr/", "tools/tillr-new/"}
+	edges[confPkg]["read_tests"].(map[string][]string)["tools/tillr-new/"] = []string{confTest}
 	writeEdges()
 	headAddDeclared := f.commit()
 
@@ -1894,6 +1907,8 @@ func TestChangeGoModuleAdditionAndRemovalSelectInventoryChecksInCandidateGate(t 
 	delete(edges[defPkg]["read_tests"].(map[string][]string), "tools/tillr-new/")
 	edges[storePkg]["reads"] = []string{"tools/tillr-existing/", "tools/tillr-gate/"}
 	delete(edges[storePkg]["read_tests"].(map[string][]string), "tools/tillr-new/")
+	edges[confPkg]["reads"] = []string{"tools/tillr-existing/", "tools/tillr-gate/", "tools/tillr/"}
+	delete(edges[confPkg]["read_tests"].(map[string][]string), "tools/tillr-new/")
 	writeEdges()
 	headRemove := f.commit()
 	code, checksRemove, out := runGate(headAddDeclared, headRemove)

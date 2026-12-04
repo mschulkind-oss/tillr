@@ -224,6 +224,7 @@ func SelectAffectedPackagesWithDrop(
 	wholePkgSelected := make(map[string]bool)
 	matchedScopedBuilds := make(map[string][]string)
 	matchedScopedReads := make(map[string][]string)
+	matchedContractTests := make(map[string][]string)
 
 	// Step 1: Changed paths -> packages or floor triggers.
 	for _, p := range relevant {
@@ -346,6 +347,38 @@ func SelectAffectedPackagesWithDrop(
 		}
 	}
 
+	// Step 3b: Contract consumer selection (D-UC8).
+	// Whenever tools/<provider>/contract/... changes, select the contract tests of every
+	// consumer utility declaring an expectation on <provider>.
+	changedContractProviders := changedContractProviderSet(normChanged)
+	if len(changedContractProviders) > 0 {
+		for _, mod := range modules {
+			if dropModules[mod] {
+				continue
+			}
+			consumerName := strings.TrimPrefix(mod, "tools/")
+			expected := readExpectedProviders(resolvedRoot, mod, consumerName)
+			if !setsIntersect(expected, changedContractProviders) {
+				continue
+			}
+			for _, ip := range moduleTestPkgs[mod] {
+				if dropPkgSet[ip] {
+					continue
+				}
+				info := pkgInfo[ip]
+				ctests, err := ScanPackageContractTests(resolvedRoot, info.DirRel, info.TestFiles)
+				if err != nil {
+					return nil, err
+				}
+				if len(ctests) == 0 {
+					continue
+				}
+				mark(ip, "edge")
+				matchedContractTests[ip] = append(matchedContractTests[ip], ctests...)
+			}
+		}
+	}
+
 	// Step 4: Floor (unplaceable changes -> module + modules replacing it).
 	floorModules := []string{}
 	var failedFloorMods []string
@@ -404,7 +437,8 @@ func SelectAffectedPackagesWithDrop(
 		if !wholePkgSelected[ip] {
 			buildTargets := matchedScopedBuilds[ip]
 			readRules := matchedScopedReads[ip]
-			if len(buildTargets) > 0 || len(readRules) > 0 {
+			contractTests := matchedContractTests[ip]
+			if len(buildTargets) > 0 || len(readRules) > 0 || len(contractTests) > 0 {
 				var wantedList []string
 				wantedSet := make(map[string]bool)
 				for _, target := range buildTargets {
@@ -421,6 +455,12 @@ func SelectAffectedPackagesWithDrop(
 							wantedSet[tname] = true
 							wantedList = append(wantedList, tname)
 						}
+					}
+				}
+				for _, tname := range contractTests {
+					if tname != "TestEdgeInputs" && !wantedSet[tname] {
+						wantedSet[tname] = true
+						wantedList = append(wantedList, tname)
 					}
 				}
 				pkgTests, err := ScanPackageTests(resolvedRoot, info.DirRel, info.TestFiles)
@@ -734,4 +774,109 @@ func setsIntersect(a, b map[string]bool) bool {
 		}
 	}
 	return false
+}
+
+func isTillrUtilityName(name string) bool {
+	return name == "tillr" || strings.HasPrefix(name, "tillr-")
+}
+
+func changedContractProviderSet(normChanged []string) map[string]bool {
+	providers := make(map[string]bool)
+	for _, p := range normChanged {
+		rest, ok := strings.CutPrefix(p, "tools/")
+		if !ok {
+			continue
+		}
+		parts := strings.SplitN(rest, "/", 3)
+		if len(parts) >= 2 && isTillrUtilityName(parts[0]) && parts[1] == "contract" {
+			providers[parts[0]] = true
+		}
+	}
+	return providers
+}
+
+func readExpectedProviders(root, mod, consumerName string) map[string]bool {
+	raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(mod), "contract", "expects"))
+	if err != nil {
+		return nil
+	}
+	providers := make(map[string]bool)
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && isTillrUtilityName(fields[1]) {
+			providers[fields[1]] = true
+			continue
+		}
+		if strings.HasPrefix(fields[0], "item-") {
+			providers["tillr-item"] = true
+			continue
+		}
+		if consumerName == "tillr-view" {
+			switch fields[0] {
+			case "name-set", "record", "field", "symbol", "store-write":
+				providers["tillr-drain"] = true
+			}
+		}
+	}
+	return providers
+}
+
+func isContractTestFile(fname string) bool {
+	return fname == "contract_test.go" ||
+		strings.HasSuffix(fname, "_contract_test.go") ||
+		(strings.HasPrefix(fname, "contract_") && strings.HasSuffix(fname, "_test.go"))
+}
+
+// ScanPackageContractTests returns the contract test names in dirRel (tests in
+// contract*_test.go / *_contract_test.go files, plus any Test*Contract* function).
+func ScanPackageContractTests(root string, dirRel string, testFiles []string) ([]string, error) {
+	pkgDir := filepath.Join(root, filepath.FromSlash(dirRel))
+	if !isDir(pkgDir) {
+		return nil, nil
+	}
+	files := testFiles
+	if len(files) == 0 {
+		matches, err := filepath.Glob(filepath.Join(pkgDir, "*_test.go"))
+		if err != nil {
+			return nil, err
+		}
+		files = make([]string, 0, len(matches))
+		for _, m := range matches {
+			files = append(files, filepath.Base(m))
+		}
+		sort.Strings(files)
+	}
+	var seen []string
+	seenSet := make(map[string]bool)
+	for _, fname := range files {
+		raw, err := os.ReadFile(filepath.Join(pkgDir, fname))
+		if err != nil {
+			continue
+		}
+		contractFile := isContractTestFile(fname)
+		for _, match := range topLevelTestRE.FindAllStringSubmatch(string(raw), -1) {
+			name := match[1]
+			if name == "" {
+				name = match[2]
+			}
+			if name == "" {
+				name = match[3]
+			}
+			if name == "" || name == "TestMain" {
+				continue
+			}
+			if !contractFile && !strings.Contains(name, "Contract") {
+				continue
+			}
+			if !seenSet[name] {
+				seenSet[name] = true
+				seen = append(seen, name)
+			}
+		}
+	}
+	return seen, nil
 }

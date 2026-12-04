@@ -383,6 +383,11 @@ var sourceScanningEdges = []sourceScanningEdgeSpec{
 		testName:          "TestEveryStoreProgramFlushesTheSQLiteTraceOnExit",
 		includeRootModule: false,
 	},
+	{
+		pkg:               "github.com/mschulkind-oss/tillr/conformance",
+		testName:          "TestContracts",
+		includeRootModule: true,
+	},
 }
 
 func missingSourceScanningEdges(root string) ([]string, error) {
