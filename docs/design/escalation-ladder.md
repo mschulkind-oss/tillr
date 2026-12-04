@@ -2,22 +2,25 @@
 title: "The escalation ladder: typed conflict records and authority-bound routing when a lane's brief contradicts the tree"
 author: "Agent"
 date: 2026-11-03
-updated: 2026-12-02
+updated: 2026-12-04
 status: in-review
 stage: DESIGN
-tags: [tillr, drain, conflict, escalation, authority, policy, design]
-summary: "When a worker's brief or plan contradicts a policy, the codebase, or an unstated rule, the worker records a structured conflict and releases its execution slot instead of improvising an amendment. Conflicts route mechanically to the seat with authority over the rule (plan, design, or owner), deterministic policy checks run before review, and precedent feeds back into machine-checked policies. A narrower three-level shape (item.conflict, closed OBSTACLE kinds, and NEXT-ACTOR routing) is built today; D1–D14 are designer decisions open to overturn and OQ-ECL1 through OQ-ECL7 await the owner."
-next: "The owner rules OQ-ECL1 through OQ-ECL7 and reviews designer decisions D1–D14."
+tags: [tillr, drain, conflict, escalation, authority, policy, whale, state-machine, design]
+summary: "Unifies all conflict and hold paths onto one escalation ladder (worker -> designer -> whale if active/available -> owner) with waiting_on='whale' distinct from waiting_on='owner', maps the migration of all 19 WaitingOn='owner' sites in tools/tillr-drain/drain/ (plus 2 in internal/amendment/), provides one complete state-and-transition diagram and executable-handler table covering every item, conflict, and hold state, and specifies the machine-checked contract/CI invariant banning prose-only drain movers. Built in a narrower three-level shape today; D1–D19 are designer decisions open to overturn and OQ-ECL1 awaits the owner."
+next: "Build the unified ladder and handler-registry slices in escalation-ladder-plan.md (ecl1–ecl5, zero open-question waits); the owner rules OQ-ECL1 (policy-ledger follow-ref) and reviews designer decisions D1–D19."
 depends-on:
   - ../reference/authority-not-approval.md
+  - ../reference/operating-rulings.md
   - ../tillr/decision-provenance-review.md
   - landing-principles.md
   - ../reference/tillr-judge-and-lifecycle.md
   - tillr-graph-is-the-path.md
   - tillr-plan-step-and-seat-selection.md
+  - whale-operating-model-and-alert-escalation.md
 related:
   - criterion-repair.md
   - operator-decisions-inside-tillr.md
+  - tillr-state-machines.md
   - ../reference/tillr-settled-decision-conflicts.md
   - ../reference/tillr-conflict-answer-check.md
   - tillr-design-document-check.md
@@ -30,23 +33,25 @@ vantage:
   status-chip: true
 ---
 
-# Route specification conflicts to the authority that owns the rule instead of letting workers reconcile contradictions inside a build run
+# Route specification conflicts and holds along one unified escalation ladder with a named executable handler for every non-terminal state
 
-**Status:** Partly built in a narrower three-level shape, source-verified on 2026-12-02. Built in the tree: the append-only `item.conflict` event stream in [`tools/tillr-item/item/conflict.go`](../../tools/tillr-item/item/conflict.go) (`ReadConflicts`, `RecordConflict`, including `CitedDecision` provenance snapshots and item-branch/objector-session lineage), the closed seven-kind `OBSTACLE:` contract (`access`, `definition` with optional `DECISIONS:`, `delivery`, `owner`, `seat`, `tooling`, `trunk`) in [`tools/tillr-drain/internal/triage/obstacle.go`](../../tools/tillr-drain/internal/triage/obstacle.go) (`ObstacleContract`, `ObstacleOptional`), `build -> design -> owner` conflict routing with `NEXT-ACTOR:`, direct-owner `access` holds, and slot release in [`tools/tillr-drain/drain/blocked.go`](../../tools/tillr-drain/drain/blocked.go) (`conflictDecision`, `reportedBlock`) and [`tools/tillr-drain/internal/triage/`](../../tools/tillr-drain/internal/triage/), closed-index settled-decision snapshotting in [`tools/tillr-drain/internal/settleddecisions/`](../../tools/tillr-drain/internal/settleddecisions/), and pre-landing `conflict-answer@v1` verification in [`tools/tillr-drain/internal/conflictcheck/`](../../tools/tillr-drain/internal/conflictcheck/). Not built: typed policy-ledger frontmatter and checks `C1`–`C4` (`rg -n 'canonical_source|policies_checked|candidate_resolutions' tools/` returns nothing), typed policy parameters on plans (`rg -n 'follow-ref' tools/` returns nothing), and a precedent casebook (`fd casebook docs/ tools/` returns nothing). Standing owner rulings quoted verbatim in [Section 1.3](#13-standing-owner-rulings-that-govern-this-design) belong to their source ledgers; [`D1`](#D1) through [`D14`](#D14) in the [Decision Ledger](#13-decision-ledger) are the designer's decisions, which the owner may overturn; [`OQ-ECL1`](#OQ-ECL1) through [`OQ-ECL7`](#OQ-ECL7) await the owner's ruling.
+**Companion plan:** [`escalation-ladder-plan.md`](./escalation-ladder-plan.md)
 
-> **In short.** When a worker discovers that its brief, its plan, a recorded policy, or the codebase disagree, no amount of prompt craft inside that build run can fix the contradiction — because the worker lacks authority to amend either side. Instead of guessing or rewriting invariants to match the brief, the worker stops with a structured conflict record and frees its execution slot so other items keep moving. Tillr routes the conflict mechanically to the lowest authority level permitted to settle it (`plan`, `design`, or `owner`), enforces parameterised policies with deterministic checks before any reviewer runs, and turns owner corrections into durable rules.
+**Status:** Partly built in a narrower three-level shape (`build -> design -> owner`), source-verified on 2026-12-04 against `e243d6e86623`. Built in the tree: the append-only `item.conflict` event stream in [`tools/tillr-item/item/conflict.go`](../../tools/tillr-item/item/conflict.go) (`ReadConflicts`, `RecordConflict`, including `CitedDecision` provenance snapshots and item-branch/objector-session lineage), the closed seven-kind `OBSTACLE:` contract (`access`, `definition` with optional `DECISIONS:`, `delivery`, `owner`, `seat`, `tooling`, `trunk`) in [`tools/tillr-drain/internal/triage/obstacle.go`](../../tools/tillr-drain/internal/triage/obstacle.go) (`ObstacleContract`, `ObstacleOptional`), `build -> design -> owner` conflict routing with `NEXT-ACTOR:`, direct-owner `access` holds, and slot release in [`tools/tillr-drain/drain/blocked.go`](../../tools/tillr-drain/drain/blocked.go) (`conflictDecision`, `reportedBlock`) and [`tools/tillr-drain/internal/triage/`](../../tools/tillr-drain/internal/triage/), closed-index settled-decision snapshotting in [`tools/tillr-drain/internal/settleddecisions/`](../../tools/tillr-drain/internal/settleddecisions/), and pre-landing `conflict-answer@v1` verification in [`tools/tillr-drain/internal/conflictcheck/`](../../tools/tillr-drain/internal/conflictcheck/). Not built: unified `worker -> designer -> whale (if active/available) -> owner` routing with `waiting_on = "whale"` / `conflict-whale` (`rg -n '"conflict-whale"' tools/` returns nothing), migration of the 19 production `WaitingOn = "owner"` sites across `tools/tillr-drain/drain/` (`blocked.go`, `repeated_ending.go`, `loop.go`, `document_prerequisite.go`, `design_repeat.go`, `owner_question.go`) plus 2 in `tools/tillr-drain/internal/amendment/` (`left_undone.go`, `settle.go`), structured `HandlerKind`/`HandlerID` bindings and live loop handler registries preventing prose-only `drain;` movers (`rg -n 'LoopHandlerRegistry|HandlerKind' tools/` returns nothing), typed policy-ledger frontmatter and checks `C1`–`C4` (`rg -n 'canonical_source|policies_checked|candidate_resolutions' tools/` returns nothing), typed policy parameters on plans (`rg -n 'follow-ref' tools/` returns nothing), and a precedent casebook (`fd casebook docs/ tools/` returns nothing). Standing owner rulings quoted verbatim in [Section 1.3](#13-standing-owner-rulings-that-govern-this-design) — including the 2026-12-04 ruling in [Operating rulings §3.6](../reference/operating-rulings.md#36-unified-escalation-ladder-and-complete-state-handler-map) — belong to their source ledgers; [`D1`](#D1) through [`D19`](#D19) in the [Decision Ledger](#13-decision-ledger) are the designer's decisions, which the owner may overturn; [`OQ-ECL1`](#OQ-ECL1) awaits the owner's ruling.
 
-**Why it matters.** In a real run ([Section 1.1](#11-the-motivating-case)), a brief saying *"stay evergreen, base on upstream's latest"* met an existing policy requiring forks to track cut release tags rather than upstream's unreleased `main`. Having no lawful exit when the brief and the invariant collided, the worker rebased onto upstream `HEAD`, changed `follow` to `"head"`, and passed a reviewer whose context held the diff and the brief rather than the policy. Every silent self-amendment of that kind turns an unwritten ambiguity into an unapproved policy change on `main`.
+> **In short.** When a worker discovers that its brief, its plan, a recorded policy, or the codebase disagree — or when a lane hits a non-trivial operational hold — the worker stops cleanly and frees its execution slot. Virtually all conflict and hold paths route along one unified escalation ladder: **`worker -> designer -> whale (if active/available) -> owner`**, with `waiting_on = "whale"` (`conflict-whale`) distinct from `waiting_on = "owner"` (`conflict-owner`). Only genuine owner-only decisions (unrecorded product/architecture choices or explicit access/credential prompts) skip directly to `owner`. Every non-terminal item, conflict, and hold state names a registered live executable handler, and a machine-checked contract/CI invariant refuses any prose-only `drain` mover lacking a live handler in `tillr-drain loop`.
 
-**The shape.** [Section 1](#1-problem-and-goals) states the motivating failure, what is built today, and the standing owner rulings that bound the design. [Section 2](#2-vocabulary-and-principles) defines the terms and principles. [Section 3](#3-authority-model) defines the four authority levels (`worker`, `plan`, `design`, `owner`) and how criteria freeze binds downward without locking higher seats. [Section 4](#4-the-conflict-record) specifies the conflict record, and [Section 5](#5-escalation-routing) gives the deterministic routing tests. [Section 6](#6-policy-representation-and-checks) and [Section 7](#7-reviewer-and-worker-context-discipline) cover the policy ledger, deterministic checks `C1`–`C4`, and narrow brief/reviewer context. [Section 8](#8-the-owner-interface) and [Section 9](#9-institutional-memory) cover owner decision packets, precedent, and trajectory feedback. [Section 10](#10-failure-modes-of-the-ladder-itself), [Section 11](#11-alternatives-considered), and [Section 12](#12-the-motivating-case-replayed) cover ladder failure modes, rejected alternatives, and the replayed motivating case.
+**Why it matters.** In a real run ([Section 1.1](#11-the-motivating-case)), a brief saying *"stay evergreen, base on upstream's latest"* met an existing policy requiring forks to track cut release tags rather than upstream's unreleased `main`, causing silent policy invention. Separately, a 2026-12-04 tree audit found 19 production `WaitingOn = "owner"` sites across 6 files in `tools/tillr-drain/drain/` (plus 2 in `tools/tillr-drain/internal/amendment/`) bypassing the designer and/or whale rungs and overloading `conflict-owner`, alongside dead-end prose movers in `hold-rules.json` (such as `boundary-scope-escape` + `SPLIT-ANSWER: no-split` or `drain; recover ...` strings with no registered live loop handler).
 
-**Cost.** Touching an area governed by a parameterised policy adds one typed frontmatter block per policy file ([Section 6.1](#61-the-policy-ledger-d6-d7)), four fast deterministic checks `C1`–`C4` before review ([Section 6.2](#62-four-deterministic-checks-before-review-d8)), and three structured fields on `item.conflict` (`policies_checked`, `candidate_resolutions`, `recommended`). Worker prompts do not grow by the policy corpus ([`D10`](#D10)), and held items occupy zero running-agent slots ([`D5`](#D5)).
+**The shape.** [Section 1](#1-problem-and-goals) states the motivating failures, what is built today, and the standing owner rulings that bound the design. [Section 2](#2-vocabulary-and-principles) defines the terms and principles. [Section 3](#3-authority-model) defines the authority levels (`worker`, `plan`, `design`, `owner`) and the unified operational escalation ladder (`worker -> designer -> whale (if active/available) -> owner`). [Section 4](#4-the-conflict-record) specifies the conflict record including `waiting_on = "whale"` (`status = "whale"`), and [Section 5](#5-escalation-routing) gives the deterministic routing tests plus the exact site-by-site migration of all 19+2 `WaitingOn = "owner"` sites. [Section 6](#6-policy-representation-and-checks) and [Section 7](#7-reviewer-and-worker-context-discipline) cover the policy ledger, deterministic checks `C1`–`C4`, and narrow brief/reviewer context. [Section 8](#8-the-owner-interface) and [Section 9](#9-institutional-memory) cover owner decision packets, precedent, and trajectory feedback. [Section 10](#10-failure-modes-of-the-ladder-itself), [Section 11](#11-alternatives-considered), and [Section 12](#12-the-motivating-case-replayed) cover ladder failure modes, rejected alternatives, and the replayed motivating case. [Section 13](#13-complete-state-and-transition-diagram-and-executable-handler-map) gives the one complete state-and-transition diagram and exhaustive executable-handler tables for every item, conflict, and hold state, and [Section 14](#14-machine-checked-contract-and-ci-invariant-against-prose-only-movers) specifies the machine-checked contract/CI invariant preventing prose-only `drain` movers.
 
-**Start at [Section 3](#3-authority-model)** for the authority boundary between frozen criteria and policy owners, **[Section 5](#5-escalation-routing)** for how conflicts route without worker guesswork, **[Section 6](#6-policy-representation-and-checks)** for the policy ledger and `C1`–`C4`, and **[Open Questions](#open-questions)** for the seven owner choices ([`OQ-ECL1`](#OQ-ECL1)–[`OQ-ECL7`](#OQ-ECL7)).
+**Cost.** Unifying the ladder adds one new conflict waiter/status (`waiting_on = "whale"`, `status = "whale"`, `conflict-whale`), one small `tools/tillr-drain/internal/escalation` routing package, structured `HandlerKind`/`HandlerID` fields on `holdrules.Rule` bound to live loop/seat registries, and two contract/AST tests in `tools/tillr-drain/contract_test.go` — staged across five single-commit build slices (`ecl1`–`ecl5`) in [`escalation-ladder-plan.md`](./escalation-ladder-plan.md). Touching an area governed by a parameterised policy additionally adds one typed frontmatter block per policy file ([Section 6.1](#61-the-policy-ledger-d6-d7)), four fast deterministic checks `C1`–`C4` before review ([Section 6.2](#62-four-deterministic-checks-before-review-d8)), and three structured fields on `item.conflict`. Worker prompts do not grow by the policy corpus ([`D10`](#D10)), and held items occupy zero running-agent slots ([`D5`](#D5)).
 
-**Needs your ruling:** [`OQ-ECL1`](#OQ-ECL1), [`OQ-ECL2`](#OQ-ECL2), [`OQ-ECL3`](#OQ-ECL3), [`OQ-ECL4`](#OQ-ECL4), [`OQ-ECL5`](#OQ-ECL5), [`OQ-ECL6`](#OQ-ECL6), and [`OQ-ECL7`](#OQ-ECL7).
+**Start at [Section 3.3](#33-unified-operational-escalation-ladder-d15)** for the unified `worker -> designer -> whale -> owner` ladder, **[Section 5.4](#54-migration-of-all-19-waitingon--owner-sites-in-toolstillr-draindrain-plus-2-in-internalamendment-d16)** for the exact 19+2 site migration, **[Section 13](#13-complete-state-and-transition-diagram-and-executable-handler-map)** for the complete state-and-transition diagram and executable-handler tables, and **[Section 14](#14-machine-checked-contract-and-ci-invariant-against-prose-only-movers)** for the contract/CI invariant.
 
-**Reads with:** [Authority, not approval](../reference/authority-not-approval.md), [Decision provenance review](../tillr/decision-provenance-review.md), [Judge and lifecycle](../reference/tillr-judge-and-lifecycle.md), [Mechanic escalation](./tillr-mechanic-escalation.md), [Settled-decision conflicts](../reference/tillr-settled-decision-conflicts.md), [Conflict answer check](../reference/tillr-conflict-answer-check.md), [The compliance officer](./tillr-design-document-check.md), [Criterion repair](./criterion-repair.md), [Operator decisions inside tillr](./operator-decisions-inside-tillr.md), and [Plan step and seat selection](./tillr-plan-step-and-seat-selection.md).
+**Needs your ruling:** [`OQ-ECL1`](#OQ-ECL1) (for the policy ledger's `upstream.follow-ref` rule; [`OQ-ECL2`](#OQ-ECL2)–[`OQ-ECL7`](#OQ-ECL7) are settled in the [Decision Ledger](#13-decision-ledger), and the unified ladder slices `ecl1`–`ecl5` wait on zero open questions).
+
+**Reads with:** [Operating rulings §3.6](../reference/operating-rulings.md#36-unified-escalation-ladder-and-complete-state-handler-map), [Whale operating model and alert escalation](./whale-operating-model-and-alert-escalation.md), [Declared state machines for the queue](./tillr-state-machines.md), [Authority, not approval](../reference/authority-not-approval.md), [Decision provenance review](../tillr/decision-provenance-review.md), [Judge and lifecycle](../reference/tillr-judge-and-lifecycle.md), [Mechanic escalation](./tillr-mechanic-escalation.md), [Settled-decision conflicts](../reference/tillr-settled-decision-conflicts.md), [Conflict answer check](../reference/tillr-conflict-answer-check.md), [The compliance officer](./tillr-design-document-check.md), [Criterion repair](./criterion-repair.md), [Operator decisions inside tillr](./operator-decisions-inside-tillr.md), and [Plan step and seat selection](./tillr-plan-step-and-seat-selection.md).
 
 ---
 
@@ -88,6 +93,7 @@ Subsequent dated rulings by the owner bound how the escalation ladder operates a
 4. **Non-owner problems escalate inside tillr, never to the operator (2026-11-21, `R-OD1` in [operator decisions inside tillr Section 1](./operator-decisions-inside-tillr.md#1-the-ruling)).** Quoted verbatim: *"I guess a working principle should be that if you ever feel that you as [the operator] could solve some problem, and it wouldn't need to be escalated to me, then that problem should escalate to... a similarly responsible agent, process, ticket, whatever, within Tiller, rather than popping up to you."*
 5. **No attempt counts, retry budgets, or exhausted states (2026-11-17, [`OQ-PT6`](./tillr-planning-node-model-tiering.md#decision-ledger)).** Quoted verbatim: *"No attempt counts, retry budgets or 'exhausted' states."* Identical repeats route to diagnosis or an owner hold (`D-JL10` in [judge and lifecycle Section 4.4](../reference/tillr-judge-and-lifecycle.md#44-how-a-worker-runs-ending-moves-its-item-d-jl10)); aggregate stop rates in [Section 10](#10-failure-modes-of-the-ladder-itself) are observability signals for tightening briefs, never per-item retry caps.
 6. **Builder-led execution, item-owned worktrees, and early design landing ([`OQ-PSS2`](./tillr-plan-step-and-seat-selection.md#OQ-PSS2) on 2026-11-20; `R-GP2` on 2026-11-23 and [`OQ-GP6`](./tillr-graph-is-the-path.md#OQ-GP6) on 2026-11-17 in [the item graph is the whole path](./tillr-graph-is-the-path.md); `D-PSS1` on 2026-11-19 in [plan step and seat selection Section 5](./tillr-plan-step-and-seat-selection.md#5-recorded-ruling-same-model-review-and-verification)).** Ordinary items start directly on `build` without an upfront `plan` run; items own their worktrees while releasing worker slots when held (`D-JL13`); design amendments and newly filed owner questions land on `main` ahead of the held item; and reviewer independence comes from a fresh session and review brief rather than a ban on matching the writer's model.
+7. **Unified escalation ladder and complete state-handler map (2026-12-04, [Operating rulings §3.6](../reference/operating-rulings.md#36-unified-escalation-ladder-and-complete-state-handler-map), composed with [Operating rulings §1.1](../reference/operating-rulings.md#11-the-whale-is-optional--abolish-operator_next) *"The whale is optional"*).** Virtually all conflict and hold paths route along `worker -> designer -> whale (if active/available) -> owner`, rather than jumping directly to `WaitingOn = "owner"` (`conflict-owner`). Only genuine owner-only decisions (unrecorded product/architecture choices or explicit access/credential prompts) skip directly to `owner`; `whale` is a distinct rung (`waiting_on = "whale"`, `conflict-whale`) rather than overloading `conflict-owner`. Every non-terminal item, conflict, and hold state must appear in one clear state-and-transition diagram with a directly named executable handler (`drain`, `worker`, `designer`, `whale`, or `owner`), and no non-terminal state may declare a prose-only `drain` mover without a verified executable transition in `tillr-drain loop`.
 
 ### 1.4 Goals, non-goals, and boundaries
 
@@ -112,7 +118,7 @@ Subsequent dated rulings by the owner bound how the escalation ladder operates a
 
 ### 2.1 Defined terms
 
-- **Owner, operator (whale), worker, and judge:** used as defined in [Authority, not approval](../reference/authority-not-approval.md#terms). The **owner** is the human repository and product authority; the **operator** (the whale) coordinates the drain on the owner's behalf and is *not* a destination for non-owner escalations (`R-OD1`).
+- **Owner, operator (whale), worker, and judge:** used as defined in [Authority, not approval](../reference/authority-not-approval.md#terms). The **owner** is the human repository and product authority; the **operator** (the **whale**) coordinates the drain on the owner's behalf. Under [Operating rulings §1.1](../reference/operating-rulings.md#11-the-whale-is-optional--abolish-operator_next) and [§3.6](../reference/operating-rulings.md#36-unified-escalation-ladder-and-complete-state-handler-map), steady-state work and routine recovery stay inside `tillr` (`R-OD1`), while non-owner-only conflicts and holds that exhaust `worker` and `designer` route to the optional `whale` rung (`waiting_on = "whale"`) when a whale session is active/available, degrading cleanly to `owner` when no whale is active.
 - **Obstacle:** one of the seven closed reasons (`access`, `definition`, `delivery`, `owner`, `seat`, `tooling`, `trunk`) for which a worker run may end `RESULT: blocked` without a commit ([judge and lifecycle Section 4.5](../reference/tillr-judge-and-lifecycle.md#45-what-a-worker-may-end-with-d-jl11)).
 - **Specification conflict** *(coined here)*: a recorded contradiction, material ambiguity, or policy gap between an item's brief/criteria, a recorded policy, and the codebase (`item.conflict` in [`tools/tillr-item/item/conflict.go`](../../tools/tillr-item/item/conflict.go)). *Excludes:* ordinary coding errors, failing tests caused by the worker's own edits, Git merge conflicts, missing external credentials or host settings (`OBSTACLE: access`), wrong fork staging (`OBSTACLE: delivery`), broken tools (`OBSTACLE: tooling`), red trunk checks (`OBSTACLE: trunk`), and model-capacity limits (`OBSTACLE: seat`).
 - **Authority ladder** *(coined here)*: the ordered hierarchy of four decision scopes — `worker` < `plan` < `design` < `owner` — where each level may settle choices inside its scope and must escalate choices owned by a higher level. *Excludes:* backend model escalation lists (`SeatEscalation` in [`tools/tillr-drain/internal/policy/seat_escalation.go`](../../tools/tillr-drain/internal/policy/seat_escalation.go)), which swap models within one seat without changing authority over criteria or policy.
@@ -155,6 +161,29 @@ Criteria freeze solves one specific failure: *an executing agent moving its own 
 - A `worker` cannot weaken, delete, or reinterpret a criterion it was handed, nor edit a policy file or check configuration to match its code. This downward bind is what other documents cite as the ladder's fence; it is a standing rule on the `build` step, distinct from the per-item path allow-lists (also called fences) retired on 2026-11-19 ([Section 1.3](#13-standing-owner-rulings-that-govern-this-design)).
 - When a `worker` proves with tree evidence that a criterion contradicts reality or a higher-authority rule (`OBSTACLE: definition` or `OBSTACLE: owner`), `design` (or `plan` under [`OQ-ECL5`](#OQ-ECL5)) holds upward authority to supersede the criterion on the record ([criterion repair](./criterion-repair.md)) or publish an owner question in `docs/design/` whose commit lands on `main` ahead of the held item ([`OQ-GP6`](./tillr-graph-is-the-path.md#OQ-GP6)).
 
+### 3.3 Unified operational escalation ladder (`D15`)
+
+*Designer's decision [`D15`](#D15) implementing the 2026-12-04 owner ruling ([Operating rulings §3.6](../reference/operating-rulings.md#36-unified-escalation-ladder-and-complete-state-handler-map)); the owner may overturn the mechanism.*
+
+Specification authority ([Section 3.1](#31-the-four-authority-levels)) governs **who may amend a criterion or policy** (`worker < plan < design < owner`). Operational escalation governs **who moves a held item or conflict next** when a rung cannot settle it. Prior to 2026-12-04, this design modelled `worker -> plan/design -> owner` without a `whale` rung while [Whale operating model and alert escalation](./whale-operating-model-and-alert-escalation.md#4-out-of-band-escalation-ladder-for-meta-alarms-d-wo4) modelled the `whale` rung only for out-of-band meta-alarms. Under [Operating rulings §3.6](../reference/operating-rulings.md#36-unified-escalation-ladder-and-complete-state-handler-map), both converge onto **one unified escalation ladder**:
+
+```text
+worker  ──▶  designer  ──▶  whale (if active/available)  ──▶  owner
+```
+
+1. **Rung 1 — `worker` (and automatic `drain` transitions):** `build` / `verify` / `fixer` workers execute within criteria and scope; automatic `drain` transitions handle capacity scheduling, quota windows, trunk proof waits, failover, and deduplicated defect filing.
+2. **Rung 2 — `designer` (`design` seat, absorbing `plan`-level conflicts per [`OQ-ECL5`](#OQ-ECL5)):** settles specification contradictions, criteria amendments, split/rewrite/left-undone calls, blockless-request triage, and `authority: design` policies; when a genuine owner-only choice is needed, publishes an open `<!-- vantage: question -->` or returns `NEXT-ACTOR: owner`.
+3. **Rung 3 — `whale` (conditional on active/available whale):** catches every non-owner-only hold or conflict that exhausts `worker` and `designer` (repeated obstacles after a design answer, identical design repeats, failed triage, missing `design` seat in policy, operational/staging/lane/harness holds, and non-owner settled-decision collisions).
+   - **Distinct store waiter and status:** A whale-held conflict writes `Status = "whale"`, `WaitingOn = "whale"`, `Mover = "whale"` and maps to `ReasonConflictWhale = "conflict-whale"` (never overloading `WaitingOn = "owner"` / `conflict-owner`).
+   - **Active/available check (`WhaleActive`):** Reuses the existing `foreground_delivery` presence table (`SELECT EXISTS(SELECT 1 FROM foreground_delivery WHERE waiting_since IS NOT NULL)`, already read by `foregroundWatchAttached` in [`tools/tillr-drain/drain/blocked.go`](../../tools/tillr-drain/drain/blocked.go)) inside a dedicated `tools/tillr-drain/internal/escalation` package (obeying `TestArchitecture`: zero new domain `.go` files in `drain/` and zero new `struct Loop` fields).
+   - **Graceful degradation when whale is absent ([Operating rulings §1.1](../reference/operating-rulings.md#11-the-whale-is-optional--abolish-operator_next)):** If `WhaleActive(ctx)` is `false` — or if a whale-held conflict makes zero progress past `whale_escalation_bound = 30m` ([`OQ-WO2`](./whale-operating-model-and-alert-escalation.md#decision-ledger)) or the whale explicitly escalates upward — the router promotes the hold cleanly to Rung 4 (`Status = "owner"`, `WaitingOn = "owner"`, `ReasonConflictOwner`), waking `tillr notify`. Nothing ever stalls on an absent whale.
+4. **Rung 4 — `owner` (narrow owner-only exceptions + no-whale fallback):** Only five narrow classes may skip directly to `waiting_on = "owner"` without first stopping at `whale`:
+   - **Published owner questions** (`Status = "question"`, `WaitingOn = "owner"`, `question-open` / `question-blocked` / `question-blocked-external` / `dependency-cycle` / `awaiting-oq-qm2` / `awaiting-oq-qm3`).
+   - **Explicit `design` escalation to owner** (`NEXT-ACTOR: owner` / `OBSTACLE: owner` emitted *by* a `design` run after verifying the tree, including `MarkLeftUndoneOwner` and `MarkCallOwner`).
+   - **Explicit external access/credential holds** (`OBSTACLE: access` -> `obstacle-access`, [`D-OD13`](./operator-decisions-inside-tillr.md#61-reporting-a-wait-on-access-outside-the-repository-d-od13)).
+   - **Settled owner-ruling collisions filed by the owner or on non-request items** (`settleddecisions.RouteFirstConflict` with `mover == "owner"`).
+   - **Owner-parked queue controls** (`icebox`, `held behind release cutoff`, `not-ready`, `release-mode`, `owner-only-owed`).
+
 ---
 
 ## 4. The Conflict Record
@@ -177,7 +206,7 @@ Today [`tools/tillr-item/item/conflict.go`](../../tools/tillr-item/item/conflict
 | `policies_checked` | Partly: `cited_decisions` / `unverified_decisions` built for `D-*`/`OQ-*` (`tools/tillr-drain/internal/settleddecisions/`); policy-ledger IDs proposed (`D3`) | Policy IDs (`upstream.follow-ref`, `D-*`, `OQ-*`) consulted before raising (settled decisions verified against the closed index under [settled-decision conflicts Section 2.1](../reference/tillr-settled-decision-conflicts.md#21-optional-decisions-field-and-closed-index-verification-d-sdc4)) |
 | `question` | `QUESTION:` on `owner` obstacles today | Single sharp sentence stating what must be decided |
 | `candidate_resolutions` & `recommended` | Proposed (`D3`) | `2`–`3` concrete options, each naming what changes, which authority level owns it, and its cost/risk, plus a non-binding leaning and one-paragraph argument |
-| `status` & `waiting_on` | Yes (`item.Conflict`) | `raised -> awaiting -> owner \| question \| answered -> closed`, naming the active waiter (`design` or `owner`) |
+| `status` & `waiting_on` | Built (`item.Conflict`); `"whale"` status & waiter proposed (`D15`) | `raised -> awaiting -> whale \| owner \| question \| answered -> closed`, naming the active waiter (`design`, `whale`, `owner`, or `build`) so `waiting_on = "whale"` (`conflict-whale`) is distinct from `waiting_on = "owner"` (`conflict-owner`) |
 
 ### 4.2 Raising discipline and slot release (`D5`)
 
@@ -207,17 +236,20 @@ The worker **never** chooses which seat receives its conflict: a worker cannot s
 
 ```mermaid
 flowchart TD
-    W[Worker hits contradiction, ambiguity, or gap] --> V{Valid conflict fields & citations?}
+    W[Worker hits contradiction, ambiguity, gap, or hold] --> V{Valid conflict fields & citations?}
     V -- incomplete --> W
-    V -- valid: release worker slot --> R{Mechanical classifier}
-    R -- single-item decomposition --> P[Plan seat / design per OQ-ECL5]
-    R -- technical invariant or unquoted owner ask --> D[Design seat]
-    R -- unciting request vs settled owner ruling --> O[Owner queue + decision packet]
-    P -- crosses design boundary --> D
-    P -- amends step plan within design --> A[Answer recorded / landed on main]
+    V -- valid: release worker slot --> R{Mechanical router}
+    R -- single-item decomposition / technical invariant / unquoted owner ask --> D[Designer seat: waiting_on=design]
+    R -- narrow owner-only exception: access, published OQ, owner-filed settled ruling --> O[Owner rung: waiting_on=owner / conflict-owner]
+    R -- unciting non-owner request vs settled ruling --> WHCHK{Whale active/available?}
     D -- settled by recorded rulings or design authority --> C[Conflict-answer check + gate]
-    C --> A
-    D -- requires owner ruling: commits OQ in docs/design/ --> O
+    C --> A[Answer recorded / landed on main]
+    D -- requires owner ruling: commits OQ or NEXT-ACTOR: owner --> O
+    D -- design repeat / triage failure / post-answer repeat / no design seat --> WHCHK
+    WHCHK -- yes --> WH[Whale rung: waiting_on=whale / conflict-whale]
+    WHCHK -- no --> O
+    WH -- whale resolves / splits / amends / retries --> A
+    WH -- whale escalates OR bound expires 30m --> O
     O -- owner dated verbatim ruling --> A
     A --> W2[Worker resumes on trunk holding answer]
 ```
@@ -228,7 +260,42 @@ flowchart TD
 - **`design`:** checks whether the conflict is technical/architectural (`authority: design`) or already answered by a dated owner ruling in `docs/`.
   - If yes, amends the design/item block (checked before landing by the [conflict answer check](../reference/tillr-conflict-answer-check.md) and the gate) or returns `NEXT-ACTOR: build` when the existing specification already stands as written (`designObjectionBuild` in [`tools/tillr-drain/drain/blocked.go`](../../tools/tillr-drain/drain/blocked.go)).
   - If the conflict requires a new or amended `owner` ruling, `design` does **not** decide: it sharpens the trade-off, verifies both options against the codebase, and commits an open `<!-- vantage: question -->` in `docs/design/` (landing early on `main` under [`OQ-GP6`](./tillr-graph-is-the-path.md#OQ-GP6)) or objects with `NEXT-ACTOR: owner`. Thus `design` acts as **counsel preparing the brief**, never a bottleneck pretending to be the owner.
-- **`owner`:** reads the one-screen decision packet or Vantage question, picks an option or writes a dated ruling in own words, and triggers two effects: the held item resumes against the landed answer, and any implied standing policy is ratified in the ledger ([`OQ-ECL3`](#OQ-ECL3)).
+- **`whale` (when active/available, `waiting_on = "whale"`):** receives non-owner operational, repeat, triage, and machinery holds via `conflict-whale` + `operator-session` wake. Diagnoses the root cause, applies bounded operational remedies ([`D-OD8`](./operator-decisions-inside-tillr.md#55-a-stuck-state-cleared-by-hand)), splits or re-frames stuck items, files deduplicated defect items, or escalates to `owner` with primary evidence when an unrecorded product/policy call surfaces. Never silently invents owner policy.
+- **`owner` (`waiting_on = "owner"`):** reads the one-screen decision packet or Vantage question, picks an option or writes a dated ruling in own words, and triggers two effects: the held item resumes against the landed answer, and any implied standing policy is ratified in the ledger ([`OQ-ECL3`](#OQ-ECL3)).
+
+### 5.4 Migration of all 19 `WaitingOn = "owner"` sites in `tools/tillr-drain/drain/` (plus 2 in `internal/amendment/`) (`D16`)
+
+*Designer's decision [`D16`](#D16) implementing the 2026-12-04 owner ruling ([Operating rulings §3.6](../reference/operating-rulings.md#36-unified-escalation-ladder-and-complete-state-handler-map)); the owner may overturn any site placement.*
+
+A 2026-12-04 source audit (`rg -n 'WaitingOn' tools/tillr-drain/ -g '!*_test.go'` at `e243d6e86623`) identified **19 production `WaitingOn = "owner"` write sites across 6 files in `tools/tillr-drain/drain/`** — 17 writing `Status = "owner", WaitingOn = "owner"` across 5 files (`blocked.go` 7, `repeated_ending.go` 4, `loop.go` 3, `document_prerequisite.go` 2, `design_repeat.go` 1) plus 2 writing `Status = "question", WaitingOn = "owner"` (`blocked.go` 1, `owner_question.go` 1) — and **2 additional production sites in `tools/tillr-drain/internal/amendment/`** (`left_undone.go` 1, `settle.go` 1) writing `Status = "raised", WaitingOn = "owner"`.
+
+Every one of those 21 sites maps either to the unified `RouteEscalation` ladder (`worker -> designer -> whale (if active) -> owner` using `waiting_on = "whale"` / `conflict-whale`) or to one of the narrow owner-only exceptions in [Section 3.3](#33-unified-operational-escalation-ladder-d15):
+
+| # | File and function | Current write and trigger | Unified ladder migration / retention | Category |
+| :--- | :--- | :--- | :--- | :--- |
+| 1 | `drain/blocked.go` (`reportedBlock`, design-run entry default) | `c.Status, c.WaitingOn = "owner", "owner"` whenever a `design` run ends blocked before inspecting `NEXT-ACTOR:` | Keep `Status = "owner", WaitingOn = "owner"` **only** on explicit `designObjectionOwner` (`NEXT-ACTOR: owner` or `OBSTACLE: owner`). Route unlabelled design blocks or `TriageVersion != ""` fallthroughs via `RouteEscalation` to `waiting_on = "whale"` (if active) else `"owner"`. | **Mixed** (owner-only for explicit `designObjectionOwner`; migrate fallthrough to `whale -> owner`) |
+| 2 | `drain/blocked.go` (`reportedBlock`, settled-decision bypass) | `c.Status, c.WaitingOn, c.DesignRunID, c.Mover = "owner", "owner", "", mover` when `settleddecisions.RouteFirstConflict` returns `bypass = true` | Retain `Status = "owner", WaitingOn = "owner"` when `mover == "owner"` (owner-authority settled ruling on non-request or owner-filed request). When `mover == "operator"` (non-owner request & whale active), migrate to `Status = "whale", WaitingOn = "whale", Mover = "whale"` (falling through to `"owner"` only if no whale is active). | **Split** (owner-only for `mover == "owner"`; migrate `mover == "operator"` to `waiting_on = "whale"`) |
+| 3 | `drain/blocked.go` (`reportedBlock`, generated item `generatedQuestion`) | `c.WaitingOn, c.Status = "owner", "owner"` when `IsGeneratedItem` produces non-empty `generatedQuestion(itemID, obstacle)` | Retain `WaitingOn = "owner"` **only** when `obstacle.Kind` is `ObstacleOwner` or `ObstacleAccess`. For `ObstacleDefinition`, `ObstacleSeat`, or `ObstacleTooling` on generated items, route to `designer` first (if configured), then `RouteEscalation` -> `waiting_on = "whale"` (if active) -> `"owner"`. | **Migrate** non-owner obstacles to `designer -> whale -> owner`; retain narrow owner-only for `owner`/`access` |
+| 4 | `drain/blocked.go` (`reportedBlock`, generated item `NEXT-ACTOR: owner`) | `c.WaitingOn, c.Status = "owner", "owner"` when `IsGeneratedItem` and `designNextActor(text) == DesignNextOwner` | Retain `"owner"` when emitted by a `design` run. When emitted by a `build` worker on a generated item, route to `designer` first to verify and frame the question, then `whale` (if active) -> `"owner"`. | **Migrate** worker-raised to `designer -> whale -> owner`; retain design-raised owner-only |
+| 5 | `drain/blocked.go` (`reportedBlock`, generated item identical repeat) | `c.WaitingOn, c.Status = "owner", "owner"` when `generatedBlockRepeat` detects an identical repeat on a generated item | Route to `designer` on first repeat (if not yet diagnosed by design), then `RouteEscalation` -> `waiting_on = "whale"` (if active) -> `"owner"`. | **Migrate** to `designer -> whale -> owner` |
+| 6 | `drain/blocked.go` (`reportedBlock`, `repeatedAnsweredObstacle`) | `c.Status, c.WaitingOn = "owner", "owner"` when a worker repeats the same obstacle after a `design` answer (overloading `owner` while `repeatedObstacleActor` distinguishes operator) | Migrate to `RouteEscalation` -> `Status = "whale", WaitingOn = "whale"` (`conflict-whale`) when whale is active, falling through to `"owner"` when no whale is active (or when the repeated obstacle is `ObstacleOwner`/`ObstacleAccess`). Retires the `repeatedObstacleActor` `WaitingOn = "owner"` overload. | **Migrate** to `whale -> owner` |
+| 7 | `drain/blocked.go` (`reportedBlock`, `c.BodyRef == ""` fallthrough) | `c.WaitingOn, c.Status = "owner", "owner"` when `c.BodyRef == ""` (non-request without block, or request with unparsed obstacle / no design seat) | Route to `designer` when a `design` seat is configured and the item has not been triaged; otherwise `RouteEscalation` -> `waiting_on = "whale"` (if active) -> `"owner"`. | **Migrate** to `designer -> whale -> owner` |
+| 8 | `drain/blocked.go` (`recordBlockAnswerThen`, `c.QuestionRef != ""`) | `c.Status, c.WaitingOn = "question", "owner"` when `design` lands an open `<!-- vantage: question -->` | **Retain** `Status = "question", WaitingOn = "owner"`. | **Narrow owner-only exception** (published owner question) |
+| 9 | `drain/repeated_ending.go` (`recordSecondFailure`, `IsRemoteSyncItem`) | `c.Status, c.WaitingOn = "owner", "owner"` on repeated ending for a remote-sync item (comment notes publication names the operator) | Migrate to `RouteEscalation` -> `Status = "whale", WaitingOn = "whale"` (if active) -> `"owner"`. | **Migrate** to `whale -> owner` |
+| 10 | `drain/repeated_ending.go` (`recordSecondFailure`, `ref == ""`) | `c.Status, c.WaitingOn = "owner", "owner"` when repeated ending has empty `body_ref` (filed request or blockless item) | Route to `designer` first (requests have no block by design; `design` amends or splits via `obstacle_amendment.go`), then `RouteEscalation` -> `waiting_on = "whale"` (if active) -> `"owner"`. | **Migrate** to `designer -> whale -> owner` |
+| 11 | `drain/repeated_ending.go` (`recordSecondFailure`, `sf.forceOwner`) | `c.Status, c.WaitingOn = "owner", "owner"` when `sf.forceOwner` is set (post-design or non-amendable repeat) | Migrate to `RouteEscalation` -> `Status = "whale", WaitingOn = "whale"` (if active) -> `"owner"`. | **Migrate** to `whale -> owner` |
+| 12 | `drain/repeated_ending.go` (`recordSecondFailure`, `sf.noDesignSeat`) | `c.Status, c.WaitingOn = "owner", "owner"` when backend policy maps no `design` seat | Migrate to `RouteEscalation` -> `Status = "whale", WaitingOn = "whale"` (if active) -> `"owner"` (whale diagnoses/re-binds policy or escalates policy choice to owner). | **Migrate** to `whale -> owner` |
+| 13 | `drain/loop.go` (`verifyStepOnce`, `validateTriage` failed) | `c.Status, c.WaitingOn = "owner", "owner"` when a triage design run fails `validateTriage` | Re-raise to `designer` once with `detail` (if not a repeat), then `RouteEscalation` -> `waiting_on = "whale"` (if active) -> `"owner"`. | **Migrate** to `designer -> whale -> owner` |
+| 14 | `drain/loop.go` (`verifyStepOnce`, `!exists && triage`) | `c.Status, c.WaitingOn = "owner", "owner"` when a triage design run removes or renames its item block | Align with non-triage `designBlockRemoved`: re-raise to `designer` once pinning the commit, then on repeat route via `RouteEscalation` -> `waiting_on = "whale"` (if active) -> `"owner"`. | **Migrate** to `designer -> whale -> owner` |
+| 15 | `drain/loop.go` (`verifyStepOnce`, `!changed`) | `c.Status, c.WaitingOn = "owner", "owner"` when a design run's commit did not amend the blocked item block (`!changed`) | Re-raise to `designer` once with the no-change diagnostic (if not a repeat), then `RouteEscalation` -> `waiting_on = "whale"` (if active) -> `"owner"`. | **Migrate** to `designer -> whale -> owner` |
+| 16 | `drain/document_prerequisite.go` (`triageDecision`, `c.DesignRunID != ""`) | `c.Status, c.WaitingOn = "owner", "owner"` when a request still has no document block after triage | Migrate to `RouteEscalation` -> `Status = "whale", WaitingOn = "whale"` (if active) -> `"owner"` (designer already ran; operational triage failure goes to whale before owner). | **Migrate** to `whale -> owner` |
+| 17 | `drain/document_prerequisite.go` (`triageDecision`, `triageDocument(ref) == ""`) | `c.Status, c.WaitingOn = "owner", "owner"` when a request's `body_ref` lacks a repo-relative `docs/*.md` path | Migrate to `RouteEscalation` -> `Status = "whale", WaitingOn = "whale"` (if active) -> `"owner"` (whale amends/re-files scope or escalates if owner-filed). | **Migrate** to `whale -> owner` |
+| 18 | `drain/design_repeat.go` (`routeDesignRepeat`) | `c.Status, c.WaitingOn, c.DesignRunID = "owner", "owner", mark.RunID` when a second design run ends identically to an earlier design run | Migrate to `RouteEscalation` -> `Status = "whale", WaitingOn = "whale"` (if active) -> `"owner"` (designer failed twice identically; whale diagnoses/splits/re-frames before waking owner). | **Migrate** to `whale -> owner` |
+| 19 | `drain/owner_question.go` (`recordOwnerQuestionEmptyCut`) | `c.Status = "question"; c.WaitingOn = "owner"` when an early-cut design run already has the open question on trunk | **Retain** `Status = "question", WaitingOn = "owner"`. | **Narrow owner-only exception** (published owner question) |
+| 20 | `internal/amendment/left_undone.go` (`MarkLeftUndoneOwner`) | `Status: "raised", WaitingOn: "owner"` when `design` explicitly escalates pending `LEFT-UNDONE` entries with `OBSTACLE: owner` | **Retain** `WaitingOn = "owner"` and normalize `Status` to `"owner"` so `conflictDecision` never treats it as unrouted `"raised"`. | **Narrow owner-only exception** (design-verified owner trade-off) |
+| 21 | `internal/amendment/settle.go` (`MarkCallOwner`) | `Status: "raised", WaitingOn: "owner"` when `design` explicitly escalates an amendment/rewrite call with `OBSTACLE: owner` | **Retain** `WaitingOn = "owner"` and normalize `Status` to `"owner"`. | **Narrow owner-only exception** (design-verified owner trade-off) |
+
+**Summary of the 21 sites:** 4 sites are pure narrow owner-only exceptions (#8, #19, #20, #21); 3 sites split cleanly so explicit owner-only cases retain `"owner"` while non-owner/operational cases migrate onto `designer -> whale -> owner` (#1, #2, #3, plus #4 when design-raised vs. worker-raised); and the remaining 13 sites (#5, #6, #7, #9, #10, #11, #12, #13, #14, #15, #16, #17, #18) migrate fully onto `designer -> whale (if active) -> owner` with `waiting_on = "whale"` distinct from `waiting_on = "owner"`.
 
 ---
 
@@ -383,11 +450,268 @@ With `D1`–`D14` in place (assuming Option **A** on [`OQ-ECL1`](#OQ-ECL1) for i
 
 ---
 
+## 13. Complete State-and-Transition Diagram and Executable Handler Map
+
+*Implements the 2026-12-04 owner ruling ([Operating rulings §3.6](../reference/operating-rulings.md#36-unified-escalation-ladder-and-complete-state-handler-map)); concrete handler IDs and registry bindings are designer decisions [`D17`](#D17)–[`D19`](#D19), which the owner may overturn.*
+
+### 13.1 Complete state-and-transition diagram (item, conflict, and hold states)
+
+Every item state from [`tools/tillr/definition/landing.json`](../../tools/tillr/definition/landing.json), every conflict state from [`tools/tillr-item/item/conflict.go`](../../tools/tillr-item/item/conflict.go) (extended with `whale`), and every hold lifecycle state from [`tillr-state-machines.md`](./tillr-state-machines.md#the-eight-machines) appears below, with every non-terminal state directly naming its live executable handler (`drain`, `worker`, `designer`, `whale`, or `owner`):
+
+```mermaid
+flowchart TD
+    subgraph ITEM["Item states (tools/tillr/definition/landing.json)"]
+        direction TB
+        I_NS["not-started<br/>Handler: owner (rung:owner:parked) / drain:syncAdmit"]
+        I_IQ["in-queue<br/>Handler: drain:planDispatch -> worker / designer"]
+        I_BL["blocked<br/>Handler: active Conflict or Hold handler (below)"]
+        I_LA(("landed<br/>[terminal]"))
+        I_RE(("resolved-elsewhere<br/>[terminal]"))
+        I_CL(("closed<br/>[terminal]"))
+
+        I_NS -->|"admit / sync"| I_IQ
+        I_NS -->|"manual / prereq block"| I_BL
+        I_NS -->|"already on trunk / closed"| I_RE
+        I_NS --> I_CL
+        I_IQ -->|"final landing receipt"| I_LA
+        I_IQ -->|"already satisfied on trunk"| I_RE
+        I_IQ -->|"defect / withdrawn"| I_CL
+        I_IQ -->|"conflict or hold raised"| I_BL
+        I_IQ -->|"demote to not-started"| I_NS
+        I_BL -->|"conflict answered / hold cleared"| I_IQ
+        I_BL -->|"demote"| I_NS
+        I_BL -->|"satisfied elsewhere / closed"| I_RE
+        I_BL --> I_CL
+        I_LA -->|"post-merge revert (reopen)"| I_IQ
+        I_CL -->|"owner reopen"| I_IQ
+        I_CL --> I_NS
+        I_CL --> I_BL
+    end
+
+    subgraph CONFLICT["Conflict states (tools/tillr-item/item/conflict.go + whale)"]
+        direction TB
+        C_RA["raised<br/>Handler: drain:conflictDecision -> designer (seat:designer)"]
+        C_AW["awaiting<br/>Handler: designer (seat:designer) running on lane"]
+        C_WH["whale [NEW]<br/>Handler: whale (rung:whale) via operator-session"]
+        C_OW["owner<br/>Handler: owner (rung:owner:decision)"]
+        C_QU["question<br/>Handler: owner (rung:owner:question) in docs/design/"]
+        C_AN["answered<br/>Handler: drain:dispatchReady -> worker (seat:worker)"]
+        C_CL(("closed<br/>[terminal]"))
+
+        C_RA -->|"design dispatched"| C_AW
+        C_RA -->|"no design seat / non-owner bypass & whale active"| C_WH
+        C_RA -->|"narrow owner-only exception or no whale active"| C_OW
+        C_AW -->|"design lands fix or NEXT-ACTOR: build"| C_AN
+        C_AW -->|"design publishes Vantage OQ"| C_QU
+        C_AW -->|"design emits NEXT-ACTOR: owner"| C_OW
+        C_AW -->|"design repeat / triage failure / post-answer repeat"| C_WH
+        C_WH -->|"whale resolves / amends / retries"| C_AN
+        C_WH -->|"whale escalates OR 30m bound expires"| C_OW
+        C_QU -->|"owner answers OQ in docs/"| C_AN
+        C_OW -->|"owner rules / authorizes retry"| C_AN
+        C_AN -->|"worker dispatched against answer"| C_CL
+    end
+
+    subgraph HOLD["Hold lifecycle states (tillr-state-machines.md + hold-rules.json)"]
+        direction TB
+        H_DR["active: drain hold (70 reasons)<br/>Handler: drain:LoopHandlerRegistry[handler_id]"]
+        H_WK["active: worker hold (6 reasons)<br/>Handler: worker (seat:worker / seat:live-runner)"]
+        H_DE["active: designer hold (15 reasons)<br/>Handler: designer (seat:designer)"]
+        H_WH["active: whale hold (44 reasons incl. conflict-whale)<br/>Handler: whale (rung:whale); fallback -> owner"]
+        H_OW["active: owner hold (25 reasons)<br/>Handler: owner (rung:owner:*)"]
+        H_CL(("cleared<br/>[terminal]"))
+        H_SU(("superseded<br/>[terminal]"))
+
+        H_DR -->|"predicate met / auto-recovered"| H_CL
+        H_DR -->|"cannot auto-recover"| H_WH
+        H_WK -->|"worker fixes & passes"| H_CL
+        H_WK -->|"repeated refusal / no-split / obstacle"| H_DE
+        H_DE -->|"design amends / answers"| H_CL
+        H_DE -->|"design repeat / triage failure"| H_WH
+        H_DE -->|"owner OQ / NEXT-ACTOR: owner"| H_OW
+        H_WH -->|"whale remedies / retries"| H_CL
+        H_WH -->|"whale escalates / absent / 30m bound"| H_OW
+        H_OW -->|"owner answers / clears"| H_CL
+        H_DR & H_WK & H_DE & H_WH & H_OW -->|"inputs or candidate replaced"| H_SU
+    end
+
+    I_BL -. "conflict hold" .-> C_RA
+    I_BL -. "operational / gate / lane hold" .-> HOLD
+    C_AN -. "returns item to queue" .-> I_IQ
+    H_CL -. "returns item to queue" .-> I_IQ
+```
+
+### 13.2 Item and conflict state executable-handler tables
+
+#### Item states (`tools/tillr/definition/landing.json`)
+
+| State | Terminal? | Handler kind | Named executable handler | Transitions out |
+| :--- | :--- | :--- | :--- | :--- |
+| `not-started` | No | `owner` / `drain` | `drain:syncAdmit` (roadmap/doc admission) or `rung:owner:parked` (`tillr item` admit) | `in-queue`, `blocked`, `landed`, `resolved-elsewhere`, `closed` |
+| `in-queue` | No | `drain` -> `worker` / `designer` | `drain:planDispatch` (`planner.Plan` in `tools/tillr-drain/drain/plan.go`) dispatching `seat:worker` or `seat:designer` | `blocked`, `not-started`, `landed`, `resolved-elsewhere`, `closed` |
+| `blocked` | No | Active conflict or hold handler | Delegated to the active `Conflict` state handler (below) or active `Hold` handler ([Section 13.3](#133-complete-hold-reason-executable-handler-table-all-160-existing-reasons-plus-conflict-whale)) | `in-queue`, `not-started`, `landed`, `resolved-elsewhere`, `closed` |
+| `landed` | Yes (reopenable on revert) | — | Terminal (`drain:revertReopen` transitions `landed -> in-queue` only on post-merge revert) | `in-queue` (revert only) |
+| `resolved-elsewhere` | Yes | — | Terminal | — |
+| `closed` | Yes (reopenable by owner) | — | Terminal (`rung:owner:decision` via `tillr item reopen`) | `not-started`, `blocked`, `in-queue` (reopen only) |
+
+#### Conflict states (`tools/tillr-item/item/conflict.go`, extended with `whale`)
+
+| Conflict status | `waiting_on` | Terminal? | Handler kind | Named executable handler | Next states |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `raised` | `design` | No | `drain` -> `designer` | `drain:conflictDecision` dispatching `seat:designer` | `awaiting`, `whale`, `owner` |
+| `awaiting` | `design` | No | `designer` | `seat:designer` (live run in `DesignRunID`, settled by `reportedBlock` / `verifyStepOnce`) | `answered`, `question`, `whale`, `owner`, `raised` (interrupted/transport retry) |
+| `whale` *(new)* | `whale` | No | `whale` | `rung:whale` (`operator-session` immediate wake + `drain:whaleBoundPromote` after `30m` zero-progress bound) | `answered`, `owner`, `closed` |
+| `owner` | `owner` | No | `owner` | `rung:owner:decision` (decision packet + `tillr notify` + `tillr drain retry`) | `answered`, `closed` |
+| `question` | `owner` | No | `owner` | `rung:owner:question` (open `<!-- vantage: question -->` in `docs/design/`, watched by `drain:ownerAnswerSync`) | `answered`, `closed` |
+| `answered` | `build` | No | `drain` -> `worker` | `drain:dispatchReady` dispatching `seat:worker` on trunk containing `AnswerHead`/`AnswerDetail` | `closed` |
+| `closed` | `build` / `worker` | Yes | — | Terminal | — |
+
+### 13.3 Complete hold-reason executable-handler table (all 160 existing reasons plus `conflict-whale`)
+
+The `Hold` lifecycle machine ([`tillr-state-machines.md`](./tillr-state-machines.md#the-eight-machines)) has one non-terminal state (`active`) and two terminal states (`cleared`, `superseded`). Every non-terminal `active` hold carries one reason from [`tools/tillr-drain/contract/names/hold-reasons.txt`](../../tools/tillr-drain/contract/names/hold-reasons.txt) (160 reasons at `e243d6e86623`) plus the new `conflict-whale` reason (**161 reasons total**). Below is the complete, exhaustive mapping from every reason to its structured `HandlerKind` and live `HandlerID` (eliminating every prose-only `drain;` mover and overloaded `owner` dump):
+
+#### A. Drain loop transition handlers (`HandlerKind = "drain"`, 70 reasons)
+
+Every reason below must bind a live, registered function key in `drain.LoopHandlerRegistry()` ([Section 14.2](#142-live-handler-registries-in-tillr-drain-d18)). Entries marked **[replaces prose mover]** currently carry free-text `"drain; ..."` movers in `hold-rules.json` with no registry verification:
+
+| Hold reason | `HandlerID` | Live transition executed by `tillr-drain loop` |
+| :--- | :--- | :--- |
+| `agent-limit`, `capacity`, `exclusive-active`, `exclusive-busy`, `exclusive-waiting`, `fence-overlap`, `fixer-package-busy`, `fork-held`, `no-lane`, `shared-path-held`, `waits on a desk`, `waits on the document's desk`, `worktree-bound` (13) | `drain:scheduleCapacity` | Re-evaluates slot/desk/worktree/exclusivity availability on the next pass and dispatches when free |
+| `conflict-answered`, `conflict-exhausted`, `failover`, `failover: the earlier sessions repeated one identical call`, `harness-refused`, `inputs-changed`, `landing-reverted`, `live-run-failed`, `operator-retry`, `ready`, `restaged: the earlier run's base lacked what made the item ready`, `restarted in a fresh session: the earlier session repeated one identical call`, `returned-with-evidence`, `seat-degraded` (14) | `drain:dispatchReady` | Dispatches the ready item on the next pass with its recorded answer, failover backend, or failure log |
+| `conflict-fix` | `drain:dispatchConflictFix` | Dispatches conflict-repair worker on the retained candidate on the next pass |
+| `filing-read` | `drain:dispatchFilingRead` | Dispatches pre-worker filing flaw reader |
+| `awaits-rewrite`, `design-under-comment`, `over-budget-throttle`, `pi-extensions-build-failed`, `tooling-defect`, `upstream-live-failed`, `waits-on-pieces` (7) | `drain:awaitDependency` | Clears automatically when the linked rewrite, comment, speedup, extension, defect, blocker, or companion-plan task lands or closes |
+| `awaiting-replan` | `drain:reconcileReplan` | **[replaces prose mover]** Dispatches design/plan reconciliation when an answered question invalidates a companion plan |
+| `backend-closed`, `judge-backend-unavailable`, `run-infra-exhausted` (3) | `drain:probeBackend` | Runs `probe-backend` backoff or fails over to an open backend; escalates to `whale` if all backends stay closed |
+| `backend-missing` | `drain:failoverBackend` | **[replaces prose mover]** Fails over to an available backend or escalates to `whale` when policy maps no open backend |
+| `backend-window` | `drain:waitBackendWindow` | Reopens automatically when `backend_windows` `reset_at` expires for `window_gen` or fails over |
+| `gate-no-verdict`, `gate-stall-rerun` (2) | `drain:requeueGate` | Re-gates the retained candidate when a lane/gate slot is available |
+| `gate-replay` | `drain:settleGateReplay` | Settles post-verdict trunk replay into refusal or inherited pass |
+| `item-already-terminal` | `drain:settleTerminalRun` | Settles the run on the next pass without judging it |
+| `lane-run-children-live` | `drain:reapLaneChildren` | Waits for recorded child PIDs to exit or reaps after grace window; escalates to `whale` if unkillable |
+| `not-due` | `drain:waitUntilDue` | Clears automatically when the item's scheduled due timestamp arrives |
+| `obstacle-trunk` | `drain:waitTrunkGreen` | Clears automatically when the named trunk checks prove green |
+| `red-cap`, `trunk-broken`, `trunk-unproved` (3) | `drain:proveTrunkOrFileFixer` | Runs heavy trunk proof or dispatches express `fixer-main-*` item; clears when trunk proves green |
+| `run-live` | `drain:awaitPriorRun` | Waits for the earlier loop's live run to exit and settles its outcome |
+| `seat-unmapped` | `drain:waitPolicyOrEscalateWhale` | **[replaces prose mover]** Re-checks policy on reload and escalates to `whale` (`conflict-whale`) if seat remains unmapped |
+| `predecessor-unstaged`, `preserve-incomplete` (2) | `drain:recoverStaging` | **[replaces prose mover]** Restages predecessor / resets incomplete index automatically; escalates to `whale` on repeat |
+| `repeating-call`, `resume-failed`, `session-lost` (3) | `drain:restartFreshOrFileDefect` | **[replaces prose mover]** Starts a fresh session or files a deduplicated defect item; escalates to `whale` on repeat |
+| `infrastructure-repeat` | `drain:failoverOrFileDefect` | **[replaces prose mover]** Fails over backend or files a deduplicated defect item; escalates to `whale` if exhausted |
+| `judge-unreadable` | `drain:rejudgeOrFileDefect` | **[replaces prose mover]** Re-judges once in a fresh session or files a deduplicated defect item |
+| `candidate-record-incomplete`, `charter-sync-failed`, `installed-gate-fault`, `preserved-work-missing`, `run-link-missing`, `run-lost`, `settle-failed`, `stage-failed`, `store-read-failed` (9) | `drain:recoverOrFileDefect` | **[replaces prose mover]** Executes bounded automatic recovery (rebuild/retry/recover) or files a deduplicated defect item; escalates to `whale` if recovery repeats |
+
+#### B. Worker seat handlers (`HandlerKind = "worker"`, 6 reasons)
+
+| Hold reason | `HandlerID` | Live transition |
+| :--- | :--- | :--- |
+| `boundary-scope-escape` | `seat:worker` | **[fixes `no-split` dead-end]** Worker repairs fence violation; on `SPLIT-ANSWER: no-split` or repeat, escalates along `designer -> whale (if active) -> owner` (never stalls on a prose mover) |
+| `delivery-order` | `seat:worker` | Worker lands fork deliverable before offering repository candidate |
+| `eval-failed` | `seat:worker` | Worker amends candidate against judge's reason (escalates to `designer` on repeat) |
+| `gate-failed` | `seat:worker` | Worker repairs failing gate check (escalates to `designer` on repeated unfixed criterion) |
+| `report-missing` | `seat:worker` | Returns to worker with refusal naming the missing report |
+| `live-proof-owed` | `seat:live-runner` | Live runner records owed live-run proof on blocker (escalates to `owner` if external access is required) |
+
+#### C. Designer seat handlers (`HandlerKind = "designer"`, 15 reasons)
+
+| Hold reason | `HandlerID` | Live transition |
+| :--- | :--- | :--- |
+| `conflict-design`, `dependency-target-missing`, `idea-no-outcome`, `item-definition-fault`, `left-undone-design`, `needs-companion-plan-slice`, `node-scope-outside-fence`, `obstacle-definition`, `obstacle-seat`, `repeated-unfixed-criterion`, `rewrite-call-design`, `split-call-design`, `stale-base`, `triage-no-block`, `verify-triage` (15) | `seat:designer` | Dispatches `design` seat to amend specification/plan/block/scope, split item, answer `NEXT-ACTOR: build`, or publish owner OQ; on design repeat or triage failure escalates to `whale` (if active) -> `owner` |
+
+#### D. Whale rung handlers (`HandlerKind = "whale"`, 44 reasons: 43 migrated existing + new `conflict-whale`)
+
+Every reason below wakes an active `whale` via `operator-session` (`rung:whale`) with structured evidence and concrete [`D-OD8`](./operator-decisions-inside-tillr.md#55-a-stuck-state-cleared-by-hand) remedy / retry / defect-filing actions. When no whale is active (or after `whale_escalation_bound = 30m`), `drain:whaleBoundPromote` promotes the hold to `rung:owner:decision`:
+
+| Hold reason | `HandlerID` | Live transition |
+| :--- | :--- | :--- |
+| `conflict-whale` *(new)* | `rung:whale` | Distinct whale-rung conflict hold (`waiting_on = "whale"`, `status = "whale"`) for post-designer repeats, triage failures, non-owner settled-decision collisions, and missing-design-seat holds |
+| `Vantage not answering`, `adapter-refused`, `candidate-lost`, `candidate-no-op`, `candidate-record-mismatch`, `command-fault`, `complete-item-fault`, `conflict-repair-staging-failed`, `criteria-unjudged`, `decision-collision`, `definition-sync-failed`, `gate-harness-error`, `gate-stalled`, `host-boundary-violation`, `item-unstagleable`, `judge-blocked`, `judge-defective-close-refused`, `judge-defective-evidence-mismatch`, `land-harness-error`, `land-record-missing`, `land-refused`, `lane-branch-held`, `lane-holds-uncommitted-work`, `lane-holds-unlanded-change`, `node-failed`, `node-output-missing`, `obstacle-tooling`, `pack-sync-failed`, `preserve-failed`, `question-removed`, `questions-unknown`, `readmission-exhausted`, `run-committed-not-ended`, `run-ending-call-failed`, `run-processes-live`, `run-release-failed`, `run-reprompted`, `run-unjudged`, `staging-failed`, `trunk-path-dirty`, `words-altered`, `words-missing`, `workflow-invalid` (43) | `rung:whale` | Operational, harness, lane, staging, or tooling holds migrated off raw `owner` / prose dumps onto `whale` (with automatic `owner` promotion when no whale is active) |
+
+#### E. Owner rung handlers (`HandlerKind = "owner"`, 25 reasons — narrow owner-only exceptions)
+
+| Hold reason | `HandlerID` | Narrow owner-only justification |
+| :--- | :--- | :--- |
+| `awaiting-oq-qm2`, `awaiting-oq-qm3`, `dependency-cycle`, `question-blocked`, `question-blocked-external`, `question-open` (6) | `rung:owner:question` | Open owner question or question-graph cycle in `docs/design/` |
+| `obstacle-access` (1) | `rung:owner:access` | External host credential, subscription, spend ceiling, or host setting outside the repo ([`D-OD13`](./operator-decisions-inside-tillr.md#61-reporting-a-wait-on-access-outside-the-repository-d-od13)) |
+| `held behind release cutoff`, `icebox`, `not-ready`, `release-mode` (4) | `rung:owner:parked` | Explicit owner queue-parking / release-mode controls |
+| `blocked`, `blocker-landing-not-on-trunk`, `conflict-owner`, `design-doc-missing`, `judge-defective`, `no-fence`, `no-policy`, `obstacle-owner`, `owner-only-owed`, `prose-criteria-count`, `retry-judged`, `retry-stale`, `retry-unjudged`, `trunk-rewritten` (14) | `rung:owner:decision` | Genuine owner-only product/architecture ruling, trunk-history rewrite acceptance, manual block/reopen, or no-whale fallback |
+
+#### F. Retired historical reasons (`HandlerKind = "history"`, 1 reason)
+
+| Hold reason | `HandlerID` | Contract rule |
+| :--- | :--- | :--- |
+| `node-answer-unread` | `retired` | Legacy pre-Markdown-footer hold retained in `holdrules.Rules` solely to render historical store rows; AST-verified in CI to have **zero** live writers in `tools/tillr-drain/` |
+
+*(Total: `70 + 6 + 15 + 44 + 25 + 1 = 161` = all 160 reasons in `tools/tillr-drain/contract/names/hold-reasons.txt` plus `conflict-whale`.)*
+
+---
+
+## 14. Machine-Checked Contract and CI Invariant Against Prose-Only Movers
+
+*Designer's decisions [`D17`](#D17), [`D18`](#D18), and [`D19`](#D19) implementing the 2026-12-04 owner ruling ([Operating rulings §3.6](../reference/operating-rulings.md#36-unified-escalation-ladder-and-complete-state-handler-map)); the owner may overturn the implementation mechanics.*
+
+### 14.1 Structured handler fields on `holdrules.Rule` (`D17`)
+
+Today [`tools/tillr-drain/holdrules/holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go) declares `type Rule struct{ Class, Where, Mover string }`, where `Mover` is an unchecked prose string and `TestContractEveryHoldReasonHasARule` in [`tools/tillr-drain/contract_test.go`](../../tools/tillr-drain/contract_test.go) checks only `rule.Mover != ""`. That allowed dead-end prose movers such as `"drain; inspect the boundary report"` or `"drain; recover ..."` to land with zero executable code in `tillr-drain loop`.
+
+`D17` extends `holdrules.Rule` with two required machine-checked fields (keeping `Mover` strictly as human-readable UI prose):
+
+```go
+type HandlerKind string
+
+const (
+    HandlerDrain    HandlerKind = "drain"
+    HandlerWorker   HandlerKind = "worker"
+    HandlerDesigner HandlerKind = "designer"
+    HandlerWhale    HandlerKind = "whale"
+    HandlerOwner    HandlerKind = "owner"
+    HandlerHistory  HandlerKind = "history" // retired reasons; AST-enforced zero live writers
+)
+
+type Rule struct {
+    Class       string
+    Where       string
+    Mover       string      // human display text only
+    HandlerKind HandlerKind // closed executable-handler class
+    HandlerID   string      // registered live handler key, or "retired" for HandlerHistory
+}
+```
+
+### 14.2 Live handler registries in `tillr-drain` (`D18`)
+
+To prevent a parallel unexecuted lookup table from drifting away from `Loop.Pass`, `D18` binds `HandlerID` to live registries exported by `tools/tillr-drain/drain` (implemented via a thin subpackage `tools/tillr-drain/internal/escalation` plus forwarding wrappers obeying `TestArchitecture`):
+
+1. **`drain.LoopHandlerRegistry() map[string]LoopHandler`:** Maps every `drain:*` `HandlerID` directly to the live Go transition function / descriptor invoked by `Loop.Pass` or `planner` (nil entries are invalid). Adding a `HandlerDrain` hold reason without registering its live handler function fails compilation or contract tests immediately.
+2. **`drain.SeatHandlerRegistry() map[string]SeatHandler`:** Maps every `seat:*` `HandlerID` (`seat:worker`, `seat:designer`, `seat:live-runner`) to its live dispatch builder.
+3. **`drain.ItemStateHandlers() map[string]HandlerRef` and `drain.ConflictStateHandlers() map[string]HandlerRef`:** Map every non-terminal item state from `definition.GitLanding()` and every non-terminal conflict status from `item.Conflict` (`raised`, `awaiting`, `whale`, `owner`, `question`, `answered`) to its live handler.
+4. **Closed `rung:owner:*` allowlist:** Only `"rung:owner:question"`, `"rung:owner:decision"`, `"rung:owner:access"`, and `"rung:owner:parked"` are valid for `HandlerOwner`.
+
+### 14.3 Contract and AST tests in CI (`D19`)
+
+Two contract tests in [`tools/tillr-drain/contract_test.go`](../../tools/tillr-drain/contract_test.go) — running automatically inside the existing `go-test-tillr-drain` gate check — enforce the invariant on every candidate:
+
+1. **`TestContractEveryNonTerminalStateHasExecutableHandler`:**
+   - **Item states:** Iterates `definition.GitLanding().States`; asserts every state not in `Finished` has a valid entry in `drain.ItemStateHandlers()`.
+   - **Conflict states:** Iterates the closed conflict-status set (`raised`, `awaiting`, `whale`, `owner`, `question`, `answered`, `closed`); asserts every non-terminal status has a valid entry in `drain.ConflictStateHandlers()`, and asserts `WaitingOn = "whale"` maps to `ReasonConflictWhale` (distinct from `WaitingOn = "owner"` -> `ReasonConflictOwner`).
+   - **Hold reasons & anti-prose-mover guard:** Iterates every reason in `holdrules.Rules`:
+     - Fails if `HandlerKind` is not in the closed 6-value enum or `HandlerID == ""`.
+     - If `HandlerKind == HandlerDrain`: fails unless `drain.LoopHandlerRegistry()[HandlerID]` exists and is non-nil.
+     - Rejects any `Mover` string starting with `"drain;"` unless `HandlerKind == HandlerDrain` with a registered non-nil live function — making prose-only `drain;` movers impossible to commit.
+     - If `HandlerKind == HandlerWorker` or `HandlerDesigner`: fails unless `drain.SeatHandlerRegistry()[HandlerID]` exists.
+     - If `HandlerKind == HandlerWhale`: fails unless `HandlerID == "rung:whale"`.
+     - If `HandlerKind == HandlerOwner`: fails unless `HandlerID` is in the closed `rung:owner:*` allowlist.
+     - If `HandlerKind == HandlerHistory`: AST-scans all non-test `.go` files under `tools/tillr-drain/` and **fails** if any live code path constructs a decision or fault emitting that reason string or constant (so a live hold can never disguise itself as retired history).
+   - **Contract snapshot parity:** `TestContractHoldRulesRecord` serializes `handler_kind` and `handler_id` into [`tools/tillr-drain/contract/holds/hold-rules.json`](../../tools/tillr-drain/contract/holds/hold-rules.json), and `TestContractNameSets` includes `whale` in [`tools/tillr-drain/contract/names/mover-owners.txt`](../../tools/tillr-drain/contract/names/mover-owners.txt).
+2. **`TestNoUnapprovedDirectOwnerWaitingOn`:**
+   - AST-scans every non-test `.go` file under `tools/tillr-drain/` for assignments setting a `WaitingOn` field to the string literal `"owner"`.
+   - Fails if any site appears outside the explicit narrow owner-only allowlist (`recordBlockAnswerThen`, `recordOwnerQuestionEmptyCut`, `MarkLeftUndoneOwner`, `MarkCallOwner`, explicit `designObjectionOwner`, and `escalation.RouteEscalation`'s no-whale fallback), permanently preventing direct `WaitingOn = "owner"` drift from returning.
+
+---
+
 <a id="13-decision-ledger"></a>
 
 ## Decision Ledger
 
-**Who decided each row.** Standing owner rulings that bound this design ([`OQ-PR17`](../tillr/decision-provenance-review.md#decision-ledger), [`OQ-PR21`](../tillr/decision-provenance-review.md#decision-ledger), [`OQ-PR22`](../tillr/decision-provenance-review.md#decision-ledger), [`OQ-PT6`](./tillr-planning-node-model-tiering.md#decision-ledger), [`OQ-PSS2`](./tillr-plan-step-and-seat-selection.md#OQ-PSS2), `D-PSS1`, `R-OD1`, `R-GP2`, [`OQ-GP6`](./tillr-graph-is-the-path.md#OQ-GP6)) are quoted and cited in [Section 1.3](#13-standing-owner-rulings-that-govern-this-design) and remain owned by their source documents' ledgers. Every row below (`D1` through `D14`) is **the designer's decision, never an owner ruling, and the owner may overturn any of them** ([`D-PR2`](../tillr/decision-provenance-review.md#6-how-this-stops-happening)).
+**Who decided each row.** Standing owner rulings that bound this design ([`OQ-PR17`](../tillr/decision-provenance-review.md#decision-ledger), [`OQ-PR21`](../tillr/decision-provenance-review.md#decision-ledger), [`OQ-PR22`](../tillr/decision-provenance-review.md#decision-ledger), [`OQ-PT6`](./tillr-planning-node-model-tiering.md#decision-ledger), [`OQ-PSS2`](./tillr-plan-step-and-seat-selection.md#OQ-PSS2), `D-PSS1`, `R-OD1`, `R-GP2`, [`OQ-GP6`](./tillr-graph-is-the-path.md#OQ-GP6), and the 2026-12-04 ruling in [Operating rulings §3.6](../reference/operating-rulings.md#36-unified-escalation-ladder-and-complete-state-handler-map)) are quoted and cited in [Section 1.3](#13-standing-owner-rulings-that-govern-this-design) and remain owned by their source documents' ledgers. Every row below (`D1` through `D19`) is **the designer's decision, never an owner ruling, and the owner may overturn any of them** ([`D-PR2`](../tillr/decision-provenance-review.md#6-how-this-stops-happening)).
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
@@ -405,6 +729,11 @@ With `D1`–`D14` in place (assuming Option **A** on [`OQ-ECL1`](#OQ-ECL1) for i
 | <a id="D12"></a>[`D12`](#D12) | **Designer's decision; the owner may overturn this.** Store precedent-setting conflict resolutions and owner corrections in a casebook indexed by policy `id` and `applies_to` globs for planners and designers. | 2026-11-03 | [Section 9.1](#91-the-precedent-casebook-d12) | No |
 | <a id="D13"></a>[`D13`](#D13) | **Designer's decision; the owner may overturn this.** Record each conflict's escalation trajectory (`origin_level -> resolved_by_level` and missed earlier check) so recurring paths tighten `C1`–`C3` and stop triggers. | 2026-11-03; aligned 2026-11-27 | [Section 9.2](#92-escalation-trajectory-feedback-d13-and-replay-drills-d14) | Partly: `item.conflict` transitions (`conflict.go`) and `drain-repeated-item-conflicts` ([`D-TW-RIC1`](./tillr-watch/repeated-item-conflicts-distinct-id.md#D-TW-RIC1)) are built; missed-defence root-cause tags are not |
 | <a id="D14"></a>[`D14`](#D14) | **Designer's decision; the owner may overturn this.** Prove the ladder with one end-to-end replay drill per policy class (`owner` parameter, `design` invariant, and `C3` ambiguous brief), starting with `upstream.follow-ref`, and gate `C4` hard refusal per [`OQ-ECL6`](#OQ-ECL6). | 2026-11-03 | [Section 9.2](#92-escalation-trajectory-feedback-d13-and-replay-drills-d14), [Section 12](#12-the-motivating-case-replayed) | No |
+| <a id="D15"></a>[`D15`](#D15) | **Designer's decision (implementing [Operating rulings §3.6](../reference/operating-rulings.md#36-unified-escalation-ladder-and-complete-state-handler-map)); the owner may overturn this.** Unify all conflict and hold paths onto `worker -> designer -> whale (if active/available) -> owner` by adding `WaitingOn = "whale"`, conflict `Status = "whale"`, and `ReasonConflictWhale = "conflict-whale"`, checking whale presence via `foreground_delivery` (`tools/tillr-drain/internal/escalation`), and promoting cleanly to `owner` when no whale is active or after `whale_escalation_bound = 30m`. | 2026-12-04 | [Section 3.3](#33-unified-operational-escalation-ladder-d15), [Section 5.2](#52-escalation-flow-across-seats) | No (`ecl1`) |
+| <a id="D16"></a>[`D16`](#D16) | **Designer's decision (implementing [Operating rulings §3.6](../reference/operating-rulings.md#36-unified-escalation-ladder-and-complete-state-handler-map)); the owner may overturn this.** Migrate the 19 production `WaitingOn = "owner"` sites across `tools/tillr-drain/drain/` (`blocked.go`, `repeated_ending.go`, `loop.go`, `document_prerequisite.go`, `design_repeat.go`, `owner_question.go`) plus the 2 `tools/tillr-drain/internal/amendment/` sites (`left_undone.go`, `settle.go`) onto `RouteEscalation`, retaining direct `"owner"` writes solely for the five narrow owner-only exception classes. | 2026-12-04 | [Section 5.4](#54-migration-of-all-19-waitingon--owner-sites-in-toolstillr-draindrain-plus-2-in-internalamendment-d16) | No (`ecl2`) |
+| <a id="D17"></a>[`D17`](#D17) | **Designer's decision (implementing [Operating rulings §3.6](../reference/operating-rulings.md#36-unified-escalation-ladder-and-complete-state-handler-map)); the owner may overturn this.** Extend `holdrules.Rule` with closed `HandlerKind` (`drain`, `worker`, `designer`, `whale`, `owner`, `history`) and `HandlerID` fields while demoting `Mover` to human-readable display text only. | 2026-12-04 | [Section 13.3](#133-complete-hold-reason-executable-handler-table-all-160-existing-reasons-plus-conflict-whale), [Section 14.1](#141-structured-handler-fields-on-holdrulesrule-d17) | No (`ecl3`) |
+| <a id="D18"></a>[`D18`](#D18) | **Designer's decision (implementing [Operating rulings §3.6](../reference/operating-rulings.md#36-unified-escalation-ladder-and-complete-state-handler-map)); the owner may overturn this.** Export live `LoopHandlerRegistry`, `SeatHandlerRegistry`, `ItemStateHandlers`, and `ConflictStateHandlers` maps from `tools/tillr-drain/drain` (backed by `internal/escalation` obeying `TestArchitecture`) so every non-terminal state's `HandlerID` resolves directly to executable Go code. | 2026-12-04 | [Section 14.2](#142-live-handler-registries-in-tillr-drain-d18) | No (`ecl3`) |
+| <a id="D19"></a>[`D19`](#D19) | **Designer's decision (implementing [Operating rulings §3.6](../reference/operating-rulings.md#36-unified-escalation-ladder-and-complete-state-handler-map)); the owner may overturn this.** Enforce the executable-handler invariant in CI via `TestContractEveryNonTerminalStateHasExecutableHandler` (covering item states, conflict states, all 161 hold reasons, banning prose-only `drain;` movers, and AST-verifying zero live writers for `HandlerHistory` entries) and `TestNoUnapprovedDirectOwnerWaitingOn` in `tools/tillr-drain/contract_test.go`. | 2026-12-04 | [Section 14.3](#143-contract-and-ast-tests-in-ci-d19) | No (`ecl2`, `ecl4`) |
 | <a id="OQ-ECL2"></a>[`OQ-ECL2`](#OQ-ECL2) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard drift-guard engineering; owner may overturn).** Name the gate's copy as canonical now and watch both duplicate locations until consolidated (Option A). | 2026-12-02, designer | [Section 6.2](#62-four-deterministic-checks-before-review-d8) | No |
 | <a id="OQ-ECL3"></a>[`OQ-ECL3`](#OQ-ECL3) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — settled by 2026-11-19 provenance rulings; owner may overturn).** Draft only; an unrecorded owner-level policy takes effect only after owner ratification (Option A). | 2026-12-02, designer | [Section 5](#5-escalation-routing) | No |
 | <a id="OQ-ECL4"></a>[`OQ-ECL4`](#OQ-ECL4) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard notification engineering; owner may overturn).** Batch non-blocking owner questions in the review queue and push an immediate alert only when an active item or its dependents stall on the owner (Option A). | 2026-12-02, designer | [Section 8](#8-the-owner-interface) | No |
