@@ -413,24 +413,30 @@ func typeScriptSizeFindings(root, base, head string) ([]string, []string, error)
 }
 
 func identityFindings(root, base, head string) ([]string, error) {
-	for _, key := range []string{"user.name", "user.email"} {
-		cmd := exec.Command("git", "config", "--show-scope", "--get-all", key)
-		var stdout, stderr bytes.Buffer
-		cmd.Stdout = &stdout
-		cmd.Stderr = &stderr
-		err := cmd.Run()
-		if err != nil {
-			if exitErr, ok := err.(*exec.ExitError); !ok || exitErr.ExitCode() != 1 {
-				msg := strings.TrimSpace(stderr.String())
-				if msg == "" {
-					msg = "cannot read deployed identity"
-				}
-				return nil, errors.New(msg)
+	// One git process reads both keys; a missing key is simply absent from the output.
+	cmd := exec.Command("git", "config", "--show-scope", "--get-regexp", `^user\.(name|email)$`)
+	var cfgOut, cfgErr bytes.Buffer
+	cmd.Stdout = &cfgOut
+	cmd.Stderr = &cfgErr
+	if err := cmd.Run(); err != nil {
+		if exitErr, ok := err.(*exec.ExitError); !ok || exitErr.ExitCode() != 1 {
+			msg := strings.TrimSpace(cfgErr.String())
+			if msg == "" {
+				msg = "cannot read deployed identity"
 			}
+			return nil, errors.New(msg)
 		}
+	}
+	configured := map[string][]string{}
+	for _, line := range splitLines(cfgOut.String()) {
+		scope, rest, _ := strings.Cut(line, "\t")
+		key, value, _ := strings.Cut(rest, " ")
+		configured[key] = append(configured[key], scope+"\t"+value)
+	}
+	for _, key := range []string{"user.name", "user.email"} {
 		var values []string
-		for _, line := range splitLines(stdout.String()) {
-			scope, value, _ := strings.Cut(line, "\t")
+		for _, entry := range configured[key] {
+			scope, value, _ := strings.Cut(entry, "\t")
 			if scope == "local" || scope == "worktree" {
 				label := scope
 				if scope == "local" {
