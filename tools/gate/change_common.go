@@ -1246,37 +1246,115 @@ func isBacklogUnrouted(root string, f vantageFinding, backlog map[string]bool) b
 	return backlog[rp+"#"+m[1]]
 }
 
+// maxRenderShards bounds how many renderer processes run at once. The renderer
+// costs roughly a second per document, so a change touching several documents
+// is judged in parallel chunks rather than one process after another.
+const maxRenderShards = 4
+
+// shardRenderPaths deals paths round-robin into at most maxRenderShards chunks.
+func shardRenderPaths(paths []string) [][]string {
+	n := len(paths)
+	if n > maxRenderShards {
+		n = maxRenderShards
+	}
+	if n <= 1 {
+		return [][]string{paths}
+	}
+	chunks := make([][]string, n)
+	for i, p := range paths {
+		chunks[i%n] = append(chunks[i%n], p)
+	}
+	return chunks
+}
+
+type renderRun struct {
+	code   int
+	stdout []byte
+	stderr []byte
+}
+
+// mergeRenderRuns joins chunk outputs: the worst exit code wins, reports are
+// merged, and a chunk without a readable report leaves the merged report nil.
+func mergeRenderRuns(runs []renderRun) (int, []byte, []byte, *vantageReport) {
+	if len(runs) == 1 {
+		return runs[0].code, runs[0].stdout, runs[0].stderr, parseVantageReport(runs[0].stdout)
+	}
+	code := 0
+	var stdout, stderr bytes.Buffer
+	merged := &vantageReport{Findings: []vantageFinding{}}
+	readable := true
+	for _, r := range runs {
+		if r.code > code {
+			code = r.code
+		}
+		stdout.Write(r.stdout)
+		stderr.Write(r.stderr)
+		rep := parseVantageReport(r.stdout)
+		if rep == nil {
+			readable = false
+			continue
+		}
+		merged.Tool, merged.Version = rep.Tool, rep.Version
+		merged.Findings = append(merged.Findings, rep.Findings...)
+		merged.Failures = append(merged.Failures, rep.Failures...)
+	}
+	if !readable {
+		return code, stdout.Bytes(), stderr.Bytes(), nil
+	}
+	return code, stdout.Bytes(), stderr.Bytes(), merged
+}
+
+func parseVantageReport(out []byte) *vantageReport {
+	var rawMap map[string]json.RawMessage
+	if json.Unmarshal(out, &rawMap) != nil {
+		return nil
+	}
+	if _, ok := rawMap["findings"]; !ok {
+		return nil
+	}
+	var parsed vantageReport
+	if json.Unmarshal(out, &parsed) != nil || parsed.Findings == nil {
+		return nil
+	}
+	return &parsed
+}
+
 func renderDocuments(root string, paths []string, locations map[string]roadmapLocation, backlog map[string]bool) (int, *vantageReport, int64) {
 	started := time.Now()
 	bin, prefix, _ := resolveVantageCommand()
-	args := append(prefix, "check", "--format", "json")
-	args = append(args, paths...)
-	cmd := exec.Command(bin, args...)
-	cmd.Dir = root
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err := cmd.Run()
-	durationMS := time.Since(started).Milliseconds()
-	code := 0
-	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); ok {
-			code = exitErr.ExitCode()
-		} else {
-			code = 127
-		}
-	}
-
-	var report *vantageReport
-	var rawMap map[string]json.RawMessage
-	if json.Unmarshal(stdout.Bytes(), &rawMap) == nil {
-		if _, hasFindings := rawMap["findings"]; hasFindings {
-			var parsed vantageReport
-			if json.Unmarshal(stdout.Bytes(), &parsed) == nil && parsed.Findings != nil {
-				report = &parsed
+	chunks := shardRenderPaths(paths)
+	runs := make([]renderRun, len(chunks))
+	var wg sync.WaitGroup
+	for i, chunk := range chunks {
+		wg.Add(1)
+		go func(i int, chunk []string) {
+			defer wg.Done()
+			args := append(append([]string(nil), prefix...), "check", "--format", "json")
+			args = append(args, chunk...)
+			cmd := exec.Command(bin, args...)
+			cmd.Dir = root
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout = &stdout
+			cmd.Stderr = &stderr
+			err := cmd.Run()
+			code := 0
+			if err != nil {
+				if exitErr, ok := err.(*exec.ExitError); ok {
+					code = exitErr.ExitCode()
+				} else {
+					code = 127
+				}
 			}
-		}
+			runs[i] = renderRun{code: code, stdout: stdout.Bytes(), stderr: stderr.Bytes()}
+		}(i, chunk)
 	}
+	wg.Wait()
+	durationMS := time.Since(started).Milliseconds()
+	code, outBytes, errBytes, report := mergeRenderRuns(runs)
+	var stdout, stderr bytes.Buffer
+	stdout.Write(outBytes)
+	stderr.Write(errBytes)
+
 	if report != nil {
 		if len(backlog) > 0 {
 			filtered := make([]vantageFinding, 0, len(report.Findings))
