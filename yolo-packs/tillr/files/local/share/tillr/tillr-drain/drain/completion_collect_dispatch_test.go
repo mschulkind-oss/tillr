@@ -32,7 +32,7 @@ func (s *notifyDispatchStager) Stage(ctx context.Context, spec StageSpec) error 
 // ended-item collection backlog, and that the backlog is still collected in full
 // once the GC actor finishes.
 func TestReadyWorkDispatchesBeforeCollectionBacklogCompletes(t *testing.T) {
-	t.Setenv("TILLR_LOOP_STORE", "")
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -170,7 +170,7 @@ func TestReadyWorkDispatchesBeforeCollectionBacklogCompletes(t *testing.T) {
 // ended-item collection or walking item directories, and still collects the
 // full backlog afterward.
 func TestInlinePassDispatchesReadyWorkBeforeCollectionBacklog(t *testing.T) {
-	t.Setenv("TILLR_LOOP_STORE", "")
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -271,6 +271,7 @@ func TestInlinePassDispatchesReadyWorkBeforeCollectionBacklog(t *testing.T) {
 // collectIdleWorktrees inline, and records meaningful completion_steps_ms keys
 // on the loop pass event.
 func TestDrainCompletionsSignalsGCAndRecordsSteps(t *testing.T) {
+	t.Parallel()
 	f, l := passFixture(t, "item-a")
 	l.cfg.ItemWorktrees = true
 	l.cfg.LaneRoot = t.TempDir()

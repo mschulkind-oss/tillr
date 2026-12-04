@@ -16,6 +16,7 @@ import (
 )
 
 func TestPostLandingPiRollFailureAndSkipRaiseWhyCondition(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	const staleKey = "24c7e4f89e08"
 	const wantedTip = "54175817b6000000000000000000000000000000"
@@ -93,7 +94,7 @@ func TestPostLandingPiRollFailureAndSkipRaiseWhyCondition(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			l, _, _ := actionFixture(t)
 			buildsDir := seedBuilds(t)
-			t.Setenv("TILLR_PI_BUILDS_DIR", buildsDir)
+			l.cfg.PiBuildsDir = buildsDir
 
 			if tc.scriptBody != "" {
 				script := filepath.Join(l.cfg.Root, "roll.sh")
@@ -157,6 +158,7 @@ func (s *syncHookSteps) Sync(ctx context.Context) (SyncOutcome, error) {
 }
 
 func TestLoopStartupAndPassPiBuildStaleAlarm(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	const staleKey = "24c7e4f89e08"
 
@@ -208,8 +210,6 @@ func TestLoopStartupAndPassPiBuildStaleAlarm(t *testing.T) {
 	}
 	staleBin := writeVerifiedBuild(staleKey)
 	writeCurrentJSON(staleKey, staleBin)
-	t.Setenv("TILLR_PI_BUILDS_DIR", buildsDir)
-
 	now := time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC)
 	readWhy := func() string {
 		var ans WhyAnswer
@@ -244,6 +244,7 @@ func TestLoopStartupAndPassPiBuildStaleAlarm(t *testing.T) {
 
 	var log bytes.Buffer
 	l := f.loop(t, steps, &itemContentStager{})
+	l.cfg.PiBuildsDir = buildsDir
 	l.cfg.Report = &log
 
 	res, err := l.Run(ctx)
@@ -330,6 +331,7 @@ func TestLoopStartupAndPassPiBuildStaleAlarm(t *testing.T) {
 }
 
 func TestPiBuildStaleNotRaisedWhileRollInProgress(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	readWhyAlarms := func(t *testing.T, storePath string) string {
@@ -391,7 +393,7 @@ func TestPiBuildStaleNotRaisedWhileRollInProgress(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			l, git, _ := actionFixture(t)
 			buildsDir := filepath.Join(t.TempDir(), "pi-builds")
-			t.Setenv("TILLR_PI_BUILDS_DIR", buildsDir)
+			l.cfg.PiBuildsDir = buildsDir
 
 			// Seed a fork repo with two commits so patch/pi can advance from staleTip to wantedTip.
 			forkWork := t.TempDir()

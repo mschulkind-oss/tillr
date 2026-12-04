@@ -612,16 +612,20 @@ func newRefusalLoopFixture(t *testing.T, ids ...string) refusalLoopFixture {
 // sharedFixtureGitConfig is the identity file one parent test shares with its parallel cases.
 var sharedFixtureGitConfig string
 
+// fixtureGitConfigBody is the identity every refusal-style fixture commits under.
+const fixtureGitConfigBody = "[user]\n name = tillr\n email = tillr@example.invalid\n"
+
 // shareFixtureGitIdentity is called once by a serial parent test before it starts parallel
 // cases that each build a fixture: t.Setenv is legal only while no ancestor is parallel, so
 // the environment is set here and each fixture sees it already in place.
 func shareFixtureGitIdentity(t *testing.T) {
 	t.Helper()
 	config := filepath.Join(scratchUnderDurable(t), "gitconfig")
-	writeForkFile(t, config, "[user]\n name = tillr\n email = tillr@example.invalid\n")
+	writeForkFile(t, config, fixtureGitConfigBody)
 	t.Setenv("GIT_CONFIG_GLOBAL", config)
+	previous := sharedFixtureGitConfig
 	sharedFixtureGitConfig = config
-	t.Cleanup(func() { sharedFixtureGitConfig = "" })
+	t.Cleanup(func() { sharedFixtureGitConfig = previous })
 }
 
 // newRefusalLoopFixtureWithLanes is the fixture with laneCount lane worktrees, however

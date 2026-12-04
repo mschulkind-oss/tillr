@@ -13,7 +13,9 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-func definitionProgram(t *testing.T, names []string, missing string) (*definition.Hooks, string) {
+// definitionProgram writes a hook program; a non-empty store is probed for lock-freedom on
+// every call, the program holding the path itself rather than reading it from the environment.
+func definitionProgram(t *testing.T, names []string, missing, store string) (*definition.Hooks, string) {
 	t.Helper()
 	log := filepath.Join(scratch(t, "hooks"), "calls.jsonl")
 	// This independent fixture intentionally knows only the flags in the public contract.
@@ -33,7 +35,7 @@ func definitionProgram(t *testing.T, names []string, missing string) (*definitio
 	path := filepath.Join(scratch(t, "hook-program"), "program with spaces.py")
 	quote := func(s string) string { raw, _ := json.Marshal(s); return string(raw) }
 	writeFile(t, path, `import json, os, sqlite3, sys
-store = os.environ.get('TILLR_TEST_HOOK_STORE')
+store = `+quote(store)+`
 if store:
     with sqlite3.connect(store, timeout=0.1) as db:
         db.execute('BEGIN IMMEDIATE')
@@ -74,9 +76,8 @@ func setStoreHooks(t *testing.T, path string, hooks *definition.Hooks) {
 func TestDefinitionHookProgramRunsAPass(t *testing.T) {
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 	fixtureAt(t, f.store, itemRecord("item-a", "in-queue"))
-	hooks, log := definitionProgram(t, []string{"gate", "land", "verdict"}, "")
+	hooks, log := definitionProgram(t, []string{"gate", "land", "verdict"}, "", f.store)
 	setStoreHooks(t, f.store, hooks)
-	t.Setenv("TILLR_TEST_HOOK_STORE", f.store)
 	steps := f.steps(t, "", "", "")
 	steps.ConfigureHooks(hooks, nil)
 	if err := steps.CheckPrograms(context.Background(), nil); err != nil {
@@ -131,9 +132,8 @@ func TestDefinitionHookCLIStartupAndPrecedence(t *testing.T) {
 		t.Run("missing="+missing, func(t *testing.T) {
 			f := newLoopFixture(t, stub(t, "adapter", "exit 0"))
 			args := stepCheckArgs(t, f)
-			hooks, log := definitionProgram(t, []string{"gate", "land", "verdict"}, missing)
+			hooks, log := definitionProgram(t, []string{"gate", "land", "verdict"}, missing, f.store)
 			setStoreHooks(t, f.store, hooks)
-			t.Setenv("TILLR_TEST_HOOK_STORE", f.store)
 			args = append(args, "--check", "--gate", "/bin/true", "--replay=")
 			code, out := invoke(t, args...)
 			if missing == "" {

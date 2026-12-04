@@ -171,7 +171,6 @@ func (s *stageFaultSteps) Run(ctx context.Context, req run.Request) (run.Record,
 
 func stageFaultLoop(t *testing.T, f refusalLoopFixture, steps Steps) (*Loop, *bytes.Buffer) {
 	t.Helper()
-	t.Setenv("TILLR_LOOP_STORE", "")
 	holdWALKeeper(t, f.storePath)
 	l := f.loop(t, steps, stageFaultStager{settlingStartStager{f.laneRoot}})
 	l.cfg.QuestionsCmd = []string{"sh", "-c", `printf '%s' '{"index":{"documents":[]}}'`}
@@ -182,6 +181,7 @@ func stageFaultLoop(t *testing.T, f refusalLoopFixture, steps Steps) (*Loop, *by
 }
 
 func TestStageFaultDoesNotBlockFreshStartWhileWorkerIsLive(t *testing.T) {
+	t.Parallel()
 	f := newRefusalLoopFixtureWithLanes(t, 2, "item-a")
 	steps := &stageFaultSteps{started: make(chan run.Request, 2)}
 	l, report := stageFaultLoop(t, f, steps)
@@ -234,6 +234,7 @@ func TestStageFaultDoesNotBlockFreshStartWhileWorkerIsLive(t *testing.T) {
 }
 
 func TestIdleStageFaultBacksOffAndReopensStarts(t *testing.T) {
+	t.Parallel()
 	f := newRefusalLoopFixture(t, "item-b")
 	l, report := stageFaultLoop(t, f, &recordingSteps{})
 	l.cfg.Lanes = []string{"lane-1"}
@@ -265,8 +266,8 @@ func (s *splitRefreshRecoveringStager) Stage(ctx context.Context, spec StageSpec
 }
 
 func TestStagingFailureAfterStartViewObservesClaimStillBacksOffAndRetries(t *testing.T) {
+	t.Parallel()
 	f := newRefusalLoopFixture(t, "item-b")
-	t.Setenv("TILLR_LOOP_STORE", "")
 	holdWALKeeper(t, f.storePath)
 	steps := &stageFaultSteps{started: make(chan run.Request, 1)}
 	stager := &splitRefreshRecoveringStager{
@@ -328,6 +329,7 @@ func TestStagingFailureAfterStartViewObservesClaimStillBacksOffAndRetries(t *tes
 }
 
 func TestConsumeStageFaultBackoffWaitsForCoordinatorRetraction(t *testing.T) {
+	t.Parallel()
 	f := newRefusalLoopFixture(t, "item-b")
 	l, _ := stageFaultLoop(t, f, &recordingSteps{})
 	l.mu.Lock()
@@ -371,6 +373,7 @@ func TestConsumeStageFaultBackoffWaitsForCoordinatorRetraction(t *testing.T) {
 }
 
 func TestPassReplansInsteadOfLanesLeasedWhenCoordinatorCompletesMidPass(t *testing.T) {
+	t.Parallel()
 	f := newRefusalLoopFixture(t, "item-b")
 	l, _ := stageFaultLoop(t, f, &recordingSteps{})
 	l.cfg.Lanes = []string{"lane-1"}
@@ -461,6 +464,7 @@ func TestPassReplansInsteadOfLanesLeasedWhenCoordinatorCompletesMidPass(t *testi
 // this pass did not claim. A fault the pass's own batch records is not that: the rest of
 // the batch still stages and counts, and the backoff waits for the pass to end.
 func TestMidPassStageFaultPauseOnlyForFaultsRetractingAtPassStart(t *testing.T) {
+	t.Parallel()
 	f := newRefusalLoopFixture(t, "item-b")
 	l, _ := stageFaultLoop(t, f, &recordingSteps{})
 	l.mu.Lock()
@@ -580,6 +584,7 @@ func callerHasFrame(needle string) bool {
 // Otherwise the second attempt hits the repeated-unchanged stage-failed hold and skips the
 // first backoff delay.
 func TestIdleStageFaultBeforeNextPassStillBacksOffFirst(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		match func() bool
@@ -600,7 +605,6 @@ func TestIdleStageFaultBeforeNextPassStillBacksOffFirst(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newRefusalLoopFixture(t, "item-b")
-			t.Setenv("TILLR_LOOP_STORE", "")
 			holdWALKeeper(t, f.storePath)
 
 			stager := &gatedFailingStager{

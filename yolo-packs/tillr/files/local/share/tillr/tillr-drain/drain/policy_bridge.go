@@ -109,7 +109,7 @@ func CheckQuotaGroups(policies ...*Policy) error {
 }
 
 func (l *Loop) refreshPolicy() error {
-	target := policy.ReloadTarget{PolicyRef: &l.cfg.PolicyRef, Profile: &l.cfg.PolicyProfile, Profiles: &l.cfg.PolicyProfiles, ProfileRefs: &l.cfg.PolicyProfileRefs, Loaded: &l.profilePolicies}
+	target := policy.ReloadTarget{PolicyRef: &l.cfg.PolicyRef, Profile: &l.cfg.PolicyProfile, Profiles: &l.cfg.PolicyProfiles, ProfileRefs: &l.cfg.PolicyProfileRefs, Loaded: &l.profilePolicies, ConfigDir: l.cfg.ConfigDir}
 	err := policy.RefreshPolicyWithStore(context.Background(), l.cfg.Root, l.cfg.Store, target, l.cfg.Now, &l.policyMu, &l.cfg.Policy, &l.policyState, &l.policyRecorded, l.reportf)
 	l.actors.SignalClosedProbe()
 	return err

@@ -32,7 +32,22 @@ func UnformattedRepoFiles(ctx context.Context, worktree string) ([]string, error
 	return UnformattedRepoFilesInChecksDir(ctx, worktree, checksDir)
 }
 
+// UnformattedRepoFilesEnv is UnformattedRepoFiles running the format check under env.
+func UnformattedRepoFilesEnv(ctx context.Context, worktree string, env []string) ([]string, error) {
+	checksDir, err := settings.ReadChecksDir(worktree)
+	if err != nil {
+		return nil, drainmodel.Externalf("%v", err)
+	}
+	return UnformattedRepoFilesInChecksDirEnv(ctx, worktree, checksDir, env)
+}
+
 func UnformattedRepoFilesInChecksDir(ctx context.Context, worktree, checksDir string) ([]string, error) {
+	return UnformattedRepoFilesInChecksDirEnv(ctx, worktree, checksDir, BoundaryGitEnv())
+}
+
+// UnformattedRepoFilesInChecksDirEnv is UnformattedRepoFilesInChecksDir running the format
+// check under env instead of the boundary's own environment.
+func UnformattedRepoFilesInChecksDirEnv(ctx context.Context, worktree, checksDir string, env []string) ([]string, error) {
 	formatRel := filepath.ToSlash(filepath.Join(filepath.FromSlash(checksDir), "format.json"))
 	raw, err := os.ReadFile(filepath.Join(worktree, formatRel))
 	if os.IsNotExist(err) {
@@ -50,7 +65,7 @@ func UnformattedRepoFilesInChecksDir(ctx context.Context, worktree, checksDir st
 	}
 	cmd := exec.CommandContext(ctx, decl.Command[0], decl.Command[1:]...)
 	cmd.Dir = worktree
-	cmd.Env = ensureTmpDirInEnv(BoundaryGitEnv())
+	cmd.Env = ensureTmpDirInEnv(env)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

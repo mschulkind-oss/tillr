@@ -16,7 +16,6 @@ import (
 
 func actionFixture(t *testing.T) (*Loop, func(...string) string, func(string) string) {
 	t.Helper()
-	t.Setenv("TILLR_PI_BUILDS_DIR", "")
 	root := t.TempDir()
 	git := func(args ...string) string {
 		t.Helper()
@@ -42,7 +41,9 @@ func actionFixture(t *testing.T) (*Loop, func(...string) string, func(string) st
 		git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", name)
 		return git("rev-parse", "HEAD")
 	}
-	l := &Loop{cfg: LoopConfig{Root: root, Store: filepath.Join(t.TempDir(), "store.db"), Now: time.Now, Report: &strings.Builder{}}}
+	l := &Loop{cfg: LoopConfig{Root: root, Store: filepath.Join(t.TempDir(), "store.db"), Now: time.Now, Report: &strings.Builder{},
+		// No build state exists here, so the loop never sees a pi build alarm.
+		PiBuildsDir: filepath.Join(root, "no-pi-builds")}}
 	s, err := store.Open(context.Background(), l.cfg.Store, true)
 	if err != nil {
 		t.Fatal(err)

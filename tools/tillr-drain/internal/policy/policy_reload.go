@@ -140,6 +140,9 @@ type ReloadTarget struct {
 	Profiles    *[]string
 	ProfileRefs *[]string
 	Loaded      *[]*Policy
+	// ConfigDir, when set, is the per-user configuration directory; empty resolves it from
+	// the process environment (ResolveConfigDir).
+	ConfigDir string
 }
 
 // RefreshPolicy reloads policyRef on the pass goroutine. A request already handed
@@ -209,7 +212,10 @@ func refreshFromSeatProfile(root string, sel SeatProfileSelection, target Reload
 	var configDir string
 	if sel.Path == "" {
 		var err error
-		configDir, err = ResolveConfigDir()
+		configDir = target.ConfigDir
+		if configDir == "" {
+			configDir, err = ResolveConfigDir()
+		}
 		if err != nil {
 			diskHash := ContentHash([]byte("seat_profile:" + sel.Display()))
 			return recordPolicyRefusal(root, state.Ref, diskHash, err.Error(), now, mu, active, state, recorded, reportf)

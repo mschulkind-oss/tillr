@@ -67,11 +67,15 @@ func ChooseDesignerChecked(d *LastDesigner, req *run.Request, at time.Time, prev
 }
 
 func CompactStep(req *run.Request) string {
-	bin, _ := CompactCommand(req, "")
+	bin, _ := CompactCommand(req, "", os.Getenv)
 	return bin
 }
 
-func CompactCommand(req *run.Request, runBin string) (string, []string) {
+// CompactCommand reads TILLR_RUN_BIN through getEnv (os.Getenv when nil).
+func CompactCommand(req *run.Request, runBin string, getEnv func(string) string) (string, []string) {
+	if getEnv == nil {
+		getEnv = os.Getenv
+	}
 	if req == nil || len(req.Command) == 0 {
 		return "", nil
 	}
@@ -80,7 +84,7 @@ func CompactCommand(req *run.Request, runBin string) (string, []string) {
 		return path, nil
 	}
 	if filepath.Base(req.Command[0]) == "run-pi" {
-		if envBin := strings.TrimSpace(os.Getenv("TILLR_RUN_BIN")); envBin != "" {
+		if envBin := strings.TrimSpace(getEnv("TILLR_RUN_BIN")); envBin != "" {
 			return envBin, []string{"pi-compact"}
 		}
 		if runBin != "" {

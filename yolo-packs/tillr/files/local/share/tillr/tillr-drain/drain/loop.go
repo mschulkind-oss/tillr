@@ -201,6 +201,15 @@ type Steps interface {
 // LoopConfig is one loop's parameters: where it works, what it may dispatch, and how it
 // spends.
 type LoopConfig struct {
+	// GetEnv reads the environment variables the loop consults in process (TILLR_RUN_BIN for
+	// designer compaction); nil reads the process environment.
+	GetEnv func(string) string
+	// ConfigDir is the per-user tillr configuration directory seat profiles resolve in;
+	// empty resolves it from TILLR_CONFIG_DIR, XDG_CONFIG_HOME and HOME.
+	ConfigDir string
+	// PiBuildsDir is the pi build state directory; empty resolves it from
+	// TILLR_PI_BUILDS_DIR and YOLO_DURABLE_DIR, else <root>/.yolo/durable/pi-builds.
+	PiBuildsDir string
 	// LiveScale lets an operator override the startup ordinary lane pool in the store.
 	LiveScale bool
 	// ExplicitLanes is the --max-agents (or alias --lanes) count explicitly passed on the CLI, or nil when omitted.

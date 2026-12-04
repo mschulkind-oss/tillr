@@ -202,6 +202,41 @@
       "kind": "backlog",
       "reason": "pre-existing sleep in TestExamineCoordinatorFallbackPollWithNotificationsOff touched only to migrate .completions",
       "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/detached_gate_fault_test.go",
+      "snippet": "time.Sleep(15 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "a poll or settle pause in a process-spawning fault test that predates this change; the test file is touched only to inject configuration",
+      "repair": "replace the pause with a condition wait on the file, process or store state the test polls for"
+    },
+    {
+      "file": "tools/tillr-drain/drain/detached_gate_fault_test.go",
+      "snippet": "time.Sleep(180 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "a poll or settle pause in a process-spawning fault test that predates this change; the test file is touched only to inject configuration",
+      "repair": "replace the pause with a condition wait on the file, process or store state the test polls for"
+    },
+    {
+      "file": "tools/tillr-drain/drain/detached_gate_fault_test.go",
+      "snippet": "time.Sleep(150 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "a poll or settle pause in a process-spawning fault test that predates this change; the test file is touched only to inject configuration",
+      "repair": "replace the pause with a condition wait on the file, process or store state the test polls for"
+    },
+    {
+      "file": "tools/tillr-drain/drain/detached_gate_fault_test.go",
+      "snippet": "time.Sleep(20 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "a poll or settle pause in a process-spawning fault test that predates this change; the test file is touched only to inject configuration",
+      "repair": "replace the pause with a condition wait on the file, process or store state the test polls for"
+    },
+    {
+      "file": "tools/tillr-drain/drain/pi_roll_test.go",
+      "snippet": "time.Sleep(10 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "a poll or settle pause in a process-spawning fault test that predates this change; the test file is touched only to inject configuration",
+      "repair": "replace the pause with a condition wait on the file, process or store state the test polls for"
     }
   ]
 }

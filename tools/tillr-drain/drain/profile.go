@@ -12,17 +12,20 @@ import (
 // ResolveConfigDir returns the per-user tillr configuration directory:
 // $TILLR_CONFIG_DIR (must be absolute), else $XDG_CONFIG_HOME/tillr (when absolute),
 // else $HOME/.config/tillr.
-func ResolveConfigDir() (string, error) {
-	if dir := os.Getenv("TILLR_CONFIG_DIR"); dir != "" {
+func ResolveConfigDir() (string, error) { return ResolveConfigDirWith(os.Getenv) }
+
+// ResolveConfigDirWith is ResolveConfigDir reading its variables through getEnv.
+func ResolveConfigDirWith(getEnv func(string) string) (string, error) {
+	if dir := getEnv("TILLR_CONFIG_DIR"); dir != "" {
 		if !filepath.IsAbs(dir) {
 			return "", Usagef("TILLR_CONFIG_DIR=%q must be an absolute path", dir)
 		}
 		return filepath.Clean(dir), nil
 	}
-	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" && filepath.IsAbs(xdg) {
+	if xdg := getEnv("XDG_CONFIG_HOME"); xdg != "" && filepath.IsAbs(xdg) {
 		return filepath.Join(xdg, "tillr"), nil
 	}
-	home := os.Getenv("HOME")
+	home := getEnv("HOME")
 	if home == "" {
 		return "", Usagef("cannot resolve tillr configuration directory: HOME is not set")
 	}
@@ -63,10 +66,15 @@ func ListProfileNames(configDir string) ([]string, error) {
 // ResolveProfilePath resolves a named seat profile to <config-dir>/backend-policy.<name>.json.
 // When the file does not exist, it refuses with exit 2 listing the profile names that exist.
 func ResolveProfilePath(name string) (string, error) {
+	return ResolveProfilePathWith(os.Getenv, name)
+}
+
+// ResolveProfilePathWith is ResolveProfilePath reading its variables through getEnv.
+func ResolveProfilePathWith(getEnv func(string) string, name string) (string, error) {
 	if !settings.ValidProfileName(name) {
 		return "", Usagef("profile %q: invalid profile name (must match [a-z0-9][a-z0-9_-]*)", name)
 	}
-	configDir, err := ResolveConfigDir()
+	configDir, err := ResolveConfigDirWith(getEnv)
 	if err != nil {
 		return "", err
 	}
@@ -123,6 +131,11 @@ func ParseProfileList(raw string) ([]string, error) {
 // it refuses with exit 2 naming the offending profile, its index, <config-dir>,
 // and the available profiles.
 func ResolveProfilePaths(names []string) ([]string, error) {
+	return ResolveProfilePathsWith(os.Getenv, names)
+}
+
+// ResolveProfilePathsWith is ResolveProfilePaths reading its variables through getEnv.
+func ResolveProfilePathsWith(getEnv func(string) string, names []string) ([]string, error) {
 	if len(names) == 0 {
 		return nil, Usagef("profile list must not be empty")
 	}
@@ -133,7 +146,7 @@ func ResolveProfilePaths(names []string) ([]string, error) {
 			return nil, Usagef("profile %q (index %d of %d): duplicate profile name", name, i, len(names))
 		}
 		seen[name] = true
-		p, err := ResolveProfilePath(name)
+		p, err := ResolveProfilePathWith(getEnv, name)
 		if err != nil {
 			if len(names) > 1 {
 				return nil, Usagef("profile %q (index %d of %d): %v", name, i, len(names), err)

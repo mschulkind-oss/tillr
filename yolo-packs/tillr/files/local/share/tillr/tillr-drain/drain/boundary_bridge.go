@@ -140,6 +140,10 @@ func unformattedRepoFiles(ctx context.Context, worktree string) ([]string, error
 	return boundary.UnformattedRepoFiles(ctx, worktree)
 }
 
+func unformattedRepoFilesEnv(ctx context.Context, worktree string, env []string) ([]string, error) {
+	return boundary.UnformattedRepoFilesEnv(ctx, worktree, env)
+}
+
 func (l *Loop) unformattedRepoFiles(ctx context.Context, worktree string) ([]string, error) {
 	if l.settingsUnreadable() {
 		return boundary.UnformattedRepoFilesInChecksDir(ctx, worktree, l.postLandingSettings().ChecksDir())

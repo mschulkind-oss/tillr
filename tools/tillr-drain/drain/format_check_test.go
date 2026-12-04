@@ -34,6 +34,7 @@ func plantRepoFormatCheck(t *testing.T, root string) {
 }
 
 func TestSingleWorkerStepStopsUnformattedGoFilesBeforeGate(t *testing.T) {
+	t.Parallel()
 	for _, fixOnResume := range []bool{true, false} {
 		name := "still-unformatted"
 		if fixOnResume {
@@ -246,6 +247,7 @@ func (s *formatWorkflowSteps) Land(ctx context.Context, c Candidate) (LandOutcom
 }
 
 func TestWorkflowStepsStopUnformattedGoFilesBeforeVerifyAndGate(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"work-before-verify", "work-still-unformatted"} {
 		t.Run(mode, func(t *testing.T) {
 			f, l, baseSteps := workflowLoopFixture(t, "")
@@ -344,6 +346,7 @@ func TestWorkflowStepsStopUnformattedGoFilesBeforeVerifyAndGate(t *testing.T) {
 }
 
 func TestUnformattedRepoFilesHandlesMissingOrFileTMPDIR(t *testing.T) {
+	t.Parallel()
 	f, _ := passFixture(t, "item-tmp")
 	plantRepoFormatCheck(t, f.root)
 	if err := os.MkdirAll(filepath.Join(f.root, "tools/example"), 0o755); err != nil {
@@ -354,8 +357,7 @@ func TestUnformattedRepoFilesHandlesMissingOrFileTMPDIR(t *testing.T) {
 	runGit(t, f.root, "commit", "-qm", "formatted")
 
 	missingTmp := filepath.Join(t.TempDir(), "tr-438667-1")
-	t.Setenv("TMPDIR", missingTmp)
-	got, err := unformattedRepoFiles(context.Background(), f.root)
+	got, err := unformattedRepoFilesEnv(context.Background(), f.root, append(boundaryGitEnv(), "TMPDIR="+missingTmp))
 	if err != nil || len(got) != 0 {
 		t.Fatalf("missing TMPDIR: got (%v, %v), want (nil, nil)", got, err)
 	}
@@ -365,8 +367,7 @@ func TestUnformattedRepoFilesHandlesMissingOrFileTMPDIR(t *testing.T) {
 
 	fileTmp := filepath.Join(t.TempDir(), "not-a-dir")
 	writeForkFile(t, fileTmp, "x\n")
-	t.Setenv("TMPDIR", fileTmp)
-	got, err = unformattedRepoFiles(context.Background(), f.root)
+	got, err = unformattedRepoFilesEnv(context.Background(), f.root, append(boundaryGitEnv(), "TMPDIR="+fileTmp))
 	if err != nil || len(got) != 0 {
 		t.Fatalf("file TMPDIR: got (%v, %v), want (nil, nil)", got, err)
 	}

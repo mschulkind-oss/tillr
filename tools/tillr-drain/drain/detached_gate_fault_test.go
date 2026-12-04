@@ -53,9 +53,7 @@ func TestHelperFaultingDetachedGateLoop(t *testing.T) {
 	if err := json.Unmarshal(raw, &spec); err != nil {
 		t.Fatalf("parse helper spec: %v", err)
 	}
-	if spec.ProctestOwner != "" {
-		_ = os.Setenv(proctest.OwnerEnv, spec.ProctestOwner)
-	}
+	// The proctest owner mark was applied before any test ran (adoptFaultHelperOwner).
 
 	steps := &ProcessSteps{
 		Root:           spec.Root,
@@ -146,6 +144,7 @@ func TestHelperFaultingDetachedGateLoop(t *testing.T) {
 }
 
 func TestDetachedGateSurvivesLoopFaultExitAndSettlesWithoutRerunning(t *testing.T) {
+	t.Parallel()
 	t.Run("finishes_while_no_loop_is_running", func(t *testing.T) {
 		testDetachedGateSurvivesLoopFaultExit(t, true, false)
 	})
@@ -159,7 +158,6 @@ func TestDetachedGateSurvivesLoopFaultExitAndSettlesWithoutRerunning(t *testing.
 
 func testDetachedGateSurvivesLoopFaultExit(t *testing.T, finishBeforeNextLoop bool, keepStoreUnavailable bool) {
 	t.Helper()
-	t.Setenv("TILLR_LOOP_STORE", "")
 
 	f := newRefusalLoopFixtureWithLanes(t, 1, "item-a")
 	fixtureWrite(t, f, func(tx *store.Tx) error {
@@ -392,8 +390,7 @@ func testDetachedGateSurvivesLoopFaultExit(t *testing.T, finishBeforeNextLoop bo
 }
 
 func TestStopTerminatesHeadlessFaultDetachedGate(t *testing.T) {
-	t.Setenv("TILLR_LOOP_STORE", "")
-
+	t.Parallel()
 	f := newRefusalLoopFixtureWithLanes(t, 1, "item-a")
 	work := scratchUnderDurable(t)
 	enteredFile := filepath.Join(work, "gate-entered")

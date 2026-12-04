@@ -65,9 +65,9 @@ func TestSeatProfileStartupSyncWithOptionAndInPlaceRestart(t *testing.T) {
 }
 
 func TestSeatProfileReloadAtPassBoundaryAndRefusal(t *testing.T) {
+	t.Parallel()
 	f, l := passFixture(t)
 	cfgDir := t.TempDir()
-	t.Setenv("TILLR_CONFIG_DIR", cfgDir)
 
 	alphaRef := writeSeatProfileFile(t, cfgDir, "alpha", seatProfileDoc("b1", "m1", ""))
 	betaRef := writeSeatProfileFile(t, cfgDir, "beta", seatProfileDoc("b2", "m2", ""))
@@ -79,6 +79,7 @@ func TestSeatProfileReloadAtPassBoundaryAndRefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 	alphaPol.Profile = "alpha"
+	l.cfg.ConfigDir = cfgDir
 	l.cfg.Policy = alphaPol
 	l.cfg.PolicyRef = alphaRef
 	l.cfg.PolicyProfile = "alpha"

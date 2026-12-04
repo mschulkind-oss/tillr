@@ -1,6 +1,7 @@
 package drain
 
 import (
+	"encoding/json"
 	"fmt"
 	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-loop/loop"
+	"github.com/mschulkind-oss/tillr/proctest"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -25,74 +27,96 @@ func TestMain(m *testing.M) {
 		os.Exit(outsideWriterProbe(os.Getenv("TILLR_DRAIN_OUTSIDE_WRITER_PROBE")))
 	}
 	_ = os.Unsetenv("TILLR_LAUNCHER")
-	os.Exit(runDrainTests(m))
-}
-
-func runDrainTests(m *testing.M) int {
-	// Tests that exercise in-place restart must not inherit a live launcher from
-	// the surrounding session or proof runner, and must not read the host's
-	// installed tillr support-revision when running freshly built binaries.
-	_ = os.Unsetenv("TILLR_LAUNCHER")
-	_ = os.Setenv("TILLR_INSTALL_ROOT", "")
-	if dataDir, err := os.MkdirTemp("", "tillr-xdg-data-"); err == nil {
-		defer os.RemoveAll(dataDir)
-		_ = os.Setenv("XDG_DATA_HOME", dataDir)
-	}
-	// Many cases drive passes and their background actors on a Loop without calling Run. The
-	// suite stands for the running loop so those writes are accepted beside the unheld lock
-	// files a fixture repository grows; production authorizes only Run, Examine and SetAside,
-	// and the refusal of an outside writer is asserted in internal/boundary.
-	if os.Getenv("TILLR_DRAIN_NO_LOOP_STANDIN") == "" {
-		defer boundaryPkg.EnterLoop()()
-	}
-	// The stand-in `pi` programs these cases write do not answer `pi --features`, so the
-	// features they stand for are stated to the adapter instead of probed.
-	os.Setenv("TILLR_PI_FEATURES", "parked-tool-calls")
-	if os.Getenv("TILLR_DRAIN_SKIP_EAGER_BINS") != "1" {
-		if os.Getenv("TILLR_RUN_BIN") == "" {
-			if tillrRunDir, err := filepath.Abs(filepath.Join("..", "..", "tillr-run")); err == nil {
-				if _, err := os.Stat(filepath.Join(tillrRunDir, "go.mod")); err == nil {
-					dir, err := os.MkdirTemp("", "tillr-run-bin-")
-					if err != nil {
-						return 1
-					}
-					defer os.RemoveAll(dir)
-					bin := filepath.Join(dir, "tillr-run")
-					build := exec.Command("go", "-C", tillrRunDir, "build", "-ldflags=-s -w", "-o", bin, ".")
-					if out, err := build.CombinedOutput(); err != nil {
-						os.Stderr.Write(out)
-						return 1
-					}
-					os.Setenv("TILLR_RUN_BIN", bin)
-				}
-			}
-		}
-		if os.Getenv("TILLR_DRAIN_TEST_GATE_BIN") == "" {
-			if tillrGateDir, err := filepath.Abs(filepath.Join("..", "..", "tillr-gate")); err == nil {
-				if _, err := os.Stat(filepath.Join(tillrGateDir, "go.mod")); err == nil {
-					dir, err := os.MkdirTemp("", "tillr-gate-bin-")
-					if err != nil {
-						return 1
-					}
-					defer os.RemoveAll(dir)
-					bin := filepath.Join(dir, "tillr-gate")
-					build := exec.Command("go", "-C", tillrGateDir, "build", "-ldflags=-s -w", "-o", bin, ".")
-					if out, err := build.CombinedOutput(); err != nil {
-						os.Stderr.Write(out)
-						return 1
-					}
-					os.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-					os.Setenv("TILLR_DRAIN_TEST_GATE_BIN", bin)
-				}
+	if specPath := os.Getenv(faultHelperEnv); specPath != "" {
+		// The helper child's descendants carry the parent's proctest owner mark, so the
+		// parent can prove it owns them after the child exits; the mark is process-wide.
+		if raw, err := os.ReadFile(specPath); err == nil {
+			var spec faultGateHelperSpec
+			if json.Unmarshal(raw, &spec) == nil && spec.ProctestOwner != "" {
+				_ = os.Setenv(proctest.OwnerEnv, spec.ProctestOwner)
 			}
 		}
 	}
-	// Give this test process a run-process identity of its own before any test runs so
-	// tillr-run sweeps only match this process's own runs.
-	_ = os.Setenv("TILLR_LOOP_STORE", fmt.Sprintf("/nonexistent/tillr-test-process-%d-%d/state.db", os.Getpid(), time.Now().UnixNano()))
-	store.CacheSelectedEvents()
-	defer runTestCleanups()
-	return m.Run()
+	code := func() int {
+		// Tests that exercise in-place restart must not inherit a live launcher from
+		// the surrounding session or proof runner, and must not read the host's
+		// installed tillr support-revision when running freshly built binaries.
+		_ = os.Unsetenv("TILLR_LAUNCHER")
+		_ = os.Setenv("TILLR_INSTALL_ROOT", "")
+		// The surrounding lane or proof run names its own store; cases build their stores and
+		// must not resolve the ambient one, so the suite drops it once for every case.
+		_ = os.Unsetenv("TILLR_LOOP_STORE")
+		// Every refusal-style fixture commits under one identity, so the suite states it once
+		// here instead of each fixture setting GIT_CONFIG_GLOBAL and so refusing t.Parallel.
+		if cfgDir, err := os.MkdirTemp("", "tillr-fixture-git-"); err == nil {
+			defer os.RemoveAll(cfgDir)
+			config := filepath.Join(cfgDir, "gitconfig")
+			if err := os.WriteFile(config, []byte(fixtureGitConfigBody), 0o644); err == nil {
+				_ = os.Setenv("GIT_CONFIG_GLOBAL", config)
+				sharedFixtureGitConfig = config
+			}
+		}
+		if dataDir, err := os.MkdirTemp("", "tillr-xdg-data-"); err == nil {
+			defer os.RemoveAll(dataDir)
+			_ = os.Setenv("XDG_DATA_HOME", dataDir)
+		}
+		// Many cases drive passes and their background actors on a Loop without calling Run. The
+		// suite stands for the running loop so those writes are accepted beside the unheld lock
+		// files a fixture repository grows; production authorizes only Run, Examine and SetAside,
+		// and the refusal of an outside writer is asserted in internal/boundary.
+		if os.Getenv("TILLR_DRAIN_NO_LOOP_STANDIN") == "" {
+			defer boundaryPkg.EnterLoop()()
+		}
+		// The stand-in `pi` programs these cases write do not answer `pi --features`, so the
+		// features they stand for are stated to the adapter instead of probed.
+		os.Setenv("TILLR_PI_FEATURES", "parked-tool-calls")
+		if os.Getenv("TILLR_DRAIN_SKIP_EAGER_BINS") != "1" {
+			if os.Getenv("TILLR_RUN_BIN") == "" {
+				if tillrRunDir, err := filepath.Abs(filepath.Join("..", "..", "tillr-run")); err == nil {
+					if _, err := os.Stat(filepath.Join(tillrRunDir, "go.mod")); err == nil {
+						dir, err := os.MkdirTemp("", "tillr-run-bin-")
+						if err != nil {
+							return 1
+						}
+						defer os.RemoveAll(dir)
+						bin := filepath.Join(dir, "tillr-run")
+						build := exec.Command("go", "-C", tillrRunDir, "build", "-ldflags=-s -w", "-o", bin, ".")
+						if out, err := build.CombinedOutput(); err != nil {
+							os.Stderr.Write(out)
+							return 1
+						}
+						os.Setenv("TILLR_RUN_BIN", bin)
+					}
+				}
+			}
+			if os.Getenv("TILLR_DRAIN_TEST_GATE_BIN") == "" {
+				if tillrGateDir, err := filepath.Abs(filepath.Join("..", "..", "tillr-gate")); err == nil {
+					if _, err := os.Stat(filepath.Join(tillrGateDir, "go.mod")); err == nil {
+						dir, err := os.MkdirTemp("", "tillr-gate-bin-")
+						if err != nil {
+							return 1
+						}
+						defer os.RemoveAll(dir)
+						bin := filepath.Join(dir, "tillr-gate")
+						build := exec.Command("go", "-C", tillrGateDir, "build", "-ldflags=-s -w", "-o", bin, ".")
+						if out, err := build.CombinedOutput(); err != nil {
+							os.Stderr.Write(out)
+							return 1
+						}
+						os.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+						os.Setenv("TILLR_DRAIN_TEST_GATE_BIN", bin)
+					}
+				}
+			}
+		}
+		// Give this test process a run-process identity of its own before any test runs so
+		// tillr-run sweeps only match this process's own runs.
+		_ = os.Setenv("TILLR_LOOP_STORE", fmt.Sprintf("/nonexistent/tillr-test-process-%d-%d/state.db", os.Getpid(), time.Now().UnixNano()))
+		store.CacheSelectedEvents()
+		defer runTestCleanups()
+		return m.Run()
+	}()
+	os.Exit(code)
 }
 
 func TestTestMainStripsInheritedLauncher(t *testing.T) {
@@ -108,4 +132,10 @@ func TestTestMainStripsInheritedLauncher(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("probe failed: %v\n%s", err, out)
 	}
+}
+
+// mapEnv is a getenv function over a fixed map, so a test injects the variables the code
+// under test reads instead of setting them on the process.
+func mapEnv(vars map[string]string) func(string) string {
+	return func(name string) string { return vars[name] }
 }

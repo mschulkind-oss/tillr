@@ -144,7 +144,7 @@ func (l *Loop) ensureDesignerCompaction(ctx context.Context, d Decision) (*compa
 		if ps, ok := l.cfg.Steps.(*ProcessSteps); ok {
 			runBin = ps.RunBin
 		}
-		compactBin, compactPrefix := compactCommand(d.RunRequest, runBin)
+		compactBin, compactPrefix := compactCommand(d.RunRequest, runBin, l.cfg.GetEnv)
 		args := append([]string{}, compactPrefix...)
 		args = append(args, d.RunRequest.Command[1:]...)
 		if len(compactPrefix) > 0 && compactPrefix[0] == "pi-compact" && len(d.RunRequest.Command) > 0 && d.RunRequest.Command[0] != "" {

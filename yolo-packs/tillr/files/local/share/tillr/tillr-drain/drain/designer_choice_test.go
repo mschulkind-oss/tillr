@@ -16,6 +16,7 @@ import (
 )
 
 func TestDesignerDispatchChoices(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC)
 	for _, reason := range []string{"no-designer", "cannot-resume", "pause-kind-unreadable", "seat-changed", "session-lost", "resumed-warm", "resumed-expired", "resumed-compacted"} {
 		t.Run(reason, func(t *testing.T) {
@@ -106,6 +107,7 @@ func putDesigner(t *testing.T, f refusalLoopFixture, d lastDesigner) {
 }
 
 func TestDesignerExpiryDoesNothingWithoutDispatch(t *testing.T) {
+	t.Parallel()
 	f, l, _ := commentFixture(t, "")
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "compacted")
@@ -282,6 +284,7 @@ func TestDesignerCompactRunsOnlyAtColdDispatch(t *testing.T) {
 }
 
 func TestDesignerCompactRunPiInvokesTillrRunPiCompact(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	runPi := filepath.Join(dir, "run-pi")
 	writeForkFile(t, runPi, "#!/bin/sh\n")
@@ -294,18 +297,17 @@ func TestDesignerCompactRunPiInvokesTillrRunPiCompact(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	t.Setenv("TILLR_RUN_BIN", "/env/tillr-run")
-	if bin, prefix := compactCommand(&run.Request{Command: []string{runPi}}, "/step/tillr-run"); bin != "/env/tillr-run" || len(prefix) != 1 || prefix[0] != "pi-compact" {
+	if bin, prefix := compactCommand(&run.Request{Command: []string{runPi}}, "/step/tillr-run", mapEnv(map[string]string{"TILLR_RUN_BIN": "/env/tillr-run"})); bin != "/env/tillr-run" || len(prefix) != 1 || prefix[0] != "pi-compact" {
 		t.Fatalf("with TILLR_RUN_BIN: got (%q, %v)", bin, prefix)
 	}
-	t.Setenv("TILLR_RUN_BIN", "")
-	if bin, prefix := compactCommand(&run.Request{Command: []string{runPi}}, "/step/tillr-run"); bin != "/step/tillr-run" || len(prefix) != 1 || prefix[0] != "pi-compact" {
+	noEnv := mapEnv(nil)
+	if bin, prefix := compactCommand(&run.Request{Command: []string{runPi}}, "/step/tillr-run", noEnv); bin != "/step/tillr-run" || len(prefix) != 1 || prefix[0] != "pi-compact" {
 		t.Fatalf("with RunBin: got (%q, %v)", bin, prefix)
 	}
-	if bin, prefix := compactCommand(&run.Request{Command: []string{runPi}}, ""); bin != "tillr-run" || len(prefix) != 1 || prefix[0] != "pi-compact" {
+	if bin, prefix := compactCommand(&run.Request{Command: []string{runPi}}, "", noEnv); bin != "tillr-run" || len(prefix) != 1 || prefix[0] != "pi-compact" {
 		t.Fatalf("with default: got (%q, %v)", bin, prefix)
 	}
-	if bin, prefix := compactCommand(&run.Request{Command: []string{other}}, "/step/tillr-run"); bin != "" || len(prefix) != 0 {
+	if bin, prefix := compactCommand(&run.Request{Command: []string{other}}, "/step/tillr-run", noEnv); bin != "" || len(prefix) != 0 {
 		t.Fatalf("non-Pi adapter without compact: got (%q, %v)", bin, prefix)
 	}
 
@@ -316,7 +318,7 @@ func TestDesignerCompactRunPiInvokesTillrRunPiCompact(t *testing.T) {
 	if err := os.Chmod(runStub, 0755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("TILLR_RUN_BIN", runStub)
+	l.cfg.GetEnv = mapEnv(map[string]string{"TILLR_RUN_BIN": runStub})
 	writeForkFile(t, filepath.Join(dir, "pause-kind"), "in-place\n")
 	l.cfg.Policy.Backends["fixture"] = Backend{Adapter: runPi, Model: "fixture-model"}
 	lifetime, tokens := 300, 50000

@@ -31,6 +31,15 @@ func belongsToEnclosingYoloDurable(root, durable string) bool {
 	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+// piBuildsDir is the pi build state directory this loop watches: the configured one, else
+// the environment's.
+func (l *Loop) piBuildsDir() string {
+	if l.cfg.PiBuildsDir != "" {
+		return l.cfg.PiBuildsDir
+	}
+	return piBuildsDir(l.cfg.Root)
+}
+
 func piBuildsDir(root string) string {
 	if dir, ok := os.LookupEnv("TILLR_PI_BUILDS_DIR"); ok {
 		return dir
@@ -148,7 +157,7 @@ func (l *Loop) checkPiBuild(ctx context.Context) {
 	if ctx.Err() != nil || l.nonLanding || l.cfg.Store == "" || l.piRollInFlight() {
 		return
 	}
-	buildsDir := piBuildsDir(l.cfg.Root)
+	buildsDir := l.piBuildsDir()
 	if !piBuildStateObservable(buildsDir) {
 		return
 	}
@@ -187,7 +196,7 @@ func (l *Loop) recordSkippedPiRoll(ctx context.Context, tip, detail string) {
 	if wantedKey == "" {
 		return
 	}
-	buildsDir := piBuildsDir(l.cfg.Root)
+	buildsDir := l.piBuildsDir()
 	if hasVerifiedPiBuild(buildsDir, wantedKey) {
 		return
 	}
@@ -201,7 +210,7 @@ func (l *Loop) submitPiRoll(ctx context.Context, command, tip string, fromPatchR
 	l.piRollAction.submit(tip, func(tip string) {
 		_, err := actionCommand(ctx, l.cfg.Root, "sh", "-c", command+" --pi")
 		wantedKey := wantedPiKey(ctx, l.cfg.Root, fromPatchRef, tip)
-		buildsDir := piBuildsDir(l.cfg.Root)
+		buildsDir := l.piBuildsDir()
 		staleKey := readCurrentPiBuildKey(buildsDir)
 		if err != nil {
 			detail := strings.Join(strings.Fields(err.Error()), " ")

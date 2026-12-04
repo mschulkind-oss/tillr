@@ -26,7 +26,7 @@ func TestNonLandingLoopStartsWithoutGit(t *testing.T) {
 			}
 			path := fixture(t)
 			d := plannerFixtureDefinition(t)
-			d.Hooks, _ = definitionProgram(t, d.Hooks.Names, "")
+			d.Hooks, _ = definitionProgram(t, d.Hooks.Names, "", "")
 			setPlannerDefinition(t, path, d)
 			// Git and document sync remain forbidden; item state help is now
 			// required to negotiate the transactional verdict guard at startup.
@@ -63,7 +63,7 @@ func TestNonLandingLoopRefusesLandingSettings(t *testing.T) {
 			root := scratch(t, "findings-settings")
 			path := fixture(t)
 			d := plannerFixtureDefinition(t)
-			d.Hooks, _ = definitionProgram(t, d.Hooks.Names, "")
+			d.Hooks, _ = definitionProgram(t, d.Hooks.Names, "", "")
 			setPlannerDefinition(t, path, d)
 			writeFile(t, filepath.Join(root, ".tillr.toml"), setting+"\n")
 			code, out := invoke(t, "loop", "--root", root, "--store", path, "--policy", policy(t, "true"),

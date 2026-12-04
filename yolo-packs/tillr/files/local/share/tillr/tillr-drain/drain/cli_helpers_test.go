@@ -132,8 +132,15 @@ func drainBin(t *testing.T) string {
 
 func invoke(t *testing.T, args ...string) (int, []byte) {
 	t.Helper()
+	return invokeEnv(t, nil, args...)
+}
+
+// invokeEnv is invoke with extra KEY=VALUE entries in the child's environment only, so a
+// test sets a variable per call instead of mutating this process's environment.
+func invokeEnv(t *testing.T, env []string, args ...string) (int, []byte) {
+	t.Helper()
 	cmd := exec.Command(drainBin(t), args...)
-	cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+scratch(t, "state"))
+	cmd.Env = append(append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+scratch(t, "state")), env...)
 	out, err := cmd.CombinedOutput()
 	if exit, ok := err.(*exec.ExitError); ok {
 		return exit.ExitCode(), out
@@ -836,4 +843,10 @@ func seedRunRecord(t *testing.T, storePath, record string) {
 // reasonIs reports whether a recorded reason is want or want with a detail after "<want>: ".
 func reasonIs(got, want string) bool {
 	return got == want || strings.HasPrefix(got, want+": ")
+}
+
+// mapEnv is a getenv function over a fixed map, so a test injects the variables a
+// resolver reads instead of setting them on the process.
+func mapEnv(vars map[string]string) func(string) string {
+	return func(name string) string { return vars[name] }
 }

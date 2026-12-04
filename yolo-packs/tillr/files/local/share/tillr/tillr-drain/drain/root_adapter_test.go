@@ -15,7 +15,6 @@ func TestLoopRunsRelativeAdapterFromRootNotLane(t *testing.T) {
 	f := newLoopFixture(t, relAdapter)
 
 	marker := filepath.Join(scratch(t, "adapter-marker"), "which")
-	t.Setenv("ADAPTER_MARKER", marker)
 
 	rootAdapter := filepath.Join(f.root, relAdapter)
 	if err := os.MkdirAll(filepath.Dir(rootAdapter), 0o755); err != nil {
@@ -29,7 +28,7 @@ func TestLoopRunsRelativeAdapterFromRootNotLane(t *testing.T) {
 	}
 
 	// Commit v1 (the stale lane copy) on main and materialize lane-1's worktree at v1.
-	writeFile(t, rootAdapter, "#!/bin/sh\nprintf 'lane\\n' >> \"$ADAPTER_MARKER\"\nexit 1\n")
+	writeFile(t, rootAdapter, withMarker(marker, "#!/bin/sh\nprintf 'lane\\n' >> \"@MARKER@\"\nexit 1\n"))
 	if err := os.Chmod(rootAdapter, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -43,13 +42,13 @@ func TestLoopRunsRelativeAdapterFromRootNotLane(t *testing.T) {
 	git(t, f.root, "worktree", "add", "--detach", laneWorktree, "main")
 
 	// Advance main in f.root to v2 (the trunk copy); lane-1's worktree still holds v1.
-	writeFile(t, rootAdapter, `#!/bin/sh
-printf 'root\n' >> "$ADAPTER_MARKER"
+	writeFile(t, rootAdapter, withMarker(marker, `#!/bin/sh
+printf 'root\n' >> "@MARKER@"
 echo candidate > candidate.txt
 git add candidate.txt
 git -c user.name=stub -c user.email=stub@example.invalid commit -q -m candidate
 printf 'RESULT: done\n'
-`)
+`))
 	if err := os.Chmod(rootAdapter, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +95,6 @@ func TestLoopRunsRelativeAdapterFromInstallRootInConsumerRepo(t *testing.T) {
 		t.Fatal(err)
 	}
 	marker := filepath.Join(scratch(t, "install-marker"), "which")
-	t.Setenv("ADAPTER_MARKER", marker)
 	t.Setenv("TILLR_INSTALL_ROOT", installRoot)
 
 	writeFile(t, filepath.Join(installedDir, "pause-kind"), "stops-where-it-stands\n")
@@ -106,13 +104,13 @@ func TestLoopRunsRelativeAdapterFromInstallRootInConsumerRepo(t *testing.T) {
 		t.Fatal(err)
 	}
 	installedAdapter := filepath.Join(installedDir, "run-pi")
-	writeFile(t, installedAdapter, `#!/bin/sh
-printf 'install\n' >> "$ADAPTER_MARKER"
+	writeFile(t, installedAdapter, withMarker(marker, `#!/bin/sh
+printf 'install\n' >> "@MARKER@"
 echo candidate > candidate.txt
 git add candidate.txt
 git -c user.name=stub -c user.email=stub@example.invalid commit -q -m candidate
 printf 'RESULT: done\n'
-`)
+`))
 	if err := os.Chmod(installedAdapter, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -145,4 +143,10 @@ printf 'RESULT: done\n'
 	if result.Tokens != int64(10*len(lines)) {
 		t.Fatalf("tokens = %d, want %d (extract-report not resolved against install root)", result.Tokens, 10*len(lines))
 	}
+}
+
+// withMarker fills the adapter script's marker placeholder with the case's own marker path,
+// so each case's adapter names its marker itself instead of reading it from the environment.
+func withMarker(marker, script string) string {
+	return strings.ReplaceAll(script, "@MARKER@", marker)
 }

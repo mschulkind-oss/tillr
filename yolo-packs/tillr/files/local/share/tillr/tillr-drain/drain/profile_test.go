@@ -14,15 +14,14 @@ import (
 )
 
 func TestResolveConfigDirOrderAndRefusal(t *testing.T) {
+	t.Parallel()
 	home := scratch(t, "home")
 	xdg := scratch(t, "xdg")
 	custom := scratch(t, "tillr-cfg")
 
-	t.Setenv("HOME", home)
-	t.Setenv("XDG_CONFIG_HOME", "")
-	t.Setenv("TILLR_CONFIG_DIR", "")
+	vars := map[string]string{"HOME": home}
 
-	got, err := drain.ResolveConfigDir()
+	got, err := drain.ResolveConfigDirWith(mapEnv(vars))
 	if err != nil {
 		t.Fatalf("ResolveConfigDir(HOME): %v", err)
 	}
@@ -30,8 +29,8 @@ func TestResolveConfigDirOrderAndRefusal(t *testing.T) {
 		t.Fatalf("ResolveConfigDir(HOME) = %q, want %q", got, want)
 	}
 
-	t.Setenv("XDG_CONFIG_HOME", "relative/xdg")
-	got, err = drain.ResolveConfigDir()
+	vars["XDG_CONFIG_HOME"] = "relative/xdg"
+	got, err = drain.ResolveConfigDirWith(mapEnv(vars))
 	if err != nil {
 		t.Fatalf("ResolveConfigDir(relative XDG): %v", err)
 	}
@@ -39,8 +38,8 @@ func TestResolveConfigDirOrderAndRefusal(t *testing.T) {
 		t.Fatalf("ResolveConfigDir(relative XDG) = %q, want %q", got, want)
 	}
 
-	t.Setenv("XDG_CONFIG_HOME", xdg)
-	got, err = drain.ResolveConfigDir()
+	vars["XDG_CONFIG_HOME"] = xdg
+	got, err = drain.ResolveConfigDirWith(mapEnv(vars))
 	if err != nil {
 		t.Fatalf("ResolveConfigDir(XDG): %v", err)
 	}
@@ -48,8 +47,8 @@ func TestResolveConfigDirOrderAndRefusal(t *testing.T) {
 		t.Fatalf("ResolveConfigDir(XDG) = %q, want %q", got, want)
 	}
 
-	t.Setenv("TILLR_CONFIG_DIR", custom)
-	got, err = drain.ResolveConfigDir()
+	vars["TILLR_CONFIG_DIR"] = custom
+	got, err = drain.ResolveConfigDirWith(mapEnv(vars))
 	if err != nil {
 		t.Fatalf("ResolveConfigDir(TILLR_CONFIG_DIR): %v", err)
 	}
@@ -57,8 +56,8 @@ func TestResolveConfigDirOrderAndRefusal(t *testing.T) {
 		t.Fatalf("ResolveConfigDir(TILLR_CONFIG_DIR) = %q, want %q", got, custom)
 	}
 
-	t.Setenv("TILLR_CONFIG_DIR", "relative/tillr")
-	_, err = drain.ResolveConfigDir()
+	vars["TILLR_CONFIG_DIR"] = "relative/tillr"
+	_, err = drain.ResolveConfigDirWith(mapEnv(vars))
 	var exitErr *drain.ExitError
 	if !errors.As(err, &exitErr) || exitErr.Code != record.ExitUsage {
 		t.Fatalf("ResolveConfigDir(relative TILLR_CONFIG_DIR) = %v, want ExitUsage (2)", err)
@@ -66,11 +65,12 @@ func TestResolveConfigDirOrderAndRefusal(t *testing.T) {
 }
 
 func TestResolveProfilePathValidationAndMissingList(t *testing.T) {
+	t.Parallel()
 	cfgDir := scratch(t, "cfg")
-	t.Setenv("TILLR_CONFIG_DIR", cfgDir)
+	getEnv := mapEnv(map[string]string{"TILLR_CONFIG_DIR": cfgDir})
 
 	for _, bad := range []string{"", "-lead", "_lead", "Upper", "with.dot", "a/b", "../x"} {
-		_, err := drain.ResolveProfilePath(bad)
+		_, err := drain.ResolveProfilePathWith(getEnv, bad)
 		var exitErr *drain.ExitError
 		if !errors.As(err, &exitErr) || exitErr.Code != record.ExitUsage {
 			t.Errorf("ResolveProfilePath(%q) = %v, want ExitUsage (2)", bad, err)
@@ -78,7 +78,7 @@ func TestResolveProfilePathValidationAndMissingList(t *testing.T) {
 	}
 
 	// Empty directory: refuses and states no profiles exist.
-	_, err := drain.ResolveProfilePath("missing")
+	_, err := drain.ResolveProfilePathWith(getEnv, "missing")
 	var exitErr *drain.ExitError
 	if !errors.As(err, &exitErr) || exitErr.Code != record.ExitUsage {
 		t.Fatalf("ResolveProfilePath(missing in empty) = %v, want ExitUsage (2)", err)
@@ -103,7 +103,7 @@ func TestResolveProfilePathValidationAndMissingList(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := drain.ResolveProfilePath("linked")
+	got, err := drain.ResolveProfilePathWith(getEnv, "linked")
 	if err != nil {
 		t.Fatalf("ResolveProfilePath(linked): %v", err)
 	}
@@ -111,7 +111,7 @@ func TestResolveProfilePathValidationAndMissingList(t *testing.T) {
 		t.Fatalf("ResolveProfilePath(linked) = %q, want %q", got, want)
 	}
 
-	_, err = drain.ResolveProfilePath("nope")
+	_, err = drain.ResolveProfilePathWith(getEnv, "nope")
 	if !errors.As(err, &exitErr) || exitErr.Code != record.ExitUsage {
 		t.Fatalf("ResolveProfilePath(nope) = %v, want ExitUsage (2)", err)
 	}
@@ -127,6 +127,7 @@ func TestResolveProfilePathValidationAndMissingList(t *testing.T) {
 }
 
 func TestLoopProfileSelectionAndPrecedence(t *testing.T) {
+	t.Parallel()
 	setupRepo := func(t *testing.T, tomlBody string) (root, storePath string) {
 		t.Helper()
 		root = scratch(t, "repo")
@@ -153,11 +154,10 @@ func TestLoopProfileSelectionAndPrecedence(t *testing.T) {
 
 	t.Run("flag selects profile from config dir", func(t *testing.T) {
 		cfgDir := scratch(t, "cfg")
-		t.Setenv("TILLR_CONFIG_DIR", cfgDir)
 		writeFile(t, filepath.Join(cfgDir, "backend-policy.alpha.json"), policyJSON(t, "alpha-b"))
 		root, storePath := setupRepo(t, "")
 
-		code, out := invoke(t, "loop", "--check", "--root", root, "--store", storePath,
+		code, out := invokeEnv(t, []string{"TILLR_CONFIG_DIR=" + cfgDir}, "loop", "--check", "--root", root, "--store", storePath,
 			"--profile", "alpha",
 			"--gate", "/bin/true", "--land", "/bin/true", "--verdict", "/bin/true")
 		if code != 0 {
@@ -167,11 +167,10 @@ func TestLoopProfileSelectionAndPrecedence(t *testing.T) {
 
 	t.Run("toml selects profile when flag unset", func(t *testing.T) {
 		cfgDir := scratch(t, "cfg")
-		t.Setenv("TILLR_CONFIG_DIR", cfgDir)
 		writeFile(t, filepath.Join(cfgDir, "backend-policy.from-toml.json"), policyJSON(t, "toml-b"))
 		root, storePath := setupRepo(t, "[drain]\nprofile = 'from-toml'\n")
 
-		code, out := invoke(t, "loop", "--check", "--root", root, "--store", storePath,
+		code, out := invokeEnv(t, []string{"TILLR_CONFIG_DIR=" + cfgDir}, "loop", "--check", "--root", root, "--store", storePath,
 			"--gate", "/bin/true", "--land", "/bin/true", "--verdict", "/bin/true")
 		if code != 0 {
 			t.Fatalf("loop --check with [drain] profile exited %d: %s", code, out)
@@ -180,13 +179,12 @@ func TestLoopProfileSelectionAndPrecedence(t *testing.T) {
 
 	t.Run("profile flag overrides toml", func(t *testing.T) {
 		cfgDir := scratch(t, "cfg")
-		t.Setenv("TILLR_CONFIG_DIR", cfgDir)
 		// Deliberately make the toml profile invalid JSON so only --profile succeeds.
 		writeFile(t, filepath.Join(cfgDir, "backend-policy.from-toml.json"), "{invalid")
 		writeFile(t, filepath.Join(cfgDir, "backend-policy.from-flag.json"), policyJSON(t, "flag-b"))
 		root, storePath := setupRepo(t, "[drain]\nprofile = 'from-toml'\n")
 
-		code, out := invoke(t, "loop", "--check", "--root", root, "--store", storePath,
+		code, out := invokeEnv(t, []string{"TILLR_CONFIG_DIR=" + cfgDir}, "loop", "--check", "--root", root, "--store", storePath,
 			"--profile", "from-flag",
 			"--gate", "/bin/true", "--land", "/bin/true", "--verdict", "/bin/true")
 		if code != 0 {
@@ -195,12 +193,11 @@ func TestLoopProfileSelectionAndPrecedence(t *testing.T) {
 	})
 
 	t.Run("policy flag wins over profile flag and toml without reading config dir", func(t *testing.T) {
-		t.Setenv("TILLR_CONFIG_DIR", "relative/not-consulted")
 		root, storePath := setupRepo(t, "[drain]\nprofile = 'missing-toml'\n")
 		explicitPolicy := filepath.Join(scratch(t, "explicit"), "policy.json")
 		writeFile(t, explicitPolicy, policyJSON(t, "explicit-b"))
 
-		code, out := invoke(t, "loop", "--check", "--root", root, "--store", storePath,
+		code, out := invokeEnv(t, []string{"TILLR_CONFIG_DIR=relative/not-consulted"}, "loop", "--check", "--root", root, "--store", storePath,
 			"--policy", explicitPolicy, "--profile", "missing-flag",
 			"--gate", "/bin/true", "--land", "/bin/true", "--verdict", "/bin/true")
 		if code != 0 {
@@ -210,12 +207,11 @@ func TestLoopProfileSelectionAndPrecedence(t *testing.T) {
 
 	t.Run("missing profile refuses with exit 2 and lists existing names", func(t *testing.T) {
 		cfgDir := scratch(t, "cfg")
-		t.Setenv("TILLR_CONFIG_DIR", cfgDir)
 		writeFile(t, filepath.Join(cfgDir, "backend-policy.beta.json"), policyJSON(t, "b"))
 		writeFile(t, filepath.Join(cfgDir, "backend-policy.alpha.json"), policyJSON(t, "a"))
 		root, storePath := setupRepo(t, "")
 
-		code, out := invoke(t, "loop", "--check", "--root", root, "--store", storePath,
+		code, out := invokeEnv(t, []string{"TILLR_CONFIG_DIR=" + cfgDir}, "loop", "--check", "--root", root, "--store", storePath,
 			"--profile", "gamma",
 			"--gate", "/bin/true", "--land", "/bin/true", "--verdict", "/bin/true")
 		if code != 2 {
@@ -230,6 +226,7 @@ func TestLoopProfileSelectionAndPrecedence(t *testing.T) {
 }
 
 func TestParseProfileListAndResolveProfilePaths(t *testing.T) {
+	t.Parallel()
 	got, err := drain.ParseProfileList(" alpha , beta-2 , gamma_3 ")
 	if err != nil {
 		t.Fatalf("ParseProfileList valid: %v", err)
@@ -248,11 +245,11 @@ func TestParseProfileListAndResolveProfilePaths(t *testing.T) {
 	}
 
 	cfgDir := scratch(t, "cfg-list")
-	t.Setenv("TILLR_CONFIG_DIR", cfgDir)
+	getEnv := mapEnv(map[string]string{"TILLR_CONFIG_DIR": cfgDir})
 	writeFile(t, filepath.Join(cfgDir, "backend-policy.alpha.json"), "{}\n")
 	writeFile(t, filepath.Join(cfgDir, "backend-policy.beta.json"), "{}\n")
 
-	paths, err := drain.ResolveProfilePaths([]string{"alpha", "beta"})
+	paths, err := drain.ResolveProfilePathsWith(getEnv, []string{"alpha", "beta"})
 	if err != nil {
 		t.Fatalf("ResolveProfilePaths valid: %v", err)
 	}
@@ -260,7 +257,7 @@ func TestParseProfileListAndResolveProfilePaths(t *testing.T) {
 		t.Fatalf("ResolveProfilePaths = %v", paths)
 	}
 
-	_, err = drain.ResolveProfilePaths([]string{"alpha", "missing"})
+	_, err = drain.ResolveProfilePathsWith(getEnv, []string{"alpha", "missing"})
 	if err == nil {
 		t.Fatal("ResolveProfilePaths with missing second entry succeeded, want error")
 	}

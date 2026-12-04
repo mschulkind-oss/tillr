@@ -60,8 +60,8 @@ func chooseDesignerChecked(d *lastDesigner, req *run.Request, at time.Time, prev
 	return desk.ChooseDesignerChecked(d, req, at, previousAdapter)
 }
 func compactStep(req *run.Request) string { return desk.CompactStep(req) }
-func compactCommand(req *run.Request, runBin string) (string, []string) {
-	return desk.CompactCommand(req, runBin)
+func compactCommand(req *run.Request, runBin string, getEnv func(string) string) (string, []string) {
+	return desk.CompactCommand(req, runBin, getEnv)
 }
 func writeCompactionJournal(path string, j compactionJournal, exclusive bool) error {
 	return desk.WriteCompactionJournal(path, j, exclusive)
