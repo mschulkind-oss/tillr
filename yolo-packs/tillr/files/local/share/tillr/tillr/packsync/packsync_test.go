@@ -417,3 +417,51 @@ func TestShippedPackWorkflowsAreRepoAgnostic(t *testing.T) {
 		}
 	}
 }
+
+// A run lists each module once; a direct call never reuses a listing, since a test may
+// change the tree between calls.
+func TestCommittableCacheIsOnlyForARun(t *testing.T) {
+	root := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "-q")
+	write := func(name string) {
+		p := filepath.Join(root, "tools", "m", name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("a.txt")
+	first, err := committable(root, "m")
+	if err != nil || len(first) != 1 {
+		t.Fatalf("first = %v, %v", first, err)
+	}
+	write("b.txt")
+	second, _ := committable(root, "m")
+	if len(second) != 2 {
+		t.Fatalf("a direct call reused a listing: %v", second)
+	}
+
+	committableMu.Lock()
+	committableCache = make(map[string]map[string]string)
+	committableMu.Unlock()
+	defer func() {
+		committableMu.Lock()
+		committableCache = nil
+		committableMu.Unlock()
+	}()
+	warm, _ := committable(root, "m")
+	write("c.txt")
+	again, _ := committable(root, "m")
+	if len(warm) != 2 || len(again) != 2 {
+		t.Fatalf("a run should list once: warm=%v again=%v", warm, again)
+	}
+}

@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/mschulkind-oss/tillr/modules"
 	"github.com/mschulkind-oss/tillr/packdocs"
@@ -74,7 +75,35 @@ func ok(stdout io.Writer, msg string) {
 	}
 }
 
+// committableCache holds one run's listings. Main turns it on, so the three cases that
+// list the same module share one `git ls-files`; a direct call to a case never caches,
+// because a test may change the tree between calls.
+var (
+	committableMu    sync.Mutex
+	committableCache map[string]map[string]string
+)
+
 func committable(root, module string) (map[string]string, error) {
+	key := root + "\x00" + module
+	committableMu.Lock()
+	cached, on := committableCache[key]
+	enabled := committableCache != nil
+	committableMu.Unlock()
+	if on {
+		return cached, nil
+	}
+	found, err := listCommittable(root, module)
+	if err == nil && enabled {
+		committableMu.Lock()
+		if committableCache != nil {
+			committableCache[key] = found
+		}
+		committableMu.Unlock()
+	}
+	return found, err
+}
+
+func listCommittable(root, module string) (map[string]string, error) {
 	cmd := exec.Command("git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "tools/"+module)
 	out, err := cmd.Output()
 	if err != nil {
@@ -1220,6 +1249,14 @@ func CaseWebDist(root string, candidate bool, stdout io.Writer) error {
 
 // Main is the CLI entrypoint for pack-sync-check. args should be os.Args[1:].
 func Main(args []string, stdout, stderr io.Writer) int {
+	committableMu.Lock()
+	committableCache = make(map[string]map[string]string)
+	committableMu.Unlock()
+	defer func() {
+		committableMu.Lock()
+		committableCache = nil
+		committableMu.Unlock()
+	}()
 	root := findRepoRoot()
 	var fresh, candidate bool
 	for _, a := range args {
