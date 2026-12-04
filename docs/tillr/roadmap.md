@@ -69,6 +69,19 @@ Top priority per the owner's 2026-12-04 direction: make sure Tier 0 actually hap
    downstream graph nodes, and deletes the legacy count/hash/hold/failover side-channels (`gp1`
    through `gp9`, zero open-question waits).
 
+### Tier 0.5: Observatory Control Room (orthogonal `+1` berth)
+
+Promoted per the owner's 2026-12-04 direction to run in parallel alongside Tier 0–2 on a dedicated `+1` ordinary berth (`--lanes 6`) because `tools/tillr-view/web/` and `tools/tillr-view/` do not contend with `tools/tillr-drain/`:
+
+1. [Observatory Control Room: human-first introspection with on-demand drill-down](../design/observatory-control-room.md):
+   top-down redesign of the observatory into a plain-English four-view Control Room (`Pulse`,
+   `Queue & Priorities`, `Trunk & Releases`, `Item Story`) backed by Tier 2 implementation
+   forensics and four upstream tillr contracts (work category and priority band, per-pass
+   slot-capacity attribution, native efficiency and queue-trend rollups, and plain-English reason
+   and anomaly translation); [`OQ-OCR1`](../design/observatory-control-room.md#OQ-OCR1) through
+   [`OQ-OCR3`](../design/observatory-control-room.md#OQ-OCR3) are settled as Option A
+   (2026-12-04), ready for implementation planning and build.
+
 ### Tier 1–2: Fast tests, caching, and drain decomposition
 
 Second priority (2026-12-03 direction): bring `go-test-tillr-drain` and the fast gate under budget, parallelize and cache test work, and split the drain package into single-job internal packages before general feature work.
@@ -659,15 +672,8 @@ Eighth: these report what sections 3 and 4 repair.
   [companion plan](../design/whale-operating-model-and-alert-escalation-plan.md) (promoted from
   Icebox by owner direction).
 
-- [Observatory Control Room: human-first introspection with on-demand drill-down](../design/observatory-control-room.md):
-  top-down redesign of the observatory into a plain-English four-view Control Room (`Pulse`,
-  `Queue & Priorities`, `Trunk & Releases`, `Item Story`) backed by Tier 2 implementation
-  forensics and four upstream tillr contracts (work category and priority band, per-pass
-  slot-capacity attribution, native efficiency and queue-trend rollups, and plain-English reason
-  and anomaly translation). Placed in the Tier 3 watching band below the Tier 0–2 speed work;
-  [`OQ-OCR1`](../design/observatory-control-room.md#OQ-OCR1) through
-  [`OQ-OCR3`](../design/observatory-control-room.md#OQ-OCR3) are settled as Option A
-  (2026-12-04), ready for implementation planning.
+- *Observatory Control Room* — promoted to [Tier 0.5](#tier-05-observatory-control-room-orthogonal-1-berth)
+  above.
 
 66. [Read-face timing](../design/tillr-read-face-timing.md): a slow read command is measured and
     alerted on without the read writing to the store. Slice 1 (`rft1`, `c857afb9`, single-flight
