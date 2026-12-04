@@ -153,4 +153,98 @@ func TestADesignRetryOfASettleFailedDesignRunRaisesTheConflict(t *testing.T) {
 	if c, _ := conflictOf(t, f, "item-a"); c.Status != "raised" || retry.SupersedesRunID != design {
 		t.Fatalf("the conflict was not raised again: %+v / %+v", c, retry)
 	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if _, ok := faults["item-a"]; ok {
+			t.Fatalf("settle-failed fault was not cleared: %+v", faults["item-a"])
+		}
+		var cleared int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = ? AND object_id = ? AND json_extract(payload, '$.reason') = ?`, itemFaultClearedKind, "item-a", ReasonSettleFailed).Scan(&cleared); err != nil {
+			return err
+		}
+		if cleared != 1 {
+			t.Fatalf("drain.item-fault-cleared count = %d, want 1", cleared)
+		}
+		return nil
+	})
+	if p := decisionFor(t, l, "item-a"); p.decision.Action != ActionDispatch || p.decision.BlockConflict == nil {
+		t.Fatalf("the design seat is not dispatched after clearing settle-failed: %+v", p.decision)
+	}
+}
+
+func TestADesignRetryOfARaisedOrAwaitingConflictWithTransientFaultClearsItAndDispatches(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		raised bool
+		reason string
+		detail string
+	}{
+		{name: "raised/resume-failed", raised: true, reason: ReasonResumeFailed, detail: "designer session lost"},
+		{name: "raised/settle-failed", raised: true, reason: ReasonSettleFailed, detail: "clean up: settlement failed"},
+		{name: "awaiting/resume-failed", raised: false, reason: ReasonResumeFailed, detail: "designer session lost"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l := designConflictFixture(t)
+			var design string
+			if tc.raised {
+				design = endDesignRun(t, f, l, RefusalNoOp)
+				objectToOwner(t, f, l, design)
+				if _, err := retryDesignRun(t, f, l, design); err != nil {
+					t.Fatalf("fixture: raising conflict failed: %v", err)
+				}
+				if c, _ := conflictOf(t, f, "item-a"); c.Status != "raised" {
+					t.Fatalf("fixture: conflict status = %q, want raised", c.Status)
+				}
+			} else {
+				design = endDesignRun(t, f, l, RefusalGate)
+				if c, _ := conflictOf(t, f, "item-a"); c.Status != "awaiting" {
+					t.Fatalf("fixture: conflict status = %q, want awaiting", c.Status)
+				}
+			}
+			if err := l.holdItemFault(context.Background(), Candidate{ItemID: "item-a", RunID: design}, tc.reason, tc.detail); err != nil {
+				t.Fatal(err)
+			}
+			if held := decisionFor(t, l, "item-a"); held.decision.Action != ActionHold || held.decision.Reason != tc.reason {
+				t.Fatalf("pre-retry decision = %+v, want ActionHold/%s", held.decision, tc.reason)
+			}
+
+			retry, err := retryDesignRun(t, f, l, design)
+			if err != nil {
+				t.Fatalf("design retry with active %s fault was refused: %v", tc.reason, err)
+			}
+			if retry.SupersedesRunID != design {
+				t.Fatalf("retry.SupersedesRunID = %q, want %q", retry.SupersedesRunID, design)
+			}
+			if c, _ := conflictOf(t, f, "item-a"); c.Status != "raised" || c.WaitingOn != "design" || c.DesignRunID != "" {
+				t.Fatalf("conflict after retry = %+v, want raised/design", c)
+			}
+			fixtureRead(t, f, func(r *store.Reader) error {
+				faults, err := ReadItemFaults(r)
+				if err != nil {
+					return err
+				}
+				if _, ok := faults["item-a"]; ok {
+					t.Fatalf("%s fault was not cleared: %+v", tc.reason, faults["item-a"])
+				}
+				var cleared int
+				if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = ? AND object_id = ? AND json_extract(payload, '$.reason') = ?`, itemFaultClearedKind, "item-a", tc.reason).Scan(&cleared); err != nil {
+					return err
+				}
+				if cleared != 1 {
+					t.Fatalf("drain.item-fault-cleared count = %d, want 1", cleared)
+				}
+				return nil
+			})
+			if p := decisionFor(t, l, "item-a"); p.decision.Action != ActionDispatch || p.decision.BlockConflict == nil {
+				t.Fatalf("the design seat is not dispatched after clearing %s: %+v", tc.reason, p.decision)
+			}
+			// Now that the fault is cleared and the conflict is raised, another retry is refused.
+			if _, err := retryDesignRun(t, f, l, design); err == nil || !strings.Contains(err.Error(), "No retry command is accepted: the loop moves.") {
+				t.Fatalf("unheld raised conflict retry was not refused with expected message: %v", err)
+			}
+		})
+	}
 }

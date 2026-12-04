@@ -78,6 +78,12 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 	if err != nil {
 		return nil, storelog.ReadFailure(err)
 	}
+	faults, err := runhistory.ReadItemFaults(r)
+	if err != nil {
+		return nil, storelog.ReadFailure(err)
+	}
+	fault, hasFault := faults[req.ItemID]
+	clearableFault := hasFault && (fault.Reason == drainmodel.ReasonResumeFailed || fault.Reason == runhistory.ReasonSettleFailed)
 	c := conflicts[req.ItemID]
 	switch {
 	case c.TriageVersion != "":
@@ -92,9 +98,9 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 		// seat (conflictDecision), so no one else moves it: the retry raises it again.
 	case (c.Status == "owner" || c.Status == "whale") && c.DesignRunID != "":
 		return nil, drainmodel.Usagef("design run %q is not the one item %q's conflict %s now names: that is design run %s. The accepted command: %s", req.RunID, req.ItemID, c.ConflictID, c.DesignRunID, RetryCommand(req.ItemID, c.DesignRunID, ""))
-	case c.Status == "awaiting" && c.DesignRunID == req.RunID && settleFailedOn(r, req.ItemID, req.RunID):
-		// The loop already tried to settle this design run and failed: waiting on that
-		// settlement is a catch-22, so the conflict is raised again for a fresh design run.
+	case (c.Status == "raised" || c.Status == "awaiting") && clearableFault:
+		// An active resume-failed or settle-failed fault holds the item so the loop never
+		// dispatches the design seat: clear the fault and raise the conflict again.
 	case c.Status == "awaiting" || c.Status == "raised":
 		wait, _, err := item.ReadWaitingOn(r, req.ItemID)
 		if err != nil {
@@ -121,6 +127,11 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 	if refuseTerminal != nil {
 		if err := refuseTerminal(r, req.ItemID, "design-retry"); err != nil {
 			return nil, drainmodel.Usagef("%v. %s", err, NoRetryCommand("the owner moves: tillr item reopen puts the item back first"))
+		}
+	}
+	if clearableFault {
+		if err := runhistory.ClearItemFaultByTx(tx, fault, at, req.By); err != nil {
+			return nil, drainmodel.Internalf("clearing %s fault for %q: %v", fault.Reason, req.ItemID, err)
 		}
 	}
 	retry := runhistory.Retry{
@@ -173,14 +184,4 @@ func DesignRunsOf(r *store.Reader, itemID string) (map[string]bool, error) {
 		}
 	}
 	return out, rows.Err()
-}
-
-// settleFailedOn reports whether the item holds a settle-failed fault naming runID.
-func settleFailedOn(r *store.Reader, itemID, runID string) bool {
-	faults, err := runhistory.ReadItemFaults(r)
-	if err != nil {
-		return false
-	}
-	f, ok := faults[itemID]
-	return ok && f.Reason == runhistory.ReasonSettleFailed && f.RunID == runID
 }
