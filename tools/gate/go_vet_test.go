@@ -283,3 +283,87 @@ func TestVetModulesParallelRunsFirstModuleAlone(t *testing.T) {
 		t.Fatalf("first module did not run alone; events:\n%s", raw)
 	}
 }
+
+func vetGraphFixture() ([]goListPkg, []string) {
+	const mod = "/r/tools/m"
+	graph := []goListPkg{
+		{ImportPath: "fmt", Standard: true},
+		{ImportPath: "ex/m/leaf", Dir: mod + "/leaf", Imports: []string{"fmt"}},
+		{ImportPath: "ex/m/mid", Dir: mod + "/mid", Imports: []string{"ex/m/leaf"}},
+		{ImportPath: "ex/m/top", Dir: mod + "/top", Imports: []string{"ex/m/mid"}},
+		{ImportPath: "ex/m/side", Dir: mod + "/side", Imports: []string{"fmt"}},
+		{ImportPath: "ex/m/tt", Dir: mod + "/tt"},
+		{ImportPath: "ex/m/tt [ex/m/tt.test]", Dir: mod + "/tt", ForTest: "ex/m/tt", Imports: []string{"ex/m/side"}},
+		{ImportPath: "ex/m/tt.test", Dir: mod + "/tt", Imports: []string{"ex/m/tt [ex/m/tt.test]"}},
+	}
+	own := []string{"ex/m/leaf", "ex/m/mid", "ex/m/side", "ex/m/top", "ex/m/tt"}
+	return graph, own
+}
+
+func TestAffectedVetPackagesScopesToReverseImporters(t *testing.T) {
+	t.Parallel()
+	graph, own := vetGraphFixture()
+	const mod = "/r/tools/m"
+	cases := []struct {
+		name  string
+		file  string
+		want  []string
+		whole bool
+	}{
+		{"leaf edit reaches importers, not siblings", mod + "/leaf/leaf.go", []string{"ex/m/leaf", "ex/m/mid", "ex/m/top"}, false},
+		{"top edit reaches only top", mod + "/top/top.go", []string{"ex/m/top"}, false},
+		{"test-only edit reaches only its package", mod + "/leaf/leaf_test.go", []string{"ex/m/leaf"}, false},
+		{"side edit reaches the package whose test imports it", mod + "/side/s.go", []string{"ex/m/side", "ex/m/tt"}, false},
+		{"embedded data file maps to enclosing package", mod + "/mid/testdata/x.json", []string{"ex/m/leaf", "ex/m/mid", "ex/m/top"}[1:], false},
+		{"unplaced go file needs the whole module", mod + "/newpkg/n.go", nil, true},
+		{"unplaced data file needs the whole module", mod + "/scripts/run.sh", nil, true},
+	}
+	for _, tc := range cases {
+		got, whole := affectedVetPackages(graph, own, mod, []vetChange{{Abs: tc.file, ModDir: mod}})
+		if whole != tc.whole || strings.Join(got, ",") != strings.Join(tc.want, ",") {
+			t.Errorf("%s: got %v whole=%v, want %v whole=%v", tc.name, got, whole, tc.want, tc.whole)
+		}
+	}
+}
+
+func TestAffectedVetPackagesIgnoresForeignModuleChangeOutsideGraph(t *testing.T) {
+	t.Parallel()
+	graph, own := vetGraphFixture()
+	got, whole := affectedVetPackages(graph, own, "/r/tools/m", []vetChange{{Abs: "/r/tools/other/x/x.go", ModDir: "/r/tools/other"}})
+	if whole || len(got) != 0 {
+		t.Fatalf("got %v whole=%v, want nothing", got, whole)
+	}
+}
+
+func TestGoVetVetsOnlyAffectedPackagesInMultiPackageModule(t *testing.T) {
+	t.Parallel()
+	dir := initGoVetFixtureRepo(t, map[string]string{
+		"tools/a/go.mod":       "module example.invalid/a\n\ngo 1.21\n",
+		"tools/a/leaf/leaf.go": "package leaf\n\nfunc V() int { return 1 }\n",
+		"tools/a/mid/mid.go":   "package mid\n\nimport \"example.invalid/a/leaf\"\n\nfunc W() int { return leaf.V() }\n",
+		// A sibling with a vet failure: it must stay unvetted when it is unaffected.
+		"tools/a/bad/bad.go": "package bad\n\nimport \"fmt\"\n\nfunc F() { fmt.Printf(\"%d\", \"x\") }\n",
+	})
+	writeGoVetFixtureFiles(t, dir, map[string]string{
+		"tools/a/leaf/leaf.go": "package leaf\n\nfunc V() int { return 2 }\n",
+	})
+	base, head := commitGoVetFixture(t, dir, "edit leaf")
+	var stdout, stderr bytes.Buffer
+	if code := runGoVet(dir, base, head, &stdout, &stderr); code != 0 {
+		t.Fatalf("runGoVet = %d (unaffected bad package vetted?)\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "vetting tools/a (2 packages)") {
+		t.Fatalf("expected 2 packages vetted, got:\n%s", stdout.String())
+	}
+
+	// Editing the sibling itself does vet it and fails.
+	writeGoVetFixtureFiles(t, dir, map[string]string{
+		"tools/a/bad/bad.go": "package bad\n\nimport \"fmt\"\n\n// touched\nfunc F() { fmt.Printf(\"%d\", \"x\") }\n",
+	})
+	base, head = commitGoVetFixture(t, dir, "edit bad")
+	stdout.Reset()
+	stderr.Reset()
+	if code := runGoVet(dir, base, head, &stdout, &stderr); code != 1 {
+		t.Fatalf("runGoVet = %d, want 1\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
+	}
+}

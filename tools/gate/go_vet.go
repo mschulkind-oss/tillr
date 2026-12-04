@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -175,12 +176,29 @@ func runGoVet(root, base, head string, stdout, stderr io.Writer) int {
 	}
 
 	env := buildEnvFrom(os.Environ())
-	results := vetModulesParallel(root, targets, direct, env, 4)
+	args, skipped, err := vetPackageArgs(root, modules, dependents, targets, changed, env)
+	if err != nil {
+		fmt.Fprintf(stderr, "go-vet: %v\n", err)
+		return 4
+	}
+	var vetTargets []string
+	for _, mod := range targets {
+		if skipped[mod] {
+			fmt.Fprintf(stdout, "go-vet: no affected packages in %s\n", mod)
+			continue
+		}
+		vetTargets = append(vetTargets, mod)
+	}
+	if len(vetTargets) == 0 {
+		fmt.Fprintln(stdout, "go-vet: no affected Go packages")
+		return 0
+	}
+	results := vetModulesParallelArgs(root, vetTargets, direct, args, env, 4)
 
 	failed := 0
-	for _, mod := range targets {
+	for _, mod := range vetTargets {
 		res := results[mod]
-		fmt.Fprintf(stdout, "go-vet: vetting %s\n", mod)
+		fmt.Fprintf(stdout, "go-vet: vetting %s (%s)\n", mod, describeVetArgs(args[mod]))
 		if len(res.stdout) > 0 {
 			_, _ = stdout.Write(res.stdout)
 		}
@@ -201,8 +219,221 @@ func runGoVet(root, base, head string, stdout, stderr io.Writer) int {
 	if failed > 0 {
 		return 1
 	}
-	fmt.Fprintf(stdout, "go-vet: ok (%d modules)\n", len(targets))
+	fmt.Fprintf(stdout, "go-vet: ok (%d modules)\n", len(vetTargets))
 	return 0
+}
+
+func describeVetArgs(args []string) string {
+	if len(args) == 1 && args[0] == "./..." {
+		return "whole module"
+	}
+	return fmt.Sprintf("%d packages", len(args))
+}
+
+// goListPkg is the subset of `go list -json` the affected-package computation reads.
+type goListPkg struct {
+	ImportPath string
+	Dir        string
+	Imports    []string
+	ForTest    string
+	Standard   bool
+}
+
+// vetChange is one changed file, as an absolute path, with the absolute directory of the
+// module that holds it.
+type vetChange struct {
+	Abs    string
+	ModDir string
+}
+
+// basePackagePath maps a `go list -test` node (a test variant or synthetic test main) back
+// to the package it belongs to.
+func basePackagePath(p goListPkg) string {
+	ip := p.ImportPath
+	if i := strings.Index(ip, " ["); i >= 0 {
+		ip = ip[:i]
+		if p.ForTest != "" {
+			ip = strings.TrimSuffix(ip, "_test")
+		}
+		return ip
+	}
+	if p.ForTest == "" && strings.HasSuffix(ip, ".test") {
+		return strings.TrimSuffix(ip, ".test")
+	}
+	return ip
+}
+
+func withinDir(p, dir string) bool {
+	return p == dir || strings.HasPrefix(p, dir+string(filepath.Separator))
+}
+
+// affectedVetPackages returns the import paths among own (the packages `go vet ./...` would
+// cover in the module at modDir) that the changes reach: each changed package and every
+// package that transitively imports it, test imports included. A test-only change reaches
+// only its own package. whole reports a change inside the module that no package places, so
+// the caller must vet the whole module.
+func affectedVetPackages(graph []goListPkg, own []string, modDir string, changes []vetChange) (targets []string, whole bool) {
+	dirPkg := make(map[string]string)
+	rev := make(map[string][]string)
+	plain := make(map[string][]string) // package dir -> plain node ids
+	for _, n := range graph {
+		if n.Standard {
+			continue
+		}
+		if n.Dir != "" {
+			dirPkg[filepath.Clean(n.Dir)] = basePackagePath(n)
+			if n.ForTest == "" && !strings.Contains(n.ImportPath, " [") && !strings.HasSuffix(n.ImportPath, ".test") {
+				plain[filepath.Clean(n.Dir)] = append(plain[filepath.Clean(n.Dir)], n.ImportPath)
+			}
+		}
+		for _, imp := range n.Imports {
+			rev[imp] = append(rev[imp], n.ImportPath)
+		}
+	}
+	nodeBase := make(map[string]string, len(graph))
+	for _, n := range graph {
+		nodeBase[n.ImportPath] = basePackagePath(n)
+	}
+
+	affected := make(map[string]bool)
+	var queue []string
+	for _, c := range changes {
+		dir := filepath.Dir(c.Abs)
+		name := filepath.Base(c.Abs)
+		d := dir
+		pkg, ok := dirPkg[d]
+		for !ok && d != c.ModDir && withinDir(d, c.ModDir) && !strings.HasSuffix(name, ".go") {
+			d = filepath.Dir(d)
+			pkg, ok = dirPkg[d]
+		}
+		if !ok {
+			if withinDir(c.Abs, modDir) {
+				return nil, true
+			}
+			continue
+		}
+		affected[pkg] = true
+		if strings.HasSuffix(name, "_test.go") && d == dir {
+			continue
+		}
+		queue = append(queue, plain[d]...)
+	}
+	seen := make(map[string]bool)
+	for len(queue) > 0 {
+		cur := queue[len(queue)-1]
+		queue = queue[:len(queue)-1]
+		if seen[cur] {
+			continue
+		}
+		seen[cur] = true
+		affected[nodeBase[cur]] = true
+		queue = append(queue, rev[cur]...)
+	}
+	for _, ip := range own {
+		if affected[ip] {
+			targets = append(targets, ip)
+		}
+	}
+	sort.Strings(targets)
+	return targets, false
+}
+
+func decodeGoListStream(raw []byte) ([]goListPkg, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	var out []goListPkg
+	for {
+		var p goListPkg
+		if err := dec.Decode(&p); err == io.EOF {
+			return out, nil
+		} else if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+}
+
+func goListOutput(dir string, env []string, args ...string) ([]byte, error) {
+	cmd := exec.Command("go", append([]string{"list"}, args...)...)
+	cmd.Dir = dir
+	cmd.Env = env
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	if err := cmd.Run(); err != nil {
+		return nil, err
+	}
+	return stdout.Bytes(), nil
+}
+
+// vetPackageArgs picks the `go vet` arguments for each target module: the affected
+// packages, or ./... when module-wide files changed or package resolution cannot place a
+// change. A module in skipped has no affected packages.
+func vetPackageArgs(root string, modules []string, dependents map[string]map[string]bool, targets, changed []string, env []string) (map[string][]string, map[string]bool, error) {
+	absRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		absRoot = root
+	}
+	var moduleWide []string
+	var changes []vetChange
+	for _, raw := range changed {
+		p := path.Clean(filepath.ToSlash(raw))
+		if strings.HasSuffix(strings.ToLower(p), ".md") {
+			continue
+		}
+		switch path.Base(p) {
+		case "go.mod", "go.sum", "go.work", "go.work.sum":
+			moduleWide = append(moduleWide, p)
+			continue
+		}
+		for _, mod := range modules {
+			if strings.HasPrefix(p, mod+"/") {
+				changes = append(changes, vetChange{
+					Abs:    filepath.Join(absRoot, filepath.FromSlash(p)),
+					ModDir: filepath.Join(absRoot, filepath.FromSlash(mod)),
+				})
+			}
+		}
+	}
+	wide := make(map[string]bool)
+	for _, mod := range reachedGoModules(modules, dependents, moduleWide) {
+		wide[mod] = true
+	}
+
+	args := make(map[string][]string, len(targets))
+	skipped := make(map[string]bool)
+	for _, mod := range targets {
+		whole := []string{"./..."}
+		if wide[mod] {
+			args[mod] = whole
+			continue
+		}
+		modDir := filepath.Join(absRoot, filepath.FromSlash(mod))
+		ownRaw, err := goListOutput(modDir, env, "./...")
+		if err != nil {
+			args[mod] = whole
+			continue
+		}
+		own := strings.Fields(string(ownRaw))
+		graphRaw, err := goListOutput(modDir, env, "-e", "-deps", "-test", "-json=ImportPath,Dir,Imports,ForTest,Standard", "./...")
+		if err != nil {
+			args[mod] = whole
+			continue
+		}
+		graph, err := decodeGoListStream(graphRaw)
+		if err != nil {
+			args[mod] = whole
+			continue
+		}
+		pkgs, needWhole := affectedVetPackages(graph, own, modDir, changes)
+		switch {
+		case needWhole || len(pkgs) == len(own):
+			args[mod] = whole
+		case len(pkgs) == 0:
+			skipped[mod] = true
+		default:
+			args[mod] = pkgs
+		}
+	}
+	return args, skipped, nil
 }
 
 type vetModuleResult struct {
@@ -213,6 +444,11 @@ type vetModuleResult struct {
 }
 
 func vetModulesParallel(root string, targets []string, direct map[string]map[string]bool, env []string, maxWorkers int) map[string]vetModuleResult {
+	return vetModulesParallelArgs(root, targets, direct, nil, env, maxWorkers)
+}
+
+// vetModulesParallelArgs vets each module with its entry in args, or ./... when it has none.
+func vetModulesParallelArgs(root string, targets []string, direct map[string]map[string]bool, args map[string][]string, env []string, maxWorkers int) map[string]vetModuleResult {
 	if maxWorkers < 1 {
 		maxWorkers = 1
 	}
@@ -252,7 +488,11 @@ func vetModulesParallel(root string, targets []string, direct map[string]map[str
 		inFlight++
 		go func() {
 			var outBuf, errBuf bytes.Buffer
-			cmd := exec.Command("go", "vet", "./...")
+			vetArgs := args[mod]
+			if len(vetArgs) == 0 {
+				vetArgs = []string{"./..."}
+			}
+			cmd := exec.Command("go", append([]string{"vet"}, vetArgs...)...)
 			cmd.Dir = filepath.Join(root, filepath.FromSlash(mod))
 			cmd.Env = env
 			cmd.Stdout = &outBuf
