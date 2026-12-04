@@ -7,7 +7,7 @@
   ],
   "scope": "change",
   "tier": "fast",
-  "budget_ms": 400,
+  "budget_ms": 300,
   "reads": [
     "docs/",
     "tools/gate/provenance.go",

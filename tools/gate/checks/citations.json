@@ -7,7 +7,7 @@
   ],
   "scope": "change",
   "tier": "fast",
-  "budget_ms": 600,
+  "budget_ms": 400,
   "reads": [
     "."
   ],

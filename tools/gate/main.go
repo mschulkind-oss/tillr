@@ -48,6 +48,8 @@ func run(args []string) int {
 		return cmdGoModuleInventory(rest)
 	case "disabled-tests":
 		return cmdDisabledTests(rest)
+	case "sh-syntax":
+		return cmdShSyntax(rest)
 	case "no-python":
 		return cmdNoPython(rest)
 	case "workflows":
