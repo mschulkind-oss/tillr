@@ -19,6 +19,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
+	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdrelease"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/readystephold"
@@ -3799,6 +3800,12 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 		return "", err
 	}
 	if err := l.timePassPhase("clear_item_faults", func() error { return l.clearLandedItemFaults(ctx) }); err != nil {
+		return "", err
+	}
+	if err := l.timePassPhase("whale_bound_promote", func() error {
+		_, err := escalation.PromoteWhaleBound(ctx, l.cfg.Store, l.cfg.Now().UTC(), 0)
+		return err
+	}); err != nil {
 		return "", err
 	}
 	if err := l.timePassPhase("cancel_stale_edited_runs", func() error { return l.cancelStaleEditedRuns(ctx) }); err != nil {

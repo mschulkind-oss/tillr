@@ -203,3 +203,49 @@ func TestConflictProvenanceRoundTripsAlongsideHistoricalPayload(t *testing.T) {
 		t.Fatalf("historical payload gained fields: %+v", old)
 	}
 }
+
+func TestRecordConflictWhaleBlocksAndOwnsItsWait(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(scratch(t), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	at := time.UnixMilli(1000)
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec("INSERT INTO items(item_id,title,state,updated_at) VALUES('item-w','Work','in-queue',1)"); err != nil {
+			return err
+		}
+		c := item.Conflict{ConflictID: "conflict-w", ItemID: "item-w", RunID: "run-w", Text: "needs a whale", WaitingOn: "whale", Status: "whale", Mover: "whale"}
+		if err := item.RecordConflict(tx, c, at); err != nil {
+			return err
+		}
+		var state string
+		if err := tx.QueryRow("SELECT state FROM items WHERE item_id=?", c.ItemID).Scan(&state); err != nil {
+			return err
+		}
+		waiting, _, err := item.ReadWaitingOn(tx.Reader(), c.ItemID)
+		if err != nil {
+			return err
+		}
+		if state != "blocked" || waiting == nil || waiting.Waiter != "whale" {
+			t.Fatalf("whale conflict: state=%s wait=%+v", state, waiting)
+		}
+		// The whale's wait is the conflict's own, so promotion to the owner replaces it.
+		c.Status, c.WaitingOn, c.Mover = "owner", "owner", "owner"
+		if err := item.RecordConflict(tx, c, at.Add(time.Minute)); err != nil {
+			return err
+		}
+		waiting, _, err = item.ReadWaitingOn(tx.Reader(), c.ItemID)
+		if err != nil {
+			return err
+		}
+		if waiting == nil || waiting.Waiter != "owner" {
+			t.Fatalf("promoted wait = %+v", waiting)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

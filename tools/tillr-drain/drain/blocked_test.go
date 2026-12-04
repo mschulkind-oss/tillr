@@ -396,3 +396,13 @@ func TestConflictDecisionHistoricalFallbackWithoutMover(t *testing.T) {
 		t.Fatalf("historical fallback = %+v", d)
 	}
 }
+
+func TestConflictDecisionWhaleHoldIsDistinctFromOwner(t *testing.T) {
+	t.Parallel()
+	p := &planner{}
+	c := item.Conflict{ConflictID: "conflict-1", ItemID: "item-1", RunID: "run-1", Status: "whale", WaitingOn: "whale", Mover: "whale", DesignRunID: "run-design-1"}
+	d := p.conflictDecision(itemRow{ItemID: "item-1"}, c)
+	if d.Reason != ReasonConflictWhale || d.Seat != "whale" || d.DeferredBy != "run-design-1" || d.Reason == ReasonConflictOwner {
+		t.Fatalf("whale conflict decision = %+v", d)
+	}
+}

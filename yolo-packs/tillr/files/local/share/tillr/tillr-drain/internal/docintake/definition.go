@@ -50,6 +50,7 @@ var LandingHolds = map[string]string{
 	drainmodel.ReasonConflictExhausted:   "",
 	drainmodel.ReasonConflictDesign:      "",
 	drainmodel.ReasonConflictOwner:       "",
+	drainmodel.ReasonConflictWhale:       "",
 	drainmodel.ReasonQuestionRemoved:     "",
 	drainmodel.ReasonTrunkPathDirty:      definition.PrerequisiteOwnerClean,
 	fixer.ReasonTrunkRewritten:           "",

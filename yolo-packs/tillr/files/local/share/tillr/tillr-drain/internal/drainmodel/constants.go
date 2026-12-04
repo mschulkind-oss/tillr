@@ -212,6 +212,7 @@ const (
 	ReasonRunReleaseFailed       = "run-release-failed"
 	ReasonConflictDesign         = "conflict-design"
 	ReasonConflictOwner          = "conflict-owner"
+	ReasonConflictWhale          = "conflict-whale"
 	ReasonVerifyRepeatedUnfixed  = "repeated-unfixed-criterion"
 	ReasonCriteriaUnjudged       = "criteria-unjudged"
 	ReasonDeskCapacity           = "waits on a desk"

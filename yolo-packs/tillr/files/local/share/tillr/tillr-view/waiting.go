@@ -1500,7 +1500,7 @@ func normalizeWaitingMover(row *waitingRow) {
 	if row.Class == "parked" && strings.HasPrefix(row.Mover, "owner;") {
 		return
 	}
-	for _, actor := range []string{"drain;", "design seat;", "builder;", "mechanic;", "judge;", "owner;"} {
+	for _, actor := range []string{"drain;", "design seat;", "builder;", "mechanic;", "judge;", "owner;", "whale;"} {
 		if strings.HasPrefix(row.Mover, actor) {
 			return
 		}
@@ -1512,8 +1512,11 @@ func normalizeWaitingMover(row *waitingRow) {
 	if row.Mover == "owner" || row.Mover == "the owner" || strings.HasPrefix(row.Mover, "owner;") || strings.HasPrefix(row.Mover, "the owner;") {
 		actor = "owner"
 	}
+	if row.Mover == "whale" || strings.HasPrefix(row.Mover, "whale;") {
+		actor = "whale"
+	}
 	action := row.Mover
-	for _, prefix := range []string{"the owner; ", "owner; ", "owner: ", "the operator; ", "operator; ", "design seat; ", "design; ", "plan; ", "drain; ", "builder; ", "mechanic; ", "judge; "} {
+	for _, prefix := range []string{"whale; ", "the owner; ", "owner; ", "owner: ", "the operator; ", "operator; ", "design seat; ", "design; ", "plan; ", "drain; ", "builder; ", "mechanic; ", "judge; "} {
 		action = strings.TrimPrefix(action, prefix)
 	}
 	switch action {
@@ -1521,6 +1524,8 @@ func normalizeWaitingMover(row *waitingRow) {
 		action = "resolve the recorded hold"
 	case "design", "plan":
 		action = "resolve the recorded planning hold"
+	case "whale":
+		action = "resolve the whale-held conflict or escalate it to the owner"
 	}
 	row.Mover = actor + "; " + action
 }

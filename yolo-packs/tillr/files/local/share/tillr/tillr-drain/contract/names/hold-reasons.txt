@@ -25,6 +25,7 @@ conflict-exhausted
 conflict-fix
 conflict-owner
 conflict-repair-staging-failed
+conflict-whale
 criteria-unjudged
 decision-collision
 definition-sync-failed

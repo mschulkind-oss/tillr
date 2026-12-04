@@ -869,9 +869,9 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 				row.Class = "needs you"
 				row.Mover = "offer an eligible lane with --lanes so drain can restart design"
 			}
-		case d.Action == ActionHold && (d.Reason == ReasonConflictDesign || d.Reason == ReasonConflictOwner) && d.ConflictID != "":
+		case d.Action == ActionHold && (d.Reason == ReasonConflictDesign || d.Reason == ReasonConflictOwner || d.Reason == ReasonConflictWhale) && d.ConflictID != "":
 			row.WaitingOn = append(row.WaitingOn, d.ConflictID)
-			if d.Reason == ReasonConflictOwner && d.DeferredBy != "" {
+			if (d.Reason == ReasonConflictOwner || d.Reason == ReasonConflictWhale) && d.DeferredBy != "" {
 				row.WaitingOn = append(row.WaitingOn, "design run "+d.DeferredBy)
 			}
 		case d.Action == ActionRetry && d.RetryID != "" && (work == nil || work.Done):
@@ -1234,7 +1234,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 				}
 			}
 		}
-		if d.Action == ActionHold && (d.Reason == ReasonConflictDesign || d.Reason == ReasonConflictOwner) && d.BlockConflict != nil {
+		if d.Action == ActionHold && (d.Reason == ReasonConflictDesign || d.Reason == ReasonConflictOwner || d.Reason == ReasonConflictWhale) && d.BlockConflict != nil {
 			row.Mover += "; " + d.BlockConflict.WaitingOn
 		}
 		if work := works[it.ItemID]; d.Reason == ReasonRepairStagingFailed && work != nil && work.RepairHold != nil {
@@ -1852,6 +1852,8 @@ func whyPresentation(d Decision) (class, where, mover string) {
 		return "needs you", where, "tillr item state: put the item in-queue"
 	case ReasonConflictOwner:
 		return "needs you", where, "the owner"
+	case ReasonConflictWhale:
+		return "waits on work", where, "whale"
 	case ReasonConflictDesign:
 		return "waits on work", where, "design"
 	case ReasonSplitCallDesign, ReasonRewriteCallDesign, ReasonLeftUndoneDesign, ReasonVerifyRepeatedUnfixed:

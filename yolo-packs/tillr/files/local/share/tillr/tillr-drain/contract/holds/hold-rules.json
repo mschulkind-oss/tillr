@@ -162,6 +162,12 @@
     "mover": "correct the reported staging cause; the next pass retries the retained candidate"
   },
   {
+    "reason": "conflict-whale",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "whale"
+  },
+  {
     "reason": "criteria-unjudged",
     "class": "needs a cause",
     "where": "lane",

@@ -26,7 +26,7 @@ type CitedDecision struct {
 }
 
 // Conflict retains the report, its origin and the document the design seat may amend.
-// Status is raised, awaiting, owner, question, answered, or closed. Question means
+// Status is raised, awaiting, whale, owner, question, answered, or closed. Question means
 // a decision was published in a document but has not yet been answered there.
 // Closed means the ordinary worker was dispatched against the answer, or a legacy
 // conflict was migrated into a document question; neither passes its criteria.
@@ -138,7 +138,7 @@ func (c Conflict) HasIndependentWait(waiting *WaitingOn) bool {
 
 func (c Conflict) ownsWait(waiting WaitingOn) bool {
 	switch c.Status {
-	case "raised", "awaiting", "owner":
+	case "raised", "awaiting", "owner", "whale":
 	default:
 		return false
 	}
@@ -159,7 +159,7 @@ func RecordConflict(tx *store.Tx, c Conflict, at time.Time) error {
 		return Usagef("a conflict needs its identity, item, run, report, and waiting seat; owner triage with no run may omit the run")
 	}
 	switch c.Status {
-	case "raised", "awaiting", "owner", "question", "answered", "closed":
+	case "raised", "awaiting", "owner", "whale", "question", "answered", "closed":
 	default:
 		return Usagef("unknown conflict status %q", c.Status)
 	}

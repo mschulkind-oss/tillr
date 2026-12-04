@@ -26,7 +26,7 @@ func checkWaitingOn(r *store.Reader, id string, waiting WaitingOn) error {
 		return Rejectionf("blocked-waiter-missing", id, "blocking item %q needs both --waiter and --reason", id)
 	}
 	switch waiting.Waiter {
-	case "owner", "design", "plan":
+	case "owner", "whale", "design", "plan":
 		return nil
 	}
 	if strings.HasPrefix(waiting.Waiter, "item:") {
@@ -38,5 +38,5 @@ func checkWaitingOn(r *store.Reader, id string, waiting WaitingOn) error {
 			return nil
 		}
 	}
-	return Rejectionf("blocked-waiter-invalid", id, "waiter %q must be owner, design, plan, or item:<id> for a stored item", waiting.Waiter)
+	return Rejectionf("blocked-waiter-invalid", id, "waiter %q must be owner, whale, design, plan, or item:<id> for a stored item", waiting.Waiter)
 }

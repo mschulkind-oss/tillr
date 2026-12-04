@@ -70,6 +70,9 @@ func (p *planner) conflictDecision(row itemRow, c item.Conflict) Decision {
 		} else {
 			d.Reason = ReasonNoLane
 		}
+	case c.WaitingOn == "whale":
+		d.Reason = ReasonConflictWhale
+		d.DeferredBy = c.DesignRunID
 	case c.WaitingOn == "owner":
 		d.Reason = ReasonConflictOwner
 		// The design run that handed the conflict over is named beside it, so a view

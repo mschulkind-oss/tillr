@@ -88,6 +88,7 @@ var Rules = map[string]Rule{
 	"left-undone-design":   {"waits on work", "queue", "design"},
 	"design-under-comment": {"waits on work", "queue", "the comment item"},
 	"conflict-owner":       {"needs you", "queue", "owner"},
+	"conflict-whale":       {"waits on work", "queue", "whale"},
 	"conflict-answered":    {"ready", "queue", "the next pass"},
 	"restaged: the earlier run's base lacked what made the item ready":              {"ready", "queue", "the next pass"},
 	"restarted in a fresh session: the earlier session repeated one identical call": {"ready", "queue", "the next pass"},
