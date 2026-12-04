@@ -85,11 +85,15 @@ func TestDrainDispatchDeclinedRule(t *testing.T) {
 	}
 
 	// One event outside the ten-minute window and two inside stay quiet for item-a,
-	// even with concurrent declines on another item or three agent-limit declines
-	// on item-waiting (waiting for a free lane is not an alert).
+	// even with concurrent declines on another item, three agent-limit declines
+	// on item-waiting (waiting for a free lane is not an alert), or three
+	// active-lease declines on item-running (item already has a live run).
 	decline("item-waiting", "agent-limit", now.Add(-6*time.Minute))
 	decline("item-waiting", "agent-limit", now.Add(-3*time.Minute))
 	decline("item-waiting", "agent-limit", now)
+	decline("item-running", "lane has an active lease", now.Add(-6*time.Minute))
+	decline("item-running", "lane has an active lease", now.Add(-3*time.Minute))
+	decline("item-running", "lane has an active lease", now)
 	decline("item-a", "item or lane state changed since planning", now.Add(-11*time.Minute))
 	decline("item-a", "item or lane state changed since planning", now.Add(-6*time.Minute))
 	decline("item-a", "item or lane state changed since planning", now.Add(-2*time.Minute))
