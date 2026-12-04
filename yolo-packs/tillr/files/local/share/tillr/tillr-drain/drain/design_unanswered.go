@@ -62,6 +62,9 @@ func (l *Loop) settleUnansweredDesignRuns(ctx context.Context) error {
 			}
 			switch {
 			case c.Status == "awaiting":
+				if c.DesignBranchHeadSHA != "" {
+					continue
+				}
 				w := works[id]
 				if w == nil || !w.Done || w.Decision.RunRequest == nil || w.Decision.RunRequest.RunID != c.DesignRunID || w.Decision.BlockConflict == nil || w.Decision.BlockConflict.ConflictID != c.ConflictID {
 					continue

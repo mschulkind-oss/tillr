@@ -2522,13 +2522,22 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 				}
 				continue
 			} else if ok && conflict.ObjectorHeadSHA != "" {
-				resumeHead := conflict.DesignBranchHeadSHA
-				if resumeHead == "" {
-					resumeHead = conflict.ObjectorHeadSHA
-				}
-				spec.KeptHeadSHA = resumeHead
-				if conflict.LastTakeInSHA != "" {
-					spec.KeptItemBaseSHA = conflict.LastTakeInSHA
+				branchOnlyCutLanded := conflict.CutSHA != "" && conflict.ObjectorHeadSHA == conflict.LastTakeInSHA
+				if branchOnlyCutLanded {
+					if target := l.laneTarget(decision.LaneID); target != "" && conflict.DesignBranchHeadSHA != "" && l.headOf(ctx, decision.LaneID) == conflict.DesignBranchHeadSHA {
+						if status, sErr := l.git(ctx, target, "status", "--porcelain", "--untracked-files=all"); sErr == nil && strings.TrimSpace(status) == "" {
+							_, _ = l.git(ctx, target, "reset", "--hard", "-q", mainSHA)
+						}
+					}
+				} else {
+					resumeHead := conflict.DesignBranchHeadSHA
+					if resumeHead == "" {
+						resumeHead = conflict.ObjectorHeadSHA
+					}
+					spec.KeptHeadSHA = resumeHead
+					if conflict.LastTakeInSHA != "" {
+						spec.KeptItemBaseSHA = conflict.LastTakeInSHA
+					}
 				}
 				if request.SessionTurn && conflict.ObjectorSessionID != "" {
 					spec.SessionID = conflict.ObjectorSessionID
@@ -4779,11 +4788,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			}
 			branchCand := candidate
 			branchCand.BaseSHA = candidate.BlockConflict.ObjectorHeadSHA
-			if err := l.recordBlockAnswer(ctx, branchCand); err != nil {
-				return "", false, err
-			}
-			l.reportf("loop: recorded branch design answer for %s (%s)\n", candidate.ItemID, shortSHA(candidate.HeadSHA))
-			l.queueAsyncEarlyCut(ctx, bgactors.EarlyCutRequest{
+			req := bgactors.EarlyCutRequest{
 				ItemID:      candidate.ItemID,
 				LaneID:      candidate.LaneID,
 				RunID:       candidate.RunID,
@@ -4793,7 +4798,21 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 				TriggerBase: candidate.BlockConflict.ObjectorHeadSHA,
 				ConflictID:  candidate.BlockConflict.ConflictID,
 				DesignRunID: candidate.RunID,
-			})
+			}
+			if _, hasCut := l.earlyCutPaths(ctx, req); hasCut && l.branchAnswerAddsTasksOrDependencies(ctx, branchCand) {
+				c := *candidate.BlockConflict
+				c.Status, c.WaitingOn, c.DesignRunID, c.DesignBranchHeadSHA = "awaiting", "design", candidate.RunID, candidate.HeadSHA
+				if err := l.saveBlockConflict(ctx, c); err != nil {
+					return "", false, err
+				}
+				l.reportf("loop: holding %s (%s) until early cut lands new plan tasks/dependencies\n", candidate.ItemID, shortSHA(candidate.HeadSHA))
+			} else {
+				if err := l.recordBlockAnswer(ctx, branchCand); err != nil {
+					return "", false, err
+				}
+				l.reportf("loop: recorded branch design answer for %s (%s)\n", candidate.ItemID, shortSHA(candidate.HeadSHA))
+			}
+			l.queueAsyncEarlyCut(ctx, req)
 			return "", true, nil
 		}
 		if candidate.BlockConflict == nil && candidate.LandingKind != "early" {

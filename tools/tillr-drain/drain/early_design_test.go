@@ -518,3 +518,245 @@ func TestEarlyCutCandidateWithoutSessionIDIsNotIncomplete(t *testing.T) {
 		t.Fatalf("captureWorkerSession(early) = %+v, %v; want nil, nil", s, err)
 	}
 }
+
+func TestEarlyDesignAnswerAddingTasksAndDependenciesWaitsForEarlyCutAndEnforcesAfter(t *testing.T) {
+	f, l := passFixture(t, "item-foo-t1")
+	l.cfg.ItemWorktrees = true
+	l.cfg.Policy.Seats = map[string]string{"design": "fixture", "build": "fixture"}
+	l.cfg.QuestionsCmd = []string{"sh", "-c", `printf '%s\n' '{"index":{"documents":[]}}'`}
+	steps := &earlyDesignSteps{t: t, f: f, l: l}
+	l.cfg.Steps = steps
+	steps.landHook = func(c Candidate) (LandOutcome, bool) {
+		before := runGit(t, f.root, "rev-parse", TrunkRef)
+		runGit(t, f.root, "merge", "--ff-only", c.HeadSHA)
+		after := runGit(t, f.root, "rev-parse", TrunkRef)
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Exec(`INSERT INTO landings(landing_id, item_id, run_id, verdict_id, result, kind, base_sha, head_sha, trunk_before, trunk_after, event_seq) VALUES(?, ?, ?, 'v-early', 'landed', 'early', ?, ?, ?, ?, 15)`,
+				"land-"+c.RunID, c.ItemID, c.RunID, c.BaseSHA, c.HeadSHA, before, after)
+			return err
+		})
+		return LandOutcome{Result: LandLanded, TrunkAfter: after}, true
+	}
+	var report bytes.Buffer
+	l.cfg.Report = &report
+
+	if err := os.MkdirAll(filepath.Join(f.root, "docs/design"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, "docs/design/foo.md"), "---\ntitle: Foo\nstage: DESIGN\n---\n\n# Foo\n")
+	writeForkFile(t, filepath.Join(f.root, "docs/design/foo-plan.md"), "---\ntitle: Foo plan\nstage: DECIDED\nplanning-actions: none\ndepends-on:\n  - foo.md\n---\n\n## Tasks\n\n### Task t1: Build it\n\n- **Seat:** build\n- **After:** none\n- **Criteria:**\n  - **c1:** old criterion\n")
+	runGit(t, f.root, "add", ".")
+	runGit(t, f.root, "commit", "-qm", "initial companion plan")
+	base := runGit(t, f.root, "rev-parse", "HEAD")
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET body_ref = ?, design_doc = ? WHERE item_id = ?`, "docs/design/foo-plan.md#task-t1-build-it", "docs/design/foo.md", "item-foo-t1"); err != nil {
+			return err
+		}
+		return item.RecordConflict(tx, item.Conflict{
+			ConflictID:        "conflict-foo-t1",
+			ItemID:            "item-foo-t1",
+			RunID:             "run-worker-1",
+			BodyRef:           "docs/design/foo-plan.md#task-t1-build-it",
+			Text:              "needs prerequisite tasks",
+			Status:            "raised",
+			WaitingOn:         "design",
+			ObjectorHeadSHA:   base,
+			LastTakeInSHA:     base,
+			ObjectorSessionID: "sess-worker-1",
+			ObjectorBackend:   "fixture",
+		}, time.Now().UTC())
+	})
+
+	gateEntered := make(chan struct{})
+	releaseGate := make(chan struct{})
+	steps.gateHook = func(c Candidate) {
+		if c.LandingKind == "early" {
+			close(gateEntered)
+			<-releaseGate
+		}
+	}
+
+	lane := "item-foo-t1"
+	wt := l.laneTarget(lane)
+	if err := os.MkdirAll(filepath.Dir(wt), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, f.root, "worktree", "add", "--detach", wt, base)
+	t.Cleanup(func() { _, _ = l.git(context.Background(), f.root, "worktree", "remove", "--force", wt) })
+
+	// Designer commits D_1 adding t1a, setting After: t1a on t1, and updating t1's c1.
+	writeForkFile(t, filepath.Join(wt, "docs/design/foo-plan.md"), "---\ntitle: Foo plan\nstage: DECIDED\nplanning-actions: none\ndepends-on:\n  - foo.md\n---\n\n## Tasks\n\n### Task t1a: Prereq helper\n\n- **Seat:** build\n- **After:** none\n- **Criteria:**\n  - **c1:** add helper\n\n### Task t1: Build it\n\n- **Seat:** build\n- **After:** t1a\n- **Criteria:**\n  - **c1:** updated criterion using helper\n")
+	runGit(t, wt, "add", "docs/design/foo-plan.md")
+	runGit(t, wt, "commit", "-qm", "docs: add t1a prereq and After: t1a on t1")
+	d1 := runGit(t, wt, "rev-parse", "HEAD")
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		now := time.Now().UTC().Format(time.RFC3339)
+		return applyTerminal(tx, run.Record{RunID: "run-design-1", ItemID: "item-foo-t1", LaneID: lane, Backend: "fixture", State: run.StateExited, ExitCode: countPtr(0), StartedAt: now, FinishedAt: now})
+	})
+	seedEarlyRunDir(t, f, f.root, "item-foo-t1", lane, "run-design-1", "11111111-1111-4111-8111-111111111111", base)
+	req := run.Request{RunID: "run-design-1", ItemID: "item-foo-t1", LaneID: lane}
+	if err := l.markExamined(context.Background(), Decision{ItemID: "item-foo-t1", LaneID: lane, RunRequest: &req}); err != nil {
+		t.Fatal(err)
+	}
+
+	conflict, ok := l.latestItemConflict(context.Background(), "item-foo-t1")
+	if !ok {
+		t.Fatal("missing initial conflict")
+	}
+	branchCand := Candidate{
+		ItemID:        "item-foo-t1",
+		LaneID:        lane,
+		RunID:         "run-design-1",
+		Worktree:      wt,
+		BaseSHA:       base,
+		HeadSHA:       d1,
+		Request:       &req,
+		Seat:          "design",
+		BlockConflict: &conflict,
+	}
+	cutReq := bgactors.EarlyCutRequest{
+		ItemID:      "item-foo-t1",
+		LaneID:      lane,
+		RunID:       "run-design-1",
+		BranchHead:  d1,
+		LastTakeIn:  base,
+		TriggerBase: base,
+		ConflictID:  conflict.ConflictID,
+		DesignRunID: "run-design-1",
+	}
+	if _, hasCut := l.earlyCutPaths(context.Background(), cutReq); !hasCut {
+		t.Fatal("expected earlyCutPaths to select docs/design/foo-plan.md")
+	}
+	if !l.branchAnswerAddsTasksOrDependencies(context.Background(), branchCand) {
+		t.Fatal("expected branchAnswerAddsTasksOrDependencies to report true")
+	}
+	conflict.Status, conflict.WaitingOn, conflict.DesignRunID, conflict.DesignBranchHeadSHA = "awaiting", "design", "run-design-1", d1
+	if err := l.saveBlockConflict(context.Background(), conflict); err != nil {
+		t.Fatal(err)
+	}
+	l.queueAsyncEarlyCut(context.Background(), cutReq)
+
+	select {
+	case <-gateEntered:
+	case <-time.After(5 * time.Minute):
+		t.Fatal("early cut did not reach Gate")
+	}
+
+	// While the cut is held at the gate, t1 must NOT be answered for build yet,
+	// and t1a must NOT be prematurely created ahead of trunk.
+	whileCut, ok := l.latestItemConflict(context.Background(), "item-foo-t1")
+	if !ok || whileCut.Status != "awaiting" || whileCut.WaitingOn != "design" {
+		t.Fatalf("conflict while cut held = %+v (ok=%v), want awaiting/design", whileCut, ok)
+	}
+	s, err := store.OpenRead(context.Background(), f.storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var t1aCount int
+	_ = s.ReadTx(context.Background(), func(r *store.Reader) error {
+		return r.QueryRow(`SELECT count(*) FROM items WHERE item_id = 'item-foo-t1a'`).Scan(&t1aCount)
+	})
+	_ = s.Close()
+	if t1aCount != 0 {
+		t.Fatalf("item-foo-t1a exists before early cut landed: count=%d", t1aCount)
+	}
+
+	// Release the gate and wait for the early cut to land.
+	close(releaseGate)
+	l.actors.WaitEarlyCuts()
+
+	afterCut, ok := l.latestItemConflict(context.Background(), "item-foo-t1")
+	if !ok || afterCut.Status != "answered" || afterCut.WaitingOn != "build" || afterCut.CutSHA == "" {
+		t.Fatalf("conflict after cut = %+v (ok=%v), want answered/build with CutSHA\nreport:\n%s", afterCut, ok, report.String())
+	}
+
+	// Now t1a must exist, t1 must have the updated criterion, and t1 must be held as blocked behind t1a.
+	s, err = store.OpenRead(context.Background(), f.storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c1Text, t1State string
+	var edgeCount int
+	_ = s.ReadTx(context.Background(), func(r *store.Reader) error {
+		_ = r.QueryRow(`SELECT count(*) FROM items WHERE item_id = 'item-foo-t1a'`).Scan(&t1aCount)
+		_ = r.QueryRow(`SELECT state FROM items WHERE item_id = 'item-foo-t1'`).Scan(&t1State)
+		_ = r.QueryRow(`SELECT text FROM item_criteria WHERE item_id = 'item-foo-t1' AND criterion_id = 'c1'`).Scan(&c1Text)
+		return r.QueryRow(`SELECT count(*) FROM item_edges WHERE item_id = 'item-foo-t1' AND blocked_by = 'item-foo-t1a'`).Scan(&edgeCount)
+	})
+	_ = s.Close()
+	if t1aCount != 1 || t1State != StateInQueue || c1Text != "updated criterion using helper" || edgeCount != 1 {
+		t.Fatalf("post-cut store state: t1a=%d t1State=%q c1=%q edges=%d", t1aCount, t1State, c1Text, edgeCount)
+	}
+
+	var t1Decision, t1aDecision Decision
+	for _, p := range mustPlan(t, l) {
+		if p.decision.ItemID == "item-foo-t1" {
+			t1Decision = p.decision
+		}
+		if p.decision.ItemID == "item-foo-t1a" {
+			t1aDecision = p.decision
+		}
+	}
+	if t1Decision.Action != ActionHold || t1Decision.Reason != ReasonBlocked {
+		t.Fatalf("t1 decision while t1a unlanded = %+v, want ActionHold/%s", t1Decision, ReasonBlocked)
+	}
+	if t1aDecision.Action != ActionDispatch {
+		t.Fatalf("t1a decision = %+v, want ActionDispatch", t1aDecision)
+	}
+
+	// Land t1a on trunk, advancing trunk past base and d1.
+	writeForkFile(t, filepath.Join(f.root, "helper.go"), "package foo\n")
+	runGit(t, f.root, "add", "helper.go")
+	runGit(t, f.root, "commit", "-qm", "feat: add helper for t1a")
+	afterT1a := runGit(t, f.root, "rev-parse", "HEAD")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO landings(landing_id, item_id, run_id, verdict_id, result, kind, base_sha, head_sha, trunk_before, trunk_after, event_seq) VALUES('land-t1a', 'item-foo-t1a', 'run-t1a', 'v-t1a', 'landed', 'final', ?, ?, ?, ?, 20)`, afterCut.AnswerHead, afterT1a, afterCut.AnswerHead, afterT1a); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE item_criteria SET state = 'done' WHERE item_id = 'item-foo-t1a'`); err != nil {
+			return err
+		}
+		_, err := item.SetState(context.Background(), tx, "item-foo-t1a", StateLanded, time.Now().UTC(), item.WaitingOn{})
+		return err
+	})
+
+	// Stage t1 now that t1a landed: it must stage from afterT1a, NOT stale base or d1.
+	var unblockedPlan plannedApplication
+	for _, p := range mustPlan(t, l) {
+		if p.decision.ItemID == "item-foo-t1" {
+			unblockedPlan = p
+		}
+	}
+	unblockedDecision := unblockedPlan.decision
+	if unblockedDecision.Action != ActionDispatch || unblockedDecision.RunRequest == nil {
+		t.Fatalf("t1 decision after t1a landed = %+v, want ActionDispatch", unblockedDecision)
+	}
+	ok, _, err = l.applyPlan(context.Background(), unblockedPlan, afterT1a, time.Now().UTC())
+	if err != nil || !ok {
+		t.Fatalf("applyPlan: ok=%v err=%v", ok, err)
+	}
+	l.cfg.Stage = &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: "../../tillr-run/backends/brief-template.md", Now: l.cfg.Now}
+	staged, err := l.stageDispatches(context.Background(), []Decision{unblockedDecision}, afterT1a, &LoopResult{})
+	if err != nil {
+		t.Fatalf("stageDispatches: %v", err)
+	}
+	if len(staged) != 1 {
+		t.Fatalf("staged = %d decisions, want 1\nreport:\n%s", len(staged), report.String())
+	}
+	if gotHead := runGit(t, l.laneTarget("item-foo-t1"), "rev-parse", "HEAD"); gotHead != afterT1a {
+		t.Fatalf("staged worktree HEAD = %s, want %s (not stale %s or %s)", gotHead, afterT1a, base, d1)
+	}
+	briefBytes, err := os.ReadFile(filepath.Join(RunDir(f.root, unblockedDecision.RunRequest.RunID), BriefFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	brief := string(briefBytes)
+	if !strings.Contains(brief, "- **Base sha:** "+afterT1a) {
+		t.Fatalf("brief missing updated Base sha %s:\n%s", afterT1a, brief)
+	}
+	if !strings.Contains(brief, "updated criterion using helper") {
+		t.Fatalf("brief missing updated criterion:\n%s", brief)
+	}
+}

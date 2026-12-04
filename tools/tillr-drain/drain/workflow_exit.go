@@ -136,7 +136,7 @@ func (l *Loop) settleGraphExit(ctx context.Context, d Decision, c Candidate) err
 // completeItem settles a passed, landed candidate through the configured verdict program.
 func (l *Loop) completeItem(ctx context.Context, c Candidate) error {
 	if c.LandingKind == "early" {
-		if c.BlockConflict != nil && c.BlockConflict.QuestionRef != "" {
+		if c.BlockConflict != nil && (c.BlockConflict.QuestionRef != "" || c.BlockConflict.Status != "answered") {
 			return l.answerBlock(ctx, c)
 		}
 		return nil

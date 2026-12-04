@@ -686,28 +686,36 @@ func (l *Loop) latestItemConflict(ctx context.Context, itemID string) (item.Conf
 	return c, found
 }
 
-func (l *Loop) queueAsyncEarlyCut(ctx context.Context, req bgactors.EarlyCutRequest) {
+func (l *Loop) earlyCutPaths(ctx context.Context, req bgactors.EarlyCutRequest) ([]string, bool) {
 	if l.nonLanding || l.cfg.Root == "" || req.BranchHead == "" || req.TriggerBase == "" || req.BranchHead == req.TriggerBase {
-		return
+		return nil, false
 	}
 	target := l.laneTarget(req.LaneID)
 	if target == "" {
-		return
+		return nil, false
 	}
 	def, err := l.readDefinition(ctx)
 	if err != nil {
 		l.reportf("loop: early cut %s: reading definition: %v\n", req.ItemID, err)
-		return
+		return nil, false
 	}
 	sel, err := earlycut.SelectPaths(ctx, target, def, req.TriggerBase, req.BranchHead, nil)
 	if err != nil {
 		l.reportf("loop: early cut %s: selecting paths: %v\n", req.ItemID, err)
-		return
+		return nil, false
 	}
 	if sel.Outcome != earlycut.OutcomeSelected || len(sel.Paths) == 0 {
+		return nil, false
+	}
+	return sel.Paths, true
+}
+
+func (l *Loop) queueAsyncEarlyCut(ctx context.Context, req bgactors.EarlyCutRequest) {
+	paths, ok := l.earlyCutPaths(ctx, req)
+	if !ok {
 		return
 	}
-	req.Paths = sel.Paths
+	req.Paths = paths
 	if l.actors.EnqueueEarlyCut(req) {
 		go l.runAsyncEarlyCutLoop(ctx, req)
 	}

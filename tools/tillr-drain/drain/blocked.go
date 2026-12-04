@@ -848,7 +848,7 @@ func (l *Loop) recordBlockAnswerThen(ctx context.Context, candidate Candidate, t
 	if file != "" {
 		showRef := l.trunkRef()
 		repoDir := l.cfg.Root
-		if candidate.BlockConflict != nil && candidate.BlockConflict.ObjectorHeadSHA != "" && candidate.HeadSHA != "" {
+		if candidate.LandingKind != "early" && candidate.BlockConflict != nil && candidate.BlockConflict.ObjectorHeadSHA != "" && candidate.HeadSHA != "" {
 			showRef = candidate.HeadSHA
 			if candidate.Worktree != "" {
 				repoDir = candidate.Worktree
@@ -903,7 +903,7 @@ func (l *Loop) recordBlockAnswerThen(ctx context.Context, candidate Candidate, t
 				c = updated
 			}
 		} else {
-			if c.ObjectorHeadSHA != "" && candidate.HeadSHA != "" {
+			if candidate.LandingKind != "early" && c.ObjectorHeadSHA != "" && candidate.HeadSHA != "" {
 				c.DesignRunID = candidate.RunID
 				c.DesignBranchHeadSHA = candidate.HeadSHA
 			}
@@ -1058,9 +1058,77 @@ func (l *Loop) designRecordHeading(ctx context.Context, base, ref, path string) 
 	return headingForLine(raw, firstLine)
 }
 
+var errBranchAnswerPreview = errors.New("branch answer preview")
+
+// branchAnswerAddsTasksOrDependencies reports whether syncing candidate's
+// document edit on the branch would create new items or leave candidate's item
+// with unsatisfied blocked_by/after dependencies. It runs inside a rolled-back
+// write transaction so no premature store state is persisted ahead of trunk.
+func (l *Loop) branchAnswerAddsTasksOrDependencies(ctx context.Context, candidate Candidate) bool {
+	if l.cfg.Store == "" || candidate.BlockConflict == nil {
+		return false
+	}
+	c := *candidate.BlockConflict
+	blockID := c.ItemID
+	if original := item.ProseRewriteOriginal(c.ItemID); original != "" {
+		blockID = original
+	}
+	file, _, _ := strings.Cut(c.BodyRef, "#")
+	if file == "" || candidate.HeadSHA == "" {
+		return false
+	}
+	repoDir := l.cfg.Root
+	if candidate.Worktree != "" {
+		repoDir = candidate.Worktree
+	}
+	raw, err := l.git(ctx, repoDir, "show", candidate.HeadSHA+":"+file)
+	if err != nil {
+		return false
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return false
+	}
+	defer s.Close()
+	rules, err := l.readDefinition(ctx)
+	if err != nil {
+		rules = defaultDefinition()
+	}
+	deferForCut := false
+	_ = s.WriteTx(ctx, func(tx *store.Tx) error {
+		report, syncErr := l.syncAnswerBlockReport(ctx, tx, c, blockID, file, raw)
+		if syncErr != nil {
+			return errBranchAnswerPreview
+		}
+		if len(report.Created) > 0 {
+			deferForCut = true
+			return errBranchAnswerPreview
+		}
+		edges, edgeErr := readItemEdges(tx.Reader(), c.ItemID)
+		if edgeErr == nil && len(edges) > 0 {
+			for _, edge := range edges {
+				var targetState string
+				var hasFinding bool
+				_ = tx.Reader().QueryRow(`SELECT state FROM items WHERE item_id = ?`, edge.Target).Scan(&targetState)
+				if targetState == "" || !edgeSatisfied(rules, edge.Kind, targetState, hasFinding) {
+					deferForCut = true
+					break
+				}
+			}
+		}
+		return errBranchAnswerPreview
+	})
+	return deferForCut
+}
+
 // syncAnswerBlock syncs the landed document and refuses an answer whose document does not
 // declare the item as the trunk now holds it.
 func (l *Loop) syncAnswerBlock(ctx context.Context, tx *store.Tx, c item.Conflict, blockID, file, raw string) error {
+	_, err := l.syncAnswerBlockReport(ctx, tx, c, blockID, file, raw)
+	return err
+}
+
+func (l *Loop) syncAnswerBlockReport(ctx context.Context, tx *store.Tx, c item.Conflict, blockID, file, raw string) (item.SyncReport, error) {
 	docs := []item.SyncDocument{{Path: file, Content: []byte(raw)}}
 	if parent := item.CompanionParentPath(file); parent != "" && l.cfg.Root != "" {
 		if parentRaw, err := os.ReadFile(filepath.Join(l.cfg.Root, filepath.FromSlash(parent))); err == nil {
@@ -1069,7 +1137,7 @@ func (l *Loop) syncAnswerBlock(ctx context.Context, tx *store.Tx, c item.Conflic
 	}
 	report, err := item.Sync(ctx, tx.Reader(), tx, item.SyncInput{Root: l.cfg.Root, Partial: true, Documents: docs, At: l.cfg.Now().UTC()})
 	if err != nil {
-		return err
+		return item.SyncReport{}, err
 	}
 	// A finding skips the whole file, so it fails this answer whichever item it names;
 	// a frozen definition is that item's alone, and another item's frozen block in the
@@ -1082,7 +1150,7 @@ func (l *Loop) syncAnswerBlock(ctx context.Context, tx *store.Tx, c item.Conflic
 		}
 	}
 	if len(report.Findings) != 0 || frozen {
-		return &answerDefinitionError{detail: fmt.Sprintf("landed conflict answer %s could not sync its definition: %s", c.ConflictID, mustJSON(report))}
+		return item.SyncReport{}, &answerDefinitionError{detail: fmt.Sprintf("landed conflict answer %s could not sync its definition: %s", c.ConflictID, mustJSON(report))}
 	}
 	found := false
 	for _, ids := range [][]string{report.Created, report.Updated, report.Unchanged} {
@@ -1093,9 +1161,9 @@ func (l *Loop) syncAnswerBlock(ctx context.Context, tx *store.Tx, c item.Conflic
 		}
 	}
 	if !found {
-		return &answerDefinitionError{detail: fmt.Sprintf("landed conflict answer %s does not declare item %s in %s", c.ConflictID, blockID, file)}
+		return item.SyncReport{}, &answerDefinitionError{detail: fmt.Sprintf("landed conflict answer %s does not declare item %s in %s", c.ConflictID, blockID, file)}
 	}
-	return nil
+	return report, nil
 }
 
 func isObstacleCallRun(r *store.Reader, runID string) (bool, error) {
