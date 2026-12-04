@@ -255,6 +255,11 @@ tillr-keep *args:
 tillr-restart *args:
     @tillr-drain keep --restart "$@"
 
+# Create, stage, run, check, and list throwaway scripted-fake scenarios against real tillr binaries.
+[positional-arguments]
+tillr-scenario *args:
+    @go run -C tools/tillr ./cmd/tillr-scenario "$@"
+
 # Check the one generated pack copy: the tillr pack's tree against tools/tillr*,
 # module by module, byte for byte, with the README rewrite, the exec bits, and the
 # launchers' shared body.
