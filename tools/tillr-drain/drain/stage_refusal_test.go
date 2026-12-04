@@ -609,6 +609,21 @@ func newRefusalLoopFixture(t *testing.T, ids ...string) refusalLoopFixture {
 	return newRefusalLoopFixtureWithLanes(t, len(ids), ids...)
 }
 
+// sharedFixtureGitConfig is the identity file one parent test shares with its parallel cases.
+var sharedFixtureGitConfig string
+
+// shareFixtureGitIdentity is called once by a serial parent test before it starts parallel
+// cases that each build a fixture: t.Setenv is legal only while no ancestor is parallel, so
+// the environment is set here and each fixture sees it already in place.
+func shareFixtureGitIdentity(t *testing.T) {
+	t.Helper()
+	config := filepath.Join(scratchUnderDurable(t), "gitconfig")
+	writeForkFile(t, config, "[user]\n name = tillr\n email = tillr@example.invalid\n")
+	t.Setenv("GIT_CONFIG_GLOBAL", config)
+	sharedFixtureGitConfig = config
+	t.Cleanup(func() { sharedFixtureGitConfig = "" })
+}
+
 // newRefusalLoopFixtureWithLanes is the fixture with laneCount lane worktrees, however
 // many items it seeds.
 func newRefusalLoopFixtureWithLanes(t *testing.T, laneCount int, ids ...string) refusalLoopFixture {
@@ -623,9 +638,13 @@ func newRefusalLoopFixtureWithLanes(t *testing.T, laneCount int, ids ...string) 
 		}
 		baseDir = abs
 	}
-	config := filepath.Join(baseDir, "gitconfig")
-	writeForkFile(t, config, "[user]\n name = tillr\n email = tillr@example.invalid\n")
-	t.Setenv("GIT_CONFIG_GLOBAL", config)
+	// A parent test that runs its cases in parallel has already pointed Git at the shared
+	// identity (see shareFixtureGitIdentity); t.Setenv would panic inside a parallel case.
+	if sharedFixtureGitConfig == "" || os.Getenv("GIT_CONFIG_GLOBAL") != sharedFixtureGitConfig {
+		config := filepath.Join(baseDir, "gitconfig")
+		writeForkFile(t, config, "[user]\n name = tillr\n email = tillr@example.invalid\n")
+		t.Setenv("GIT_CONFIG_GLOBAL", config)
+	}
 	tpl := getRefusalTemplate(t)
 	root := filepath.Join(baseDir, "repo")
 	if err := copyTemplateDir(filepath.Join(tpl, "repo"), root); err != nil {

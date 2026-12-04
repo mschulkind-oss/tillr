@@ -62,10 +62,12 @@ func (s *missingVerifySteps) Run(ctx context.Context, req run.Request) (run.Reco
 }
 
 func TestVerifyMissingVerdictReturnsToVerify(t *testing.T) {
+	shareFixtureGitIdentity(t)
 	for _, preflight := range []bool{false, true} {
 		for _, expanded := range []bool{false, true} {
 			for _, cold := range []bool{false, true} {
 				t.Run(fmt.Sprintf("preflight=%t/expanded=%t/cold=%t", preflight, expanded, cold), func(t *testing.T) {
+					t.Parallel()
 					l, base, f := verifyReturnFixture(t, false, func(w *workflowSteps) *verifyReturnSteps {
 						return &verifyReturnSteps{workflowSteps: w, expanded: expanded}
 					})
