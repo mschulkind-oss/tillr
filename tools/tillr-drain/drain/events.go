@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
 	"github.com/mschulkind-oss/tillr-drain/internal/mechanic"
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
@@ -436,9 +437,14 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 		if err != nil {
 			return err
 		}
-		splitCall, err = l.verifierSplitCall(ctx, candidate, payload.CandidateSize, repeatedFinding, at)
+		splitCall, err = l.verifierSplitCall(ctx, candidate, payload.CandidateSize, at)
 		if err != nil {
 			return err
+		}
+		if escalation.Precedence(splitCall != nil, signalA != nil, false) == escalation.SignalB {
+			// Signal B outranks Signal A and the repeated-finding hold: one seat is
+			// chosen, so neither of the others routes on this refusal.
+			signalA, repeatedFinding = nil, ""
 		}
 		if splitCall != nil || signalA != nil {
 			// Pin the refused candidate head (even when VerifyReplan is true)
@@ -462,6 +468,21 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 			if err != nil {
 				return err
 			}
+		}
+	} else if step == RefusalGate && !repeated && candidate.BlockConflict == nil && !candidate.RestartOnTip && candidate.HeadSHA != "" {
+		// A gate refusal measures the candidate too; a verifier-accepted head never splits.
+		if size, err := l.measureCandidateSize(ctx, candidate); err == nil {
+			payload.CandidateSize = &size
+			if splitCall, err = l.verifierSplitCall(ctx, candidate, &size, at); err != nil {
+				return err
+			}
+		}
+		if splitCall != nil {
+			if err := l.pinCandidateHead(ctx, candidate); err != nil {
+				return err
+			}
+			// Leave no worker session so abandon releases the lane cleanly.
+			payload.WorkerSession = nil
 		}
 	}
 	payload.RefusalCauses = computeRefusalCauses(payload)

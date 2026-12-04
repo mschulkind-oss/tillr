@@ -1537,6 +1537,30 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 			return false, nil
 		}
 	}
+	if !l.nonLanding && effectiveAccess == "write" && head != "" && head != nodeBase && !isParallelWriterDecision(d) && lastWriterBeforeEvaluator(d) {
+		// Pre-verify: an unjudged candidate over the S1 limit goes to design, not verify.
+		cand := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: base, HeadSHA: head, BaseRef: l.lanePatchRef(d.LaneID),
+			RefusalDetail: "candidate is over the size limit before verify"}
+		size, sizeErr := l.measureCandidateSize(ctx, cand)
+		if sizeErr == nil && s1Holds(size) {
+			call, err := l.verifierSplitCall(ctx, cand, &size, l.cfg.Now().UTC())
+			if err != nil {
+				return true, err
+			}
+			if call != nil {
+				if err := l.nodeOutcome(ctx, d, "refused"); err != nil {
+					return true, err
+				}
+				if err := l.refuse(ctx, cand, result, RefusalVerifyNotDone); err != nil {
+					return true, err
+				}
+				if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, cand.RefusalDetail); stop != "" {
+					return true, retainedAfter(d.LaneID, stop)
+				}
+				return true, l.markExamined(ctx, d)
+			}
+		}
+	}
 	if isParallelWriterDecision(d) && len(d.Parallel) > 0 {
 		return true, nil
 	}
@@ -2231,4 +2255,22 @@ func (l *Loop) checkPlainWriteTarget(ctx context.Context, runID, targetDir strin
 		return "", err
 	}
 	return CheckPlainWriteScope(before, after, targetDir, writeScope, l.cfg.Root)
+}
+
+// lastWriterBeforeEvaluator reports whether the node that just settled is the last
+// write node ahead of the workflow's evaluator, so the next step is verify.
+func lastWriterBeforeEvaluator(d Decision) bool {
+	slot := evaluatorSlot(d.Workflow)
+	if slot == "" || d.NodeIndex < 0 || d.NodeIndex >= len(d.Workflow.Stages) || d.Workflow.Stages[d.NodeIndex].ID == slot {
+		return false
+	}
+	seenEvaluator := false
+	for _, stage := range d.Workflow.Stages[d.NodeIndex+1:] {
+		if stage.ID == slot {
+			seenEvaluator = true
+		} else if !seenEvaluator && stage.Access == "write" {
+			return false
+		}
+	}
+	return seenEvaluator
 }

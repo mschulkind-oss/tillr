@@ -273,28 +273,29 @@ func decorateSplitParents(answer *WhyAnswer, splits map[string]item.SplitStateme
 	}
 }
 
-// verifierSplitCall evaluates whether a RefusalVerifyNotDone should record a
-// verifier split call on S1. It routes ONLY on measured signal S1, only on a
-// filed request item, never on repeated findings, and never re-raises an S1
-// reading already answered by a no-split without new evidence.
-func (l *Loop) verifierSplitCall(ctx context.Context, candidate Candidate, size *candidateSize, repeatedFinding string, at time.Time) (*item.SplitCall, error) {
-	if size == nil || repeatedFinding != "" || !s1Holds(*size) {
+// verifierSplitCall evaluates whether a refusal (or the step before verify) should
+// record a verifier split call on S1. It routes ONLY on measured signal S1, on every
+// item kind, regardless of repeated findings, never re-raises an S1 reading already
+// answered by a no-split without new evidence, and never splits a candidate its
+// verifier already accepted (D-SP4).
+func (l *Loop) verifierSplitCall(ctx context.Context, candidate Candidate, size *candidateSize, at time.Time) (*item.SplitCall, error) {
+	if size == nil || !s1Holds(*size) {
 		return nil, nil
 	}
-	words, err := requestWordsFor(ctx, l.cfg.Store, candidate.ItemID)
-	if err != nil || words == nil {
-		return nil, err
-	}
 	sig := s1Signal(*size)
-	var answered bool
+	var answered, accepted bool
 	if err := l.readStore(ctx, func(r *store.Reader) error {
 		var err error
 		answered, err = item.S1AnsweredNoSplit(r, candidate.ItemID, sig)
+		if err != nil || answered {
+			return err
+		}
+		accepted, err = verifierAcceptedHead(r, candidate.ItemID, candidate.HeadSHA)
 		return err
 	}); err != nil {
 		return nil, err
 	}
-	if answered {
+	if answered || accepted {
 		return nil, nil
 	}
 	return &item.SplitCall{
@@ -308,6 +309,23 @@ func (l *Loop) verifierSplitCall(ctx context.Context, candidate Candidate, size 
 		Signals:   []item.SplitSignal{sig},
 		Status:    item.SplitCallStatusPending,
 	}, nil
+}
+
+// verifierAcceptedHead reports whether a verifier recorded a done verdict for the
+// head and no unfinished verdict for it: the candidate was accepted whole.
+func verifierAcceptedHead(r *store.Reader, itemID, head string) (bool, error) {
+	if head == "" {
+		return false, nil
+	}
+	var done, open int
+	err := r.QueryRow(`SELECT
+  COALESCE(SUM(json_extract(payload,'$.verdict')=?),0),
+  COALESCE(SUM(json_extract(payload,'$.verdict')<>?),0)
+FROM events WHERE kind=? AND object_type='item' AND object_id=? AND json_valid(payload)
+  AND json_extract(payload,'$.evaluated_head')=?
+  AND COALESCE(json_extract(payload,'$.actor_kind'),'')<>?`,
+		item.VerdictDone, item.VerdictDone, item.VerdictRecordKind, itemID, head, item.ActorMechanical).Scan(&done, &open)
+	return done > 0 && open == 0, err
 }
 
 func reconstructSplitCallWorkflow(r *store.Reader, call item.SplitCall) (*Workflow, string, string) {

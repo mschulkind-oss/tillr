@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -102,7 +104,7 @@ func TestVerifierSplitCallOnS1ExceedingLimits(t *testing.T) {
 	}
 }
 
-func TestVerifierSplitCallAtOrBelowLimitAndNonRequestRecordsNoCall(t *testing.T) {
+func TestVerifierSplitCallAtOrBelowLimitRecordsNoCallAndNonRequestItemsSplit(t *testing.T) {
 	ctx := context.Background()
 	f, l, parent := splitFixture(t)
 	l.cfg.CandidateSizeLimits = &settings.CandidateSizeLimits{FileLimit: 2, AddedLineLimit: 5}
@@ -122,7 +124,7 @@ func TestVerifierSplitCallAtOrBelowLimitAndNonRequestRecordsNoCall(t *testing.T)
 	}, RefusalVerifyNotDone); err != nil {
 		t.Fatal(err)
 	}
-	// Non-request item (no saved request words) records no split call even above limits.
+	// Non-request items (no saved request words) split on S1 like request items.
 	_, bigHead := commitTestFiles(t, f.root, 4, 3, "non-request-big")
 	if err := l.recordRefusal(ctx, Candidate{
 		ItemID: "queue-before", LaneID: "lane-1", RunID: "run-non-request",
@@ -132,13 +134,13 @@ func TestVerifierSplitCallAtOrBelowLimitAndNonRequestRecordsNoCall(t *testing.T)
 	}
 
 	if err := l.readStore(ctx, func(r *store.Reader) error {
-		for _, id := range []string{parent, "queue-before"} {
+		for id, want := range map[string]int{parent: 0, "queue-before": 1} {
 			calls, err := item.ReadSplitCalls(r, id)
 			if err != nil {
 				return err
 			}
-			if len(calls) != 0 {
-				t.Fatalf("item %s unexpectedly recorded split calls: %+v", id, calls)
+			if len(calls) != want {
+				t.Fatalf("item %s split calls = %d, want %d: %+v", id, len(calls), want, calls)
 			}
 		}
 		return nil
@@ -158,6 +160,23 @@ func TestVerifierSplitCallDoneVerdictNeverCallsSplit(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.cfg.CandidateSizeLimits = &cfg.CandidateSize
+	// The pre-verify size check would otherwise route this oversized candidate to
+	// design before verify runs; an earlier no-split answer lets it reach the verifier.
+	seed, err := store.Open(context.Background(), l.cfg.Store, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := seed.WriteTx(context.Background(), func(tx *store.Tx) error {
+		if _, err := item.RecordSplitCall(context.Background(), tx, item.SplitCall{Caller: item.SplitCallerVerifier, Timestamp: l.cfg.Now(), ItemID: "item-a", RunID: "seed-run", DonorRef: pinRef("seed-run"), DonorSHA: "seed", BaseSHA: "seed",
+			Signals: []item.SplitSignal{{Signal: item.SplitSignalS1, Files: 1000, AddedLines: 100000}}, Status: item.SplitCallStatusPending}); err != nil {
+			return err
+		}
+		_, err := item.AnswerSplitNoSplit(context.Background(), tx, "item-a", "seed-design", "one shared invariant", l.cfg.Now())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	seed.Close()
 	runVerifyReturn(t, f, l, s, func() bool { return s.lands >= 1 })
 	if s.lands != 1 {
 		t.Fatalf("lands = %d, want 1", s.lands)
@@ -167,8 +186,8 @@ func TestVerifierSplitCallDoneVerdictNeverCallsSplit(t *testing.T) {
 		if err := r.QueryRow(`SELECT COUNT(*) FROM split_calls`).Scan(&n); err != nil {
 			return err
 		}
-		if n != 0 {
-			t.Fatalf("split_calls = %d, want 0 on done verdict", n)
+		if n != 1 {
+			t.Fatalf("split_calls = %d, want only the seeded no-split on a done verdict", n)
 		}
 		return nil
 	}); err != nil {
@@ -285,4 +304,54 @@ func TestSweepRefsProtectsSplitDonorPins(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkPinExists(false, "finished split parent")
+}
+
+func TestVerifierSplitCallAtGateRefusalSplitsOnlyUnacceptedHeads(t *testing.T) {
+	ctx := context.Background()
+	f, l, parent := splitFixture(t)
+	l.cfg.CandidateSizeLimits = &settings.CandidateSizeLimits{FileLimit: 2, AddedLineLimit: 5}
+	base, head := commitTestFiles(t, f.root, 4, 3, "gate-big")
+	_, acceptedHead := commitTestFiles(t, f.root, 5, 3, "gate-accepted")
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		body, err := json.Marshal(map[string]any{"item_id": parent, "criterion_id": "c1", "verdict": item.VerdictDone, "evaluated_head": acceptedHead, "actor_kind": item.ActorAgent})
+		if err != nil {
+			return err
+		}
+		id := parent
+		_, err = tx.Append(event.Event{Kind: item.VerdictRecordKind, ObjectType: "item", ObjectID: &id, Payload: body, At: l.cfg.Now()})
+		return err
+	})
+
+	if err := l.recordRefusal(ctx, Candidate{ItemID: parent, LaneID: "lane-1", RunID: "run-gate-accepted", Worktree: f.root, BaseSHA: base, HeadSHA: acceptedHead}, RefusalGate); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		calls, err := item.ReadSplitCalls(r, parent)
+		if err != nil {
+			return err
+		}
+		if len(calls) != 0 {
+			t.Fatalf("verifier-accepted head split at the gate: %+v", calls)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := l.recordRefusal(ctx, Candidate{ItemID: parent, LaneID: "lane-1", RunID: "run-gate-big", Worktree: f.root, BaseSHA: base, HeadSHA: head}, RefusalGate); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		calls, err := item.ReadSplitCalls(r, parent)
+		if err != nil {
+			return err
+		}
+		if len(calls) != 1 || calls[0].DonorSHA != head {
+			t.Fatalf("gate refusal over the limit: split calls = %+v, want one on %s", calls, head)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
