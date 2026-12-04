@@ -542,14 +542,12 @@ func failureText(stderr string, err error) string {
 
 var errTrunkChanged = errors.New("trunk tip changed during landing preparation")
 
-// failedMove distinguishes a stale squash from a Git failure. An unreadable ref, a
-// delivery ref, or a tip that may already carry the attempted move is not a retry signal.
+// failedMove distinguishes a stale squash from a Git failure. An unreadable ref or a tip
+// that may already carry the attempted move is not a retry signal.
 func (t *Trunk) failedMove(ref, to, from string, failure error) error {
-	if PatchRef(ref) == "" {
-		if tip, err := t.Head(ref); err == nil && tip != from {
-			if published, err := t.historyAncestor(to, tip); err == nil && !published {
-				return errTrunkChanged
-			}
+	if tip, err := t.Head(ref); err == nil && tip != from {
+		if published, err := t.historyAncestor(to, tip); err == nil && !published {
+			return errTrunkChanged
 		}
 	}
 	return failure
@@ -600,11 +598,7 @@ func (t *Trunk) Move(ref, to, from string) error {
 		return Externalf("reading %s in %s: %v", ref, worktree, err)
 	}
 	if at = strings.TrimSpace(at); at != from {
-		if PatchRef(ref) == "" {
-			return errTrunkChanged
-		}
-		return Externalf("moving %s to %s in %s: %s is at %s, not the %s the landing was decided against",
-			ref, to, t.repo, ref, at, from)
+		return errTrunkChanged
 	}
 	if _, stderr, err := t.runGitIn(worktree, nil,
 		"-c", "merge.autoStash=false", "merge", "--ff-only", "--no-edit", to); err != nil {
@@ -733,17 +727,6 @@ func gitEnvWith(extra []string) []string {
 		kept = append(kept, entry)
 	}
 	return append(kept, extra...)
-}
-
-// PatchRef answers the patch branch a candidate's base_ref names, or "" when the ref is
-// not a patch branch. These refs are the fork delivery: land moves them to an
-// exact gated head, never to a squash.
-func PatchRef(baseRef string) string {
-	ref := normalizeRef(baseRef)
-	if strings.HasPrefix(ref, patchPrefix) && len(ref) > len(patchPrefix) {
-		return ref
-	}
-	return ""
 }
 
 // normalizeRef accepts a ref as a caller writes it and as git stores it. §5.4's

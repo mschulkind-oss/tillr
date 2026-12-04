@@ -86,16 +86,4 @@ func TestDecideAcceptsPassInheritedAndBindsTreeAndBase(t *testing.T) {
 		t.Fatalf("decide(base mismatch) = (%q, %q), want (%q, %q)", res, reason, ResultRefused, ReasonVerdictMismatch)
 	}
 
-	// Patch ref still requires fork-build pass.
-	res, reason = decide(LandingRequest{BaseRef: "refs/heads/patch/pi", BaseSHA: base, Verdict: v}, tree)
-	if res != ResultRefused || reason != ReasonVerdictMismatch {
-		t.Fatalf("decide(patch without fork-build) = (%q, %q), want (%q, %q)", res, reason, ResultRefused, ReasonVerdictMismatch)
-	}
-
-	vWithForkBuild := v
-	vWithForkBuild.Checks = []VerdictCheck{{CheckID: "fork-build", Result: VerdictPass}}
-	res, reason = decide(LandingRequest{BaseRef: "refs/heads/patch/pi", BaseSHA: base, Verdict: vWithForkBuild}, tree)
-	if res != ResultLanded || reason != "" {
-		t.Fatalf("decide(patch with fork-build) = (%q, %q), want (%q, \"\")", res, reason, ResultLanded)
-	}
 }

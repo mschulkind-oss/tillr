@@ -1213,9 +1213,6 @@
       "github.com/mschulkind-oss/tillr-item"
     ],
     "build_tests": {
-      "github.com/mschulkind-oss/tillr-gate": [
-        "TestForkReleaseRebaseLandsExactHead"
-      ],
       "github.com/mschulkind-oss/tillr-item": [
         "TestABinaryFileWithAnyOverlapIsAConflictAndAParentSymlinkIsNeverWrittenThrough",
         "TestABranchSwitchAfterPredictionAndAClosedItemLeaveNoRecoveryRef",
@@ -1276,12 +1273,6 @@
         "TestDeletionsAndRenamesOnEitherSide",
         "TestFileAndDirectoryExchangesFollowTheOwnersContent",
         "TestFinalMoveHoldsNoStoreWriteAndTheClaimRefusesClose",
-        "TestForkAdvanceWhileWaitingForTheLockCannotBeOverwritten",
-        "TestForkReceiptRecoveryRecordsActualPreviousTip",
-        "TestForkReleaseRebaseCASRejectsChangeDuringPublication",
-        "TestForkReleaseRebaseDoesNotReplaceRacingCacheCommit",
-        "TestForkReleaseRebaseRechecksCacheAfterMove",
-        "TestForkReleaseRebaseRechecksLockedTip",
         "TestGitPreparationAllowsHeartbeatAndClose",
         "TestModeChangesMergeWithTheOwnersContent",
         "TestOverlappingStagedAndUnstagedEditsKeepTheirSplit",

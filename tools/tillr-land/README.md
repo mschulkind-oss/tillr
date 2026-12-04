@@ -68,7 +68,7 @@ the `red-cap` reason remain in the code and can be removed.
   ancestry, squash, clash checks and range preservation happen outside SQLite
   transactions. The publication is then three steps: a short write that rechecks
   disposition, an unrecorded receipt and the history row, and claims the landing in
-  `landing_claims`; the trunk reread, the Move, the fork-cache refresh and the
+  `landing_claims`; the trunk reread, the Move and the
   history-retention refs, with nothing held; and a short write that records the receipt and
   the history row and deletes the claim. A changed preparation input is an explicit error,
   not automatic replay. Every git command the lander starts passes the store's I/O guard
@@ -117,40 +117,6 @@ the `red-cap` reason remain in the code and can be removed.
   worker's identity. It enforces no identity policy on anyone else's commits. Repositories
   that want additional identity checks should implement them in their own gate.
 
-## Fork delivery
-
-A fork item delivers to `refs/heads/patch/<fork>`, not the repository's trunk. Its
-passing verdict must bind the candidate's base and tree and carry a passing
-`fork-build` check, which runs the pack's build command on that exact head. The
-lander publishes the built commit without squashing. An ordinary delivery
-fast-forwards and writes its landed marker before the move. The marker names that
-same head, so sibling run boundaries recognize the delivery.
-
-A non-fast-forward rewrite is allowed only from the staged delivery tip,
-with the retained verdict, change record and fork registry for that run, in two
-cases: a same-tree rewrite whose tree equals the delivered tip's tree and whose
-history above the fork's upstream base is linear, or a release rebase whose head
-is linear above the new release the fork's patch-branch target selects, not just
-above an arbitrary tag. Under the landing lock the lander compares and
-swaps the patch ref to the exact built head and, in the same Git transaction,
-writes the landed marker and pins the old tip at
-`refs/tillr/patch-history/<fork>/<old>`. A concurrent delivery or conflicting pin
-prevents the transaction. The successful `land.landing` event names the delivery
-ref and both tips; the pin alone is not proof of a successful landing.
-
-The shared cache must be clean and on `main`; before a release rebase it must be
-at the staged tip. A missing cache is prepared privately from the gated fork's
-upstream metadata and published only when complete, at the current delivery tip.
-The lander refreshes both cache `main` and its copy of the patch ref before the
-receipt. A cache-local refresh ref records the source and target before the lander
-detaches `HEAD`. On retry, only that clean, journaled checkout can reattach; an
-unrelated detached checkout still refuses. Recovery finishes the cache refresh
-without a second delivery, retaining a later delivered descendant when present.
-A passing verdict without the build check is `verdict-mismatch`, not permission
-to deliver. See
-[fork_safety_test.go](fork_safety_test.go) and
-[fork_rebase_test.go](fork_rebase_test.go).
-
 ## Known cases the marker does not settle
 
 The landed marker (`refs/tillr/landed/<run_id>`, above) is evidence that this run published
@@ -172,12 +138,7 @@ The lander writes markers before publication and does not delete them itself. Wh
 absorbs a trunk rewrite, it moves live markers to their replacement commits without changing
 historical landing receipts. The drain removes an ordinary marker in settlement only after
 that run has a durable
-`landed` row naming the marker's commit. A fork delivery marker stays until all pending
-examinations and leased lanes have finished: a sibling's boundary comparison needs the
-marker to recognize the patch branch's legitimate move. A landing event carries
-`base_ref` to distinguish the delivery; a receipt without that field is treated
-conservatively as a fork delivery when the published commit equals the candidate head.
-
+`landed` row naming the marker's commit. 
 The drain removes all of a finished item's run pins, including earlier attempts and
 conflict repairs. Operator-owned held and recovery refs are never removed, even when
 they name the same commit as a deleted pin. The
@@ -214,9 +175,7 @@ by hand produces the same row as an unattended one.
 - **A verdict that does not bind the head's tree and the base sha** — there is no judgment
   about this change to act on.
 - **A candidate whose tree equals its base's tree** — refused as `unchanged-tree` (rather than
-  `verdict-mismatch` when a fork gate skipped its build, or `already-on-trunk` on a trunk
-  squash). A non-fast-forward same-tree linear fork rewrite is still allowed through the
-  [fork delivery](#fork-delivery) rewrite path.
+  `already-on-trunk` on a trunk squash).
 - **A head that does not squash onto the trunk** — the row records `squash-conflict` and the
   paths git reported; the head is pinned and the verdict stands.
 - **A squash whose tree does not build** — when the squash differs from the tree the gate judged
@@ -233,9 +192,6 @@ by hand produces the same row as an unattended one.
   cleanly is not a refusal.
 - **A repository that states no landing identity, or states one a lane can write** — the
   identity a commit carries is not a value a lane may choose.
-- **A patch branch that is already at the head, or an unverified rewrite** — a
-  non-fast-forward delivery requires the [verified release rebase](#fork-delivery)
-  protocol.
 
 ## The owner's working tree
 

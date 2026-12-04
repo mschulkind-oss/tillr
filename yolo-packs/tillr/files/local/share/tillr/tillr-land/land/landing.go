@@ -48,13 +48,6 @@ const (
 	// stands, and the landing is attempted again once `git status` in that worktree is
 	// clean.
 	ReasonTrunkUncommitted = "trunk-worktree-uncommitted"
-	// ReasonPatchRewind is a non-fast-forward fork delivery without a verified same-tree
-	// rewrite or release rebase from the current patch tip.
-	ReasonPatchRewind = "patch-rewind"
-	// ReasonPatchAtHead is a fork-series landing whose patch branch already points at the
-	// head. The run's own export delivered it, which is the successful case; a second move
-	// would be a second delivery of one change.
-	ReasonPatchAtHead = "patch-at-head"
 	// ReasonItemNotLandable means the owner closed or resolved the item before landing.
 	ReasonItemNotLandable = "item-not-landable"
 	// ReasonTrunkRewritten means the locked trunk no longer contains the observed tip.
@@ -66,9 +59,8 @@ const (
 	// the landing it was.
 	ReasonAlreadyOnTrunk = "already-on-trunk"
 	// ReasonUnchangedTree is a candidate whose tree equals its base's tree (for example an
-	// empty commit on top of base), not a same-tree linear fork rewrite. Naming it keeps
-	// the refusal about the candidate rather than reporting verdict-mismatch when a fork
-	// gate skipped its build or already-on-trunk when a trunk squash would be empty.
+	// empty commit on top of base). Naming it keeps the refusal about the candidate
+	// rather than reporting already-on-trunk when a trunk squash would be empty.
 	ReasonUnchangedTree = "unchanged-tree"
 	// ReasonRedCap means the candidate overlaps a red-capped trunk check past its
 	// configured landing or time bound and did not already prove that check green.
@@ -85,8 +77,6 @@ func Reasons() []string {
 		ReasonVerdictFailed,
 		ReasonVerdictError,
 		ReasonTrunkUncommitted,
-		ReasonPatchRewind,
-		ReasonPatchAtHead,
 		ReasonRedCap,
 		ReasonReconciliationFault,
 		ReasonItemNotLandable,
@@ -152,13 +142,8 @@ type Landing struct {
 	GateSkippedReason string   `json:"gate_skipped_reason"`
 	// ReplayTip is the new trunk tip after replaying the suffix. TrunkAfter
 	// attributes the landing to the gated repair, not to a replayed commit.
-	ReplayTip string `json:"replay_tip,omitempty"`
-	// ForkPinCommit is the trunk commit that updated yolo-packs/fork-pins/<fork>
-	// alongside a fork delivery, when the trunk tracks a pin for that fork.
-	// TrunkAfter names the fork branch commit; ForkPinCommit records the lander's
-	// companion trunk commit so trunk readers recognize it as lander-made.
-	ForkPinCommit string       `json:"fork_pin_commit,omitempty"`
-	RedCap        *redcap.Hold `json:"red_cap,omitempty"`
+	ReplayTip string       `json:"replay_tip,omitempty"`
+	RedCap    *redcap.Hold `json:"red_cap,omitempty"`
 	// Faults name what the landing could not finish cleanly: a recovery ref an earlier
 	// landing left, or bytes the owner saved after the trunk moved, with the ref that
 	// holds them. A landing with no fault leaves no recovery ref.
@@ -324,65 +309,23 @@ func Land(ctx context.Context, s *store.Store, t *Trunk, req LandingRequest) (an
 		return Landing{}, err
 	}
 
-	baseRef := req.BaseRef
-	if ref := PatchRef(baseRef); ref != "" {
-		baseRef = ref // publication receipts name the canonical delivery ref
-	}
 	landing := Landing{
 		Kind:      req.Kind,
 		ItemID:    req.ItemID,
 		RunID:     req.RunID,
 		VerdictID: req.Verdict.VerdictID,
-		BaseRef:   baseRef,
+		BaseRef:   req.BaseRef,
 		BaseSHA:   req.BaseSHA,
 		HeadSHA:   req.HeadSHA,
 		GatedTree: tree,
 	}
-	unchangedTree := tree == baseTree && (PatchRef(req.BaseRef) == "" || t.IsAncestor(req.BaseSHA, req.HeadSHA))
+	unchangedTree := tree == baseTree
 	if unchangedTree && req.Verdict.TreeSHA == tree && req.Verdict.BaseSHA == req.BaseSHA &&
 		(req.Verdict.Result == VerdictPass || req.Verdict.Result == VerdictPassInherited) {
 		landing.Result, landing.Reason = ResultRefused, ReasonUnchangedTree
 	} else {
 		landing.Result, landing.Reason = decide(req, tree)
 	}
-	// A fork publishes the exact gated head. Resolve a possible release rebase
-	// without the lock; this read can never authorize a move over a changed tip.
-	var rebase forkRebase
-	if landing.Landed() && PatchRef(req.BaseRef) != "" {
-		if err := checkRunRef(req.RunID); err != nil {
-			return Landing{}, err
-		}
-		tip, err := t.Head(req.BaseRef)
-		if err != nil {
-			return Landing{}, err
-		}
-		switch {
-		case tip == req.HeadSHA:
-			landing.Result, landing.Reason = ResultRefused, ReasonPatchAtHead
-		case !t.IsAncestor(tip, req.HeadSHA) || (tip != req.BaseSHA && !t.IsAncestor(req.BaseSHA, req.HeadSHA)):
-			landing.Result, landing.Reason = ResultRefused, ReasonPatchRewind
-			if tip == req.BaseSHA {
-				if !t.hasRebaseVerdict(req) {
-					landing.Reason = ReasonVerdictMismatch
-					break
-				}
-				rebase, err = t.sameTreeRewrite(req, tree)
-				if err != nil {
-					return Landing{}, err
-				}
-				if !rebase.verified() {
-					rebase, err = t.releaseRebase(req)
-					if err != nil {
-						return Landing{}, err
-					}
-				}
-				if rebase.verified() {
-					landing.Result, landing.Reason = ResultLanded, ""
-				}
-			}
-		}
-	}
-
 	lock, err := t.LandLock()
 	if err != nil {
 		return Landing{}, err
@@ -416,7 +359,7 @@ func Land(ctx context.Context, s *store.Store, t *Trunk, req LandingRequest) (an
 	// install does instead of repeating.
 	changedAt := ""
 	for {
-		prepared, err := prepareLanding(ctx, s, t, decided, req, rebase)
+		prepared, err := prepareLanding(ctx, s, t, decided, req)
 		if err != nil {
 			prepared.dropRecovery(t)
 			return Landing{}, err
@@ -562,8 +505,6 @@ type preparedLanding struct {
 	// recovered is a landing this run already published and the store never recorded:
 	// the row is written for that commit and the trunk is not moved again.
 	recovered bool
-	rebase    forkRebase
-	pin       forkPinUpdate
 	// plan is the prediction for the trunk's checkout, read before the write transaction.
 	plan *OwnerPlan
 	// stored is the receipt this run already recorded for this head at its marker: the
@@ -575,15 +516,11 @@ type preparedLanding struct {
 }
 
 func (p preparedLanding) ownerPlan() *OwnerPlan {
-	if p.plan != nil {
-		return p.plan
-	}
-	return p.pin.plan
+	return p.plan
 }
 
 func (p preparedLanding) dropRecovery(t *Trunk) {
 	t.dropRecovery(p.plan)
-	t.dropRecovery(p.pin.plan)
 }
 
 func hasTrunkRewrites(r rowQueryer) (bool, error) {
@@ -689,11 +626,9 @@ func itemNotLandable(r rowQueryer, id string) (bool, error) {
 }
 
 // prepareLanding holds land.lock but no SQLite transaction across Git or disk work.
-func prepareLanding(ctx context.Context, s *store.Store, t *Trunk, landing Landing, req LandingRequest, rebase forkRebase) (preparedLanding, error) {
-	p := preparedLanding{landing: landing, rebase: rebase}
-	// A verdict that passes is the only request whose run may already have landed; the
-	// patch-branch refusals Land decided are what a recovered landing looks like from the
-	// branch's side, so they do not hide one.
+func prepareLanding(ctx context.Context, s *store.Store, t *Trunk, landing Landing, req LandingRequest) (preparedLanding, error) {
+	p := preparedLanding{landing: landing}
+	// A verdict that passes is the only request whose run may already have landed.
 	verdictPasses, _ := decide(req, landing.GatedTree)
 	marker, hasMarker := "", false
 	if verdictPasses == ResultLanded {
@@ -703,7 +638,6 @@ func prepareLanding(ctx context.Context, s *store.Store, t *Trunk, landing Landi
 		}
 	}
 	notLandable, markerRecorded := false, false
-	var claimedBefore string
 	var blast shadowpartition.BlastRadius
 	err := s.ReadTx(ctx, func(r *store.Reader) error {
 		var err error
@@ -713,24 +647,14 @@ func prepareLanding(ctx context.Context, s *store.Store, t *Trunk, landing Landi
 		if hasMarker {
 			// Normalize before lookup as well as recovery: an earlier retry may
 			// already have recorded a receipt at the replacement SHA.
-			if PatchRef(req.BaseRef) == "" {
-				if marker, err = forwardRewrite(r, marker); err != nil {
-					return err
-				}
+			if marker, err = forwardRewrite(r, marker); err != nil {
+				return err
 			}
 			if p.stored, err = storedLanding(r, req, marker, landing.BaseRef); err != nil || p.stored != nil {
 				return err
 			}
 			if markerRecorded, err = landingRecorded(r, marker); err != nil {
 				return err
-			}
-			if !markerRecorded && PatchRef(req.BaseRef) != "" {
-				err := r.QueryRow(`SELECT trunk_before FROM landing_claims
-					WHERE run_id = ? AND item_id = ? AND base_ref IN (?, ?) AND head_sha = ? AND commit_sha = ?`,
-					req.RunID, req.ItemID, req.BaseRef, landing.BaseRef, req.HeadSHA, marker).Scan(&claimedBefore)
-				if err != nil && err != sql.ErrNoRows {
-					return Internalf("reading the fork publication claim for %s: %v", req.RunID, err)
-				}
 			}
 		}
 		if req.ObservedTrunk != "" {
@@ -762,26 +686,7 @@ func prepareLanding(ctx context.Context, s *store.Store, t *Trunk, landing Landi
 	p.tip = trunkBefore
 	p.landing.TrunkBefore, p.landing.TrunkAfter = trunkBefore, trunkBefore
 	if hasMarker && !markerRecorded {
-		var parent string
-		var ok bool
-		if ref := PatchRef(req.BaseRef); ref != "" {
-			parent, ok = req.BaseSHA, marker == req.HeadSHA && t.IsAncestor(marker, trunkBefore)
-			if ok && !t.IsAncestor(parent, marker) {
-				// The marker and scoped pin were created with the CAS. Do not rerun
-				// release selection on retry: the followed release may have advanced.
-				pin, _ := t.Head(patchHistoryRef(ref, parent))
-				ok = pin == parent && t.hasRebaseVerdict(req)
-				if ok {
-					p.rebase = forkRebase{old: parent, new: marker}
-				}
-			} else if ok {
-				// A marker can precede the actual move. Only a claim records the
-				// actual previous delivery tip; an absent one proves no edge.
-				parent = claimedBefore
-			}
-		} else {
-			parent, ok, err = t.RecoveredLanding(req.BaseSHA, req.HeadSHA, marker, trunkBefore)
-		}
+		parent, ok, err := t.RecoveredLanding(req.BaseSHA, req.HeadSHA, marker, trunkBefore)
 		if err != nil {
 			return p, err
 		}
@@ -817,16 +722,6 @@ func prepareLanding(ctx context.Context, s *store.Store, t *Trunk, landing Landi
 	}
 	if p.landing.Landed() && req.ObservedTrunk != "" {
 		p.observationRef, p.observationTip = req.BaseRef, trunkBefore
-		if PatchRef(req.BaseRef) != "" {
-			p.observationRef, err = t.Branch()
-			if err != nil {
-				return p, err
-			}
-			p.observationTip, err = t.Head(p.observationRef)
-			if err != nil {
-				return p, err
-			}
-		}
 		var rewritten bool
 		p.history, rewritten, err = t.prepareHistory(p.historyBefore, req.ObservedTrunk, p.observationTip)
 		if err != nil {
@@ -838,49 +733,6 @@ func prepareLanding(ctx context.Context, s *store.Store, t *Trunk, landing Landi
 			p.landing.TrunkBefore, p.landing.TrunkAfter, p.landing.LandedTree = trunkBefore, trunkBefore, ""
 		}
 	}
-	if p.landing.Landed() && PatchRef(req.BaseRef) != "" {
-		// The pre-lock read cannot authorize a move over an external delivery made
-		// while this request waited. Recheck the tip preparation actually locked.
-		if !p.recovered {
-			switch {
-			case p.tip == req.HeadSHA:
-				p.landing.Result, p.landing.Reason = ResultRefused, ReasonPatchAtHead
-			case p.rebase.verified():
-				if p.tip != p.rebase.old {
-					p.landing.Result, p.landing.Reason = ResultRefused, ReasonPatchRewind
-				}
-			case !t.IsAncestor(p.tip, req.HeadSHA):
-				p.landing.Result, p.landing.Reason = ResultRefused, ReasonPatchRewind
-			}
-		}
-		if p.landing.Landed() {
-			if err := t.ensureForkCache(req, p.tip); err != nil {
-				return p, err
-			}
-			cacheTip := req.HeadSHA
-			if p.recovered {
-				cacheTip = p.tip
-			}
-			if err := t.prepareForkCache(req.BaseRef, cacheTip, p.rebase, p.recovered); err != nil {
-				return p, err
-			}
-			pin, err := t.prepareForkPin(req, cacheTip, p.rebase)
-			if err != nil {
-				return p, err
-			}
-			p.pin = pin
-			p.landing.Faults = append(p.landing.Faults, pin.plan.faults()...)
-			if held := pin.plan.Held(); len(held) > 0 {
-				if p.recovered {
-					t.dropRecovery(pin.plan)
-					return p, Externalf("fork delivery %s is already at %s, but trunk %s has uncommitted changes on %s",
-						req.BaseRef, cacheTip, pin.ref, strings.Join(held, ", "))
-				}
-				p.landing.Result, p.landing.Reason = ResultRefused, ReasonTrunkUncommitted
-				p.landing.ConflictPaths = held
-			}
-		}
-	}
 	if p.recovered {
 		// The range was preserved before the original move; preserving it again is
 		// idempotent and keeps the commit list if the crash came before it was flushed.
@@ -888,14 +740,8 @@ func prepareLanding(ctx context.Context, s *store.Store, t *Trunk, landing Landi
 			return p, err
 		}
 	} else if p.landing.Landed() {
-		if PatchRef(req.BaseRef) != "" {
-			// Fork commits are the delivery, not a diff to squash. Publish exactly the
-			// built head, either by fast-forward or by the verified release CAS.
-			p.squash = Squash{Commit: req.HeadSHA, Tree: p.landing.GatedTree}
-		} else {
-			req.observation.note("squash")
-			p.squash, err = t.SquashWithMessage(req.BaseSHA, trunkBefore, req.HeadSHA, req.MessageFrom, req.At)
-		}
+		req.observation.note("squash")
+		p.squash, err = t.SquashWithMessage(req.BaseSHA, trunkBefore, req.HeadSHA, req.MessageFrom, req.At)
 		if err != nil {
 			return p, err
 		}
@@ -908,37 +754,35 @@ func prepareLanding(ctx context.Context, s *store.Store, t *Trunk, landing Landi
 		} else if len(failures) > 0 {
 			p.landing.Result, p.landing.ConflictPaths = ResultSquashConflict, failures
 		} else if p.landing.Landed() {
-			if PatchRef(req.BaseRef) == "" {
-				candidateScope, cerr := t.ChangedPaths(req.BaseSHA, req.HeadSHA)
-				if cerr != nil {
-					return p, cerr
+			candidateScope, cerr := t.ChangedPaths(req.BaseSHA, req.HeadSHA)
+			if cerr != nil {
+				return p, cerr
+			}
+			passedOnCandidate := make(map[string]bool, len(req.Verdict.Checks))
+			for _, chk := range req.Verdict.Checks {
+				if chk.Result == VerdictPass {
+					passedOnCandidate[chk.CheckID] = true
 				}
-				passedOnCandidate := make(map[string]bool, len(req.Verdict.Checks))
-				for _, chk := range req.Verdict.Checks {
-					if chk.Result == VerdictPass {
-						passedOnCandidate[chk.CheckID] = true
-					}
+			}
+			capNow := time.Now()
+			if req.CapNow != nil {
+				capNow = req.CapNow()
+			}
+			hold, rerr := redcap.CheckRepo(ctx, t.repo, s.Path(), req.BaseRef, trunkBefore, candidateScope, passedOnCandidate, req.ItemID, capNow)
+			if rerr != nil {
+				return p, Externalf("red-cap: %v", rerr)
+			}
+			if hold != nil {
+				p.landing.Result, p.landing.Reason = ResultRefused, ReasonRedCap
+				p.landing.RedCap = hold
+				p.landing.TrunkBefore, p.landing.TrunkAfter, p.landing.LandedTree = trunkBefore, trunkBefore, ""
+				if err := t.Pin(req.RunID, req.HeadSHA); err != nil {
+					return p, err
 				}
-				capNow := time.Now()
-				if req.CapNow != nil {
-					capNow = req.CapNow()
+				if p.staleClaims, err = t.staleClaims(ctx, s); err != nil {
+					return p, err
 				}
-				hold, rerr := redcap.CheckRepo(ctx, t.repo, s.Path(), req.BaseRef, trunkBefore, candidateScope, passedOnCandidate, req.ItemID, capNow)
-				if rerr != nil {
-					return p, Externalf("red-cap: %v", rerr)
-				}
-				if hold != nil {
-					p.landing.Result, p.landing.Reason = ResultRefused, ReasonRedCap
-					p.landing.RedCap = hold
-					p.landing.TrunkBefore, p.landing.TrunkAfter, p.landing.LandedTree = trunkBefore, trunkBefore, ""
-					if err := t.Pin(req.RunID, req.HeadSHA); err != nil {
-						return p, err
-					}
-					if p.staleClaims, err = t.staleClaims(ctx, s); err != nil {
-						return p, err
-					}
-					return p, ctx.Err()
-				}
+				return p, ctx.Err()
 			}
 			p.landing.LandedTree = p.squash.Tree
 			if p.plan, err = t.PlanOwner(req.BaseRef, req.RunID, trunkBefore, p.squash.Commit); err != nil {
@@ -950,11 +794,8 @@ func prepareLanding(ctx context.Context, s *store.Store, t *Trunk, landing Landi
 				p.landing.ConflictPaths = held
 			} else if err := t.PreserveRange(req.RunID, req.BaseSHA, req.HeadSHA, req.RunDir); err != nil {
 				return p, err
-			} else if !p.rebase.verified() {
-				// Release rebases write their marker inside the delivery transaction.
-				if err := t.MarkLanded(req.RunID, p.squash.Commit); err != nil {
-					return p, err
-				}
+			} else if err := t.MarkLanded(req.RunID, p.squash.Commit); err != nil {
+				return p, err
 			}
 		}
 	}
@@ -977,8 +818,8 @@ func prepareLanding(ctx context.Context, s *store.Store, t *Trunk, landing Landi
 //     history row is unchanged — and inserts a landing_claims row. While that row stands,
 //     `tillr-item close` and a move to resolved-elsewhere refuse the item, which is what the
 //     write lock used to exclude for the length of the move.
-//  2. With nothing held, the trunk is reread and moved (Trunk.MoveOwner), the fork cache is
-//     refreshed and the trunk-history refs are pinned. land.lock keeps every other lander out
+//  2. With nothing held, the trunk is reread and moved (Trunk.MoveOwner), the trunk-history
+//     refs are pinned. land.lock keeps every other lander out
 //     for all of it, and the move itself is guarded by the tip it was decided against.
 //  3. A short write records the receipt and deletes the claim (recordPublished), so a
 //     reader sees the claim or the receipt and never neither.
@@ -1018,11 +859,7 @@ func publishLanding(ctx context.Context, s *store.Store, t *Trunk, p preparedLan
 			req.observation.note("trunk-move")
 			var install *OwnerInstall
 			var err error
-			if p.rebase.verified() {
-				err = t.moveForkRebase(req.BaseRef, req.RunID, p.rebase)
-			} else {
-				install, err = t.MoveOwner(p.plan, req.BaseRef, p.squash.Commit, p.tip)
-			}
+			install, err = t.MoveOwner(p.plan, req.BaseRef, p.squash.Commit, p.tip)
 			if err != nil {
 				if cleanupErr := t.abandonClaim(ctx, s, p, req, landing); cleanupErr != nil {
 					return Landing{}, errors.Join(err, cleanupErr)
@@ -1031,30 +868,8 @@ func publishLanding(ctx context.Context, s *store.Store, t *Trunk, p preparedLan
 			}
 			pub.install = install
 			landing.TrunkAfter = p.squash.Commit
-			if p.history != nil && PatchRef(req.BaseRef) == "" {
+			if p.history != nil {
 				p.history.observed = p.squash.Commit
-			}
-		}
-		if PatchRef(req.BaseRef) != "" {
-			cacheTip := landing.TrunkAfter
-			if p.recovered {
-				cacheTip = p.tip
-			}
-			// The delivery moved; a cache that could not follow it leaves the claim for the
-			// retry, which recovers the move and refreshes the cache before its receipt.
-			if err := t.RefreshForkCache(req.BaseRef, cacheTip, p.rebase); err != nil {
-				return Landing{}, err
-			}
-			if p.pin.commit != "" {
-				pinInstall, err := t.MoveOwner(p.pin.plan, p.pin.ref, p.pin.commit, p.pin.trunkBefore)
-				if err != nil {
-					return Landing{}, err
-				}
-				pub.install = pinInstall
-				landing.ForkPinCommit = p.pin.commit
-				if p.history != nil {
-					p.history.observed = p.pin.commit
-				}
 			}
 		}
 	}
@@ -1084,10 +899,7 @@ func checkTips(t *Trunk, p preparedLanding, req LandingRequest) error {
 		return err
 	}
 	if tip != p.tip {
-		if PatchRef(req.BaseRef) == "" {
-			return errTrunkChanged
-		}
-		return Externalf("trunk %s changed during landing preparation: expected %s, got %s", req.BaseRef, p.tip, tip)
+		return errTrunkChanged
 	}
 	if p.observationRef != "" && p.observationRef != req.BaseRef {
 		tip, err = t.Head(p.observationRef)
@@ -1096,15 +908,6 @@ func checkTips(t *Trunk, p preparedLanding, req LandingRequest) error {
 		}
 		if tip != p.observationTip {
 			return Externalf("observed trunk changed during landing preparation; no move made")
-		}
-	}
-	if p.pin.commit != "" {
-		pinTip, err := t.Head(p.pin.ref)
-		if err != nil {
-			return err
-		}
-		if pinTip != p.pin.trunkBefore {
-			return errTrunkChanged
 		}
 	}
 	return nil
@@ -1423,17 +1226,6 @@ func decide(req LandingRequest, tree string) (result, reason string) {
 	}
 	switch req.Verdict.Result {
 	case VerdictPass, VerdictPassInherited:
-		if PatchRef(req.BaseRef) != "" {
-			built := false
-			for _, check := range req.Verdict.Checks {
-				if check.CheckID == "fork-build" && check.Result == VerdictPass {
-					built = true
-				}
-			}
-			if !built {
-				return ResultRefused, ReasonVerdictMismatch
-			}
-		}
 		return ResultLanded, ""
 	case VerdictFail:
 		return ResultRefused, ReasonVerdictFailed
