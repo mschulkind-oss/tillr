@@ -86,8 +86,11 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 			remedy = "the owner moves: amend the request (tillr item apply), or release the item"
 		}
 		return nil, drainmodel.Usagef("run %q is a triage run of item %q's request: a triage conflict is raised again when the request changes. %s", req.RunID, req.ItemID, NoRetryCommand(remedy))
-	case c.Status == "owner" && c.DesignRunID == req.RunID:
-	case c.Status == "owner" && c.DesignRunID != "":
+	case (c.Status == "owner" || c.Status == "whale") && c.DesignRunID == req.RunID:
+	case (c.Status == "raised" || c.Status == "awaiting") && (c.WaitingOn == "whale" || c.WaitingOn == "owner") && c.DesignRunID == req.RunID:
+		// The planner holds this conflict for the whale or the owner, never for the design
+		// seat (conflictDecision), so no one else moves it: the retry raises it again.
+	case (c.Status == "owner" || c.Status == "whale") && c.DesignRunID != "":
 		return nil, drainmodel.Usagef("design run %q is not the one item %q's conflict %s now names: that is design run %s. The accepted command: %s", req.RunID, req.ItemID, c.ConflictID, c.DesignRunID, RetryCommand(req.ItemID, c.DesignRunID, ""))
 	case c.Status == "awaiting" && c.DesignRunID == req.RunID && settleFailedOn(r, req.ItemID, req.RunID):
 		// The loop already tried to settle this design run and failed: waiting on that

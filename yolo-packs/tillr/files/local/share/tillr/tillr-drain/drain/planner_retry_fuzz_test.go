@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/desk"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -104,13 +105,6 @@ func (h *moverHarness) apply(op, arg byte) string {
 		return "end-run " + ending
 	case 1:
 		c := moverConflicts[int(arg)%len(moverConflicts)]
-		if c.status == "whale" && h.namedDesign {
-			// KNOWN GAP, reported rather than fixed here: once a design run has named the
-			// item's conflict, handing that conflict to the whale leaves why holding the item
-			// naming a retry while the retry face refuses the design run ("the loop
-			// moves"). The harness stays out of that state until the planner is repaired.
-			return "conflict whale skipped (known gap)"
-		}
 		h.setConflict(c.status, c.waiting, arg&0x80 != 0)
 		return fmt.Sprintf("conflict %s/%s design-run=%v", c.status, c.waiting, arg&0x80 != 0 || c.status == "owner")
 	case 2:
@@ -389,5 +383,41 @@ func (h *moverHarness) check(desc string) {
 		if moverLoopMoves(err) && !moverExecutable(row.Decision) && forOwnerOrWhale && !strings.Contains(row.Mover, "tillr ") {
 			h.t.Fatalf("after %s: the retry validator refuses because the loop moves (%v), but the planner holds the item for someone else, offers no executable dispatch and names no command: action %q reason %q class %q mover %q", desc, err, row.Decision.Action, row.Decision.Reason, row.Class, row.Mover)
 		}
+	}
+}
+
+// TestRetryAcceptsADesignRunWhoseConflictWaitsOnTheWhale pins the 0-mover deadlocks the
+// fuzzer found: a conflict handed to the whale (or raised and waiting on the whale) after a
+// named design run is held for that mover, so the retry face accepts the named design run
+// instead of answering "the loop moves".
+func TestRetryAcceptsADesignRunWhoseConflictWaitsOnTheWhale(t *testing.T) {
+	for _, c := range []struct{ name, status, waiting string }{
+		{"whale-status", "whale", "whale"},
+		{"raised-waiting-on-whale", "raised", "whale"},
+		{"awaiting-waiting-on-owner", "awaiting", "owner"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newMoverHarness(t)
+			h.setConflict("raised", "design", true)
+			design := h.lastRun
+			h.setConflict(c.status, c.waiting, c.status == "raised")
+			var named string
+			s := openFixture(t, h.f.storePath)
+			defer s.Close()
+			if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+				for id := range func() map[string]bool { m, _ := desk.DesignRunsOf(r, "item-a"); return m }() {
+					named = id
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if named == "" {
+				t.Fatalf("fixture: no design run named (last run %s)", design)
+			}
+			if err := h.probeRetry(named); err != nil {
+				t.Fatalf("retry of design run %s refused with the conflict %s/%s: %v", named, c.status, c.waiting, err)
+			}
+		})
 	}
 }
