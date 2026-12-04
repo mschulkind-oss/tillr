@@ -33,7 +33,7 @@ related:
 
 **Needs your ruling:** None. The design neither depends on nor guesses [OQ-GW2](./general-agent-watch.md#OQ-GW2) or [OQ-GW3](./general-agent-watch.md#OQ-GW3).
 
-**Designer's decisions:** `D-RFT1` to `D-RFT6` in the [Decision Ledger](#decision-ledger). The owner may overturn any of them; none holds the build ([the design-to-planning rule](./tillr-design-to-planning-transition.md#41-one-mechanical-test-for-owner-holds-unanswered-question-directives-d-dt1-d-dt2)).
+**Designer's decisions:** `D-RFT1` to `D-RFT6` in the [Decision Ledger](#decision-ledger). The owner may overturn any of them; none holds the build ([the design-to-planning rule](../reference/tillr-design-to-planning-transition.md#11-one-mechanical-test-for-owner-holds-d-dt1-d-dt2)).
 
 **Reads with:** [implementation plan](./tillr-read-face-timing-plan.md) (concrete build tasks `rft1` and `rft2`), [the tillr-watch design](./tillr-watch.md) ([Section 5.5](./tillr-watch.md#55-fast-gate-time-two-rules-and-the-event-they-read-d-tw43), the fast-gate timing event this follows; [Section 6.9](./tillr-watch.md#69-rule-load-baselines-judging-only-events-from-a-rules-first-load-onward-d-tw66), rule load baselines), [the utility contracts](./tillr-utility-contracts.md), [the `tillr-watch` contract](./tillr-utility-contracts/tillr-watch.md), [the general agent watch design](./general-agent-watch.md), and [scheduling and notifications](./tillr-scheduling-and-notifications.md) (background work stays outside the scheduling pass).
 

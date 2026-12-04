@@ -17,7 +17,7 @@ depends-on:
   - escalation-ladder.md
   - ../reference/tillr-item-graphs.md
   - ../reference/tillr-judge-and-lifecycle.md
-  - tillr-design-to-planning-transition.md
+  - ../reference/tillr-design-to-planning-transition.md
   - ../reference/tillr-shared-path-serialization.md
   - tillr-seat-profiles.md
   - ../reference/tillr-per-step-question-holds.md
@@ -33,7 +33,7 @@ vantage:
 
 > **In short.** A `scout` or `plan` step never decides whether an item is `build` or `design`. Build requests file without `--workflow`, classify their delivery and `write_paths` in the read-only `classify` step, infer `design` when `write_paths` lies wholly inside `docs/design/` (unless `--seat` overrides), and otherwise run a single warm `build` session (`single-worker@v1`) without an upfront `plan` node. When implementation alters or requires a design decision, `build` stops on turn 1 with `OBSTACLE: definition` so `design` updates `docs/design/` first. Inside a `build` run, tillr's backend policy sets which subagent roles (`scout`, mini `worker` escalating to the builder's model) a seat may spawn, and the harness adapters enforce that table mechanically.
 
-**Reads with:** [Implementation plan](./tillr-plan-step-and-seat-selection-plan.md), [Planning Node and Model Tiering](./tillr-planning-node-model-tiering.md), [Escalation Ladder](./escalation-ladder.md), [Design-to-Planning Transition](./tillr-design-to-planning-transition.md), [Shared-Path Serialization](../reference/tillr-shared-path-serialization.md), [Seat Profiles](./tillr-seat-profiles.md), [Diff Review](./tillr-diff-review.md), and [Request Amendment](../reference/tillr-request-amendment.md).
+**Reads with:** [Implementation plan](./tillr-plan-step-and-seat-selection-plan.md), [Planning Node and Model Tiering](./tillr-planning-node-model-tiering.md), [Escalation Ladder](./escalation-ladder.md), [Design-to-Planning Transition](../reference/tillr-design-to-planning-transition.md), [Shared-Path Serialization](../reference/tillr-shared-path-serialization.md), [Seat Profiles](./tillr-seat-profiles.md), [Diff Review](./tillr-diff-review.md), and [Request Amendment](../reference/tillr-request-amendment.md).
 
 ---
 
@@ -94,7 +94,7 @@ Under [`D-PSS1`](#D-PSS1), anything that changes a design decision goes to `desi
 **Built on `HEAD` (`fdb11592`)** under the owner's 2026-11-20 ruling on [`OQ-PSS2`](#OQ-PSS2) (`A`), keeping the two planning boundaries distinct (**designer's scope boundary matching [`OQ-QM3`](./tillr-queue-mirrors-designs.md#OQ-QM3); the owner may overturn this**):
 
 1. **Filed build requests (`tillr item request`) drop `planned-build@v1`.** `RequestDefaultWorkflow["build"]` in [`item/request.go`](../../tools/tillr-item/item/request.go) is `"single-worker@v1"`. Under `PlanDelivery` ([`delivery.go`](../../tools/tillr-drain/internal/boundary/delivery.go)), an unanchored request runs `classify -> work`: one fast read-only `classify` run records `{kind, write_paths}` for fork routing and pre-lane path claims, followed by one warm `build` (or `design`, per [Section 1.3](#13-unseated-request-filing-and-classify-driven-design-inference-oq-pss1-designer-specification)) session.
-2. **Mirrored accepted designs (`item-design-*` on `seat = "plan"`) keep `planned-build@v1` at the `<topic>.md` -> `<topic>-plan.md` boundary.** `selectWorkflow` in [`workflow_defaults.go`](../../tools/tillr-drain/drain/workflow_defaults.go) still dispatches `planned-build@v1` when an accepted mirrored design (`item-design-*`) runs on `seat = "plan"` ([`OQ-QM3`](./tillr-queue-mirrors-designs.md#OQ-QM3) in [queue mirrors designs](./tillr-queue-mirrors-designs.md#OQ-QM3), verified by `TestMirroredAcceptedDesignDispatchesPlannedBuildAndHoldsMultiCommitWithNothingCommitted` in [`sync_design_hold_test.go`](../../tools/tillr-drain/drain/sync_design_hold_test.go)). Multi-commit decomposition happens once there by writing `<topic>-plan.md`, whose tasks then enter the queue as `single-worker@v1` `build` or `docs` items ([design-to-planning transition](./tillr-design-to-planning-transition.md)). Accordingly, `config/tillr/workflows/planned-build@v1.json` and `build-pieces@v1.json` remain installed for `item-design-*` planning and explicit workflow fixtures.
+2. **Mirrored accepted designs (`item-design-*` on `seat = "plan"`) keep `planned-build@v1` at the `<topic>.md` -> `<topic>-plan.md` boundary.** `selectWorkflow` in [`workflow_defaults.go`](../../tools/tillr-drain/drain/workflow_defaults.go) still dispatches `planned-build@v1` when an accepted mirrored design (`item-design-*`) runs on `seat = "plan"` ([`OQ-QM3`](./tillr-queue-mirrors-designs.md#OQ-QM3) in [queue mirrors designs](./tillr-queue-mirrors-designs.md#OQ-QM3), verified by `TestMirroredAcceptedDesignDispatchesPlannedBuildAndHoldsMultiCommitWithNothingCommitted` in [`sync_design_hold_test.go`](../../tools/tillr-drain/drain/sync_design_hold_test.go)). Multi-commit decomposition happens once there by writing `<topic>-plan.md`, whose tasks then enter the queue as `single-worker@v1` `build` or `docs` items ([design-to-planning transition](../reference/tillr-design-to-planning-transition.md)). Accordingly, `config/tillr/workflows/planned-build@v1.json` and `build-pieces@v1.json` remain installed for `item-design-*` planning and explicit workflow fixtures.
 
 ```mermaid
 flowchart LR

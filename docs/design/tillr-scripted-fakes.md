@@ -21,7 +21,7 @@ depends-on:
   - ../reference/tillr-quota-profile-switching.md
   - ./tillr-conflict-avoidance-and-repair.md
   - ./tillr-item-split.md
-  - ./tillr-design-to-planning-transition.md
+  - ../reference/tillr-design-to-planning-transition.md
   - ./landing-principles.md
   - ../tillr/decision-provenance-review.md#OQ-PR8
   - ../reference/tillr-muse-backend.md

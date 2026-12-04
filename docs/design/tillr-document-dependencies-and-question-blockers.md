@@ -192,7 +192,7 @@ Grouping all `300` fragment entries in `dependsOn` across the `207` tracked docu
 
 > *"a `depends-on` entry naming a whole document holds nothing. Instead, when a design that other documents depend on changes, the designer working on each dependent document is told, and the two are left to settle it between them."*
 
-The 2026-12-01 measurement on `7d6e9401` confirms why this ruling is structurally necessary: `165` documents declare `549` whole-document `depends-on` entries, forming **`16` direct 2-node mutual cycles** (including [`tillr-seat-profiles.md`](./tillr-seat-profiles.md) <-> [`tillr-quota-profile-switching.md`](../reference/tillr-quota-profile-switching.md) and [`tillr-design-to-planning-transition.md`](./tillr-design-to-planning-transition.md) <-> [`tillr-per-step-question-holds.md`](../reference/tillr-per-step-question-holds.md)). Holding on whole-document entries would deadlock the queue immediately.
+The 2026-12-01 measurement on `7d6e9401` confirms why this ruling is structurally necessary: `165` documents declare `549` whole-document `depends-on` entries, forming **`16` direct 2-node mutual cycles** (including [`tillr-seat-profiles.md`](./tillr-seat-profiles.md) <-> [`tillr-quota-profile-switching.md`](../reference/tillr-quota-profile-switching.md) and [`tillr-design-to-planning-transition.md`](../reference/tillr-design-to-planning-transition.md) <-> [`tillr-per-step-question-holds.md`](../reference/tillr-per-step-question-holds.md)). Holding on whole-document entries would deadlock the queue immediately.
 
 ### 4.2 Trunk-diff detection and what counts as a change worth a notice (`D-DDQ3`)
 

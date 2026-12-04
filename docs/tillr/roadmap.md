@@ -453,10 +453,10 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
 43. [Criterion repair](../design/criterion-repair.md): a criterion that was wrong when written is
     superseded with a reason, instead of closing its item.
 
-44. [A design with no open questions moves straight to planning](../design/tillr-design-to-planning-transition.md)
-    (built): all six slices are built on `HEAD`, including the late-comment handling ruled in
-    [`OQ-DT1`](../design/tillr-design-to-planning-transition.md#OQ-DT1) and the backlog cutover
-    ruled in [`OQ-DT2`](../design/tillr-design-to-planning-transition.md#OQ-DT2).
+44. [A design with no open questions moves straight to planning](../reference/tillr-design-to-planning-transition.md):
+    built on `main` across all six slices (`s1`–`s6`) and graduated to `CURRENT`, including
+    late-comment in-flight piece handling ([`OQ-DT1`](../reference/tillr-design-to-planning-transition.md#OQ-DT1))
+    and the existing-backlog cutover ([`OQ-DT2`](../reference/tillr-design-to-planning-transition.md#OQ-DT2)).
 
 45. [The queue mirrors the roadmap's outstanding designs](../design/tillr-queue-mirrors-designs.md)
     and [per-step question holds](../reference/tillr-per-step-question-holds.md) (built and

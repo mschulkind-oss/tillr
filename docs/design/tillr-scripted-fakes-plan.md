@@ -17,7 +17,7 @@ summary: "Stages nine ordered build tasks (sf1 to sf9) implementing tillr-script
 next: "sf1 through sf4 (47835c68, c7df7835, 9f691de9, ec0b6e17, baa90e1e) are built; dispatch remaining unblocked tasks sf5 through sf9 in After: order (all Waits on questions: none after OQ-SF1 and OQ-SF2 were pruned as Option A designer's decisions)."
 depends-on:
   - ./tillr-scripted-fakes.md
-  - ./tillr-design-to-planning-transition.md
+  - ../reference/tillr-design-to-planning-transition.md
   - ../tillr/decision-provenance-review.md#OQ-PR8
   - ./landing-principles.md
   - ../reference/gate.md
@@ -36,7 +36,7 @@ vantage:
 
 - **Start at:** [Tasks](#tasks) for the nine build slices (`sf1`–`sf9`) and [Reconciliation after the owner rules](#reconciliation-after-the-owner-rules) for how [`OQ-SF1`](./tillr-scripted-fakes.md#OQ-SF1) and [`OQ-SF2`](./tillr-scripted-fakes.md#OQ-SF2) Option A apply to `sf8` and `sf9`.
 - **Awaits your review:** pruned open-question decisions [`OQ-SF1`](./tillr-scripted-fakes.md#OQ-SF1) and [`OQ-SF2`](./tillr-scripted-fakes.md#OQ-SF2) (Option A) in the parent design; the owner may overturn either.
-- **Reads with:** [`tillr-scripted-fakes.md`](./tillr-scripted-fakes.md), [design-to-planning transition](./tillr-design-to-planning-transition.md), [landing principles](./landing-principles.md), and [the gate reference](../reference/gate.md).
+- **Reads with:** [`tillr-scripted-fakes.md`](./tillr-scripted-fakes.md), [design-to-planning transition](../reference/tillr-design-to-planning-transition.md), [landing principles](./landing-principles.md), and [the gate reference](../reference/gate.md).
 
 ---
 
