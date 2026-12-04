@@ -167,24 +167,29 @@ func TestSecondIdenticalConflictDiscardsCandidateResetsLaneAndRestartsWorkflowFr
 			// First conflict on stage 2 (build): records conflict (with markers), no repeat yet.
 			c1 := conflictTestFinishRun(t, f, l, pBuild.decision, trunk0, cand1Head)
 			landed := LandOutcome{Result: LandSquashConflict, ConflictPaths: []string{"CONFLICT (content): Merge conflict in base.txt"}}
-			// Run conflictFix with trunk moved, or simulate first conflict on unmoved trunk then repeat.
-			// Here trunk moved, so conflictFix stages a -cfix run on trunk1.
-			_, _, err := l.conflictFix(context.Background(), c1, landed, &LoopResult{}, &PassTiming{})
-			if err != nil && err != errRepairPending {
+			// A conflict is recorded and returned to its producer at the next pass, never run
+			// as a synchronous fix: the planner dispatches the producer again on trunk1.
+			if _, _, err := l.conflictFix(context.Background(), c1, landed, &LoopResult{}, &PassTiming{}); err != nil {
 				t.Fatalf("first conflictFix: %v", err)
 			}
+			if err := l.markExamined(context.Background(), pBuild.decision); err != nil {
+				t.Fatal(err)
+			}
+			pRet1 := mustPlan(t, l)[0]
+			if pRet1.decision.Action != ActionDispatch || pRet1.decision.Reason != ReasonReturned {
+				t.Fatalf("expected ReasonReturned after the first conflict, got %+v", pRet1.decision)
+			}
+			if ok, _, err := l.applyPlan(context.Background(), pRet1, trunk1, l.cfg.Now()); err != nil || !ok {
+				t.Fatalf("apply first return: %v %v", ok, err)
+			}
 
-			// Simulate the -cfix run failing with a conflict on the unmoved trunk1 (key has empty markers).
-			// We mark the -cfix run terminal and record its conflict on unmoved trunk1.
-			fixRunID := pBuild.decision.RunRequest.RunID + ConflictFixSuffix
-			fixDec := pBuild.decision
-			fixDec.RunRequest = l.cfg.Policy.Request(itemID, pBuild.decision.LaneID, fixRunID, "fixture")
+			// The returned run conflicts again on the unmoved trunk1 (key has empty markers).
 			fixCandHead := conflictTestCommit(t, wt, "base.txt", "candidate-fix\n", "candidate fix")
-			cFix := conflictTestFinishRun(t, f, l, fixDec, trunk1, fixCandHead)
+			cFix := conflictTestFinishRun(t, f, l, pRet1.decision, trunk1, fixCandHead)
 			if _, _, err := l.conflictFix(context.Background(), cFix, landed, &LoopResult{}, &PassTiming{}); err != nil {
 				t.Fatalf("second conflictFix (unmoved trunk): %v", err)
 			}
-			if err := l.markExamined(context.Background(), fixDec); err != nil {
+			if err := l.markExamined(context.Background(), pRet1.decision); err != nil {
 				t.Fatal(err)
 			}
 
@@ -271,7 +276,7 @@ func TestSecondIdenticalConflictDiscardsCandidateResetsLaneAndRestartsWorkflowFr
 			if d.Action != ActionDispatch || d.RunRequest == nil {
 				t.Fatalf("expected ActionDispatch for fresh restart, got %+v", d)
 			}
-			if strings.HasSuffix(d.RunRequest.RunID, ConflictFixSuffix) {
+			if strings.HasSuffix(d.RunRequest.RunID, "-cfix") {
 				t.Fatalf("restarted run must not be a -cfix run: %q", d.RunRequest.RunID)
 			}
 			if d.NodeIndex != 0 || d.Seat != "plan" {

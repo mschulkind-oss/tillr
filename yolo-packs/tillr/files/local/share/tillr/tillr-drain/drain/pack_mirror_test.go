@@ -656,9 +656,6 @@ func TestConcurrentSupportFileLandingsKeepSupportRevisionFresh(t *testing.T) {
 	if result.Landed != 1 || result.Rejected != 0 {
 		t.Fatalf("expected 1 landed and 0 rejected (conflicts=%d lands=%d), got %+v", landSteps.conflicts, landSteps.lands, result)
 	}
-	if result.ConflictFixes != 0 {
-		t.Fatalf("ConflictFixes = %d, want 0 (mirror-only conflict must not run a worker)", result.ConflictFixes)
-	}
 	if landSteps.conflicts != 1 || landSteps.lands != 1 {
 		t.Fatalf("conflicts=%d lands=%d, want 1 conflict (repaired mechanically) and 1 landing", landSteps.conflicts, landSteps.lands)
 	}
@@ -797,9 +794,6 @@ func TestConcurrentSupportFileLanesDoNotAbortInFlightGateOnSupportRevision(t *te
 	drainOwned(t, l, &result)
 	if result.Landed != 1 || result.Rejected != 0 {
 		t.Fatalf("expected 1 landed and 0 rejected, got %+v", result)
-	}
-	if result.ConflictFixes != 0 {
-		t.Fatalf("ConflictFixes = %d, want 0 (support-revision must not trigger worker conflict repair)", result.ConflictFixes)
 	}
 
 	var checkOut bytes.Buffer

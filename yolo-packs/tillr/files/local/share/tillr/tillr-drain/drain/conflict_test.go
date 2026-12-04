@@ -115,7 +115,7 @@ func (s *recordingStager) Stage(ctx context.Context, spec drain.StageSpec) error
 // other change.
 //
 // Negative control: delete the LandSquashConflict branch in Verify and this case sees one
-// run, no ConflictFixes and no landing — the same assertions fail.
+// run,  no landing — the same assertions fail.
 func TestASquashConflictStagesOneConflictFixRunWithTheMarkersInItsBrief(t *testing.T) {
 	f := newLoopFixture(t, stub(t, "adapter", conflictAdapter))
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
@@ -128,9 +128,6 @@ func TestASquashConflictStagesOneConflictFixRunWithTheMarkersInItsBrief(t *testi
 	result, err := loop.Run(context.Background())
 	if err != nil {
 		t.Fatalf("the loop failed: %v", err)
-	}
-	if result.ConflictFixes != 0 {
-		t.Fatalf("the loop ran %d synchronous conflict-fix run(s), want 0 (routed as returned resume node): %s", result.ConflictFixes, result.Detail)
 	}
 	if result.Landed != 1 {
 		t.Fatalf("the loop landed %d returned conflict run(s), want 1: %s", result.Landed, result.Detail)
@@ -177,9 +174,6 @@ func TestARepeatedSquashConflictGoesToItsMoverInsteadOfAnotherRun(t *testing.T) 
 	if err != nil {
 		t.Fatalf("the loop failed: %v (staged %d)", err, len(stage.specs))
 	}
-	if result.ConflictFixes != 0 {
-		t.Fatalf("the loop ran %d synchronous conflict-fix run(s), want 0 (routed as returned resume node): %s", result.ConflictFixes, result.Detail)
-	}
 	if result.Landed != 0 {
 		t.Fatalf("the loop landed %d, want none: %s", result.Landed, result.Detail)
 	}
@@ -203,7 +197,7 @@ func TestARepeatedSquashConflictGoesToItsMoverInsteadOfAnotherRun(t *testing.T) 
 		t.Fatalf("the returned run's brief does not carry the conflict: %+v", returned.Returned)
 	}
 	restarted := stage.specs[3]
-	if restarted.Conflict != nil || strings.HasSuffix(restarted.RunID, drain.ConflictFixSuffix) {
+	if restarted.Conflict != nil || strings.HasSuffix(restarted.RunID, "-cfix") {
 		t.Fatalf("the fresh restart was staged as a conflict-fix run instead of a fresh attempt: %+v", restarted)
 	}
 }

@@ -42,7 +42,7 @@ esac
 	stage := &failingRepairStager{passStager: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"base.txt"}}, signals: signals}
 	steps := f.steps(t, always(t, "gate", 0), land, always(t, "verdict", 0))
 	first, err := f.newLoopWith(t, 1, steps, stage, os.Stderr).Run(context.Background())
-	if err != nil || first.ConflictFixes != 0 || stage.calls < 1 || !strings.Contains(first.Detail, drain.ReasonStageFailed) {
+	if err != nil || stage.calls < 1 || !strings.Contains(first.Detail, drain.ReasonStageFailed) {
 		t.Fatalf("initial hold: %+v / %v calls=%d", first, err, stage.calls)
 	}
 	callsAfterHold := stage.calls
@@ -87,7 +87,7 @@ esac
 	before := readText(t, logPath)
 	writeFile(t, marker+".release", "finish")
 	restarted, restartErr := f.newLoopWith(t, 1, steps, stage, os.Stderr).Run(context.Background())
-	if restartErr != nil || restarted.Dispatched != 0 || restarted.Landed != 1 || restarted.ConflictFixes != 0 || stage.calls != callsAfterHold+1 {
+	if restartErr != nil || restarted.Dispatched != 0 || restarted.Landed != 1 || stage.calls != callsAfterHold+1 {
 		t.Fatalf("restarted a successfully staged repair: %+v / %v calls=%d (want %d)", restarted, restartErr, stage.calls, callsAfterHold+1)
 	}
 	after := readText(t, logPath)

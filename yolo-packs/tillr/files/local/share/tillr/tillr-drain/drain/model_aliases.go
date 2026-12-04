@@ -99,8 +99,6 @@ const (
 	ReasonFixerPackageBusy          = drainmodel.ReasonFixerPackageBusy
 	ReasonOverBudgetThrottle        = drainmodel.ReasonOverBudgetThrottle
 	ReasonUnrelatedFailureStop      = drainmodel.ReasonUnrelatedFailureStop
-	ReasonConflictFix               = drainmodel.ReasonConflictFix
-	ReasonConflictExhausted         = drainmodel.ReasonConflictExhausted
 	ReasonItemUnstagleable          = drainmodel.ReasonItemUnstagleable
 	ReasonStagingFailed             = drainmodel.ReasonStagingFailed
 	ReasonLandRecordMissing         = drainmodel.ReasonLandRecordMissing
@@ -138,7 +136,6 @@ const (
 	PassDDL                         = drainmodel.PassDDL
 	GateBudgetItemPrefix            = drainmodel.GateBudgetItemPrefix
 	SessionIDFile                   = drainmodel.SessionIDFile
-	ConflictFixSuffix               = drainmodel.ConflictFixSuffix
 	maxRunItemSlugLen               = drainmodel.MaxRunItemSlugLen
 	maxRunIDBaseLen                 = drainmodel.MaxRunIDBaseLen
 	maxRefComponent                 = drainmodel.MaxRefComponent
@@ -198,8 +195,6 @@ func runItemSlug(itemID string) string { return drainmodel.RunItemSlug(itemID) }
 func boundRunIDBase(base string) string { return drainmodel.BoundRunIDBase(base) }
 
 func judgeRunID(runID string) string { return drainmodel.JudgeRunID(runID) }
-
-func conflictFixRunID(runID string) string { return drainmodel.ConflictFixRunID(runID) }
 
 func attemptRunID(itemID string, attempt int) string {
 	return drainmodel.AttemptRunID(itemID, attempt)
@@ -327,8 +322,6 @@ func IsReleaseStabilizationItem(itemID string) bool {
 }
 
 func IsRemoteSyncItem(itemID string) bool { return drainmodel.IsRemoteSyncItem(itemID) }
-
-func isConflictFixRun(runID string) bool { return drainmodel.IsConflictFixRun(runID) }
 
 func isExpressLane(id string) bool { return drainmodel.IsExpressLane(id) }
 

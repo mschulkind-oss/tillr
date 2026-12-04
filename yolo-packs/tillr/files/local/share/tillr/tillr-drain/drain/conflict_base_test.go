@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -62,72 +61,6 @@ func conflictBaseFixture(t *testing.T, conflicting bool) (*Loop, Candidate, stri
 	stager := &captureStager{}
 	l.cfg.Stage = stager
 	return l, c, base, stager
-}
-
-func conflictFixStaged(t *testing.T, l *Loop, c Candidate, stager *captureStager) StageSpec {
-	t.Helper()
-	paths := []string{"CONFLICT (content): Merge conflict in shared.txt"}
-	_, _, _ = l.conflictFix(context.Background(), c, LandOutcome{ConflictPaths: paths}, &LoopResult{}, &PassTiming{})
-	if len(stager.specs) != 1 {
-		t.Fatalf("conflict-fix staged %d runs", len(stager.specs))
-	}
-	return stager.specs[0]
-}
-
-// A conflict-fix run is judged, fenced and landed against the trunk it was made on: the
-// base it is staged from is the trunk tip, never the base the worker started from. Where
-// the worker's change cannot replay on the tip, the lane is restaged on the tip instead of
-// resuming a branch whose base would make every later commit conflict again.
-func TestConflictFixRunIsBasedOnTheTrunkTheConflictWasReadOn(t *testing.T) {
-	l, c, oldBase, stager := conflictBaseFixture(t, true)
-	tip := runGit(t, l.cfg.Root, "rev-parse", TrunkRef)
-	spec := conflictFixStaged(t, l, c, stager)
-	if spec.BaseSHA != tip || spec.BaseSHA == oldBase || !spec.Continue {
-		t.Fatalf("staged base=%s continue=%v, want warm resume on %s (old base %s)", spec.BaseSHA, spec.Continue, tip, oldBase)
-	}
-	target := c.Worktree
-	if head := runGit(t, target, "rev-parse", "HEAD"); head != tip {
-		t.Fatalf("lane is at %s, want the trunk tip %s", head, tip)
-	}
-	// The worker (a fresh session on the tip) resolves the line and commits.
-	writeForkFile(t, filepath.Join(target, "shared.txt"), "the worker's line, reconciled\n")
-	runGit(t, target, "add", "shared.txt")
-	runGit(t, target, "commit", "-qm", "resolve")
-	head := runGit(t, target, "rev-parse", "HEAD")
-	// The fence check diffs the recorded base to HEAD: only the item's own path.
-	if names := runGit(t, target, "diff", "--name-only", spec.BaseSHA, head); names != "shared.txt" {
-		t.Fatalf("fence view of the fix: %q", names)
-	}
-	// The lander's merge uses the recorded base: it is clean now.
-	if out := mergeTreeOut(l.cfg.Root, spec.BaseSHA, tip, head); strings.Contains(out, "CONFLICT") {
-		t.Fatalf("the fix still conflicts: %s", out)
-	}
-	// Against the old base the same commit conflicts: the failure this guards.
-	if out := mergeTreeOut(l.cfg.Root, oldBase, tip, head); !strings.Contains(out, "CONFLICT") {
-		t.Fatalf("the old base no longer reproduces the conflict: %s", out)
-	}
-}
-
-// When the mechanical rebase pass bound is exhausted and the worker's commits replay
-// cleanly, the session is kept on the tip with the base advanced to match.
-func TestConflictFixResumesTheSessionOnTheTrunkTip(t *testing.T) {
-	l, c, _, stager := conflictBaseFixture(t, false)
-	c.MechanicalRebaseCount = 2
-	tip := runGit(t, l.cfg.Root, "rev-parse", TrunkRef)
-	spec := conflictFixStaged(t, l, c, stager)
-	if spec.BaseSHA != tip || !spec.Continue || spec.SessionID == "" {
-		t.Fatalf("staged base=%s continue=%v session=%q, want the session resumed on %s", spec.BaseSHA, spec.Continue, spec.SessionID, tip)
-	}
-	if parent := runGit(t, c.Worktree, "rev-parse", "HEAD^"); parent != tip {
-		t.Fatalf("worker commit is on %s, want %s", parent, tip)
-	}
-	if names := runGit(t, c.Worktree, "diff", "--name-only", spec.BaseSHA, "HEAD"); names != "shared.txt" {
-		t.Fatalf("fence view of the fix: %q", names)
-	}
-	raw, err := os.ReadFile(filepath.Join(l.laneDirPath(c.LaneID), BaseSHAFile))
-	if err != nil || strings.TrimSpace(string(raw)) != tip {
-		t.Fatalf("recorded base %q (%v), want %s", raw, err, tip)
-	}
 }
 
 // mergeTreeOut is the lander's merge, whose conflict exit status is part of the answer.

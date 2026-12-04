@@ -65,7 +65,7 @@ esac
 // recorded for this item is not the worker's edit: the fix lands.
 func TestAConflictFixCarryingTheLoopsRetirementIsNotTheWorkersEdit(t *testing.T) {
 	result, stage, f := retiredConflictFixture(t, `  git show "refs/tillr/runs/$orig:docs/work.md" > docs/work.md`)
-	if result.Landed != 1 || result.ConflictFixes != 0 || result.Rejected != 0 {
+	if result.Landed != 1 || result.Rejected != 0 {
 		t.Fatalf("the fix that carried the loop's retirement was refused: %+v", result)
 	}
 	if len(stage.specs) != 2 || stage.specs[1].Returned == nil || stage.specs[1].Returned.Cause != drain.RefusalConflict {

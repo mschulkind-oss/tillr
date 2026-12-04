@@ -390,8 +390,6 @@ type LoopResult struct {
 	// advanced the watermark, a red one filed the fixer for the tip and advanced nothing.
 	RollingGreen int `json:"rolling_green,omitempty"`
 	RollingRed   int `json:"rolling_red,omitempty"`
-	// ConflictFixes is the number of squash conflicts that staged a conflict-fix run.
-	ConflictFixes int `json:"conflict_fixes,omitempty"`
 	// Rejected is the number of candidates the loop refused. Refusals record a
 	// `drain.refusal` event, never an item verdict.
 	Rejected int `json:"rejected"`
@@ -485,11 +483,10 @@ type Loop struct {
 	stopInheritedReaper         func()
 	restartMechanical           sync.RWMutex
 	restartGateMu               sync.Mutex
-	restartPendingWait          chan struct{}                  // non-nil while a restart not deferred by post-landing actions is pending; closed when answered or action-deferred
-	restartAnswerGen            uint64                         // incremented whenever restartPendingWait is cleared
-	restartHoldWaiting          bool                           // true while a pending restart is waiting for an active trunk proof or existing restartMechanical holds to drain
-	conflictRestartWaits        map[string]conflictRestartWait // run_id -> conflict held by pending restart; guarded by restartGateMu
-	restartSettlements          atomic.Int32                   // admitted gate/landing holds currently blocking exec
+	restartPendingWait          chan struct{} // non-nil while a restart not deferred by post-landing actions is pending; closed when answered or action-deferred
+	restartAnswerGen            uint64        // incremented whenever restartPendingWait is cleared
+	restartHoldWaiting          bool          // true while a pending restart is waiting for an active trunk proof or existing restartMechanical holds to drain
+	restartSettlements          atomic.Int32  // admitted gate/landing holds currently blocking exec
 	heavyMu                     sync.Mutex
 	activeGatesMu               sync.Mutex
 	activeGates                 map[*activeGate]struct{}
@@ -1982,11 +1979,6 @@ func (l *Loop) planNothing(ctx context.Context, holds []Decision, leases []LaneL
 	l.idleWait.nextExpiry = earliestNotDueExpiry(holds, at)
 	l.reportf("loop: %s; waiting for a lease expiry or new store fact before re-planning%s\n", held, l.profileStatusSuffix())
 	return l.waitForTrigger(ctx, leases, at, result)
-}
-
-type conflictRestartWait struct {
-	headSHA  string
-	trunkSHA string
 }
 
 func (l *Loop) reportRestartWaiting(gateWaiting, conflictWaiting []Decision, result *LoopResult) {

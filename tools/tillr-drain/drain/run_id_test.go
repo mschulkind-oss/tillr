@@ -104,14 +104,6 @@ func TestLongStemsJudgeAndConflictFixSuffixesStayBoundedUnder120Characters(t *te
 		t.Fatalf("restarted judge id = %q (%d chars), want -judge-restart suffix and < 120 chars", jrID, len(jrID))
 	}
 
-	cfID := id
-	for i := 0; i < 20; i++ {
-		cfID = conflictFixRunID(cfID)
-		if !strings.HasSuffix(cfID, ConflictFixSuffix) || len(cfID) >= 120 {
-			t.Fatalf("conflictFixRunID iter %d = %q (%d chars)", i, cfID, len(cfID))
-		}
-	}
-
 	// Legacy pre-fix id with 24 repeated -failover and 3 -restart words collapses below 120 chars.
 	legacy := "run-item-request-add5da8454-a3-n1" + strings.Repeat("-failover", 24) + strings.Repeat("-restart", 3)
 	collapsed := markRunID(legacy, "restart")

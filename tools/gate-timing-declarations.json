@@ -176,24 +176,17 @@
       "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
     },
     {
-      "file": "tools/tillr-drain/drain/examine_coordinator_test.go",
-      "snippet": "time.Sleep(5 * time.Millisecond)",
+      "file": "tools/tillr-drain/drain/conflict_recovery_restart_test.go",
+      "snippet": "time.Sleep(10 * time.Millisecond)",
       "kind": "backlog",
-      "reason": "pre-existing sleep in TestExamineCoordinatorClaimsOnRunExitedWithoutQueuePass touched only to migrate .completions",
+      "reason": "pre-existing poll sleep in TestInterruptedRecoveredRepairSettlesExistingCommitWithoutColdRestart touched only to drop the conflict-fix counter assertion",
       "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
     },
     {
-      "file": "tools/tillr-drain/drain/examine_coordinator_test.go",
-      "snippet": "time.Sleep(50 * time.Millisecond)",
+      "file": "tools/tillr-drain/drain/gate_conflict_test.go",
+      "snippet": "time.Sleep(20 * time.Millisecond)",
       "kind": "backlog",
-      "reason": "pre-existing sleep in TestExamineCoordinatorClaimsOnRunExitedWithoutQueuePass touched only to migrate .completions",
-      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
-    },
-    {
-      "file": "tools/tillr-drain/drain/examine_coordinator_test.go",
-      "snippet": "time.Sleep(30 * time.Millisecond)",
-      "kind": "backlog",
-      "reason": "pre-existing sleep in TestExamineCoordinatorFallbackPollWithNotificationsOff touched only to migrate .completions",
+      "reason": "pre-existing poll sleep in TestDetachedGateStopsWhenTrunkLandingConflicts touched only to assert the conflict returns to its producer",
       "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
     },
     {

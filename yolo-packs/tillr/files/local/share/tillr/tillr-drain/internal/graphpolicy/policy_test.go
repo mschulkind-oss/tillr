@@ -56,6 +56,7 @@ func TestEvaluateRuleTable(t *testing.T) {
 		{"row8 owner release lands", graphOf(ended("g", gs.KindGateRun, gs.Ending{Cause: "pass"})), Facts{RedChecks: map[string]string{"go-test": "mechanic"}, OwnerRelease: "go-test"}, "land-after-g", gs.KindLandAttempt, "row-8", ""},
 		{"row9 gate refused -> resume", graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "submitted"}), ended("g", gs.KindGateRun, gs.Ending{Cause: "refused", Evidence: "out"})), Facts{}, "resume-of-g", gs.KindResume, "row-9", ""},
 		{"row11 land conflict -> resume", graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "submitted"}), ended("l", gs.KindLandAttempt, gs.Ending{Cause: "conflict", Evidence: "a.go"})), Facts{}, "resume-of-l", gs.KindResume, "row-11", ""},
+		{"row11 take-in conflict -> resume", graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "submitted"}), ended("t", gs.KindTakeIn, gs.Ending{Cause: "conflict", Evidence: "a.go"})), Facts{}, "resume-of-t", gs.KindResume, "row-11", ""},
 		{"row12 design objection -> design answer", graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "objection", NextActor: "design", Evidence: "d.md#x"})), Facts{}, "design-of-w", gs.KindDesignAnswer, "row-12", ""},
 		{"row13 owner objection -> cut", graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "objection", NextActor: "owner", Evidence: "d.md#OQ-1"})), Facts{}, "cut-of-w", gs.KindCut, "row-13", ""},
 		{"row14 item objection waits", graphOf(ended("w", gs.KindWork, gs.Ending{Cause: "objection", NextActor: "item-b", Evidence: "e"})), Facts{}, "", "", "row-14", WaitItem},

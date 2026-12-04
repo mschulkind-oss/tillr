@@ -259,7 +259,13 @@ func joinKeys(m map[string]bool) string {
 // answered: a node answers an ending when it records that node as a premise, or a
 // successor is wired after it (the template already says what comes next).
 func answered(g graphstore.Graph, id graphstore.NodeID) bool {
+	// A take-in that ended conflict is answered only by the resume row 11 adds: the node
+	// wired after it was waiting for the take-in, which says nothing about the conflict.
+	conflicted := g.Nodes[id].Kind == graphstore.KindTakeIn && g.Nodes[id].Ending != nil && g.Nodes[id].Ending.Cause == "conflict"
 	for _, e := range g.Edges {
+		if conflicted && e.Type == graphstore.EdgeAfter {
+			continue
+		}
 		if e.From == id && (e.Type == graphstore.EdgeAfter || e.Type == graphstore.EdgeResumes || e.Type == graphstore.EdgeForks) {
 			return true
 		}
@@ -403,6 +409,16 @@ func route(g graphstore.Graph, n graphstore.Node, f Facts) (add []graphstore.Nod
 		return nil, nil, nil, "", ""
 	case cause == "conflict" && (n.Kind == graphstore.KindTakeIn || n.Kind == graphstore.KindLandAttempt): // row 11
 		add, edges = resume(g, n, "row-11", n.Ending.Evidence)
+		if n.Kind == graphstore.KindTakeIn {
+			// The node the take-in preceded still waits: it follows the producer's
+			// resolution of the conflict, not the take-in that failed.
+			rid := graphstore.NodeID("resume-of-" + string(n.ID))
+			for _, e := range g.Edges {
+				if e.From == n.ID && e.Type == graphstore.EdgeAfter {
+					edges = append(edges, graphstore.Edge{Type: graphstore.EdgeAfter, From: rid, To: e.To})
+				}
+			}
+		}
 		return add, edges, nil, "row-11", ""
 	case cause == "backend-closed": // row 16
 		backend := f.NextBackend[n.Seat]

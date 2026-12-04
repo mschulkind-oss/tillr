@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -136,19 +135,30 @@ func TestConflictingCandidateGoesToConflictRepairBeforeGateStarts(t *testing.T) 
 	if got := worktreeCount(t, l.cfg.Root); got != worktreesBefore {
 		t.Fatalf("worktree count changed from %d to %d", worktreesBefore, got)
 	}
-	if len(stager.specs) != 1 {
-		t.Fatalf("staged %d conflict-fix specs, want 1", len(stager.specs))
+	if len(stager.specs) != 0 {
+		t.Fatalf("staged %d specs, want 0: a conflict returns to its producer at the next pass", len(stager.specs))
 	}
-	spec := stager.specs[0]
-	if spec.Conflict == nil {
-		t.Fatal("conflict-fix spec missing Conflict brief")
+	if !conflictReturnRecorded(t, l, c.ItemID) {
+		t.Fatalf("no conflict return recorded for %s", c.ItemID)
 	}
-	if !slices.Equal(spec.Conflict.Paths, []string{"shared.txt"}) {
-		t.Fatalf("conflict paths = %v, want [shared.txt]", spec.Conflict.Paths)
+}
+
+// conflictReturnRecorded reports whether a conflict refusal is recorded for the item,
+// the evidence the planner returns it to its producer on.
+func conflictReturnRecorded(t *testing.T, l *Loop, itemID string) bool {
+	t.Helper()
+	st := openFixture(t, l.cfg.Store)
+	defer st.Close()
+	var got bool
+	if err := st.ReadTx(context.Background(), func(r *store.Reader) error {
+		var n int
+		err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = ? AND json_extract(payload, '$.step') = ? AND json_extract(payload, '$.item_id') = ?`, RefusalKind, RefusalConflict, itemID).Scan(&n)
+		got = n > 0
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(spec.Conflict.Markers, "<<<<<<<") {
-		t.Fatalf("conflict markers missing merge markers:\n%s", spec.Conflict.Markers)
-	}
+	return got
 }
 
 // TestRunningGateStopsImmediatelyWhenTrunkLandingConflicts verifies that when a
@@ -324,12 +334,13 @@ func TestRunningGateStopsImmediatelyWhenTrunkLandingConflicts(t *testing.T) {
 		t.Fatalf("loser unexpected outcome: %+v", lo)
 	}
 
-	specs := stager.snapshot()
-	if len(specs) != 1 || specs[0].ItemID != "item-loser" || specs[0].Conflict == nil {
-		t.Fatalf("expected one conflict-fix spec for item-loser, got %+v", specs)
+	for _, spec := range stager.snapshot() {
+		if spec.Conflict != nil {
+			t.Fatalf("a conflict-fix spec was staged for %s; the conflict returns to its producer", spec.ItemID)
+		}
 	}
-	if !slices.Equal(specs[0].Conflict.Paths, []string{"shared.txt"}) {
-		t.Fatalf("conflict paths = %v, want [shared.txt]", specs[0].Conflict.Paths)
+	if !conflictReturnRecorded(t, l, "item-loser") {
+		t.Fatal("no conflict return recorded for item-loser")
 	}
 }
 
@@ -396,11 +407,8 @@ func TestDetachedGateStopsWhenTrunkLandingConflicts(t *testing.T) {
 	case <-time.After(hangGuard):
 		t.Fatal("detached gate did not stop promptly on conflicting trunk move")
 	}
-	if len(stager.specs) != 1 || stager.specs[0].Conflict == nil {
-		t.Fatalf("expected one conflict-fix spec, got %+v", stager.specs)
-	}
-	if !slices.Equal(stager.specs[0].Conflict.Paths, []string{"shared.txt"}) {
-		t.Fatalf("conflict paths = %v, want [shared.txt]", stager.specs[0].Conflict.Paths)
+	if len(stager.specs) != 0 {
+		t.Fatalf("staged %d specs, want 0: a conflict returns to its producer", len(stager.specs))
 	}
 }
 

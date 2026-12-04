@@ -98,9 +98,9 @@ func TestConflictDesignSettlesAfterAnsweredWorkerAndLandingRepair(t *testing.T) 
 		t.Fatalf("repair attempt = %d, err=%v", ordinal, err)
 	}
 	req := *worker.RunRequest
-	req.RunID = conflictFixRunID(req.RunID)
+	req.RunID = req.RunID + "-repair"
 	repair := Decision{ItemID: id, LaneID: worker.LaneID, From: "candidate", To: "running", Action: ActionDispatch,
-		Reason: ReasonConflictFix, Seat: worker.Seat, Attempt: ordinal, RunRequest: &req}
+		Reason: ReasonReturned, Seat: worker.Seat, Attempt: ordinal, RunRequest: &req}
 	identifyDecision(&repair)
 	if err := l.handoffRepair(ctx, Candidate{ItemID: id, RunID: worker.RunRequest.RunID}, repair, base); err != nil {
 		t.Fatal(err)

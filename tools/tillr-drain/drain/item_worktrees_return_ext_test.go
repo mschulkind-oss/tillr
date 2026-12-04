@@ -160,7 +160,7 @@ esac
 	if err != nil {
 		t.Fatalf("the loop failed: %v\nreport:\n%s", err, report.String())
 	}
-	if result.Landed != 1 || result.ConflictFixes != 0 || result.Rejected != 0 {
+	if result.Landed != 1 || result.Rejected != 0 {
 		t.Fatalf("conflict return under ItemWorktrees failed: %+v\nspecs: %+v\nreport:\n%s", result, stage.specs, report.String())
 	}
 	if len(stage.specs) != 2 || stage.specs[1].Returned == nil || stage.specs[1].Returned.Cause != drain.RefusalConflict {

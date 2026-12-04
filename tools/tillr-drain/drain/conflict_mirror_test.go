@@ -125,9 +125,6 @@ exit 0
 	if err != nil {
 		t.Fatalf("loop.Run failed: %v", err)
 	}
-	if result.ConflictFixes != 0 {
-		t.Fatalf("ConflictFixes = %d, want 0 (routed as returned resume node): %s", result.ConflictFixes, result.Detail)
-	}
 	if result.Landed != 1 {
 		t.Fatalf("Landed = %d, want 1: %s", result.Landed, result.Detail)
 	}
@@ -241,9 +238,6 @@ exit 0
 	result, err := loop.Run(context.Background())
 	if err != nil {
 		t.Fatalf("loop.Run failed: %v", err)
-	}
-	if result.ConflictFixes != 0 {
-		t.Fatalf("ConflictFixes = %d, want 0 (mirror-only conflict must not run a worker): %s", result.ConflictFixes, result.Detail)
 	}
 	if result.Dispatched != 1 || len(stage.specs) != 1 {
 		t.Fatalf("Dispatched = %d, staged = %d, want 1 (no repair worker run): %s", result.Dispatched, len(stage.specs), result.Detail)

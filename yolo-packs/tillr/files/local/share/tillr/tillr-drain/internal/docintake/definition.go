@@ -46,8 +46,6 @@ var LandingHolds = map[string]string{
 	drainmodel.ReasonTrunkBroken:         "",
 	drainmodel.ReasonFixerPackageBusy:    "",
 	drainmodel.ReasonObstacleTrunk:       "",
-	drainmodel.ReasonConflictFix:         "",
-	drainmodel.ReasonConflictExhausted:   "",
 	drainmodel.ReasonConflictDesign:      "",
 	drainmodel.ReasonConflictOwner:       "",
 	drainmodel.ReasonConflictWhale:       "",

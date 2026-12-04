@@ -85,7 +85,7 @@ func TestWaitCycleOrderKeepsStoredOrder(t *testing.T) {
 }
 
 func TestConflictReturnRanksAheadOfOrdinaryBehindExpressAndBlockers(t *testing.T) {
-	f, l := passFixture(t, "item-a", "item-b", "item-c", "item-d", "item-e", "item-f")
+	f, l := passFixture(t, "item-a", "item-b", "item-c", "item-d", "item-e")
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		// item-b is express.
 		if _, err := tx.Exec(`UPDATE items SET express=1 WHERE item_id='item-b'`); err != nil {
@@ -100,10 +100,6 @@ func TestConflictReturnRanksAheadOfOrdinaryBehindExpressAndBlockers(t *testing.T
 			return err
 		}
 		if err := appendEffect(tx, RefusalKind, "run-item-d-a1", refusalPayload{Step: RefusalConflict, ItemID: "item-d"}, l.cfg.Now()); err != nil {
-			return err
-		}
-		// item-f has an interrupted -cfix continuation.
-		if _, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, backend, route, state, started_at, finished_at) VALUES ('run-item-f-a1-cfix', 'item-f', 'lane-2', 'fixture', 'fixture', ?, '2026-12-01T00:00:00Z', '')`, run.StateInterrupted); err != nil {
 			return err
 		}
 		return nil
@@ -132,9 +128,9 @@ func TestConflictReturnRanksAheadOfOrdinaryBehindExpressAndBlockers(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Express (item-b) and active blocker (item-e) stay ahead of conflict-returning items (item-d, item-f),
-	// which rank ahead of unstarted ordinary items (item-a, item-c).
-	want := []string{"item-b", "item-e", "item-d", "item-f", "item-a", "item-c"}
+	// Express (item-b) and active blocker (item-e) stay ahead of the conflict-returning item (item-d),
+	// which ranks ahead of unstarted ordinary items (item-a, item-c).
+	want := []string{"item-b", "item-e", "item-d", "item-a", "item-c"}
 	if len(got) != len(want) {
 		t.Fatalf("order = %v, want %v", got, want)
 	}

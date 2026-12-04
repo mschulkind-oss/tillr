@@ -4396,7 +4396,7 @@ func (l *Loop) judgeWaitsForConflictRepair(d Decision, work *pendingWork, mainSH
 	if work.ConflictTrunkSHA == mainSHA && (work.ConflictHeadSHA == "" || work.Candidate.HeadSHA == "" || work.ConflictHeadSHA == work.Candidate.HeadSHA) {
 		return true
 	}
-	return l.hasConflictRestartWait(work.Candidate.RunID, work.Candidate.HeadSHA, mainSHA)
+	return false
 }
 
 // applyReadyPlan is shared by the queue pass and an item-local completion handoff.
@@ -4769,7 +4769,6 @@ func mergeExamination(dst, src *LoopResult) {
 	dst.Dispatched += src.Dispatched
 	dst.Landed += src.Landed
 	dst.TrunkAcquitted += src.TrunkAcquitted
-	dst.ConflictFixes += src.ConflictFixes
 	dst.Rejected += src.Rejected
 	dst.Candidates += src.Candidates
 	dst.InfraFailures += src.InfraFailures

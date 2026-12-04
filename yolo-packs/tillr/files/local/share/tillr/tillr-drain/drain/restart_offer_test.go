@@ -197,7 +197,7 @@ func TestReturnedAttemptEndingOnAnUnjudgedRepairCommitIsGated(t *testing.T) {
 			runGit(t, wt, "add", ".")
 			runGit(t, wt, "commit", "-qm", "conflict repair")
 			head := runGit(t, wt, "rev-parse", "HEAD")
-			repair := "run-item-a-a1" + ConflictFixSuffix
+			repair := "run-item-a-a1-repair"
 			if judged {
 				tree := runGit(t, wt, "rev-parse", head+"^{tree}")
 				if err := appendJudgment(ctx, f.storePath, GateVerdictKind, "run", repair,

@@ -1587,13 +1587,6 @@ func (l *Loop) reapDeadAndExpired(ctx context.Context, at time.Time, generation 
 				return reapedAny, err
 			}
 		}
-		if d.Reason == ReasonConflictFix && work.ParentRunID != "" {
-			if restored, err := l.restoreConflictCandidate(ctx, work); err != nil {
-				return reapedAny, err
-			} else if restored {
-				continue
-			}
-		}
 		if err := l.markExamined(ctx, d); err != nil {
 			return reapedAny, err
 		}

@@ -45,7 +45,6 @@ type Statement struct {
 var stages = map[string]string{
 	drainmodel.ReasonBoundaryScopeEscape: "fence",
 	drainmodel.ReasonCandidateNoOp:       "no-op",
-	drainmodel.ReasonConflictExhausted:   "land",
 	drainmodel.ReasonGateFailed:          "gate",
 	drainmodel.ReasonRunUnjudged:         "run",
 	drainmodel.ReasonRunLinkMissing:      "run-link",

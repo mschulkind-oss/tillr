@@ -124,25 +124,6 @@ func TestConflictWithoutRunSnapshotDoesNotBorrowLaneSession(t *testing.T) {
 	})
 }
 
-func TestConflictMovedCandidateCannotResumeAnotherLane(t *testing.T) {
-	t.Parallel()
-	dir := scratchUnderDurable(t)
-	adapter := filepath.Join(dir, "adapter")
-	writeForkFile(t, adapter, "#!/bin/sh\n")
-	writeForkFile(t, filepath.Join(dir, "pause-kind"), run.PauseAtGap+"\n")
-	id := "11111111-1111-4111-8111-111111111111"
-	writeForkFile(t, filepath.Join(dir, SessionIDFile), id+"\n")
-	worker := &WorkerSession{SessionID: id, LaneID: "lane-1", LaneDir: dir, Backend: "fixture"}
-	req := &run.Request{Backend: "fixture", Command: []string{adapter}}
-	worker.Route = req.Route()
-	if got := workerSessionReason(worker, req); got != "resumed-worker" {
-		t.Fatalf("fixture is not resumable: %s", got)
-	}
-	if got := conflictWorkerReason(worker, req, "lane-2"); got != "lane-unavailable" {
-		t.Fatalf("moved candidate: %s", got)
-	}
-}
-
 // A landing's snapshot is taken before the lane is released, not from whichever
 // item happens to use that lane when the rolling suite finds the regression.
 func revertedSessionFixture(t *testing.T) (refusalLoopFixture, *Loop, string, string) {

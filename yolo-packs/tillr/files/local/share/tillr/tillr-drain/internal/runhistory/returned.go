@@ -53,7 +53,7 @@ var ReturnedReasons = map[string]string{
 	drainmodel.ReasonBoundaryScopeEscape: RefusalFence,
 	drainmodel.ReasonLandRefused:         RefusalLand,
 	drainmodel.RefusalDeliveryOrder:      drainmodel.RefusalDeliveryOrder,
-	drainmodel.ReasonConflictExhausted:   RefusalConflict,
+	RefusalConflict:                      RefusalConflict,
 	ReasonLandingReverted:                RefusalReverted,
 	ReasonLiveRunFailed:                  RefusalLiveRun,
 	RefusalDesignZeroOQStageMismatch:     RefusalDesignZeroOQStageMismatch,

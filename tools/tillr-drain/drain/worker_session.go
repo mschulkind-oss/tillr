@@ -196,20 +196,6 @@ func (l *Loop) gateBuildSession(ctx context.Context, c Candidate) (*WorkerSessio
 		writerID = judgeWriterRun(c)
 	}
 	if s != nil {
-		if s.Workflow == nil && isConflictFixRun(writerID) {
-			orig, found, err := l.startedDecision(ctx, conflictFixOriginal(writerID))
-			if err != nil {
-				return nil, err
-			}
-			if found && orig.Workflow != nil {
-				if gw, gnode := buildStageForGateReturn(orig.Workflow, orig.NodeIndex); gw != nil {
-					s.Workflow, s.NodeIndex = gw, gnode
-					if orig.Attempt > 0 {
-						s.Attempt = orig.Attempt
-					}
-				}
-			}
-		}
 		return s, nil
 	}
 	head := c.WorkerHeadSHA
@@ -248,22 +234,6 @@ func (l *Loop) gateBuildSession(ctx context.Context, c Candidate) (*WorkerSessio
 	wf := decision.Workflow
 	nodeIndex := decision.NodeIndex
 	attempt := decision.Attempt
-	if wf == nil && isConflictFixRun(writerID) {
-		orig, origFound, err := l.startedDecision(ctx, conflictFixOriginal(writerID))
-		if err != nil {
-			return nil, err
-		}
-		if origFound {
-			if orig.BlockConflict != nil || orig.DeskDocument != "" {
-				return nil, nil
-			}
-			wf = orig.Workflow
-			nodeIndex = orig.NodeIndex
-			if orig.Attempt > 0 {
-				attempt = orig.Attempt
-			}
-		}
-	}
 	session := &WorkerSession{
 		RunID:       c.RunID,
 		LaneDir:     l.laneDirPath(c.LaneID),

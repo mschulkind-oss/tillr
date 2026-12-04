@@ -643,7 +643,7 @@ func TestReturnedRequestStartsFromDesignAnswerLandedByConflictFix(t *testing.T) 
 			for i := 0; i < 10 && steps.plans < 2; i++ {
 				graphPass(t, l, result)
 			}
-			if steps.plans != 2 || steps.designs != 1 || result.ConflictFixes != 0 {
+			if steps.plans != 2 || steps.designs != 1 {
 				t.Fatalf("want definition obstacle, branch design answer, and returned plan: order=%v result=%+v", steps.order, result)
 			}
 			c, ok := conflictOf(t, f, steps.reqID)

@@ -235,7 +235,6 @@ var Rules = map[string]Rule{
 	"obstacle-seat":                  {"needs you", "queue", "change seat or split the request, then retry the run"},
 	"obstacle-definition":            {"needs you", "queue", "refile or close the item, or retry the run"},
 	"conflict-repair-staging-failed": {"needs you", "land", "correct the reported staging cause; the next pass retries the retained candidate"},
-	"conflict-fix":                   {"ready", "land", "the next pass"},
 	"item-unstagleable":              {"needs a cause", "queue", "correct the item's staging fault the detail names; the next pass stages it"},
 	"staging-failed":                 {"needs you", "lane", "correct the reported staging cause on the named lane; then tillr drain retry or clear the lane condition"},
 	// A terminal item leaves this view, so the rule names the settlement for history reads.
@@ -248,8 +247,9 @@ var Rules = map[string]Rule{
 	"inputs-changed":        {"ready", "queue", "the next pass"},
 	"readmission-exhausted": {"needs you", "lane", "automatic re-admission failed; run `tillr drain retry` after diagnosis"},
 	"retry-stale":           {"needs you", "lane", "the owner"},
-	// The same ruling removed the one conflict-fix run: a conflict goes back to its worker
-	// on the latest trunk, so an item parked under this reason is returned at the next pass.
+	// A conflict now returns to its producer through policy row 11, so an item parked under
+	// this reason is history and is returned at the next pass.
+	"conflict-fix":               {"ready", "land", "the next pass"},
 	"conflict-exhausted":         {"ready", "queue", "the next pass"},
 	"pi-extensions-build-failed": {"waits on work", "roll", "the next extension or patch-branch landing, or tillr-run pi-build-agent-dir"},
 	"held behind release cutoff": {"parked", "queue", "the owner; clear or advance the release cutoff with tillr-drain release-mode --clear-cutoff"},

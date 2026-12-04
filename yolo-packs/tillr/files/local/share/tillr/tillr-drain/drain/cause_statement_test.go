@@ -30,7 +30,6 @@ func TestCauseStatementOnEverySixPostRunHolds(t *testing.T) {
 	}{
 		{ReasonBoundaryScopeEscape, "fence", refusalPayload{Detail: "boundary-scope-escape: docs/x.md is outside the fence"}, "docs/x.md is outside the fence"},
 		{ReasonCandidateNoOp, "no-op", refusalPayload{Detail: "the run committed nothing"}, "committed nothing"},
-		{ReasonConflictExhausted, "land", refusalPayload{ConflictPaths: []string{"a.go"}}, "conflicts: a.go"},
 		{ReasonGateFailed, "gate", refusalPayload{Checks: []EndingCheck{{CheckID: "go-test-x"}}}, "failing checks: go-test-x"},
 		{ReasonRunUnjudged, "run", refusalPayload{}, "run ended without a judged candidate: exited, normal-exit"},
 		{ReasonRunLinkMissing + ": latest run run-x has no run row", "run-link", refusalPayload{}, "latest run <run> has no run row"},

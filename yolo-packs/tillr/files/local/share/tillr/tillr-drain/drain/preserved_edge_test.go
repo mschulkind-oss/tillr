@@ -121,26 +121,3 @@ func TestNewContentsAfterSnapshotRetainLane(t *testing.T) {
 		t.Fatalf("original evidence overwritten: %q", got)
 	}
 }
-
-func TestConflictRepairPreservesDirtyOriginal(t *testing.T) {
-	f, l, d, _ := savedFixture(t)
-	ctx := context.Background()
-	target := l.laneTarget(d.LaneID)
-	base := runGit(t, f.root, "rev-parse", TrunkRef)
-	runGit(t, target, "add", "base.txt")
-	runGit(t, target, "commit", "-qm", "candidate")
-	head := runGit(t, target, "rev-parse", "HEAD")
-	writeForkFile(t, filepath.Join(target, "base.txt"), "uncommitted after candidate\n")
-	writeForkFile(t, filepath.Join(f.root, "base.txt"), "trunk moved\n")
-	runGit(t, f.root, "add", "base.txt")
-	runGit(t, f.root, "commit", "-qm", "trunk moved")
-	l.cfg.Stage = &itemContentStager{refusing: d.ItemID}
-	c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: d.RunRequest.RunID, Worktree: target, BaseSHA: base, HeadSHA: head, Request: d.RunRequest}
-	_, _, err := l.conflictFix(ctx, c, LandOutcome{ConflictPaths: []string{"CONFLICT (content): Merge conflict in base.txt"}}, &LoopResult{}, &PassTiming{})
-	if err == nil {
-		t.Fatal("expected injected staging refusal")
-	}
-	if got := runGit(t, f.root, "show", preservedPrefix+d.RunRequest.RunID+":base.txt"); got != "uncommitted after candidate" {
-		t.Fatal(got)
-	}
-}

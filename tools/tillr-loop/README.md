@@ -127,7 +127,7 @@ rather than counted as free. Measurement reports what the work cost; it never re
 A red gate, a refused fence, or a landing that did not take records a run-level
 `drain.refusal`, not an `item.verdict`. Criteria are unchanged and unjudged text stays
 editable. An ordinary refused landing is held as `land-refused`, while a squash conflict
-gets a conflict-fix run and, when that is exhausted, the `conflict-exhausted` hold.
+returns to the producer session that last wrote the conflicting paths, uncounted, through policy rule row 11.
 Recorded `not-done` criteria remain unchanged. See [the landing refusal contract](../../docs/reference/tillr-judge-and-lifecycle.md#prevent-a-failed-landing-from-freezing-the-items-criteria).
 
 The loop appends the candidate to whatever program string it is given — one flag per

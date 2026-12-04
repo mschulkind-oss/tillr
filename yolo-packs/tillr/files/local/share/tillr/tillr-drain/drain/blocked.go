@@ -721,21 +721,15 @@ func (l *Loop) definitionChanged(ctx context.Context, c Candidate, ref string) (
 	if bodies[0] == bodies[1] {
 		return false, nil
 	}
-	// A conflict-fix run (whether synchronous -cfix or a returned conflict resume node) of a
+	// A conflict-fix run (a returned conflict resume node) of a
 	// candidate the loop retired may carry that retirement: the prepared head it re-applies
 	// holds the loop's own commit removing this block. That removal is the loop's, not the
 	// worker's, so the head is compared against exactly what the loop's retirement makes of
 	// this base — never excused as any edit to the block.
 	if raws[0] != "" && raws[1] != "" {
-		origRunID := ""
-		if isConflictFixRun(c.RunID) {
-			origRunID = conflictFixOriginal(c.RunID)
-		} else {
-			var err error
-			origRunID, err = l.priorConflictRunID(ctx, c.ItemID)
-			if err != nil {
-				return false, err
-			}
+		origRunID, err := l.priorConflictRunID(ctx, c.ItemID)
+		if err != nil {
+			return false, err
 		}
 		if origRunID != "" {
 			retired, err := l.retiredOriginal(ctx, origRunID)

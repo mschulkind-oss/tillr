@@ -1856,9 +1856,6 @@ func whyPresentation(d Decision) (class, where, mover string) {
 		return "waits on work", "trunk", "the heavy runner; prove the trunk"
 	case ReasonRepairStagingFailed:
 		return "needs you", "land", "correct the reported staging cause"
-	case ReasonConflictExhausted:
-		// History only: the owner's ruling of 2026-11-17 returns such an item instead.
-		return "ready", "queue", "the next pass"
 	case ReasonJudgeUnreadable:
 		return "needs a cause", "judge", "inspect the judge run"
 	case ReasonEvalFailed:

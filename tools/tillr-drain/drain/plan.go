@@ -1460,11 +1460,6 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 			if p.finished(it.State) || it.Express {
 				continue
 			}
-			if w := works[it.ItemID]; w != nil && !w.Done && w.Decision.Reason == ReasonConflictFix {
-				conflictRet[it.ItemID] = true
-				hasConflict = true
-				continue
-			}
 			if ret := p.returnedEnding(it.ItemID); ret != nil && ret.Cause == RefusalConflict {
 				conflictRet[it.ItemID] = true
 				hasConflict = true
@@ -4022,10 +4017,9 @@ func (p *planner) retryHoldReason(itemID string) string {
 	case RefusalDeliveryOrder:
 		return RefusalDeliveryOrder
 	case RefusalConflict:
-		// The latest run hit a squash conflict that no conflict-fix run answered. Since the
-		// owner's ruling of 2026-11-17 it goes back to the worker on the latest trunk
-		// (returnedReasons); the name is the removed one-fix-run rule's.
-		return ReasonConflictExhausted
+		// A squash conflict goes back to its producer on the latest trunk (returnedReasons,
+		// graph rule row 11); it is never counted, so it names itself rather than a hold.
+		return RefusalConflict
 	}
 	// The gate's verdict outranks the attempt class. A run a wall cut short can still have
 	// committed, and a committed candidate is judged before its wall status (design
@@ -5479,38 +5473,11 @@ func hasConflictReturnEvidence(r *store.Reader, itemID string) (bool, error) {
 		return false, err
 	}
 	if runID != "" {
-		if isConflictFixRun(runID) {
-			switch runState {
-			case run.StateInterrupted, run.StatePaused, run.StateRunning, run.StateFailedToStart, run.StateTimedOut:
-				return true, nil
-			}
-			var orphaned int
-			if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind = ? AND object_id = ?)`, loopOrphanedKind, runID).Scan(&orphaned); err != nil {
-				return false, err
-			}
-			if orphaned != 0 {
-				return true, nil
-			}
-		}
 		var conflictRefusal int
 		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind = ? AND object_type = 'run' AND object_id = ? AND json_extract(payload, '$.step') = ?)`, RefusalKind, runID, RefusalConflict).Scan(&conflictRefusal); err != nil {
 			return false, err
 		}
 		if conflictRefusal != 0 {
-			return true, nil
-		}
-	}
-	var startedID, reason string
-	err = r.QueryRow(`SELECT object_id, COALESCE(json_extract(payload, '$.decision.reason'), '') FROM events WHERE kind = ? AND object_type = 'run' AND json_extract(payload, '$.decision.item_id') = ? ORDER BY seq DESC LIMIT 1`, dispatchStartedKind, itemID).Scan(&startedID, &reason)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return false, err
-	}
-	if startedID != "" && startedID != runID && (reason == ReasonConflictFix || isConflictFixRun(startedID)) {
-		var examined int
-		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind = ? AND object_type = 'run' AND object_id = ?)`, examinationDoneKind, startedID).Scan(&examined); err != nil {
-			return false, err
-		}
-		if examined == 0 {
 			return true, nil
 		}
 	}

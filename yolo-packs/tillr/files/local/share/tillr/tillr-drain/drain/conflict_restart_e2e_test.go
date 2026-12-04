@@ -145,9 +145,6 @@ esac
 	// 3: attempt 3 stage 2 (build, in-place repair) -> squash-conflict (identical to 2 -> restart!)
 	// 4: fresh restart stage 1 (plan)
 	// 5: fresh restart stage 2 (build) -> squash-conflict -> conflict-owner park!
-	if result.ConflictFixes != 0 {
-		t.Fatalf("ConflictFixes = %d, want 0 (routed as returned resume node): %s", result.ConflictFixes, result.Detail)
-	}
 	if len(stage.specs) != 6 {
 		t.Fatalf("staged %d run(s), want 6 (plan, build, returned build x2, restart-plan, restart-build): %s", len(stage.specs), result.Detail)
 	}
@@ -161,7 +158,7 @@ esac
 	if restartPlan.Node == nil || restartPlan.Node.ID != "plan" || restartPlan.Node.Seat != "plan" {
 		t.Fatalf("restarted run did not start at first stage (plan): %+v", restartPlan.Node)
 	}
-	if restartPlan.Conflict != nil || strings.HasSuffix(restartPlan.RunID, drain.ConflictFixSuffix) {
+	if restartPlan.Conflict != nil || strings.HasSuffix(restartPlan.RunID, "-cfix") {
 		t.Fatalf("restarted run was staged as conflict-fix: %+v", restartPlan)
 	}
 	restartBrief := stage.briefs[4]

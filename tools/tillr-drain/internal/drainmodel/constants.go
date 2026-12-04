@@ -96,8 +96,6 @@ const (
 	ReasonFixerPackageBusy          = "fixer-package-busy"
 	ReasonOverBudgetThrottle        = "over-budget-throttle"
 	ReasonUnrelatedFailureStop      = "unrelated-failure-stop"
-	ReasonConflictFix               = "conflict-fix"
-	ReasonConflictExhausted         = "conflict-exhausted"
 	ReasonItemUnstagleable          = "item-unstagleable"
 	ReasonStagingFailed             = "staging-failed"
 	ReasonLandRecordMissing         = "land-record-missing"
@@ -173,11 +171,6 @@ func IsReleaseStabilizationItem(itemID string) bool {
 // IsRemoteSyncItem reports whether an item is a generated remote-sync repair.
 func IsRemoteSyncItem(itemID string) bool {
 	return remotesync.IsRemoteSyncItem(itemID)
-}
-
-// IsConflictFixRun reports whether this run is itself a conflict-fix run.
-func IsConflictFixRun(runID string) bool {
-	return strings.HasSuffix(runID, ConflictFixSuffix)
 }
 
 // IsExpressLane reports whether a lane id is an express lane.

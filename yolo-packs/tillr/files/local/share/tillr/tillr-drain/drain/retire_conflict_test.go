@@ -55,7 +55,7 @@ esac
 `)
 	stage := &replayRetirementStager{recordingStager{passStager: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"base.txt", "docs/work.md"}}}}
 	result, err := routeLoop(t, f, f.steps(t, gate, land, always(t, "verdict", 0)), stage, os.Stderr).Run(context.Background())
-	if err != nil || result.Landed != 1 || result.ConflictFixes != 0 || result.Rejected != 0 {
+	if err != nil || result.Landed != 1 || result.Rejected != 0 {
 		t.Fatalf("result %+v / %v", result, err)
 	}
 	if len(stage.specs) != 2 || stage.specs[1].Returned == nil || stage.specs[1].Returned.Cause != drain.RefusalConflict {

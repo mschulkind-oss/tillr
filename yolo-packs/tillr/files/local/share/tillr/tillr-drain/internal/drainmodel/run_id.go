@@ -10,10 +10,8 @@ import (
 )
 
 const (
-	// ConflictFixSuffix is the marker a conflict-fix run's id carries.
-	ConflictFixSuffix = "-cfix"
 	// MaxRunItemSlugLen bounds an item id's slug inside AttemptRunID so even a long item id
-	// leaves room for -a<N>, -n<K>, -judge/-cfix, and continuation counters well under 120 chars.
+	// leaves room for -a<N>, -n<K>, -judge, and continuation counters well under 120 chars.
 	MaxRunItemSlugLen = 56
 	// MaxRunIDBaseLen bounds the non-continuation stem of any run id (88 + 25 max marker = 113 < 120).
 	MaxRunIDBaseLen = 88
@@ -40,14 +38,14 @@ func RunItemSlug(itemID string) string {
 }
 
 // BoundRunIDBase bounds a run id stem to at most MaxRunIDBaseLen characters using a
-// deterministic SHA-256 digest while preserving a trailing -judge or -cfix tag and
+// deterministic SHA-256 digest while preserving a trailing -judge tag and
 // remaining idempotent when called again on an already bounded stem.
 func BoundRunIDBase(base string) string {
 	if len(base) <= MaxRunIDBaseLen {
 		return base
 	}
 	tag := ""
-	for _, suffix := range []string{"-judge", ConflictFixSuffix} {
+	for _, suffix := range []string{"-judge"} {
 		if strings.HasSuffix(base, suffix) {
 			tag = suffix
 			break
@@ -62,10 +60,6 @@ func BoundRunIDBase(base string) string {
 
 func JudgeRunID(runID string) string {
 	return BoundRunIDBase(runID + "-judge")
-}
-
-func ConflictFixRunID(runID string) string {
-	return BoundRunIDBase(runID + ConflictFixSuffix)
 }
 
 // AttemptRunID names one item's ordinal attempt.

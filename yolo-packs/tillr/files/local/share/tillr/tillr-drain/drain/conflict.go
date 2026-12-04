@@ -32,15 +32,6 @@ import (
 // first stage on the current trunk (restartConflicted, D-JL12). If that fresh attempt
 // conflicts too, markExamined parks the item for the operator, whatever the paths and hunks.
 
-// conflictFixOriginal is the run a chain of conflict-fix runs started from: a fix run of a
-// fix run carries the suffix once per conflict.
-func conflictFixOriginal(runID string) string {
-	for isConflictFixRun(runID) {
-		runID = strings.TrimSuffix(runID, ConflictFixSuffix)
-	}
-	return runID
-}
-
 // conflictFix records the conflict with its evidence and answers it. An identical repeat of
 // an earlier conflict ending of the retry cycle restarts the item (restartConflicted), and a
 // conflict after that restart is recorded and left to markExamined, which parks it for the
@@ -76,9 +67,9 @@ func (l *Loop) conflictFix(ctx context.Context, candidate Candidate, landed Land
 	// Reapply only the worker's change. The pinned prepared head retains the gate
 	// evidence, but its loop-owned retirement must be regenerated after repair, not
 	// attributed to the worker as an edit of its own item block.
-	reapplyHead, preparedHead := candidate.HeadSHA, ""
+	reapplyHead := candidate.HeadSHA
 	if candidate.WorkerHeadSHA != "" {
-		reapplyHead, preparedHead = candidate.WorkerHeadSHA, candidate.HeadSHA
+		reapplyHead = candidate.WorkerHeadSHA
 	}
 	// The markers are the worker's change against the moved trunk, so the brief never
 	// shows the worker a conflict the loop's own retirement made. They are also the
@@ -101,7 +92,6 @@ func (l *Loop) conflictFix(ctx context.Context, candidate Candidate, landed Land
 		}
 		tree, mergeReports, markersErr = l.mergeTree(ctx, mergeRepo, mergeBase, mainSHA, reapplyHead)
 	}
-	mirrorOmitted := false
 	if hasManifest {
 		filteredReports, mirrorModules := filterMirrorConflictReports(landed.ConflictPaths)
 		if len(landed.ConflictPaths) > 0 && len(filteredReports) == 0 && len(mirrorModules) > 0 {
@@ -111,11 +101,9 @@ func (l *Loop) conflictFix(ctx context.Context, candidate Candidate, landed Land
 					return l.repairMirrorOnlyConflict(ctx, candidate, mainSHA, reapplyHead, tree, mirrorModules, result, timing)
 				}
 				landed.ConflictPaths = nonMirrorMerge
-				mirrorOmitted = true
 			}
 		} else if len(filteredReports) > 0 && len(mirrorModules) > 0 {
 			landed.ConflictPaths = filteredReports
-			mirrorOmitted = true
 		}
 	}
 	if !resetCheckout && candidate.Worktree != "" && candidate.BaseSHA != "" && reapplyHead != "" &&
@@ -176,342 +164,25 @@ func (l *Loop) conflictFix(ctx context.Context, candidate Candidate, landed Land
 		}
 		return "", false, nil
 	}
-	// When the standalone land coordinator (Step 5) is active, never run a
-	// synchronous conflict-fix worker inside landing: pin the candidate head,
-	// record the conflict refusal (publishing queue.changed), and let the
-	// scheduling pass assign the returned resume node like any ordinary agent
-	// node (Section 5.6, Slice 4).
-	if l.isLandCoordinatorActive() {
-		if err := l.pinCandidateHead(ctx, candidate); err != nil {
-			return "", false, err
-		}
-		if mainSHA != "" {
-			if _, err := l.refreshTrunkCache(ctx, mainSHA); err != nil {
-				return "", false, err
-			}
-			l.signalTrunkProofWake()
-		}
-		if err := l.recordConflict(ctx, candidate, landed, "", key, false); err != nil {
-			return "", false, err
-		}
-		l.reportf("loop: %s conflicted on %s; pinned refs/tillr/runs/%s and returned it to its worker on the latest trunk\n",
-			candidate.ItemID, shortSHA(mainSHA), candidate.RunID)
-		return "", false, nil
-	}
-	// The fix run only makes sense when the trunk actually moved: a conflict against the
-	// candidate's own base is not something a re-application onto the same tree can resolve.
-	if mainSHA == "" || mainSHA == candidate.BaseSHA || candidate.Request == nil || candidate.BaseRef != "" {
-		if err := l.recordConflict(ctx, candidate, landed, "", key, false); err != nil {
-			return "", false, err
-		}
-		l.reportf("loop: %s conflicted and no conflict-fix run is possible (trunk %s, base %s); the next pass returns it to its worker on the latest trunk\n",
-			candidate.ItemID, shortSHA(mainSHA), shortSHA(candidate.BaseSHA))
-		return "", false, nil
-	}
-	// Do not hand off a new conflict-fix run while a loop restart is pending:
-	// startRunFaceContext would refuse to launch it, and leaving the gated
-	// candidate intact lets the replacement loop stage and run conflict repair
-	// cleanly after exec.
-	if pending, err := l.runDispatchHeld(ctx); err != nil {
-		return "", false, err
-	} else if pending {
-		l.noteConflictRestartWait(candidate.RunID, candidate.HeadSHA, mainSHA)
-		return "", false, errRestartPending
-	}
-	policy := l.currentPolicy()
-	basis, err := l.repairBasis(ctx, candidate, landed, policy)
-	if err != nil {
-		return "", false, err
-	}
-	basis.TrunkSHA = mainSHA
-	fixRunID, err := l.nextConflictFixRunID(ctx, candidate.RunID)
-	if err != nil {
-		return "", false, err
-	}
-	fix := *candidate.Request
-	if policy != nil {
-		target, move, ok := resolveStepBackend(policy, candidate.ItemID, fix.Seat, fix.Backend, nil)
-		if !ok {
-			return "", false, l.holdRepair(ctx, basis, fmt.Errorf("original repair backend %q is absent from the policy; restore that backend", fix.Backend))
-		}
-		if move != nil {
-			move.RunID = fixRunID
-			move.NodeID = fix.NodeID
-			if err := recordBackendMove(ctx, l.cfg.Store, *move, l.cfg.Now().UTC()); err != nil {
-				return "", false, err
-			}
-		}
-		prev := fix
-		fix = *policy.Request(candidate.ItemID, candidate.LaneID, fixRunID, target)
-		fix.Seat = prev.Seat
-		fix.Workflow = prev.Workflow
-		fix.Node = prev.Node
-		fix.NodeID = prev.NodeID
-	}
-	fix.RunID = fixRunID
-	fix.Resume = false
-	fix.SessionTurn = false
-	fix.ResumePrompt = ""
-	fix.CorrelationID = candidate.TickID
-	ending := &ReturnedEnding{RunID: candidate.RunID, Cause: RefusalConflict, Detail: strings.Join(landed.ConflictPaths, "\n"), WorkerSession: worker}
-	reason := conflictWorkerReason(worker, &fix, candidate.LaneID)
-	if resetCheckout {
-		// The session may survive, but its branch was already released for
-		// the fresh repair. Do not open it on the trunk checkout.
-		reason = "lane-unavailable"
-	}
-	if reason == ReasonSessionLost {
-		if err := l.holdItemFault(ctx, candidate, ReasonSessionLost, filepath.Join(worker.LaneDir, SessionIDFile)); err != nil {
-			return "", false, err
-		}
-		return "", false, nil
-	}
-	// Pin before resetting: the repair brief is not yet staged and its failure
-	// must leave the original candidate reachable even after garbage collection.
+	// Every conflict goes back to its producer as a returned resume node (graph rule row
+	// 11): pin the candidate head, record the conflict refusal (publishing queue.changed),
+	// and let the scheduling pass assign the resume like any ordinary agent node. No
+	// conflict-fix worker runs inside landing, and the return is never counted.
 	if err := l.pinCandidateHead(ctx, candidate); err != nil {
 		return "", false, err
 	}
-	// Capture the candidate's fence and stage metadata before resetting the lane
-	// so that if the conflict-fix run ends at a restart, the loop can restage the
-	// pinned candidate and resume conflict repair rather than restarting the item.
-	heldFence := ""
-	if path, fenceErr := l.itemFencePath(candidate.LaneID); fenceErr == nil {
-		if raw, readErr := os.ReadFile(path); readErr == nil {
-			heldFence = string(raw)
-		}
-	}
-	var heldStage *heldLaneStage
-	if candidate.BaseRef != "" || candidate.Workflow != "" {
-		if saved, saveErr := l.saveHeldLaneStage(ctx, candidate); saveErr == nil {
-			heldStage = saved
-		}
-	}
-	// The lane still holds the candidate's commit. Reset it to the moved trunk before
-	// staging, because the stager is right to refuse a lane whose unlanded commit nobody
-	// accounted for; the candidate is pinned, so the reset loses nothing.
-	if err := l.preserveWork(ctx, candidate.LaneID, candidate.RunID, "candidate conflicted during landing"); err != nil {
-		return "", false, l.holdRepair(ctx, basis, err)
-	}
-	// Whatever the fix run commits is judged, fenced and landed against its recorded
-	// base, so that base must be the trunk the fix is made on. A resumed session on an
-	// ordinary lane therefore gets its commits replayed onto the trunk (the base moves
-	// with them); when they do not replay cleanly, which is the usual shape of a squash
-	// conflict, the session is not resumed and the lane is restaged on the trunk instead.
-	// Either way no recorded base is older than the trunk the conflict was read on.
-	candidateDiff := ""
-	if mergeBase != "" && reapplyHead != "" && mergeBase != reapplyHead {
-		diffRepo := l.cfg.Root
-		if candidate.Worktree != "" {
-			diffRepo = candidate.Worktree
-		}
-		if d, dErr := l.git(ctx, diffRepo, "diff", mergeBase+".."+reapplyHead); dErr == nil {
-			candidateDiff = d
-		}
-	}
-	base := mainSHA
-	keepBranch := false
-	resetToTrunk := false
-	answerAsToolResult := false
-	if reason == "resumed-worker" {
-		suspends, err := l.offeredSuspendingCall(ctx, candidate.RunID)
-		if err != nil {
-			return "", false, l.holdRepair(ctx, basis, err)
-		}
-		answerAsToolResult = suspends
-		if !answerAsToolResult && isConflictFixRun(candidate.RunID) {
-			if prevDec, ok, decErr := l.startedDecision(ctx, candidate.RunID); decErr != nil {
-				return "", false, l.holdRepair(ctx, basis, decErr)
-			} else if ok && prevDec.RunRequest != nil && prevDec.RunRequest.SessionTurn {
-				// A warm -cfix turn failed to resolve the conflict: fall back to a fresh session.
-				reason = "trunk-conflict"
-			}
-		}
-	}
-	if reason == "resumed-worker" {
-		if preparedHead != "" && reapplyHead != preparedHead {
-			if _, err := l.git(ctx, candidate.Worktree, "reset", "--hard", reapplyHead); err != nil {
-				return "", false, l.holdRepair(ctx, basis, err)
-			}
-		}
-		if l.laneBasedOnTrunk(candidate.LaneID) {
-			moved, err := l.moveLaneOntoTip(ctx, candidate.LaneID, reapplyHead, mainSHA)
-			if err != nil {
-				return "", false, l.holdRepair(ctx, basis, err)
-			}
-			if moved == "" {
-				// A parked landing call is answered where it waits: the worker keeps its
-				// own branch at its candidate commit and reconciles it with the trunk.
-				// A footer session resets cleanly onto the trunk with conflict evidence
-				// and continues the same warm session.
-				if answerAsToolResult {
-					base, keepBranch = mainSHA, true
-				} else {
-					base, resetToTrunk = mainSHA, true
-				}
-			} else {
-				reapplyHead, preparedHead = moved, ""
-			}
-		} else {
-			// A fork or workflow-node lane keeps the base its boundary was cut from.
-			base = worker.BaseSHA
-		}
-	}
-	if keepBranch {
-		fix.SessionTurn = true
-	} else if reason == "resumed-worker" {
-		fix.SessionTurn = true
-		if resetToTrunk {
-			if err := l.resetLaneTo(ctx, candidate.LaneID, mainSHA); err != nil {
-				return "", false, l.holdRepair(ctx, basis, err)
-			}
-			durableDir := run.DurableDir(l.laneDirPath(candidate.LaneID), fixRunID)
-			var rp strings.Builder
-			rp.WriteString(returnedBrief(*ending))
-			fmt.Fprintf(&rp, "\nThe trunk is %s and this lane's base is now %s. Your worktree has been reset to %s; reapply and resolve your change from the conflict evidence.\n", mainSHA, base, mainSHA)
-			if candidateDiff != "" {
-				fmt.Fprintf(&rp, "Candidate diff: %s\n", filepath.Join(durableDir, "candidate.diff"))
-			}
-			if markers != "" {
-				fmt.Fprintf(&rp, "Conflict markers file: %s\n\n%s", filepath.Join(durableDir, "conflict-markers.txt"), markers)
-			}
-			fix.ResumePrompt = rp.String()
-		} else {
-			fix.ResumePrompt = returnedBrief(*ending) + fmt.Sprintf("\nThe trunk is %s and this lane's base is now %s. Reconcile your branch with it; the staged brief describes the conflict evidence.\n", mainSHA, base)
-		}
-	} else if err := l.resetLaneTo(ctx, candidate.LaneID, mainSHA); err != nil {
-		return "", false, l.holdRepair(ctx, basis, err)
-	}
-	if markersErr != nil {
-		return "", false, l.holdRepair(ctx, basis, markersErr)
-	}
-	spec := StageSpec{
-		Policy: l.currentPolicy(),
-		LaneID: candidate.LaneID, ItemID: candidate.ItemID, RunID: fixRunID,
-		Backend: fix.Backend, BaseSHA: base, WorkingDir: fix.WorkingDir,
-		TimeoutMS: fix.TimeoutMS, BlockConflict: candidate.BlockConflict,
-		Conflict: &ConflictBrief{
-			Paths:         conflictPaths(landed.ConflictPaths),
-			Reports:       landed.ConflictPaths,
-			Markers:       markers,
-			CandidateDiff: candidateDiff,
-			HeadSHA:       reapplyHead,
-			TrunkSHA:      mainSHA,
-			OriginalRunID: candidate.RunID,
-			ResetToTrunk:  resetToTrunk,
-			PreparedHead:  preparedHead,
-			MirrorOmitted: mirrorOmitted,
-		},
-	}
-	if fix.SessionTurn {
-		spec.Continue = true
-		spec.SessionID = worker.SessionID
-	}
-	// The fix keeps the candidate's id plus its suffix, but it is its own attempt.
-	// Allocate the next attempt ordinal the same way the planner does, rather than
-	// counting run rows across multi-node workflow attempts.
-	attempt, err := l.nextItemAttempt(ctx, candidate.ItemID)
-	if err != nil {
-		return "", false, err
-	}
-	decision := Decision{
-		Attempt: attempt, From: "candidate", To: "running", PassID: candidate.TickID,
-		ItemID: candidate.ItemID, LaneID: candidate.LaneID,
-		Action: ActionDispatch, Reason: ReasonConflictFix,
-		RunRequest: &fix, Seat: candidate.Seat, SelectedWorkflow: candidate.Workflow, Inputs: &basis.Inputs, BlockConflict: candidate.BlockConflict,
-		Returned: ending, WorkerSessionReason: reason,
-	}
-	stampDecisionRequest(decision, &fix)
-	identifyDecision(&decision)
-	if keepBranch {
-		// The conflict answers the parked call, so the answer must be on record
-		// before it is staged as the call's result.
-		if err := l.recordConflict(ctx, candidate, landed, fixRunID, key, false); err != nil {
+	if mainSHA != "" {
+		if _, err := l.refreshTrunkCache(ctx, mainSHA); err != nil {
 			return "", false, err
 		}
-		if err := l.stageLandingAnswer(ctx, decision, &spec); err != nil {
-			return "", false, l.holdRepair(ctx, basis, err)
-		}
-		answered := run.DurableDir(l.laneDirPath(candidate.LaneID), fixRunID)
-		if _, statErr := os.Stat(filepath.Join(answered, landingAnswerFile)); statErr != nil {
-			// The call was already settled, so no result can carry the conflict.
-			fix.ResumePrompt = returnedBrief(*ending) + fmt.Sprintf("\nThe trunk is %s and this lane's base is now %s. Reconcile your branch with it; the staged brief describes the conflict evidence.\n", mainSHA, base)
-		}
+		l.signalTrunkProofWake()
 	}
-	if err := l.stageLane(ctx, spec); err != nil {
-		return "", false, l.holdRepair(ctx, basis, err)
-	}
-	if !keepBranch {
-		if err := l.recordConflict(ctx, candidate, landed, fixRunID, key, false); err != nil {
-			return "", false, err
-		}
-	}
-	l.mu.Lock()
-	result.ConflictFixes++
-	l.mu.Unlock()
-	l.reportf("loop: %s conflicted on %s; staging conflict-fix run %s with %d path(s)\n",
-		candidate.ItemID, shortSHA(mainSHA), fixRunID, len(spec.Conflict.Paths))
-	if err := l.handoffRepairWithStage(ctx, candidate, decision, base, heldFence, heldStage); err != nil {
+	if err := l.recordConflict(ctx, candidate, landed, "", key, false); err != nil {
 		return "", false, err
 	}
-	outcome := l.runLane(context.WithoutCancel(ctx), decision, base, candidate.TickID, l.cfg.Now().UTC(), result, timing, nil)
-	if outcome.err != nil {
-		return "", false, outcome.err
-	}
-	if outcome.stop != "" {
-		return outcome.stop, false, nil
-	}
-	return "", false, errRepairPending
-}
-
-// A reassigned held candidate may no longer be in the worker's checkout. Never
-// open its session in a different lane, even when the original handle survives.
-func conflictWorkerReason(worker *WorkerSession, req *run.Request, lane string) string {
-	if worker != nil && worker.LaneID != lane {
-		return "lane-unavailable"
-	}
-	return workerSessionReason(worker, req)
-}
-
-// nextConflictFixRunID allocates an unused -cfix run ID for candidate.RunID.
-// When an earlier -cfix run ended at a restart (leaving a terminal runs row or
-// drain.orphaned event), resuming conflict repair on the same built candidate
-// must pick a fresh run ID so run allocation and start admission do not collide
-// with the ended -cfix run.
-func (l *Loop) nextConflictFixRunID(ctx context.Context, candidateRunID string) (string, error) {
-	id := conflictFixRunID(candidateRunID)
-	if l.cfg.Store == "" {
-		return id, nil
-	}
-	s, err := store.OpenRead(ctx, l.cfg.Store)
-	if err != nil {
-		return "", readFailure(err)
-	}
-	defer s.Close()
-	err = s.ReadTx(ctx, func(r *store.Reader) error {
-		for {
-			var used int
-			if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM runs WHERE run_id = ?)`, id).Scan(&used); err != nil {
-				return readFailure(err)
-			}
-			if used == 0 {
-				if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind = ? AND object_id = ?)`, loopOrphanedKind, id).Scan(&used); err != nil {
-					return readFailure(err)
-				}
-			}
-			if used == 0 {
-				return nil
-			}
-			next := conflictFixRunID(id)
-			if next == id {
-				return fmt.Errorf("could not allocate a fresh conflict-fix run id from %s", id)
-			}
-			id = next
-		}
-	})
-	if err != nil {
-		return "", err
-	}
-	return id, nil
+	l.reportf("loop: %s conflicted on %s; pinned refs/tillr/runs/%s and returned it to its producer on the latest trunk\n",
+		candidate.ItemID, shortSHA(mainSHA), candidate.RunID)
+	return "", false, nil
 }
 
 // nextItemAttempt allocates the next attempt ordinal using the planner's attempt inputs

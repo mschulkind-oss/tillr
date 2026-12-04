@@ -217,7 +217,7 @@ func assertSettledUnjudged(t *testing.T, p pendingTerminalFixture, l *Loop, resu
 	if got := itemStateOf(t, p.f.storePath, "item-a"); got != state {
 		t.Errorf("item state %q, want it left %q", got, state)
 	}
-	if result.Rejected != 0 || result.Landed != 0 || result.InfraFailures != 0 || result.ConflictFixes != 0 || result.Dispatched != 0 {
+	if result.Rejected != 0 || result.Landed != 0 || result.InfraFailures != 0 || result.Dispatched != 0 {
 		t.Errorf("the settlement spent or judged: %+v", result)
 	}
 	// The lane is released and reset, and the never-judged head stays reachable.

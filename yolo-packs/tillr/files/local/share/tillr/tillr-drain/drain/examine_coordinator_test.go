@@ -504,7 +504,7 @@ func TestExaminationSettlesByCASWithoutPlanDefinitionForAllNodeKinds(t *testing.
 			}); err != nil {
 				return err
 			}
-			// Mark the worker examined and judged so we can hand off to a -cfix repair run.
+			// Mark the worker examined and judged so we can hand off to a repair run.
 			if err := appendEffect(tx, examinationDoneKind, worker.RunRequest.RunID, struct{}{}, at.Add(time.Second)); err != nil {
 				return err
 			}
@@ -516,14 +516,14 @@ func TestExaminationSettlesByCASWithoutPlanDefinitionForAllNodeKinds(t *testing.
 			t.Fatal(err)
 		}
 		req := *worker.RunRequest
-		req.RunID = conflictFixRunID(req.RunID)
+		req.RunID = req.RunID + "-repair"
 		repair := Decision{
 			ItemID:     worker.ItemID,
 			LaneID:     worker.LaneID,
 			From:       "candidate",
 			To:         "running",
 			Action:     ActionDispatch,
-			Reason:     ReasonConflictFix,
+			Reason:     ReasonReturned,
 			Seat:       worker.Seat,
 			Attempt:    ordinal,
 			RunRequest: &req,

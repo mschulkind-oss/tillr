@@ -120,7 +120,7 @@ esac
 	if err != nil {
 		t.Fatalf("repair failure canceled loop and siblings: %+v / %v", result, err)
 	}
-	if result.Landed != 2 || result.ConflictFixes != 0 || stage.calls < 1 {
+	if result.Landed != 2 || stage.calls < 1 {
 		t.Fatalf("siblings did not finish or returned conflict run was not staged: %+v, calls=%d", result, stage.calls)
 	}
 	callsAfterHold := stage.calls
@@ -166,7 +166,7 @@ esac
 	stage.corrected = true
 	clearStageFailedFault(t, f.store, "item_041", steps.Now())
 	result, err = f.newLoopWith(t, 3, steps, stage, os.Stderr).Run(context.Background())
-	if err != nil || result.Landed != 1 || result.ConflictFixes != 0 || stage.calls != callsAfterHold+1 || itemStateOf(t, f.store, "item_041") != "landed" {
+	if err != nil || result.Landed != 1 || stage.calls != callsAfterHold+1 || itemStateOf(t, f.store, "item_041") != "landed" {
 		t.Fatalf("corrected repair did not recover: %+v / %v calls=%d", result, err, stage.calls)
 	}
 	retained := 0

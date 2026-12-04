@@ -31,9 +31,6 @@ func TestMechanicalConflictRebaseAdvancesOntoTrunkWithZeroWorkerRuns(t *testing.
 	if err != nil || !landed {
 		t.Fatalf("conflictFix = (landed=%v, err=%v), want (true, nil)\n%s", landed, err, report.String())
 	}
-	if result.ConflictFixes != 0 {
-		t.Fatalf("ConflictFixes = %d, want 0", result.ConflictFixes)
-	}
 	if len(steps.gated) != 1 {
 		t.Fatalf("gated = %d, want 1", len(steps.gated))
 	}
@@ -145,31 +142,27 @@ func TestEffectiveBaseAvoidsFalseConflictOnWorkerRebasedCommit(t *testing.T) {
 	if err != nil || !landed {
 		t.Fatalf("conflictFix = (landed=%v, err=%v), want (true, nil)", landed, err)
 	}
-	if result.ConflictFixes != 0 {
-		t.Fatalf("ConflictFixes = %d, want 0", result.ConflictFixes)
-	}
 }
 
-func TestMechanicalRebasePassBoundExhaustionFallsThroughToConflictFix(t *testing.T) {
+func TestMechanicalRebasePassBoundExhaustionReturnsToProducer(t *testing.T) {
 	l, c, _, stager := conflictBaseFixture(t, false)
 	c.MechanicalRebaseCount = 2
-	tip := runGit(t, l.cfg.Root, "rev-parse", TrunkRef)
 
-	spec := conflictFixStaged(t, l, c, stager)
-	if spec.BaseSHA != tip || !spec.Continue {
-		t.Fatalf("expected pass-bound exhaustion to fall through to conflictFix resume on %s, got %+v", tip, spec)
+	if _, _, err := l.conflictFix(context.Background(), c, LandOutcome{ConflictPaths: []string{"CONFLICT (content): Merge conflict in shared.txt"}}, &LoopResult{}, &PassTiming{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(stager.specs) != 0 || !conflictReturnRecorded(t, l, c.ItemID) {
+		t.Fatalf("pass-bound exhaustion staged %d specs, want 0 and a recorded conflict return", len(stager.specs))
 	}
 }
 
-func TestNonZeroConflictMarkersStillEnterConflictFix(t *testing.T) {
+func TestNonZeroConflictMarkersReturnToProducer(t *testing.T) {
 	l, c, _, stager := conflictBaseFixture(t, true)
-	tip := runGit(t, l.cfg.Root, "rev-parse", TrunkRef)
 
-	spec := conflictFixStaged(t, l, c, stager)
-	if spec.BaseSHA != tip || !spec.Continue || spec.SessionID == "" {
-		t.Fatalf("expected real conflict on warm footer session to resume on %s, got %+v", tip, spec)
+	if _, _, err := l.conflictFix(context.Background(), c, LandOutcome{ConflictPaths: []string{"CONFLICT (content): Merge conflict in shared.txt"}}, &LoopResult{}, &PassTiming{}); err != nil {
+		t.Fatal(err)
 	}
-	if spec.Conflict == nil || len(spec.Conflict.Paths) == 0 || !spec.Conflict.ResetToTrunk {
-		t.Fatalf("expected conflict brief paths and ResetToTrunk=true, got %+v", spec.Conflict)
+	if len(stager.specs) != 0 || !conflictReturnRecorded(t, l, c.ItemID) {
+		t.Fatalf("a real conflict staged %d specs, want 0 and a recorded conflict return", len(stager.specs))
 	}
 }

@@ -307,6 +307,62 @@
     {
       "test": "TestHeavyProofUnnamedFailureStillRunsWhole",
       "reason": "the focused rerun is removed; a failed test is disabled at once"
+    },
+    {
+      "test": "TestConflictAnswersTheParkedCallOnTheWorkersBranch",
+      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
+    },
+    {
+      "test": "TestConflictFixResumesTheSessionOnTheTrunkTip",
+      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
+    },
+    {
+      "test": "TestConflictFixRunIsBasedOnTheTrunkTheConflictWasReadOn",
+      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
+    },
+    {
+      "test": "TestConflictMovedCandidateCannotResumeAnotherLane",
+      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
+    },
+    {
+      "test": "TestConflictRepairPreservesDirtyOriginal",
+      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
+    },
+    {
+      "test": "TestConflictWithoutAParkedCallStillRestagesOnTheTrunk",
+      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
+    },
+    {
+      "test": "TestConflictedCandidateNotRelandedWithoutRepairOrTrunkMove",
+      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
+    },
+    {
+      "test": "TestGateRefusalOnConflictRepairStagesBuildOnCandidateCommit",
+      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
+    },
+    {
+      "test": "TestMechanicalRebasePassBoundExhaustionFallsThroughToConflictFix",
+      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
+    },
+    {
+      "test": "TestNonZeroConflictMarkersStillEnterConflictFix",
+      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
+    },
+    {
+      "test": "TestOperatorRetryAfterParallelWorkflowAndConflictFixUsesNextAttempt",
+      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
+    },
+    {
+      "test": "TestPendingRestartHoldsConflictedGatedCandidate",
+      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
+    },
+    {
+      "test": "TestWarmFooterConflictFixFallsBackToFreshSession",
+      "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
+    },
+    {
+      "test": "TestConflictFixFailureAndRetryHaveTheirOwnAttempts",
+      "reason": "conflict-fix run deleted; a returned conflict run is an ordinary producer resume (gp5)"
     }
   ]
 }
