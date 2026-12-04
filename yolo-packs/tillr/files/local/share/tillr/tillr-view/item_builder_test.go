@@ -25,6 +25,9 @@ var (
 
 func builtViewBinary(t *testing.T) string {
 	t.Helper()
+	if bin := os.Getenv("TILLR_VIEW_TEST_SHARED_BIN"); bin != "" {
+		return bin
+	}
 	sharedViewOnce.Do(func() {
 		dir, err := os.MkdirTemp("", "tillr-view-bin-")
 		if err != nil {

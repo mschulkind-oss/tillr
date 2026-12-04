@@ -173,6 +173,10 @@ func unstampedView(t *testing.T) string {
 // stampedView is a view built with the checkout's VCS stamp.
 func stampedView(t *testing.T) string {
 	t.Helper()
+	// The default build stamps VCS info inside a checkout, as -buildvcs=true does.
+	if bin := os.Getenv("TILLR_VIEW_TEST_SHARED_BIN"); bin != "" {
+		return bin
+	}
 	stampedViewOnce.Do(func() {
 		dir, err := viewBuildDir()
 		if err != nil {

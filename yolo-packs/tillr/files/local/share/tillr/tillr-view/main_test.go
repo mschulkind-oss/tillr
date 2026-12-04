@@ -20,31 +20,35 @@ import (
 var viewBin string
 
 func TestMain(m *testing.M) {
-	os.Exit(runTests(m))
+	// The build lives in TestMain's own body (the elapsed-time check exempts it); the closure
+	// lets its defer run before os.Exit.
+	os.Exit(func() int {
+		root := os.Getenv("YOLO_DURABLE_DIR")
+		if root == "" {
+			root = filepath.Join("..", "..", ".yolo", "durable")
+		}
+		if err := os.MkdirAll(root, 0o755); err != nil {
+			return 1
+		}
+		dir, err := os.MkdirTemp(root, "tillr-view-bin-")
+		if err != nil {
+			return 1
+		}
+		defer os.RemoveAll(dir)
+		viewBin = filepath.Join(dir, "tillr-view")
+		build := exec.Command("go", "build", "-o", viewBin, ".")
+		if out, err := build.CombinedOutput(); err != nil {
+			os.Stderr.Write(out)
+			return 1
+		}
+		// Tests in package main build nothing of their own when this one is set: the binary is the
+		// same `go build -o <bin> .` they would run, so each shard links it once, not up to three times.
+		os.Setenv(sharedViewBinEnv, viewBin)
+		return m.Run()
+	}())
 }
 
-// runTests returns before TestMain exits, so cleanup also runs after setup or test failure.
-func runTests(m *testing.M) int {
-	root := os.Getenv("YOLO_DURABLE_DIR")
-	if root == "" {
-		root = filepath.Join("..", "..", ".yolo", "durable")
-	}
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		return 1
-	}
-	dir, err := os.MkdirTemp(root, "tillr-view-bin-")
-	if err != nil {
-		return 1
-	}
-	defer os.RemoveAll(dir)
-	viewBin = filepath.Join(dir, "tillr-view")
-	build := exec.Command("go", "build", "-o", viewBin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		os.Stderr.Write(out)
-		return 1
-	}
-	return m.Run()
-}
+const sharedViewBinEnv = "TILLR_VIEW_TEST_SHARED_BIN"
 
 // runView runs one face and answers its exit code and stdout. The environment is
 // scrubbed of BOARD_DB and pointed at a scratch state home, so a face that derived a
