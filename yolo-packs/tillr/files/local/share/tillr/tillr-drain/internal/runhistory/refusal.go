@@ -112,16 +112,24 @@ var ConcludingRefusals = []string{RefusalLand, drainmodel.RefusalDeliveryOrder, 
 // single go-test-* shard check so a broad regression cannot fan out unboundedly.
 const maxShardRefusalCauses = 8
 
+// maxNamedGateRefusalCauses bounds the number of case-plus-assertion cause keys
+// emitted for a single named failing gate check so one red check failing N test
+// assertions does not open N separate drain-repeated-refusal alerts.
+const maxNamedGateRefusalCauses = 1
+
 // GateRefusalCauses derives the countable cross-item cause keys for a gate refusal's
 // failing checks (docs/reference/tillr-watch/repeated-refusal-shared-cause.md: D-TW-RRS1, D-TW-RRS2, D-TW-RRS5). A named failing case keys on check,
 // case and the first line of its assertion text, so two candidates failing different
 // assertions of one test share no cause; a named case with no assertion text keys nothing,
-// with no fallback to the test or check name. A failing check with no named case keys on
+// with no fallback to the test or check name. Named case keys are sorted, deduplicated,
+// and bounded per failing check ID (maxNamedGateRefusalCauses) so one red check does not
+// fan out into one alert per failing assertion. A failing check with no named case keys on
 // the check alone, except go-test-* shard checks which extract bounded, deterministic
 // package/test keys from their log when available. The gate adapter's own wrapper entry
 // (for example, `gate:python3`) is omitted when it has no recorded failing checks.
 func GateRefusalCauses(checks []EndingCheck) []storelog.RefusalCause {
 	seen := map[string]struct{}{}
+	caseKeysByID := map[string]map[string]struct{}{}
 	sawCheck := false
 	for _, check := range checks {
 		found := false
@@ -140,7 +148,10 @@ func GateRefusalCauses(checks []EndingCheck) []storelog.RefusalCause {
 				caseFound = true
 				assertion, _, _ := strings.Cut(c.Assertion, "\n")
 				if assertion = strings.TrimSpace(assertion); assertion != "" {
-					seen[id+":"+name+":"+assertion] = struct{}{}
+					if caseKeysByID[id] == nil {
+						caseKeysByID[id] = map[string]struct{}{}
+					}
+					caseKeysByID[id][id+":"+name+":"+assertion] = struct{}{}
 				}
 			}
 			if !caseFound {
@@ -156,6 +167,19 @@ func GateRefusalCauses(checks []EndingCheck) []storelog.RefusalCause {
 			} else {
 				seen[check.CheckID] = struct{}{}
 			}
+		}
+	}
+	for _, keysMap := range caseKeysByID {
+		keys := make([]string, 0, len(keysMap))
+		for k := range keysMap {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		if len(keys) > maxNamedGateRefusalCauses {
+			keys = keys[:maxNamedGateRefusalCauses]
+		}
+		for _, k := range keys {
+			seen[k] = struct{}{}
 		}
 	}
 	if !sawCheck {

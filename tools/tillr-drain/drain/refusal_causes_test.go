@@ -74,7 +74,7 @@ func TestComputeRefusalCauses(t *testing.T) {
 			},
 		},
 		{
-			name: "gate failing cases key on check plus case plus first assertion line",
+			name: "gate failing cases key on check plus case plus first assertion line bounded per check",
 			payload: refusalPayload{
 				Step: RefusalGate,
 				Checks: []EndingCheck{
@@ -95,11 +95,10 @@ func TestComputeRefusalCauses(t *testing.T) {
 			},
 			want: []RefusalCause{
 				{Cause: "gate:go-affected:TestClassificationScanGoSites:site a unclassified"},
-				{Cause: "gate:go-affected:TestEveryStoreProgramFlushesTheSQLiteTraceOnExit:trace not flushed"},
 			},
 		},
 		{
-			name: "gate one test failing two different assertions keys two causes",
+			name: "gate one check failing four assertions bounds fanout to one deterministic cause",
 			payload: refusalPayload{
 				Step: RefusalGate,
 				Checks: []EndingCheck{{
@@ -109,13 +108,43 @@ func TestComputeRefusalCauses(t *testing.T) {
 						Cases: []FailingCase{
 							{Name: "TestArchitecture", Assertion: `new domain file "drain/x.go" added to drain/`},
 							{Name: "TestArchitecture", Assertion: "function f is 14 lines (max 10 for bridge wrappers)"},
+							{Name: "TestCheckZ", Assertion: "assertion z"},
+							{Name: "TestCheckA", Assertion: "assertion a"},
 						},
 					}},
 				}},
 			},
 			want: []RefusalCause{
 				{Cause: "gate:go-affected:TestArchitecture:function f is 14 lines (max 10 for bridge wrappers)"},
-				{Cause: `gate:go-affected:TestArchitecture:new domain file "drain/x.go" added to drain/`},
+			},
+		},
+		{
+			name: "gate two distinct named checks each emit one bounded cause",
+			payload: refusalPayload{
+				Step: RefusalGate,
+				Checks: []EndingCheck{{
+					CheckID: "gate:python3",
+					Failing: []FailingCheck{
+						{
+							ID: "go-affected",
+							Cases: []FailingCase{
+								{Name: "TestB", Assertion: "err b"},
+								{Name: "TestA", Assertion: "err a"},
+							},
+						},
+						{
+							ID: "tillr-docs",
+							Cases: []FailingCase{
+								{Name: "TestDoc2", Assertion: "doc err 2"},
+								{Name: "TestDoc1", Assertion: "doc err 1"},
+							},
+						},
+					},
+				}},
+			},
+			want: []RefusalCause{
+				{Cause: "gate:go-affected:TestA:err a"},
+				{Cause: "gate:tillr-docs:TestDoc1:doc err 1"},
 			},
 		},
 		{
