@@ -21,6 +21,7 @@ route
 run_id
 runner_pid
 runner_start
+scout_fallback
 seat
 started_at
 state

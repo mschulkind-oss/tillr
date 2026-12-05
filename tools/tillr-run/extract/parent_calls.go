@@ -76,10 +76,12 @@ func ParentCalls(records []map[string]any) (reads, search int64) {
 var shellSegmentSplit = regexp.MustCompile(`&&|\|\||;|\||\n`)
 
 // checkCommandPrefixes are the shell commands that check or record the parent's own work:
-// the document checker, the fast document gate checks, and git status, diff, add and commit.
+// the document checker, the fast document gate checks, and git status, diff, add, commit, and hash-object.
 var checkCommandPrefixes = []string{
-	"uvx vantage-check", "vantage-check", "tillr-gate", "go run -C tools/tillr-gate",
-	"git status", "git diff", "git add", "git commit",
+	"uvx vantage-check", "vantage-check", "tillr-gate", "tools/gate/repo-gate",
+	"go run -C tools/tillr-gate", "go run -C tools/tillr ./cmd/tillr-docs-check",
+	"just fast-checks", "just format", "just pack-sync",
+	"git status", "git diff", "git add", "git commit", "git hash-object",
 }
 
 // IsSearchShellCommand reports whether a shell command counts toward the parent's

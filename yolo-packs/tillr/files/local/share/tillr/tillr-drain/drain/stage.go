@@ -1021,6 +1021,9 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 	}
 	// A design run (and a read-only plan run) may spawn only read-only scouts, pinned
 	// to the scout seat's route; the adapters read this file and enforce it at spawn.
+	if err := os.Remove(filepath.Join(metadataDir, "scout-fallback")); err != nil && !os.IsNotExist(err) {
+		return Externalf("clearing %s: %v", filepath.Join(metadataDir, "scout-fallback"), err)
+	}
 	if sub, ok := policy.CompileSubagentPolicy(spec.Policy, stagedSeat(recorded, spec), stagedAccess); ok {
 		files = append(files, stagedFile{policy.SubagentPolicyFile, string(policy.SubagentPolicyJSON(sub))})
 	} else {

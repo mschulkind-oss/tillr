@@ -1002,6 +1002,13 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	// Final accounting must survive every cancellation of the face. readSpend still
 	// applies its own bounded timeout to this detached context.
 	payload.Usage, note = readSpend(context.WithoutCancel(ctx), opts.BackendsDir, req.Command[0], req.Backend, durableDir, logPath, payload.ExitCode, true)
+	if payload.Usage != nil && payload.Usage.Details != nil && payload.Usage.Details.ScoutFallback {
+		payload.ScoutFallback = true
+	} else if _, err := os.Stat(filepath.Join(laneDir, "scout-fallback")); err == nil {
+		payload.ScoutFallback = true
+	} else if _, err := os.Stat(filepath.Join(durableDir, "scout-fallback")); err == nil {
+		payload.ScoutFallback = true
+	}
 	// The children's spend rolls into the run's totals once, here, from the same merged
 	// records the run.child-session events carry.
 	payload.Usage = RollChildren(payload.Usage, workerRecords.childRollup(), workerRecords.recorded)

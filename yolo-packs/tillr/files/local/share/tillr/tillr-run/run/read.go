@@ -146,30 +146,31 @@ func StatusRecordWithLiveness(r *store.Reader, storePath, runID string) (record.
 
 func statusRecord(r *store.Reader, storePath, runID string, checkLiveness bool) (record.Envelope, bool, error) {
 	var (
-		payload     Record
-		itemID      sql.NullString
-		route       sql.NullString
-		harness     sql.NullString
-		seat        sql.NullString
-		workflow    sql.NullString
-		node        sql.NullString
-		exitCode    sql.NullInt64
-		startedAt   int64
-		finishedAt  int64
-		refs        string
-		tokens      sql.NullInt64
-		costUSD     sql.NullFloat64
-		endCause    sql.NullString
-		extSet      sql.NullString
-		runnerPID   sql.NullInt64
-		runnerStart sql.NullString
+		payload       Record
+		itemID        sql.NullString
+		route         sql.NullString
+		harness       sql.NullString
+		seat          sql.NullString
+		workflow      sql.NullString
+		node          sql.NullString
+		exitCode      sql.NullInt64
+		startedAt     int64
+		finishedAt    int64
+		refs          string
+		tokens        sql.NullInt64
+		costUSD       sql.NullFloat64
+		endCause      sql.NullString
+		extSet        sql.NullString
+		runnerPID     sql.NullInt64
+		runnerStart   sql.NullString
+		scoutFallback sql.NullInt64
 	)
 	err := r.QueryRow(
 		`SELECT run_id, item_id, lane_id, backend, route, harness, seat, workflow, node, state, exit_code, started_at, finished_at, artifact_refs, event_seq,
-		        usage_tokens, usage_cost_usd, end_cause, extension_set, runner_pid, runner_start
+		        usage_tokens, usage_cost_usd, end_cause, extension_set, runner_pid, runner_start, scout_fallback
 		   FROM runs WHERE run_id = ?`, runID,
 	).Scan(&payload.RunID, &itemID, &payload.LaneID, &payload.Backend, &route, &harness, &seat, &workflow, &node, &payload.State, &exitCode,
-		&startedAt, &finishedAt, &refs, &payload.EventSeq, &tokens, &costUSD, &endCause, &extSet, &runnerPID, &runnerStart)
+		&startedAt, &finishedAt, &refs, &payload.EventSeq, &tokens, &costUSD, &endCause, &extSet, &runnerPID, &runnerStart, &scoutFallback)
 	if errors.Is(err, sql.ErrNoRows) {
 		return statusEnvelope(statusPayload{RunID: runID}, time.Now().UTC())
 	}
@@ -204,6 +205,9 @@ func statusRecord(r *store.Reader, storePath, runID string, checkLiveness bool) 
 	}
 	if extSet.Valid {
 		payload.ExtensionSet = extSet.String
+	}
+	if scoutFallback.Valid && scoutFallback.Int64 != 0 {
+		payload.ScoutFallback = true
 	}
 	// A NULL item_id stays an empty string, which the record's own encoding omits: the
 	// run named no item, and the answer carries no id rather than an invented one.
@@ -295,6 +299,9 @@ func statusRecord(r *store.Reader, storePath, runID string, checkLiveness bool) 
 			payload.SettledAt = finish.SettledAt
 			payload.HarnessEndedAt = finish.HarnessEndedAt
 			payload.StatedEnding = finish.StatedEnding
+			if finish.ScoutFallback {
+				payload.ScoutFallback = true
+			}
 			if payload.ExtensionSet == "" {
 				payload.ExtensionSet = finish.ExtensionSet
 			}

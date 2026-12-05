@@ -46,6 +46,17 @@ func TestSubagentPolicyDesignPinsScoutSeat(t *testing.T) {
 			t.Fatalf("%s must not be allowed", banned)
 		}
 	}
+	if s.ParentLimits == nil {
+		t.Fatal("design policy missing parent_limits")
+	}
+	if !reflect.DeepEqual(s.ParentLimits.StrippedTools, []string{"grep", "find", "ls", "codemode", "background_task"}) {
+		t.Fatalf("stripped_tools %v", s.ParentLimits.StrippedTools)
+	}
+	if s.ParentLimits.ShellWarnAt != 6 || s.ParentLimits.ShellCap != 10 ||
+		s.ParentLimits.ReadWarnAt != 15 || s.ParentLimits.ReadCap != 30 ||
+		s.ParentLimits.ReadBonusPerBatch != 15 || !s.ParentLimits.ScoutUnlockOnFail {
+		t.Fatalf("unexpected parent_limits %+v", s.ParentLimits)
+	}
 	if !bytes.Equal(SubagentPolicyJSON(s), SubagentPolicyJSON(s)) {
 		t.Fatal("not deterministic")
 	}
@@ -59,8 +70,12 @@ func TestSubagentPolicyOnlyDesignAndReadOnlyPlan(t *testing.T) {
 		want         bool
 	}{{"design", "write", true}, {"plan", "read_only", true}, {"plan", "write", false}, {"build", "write", false}}
 	for _, c := range cases {
-		if _, ok := CompileSubagentPolicy(p, c.seat, c.access); ok != c.want {
+		s, ok := CompileSubagentPolicy(p, c.seat, c.access)
+		if ok != c.want {
 			t.Errorf("%s/%s: got %v", c.seat, c.access, ok)
+		}
+		if ok && c.seat == "plan" && s.ParentLimits != nil {
+			t.Errorf("read-only plan run unexpectedly got design parent_limits: %+v", s.ParentLimits)
 		}
 	}
 	p.SeatLists, p.Seats = nil, map[string]string{"design": "d"}

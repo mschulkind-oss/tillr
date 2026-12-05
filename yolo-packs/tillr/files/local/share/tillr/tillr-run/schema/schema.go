@@ -89,6 +89,7 @@ CREATE TABLE IF NOT EXISTS runs (
   child_cost_usd REAL,
   parent_read_calls INTEGER,
   parent_search_bash_calls INTEGER,
+  scout_fallback INTEGER,
   runner_pid    INTEGER,
   runner_start  TEXT
 );
@@ -162,6 +163,7 @@ func init() {
 		{"runs", "lease_epoch", "INTEGER NOT NULL DEFAULT 0"},
 		{"runs", "child_runs", "INTEGER"}, {"runs", "child_tokens", "INTEGER"}, {"runs", "child_cost_usd", "REAL"},
 		{"runs", "parent_read_calls", "INTEGER"}, {"runs", "parent_search_bash_calls", "INTEGER"},
+		{"runs", "scout_fallback", "INTEGER"},
 		{"runs", "runner_pid", "INTEGER"}, {"runs", "runner_start", "TEXT"},
 	} {
 		if err := store.RegisterColumn(Utility, col.table, col.name, col.decl); err != nil {

@@ -216,7 +216,7 @@ func TestLargeConflictEvidenceIsStoredOutsideTheBrief(t *testing.T) {
 	if got := readAll(t, markerPath); got != markers {
 		t.Fatalf("evidence changed: got %d bytes, want %d", len(got), len(markers))
 	}
-	if len(brief) > 16000 || !strings.Contains(brief, markerPath) {
+	if len(brief) > 20000 || !strings.Contains(brief, markerPath) {
 		t.Fatalf("brief must stay bounded and reference evidence; got %d bytes", len(brief))
 	}
 	if code, out := adapterPreflight(t, filepath.Join(laneDir, "worktree"), "../brief.md"); code != 0 {

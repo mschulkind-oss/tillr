@@ -12,6 +12,7 @@ type UsageDetails struct {
 	// extractor measures them from the stream and exec lifts them onto Usage.
 	ParentReadCalls       *int64 `json:"parent_read_calls,omitempty"`
 	ParentSearchBashCalls *int64 `json:"parent_search_bash_calls,omitempty"`
+	ScoutFallback         bool   `json:"scout_fallback,omitempty"`
 }
 
 type ModelUsage struct {

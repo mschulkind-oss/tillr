@@ -194,6 +194,9 @@ type Record struct {
 	// StatedEnding is the structured ending record read from the adapter's structured
 	// output (never log-tail inference). Nil when the run ended due to an exception.
 	StatedEnding *StatedEnding `json:"stated_ending,omitempty"`
+	// ScoutFallback records that the design-seat adapter guard unlocked parent read and
+	// bash after a scout subagent failed or timed out following fallback-chain retry.
+	ScoutFallback bool `json:"scout_fallback,omitempty"`
 }
 
 // Usage is one run's spend, as its backend reported it. Each field is a pointer because
@@ -326,8 +329,8 @@ func Apply(ctx context.Context, tx *store.Tx, env record.Envelope) (record.Envel
 	}
 	if _, err := tx.Exec(
 		`INSERT INTO runs (run_id, item_id, lane_id, backend, route, harness, seat, workflow, node, state, machine_state, generation, lease_epoch, exit_code, started_at, finished_at, artifact_refs, usage_tokens, usage_cost_usd, end_cause, extension_set,
-		                  child_runs, child_tokens, child_cost_usd, parent_read_calls, parent_search_bash_calls)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		                  child_runs, child_tokens, child_cost_usd, parent_read_calls, parent_search_bash_calls, scout_fallback)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(run_id) DO UPDATE SET
 		   item_id = excluded.item_id, lane_id = excluded.lane_id, backend = excluded.backend,
 		   route = excluded.route, harness = excluded.harness,
@@ -340,7 +343,8 @@ func Apply(ctx context.Context, tx *store.Tx, env record.Envelope) (record.Envel
 		   extension_set = excluded.extension_set,
 		   child_runs = excluded.child_runs, child_tokens = excluded.child_tokens,
 		   child_cost_usd = excluded.child_cost_usd, parent_read_calls = excluded.parent_read_calls,
-		   parent_search_bash_calls = excluded.parent_search_bash_calls`,
+		   parent_search_bash_calls = excluded.parent_search_bash_calls,
+		   scout_fallback = excluded.scout_fallback`,
 		payload.RunID, nullableText(payload.ItemID), payload.LaneID, payload.Backend, nullableText(payload.Route), nullableText(payload.Harness),
 		nullableText(payload.Seat), nullableText(payload.Workflow), nullableText(payload.Node), payload.State, nextMachineState, laneEpoch,
 		exitCodeArg(payload.ExitCode), started.UnixMilli(), finished.UnixMilli(), string(refs),
@@ -350,6 +354,7 @@ func Apply(ctx context.Context, tx *store.Tx, env record.Envelope) (record.Envel
 		childArg(payload.Usage, func(u *Usage) any { return ptrArg(u.ChildCostUSD) }),
 		childArg(payload.Usage, func(u *Usage) any { return ptrArg(u.ParentReadCalls) }),
 		childArg(payload.Usage, func(u *Usage) any { return ptrArg(u.ParentSearchBashCalls) }),
+		boolIntArg(payload.ScoutFallback),
 	); err != nil {
 		return record.Envelope{}, Internalf("writing the run: %v", err)
 	}
@@ -520,6 +525,13 @@ func ptrArg[T any](p *T) any {
 		return nil
 	}
 	return *p
+}
+
+func boolIntArg(v bool) any {
+	if !v {
+		return nil
+	}
+	return 1
 }
 
 func usageCostArg(usage *Usage) any {

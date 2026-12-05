@@ -21,6 +21,51 @@ const (
 // Writing roles (worker, delegate) and Tier-3 roles (designer, oracle) are never listed.
 var ReadOnlySubagentRoles = []string{"scout", "researcher", "evidence-auditor"}
 
+// DesignStrippedTools are the dedicated search, script, and background tools stripped
+// from a design-seat parent session under OQ-RD2 Option B.
+var DesignStrippedTools = []string{"grep", "find", "ls", "codemode", "background_task"}
+
+// DesignUncappedCommands are the check, gate, and git-bookkeeping shell prefixes that do
+// not count against the design-seat parent's non-check shell budget.
+var DesignUncappedCommands = []string{
+	"uvx vantage-check",
+	"vantage-check",
+	"tillr-gate",
+	"tools/gate/repo-gate",
+	"go run -C tools/tillr-gate",
+	"go run -C tools/tillr ./cmd/tillr-docs-check",
+	"just fast-checks",
+	"just format",
+	"just pack-sync",
+	"git status",
+	"git diff",
+	"git add",
+	"git commit",
+	"git hash-object",
+}
+
+// DesignParentLimitDefaults are the OQ-RD2 Option B parent call budgets for design runs.
+const (
+	DesignShellWarnAt       = 6
+	DesignShellCap          = 10
+	DesignReadWarnAt        = 15
+	DesignReadCap           = 30
+	DesignReadBonusPerBatch = 15
+)
+
+// ParentToolLimits encodes OQ-RD2 Option B's parent tool restrictions and search/read
+// budgets for a design-seat run.
+type ParentToolLimits struct {
+	StrippedTools     []string `json:"stripped_tools"`
+	UncappedCommands  []string `json:"uncapped_commands"`
+	ShellWarnAt       int      `json:"shell_warn_at"`
+	ShellCap          int      `json:"shell_cap"`
+	ReadWarnAt        int      `json:"read_warn_at"`
+	ReadCap           int      `json:"read_cap"`
+	ReadBonusPerBatch int      `json:"read_bonus_per_batch"`
+	ScoutUnlockOnFail bool     `json:"scout_unlock_on_fail"`
+}
+
 // SubagentRoute is one backend a child role may run on. Every value is read from the
 // policy; no model id is spelled in this package.
 type SubagentRoute struct {
@@ -44,6 +89,7 @@ type SubagentPolicy struct {
 	MaxConcurrency int                     `json:"max_concurrency"`
 	TimeoutMS      int                     `json:"timeout_ms"`
 	Agents         map[string]SubagentRole `json:"agents"`
+	ParentLimits   *ParentToolLimits       `json:"parent_limits,omitempty"`
 }
 
 // adapterKind answers the harness an adapter path names: `run-pi` is "pi".
@@ -81,6 +127,18 @@ func CompileSubagentPolicy(p *Policy, seat, access string) (SubagentPolicy, bool
 	}
 	for _, role := range out.AllowedAgents {
 		out.Agents[role] = SubagentRole{SubagentRoute: routes[0], Fallbacks: append([]SubagentRoute(nil), routes[1:]...)}
+	}
+	if seat == "design" {
+		out.ParentLimits = &ParentToolLimits{
+			StrippedTools:     append([]string(nil), DesignStrippedTools...),
+			UncappedCommands:  append([]string(nil), DesignUncappedCommands...),
+			ShellWarnAt:       DesignShellWarnAt,
+			ShellCap:          DesignShellCap,
+			ReadWarnAt:        DesignReadWarnAt,
+			ReadCap:           DesignReadCap,
+			ReadBonusPerBatch: DesignReadBonusPerBatch,
+			ScoutUnlockOnFail: true,
+		}
 	}
 	return out, true
 }

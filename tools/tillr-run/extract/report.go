@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -655,6 +656,12 @@ func RunCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		reads, search := ParentCalls(records)
 		found.UsageDetails.ParentReadCalls, found.UsageDetails.ParentSearchBashCalls = &reads, &search
 	}
+	if hasScoutFallback(streamPath, streamText) {
+		if found.UsageDetails == nil {
+			found.UsageDetails = &run.UsageDetails{}
+		}
+		found.UsageDetails.ScoutFallback = true
+	}
 	text := found.Text
 
 	if *landingOffer != "" {
@@ -763,4 +770,26 @@ func RunCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return ExitIncomplete
 	}
 	return footerResultExit[result]
+}
+
+func hasScoutFallback(streamPath, streamText string) bool {
+	if streamPath != "" {
+		if _, err := os.Stat(filepath.Join(filepath.Dir(streamPath), "scout-fallback")); err == nil {
+			return true
+		}
+	}
+	if strings.Contains(streamText, `"scout_fallback":true`) || strings.Contains(streamText, `"scout_fallback": true`) {
+		records, _ := Records(streamText)
+		for _, rec := range records {
+			if v, ok := rec["scout_fallback"].(bool); ok && v {
+				return true
+			}
+			if details := asMap(rec["details"]); details != nil {
+				if v, ok := details["scout_fallback"].(bool); ok && v {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
