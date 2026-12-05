@@ -50,6 +50,7 @@ type Config struct {
 	Prose         ProseConfig          `json:"prose"`
 	Mechanical    MechanicalConfig     `json:"mechanical"`
 	BugClassAudit *BugClassAuditConfig `json:"bug_class_audit,omitempty"`
+	DeepDiveAudit *DeepDiveAuditConfig `json:"deep_dive_audit,omitempty"`
 }
 
 // TriggerConfig declares when a composable loop fires.
@@ -116,6 +117,36 @@ type FailureShapeRule struct {
 	DefaultRecommendation string        `json:"default_recommendation,omitempty"`
 	WhatWouldChange       string        `json:"what_would_change,omitempty"`
 	DecisionQuestion      string        `json:"decision_question,omitempty"`
+}
+
+// DeepDiveAuditConfig configures default audit targets and checks for the
+// deep-dive-audit loop.
+type DeepDiveAuditConfig struct {
+	Packages      []string          `json:"packages,omitempty"`
+	ReferenceDocs []string          `json:"reference_docs,omitempty"`
+	SMSpecs       []SMSpecTarget    `json:"sm_specs,omitempty"`
+	CodeAnchors   []CodeAnchorCheck `json:"code_anchors,omitempty"`
+	MaxDocAgeDays int               `json:"max_doc_age_days,omitempty"`
+	StatemapBin   string            `json:"statemap_bin,omitempty"`
+}
+
+// SMSpecTarget declares one .sm transition specification and its optional
+// generated Go and exported Markdown drift targets.
+type SMSpecTarget struct {
+	Spec     string `json:"spec"`
+	Package  string `json:"package,omitempty"`
+	GoOut    string `json:"go_out,omitempty"`
+	MdOut    string `json:"md_out,omitempty"`
+	Template string `json:"template,omitempty"`
+}
+
+// CodeAnchorCheck declares a reference doc + source file + symbol invariant
+// verified during a deep-dive audit.
+type CodeAnchorCheck struct {
+	ID      string   `json:"id"`
+	Doc     string   `json:"doc"`
+	File    string   `json:"file"`
+	Symbols []string `json:"symbols"`
 }
 
 // MatchesCharter reports whether the loop attaches to the given active charter.
@@ -296,6 +327,11 @@ func (c Config) Validate() error {
 			return fmt.Errorf("bug_class_audit: %w", err)
 		}
 	}
+	if c.DeepDiveAudit != nil {
+		if err := c.DeepDiveAudit.Validate(); err != nil {
+			return fmt.Errorf("deep_dive_audit: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -333,6 +369,56 @@ func (b BugClassAuditConfig) Validate() error {
 		}
 		if len(s.MatchAny) == 0 && len(s.MatchTags) == 0 {
 			return fmt.Errorf("failure_shapes[%d] (%s) requires match_any or match_tags", i, s.ID)
+		}
+	}
+	return nil
+}
+
+// Validate checks DeepDiveAuditConfig fields.
+func (d DeepDiveAuditConfig) Validate() error {
+	if d.MaxDocAgeDays < 0 {
+		return fmt.Errorf("max_doc_age_days must be >= 0, got %d", d.MaxDocAgeDays)
+	}
+	for i, pkg := range d.Packages {
+		if strings.TrimSpace(pkg) == "" {
+			return fmt.Errorf("packages[%d] must be non-empty", i)
+		}
+	}
+	for i, doc := range d.ReferenceDocs {
+		if strings.TrimSpace(doc) == "" {
+			return fmt.Errorf("reference_docs[%d] must be non-empty", i)
+		}
+	}
+	seenSpecs := map[string]bool{}
+	for i, sm := range d.SMSpecs {
+		specPath := strings.TrimSpace(sm.Spec)
+		if specPath == "" {
+			return fmt.Errorf("sm_specs[%d].spec must be non-empty", i)
+		}
+		if seenSpecs[specPath] {
+			return fmt.Errorf("sm_specs duplicate spec %q", specPath)
+		}
+		seenSpecs[specPath] = true
+	}
+	seenAnchors := map[string]bool{}
+	for i, a := range d.CodeAnchors {
+		if strings.TrimSpace(a.ID) == "" {
+			return fmt.Errorf("code_anchors[%d].id must be non-empty", i)
+		}
+		if seenAnchors[a.ID] {
+			return fmt.Errorf("code_anchors duplicate id %q", a.ID)
+		}
+		seenAnchors[a.ID] = true
+		if strings.TrimSpace(a.Doc) == "" || strings.TrimSpace(a.File) == "" {
+			return fmt.Errorf("code_anchors[%d] (%s) requires doc and file", i, a.ID)
+		}
+		if len(a.Symbols) == 0 {
+			return fmt.Errorf("code_anchors[%d] (%s) requires at least one symbol", i, a.ID)
+		}
+		for j, sym := range a.Symbols {
+			if strings.TrimSpace(sym) == "" {
+				return fmt.Errorf("code_anchors[%d].symbols[%d] must be non-empty", i, j)
+			}
 		}
 	}
 	return nil

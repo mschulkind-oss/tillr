@@ -97,6 +97,13 @@ func StartCycle(ctx context.Context, s *store.Store, cfg Config, triggerPayload 
 	if err := json.Unmarshal(triggerPayload, &triggerObj); err != nil || triggerObj == nil {
 		return Cycle{}, fmt.Errorf("loops: trigger payload must be a JSON object")
 	}
+	if cfg.DeepDiveAudit != nil {
+		if populateDeepDiveTriggerDefaults(triggerObj, cfg.DeepDiveAudit) {
+			if merged, err := json.Marshal(triggerObj); err == nil {
+				triggerPayload = merged
+			}
+		}
+	}
 
 	var charter string
 	var failures []CheckpointFailure
@@ -592,12 +599,14 @@ func evalPrecondition(pre Precondition, cfg Config, charter string, triggerObj m
 			}
 		}
 		return nil
+	case pre.Check == "deep_dive.scope_declared":
+		return evalDeepDiveScopeDeclared(pre, triggerObj)
 	default:
 		return &CheckpointFailure{
 			ID:     pre.ID,
 			Kind:   "precondition",
 			Reason: fmt.Sprintf("unknown precondition check %q", pre.Check),
-			Hint:   "use a supported precondition check (store.accessible, charter.matches, trigger.payload.present, trigger.<field>.present, trigger.<field>.non_empty)",
+			Hint:   "use a supported precondition check (store.accessible, charter.matches, deep_dive.scope_declared, trigger.payload.present, trigger.<field>.present, trigger.<field>.non_empty)",
 		}
 	}
 }
@@ -630,6 +639,10 @@ func evalPostcondition(
 		return evalBriefsCoveredForFlaggedClusters(r, cycle.CycleID, latestByKind, allByKind)
 	case "briefs.valid":
 		return evalBriefsValid(r, cycle.CycleID, allByKind)
+	case "deep_dive.statemap_recorded":
+		return evalDeepDiveStatemapRecorded(triggerObj, latestByKind)
+	case "deep_dive.findings_tracked":
+		return evalDeepDiveFindingsTracked(r, latestByKind, allByKind)
 	}
 
 	// evidence.<kind>.present

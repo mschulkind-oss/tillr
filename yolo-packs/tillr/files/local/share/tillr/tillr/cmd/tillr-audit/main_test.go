@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr/loops"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 func TestTillrAuditCLILifecycle(t *testing.T) {
@@ -102,5 +103,138 @@ func TestTillrAuditCLILifecycle(t *testing.T) {
 	}
 	if len(listed) != 1 || listed[0].State != loops.CycleStateClosed {
 		t.Fatalf("unexpected list result: %+v", listed)
+	}
+}
+
+func TestTillrAuditDeepDiveCLI(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tmp := t.TempDir()
+	storePath := filepath.Join(tmp, "state.db")
+	loopsDir := filepath.Join(tmp, "loops")
+	repoRoot := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(loopsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repoRoot, "docs", "reference"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repoRoot, "pkg", "demo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed items table in store so findings-tracked and --auto-file can interact with items.
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS items (
+			item_id TEXT PRIMARY KEY,
+			title TEXT NOT NULL,
+			task TEXT NOT NULL DEFAULT '',
+			state TEXT NOT NULL,
+			finding TEXT NOT NULL DEFAULT '',
+			intake_source TEXT NOT NULL DEFAULT '',
+			updated_at INTEGER NOT NULL DEFAULT 0
+		)`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+
+	if err := os.WriteFile(filepath.Join(repoRoot, "docs", "reference", "demo.md"), []byte("# demo\nUses DemoFunc.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoRoot, "pkg", "demo", "demo.go"), []byte("package demo\nfunc DemoFunc() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ddCfg := `{
+		"version": 1,
+		"id": "deep-dive-audit",
+		"kind": "meta-loop",
+		"charters": ["*"],
+		"trigger": {"type": "manual"},
+		"prose": {"instructions": "audit demo"},
+		"mechanical": {
+			"preconditions": [
+				{"id": "store-readable", "check": "store.accessible"},
+				{"id": "scope-declared", "check": "deep_dive.scope_declared"}
+			],
+			"evidence_required": [
+				{"kind": "audit_scope", "fields": ["packages", "reference_docs", "sm_specs"]},
+				{"kind": "statemap_results", "fields": ["status", "specs_checked", "results"]},
+				{"kind": "reference_audit", "fields": ["docs_checked", "anchors_checked", "findings"]}
+			],
+			"postconditions": [
+				{"id": "scope-recorded", "predicate": "evidence.audit_scope.present"},
+				{"id": "statemap-verified", "predicate": "deep_dive.statemap_recorded"},
+				{"id": "findings-tracked", "predicate": "deep_dive.findings_tracked"}
+			],
+			"on_violation": "refuse-close"
+		},
+		"deep_dive_audit": {
+			"packages": ["pkg/demo"],
+			"reference_docs": ["docs/reference/demo.md"],
+			"sm_specs": [],
+			"code_anchors": [
+				{"id": "demo-anchor", "doc": "docs/reference/demo.md", "file": "pkg/demo/demo.go", "symbols": ["DemoFunc"]}
+			]
+		}
+	}`
+	if err := os.WriteFile(filepath.Join(loopsDir, "deep-dive-audit.json"), []byte(ddCfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Clean pass -> exit 0, cycle closed, statemap N/A.
+	var out, errBuf bytes.Buffer
+	code := run(ctx, []string{"deep-dive", "--store", storePath, "--loops-dir", loopsDir, "--repo-root", repoRoot, "--by", "tester", "--json"}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("clean deep-dive exit=%d stdout=%s stderr=%s", code, out.String(), errBuf.String())
+	}
+	var cleanRes loops.DeepDiveRunResult
+	if err := json.Unmarshal(out.Bytes(), &cleanRes); err != nil {
+		t.Fatalf("decoding clean deep-dive JSON: %v", err)
+	}
+	if !cleanRes.Verify.OK || cleanRes.Cycle.State != loops.CycleStateClosed || cleanRes.Statemap.Status != "na" {
+		t.Fatalf("unexpected clean result: %+v", cleanRes)
+	}
+
+	// 2. Introduce code anchor drift -> without --auto-file, must exit 1 with findings-tracked refusal.
+	if err := os.WriteFile(filepath.Join(repoRoot, "pkg", "demo", "demo.go"), []byte("package demo\nfunc RenamedFunc() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errBuf.Reset()
+	code = run(ctx, []string{"deep-dive", "--store", storePath, "--loops-dir", loopsDir, "--repo-root", repoRoot, "--by", "tester", "--json"}, &out, &errBuf)
+	if code != 1 {
+		t.Fatalf("drifted deep-dive without --auto-file exit=%d, want 1 (stdout=%s stderr=%s)", code, out.String(), errBuf.String())
+	}
+	var refusedRes loops.DeepDiveRunResult
+	if err := json.Unmarshal(out.Bytes(), &refusedRes); err != nil {
+		t.Fatalf("decoding refused deep-dive JSON: %v (stdout=%s)", err, out.String())
+	}
+	if refusedRes.Verify.OK || len(refusedRes.Verify.Failures) == 0 || refusedRes.Verify.Failures[0].ID != "findings-tracked" {
+		t.Fatalf("expected findings-tracked refusal, got %+v", refusedRes.Verify)
+	}
+
+	// 3. Re-run with --auto-file -> files item and closes cleanly (exit 0).
+	out.Reset()
+	errBuf.Reset()
+	code = run(ctx, []string{"deep-dive", "--store", storePath, "--loops-dir", loopsDir, "--repo-root", repoRoot, "--by", "tester", "--auto-file", "--json"}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("drifted deep-dive with --auto-file exit=%d stdout=%s stderr=%s", code, out.String(), errBuf.String())
+	}
+	var filedRes loops.DeepDiveRunResult
+	if err := json.Unmarshal(out.Bytes(), &filedRes); err != nil {
+		t.Fatalf("decoding filed deep-dive JSON: %v", err)
+	}
+	if !filedRes.Verify.OK || filedRes.Cycle.State != loops.CycleStateClosed {
+		t.Fatalf("expected closed cycle after --auto-file, got %+v", filedRes.Verify)
+	}
+	if len(filedRes.ReferenceAudit.Findings) != 1 || filedRes.ReferenceAudit.Findings[0].ItemID == "" {
+		t.Fatalf("expected 1 tracked finding with item_id, got %+v", filedRes.ReferenceAudit.Findings)
 	}
 }

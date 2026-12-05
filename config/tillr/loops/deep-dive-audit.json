@@ -1,0 +1,108 @@
+{
+  "version": 1,
+  "id": "deep-dive-audit",
+  "kind": "meta-loop",
+  "charters": ["git-landing"],
+  "trigger": {
+    "type": "schedule",
+    "interval": "168h",
+    "every_landings": 100
+  },
+  "prose": {
+    "summary": "Proactively audit live routing/handler code against reference docs and .sm transition specifications to surface latent structural defects before they fire in production.",
+    "instructions": "Compare live routing and handler code against declared reference docs and .sm transition specs: (1) verify target scope (packages, reference_docs, sm_specs); (2) run statemap check, statemap export --md --check, and statemap gen --go --check (or record explicit N/A with na_reason when a package has no .sm spec yet); (3) inspect reference doc freshness, code anchors, dead-ends, unowned waits without timeouts, unguarded self-loops, and terminal immutability; (4) ensure every surfaced latent defect is linked to an existing open item_id or filed as a deduplicated item in .tillr/state.db before closing the cycle.",
+    "context_inputs": [
+      "packages",
+      "reference_docs",
+      "sm_specs",
+      "code_anchors"
+    ]
+  },
+  "mechanical": {
+    "preconditions": [
+      {
+        "id": "store-readable",
+        "check": "store.accessible"
+      },
+      {
+        "id": "charter-match",
+        "check": "charter.matches"
+      },
+      {
+        "id": "scope-declared",
+        "check": "deep_dive.scope_declared"
+      }
+    ],
+    "evidence_required": [
+      {
+        "kind": "audit_scope",
+        "fields": [
+          "packages",
+          "reference_docs",
+          "sm_specs"
+        ]
+      },
+      {
+        "kind": "statemap_results",
+        "fields": [
+          "status",
+          "specs_checked",
+          "results"
+        ]
+      },
+      {
+        "kind": "reference_audit",
+        "fields": [
+          "docs_checked",
+          "anchors_checked",
+          "findings"
+        ]
+      }
+    ],
+    "postconditions": [
+      {
+        "id": "scope-recorded",
+        "predicate": "evidence.audit_scope.present"
+      },
+      {
+        "id": "statemap-verified",
+        "predicate": "deep_dive.statemap_recorded"
+      },
+      {
+        "id": "findings-tracked",
+        "predicate": "deep_dive.findings_tracked"
+      }
+    ],
+    "on_violation": "refuse-close"
+  },
+  "deep_dive_audit": {
+    "packages": [
+      "tools/tillr-drain/internal/alertrouting",
+      "tools/tillr-drain/drain"
+    ],
+    "reference_docs": [
+      "docs/reference/alert-triage-transitions.md",
+      "docs/reference/drain-transitions.md"
+    ],
+    "sm_specs": [
+      {
+        "spec": "tools/tillr-drain/internal/alertrouting/alert-triage.sm",
+        "package": "alertrouting",
+        "go_out": "tools/tillr-drain/internal/alertrouting/zz_generated_transitions.go",
+        "md_out": "docs/reference/alert-triage-transitions.md"
+      }
+    ],
+    "code_anchors": [
+      {
+        "id": "alert-triage-handlers",
+        "doc": "docs/reference/alert-triage-transitions.md",
+        "file": "tools/tillr-drain/drain/alert_triage.go",
+        "symbols": [
+          "dispatchAlertTriage",
+          "finishAlertTriage",
+          "recoverStaleTriageClaims"
+        ]
+      }
+    ]
+  }
+}

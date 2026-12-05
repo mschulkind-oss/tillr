@@ -1,5 +1,5 @@
 // Command tillr-audit enforces composable audit loop checkpoints and runs
-// bug-class-audit clustering and Owner Brainstorm Brief emission.
+// bug-class-audit and deep-dive-audit loops.
 package main
 
 import (
@@ -24,6 +24,7 @@ const usage = `usage:
   tillr-audit close --store <path> --cycle <id> --by <actor> [--json]
   tillr-audit list --store <path> [--loop <id>] [--limit <n>] [--json]
   tillr-audit audit-bugs --store <path> [--loops-dir <dir>] [--by <actor>] [--json]
+  tillr-audit deep-dive --store <path> [--loops-dir <dir>] [--repo-root <dir>] [--statemap-bin <path>] [--by <actor>] [--auto-file] [--json]
 `
 
 func main() { os.Exit(run(context.Background(), os.Args[1:], os.Stdout, os.Stderr)) }
@@ -46,6 +47,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return cmdList(ctx, args[1:], stdout, stderr)
 	case "audit-bugs":
 		return cmdAuditBugs(ctx, args[1:], stdout, stderr)
+	case "deep-dive":
+		return cmdDeepDive(ctx, args[1:], stdout, stderr)
 	case "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
@@ -281,6 +284,61 @@ func cmdAuditBugs(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	}
 	fmt.Fprintf(stdout, "cycle=%s clusters=%d emitted=%d deduplicated=%d\n",
 		res.Cycle.CycleID, len(res.Report.Clusters), len(res.EmitResult.Emitted), len(res.EmitResult.Deduplicated))
+	return 0
+}
+
+func cmdDeepDive(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("deep-dive", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	storePath := fs.String("store", "", "path to .tillr/state.db")
+	loopsDir := fs.String("loops-dir", "config/tillr/loops", "directory containing deep-dive-audit.json")
+	repoRoot := fs.String("repo-root", ".", "repository root containing target packages, reference docs, and .sm specs")
+	statemapBin := fs.String("statemap-bin", "", "optional explicit path to statemap binary")
+	by := fs.String("by", "tillr-audit", "closing actor")
+	autoFile := fs.Bool("auto-file", false, "link or file deduplicated items for surfaced findings")
+	asJSON := fs.Bool("json", false, "output JSON")
+	if err := fs.Parse(args); err != nil || *storePath == "" || fs.NArg() != 0 {
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
+
+	cfg, err := loops.LoadConfig(filepath.Join(*loopsDir, "deep-dive-audit.json"))
+	if err != nil {
+		fmt.Fprintf(stderr, "tillr-audit deep-dive: %v\n", err)
+		return 1
+	}
+	s, err := store.Open(ctx, *storePath, true)
+	if err != nil {
+		fmt.Fprintf(stderr, "tillr-audit deep-dive: %v\n", err)
+		return 1
+	}
+	defer s.Close()
+
+	res, err := loops.RunDeepDiveAudit(ctx, s, cfg, loops.DeepDiveOptions{
+		RepoRoot:         *repoRoot,
+		StatemapBin:      *statemapBin,
+		AutoFileFindings: *autoFile,
+	}, *by, time.Now().UTC())
+	if err != nil {
+		var refusal *loops.RefusalError
+		if errors.As(err, &refusal) {
+			if *asJSON {
+				writeJSON(stdout, res)
+			} else {
+				printVerifyText(stderr, res.Verify)
+			}
+			return 1
+		}
+		fmt.Fprintf(stderr, "tillr-audit deep-dive: %v\n", err)
+		return 1
+	}
+	if *asJSON {
+		writeJSON(stdout, res)
+		return 0
+	}
+	fmt.Fprintf(stdout, "cycle=%s statemap=%s docs=%d anchors=%d findings=%d\n",
+		res.Cycle.CycleID, res.Statemap.Status, len(res.ReferenceAudit.DocsChecked),
+		len(res.ReferenceAudit.AnchorsChecked), len(res.ReferenceAudit.Findings))
 	return 0
 }
 
