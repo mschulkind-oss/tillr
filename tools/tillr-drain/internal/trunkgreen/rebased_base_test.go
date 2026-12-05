@@ -265,3 +265,119 @@ func TestVerifyAndSettleRebasedBaseWithoutTrunkGreenJSON(t *testing.T) {
 		t.Fatalf("item_base_sha = %s, want %s", got, targetSHA)
 	}
 }
+
+func TestVerifyAndSettleRebasedBaseWithRefusedLaneStagedBase(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	runGitTest(t, root, "init", "-b", "main")
+	runGitTest(t, root, "config", "user.name", "Test")
+	runGitTest(t, root, "config", "user.email", "test@example.com")
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, root, "add", "a.txt")
+	runGitTest(t, root, "commit", "-m", "base")
+	itemBaseSHA := runGitTest(t, root, "rev-parse", "HEAD")
+
+	// Create a refused lane commit branched from itemBaseSHA (off-trunk).
+	runGitTest(t, root, "checkout", "-b", "lane/refused", itemBaseSHA)
+	if err := os.WriteFile(filepath.Join(root, "lane.txt"), []byte("lane\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, root, "add", "lane.txt")
+	runGitTest(t, root, "commit", "-m", "refused lane commit")
+	refusedStagedSHA := runGitTest(t, root, "rev-parse", "HEAD")
+
+	// Create an unrelated off-trunk commit not descended from itemBaseSHA.
+	runGitTest(t, root, "checkout", "--orphan", "unrelated")
+	if err := os.WriteFile(filepath.Join(root, "u.txt"), []byte("u\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, root, "add", "u.txt")
+	runGitTest(t, root, "commit", "-m", "unrelated")
+	unrelatedSHA := runGitTest(t, root, "rev-parse", "HEAD")
+
+	// Advance main twice ahead of itemBaseSHA.
+	runGitTest(t, root, "checkout", "main")
+	if err := os.WriteFile(filepath.Join(root, "b.txt"), []byte("b\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, root, "add", "b.txt")
+	runGitTest(t, root, "commit", "-m", "trunk move 1")
+	target1SHA := runGitTest(t, root, "rev-parse", "HEAD")
+
+	if err := os.WriteFile(filepath.Join(root, "c.txt"), []byte("c\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, root, "add", "c.txt")
+	runGitTest(t, root, "commit", "-m", "trunk move 2")
+	targetSHA := runGitTest(t, root, "rev-parse", "HEAD")
+
+	laneDir := filepath.Join(root, ".tillr", "lanes", "lane-1")
+	worktree := filepath.Join(laneDir, "worktree")
+	durableDir := filepath.Join(laneDir, "scratch", "run-1")
+	if err := os.MkdirAll(durableDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, root, "worktree", "add", "-b", "lane/item-1", worktree, targetSHA)
+	if err := os.WriteFile(filepath.Join(laneDir, "base_sha"), []byte(refusedStagedSHA+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(laneDir, "item_base_sha"), []byte(itemBaseSHA+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate a second in-run rebase onto targetSHA where PreviousBaseSHA is target1SHA.
+	rbRaw, _ := json.Marshal(RebasedBase{
+		StagedBaseSHA:    refusedStagedSHA,
+		PreviousBaseSHA:  target1SHA,
+		EffectiveBaseSHA: targetSHA,
+		RebasedFromHead:  refusedStagedSHA,
+		RebasedToHead:    targetSHA,
+	})
+	if err := os.WriteFile(filepath.Join(durableDir, RebasedBaseFile), rbRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := VerifyAndSettleRebasedBase(ctx, worktree, laneDir, durableDir, "", targetSHA)
+	if err != nil {
+		t.Fatalf("VerifyAndSettleRebasedBase with refused lane staged base: %v", err)
+	}
+	if !res.Present || !res.Advanced || res.EffectiveBaseSHA != targetSHA || res.PreviousBaseSHA != itemBaseSHA {
+		t.Fatalf("unexpected settlement: %+v", res)
+	}
+	if got := readTrimmed(filepath.Join(laneDir, "base_sha")); got != targetSHA {
+		t.Fatalf("base_sha = %s, want %s", got, targetSHA)
+	}
+	if got := readTrimmed(filepath.Join(laneDir, "item_base_sha")); got != targetSHA {
+		t.Fatalf("item_base_sha = %s, want %s", got, targetSHA)
+	}
+
+	// Second call remains idempotent even after item_base_sha advanced to targetSHA
+	// and PreviousBaseSHA was an intermediate trunk target.
+	res2, err := VerifyAndSettleRebasedBase(ctx, worktree, laneDir, durableDir, "", targetSHA)
+	if err != nil || !res2.Present || res2.Advanced {
+		t.Fatalf("expected idempotent second call, got res=%+v err=%v", res2, err)
+	}
+
+	// An unrelated off-trunk staged_base_sha must still be rejected when unsettled.
+	if err := os.WriteFile(filepath.Join(laneDir, "base_sha"), []byte(unrelatedSHA+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(laneDir, "item_base_sha"), []byte(itemBaseSHA+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	badRaw, _ := json.Marshal(RebasedBase{
+		StagedBaseSHA:    unrelatedSHA,
+		PreviousBaseSHA:  itemBaseSHA,
+		EffectiveBaseSHA: targetSHA,
+		RebasedFromHead:  unrelatedSHA,
+		RebasedToHead:    targetSHA,
+	})
+	if err := os.WriteFile(filepath.Join(durableDir, RebasedBaseFile), badRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyAndSettleRebasedBase(ctx, worktree, laneDir, durableDir, "", targetSHA); err == nil {
+		t.Fatal("expected refusal for unrelated staged_base_sha")
+	}
+}

@@ -147,3 +147,104 @@ func TestValidateLandingOfferAndSettleBaseEmitBaseAdvanced(t *testing.T) {
 		t.Fatalf("duplicate drain.base-advanced count = %d, want 1", count)
 	}
 }
+
+func TestValidateLandingOfferAndSettleBaseWithRefusedLaneStagedBase(t *testing.T) {
+	ctx := context.Background()
+	f, l, _, cand, itemBase, _ := ordinaryCandidateFixture(t)
+	laneDir := l.laneDirPath(cand.LaneID)
+	worktree := l.laneTarget(cand.LaneID)
+	runID := "run-refused-restage-n2"
+	durableDir := run.DurableDir(laneDir, runID)
+	if err := os.MkdirAll(durableDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Pin base_sha at the refused lane commit (cand.HeadSHA, off-trunk) while item_base_sha
+	// remains at the item's trunk base.
+	refusedStagedBase := cand.HeadSHA
+	if err := os.WriteFile(filepath.Join(laneDir, BaseSHAFile), []byte(refusedStagedBase+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(laneDir, ItemBaseSHAFile), []byte(itemBase+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Add another commit in the lane on top of the refused commit.
+	writeForkFile(t, filepath.Join(worktree, "followup.txt"), "fixed\n")
+	runGit(t, worktree, "add", "followup.txt")
+	runGit(t, worktree, "commit", "-qm", "fixup after refusal")
+	origHead := runGit(t, worktree, "rev-parse", "HEAD")
+
+	// Advance main on a non-conflicting path.
+	writeForkFile(t, filepath.Join(f.root, "trunk-advance.txt"), "ok\n")
+	runGit(t, f.root, "add", "trunk-advance.txt")
+	runGit(t, f.root, "commit", "-qm", "trunk advance")
+	targetSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	if _, _, err := trunkgreen.WriteMonotonic(ctx, f.root, laneDir, trunkgreen.Status{
+		State:         trunkgreen.StateGreenAdvanced,
+		StagedBaseSHA: refusedStagedBase,
+		TargetSHA:     targetSHA,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Perform in-run tillr-run lane-rebase with StagedBase set to the refused lane commit.
+	res, err := run.LaneRebase(ctx, run.LaneRebaseOptions{
+		Worktree:   worktree,
+		LaneDir:    laneDir,
+		DurableDir: durableDir,
+		StagedBase: refusedStagedBase,
+	})
+	if err != nil {
+		t.Fatalf("LaneRebase: %v", err)
+	}
+	if res.Status != "rebased" || res.EffectiveBaseSHA != targetSHA || res.StagedBaseSHA != refusedStagedBase {
+		t.Fatalf("unexpected LaneRebase result: %+v", res)
+	}
+	newHead := runGit(t, worktree, "rev-parse", "HEAD")
+
+	if err := os.WriteFile(filepath.Join(laneDir, SessionIDFile), []byte("11111111-1111-4111-8111-111111111111\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(RunDir(f.root, runID), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(RunDir(f.root, runID), endingCapabilityFile), []byte("call-suspends\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	d := Decision{
+		ItemID: cand.ItemID,
+		LaneID: cand.LaneID,
+		RunRequest: &run.Request{
+			ItemID:  cand.ItemID,
+			RunID:   runID,
+			Command: []string{"pi"},
+		},
+	}
+	rec := run.Record{RunID: runID}
+	offer := landingOffer{
+		CallID: "call-ba-refused",
+		Commit: newHead,
+		Base:   targetSHA,
+	}
+	if _, err := l.validateLandingOffer(ctx, d, rec, targetSHA, offer); err != nil {
+		t.Fatalf("validateLandingOffer: %v", err)
+	}
+	if got := l.laneFile(cand.LaneID, BaseSHAFile); got != targetSHA {
+		t.Fatalf("BaseSHAFile = %s, want %s", got, targetSHA)
+	}
+	if got := l.laneFile(cand.LaneID, ItemBaseSHAFile); got != targetSHA {
+		t.Fatalf("ItemBaseSHAFile = %s, want %s", got, targetSHA)
+	}
+
+	// Calling settleRebasedBase again remains idempotent.
+	rebasedFrom, err := l.settleRebasedBase(ctx, cand.LaneID, cand.ItemID, runID, targetSHA, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("idempotent settleRebasedBase: %v", err)
+	}
+	if rebasedFrom != origHead {
+		t.Fatalf("rebasedFrom = %s, want %s", rebasedFrom, origHead)
+	}
+}

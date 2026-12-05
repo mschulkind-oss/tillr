@@ -102,8 +102,21 @@ func VerifyAndSettleRebasedBase(ctx context.Context, worktree, laneDir, durableD
 	if !isAncestor(ctx, worktree, eff, trunkTip) {
 		return RebasedBaseSettlement{}, fmt.Errorf("%s effective_base_sha %s is not an ancestor of %s", RebasedBaseFile, eff, trunkTip)
 	}
+	curBase := readTrimmed(filepath.Join(laneDir, baseSHAFile))
+	curItemBase := readTrimmed(filepath.Join(laneDir, itemBaseSHAFile))
+	prevBase := strings.TrimSpace(rb.PreviousBaseSHA)
 	if !isAncestor(ctx, worktree, staged, eff) {
-		return RebasedBaseSettlement{}, fmt.Errorf("%s staged_base_sha %s is not an ancestor of effective_base_sha %s", RebasedBaseFile, staged, eff)
+		// A restage after a refused landing pins staged_base_sha at the refused lane
+		// commit (not on trunk), while tillr-run lane-rebase uses item_base_sha as
+		// the lineage boundary below both the pinned commit and effective_base_sha.
+		// Once settled to eff (including after multiple in-run rebases), curItemBase == eff
+		// keeps subsequent calls idempotent.
+		validRefusedRestage := curItemBase == eff ||
+			(curItemBase != "" && isAncestor(ctx, worktree, curItemBase, staged) && isAncestor(ctx, worktree, curItemBase, eff)) ||
+			(prevBase != "" && isAncestor(ctx, worktree, prevBase, staged) && isAncestor(ctx, worktree, prevBase, eff))
+		if !validRefusedRestage {
+			return RebasedBaseSettlement{}, fmt.Errorf("%s staged_base_sha %s is not an ancestor of effective_base_sha %s", RebasedBaseFile, staged, eff)
+		}
 	}
 	if hasTG && strings.TrimSpace(tg.TargetSHA) != "" && tg.State != StateBaseProved {
 		if !isAncestor(ctx, worktree, eff, tg.TargetSHA) {
@@ -129,8 +142,6 @@ func VerifyAndSettleRebasedBase(ctx context.Context, worktree, laneDir, durableD
 		}
 	}
 
-	curBase := readTrimmed(filepath.Join(laneDir, baseSHAFile))
-	curItemBase := readTrimmed(filepath.Join(laneDir, itemBaseSHAFile))
 	prev := curItemBase
 	if prev == "" {
 		prev = curBase

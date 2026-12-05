@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/record"
@@ -497,6 +498,75 @@ func (l *Loop) stampMirroredDesignBuiltOnNoChange(ctx context.Context, d Decisio
 // already had a different delivery record, which settlement now supersedes.
 func deliveryAlreadyRecordedDetail(f ItemFault) bool {
 	return strings.HasSuffix(f.Detail, "delivery for "+f.ItemID+" is already recorded")
+}
+
+func rebasedBaseStagedAncestorDetail(detail string) bool {
+	return strings.Contains(detail, trunkgreen.RebasedBaseFile+" staged_base_sha ") &&
+		strings.Contains(detail, " is not an ancestor of effective_base_sha ")
+}
+
+func rebasedBaseStagedAncestorFaults(r *store.Reader) ([]ItemFault, error) {
+	faults, err := ReadItemFaults(r)
+	if err != nil {
+		return nil, err
+	}
+	var out []ItemFault
+	for _, f := range faults {
+		if f.Reason == ReasonSettleFailed && rebasedBaseStagedAncestorDetail(f.Detail) {
+			out = append(out, f)
+		}
+	}
+	return out, nil
+}
+
+// releaseRebasedBaseSettleFaults clears settle-failed holds left by the earlier
+// VerifyAndSettleRebasedBase check that refused an off-trunk staged_base_sha
+// (a refused lane commit whose item_base_sha sits below both staged_base_sha
+// and effective_base_sha), so those items re-settle without operator action.
+func (l *Loop) releaseRebasedBaseSettleFaults(ctx context.Context) error {
+	if l.cfg.Store == "" {
+		return nil
+	}
+	r, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return err
+	}
+	var toClear []ItemFault
+	err = r.ReadTx(ctx, func(tx *store.Reader) error {
+		var err error
+		toClear, err = rebasedBaseStagedAncestorFaults(tx)
+		return err
+	})
+	r.Close()
+	if err != nil || len(toClear) == 0 {
+		return err
+	}
+	st, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	at := l.cfg.Now().UTC()
+	var cleared []ItemFault
+	err = st.WriteTx(ctx, func(tx *store.Tx) error {
+		current, err := rebasedBaseStagedAncestorFaults(tx.Reader())
+		if err != nil {
+			return err
+		}
+		for _, f := range current {
+			if err := clearItemFault(tx, f, at); err != nil {
+				return err
+			}
+			cleared = append(cleared, f)
+		}
+		return nil
+	})
+	if err == nil {
+		for _, f := range cleared {
+			l.reportf("loop: cleared %s hold on %s: rebased-base.json off-trunk staged_base_sha now settles via item_base_sha lineage\n", f.Reason, f.ItemID)
+		}
+	}
+	return err
 }
 
 // releaseDeliveryRecordedSettleFaults clears settle-failed holds written by the earlier

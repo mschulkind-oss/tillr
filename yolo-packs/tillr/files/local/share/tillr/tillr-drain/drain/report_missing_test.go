@@ -237,6 +237,30 @@ func TestDeliveryRecordedSettleFaultClears(t *testing.T) {
 	})
 }
 
+func TestRebasedBaseStagedAncestorSettleFaultClears(t *testing.T) {
+	f, l, _ := workflowLoopFixture(t, "")
+	ctx := context.Background()
+	if err := l.holdItemFault(ctx, Candidate{ItemID: "item-a", RunID: "run-item-a-a2-n2", LaneID: "lane-1"}, ReasonSettleFailed, "settle: rebased-base.json staged_base_sha c5aa5652bf255bcc98018876eff2f1ae8ad840a3 is not an ancestor of effective_base_sha ced84880a3904176a3decf637855c2584546e301"); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.holdItemFault(ctx, Candidate{ItemID: "item-b", RunID: "run-item-b-a1-n1", LaneID: "lane-2"}, ReasonSettleFailed, "settle: some other failure"); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.releaseRebasedBaseSettleFaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if _, ok := faults["item-a"]; ok {
+			t.Fatalf("rebased-base staged_base_sha fault still active: %+v", faults["item-a"])
+		}
+		if _, ok := faults["item-b"]; !ok {
+			t.Fatal("unrelated settle-failed fault was cleared")
+		}
+		return err
+	})
+}
+
 type bareObstacleRetrySteps struct {
 	*workflowSteps
 	fired   bool
