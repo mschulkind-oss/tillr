@@ -257,8 +257,11 @@ Open (non-terminal) items — including [filed requests](#filing-a-request) — 
 
 ```sh
 tillr-item edit --item <id> --store .tillr/state.db --by whale --reason "clarify scope" --words "Updated request wording"
+tillr-item edit --item <id-a> --item <id-b> --store .tillr/state.db --by planner --why "align wording" --words "Shared wording"
 tillr-item edit --batch edits.jsonl --store .tillr/state.db --by planner
 ```
+
+`--why` is an alias of `--reason`. A repeated `--item` applies the same field edits to every named item in one transaction: any refusal rolls all of them back, and each item keeps its id, rank, runs, and edges while getting its own audit row.
 
 Authorized actors (`--by` required: `operator`, `whale`, `owner`, `planner`, `fixer`, `designer`, etc.; `worker` and `verifier` are refused) may update `request_words` (`--words` / `--words-file` / `--words-stdin`, updating `words_hash` and `input_hash`), `--title`, `--task`, non-standard `--criterion` entries, `--seat`, `--path`, `--workflow`, or `--express`. Terminal items, standard-criterion changes, and denied declared paths (`D-RA13`) are refused. Whenever `request_words`, `task`, or `criteria` changes, `edit_revision` increments and `item_criteria.state` is reset so prior verification verdicts are cleared (`CheckJudge` and `RecordVerdict` bind `EditRevision` and refuse stale verdicts as `edit-stale`). `show` projects `edit_revision` and `edit_history` newest-first.
 

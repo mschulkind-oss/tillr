@@ -1373,10 +1373,15 @@ func editFace(args []string) (record.Envelope, int) {
 	fs := newFlagSet("edit")
 	path := fs.String("store", "", "the store to write")
 	root := fs.String("root", "", "the repository holding config/tillr/deny-list.json and workflows (default: parent of .tillr store, else .)")
-	itemID := fs.String("item", "", "the open item id to edit")
+	var itemIDs []string
+	fs.Func("item", "an open item id to edit (repeatable: the same field edits apply to every item, in one transaction)", func(s string) error {
+		itemIDs = append(itemIDs, s)
+		return nil
+	})
 	batch := fs.String("batch", "", "JSON array or JSONL file (or - for stdin) of EditItemInput entries")
 	by := fs.String("by", "", "the actor authorizing the edit (required)")
 	reason := fs.String("reason", "", "why the item is being edited")
+	why := fs.String("why", "", "alias of --reason")
 	words := fs.String("words", "", "updated request_words text")
 	wordsFile := fs.String("words-file", "", "read updated request_words from a file")
 	wordsStdin := fs.Bool("words-stdin", false, "read updated request_words from stdin")
@@ -1418,6 +1423,12 @@ func editFace(args []string) (record.Envelope, int) {
 	fs.Visit(func(f *flag.Flag) {
 		setFlags[f.Name] = true
 	})
+	if *why != "" {
+		if *reason != "" && *reason != *why {
+			return record.Envelope{}, fail(item.Usagef("edit takes --reason or --why, not both with different text"))
+		}
+		*reason = *why
+	}
 
 	editRoot := resolveApplyRoot(*root, *path)
 	denyList, err := item.ReadDenyList(editRoot)
@@ -1429,7 +1440,7 @@ func editFace(args []string) (record.Envelope, int) {
 		if fs.NArg() > 0 {
 			return record.Envelope{}, fail(item.Usagef("edit --batch takes no positional arguments"))
 		}
-		if *itemID != "" || setFlags["words"] || *wordsFile != "" || *wordsStdin ||
+		if len(itemIDs) > 0 || setFlags["words"] || *wordsFile != "" || *wordsStdin ||
 			setFlags["title"] || setFlags["task"] || setFlags["seat"] || setFlags["workflow"] ||
 			setFlags["express"] || setFlags["criterion"] || setFlags["path"] {
 			return record.Envelope{}, fail(item.Usagef("edit --batch cannot be combined with single-item field flags"))
@@ -1459,14 +1470,17 @@ func editFace(args []string) (record.Envelope, int) {
 		})
 	}
 
-	targetID := strings.TrimSpace(*itemID)
-	if fs.NArg() > 0 {
-		if targetID != "" || fs.NArg() > 1 {
-			return record.Envelope{}, fail(item.Usagef("edit takes at most one positional <item-id>"))
+	var targets []string
+	seenTarget := map[string]bool{}
+	for _, id := range append(append([]string(nil), itemIDs...), fs.Args()...) {
+		id = strings.TrimSpace(id)
+		if id == "" || seenTarget[id] {
+			continue
 		}
-		targetID = strings.TrimSpace(fs.Arg(0))
+		seenTarget[id] = true
+		targets = append(targets, id)
 	}
-	if targetID == "" {
+	if len(targets) == 0 {
 		return record.Envelope{}, fail(item.Usagef("edit needs --item <id> (or positional <id>) or --batch <file>"))
 	}
 	if strings.TrimSpace(*by) == "" {
@@ -1488,7 +1502,6 @@ func editFace(args []string) (record.Envelope, int) {
 	}
 
 	in := item.EditItemInput{
-		ItemID:   targetID,
 		By:       *by,
 		Reason:   *reason,
 		At:       at,
@@ -1546,8 +1559,20 @@ func editFace(args []string) (record.Envelope, int) {
 		in.AllowedPaths = &p
 	}
 
+	if len(targets) == 1 {
+		in.ItemID = targets[0]
+		return writeStore(*path, at, func(ctx context.Context, tx *store.Tx) (record.Envelope, error) {
+			return item.EditItem(ctx, tx, in)
+		})
+	}
+	inputs := make([]item.EditItemInput, 0, len(targets))
+	for _, id := range targets {
+		one := in
+		one.ItemID = id
+		inputs = append(inputs, one)
+	}
 	return writeStore(*path, at, func(ctx context.Context, tx *store.Tx) (record.Envelope, error) {
-		return item.EditItem(ctx, tx, in)
+		return item.EditItemsBatch(ctx, tx, inputs)
 	})
 }
 
