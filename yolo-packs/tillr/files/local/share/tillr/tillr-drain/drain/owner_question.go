@@ -573,6 +573,14 @@ func (l *Loop) applyEarlyCutGateRefusal(ctx context.Context, itemID, runID strin
 	return l.saveBlockConflict(ctx, c)
 }
 
+func isOwnerObstacleReport(log string) bool {
+	if reportFooter(log) != "blocked" {
+		return false
+	}
+	obs := parseObstacle(log)
+	return obs.Kind == ObstacleOwner && obs.Problem == ""
+}
+
 func (l *Loop) settleWorkflowOwnerQuestion(ctx context.Context, d Decision, rec run.Record, target, nodeBase, base, head, log string, result *LoopResult) (bool, error) {
 	if d.BlockConflict == nil || d.RunRequest == nil || !isConflictAnswerNode(d, "answer") || designNextActor(log) != DesignNextOwner {
 		return false, nil
@@ -580,19 +588,30 @@ func (l *Loop) settleWorkflowOwnerQuestion(ctx context.Context, d Decision, rec 
 	if l.nonLanding || l.cfg.Root == "" {
 		return false, nil
 	}
+	commitBase := nodeBase
+	if commitBase == "" || commitBase == base {
+		if d.DesignContinuationHead != "" {
+			commitBase = d.DesignContinuationHead
+		} else if d.BlockConflict.ObjectorHeadSHA != "" {
+			commitBase = d.BlockConflict.ObjectorHeadSHA
+		}
+	}
+	noNewCommit := head == "" || commitBase == "" || head == base || head == commitBase ||
+		(d.DesignContinuationHead != "" && head == d.DesignContinuationHead) ||
+		(d.BlockConflict.ObjectorHeadSHA != "" && head == d.BlockConflict.ObjectorHeadSHA)
 	qFile := ""
-	if head != "" && nodeBase != "" && head != nodeBase {
+	if !noNewCommit {
 		def, err := l.readDefinition(ctx)
 		if err != nil {
 			return true, err
 		}
-		committedFile, committedID, _, nonDocChanged, err := l.findCommittedOwnerQuestion(ctx, target, nodeBase, head, def)
+		committedFile, committedID, _, nonDocChanged, err := l.findCommittedOwnerQuestion(ctx, target, commitBase, head, def)
 		if err != nil {
 			return true, err
 		}
 		if len(nonDocChanged) > 0 {
 			_ = l.nodeOutcome(ctx, d, "refused")
-			c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: nodeBase, HeadSHA: head, Request: d.RunRequest, Seat: d.Seat, RefusalDetail: fmt.Sprintf("owner question commit modified non-document_paths: %s", strings.Join(nonDocChanged, ", "))}
+			c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: commitBase, HeadSHA: head, Request: d.RunRequest, Seat: d.Seat, RefusalDetail: fmt.Sprintf("owner question commit modified non-document_paths: %s", strings.Join(nonDocChanged, ", "))}
 			if err := l.refuse(ctx, c, result, RefusalFence); err != nil {
 				return true, err
 			}
@@ -612,6 +631,9 @@ func (l *Loop) settleWorkflowOwnerQuestion(ctx context.Context, d Decision, rec 
 		if prepErr != nil {
 			var refErr ownerQuestionRefusalError
 			if errors.As(prepErr, &refErr) {
+				if refErr.Step == RefusalNodeOutput && isOwnerObstacleReport(log) {
+					return false, nil
+				}
 				_ = l.nodeOutcome(ctx, d, "refused")
 				c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: nodeBase, HeadSHA: head, Request: d.RunRequest, Seat: d.Seat, RefusalDetail: refErr.Detail}
 				if err := l.refuse(ctx, c, result, refErr.Step); err != nil {
@@ -627,7 +649,10 @@ func (l *Loop) settleWorkflowOwnerQuestion(ctx context.Context, d Decision, rec 
 		if written {
 			qFile, _, _ = strings.Cut(d.BlockConflict.QuestionRef, "#")
 			head = l.headOf(ctx, d.LaneID)
-		} else if head != "" && nodeBase != "" && head != nodeBase {
+		} else if !noNewCommit {
+			if isOwnerObstacleReport(log) {
+				return false, nil
+			}
 			_ = l.nodeOutcome(ctx, d, "failed")
 			detail := missingOutputDetail("NEXT-ACTOR: owner without a vantage question anchor in any changed document_paths file")
 			c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: nodeBase, HeadSHA: head, Request: d.RunRequest, Seat: d.Seat, RefusalDetail: detail}

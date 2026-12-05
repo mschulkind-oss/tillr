@@ -962,3 +962,105 @@ func TestConflictCheckCorrectionsBounceOnAmbiguousOrStructural(t *testing.T) {
 		})
 	}
 }
+
+func TestConflictAnswerObstacleOwnerSettlesToConflictOwner(t *testing.T) {
+	t.Run("answer blocked with OBSTACLE owner and NEXT-ACTOR owner on objector head settles to conflict-owner", func(t *testing.T) {
+		f, l := conflictAnswerFixture(t, true)
+		l.cfg.Lanes = []string{"lane-1"}
+		d, base := seedAnswerNodeDispatch(t, f, l, "briefs/item-a.md")
+		lane := l.lanePath(d.LaneID)
+		runGit(t, lane, "checkout", "-q", "--detach", base)
+		writeForkFile(t, filepath.Join(lane, "briefs", "item-a.md"), "# Clarify item-a\n\n<!-- tillr: item id=\"item-a\" paths=\"tools/item-a/\" -->\n- **c1:** objector edit\n")
+		runGit(t, lane, "add", "briefs/item-a.md")
+		runGit(t, lane, "commit", "-qm", "objector work")
+		objectorHead := runGit(t, lane, "rev-parse", "HEAD")
+
+		d.BlockConflict.ObjectorHeadSHA = objectorHead
+		d.NodeBaseSHA = base
+
+		report := "OBSTACLE: owner\nNEXT-ACTOR: owner\nQUESTION: Should item-a use mode A or mode B?\nRESULT: blocked\n"
+		rec := makeTerminalRunRecord(t, d, report, l.cfg.Now().UTC())
+		var res LoopResult
+		handled, err := l.settleNode(context.Background(), d, rec, report, base, &res, false)
+		if err != nil || !handled {
+			t.Fatalf("settleNode = (%v, %v), want (true, nil)", handled, err)
+		}
+		if res.RefusedSteps[RefusalNodeOutput] != 0 {
+			t.Fatalf("expected 0 RefusalNodeOutput refusals, got %+v", res.RefusedSteps)
+		}
+		c, ok := conflictOf(t, f, "item-a")
+		if !ok || c.Status != "owner" || c.WaitingOn != "owner" {
+			t.Fatalf("conflict = %+v (ok=%v), want status=owner waiting_on=owner", c, ok)
+		}
+		if p := decisionFor(t, l, "item-a").decision; p.Action != ActionHold || p.Reason != ReasonConflictOwner {
+			t.Fatalf("decision = %+v, want ActionHold/%s", p, ReasonConflictOwner)
+		}
+	})
+
+	t.Run("answer blocked with OBSTACLE owner and options when BodyRef document is missing settles to conflict-owner", func(t *testing.T) {
+		f, l := conflictAnswerFixture(t, true)
+		l.cfg.Lanes = []string{"lane-1"}
+		d, base := seedAnswerNodeDispatch(t, f, l, "docs/design/missing-doc.md")
+		lane := l.lanePath(d.LaneID)
+		runGit(t, lane, "checkout", "-q", "--detach", base)
+
+		report := "OBSTACLE: owner\nNEXT-ACTOR: owner\nQUESTION: Which option should be used?\n\nOptions:\n- Option A\n- Option B\n\nRESULT: blocked\n"
+		rec := makeTerminalRunRecord(t, d, report, l.cfg.Now().UTC())
+		var res LoopResult
+		handled, err := l.settleNode(context.Background(), d, rec, report, base, &res, false)
+		if err != nil || !handled {
+			t.Fatalf("settleNode = (%v, %v), want (true, nil)", handled, err)
+		}
+		if res.RefusedSteps[RefusalNodeOutput] != 0 {
+			t.Fatalf("expected 0 RefusalNodeOutput refusals, got %+v", res.RefusedSteps)
+		}
+		c, ok := conflictOf(t, f, "item-a")
+		if !ok || c.Status != "owner" || c.WaitingOn != "owner" {
+			t.Fatalf("conflict = %+v (ok=%v), want status=owner waiting_on=owner", c, ok)
+		}
+	})
+
+	t.Run("genuine missing declared output file still refuses with node-output-missing", func(t *testing.T) {
+		f, l := conflictAnswerFixture(t, true)
+		l.cfg.Lanes = []string{"lane-1"}
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+		wf := &Workflow{
+			Name:    "scouted",
+			Version: 1,
+			Stages: []WorkflowStage{{
+				ID:      "scout",
+				Kind:    "agent",
+				Seat:    "scout",
+				Access:  "read_only",
+				Outputs: map[string]string{"findings": "json"},
+			}},
+			Exit: &WorkflowExit{RequiresNodes: []string{"scout"}},
+		}
+		d := Decision{
+			Action:      ActionDispatch,
+			ItemID:      "item-a",
+			LaneID:      "lane-1",
+			Workflow:    wf,
+			NodeIndex:   0,
+			NodeBaseSHA: base,
+			Attempt:     1,
+			RunRequest: &run.Request{
+				RunID:      "run-item-a-a1-n1",
+				ItemID:     "item-a",
+				LaneID:     "lane-1",
+				Backend:    "fixture",
+				WorkingDir: l.lanePath("lane-1"),
+			},
+		}
+		lane := l.lanePath(d.LaneID)
+		runGit(t, lane, "checkout", "-q", "--detach", base)
+		rec := makeTerminalRunRecord(t, d, "RESULT: done\n", l.cfg.Now().UTC())
+		var res LoopResult
+		if handled, err := l.settleNode(context.Background(), d, rec, "RESULT: done\n", base, &res, false); err != nil || !handled {
+			t.Fatalf("settleNode = (%v, %v), want (true, nil)", handled, err)
+		}
+		if res.RefusedSteps[RefusalNodeOutput] != 1 {
+			t.Fatalf("RefusedSteps = %+v, want 1 %s", res.RefusedSteps, RefusalNodeOutput)
+		}
+	})
+}

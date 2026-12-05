@@ -3815,6 +3815,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 			}
 		}
 	}
+	skipOwnerQuestionFallback := false
 	if decision.BlockConflict != nil && designNextActor(log) == DesignNextOwner {
 		target := l.laneTarget(lane)
 		nodeBase := l.settleBase(lane, mainSHA)
@@ -3854,24 +3855,33 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 			if prepErr != nil {
 				var refErr ownerQuestionRefusalError
 				if errors.As(prepErr, &refErr) {
-					c := Candidate{ItemID: request.ItemID, LaneID: lane, RunID: request.RunID, TickID: tick, Worktree: target, BaseSHA: nodeBase, HeadSHA: headSHA, Request: &request, Seat: decision.Seat, RefusalDetail: refErr.Detail}
-					if err := l.refuse(ctx, c, result, refErr.Step); err != nil {
-						return laneOutcome{err: err}
+					if refErr.Step == RefusalNodeOutput && isOwnerObstacleReport(log) {
+						skipOwnerQuestionFallback = true
+					} else {
+						c := Candidate{ItemID: request.ItemID, LaneID: lane, RunID: request.RunID, TickID: tick, Worktree: target, BaseSHA: nodeBase, HeadSHA: headSHA, Request: &request, Seat: decision.Seat, RefusalDetail: refErr.Detail}
+						if err := l.refuse(ctx, c, result, refErr.Step); err != nil {
+							return laneOutcome{err: err}
+						}
+						return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, headSHA, refErr.Detail)}
 					}
-					return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, headSHA, refErr.Detail)}
+				} else {
+					return laneOutcome{err: prepErr}
 				}
-				return laneOutcome{err: prepErr}
 			}
 			if written {
 				qFile, _, _ = strings.Cut(decision.BlockConflict.QuestionRef, "#")
 				headSHA = l.headOf(ctx, lane)
-			} else if headSHA != "" && nodeBase != "" && headSHA != nodeBase && request.Backend != "command" {
-				detail := missingOutputDetail("NEXT-ACTOR: owner without a vantage question anchor in any changed document_paths file")
-				c := Candidate{ItemID: request.ItemID, LaneID: lane, RunID: request.RunID, TickID: tick, Worktree: target, BaseSHA: nodeBase, HeadSHA: headSHA, Request: &request, Seat: decision.Seat, RefusalDetail: detail}
-				if err := l.refuse(ctx, c, result, RefusalNodeOutput); err != nil {
-					return laneOutcome{err: err}
+			} else if !skipOwnerQuestionFallback && headSHA != "" && nodeBase != "" && headSHA != nodeBase && request.Backend != "command" {
+				if isOwnerObstacleReport(log) {
+					skipOwnerQuestionFallback = true
+				} else {
+					detail := missingOutputDetail("NEXT-ACTOR: owner without a vantage question anchor in any changed document_paths file")
+					c := Candidate{ItemID: request.ItemID, LaneID: lane, RunID: request.RunID, TickID: tick, Worktree: target, BaseSHA: nodeBase, HeadSHA: headSHA, Request: &request, Seat: decision.Seat, RefusalDetail: detail}
+					if err := l.refuse(ctx, c, result, RefusalNodeOutput); err != nil {
+						return laneOutcome{err: err}
+					}
+					return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, headSHA, detail)}
 				}
-				return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, headSHA, detail)}
 			}
 		}
 		if qFile != "" {
@@ -3890,7 +3900,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 			return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, l.headOf(ctx, lane), l.settleBase(lane, mainSHA), "reported RESULT: blocked on a stale base")}
 		}
 		written := recoveredOwnerQuestion
-		if !written {
+		if !written && !skipOwnerQuestionFallback {
 			written, err = l.prepareOwnerQuestion(ctx, &decision, log)
 			if err != nil {
 				return laneOutcome{err: err}
