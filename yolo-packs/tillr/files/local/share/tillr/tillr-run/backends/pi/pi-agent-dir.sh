@@ -53,10 +53,30 @@ if [ "$_pi_use_deployed" -eq 0 ] && [ -n "${repo_root:-}" ] &&
     TILLR_DEPLOYED_PI_AGENT_DIR=$_deployed
     export TILLR_DEPLOYED_PI_AGENT_DIR
 
+    _pi_clean_path=$PATH
+    if [ -n "${TILLR_SHIM_BIN:-}" ]; then
+        _pi_shim_dir=${TILLR_SHIM_BIN%/}
+        _pi_clean_path=
+        _pi_old_ifs=$IFS
+        IFS=:
+        for _pi_p in $PATH; do
+            case ${_pi_p%/} in
+                "$_pi_shim_dir") continue ;;
+            esac
+            _pi_clean_path=${_pi_clean_path:+$_pi_clean_path:}$_pi_p
+        done
+        IFS=$_pi_old_ifs
+    fi
+
     _pi_errfile=$(mktemp "${TMPDIR:-/tmp}/pi-agent-dir.XXXXXX") ||
         refuse "cannot create a scratch file under ${TMPDIR:-/tmp} to capture the extension builder's stderr"
     _key_rc=0
-    _key=$("${TILLR_RUN_BIN:-tillr-run}" pi-build-agent-dir --key 2>"$_pi_errfile") || _key_rc=$?
+    _key=$(
+        unset BASH_ENV TILLR_SEAT_BASH_ENV
+        PATH=$_pi_clean_path
+        export PATH
+        "${TILLR_RUN_BIN:-tillr-run}" pi-build-agent-dir --key 2>"$_pi_errfile"
+    ) || _key_rc=$?
     if [ "$_key_rc" -ne 0 ] || [ -z "$_key" ]; then
         _pi_detail=$(_pi_err_text "$_pi_errfile")
         rm -f "$_pi_errfile"
@@ -93,7 +113,12 @@ process.exit(1);
             refuse "pi-extensions-build-failed for $_key: an earlier build of this set failed and is recorded in $_agent_dirs_root/status.json; mover: land a fix to yolo-packs/matt or patch/<fork> on trunk, or rerun tillr-run pi-build-agent-dir"
         fi
         _build_rc=0
-        _built_dir=$(PI_HARNESS_BIN="${PI_HARNESS_BIN:-}" "${TILLR_RUN_BIN:-tillr-run}" pi-build-agent-dir 2>"$_pi_errfile") || _build_rc=$?
+        _built_dir=$(
+            unset BASH_ENV TILLR_SEAT_BASH_ENV
+            PATH=$_pi_clean_path
+            export PATH
+            PI_HARNESS_BIN="${PI_HARNESS_BIN:-}" "${TILLR_RUN_BIN:-tillr-run}" pi-build-agent-dir 2>"$_pi_errfile"
+        ) || _build_rc=$?
         if [ "$_build_rc" -ne 0 ] || [ -z "$_built_dir" ] || [ ! -d "$_built_dir" ]; then
             _pi_detail=$(_pi_err_text "$_pi_errfile")
             rm -f "$_pi_errfile"
@@ -120,4 +145,4 @@ if [ -n "${TILLR_EXTENSION_SET_RECORD_FILE:-}" ]; then
     printf '%s\n' "$ext_record_line" > "$TILLR_EXTENSION_SET_RECORD_FILE"
 fi
 unset TILLR_PI_AGENT_DIRS_DIR TILLR_EXTENSION_SET_RECORD_FILE TILLR_DEPLOYED_PI_AGENT_DIR
-unset _pi_use_deployed _git_toplevel _agent_dirs_root _key _key_rc _build_rc _verified _already_held _built_dir _deployed _pi_errfile _pi_detail _pi_text ext_record_line
+unset _pi_use_deployed _git_toplevel _agent_dirs_root _key _key_rc _build_rc _verified _already_held _built_dir _deployed _pi_errfile _pi_detail _pi_text _pi_clean_path _pi_shim_dir _pi_old_ifs _pi_p ext_record_line

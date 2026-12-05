@@ -257,12 +257,31 @@ func runBuildAgentDir(keyOnly bool, stdout, stderr io.Writer) error {
 
 	if buildErr != nil {
 		_ = os.RemoveAll(stage)
-		if heldErr := writeHeldState(agentDirsRoot, key, buildErr.Error()); heldErr != nil {
-			return fmt.Errorf("%w (and recording the held state failed: %v)", buildErr, heldErr)
+		if !isTransientBuildFailure(buildErr) {
+			if heldErr := writeHeldState(agentDirsRoot, key, buildErr.Error()); heldErr != nil {
+				return fmt.Errorf("%w (and recording the held state failed: %v)", buildErr, heldErr)
+			}
 		}
 		return buildErr
 	}
 	return nil
+}
+
+// isTransientBuildFailure reports whether err is a caller-side shim or environment
+// refusal rather than a defect in the target extension set on trunk. Such failures
+// must not poison durable status.json with a target-wide "held" state.
+func isTransientBuildFailure(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, exec.ErrNotFound) {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "tillr-shim") ||
+		strings.Contains(msg, "node is not on PATH") ||
+		strings.Contains(msg, "pi's package index") ||
+		strings.Contains(msg, "executable file not found")
 }
 
 func stripJSONC(text string) string {

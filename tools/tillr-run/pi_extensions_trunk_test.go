@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	runner "github.com/mschulkind-oss/tillr-run/run"
 )
 
 func clearGitRepoEnv(env []string) []string {
@@ -585,5 +587,182 @@ func TestBuildAgentDirReadsConfiguredTrunkBranchWithoutMain(t *testing.T) {
 	}
 	if !strings.Contains(string(extBytes), "'dev'") {
 		t.Fatalf("built extension = %q, want content from refs/heads/dev (not work HEAD)", string(extBytes))
+	}
+}
+
+func TestPiBuildAgentDirFromReadOnlyStepWithLaneShims(t *testing.T) {
+	adapter, err := filepath.Abs("backends/pi/run-pi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tillrRunBinPath := ensureTillrRunBin(t)
+
+	dir := scratch(t, "pi-ext-ro-shim")
+	repo := setupMattTrunkRepo(t, dir)
+	deployed := setupDeployedAgentDir(t, dir)
+	if err := os.WriteFile(filepath.Join(deployed, "settings.json"), []byte(`{"packages":["npm:@pify/memory@0.13.0"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binDir := filepath.Join(dir, "bin")
+	argvFile := filepath.Join(dir, "argv")
+	envFile := filepath.Join(dir, "env")
+	recFile := filepath.Join(dir, "extension-set")
+	writeFakePi(t, binDir, argvFile, envFile)
+	writeFakePiCodingAgentPkg(t, binDir)
+	writeFakeNodeIfMissing(t, binDir)
+
+	laneDir := filepath.Join(dir, "lane")
+	worktree := filepath.Join(repo, ".tillr", "lanes", "item-ro", "worktree")
+	if err := os.MkdirAll(filepath.Dir(worktree), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "worktree", "add", "-b", "tillr/lane-01", worktree, "main")
+	if err := os.MkdirAll(laneDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	briefPath := filepath.Join(laneDir, "brief.md")
+	if err := os.WriteFile(briefPath, []byte(filledBrief(t, worktree)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(laneDir, "brace-literals"), []byte("0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(laneDir, "base_sha"), []byte(runGit(t, repo, "rev-parse", "main")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(laneDir, "session-id"), []byte("bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	shimDurable := filepath.Join(dir, "shim-durable")
+	outputsDir := filepath.Join(dir, "outputs")
+	for _, d := range []string{shimDurable, outputsDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var baseEnv []string
+	for _, entry := range cleanPiEnv(
+		"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"TILLR_RUN_ID=run-ro",
+		"TILLR_LANE_ID=lane-01",
+		"TILLR_ITEM_ID=item-ro",
+	) {
+		k, _, _ := strings.Cut(entry, "=")
+		switch k {
+		case "TILLR_SHIM_BIN", "TILLR_SHIM_DIR", "TILLR_SHIM_LOG", "TILLR_SHIM_HANDOFF",
+			"BASH_ENV", "TILLR_SEAT_BASH_ENV", "TILLR_ACCESS", "TILLR_GIT_LANDING",
+			"TILLR_REPO_COMMON_DIR", "TILLR_REPO_ROOT", "TILLR_LANE_ROOT", "TILLR_TARGET_DIR",
+			"TILLR_SCRATCH_DIR", "TILLR_OUTPUT_DIR", "TILLR_TRACE_DIR", "TILLR_LANE_BRANCH",
+			"TILLR_NODE_ID", "TILLR_SEAT", "TILLR_LANE_EXEC_ID", "TILLR_LOOP_STORE",
+			"TILLR_RUNNER_LINEAGE", "TILLR_TRIAGE_GUARD_BIN", "TILLR_PROTECTED_PATHS":
+			continue
+		}
+		baseEnv = append(baseEnv, entry)
+	}
+	shimEnv, err := runner.InstallLaneShims(runner.LaneShimSpec{
+		DurableDir: shimDurable,
+		RepoRoot:   repo,
+		LaneRoot:   filepath.Join(repo, ".tillr", "lanes"),
+		TargetDir:  worktree,
+		OutputDir:  outputsDir,
+		StoreDir:   filepath.Join(repo, ".tillr"),
+		LaneBranch: "tillr/lane-01",
+		ExecID:     "exec-ro",
+		WorkDir:    worktree,
+		GitLanding: true,
+		Access:     runner.AccessReadOnly,
+		NodeID:     "classify",
+		Seat:       "scout",
+	}, baseEnv)
+	if err != nil {
+		t.Fatalf("InstallLaneShims: %v", err)
+	}
+
+	var shimBin string
+	for _, entry := range shimEnv {
+		if k, v, ok := strings.Cut(entry, "="); ok && k == "TILLR_SHIM_BIN" {
+			shimBin = v
+			break
+		}
+	}
+	if shimBin == "" {
+		t.Fatal("InstallLaneShims did not set TILLR_SHIM_BIN")
+	}
+
+	// 1. Direct invocation of pi-build-agent-dir in a read_only step with lane shims on PATH:
+	// git archive to stdout succeeds and status.json is ok (not held).
+	agentDirs1 := filepath.Join(dir, "pi-agent-dirs-1")
+	directCmd := exec.Command(tillrRunBinPath, "pi-build-agent-dir")
+	directCmd.Dir = worktree
+	directCmd.Env = append(append([]string(nil), shimEnv...),
+		"TILLR_PI_AGENT_DIRS_DIR="+agentDirs1,
+		"TILLR_DEPLOYED_PI_AGENT_DIR="+deployed,
+	)
+	directOut, err := directCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("pi-build-agent-dir under read_only lane shims failed: %v\n%s", err, directOut)
+	}
+	builtDir1 := strings.TrimSpace(string(directOut))
+	if _, err := os.Stat(filepath.Join(builtDir1, "extensions", "trunk-ext.ts")); err != nil {
+		t.Fatalf("expected git archive to extract trunk-ext.ts: %v", err)
+	}
+	statusRaw1, err := os.ReadFile(filepath.Join(agentDirs1, "status.json"))
+	if err != nil {
+		t.Fatalf("read status.json: %v", err)
+	}
+	var status1 map[string]any
+	if err := json.Unmarshal(statusRaw1, &status1); err != nil {
+		t.Fatalf("parse status.json: %v", err)
+	}
+	if status1["state"] != "ok" {
+		t.Fatalf("status.json state = %v, want ok (raw: %s)", status1["state"], string(statusRaw1))
+	}
+
+	// 2. Invocation via run-pi (pi-agent-dir.sh) in a read_only step strips TILLR_SHIM_BIN
+	// from PATH before calling tillr-run pi-build-agent-dir.
+	agentDirs2 := filepath.Join(dir, "pi-agent-dirs-2")
+	builderPathFile := filepath.Join(dir, "builder-path")
+	wrapperBin := filepath.Join(dir, "tillr-run-wrapper")
+	wrapperScript := "#!/bin/sh\nif [ \"${1:-}\" = \"pi-build-agent-dir\" ]; then\n    printf '%s\\n' \"$PATH\" >> " + builderPathFile + "\nfi\nexec " + tillrRunBinPath + " \"$@\"\n"
+	writeExecutable(t, wrapperBin, wrapperScript)
+
+	roCmd := exec.Command(adapter, "--backend", "pi", "--model", "fixture-model", "--effort", "medium", "--brief", briefPath)
+	roCmd.Dir = worktree
+	roCmd.Env = append(append([]string(nil), shimEnv...),
+		"TILLR_RUN_BIN="+wrapperBin,
+		"TILLR_PI_AGENT_DIRS_DIR="+agentDirs2,
+		"TILLR_DEPLOYED_PI_AGENT_DIR="+deployed,
+		"TILLR_PI_BUILDS_DIR="+filepath.Join(dir, "pi-builds"),
+		"TILLR_EXTENSION_SET_RECORD_FILE="+recFile,
+		"TILLR_READ_ONLY_GROUP=grp-ro",
+		"STUB_ARGV="+argvFile,
+		"STUB_ENV="+envFile,
+	)
+	roOut, err := roCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("run-pi under read_only lane shims failed: %v\n%s", err, roOut)
+	}
+	pathsRaw, err := os.ReadFile(builderPathFile)
+	if err != nil {
+		t.Fatalf("read builder-path: %v", err)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(pathsRaw)), "\n") {
+		for _, p := range filepath.SplitList(line) {
+			if strings.TrimRight(p, "/") == strings.TrimRight(shimBin, "/") {
+				t.Fatalf("pi-agent-dir.sh left TILLR_SHIM_BIN (%s) on PATH for pi-build-agent-dir: %s", shimBin, line)
+			}
+		}
+	}
+	statusRaw2, err := os.ReadFile(filepath.Join(agentDirs2, "status.json"))
+	if err != nil {
+		t.Fatalf("read status.json 2: %v", err)
+	}
+	var status2 map[string]any
+	if err := json.Unmarshal(statusRaw2, &status2); err != nil {
+		t.Fatalf("parse status.json 2: %v", err)
+	}
+	if status2["state"] != "ok" {
+		t.Fatalf("status.json 2 state = %v, want ok (raw: %s)", status2["state"], string(statusRaw2))
 	}
 }

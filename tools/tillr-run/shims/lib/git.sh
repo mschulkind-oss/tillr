@@ -441,6 +441,18 @@ shim__git_judge_read_only() {
             done
             return 0
             ;;
+        archive)
+            for __ga_a in "$@"; do
+                case $__ga_a in
+                    --) break ;;
+                    -o | -o?* | --output | --output=*)
+                        shim__git_ro_deny "archive -o"
+                        return
+                        ;;
+                esac
+            done
+            return 0
+            ;;
         config)
             __gr_ro=0
             for __gr_a in "$@"; do
