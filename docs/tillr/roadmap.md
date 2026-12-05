@@ -550,15 +550,15 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
   were pruned under the open-question gate; graduated to `docs/reference/`.
 
 - **Removing the design workflow's upfront `open` step**
-  ([design](../design/design-workflow-open-step.md),
-  [build plan](../design/design-workflow-open-step-plan.md)). Built under designer's decision
-  [`D-DWO1`](../design/design-workflow-open-step.md#D-DWO1) and
+  ([reference](../reference/tillr-item-graphs.md#D-DWO1)). Built under designer's decision
+  [`D-DWO1`](../reference/tillr-item-graphs.md#D-DWO1) and
   [`OQ-RD1`](../design/tillr-designer-scouts.md#OQ-RD1) Option A (owner may overturn):
   `RequestDefaultWorkflow["design"]` defaults to `single-worker@v1` (`f2d0dda7`) while
   `scouted-design@v1.json`, `design-from-scouts@v1.json`, and
-  `workflowProposalOnlyPredecessors` remain intact, and
+  `workflowProposalOnlyPredecessors` remain intact,
   [Task `rs4`](../design/tillr-designer-scouts-plan.md#task-rs4-apply-the-ruled-design-workflow-session-topology)
-  landed the design-session briefing and skill updates (`ba3da96a`).
+  landed the design-session briefing and skill updates (`ba3da96a`), and the design graduated into
+  [`docs/reference/tillr-item-graphs.md`](../reference/tillr-item-graphs.md).
 
 - **In-doc audit tracking for designs waiting on owner OQs, and strict non-design folder routing**
   ([design](../design/design-audit-tracking-for-ephemeral-store.md)). Implements the owner's
