@@ -2,7 +2,7 @@
 title: "The escalation ladder — implementation plan (unified ladder and executable handler map)"
 status: accepted
 stage: DECIDED
-updated: 2026-12-04
+updated: 2026-12-05
 planning-actions: none
 depends-on:
   - escalation-ladder.md
@@ -75,17 +75,17 @@ Extend `holdrules.Rule` with `HandlerKind` (`drain`, `worker`, `designer`, `whal
 
 ### Task ecl4: Enforce `TestContractEveryNonTerminalStateHasExecutableHandler` and sync contract artifacts
 
-Add `TestContractEveryNonTerminalStateHasExecutableHandler` in [`tools/tillr-drain/contract_test.go`](../../tools/tillr-drain/contract_test.go) covering all non-terminal item states, conflict states, and hold reasons, banning prose-only `drain;` movers, and AST-verifying zero live writers for `HandlerHistory` entries; regenerate `contract/holds/hold-rules.json` (with `handler_kind` and `handler_id`), `contract/names/hold-reasons.txt`, and `contract/names/mover-owners.txt` ([Section 14.3](./escalation-ladder.md#143-contract-and-ast-tests-in-ci-d19), [`D19`](./escalation-ladder.md#D19)). Run `just format` and `just pack-sync`.
+Reclassify `node-answer-unread` from `HandlerHistory` (`"retired"`) to `HandlerWhale` (`"rung:whale"`) in [`tools/tillr-drain/holdrules/holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go) and update `TestHandlerKindCountsMatchTheDesignTable` in [`tools/tillr-drain/holdrules/holdrules_test.go`](../../tools/tillr-drain/holdrules/holdrules_test.go) (`HandlerWhale: 46`, `HandlerHistory: 0`, asserting `Rules["node-answer-unread"]` uses `HandlerWhale` / `"rung:whale"`), because `commandNodeHold` -> `unreadAnswerHold` in [`tools/tillr-drain/drain/workflow_order.go`](../../tools/tillr-drain/drain/workflow_order.go) is a live production writer of `ReasonNodeAnswerUnread`. Add `TestContractEveryNonTerminalStateHasExecutableHandler` in [`tools/tillr-drain/contract_test.go`](../../tools/tillr-drain/contract_test.go) covering all non-terminal item states, conflict states, and hold reasons, banning prose-only `drain;` movers, and AST-verifying zero live writers for `HandlerHistory` entries (with a negative-control subtest proving the scanner catches a live writer such as `ReasonNodeAnswerUnread`); regenerate `contract/holds/hold-rules.json` (with `handler_kind` and `handler_id`), `contract/names/hold-reasons.txt`, and `contract/names/mover-owners.txt` ([Section 14.3](./escalation-ladder.md#143-contract-and-ast-tests-in-ci-d19), [`D17`](./escalation-ladder.md#D17), [`D19`](./escalation-ladder.md#D19)). Run `just format` and `just pack-sync`.
 
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
 - **After:** ecl3
 - **Waits on questions:** none
-- **Verify:** `go -C tools/tillr-drain test . -run '^TestContract|^TestArchitecture$' && go -C tools/tillr-view test . -run 'TestHoldRules'`
+- **Verify:** `go -C tools/tillr-drain test ./holdrules -run '^TestHandlerKindCountsMatchTheDesignTable$|^TestEveryRuleCarriesAClosedHandler$' && go -C tools/tillr-drain test . -run '^TestContract|^TestArchitecture$' && go -C tools/tillr-view test . -run 'TestHoldRules'`
 - **Criteria:**
-  - **c1:** `TestContractEveryNonTerminalStateHasExecutableHandler` asserts every non-terminal item state (`definition.GitLanding()`), every non-terminal conflict status (`item.Conflict`), and every hold reason in `holdrules.Rules` maps to a registered live executable handler, refuses any `"drain;"` prose mover lacking a registered non-nil `LoopHandlerRegistry` function, and fails if any production `.go` file in `tools/tillr-drain/` emits a `HandlerHistory` reason.
-  - **c2:** `tools/tillr-drain/contract/holds/hold-rules.json` serializes `handler_kind` and `handler_id` for all 161 hold reasons, `tools/tillr-drain/contract/names/mover-owners.txt` includes `whale`, and `tools/tillr-view` reads the updated contract cleanly.
-  - **c3:** `TestContract*`, `TestArchitecture`, `just format`, and `just pack-sync` pass cleanly.
+  - **c1:** `tools/tillr-drain/holdrules/holdrules.go` classifies `node-answer-unread` as `HandlerWhale` / `"rung:whale"` (with `TestHandlerKindCountsMatchTheDesignTable` in `tools/tillr-drain/holdrules/holdrules_test.go` updated to `HandlerWhale: 46, HandlerHistory: 0`), and `TestContractEveryNonTerminalStateHasExecutableHandler` asserts every non-terminal item state (`definition.GitLanding()`), every non-terminal conflict status (`item.Conflict`), and every hold reason in `holdrules.Rules` maps to a registered live executable handler, refuses any `"drain;"` prose mover lacking a registered non-nil `LoopHandlerRegistry` function, and fails if any production `.go` file in `tools/tillr-drain/` emits a `HandlerHistory` reason (proved with a negative-control subtest).
+  - **c2:** `tools/tillr-drain/contract/holds/hold-rules.json` serializes `handler_kind` and `handler_id` for every hold reason in `holdrules.Rules`, `tools/tillr-drain/contract/names/mover-owners.txt` includes `whale`, and `tools/tillr-view` reads the updated contract cleanly.
+  - **c3:** `TestHandlerKindCountsMatchTheDesignTable`, `TestEveryRuleCarriesAClosedHandler`, `TestContract*`, `TestArchitecture`, `just format`, and `just pack-sync` pass cleanly.
 
 ### Task ecl5: Scripted end-to-end verification of the unified escalation ladder
 
