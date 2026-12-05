@@ -62,7 +62,7 @@ func TestWorkflowSecondIdenticalConflictRestartsFromFirstStageAndThirdParksForOw
  *)
   echo candidate > base.txt
   git add base.txt
-  git -c user.name=stub -c user.email=stub@example.invalid commit -qm candidate
+  git -c user.name=stub -c user.email=stub@example.invalid commit -qm "candidate $TILLR_RUN_ID"
   printf 'RESULT: done\n' ;;
 esac
 `)
@@ -146,7 +146,15 @@ esac
 	// 4: fresh restart stage 1 (plan)
 	// 5: fresh restart stage 2 (build) -> squash-conflict -> conflict-owner park!
 	if len(stage.specs) != 6 {
-		t.Fatalf("staged %d run(s), want 6 (plan, build, returned build x2, restart-plan, restart-build): %s", len(stage.specs), result.Detail)
+		var ids []string
+		for _, sp := range stage.specs {
+			nodeID := ""
+			if sp.Node != nil {
+				nodeID = sp.Node.ID
+			}
+			ids = append(ids, fmt.Sprintf("%s(node=%s)", sp.RunID, nodeID))
+		}
+		t.Fatalf("staged %d run(s) %v, want 6 (plan, build, returned build x2, restart-plan, restart-build): %s", len(stage.specs), ids, result.Detail)
 	}
 	if stage.specs[2].Returned == nil || stage.specs[2].Returned.Cause != drain.RefusalConflict {
 		t.Fatalf("returned run did not carry RefusalConflict: %+v", stage.specs[2].Returned)

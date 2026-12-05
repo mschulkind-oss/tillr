@@ -30,7 +30,7 @@ func TestAGatheredWriteFetchesEachFactWithNoWriteOpen(t *testing.T) {
 	fact := func(key, value string) func(context.Context) (string, error) {
 		return func(context.Context) (string, error) {
 			fetches[key]++
-			held = held || store.OpenWriteTransactions() != 0
+			held = held || store.HoldsWrite()
 			return value, nil
 		}
 	}
