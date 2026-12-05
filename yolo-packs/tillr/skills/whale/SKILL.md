@@ -35,18 +35,38 @@ This skill holds the generic **method** for operating any `tillr` repository. Re
 
 ---
 
-## 🚢 Starting, Restarting, and Watching the Harbor
+## 🚢 Bringing the Harbor to Operating State
 
-Check running harbor processes:
+When invoked in a fresh session (or another repository), bring the harbor directly into the standard two-monitor operating state before yielding:
 
-```bash
-ps -eo pid,etimes,args | rg 'tillr-drain (keep|loop)|tillr-view serve|tillr-watch wait' | rg -v 'rg '
-```
+1. **Inspect harbor processes:**
 
-- **Keeper and loop:** Start the drain through `tillr-drain keep --root . -- --store .tillr/state.db --lanes <N> --policy <policy-file>` (pass `--root` before `--`; do not repeat `--root` after `--`).
-- **In-place restarts:** `tillr-drain loop` restarts itself in place onto newly installed binaries (same PID; its log records `restarted in place onto build`). Do not restart the loop by hand for routine builds.
-- **Stopping by hand:** Stop the keeper, then run `tillr-drain stop`, and wait for the loop to exit. **Never signal a `tillr-run` process or kill a live worker.**
-- **Watch bell:** Keep one `tillr-watch wait` background task active with `--owner whale` (never `--follow`, which never exits to wake the session). Re-arm immediately after inspecting each wake, passing `--seen-through <seq>` when the wake prints one, and restart whenever watch rules change.
+   ```bash
+   ps -eo pid,etimes,args | rg 'tillr-drain (keep|loop)|tillr-view serve|tillr-watch wait' | rg -v 'rg '
+   ```
+
+   - **Keeper and loop:** If no keeper is running, start one with `tillr-drain keep --root . -- --store .tillr/state.db --lanes <N> --policy <policy-file>` (pass `--root` before `--`; do not repeat `--root` after `--`).
+   - **In-place restarts:** `tillr-drain loop` restarts itself in place onto newly installed binaries (same PID; its log records `restarted in place onto build`). Do not restart the loop by hand for routine builds.
+   - **Stopping by hand:** Stop the keeper, then run `tillr-drain stop`, and wait for the loop to exit. **Never signal a `tillr-run` process or kill a live worker.**
+
+2. **Start both wake-driven background monitors** (with `background_task`, `completionPolicy: "wake"`, never polling):
+   - **30-minute check-in timer (`attended-drain-checkin-30m`):**
+
+     ```sh
+     sleep 1800 && printf 'attended-drain 30m check-in due at %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+     ```
+
+   - **Event-driven watch bell (`tillr-watch-wait`):**
+
+     ```sh
+     tillr-watch wait --store .tillr/state.db --root . --owner whale --unsettled-remind-after 4h
+     ```
+
+     Never pass `--follow` (it never exits to wake the session). On each wake, re-arm immediately with `--seen-through <seq>` when the wake prints one, and restart whenever watch rules change.
+
+3. **Run an immediate initial check-in subagent** using [`checkin-playbook.md`](./checkin-playbook.md) so the harbor is verified and any idle berths, false `owner` holds, or priority traps are cleared on turn one instead of waiting 30 minutes for the first tide.
+
+**No other timers or background daemons are started by default:** there is **one** 30-minute check-in timer, **one** `tillr-watch wait` bell, **no** separate hourly deep-dive timer (each 30-minute subagent already runs the full diagnostic and repair pass), and **no** periodic auto-scouts.
 
 ---
 
