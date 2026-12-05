@@ -3,12 +3,12 @@ title: "Fast Gate Runtime — Companion Build Plan"
 status: accepted
 stage: DECIDED
 created: 2026-11-30
-updated: 2026-12-03
+updated: 2026-12-05
 tags: [design, tillr, gate, performance, plan]
 depends-on:
   - fast-gate-runtime.md
 planning-actions: none
-summary: "Companion build plan for fast-gate-runtime.md declaring five concrete build tasks (fgs1 through fgs5) with zero open questions."
+summary: "Companion build plan for fast-gate-runtime.md declaring five build slices (fgs1 through fgs5, with fgs2 split into fgs2 plus per-module follow-ups fgs2b–fgs2e to stay within the 27-file candidate size limit) with zero open questions."
 ---
 
 # Fast Gate Runtime — Companion Build Plan
@@ -34,18 +34,72 @@ Implement [`D-FGS2`](./fast-gate-runtime.md#D-FGS2) ([Section 5](./fast-gate-run
 
 ### Task fgs2: Unthrottle go-affected builds, deduplicate multi-shard links, and make suite CLI binary builds lazy
 
-Implement [`D-FGS3`](./fast-gate-runtime.md#D-FGS3) ([Section 5](./fast-gate-runtime.md#5-five-soundness-preserving-build-slices-and-runtime-budget)) in [`tools/tillr-gate/goaffected/`](../../tools/tillr-gate/goaffected/) and the `TestMain` suites (`tools/tillr-drain/main_test.go`, `tools/tillr-view/main_test.go`, `tools/tillr-store/main_test.go`, `tools/tillr-item/main_test.go`, `tools/tillr-land/main_test.go`, `tools/tillr-run/main_test.go`, and `tools/tillr-cli/main_test.go`). Pass `-ldflags="-s -w" -vet=off` in `go-affected` (`go-vet` runs in the same gate), raise `GOMAXPROCS` from `1` to `2` while keeping `-p 1 -parallel 1`, deduplicate multi-shard `cmd/link` actions per package via `-toolexec` without breaking native `go test -json` `(cached)` hits, and convert eager `TestMain` target `go build`s into lazy `sync.Once` helpers shared across shards of one `go-affected` run.
+Implement the `go-affected` runner and shared lazy-build helper portion of [`D-FGS3`](./fast-gate-runtime.md#D-FGS3) ([Section 5](./fast-gate-runtime.md#5-five-soundness-preserving-build-slices-and-runtime-budget)) in [`tools/tillr-gate/goaffected/`](../../tools/tillr-gate/goaffected/) and a new shared helper package `tools/tillr/testbin`. Pass `-ldflags="-s -w" -vet=off` in `go-affected` (`go-vet` runs in the same gate), raise `GOMAXPROCS` from `1` to `2` while keeping `-p 1 -parallel 1`, deduplicate multi-shard `cmd/link` actions per package via `-toolexec` without breaking native `go test -json` `(cached)` hits, provide the per-invocation binary cache directory, and ship the shared lazy `sync.Once` binary-build helper that follow-up tasks `fgs2b`–`fgs2e` adopt across the seven `TestMain` suites so every candidate stays within the 27-file `DefaultCandidateSizeLimits` ceiling (`tools/tillr/settings/settings.go`).
 
 - **Seat:** build
 - **Workflow:** planned-build@v1
 - **After:** none
 - **Waits on questions:** none
-- **Verify:** `go -C tools/tillr-gate test ./goaffected/... && go -C tools/tillr-drain test . -run '^(TestArchitecture|TestVersion)$' && go -C tools/tillr-view test . -run '^TestEdgeInputs$' && tools/gate/repo-gate pack-sync`
+- **Verify:** `go -C tools/tillr-gate test ./goaffected/... && go -C tools/tillr test ./testbin/... && tools/gate/repo-gate pack-sync`
 - **Criteria:**
-  - **c1:** `RunPackages` in `tools/tillr-gate/goaffected/runner.go` passes `-ldflags="-s -w"` and `-vet=off` to `go test`, sets `GOMAXPROCS=2` while preserving `-p 1 -parallel 1` (keeping tests inside each shard strictly serial), and deduplicates `cmd/link` outputs by build ID across multi-shard invocations of the same package via a `-toolexec` link-cache helper cleaned up when the package's shards finish, while repeat single- and multi-shard runs still hit Go's native `(cached)` test cache.
-  - **c2:** `TestMain` in `tools/tillr-drain/main_test.go`, `tools/tillr-view/main_test.go`, `tools/tillr-store/main_test.go`, `tools/tillr-item/main_test.go`, `tools/tillr-land/main_test.go`, `tools/tillr-run/main_test.go`, and `tools/tillr-cli/main_test.go` no longer runs `go build` eagerly on process startup; instead, target binaries are built lazily via `sync.Once` with `-ldflags="-s -w"` on first helper call (`invoke`, `runView`, etc.) so shards running only pure Go tests (such as `TestArchitecture`, `TestContract*`, or `TestEdgeInputs`) execute zero child `go build`s and read no per-run cache environment variable.
-  - **c3:** `go-affected` provides a per-invocation binary cache directory read only inside those lazy CLI build helpers (guarded by file locking + atomic rename keyed by target module/package path and `TILLR_GATE_EDGE_INPUTS`), so multiple shards of one `go-affected` run compile each target binary (`tillr-drain`, `tillr-view`, `tillr-store`, `tillr-item`, `tillr-land`, `tillr-run`, `tillr-cli`) at most once.
-  - **c4:** Automated tests in `tools/tillr-gate/goaffected` verify multi-shard link deduplication, preserved `(cached)` hit behavior, and single-build sharing across concurrent shards; `TestArchitecture` in `tools/tillr-drain`, `just format`, and `just pack-sync` pass.
+  - **c1:** `RunSelectedTests` in `tools/tillr-gate/goaffected/runner.go` passes `-ldflags="-s -w"` and `-vet=off` to `go test`, sets `GOMAXPROCS=2` while preserving `-p 1 -parallel 1` (keeping tests inside each shard strictly serial), and deduplicates `cmd/link` outputs by build ID across multi-shard invocations of the same package via a `-toolexec` link-cache helper cleaned up when the package's shards finish, while repeat single- and multi-shard runs still hit Go's native `(cached)` test cache.
+  - **c2:** A shared lazy CLI binary-build helper package (`tools/tillr/testbin`) provides `sync.Once`-backed lazy `go build -ldflags="-s -w"` resolution and cleanup for suite tests, reading the per-invocation binary cache directory environment variable only inside the lazy build path (so pure-Go shards that never request a CLI binary execute zero child `go build`s and read no per-run cache env var) and guarding shared cache population with file locking and atomic rename keyed by target module/package path and `TILLR_GATE_EDGE_INPUTS`.
+  - **c3:** `go-affected` (`RunSelectedTests` in `tools/tillr-gate/goaffected/runner.go`) creates and cleans up the per-invocation binary cache directory and exports its path to shard processes so multiple shards of one `go-affected` run compile each target binary (`tillr-drain`, `tillr-view`, `tillr-store`, `tillr-item`, `tillr-land`, `tillr-run`, `tillr-cli`) at most once when calling `tools/tillr/testbin`.
+  - **c4:** Automated tests in `tools/tillr-gate/goaffected` and `tools/tillr/testbin` verify multi-shard link deduplication, preserved `(cached)` hit behavior, zero-build/no-env-read behavior on pure-Go tests, and single-build sharing across concurrent shards; `just format` and `just pack-sync` pass.
+
+### Task fgs2b: Convert tillr-drain and tillr-view TestMain CLI binary builds to lazy helpers
+
+Implement the `tillr-drain` and `tillr-view` suite portion of [`D-FGS3`](./fast-gate-runtime.md#D-FGS3) ([Section 5](./fast-gate-runtime.md#5-five-soundness-preserving-build-slices-and-runtime-budget)) across [`tools/tillr-drain/main_test.go`](../../tools/tillr-drain/main_test.go), [`tools/tillr-view/main_test.go`](../../tools/tillr-view/main_test.go), and their sibling test files that reference the package-level `bin` and `viewBin` globals.
+
+- **Seat:** build
+- **Workflow:** planned-build@v1
+- **After:** fgs2
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run '^(TestArchitecture|TestVersion)$' && go -C tools/tillr-view test . -run '^(TestEdgeInputs|TestVersion)$' && tools/gate/repo-gate pack-sync`
+- **Criteria:**
+  - **c1:** `tools/tillr-drain/main_test.go` and its sibling test files in `tools/tillr-drain` replace the eager `TestMain` `go build` and global `bin` variable with lazy `sync.Once` binary resolution via `tools/tillr/testbin` (`-ldflags="-s -w"`), so pure-Go shards (such as `TestArchitecture`) execute zero child `go build`s and read no per-run binary cache env var.
+  - **c2:** `tools/tillr-view/main_test.go` and its sibling test files in `tools/tillr-view` replace the eager `TestMain` `go build` and global `viewBin` variable with lazy `sync.Once` binary resolution via `tools/tillr/testbin` (`-ldflags="-s -w"`), so pure-Go shards (such as `TestEdgeInputs`) execute zero child `go build`s and read no per-run binary cache env var.
+  - **c3:** `TestArchitecture` in `tools/tillr-drain`, targeted CLI-invoking and pure-Go tests in both modules, `just format`, and `just pack-sync` pass.
+
+### Task fgs2c: Convert tillr-store, tillr-land, and tillr-cli TestMain CLI binary builds to lazy helpers
+
+Implement the `tillr-store`, `tillr-land`, and `tillr-cli` suite portion of [`D-FGS3`](./fast-gate-runtime.md#D-FGS3) ([Section 5](./fast-gate-runtime.md#5-five-soundness-preserving-build-slices-and-runtime-budget)) across [`tools/tillr-store/main_test.go`](../../tools/tillr-store/main_test.go), [`tools/tillr-land/main_test.go`](../../tools/tillr-land/main_test.go), [`tools/tillr-cli/main_test.go`](../../tools/tillr-cli/main_test.go), and their sibling test files that reference the package-level `bin`, `itemBin`, and `wrapperBin` globals.
+
+- **Seat:** build
+- **Workflow:** planned-build@v1
+- **After:** fgs2
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-store test . -run '^TestVersion$' && go -C tools/tillr-land test . -run '^TestVersion$' && go -C tools/tillr-cli test . -run '^TestResolve' && tools/gate/repo-gate pack-sync`
+- **Criteria:**
+  - **c1:** `tools/tillr-store/main_test.go` and its sibling test files in `tools/tillr-store` replace the eager `TestMain` `go build` and global `bin` variable with lazy `sync.Once` binary resolution via `tools/tillr/testbin` (`-ldflags="-s -w"`), so pure-Go shards execute zero child `go build`s and read no per-run binary cache env var.
+  - **c2:** `tools/tillr-land/main_test.go` and its sibling test files in `tools/tillr-land` replace the eager `TestMain` `go build`s and global `bin`/`itemBin` variables with lazy `sync.Once` binary resolution via `tools/tillr/testbin` (`-ldflags="-s -w"`), so pure-Go shards execute zero child `go build`s and read no per-run binary cache env var.
+  - **c3:** `tools/tillr-cli/main_test.go` and its sibling test files in `tools/tillr-cli` replace the eager `TestMain` `go build` and global `wrapperBin` variable with lazy `sync.Once` binary resolution via `tools/tillr/testbin` (`-ldflags="-s -w"`), so pure-Go shards execute zero child `go build`s and read no per-run binary cache env var; `just format` and `just pack-sync` pass.
+
+### Task fgs2d: Convert tillr-item TestMain CLI binary builds to lazy helpers
+
+Implement the `tillr-item` suite portion of [`D-FGS3`](./fast-gate-runtime.md#D-FGS3) ([Section 5](./fast-gate-runtime.md#5-five-soundness-preserving-build-slices-and-runtime-budget)) across [`tools/tillr-item/main_test.go`](../../tools/tillr-item/main_test.go) and its sibling test files that reference the package-level `bin` global.
+
+- **Seat:** build
+- **Workflow:** planned-build@v1
+- **After:** fgs2
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-item test . -run '^TestVersion$' && tools/gate/repo-gate pack-sync`
+- **Criteria:**
+  - **c1:** `tools/tillr-item/main_test.go` and its sibling test files in `tools/tillr-item` replace the eager `TestMain` `go build` and global `bin` variable with lazy `sync.Once` binary resolution via `tools/tillr/testbin` (`-ldflags="-s -w"`), so pure-Go shards execute zero child `go build`s and read no per-run binary cache env var.
+  - **c2:** Targeted CLI-invoking and pure-Go tests in `tools/tillr-item`, `just format`, and `just pack-sync` pass within the 27-file candidate size limit.
+
+### Task fgs2e: Convert tillr-run TestMain CLI binary builds to lazy helpers
+
+Implement the `tillr-run` suite portion of [`D-FGS3`](./fast-gate-runtime.md#D-FGS3) ([Section 5](./fast-gate-runtime.md#5-five-soundness-preserving-build-slices-and-runtime-budget)) across [`tools/tillr-run/main_test.go`](../../tools/tillr-run/main_test.go) and its sibling test files that reference the package-level `bin` global.
+
+- **Seat:** build
+- **Workflow:** planned-build@v1
+- **After:** fgs2
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-run test . -run '^TestVersion$' && tools/gate/repo-gate pack-sync`
+- **Criteria:**
+  - **c1:** `tools/tillr-run/main_test.go` and its sibling test files in `tools/tillr-run` replace the eager `TestMain` `go build` and global `bin` variable with lazy `sync.Once` binary resolution via `tools/tillr/testbin` (`-ldflags="-s -w"`), so pure-Go shards execute zero child `go build`s and read no per-run binary cache env var.
+  - **c2:** Any lazy-build unit test added for `tools/tillr-run` lives in `tools/tillr-run/main_test.go` (keeping the candidate within the 27-file candidate size limit), and targeted CLI-invoking and pure-Go tests in `tools/tillr-run`, `just format`, and `just pack-sync` pass.
 
 ### Task fgs3: Replace cross-module full-drain-compile parity bottlenecks in shards and tillr-loop
 
@@ -81,7 +135,7 @@ Implement [`D-FGS6`](./fast-gate-runtime.md#D-FGS6) ([Section 5](./fast-gate-run
 
 - **Seat:** build
 - **Workflow:** planned-build@v1
-- **After:** fgs2, fgs3
+- **After:** fgs2, fgs2b, fgs2c, fgs2d, fgs2e, fgs3
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-gate test ./goaffected/... -run 'Shard|Duration|Assign' && go run -C tools/tillr-gate . go-affected --dry-run --root . --base fd76cf16~1 --head fd76cf16 && tools/gate/repo-gate pack-sync`
 - **Criteria:**
