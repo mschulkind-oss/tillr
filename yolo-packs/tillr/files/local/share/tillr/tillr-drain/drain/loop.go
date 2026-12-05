@@ -495,6 +495,7 @@ type Loop struct {
 	activeGates                 map[*activeGate]struct{}
 	baseReplayMu                sync.Mutex
 	activeBaseReplays           int
+	baseReplayFlights           map[baseReplayFlightKey]*baseReplayFlight
 	splitClosing                splitClosingState
 	fixerWaitMu                 sync.Mutex
 	forkRebaseMu                sync.Mutex

@@ -2,9 +2,11 @@ package drain
 
 import (
 	"context"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -16,6 +18,20 @@ import (
 type baseReplayKey struct {
 	runID   string
 	baseSHA string
+}
+
+type baseReplayFlightKey struct {
+	baseSHA string
+	checks  string
+}
+
+type baseReplayFlight struct {
+	key    baseReplayFlightKey
+	done   chan struct{}
+	cancel context.CancelFunc
+	refs   int
+	out    ReplayOutcome
+	err    error
 }
 
 type loopActiveReplays struct {
@@ -135,69 +151,148 @@ func isActiveReplayWorktree(l *Loop, dir string) bool {
 	return entry.worktrees[dir] > 0
 }
 
+func canonicalReplayChecks(checks []string) ([]string, string) {
+	if len(checks) == 0 {
+		return nil, ""
+	}
+	sorted := append([]string(nil), checks...)
+	slices.Sort(sorted)
+	sorted = slices.Compact(sorted)
+	return sorted, strings.Join(sorted, "\x00")
+}
+
+func cloneReplayOutcome(out ReplayOutcome) ReplayOutcome {
+	if len(out.Red) > 0 {
+		out.Red = append([]string(nil), out.Red...)
+	}
+	if len(out.CheckLogs) > 0 {
+		out.CheckLogs = maps.Clone(out.CheckLogs)
+	}
+	if len(out.forkConflicts) > 0 {
+		out.forkConflicts = maps.Clone(out.forkConflicts)
+	}
+	return out
+}
+
+func (l *Loop) releaseBaseReplayFlight(flight *baseReplayFlight) {
+	l.baseReplayMu.Lock()
+	defer l.baseReplayMu.Unlock()
+	flight.refs--
+	if flight.refs <= 0 {
+		if l.baseReplayFlights[flight.key] == flight {
+			delete(l.baseReplayFlights, flight.key)
+		}
+		flight.cancel()
+	}
+}
+
 func (l *Loop) runReplay(ctx context.Context, replay ReplayStep, candidate Candidate, rev string, checks []string) (ReplayOutcome, error) {
 	if _, ok := replay.(unknownReplay); ok {
 		return replay.Replay(ctx, candidate, rev, checks)
 	}
-	checkIDs := append([]string{}, checks...)
+	if err := ctx.Err(); err != nil {
+		return ReplayOutcome{Rev: rev, Known: false}, err
+	}
+	checkIDs, checksKey := canonicalReplayChecks(checks)
+	key := baseReplayFlightKey{baseSHA: rev, checks: checksKey}
 	sessionID := l.currentSessionID()
-	trackActiveReplayKey(l, candidate.RunID, rev, 1)
-	defer trackActiveReplayKey(l, candidate.RunID, rev, -1)
 
 	l.baseReplayMu.Lock()
-	l.activeBaseReplays++
-	activeAtStart := l.activeBaseReplays
-	started := l.cfg.Now().UTC()
-	l.recordBaseReplayEvent(ctx, BaseReplayStartedKind, candidate, rev, BaseReplayStartedPayload{
-		BaseSHA:       rev,
-		ItemID:        candidate.ItemID,
-		RunID:         candidate.RunID,
-		Checks:        checkIDs,
-		ActiveReplays: activeAtStart,
-		SessionID:     sessionID,
-	}, started)
-	l.baseReplayMu.Unlock()
+	flight := l.baseReplayFlights[key]
+	if flight != nil {
+		flight.refs++
+		l.baseReplayMu.Unlock()
+	} else {
+		flightCtx, flightCancel := context.WithCancel(context.WithoutCancel(ctx))
+		flight = &baseReplayFlight{
+			key:    key,
+			done:   make(chan struct{}),
+			cancel: flightCancel,
+			refs:   1,
+		}
+		if l.baseReplayFlights == nil {
+			l.baseReplayFlights = map[baseReplayFlightKey]*baseReplayFlight{}
+		}
+		l.baseReplayFlights[key] = flight
+		l.activeBaseReplays++
+		activeAtStart := l.activeBaseReplays
+		started := l.cfg.Now().UTC()
+		l.recordBaseReplayEvent(ctx, BaseReplayStartedKind, candidate, rev, BaseReplayStartedPayload{
+			BaseSHA:       rev,
+			ItemID:        candidate.ItemID,
+			RunID:         candidate.RunID,
+			Checks:        checkIDs,
+			ActiveReplays: activeAtStart,
+			SessionID:     sessionID,
+		}, started)
+		l.baseReplayMu.Unlock()
 
-	replayCtx := withReplayRunContext(ctx, replayRunContext{
-		sessionID: sessionID,
-		onWorktreeCreated: func(dir string) {
-			trackActiveReplayWorktree(l, dir, 1)
-		},
-		onWorktreeRemoved: func(dir string) {
-			trackActiveReplayWorktree(l, dir, -1)
-		},
+		go func() {
+			defer flightCancel()
+			trackActiveReplayKey(l, candidate.RunID, rev, 1)
+			defer trackActiveReplayKey(l, candidate.RunID, rev, -1)
+
+			replayCtx := withReplayRunContext(flightCtx, replayRunContext{
+				sessionID: sessionID,
+				onWorktreeCreated: func(dir string) {
+					trackActiveReplayWorktree(l, dir, 1)
+				},
+				onWorktreeRemoved: func(dir string) {
+					trackActiveReplayWorktree(l, dir, -1)
+				},
+			})
+			out, err := replay.Replay(replayCtx, candidate, rev, checkIDs)
+
+			writeCtx := flightCtx
+			if writeCtx.Err() != nil {
+				var cancel context.CancelFunc
+				writeCtx, cancel = context.WithTimeout(context.WithoutCancel(writeCtx), 5*time.Second)
+				defer cancel()
+			}
+			l.baseReplayMu.Lock()
+			if l.baseReplayFlights[key] == flight {
+				delete(l.baseReplayFlights, key)
+			}
+			l.activeBaseReplays--
+			if l.activeBaseReplays < 0 {
+				l.activeBaseReplays = 0
+			}
+			activeAfterEnd := l.activeBaseReplays
+			ended := l.cfg.Now().UTC()
+			elapsedMS := ended.Sub(started).Milliseconds()
+			if elapsedMS < 0 {
+				elapsedMS = 0
+			}
+			l.recordBaseReplayEvent(writeCtx, BaseReplayEndedKind, candidate, rev, BaseReplayEndedPayload{
+				BaseSHA:       rev,
+				ItemID:        candidate.ItemID,
+				RunID:         candidate.RunID,
+				Checks:        checkIDs,
+				Outcome:       baseReplayOutcome(flightCtx, rev, out, err),
+				ElapsedMS:     elapsedMS,
+				ActiveReplays: activeAfterEnd,
+				SessionID:     sessionID,
+			}, ended)
+			flight.out = out
+			flight.err = err
+			close(flight.done)
+			l.baseReplayMu.Unlock()
+		}()
+	}
+
+	stopAfter := context.AfterFunc(ctx, func() {
+		l.releaseBaseReplayFlight(flight)
 	})
-	out, err := replay.Replay(replayCtx, candidate, rev, checks)
-
-	writeCtx := ctx
-	var cancel context.CancelFunc
-	if writeCtx.Err() != nil {
-		writeCtx, cancel = context.WithTimeout(context.WithoutCancel(writeCtx), 5*time.Second)
-		defer cancel()
+	select {
+	case <-flight.done:
+		stopAfter()
+		return cloneReplayOutcome(flight.out), flight.err
+	case <-ctx.Done():
+		if stopAfter() {
+			l.releaseBaseReplayFlight(flight)
+		}
+		return ReplayOutcome{Rev: rev, Known: false}, ctx.Err()
 	}
-	l.baseReplayMu.Lock()
-	l.activeBaseReplays--
-	if l.activeBaseReplays < 0 {
-		l.activeBaseReplays = 0
-	}
-	activeAfterEnd := l.activeBaseReplays
-	ended := l.cfg.Now().UTC()
-	elapsedMS := ended.Sub(started).Milliseconds()
-	if elapsedMS < 0 {
-		elapsedMS = 0
-	}
-	l.recordBaseReplayEvent(writeCtx, BaseReplayEndedKind, candidate, rev, BaseReplayEndedPayload{
-		BaseSHA:       rev,
-		ItemID:        candidate.ItemID,
-		RunID:         candidate.RunID,
-		Checks:        checkIDs,
-		Outcome:       baseReplayOutcome(ctx, rev, out, err),
-		ElapsedMS:     elapsedMS,
-		ActiveReplays: activeAfterEnd,
-		SessionID:     sessionID,
-	}, ended)
-	l.baseReplayMu.Unlock()
-	return out, err
 }
 
 func baseReplayOutcome(ctx context.Context, rev string, out ReplayOutcome, err error) string {
