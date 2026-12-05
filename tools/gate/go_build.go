@@ -28,7 +28,7 @@ var goToolDirs = []string{
 	"tools/tillr", "tools/tillr-store", "tools/tillr-item",
 	"tools/tillr-run", "tools/tillr-gate", "tools/tillr-view", "tools/tillr-land",
 	"tools/tillr-loop", "tools/tillr-drain", "tools/tillr-cli", "tools/tillr-watch", "tools/tillr-trace",
-	"tools/tillr-roll", "tools/gate",
+	"tools/tillr-roll", "tools/gate", "tools/statemap",
 }
 
 var goBuildCodePaths = []string{

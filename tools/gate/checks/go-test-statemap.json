@@ -1,0 +1,27 @@
+{
+  "id": "go-test-statemap",
+  "label": "tools/statemap's whole Go suite passes",
+  "command": [
+    "sh",
+    "-c",
+    "CGO_ENABLED=0 go run -C tools/tillr-gate . shards tools/statemap -k 3 --cache --timeout 0"
+  ],
+  "scope": "tree",
+  "tier": "heavy",
+  "timeout_ms": 120000,
+  "reads": [
+    "tools/statemap/",
+    "tools/tillr/",
+    "tools/go-test-durations.json",
+    "tools/tillr-gate/",
+    ".tillr.toml"
+  ],
+  "lane_gate_selects": [
+    "tools/statemap/"
+  ],
+  "tools": [
+    "sh",
+    "go",
+    "git"
+  ]
+}

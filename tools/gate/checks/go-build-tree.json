@@ -23,6 +23,7 @@
     "tools/tillr-trace/",
     "tools/tillr-roll/",
     "tools/gate/",
+    "tools/statemap/",
     "go.work",
     "go.work.sum"
   ],
