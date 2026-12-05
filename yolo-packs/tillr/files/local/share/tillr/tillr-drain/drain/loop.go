@@ -26,6 +26,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/completionq"
 	"github.com/mschulkind-oss/tillr-drain/internal/flakequarantine"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
+	"github.com/mschulkind-oss/tillr-drain/internal/heavyproof"
 	"github.com/mschulkind-oss/tillr-drain/internal/invariants"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/postgatereview"
@@ -477,40 +478,32 @@ type Loop struct {
 	releasedHoldsChecked                 bool // pass-owned check for prior hold reasons released on this start
 	// staleBaseChecked holds the owner conflicts already read for a stale base in this
 	// process: a conflict's run base and dispatch record never change, so one read answers.
-	staleBaseChecked            map[string]bool
-	gatePolicy                  GatePolicy
-	extRollAction               landingAction
-	lastHeavyStatus             string // pass-owned status; cap zero still reports distance from green
-	restartMu                   sync.Mutex
-	restartReplaced             atomic.Bool
-	stopInheritedReaper         func()
-	restartMechanical           sync.RWMutex
-	restartGateMu               sync.Mutex
-	restartPendingWait          chan struct{} // non-nil while a restart not deferred by post-landing actions is pending; closed when answered or action-deferred
-	restartAnswerGen            uint64        // incremented whenever restartPendingWait is cleared
-	restartHoldWaiting          bool          // true while a pending restart is waiting for an active trunk proof or existing restartMechanical holds to drain
-	restartSettlements          atomic.Int32  // admitted gate/landing holds currently blocking exec
-	heavyMu                     sync.Mutex
-	activeGatesMu               sync.Mutex
-	activeGates                 map[*activeGate]struct{}
-	baseReplayMu                sync.Mutex
-	activeBaseReplays           int
-	baseReplayFlights           map[baseReplayFlightKey]*baseReplayFlight
-	splitClosing                splitClosingState
-	fixerWaitMu                 sync.Mutex
-	forkRebaseMu                sync.Mutex
-	revertMu                    sync.Mutex
-	revertTipPoll               time.Duration // optional; tests may shorten the revert gate's trunk poll interval
-	heavyWG                     sync.WaitGroup
-	heavyRunning                bool
-	heavyReuseRed               bool // set at startup after adopting an in-place replacement
-	heavyLandingCounts          []int
-	landLockHolds               []int64
-	landLockUnmeasured          int
-	heavyWanted, heavyAttempted string
-	settingsMu                  sync.RWMutex
-	settingsUnreadableTip       string
-	cfg                         LoopConfig
+	staleBaseChecked      map[string]bool
+	gatePolicy            GatePolicy
+	extRollAction         landingAction
+	restartMu             sync.Mutex
+	restartReplaced       atomic.Bool
+	stopInheritedReaper   func()
+	restartMechanical     sync.RWMutex
+	restartGateMu         sync.Mutex
+	restartPendingWait    chan struct{} // non-nil while a restart not deferred by post-landing actions is pending; closed when answered or action-deferred
+	restartAnswerGen      uint64        // incremented whenever restartPendingWait is cleared
+	restartHoldWaiting    bool          // true while a pending restart is waiting for an active trunk proof or existing restartMechanical holds to drain
+	restartSettlements    atomic.Int32  // admitted gate/landing holds currently blocking exec
+	activeGatesMu         sync.Mutex
+	activeGates           map[*activeGate]struct{}
+	baseReplayMu          sync.Mutex
+	activeBaseReplays     int
+	baseReplayFlights     map[baseReplayFlightKey]*baseReplayFlight
+	splitClosing          splitClosingState
+	fixerWaitMu           sync.Mutex
+	forkRebaseMu          sync.Mutex
+	landLockHolds         []int64
+	landLockUnmeasured    int
+	heavyState            heavyproof.State // heavy-proof and revert bookkeeping
+	settingsMu            sync.RWMutex
+	settingsUnreadableTip string
+	cfg                   LoopConfig
 	// mu guards worker-side infrastructure bookkeeping and report measurements.
 	// Each examination has its own result, transferred to the pass at completion.
 	mu      sync.Mutex
@@ -1122,7 +1115,7 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	}()
 	defer func() {
 		if result.Stop == StopQueueDrained && ctx.Err() == nil {
-			l.heavyWG.Wait()
+			l.heavyState.WG.Wait()
 		}
 		cancel()
 		// A worker-end handoff registers under mu only while its context is
@@ -1136,7 +1129,7 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 		if l.isFaultExit() && !l.nonLanding && l.cfg.Store != "" {
 			_ = l.releaseRestartExaminations(context.Background())
 		}
-		l.heavyWG.Wait()
+		l.heavyState.WG.Wait()
 		l.triageWG.Wait()
 		l.actors.WaitEarlyCuts()
 		l.releaseTriageReceiver()

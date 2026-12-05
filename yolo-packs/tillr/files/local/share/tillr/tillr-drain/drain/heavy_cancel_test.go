@@ -147,7 +147,7 @@ sleep 60`)
 	if err := proctest.Signal(t, face.PID, syscall.SIGTERM); err != nil {
 		t.Fatalf("SIGTERM proof supervisor %d: %v", face.PID, err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 
 	if faults := readHeavyFaultEvents(t, s.Path()); len(faults) != 0 {
 		t.Fatalf("operator SIGTERM recorded %d drain.heavy-fault event(s): %+v", len(faults), faults)
@@ -295,7 +295,7 @@ sleep 60`)
 		if err := replacement.startHeavy(ctx, tip); err != nil {
 			t.Fatalf("replacement startHeavy: %v", err)
 		}
-		replacement.heavyWG.Wait()
+		replacement.heavyState.WG.Wait()
 
 		if faults := readHeavyFaultEvents(t, s.Path()); len(faults) != 0 {
 			t.Fatalf("reclaimed restart cancellation recorded %d drain.heavy-fault event(s): %+v", len(faults), faults)
@@ -342,7 +342,7 @@ sleep 60`)
 		}
 		<-entered
 		cancelCause(errStopRequested)
-		l.heavyWG.Wait()
+		l.heavyState.WG.Wait()
 
 		if faults := readHeavyFaultEvents(t, s.Path()); len(faults) != 0 {
 			t.Fatalf("loop stop recorded %d drain.heavy-fault event(s): %+v", len(faults), faults)
@@ -384,7 +384,7 @@ func TestHeavyProofCancelledByTipMoveOpensNoFault(t *testing.T) {
 	if err := l.startHeavy(context.Background(), tip); err != nil {
 		t.Fatalf("startHeavy: %v", err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 
 	if faults := readHeavyFaultEvents(t, s.Path()); len(faults) != 0 {
 		t.Fatalf("tip move cancellation recorded %d drain.heavy-fault event(s): %+v", len(faults), faults)
@@ -426,7 +426,7 @@ func TestHeavyProofFaultOpensFaultAlert(t *testing.T) {
 	if err := l.startHeavy(context.Background(), tip); err != nil {
 		t.Fatalf("startHeavy: %v", err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 
 	faults := readHeavyFaultEvents(t, s.Path())
 	if len(faults) != 1 || !strings.Contains(string(faults[0].Payload), faultMsg) {

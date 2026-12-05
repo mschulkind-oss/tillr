@@ -160,11 +160,11 @@ func (h *revertHarness) land(item, name, content string) string {
 func (h *revertHarness) proof() {
 	h.t.Helper()
 	tip := heavyGit(h.t, h.root, "rev-parse", TrunkRef)
-	h.loop.heavyAttempted = ""
+	h.loop.heavyState.Attempted = ""
 	if err := h.loop.startHeavy(context.Background(), tip); err != nil {
 		h.t.Fatal(err)
 	}
-	h.loop.heavyWG.Wait()
+	h.loop.heavyState.WG.Wait()
 }
 
 func (h *revertHarness) query(q string, args ...any) []string {

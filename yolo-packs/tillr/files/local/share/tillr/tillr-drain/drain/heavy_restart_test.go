@@ -60,13 +60,13 @@ waiting:
 		select {
 		case <-deadline:
 			cancel()
-			l.heavyWG.Wait()
+			l.heavyState.WG.Wait()
 			t.Fatal("second check did not start")
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
 	cancel()
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 	raw, err := os.ReadFile(calls)
 	if err != nil {
 		t.Fatal(err)
@@ -79,7 +79,7 @@ waiting:
 	if err := l.maybeRolling(context.Background(), tip, false, &LoopResult{}); err != nil {
 		t.Fatal(err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 	raw, err = os.ReadFile(calls)
 	if err != nil {
 		t.Fatal(err)
@@ -160,7 +160,7 @@ func TestHeavyUnattributableRangeFilesFixerWithBothEndpoints(t *testing.T) {
 			if err := l.startHeavy(context.Background(), tip); err != nil {
 				t.Fatal(err)
 			}
-			l.heavyWG.Wait()
+			l.heavyState.WG.Wait()
 			var text string
 			if err := s.ReadTx(context.Background(), func(r *store.Reader) error { return r.QueryRow(`SELECT text FROM item_criteria`).Scan(&text) }); err != nil {
 				t.Fatalf("no fixer: %v; %s", err, log.String())
@@ -239,13 +239,13 @@ printf '{"kind":"gate.verdict","payload":{"checks":[{"check_id":"%s","result":"p
 			select {
 			case <-deadline:
 				cancel()
-				l.heavyWG.Wait()
+				l.heavyState.WG.Wait()
 				t.Fatalf("check %s did not start", hung)
 			case <-time.After(10 * time.Millisecond):
 			}
 		}
 		cancel()
-		l.heavyWG.Wait()
+		l.heavyState.WG.Wait()
 		if got := heavyGit(t, root, "rev-parse", GreenRef); got != base {
 			t.Fatalf("green moved to %s before every check passed", got)
 		}
@@ -262,7 +262,7 @@ printf '{"kind":"gate.verdict","payload":{"checks":[{"check_id":"%s","result":"p
 	tip := heavyCommit(t, root, "three")
 	recordFixtureLandings(t, s.Path(), tip)
 	l := start(context.Background(), tip)
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 	raw, err := os.ReadFile(calls)
 	if err != nil {
 		t.Fatal(err)
@@ -377,7 +377,7 @@ func TestHeavyRestartMidBisectionReusesFinishedReplays(t *testing.T) {
 	if err := l.startHeavy(context.Background(), tip); err != nil {
 		t.Fatal(err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 	var text string
 	if err := s.ReadTx(context.Background(), func(r *store.Reader) error { return r.QueryRow(`SELECT text FROM item_criteria`).Scan(&text) }); err != nil || !strings.Contains(text, c3[:7]) || !strings.Contains(text, base[:7]) {
 		t.Fatalf("no fixer against %s: %v; text=%s log=%s", c3, err, text, log.String())

@@ -202,7 +202,7 @@ func TestHeavyRevertContinuesWhenPartialRepairLeavesOneCheckRed(t *testing.T) {
 		}
 	}
 	h := newRevertHarness(t, judge)
-	h.loop.revertTipPoll = 10 * time.Millisecond
+	h.loop.heavyState.RevertTipPoll = 10 * time.Millisecond
 	if err := os.WriteFile(filepath.Join(h.root, "b"), []byte("broken-b\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +266,7 @@ func TestHeavyRevertCancelDuringCheckoutReleasesPackedRefsLock(t *testing.T) {
 		}
 	}
 	h := newRevertHarness(t, judge)
-	h.loop.revertTipPoll = 10 * time.Millisecond
+	h.loop.heavyState.RevertTipPoll = 10 * time.Millisecond
 	if err := os.WriteFile(filepath.Join(h.root, "b"), []byte("broken-b\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -440,7 +440,7 @@ fi`)
 		Store:        h.path,
 		HeavyGateBin: gateBin,
 	}
-	h.loop.revertTipPoll = 10 * time.Millisecond
+	h.loop.heavyState.RevertTipPoll = 10 * time.Millisecond
 	culprit = h.land("item-broke", "a", "broken\n")
 	var repair string
 	gateCancelled := false
@@ -530,7 +530,7 @@ func assertRevertGateStopped(t *testing.T, storePath, runID, wantItemID, wantRea
 // the store records gate.stopped (with reason cancelled) and no gate.verdict.
 func TestHeavyRevertDroppedDuringProcessGateRecordsGateStopped(t *testing.T) {
 	h := newRevertHarness(t, fileRed("a"))
-	h.loop.revertTipPoll = 10 * time.Millisecond
+	h.loop.heavyState.RevertTipPoll = 10 * time.Millisecond
 	culprit := h.land("item-broke", "a", "broken\n")
 
 	ready := filepath.Join(t.TempDir(), "gate.ready")

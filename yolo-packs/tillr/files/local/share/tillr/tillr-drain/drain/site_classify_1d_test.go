@@ -619,7 +619,7 @@ func TestSiteD30StartHeavyUsesClassifier(t *testing.T) {
 	if err := l.startHeavy(ctx, tip); err != nil {
 		t.Fatal(err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 	got := logs.String()
 	if !strings.Contains(got, "loop: heavy d30-chk unavailable") {
 		t.Fatalf("startHeavy report = %q, want unavailable message for d30-chk", got)

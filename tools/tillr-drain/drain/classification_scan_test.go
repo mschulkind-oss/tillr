@@ -128,7 +128,7 @@ var slice1dDrainSites = []drainSiteRef{
 	{"drain/heavy_revert.go", "revertLanding"},
 	// D30
 	{"drain/heavy_loop.go", "startHeavy"},
-	{"drain/heavy_loop.go", "heavyStatusLine"},
+	{"internal/heavyproof/heavy_loop.go", "HeavyStatusLine"},
 	{"heavy/status.go", "ReadStatus"},
 	// D31
 	{"fixer/fixer_resolve.go", "ReadGreenProof"},

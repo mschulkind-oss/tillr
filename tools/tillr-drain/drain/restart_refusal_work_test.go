@@ -44,7 +44,7 @@ func TestRefusedAndCurrentRestartRetainInflightWorkAndItsResult(t *testing.T) {
 						t.Fatalf("restart during active proof = %v, %q, %v; want handled without replacement", handled, stop, err)
 					}
 					close(held.release)
-					h.l.heavyWG.Wait()
+					h.l.heavyState.WG.Wait()
 				}
 				a, err := restart.AwaitAnswer(ctx, h.f.storePath, request.ID, time.Millisecond)
 				cancel()

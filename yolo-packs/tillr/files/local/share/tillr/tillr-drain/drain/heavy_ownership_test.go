@@ -40,12 +40,12 @@ func TestHeavyBusyDoesNotConsumeASameTipTrigger(t *testing.T) {
 	if err := l.startHeavy(context.Background(), tip); err != nil {
 		t.Fatal(err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 	syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 	if err := l.startHeavy(context.Background(), tip); err != nil {
 		t.Fatal(err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 	if calls != 1 {
 		t.Fatalf("unexecuted trigger consumed: calls=%d", calls)
 	}

@@ -521,13 +521,13 @@ func TestPendingRestartDoesNotWaitOnActiveTrunkProof(t *testing.T) {
 
 		// Simulate an active trunk proof. Under OQ-TPS1 Option A, gateRestart must not
 		// wait for the trunk proof to finish.
-		h.l.heavyMu.Lock()
-		h.l.heavyRunning = true
-		h.l.heavyMu.Unlock()
+		h.l.heavyState.Mu.Lock()
+		h.l.heavyState.Running = true
+		h.l.heavyState.Mu.Unlock()
 		defer func() {
-			h.l.heavyMu.Lock()
-			h.l.heavyRunning = false
-			h.l.heavyMu.Unlock()
+			h.l.heavyState.Mu.Lock()
+			h.l.heavyState.Running = false
+			h.l.heavyState.Mu.Unlock()
 		}()
 
 		// Gate 1 is already running when the restart is requested.

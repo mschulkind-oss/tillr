@@ -886,25 +886,25 @@ func (l *Loop) handleEarlyCutRevert(ctx context.Context, of landingOf, landing, 
 	}
 	branchHead := ""
 	conflictID := ""
-	if c, ok := l.latestItemConflict(ctx, of.itemID); ok {
+	if c, ok := l.latestItemConflict(ctx, of.ItemID); ok {
 		branchHead = c.DesignBranchHeadSHA
 		conflictID = c.ConflictID
 	}
 	lane := ""
-	if l.cfg.Store != "" && of.runID != "" {
+	if l.cfg.Store != "" && of.RunID != "" {
 		_ = l.readStore(ctx, func(r *store.Reader) error {
-			_ = r.QueryRow(`SELECT COALESCE(lane_id, '') FROM runs WHERE run_id = ?`, of.runID).Scan(&lane)
+			_ = r.QueryRow(`SELECT COALESCE(lane_id, '') FROM runs WHERE run_id = ?`, of.RunID).Scan(&lane)
 			return nil
 		})
 	}
 	if lane == "" {
-		lane = of.itemID
+		lane = of.ItemID
 	}
 	repair := bgactors.EarlyCutRepair{
 		Kind:         bgactors.EarlyCutRepairRevert,
-		ItemID:       of.itemID,
+		ItemID:       of.ItemID,
 		LaneID:       lane,
-		RunID:        of.runID,
+		RunID:        of.RunID,
 		ConflictID:   conflictID,
 		BranchHead:   branchHead,
 		PulledPaths:  pulledPaths,
@@ -912,8 +912,8 @@ func (l *Loop) handleEarlyCutRevert(ctx context.Context, of landingOf, landing, 
 		RevertedSHA:  landing,
 		Detail:       detail,
 	}
-	l.recordEarlyCutGraph(ctx, of.itemID, of.runID, "reverted", detail)
-	if l.itemHasRunningWriter(ctx, of.itemID) {
+	l.recordEarlyCutGraph(ctx, of.ItemID, of.RunID, "reverted", detail)
+	if l.itemHasRunningWriter(ctx, of.ItemID) {
 		l.queueEarlyCutRepair(ctx, repair)
 		return nil
 	}

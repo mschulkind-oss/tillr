@@ -394,7 +394,7 @@ func TestEarlyDesignRepairWaitsForRunningWriterAndRevertRestoresD1(t *testing.T)
 
 	// returnReverted on an early landing of an unlanded item must skip ReturnLanded
 	// and queue the repair while the writer is running.
-	of := landingOf{itemID: "item-a", runID: "run-d1", kind: "early", headSHA: d1}
+	of := landingOf{ItemID: "item-a", RunID: "run-d1", Kind: "early", HeadSHA: d1}
 	if err := l.returnReverted(context.Background(), of, earlyTrunk, revertTrunk, []string{"tillr-docs"}, "tillr-docs failed"); err != nil {
 		t.Fatal(err)
 	}

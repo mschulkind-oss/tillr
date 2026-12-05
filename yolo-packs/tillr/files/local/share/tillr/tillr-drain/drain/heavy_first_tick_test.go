@@ -27,7 +27,7 @@ func TestHeavyFreshLoopProvesCurrentTipOnFirstTick(t *testing.T) {
 	if err := l.maybeRolling(context.Background(), tip, false, &LoopResult{}); err != nil {
 		t.Fatal(err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 	green, err := heavyGreen(context.Background(), root)
 	if err != nil || green != tip || calls != 1 {
 		t.Fatalf("green=%s calls=%d err=%v", green, calls, err)

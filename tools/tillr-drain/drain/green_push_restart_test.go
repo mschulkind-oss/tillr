@@ -53,7 +53,7 @@ func TestSuccessorPublishesGreenWhileNextProofRuns(t *testing.T) {
 	next := heavyCommit(t, root, "not yet proved")
 	recordFixtureLandings(t, h.f.storePath, next)
 	close(release)
-	h.l.heavyWG.Wait()
+	h.l.heavyState.WG.Wait()
 	if handled, stop, err := h.l.gateRestart(ctx, &LoopResult{}); !handled || stop != StopRestarted || err != nil {
 		t.Fatalf("gateRestart = %v, %q, %v; want replacement", handled, stop, err)
 	}

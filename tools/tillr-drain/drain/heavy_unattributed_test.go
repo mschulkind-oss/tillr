@@ -142,11 +142,11 @@ func TestHeavyUnattributedRedGivesTheHoldAMover(t *testing.T) {
 	l := &Loop{gatePolicy: GatePolicy{LandingStrategy: "after-merge"}, cfg: LoopConfig{Root: root, Store: s.Path(), LaneRoot: scratchUnderDurable(t), Steps: steps, Now: time.Now, Report: io.Discard}}
 	heavyOnce := func(at string) {
 		t.Helper()
-		l.heavyAttempted = ""
+		l.heavyState.Attempted = ""
 		if err := l.startHeavy(context.Background(), at); err != nil {
 			t.Fatal(err)
 		}
-		l.heavyWG.Wait()
+		l.heavyState.WG.Wait()
 	}
 	holdAt := func(at string) *redcap.Hold {
 		t.Helper()
@@ -240,7 +240,7 @@ func TestHeavyDeferredGateFaultFilesTrunkFixerInStore(t *testing.T) {
 	if err := l.startHeavy(ctx, first); err != nil {
 		t.Fatal(err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 	var count int
 	var id, text string
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
@@ -296,7 +296,7 @@ func TestHeavyDeferredGateFaultPassingNextProofFilesNoStoreFixer(t *testing.T) {
 	if err := l.startHeavy(ctx, first); err != nil {
 		t.Fatal(err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 	var count int
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
 		return r.QueryRow(`SELECT COUNT(*) FROM items WHERE item_id LIKE 'fixer-main-%'`).Scan(&count)

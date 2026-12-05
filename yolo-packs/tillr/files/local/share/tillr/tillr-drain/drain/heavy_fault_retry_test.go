@@ -82,11 +82,11 @@ func TestHeavyRunnerFaultDoesNotConsumeTheTipsTrigger(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		l.heavyWG.Wait()
+		l.heavyState.WG.Wait()
 		if got := heavyGit(t, root, "rev-parse", GreenRef); got != base || calls.Load() != int32(attempt) || !strings.Contains(log.String(), "heavy runner fault") {
 			t.Fatalf("green=%s calls=%d log=%s", got, calls.Load(), log.String())
 		}
-		if l.heavyAttempted == tip {
+		if l.heavyState.Attempted == tip {
 			t.Fatal("a faulted run consumed the tip's trigger")
 		}
 		assertFaultEvents(attempt)
@@ -94,7 +94,7 @@ func TestHeavyRunnerFaultDoesNotConsumeTheTipsTrigger(t *testing.T) {
 	if err := l.maybeRolling(context.Background(), tip, false, &LoopResult{}); err != nil {
 		t.Fatal(err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 	if got := heavyGit(t, root, "rev-parse", GreenRef); got != tip || calls.Load() != faultAttempts+1 {
 		t.Fatalf("green=%s calls=%d log=%s", got, calls.Load(), log.String())
 	}
@@ -146,7 +146,7 @@ func TestHeavyStatusLineShowsRunningProofInsteadOfPriorFault(t *testing.T) {
 	if err := l.startHeavy(context.Background(), tip); err != nil {
 		t.Fatal(err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 
 	// Attempt 2 starts via maybeRolling (which first sees heavy=unknown before starting
 	// the retry) and is cancelled mid-proof; while running it reports heavy=running,
@@ -158,24 +158,24 @@ func TestHeavyStatusLineShowsRunningProofInsteadOfPriorFault(t *testing.T) {
 	}
 	if !strings.Contains(log.String(), "heavy=unknown") {
 		cancel()
-		l.heavyWG.Wait()
+		l.heavyState.WG.Wait()
 		t.Fatalf("expected heavy=unknown before retry started, got %q", log.String())
 	}
 	<-cancelledEntered
 	log.Reset()
-	l.lastHeavyStatus = ""
+	l.heavyState.LastStatus = ""
 	if err := l.maybeRolling(cancelCtx, tip, false, &LoopResult{}); err != nil {
 		cancel()
-		l.heavyWG.Wait()
+		l.heavyState.WG.Wait()
 		t.Fatal(err)
 	}
 	if got := log.String(); !strings.Contains(got, "heavy=running") || strings.Contains(got, "heavy=unknown") {
 		cancel()
-		l.heavyWG.Wait()
+		l.heavyState.WG.Wait()
 		t.Fatalf("loop status while proof running = %q, want heavy=running without heavy=unknown", got)
 	}
 	cancel()
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 	afterCancel, err := ReadHeavyStatus(context.Background(), root, s.Path())
 	if err != nil {
 		t.Fatal(err)
@@ -191,19 +191,19 @@ func TestHeavyStatusLineShowsRunningProofInsteadOfPriorFault(t *testing.T) {
 	}
 	<-entered
 	log.Reset()
-	l.lastHeavyStatus = ""
+	l.heavyState.LastStatus = ""
 	if err := l.maybeRolling(context.Background(), tip, false, &LoopResult{}); err != nil {
 		close(release)
-		l.heavyWG.Wait()
+		l.heavyState.WG.Wait()
 		t.Fatal(err)
 	}
 	if got := log.String(); !strings.Contains(got, "heavy=running") || strings.Contains(got, "heavy=unknown") {
 		close(release)
-		l.heavyWG.Wait()
+		l.heavyState.WG.Wait()
 		t.Fatalf("loop status while proof running = %q, want heavy=running", got)
 	}
 	close(release)
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 	finalStatus, err := ReadHeavyStatus(context.Background(), root, s.Path())
 	if err != nil {
 		t.Fatal(err)
@@ -233,7 +233,7 @@ func TestPassStartsAfterMergeProofBeforeASyncFault(t *testing.T) {
 	l.gatePolicy.LandingStrategy = "after-merge"
 	l.cfg.Report = io.Discard
 	_, err := l.pass(context.Background(), &LoopResult{})
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 	if err == nil || !strings.Contains(err.Error(), "sync fault") {
 		t.Fatalf("pass err=%v", err)
 	}

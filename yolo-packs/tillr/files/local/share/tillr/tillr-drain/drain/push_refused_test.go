@@ -186,7 +186,7 @@ func TestRefusedPushConflictRepairsAndPublishes(t *testing.T) {
 				if err := p.l.maybeRolling(ctx, tip, false, &result); err != nil {
 					t.Fatal(err)
 				}
-				p.l.heavyWG.Wait()
+				p.l.heavyState.WG.Wait()
 				waitAction(t, &p.l.pushAction)
 				if got := runGit(t, root, "rev-parse", GreenRef); got != tip {
 					t.Fatalf("proof advanced green to %s, want %s", got, tip)

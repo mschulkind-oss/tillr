@@ -149,7 +149,7 @@ func TestHeavyProofLinksMatchingOpenItemInsteadOfFilingFixer(t *testing.T) {
 		if err := l.startHeavy(ctx, tip); err != nil {
 			t.Fatal(err)
 		}
-		l.heavyWG.Wait()
+		l.heavyState.WG.Wait()
 
 		if fixers := readFixerItems(t, s); len(fixers) != 0 {
 			t.Fatalf("fixers=%v, want none; log=%s", fixers, log.String())
@@ -197,7 +197,7 @@ func TestHeavyProofLinksMatchingOpenItemInsteadOfFilingFixer(t *testing.T) {
 		if err := l.startHeavy(ctx, tip); err != nil {
 			t.Fatal(err)
 		}
-		l.heavyWG.Wait()
+		l.heavyState.WG.Wait()
 
 		if fixers := readFixerItems(t, s); len(fixers) != 0 {
 			t.Fatalf("fixers=%v, want none", fixers)
@@ -249,7 +249,7 @@ func TestHeavyProofLinksMatchingOpenItemInsteadOfFilingFixer(t *testing.T) {
 		if err := l.startHeavy(ctx, tip); err != nil {
 			t.Fatal(err)
 		}
-		l.heavyWG.Wait()
+		l.heavyState.WG.Wait()
 
 		fixers := readFixerItems(t, s)
 		if len(fixers) != 1 || fixers[0] != TrunkFixerID(tip) {
@@ -294,7 +294,7 @@ func TestHeavyProofLinksMatchingOpenItemInsteadOfFilingFixer(t *testing.T) {
 		if err := l.startHeavy(ctx, tip); err != nil {
 			t.Fatal(err)
 		}
-		l.heavyWG.Wait()
+		l.heavyState.WG.Wait()
 
 		fixers := readFixerItems(t, s)
 		if len(fixers) != 1 || fixers[0] != TrunkFixerID(tip) {
@@ -356,7 +356,7 @@ func TestHeavyProofLinksMatchingCheckAndFilesFixerForUnmatchedCheck(t *testing.T
 	if err := l.startHeavy(ctx, tip); err != nil {
 		t.Fatal(err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 
 	links := readLinkedFailures(t, s)
 	if len(links) != 1 || links[0].ObjectID != "item-request-2eb7c49739" || links[0].Payload.CheckID != goCheckID {
@@ -413,7 +413,7 @@ func TestHeavyProofSingleRedCommitLinksOpenItemInsteadOfFilingFixer(t *testing.T
 	if err := l.startHeavy(ctx, red); err != nil {
 		t.Fatal(err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 
 	if fixers := readFixerItems(t, s); len(fixers) != 0 {
 		t.Fatalf("fixers=%v, want none", fixers)
@@ -493,7 +493,7 @@ func TestHeavyProofCoalescesTwoChecksWithSameFailingTestAndFailureLine(t *testin
 	if err := l.startHeavy(ctx, second); err != nil {
 		t.Fatal(err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 
 	fixers := readFixerItems(t, s)
 	wantFixers := []string{TrunkFixerID(first), TrunkFixerID(second)}
@@ -592,7 +592,7 @@ func TestHeavyProofAttributedChecksLinkWhenFirstOpenItemFixesFailingTest(t *test
 	if err := l.startHeavy(ctx, second); err != nil {
 		t.Fatal(err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 
 	if fixers := readFixerItems(t, s); len(fixers) != 0 {
 		t.Fatalf("fixers=%v, want none", fixers)
@@ -659,7 +659,7 @@ func TestHeavyProofAttributedChecksFileFixerWhenMatchingItemNotFirstInQueue(t *t
 	if err := l.startHeavy(ctx, red); err != nil {
 		t.Fatal(err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 
 	if fixers := readFixerItems(t, s); len(fixers) != 1 || fixers[0] != TrunkFixerID(red) {
 		t.Fatalf("fixers=%v, want [%s]", fixers, TrunkFixerID(red))
@@ -718,7 +718,7 @@ func TestHeavyProofHeldOrBlockedMatchingItemFilesFixerAndLogsWhy(t *testing.T) {
 		if err := l.startHeavy(ctx, tip); err != nil {
 			t.Fatal(err)
 		}
-		l.heavyWG.Wait()
+		l.heavyState.WG.Wait()
 
 		fixers := readFixerItems(t, s)
 		if len(fixers) != 1 || fixers[0] != TrunkFixerID(tip) {
@@ -777,7 +777,7 @@ func TestHeavyProofHeldOrBlockedMatchingItemFilesFixerAndLogsWhy(t *testing.T) {
 		if err := l.startHeavy(ctx, tip); err != nil {
 			t.Fatal(err)
 		}
-		l.heavyWG.Wait()
+		l.heavyState.WG.Wait()
 
 		fixers := readFixerItems(t, s)
 		if len(fixers) != 1 || fixers[0] != TrunkFixerID(tip) {
@@ -827,7 +827,7 @@ func TestHeavyProofHeldOrBlockedMatchingItemFilesFixerAndLogsWhy(t *testing.T) {
 		if err := l.startHeavy(ctx, tip); err != nil {
 			t.Fatal(err)
 		}
-		l.heavyWG.Wait()
+		l.heavyState.WG.Wait()
 
 		if fixers := readFixerItems(t, s); len(fixers) != 0 {
 			t.Fatalf("fixers=%v, want none; log=%s", fixers, log.String())
@@ -923,7 +923,7 @@ func TestHeavyProofHeldOrBlockedMatchingItemFilesFixerAndLogsWhy(t *testing.T) {
 		if err := l.startHeavy(ctx, tip); err != nil {
 			t.Fatal(err)
 		}
-		l.heavyWG.Wait()
+		l.heavyState.WG.Wait()
 
 		if fixers := readFixerItems(t, s); len(fixers) != 0 {
 			t.Fatalf("fixers=%v, want none; log=%s", fixers, log.String())
@@ -973,7 +973,7 @@ func TestHeavyProofHeldOrBlockedMatchingItemFilesFixerAndLogsWhy(t *testing.T) {
 		if err := l.startHeavy(ctx, tip); err != nil {
 			t.Fatal(err)
 		}
-		l.heavyWG.Wait()
+		l.heavyState.WG.Wait()
 
 		if fixers := readFixerItems(t, s); len(fixers) != 0 {
 			t.Fatalf("fixers=%v, want none", fixers)

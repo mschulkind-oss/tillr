@@ -269,7 +269,7 @@ func TestHeavyLoopRecoversCleanupGuardAfterSupervisorExits(t *testing.T) {
 	if err := l.maybeRolling(context.Background(), tip, false, &LoopResult{}); err != nil {
 		t.Fatal(err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 	if green, err := heavyGreen(context.Background(), root); err != nil || green != "" {
 		t.Fatalf("green advanced while supervisor live: %q / %v", green, err)
 	}
@@ -278,7 +278,7 @@ func TestHeavyLoopRecoversCleanupGuardAfterSupervisorExits(t *testing.T) {
 	if err := l.maybeRolling(context.Background(), tip, false, &LoopResult{}); err != nil {
 		t.Fatal(err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 	if green := heavyGit(t, root, "rev-parse", GreenRef); green != tip {
 		t.Fatalf("green=%s, want %s\nlog:\n%s", green, tip, log.String())
 	}

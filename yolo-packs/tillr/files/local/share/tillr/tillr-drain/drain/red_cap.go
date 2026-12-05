@@ -2,41 +2,19 @@ package drain
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/redcap"
-	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
-
-const redCapHeldKind = "drain.red-cap"
-
-var errRedCapHeld = errors.New("landing waits on green proof at red cap")
 
 type redCapHold struct {
 	Root      string      `json:"root"`
 	Store     string      `json:"store,omitempty"`
 	Candidate Candidate   `json:"candidate"`
 	Cap       redcap.Hold `json:"cap"`
-}
-
-func init() {
-	if err := event.Register(redCapHeldKind, Utility); err != nil {
-		panic(err)
-	}
-}
-
-func capDeferredBy(cap *redcap.Hold) string {
-	if cap == nil {
-		return ""
-	}
-	if len(cap.FixerItems) > 0 {
-		return strings.Join(cap.FixerItems, ", ")
-	}
-	return cap.FixerItem
 }
 
 func (h *redCapHold) current(ctx context.Context, _ *store.Reader, at time.Time) (*redcap.Hold, error) {

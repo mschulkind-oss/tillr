@@ -235,7 +235,7 @@ func TestHeavyFilesNamedTestRepairsWhileTrunkKeepsMoving(t *testing.T) {
 	if err := l.startHeavy(ctx, first); err != nil {
 		t.Fatal(err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 	if judgeErr != nil {
 		t.Fatalf("%v\n%s", judgeErr, report.String())
 	}

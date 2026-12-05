@@ -349,10 +349,10 @@ func TestExclusiveActiveDefersCandidateGateAndTrunkProofAndPreventsSameTickCoDis
 	if err := lc.startHeavy(ctx, cand.BaseSHA); err != nil {
 		t.Fatalf("startHeavy while exclusive active: %v", err)
 	}
-	lc.heavyMu.Lock()
-	heavyRunningWhileExcl := lc.heavyRunning
-	heavyWantedWhileExcl := lc.heavyWanted
-	lc.heavyMu.Unlock()
+	lc.heavyState.Mu.Lock()
+	heavyRunningWhileExcl := lc.heavyState.Running
+	heavyWantedWhileExcl := lc.heavyState.Wanted
+	lc.heavyState.Mu.Unlock()
 	if heavyRunningWhileExcl || heavyWantedWhileExcl != cand.BaseSHA || heavyCalls != 0 {
 		t.Fatalf("heavy state while exclusive active: running=%v wanted=%q calls=%d, want false/%q/0", heavyRunningWhileExcl, heavyWantedWhileExcl, heavyCalls, cand.BaseSHA)
 	}

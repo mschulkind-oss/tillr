@@ -299,7 +299,7 @@ func (l *Loop) adoptRestart(ctx context.Context) error {
 		return err
 	}
 	if adopted {
-		l.heavyReuseRed = true
+		l.heavyState.ReuseRed = true
 		// This runs before the new image starts any subprocess. Wait only on children
 		// inherited from the old image, never children whose exec.Cmd owns their exit.
 		reapCtx, cancel := context.WithCancel(ctx)

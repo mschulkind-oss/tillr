@@ -2049,9 +2049,9 @@ func (l *Loop) maybeRolling(ctx context.Context, mainSHA string, force bool, res
 			return err
 		}
 		line := heavyStatusLine(status)
-		if line != l.lastHeavyStatus {
+		if line != l.heavyState.LastStatus {
 			l.reportf("loop: %s\n", line)
-			l.lastHeavyStatus = line
+			l.heavyState.LastStatus = line
 		}
 		return l.startHeavy(ctx, mainSHA)
 	}

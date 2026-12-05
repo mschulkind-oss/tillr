@@ -512,7 +512,7 @@ func TestRemoteSyncHeavyProofAdvancesGreenAndPublishes(t *testing.T) {
 	if err := p.l.maybeRolling(ctx, tip, false, &LoopResult{}); err != nil {
 		t.Fatal(err)
 	}
-	p.l.heavyWG.Wait()
+	p.l.heavyState.WG.Wait()
 	waitAction(t, &p.l.pushAction)
 	if got := runGit(t, p.f.root, "rev-parse", GreenRef); got != tip {
 		t.Fatalf("proof advanced green to %s, want %s", got, tip)

@@ -238,7 +238,7 @@ func TestDesignAnswerEarlyCutGraphRow22RevertRecovery(t *testing.T) {
 		return err
 	})
 
-	if err := l.handleEarlyCutRevert(ctx, landingOf{itemID: "item-a", runID: "run-design-1"}, landedSHA, "revsha1", []string{"item-a"}, "tillr-docs failed"); err != nil {
+	if err := l.handleEarlyCutRevert(ctx, landingOf{ItemID: "item-a", RunID: "run-design-1"}, landedSHA, "revsha1", []string{"item-a"}, "tillr-docs failed"); err != nil {
 		t.Fatal(err)
 	}
 

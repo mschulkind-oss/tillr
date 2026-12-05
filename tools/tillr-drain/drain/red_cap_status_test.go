@@ -42,9 +42,9 @@ func TestRedCapZeroStillReportsLandingsSinceGreen(t *testing.T) {
 	// The judge cannot report while blocked, so this reads only the pass-owned line.
 	if !strings.Contains(report.String(), "landings_since=1") {
 		close(release)
-		l.heavyWG.Wait()
+		l.heavyState.WG.Wait()
 		t.Fatalf("zero cap hides count: %s", report.String())
 	}
 	close(release)
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 }

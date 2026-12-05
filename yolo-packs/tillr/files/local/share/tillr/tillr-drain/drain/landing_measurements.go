@@ -69,9 +69,9 @@ func (l *Loop) reportLandingMeasurements() {
 		}
 		l.reportf("loop: land-lock longest=%s median=%s measured=%d unmeasured=%d\n", time.Duration(holds[len(holds)-1]), time.Duration(median), len(holds), missing)
 	}
-	l.heavyMu.Lock()
-	counts := append([]int(nil), l.heavyLandingCounts...)
-	l.heavyMu.Unlock()
+	l.heavyState.Mu.Lock()
+	counts := append([]int(nil), l.heavyState.LandingCounts...)
+	l.heavyState.Mu.Unlock()
 	l.reportf("loop: landings per heavy run=%v\n", counts)
 }
 func landingMeasurementError(err error) error {

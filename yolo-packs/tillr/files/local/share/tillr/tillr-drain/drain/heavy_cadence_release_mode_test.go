@@ -66,7 +66,7 @@ func TestHeavyCadenceSkipsBetweenThresholdsAndRunsAtThreshold(t *testing.T) {
 	if err := l.startHeavy(ctx, c1); err != nil {
 		t.Fatalf("startHeavy c1: %v", err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 	if got := calls.Load(); got != 1 {
 		t.Fatalf("calls after c1 = %d, want 1", got)
 	}
@@ -77,7 +77,7 @@ func TestHeavyCadenceSkipsBetweenThresholdsAndRunsAtThreshold(t *testing.T) {
 	if err := l.startHeavy(ctx, c2); err != nil {
 		t.Fatalf("startHeavy c2: %v", err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 	if got := calls.Load(); got != 1 {
 		t.Fatalf("calls after c2 = %d, want 1 (cadence should skip)", got)
 	}
@@ -88,7 +88,7 @@ func TestHeavyCadenceSkipsBetweenThresholdsAndRunsAtThreshold(t *testing.T) {
 	if err := l.startHeavy(ctx, c3); err != nil {
 		t.Fatalf("startHeavy c3: %v", err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 	if got := calls.Load(); got != 2 {
 		t.Fatalf("calls after c3 = %d, want 2 (commit threshold reached)", got)
 	}
@@ -146,7 +146,7 @@ func TestHeavyFailureDecoupledInNormalModeFilesDeduplicatedBestEffortRepair(t *t
 	if err := l.startHeavy(ctx, tip); err != nil {
 		t.Fatalf("startHeavy: %v", err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 
 	// Verify: 0 fixer-main-* items, 0 trunk_proofs failed rows, 1 heavy-repair-* item.
 	sr, err := store.OpenRead(ctx, storePath)
@@ -188,7 +188,7 @@ func TestHeavyFailureDecoupledInNormalModeFilesDeduplicatedBestEffortRepair(t *t
 	if err := l.startHeavy(ctx, tip2); err != nil {
 		t.Fatalf("startHeavy tip2: %v", err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 
 	var repairCountAfter int
 	if err := sr.ReadTx(ctx, func(r *store.Reader) error {
@@ -276,7 +276,7 @@ func TestReleaseModeHoldsOrdinaryMergesUntilHeavyGateGreen(t *testing.T) {
 	if err := l.startHeavy(ctx, tip); err != nil {
 		t.Fatalf("startHeavy in release mode: %v", err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 	if got := heavyCalls.Load(); got != 1 {
 		t.Fatalf("heavyCalls = %d, want 1 (release mode bypasses cadence)", got)
 	}

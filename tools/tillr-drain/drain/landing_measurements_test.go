@@ -1,6 +1,7 @@
 package drain
 
 import (
+	"github.com/mschulkind-oss/tillr-drain/internal/heavyproof"
 	"strings"
 	"testing"
 )
@@ -17,7 +18,7 @@ func TestLandingSummaryMeasuresTheWholeHoldAndTheMedian(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var report strings.Builder
-			l := &Loop{cfg: LoopConfig{Report: &report}, landLockHolds: test.holds, landLockUnmeasured: 2, heavyLandingCounts: []int{3, 7}}
+			l := &Loop{cfg: LoopConfig{Report: &report}, landLockHolds: test.holds, landLockUnmeasured: 2, heavyState: heavyproof.State{LandingCounts: []int{3, 7}}}
 			l.reportLandingMeasurements()
 			if !strings.Contains(report.String(), test.want) || !strings.Contains(report.String(), "unmeasured=2") || !strings.Contains(report.String(), "landings per heavy run=[3 7]") {
 				t.Fatal(report.String())

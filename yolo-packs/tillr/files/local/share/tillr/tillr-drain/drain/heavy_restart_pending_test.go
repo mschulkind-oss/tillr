@@ -126,7 +126,7 @@ func TestHeavyProofWaitsForPendingRestartWhileCandidateGatesRun(t *testing.T) {
 
 	// The startHeavy triggered by the fixer landing must decline while the restart
 	// is pending, even though the candidate gate still holds restartMechanical.
-	h.l.heavyWG.Wait()
+	h.l.heavyState.WG.Wait()
 	if got := proofStarts.Load(); got != 0 {
 		t.Fatalf("proofStarts while candidate gate ran and restart was pending = %d, want 0", got)
 	}
@@ -145,7 +145,7 @@ func TestHeavyProofWaitsForPendingRestartWhileCandidateGatesRun(t *testing.T) {
 		releaseMech()
 		t.Fatalf("maybeRolling while restart pending and examination running: %v", err)
 	}
-	h.l.heavyWG.Wait()
+	h.l.heavyState.WG.Wait()
 	if got := proofStarts.Load(); got != 0 {
 		releaseMech()
 		t.Fatalf("proofStarts after maybeRolling while restart pending = %d, want 0", got)
@@ -231,7 +231,7 @@ func TestPendingRestartWaitsForBusyPostLandingActionBeforeNextProof(t *testing.T
 			defer func() {
 				if !proof1Released {
 					close(releaseProof1)
-					h.l.heavyWG.Wait()
+					h.l.heavyState.WG.Wait()
 				}
 			}()
 
@@ -312,7 +312,7 @@ func TestPendingRestartWaitsForBusyPostLandingActionBeforeNextProof(t *testing.T
 
 			heavyDone := make(chan struct{})
 			go func() {
-				h.l.heavyWG.Wait()
+				h.l.heavyState.WG.Wait()
 				close(heavyDone)
 			}()
 
@@ -423,7 +423,7 @@ func TestNoPendingRestartStartsNextProofWhilePostLandingActionBusy(t *testing.T)
 			defer func() {
 				if !proof1Released {
 					close(releaseProof1)
-					h.l.heavyWG.Wait()
+					h.l.heavyState.WG.Wait()
 				}
 			}()
 
@@ -486,7 +486,7 @@ func TestNoPendingRestartStartsNextProofWhilePostLandingActionBusy(t *testing.T)
 
 			heavyDone := make(chan struct{})
 			go func() {
-				h.l.heavyWG.Wait()
+				h.l.heavyState.WG.Wait()
 				close(heavyDone)
 			}()
 			select {
@@ -619,7 +619,7 @@ printf '{"kind":"gate.verdict","payload":{"checks":[{"check_id":"unit","result":
 	if execCount.Load() != 1 {
 		t.Fatalf("exec count = %d, want 1", execCount.Load())
 	}
-	l1.heavyWG.Wait()
+	l1.heavyState.WG.Wait()
 
 	// The detached --tillr-heavy-proof supervisor must still be running across the exec.
 	gateDir, err := heavy.Directory(ctx, root)
@@ -654,7 +654,7 @@ printf '{"kind":"gate.verdict","payload":{"checks":[{"check_id":"unit","result":
 	if err := os.WriteFile(release, []byte("done"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	l2.heavyWG.Wait()
+	l2.heavyState.WG.Wait()
 
 	green, err := heavy.Green(ctx, root)
 	if err != nil {
@@ -753,7 +753,7 @@ fi`, callsLog, callsLog, tip2, proofEntered, proofRelease))
 	if !handled || stop != StopRestarted || err != nil {
 		t.Fatalf("gateRestart during detached proof = %v, %q, %v; want replaced", handled, stop, err)
 	}
-	l1.heavyWG.Wait()
+	l1.heavyState.WG.Wait()
 
 	l2 := newDetachedProofLoopFixture(t, root, work, s.Path(), gate, nil)
 	if handled, stop, err := l2.gateRestart(ctx, &LoopResult{}); handled || stop != "" || err != nil {
@@ -766,7 +766,7 @@ fi`, callsLog, callsLog, tip2, proofEntered, proofRelease))
 	if err := os.WriteFile(proofRelease, []byte("done"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	l2.heavyWG.Wait()
+	l2.heavyState.WG.Wait()
 
 	gateDir, err := heavy.Directory(ctx, root)
 	if err != nil {

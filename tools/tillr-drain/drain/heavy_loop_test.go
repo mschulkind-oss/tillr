@@ -80,7 +80,7 @@ func TestHeavyLandingTriggersDoNotReadOrWriteRollingWatermark(t *testing.T) {
 		}
 	}
 	close(release)
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 	if calls.Load() != 2 {
 		t.Fatalf("runs=%d", calls.Load())
 	}
@@ -133,13 +133,13 @@ func TestHeavyFilesOneFixerAgainstTheTip(t *testing.T) {
 	if err := l.startHeavy(context.Background(), tip); err != nil {
 		t.Fatal(err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 	// Restart retries the red tip, but the landing's fixer remains deduplicated.
-	l.heavyAttempted = ""
+	l.heavyState.Attempted = ""
 	if err := l.startHeavy(context.Background(), tip); err != nil {
 		t.Fatal(err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 	var id, text string
 	var count int
 	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
@@ -190,7 +190,7 @@ func TestHeavyGreenAdvancePushesTheProvedCommitOnly(t *testing.T) {
 	if err := l.bumpLandings(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 	waitAction(t, &l.pushAction)
 	if remoteTip() != base {
 		t.Fatalf("a red run pushed %s", remoteTip())
@@ -205,7 +205,7 @@ func TestHeavyGreenAdvancePushesTheProvedCommitOnly(t *testing.T) {
 	if err := l.bumpLandings(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 	waitAction(t, &l.pushAction)
 	if got := remoteTip(); got != greenTip || got == redTip {
 		t.Fatalf("remote = %s, want proved %s", got, greenTip)
@@ -289,7 +289,7 @@ FROM events WHERE kind = ? ORDER BY seq ASC`, alarms.UnrecordedTrunkCommitKind)
 	if err := l.startHeavy(ctx, landed); err != nil {
 		t.Fatal(err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 	waitAction(t, &l.pushAction)
 
 	if got := heavyGit(t, root, "rev-parse", GreenRef); got != landed {
@@ -310,11 +310,11 @@ FROM events WHERE kind = ? ORDER BY seq ASC`, alarms.UnrecordedTrunkCommitKind)
 
 	// A second proof seeing the same hand-made commit writes no second event.
 	heavyGit(t, root, "update-ref", GreenRef, base)
-	l.heavyAttempted = ""
+	l.heavyState.Attempted = ""
 	if err := l.startHeavy(ctx, landed); err != nil {
 		t.Fatal(err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 	waitAction(t, &l.pushAction)
 	if got := heavyGit(t, root, "rev-parse", GreenRef); got != landed {
 		t.Fatalf("green ref on second proof = %s, want %s", got, landed)
@@ -336,11 +336,11 @@ FROM events WHERE kind = ? ORDER BY seq ASC`, alarms.UnrecordedTrunkCommitKind)
 	if got := unrecordedEvents(); len(got) != 2 || got[0] != hand || got[1] != hand2 {
 		t.Fatalf("unrecorded-trunk-commit events after pushTipOnce = %v, want [%s %s]", got, hand, hand2)
 	}
-	l.heavyAttempted = ""
+	l.heavyState.Attempted = ""
 	if err := l.startHeavy(ctx, hand2); err != nil {
 		t.Fatal(err)
 	}
-	l.heavyWG.Wait()
+	l.heavyState.WG.Wait()
 	waitAction(t, &l.pushAction)
 	if got := heavyGit(t, root, "rev-parse", GreenRef); got != hand2 {
 		t.Fatalf("green ref after hand2 proof = %s, want %s", got, hand2)

@@ -61,7 +61,7 @@ func TestHeavyReplacementKeepsProofAndReplayResults(t *testing.T) {
 				t.Fatalf("replacement during live %s = %v, %q, %v (execed=%v); want immediate replacement", hold, handled, stop, err, h.execed)
 			}
 			close(release)
-			h.l.heavyWG.Wait()
+			h.l.heavyState.WG.Wait()
 			if hold == "replay" {
 				wantOld := []string{":" + tip, "unit:" + base, "unit:" + tip, "unit:" + tip2}
 				if !reflect.DeepEqual(calls, wantOld) {
@@ -127,7 +127,7 @@ func TestHeavyReplacementKeepsProofAndReplayResults(t *testing.T) {
 			if err := next.startHeavy(ctx, tip); err != nil {
 				t.Fatal(err)
 			}
-			next.heavyWG.Wait()
+			next.heavyState.WG.Wait()
 		})
 	}
 }
@@ -181,7 +181,7 @@ func TestRedProofFinishesBeforePendingRestartAndFindFirstRedReusesReplays(t *tes
 	}
 
 	close(releaseProof)
-	h.l.heavyWG.Wait()
+	h.l.heavyState.WG.Wait()
 
 	dir, err := heavyDirectory(ctx, root)
 	if err != nil {
@@ -240,7 +240,7 @@ func TestRedProofFinishesBeforePendingRestartAndFindFirstRedReusesReplays(t *tes
 	if err := next.startHeavy(ctx, c4); err != nil {
 		t.Fatal(err)
 	}
-	next.heavyWG.Wait()
+	next.heavyState.WG.Wait()
 
 	completedNext, ok := completedHeavyRed(dir, base, c4)
 	if !ok {

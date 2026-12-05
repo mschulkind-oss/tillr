@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -62,15 +61,15 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 			return nil
 		}
 	}
-	l.heavyMu.Lock()
-	defer l.heavyMu.Unlock()
+	l.heavyState.Mu.Lock()
+	defer l.heavyState.Mu.Unlock()
 	if tip != "" {
-		l.heavyWanted = tip
+		l.heavyState.Wanted = tip
 	}
-	if l.heavyRunning || (tip != "" && l.heavyAttempted == tip) || exclusiveActive {
+	if l.heavyState.Running || (tip != "" && l.heavyState.Attempted == tip) || exclusiveActive {
 		return nil
 	}
-	l.heavyRunning = true
+	l.heavyState.Running = true
 	// Detach from a per-examination context so finishing the landing's examination
 	// does not cancel the proof, while still stopping when the loop itself stops.
 	heavyCtx := ctx
@@ -88,17 +87,17 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 		}
 		l.recordSideDutyFailure(heavyCtx, duty, detail)
 	})
-	l.heavyWG.Add(1)
+	l.heavyState.WG.Add(1)
 	go func() {
-		defer l.heavyWG.Done()
+		defer l.heavyState.WG.Done()
 		if isProc {
 			l.runDetachedHeavyLoop(heavyCtx, procSteps)
 			return
 		}
 		for {
-			l.heavyMu.Lock()
-			requested := l.heavyWanted
-			l.heavyMu.Unlock()
+			l.heavyState.Mu.Lock()
+			requested := l.heavyState.Wanted
+			l.heavyState.Mu.Unlock()
 			runner := HeavyRunner{Root: l.cfg.Root, Store: l.cfg.Store, Work: filepath.Join(l.cfg.LaneRoot, ".rolling", "worktree"), Trunk: l.trunkRef(), Judge: func(jctx context.Context, dir, only string) ([]HeavyCheck, error) {
 				return step.JudgeHeavy(jctx, dir, only)
 			}, OnUnrecorded: func(uctx context.Context, sha string) {
@@ -121,7 +120,7 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 				}
 			}
 			runner.Progress = func(line string) { l.reportf("%s", line) }
-			runner.ReuseRed = l.heavyReuseRed
+			runner.ReuseRed = l.heavyState.ReuseRed
 			firstTip := true
 			runner.BeforeTip = func(bctx context.Context) error {
 				if firstTip {
@@ -172,8 +171,8 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 					}
 				}
 			}
-			l.heavyMu.Lock()
-			attempted := l.heavyWanted
+			l.heavyState.Mu.Lock()
+			attempted := l.heavyState.Wanted
 			if len(out.Runs) > 0 {
 				attempted = out.Runs[len(out.Runs)-1].TipSHA
 			}
@@ -181,23 +180,23 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 			// unconfirmed supervisor, or a fault with no verdict is not a judgment: the next
 			// pass retries, so refs/tillr/green is not left unproved by a silenced tip.
 			if !out.Busy && err == nil {
-				l.heavyAttempted = attempted
+				l.heavyState.Attempted = attempted
 			}
 			// A trigger arriving after the runner's final tip read still owes work. Do not
 			// drop it in the narrow interval between that read and releasing local ownership,
 			// unless a pending restart is waiting for this proof to finish.
-			if heavyCtx.Err() == nil && !out.Busy && err == nil && l.heavyWanted != requested && l.heavyWanted != attempted {
-				l.heavyMu.Unlock()
+			if heavyCtx.Err() == nil && !out.Busy && err == nil && l.heavyState.Wanted != requested && l.heavyState.Wanted != attempted {
+				l.heavyState.Mu.Unlock()
 				if stop, stopErr := l.restartStopsNextHeavyProof(heavyCtx); stopErr == nil && stop {
-					l.heavyMu.Lock()
-					l.heavyRunning = false
-					l.heavyMu.Unlock()
+					l.heavyState.Mu.Lock()
+					l.heavyState.Running = false
+					l.heavyState.Mu.Unlock()
 					return
 				}
 				continue
 			}
-			l.heavyRunning = false
-			l.heavyMu.Unlock()
+			l.heavyState.Running = false
+			l.heavyState.Mu.Unlock()
 			return
 		}
 	}()
@@ -252,8 +251,8 @@ func (l *Loop) beginHeavyProof(ctx context.Context) bool {
 			}
 		}
 	}
-	l.heavyMu.Lock()
-	defer l.heavyMu.Unlock()
+	l.heavyState.Mu.Lock()
+	defer l.heavyState.Mu.Unlock()
 	return true
 }
 
@@ -266,15 +265,15 @@ func (l *Loop) exclusiveInFlightState() ([]exclusiveBlocker, string) {
 	l.baseReplayMu.Unlock()
 
 	var proof string
-	l.heavyMu.Lock()
-	if l.heavyRunning {
-		if l.heavyWanted != "" {
-			proof = l.heavyWanted
+	l.heavyState.Mu.Lock()
+	if l.heavyState.Running {
+		if l.heavyState.Wanted != "" {
+			proof = l.heavyState.Wanted
 		} else {
 			proof = "running"
 		}
 	}
-	l.heavyMu.Unlock()
+	l.heavyState.Mu.Unlock()
 	return replays, proof
 }
 
@@ -331,9 +330,9 @@ func (l *Loop) reportHeavyRun(ctx context.Context, run HeavyRun) {
 		l.reportf("loop: landings per heavy run=unavailable: %v\n", countErr)
 		l.recordSideDutyFailure(ctx, "heavy-landing-count", fmt.Sprintf("heavy landing count unavailable for %s..%s: %v", shortSHA(run.BaseSHA), shortSHA(run.TipSHA), countErr))
 	} else {
-		l.heavyMu.Lock()
-		l.heavyLandingCounts = append(l.heavyLandingCounts, len(landings))
-		l.heavyMu.Unlock()
+		l.heavyState.Mu.Lock()
+		l.heavyState.LandingCounts = append(l.heavyState.LandingCounts, len(landings))
+		l.heavyState.Mu.Unlock()
 		l.reportf("loop: heavy %s landings per heavy run=%d\n", shortSHA(run.TipSHA), len(landings))
 		l.clearSideDutyFailure(ctx, "heavy-landing-count")
 	}
@@ -525,19 +524,9 @@ func (l *Loop) recordFixerItemsWithLock(ctx context.Context, hold *heavyrun.Loop
 }
 
 func (l *Loop) heavyInFlight() bool {
-	l.heavyMu.Lock()
-	defer l.heavyMu.Unlock()
-	return l.heavyRunning
-}
-func heavyStatusLine(status HeavyStatus) string {
-	return fmt.Sprintf("green=%s proved_age=%s landings_since=%d heavy=%s unavailable=%s failing=%s disabled=%d", shortSHA(status.GreenCommit), heavy.ProofAge(status, time.Now()), status.LandingsSince, status.Result, strings.Join(heavyIDs(status.UnavailableChecks), ","), strings.Join(heavyIDs(status.FailingChecks), ","), status.DisabledCount)
-}
-func heavyIDs(checks []HeavyCheck) []string {
-	ids := []string{}
-	for _, check := range checks {
-		ids = append(ids, check.CheckID)
-	}
-	return ids
+	l.heavyState.Mu.Lock()
+	defer l.heavyState.Mu.Unlock()
+	return l.heavyState.Running
 }
 
 // heavyCheckLogs binds the proof's evidence to the same IDs used for recovery.
@@ -587,53 +576,6 @@ func (l *Loop) heavyCheckLogs(tip string, checks []HeavyCheck) map[string]string
 		}
 	}
 	return logs
-}
-
-// legacyLogTail is the part of a check's log a brief quotes: the last failing lines
-// (test names, panics, the runner's own FAIL) and then the log's final lines, in file
-// order, each once. It is bounded; the whole file stays on disk.
-func legacyLogTail(path string) string {
-	file, err := os.Open(path)
-	if err != nil {
-		return "(the log could not be read: " + err.Error() + ")"
-	}
-	defer file.Close()
-	const window = 64 << 10
-	info, err := file.Stat()
-	if err != nil {
-		return "(the log could not be read: " + err.Error() + ")"
-	}
-	start := info.Size() - window
-	if start < 0 {
-		start = 0
-	}
-	buf := make([]byte, info.Size()-start)
-	if _, err := file.ReadAt(buf, start); err != nil && err != io.EOF {
-		return "(the log could not be read: " + err.Error() + ")"
-	}
-	lines := strings.Split(strings.TrimRight(string(buf), "\n"), "\n")
-	if start > 0 && len(lines) > 0 {
-		lines = lines[1:] // the first line is cut mid-way
-	}
-	const failing, ending = 15, 5
-	keep := map[int]bool{}
-	picked := 0
-	for i := len(lines) - 1; i >= 0 && picked < failing; i-- {
-		if strings.Contains(lines[i], "FAIL") || strings.Contains(lines[i], "panic:") {
-			keep[i] = true
-			picked++
-		}
-	}
-	for i := max(0, len(lines)-ending); i < len(lines); i++ {
-		keep[i] = true
-	}
-	out := []string{}
-	for i, line := range lines {
-		if keep[i] {
-			out = append(out, line)
-		}
-	}
-	return strings.Join(out, "\n")
 }
 
 func (l *Loop) nowTimeUTC() time.Time {
@@ -742,9 +684,9 @@ func processStepsHeavyCallbacks() heavyrun.HeavyProofCallbacks {
 
 func (l *Loop) runDetachedHeavyLoop(heavyCtx context.Context, procSteps *ProcessSteps) {
 	for {
-		l.heavyMu.Lock()
-		requested := l.heavyWanted
-		l.heavyMu.Unlock()
+		l.heavyState.Mu.Lock()
+		requested := l.heavyState.Wanted
+		l.heavyState.Mu.Unlock()
 
 		handle, attached, err := l.startOrAttachDetachedHeavyProof(heavyCtx, procSteps, requested)
 		var done heavyrun.HeavyProofDone
@@ -777,31 +719,31 @@ func (l *Loop) runDetachedHeavyLoop(heavyCtx context.Context, procSteps *Process
 			}
 		}
 
-		l.heavyMu.Lock()
-		attempted := l.heavyWanted
+		l.heavyState.Mu.Lock()
+		attempted := l.heavyState.Wanted
 		if len(done.Attempt.Runs) > 0 {
 			attempted = done.Attempt.Runs[len(done.Attempt.Runs)-1].TipSHA
 		}
 		if err == nil && !done.Attempt.Busy && done.Error == "" && !done.Interrupted {
-			l.heavyAttempted = attempted
+			l.heavyState.Attempted = attempted
 		}
 		superseded := heavyrun.IsHeavySuperseded(err) || heavyrun.IsHeavySupersededReason(done.CancelReason)
 		if heavyCtx.Err() == nil && !l.isRestartReplaced() && ((err == nil && !done.Attempt.Busy && done.Error == "" && !done.Interrupted) || superseded) {
 			newest, tipErr := heavy.GitOutput(heavyCtx, l.cfg.Root, "rev-parse", l.trunkRef()+"^{commit}")
-			needMore := superseded || (l.heavyWanted != requested && l.heavyWanted != attempted) || (tipErr == nil && newest != "" && newest != attempted)
+			needMore := superseded || (l.heavyState.Wanted != requested && l.heavyState.Wanted != attempted) || (tipErr == nil && newest != "" && newest != attempted)
 			if needMore {
-				l.heavyMu.Unlock()
+				l.heavyState.Mu.Unlock()
 				if stop, stopErr := l.restartStopsNextHeavyProof(heavyCtx); stopErr == nil && stop {
-					l.heavyMu.Lock()
-					l.heavyRunning = false
-					l.heavyMu.Unlock()
+					l.heavyState.Mu.Lock()
+					l.heavyState.Running = false
+					l.heavyState.Mu.Unlock()
 					return
 				}
 				continue
 			}
 		}
-		l.heavyRunning = false
-		l.heavyMu.Unlock()
+		l.heavyState.Running = false
+		l.heavyState.Mu.Unlock()
 		return
 	}
 }
@@ -846,7 +788,7 @@ func (l *Loop) startOrAttachDetachedHeavyProof(ctx context.Context, procSteps *P
 		Store:                    l.cfg.Store,
 		LaneRoot:                 l.cfg.LaneRoot,
 		RequestedTip:             requested,
-		ReuseRed:                 l.heavyReuseRed,
+		ReuseRed:                 l.heavyState.ReuseRed,
 		OwnerPID:                 ownerPID,
 		OwnerStartTicks:          ownerStartTicks,
 		HeavyGateBin:             procSteps.HeavyGateBin,

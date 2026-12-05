@@ -107,7 +107,7 @@ func TestPullRebaseOfUnpushedLandingsIsAbsorbed(t *testing.T) {
 
 	// A landing recorded under its old sha is found from its new sha.
 	of, found, err := l.landingRecord(context.Background(), newTwo)
-	if err != nil || !found || of.runID != "run-two.txt" {
+	if err != nil || !found || of.RunID != "run-two.txt" {
 		t.Fatalf("landing by the new sha: %+v %v %v", of, found, err)
 	}
 	has, err := HeavyRunner{Store: f.storePath}.HasLandingRecord(context.Background(), newTwo)
