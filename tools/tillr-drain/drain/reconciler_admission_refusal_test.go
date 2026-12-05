@@ -19,6 +19,7 @@ type admissionProbeSteps struct {
 	mu      sync.Mutex
 	started []string
 	ran     chan string
+	release chan struct{}
 }
 
 func (s *admissionProbeSteps) Run(_ context.Context, req run.Request) (run.Record, string, error) {
@@ -30,6 +31,9 @@ func (s *admissionProbeSteps) Run(_ context.Context, req run.Request) (run.Recor
 		case s.ran <- req.ItemID:
 		default:
 		}
+	}
+	if s.release != nil {
+		<-s.release
 	}
 	code := 0
 	return run.Record{RunID: req.RunID, State: run.StateExited, ExitCode: &code}, "", nil
@@ -45,9 +49,17 @@ func (s *admissionProbeSteps) Started() []string {
 
 func TestReconcilerAdmissionRefusal(t *testing.T) {
 	t.Run("per-item-quarantine-and-inflight-settlement", func(t *testing.T) {
-		steps := &admissionProbeSteps{ran: make(chan string, 8)}
+		release := make(chan struct{})
+		steps := &admissionProbeSteps{ran: make(chan string, 8), release: release}
 		f := newRefusalLoopFixture(t, "item-bad", "item-dep", "item-ok", "item-inflight")
 		l := f.loop(t, steps, &itemContentStager{})
+		dispatched := false
+		defer func() {
+			close(release)
+			if dispatched {
+				_, _ = l.waitCompletion(hangGuard)
+			}
+		}()
 		holdWALKeeper(t, f.storePath)
 		ctx := context.Background()
 
@@ -97,6 +109,7 @@ func TestReconcilerAdmissionRefusal(t *testing.T) {
 		// Wait for the dispatched goroutine (item-ok) to invoke Steps.Run.
 		select {
 		case <-steps.ran:
+			dispatched = true
 		case <-time.After(hangGuard):
 			t.Fatal("timed out waiting for independent item-ok run")
 		}

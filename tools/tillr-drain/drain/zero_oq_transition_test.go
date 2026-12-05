@@ -446,7 +446,7 @@ depends-on:
 	// Verify blocked_by edge on t2 and final BUILT stage on both docs.
 	var blockedBy string
 	fixtureRead(t, f, func(r *store.Reader) error {
-		return r.QueryRow(`SELECT COALESCE(GROUP_CONCAT(blocked_by, ','), '') FROM item_edges WHERE item_id = 'item-feat-t2'`).Scan(&blockedBy)
+		return r.QueryRow(`SELECT COALESCE(GROUP_CONCAT(blocked_by, ','), '') FROM item_edges WHERE item_id = 'item-feat-t2' AND COALESCE(NULLIF(kind, ''), 'blocked_by') = 'blocked_by'`).Scan(&blockedBy)
 	})
 	if blockedBy != "item-feat-t1" {
 		t.Fatalf("t2 blocked_by = %q, want item-feat-t1", blockedBy)

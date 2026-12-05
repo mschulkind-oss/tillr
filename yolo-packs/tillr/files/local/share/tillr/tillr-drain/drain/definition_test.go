@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/capacity"
 	"github.com/mschulkind-oss/tillr-drain/internal/endeddispose"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
@@ -30,6 +31,10 @@ func TestAllDefinedHoldReasonsAreClassified(t *testing.T) {
 		ReasonRepeatingCallFresh: true,
 		// endeddispose's ref-prune reasons ride drain.ended-work-pruned events, not holds.
 		endeddispose.ReasonTrunkContains: true, endeddispose.ReasonCustodyTransferred: true, endeddispose.ReasonDisposedDrop: true,
+		// capacity's idle-slot reasons ride drain.capacity events, not holds.
+		capacity.ReasonTrunkRepairLock: true, capacity.ReasonPathFence: true, capacity.ReasonDependencyWait: true,
+		capacity.ReasonOwnerWait: true, capacity.ReasonBackendAlarm: true, capacity.ReasonNoEligibleWork: true,
+		capacity.ReasonOther: true,
 	}
 	isActionHold := func(expr ast.Expr) bool {
 		switch e := expr.(type) {

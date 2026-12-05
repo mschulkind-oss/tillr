@@ -29,11 +29,19 @@ var leafReasonDirs = []struct {
 }
 
 // nonHoldReasons are exported Reason* constants that name something other than a hold:
-// endeddispose's ref-prune reasons ride drain.ended-work-pruned events.
+// endeddispose's ref-prune reasons ride drain.ended-work-pruned events, and capacity's
+// idle-slot reasons ride drain.capacity events.
 var nonHoldReasons = map[string]bool{
 	"endeddispose.ReasonTrunkContains":      true,
 	"endeddispose.ReasonCustodyTransferred": true,
 	"endeddispose.ReasonDisposedDrop":       true,
+	"capacity.ReasonTrunkRepairLock":        true,
+	"capacity.ReasonPathFence":              true,
+	"capacity.ReasonDependencyWait":         true,
+	"capacity.ReasonOwnerWait":              true,
+	"capacity.ReasonBackendAlarm":           true,
+	"capacity.ReasonNoEligibleWork":         true,
+	"capacity.ReasonOther":                  true,
 }
 
 // internalReasonDirs lists every ../internal/* package except testinputs, ordered by the
