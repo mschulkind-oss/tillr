@@ -2,5 +2,9 @@
   "pack-sync": {
     "argv": ["just", "pack-sync"],
     "flags": {}
+  },
+  "compete-select": {
+    "argv": ["tillr-item", "compete-select"],
+    "flags": {}
   }
 }

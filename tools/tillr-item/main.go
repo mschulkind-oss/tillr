@@ -123,6 +123,8 @@ func run(args []string) int {
 		env, code = exportFace(rest)
 	case "import":
 		env, code = importFace(rest)
+	case "compete-select":
+		return competeSelectFace(rest)
 	default:
 		return fail(item.Usagef("unknown face %q: want %s", face, faceList))
 	}
@@ -1616,7 +1618,20 @@ func parseBatchEditInputs(raw []byte, defaultBy, defaultReason string, defaultAt
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "apply, rank, dep, schedule, wait-question, sync, reconcile, comments, comment, list, show, state, place, idea, doc-triage, request, edit, close, reopen, supersede, class, decision, mail, verdict, judge, amend-call, release-deferred, outside-work, export or import"
+const faceList = "apply, rank, dep, schedule, wait-question, sync, reconcile, comments, comment, list, show, state, place, idea, doc-triage, request, edit, close, reopen, supersede, class, decision, mail, verdict, judge, amend-call, release-deferred, outside-work, export, import or compete-select"
+
+func competeSelectFace(args []string) int {
+	fs := newFlagSet("compete-select")
+	inputsFile := fs.String("inputs", os.Getenv("TILLR_INPUTS_FILE"), "path to inputs.json (default: TILLR_INPUTS_FILE)")
+	outputsDir := fs.String("outputs", os.Getenv("TILLR_OUTPUTS_DIR"), "path to outputs directory (default: TILLR_OUTPUTS_DIR)")
+	if err := parseFlags(fs, args); err != nil {
+		return fail(err)
+	}
+	if _, _, err := item.RunCompeteSelect(*inputsFile, *outputsDir); err != nil {
+		return fail(err)
+	}
+	return record.ExitOK
+}
 
 // errHelp is what parseFlags answers for a `--help`. A face's flags are the layer-1
 // surface (docs/reference/tillr-distribution.md, "Documentation split"), so a help request is an answer
