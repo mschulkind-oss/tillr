@@ -974,6 +974,33 @@ test('land and no_change resolve effective_base_sha from rebased-base.json', () 
   assert.equal(landOffer.commit, head);
 });
 
+test('surface_work resolves effective_base_sha from rebased-base.json', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'rebased-base-sw-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cwd = join(dir, 'repo');
+  mkdirSync(cwd);
+  const stagedBase = 'a'.repeat(40);
+  const effectiveBase = 'b'.repeat(40);
+  writeFileSync(join(dir, 'rebased-base.json'), JSON.stringify({
+    staged_base_sha: stagedBase,
+    previous_base_sha: stagedBase,
+    effective_base_sha: effectiveBase,
+    rebased_from_head: stagedBase,
+    rebased_to_head: effectiveBase,
+    trunk_green_seq: 1,
+  }));
+
+  const swPark = executeSurfaceWork(
+    'sw-rebased',
+    { mode: 'continue', title: 'Unrelated defect', words: 'repro steps' },
+    cwd, dir, stagedBase, () => [], () => false, '',
+  );
+  assert.equal(swPark.park, true);
+  const swOffer = JSON.parse(readFileSync(join(dir, 'landing-offer.json'), 'utf8'));
+  assert.equal(swOffer.tool, 'surface_work');
+  assert.equal(swOffer.base, effectiveBase);
+});
+
 test('pi turn-gap trunk-green notices, rebase_trunk tool, and obstacle trunk guard', async (t) => {
   const laneDir = mkdtempSync(join(tmpdir(), 'pi-tg-'));
   t.after(() => rmSync(laneDir, { recursive: true, force: true }));

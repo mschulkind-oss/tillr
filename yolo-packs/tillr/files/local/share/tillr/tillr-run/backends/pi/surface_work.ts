@@ -9,6 +9,7 @@ import {
 	recordSurfaceWorkCall,
 	validateOutsideWorkEntry,
 } from "./outside_work.ts";
+import { readEffectiveBase } from "./rebase_trunk.ts";
 
 function readRecord(path: string) {
 	try {
@@ -73,12 +74,13 @@ export function executeSurfaceWork(
 	}
 
 	const surfaceWork = validateOutsideWorkEntry(args, "surface_work", true, currentItemTitle(briefPath));
+	const effectiveBase = readEffectiveBase(durable, base);
 
 	const temp = `${path}.${randomUUID()}`;
 	try {
 		writeFileSync(
 			temp,
-			JSON.stringify({ call_id: callId, tool: "surface_work", base, surface_work: surfaceWork, transcript }) + "\n",
+			JSON.stringify({ call_id: callId, tool: "surface_work", base: effectiveBase, surface_work: surfaceWork, transcript }) + "\n",
 			{ mode: 0o600, flag: "wx" },
 		);
 		renameSync(temp, path);
