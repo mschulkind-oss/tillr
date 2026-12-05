@@ -202,3 +202,15 @@ func TestDefaultGuardOptionsScratchBound(t *testing.T) {
 		t.Fatalf("DefaultGuardOptions(\"\") MaxScratchBytes = %d, want 0", empty.MaxScratchBytes)
 	}
 }
+
+func TestDefaultGuardOptionsWallTimeout(t *testing.T) {
+	opts := goaffected.DefaultGuardOptions("/tmp/example-scratch")
+	want := 30 * time.Minute
+	if opts.WallTimeout != want {
+		t.Fatalf("DefaultGuardOptions WallTimeout = %s, want %s", opts.WallTimeout, want)
+	}
+	empty := goaffected.DefaultGuardOptions("")
+	if empty.WallTimeout != want {
+		t.Fatalf("DefaultGuardOptions(\"\") WallTimeout = %s, want %s", empty.WallTimeout, want)
+	}
+}
