@@ -10,12 +10,14 @@ events = ["drain.tmp-usage"]
 
 [rule.when]
 group_by = "global"
-pattern = "predicate_match"
+pattern = "consecutive_count"
 match = "event.tmp_used_bytes > 2147483648"
 clear_when = "event.tmp_used_bytes <= 2147483648"
+threshold = 10
+window = "30m"
 
 [rule.guidance]
-summary = "Workspace /tmp occupancy ({{event.tmp_used_bytes}} B on {{event.fstype}}, {{event.file_count}} files) exceeded 2 GiB; top writer {{event.top_writer}} holds {{event.top_writer_bytes}} B."
+summary = "Workspace /tmp occupancy ({{event.tmp_used_bytes}} B on {{event.fstype}}, {{event.file_count}} files) exceeded 2 GiB for {{count}} consecutive 1-minute samples; top writer {{event.top_writer}} holds {{event.top_writer_bytes}} B."
 check = ["Inspect the latest drain.tmp-usage payload (top_writers and fs_used_bytes vs tree_alloc_bytes) and check /tmp for leaked directories or unlinked open files."]
 do = ["Identify the check, test, or worker run responsible for {{event.top_writer}} (or unlinked open fds when fs_used_bytes exceeds tree_alloc_bytes) and bound or reap its /tmp writes."]
 

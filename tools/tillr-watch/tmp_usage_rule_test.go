@@ -60,10 +60,16 @@ func TestDrainTmpUsageHighRule(t *testing.T) {
 		!slices.Equal(rule.Reads.Events, []string{wire.TmpUsageKind}) ||
 		len(rule.Reads.Projections) != 0 ||
 		rule.When.GroupBy != "global" ||
-		rule.When.Pattern != watch.PredicateMatch ||
+		rule.When.Pattern != watch.ConsecutiveCount ||
+		rule.When.Threshold != 10 ||
+		rule.When.Window != 30*time.Minute ||
 		rule.When.Match == nil ||
+		rule.When.Reset != nil ||
 		rule.When.ClearWhen == nil {
 		t.Fatalf("unexpected %s configuration: %+v", ruleID, rule)
+	}
+	if !strings.Contains(rule.Guidance.Summary, "{{count}}") {
+		t.Fatalf("guidance summary must contain {{count}}: %q", rule.Guidance.Summary)
 	}
 	if strings.Contains(strings.ToLower(rule.Guidance.Summary), "expected") {
 		t.Fatalf("guidance summary must not contain 'expected': %q", rule.Guidance.Summary)
@@ -169,7 +175,74 @@ func TestDrainTmpUsageHighRule(t *testing.T) {
 		t.Fatalf("expected 0 notices at exact 2 GiB ceiling, got %+v", got)
 	}
 
-	// Above 2 GiB (> 2147483648), alert opens.
+	// Transient 4-minute and 9-minute /tmp spikes (2.2-4.5 GiB) that return to <= 2 GiB emit zero notices.
+	const giB int64 = 1024 * 1024 * 1024
+	for _, spikeMinutes := range []int{4, 9} {
+		for i := range spikeMinutes {
+			used := int64(22*giB/10) + int64(i)*int64(250*1024*1024)
+			if used > int64(45*giB/10) {
+				used = int64(45 * giB / 10)
+			}
+			appendFact(tmpUsagePayload{
+				SessionID:      "s1",
+				WindowMS:       60000,
+				TmpPath:        "/tmp",
+				FSType:         "tmpfs",
+				TmpUsedBytes:   used,
+				TreeBytes:      used,
+				TreeAllocBytes: used,
+				FSUsedBytes:    used,
+				FileCount:      120,
+				EntryCount:     150,
+				TopWriter:      "tc-1277606-1",
+				TopWriterBytes: used,
+			})
+			if got := pending(); len(got) != 0 {
+				t.Fatalf("expected 0 notices during %d-minute transient spike (sample %d), got %+v", spikeMinutes, i+1, got)
+			}
+		}
+		appendFact(tmpUsagePayload{
+			SessionID:      "s1",
+			WindowMS:       60000,
+			TmpPath:        "/tmp",
+			FSType:         "tmpfs",
+			TmpUsedBytes:   twoGiB,
+			TreeBytes:      twoGiB,
+			TreeAllocBytes: twoGiB,
+			FSUsedBytes:    twoGiB,
+			FileCount:      5,
+			EntryCount:     7,
+			TopWriter:      "tc-1277606-1",
+			TopWriterBytes: twoGiB,
+		})
+		if got := pending(); len(got) != 0 {
+			t.Fatalf("expected 0 notices after %d-minute transient spike returned to <= 2 GiB, got %+v", spikeMinutes, got)
+		}
+	}
+	if states := episodeStates(); len(states) != 0 {
+		t.Fatalf("expected no episodes from transient spikes, got %v", states)
+	}
+
+	// 10 consecutive 1-minute samples > 2 GiB (including fs_used_bytes > tree_alloc_bytes) open a warning notice.
+	for i := range 9 {
+		appendFact(tmpUsagePayload{
+			SessionID:      "s1",
+			WindowMS:       60000,
+			TmpPath:        "/tmp",
+			FSType:         "tmpfs",
+			TmpUsedBytes:   twoGiB + 1,
+			TreeBytes:      1024,
+			TreeAllocBytes: 4096,
+			FSUsedBytes:    twoGiB + 1,
+			FileCount:      3,
+			EntryCount:     5,
+			TopWriter:      "th-99-2",
+			TopWriterBytes: 4096,
+		})
+		if got := pending(); len(got) != 0 {
+			t.Fatalf("expected 0 notices before 10th consecutive sample (sample %d), got %+v", i+1, got)
+		}
+	}
 	appendFact(tmpUsagePayload{
 		SessionID:      "s1",
 		WindowMS:       60000,
@@ -185,21 +258,22 @@ func TestDrainTmpUsageHighRule(t *testing.T) {
 		TopWriterBytes: 4096,
 	})
 	got := pending()
-	if len(got) != 1 || got[0].Bundle.RuleID != ruleID {
-		t.Fatalf("expected 1 %s notice above 2 GiB, got %+v", ruleID, got)
+	if len(got) != 1 || got[0].Bundle.RuleID != ruleID || got[0].Bundle.Severity != "warning" {
+		t.Fatalf("expected 1 %s warning notice on 10th consecutive sample above 2 GiB, got %+v", ruleID, got)
 	}
 	if !strings.Contains(got[0].Bundle.Guidance.Summary, "2147483649 B on tmpfs, 3 files") ||
+		!strings.Contains(got[0].Bundle.Guidance.Summary, "for 10 consecutive 1-minute samples") ||
 		!strings.Contains(got[0].Bundle.Guidance.Summary, "th-99-2 holds 4096 B") {
 		t.Fatalf("unexpected notice summary: %q", got[0].Bundle.Guidance.Summary)
 	}
 
-	// Wall-clock advance without a <= 2 GiB sample does not expire the alert.
-	now = now.Add(2 * time.Hour)
+	// Advancing within the 30m window without a <= 2 GiB sample does not clear the alert.
+	now = now.Add(5 * time.Minute)
 	if got := pending(); len(got) != 1 {
 		t.Fatalf("expected alert to stay open without <= 2 GiB sample, got %+v", got)
 	}
 	if states := episodeStates(); !slices.Equal(states, []string{"open"}) {
-		t.Fatalf("expected episode to remain open after 2h without clear sample, got %v", states)
+		t.Fatalf("expected episode to remain open without clear sample, got %v", states)
 	}
 
 	// Sample arriving at <= 2 GiB clears the alert.
