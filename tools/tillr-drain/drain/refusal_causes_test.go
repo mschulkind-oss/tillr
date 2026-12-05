@@ -3,6 +3,8 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -420,5 +422,93 @@ func TestHoldJudgePreservesWriterRunIDAndRefusalCauses(t *testing.T) {
 		if !strings.Contains(raw, tc.want) {
 			t.Fatalf("holdJudge(%s) payload = %s, want %s", tc.reason, raw, tc.want)
 		}
+	}
+}
+
+func TestShardGateRefusalCauses(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeLog := func(name, content string) string {
+		t.Helper()
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatalf("WriteFile(%s): %v", p, err)
+		}
+		return p
+	}
+
+	// Regression: two distinct failing cases in the same go-test-tillr shard check
+	// produce disjoint refusal_causes so drain-repeated-refusal does not collide them.
+	raceLog := writeLog("race.log", `--- FAIL: TestScenarioIncidentRepairWithRedForkCheck (1.20s)
+    scenario_test.go:42: race detected
+FAIL
+FAIL	github.com/mschulkind-oss/tillr/scenario	1.250s
+go-test-shards: github.com/mschulkind-oss/tillr/scenario shard 0 failed (exit 1): TestScenarioIncidentRepairWithRedForkCheck
+`)
+	landlockLog := writeLog("landlock.log", `go-test-shards: github.com/mschulkind-oss/tillr/installprefix shard 0 failed (exit 1): TestInstallPrefixAck
+go-test-shards: github.com/mschulkind-oss/tillr/scenario shard 1 failed (exit 1)
+`)
+
+	causesA := computeRefusalCauses(refusalPayload{
+		Step:   RefusalGate,
+		Checks: []EndingCheck{{CheckID: "go-test-tillr", LogRef: raceLog}},
+	})
+	wantA := []RefusalCause{
+		{Cause: "gate:go-test-tillr:github.com/mschulkind-oss/tillr/scenario:TestScenarioIncidentRepairWithRedForkCheck"},
+	}
+	if !reflect.DeepEqual(causesA, wantA) {
+		t.Fatalf("causesA = %#v, want %#v", causesA, wantA)
+	}
+
+	causesB := computeRefusalCauses(refusalPayload{
+		Step:   RefusalGate,
+		Checks: []EndingCheck{{CheckID: "go-test-tillr", LogRef: landlockLog}},
+	})
+	wantB := []RefusalCause{
+		{Cause: "gate:go-test-tillr:github.com/mschulkind-oss/tillr/installprefix:TestInstallPrefixAck"},
+		{Cause: "gate:go-test-tillr:github.com/mschulkind-oss/tillr/scenario"},
+	}
+	if !reflect.DeepEqual(causesB, wantB) {
+		t.Fatalf("causesB = %#v, want %#v", causesB, wantB)
+	}
+
+	setA := map[string]bool{}
+	for _, c := range causesA {
+		setA[c.Cause] = true
+	}
+	for _, c := range causesB {
+		if setA[c.Cause] {
+			t.Fatalf("unrelated shard failures collided on cause %q", c.Cause)
+		}
+	}
+
+	// Deterministic cap: >8 failing cases in one shard check are sorted and capped at 8.
+	var many strings.Builder
+	for i := 12; i >= 1; i-- {
+		fmt.Fprintf(&many, "go-test-shards: github.com/mschulkind-oss/tillr/pkg shard 0 failed (exit 1): TestCase%02d\n", i)
+	}
+	manyLog := writeLog("many.log", many.String())
+	causesMany := computeRefusalCauses(refusalPayload{
+		Step:   RefusalGate,
+		Checks: []EndingCheck{{CheckID: "go-test-tillr", LogRef: manyLog}},
+	})
+	if len(causesMany) != 8 {
+		t.Fatalf("len(causesMany) = %d, want 8: %#v", len(causesMany), causesMany)
+	}
+	for i := 0; i < 8; i++ {
+		want := fmt.Sprintf("gate:go-test-tillr:github.com/mschulkind-oss/tillr/pkg:TestCase%02d", i+1)
+		if causesMany[i].Cause != want {
+			t.Fatalf("causesMany[%d] = %q, want %q", i, causesMany[i].Cause, want)
+		}
+	}
+
+	// Fallback: go-test-* with no log or no parsed failures still emits gate:<check>.
+	causesFallback := computeRefusalCauses(refusalPayload{
+		Step:   RefusalGate,
+		Checks: []EndingCheck{{CheckID: "go-test-tillr", LogRef: writeLog("empty.log", "timeout\n")}},
+	})
+	wantFallback := []RefusalCause{{Cause: "gate:go-test-tillr"}}
+	if !reflect.DeepEqual(causesFallback, wantFallback) {
+		t.Fatalf("causesFallback = %#v, want %#v", causesFallback, wantFallback)
 	}
 }
