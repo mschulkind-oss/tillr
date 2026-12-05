@@ -417,7 +417,7 @@ export function allowsNoChange(briefPath: string | undefined): boolean {
 }
 
 function isReadOnlyStep(): boolean {
-	return Boolean(process.env.TILLR_READ_ONLY_GROUP) || isReadOnlyBrief(process.env.BOARD_DRAIN_BRIEF);
+	return Boolean(process.env.TILLR_READ_ONLY_GROUP) || process.env.TILLR_ACCESS === "read_only" || isReadOnlyBrief(process.env.BOARD_DRAIN_BRIEF);
 }
 
 function textOf(message: any): string {

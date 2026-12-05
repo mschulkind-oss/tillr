@@ -148,6 +148,36 @@ test("read-only step may stop without a commit while a writing step still may no
 	assert.match(writeResult.entries.at(-1).content, /there is no commit/);
 });
 
+test("TILLR_ACCESS=read_only settles RESULT: done with no commit", async (t) => {
+	const oldEnv = { ...process.env };
+	t.after(() => {
+		for (const k of Object.keys(process.env)) if (!(k in oldEnv)) delete process.env[k];
+		Object.assign(process.env, oldEnv);
+	});
+	delete process.env.TILLR_CALL_SUSPENDS;
+	delete process.env.TILLR_READ_ONLY_GROUP;
+	delete process.env.BOARD_DRAIN_BRIEF;
+	process.env.TILLR_GOAL_BASE = "base123456789";
+	const run = async () => {
+		const handlers = {};
+		keepGoing({
+			on(name, fn) { handlers[name] = fn; },
+			async exec(_cmd, args) {
+				if (args[1] === "git rev-parse HEAD") return { code: 0, stdout: "base123456789\n" };
+				return { code: 0, stdout: "" };
+			},
+		});
+		handlers.agent_end({ messages: [{ role: "assistant", content: "Design.\n\nRESULT: done", stopReason: "stop" }] });
+		return handlers.agent_before_settle({ entries: [], outcome: "completed" });
+	};
+	delete process.env.TILLR_ACCESS;
+	assert.equal((await run()).continue, true);
+	process.env.TILLR_ACCESS = "read_only";
+	const ro = await run();
+	assert.equal(ro.continue, undefined);
+	assert.equal(ro.entries.at(-1).data.action, "settle");
+});
+
 test("committed step with unformatted Go files is refused back to the builder with the file names until formatted", async (t) => {
 	const { copyFileSync, mkdirSync } = await import("node:fs");
 	const { spawnSync } = await import("node:child_process");
