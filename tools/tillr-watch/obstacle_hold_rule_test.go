@@ -94,3 +94,71 @@ func TestDrainObstacleHoldRule(t *testing.T) {
 		t.Fatalf("want one notice per held item, got %+v", notices)
 	}
 }
+
+func TestDrainObstacleHoldSkipsDrainMovedTrunkHold(t *testing.T) {
+	const ruleID = "drain-obstacle-hold"
+	rules, err := watch.LoadRules("rules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := slices.IndexFunc(rules, func(rule watch.Rule) bool { return rule.ID == ruleID })
+	if idx < 0 {
+		t.Fatalf("missing %s rule", ruleID)
+	}
+
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	now := time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
+	e := watch.Evaluator{Store: s, Rules: rules[idx : idx+1], Clock: func() time.Time { return now }}
+	appendHold := func(itemID, runID, kind, mover string, fields map[string]string) {
+		t.Helper()
+		body, err := json.Marshal(wire.ObstacleHold{
+			ItemID: itemID,
+			RunID:  runID,
+			Kind:   kind,
+			Fields: fields,
+			Reason: kind,
+			Mover:  mover,
+			Action: "retry",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Append(event.Event{Kind: wire.ObstacleHeldKind, ObjectType: "item", ObjectID: &itemID, At: now, Payload: body})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Automatic trunk hold moved by drain must not wake the whale.
+	appendHold("item-trunk-drain", "run-trunk-1", "trunk", "drain", map[string]string{"CHECKS": "go-test-tillr"})
+	if _, err := e.Evaluate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	notices, err := e.Pending(ctx, "tillr-triage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notices) != 0 {
+		t.Fatalf("automatic drain-moved trunk hold opened notice: %+v", notices)
+	}
+
+	// Owner-moved obstacle hold must still alert.
+	appendHold("item-owner", "run-owner-1", "owner", "owner", map[string]string{"QUESTION": "Which option?"})
+	if _, err := e.Evaluate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	notices, err = e.Pending(ctx, "tillr-triage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notices) != 1 || notices[0].Bundle.Subject != "item-owner" {
+		t.Fatalf("want one notice for item-owner, got %+v", notices)
+	}
+}
