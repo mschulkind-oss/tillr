@@ -46,6 +46,9 @@ func RouteEscalation(in Input) Route {
 // WhaleActive reports whether a whale session is attached: some foreground_delivery
 // row is waiting. A store without that table has no whale.
 func WhaleActive(ctx context.Context, storePath string) (bool, error) {
+	if storePath == "" {
+		return false, nil
+	}
 	r, err := store.OpenRead(ctx, storePath)
 	if err != nil {
 		return false, err
@@ -53,15 +56,25 @@ func WhaleActive(ctx context.Context, storePath string) (bool, error) {
 	defer r.Close()
 	var attached bool
 	err = r.ReadTx(ctx, func(tx *store.Reader) error {
-		var exists bool
-		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='foreground_delivery')`).Scan(&exists); err != nil {
-			return err
-		}
-		if !exists {
-			return nil
-		}
-		return tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM foreground_delivery WHERE waiting_since IS NOT NULL)`).Scan(&attached)
+		var err error
+		attached, err = WhaleActiveInReader(tx)
+		return err
 	})
+	return attached, err
+}
+
+// WhaleActiveInReader reports whether a whale session is attached inside an open
+// read transaction.
+func WhaleActiveInReader(tx *store.Reader) (bool, error) {
+	var exists bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='foreground_delivery')`).Scan(&exists); err != nil {
+		return false, err
+	}
+	if !exists {
+		return false, nil
+	}
+	var attached bool
+	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM foreground_delivery WHERE waiting_since IS NOT NULL)`).Scan(&attached)
 	return attached, err
 }
 

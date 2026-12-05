@@ -400,7 +400,7 @@ func MarkCallOwner(ctx context.Context, tx *store.Tx, call item.RewriteCall, des
 		ItemID:          call.ItemID,
 		RunID:           designRunID,
 		Text:            text,
-		Status:          "raised",
+		Status:          "owner",
 		WaitingOn:       "owner",
 		BlockedCriteria: []string{},
 	}, at)

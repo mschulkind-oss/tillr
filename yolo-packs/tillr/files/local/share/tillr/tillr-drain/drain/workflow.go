@@ -2253,9 +2253,9 @@ func (l *Loop) settleConflictAnswerContradiction(ctx context.Context, d Decision
 	c := *d.BlockConflict
 	c.Text += "\n\nCheck run " + rec.RunID + " found tree contradictions in " + answerRunID + ":\n\n" + conflictcheck.FormatContradictions(contradictions)
 	if earlier, repeat := designRepeatOf(conflictDesignMarks(marks, c.ConflictID), mark); repeat {
-		l.routeDesignRepeat(&c, &mark, earlier)
+		l.routeDesignRepeat(ctx, &c, &mark, earlier)
 	} else {
-		c.Status, c.WaitingOn, c.DesignRunID = "raised", "design", answerRunID
+		c.Status, c.WaitingOn, c.DesignRunID, c.Mover = "raised", "design", answerRunID, ""
 	}
 	if err := l.saveDesignEnding(ctx, c, mark); err != nil {
 		return err

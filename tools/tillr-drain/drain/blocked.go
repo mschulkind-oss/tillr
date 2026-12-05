@@ -42,13 +42,7 @@ func (p *planner) conflictDecision(row itemRow, c item.Conflict) Decision {
 			d.Reason = ReasonQuestionRemoved
 			d.Seat = "operator"
 		}
-	case c.WaitingOn == "owner" && strings.Contains(c.Text, repeatedObstacleMarker):
-		d.Reason = ReasonConflictOwner
-		d.Seat = repeatedObstacleActor(c)
-	case c.WaitingOn == "owner" && c.Mover != "":
-		d.Reason = ReasonConflictOwner
-		d.Seat = c.Mover
-	case c.WaitingOn == "owner" && p.tick.ownerMigration:
+	case c.WaitingOn == "owner" && p.tick.ownerMigration && (c.Mover == "" || c.Mover == "owner"):
 		if exclReason, exclDeferred := p.exclusiveStartHold(row.ItemID, row.Exclusive); exclReason != "" {
 			d.Reason, d.DeferredBy = exclReason, exclDeferred
 			break
@@ -75,6 +69,9 @@ func (p *planner) conflictDecision(row itemRow, c item.Conflict) Decision {
 		d.DeferredBy = c.DesignRunID
 	case c.WaitingOn == "owner":
 		d.Reason = ReasonConflictOwner
+		if c.Mover != "" {
+			d.Seat = c.Mover
+		}
 		// The design run that handed the conflict over is named beside it, so a view
 		// says which run ended without an answer (design_unanswered.go).
 		d.DeferredBy = c.DesignRunID
@@ -83,8 +80,6 @@ func (p *planner) conflictDecision(row itemRow, c item.Conflict) Decision {
 		d.Reason = ReasonNoPolicy
 	case len(p.policy.SeatList("design")) == 0:
 		d.Reason = ReasonNoPolicy
-	case c.BodyRef == "" && !p.requests[row.ItemID]:
-		d.Reason = ReasonConflictOwner
 	default:
 		// Reopening a failed design run is not a fresh seat choice, unless the
 		// active profile removed that backend or moved design to an open one.
@@ -312,7 +307,7 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 		if c.TriageVersion != "" {
 			c.DesignRunID = d.RunRequest.RunID
 		}
-		c.Status, c.WaitingOn = "owner", "owner"
+		c.Mover = ""
 		if c.TriageVersion == "" && !IsGeneratedItem(c.ItemID) && evidenceClaimsAlreadyFixed(text) {
 			// A design answer that says the trunk already satisfies the item is a claim,
 			// not a closing: the read-only check decides it.
@@ -326,7 +321,7 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 			}
 			if res.Unmet != "" {
 				c.DesignRunID = d.RunRequest.RunID
-				c.Status, c.WaitingOn = "answered", "build"
+				c.Status, c.WaitingOn, c.Mover = "answered", "build", ""
 				c.Text += "\n\n" + res.Unmet
 				return l.saveBlockConflict(ctx, c)
 			}
@@ -343,13 +338,15 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 				if c.DesignRunID == "" {
 					c.DesignRunID = d.RunRequest.RunID
 				}
+				route := escalation.RouteEscalation(escalation.Input{OwnerOnly: true})
+				c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
 			case designObjectionBuild:
 				// The design seat says the block stands as written: the worker builds it,
 				// with no owner act and no design commit.
 				if c.DesignRunID == "" {
 					c.DesignRunID = d.RunRequest.RunID
 				}
-				c.Status, c.WaitingOn, c.AnswerDetail = "answered", "build", text
+				c.Status, c.WaitingOn, c.Mover, c.AnswerDetail = "answered", "build", "", text
 				l.reportf("loop: %s conflict %s goes back to its worker: design run %s says the block stands as written\n", c.ItemID, c.ConflictID, d.RunRequest.RunID)
 			case designMissingActor:
 				// No commit and no actor is a missing output: the design seat states its
@@ -358,10 +355,18 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 				// the owner, the loop's own on a repeat.
 				runID := d.RunRequest.RunID
 				return l.settleDesignStatement(ctx, c, runID, designCauseMissingActor, "named no next actor", func(c *item.Conflict) {
-					c.Status, c.WaitingOn, c.DesignRunID = "raised", "design", ""
+					c.Status, c.WaitingOn, c.DesignRunID, c.Mover = "raised", "design", "", ""
 					c.Text += "\n\nDesign run " + runID + " committed nothing and named no next actor. A design run either commits its answer, or objects with a report line `" + DesignNextActorField + ": owner` (a ruling only the owner can make) or `" + DesignNextActorField + ": build` (the block stands as written and the worker builds it). The design seat is dispatched again to state it."
 					l.reportf("loop: %s conflict %s is raised again for the design seat: design run %s named no next actor\n", c.ItemID, c.ConflictID, runID)
 				})
+			default:
+				if err := l.routeEscalation(ctx, &c, false); err != nil {
+					return err
+				}
+			}
+		} else {
+			if err := l.routeEscalation(ctx, &c, false); err != nil {
+				return err
 			}
 		}
 		return l.saveBlockConflict(ctx, c)
@@ -369,6 +374,7 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 	c := item.Conflict{ConflictID: "conflict-" + d.RunRequest.RunID, ItemID: d.ItemID, RunID: d.RunRequest.RunID, Text: text, Status: "raised", WaitingOn: "design", BlockedCriteria: []string{}}
 	var isRequest bool
 	var previous item.Conflict
+	var generatedDiagnosedByDesign bool
 	r, err := store.OpenRead(ctx, l.cfg.Store)
 	if err != nil {
 		return err
@@ -387,6 +393,10 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 				return err
 			}
 			if err := json.Unmarshal(raw, &previous); err != nil {
+				return err
+			}
+		} else {
+			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind=? AND object_type='item' AND object_id=? AND COALESCE(json_extract(payload,'$.design_run_id'), '') != '')`, item.ConflictKind, d.ItemID).Scan(&generatedDiagnosedByDesign); err != nil {
 				return err
 			}
 		}
@@ -447,6 +457,7 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 			return err
 		}
 	}
+	hasDesignSeat := l.cfg.Policy != nil && len(l.cfg.Policy.SeatList("design")) > 0
 	var bypassSettled bool
 	if !IsGeneratedItem(d.ItemID) && !repeatedAnsweredObstacle(previous, c, obstacle) && len(c.CitedDecisions) > 0 {
 		cited := make([]settleddecisions.Cited, len(c.CitedDecisions))
@@ -459,44 +470,61 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 		}
 		if bypass, mover := settleddecisions.RouteFirstConflict(cited, isRequest, c.FiledBy, attached); bypass {
 			bypassSettled = true
-			c.Status, c.WaitingOn, c.DesignRunID, c.Mover = "owner", "owner", "", mover
+			route := escalation.RouteEscalation(escalation.Input{OwnerOnly: mover == settleddecisions.AuthorityOwner, Whale: attached})
+			c.Status, c.WaitingOn, c.DesignRunID, c.Mover = route.Status, route.WaitingOn, "", route.Mover
 		}
 	}
 	if IsGeneratedItem(d.ItemID) {
-		// A generated item has no design block of its own to amend, so an obstacle that needs a
-		// ruling or a wider fence reaches the owner with the question the loop writes from
-		// it. A legacy `NEXT-ACTOR: owner` objection is still read. Any other report sends
-		// the item back to its own worker with the contract.
+		// A generated item has no design block of its own to amend; non-owner obstacles,
+		// worker-raised NEXT-ACTOR: owner, and first identical repeats route to designer
+		// first (if configured), then whale (if active) -> owner. Owner and access
+		// obstacles go directly to owner. Any other report returns to the worker.
 		if question := generatedQuestion(d.ItemID, obstacle); obstacle.Problem == "" && question != "" {
-			c.WaitingOn, c.Status = "owner", "owner"
+			if obstacle.Kind == ObstacleOwner || obstacle.Kind == ObstacleAccess {
+				route := escalation.RouteEscalation(escalation.Input{OwnerOnly: true})
+				c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
+			} else if hasDesignSeat {
+				c.Status, c.WaitingOn, c.Mover = "raised", "design", ""
+			} else if err := l.routeEscalation(ctx, &c, false); err != nil {
+				return err
+			}
 			c.Text += "\n\n" + question
 		} else if designNextActor(text) == DesignNextOwner {
-			c.WaitingOn, c.Status = "owner", "owner"
+			if d.Seat == "design" {
+				route := escalation.RouteEscalation(escalation.Input{OwnerOnly: true})
+				c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
+			} else if hasDesignSeat {
+				c.Status, c.WaitingOn, c.Mover = "raised", "design", ""
+			} else if err := l.routeEscalation(ctx, &c, false); err != nil {
+				return err
+			}
 		} else if earlier, key, err := l.generatedBlockRepeat(ctx, d.ItemID, d.RunRequest.RunID, obstacle); err != nil {
 			return err
 		} else if earlier != "" {
-			// The identical repeat: the same item ended blocked on the same trunk with the
-			// same obstacle (or none) as an earlier run, whatever its words. Its worker would
-			// be sent the same tree again, so the loop objects to the owner itself.
-			c.WaitingOn, c.Status = "owner", "owner"
+			if hasDesignSeat && !generatedDiagnosedByDesign {
+				c.Status, c.WaitingOn, c.Mover = "raised", "design", ""
+			} else if err := l.routeEscalation(ctx, &c, false); err != nil {
+				return err
+			}
 			c.Text += "\n\n" + generatedRepeatQuestion(d.ItemID, earlier, d.RunRequest.RunID, key)
-			l.reportf("loop: %s ended blocked as run %s did (%s): an identical repeat, so it goes to the owner\n", d.ItemID, earlier, key)
+			l.reportf("loop: %s ended blocked as run %s did (%s): an identical repeat, so it goes to %s\n", d.ItemID, earlier, key, c.WaitingOn)
 		} else {
-			c.WaitingOn, c.Status = "build", "answered"
+			c.WaitingOn, c.Status, c.Mover = "build", "answered", ""
 			c.Text += "\n\n" + GeneratedRepairRule
 		}
 	} else if repeatedAnsweredObstacle(previous, c, obstacle) {
-		// The store's person hold is named owner; the planner distinguishes the operator.
-		c.Status, c.WaitingOn = "owner", "owner"
-		actor := repeatedObstacleActor(c)
+		ownerOnly := obstacle.Kind == ObstacleOwner || obstacle.Kind == ObstacleAccess
+		if err := l.routeEscalation(ctx, &c, ownerOnly); err != nil {
+			return err
+		}
 		answerRef := previous.AnswerHead
 		if answerRef == "" {
 			answerRef = previous.DesignRunID
 		}
-		c.Text += repeatedObstacleMarker + " (run " + previous.RunID + ", answer " + answerRef + "):\n" + workerConflictReport(previous.Text) + "\n\nHeld for the " + actor + ": the next worker reported the same obstacle after the design answer."
+		c.Text += repeatedObstacleMarker + " (run " + previous.RunID + ", answer " + answerRef + "):\n" + workerConflictReport(previous.Text) + "\n\nHeld for the " + c.WaitingOn + ": the next worker reported the same obstacle after the design answer."
 	} else if bypassSettled {
 		// First settled-decision conflict bypasses design per D-SDC1 / D-SDC2.
-	} else if isRequest && obstacle.Problem == "" && (obstacle.Kind == ObstacleDefinition || obstacle.Kind == ObstacleSeat) && l.cfg.Policy != nil && len(l.cfg.Policy.SeatList("design")) > 0 {
+	} else if isRequest && obstacle.Problem == "" && (obstacle.Kind == ObstacleDefinition || obstacle.Kind == ObstacleSeat) && hasDesignSeat {
 		// A filed request has no item block, so a definition or seat technical hold
 		// goes directly to the existing design seat to answer on the item, amend/split,
 		// answer in docs/ without adding an item block, or escalate to owner (D-OD3 / OQ-OD3).
@@ -509,9 +537,15 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 		if isRequest && obstacle.Kind != "" && obstacle.Problem == "" {
 			return l.recordObstacleHold(ctx, d, obstacle)
 		}
-		c.WaitingOn, c.Status = "owner", "owner"
-		if isRequest {
-			c.Text += "\n\nDeliver the answer in the next run's brief with: " + retryCommand(d.ItemID, d.RunRequest.RunID, "")
+		if hasDesignSeat && previous.TriageVersion == "" && previous.DesignRunID == "" {
+			c.Status, c.WaitingOn, c.Mover = "raised", "design", ""
+		} else {
+			if err := l.routeEscalation(ctx, &c, false); err != nil {
+				return err
+			}
+			if isRequest {
+				c.Text += "\n\nDeliver the answer in the next run's brief with: " + retryCommand(d.ItemID, d.RunRequest.RunID, "")
+			}
 		}
 	} else if instruction := obstacleDesignInstruction(obstacle); obstacle.Problem == "" && instruction != "" {
 		c.Text += "\n\n" + instruction
@@ -544,23 +578,20 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 }
 
 func (l *Loop) foregroundWatchAttached(ctx context.Context) (bool, error) {
-	r, err := store.OpenRead(ctx, l.cfg.Store)
-	if err != nil {
-		return false, err
+	if l == nil || l.cfg.Store == "" {
+		return false, nil
 	}
-	defer r.Close()
-	var attached bool
-	err = r.ReadTx(ctx, func(tx *store.Reader) error {
-		var exists bool
-		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='foreground_delivery')`).Scan(&exists); err != nil {
-			return err
-		}
-		if !exists {
-			return nil
-		}
-		return tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM foreground_delivery WHERE waiting_since IS NOT NULL)`).Scan(&attached)
-	})
-	return attached, err
+	return escalation.WhaleActive(ctx, l.cfg.Store)
+}
+
+func (l *Loop) routeEscalation(ctx context.Context, c *item.Conflict, ownerOnly bool) error {
+	attached, err := l.foregroundWatchAttached(ctx)
+	if err != nil {
+		return err
+	}
+	route := escalation.RouteEscalation(escalation.Input{OwnerOnly: ownerOnly, Whale: attached})
+	c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
+	return nil
 }
 
 // snapshotConflictProvenance records, on a conflict about to be saved, the obstacle kind,
@@ -885,7 +916,7 @@ func (l *Loop) recordBlockAnswerThen(ctx context.Context, candidate Candidate, t
 		}
 		if c.QuestionRef != "" {
 			c.QuestionHead, c.AnswerHead, c.AnswerDetail = candidate.HeadSHA, "", ""
-			c.Status, c.WaitingOn = "question", "owner"
+			c.Status, c.WaitingOn, c.Mover = "question", "owner", ""
 			if err := item.RecordConflict(tx, c, l.cfg.Now().UTC()); err != nil {
 				return err
 			}
@@ -901,7 +932,7 @@ func (l *Loop) recordBlockAnswerThen(ctx context.Context, candidate Candidate, t
 				c.DesignRunID = candidate.RunID
 				c.DesignBranchHeadSHA = candidate.HeadSHA
 			}
-			c.Status, c.WaitingOn, c.AnswerHead, c.AnswerDetail = "answered", "build", candidate.HeadSHA, answerDetail
+			c.Status, c.WaitingOn, c.Mover, c.AnswerHead, c.AnswerDetail = "answered", "build", "", candidate.HeadSHA, answerDetail
 			if err := item.RecordConflict(tx, c, l.cfg.Now().UTC()); err != nil {
 				return err
 			}

@@ -497,3 +497,63 @@ func TestContractDrainWritesNoItemTable(t *testing.T) {
 		})
 	}
 }
+
+// TestNoUnapprovedDirectOwnerWaitingOn enforces D16/D19: no non-test Go file under
+// tools/tillr-drain/ may assign WaitingOn = "owner" outside the narrow owner-only
+// helpers and RouteEscalation's no-whale fallback.
+func TestNoUnapprovedDirectOwnerWaitingOn(t *testing.T) {
+	allow := map[string]bool{
+		"drain/blocked.go:recordBlockAnswerThen":                true,
+		"drain/owner_question.go:recordOwnerQuestionEmptyCut":   true,
+		"internal/amendment/left_undone.go:MarkLeftUndoneOwner": true,
+		"internal/amendment/settle.go:MarkCallOwner":            true,
+		"internal/escalation/whale.go:RouteEscalation":          true,
+	}
+	isOwnerLit := func(expr ast.Expr) bool {
+		lit, ok := expr.(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING {
+			return false
+		}
+		s, err := strconv.Unquote(lit.Value)
+		return err == nil && s == "owner"
+	}
+	fset := token.NewFileSet()
+	for _, path := range drainProductionFiles(t) {
+		file, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slash := filepath.ToSlash(path)
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			key := slash + ":" + fn.Name.Name
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				switch node := n.(type) {
+				case *ast.AssignStmt:
+					for i, lhs := range node.Lhs {
+						if i >= len(node.Rhs) {
+							break
+						}
+						if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "WaitingOn" && isOwnerLit(node.Rhs[i]) {
+							if !allow[key] {
+								pos := fset.Position(node.Pos())
+								t.Errorf("%s:%d: unapproved direct WaitingOn = \"owner\" in %s", slash, pos.Line, fn.Name.Name)
+							}
+						}
+					}
+				case *ast.KeyValueExpr:
+					if id, ok := node.Key.(*ast.Ident); ok && id.Name == "WaitingOn" && isOwnerLit(node.Value) {
+						if !allow[key] {
+							pos := fset.Position(node.Pos())
+							t.Errorf("%s:%d: unapproved direct WaitingOn: \"owner\" in %s", slash, pos.Line, fn.Name.Name)
+						}
+					}
+				}
+				return true
+			})
+		}
+	}
+}

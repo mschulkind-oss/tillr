@@ -16,9 +16,9 @@ import (
 
 func TestAnsweredObstacleRepeat(t *testing.T) {
 	for _, tc := range []struct{ name, kind, first, next, waiter string }{
-		{"definition/repeated-evidence", "definition", "CRITERIA: c1\nEVIDENCE: first count", "CRITERIA: c1\nEVIDENCE: first\n  count", "operator"},
 		{"definition/tillr-watch-distinct-evidence", "definition", "CRITERIA: c1\nEVIDENCE: the design doesn't say how status distinguishes a killed watcher from an idle one", "CRITERIA: c1\nEVIDENCE: launch examples omit required --store and --rules", "design"},
 		{"definition/different-criteria", "definition", "CRITERIA: c1\nEVIDENCE: first count", "CRITERIA: c2\nEVIDENCE: first count", "design"},
+		{"definition/repeated-evidence", "definition", "CRITERIA: c1\nEVIDENCE: first count", "CRITERIA: c1\nEVIDENCE: first\n  count", "owner"},
 		{"owner/repeated-question", "owner", "QUESTION: publish the branch?", "QUESTION: publish the branch?", "owner"},
 		{"owner/different-question", "owner", "QUESTION: publish the branch?", "QUESTION: publish the other branch?", "design"},
 	} {
@@ -201,12 +201,12 @@ func TestDesignAnswerReachesNewAndResumedBuilderBrief(t *testing.T) {
 		// it is held for the operator and no settle-failed fault is recorded.
 		settleReport(t, f, l, work2, "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: API contract is unspecified\nRESULT: blocked")
 		next, ok := conflictOf(t, f, itemID)
-		if !ok || next.Status != "owner" || next.WaitingOn != "owner" || !strings.Contains(next.Text, "Held for the operator") {
+		if !ok || next.Status != "owner" || next.WaitingOn != "owner" || !strings.Contains(next.Text, "Held for the owner") {
 			t.Fatalf("repeated obstacle not held for operator: %+v", next)
 		}
 		d := decisionFor(t, l, itemID).decision
-		if d.Action != ActionHold || d.Seat != "operator" {
-			t.Fatalf("expected hold for operator, got %+v", d)
+		if d.Action != ActionHold || d.Seat != "owner" {
+			t.Fatalf("expected hold for owner, got %+v", d)
 		}
 		s := openFixture(t, f.storePath)
 		defer s.Close()

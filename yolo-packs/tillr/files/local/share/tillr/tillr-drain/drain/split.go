@@ -607,7 +607,7 @@ func (l *Loop) settleSplitCallUnanswered(ctx context.Context, decision Decision,
 			WaitingOn:       "design",
 			BlockedCriteria: []string{},
 		}
-		l.routeDesignRepeat(&c, &mark, earlier)
+		l.routeDesignRepeat(ctx, &c, &mark, earlier)
 		if err := l.saveDesignEnding(ctx, c, mark); err != nil {
 			return laneOutcome{err: err}
 		}
@@ -997,7 +997,7 @@ func (l *Loop) settleRewriteCallUnanswered(ctx context.Context, decision Decisio
 			WaitingOn:       "design",
 			BlockedCriteria: []string{},
 		}
-		l.routeDesignRepeat(&c, &mark, earlier)
+		l.routeDesignRepeat(ctx, &c, &mark, earlier)
 		if err := l.saveDesignEnding(ctx, c, mark); err != nil {
 			return laneOutcome{err: err}
 		}

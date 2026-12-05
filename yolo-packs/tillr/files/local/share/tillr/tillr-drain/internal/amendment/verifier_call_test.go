@@ -131,3 +131,98 @@ func TestReadAmendedSplitCallsForPlanner(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestMarkLeftUndoneOwner(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	var itemID string
+	var entries []item.LeftUndoneEntry
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		env, err := item.FileRequest(ctx, tx, item.RequestFiling{
+			Title: "LU", Words: []byte("do it"), Criteria: []string{"c1"},
+			Workflow: item.SingleWorkerWorkflow, Ordinary: true, Destination: item.Destination{To: "first"},
+			By: "operator", Via: "cli", At: now,
+		})
+		if err != nil {
+			return err
+		}
+		itemID = env.ID
+		entries, err = item.RecordLeftUndone(ctx, tx, item.LeftUndoneInput{
+			ItemID:  itemID,
+			RunID:   "run-w1",
+			HeadSHA: "h1",
+			Entries: []item.LeftUndoneEntryInput{{Quote: "do it", Reason: "other-seat", Evidence: "ev"}},
+			At:      now,
+		})
+		if err != nil {
+			return err
+		}
+		answers := []item.LeftUndoneEntryAnswer{{EntryID: entries[0].EntryID, Status: item.LeftUndoneStatusOwner}}
+		return MarkLeftUndoneOwner(ctx, tx, itemID, "run-d1", entries, answers, "Which?", now)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		cs, err := item.ReadConflicts(r)
+		if err != nil {
+			return err
+		}
+		c := cs[itemID]
+		if c.Status != "owner" || c.WaitingOn != "owner" {
+			t.Fatalf("got Status=%q WaitingOn=%q, want owner/owner", c.Status, c.WaitingOn)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMarkCallOwner(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	var itemID string
+	var call item.RewriteCall
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		env, err := item.FileRequest(ctx, tx, item.RequestFiling{
+			Title: "RC", Words: []byte("do it"), Criteria: []string{"c1"},
+			Workflow: item.SingleWorkerWorkflow, Ordinary: true, Destination: item.Destination{To: "first"},
+			By: "operator", Via: "cli", At: now,
+		})
+		if err != nil {
+			return err
+		}
+		itemID = env.ID
+		call, err = item.RecordRewriteCall(ctx, tx, item.RewriteCallInput{ItemID: itemID, Caller: "verifier", Flaws: []string{"F1"}, Evidence: "ev", At: now})
+		if err != nil {
+			return err
+		}
+		return MarkCallOwner(ctx, tx, call, "run-d2", "Which?", now)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		cs, err := item.ReadConflicts(r)
+		if err != nil {
+			return err
+		}
+		c := cs[itemID]
+		if c.Status != "owner" || c.WaitingOn != "owner" {
+			t.Fatalf("got Status=%q WaitingOn=%q, want owner/owner", c.Status, c.WaitingOn)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

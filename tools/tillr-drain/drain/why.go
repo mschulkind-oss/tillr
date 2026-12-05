@@ -1616,15 +1616,19 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 		} else {
 			answer.Summary.Held[d.Reason]++
 		}
-		if c := conflicts[it.ItemID]; d.Reason == ReasonConflictOwner && len(c.CitedDecisions) == 0 && strings.Contains(c.Text, repeatedObstacleMarker) {
+		if c := conflicts[it.ItemID]; (d.Reason == ReasonConflictOwner || d.Reason == ReasonConflictWhale) && len(c.CitedDecisions) == 0 && strings.Contains(c.Text, repeatedObstacleMarker) {
+			actor := c.WaitingOn
+			if actor == "" {
+				actor = repeatedObstacleActor(c)
+			}
 			row.Why = collapseSingleLine(c.Text)
-			row.Mover = repeatedObstacleActor(c) + "; resolve the recorded hold"
+			row.Mover = actor + "; resolve the recorded hold"
 			cmd, cmdErr := acceptedConflictRetryCommand(r, it.ItemID, c)
 			if cmdErr != nil {
 				row.Why += "; lookup error: " + cmdErr.Error()
-				row.Mover = repeatedObstacleActor(c) + "; lookup error: " + cmdErr.Error()
+				row.Mover = actor + "; lookup error: " + cmdErr.Error()
 			} else if cmd != "" {
-				row.Mover = repeatedObstacleActor(c) + "; answer with " + cmd
+				row.Mover = actor + "; answer with " + cmd
 			}
 			row.Mover += "; " + row.Why
 		}

@@ -174,11 +174,11 @@ func TestReportedBlockFirstConflictRoutingMatrix(t *testing.T) {
 			words:         "build the thing",
 			report:        "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: breaks D-OD3\nRESULT: blocked",
 			foreground:    true,
-			wantStatus:    "owner",
-			wantWaitingOn: "owner",
-			wantMover:     "operator",
+			wantStatus:    "whale",
+			wantWaitingOn: "whale",
+			wantMover:     "whale",
 			wantFiledBy:   "operator",
-			wantSeat:      "operator",
+			wantSeat:      "whale",
 		},
 		{
 			name:           "filed-blind-operator-unattended",
@@ -200,11 +200,11 @@ func TestReportedBlockFirstConflictRoutingMatrix(t *testing.T) {
 			words:         "build the thing",
 			report:        "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: breaks R-OD1\nRESULT: blocked",
 			foreground:    true,
-			wantStatus:    "owner",
-			wantWaitingOn: "owner",
-			wantMover:     "operator",
+			wantStatus:    "whale",
+			wantWaitingOn: "whale",
+			wantMover:     "whale",
 			wantFiledBy:   "",
-			wantSeat:      "operator",
+			wantSeat:      "whale",
 		},
 		{
 			name:          "filed-blind-unknown-unattended",
@@ -225,11 +225,11 @@ func TestReportedBlockFirstConflictRoutingMatrix(t *testing.T) {
 			words:         "please overturn R-OD1",
 			report:        "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: breaks R-OD1\nRESULT: blocked",
 			foreground:    true,
-			wantStatus:    "owner",
-			wantWaitingOn: "owner",
-			wantMover:     "operator",
+			wantStatus:    "whale",
+			wantWaitingOn: "whale",
+			wantMover:     "whale",
 			wantFiledBy:   "operator",
-			wantSeat:      "operator",
+			wantSeat:      "whale",
 		},
 		{
 			name:          "filed-named-owner-ruling-operator-unattended",
@@ -291,10 +291,10 @@ func TestReportedBlockFirstConflictRoutingMatrix(t *testing.T) {
 			name:          "generated-repair-item",
 			generated:     true,
 			report:        "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: breaks R-OD1\nRESULT: blocked",
-			wantStatus:    "owner",
-			wantWaitingOn: "owner",
+			wantStatus:    "raised",
+			wantWaitingOn: "design",
 			wantMover:     "",
-			wantSeat:      "owner",
+			wantSeat:      "design",
 		},
 		{
 			name:          "zero-settled-decisions",
@@ -405,6 +405,11 @@ func TestConflictDecisionWhaleHoldIsDistinctFromOwner(t *testing.T) {
 	if d.Reason != ReasonConflictWhale || d.Seat != "whale" || d.DeferredBy != "run-design-1" || d.Reason == ReasonConflictOwner {
 		t.Fatalf("whale conflict decision = %+v", d)
 	}
+	ownerConflict := item.Conflict{ConflictID: "conflict-2", ItemID: "item-1", RunID: "run-1", Status: "owner", WaitingOn: "owner", Mover: "owner", DesignRunID: "run-design-1"}
+	od := p.conflictDecision(itemRow{ItemID: "item-1"}, ownerConflict)
+	if od.Reason != ReasonConflictOwner || od.Seat != "owner" || od.DeferredBy != "run-design-1" {
+		t.Fatalf("owner conflict decision with mover = %+v", od)
+	}
 }
 
 // An item with a raised design conflict and an unlanded blocked_by dependency holds on the
@@ -429,4 +434,120 @@ func TestConflictHoldsBehindUnlandedBlockedByDependency(t *testing.T) {
 	if d.Action != ActionDispatch {
 		t.Fatalf("without the dependency decision = %+v, want the design dispatch", d)
 	}
+}
+
+func TestReportedBlockWhaleAndDesignerFirstMigration(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("design-run triage fallthrough routes to whale when active else owner", func(t *testing.T) {
+		for _, whale := range []bool{true, false} {
+			f, l, id := provenanceFixture(t, false, "")
+			attachForegroundWatch(t, f, whale)
+			d := Decision{
+				ItemID:     id,
+				RunRequest: &run.Request{RunID: "run-triage-1"},
+				BlockConflict: &item.Conflict{
+					ConflictID:    "triage-" + id + "-v1",
+					ItemID:        id,
+					RunID:         "run-triage-1",
+					TriageVersion: "v1",
+					Text:          "Request has no document block.",
+					Status:        "raised",
+					WaitingOn:     "design",
+				},
+			}
+			if err := l.reportedBlock(ctx, d, "cannot locate document"); err != nil {
+				t.Fatal(err)
+			}
+			c, ok := conflictOf(t, f, id)
+			if !ok {
+				t.Fatal("missing conflict")
+			}
+			want := "owner"
+			if whale {
+				want = "whale"
+			}
+			if c.Status != want || c.WaitingOn != want || c.Mover != want {
+				t.Fatalf("whale=%v: got Status=%q WaitingOn=%q Mover=%q, want %q", whale, c.Status, c.WaitingOn, c.Mover, want)
+			}
+		}
+	})
+
+	t.Run("repeatedAnsweredObstacle routes non-owner to whale when active else owner", func(t *testing.T) {
+		for _, whale := range []bool{true, false} {
+			f, l, id := provenanceFixture(t, false, "")
+			attachForegroundWatch(t, f, whale)
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				if _, err := tx.Exec(`UPDATE items SET body_ref = 'docs/design/x.md#a' WHERE item_id = ?`, id); err != nil {
+					return err
+				}
+				return item.RecordConflict(tx, item.Conflict{
+					ConflictID:  "conflict-prev",
+					ItemID:      id,
+					RunID:       "run-prev",
+					Status:      "closed",
+					WaitingOn:   "build",
+					AnswerHead:  "abc123",
+					DesignRunID: "run-design-prev",
+					Text:        "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: same\nRESULT: blocked",
+				}, l.cfg.Now())
+			})
+			d := Decision{ItemID: id, RunRequest: &run.Request{RunID: "run-next"}}
+			if err := l.reportedBlock(ctx, d, "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: same\nRESULT: blocked"); err != nil {
+				t.Fatal(err)
+			}
+			c, ok := conflictOf(t, f, id)
+			if !ok {
+				t.Fatal("missing conflict")
+			}
+			want := "owner"
+			if whale {
+				want = "whale"
+			}
+			if c.Status != want || c.WaitingOn != want || c.Mover != want {
+				t.Fatalf("whale=%v: got Status=%q WaitingOn=%q Mover=%q, want %q", whale, c.Status, c.WaitingOn, c.Mover, want)
+			}
+		}
+	})
+
+	t.Run("routeDesignRepeat routes to whale when active else owner", func(t *testing.T) {
+		for _, whale := range []bool{true, false} {
+			f, l, id := provenanceFixture(t, false, "")
+			attachForegroundWatch(t, f, whale)
+			c := item.Conflict{ConflictID: "c-rep", ItemID: id, Status: "raised", WaitingOn: "design"}
+			mark := designUnanswered{RunID: "run-d2", Cause: designCauseMissingActor}
+			l.routeDesignRepeat(ctx, &c, &mark, "run-d1")
+			want := "owner"
+			if whale {
+				want = "whale"
+			}
+			if c.Status != want || c.WaitingOn != want || c.Mover != want {
+				t.Fatalf("whale=%v: got Status=%q WaitingOn=%q Mover=%q, want %q", whale, c.Status, c.WaitingOn, c.Mover, want)
+			}
+		}
+	})
+
+	t.Run("recordSecondFailure routes remote sync and forceOwner to whale when active", func(t *testing.T) {
+		f, l, id := provenanceFixture(t, false, "")
+		attachForegroundWatch(t, f, true)
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`UPDATE items SET body_ref = 'docs/design/x.md#a' WHERE item_id = ?`, id); err != nil {
+				return err
+			}
+			return recordSecondFailure(tx, &secondFailure{
+				itemID:     id,
+				outcomeRun: "run-1",
+				current:    "run-2",
+				text:       "Second failed attempt",
+				forceOwner: true,
+			}, l.cfg.Now())
+		})
+		c, ok := conflictOf(t, f, id)
+		if !ok {
+			t.Fatal("missing conflict")
+		}
+		if c.Status != "whale" || c.WaitingOn != "whale" || c.Mover != "whale" {
+			t.Fatalf("got Status=%q WaitingOn=%q Mover=%q, want whale", c.Status, c.WaitingOn, c.Mover)
+		}
+	})
 }

@@ -24,7 +24,7 @@ func TestAuthorizeRetryClosesBypassedConflictAndReRaisesOnRepeat(t *testing.T) {
 		t.Fatal(err)
 	}
 	c1, ok := conflictOf(t, f, id)
-	if !ok || c1.Status != "owner" || c1.WaitingOn != "owner" || c1.DesignRunID != "" || c1.Mover != "operator" {
+	if !ok || c1.Status != "whale" || c1.WaitingOn != "whale" || c1.DesignRunID != "" || c1.Mover != "whale" {
 		t.Fatalf("initial conflict = %+v, ok=%v", c1, ok)
 	}
 
@@ -68,7 +68,7 @@ func TestAuthorizeRetryClosesBypassedConflictAndReRaisesOnRepeat(t *testing.T) {
 	if !ok {
 		t.Fatal("missing second conflict")
 	}
-	if c2.ConflictID == c1.ConflictID || c2.Status != "owner" || c2.WaitingOn != "owner" || c2.DesignRunID != "" || c2.Mover != "operator" || len(c2.CitedDecisions) == 0 {
+	if c2.ConflictID == c1.ConflictID || c2.Status != "whale" || c2.WaitingOn != "whale" || c2.DesignRunID != "" || c2.Mover != "whale" || len(c2.CitedDecisions) == 0 {
 		t.Fatalf("re-raised conflict = %+v", c2)
 	}
 	var conflictCount int
@@ -76,6 +76,6 @@ func TestAuthorizeRetryClosesBypassedConflictAndReRaisesOnRepeat(t *testing.T) {
 		return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = ? AND object_id = ?`, item.ConflictKind, id).Scan(&conflictCount)
 	})
 	if conflictCount != 3 {
-		t.Fatalf("conflict event count = %d, want 3 (raised/owner -> closed -> re-raised/owner)", conflictCount)
+		t.Fatalf("conflict event count = %d, want 3 (raised/whale -> closed -> re-raised/whale)", conflictCount)
 	}
 }

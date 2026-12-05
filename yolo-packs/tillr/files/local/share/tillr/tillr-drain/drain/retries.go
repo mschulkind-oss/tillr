@@ -363,7 +363,7 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 				}
 			} else if triage.Reason != reasonVerifyTriage && c.Status != "awaiting" && c.Status != "raised" && c.DesignRunID == "" && c.TriageVersion == "" {
 				releaseBlocked = true
-				if c.Status == "owner" {
+				if c.Status == "owner" || c.Status == "whale" {
 					c.Status, c.WaitingOn, c.Mover = "closed", "worker", ""
 					if err := item.RecordConflict(tx, c, at); err != nil {
 						return Retry{}, Internalf("closing bypassed conflict for %q: %v", req.ItemID, err)

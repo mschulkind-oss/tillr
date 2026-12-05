@@ -439,6 +439,7 @@ func (l *Loop) recordOwnerQuestionEmptyCut(ctx context.Context, d Decision, requ
 	c.AnswerDetail = ""
 	c.Status = "question"
 	c.WaitingOn = "owner"
+	c.Mover = ""
 	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {
 		return err

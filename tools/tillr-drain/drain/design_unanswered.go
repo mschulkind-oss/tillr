@@ -161,10 +161,10 @@ func (l *Loop) settleUnansweredDesignRuns(ctx context.Context) error {
 				if f.Head != "" {
 					c.Text += "\n\nDesign run " + f.RunID + "'s commit " + shortSHA(f.Head) + " is pinned at refs/tillr/runs/" + f.RunID + "."
 				}
-				l.routeDesignRepeat(&c, &mark, f.RepeatOf)
+				l.routeDesignRepeat(ctx, &c, &mark, f.RepeatOf)
 			} else {
 				c.Text += "\n\n" + designReraiseText(f)
-				c.Status, c.WaitingOn, c.DesignRunID = "raised", "design", ""
+				c.Status, c.WaitingOn, c.DesignRunID, c.Mover = "raised", "design", "", ""
 				if f.Infrastructure || (c.TriageVersion == "" && !f.Uncounted && (f.Interrupted || f.Outcome == "refused at "+RefusalGate)) {
 					// Keep the originating run until the next claim. Its immutable
 					// staging files identify the session even after lane reuse.

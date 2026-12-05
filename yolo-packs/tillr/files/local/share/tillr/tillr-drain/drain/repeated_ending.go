@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
@@ -243,44 +244,56 @@ func recordSecondFailure(tx *store.Tx, sf *secondFailure, at time.Time) error {
 	if err := tx.QueryRow(`SELECT COALESCE(body_ref,'') FROM items WHERE item_id = ?`, sf.itemID).Scan(&ref); err != nil {
 		return err
 	}
+	whaleActive, err := escalation.WhaleActiveInReader(tx.Reader())
+	if err != nil {
+		return err
+	}
 	c := item.Conflict{ConflictID: "conflict-" + sf.outcomeRun, ItemID: sf.itemID, RunID: sf.current, BodyRef: ref, Text: strings.TrimSpace(text), Status: "raised", WaitingOn: "design", BlockedCriteria: []string{"not stated in reports"}}
 	if enrich {
 		// A blocked report has already routed a conflict. Enrich that
 		// same conflict without changing its seat or losing its criteria.
 		c = existing
 		c.RunID = sf.current
+		c.Mover = ""
 		c.Text = strings.TrimSpace(text) + "\n\nBlocked finding:\n" + existing.Text
 	}
-	// Match the blocked-report route: without a source block the design seat
-	// cannot amend the item. Keep the evidence in an explicit owner hold.
 	if IsRemoteSyncItem(sf.itemID) {
-		// The queue names the human hold owner; publication names the operator.
-		c.Status, c.WaitingOn = "owner", "owner"
+		route := escalation.RouteEscalation(escalation.Input{Whale: whaleActive})
+		c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
 	} else if ref == "" {
-		c.Status, c.WaitingOn = "owner", "owner"
-		isRequest, err := isFiledRequest(tx.Reader(), sf.itemID)
-		if err != nil {
-			return err
-		}
-		if isRequest {
-			if !strings.Contains(c.Text, "tillr drain retry") {
-				cmd, err := acceptedBuildRetryCommand(tx.Reader(), sf.itemID, sf.current)
-				if err != nil {
-					return err
+		// Requests have no block by design; route to designer first (to amend or
+		// split via obstacle_amendment.go), then to whale/owner if design already ran
+		// or no design seat is configured.
+		if sf.noDesignSeat || sf.forceOwner || c.DesignRunID != "" {
+			route := escalation.RouteEscalation(escalation.Input{Whale: whaleActive})
+			c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
+			isRequest, err := isFiledRequest(tx.Reader(), sf.itemID)
+			if err != nil {
+				return err
+			}
+			if isRequest {
+				if !strings.Contains(c.Text, "tillr drain retry") {
+					cmd, err := acceptedBuildRetryCommand(tx.Reader(), sf.itemID, sf.current)
+					if err != nil {
+						return err
+					}
+					c.Text += "\n\nThis item is a filed request with no document block; clear the hold and deliver a revised instruction in the next run's brief with: " + cmd
 				}
-				c.Text += "\n\nThis item is a filed request with no document block; clear the hold and deliver a revised instruction in the next run's brief with: " + cmd
+			} else {
+				c.Text += "\n\nNo item block reference is recorded; the owner must supply one before a design amendment."
 			}
 		} else {
-			c.Text += "\n\nNo item block reference is recorded; the owner must supply one before a design amendment."
+			c.Status, c.WaitingOn, c.Mover = "raised", "design", ""
 		}
 	} else if sf.forceOwner {
-		c.Status, c.WaitingOn = "owner", "owner"
+		route := escalation.RouteEscalation(escalation.Input{Whale: whaleActive})
+		c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
 	} else if sf.noDesignSeat {
-		// A design conflict with no design seat would be a policy refusal that stops the loop
-		// for every item. The loop never stops on one item's condition: the repeat waits on
-		// the owner, who can name a design seat in the policy or answer it.
-		c.Status, c.WaitingOn = "owner", "owner"
-		c.Text += "\n\nThe backend policy names no design seat, so no seat can diagnose this repeat, and it waits on the owner, the one who can rule on it or name a design seat in the policy."
+		// A design conflict with no design seat routes to whale (if active) else owner,
+		// who can diagnose/re-bind policy or name a design seat.
+		route := escalation.RouteEscalation(escalation.Input{Whale: whaleActive})
+		c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
+		c.Text += "\n\nThe backend policy names no design seat, so no seat can diagnose this repeat, and it routes to " + route.WaitingOn + "."
 	}
 	hasLanded, err := obstacles.HasLanded(tx.Reader(), sf.itemID)
 	if err != nil {

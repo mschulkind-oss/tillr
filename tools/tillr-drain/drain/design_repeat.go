@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
@@ -26,14 +27,18 @@ func (l *Loop) designBlockRevision(ctx context.Context, c item.Conflict) string 
 	return evidenceDigest(item.DefinitionBodyContent(c.BodyRef, c.ItemID, []byte(raw)), "")
 }
 
-// routeDesignRepeat moves a conflict to the owner on an identical repeat: the conflict
-// names the latest design run, so `tillr drain retry --run` accepts it, and the mark
-// records the repeat in place of a re-raise.
-func (l *Loop) routeDesignRepeat(c *item.Conflict, mark *designUnanswered, earlier string) {
+// routeDesignRepeat moves a conflict to whale (if active) else owner on an identical
+// repeat: the conflict names the latest design run, so `tillr drain retry --run` accepts
+// it, and the mark records the repeat in place of a re-raise.
+func (l *Loop) routeDesignRepeat(ctx context.Context, c *item.Conflict, mark *designUnanswered, earlier string) {
 	c.Text += "\n\n" + designRepeatQuestion(*c, *mark, earlier)
-	c.Status, c.WaitingOn, c.DesignRunID = "owner", "owner", mark.RunID
+	if err := l.routeEscalation(ctx, c, false); err != nil {
+		route := escalation.RouteEscalation(escalation.Input{})
+		c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
+	}
+	c.DesignRunID = mark.RunID
 	mark.Reraised, mark.Repeat, mark.RepeatOf = false, true, earlier
-	l.reportf("loop: %s conflict %s goes to the owner: design run %s ended exactly as design run %s did\n", c.ItemID, c.ConflictID, mark.RunID, earlier)
+	l.reportf("loop: %s conflict %s goes to %s: design run %s ended exactly as design run %s did\n", c.ItemID, c.ConflictID, c.WaitingOn, mark.RunID, earlier)
 }
 
 // readItemDesignMarks reads an item's design records in a read transaction, outside the
@@ -91,7 +96,7 @@ func (l *Loop) settleDesignStatement(ctx context.Context, c item.Conflict, runID
 		return err
 	}
 	if earlier, repeat := designRepeatOf(marks, mark); repeat {
-		l.routeDesignRepeat(&c, &mark, earlier)
+		l.routeDesignRepeat(ctx, &c, &mark, earlier)
 	} else {
 		raise(&c)
 	}

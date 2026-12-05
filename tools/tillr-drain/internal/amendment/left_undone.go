@@ -415,7 +415,7 @@ func MarkLeftUndoneOwner(ctx context.Context, tx *store.Tx, itemID, designRunID 
 		ItemID:          itemID,
 		RunID:           designRunID,
 		Text:            text,
-		Status:          "raised",
+		Status:          "owner",
 		WaitingOn:       "owner",
 		BlockedCriteria: []string{},
 	}, at)

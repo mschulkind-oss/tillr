@@ -39,7 +39,7 @@ func TestTriageUnmarkedCandidateNeverReachesGate(t *testing.T) {
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		cs, err := item.ReadConflicts(tx.Reader())
-		if c := cs["item-request"]; c.WaitingOn != "owner" || !strings.Contains(c.Text, "prose-unmarked") {
+		if c := cs["item-request"]; c.Status != "raised" || c.WaitingOn != "design" || !strings.Contains(c.Text, "prose-unmarked") {
 			t.Errorf("rule missing: %+v", c)
 		}
 		return err

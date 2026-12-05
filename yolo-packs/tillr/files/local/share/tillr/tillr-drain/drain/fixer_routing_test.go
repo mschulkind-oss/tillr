@@ -116,7 +116,7 @@ func TestFixerBlockedReportReachesTheOwnerOnlyByName(t *testing.T) {
 	}{
 		{"no actor", "Cannot see why the suite fails.\nRESULT: blocked", "answered", "build", StateInQueue},
 		{"build", "Retrying is the next step.\nNEXT-ACTOR: build\nRESULT: blocked", "answered", "build", StateInQueue},
-		{"owner", "Fix needs `tests/outside_test.go`, outside the fence.\nNEXT-ACTOR: owner\nRESULT: blocked", "owner", "owner", StateBlocked},
+		{"owner", "Fix needs `tests/outside_test.go`, outside the fence.\nNEXT-ACTOR: owner\nRESULT: blocked", "raised", "design", StateBlocked},
 		{"retired fence obstacle", "OBSTACLE: fence\nPATHS: tests/outside_test.go\nEVIDENCE: the failing test lives there\nRESULT: blocked", "answered", "build", StateInQueue},
 		{"owner obstacle", "OBSTACLE: owner\nQUESTION: may the fixer skip the flaky check?\nRESULT: blocked", "owner", "owner", StateBlocked},
 		{"incomplete obstacle", "OBSTACLE: fence\nRESULT: blocked", "answered", "build", StateInQueue},
@@ -140,7 +140,7 @@ func TestFixerBlockedReportReachesTheOwnerOnlyByName(t *testing.T) {
 				if c.Status != tc.status || c.WaitingOn != tc.waiting || state != tc.state {
 					t.Fatalf("report routed to %s/%s (item %s), want %s/%s (%s): %+v", c.Status, c.WaitingOn, state, tc.status, tc.waiting, tc.state, c)
 				}
-				if tc.waiting != "owner" && !strings.Contains(c.Text, "OBSTACLE: <kind>") {
+				if tc.waiting == "build" && !strings.Contains(c.Text, "OBSTACLE: <kind>") {
 					t.Fatalf("returned report does not state the obstacle contract: %q", c.Text)
 				}
 				return nil
@@ -384,8 +384,8 @@ func TestGeneratedRepairBlockedTheSameWayTwiceGoesToTheOwner(t *testing.T) {
 		t.Fatalf("first blocked report: %+v", c)
 	}
 	c := block("fixer-a2", "**Blocker:** the named tip is red, but its repair is already in my base; I stopped.")
-	if c.WaitingOn != "owner" || !strings.Contains(c.Text, "exactly as run fixer-a1 did") {
-		t.Fatalf("an identical repeat went back to its worker: %+v", c)
+	if c.WaitingOn != "design" || c.Status != "raised" || !strings.Contains(c.Text, "exactly as run fixer-a1 did") {
+		t.Fatalf("an identical repeat did not route to design: %+v", c)
 	}
 	if !strings.Contains(report.String(), fixer+" ended blocked as run fixer-a1 did") {
 		t.Fatalf("log: %s", report.String())
@@ -402,6 +402,7 @@ func TestGeneratedRepairBlockedTheSameWayTwiceGoesToTheOwner(t *testing.T) {
 // tooling obstacle and `tillr drain why` said "no document exists; name or triage one".
 func TestAGeneratedItemsOwnerHoldShowsTheLoopsQuestion(t *testing.T) {
 	f, l, fixer, _ := fixerRoutingFixture(t)
+	l.cfg.Policy.Seats = map[string]string{"build": l.cfg.Policy.Seats["build"]}
 	report := "OBSTACLE: tooling\nCOMMAND: `go test ./drain -run '^TestSlow$'`\nEVIDENCE: the test timed out\nPATHS: tools/x_test.go\nRESULT: blocked"
 	if err := l.reportedBlock(context.Background(), Decision{ItemID: fixer, RunRequest: &run.Request{RunID: "fixer-run"}}, report); err != nil {
 		t.Fatal(err)
