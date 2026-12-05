@@ -50,6 +50,8 @@ symbol heavy ReadReleaseModeFromReader
 symbol heavy ReadStatus
 symbol heavy ReleaseModeState
 symbol heavy UnprovedLine
+symbol hostedci Read
+symbol hostedci Target
 symbol holdrules For
 symbol holdrules Rules
 symbol lanestate HeldByLane

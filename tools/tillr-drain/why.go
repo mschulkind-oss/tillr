@@ -221,6 +221,9 @@ func whyFace(args []string) int {
 					if answer.TrunkLine != "" {
 						fmt.Println(answer.TrunkLine)
 					}
+					for _, ci := range answer.HostedCI {
+						fmt.Println(ci.Line())
+					}
 					if answer.LoopRestartLine != "" {
 						fmt.Println(answer.LoopRestartLine)
 					}
@@ -303,6 +306,11 @@ func whyFace(args []string) int {
 		}
 		if err == nil && answer.TrunkLine != "" {
 			_, err = fmt.Fprintln(os.Stdout, answer.TrunkLine)
+		}
+		for _, ci := range answer.HostedCI {
+			if err == nil {
+				_, err = fmt.Fprintln(os.Stdout, ci.Line())
+			}
 		}
 		if err == nil && answer.LoopRestartLine != "" {
 			_, err = fmt.Fprintln(os.Stdout, answer.LoopRestartLine)

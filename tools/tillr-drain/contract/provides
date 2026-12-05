@@ -28,6 +28,7 @@ package drain drain/symbols.txt
 package faults readers/faults.txt
 package heavy readers/heavy.txt
 package holdrules readers/holdrules.txt
+package hostedci readers/hostedci.txt
 package lanestate readers/lanestate.txt
 package obstacles readers/obstacles.txt
 package ownercriteria readers/ownercriteria.txt

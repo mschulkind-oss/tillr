@@ -7,6 +7,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/hostedci"
 	"github.com/mschulkind-oss/tillr-item/rollup"
 
 	"github.com/mschulkind-oss/tillr/record"
@@ -102,7 +103,11 @@ type statusPayload struct {
 	Completes       string         `json:"completes,omitempty"`
 	FinishedByState map[string]int `json:"finished_by_state,omitempty"`
 	// Only a board report from a store carries publication state.
-	Push        *pushSummary            `json:"push,omitempty"`
+	Push *pushSummary `json:"push,omitempty"`
+	// HostedCI is each hosted CI target's latest completed run, in-flight commit count and
+	// active probe error (read-only); absent when no [ci] target is configured and no CI
+	// event exists.
+	HostedCI    []hostedci.Target       `json:"hosted_ci,omitempty"`
 	Profile     *profileSummary         `json:"profile,omitempty"`
 	ReleaseMode *heavy.ReleaseModeState `json:"release_mode,omitempty"`
 	// HandActions counts the operator hand actions recorded in the UTC day of

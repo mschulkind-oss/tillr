@@ -57,6 +57,9 @@ The faces, each of which prints its own flags with `--help`:
 - `push`, `ci-status`, `live-run`, `accept-rewrite`, `rewrite-history`, `acknowledge-patch-move` and `sweep-refs` act on the trunk's
   publication, its hosted CI status, owed post-landing live checks, its history and tillr's refs. `probe-backend` records a smoke check of a
   backend.
+- `why` also prints one `hosted ci <target>:` line per target when a `[[ci.target]]` is configured or a CI event exists: the latest
+  completed run's conclusion, commit, workflow, URL and failure signature, the commits published since that run, and an active probe
+  error. The Observatory shows the same in its snapshot's `hosted_ci`. Both read through `hostedci` and write nothing.
 - `boundary snapshot` and `boundary check` record the write boundary before and after a run
   and compare the pair.
 

@@ -27,6 +27,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/hostedci"
 
 	"github.com/mschulkind-oss/tillr-drain/preserved"
 	"github.com/mschulkind-oss/tillr-drain/restart"
@@ -1096,6 +1097,10 @@ func (s *server) snapshotPayload(r *store.Reader, req *http.Request) (any, *apiF
 		}
 		pushVal = pushed.(*pushSummary)
 	}
+	hostedCI, err := hostedci.Read(context.WithoutCancel(req.Context()), r, s.root)
+	if err != nil {
+		return nil, unreadable(err)
+	}
 	cleanDrain, err := marshalClean(drain)
 	if err != nil {
 		return nil, failure(codeStoreUnreadable, "encoding snapshot drain summary: %v", err)
@@ -1145,6 +1150,13 @@ func (s *server) snapshotPayload(r *store.Reader, req *http.Request) (any, *apiF
 			return nil, failure(codeStoreUnreadable, "encoding snapshot push: %v", err)
 		}
 		wire["push"] = cleanPush
+	}
+	if len(hostedCI) > 0 {
+		cleanHosted, err := marshalClean(hostedCI)
+		if err != nil {
+			return nil, failure(codeStoreUnreadable, "encoding snapshot hosted_ci: %v", err)
+		}
+		wire["hosted_ci"] = cleanHosted
 	}
 	return precleaned{wire}, nil
 }

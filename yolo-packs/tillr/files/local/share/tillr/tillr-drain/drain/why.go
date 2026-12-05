@@ -1,6 +1,7 @@
 package drain
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -219,6 +220,10 @@ type WhyAnswer struct {
 	NoOrderedWork     *NoOrderedWorkStatus        `json:"no_ordered_work,omitempty"`
 	DependencyNotices []item.DocumentChangeNotice `json:"dependency_notices,omitempty"`
 	ReleaseMode       *heavy.ReleaseModeState     `json:"release_mode,omitempty"`
+	// HostedCI is each hosted CI target's latest completed run, in-flight commit count
+	// and active probe error, read-only; absent when no [ci] target is configured and no
+	// CI event exists.
+	HostedCI []HostedCITarget `json:"hosted_ci,omitempty"`
 }
 
 // Why runs Plan once, in the caller's pinned read transaction. Capacity is consumed
@@ -1717,6 +1722,11 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 		answer.Summary.HandActions[strconv.Itoa(int(kind))] = n
 	}
 	answer.NoOrderedWork = evaluateNoOrderedWork(answer.Summary, answer.Rows)
+	hosted, err := ReadHostedCIStatus(context.Background(), r, tick.Root)
+	if err != nil {
+		return answer, readFailure(err)
+	}
+	answer.HostedCI = hosted
 	return answer, nil
 }
 

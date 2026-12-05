@@ -118,6 +118,9 @@ func statusText(p statusPayload) string {
 	if line := p.Push.text(); line != "" {
 		fmt.Fprintln(&b, line)
 	}
+	for _, ci := range p.HostedCI {
+		fmt.Fprintln(&b, ci.Line())
+	}
 	if p.Profile != nil {
 		var parts []string
 		if p.Profile.Profile != "" {

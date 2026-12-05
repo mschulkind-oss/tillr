@@ -17,6 +17,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-drain/hostedci"
 	"github.com/mschulkind-oss/tillr/handaction"
 	"io"
 	"os"
@@ -232,6 +233,9 @@ func statusFaceFormat(args []string, asText *bool) (record.Envelope, int) {
 			}
 			if err == nil && subject == nil && lands {
 				payload.Push = readPushSummary(context.Background(), r, *root)
+			}
+			if err == nil && subject == nil {
+				payload.HostedCI, err = hostedci.Read(context.Background(), r, *root)
 			}
 			return err
 		})

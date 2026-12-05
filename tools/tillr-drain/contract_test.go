@@ -155,8 +155,8 @@ func TestContractHoldRulesRecord(t *testing.T) {
 // rename or removal fails here before the view's build does (RI-07).
 func TestContractReaderSymbols(t *testing.T) {
 	files, err := filepath.Glob(filepath.Join("contract", "readers", "*.txt"))
-	if err != nil || len(files) != 16 {
-		t.Fatalf("want sixteen reader lists, got %d (%v)", len(files), err)
+	if err != nil || len(files) != 17 {
+		t.Fatalf("want seventeen reader lists, got %d (%v)", len(files), err)
 	}
 	for _, file := range files {
 		pkg := strings.TrimSuffix(filepath.Base(file), ".txt")

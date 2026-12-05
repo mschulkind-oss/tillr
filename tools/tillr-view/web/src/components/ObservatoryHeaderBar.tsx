@@ -25,7 +25,7 @@ import { durationText } from "../models/now";
 import { formatSnapshotLaneSummary } from "../models/lanes";
 import { FALLBACK_POLL_MS } from "../models/queries";
 import type { BoardCounts, BoardFilter, BoardView } from "../models/board";
-import type { ApiEnvelope, LaneView, ProfileSummary, PushSummary, RunningWorkSummary, SnapshotData } from "../models/types";
+import type { ApiEnvelope, HostedCiTarget, LaneView, ProfileSummary, PushSummary, RunningWorkSummary, SnapshotData } from "../models/types";
 import { BackendAlarms } from "./BackendAlarms";
 
 export interface ObservatoryHeaderBarProps {
@@ -132,6 +132,26 @@ export function PushPill({ push }: { push?: PushSummary }) {
   return <span className={hold ? "push-pill push-pill--held" : "push-pill"} title={title}>
     {counts} unpublished{hold ? ` · ${hold}` : ""}
   </span>;
+}
+
+/** Read-only hosted CI status per target; absent when no target is configured and no CI event exists. */
+export function HostedCiPill({ targets }: { targets?: HostedCiTarget[] }) {
+  if (!targets || targets.length === 0) return null;
+  return <>{targets.map((t) => {
+    const failed = !!t.probe_error || (!!t.conclusion && t.conclusion !== "success");
+    const label = t.probe_error
+      ? `ci ${t.target}: probe error`
+      : `ci ${t.target}: ${t.conclusion ?? "no run yet"}`;
+    const title = [
+      t.workflow ? `workflow: ${t.workflow}` : "",
+      t.commit_sha ? `commit: ${t.commit_sha}` : "",
+      t.failure_signature ? `failure signature: ${t.failure_signature}` : "",
+      t.url ? `run: ${t.url}` : "",
+      t.in_flight_commits != null ? `${t.in_flight_commits} commit(s) in flight` : "",
+      t.probe_error ? `probe error: ${t.probe_error.reason} (exit ${t.probe_error.exit_code})${t.probe_error.since ? ` since ${t.probe_error.since}` : ""}` : "",
+    ].filter(Boolean).join("\n");
+    return <span key={t.target} className={failed ? "push-pill push-pill--held" : "push-pill"} title={title}>{label}</span>;
+  })}</>;
 }
 
 function formatUntilUTC(iso: string | null | undefined): string {
@@ -864,6 +884,7 @@ export function ObservatoryHeaderBar({
           <ProfilePill profile={drain.profile} />
           <RunningWorkPill runningWork={snapshot.data.running_work} lanes={snapshot.data.lanes} configured={drain.session?.lanes} />
           {!nonLanding ? <PushPill push={snapshot.data.push} /> : null}
+          <HostedCiPill targets={snapshot.data.hosted_ci} />
           <PauseControl
             paused={paused}
             onPause={onPause}

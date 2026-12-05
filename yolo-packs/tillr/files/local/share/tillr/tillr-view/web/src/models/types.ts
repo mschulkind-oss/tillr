@@ -716,6 +716,21 @@ export interface PushSummary {
   since?: string;
 }
 
+/** One hosted CI target's read-only status; a null in_flight_commits means the ref was unreadable. */
+export interface HostedCiTarget {
+  target: string;
+  configured: boolean;
+  published_ref?: string;
+  conclusion?: string;
+  commit_sha?: string;
+  workflow?: string;
+  url?: string;
+  failure_signature?: string;
+  observed_at?: string;
+  in_flight_commits: number | null;
+  probe_error?: { reason: string; exit_code: number; since?: string };
+}
+
 export interface RunningWorkWorktrees {
   on_disk: number;
   in_use: number;
@@ -826,6 +841,7 @@ export interface SnapshotData {
   completes?: string;
   finished_by_state?: Record<string, number>;
   push?: PushSummary;
+  hosted_ci?: HostedCiTarget[];
   alarms?: BackendAlarm[];
   owed_proofs?: QueueOwedProofSummary[];
   sources: SourceStates;
