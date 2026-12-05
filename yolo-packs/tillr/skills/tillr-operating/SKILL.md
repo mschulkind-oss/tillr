@@ -384,7 +384,10 @@ its hold reason, mover, and landed-item costs. `tillr drain plan` reads a pass i
 and writes the resulting `drain.decision` records without mutating the store (answering `0`
 even when zero items are dispatchable; `tillr drain once` records and dispatches one pass).
 `tillr drain policy` and `tillr drain workflow` validate and print the effective backend
-policy and workflow definitions.
+policy and workflow definitions. `tillr drain method` (`list`, `record`, `promote`, and
+`retire`) inspects, records, promotes to `[working_methods] file`, and retires recorded
+working methods; `tillr view status` and Observatory surface `unshared_working_methods`
+alongside `candidate` and `suspect` counts.
 
 ## 2. Stage — sync documents or file store-declared work
 `tillr item sync` and `tillr item request`

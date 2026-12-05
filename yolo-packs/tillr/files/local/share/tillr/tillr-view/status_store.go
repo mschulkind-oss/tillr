@@ -39,11 +39,12 @@ type storeDomain struct {
 	// snapshot's are one arithmetic (design §5.6).
 	history *dispatchHistory
 	// calls is every landing call the store records, derived from its call.* events.
-	calls        []landingCallView
-	partition    shadowpartition.Partition
-	notices      []rollup.DependencyNotice
-	noticesByDoc map[string][]rollup.DependencyNotice
-	cpu          *cpuSummary
+	calls          []landingCallView
+	partition      shadowpartition.Partition
+	notices        []rollup.DependencyNotice
+	noticesByDoc   map[string][]rollup.DependencyNotice
+	cpu            *cpuSummary
+	workingMethods *workingMethodCounts
 }
 
 // readStoreDomain reads every row status assembles from. A table a store does not carry
@@ -51,6 +52,35 @@ type storeDomain struct {
 // never linked a utility's package still has a schema version to report.
 func readStoreDomain(r *store.Reader) (*storeDomain, error) {
 	return readStoreDomainIn(r, "")
+}
+
+func readWorkingMethodCounts(r *store.Reader) (*workingMethodCounts, error) {
+	rows, err := r.Query(`SELECT origin, state, COUNT(*) FROM working_methods WHERE state <> 'retired' GROUP BY origin, state`)
+	if err != nil {
+		if isMissingTable(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer rows.Close()
+	c := &workingMethodCounts{}
+	for rows.Next() {
+		var origin, state string
+		var n int
+		if err := rows.Scan(&origin, &state, &n); err != nil {
+			return nil, err
+		}
+		if origin == "run-staged" {
+			c.Unshared += n
+		}
+		switch state {
+		case "candidate":
+			c.Candidate += n
+		case "suspect":
+			c.Suspect += n
+		}
+	}
+	return c, rows.Err()
 }
 
 func readStoreDomainIn(r *store.Reader, loopDir string) (*storeDomain, error) {
@@ -62,6 +92,9 @@ func readStoreDomainIn(r *store.Reader, loopDir string) (*storeDomain, error) {
 	}
 	var err error
 	if d.residue, err = readSyncResidue(r); err != nil {
+		return nil, err
+	}
+	if d.workingMethods, err = readWorkingMethodCounts(r); err != nil {
 		return nil, err
 	}
 	if p, pErr := shadowpartition.PartitionSnapshot(r); pErr == nil {

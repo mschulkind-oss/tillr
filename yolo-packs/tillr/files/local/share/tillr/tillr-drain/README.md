@@ -52,6 +52,10 @@ The faces, each of which prints its own flags with `--help`:
   routing, escalation ladders and quota settings; both take `--json`.
 - `retry`, `clear-fault`, `acquit`, `examine` and `set-aside` are the operator's acts on a
   held item. `split` files a design seat's division of a request into parts.
+- `method` manages recorded working methods (`method list`, `method record`,
+  `method promote`, and `method retire`), projecting between the tracked
+  `[working_methods] file` (`config/tillr/working-methods.md` by default) and
+  `.tillr/state.db`.
 - `stop`, `restart` and `scale` act on a running loop. `resume` continues one run in its own
   session. `config` reads the runtime settings (see below).
 - `push`, `ci-status`, `live-run`, `accept-rewrite`, `rewrite-history`, `acknowledge-patch-move` and `sweep-refs` act on the trunk's

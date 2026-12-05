@@ -35,9 +35,11 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/ciwatch"
 	"github.com/mschulkind-oss/tillr-drain/internal/liverun"
 	"github.com/mschulkind-oss/tillr-drain/internal/mechanic"
+	"github.com/mschulkind-oss/tillr-drain/internal/workingmethods"
 	"github.com/mschulkind-oss/tillr-drain/keep"
 	"github.com/mschulkind-oss/tillr-drain/patchmoves"
 	"github.com/mschulkind-oss/tillr-drain/restart"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-loop/loop"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -95,6 +97,8 @@ func dispatch(args []string) int {
 		return policyFace(rest)
 	case "profile":
 		return profileFace(rest)
+	case "method":
+		return methodFace(rest)
 	case "plan":
 		return planFace(rest)
 	case "once":
@@ -1007,7 +1011,7 @@ func failLoopStartup(root string, at time.Time, err error) int {
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "probe-backend, workflow, why, workers, policy, profile, plan, once, split, split-call, retry, clear-fault, accept-rewrite, rewrite-history, acknowledge-patch-move, push, ci-status, live-run, sweep-refs, dispose-ended, acquit, examine, set-aside, boundary, resume, scale, config, release-mode, stop, build-facts, roll-failed, restart, mechanic-logs, mechanic-suite, keep, fork-gate, loop-adapter or loop"
+const faceList = "probe-backend, workflow, why, workers, policy, profile, method, plan, once, split, split-call, retry, clear-fault, accept-rewrite, rewrite-history, acknowledge-patch-move, push, ci-status, live-run, sweep-refs, dispose-ended, acquit, examine, set-aside, boundary, resume, scale, config, release-mode, stop, build-facts, roll-failed, restart, mechanic-logs, mechanic-suite, keep, fork-gate, loop-adapter or loop"
 
 func scaleFace(args []string) int {
 	fs := newFlagSet("scale")
@@ -2195,4 +2199,160 @@ func propagateRunBinEnv(runBin string) {
 	if resolved, err := lookPath(runBin); err == nil && resolved != "" {
 		_ = os.Setenv("TILLR_RUN_BIN", resolved)
 	}
+}
+
+func methodFace(args []string) int {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
+		fmt.Println("tillr-drain method: list | record | promote | retire")
+		return record.ExitOK
+	}
+	sub, rest := args[0], args[1:]
+	switch sub {
+	case "list":
+		fs := newFlagSet("method list")
+		root := fs.String("root", "", "repository root")
+		dbPath := fs.String("store", "", "store path (default: <root>/.tillr/state.db)")
+		stateFilter := fs.String("state", "", "optional state filter (active, candidate, suspect, retired)")
+		asJSON := fs.Bool("json", false, "emit JSON")
+		if err := parseFlags(fs, rest); err != nil {
+			return fail(err)
+		}
+		storePath := resolveMethodStore(*root, *dbPath)
+		if storePath == "" {
+			return fail(drain.Usagef("method list needs --root <repository> or --store <path>"))
+		}
+		s, err := store.Open(context.Background(), storePath, false)
+		if err != nil {
+			return fail(err)
+		}
+		defer s.Close()
+		var list []workingmethods.Method
+		if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+			var rErr error
+			list, rErr = workingmethods.ListMethods(r, *stateFilter)
+			return rErr
+		}); err != nil {
+			return fail(err)
+		}
+		if *asJSON {
+			raw, _ := json.MarshalIndent(list, "", "  ")
+			fmt.Println(string(raw))
+			return record.ExitOK
+		}
+		for _, m := range list {
+			fmt.Printf("%s\t%s\t%s\t%s\n", m.MethodKey, m.Origin, m.State, m.Summary)
+		}
+		return record.ExitOK
+	case "record":
+		fs := newFlagSet("method record")
+		root := fs.String("root", "", "repository root")
+		dbPath := fs.String("store", "", "store path (default: <root>/.tillr/state.db)")
+		key := fs.String("key", "", "working method key")
+		summary := fs.String("summary", "", "one-line summary")
+		commands := fs.String("commands", "", "comma-separated command prefixes")
+		paths := fs.String("paths", "", "optional comma-separated repo-relative path prefixes")
+		symptom := fs.String("symptom", "", "optional error symptom")
+		recipe := fs.String("recipe", "", "command/environment recipe")
+		retireWhen := fs.String("retire-when", "", "condition when note becomes obsolete")
+		tracked := fs.Bool("tracked", false, "write into the configured tracked Markdown file")
+		asJSON := fs.Bool("json", false, "emit JSON")
+		if err := parseFlags(fs, rest); err != nil {
+			return fail(err)
+		}
+		storePath := resolveMethodStore(*root, *dbPath)
+		entry := item.WorkingMethodEntry{
+			MethodKey:  *key,
+			Summary:    *summary,
+			Commands:   splitCommaList(*commands),
+			Paths:      splitCommaList(*paths),
+			Symptom:    *symptom,
+			Recipe:     *recipe,
+			RetireWhen: *retireWhen,
+		}
+		m, err := workingmethods.RecordMethod(context.Background(), *root, storePath, entry, *tracked, time.Now().UTC())
+		if err != nil {
+			return fail(err)
+		}
+		if *asJSON {
+			raw, _ := json.MarshalIndent(m, "", "  ")
+			fmt.Println(string(raw))
+			return record.ExitOK
+		}
+		fmt.Printf("recorded %s (%s, %s)\n", m.MethodKey, m.Origin, m.State)
+		return record.ExitOK
+	case "promote":
+		fs := newFlagSet("method promote")
+		root := fs.String("root", "", "repository root")
+		dbPath := fs.String("store", "", "store path (default: <root>/.tillr/state.db)")
+		asJSON := fs.Bool("json", false, "emit JSON")
+		if err := parseFlags(fs, rest); err != nil {
+			return fail(err)
+		}
+		if fs.NArg() != 1 {
+			return fail(drain.Usagef("method promote requires <method_key>"))
+		}
+		storePath := resolveMethodStore(*root, *dbPath)
+		file, err := workingmethods.PromoteMethod(context.Background(), *root, storePath, fs.Arg(0), time.Now().UTC())
+		if err != nil {
+			return fail(err)
+		}
+		if *asJSON {
+			raw, _ := json.MarshalIndent(map[string]string{"method_key": fs.Arg(0), "file": file}, "", "  ")
+			fmt.Println(string(raw))
+			return record.ExitOK
+		}
+		fmt.Printf("promoted %s to %s\n", fs.Arg(0), file)
+		return record.ExitOK
+	case "retire":
+		fs := newFlagSet("method retire")
+		root := fs.String("root", "", "repository root")
+		dbPath := fs.String("store", "", "store path (default: <root>/.tillr/state.db)")
+		by := fs.String("by", "", "actor retiring the method")
+		reason := fs.String("reason", "", "retirement reason")
+		writeTracked := fs.Bool("write-tracked", false, "remove the section from the tracked Markdown file")
+		asJSON := fs.Bool("json", false, "emit JSON")
+		if err := parseFlags(fs, rest); err != nil {
+			return fail(err)
+		}
+		if fs.NArg() != 1 {
+			return fail(drain.Usagef("method retire requires <method_key>"))
+		}
+		storePath := resolveMethodStore(*root, *dbPath)
+		if err := workingmethods.RetireMethod(context.Background(), *root, storePath, fs.Arg(0), *by, *reason, *writeTracked, time.Now().UTC()); err != nil {
+			return fail(err)
+		}
+		if *asJSON {
+			raw, _ := json.MarshalIndent(map[string]any{"method_key": fs.Arg(0), "retired": true, "write_tracked": *writeTracked}, "", "  ")
+			fmt.Println(string(raw))
+			return record.ExitOK
+		}
+		fmt.Printf("retired %s\n", fs.Arg(0))
+		return record.ExitOK
+	default:
+		return fail(drain.Usagef("unknown method subcommand %q: expected list, record, promote, or retire", sub))
+	}
+}
+
+func resolveMethodStore(root, explicit string) string {
+	if explicit != "" {
+		return explicit
+	}
+	if root != "" {
+		return filepath.Join(root, ".tillr", "state.db")
+	}
+	return ""
+}
+
+func splitCommaList(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	var out []string
+	for _, p := range parts {
+		if t := strings.TrimSpace(p); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
 }

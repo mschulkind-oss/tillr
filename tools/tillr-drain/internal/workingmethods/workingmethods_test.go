@@ -1,0 +1,195 @@
+package workingmethods
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/settings"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+func openTestStore(t *testing.T) string {
+	t.Helper()
+	dbPath := filepath.Join(t.TempDir(), "state.db")
+	s, err := store.Open(context.Background(), dbPath, true)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	s.Close()
+	return dbPath
+}
+
+func TestWorkingMethodsTrackedSyncAndRetirement(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+
+	t.Run("validate_entry_rejections", func(t *testing.T) {
+		bad := []item.WorkingMethodEntry{
+			{MethodKey: "BadKey", Summary: "s", Commands: []string{"cmd"}, Recipe: "r", RetireWhen: "w"},
+			{MethodKey: "ok/key", Summary: strings.Repeat("s", 121), Commands: []string{"cmd"}, Recipe: "r", RetireWhen: "w"},
+			{MethodKey: "ok/key", Summary: "s", Commands: []string{"cmd"}, Recipe: strings.Repeat("r", 601), RetireWhen: "w"},
+			{MethodKey: "ok/key", Summary: "s", Commands: []string{"cmd"}, Recipe: strings.Repeat("x\n", 8) + "x", RetireWhen: "w"},
+			{MethodKey: "ok/key", Summary: "for item-abc-1", Commands: []string{"cmd"}, Recipe: "r", RetireWhen: "w"},
+			{MethodKey: "ok/key", Summary: "s", Commands: []string{"cmd"}, Recipe: "cat $YOLO_DURABLE_DIR/x", RetireWhen: "w"},
+		}
+		for i, e := range bad {
+			if err := item.ValidateEntry(e); err == nil {
+				t.Fatalf("case %d: expected ValidateEntry error, got nil", i)
+			}
+		}
+	})
+
+	t.Run("over_budget_summarizes_and_records_event", func(t *testing.T) {
+		dbPath := openTestStore(t)
+		cfg := settings.WorkingMethods{WorkerActivation: item.WorkingMethodStateActive, BriefScope: settings.BriefScopeAll}
+		var entries []item.WorkingMethodEntry
+		for i := 0; i < 6; i++ {
+			entries = append(entries, item.WorkingMethodEntry{
+				MethodKey:  fmt.Sprintf("tool/m-%02d", i),
+				Summary:    fmt.Sprintf("Summary for method %02d", i),
+				Commands:   []string{"tool"},
+				Recipe:     fmt.Sprintf("tool --mode=%02d ", i) + strings.Repeat("--flag=value ", 20),
+				RetireWhen: "never",
+			})
+		}
+		for i := 0; i < 2; i++ {
+			chunk := entries[i*3 : (i+1)*3]
+			if err := SettleLandedReports(ctx, dbPath, "item-seed", fmt.Sprintf("run-seed-%d", i), "sha1", chunk, "", "", cfg, now); err != nil {
+				t.Fatalf("SettleLandedReports: %v", err)
+			}
+		}
+		rendered, res, err := StageMethodText(ctx, dbPath, StageContext{ItemID: "item-next", RunID: "run-next"}, settings.BriefScopeAll)
+		if err != nil {
+			t.Fatalf("StageMethodText: %v", err)
+		}
+		if !res.OverBudget || len(res.OverflowKeys) == 0 {
+			t.Fatalf("expected OverBudget=true with overflow keys, got %+v", res)
+		}
+		if len(strings.TrimPrefix(rendered, "\n\n")) > MaxBriefMethodsBytes {
+			t.Fatalf("rendered bytes = %d > %d", len(rendered), MaxBriefMethodsBytes)
+		}
+		if err := RecordBriefDeliveries(ctx, dbPath, "run-next", "item-next", res, now); err != nil {
+			t.Fatalf("RecordBriefDeliveries: %v", err)
+		}
+		s, _ := store.Open(ctx, dbPath, false)
+		defer s.Close()
+		var overEvents int
+		_ = s.ReadTx(ctx, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT count(*) FROM events WHERE kind = ?`, WorkingMethodsOverBudgetKind).Scan(&overEvents)
+		})
+		if overEvents != 1 {
+			t.Fatalf("over-budget events = %d, want 1", overEvents)
+		}
+	})
+
+	t.Run("tracked_deletion_sync_retirement", func(t *testing.T) {
+		root := t.TempDir()
+		dbPath := openTestStore(t)
+		file := filepath.Join(root, settings.DefaultWorkingMethodsFile)
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		entry := item.WorkingMethodEntry{
+			MethodKey:  "pip/offline-wheelhouse",
+			Summary:    "Install from local wheelhouse",
+			Commands:   []string{"pip install"},
+			Recipe:     "pip install --no-index --find-links /opt/wheelhouse -r requirements.txt",
+			RetireWhen: "justfile wraps pip",
+		}
+		if err := os.WriteFile(file, []byte(item.RenderWorkingMethods([]item.WorkingMethodEntry{entry})), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		s, err := store.Open(ctx, dbPath, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := item.Sync(ctx, tx.Reader(), tx, item.SyncInput{Root: root, At: now})
+			return err
+		}); err != nil {
+			t.Fatalf("Sync 1: %v", err)
+		}
+		// Delete section from tracked file and re-sync.
+		if err := os.WriteFile(file, []byte("# Working methods\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := item.Sync(ctx, tx.Reader(), tx, item.SyncInput{Root: root, At: now.Add(time.Minute)})
+			return err
+		}); err != nil {
+			t.Fatalf("Sync 2: %v", err)
+		}
+		var state, reason string
+		_ = s.ReadTx(ctx, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT state, retired_reason FROM working_methods WHERE method_key = ?`, entry.MethodKey).Scan(&state, &reason)
+		})
+		if state != item.WorkingMethodStateRetired || reason != item.WorkingMethodRemovedReason {
+			t.Fatalf("state/reason = %q/%q, want retired/%q", state, reason, item.WorkingMethodRemovedReason)
+		}
+	})
+
+	t.Run("defect_landing_and_explicit_retirement", func(t *testing.T) {
+		root := t.TempDir()
+		dbPath := openTestStore(t)
+		cfg := settings.WorkingMethods{WorkerActivation: item.WorkingMethodStateActive}
+		e1 := item.WorkingMethodEntry{
+			MethodKey:  "pip/offline",
+			Summary:    "Offline pip",
+			Commands:   []string{"pip install"},
+			Paths:      []string{"python/"},
+			Recipe:     "pip install --no-index -r requirements.txt",
+			RetireWhen: "fixed",
+		}
+		e2 := item.WorkingMethodEntry{
+			MethodKey:  "go/vendor",
+			Summary:    "Vendor build",
+			Commands:   []string{"go build"},
+			Recipe:     "go build -mod=vendor ./...",
+			RetireWhen: "never",
+		}
+		if err := SettleLandedReports(ctx, dbPath, "item-a", "run-a", "sha1", []item.WorkingMethodEntry{e1, e2}, "", "", cfg, now); err != nil {
+			t.Fatal(err)
+		}
+		s, err := store.Open(ctx, dbPath, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Exec(`INSERT INTO items (item_id, title, body_ref, state, allowed_paths, updated_at) VALUES ('defect-abc123', 'make ` + "`" + `pip install -r requirements.txt` + "`" + ` work', '', 'closed', '["python/"]', 1)`)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		s.Close()
+
+		retired, err := RetireRunStagedForDefect(ctx, dbPath, "defect-abc123", now)
+		if err != nil {
+			t.Fatalf("RetireRunStagedForDefect: %v", err)
+		}
+		if len(retired) != 1 || retired[0] != "pip/offline" {
+			t.Fatalf("retired = %v, want [pip/offline]", retired)
+		}
+
+		// Explicit retire on go/vendor.
+		if err := RetireMethod(ctx, root, dbPath, "go/vendor", "operator", "no longer needed", false, now); err != nil {
+			t.Fatalf("RetireMethod: %v", err)
+		}
+		s2, _ := store.Open(ctx, dbPath, false)
+		defer s2.Close()
+		var activeCount, retiredEvents int
+		_ = s2.ReadTx(ctx, func(r *store.Reader) error {
+			_ = r.QueryRow(`SELECT count(*) FROM working_methods WHERE state <> ?`, item.WorkingMethodStateRetired).Scan(&activeCount)
+			return r.QueryRow(`SELECT count(*) FROM events WHERE kind = ?`, WorkingMethodRetiredKind).Scan(&retiredEvents)
+		})
+		if activeCount != 0 || retiredEvents != 2 {
+			t.Fatalf("activeCount=%d retiredEvents=%d, want 0 and 2", activeCount, retiredEvents)
+		}
+	})
+}

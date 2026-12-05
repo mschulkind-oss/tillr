@@ -947,7 +947,10 @@ type boardCounts struct {
 	// PendingOutsideWorkCount is the count of item_followups rows with disposition in ('pending-triage', 'held-at-limit').
 	PendingOutsideWorkCount int `json:"pending_outside_work_count,omitempty"`
 	// HeldOutsideWorkCount is kept as a compatibility alias for PendingOutsideWorkCount.
-	HeldOutsideWorkCount int `json:"held_outside_work_count,omitempty"`
+	HeldOutsideWorkCount    int `json:"held_outside_work_count,omitempty"`
+	UnsharedWorkingMethods  int `json:"unshared_working_methods,omitempty"`
+	CandidateWorkingMethods int `json:"candidate_working_methods,omitempty"`
+	SuspectWorkingMethods   int `json:"suspect_working_methods,omitempty"`
 }
 
 // terminalItemStates are the states an item waits no longer on: an edge naming one of
@@ -1331,6 +1334,13 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 	}
 	counts.PendingOutsideWorkCount = heldOW
 	counts.HeldOutsideWorkCount = heldOW
+	if wmCounts, err := readWorkingMethodCounts(r); err != nil {
+		return nil, unreadable(err)
+	} else if wmCounts != nil {
+		counts.UnsharedWorkingMethods = wmCounts.Unshared
+		counts.CandidateWorkingMethods = wmCounts.Candidate
+		counts.SuspectWorkingMethods = wmCounts.Suspect
+	}
 	places := itemPlaces(items)
 	states := itemStates(items)
 	unblocksCounts := unblocksCountsForItems(declared.Parsed, items, edgesByItem)

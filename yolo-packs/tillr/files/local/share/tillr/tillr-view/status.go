@@ -40,12 +40,15 @@ type statusPayload struct {
 	Found         *bool               `json:"found,omitempty"`
 	// Sync residue is the last whole writing sync's persisted observation, never a
 	// fresh document scan. Null counts mean no observation, not zero residue.
-	UnsharedOpen       *int     `json:"unshared_open"`
-	UnsharedOpenIDs    []string `json:"unshared_open_ids"`
-	UnsharedOpenOldest string   `json:"unshared_open_oldest,omitempty"`
-	StaleDocBlocks     *int     `json:"stale_doc_blocks"`
-	StaleDocBlockIDs   []string `json:"stale_doc_block_ids"`
-	SyncedAt           string   `json:"synced_at,omitempty"`
+	UnsharedOpen            *int     `json:"unshared_open"`
+	UnsharedOpenIDs         []string `json:"unshared_open_ids"`
+	UnsharedOpenOldest      string   `json:"unshared_open_oldest,omitempty"`
+	StaleDocBlocks          *int     `json:"stale_doc_blocks"`
+	StaleDocBlockIDs        []string `json:"stale_doc_block_ids"`
+	SyncedAt                string   `json:"synced_at,omitempty"`
+	UnsharedWorkingMethods  *int     `json:"unshared_working_methods,omitempty"`
+	CandidateWorkingMethods *int     `json:"candidate_working_methods,omitempty"`
+	SuspectWorkingMethods   *int     `json:"suspect_working_methods,omitempty"`
 	// Item is the subject's item.record payload, or null when the stream carries none.
 	Item *itemRecord `json:"item"`
 	// Items are every item the source holds, ordered by item_id for a store and by first
@@ -210,6 +213,13 @@ func assemble(v view, subject *record.Subject, source vantage.QuestionSource) (s
 		p.UnsharedOpen, p.StaleDocBlocks = &open, &stale
 		p.UnsharedOpenIDs, p.StaleDocBlockIDs = s.UnsharedOpenIDs, s.StaleDocBlockIDs
 		p.UnsharedOpenOldest, p.SyncedAt = s.UnsharedOpenOldest, s.SyncedAt
+	}
+	if v.domain != nil && v.domain.workingMethods != nil {
+		wm := v.domain.workingMethods
+		u, c, su := wm.Unshared, wm.Candidate, wm.Suspect
+		p.UnsharedWorkingMethods = &u
+		p.CandidateWorkingMethods = &c
+		p.SuspectWorkingMethods = &su
 	}
 	if subject == nil {
 		// No subject named is a report about the board, not an empty report: the same

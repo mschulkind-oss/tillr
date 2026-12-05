@@ -52,6 +52,12 @@ type itemRecord struct {
 	Rollup            *rollup.Design            `json:"rollup,omitempty"`
 }
 
+type workingMethodCounts struct {
+	Unshared  int `json:"unshared_working_methods"`
+	Candidate int `json:"candidate"`
+	Suspect   int `json:"suspect"`
+}
+
 // criterion is one acceptance criterion of an item.
 type criterion struct {
 	CriterionID string `json:"criterion_id"`
