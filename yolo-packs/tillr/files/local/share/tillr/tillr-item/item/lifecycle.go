@@ -102,6 +102,9 @@ func CloseAs(ctx context.Context, tx *store.Tx, id, reason, by string, at time.T
 	if _, err := tx.Exec(`UPDATE items SET state = ?, close_reason = ?, closed_at = ?, closed_by = ?, closed_from = ?, updated_at = ? WHERE item_id = ?`, lc.Closed, reason, p.ClosedAt, by, p.ClosedFrom, at.UnixMilli(), id); err != nil {
 		return record.Envelope{}, Internalf("closing item: %v", err)
 	}
+	if err := clearConditionWaitsOnTerminal(tx.Reader(), tx, id, at); err != nil {
+		return record.Envelope{}, err
+	}
 	p.HandAction = int(handaction.For(by, kind, FinishHandAction(lc.Closed, MoveReceipt{})))
 	return recordLifecycle(tx, p, at, "close", reason, by)
 }

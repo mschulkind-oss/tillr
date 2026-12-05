@@ -180,6 +180,11 @@ func SetStateWithReceipt(ctx context.Context, tx *store.Tx, itemID, state string
 	); err != nil {
 		return record.Envelope{}, Internalf("moving item %q to %q: %v", itemID, state, err)
 	}
+	if state == lc.Closed || lc.IsFinished(state) || state == "abandoned" || state == "deleted" {
+		if err := clearConditionWaitsOnTerminal(tx.Reader(), tx, itemID, at); err != nil {
+			return record.Envelope{}, err
+		}
+	}
 	// The event carries the item record, as apply's does: the row holds the state the item
 	// is in, and the log holds how it got there. A reader that asks an item's history for
 	// its states (drain's planner, which reads `in-progress` as evidence an item has run)

@@ -1,0 +1,336 @@
+package item_test
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+func TestNormalizeConditionKeyCanonicalizesAndRefuses(t *testing.T) {
+	for _, raw := range []string{"models present", "Models Present", "  models   present "} {
+		key, label, err := item.NormalizeConditionKey(raw)
+		if err != nil || key != "models present" {
+			t.Fatalf("%q -> %q, %v", raw, key, err)
+		}
+		if strings.Contains(label, "  ") || strings.TrimSpace(label) != label {
+			t.Fatalf("label %q is not collapsed", label)
+		}
+	}
+	if _, label, _ := item.NormalizeConditionKey("Models  Present"); label != "Models Present" {
+		t.Fatalf("label = %q, want the first spelling with collapsed spaces", label)
+	}
+	for _, bad := range []string{"", "   ", "a#b", "a*b", "a\nb", "a\tb", "item:x", "Item:x", "-start", "_x", "naïve", strings.Repeat("a", 65)} {
+		if _, _, err := item.NormalizeConditionKey(bad); err == nil || item.ExitCode(err) != 2 {
+			t.Fatalf("%q was accepted or not a usage error: %v", bad, err)
+		}
+	}
+	if _, _, err := item.NormalizeConditionKey(strings.Repeat("a", 64)); err != nil {
+		t.Fatalf("64 runes refused: %v", err)
+	}
+	if _, _, err := item.NormalizeConditionKey("gpu 1.2/x:y_z-w"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func conditionItems(t *testing.T, ids ...string) *store.Store {
+	t.Helper()
+	root := requestRoot(t)
+	s := syncStore(t)
+	for _, id := range ids {
+		if _, err := fileRequest(t, s, root, item.RequestFiling{Words: []byte(id), Title: id, By: "owner"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return s
+}
+
+func execSQL(t *testing.T, s *store.Store, query string, args ...any) {
+	t.Helper()
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.Exec(query, args...)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func waitOn(t *testing.T, s *store.Store, id, cond, source string) {
+	t.Helper()
+	err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := item.WaitCondition(context.Background(), tx, item.WaitConditionRequest{ItemID: id, Condition: cond, Reason: "needs it", Source: source, By: "owner", At: syncAt})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSingleAnswerReleasesEveryWaiterWithoutDepsOrRetries(t *testing.T) {
+	a, b := requestID("a"), requestID("b")
+	s := conditionItems(t, "a", "b")
+	waitOn(t, s, a, "models present", "request")
+	waitOn(t, s, b, " Models  Present ", "hand")
+	if n := count(t, s, `SELECT count(*) FROM item_condition_waits WHERE condition_key='models present'`); n != 2 {
+		t.Fatalf("waits = %d", n)
+	}
+	if got := column(t, s, `SELECT label FROM outside_conditions WHERE condition_key='models present'`); got != "models present" {
+		t.Fatalf("label = %q, want the first spelling", got)
+	}
+	if got := column(t, s, `SELECT state FROM items WHERE item_id=?`, a); got != "in-queue" {
+		t.Fatalf("a is %q, a wait must leave it ready", got)
+	}
+	// A held run on b is acquitted by the answer.
+	execSQL(t, s, `UPDATE item_condition_waits SET held_run_id='run-b' WHERE item_id=?`, b)
+	depsBefore := count(t, s, `SELECT count(*) FROM item_edges`)
+	err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		env, err := item.AnswerCondition(context.Background(), tx, item.AnswerConditionRequest{Condition: "models present", By: "owner", Why: "placed the files", At: syncAt.Add(time.Minute)})
+		if err == nil && !strings.Contains(string(env.Payload), a) {
+			t.Fatalf("answer record names no released item: %s", env.Payload)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, s, `SELECT count(*) FROM item_condition_waits`); n != 0 {
+		t.Fatalf("waits left = %d", n)
+	}
+	if n := count(t, s, `SELECT count(*) FROM item_edges`); n != depsBefore {
+		t.Fatalf("item_edges changed from %d to %d", depsBefore, n)
+	}
+	if n := count(t, s, `SELECT count(*) FROM events WHERE kind='condition.cleared'`); n != 1 {
+		t.Fatalf("condition.cleared events = %d", n)
+	}
+	if n := count(t, s, `SELECT count(*) FROM events WHERE kind='item.condition-wait.dropped'`); n != 2 {
+		t.Fatalf("dropped events = %d", n)
+	}
+	if n := count(t, s, `SELECT count(*) FROM events WHERE kind='item.wait-released'`); n != 1 {
+		t.Fatalf("wait-released events = %d, want only the item holding a run", n)
+	}
+	if got := column(t, s, `SELECT json_extract(payload,'$.blocker')||'/'||json_extract(payload,'$.run_id') FROM events WHERE kind='item.wait-released'`); got != "condition:models present/run-b" {
+		t.Fatalf("wait-released = %q", got)
+	}
+	if got := column(t, s, `SELECT cleared_epoch FROM outside_conditions WHERE condition_key='models present'`); got != "1" {
+		t.Fatalf("cleared_epoch = %q", got)
+	}
+	// Recurrence re-arms: a new wait holds again and a second answer advances the epoch.
+	waitOn(t, s, a, "models present", "hand")
+	if n := count(t, s, `SELECT count(*) FROM item_condition_waits`); n != 1 {
+		t.Fatalf("re-armed waits = %d", n)
+	}
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := item.AnswerCondition(context.Background(), tx, item.AnswerConditionRequest{Condition: "models present", By: "owner", Why: "again", At: syncAt.Add(time.Hour)})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := column(t, s, `SELECT cleared_epoch FROM outside_conditions WHERE condition_key='models present'`); got != "2" {
+		t.Fatalf("second cleared_epoch = %q", got)
+	}
+}
+
+func TestAnswerConditionRefusesIdleKeysAndListsActiveOnes(t *testing.T) {
+	a := requestID("a")
+	s := conditionItems(t, "a")
+	waitOn(t, s, a, "models present", "hand")
+	err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := item.AnswerCondition(context.Background(), tx, item.AnswerConditionRequest{Condition: "model present", By: "owner", Why: "typo"})
+		return err
+	})
+	if err == nil || item.ExitCode(err) != 2 || !strings.Contains(err.Error(), `"models present"`) {
+		t.Fatalf("typo answer = %v", err)
+	}
+	if n := count(t, s, `SELECT count(*) FROM item_condition_waits`); n != 1 {
+		t.Fatalf("a refused answer cleared waits: %d", n)
+	}
+	err = s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := item.AnswerCondition(context.Background(), tx, item.AnswerConditionRequest{Condition: "models present", By: "", Why: "x"})
+		return err
+	})
+	if err == nil || item.ExitCode(err) != 2 {
+		t.Fatalf("answer without --by = %v", err)
+	}
+}
+
+func TestOneItemOnTwoConditionsReleasesOnlyOnTheLastAnswer(t *testing.T) {
+	a := requestID("a")
+	s := conditionItems(t, "a")
+	waitOn(t, s, a, "models present", "hand")
+	waitOn(t, s, a, "gpu driver loaded", "hand")
+	execSQL(t, s, `UPDATE item_condition_waits SET held_run_id='run-a' WHERE item_id=? AND condition_key='models present'`, a)
+	answer := func(c string) {
+		t.Helper()
+		if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+			_, err := item.AnswerCondition(context.Background(), tx, item.AnswerConditionRequest{Condition: c, By: "owner", Why: "done"})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	answer("models present")
+	if n := count(t, s, `SELECT count(*) FROM events WHERE kind='item.wait-released'`); n != 0 {
+		t.Fatalf("released while a second condition still holds: %d", n)
+	}
+	answer("gpu driver loaded")
+	if got := column(t, s, `SELECT json_extract(payload,'$.run_id') FROM events WHERE kind='item.wait-released'`); got != "run-a" {
+		t.Fatalf("held run carried to the last answer = %q", got)
+	}
+}
+
+func TestWaitConditionRefusesTerminalItemsAndCloseCleansUp(t *testing.T) {
+	a, b := requestID("a"), requestID("b")
+	s := conditionItems(t, "a", "b")
+	waitOn(t, s, a, "models present", "hand")
+	ctx := context.Background()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := item.Close(ctx, tx, a, "not wanted", "owner", syncAt)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, s, `SELECT count(*) FROM item_condition_waits`); n != 0 {
+		t.Fatalf("a closed item keeps %d waits", n)
+	}
+	err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := item.WaitCondition(ctx, tx, item.WaitConditionRequest{ItemID: a, Condition: "models present", Source: "hand"})
+		return err
+	})
+	if err == nil || item.ExitCode(err) != 2 {
+		t.Fatalf("waiting a closed item = %v", err)
+	}
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := item.WaitCondition(ctx, tx, item.WaitConditionRequest{ItemID: "item-nope", Condition: "x", Source: "hand"})
+		return err
+	})
+	if err == nil {
+		t.Fatal("a missing item was accepted")
+	}
+	waitOn(t, s, b, "models present", "hand")
+	// Drop one wait by hand; dropping a wait that is not there is refused.
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := item.DropConditionWait(ctx, tx, item.DropConditionWaitRequest{ItemID: b, Condition: "Models Present", By: "owner", Reason: "scope changed"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := item.DropConditionWait(ctx, tx, item.DropConditionWaitRequest{ItemID: b, Condition: "models present", By: "owner", Reason: "again"})
+		return err
+	})
+	if err == nil || item.ExitCode(err) != 2 {
+		t.Fatalf("dropping an absent wait = %v", err)
+	}
+}
+
+func TestRepointingABlockedItemReturnsItToQueueWithItsHeldRun(t *testing.T) {
+	a := requestID("a")
+	s := conditionItems(t, "a")
+	ctx := context.Background()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := item.SetState(ctx, tx, a, "blocked", syncAt, item.WaitingOn{Waiter: "owner", Reason: "needs files"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := column(t, s, `SELECT state FROM items WHERE item_id=?`, a); got != "blocked" {
+		t.Fatalf("state = %q", got)
+	}
+	waitOn(t, s, a, "models present", "hand")
+	if got := column(t, s, `SELECT state FROM items WHERE item_id=?`, a); got != "in-queue" {
+		t.Fatalf("a re-pointed item is %q, want in-queue", got)
+	}
+	if got := column(t, s, `SELECT waiting_on FROM items WHERE item_id=?`, a); got != "" {
+		t.Fatalf("waiting_on = %q", got)
+	}
+}
+
+func TestSyncPlanConditionsAndStoreReaders(t *testing.T) {
+	a, b := requestID("a"), requestID("b")
+	s := conditionItems(t, "a", "b")
+	ctx := context.Background()
+
+	// WaitConditions and DropConditionWaits batch operations.
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := item.WaitConditions(ctx, tx, []string{a, b}, item.WaitConditionRequest{Condition: "Models Present", Reason: "batch", Source: "hand", By: "owner", At: syncAt})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var keys []string
+	var waits map[string][]item.ConditionWait
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		var err error
+		keys, err = item.ActiveConditionKeys(tx.Reader())
+		if err != nil {
+			return err
+		}
+		waits, err = item.ReadConditionWaits(tx.Reader())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) != 1 || keys[0] != "models present" {
+		t.Fatalf("ActiveConditionKeys = %v", keys)
+	}
+	if len(waits[a]) != 1 || len(waits[b]) != 1 {
+		t.Fatalf("ReadConditionWaits = %v", waits)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := item.DropConditionWaits(ctx, tx, []string{a, b}, item.DropConditionWaitRequest{Condition: "models present", By: "owner", Reason: "done", At: syncAt})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// SyncPlanConditions adds plan waits, preserves hand waits, is idempotent, and removes stale plan waits.
+	waitOn(t, s, a, "disk mounted", "hand")
+	declared := map[string][]item.ConditionRef{
+		a: {
+			{Key: "models present", Label: "Models Present", Reason: "needs weights"},
+			{Key: "gpu ready", Label: "gpu ready", Reason: "needs driver"},
+		},
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		return item.SyncPlanConditions(ctx, tx, declared, syncAt)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, s, `SELECT count(*) FROM item_condition_waits WHERE item_id=? AND source='plan'`, a); n != 2 {
+		t.Fatalf("plan waits = %d", n)
+	}
+	// Idempotent re-sync writes no new added events.
+	before := count(t, s, `SELECT count(*) FROM events WHERE kind='item.condition-wait.added'`)
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		return item.SyncPlanConditions(ctx, tx, declared, syncAt.Add(time.Minute))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if after := count(t, s, `SELECT count(*) FROM events WHERE kind='item.condition-wait.added'`); after != before {
+		t.Fatalf("idempotent sync added %d events", after-before)
+	}
+	// Removing one plan condition leaves the other plan condition and the hand wait.
+	declared[a] = []item.ConditionRef{{Key: "models present", Label: "Models Present", Reason: "needs weights"}}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		return item.SyncPlanConditions(ctx, tx, declared, syncAt.Add(2*time.Minute))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := column(t, s, `SELECT group_concat(condition_key||':'||source) FROM (SELECT * FROM item_condition_waits WHERE item_id=? ORDER BY condition_key)`, a); got != "disk mounted:hand,models present:plan" {
+		t.Fatalf("waits after plan sync = %q", got)
+	}
+
+	// Moving an item to a terminal state via SetStateWithReceipt cleans up its condition waits via state.go.
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := item.SetStateWithReceipt(ctx, tx, a, "resolved-elsewhere", syncAt.Add(3*time.Minute), item.MoveReceipt{Reason: "finished", By: "owner", ResolvesVia: "commit:abc"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, s, `SELECT count(*) FROM item_condition_waits WHERE item_id=?`, a); n != 0 {
+		t.Fatalf("resolved-elsewhere item still has %d waits", n)
+	}
+}

@@ -270,10 +270,13 @@
         "item"
       ],
       "kinds": [
+        "condition.cleared",
         "decision.record",
         "decision.revoke",
         "item.add",
         "item.amendment-gap",
+        "item.condition-wait.added",
+        "item.condition-wait.dropped",
         "item.conflict",
         "item.criterion-superseded",
         "item.deferred-released",

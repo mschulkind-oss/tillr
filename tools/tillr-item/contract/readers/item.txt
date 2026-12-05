@@ -9,6 +9,8 @@ AmendmentGapsForFollowup
 AmendmentInput
 AmendmentStatement
 Amendments
+AnswerCondition
+AnswerConditionRequest
 AnswerLeftUndone
 AnswerRewriteNoChange
 AnswerSplitNoSplit
@@ -31,6 +33,7 @@ Close
 CommentBatch
 CommentDocumentName
 CompanionParentPath
+ConditionWait
 Conflict
 ConflictKind
 CorroborateShimBypass
@@ -58,6 +61,7 @@ EdgeKindBlockedBy
 ErrOwnerQuestionNoBlock
 EvaluatorBinding
 ExitCode
+ExitError
 ExtendSplit
 FileRequest
 FileSplit
@@ -131,6 +135,7 @@ ProseRewriteOriginal
 QuestionRef
 QuestionWaits
 ReadCommentBatch
+ReadConditionWaits
 ReadConflicts
 ReadConflictsForItems
 ReadDefectivePartFindings
