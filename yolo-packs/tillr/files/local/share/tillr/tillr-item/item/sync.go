@@ -3,10 +3,12 @@ package item
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -16,6 +18,7 @@ import (
 	"github.com/mschulkind-oss/tillr-item/docshare"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
@@ -615,6 +618,11 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 	if err := projectDocumentDependencies(ctx, tx, in, plan.designMirror.index); err != nil {
 		return SyncReport{}, err
 	}
+	methodWarnings, err := syncWorkingMethods(tx, in)
+	if err != nil {
+		return SyncReport{}, err
+	}
+	report.Warnings = append(report.Warnings, methodWarnings...)
 	if !in.Partial {
 		if err := replaceSyncResidue(tx, report, in.At); err != nil {
 			return SyncReport{}, Internalf("saving sync residue: %v", err)
@@ -2057,4 +2065,90 @@ func noteText(n SyncNote) string {
 		id = " " + n.ItemID
 	}
 	return fmt.Sprintf("%s%s: %s: %s", where, id, n.Rule, n.Message)
+}
+
+// syncWorkingMethods reconciles the tracked working-methods file into working_methods
+// (D-WM1, D-WM5). A missing file is an empty tracked set. A tracked entry is written as
+// origin 'tracked', state 'active', and wins over a run-staged row with the same key. A
+// tracked row whose heading is gone becomes 'retired' with the removed-from-tracked-file
+// reason; a heading whose body is malformed keeps its row and is reported as a warning.
+func syncWorkingMethods(tx *store.Tx, in SyncInput) ([]SyncNote, error) {
+	if in.Root == "" {
+		return nil, nil
+	}
+	file := settings.DefaultWorkingMethodsFile
+	if cfg, err := settings.Read(in.Root); err == nil {
+		file = cfg.WorkingMethods.File
+	}
+	raw, err := os.ReadFile(filepath.Join(in.Root, filepath.FromSlash(file)))
+	if err != nil && !os.IsNotExist(err) {
+		return nil, Internalf("reading %s: %v", file, err)
+	}
+	entries, problems := ParseWorkingMethods(raw)
+	var warnings []SyncNote
+	present := map[string]bool{}
+	for _, p := range problems {
+		if p.Key != "" {
+			present[p.Key] = true
+		}
+		warnings = append(warnings, SyncNote{File: file, Line: p.Line, Heading: p.Key, Rule: "working-method-malformed", Message: p.Message})
+	}
+	now := in.At.UnixMilli()
+	for _, e := range entries {
+		present[e.MethodKey] = true
+		commands, _ := json.Marshal(nonNilStrings(e.Commands))
+		paths, _ := json.Marshal(nonNilStrings(e.Paths))
+		hash := EntryHash(e)
+		var origin, state, stored string
+		err := tx.Reader().QueryRow(`SELECT origin, state, content_hash FROM working_methods WHERE method_key = ?`, e.MethodKey).Scan(&origin, &state, &stored)
+		switch {
+		case err == nil && origin == WorkingMethodOriginTracked && state == WorkingMethodStateActive && stored == hash:
+			continue
+		case err == nil:
+			if _, err := tx.Exec(`UPDATE working_methods SET origin = ?, state = ?, summary = ?, commands_json = ?, paths_json = ?, symptom = ?, recipe = ?, retire_when = ?, content_hash = ?, retired_reason = '', updated_at = ? WHERE method_key = ?`,
+				WorkingMethodOriginTracked, WorkingMethodStateActive, e.Summary, string(commands), string(paths), e.Symptom, e.Recipe, e.RetireWhen, hash, now, e.MethodKey); err != nil {
+				return nil, Internalf("updating working method %s: %v", e.MethodKey, err)
+			}
+		case errors.Is(err, sql.ErrNoRows):
+			if _, err := tx.Exec(`INSERT INTO working_methods (method_key, origin, state, summary, commands_json, paths_json, symptom, recipe, retire_when, content_hash, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+				e.MethodKey, WorkingMethodOriginTracked, WorkingMethodStateActive, e.Summary, string(commands), string(paths), e.Symptom, e.Recipe, e.RetireWhen, hash, now, now); err != nil {
+				return nil, Internalf("adding working method %s: %v", e.MethodKey, err)
+			}
+		default:
+			return nil, Internalf("reading working method %s: %v", e.MethodKey, err)
+		}
+	}
+	rows, err := tx.Reader().Query(`SELECT method_key FROM working_methods WHERE origin = ? AND state <> ?`, WorkingMethodOriginTracked, WorkingMethodStateRetired)
+	if err != nil {
+		return nil, Internalf("reading tracked working methods: %v", err)
+	}
+	var gone []string
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			rows.Close()
+			return nil, Internalf("reading tracked working methods: %v", err)
+		}
+		if !present[key] {
+			gone = append(gone, key)
+		}
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, Internalf("reading tracked working methods: %v", err)
+	}
+	for _, key := range gone {
+		if _, err := tx.Exec(`UPDATE working_methods SET state = ?, retired_reason = ?, updated_at = ? WHERE method_key = ?`, WorkingMethodStateRetired, WorkingMethodRemovedReason, now, key); err != nil {
+			return nil, Internalf("retiring working method %s: %v", key, err)
+		}
+	}
+	return warnings, nil
+}
+
+func nonNilStrings(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }

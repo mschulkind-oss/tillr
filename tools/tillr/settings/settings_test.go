@@ -36,10 +36,11 @@ func TestDefaultsAndTOML(t *testing.T) {
 	want := settings.Settings{
 		Trunk: settings.Trunk{Branch: settings.DefaultTrunkBranch},
 		Roll:  settings.Roll{PauseTimeoutSeconds: 120}, Push: settings.Push{What: "none"},
-		CandidateSize: settings.CandidateSizeLimits{FileLimit: 27, AddedLineLimit: 1200},
-		Preservation:  settings.DefaultPreservation(),
-		Mechanic:      settings.DefaultMechanicSettings(),
-		OutsideWork:   settings.DefaultOutsideWorkSettings(),
+		CandidateSize:  settings.CandidateSizeLimits{FileLimit: 27, AddedLineLimit: 1200},
+		Preservation:   settings.DefaultPreservation(),
+		Mechanic:       settings.DefaultMechanicSettings(),
+		OutsideWork:    settings.DefaultOutsideWorkSettings(),
+		WorkingMethods: settings.DefaultWorkingMethods(),
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("defaults = %+v, want %+v", got, want)
@@ -64,13 +65,14 @@ added_line_limit = 900
 		t.Fatal(err)
 	}
 	want = settings.Settings{
-		Trunk:         settings.Trunk{Branch: settings.DefaultTrunkBranch},
-		Roll:          settings.Roll{Paths: []string{"tools/tillr*/", "config/tillr/"}, Command: "just tillr-roll --no-request", PauseTimeoutSeconds: 45},
-		Push:          settings.Push{What: "after-post-gate", Remote: "origin", Ref: "refs/heads/main"},
-		CandidateSize: settings.CandidateSizeLimits{FileLimit: 42, AddedLineLimit: 900},
-		Preservation:  settings.DefaultPreservation(),
-		Mechanic:      settings.DefaultMechanicSettings(),
-		OutsideWork:   settings.DefaultOutsideWorkSettings(),
+		Trunk:          settings.Trunk{Branch: settings.DefaultTrunkBranch},
+		Roll:           settings.Roll{Paths: []string{"tools/tillr*/", "config/tillr/"}, Command: "just tillr-roll --no-request", PauseTimeoutSeconds: 45},
+		Push:           settings.Push{What: "after-post-gate", Remote: "origin", Ref: "refs/heads/main"},
+		CandidateSize:  settings.CandidateSizeLimits{FileLimit: 42, AddedLineLimit: 900},
+		Preservation:   settings.DefaultPreservation(),
+		Mechanic:       settings.DefaultMechanicSettings(),
+		OutsideWork:    settings.DefaultOutsideWorkSettings(),
+		WorkingMethods: settings.DefaultWorkingMethods(),
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("settings = %+v, want %+v", got, want)

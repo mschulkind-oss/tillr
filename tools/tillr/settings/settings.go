@@ -205,6 +205,7 @@ type Settings struct {
 	Review           Review
 	Mechanic         MechanicSettings
 	OutsideWork      OutsideWorkSettings
+	WorkingMethods   WorkingMethods
 	CI               CI
 }
 
@@ -230,6 +231,44 @@ func DefaultOutsideWorkSettings() OutsideWorkSettings {
 		MaxPerRun:          0,
 		MaxOpen:            0,
 		MaxBlockChainDepth: DefaultOutsideWorkMaxBlockChainDepth,
+	}
+}
+
+// Working-method defaults and the values [working_methods] accepts
+// (docs/design/tillr-working-methods.md, D-WM1). The activation and demotion defaults are
+// provisional: wm4 locks the settled defaults from OQ-WM1 through OQ-WM3.
+const (
+	DefaultWorkingMethodsFile = "config/tillr/working-methods.md"
+
+	BriefScopeAll          = "all"
+	BriefScopeSameParent   = "same-parent"
+	BriefScopeObstacleOnly = "obstacle-only"
+
+	WorkingMethodCandidate = "candidate"
+	WorkingMethodActive    = "active"
+	WorkingMethodSuspect   = "suspect"
+)
+
+// WorkingMethods configures run-found working methods ([working_methods] in .tillr.toml).
+type WorkingMethods struct {
+	// File is the tracked Markdown file, repository-relative.
+	File string
+	// BriefScope is "all", "same-parent" or "obstacle-only".
+	BriefScope string
+	// WorkerActivation is the state a landed worker's method enters: "candidate" or "active".
+	WorkerActivation string
+	// FailureDemotion is the state an unpromoted method takes after an informed run still
+	// hits OBSTACLE: tooling: "candidate" or "suspect".
+	FailureDemotion string
+}
+
+// DefaultWorkingMethods returns the values used when [working_methods] or a key is absent.
+func DefaultWorkingMethods() WorkingMethods {
+	return WorkingMethods{
+		File:             DefaultWorkingMethodsFile,
+		BriefScope:       BriefScopeAll,
+		WorkerActivation: WorkingMethodCandidate,
+		FailureDemotion:  WorkingMethodCandidate,
 	}
 }
 
@@ -409,13 +448,14 @@ func ReadWithoutLanding(root, definitionName string) (Settings, error) {
 
 func read(root, nonLandingDefinition string) (Settings, error) {
 	s := Settings{
-		Trunk:         Trunk{Branch: DefaultTrunkBranch},
-		Roll:          Roll{PauseTimeoutSeconds: 120},
-		Push:          Push{What: PushNone},
-		CandidateSize: DefaultCandidateSizeLimits(),
-		Preservation:  DefaultPreservation(),
-		Mechanic:      DefaultMechanicSettings(),
-		OutsideWork:   DefaultOutsideWorkSettings(),
+		Trunk:          Trunk{Branch: DefaultTrunkBranch},
+		Roll:           Roll{PauseTimeoutSeconds: 120},
+		Push:           Push{What: PushNone},
+		CandidateSize:  DefaultCandidateSizeLimits(),
+		Preservation:   DefaultPreservation(),
+		Mechanic:       DefaultMechanicSettings(),
+		OutsideWork:    DefaultOutsideWorkSettings(),
+		WorkingMethods: DefaultWorkingMethods(),
 	}
 	path := filepath.Join(root, ".tillr.toml")
 	raw, err := os.ReadFile(path)
@@ -453,8 +493,8 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 	whatSet := false
 	commentsPathsSet := false
 	for _, table := range keys(tables) {
-		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "preservation" && table != "review" && table != "mechanic" && table != "outside_work" && table != "ci" {
-			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, prose, intake, lanes, worktrees, sync, candidate_size, preservation, review, mechanic, outside_work or ci)")
+		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "preservation" && table != "review" && table != "mechanic" && table != "outside_work" && table != "working_methods" && table != "ci" {
+			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, prose, intake, lanes, worktrees, sync, candidate_size, preservation, review, mechanic, outside_work, working_methods or ci)")
 		}
 		values, ok := tables[table].(map[string]any)
 		if !ok {
@@ -475,6 +515,30 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 			value := values[key]
 			full := table + "." + key
 			switch full {
+			case "working_methods.file":
+				str, ok := value.(string)
+				if !ok || !validRepoFilePath(str) {
+					return Settings{}, refuse(full, "a clean repository-relative file path")
+				}
+				s.WorkingMethods.File = str
+			case "working_methods.brief_scope":
+				str, ok := value.(string)
+				if !ok || (str != BriefScopeAll && str != BriefScopeSameParent && str != BriefScopeObstacleOnly) {
+					return Settings{}, refuseValue(full, value, `"all", "same-parent" or "obstacle-only"`)
+				}
+				s.WorkingMethods.BriefScope = str
+			case "working_methods.worker_activation":
+				str, ok := value.(string)
+				if !ok || (str != WorkingMethodCandidate && str != WorkingMethodActive) {
+					return Settings{}, refuseValue(full, value, `"candidate" or "active"`)
+				}
+				s.WorkingMethods.WorkerActivation = str
+			case "working_methods.failure_demotion":
+				str, ok := value.(string)
+				if !ok || (str != WorkingMethodCandidate && str != WorkingMethodSuspect) {
+					return Settings{}, refuseValue(full, value, `"candidate" or "suspect"`)
+				}
+				s.WorkingMethods.FailureDemotion = str
 			case "outside_work.max_per_run":
 				n, ok := value.(int64)
 				if !ok || n < 0 {
@@ -970,6 +1034,9 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 				}
 				if table == "outside_work" {
 					expected = "a known outside_work key (max_per_run, max_open or max_block_chain_depth)"
+				}
+				if table == "working_methods" {
+					expected = "a known working_methods key (file, brief_scope, worker_activation or failure_demotion)"
 				}
 				if table == "sync" {
 					expected = "a known sync key (roadmaps or design_dirs)"

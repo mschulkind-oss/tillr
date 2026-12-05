@@ -308,6 +308,7 @@
         "item.verdict",
         "item.verdicts-withdrawn",
         "item.wait-released",
+        "item.working-method-malformed",
         "mail.ack",
         "mail.send"
       ]
