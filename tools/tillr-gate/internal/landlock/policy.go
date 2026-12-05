@@ -34,6 +34,7 @@ type PolicyOptions struct {
 	BuildDirs        []string
 	BuildFiles       []string
 	ScratchDir       string
+	BinCacheDir      string
 	GoCacheDir       string
 	GoRoot           string
 	GoModCache       string
@@ -67,6 +68,9 @@ func BuildPolicy(opts PolicyOptions) Policy {
 	}
 
 	addRW(opts.ScratchDir)
+	if opts.BinCacheDir != "" {
+		addRW(opts.BinCacheDir)
+	}
 	if opts.GoCacheDir != "" && opts.GoCacheDir != "off" {
 		addRW(opts.GoCacheDir)
 	}

@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/mschulkind-oss/tillr-gate/internal/landlock"
+	"github.com/mschulkind-oss/tillr-gate/internal/linkcache"
 	"github.com/mschulkind-oss/tillr-gate/internal/profile"
 	"github.com/mschulkind-oss/tillr-gate/internal/userenv"
+	"github.com/mschulkind-oss/tillr/testbin"
 	"io"
 	"math"
 	"os"
@@ -744,6 +746,8 @@ type RunOptions struct {
 	InvocationMaxScratchBytes int64
 	// ScratchPollInterval overrides DefaultScratchPollInterval when > 0.
 	ScratchPollInterval time.Duration
+	// ExePath overrides os.Executable() for -exec and -toolexec wrappers.
+	ExePath string
 }
 
 // RunSelectedTests runs the selected Go test packages with sharding, caching,
@@ -1102,16 +1106,83 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 
 	runCmd := opts.RunCommand
 
-	var goCacheDir, goRootDir, goModCacheDir, exePath string
+	var binCacheDir string
+	if len(invocations) > 0 {
+		_ = os.MkdirAll(durable, 0o755)
+		if dir, berr := os.MkdirTemp(durable, "go-affected-bincache-*"); berr == nil {
+			binCacheDir = dir
+			defer os.RemoveAll(binCacheDir)
+		}
+	}
+
+	var goCacheDir, goRootDir, goModCacheDir string
+	exePath := opts.ExePath
 	if landlockActive {
 		goCacheDir, goRootDir, goModCacheDir = resolveGoToolchainEnv(baseEnvMap, resolvedRoot)
-		if exe, eerr := os.Executable(); eerr == nil {
-			exePath = exe
+		if exePath == "" {
+			if exe, eerr := os.Executable(); eerr == nil {
+				exePath = exe
+			}
+		}
+	}
+
+	linkCacheExe := opts.ExePath
+	if linkCacheExe == "" {
+		if exe, eerr := os.Executable(); eerr == nil && !strings.HasSuffix(filepath.Base(exe), ".test") {
+			linkCacheExe = exe
+		}
+	}
+	pkgInvCount := make(map[string]int)
+	for _, inv := range invocations {
+		for _, item := range inv.items {
+			if item.ImportPath != "./..." {
+				pkgInvCount[item.ImportPath]++
+			}
+		}
+	}
+	var linkCacheRoot string
+	pkgLinkCacheDirs := make(map[string]string)
+	linkRemaining := make(map[string]int)
+	if linkCacheExe != "" {
+		_ = os.MkdirAll(durable, 0o755)
+		if rootDir, lcErr := os.MkdirTemp(durable, "go-affected-linkcache-*"); lcErr == nil {
+			linkCacheRoot = rootDir
+			defer os.RemoveAll(linkCacheRoot)
+			pkgSeq := 0
+			for ip, n := range pkgInvCount {
+				if n > 1 {
+					dir := filepath.Join(linkCacheRoot, fmt.Sprintf("pkg-%d", pkgSeq))
+					pkgSeq++
+					if os.MkdirAll(dir, 0o755) == nil {
+						pkgLinkCacheDirs[ip] = dir
+						linkRemaining[ip] = n
+					}
+				}
+			}
+		}
+	}
+	var linkMu sync.Mutex
+	hasLinkCache := len(pkgLinkCacheDirs) > 0
+	releasePkgLinkCache := func(inv invocation) {
+		if !hasLinkCache {
+			return
+		}
+		linkMu.Lock()
+		defer linkMu.Unlock()
+		for _, item := range inv.items {
+			ip := item.ImportPath
+			if dir := pkgLinkCacheDirs[ip]; dir != "" {
+				linkRemaining[ip]--
+				if linkRemaining[ip] == 0 {
+					_ = os.RemoveAll(dir)
+					delete(linkRemaining, ip)
+				}
+			}
 		}
 	}
 
 	runOne := func(inv invocation) invResult {
-		cmd := []string{"go", "test", "-json", "-ldflags=-s -w", "-timeout", "0", "-p", "1", "-parallel", "1"}
+		cmd := []string{"go", "test", "-json", "-ldflags=-s -w", "-vet=off", "-timeout", "0", "-p", "1", "-parallel", "1"}
 		if inv.hasPattern {
 			cmd = append(cmd, "-run", inv.runPattern)
 		}
@@ -1127,7 +1198,7 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 		defer releaseScratch()
 
 		envMap := BypassGitShimEnv(baseEnvMap, scratchDir)
-		envMap["GOMAXPROCS"] = "1"
+		envMap["GOMAXPROCS"] = "2"
 		userenv.Apply(envMap, scratchDir)
 		gitconfig, gerr := WritePrivateGitconfig(scratchDir, gitValues, envMapToSlice(envMap))
 		if gerr != nil {
@@ -1139,6 +1210,24 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 		} else {
 			delete(envMap, "TILLR_GATE_EDGE_INPUTS")
 		}
+		if binCacheDir != "" {
+			envMap[testbin.CacheDirEnv] = binCacheDir
+		} else {
+			delete(envMap, testbin.CacheDirEnv)
+		}
+		if len(inv.items) == 1 && linkCacheExe != "" {
+			if linkDir := pkgLinkCacheDirs[inv.items[0].ImportPath]; linkDir != "" {
+				envMap[linkcache.DirEnv] = linkDir
+				envMap[linkcache.CopyOnHitEnv] = "1"
+				cmd = append(cmd, "-toolexec", linkcache.QuotedCommand(linkCacheExe))
+			} else {
+				delete(envMap, linkcache.DirEnv)
+				delete(envMap, linkcache.CopyOnHitEnv)
+			}
+		} else {
+			delete(envMap, linkcache.DirEnv)
+			delete(envMap, linkcache.CopyOnHitEnv)
+		}
 		if landlockActive && exePath != "" {
 			invGoCache := envMap["GOCACHE"]
 			if invGoCache == "" {
@@ -1146,7 +1235,7 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 			}
 			pol := buildInvocationLandlockPolicy(
 				resolvedRoot, inv.module, inv.items, edges, fallbackGraph,
-				scratchDir, invGoCache, goRootDir, goModCacheDir, envMap["PATH"], exePath,
+				scratchDir, binCacheDir, invGoCache, goRootDir, goModCacheDir, envMap["PATH"], exePath,
 			)
 			polPath := filepath.Join(scratchDir, "landlock-policy.json")
 			if perr := landlock.WritePolicy(polPath, pol); perr != nil {
@@ -1276,6 +1365,7 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 				defer wg.Done()
 				for idx := range jobs {
 					results[idx] = runOne(invocations[idx])
+					releasePkgLinkCache(invocations[idx])
 					flushInvocation(invocations[idx], results[idx])
 				}
 			}()
@@ -1613,7 +1703,7 @@ func buildInvocationLandlockPolicy(
 	items []SelectedPackage,
 	edges map[string]EdgeSpec,
 	graph *Graph,
-	scratchDir, goCacheDir, goRootDir, goModCacheDir, pathEnv, exePath string,
+	scratchDir, binCacheDir, goCacheDir, goRootDir, goModCacheDir, pathEnv, exePath string,
 ) landlock.Policy {
 	var pkgDirs, modRoots, readPaths, buildDirs []string
 	if module != "" {
@@ -1696,6 +1786,7 @@ func buildInvocationLandlockPolicy(
 		ReadPaths:        readPaths,
 		BuildDirs:        buildDirs,
 		ScratchDir:       scratchDir,
+		BinCacheDir:      binCacheDir,
 		GoCacheDir:       goCacheDir,
 		GoRoot:           goRootDir,
 		GoModCache:       goModCacheDir,

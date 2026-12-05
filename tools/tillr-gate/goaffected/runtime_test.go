@@ -21,6 +21,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-gate/goaffected"
 	"github.com/mschulkind-oss/tillr/proctest"
+	"github.com/mschulkind-oss/tillr/testbin"
 )
 
 func TestConcurrentRunsDoNotShareScratchAndPreserveCache(t *testing.T) {
@@ -1971,8 +1972,8 @@ printf '{"Action":"pass","Package":"example.com/example"}\n'
 		t.Fatalf("read capture file: %v", err)
 	}
 	lines := strings.Split(strings.TrimSpace(string(capturedBytes)), "\n")
-	if len(lines) == 0 || lines[0] != "GOMAXPROCS=1" {
-		t.Fatalf("expected GOMAXPROCS=1, got %q", string(capturedBytes))
+	if len(lines) == 0 || lines[0] != "GOMAXPROCS=2" {
+		t.Fatalf("expected GOMAXPROCS=2, got %q", string(capturedBytes))
 	}
 	var args []string
 	for _, line := range lines[1:] {
@@ -1985,6 +1986,20 @@ printf '{"Action":"pass","Package":"example.com/example"}\n'
 			}
 		}
 		return false
+	}
+	hasFlag := func(flag string) bool {
+		for _, a := range args {
+			if a == flag {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasFlag("-vet=off") {
+		t.Fatalf("expected -vet=off in args %v", args)
+	}
+	if !hasFlag("-ldflags=-s -w") {
+		t.Fatalf("expected -ldflags=-s -w in args %v", args)
 	}
 	if !hasFlagPair("-parallel", "1") {
 		t.Fatalf("expected -parallel 1 in args %v", args)
@@ -2408,5 +2423,354 @@ func TestWholePackageUnlistedTestsDoNotFalselyShardKnownFastPackage(t *testing.T
 	}
 	if calls != 1 {
 		t.Fatalf("expected 1 unsharded invocation for known fast package, got %d", calls)
+	}
+}
+
+func TestMultiShardLinkCacheScopedPerPackageAndCleanedUp(t *testing.T) {
+	tmp := t.TempDir()
+	repo := filepath.Join(tmp, "repo")
+	mod := filepath.Join(repo, "tools", "example")
+	for _, d := range []string{
+		filepath.Join(mod, "multi"),
+		filepath.Join(mod, "single"),
+		filepath.Join(repo, "tools", "gate"),
+	} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(mod, "go.mod"), []byte("module example.com/example\n\ngo 1.26.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var multiSrc strings.Builder
+	multiSrc.WriteString("package multi\nimport \"testing\"\n")
+	for i := 0; i < 100; i++ {
+		fmt.Fprintf(&multiSrc, "func TestM%03d(t *testing.T) {}\n", i)
+	}
+	if err := os.WriteFile(filepath.Join(mod, "multi", "m_test.go"), []byte(multiSrc.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mod, "single", "s_test.go"), []byte("package single\nimport \"testing\"\nfunc TestS0(t *testing.T) {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "tools", "gate", "go-test-edges.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	durable := filepath.Join(tmp, "durable")
+	t.Setenv("TMPDIR", durable)
+	t.Setenv("YOLO_DURABLE_DIR", durable)
+
+	sel := &goaffected.Selection{
+		Selected: []goaffected.SelectedPackage{
+			{
+				Module:     "tools/example",
+				ImportPath: "example.com/example/multi",
+				DirRel:     "tools/example/multi",
+				TestFiles:  []string{"m_test.go"},
+				Reason:     "direct",
+			},
+			{
+				Module:        "tools/example",
+				ImportPath:    "example.com/example/single",
+				DirRel:        "tools/example/single",
+				TestFiles:     []string{"s_test.go"},
+				SelectedTests: []string{"TestS0"},
+				Reason:        "direct",
+			},
+		},
+	}
+
+	var mu sync.Mutex
+	multiLinkDirs := make(map[string]bool)
+	binCacheDirs := make(map[string]bool)
+	var multiToolexecCount, singleToolexecCount int
+
+	rc, out, _, err := goaffected.RunSelectedTests(repo, sel, goaffected.RunOptions{
+		DisableProgress: true,
+		ExePath:         "/usr/local/bin/tillr-gate",
+		RunCommand: func(cmd []string, cwd string, env []string, onLine func(string)) (int, string, error) {
+			pkg := cmd[len(cmd)-1]
+			hasToolexec := false
+			for _, a := range cmd {
+				if a == "-toolexec" {
+					hasToolexec = true
+					break
+				}
+			}
+			var linkDir, binDir string
+			for _, e := range env {
+				if v, ok := strings.CutPrefix(e, "TILLR_GATE_LINK_CACHE_DIR="); ok {
+					linkDir = v
+				}
+				if v, ok := strings.CutPrefix(e, testbin.CacheDirEnv+"="); ok {
+					binDir = v
+				}
+			}
+			mu.Lock()
+			if binDir != "" {
+				binCacheDirs[binDir] = true
+			}
+			if pkg == "example.com/example/multi" {
+				if hasToolexec {
+					multiToolexecCount++
+				}
+				if linkDir != "" {
+					multiLinkDirs[linkDir] = true
+				}
+			} else if pkg == "example.com/example/single" {
+				if hasToolexec || linkDir != "" {
+					singleToolexecCount++
+				}
+			}
+			mu.Unlock()
+			return 0, fmt.Sprintf("{\"Action\":\"pass\",\"Package\":%q}\n", pkg), nil
+		},
+	})
+	if err != nil || rc != 0 {
+		t.Fatalf("RunSelectedTests: rc=%d err=%v\n%s", rc, err, out)
+	}
+	if multiToolexecCount < 6 {
+		t.Fatalf("expected >= 6 multi-shard -toolexec invocations, got %d", multiToolexecCount)
+	}
+	if singleToolexecCount != 0 {
+		t.Fatalf("expected 0 -toolexec/link-cache on single-shard package, got %d", singleToolexecCount)
+	}
+	if len(multiLinkDirs) != 1 {
+		t.Fatalf("expected 1 shared link cache dir for multi-shard package, got %v", multiLinkDirs)
+	}
+	for d := range multiLinkDirs {
+		if _, err := os.Stat(d); !os.IsNotExist(err) {
+			t.Fatalf("expected link cache dir %s to be cleaned up, stat err=%v", d, err)
+		}
+	}
+	if len(binCacheDirs) != 1 {
+		t.Fatalf("expected 1 shared testbin cache dir across all shards, got %v", binCacheDirs)
+	}
+	for d := range binCacheDirs {
+		if _, err := os.Stat(d); !os.IsNotExist(err) {
+			t.Fatalf("expected testbin cache dir %s to be cleaned up, stat err=%v", d, err)
+		}
+	}
+}
+
+func TestMultiShardLinkDeduplicationPreservesCachedHits(t *testing.T) {
+	tillrGateBin := buildTillrGateBinary(t, filepath.Join(t.TempDir(), "tillr-gate"))
+
+	tmp := t.TempDir()
+	repo := filepath.Join(tmp, "repo")
+	mod := filepath.Join(repo, "tools", "example")
+	wrapDir := filepath.Join(tmp, "wrap")
+	for _, d := range []string{mod, filepath.Join(repo, "tools", "gate"), wrapDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	realLinkLog := filepath.Join(tmp, "real-link.log")
+	linkWrapper := filepath.Join(wrapDir, "link")
+	linkWrapperScript := fmt.Sprintf("#!/bin/sh\ncase \" $* \" in *\" -o \"*) printf 'link %%s\\n' \"$*\" >> %q ;; esac\nexec \"$REAL_LINK\" \"$@\"\n", realLinkLog)
+	if err := os.WriteFile(linkWrapper, []byte(linkWrapperScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gateWrapper := filepath.Join(wrapDir, "tillr-gate-wrap")
+	gateWrapperScript := fmt.Sprintf(`#!/bin/sh
+if [ "${1:-}" = "shards" ] && [ "${2:-}" = "--link-cache" ]; then
+  tool="$3"
+  shift 3
+  case "$(basename "$tool")" in
+    link|link.exe)
+      REAL_LINK="$tool" exec %q shards --link-cache %q "$@"
+      ;;
+  esac
+  exec %q shards --link-cache "$tool" "$@"
+fi
+exec %q "$@"
+`, tillrGateBin, linkWrapper, tillrGateBin, tillrGateBin)
+	if err := os.WriteFile(gateWrapper, []byte(gateWrapperScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(mod, "go.mod"), []byte("module example.com/example\n\ngo 1.26.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var src strings.Builder
+	src.WriteString("package example\nimport \"testing\"\n")
+	for i := 0; i < 100; i++ {
+		fmt.Fprintf(&src, "func TestCase%03d(t *testing.T) {}\n", i)
+	}
+	if err := os.WriteFile(filepath.Join(mod, "a_test.go"), []byte(src.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "tools", "gate", "go-test-edges.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	goCache := filepath.Join(tmp, "gocache")
+	durable := filepath.Join(tmp, "durable")
+	t.Setenv("GOCACHE", goCache)
+	t.Setenv("TMPDIR", durable)
+	t.Setenv("YOLO_DURABLE_DIR", durable)
+
+	sel := &goaffected.Selection{
+		Selected: []goaffected.SelectedPackage{{
+			Module:     "tools/example",
+			ImportPath: "example.com/example",
+			DirRel:     "tools/example",
+			TestFiles:  []string{"a_test.go"},
+			Reason:     "direct",
+		}},
+	}
+
+	rc1, out1, _, err := goaffected.RunSelectedTests(repo, sel, goaffected.RunOptions{
+		DisableProgress: true,
+		ExePath:         gateWrapper,
+	})
+	if err != nil || rc1 != 0 {
+		t.Fatalf("first RunSelectedTests: rc=%d err=%v\n%s", rc1, err, out1)
+	}
+	rawLinkLog, err := os.ReadFile(realLinkLog)
+	if err != nil {
+		t.Fatalf("read real-link.log: %v", err)
+	}
+	linkRuns := strings.Count(string(rawLinkLog), "\n")
+	if linkRuns != 1 {
+		t.Fatalf("expected cmd/link to run once across 6 shards via link-cache, got %d runs", linkRuns)
+	}
+	if entries, err := os.ReadDir(durable); err == nil {
+		for _, ent := range entries {
+			if strings.HasPrefix(ent.Name(), "go-affected-linkcache-") || strings.HasPrefix(ent.Name(), "go-affected-bincache-") {
+				t.Fatalf("expected cache dir %s to be cleaned up", ent.Name())
+			}
+		}
+	}
+
+	rc2, out2, ev2, err := goaffected.RunSelectedTests(repo, sel, goaffected.RunOptions{
+		DisableProgress: true,
+		ExePath:         gateWrapper,
+	})
+	if err != nil || rc2 != 0 {
+		t.Fatalf("second RunSelectedTests: rc=%d err=%v\n%s", rc2, err, out2)
+	}
+	if ev2 == nil || len(ev2.Packages) != 1 || !ev2.Packages[0].Cached {
+		t.Fatalf("expected Cached=true on repeat multi-shard run, got ev=%+v\nout=%s", ev2, out2)
+	}
+	rawLinkLog2, err := os.ReadFile(realLinkLog)
+	if err != nil {
+		t.Fatalf("read real-link.log after repeat: %v", err)
+	}
+	if linkRuns2 := strings.Count(string(rawLinkLog2), "\n"); linkRuns2 != 1 {
+		t.Fatalf("expected 0 additional cmd/link runs on cached repeat, got %d total", linkRuns2)
+	}
+}
+
+func TestGoAffectedSharesTestBinCacheAndPreservesPureGoCache(t *testing.T) {
+	tillrModDir, err := filepath.Abs("../../tillr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	repo := filepath.Join(tmp, "repo")
+	mod := filepath.Join(repo, "tools", "example")
+	cliDir := filepath.Join(mod, "cmd", "samplecli")
+	for _, d := range []string{cliDir, filepath.Join(repo, "tools", "gate")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	goMod := fmt.Sprintf("module example.com/example\n\ngo 1.26.0\n\nrequire github.com/mschulkind-oss/tillr v0.0.0\n\nreplace github.com/mschulkind-oss/tillr => %s\n", tillrModDir)
+	if err := os.WriteFile(filepath.Join(mod, "go.mod"), []byte(goMod), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cliDir, "main.go"), []byte("package main\nimport \"fmt\"\nfunc main() { fmt.Println(\"ok-cli\") }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var src strings.Builder
+	src.WriteString(`package example_test
+import (
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+
+	"github.com/mschulkind-oss/tillr/testbin"
+)
+
+var cliBin = testbin.New("samplecli", ".", "./cmd/samplecli")
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	cliBin.Cleanup()
+	os.Exit(code)
+}
+`)
+	for i := 0; i < 24; i++ {
+		fmt.Fprintf(&src, "func TestPure%02d(t *testing.T) {}\n", i)
+	}
+	src.WriteString(`func TestCLI(t *testing.T) {
+	out, err := exec.Command(cliBin.Path(t)).CombinedOutput()
+	if err != nil {
+		t.Fatalf("cli: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "ok-cli") {
+		t.Fatalf("unexpected output: %q", string(out))
+	}
+}
+`)
+	if err := os.WriteFile(filepath.Join(mod, "suite_test.go"), []byte(src.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "tools", "gate", "go-test-edges.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	goCache := filepath.Join(tmp, "gocache")
+	t.Setenv("GOCACHE", goCache)
+
+	// Run 1 with durable1: pure-Go subset runs without building CLI.
+	durable1 := filepath.Join(tmp, "durable1")
+	t.Setenv("TMPDIR", durable1)
+	t.Setenv("YOLO_DURABLE_DIR", durable1)
+	pureSel := &goaffected.Selection{
+		Selected: []goaffected.SelectedPackage{{
+			Module:        "tools/example",
+			ImportPath:    "example.com/example",
+			DirRel:        "tools/example",
+			TestFiles:     []string{"suite_test.go"},
+			SelectedTests: []string{"TestPure00", "TestPure01"},
+			Reason:        "direct",
+		}},
+	}
+	rc1, out1, _, err := goaffected.RunSelectedTests(repo, pureSel, goaffected.RunOptions{DisableProgress: true})
+	if err != nil || rc1 != 0 {
+		t.Fatalf("pure-Go run 1: rc=%d err=%v\n%s", rc1, err, out1)
+	}
+
+	// Run 2 with a DIFFERENT durable2 (so TILLR_TEST_BIN_CACHE_DIR changes):
+	// pure-Go subset must still hit Go's native `(cached)` test cache.
+	durable2 := filepath.Join(tmp, "durable2")
+	t.Setenv("TMPDIR", durable2)
+	t.Setenv("YOLO_DURABLE_DIR", durable2)
+	rc2, out2, ev2, err := goaffected.RunSelectedTests(repo, pureSel, goaffected.RunOptions{DisableProgress: true})
+	if err != nil || rc2 != 0 {
+		t.Fatalf("pure-Go run 2: rc=%d err=%v\n%s", rc2, err, out2)
+	}
+	if ev2 == nil || len(ev2.Packages) != 1 || !ev2.Packages[0].Cached {
+		t.Fatalf("expected Cached=true on pure-Go shard across changing %s, got ev=%+v\nout=%s", testbin.CacheDirEnv, ev2, out2)
+	}
+
+	// CLI-invoking subset builds and runs successfully using the shared cache dir.
+	cliSel := &goaffected.Selection{
+		Selected: []goaffected.SelectedPackage{{
+			Module:        "tools/example",
+			ImportPath:    "example.com/example",
+			DirRel:        "tools/example",
+			TestFiles:     []string{"suite_test.go"},
+			SelectedTests: []string{"TestCLI"},
+			Reason:        "direct",
+		}},
+	}
+	rc3, out3, _, err := goaffected.RunSelectedTests(repo, cliSel, goaffected.RunOptions{DisableProgress: true})
+	if err != nil || rc3 != 0 {
+		t.Fatalf("CLI run: rc=%d err=%v\n%s", rc3, err, out3)
 	}
 }

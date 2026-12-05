@@ -126,7 +126,7 @@ func TestRunSelectedTestsExcludesListedTests(t *testing.T) {
 
 	// Unsharded whole package: no -run, a -skip joining the top-level test and the subtest.
 	cmds := runDisabled(t, repo, item, d)
-	if len(cmds) != 1 || strings.Join(cmds[0], " ") != "go test -json -ldflags=-s -w -timeout 0 -p 1 -parallel 1 -skip ^TestOne$|^TestTwo$/^sub$ "+disabledPkg {
+	if len(cmds) != 1 || strings.Join(cmds[0], " ") != "go test -json -ldflags=-s -w -vet=off -timeout 0 -p 1 -parallel 1 -skip ^TestOne$|^TestTwo$/^sub$ "+disabledPkg {
 		t.Fatalf("unsharded: %v", cmds)
 	}
 	// Without the list nothing is skipped.
