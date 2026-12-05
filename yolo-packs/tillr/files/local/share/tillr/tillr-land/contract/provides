@@ -1,2 +1,5 @@
 # tillr-land contract: provides (docs/design/tillr-utility-contracts.md, P1)
-# Baseline manifest (Slice 5). Populated in Slice 8.
+# One entry per line: <kind> <name> <file under contract/ that holds it>. Every entry is
+# pinned by a test in tools/tillr-land/contract_test.go. Sentences are never contract (P5).
+# Baseline manifest (Slice 5). Populated in Slice 8; landing-proof added in Slice 12.
+face landing-proof landing-proof/proof.json

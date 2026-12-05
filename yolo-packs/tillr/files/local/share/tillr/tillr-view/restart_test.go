@@ -187,6 +187,37 @@ func TestViewRestartRefusesABinaryThatFailsItsCheck(t *testing.T) {
 	}
 }
 
+// `restart --wait --json` prints the one answer record the roller reads: the id line and the
+// printed answer line are not part of it, and a refusal still exits nonzero.
+func TestViewRestartJSONPrintsOnlyTheAnswerRecord(t *testing.T) {
+	v := startServedView(t)
+	next := v.exe + ".next"
+	if err := os.WriteFile(next, []byte("#!/bin/sh\necho 'the store cannot be opened' >&2\nexit 2\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(next, v.exe); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, viewBin, "restart", "--store", v.store, "--wait", "--json").Output()
+	exit, ok := err.(*exec.ExitError)
+	if !ok || exit.ExitCode() == 0 {
+		t.Fatalf("a refused restart --json exited %v", err)
+	}
+	var answer struct {
+		RequestID string `json:"request_id"`
+		Role      string `json:"role"`
+		Answer    string `json:"answer"`
+	}
+	if err := json.Unmarshal(out, &answer); err != nil {
+		t.Fatalf("stdout is not one JSON record: %v\n%s", err, out)
+	}
+	if answer.Answer != "refused" || answer.Role != "view" || !strings.HasPrefix(answer.RequestID, "restart-view-") {
+		t.Fatalf("answer record = %+v", answer)
+	}
+}
+
 // A candidate that passes its check and is gone before the exec leaves the old server
 // serving: the refusal is recorded and the listener is back.
 func TestViewRestartKeepsServingWhenTheExecFailsAfterTheCheck(t *testing.T) {

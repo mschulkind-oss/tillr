@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -35,6 +36,7 @@ func restartFace(args []string) int {
 	storePath := fs.String("store", "", "the store the server reads")
 	root := fs.String("root", "", "the repository whose store is read (default store: <root>/.tillr/state.db)")
 	wait := fs.Bool("wait", false, "block until the server answers the request, then print the answer")
+	asJSON := fs.Bool("json", false, "with --wait, print the answer as one JSON record and not the request id and the answer line")
 	if code := parseFlags(fs, args); code != record.ExitOK {
 		if code == helpExit {
 			return record.ExitOK
@@ -58,7 +60,9 @@ func restartFace(args []string) int {
 		fmt.Fprintf(os.Stderr, "tillr-view: %v\n", err)
 		return record.ExitInternal
 	}
-	fmt.Println(request.ID)
+	if !*asJSON || !*wait {
+		fmt.Println(request.ID)
+	}
 	if !*wait {
 		return record.ExitOK
 	}
@@ -67,7 +71,16 @@ func restartFace(args []string) int {
 		fmt.Fprintf(os.Stderr, "tillr-view: %v\n", err)
 		return record.ExitInternal
 	}
-	fmt.Println(answer)
+	if *asJSON {
+		body, err := json.Marshal(answer)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "tillr-view: %v\n", err)
+			return record.ExitInternal
+		}
+		fmt.Println(string(body))
+	} else {
+		fmt.Println(answer)
+	}
 	if answer.Answer == restart.AnswerRefused {
 		return 1
 	}

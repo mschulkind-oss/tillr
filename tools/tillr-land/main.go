@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -50,6 +51,8 @@ func dispatch(args []string) int {
 		return passFace(rest)
 	case "one":
 		return oneFace(rest)
+	case "landing-proof":
+		return landingProofFace(rest)
 	default:
 		return fail(land.Usagef("unknown face %q: want %s", face, faceList))
 	}
@@ -209,9 +212,36 @@ func printRecord(env record.Envelope) int {
 	return record.ExitOK
 }
 
+// landingProofFace prints the gated and landed trees of the landing that moved the trunk to
+// one commit, as one JSON record; it exits 1 when no landed row names the commit.
+func landingProofFace(args []string) int {
+	fs := newFlagSet("landing-proof")
+	path := fs.String("store", "", "the store to read")
+	commit := fs.String("trunk-after", "", "the trunk commit a landing produced")
+	if err := parseFlags(fs, args); err != nil {
+		return fail(err)
+	}
+	if *path == "" || *commit == "" {
+		return fail(land.Usagef("landing-proof needs --store <path> and --trunk-after <sha>"))
+	}
+	proof, err := land.ReadProof(context.Background(), *path, *commit)
+	if errors.Is(err, land.ErrNoLanding) {
+		return fail(land.Externalf("%v %s", err, *commit))
+	}
+	if err != nil {
+		return fail(openFailure(err))
+	}
+	raw, err := json.Marshal(proof)
+	if err != nil {
+		return fail(land.Internalf("encoding the record: %v", err))
+	}
+	fmt.Println(string(raw))
+	return record.ExitOK
+}
+
 // faceList is this binary's faces, in the order the usage lines print them. One home, so
 // the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "pass or one"
+const faceList = "pass, one or landing-proof"
 
 // errHelp is what parseFlags answers for a `--help`. A face's flags are the layer-1
 // surface (docs/reference/tillr-distribution.md, "Documentation split"), so a help request is an answer and
