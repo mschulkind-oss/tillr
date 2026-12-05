@@ -676,6 +676,13 @@ func (l *Loop) betweenNodeRebaseTrunkGreen(ctx context.Context, decision *Decisi
 			spec.Continue = true
 			spec.KeptHeadSHA = ""
 			spec.KeptItemBaseSHA = ""
+		} else {
+			if spec.KeptItemBaseSHA != "" {
+				spec.KeptItemBaseSHA = tg.TargetSHA
+			}
+			if spec.KeptHeadSHA != "" {
+				spec.KeptHeadSHA = newHead
+			}
 		}
 		spec.BaseAdvanceNote = fmt.Sprintf("Base advanced: rebased prior node work from %s onto %s (%s) before staging this node; node base is %s.",
 			shortSHA(itemBase), shortSHA(tg.TargetSHA), tg.State, shortSHA(newHead))

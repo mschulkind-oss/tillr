@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1030,4 +1031,160 @@ func TestStageDispatchesBetweenNodeRebaseConflictFromReturnedEvaluator(t *testin
 			return nil
 		})
 	})
+}
+
+func TestBetweenNodeRebaseUpdatesBaseForPreVerifyS1AndFence(t *testing.T) {
+	ctx := context.Background()
+	f, l, _, c, oldBase, report := ordinaryCandidateFixture(t)
+
+	wf := &Workflow{
+		Name: "plan-build-verify", Version: 1,
+		Stages: []WorkflowStage{
+			{ID: "plan", Kind: "agent", Seat: "plan", Access: "read_only"},
+			{ID: "build", Kind: "agent", Seat: "build", Access: "write", WriteScope: WorkflowScope{Paths: []string{"allowed.txt"}}},
+			{ID: "verify", Kind: "agent", Seat: "verify", Access: "read_only"},
+		},
+	}
+	laneDir := l.laneDirPath(c.LaneID)
+	target := l.laneTarget(c.LaneID)
+	// Reset lane to oldBase as left by read-only plan node.
+	runGit(t, target, "reset", "-q", "--hard", oldBase)
+
+	// Advance trunk with >27 unrelated files (exceeding S1's file limit) outside build's write_scope.
+	if err := os.MkdirAll(filepath.Join(f.root, "outside"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 30 {
+		name := fmt.Sprintf("outside/unrelated-%02d.txt", i)
+		writeForkFile(t, filepath.Join(f.root, name), "unrelated trunk change\n")
+	}
+	runGit(t, f.root, "add", "outside")
+	runGit(t, f.root, "commit", "-qm", "chore: 30 unrelated trunk files")
+	targetSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	if _, wrote, err := trunkgreen.WriteMonotonic(ctx, f.root, laneDir, trunkgreen.Status{
+		State:          trunkgreen.StateCheckRepairedOnTip,
+		StagedBaseSHA:  oldBase,
+		TargetSHA:      targetSHA,
+		RepairedChecks: []string{"go-test-tillr-drain"},
+		UpdatedAt:      time.Now().UTC().Format(time.RFC3339),
+	}); err != nil || !wrote {
+		t.Fatalf("WriteMonotonic: wrote=%v err=%v", wrote, err)
+	}
+
+	buildRunID := "run-" + c.ItemID + "-a1-n2"
+	d := Decision{
+		Action:         ActionDispatch,
+		ItemID:         c.ItemID,
+		LaneID:         c.LaneID,
+		Workflow:       wf,
+		NodeIndex:      1,
+		NodeBaseSHA:    oldBase,
+		NodeStartRunID: c.RunID,
+		Attempt:        1,
+		RunRequest: &run.Request{
+			RunID:      buildRunID,
+			ItemID:     c.ItemID,
+			LaneID:     c.LaneID,
+			Backend:    "fixture",
+			WorkingDir: WorktreeDir,
+			Command:    []string{"true"},
+		},
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO node_runs(item_id, attempt, node_id, run_id, outcome) VALUES(?, 1, 'plan', ?, 'passed')`, c.ItemID, c.RunID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO node_runs(item_id, attempt, node_id, run_id, outcome) VALUES(?, 1, 'build', ?, 'running')`, c.ItemID, buildRunID); err != nil {
+			return err
+		}
+		return appendEffect(tx, dispatchStartedKind, buildRunID, pendingWork{Decision: d, BaseSHA: oldBase, Ready: true}, l.cfg.Now().UTC())
+	})
+	l.cfg.Stage = &LaneStager{
+		Root:     f.root,
+		Store:    l.cfg.Store,
+		LaneRoot: l.cfg.LaneRoot,
+		Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"),
+		Now:      l.cfg.Now,
+	}
+
+	staged, err := l.stageDispatches(ctx, []Decision{d}, targetSHA, &LoopResult{})
+	if err != nil {
+		t.Fatalf("stageDispatches: %v\n%s", err, report.String())
+	}
+	if len(staged) != 1 {
+		t.Fatalf("staged = %d, want 1\n%s", len(staged), report.String())
+	}
+	if staged[0].NodeBaseSHA != targetSHA {
+		t.Fatalf("staged NodeBaseSHA = %s, want %s", staged[0].NodeBaseSHA, targetSHA)
+	}
+	if got := l.laneFile(c.LaneID, ItemBaseSHAFile); got != targetSHA {
+		t.Fatalf("ItemBaseSHAFile = %s, want %s", got, targetSHA)
+	}
+	if got, err := l.pendingItemBase(ctx, c.ItemID); err != nil || got != targetSHA {
+		t.Fatalf("pendingItemBase = %q (%v), want %s", got, err, targetSHA)
+	}
+
+	// Build node commits only the 1 allowed file on top of targetSHA.
+	writeForkFile(t, filepath.Join(target, "allowed.txt"), "candidate change\n")
+	runGit(t, target, "add", "allowed.txt")
+	runGit(t, target, "commit", "-qm", "feat: allowed change")
+	buildHead := runGit(t, target, "rev-parse", "HEAD")
+
+	rec := run.Record{
+		RunID:    buildRunID,
+		ItemID:   c.ItemID,
+		State:    run.StateExited,
+		EndCause: run.EndNormalExit,
+	}
+	if handled, err := l.settleNode(ctx, staged[0], rec, "Built.\nRESULT: done\n", oldBase, &LoopResult{}, false); err != nil || !handled {
+		t.Fatalf("settleNode: handled=%v err=%v\n%s", handled, err, report.String())
+	}
+
+	// Verify neither S1 split call nor boundary-scope-escape refusal fired.
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var splitCount int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM split_calls WHERE item_id=?`, c.ItemID).Scan(&splitCount); err != nil {
+			return err
+		}
+		if splitCount != 0 {
+			t.Fatalf("split_calls count = %d, want 0 (S1 must not fire on unrelated trunk commits)", splitCount)
+		}
+		var refusalCount int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND object_type='run' AND object_id=?`, RefusalKind, buildRunID).Scan(&refusalCount); err != nil {
+			return err
+		}
+		if refusalCount != 0 {
+			t.Fatalf("refusal count = %d, want 0 (fence must not fire on unrelated trunk commits)", refusalCount)
+		}
+		var nextPayload []byte
+		if err := r.QueryRow(`SELECT payload FROM events WHERE kind=? ORDER BY seq DESC LIMIT 1`, nodeAdvancedKind).Scan(&nextPayload); err != nil {
+			return err
+		}
+		var pw pendingWork
+		if err := json.Unmarshal(nextPayload, &pw); err != nil {
+			return err
+		}
+		if pw.Decision.NodeIndex != 2 || pw.Decision.Workflow.Stages[pw.Decision.NodeIndex].ID != "verify" {
+			t.Fatalf("advanced to node %d, want 2 (verify)", pw.Decision.NodeIndex)
+		}
+		return nil
+	})
+
+	// Also verify changeFenceEscapeAt with a stale BaseSHA does not falsely report boundary-scope-escape.
+	fenceFile := filepath.Join(laneDir, FenceFile)
+	escape, escaped, err := l.changeFenceEscapeAt(ctx, Candidate{
+		ItemID:   c.ItemID,
+		LaneID:   c.LaneID,
+		RunID:    buildRunID,
+		Worktree: target,
+		BaseSHA:  oldBase,
+		HeadSHA:  buildHead,
+	}, fenceFile, false)
+	if err != nil {
+		t.Fatalf("changeFenceEscapeAt: %v", err)
+	}
+	if escape != "" || len(escaped) != 0 {
+		t.Fatalf("changeFenceEscapeAt = (%q, %v), want empty", escape, escaped)
+	}
 }

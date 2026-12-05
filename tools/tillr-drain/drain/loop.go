@@ -5953,14 +5953,24 @@ func (l *Loop) changeFenceEscapeAt(ctx context.Context, candidate Candidate, fen
 			return ScopeEscape + ": the fork checkout is still rebasing, so its detached HEAD is not a finished candidate", nil, nil
 		}
 	}
+	diffBase := candidate.BaseSHA
+	if candidate.BaseSHA != "" && candidate.HeadSHA != "" {
+		var err error
+		diffBase, err = l.fenceDiffBase(ctx, candidate)
+		if err != nil {
+			return "", nil, err
+		}
+	}
 	if !blocked {
-		if detail, err := l.denyListViolation(ctx, candidate); err != nil || detail != "" {
+		diffCand := candidate
+		diffCand.BaseSHA = diffBase
+		if detail, err := l.denyListViolation(ctx, diffCand); err != nil || detail != "" {
 			return detail, nil, err
 		}
-		if detail, err := l.toolsBinaryViolation(ctx, candidate); err != nil || detail != "" {
+		if detail, err := l.toolsBinaryViolation(ctx, diffCand); err != nil || detail != "" {
 			return detail, nil, err
 		}
-		if detail, err := l.mechanicBoundaryViolation(ctx, candidate); err != nil || detail != "" {
+		if detail, err := l.mechanicBoundaryViolation(ctx, diffCand); err != nil || detail != "" {
 			return detail, nil, err
 		}
 		if IsRemoteSyncItem(candidate.ItemID) {
@@ -5982,13 +5992,9 @@ func (l *Loop) changeFenceEscapeAt(ctx context.Context, candidate Candidate, fen
 	if len(fence) == 0 {
 		return "", nil, nil
 	}
-	base, err := l.fenceDiffBase(ctx, candidate)
-	if err != nil {
-		return "", nil, err
-	}
 	// Disable rename detection so both the removed source and added destination
 	// are checked; a rename into scope must not hide a deletion outside it.
-	changed, err := l.git(ctx, candidate.Worktree, "diff", "--no-renames", "--name-only", "-z", base+".."+candidate.HeadSHA)
+	changed, err := l.git(ctx, candidate.Worktree, "diff", "--no-renames", "--name-only", "-z", diffBase+".."+candidate.HeadSHA)
 	if err != nil {
 		return "", nil, err
 	}

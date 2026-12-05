@@ -223,6 +223,11 @@ func (l *Loop) recordStagedNode(ctx context.Context, d Decision) error {
 			return fmt.Errorf("workflow staging lost its claim for %s", d.RunRequest.RunID)
 		}
 		work.Decision = d
+		if !l.nonLanding && d.LaneID != "" {
+			if stagedBase := l.laneBase(d.LaneID); stagedBase != "" {
+				work.BaseSHA = stagedBase
+			}
+		}
 		return appendEffect(tx, dispatchStartedKind, d.RunRequest.RunID, work, l.cfg.Now().UTC())
 	})
 }
@@ -1642,6 +1647,9 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		// Pre-verify: an unjudged candidate over the S1 limit goes to design, not verify.
 		cand := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: base, HeadSHA: head, BaseRef: l.lanePatchRef(d.LaneID),
 			RefusalDetail: preVerifySizeLimitDetail}
+		if s1Base, err := l.fenceDiffBase(ctx, cand); err == nil && s1Base != "" {
+			cand.BaseSHA = s1Base
+		}
 		size, sizeErr := l.measureCandidateSize(ctx, cand)
 		if sizeErr == nil && s1Holds(size) {
 			call, err := l.verifierSplitCall(ctx, cand, &size, l.cfg.Now().UTC())
