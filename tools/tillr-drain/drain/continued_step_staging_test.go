@@ -434,11 +434,11 @@ func TestRepeatedUnchangedStagingFailureIsHeldOnceAndNotRetried(t *testing.T) {
 		t.Fatal(err)
 	}
 	sRead.Close()
-	// The held fault named a filed defect item as its clearing fact, so item-a also waits on
-	// that defect (a blocked_by edge). Authorizing the retry clears the fault but not the
-	// edge, so item-a stays blocked and is not staged again until the defect lands.
-	if stager.calls != 2 {
-		t.Fatalf("pass 4 after retry calls=%d, want 2 (item-a still waits on its filed defect): %+v", stager.calls, res4)
+	// In a fixture/consumer repo without tools/tillr-drain/, routine hold defect
+	// escalation is skipped, so AuthorizeRetry clears the fault with no blocked_by edge
+	// and pass 4 dispatches item-a again.
+	if stager.calls != 3 {
+		t.Fatalf("pass 4 after retry calls=%d, want 3: %+v", stager.calls, res4)
 	}
 }
 
