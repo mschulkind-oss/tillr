@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -513,6 +515,118 @@ func TestFakeProvider(t *testing.T) {
 				mustSSE(t, resp)
 			case "bedrock":
 				mustEventStream(t, resp)
+			}
+		}
+	})
+
+	t.Run("concurrent providers sharing StateDir write distinct valid captures", func(t *testing.T) {
+		s, err := ParseScript([]byte(`{"record_version":1,"rules":[{"id":"a","when":{},"text":"hi","max_matches":"unbounded"}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		const numProviders = 4
+		const reqsPerProvider = 5
+		providers := make([]*Provider, numProviders)
+		urls := make([]string, numProviders)
+		for i := range numProviders {
+			p, err := NewProvider(ProviderOptions{
+				Script:   s,
+				StateDir: dir,
+				Key:      fmt.Sprintf("p-%d", i),
+				ItemID:   "item-t",
+				RunID:    fmt.Sprintf("run-%d", i),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			u, err := p.Start()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(p.Close)
+			providers[i] = p
+			urls[i] = u
+		}
+
+		client := &http.Client{Timeout: 10 * time.Second}
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		errs := make(chan error, numProviders*reqsPerProvider)
+		for i := range numProviders {
+			for range reqsPerProvider {
+				wg.Add(1)
+				go func(u string) {
+					defer wg.Done()
+					<-start
+					resp, err := client.Post(u+"/", "application/json", bytes.NewReader(loopbackBody(userText("go"))))
+					if err != nil {
+						errs <- err
+						return
+					}
+					defer resp.Body.Close()
+					raw, err := io.ReadAll(resp.Body)
+					if err != nil {
+						errs <- err
+						return
+					}
+					if resp.StatusCode != http.StatusOK {
+						errs <- fmt.Errorf("status %d: %s", resp.StatusCode, raw)
+						return
+					}
+					if _, err := (contracts.LoopbackContract{}).Validate(raw); err != nil {
+						errs <- err
+					}
+				}(urls[i])
+			}
+		}
+		close(start)
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			t.Errorf("concurrent request failed: %v", err)
+		}
+
+		caps, err := providers[0].Captures()
+		if err != nil {
+			t.Fatalf("Captures() error: %v", err)
+		}
+		if len(caps) != numProviders*reqsPerProvider {
+			t.Fatalf("got %d captures, want %d", len(caps), numProviders*reqsPerProvider)
+		}
+		seenReq := make(map[string]bool, len(caps))
+		seenResp := make(map[string]bool, len(caps))
+		for _, c := range caps {
+			if c.Dialect != "loopback" {
+				t.Errorf("dialect = %q, want loopback", c.Dialect)
+			}
+			if c.Status != http.StatusOK {
+				t.Errorf("status = %d, want 200", c.Status)
+			}
+			if seenReq[c.RequestPath] {
+				t.Errorf("duplicate request capture path %s", c.RequestPath)
+			}
+			seenReq[c.RequestPath] = true
+			if seenResp[c.ResponsePath] {
+				t.Errorf("duplicate response capture path %s", c.ResponsePath)
+			}
+			seenResp[c.ResponsePath] = true
+
+			req, err := os.ReadFile(c.RequestPath)
+			if err != nil {
+				t.Errorf("read %s: %v", c.RequestPath, err)
+				continue
+			}
+			if err := (contracts.LoopbackContract{}).ValidateRequest(req); err != nil {
+				t.Errorf("ValidateRequest(%s): %v", c.RequestPath, err)
+			}
+			resp, err := os.ReadFile(c.ResponsePath)
+			if err != nil {
+				t.Errorf("read %s: %v", c.ResponsePath, err)
+				continue
+			}
+			if _, err := (contracts.LoopbackContract{}).Validate(resp); err != nil {
+				t.Errorf("Validate(%s): %v", c.ResponsePath, err)
 			}
 		}
 	})

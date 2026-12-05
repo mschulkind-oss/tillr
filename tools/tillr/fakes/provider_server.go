@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mschulkind-oss/tillr/fakes/contracts"
@@ -60,7 +61,6 @@ type Provider struct {
 	lastKey     string
 	pendingNew  bool
 	sessionMode string
-	captureSeq  int
 	srv         *http.Server
 	ln          net.Listener
 }
@@ -140,7 +140,10 @@ type Capture struct {
 	Status       int
 }
 
-var captureName = regexp.MustCompile(`^(\d{4})-(loopback|bedrock)\.req\.json$`)
+var (
+	providerCaptureSeq atomic.Int64
+	captureName        = regexp.MustCompile(`^(\d+-\d+)-(loopback|bedrock)\.req\.json$`)
+)
 
 // Captures lists recorded exchanges in order.
 func (p *Provider) Captures() ([]Capture, error) {
@@ -581,14 +584,14 @@ func (p *Provider) serve(w http.ResponseWriter, r *http.Request) {
 	if bedrock {
 		dialect = "bedrock"
 	}
-	seq := p.capture(dialect, body)
+	prefix := p.capture(dialect, body)
 	record := func(status int, ext string, data []byte) {
 		if p.opts.StateDir == "" {
 			return
 		}
-		name := fmt.Sprintf("%04d-%s.resp.%s", seq, dialect, ext)
+		name := fmt.Sprintf("%s-%s.resp.%s", prefix, dialect, ext)
 		if status != http.StatusOK {
-			name = fmt.Sprintf("%04d-%s.resp.http-%d", seq, dialect, status)
+			name = fmt.Sprintf("%s-%s.resp.http-%d", prefix, dialect, status)
 		}
 		_ = os.WriteFile(filepath.Join(p.opts.StateDir, "captures", name), data, 0o644)
 	}
@@ -673,16 +676,14 @@ func (p *Provider) serve(w http.ResponseWriter, r *http.Request) {
 	p.respond(w, r, nil, rep, bedrock, turn.Model, record)
 }
 
-// capture stores the request body and returns its sequence number.
-func (p *Provider) capture(dialect string, body []byte) int {
-	p.mu.Lock()
-	p.captureSeq++
-	seq := p.captureSeq
-	p.mu.Unlock()
+// capture stores the request body and returns its unique filename prefix.
+func (p *Provider) capture(dialect string, body []byte) string {
+	seq := providerCaptureSeq.Add(1)
+	prefix := fmt.Sprintf("%04d-%06d", os.Getpid()%10000, seq)
 	if p.opts.StateDir != "" {
-		_ = os.WriteFile(filepath.Join(p.opts.StateDir, "captures", fmt.Sprintf("%04d-%s.req.json", seq, dialect)), body, 0o644)
+		_ = os.WriteFile(filepath.Join(p.opts.StateDir, "captures", fmt.Sprintf("%s-%s.req.json", prefix, dialect)), body, 0o644)
 	}
-	return seq
+	return prefix
 }
 
 // effects applies the rule's transport-level behavior that precedes or
