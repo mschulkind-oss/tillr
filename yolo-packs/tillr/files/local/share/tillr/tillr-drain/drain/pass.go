@@ -3584,10 +3584,6 @@ plans:
 			holds = append(holds, d)
 			continue
 		}
-		if (d.Action == ActionDispatch || d.Action == ActionRetry) && l.rollBlocksDispatch() {
-			restartWaiting = append(restartWaiting, d)
-			continue
-		}
 		if d.Action == ActionJudge && l.coordinatorOwnsJudge(p.work) {
 			coordinatorPending = true
 			if l.isGateCoordinatorActive() && isCandidateGateEligible(p.work, "") {

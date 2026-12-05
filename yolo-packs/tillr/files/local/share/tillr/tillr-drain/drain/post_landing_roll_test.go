@@ -173,3 +173,44 @@ func TestRollEnvNameMatchesRollProgram(t *testing.T) {
 		t.Fatalf("drain writes %q, roll reads %q", rollargs.Env, roll.LoopArgsEnv)
 	}
 }
+
+func TestPostLandingRedScenarioSuiteStaysOnOldBinaryAndFilesTrunkFixer(t *testing.T) {
+	t.Parallel()
+	l, _, commit := actionFixture(t)
+	tip := commit("tools/tillr-drain/change")
+	l.cfg.PostLanding.Roll = settings.Roll{
+		Paths:   []string{"tools/tillr*/"},
+		Command: "echo 'scenario suite: TestScenarioIncidentPendingRollDoesNotHoldStarts failed' >&2; exit 1",
+	}
+	ctx := context.Background()
+	l.afterLanding(ctx, tip)
+	waitAction(t, &l.rollAction)
+
+	if _, err := os.Stat(filepath.Join(l.cfg.Root, "bin", "tillr-drain")); !os.IsNotExist(err) {
+		t.Fatalf("red scenario roll should not install new binary, stat err=%v", err)
+	}
+	s, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		state, err := restart.ReadState(r, restart.RoleDrain)
+		if err != nil {
+			return err
+		}
+		if len(state.Pending) != 0 {
+			t.Fatalf("red scenario roll requested restart: %+v", state.Pending)
+		}
+		var fixerID string
+		if err := r.QueryRow(`SELECT item_id FROM items WHERE item_id LIKE 'fixer-main-%' LIMIT 1`).Scan(&fixerID); err != nil {
+			t.Fatalf("expected trunk fixer for red scenario suite: %v", err)
+		}
+		if fixerID != TrunkFixerID(tip) {
+			t.Fatalf("fixerID = %q, want %q", fixerID, TrunkFixerID(tip))
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

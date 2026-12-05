@@ -244,3 +244,20 @@ func insertRollFailed(deps *Deps, store, commit, step, detail string) error {
 		RunOpts{CaptureOutput: true})
 	return err
 }
+
+// RecordScenarioAdmission appends a drain.scenario-admitted event for digest to the store.
+func RecordScenarioAdmission(deps *Deps, store, digest, commit, scenarioRun string) error {
+	if store == "" || digest == "" || scenarioRun == "" {
+		return nil
+	}
+	absStore, err := filepath.Abs(store)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(absStore); err != nil {
+		return err
+	}
+	_, err = deps.run([]string{DrainProgram, "scenario-admitted", "--store", absStore, "--digest", digest, "--commit", commit, "--scenario-run", scenarioRun},
+		RunOpts{CaptureOutput: true})
+	return err
+}

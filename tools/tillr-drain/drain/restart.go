@@ -86,6 +86,7 @@ func (l *Loop) publishDrainBuild(ctx context.Context) error {
 		RestartRequest: carriedRestart,
 		SessionID:      sessionID,
 		LoopOwner:      here,
+		ScenarioRun:    l.build.ScenarioRun,
 	}
 	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {

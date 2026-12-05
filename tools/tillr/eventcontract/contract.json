@@ -215,6 +215,7 @@
         "drain.run-superseded",
         "drain.running-without-run",
         "drain.running-without-run-cleared",
+        "drain.scenario-admitted",
         "drain.seat-escalated",
         "drain.set-aside",
         "drain.settings-current",

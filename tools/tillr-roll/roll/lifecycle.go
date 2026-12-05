@@ -336,6 +336,22 @@ func (s *rollSession) CheckLoopCompatibility(_ context.Context, in CheckLoopInpu
 	}
 	s.schemaRoll = schemaRollRequired(checkedRes.Stdout)
 
+	scenarioRun, err := s.deps.runScenarios(s.root, in.SourceDir, in.StageDir, s.work, s.tip, in.Store, s.buildEnv)
+	if err != nil {
+		return CheckLoopOutput{}, err
+	}
+	if scenarioRun != "" {
+		drainDigest, dErr := Digest(filepath.Join(in.StageDir, DrainProgram))
+		if dErr != nil {
+			return CheckLoopOutput{}, &RollFailedError{Step: "scenario suite", Cause: dErr, Detail: dErr.Error()}
+		}
+		if err := s.deps.stepped("store check", func() error {
+			return s.deps.recordScenarioAdmission(in.Store, drainDigest, s.tip, scenarioRun)
+		}); err != nil {
+			return CheckLoopOutput{}, err
+		}
+	}
+
 	if err := s.deps.stepped("store check", func() error {
 		var err error
 		s.old, err = s.deps.builds(in.Store)

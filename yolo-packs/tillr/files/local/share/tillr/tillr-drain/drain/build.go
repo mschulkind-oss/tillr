@@ -57,6 +57,9 @@ type BuildStamp struct {
 	// Executable is the path of the running program, so "which of the installs am I looking
 	// at" is answered by the record rather than by `ps`.
 	Executable string `json:"executable"`
+	// ScenarioRun is the admitting scenario run ID that verified this build before it
+	// entered the live queue.
+	ScenarioRun string `json:"scenario_run,omitempty"`
 }
 
 // Named reports whether the stamp identifies a build at all. A stamp with neither a
@@ -95,6 +98,9 @@ func (b BuildStamp) String() string {
 	if green == "" {
 		green = "unknown"
 	}
+	if b.ScenarioRun != "" {
+		return fmt.Sprintf("%s (%s) green %s digest %s exe %s scenario %s", rev, at, green, digest, exe, b.ScenarioRun)
+	}
 	return fmt.Sprintf("%s (%s) green %s digest %s exe %s", rev, at, green, digest, exe)
 }
 
@@ -119,7 +125,7 @@ var (
 )
 
 func ReadBuildStamp() BuildStamp {
-	stamp := BuildStamp{Revision: greenRevision, GreenCommit: greenRevision}
+	stamp := BuildStamp{Revision: greenRevision, GreenCommit: greenRevision, ScenarioRun: os.Getenv("TILLR_SCENARIO_RUN")}
 	stamp.SupportRevision = supportRevision
 	exe, err := os.Executable()
 	if err == nil {

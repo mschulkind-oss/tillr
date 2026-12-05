@@ -47,7 +47,7 @@ func TestDeferredRestartDoesNotBlockRunHandoff(t *testing.T) {
 	}
 }
 
-func TestRollActionBlocksRunHandoff(t *testing.T) {
+func TestRollActionDoesNotBlockRunHandoff(t *testing.T) {
 	h := newRestartHarness(t, nil, nil)
 	ctx := context.WithValue(context.Background(), runStartAdmissionKey{}, h.l)
 	release, done := make(chan struct{}), make(chan struct{})
@@ -55,8 +55,11 @@ func TestRollActionBlocksRunHandoff(t *testing.T) {
 	defer func() { close(release); <-done }()
 	steps := &ProcessSteps{Store: h.f.storePath}
 	cmd := exec.Command("true")
-	if err := steps.startRunFaceContext(ctx, cmd, run.Request{RunID: "while-rolling"}); !errors.Is(err, errRestartPending) || cmd.Process != nil {
-		t.Fatalf("active binary roll started a face: err=%v process=%v", err, cmd.Process)
+	if err := steps.startRunFaceContext(ctx, cmd, run.Request{RunID: "while-rolling"}); err != nil {
+		t.Fatalf("active binary roll blocked run handoff: err=%v process=%v", err, cmd.Process)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
 	}
 }
 

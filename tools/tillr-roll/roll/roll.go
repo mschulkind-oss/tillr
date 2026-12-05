@@ -520,6 +520,38 @@ func InstallCommit(root, live, tip string, noRequest bool, store string, retirem
 	return session.run(context.Background())
 }
 
+func shortHex(s string) string {
+	if len(s) > 12 {
+		return s[:12]
+	}
+	return s
+}
+
+// RunScenarios runs the scenario suite in source against the staged binaries in stage
+// and returns the admitting scenario run ID on success.
+func RunScenarios(root, source, stage, work, tip, store string, buildEnv []string, deps *Deps) (string, error) {
+	scenarioDir := filepath.Join(source, "tools/tillr/scenario")
+	if !isDir(scenarioDir) {
+		return "", nil
+	}
+	drainDigest, err := Digest(filepath.Join(stage, DrainProgram))
+	if err != nil {
+		return "", &RollFailedError{Step: "scenario suite", Cause: err, Detail: err.Error()}
+	}
+	scenarioRun := fmt.Sprintf("scenario-%s-%s", shortHex(tip), shortHex(drainDigest))
+	scenarioEnv := withEnvVar(buildEnv, "TILLR_SCENARIO_BIN_DIR", stage)
+	if err := deps.stepped("scenario suite", func() error {
+		_, err := deps.run([]string{"go", "test", "-timeout", "0", "./scenario"}, RunOpts{
+			Dir: filepath.Join(source, "tools/tillr"),
+			Env: scenarioEnv,
+		})
+		return err
+	}); err != nil {
+		return "", err
+	}
+	return scenarioRun, nil
+}
+
 // Roll rolls one commit: the named commit, or HEAD at the moment the lock is acquired.
 func Roll(root, live string, noRequest, buildPi bool, commit string, deps *Deps) (int, error) {
 	if buildPi {

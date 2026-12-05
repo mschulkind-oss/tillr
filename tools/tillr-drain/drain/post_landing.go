@@ -323,6 +323,9 @@ func (l *Loop) rollChanged(ctx context.Context, r settings.Roll, changed, tip st
 				}
 			}
 			l.reportRollFailure(tip, "", err)
+			if err != nil {
+				l.fileScenarioRollTrunkFailure(ctx, tip, output, err)
+			}
 			l.recordAction(ctx, "roll", tip, err)
 		}, func() {
 			l.signalPassWake()
@@ -776,6 +779,47 @@ func summarizeActionOutput(output []byte) string {
 
 func (l *Loop) recordAction(ctx context.Context, action, tip string, failure error) {
 	l.recordActionWhat(ctx, action, "", tip, failure)
+}
+
+func (l *Loop) fileScenarioRollTrunkFailure(ctx context.Context, tip, output string, failure error) {
+	if failure == nil || l.cfg.Store == "" || tip == "" {
+		return
+	}
+	step, detail := "", ""
+	_ = l.readStore(ctx, func(r *store.Reader) error {
+		var payload []byte
+		err := r.QueryRow(
+			`SELECT payload FROM events WHERE kind = ? AND object_id = ? ORDER BY seq DESC LIMIT 1`,
+			"drain.roll-failed", tip,
+		).Scan(&payload)
+		if err != nil {
+			return nil
+		}
+		var fact struct {
+			Step   string `json:"step"`
+			Detail string `json:"detail"`
+		}
+		if json.Unmarshal(payload, &fact) == nil {
+			step, detail = fact.Step, fact.Detail
+		}
+		return nil
+	})
+	isScenario := step == "scenario suite" ||
+		strings.Contains(output, "scenario suite") ||
+		strings.Contains(failure.Error(), "scenario suite")
+	if !isScenario {
+		return
+	}
+	if detail == "" {
+		detail = strings.TrimSpace(output)
+	}
+	if detail == "" {
+		detail = failure.Error()
+	}
+	note := fmt.Sprintf("Scenario suite failed for new drain build at %s (%s); live loop remains on previous binary", shortSHA(tip), heavyBrief(detail))
+	if _, fErr := l.fileTrunkFixerNoted(ctx, tip, []string{"scenario-suite"}, GateOutcome{RepairDetail: detail}, note); fErr != nil {
+		l.reportf("loop: could not file trunk failure for red scenario suite at %s: %v\n", shortSHA(tip), fErr)
+	}
 }
 
 func (l *Loop) startCIWatchActor(ctx context.Context, _ *LoopResult) func() {

@@ -445,38 +445,8 @@ func (l *Loop) settlementHeldByBackendOrWait(r *store.Reader, d Decision, rec *r
 	return false, nil
 }
 
-// evaluatorSettlementHeldByRoll reports whether settling d will call judgeCandidate
-// while rollBlocksDispatch is true (and thus immediately fail with errRestartPending).
+// evaluatorSettlementHeldByRoll is retained for callers; pending binary rolls no
+// longer hold worker or evaluator starts under Rule 6 (D-UD5).
 func (l *Loop) evaluatorSettlementHeldByRoll(r *store.Reader, d Decision) (bool, error) {
-	if !l.rollBlocksDispatch() || !evaluatorNode(d) || d.RunRequest == nil || d.RunRequest.RunID == "" {
-		return false, nil
-	}
-	var outcome string
-	err := r.QueryRow(`SELECT outcome FROM node_runs WHERE run_id = ?`, d.RunRequest.RunID).Scan(&outcome)
-	if err == sql.ErrNoRows {
-		return true, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if outcome == "passed" {
-		return false, nil
-	}
-	var refused bool
-	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind=? AND object_type='run' AND object_id=? AND json_extract(payload,'$.step') IN (?, ?))`, RefusalKind, d.RunRequest.RunID, RefusalVerifyNotDone, RefusalGate).Scan(&refused); err != nil {
-		return false, err
-	}
-	if refused {
-		return false, nil
-	}
-	if outcome == "evaluated-fail" {
-		_, nonQuotaPaused, err := pausedRunNonQuota(r, d.RunRequest.RunID)
-		if err != nil {
-			return false, err
-		}
-		if !nonQuotaPaused {
-			return false, nil
-		}
-	}
-	return true, nil
+	return false, nil
 }

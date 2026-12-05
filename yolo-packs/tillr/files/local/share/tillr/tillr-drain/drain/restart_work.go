@@ -158,12 +158,8 @@ func (l *Loop) buildRestartPending(ctx context.Context) (bool, error) {
 	return l.restarterPendingWith(ctx, nil)
 }
 
-// runDispatchHeld reports whether a binary roll or a pending loop restart
-// holds new run dispatches.
+// runDispatchHeld reports whether a pending loop restart holds new run dispatches.
 func (l *Loop) runDispatchHeld(ctx context.Context) (bool, error) {
-	if l.rollBlocksDispatch() {
-		return true, nil
-	}
 	return l.buildRestartPending(ctx)
 }
 
@@ -257,12 +253,9 @@ func (l *Loop) restartGateStartHeld(ctx context.Context) (bool, error) {
 	}
 }
 
-// conflictRepairHeld reports whether a pending loop restart or binary roll
+// conflictRepairHeld reports whether a pending loop restart
 // prevents staging conflict repair for a candidate that already conflicted.
 func (l *Loop) conflictRepairHeld(ctx context.Context) (bool, error) {
-	if l.rollBlocksDispatch() {
-		return true, nil
-	}
 	return l.restartGateStartHeld(ctx)
 }
 

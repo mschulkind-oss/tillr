@@ -49,7 +49,12 @@ func runTests(m *testing.M) int {
 	}
 	defer os.RemoveAll(dir)
 
-	if err := scenario.BuildBinaries(root, dir); err != nil {
+	if prebuilt := os.Getenv("TILLR_SCENARIO_BIN_DIR"); prebuilt != "" {
+		if err := scenario.BuildMissingBinaries(root, prebuilt, dir); err != nil {
+			fmt.Fprintf(os.Stderr, "scenario_test: %v\n", err)
+			return 1
+		}
+	} else if err := scenario.BuildBinaries(root, dir); err != nil {
 		fmt.Fprintf(os.Stderr, "scenario_test: %v\n", err)
 		return 1
 	}

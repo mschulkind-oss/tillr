@@ -677,12 +677,6 @@ func (l *Loop) claimCandidateGate(ctx context.Context, itemID, runID string, at 
 		if work.GateStall != nil && !work.GateStall.CanRetry(gates) {
 			return nil
 		}
-		if l.rollBlocksDispatch() && work.Candidate != nil {
-			procSteps, isProc := l.cfg.Steps.(*ProcessSteps)
-			if !isProc || !procSteps.hasSettledDetachedGate(*work.Candidate) {
-				return nil
-			}
-		}
 		d := work.Decision
 		available, err := availableRotationLanes(r, []string{d.LaneID})
 		if err != nil || len(available) == 0 {

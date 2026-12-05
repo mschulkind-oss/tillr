@@ -129,20 +129,22 @@ type RunOpts struct {
 // Deps holds optional injectable dependencies for testing.
 type Deps struct {
 	// GetEnv reads TILLR_ROLL_VERIFICATION; nil reads the process environment.
-	GetEnv        func(string) string
-	Run           func(args []string, opts RunOpts) (CmdResult, error)
-	Git           func(dir string, args ...string) (string, error)
-	Builds        func(store string) (map[string]BuildFact, error)
-	RecordFailure func(store, commit, step, detail string)
-	TestCommit    func(root, source, work, tip, store string, old map[string]BuildFact, buildEnv []string) error
-	CleanCheckout func(root, tip, dest, shared string) error
-	RollCommit    func(root, live, tip string, noRequest bool, store string) (int, error)
-	Stepped       func(step string, fn func() error) error
-	Restart       func(live, root, role string) string
-	Remove        func(path string) error
-	Stdout        io.Writer
-	Stderr        io.Writer
-	OnWait        func()
+	GetEnv                  func(string) string
+	Run                     func(args []string, opts RunOpts) (CmdResult, error)
+	Git                     func(dir string, args ...string) (string, error)
+	Builds                  func(store string) (map[string]BuildFact, error)
+	RecordFailure           func(store, commit, step, detail string)
+	RecordScenarioAdmission func(store, digest, commit, scenarioRun string) error
+	TestCommit              func(root, source, work, tip, store string, old map[string]BuildFact, buildEnv []string) error
+	RunScenarios            func(root, source, stage, work, tip, store string, buildEnv []string) (string, error)
+	CleanCheckout           func(root, tip, dest, shared string) error
+	RollCommit              func(root, live, tip string, noRequest bool, store string) (int, error)
+	Stepped                 func(step string, fn func() error) error
+	Restart                 func(live, root, role string) string
+	Remove                  func(path string) error
+	Stdout                  io.Writer
+	Stderr                  io.Writer
+	OnWait                  func()
 }
 
 func (d *Deps) getenv(key string) string {
@@ -195,11 +197,25 @@ func (d *Deps) recordFailure(store, commit, step, detail string) {
 	RecordFailure(d, store, commit, step, detail)
 }
 
+func (d *Deps) recordScenarioAdmission(store, digest, commit, scenarioRun string) error {
+	if d != nil && d.RecordScenarioAdmission != nil {
+		return d.RecordScenarioAdmission(store, digest, commit, scenarioRun)
+	}
+	return RecordScenarioAdmission(d, store, digest, commit, scenarioRun)
+}
+
 func (d *Deps) testCommit(root, source, work, tip, store string, old map[string]BuildFact, buildEnv []string) error {
 	if d != nil && d.TestCommit != nil {
 		return d.TestCommit(root, source, work, tip, store, old, buildEnv)
 	}
 	return TestCommit(root, source, work, tip, store, old, buildEnv, d)
+}
+
+func (d *Deps) runScenarios(root, source, stage, work, tip, store string, buildEnv []string) (string, error) {
+	if d != nil && d.RunScenarios != nil {
+		return d.RunScenarios(root, source, stage, work, tip, store, buildEnv)
+	}
+	return RunScenarios(root, source, stage, work, tip, store, buildEnv, d)
 }
 
 func (d *Deps) cleanCheckout(root, tip, dest, shared string) error {

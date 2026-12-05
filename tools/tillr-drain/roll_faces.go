@@ -77,3 +77,22 @@ func rollFailedFace(args []string) int {
 	}
 	return record.ExitOK
 }
+
+// scenarioAdmittedFace records one drain.scenario-admitted event.
+func scenarioAdmittedFace(args []string) int {
+	fs := newFlagSet("scenario-admitted")
+	path := fs.String("store", "", "the store to record into")
+	digest := fs.String("digest", "", "the binary digest that passed the scenario suite")
+	commit := fs.String("commit", "", "the commit whose build was admitted")
+	scenarioRun := fs.String("scenario-run", "", "the admitting scenario run ID")
+	if err := parseFlags(fs, args); err != nil {
+		return fail(err)
+	}
+	if *path == "" || *digest == "" || *scenarioRun == "" {
+		return fail(drain.Usagef("scenario-admitted needs --store, --digest and --scenario-run"))
+	}
+	if err := restart.RecordScenarioAdmission(context.Background(), *path, *digest, *commit, *scenarioRun); err != nil {
+		return fail(err)
+	}
+	return record.ExitOK
+}

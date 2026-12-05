@@ -261,6 +261,41 @@ func BuildBinaries(repoRoot, outDir string) error {
 	return nil
 }
 
+// BuildMissingBinaries populates outDir with binaries from prebuiltDir (when present)
+// and compiles any remaining scenario binaries from repoRoot.
+func BuildMissingBinaries(repoRoot, prebuiltDir, outDir string) error {
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return err
+	}
+	for _, b := range scenarioBinaries {
+		outPath := filepath.Join(outDir, b.name)
+		if prebuiltDir != "" {
+			srcPath := filepath.Join(prebuiltDir, b.name)
+			if info, err := os.Stat(srcPath); err == nil && info.Mode().IsRegular() {
+				_ = os.Remove(outPath)
+				if err := os.Symlink(srcPath, outPath); err != nil {
+					return fmt.Errorf("symlink %s -> %s: %w", outPath, srcPath, err)
+				}
+				continue
+			}
+		}
+		modDir := filepath.Join(repoRoot, b.module)
+		cmd := exec.Command("go", "build", "-C", modDir, "-o", outPath, b.pkg)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("building %s (%s): %w\n%s", b.name, b.module, err, out)
+		}
+	}
+	harness := filepath.Join(outDir, "tillr-fake-harness")
+	for _, alias := range []string{"pi", "claude", "agy", "muse"} {
+		link := filepath.Join(outDir, alias)
+		_ = os.Remove(link)
+		if err := os.Symlink(harness, link); err != nil {
+			return fmt.Errorf("symlink %s -> tillr-fake-harness: %w", link, err)
+		}
+	}
+	return nil
+}
+
 // CreateWorld constructs a complete throwaway world at opts.Dir (or a fresh
 // temporary directory when opts.Dir is empty).
 func CreateWorld(ctx context.Context, opts WorldOptions) (*World, error) {

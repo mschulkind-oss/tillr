@@ -866,6 +866,9 @@ func NewLoop(cfg LoopConfig) (*Loop, error) {
 		return nil, err
 	}
 	buildStamp := readBuildStamp()
+	if buildStamp.ScenarioRun == "" && cfg.GetEnv != nil {
+		buildStamp.ScenarioRun = cfg.GetEnv(restart.ScenarioRunEnv)
+	}
 	if buildStamp.Digest == "" {
 		return nil, Externalf("loop startup refused: executable digest is unavailable")
 	}

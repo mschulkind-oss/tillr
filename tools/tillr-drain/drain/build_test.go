@@ -83,3 +83,16 @@ func TestABuildStampThatNamesNothingIsDrawnAsUnnamed(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildStampIncludesAdmittingScenarioRunOnBuildLine(t *testing.T) {
+	t.Parallel()
+	stamp := drain.BuildStamp{
+		Revision:    "abcdef123456",
+		Digest:      "123456abcdef",
+		Executable:  "/bin/tillr-drain",
+		ScenarioRun: "scenario-abcdef123456-123456abcdef",
+	}
+	if got := stamp.String(); !strings.Contains(got, "scenario scenario-abcdef123456-123456abcdef") {
+		t.Fatalf("BuildStamp.String() = %q, want admitting scenario run", got)
+	}
+}

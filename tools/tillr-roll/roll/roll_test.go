@@ -1263,3 +1263,132 @@ func main() { os.Exit(1) }
 		t.Fatalf("live tillr-audit was overwritten after smoke failure: err=%v out=%q", err, string(helpOut))
 	}
 }
+
+func TestScenarioSuiteGatesRollAdmission(t *testing.T) {
+	work := t.TempDir()
+	root, live, git := setupRollFixture(t, work, "")
+	// Add a scenario directory so RunScenarios is exercised.
+	scenDir := filepath.Join(root, "tools", "tillr", "scenario")
+	if err := os.MkdirAll(scenDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "tools", "tillr", "go.mod"), []byte("module example.invalid/tillr\n\ngo 1.23\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(scenDir, "scen_test.go"), []byte("package scenario\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	viewDistDir := filepath.Join(root, "tools", "tillr-view", "web", "dist")
+	if err := os.MkdirAll(viewDistDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(viewDistDir, "index.html"), []byte("<!doctype html>\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "tools/tillr", "tools/tillr-view/web/dist/index.html")
+	git("commit", "-qm", "add scenario dir")
+	tip := git("rev-parse", "HEAD")
+
+	storePath := filepath.Join(root, ".tillr", "state.db")
+	if err := os.MkdirAll(filepath.Dir(storePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(storePath, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Red scenario suite refuses install and records drain.roll-failed(step="scenario suite").
+	var failedStep string
+	redDeps := &Deps{
+		Stdout: io.Discard,
+		Stderr: io.Discard,
+		RecordFailure: func(_, _, step, _ string) {
+			failedStep = step
+		},
+		Run: func(args []string, opts RunOpts) (CmdResult, error) {
+			if len(args) >= 5 && args[0] == "go" && args[1] == "test" && args[4] == "./scenario" {
+				return CmdResult{}, &ExitError{ExitCode: 1, Stderr: "--- FAIL: TestScenarioIncidentPendingRollDoesNotHoldStarts"}
+			}
+			if len(args) >= 2 && args[0] == "go" && args[1] == "build" {
+				// Write a dummy binary at -o target.
+				for i, a := range args {
+					if a == "-o" && i+1 < len(args) {
+						if wErr := os.WriteFile(args[i+1], []byte("#!/bin/sh\nexit 0\n"), 0o755); wErr != nil {
+							return CmdResult{}, wErr
+						}
+					}
+				}
+				return CmdResult{}, nil
+			}
+			if len(args) >= 2 && strings.HasSuffix(args[0], "tillr-drain") && args[1] == "loop" {
+				return CmdResult{}, nil
+			}
+			return Run(args, opts, nil)
+		},
+	}
+	if status, err := Roll(root, live, true, false, tip, redDeps); err == nil || status == 0 {
+		t.Fatalf("red scenario roll succeeded: status=%d err=%v", status, err)
+	}
+	if _, err := os.Stat(filepath.Join(live, "tillr-drain")); !os.IsNotExist(err) {
+		t.Fatalf("red scenario roll installed tillr-drain into %s", live)
+	}
+	if failedStep != "scenario suite" {
+		t.Fatalf("RecordFailure step = %q, want %q", failedStep, "scenario suite")
+	}
+
+	// 2. Green scenario suite installs and records drain.scenario-admitted.
+	var sawScenarioBinDir string
+	var admittedDigest, scenarioRun string
+	greenDeps := &Deps{
+		Stdout: io.Discard,
+		Stderr: io.Discard,
+		Run: func(args []string, opts RunOpts) (CmdResult, error) {
+			if len(args) >= 5 && args[0] == "go" && args[1] == "test" && args[4] == "./scenario" {
+				for _, kv := range opts.Env {
+					if strings.HasPrefix(kv, "TILLR_SCENARIO_BIN_DIR=") {
+						sawScenarioBinDir = strings.TrimPrefix(kv, "TILLR_SCENARIO_BIN_DIR=")
+					}
+				}
+				return CmdResult{}, nil
+			}
+			if len(args) >= 2 && args[0] == DrainProgram && args[1] == "scenario-admitted" {
+				for i := 2; i+1 < len(args); i += 2 {
+					switch args[i] {
+					case "--digest":
+						admittedDigest = args[i+1]
+					case "--scenario-run":
+						scenarioRun = args[i+1]
+					}
+				}
+				return CmdResult{}, nil
+			}
+			if len(args) >= 2 && args[0] == "go" && args[1] == "build" {
+				for i, a := range args {
+					if a == "-o" && i+1 < len(args) {
+						if wErr := os.WriteFile(args[i+1], []byte("#!/bin/sh\nexit 0\n"), 0o755); wErr != nil {
+							return CmdResult{}, wErr
+						}
+					}
+				}
+				return CmdResult{}, nil
+			}
+			if len(args) >= 2 && strings.HasSuffix(args[0], "tillr-drain") && args[1] == "loop" {
+				return CmdResult{}, nil
+			}
+			return Run(args, opts, nil)
+		},
+	}
+	if status, err := Roll(root, live, true, false, tip, greenDeps); err != nil || status != 0 {
+		t.Fatalf("green scenario roll failed: status=%d err=%v", status, err)
+	}
+	if sawScenarioBinDir == "" {
+		t.Fatal("green scenario roll did not set TILLR_SCENARIO_BIN_DIR to stage")
+	}
+	drainDigest, err := Digest(filepath.Join(live, "tillr-drain"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if admittedDigest != drainDigest || !strings.HasPrefix(scenarioRun, "scenario-") {
+		t.Fatalf("admitted = (%q, %q), want digest=%q and scenario-*", admittedDigest, scenarioRun, drainDigest)
+	}
+}

@@ -58,6 +58,10 @@ const (
 	LauncherEnv        = "TILLR_LAUNCHER"
 	LauncherResolveEnv = "TILLR_LAUNCHER_RESOLVE"
 	FromEnv            = "TILLR_RESTART_FROM"
+	// ScenarioRunEnv carries the admitting scenario run ID across exec.
+	ScenarioRunEnv = "TILLR_SCENARIO_RUN"
+	// ScenarioAdmittedKind records that a drain binary digest passed the scenario suite.
+	ScenarioAdmittedKind = "drain.scenario-admitted"
 )
 
 // Request is one request to replace a role's process.
@@ -77,18 +81,19 @@ type Request struct {
 
 // Answer is the one event that settles a request.
 type Answer struct {
-	RequestID string    `json:"request_id"`
-	Role      string    `json:"role"`
-	Answer    string    `json:"answer"`
-	FromBuild string    `json:"from_build"`
-	ToBuild   string    `json:"to_build"`
-	ToDigest  string    `json:"to_digest,omitempty"`
-	Detail    string    `json:"detail,omitempty"`
-	At        time.Time `json:"at"`
+	RequestID   string    `json:"request_id"`
+	Role        string    `json:"role"`
+	Answer      string    `json:"answer"`
+	FromBuild   string    `json:"from_build"`
+	ToBuild     string    `json:"to_build"`
+	ToDigest    string    `json:"to_digest,omitempty"`
+	ScenarioRun string    `json:"scenario_run,omitempty"`
+	Detail      string    `json:"detail,omitempty"`
+	At          time.Time `json:"at"`
 }
 
 func init() {
-	for _, kind := range []string{RequestKind, AnswerKind, BuildKind} {
+	for _, kind := range []string{RequestKind, AnswerKind, BuildKind, ScenarioAdmittedKind} {
 		if err := event.Register(kind, owner); err != nil {
 			panic(err)
 		}
@@ -394,13 +399,18 @@ type Restarter struct {
 	// Candidate names the binary a restart would run now. A program started by a pack
 	// launcher runs from an immutable cache file that can never name its successor, so the
 	// launcher, the stable entry point, is asked (LauncherCandidate). Nil means Executable.
-	Candidate     func(ctx context.Context) (string, error)
-	pinned        string
-	checkedDigest string
+	Candidate          func(ctx context.Context) (string, error)
+	pinned             string
+	checkedDigest      string
+	checkedScenarioRun string
 	// Check runs the binary on disk with the process's own arguments and --check. Its error
 	// message is the one line a refusal records.
 	Check func(ctx context.Context, executable string) error
-	Now   func() time.Time
+	// ScenarioCheck, when non-nil, verifies or runs the scenario suite for a candidate
+	// binary that does not yet have a recorded admission in the store, returning the
+	// admitting scenario run ID on success.
+	ScenarioCheck func(ctx context.Context, executable, digest string) (string, error)
+	Now           func() time.Time
 	// GetEnv reads the carried restart request and origin build; nil reads the process
 	// environment. Unsetenv clears them after adoption; with a non-nil GetEnv it is the only
 	// clearing done, so the process environment is never touched.
@@ -508,6 +518,10 @@ func (rs *Restarter) Settle(ctx context.Context) (request Request, replace bool,
 		default:
 			if checkErr := rs.Check(ctx, candidate); checkErr != nil {
 				answer = &Answer{RequestID: newest.ID, Answer: AnswerRefused, FromBuild: from, ToBuild: "digest " + shortDigest(disk), Detail: oneLine(checkErr.Error())}
+			} else if scenRun, admErr := rs.admitScenario(ctx, candidate, disk); admErr != nil {
+				answer = &Answer{RequestID: newest.ID, Answer: AnswerRefused, FromBuild: from, ToBuild: "digest " + shortDigest(disk), Detail: oneLine(admErr.Error())}
+			} else {
+				rs.checkedScenarioRun = scenRun
 			}
 		}
 		// A newer request that arrived while the binary was being read or checked makes
@@ -589,11 +603,13 @@ func (rs *Restarter) Adopt(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	from := getenv(FromEnv)
+	scenarioRun := getenv(ScenarioRunEnv)
 	if unset != nil {
 		unset(RequestEnv)
 		unset(FromEnv)
+		unset(ScenarioRunEnv)
 	}
-	return true, rs.record(ctx, Answer{RequestID: id, Answer: AnswerRestarted, FromBuild: from, ToBuild: rs.Running.Line, ToDigest: rs.Running.Digest})
+	return true, rs.record(ctx, Answer{RequestID: id, Answer: AnswerRestarted, FromBuild: from, ToBuild: rs.Running.Line, ToDigest: rs.Running.Digest, ScenarioRun: scenarioRun})
 }
 
 func (rs *Restarter) pinnedPath() string {
@@ -626,13 +642,21 @@ func (rs *Restarter) Replace(ctx context.Context, request Request, argv []string
 		if err := rs.Check(ctx, rs.pinnedPath()); err != nil {
 			return err
 		}
+		if scenRun, err := rs.admitScenario(ctx, rs.pinnedPath(), rs.checkedDigest); err != nil {
+			return err
+		} else {
+			rs.checkedScenarioRun = scenRun
+		}
 		if latest, err := rs.newest(ctx); err != nil {
 			return err
 		} else if latest.ID != request.ID {
 			return ErrSuperseded
 		}
 	}
-	env := append(withoutEnv(os.Environ(), RequestEnv, FromEnv), RequestEnv+"="+request.ID, FromEnv+"="+rs.Running.Line)
+	env := append(withoutEnv(os.Environ(), RequestEnv, FromEnv, ScenarioRunEnv), RequestEnv+"="+request.ID, FromEnv+"="+rs.Running.Line)
+	if rs.checkedScenarioRun != "" {
+		env = append(env, ScenarioRunEnv+"="+rs.checkedScenarioRun)
+	}
 	return exec(rs.pinnedPath(), argv, env)
 }
 
@@ -784,6 +808,93 @@ type BuildFact struct {
 	SessionRelaunch bool `json:"session_relaunch,omitempty"`
 	// PriorDomain is the prior loop's process domain when SessionRelaunch is true.
 	PriorDomain string `json:"prior_domain,omitempty"`
+	// ScenarioRun is the admitting scenario run ID for this build.
+	ScenarioRun string `json:"scenario_run,omitempty"`
+}
+
+// ScenarioAdmission is the payload of ScenarioAdmittedKind.
+type ScenarioAdmission struct {
+	Commit      string `json:"commit"`
+	Digest      string `json:"digest"`
+	ScenarioRun string `json:"scenario_run"`
+}
+
+// RecordScenarioAdmission records that digest passed the scenario suite under scenarioRun.
+func RecordScenarioAdmission(ctx context.Context, storePath, digest, commit, scenarioRun string, opts ...store.OpenOption) error {
+	if storePath == "" || digest == "" || scenarioRun == "" {
+		return nil
+	}
+	body, err := json.Marshal(ScenarioAdmission{
+		Commit:      commit,
+		Digest:      digest,
+		ScenarioRun: scenarioRun,
+	})
+	if err != nil {
+		return err
+	}
+	s, err := store.Open(ctx, storePath, true, opts...)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Append(event.Event{Kind: ScenarioAdmittedKind, ObjectType: "build", ObjectID: &digest, Payload: body, At: time.Now().UTC()})
+		return err
+	})
+}
+
+// ReadScenarioAdmission returns the latest scenario admission for digest, if any.
+func ReadScenarioAdmission(r *store.Reader, digest string) (ScenarioAdmission, bool, error) {
+	if digest == "" {
+		return ScenarioAdmission{}, false, nil
+	}
+	var payload []byte
+	err := r.QueryRow(`SELECT payload FROM events WHERE kind = ? AND object_id = ? ORDER BY seq DESC LIMIT 1`, ScenarioAdmittedKind, digest).Scan(&payload)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ScenarioAdmission{}, false, nil
+	}
+	if err != nil {
+		return ScenarioAdmission{}, false, err
+	}
+	var adm ScenarioAdmission
+	if err := json.Unmarshal(payload, &adm); err != nil {
+		return ScenarioAdmission{}, false, err
+	}
+	return adm, adm.ScenarioRun != "", nil
+}
+
+func (rs *Restarter) admitScenario(ctx context.Context, candidate, digest string) (string, error) {
+	if rs.Store != "" {
+		s, err := store.OpenRead(ctx, rs.Store)
+		if err != nil {
+			return "", err
+		}
+		var adm ScenarioAdmission
+		var ok bool
+		err = s.ReadTx(ctx, func(r *store.Reader) error {
+			var rErr error
+			adm, ok, rErr = ReadScenarioAdmission(r, digest)
+			return rErr
+		})
+		s.Close()
+		if err != nil {
+			return "", err
+		}
+		if ok {
+			return adm.ScenarioRun, nil
+		}
+	}
+	if rs.ScenarioCheck != nil {
+		scenRun, err := rs.ScenarioCheck(ctx, candidate, digest)
+		if err != nil {
+			return "", err
+		}
+		if scenRun != "" && rs.Store != "" {
+			_ = RecordScenarioAdmission(ctx, rs.Store, digest, "", scenRun)
+		}
+		return scenRun, nil
+	}
+	return "", nil
 }
 
 // PublishBuildTx records the running build of one role inside an open write transaction.

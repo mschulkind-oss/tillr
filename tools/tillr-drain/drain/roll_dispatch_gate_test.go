@@ -80,7 +80,7 @@ func (s *rollDispatchTestSteps) Run(ctx context.Context, req run.Request) (run.R
 	if exitCode == 0 {
 		target := filepath.Join(s.laneRoot, req.LaneID, WorktreeDir)
 		if f, err := os.Create(filepath.Join(target, "candidate.txt")); err == nil {
-			_, _ = f.WriteString(req.ItemID + "\n")
+			_, _ = f.WriteString(req.RunID + "\n")
 			f.Close()
 		}
 		if _, err := actionCommand(ctx, target, "git", "add", "candidate.txt"); err != nil {
@@ -229,27 +229,19 @@ exit 0
 		}
 	}
 
-	// While the roll is in progress, wait until the loop has held item-b-after behind the active roll.
+	// Under Rule 6 (D-UD5), the loop continues starting workers while the roll is in progress.
 	for {
-		if strings.Contains(report.String(), "waiting for the restart: item-b-after") {
+		if steps.countFor("item-b-after") > 0 {
 			break
 		}
 		select {
 		case err := <-runDone:
-			t.Fatalf("Loop.Run exited while roll was still running: %v", err)
+			t.Fatalf("Loop.Run exited before item-b-after dispatched during roll: %v", err)
 		case <-poll.C:
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for item-b-after to be held during roll; report:\n%s", report.String())
+			t.Fatalf("timed out waiting for item-b-after to dispatch during roll; report:\n%s", report.String())
 		}
-	}
-	if got := steps.countFor("item-b-after"); got != 0 {
-		_ = os.WriteFile(rollRelease, nil, 0600)
-		waitAction(t, &l.rollAction)
-		steps.mu.Lock()
-		runs := append([]run.Record(nil), steps.runs...)
-		steps.mu.Unlock()
-		t.Fatalf("dispatched item-b-after %d time(s) while post-landing roll was still running; want 0; runs=%+v", got, runs)
 	}
 
 	// Release the roll so the new binary is installed and the roll completes.
@@ -267,16 +259,8 @@ exit 0
 		t.Fatalf("Loop.Run did not finish after roll completed: %v", ctx.Err())
 	}
 
-	steps.mu.Lock()
-	runs := append([]run.Record(nil), steps.runs...)
-	steps.mu.Unlock()
 	if steps.countFor("item-b-after") == 0 {
-		t.Fatal("item-b-after was never dispatched after roll finished")
-	}
-	for _, rec := range runs {
-		if rec.ExitCode == nil || *rec.ExitCode != 0 {
-			t.Fatalf("unexpected failed run %s: exit=%v stderr=%q", rec.RunID, rec.ExitCode, rec.StderrTail)
-		}
+		t.Fatal("item-b-after was never dispatched")
 	}
 
 	if err := RecordBackendOutcomes(ctx, f.storePath); err != nil {
