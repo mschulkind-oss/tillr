@@ -670,3 +670,99 @@ func TestRequireVerdictsIgnoresAWithdrawnVerdict(t *testing.T) {
 		t.Fatalf("a verdict after the withdrawal was refused: %v", err)
 	}
 }
+
+func TestSyncPreservesRuntimeDepAddedBlockedBy(t *testing.T) {
+	s := syncStore(t)
+	ctx := context.Background()
+
+	docA := `### Build the thing
+
+<!-- tillr: item id="item-build-thing" paths="tools/thing/" blocked_by="item-doc-removed" -->
+
+- **c1:** The thing builds.
+`
+	docB := `### Doc blocker
+
+<!-- tillr: item id="item-doc-removed" paths="tools/other/" -->
+
+- **c1:** Other thing builds.
+
+### Doc runtime blocker
+
+<!-- tillr: item id="item-doc-runtime" paths="tools/runtime/" -->
+
+- **c1:** Runtime doc thing builds.
+`
+	if first := runSync(t, s, "", doc("docs/a.md", docA), doc("docs/b.md", docB)); first.CreatedCount != 3 {
+		t.Fatalf("created = %v, want 3 items", first.Created)
+	}
+
+	// File a non-document heavy-repair-* item and add both it and a doc item via SetDepsBy (item.dep),
+	// then mark the waiter blocked as tillr-drain / an operator does.
+	repairPayload, err := json.Marshal(map[string]any{
+		"item_id": "heavy-repair-check-go-test-tillr-drain",
+		"title":   "Repair check",
+		"state":   "in-queue",
+		"criteria": []map[string]any{
+			{"criterion_id": "heavy-repair", "text": "Check passes", "claim_class": "verification-only"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		env := record.Envelope{
+			Kind:      item.RecordKind,
+			ID:        "item-heavy-repair-check-go-test-tillr-drain",
+			CreatedAt: syncAt,
+			Payload:   repairPayload,
+		}
+		if _, err := item.ApplyFiledWithSource(ctx, tx, env, "tillr-drain", item.IntakeSourceGenerated); err != nil {
+			return err
+		}
+		if _, err := item.SetDepsBy(ctx, tx, "item-build-thing", []string{"heavy-repair-check-go-test-tillr-drain", "item-doc-runtime"}, nil, "whale", syncAt); err != nil {
+			return err
+		}
+		if _, err := item.SetState(ctx, tx, "item-build-thing", "blocked", syncAt, item.WaitingOn{Waiter: "item:heavy-repair-check-go-test-tillr-drain", Reason: "blocked-by"}); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Sync over unchanged docs keeps item-build-thing unchanged, blocked, and with all edges intact.
+	itemEventsBefore := count(t, s, `SELECT count(*) FROM events WHERE object_id = 'item-build-thing'`)
+	second := runSync(t, s, "", doc("docs/a.md", docA), doc("docs/b.md", docB))
+	if !strings.Contains(","+strings.Join(second.Unchanged, ",")+",", ",item-build-thing,") {
+		t.Fatalf("unchanged sync: item-build-thing not in unchanged=%v (updated=%v)", second.Unchanged, second.Updated)
+	}
+	if n := count(t, s, `SELECT count(*) FROM events WHERE object_id = 'item-build-thing'`); n != itemEventsBefore {
+		t.Fatalf("unchanged sync appended %d event(s) for item-build-thing", n-itemEventsBefore)
+	}
+	if got := column(t, s, `SELECT state FROM items WHERE item_id = 'item-build-thing'`); got != "blocked" {
+		t.Fatalf("state after unchanged sync = %q, want blocked", got)
+	}
+	if got := column(t, s, `SELECT group_concat(blocked_by, ',') FROM (SELECT blocked_by FROM item_edges WHERE item_id = 'item-build-thing' ORDER BY blocked_by)`); got != "heavy-repair-check-go-test-tillr-drain,item-doc-removed,item-doc-runtime" {
+		t.Fatalf("edges after unchanged sync = %q", got)
+	}
+
+	// 2. Sync after editing the Markdown block (removing the doc-declared edge and changing title)
+	// removes item-doc-removed while preserving both item.dep-added edges and blocked state.
+	editedDocA := `### Build the thing better
+
+<!-- tillr: item id="item-build-thing" paths="tools/thing/" -->
+
+- **c1:** The thing builds.
+`
+	third := runSync(t, s, "", doc("docs/a.md", editedDocA), doc("docs/b.md", docB))
+	if strings.Join(third.Updated, ",") != "item-build-thing" {
+		t.Fatalf("edited sync updated=%v, want [item-build-thing]", third.Updated)
+	}
+	if got := column(t, s, `SELECT state FROM items WHERE item_id = 'item-build-thing'`); got != "blocked" {
+		t.Fatalf("state after edited sync = %q, want blocked", got)
+	}
+	if got := column(t, s, `SELECT group_concat(blocked_by, ',') FROM (SELECT blocked_by FROM item_edges WHERE item_id = 'item-build-thing' ORDER BY blocked_by)`); got != "heavy-repair-check-go-test-tillr-drain,item-doc-runtime" {
+		t.Fatalf("edges after edited sync = %q, want heavy-repair-check-go-test-tillr-drain,item-doc-runtime", got)
+	}
+}

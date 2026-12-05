@@ -3,6 +3,7 @@ package item
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -1016,6 +1017,10 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 		// retired paths attribute nor clears the previously stored value.
 		desired.AllowedPaths = stored.AllowedPaths
 		desired.After = stored.After
+		var err error
+		if desired.BlockedBy, err = preserveRuntimeBlockedBy(r, held, desired.ItemID, desired.BlockedBy, stored.BlockedBy); err != nil {
+			return syncPlan{}, err
+		}
 		// Only a whole sync can observe that a roadmap no longer parks this document.
 		unpark := !in.Partial && stored.State == "not-started" && !b.parked
 		park := stored.State == "in-queue" && b.parked && d.HasState("not-started")
@@ -1234,12 +1239,13 @@ func orderFileWrites(perFile map[string]*fileWrites, order []string) ([]fileWrit
 
 // storedState is the part of a stored item the counters read.
 type storedState struct {
-	kind      string
-	state     string
-	designDoc string
-	bodyRef   string
-	filedBy   string
-	updatedAt int64
+	kind         string
+	state        string
+	designDoc    string
+	bodyRef      string
+	filedBy      string
+	intakeSource string
+	updatedAt    int64
 	// storeDeclared is an item whose record is its declaration, so it is never unshared:
 	// one carrying its workflow's arguments, which no document block can carry, or a filed
 	// request, whose words the store holds (request.go).
@@ -1262,11 +1268,19 @@ func readStoredStates(r *store.Reader) (map[string]storedState, error) {
 	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'kind')`).Scan(&hasKind); err != nil {
 		return nil, Internalf("checking item kind: %v", err)
 	}
+	var hasIntakeSource bool
+	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'intake_source')`).Scan(&hasIntakeSource); err != nil {
+		return nil, Internalf("checking intake source: %v", err)
+	}
 	kindColumn := "''"
 	designCond := "item_id LIKE 'item-design-%'"
 	if hasKind {
 		kindColumn = "COALESCE(kind, '')"
 		designCond = "(COALESCE(kind, '') = 'design' OR (COALESCE(kind, '') = '' AND item_id LIKE 'item-design-%'))"
+	}
+	intakeSourceColumn := "''"
+	if hasIntakeSource {
+		intakeSourceColumn = "COALESCE(intake_source, '')"
 	}
 	argsColumn := "0"
 	if hasArgs {
@@ -1279,7 +1293,7 @@ func readStoredStates(r *store.Reader) (map[string]storedState, error) {
 	if hasRequests {
 		argsColumn = "(" + argsColumn + " OR item_id IN (SELECT item_id FROM request_words))"
 	}
-	rows, err := r.Query(`SELECT item_id, `+kindColumn+`, state, COALESCE(updated_at, 0), COALESCE(design_doc, ''), COALESCE(body_ref, ''), CASE WHEN `+designCond+` THEN COALESCE((SELECT json_extract(payload, '$.filed_by') FROM events WHERE kind = ? AND object_id = items.item_id ORDER BY seq ASC LIMIT 1), '') ELSE '' END, `+argsColumn+` FROM items`, AddKind)
+	rows, err := r.Query(`SELECT item_id, `+kindColumn+`, state, COALESCE(updated_at, 0), COALESCE(design_doc, ''), COALESCE(body_ref, ''), CASE WHEN `+designCond+` THEN COALESCE((SELECT json_extract(payload, '$.filed_by') FROM events WHERE kind = ? AND object_id = items.item_id ORDER BY seq ASC LIMIT 1), '') ELSE '' END, `+intakeSourceColumn+`, `+argsColumn+` FROM items`, AddKind)
 	if err != nil {
 		return nil, Internalf("reading the stored items: %v", err)
 	}
@@ -1288,7 +1302,7 @@ func readStoredStates(r *store.Reader) (map[string]storedState, error) {
 	for rows.Next() {
 		var id string
 		var st storedState
-		if err := rows.Scan(&id, &st.kind, &st.state, &st.updatedAt, &st.designDoc, &st.bodyRef, &st.filedBy, &st.storeDeclared); err != nil {
+		if err := rows.Scan(&id, &st.kind, &st.state, &st.updatedAt, &st.designDoc, &st.bodyRef, &st.filedBy, &st.intakeSource, &st.storeDeclared); err != nil {
 			return nil, Internalf("reading a stored item: %v", err)
 		}
 		held[id] = st
@@ -1384,6 +1398,97 @@ func unsharedOpenFromDocs(docs []SyncDocument, held map[string]storedState, fini
 		oldestText = time.UnixMilli(oldest).UTC().Format(time.RFC3339Nano)
 	}
 	return fed, unsharedIDs, oldestText
+}
+
+func isDocumentIntakeSource(source string) bool {
+	switch source {
+	case IntakeSourceSyncBlock, IntakeSourceSyncDesign, IntakeSourceSyncPlan:
+		return true
+	default:
+		return false
+	}
+}
+
+func readDepAddedTargets(r *store.Reader, itemID string) (map[string]bool, error) {
+	if r == nil {
+		return nil, nil
+	}
+	rows, err := r.Query(`SELECT payload FROM events WHERE kind = ? AND object_id = ?`, DepKind, itemID)
+	if err != nil {
+		return nil, Internalf("reading item.dep events for %q: %v", itemID, err)
+	}
+	defer rows.Close()
+	added := map[string]bool{}
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return nil, Internalf("reading item.dep payload for %q: %v", itemID, err)
+		}
+		var ev struct {
+			Added []string `json:"added"`
+		}
+		if err := json.Unmarshal([]byte(raw), &ev); err != nil {
+			return nil, Internalf("decoding item.dep payload for %q: %v", itemID, err)
+		}
+		for _, dep := range ev.Added {
+			if dep != "" {
+				added[dep] = true
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, Internalf("reading item.dep events for %q: %v", itemID, err)
+	}
+	return added, nil
+}
+
+// preserveRuntimeBlockedBy merges runtime-added blocked_by edges from storedBlockedBy
+// into blockBlockedBy so tillr item sync does not wipe out dependencies added via
+// item.dep or edges to non-document items (such as heavy-repair-*).
+func preserveRuntimeBlockedBy(r *store.Reader, held map[string]storedState, itemID string, blockBlockedBy, storedBlockedBy []string) ([]string, error) {
+	if len(storedBlockedBy) == 0 {
+		return blockBlockedBy, nil
+	}
+	blockSet := make(map[string]bool, len(blockBlockedBy))
+	for _, dep := range blockBlockedBy {
+		blockSet[dep] = true
+	}
+	var extra []string
+	for _, dep := range storedBlockedBy {
+		if !blockSet[dep] {
+			extra = append(extra, dep)
+		}
+	}
+	if len(extra) == 0 {
+		return blockBlockedBy, nil
+	}
+	depAdded, err := readDepAddedTargets(r, itemID)
+	if err != nil {
+		return nil, err
+	}
+	var preserved []string
+	for _, dep := range extra {
+		if depAdded[dep] {
+			preserved = append(preserved, dep)
+			continue
+		}
+		if strings.HasPrefix(dep, "heavy-repair-") {
+			preserved = append(preserved, dep)
+			continue
+		}
+		if st, ok := held[dep]; ok && st.intakeSource != "" && !isDocumentIntakeSource(st.intakeSource) {
+			preserved = append(preserved, dep)
+			continue
+		}
+	}
+	if len(preserved) == 0 {
+		return blockBlockedBy, nil
+	}
+	merged := make([]string, 0, len(blockBlockedBy)+len(preserved))
+	merged = append(merged, blockBlockedBy...)
+	merged = append(merged, preserved...)
+	sort.Strings(merged)
+	return merged, nil
 }
 
 // definitionDiff names the first field of the item's definition where the block and the

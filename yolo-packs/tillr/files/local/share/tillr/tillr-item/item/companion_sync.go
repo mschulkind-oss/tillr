@@ -222,6 +222,9 @@ func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index v
 			desired.RoadmapMilestone = stored.RoadmapMilestone
 		}
 		desired.AllowedPaths, desired.After = stored.AllowedPaths, stored.After
+		if desired.BlockedBy, err = preserveRuntimeBlockedBy(r, held, id, desired.BlockedBy, stored.BlockedBy); err != nil {
+			return out, err
+		}
 		field := definitionDiff(desired, stored)
 		milestoneChanged := desired.RoadmapMilestone != stored.RoadmapMilestone
 		if field == "" && !park && !unpark && !milestoneChanged {
