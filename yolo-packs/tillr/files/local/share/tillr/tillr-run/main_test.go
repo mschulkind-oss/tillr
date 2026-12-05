@@ -17,9 +17,25 @@ import (
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/proctest"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/testbin"
 )
 
-var bin string
+var tillrRunBin = testbin.New("tillr-run", ".", ".")
+
+// ensureTillrRunBin builds tillr-run lazily once per test process, ensures TILLR_RUN_BIN
+// and PATH expose it to child adapters/extractors, and returns its executable path.
+func ensureTillrRunBin(t testing.TB) string {
+	t.Helper()
+	p := tillrRunBin.Path(t)
+	if os.Getenv("TILLR_RUN_BIN") == "" {
+		t.Setenv("TILLR_RUN_BIN", p)
+	}
+	dir := filepath.Dir(p)
+	if path := os.Getenv("PATH"); !strings.HasPrefix(path, dir+string(os.PathListSeparator)) && path != dir {
+		t.Setenv("PATH", dir+string(os.PathListSeparator)+path)
+	}
+	return p
+}
 
 // Scratch lives under os.TempDir() (per-check /tmp on tmpfs when run under tillr-gate or JudgeHeavy).
 func scratchRoot() string {
@@ -41,33 +57,15 @@ func scratch(t *testing.T, prefix string) string {
 }
 
 func TestMain(m *testing.M) {
+	// The stand-in `pi` programs these cases write do not answer `pi --features`, so the
+	// features they stand for are stated to the adapter instead of probed.
+	os.Setenv("TILLR_PI_FEATURES", "parked-tool-calls")
 	os.Exit(runTests(m))
 }
 
 // runTests returns before TestMain exits, so cleanup also runs after setup or test failure.
 func runTests(m *testing.M) int {
-	// The stand-in `pi` programs these cases write do not answer `pi --features`, so the
-	// features they stand for are stated to the adapter instead of probed.
-	os.Setenv("TILLR_PI_FEATURES", "parked-tool-calls")
-	root := scratchRoot()
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		return 1
-	}
-	dir, err := os.MkdirTemp(root, "tillr-run-bin-")
-	if err != nil {
-		return 1
-	}
-	defer os.RemoveAll(dir)
-	bin = filepath.Join(dir, "tillr-run")
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		os.Stderr.Write(out)
-		return 1
-	}
-	if os.Getenv("TILLR_RUN_BIN") == "" {
-		os.Setenv("TILLR_RUN_BIN", bin)
-	}
-	os.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	defer tillrRunBin.Cleanup()
 	return m.Run()
 }
 
@@ -75,7 +73,7 @@ func runTests(m *testing.M) int {
 // path instead of taking --store cannot reach the owner's board.
 func run(t *testing.T, args ...string) (int, []byte) {
 	t.Helper()
-	cmd := exec.Command(bin, args...)
+	cmd := exec.Command(ensureTillrRunBin(t), args...)
 	cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+scratch(t, "state"))
 	out, err := cmd.Output()
 	if exit, ok := err.(*exec.ExitError); ok {
@@ -1589,6 +1587,7 @@ func TestOlderSchemaVersionRefusedWithBothVersions(t *testing.T) {
 	}
 	s.Close()
 
+	binPath := ensureTillrRunBin(t)
 	wantBinary := strconv.Itoa(store.SchemaVersion)
 	for _, args := range [][]string{
 		{"lanes", "--store", path},
@@ -1596,7 +1595,7 @@ func TestOlderSchemaVersionRefusedWithBothVersions(t *testing.T) {
 		{"release", "--store", path, "--lane", "lane-1", "--reason", "done"},
 		{"copied-usage", "--store", path},
 	} {
-		cmd := exec.Command(bin, args...)
+		cmd := exec.Command(binPath, args...)
 		cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+scratch(t, "state"))
 		out, err := cmd.CombinedOutput()
 		if err == nil {
@@ -1605,5 +1604,30 @@ func TestOlderSchemaVersionRefusedWithBothVersions(t *testing.T) {
 		if !strings.Contains(string(out), "1") || !strings.Contains(string(out), wantBinary) {
 			t.Fatalf("%v output %q does not name both versions (1 and %s)", args, string(out), wantBinary)
 		}
+	}
+}
+
+func TestPureGoShardSkipsTillrRunBinaryBuild(t *testing.T) {
+	cacheA := filepath.Join(t.TempDir(), "cache-a")
+	cacheB := filepath.Join(t.TempDir(), "cache-b")
+
+	runPure := func(cacheDir string) string {
+		t.Helper()
+		cmd := exec.Command("go", "test", "-timeout", "60s", ".", "-run", "^TestEdgeInputs$")
+		cmd.Env = append(os.Environ(), testbin.CacheDirEnv+"="+cacheDir)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("pure-Go test failed: %v\n%s", err, out)
+		}
+		if _, err := os.Stat(cacheDir); !os.IsNotExist(err) {
+			t.Fatalf("pure-Go shard touched %s, stat err=%v", testbin.CacheDirEnv, err)
+		}
+		return string(out)
+	}
+
+	_ = runPure(cacheA)
+	out := runPure(cacheB)
+	if !strings.Contains(out, "(cached)") {
+		t.Fatalf("expected second pure-Go run with different %s to hit Go's test cache, got:\n%s", testbin.CacheDirEnv, out)
 	}
 }

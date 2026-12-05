@@ -105,7 +105,7 @@ printf '{"type":"agent_end","messages":[{"role":"assistant","stopReason":"stop"}
 		cmd.Dir = workDir
 		cmd.Env = append(os.Environ(),
 			"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
-			"TILLR_RUN_BIN="+bin,
+			"TILLR_RUN_BIN="+ensureTillrRunBin(t),
 			"PI_CODING_AGENT_DIR="+agentDir,
 			"TILLR_NON_LANDING=1",
 			"STUB_ENV="+envLog,

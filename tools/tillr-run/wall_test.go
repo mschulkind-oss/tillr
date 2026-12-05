@@ -50,7 +50,7 @@ func exitCode(err error) int {
 func TestWallFaceEndsTheGroupAndAnswers124(t *testing.T) {
 	farm := pathWithoutTimeout(t)
 	pidFile := filepath.Join(scratch(t, "wall"), "grandchild.pid")
-	cmd := exec.Command(bin, "wall", "1", "--", "sh", "-c", `sleep 60 & echo $! > "$1"; wait`, "sh", pidFile)
+	cmd := exec.Command(ensureTillrRunBin(t), "wall", "1", "--", "sh", "-c", `sleep 60 & echo $! > "$1"; wait`, "sh", pidFile)
 	cmd.Env = append(os.Environ(), "PATH="+farm)
 	err := cmd.Run()
 	if code := exitCode(err); code != 124 {
@@ -61,11 +61,20 @@ func TestWallFaceEndsTheGroupAndAnswers124(t *testing.T) {
 	if pid == "" {
 		t.Fatalf("the program never recorded its grandchild")
 	}
-	time.Sleep(200 * time.Millisecond)
-	if _, err := os.Stat("/proc/" + pid); err == nil {
-		if stat, _ := os.ReadFile("/proc/" + pid + "/stat"); !strings.Contains(string(stat), ") Z ") {
+	deadline := time.Now().Add(hangGuard)
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if _, err := os.Stat("/proc/" + pid); err != nil {
+			break
+		}
+		if stat, _ := os.ReadFile("/proc/" + pid + "/stat"); strings.Contains(string(stat), ") Z ") {
+			break
+		}
+		if time.Now().After(deadline) {
 			t.Fatalf("the grandchild %s outlived the wall", pid)
 		}
+		<-ticker.C
 	}
 }
 
@@ -86,7 +95,7 @@ func TestWallFaceForwardsTheProgramsStatus(t *testing.T) {
 		{"bad seconds", []string{"soon", "--", "true"}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if code := exitCode(exec.Command(bin, append([]string{"wall"}, tc.args...)...).Run()); code != tc.want {
+			if code := exitCode(exec.Command(ensureTillrRunBin(t), append([]string{"wall"}, tc.args...)...).Run()); code != tc.want {
 				t.Fatalf("exit %d, want %d", code, tc.want)
 			}
 		})
@@ -139,7 +148,7 @@ func adapterRun(t *testing.T, c adapterCase, execID string, extra ...string) (in
 			cmd.Env = append(cmd.Env, entry)
 		}
 	}
-	cmd.Env = append(cmd.Env, "PATH="+stubs+string(os.PathListSeparator)+pathWithoutTimeout(t), "TILLR_RUN_BIN="+bin, "STUB_PARENT="+parentLog)
+	cmd.Env = append(cmd.Env, "PATH="+stubs+string(os.PathListSeparator)+pathWithoutTimeout(t), "TILLR_RUN_BIN="+ensureTillrRunBin(t), "STUB_PARENT="+parentLog)
 	if execID != "" {
 		cmd.Env = append(cmd.Env, "TILLR_RUN_EXEC_ID="+execID)
 	}

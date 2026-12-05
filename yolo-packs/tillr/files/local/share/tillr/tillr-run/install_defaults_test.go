@@ -63,7 +63,7 @@ func TestInstallDefaults(t *testing.T) {
 	s.Close()
 
 	laneRoot := filepath.Join(dir, "lanes")
-	exe, err := filepath.Abs(bin)
+	exe, err := filepath.Abs(ensureTillrRunBin(t))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -16,6 +16,7 @@ import (
 // Exercise the real adapter and runner without a model. The injected bound makes
 // tool completion and forced interruption decisions independent of machine speed.
 func TestPiPauseAtGapAndStraggler(t *testing.T) {
+	ensureTillrRunBin(t)
 	for _, honors := range []bool{true, false} {
 		name := "honors"
 		if !honors {

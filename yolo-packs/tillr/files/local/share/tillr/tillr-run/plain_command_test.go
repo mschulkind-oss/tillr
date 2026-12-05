@@ -42,7 +42,7 @@ func TestExecRunsPlainCommandsStandalone(t *testing.T) {
 			if tc.backendsDir != "" {
 				args = append(args, "--backends-dir", tc.backendsDir)
 			}
-			cmd := exec.Command(bin, args...)
+			cmd := exec.Command(ensureTillrRunBin(t), args...)
 			cmd.Dir = dir
 			cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+filepath.Join(dir, "state"),
 				"TILLR_INSTALL_ROOT="+filepath.Join(dir, "no-such-install-root"),

@@ -74,7 +74,7 @@ func TestKeepGoingAnswersAnEndingThatMissesTheGoal(t *testing.T) {
 	}
 	cmd.Env = append(cmd.Env,
 		"TILLR_GOAL_BASE="+base,
-		"TILLR_RUN_BIN="+bin,
+		"TILLR_RUN_BIN="+ensureTillrRunBin(t),
 		"TILLR_PAUSE_REQUEST="+filepath.Join(dir, "pause"),
 		"GIT_AUTHOR_NAME=fixture", "GIT_AUTHOR_EMAIL=fixture@example.invalid",
 		"GIT_COMMITTER_NAME=fixture", "GIT_COMMITTER_EMAIL=fixture@example.invalid",

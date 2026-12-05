@@ -9,8 +9,9 @@ import (
 	"testing"
 )
 
-func withTillrRunPath(stubBin string) string {
-	return stubBin + string(os.PathListSeparator) + filepath.Dir(bin) + string(os.PathListSeparator) + os.Getenv("PATH")
+func withTillrRunPath(t *testing.T, stubBin string) string {
+	t.Helper()
+	return stubBin + string(os.PathListSeparator) + filepath.Dir(ensureTillrRunBin(t)) + string(os.PathListSeparator) + os.Getenv("PATH")
 }
 
 // stageClaudeLane lays out what staging writes beside a brief for a call-suspends write node.
@@ -57,9 +58,10 @@ func stageClaudeLane(t *testing.T) (adapter, dir, worktree, durable, bin string)
 
 func runClaudeAdapter(t *testing.T, adapter, worktree, durable, stubBin, mode string, extra ...string) {
 	t.Helper()
+	binPath := ensureTillrRunBin(t)
 	cmd := exec.Command(adapter, "--backend", "claude", "--model", "fixture-model", "--effort", "medium")
 	cmd.Dir = worktree
-	cmd.Env = append(os.Environ(), "PATH="+withTillrRunPath(stubBin), "YOLO_DURABLE_DIR="+durable,
+	cmd.Env = append(os.Environ(), "PATH="+withTillrRunPath(t, stubBin), "TILLR_RUN_BIN="+binPath, "YOLO_DURABLE_DIR="+durable,
 		"TILLR_SESSION_MODE="+mode, "TILLR_RESUME_PROMPT_FILE=", "TILLR_READ_ONLY_GROUP=", "TILLR_PAUSE_REQUEST=")
 	cmd.Env = append(cmd.Env, extra...)
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -186,9 +188,10 @@ func TestClaudeCallSuspendsMergesSettingsUnsetsDisableAndHandlesResolvedAndMissi
 		t.Fatal(err)
 	}
 	argv, envOut, input := filepath.Join(dir, "argv"), filepath.Join(dir, "env"), filepath.Join(dir, "input")
+	binPath := ensureTillrRunBin(t)
 	cmd := exec.Command(adapter, "--backend", "claude", "--model", "fixture-model", "--effort", "medium", "--account", "subscription", "--", "--tools", "Read,Edit,Bash", "--settings", policySettings)
 	cmd.Dir = worktree
-	cmd.Env = append(os.Environ(), "PATH="+withTillrRunPath(bin), "YOLO_DURABLE_DIR="+durable,
+	cmd.Env = append(os.Environ(), "PATH="+withTillrRunPath(t, bin), "TILLR_RUN_BIN="+binPath, "YOLO_DURABLE_DIR="+durable,
 		"TILLR_SESSION_MODE=new", "TILLR_RESUME_PROMPT_FILE=", "TILLR_READ_ONLY_GROUP=", "TILLR_PAUSE_REQUEST=",
 		"CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME=1", "STUB_ARGV="+argv, "STUB_ENV="+envOut, "STUB_INPUT="+input)
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -231,9 +234,10 @@ func TestClaudeCallSuspendsMergesSettingsUnsetsDisableAndHandlesResolvedAndMissi
 	if err := os.Remove(transcript); err != nil {
 		t.Fatal(err)
 	}
+	binPath = ensureTillrRunBin(t)
 	missing := exec.Command(adapter, "--backend", "claude", "--model", "fixture-model", "--effort", "medium")
 	missing.Dir = worktree
-	missing.Env = append(os.Environ(), "PATH="+withTillrRunPath(bin), "YOLO_DURABLE_DIR="+durable,
+	missing.Env = append(os.Environ(), "PATH="+withTillrRunPath(t, bin), "TILLR_RUN_BIN="+binPath, "YOLO_DURABLE_DIR="+durable,
 		"TILLR_SESSION_MODE=resume", "TILLR_RESUME_PROMPT_FILE=", "TILLR_READ_ONLY_GROUP=", "TILLR_PAUSE_REQUEST=")
 	if out, err := missing.CombinedOutput(); err == nil {
 		t.Fatalf("expected non-zero exit on missing transcript, got 0: %s", out)
@@ -277,9 +281,10 @@ func TestClaudeResumeDropsAnUnavailableDeferredToolAndContinues(t *testing.T) {
 func TestClaudeResumeKeepsOtherFailuresAsTheyAre(t *testing.T) {
 	adapter, dir, worktree, durable, bin := stageClaudeLane(t)
 	writeExecutable(t, filepath.Join(bin, "claude"), "#!/bin/sh\ncat >/dev/null\necho 'boom' >&2\nexit 3\n")
+	binPath := ensureTillrRunBin(t)
 	cmd := exec.Command(adapter, "--backend", "claude", "--model", "fixture-model", "--effort", "medium")
 	cmd.Dir = worktree
-	cmd.Env = append(os.Environ(), "PATH="+withTillrRunPath(bin), "YOLO_DURABLE_DIR="+durable,
+	cmd.Env = append(os.Environ(), "PATH="+withTillrRunPath(t, bin), "TILLR_RUN_BIN="+binPath, "YOLO_DURABLE_DIR="+durable,
 		"TILLR_SESSION_MODE=resume", "TILLR_RESUME_PROMPT_FILE=", "TILLR_READ_ONLY_GROUP=", "TILLR_PAUSE_REQUEST=")
 	err := cmd.Run()
 	var exit *exec.ExitError

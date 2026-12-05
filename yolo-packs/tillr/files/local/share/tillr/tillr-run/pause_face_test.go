@@ -32,12 +32,14 @@ func TestPauseFaceRecordsRequestAndExecAnswersPaused(t *testing.T) {
 	root := filepath.Join(dir, "lanes")
 	req := base("pause-fixture", adapter)
 	req.LaneID = "lane"
-	cmd := exec.Command(bin, "exec", "--store", db, "--lane-root", root, "--input", input(t, envelope(t, "run.request", "request", req)))
+	cmd := exec.Command(ensureTillrRunBin(t), "exec", "--store", db, "--lane-root", root, "--input", input(t, envelope(t, "run.request", "request", req)))
 	done := make(chan struct{})
 	var out []byte
 	var runErr error
 	go func() { out, runErr = cmd.Output(); close(done) }()
 	deadline := time.Now().Add(hangGuard)
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
 	for {
 		log, _ := os.ReadFile(filepath.Join(root, "lane", "pause-fixture.log"))
 		if strings.Contains(string(log), "ready") {
@@ -47,7 +49,7 @@ func TestPauseFaceRecordsRequestAndExecAnswersPaused(t *testing.T) {
 			cmd.Process.Kill()
 			t.Fatal("harness did not start")
 		}
-		time.Sleep(10 * time.Millisecond)
+		<-ticker.C
 	}
 	code, output := run(t, "pause", "--store", db, "--run", "pause-fixture", "--pause-timeout-seconds", "300")
 	if code != 0 || !strings.Contains(string(output), "pause requested") {
@@ -86,7 +88,7 @@ func TestExecFaceRefusesMissingOrInvalidPauseDeclaration(t *testing.T) {
 		s.Close()
 		reqPath := filepath.Join(dir, "request.json")
 		os.WriteFile(reqPath, []byte(envelope(t, "run.request", "request", base("undeclared", adapter))), 0644)
-		cmd := exec.Command(bin, "exec", "--store", db, "--lane-root", filepath.Join(dir, "lanes"), "--input", reqPath)
+		cmd := exec.Command(ensureTillrRunBin(t), "exec", "--store", db, "--lane-root", filepath.Join(dir, "lanes"), "--input", reqPath)
 		output, err := cmd.CombinedOutput()
 		exit, ok := err.(*exec.ExitError)
 		if !ok || exit.ExitCode() != 2 || !strings.Contains(string(output), "pause-kind") {

@@ -53,6 +53,7 @@ func TestStatusReportsInterruptedAfterStandaloneSIGKILL(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	binPath := ensureTillrRunBin(t)
 	// Scrub TILLR_LOOP_STORE so standalone tillr-run exec stamps it from --store.
 	var env []string
 	for _, entry := range os.Environ() {
@@ -60,7 +61,7 @@ func TestStatusReportsInterruptedAfterStandaloneSIGKILL(t *testing.T) {
 			env = append(env, entry)
 		}
 	}
-	cmd := exec.Command(bin, "exec", "--store", db, "--lane-root", laneRoot, "--backends-dir", "backends", "--input", reqPath)
+	cmd := exec.Command(binPath, "exec", "--store", db, "--lane-root", laneRoot, "--backends-dir", "backends", "--input", reqPath)
 	cmd.Env = env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	var stderr bytes.Buffer
@@ -76,11 +77,13 @@ func TestStatusReportsInterruptedAfterStandaloneSIGKILL(t *testing.T) {
 	const hangGuard = 5 * time.Minute
 	childPIDPath := filepath.Join(laneRoot, "lane-1", "child.pid")
 	deadline := time.Now().Add(hangGuard)
+	childTicker := time.NewTicker(25 * time.Millisecond)
+	defer childTicker.Stop()
 	for time.Now().Before(deadline) {
 		if data, err := os.ReadFile(childPIDPath); err == nil && strings.TrimSpace(string(data)) != "" {
 			break
 		}
-		time.Sleep(25 * time.Millisecond)
+		<-childTicker.C
 	}
 	if _, err := os.Stat(childPIDPath); err != nil {
 		t.Fatalf("child did not start before deadline: %v (stderr: %s)", err, stderr.String())
@@ -129,12 +132,14 @@ func TestStatusReportsInterruptedAfterStandaloneSIGKILL(t *testing.T) {
 	}
 	// Wait until all marked processes for this run have left /proc (or turned zombie).
 	procDeadline := time.Now().Add(hangGuard)
+	procTicker := time.NewTicker(10 * time.Millisecond)
+	defer procTicker.Stop()
 	for time.Now().Before(procDeadline) {
 		live, err := runpkg.LiveRunIDs(db)
 		if err == nil && !live[runID] {
 			break
 		}
-		time.Sleep(10 * time.Millisecond)
+		<-procTicker.C
 	}
 
 	// Confirm no run.finish event was written.

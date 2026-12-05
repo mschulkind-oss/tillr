@@ -143,6 +143,7 @@ func TestThePiAdapterDeliversLargeBriefsWithoutArgvLimits(t *testing.T) {
 }
 
 func TestThePiAdapterAcceptsASeatAliasAndItsExtractorReadsTheReport(t *testing.T) {
+	ensureTillrRunBin(t)
 	adapter, err := filepath.Abs(filepath.Join("backends", "pi", "run-pi"))
 	if err != nil {
 		t.Fatalf("resolving the adapter failed: %v", err)
@@ -218,6 +219,7 @@ func TestThePiAdapterAcceptsASeatAliasAndItsExtractorReadsTheReport(t *testing.T
 // line carries (docs/reference/tillr-claude-backend.md, "The adapter" and
 // "Controlling what a seat may use").
 func TestTheClaudeAdapterAcceptsASeatAliasAndPassesItsHarnessArgs(t *testing.T) {
+	ensureTillrRunBin(t)
 	adapter, err := filepath.Abs(filepath.Join("backends", "claude", "run-claude"))
 	if err != nil {
 		t.Fatalf("resolving the adapter failed: %v", err)
@@ -287,6 +289,7 @@ func TestTheClaudeAdapterAcceptsASeatAliasAndPassesItsHarnessArgs(t *testing.T) 
 }
 
 func TestTheClaudeAdapterAccountSubscriptionStripsBedrockEnvAndPassesSettings(t *testing.T) {
+	ensureTillrRunBin(t)
 	adapter, err := filepath.Abs(filepath.Join("backends", "claude", "run-claude"))
 	if err != nil {
 		t.Fatalf("resolving the adapter failed: %v", err)

@@ -71,6 +71,7 @@ while True:
 // this test waits on wall time; the settled-idle samples are withheld, so only the
 // adapter's stated ending can end the run.
 func TestPiSettledHarnessThatNeverExitsIsEndedByTheAdapter(t *testing.T) {
+	ensureTillrRunBin(t)
 	for _, ignore := range []string{"0"} {
 		t.Run("honors-shutdown", func(t *testing.T) {
 			dir := scratch(t, "pi-settled-exit")
@@ -183,6 +184,7 @@ func TestPiSettledHarnessThatNeverExitsIsEndedByTheAdapter(t *testing.T) {
 }
 
 func TestPiAcceptedLandFinishesWithoutWaitingForBackgroundCommand(t *testing.T) {
+	ensureTillrRunBin(t)
 	dir := scratch(t, "pi-land-bg")
 	root := filepath.Join(dir, "lanes")
 	lane := filepath.Join(root, "lane")

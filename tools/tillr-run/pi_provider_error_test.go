@@ -65,6 +65,7 @@ func runFakePi(t *testing.T, stream string) (runner.Record, int) {
 	if err := os.WriteFile(streamPath, []byte(stream), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	ensureTillrRunBin(t)
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("FAKE_STREAM", streamPath)
 	t.Setenv("TILLR_RESUME_PROMPT_FILE", "")

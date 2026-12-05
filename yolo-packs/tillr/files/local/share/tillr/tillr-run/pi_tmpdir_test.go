@@ -16,6 +16,7 @@ import (
 )
 
 func TestPiRunUsesAndRemovesPerRunTmpDir(t *testing.T) {
+	ensureTillrRunBin(t)
 	dir := scratch(t, "pi-tmpdir")
 	root := filepath.Join(dir, "lanes")
 	lane := filepath.Join(root, "lane")
@@ -168,6 +169,7 @@ cat "$STUB_STREAM"
 }
 
 func TestPiRunRemovesTmpDirOnNonZeroExit(t *testing.T) {
+	ensureTillrRunBin(t)
 	adapter, err := filepath.Abs(filepath.Join("backends", "pi", "run-pi"))
 	if err != nil {
 		t.Fatal(err)
@@ -239,6 +241,7 @@ exit 17
 }
 
 func TestPiRunPreservesOuterTmpDirWhenNested(t *testing.T) {
+	ensureTillrRunBin(t)
 	adapter, err := filepath.Abs(filepath.Join("backends", "pi", "run-pi"))
 	if err != nil {
 		t.Fatal(err)

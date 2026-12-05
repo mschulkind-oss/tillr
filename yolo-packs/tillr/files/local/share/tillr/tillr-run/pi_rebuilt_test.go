@@ -575,7 +575,7 @@ for line in sys.stdin.buffer:
 			}
 			cleanDirs = append(cleanDirs, p)
 		}
-		cmd := exec.Command(bin, "pi-compact", "--backend", "pi-designer", "--model", "fixture-model", "--effort", "medium", "--session-id", "11111111-1111-4111-8111-111111111111")
+		cmd := exec.Command(ensureTillrRunBin(t), "pi-compact", "--backend", "pi-designer", "--model", "fixture-model", "--effort", "medium", "--session-id", "11111111-1111-4111-8111-111111111111")
 		cmd.Dir = repoRoot
 		for _, entry := range os.Environ() {
 			if strings.HasPrefix(entry, "PATH=") || strings.HasPrefix(entry, "YOLO_DURABLE_DIR=") || strings.HasPrefix(entry, "TILLR_PI_BUILDS_DIR=") {

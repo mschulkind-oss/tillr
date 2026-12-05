@@ -275,7 +275,7 @@ func TestPiAdapterSelectsTrunkAgentDirAndRecordsExtensionSet(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	keyCmd := exec.Command(bin, "pi-build-agent-dir", "--key")
+	keyCmd := exec.Command(ensureTillrRunBin(t), "pi-build-agent-dir", "--key")
 	keyCmd.Dir = worktree
 	keyCmd.Env = cleanPiEnv(
 		"TILLR_PI_AGENT_DIRS_DIR="+agentDirs,
@@ -322,7 +322,7 @@ func TestPiAdapterSelectsTrunkAgentDirAndRecordsExtensionSet(t *testing.T) {
 
 	// 1. Writer run builds and selects trunk agent dir, unsets internal env vars, records set <key1>.
 	wantAgentDir := filepath.Join(agentDirs, key1, "agent")
-	buildCmd := exec.Command(bin, "pi-build-agent-dir")
+	buildCmd := exec.Command(ensureTillrRunBin(t), "pi-build-agent-dir")
 	buildCmd.Dir = worktree
 	buildCmd.Env = cleanPiEnv(
 		"TILLR_PI_AGENT_DIRS_DIR="+agentDirs,
@@ -392,7 +392,7 @@ func TestPiAdapterSelectsTrunkAgentDirAndRecordsExtensionSet(t *testing.T) {
 	runGit(t, repo, "add", "yolo-packs/matt/files/extensions/trunk-ext.ts")
 	runGit(t, repo, "commit", "-m", "break matt extension")
 
-	keyCmd2 := exec.Command(bin, "pi-build-agent-dir", "--key")
+	keyCmd2 := exec.Command(ensureTillrRunBin(t), "pi-build-agent-dir", "--key")
 	keyCmd2.Dir = worktree
 	keyCmd2.Env = cleanPiEnv("TILLR_PI_AGENT_DIRS_DIR="+agentDirs, "TILLR_DEPLOYED_PI_AGENT_DIR="+deployed)
 	keyBytes2, err := keyCmd2.Output()
@@ -568,7 +568,7 @@ func TestBuildAgentDirReadsConfiguredTrunkBranchWithoutMain(t *testing.T) {
 	deployed := setupDeployedAgentDir(t, dir)
 	agentDirs := filepath.Join(dir, "pi-agent-dirs")
 
-	cmd := exec.Command(bin, "pi-build-agent-dir")
+	cmd := exec.Command(ensureTillrRunBin(t), "pi-build-agent-dir")
 	cmd.Dir = repo
 	cmd.Env = cleanPiEnv(
 		"TILLR_PI_AGENT_DIRS_DIR="+agentDirs,

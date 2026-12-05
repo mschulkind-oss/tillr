@@ -49,7 +49,7 @@ printf '{"type":"agent_end","messages":[{"role":"assistant","stopReason":"stop"}
 			cmd.Dir = workDir
 			cmd.Env = append(os.Environ(),
 				"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
-				"TILLR_RUN_BIN="+bin,
+				"TILLR_RUN_BIN="+ensureTillrRunBin(t),
 				"PI_CODING_AGENT_DIR="+agentDir,
 				"TILLR_NON_LANDING=1",
 				"PROBE_ARGV="+argvFile,
@@ -110,7 +110,7 @@ printf '{"type":"system","subtype":"init"}\n{"type":"result","subtype":"success"
 			cmd.Dir = workDir
 			cmd.Env = append(os.Environ(),
 				"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
-				"TILLR_RUN_BIN="+bin,
+				"TILLR_RUN_BIN="+ensureTillrRunBin(t),
 				"CLAUDE_CODE_USE_BEDROCK=1",
 				"PROBE_ARGV="+argvFile,
 				"PROBE_FAIL="+failMode,
@@ -164,7 +164,7 @@ printf '{"status":"SUCCESS","response":"ok","usage":{"input_tokens":3,"output_to
 			cmd.Dir = workDir
 			cmd.Env = append(os.Environ(),
 				"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
-				"TILLR_RUN_BIN="+bin,
+				"TILLR_RUN_BIN="+ensureTillrRunBin(t),
 				"PROBE_FAIL="+failMode,
 			)
 			out, err := cmd.CombinedOutput()
@@ -208,7 +208,7 @@ printf '{"payload_type":"run.terminal.completed","payload":{"kind":"run_terminal
 			cmd.Dir = workDir
 			cmd.Env = append(os.Environ(),
 				"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
-				"TILLR_RUN_BIN="+bin,
+				"TILLR_RUN_BIN="+ensureTillrRunBin(t),
 				"PROBE_ARGV="+argvFile,
 				"PROBE_FAIL="+failMode,
 			)
@@ -267,9 +267,10 @@ printf '{"payload_type":"run.terminal.completed","payload":{"kind":"run_terminal
 		defer srv.Close()
 
 		workDir := scratch(t, "probe-native")
+		binPath := ensureTillrRunBin(t)
 		cmd := exec.Command(adapter, "--probe", "--backend", "native", "--model", "native-test", "--timeout", "10")
 		cmd.Dir = workDir
-		cmd.Env = append(os.Environ(), "TILLR_RUN_BIN="+bin, "TILLR_NATIVE_MOCK_URL="+srv.URL)
+		cmd.Env = append(os.Environ(), "TILLR_RUN_BIN="+binPath, "TILLR_NATIVE_MOCK_URL="+srv.URL)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("run-native --probe failed: %v\n%s", err, out)
 		}
@@ -277,7 +278,7 @@ printf '{"payload_type":"run.terminal.completed","payload":{"kind":"run_terminal
 		failMode = true
 		cmdFail := exec.Command(adapter, "--probe", "--backend", "native", "--model", "native-test", "--timeout", "10")
 		cmdFail.Dir = workDir
-		cmdFail.Env = append(os.Environ(), "TILLR_RUN_BIN="+bin, "TILLR_NATIVE_MOCK_URL="+srv.URL)
+		cmdFail.Env = append(os.Environ(), "TILLR_RUN_BIN="+binPath, "TILLR_NATIVE_MOCK_URL="+srv.URL)
 		if out, err := cmdFail.CombinedOutput(); err == nil {
 			t.Fatalf("run-native --probe succeeded on HTTP 503:\n%s", out)
 		}

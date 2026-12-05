@@ -8,8 +8,9 @@ import (
 )
 
 func TestClaudeQuotaWithoutModelTokens(t *testing.T) {
+	binPath := ensureTillrRunBin(t)
 	// Usage error on unexpected arguments exits 2.
-	cmd := exec.Command(bin, "claude-quota", "extra")
+	cmd := exec.Command(binPath, "claude-quota", "extra")
 	out, err := cmd.CombinedOutput()
 	exit, ok := err.(*exec.ExitError)
 	if !ok || exit.ExitCode() != 2 {
@@ -21,7 +22,7 @@ func TestClaudeQuotaWithoutModelTokens(t *testing.T) {
 
 	// Missing auth exits 1 without starting any model process.
 	emptyHome := scratch(t, "quota-home")
-	cmd = exec.Command(bin, "claude-quota")
+	cmd = exec.Command(binPath, "claude-quota")
 	cmd.Env = []string{"HOME=" + emptyHome, "PATH=" + os.Getenv("PATH")}
 	out, err = cmd.CombinedOutput()
 	exit, ok = err.(*exec.ExitError)

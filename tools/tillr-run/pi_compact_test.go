@@ -35,7 +35,7 @@ for line in sys.stdin.buffer:
 			if err != nil {
 				t.Fatal(err)
 			}
-			cmd := exec.Command(bin, "pi-compact", "--backend", "pi-designer", "--model", "fixture-model", "--effort", "medium", "--session-id", "11111111-1111-4111-8111-111111111111", "--pi-dir", filepath.Join(wd, "backends", "pi"))
+			cmd := exec.Command(ensureTillrRunBin(t), "pi-compact", "--backend", "pi-designer", "--model", "fixture-model", "--effort", "medium", "--session-id", "11111111-1111-4111-8111-111111111111", "--pi-dir", filepath.Join(wd, "backends", "pi"))
 			transcript := filepath.Join(dir, "session.jsonl")
 			if err := os.WriteFile(transcript, []byte("session\n"), 0644); err != nil {
 				t.Fatal(err)

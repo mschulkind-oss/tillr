@@ -14,7 +14,7 @@ func TestPolicyAdapterSourceAndExplicitPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exe, err := filepath.Abs(bin)
+	exe, err := filepath.Abs(ensureTillrRunBin(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestPolicyAdapterSourceBinaryFromConsumer(t *testing.T) {
 	if err := os.WriteFile(adapter, []byte("#!/bin/sh\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	binary, err := os.ReadFile(bin)
+	binary, err := os.ReadFile(ensureTillrRunBin(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestPolicyAdapterNamesUseInstalledExecutables(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exe, err := filepath.Abs(bin)
+	exe, err := filepath.Abs(ensureTillrRunBin(t))
 	if err != nil {
 		t.Fatal(err)
 	}
