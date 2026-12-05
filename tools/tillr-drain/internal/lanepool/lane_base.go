@@ -502,6 +502,9 @@ func UnprovedBlockersPure(r *store.Reader, green string, unprovedSet map[string]
 			continue
 		}
 		for _, edge := range blockers {
+			if edge.Kind == "replaces" {
+				continue
+			}
 			blocker := edge.Target
 			if states[blocker] != drainmodel.StateLanded {
 				continue
@@ -656,6 +659,10 @@ func BlockBaseAt(ctx context.Context, r *store.Reader, root, base, tip, itemID s
 			base = landed
 		}
 	}
+	base, err := advanceBlockedByLandingBase(ctx, r, root, base, tip, itemID)
+	if err != nil {
+		return "", err
+	}
 	if ref != "" {
 		cache := BlockSource{}
 		want, wantOK, err := BlockBodyAt(ctx, root, tip, ref, itemID, cache)
@@ -700,6 +707,9 @@ func BlockBaseAt(ctx context.Context, r *store.Reader, root, base, tip, itemID s
 	var docPaths []string
 	if designDoc != "" {
 		docPaths = append(docPaths, designDoc)
+		if strings.HasSuffix(designDoc, ".md") && !strings.HasSuffix(designDoc, "-plan.md") {
+			docPaths = append(docPaths, strings.TrimSuffix(designDoc, ".md")+"-plan.md")
+		}
 	}
 	if (drainmodel.IsDefectItem(itemID) || intakeSource == "sync-design") && allowedRaw != "" {
 		var allowed []string
@@ -866,4 +876,56 @@ func PriorItemLanding(ctx context.Context, r *store.Reader, root, tip, itemID st
 		return "", nil
 	}
 	return sha, nil
+}
+
+// advanceBlockedByLandingBase advances base to at least the newest trunk landing commit
+// among itemID's already-landed blocked_by dependencies when base predates them.
+func advanceBlockedByLandingBase(ctx context.Context, r *store.Reader, root, base, tip, itemID string) (string, error) {
+	rows, err := r.Query(`SELECT e.blocked_by
+		FROM item_edges e
+		JOIN items i ON i.item_id = e.blocked_by
+		WHERE e.item_id = ?
+		  AND COALESCE(NULLIF(e.kind, ''), ?) = ?
+		  AND i.state = ?
+		ORDER BY e.blocked_by`,
+		itemID, item.EdgeKindBlockedBy, item.EdgeKindBlockedBy, drainmodel.StateLanded)
+	if err != nil {
+		return "", err
+	}
+	var blockers []string
+	for rows.Next() {
+		var blocker string
+		if err := rows.Scan(&blocker); err != nil {
+			rows.Close()
+			return "", err
+		}
+		blockers = append(blockers, blocker)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return "", err
+	}
+	rows.Close()
+	for _, blocker := range blockers {
+		landed, err := PriorItemLanding(ctx, r, root, tip, blocker)
+		if err != nil {
+			return "", err
+		}
+		if landed == "" || landed == base {
+			continue
+		}
+		if ok, err := ContainsCommit(ctx, root, base, landed); err != nil {
+			return "", err
+		} else if ok {
+			base = landed
+		} else if hasLanded, err := ContainsCommit(ctx, root, landed, base); err != nil {
+			return "", err
+		} else if !hasLanded {
+			return "", &PreserveHoldError{
+				Reason: drainmodel.ReasonStaleBase,
+				Err:    fmt.Errorf("base %s does not contain landed dependency %s (%s) and cannot advance to it", boundary.ShortSHA(base), blocker, boundary.ShortSHA(landed)),
+			}
+		}
+	}
+	return base, nil
 }

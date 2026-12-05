@@ -333,6 +333,28 @@ func (s *State) SetCachedTrunk(next TrunkCache) bool {
 	return changed
 }
 
+// NoteTrunkLanding records a newly landed trunk commit in the cached trunk
+// snapshot so pure scheduling passes immediately treat it as unproved until
+// the trunk-proof actor completes its next refresh.
+func (s *State) NoteTrunkLanding(sha string) {
+	if sha == "" {
+		return
+	}
+	s.cacheMu.Lock()
+	if s.trunkCache.Valid {
+		s.trunkCache.Tip = sha
+		if s.trunkCache.Green != "" && s.trunkCache.Green != sha {
+			if s.trunkCache.UnprovedSet == nil {
+				s.trunkCache.UnprovedSet = map[string]bool{sha: true}
+			} else {
+				s.trunkCache.UnprovedSet[sha] = true
+			}
+		}
+		s.TrunkGen.Add(1)
+	}
+	s.cacheMu.Unlock()
+}
+
 // CachedWorktreeSnapshot returns a copy of the cached worktree budget snapshot,
 // or nil if not yet populated.
 func (s *State) CachedWorktreeSnapshot() *worktreebudget.Snapshot {

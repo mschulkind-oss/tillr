@@ -5680,6 +5680,9 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 		}
 		return "", false, nil
 	}
+	if landed.TrunkAfter != "" && !strings.HasPrefix(candidate.BaseRef, "refs/heads/patch/") {
+		l.actors.NoteTrunkLanding(landed.TrunkAfter)
+	}
 	if partial, err := l.settlePartialDelivery(ctx, candidate, landed.TrunkAfter); err != nil || partial {
 		return "", partial, err
 	}

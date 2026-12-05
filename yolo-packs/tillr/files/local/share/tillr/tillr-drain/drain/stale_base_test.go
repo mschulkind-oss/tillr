@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -430,5 +431,148 @@ func TestBlockBaseDoesNotRegressGreenPastPriorLanding(t *testing.T) {
 	}
 	if work.BaseSHA != newerGreen || work.Decision.NodeBaseSHA != newerGreen {
 		t.Fatalf("base = (%s, %s), want newer green %s (not regressed to %s)", work.BaseSHA, work.Decision.NodeBaseSHA, newerGreen, priorLanding)
+	}
+}
+
+func TestStaleGreenWithLandedBlockedByDependency(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-t1", "item-t2")
+	l.gatePolicy.LaneBase = "green"
+
+	staleGreen := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "update-ref", GreenRef, staleGreen)
+
+	// Populate cached trunk at staleGreen before item-t1 lands (simulating rolling-unknown).
+	if _, err := l.refreshTrunkCache(ctx, staleGreen); err != nil {
+		t.Fatalf("refreshTrunkCache: %v", err)
+	}
+
+	// item-t1 lands after staleGreen.
+	if err := os.MkdirAll(filepath.Join(f.root, "internal", "dep"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, "internal", "dep", "dep.go"), "package dep\n")
+	runGit(t, f.root, "add", "internal/dep/dep.go")
+	runGit(t, f.root, "commit", "-qm", "item-t1 landed")
+	c1 := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='item-t1'`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO item_edges(item_id,blocked_by,kind) VALUES('item-t2','item-t1','blocked_by')`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO landings(landing_id,item_id,run_id,verdict_id,result,base_sha,head_sha,trunk_before,trunk_after,event_seq) VALUES('l-t1','item-t1','run-t1','v-t1','landed',?,?,?,?,1)`, staleGreen, c1, staleGreen, c1)
+		return err
+	})
+
+	// 1) Pure pass after NoteTrunkLanding holds item-t2 on trunk-unproved instead of dispatching on staleGreen.
+	l.actors.NoteTrunkLanding(c1)
+	l.actors.Active.Store(true)
+	t.Cleanup(func() { l.actors.Active.Store(false) })
+	var gen string
+	plans, _, err := l.passPlansMode(ctx, l.cfg.Now(), &gen)
+	if err != nil {
+		t.Fatalf("passPlansMode: %v", err)
+	}
+	var found bool
+	for _, p := range plans {
+		if p.decision.ItemID == "item-t2" {
+			found = true
+			if p.decision.Action != ActionHold || p.decision.Reason != ReasonTrunkUnproved {
+				t.Fatalf("purePass item-t2 decision = %+v, want hold on %s (not dispatched on stale green %s)", p.decision, ReasonTrunkUnproved, staleGreen)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("item-t2 missing from plans: %+v", plans)
+	}
+	l.actors.Active.Store(false)
+
+	// 2) When selecting base_sha directly (e.g. LaneBase=tip or BlockBaseAt), base_sha is at/after c1, never staleGreen.
+	s, err := store.OpenRead(ctx, f.storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		got, bErr := blockBaseAt(ctx, r, f.root, staleGreen, c1, "item-t2")
+		if bErr != nil {
+			t.Fatalf("blockBaseAt: %v", bErr)
+		}
+		if got != c1 {
+			t.Fatalf("blockBaseAt = %s, want %s (not stale green %s)", got, c1, staleGreen)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStageRefusesResettingWorktreeBackwardPastLandedBlockedBy(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-t3", "item-t4")
+	staleGreen := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "update-ref", GreenRef, staleGreen)
+
+	// item-t3 lands creating internal/storegc/gc.go after staleGreen.
+	if err := os.MkdirAll(filepath.Join(f.root, "internal", "storegc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, "internal", "storegc", "gc.go"), "package storegc\n")
+	runGit(t, f.root, "add", "internal/storegc/gc.go")
+	runGit(t, f.root, "commit", "-qm", "item-t3 landed")
+	c3 := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='item-t3'`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO item_edges(item_id,blocked_by,kind) VALUES('item-t4','item-t3','blocked_by')`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO landings(landing_id,item_id,run_id,verdict_id,result,base_sha,head_sha,trunk_before,trunk_after,event_seq) VALUES('l-t3','item-t3','run-t3','v-t3','landed',?,?,?,?,1)`, staleGreen, c3, staleGreen, c3)
+		return err
+	})
+
+	// Stage item-t4's worktree initially at c3.
+	stager := &LaneStager{
+		Root:     f.root,
+		LaneRoot: f.laneRoot,
+		Store:    f.storePath,
+		Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"),
+		Now:      l.cfg.Now,
+	}
+	specAtC3 := StageSpec{
+		LaneID:     "item-t4",
+		ItemID:     "item-t4",
+		RunID:      "run-t4-1",
+		Backend:    "fixture",
+		BaseSHA:    c3,
+		WorkingDir: WorktreeDir,
+		TimeoutMS:  60000,
+	}
+	if err := stager.Stage(ctx, specAtC3); err != nil {
+		t.Fatalf("initial Stage at c3: %v", err)
+	}
+	wt := filepath.Join(f.laneRoot, "item-t4", WorktreeDir)
+	if _, err := os.Stat(filepath.Join(wt, "internal", "storegc", "gc.go")); err != nil {
+		t.Fatalf("expected internal/storegc/gc.go at c3: %v", err)
+	}
+
+	// Attempt to re-stage onto staleGreen: must refuse without resetting the worktree backward.
+	specStale := specAtC3
+	specStale.RunID = "run-t4-2"
+	specStale.BaseSHA = staleGreen
+	var lr *LaneRefusalError
+	if err := stager.Stage(ctx, specStale); !errors.As(err, &lr) || lr.Reason != ReasonStaleBase {
+		t.Fatalf("Stage on staleGreen = %v, want %s refusal", err, ReasonStaleBase)
+	}
+	if head := runGit(t, wt, "rev-parse", "HEAD"); head != c3 {
+		t.Fatalf("worktree HEAD = %s, want %s (must not reset backward to staleGreen %s)", head, c3, staleGreen)
+	}
+	if _, err := os.Stat(filepath.Join(wt, "internal", "storegc", "gc.go")); err != nil {
+		t.Fatalf("internal/storegc/gc.go was stripped: %v", err)
 	}
 }

@@ -3,11 +3,15 @@ package drain
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-drain/heavy"
 	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/depnotice"
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/evidencebrief"
 	"github.com/mschulkind-oss/tillr-drain/internal/gatespans"
+	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/liverun"
 	"github.com/mschulkind-oss/tillr-drain/internal/openquestions"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
@@ -1352,6 +1356,9 @@ func (s *LaneStager) ensureWorktree(ctx context.Context, spec StageSpec, laneDir
 		return err
 	}
 	endRefuse()
+	if err := s.refuseStaleBlockedByBase(ctx, spec); err != nil {
+		return err
+	}
 	// The branch is scoped by the lane root, so the holder of it is never a lane in another
 	// root — but it can be this lane's own directory moved aside, and `worktree add -B`
 	// answers that with a `fatal:` line that names no lane. The check runs before the
@@ -1415,6 +1422,90 @@ func (s *LaneStager) clearFailedAdd(ctx context.Context, worktree string, addErr
 	_ = os.RemoveAll(worktree)
 	_, _ = s.git(cleanup, s.Root, "worktree", "prune")
 	return addErr
+}
+
+// refuseStaleBlockedByBase refuses to stage or reset a lane worktree onto a base SHA
+// that predates any already-landed blocked_by dependency's trunk landing commit.
+func (s *LaneStager) refuseStaleBlockedByBase(ctx context.Context, spec StageSpec) error {
+	if s.Store == "" || s.Root == "" || spec.ItemID == "" || spec.BaseSHA == "" {
+		return nil
+	}
+	type blockerLanding struct {
+		blocker string
+		sha     string
+	}
+	var landings []blockerLanding
+	st, err := store.OpenRead(ctx, s.Store)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	err = st.ReadTx(ctx, func(r *store.Reader) error {
+		var exists bool
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='landings')`).Scan(&exists); err != nil || !exists {
+			return err
+		}
+		rows, err := r.Query(`SELECT e.blocked_by
+			FROM item_edges e
+			JOIN items i ON i.item_id = e.blocked_by
+			WHERE e.item_id = ?
+			  AND COALESCE(NULLIF(e.kind, ''), ?) = ?
+			  AND i.state = ?
+			ORDER BY e.blocked_by`,
+			spec.ItemID, item.EdgeKindBlockedBy, item.EdgeKindBlockedBy, drainmodel.StateLanded)
+		if err != nil {
+			return err
+		}
+		var blockers []string
+		for rows.Next() {
+			var b string
+			if err := rows.Scan(&b); err != nil {
+				rows.Close()
+				return err
+			}
+			blockers = append(blockers, b)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		for _, b := range blockers {
+			var sha, ref string
+			qErr := r.QueryRow(`SELECT l.trunk_after, COALESCE(json_extract(e.payload, '$.base_ref'), '')
+				FROM landings l LEFT JOIN events e ON e.seq=l.event_seq AND e.kind='land.landing'
+				WHERE l.item_id=? AND l.result='landed' AND COALESCE(json_extract(e.payload, '$.base_ref'), '') NOT LIKE 'refs/heads/patch/%'
+				ORDER BY l.event_seq DESC, l.rowid DESC LIMIT 1`, b).Scan(&sha, &ref)
+			if qErr == sql.ErrNoRows {
+				continue
+			}
+			if qErr != nil {
+				return qErr
+			}
+			if sha == "" || strings.HasPrefix(ref, "refs/heads/patch/") {
+				continue
+			}
+			if resolved, rErr := heavy.RewriteResolve(r, sha); rErr != nil {
+				return rErr
+			} else if resolved != "" {
+				sha = resolved
+			}
+			landings = append(landings, blockerLanding{blocker: b, sha: sha})
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, l := range landings {
+		if !lanepool.IsFullHexSHA(l.sha) || l.sha == spec.BaseSHA {
+			continue
+		}
+		if ahead, aErr := containsCommit(ctx, s.Root, spec.BaseSHA, l.sha); aErr == nil && ahead {
+			return laneRefusalf(spec.LaneID, ReasonStaleBase, "re-stage onto at least "+shortSHA(l.sha), "lane %s base %s predates landed dependency %s (%s)", spec.LaneID, shortSHA(spec.BaseSHA), l.blocker, shortSHA(l.sha))
+		}
+	}
+	return nil
 }
 
 // tryReuseWorktree resets an already-registered lane worktree in place without

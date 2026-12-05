@@ -301,3 +301,79 @@ func TestBlockBaseAtAdvancesPastStaleGreenForDesignDocAndDefect(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestBlockBaseAtAdvancesPastLandedBlockedByAndCompanionPlan(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root, _, storePath := initGuardRepo(t)
+	writeTestFile(t, filepath.Join(root, "docs/design/feat.md"), "# Feat\n")
+	runGitTest(t, root, "add", "docs/design/feat.md")
+	runGitTest(t, root, "commit", "-qm", "design doc")
+	staleGreen := runGitTest(t, root, "rev-parse", "HEAD")
+
+	// t1 lands after staleGreen.
+	writeTestFile(t, filepath.Join(root, "t1.txt"), "t1\n")
+	runGitTest(t, root, "add", "t1.txt")
+	runGitTest(t, root, "commit", "-qm", "t1 landed")
+	c1 := runGitTest(t, root, "rev-parse", "HEAD")
+
+	// t2 lands after t1.
+	writeTestFile(t, filepath.Join(root, "t2.txt"), "t2\n")
+	runGitTest(t, root, "add", "t2.txt")
+	runGitTest(t, root, "commit", "-qm", "t2 landed")
+	c2 := runGitTest(t, root, "rev-parse", "HEAD")
+
+	// Companion plan file lands after t2.
+	writeTestFile(t, filepath.Join(root, "docs/design/feat-plan.md"), "# Feat Plan\n")
+	runGitTest(t, root, "add", "docs/design/feat-plan.md")
+	runGitTest(t, root, "commit", "-qm", "companion plan")
+	cPlan := runGitTest(t, root, "rev-parse", "HEAD")
+
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, id := range []string{"t1", "t2"} {
+			if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES(?,?,'landed',1)`, id, id); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,design_doc,updated_at) VALUES('t3','t3','in-queue','docs/design/feat.md',1)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO item_edges(item_id,blocked_by,kind) VALUES('t3','t1','blocked_by'),('t3','t2','blocked_by')`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO landings(landing_id,item_id,run_id,verdict_id,result,base_sha,head_sha,trunk_before,trunk_after,event_seq) VALUES('l-1','t1','r-1','v-1','landed',?,?,?,?,1)`, staleGreen, c1, staleGreen, c1); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO landings(landing_id,item_id,run_id,verdict_id,result,base_sha,head_sha,trunk_before,trunk_after,event_seq) VALUES('l-2','t2','r-2','v-2','landed',?,?,?,?,2)`, c1, c2, c1, c2)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		got, bErr := BlockBaseAt(ctx, r, root, staleGreen, cPlan, "t3")
+		if bErr != nil {
+			t.Fatalf("BlockBaseAt(t3) error = %v", bErr)
+		}
+		if got != cPlan {
+			t.Fatalf("BlockBaseAt(t3) = %s, want %s (companion plan after c1=%s, c2=%s)", got, cPlan, c1, c2)
+		}
+		// Without companion plan in tip (tip=c2), BlockBaseAt still advances to newest landed blocked_by c2.
+		gotDep, bErr := BlockBaseAt(ctx, r, root, staleGreen, c2, "t3")
+		if bErr != nil {
+			t.Fatalf("BlockBaseAt(t3, tip=c2) error = %v", bErr)
+		}
+		if gotDep != c2 {
+			t.Fatalf("BlockBaseAt(t3, tip=c2) = %s, want %s (newest landed blocked_by)", gotDep, c2)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
