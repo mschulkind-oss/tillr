@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -20,7 +22,10 @@ import (
 
 // hangGuard bounds every wait on the product: a hung drain fails the test
 // rather than stalling the suite. No scenario here asserts elapsed time.
-const hangGuard = 5 * time.Minute
+// 15m provides headroom under concurrent sharded gate load (where idle runs
+// take ~85s) while still catching a genuinely hung drain within the 60m gate
+// check budget.
+const hangGuard = 15 * time.Minute
 
 // liveDrain is a running `tillr drain loop` in a throwaway world, so a test
 // can rendezvous with scripted workers through barrier files and inspect the
@@ -61,7 +66,8 @@ func startLiveDrain(t *testing.T, ctx context.Context, bundle, target string, la
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(ctx, filepath.Join(w.BinDir, "tillr"),
+	cmdCtx, cancelCmd := context.WithCancel(ctx)
+	cmd := exec.CommandContext(cmdCtx, filepath.Join(w.BinDir, "tillr"),
 		"drain", "loop",
 		"--root", w.RepoDir,
 		"--store", w.StorePath,
@@ -73,10 +79,22 @@ func startLiveDrain(t *testing.T, ctx context.Context, bundle, target string, la
 	)
 	cmd.Dir = w.RepoDir
 	cmd.Env = env
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+			return err
+		}
+		return nil
+	}
+	cmd.WaitDelay = 10 * time.Second
 	var buf lockedBuffer
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf
 	if err := cmd.Start(); err != nil {
+		cancelCmd()
 		t.Fatalf("starting tillr drain loop: %v", err)
 	}
 	d := &liveDrain{
@@ -86,7 +104,7 @@ func startLiveDrain(t *testing.T, ctx context.Context, bundle, target string, la
 		buf:      &buf,
 		sp:       sp,
 	}
-	waitCtx, cancelWait := context.WithCancel(ctx)
+	waitCtx, cancelWait := context.WithCancel(cmdCtx)
 	d.ctx = waitCtx
 	go func() {
 		d.runErr = cmd.Wait()
@@ -94,6 +112,10 @@ func startLiveDrain(t *testing.T, ctx context.Context, bundle, target string, la
 		cancelWait()
 		close(d.done)
 	}()
+	t.Cleanup(func() {
+		cancelCmd()
+		<-d.done
+	})
 	return d
 }
 
@@ -209,7 +231,7 @@ func (d *liveDrain) greenTips(t *testing.T, ctx context.Context) []string {
 // recorded state, not on elapsed time.
 func (d *liveDrain) waitStore(t *testing.T, what, query string, args ...any) {
 	t.Helper()
-	tick := time.NewTicker(10 * time.Millisecond)
+	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
 	for {
 		ctx, cancel := context.WithTimeout(d.ctx, hangGuard)

@@ -13,6 +13,14 @@ import (
 
 var activeWorkflowBackends = []string{"native", "pi", "claude", "mixed"}
 
+func acquireScenarioContext(t *testing.T) context.Context {
+	t.Helper()
+	acquireWorld(t)
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	t.Cleanup(cancel)
+	return ctx
+}
+
 func TestScenarioPieces(t *testing.T) {
 	t.Parallel()
 	bundleDir := filepath.Join(sharedRoot, "tools", "tillr", "scenario", "testdata", "planned-build-pieces")
@@ -20,9 +28,7 @@ func TestScenarioPieces(t *testing.T) {
 		target := target
 		t.Run(target, func(t *testing.T) {
 			t.Parallel()
-			acquireWorld(t)
-			ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
-			defer cancel()
+			ctx := acquireScenarioContext(t)
 
 			res, err := scenario.RunScenario(ctx, scenario.RunOptions{
 				BundlePath:    bundleDir,
@@ -42,9 +48,7 @@ func TestScenarioPieces(t *testing.T) {
 
 	t.Run("out-of-scope-refusal", func(t *testing.T) {
 		t.Parallel()
-		acquireWorld(t)
-		ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
-		defer cancel()
+		ctx := acquireScenarioContext(t)
 
 		worldDir := filepath.Join(t.TempDir(), "world")
 		variantPath := filepath.Join(bundleDir, "variant-out-of-scope.json")
@@ -110,9 +114,7 @@ func TestScenarioGateRefusal(t *testing.T) {
 		target := target
 		t.Run(target, func(t *testing.T) {
 			t.Parallel()
-			acquireWorld(t)
-			ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
-			defer cancel()
+			ctx := acquireScenarioContext(t)
 
 			worldDir := filepath.Join(t.TempDir(), "world")
 			res, err := scenario.RunScenario(ctx, scenario.RunOptions{
@@ -234,9 +236,7 @@ func TestScenarioItemSplit(t *testing.T) {
 		target := target
 		t.Run(target, func(t *testing.T) {
 			t.Parallel()
-			acquireWorld(t)
-			ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
-			defer cancel()
+			ctx := acquireScenarioContext(t)
 
 			worldDir := filepath.Join(t.TempDir(), "world")
 			res, err := scenario.RunScenario(ctx, scenario.RunOptions{
