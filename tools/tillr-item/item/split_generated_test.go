@@ -126,3 +126,84 @@ func TestFileSplitWordedUserItemWithoutWordsStillRefused(t *testing.T) {
 		t.Fatalf("a non-generated parent with no words must be refused, got %v", err)
 	}
 }
+
+func fileSyncPlanParent(t *testing.T, s *store.Store, id string) {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{
+		"item_id": id, "title": "build the scripted fakes", "state": "in-queue",
+		"blocked_by": []string{}, "rank": "100", "seat": "build",
+		"body_ref": "docs/plan/fakes.md#scripted-fakes", "design_doc": "docs/design/fakes.md",
+		"criteria": []map[string]string{{"criterion_id": "c1", "text": "fakes replay scripts", "state": "not-done"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := record.Envelope{RecordVersion: record.SupportedVersion, Kind: RecordKind, ID: "item-" + id,
+		Producer:  record.Producer{System: record.System, Utility: Utility, Version: Version},
+		CreatedAt: time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC), Payload: body}
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := Apply(context.Background(), tx, env)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFileAndExtendSplitSyncPlanParentWithoutWords(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	const parent = "tillr-scripted-fakes-sf6"
+	fileSyncPlanParent(t, s, parent)
+	at := time.Date(2026, 12, 4, 1, 0, 0, 0, time.UTC)
+	st := SplitStatement{
+		Parts: []SplitPart{
+			{Label: "a", Title: "fakes a", Share: "the first half", Leaves: map[string]string{"b": "the second half"}, Required: boolPtr(true)},
+			{Label: "b", Title: "fakes b", Share: "the second half", Leaves: map[string]string{"a": "the first half"}, Required: boolPtr(true)},
+		},
+		Coverage: map[string][]SplitCoverage{"c1": {{ClosingCheck: true}}},
+	}
+	var ids map[string]string
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		var err error
+		ids, err = FileSplit(ctx, tx, parent, st, at)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 2 {
+		t.Fatalf("want 2 parts, got %v", ids)
+	}
+	for _, id := range ids {
+		if err := s.ReadTx(ctx, func(r *store.Reader) error {
+			words, err := RequestWords(r, id)
+			if err != nil {
+				return err
+			}
+			for _, want := range []string{"build the scripted fakes", "docs/plan/fakes.md#scripted-fakes", "docs/design/fakes.md", "Parent criterion c1"} {
+				if !strings.Contains(string(words), want) {
+					t.Fatalf("part %s words lack %q: %q", id, want, words)
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	ext := SplitExtension{Parts: []SplitPart{{Label: "c", Title: "fakes c", Share: "extra", Required: boolPtr(true)}}}
+	var more map[string]string
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		var err error
+		more, err = ExtendSplit(ctx, tx, parent, ext, at.Add(time.Minute))
+		return err
+	}); err != nil {
+		t.Fatalf("extend on a sync-plan parent: %v", err)
+	}
+	if len(more) == 0 {
+		t.Fatalf("extension filed no parts: %v", more)
+	}
+}

@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 // generatedRepairPrefixes are the ids of items the loop files itself. They carry no
@@ -96,4 +98,32 @@ func splitPartWordsGenerated(words []byte, part SplitPart) []byte {
 		out = append(out, []byte(fmt.Sprintf("Assigned failing checks and tests: %s\nThis part's assigned checks and tests must pass with no new failures introduced.\n", strings.Join(part.Failing, ", ")))...)
 	}
 	return out
+}
+
+// isSyncPlanParent reports whether an item came from a plan document: it carries a
+// body_ref or its intake source is sync-plan. Such an item has no saved request words.
+func isSyncPlanParent(r *store.Reader, p itemPayload) bool {
+	if p.BodyRef != "" {
+		return true
+	}
+	src, err := ResolveIntakeSource(r, p.ItemID)
+	return err == nil && src == IntakeSourceSyncPlan
+}
+
+// syncPlanSplitWords is the request text a part of a sync-plan parent carries: the
+// parent has no words of its own, so the words name the parent's title, its plan section
+// and design document, and its criteria.
+func syncPlanSplitWords(p itemPayload) []byte {
+	var b bytes.Buffer
+	fmt.Fprintf(&b, "Part of the plan-synced task %s (%s).\n", p.ItemID, p.Title)
+	if p.BodyRef != "" {
+		fmt.Fprintf(&b, "Task description: read the plan section %s.\n", p.BodyRef)
+	}
+	if p.DesignDoc != "" {
+		fmt.Fprintf(&b, "Design document: %s.\n", p.DesignDoc)
+	}
+	for _, c := range p.Criteria {
+		fmt.Fprintf(&b, "Parent criterion %s: %s\n", c.CriterionID, c.Text)
+	}
+	return b.Bytes()
 }

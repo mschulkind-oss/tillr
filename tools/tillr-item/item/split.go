@@ -738,13 +738,17 @@ func FileSplit(ctx context.Context, tx *store.Tx, parent string, statement Split
 	}
 	generated := false
 	if words == nil {
-		if !IsGeneratedRepair(parent) {
+		switch {
+		case IsGeneratedRepair(parent):
+			if err := checkGeneratedSplit(parent, p, statement); err != nil {
+				return nil, err
+			}
+			generated, words = true, generatedSplitWords(p)
+		case isSyncPlanParent(tx.Reader(), p):
+			words = syncPlanSplitWords(p)
+		default:
 			return nil, Rejectionf("split-parent", parent, "parent %q has no saved request words", parent)
 		}
-		if err := checkGeneratedSplit(parent, p, statement); err != nil {
-			return nil, err
-		}
-		generated, words = true, generatedSplitWords(p)
 	}
 	requiredParts := map[string]bool{}
 	for _, part := range order {
@@ -1054,7 +1058,10 @@ func ExtendSplit(ctx context.Context, tx *store.Tx, parent string, ext SplitExte
 		return nil, err
 	}
 	if words == nil {
-		return nil, Rejectionf("split-parent", parent, "parent %q has no saved request words", parent)
+		if !isSyncPlanParent(tx.Reader(), p) {
+			return nil, Rejectionf("split-parent", parent, "parent %q has no saved request words", parent)
+		}
+		words = syncPlanSplitWords(p)
 	}
 
 	coverage := existing.Coverage
