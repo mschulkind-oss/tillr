@@ -830,6 +830,61 @@ func TestBlockedOrSettledItemUnclosedRunDoesNotConsumeAgentLimit(t *testing.T) {
 	})
 }
 
+func TestSettleFailedItemUnclosedRunDoesNotConsumeAgentLimit(t *testing.T) {
+	f, l := passFixture(t, "item-wedged", "item-blocked", "item-queued")
+	at := l.cfg.Now().UTC()
+
+	reqWedged := &run.Request{RunID: "run-item-wedged-a7-n1", ItemID: "item-wedged", LaneID: "item-wedged", Backend: "fixture"}
+	decWedged := Decision{ItemID: "item-wedged", LaneID: "item-wedged", Action: ActionDispatch, Attempt: 7, RunRequest: reqWedged}
+	reqBlocked := &run.Request{RunID: "run-item-blocked-a1-n1", ItemID: "item-blocked", LaneID: "item-blocked", Backend: "fixture"}
+	decBlocked := Decision{ItemID: "item-blocked", LaneID: "item-blocked", Action: ActionDispatch, Attempt: 1, RunRequest: reqBlocked}
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state='blocked' WHERE item_id='item-blocked'`); err != nil {
+			return err
+		}
+		for i, req := range []*run.Request{reqWedged, reqBlocked} {
+			if _, err := run.ClaimLease(context.Background(), tx, *req, req.LaneID, at); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(
+				`INSERT INTO runs(run_id,item_id,lane_id,backend,seat,workflow,node,state,started_at,finished_at,artifact_refs,event_seq)
+				 VALUES (?,?,?,?,?,?,?,?,?,0,'[]',?)`,
+				req.RunID, req.ItemID, req.LaneID, "fixture", "build", "", "build", run.StateRunning, at.UnixMilli(), i+1,
+			); err != nil {
+				return err
+			}
+		}
+		if err := appendEffect(tx, dispatchStartedKind, reqWedged.RunID, &pendingWork{Decision: decWedged}, at); err != nil {
+			return err
+		}
+		return appendEffect(tx, dispatchStartedKind, reqBlocked.RunID, &pendingWork{Decision: decBlocked}, at)
+	})
+
+	count := func() map[string]string {
+		var active map[string]string
+		fixtureRead(t, f, func(r *store.Reader) error {
+			works, byRun, err := readPendingHistory(r)
+			if err != nil {
+				return err
+			}
+			active, err = collectActiveOrdinaryAgents(r, at, works, byRun, nil)
+			return err
+		})
+		return active
+	}
+	// Control: before the hold, the wedged item's unterminated run occupies a berth.
+	if got := count(); len(got) != 1 || got[reqWedged.RunID] == "" {
+		t.Fatalf("before settle-failed hold, active = %v, want only %s", got, reqWedged.RunID)
+	}
+	if err := l.holdItemFault(context.Background(), Candidate{ItemID: "item-wedged", RunID: reqWedged.RunID, LaneID: "item-wedged"}, ReasonSettleFailed, "settle-failed: active -> active refused"); err != nil {
+		t.Fatal(err)
+	}
+	if got := count(); len(got) != 0 {
+		t.Fatalf("collectActiveOrdinaryAgents = %v, want empty for settle-failed and blocked items", got)
+	}
+}
+
 func TestReapDeadAndExpiredClosesOrphanedRunAndReleasesLaneForBlockedItemAcrossRestart(t *testing.T) {
 	f, l := passFixture(t, "item-blocked", "item-queued")
 	l.cfg.Steps = &ProcessSteps{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, Now: l.cfg.Now}

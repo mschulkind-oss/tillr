@@ -109,6 +109,14 @@ func collectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 		return nil, nil, err
 	}
 
+	// An item held settle-failed has no live agent to wait on: its stale run
+	// must not keep a berth, the same as a blocked or settled item.
+	for itemID, f := range faults {
+		if f.Reason == ReasonSettleFailed {
+			blockedOrSettledItems[itemID] = true
+		}
+	}
+
 	nowMS := at.UnixMilli()
 	leasedLanes := map[string]bool{}
 	for _, row := range rawLanes {
