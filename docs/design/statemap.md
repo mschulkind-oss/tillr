@@ -1,0 +1,213 @@
+---
+title: "statemap: standalone zero-dependency transition-graph verifier, doc exporter, and Go router generator"
+status: in-review
+stage: DESIGN
+updated: 2026-12-05
+depends-on:
+  - ../reference/drain-transitions.md
+  - tillr-state-machines.md
+  - escalation-ladder.md
+summary: "Specifies tools/statemap, a standalone ~400–600 LOC zero-dependency Go CLI that reads one declarative .sm transition-graph spec, statically rejects the four structural defect classes (dead-ends, unowned waits without timeout, unguarded self-loops, and non-terminal end states / terminal escapes), exports Markdown transition tables and Mermaid diagrams with CI drift checks, and generates compile-time-checked Go Handlers interfaces and exhaustive Step() routers."
+---
+
+# `statemap`: standalone transition-graph verifier, doc exporter, and Go router generator
+
+**Companion plan:** [`statemap-plan.md`](./statemap-plan.md)
+**Reads with:** [`drain-transitions.md`](../reference/drain-transitions.md) (Phase 1 manual transition-graph reference and 2026-12-05 defect audit), [`tillr-state-machines.md`](./tillr-state-machines.md) (SQLite entity-table enforcement), and [`escalation-ladder.md`](./escalation-ladder.md) (runtime hold-handler registry)
+**Status:** Grounded against `HEAD` (`dbccfb24df37`, 2026-12-05). Nothing from this design is built yet: `tools/statemap` does not exist (`ls tools/statemap` fails on 2026-12-05). Decisions [`D-SM1`](#D-SM1) through [`D-SM7`](#D-SM7) are designer decisions open to owner overturn; zero open questions block the five tasks in [`statemap-plan.md`](./statemap-plan.md).
+
+---
+
+## 1. Problem and Motivation
+
+The Phase 1 audit in [`drain-transitions.md` Section 8](../reference/drain-transitions.md#8-four-structural-defects-audit) surfaced 12 structural defects in `tools/tillr-drain/drain/` at `dbccfb24df37`, including four production bugs observed on 2026-12-05 (`sync-design` `prepareOwnerQuestion` loop, `reopenedAfterRun` vs. retired `StateInProgress`, reopened design item replaying frozen `design` seat on a stale base, and `triage-failed` alert settlement hijack).
+
+Those bugs share one root cause: **behavioral routing logic lives in scattered `if`/`switch` chains across Go files, while documentation lives in hand-maintained Markdown.** Neither the Go compiler nor CI checks that:
+
+1. every non-terminal state has an executable exit (no dead-ends),
+2. every wait state has an owner and a timeout/escalation edge (no unowned waits),
+3. every self-loop carries a monotonic progress witness or a bounded retry counter with an escalation edge (no unbounded `(state, actor, input_digest)` cycles),
+4. terminal states are truly terminal (no non-terminal end states and no hijacks out of settled/terminal states), and
+5. the checked-in transition documentation matches the live Go router.
+
+### Relationship to existing tillr designs
+
+`statemap` complements — rather than replaces — two sibling mechanisms:
+
+| Layer | Design / Package | What it enforces | Coupling |
+| :--- | :--- | :--- | :--- |
+| **Persistence / SQLite** | [`tillr-state-machines.md`](./tillr-state-machines.md) (`tools/tillr/statemachine`) | `CHECK` constraints, `RAISE(ABORT)` triggers, CAS `generation`/`lease_epoch` on `state.db` | Tightly coupled to `tools/tillr/store` and SQLite |
+| **Runtime hold registry** | [`escalation-ladder.md`](./escalation-ladder.md) (`holdrules`, `LoopHandlerRegistry`) | Every `holdrules.Rule` binds a non-nil live Go handler function | Coupled to `tools/tillr-drain` |
+| **Behavioral routing & docs** | **`statemap`** (`tools/statemap`, this design) | Static 4-defect graph verification, generated Markdown + Mermaid docs, and compile-time Go `Handlers` + `Step()` router from one `.sm` spec | **Zero coupling** — standalone Go module usable on any Go repo |
+
+### Prior art and why a small standalone Go tool fits best
+
+Four prior-art tools inform this design:
+
+- **`geml-statechart`** — demonstrates clean declarative statechart syntax with inline human prose and Mermaid export, but targets a different language/runtime ecosystem and does not generate idiomatic Go `Handlers` interfaces.
+- **`verispec-sdd`** — demonstrates binding specification documents directly to machine-checked verification artifacts, motivating our single-source-of-truth `.sm` -> Markdown + Go pipeline.
+- **`smcheck`** — demonstrates fast static graph checks for dead-ends, unreachable states, and missing guards without requiring a full model checker (TLA+/Spin).
+- **`statescope`** — demonstrates visual state-graph export and drift detection against checked-in documentation.
+
+Adopting an external non-Go toolchain or a heavy formal-methods solver would add runtime dependencies to CI and still leave a gap between the spec and Go compilation. Building `tools/statemap` as a **~400–600 LOC standalone zero-dependency Go module** gives any Go repository static graph checking, drift-checked Markdown/Mermaid docs, and compile-time Go router enforcement using only the Go standard library.
+
+---
+
+## 2. Declarative Source Format (`.sm` DSL)
+
+`statemap` reads one plain-text `.sm` specification file per state machine ([`D-SM1`](#D-SM1)). A `.sm` file is line-oriented, git-diff-friendly, supports `#` comments and indented multi-line prose rationale blocks, and parses with ~120 LOC of pure Go stdlib code (zero third-party dependencies).
+
+### Grammar overview
+
+A `.sm` file has four top-level stanza kinds:
+
+1. **Header (`machine`):** machine name, optional `package` default, and optional multi-line `rationale` prose.
+2. **States (`state`):** state identifier plus attributes:
+   - `initial` — entry state (at least one required),
+   - `terminal` — end state (must have out-degree 0; any outgoing transition from a `terminal` state is a static error),
+   - `wait owner=<actor> timeout=<duration> escalate=<state>` — wait state with explicit owner and bounded timeout target, or `human_wait owner=<actor>` for genuine human-authority waits (e.g., `owner_decision`),
+   - optional `rationale:` prose block.
+3. **Events (`event`):** event identifier plus typed `input { field type, ... }` and `output { field type, ... }` field lists (using Go scalar/slice types such as `string`, `int`, `bool`, `[]string`).
+4. **Transitions (`on`):** directed edge inside a `subsystem <name>` block (optional grouping for Markdown sections and Mermaid subgraphs):
+   - `from <state> on <event> -> <next_state>`
+   - `guard <GuardName>` (optional; required when multiple edges share `(from, on)`),
+   - `witness <field_or_monotonic_expr>` **or** `bounded <counter_field> max=<N> escalate=<state>` (**required whenever `next_state == from`**),
+   - `effect <EffectName>` (optional; generates a method on `Handlers`),
+   - `actor <actor_name>` (next actor / handler ID),
+   - `code <symbol_anchor>` (source symbol reference for Markdown export, never a bare line number),
+   - `rationale:` inline prose explaining the routing contract.
+
+### Concrete example (derived from `drain-transitions.md`)
+
+```text
+machine alert_triage
+  rationale:
+    Watch alert-episode triage routing outside the ordinary item-lane pool.
+
+state eligible initial
+state claimed wait owner=seat:triage timeout=15m escalate=escalated
+state settled terminal
+state escalated terminal
+
+event claim
+  input  { AlertID string, RunID string }
+  output { Slot string }
+
+event finish
+  input  { AlertID string, RunID string, ExitCode int, TimedOut bool }
+  output { DefectItemID string }
+
+subsystem triage_lifecycle
+  rationale:
+    Once an alert reaches settled, terminal monotonicity forbids hijacking it
+    into escalated on teardown errors (2026-12-05 Bug 4).
+
+  from eligible on claim -> claimed
+    guard  HasRunnableTriageSeat
+    effect ClaimAndStageTriage
+    actor  seat:triage
+    code   "(*Loop).dispatchAlertTriage in alert_triage.go"
+
+  from claimed on finish -> settled
+    guard  EpisodeAlreadySettled
+    actor  drain
+    code   "(*Loop).finishAlertTriage in alert_triage.go"
+
+  from claimed on finish -> escalated
+    guard  RunFailedOrUnrecorded
+    effect RecordTriageFailureAndDefect
+    actor  whale
+    code   "(*Loop).finishAlertTriage in alert_triage.go"
+```
+
+Notice how the 2026-12-05 Bug 4 (`triage-failed` settlement hijack) becomes **impossible to express** without failing `statemap check`: `settled` is declared `terminal`, so any `from settled on finish -> escalated` edge is rejected statically, and `claimed -> settled` vs. `claimed -> escalated` must be disambiguated by explicit guards (`EpisodeAlreadySettled` checked before `RunFailedOrUnrecorded`).
+
+---
+
+## 3. CLI Subcommands
+
+`tools/statemap` builds a single binary (`statemap`) with three subcommands:
+
+### 3.1 `statemap check <spec> [--json]`
+
+Statically validates `<spec>` and fails with exit code `1` and deterministic `<file>:<line>: <rule-id>: <message>` diagnostics if any invariant is violated:
+
+| Rule ID | Defect class | Exact static check |
+| :--- | :--- | :--- |
+| `SM001` | **Dead-end state** | Any state not marked `terminal` has out-degree `0` (and no `timeout` escalation edge). |
+| `SM002` | **Unowned wait without timeout** | Any `wait` state omits `owner=<actor>`, or omits `timeout=<duration> escalate=<state>` (unless explicitly declared `human_wait owner=<actor>`). |
+| `SM003` | **Unguarded / unbounded self-loop** | Any transition with `next_state == from` lacks both `witness <expr>` and `bounded <counter> max=<N> escalate=<state>`, or names a `bounded` escalation target that does not exist or equals `from`. |
+| `SM004` | **Non-terminal end state / terminal escape** | Any state with out-degree `0` is not marked `terminal`, **or** any state marked `terminal` has an outgoing transition (preventing terminal hijacks). |
+| `SM005` | **Reachability and symbol integrity** | Any state is unreachable from `initial` states; any transition references an undeclared state or event; multiple transitions share `(from, on)` without distinct `guard` names; or duplicate state/event/guard/effect names exist. |
+
+### 3.2 `statemap export --md <spec> [--template <tmpl>] [--out <file>] [--check]`
+
+Renders human-readable Markdown from `<spec>` using Go's stdlib `text/template`:
+
+- **Default template** emits:
+  1. Machine header and top-level `rationale` prose,
+  2. One Mermaid `stateDiagram-v2` block showing all states (`[*]` -> initial, terminal -> `[*]`, wait states annotated with owner/timeout, self-loops annotated with witness or bound),
+  3. Per-subsystem prose rationale and an 8-column Markdown transition table matching [`drain-transitions.md`](../reference/drain-transitions.md): `From State`, `Trigger / Input`, `Guard`, `Progress Witness`, `Output / Side-Effect`, `Next State`, `Next Actor`, `Code Anchor`.
+- **Custom template (`--template <tmpl>`)** allows any repository to customize frontmatter, heading levels, or extra columns while consuming the same validated AST.
+- **Drift check (`--check --out <file>`)** renders into memory, compares byte-for-byte against `<file>`, and exits `1` with a concise diff summary if the checked-in Markdown drifted from `<spec>`.
+
+### 3.3 `statemap gen --go <spec> --pkg <pkg> [--out <file>] [--check]`
+
+Generates `zz_generated_transitions.go` (formatted via `go/format.Source`, prefixed with `// Code generated by statemap; DO NOT EDIT.`):
+
+- **Typed enums:** `type State string` and `type Event string` with exported constants, `State.Valid() bool`, and `State.IsTerminal() bool`.
+- **Typed payloads:** `type <Event>Input struct { ... }` and `type <Event>Output struct { ... }` generated from the event declarations, wrapped in a closed `EventPayload` interface (`isEventPayload()`).
+- **`Handlers` interface:** one method per distinct `guard` (`<GuardName>(ctx context.Context, in <Event>Input) bool`) and one method per distinct `effect` (`<EffectName>(ctx context.Context, in <Event>Input) (<Event>Output, error)`).
+- **Exhaustive `Step` router:**
+  ```go
+  func Step(ctx context.Context, current State, ev EventPayload, h Handlers) (State, any, error)
+  ```
+  `Step` switches on `(current, ev)` in deterministic declaration order, evaluates declared guards via `h`, invokes the matching effect via `h`, and returns `(nextState, out, err)` — or a typed `*UnhandledTransitionError` if no edge/guard matched.
+- **Compile-time divergence detection:** adding, removing, or renaming any state, event, guard, effect, or input/output field in `<spec>` changes the generated `Handlers` interface and types; `go build` / `go test` fails immediately until the implementing Go code matches the spec.
+- **Drift check (`--check --out <file>`)** verifies the checked-in `zz_generated_transitions.go` matches freshly generated output byte-for-byte.
+
+---
+
+## 4. Module Layout and LOC Budget
+
+`tools/statemap` is a standalone Go module (`module github.com/mschulkind-oss/statemap`, zero `require` lines in `go.mod`) sized at **~400–600 LOC** of non-test Go code:
+
+| File | Responsibility | Target LOC |
+| :--- | :--- | :--- |
+| `tools/statemap/go.mod` | Standalone module declaration (`go 1.24`, zero dependencies) | ~5 |
+| `tools/statemap/model.go` | AST types (`Machine`, `State`, `Event`, `Field`, `Subsystem`, `Transition`) | ~70 |
+| `tools/statemap/parser.go` | Line-oriented `.sm` parser with exact `file:line` error reporting | ~130 |
+| `tools/statemap/check.go` | Static analyzer implementing rules `SM001`–`SM005` | ~110 |
+| `tools/statemap/export_md.go` | `text/template` Markdown + Mermaid `stateDiagram-v2` exporter and `--check` | ~100 |
+| `tools/statemap/gen_go.go` | `go/format`-backed Go enum/struct/`Handlers`/`Step()` generator and `--check` | ~120 |
+| `tools/statemap/main.go` | Stdlib `flag` CLI wiring (`check`, `export`, `gen`) | ~65 |
+
+Total: **~600 LOC** non-test Go, zero external dependencies, single `go test ./...` suite.
+
+---
+
+## 5. Decision Ledger
+
+All entries below are **designer's decisions**, which the owner may overturn.
+
+| ID | Decision | Rationale & rejected alternatives | Date |
+| :--- | :--- | :--- | :--- |
+| <a id="D-SM1"></a>`D-SM1` | **Minimal line-oriented `.sm` DSL parsed with Go stdlib.** | Keeps `tools/statemap` strictly zero-dependency, gives clean line-oriented git diffs, supports multi-line `rationale:` prose blocks natively, and yields exact `file:line` diagnostics. **Rejected:** YAML (requires external `gopkg.in/yaml.v3` or a fragile partial parser); JSON (no comments, hostile to multi-line prose rationale). | 2026-12-05, designer |
+| <a id="D-SM2"></a>`D-SM2` | **Standalone zero-dependency Go module at `tools/statemap`.** | Usable in any Go repository without importing `tools/tillr*`, SQLite, or store internals, while living in-tree for fast iteration and CI gating. **Rejected:** embedding inside `tools/tillr/statemachine` (couples a generic static checker/generator to tillr's SQLite trigger compiler). | 2026-12-05, designer |
+| <a id="D-SM3"></a>`D-SM3` | **Enforce the Self-Loop Invariant (`SM003`) statically.** | Every `from == to` edge must declare either `witness <expr>` or `bounded <counter> max=<N> escalate=<state>`. Directly prevents the 2026-12-05 unbounded self-loop bugs at spec time. **Rejected:** warning-only self-loop checks that CI ignores. | 2026-12-05, designer |
+| <a id="D-SM4"></a>`D-SM4` | **Strict terminal immutability (`SM004`).** | Any state marked `terminal` cannot have outgoing edges, and any state with out-degree 0 must be marked `terminal`. Prevents `settled -> escalated` hijacks (2026-12-05 Bug 4) and accidental non-terminal end states. **Rejected:** allowing ad-hoc reopen edges out of `terminal` without modeling an explicit non-terminal intermediate state. | 2026-12-05, designer |
+| <a id="D-SM5"></a>`D-SM5` | **Compile-time `Handlers` interface + exhaustive `Step()` router.** | One interface method per guard and per effect ensures spec/code drift fails `go build` instead of silently falling through at runtime. **Rejected:** reflection-based handler maps or stringly-typed callback registries. | 2026-12-05, designer |
+| <a id="D-SM6"></a>`D-SM6` | **Customizable Markdown export via Go stdlib `text/template` + `--check` mode.** | Default template emits the 8-column table from `drain-transitions.md` plus Mermaid `stateDiagram-v2`, while `--template` supports house frontmatter/conventions and `--check` blocks doc drift in CI. **Rejected:** hardcoded Markdown string concatenation with no template hook. | 2026-12-05, designer |
+| <a id="D-SM7"></a>`D-SM7` | **Pilot migration starts with one cohesive `tillr-drain` routing table (`sm-dsl-4`).** | Proves end-to-end value (spec -> `check` -> Markdown -> Go `Handlers` wiring -> CI gate) on one real routing table before migrating the remaining drain tables incrementally. **Rejected:** big-bang rewrite of all 6,500 lines of `plan.go` in one task. | 2026-12-05, designer |
+
+---
+
+## 6. Build Order
+
+The [companion implementation plan](./statemap-plan.md) stages five sequential single-commit tasks (`sm-dsl-1` through `sm-dsl-5`), with zero open-question waits:
+
+1. **`sm-dsl-1`:** Standalone `tools/statemap` Go module, `.sm` parser, and `statemap check` (`SM001`–`SM005`).
+2. **`sm-dsl-2`:** `statemap export --md` (Go `text/template`, 8-column transition tables, Mermaid `stateDiagram-v2`, `--check`).
+3. **`sm-dsl-3`:** `statemap gen --go` (`zz_generated_transitions.go` with typed enums, `Input`/`Output` structs, `Handlers` interface, `Step()` router, `--check`).
+4. **`sm-dsl-4`:** Pilot migration of one `tillr-drain` routing table to `drain-transitions.sm` -> generated Markdown + Go `Handlers` wiring.
+5. **`sm-dsl-5`:** CI gate check (`tools/gate/checks/statemap.json`) running `check`, `export --md --check`, and `gen --go --check`.
