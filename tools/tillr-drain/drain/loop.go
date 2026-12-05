@@ -1361,6 +1361,7 @@ func (l *Loop) runPasses(ctx context.Context, result *LoopResult) error {
 					result.Detail = "the loop was asked to stop"
 					return nil
 				}
+				l.signalStageWake()
 				continue
 			}
 			return err
@@ -2361,7 +2362,7 @@ func (l *Loop) prepareContinuedLane(ctx context.Context, decision Decision, item
 //     machinery's fault. Nothing about the item was learned, so it is infrastructure-class:
 //     it feeds the backoff and leaves the item in the plan for the next tick.
 func isPerItemStageFailure(spec StageSpec, err error) bool {
-	if err == nil {
+	if err == nil || store.IsBusy(err) {
 		return false
 	}
 	var forkErr *forkCheckoutUnretainedError

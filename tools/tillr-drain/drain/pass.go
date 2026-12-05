@@ -3756,7 +3756,7 @@ func (l *Loop) holdSettleFailure(c runCompletion) bool {
 	var missingWT *targetWorktreeMissingError
 	var packSyncErr *packSyncError
 	var undeclared *answerDefinitionError
-	if c.itemID == "" {
+	if c.itemID == "" || store.IsBusy(c.outcome.err) {
 		return false
 	}
 	reason := ReasonSettleFailed
@@ -4468,7 +4468,7 @@ func (l *Loop) applyReadyPlan(ctx context.Context, p plannedApplication, mainSHA
 		}
 		cancelled, stageErr := l.stageAndLaunchInline(ctx, d, base, at, watch, result)
 		if stageErr != nil {
-			if stoppedByOperator(ctx, stageErr) || ctx.Err() != nil || errors.Is(stageErr, errRestartPending) || isStoreReadFailure(stageErr) {
+			if stoppedByOperator(ctx, stageErr) || ctx.Err() != nil || errors.Is(stageErr, errRestartPending) || isStoreReadFailure(stageErr) || store.IsBusy(stageErr) {
 				result.StopItemID, result.StopStep = d.ItemID, "stage"
 				return false, false, stageErr
 			}

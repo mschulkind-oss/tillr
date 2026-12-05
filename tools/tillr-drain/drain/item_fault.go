@@ -545,7 +545,7 @@ func (l *Loop) holdStageFailed(ctx context.Context, d Decision, step string, sta
 	if errors.Is(stageErr, errItemFaultHeld) {
 		return nil
 	}
-	if stoppedByOperator(ctx, stageErr) || ctx.Err() != nil {
+	if stoppedByOperator(ctx, stageErr) || ctx.Err() != nil || store.IsBusy(stageErr) {
 		return stageErr
 	}
 	if l.cfg.Store == "" {

@@ -3,15 +3,19 @@ package drain
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -298,5 +302,141 @@ func TestStagingENAMETOOLONGFailureHoldsOnlyThatItemAndContinuesLoop(t *testing.
 	sort.Strings(got)
 	if !reflect.DeepEqual(got, []string{"item-a", "item-b"}) {
 		t.Fatalf("after clear-fault, dispatched = %v, want [item-a item-b]", got)
+	}
+}
+
+type busyTwiceStager struct {
+	storePath string
+	calls     atomic.Int32
+}
+
+func (s *busyTwiceStager) Stage(ctx context.Context, spec StageSpec) error {
+	if s.calls.Add(1) <= 2 {
+		holder, err := store.Open(ctx, s.storePath, false)
+		if err != nil {
+			return err
+		}
+		defer holder.Close()
+		holding, release := make(chan struct{}), make(chan struct{})
+		held := make(chan error, 1)
+		go func() {
+			held <- holder.WriteTx(context.Background(), func(*store.Tx) error {
+				close(holding)
+				<-release
+				return nil
+			})
+		}()
+		<-holding
+
+		contender, err := store.Open(ctx, s.storePath, false, store.WithBusyTimeout(0))
+		if err != nil {
+			close(release)
+			<-held
+			return err
+		}
+		busyErr := contender.WriteTx(ctx, func(*store.Tx) error { return nil })
+		contender.Close()
+		close(release)
+		if hErr := <-held; hErr != nil {
+			return hErr
+		}
+		// Include item ID so isPerItemStageFailure would match if store.IsBusy were not guarded.
+		return fmt.Errorf("staging %s: %w", spec.ItemID, busyErr)
+	}
+	return nil
+}
+
+// A SQLITE_BUSY error during staging is transient store contention, not a per-item
+// staging fault: holdStageFailed returns the busy error without recording stage-failed,
+// and Loop.Run retries staging once the lock clears without holding the item.
+func TestStagingSQLiteBusyRetriesWithoutStageFailedHold(t *testing.T) {
+	t.Parallel()
+	f := newRefusalLoopFixtureWithLanes(t, 1, "item-a")
+	holdWALKeeper(t, f.storePath)
+	steps := &recordingSteps{}
+	stager := &busyTwiceStager{storePath: f.storePath}
+	loop := f.loop(t, steps, stager)
+	loop.cfg.Lanes = []string{"lane-1"}
+	loop.cfg.QuestionsCmd = []string{"sh", "-c", `printf '%s' '{"index":{"documents":[]}}'`}
+	loop.cfg.BackoffBase = time.Millisecond
+	var report bytes.Buffer
+	loop.cfg.Report = &report
+
+	// Direct holdStageFailed must not record stage-failed for a SQLITE_BUSY error.
+	busyProbeErr := stager.Stage(context.Background(), StageSpec{ItemID: "item-a", RunID: "run-item-a-a1"})
+	if !store.IsBusy(busyProbeErr) {
+		t.Fatalf("busyProbeErr = %v, want store.IsBusy", busyProbeErr)
+	}
+	holdErr := loop.holdStageFailed(context.Background(), Decision{
+		ItemID:     "item-a",
+		LaneID:     "lane-1",
+		RunRequest: &run.Request{ItemID: "item-a", RunID: "run-item-a-a1", LaneID: "lane-1"},
+	}, "stage", busyProbeErr)
+	if !store.IsBusy(holdErr) {
+		t.Fatalf("holdStageFailed(SQLITE_BUSY) = %v, want store.IsBusy error returned without holding", holdErr)
+	}
+	s := openFixture(t, f.storePath)
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if f, ok := faults["item-a"]; ok {
+			t.Fatalf("holdStageFailed recorded fault %+v for SQLITE_BUSY", f)
+		}
+		return nil
+	}); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	s.Close()
+
+	// Reset stager so the first two Loop.Run staging attempts hit SQLITE_BUSY
+	// (reaching the repeated-failure holdStageFailed path) and the third succeeds.
+	stager.calls.Store(0)
+	runCtx, cancelRun := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancelRun()
+	done := make(chan struct{})
+	var res LoopResult
+	var err error
+	go func() {
+		defer close(done)
+		res, err = loop.Run(runCtx)
+	}()
+	waitUntil(t, func() bool {
+		select {
+		case <-done:
+			return true
+		default:
+			return steps.ran("item-a")
+		}
+	})
+	cancelRun()
+	<-done
+	if err != nil {
+		t.Fatalf("Loop.Run failed: %v\n%s", err, report.String())
+	}
+	if res.Stop != StopOperatorStop && res.Stop != StopQueueDrained {
+		t.Fatalf("Loop.Run stop = %q (detail=%q)\n%s", res.Stop, res.Detail, report.String())
+	}
+	if got := steps.items(); !reflect.DeepEqual(got, []string{"item-a"}) {
+		t.Fatalf("dispatched items = %v, want [item-a]\n%s", got, report.String())
+	}
+	if !strings.Contains(report.String(), "store busy during pass; will retry on a later pass") {
+		t.Fatalf("report missing store-busy retry line:\n%s", report.String())
+	}
+	s2 := openFixture(t, f.storePath)
+	defer s2.Close()
+	if err := s2.ReadTx(context.Background(), func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if f, ok := faults["item-a"]; ok {
+			t.Fatalf("item-a unexpectedly held with fault %+v", f)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
