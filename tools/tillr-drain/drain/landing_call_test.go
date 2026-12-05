@@ -1393,3 +1393,115 @@ func TestLandingOfferMissingCommitAutoRetries(t *testing.T) {
 		})
 	})
 }
+
+func TestAnswerLandingRefusalSkipsAlreadyAnsweredCalls(t *testing.T) {
+	f := newRefusalLoopFixture(t, "item-a")
+	l := f.loop(t, &recordingSteps{}, &LaneStager{
+		Root:     f.root,
+		LaneRoot: f.laneRoot,
+		Store:    f.storePath,
+		Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"),
+	})
+	ctx := context.Background()
+	now := l.cfg.Now().UTC()
+
+	t.Run("answers later open land call after earlier answered surface_work call on same run", func(t *testing.T) {
+		runID := "run-item-a-a1-n1"
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if err := appendLandingCallEvent(tx, callOffered, "call-sw", landingCall{
+				landingOffer: landingOffer{CallID: "call-sw", Tool: "surface_work", Base: "base"},
+				ItemID:       "item-a",
+				RunID:        runID,
+				Tool:         "surface_work",
+			}, now); err != nil {
+				return err
+			}
+			if err := appendLandingCallEvent(tx, callAnswered, "call-sw", landingAnswer{
+				CallID: "call-sw",
+				Kind:   "surfaced",
+				Text:   "outside-work recorded",
+			}, now); err != nil {
+				return err
+			}
+			if err := appendLandingCallEvent(tx, callOffered, "call-land", landingCall{
+				landingOffer: landingOffer{CallID: "call-land", Tool: "land", Commit: "head", Base: "base"},
+				ItemID:       "item-a",
+				RunID:        runID,
+				Tool:         "land",
+			}, now); err != nil {
+				return err
+			}
+			return l.answerLandingRefusal(tx, Candidate{ItemID: "item-a", RunID: runID, BaseSHA: "base", HeadSHA: "head"}, refusalPayload{Step: RefusalGate, Detail: "gate failed"}, refusalEvidence{}, now)
+		})
+
+		fixtureRead(t, f, func(r *store.Reader) error {
+			var answered int
+			if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND object_type='call' AND object_id='call-land'`, callAnswered).Scan(&answered); err != nil {
+				return err
+			}
+			if answered != 1 {
+				t.Fatalf("call-land call.answered count = %d, want 1", answered)
+			}
+			return nil
+		})
+
+		call, ans, err := l.returnedLandingAnswer(ctx, Decision{
+			ItemID: "item-a",
+			Returned: &ReturnedEnding{
+				RunID: runID,
+			},
+		})
+		if err != nil {
+			t.Fatalf("returnedLandingAnswer: %v", err)
+		}
+		if call.CallID != "call-land" || ans.CallID != "call-land" {
+			t.Fatalf("returnedLandingAnswer = (%q, %q), want call-land", call.CallID, ans.CallID)
+		}
+	})
+
+	t.Run("no-op when run only has already-answered call", func(t *testing.T) {
+		runID := "run-item-a-a2-n1"
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if err := appendLandingCallEvent(tx, callOffered, "call-sw-only", landingCall{
+				landingOffer: landingOffer{CallID: "call-sw-only", Tool: "surface_work", Base: "base"},
+				ItemID:       "item-a",
+				RunID:        runID,
+				Tool:         "surface_work",
+			}, now); err != nil {
+				return err
+			}
+			if err := appendLandingCallEvent(tx, callAnswered, "call-sw-only", landingAnswer{
+				CallID: "call-sw-only",
+				Kind:   "surfaced",
+				Text:   "outside-work recorded",
+			}, now); err != nil {
+				return err
+			}
+			return l.answerLandingRefusal(tx, Candidate{ItemID: "item-a", RunID: runID, BaseSHA: "base", HeadSHA: "base"}, refusalPayload{Step: RefusalGate, Detail: "gate failed"}, refusalEvidence{}, now)
+		})
+	})
+}
+
+func TestCallAlreadyAnsweredSettleFaultClears(t *testing.T) {
+	f, l, _ := workflowLoopFixture(t, "")
+	ctx := context.Background()
+	if err := l.holdItemFault(ctx, Candidate{ItemID: "item-a", RunID: "run-item-a-a1-n1", LaneID: "lane-1"}, ReasonSettleFailed, `settle: call "call_MHxMWmUxQ1VpQ21PUjE3NDY4aFo" already has a call.answered event`); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.holdItemFault(ctx, Candidate{ItemID: "item-b", RunID: "run-item-b-a1-n1", LaneID: "lane-2"}, ReasonSettleFailed, "settle: some other failure"); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.releaseCallAlreadyAnsweredSettleFaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if _, ok := faults["item-a"]; ok {
+			t.Fatalf("already-answered settle fault still active: %+v", faults["item-a"])
+		}
+		if _, ok := faults["item-b"]; !ok {
+			t.Fatal("unrelated settle-failed fault was cleared")
+		}
+		return err
+	})
+}

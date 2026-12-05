@@ -53,7 +53,7 @@ func recordLandingCallLanding(tx *store.Tx, runID, commit string, at time.Time) 
 		return nil
 	}
 	var id string
-	err := tx.QueryRow(`SELECT object_id FROM events WHERE kind=? AND object_type='call' AND json_extract(payload,'$.run_id')=?`, callOffered, runID).Scan(&id)
+	err := tx.QueryRow(`SELECT object_id FROM events WHERE kind=? AND object_type='call' AND json_extract(payload,'$.run_id')=? ORDER BY seq DESC LIMIT 1`, callOffered, runID).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}

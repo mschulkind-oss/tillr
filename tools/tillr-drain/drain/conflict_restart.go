@@ -152,7 +152,13 @@ func (l *Loop) recordConflictRestart(ctx context.Context, candidate Candidate, l
 // offered is discarded, so no later run is handed a reply about it.
 func closeLandingCall(tx *store.Tx, runID, reason string, at time.Time) error {
 	var id string
-	err := tx.QueryRow(`SELECT object_id FROM events WHERE kind=? AND object_type='call' AND json_extract(payload,'$.run_id')=?`, callOffered, runID).Scan(&id)
+	err := tx.QueryRow(
+		`SELECT o.object_id FROM events o
+		 WHERE o.kind=? AND o.object_type='call' AND json_extract(o.payload,'$.run_id')=?
+		   AND NOT EXISTS (SELECT 1 FROM events e WHERE e.object_type='call' AND e.object_id=o.object_id AND e.kind IN (?,?))
+		 ORDER BY o.seq DESC LIMIT 1`,
+		callOffered, runID, callAnswered, callClosed,
+	).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}

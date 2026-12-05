@@ -463,7 +463,7 @@ func (l *Loop) offeredObstacle(ctx context.Context, runID string) (Obstacle, boo
 	defer db.Close()
 	var raw []byte
 	err = db.ReadTx(ctx, func(r *store.Reader) error {
-		return r.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_type='call' AND json_extract(payload,'$.run_id')=?`, callOffered, runID).Scan(&raw)
+		return r.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_type='call' AND json_extract(payload,'$.run_id')=? ORDER BY seq DESC LIMIT 1`, callOffered, runID).Scan(&raw)
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return Obstacle{}, false, nil
@@ -489,7 +489,7 @@ func (l *Loop) offeredNoChange(ctx context.Context, runID string) (landingOfferF
 	defer db.Close()
 	var raw []byte
 	err = db.ReadTx(ctx, func(r *store.Reader) error {
-		return r.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_type='call' AND json_extract(payload,'$.run_id')=?`, callOffered, runID).Scan(&raw)
+		return r.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_type='call' AND json_extract(payload,'$.run_id')=? ORDER BY seq DESC LIMIT 1`, callOffered, runID).Scan(&raw)
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return landingOfferFinding{}, false, nil
@@ -519,7 +519,7 @@ func (l *Loop) offeredLeftUndone(ctx context.Context, runID string) ([]item.Left
 	defer db.Close()
 	var raw []byte
 	err = db.ReadTx(ctx, func(r *store.Reader) error {
-		return r.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_type='call' AND json_extract(payload,'$.run_id')=?`, callOffered, runID).Scan(&raw)
+		return r.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_type='call' AND json_extract(payload,'$.run_id')=? ORDER BY seq DESC LIMIT 1`, callOffered, runID).Scan(&raw)
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -1131,7 +1131,13 @@ func (l *Loop) answerLandingRefusal(tx *store.Tx, candidate Candidate, refusal r
 	if choice.Kind == "" {
 		if refusal.Step == RefusalNoOp || refusal.Step == RefusalPlanWrong {
 			var tool string
-			if err := tx.QueryRow(`SELECT COALESCE(json_extract(payload,'$.tool'),'') FROM events WHERE kind=? AND object_type='call' AND json_extract(payload,'$.run_id')=?`, callOffered, writerID).Scan(&tool); err == nil && tool == "obstacle" {
+			if err := tx.QueryRow(
+				`SELECT COALESCE(json_extract(o.payload,'$.tool'),'') FROM events o
+				 WHERE o.kind=? AND o.object_type='call' AND json_extract(o.payload,'$.run_id')=?
+				   AND NOT EXISTS (SELECT 1 FROM events e WHERE e.object_type='call' AND e.object_id=o.object_id AND e.kind IN (?,?))
+				 ORDER BY o.seq DESC LIMIT 1`,
+				callOffered, writerID, callAnswered, callClosed,
+			).Scan(&tool); err == nil && tool == "obstacle" {
 				choice = landingCallChoice{Kind: "obstacle-answer"}
 			}
 		}
@@ -1140,7 +1146,13 @@ func (l *Loop) answerLandingRefusal(tx *store.Tx, candidate Candidate, refusal r
 		}
 	}
 	var raw []byte
-	err := tx.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_type='call' AND json_extract(payload,'$.run_id')=?`, callOffered, writerID).Scan(&raw)
+	err := tx.QueryRow(
+		`SELECT o.payload FROM events o
+		 WHERE o.kind=? AND o.object_type='call' AND json_extract(o.payload,'$.run_id')=?
+		   AND NOT EXISTS (SELECT 1 FROM events e WHERE e.object_type='call' AND e.object_id=o.object_id AND e.kind IN (?,?))
+		 ORDER BY o.seq DESC LIMIT 1`,
+		callOffered, writerID, callAnswered, callClosed,
+	).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -1287,7 +1299,8 @@ func (l *Loop) returnedLandingAnswer(ctx context.Context, d Decision) (landingCa
 		var offerRaw, answerRaw []byte
 		err := r.QueryRow(`SELECT o.payload,a.payload FROM events o JOIN events a
    ON a.object_type=o.object_type AND a.object_id=o.object_id AND a.kind=?
-   WHERE o.object_type='call' AND o.kind=? AND json_extract(o.payload,'$.run_id')=?`, callAnswered, callOffered, callRunID).Scan(&offerRaw, &answerRaw)
+   WHERE o.object_type='call' AND o.kind=? AND json_extract(o.payload,'$.run_id')=?
+   ORDER BY o.seq DESC LIMIT 1`, callAnswered, callOffered, callRunID).Scan(&offerRaw, &answerRaw)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -1776,4 +1789,47 @@ func (l *Loop) landingRefusalRepeats(ctx context.Context, c Candidate, refusal r
 		return nil
 	})
 	return repeated, err
+}
+
+func callAlreadyAnsweredDetail(f ItemFault) bool {
+	return strings.HasSuffix(f.Detail, "already has a "+callAnswered+" event")
+}
+
+// releaseCallAlreadyAnsweredSettleFaults clears settle-failed holds written when
+// settlement tried to answer a run's call that already had a call.answered event
+// (for example after an in-turn surface_work answer on the same run_id), so the item
+// re-settles without operator action.
+func (l *Loop) releaseCallAlreadyAnsweredSettleFaults(ctx context.Context) error {
+	if l.cfg.Store == "" {
+		return nil
+	}
+	st, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	at := l.cfg.Now().UTC()
+	var cleared []ItemFault
+	err = st.WriteTx(ctx, func(tx *store.Tx) error {
+		faults, err := ReadItemFaults(tx.Reader())
+		if err != nil {
+			return err
+		}
+		for _, f := range faults {
+			if f.Reason != ReasonSettleFailed || !callAlreadyAnsweredDetail(f) {
+				continue
+			}
+			if err := clearItemFault(tx, f, at); err != nil {
+				return err
+			}
+			cleared = append(cleared, f)
+		}
+		return nil
+	})
+	if err == nil {
+		for _, f := range cleared {
+			l.reportf("loop: cleared %s hold on %s: already-answered call no longer blocks settlement\n", f.Reason, f.ItemID)
+		}
+	}
+	return err
 }
