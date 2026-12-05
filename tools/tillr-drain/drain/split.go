@@ -1570,3 +1570,32 @@ func (l *Loop) settleFilingReadRun(ctx context.Context, decision Decision, reque
 	}
 	return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), outcome)}
 }
+
+// escalateNoSplitFence acts on a fence refusal for an item whose design answer was
+// SPLIT-ANSWER: no-split. The designer has already answered and the cohesive candidate
+// still cannot fit the item's fence, so the item climbs the ladder: a whale-status
+// conflict when a whale is attached (drain:whaleBoundPromote hands it to the owner after
+// the bound), an owner conflict with its notice otherwise. It never stays on a prose mover.
+func (l *Loop) escalateNoSplitFence(ctx context.Context, c Candidate) error {
+	var answered bool
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		_, noSplit, err := readSplitCallsForPlannerForItems(r, []string{c.ItemID})
+		_, answered = noSplit[c.ItemID]
+		return err
+	}); err != nil || !answered {
+		return err
+	}
+	conflict := item.Conflict{
+		ConflictID:      "boundary-no-split-" + c.RunID,
+		ItemID:          c.ItemID,
+		RunID:           c.RunID,
+		Text:            fmt.Sprintf("Run %s was refused by the fence (%s) after the design seat answered SPLIT-ANSWER: no-split, so the cohesive change cannot be split to fit. Widen the item's allowed_paths to cover the whole change (tillr item apply), then tillr drain retry --item %s; or close the item.", c.RunID, ReasonBoundaryScopeEscape, c.ItemID),
+		Status:          "raised",
+		WaitingOn:       "design",
+		BlockedCriteria: []string{},
+	}
+	if err := l.routeEscalation(ctx, &conflict, false); err != nil {
+		return err
+	}
+	return l.saveBlockConflict(ctx, conflict)
+}

@@ -1,6 +1,7 @@
 package holdrules
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -132,7 +133,7 @@ func TestOperatorMovedRulesDeclareReservedDecision(t *testing.T) {
 	}
 	// Negative controls: each operator spelling fails without a declaration, and passes with one.
 	for _, mover := range []string{"operator; do something", "the operator: inspect and retry", "Operator"} {
-		bad := map[string]Rule{"dummy-operator-hold": {"needs you", "queue", mover}}
+		bad := map[string]Rule{"dummy-operator-hold": {"needs you", "queue", mover, HandlerOwner, "rung:owner:decision"}}
 		if got := ReservedDecisionProblems(bad, nil); len(got) != 1 {
 			t.Fatalf("mover %q without a reserved decision produced %d problems, want 1: %v", mover, len(got), got)
 		}
@@ -141,9 +142,70 @@ func TestOperatorMovedRulesDeclareReservedDecision(t *testing.T) {
 		}
 	}
 	for _, mover := range []string{"the owner", "operators-not", "drain; operator later"} {
-		ok := map[string]Rule{"dummy": {"needs you", "queue", mover}}
+		ok := map[string]Rule{"dummy": {"needs you", "queue", mover, HandlerOwner, "rung:owner:decision"}}
 		if got := ReservedDecisionProblems(ok, nil); len(got) != 0 {
 			t.Fatalf("mover %q is not the operator but produced %v", mover, got)
 		}
+	}
+}
+
+// Every row names a closed HandlerKind and a non-empty HandlerID shaped for that kind.
+func TestEveryRuleCarriesAClosedHandler(t *testing.T) {
+	kinds := map[HandlerKind]bool{}
+	for _, k := range HandlerKinds {
+		kinds[k] = true
+	}
+	for reason, rule := range Rules {
+		if !kinds[rule.HandlerKind] {
+			t.Errorf("%s: HandlerKind %q is not in the closed set", reason, rule.HandlerKind)
+		}
+		if rule.HandlerID == "" {
+			t.Errorf("%s: empty HandlerID", reason)
+		}
+		switch rule.HandlerKind {
+		case HandlerDrain:
+			if !strings.HasPrefix(rule.HandlerID, "drain:") {
+				t.Errorf("%s: drain handler %q lacks the drain: prefix", reason, rule.HandlerID)
+			}
+		case HandlerWorker, HandlerDesigner:
+			if !strings.HasPrefix(rule.HandlerID, "seat:") {
+				t.Errorf("%s: seat handler %q lacks the seat: prefix", reason, rule.HandlerID)
+			}
+		case HandlerWhale:
+			if rule.HandlerID != "rung:whale" {
+				t.Errorf("%s: whale handler %q, want rung:whale", reason, rule.HandlerID)
+			}
+		case HandlerOwner:
+			if !slices.Contains(OwnerHandlerIDs, rule.HandlerID) {
+				t.Errorf("%s: owner handler %q is outside the rung:owner:* allowlist", reason, rule.HandlerID)
+			}
+		case HandlerHistory:
+			if rule.HandlerID != HandlerRetired {
+				t.Errorf("%s: history handler %q, want %q", reason, rule.HandlerID, HandlerRetired)
+			}
+		}
+	}
+}
+
+// The handler kinds match the executable-handler table in docs/design/escalation-ladder.md.
+func TestHandlerKindCountsMatchTheDesignTable(t *testing.T) {
+	counts := map[HandlerKind]int{}
+	for _, rule := range Rules {
+		counts[rule.HandlerKind]++
+	}
+	// The design table covers 161 reasons (70/6/15/44/25/1); four recorded rows that
+	// postdate it are bound to the same ladder: three drain waits on a ticket or defect
+	// and one whale clear-fault.
+	want := map[HandlerKind]int{HandlerDrain: 73, HandlerWorker: 6, HandlerDesigner: 15, HandlerWhale: 45, HandlerOwner: 25, HandlerHistory: 1}
+	for k, n := range want {
+		if counts[k] != n {
+			t.Errorf("%s rules = %d, want %d", k, counts[k], n)
+		}
+	}
+	if r := Rules["conflict-whale"]; r.HandlerKind != HandlerWhale || r.HandlerID != "rung:whale" {
+		t.Errorf("conflict-whale = %+v", r)
+	}
+	if r := Rules["node-answer-unread"]; r.HandlerKind != HandlerHistory {
+		t.Errorf("node-answer-unread = %+v, want history", r)
 	}
 }

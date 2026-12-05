@@ -491,7 +491,7 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 	payload.RefusalCauses = computeRefusalCauses(payload)
 	l.attachMechanicReadings(ctx, &payload)
 	evidence := l.readRefusalEvidence(candidate.RunID, payload)
-	return appendJudgmentThen(ctx, l.cfg.Store, RefusalKind, "run", candidate.RunID, payload, at, func(tx *store.Tx) error {
+	if err := appendJudgmentThen(ctx, l.cfg.Store, RefusalKind, "run", candidate.RunID, payload, at, func(tx *store.Tx) error {
 		if signalA != nil {
 			return appendEffectOn(tx, verifyRepeatedUnfixedKind, "item", candidate.ItemID, *signalA, at)
 		}
@@ -507,7 +507,13 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 			}
 		}
 		return l.answerLandingRefusal(tx, candidate, payload, evidence, at)
-	})
+	}); err != nil {
+		return err
+	}
+	if step == RefusalFence && candidate.PieceScope == nil && candidate.ReadOnlyEscape == nil {
+		return l.escalateNoSplitFence(ctx, candidate)
+	}
+	return nil
 }
 
 // gateRefusalDetail records the same gate evidence that is returned to the worker, without

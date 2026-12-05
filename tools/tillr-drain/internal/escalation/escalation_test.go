@@ -64,3 +64,30 @@ func TestPromoteOwnerHoldInTxIdempotentAndConcrete(t *testing.T) {
 		t.Fatalf("got escalated_to=%q rung=%d reason=%q events=%d, want owner/3/obstacle-access/1", escTo, escRung, escReason, escEvents)
 	}
 }
+
+func TestHandlerRefBoundRejectsNilAndNonFunctions(t *testing.T) {
+	var nilFn func()
+	for name, h := range map[string]HandlerRef{"nil": {}, "nil func": {Fn: nilFn}, "not a func": {Fn: 3}} {
+		if h.Bound() {
+			t.Errorf("%s: Bound() = true", name)
+		}
+	}
+	live := HandlerRef{Fn: RouteEscalation}
+	if !live.Bound() {
+		t.Fatal("a package function is not Bound()")
+	}
+	if got := NilEntries(map[string]HandlerRef{"a": live, "b": {}}); len(got) != 1 || got[0] != "b" {
+		t.Fatalf("NilEntries = %v, want [b]", got)
+	}
+}
+
+func TestBoundaryNoSplitPresentationFollowsTheLadder(t *testing.T) {
+	class, _, mover := BoundaryNoSplitPresentation(RouteEscalation(Input{Whale: true}), "item-x")
+	if class != "waits on work" || !strings.HasPrefix(mover, "whale; ") {
+		t.Errorf("whale active: %q, %q", class, mover)
+	}
+	class, _, mover = BoundaryNoSplitPresentation(RouteEscalation(Input{}), "item-x")
+	if class != "needs you" || !strings.HasPrefix(mover, "owner; ") || !strings.Contains(mover, "tillr drain retry --item item-x") {
+		t.Errorf("no whale: %q, %q", class, mover)
+	}
+}

@@ -22,6 +22,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/depgraph"
+	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdalert"
 	"github.com/mschulkind-oss/tillr-drain/internal/noorderedwork"
 	"github.com/mschulkind-oss/tillr-drain/internal/readystephold"
@@ -763,6 +764,11 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 			}
 		}
 		class, where, mover := whyPresentation(d)
+		if c, w, m, ok, err := routeBoundaryNoSplit(r, d, details.noSplitCalls); err != nil {
+			return answer, err
+		} else if ok {
+			class, where, mover = c, w, m
+		}
 		row := WhyRow{Place: places[it.ItemID], ItemID: it.ItemID, Kind: it.Kind, Title: it.Title, FiledBy: requestFilers[it.ItemID], State: it.State, Position: d.Position, Reason: d.Reason, Why: d.Reason, Class: class, Where: where, Mover: mover, Since: "current plan", ClassSource: "planner", WaitingOn: []string{}, Decision: planned}
 		if _, post := holdcause.Stage(d.Reason); post && d.Action == ActionHold {
 			if row.Cause = d.Cause; row.Cause == nil {
@@ -3140,4 +3146,87 @@ WHERE object_type = 'run' AND object_id = ? AND kind IN (?, ?, ?, ?) ORDER BY se
 		return ReasonRunCommittedNotEnded, nil
 	}
 	return "", nil
+}
+
+// LoopHandlerRegistry binds every drain:* HandlerID in holdrules.Rules to the live
+// function Loop.Pass or the planner runs for it. Every value is a function value, so
+// an ID with no code behind it cannot be registered.
+func LoopHandlerRegistry() map[string]escalation.LoopHandler {
+	h := func(doc string, fn any) escalation.LoopHandler { return escalation.LoopHandler{Doc: doc, Fn: fn} }
+	return map[string]escalation.LoopHandler{
+		"drain:scheduleCapacity":          h("re-evaluate lane, desk, worktree and exclusivity availability on the next pass", (*planner).freeLaneForItem),
+		"drain:dispatchReady":             h("stage and launch the next dispatch for a ready item", (*Loop).stageDispatches),
+		"drain:dispatchConflictFix":       h("dispatch the conflict repair on the retained candidate", (*Loop).conflictFix),
+		"drain:dispatchFilingRead":        h("settle the pre-worker filing flaw reader", (*Loop).settleFilingReadRun),
+		"drain:awaitDependency":           h("hold the named wait until its linked item lands or closes", namedWaitHold),
+		"drain:reconcileReplan":           h("reconcile ready-step holds when an answered question invalidates a plan", (*Loop).reconcileReadyStepHolds),
+		"drain:probeBackend":              h("probe a closed backend and reopen it", (*Loop).startClosedProbeActor),
+		"drain:failoverBackend":           h("resolve the step onto an open backend", resolveStepBackend),
+		"drain:waitBackendWindow":         h("record the backend window so the item resumes at its reset", (*Loop).recordBackendWindow),
+		"drain:requeueGate":               h("recover a stalled gate and gate the retained candidate again", (*Loop).attemptGateRecovery),
+		"drain:settleGateReplay":          h("run the post-verdict trunk replay and settle it", (*Loop).runReplay),
+		"drain:settleTerminalRun":         h("settle a run whose item is already terminal", (*Loop).settleTerminalItem),
+		"drain:reapLaneChildren":          h("re-check recorded lane child processes", (*Loop).recheckLaneChildren),
+		"drain:waitUntilDue":              h("hold until the item's due time", (*planner).notDue),
+		"drain:waitTrunkGreen":            h("refresh lane trunk-green proof", (*Loop).refreshLanesTrunkGreen),
+		"drain:proveTrunkOrFileFixer":     h("file the express trunk fixer", (*Loop).fileTrunkFixer),
+		"drain:awaitPriorRun":             h("reconcile the earlier loop's run before admission", (*Loop).reconcileBeforeAdmission),
+		"drain:waitPolicyOrEscalateWhale": h("route an unmapped seat up the escalation ladder", (*Loop).routeEscalation),
+		"drain:recoverStaging":            h("begin lane staging again", (*Loop).beginLaneStaging),
+		"drain:restartFreshOrFileDefect":  h("restart the workflow node in a fresh session", (*Loop).restartWorkflowNode),
+		"drain:failoverOrFileDefect":      h("file a deduplicated defect item", (*Loop).fileDefectItem),
+		"drain:rejudgeOrFileDefect":       h("recover the judge handoff", (*Loop).recoverJudgeHandoff),
+		"drain:recoverOrFileDefect":       h("recover a cleared settle fault candidate", (*Loop).recoverClearedSettleFaultCandidates),
+		"drain:whaleBoundPromote":         h("promote a whale-held conflict to the owner after the bound", escalation.PromoteWhaleBound),
+	}
+}
+
+// SeatHandlerRegistry binds every seat:* HandlerID to its live dispatch builder.
+func SeatHandlerRegistry() map[string]escalation.SeatHandler {
+	return map[string]escalation.SeatHandler{
+		"seat:worker":      {Doc: "stage the worker session that repairs the candidate", Fn: (*Loop).stageWorkerSession},
+		"seat:designer":    {Doc: "stage the design run that amends the spec", Fn: (*Loop).stageAssignedRun},
+		"seat:live-runner": {Doc: "launch the inline command run that records owed live proof", Fn: (*Loop).stageAndLaunchInline},
+	}
+}
+
+// ItemStateHandlers binds every non-terminal item state of the landing lifecycle
+// to the live code that moves an item out of it.
+func ItemStateHandlers() map[string]escalation.HandlerRef {
+	return map[string]escalation.HandlerRef{
+		"not-started": {Doc: "sync the definition so the item can be queued", Fn: (*Loop).settleDefinitionHolds},
+		"in-queue":    {Doc: "stage and launch the next dispatch", Fn: (*Loop).stageDispatches},
+		"blocked":     {Doc: "the active conflict or hold handler; escalation climbs the ladder", Fn: (*Loop).routeEscalation},
+	}
+}
+
+// ConflictStateHandlers binds every non-terminal item.Conflict status to the live code
+// that moves a conflict out of it.
+func ConflictStateHandlers() map[string]escalation.HandlerRef {
+	return map[string]escalation.HandlerRef{
+		"raised":   {Doc: "stage the design run that answers the conflict", Fn: (*Loop).stageAssignedRun},
+		"awaiting": {Doc: "settle a design run that ended without an answer", Fn: (*Loop).settleUnansweredDesignRuns},
+		"whale":    {Doc: "promote to the owner when the whale does not act within the bound", Fn: escalation.PromoteWhaleBound},
+		"owner":    {Doc: "recover and settle the owner question", Fn: (*Loop).recoverOwnerQuestion},
+		"question": {Doc: "migrate the owner question onto the published question", Fn: (*Loop).migrateOwnerQuestions},
+		"answered": {Doc: "sync the answer block back onto the item", Fn: (*Loop).syncAnswerBlock},
+	}
+}
+
+// routeBoundaryNoSplit presents a boundary-scope-escape hold whose design answer was
+// SPLIT-ANSWER: no-split on the unified ladder: the whale when one is attached, the
+// owner otherwise. ok is false for any other hold.
+func routeBoundaryNoSplit(r *store.Reader, d Decision, noSplit map[string]item.SplitCall) (class, where, mover string, ok bool, err error) {
+	if d.Reason != ReasonBoundaryScopeEscape {
+		return "", "", "", false, nil
+	}
+	if _, answered := noSplit[d.ItemID]; !answered {
+		return "", "", "", false, nil
+	}
+	whale, err := escalation.WhaleActiveInReader(r)
+	if err != nil {
+		return "", "", "", false, err
+	}
+	class, where, mover = escalation.BoundaryNoSplitPresentation(escalation.RouteEscalation(escalation.Input{Whale: whale}), d.ItemID)
+	return class, where, mover, true, nil
 }
