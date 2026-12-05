@@ -174,6 +174,49 @@ func (l *Loop) claimParallelWithWorks(tx *store.Tx, d *Decision, works, byRun ma
 		return nil
 	}
 	group := d.RunRequest.RunID
+	usedBySeat := map[string]map[string]int{}
+	if primaryStage.CopiesOf != "" {
+		rows, qErr := tx.Query(`SELECT n.node_id, COALESCE(n.seat,''), rn.backend FROM node_runs n JOIN runs rn ON rn.run_id=n.run_id WHERE n.item_id=? AND n.attempt=?`, d.ItemID, d.Attempt)
+		if qErr == nil {
+			byID := map[string]WorkflowStage{}
+			for _, st := range d.Workflow.Stages {
+				byID[st.ID] = st
+			}
+			for rows.Next() {
+				var nid, seat, backend string
+				if rows.Scan(&nid, &seat, &backend) == nil && backend != "" {
+					if st, ok := byID[nid]; ok && st.CopiesOf == primaryStage.CopiesOf {
+						if usedBySeat[seat] == nil {
+							usedBySeat[seat] = map[string]int{}
+						}
+						usedBySeat[seat][backend]++
+					}
+				}
+			}
+			rows.Close()
+		}
+	}
+	if primaryStage.Kind == "agent" && d.RunRequest != nil && d.RunRequest.Backend != "" && isCompetitionEntrantStage(primaryStage) {
+		if len(l.cfg.Policy.SeatList(primaryStage.Seat)) > 1 {
+			drawn := l.cfg.Policy.DrawSeatBackendWithoutReplacement(d.ItemID, primaryStage.Seat, usedBySeat[primaryStage.Seat], shut)
+			if drawn != "" && drawn != d.RunRequest.Backend {
+				origWorkingDir := d.RunRequest.WorkingDir
+				origCorrelationID := d.RunRequest.CorrelationID
+				d.RunRequest = l.cfg.Policy.Request(d.ItemID, d.LaneID, d.RunRequest.RunID, drawn)
+				if origWorkingDir != "" {
+					d.RunRequest.WorkingDir = origWorkingDir
+				}
+				if origCorrelationID != "" {
+					d.RunRequest.CorrelationID = origCorrelationID
+				}
+			}
+			d.SelectSeat = false
+		}
+		if usedBySeat[primaryStage.Seat] == nil {
+			usedBySeat[primaryStage.Seat] = map[string]int{}
+		}
+		usedBySeat[primaryStage.Seat][d.RunRequest.Backend]++
+	}
 	for _, i := range indices {
 		node := *d
 		node.Parallel = nil
@@ -181,12 +224,22 @@ func (l *Loop) claimParallelWithWorks(tx *store.Tx, d *Decision, works, byRun ma
 		stage := d.Workflow.Stages[i]
 		node.Seat = stage.Seat
 		if i != d.NodeIndex {
-			node.SelectSeat = true
+			useWithoutReplacement := isCompetitionEntrantStage(stage) && len(l.cfg.Policy.SeatList(stage.Seat)) > 1
+			node.SelectSeat = !useWithoutReplacement
 			id := attemptRunID(d.ItemID, d.Attempt) + "-n" + strconv.Itoa(i+1)
 			if stage.Kind == "command" {
 				node.RunRequest = commandRequest(stage, d.ItemID, d.LaneID, id)
 			} else {
-				name := l.cfg.Policy.FirstBackend(d.ItemID, stage.Seat)
+				var name string
+				if useWithoutReplacement {
+					name = l.cfg.Policy.DrawSeatBackendWithoutReplacement(d.ItemID, stage.Seat, usedBySeat[stage.Seat], shut)
+					if usedBySeat[stage.Seat] == nil {
+						usedBySeat[stage.Seat] = map[string]int{}
+					}
+					usedBySeat[stage.Seat][name]++
+				} else {
+					name = l.cfg.Policy.FirstBackend(d.ItemID, stage.Seat)
+				}
 				node.RunRequest = l.cfg.Policy.Request(d.ItemID, d.LaneID, id, name)
 			}
 		} else {
@@ -958,4 +1011,8 @@ func (l *Loop) settleParallelWriters(ctx context.Context, work *pendingWork, res
 	}
 	_, err = l.finishWorkflow(ctx, d, recs[0], work.BaseSHA, head, result)
 	return laneOutcome{err: err}
+}
+
+func isCompetitionEntrantStage(stage WorkflowStage) bool {
+	return stage.CopiesOf != "" || hasBundleOutput(&stage)
 }

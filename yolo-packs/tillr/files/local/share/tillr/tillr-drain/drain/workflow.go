@@ -375,7 +375,13 @@ func (l *Loop) advanceNode(ctx context.Context, d Decision, base, report string)
 	if stage.Kind == "command" || stage.Kind == "join" {
 		next.RunRequest = commandRequest(stage, d.ItemID, d.LaneID, runID)
 	} else {
-		next.RunRequest = l.cfg.Policy.Request(d.ItemID, d.LaneID, runID, l.cfg.Policy.FirstBackend(d.ItemID, stage.Seat))
+		judgeBackend := l.cfg.Policy.FirstBackend(d.ItemID, stage.Seat)
+		if isCompetitionJudgeNode(StageSpec{Node: &stage}) {
+			if err := l.checkCompetitionJudgeOverlap(ctx, next, judgeBackend); err != nil {
+				return err
+			}
+		}
+		next.RunRequest = l.cfg.Policy.Request(d.ItemID, d.LaneID, runID, judgeBackend)
 		next.RunRequest.TimeoutMS = stage.TimeoutMS
 	}
 	if next.RunRequest == nil {

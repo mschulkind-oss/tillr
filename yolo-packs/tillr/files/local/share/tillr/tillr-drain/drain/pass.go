@@ -3091,11 +3091,11 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 			if err := carryRetainedReaders(tx, d); err != nil {
 				return err
 			}
-			if err := l.claimParallelWithWorks(tx, &d, works, designHistory, nil); err != nil {
-				return err
-			}
 			shut, err := readDispatchShutFrom(tx.Reader(), at, l.currentPolicy(), d, designHistory)
 			if err != nil {
+				return err
+			}
+			if err := l.claimParallelWithWorks(tx, &d, works, designHistory, shut); err != nil {
 				return err
 			}
 			if d.DesignContinuationFrom != "" && d.RunRequest.SessionTurn && shut[d.RunRequest.Backend] {

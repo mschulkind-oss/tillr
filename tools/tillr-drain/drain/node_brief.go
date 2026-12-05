@@ -273,3 +273,77 @@ func (s *LaneStager) classifyBrief(spec StageSpec, recorded stagedItem, values b
 	}
 	return b.String(), nil
 }
+
+func hasBundleOutput(node *WorkflowStage) bool {
+	if node == nil {
+		return false
+	}
+	for _, typ := range node.Outputs {
+		if typ == "bundle" {
+			return true
+		}
+	}
+	return false
+}
+
+func isCompetitionJudgeNode(spec StageSpec) bool {
+	if spec.Node == nil || spec.Node.Outputs["ratings"] != "json" {
+		return false
+	}
+	id := spec.Node.ID
+	return id == "judge" || strings.HasPrefix(id, "judge-") || strings.HasSuffix(id, "/judge")
+}
+
+func (l *Loop) checkCompetitionJudgeOverlap(ctx context.Context, d Decision, judgeBackend string) error {
+	var entrantBackends []string
+	seen := map[string]bool{}
+	add := func(b string) {
+		if b != "" && !seen[b] {
+			seen[b] = true
+			entrantBackends = append(entrantBackends, b)
+		}
+	}
+	if d.Workflow != nil {
+		for _, st := range d.Workflow.Stages {
+			if hasBundleOutput(&st) {
+				add(l.cfg.Policy.FirstBackend(d.ItemID, st.Seat))
+			}
+		}
+	}
+	if l.cfg.Store != "" {
+		s, err := store.OpenRead(ctx, l.cfg.Store)
+		if err == nil {
+			defer s.Close()
+			_ = s.ReadTx(ctx, func(r *store.Reader) error {
+				if rows, qErr := r.Query(`SELECT n.node_id, rn.backend FROM node_runs n JOIN runs rn ON rn.run_id=n.run_id WHERE n.item_id=? AND n.attempt=? AND rn.backend!=''`, d.ItemID, d.Attempt); qErr == nil {
+					byID := map[string]WorkflowStage{}
+					if d.Workflow != nil {
+						for _, st := range d.Workflow.Stages {
+							byID[st.ID] = st
+						}
+					}
+					for rows.Next() {
+						var nid, b string
+						if rows.Scan(&nid, &b) == nil {
+							if st, ok := byID[nid]; ok && hasBundleOutput(&st) {
+								add(b)
+							}
+						}
+					}
+					rows.Close()
+				}
+				if rows, qErr := r.Query(`SELECT DISTINCT backend FROM competition_entries WHERE item_id=? AND attempt=? AND backend!=''`, d.ItemID, d.Attempt); qErr == nil {
+					for rows.Next() {
+						var b string
+						if rows.Scan(&b) == nil {
+							add(b)
+						}
+					}
+					rows.Close()
+				}
+				return nil
+			})
+		}
+	}
+	return l.cfg.Policy.CheckCompetitionJudgeOverlap(judgeBackend, entrantBackends)
+}
