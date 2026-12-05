@@ -97,6 +97,9 @@ func (s *LaneStager) workflowNodeBrief(spec StageSpec, brief string, landing boo
 			"- If a current companion plan already exists and its tasks have finished, this is the completion pass: audit HEAD against `<stem>.md`. When HEAD satisfies the design, either end with `RESULT: no_change` (so the loop stamps `stage: BUILT` on both `<stem>.md` and `<stem>-plan.md`) or stamp `stage: BUILT` on both `<stem>.md` and `<stem>-plan.md` (plus any `Built` column updates). If a gap remains, append follow-up tasks under `## Tasks` in `<stem>-plan.md` with `After:` edges (never reopen a landed task).\n" +
 			"- If a companion plan already exists and needs reconciliation with design changes or newly answered questions, this same run is the reconciliation pass (the `plan` seat is the last defense on plan quality): read the new ruling, the plan, the landed tasks and HEAD; update the criteria and clear satisfied waits on tasks not yet released; when HEAD contradicts the ruling, append a rework task with `After:` edges (never reopen a landed task).\n"
 	}
+	if spec.RepeatedUnfixed != nil && !repeatedUnfixedApplies(spec) {
+		brief += repeatedUnfixedNodeBrief(spec.RepeatedUnfixed)
+	}
 	if spec.Node.Seat == "plan" {
 		guidance, err := os.ReadFile(filepath.Join(s.Root, "config/tillr/plan-guidance.md"))
 		if err != nil && !os.IsNotExist(err) {

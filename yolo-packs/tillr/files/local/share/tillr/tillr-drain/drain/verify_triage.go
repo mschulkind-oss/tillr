@@ -410,6 +410,36 @@ func repeatedUnfixedBriefTask(ctx repeatedUnfixedBriefContext) string {
 	return b.String()
 }
 
+// repeatedUnfixedNodeBrief is the section a plan or work node carries when its item has a
+// pending repeated-unfixed escalation: the latest verified candidate and the earlier
+// not-fixed findings, so the worker patches that candidate and does not re-port an older
+// preserved snapshot. It is empty when no escalation rides on the spec.
+func repeatedUnfixedNodeBrief(ru *verifyRepeatedUnfixed) string {
+	if ru == nil {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n## Repeated unfixed findings\n\n")
+	b.WriteString("Verify refused two consecutive rounds on the same unfixed finding. Start from the latest verified candidate named here, not from an older `refs/tillr/preserved/...` snapshot or an earlier run's ref: an older ref lacks the fixes already made, and re-porting it repeats the refused result.\n")
+	if ru.CandidateRef != "" || ru.HeadSHA != "" {
+		fmt.Fprintf(&b, "- Latest candidate: `%s` (head_sha `%s`, base `%s`)\n", ru.CandidateRef, ru.HeadSHA, ru.BaseSHA)
+	}
+	if ru.RepeatedFinding != "" {
+		fmt.Fprintf(&b, "- Repeated finding: %s\n", ru.RepeatedFinding)
+	}
+	if len(ru.NotFixedFates) > 0 {
+		b.WriteString("- Earlier findings still not fixed (`not-fixed`):\n")
+		for _, fate := range ru.NotFixedFates {
+			fmt.Fprintf(&b, "  - Criterion `%s` (`%s`): %s", fate.CriterionID, fate.Fate, fate.Finding)
+			if len(fate.Paths) > 0 {
+				fmt.Fprintf(&b, " (paths: %s)", strings.Join(fate.Paths, ", "))
+			}
+			b.WriteByte('\n')
+		}
+	}
+	return b.String()
+}
+
 func repeatedUnfixedBriefCriteria(criteria []amendmentCriterion) string {
 	if len(criteria) == 0 {
 		return "None recorded."
