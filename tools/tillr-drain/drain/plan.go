@@ -2234,10 +2234,16 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 				return err
 			}
 			if (decision.Action == ActionDispatch || decision.Action == ActionRetry) && work != nil && work.Candidate != nil && work.Candidate.HeadSHA != "" {
-				if refErr := checkHoldRepeatDigest(r, item.ItemID, work.Candidate.HeadSHA); refErr != nil {
+				if cause, refErr := checkHoldRepeatDigest(r, item.ItemID, work.Candidate.HeadSHA); refErr != nil {
 					decision.Action = ActionHold
-					decision.Reason = ReasonSettleFailed + ": " + refErr.Error()
 					decision.RunRequest = nil
+					if cause == conflictOwnerHoldCause {
+						// The same conflict at the same digest is already held for the owner:
+						// keep that hold as it is rather than fault the item.
+						decision.Reason = ReasonConflictOwner
+					} else {
+						decision.Reason = ReasonSettleFailed + ": " + refErr.Error()
+					}
 				}
 			}
 			return nil
@@ -6457,11 +6463,18 @@ func pickDesigner(latest *lastDesigner, saved []*lastDesigner, req *run.Request)
 	return latest
 }
 
-func checkHoldRepeatDigest(r *store.Reader, itemID, headSHA string) error {
+// checkHoldRepeatDigest answers the cause of the first active hold that already records headSHA
+// as its input digest, with the refusal naming it; a duplicate conflict-owner hold is
+// idempotent, so callers keep the existing hold instead of treating the refusal as a fault.
+func checkHoldRepeatDigest(r *store.Reader, itemID, headSHA string) (string, error) {
 	for _, cause := range []string{item.HoldCauseConflictOwner, item.HoldCauseConflictDesign, item.HoldCauseGateStall} {
 		if err := item.CheckRepeatInputDigest(r, itemID, cause, headSHA); err != nil {
-			return err
+			return cause, err
 		}
 	}
-	return nil
+	return "", nil
 }
+
+// conflictOwnerHoldCause names the hold cause that plan code cannot spell through item, which a
+// loop variable shadows there.
+const conflictOwnerHoldCause = item.HoldCauseConflictOwner
