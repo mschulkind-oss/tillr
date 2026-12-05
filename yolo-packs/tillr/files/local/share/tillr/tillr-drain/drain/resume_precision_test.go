@@ -153,6 +153,11 @@ func TestResumeSecondFailureHonorsContinuedHistory(t *testing.T) {
 			f, l, steps, first := continuationDispatchFixtureWithWorkflow(t, "exit 0", priorOrphaned, false)
 			useContinuationProcess(steps, bin)
 			l.cfg.Policy.Seats = map[string]string{"build": "fixture", "design": "fixture"}
+			if mode == "owner" {
+				// Without a design seat (and with no whale active), the escalation ladder
+				// routes a second failure directly to owner.
+				delete(l.cfg.Policy.Seats, "design")
+			}
 			fixtureWrite(t, f, func(tx *store.Tx) error {
 				if mode == "owner" {
 					_, err := tx.Exec(`UPDATE items SET body_ref = NULL WHERE item_id = 'item-a'`)

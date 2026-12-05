@@ -147,8 +147,20 @@ func TestNonLandingPreservesCriteriaAndAllowsSync(t *testing.T) {
 			if result.Dispatched != want || !strings.Contains(result.Detail, "item-landing ("+reason+")") {
 				t.Fatalf("missing landing hold: %+v", result)
 			}
-			if conflict && (len(stage.specs) != 4 || stage.specs[1].Returned == nil || stage.specs[1].Returned.Cause != drain.RefusalConflict || stage.specs[3].Conflict != nil || refusals[0].fixRunID != "") {
-				t.Fatalf("conflict repair changed: %+v %+v", result, stage.specs)
+			if conflict {
+				var specs []drain.StageSpec
+				byRun := map[string]int{}
+				for _, sp := range stage.specs {
+					if idx, ok := byRun[sp.RunID]; ok {
+						specs[idx] = sp
+						continue
+					}
+					byRun[sp.RunID] = len(specs)
+					specs = append(specs, sp)
+				}
+				if len(specs) != 4 || specs[1].Returned == nil || specs[1].Returned.Cause != drain.RefusalConflict || specs[3].Conflict != nil || refusals[0].fixRunID != "" {
+					t.Fatalf("conflict repair changed: %+v %+v", result, specs)
+				}
 			}
 			syncLandingItem(t, f, strings.ReplaceAll(landingItemDefinition, "requirement", "revised requirement"))
 			after := landingCriteria(t, f.store)

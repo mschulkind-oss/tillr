@@ -38,10 +38,6 @@ func collectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 	if err != nil {
 		return nil, nil, err
 	}
-	blockedOrSettledItems, err := readBlockedOrSettledItemIDs(r)
-	if err != nil {
-		return nil, nil, err
-	}
 	isMechanic := func(itemID string, work *pendingWork, seatOverride string) bool {
 		if seatOverride == item.SeatMechanic {
 			return true
@@ -105,6 +101,10 @@ func collectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 		}
 	}
 	faults, err := ReadItemFaultsForItems(r, faultItemIDs, faultRunIDs)
+	if err != nil {
+		return nil, nil, err
+	}
+	blockedOrSettledItems, err := readBlockedOrSettledItemIDs(r, faultItemIDs)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -342,21 +342,42 @@ func readMechanicItemIDs(r *store.Reader) (map[string]bool, error) {
 	return out, rows.Err()
 }
 
-func readBlockedOrSettledItemIDs(r *store.Reader) (map[string]bool, error) {
-	rows, err := r.Query(`SELECT item_id FROM items WHERE state IN ('blocked', 'closed', 'landed', 'resolved-elsewhere')`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
+func readBlockedOrSettledItemIDs(r *store.Reader, itemIDs []string) (map[string]bool, error) {
 	out := map[string]bool{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+	if len(itemIDs) == 0 {
+		return out, nil
+	}
+	const chunk = 400
+	for start := 0; start < len(itemIDs); start += chunk {
+		end := start + chunk
+		if end > len(itemIDs) {
+			end = len(itemIDs)
+		}
+		batch := itemIDs[start:end]
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+		rows, err := r.Query(`SELECT item_id FROM items WHERE item_id IN (`+placeholders+`) AND state IN ('blocked', 'closed', 'landed', 'resolved-elsewhere')`, args...)
+		if err != nil {
 			return nil, err
 		}
-		out[id] = true
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[id] = true
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // readPlannerSettleFailedHolds returns items whose latest dispatch decision is
@@ -1189,11 +1210,19 @@ func collectExclusiveBusyBlockers(r *store.Reader, at time.Time, works, byRun ma
 // mode (run key to lane id): leased, unexpired item lanes of express items, less command
 // runs and candidates that are in the gate rather than an agent.
 func collectActiveExpressAgents(r *store.Reader, at time.Time, works, byRun map[string]*pendingWork, expressByID map[string]bool) (map[string]string, error) {
-	blockedOrSettledItems, err := readBlockedOrSettledItemIDs(r)
+	rawLanes, err := readRawLanes(r)
 	if err != nil {
 		return nil, err
 	}
-	rawLanes, err := readRawLanes(r)
+	var candidateIDs []string
+	seen := map[string]bool{}
+	for _, row := range rawLanes {
+		if row.state == LaneStateLeased && expressByID[row.laneID] && !seen[row.laneID] {
+			seen[row.laneID] = true
+			candidateIDs = append(candidateIDs, row.laneID)
+		}
+	}
+	blockedOrSettledItems, err := readBlockedOrSettledItemIDs(r, candidateIDs)
 	if err != nil {
 		return nil, err
 	}

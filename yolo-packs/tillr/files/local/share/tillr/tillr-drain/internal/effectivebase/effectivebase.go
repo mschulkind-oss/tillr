@@ -26,7 +26,7 @@ func EffectiveBase(ctx context.Context, repo, baseSHA, reapplyHead, trunkSHA str
 		return baseSHA, nil
 	}
 	parents := strings.Fields(parentsOut)
-	if len(parents) != 1 {
+	if len(parents) != 1 || parents[0] == baseSHA {
 		return baseSHA, nil
 	}
 	mb, err := gitOutput(ctx, repo, "merge-base", reapplyHead, trunkSHA)

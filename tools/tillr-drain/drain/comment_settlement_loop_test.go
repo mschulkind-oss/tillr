@@ -302,14 +302,14 @@ func TestCommentNeedsHelpDeduplicationAndResume(t *testing.T) {
 
 	steps := &commentSettleSteps{}
 	f, l := setupCommentSettleLoop(t, indexFile, steps)
-	writeForkFile(t, filepath.Join(f.root, "docs/design/feat.md"), "---\ntitle: Feat\nstage: DESIGN\nstatus: in-review\n---\n\n# Feat\n\n1. 🔒 **OQ-1: Benchmark parser.**\n")
+	writeForkFile(t, filepath.Join(f.root, "docs/design/feat.md"), "---\ntitle: Feat\nstage: DESIGN\nstatus: in-review\n---\n\n# Feat\n\n1. 🔒 **OQ-1: Benchmark parser.**\n\n   <!-- vantage: question id=OQ-1 -->\n")
 	runGit(t, f.root, "add", "docs/design/feat.md")
 	runGit(t, f.root, "commit", "-qm", "docs: locked OQ")
 
 	steps.onRun = func(call int, req run.Request, dir, target, durable string) (string, bool) {
 		switch {
 		case item.IsCommentItem(req.ItemID):
-			writeForkFile(t, filepath.Join(target, "docs/design/feat.md"), "---\ntitle: Feat\nstage: DESIGN\nstatus: in-review\n---\n\n# Feat\n\nClarified scope.\n\n1. 🔒 **OQ-1: Benchmark parser.**\n")
+			writeForkFile(t, filepath.Join(target, "docs/design/feat.md"), "---\ntitle: Feat\nstage: DESIGN\nstatus: in-review\n---\n\n# Feat\n\nClarified scope.\n\n1. 🔒 **OQ-1: Benchmark parser.**\n\n   <!-- vantage: question id=OQ-1 -->\n")
 			runGit(t, target, "add", "docs/design/feat.md")
 			runGit(t, target, "commit", "-qm", "docs: clarify")
 			writeReplies(t, durable, "c-1", "OQ-1 needs benchmark investigation; nothing is built.")

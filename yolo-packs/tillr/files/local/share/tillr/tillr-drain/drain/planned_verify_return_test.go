@@ -170,6 +170,8 @@ func (s *verifyReturnSteps) Run(ctx context.Context, req run.Request) (run.Recor
 		if err := commit(name); err != nil {
 			return run.Record{}, "", err
 		}
+	case req.NodeID == "" && req.Seat == "design":
+		// Repeated-unfixed verifier escalation dispatches a design run with no workflow node.
 	default:
 		return run.Record{}, "", fmt.Errorf("unexpected node %s", req.NodeID)
 	}
@@ -303,7 +305,6 @@ func TestVerifyTriageReleasesLaneForNextDispatch(t *testing.T) {
 	})
 	result := &LoopResult{}
 	for i := 0; i < 8; i++ {
-		graphPass(t, l, result)
 		var pending map[string]verifyRepeatedUnfixed
 		fixtureRead(t, f, func(r *store.Reader) error {
 			var err error
@@ -316,6 +317,7 @@ func TestVerifyTriageReleasesLaneForNextDispatch(t *testing.T) {
 		if i == 7 {
 			t.Fatal("repeated finding did not escalate the item")
 		}
+		graphPass(t, l, result)
 	}
 	if n := storeCount(t, f, `SELECT COUNT(*) FROM events WHERE kind=? AND object_id='item-a'`, itemFaultKind); n != 0 {
 		t.Fatalf("unexpected ItemFault count = %d, want 0", n)

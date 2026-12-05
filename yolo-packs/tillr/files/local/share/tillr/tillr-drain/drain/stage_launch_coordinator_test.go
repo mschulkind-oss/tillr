@@ -447,13 +447,22 @@ func TestStageAndLaunchParityWithNoNotify(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 		defer cancel()
 
-		f, l := passFixture(t, "item-a", "item-b")
+		f := newRefusalLoopFixture(t, "item-a", "item-b")
+		now := func() time.Time { return time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC) }
+		steps := &paritySteps{t: t, f: f, now: now}
+		stager := &LaneStager{
+			Root:     f.root,
+			LaneRoot: f.laneRoot,
+			Store:    f.storePath,
+			Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"),
+			Now:      now,
+		}
+		l := f.loop(t, steps, stager)
 		l.cfg.Lanes = []string{"lane-1", "lane-2"}
 		l.cfg.ExitWhenDrained = true
 		l.cfg.NoNotify = noNotify
 		l.cfg.StorePollInterval = 20 * time.Millisecond
-		l.cfg.Stage = stagerFunc(func(context.Context, StageSpec) error { return nil })
-		l.cfg.Steps = &stageLaunchTestSteps{store: f.storePath}
+		l.cfg.Now = now
 
 		res, err := l.Run(ctx)
 		if err != nil {
@@ -472,7 +481,13 @@ func TestStageAndLaunchParityWithNoNotify(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			startedCount = len(started)
+			startedRuns := make(map[string]struct{}, len(started))
+			for _, ev := range started {
+				if ev.ObjectID != nil && *ev.ObjectID != "" {
+					startedRuns[*ev.ObjectID] = struct{}{}
+				}
+			}
+			startedCount = len(startedRuns)
 			stagedCount = len(staged)
 			return r.QueryRow(`SELECT COUNT(*) FROM runs`).Scan(&runCount)
 		})

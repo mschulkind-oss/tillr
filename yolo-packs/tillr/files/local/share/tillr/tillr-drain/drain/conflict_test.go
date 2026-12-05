@@ -16,10 +16,13 @@ import (
 )
 
 // conflictAdapter is the model's first attempt in these cases: it changes the one file the
-// trunk move also changes, so the squash onto the moved trunk conflicts.
+// trunk move also changes, so the squash onto the moved trunk conflicts. Include a nanosecond
+// timestamp in the commit message so two attempts running within the same Unix second on the
+// same base commit still produce distinct commit SHAs rather than colliding with the
+// previously gated head.
 const conflictAdapter = counting + `echo candidate > base.txt
 git add base.txt
-git -c user.name=stub -c user.email=stub@example.invalid commit -q -m candidate
+git -c user.name=stub -c user.email=stub@example.invalid commit -q -m "candidate $(date +%s%N)"
 printf 'RESULT: done\n'
 `
 

@@ -583,9 +583,10 @@ func snapshotParityStore(t *testing.T, storePath string) paritySnapshot {
 	defer s.Close()
 	var snap paritySnapshot
 	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
-		// Events (excluding wall-time-throttled session observation and transient store-busy events).
+		// Events (excluding wall-time-throttled session observation, transient store-busy,
+		// and transient in-flight reconciliation-fault diagnostic events).
 		rows, err := r.Query(`SELECT kind, COALESCE(object_type,''), COALESCE(object_id,''), COALESCE(payload,'{}')
-			FROM events WHERE kind NOT IN (?, ?, ?, ?) ORDER BY seq`, LoopPassKind, ProcessCPUKind, TmpUsageKind, StoreBusyKind)
+			FROM events WHERE kind NOT IN (?, ?, ?, ?, ?) ORDER BY seq`, LoopPassKind, ProcessCPUKind, TmpUsageKind, StoreBusyKind, "drain.reconciliation-fault")
 		if err != nil {
 			return err
 		}

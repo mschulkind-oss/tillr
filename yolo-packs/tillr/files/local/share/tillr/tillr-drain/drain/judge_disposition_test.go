@@ -148,7 +148,14 @@ func TestJudgeFailingDispositions(t *testing.T) {
 					}
 				}
 				result := &LoopResult{}
-				for i := 0; i < 4; i++ {
+				passes := 4
+				if tc.outcome == item.VerdictDefective {
+					// Pass 1 runs the worker and its judge; a defective verdict reopens the
+					// item and raises a conflict waiting on design, so pass 2 dispatches the
+					// design seat rather than holding idle.
+					passes = 1
+				}
+				for i := 0; i < passes; i++ {
 					if _, err := l.pass(context.Background(), result); err != nil {
 						t.Fatal(err)
 					}
@@ -156,6 +163,12 @@ func TestJudgeFailingDispositions(t *testing.T) {
 				}
 				if !reflect.DeepEqual(s.order, []string{"worker", "judge"}) {
 					t.Fatalf("gate or landing ran: %v", s.order)
+				}
+				if tc.outcome == item.VerdictDefective {
+					next := mustPlan(t, l)[0].decision
+					if next.Action != ActionDispatch || next.Seat != "design" || next.Reason != ReasonConflictDesign {
+						t.Fatalf("next plan after defective verdict = %+v, want design dispatch (%s)", next, ReasonConflictDesign)
+					}
 				}
 				if got := runGit(t, f.root, "rev-parse", "HEAD"); got != trunk {
 					t.Errorf("trunk moved: %s -> %s", trunk, got)

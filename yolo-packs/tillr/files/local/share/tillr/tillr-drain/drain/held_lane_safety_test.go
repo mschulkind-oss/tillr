@@ -532,6 +532,7 @@ func TestHeldCandidateIgnoresPausedRunOfEndedItem(t *testing.T) {
 			oldRunID := "run-" + oldItemID + "-a3-n2"
 			finishedAt := l.cfg.Now().Add(-time.Hour)
 
+			w := &pendingWork{Decision: mustPlan(t, l)[0].decision, Candidate: &c}
 			fixtureWrite(t, f, func(tx *store.Tx) error {
 				if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at,seat) VALUES(?,?,?,?,?)`, oldItemID, oldItemID, tc.itemState, 0, ""); err != nil {
 					return err
@@ -554,7 +555,6 @@ func TestHeldCandidateIgnoresPausedRunOfEndedItem(t *testing.T) {
 				return err
 			})
 
-			w := &pendingWork{Decision: mustPlan(t, l)[0].decision, Candidate: &c}
 			if err := l.holdItemFault(context.Background(), c, StopGateHarnessError, "gate failed"); err != nil {
 				t.Fatal(err)
 			}
