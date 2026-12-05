@@ -5,6 +5,7 @@ package goaffected
 import (
 	"bufio"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/mschulkind-oss/tillr/procgroup"
 )
@@ -108,6 +110,12 @@ func InstallSignalHandlers() {
 
 // RunGuardedCommand runs cmd under the invocation guard, streaming stdout+stderr lines to onLine.
 func RunGuardedCommand(cmd []string, cwd string, env []string, onLine func(string)) (int, string, error) {
+	return RunGuardedCommandBounded(cmd, cwd, env, onLine, DefaultGuardOptions(""))
+}
+
+// RunGuardedCommandBounded runs cmd under the invocation guard with optional wall-clock
+// and scratch-size bounds, streaming stdout+stderr lines to onLine.
+func RunGuardedCommandBounded(cmd []string, cwd string, env []string, onLine func(string), opts GuardOptions) (int, string, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return 1, "", err
@@ -153,41 +161,123 @@ func RunGuardedCommand(cmd []string, cwd string, env []string, onLine func(strin
 	liveGuards[pid] = lifelineW
 	liveGuardsMu.Unlock()
 
+	var closeLifelineOnce sync.Once
+	closeLifeline := func() {
+		closeLifelineOnce.Do(func() {
+			_ = lifelineW.Close()
+		})
+	}
+
 	defer func() {
 		liveGuardsMu.Lock()
 		delete(liveGuards, pid)
 		liveGuardsMu.Unlock()
-		_ = lifelineW.Close()
+		closeLifeline()
 	}()
 
-	var chunks strings.Builder
-	reader := bufio.NewReader(outR)
-	for {
-		line, rerr := reader.ReadString('\n')
-		if len(line) > 0 {
-			chunks.WriteString(line)
-			if onLine != nil {
-				onLine(line)
+	type readResult struct {
+		output string
+		err    error
+	}
+	readCh := make(chan readResult, 1)
+	go func() {
+		var chunks strings.Builder
+		reader := bufio.NewReader(outR)
+		for {
+			line, rerr := reader.ReadString('\n')
+			if len(line) > 0 {
+				chunks.WriteString(line)
+				if onLine != nil {
+					onLine(line)
+				}
+			}
+			if rerr != nil {
+				if !errors.Is(rerr, io.EOF) {
+					readCh <- readResult{output: chunks.String(), err: rerr}
+					return
+				}
+				break
 			}
 		}
-		if rerr != nil {
-			if !errors.Is(rerr, io.EOF) {
-				_ = outR.Close()
-				_ = proc.Wait()
-				return 1, chunks.String(), rerr
-			}
-			break
+		readCh <- readResult{output: chunks.String(), err: nil}
+	}()
+
+	var wallCh <-chan time.Time
+	if opts.WallTimeout > 0 {
+		wallTimer := time.NewTimer(opts.WallTimeout)
+		defer wallTimer.Stop()
+		wallCh = wallTimer.C
+	}
+
+	var scratchCh <-chan time.Time
+	if opts.MaxScratchBytes > 0 && opts.ScratchDir != "" {
+		poll := opts.ScratchPollInterval
+		if poll <= 0 {
+			poll = DefaultScratchPollInterval
+		}
+		scratchTicker := time.NewTicker(poll)
+		defer scratchTicker.Stop()
+		scratchCh = scratchTicker.C
+	}
+
+	terminateGuard := func() readResult {
+		_ = syscall.Kill(pid, syscall.SIGTERM)
+		closeLifeline()
+		killTimer := time.NewTimer(10 * time.Second)
+		defer killTimer.Stop()
+		select {
+		case r := <-readCh:
+			return r
+		case <-killTimer.C:
+			_ = syscall.Kill(-pid, syscall.SIGKILL)
+			return <-readCh
 		}
 	}
-	_ = outR.Close()
 
+	var boundReason string
+	var res readResult
+waitLoop:
+	for {
+		select {
+		case res = <-readCh:
+			break waitLoop
+		case <-wallCh:
+			boundReason = fmt.Sprintf("go-affected: invocation wall-clock limit (%s) exceeded\n", opts.WallTimeout)
+			res = terminateGuard()
+			break waitLoop
+		case <-scratchCh:
+			if size := dirSizeBytes(opts.ScratchDir); size > opts.MaxScratchBytes {
+				boundReason = fmt.Sprintf("go-affected: invocation scratch size limit (%d bytes) exceeded (%d bytes in %s)\n", opts.MaxScratchBytes, size, opts.ScratchDir)
+				res = terminateGuard()
+				break waitLoop
+			}
+		}
+	}
+
+	_ = outR.Close()
 	werr := proc.Wait()
+
+	output := res.output
+	if boundReason != "" {
+		if output != "" && !strings.HasSuffix(output, "\n") {
+			output += "\n"
+		}
+		output += boundReason
+		if onLine != nil {
+			onLine(boundReason)
+		}
+		return 1, output, nil
+	}
+
+	if res.err != nil {
+		return 1, output, res.err
+	}
 	if werr == nil {
-		return 0, chunks.String(), nil
+		return 0, output, nil
 	}
 	var exitErr *exec.ExitError
 	if errors.As(werr, &exitErr) {
-		return exitErr.ExitCode(), chunks.String(), nil
+		return exitErr.ExitCode(), output, nil
 	}
-	return 1, chunks.String(), werr
+	return 1, output, werr
 }

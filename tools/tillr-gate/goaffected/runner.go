@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -737,6 +738,12 @@ type RunOptions struct {
 	// LandlockAvailable overrides landlock.Available in tests; nil uses landlock.Available.
 	LandlockAvailable func() bool
 	RunCommand        func(cmd []string, cwd string, env []string, onLine func(string)) (int, string, error)
+	// InvocationWallTimeout overrides DefaultInvocationWallTimeout when > 0.
+	InvocationWallTimeout time.Duration
+	// InvocationMaxScratchBytes overrides DefaultInvocationMaxScratchBytes when > 0.
+	InvocationMaxScratchBytes int64
+	// ScratchPollInterval overrides DefaultScratchPollInterval when > 0.
+	ScratchPollInterval time.Duration
 }
 
 // RunSelectedTests runs the selected Go test packages with sharding, caching,
@@ -1094,9 +1101,6 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 	}
 
 	runCmd := opts.RunCommand
-	if runCmd == nil {
-		runCmd = RunGuardedCommand
-	}
 
 	var goCacheDir, goRootDir, goModCacheDir, exePath string
 	if landlockActive {
@@ -1159,7 +1163,25 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 		}
 		envSlice := envMapToSlice(envMap)
 
-		rc, stdout, rerr := runCmd(cmd, filepath.Join(resolvedRoot, filepath.FromSlash(inv.module)), envSlice, emitProgress)
+		var rc int
+		var stdout string
+		var rerr error
+		invCwd := filepath.Join(resolvedRoot, filepath.FromSlash(inv.module))
+		if runCmd != nil {
+			rc, stdout, rerr = runCmd(cmd, invCwd, envSlice, emitProgress)
+		} else {
+			guardOpts := DefaultGuardOptions(scratchDir)
+			if opts.InvocationWallTimeout > 0 {
+				guardOpts.WallTimeout = opts.InvocationWallTimeout
+			}
+			if opts.InvocationMaxScratchBytes > 0 {
+				guardOpts.MaxScratchBytes = opts.InvocationMaxScratchBytes
+			}
+			if opts.ScratchPollInterval > 0 {
+				guardOpts.ScratchPollInterval = opts.ScratchPollInterval
+			}
+			rc, stdout, rerr = RunGuardedCommandBounded(cmd, invCwd, envSlice, emitProgress, guardOpts)
+		}
 		if rerr != nil && stdout == "" {
 			stdout = rerr.Error() + "\n"
 		}
