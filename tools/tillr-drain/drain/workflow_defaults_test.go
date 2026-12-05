@@ -296,3 +296,66 @@ func TestCommentItemsQueueFIFOAfterFixerAheadOfRewriteAndExpress(t *testing.T) {
 		return nil
 	})
 }
+
+func TestWorkflowDefaultsDesignSingleWorkerAndInFlightScouted(t *testing.T) {
+	f, l, _ := workflowLoopFixture(t, "")
+	l.cfg.Policy.Seats["design"] = "fixture"
+	for _, ref := range []string{"scouted-design@v1", "design-from-scouts@v1"} {
+		raw, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "tillr", "workflows", ref+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows", ref+".json"), string(raw))
+	}
+	runGit(t, f.root, "add", ".")
+	runGit(t, f.root, "commit", "-qm", "tracked design workflows")
+
+	// 1. A new design item with no explicit workflow defaults to single-worker@v1.
+	designRow := itemRow{ItemID: "item-design-default", Seat: "design"}
+	w, selected, source, err := selectWorkflowFromStored(storedWorkflowSelection{}, f.root, designRow, map[string]string{}, l.cfg.Policy)
+	if err != nil || w == nil || w.Name != "single-worker" || selected != singleWorkerWorkflow || source != "implicit" {
+		t.Fatalf("new design item default = (%v, %q, %q, %v), want single-worker@v1 (implicit)", w, selected, source, err)
+	}
+
+	// 2. Explicit opt-in to scouted-design@v1 still resolves scouted-design@v1.
+	optInRow := itemRow{ItemID: "item-design-opt-in", Seat: "design", Workflow: "scouted-design@v1"}
+	w, selected, source, err = selectWorkflowFromStored(storedWorkflowSelection{}, f.root, optInRow, map[string]string{}, l.cfg.Policy)
+	if err != nil || w == nil || w.Name != "scouted-design" || len(w.Stages) != 2 || selected != "scouted-design@v1" || source != "block" {
+		t.Fatalf("opt-in scouted-design = (%v, %q, %q, %v), want 2-stage scouted-design@v1", w, selected, source, err)
+	}
+
+	// 3. Stored in-flight items on scouted-design@v1 or design-from-scouts@v1 preserve their persisted graphs.
+	scoutedW, err := loadWorkflow(f.root, "scouted-design@v1", l.cfg.Policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scoutedGraph, err := json.Marshal(scoutedW)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, selected, source, err = selectWorkflowFromStored(storedWorkflowSelection{
+		selected: "scouted-design@v1",
+		source:   "default",
+		graph:    string(scoutedGraph),
+	}, f.root, designRow, map[string]string{}, l.cfg.Policy)
+	if err != nil || w == nil || w.Name != "scouted-design" || len(w.Stages) != 2 || selected != "scouted-design@v1" {
+		t.Fatalf("in-flight scouted-design = (%v, %q, %q, %v), want preserved 2-stage graph", w, selected, source, err)
+	}
+
+	fromScoutsW, err := loadWorkflowWith(f.root, "design-from-scouts@v1", l.cfg.Policy, map[string]any{"prompts": []any{"p1", "p2"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromScoutsGraph, err := json.Marshal(fromScoutsW)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, selected, source, err = selectWorkflowFromStored(storedWorkflowSelection{
+		selected: "design-from-scouts@v1",
+		source:   "default",
+		graph:    string(fromScoutsGraph),
+	}, f.root, designRow, map[string]string{}, l.cfg.Policy)
+	if err != nil || w == nil || w.Name != "design-from-scouts" || len(w.Stages) != 3 || selected != "design-from-scouts@v1" {
+		t.Fatalf("in-flight design-from-scouts = (%v, %q, %q, %v), want preserved 3-stage graph", w, selected, source, err)
+	}
+}

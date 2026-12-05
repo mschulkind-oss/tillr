@@ -12,3 +12,12 @@ const ConflictDesignTriage = "## Conflict triage: read first, scout only for gap
 // conflict-answer@v1) that changed documents land on the trunk ahead of the item's code.
 const ConflictDesignEarlyLanding = "## Early document landing\n\n" +
 	"Changed documents land on the trunk ahead of the item's code and must read truthfully there without citing branch-only commits. Do not mark unbuilt item work as built, and do not cite commits that exist only on this item branch."
+
+// DesignActivitySplit is the brief text every writing design session carries:
+// Section 3.1's activity split and principles P1-P4 of docs/design/tillr-designer-scouts.md.
+const DesignActivitySplit = "## Design workflow: activity split and Tier-1 scouts\n\n" +
+	"Follow principles P1-P4 for dividing work between this design session and read-only `scout` subagents:\n" +
+	"- **P1 (keep bulk noise out of context):** Scouts absorb broad search output in disposable contexts and return compact, cited tables.\n" +
+	"- **P2 (keep synthesis and prose in this session):** Draft and revise all design documents, ledgers, open questions, and trade-offs directly here; never delegate prose or framing.\n" +
+	"- **P3 (zero-scout fast path):** When the task names 1-3 files (the target, files named in this brief, or direct `depends-on` designs) and needs no broad survey or measurement, read them directly and run single-file checks (`uvx vantage-check` on the target, fast doc checks, `git status`/`diff`/`add`/`commit`, `land`) with zero scouts.\n" +
+	"- **P4 (scouts return locators, never bare assertions):** When gaps appear (6+ unknown files, repo-wide searches, ID collision checks, history walks, or store/log measurement scripts), launch one synchronous parallel Tier-1 `scout` batch of at most four scouts (`subagent` tool with `workflow: \"parallel\"`) returning repo-relative paths, heading or symbol names, commands run, and sample counts, and read any load-bearing passage directly before committing."

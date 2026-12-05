@@ -1755,8 +1755,12 @@ func briefValuesFor(recorded stagedItem, spec StageSpec, target, targetKind, bas
 	if carriesDesignCompanionPlanRule(seat) {
 		settled += "\n\n" + DesignCompanionPlanRule
 	}
-	if seat == "design" && spec.BlockConflict != nil && spec.BlockConflict.TriageVersion == "" {
-		settled += "\n\n" + policy.ConflictDesignTriage + "\n\n" + policy.ConflictDesignEarlyLanding
+	if seat == "design" {
+		if spec.BlockConflict != nil && spec.BlockConflict.TriageVersion == "" {
+			settled += "\n\n" + policy.ConflictDesignTriage + "\n\n" + policy.ConflictDesignEarlyLanding
+		} else if spec.Node == nil || spec.Node.Access == "write" {
+			settled += "\n\n" + policy.DesignActivitySplit
+		}
 	}
 	// The order matters: it is the order a brace pair is attributed in, and the item's own
 	// fields come first so the record — not the run — is what a refusal names. TASK carries

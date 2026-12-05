@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
@@ -111,6 +112,9 @@ func (s *LaneStager) stagePlain(ctx context.Context, spec StageSpec, def definit
 	}
 	if carriesDesignCompanionPlanRule(seat) {
 		settled += "\n\n" + DesignCompanionPlanRule
+	}
+	if seat == "design" && (spec.Node == nil || spec.Node.Access == "write") {
+		settled += "\n\n" + policy.DesignActivitySplit
 	}
 	fixerFacts, fixerCopies, err := s.prepareTrunkFixerFacts(ctx, recorded, spec)
 	if err != nil {

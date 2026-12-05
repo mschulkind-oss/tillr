@@ -62,7 +62,9 @@ GitHub, and neutralizes `<!-- tillr: ... -->` directives so copies are never rea
   out up to twelve seat-routed pieces (`build-pieces@v1`), a `work` node implements or joins
   them, and a read-only `verify` evaluator node checks the candidate diff against the criteria
   before `tillr-gate`. The persisted evaluator's `judge_classes` allows only `verification-only`.
-  Design items default to `scouted-design@v1` (`open`, optional parallel scouts, `write`).
+  Design items default to `single-worker@v1` (one warm writing `design` session with Tier-1
+  read-only `scout` subagents available on demand; `scouted-design@v1` remains tracked for
+  explicit opt-in and in-flight graphs).
   Naming `single-worker@v1` skips planning and ordinarily goes straight to the mechanical gate.
   A legacy `judge="agent"` opt-in instead retains a read-only compatibility review.
 - **Trunk proof, automatic revert, and work under a red check.** Under `after-merge` landing,
