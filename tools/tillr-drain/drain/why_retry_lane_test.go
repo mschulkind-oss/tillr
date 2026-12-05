@@ -160,7 +160,7 @@ func TestOperatorRetryReasonAndHistoricalHoldRule(t *testing.T) {
 	if d.Reason != "operator-retry" {
 		t.Errorf("retry reason = %q, want operator-retry", d.Reason)
 	}
-	if got := holdrules.For("harness-refused"); got != (holdrules.Rule{Class: "ready", Where: "queue", Mover: "the next pass"}) {
+	if got := holdrules.For("harness-refused"); got != (holdrules.Rule{Class: "ready", Where: "queue", Mover: "the next pass", HandlerKind: holdrules.HandlerDrain, HandlerID: "drain:dispatchReady"}) {
 		t.Errorf("historical harness-refused rule = %+v", got)
 	}
 }
