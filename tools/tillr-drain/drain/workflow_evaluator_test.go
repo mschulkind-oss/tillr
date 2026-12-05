@@ -680,3 +680,121 @@ func TestJudgeWriterRunKeepsCandidateWritersWhenReceiptHasNone(t *testing.T) {
 		t.Fatalf("receipt writers should win when present: got %q", got)
 	}
 }
+
+func TestWorkflowEvaluatorRecordedShimBypasses(t *testing.T) {
+	f, l, _ := workflowLoopFixture(t, "")
+	ctx := context.Background()
+	var wf Workflow
+	if err := json.Unmarshal([]byte(evaluatorWorkflow), &wf); err != nil {
+		t.Fatal(err)
+	}
+	lane := l.cfg.Lanes[0]
+	laneDir := l.laneDirPath(lane)
+	if err := os.MkdirAll(laneDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	base := runGit(t, f.root, "rev-parse", "HEAD")
+	writeForkFile(t, filepath.Join(laneDir, BaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(l.laneTarget(lane), "work.txt"), "work\n")
+	runGit(t, l.laneTarget(lane), "add", "work.txt")
+	runGit(t, l.laneTarget(lane), "commit", "-qm", "work commit")
+
+	runs := []struct {
+		nodeID string
+		idx    int
+		runID  string
+	}{
+		{"work", 0, "run-item-a-a1-n1"},
+		{"second", 1, "run-item-a-a1-n2"},
+	}
+	for _, r := range runs {
+		if err := os.MkdirAll(RunDir(f.root, r.runID), 0755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, filepath.Join(RunDir(f.root, r.runID), SessionIDFile), "sess-"+r.runID+"\n")
+		dec := Decision{
+			ItemID:    "item-a",
+			LaneID:    lane,
+			Attempt:   1,
+			Workflow:  &wf,
+			NodeIndex: r.idx,
+			Seat:      "build",
+			RunRequest: &run.Request{
+				RunID:      r.runID,
+				ItemID:     "item-a",
+				NodeID:     r.nodeID,
+				LaneID:     lane,
+				Backend:    "worker",
+				WorkingDir: WorktreeDir,
+			},
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if err := appendEffect(tx, dispatchStartedKind, r.runID, pendingWork{Decision: dec}, l.cfg.Now()); err != nil {
+				return err
+			}
+			_, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES('item-a',1,?,?,'passed')`, r.nodeID, r.runID)
+			return err
+		})
+	}
+
+	evalDec := Decision{
+		ItemID:    "item-a",
+		LaneID:    lane,
+		Attempt:   1,
+		Workflow:  &wf,
+		NodeIndex: 2,
+		Seat:      "review",
+		RunRequest: &run.Request{
+			RunID:      "run-item-a-a1-n3",
+			ItemID:     "item-a",
+			NodeID:     "evaluate",
+			LaneID:     lane,
+			Backend:    "reviewer",
+			WorkingDir: WorktreeDir,
+		},
+	}
+
+	c, err := l.evaluatorCandidate(ctx, evalDec)
+	if err != nil {
+		t.Fatalf("evaluatorCandidate: %v", err)
+	}
+	if len(c.Producers) != 2 || len(c.Writers) != 2 {
+		t.Fatalf("producers=%+v writers=%+v, want 2 each", c.Producers, c.Writers)
+	}
+	if got := stagedBrief(t, l, c, evalDec.RunRequest.RunID); !strings.Contains(got, "## Recorded shim bypasses\n\n(none)") {
+		t.Fatalf("evaluator brief lacks (none) section:\n%s", got)
+	}
+
+	logs := map[string]string{
+		runs[0].runID: `{"kind":"shim.refusal","tool":"go","rule":"whole-suite"}` + "\n" +
+			`{"kind":"shim.bypass","run_id":"` + runs[0].runID + `","tool":"go","rule":"whole-suite","argv":["test","./..."],"target":"tools/tillr-drain","reason":"shard runner broken"}` + "\n",
+		runs[1].runID: `{"kind":"shim.bypass","run_id":"` + runs[1].runID + `","tool":"git","rule":"push","argv":["push","origin"],"target":"/workspace/.git","reason":"second run reason"}` + "\n",
+	}
+	for id, body := range logs {
+		writeForkFile(t, filepath.Join(RunDir(f.root, id), "shim-refusals.jsonl"), body)
+	}
+
+	c, err = l.evaluatorCandidate(ctx, evalDec)
+	if err != nil {
+		t.Fatalf("evaluatorCandidate: %v", err)
+	}
+	got := stagedBrief(t, l, c, evalDec.RunRequest.RunID)
+	for _, want := range []string{
+		"## Recorded shim bypasses",
+		"run_id=" + runs[0].runID + " tool=go rule=whole-suite",
+		`reason="shard runner broken"`,
+		"run_id=" + runs[1].runID + " tool=git rule=push",
+		`reason="second run reason"`,
+		"shim_bypass_review",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("evaluator brief lacks %q", want)
+		}
+	}
+	if strings.Contains(got, "## Recorded shim bypasses\n\n(none)") {
+		t.Error("evaluator brief says (none) despite recorded bypasses")
+	}
+	if n := len(l.shimBypassesFor(c)); n != 2 {
+		t.Fatalf("bypasses = %d, want 2 (refusals ignored)", n)
+	}
+}
