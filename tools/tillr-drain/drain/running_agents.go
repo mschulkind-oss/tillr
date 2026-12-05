@@ -38,6 +38,10 @@ func collectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 	if err != nil {
 		return nil, nil, err
 	}
+	blockedOrSettledItems, err := readBlockedOrSettledItemIDs(r)
+	if err != nil {
+		return nil, nil, err
+	}
 	isMechanic := func(itemID string, work *pendingWork, seatOverride string) bool {
 		if seatOverride == item.SeatMechanic {
 			return true
@@ -121,7 +125,7 @@ func collectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 		runID := row.runID.String
 		if members := roByLease[runhistory.LeaseRunKey{LaneID: row.laneID, GroupID: runID}]; len(members) > 0 {
 			for _, m := range members {
-				if expressByID[m.ItemID] {
+				if expressByID[m.ItemID] || blockedOrSettledItems[m.ItemID] {
 					continue
 				}
 				work := lookupPendingWork(works, byRun, m.ItemID, m.RunID, row.laneID)
@@ -158,6 +162,13 @@ func collectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 			}
 		} else if !isPoolLaneName(row.laneID) {
 			itemID = row.laneID
+		} else if runID != "" {
+			if resolved, qErr := runItemID(r, runID); qErr == nil && resolved != "" {
+				itemID = resolved
+			}
+		}
+		if itemID != "" && blockedOrSettledItems[itemID] {
+			continue
 		}
 		if held, err := endedRunHeldOnFault(r, faults, itemID, runID, work); err != nil {
 			return nil, nil, err
@@ -195,7 +206,7 @@ func collectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 				continue
 			}
 		}
-		if expressByID[itemID] {
+		if expressByID[itemID] || blockedOrSettledItems[itemID] {
 			continue
 		}
 		lane := work.Decision.LaneID
@@ -298,6 +309,23 @@ func collectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 
 func readMechanicItemIDs(r *store.Reader) (map[string]bool, error) {
 	rows, err := r.Query(`SELECT item_id FROM items WHERE seat = ?`, item.SeatMechanic)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
+func readBlockedOrSettledItemIDs(r *store.Reader) (map[string]bool, error) {
+	rows, err := r.Query(`SELECT item_id FROM items WHERE state IN ('blocked', 'closed', 'landed', 'resolved-elsewhere')`)
 	if err != nil {
 		return nil, err
 	}
@@ -1121,6 +1149,10 @@ func collectExclusiveBusyBlockers(r *store.Reader, at time.Time, works, byRun ma
 // mode (run key to lane id): leased, unexpired item lanes of express items, less command
 // runs and candidates that are in the gate rather than an agent.
 func collectActiveExpressAgents(r *store.Reader, at time.Time, works, byRun map[string]*pendingWork, expressByID map[string]bool) (map[string]string, error) {
+	blockedOrSettledItems, err := readBlockedOrSettledItemIDs(r)
+	if err != nil {
+		return nil, err
+	}
 	rawLanes, err := readRawLanes(r)
 	if err != nil {
 		return nil, err
@@ -1128,7 +1160,7 @@ func collectActiveExpressAgents(r *store.Reader, at time.Time, works, byRun map[
 	active := map[string]string{}
 	nowMS := at.UnixMilli()
 	for _, row := range rawLanes {
-		if row.state != LaneStateLeased || !expressByID[row.laneID] {
+		if row.state != LaneStateLeased || !expressByID[row.laneID] || blockedOrSettledItems[row.laneID] {
 			continue
 		}
 		if row.leasedUntil.Valid && row.leasedUntil.Int64 <= nowMS {

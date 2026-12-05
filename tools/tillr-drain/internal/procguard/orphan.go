@@ -45,9 +45,10 @@ type laneReleasedPayload struct {
 // StaleLease describes a lane leased with no expiry whose run has no live
 // process, no open output streams, and either no run row or an ended one.
 type StaleLease struct {
-	LaneID   string
-	RunID    string
-	Evidence string
+	LaneID        string
+	RunID         string
+	Evidence      string
+	AllowExpiring bool
 }
 
 // DeadBlockedRun describes a running attempt (runs.state='running' or
@@ -365,11 +366,12 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 	stranded := map[string]PendingWorkView[W]{}
 	detachedCandidates := map[string]PendingWorkView[W]{}
 	type staleLeaseCandidate struct {
-		laneID      string
-		runID       string
-		runEvidence string
-		works       []PendingWorkView[W]
-		roMembers   []string
+		laneID        string
+		runID         string
+		runEvidence   string
+		allowExpiring bool
+		works         []PendingWorkView[W]
+		roMembers     []string
 	}
 	var staleCandidates []staleLeaseCandidate
 	var blockedRunningCandidates []DeadBlockedRun
@@ -538,10 +540,53 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 			return err
 		}
 		if hasItems > 0 && hasRuns > 0 {
+			if h.RunOutputFiles != nil {
+				blRows, err := r.Query(`SELECT l.lane_id, l.run_id
+					FROM lanes l
+					LEFT JOIN runs r ON r.run_id = l.run_id
+					JOIN items i ON i.item_id = COALESCE(NULLIF(r.item_id, ''), l.lane_id)
+					WHERE l.state = ? AND l.run_id IS NOT NULL AND l.run_id != '' AND l.leased_until IS NOT NULL
+					  AND i.state IN ('blocked', 'paused', 'closed', 'landed', 'resolved-elsewhere')`, run.LaneStateLeased)
+				if err != nil {
+					return err
+				}
+				var blPairs []struct{ laneID, runID string }
+				for blRows.Next() {
+					var p struct{ laneID, runID string }
+					if err := blRows.Scan(&p.laneID, &p.runID); err != nil {
+						blRows.Close()
+						return err
+					}
+					blPairs = append(blPairs, p)
+				}
+				if err := blRows.Err(); err != nil {
+					blRows.Close()
+					return err
+				}
+				blRows.Close()
+				for _, p := range blPairs {
+					if p.runID == "" || h.IsActive(p.runID) {
+						continue
+					}
+					runEv, ok, err := staleRunRowEvidence(r, p.runID)
+					if err != nil {
+						return err
+					}
+					if !ok {
+						continue
+					}
+					staleCandidates = append(staleCandidates, staleLeaseCandidate{
+						laneID:        p.laneID,
+						runID:         p.runID,
+						runEvidence:   runEv,
+						allowExpiring: true,
+					})
+				}
+			}
 			bRows, err := r.Query(`SELECT r.run_id, COALESCE(r.item_id,''), COALESCE(r.lane_id,''), COALESCE(r.node,'')
 				FROM runs r
 				JOIN items i ON i.item_id = r.item_id
-				WHERE i.state IN ('blocked', 'paused') AND r.state = ?`, run.StateRunning)
+				WHERE i.state IN ('blocked', 'paused', 'closed', 'landed', 'resolved-elsewhere') AND r.state = ?`, run.StateRunning)
 			if err != nil {
 				return err
 			}
@@ -570,7 +615,7 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 				nRows, err := r.Query(`SELECT n.run_id, n.item_id, n.node_id
 					FROM node_runs n
 					JOIN items i ON i.item_id = n.item_id
-					WHERE i.state IN ('blocked', 'paused') AND n.outcome = 'running' AND n.run_id <> ''
+					WHERE i.state IN ('blocked', 'paused', 'closed', 'landed', 'resolved-elsewhere') AND n.outcome = 'running' AND n.run_id <> ''
 					  AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.run_id = n.run_id AND r.state <> ?)`, run.StateRunning)
 				if err != nil {
 					return err
@@ -689,7 +734,7 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 				if w.RunID != "" && w.RunID != cand.runID && !w.HasParallel && w.ReadOnlyGroup != cand.runID {
 					continue
 				}
-				ownerLiveInFlight := w.Owner != nil && (w.HasParallel || w.RunID != cand.runID || here == nil || *w.Owner != *here || MissingRunStreams(h.RunOutputFiles, cand.runID))
+				ownerLiveInFlight := w.Owner != nil && !ev.OwnerDead(w.Owner) && (w.HasParallel || w.RunID != cand.runID || here == nil || *w.Owner != *here || MissingRunStreams(h.RunOutputFiles, cand.runID))
 				if !w.Done && (w.Ready || w.Examining || w.Examiner != nil || ownerLiveInFlight || resumed[w.RunID].RunID != "") {
 					protected = true
 					break
@@ -716,9 +761,10 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 				continue
 			}
 			ev.StaleLeases = append(ev.StaleLeases, StaleLease{
-				LaneID:   cand.laneID,
-				RunID:    cand.runID,
-				Evidence: cand.runEvidence + ", no live process, and nothing holding run output streams open for writing",
+				LaneID:        cand.laneID,
+				RunID:         cand.runID,
+				Evidence:      cand.runEvidence + ", no live process, and nothing holding run output streams open for writing",
+				AllowExpiring: cand.allowExpiring,
 			})
 		}
 		for _, cand := range blockedRunningCandidates {
@@ -1302,7 +1348,7 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 		} else if !ok {
 			continue
 		}
-		released, err := run.ReleaseLaneByRun(tx, stale.LaneID, stale.RunID, true, at)
+		released, err := run.ReleaseLaneByRun(tx, stale.LaneID, stale.RunID, !stale.AllowExpiring, at)
 		if err != nil {
 			return err
 		}
@@ -1321,16 +1367,19 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 			*ev.Reclaimed = append(*ev.Reclaimed, fmt.Sprintf("loop: reclaimed lane %s: run %s has %s\n", stale.LaneID, stale.RunID, stale.Evidence))
 		}
 	}
-	var hasNodeRuns int
+	var hasNodeRuns, hasReadOnlyRuns int
 	if len(ev.BlockedDeadRuns) > 0 {
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='node_runs'`).Scan(&hasNodeRuns); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='read_only_runs'`).Scan(&hasReadOnlyRuns); err != nil {
 			return err
 		}
 	}
 	for _, cand := range ev.BlockedDeadRuns {
 		var itemState string
 		err := tx.QueryRow(`SELECT state FROM items WHERE item_id = ?`, cand.ItemID).Scan(&itemState)
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && itemState != "blocked" && itemState != "paused") {
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && itemState != "blocked" && itemState != "paused" && itemState != "closed" && itemState != "landed" && itemState != "resolved-elsewhere") {
 			continue
 		}
 		if err != nil {
@@ -1393,6 +1442,48 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 			}
 			if n, _ := res.RowsAffected(); n > 0 {
 				settledAny = true
+			}
+		}
+		if hasReadOnlyRuns > 0 {
+			if sErr := run.SettleReadOnlyRun(tx, cand.RunID); sErr != nil {
+				return sErr
+			}
+		}
+		if !ev.ReleaseFailed[cand.RunID] {
+			lRows, lErr := tx.Reader().Query(`SELECT lane_id FROM lanes WHERE run_id = ? AND state = ? ORDER BY lane_id`, cand.RunID, run.LaneStateLeased)
+			if lErr != nil {
+				return lErr
+			}
+			var leasedLanes []string
+			for lRows.Next() {
+				var lID string
+				if sErr := lRows.Scan(&lID); sErr != nil {
+					lRows.Close()
+					return sErr
+				}
+				leasedLanes = append(leasedLanes, lID)
+			}
+			if lErr := lRows.Err(); lErr != nil {
+				lRows.Close()
+				return lErr
+			}
+			lRows.Close()
+			for _, leasedLane := range leasedLanes {
+				released, rErr := run.ReleaseLaneByRun(tx, leasedLane, cand.RunID, false, at)
+				if rErr != nil {
+					return rErr
+				}
+				if released {
+					settledAny = true
+					if aErr := h.AppendEffect(tx, LaneReleasedKind, cand.RunID, laneReleasedPayload{
+						LaneID:   leasedLane,
+						RunID:    cand.RunID,
+						Cause:    LaneReleaseReap,
+						Evidence: fmt.Sprintf("item %s is %s and worker process is dead", cand.ItemID, itemState),
+					}, at); aErr != nil {
+						return aErr
+					}
+				}
 			}
 		}
 		if settledAny && ev.Reclaimed != nil {
