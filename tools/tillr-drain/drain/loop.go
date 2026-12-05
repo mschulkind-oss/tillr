@@ -3296,6 +3296,24 @@ func (l *Loop) countSpend(result *LoopResult, rec run.Record) {
 	l.reportf("loop: %s spent %s\n", who, spendWords(rec.Usage))
 }
 
+func (l *Loop) runAlreadySettled(ctx context.Context, runID string) (bool, error) {
+	if l.cfg.Store == "" || runID == "" {
+		return false, nil
+	}
+	var settled bool
+	err := l.readStore(ctx, func(r *store.Reader) error {
+		_, byRun, err := readPendingHistory(r)
+		if err != nil {
+			return err
+		}
+		if w := byRun[runID]; w != nil && (w.Done || w.Candidate != nil) {
+			settled = true
+		}
+		return nil
+	})
+	return settled, err
+}
+
 // settle takes one finished run the rest of the way: the attempt's class, the one permitted
 // failover, and the gate/land/verdict section. It runs in the lane's own goroutine, so a
 // lane's candidate is judged and landed as soon as its own run ends.
@@ -3307,6 +3325,12 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 			outcome.err = l.markExamined(ctx, decision)
 		}
 	}()
+	if already, err := l.runAlreadySettled(ctx, record.RunID); err != nil {
+		return laneOutcome{err: err}
+	} else if already {
+		prepared = true
+		return laneOutcome{}
+	}
 	lane := decision.LaneID
 	if out, held := l.checkSurvivingRunProcesses(ctx, decision.ItemID, lane, record.RunID); held {
 		return out

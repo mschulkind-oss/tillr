@@ -1468,6 +1468,8 @@ func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, i
 	if d.Action != ActionHold {
 		if work.LaneBusyByOther {
 			d.Action, d.Reason, d.To = ActionHold, ReasonNoLane, ""
+		} else if d.Action == ActionSettle && (work.Examining || work.Examiner != nil) && (d.RunRequest == nil || exceptRunID != d.RunRequest.RunID) {
+			d.Action, d.Reason, d.To = ActionHold, ReasonNoLane, ""
 		} else if !work.LaneReleased {
 			leases, err := activeLeasesExcept(r, at, []string{d.LaneID}, exceptLane, exceptRunID)
 			if err != nil {
@@ -3198,7 +3200,13 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 				return err
 			}
 		case ActionSettle, ActionJudge:
-			if work == nil || work.Done {
+			if work == nil || work.Done || work.Examining || work.Examiner != nil {
+				return nil
+			}
+			if d.Action == ActionSettle && work.Candidate != nil {
+				return nil
+			}
+			if d.Action == ActionSettle && d.RunRequest != nil && (work.Decision.RunRequest == nil || work.Decision.RunRequest.RunID != d.RunRequest.RunID) {
 				return nil
 			}
 			releasedUnstaged := work.LaneReleased && work.Candidate == nil

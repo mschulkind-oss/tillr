@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -413,4 +414,140 @@ func TestReturnToWorkerKeepsLiveEditsOnRetainedSession(t *testing.T) {
 	if string(gotLive) != "live uncommitted edit\n" {
 		t.Fatalf("live.txt = %q, want %q", string(gotLive), "live uncommitted edit\n")
 	}
+}
+
+func TestFinishedRunCannotBeSettledTwiceAcrossConcurrentOrConsecutivePasses(t *testing.T) {
+	t.Run("concurrent-claims-and-applyPlan", func(t *testing.T) {
+		f, l, d, _ := savedFixture(t)
+		ctx := context.Background()
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+
+		// Plan ActionSettle before any claim is recorded.
+		settlePlan := mustPlan(t, l)[0]
+		if settlePlan.decision.Action != ActionSettle {
+			t.Fatalf("planned = %+v, want ActionSettle", settlePlan.decision)
+		}
+
+		// Two concurrent claimWorkerSettlement calls race for the same finished run;
+		// only one may succeed.
+		const workers = 2
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		claimedCount := 0
+		var mu sync.Mutex
+		for i := 0; i < workers; i++ {
+			go func() {
+				defer wg.Done()
+				c, err := l.claimWorkerSettlement(ctx, d.ItemID, d.RunRequest.RunID, l.cfg.Now())
+				if err != nil {
+					t.Errorf("claimWorkerSettlement: %v", err)
+					return
+				}
+				if c.claimed {
+					mu.Lock()
+					claimedCount++
+					mu.Unlock()
+				}
+			}()
+		}
+		wg.Wait()
+		if claimedCount != 1 {
+			t.Fatalf("concurrent claimWorkerSettlement succeeded %d times, want 1", claimedCount)
+		}
+
+		// A competing pass trying to apply its pre-planned ActionSettle must decline.
+		applied, _, err := l.applyPlan(ctx, settlePlan, base, l.cfg.Now())
+		if err != nil {
+			t.Fatalf("applyPlan: %v", err)
+		}
+		if applied {
+			t.Fatal("applyPlan applied ActionSettle after claimWorkerSettlement already claimed the run")
+		}
+
+		// Even if the lane is marked released while an examiner owns the run,
+		// planning and applyPlan must not schedule or apply a second ActionSettle.
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			return appendEffect(tx, candidateLaneKind, d.RunRequest.RunID, candidateLane{
+				Candidate: Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: d.RunRequest.RunID},
+				Released:  true,
+			}, l.cfg.Now())
+		})
+		fixtureRead(t, f, func(r *store.Reader) error {
+			_, byRun, err := readPendingHistory(r)
+			if err != nil {
+				return err
+			}
+			planned, err := pendingDecisionExcept(r, byRun[d.RunRequest.RunID], l.cfg.Now(), nil, nil, l.cfg.Policy, nil, 0, "", "", false)
+			if err != nil {
+				return err
+			}
+			if planned.Action == ActionSettle {
+				t.Fatalf("pendingDecisionExcept planned ActionSettle while examiner owns run: %+v", planned)
+			}
+			return nil
+		})
+		applied, _, err = l.applyPlan(ctx, settlePlan, base, l.cfg.Now())
+		if err != nil {
+			t.Fatalf("applyPlan after candidateLaneKind: %v", err)
+		}
+		if applied {
+			t.Fatal("applyPlan applied ActionSettle while examiner owned run")
+		}
+	})
+
+	t.Run("consecutive-passes", func(t *testing.T) {
+		f, l, d, rec := savedFixture(t)
+		ctx := context.Background()
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+
+		// First settlement pass settles the finished run and preserves its work.
+		out := l.settle(ctx, d, rec, "RESULT: done\n", base, "tick-1", l.cfg.Now(), &LoopResult{}, &PassTiming{}, nil, true)
+		if out.err != nil || out.stop != "" {
+			t.Fatalf("first settle: %+v", out)
+		}
+
+		// Second consecutive settlement pass must not re-settle, re-preserve, or fault-hold.
+		out = l.settle(ctx, d, rec, "RESULT: done\n", base, "tick-2", l.cfg.Now(), &LoopResult{}, &PassTiming{}, nil, true)
+		if out.err != nil || out.stop != "" {
+			t.Fatalf("second settle: %+v", out)
+		}
+
+		claim, err := l.claimWorkerSettlement(ctx, d.ItemID, d.RunRequest.RunID, l.cfg.Now())
+		if err != nil {
+			t.Fatalf("claimWorkerSettlement after settle: %v", err)
+		}
+		if claim.claimed {
+			t.Fatal("claimWorkerSettlement claimed already-settled run on consecutive pass")
+		}
+
+		for _, p := range mustPlan(t, l) {
+			if p.decision.Action == ActionSettle && p.decision.RunRequest != nil && p.decision.RunRequest.RunID == d.RunRequest.RunID {
+				t.Fatalf("consecutive pass planned ActionSettle for already-settled run: %+v", p.decision)
+			}
+		}
+
+		fixtureRead(t, f, func(r *store.Reader) error {
+			var preservedCount, examinedCount int
+			if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = ? AND object_id = ?`, workPreservedKind, d.RunRequest.RunID).Scan(&preservedCount); err != nil {
+				return err
+			}
+			if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = ? AND object_id = ?`, examinationDoneKind, d.RunRequest.RunID).Scan(&examinedCount); err != nil {
+				return err
+			}
+			if preservedCount != 1 {
+				t.Fatalf("workPreservedKind count = %d, want 1", preservedCount)
+			}
+			if examinedCount != 1 {
+				t.Fatalf("examinationDoneKind count = %d, want 1", examinedCount)
+			}
+			faults, err := ReadItemFaults(r)
+			if err != nil {
+				return err
+			}
+			if fault, ok := faults[d.ItemID]; ok {
+				t.Fatalf("unexpected item fault after consecutive settle: %+v", fault)
+			}
+			return nil
+		})
+	})
 }
