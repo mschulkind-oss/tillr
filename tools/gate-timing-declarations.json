@@ -321,6 +321,27 @@
       "kind": "backlog",
       "reason": "pre-existing go build in TestTheDrainLandsThroughTheRealAdapterAndTheRealLander touched only to move Git and SQLite trace env out of Setenv",
       "repair": "move the go build into TestMain or a shared sync.Once helper"
+    },
+    {
+      "file": "tools/tillr-drain/item_worktrees_face_test.go",
+      "snippet": "time.Sleep(50 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing polling sleep in TestLoopCollectsEndedItemWorktreeAndScratchWhilePreservingRunningScratch touched only to use lazy drainBin(t)",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/item_worktrees_face_test.go",
+      "snippet": "time.Sleep(100 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing polling sleep in TestLoopCollectsEndedItemWorktreeAndScratchWhilePreservingRunningScratch touched only to use lazy drainBin(t)",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-view/restart_test.go",
+      "snippet": "time.Sleep(50 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing polling sleep in TestViewRestartReplacesTheServerInPlaceAndTheHeaderReportsIt and TestViewRestartThroughALauncherReachesTheLaunchersBuild touched only to use lazy viewBinPath(t)",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
     }
   ]
 }

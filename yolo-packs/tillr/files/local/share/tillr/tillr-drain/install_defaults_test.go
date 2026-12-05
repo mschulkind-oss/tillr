@@ -37,7 +37,7 @@ func setupConsumerRepo(t *testing.T) (root, storePath, policyPath string) {
 
 func invokeInDir(t *testing.T, dir, installRoot string, args ...string) (int, string) {
 	t.Helper()
-	cmd := exec.Command(bin, args...)
+	cmd := exec.Command(drainBin(t), args...)
 	cmd.Dir = dir
 	env := append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+scratch(t, "state"))
 	if installRoot != "" {

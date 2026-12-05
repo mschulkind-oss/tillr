@@ -54,7 +54,7 @@ func startServedViewEnv(t *testing.T, env []string) *servedView {
 	listener.Close()
 	dir := viewScratch(t)
 	v := &servedView{exe: filepath.Join(dir, "tillr-view"), store: fixture(t), base: "http://" + addr, out: filepath.Join(dir, "serve.out")}
-	raw, err := os.ReadFile(viewBin)
+	raw, err := os.ReadFile(viewBinPath(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func (v *servedView) restart(t *testing.T) (string, int) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, viewBin, "restart", "--store", v.store, "--wait")
+	cmd := exec.CommandContext(ctx, viewBinPath(t), "restart", "--store", v.store, "--wait")
 	out, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {
 		served, _ := os.ReadFile(v.out)
@@ -140,7 +140,7 @@ func TestViewRestartReplacesTheServerInPlaceAndTheHeaderReportsIt(t *testing.T) 
 	v := startServedView(t)
 	before, _ := v.digest()
 	next := v.exe + ".next"
-	raw, _ := os.ReadFile(viewBin)
+	raw, _ := os.ReadFile(viewBinPath(t))
 	if err := os.WriteFile(next, append(raw, []byte("\n# a different build\n")...), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +200,7 @@ func TestViewRestartJSONPrintsOnlyTheAnswerRecord(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, viewBin, "restart", "--store", v.store, "--wait", "--json").Output()
+	out, err := exec.CommandContext(ctx, viewBinPath(t), "restart", "--store", v.store, "--wait", "--json").Output()
 	exit, ok := err.(*exec.ExitError)
 	if !ok || exit.ExitCode() == 0 {
 		t.Fatalf("a refused restart --json exited %v", err)
@@ -253,10 +253,10 @@ func TestViewCheckRefusesAMissingFrontEnd(t *testing.T) {
 	dir := viewScratch(t)
 	planner := stubPlanner(t, dir)
 	args := []string{"serve", "--store", fixture(t), "--tillr-drain", planner, "--check"}
-	if out, err := exec.Command(viewBin, append(args, "--ui-at", "vite")...).CombinedOutput(); err != nil {
+	if out, err := exec.Command(viewBinPath(t), append(args, "--ui-at", "vite")...).CombinedOutput(); err != nil {
 		t.Fatalf("a valid configuration failed its check: %v: %s", err, out)
 	}
-	out, err := exec.Command(viewBin, append(args, "--web-dist", filepath.Join(dir, "absent"))...).CombinedOutput()
+	out, err := exec.Command(viewBinPath(t), append(args, "--web-dist", filepath.Join(dir, "absent"))...).CombinedOutput()
 	if err == nil {
 		t.Fatalf("a missing --web-dist passed its check: %s", out)
 	}
@@ -273,7 +273,7 @@ func TestViewRestartThroughALauncherReachesTheLaunchersBuild(t *testing.T) {
 	v := startServedViewEnv(t, []string{"TILLR_LAUNCHER=" + launcher})
 	before, _ := v.digest()
 	next := filepath.Join(dir, "tillr-view-next")
-	raw, _ := os.ReadFile(viewBin)
+	raw, _ := os.ReadFile(viewBinPath(t))
 	if err := os.WriteFile(next, append(raw, []byte("\n# the launcher's build\n")...), 0o755); err != nil {
 		t.Fatal(err)
 	}

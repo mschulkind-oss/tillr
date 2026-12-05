@@ -16,11 +16,17 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/testbin"
 )
 
-var bin string
+var drainBinary = testbin.New("tillr-drain", ".", ".")
 
-// binDir holds this module's binary.
+func drainBin(t testing.TB) string {
+	t.Helper()
+	return drainBinary.Path(t)
+}
+
+// binDir holds sibling test binaries.
 var binDir string
 
 // Scratch lives under os.TempDir() (per-check /tmp on tmpfs when run under tillr-gate or JudgeHeavy).
@@ -54,48 +60,40 @@ func TestMain(m *testing.M) {
 	for _, k := range []string{"TILLR_DRAIN_LANES", "TILLR_DRAIN_MAX_AGENTS", "TILLR_DRAIN_POLICY", "TILLR_DRAIN_PROFILE", "TILLR_DRAIN_PROFILES"} {
 		os.Unsetenv(k)
 	}
-	os.Exit(runTests(m))
-}
-
-// runTests returns before TestMain exits, so cleanup also runs after setup or test failure.
-func runTests(m *testing.M) int {
-	// The stand-in `pi` programs these cases write do not answer `pi --features`, so the
-	// features they stand for are stated to the adapter instead of probed.
-	os.Setenv("TILLR_PI_FEATURES", "parked-tool-calls")
-	if os.Getenv("RUN_OUTPUT_HELPER") == "1" {
+	os.Exit(func() int {
+		// The stand-in `pi` programs these cases write do not answer `pi --features`, so the
+		// features they stand for are stated to the adapter instead of probed.
+		os.Setenv("TILLR_PI_FEATURES", "parked-tool-calls")
+		if os.Getenv("RUN_OUTPUT_HELPER") == "1" {
+			return m.Run()
+		}
+		root := scratchRoot()
+		if err := os.MkdirAll(root, 0o755); err != nil {
+			return 1
+		}
+		dir, err := os.MkdirTemp(root, "tillr-drain-bin-")
+		if err != nil {
+			return 1
+		}
+		defer os.RemoveAll(dir)
+		defer drainBinary.Cleanup()
+		// All default fixture commits use this deployed identity. Keep the config
+		// private so identity observation never depends on the host's Git identity.
+		config := filepath.Join(dir, "gitconfig")
+		if err := os.WriteFile(config, []byte("[user]\n name = Fixture Landing\n email = landing@example.invalid\n"), 0600); err != nil {
+			return 1
+		}
+		os.Setenv("GIT_CONFIG_GLOBAL", config)
+		binDir = dir
 		return m.Run()
-	}
-	root := scratchRoot()
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		return 1
-	}
-	dir, err := os.MkdirTemp(root, "tillr-drain-bin-")
-	if err != nil {
-		return 1
-	}
-	defer os.RemoveAll(dir)
-	// All default fixture commits use this deployed identity. Keep the config
-	// private so identity observation never depends on the host's Git identity.
-	config := filepath.Join(dir, "gitconfig")
-	if err := os.WriteFile(config, []byte("[user]\n name = Fixture Landing\n email = landing@example.invalid\n"), 0600); err != nil {
-		return 1
-	}
-	os.Setenv("GIT_CONFIG_GLOBAL", config)
-	binDir = dir
-	bin = filepath.Join(dir, "tillr-drain")
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		os.Stderr.Write(out)
-		return 1
-	}
-	return m.Run()
+	}())
 }
 
 // invoke drives the binary with the state home scrubbed, so a face that derives a store
 // path instead of taking --store cannot reach the owner's board.
 func invoke(t *testing.T, args ...string) (int, []byte) {
 	t.Helper()
-	cmd := exec.Command(bin, args...)
+	cmd := exec.Command(drainBin(t), args...)
 	cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+scratch(t, "state"))
 	out, err := cmd.CombinedOutput()
 	if exit, ok := err.(*exec.ExitError); ok {

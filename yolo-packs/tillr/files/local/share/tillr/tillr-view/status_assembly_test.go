@@ -293,7 +293,7 @@ func fieldIsNull(t *testing.T, out []byte, field string) bool {
 // that names what it refused says so on stderr, so a test of the refusal needs it.
 func runViewStderr(t *testing.T, args ...string) (int, []byte, string) {
 	t.Helper()
-	cmd := exec.Command(viewBin, args...)
+	cmd := exec.Command(viewBinPath(t), args...)
 	cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+t.TempDir())
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

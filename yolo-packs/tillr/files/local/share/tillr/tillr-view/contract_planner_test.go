@@ -131,10 +131,6 @@ var (
 	unstampedViewOnce sync.Once
 	unstampedViewBin  string
 	unstampedViewErr  error
-
-	stampedViewOnce sync.Once
-	stampedViewBin  string
-	stampedViewErr  error
 )
 
 func viewBuildDir() (string, error) {
@@ -174,26 +170,7 @@ func unstampedView(t *testing.T) string {
 func stampedView(t *testing.T) string {
 	t.Helper()
 	// The default build stamps VCS info inside a checkout, as -buildvcs=true does.
-	if bin := os.Getenv("TILLR_VIEW_TEST_SHARED_BIN"); bin != "" {
-		return bin
-	}
-	stampedViewOnce.Do(func() {
-		dir, err := viewBuildDir()
-		if err != nil {
-			stampedViewErr = err
-			return
-		}
-		bin := filepath.Join(dir, "tillr-view")
-		if out, err := exec.Command("go", "build", "-buildvcs=true", "-o", bin, ".").CombinedOutput(); err != nil {
-			stampedViewErr = fmt.Errorf("%v: %s", err, out)
-			return
-		}
-		stampedViewBin = bin
-	})
-	if stampedViewErr != nil {
-		t.Fatalf("building stamped tillr-view: %v", stampedViewErr)
-	}
-	return stampedViewBin
+	return builtViewBinary(t)
 }
 
 // copyExecutable copies an executable.

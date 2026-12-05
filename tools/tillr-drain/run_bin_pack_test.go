@@ -18,10 +18,10 @@ func TestDrainCurrentPackBinaryPropagatesTillrRunBin(t *testing.T) {
 
 	cacheDir := scratch(t, "cache")
 	const hash16 = "0123456789abcdef"
-	drainBin := filepath.Join(cacheDir, "current-tillr-drain-"+hash16)
+	copiedDrainBin := filepath.Join(cacheDir, "current-tillr-drain-"+hash16)
 	runBin := filepath.Join(cacheDir, "current-tillr-run-"+hash16)
 
-	copyExecBinary(t, bin, drainBin)
+	copyExecBinary(t, drainBin(t), copiedDrainBin)
 	copyExecBinary(t, srcRunBin, runBin)
 
 	scripts := scratch(t, "scripts")
@@ -38,7 +38,7 @@ printf 'RESULT: done\n'
 	landStub := writeFaceLandStub(t, scripts, root, storePath)
 	policyPath := writeFaceAdapterPolicy(t, adapter)
 
-	cmd := exec.Command(drainBin,
+	cmd := exec.Command(copiedDrainBin,
 		"loop",
 		"--root", root,
 		"--store", storePath,
@@ -58,7 +58,7 @@ printf 'RESULT: done\n'
 	)
 	outBytes, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("%s loop failed: %v\n%s", drainBin, err, outBytes)
+		t.Fatalf("%s loop failed: %v\n%s", copiedDrainBin, err, outBytes)
 	}
 
 	raw, err := os.ReadFile(observed)

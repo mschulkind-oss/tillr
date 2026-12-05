@@ -11,7 +11,7 @@ import (
 func TestBoundaryHelp(t *testing.T) {
 	for _, flag := range []string{"--help", "-h"} {
 		t.Run(flag, func(t *testing.T) {
-			cmd := exec.Command(bin, "boundary", flag)
+			cmd := exec.Command(drainBin(t), "boundary", flag)
 			cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+scratch(t, "state"))
 			var stdout, stderr bytes.Buffer
 			cmd.Stdout, cmd.Stderr = &stdout, &stderr

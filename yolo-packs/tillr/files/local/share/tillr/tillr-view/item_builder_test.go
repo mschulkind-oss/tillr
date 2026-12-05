@@ -2,7 +2,6 @@ package main
 
 import (
 	"database/sql"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,12 +10,11 @@ import (
 
 	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/notify"
+	"github.com/mschulkind-oss/tillr/testbin"
 )
 
 var (
-	sharedViewOnce sync.Once
-	sharedViewBin  string
-	sharedViewErr  error
+	sharedViewBinary = testbin.New("tillr-view", ".", ".")
 
 	sharedItemOnce sync.Once
 	sharedItemBin  string
@@ -25,26 +23,7 @@ var (
 
 func builtViewBinary(t *testing.T) string {
 	t.Helper()
-	if bin := os.Getenv("TILLR_VIEW_TEST_SHARED_BIN"); bin != "" {
-		return bin
-	}
-	sharedViewOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "tillr-view-bin-")
-		if err != nil {
-			sharedViewErr = err
-			return
-		}
-		bin := filepath.Join(dir, "tillr-view")
-		if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-			sharedViewErr = fmt.Errorf("%v\n%s", err, out)
-			return
-		}
-		sharedViewBin = bin
-	})
-	if sharedViewErr != nil {
-		t.Fatalf("building tillr-view: %v", sharedViewErr)
-	}
-	return sharedViewBin
+	return sharedViewBinary.Path(t)
 }
 
 func builtItemBinary(t *testing.T) string {

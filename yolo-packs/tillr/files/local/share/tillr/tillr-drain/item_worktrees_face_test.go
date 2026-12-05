@@ -468,7 +468,7 @@ printf 'RESULT: done\n'
 	landStub := writeFaceLandStub(t, scripts, root, storePath)
 	policyPath := writeFaceAdapterPolicy(t, adapter)
 
-	cmd := exec.Command(bin, "loop",
+	cmd := exec.Command(drainBin(t), "loop",
 		"--root", root,
 		"--store", storePath,
 		"--lane-root", laneRoot,

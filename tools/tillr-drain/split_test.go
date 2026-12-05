@@ -44,7 +44,7 @@ func TestSplitFaceFilesDesignStatementFromStdin(t *testing.T) {
 	if code, out := invoke(t, "split", "--help"); code != 0 || !strings.Contains(string(out), "JSON statement from stdin") {
 		t.Fatalf("help exited %d: %s", code, out)
 	}
-	cmd := exec.Command(bin, "split", "--root", root, "--store", path, "--item", parent)
+	cmd := exec.Command(drainBin(t), "split", "--root", root, "--store", path, "--item", parent)
 	cmd.Stdin = strings.NewReader(`{"parts":[{"label":"build","title":"Build","share":"Build it","required":true},{"label":"test","title":"Test","share":"Test it","follows":["build"],"required":true}],"coverage":{}}`)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -81,7 +81,7 @@ func TestSplitFacesByMechanic(t *testing.T) {
 	}
 	s.Close()
 	run := func(stdin string, args ...string) (int, string) {
-		cmd := exec.Command(bin, args...)
+		cmd := exec.Command(drainBin(t), args...)
 		cmd.Stdin = strings.NewReader(stdin)
 		out, err := cmd.CombinedOutput()
 		if ee, ok := err.(*exec.ExitError); ok {
@@ -129,7 +129,7 @@ func TestSplitByMechanicFilesRealFixerIntoParts(t *testing.T) {
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error { _, err := item.Apply(ctx, tx, env); return err }); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(bin, "split", "--root", root, "--store", path, "--item", fixer, "--by", "mechanic", "--mechanic-run-id", "run-m1")
+	cmd := exec.Command(drainBin(t), "split", "--root", root, "--store", path, "--item", fixer, "--by", "mechanic", "--mechanic-run-id", "run-m1")
 	cmd.Stdin = strings.NewReader(`{"parts":[` +
 		`{"label":"a","title":"fix a","share":"the a cause","required":true,"failing":["go-test-a"],"leaves":{"b":"go-test-b"}},` +
 		`{"label":"b","title":"fix b","share":"the b cause","required":true,"failing":["go-test-b"],"leaves":{"a":"go-test-a"}}],` +
@@ -196,7 +196,7 @@ func TestSplitCallByMechanicBriefCarriesCauseMap(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(bin, "split-call", "--root", root, "--store", path, "--item", parent, "--by", "mechanic", "--mechanic-run-id", "run-m2")
+	cmd := exec.Command(drainBin(t), "split-call", "--root", root, "--store", path, "--item", parent, "--by", "mechanic", "--mechanic-run-id", "run-m2")
 	cmd.Stdin = strings.NewReader(`{"causes":{"flaky timeout":"stability","wrong parser":"parser"}}`)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

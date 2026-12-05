@@ -73,7 +73,7 @@ func TestLoopSupportFileAndRevisionVerification(t *testing.T) {
 				if code != record.ExitUsage {
 					t.Fatalf("code = %d, want %d; out:\n%s", code, record.ExitUsage, out)
 				}
-				for _, want := range []string{wantRev, otherRev, installRoot, "tillr-drain"} {
+				for _, want := range []string{wantRev, otherRev, installRoot, drainBin(t)} {
 					if !strings.Contains(out, want) {
 						t.Fatalf("output missing %q:\n%s", want, out)
 					}
