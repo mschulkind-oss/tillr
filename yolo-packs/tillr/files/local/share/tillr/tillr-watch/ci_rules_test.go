@@ -112,6 +112,38 @@ func (f *ciRuleFixture) open(ruleID string) []string {
 	return subjects
 }
 
+// episodeSummary reads the episode count and latest (episode_num, state, settlement_state, occurrence_count) for ruleID.
+func (f *ciRuleFixture) episodeSummary(ruleID string) (count int, latestNum int64, state, settlement string, occ int64) {
+	f.t.Helper()
+	ctx := context.Background()
+	if err := f.s.ReadTx(ctx, func(rd *store.Reader) error {
+		if err := rd.QueryRow(`SELECT COUNT(*) FROM alert_episodes WHERE rule_id = ?`, ruleID).Scan(&count); err != nil {
+			return err
+		}
+		if count == 0 {
+			return nil
+		}
+		return rd.QueryRow(
+			`SELECT episode_num, state, COALESCE(NULLIF(settlement_state, ''), 'uninvestigated'), COALESCE(occurrence_count, 1)
+			 FROM alert_episodes WHERE rule_id = ? ORDER BY episode_num DESC LIMIT 1`,
+			ruleID,
+		).Scan(&latestNum, &state, &settlement, &occ)
+	}); err != nil {
+		f.t.Fatal(err)
+	}
+	return count, latestNum, state, settlement, occ
+}
+
+func (f *ciRuleFixture) settleAll(ruleID string) {
+	f.t.Helper()
+	if err := f.s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE alert_episodes SET settlement_state = 'settled' WHERE rule_id = ?`, ruleID)
+		return err
+	}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 func TestCIRunFailedRuleShape(t *testing.T) {
 	rules, err := watch.LoadRules("rules")
 	if err != nil {
@@ -145,21 +177,62 @@ func TestCIRunFailedOpensOneEpisodePerSignature(t *testing.T) {
 
 func TestCIRunFailedStreakDoesNotReopen(t *testing.T) {
 	f := newCIRuleFixture(t)
-	f.run("trunk", "ci", "failure", "TestA", nil)
-	before := f.open("ci-run-failed")
-	if len(before) != 1 {
-		t.Fatalf("want one episode, got %v", before)
+
+	// No open episode: repeat_of_unfixed, superseded_by_green, and cancelled runs must not open one.
+	for range 5 {
+		f.run("trunk", "ci", "failure", "TestA", map[string]any{"repeat_of_unfixed": true})
 	}
+	f.run("trunk", "ci", "failure", "TestOld", map[string]any{"superseded_by_green": true})
+	f.run("trunk", "ci", "cancelled", "", nil)
+	if got := f.open("ci-run-failed"); len(got) != 0 {
+		t.Fatalf("no-open-episode streak/superseded/cancelled must not open alerts, got %v", got)
+	}
+	if count, _, _, _, _ := f.episodeSummary("ci-run-failed"); count != 0 {
+		t.Fatalf("no-open-episode streak/superseded/cancelled must not create alert_episodes rows, got %d", count)
+	}
+
+	// Open an episode for (trunk, ci, TestA), then clear it via a superseding success.
+	f.run("trunk", "ci", "failure", "TestA", nil)
+	if got := f.open("ci-run-failed"); len(got) != 1 {
+		t.Fatalf("want one open episode, got %v", got)
+	}
+	f.run("trunk", "ci", "success", "", map[string]any{"supersedes_failure": true})
+	if got := f.open("ci-run-failed"); len(got) != 0 {
+		t.Fatalf("expected episode to clear on superseding success, got %v", got)
+	}
+	count, epNum, state, _, _ := f.episodeSummary("ci-run-failed")
+	if count != 1 || epNum != 1 || state != "resolved" {
+		t.Fatalf("want 1 resolved episode (episode_num=1), got count=%d epNum=%d state=%q", count, epNum, state)
+	}
+
 	// Twenty later commits fail the same way; the drain marks them repeat_of_unfixed.
+	// Neither those, nor superseded_by_green, nor cancelled runs may reopen the cleared episode.
 	for range 20 {
 		f.run("trunk", "ci", "failure", "TestA", map[string]any{"repeat_of_unfixed": true})
 	}
-	// An older commit finishing red after a newer green is superseded.
 	f.run("trunk", "ci", "failure", "TestOld", map[string]any{"superseded_by_green": true})
-	// A cancelled tip run is not a failure.
 	f.run("trunk", "ci", "cancelled", "", nil)
-	if after := f.open("ci-run-failed"); !slices.Equal(before, after) {
-		t.Fatalf("streak, superseded and cancelled runs must not add episodes: before=%v after=%v", before, after)
+	if got := f.open("ci-run-failed"); len(got) != 0 {
+		t.Fatalf("streak, superseded and cancelled runs must not reopen cleared episode, got %v", got)
+	}
+	count, epNum, state, _, _ = f.episodeSummary("ci-run-failed")
+	if count != 1 || epNum != 1 || state != "resolved" {
+		t.Fatalf("cleared episode must remain resolved at episode_num=1, got count=%d epNum=%d state=%q", count, epNum, state)
+	}
+
+	// Settle the resolved episode and verify follow-up streak/superseded/cancelled events do not open episode_num=2.
+	f.settleAll("ci-run-failed")
+	for range 5 {
+		f.run("trunk", "ci", "failure", "TestA", map[string]any{"repeat_of_unfixed": true})
+	}
+	f.run("trunk", "ci", "failure", "TestOld", map[string]any{"superseded_by_green": true})
+	f.run("trunk", "ci", "cancelled", "", nil)
+	if got := f.open("ci-run-failed"); len(got) != 0 {
+		t.Fatalf("streak, superseded and cancelled runs must not reopen settled episode, got %v", got)
+	}
+	count, epNum, state, settlement, _ := f.episodeSummary("ci-run-failed")
+	if count != 1 || epNum != 1 || state != "resolved" || settlement != "settled" {
+		t.Fatalf("settled episode must remain settled at episode_num=1, got count=%d epNum=%d state=%q settlement=%q", count, epNum, state, settlement)
 	}
 }
 
@@ -169,11 +242,47 @@ func TestCIRunFailedRecurredAfterItemMatches(t *testing.T) {
 	if got := f.open("ci-run-failed"); len(got) != 1 {
 		t.Fatalf("want one episode, got %v", got)
 	}
+
+	// Clear the initial episode and confirm it is resolved (no longer open).
+	f.run("trunk", "ci", "success", "", map[string]any{"supersedes_failure": true})
+	if got := f.open("ci-run-failed"); len(got) != 0 {
+		t.Fatalf("expected episode to clear before testing recurrence, got %v", got)
+	}
+	count, epNum, state, _, occ := f.episodeSummary("ci-run-failed")
+	if count != 1 || epNum != 1 || state != "resolved" {
+		t.Fatalf("want 1 resolved episode before recurrence, got count=%d epNum=%d state=%q", count, epNum, state)
+	}
+
 	// A commit containing the landed fix still fails: repeat_of_unfixed is false and
-	// recurred_after_item is set, so the rule matches and the episode stays open.
-	f.run("trunk", "ci", "failure", "TestA", map[string]any{"recurred_after_item": "item-fix"})
+	// recurred_after_item is set, so the rule matches and reopens the cleared episode.
+	f.run("trunk", "ci", "failure", "TestA", map[string]any{"repeat_of_unfixed": false, "recurred_after_item": "item-fix"})
 	if got := f.open("ci-run-failed"); len(got) != 1 {
-		t.Fatalf("recurrence must keep the episode open, got %v", got)
+		t.Fatalf("recurrence must reopen the cleared episode, got %v", got)
+	}
+	count, epNum, state, _, occ = f.episodeSummary("ci-run-failed")
+	if count != 1 || epNum != 1 || state != "open" || occ != 2 {
+		t.Fatalf("want reopened episode_num=1 state=open occ=2, got count=%d epNum=%d state=%q occ=%d", count, epNum, state, occ)
+	}
+
+	// Clear and settle the episode, confirming it is resolved and settled (not open/uninvestigated).
+	f.run("trunk", "ci", "success", "", map[string]any{"supersedes_failure": true})
+	if got := f.open("ci-run-failed"); len(got) != 0 {
+		t.Fatalf("expected episode to clear before settling, got %v", got)
+	}
+	f.settleAll("ci-run-failed")
+	count, epNum, state, settlement, _ := f.episodeSummary("ci-run-failed")
+	if count != 1 || epNum != 1 || state != "resolved" || settlement != "settled" {
+		t.Fatalf("want resolved+settled episode before recurrence, got count=%d epNum=%d state=%q settlement=%q", count, epNum, state, settlement)
+	}
+
+	// A recurrence after settlement opens a new episode with incremented episode_num.
+	f.run("trunk", "ci", "failure", "TestA", map[string]any{"repeat_of_unfixed": false, "recurred_after_item": "item-fix-2"})
+	if got := f.open("ci-run-failed"); len(got) != 1 {
+		t.Fatalf("recurrence must open a new episode after settlement, got %v", got)
+	}
+	count, epNum, state, _, occ = f.episodeSummary("ci-run-failed")
+	if count != 2 || epNum != 2 || state != "open" || occ != 1 {
+		t.Fatalf("want new episode_num=2 state=open occ=1, got count=%d epNum=%d state=%q occ=%d", count, epNum, state, occ)
 	}
 }
 
