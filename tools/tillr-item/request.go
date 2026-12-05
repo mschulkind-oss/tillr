@@ -47,6 +47,12 @@ func requestFace(args []string) (record.Envelope, int) {
 		blockedBy = append(blockedBy, id)
 		return nil
 	})
+	var waitConditions []string
+	fs.Func("wait-condition", "an outside condition name this request waits on from filing; repeat for each", func(c string) error {
+		waitConditions = append(waitConditions, c)
+		return nil
+	})
+	conditionWhy := fs.String("condition-why", "", "why the request waits on its --wait-condition names")
 	fs.Func("alert", "an alert id to link to this request; repeat for each", func(id string) error {
 		alerts = append(alerts, id)
 		return nil
@@ -135,7 +141,7 @@ func requestFace(args []string) (record.Envelope, int) {
 	if err != nil {
 		return rejectionOrFailure(err, at)
 	}
-	filing := item.RequestFiling{Words: words, Title: *title, Seat: *seat, SeatExplicit: *seat != "", Paths: paths, DenyList: denyList, Checklists: loadedChecklists, Criteria: criteria, BlockedBy: blockedBy, Alerts: alerts, FiledBy: *filedBy, DedupKey: *dedupKey, MechanicRunID: runIDOrEnv(*mechanicRunID), Ordinary: *ordinary, Exclusive: *exclusive, TrunkRepair: *trunkRepair, DueAt: dueAt, RecurIntervalMs: recurMs, Destination: dest, At: at, By: actor, Via: *via}
+	filing := item.RequestFiling{Words: words, Title: *title, Seat: *seat, SeatExplicit: *seat != "", Paths: paths, DenyList: denyList, Checklists: loadedChecklists, Criteria: criteria, BlockedBy: blockedBy, Alerts: alerts, WaitConditions: waitConditions, ConditionReason: *conditionWhy, FiledBy: *filedBy, DedupKey: *dedupKey, MechanicRunID: runIDOrEnv(*mechanicRunID), Ordinary: *ordinary, Exclusive: *exclusive, TrunkRepair: *trunkRepair, DueAt: dueAt, RecurIntervalMs: recurMs, Destination: dest, At: at, By: actor, Via: *via}
 	if filing.Seat == "" {
 		filing.Seat = "build"
 	}

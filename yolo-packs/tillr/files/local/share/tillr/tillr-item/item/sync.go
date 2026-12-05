@@ -476,6 +476,9 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 	if err := writeCompanionWaits(tx, plan.designMirror.companion.waits); err != nil {
 		return SyncReport{}, err
 	}
+	if err := SyncPlanConditions(ctx, tx, plan.designMirror.companion.conditions, in.At); err != nil {
+		return SyncReport{}, err
+	}
 	for _, tr := range plan.designMirror.resolves {
 		if _, err := SetStateWithReceipt(ctx, tx, tr.id, tr.toState, in.At, tr.receipt); err != nil {
 			return SyncReport{}, err

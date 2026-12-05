@@ -30,7 +30,9 @@ type companionResult struct {
 	skippedSketch int
 	// waits maps every task's item id to its plan-declared waits; a task that waits on
 	// nothing is present with no refs, which releases it from the whole-document hold.
-	waits         map[string][]QuestionRef
+	waits map[string][]QuestionRef
+	// conditions maps every task's item id to the outside conditions its plan declares.
+	conditions    map[string][]ConditionRef
 	tasksByParent map[string][]string
 }
 
@@ -38,7 +40,7 @@ type companionResult struct {
 // and plans the items its tasks declare. A plan with a finding writes nothing.
 // declared names the ids document blocks already declare.
 func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index vantage.VantageIndex, held map[string]storedState, d definition.Definition, finished func(string) bool, declared map[string]bool) (companionResult, error) {
-	out := companionResult{waits: map[string][]QuestionRef{}, tasksByParent: map[string][]string{}}
+	out := companionResult{waits: map[string][]QuestionRef{}, conditions: map[string][]ConditionRef{}, tasksByParent: map[string][]string{}}
 	partialNoRoadmap := in.Partial && len(in.Roadmaps) == 0
 	candidates := companionCandidates(rd, held, finished)
 	if partialNoRoadmap {
@@ -191,6 +193,7 @@ func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index v
 			continue
 		}
 		out.waits[id] = t.waits
+		out.conditions[id] = t.conditions
 		if !exists {
 			lc, _ := d.LifecycleFor(desired.Kind)
 			desired.State = lc.Ready

@@ -75,6 +75,10 @@ func run(args []string) int {
 		env, code = scheduleFace(rest)
 	case "wait-question":
 		env, code = waitQuestionFace(rest)
+	case "wait-condition":
+		env, code = waitConditionFace(rest)
+	case "answer-condition":
+		env, code = answerConditionFace(rest)
 	case "sync":
 		return syncFace(rest)
 	case "reconcile":
@@ -1618,7 +1622,7 @@ func parseBatchEditInputs(raw []byte, defaultBy, defaultReason string, defaultAt
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "apply, rank, dep, schedule, wait-question, sync, reconcile, comments, comment, list, show, state, place, idea, doc-triage, request, edit, close, reopen, supersede, class, decision, mail, verdict, judge, amend-call, release-deferred, outside-work, export, import or compete-select"
+const faceList = "apply, rank, dep, schedule, wait-question, wait-condition, answer-condition, sync, reconcile, comments, comment, list, show, state, place, idea, doc-triage, request, edit, close, reopen, supersede, class, decision, mail, verdict, judge, amend-call, release-deferred, outside-work, export, import or compete-select"
 
 func competeSelectFace(args []string) int {
 	fs := newFlagSet("compete-select")
@@ -1725,5 +1729,76 @@ func waitQuestionFace(args []string) (record.Envelope, int) {
 	}
 	return writeStore(*path, at, func(ctx context.Context, tx *store.Tx) (record.Envelope, error) {
 		return item.WriteQuestionWait(ctx, tx, *id, c, at)
+	})
+}
+
+// waitConditionFace holds one or more open items on a named outside condition, or drops
+// that hold, in one write.
+func waitConditionFace(args []string) (record.Envelope, int) {
+	fs := newFlagSet("wait-condition")
+	path := fs.String("store", "", "the store to write")
+	var ids []string
+	fs.Func("id", "an item to hold on the condition; repeat for each", func(id string) error {
+		ids = append(ids, id)
+		return nil
+	})
+	condition := fs.String("condition", "", "the outside condition's short name, such as \"models present\"")
+	why := fs.String("why", "", "what the item needs from the condition (required to drop)")
+	by := fs.String("by", "owner", "actor making the change")
+	drop := fs.Bool("drop", false, "stop waiting on the condition instead of starting")
+	now := fs.String("now", "", "the injected clock, RFC 3339 (default: wall clock)")
+	if err := parseFlags(fs, args); err != nil {
+		return record.Envelope{}, fail(err)
+	}
+	for _, a := range fs.Args() {
+		ids = append(ids, a)
+	}
+	if *path == "" || len(ids) == 0 || strings.TrimSpace(*condition) == "" {
+		return record.Envelope{}, fail(item.Usagef("wait-condition needs --store <path>, at least one --id <item>, and --condition <name>"))
+	}
+	if *drop && strings.TrimSpace(*why) == "" {
+		return record.Envelope{}, fail(item.Usagef("wait-condition --drop needs --why"))
+	}
+	at := time.Now().UTC()
+	if *now != "" {
+		parsed, err := time.Parse(time.RFC3339, *now)
+		if err != nil {
+			return record.Envelope{}, fail(item.Usagef("--now %q is not an RFC 3339 timestamp: %v", *now, err))
+		}
+		at = parsed.UTC()
+	}
+	return writeStore(*path, at, func(ctx context.Context, tx *store.Tx) (record.Envelope, error) {
+		if *drop {
+			return item.DropConditionWaits(ctx, tx, ids, item.DropConditionWaitRequest{Condition: *condition, By: *by, Reason: *why, At: at})
+		}
+		return item.WaitConditions(ctx, tx, ids, item.WaitConditionRequest{Condition: *condition, Reason: *why, Source: item.ConditionSourceHand, By: *by, At: at})
+	})
+}
+
+// answerConditionFace records the one clearing fact that releases every item waiting on
+// a named outside condition.
+func answerConditionFace(args []string) (record.Envelope, int) {
+	fs := newFlagSet("answer-condition")
+	path := fs.String("store", "", "the store to write")
+	condition := fs.String("condition", "", "the outside condition's short name")
+	by := fs.String("by", "", "who is answering (required)")
+	why := fs.String("why", "", "the clearing fact: what changed in the world (required)")
+	now := fs.String("now", "", "the injected clock, RFC 3339 (default: wall clock)")
+	if err := parseFlags(fs, args); err != nil {
+		return record.Envelope{}, fail(err)
+	}
+	if *path == "" || strings.TrimSpace(*condition) == "" || fs.NArg() != 0 {
+		return record.Envelope{}, fail(item.Usagef("answer-condition needs --store <path>, --condition <name>, --by <who> and --why <fact>"))
+	}
+	at := time.Now().UTC()
+	if *now != "" {
+		parsed, err := time.Parse(time.RFC3339, *now)
+		if err != nil {
+			return record.Envelope{}, fail(item.Usagef("--now %q is not an RFC 3339 timestamp: %v", *now, err))
+		}
+		at = parsed.UTC()
+	}
+	return writeStore(*path, at, func(ctx context.Context, tx *store.Tx) (record.Envelope, error) {
+		return item.AnswerCondition(ctx, tx, item.AnswerConditionRequest{Condition: *condition, By: *by, Why: *why, At: at})
 	})
 }

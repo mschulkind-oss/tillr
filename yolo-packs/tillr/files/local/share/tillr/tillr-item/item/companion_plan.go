@@ -62,6 +62,8 @@ type companionTask struct {
 	endIdx   int
 	local    string
 	waits    []QuestionRef
+	// conditions are the outside conditions the task declares with `Conditions:`.
+	conditions []ConditionRef
 }
 
 // cancelledTask is a task the owner's ruling cancels: its plan entry carries a
@@ -527,8 +529,16 @@ func parseCompanionPlan(plan SyncDocument, parent string, byPath map[string]Sync
 			}
 			waits = refs
 		}
+		var conditions []ConditionRef
+		if v, ok := metas["Conditions"]; ok {
+			refs, err := parseConditions(v.inline, v.nested)
+			if err != "" {
+				fail("%s", err)
+			}
+			conditions = refs
+		}
 		tasks = append(tasks, pending{
-			task:  companionTask{payload: payload, heading: title, line: i + 1, startIdx: i, endIdx: bodyEnd, local: id, waits: waits},
+			task:  companionTask{payload: payload, heading: title, line: i + 1, startIdx: i, endIdx: bodyEnd, local: id, waits: waits, conditions: conditions},
 			after: after,
 		})
 		i = bodyEnd - 1
@@ -672,6 +682,44 @@ func parseWaits(inline string, nested []string, byPath map[string]SyncDocument, 
 		}
 		seen[q.Key] = true
 		refs = append(refs, q)
+	}
+	return refs, ""
+}
+
+// parseConditions reads one `- **Conditions:**` bullet: outside condition names separated
+// by commas or semicolons, each optionally followed by ` — <reason>`. `none` declares none.
+func parseConditions(inline string, nested []string) ([]ConditionRef, string) {
+	text := strings.TrimSpace(strings.ReplaceAll(inline, "`", ""))
+	for _, n := range nested {
+		text += "; " + strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(strings.ReplaceAll(n, "`", "")), "- "))
+	}
+	text = strings.Trim(strings.TrimSpace(text), ";")
+	if text == "" || strings.TrimSpace(text) == "none" {
+		return nil, ""
+	}
+	var refs []ConditionRef
+	seen := map[string]bool{}
+	for _, entry := range strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == ';' }) {
+		name, reason := entry, ""
+		for _, sep := range []string{" — ", " – ", " -- "} {
+			if n, r, ok := strings.Cut(entry, sep); ok {
+				name, reason = n, strings.TrimSpace(r)
+				break
+			}
+		}
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		key, label, err := NormalizeConditionKey(name)
+		if err != nil {
+			return nil, fmt.Sprintf("Conditions %q: %v", name, err)
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		refs = append(refs, ConditionRef{Key: key, Label: label, Reason: reason})
 	}
 	return refs, ""
 }
@@ -1092,7 +1140,7 @@ func extractTaskPathMentions(lines []string, fenced []bool, startIdx, endIdx int
 			if mm := metaBullet.FindStringSubmatch(line); mm != nil {
 				activeBullet = strings.TrimSpace(mm[1])
 				switch strings.ToLower(activeBullet) {
-				case "verify", "waits on questions", "cancelled by ruling":
+				case "verify", "waits on questions", "conditions", "cancelled by ruling":
 					continue
 				case "creates":
 					mentions = append(mentions, extractBulletPaths(mm[2], lineNum, true, trunk)...)
@@ -1105,7 +1153,7 @@ func extractTaskPathMentions(lines []string, fenced []bool, startIdx, endIdx int
 				// blank line keeps bullet context only if followed by indented line; handled below
 			} else if line[0] == ' ' || line[0] == '\t' {
 				switch strings.ToLower(activeBullet) {
-				case "verify", "waits on questions", "cancelled by ruling":
+				case "verify", "waits on questions", "conditions", "cancelled by ruling":
 					continue
 				case "creates":
 					mentions = append(mentions, extractBulletPaths(line, lineNum, true, trunk)...)

@@ -66,8 +66,12 @@ type RequestFiling struct {
 	Criteria     []string
 	BlockedBy    []string
 	Alerts       []string
-	FiledBy      string
-	DedupKey     string
+	// WaitConditions are outside condition names the item waits on from its first
+	// moment (source 'request'); ConditionReason is the shared reason text.
+	WaitConditions  []string
+	ConditionReason string
+	FiledBy         string
+	DedupKey        string
 	// MechanicRunID names the mechanic run a --filed-by mechanic filing counts against.
 	MechanicRunID   string
 	InitialState    string
@@ -127,6 +131,9 @@ func requestInputHash(f RequestFiling) string {
 			digests = append(digests, checklistDigest{Name: cl.Checklist, SHA256: cl.SHA256})
 		}
 		fields = append(fields, "checklists", digests)
+	}
+	if len(f.WaitConditions) > 0 {
+		fields = append(fields, "wait_conditions", f.WaitConditions, f.ConditionReason)
 	}
 	if f.SeatExplicit {
 		fields = append(fields, "seat_explicit")
@@ -231,6 +238,21 @@ func normalizeRequest(f *RequestFiling) error {
 	}
 	slices.Sort(deps)
 	f.BlockedBy = deps
+	seenConds := map[string]bool{}
+	var conds []string
+	for _, raw := range f.WaitConditions {
+		key, _, err := NormalizeConditionKey(raw)
+		if err != nil {
+			return err
+		}
+		if !seenConds[key] {
+			seenConds[key] = true
+			conds = append(conds, key)
+		}
+	}
+	slices.Sort(conds)
+	f.WaitConditions = conds
+	f.ConditionReason = strings.TrimSpace(f.ConditionReason)
 	seenAlerts := map[string]bool{}
 	alerts := []string{}
 	for _, alertID := range f.Alerts {
@@ -558,6 +580,11 @@ func insertRequest(ctx context.Context, tx *store.Tx, f RequestFiling, id, hash,
 	if err != nil {
 		return record.Envelope{}, err
 	}
+	for _, name := range f.WaitConditions {
+		if _, err := WaitCondition(ctx, tx, WaitConditionRequest{ItemID: id, Condition: name, Reason: f.ConditionReason, Source: ConditionSourceRequest, By: f.By, At: f.At}); err != nil {
+			return record.Envelope{}, err
+		}
+	}
 	if f.InitialState != "" && f.InitialState != "in-queue" {
 		if _, err := SetState(ctx, tx, id, f.InitialState, f.At); err != nil {
 			return record.Envelope{}, err
@@ -584,6 +611,9 @@ func insertRequest(ctx context.Context, tx *store.Tx, f RequestFiling, id, hash,
 	}
 	if len(f.Alerts) > 0 {
 		answer["linked_alerts"] = f.Alerts
+	}
+	if len(f.WaitConditions) > 0 {
+		answer["wait_conditions"] = f.WaitConditions
 	}
 	if f.DueAt != nil {
 		answer["due_at"] = *f.DueAt

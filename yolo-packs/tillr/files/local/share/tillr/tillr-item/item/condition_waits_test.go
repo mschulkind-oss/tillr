@@ -248,6 +248,62 @@ func TestRepointingABlockedItemReturnsItToQueueWithItsHeldRun(t *testing.T) {
 	}
 }
 
+func TestRequestFilingWaitsOnConditionsFromTheFirstMoment(t *testing.T) {
+	root := requestRoot(t)
+	s := syncStore(t)
+	f := item.RequestFiling{Words: []byte("needs models"), Title: "needs models", By: "owner", WaitConditions: []string{"Models Present", "models  present", "gpu ready"}, ConditionReason: "weights on disk"}
+	if _, err := fileRequest(t, s, root, f); err != nil {
+		t.Fatal(err)
+	}
+	id := requestID("needs models")
+	if n := count(t, s, `SELECT count(*) FROM item_condition_waits WHERE item_id=? AND source='request' AND held_run_id=''`, id); n != 2 {
+		t.Fatalf("request waits = %d", n)
+	}
+	if got := column(t, s, `SELECT state FROM items WHERE item_id=?`, id); got != "in-queue" {
+		t.Fatalf("state = %q", got)
+	}
+	bad := f
+	bad.Words, bad.WaitConditions = []byte("bad"), []string{"item:x"}
+	if _, err := fileRequest(t, s, root, bad); err == nil {
+		t.Fatal("a reserved condition name was accepted at filing")
+	}
+	// Refiling the same words with a different condition set is a different request.
+	diff := f
+	diff.WaitConditions = []string{"gpu ready"}
+	if _, err := fileRequest(t, s, root, diff); err == nil {
+		t.Fatal("same words with different conditions were accepted")
+	}
+}
+
+func TestCompanionPlanConditionsSyncOnlyPlanRows(t *testing.T) {
+	s := syncStore(t)
+	idx := companionIndex(map[string]string{"docs/design/foo.md": "DESIGN", "docs/design/foo-plan.md": "DECIDED"})
+	withCond := strings.Replace(companionTasks, "- **After:** none\n", "- **After:** none\n- **Conditions:** `Models Present`, gpu ready — needs the driver\n", 1)
+	docs := []item.SyncDocument{
+		doc("docs/roadmap.md", companionRoadmap),
+		doc("docs/design/foo.md", companionDesign),
+		doc("docs/design/foo-plan.md", companionPlanDoc("DECIDED", withCond)),
+	}
+	syncWithIndex(t, s, idx, syncAt, docs...)
+	if n := count(t, s, `SELECT count(*) FROM item_condition_waits WHERE item_id='item-foo-t1' AND source='plan'`); n != 2 {
+		t.Fatalf("plan condition waits = %d", n)
+	}
+	if got := column(t, s, `SELECT reason FROM item_condition_waits WHERE item_id='item-foo-t1' AND condition_key='gpu ready'`); got != "needs the driver" {
+		t.Fatalf("reason = %q", got)
+	}
+	// A hand wait on the same item is not the plan's to remove.
+	waitOn(t, s, "item-foo-t1", "disk mounted", "hand")
+	syncWithIndex(t, s, idx, syncAt.Add(time.Minute), docs...)
+	if n := count(t, s, `SELECT count(*) FROM events WHERE kind='item.condition-wait.added'`); n != 3 {
+		t.Fatalf("an unchanged plan re-wrote waits: %d added events", n)
+	}
+	docs[2] = doc("docs/design/foo-plan.md", companionPlanDoc("DECIDED", strings.Replace(withCond, "Models Present`, gpu ready — needs the driver", "Models Present`", 1)))
+	syncWithIndex(t, s, idx, syncAt.Add(2*time.Minute), docs...)
+	if got := column(t, s, `SELECT group_concat(condition_key||':'||source) FROM (SELECT * FROM item_condition_waits WHERE item_id='item-foo-t1' ORDER BY condition_key)`); got != "disk mounted:hand,models present:plan" {
+		t.Fatalf("waits after the plan dropped one = %q", got)
+	}
+}
+
 func TestSyncPlanConditionsAndStoreReaders(t *testing.T) {
 	a, b := requestID("a"), requestID("b")
 	s := conditionItems(t, "a", "b")
