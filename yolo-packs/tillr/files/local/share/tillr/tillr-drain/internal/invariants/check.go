@@ -537,7 +537,7 @@ func idleLanes(r *store.Reader, env Env) ([]Violation, error) {
 	hasEdges := tableExists(r, "item_edges")
 	query := `SELECT i.item_id FROM items i WHERE i.state = 'in-queue' AND i.waiting_on = '' AND i.updated_at <= ?`
 	if hasEdges {
-		query += ` AND NOT EXISTS (SELECT 1 FROM item_edges e JOIN items b ON b.item_id = e.blocked_by WHERE e.item_id = i.item_id AND b.state IN ('in-queue','blocked','in-progress'))`
+		query += ` AND NOT EXISTS (SELECT 1 FROM item_edges e JOIN items b ON b.item_id = e.blocked_by WHERE e.item_id = i.item_id AND COALESCE(NULLIF(e.kind, ''), 'blocked_by') != 'derived_from' AND b.state IN ('in-queue','blocked','in-progress'))`
 	}
 	rows, err := r.Query(query+` ORDER BY i.item_id`, cutoff)
 	if err != nil {

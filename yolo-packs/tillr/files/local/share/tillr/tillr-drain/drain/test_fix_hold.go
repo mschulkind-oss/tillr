@@ -498,7 +498,7 @@ func wouldCreateWaitCycle(r *store.Reader, candidateID, targetID string) (bool, 
 				}
 			}
 		}
-		rows, err := r.Query(`SELECT blocked_by FROM item_edges WHERE item_id = ?`, cur)
+		rows, err := r.Query(`SELECT blocked_by FROM item_edges WHERE item_id = ? AND COALESCE(NULLIF(kind, ''), '`+item.EdgeKindBlockedBy+`') != 'derived_from'`, cur)
 		if err != nil {
 			return false, err
 		}

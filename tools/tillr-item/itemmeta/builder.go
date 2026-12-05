@@ -69,7 +69,8 @@ var itemTableDDLs = []string{
 	`CREATE TABLE IF NOT EXISTS item_edges (
 		item_id TEXT NOT NULL,
 		blocked_by TEXT NOT NULL,
-		PRIMARY KEY (item_id, blocked_by)
+		kind TEXT NOT NULL DEFAULT 'blocked_by',
+		PRIMARY KEY (item_id, blocked_by, kind)
 	)`,
 }
 

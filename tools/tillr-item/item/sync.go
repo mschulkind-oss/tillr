@@ -556,6 +556,11 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 		return SyncReport{}, err
 	}
 	for _, p := range plan.placements {
+		if created[p.id] && p.from != "" {
+			if err := writeDerivedFromIfTargetExists(ctx, tx, p.id, p.from); err != nil {
+				return SyncReport{}, err
+			}
+		}
 		if created[p.id] && places[p.id] != 0 && p.from != "" {
 			if err := placeFrom(tx, p.id, p.from, in.At, plan.allowed); err != nil {
 				return SyncReport{}, err

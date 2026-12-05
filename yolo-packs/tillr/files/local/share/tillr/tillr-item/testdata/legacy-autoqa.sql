@@ -41,8 +41,10 @@ INSERT INTO "item_criteria" VALUES('item_042','c1','the first criterion','done')
 CREATE TABLE item_edges (
   item_id    TEXT NOT NULL REFERENCES items(item_id),
   blocked_by TEXT NOT NULL REFERENCES items(item_id),
-  PRIMARY KEY (item_id, blocked_by)
+  kind       TEXT NOT NULL DEFAULT 'blocked_by',
+  PRIMARY KEY (item_id, blocked_by, kind)
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_item_derived_parent ON item_edges(item_id) WHERE kind = 'derived_from';
 CREATE TABLE item_grants (
   grant_id      TEXT PRIMARY KEY,
   claim_classes TEXT NOT NULL,

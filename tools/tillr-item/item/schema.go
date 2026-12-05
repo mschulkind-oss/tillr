@@ -53,10 +53,11 @@ const (
 // Utility is the producer name every record this utility emits carries.
 const Utility = "item"
 
-// Scheduling edge kinds stored in item_edges.kind.
+// Edge kinds stored in item_edges.kind.
 const (
-	EdgeKindBlockedBy = "blocked_by"
-	EdgeKindAfter     = "after"
+	EdgeKindBlockedBy   = "blocked_by"
+	EdgeKindAfter       = "after"
+	EdgeKindDerivedFrom = "derived_from"
 )
 
 // Closed set of intake_source values recording which door created an item (D-IN2).

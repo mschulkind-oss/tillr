@@ -3,6 +3,7 @@ package item
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"github.com/mschulkind-oss/tillr/handaction"
 	"strings"
@@ -480,4 +481,99 @@ func unrankedTailKeys(rest []orderedItem, pos int) []string {
 		lo = next
 	}
 	return keys
+}
+
+// AddDerivedFromEdge records a single-parent lineage edge (item_id -> parent_id, kind = 'derived_from').
+// It refuses a missing parent, a second derived_from edge on itemID, or any derived_from cycle,
+// naming both items in the error.
+func AddDerivedFromEdge(ctx context.Context, tx *store.Tx, itemID, parentID string) error {
+	if itemID == parentID {
+		return Rejectionf("edge-cycle", itemID,
+			"item %q derived_from %q closes a cycle", itemID, parentID)
+	}
+	exists, err := itemExists(ctx, tx.Reader(), parentID)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return Rejectionf("edge-target-missing", itemID,
+			"item %q derived_from %q, which does not exist", itemID, parentID)
+	}
+	var existingParent string
+	err = tx.Reader().QueryRow(
+		`SELECT blocked_by FROM item_edges WHERE item_id = ? AND kind = ?`,
+		itemID, EdgeKindDerivedFrom,
+	).Scan(&existingParent)
+	if err == nil {
+		return Rejectionf("edge-overlap", itemID,
+			"item %q already has derived_from parent %q (cannot add %q)", itemID, existingParent, parentID)
+	}
+	if err != sql.ErrNoRows {
+		return Internalf("checking derived_from edge of %q: %v", itemID, err)
+	}
+	reaches, err := reachesDerivedFrom(ctx, tx.Reader(), parentID, itemID)
+	if err != nil {
+		return err
+	}
+	if reaches {
+		return Rejectionf("edge-cycle", itemID,
+			"item %q derived_from %q closes a cycle", itemID, parentID)
+	}
+	if _, err := tx.Exec(
+		`INSERT INTO item_edges (item_id, blocked_by, kind) VALUES (?, ?, ?)`,
+		itemID, parentID, EdgeKindDerivedFrom,
+	); err != nil {
+		return Internalf("writing derived_from edge from %q to %q: %v", itemID, parentID, err)
+	}
+	return nil
+}
+
+// writeDerivedFromIfTargetExists writes the initial derived_from edge on first import when
+// parentID exists in the store; an absent parentID writes nothing and emits no finding.
+func writeDerivedFromIfTargetExists(ctx context.Context, tx *store.Tx, itemID, parentID string) error {
+	if parentID == "" {
+		return nil
+	}
+	exists, err := itemExists(ctx, tx.Reader(), parentID)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return nil
+	}
+	return AddDerivedFromEdge(ctx, tx, itemID, parentID)
+}
+
+// reachesDerivedFrom reports whether target is reachable from start by following derived_from edges.
+func reachesDerivedFrom(ctx context.Context, r *store.Reader, start, target string) (bool, error) {
+	seen := map[string]bool{start: true}
+	queue := []string{start}
+	for len(queue) > 0 {
+		current := queue[0]
+		queue = queue[1:]
+		if current == target {
+			return true, nil
+		}
+		rows, err := r.Query(`SELECT blocked_by FROM item_edges WHERE item_id = ? AND kind = ?`, current, EdgeKindDerivedFrom)
+		if err != nil {
+			return false, Internalf("reading derived_from edges of %q: %v", current, err)
+		}
+		for rows.Next() {
+			var next string
+			if err := rows.Scan(&next); err != nil {
+				rows.Close()
+				return false, Internalf("reading derived_from edge of %q: %v", current, err)
+			}
+			if !seen[next] {
+				seen[next] = true
+				queue = append(queue, next)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return false, Internalf("reading derived_from edges of %q: %v", current, err)
+		}
+		rows.Close()
+	}
+	return false, nil
 }

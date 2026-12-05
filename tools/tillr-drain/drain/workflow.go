@@ -479,7 +479,7 @@ func itemDependencyBlocked(r *store.Reader, itemID string) (bool, error) {
 	if hasFindingCol {
 		findingCol = "COALESCE(i.finding, '') != ''"
 	}
-	query := `SELECT e.blocked_by, COALESCE(i.state, ''), COALESCE(NULLIF(e.kind, ''), '` + item.EdgeKindBlockedBy + `'), ` + findingCol + ` FROM item_edges e LEFT JOIN items i ON i.item_id = e.blocked_by WHERE e.item_id = ?`
+	query := `SELECT e.blocked_by, COALESCE(i.state, ''), COALESCE(NULLIF(e.kind, ''), '` + item.EdgeKindBlockedBy + `'), ` + findingCol + ` FROM item_edges e LEFT JOIN items i ON i.item_id = e.blocked_by WHERE e.item_id = ? AND COALESCE(NULLIF(e.kind, ''), '` + item.EdgeKindBlockedBy + `') != 'derived_from'`
 	rows, err := r.Query(query, itemID)
 	if err != nil {
 		return false, err

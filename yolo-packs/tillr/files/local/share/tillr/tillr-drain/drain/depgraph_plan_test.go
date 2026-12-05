@@ -1,6 +1,7 @@
 package drain
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
@@ -254,5 +256,79 @@ func TestMissingTargetAndMissingFragmentHoldWithDiagnosticDrain(t *testing.T) {
 	decs2 := planDecisions(t, f.storePath, tick, &policy, vantage.Preloaded(f.root, idx))
 	if got := decs2["item-design-broken"]; got.Action != ActionHold || got.Reason != ReasonDependencyTargetMissing || !strings.Contains(got.DeferredBy, "docs/design/missing.md#OQ-1") {
 		t.Fatalf("turn 2 item-design-broken = %+v, want hold %q naming missing target", got, ReasonDependencyTargetMissing)
+	}
+}
+
+func TestDerivedFromDoesNotGateDrainScheduling(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, id := range []string{"item-parent", "item-child", "item-blocker"} {
+			if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at) VALUES (?, ?, 'in-queue', 1)`, id, id); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(`INSERT INTO item_edges(item_id, blocked_by, kind) VALUES
+			('item-child', 'item-parent', 'derived_from'),
+			('item-child', 'item-blocker', ?)`,
+			item.EdgeKindBlockedBy)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		all, err := readEdges(r)
+		if err != nil {
+			return err
+		}
+		if len(all["item-child"]) != 1 || all["item-child"][0].Target != "item-blocker" {
+			t.Fatalf("readEdges(item-child) = %+v, want only item-blocker", all["item-child"])
+		}
+		byItem, err := readEdgesForItems(r, []string{"item-child"})
+		if err != nil {
+			return err
+		}
+		if len(byItem["item-child"]) != 1 || byItem["item-child"][0].Target != "item-blocker" {
+			t.Fatalf("readEdgesForItems(item-child) = %+v, want only item-blocker", byItem["item-child"])
+		}
+		one, err := readItemEdges(r, "item-child")
+		if err != nil {
+			return err
+		}
+		if len(one) != 1 || one[0].Target != "item-blocker" {
+			t.Fatalf("readItemEdges(item-child) = %+v, want only item-blocker", one)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Remove the blocked_by edge, leaving only derived_from to an open item-parent.
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`DELETE FROM item_edges WHERE item_id = 'item-child' AND kind = ?`, item.EdgeKindBlockedBy)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		blocked, err := itemDependencyBlocked(r, "item-child")
+		if err != nil {
+			return err
+		}
+		if blocked {
+			t.Fatal("itemDependencyBlocked returned true for derived_from edge")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -95,7 +95,7 @@ CREATE TABLE IF NOT EXISTS item_edges (
   item_id    TEXT NOT NULL REFERENCES items(item_id),
   blocked_by TEXT NOT NULL REFERENCES items(item_id),
   kind       TEXT NOT NULL DEFAULT 'blocked_by',
-  PRIMARY KEY (item_id, blocked_by)
+  PRIMARY KEY (item_id, blocked_by, kind)
 );
 
 CREATE INDEX IF NOT EXISTS item_edges_blocked_by ON item_edges (blocked_by);

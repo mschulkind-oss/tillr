@@ -1073,7 +1073,7 @@ func expandApplyChecklists(base []criterion, checklists []Checklist) ([]criterio
 // The item's old edges are cleared first, so the cycle walk sees the graph as it will be
 // rather than as it was: an item that drops an edge and adds the reverse of it is not a cycle.
 func replaceEdges(ctx context.Context, tx *store.Tx, payload itemPayload) error {
-	if _, err := tx.Exec(`DELETE FROM item_edges WHERE item_id = ?`, payload.ItemID); err != nil {
+	if _, err := tx.Exec(`DELETE FROM item_edges WHERE item_id = ? AND kind != ?`, payload.ItemID, EdgeKindDerivedFrom); err != nil {
 		return Internalf("clearing the edges: %v", err)
 	}
 	blockedSet := make(map[string]bool, len(payload.BlockedBy))
@@ -1157,7 +1157,7 @@ func reachesItem(ctx context.Context, r *store.Reader, start, target string) (bo
 		if current == target {
 			return true, nil
 		}
-		rows, err := r.Query(`SELECT blocked_by FROM item_edges WHERE item_id = ?`, current)
+		rows, err := r.Query(`SELECT blocked_by FROM item_edges WHERE item_id = ? AND kind != ?`, current, EdgeKindDerivedFrom)
 		if err != nil {
 			return false, Internalf("reading the edges of %q: %v", current, err)
 		}

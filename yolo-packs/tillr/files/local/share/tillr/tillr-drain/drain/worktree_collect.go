@@ -711,7 +711,7 @@ func (l *Loop) classifyItemWaitForCollection(r *store.Reader, itemID, state, wai
 	if hasKind, err := hasItemsKindColumn(r); err == nil && hasKind {
 		depKindCol = "COALESCE(i.kind, '')"
 	}
-	depRows, depErr := l.queryEndedLaneRows(r, `SELECT e.blocked_by, COALESCE(i.state, ''), `+depKindCol+` FROM item_edges e LEFT JOIN items i ON i.item_id = e.blocked_by WHERE e.item_id = ?`, itemID)
+	depRows, depErr := l.queryEndedLaneRows(r, `SELECT e.blocked_by, COALESCE(i.state, ''), `+depKindCol+` FROM item_edges e LEFT JOIN items i ON i.item_id = e.blocked_by WHERE e.item_id = ? AND COALESCE(NULLIF(e.kind, ''), 'blocked_by') != 'derived_from'`, itemID)
 	if depErr == nil {
 		hasOpenDep := false
 		for depRows.Next() {

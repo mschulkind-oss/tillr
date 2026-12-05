@@ -5973,7 +5973,7 @@ func resolveReplacedEdges(def definition.Definition, states map[string]string, f
 
 // readEdges answers every scheduling edge in the store, keyed by the dependent item.
 func readEdges(r *store.Reader) (map[string][]itemEdge, error) {
-	query := `SELECT item_id, blocked_by, COALESCE(NULLIF(kind, ''), '` + item.EdgeKindBlockedBy + `') FROM item_edges ORDER BY item_id, blocked_by`
+	query := `SELECT item_id, blocked_by, COALESCE(NULLIF(kind, ''), '` + item.EdgeKindBlockedBy + `') FROM item_edges WHERE COALESCE(NULLIF(kind, ''), '` + item.EdgeKindBlockedBy + `') != 'derived_from' ORDER BY item_id, blocked_by`
 	rows, err := r.Query(query)
 	if err != nil {
 		return nil, readFailure(err)
@@ -6011,7 +6011,7 @@ func readEdgesForItems(r *store.Reader, itemIDs []string) (map[string][]itemEdge
 			args[i] = id
 		}
 		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
-		query := `SELECT item_id, blocked_by, COALESCE(NULLIF(kind, ''), '` + item.EdgeKindBlockedBy + `') FROM item_edges WHERE item_id IN (` + placeholders + `) ORDER BY item_id, blocked_by`
+		query := `SELECT item_id, blocked_by, COALESCE(NULLIF(kind, ''), '` + item.EdgeKindBlockedBy + `') FROM item_edges WHERE item_id IN (` + placeholders + `) AND COALESCE(NULLIF(kind, ''), '` + item.EdgeKindBlockedBy + `') != 'derived_from' ORDER BY item_id, blocked_by`
 		rows, err := r.Query(query, args...)
 		if err != nil {
 			return nil, readFailure(err)
@@ -6034,7 +6034,7 @@ func readEdgesForItems(r *store.Reader, itemIDs []string) (map[string][]itemEdge
 	return edges, nil
 }
 func readItemEdges(r *store.Reader, itemID string) ([]itemEdge, error) {
-	query := `SELECT blocked_by, COALESCE(NULLIF(kind, ''), '` + item.EdgeKindBlockedBy + `') FROM item_edges WHERE item_id = ? ORDER BY blocked_by`
+	query := `SELECT blocked_by, COALESCE(NULLIF(kind, ''), '` + item.EdgeKindBlockedBy + `') FROM item_edges WHERE item_id = ? AND COALESCE(NULLIF(kind, ''), '` + item.EdgeKindBlockedBy + `') != 'derived_from' ORDER BY blocked_by`
 	rows, err := r.Query(query, itemID)
 	if err != nil {
 		return nil, readFailure(err)

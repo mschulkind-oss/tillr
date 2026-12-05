@@ -695,6 +695,8 @@ func readEdges(r *store.Reader, id string) ([]string, []string, error) {
 		switch kind {
 		case EdgeKindAfter:
 			after = append(after, target)
+		case EdgeKindDerivedFrom:
+			// Lineage edge; not a scheduling dependency.
 		default:
 			blockedBy = append(blockedBy, target)
 		}

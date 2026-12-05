@@ -31,10 +31,10 @@ func RecordEdge(tx *store.Tx, f faults.Hold) error {
 		return err
 	}
 	var cycle bool
-	if err := tx.QueryRow(`WITH RECURSIVE reach(id) AS (SELECT ? UNION SELECT e.blocked_by FROM item_edges e JOIN reach ON e.item_id = reach.id) SELECT EXISTS(SELECT 1 FROM reach WHERE id = ?)`, f.ClearItem, f.ItemID).Scan(&cycle); err != nil || cycle {
+	if err := tx.QueryRow(`WITH RECURSIVE reach(id) AS (SELECT ? UNION SELECT e.blocked_by FROM item_edges e JOIN reach ON e.item_id = reach.id WHERE COALESCE(NULLIF(e.kind, ''), 'blocked_by') != 'derived_from') SELECT EXISTS(SELECT 1 FROM reach WHERE id = ?)`, f.ClearItem, f.ItemID).Scan(&cycle); err != nil || cycle {
 		return err
 	}
-	_, err := tx.Exec(`INSERT INTO item_edges (item_id, blocked_by, kind) SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM item_edges WHERE item_id = ? AND blocked_by = ?)`,
+	_, err := tx.Exec(`INSERT INTO item_edges (item_id, blocked_by, kind) SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM item_edges WHERE item_id = ? AND blocked_by = ? AND COALESCE(NULLIF(kind, ''), 'blocked_by') != 'derived_from')`,
 		f.ItemID, f.ClearItem, edgeBlockedBy, f.ItemID, f.ClearItem)
 	return err
 }

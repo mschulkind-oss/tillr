@@ -118,6 +118,9 @@ func migrate(ctx context.Context, tx migrationsExec) error {
 	if err := dropRunLaneForeignKeys(ctx, tx); err != nil {
 		return err
 	}
+	if err := migrateItemEdgesTypedPK(ctx, tx); err != nil {
+		return err
+	}
 	for _, tb := range pendingBackfills {
 		if err := tb.fn(ctx, tx); err != nil {
 			return fmt.Errorf("store: backfilling table %s: %w", tb.table, err)
@@ -233,6 +236,83 @@ func dropRunLaneForeignKeys(ctx context.Context, tx migrationsExec) error {
 				return fmt.Errorf("store: recreating %s index: %w", table, err)
 			}
 		}
+	}
+	return nil
+}
+
+// migrateItemEdgesTypedPK rebuilds item_edges when its primary key is still
+// (item_id, blocked_by) so an item can carry both scheduling edges and a
+// derived_from lineage edge to the same target without primary-key collision.
+func migrateItemEdgesTypedPK(ctx context.Context, tx migrationsExec) error {
+	var tableCount int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'item_edges'`,
+	).Scan(&tableCount); err != nil {
+		return fmt.Errorf("store: probing item_edges table: %w", err)
+	}
+	if tableCount == 0 {
+		return nil
+	}
+	var kindPK int
+	err := tx.QueryRowContext(ctx,
+		`SELECT pk FROM pragma_table_info('item_edges') WHERE name = 'kind'`,
+	).Scan(&kindPK)
+	if err != nil && err != sql.ErrNoRows {
+		return fmt.Errorf("store: probing item_edges primary key: %w", err)
+	}
+	hasKindCol := err == nil
+	if hasKindCol && kindPK > 0 {
+		if _, err := tx.ExecContext(ctx,
+			`CREATE UNIQUE INDEX IF NOT EXISTS idx_item_derived_parent ON item_edges(item_id) WHERE kind = 'derived_from'`,
+		); err != nil {
+			return fmt.Errorf("store: ensuring idx_item_derived_parent: %w", err)
+		}
+		return nil
+	}
+	var fkCount int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT count(*) FROM pragma_foreign_key_list('item_edges') WHERE "table" = 'items'`,
+	).Scan(&fkCount); err != nil {
+		return fmt.Errorf("store: probing item_edges foreign keys: %w", err)
+	}
+	fkClause := ""
+	if fkCount > 0 {
+		fkClause = " REFERENCES items(item_id)"
+	}
+	createTmp := fmt.Sprintf(`CREATE TABLE item_edges_typed_pk (
+  item_id    TEXT NOT NULL%s,
+  blocked_by TEXT NOT NULL%s,
+  kind       TEXT NOT NULL DEFAULT 'blocked_by',
+  PRIMARY KEY (item_id, blocked_by, kind)
+)`, fkClause, fkClause)
+	if _, err := tx.ExecContext(ctx, createTmp); err != nil {
+		return fmt.Errorf("store: creating rebuilt item_edges: %w", err)
+	}
+	kindExpr := `'blocked_by'`
+	if hasKindCol {
+		kindExpr = `COALESCE(NULLIF(kind, ''), 'blocked_by')`
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO item_edges_typed_pk (item_id, blocked_by, kind)
+		 SELECT item_id, blocked_by, `+kindExpr+` FROM item_edges`,
+	); err != nil {
+		return fmt.Errorf("store: copying item_edges rows: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DROP TABLE item_edges`); err != nil {
+		return fmt.Errorf("store: dropping old item_edges: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `ALTER TABLE item_edges_typed_pk RENAME TO item_edges`); err != nil {
+		return fmt.Errorf("store: renaming rebuilt item_edges: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`CREATE INDEX IF NOT EXISTS item_edges_blocked_by ON item_edges (blocked_by)`,
+	); err != nil {
+		return fmt.Errorf("store: recreating item_edges_blocked_by index: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_item_derived_parent ON item_edges(item_id) WHERE kind = 'derived_from'`,
+	); err != nil {
+		return fmt.Errorf("store: creating idx_item_derived_parent: %w", err)
 	}
 	return nil
 }

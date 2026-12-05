@@ -110,10 +110,11 @@ type storeCriterionSupersession struct {
 	At          string
 }
 
-// Scheduling edge kinds stored in item_edges.kind.
+// Edge kinds stored in item_edges.kind.
 const (
-	edgeKindBlockedBy = "blocked_by"
-	edgeKindAfter     = "after"
+	edgeKindBlockedBy   = "blocked_by"
+	edgeKindAfter       = "after"
+	edgeKindDerivedFrom = "derived_from"
 )
 
 // storeEdge is one scheduling dependency edge (blocked_by or after).
@@ -827,7 +828,7 @@ func readEdges(r *store.Reader, itemID string) ([]storeEdge, error) {
 	}
 	query := `SELECT item_id, blocked_by, '` + edgeKindBlockedBy + `' FROM item_edges WHERE item_id = ? ORDER BY blocked_by`
 	if hasKind {
-		query = `SELECT item_id, blocked_by, COALESCE(NULLIF(kind, ''), '` + edgeKindBlockedBy + `') FROM item_edges WHERE item_id = ? ORDER BY blocked_by`
+		query = `SELECT item_id, blocked_by, COALESCE(NULLIF(kind, ''), '` + edgeKindBlockedBy + `') FROM item_edges WHERE item_id = ? AND COALESCE(NULLIF(kind, ''), '` + edgeKindBlockedBy + `') != '` + edgeKindDerivedFrom + `' ORDER BY blocked_by`
 	}
 	rows, err := r.Query(query, itemID)
 	if err != nil {
@@ -853,7 +854,7 @@ func readAllEdges(r *store.Reader) (map[string][]storeEdge, error) {
 	}
 	query := `SELECT item_id, blocked_by, '` + edgeKindBlockedBy + `' FROM item_edges ORDER BY item_id, blocked_by`
 	if hasKind {
-		query = `SELECT item_id, blocked_by, COALESCE(NULLIF(kind, ''), '` + edgeKindBlockedBy + `') FROM item_edges ORDER BY item_id, blocked_by`
+		query = `SELECT item_id, blocked_by, COALESCE(NULLIF(kind, ''), '` + edgeKindBlockedBy + `') FROM item_edges WHERE COALESCE(NULLIF(kind, ''), '` + edgeKindBlockedBy + `') != '` + edgeKindDerivedFrom + `' ORDER BY item_id, blocked_by`
 	}
 	rows, err := r.Query(query)
 	if err != nil {

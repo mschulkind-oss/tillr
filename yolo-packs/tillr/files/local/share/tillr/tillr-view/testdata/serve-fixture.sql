@@ -27,8 +27,11 @@ CREATE TABLE IF NOT EXISTS item_criteria (
 CREATE TABLE IF NOT EXISTS item_edges (
   item_id    TEXT NOT NULL,
   blocked_by TEXT NOT NULL,
-  PRIMARY KEY (item_id, blocked_by)
+  kind       TEXT NOT NULL DEFAULT 'blocked_by',
+  PRIMARY KEY (item_id, blocked_by, kind)
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_item_derived_parent ON item_edges(item_id) WHERE kind = 'derived_from';
 
 CREATE TABLE IF NOT EXISTS lanes (
   lane_id      TEXT PRIMARY KEY,

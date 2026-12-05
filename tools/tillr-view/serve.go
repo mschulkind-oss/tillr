@@ -2102,7 +2102,11 @@ func (s *server) itemPayload(r *store.Reader, req *http.Request) (any, *apiFailu
 		out.BlockedBy = append(out.BlockedBy, e.BlockedBy)
 	}
 	out.Unblocks = []string{}
-	rows, edgeErr := r.Query(`SELECT item_id FROM item_edges WHERE blocked_by = ? ORDER BY item_id`, id)
+	unblockQuery := `SELECT item_id FROM item_edges WHERE blocked_by = ? ORDER BY item_id`
+	if hasKind, err := hasItemEdgesKindColumn(r); err == nil && hasKind {
+		unblockQuery = `SELECT item_id FROM item_edges WHERE blocked_by = ? AND COALESCE(NULLIF(kind, ''), '` + edgeKindBlockedBy + `') != '` + edgeKindDerivedFrom + `' ORDER BY item_id`
+	}
+	rows, edgeErr := r.Query(unblockQuery, id)
 	if edgeErr != nil && !isMissingTable(edgeErr) {
 		return nil, unreadable(edgeErr)
 	}

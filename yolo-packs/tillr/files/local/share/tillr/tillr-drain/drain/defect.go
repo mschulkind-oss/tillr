@@ -242,7 +242,7 @@ func (l *Loop) writeBlockedByEdge(ctx context.Context, itemID, defectID string) 
 		if n != 2 {
 			return nil
 		}
-		if err := tx.QueryRow(`SELECT count(*) FROM item_edges WHERE item_id = ? AND blocked_by = ?`, defectID, itemID).Scan(&n); err != nil {
+		if err := tx.QueryRow(`SELECT count(*) FROM item_edges WHERE item_id = ? AND blocked_by = ? AND COALESCE(NULLIF(kind, ''), ?) != 'derived_from'`, defectID, itemID, item.EdgeKindBlockedBy).Scan(&n); err != nil {
 			return err
 		}
 		if n > 0 {

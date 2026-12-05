@@ -212,7 +212,7 @@ func previewAcceptedWrites(r *store.Reader, writes []fileWrites, held []orderedI
 		graph[v.id] = nil
 	}
 	if len(held) != 0 {
-		rows, err := r.Query(`SELECT item_id,blocked_by FROM item_edges`)
+		rows, err := r.Query(`SELECT item_id,blocked_by FROM item_edges WHERE COALESCE(NULLIF(kind, ''), '` + EdgeKindBlockedBy + `') != '` + EdgeKindDerivedFrom + `'`)
 		if err != nil {
 			return nil, err
 		}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -281,5 +282,64 @@ func TestDeliverableOutcomesUnblockBlockedBy(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestServeDerivedFromFilteredFromSchedulingEdgesAndUnblocks(t *testing.T) {
+	h := newServeHarness(t)
+	h.exec(`DELETE FROM item_edges`)
+	h.exec(`INSERT INTO items (item_id, title, state, updated_at) VALUES
+		('item-parent', 'Parent', 'closed', 100),
+		('item-child', 'Child', 'in-queue', 100),
+		('item-blocker', 'Blocker', 'in-queue', 100)`)
+	h.exec(`INSERT INTO item_edges (item_id, blocked_by, kind) VALUES
+		('item-child', 'item-parent', 'derived_from'),
+		('item-child', 'item-blocker', 'blocked_by')`)
+
+	s, err := store.Open(context.Background(), h.store, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		edges, err := readEdges(r, "item-child")
+		if err != nil {
+			return err
+		}
+		if len(edges) != 1 || edges[0].BlockedBy != "item-blocker" {
+			t.Fatalf("readEdges(item-child) = %+v, want only item-blocker", edges)
+		}
+		all, err := readAllEdges(r)
+		if err != nil {
+			return err
+		}
+		if len(all["item-child"]) != 1 || all["item-child"][0].BlockedBy != "item-blocker" {
+			t.Fatalf("readAllEdges(item-child) = %+v, want only item-blocker", all["item-child"])
+		}
+		closed, err := readClosedBlockers(r, "item-child", "")
+		if err != nil {
+			return err
+		}
+		if len(closed) != 0 {
+			t.Fatalf("readClosedBlockers(item-child) = %v, want empty", closed)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	code, _, body := h.get("/api/v1/items/item-parent")
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/v1/items/item-parent = %d: %s", code, body)
+	}
+	var detail struct {
+		Unblocks []string `json:"unblocks"`
+	}
+	if err := json.Unmarshal(body, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.Unblocks) != 0 {
+		t.Fatalf("item-parent Unblocks = %v, want empty (derived_from must not appear)", detail.Unblocks)
 	}
 }

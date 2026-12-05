@@ -126,8 +126,13 @@ func readItemContentVersions(r *store.Reader, _ VersionSchema, only *string) (ma
 		return nil, err
 	}
 	edgeSelect := `json_array(i.blocked_by, COALESCE(b.state,''), COALESCE(NULLIF(i.kind,''),'` + item.EdgeKindBlockedBy + `'))`
+	edgeFilter := `COALESCE(NULLIF(i.kind,''),'` + item.EdgeKindBlockedBy + `') != 'derived_from'`
+	edgeWhere := ` WHERE ` + edgeFilter
+	if where != "" {
+		edgeWhere = where + ` AND ` + edgeFilter
+	}
 	err = readContentRows(r, `SELECT i.item_id, `+edgeSelect+`
-		FROM item_edges i LEFT JOIN items b ON b.item_id = i.blocked_by`+where+`
+		FROM item_edges i LEFT JOIN items b ON b.item_id = i.blocked_by`+edgeWhere+`
 		ORDER BY i.item_id, i.blocked_by`, args, func(rows *sql.Rows) error {
 		var id string
 		var value []byte

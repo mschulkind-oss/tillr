@@ -1203,6 +1203,9 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 			return SyncReport{}, err
 		}
 		if in.OriginItemID != "" && in.OriginItemID != id {
+			if err := writeDerivedFromIfTargetExists(ctx, tx, id, in.OriginItemID); err != nil {
+				return SyncReport{}, err
+			}
 			if err := placeFrom(tx, id, in.OriginItemID, in.At, nil); err != nil {
 				return SyncReport{}, err
 			}
