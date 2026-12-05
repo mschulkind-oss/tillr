@@ -1,0 +1,2 @@
+0 the loop was asked to stop
+2 no loop runs

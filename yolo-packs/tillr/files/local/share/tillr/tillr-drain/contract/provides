@@ -39,6 +39,18 @@ package restart readers/restart.txt
 package shadowpartition readers/shadowpartition.txt
 package spend readers/spend.txt
 package stop readers/stop.txt
+# Faces and entries the repository roller (tools/tillr-roll) and the keeper read; pinned by
+# roll_contract_test.go, keep/contract_test.go and loop_check_adapter_test.go.
+face build-facts build-facts/facts.json
+face roll-failed roll-failed/store-check.json
+face roll-failed roll-failed/build.json
+face restart restart/answer-restarted.json
+face restart restart/answer-refused.json
+face loop-check loop-check/schema-roll.json
+face loop-check loop-check/no-schema-roll.json
+face stop keep/stop-exits.txt
+name-set roll-places names/roll-places.txt
+name-set loop-process keep/loop-process.txt
 # Tables and event kinds tillr-item reads; each is checked against the drain's own source by
 # TestContractProvidedTablesAndEvents.
 table retries

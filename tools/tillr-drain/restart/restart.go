@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -835,4 +836,46 @@ func ReadBuild(r *store.Reader, role string) (*BuildFact, error) {
 		}
 	}
 	return nil, rows.Err()
+}
+
+// BuildRow is the newest BuildKind event of one role with its sequence number: the
+// answer of the `build-facts` face.
+type BuildRow struct {
+	Seq      int64  `json:"seq"`
+	Role     string `json:"role"`
+	Revision string `json:"revision"`
+	Digest   string `json:"digest"`
+	Modified bool   `json:"modified"`
+}
+
+// LatestBuilds answers the newest published build of every role, ordered by role.
+func LatestBuilds(r *store.Reader) ([]BuildRow, error) {
+	rows, err := r.Query(`SELECT seq, payload FROM events WHERE kind = ? ORDER BY seq DESC`, BuildKind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	seen := map[string]bool{}
+	out := []BuildRow{}
+	for rows.Next() {
+		var seq int64
+		var payload []byte
+		if err := rows.Scan(&seq, &payload); err != nil {
+			return nil, err
+		}
+		var fact BuildFact
+		if err := json.Unmarshal(payload, &fact); err != nil {
+			return nil, err
+		}
+		if seen[fact.Role] {
+			continue
+		}
+		seen[fact.Role] = true
+		out = append(out, BuildRow{Seq: seq, Role: fact.Role, Revision: fact.Revision, Digest: fact.Digest, Modified: fact.Modified})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Role < out[j].Role })
+	return out, nil
 }

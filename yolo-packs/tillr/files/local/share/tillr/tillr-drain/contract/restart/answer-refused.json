@@ -1,0 +1,1 @@
+{"request_id":"restart-drain-2","role":"drain","answer":"refused","from_build":"0123456789ab","to_build":"0123456789ab","detail":"the staged build failed its check","at":"2026-11-16T00:00:00Z"}

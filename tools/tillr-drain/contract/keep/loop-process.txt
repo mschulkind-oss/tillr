@@ -1,0 +1,6 @@
+accept tillr-drain
+accept tillr-drain-0123456789ab
+accept current-tillr-drain-0123456789ab
+reject tillr-view
+reject xtillr-drain
+reject tillr-drainer.sh/run

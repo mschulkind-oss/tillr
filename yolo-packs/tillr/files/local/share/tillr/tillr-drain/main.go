@@ -137,6 +137,10 @@ func dispatch(args []string) int {
 		return releaseModeFace(rest)
 	case "stop":
 		return stopFace(rest)
+	case "build-facts":
+		return buildFactsFace(rest)
+	case "roll-failed":
+		return rollFailedFace(rest)
 	case "loop":
 		return loopFace(rest)
 	case "restart":
@@ -1003,7 +1007,7 @@ func failLoopStartup(root string, at time.Time, err error) int {
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "probe-backend, workflow, why, workers, policy, profile, plan, once, split, split-call, retry, clear-fault, accept-rewrite, rewrite-history, acknowledge-patch-move, push, ci-status, live-run, sweep-refs, dispose-ended, acquit, examine, set-aside, boundary, resume, scale, config, release-mode, stop, restart, mechanic-logs, mechanic-suite, keep, fork-gate, loop-adapter or loop"
+const faceList = "probe-backend, workflow, why, workers, policy, profile, plan, once, split, split-call, retry, clear-fault, accept-rewrite, rewrite-history, acknowledge-patch-move, push, ci-status, live-run, sweep-refs, dispose-ended, acquit, examine, set-aside, boundary, resume, scale, config, release-mode, stop, build-facts, roll-failed, restart, mechanic-logs, mechanic-suite, keep, fork-gate, loop-adapter or loop"
 
 func scaleFace(args []string) int {
 	fs := newFlagSet("scale")
@@ -1274,6 +1278,7 @@ func printHelp(fs *flag.FlagSet) {
 // the steps and the stopping conditions — never a step's judgment.
 func loopFace(args []string) int {
 	fs := newFlagSet("loop")
+	checkJSON := fs.Bool("json", false, "with --check, print one JSON record {\"schema_migration_required\": bool} instead of the schema-migration line")
 	check := fs.Bool("check", false, "validate flags, settings, policies, step programs and any required store migration without committing it or starting a pass")
 	migrateOwner := fs.Bool("migrate-owner-questions", false, "convert existing owner decision reports into gated document questions, print each conversion or skipped report, then exit")
 	exitWhenDrained := fs.Bool("exit-when-drained", false, "exit with queue-drained when nothing is dispatchable and no run is in flight; the loop is a daemon by default")
@@ -1834,7 +1839,12 @@ func loopFace(args []string) int {
 				return fail(drain.Incompatiblef("the store %s: checking migration from schema %d to %d: %v", *path, checkVersion, store.SchemaVersion, err))
 			}
 			// The roller keeps the other binaries staged until this drain activates them.
-			fmt.Fprintln(os.Stdout, drain.SchemaRollCheckLine)
+			if !*checkJSON {
+				fmt.Fprintln(os.Stdout, drain.SchemaRollCheckLine)
+			}
+		}
+		if *checkJSON {
+			fmt.Fprintf(os.Stdout, "{\"schema_migration_required\":%t}\n", checkVersion < store.SchemaVersion)
 		}
 		fmt.Fprintln(os.Stderr, repositorySettings.StartupLine())
 		if policyLine != "" {
@@ -2053,6 +2063,7 @@ func restartFace(args []string) int {
 	root := fs.String("root", "", "the repository whose loop should restart")
 	path := fs.String("store", "", "the loop's store (default: <root>/.tillr/state.db)")
 	wait := fs.Bool("wait", false, "block until the loop answers the request, then print the answer")
+	asJSON := fs.Bool("json", false, "with --wait, print the answer as one JSON record and not the request id and the answer line")
 	role := fs.String("role", restart.RoleDrain, "the role to restart (only drain)")
 	by := fs.String("by", "", "who asks: empty for the operator, or mechanic (digest-guarded)")
 	reason := fs.String("reason", "", "why the restart is requested (required with --by mechanic)")
@@ -2091,7 +2102,9 @@ func restartFace(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
-	fmt.Println(request.ID)
+	if !*asJSON || !*wait {
+		fmt.Println(request.ID)
+	}
 	if !*wait {
 		return record.ExitOK
 	}
@@ -2099,7 +2112,15 @@ func restartFace(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
-	fmt.Println(answer)
+	if *asJSON {
+		body, err := json.Marshal(answer)
+		if err != nil {
+			return fail(err)
+		}
+		fmt.Println(string(body))
+	} else {
+		fmt.Println(answer)
+	}
 	if answer.Answer == restart.AnswerRefused {
 		return 1
 	}

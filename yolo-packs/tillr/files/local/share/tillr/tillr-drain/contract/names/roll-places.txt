@@ -1,0 +1,6 @@
+.tillr-schema-roll-<digest>
+<store>.roll-alarm.json
+<store>.roll-side-duty-alarm.json
+roll.json
+tillr-roll.commit
+tillr-watch.retire

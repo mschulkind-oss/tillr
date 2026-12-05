@@ -55,6 +55,23 @@ func RecordStoreRollFailure(ctx context.Context, path, commit, step string, caus
 	return nil
 }
 
+// RecordRollFailure is the one writer of the roller's failure event: it appends
+// drain.roll-failed for commit with the step and the whitespace-collapsed detail, and
+// names the operator as the mover when the step is the store check. It never migrates
+// the store, and it leaves the fallback files to the caller, who knows whether the
+// store could be opened at all.
+func RecordRollFailure(ctx context.Context, path, commit, step, detail string, at time.Time) error {
+	fact := map[string]string{"commit": commit, "step": step, "detail": strings.Join(strings.Fields(detail), " ")}
+	if step == "store check" {
+		fact["mover"] = "operator"
+	}
+	body, err := json.Marshal(fact)
+	if err != nil {
+		return err
+	}
+	return appendRollFailure(ctx, path, commit, body, at)
+}
+
 func appendRollFailure(ctx context.Context, path, commit string, body []byte, at time.Time) error {
 	s, err := store.Open(ctx, path, false)
 	if err != nil {

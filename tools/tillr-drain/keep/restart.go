@@ -353,6 +353,14 @@ func uniqueSortedPIDs(sets ...[]int) []int {
 	return out
 }
 
+// StopStoppedExit and StopNoLoopExit are the two exits of `tillr-drain stop` the keeper
+// accepts: the loop was asked to stop, or no loop runs. The contract pins both
+// (contract/keep/stop-exits.txt).
+const (
+	StopStoppedExit = 0
+	StopNoLoopExit  = 2
+)
+
 var pathProgramNames = []string{
 	"tillr", "tillr-drain", "tillr-gate", "tillr-item", "tillr-land",
 	"tillr-run", "tillr-store", "tillr-view", "tillr-watch",
@@ -585,7 +593,7 @@ func RestartDrain(root string, extra []string, lockPath string, opts RestartOpts
 			if err != nil && code == -1 {
 				return err
 			}
-			if code != 0 && code != 2 {
+			if code != StopStoppedExit && code != StopNoLoopExit {
 				detail := strings.TrimSpace(stderrStr)
 				if detail == "" {
 					detail = strings.TrimSpace(stdoutStr)

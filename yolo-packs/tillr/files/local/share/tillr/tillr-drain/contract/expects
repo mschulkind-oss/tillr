@@ -9,6 +9,9 @@
 # face tillr-item <face>     a face whose flags and exit codes are pinned by tillr-item/contract/faces
 # table tillr-item <name>    a plain row the drain reads with its own SQL; item writes and derived
 #                            reads go through the listed tillr-item/item functions instead
+#
+# The keeper (tillr-drain keep) reads the loop of its own utility: the process names in
+# contract/keep/loop-process.txt and the exits of stop in contract/keep/stop-exits.txt.
 package tillr-item item
 package tillr-item itemmeta
 package tillr-item requestmeta

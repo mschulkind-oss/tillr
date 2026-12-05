@@ -680,10 +680,10 @@ func IsShardSlotNoticeLine(line string) bool {
 
 func ParseShardFailureLine(trimmed string) (string, []string) {
 	candidate := trimmed
-	if strings.HasPrefix(candidate, "tillr-roll: ") {
-		if idx := strings.Index(candidate, "go-test-shards: "); idx >= 0 {
-			candidate = candidate[idx:]
-		}
+	// Whatever program relayed the shard runner's line (the roller prefixes its own name)
+	// is not matched: the runner's marker is what names a failing test.
+	if idx := strings.Index(candidate, "go-test-shards: "); idx > 0 {
+		candidate = candidate[idx:]
 	}
 	if strings.HasPrefix(candidate, "go-test-shards: ") {
 		if IsShardSlotNoticeLine(candidate) || strings.Contains(candidate, " tests passed,") {

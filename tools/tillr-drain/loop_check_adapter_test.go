@@ -91,6 +91,28 @@ func TestLoopCheckAdapter(t *testing.T) {
 		}
 	})
 
+	t.Run("json-record-matches-contract-example", func(t *testing.T) {
+		execAdapter := filepath.Join(scratch(t, "adapters"), "exec-adapter")
+		if err := os.WriteFile(execAdapter, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		root, storePath, policyPath, installRoot := setup(t, execAdapter)
+
+		code, out := invokeInDir(t, root, installRoot,
+			"loop", "--check", "--root", root, "--store", storePath, "--policy", policyPath,
+			"--gate", "true", "--land", "true", "--verdict", "true", "--json")
+		if code != 0 {
+			t.Fatalf("code = %d, want 0; out:\n%s", code, out)
+		}
+		want, err := os.ReadFile(filepath.Join("contract", "loop-check", "no-schema-roll.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out, string(want)) || strings.Contains(out, "schema migration required") {
+			t.Fatalf("check output lacks the contract record %q or prints the private line:\n%s", want, out)
+		}
+	})
+
 	t.Run("shipped-relative-adapter-resolves-from-install-root", func(t *testing.T) {
 		const relAdapter = "tools/tillr-run/backends/claude/run-claude"
 		root, storePath, policyPath, installRoot := setup(t, relAdapter)
