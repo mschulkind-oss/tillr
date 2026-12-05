@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -1683,7 +1684,7 @@ func TestSlotGoTmpDir(t *testing.T) {
 	precompileGoTest(t, pkgB, gocache)
 
 	baseEnv := withEnvOverrides(os.Environ(), map[string]string{
-		"TMPDIR":           "",
+		"TMPDIR":           durable,
 		"GOTMPDIR":         "",
 		"YOLO_DURABLE_DIR": durable,
 		"GOCACHE":          gocache,
@@ -1791,6 +1792,7 @@ func TestSlotGoTmpDir(t *testing.T) {
 		}
 		c := exec.Command(tillrGateBin, oneArgs...)
 		c.Env = withEnvOverrides(baseEnv, map[string]string{
+			"TMPDIR":           sDurable,
 			"YOLO_DURABLE_DIR": sDurable,
 			"GOTMP_REC_DIR":    sRecDir,
 			"GOTMP_BLOCK":      "1",
@@ -1831,7 +1833,7 @@ func TestSlotGoTmpDir(t *testing.T) {
 			if !proctest.Alive(t, pid) {
 				return
 			}
-			time.Sleep(20 * time.Millisecond)
+			runtime.Gosched()
 		}
 	}
 
