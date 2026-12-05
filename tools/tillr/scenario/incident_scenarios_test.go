@@ -306,7 +306,7 @@ func TestScenarioIncidentRepairWithRedForkCheck(t *testing.T) {
 		"rules": []map[string]any{
 			{
 				"id":   "fix-greet",
-				"when": map[string]any{"prompt_contains": "fixer-main"},
+				"when": map[string]any{"prompt_contains": "fixer-main-suite-heavy"},
 				"tool_calls": []map[string]any{
 					{
 						"tool":       "edit_file",
@@ -314,7 +314,7 @@ func TestScenarioIncidentRepairWithRedForkCheck(t *testing.T) {
 						"old_string": "\"broken\"",
 						"new_string": "\"salutations\"",
 					},
-					{"tool": "report_progress", "criterion": "c1"},
+					{"tool": "report_progress", "criterion": "trunk-green"},
 					{"tool": "bash", "command": "git add greet/greet.go && git commit -m 'fix(greet): repair greeting'"},
 				},
 				"end":   map[string]any{"kind": "done", "summary": "Repaired greet.go."},
@@ -365,8 +365,10 @@ func TestScenarioIncidentRepairWithRedForkCheck(t *testing.T) {
 				"seat":     "build",
 				"workflow": "single-worker@v1",
 				"title":    "Repair suite-heavy",
-				"criteria": defaultCriteria("Hello() returns salutations."),
-				"words":    "Fix greet/greet.go for fixer-main-suite-heavy.",
+				"criteria": []map[string]any{
+					{"id": "trunk-green", "text": "Hello() returns salutations (red: suite-heavy).", "claim_class": "verification-only"},
+				},
+				"words": "Fix greet/greet.go for fixer-main-suite-heavy.",
 			},
 		},
 		"expect": map[string]any{
