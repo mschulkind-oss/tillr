@@ -18,9 +18,6 @@ let builtRunDir;
 let builtRunBin;
 
 function tillrRunBin() {
-  if (process.env.TILLR_RUN_BIN) {
-    return process.env.TILLR_RUN_BIN;
-  }
   if (!builtRunBin) {
     const scratchBase = process.env.YOLO_DURABLE_DIR || tmpdir();
     mkdirSync(scratchBase, { recursive: true });
@@ -1095,4 +1092,62 @@ test('pi turn-gap trunk-green notices, rebase_trunk tool, and obstacle trunk gua
   assert.notEqual(rebaseRes.isError, true);
   const rb = JSON.parse(readFileSync(join(durable, 'rebased-base.json'), 'utf8'));
   assert.equal(rb.effective_base_sha, targetSha);
+});
+
+test('offer-check refusal returns in-session, short-circuits same SHA, and passes through unknown', (t) => {
+  const { dir, put, cwd, git, offer } = landFixture(t);
+  mkdirSync(join(cwd, 'tools/gate/checks'), { recursive: true });
+  writeFileSync(join(cwd, 'tools/gate/checks/lint.json'), JSON.stringify({
+    id: 'lint',
+    label: 'lint',
+    scope: 'tree',
+    tier: 'fast',
+    budget_ms: 5000,
+    command: ['sh', '-c', "test ! -f bad.txt || { echo 'forbidden bad.txt'; exit 1; }"],
+  }));
+  git('add', 'tools/gate/checks/lint.json');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'add lint');
+  const base = git('rev-parse', 'HEAD');
+  const callLand = (id) => executeLand(id, cwd, dir, base, () => []);
+
+  // Commit C1 with bad.txt: land throws with check id + output, no landing-offer.json.
+  put('repo/bad.txt', 'bad\n');
+  git('add', 'bad.txt');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'c1 bad');
+  assert.throws(() => callLand('call-1'), /lint[\s\S]*forbidden bad\.txt/);
+  assert.equal(existsSync(offer), false);
+
+  const jsonlPath = join(dir, 'offer-checks.jsonl');
+  const lines1 = readFileSync(jsonlPath, 'utf8').trim().split('\n');
+  assert.equal(lines1.length, 1);
+  assert.match(lines1[0], /"result":"fail"/);
+
+  // Same-SHA short-circuit via offer_refused: no second offer-checks.jsonl line.
+  assert.throws(() => callLand('call-1b'), /already failed offer checks/);
+  assert.equal(existsSync(offer), false);
+  const lines2 = readFileSync(jsonlPath, 'utf8').trim().split('\n');
+  assert.equal(lines2.length, 1);
+
+  // Unknown pass-through on C2 when tillr-gate exits 4 without config edits.
+  rmSync(join(cwd, 'bad.txt'));
+  git('add', '-A');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'c2 fix');
+
+  const stubDir = mkdtempSync(join(tmpdir(), 'stub-gate-'));
+  t.after(() => rmSync(stubDir, { recursive: true, force: true }));
+  const stubGate = join(stubDir, 'tillr-gate');
+  writeFileSync(stubGate, '#!/bin/sh\necho "runner crashed" >&2\nexit 4\n', { mode: 0o755 });
+  const prevGateBin = process.env.TILLR_GATE_BIN;
+  process.env.TILLR_GATE_BIN = stubGate;
+  t.after(() => {
+    if (prevGateBin === undefined) delete process.env.TILLR_GATE_BIN;
+    else process.env.TILLR_GATE_BIN = prevGateBin;
+  });
+
+  const parked = callLand('call-2');
+  assert.equal(parked.park, true);
+  assert.equal(existsSync(offer), true);
+  const lines3 = readFileSync(jsonlPath, 'utf8').trim().split('\n');
+  assert.equal(lines3.length, 2);
+  assert.match(lines3[1], /"result":"unknown"/);
 });

@@ -12,6 +12,7 @@
       {
         "id": "unit-fast",
         "scope": "change",
+        "offer": false,
         "reads": ["greet/"],
         "command": ["sh", "-c", "cd greet && go test ./..."]
       }

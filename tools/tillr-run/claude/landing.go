@@ -16,11 +16,16 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/checkresult"
+	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/settings"
 )
 
 const (
@@ -223,10 +228,462 @@ func DirtyPaths(cwd string) ([]string, error) {
 	return dirtyPaths(cwd)
 }
 
-// UnformattedPaths runs tools/gate/checks/format.json when present in cwd and
-// returns any reported unformatted paths.
-func UnformattedPaths(cwd string) []string {
-	return unformattedPaths(cwd)
+const maxOfferCheckInlineBytes = 30000
+
+// OfferCheckRequest carries the inputs needed to run declared offer checks
+// against a clean committed worktree before writing landing-offer.json.
+type OfferCheckRequest struct {
+	CWD        string
+	DurableDir string
+	BaseSHA    string
+	HeadSHA    string
+	CallID     string
+}
+
+// RunOfferChecks runs `tillr-gate checks --offer --scope-to-change` for a clean
+// committed worktree, records fail/unknown outcomes in offer-checks.jsonl and
+// landing-state.json's offer_refused, and returns *RefusalError when the offer
+// should be refused inside the active session.
+func RunOfferChecks(req OfferCheckRequest) error {
+	if req.CWD == "" || req.BaseSHA == "" {
+		return nil
+	}
+	head := strings.TrimSpace(req.HeadSHA)
+	if head == "" {
+		var err error
+		head, err = headOf(req.CWD)
+		if err != nil {
+			return err
+		}
+	}
+	if head == "" || head == req.BaseSHA {
+		return nil
+	}
+	if movedBeyondBranch(req.CWD, req.BaseSHA, head) {
+		return &RefusalError{fmt.Sprintf("This branch does not contain the staged base %s, which moved ahead of where the branch started. Merge or rebase onto %s, commit, and call `land` again.", req.BaseSHA, req.BaseSHA)}
+	}
+	if dirty, err := dirtyPaths(req.CWD); err == nil && len(dirty) > 0 {
+		return &RefusalError{"Commit or remove these uncommitted paths:\n" + strings.Join(dirty, "\n")}
+	}
+
+	// Short-circuit repeated HEAD SHAs recorded in landing-state.json's offer_refused.
+	statePath := ""
+	if req.DurableDir != "" {
+		statePath = filepath.Join(req.DurableDir, "landing-state.json")
+		if state, err := readRecord(statePath); err == nil && state != nil {
+			if offerRefused, ok := state["offer_refused"].([]any); ok {
+				for _, rawEntry := range offerRefused {
+					entry, _ := rawEntry.(map[string]any)
+					if strField(entry, "commit") == head {
+						msg := fmt.Sprintf("Commit %s already failed offer checks; commit a fix or report an obstacle.", head)
+						if saved := strField(entry, "answer"); saved != "" {
+							msg += "\n" + saved
+						}
+						return &RefusalError{msg}
+					}
+				}
+			}
+		}
+	}
+
+	// Skip cleanly when neither .tillr.toml [gate] checks_dir nor default tools/gate/checks/ exists.
+	checksDir, cfgErr := settings.ReadChecksDir(req.CWD)
+	if cfgErr == nil {
+		_, cfgStat := os.Stat(filepath.Join(req.CWD, checksDir))
+		_, defStat := os.Stat(filepath.Join(req.CWD, settings.DefaultChecksDir))
+		if os.IsNotExist(cfgStat) && os.IsNotExist(defStat) {
+			return nil
+		}
+	}
+
+	seq := nextOfferCheckSeq(req.DurableDir)
+	var logDir string
+	if req.DurableDir != "" {
+		logDir = filepath.Join(req.DurableDir, "offer-checks", strconv.Itoa(seq))
+	} else {
+		tmp, err := os.MkdirTemp("", "tillr-offer-checks-*")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(tmp)
+		logDir = tmp
+	}
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		return err
+	}
+
+	started := time.Now().UTC()
+	gateBin := resolveTillrGateBin()
+	args := []string{
+		"checks",
+		"--offer",
+		"--scope-to-change",
+		"--base", req.BaseSHA,
+		"--head", head,
+		"--worktree", req.CWD,
+		"--logs", logDir,
+	}
+	cmd := exec.Command(gateBin, args...)
+	cmd.Dir = req.CWD
+	cmd.Env = offerCheckEnv()
+	var stdoutBuf, stderrBuf strings.Builder
+	cmd.Stdout = &stdoutBuf
+	cmd.Stderr = &stderrBuf
+	cmdErr := cmd.Run()
+	wallMS := time.Since(started).Milliseconds()
+
+	type verdictCheck struct {
+		CheckID      string `json:"check_id"`
+		Result       string `json:"result"`
+		DurationMS   int64  `json:"duration_ms"`
+		OverBudgetMS int64  `json:"over_budget_ms,omitempty"`
+		LogRef       string `json:"log_ref"`
+	}
+	type verdictPayload struct {
+		TreeSHA string         `json:"tree_sha"`
+		Result  string         `json:"result"`
+		Checks  []verdictCheck `json:"checks"`
+	}
+
+	var (
+		parsedOK bool
+		verdict  verdictPayload
+		outcome  = checkresult.Unknown
+		results  []checkresult.Result
+	)
+	if stdoutBytes := bytesTrimSpace([]byte(stdoutBuf.String())); len(stdoutBytes) > 0 {
+		if env, decErr := record.Decode(stdoutBytes); decErr == nil && len(env.Payload) > 0 {
+			if json.Unmarshal(env.Payload, &verdict) == nil {
+				parsedOK = true
+				for _, c := range verdict.Checks {
+					results = append(results, checkresult.Classify(checkresult.Observation{
+						Check:  c.CheckID,
+						Commit: verdict.TreeSHA,
+						Source: checkresult.ResultWord,
+						Word:   c.Result,
+					}))
+				}
+				agg := checkresult.Aggregate(checkresult.RunnerOrder, results)
+				outcome = agg.Outcome
+			}
+		}
+	}
+
+	if parsedOK && outcome == checkresult.Pass {
+		if req.DurableDir != "" {
+			_ = os.RemoveAll(logDir)
+		}
+		return nil
+	}
+
+	// Record per-check logs under <run-scratch>/offer-checks/<seq>/<id>.log and append offer-checks.jsonl.
+	var (
+		failedChecks []string
+		checkEntries []map[string]any
+		failingLogs  []offerCheckFailureDetail
+	)
+	if parsedOK {
+		for i, c := range verdict.Checks {
+			res := results[i]
+			relLog := ""
+			absLog := ""
+			if c.LogRef != "" {
+				target := filepath.Join(logDir, c.CheckID+".log")
+				if absSrc, err := filepath.Abs(c.LogRef); err == nil {
+					if absDst, err := filepath.Abs(target); err == nil && absSrc != absDst {
+						if err := copyFile(absSrc, absDst); err == nil {
+							_ = os.Remove(absSrc)
+						}
+					}
+				}
+				if _, err := os.Stat(target); err == nil {
+					absLog = target
+					relLog = filepath.ToSlash(filepath.Join("offer-checks", strconv.Itoa(seq), c.CheckID+".log"))
+				} else {
+					absLog = c.LogRef
+					relLog = c.LogRef
+				}
+			}
+			entry := map[string]any{
+				"id":          c.CheckID,
+				"result":      string(res.Outcome),
+				"duration_ms": c.DurationMS,
+			}
+			if c.OverBudgetMS > 0 {
+				entry["over_budget_ms"] = c.OverBudgetMS
+			}
+			if relLog != "" {
+				entry["log_path"] = relLog
+			}
+			checkEntries = append(checkEntries, entry)
+			if res.Outcome == checkresult.Fail {
+				failedChecks = append(failedChecks, c.CheckID)
+				failingLogs = append(failingLogs, offerCheckFailureDetail{
+					ID:      c.CheckID,
+					LogPath: absLog,
+				})
+			}
+		}
+	} else {
+		gateLog := filepath.Join(logDir, "tillr-gate.log")
+		detail := strings.TrimSpace(stderrBuf.String())
+		if cmdErr != nil {
+			if detail != "" {
+				detail += "\n"
+			}
+			detail += cmdErr.Error()
+		}
+		_ = os.WriteFile(gateLog, []byte(detail+"\n"), 0o644)
+	}
+
+	treeSHA := verdict.TreeSHA
+	if treeSHA == "" {
+		if out, err := gitRun(req.CWD, "rev-parse", "--verify", head+"^{tree}"); err == nil {
+			treeSHA = strings.TrimSpace(out)
+		}
+	}
+
+	if req.DurableDir != "" {
+		jsonlRecord := map[string]any{
+			"seq":           seq,
+			"at":            started.Format(time.RFC3339Nano),
+			"call_id":       req.CallID,
+			"base_sha":      req.BaseSHA,
+			"head_sha":      head,
+			"tree_sha":      treeSHA,
+			"result":        string(outcome),
+			"wall_ms":       wallMS,
+			"failed_checks": failedChecks,
+			"checks":        checkEntries,
+		}
+		if err := appendOfferCheckRecord(filepath.Join(req.DurableDir, "offer-checks.jsonl"), jsonlRecord); err != nil {
+			return err
+		}
+	}
+
+	if outcome == checkresult.Fail {
+		effectiveChecksDir := checksDir
+		if effectiveChecksDir == "" {
+			effectiveChecksDir = settings.DefaultChecksDir
+		}
+		refusal := formatOfferCheckRefusal(req.CWD, effectiveChecksDir, req.BaseSHA, failingLogs)
+		if statePath != "" {
+			_ = recordOfferRefusal(statePath, head, req.CallID, refusal)
+		}
+		return &RefusalError{refusal}
+	}
+
+	// Unknown outcome: refuse in-session only if base..head edited .tillr.toml or <checks_dir>/.
+	effectiveChecksDir := checksDir
+	if effectiveChecksDir == "" {
+		effectiveChecksDir = settings.DefaultChecksDir
+	}
+	if editedGateConfig(req.CWD, req.BaseSHA, head, effectiveChecksDir) {
+		detail := strings.TrimSpace(stderrBuf.String())
+		if detail == "" && cmdErr != nil {
+			detail = cmdErr.Error()
+		}
+		if detail == "" && cfgErr != nil {
+			detail = cfgErr.Error()
+		}
+		logPath := filepath.Join(logDir, "tillr-gate.log")
+		if len(failingLogs) > 0 && failingLogs[0].LogPath != "" {
+			logPath = failingLogs[0].LogPath
+		}
+		bounded := boundOfferCheckOutput(detail, logPath)
+		refusal := fmt.Sprintf("Offer check evaluation failed because .tillr.toml or %s/ changed in %s..%s:\n%s\n\nLog: %s\nFix the configuration or check declaration and commit a new HEAD before calling `land` again.",
+			effectiveChecksDir, req.BaseSHA, head, bounded, logPath)
+		if statePath != "" {
+			_ = recordOfferRefusal(statePath, head, req.CallID, refusal)
+		}
+		return &RefusalError{refusal}
+	}
+
+	// Other unknown outcomes never convict the worker's commit: log warning and pass through.
+	detail := strings.TrimSpace(stderrBuf.String())
+	if detail == "" && cmdErr != nil {
+		detail = cmdErr.Error()
+	}
+	if detail == "" {
+		detail = "unknown outcome"
+	}
+	fmt.Fprintf(os.Stderr, "tillr-run offer-check: %s; passing offer through\n", detail)
+	return nil
+}
+
+type offerCheckFailureDetail struct {
+	ID      string
+	LogPath string
+}
+
+func resolveTillrGateBin() string {
+	if env := strings.TrimSpace(os.Getenv("TILLR_GATE_BIN")); env != "" {
+		return env
+	}
+	if exe, err := os.Executable(); err == nil {
+		base := filepath.Base(exe)
+		if strings.HasPrefix(base, "tillr-run") && !strings.HasSuffix(base, ".test") {
+			sibling := filepath.Join(filepath.Dir(exe), "tillr-gate")
+			if info, statErr := os.Stat(sibling); statErr == nil && !info.IsDir() {
+				return sibling
+			}
+		}
+	}
+	return "tillr-gate"
+}
+
+func nextOfferCheckSeq(durableDir string) int {
+	if durableDir == "" {
+		return 1
+	}
+	raw, err := os.ReadFile(filepath.Join(durableDir, "offer-checks.jsonl"))
+	if err != nil {
+		return 1
+	}
+	maxSeq := 0
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		var entry struct {
+			Seq int `json:"seq"`
+		}
+		if json.Unmarshal([]byte(line), &entry) == nil && entry.Seq > maxSeq {
+			maxSeq = entry.Seq
+		}
+	}
+	return maxSeq + 1
+}
+
+func appendOfferCheckRecord(path string, rec map[string]any) error {
+	line, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	line = append(line, '\n')
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err == nil {
+		defer syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	}
+	_, err = f.Write(line)
+	return err
+}
+
+func recordOfferRefusal(statePath, head, callID, answer string) error {
+	state, err := readRecord(statePath)
+	if err != nil {
+		return err
+	}
+	if state == nil {
+		state = map[string]any{}
+	}
+	existing, _ := state["offer_refused"].([]any)
+	for _, rawEntry := range existing {
+		if entry, ok := rawEntry.(map[string]any); ok && strField(entry, "commit") == head {
+			return nil
+		}
+	}
+	existing = append(existing, map[string]any{
+		"commit":  head,
+		"call_id": callID,
+		"answer":  answer,
+	})
+	state["offer_refused"] = existing
+	return writeOffer(statePath, state)
+}
+
+func editedGateConfig(cwd, base, head, checksDir string) bool {
+	out, err := gitRun(cwd, "diff", "--name-only", base, head)
+	if err != nil {
+		return false
+	}
+	prefix := strings.TrimSuffix(filepath.ToSlash(checksDir), "/") + "/"
+	for _, line := range strings.Split(out, "\n") {
+		p := strings.TrimSpace(line)
+		if p == "" {
+			continue
+		}
+		if p == ".tillr.toml" || strings.HasPrefix(p, prefix) || p == strings.TrimSuffix(prefix, "/") {
+			return true
+		}
+	}
+	return false
+}
+
+func readCheckDeclMeta(cwd, checksDir, id string) (label, command string) {
+	decl, err := readRecord(filepath.Join(cwd, checksDir, id+".json"))
+	if err != nil || decl == nil {
+		return "", ""
+	}
+	label = strField(decl, "label")
+	if rawCmd, ok := decl["command"].([]any); ok && len(rawCmd) > 0 {
+		parts := make([]string, 0, len(rawCmd))
+		for _, a := range rawCmd {
+			if s, ok := a.(string); ok {
+				parts = append(parts, s)
+			}
+		}
+		command = strings.Join(parts, " ")
+	}
+	return label, command
+}
+
+func boundOfferCheckOutput(raw, logPath string) string {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) <= maxOfferCheckInlineBytes {
+		return trimmed
+	}
+	const headBytes = 5000
+	const tailBytes = 25000
+	return trimmed[:headBytes] +
+		fmt.Sprintf("\n... (truncated %d bytes; full log at %s) ...\n", len(trimmed)-(headBytes+tailBytes), logPath) +
+		trimmed[len(trimmed)-tailBytes:]
+}
+
+func formatOfferCheckRefusal(cwd, checksDir, baseSHA string, failures []offerCheckFailureDetail) string {
+	var b strings.Builder
+	b.WriteString("Offer checks failed before landing:\n")
+	var ids []string
+	for _, f := range failures {
+		ids = append(ids, f.ID)
+		label, command := readCheckDeclMeta(cwd, checksDir, f.ID)
+		fmt.Fprintf(&b, "\n### %s", f.ID)
+		if label != "" && label != f.ID {
+			fmt.Fprintf(&b, " (%s)", label)
+		}
+		b.WriteByte('\n')
+		if command != "" {
+			fmt.Fprintf(&b, "Command: %s\n", command)
+		}
+		if f.LogPath != "" {
+			fmt.Fprintf(&b, "Log: %s\n", f.LogPath)
+			if raw, err := os.ReadFile(f.LogPath); err == nil {
+				if out := boundOfferCheckOutput(string(raw), f.LogPath); out != "" {
+					fmt.Fprintf(&b, "%s\n", out)
+				}
+			}
+		}
+	}
+	fmt.Fprintf(&b, "\nValid moves:\n1. If this change caused the failure: fix the files, commit (or `git commit --amend`) a new HEAD, and call `land` again.\n2. If a scope=\"tree\" check is already failing on untouched base %s: report `obstacle` with kind=\"trunk\", checks=%q, base=%q (or `RESULT: blocked` with `OBSTACLE: trunk` under footer mode).",
+		baseSHA, strings.Join(ids, ", "), baseSHA)
+	return b.String()
+}
+
+func copyFile(src, dst string) error {
+	raw, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(dst, raw, 0o644)
+}
+
+func bytesTrimSpace(b []byte) []byte {
+	return []byte(strings.TrimSpace(string(b)))
 }
 
 func headOf(cwd string) (string, error) {
@@ -282,6 +739,37 @@ func dirtyPaths(cwd string) ([]string, error) {
 	return paths, nil
 }
 
+// offerCheckEnv is the environment the gate checks run in: the worker's, minus the lane
+// shim layer. The checks are the repository's own gate commands, not the worker's, so a
+// whole-suite guard meant for the worker's shell must not refuse them.
+func offerCheckEnv() []string {
+	base := formatCheckEnv()
+	if base == nil {
+		base = os.Environ()
+	}
+	shimBin := strings.TrimRight(os.Getenv("TILLR_SHIM_BIN"), "/")
+	if shimBin == "" {
+		return base
+	}
+	out := make([]string, 0, len(base))
+	for _, entry := range base {
+		switch {
+		case strings.HasPrefix(entry, "BASH_ENV="), strings.HasPrefix(entry, "TILLR_SEAT_BASH_ENV="):
+			continue
+		case strings.HasPrefix(entry, "PATH="):
+			var keep []string
+			for _, dir := range filepath.SplitList(strings.TrimPrefix(entry, "PATH=")) {
+				if strings.TrimRight(dir, "/") != shimBin {
+					keep = append(keep, dir)
+				}
+			}
+			entry = "PATH=" + strings.Join(keep, string(os.PathListSeparator))
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
 func formatCheckEnv() []string {
 	tmpdir := os.Getenv("TMPDIR")
 	if tmpdir == "" {
@@ -297,58 +785,6 @@ func formatCheckEnv() []string {
 	for _, entry := range env {
 		if !strings.HasPrefix(entry, "TMPDIR=") {
 			out = append(out, entry)
-		}
-	}
-	return out
-}
-
-func unformattedPaths(cwd string) []string {
-	decl, err := readRecord(filepath.Join(cwd, "tools/gate/checks/format.json"))
-	if err != nil || decl == nil {
-		return nil
-	}
-	rawCmd, ok := decl["command"].([]any)
-	if !ok || len(rawCmd) == 0 {
-		return nil
-	}
-	command := make([]string, 0, len(rawCmd))
-	for _, arg := range rawCmd {
-		s, ok := arg.(string)
-		if !ok || s == "" {
-			return nil
-		}
-		command = append(command, s)
-	}
-	cmd := exec.Command(command[0], command[1:]...)
-	cmd.Dir = cwd
-	if env := formatCheckEnv(); env != nil {
-		cmd.Env = env
-	}
-	var stdout, stderr strings.Builder
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err = cmd.Run()
-	if err == nil {
-		return nil
-	}
-	if lines := nonEmptyLines(stdout.String()); len(lines) > 0 {
-		return lines
-	}
-	if lines := nonEmptyLines(stderr.String()); len(lines) > 0 {
-		return lines
-	}
-	code := 1
-	if exitErr, ok := err.(*exec.ExitError); ok {
-		code = exitErr.ExitCode()
-	}
-	return []string{fmt.Sprintf("%s exited %d", strings.Join(command, " "), code)}
-}
-
-func nonEmptyLines(s string) []string {
-	var out []string
-	for _, line := range strings.Split(s, "\n") {
-		if trimmed := strings.TrimSpace(line); trimmed != "" {
-			out = append(out, trimmed)
 		}
 	}
 	return out
@@ -558,12 +994,6 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 		if movedBeyondBranch(req.CWD, effectiveBase, head) {
 			return nil, &RefusalError{fmt.Sprintf("This branch does not contain the staged base %s, which moved ahead of where the branch started. Merge or rebase onto %s, commit, and call `%s` again.", effectiveBase, effectiveBase, landLabel)}
 		}
-		if unformatted := unformattedPaths(req.CWD); len(unformatted) > 0 {
-			return nil, &RefusalError{
-				"Format these files (and run `just pack-sync` if `tools/tillr*` changed), then amend the commit before calling land:\n" +
-					strings.Join(unformatted, "\n"),
-			}
-		}
 		for _, rawEntry := range refusedList {
 			entry, _ := rawEntry.(map[string]any)
 			if strField(entry, "commit") == head {
@@ -572,6 +1002,15 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 				}
 				return nil, &RefusalError{fmt.Sprintf("This commit was already refused. A new commit is required.\n%s", strField(entry, "answer"))}
 			}
+		}
+		if err := RunOfferChecks(OfferCheckRequest{
+			CWD:        req.CWD,
+			DurableDir: req.DurableDir,
+			BaseSHA:    effectiveBase,
+			HeadSHA:    head,
+			CallID:     req.CallID,
+		}); err != nil {
+			return nil, err
 		}
 		leftUndone, err := validateLeftUndone(toolInput["left_undone"])
 		if err != nil {
@@ -1376,7 +1815,8 @@ func stopHook(event map[string]any, durable, base string, allowNoChange bool) (s
 	if idx := strings.LastIndex(trimmedText, "\n"); idx >= 0 {
 		lastLine = trimmedText[idx+1:]
 	}
-	if allowUnchanged && head == base && status == "" && strings.TrimSpace(lastLine) == "RESULT: done" {
+	effectiveBase := run.ResolveEffectiveNodeBase(durable, base)
+	if allowUnchanged && head == effectiveBase && status == "" && strings.TrimSpace(lastLine) == "RESULT: done" {
 		return "", nil
 	}
 	diff, err := gitRun(cwd, "diff", "HEAD")
@@ -1390,6 +1830,23 @@ func stopHook(event map[string]any, durable, base string, allowNoChange bool) (s
 	if prev, err := os.ReadFile(mark); err == nil {
 		if strings.TrimSpace(string(prev)) == fingerprint {
 			return "", nil
+		}
+	}
+	if effectiveBase != "" && head != effectiveBase && status == "" && strings.TrimSpace(lastLine) == "RESULT: done" {
+		if err := RunOfferChecks(OfferCheckRequest{
+			CWD:        cwd,
+			DurableDir: durable,
+			BaseSHA:    effectiveBase,
+			HeadSHA:    head,
+		}); err != nil {
+			var ref *refusalError
+			if errors.As(err, &ref) {
+				if writeErr := os.WriteFile(mark, []byte(fingerprint+"\n"), 0644); writeErr != nil {
+					return "", writeErr
+				}
+				return ref.msg, nil
+			}
+			return "", err
 		}
 	}
 	if err := os.WriteFile(mark, []byte(fingerprint+"\n"), 0644); err != nil {

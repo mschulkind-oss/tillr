@@ -90,6 +90,8 @@ func dispatch(args []string) int {
 		return extract.RunCLI(rest, os.Stdin, os.Stdout, os.Stderr)
 	case "probe-check":
 		return probeCheckFace(rest)
+	case "offer-check":
+		return offerCheckFace(rest)
 	case "native-agent":
 		return native.RunCLI(rest, os.Stdout, os.Stderr)
 	default:
@@ -527,7 +529,38 @@ func printRecord(env record.Envelope) int {
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "exec, wall, pause, request, lanes, status, release, lane-rebase, mark-copied-usage, copied-usage, claude-landing, claude-quota, pi-build-agent-dir, pi-stop-at-gap, pi-compact, pi-landing-call-held, extract-report, probe-check or native-agent"
+const faceList = "exec, wall, pause, request, lanes, status, release, lane-rebase, mark-copied-usage, copied-usage, claude-landing, claude-quota, pi-build-agent-dir, pi-stop-at-gap, pi-compact, pi-landing-call-held, extract-report, probe-check, offer-check or native-agent"
+
+func offerCheckFace(args []string) int {
+	fs := newFlagSet("offer-check")
+	cwd := fs.String("cwd", "", "the worktree directory (required)")
+	durable := fs.String("durable", "", "the run scratch directory (required)")
+	base := fs.String("base", "", "the base commit SHA (required)")
+	head := fs.String("head", "", "the head commit SHA (required)")
+	callID := fs.String("call-id", "", "optional ending tool call id")
+	if err := parseFlags(fs, args); err != nil {
+		return fail(err)
+	}
+	if *cwd == "" || *durable == "" || *base == "" || *head == "" || fs.NArg() > 0 {
+		return fail(run.Usagef("offer-check needs --cwd <worktree> --durable <scratch> --base <base> --head <head> [--call-id <id>]"))
+	}
+	err := claude.RunOfferChecks(claude.OfferCheckRequest{
+		CWD:        *cwd,
+		DurableDir: *durable,
+		BaseSHA:    *base,
+		HeadSHA:    *head,
+		CallID:     *callID,
+	})
+	if err != nil {
+		var ref *claude.RefusalError
+		if errors.As(err, &ref) {
+			fmt.Println(ref.Error())
+			return record.ExitNegative
+		}
+		return fail(err)
+	}
+	return record.ExitOK
+}
 
 func probeCheckFace(args []string) int {
 	fs := newFlagSet("probe-check")

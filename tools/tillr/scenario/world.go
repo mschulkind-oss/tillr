@@ -52,6 +52,7 @@ type CheckSpec struct {
 	ID            string   `json:"id"`
 	Label         string   `json:"label,omitempty"`
 	Scope         string   `json:"scope"`
+	Offer         *bool    `json:"offer,omitempty"`
 	Reads         []string `json:"reads"`
 	OutsideInputs []string `json:"outside_inputs,omitempty"`
 	// LaneGateSelects names paths whose change runs this heavy check in the
@@ -657,6 +658,9 @@ func (w *World) writeCheckFile(c CheckSpec, tier string) error {
 		"tier":    tier,
 		"reads":   c.Reads,
 		"tools":   []string{"sh"},
+	}
+	if c.Offer != nil {
+		doc["offer"] = *c.Offer
 	}
 	if len(c.OutsideInputs) > 0 {
 		doc["outside_inputs"] = c.OutsideInputs

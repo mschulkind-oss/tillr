@@ -26,9 +26,11 @@ type workerRecords struct {
 	logOffset          int64
 	timeoutOffset      int64
 	stuckOffset        int64
+	offerCheckOffset   int64
 	modelTimeouts      int
 	reprompts          int
 	endingCallFailures int
+	offerCheckSeq      int
 	itemTitle          string
 	endingToolCalls    map[string]string
 	recorded           bool
@@ -260,7 +262,7 @@ func newWorkerRecords(ctx context.Context, s *store.Store, req Request, dir, log
 					w.itemTitle = title
 				}
 			}
-			rows, err := r.Query(`SELECT kind,payload FROM events WHERE object_type='run' AND object_id=? AND kind IN ('run.progress','run.child-session','run.children-recorded','run.model-timeout','run.reprompt','run.ending-call-failed') ORDER BY seq`, req.RunID)
+			rows, err := r.Query(`SELECT kind,payload FROM events WHERE object_type='run' AND object_id=? AND kind IN ('run.progress','run.child-session','run.children-recorded','run.model-timeout','run.reprompt','run.ending-call-failed','run.offer-check') ORDER BY seq`, req.RunID)
 			if err != nil {
 				return err
 			}
@@ -328,11 +330,24 @@ func newWorkerRecords(ctx context.Context, s *store.Store, req Request, dir, log
 					if ef.Count > w.endingCallFailures {
 						w.endingCallFailures = ef.Count
 					}
+				case OfferCheckKind:
+					var oc struct {
+						Seq int `json:"seq"`
+					}
+					if err := json.Unmarshal([]byte(body), &oc); err != nil {
+						return err
+					}
+					if oc.Seq > w.offerCheckSeq {
+						w.offerCheckSeq = oc.Seq
+					}
 				}
 			}
 			return rows.Err()
 		})
 	})
+	if err == nil && w.offerCheckSeq > 0 && dir != "" {
+		w.offerCheckOffset = resumeOfferCheckOffset(filepath.Join(dir, "offer-checks.jsonl"), w.offerCheckSeq)
+	}
 	return w, err
 }
 
@@ -389,6 +404,9 @@ func (w *workerRecords) observe(ctx context.Context, final bool) error {
 		return err
 	}
 	if err := w.observeRunStuckEvents(ctx); err != nil {
+		return err
+	}
+	if err := w.observeOfferChecks(ctx); err != nil {
 		return err
 	}
 	marker, err := os.ReadFile(filepath.Join(w.dir, "child-sessions-recorded"))
@@ -955,6 +973,94 @@ func (w *workerRecords) observeRunStuckEvents(ctx context.Context) error {
 			}
 		}
 		w.stuckOffset += int64(len(raw))
+	}
+	return nil
+}
+
+func resumeOfferCheckOffset(path string, ingestedSeq int) int64 {
+	if ingestedSeq <= 0 || path == "" {
+		return 0
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	reader := bufio.NewReader(f)
+	var offset int64
+	for {
+		raw, err := reader.ReadBytes('\n')
+		if len(raw) == 0 && err == io.EOF {
+			break
+		}
+		if err == io.EOF && raw[len(raw)-1] != '\n' {
+			break
+		}
+		var entry struct {
+			Seq int `json:"seq"`
+		}
+		if json.Unmarshal(raw, &entry) != nil || entry.Seq > ingestedSeq {
+			break
+		}
+		offset += int64(len(raw))
+		if err != nil {
+			break
+		}
+	}
+	return offset
+}
+
+// observeOfferChecks scans complete JSONL lines appended to <dir>/offer-checks.jsonl
+// since w.offerCheckOffset and records one run.offer-check event per new line.
+func (w *workerRecords) observeOfferChecks(ctx context.Context) error {
+	if w.dir == "" {
+		return nil
+	}
+	path := filepath.Join(w.dir, "offer-checks.jsonl")
+	f, err := os.Open(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if _, err = f.Seek(w.offerCheckOffset, io.SeekStart); err != nil {
+		return err
+	}
+	reader := bufio.NewReader(f)
+	for {
+		raw, err := reader.ReadBytes('\n')
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		var entry map[string]any
+		if json.Unmarshal(raw, &entry) != nil || entry == nil {
+			w.offerCheckOffset += int64(len(raw))
+			continue
+		}
+		seq := 0
+		if rawSeq, ok := entry["seq"].(float64); ok {
+			seq = int(rawSeq)
+		}
+		if seq > 0 && seq <= w.offerCheckSeq {
+			w.offerCheckOffset += int64(len(raw))
+			continue
+		}
+		payload := w.baseRunEventPayload()
+		for k, v := range entry {
+			payload[k] = v
+		}
+		if err := w.append(ctx, OfferCheckKind, payload); err != nil {
+			return err
+		}
+		if seq > w.offerCheckSeq {
+			w.offerCheckSeq = seq
+		}
+		w.offerCheckOffset += int64(len(raw))
 	}
 	return nil
 }

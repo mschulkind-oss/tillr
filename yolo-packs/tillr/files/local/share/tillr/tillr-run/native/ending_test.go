@@ -1208,3 +1208,120 @@ func TestNativeTrunkGreenNoticesRebaseTrunkAndObstacleGuard(t *testing.T) {
 		t.Fatalf("expected obs-2 parked, got %s", offerRaw)
 	}
 }
+
+func TestOfferCheckRefusalReturnsInSessionWithoutParking(t *testing.T) {
+	root := t.TempDir()
+	artifactDir := filepath.Join(root, "artifacts")
+	workDir := filepath.Join(root, "work")
+	durableDir := filepath.Join(root, "scratch")
+	for _, d := range []string{artifactDir, workDir, durableDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	initGitWorktree(t, workDir)
+	checksDir := filepath.Join(workDir, "tools", "gate", "checks")
+	if err := os.MkdirAll(checksDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lintDecl := `{"id":"lint","label":"lint","scope":"tree","tier":"fast","budget_ms":5000,"command":["sh","-c","test ! -f bad.txt || { echo 'forbidden bad.txt'; exit 1; }"]}`
+	baseSHA := commitChange(t, workDir, filepath.Join("tools", "gate", "checks", "lint.json"), lintDecl, "feat: add lint")
+	c1 := commitChange(t, workDir, "bad.txt", "bad\n", "feat: c1 bad")
+
+	briefPath := filepath.Join(artifactDir, "brief.md")
+	if err := os.WriteFile(briefPath, []byte("brief\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var c2 string
+	turn := 0
+	prov := &funcProvider{fn: func(_ context.Context, req native.TurnRequest) (native.TurnResponse, error) {
+		turn++
+		switch turn {
+		case 1:
+			return native.TurnResponse{
+				ID:         "t1",
+				StopReason: native.StopToolUse,
+				Content:    []native.ContentBlock{{Type: native.BlockToolUse, ID: "call-1", Name: "land", Input: json.RawMessage(`{}`)}},
+			}, nil
+		case 2:
+			// Verify Turn 2 runs in the same session with is_error: true tool_result and no landing-offer.json.
+			if _, err := os.Stat(filepath.Join(durableDir, "landing-offer.json")); !os.IsNotExist(err) {
+				t.Fatalf("landing-offer.json must not exist when offer check fails")
+			}
+			last := req.Messages[len(req.Messages)-1]
+			if last.Role != native.RoleUser || len(last.Content) == 0 {
+				t.Fatalf("expected user tool_result, got %+v", last)
+			}
+			res := last.Content[0]
+			if res.Type != native.BlockToolResult || res.ToolUseID != "call-1" || !res.IsError {
+				t.Fatalf("expected is_error tool_result for call-1, got %+v", res)
+			}
+			if !strings.Contains(res.Content, "lint") || !strings.Contains(res.Content, "forbidden bad.txt") {
+				t.Fatalf("unexpected refusal content: %q", res.Content)
+			}
+			if err := os.Remove(filepath.Join(workDir, "bad.txt")); err != nil {
+				t.Fatal(err)
+			}
+			for _, gitArgs := range [][]string{
+				{"add", "-A"},
+				{"-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "feat: c2 fix"},
+			} {
+				cmd := exec.Command("git", gitArgs...)
+				cmd.Dir = workDir
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("git %v failed: %v\n%s", gitArgs, err, out)
+				}
+			}
+			revCmd := exec.Command("git", "rev-parse", "HEAD")
+			revCmd.Dir = workDir
+			revOut, err := revCmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("git rev-parse HEAD failed: %v\n%s", err, revOut)
+			}
+			c2 = strings.TrimSpace(string(revOut))
+			return native.TurnResponse{
+				ID:         "t2",
+				StopReason: native.StopToolUse,
+				Content:    []native.ContentBlock{{Type: native.BlockToolUse, ID: "call-2", Name: "land", Input: json.RawMessage(`{}`)}},
+			}, nil
+		default:
+			t.Fatalf("unexpected turn %d", turn)
+			return native.TurnResponse{}, nil
+		}
+	}}
+
+	var out bytes.Buffer
+	code := native.Run(context.Background(), native.Config{
+		Backend:          "native",
+		Model:            "mock/test",
+		SessionID:        "77777777-7777-4777-8777-777777777777",
+		ArtifactDir:      artifactDir,
+		WorkDir:          workDir,
+		DurableDir:       durableDir,
+		BaseSHA:          baseSHA,
+		EndingCapability: run.EndingCallSuspends,
+		BriefPath:        briefPath,
+		SessionMode:      "new",
+	}, prov, noopExec{}, &out)
+	if code != native.ExitOK {
+		t.Fatalf("Run exit=%d, want 0", code)
+	}
+	if turn != 2 {
+		t.Fatalf("turns=%d, want 2 in same session", turn)
+	}
+	offerRaw, err := os.ReadFile(filepath.Join(durableDir, "landing-offer.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(offerRaw), c2) || !strings.Contains(string(offerRaw), "call-2") {
+		t.Fatalf("expected landing-offer.json for C2/call-2, got %s", offerRaw)
+	}
+	jsonlRaw, err := os.ReadFile(filepath.Join(durableDir, "offer-checks.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(jsonlRaw), c1) || !strings.Contains(string(jsonlRaw), `"result":"fail"`) {
+		t.Fatalf("expected offer-checks.jsonl fail for C1, got %s", jsonlRaw)
+	}
+}

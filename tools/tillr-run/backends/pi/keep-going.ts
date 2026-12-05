@@ -28,7 +28,8 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 export function resolveEffectiveBase(durable: string | undefined, fallbackBase: string): string {
@@ -110,7 +111,7 @@ export interface Tree {
 	head: string;
 	status: string;
 	content: string;
-	unformatted?: string[];
+	offerCheckFailure?: string;
 	gitError?: string;
 }
 
@@ -311,8 +312,8 @@ export function decide(input: GoalInput): GoalDecision {
 			message: `The goal check could not inspect git (${input.tree.gitError}); fix the git error before ending.`,
 		};
 	}
-	const unformatted = input.tree.unformatted ?? [];
-	if (committed && clean && unformatted.length === 0 && footer && footer !== "no_change") return { action: "settle", reason: "the goal is met: a commit, a clean worktree and a report" };
+	const offerCheckFailure = input.tree.offerCheckFailure ?? "";
+	if (committed && clean && !offerCheckFailure && footer && footer !== "no_change") return { action: "settle", reason: "the goal is met: a commit, a clean worktree and a report" };
 	if (input.readOnly && clean && footer === "done") return { action: "settle", reason: "the goal is met: a read-only step with a clean worktree and a report" };
 	if (unchangedPieceDone(input.allowUnchangedPiece, footer, input.tree, input.base)) {
 		return { action: "settle", reason: "the goal is met: an unchanged piece with a clean worktree and a report" };
@@ -325,10 +326,13 @@ export function decide(input: GoalInput): GoalDecision {
 		return { action: "settle", reason: "the goal is met: a no_change finding with a clean worktree and required fields" };
 	}
 	const fingerprint = createHash("sha256")
-		.update([input.tree.head, input.tree.status, input.tree.content, unformatted.join("\n"), input.text.trim().replace(/\s+/g, " ")].join("\0"))
+		.update([input.tree.head, input.tree.status, input.tree.content, offerCheckFailure, input.text.trim().replace(/\s+/g, " ")].join("\0"))
 		.digest("hex");
 	if (fingerprint === input.previous) {
 		return { action: "settle", reason: "identical repeat: the tree and the report are unchanged since the last nudge" };
+	}
+	if (committed && clean && footer === "done" && offerCheckFailure) {
+		return { action: "continue", fingerprint, message: offerCheckFailure };
 	}
 	const missing: string[] = [];
 	const needsCommit = !input.readOnly && !input.allowUnchangedPiece && !(input.allowNoChange && footer === "no_change");
@@ -337,10 +341,6 @@ export function decide(input: GoalInput): GoalDecision {
 		const paths = input.tree.status.trim().split("\n");
 		const shown = paths.slice(0, 20).join("\n");
 		missing.push(`these paths are uncommitted:\n${shown}${paths.length > 20 ? `\n(and ${paths.length - 20} more)` : ""}`);
-	}
-	if (committed && clean && unformatted.length > 0) {
-		const shown = unformatted.slice(0, 20).join("\n");
-		missing.push(`these files need formatting (run \`just format\`, plus \`just pack-sync\` if \`tools/tillr*\` changed, and amend the commit):\n${shown}${unformatted.length > 20 ? `\n(and ${unformatted.length - 20} more)` : ""}`);
 	}
 	if (!footer) missing.push("your last message has no RESULT footer");
 	else if (footer === "done" && !committed && needsCommit) missing.push("it says RESULT: done, but nothing is committed");
@@ -426,30 +426,24 @@ function textOf(message: any): string {
 	return content.filter((c: any) => c?.type === "text").map((c: any) => c.text ?? "").join("");
 }
 
-function formatCheckCommand(cwd = process.cwd()): string[] | undefined {
-	const path = join(cwd, "tools/gate/checks/format.json");
-	if (!existsSync(path)) return undefined;
-	try {
-		const decl = JSON.parse(readFileSync(path, "utf8"));
-		if (Array.isArray(decl?.command) && decl.command.length > 0 && decl.command.every((arg: unknown) => typeof arg === "string" && arg.length > 0)) {
-			return decl.command;
-		}
-	} catch {
-		return undefined;
+async function runFooterOfferChecks(pi: any, cwd: string, durable: string | undefined, base: string, head: string): Promise<string | undefined> {
+	let scratch = durable;
+	let tempScratch: string | undefined;
+	if (!scratch) {
+		tempScratch = mkdtempSync(join(tmpdir(), "tillr-offer-"));
+		scratch = tempScratch;
 	}
-	return undefined;
+	try {
+		const bin = process.env.TILLR_RUN_BIN || "tillr-run";
+		const r = await pi.exec(bin, ["offer-check", "--cwd", cwd, "--durable", scratch, "--base", base, "--head", head]);
+		if (r?.code === 0) return undefined;
+		return String(r?.stdout ?? "").trim() || String(r?.stderr ?? "").trim() || `tillr-run offer-check exited ${r?.code ?? "non-zero"}`;
+	} finally {
+		if (tempScratch) rmSync(tempScratch, { recursive: true, force: true });
+	}
 }
 
-function parseFormatFindings(cmd: string[], code: number | null | undefined, stdout: string, stderr: string): string[] {
-	if (code === 0) return [];
-	const outLines = stdout.split("\n").map((line) => line.trim()).filter(Boolean);
-	if (outLines.length > 0) return outLines;
-	const errLines = stderr.split("\n").map((line) => line.trim()).filter(Boolean);
-	if (errLines.length > 0) return errLines;
-	return [`${cmd.join(" ")} exited ${code ?? "non-zero"}`];
-}
-
-async function readTree(pi: any, base?: string): Promise<Tree> {
+async function readTree(pi: any, base?: string, durable?: string, footer?: Footer): Promise<Tree> {
 	const runGit = async (cmd: string, script: string): Promise<{ ok: boolean; stdout: string; err: string }> => {
 		const r = await pi.exec("sh", ["-c", script]);
 		if (r.code === 0) return { ok: true, stdout: String(r.stdout ?? ""), err: "" };
@@ -466,23 +460,11 @@ async function readTree(pi: any, base?: string): Promise<Tree> {
 	if (!contentRes.ok) return { head: headRes.stdout.trim(), status: statusRes.stdout, content: "", gitError: contentRes.err };
 	const head = headRes.stdout.trim();
 	const status = statusRes.stdout;
-	let unformatted: string[] | undefined;
-	if (base && head !== "" && head !== base && status.trim() === "") {
-		const cmd = formatCheckCommand();
-		if (cmd) {
-			const tmpdir = process.env.TMPDIR;
-			if (tmpdir) {
-				try {
-					mkdirSync(tmpdir, { recursive: true, mode: 0o700 });
-				} catch {
-					// Best effort; pi.exec will still report if formatting cannot run.
-				}
-			}
-			const r = await pi.exec(cmd[0], cmd.slice(1));
-			unformatted = parseFormatFindings(cmd, r?.code, String(r?.stdout ?? ""), String(r?.stderr ?? ""));
-		}
+	let offerCheckFailure: string | undefined;
+	if (base && head !== "" && head !== base && status.trim() === "" && footer === "done") {
+		offerCheckFailure = await runFooterOfferChecks(pi, process.cwd(), durable, base, head);
 	}
-	return { head, status, content: contentRes.stdout.trim(), unformatted };
+	return { head, status, content: contentRes.stdout.trim(), offerCheckFailure };
 }
 
 export default function keepGoing(pi: any) {
@@ -572,12 +554,13 @@ export default function keepGoing(pi: any) {
 				display: true,
 			}] };
 		}
+		const lastText = textOf(last);
 		const decision = decide({
 			base: effectiveBase,
 			outcome: event?.outcome,
 			stopReason: last?.stopReason,
-			text: textOf(last),
-			tree: await readTree(pi, effectiveBase),
+			text: lastText,
+			tree: await readTree(pi, effectiveBase, durable, footerOf(lastText)),
 			previous,
 			paused: !!pause && existsSync(pause),
 			readOnly: isReadOnlyStep(),

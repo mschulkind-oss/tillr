@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -128,10 +129,6 @@ func keepGoingNudge(ec endingConfig, stopReason, text string, nudges, maxNudges 
 		dirty, _ := claude.DirtyPaths(ec.WorkDir)
 		committed := head != "" && head != effectiveBase
 		clean := len(dirty) == 0
-		var unformatted []string
-		if committed && clean {
-			unformatted = claude.UnformattedPaths(ec.WorkDir)
-		}
 
 		if ec.AllowUnchangedPiece && footer == "done" && head == effectiveBase && clean {
 			return "", false
@@ -142,7 +139,21 @@ func keepGoingNudge(ec endingConfig, stopReason, text string, nudges, maxNudges 
 		if footer == "blocked" || footer == "trunk-broken" {
 			return "", false
 		}
-		if committed && clean && len(unformatted) == 0 && footer != "" && footer != "failed" && footer != "no_change" {
+		if committed && clean && footer != "" && footer != "failed" && footer != "no_change" {
+			if footer == "done" {
+				if err := claude.RunOfferChecks(claude.OfferCheckRequest{
+					CWD:        ec.WorkDir,
+					DurableDir: ec.DurableDir,
+					BaseSHA:    effectiveBase,
+					HeadSHA:    head,
+				}); err != nil {
+					var ref *claude.RefusalError
+					if errors.As(err, &ref) {
+						return ref.Error(), true
+					}
+					return err.Error(), true
+				}
+			}
 			return "", false
 		}
 
@@ -163,15 +174,6 @@ func keepGoingNudge(ec endingConfig, stopReason, text string, nudges, maxNudges 
 				shown = shown[:20]
 			}
 			missing = append(missing, "these paths are uncommitted:\n"+strings.Join(shown, "\n")+suffix)
-		}
-		if committed && clean && len(unformatted) > 0 {
-			shown := unformatted
-			suffix := ""
-			if len(shown) > 20 {
-				suffix = fmt.Sprintf("\n(and %d more)", len(shown)-20)
-				shown = shown[:20]
-			}
-			missing = append(missing, "these files need formatting (run `just format`, plus `just pack-sync` if `tools/tillr*` changed, and amend the commit):\n"+strings.Join(shown, "\n")+suffix)
 		}
 		switch footer {
 		case "":

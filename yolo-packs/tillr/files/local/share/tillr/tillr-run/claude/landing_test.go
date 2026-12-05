@@ -328,7 +328,7 @@ func TestUnformattedGoFilesAreDeniedWithFileNamesUntilFormatted(t *testing.T) {
 	}
 }
 
-func TestUnformattedPathsHandlesMissingOrFileTMPDIR(t *testing.T) {
+func TestOfferChecksHandleMissingOrFileTMPDIR(t *testing.T) {
 	f := newLandingFixture(t)
 	repoRoot, err := filepath.Abs(filepath.Join("..", "..", ".."))
 	if err != nil {
@@ -361,11 +361,15 @@ func TestUnformattedPathsHandlesMissingOrFileTMPDIR(t *testing.T) {
 	}
 	f.sh("git", "add", ".justfile", "tools/gate/checks/format.json", "tools/example/formatted.go")
 	f.sh("git", "commit", "-qm", "formatted")
+	head, err := HeadOf(f.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	missingTmp := filepath.Join(t.TempDir(), "tr-438667-1")
 	t.Setenv("TMPDIR", missingTmp)
-	if got := UnformattedPaths(f.repo); len(got) != 0 {
-		t.Fatalf("missing TMPDIR: got %v, want empty", got)
+	if err := RunOfferChecks(OfferCheckRequest{CWD: f.repo, DurableDir: f.durable, BaseSHA: f.base, HeadSHA: head}); err != nil {
+		t.Fatalf("missing TMPDIR: got %v, want nil", err)
 	}
 	if info, err := os.Stat(missingTmp); err != nil || !info.IsDir() {
 		t.Fatalf("expected %s to be created as directory, err=%v", missingTmp, err)
@@ -376,8 +380,8 @@ func TestUnformattedPathsHandlesMissingOrFileTMPDIR(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("TMPDIR", fileTmp)
-	if got := UnformattedPaths(f.repo); len(got) != 0 {
-		t.Fatalf("file TMPDIR: got %v, want empty", got)
+	if err := RunOfferChecks(OfferCheckRequest{CWD: f.repo, DurableDir: f.durable, BaseSHA: f.base, HeadSHA: head}); err != nil {
+		t.Fatalf("file TMPDIR: got %v, want nil", err)
 	}
 }
 
@@ -1283,5 +1287,136 @@ func TestLandOffersARefusedCommitWhenTheNodeBaseWasRestagedAtIt(t *testing.T) {
 	}
 	if d, reason := f.pre("", "next", nil); d != "defer" || reason != "" {
 		t.Fatalf("report-only refused commit: got (%q, %q), want defer", d, reason)
+	}
+}
+
+func TestOfferCheckRefusalReturnsInSessionWithoutParking(t *testing.T) {
+	f := newLandingFixture(t)
+	checksDir := filepath.Join(f.repo, "tools", "gate", "checks")
+	if err := os.MkdirAll(checksDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lintDecl := map[string]any{
+		"id":        "lint",
+		"label":     "lint",
+		"scope":     "tree",
+		"tier":      "fast",
+		"budget_ms": 5000,
+		"command":   []string{"sh", "-c", "test ! -f bad.txt || { echo 'forbidden bad.txt'; exit 1; }"},
+	}
+	rawDecl, _ := json.Marshal(lintDecl)
+	if err := os.WriteFile(filepath.Join(checksDir, "lint.json"), rawDecl, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.sh("git", "add", "tools/gate/checks/lint.json")
+	f.sh("git", "commit", "-qm", "add lint check")
+	var err error
+	f.base, err = HeadOf(f.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Commit C1 with bad.txt: PreToolUse must deny in-session without writing landing-offer.json.
+	if err := os.WriteFile(filepath.Join(f.repo, "bad.txt"), []byte("bad\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.sh("git", "add", "bad.txt")
+	f.sh("git", "commit", "-qm", "c1 bad")
+	c1, err := HeadOf(f.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	d, reason := f.pre("", "call-1", nil)
+	if d != "deny" || !strings.Contains(reason, "lint") || !strings.Contains(reason, "forbidden bad.txt") || !strings.Contains(reason, "obstacle") {
+		t.Fatalf("C1 PreToolUse = (%q, %q), want deny naming lint, forbidden bad.txt, and obstacle", d, reason)
+	}
+	if _, err := os.Stat(filepath.Join(f.durable, "landing-offer.json")); !os.IsNotExist(err) {
+		t.Fatalf("landing-offer.json must not exist after offer-check refusal")
+	}
+	logPath := filepath.Join(f.durable, "offer-checks", "1", "lint.log")
+	if _, err := os.Stat(logPath); err != nil {
+		t.Fatalf("expected per-check log %s: %v", logPath, err)
+	}
+	jsonlPath := filepath.Join(f.durable, "offer-checks.jsonl")
+	rawJSONL, err := os.ReadFile(jsonlPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(rawJSONL)), "\n")
+	if len(lines) != 1 || !strings.Contains(lines[0], `"result":"fail"`) || !strings.Contains(lines[0], `"lint"`) {
+		t.Fatalf("unexpected offer-checks.jsonl: %s", rawJSONL)
+	}
+
+	// Same-SHA offer_refused short-circuit: no second offer-checks.jsonl entry.
+	d2, reason2 := f.pre("", "call-1b", nil)
+	if d2 != "deny" || !strings.Contains(reason2, "already failed offer checks") {
+		t.Fatalf("same-SHA short-circuit = (%q, %q)", d2, reason2)
+	}
+	rawJSONL2, _ := os.ReadFile(jsonlPath)
+	if len(strings.Split(strings.TrimSpace(string(rawJSONL2)), "\n")) != 1 {
+		t.Fatalf("same-SHA short-circuit must not re-run offer checks; got %s", rawJSONL2)
+	}
+
+	// Stop hook on RESULT: done with C1 also refuses in-session.
+	transcript := filepath.Join(f.durable, "transcript.jsonl")
+	msg, _ := json.Marshal(map[string]any{
+		"type":    "assistant",
+		"message": map[string]any{"content": []any{map[string]any{"type": "text", "text": "RESULT: done"}}},
+	})
+	if err := os.WriteFile(transcript, append(msg, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stopReason, err := stopHook(map[string]any{"cwd": f.repo, "transcript_path": transcript}, f.durable, f.base, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stopReason, "already failed offer checks") {
+		t.Fatalf("stopHook on C1 = %q, want offer-check refusal", stopReason)
+	}
+
+	// Unknown outcome from crashed runner on C2 passes through without convicting commit.
+	if err := os.Remove(filepath.Join(f.repo, "bad.txt")); err != nil {
+		t.Fatal(err)
+	}
+	f.sh("git", "add", "-A")
+	f.sh("git", "commit", "-qm", "c2 fix")
+
+	stubGate := filepath.Join(t.TempDir(), "tillr-gate")
+	if err := os.WriteFile(stubGate, []byte("#!/bin/sh\necho 'runner crashed' >&2\nexit 4\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TILLR_GATE_BIN", stubGate)
+
+	d3, reason3 := f.pre("", "call-2", nil)
+	if d3 != "defer" || reason3 != "" {
+		t.Fatalf("unknown pass-through = (%q, %q), want (defer, '')", d3, reason3)
+	}
+	if _, err := os.Stat(filepath.Join(f.durable, "landing-offer.json")); err != nil {
+		t.Fatalf("expected landing-offer.json on unknown pass-through: %v", err)
+	}
+	rawJSONL3, _ := os.ReadFile(jsonlPath)
+	if !strings.Contains(string(rawJSONL3), `"result":"unknown"`) || !strings.Contains(string(rawJSONL3), c1) {
+		t.Fatalf("expected unknown entry in offer-checks.jsonl, got %s", rawJSONL3)
+	}
+}
+
+func TestOfferCheckEnvDropsTheLaneShimLayer(t *testing.T) {
+	shim := t.TempDir()
+	t.Setenv("TILLR_SHIM_BIN", shim)
+	t.Setenv("BASH_ENV", "/x/lane-bash-env.sh")
+	t.Setenv("TILLR_SEAT_BASH_ENV", "/x/seat.sh")
+	t.Setenv("PATH", shim+string(os.PathListSeparator)+"/usr/bin")
+	var gotPath string
+	for _, entry := range offerCheckEnv() {
+		if strings.HasPrefix(entry, "BASH_ENV=") || strings.HasPrefix(entry, "TILLR_SEAT_BASH_ENV=") {
+			t.Fatalf("offer-check env still carries %s", entry)
+		}
+		if strings.HasPrefix(entry, "PATH=") {
+			gotPath = entry
+		}
+	}
+	if gotPath != "PATH=/usr/bin" {
+		t.Fatalf("offer-check PATH = %q, want PATH=/usr/bin", gotPath)
 	}
 }

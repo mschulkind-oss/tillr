@@ -67,12 +67,14 @@ func TestKeepGoingAnswersAnEndingThatMissesTheGoal(t *testing.T) {
 	for _, entry := range os.Environ() {
 		if !strings.HasPrefix(entry, "BOARD_DRAIN_BRIEF=") &&
 			!strings.HasPrefix(entry, "TILLR_CALL_SUSPENDS=") &&
-			!strings.HasPrefix(entry, "TILLR_ENDING_CAPABILITY=") {
+			!strings.HasPrefix(entry, "TILLR_ENDING_CAPABILITY=") &&
+			!strings.HasPrefix(entry, "TILLR_RUN_BIN=") {
 			cmd.Env = append(cmd.Env, entry)
 		}
 	}
 	cmd.Env = append(cmd.Env,
 		"TILLR_GOAL_BASE="+base,
+		"TILLR_RUN_BIN="+bin,
 		"TILLR_PAUSE_REQUEST="+filepath.Join(dir, "pause"),
 		"GIT_AUTHOR_NAME=fixture", "GIT_AUTHOR_EMAIL=fixture@example.invalid",
 		"GIT_COMMITTER_NAME=fixture", "GIT_COMMITTER_EMAIL=fixture@example.invalid",

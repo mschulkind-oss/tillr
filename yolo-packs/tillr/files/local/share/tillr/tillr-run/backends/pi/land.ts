@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { queryOwedWakes, resolveEffectiveBase, writeAdapterFault } from "./keep-going.ts";
 import { currentItemTitle, outsideWorkEntrySchema, validateOutsideWorkList } from "./outside_work.ts";
@@ -14,34 +14,17 @@ function readRecord(path: string) {
 	}
 }
 
-function formatCheckEnv(): NodeJS.ProcessEnv | undefined {
-	const tmpdir = process.env.TMPDIR;
-	if (!tmpdir) return undefined;
-	try {
-		mkdirSync(tmpdir, { recursive: true, mode: 0o700 });
-		if (statSync(tmpdir).isDirectory()) return undefined;
-	} catch {
-		// Fall through to unset TMPDIR in the child environment.
+function runOfferChecks(cwd: string, durable: string, base: string, head: string, callId: string): void {
+	const args = ["offer-check", "--cwd", cwd, "--durable", durable, "--base", base, "--head", head];
+	if (callId) args.push("--call-id", callId);
+	const result = spawnSync(process.env.TILLR_RUN_BIN || "tillr-run", args, { cwd, encoding: "utf8" });
+	if (result.error) {
+		throw new Error(`tillr-run offer-check failed: ${result.error.message}`);
 	}
-	const env = { ...process.env };
-	delete env.TMPDIR;
-	return env;
-}
-
-function unformattedPaths(cwd: string): string[] {
-	const decl = readRecord(join(cwd, "tools/gate/checks/format.json"));
-	if (!Array.isArray(decl?.command) || decl.command.length === 0 || !decl.command.every((arg: unknown) => typeof arg === "string" && arg.length > 0)) {
-		return [];
+	if (result.status !== 0) {
+		const detail = String(result.stdout ?? "").trim() || String(result.stderr ?? "").trim() || `tillr-run offer-check exited ${result.status ?? "non-zero"}`;
+		throw new Error(detail);
 	}
-	const cmd = decl.command as string[];
-	const env = formatCheckEnv();
-	const result = spawnSync(cmd[0], cmd.slice(1), { cwd, encoding: "utf8", ...(env ? { env } : {}) });
-	if (!result.error && result.status === 0) return [];
-	const outLines = String(result.stdout ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
-	if (outLines.length > 0) return outLines;
-	const errLines = String(result.stderr ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
-	if (errLines.length > 0) return errLines;
-	return [result.error ? result.error.message : `${cmd.join(" ")} exited ${result.status ?? "non-zero"}`];
 }
 
 const park = { content: [], details: {}, park: true };
@@ -147,10 +130,6 @@ export function executeLand(
 	]);
 	const dirty = [...changed].filter((name) => name);
 	if (dirty.length) throw new Error(`Commit or remove these uncommitted paths:\n${dirty.join("\n")}`);
-	const unformatted = unformattedPaths(cwd);
-	if (unformatted.length) {
-		throw new Error(`Format these files (and run \`just pack-sync\` if \`tools/tillr*\` changed), then amend the commit before calling land:\n${unformatted.join("\n")}`);
-	}
 	const refusal = state?.refused?.find((entry: { commit: string; report_only?: boolean }) =>
 		entry.commit === commit && entry.report_only !== true);
 	if (refusal) throw new Error(`This commit was already refused. A new commit is required.\n${refusal.answer}`);
@@ -165,6 +144,7 @@ export function executeLand(
 	const normalizedLeftUndone = validateLeftUndone(leftUndone);
 	const normalizedOutsideWork = validateOutsideWorkList(outsideWork, currentItemTitle(briefPath));
 	const normalizedFlakeClaims = validateFlakeClaims(flakeClaims);
+	runOfferChecks(cwd, durable, effectiveBase, commit, callId);
 
 	const payload: Record<string, unknown> = { call_id: callId, commit, base: effectiveBase, transcript };
 	if (normalizedLeftUndone) payload.left_undone = normalizedLeftUndone;

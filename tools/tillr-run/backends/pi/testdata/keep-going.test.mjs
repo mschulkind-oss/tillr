@@ -1,9 +1,30 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import keepGoing, { allowsNoChange, decide, isReadOnlyBrief } from "../keep-going.ts";
+
+const tillrRunDir = fileURLToPath(new URL("../../../", import.meta.url));
+let builtRunDir;
+let builtRunBin;
+
+test.before(() => {
+	const scratchBase = process.env.YOLO_DURABLE_DIR || tmpdir();
+	mkdirSync(scratchBase, { recursive: true });
+	builtRunDir = mkdtempSync(join(scratchBase, "tillr-run-kg-bin-"));
+	builtRunBin = join(builtRunDir, "tillr-run");
+	execFileSync("go", ["build", "-o", builtRunBin, "."], { cwd: tillrRunDir, stdio: "inherit" });
+	process.env.TILLR_RUN_BIN = builtRunBin;
+});
+
+test.after(() => {
+	if (builtRunDir) {
+		rmSync(builtRunDir, { recursive: true, force: true });
+	}
+});
 
 test("call-suspends settles complete obstacles and nudges plain or incomplete stops", async () => {
 	process.env.TILLR_GOAL_BASE = "base";

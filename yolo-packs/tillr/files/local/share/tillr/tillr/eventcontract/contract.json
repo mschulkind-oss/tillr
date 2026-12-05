@@ -336,6 +336,7 @@
         "run.finish",
         "run.model-timeout",
         "run.observation-error",
+        "run.offer-check",
         "run.pause-request",
         "run.progress",
         "run.record",

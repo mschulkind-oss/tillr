@@ -51,6 +51,7 @@ const (
 	// run returns an error other than a gate answer ("ANSWER: ..."), naming the run, the tool, and
 	// the error's first line.
 	EndingCallFailedKind = "run.ending-call-failed"
+	OfferCheckKind       = "run.offer-check"
 	SideDutyFailedKind   = "run.side-duty-failed"
 	SideDutyClearedKind  = "run.side-duty-cleared"
 )
@@ -74,7 +75,7 @@ const Version = "0.1.0"
 // never an event, and registering it would claim a state transition that does not
 // exist.
 func init() {
-	for _, kind := range []string{RecordKind, AllocateKind, FinishKind, UsageKind, CopiedUsageKind, ReleaseKind, ResumeKind, PauseRequestKind, ModelTimeoutKind, AdapterFaultKind, RepromptKind, EndingCallFailedKind, SideDutyFailedKind, SideDutyClearedKind, "run.progress", "run.child-session", "run.children-recorded", "run.observation-error"} {
+	for _, kind := range []string{RecordKind, AllocateKind, FinishKind, UsageKind, CopiedUsageKind, ReleaseKind, ResumeKind, PauseRequestKind, ModelTimeoutKind, AdapterFaultKind, RepromptKind, EndingCallFailedKind, OfferCheckKind, SideDutyFailedKind, SideDutyClearedKind, "run.progress", "run.child-session", "run.children-recorded", "run.observation-error"} {
 		if err := event.Register(kind, "run"); err != nil {
 			panic(err)
 		}
