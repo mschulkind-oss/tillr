@@ -141,8 +141,12 @@ func (l *Loop) ensureDesignerCompaction(ctx context.Context, d Decision) (*compa
 			return nil, err
 		}
 		var runBin string
+		var baseEnv []string
 		if ps, ok := l.cfg.Steps.(*ProcessSteps); ok {
 			runBin = ps.RunBin
+			baseEnv = ps.baseEnv()
+		} else {
+			baseEnv = os.Environ()
 		}
 		compactBin, compactPrefix := compactCommand(d.RunRequest, runBin, l.cfg.GetEnv)
 		args := append([]string{}, compactPrefix...)
@@ -153,7 +157,23 @@ func (l *Loop) ensureDesignerCompaction(ctx context.Context, d Decision) (*compa
 		args = append(args, "--session-id", d.DesignerSessionID)
 		cmd := exec.CommandContext(ctx, compactBin, args...)
 		cmd.Dir = l.laneTarget(d.LaneID)
-		cmd.Env = append(os.Environ(), "BOARD_DRAIN_RUN="+d.RunRequest.RunID, "BOARD_DRAIN_SESSION="+d.DesignerSessionID, "TILLR_COMPACTION_JOURNAL="+path)
+		env := append(withoutProcessEnv(baseEnv, "BOARD_DRAIN_RUN", "BOARD_DRAIN_SESSION", "TILLR_COMPACTION_JOURNAL", "TILLR_NON_LANDING", "TILLR_REPO_ROOT", "TILLR_PI_BUILDS_DIR"),
+			"BOARD_DRAIN_RUN="+d.RunRequest.RunID,
+			"BOARD_DRAIN_SESSION="+d.DesignerSessionID,
+			"TILLR_COMPACTION_JOURNAL="+path,
+		)
+		if l.cfg.Root != "" {
+			if absRoot, err := filepath.Abs(l.cfg.Root); err == nil {
+				env = append(env, "TILLR_REPO_ROOT="+absRoot)
+			}
+		}
+		if l.nonLanding {
+			env = append(env, "TILLR_NON_LANDING=1")
+		}
+		if buildsDir := l.piBuildsDir(); buildsDir != "" {
+			env = append(env, "TILLR_PI_BUILDS_DIR="+buildsDir)
+		}
+		cmd.Env = withGitCeilingEnv(env, l.cfg.LaneRoot)
 		var stderr strings.Builder
 		cmd.Stderr = &stderr
 		raw, err = cmd.Output()

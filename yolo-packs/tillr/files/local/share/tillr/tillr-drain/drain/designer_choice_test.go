@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -351,5 +352,148 @@ func TestDesignerCompactRunPiInvokesTillrRunPiCompact(t *testing.T) {
 	piDirIdx := slices.Index(lines, "--pi-dir")
 	if piDirIdx < 0 || piDirIdx+1 >= len(lines) || lines[piDirIdx+1] != filepath.Dir(runPi) {
 		t.Fatalf("expected explicit --pi-dir %q in pi-compact argv, got %q", filepath.Dir(runPi), lines)
+	}
+}
+
+func TestDesignerCompactPopulatesPiBuildsDirEnvWhenUnset(t *testing.T) {
+	if os.Getenv("TILLR_TEST_COMPACT_UNSET_BUILDS_DIR") != "1" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestDesignerCompactPopulatesPiBuildsDirEnvWhenUnset$")
+		cmd.Env = append(withoutProcessEnv(os.Environ(), "TILLR_PI_BUILDS_DIR", "YOLO_DURABLE_DIR"), "TILLR_TEST_COMPACT_UNSET_BUILDS_DIR=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("subprocess failed: %v\n%s", err, out)
+		}
+		return
+	}
+
+	dir := t.TempDir()
+	runPi := filepath.Join(dir, "run-pi")
+	writeForkFile(t, runPi, "#!/bin/sh\n")
+	if err := os.Chmod(runPi, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	f, l, _ := commentFixture(t, "")
+	envFile := filepath.Join(dir, "env")
+	runStub := filepath.Join(dir, "tillr-run")
+	writeForkFile(t, runStub, "#!/bin/sh\nprintf 'TILLR_PI_BUILDS_DIR=%s\\nTILLR_REPO_ROOT=%s\\nGIT_CEILING_DIRECTORIES=%s\\n' \"${TILLR_PI_BUILDS_DIR:-}\" \"${TILLR_REPO_ROOT:-}\" \"${GIT_CEILING_DIRECTORIES:-}\" > '"+envFile+"'\necho '{\"tokens_before\":50000,\"tokens_after\":20000,\"tokens\":1000,\"cost_usd\":0.12}'\n")
+	if err := os.Chmod(runStub, 0755); err != nil {
+		t.Fatal(err)
+	}
+	l.cfg.GetEnv = mapEnv(map[string]string{"TILLR_RUN_BIN": runStub})
+	writeForkFile(t, filepath.Join(dir, "pause-kind"), "in-place\n")
+	l.cfg.Policy.Backends["fixture"] = Backend{Adapter: runPi, Model: "fixture-model"}
+	lifetime, tokens := 300, 50000
+	transcript := filepath.Join(dir, "old.jsonl")
+	writeForkFile(t, transcript, "old")
+	putDesigner(t, f, lastDesigner{
+		Document:             "docs/design/example.md",
+		SessionID:            "11111111-1111-4111-8111-111111111111",
+		Backend:              "fixture",
+		Model:                "fixture-model",
+		Transcript:           transcript,
+		BlobID:               runGit(t, f.root, "rev-parse", "HEAD:docs/design/example.md"),
+		LastRequest:          l.cfg.Now().Add(-301 * time.Second).Format(time.RFC3339Nano),
+		CacheLifetimeSeconds: &lifetime,
+		ContextTokens:        &tokens,
+	})
+	number := 1
+	server := stubReview(t, &number)
+	defer server.Close()
+	takeFixtureComment(t, f, server.URL)
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel()
+	if _, err := l.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	envBytes, err := os.ReadFile(envFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantBuildsDir := filepath.Join(f.root, ".yolo", "durable", "pi-builds")
+	wantRepoRoot, err := filepath.Abs(f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCeiling := filepath.Dir(f.laneRoot)
+	got := string(envBytes)
+	for _, want := range []string{
+		"TILLR_PI_BUILDS_DIR=" + wantBuildsDir + "\n",
+		"TILLR_REPO_ROOT=" + wantRepoRoot + "\n",
+		"GIT_CEILING_DIRECTORIES=" + wantCeiling + "\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("expected %q in pi-compact env, got:\n%s", want, got)
+		}
+	}
+}
+
+func TestDesignerCompactUsesProcessStepsBaseEnvAndPiBuildsDir(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	runPi := filepath.Join(dir, "run-pi")
+	writeForkFile(t, runPi, "#!/bin/sh\n")
+	if err := os.Chmod(runPi, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	f, l, _ := commentFixture(t, "")
+	envFile := filepath.Join(dir, "env")
+	runStub := filepath.Join(dir, "tillr-run")
+	writeForkFile(t, runStub, "#!/bin/sh\nprintf 'TILLR_PI_BUILDS_DIR=%s\\nTILLR_PI_FEATURES=%s\\nTILLR_NON_LANDING=%s\\n' \"${TILLR_PI_BUILDS_DIR:-}\" \"${TILLR_PI_FEATURES:-}\" \"${TILLR_NON_LANDING:-}\" > '"+envFile+"'\necho '{\"tokens_before\":50000,\"tokens_after\":20000,\"tokens\":1000,\"cost_usd\":0.12}'\n")
+	if err := os.Chmod(runStub, 0755); err != nil {
+		t.Fatal(err)
+	}
+	customBuildsDir := filepath.Join(dir, "custom-pi-builds")
+	l.cfg.GetEnv = mapEnv(nil)
+	l.cfg.PiBuildsDir = customBuildsDir
+	l.nonLanding = true
+	l.cfg.Steps = &ProcessSteps{
+		RunBin:  runStub,
+		BaseEnv: append(withoutProcessEnv(os.Environ(), "TILLR_PI_FEATURES"), "TILLR_PI_FEATURES=parked-tool-calls"),
+	}
+	transcript := filepath.Join(dir, "old.jsonl")
+	writeForkFile(t, transcript, "old")
+	putDesigner(t, f, lastDesigner{
+		Document:   "docs/design/example.md",
+		SessionID:  "11111111-1111-4111-8111-111111111111",
+		RunID:      "run-prev-1",
+		Backend:    "pi-fixture",
+		Model:      "fixture-model",
+		Transcript: transcript,
+	})
+	runID := "run-compact-baseenv"
+	if err := os.MkdirAll(RunDir(l.cfg.Root, runID), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel()
+	_, err := l.ensureDesignerCompaction(ctx, Decision{
+		ItemID:            "item-example",
+		LaneID:            "lane-1",
+		DeskDocument:      "docs/design/example.md",
+		DesignerSessionID: "11111111-1111-4111-8111-111111111111",
+		RunRequest: &run.Request{
+			RunID:   runID,
+			Backend: "pi-fixture",
+			Command: []string{runPi, "--backend", "pi-fixture", "--model", "fixture-model"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	envBytes, err := os.ReadFile(envFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(envBytes)
+	for _, want := range []string{
+		"TILLR_PI_BUILDS_DIR=" + customBuildsDir + "\n",
+		"TILLR_PI_FEATURES=parked-tool-calls\n",
+		"TILLR_NON_LANDING=1\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("expected %q in pi-compact env, got:\n%s", want, got)
+		}
 	}
 }
