@@ -705,3 +705,69 @@ func TestDecidedDesignNoChangeClosureIsNotReopenedUntilDocChanges(t *testing.T) 
 		t.Fatalf("changed doc state = %q, want in-queue", got)
 	}
 }
+
+func TestSyncSkipsRoadmapLinkedReferenceAndCurrentDocsForGraduation(t *testing.T) {
+	s := syncStore(t)
+	rawIndex := `{
+		"index": {
+			"config": {
+				"stages": {"SKETCH": "open", "DESIGN": "open", "DECIDED": "ready", "BUILT": "built", "CURRENT": "done", "GRADUATED": "done"}
+			},
+			"documents": [
+				{"path": "docs/reference/jail-keeper.md", "status": "accepted", "stage": "CURRENT", "questions": []},
+				{"path": "docs/reference/built-ref.md", "status": "accepted", "stage": "BUILT", "questions": []},
+				{"path": "docs/design/current-design.md", "status": "accepted", "stage": "CURRENT", "questions": []}
+			]
+		}
+	}`
+	idx := vantage.ParseIndex([]byte(rawIndex), "ref-current-grad-fixture")
+	docs := []item.SyncDocument{
+		doc("docs/plans/roadmap.md", "# Roadmap\n- [Jail Keeper](../reference/jail-keeper.md)\n- [Built Ref](../reference/built-ref.md)\n- [Current Design](../design/current-design.md)\n"),
+		doc("docs/reference/jail-keeper.md", "---\ntitle: \"Jail Keeper\"\nstatus: accepted\nstage: CURRENT\n---\n# Jail Keeper\n"),
+		doc("docs/reference/built-ref.md", "---\ntitle: \"Built Ref\"\nstatus: accepted\nstage: BUILT\n---\n# Built Ref\n"),
+		doc("docs/design/current-design.md", "---\ntitle: \"Current Design\"\nstatus: accepted\nstage: CURRENT\n---\n# Current Design\n"),
+	}
+
+	r1 := syncWithIndex(t, s, &idx, syncAt, docs...)
+	if len(r1.Created) != 0 {
+		t.Fatalf("created = %v, want zero items for roadmap-linked reference/CURRENT docs", r1.Created)
+	}
+	if n := count(t, s, `SELECT count(*) FROM items WHERE item_id LIKE 'item-graduate-%'`); n != 0 {
+		t.Fatalf("created %d graduation items, want 0", n)
+	}
+
+	// Verify an existing open graduation item still resolves-elsewhere when its doc reaches stage: CURRENT.
+	rawBuilt := `{
+		"index": {
+			"config": {
+				"stages": {"DESIGN": "open", "DECIDED": "ready", "BUILT": "built", "CURRENT": "done"}
+			},
+			"documents": [
+				{"path": "docs/design/was-built.md", "status": "accepted", "stage": "BUILT", "questions": []}
+			]
+		}
+	}`
+	idxBuilt := vantage.ParseIndex([]byte(rawBuilt), "was-built-fixture")
+	docsBuilt := []item.SyncDocument{
+		doc("docs/plans/roadmap.md", "# Roadmap\n- [Was Built](../design/was-built.md)\n"),
+		doc("docs/design/was-built.md", "---\ntitle: \"Was Built\"\nstatus: accepted\nstage: BUILT\n---\n# Was Built\n"),
+	}
+	rBuilt := syncWithIndex(t, s, &idxBuilt, syncAt.Add(time.Minute), docsBuilt...)
+	if len(rBuilt.Created) != 1 || rBuilt.Created[0] != "item-graduate-design-was-built" {
+		t.Fatalf("created = %v, want [item-graduate-design-was-built]", rBuilt.Created)
+	}
+
+	rawCurrent := strings.Replace(rawBuilt, `"stage": "BUILT"`, `"stage": "CURRENT"`, 1)
+	idxCurrent := vantage.ParseIndex([]byte(rawCurrent), "now-current-fixture")
+	docsCurrent := []item.SyncDocument{
+		doc("docs/plans/roadmap.md", "# Roadmap\n- [Was Built](../design/was-built.md)\n"),
+		doc("docs/design/was-built.md", "---\ntitle: \"Was Built\"\nstatus: accepted\nstage: CURRENT\n---\n# Was Built\n"),
+	}
+	rCurrent := syncWithIndex(t, s, &idxCurrent, syncAt.Add(2*time.Minute), docsCurrent...)
+	if len(rCurrent.Updated) != 1 || rCurrent.Updated[0] != "item-graduate-design-was-built" {
+		t.Fatalf("updated = %v, want [item-graduate-design-was-built] resolved-elsewhere", rCurrent.Updated)
+	}
+	if st := column(t, s, `SELECT state FROM items WHERE item_id='item-graduate-design-was-built'`); st != "resolved-elsewhere" {
+		t.Fatalf("state after doc CURRENT = %q, want resolved-elsewhere", st)
+	}
+}

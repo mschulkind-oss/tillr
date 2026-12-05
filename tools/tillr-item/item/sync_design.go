@@ -110,10 +110,17 @@ func cleanDocRef(ref string) string {
 // graduationCandidates returns the sorted list of design documents eligible to be
 // checked for BUILT-to-graduation mirroring. Scoped syncs inspect only routed designs;
 // unscoped syncs also inspect unrouted non-reference, non-roadmap, non-paired-plan docs.
+// Documents already under docs/reference/ or at stage CURRENT are always excluded.
 func graduationCandidates(rd routedDesigns, in SyncInput) []string {
 	seen := make(map[string]bool, len(rd.routedList))
 	var out []string
 	for _, target := range rd.routedList {
+		if strings.HasPrefix(target, "docs/reference/") {
+			continue
+		}
+		if doc, ok := rd.byPath[target]; ok && strings.EqualFold(designStage(doc.Content), "CURRENT") {
+			continue
+		}
 		seen[target] = true
 		out = append(out, target)
 	}
@@ -131,6 +138,9 @@ func graduationCandidates(rd routedDesigns, in SyncInput) []string {
 				continue
 			}
 			if strings.HasPrefix(p, "docs/reference/") {
+				continue
+			}
+			if strings.EqualFold(designStage(doc.Content), "CURRENT") {
 				continue
 			}
 			seen[p] = true
@@ -979,8 +989,15 @@ func planDesignGraduations(rd routedDesigns, index vantage.VantageIndex, held ma
 		}
 	}
 
-	// Close unfinished item-graduate-* items whose source design document is no longer on disk.
+	// Close unfinished item-graduate-* items whose source design document is no longer on disk,
+	// and resolve any open item-graduate-* items whose document was excluded from candidates
+	// (e.g. reached stage CURRENT) if its role is StageRoleDone.
+	candidateSet := make(map[string]bool, len(candidates))
+	for _, target := range candidates {
+		candidateSet[target] = true
+	}
 	var retiredGradIDs []string
+	var resolvedNonCandidateIDs []string
 	for id, st := range held {
 		if !isGraduateItemID(id) || finished(st.state) {
 			continue
@@ -991,6 +1008,16 @@ func planDesignGraduations(rd routedDesigns, index vantage.VantageIndex, held ma
 		}
 		if _, onDisk := rd.byPath[target]; !onDisk {
 			retiredGradIDs = append(retiredGradIDs, id)
+			continue
+		}
+		if !candidateSet[target] {
+			role, err := designRole(index, rd.byPath, target)
+			if err != nil {
+				return Externalf("index-unreadable: %v", err)
+			}
+			if role == vantage.StageRoleDone {
+				resolvedNonCandidateIDs = append(resolvedNonCandidateIDs, id)
+			}
 		}
 	}
 	sort.Strings(retiredGradIDs)
@@ -1001,6 +1028,19 @@ func planDesignGraduations(rd routedDesigns, index vantage.VantageIndex, held ma
 			receipt: MoveReceipt{
 				By:     "tillr-item/sync",
 				Reason: "design document retired or removed",
+			},
+		})
+	}
+	sort.Strings(resolvedNonCandidateIDs)
+	for _, id := range resolvedNonCandidateIDs {
+		target := cleanDocRef(held[id].designDoc)
+		out.resolves = append(out.resolves, designMirrorTransition{
+			id:      id,
+			toState: "resolved-elsewhere",
+			receipt: MoveReceipt{
+				ResolvesVia: "doc:" + target,
+				By:          "tillr-item/sync",
+				Reason:      "design stage reached " + vantage.StageRoleDone,
 			},
 		})
 	}
@@ -1033,7 +1073,13 @@ func planDesignGraduations(rd routedDesigns, index vantage.VantageIndex, held ma
 		if declaredIDs[gradID] {
 			continue
 		}
-		if role != vantage.StageRoleBuilt {
+		if strings.HasPrefix(target, "docs/reference/") {
+			continue
+		}
+		if doc, ok := rd.byPath[target]; ok && strings.EqualFold(designStage(doc.Content), "CURRENT") {
+			continue
+		}
+		if role == vantage.StageRoleDone || role != vantage.StageRoleBuilt {
 			continue
 		}
 		if rd.parkedLinked[target] && !rd.spineLinked[target] {
