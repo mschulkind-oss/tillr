@@ -406,3 +406,27 @@ func TestConflictDecisionWhaleHoldIsDistinctFromOwner(t *testing.T) {
 		t.Fatalf("whale conflict decision = %+v", d)
 	}
 }
+
+// An item with a raised design conflict and an unlanded blocked_by dependency holds on the
+// dependency; dispatching conflict-answer@v1 for it only spins until the dependency lands.
+func TestConflictHoldsBehindUnlandedBlockedByDependency(t *testing.T) {
+	t.Parallel()
+	lanes := []string{"lane-1"}
+	p := &planner{
+		tick:       Pass{AvailableLanes: &lanes},
+		policy:     &Policy{Seats: map[string]string{"build": "fixture", "design": "designer"}, Backends: map[string]Backend{"fixture": {Adapter: "fixture"}, "designer": {Adapter: "fixture"}}},
+		itemStates: map[string]string{"dep": StateBlocked},
+		conflicts: map[string]item.Conflict{"item-a": {ConflictID: "conflict-run-item-a-a1", ItemID: "item-a", RunID: "run-item-a-a1",
+			BodyRef: "docs/x.md#a", Text: "# run report", WaitingOn: "design", Status: "raised"}},
+		held: map[string]bool{}, assigned: map[string]bool{},
+	}
+	row := itemRow{ItemID: "item-a", State: StateBlocked}
+	d := p.decide(row, []itemEdge{{Target: "dep", Kind: "blocked_by"}})
+	if d.Action != ActionHold || d.Reason != ReasonBlocked || d.RunRequest != nil {
+		t.Fatalf("decision = %+v, want hold on %s with no dispatch", d, ReasonBlocked)
+	}
+	d = p.decide(row, nil)
+	if d.Action != ActionDispatch {
+		t.Fatalf("without the dependency decision = %+v, want the design dispatch", d)
+	}
+}

@@ -2560,6 +2560,13 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 		hasConflict = false
 	}
 	if hasConflict && conflict.Status != "closed" && conflict.Status != "answered" {
+		// A raised conflict the design seat would answer waits behind an unlanded
+		// blocked_by dependency: dispatching conflict-answer then only spins.
+		if conflict.Status == "raised" && conflict.WaitingOn != "owner" && conflict.WaitingOn != "whale" && p.dependencyBlocked(edges) {
+			decision.Action, decision.Reason, decision.From = ActionHold, ReasonBlocked, "held"
+			decision.Attempt = p.nextAttempt(item.ItemID)
+			return decision
+		}
 		return p.conflictDecision(item, conflict)
 	}
 	if sc, ok := p.splitCalls[item.ItemID]; ok && p.lands() && item.State == lc.Ready && !p.dependencyBlocked(edges) {
