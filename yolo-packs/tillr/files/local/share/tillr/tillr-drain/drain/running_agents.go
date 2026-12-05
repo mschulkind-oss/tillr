@@ -117,6 +117,16 @@ func collectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 		}
 	}
 
+	// A planner-recorded settle-failed hold (no ItemFault record) has no live
+	// agent to wait on either.
+	settleHeld, err := readPlannerSettleFailedHolds(r)
+	if err != nil {
+		return nil, nil, err
+	}
+	for itemID := range settleHeld {
+		blockedOrSettledItems[itemID] = true
+	}
+
 	nowMS := at.UnixMilli()
 	leasedLanes := map[string]bool{}
 	for _, row := range rawLanes {
@@ -345,6 +355,28 @@ func readBlockedOrSettledItemIDs(r *store.Reader) (map[string]bool, error) {
 			return nil, err
 		}
 		out[id] = true
+	}
+	return out, rows.Err()
+}
+
+// readPlannerSettleFailedHolds returns items whose latest dispatch decision is
+// a hold with reason settle-failed, bare or followed by ": detail".
+func readPlannerSettleFailedHolds(r *store.Reader) (map[string]bool, error) {
+	rows, err := r.Query(`SELECT d.item_id, d.action, d.reason FROM dispatches d
+		WHERE d.decision_id = (SELECT d2.decision_id FROM dispatches d2 WHERE d2.item_id = d.item_id ORDER BY d2.dispatched_at DESC, d2.decision_id DESC LIMIT 1)`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var id, action, reason string
+		if err := rows.Scan(&id, &action, &reason); err != nil {
+			return nil, err
+		}
+		if action == ActionHold && (reason == ReasonSettleFailed || strings.HasPrefix(reason, ReasonSettleFailed+": ")) {
+			out[id] = true
+		}
 	}
 	return out, rows.Err()
 }

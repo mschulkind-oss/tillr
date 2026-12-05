@@ -885,6 +885,49 @@ func TestSettleFailedItemUnclosedRunDoesNotConsumeAgentLimit(t *testing.T) {
 	}
 }
 
+func TestPlannerSettleFailedHoldDecisionRunDoesNotConsumeAgentLimit(t *testing.T) {
+	f, l := passFixture(t, "item-wedged")
+	at := l.cfg.Now().UTC()
+	req := &run.Request{RunID: "run-item-wedged-a7-n1", ItemID: "item-wedged", LaneID: "item-wedged", Backend: "fixture"}
+	dec := Decision{ItemID: "item-wedged", LaneID: "item-wedged", Action: ActionDispatch, Attempt: 7, RunRequest: req}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := run.ClaimLease(context.Background(), tx, *req, req.LaneID, at); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(
+			`INSERT INTO runs(run_id,item_id,lane_id,backend,seat,workflow,node,state,started_at,finished_at,artifact_refs,event_seq)
+			 VALUES (?,?,?,?,?,?,?,?,?,0,'[]',1)`,
+			req.RunID, req.ItemID, req.LaneID, "fixture", "build", "", "build", run.StateRunning, at.UnixMilli(),
+		); err != nil {
+			return err
+		}
+		return appendEffect(tx, dispatchStartedKind, req.RunID, &pendingWork{Decision: dec}, at)
+	})
+	count := func() map[string]string {
+		var active map[string]string
+		fixtureRead(t, f, func(r *store.Reader) error {
+			works, byRun, err := readPendingHistory(r)
+			if err != nil {
+				return err
+			}
+			active, err = collectActiveOrdinaryAgents(r, at, works, byRun, nil)
+			return err
+		})
+		return active
+	}
+	if got := count(); len(got) != 1 || got[req.RunID] == "" {
+		t.Fatalf("before hold, active = %v, want only %s", got, req.RunID)
+	}
+	hold := Decision{ItemID: "item-wedged", LaneID: "item-wedged", Action: ActionHold, Reason: ReasonSettleFailed + ": statemachine: active -> active refused", PassID: "pass-hold"}
+	identifyDecision(&hold)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return recordPassDecision(tx, hold, at.Add(time.Second))
+	})
+	if got := count(); len(got) != 0 {
+		t.Fatalf("collectActiveOrdinaryAgents = %v, want empty for planner settle-failed hold", got)
+	}
+}
+
 func TestReapDeadAndExpiredClosesOrphanedRunAndReleasesLaneForBlockedItemAcrossRestart(t *testing.T) {
 	f, l := passFixture(t, "item-blocked", "item-queued")
 	l.cfg.Steps = &ProcessSteps{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, Now: l.cfg.Now}

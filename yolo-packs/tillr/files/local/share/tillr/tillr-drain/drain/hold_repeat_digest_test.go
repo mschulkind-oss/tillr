@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -40,5 +41,46 @@ func TestCheckHoldRepeatDigestNamesDuplicateConflictOwnerHold(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The planner pass, not only checkHoldRepeatDigest, keeps a finished candidate whose head already
+// has an active conflict-owner hold at that digest as a conflict-owner hold, not settle-failed.
+func TestPlannerKeepsConflictOwnerHoldAtUnchangedDigest(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	l.cfg.Lanes = []string{"lane-1"}
+	l.cfg.Steps = &gateFailSteps{outcome: GateOutcome{Outcome: GateFailed, FailingChecks: []string{"suite"}}}
+	stageFinishedCandidateOnLane(t, f, l, "item-a", "lane-1")
+	var result LoopResult
+	if stop, err := l.pass(context.Background(), &result); err != nil || stop != "" {
+		t.Fatalf("pass: stop=%q err=%v", stop, err)
+	}
+	drainOwned(t, l, &result)
+	head := runGit(t, l.lanePath("lane-1"), "rev-parse", "HEAD")
+	plan := func() Decision {
+		for _, p := range mustPlan(t, l) {
+			if p.decision.ItemID == "item-a" {
+				return p.decision
+			}
+		}
+		t.Fatal("no plan for item-a")
+		return Decision{}
+	}
+	if d := plan(); d.Action == ActionHold {
+		t.Fatalf("before the hold, plan = %s %s, want a non-hold", d.Action, d.Reason)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := item.RecordHold(tx, item.HoldRecord{
+			ItemID: "item-a", Cause: item.HoldCauseConflictOwner, AuthorizedMover: "operator",
+			ReleasePredicate: "input-digest-changed", InputDigest: head,
+		}, l.cfg.Now())
+		return err
+	})
+	d := plan()
+	if d.Action != ActionHold || d.Reason != ReasonConflictOwner {
+		t.Fatalf("plan = %s %q, want hold %q", d.Action, d.Reason, ReasonConflictOwner)
+	}
+	if strings.HasPrefix(d.Reason, ReasonSettleFailed) {
+		t.Fatalf("reason %q is settle-failed", d.Reason)
 	}
 }
