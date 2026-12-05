@@ -11,7 +11,6 @@ covers:
   - tools/tillr-drain/internal/gatespans/heavy_steps.go
   - tools/tillr-drain/drain/fixer_gate.go
   - tools/tillr-drain/remotesync/fork_drift.go
-  - tools/tillr-land/land/fork_rebase.go
   - tools/tillr-drain/drain/gate_recovery.go
   - tools/tillr-drain/drain/gate_stall.go
   - tools/tillr-drain/internal/lanepool/lane_base.go
@@ -1049,11 +1048,10 @@ second observation attaches to the open request, and a newer release updates it 
 nothing but changes to that fork. It is a mixed item:
 
 1. **Fork part.** The request's worker rebases the fork in its lane checkout with
-   `git rebase --onto <release> <old base> main`, the fork's gate builds that head, and the lander
-   delivers it to the delivery branch. The lander accepts a rewritten head only for a release
-   (`releaseRebase` in [`tools/tillr-land/land/fork_rebase.go`](../../tools/tillr-land/land/fork_rebase.go))
-   and never rebases. It then fetches the delivered commit into the gate's own copy of the fork,
-   so the next gate needs no publication step.
+   `git rebase --onto <release> <old base> main` and the fork's gate builds that head. The lander
+   never rebases and has no fork-specific `releaseRebase` path: every base ref lands by squash
+   through the generic path (`Land` in
+   [`tools/tillr-land/land/landing.go`](../../tools/tillr-land/land/landing.go)).
 2. **Repository part.** A second run, fenced to the pin file, rewrites the record to the delivered
    commit and the release's commit. `patch-branch-inv2` judges the record, not the delivery
    branch, so the check passes only when this part lands, and that landing closes the request.
