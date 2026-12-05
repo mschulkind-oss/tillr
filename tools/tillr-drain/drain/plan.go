@@ -2136,7 +2136,7 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 						decision.WorkerSessionReason = "workflow-restarted"
 					}
 				}
-				if decision.BlockConflict == nil && decision.SplitCall == nil && decision.RewriteCall == nil && !decision.FilingRead {
+				if decision.BlockConflict == nil && decision.SplitCall == nil && decision.RewriteCall == nil && !decision.FilingRead && decision.RepeatedUnfixed == nil {
 					decision.SelectedWorkflow, decision.WorkflowSource = selected, source
 				}
 				if len(reused) > 0 && decision.Action == ActionRetry {
@@ -2144,7 +2144,7 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 				} else if len(reused) > 0 {
 					resumeNode = 0
 				}
-				if w != nil && decision.RunRequest != nil && (decision.BlockConflict == nil || conflictWorkflow) && decision.SplitCall == nil && decision.RewriteCall == nil && !decision.FilingRead {
+				if w != nil && decision.RunRequest != nil && (decision.BlockConflict == nil || conflictWorkflow) && decision.SplitCall == nil && decision.RewriteCall == nil && !decision.FilingRead && decision.RepeatedUnfixed == nil {
 					decision.Workflow = w
 					decision.NodeIndex = resumeNode
 					if useSplitDonor {

@@ -22,6 +22,7 @@ type plannedVerifySteps struct {
 	blocked   bool
 	plans     int
 	works     int
+	designs   int
 	candidate string
 	verifies  int
 	base      string
@@ -118,7 +119,12 @@ func (s *plannedVerifySteps) Run(ctx context.Context, req run.Request) (run.Reco
 		raw, _ := json.Marshal(v)
 		writeForkFile(s.t, filepath.Join(run.DurableDir(filepath.Join(s.f.laneRoot, req.LaneID), req.RunID), "eval.output"), string(raw))
 	default:
-		return run.Record{}, "", fmt.Errorf("unexpected node %s", req.NodeID)
+		if req.Seat == "design" && req.NodeID == "" {
+			s.designs++
+			report = "Diagnosis: fix edge case X\nRESULT: done\n"
+			break
+		}
+		return run.Record{}, "", fmt.Errorf("unexpected node %s (seat=%s)", req.NodeID, req.Seat)
 	}
 	path := filepath.Join(run.DurableDir(filepath.Join(s.f.laneRoot, req.LaneID), req.RunID), "report.md")
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
@@ -730,4 +736,147 @@ func TestDocumentItemDesignObstacleIncludesTargetDesignDocInFence(t *testing.T) 
 	if string(fence) != fenceText(want) {
 		t.Fatalf("staged fence.txt = %q, want %q", string(fence), fenceText(want))
 	}
+}
+
+func TestPlannedRepeatedUnfixedRoutesDesignWithoutWorkflow(t *testing.T) {
+	f, l, base := plannedFixture(t)
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "config/tillr/plan-guidance.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, "config/tillr/plan-guidance.md"), string(raw))
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO item_criteria(item_id,criterion_id,text,state,claim_class) VALUES('item-a','c2','second criterion','not-done','verification-only')`)
+		return err
+	})
+	steps := &plannedVerifySteps{workflowSteps: base}
+	l.cfg.Policy.Seats["design"] = "fixture"
+	l.cfg.Steps = steps
+	result := &LoopResult{}
+	for i := 0; i < 40 && steps.verifies < 3; i++ {
+		graphPass(t, l, result)
+	}
+	if steps.verifies != 3 {
+		t.Fatalf("third verifier did not run: %+v", steps.runs)
+	}
+	var designDec Decision
+	for _, p := range mustPlan(t, l) {
+		if p.decision.ItemID == "item-a" {
+			designDec = p.decision
+			break
+		}
+	}
+	if designDec.Action != ActionDispatch || designDec.Seat != "design" || designDec.Reason != ReasonVerifyRepeatedUnfixed || designDec.RepeatedUnfixed == nil {
+		t.Fatalf("escalated item decision = %+v, want dispatch on design with %s", designDec, ReasonVerifyRepeatedUnfixed)
+	}
+	if designDec.Workflow != nil || designDec.SelectedWorkflow != "" || designDec.NodeIndex != 0 {
+		t.Fatalf("repeated-unfixed design decision must not attach workflow or resumeNode: Workflow=%v SelectedWorkflow=%q NodeIndex=%d",
+			designDec.Workflow, designDec.SelectedWorkflow, designDec.NodeIndex)
+	}
+	clearedBefore := storeCount(t, f, `SELECT COUNT(*) FROM events WHERE kind='drain.lane-copy-cleared' AND object_id='item-a'`)
+	worksBefore := steps.works
+	plansBefore := steps.plans
+	graphPass(t, l, result)
+	if steps.designs != 1 {
+		t.Fatalf("designs = %d, want 1", steps.designs)
+	}
+	if steps.works != worksBefore || steps.plans != plansBefore {
+		t.Fatalf("design escalation ran workflow stages: works=%d->%d plans=%d->%d", worksBefore, steps.works, plansBefore, steps.plans)
+	}
+	if got := storeCount(t, f, `SELECT COUNT(*) FROM events WHERE kind=? AND object_id='item-a'`, verifyRepeatedUnfixedClearedKind); got != 1 {
+		t.Fatalf("%s count = %d, want 1", verifyRepeatedUnfixedClearedKind, got)
+	}
+	if got := storeCount(t, f, `SELECT COUNT(*) FROM events WHERE kind=? AND json_extract(payload,'$.item_id')='item-a'`, DesignRetryKind); got != 1 {
+		t.Fatalf("%s count = %d, want 1", DesignRetryKind, got)
+	}
+	if got := storeCount(t, f, `SELECT COUNT(*) FROM events WHERE kind='drain.lane-copy-cleared' AND object_id='item-a'`); got != clearedBefore {
+		t.Fatalf("drain.lane-copy-cleared count changed from %d to %d", clearedBefore, got)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		pending, perr := readPendingVerifyRepeatedUnfixedForItems(r, []string{"item-a"})
+		if perr != nil {
+			return perr
+		}
+		if len(pending) != 0 {
+			t.Fatalf("pending repeated-unfixed not cleared: %+v", pending)
+		}
+		return nil
+	})
+}
+
+func TestPlannedRepeatedUnfixedIgnoresNonZeroResumeNode(t *testing.T) {
+	f, l, base := plannedFixture(t)
+	steps := &plannedVerifySteps{workflowSteps: base}
+	l.cfg.Policy.Seats["design"] = "fixture"
+	l.cfg.Steps = steps
+
+	wf, err := loadWorkflow(f.root, "planned-build@v1", l.currentPolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		ref := refusalPayload{
+			ItemID: "item-a",
+			Step:   RefusalVerifyNotDone,
+			Detail: "c2: still failing",
+			WorkerSession: &WorkerSession{
+				LaneID:    "lane-1",
+				BaseSHA:   baseSHA,
+				HeadSHA:   baseSHA,
+				Workflow:  wf,
+				NodeIndex: 1,
+			},
+		}
+		if err := appendEffect(tx, RefusalKind, "run-item-a-a1-n3", ref, l.cfg.Now()); err != nil {
+			return err
+		}
+		if err := appendEffectOn(tx, verifyRepeatedUnfixedKind, "item", "item-a", verifyRepeatedUnfixed{
+			ItemID:          "item-a",
+			RunID:           "run-item-a-a1-n3",
+			PreviousRunID:   "run-item-a-a1-n2",
+			RepeatedFinding: "still failing",
+			BaseSHA:         baseSHA,
+			HeadSHA:         baseSHA,
+		}, l.cfg.Now()); err != nil {
+			return err
+		}
+		return nil
+	})
+
+	var designDec Decision
+	for _, p := range mustPlan(t, l) {
+		if p.decision.ItemID == "item-a" {
+			designDec = p.decision
+			break
+		}
+	}
+	if designDec.Action != ActionDispatch || designDec.Seat != "design" || designDec.Reason != ReasonVerifyRepeatedUnfixed || designDec.RepeatedUnfixed == nil {
+		t.Fatalf("escalated item decision = %+v, want dispatch on design with %s", designDec, ReasonVerifyRepeatedUnfixed)
+	}
+	if designDec.Workflow != nil || designDec.SelectedWorkflow != "" || designDec.NodeIndex != 0 {
+		t.Fatalf("repeated-unfixed design decision must not attach workflow or non-zero resumeNode: Workflow=%v SelectedWorkflow=%q NodeIndex=%d",
+			designDec.Workflow, designDec.SelectedWorkflow, designDec.NodeIndex)
+	}
+	result := &LoopResult{}
+	graphPass(t, l, result)
+	if steps.designs != 1 || steps.works != 0 || steps.plans != 0 {
+		t.Fatalf("designs=%d works=%d plans=%d, want 1/0/0", steps.designs, steps.works, steps.plans)
+	}
+	if got := storeCount(t, f, `SELECT COUNT(*) FROM events WHERE kind=? AND object_id='item-a'`, verifyRepeatedUnfixedClearedKind); got != 1 {
+		t.Fatalf("%s count = %d, want 1", verifyRepeatedUnfixedClearedKind, got)
+	}
+	if got := storeCount(t, f, `SELECT COUNT(*) FROM events WHERE kind='drain.lane-copy-cleared' AND object_id='item-a'`); got != 0 {
+		t.Fatalf("drain.lane-copy-cleared count = %d, want 0", got)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		pending, perr := readPendingVerifyRepeatedUnfixedForItems(r, []string{"item-a"})
+		if perr != nil {
+			return perr
+		}
+		if len(pending) != 0 {
+			t.Fatalf("pending repeated-unfixed not cleared: %+v", pending)
+		}
+		return nil
+	})
 }
