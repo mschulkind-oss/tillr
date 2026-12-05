@@ -118,6 +118,7 @@ type Declaration struct {
 	Needs               []string          `json:"needs"`
 	OutsideInputs       []string          `json:"outside_inputs,omitempty"`
 	Tier                string            `json:"tier"`
+	Offer               *bool             `json:"offer,omitempty"`
 	Environment         string            `json:"environment,omitempty"`
 	UnavailableExitCode int               `json:"unavailable_exit_code,omitempty"`
 	Exclusive           bool              `json:"exclusive"`

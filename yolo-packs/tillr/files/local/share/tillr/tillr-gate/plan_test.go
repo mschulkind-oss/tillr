@@ -624,6 +624,9 @@ func TestGatePlanChecksFaceIncludesModuleSuiteAndKeepsShortGate(t *testing.T) {
 	if _, ok := offerGot["go-test-tillr-sample"]; ok {
 		t.Fatalf("--offer unexpectedly included heavy module suite: %v", offerGot)
 	}
+	if offerGot["fast-ok"] != "pass" {
+		t.Fatalf("fast-ok = %q in --offer, want pass (%v)", offerGot["fast-ok"], offerGot)
+	}
 
 	// 3. Change inside tools/gate/ includes go-test-gate in --fast-tree.
 	writeFile("tools/gate/check.go", "package main\nfunc g() {}\n")

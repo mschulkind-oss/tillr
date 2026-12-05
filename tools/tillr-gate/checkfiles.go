@@ -28,6 +28,7 @@ type checkFile struct {
 	Command             []string `json:"command"`
 	Scope               string   `json:"scope"`
 	Tier                string   `json:"tier"`
+	Offer               *bool    `json:"offer"`
 	Environment         string   `json:"environment"`
 	UnavailableExitCode *int     `json:"unavailable_exit_code"`
 	BudgetMS            *int     `json:"budget_ms"`
@@ -105,7 +106,7 @@ func parseCheckDeclaration(path string, raw []byte) (Declaration, error) {
 		DeclarationDigest: hex.EncodeToString(declarationHash[:]),
 
 		ID: file.ID, Kind: file.ID, Label: file.Label, Command: file.Command,
-		Scope: file.Scope, Tier: file.Tier, Environment: file.Environment, Tools: file.Tools, Needs: file.Needs,
+		Scope: file.Scope, Tier: file.Tier, Offer: file.Offer, Environment: file.Environment, Tools: file.Tools, Needs: file.Needs,
 		OutsideInputs: slices.Clone(file.OutsideInputs),
 		Remember:      file.Remember, Writes: file.Writes, Exclusive: file.Exclusive,
 	}
@@ -146,10 +147,12 @@ func parseCheckDeclaration(path string, raw []byte) (Declaration, error) {
 	return decl, nil
 }
 
-// isOfferCheck reports whether check belongs to the cheap pre-verify (--offer) set.
-// Every fast-tier check is included regardless of scope; optional per-check
-// overrides remain deferred under OQ-OCH1.
+// isOfferCheck reports whether check belongs to the cheap pre-verify (--offer) set
+// under OQ-OCH1 Option C: return *check.Offer when explicitly set, else check.Tier == "fast".
 func isOfferCheck(check Declaration) bool {
+	if check.Offer != nil {
+		return *check.Offer
+	}
 	return check.Tier == "fast"
 }
 
@@ -200,6 +203,14 @@ func (file checkFile) validate() error {
 	}
 	if file.BudgetMS != nil && *file.BudgetMS <= 0 {
 		return fmt.Errorf("budget_ms must be positive")
+	}
+	if file.Offer != nil && *file.Offer {
+		if file.BudgetMS == nil {
+			return fmt.Errorf("budget_ms is required when offer is true")
+		}
+		if *file.BudgetMS > OfferCheckItemCapMS {
+			return fmt.Errorf("budget_ms must be at most %d when offer is true", OfferCheckItemCapMS)
+		}
 	}
 	if file.TimeoutMS != nil && *file.TimeoutMS <= 0 {
 		return fmt.Errorf("timeout_ms must be positive")

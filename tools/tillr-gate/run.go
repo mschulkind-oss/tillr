@@ -115,6 +115,10 @@ type VerdictCheck struct {
 // It is only an arithmetic admission cap, never an execution deadline.
 const FastTierCapMS = 9000
 
+// OfferCheckItemCapMS is the per-check budget_ms ceiling for any check declaration
+// with "offer": true, ensuring offer checks remain seconds-long.
+const OfferCheckItemCapMS = 10000
+
 const TreeOverrunKeep = "keep"
 
 // RunOptions supplies observation sources. Nil uses the real clock and CPU sampler.

@@ -292,3 +292,68 @@ func TestCheckFileOutsideInputsDeclarationAndValidation(t *testing.T) {
 		t.Fatalf("expected outside_inputs validation error (exit 4), got exit %d: %s", code, out)
 	}
 }
+
+func TestCheckFileOfferValidation(t *testing.T) {
+	validHeavy := fileDeclaration()
+	validHeavy["tier"] = "heavy"
+	delete(validHeavy, "budget_ms")
+	validHeavy["timeout_ms"] = 30000
+	validHeavy["offer"] = true
+	validHeavy["budget_ms"] = 10000
+	dir := scratch(t, "offer-valid-heavy")
+	putDeclaration(t, dir, "heavy-offer.json", validHeavy)
+	if code, out := filePlan(t, dir, []string{"src/file"}); code != 0 {
+		t.Fatalf("heavy offer with budget_ms=10000 failed (exit %d): %s", code, out)
+	}
+
+	optOutHeavy := fileDeclaration()
+	optOutHeavy["tier"] = "heavy"
+	delete(optOutHeavy, "budget_ms")
+	optOutHeavy["timeout_ms"] = 30000
+	optOutHeavy["offer"] = false
+	optOutDir := scratch(t, "offer-opt-out-heavy")
+	putDeclaration(t, optOutDir, "heavy-opt-out.json", optOutHeavy)
+	if code, out := filePlan(t, optOutDir, []string{"src/file"}); code != 0 {
+		t.Fatalf("heavy offer=false without budget_ms failed (exit %d): %s", code, out)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		mutate func(map[string]any)
+	}{
+		{"heavy-missing-budget", func(d map[string]any) {
+			d["tier"] = "heavy"
+			delete(d, "budget_ms")
+			d["timeout_ms"] = 30000
+			d["offer"] = true
+		}},
+		{"heavy-zero-budget", func(d map[string]any) {
+			d["tier"] = "heavy"
+			d["budget_ms"] = 0
+			d["timeout_ms"] = 30000
+			d["offer"] = true
+		}},
+		{"heavy-over-cap", func(d map[string]any) {
+			d["tier"] = "heavy"
+			d["budget_ms"] = 10001
+			d["timeout_ms"] = 30000
+			d["offer"] = true
+		}},
+		{"fast-over-cap", func(d map[string]any) {
+			d["tier"] = "fast"
+			d["budget_ms"] = 10001
+			d["offer"] = true
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			badDir := scratch(t, "offer-bad-"+tc.name)
+			d := fileDeclaration()
+			tc.mutate(d)
+			putDeclaration(t, badDir, "bad.json", d)
+			code, out := filePlan(t, badDir, []string{"src/file"})
+			if code != 4 || !strings.Contains(string(out), "budget_ms") {
+				t.Fatalf("expected budget_ms validation error (exit 4), got exit %d: %s", code, out)
+			}
+		})
+	}
+}

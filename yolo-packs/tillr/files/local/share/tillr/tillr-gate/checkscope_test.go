@@ -532,3 +532,174 @@ func TestChecksOfferEmptySelection(t *testing.T) {
 		}
 	}
 }
+
+func TestChecksOfferSelectsAndCachesPassingTreeChecks(t *testing.T) {
+	root := scratch(t, "offer-option-c")
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write := func(name string, body []byte) {
+		t.Helper()
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("init", "-q")
+	write("tools/main.go", []byte("package main\n"))
+	write("docs/README.md", []byte("# Base\n"))
+	for _, tc := range []struct {
+		id, scope, tier string
+		offer           *bool
+		budgetMS        int
+		timeoutMS       int
+		reads           []string
+	}{
+		{id: "fast-tree", scope: "tree", tier: "fast", budgetMS: 5000, reads: []string{"tools/"}},
+		{id: "fast-opt-out", scope: "tree", tier: "fast", offer: new(false), budgetMS: 5000, reads: []string{"tools/"}},
+		{id: "heavy-opt-in", scope: "tree", tier: "heavy", offer: new(true), budgetMS: 3000, timeoutMS: 30000, reads: []string{"tools/"}},
+		{id: "heavy-default", scope: "tree", tier: "heavy", timeoutMS: 30000, reads: []string{"tools/"}},
+		{id: "fast-docs", scope: "tree", tier: "fast", budgetMS: 5000, reads: []string{"docs/"}},
+	} {
+		decl := map[string]any{
+			"id": tc.id, "label": tc.id, "scope": tc.scope, "tier": tc.tier,
+			"reads":   tc.reads,
+			"command": []string{"sh", "-c", "printf 'ran\\n' >> " + tc.id + ".ran"},
+		}
+		if tc.offer != nil {
+			decl["offer"] = *tc.offer
+		}
+		if tc.budgetMS != 0 {
+			decl["budget_ms"] = tc.budgetMS
+		}
+		if tc.timeoutMS != 0 {
+			decl["timeout_ms"] = tc.timeoutMS
+		}
+		raw, err := json.Marshal(decl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write("checks/"+tc.id+".json", raw)
+	}
+	git("add", ".")
+	git("commit", "-qm", "base")
+
+	write("tools/main.go", []byte("package main\nfunc main() {}\n"))
+	git("commit", "-qam", "modify tools")
+
+	runMode := func(mode, checksDir string) map[string]struct {
+		Result string
+		Memory string
+	} {
+		t.Helper()
+		var stderr bytes.Buffer
+		cmd := exec.Command(gateBin, "checks", mode, "--scope-to-change",
+			"--base", "HEAD^", "--head", "HEAD", "--worktree", root,
+			"--checks", checksDir, "--logs", scratch(t, "offer-logs"))
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("checks %s: %v\n%s", mode, err, &stderr)
+		}
+		var verdict struct {
+			Payload struct {
+				Result string `json:"result"`
+				Checks []struct {
+					CheckID string `json:"check_id"`
+					Result  string `json:"result"`
+					Memory  string `json:"memory"`
+				} `json:"checks"`
+			} `json:"payload"`
+		}
+		if err := json.Unmarshal(out, &verdict); err != nil {
+			t.Fatal(err)
+		}
+		if verdict.Payload.Result != "pass" {
+			t.Fatalf("checks %s verdict result = %q, want pass\n%s", mode, verdict.Payload.Result, out)
+		}
+		got := make(map[string]struct {
+			Result string
+			Memory string
+		}, len(verdict.Payload.Checks))
+		for _, c := range verdict.Payload.Checks {
+			got[c.CheckID] = struct {
+				Result string
+				Memory string
+			}{Result: c.Result, Memory: c.Memory}
+		}
+		return got
+	}
+
+	offerGot := runMode("--offer", "checks")
+	if len(offerGot) != 3 {
+		t.Fatalf("--offer selected checks = %v, want 3 (fast-tree, heavy-opt-in, fast-docs)", offerGot)
+	}
+	if offerGot["fast-tree"].Result != "pass" || offerGot["fast-tree"].Memory != "passed" {
+		t.Fatalf("fast-tree = %+v, want pass/passed", offerGot["fast-tree"])
+	}
+	if offerGot["heavy-opt-in"].Result != "pass" || offerGot["heavy-opt-in"].Memory != "passed" {
+		t.Fatalf("heavy-opt-in = %+v, want pass/passed", offerGot["heavy-opt-in"])
+	}
+	if offerGot["fast-docs"].Result != "skipped: no changed path is read" {
+		t.Fatalf("fast-docs = %+v, want skipped", offerGot["fast-docs"])
+	}
+	for _, excluded := range []string{"fast-opt-out", "heavy-default"} {
+		if _, ok := offerGot[excluded]; ok {
+			t.Fatalf("%s should not be selected by --offer", excluded)
+		}
+		if _, err := os.Stat(filepath.Join(root, excluded+".ran")); !os.IsNotExist(err) {
+			t.Fatalf("%s should not have executed during --offer", excluded)
+		}
+	}
+
+	resultsDir := filepath.Join(root, ".git", "tillr-gate", "evidence", "by-key")
+	if entries, err := os.ReadDir(resultsDir); err != nil || len(entries) == 0 {
+		t.Fatalf("expected cached results under %s: entries=%v err=%v", resultsDir, entries, err)
+	}
+
+	// A subsequent --fast-tree gate call marks the cached fast-tree check as remembered.
+	fastGot := runMode("--fast-tree", "checks")
+	if fastGot["fast-tree"].Result != "pass" || fastGot["fast-tree"].Memory != "remembered" {
+		t.Fatalf("subsequent --fast-tree fast-tree = %+v, want pass/remembered", fastGot["fast-tree"])
+	}
+	if fastGot["fast-opt-out"].Result != "pass" || fastGot["fast-opt-out"].Memory != "passed" {
+		t.Fatalf("subsequent --fast-tree fast-opt-out = %+v, want pass/passed", fastGot["fast-opt-out"])
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "fast-tree.ran"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(string(raw), "ran\n"); got != 1 {
+		t.Fatalf("fast-tree run count = %d, want 1 (reused by --fast-tree)", got)
+	}
+
+	// Reject "offer": true with missing or > 10000 budget_ms.
+	for _, bad := range []struct {
+		name string
+		body string
+	}{
+		{"missing-budget", `{"id":"bad","label":"bad","scope":"tree","tier":"heavy","offer":true,"timeout_ms":5000,"reads":["tools/"],"command":["true"]}`},
+		{"over-cap-budget", `{"id":"bad","label":"bad","scope":"tree","tier":"heavy","offer":true,"budget_ms":10001,"timeout_ms":5000,"reads":["tools/"],"command":["true"]}`},
+		{"over-cap-tree", `{"id":"bad","label":"bad","scope":"tree","tier":"fast","offer":true,"budget_ms":10001,"reads":["tools/"],"command":["true"]}`},
+	} {
+		dir := "bad-checks-" + bad.name
+		write(dir+"/bad.json", []byte(bad.body))
+		cmd := exec.Command(gateBin, "checks", "--offer", "--scope-to-change",
+			"--base", "HEAD^", "--head", "HEAD", "--worktree", root,
+			"--checks", dir, "--logs", scratch(t, "bad-logs"))
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Fatalf("%s: expected validation failure, got exit 0\n%s", bad.name, out)
+		}
+		if !bytes.Contains(out, []byte("budget_ms")) {
+			t.Fatalf("%s: expected budget_ms validation error, got:\n%s", bad.name, out)
+		}
+	}
+}
