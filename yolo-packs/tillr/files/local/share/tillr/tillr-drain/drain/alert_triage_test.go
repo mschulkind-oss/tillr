@@ -685,3 +685,82 @@ func TestRouteResolvedAlertsFilesOneItemWithoutATriageSeat(t *testing.T) {
 		t.Fatalf("filed links for alrt-dead = %d, want 1", linked)
 	}
 }
+
+func TestAlertTriageSettledNotHijackedOnTeardownFailure(t *testing.T) {
+	rules := triageTestRules()
+
+	cases := []struct {
+		name  string
+		onEnd func(req run.Request) (run.Record, error)
+	}{
+		{
+			name: "non-zero exit after settled",
+			onEnd: func(req run.Request) (run.Record, error) {
+				code := 1
+				return run.Record{RunID: req.RunID, LaneID: req.LaneID, Backend: req.Backend, State: run.StateExited, ExitCode: &code, EndCause: run.EndNormalExit}, nil
+			},
+		},
+		{
+			name: "timeout after settled",
+			onEnd: func(req run.Request) (run.Record, error) {
+				return run.Record{RunID: req.RunID, LaneID: req.LaneID, Backend: req.Backend, State: run.StateTimedOut, EndCause: run.EndTimeLimit}, nil
+			},
+		},
+		{
+			name: "run error after settled",
+			onEnd: func(req run.Request) (run.Record, error) {
+				return run.Record{}, errors.New("teardown transport error")
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRefusalLoopFixture(t, "item-1")
+			subject := "s-settled-" + strings.ReplaceAll(tc.name, " ", "-")
+			emitTriageFactAndEvaluate(t, f, rules, triageTestEventKind, subject, triageTestBaseNow.Add(time.Second))
+
+			s := openWritableFixture(t, f.storePath)
+			defer s.Close()
+			eval := watch.Evaluator{Store: s, Rules: rules, Clock: func() time.Time { return triageTestBaseNow }}
+
+			steps := &triageSteps{
+				onRun: func(ctx context.Context, req run.Request) (run.Record, string, error) {
+					if err := eval.RecordTriage(ctx, req.ItemID, watch.RecordTriageOptions{
+						RunID:       req.RunID,
+						Outcome:     "linked",
+						OutcomeKind: "fix-fault",
+						ItemID:      "item-1",
+						Finding:     "already investigated and linked before teardown",
+					}); err != nil {
+						t.Errorf("RecordTriage: %v", err)
+					}
+					rec, err := tc.onEnd(req)
+					return rec, "", err
+				},
+			}
+
+			l := setupTriageLoop(t, f, steps, rules)
+			l.dispatchAlertTriage(context.Background())
+			l.triageWG.Wait()
+
+			var tState, tOutcome, active string
+			var defectCount int
+			if err := s.ReadTx(context.Background(), func(rd *store.Reader) error {
+				if err := rd.QueryRow(`SELECT triage_state, triage_outcome, COALESCE(active_triage_run_id, '') FROM alert_episodes WHERE subject_key=?`, subject).
+					Scan(&tState, &tOutcome, &active); err != nil {
+					return err
+				}
+				return rd.QueryRow(`SELECT COUNT(*) FROM items WHERE item_id != 'item-1'`).Scan(&defectCount)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if tState != "settled" || tOutcome != "linked" || active != "" {
+				t.Fatalf("already-settled episode was hijacked: got triage_state=%q triage_outcome=%q active_run=%q, want settled/linked/empty", tState, tOutcome, active)
+			}
+			if defectCount != 0 {
+				t.Fatalf("filed %d triage-run-failed defects for already-settled episode, want 0", defectCount)
+			}
+		})
+	}
+}

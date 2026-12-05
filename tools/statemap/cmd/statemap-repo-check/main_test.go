@@ -1,0 +1,159 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mschulkind-oss/tillr/tools/statemap/codegen"
+	"github.com/mschulkind-oss/tillr/tools/statemap/export"
+	"github.com/mschulkind-oss/tillr/tools/statemap/spec"
+)
+
+const validSampleSpec = `machine sample_flow
+  package sampleflow
+  rationale: Minimal valid state machine for gate drift tests.
+
+state idle initial
+  rationale: Waiting to start.
+
+state done terminal
+  rationale: Completed.
+
+event start
+  input  { ID string }
+  output { OK bool }
+
+subsystem main_flow
+  rationale: Basic lifecycle.
+
+  from idle on start -> done
+    effect HandleStart
+    actor  worker
+    code   "HandleStart in pkg/sample.go"
+`
+
+func initTempRepo(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	cmd := exec.Command("git", "init", "-q", root)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, out)
+	}
+	return root
+}
+
+func trackFile(t *testing.T, root, rel, content string) {
+	t.Helper()
+	full := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("git", "-C", root, "add", rel)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git add %s: %v: %s", rel, err, out)
+	}
+}
+
+func writeValidFixture(t *testing.T, root string) (specRel, goRel, mdRel string) {
+	t.Helper()
+	specRel = "tools/sample/sample-flow.sm"
+	goRel = "tools/sample/zz_generated_transitions.go"
+	mdRel = "docs/reference/sample-flow-transitions.md"
+
+	trackFile(t, root, specRel, validSampleSpec)
+	m, err := spec.ParseFile(filepath.Join(root, filepath.FromSlash(specRel)))
+	if err != nil {
+		t.Fatalf("parse fixture spec: %v", err)
+	}
+	goBytes, err := codegen.GenerateGo(m, codegen.Options{Package: m.Package})
+	if err != nil {
+		t.Fatalf("generate Go fixture: %v", err)
+	}
+	mdBytes, err := export.RenderMarkdown(m, export.Options{})
+	if err != nil {
+		t.Fatalf("render Markdown fixture: %v", err)
+	}
+	trackFile(t, root, goRel, string(goBytes))
+	trackFile(t, root, mdRel, string(mdBytes))
+	return specRel, goRel, mdRel
+}
+
+func TestRepoCheckPassesWhenCleanAndSkipsPackMirror(t *testing.T) {
+	t.Parallel()
+	root := initTempRepo(t)
+	writeValidFixture(t, root)
+
+	// A mirrored copy inside yolo-packs/ should be ignored by statemap discovery.
+	trackFile(t, root, "yolo-packs/tillr/files/local/share/tillr/sample/broken.sm", "machine broken\nstate dead initial\n")
+
+	var stdout, stderr bytes.Buffer
+	code := run([]string{root}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("expected exit 0, got %d: stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestRepoCheckCatchesSpecDefects(t *testing.T) {
+	t.Parallel()
+	root := initTempRepo(t)
+	badSpec := `machine bad_flow
+  package badflow
+  rationale: Dead-end non-terminal state triggers SM001.
+
+state stuck initial
+  rationale: No outgoing edge and not terminal.
+`
+	trackFile(t, root, "tools/bad/bad-flow.sm", badSpec)
+
+	var stdout, stderr bytes.Buffer
+	code := run([]string{root}, &stdout, &stderr)
+	if code != 1 || !strings.Contains(stdout.String(), "SM001") {
+		t.Fatalf("expected exit 1 with SM001, got code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestRepoCheckCatchesGoAndMarkdownDrift(t *testing.T) {
+	t.Parallel()
+	root := initTempRepo(t)
+	_, goRel, mdRel := writeValidFixture(t, root)
+
+	// Drift the generated Go file.
+	if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(goRel)), []byte("// drifted\npackage sampleflow\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	code := run([]string{root}, &stdout, &stderr)
+	if code != 1 || !strings.Contains(stdout.String(), goRel) {
+		t.Fatalf("expected exit 1 naming %s, got code=%d stdout=%q stderr=%q", goRel, code, stdout.String(), stderr.String())
+	}
+
+	// Restore Go file and drift the exported Markdown file.
+	writeValidFixture(t, root)
+	if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(mdRel)), []byte("# drifted\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{root}, &stdout, &stderr)
+	if code != 1 || !strings.Contains(stdout.String(), mdRel) {
+		t.Fatalf("expected exit 1 naming %s, got code=%d stdout=%q stderr=%q", mdRel, code, stdout.String(), stderr.String())
+	}
+
+	// Remove the exported Markdown file entirely.
+	if err := os.Remove(filepath.Join(root, filepath.FromSlash(mdRel))); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{root}, &stdout, &stderr)
+	if code != 1 || !strings.Contains(stdout.String(), mdRel) {
+		t.Fatalf("expected exit 1 for missing %s, got code=%d stdout=%q stderr=%q", mdRel, code, stdout.String(), stderr.String())
+	}
+}

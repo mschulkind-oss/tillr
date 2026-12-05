@@ -1,0 +1,21 @@
+{
+  "id": "statemap",
+  "label": "Every tracked .sm spec passes statemap check, Go codegen drift, and Markdown export drift",
+  "command": [
+    "go",
+    "run",
+    "-C",
+    "tools/statemap",
+    "./cmd/statemap-repo-check"
+  ],
+  "scope": "tree",
+  "tier": "fast",
+  "budget_ms": 500,
+  "reads": [
+    "."
+  ],
+  "tools": [
+    "go",
+    "git"
+  ]
+}

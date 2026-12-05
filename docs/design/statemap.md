@@ -1,7 +1,7 @@
 ---
 title: "statemap: standalone zero-dependency transition-graph verifier, doc exporter, and Go router generator"
 status: in-review
-stage: DESIGN
+stage: BUILT
 updated: 2026-12-05
 depends-on:
   - ../reference/drain-transitions.md

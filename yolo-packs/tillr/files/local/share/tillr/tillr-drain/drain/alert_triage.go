@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/alertroute"
+	"github.com/mschulkind-oss/tillr-drain/internal/alertrouting"
 	pol "github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -704,81 +705,146 @@ func (l *Loop) finishAlertTriage(
 
 	timedOut := rec.EndCause == run.EndTimeLimit || rec.State == run.StateTimedOut
 	nonZeroExit := rec.ExitCode == nil || *rec.ExitCode != 0
-	unrecorded := !found || st.ActiveTriageRunID != "" || (st.TriageState != "settled" && st.TriageState != "escalated")
 
-	if runErr != nil || nonZeroExit || timedOut || unrecorded {
-		var reason string
-		switch {
-		case runErr != nil:
-			reason = fmt.Sprintf("triage run %s failed: %v", runID, runErr)
-		case timedOut:
-			reason = fmt.Sprintf("triage run %s timed out", runID)
-		case rec.ExitCode == nil:
-			reason = fmt.Sprintf("triage run %s ended without an exit code (state=%s)", runID, rec.State)
-		case *rec.ExitCode != 0:
-			reason = fmt.Sprintf("triage run %s exited with code %d", runID, *rec.ExitCode)
-		default:
-			reason = fmt.Sprintf("triage run %s exited 0 without recording a triage outcome", runID)
-		}
+	h := &alertTriageFinishHandlers{
+		loop:   l,
+		wStore: wStore,
+		eval:   eval,
+		ep:     ep,
+		runID:  runID,
+		rec:    rec,
+		runErr: runErr,
+	}
+	finishIn := alertrouting.FinishInput{
+		AlertID:            ep.AlertID,
+		RunID:              runID,
+		Found:              found,
+		ActiveTriageRunID:  st.ActiveTriageRunID,
+		TriageState:        st.TriageState,
+		TriageOutcome:      st.TriageOutcome,
+		TriageOutcomeKind:  st.TriageOutcomeKind,
+		TriageFinding:      st.TriageFinding,
+		TrackingItemID:     st.TrackingItemID,
+		ReopenCountForItem: st.ReopenCountForItem,
+		ItemOpen:           itemOpen,
+		Silenced:           silenced,
+		HasRunErr:          runErr != nil,
+		NonZeroExit:        nonZeroExit,
+		TimedOut:           timedOut,
+	}
+	if _, err := alertrouting.Step(ctx, alertrouting.StateClaimed, alertrouting.EventFinish, finishIn, h); err != nil {
+		l.reportf("loop: alert triage finish routing failed for %s: %v\n", ep.AlertID, err)
+	}
+}
 
-		var defectItemID, outcomeKind string
-		if runErr != nil || nonZeroExit || timedOut {
-			dedupKey := "triage-run-failed:" + ep.RuleID
-			defectItemID = l.fileTriageDefect(ctx, wStore, ep.AlertID, dedupKey,
-				fmt.Sprintf("Fix alert triage failure for rule %s", ep.RuleID),
-				fmt.Sprintf("Triage run %s for alert %s (%s) failed: %s\n", runID, ep.AlertID, ep.RuleID, reason))
-			if defectItemID != "" {
-				outcomeKind = "fix-fault"
-			}
-		}
+type alertTriageFinishHandlers struct {
+	loop   *Loop
+	wStore *store.Store
+	eval   watch.Evaluator
+	ep     watch.EligibleTriageEpisode
+	runID  string
+	rec    run.Record
+	runErr error
+}
 
-		if ep.RuleID == "drain-backend-closed" {
-			_ = wStore.ReadTx(ctx, func(rd *store.Reader) error {
-				if plan, pErr := pol.PrepareClosedBackendAlert(ctx, rd, l.currentPolicy(), ep.SubjectKey, ep.AlertID, ep.TrackingItemID, nil, l.cfg.Now().UTC()); pErr == nil {
-					plan.Packet.TriageRunID = runID
-					reason = reason + "; " + plan.Packet.Format()
-				}
-				return nil
-			})
-		}
-		if err := eval.RecordTriageFailure(ctx, ep.AlertID, watch.TriageFailureOptions{
-			RunID:        runID,
-			Finding:      reason,
-			ActionNeeded: fmt.Sprintf("inspect failed triage run %s for alert %s (%s)", runID, ep.AlertID, ep.RuleID),
-			ItemID:       defectItemID,
-			OutcomeKind:  outcomeKind,
-		}); err != nil {
-			l.reportf("loop: alert triage failure escalation failed for %s: %v\n", ep.AlertID, err)
-		}
-		return
+func (h *alertTriageFinishHandlers) HasRunnableTriageSeat(_ context.Context, _ alertrouting.ClaimInput) (bool, error) {
+	return h.loop.hasRunnableTriageSeat(), nil
+}
+
+func (h *alertTriageFinishHandlers) ClaimAndStageTriage(_ context.Context, _ alertrouting.ClaimInput) (alertrouting.ClaimOutput, error) {
+	return alertrouting.ClaimOutput{}, errors.New("alertrouting: ClaimAndStageTriage is not valid during finish")
+}
+
+func (h *alertTriageFinishHandlers) EpisodeSettledRepeatFlood(_ context.Context, in alertrouting.FinishInput) (bool, error) {
+	return in.Found && in.ActiveTriageRunID == "" &&
+		in.TriageState == "settled" && in.TriageOutcome == "linked" &&
+		in.TrackingItemID != "" && in.ReopenCountForItem >= 3 && in.ItemOpen && !in.Silenced, nil
+}
+
+func (h *alertTriageFinishHandlers) EpisodeAlreadySettled(_ context.Context, in alertrouting.FinishInput) (bool, error) {
+	return in.Found && in.ActiveTriageRunID == "" && in.TriageState == "settled", nil
+}
+
+func (h *alertTriageFinishHandlers) EpisodeAlreadyEscalated(_ context.Context, in alertrouting.FinishInput) (bool, error) {
+	return in.Found && in.ActiveTriageRunID == "" && in.TriageState == "escalated", nil
+}
+
+func (h *alertTriageFinishHandlers) RunFailedOrUnrecorded(_ context.Context, in alertrouting.FinishInput) (bool, error) {
+	unrecorded := !in.Found || in.ActiveTriageRunID != "" || (in.TriageState != "settled" && in.TriageState != "escalated")
+	return in.HasRunErr || in.NonZeroExit || in.TimedOut || unrecorded, nil
+}
+
+func (h *alertTriageFinishHandlers) EscalateRepeatFlood(ctx context.Context, in alertrouting.FinishInput) (alertrouting.FinishOutput, error) {
+	outcomeKind := in.TriageOutcomeKind
+	if outcomeKind != "fix-fault" && outcomeKind != "fix-rule" {
+		outcomeKind = "fix-fault"
+	}
+	finding := strings.TrimSpace(in.TriageFinding)
+	if finding == "" {
+		finding = fmt.Sprintf("linked to %s", in.TrackingItemID)
+	}
+	finding = fmt.Sprintf("%s; reopen_count_for_item=%d >= 3 without an active silence", finding, in.ReopenCountForItem)
+	actionNeeded := fmt.Sprintf("decide whether to silence repeat alerts: tillr watch silence %s --store %s --by operator-session --item %s --reason \"repeat flood (%d reopens) while %s is open\" --until-change",
+		h.ep.AlertID, h.loop.cfg.Store, in.TrackingItemID, in.ReopenCountForItem, in.TrackingItemID)
+	if err := h.eval.RecordTriage(ctx, h.ep.AlertID, watch.RecordTriageOptions{
+		RunID:        h.runID,
+		Outcome:      "escalated",
+		OutcomeKind:  outcomeKind,
+		ItemID:       in.TrackingItemID,
+		Finding:      finding,
+		EscalateTo:   "operator-session",
+		ActionNeeded: actionNeeded,
+	}); err != nil {
+		h.loop.reportf("loop: alert triage repeat-flood escalation failed for %s: %v\n", h.ep.AlertID, err)
+	}
+	return alertrouting.FinishOutput{Action: "repeat-flood"}, nil
+}
+
+func (h *alertTriageFinishHandlers) RecordTriageFailureAndDefect(ctx context.Context, in alertrouting.FinishInput) (alertrouting.FinishOutput, error) {
+	var reason string
+	switch {
+	case h.runErr != nil:
+		reason = fmt.Sprintf("triage run %s failed: %v", h.runID, h.runErr)
+	case in.TimedOut:
+		reason = fmt.Sprintf("triage run %s timed out", h.runID)
+	case h.rec.ExitCode == nil:
+		reason = fmt.Sprintf("triage run %s ended without an exit code (state=%s)", h.runID, h.rec.State)
+	case *h.rec.ExitCode != 0:
+		reason = fmt.Sprintf("triage run %s exited with code %d", h.runID, *h.rec.ExitCode)
+	default:
+		reason = fmt.Sprintf("triage run %s exited 0 without recording a triage outcome", h.runID)
 	}
 
-	// Repeat-flood escalation backstop (D-AT11, §6.1 item 2).
-	if st.TriageState == "settled" && st.TriageOutcome == "linked" &&
-		st.TrackingItemID != "" && st.ReopenCountForItem >= 3 && itemOpen && !silenced {
-		outcomeKind := st.TriageOutcomeKind
-		if outcomeKind != "fix-fault" && outcomeKind != "fix-rule" {
+	var defectItemID, outcomeKind string
+	if in.HasRunErr || in.NonZeroExit || in.TimedOut {
+		dedupKey := "triage-run-failed:" + h.ep.RuleID
+		defectItemID = h.loop.fileTriageDefect(ctx, h.wStore, h.ep.AlertID, dedupKey,
+			fmt.Sprintf("Fix alert triage failure for rule %s", h.ep.RuleID),
+			fmt.Sprintf("Triage run %s for alert %s (%s) failed: %s\n", h.runID, h.ep.AlertID, h.ep.RuleID, reason))
+		if defectItemID != "" {
 			outcomeKind = "fix-fault"
 		}
-		finding := strings.TrimSpace(st.TriageFinding)
-		if finding == "" {
-			finding = fmt.Sprintf("linked to %s", st.TrackingItemID)
-		}
-		finding = fmt.Sprintf("%s; reopen_count_for_item=%d >= 3 without an active silence", finding, st.ReopenCountForItem)
-		actionNeeded := fmt.Sprintf("decide whether to silence repeat alerts: tillr watch silence %s --store %s --by operator-session --item %s --reason \"repeat flood (%d reopens) while %s is open\" --until-change",
-			ep.AlertID, l.cfg.Store, st.TrackingItemID, st.ReopenCountForItem, st.TrackingItemID)
-		if err := eval.RecordTriage(ctx, ep.AlertID, watch.RecordTriageOptions{
-			RunID:        runID,
-			Outcome:      "escalated",
-			OutcomeKind:  outcomeKind,
-			ItemID:       st.TrackingItemID,
-			Finding:      finding,
-			EscalateTo:   "operator-session",
-			ActionNeeded: actionNeeded,
-		}); err != nil {
-			l.reportf("loop: alert triage repeat-flood escalation failed for %s: %v\n", ep.AlertID, err)
-		}
 	}
+
+	if h.ep.RuleID == "drain-backend-closed" {
+		_ = h.wStore.ReadTx(ctx, func(rd *store.Reader) error {
+			if plan, pErr := pol.PrepareClosedBackendAlert(ctx, rd, h.loop.currentPolicy(), h.ep.SubjectKey, h.ep.AlertID, h.ep.TrackingItemID, nil, h.loop.cfg.Now().UTC()); pErr == nil {
+				plan.Packet.TriageRunID = h.runID
+				reason = reason + "; " + plan.Packet.Format()
+			}
+			return nil
+		})
+	}
+	if err := h.eval.RecordTriageFailure(ctx, h.ep.AlertID, watch.TriageFailureOptions{
+		RunID:        h.runID,
+		Finding:      reason,
+		ActionNeeded: fmt.Sprintf("inspect failed triage run %s for alert %s (%s)", h.runID, h.ep.AlertID, h.ep.RuleID),
+		ItemID:       defectItemID,
+		OutcomeKind:  outcomeKind,
+	}); err != nil {
+		h.loop.reportf("loop: alert triage failure escalation failed for %s: %v\n", h.ep.AlertID, err)
+	}
+	return alertrouting.FinishOutput{DefectItemID: defectItemID, Action: "triage-failed"}, nil
 }
 
 func isTrackingItemOpen(rd *store.Reader, itemID string) bool {
