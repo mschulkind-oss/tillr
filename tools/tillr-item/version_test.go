@@ -7,8 +7,7 @@ import (
 )
 
 func TestVersion(t *testing.T) {
-	// TestMain already built the binary from this directory; building it again costs a link.
-	exe := bin
+	exe := itemBin(t)
 	out, err := exec.Command(exe, "--version").Output()
 	if err != nil {
 		t.Fatalf("--version: %v", err)

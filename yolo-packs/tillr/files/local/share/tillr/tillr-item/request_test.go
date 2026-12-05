@@ -16,7 +16,7 @@ import (
 
 func requestRun(t *testing.T, words string, args ...string) (int, string) {
 	t.Helper()
-	cmd := exec.Command(bin, append([]string{"request"}, args...)...)
+	cmd := exec.Command(itemBin(t), append([]string{"request"}, args...)...)
 	cmd.Stdin = bytes.NewReader([]byte(words))
 	out, err := cmd.CombinedOutput()
 	if e, ok := err.(*exec.ExitError); ok {
@@ -99,7 +99,7 @@ func TestRequestFaceFilesTheWords(t *testing.T) {
 	if code == 0 || !strings.Contains(out, "flag provided but not defined: -workflow") {
 		t.Fatalf("a request naming --workflow: %d %s", code, out)
 	}
-	if exitOf(exec.Command(bin, "request", "--help").Run()) != 0 {
+	if exitOf(exec.Command(itemBin(t), "request", "--help").Run()) != 0 {
 		t.Fatal("request --help failed")
 	}
 }
@@ -150,7 +150,7 @@ func TestRequestFaceRefusesAnIdenticalClosedRequest(t *testing.T) {
 
 func requestRunStreams(t *testing.T, words string, args ...string) (int, string, string) {
 	t.Helper()
-	cmd := exec.Command(bin, append([]string{"request"}, args...)...)
+	cmd := exec.Command(itemBin(t), append([]string{"request"}, args...)...)
 	cmd.Stdin = bytes.NewReader([]byte(words))
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

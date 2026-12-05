@@ -187,7 +187,7 @@ func TestRankRequiresExplicitRankAndWritesNothing(t *testing.T) {
 	eventsQuery := `SELECT * FROM events WHERE object_id = ? ORDER BY seq`
 	before := rankStoredRows(t, db, itemQuery, "known")
 	events := rankStoredRows(t, db, eventsQuery, "known")
-	cmd := exec.Command(bin, "rank", "--store", db, "--item", "known", "--now", "2026-11-12T00:00:00Z")
+	cmd := exec.Command(itemBin(t), "rank", "--store", db, "--item", "known", "--now", "2026-11-12T00:00:00Z")
 	cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+scratch(t, "state"))
 	out, err := cmd.Output()
 	exit, ok := err.(*exec.ExitError)

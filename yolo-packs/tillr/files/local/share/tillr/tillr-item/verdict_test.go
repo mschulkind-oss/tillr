@@ -212,7 +212,7 @@ func TestAgentVerdictPersistedEvaluator(t *testing.T) {
 }
 func TestVerdictRecordRejectsNullPayloadWithEvaluatorFlags(t *testing.T) {
 	db := storedWithCriterion(t, "verdict-null", "open")
-	cmd := exec.Command(bin, "verdict", "record", "--store", db, "--input",
+	cmd := exec.Command(itemBin(t), "verdict", "record", "--store", db, "--input",
 		input(t, envelope(t, "item.verdict", "verdict-rec", nil)), "--now", issuedAt, "--workflow", "review@v1")
 	out, err := cmd.CombinedOutput()
 	if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 2 || !strings.Contains(string(out), "verdict payload must be a JSON object") {

@@ -74,7 +74,7 @@ func TestOutsideWorkCLI(t *testing.T) {
 		{"outside-work", "file", "--help"},
 		{"outside-work", "dismiss", "--help"},
 	} {
-		out, err := exec.Command(bin, args...).CombinedOutput()
+		out, err := exec.Command(itemBin(t), args...).CombinedOutput()
 		if err != nil {
 			t.Fatalf("%v failed: %v\n%s", args, err, out)
 		}
@@ -82,7 +82,7 @@ func TestOutsideWorkCLI(t *testing.T) {
 
 	// list --pending --mode continue (and --held compatibility alias)
 	for _, flag := range []string{"--pending", "--held"} {
-		out, err := exec.Command(bin, "outside-work", "list", "--store", dbPath, flag, "--mode", "continue").CombinedOutput()
+		out, err := exec.Command(itemBin(t), "outside-work", "list", "--store", dbPath, flag, "--mode", "continue").CombinedOutput()
 		if err != nil {
 			t.Fatalf("outside-work list %s failed: %v\n%s", flag, err, out)
 		}
@@ -92,7 +92,7 @@ func TestOutsideWorkCLI(t *testing.T) {
 	}
 
 	// dismiss <followup_link_id> --by owner --reason "noisy"
-	out, err := exec.Command(bin, "outside-work", "dismiss", heldID, "--store", dbPath, "--by", "owner", "--reason", "noisy").CombinedOutput()
+	out, err := exec.Command(itemBin(t), "outside-work", "dismiss", heldID, "--store", dbPath, "--by", "owner", "--reason", "noisy").CombinedOutput()
 	if err != nil {
 		t.Fatalf("outside-work dismiss failed: %v\n%s", err, out)
 	}
@@ -101,7 +101,7 @@ func TestOutsideWorkCLI(t *testing.T) {
 	}
 
 	// file <followup_link_id> --by owner
-	out, err = exec.Command(bin, "outside-work", "file", heldID, "--store", dbPath, "--by", "owner").CombinedOutput()
+	out, err = exec.Command(itemBin(t), "outside-work", "file", heldID, "--store", dbPath, "--by", "owner").CombinedOutput()
 	if err != nil {
 		t.Fatalf("outside-work file failed: %v\n%s", err, out)
 	}

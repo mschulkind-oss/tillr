@@ -11,7 +11,7 @@ import (
 
 func amendCallRun(t *testing.T, args ...string) (int, string) {
 	t.Helper()
-	out, err := exec.Command(bin, append([]string{"amend-call"}, args...)...).CombinedOutput()
+	out, err := exec.Command(itemBin(t), append([]string{"amend-call"}, args...)...).CombinedOutput()
 	if e, ok := err.(*exec.ExitError); ok {
 		return e.ExitCode(), string(out)
 	}

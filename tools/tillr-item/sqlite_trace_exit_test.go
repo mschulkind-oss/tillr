@@ -53,7 +53,7 @@ func TestTracedSyncChildReportsItsBusyFailureBeforeExit(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			cmd := exec.Command(bin, "sync", "--store", path, "--root", root, "--json")
+			cmd := exec.Command(itemBin(t), "sync", "--store", path, "--root", root, "--json")
 			cmd.Env = append(cmd.Environ(), "TILLR_SQLITE_TRACE=1", "BOARD_DB=", "XDG_STATE_HOME="+scratch(t, "state"))
 			var stderr bytes.Buffer
 			cmd.Stderr = &stderr

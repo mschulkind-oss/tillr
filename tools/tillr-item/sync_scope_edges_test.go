@@ -102,7 +102,7 @@ func TestSyncRoadmapScopeCrowdedPlacementRollsBackUnreadRanks(t *testing.T) {
 	}
 	for _, extra := range [][]string{nil, {"--dry-run"}} {
 		args := append([]string{"sync", "--store", db, "--root", repo, "--roadmap", "docs/roadmap.md"}, extra...)
-		cmd := exec.Command(bin, args...)
+		cmd := exec.Command(itemBin(t), args...)
 		cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+scratch(t, "state"))
 		out, err = cmd.CombinedOutput()
 		exit, ok := err.(*exec.ExitError)

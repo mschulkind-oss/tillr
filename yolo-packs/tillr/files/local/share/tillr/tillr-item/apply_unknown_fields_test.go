@@ -110,7 +110,7 @@ func applyStoreSnapshot(t *testing.T, db string) applySnapshot {
 func TestApplyRefusesForeignProducerSystem(t *testing.T) {
 	db := filepath.Join(scratch(t, "foreign-producer"), "state.db")
 	raw := strings.Replace(envelope(t, "item.record", "foreign", base("foreign", "foreign")), `"system":"tillr"`, `"system":"forms"`, 1)
-	cmd := exec.Command(bin, "apply", "--store", db, "--input", input(t, raw), "--now", "2026-11-10T00:00:00Z")
+	cmd := exec.Command(itemBin(t), "apply", "--store", db, "--input", input(t, raw), "--now", "2026-11-10T00:00:00Z")
 	out, err := cmd.CombinedOutput()
 	exit, ok := err.(*exec.ExitError)
 	if !ok || exit.ExitCode() != 2 || !strings.Contains(string(out), "record from another system") || !strings.Contains(string(out), "forms") {

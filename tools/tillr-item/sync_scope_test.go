@@ -163,7 +163,7 @@ func TestSyncRoadmapScopeRefusesInvalidPathsWithoutWrites(t *testing.T) {
 	}
 	for _, road := range []string{"docs/draft.md", "docs/missing.md", "untracked-outside.md", "../docs/a/roadmap.md", "docs/a", ""} {
 		db := filepath.Join(scratch(t, "scope-invalid"), "state.db")
-		cmd := exec.Command(bin, "sync", "--store", db, "--root", repo, "--roadmap", "docs/a/roadmap.md", "--roadmap", road)
+		cmd := exec.Command(itemBin(t), "sync", "--store", db, "--root", repo, "--roadmap", "docs/a/roadmap.md", "--roadmap", road)
 		cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+scratch(t, "state"))
 		out, err := cmd.CombinedOutput()
 		exit, ok := err.(*exec.ExitError)

@@ -14,9 +14,15 @@ import (
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/testbin"
 )
 
-var bin string
+var binBuilder = testbin.New("tillr-item", ".", ".")
+
+func itemBin(t testing.TB) string {
+	t.Helper()
+	return binBuilder.Path(t)
+}
 
 // Scratch lives under os.TempDir() (per-check /tmp on tmpfs when run under tillr-gate or JudgeHeavy).
 func scratchRoot() string {
@@ -43,21 +49,12 @@ func TestMain(m *testing.M) {
 
 // runTests returns before TestMain exits, so cleanup also runs after setup or test failure.
 func runTests(m *testing.M) int {
-	root := scratchRoot()
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		return 1
-	}
-	dir, err := os.MkdirTemp(root, "tillr-item-bin-")
-	if err != nil {
-		return 1
-	}
-	defer os.RemoveAll(dir)
-	bin = filepath.Join(dir, "tillr-item")
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		os.Stderr.Write(out)
-		return 1
-	}
+	defer binBuilder.Cleanup()
+	defer func() {
+		if charterTemplateDir != "" {
+			_ = os.RemoveAll(charterTemplateDir)
+		}
+	}()
 	return m.Run()
 }
 
@@ -65,7 +62,7 @@ func runTests(m *testing.M) int {
 // path instead of taking --store cannot reach the owner's board.
 func run(t *testing.T, args ...string) (int, []byte) {
 	t.Helper()
-	cmd := exec.Command(bin, args...)
+	cmd := exec.Command(itemBin(t), args...)
 	cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+scratch(t, "state"))
 	out, err := cmd.Output()
 	if exit, ok := err.(*exec.ExitError); ok {
@@ -191,6 +188,7 @@ func allowApplyInCharterIfUnset(t *testing.T, db string) {
 
 var (
 	charterTemplateOnce sync.Once
+	charterTemplateDir  string
 	charterTemplate     string
 )
 
@@ -200,7 +198,12 @@ var (
 func copyCharterTemplate(t *testing.T, db string) bool {
 	t.Helper()
 	charterTemplateOnce.Do(func() {
-		path := filepath.Join(filepath.Dir(bin), "charter-template.db")
+		dir, err := os.MkdirTemp(scratchRoot(), "tillr-item-charter-")
+		if err != nil {
+			return
+		}
+		charterTemplateDir = dir
+		path := filepath.Join(dir, "charter-template.db")
 		if err := buildCharterTemplate(path); err != nil {
 			return
 		}

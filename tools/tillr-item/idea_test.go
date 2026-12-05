@@ -16,7 +16,7 @@ import (
 
 func ideaRun(t *testing.T, words []byte, args ...string) (int, []byte) {
 	t.Helper()
-	cmd := exec.Command(bin, append([]string{"idea"}, args...)...)
+	cmd := exec.Command(itemBin(t), append([]string{"idea"}, args...)...)
 	cmd.Stdin = bytes.NewReader(words)
 	out, err := cmd.CombinedOutput()
 	if e, ok := err.(*exec.ExitError); ok {

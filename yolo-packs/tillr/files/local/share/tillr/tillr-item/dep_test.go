@@ -242,7 +242,7 @@ func TestDepFaceAddRemoveAndPreservesFields(t *testing.T) {
 		})
 	}
 
-	if exitOf(exec.Command(bin, "dep", "--help").Run()) != 0 {
+	if exitOf(exec.Command(itemBin(t), "dep", "--help").Run()) != 0 {
 		t.Fatal("dep --help failed")
 	}
 }
@@ -342,7 +342,7 @@ func TestShowToApplyRoundTripPreservesPlaceAndRank(t *testing.T) {
 
 func runDepStreams(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
-	cmd := exec.Command(bin, append([]string{"dep"}, args...)...)
+	cmd := exec.Command(itemBin(t), append([]string{"dep"}, args...)...)
 	cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+scratch(t, "state"))
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

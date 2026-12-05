@@ -23,7 +23,7 @@ func TestSyncRoadmapScopeDoesNotReadSymlinkTargets(t *testing.T) {
 			road = "docs/roadmap.md"
 		}
 		db := filepath.Join(scratch(t, "symlink-scope"), "state.db")
-		cmd = exec.Command(bin, "sync", "--store", db, "--root", repo, "--roadmap", road, "--json")
+		cmd = exec.Command(itemBin(t), "sync", "--store", db, "--root", repo, "--roadmap", road, "--json")
 		cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+scratch(t, "state"))
 		out, err := cmd.CombinedOutput()
 		exit, ok := err.(*exec.ExitError)

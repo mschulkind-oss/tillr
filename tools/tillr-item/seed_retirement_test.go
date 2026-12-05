@@ -9,7 +9,7 @@ import (
 )
 
 func TestSeedRefusalNamesSync(t *testing.T) {
-	cmd := exec.Command(bin, "seed")
+	cmd := exec.Command(itemBin(t), "seed")
 	cmd.Env = os.Environ()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

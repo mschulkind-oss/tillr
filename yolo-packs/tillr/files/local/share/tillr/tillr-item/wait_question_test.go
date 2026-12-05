@@ -14,7 +14,7 @@ import (
 
 func waitRun(t *testing.T, args ...string) (int, string) {
 	t.Helper()
-	out, err := exec.Command(bin, append([]string{"wait-question"}, args...)...).CombinedOutput()
+	out, err := exec.Command(itemBin(t), append([]string{"wait-question"}, args...)...).CombinedOutput()
 	if e, ok := err.(*exec.ExitError); ok {
 		return e.ExitCode(), string(out)
 	}

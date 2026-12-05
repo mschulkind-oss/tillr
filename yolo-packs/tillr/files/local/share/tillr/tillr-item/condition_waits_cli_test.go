@@ -14,7 +14,7 @@ import (
 
 func faceRun(t *testing.T, stdin string, args ...string) (int, string) {
 	t.Helper()
-	cmd := exec.Command(bin, args...)
+	cmd := exec.Command(itemBin(t), args...)
 	cmd.Stdin = bytes.NewReader([]byte(stdin))
 	out, err := cmd.CombinedOutput()
 	if e, ok := err.(*exec.ExitError); ok {

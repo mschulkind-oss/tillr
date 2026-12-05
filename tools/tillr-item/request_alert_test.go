@@ -58,7 +58,7 @@ func TestRequestCLIAlertFlagAndShow(t *testing.T) {
 		t.Fatalf("unexpected request payload: %+v", reqEnv.Payload)
 	}
 
-	cmd := exec.Command(bin, "show", "--store", path, "--root", root, "--item", reqEnv.Payload.ItemID)
+	cmd := exec.Command(itemBin(t), "show", "--store", path, "--root", root, "--item", reqEnv.Payload.ItemID)
 	showOut, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("show failed: %v\n%s", err, showOut)
@@ -134,7 +134,7 @@ func TestRequestCLITriageProvenanceAndDedupKey(t *testing.T) {
 		t.Fatalf("expected both alerts on second response, got %+v", second.Payload.LinkedAlerts)
 	}
 
-	cmd := exec.Command(bin, "show", "--store", path, "--root", root, "--item", first.Payload.ItemID)
+	cmd := exec.Command(itemBin(t), "show", "--store", path, "--root", root, "--item", first.Payload.ItemID)
 	showOut, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("show failed: %v\n%s", err, showOut)

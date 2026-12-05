@@ -76,7 +76,7 @@ func TestReconcileFaceRefusalHasNoStdout(t *testing.T) {
 		{`{"index":{"refused":true,"documents":[]}}`, "index-unreadable"},
 		{`{"index":{"documents":[]}}`, "index-empty"},
 	} {
-		cmd := exec.Command(bin, "reconcile", "--root", repo, "--questions-cmd", reconcileIndexCommand(t, tc.raw))
+		cmd := exec.Command(itemBin(t), "reconcile", "--root", repo, "--questions-cmd", reconcileIndexCommand(t, tc.raw))
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout
 		cmd.Stderr = &stderr

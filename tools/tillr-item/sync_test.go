@@ -3,10 +3,12 @@ package main_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -273,7 +275,7 @@ func TestSyncFaceExitCodesAndOutput(t *testing.T) {
 		t.Fatalf("a subdirectory root exited %d, want 2", code)
 	}
 	// A git that cannot answer at all is exit 4: GIT_DIR names nothing.
-	cmd := exec.Command(bin, "sync", "--store", db, "--root", repo)
+	cmd := exec.Command(itemBin(t), "sync", "--store", db, "--root", repo)
 	cmd.Env = append(os.Environ(), "GIT_DIR="+filepath.Join(scratch(t, "no-git"), "missing"))
 	if err := cmd.Run(); err == nil {
 		t.Fatalf("sync answered with no git repository")
@@ -304,10 +306,13 @@ func TestSyncDoesNotHoldWriteLockDuringVantageIndex(t *testing.T) {
 
 	work := scratch(t, "sync-lock-signal")
 	started := filepath.Join(work, "started")
+	if err := syscall.Mkfifo(started, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	release := filepath.Join(work, "release")
 	script := filepath.Join(work, "questions.sh")
 	body := `#!/bin/sh
-touch "` + started + `"
+printf '\n' > "` + started + `"
 while [ ! -f "` + release + `" ]; do sleep 0.01; done
 cat <<'EOF'
 {"index":{"refused":false,"documents":[{"path":"docs/design/sample.md","status":"accepted","stage":"DECIDED","questions":[]}]}}
@@ -317,7 +322,27 @@ EOF
 		t.Fatal(err)
 	}
 
-	cmd := exec.Command(bin, "sync", "--store", db, "--root", repo, "--roadmap", "docs/roadmap.md", "--questions-cmd", script, "--json")
+	startedCh := make(chan error, 1)
+	go func() {
+		f, err := os.Open(started)
+		if err == nil {
+			_, err = io.ReadAll(f)
+			_ = f.Close()
+		}
+		startedCh <- err
+	}()
+	startedDone := false
+	defer func() {
+		if startedDone {
+			return
+		}
+		if f, err := os.OpenFile(started, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+			_ = f.Close()
+		}
+		<-startedCh
+	}()
+
+	cmd := exec.Command(itemBin(t), "sync", "--store", db, "--root", repo, "--roadmap", "docs/roadmap.md", "--questions-cmd", script, "--json")
 	var outBuf strings.Builder
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &outBuf
@@ -329,15 +354,16 @@ EOF
 		_ = cmd.Wait()
 	}()
 
-	deadline := time.Now().Add(hangGuard)
-	for {
-		if _, err := os.Stat(started); err == nil {
-			break
+	timer := time.NewTimer(hangGuard)
+	defer timer.Stop()
+	select {
+	case err := <-startedCh:
+		startedDone = true
+		if err != nil {
+			t.Fatalf("waiting for questions-cmd start: %v", err)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("questions-cmd did not start in time")
-		}
-		time.Sleep(10 * time.Millisecond)
+	case <-timer.C:
+		t.Fatalf("questions-cmd did not start in time")
 	}
 
 	// While tillr-item sync is waiting on the external Vantage index command,

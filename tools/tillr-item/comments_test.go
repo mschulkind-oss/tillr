@@ -186,7 +186,7 @@ func TestCommentCLIBatchFileAndStdin(t *testing.T) {
 		"{\"doc\":\"docs/design/two.md\",\"anchor\":\"## Scope\",\"body\":\"Second\"}\n" +
 		"{\"doc\":\"docs/design/one.md\",\"anchor\":\"A line\",\"body\":\"Third\"}\n"
 
-	cmd := exec.Command(bin, "comment", "--store", storePath, "--root", root, "--batch", "-")
+	cmd := exec.Command(itemBin(t), "comment", "--store", storePath, "--root", root, "--batch", "-")
 	cmd.Stdin = strings.NewReader(ndjson)
 	cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+scratch(t, "state-batch"))
 	out, err := cmd.CombinedOutput()
@@ -380,7 +380,7 @@ func TestRequestRefusesQuestionFlag(t *testing.T) {
 	}
 	s.Close()
 
-	cmd := exec.Command(bin, "request", "--store", storePath, "--root", root, "--title", "Answer OQ-1", "--question", "OQ-1")
+	cmd := exec.Command(itemBin(t), "request", "--store", storePath, "--root", root, "--title", "Answer OQ-1", "--question", "OQ-1")
 	cmd.Stdin = strings.NewReader("Please answer OQ-1.")
 	cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+scratch(t, "state-req"))
 	out, err := cmd.CombinedOutput()

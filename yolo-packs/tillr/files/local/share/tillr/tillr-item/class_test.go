@@ -137,7 +137,7 @@ func TestClassCLIRefusesTerminalAndBadFlags(t *testing.T) {
 		{"disagreeing-id-item", []string{"class", "--store", db, "--id", "a", "--item", "b", "--express", "--why", "reason"}, "disagree"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cmd := exec.Command(bin, tc.args...)
+			cmd := exec.Command(itemBin(t), tc.args...)
 			out, err := cmd.CombinedOutput()
 			exit, ok := err.(*exec.ExitError)
 			if !ok || exit.ExitCode() != 2 || !strings.Contains(string(out), tc.want) {
