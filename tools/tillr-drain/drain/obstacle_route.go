@@ -39,6 +39,22 @@ func (l *Loop) routeObstacle(ctx context.Context, d Decision, req run.Request, l
 	base := l.settleBase(lane, mainSHA)
 	head := l.headOf(ctx, lane)
 	candidate := Candidate{ItemID: req.ItemID, LaneID: lane, RunID: req.RunID, TickID: tick, Worktree: target, BaseRef: l.lanePatchRef(lane), BaseSHA: base, HeadSHA: head}
+	if o.Kind == ObstacleTooling && o.Problem == "" && !triage.IsGeneratedRepair(req.ItemID) && l.cfg.Store != "" {
+		if wmRes, wmErr := l.checkToolingObstacleMethod(ctx, req.ItemID, req.RunID, o); wmErr != nil {
+			return laneOutcome{err: wmErr}, true
+		} else if wmRes.AnswerInPlace {
+			c := candidate
+			c.RefusalDetail = wmRes.Detail
+			c.EvidenceKey = wmRes.EvidenceKey
+			if err := l.refuse(ctx, c, result, RefusalNoOp); err != nil {
+				return laneOutcome{err: err}, true
+			}
+			l.forgetSegment(req.RunID)
+			return laneOutcome{stop: l.abandonFromBase(ctx, lane, req.RunID, head, base, "returned to its worker: tooling obstacle answered by recorded working method")}, true
+		} else if wmRes.Matched {
+			o = l.augmentObstacleForFailedMethod(o, wmRes.FailureMethodKey, wmRes.ContestedTracked)
+		}
+	}
 	_, hasReplayStep := l.cfg.Steps.(ReplayStep)
 	out := triage.RouteObstacle(ctx, triage.RouteInput{
 		ItemID:        req.ItemID,

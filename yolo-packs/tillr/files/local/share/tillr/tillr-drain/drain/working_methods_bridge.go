@@ -42,3 +42,7 @@ func recordStageWorkingMethodDeliveries(ctx context.Context, dbPath, runID, item
 func extractTaskPathsForMethod(texts ...string) []string {
 	return workingmethods.ExtractTaskPaths(texts...)
 }
+
+func (l *Loop) checkToolingObstacleMethod(ctx context.Context, itemID, runID string, o Obstacle) (workingmethods.ObstacleCheckResult, error) {
+	return workingmethods.CheckToolingObstacle(ctx, l.cfg.Store, itemID, runID, o.Field("COMMAND"), o.List("PATHS"), o.Field("EVIDENCE"), l.postLandingSettings().WorkingMethods, l.cfg.Now())
+}

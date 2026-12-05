@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,9 +12,66 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/workingmethods"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
+
+type wmTestSteps struct {
+	outsideWorkTestSteps
+	gateFail bool
+	onGate   func()
+}
+
+func (s *wmTestSteps) Gate(ctx context.Context, c Candidate) (GateOutcome, error) {
+	if s.gateFail {
+		if s.onGate != nil {
+			s.onGate()
+		}
+		return GateOutcome{Outcome: GateFailed}, nil
+	}
+	return s.outsideWorkTestSteps.Gate(ctx, c)
+}
+
+func setupWorkingMethodsLoopFixture(t *testing.T, lanes []string, capability string, steps *wmTestSteps, itemIDs ...string) (refusalLoopFixture, *Loop, *LaneStager) {
+	t.Helper()
+	f := newRefusalLoopFixture(t, itemIDs...)
+	steps.t = t
+	steps.storePath = f.storePath
+	steps.laneRoot = f.laneRoot
+
+	writeForkFile(t, filepath.Join(f.root, ".tillr.toml"), "[working_methods]\nworker_activation = \"active\"\nbrief_scope = \"all\"\n")
+	runGit(t, f.root, "add", ".tillr.toml")
+	runGit(t, f.root, "commit", "-m", "configure working_methods")
+
+	backends := filepath.Join("..", "..", "tillr-run", "backends")
+	stager := &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: filepath.Join(backends, "brief-template.md")}
+	l := f.loop(t, steps, stager)
+	l.cfg.Lanes = lanes
+	l.cfg.ItemWorktrees = true
+	l.cfg.Report = os.Stderr
+	declareWorkerResumeFixture(t, l)
+	l.cfg.PostLanding.WorkingMethods = settings.WorkingMethods{
+		File:             settings.DefaultWorkingMethodsFile,
+		BriefScope:       settings.BriefScopeAll,
+		WorkerActivation: settings.WorkingMethodActive,
+		FailureDemotion:  settings.WorkingMethodSuspect,
+	}
+	l.endingCapabilities = map[string]string{"fixture": capability}
+	return f, l, stager
+}
+
+func wmWriteOffer(durableDir string, offer landingOffer) error {
+	if err := os.MkdirAll(durableDir, 0o755); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(offer)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(durableDir, "landing-offer.json"), raw, 0o644)
+}
 
 func wmRevParse(t *testing.T, dir, ref string) string {
 	t.Helper()
@@ -159,4 +217,219 @@ func TestWorkingMethodRecordedByRunAppearsInLaterRunBrief(t *testing.T) {
 	if n := count(`SELECT count(*) FROM events WHERE kind = ?`, workingmethods.WorkingMethodsOverBudgetKind); n != 1 {
 		t.Fatalf("over-budget events = %d, want 1", n)
 	}
+}
+
+func TestToolingObstacleAnsweredByRecordedMethodReturnsToWorkerWithoutDefectHold(t *testing.T) {
+	ctx := context.Background()
+	sampleMethod := item.WorkingMethodEntry{
+		MethodKey:  "pip/offline-wheelhouse",
+		Summary:    "Install from /opt/wheelhouse offline",
+		Commands:   []string{"pip install"},
+		Paths:      []string{"pyproject.toml"},
+		Symptom:    "Temporary failure in name resolution",
+		Recipe:     "pip install --no-index --find-links /opt/wheelhouse -r requirements.txt",
+		RetireWhen: "wheelhouse flag wired into .justfile",
+	}
+
+	for _, tc := range []struct {
+		name         string
+		filedRequest bool
+		suspending   bool
+	}{
+		{name: "doc_item_suspending_obstacle", filedRequest: false, suspending: true},
+		{name: "doc_item_footer_obstacle", filedRequest: false, suspending: false},
+		{name: "filed_request_suspending_obstacle", filedRequest: true, suspending: true},
+		{name: "filed_request_footer_obstacle", filedRequest: true, suspending: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Run("unseen_method_answers_in_place", func(t *testing.T) {
+				steps := &wmTestSteps{}
+				capMode := run.EndingFooter
+				if tc.suspending {
+					capMode = run.EndingCallSuspends
+				}
+				f, l, stager := setupWorkingMethodsLoopFixture(t, []string{"lane-1"}, capMode, steps, "item-bravo")
+				if tc.filedRequest {
+					s, _ := store.Open(ctx, f.storePath, true)
+					_ = s.WriteTx(ctx, func(tx *store.Tx) error {
+						_, err := tx.Exec(`UPDATE items SET body_ref = '', intake_source = 'request' WHERE item_id = 'item-bravo'`)
+						return err
+					})
+					s.Close()
+				}
+
+				base := wmRevParse(t, f.root, "HEAD")
+				bravoRun := "run-item-bravo-a1-n1"
+				if err := stager.Stage(ctx, StageSpec{
+					ItemID: "item-bravo", LaneID: "lane-1", RunID: bravoRun, WorkingDir: WorktreeDir,
+					BaseSHA: base, Backend: "fixture",
+				}); err != nil {
+					t.Fatalf("Stage bravo before method: %v", err)
+				}
+
+				// Now item-alpha lands and activates pip/offline-wheelhouse.
+				if err := l.settleLandedWorkingMethodsInTxOrDirect(ctx, "item-alpha", "run-alpha-1", base, []item.WorkingMethodEntry{sampleMethod}); err != nil {
+					t.Fatal(err)
+				}
+
+				req := run.Request{ItemID: "item-bravo", LaneID: "lane-1", RunID: bravoRun, Backend: "fixture"}
+				dec := Decision{ItemID: "item-bravo", LaneID: "lane-1", Action: ActionDispatch, RunRequest: &req}
+				obs := Obstacle{
+					Kind: ObstacleTooling,
+					Fields: map[string]string{
+						"COMMAND":  "pip install -r requirements.txt",
+						"EVIDENCE": "Temporary failure in name resolution",
+						"PATHS":    "pyproject.toml",
+					},
+				}
+
+				if tc.suspending {
+					durableDir := run.DurableDir(filepath.Join(f.laneRoot, "lane-1"), bravoRun)
+					_ = wmWriteOffer(durableDir, landingOffer{
+						CallID: "call-obs-1", Tool: "obstacle", Base: base,
+						Obstacle: &landingOfferObstacle{
+							Kind: ObstacleTooling,
+							Fields: map[string]string{
+								"COMMAND":  "pip install -r requirements.txt",
+								"EVIDENCE": "Temporary failure in name resolution",
+								"PATHS":    "pyproject.toml",
+							},
+						},
+					})
+					s, _ := store.Open(ctx, f.storePath, true)
+					if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+						payload, _ := json.Marshal(map[string]any{
+							"call_id": "call-obs-1", "tool": "obstacle", "run_id": bravoRun, "base": base, "scratch": durableDir,
+						})
+						callID := "call-obs-1"
+						_, err := tx.Append(event.Event{
+							Kind: callOffered, ObjectType: "call", ObjectID: &callID, Payload: payload, At: time.Now().UTC(),
+						})
+						return err
+					}); err != nil {
+						t.Fatal(err)
+					}
+					s.Close()
+				}
+				var result LoopResult
+				outcome, handled := l.routeObstacle(ctx, dec, req, "lane-1", "tick-1", base, obs, &result)
+				if !handled || outcome.err != nil {
+					t.Fatalf("routeObstacle = (%+v, handled=%v), want handled with nil err", outcome, handled)
+				}
+
+				// Assert zero defect-* items and item-bravo is not blocked.
+				s, _ := store.Open(ctx, f.storePath, false)
+				defer s.Close()
+				var defects int
+				var itemState string
+				var answeredEvents int
+				_ = s.ReadTx(ctx, func(r *store.Reader) error {
+					_ = r.QueryRow(`SELECT count(*) FROM items WHERE item_id LIKE 'defect-%'`).Scan(&defects)
+					_ = r.QueryRow(`SELECT state FROM items WHERE item_id = 'item-bravo'`).Scan(&itemState)
+					return r.QueryRow(`SELECT count(*) FROM events WHERE kind = 'drain.tooling-obstacle-answered-by-method'`).Scan(&answeredEvents)
+				})
+				if defects != 0 {
+					t.Fatalf("defect-* count = %d, want 0", defects)
+				}
+				if itemState == StateBlocked {
+					t.Fatalf("item-bravo state = %q, must not be blocked", itemState)
+				}
+				if answeredEvents != 1 {
+					t.Fatalf("answered events = %d, want 1", answeredEvents)
+				}
+
+				if tc.suspending {
+					var ansPayload string
+					_ = s.ReadTx(ctx, func(r *store.Reader) error {
+						return r.QueryRow(`SELECT payload FROM events WHERE kind = ? AND object_type = 'call' AND object_id = 'call-obs-1'`, callAnswered).Scan(&ansPayload)
+					})
+					if !strings.Contains(ansPayload, "obstacle-answer") || !strings.Contains(ansPayload, "pip install --no-index --find-links /opt/wheelhouse") {
+						t.Fatalf("call.answered payload missing obstacle-answer/recipe:\n%s", ansPayload)
+					}
+				} else {
+					if err := stager.Stage(ctx, StageSpec{
+						ItemID: "item-bravo", LaneID: "lane-1", RunID: "run-item-bravo-a1-n2", WorkingDir: WorktreeDir,
+						BaseSHA: base, Backend: "fixture",
+					}); err != nil {
+						t.Fatalf("Stage continuation: %v", err)
+					}
+					briefBytes, _ := os.ReadFile(filepath.Join(f.laneRoot, "lane-1", BriefFile))
+					if !strings.Contains(string(briefBytes), "pip install --no-index --find-links /opt/wheelhouse") {
+						t.Fatalf("continuation brief missing pinned recipe:\n%s", string(briefBytes))
+					}
+				}
+			})
+
+			t.Run("already_seen_method_escalates_once", func(t *testing.T) {
+				steps := &wmTestSteps{}
+				f, l, stager := setupWorkingMethodsLoopFixture(t, []string{"lane-1"}, run.EndingFooter, steps, "item-bravo")
+				s0, _ := store.Open(ctx, f.storePath, true)
+				_ = s0.WriteTx(ctx, func(tx *store.Tx) error {
+					_, err := tx.Exec(`UPDATE items SET allowed_paths = '["pyproject.toml"]' WHERE item_id = 'item-bravo'`)
+					return err
+				})
+				s0.Close()
+				base := wmRevParse(t, f.root, "HEAD")
+				if err := l.settleLandedWorkingMethodsInTxOrDirect(ctx, "item-alpha", "run-alpha-1", base, []item.WorkingMethodEntry{sampleMethod}); err != nil {
+					t.Fatal(err)
+				}
+				// Stage item-bravo WITH the method already in its brief.
+				bravoRun := "run-item-bravo-a1-n1"
+				if err := stager.Stage(ctx, StageSpec{
+					ItemID: "item-bravo", LaneID: "lane-1", RunID: bravoRun, WorkingDir: WorktreeDir,
+					BaseSHA: base, Backend: "fixture",
+				}); err != nil {
+					t.Fatalf("Stage bravo: %v", err)
+				}
+
+				// Now item-bravo still hits OBSTACLE: tooling on pip install -> must escalate, never loop.
+				req := run.Request{ItemID: "item-bravo", LaneID: "lane-1", RunID: bravoRun, Backend: "fixture"}
+				dec := Decision{ItemID: "item-bravo", LaneID: "lane-1", Action: ActionDispatch, RunRequest: &req}
+				obs := Obstacle{
+					Kind: ObstacleTooling,
+					Fields: map[string]string{
+						"COMMAND":  "pip install -r requirements.txt",
+						"EVIDENCE": "Temporary failure in name resolution",
+						"PATHS":    "pyproject.toml",
+					},
+				}
+				if tc.filedRequest {
+					if err := l.holdToolingDefect(ctx, dec, obs); err != nil {
+						t.Fatalf("holdToolingDefect: %v", err)
+					}
+				} else {
+					var result LoopResult
+					outcome, handled := l.routeObstacle(ctx, dec, req, "lane-1", "tick-1", base, obs, &result)
+					if !handled || outcome.err != nil {
+						t.Fatalf("routeObstacle = (%+v, handled=%v), want handled nil err", outcome, handled)
+					}
+				}
+
+				s, _ := store.Open(ctx, f.storePath, false)
+				defer s.Close()
+				var failures, defects, failedEvents int
+				var itemState string
+				_ = s.ReadTx(ctx, func(r *store.Reader) error {
+					_ = r.QueryRow(`SELECT count(*) FROM working_method_failures WHERE item_id = 'item-bravo' AND method_key = 'pip/offline-wheelhouse'`).Scan(&failures)
+					_ = r.QueryRow(`SELECT count(*) FROM items WHERE item_id LIKE 'defect-%'`).Scan(&defects)
+					_ = r.QueryRow(`SELECT state FROM items WHERE item_id = 'item-bravo'`).Scan(&itemState)
+					return r.QueryRow(`SELECT count(*) FROM events WHERE kind = 'drain.working-method-failed'`).Scan(&failedEvents)
+				})
+				if failures != 1 || failedEvents != 1 || defects != 1 || itemState != StateBlocked {
+					t.Fatalf("failures=%d failedEvents=%d defects=%d state=%q, want 1/1/1/blocked", failures, failedEvents, defects, itemState)
+				}
+			})
+		})
+	}
+}
+
+func (l *Loop) settleLandedWorkingMethodsInTxOrDirect(ctx context.Context, itemID, runID, landedSHA string, entries []item.WorkingMethodEntry) error {
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		return workingmethods.SettleLandedReportsInTx(ctx, tx, itemID, runID, landedSHA, entries, "", "", l.postLandingSettings().WorkingMethods, l.cfg.Now())
+	})
 }

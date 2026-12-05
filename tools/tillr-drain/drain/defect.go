@@ -29,6 +29,16 @@ import (
 // holdToolingDefect settles a complete tooling obstacle reported by a filed request or a
 // workflow node: it files (or joins) the deduplicated defect item and holds the item behind it.
 func (l *Loop) holdToolingDefect(ctx context.Context, d Decision, o Obstacle) error {
+	if o.Kind == ObstacleTooling && o.Problem == "" && !IsGeneratedRepair(d.ItemID) && d.RunRequest != nil && l.cfg.Store != "" {
+		if wmRes, wmErr := l.checkToolingObstacleMethod(ctx, d.ItemID, d.RunRequest.RunID, o); wmErr != nil {
+			return wmErr
+		} else if wmRes.AnswerInPlace {
+			c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: d.RunRequest.RunID, RefusalDetail: wmRes.Detail, EvidenceKey: wmRes.EvidenceKey}
+			return l.refuse(ctx, c, &LoopResult{}, RefusalNoOp)
+		} else if wmRes.Matched {
+			o = l.augmentObstacleForFailedMethod(o, wmRes.FailureMethodKey, wmRes.ContestedTracked)
+		}
+	}
 	defect, err := l.fileDefectItem(ctx, d.ItemID, o)
 	if err != nil {
 		return err
@@ -39,6 +49,34 @@ func (l *Loop) holdToolingDefect(ctx context.Context, d Decision, o Obstacle) er
 	}
 	l.reportf("loop: %s named a tooling obstacle: held behind %s\n", d.ItemID, defect)
 	return nil
+}
+
+func (l *Loop) augmentObstacleForFailedMethod(o Obstacle, methodKey string, contestedTracked bool) Obstacle {
+	fields := make(map[string]string, len(o.Fields)+1)
+	for k, v := range o.Fields {
+		fields[k] = v
+	}
+	if methodKey != "" {
+		note := fmt.Sprintf("Recorded working method %s was present in the run's brief and did not resolve this failure", methodKey)
+		if ev := strings.TrimSpace(fields["EVIDENCE"]); ev != "" {
+			fields["EVIDENCE"] = ev + "; " + note
+		} else {
+			fields["EVIDENCE"] = note
+		}
+	}
+	if contestedTracked {
+		wmFile := l.postLandingSettings().WorkingMethods.File
+		if wmFile == "" {
+			wmFile = "config/tillr/working-methods.md"
+		}
+		if p := strings.TrimSpace(fields["PATHS"]); p != "" {
+			fields["PATHS"] = p + ", " + wmFile
+		} else {
+			fields["PATHS"] = wmFile
+		}
+	}
+	o.Fields = fields
+	return o
 }
 
 // fileDefectItem files the defect item a tooling obstacle names, or attaches the report to
