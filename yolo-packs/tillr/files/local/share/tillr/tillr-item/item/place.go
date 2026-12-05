@@ -349,7 +349,8 @@ func betweenKeys(lo, hi string) (string, bool) {
 // scopedInsertionKeys is insertionKeys for a narrowed sync (allowed non-nil). When
 // the forward re-key of a tied run would reach an item the sync did not read, it
 // re-keys the tied items before the insertion point instead, below the tie, so the
-// unread neighbor keeps its key. Otherwise it is insertionKeys.
+// unread neighbor keeps its key; when that is refused too, the new item takes the tie
+// key. Otherwise it is insertionKeys.
 func scopedInsertionKeys(target string, rest []orderedItem, pos int, allowed map[string]bool) (string, []string) {
 	key, keys := insertionKeys(rest, pos)
 	if allowed == nil || keys == nil || scopedPlacementRefusal(target, "", rest, pos, keys, allowed) == nil {
@@ -357,6 +358,14 @@ func scopedInsertionKeys(target string, rest []orderedItem, pos int, allowed map
 	}
 	if back := tiedRunKeysBefore(rest, pos); back != nil && scopedPlacementRefusal(target, "", rest, pos, back, allowed) == nil {
 		return "", back
+	}
+	// Neither side of the tie can be re-keyed without rewriting an unread item, so
+	// the new item takes the tie key and no other item changes. Within a tie the
+	// store orders by item id, so this holds the placement only when the id already
+	// sorts between the two neighbors; otherwise the refusal stands.
+	if pos > 0 && pos < len(rest) && rest[pos-1].rank != "" && rest[pos-1].rank == rest[pos].rank &&
+		rest[pos-1].id < target && target < rest[pos].id {
+		return rest[pos].rank, nil
 	}
 	return key, keys
 }

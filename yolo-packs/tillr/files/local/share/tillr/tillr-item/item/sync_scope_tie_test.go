@@ -56,27 +56,25 @@ func TestNarrowedSyncPlacesBesideSourceWhoseNeighborSharesItsKey(t *testing.T) {
 	}
 }
 
-func TestNarrowedSyncRefusalNamesThePlacementAndDryRunReportsIt(t *testing.T) {
+// Neither the source nor its tied neighbor is in the sync's scope, so neither side
+// of the tie can be re-keyed: the new item takes the tie key and no unread item
+// changes. The dry run and the sync agree.
+func TestNarrowedSyncPlacesBetweenTwoUnreadTiedNeighborsWithTheTieKey(t *testing.T) {
 	s := tiedFixture(t)
-	// Neither the source's neighbor nor the source is in the sync's scope.
-	in := item.SyncInput{Partial: true, Roadmaps: []string{"docs/roadmap.md"}, At: syncAt, Documents: []item.SyncDocument{
-		doc("docs/roadmap.md", fromBlock("item-first", "item-source")),
+	in := item.SyncInput{Partial: true, At: syncAt, Documents: []item.SyncDocument{
+		doc("docs/new.md", fromBlock("item-sp", "item-source")),
 	}}
-	before := column(t, s, `SELECT group_concat(item_id||'='||rank) FROM (SELECT * FROM items ORDER BY item_id)`)
-	_, perr, _, werr := previewAndWrite(t, s, in)
-	if perr == nil || werr == nil {
-		t.Fatalf("preview %v, write %v: want both refused", perr, werr)
+	preview, perr, written, werr := previewAndWrite(t, s, in)
+	if perr != nil || werr != nil {
+		t.Fatalf("preview %v, write %v", perr, werr)
 	}
-	if perr.Error() != werr.Error() {
-		t.Fatalf("dry run %q differs from the sync %q", perr, werr)
+	if !reflect.DeepEqual(preview.Placed, written.Placed) {
+		t.Fatalf("preview %v, written %v", preview.Placed, written.Placed)
 	}
-	for _, want := range []string{`item "item-first"`, `source "item-source"`, `"item-source" (key "aa")`, `"item-tie" (key "aa")`, `unread item "item-tie"`} {
-		if !strings.Contains(werr.Error(), want) {
-			t.Fatalf("refusal %q lacks %q", werr, want)
+	for id, want := range map[string]string{"item-sp": "aa", "item-source": "aa", "item-tie": "aa", "item-out": "c"} {
+		if got := column(t, s, `SELECT rank FROM items WHERE item_id='`+id+`'`); got != want {
+			t.Fatalf("%s rank %q, want %q", id, got, want)
 		}
-	}
-	if after := column(t, s, `SELECT group_concat(item_id||'='||rank) FROM (SELECT * FROM items ORDER BY item_id)`); after != before {
-		t.Fatalf("a refused sync changed ranks: %s -> %s", before, after)
 	}
 }
 
@@ -86,7 +84,7 @@ func TestNarrowedSyncRefusalNamesThePlacementAndDryRunReportsIt(t *testing.T) {
 func TestNarrowedSyncPlacesBesideReadSourceWhenUnreadNeighborSharesItsKey(t *testing.T) {
 	s := tiedFixture(t)
 	in := item.SyncInput{Partial: true, At: syncAt, Documents: []item.SyncDocument{
-		doc("docs/seed.md", fromBlock("item-source", "")+fromBlock("item-first", "item-source")),
+		doc("docs/seed.md", fromBlock("item-source", "")+fromBlock("item-sp", "item-source")),
 	}}
 	preview, perr, written, werr := previewAndWrite(t, s, in)
 	if perr != nil || werr != nil {
@@ -95,8 +93,24 @@ func TestNarrowedSyncPlacesBesideReadSourceWhenUnreadNeighborSharesItsKey(t *tes
 	if !reflect.DeepEqual(preview.Placed, written.Placed) {
 		t.Fatalf("preview %v, written %v", preview.Placed, written.Placed)
 	}
-	assertFromOrder(t, s, "item-source,item-first,item-tie,item-out")
+	assertFromOrder(t, s, "item-source,item-sp,item-tie,item-out")
 	if got := column(t, s, `SELECT rank FROM items WHERE item_id='item-tie'`); got != "aa" {
 		t.Fatalf("unread neighbor re-keyed to %q", got)
+	}
+}
+
+// An id that sorts outside the tie would land elsewhere than beside its source, so
+// the tie key is not used and the narrowed sync still refuses, naming the placement.
+func TestNarrowedSyncStillRefusesTieKeyPlacementThatIdOrderWouldMove(t *testing.T) {
+	s := tiedFixture(t)
+	in := item.SyncInput{Partial: true, At: syncAt, Documents: []item.SyncDocument{
+		doc("docs/new.md", fromBlock("item-first", "item-source")),
+	}}
+	_, perr, _, werr := previewAndWrite(t, s, in)
+	if perr == nil || werr == nil || perr.Error() != werr.Error() {
+		t.Fatalf("preview %v, write %v: want the same refusal", perr, werr)
+	}
+	if !strings.Contains(werr.Error(), `unread item "item-tie"`) {
+		t.Fatalf("refusal %q does not name the unread item", werr)
 	}
 }

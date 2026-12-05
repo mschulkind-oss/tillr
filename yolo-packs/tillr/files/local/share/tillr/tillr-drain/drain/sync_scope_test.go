@@ -122,3 +122,68 @@ func TestNarrowedSyncSettlesPlacementBesideSourceTiedWithAnUnreadItem(t *testing
 		t.Fatalf("companion not placed between its source and the unread item: %v", ranks)
 	}
 }
+
+// TestNarrowedSyncSettlesPlacementBetweenTwoUnreadTiedNeighbors is the follow-up
+// rank-gap regression: the source's own block was removed from the read document
+// and its next neighbor lives in another document, so both tied neighbors are
+// unread. The new item takes the tie key and neither unread item is re-keyed.
+func TestNarrowedSyncSettlesPlacementBetweenTwoUnreadTiedNeighbors(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	block := func(id, from string) string {
+		attr := ""
+		if from != "" {
+			attr = ` from="` + from + `"`
+		}
+		return "### " + id + "\n\n<!-- tillr: item id=\"" + id + "\" paths=\"tools/x/\"" + attr + " -->\n- **c1:** done\n\n"
+	}
+	at := time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
+	sync := func(partial bool, docs ...item.SyncDocument) error {
+		return s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := item.Sync(ctx, tx.Reader(), tx, item.SyncInput{Partial: partial, Documents: docs, At: at})
+			return err
+		})
+	}
+	if err := sync(false, item.SyncDocument{Path: "docs/plan.md", Content: []byte("# Plan\n\n" + block("item-gp1", ""))},
+		item.SyncDocument{Path: "docs/other.md", Content: []byte("# Other\n\n" + block("item-oc4", ""))}); err != nil {
+		t.Fatal(err)
+	}
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET rank='r-01520' WHERE item_id IN ('item-gp1','item-oc4')`)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// item-gp1 is no longer in the plan document, so the narrowed sync did not read it.
+	plan := "# Plan\n\n" + block("item-gp9a", "item-gp1")
+	if err := sync(true, item.SyncDocument{Path: "docs/plan.md", Content: []byte(plan)}); err != nil {
+		t.Fatalf("narrowed sync refused the placement: %v", err)
+	}
+	ranks := map[string]string{}
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		rows, err := r.Query(`SELECT item_id, rank FROM items`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, rank string
+			if err := rows.Scan(&id, &rank); err != nil {
+				return err
+			}
+			ranks[id] = rank
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ranks["item-gp1"] != "r-01520" || ranks["item-oc4"] != "r-01520" || ranks["item-gp9a"] != "r-01520" {
+		t.Fatalf("want every key r-01520, got %v", ranks)
+	}
+}
