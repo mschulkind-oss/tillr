@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,7 +17,17 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-const TriageOutputFile = "outside-work-triage.json"
+const (
+	TriageOutputFile  = "outside-work-triage.json"
+	braceLiteralsFile = "brace-literals"
+)
+
+func wallWords(timeoutMS int) string {
+	if timeoutMS <= 0 {
+		return "none"
+	}
+	return fmt.Sprintf("%d seconds", timeoutMS/1000)
+}
 
 // TriageDecision is one structured decision emitted by a batched SeatTriage run.
 type TriageDecision struct {
@@ -171,6 +182,7 @@ func StageOutsideWorkTriageBrief(
 	ctx context.Context,
 	dbPath, root, laneDir, runID, sourceItemID, backendName string,
 	timeoutMS int,
+	seatLines string,
 	now time.Time,
 	records []item.OutsideWorkRecord,
 ) error {
@@ -222,29 +234,72 @@ func StageOutsideWorkTriageBrief(
 	if len(openLines) > 0 {
 		openSummary = strings.Join(openLines, "\n")
 	}
+	if strings.TrimSpace(seatLines) == "" {
+		seatLines = "No seats are mapped by the policy in force."
+	}
+	outputPath := filepath.Join(durableDir, TriageOutputFile)
 
 	brief := fmt.Sprintf(`# Outside-work batch triage for %s
 
 You are running unattended on the `+"`triage`"+` seat (read-only). Deduplicate and settle the pending-triage outside-work reports from finished item `+"`%s`"+`.
 
+## Header
+
+- **Source item:** %s
 - **Run:** %s
 - **Backend:** %s
 - **Store:** %s
 - **Repository:** %s
-- **Target:** %s (read-only)
-- **Durable dir:** %s
+- **Target:** %s (read-only root view)
+- **Scratch:** %s
 - **Date:** %s
-- **Timeout ms:** %d
+- **Timeout:** %s
 
-## Pending-triage reports (%d)
+## Task
+
+Deduplicate and settle the pending-triage outside-work reports from finished item `+"`%s`"+`.
+
+## Scope and boundaries
+
+This run is strictly read-only under the `+"`triage`"+` seat boundary:
+
+- You may read repository files, store projections, and read-only `+"`git`"+` / `+"`tillr`"+` inspection faces.
+- You may write only the structured output file at `+"`%s`"+` (or temporary notes inside `+"`%s`"+`). Do not modify repository files, git refs, worktrees, processes, or store state directly.
+
+## Seats
+
+These are seats tillr runs as nodes; a worker cannot start one.
 
 %s
 
-## Open items in store
+## Settled decisions
+
+- Every pending-triage outside-work report in this batch must be covered by a `+"`file`"+`, `+"`attach`"+`, or `+"`dismiss`"+` decision.
+- Deduplicate reports that describe the same underlying defect into one `+"`file`"+` decision (listing all matching `+"`followup_link_ids`"+`), or `+"`attach`"+` them to an existing open item in the store.
+- `+"`dismiss`"+` only when the report is invalid, duplicate noise, or already resolved.
+
+## Facts carried
+
+### Pending-triage reports (%d)
 
 %s
 
-## Output contract
+### Open items in store
+
+%s
+
+## Method
+
+1. Read the pending-triage reports and open items in the store above.
+2. Inspect relevant repository files or open items read-only if needed to verify whether an open item already owns the same cause.
+3. Decide `+"`file`"+`, `+"`attach`"+`, or `+"`dismiss`"+` for each `+"`followup_link_id`"+` in the batch.
+4. Write the JSON decisions to `+"`%s`"+` (or emit an `+"`OUTSIDE-WORK-TRIAGE:`"+` JSON block).
+
+## Verification commands
+
+Confirm `+"`%s`"+` is valid JSON covering every `+"`followup_link_id`"+` in this batch (or that your `+"`OUTSIDE-WORK-TRIAGE:`"+` block is well-formed) before ending the run.
+
+## Report shape
 
 Write a JSON file to `+"`%s`"+` (or emit an `+"`OUTSIDE-WORK-TRIAGE:`"+` JSON block above `+"`RESULT: done`"+`) with shape:
 
@@ -259,15 +314,24 @@ Write a JSON file to `+"`%s`"+` (or emit an `+"`OUTSIDE-WORK-TRIAGE:`"+` JSON bl
 `+"```"+`
 
 End with `+"`RESULT: done`"+`.
+
+## Stop conditions
+
+If an unreadable store or missing context prevents completing triage, end without writing decisions and explain the obstacle clearly.
 `,
-		sourceItemID, sourceItemID, runID, backendName, dbPath, root, targetDir, durableDir,
-		now.UTC().Format("2006-01-02"), timeoutMS, len(records),
-		strings.Join(reportBlocks, "\n"), openSummary,
-		filepath.Join(durableDir, TriageOutputFile),
+		sourceItemID, sourceItemID, sourceItemID, runID, backendName, dbPath, root, targetDir, durableDir,
+		now.UTC().Format("2006-01-02"), wallWords(timeoutMS),
+		sourceItemID, outputPath, durableDir, seatLines,
+		len(records), strings.Join(reportBlocks, "\n"), openSummary,
+		outputPath, outputPath, outputPath,
 	)
 
 	if err := os.WriteFile(filepath.Join(laneDir, "brief.md"), []byte(brief), 0o644); err != nil {
 		return fmt.Errorf("write outside-work triage brief: %w", err)
+	}
+	braceCount := strconv.Itoa(strings.Count(brief, "{{")) + "\n"
+	if err := os.WriteFile(filepath.Join(laneDir, braceLiteralsFile), []byte(braceCount), 0o644); err != nil {
+		return fmt.Errorf("write outside-work triage brace-literals: %w", err)
 	}
 	return nil
 }

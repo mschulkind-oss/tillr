@@ -858,7 +858,7 @@ func (l *Loop) dispatchOutsideWorkTriage(ctx context.Context) {
 		req.Seat = item.SeatTriage
 		req.WorkingDir = "work"
 		laneDir := filepath.Join(l.cfg.LaneRoot, slot)
-		if err := stageOutsideWorkTriageBrief(ctx, l.cfg.Store, l.cfg.Root, laneDir, runID, sourceID, backendName, req.TimeoutMS, now, claimed); err != nil {
+		if err := stageOutsideWorkTriageBrief(ctx, l.cfg.Store, l.cfg.Root, laneDir, runID, sourceID, backendName, req.TimeoutMS, seatLines(policy), now, claimed); err != nil {
 			l.releaseTriageSlot(slot)
 			_ = failOutsideWorkTriage(ctx, l.cfg.Store, sourceID, runID, fmt.Sprintf("outside-work triage brief staging failed: %v", err), now)
 			continue

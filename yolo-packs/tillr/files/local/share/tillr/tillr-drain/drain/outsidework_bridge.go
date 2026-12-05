@@ -78,8 +78,8 @@ func claimOutsideWorkTriage(ctx context.Context, dbPath, sourceItemID, triageRun
 	return outsidework.ClaimOutsideWorkTriage(ctx, dbPath, sourceItemID, triageRunID, now)
 }
 
-func stageOutsideWorkTriageBrief(ctx context.Context, dbPath, root, laneDir, runID, sourceItemID, backendName string, timeoutMS int, now time.Time, records []item.OutsideWorkRecord) error {
-	return outsidework.StageOutsideWorkTriageBrief(ctx, dbPath, root, laneDir, runID, sourceItemID, backendName, timeoutMS, now, records)
+func stageOutsideWorkTriageBrief(ctx context.Context, dbPath, root, laneDir, runID, sourceItemID, backendName string, timeoutMS int, seatLines string, now time.Time, records []item.OutsideWorkRecord) error {
+	return outsidework.StageOutsideWorkTriageBrief(ctx, dbPath, root, laneDir, runID, sourceItemID, backendName, timeoutMS, seatLines, now, records)
 }
 
 func parseOutsideWorkTriageOutput(durableDir, log string) (outsidework.TriageBatchOutput, error) {

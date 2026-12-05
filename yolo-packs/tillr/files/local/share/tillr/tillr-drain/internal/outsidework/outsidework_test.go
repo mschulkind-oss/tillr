@@ -3,6 +3,9 @@ package outsidework
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -457,5 +460,64 @@ func TestSettleOutsideWorkTriageRejectsUnconfiguredSeats(t *testing.T) {
 				t.Fatalf("filed rows = %d, want 0 after rejection", filed)
 			}
 		})
+	}
+}
+
+func TestOutsideWorkTriageBriefPassesPreflight(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dbPath, now := setupOutsideWorkStore(t, "item-source", "item-open")
+	laneDir := filepath.Join(t.TempDir(), "triage-1")
+	rootDir := t.TempDir()
+	records := []item.OutsideWorkRecord{
+		{
+			FollowupLinkID: "fup-1",
+			Title:          "Literal {{braces}} in report title",
+			Seat:           item.SeatBuild,
+			DedupKey:       "parser:braces",
+			Paths:          []string{"tools/tillr-drain/internal/outsidework/triage.go"},
+			Criteria:       []string{"c1"},
+			Words:          "Found unrelated defect with {{template}} syntax.",
+		},
+	}
+
+	if err := StageOutsideWorkTriageBrief(
+		ctx, dbPath, rootDir, laneDir, "ow-triage-item-source-1-1", "item-source",
+		"pi-scout", 30000, "- `triage` (read-only): `pi-scout`", now, records,
+	); err != nil {
+		t.Fatalf("StageOutsideWorkTriageBrief: %v", err)
+	}
+
+	briefPath := filepath.Join(laneDir, "brief.md")
+	raw, err := os.ReadFile(briefPath)
+	if err != nil {
+		t.Fatalf("read brief.md: %v", err)
+	}
+	brief := string(raw)
+	for _, heading := range []string{
+		"## Header",
+		"## Task",
+		"## Scope and boundaries",
+		"## Seats",
+		"## Settled decisions",
+		"## Facts carried",
+		"## Method",
+		"## Verification commands",
+		"## Report shape",
+		"## Stop conditions",
+	} {
+		if !strings.Contains(brief, heading) {
+			t.Fatalf("outside-work triage brief missing %q:\n%s", heading, brief)
+		}
+	}
+
+	preflightPath, err := filepath.Abs(filepath.Join("..", "..", "..", "tillr-run", "backends", "preflight.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := fmt.Sprintf(". %q && PROG=run-pi && preflight_brief %q", preflightPath, briefPath)
+	cmd := exec.Command("sh", "-c", script)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("preflight_brief failed on outside-work triage brief: %v\n%s", err, string(out))
 	}
 }
