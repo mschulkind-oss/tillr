@@ -1,0 +1,41 @@
+# A hosted CI run that fails after a green local proof means the local and hosted
+# environments disagree; it is never a reason to revert (hosted CI watch design, D-CI5).
+# One episode opens per (target, workflow, failure_signature), so twenty commits
+# published while the same fault stays unfixed (repeat_of_unfixed) add no episode, and an
+# older commit that finishes red after a newer green (superseded_by_green) adds none either.
+# A commit that contains a linked item's landed fix and still fails carries
+# recurred_after_item with repeat_of_unfixed false, which matches and reopens the episode.
+# A "success" that supersedes the failure carries no failure_signature, so the composite
+# prefix (target, workflow) clears every open episode under it (D-TW50).
+# receiver = "foreground" until the routing cutover task applies OQ-CI2.
+# Events read: drain.ci-run.
+[[rule]]
+id = "ci-run-failed"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["drain.ci-run"]
+
+[rule.variables]
+signature = "failure_signature"
+
+[rule.when]
+group_by = ["target", "workflow", "failure_signature"]
+pattern = "predicate_match"
+match = 'event.kind == "drain.ci-run" and event.conclusion in ["failure", "timed_out", "action_required"] and event.repeat_of_unfixed == false and event.superseded_by_green == false'
+clear_when = 'event.conclusion == "success" and event.supersedes_failure == true'
+
+[rule.guidance]
+summary = "Hosted CI workflow {{event.workflow}} on target {{event.target}} failed at commit {{event.commit_sha}} ({{event.conclusion}}, signature {{var.signature}}): {{event.failure_summary}}"
+check = [
+  "Read the run at {{event.url}} and the scrubbed failure log at {{event.log_path}}; failing job {{event.failing_job}}, step {{event.failing_step}}.",
+  "Compare the hosted environment with the local proof: the commit passed locally, so look for a tool version, missing dependency, runner or workflow difference rather than a code revert."
+]
+do = [
+  "File or link one repair item for this failure signature; do not revert the commit or hold the green ref."
+]
+
+[rule.delivery]
+remediation = "escalate"
+receiver = "foreground"

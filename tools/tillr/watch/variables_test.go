@@ -34,12 +34,14 @@ func TestShippedWatchRulesVariableDerivation(t *testing.T) {
 		switch {
 		case len(r.When.GroupByList) >= 2:
 			compositeCount++
-			want := make([]string, len(r.When.GroupByList))
-			for i, p := range r.When.GroupByList {
-				want[i] = lastDotSegment(p)
-			}
-			if !slices.Equal(vars, want) {
-				t.Errorf("rule %q composite group_by %v: got vars %v, want %v", r.ID, r.When.GroupByList, vars, want)
+			if len(r.Variables) == 0 {
+				want := make([]string, len(r.When.GroupByList))
+				for i, p := range r.When.GroupByList {
+					want[i] = lastDotSegment(p)
+				}
+				if !slices.Equal(vars, want) {
+					t.Errorf("rule %q composite group_by %v: got vars %v, want %v", r.ID, r.When.GroupByList, vars, want)
+				}
 			}
 		case len(r.When.GroupByAny) > 0:
 			singleCount++
@@ -70,6 +72,7 @@ func TestShippedWatchRulesVariableDerivation(t *testing.T) {
 	}
 
 	for id, want := range map[string][]string{
+		"ci-run-failed":                  {"target", "workflow", "signature"},
 		"drain-cgroup-pids-high":         {"cgroup_path", "pids_max", "utilization_pct"},
 		"drain-lane-refused":             {"lane_id", "reason"},
 		"drain-repeated-step-dispatches": {"item_id", "node"},

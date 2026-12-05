@@ -94,8 +94,15 @@ func TestShippedRuleReceiversMatchAlertTriageDesign(t *testing.T) {
 		"drain-settled-decision-conflict": true,
 	}
 
+	// Hosted-CI rules ship with receiver = "foreground" until the routing cutover task
+	// applies OQ-CI2; an escalate rule's built-in receiver resolves to operator-session.
+	wantForegroundUntilCutover := map[string]bool{
+		"ci-run-failed":        true,
+		"ci-watch-unavailable": true,
+	}
+
 	seen := map[string]bool{}
-	var autoCount, escCount int
+	var autoCount, escCount, ciCount int
 	for _, r := range rules {
 		seen[r.ID] = true
 		switch {
@@ -109,16 +116,26 @@ func TestShippedRuleReceiversMatchAlertTriageDesign(t *testing.T) {
 			if r.Delivery.Remediation != watch.RemediationEscalate || r.Delivery.Receiver != "operator-session" {
 				t.Errorf("rule %s: remediation=%q receiver=%q, want escalate/operator-session", r.ID, r.Delivery.Remediation, r.Delivery.Receiver)
 			}
+		case wantForegroundUntilCutover[r.ID]:
+			ciCount++
+			if r.Delivery.Remediation != watch.RemediationEscalate || r.Delivery.Receiver != "operator-session" {
+				t.Errorf("rule %s: remediation=%q receiver=%q, want escalate/operator-session (foreground until cutover)", r.ID, r.Delivery.Remediation, r.Delivery.Receiver)
+			}
 		default:
 			t.Errorf("unexpected shipped rule %s (remediation=%q receiver=%q)", r.ID, r.Delivery.Remediation, r.Delivery.Receiver)
 		}
 	}
-	if autoCount != 28 || escCount != 40 || len(rules) != 68 {
-		t.Errorf("counts: total=%d auto-item=%d escalate=%d, want 68 (28 auto-item, 40 escalate)", len(rules), autoCount, escCount)
+	if autoCount != 28 || escCount != 40 || ciCount != 2 || len(rules) != 70 {
+		t.Errorf("counts: total=%d auto-item=%d escalate=%d hosted-ci=%d, want 70 (28 auto-item, 40 escalate, 2 hosted-ci)", len(rules), autoCount, escCount, ciCount)
 	}
 	for id := range wantAutoItem {
 		if !seen[id] {
 			t.Errorf("auto-item rule %s missing from tools/tillr-watch/rules", id)
+		}
+	}
+	for id := range wantForegroundUntilCutover {
+		if !seen[id] {
+			t.Errorf("hosted-ci rule %s missing from tools/tillr-watch/rules", id)
 		}
 	}
 	for id := range wantEscalate {

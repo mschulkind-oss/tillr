@@ -1,0 +1,33 @@
+# A configured hosted CI target whose probe command keeps failing (no network, broken
+# broker credentials, a missing adapter) is not a code defect. The watcher records one
+# drain.ci-probe-error on the transition into the failing state, which opens one episode
+# per target, and one drain.ci-probe-ok on recovery, which clears it.
+# receiver = "foreground" until the routing cutover task applies OQ-CI2.
+# Events read: drain.ci-probe-error, drain.ci-probe-ok.
+[[rule]]
+id = "ci-watch-unavailable"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["drain.ci-probe-error", "drain.ci-probe-ok"]
+
+[rule.when]
+group_by = "target"
+pattern = "predicate_match"
+match = 'event.kind == "drain.ci-probe-error"'
+clear_when = 'event.kind == "drain.ci-probe-ok"'
+
+[rule.guidance]
+summary = "The hosted CI probe for target {{event.target}} is failing ({{event.reason}}, exit {{event.exit_code}}), so its commits are not being checked."
+check = [
+  "Run the target's configured probe command by hand and read the stderr excerpt: {{event.stderr_excerpt}}.",
+  "Check network reach and the host credential broker the adapter uses."
+]
+do = [
+  "Restore the probe (credentials, network or adapter) so the watcher records recovery; this is not a code repair."
+]
+
+[rule.delivery]
+remediation = "escalate"
+receiver = "foreground"
