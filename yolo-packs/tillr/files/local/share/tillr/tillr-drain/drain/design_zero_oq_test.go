@@ -268,3 +268,103 @@ func TestZeroOQStageMismatchAllowsNonDesignAndCompanionPlan(t *testing.T) {
 		}
 	})
 }
+
+func TestSeatDesignColdBriefStatesZeroOQStageRule(t *testing.T) {
+	ctx := context.Background()
+	template, err := filepath.Abs(filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, want := range []string{
+		"When zero unanswered questions remain",
+		"`status: accepted`",
+		"`stage: DECIDED`",
+		"keep an open question directive",
+		"design-zero-oq-stage-mismatch",
+	} {
+		if !strings.Contains(DesignOpenQuestionRule, want) {
+			t.Fatalf("DesignOpenQuestionRule missing %q: %q", want, DesignOpenQuestionRule)
+		}
+	}
+
+	t.Run("item seat=design cold brief", func(t *testing.T) {
+		f := newRefusalLoopFixture(t, "item-a")
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE items SET seat='design' WHERE item_id='item-a'`)
+			return err
+		})
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+		stager := &LaneStager{
+			Root:     f.root,
+			LaneRoot: f.laneRoot,
+			Store:    f.storePath,
+			Template: template,
+		}
+		spec := StageSpec{
+			LaneID:     "lane-cold-design",
+			ItemID:     "item-a",
+			RunID:      "run-cold-design",
+			Backend:    "fixture",
+			BaseSHA:    base,
+			WorkingDir: WorktreeDir,
+		}
+		if err := stager.Stage(ctx, spec); err != nil {
+			t.Fatalf("Stage: %v", err)
+		}
+		raw, err := os.ReadFile(filepath.Join(f.laneRoot, "lane-cold-design", BriefFile))
+		if err != nil {
+			t.Fatalf("ReadFile: %v", err)
+		}
+		brief := string(raw)
+		if !strings.Contains(brief, DesignOpenQuestionRule) {
+			t.Fatalf("cold seat=design brief missing DesignOpenQuestionRule:\n%s", brief)
+		}
+		for _, want := range []string{"`status: accepted`", "`stage: DECIDED`", "open question directive", "design-zero-oq-stage-mismatch"} {
+			if !strings.Contains(brief, want) {
+				t.Fatalf("cold seat=design brief missing %q:\n%s", want, brief)
+			}
+		}
+	})
+
+	t.Run("workflow node seat=design cold brief", func(t *testing.T) {
+		f := newRefusalLoopFixture(t, "item-a")
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+		stager := &LaneStager{
+			Root:     f.root,
+			LaneRoot: f.laneRoot,
+			Store:    f.storePath,
+			Template: template,
+		}
+		for i, tc := range []struct {
+			seat string
+			want bool
+		}{
+			{seat: "design", want: true},
+			{seat: "build", want: false},
+		} {
+			spec := StageSpec{
+				LaneID:     "lane-node-cold",
+				ItemID:     "item-a",
+				RunID:      "run-node-" + tc.seat,
+				Backend:    "fixture",
+				BaseSHA:    base,
+				WorkingDir: WorktreeDir,
+				Node:       &WorkflowStage{ID: "step-" + tc.seat, Kind: "agent", Seat: tc.seat, Access: "write"},
+			}
+			if i > 0 {
+				spec.Continue = true
+			}
+			if err := stager.Stage(ctx, spec); err != nil {
+				t.Fatalf("Stage(%s): %v", tc.seat, err)
+			}
+			raw, err := os.ReadFile(filepath.Join(f.laneRoot, "lane-node-cold", BriefFile))
+			if err != nil {
+				t.Fatalf("ReadFile(%s): %v", tc.seat, err)
+			}
+			if got := strings.Contains(string(raw), "design-zero-oq-stage-mismatch"); got != tc.want {
+				t.Fatalf("Stage(%s): cold brief contains zero-OQ stage rule = %v, want %v", tc.seat, got, tc.want)
+			}
+		}
+	})
+}
