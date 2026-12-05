@@ -250,6 +250,52 @@ test('keep-going nudges a plain ending for land without inspecting git', (t) => 
   });
 });
 
+test('keep-going tells a builder to wait instead of pushing for land while a command it started is still running', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'keep-going-wait-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const journal = join(dir, 'journal.sqlite');
+  const now = Date.now();
+  execFileSync('python3', ['-c', `import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.executescript('''
+        CREATE TABLE instances(instance_id, process_id, started_at, disabled_at, pi_session_id);
+        CREATE TABLE tasks(task_key, started_by_instance, completion_policy, ended_at);
+        CREATE TABLE deliveries(delivery_key, task_key, wake_requested);
+        CREATE TABLE delivery_events(delivery_key, event);
+    ''')
+    db.execute("INSERT INTO instances VALUES ('inst-1', ?, ?, NULL, 'sess-wait')", (int(sys.argv[2]), int(sys.argv[3])))
+    db.execute("INSERT INTO tasks VALUES ('test-run', 'inst-1', 'wake', NULL)")
+`, journal, String(process.pid), String(now)]);
+
+  const old = { ...process.env };
+  t.after(() => { process.env = old; });
+  Object.assign(process.env, {
+    TILLR_GOAL_BASE: 'base',
+    TILLR_CALL_SUSPENDS: '1',
+    TILLR_RUN_BIN: tillrRunBin(),
+    PI_BACKGROUND_TASK_JOURNAL: journal,
+  });
+  const handlers = {};
+  keepGoing({ on: (name, fn) => { handlers[name] = fn; } });
+  const ctx = { sessionManager: { getSessionId: () => 'sess-wait' } };
+  handlers.agent_end({ messages: [{ role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Waiting for test-run.' }] }] });
+  let result = await handlers.agent_before_settle({ outcome: 'completed', entries: [] }, ctx);
+  assert.equal(result?.continue, true);
+  assert.match(result.entries[0].content, /wait/i);
+  assert.match(result.entries[0].content, /test-run/);
+  assert.doesNotMatch(result.entries[0].content, /You ended without calling `land`/);
+
+  execFileSync('python3', ['-c', `import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("UPDATE tasks SET ended_at = ? WHERE task_key = 'test-run'", (int(sys.argv[2]),))
+    db.execute("INSERT INTO deliveries VALUES ('del-1', 'test-run', 1)")
+    db.execute("INSERT INTO delivery_events VALUES ('del-1', 'observed')")
+`, journal, String(now + 100)]);
+  result = await handlers.agent_before_settle({ outcome: 'completed', entries: [] }, ctx);
+  assert.equal(result?.continue, true);
+  assert.match(result.entries[0].content, /You ended without calling `land`/);
+});
+
 test('run-pi keeps footer argv and opens an answer session without stdin', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'run-pi-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

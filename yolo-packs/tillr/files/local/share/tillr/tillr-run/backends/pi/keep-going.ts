@@ -492,6 +492,7 @@ export default function keepGoing(pi: any) {
 	const allowUnchangedPiece = allowsUnchangedPiece(briefPath);
 	const allowNoChange = allowsNoChange(briefPath);
 	const artifactsDir = briefPath ? join(dirname(briefPath), "artifacts") : undefined;
+	const since = Math.floor(Date.now() - process.uptime() * 1000) - 1000;
 	let last: any;
 	let previous: string | undefined;
 	let entriesAtStart = 0;
@@ -547,11 +548,23 @@ export default function keepGoing(pi: any) {
 				if (obstacle === "") return;
 			}
 
+			let wakes: string[] = [];
+			if (!obstacle) {
+				const sessionId = typeof ctx?.sessionManager?.getSessionId === "function" ? ctx.sessionManager.getSessionId() : "";
+				try {
+					wakes = queryOwedWakes(since, "ending", sessionId);
+				} catch {
+					wakes = [];
+				}
+			}
+
 			// Pi skips this hook for a parked call. Only a plain ending needs a nudge.
 			return { continue: true, entries: [...(event?.entries ?? []), {
 				type: "custom_message", customType: "tillr-goal",
 				content: obstacle ? `Your obstacle is incomplete: ${obstacle}. ${OBSTACLE_CONTRACT}` :
-					allowNoChange
+					wakes.length > 0
+						? `Wait for these running background tasks to finish before committing or calling \`land\`: ${wakes.join(", ")}. Use \`bg_wait\` if you need their result before continuing.`
+						: allowNoChange
 						? "You ended without calling `land`, `obstacle`, or `no_change`. Call `land` when your commit is ready, call `no_change` when reproductions show nothing in the repository needs changing, or call `obstacle` when an obstacle holds." +
 						  (allowUnchangedPiece ? " If the piece already holds at its unchanged, clean base, end with RESULT: done instead." : "")
 						: "You ended without calling `land` or `obstacle`. Call `land` when your commit is ready, or call `obstacle` when an obstacle holds." +
