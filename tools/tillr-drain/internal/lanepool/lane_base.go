@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -628,8 +629,8 @@ func BlockBaseAt(ctx context.Context, r *store.Reader, root, base, tip, itemID s
 	if base == "" || tip == base {
 		return base, nil
 	}
-	var ref string
-	if err := r.QueryRow(`SELECT COALESCE(body_ref, '') FROM items WHERE item_id=?`, itemID).Scan(&ref); err != nil {
+	var ref, designDoc, allowedRaw, intakeSource string
+	if err := r.QueryRow(`SELECT COALESCE(body_ref, ''), COALESCE(design_doc, ''), COALESCE(allowed_paths, ''), COALESCE(intake_source, '') FROM items WHERE item_id=?`, itemID).Scan(&ref, &designDoc, &allowedRaw, &intakeSource); err != nil {
 		return "", err
 	}
 	if landed, err := DesignAnswerLanded(ctx, r, root, tip, itemID); err != nil {
@@ -644,44 +645,130 @@ func BlockBaseAt(ctx context.Context, r *store.Reader, root, base, tip, itemID s
 			base = landed
 		}
 	}
-	if ref == "" {
+	if ref != "" {
+		cache := BlockSource{}
+		want, wantOK, err := BlockBodyAt(ctx, root, tip, ref, itemID, cache)
+		if err != nil {
+			return "", err
+		}
+		if wantOK {
+			at, ok, err := BlockBodyAt(ctx, root, base, ref, itemID, cache)
+			if err != nil && !isItemDefinitionFault(err) {
+				return "", err
+			}
+			if err != nil || (ok && at != want) {
+				file, _, _ := strings.Cut(ref, "#")
+				list, err := gatespans.HeavyGitOutput(ctx, root, "rev-list", "--reverse", "--ancestry-path", base+".."+tip, "--", file)
+				if err != nil {
+					return "", err
+				}
+				found := ""
+				for _, sha := range strings.Fields(list) {
+					body, _, err := BlockBodyAt(ctx, root, sha, ref, itemID, cache)
+					if err != nil {
+						if isItemDefinitionFault(err) {
+							continue
+						}
+						return "", err
+					}
+					if body == want {
+						found = sha
+						break
+					}
+				}
+				if found == "" {
+					return "", &PreserveHoldError{
+						Reason: drainmodel.ReasonStaleBase,
+						Err:    fmt.Errorf("no commit in %s..%s (%s) carries %s's block at %s", boundary.ShortSHA(base), boundary.ShortSHA(tip), file, itemID, boundary.ShortSHA(tip)),
+					}
+				}
+				base = found
+			}
+		}
+	}
+	var docPaths []string
+	if designDoc != "" {
+		docPaths = append(docPaths, designDoc)
+	}
+	if (drainmodel.IsDefectItem(itemID) || intakeSource == "sync-design") && allowedRaw != "" {
+		var allowed []string
+		if err := json.Unmarshal([]byte(allowedRaw), &allowed); err == nil {
+			docPaths = append(docPaths, allowed...)
+		}
+	}
+	for _, p := range docPaths {
+		var err error
+		base, err = advanceBaseForDocPath(ctx, root, base, tip, itemID, p)
+		if err != nil {
+			return "", err
+		}
+	}
+	return base, nil
+}
+
+func cleanRepoRelativePath(p string) (string, bool) {
+	p, _, _ = strings.Cut(p, "#")
+	p = strings.TrimSpace(p)
+	p = strings.TrimSuffix(p, "/")
+	if p == "" || filepath.IsAbs(p) {
+		return "", false
+	}
+	cleaned := filepath.ToSlash(filepath.Clean(p))
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return "", false
+	}
+	return cleaned, true
+}
+
+func pathExistsAt(ctx context.Context, root, sha, cleanPath string) (bool, error) {
+	_, err := gatespans.HeavyGitOutput(ctx, root, "rev-parse", "--verify", "--quiet", sha+":"+cleanPath)
+	if err == nil {
+		return true, nil
+	}
+	if runhistory.IsGatherMiss(err) {
+		return false, err
+	}
+	return false, nil
+}
+
+func advanceBaseForDocPath(ctx context.Context, root, base, tip, itemID, docPath string) (string, error) {
+	if base == "" || tip == base {
 		return base, nil
 	}
-	cache := BlockSource{}
-	want, wantOK, err := BlockBodyAt(ctx, root, tip, ref, itemID, cache)
+	cleanPath, ok := cleanRepoRelativePath(docPath)
+	if !ok {
+		return base, nil
+	}
+	atTip, err := pathExistsAt(ctx, root, tip, cleanPath)
 	if err != nil {
 		return "", err
 	}
-	if !wantOK {
+	if !atTip {
 		return base, nil
 	}
-	at, ok, err := BlockBodyAt(ctx, root, base, ref, itemID, cache)
-	if err != nil && !isItemDefinitionFault(err) {
+	atBase, err := pathExistsAt(ctx, root, base, cleanPath)
+	if err != nil {
 		return "", err
 	}
-	if err == nil && (!ok || at == want) {
+	if atBase {
 		return base, nil
 	}
-	file, _, _ := strings.Cut(ref, "#")
-	list, err := gatespans.HeavyGitOutput(ctx, root, "rev-list", "--reverse", "--ancestry-path", base+".."+tip, "--", file)
+	list, err := gatespans.HeavyGitOutput(ctx, root, "rev-list", "--reverse", "--ancestry-path", base+".."+tip, "--", cleanPath)
 	if err != nil {
 		return "", err
 	}
 	for _, sha := range strings.Fields(list) {
-		body, _, err := BlockBodyAt(ctx, root, sha, ref, itemID, cache)
+		exists, err := pathExistsAt(ctx, root, sha, cleanPath)
 		if err != nil {
-			if isItemDefinitionFault(err) {
-				continue
-			}
 			return "", err
 		}
-		if body == want {
+		if exists {
 			return sha, nil
 		}
 	}
 	return "", &PreserveHoldError{
 		Reason: drainmodel.ReasonStaleBase,
-		Err:    fmt.Errorf("no commit in %s..%s (%s) carries %s's block at %s", boundary.ShortSHA(base), boundary.ShortSHA(tip), file, itemID, boundary.ShortSHA(tip)),
+		Err:    fmt.Errorf("no commit in %s..%s (%s) carries %s for %s", boundary.ShortSHA(base), boundary.ShortSHA(tip), cleanPath, cleanPath, itemID),
 	}
 }
 

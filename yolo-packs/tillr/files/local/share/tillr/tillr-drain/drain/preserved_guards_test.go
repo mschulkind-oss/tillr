@@ -157,3 +157,61 @@ func TestPlanHoldsItemDefinitionFaultWhenBodySourceMissing(t *testing.T) {
 		t.Fatalf("fault = %+v (%v), want %s", fault, held, ReasonItemDefinitionFault)
 	}
 }
+
+func TestStaleGreenAdvancesBaseForSyncDesignAndDefectItems(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-design-pi-fork-diet", "item-design-empty-body", "defect-04d7aed84490")
+	l.cfg.Lanes = []string{"lane-1", "lane-2", "lane-3", "lane-4"}
+	l.gatePolicy.LaneBase = "green"
+	l.cfg.Policy.Seats = map[string]string{"build": "fixture", "design": "fixture"}
+	l.cfg.Policy.SeatLists = map[string][]string{"build": {"fixture"}, "design": {"fixture"}}
+	l.cfg.QuestionsCmd = []string{"sh", "-c", `printf '%s\n' '{"index":{"documents":[{"path":"docs/design/pi-fork-diet.md","stage":"DESIGN","questions":[]}]}}'`}
+
+	staleGreen := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "update-ref", GreenRef, staleGreen)
+
+	docPath := "docs/design/pi-fork-diet.md"
+	docPath2 := "docs/design/pi-fork-diet-empty-body.md"
+	writeRepoFile(t, f.root, docPath, "# Pi Fork Diet\n\nPlain design doc without item block.\n")
+	writeRepoFile(t, f.root, docPath2, "# Pi Fork Diet Empty Body\n\nPlain design doc without item block.\n")
+	runGit(t, f.root, "add", docPath, docPath2)
+	runGit(t, f.root, "commit", "-qm", "create design docs after green")
+	docCommit := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	writeRepoFile(t, f.root, "later.txt", "unrelated\n")
+	runGit(t, f.root, "add", "later.txt")
+	runGit(t, f.root, "commit", "-qm", "later trunk commit")
+	tip := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	l.cfg.QuestionsCmd = []string{"sh", "-c", `printf '%s\n' '{"index":{"documents":[{"path":"docs/design/pi-fork-diet.md","stage":"DESIGN","questions":[]},{"path":"docs/design/pi-fork-diet-empty-body.md","stage":"DESIGN","questions":[]}]}}'`}
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET kind = 'design', seat = 'design', intake_source = 'sync-design', design_doc = ?, body_ref = ? WHERE item_id = 'item-design-pi-fork-diet'`, docPath, docPath); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET kind = 'design', seat = 'design', intake_source = 'sync-design', design_doc = ?, body_ref = '' WHERE item_id = 'item-design-empty-body'`, docPath2); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE items SET seat = 'build', rank = '000', body_ref = '', design_doc = '', allowed_paths = ? WHERE item_id = 'defect-04d7aed84490'`, `["`+docPath+`"]`)
+		return err
+	})
+
+	plans := mustPlan(t, l)
+	seen := map[string]string{}
+	for _, p := range plans {
+		if p.decision.Action != ActionDispatch {
+			t.Logf("non-dispatch plan: %+v", p.decision)
+			continue
+		}
+		ok, work, err := l.applyPlan(ctx, p, tip, l.cfg.Now())
+		if err != nil || !ok || work == nil {
+			t.Fatalf("applyPlan(%s) = (ok=%v, work=%+v, err=%v), want dispatched", p.decision.ItemID, ok, work, err)
+		}
+		seen[p.decision.ItemID] = work.BaseSHA
+	}
+	for _, id := range []string{"item-design-pi-fork-diet", "item-design-empty-body", "defect-04d7aed84490"} {
+		if seen[id] != docCommit {
+			t.Fatalf("%s staged base = %q (staleGreen=%s), want %s containing %s", id, seen[id], staleGreen, docCommit, docPath)
+		}
+	}
+}

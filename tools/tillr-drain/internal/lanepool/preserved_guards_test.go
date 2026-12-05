@@ -232,3 +232,72 @@ func TestBlockBodyAtAndStaleBaseGuards(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestBlockBaseAtAdvancesPastStaleGreenForDesignDocAndDefect(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root, _, storePath := initGuardRepo(t)
+	staleGreen := runGitTest(t, root, "rev-parse", "HEAD")
+
+	// Create a new design doc after staleGreen without any tillr:item block.
+	docPath := "docs/design/pi-fork-diet.md"
+	writeTestFile(t, filepath.Join(root, docPath), "# Pi Fork Diet\n\nPlain design doc.\n")
+	runGitTest(t, root, "add", docPath)
+	runGitTest(t, root, "commit", "-qm", "add design doc")
+	docCommit := runGitTest(t, root, "rev-parse", "HEAD")
+
+	// Advance tip further with an unrelated commit.
+	writeTestFile(t, filepath.Join(root, "unrelated.txt"), "later\n")
+	runGitTest(t, root, "add", "unrelated.txt")
+	runGitTest(t, root, "commit", "-qm", "unrelated")
+	tipSHA := runGitTest(t, root, "rev-parse", "HEAD")
+
+	// Create an orphan base where docPath does not exist to verify ReasonStaleBase hold.
+	runGitTest(t, root, "checkout", "--orphan", "orphan-no-doc")
+	runGitTest(t, root, "rm", "-rf", "--quiet", ".")
+	writeTestFile(t, filepath.Join(root, "other.txt"), "orphan\n")
+	runGitTest(t, root, "add", "other.txt")
+	runGitTest(t, root, "commit", "-qm", "orphan")
+	orphanBase := runGitTest(t, root, "rev-parse", "HEAD")
+	runGitTest(t, root, "checkout", "-q", "main")
+
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,body_ref,design_doc,intake_source,updated_at) VALUES('item-design-pi-fork-diet','Pi Fork Diet','in-queue',?,?, 'sync-design',1)`, docPath, docPath); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,body_ref,design_doc,intake_source,updated_at) VALUES('item-design-empty-body','Empty Body','in-queue','',?, 'sync-design',1)`, docPath); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO items(item_id,title,state,body_ref,design_doc,allowed_paths,updated_at) VALUES('defect-04d7aed84490','Defect','in-queue','','',?,1)`, `["`+docPath+`"]`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		for _, id := range []string{"item-design-pi-fork-diet", "item-design-empty-body", "defect-04d7aed84490"} {
+			got, bErr := BlockBaseAt(ctx, r, root, staleGreen, tipSHA, id)
+			if bErr != nil {
+				t.Fatalf("BlockBaseAt(%s) error = %v", id, bErr)
+			}
+			if got != docCommit {
+				t.Fatalf("BlockBaseAt(%s) = %s, want %s (commit creating %s)", id, got, docCommit, docPath)
+			}
+
+			_, sErr := BlockBaseAt(ctx, r, root, orphanBase, tipSHA, id)
+			var ph *PreserveHoldError
+			if !errors.As(sErr, &ph) || ph.Reason != drainmodel.ReasonStaleBase {
+				t.Fatalf("BlockBaseAt(%s, orphan) = %v, want %s", id, sErr, drainmodel.ReasonStaleBase)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
