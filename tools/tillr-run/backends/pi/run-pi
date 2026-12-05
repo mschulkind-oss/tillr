@@ -244,24 +244,39 @@ if [ -r "$subagent_policy" ]; then
 const fs = require("node:fs");
 const policy = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
 const allowed = policy.allowed_agents || [];
-const overrides = {}, perAgent = {}, all = new Set();
+const roles = {}, thinking = {}, perAgent = {}, all = new Map();
 for (const role of allowed) {
   const entry = (policy.agents || {})[role];
   if (!entry) continue;
   const routes = [entry].concat(entry.fallbacks || []).filter((r) => r.adapter === "pi" && String(r.model).includes("/"));
   if (!routes.length) continue;
-  const models = routes.map((r) => r.model);
-  models.forEach((m) => all.add(m));
-  overrides[role] = { model: routes[0].model };
-  if (routes[0].effort) overrides[role].thinking = routes[0].effort;
+  const models = [];
+  const seen = new Set();
+  for (const r of routes) {
+    const key = String(r.model).toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    models.push(r.model);
+    if (!all.has(key)) all.set(key, r.model);
+  }
+  roles[role] = routes[0].model;
+  if (routes[0].effort) thinking[role] = routes[0].effort;
   perAgent[role] = { enforce: true, strict: true, allow: models };
 }
-if (!Object.keys(overrides).length) process.exit(3);
-const modelScope = { enforce: true, strict: true, allow: [...all], agents: perAgent };
-const doc = { allowedAgents: Object.keys(overrides), agentOverrides: overrides, modelScope,
+if (!Object.keys(roles).length) process.exit(3);
+const modelScope = { enforce: true, strict: true, allow: [...all.values()], agents: perAgent };
+const settings = {
+  version: 1,
+  defaultProvider: null,
+  defaultModel: null,
+  roles,
+  ...(Object.keys(thinking).length ? { thinking } : {}),
+  modelScope,
+};
+const doc = { allowedAgents: Object.keys(roles), ...settings,
   maxConcurrency: policy.max_concurrency, timeoutMs: policy.timeout_ms };
 if (process.argv[2]) fs.writeFileSync(process.argv[2], JSON.stringify(doc, null, 2) + "\n");
-process.stdout.write(JSON.stringify({ agentOverrides: overrides, modelScope }));
+process.stdout.write(JSON.stringify(settings));
 ' "$subagent_policy" "${subagent_scratch:+$subagent_scratch/subagent-run-settings.json}"); then
             set -- "$@" --subagents-model-settings "$subagent_settings"
         fi
