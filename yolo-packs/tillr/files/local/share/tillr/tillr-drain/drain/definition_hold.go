@@ -122,6 +122,11 @@ func isAnswerDefinitionSettleDetail(detail string) bool {
 	if strings.Contains(detail, "no document block exists for ") {
 		return true
 	}
+	// Pre-fix settlements refused a placement beside a source tied with an unread item;
+	// the narrowed sync now places it, so the settlement re-runs.
+	if strings.Contains(detail, "narrowed sync cannot place item ") && strings.Contains(detail, " left no key gap") {
+		return true
+	}
 	return strings.Contains(detail, "landed conflict answer ") &&
 		(strings.Contains(detail, " does not declare item ") || strings.Contains(detail, " could not sync its definition: "))
 }

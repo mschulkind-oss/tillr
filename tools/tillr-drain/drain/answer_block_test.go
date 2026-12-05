@@ -435,8 +435,12 @@ func TestReleaseAnswerDefinitionSettleFaultsClearsOnlyThatHold(t *testing.T) {
 	seedRefusalItem(t, s, "item-gone")
 	seedRefusalItem(t, s, "item-other")
 	seedRefusalItem(t, s, "item-plan")
+	seedRefusalItem(t, s, "item-placed")
 	s.Close()
 	ctx := context.Background()
+	if err := l.holdItemFault(ctx, Candidate{ItemID: "item-placed"}, ReasonSettleFailed, `judge: narrowed sync cannot place item "item-placed" after its source "item-src": its neighbors "a" (key "r-1") and "b" (key "r-1") left no key gap, and re-keying unread item "b" needs a sync of every document`); err != nil {
+		t.Fatal(err)
+	}
 	if err := l.holdItemFault(ctx, Candidate{ItemID: "item-gone"}, ReasonSettleFailed, "judge: landed conflict answer c-1 does not declare item item-gone in doc.md"); err != nil {
 		t.Fatal(err)
 	}
@@ -457,6 +461,9 @@ func TestReleaseAnswerDefinitionSettleFaultsClearsOnlyThatHold(t *testing.T) {
 	}
 	if fault, held := faultOf(t, f, "item-plan"); held {
 		t.Fatalf("the no-document-block settle hold stands: %+v", fault)
+	}
+	if fault, held := faultOf(t, f, "item-placed"); held {
+		t.Fatalf("the narrowed-placement settle hold stands: %+v", fault)
 	}
 }
 
