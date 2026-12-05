@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/statepartition"
@@ -155,7 +156,12 @@ func TestItemFaultHoldsOnlyItsItem(t *testing.T) {
 				}
 				f := faults["item-a"]
 				if want := map[string]string{"mirror": "pack-sync: refusing symlinked destination ancestor:", "internal": "gate could not bind its candidate"}[fault]; want != "" {
-					if !strings.Contains(f.Detail, want) || !strings.Contains(f.CompleteMover(holdrules.For(f.Reason).Mover, l.cfg.Store), "clear-fault") {
+					// A settle-failed hold's mover files a defect item; the others clear the fault.
+					wantMover := map[string]string{"internal": "deduplicated defect item"}[fault]
+					if wantMover == "" {
+						wantMover = "clear-fault"
+					}
+					if !strings.Contains(f.Detail, want) || !strings.Contains(f.CompleteMover(holdrules.For(f.Reason).Mover, l.cfg.Store), wantMover) {
 						t.Fatalf("fault has no diagnostic or mover: %+v", f)
 					}
 				}
@@ -175,7 +181,7 @@ func TestItemFaultHoldsOnlyItsItem(t *testing.T) {
 func TestExternalGateRecordingErrorStopsExamination(t *testing.T) {
 	f, l := passFixture(t, "item-a")
 	l.cfg.Steps = &faultSteps{fault: "gate-record"}
-	stageFinishedCandidateOnLane(t, f, l, "item-a", "lane-1")
+	stageFinishedCandidateWithReport(t, f, l, "item-a", "lane-1")
 	result, err := l.Run(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "could not read the gate record") || result.Stop != StopFault {
 		t.Fatalf("gate recording error did not stop the loop: %+v / %v", result, err)
@@ -186,6 +192,64 @@ func TestExternalGateRecordingErrorStopsExamination(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+// stageFinishedCandidateWithReport stages an exited candidate carrying a readable report
+// so Loop.Run settles and examines it instead of restarting the node on an unread report.
+func stageFinishedCandidateWithReport(t *testing.T, f refusalLoopFixture, l *Loop, itemID, laneID string) Decision {
+	t.Helper()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET allowed_paths = '["candidate.txt"]' WHERE item_id = ?`, itemID)
+		return err
+	})
+	var target *plannedApplication
+	plans := mustPlan(t, l)
+	for i := range plans {
+		if plans[i].decision.ItemID == itemID {
+			target = &plans[i]
+			break
+		}
+	}
+	if target == nil || target.decision.Action != ActionDispatch || target.decision.LaneID != laneID {
+		t.Fatalf("unexpected dispatch plan for %s: %+v", itemID, target)
+	}
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	ok, _, err := l.applyPlan(context.Background(), *target, base, l.cfg.Now())
+	if err != nil || !ok {
+		t.Fatalf("dispatch %s: %v / %v", itemID, ok, err)
+	}
+	lane := l.lanePath(laneID)
+	writeForkFile(t, filepath.Join(l.laneDirPath(laneID), FenceFile), "candidate.txt\n")
+	writeForkFile(t, filepath.Join(l.laneDirPath(laneID), ItemFenceFile), "candidate.txt\n")
+	writeForkFile(t, filepath.Join(l.laneDirPath(laneID), BaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(l.laneDirPath(laneID), ItemBaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(l.laneDirPath(laneID), SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
+	runDir := RunDir(f.root, target.decision.RunRequest.RunID)
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(runDir, SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
+	writeForkFile(t, filepath.Join(runDir, BaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(runDir, ItemBaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(lane, "candidate.txt"), "candidate "+itemID+"\n")
+	runGit(t, lane, "add", "candidate.txt")
+	runGit(t, lane, "commit", "-qm", "candidate "+itemID)
+	reportPath := filepath.Join(runDir, "report.txt")
+	writeForkFile(t, reportPath, "RESULT: done\n")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return applyTerminal(tx, run.Record{
+			RunID:        target.decision.RunRequest.RunID,
+			ItemID:       itemID,
+			LaneID:       laneID,
+			Backend:      "fixture",
+			State:        run.StateExited,
+			ExitCode:     countPtr(0),
+			StartedAt:    l.cfg.Now().Format(time.RFC3339),
+			FinishedAt:   l.cfg.Now().Format(time.RFC3339),
+			ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}},
+		})
+	})
+	return target.decision
 }
 
 func TestExaminationCannotHoldWithoutStoreOrTrunk(t *testing.T) {
