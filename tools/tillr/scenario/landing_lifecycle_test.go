@@ -32,6 +32,7 @@ type liveDrain struct {
 	ctx    context.Context
 	done   chan struct{}
 	out    []byte
+	buf    *lockedBuffer
 	runErr error
 	sp     *scenario.ScenarioProvider
 }
@@ -82,6 +83,7 @@ func startLiveDrain(t *testing.T, ctx context.Context, bundle, target string, la
 		world:    w,
 		barriers: fakes.Barriers{Dir: filepath.Join(w.FakeStateDir, "barriers")},
 		done:     make(chan struct{}),
+		buf:      &buf,
 		sp:       sp,
 	}
 	waitCtx, cancelWait := context.WithCancel(ctx)
@@ -119,7 +121,11 @@ func (d *liveDrain) finish(t *testing.T, ctx context.Context) *scenario.CheckRes
 	select {
 	case <-d.done:
 	case <-ctx.Done():
-		t.Fatalf("drain did not finish: %v", ctx.Err())
+		var logOut []byte
+		if d.buf != nil {
+			logOut = d.buf.Bytes()
+		}
+		t.Fatalf("drain did not finish: %v\n%s", ctx.Err(), logOut)
 	}
 	res, checkErr := scenario.CheckWorld(ctx, d.world.Dir)
 	if d.runErr != nil {

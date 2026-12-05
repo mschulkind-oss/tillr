@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/mschulkind-oss/tillr/scenario"
 	"github.com/mschulkind-oss/tillr/store"
@@ -22,7 +21,7 @@ func TestScenarioPieces(t *testing.T) {
 		t.Run(target, func(t *testing.T) {
 			t.Parallel()
 			acquireWorld(t)
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+			ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 			defer cancel()
 
 			res, err := scenario.RunScenario(ctx, scenario.RunOptions{
@@ -44,7 +43,7 @@ func TestScenarioPieces(t *testing.T) {
 	t.Run("out-of-scope-refusal", func(t *testing.T) {
 		t.Parallel()
 		acquireWorld(t)
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 		defer cancel()
 
 		worldDir := filepath.Join(t.TempDir(), "world")
@@ -112,7 +111,7 @@ func TestScenarioGateRefusal(t *testing.T) {
 		t.Run(target, func(t *testing.T) {
 			t.Parallel()
 			acquireWorld(t)
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 			defer cancel()
 
 			worldDir := filepath.Join(t.TempDir(), "world")
@@ -236,7 +235,7 @@ func TestScenarioItemSplit(t *testing.T) {
 		t.Run(target, func(t *testing.T) {
 			t.Parallel()
 			acquireWorld(t)
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+			ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 			defer cancel()
 
 			worldDir := filepath.Join(t.TempDir(), "world")

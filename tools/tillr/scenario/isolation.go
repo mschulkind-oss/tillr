@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -130,6 +132,9 @@ func BuildSandboxEnv(base []string, opts SandboxEnvOptions) ([]string, error) {
 
 	out := make([]string, 0, len(base)+24)
 	origPATH := ""
+	origGOCACHE := ""
+	origXDGCache := ""
+	origHOME := ""
 	for _, entry := range base {
 		k, v, ok := strings.Cut(entry, "=")
 		if !ok {
@@ -139,6 +144,15 @@ func BuildSandboxEnv(base []string, opts SandboxEnvOptions) ([]string, error) {
 			origPATH = v
 			continue
 		}
+		if k == "GOCACHE" {
+			origGOCACHE = v
+		}
+		if k == "XDG_CACHE_HOME" {
+			origXDGCache = v
+		}
+		if k == "HOME" {
+			origHOME = v
+		}
 		if IsSecretOrHostEnvKey(k) {
 			continue
 		}
@@ -147,6 +161,15 @@ func BuildSandboxEnv(base []string, opts SandboxEnvOptions) ([]string, error) {
 			continue
 		}
 		out = append(out, entry)
+	}
+
+	// Preserve the host's Go build cache when GOCACHE was not explicitly set in
+	// base; otherwise rewriting HOME to FakeStateDir forces any go subprocess
+	// in a scenario world to recompile the Go standard library from scratch.
+	if strings.TrimSpace(origGOCACHE) == "" {
+		if gocache := resolveGoCache(origXDGCache, origHOME); gocache != "" {
+			out = append(out, "GOCACHE="+gocache)
+		}
 	}
 
 	pathVal := opts.BinDir
@@ -198,4 +221,21 @@ func BuildSandboxEnv(base []string, opts SandboxEnvOptions) ([]string, error) {
 		out = append(out, "TILLR_CLAUDE_QUOTA_URL="+opts.QuotaURL)
 	}
 	return out, nil
+}
+
+func resolveGoCache(xdgCacheHome, home string) string {
+	if xdg := strings.TrimSpace(xdgCacheHome); xdg != "" {
+		return filepath.Join(xdg, "go-build")
+	}
+	h := strings.TrimSpace(home)
+	if h == "" {
+		h, _ = os.UserHomeDir()
+	}
+	if h == "" {
+		return ""
+	}
+	if runtime.GOOS == "darwin" {
+		return filepath.Join(h, "Library", "Caches", "go-build")
+	}
+	return filepath.Join(h, ".cache", "go-build")
 }

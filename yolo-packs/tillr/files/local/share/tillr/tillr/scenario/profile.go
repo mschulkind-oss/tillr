@@ -147,6 +147,8 @@ func mixedSeatAdapter(seat string) string {
 	}
 }
 
+const defaultScenarioBackendTimeoutSeconds = 300
+
 func backendSpecFor(target, tier string) BackendSpec {
 	switch target {
 	case "native":
@@ -154,21 +156,21 @@ func backendSpecFor(target, tier string) BackendSpec {
 			Adapter:        "run-native",
 			Model:          "loopback/fake-" + tier,
 			Effort:         "medium",
-			TimeoutSeconds: 60,
+			TimeoutSeconds: defaultScenarioBackendTimeoutSeconds,
 		}
 	case "native-bedrock":
 		return BackendSpec{
 			Adapter:        "run-native",
 			Model:          "bedrock/us.anthropic.fake-" + tier + "-v1:0",
 			Effort:         "medium",
-			TimeoutSeconds: 60,
+			TimeoutSeconds: defaultScenarioBackendTimeoutSeconds,
 		}
 	case "pi":
 		return BackendSpec{
 			Adapter:        "run-pi",
 			Model:          "fake-provider/fake-" + tier,
 			Effort:         "medium",
-			TimeoutSeconds: 60,
+			TimeoutSeconds: defaultScenarioBackendTimeoutSeconds,
 		}
 	case "claude":
 		return BackendSpec{
@@ -177,28 +179,28 @@ func backendSpecFor(target, tier string) BackendSpec {
 			Effort:         "medium",
 			Account:        "subscription",
 			Quota:          []string{"tillr-run", "claude-quota"},
-			TimeoutSeconds: 60,
+			TimeoutSeconds: defaultScenarioBackendTimeoutSeconds,
 		}
 	case "agy":
 		// run-agy refuses --effort, so effort is encoded in the model name and omitted as a key.
 		return BackendSpec{
 			Adapter:        "run-agy",
 			Model:          "fake-agy-" + tier + "-medium",
-			TimeoutSeconds: 60,
+			TimeoutSeconds: defaultScenarioBackendTimeoutSeconds,
 		}
 	case "muse":
 		return BackendSpec{
 			Adapter:        "run-muse",
 			Model:          "fake-muse-" + tier,
 			Effort:         "medium",
-			TimeoutSeconds: 60,
+			TimeoutSeconds: defaultScenarioBackendTimeoutSeconds,
 		}
 	default:
 		return BackendSpec{
 			Adapter:        "run-native",
 			Model:          "loopback/fake-" + tier,
 			Effort:         "medium",
-			TimeoutSeconds: 60,
+			TimeoutSeconds: defaultScenarioBackendTimeoutSeconds,
 		}
 	}
 }

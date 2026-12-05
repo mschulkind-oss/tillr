@@ -151,6 +151,67 @@ func TestHermeticIsolation(t *testing.T) {
 	if envMap["TILLR_PI_BUILDS_DIR"] != "/tmp/world/fake-state/pi-builds" {
 		t.Errorf("TILLR_PI_BUILDS_DIR = %q", envMap["TILLR_PI_BUILDS_DIR"])
 	}
+	if envMap["GOCACHE"] == "" || strings.HasPrefix(envMap["GOCACHE"], "/tmp/world") {
+		t.Errorf("GOCACHE must resolve to host cache rather than empty sandbox home, got %q", envMap["GOCACHE"])
+	}
+
+	xdgEnv, err := scenario.BuildSandboxEnv([]string{
+		"PATH=/usr/bin:/bin",
+		"HOME=/home/realuser",
+		"XDG_CACHE_HOME=/tmp/real-xdg-cache",
+	}, scenario.SandboxEnvOptions{
+		WorldDir:     "/tmp/world",
+		BinDir:       "/tmp/world/bin",
+		FakeStateDir: "/tmp/world/fake-state",
+	})
+	if err != nil {
+		t.Fatalf("BuildSandboxEnv(XDG_CACHE_HOME) failed: %v", err)
+	}
+	var gotXDGGoCache string
+	for _, e := range xdgEnv {
+		if k, v, ok := strings.Cut(e, "="); ok && k == "GOCACHE" {
+			gotXDGGoCache = v
+		}
+	}
+	if want := filepath.Join("/tmp/real-xdg-cache", "go-build"); gotXDGGoCache != want {
+		t.Errorf("GOCACHE with XDG_CACHE_HOME = %q, want %q", gotXDGGoCache, want)
+	}
+
+	explicitEnv, err := scenario.BuildSandboxEnv([]string{
+		"PATH=/usr/bin:/bin",
+		"HOME=/home/realuser",
+		"GOCACHE=/tmp/explicit-gocache",
+	}, scenario.SandboxEnvOptions{
+		WorldDir:     "/tmp/world",
+		BinDir:       "/tmp/world/bin",
+		FakeStateDir: "/tmp/world/fake-state",
+	})
+	if err != nil {
+		t.Fatalf("BuildSandboxEnv(GOCACHE) failed: %v", err)
+	}
+	var gotExplicitGoCache string
+	for _, e := range explicitEnv {
+		if k, v, ok := strings.Cut(e, "="); ok && k == "GOCACHE" {
+			gotExplicitGoCache = v
+		}
+	}
+	if gotExplicitGoCache != "/tmp/explicit-gocache" {
+		t.Errorf("explicit GOCACHE = %q, want /tmp/explicit-gocache", gotExplicitGoCache)
+	}
+
+	for _, target := range scenario.AllTargetBackends {
+		pol, err := scenario.CompileSeatProfile(scenario.SeatProfile{
+			Tiers: map[string]string{"build": "worker", "classify": "fast"},
+		}, target)
+		if err != nil {
+			t.Fatalf("CompileSeatProfile(%s) failed: %v", target, err)
+		}
+		for name, spec := range pol.Backends {
+			if spec.TimeoutSeconds < 300 {
+				t.Errorf("CompileSeatProfile(%s) backend %s TimeoutSeconds = %d, want >= 300", target, name, spec.TimeoutSeconds)
+			}
+		}
+	}
 
 	// 2. Non-loopback URLs must be refused.
 	for _, bad := range []string{
