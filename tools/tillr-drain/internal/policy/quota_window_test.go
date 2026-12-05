@@ -66,6 +66,41 @@ func TestRefusedWindowAcceptsClaudeRateLimitedFixture(t *testing.T) {
 	}
 }
 
+func TestRefusedWindowAcceptsClaudeRateLimitedStreamWithBenignStderr(t *testing.T) {
+	t.Parallel()
+	extractor := filepath.Join("..", "..", "..", "tillr-run", "backends", "claude", "extract-report")
+	tmpDir := t.TempDir()
+	streamPath := filepath.Join(tmpDir, "stream.jsonl")
+	reportPath := filepath.Join(tmpDir, "report.md")
+	stream := "" +
+		"yolo: claude: replaced or cleared AWS_ACCESS_KEY_ID\n" +
+		`{"type":"system","subtype":"init","session_id":"sess-1","model":"claude-sonnet-4-5-20250929"}` + "\n" +
+		`{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1796449800,"rateLimitType":"five_hour","utilization":1.0}}` + "\n" +
+		`{"type":"assistant","message":{"id":"msg_err","model":"<synthetic>","role":"assistant","usage":{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0},"content":[{"type":"text","text":"You've hit your 5-hour limit"}]},"error":"rate_limit","is_api_error_message":true,"api_error_status":429,"api_error":"usage_limit_reached"}` + "\n" +
+		`{"type":"result","subtype":"success","is_error":true,"num_turns":1,"duration_ms":937,"duration_api_ms":0,"total_cost_usd":0,"usage":{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0},"api_error_status":429,"api_error_type":"rate_limit_error","api_error":"usage_limit_reached","result":"You've hit your 5-hour limit","session_id":"sess-1"}` + "\n"
+	if err := os.WriteFile(streamPath, []byte(stream), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(extractor, "--backend", "claude-build", "--model", "test-model", "--effort", "medium", "--exit-code", "1", "--out", reportPath, streamPath)
+	if out, err := cmd.CombinedOutput(); err == nil {
+		t.Fatalf("expected non-zero exit for incomplete rate-limited stream, got 0: %s", out)
+	}
+	exit := 1
+	rec := run.Record{
+		State:      run.StateExited,
+		ExitCode:   &exit,
+		StderrTail: "yolo: claude: replaced or cleared AWS_ACCESS_KEY_ID",
+		ArtifactRefs: []run.ArtifactRef{
+			{Kind: "report", Ref: reportPath},
+		},
+	}
+	kind, fraction, reset, ok := RefusedWindow(rec)
+	wantReset := time.Unix(1796449800, 0).UTC()
+	if !ok || kind != "five_hour" || fraction != 1 || !reset.Equal(wantReset) {
+		t.Fatalf("RefusedWindow = (%q, %v, %v, %v), want (five_hour, 1, %v, true)", kind, fraction, reset, ok, wantReset)
+	}
+}
+
 func TestRecordBackendWindowRaisesUnknownBackendStateAlarm(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

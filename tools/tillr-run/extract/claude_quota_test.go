@@ -76,3 +76,60 @@ func TestClaudeDialectPausedWithoutUsageLeavesCostUnknown(t *testing.T) {
 		t.Fatalf("no-usage stream = (tokens=%v, cost=%v), want (nil, nil)", res2.Tokens, res2.Cost)
 	}
 }
+
+func TestClaudeDialectRateLimitedWithPrecedingBenignStderr(t *testing.T) {
+	for _, limitType := range []string{"five_hour", "seven_day"} {
+		t.Run(limitType, func(t *testing.T) {
+			stream := strings.Join([]string{
+				`yolo: claude: replaced or cleared AWS_ACCESS_KEY_ID in environment`,
+				`yolo: claude: launcher notice before json stream`,
+				`{"type":"system","subtype":"init","session_id":"sess-1","model":"claude-sonnet-4-5-20250929"}`,
+				`{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"` + limitType + `","utilization":1.0,"resetsAt":1796449800}}`,
+				`{"type":"assistant","message":{"id":"msg_err","model":"<synthetic>","role":"assistant","usage":{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0},"content":[{"type":"text","text":"You've hit your limit"}]},"error":"rate_limit","is_api_error_message":true,"api_error_status":429,"api_error":"usage_limit_reached"}`,
+				`{"type":"result","subtype":"success","is_error":true,"num_turns":1,"duration_ms":937,"duration_api_ms":0,"total_cost_usd":0,"usage":{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0},"api_error_status":429,"api_error_type":"rate_limit_error","api_error":"usage_limit_reached","result":"You've hit your limit","session_id":"sess-1"}`,
+			}, "\n")
+
+			res := ClaudeDialect(stream)
+			if res.Unparseable != 2 {
+				t.Fatalf("Unparseable = %d, want 2", res.Unparseable)
+			}
+			if res.Window == nil {
+				t.Fatal("Window = nil, want rejected rate limit window")
+			}
+			if res.Window.Status != "rejected" {
+				t.Fatalf("Window.Status = %q, want rejected", res.Window.Status)
+			}
+			if res.Window.RateLimitType != limitType {
+				t.Fatalf("Window.RateLimitType = %q, want %q", res.Window.RateLimitType, limitType)
+			}
+			if res.Window.Utilization == nil || *res.Window.Utilization != 1.0 {
+				t.Fatalf("Window.Utilization = %v, want 1.0", res.Window.Utilization)
+			}
+			if got, ok := res.Window.ResetsAt.(float64); !ok || got != 1796449800 {
+				t.Fatalf("Window.ResetsAt = %#v, want 1796449800", res.Window.ResetsAt)
+			}
+
+			report, _ := Render(RenderInput{
+				Backend:     "claude-build",
+				ExitCode:    "1",
+				StreamLines: len(SplitLines(stream)),
+				Events:      res.Events,
+				Unparseable: res.Unparseable,
+				Tokens:      res.Tokens,
+				Cost:        res.Cost,
+				Text:        res.Text,
+				Window:      res.Window,
+			})
+			for _, want := range []string{
+				"rate limit kind: " + limitType + "\n",
+				"fraction: 1\n",
+				"status: rejected\n",
+				"reset: 1796449800\n",
+			} {
+				if !strings.Contains(report, want) {
+					t.Fatalf("report missing %q:\n%s", want, report)
+				}
+			}
+		})
+	}
+}
