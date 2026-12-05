@@ -18,7 +18,9 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/liverun"
 	"github.com/mschulkind-oss/tillr-drain/internal/readfacetiming"
 	"github.com/mschulkind-oss/tillr-drain/internal/rollargs"
+	"github.com/mschulkind-oss/tillr-drain/internal/shimbypass"
 	"github.com/mschulkind-oss/tillr-drain/restart"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/settings"
@@ -190,6 +192,31 @@ func (l *Loop) landWithActions(ctx context.Context, candidate Candidate) (LandOu
 	return out, err
 }
 
+// fileShimBypassReviews files the deduplicated follow-up review for each justified shim
+// bypass of a landed candidate. A filing error is reported and never undoes the landing.
+func (l *Loop) fileShimBypassReviews(ctx context.Context, c Candidate) {
+	if c.ItemID == "" || c.Judge == nil || l.cfg.Store == "" {
+		return
+	}
+	bypasses := l.shimBypassesFor(c)
+	if len(bypasses) == 0 {
+		return
+	}
+	var out item.JudgeOutput
+	if json.Unmarshal(c.Judge.Raw, &out) != nil {
+		return
+	}
+	s, err := store.Open(ctx, l.cfg.Store, false)
+	if err != nil {
+		l.reportf("loop: shim bypass review for %s: %v\n", c.ItemID, err)
+		return
+	}
+	defer s.Close()
+	if _, err := shimbypass.FileReviews(ctx, s, c.ItemID, bypasses, out.ShimBypassReview, l.cfg.Now().UTC()); err != nil {
+		l.reportf("loop: shim bypass review for %s: %v\n", c.ItemID, err)
+	}
+}
+
 func (l *Loop) afterLanding(ctx context.Context, tip string) {
 	l.afterLandingCandidate(ctx, Candidate{}, tip)
 }
@@ -200,6 +227,7 @@ func (l *Loop) afterLandingCandidate(ctx context.Context, candidate Candidate, t
 	if candidate.BaseRef == "" {
 		l.reloadSettingsOnLanding(ctx, tip)
 	}
+	l.fileShimBypassReviews(ctx, candidate)
 	postLanding := l.postLandingSettings()
 	if candidate.BaseRef == "" {
 		if p := postLanding.Push; p.What == settings.PushTip || p.What == settings.PushAfterLand {

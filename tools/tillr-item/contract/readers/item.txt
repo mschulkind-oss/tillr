@@ -33,6 +33,7 @@ CommentDocumentName
 CompanionParentPath
 Conflict
 ConflictKind
+CorroborateShimBypass
 CriterionHash
 CriterionReplacement
 CriterionSupersession
@@ -162,6 +163,7 @@ RecordSplitCall
 RecordSplitRejection
 RecordVerdict
 RecordedAmendmentGap
+RecordedShimBypass
 RecordedSplitGap
 RejectionKind
 RejectionOf
@@ -199,6 +201,8 @@ SectionSHA256
 SetCriterionText
 SetState
 SetStateWithReceipt
+ShimBypassJustified
+ShimBypassReview
 SingleWorkerWorkflow
 SplitCall
 SplitCallKind

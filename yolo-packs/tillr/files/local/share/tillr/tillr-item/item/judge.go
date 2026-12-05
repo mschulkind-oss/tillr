@@ -37,6 +37,10 @@ type JudgeOptions struct {
 	// EditRevision is the item's edit_revision the verifier judged under. A verdict under
 	// an earlier revision is refused as edit-stale.
 	EditRevision int
+	// RecordedShimBypasses are the distinct (tool, rule) shim bypasses the candidate's
+	// runs recorded, resolved by the caller. A pass then needs shim_bypass_review to
+	// acknowledge each as justified.
+	RecordedShimBypasses []RecordedShimBypass `json:"recorded_shim_bypasses,omitempty"`
 }
 
 // JudgeOutput is the written verdict file defined by docs/reference/tillr-judge-and-lifecycle.md
@@ -54,6 +58,8 @@ type JudgeOutput struct {
 	DeferredGaps        DeferredGaps        `json:"deferred_gaps,omitempty"`
 	// Findings are the landing review's diff findings (tillr-diff-review.md Section 5.2).
 	Findings []DiffFinding `json:"findings,omitempty"`
+	// ShimBypassReview acknowledges each recorded shim bypass (tillr-lane-shims.md OQ-LS5).
+	ShimBypassReview []ShimBypassReview `json:"shim_bypass_review,omitempty"`
 }
 
 // The closed set of diff finding categories. A category is half of the evidence key,
@@ -184,6 +190,9 @@ func CheckJudge(ctx context.Context, r *store.Reader, raw []byte, o JudgeOptions
 		}
 		if o.LandingReview && output.Examined == nil {
 			return reject("outcome-pass", "a landing review pass needs examined to state that every changed path was read")
+		}
+		if rule, reason := checkShimBypassReview(o.RecordedShimBypasses, output.ShimBypassReview); rule != "" {
+			return reject(rule, reason)
 		}
 	}
 	exists, err := itemExists(ctx, r, o.ItemID)

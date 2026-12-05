@@ -14,6 +14,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/criterionsupersession"
 	"github.com/mschulkind-oss/tillr-drain/internal/joinmerge"
+	"github.com/mschulkind-oss/tillr-drain/internal/shimbypass"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -612,6 +613,7 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 				EditRevision:     editRevision,
 				At:               l.cfg.Now(),
 			}
+			opts.RecordedShimBypasses = shimbypass.Distinct(l.shimBypassesFor(c))
 			receipt = &JudgeReceipt{Build: buildHash, JudgedBase: c.BaseSHA, Request: *req, JudgeSession: judgeSession, WorkerBrief: brief, WorkerSession: session, Options: opts}
 			receipt.Writers, receipt.Inputs, receipt.Producers = c.Writers, c.EvaluatorInputs, c.Producers
 			receipt.EvaluatorTask = c.EvaluatorTask
@@ -1237,6 +1239,18 @@ func (l *Loop) laneTipMismatch(ctx context.Context, c Candidate) string {
 	return fmt.Sprintf("the lane tip %s differs from the recorded candidate head %s (base %s); the verifier would not receive the lane's commits", tip, c.HeadSHA, c.BaseSHA)
 }
 
+// shimBypassesFor reads the shim bypasses recorded by the candidate's runs.
+func (l *Loop) shimBypassesFor(c Candidate) []shimbypass.Bypass {
+	ids := []string{c.RunID}
+	for _, w := range c.Writers {
+		ids = append(ids, w.RunID)
+	}
+	for _, w := range c.Producers {
+		ids = append(ids, w.RunID)
+	}
+	return shimbypass.Read(func(id string) string { return RunDir(l.cfg.Root, id) }, ids)
+}
+
 func (l *Loop) stageJudge(ctx context.Context, c Candidate, receipt *JudgeReceipt, session string) error {
 	dir := run.DurableDir(l.laneDirPath(c.LaneID), receipt.Request.RunID)
 	if err := os.MkdirAll(dir, 0755); err != nil {
@@ -1530,6 +1544,7 @@ Never change the worker's candidate.
 	}
 	brief += history
 	brief += criterionsupersession.Format(replaced)
+	brief += shimbypass.Section(l.shimBypassesFor(c))
 	if len(receipt.Writers) == 0 {
 		for _, producer := range receipt.Producers {
 			brief += fmt.Sprintf("\nRead-only producer: node:%s\n", producer.NodeID)

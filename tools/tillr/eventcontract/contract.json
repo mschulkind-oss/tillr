@@ -297,6 +297,7 @@
         "item.request-amended",
         "item.rewrite-answer",
         "item.rewrite-call",
+        "item.shim-bypass-corroborated",
         "item.split-answer",
         "item.split-call",
         "item.split-gap",
