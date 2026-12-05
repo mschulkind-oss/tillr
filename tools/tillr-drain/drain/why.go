@@ -1891,6 +1891,8 @@ func whyPresentation(d Decision) (class, where, mover string) {
 		return "needs a cause", "fence", "inspect the idea outcome and authorize a retry"
 	case RefusalDesignZeroOQStageMismatch:
 		return "waits on work", "design", "add an unanswered question directive or set status: accepted and stage: DECIDED"
+	case RefusalLeftUndoneNotRequest:
+		return "waits on work", "worker", "complete remaining criteria on the partial commit or report obstacle(kind: \"definition\")"
 	case ReasonBoundaryScopeEscape:
 		// Nothing in the loop acts on a boundary report, and a no-split answer leaves a
 		// cohesive candidate the item's fence cannot hold, so the hold names the owner

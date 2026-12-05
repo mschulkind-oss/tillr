@@ -83,6 +83,7 @@ const (
 	RefusalLand                      = runhistory.RefusalLand
 	RefusalConflict                  = runhistory.RefusalConflict
 	RefusalNodeOutput                = runhistory.RefusalNodeOutput
+	RefusalLeftUndoneNotRequest      = runhistory.RefusalLeftUndoneNotRequest
 	RefusalReportMissing             = runhistory.RefusalReportMissing
 	RefusalPlanOutput                = runhistory.RefusalPlanOutput
 	RefusalStaging                   = runhistory.RefusalStaging

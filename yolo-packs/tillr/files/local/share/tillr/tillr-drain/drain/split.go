@@ -1438,6 +1438,16 @@ func (l *Loop) settleLeftUndoneRun(ctx context.Context, decision Decision, reque
 	}
 }
 
+func leftUndoneRecordRefusal(err error) (string, string) {
+	if rej, ok := item.RejectionOf(err); ok && rej.Rule == "not-a-request" {
+		return RefusalLeftUndoneNotRequest, fmt.Sprintf(
+			"%s; left_undone is only supported on filed requests, not document-declared or sync-plan items — either finish the remaining criteria on this partial commit or report obstacle(kind: \"definition\") naming the criteria and evidence",
+			err.Error(),
+		)
+	}
+	return RefusalNodeOutput, err.Error()
+}
+
 func workflowHasPlanStage(w *Workflow) bool {
 	if w == nil {
 		return false

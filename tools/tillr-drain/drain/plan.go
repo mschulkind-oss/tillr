@@ -4127,7 +4127,7 @@ func (p *planner) retryHoldReason(itemID string) string {
 	}
 	switch p.history.refusals[latest] {
 	case ReasonEvalFailed, ReasonJudgeUnreadable, ReasonJudgeDefectiveMismatch, ReasonJudgeCloseRefused,
-		RefusalWordsMissing, RefusalWordsAltered, RefusalIdeaNoOutcome, RefusalDesignZeroOQStageMismatch:
+		RefusalWordsMissing, RefusalWordsAltered, RefusalIdeaNoOutcome, RefusalDesignZeroOQStageMismatch, RefusalLeftUndoneNotRequest:
 		return p.history.refusals[latest]
 	case RefusalVerifyNotDone:
 		return RefusalVerifyNotDone

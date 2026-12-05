@@ -1592,11 +1592,12 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 				if err := l.nodeOutcome(ctx, d, "failed"); err != nil {
 					return true, err
 				}
-				c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: base, HeadSHA: head, RefusalDetail: luErr.Error()}
-				if err := l.refuse(ctx, c, result, RefusalNodeOutput); err != nil {
+				step, detail := leftUndoneRecordRefusal(luErr)
+				c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: base, HeadSHA: head, Request: d.RunRequest, Seat: d.Seat, Workflow: d.workflowRef(), RefusalDetail: detail}
+				if err := l.refuse(ctx, c, result, step); err != nil {
 					return true, err
 				}
-				if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, luErr.Error()); stop != "" {
+				if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, detail); stop != "" {
 					return true, retainedAfter(d.LaneID, stop)
 				}
 				return true, l.markExamined(ctx, d)

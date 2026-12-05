@@ -40,7 +40,7 @@ func (l *Loop) refuse(ctx context.Context, candidate Candidate, result *LoopResu
 		l.reportf("loop: repeated-refusal: %s\n", line)
 	}
 	switch step {
-	case RefusalLand, RefusalDeliveryOrder, RefusalGate, RefusalVerifyNotDone, RefusalPlanWrong, RefusalFence, RefusalNoOp, RefusalNodeOutput, RefusalReportMissing, RefusalPlanOutput, RefusalWordsMissing, RefusalWordsAltered, RefusalIdeaNoOutcome, RefusalDesignZeroOQStageMismatch:
+	case RefusalLand, RefusalDeliveryOrder, RefusalGate, RefusalVerifyNotDone, RefusalPlanWrong, RefusalFence, RefusalNoOp, RefusalNodeOutput, RefusalLeftUndoneNotRequest, RefusalReportMissing, RefusalPlanOutput, RefusalWordsMissing, RefusalWordsAltered, RefusalIdeaNoOutcome, RefusalDesignZeroOQStageMismatch:
 		if err := l.recordRefusal(ctx, candidate, step); err != nil {
 			return err
 		}

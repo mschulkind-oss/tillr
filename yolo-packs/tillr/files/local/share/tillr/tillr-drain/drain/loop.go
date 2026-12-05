@@ -4091,11 +4091,12 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 		})
 		s.Close()
 		if luErr != nil {
-			candidate.RefusalDetail = luErr.Error()
-			if err := l.refuse(ctx, candidate, result, RefusalNodeOutput); err != nil {
+			step, detail := leftUndoneRecordRefusal(luErr)
+			candidate.RefusalDetail = detail
+			if err := l.refuse(ctx, candidate, result, step); err != nil {
 				return laneOutcome{err: err}
 			}
-			return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, candidate.HeadSHA, luErr.Error())}
+			return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, candidate.HeadSHA, detail)}
 		}
 	}
 	if err := l.acknowledgeDependencyNotices(ctx, decision, request.RunID, at); err != nil {

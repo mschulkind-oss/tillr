@@ -93,6 +93,8 @@ func returnedBrief(e ReturnedEnding) string {
 		}
 	case RefusalNodeOutput:
 		b.WriteString("It ended without a usable declared output: a declared output file was missing or invalid JSON, or its `LEFT-UNDONE` list was rejected. Read the refusal below, write the named output again in the declared output directory, and end the run as this brief states.")
+	case RefusalLeftUndoneNotRequest:
+		b.WriteString("It submitted `left_undone`, which is only supported on filed requests and not on document-declared or sync-plan items. Your partial commit is preserved on this branch: either finish the remaining criteria on this commit or call `obstacle` with `kind: \"definition\"` naming the criteria and evidence so the design seat can update the document.")
 	case RefusalNoOp:
 		b.WriteString("It ended without committing anything, so there was no candidate to judge.")
 	case RefusalFence:

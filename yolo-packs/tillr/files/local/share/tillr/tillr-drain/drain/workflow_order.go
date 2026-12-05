@@ -177,7 +177,7 @@ func commandNodeHold(r *store.Reader, id string) (string, error) {
 		if err != nil && err != sql.ErrNoRows {
 			return "", err
 		}
-		if step == RefusalPlanWrong || step == RefusalNoOp {
+		if step == RefusalPlanWrong || step == RefusalNoOp || step == RefusalLeftUndoneNotRequest {
 			return "", nil
 		}
 		if step == RefusalNodeOutput {
@@ -227,7 +227,7 @@ func commandNodeHold(r *store.Reader, id string) (string, error) {
 	if err != nil && err != sql.ErrNoRows {
 		return "", err
 	}
-	if step == RefusalPlanOutput || step == RefusalReportMissing {
+	if step == RefusalPlanOutput || step == RefusalReportMissing || step == RefusalLeftUndoneNotRequest {
 		return "", nil
 	}
 	if step == RefusalNodeOutput {
