@@ -86,6 +86,21 @@ func LaneRebase(ctx context.Context, opts LaneRebaseOptions) (LaneRebaseResult, 
 	if effectiveBase == "" {
 		return LaneRebaseResult{}, Usagef("staged base SHA is required (TILLR_GOAL_BASE or --base)")
 	}
+	// A restage after a refused landing pins the staged base at the refused lane commit, which is
+	// not on the trunk. When that commit is not an ancestor of the target, the item's own base is
+	// the lineage boundary, provided it sits below the pinned commit and the target.
+	if _, ancErr := gitOut(ctx, gitBin, worktree, "merge-base", "--is-ancestor", effectiveBase, targetSHA); ancErr != nil {
+		if itemBase := readTrimmedFile(filepath.Join(laneDir, "item_base_sha")); itemBase != "" && itemBase != effectiveBase {
+			_, belowPinned := gitOut(ctx, gitBin, worktree, "merge-base", "--is-ancestor", itemBase, effectiveBase)
+			_, belowTarget := gitOut(ctx, gitBin, worktree, "merge-base", "--is-ancestor", itemBase, targetSHA)
+			if belowPinned == nil && belowTarget == nil {
+				effectiveBase = itemBase
+				if stagedNodeBase == stagedBase {
+					stagedNodeBase = itemBase
+				}
+			}
+		}
+	}
 	effectiveNodeBase := ResolveEffectiveNodeBase(durableDir, stagedNodeBase)
 	if effectiveNodeBase == "" {
 		effectiveNodeBase = effectiveBase

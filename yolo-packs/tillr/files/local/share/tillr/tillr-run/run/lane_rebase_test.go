@@ -410,3 +410,34 @@ func TestLaneRebaseWithoutTrunkGreenJSON(t *testing.T) {
 		runGit(t, worktree, "merge-base", "--is-ancestor", newTrunk, "HEAD")
 	})
 }
+
+// A restage after a refused landing pins the staged base at the refused lane commit, which is not
+// on the trunk. The rebase must fall back to the item's own base (item_base_sha) instead of
+// refusing because that commit is not an ancestor of the trunk target.
+func TestLaneRebaseStagedBaseIsRefusedLaneCommit(t *testing.T) {
+	root, laneDir, worktree, durableDir, itemBase := setupLaneRebaseRepo(t)
+
+	writeFile(t, filepath.Join(worktree, "worker.txt"), "worker\n")
+	runGit(t, worktree, "add", "worker.txt")
+	runGit(t, worktree, "commit", "-m", "worker change")
+	refused := strings.TrimSpace(runGit(t, worktree, "rev-parse", "HEAD"))
+
+	writeFile(t, filepath.Join(root, "trunk.txt"), "trunk\n")
+	runGit(t, root, "add", "trunk.txt")
+	runGit(t, root, "commit", "-m", "trunk advance")
+	target := strings.TrimSpace(runGit(t, root, "rev-parse", "HEAD"))
+	writeTrunkGreenJSON(t, laneDir, itemBase, target, 1)
+
+	res, err := LaneRebase(context.Background(), LaneRebaseOptions{
+		Worktree:   worktree,
+		LaneDir:    laneDir,
+		DurableDir: durableDir,
+		StagedBase: refused,
+	})
+	if err != nil {
+		t.Fatalf("LaneRebase with the refused commit as staged base: %v", err)
+	}
+	if res.Status != "rebased" || res.EffectiveBaseSHA != target {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+}
