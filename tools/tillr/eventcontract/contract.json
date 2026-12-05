@@ -2,12 +2,21 @@
   "providers": {
     "tillr": {
       "owners": [
+        "loops",
         "statemachine",
         "store",
         "watch"
       ],
       "kinds": [
         "fixture.seed",
+        "loop.brief-ready",
+        "loop.brief.emitted",
+        "loop.cycle-unverified",
+        "loop.cycle.closed",
+        "loop.cycle.escalated",
+        "loop.cycle.started",
+        "loop.cycle.verified",
+        "loop.evidence.recorded",
         "statemachine.transition",
         "statemachine.transition.refused",
         "store.definition.set",

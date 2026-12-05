@@ -337,6 +337,26 @@ func EmitBrainstormBriefs(
 			}); err != nil {
 				return fmt.Errorf("loops: appending brief event: %w", err)
 			}
+			readyPayload, _ := json.Marshal(map[string]any{
+				"brief_id":          brief.BriefID,
+				"cycle_id":          cycleID,
+				"fingerprint":       brief.Fingerprint,
+				"failure_shape":     brief.FailureShape,
+				"title":             brief.Title,
+				"incident_count":    c.IncidentCount,
+				"spend_share":       c.SpendShare,
+				"attempt_share":     c.AttemptShare,
+				"decision_question": brief.DecisionQuestion,
+			})
+			if _, err := tx.Append(event.Event{
+				At:         now,
+				Kind:       EventBriefReady,
+				ObjectType: "brainstorm_brief",
+				ObjectID:   &briefID,
+				Payload:    readyPayload,
+			}); err != nil {
+				return fmt.Errorf("loops: appending brief-ready event: %w", err)
+			}
 			res.Emitted = append(res.Emitted, brief)
 		}
 		return nil

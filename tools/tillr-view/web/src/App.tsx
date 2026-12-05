@@ -1,6 +1,7 @@
 import { DocumentIndexNotice } from "./components/DocumentIndexNotice";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { AlertPage, AlertsLedger } from "./components/AlertsPage";
+import { AuditsPage } from "./components/AuditsPage";
 import { DesignsPage } from "./components/Designers";
 import { LanePage } from "./components/LanePage";
 import { Home } from "./components/Home";
@@ -31,6 +32,7 @@ export function App() {
   const params = new URLSearchParams(route.split("?")[1]);
   const home = path === "/", items = path === "/items", passesOpen = path === "/passes", questionsOpen = path === "/questions";
   const alertsOpen = path === "/alerts", alertOpen = path.startsWith("/alert/");
+  const auditsOpen = path === "/audits";
   const designsOpen = path === "/designs" || path.startsWith("/design/");
   const runsOpen = path === "/runs";
   const adminOpen = path === "/admin" || path.startsWith("/admin/");
@@ -60,6 +62,7 @@ export function App() {
   else if (roadmapOpen) screen = <RoadmapView data={roadmap.data?.data} error={roadmap.error} pending={roadmap.isPending} baseUrl={vantageBaseUrl} onRetry={() => void roadmap.refetch()} />;
   else if (alertsOpen) screen = <AlertsLedger route={route} live={live} paused={paused} />;
   else if (alertOpen && id) screen = <AlertPage key={id} id={id} live={live} paused={paused} />;
+  else if (auditsOpen) screen = <AuditsPage route={route} live={live} paused={paused} />;
   else if (kind === "lane" && id) screen = <LanePage key={id} id={id} lanes={lanes.data?.data} error={lanes.error} live={live} paused={paused} configured={snapshot.data?.data.drain_summary.session?.lanes} />;
   else if (adminOpen) screen = <AdminPage route={route} />;
   else if (runsOpen) screen = <RunsPage lanes={lanes.data?.data} lanesError={lanes.error} configured={snapshot.data?.data.drain_summary.session?.lanes} items={snapshot.data?.data.items} />;

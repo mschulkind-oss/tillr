@@ -1,0 +1,26 @@
+# Composable audit loops (docs/design/composable-audit-loops.md §5) emit
+# loop.brief-ready when bug-class-audit persists a new 1-page Owner Brainstorm
+# Brief for a failure-shape cluster crossing >= 3 incidents or >= 15% spend.
+# Grouping by fingerprint deduplicates repeat bells for the same cluster.
+[[rule]]
+id = "loop-brief-ready"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["loop.brief-ready"]
+
+[rule.when]
+group_by = "fingerprint"
+pattern = "predicate_match"
+match = 'event.kind == "loop.brief-ready"'
+window = "168h"
+
+[rule.guidance]
+summary = "Owner Brainstorm Brief ready for {{event.failure_shape}} ({{event.incident_count}} incidents): {{event.title}}"
+check = ["Run tillr-view audits --json or open Observatory /audits to inspect brief {{event.brief_id}} and its structural options."]
+do = ["Present the 1-page Brainstorm Brief decision question to the owner: {{event.decision_question}}"]
+
+[rule.delivery]
+remediation = "escalate"
+receiver = "operator-session"

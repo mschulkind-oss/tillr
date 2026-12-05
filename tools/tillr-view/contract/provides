@@ -8,6 +8,7 @@ face heavy-misses
 face waiting
 face alarms
 face alerts
+face audits
 face passes
 face lanes
 face running
@@ -22,6 +23,7 @@ route GET /api/v1/admin/tables/{table}
 route GET /api/v1/admin/tables/{table}/rows/{rowid}
 route GET /api/v1/alerts
 route GET /api/v1/alerts/{id}
+route GET /api/v1/audits
 route GET /api/v1/checks/{id}
 route GET /api/v1/designs
 route GET /api/v1/disabled-tests

@@ -450,6 +450,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/items/{id}", s.vantage.prefetch(s.get(s.itemPayload)))
 	mux.HandleFunc("GET /api/v1/alerts", s.get(s.alertsPayload))
 	mux.HandleFunc("GET /api/v1/alerts/{id}", s.get(s.alertPayload))
+	mux.HandleFunc("GET /api/v1/audits", s.get(s.auditsPayload))
 	// The item's design document as metadata: its frontmatter, the count of open questions
 	// a parse found, its path, and the section the item names. It carries no prose — the
 	// board does not render the document, and Vantage owns that rendering (design §8.3).

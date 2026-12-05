@@ -92,6 +92,8 @@ func TestShippedRuleReceiversMatchAlertTriageDesign(t *testing.T) {
 		"run-ending-call-failed":          true,
 		"drain-run-committed-not-ended":   true,
 		"drain-settled-decision-conflict": true,
+		"loop-cycle-unverified":           true,
+		"loop-brief-ready":                true,
 	}
 
 	// Hosted-CI rules ship with receiver = "foreground" until the routing cutover task
@@ -125,8 +127,8 @@ func TestShippedRuleReceiversMatchAlertTriageDesign(t *testing.T) {
 			t.Errorf("unexpected shipped rule %s (remediation=%q receiver=%q)", r.ID, r.Delivery.Remediation, r.Delivery.Receiver)
 		}
 	}
-	if autoCount != 28 || escCount != 40 || ciCount != 2 || len(rules) != 70 {
-		t.Errorf("counts: total=%d auto-item=%d escalate=%d hosted-ci=%d, want 70 (28 auto-item, 40 escalate, 2 hosted-ci)", len(rules), autoCount, escCount, ciCount)
+	if autoCount != 28 || escCount != 42 || ciCount != 2 || len(rules) != 72 {
+		t.Errorf("counts: total=%d auto-item=%d escalate=%d hosted-ci=%d, want 72 (28 auto-item, 42 escalate, 2 hosted-ci)", len(rules), autoCount, escCount, ciCount)
 	}
 	for id := range wantAutoItem {
 		if !seen[id] {

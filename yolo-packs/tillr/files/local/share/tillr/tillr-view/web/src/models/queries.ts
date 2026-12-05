@@ -7,6 +7,7 @@ import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-q
 import {
   fetchAlert,
   fetchAlerts,
+  fetchAudits,
   fetchItem,
   fetchDesigns,
   fetchItemDetail,
@@ -28,10 +29,12 @@ import {
 } from "./api";
 import type {
   AlertFilterParams,
+  AuditFilterParams,
 } from "./api";
 import type {
   AlertDetailData,
   AlertsData,
+  AuditLoopsData,
   ApiEnvelope,
   ArtifactData,
   DocData,
@@ -348,6 +351,21 @@ export const useAlertQuery = (
     alertId.length > 0,
     live,
     paused,
+  );
+
+export const useAuditsQuery = (
+  filter: AuditFilterParams,
+  live: boolean,
+  paused = false,
+  enabled = true,
+) =>
+  useRead<AuditLoopsData>(
+    ["audits", filter.loop ?? "", filter.state ?? "", filter.brief_status ?? ""],
+    (signal) => fetchAudits(filter, signal),
+    enabled,
+    live,
+    paused,
+    true,
   );
 
 /** `[Refresh Snapshot]`: re-read every cached entry from the server. v1 refreshes by

@@ -32,8 +32,8 @@ func TestShippedRulesConsumerRepoWithoutConfigDir(t *testing.T) {
 		t.Fatalf("rule list without --rules: code=%d stderr=%q", code, stderr.String())
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) != 70 {
-		t.Fatalf("expected 70 shipped rules, got %d:\n%s", len(lines), out.String())
+	if len(lines) != 72 {
+		t.Fatalf("expected 72 shipped rules, got %d:\n%s", len(lines), out.String())
 	}
 	for _, line := range lines {
 		if !strings.Contains(line, " source=shipped ") {
@@ -156,8 +156,8 @@ receiver = "foreground"
 		t.Fatalf("rule list: code=%d stderr=%q", code, stderr.String())
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) != 71 {
-		t.Fatalf("expected 71 rules (70 shipped + 1 added), got %d", len(lines))
+	if len(lines) != 73 {
+		t.Fatalf("expected 73 rules (72 shipped + 1 added), got %d", len(lines))
 	}
 	for _, line := range lines {
 		switch {

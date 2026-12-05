@@ -1,0 +1,26 @@
+# Composable audit loops (docs/design/composable-audit-loops.md §5) emit
+# loop.cycle-unverified whenever tillr-audit close refuses a cycle with
+# unsatisfied checkpoints or an open cycle is abandoned/exceeds its timeout.
+# Closing or escalating the cycle clears the alert automatically.
+[[rule]]
+id = "loop-cycle-unverified"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["loop.cycle-unverified", "loop.cycle.closed", "loop.cycle.escalated"]
+
+[rule.when]
+group_by = "object_id"
+pattern = "predicate_match"
+match = 'event.kind == "loop.cycle-unverified"'
+clear_when = 'event.kind == "loop.cycle.closed" or event.kind == "loop.cycle.escalated"'
+
+[rule.guidance]
+summary = "Audit cycle {{subject}} ({{event.loop_id}}) has unsatisfied checkpoints ({{event.reason}})."
+check = ["Run tillr-audit verify --cycle {{subject}} --json or tillr-view audits --loop {{event.loop_id}} to inspect missing checkpoints."]
+do = ["Record the missing evidence artifacts and close the cycle with tillr-audit close, or escalate it with an explicit reason."]
+
+[rule.delivery]
+remediation = "escalate"
+receiver = "operator-session"

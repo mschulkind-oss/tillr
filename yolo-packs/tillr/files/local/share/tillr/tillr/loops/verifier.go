@@ -338,6 +338,28 @@ func CloseCycle(ctx context.Context, s *store.Store, cycleID, actor string, now 
 		}
 		if !result.OK {
 			refused = true
+			failedIDs := make([]string, 0, len(result.Failures))
+			for _, f := range result.Failures {
+				failedIDs = append(failedIDs, f.ID)
+			}
+			evPayload, _ := json.Marshal(map[string]any{
+				"cycle_id":           cycleID,
+				"loop_id":            cycle.LoopID,
+				"charter":            cycle.Charter,
+				"actor":              actor,
+				"reason":             "postcondition-violation",
+				"failure_count":      len(result.Failures),
+				"failed_checkpoints": failedIDs,
+			})
+			if _, err := tx.Append(event.Event{
+				At:         now,
+				Kind:       EventCycleUnverified,
+				ObjectType: "audit_cycle",
+				ObjectID:   &cycleID,
+				Payload:    evPayload,
+			}); err != nil {
+				return fmt.Errorf("loops: appending unverified event: %w", err)
+			}
 			return nil
 		}
 		closedAt := now.UnixMilli()
@@ -420,6 +442,63 @@ func EscalateCycle(ctx context.Context, s *store.Store, cycleID, actor, reason s
 		}
 		return nil
 	})
+}
+
+// EmitCycleUnverified records a loop.cycle-unverified watch event for an open cycle
+// that was abandoned or exceeded its timeout with unsatisfied checkpoints.
+func EmitCycleUnverified(ctx context.Context, s *store.Store, cycleID, reason string, now time.Time) (VerifyResult, error) {
+	if s == nil {
+		return VerifyResult{}, errors.New("loops: store is required")
+	}
+	if strings.TrimSpace(cycleID) == "" {
+		return VerifyResult{}, errors.New("loops: cycle_id is required")
+	}
+	if strings.TrimSpace(reason) == "" {
+		reason = "abandoned"
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+
+	var result VerifyResult
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		cycle, err := loadCycleTx(tx.Reader(), cycleID)
+		if err != nil {
+			return err
+		}
+		if cycle.State == CycleStateClosed || cycle.State == CycleStateEscalated {
+			return fmt.Errorf("loops: cycle %s is already terminal (%s)", cycleID, cycle.State)
+		}
+		result, err = verifyCycleTx(tx.Reader(), cycleID, now)
+		if err != nil {
+			return err
+		}
+		failedIDs := make([]string, 0, len(result.Failures))
+		for _, f := range result.Failures {
+			failedIDs = append(failedIDs, f.ID)
+		}
+		evPayload, _ := json.Marshal(map[string]any{
+			"cycle_id":           cycleID,
+			"loop_id":            cycle.LoopID,
+			"charter":            cycle.Charter,
+			"reason":             reason,
+			"failure_count":      len(result.Failures),
+			"failed_checkpoints": failedIDs,
+		})
+		if _, err := tx.Append(event.Event{
+			At:         now,
+			Kind:       EventCycleUnverified,
+			ObjectType: "audit_cycle",
+			ObjectID:   &cycleID,
+			Payload:    evPayload,
+		}); err != nil {
+			return fmt.Errorf("loops: appending unverified event: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return VerifyResult{}, err
+	}
+	return result, nil
 }
 
 // GetCycle loads one cycle by ID.

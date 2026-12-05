@@ -2078,3 +2078,99 @@ export interface LandingCallView {
   close_reason?: string;
   offered_at_ms: number;
 }
+
+export interface AuditCheckpointFailure {
+  id: string;
+  kind: string;
+  reason: string;
+  hint: string;
+}
+
+export interface AuditCounts {
+  total_cycles: number;
+  open_cycles: number;
+  verified_cycles: number;
+  closed_cycles: number;
+  escalated_cycles: number;
+  unverified_cycles: number;
+  open_briefs: number;
+  total_briefs: number;
+}
+
+export interface LoopHealthSummary {
+  loop_id: string;
+  total_cycles: number;
+  open_count: number;
+  verified_count: number;
+  closed_count: number;
+  escalated_count: number;
+  latest_cycle_id?: string;
+  latest_state?: string;
+  latest_started_at?: number;
+  latest_passed_count: number;
+  latest_failure_count: number;
+}
+
+export interface AuditCycleView {
+  cycle_id: string;
+  loop_id: string;
+  charter: string;
+  state: string;
+  started_at: number;
+  verified_at?: number | null;
+  closed_at?: number | null;
+  closed_by?: string;
+  escalation_reason?: string;
+  evidence_kinds: string[];
+  passed_checkpoints: string[];
+  failed_checkpoints: AuditCheckpointFailure[];
+  ok: boolean;
+}
+
+export interface BrainstormBriefOption {
+  label: string;
+  title: string;
+  summary: string;
+  blast_radius: string;
+  cost: string;
+  reversibility: string;
+}
+
+export interface BrainstormBriefView {
+  brief_id: string;
+  cycle_id?: string;
+  fingerprint: string;
+  failure_shape: string;
+  title: string;
+  status: string;
+  incident_count: number;
+  spend_share: number;
+  attempt_share: number;
+  decision_item_id?: string;
+  trigger_reasons: string[];
+  evidence_pointers: string[];
+  shared_shape: string;
+  options: BrainstormBriefOption[];
+  recommendation: string;
+  what_would_change?: string;
+  decision_question: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface ClusterTrendView {
+  failure_shape: string;
+  open_briefs: number;
+  total_briefs: number;
+  latest_incidents: number;
+  latest_spend_share: number;
+  latest_updated_at: number;
+}
+
+export interface AuditLoopsData {
+  counts: AuditCounts;
+  loop_summaries: LoopHealthSummary[];
+  cycles: AuditCycleView[];
+  briefs: BrainstormBriefView[];
+  cluster_trends: ClusterTrendView[];
+}

@@ -1,7 +1,7 @@
 ---
 title: "Composable audit and meta-loops — pluggable configs, prose + mechanical checkpoints, and built-in loops"
 status: in-review
-stage: DESIGN
+stage: BUILT
 updated: 2026-12-05
 depends-on:
   - ../reference/tillr-principles.md
@@ -24,7 +24,7 @@ summary: "Specifies a pluggable config/tillr/loops/*.json format that attaches c
 
 **Companion plan:** [`composable-audit-loops-plan.md`](./composable-audit-loops-plan.md)
 **Reads with:** [tillr principles](../reference/tillr-principles.md) (five loop primitives, Two-Loop Rule, and Prose + Mechanical Enforcement Principle), [Authority, not approval](../reference/authority-not-approval.md) (owner questions with real options), [Operating rulings](../reference/operating-rulings.md) (whale optionality and alert/check-in rulings), [`statemap`](./statemap.md) (declarative transition-graph verification), [Core and `git-landing`](./tillr-core-and-git-landing.md) (pluggable charters), and [Whale playbooks](../../yolo-packs/tillr/skills/whale/SKILL.md).
-**Status:** Grounded against `HEAD` (`bdb35617`, 2026-12-05). Nothing from this design is built yet: `ls config/tillr/loops` fails on 2026-12-05, and `rg -n 'bug-class-audit|composable-loop' tools/` returns nothing. Decisions [`D-CAL1`](#D-CAL1) through [`D-CAL6`](#D-CAL6) are designer decisions open to owner overturn; zero open questions block the five tasks in [`composable-audit-loops-plan.md`](./composable-audit-loops-plan.md).
+**Status:** Built across `cal1`–`cal5` (loop config schema and `tillr-audit` verifier, `bug-class-audit` clusterer and Owner Brainstorm Brief emitter, `periodic-checkin` and `watch-alert-response` configs with Pi/Claude Code hook adapters, `deep-dive-audit` runner, and `tillr-view audits` / Observatory Audit Loops panel + `tillr-watch` rules `loop-cycle-unverified` and `loop-brief-ready`). Decisions [`D-CAL1`](#D-CAL1) through [`D-CAL6`](#D-CAL6) remain designer decisions open to owner overturn.
 
 ---
 

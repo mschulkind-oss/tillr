@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr/eventcontract"
+	"github.com/mschulkind-oss/tillr/loops"
 	"github.com/mschulkind-oss/tillr/statemachine"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -12,6 +13,7 @@ import (
 )
 
 var (
+	_ = loops.EventBriefReady
 	_ = store.FlushSQLiteTraceAtExit
 	_ = watch.LoadRules
 	_ = watchlinks.ItemLinkedKind

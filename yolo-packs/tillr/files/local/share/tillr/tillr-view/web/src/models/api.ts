@@ -4,6 +4,7 @@
 import type {
   AlertDetailData,
   AlertsData,
+  AuditLoopsData,
   ApiEnvelope,
   ApiFailure,
   ArtifactData,
@@ -283,3 +284,18 @@ export function fetchAlerts(filter: AlertFilterParams = {}, signal?: AbortSignal
 
 export const fetchAlert = (alertId: string, signal?: AbortSignal): Promise<ApiEnvelope<AlertDetailData>> =>
   read<AlertDetailData>(`/api/v1/alerts/${encodeURIComponent(alertId)}`, signal);
+
+export interface AuditFilterParams {
+  loop?: string;
+  state?: string;
+  brief_status?: string;
+}
+
+export function fetchAudits(filter: AuditFilterParams = {}, signal?: AbortSignal): Promise<ApiEnvelope<AuditLoopsData>> {
+  const params = new URLSearchParams();
+  if (filter.loop) params.set("loop", filter.loop);
+  if (filter.state) params.set("state", filter.state);
+  if (filter.brief_status) params.set("brief_status", filter.brief_status);
+  const query = params.toString();
+  return read<AuditLoopsData>(query ? `/api/v1/audits?${query}` : "/api/v1/audits", signal);
+}

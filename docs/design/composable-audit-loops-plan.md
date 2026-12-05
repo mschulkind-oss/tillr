@@ -1,7 +1,7 @@
 ---
 title: "Composable audit and meta-loops — implementation plan"
 status: in-review
-stage: DESIGN
+stage: BUILT
 updated: 2026-12-05
 planning-actions: none
 depends-on:

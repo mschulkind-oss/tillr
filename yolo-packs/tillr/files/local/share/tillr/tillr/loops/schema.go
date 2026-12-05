@@ -12,7 +12,9 @@ const (
 	EventCycleVerified    = "loop.cycle.verified"
 	EventCycleClosed      = "loop.cycle.closed"
 	EventCycleEscalated   = "loop.cycle.escalated"
+	EventCycleUnverified  = "loop.cycle-unverified"
 	EventBriefEmitted     = "loop.brief.emitted"
+	EventBriefReady       = "loop.brief-ready"
 )
 
 // Cycle lifecycle states.
@@ -91,7 +93,9 @@ func init() {
 		EventCycleVerified,
 		EventCycleClosed,
 		EventCycleEscalated,
+		EventCycleUnverified,
 		EventBriefEmitted,
+		EventBriefReady,
 	} {
 		if err := event.Register(kind, "loops"); err != nil {
 			panic(err)
