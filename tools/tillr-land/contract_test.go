@@ -38,7 +38,8 @@ func TestContractLandingProofFace(t *testing.T) {
 	}
 	s.Close()
 
-	out, err := exec.Command(bin, "landing-proof", "--store", path, "--trunk-after", tip).Output()
+	exe := landBin.Path(t)
+	out, err := exec.Command(exe, "landing-proof", "--store", path, "--trunk-after", tip).Output()
 	if err != nil {
 		t.Fatalf("landing-proof: %v", err)
 	}
@@ -56,11 +57,11 @@ func TestContractLandingProofFace(t *testing.T) {
 		t.Errorf("%s differs from what tillr-land now produces:\n--- committed\n%s\n--- produced\n%s", rel, want, out)
 	}
 
-	cmd := exec.Command(bin, "landing-proof", "--store", path, "--trunk-after", "ffffffffffffffffffffffffffffffffffffffff")
+	cmd := exec.Command(exe, "landing-proof", "--store", path, "--trunk-after", "ffffffffffffffffffffffffffffffffffffffff")
 	if out, err := cmd.CombinedOutput(); err == nil {
 		t.Fatalf("landing-proof of an unlanded commit exited 0:\n%s", out)
 	}
-	cmd = exec.Command(bin, "landing-proof", "--store", filepath.Join(filepath.Dir(path), "missing.db"), "--trunk-after", tip)
+	cmd = exec.Command(exe, "landing-proof", "--store", filepath.Join(filepath.Dir(path), "missing.db"), "--trunk-after", tip)
 	if out, err := cmd.CombinedOutput(); err == nil {
 		t.Fatalf("landing-proof of a missing store exited 0:\n%s", out)
 	}

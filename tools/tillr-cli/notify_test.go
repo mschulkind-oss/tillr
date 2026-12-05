@@ -56,7 +56,7 @@ func TestNotifyServeSubcommandRelaysFramesAndExitsOnIdle(t *testing.T) {
 	// Start `tillr notify serve` with an empty PATH to prove it runs in-process
 	// inside the static `tillr` binary without an external `tillr-notify` binary.
 	emptyPath := t.TempDir()
-	cmd := exec.Command(wrapperBin, "notify", "serve", "--store", storePath, "--idle-exit", "250ms")
+	cmd := exec.Command(wrapperBin.Path(t), "notify", "serve", "--store", storePath, "--idle-exit", "250ms")
 	cmd.Env = append(os.Environ(), "PATH="+emptyPath, "XDG_RUNTIME_DIR=")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

@@ -19,9 +19,10 @@ func TestPassRefusesAnItemClosedAfterItsGate(t *testing.T) {
 			f := newFixture(t)
 			db := filepath.Join(scratch(t, "lifecycle-store"), "state.db")
 			allowApplyInCharter(t, db)
+			itemExe := itemBin.Path(t)
 			itemRun := func(args ...string) {
 				t.Helper()
-				if out, err := exec.Command(itemBin, args...).CombinedOutput(); err != nil {
+				if out, err := exec.Command(itemExe, args...).CombinedOutput(); err != nil {
 					t.Fatalf("item %v: %v %s", args, err, out)
 				}
 			}

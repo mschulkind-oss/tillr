@@ -14,9 +14,13 @@ import (
 	_ "github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/testbin"
 )
 
-var bin, itemBin string
+var (
+	landBin = testbin.New("tillr-land", ".", ".")
+	itemBin = testbin.New("tillr-item", filepath.Join("..", "tillr-item"), ".")
+)
 
 // Scratch lives under os.TempDir() (per-check /tmp on tmpfs when run under tillr-gate or JudgeHeavy).
 func scratchRoot() string {
@@ -41,32 +45,10 @@ func TestMain(m *testing.M) {
 	if os.Getenv("TILLR_HELPER_KILL") != "" {
 		os.Exit(m.Run()) // a helper process of owner_kill_test.go needs no binary
 	}
-	os.Exit(runTests(m))
-}
-
-func runTests(m *testing.M) int {
-	root := scratchRoot()
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		return 1
-	}
-	dir, err := os.MkdirTemp(root, "tillr-land-bin-")
-	if err != nil {
-		return 1
-	}
-	defer os.RemoveAll(dir)
-	bin = filepath.Join(dir, "tillr-land")
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		os.Stderr.Write(out)
-		return 1
-	}
-	itemBin = filepath.Join(dir, "tillr-item")
-	buildItem := exec.Command("go", "build", "-C", "../tillr-item", "-o", itemBin, ".")
-	if out, err := buildItem.CombinedOutput(); err != nil {
-		os.Stderr.Write(out)
-		return 1
-	}
-	return m.Run()
+	code := m.Run()
+	landBin.Cleanup()
+	itemBin.Cleanup()
+	os.Exit(code)
 }
 
 // The identity a fixture repository deploys. It is the value every fixture commit is made
@@ -117,7 +99,7 @@ func run(t *testing.T, args ...string) (int, []byte) {
 // first, so the caller's list is the whole identity a face can read.
 func runAs(t *testing.T, identity []string, args ...string) (int, []byte) {
 	t.Helper()
-	cmd := exec.Command(bin, args...)
+	cmd := exec.Command(landBin.Path(t), args...)
 	cmd.Env = append(append(withoutIdentity(os.Environ()),
 		"BOARD_DB=", "XDG_STATE_HOME="+scratch(t, "state")), identity...)
 	out, err := cmd.Output()

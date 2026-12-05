@@ -15,41 +15,22 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/testbin"
 	_ "modernc.org/sqlite"
 )
 
-var bin string
+var storeBin = testbin.New("tillr-store", ".", ".")
 
 func TestMain(m *testing.M) {
-	os.Exit(runTests(m))
-}
-
-// runTests returns before TestMain exits, so cleanup also runs after setup or test failure.
-func runTests(m *testing.M) int {
-	root := os.Getenv("YOLO_DURABLE_DIR")
-	if root == "" {
-		root = filepath.Join("..", "..", ".yolo", "durable")
-	}
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		return 1
-	}
-	dir, err := os.MkdirTemp(root, "tillr-store-bin-")
-	if err != nil {
-		return 1
-	}
-	defer os.RemoveAll(dir)
-	bin = filepath.Join(dir, "tillr-store")
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		os.Stderr.Write(out)
-		return 1
-	}
-	return m.Run()
+	code := m.Run()
+	storeBin.Cleanup()
+	cleanupBuiltUtilities()
+	os.Exit(code)
 }
 
 func run(t *testing.T, args ...string) (int, []byte) {
 	t.Helper()
-	cmd := exec.Command(bin, args...)
+	cmd := exec.Command(storeBin.Path(t), args...)
 	cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+t.TempDir())
 	out, err := cmd.Output()
 	if exit, ok := err.(*exec.ExitError); ok {
@@ -206,7 +187,7 @@ func TestEventsWritesTheSeqSoTheCursorAdvances(t *testing.T) {
 // version nor the supported one cannot act on the refusal.
 func runStderr(t *testing.T, args ...string) (int, []byte, string) {
 	t.Helper()
-	cmd := exec.Command(bin, args...)
+	cmd := exec.Command(storeBin.Path(t), args...)
 	cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+t.TempDir())
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

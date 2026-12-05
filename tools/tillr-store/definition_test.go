@@ -270,7 +270,7 @@ func TestDefinitionSetRefusesOccupiedStates(t *testing.T) {
 	db.Close()
 	before := readDefinitionFace(t, path)
 	input, _ := definitionFile(t, "checks", []string{"ready"})
-	cmd := exec.Command(bin, "definition", "--store", path, "--set", input)
+	cmd := exec.Command(storeBin.Path(t), "definition", "--store", path, "--set", input)
 	out, err := cmd.CombinedOutput()
 	exit, ok := err.(*exec.ExitError)
 	if !ok || exit.ExitCode() != 2 {

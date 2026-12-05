@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,19 +13,12 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/testbin"
 )
-
-// builtUtility is one sibling binary built at most once per test process: the tests
-// only run it, so one build serves every test that needs it.
-type builtUtility struct {
-	once sync.Once
-	path string
-	err  error
-}
 
 var (
 	builtMu        sync.Mutex
-	builtUtilities = map[string]*builtUtility{}
+	builtUtilities = map[string]*testbin.Binary{}
 )
 
 func buildUtility(t *testing.T, _ string, name string) string {
@@ -34,22 +26,19 @@ func buildUtility(t *testing.T, _ string, name string) string {
 	builtMu.Lock()
 	u := builtUtilities[name]
 	if u == nil {
-		u = &builtUtility{}
+		u = testbin.New("tillr-"+name, filepath.Join("..", "tillr-"+name), ".")
 		builtUtilities[name] = u
 	}
 	builtMu.Unlock()
-	u.once.Do(func() {
-		u.path = filepath.Join(filepath.Dir(bin), "tillr-"+name)
-		cmd := exec.Command("go", "build", "-o", u.path, ".")
-		cmd.Dir = filepath.Join("..", "tillr-"+name)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			u.err = fmt.Errorf("build %s: %v: %s", name, err, out)
-		}
-	})
-	if u.err != nil {
-		t.Fatal(u.err)
+	return u.Path(t)
+}
+
+func cleanupBuiltUtilities() {
+	builtMu.Lock()
+	defer builtMu.Unlock()
+	for _, u := range builtUtilities {
+		u.Cleanup()
 	}
-	return u.path
 }
 
 func invokeUtility(t *testing.T, binary string, want int, args ...string) []byte {
@@ -103,7 +92,7 @@ func TestInitAloneSupportsEveryReadFace(t *testing.T) {
 		binaries[name] = buildUtility(t, dir, name)
 	}
 	path := filepath.Join(dir, "store.db")
-	invokeUtility(t, bin, 0, "init", "--store", path)
+	invokeUtility(t, storeBin.Path(t), 0, "init", "--store", path)
 	before, err := store.Fingerprint(context.Background(), path)
 	if err != nil {
 		t.Fatal(err)
@@ -114,7 +103,7 @@ func TestInitAloneSupportsEveryReadFace(t *testing.T) {
 		code          int
 	}{
 		{"why", "drain", []string{"why", "--json"}, 0},
-		{"waiting", "view", []string{"waiting", "--json"}, 0},
+		{"waiting", "view", []string{"waiting", "--json", "--tillr-drain", binaries["drain"]}, 0},
 		{"status", "view", []string{"status"}, 0},
 		{"lanes", "run", []string{"lanes"}, 0},
 		{"absent-run", "run", []string{"status", "--run", "absent"}, 1},
@@ -290,7 +279,7 @@ func drainEmptyStore(t *testing.T, dir, path string) {
 func TestInitSchemaMatchesEveryOwnerAndTheLoop(t *testing.T) {
 	dir := t.TempDir()
 	fresh, reference := filepath.Join(dir, "init.db"), filepath.Join(dir, "loop.db")
-	invokeUtility(t, bin, 0, "init", "--store", fresh)
+	invokeUtility(t, storeBin.Path(t), 0, "init", "--store", fresh)
 	createWithOwners(t, dir, reference, true)
 	drainEmptyStore(t, dir, reference)
 	assertSameSchema(t, fresh, reference)
@@ -304,10 +293,10 @@ func TestAnOldCoreOnlyStoreStillOpensAndDrains(t *testing.T) {
 	if len(before) != 4 || before["meta"] == nil || before["schema_migrations"] == nil || before["events"] == nil || before["sqlite_sequence"] == nil {
 		t.Fatalf("old fixture must hold only meta, schema_migrations, events and SQLite's sequence table: %v", before)
 	}
-	invokeUtility(t, bin, 0, "check", "--store", legacy)
+	invokeUtility(t, storeBin.Path(t), 0, "check", "--store", legacy)
 	drainEmptyStore(t, dir, legacy)
-	invokeUtility(t, bin, 0, "init", "--store", legacy)
-	invokeUtility(t, bin, 0, "init", "--store", fresh)
+	invokeUtility(t, storeBin.Path(t), 0, "init", "--store", legacy)
+	invokeUtility(t, storeBin.Path(t), 0, "init", "--store", fresh)
 	assertSameSchema(t, legacy, fresh)
 }
 

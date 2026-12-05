@@ -52,7 +52,7 @@ func (f fixture) passArgs(t *testing.T, db, item, runID string, extra ...string)
 // passBoth drives `pass` and answers the exit code and both streams.
 func passBoth(t *testing.T, args []string) (int, []byte, string) {
 	t.Helper()
-	cmd := exec.Command(bin, args...)
+	cmd := exec.Command(landBin.Path(t), args...)
 	cmd.Env = append(append(withoutIdentity(os.Environ()), "BOARD_DB=", "XDG_STATE_HOME="+scratch(t, "state")), fixtureEnv(t)...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -85,7 +85,7 @@ func killAfterMove(t *testing.T, f fixture, args []string) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.WriteFile(release, nil, 0o600) })
-	cmd := exec.Command(bin, args...)
+	cmd := exec.Command(landBin.Path(t), args...)
 	env := append(append(withoutIdentity(os.Environ()), "BOARD_DB=", "XDG_STATE_HOME="+scratch(t, "state")), fixtureEnv(t)...)
 	cmd.Env = append(env, "PATH="+dir+":"+os.Getenv("PATH"))
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

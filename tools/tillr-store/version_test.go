@@ -7,7 +7,7 @@ import (
 )
 
 func TestVersion(t *testing.T) {
-	exe := bin
+	exe := storeBin.Path(t)
 	out, err := exec.Command(exe, "--version").Output()
 	if err != nil {
 		t.Fatalf("--version: %v", err)

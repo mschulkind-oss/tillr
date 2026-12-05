@@ -8,7 +8,7 @@ import (
 
 func TestVersion(t *testing.T) {
 	t.Parallel()
-	exe := bin
+	exe := landBin.Path(t)
 	out, err := exec.Command(exe, "--version").Output()
 	if err != nil {
 		t.Fatalf("--version: %v", err)

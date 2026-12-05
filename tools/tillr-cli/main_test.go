@@ -8,39 +8,16 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr/testbin"
 )
 
-var wrapperBin string
+var wrapperBin = testbin.New("tillr", ".", ".")
 
 func TestMain(m *testing.M) {
-	os.Exit(runTests(m))
-}
-
-// runTests returns before TestMain exits, so cleanup also runs after setup or test failure.
-func runTests(m *testing.M) int {
-	root := os.Getenv("YOLO_DURABLE_DIR")
-	if root == "" {
-		root = filepath.Join("..", "..", ".yolo", "durable")
-	}
-	root, err := filepath.Abs(root)
-	if err != nil {
-		return 1
-	}
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		return 1
-	}
-	dir, err := os.MkdirTemp(root, "tillr-cli-bin-")
-	if err != nil {
-		return 1
-	}
-	defer os.RemoveAll(dir)
-	wrapperBin = filepath.Join(dir, "tillr")
-	build := exec.Command("go", "build", "-o", wrapperBin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		os.Stderr.Write(out)
-		return 1
-	}
-	return m.Run()
+	code := m.Run()
+	wrapperBin.Cleanup()
+	os.Exit(code)
 }
 
 // nouns is the dispatch set under test, spelled here rather than imported so a wrapper
@@ -85,7 +62,7 @@ func stubDir(t *testing.T, specs ...stub) string {
 // stdin fed from the argument. It answers the exit code and the two streams.
 func runWrapper(t *testing.T, dir, stdin string, args ...string) (int, string, string) {
 	t.Helper()
-	cmd := exec.Command(wrapperBin, args...)
+	cmd := exec.Command(wrapperBin.Path(t), args...)
 	cmd.Env = append(os.Environ(),
 		"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"TILLR_STUB_DIR="+dir,
@@ -256,7 +233,7 @@ func TestNoNounIsRefusedNamingTheNouns(t *testing.T) {
 // the noun never gave.
 func TestMissingBinaryIsAnExternalFailure(t *testing.T) {
 	dir := t.TempDir() // empty: nothing on this PATH answers any noun
-	cmd := exec.Command(wrapperBin, "watch", "status")
+	cmd := exec.Command(wrapperBin.Path(t), "watch", "status")
 	cmd.Env = append(os.Environ(), "PATH="+dir, "TILLR_STUB_DIR="+dir)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -312,7 +289,8 @@ func TestWrapperAnswersVersionItself(t *testing.T) {
 		if strings.Contains(line, "\n") {
 			t.Fatalf("--version is multi-line: %q", stdout)
 		}
-		for _, want := range []string{"green ", "digest ", "exe " + wrapperBin} {
+		exe := wrapperBin.Path(t)
+		for _, want := range []string{"green ", "digest ", "exe " + exe} {
 			if !strings.Contains(line, want) {
 				t.Errorf("--version = %q, missing %q", line, want)
 			}

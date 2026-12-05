@@ -70,8 +70,9 @@ func newContentionFixtureFor(t *testing.T, f fixture) contentionFixture {
 	t.Setenv("GIT_CONFIG_GLOBAL", deployedConfig(t, fixtureName, fixtureEmail))
 	db := filepath.Join(scratch(t, "contention-store"), "state.db")
 	allowApplyInCharter(t, db)
+	item := itemBin.Path(t)
 	rec := input(t, envelope(t, "item.record", "item-record", map[string]any{"item_id": "item_042", "title": "an item", "state": "in-queue", "criteria": []any{}, "blocked_by": []any{}}))
-	if out, err := exec.Command(itemBin, "apply", "--store", db, "--input", rec, "--now", "2026-11-16T11:00:00Z").CombinedOutput(); err != nil {
+	if out, err := exec.Command(item, "apply", "--store", db, "--input", rec, "--now", "2026-11-16T11:00:00Z").CombinedOutput(); err != nil {
 		t.Fatalf("apply: %v %s", err, out)
 	}
 	s, err := store.Open(context.Background(), db, true)
@@ -95,7 +96,7 @@ func newContentionFixtureFor(t *testing.T, f fixture) contentionFixture {
 		t.Fatal(err)
 	}
 	req := land.LandingRequest{ItemID: "item_042", RunID: "run-contention", BaseRef: f.ref, BaseSHA: f.baseSHA, HeadSHA: f.headSHA, At: time.Date(2026, 11, 16, 13, 0, 0, 0, time.UTC), Verdict: land.Verdict{VerdictID: "verdict-contention", BaseSHA: f.baseSHA, TreeSHA: f.treeSHA, Result: land.VerdictPass}}
-	return contentionFixture{f: f, s: s, writer: writer, db: db, itemBin: itemBin, req: req, trunk: trunk}
+	return contentionFixture{f: f, s: s, writer: writer, db: db, itemBin: item, req: req, trunk: trunk}
 }
 
 func (f contentionFixture) close() ([]byte, error) {

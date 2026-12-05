@@ -76,7 +76,7 @@ func TestLandingWaitingForLockReadsNewDurableRewrite(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "pass", "--store", db, "--repo", f.dir,
+	cmd := exec.CommandContext(ctx, landBin.Path(t), "pass", "--store", db, "--repo", f.dir,
 		"--item", "item_042", "--run", "run-waiter", "--base", f.baseSHA,
 		"--head", f.headSHA, "--verdict", f.verdictFile(t, "pass"), "--observed-trunk", f.baseSHA)
 	cmd.Env = append(withoutIdentity(os.Environ()), fixtureEnv(t)...)
