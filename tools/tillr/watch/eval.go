@@ -1944,6 +1944,19 @@ func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[s
 					continue
 				}
 				if err == nil {
+					if ep.outcome.String != "silence" && itemExists && lookup.isLandedFor(trackedID, itemState) {
+						// Events recorded at or before the fix landing are not a recurrence.
+						if itemSeq := lookup.terminalSeq(trackedID); itemSeq > 0 && newest.Seq <= itemSeq {
+							if itemSeq <= snapHead && (!ep.settledSeq.Valid || ep.settledSeq.Int64 < itemSeq) {
+								epID := ep.id
+								*changes = append(*changes, func(tx StateWriter) error {
+									_, err := tx.Exec(`UPDATE alert_episodes SET settled_seq=? WHERE alert_id=?`, itemSeq, epID)
+									return err
+								})
+							}
+							continue
+						}
+					}
 					recCause, recState := lookup.reopenCause(itemState, itemExists)
 					if ep.outcome.String == "silence" && lookup.isLandedFor(trackedID, itemState) {
 						recCause = "silence-item-" + itemState

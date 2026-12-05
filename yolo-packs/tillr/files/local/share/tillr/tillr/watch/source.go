@@ -1518,6 +1518,15 @@ func (m *memoryState) reconcileRule(r Rule, subjects map[string]*condition, star
 					continue
 				}
 				if err == nil {
+					if ep.outcome.String != "silence" && itemExists && lookup.isLandedFor(trackedID, itemState) {
+						// Events recorded at or before the fix landing are not a recurrence.
+						if itemSeq := lookup.terminalSeq(trackedID); itemSeq > 0 && newest.Seq <= itemSeq {
+							if itemSeq <= headSeq && (!memEp.settledSeq.Valid || memEp.settledSeq.Int64 < itemSeq) {
+								memEp.settledSeq = sql.NullInt64{Int64: itemSeq, Valid: true}
+							}
+							continue
+						}
+					}
 					recCause, recState := lookup.reopenCause(itemState, itemExists)
 					if ep.outcome.String == "silence" && lookup.isLandedFor(trackedID, itemState) {
 						recCause = "silence-item-" + itemState

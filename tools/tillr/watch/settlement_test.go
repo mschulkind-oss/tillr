@@ -241,7 +241,8 @@ func TestSettleSingleInstanceWatermarkAndReopenOpenVsTerminalItem(t *testing.T) 
 	}
 
 	// item-done lands, then new instances arrive for both subjects.
-	watchSQL(t, s, `UPDATE items SET state='landed', event_seq=999 WHERE item_id='item-done'`)
+	landSeq := watchFactKind(t, s, now, "watch-test.fact", `{"subject":"other"}`)
+	watchSQL(t, s, `UPDATE items SET state='landed', event_seq=? WHERE item_id='item-done'`, landSeq)
 	now = now.Add(time.Minute)
 	watchFact(t, s, now, `{"subject":"s-open"}`)
 	watchFact(t, s, now, `{"subject":"s-done"}`)
@@ -588,4 +589,54 @@ func TestSettleClosedItemRefusalAndExternalFixFallback(t *testing.T) {
 			t.Fatalf("source settled episode = (sst=%q outcome=%+v trk=%+v ref=%+v)", ep.settlementState, ep.outcome, ep.trackingItemID, ep.settledRef)
 		}
 	})
+}
+
+func TestSettledAlertNotReopenedByEventsBeforeLinkedFixLanded(t *testing.T) {
+	register(t, "watch-test.fact")
+	ctx := context.Background()
+	now := time.Unix(1700000000, 0)
+	s := watchStore(t)
+	seedItemsTable(t, s)
+	watchSQL(t, s, `INSERT INTO items(item_id, state, event_seq) VALUES ('item-fix', 'in-queue', 0)`)
+
+	r := Rule{
+		ID:       "pre-landing-rule",
+		Scope:    "core",
+		Enabled:  true,
+		Severity: "warning",
+		Reads:    Reads{Events: []string{"watch-test.fact"}},
+		When:     When{Pattern: PredicateMatch, GroupBy: "subject", Threshold: 1, Window: time.Hour},
+		Delivery: Delivery{Receiver: "foreground"},
+	}
+	e := Evaluator{Store: s, Rules: []Rule{r}, Clock: func() time.Time { return now }}
+	evaluateLifecycle(t, &e)
+
+	watchFact(t, s, now, `{"subject":"s"}`)
+	evaluateLifecycle(t, &e)
+	var id string
+	lifecycleRead(t, s, `SELECT alert_id FROM alert_episodes WHERE subject_key='s'`, &id)
+	if err := e.Settle(ctx, id, SettleOptions{By: "op", Outcome: "fix-fault", ItemID: "item-fix", Cause: "c", Evidence: "e"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// A fault event recorded before the fix lands, still inside the window.
+	watchFact(t, s, now, `{"subject":"s"}`)
+	landSeq := watchFactKind(t, s, now, "watch-test.fact", `{"subject":"other"}`)
+	watchSQL(t, s, `UPDATE items SET state='landed', event_seq=? WHERE item_id='item-fix'`, landSeq)
+	evaluateLifecycle(t, &e)
+
+	var n int
+	lifecycleRead(t, s, `SELECT COUNT(*) FROM events WHERE kind='watch.alert.reopened'`, &n)
+	if n != 0 {
+		t.Fatalf("reopened %d times on pre-landing events, want 0", n)
+	}
+
+	// An event after the landing does reopen it.
+	watchFact(t, s, now, `{"subject":"s"}`)
+	evaluateLifecycle(t, &e)
+	var cause string
+	lifecycleRead(t, s, `SELECT json_extract(payload,'$.cause') FROM events WHERE kind='watch.alert.reopened'`, &cause)
+	if cause != "recurred-after-item-landed" {
+		t.Fatalf("cause = %q, want recurred-after-item-landed", cause)
+	}
 }

@@ -121,6 +121,17 @@ func TestWatchCLISettleInvestigateAndNoticeFooter(t *testing.T) {
 	}
 
 	// New instance past settled_seq reopens with recurred-after-item-landed (since item-fresh landed).
+	// The landing is recorded at the current head, so the new event is after it.
+	landHead, err := s.EventHeadSeq()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET event_seq=? WHERE item_id='item-fresh'`, landHead)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		_, err := tx.Append(event.Event{Kind: "drain.refusal", At: time.Now(), Payload: []byte(`{"item_id":"item-subj"}`)})
 		return err
