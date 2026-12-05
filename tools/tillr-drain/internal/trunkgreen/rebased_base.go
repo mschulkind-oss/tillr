@@ -83,8 +83,8 @@ func VerifyAndSettleRebasedBase(ctx context.Context, worktree, laneDir, durableD
 	if err != nil {
 		return RebasedBaseSettlement{}, fmt.Errorf("reading %s: %w", FileName, err)
 	}
-	if !hasTG || strings.TrimSpace(tg.TargetSHA) == "" {
-		return RebasedBaseSettlement{}, fmt.Errorf("%s is missing or has empty target_sha for %s", FileName, RebasedBaseFile)
+	if hasTG && strings.TrimSpace(tg.TargetSHA) == "" {
+		return RebasedBaseSettlement{}, fmt.Errorf("%s has empty target_sha for %s", FileName, RebasedBaseFile)
 	}
 
 	if !gitObjectExists(ctx, worktree, eff+"^{commit}") {
@@ -105,8 +105,10 @@ func VerifyAndSettleRebasedBase(ctx context.Context, worktree, laneDir, durableD
 	if !isAncestor(ctx, worktree, staged, eff) {
 		return RebasedBaseSettlement{}, fmt.Errorf("%s staged_base_sha %s is not an ancestor of effective_base_sha %s", RebasedBaseFile, staged, eff)
 	}
-	if !isAncestor(ctx, worktree, eff, tg.TargetSHA) {
-		return RebasedBaseSettlement{}, fmt.Errorf("%s effective_base_sha %s is not at or behind %s target_sha %s", RebasedBaseFile, eff, FileName, tg.TargetSHA)
+	if hasTG && strings.TrimSpace(tg.TargetSHA) != "" && tg.State != StateBaseProved {
+		if !isAncestor(ctx, worktree, eff, tg.TargetSHA) {
+			return RebasedBaseSettlement{}, fmt.Errorf("%s effective_base_sha %s is not at or behind %s target_sha %s", RebasedBaseFile, eff, FileName, tg.TargetSHA)
+		}
 	}
 	if !isAncestor(ctx, worktree, eff, "HEAD") {
 		return RebasedBaseSettlement{}, fmt.Errorf("%s effective_base_sha %s is not an ancestor of HEAD", RebasedBaseFile, eff)

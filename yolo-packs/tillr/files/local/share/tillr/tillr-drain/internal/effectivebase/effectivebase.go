@@ -10,10 +10,10 @@ import (
 	"strings"
 )
 
-// EffectiveBase returns reapplyHead^ when reapplyHead has a single parent that
-// differs from baseSHA, baseSHA is an ancestor of reapplyHead^, and reapplyHead^
-// is an ancestor of trunkSHA. Otherwise it returns baseSHA, keeping single-parent
-// checks safe on root and merge commits.
+// EffectiveBase returns the merge-base of reapplyHead and trunkSHA when
+// reapplyHead has a single parent, that merge-base differs from baseSHA, and
+// baseSHA is an ancestor of it. Otherwise it returns baseSHA, keeping
+// single-parent checks safe on root and merge commits.
 func EffectiveBase(ctx context.Context, repo, baseSHA, reapplyHead, trunkSHA string) (string, error) {
 	if repo == "" || baseSHA == "" || reapplyHead == "" || trunkSHA == "" {
 		return baseSHA, nil
@@ -29,19 +29,21 @@ func EffectiveBase(ctx context.Context, repo, baseSHA, reapplyHead, trunkSHA str
 	if len(parents) != 1 {
 		return baseSHA, nil
 	}
-	parent := parents[0]
-	if parent == "" || parent == baseSHA {
+	mb, err := gitOutput(ctx, repo, "merge-base", reapplyHead, trunkSHA)
+	if err != nil {
+		if ctx.Err() != nil {
+			return baseSHA, ctx.Err()
+		}
 		return baseSHA, nil
 	}
-	ok, err := isAncestor(ctx, repo, baseSHA, parent)
+	if mb == "" || mb == baseSHA {
+		return baseSHA, nil
+	}
+	ok, err := isAncestor(ctx, repo, baseSHA, mb)
 	if err != nil || !ok {
 		return baseSHA, err
 	}
-	ok, err = isAncestor(ctx, repo, parent, trunkSHA)
-	if err != nil || !ok {
-		return baseSHA, err
-	}
-	return parent, nil
+	return mb, nil
 }
 
 func isAncestor(ctx context.Context, repo, ancestor, descendant string) (bool, error) {

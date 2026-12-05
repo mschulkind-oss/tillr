@@ -336,3 +336,77 @@ func TestLaneRebaseRefusesParallelNodeCheckout(t *testing.T) {
 		t.Fatalf("expected D-GP16 parallel checkout refusal, got %v", err)
 	}
 }
+
+func TestLaneRebaseWithoutTrunkGreenJSON(t *testing.T) {
+	t.Run("HEAD already contains main with older recorded base", func(t *testing.T) {
+		root, laneDir, worktree, durableDir, oldBase := setupLaneRebaseRepo(t)
+
+		// Advance main to midTrunk (simulating 01fbb118 -> 3e9eda16).
+		writeFile(t, filepath.Join(root, "shared.txt"), "line1\nline2\nfrom-trunk\n")
+		runGit(t, root, "add", "shared.txt")
+		runGit(t, root, "commit", "-m", "mid trunk")
+		midTrunk := strings.TrimSpace(runGit(t, root, "rev-parse", "HEAD"))
+
+		// Lane branch HEAD has midTrunk as an ancestor (without trunk-green.json).
+		runGit(t, worktree, "reset", "--hard", midTrunk)
+		writeFile(t, filepath.Join(worktree, "worker.txt"), "worker\n")
+		runGit(t, worktree, "add", "worker.txt")
+		runGit(t, worktree, "commit", "-m", "worker on midTrunk")
+		origHead := strings.TrimSpace(runGit(t, worktree, "rev-parse", "HEAD"))
+
+		res, err := LaneRebase(context.Background(), LaneRebaseOptions{
+			Worktree:   worktree,
+			LaneDir:    laneDir,
+			DurableDir: durableDir,
+			StagedBase: oldBase,
+		})
+		if err != nil {
+			t.Fatalf("LaneRebase without trunk-green.json: %v", err)
+		}
+		if res.Status != "rebased" || res.EffectiveBaseSHA != midTrunk || res.RebasedToHead != origHead {
+			t.Fatalf("unexpected result: %+v", res)
+		}
+		rb, ok, err := ReadRebasedBase(durableDir)
+		if err != nil || !ok || rb.EffectiveBaseSHA != midTrunk {
+			t.Fatalf("unexpected rebased-base.json: ok=%v err=%v rb=%+v", ok, err, rb)
+		}
+	})
+
+	t.Run("staged base moved ahead of where branch started", func(t *testing.T) {
+		root, laneDir, worktree, durableDir, oldBase := setupLaneRebaseRepo(t)
+
+		writeFile(t, filepath.Join(root, "mid.txt"), "mid\n")
+		runGit(t, root, "add", "mid.txt")
+		runGit(t, root, "commit", "-m", "mid trunk")
+		midTrunk := strings.TrimSpace(runGit(t, root, "rev-parse", "HEAD"))
+
+		// Lane branch started at midTrunk.
+		runGit(t, worktree, "reset", "--hard", midTrunk)
+		writeFile(t, filepath.Join(worktree, "worker.txt"), "worker\n")
+		runGit(t, worktree, "add", "worker.txt")
+		runGit(t, worktree, "commit", "-m", "worker on midTrunk")
+
+		// Main (and staged base) moved ahead to newTrunk.
+		writeFile(t, filepath.Join(root, "new.txt"), "new\n")
+		runGit(t, root, "add", "new.txt")
+		runGit(t, root, "commit", "-m", "new trunk")
+		newTrunk := strings.TrimSpace(runGit(t, root, "rev-parse", "HEAD"))
+		writeFile(t, filepath.Join(laneDir, "base_sha"), newTrunk+"\n")
+		writeFile(t, filepath.Join(laneDir, "item_base_sha"), oldBase+"\n")
+
+		res, err := LaneRebase(context.Background(), LaneRebaseOptions{
+			Worktree:   worktree,
+			LaneDir:    laneDir,
+			DurableDir: durableDir,
+			StagedBase: newTrunk,
+		})
+		if err != nil {
+			t.Fatalf("LaneRebase when staged base moved ahead: %v", err)
+		}
+		if res.Status != "rebased" || res.EffectiveBaseSHA != newTrunk {
+			t.Fatalf("unexpected result: %+v", res)
+		}
+		// newTrunk must now be an ancestor of HEAD.
+		runGit(t, worktree, "merge-base", "--is-ancestor", newTrunk, "HEAD")
+	})
+}

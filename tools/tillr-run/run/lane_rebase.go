@@ -56,11 +56,29 @@ func LaneRebase(ctx context.Context, opts LaneRebaseOptions) (LaneRebaseResult, 
 		return LaneRebaseResult{}, Usagef("lane-rebase is disabled inside parallel per-node checkouts")
 	}
 
-	tg, err := readLaneTrunkGreen(laneDir)
+	gitBin, err := resolveRealGit()
+	if err != nil {
+		return LaneRebaseResult{}, Externalf("resolving real git binary: %v", err)
+	}
+
+	tg, hasTG, err := readLaneTrunkGreenOptional(laneDir)
 	if err != nil {
 		return LaneRebaseResult{}, err
 	}
-	if strings.TrimSpace(tg.TargetSHA) == "" {
+
+	targetSHA := strings.TrimSpace(tg.TargetSHA)
+	tgSeq := tg.Seq
+	if !hasTG || targetSHA == "" || tg.State == "base-proved" {
+		mainSHA, mainErr := gitOut(ctx, gitBin, worktree, "rev-parse", "--verify", "refs/heads/main")
+		if mainErr != nil {
+			if !hasTG {
+				return LaneRebaseResult{}, Externalf("no trunk-green.json found in %s and refs/heads/main could not be resolved: %v", laneDir, mainErr)
+			}
+		} else {
+			targetSHA = mainSHA
+		}
+	}
+	if targetSHA == "" {
 		return LaneRebaseResult{}, Externalf("trunk-green.json has an empty target_sha")
 	}
 
@@ -72,25 +90,63 @@ func LaneRebase(ctx context.Context, opts LaneRebaseOptions) (LaneRebaseResult, 
 	if effectiveNodeBase == "" {
 		effectiveNodeBase = effectiveBase
 	}
-	if tg.TargetSHA == effectiveBase {
-		return LaneRebaseResult{}, Externalf("trunk-green.json target_sha (%s) is already the effective base", shortSHA(tg.TargetSHA))
-	}
-
-	gitBin, err := resolveRealGit()
-	if err != nil {
-		return LaneRebaseResult{}, Externalf("resolving real git binary: %v", err)
+	if targetSHA == effectiveBase {
+		if _, ancErr := gitOut(ctx, gitBin, worktree, "merge-base", "--is-ancestor", effectiveBase, "HEAD"); ancErr == nil {
+			return LaneRebaseResult{}, Externalf("target_sha (%s) is already the effective base", shortSHA(targetSHA))
+		}
 	}
 
 	if err := checkNoActiveRebase(ctx, gitBin, worktree); err != nil {
 		return LaneRebaseResult{}, err
 	}
 
-	if err := validateTargetAndLineage(ctx, gitBin, worktree, effectiveBase, tg.TargetSHA); err != nil {
+	rebaseFrom, err := validateTargetAndLineage(ctx, gitBin, worktree, effectiveBase, targetSHA)
+	if err != nil {
 		return LaneRebaseResult{}, err
 	}
 
+	origHead, err := gitOut(ctx, gitBin, worktree, "rev-parse", "--verify", "HEAD")
+	if err != nil {
+		return LaneRebaseResult{}, Externalf("reading HEAD: %v", err)
+	}
+
 	multiNode := effectiveNodeBase != effectiveBase
+	if rebaseFrom == targetSHA {
+		var newNodeBase string
+		if multiNode {
+			if _, ancErr := gitOut(ctx, gitBin, worktree, "merge-base", "--is-ancestor", effectiveNodeBase, targetSHA); ancErr == nil {
+				newNodeBase = targetSHA
+			} else {
+				newNodeBase = effectiveNodeBase
+			}
+		}
+		rb := RebasedBase{
+			StagedBaseSHA:        stagedBase,
+			PreviousBaseSHA:      effectiveBase,
+			EffectiveBaseSHA:     targetSHA,
+			EffectiveNodeBaseSHA: newNodeBase,
+			RebasedFromHead:      origHead,
+			RebasedToHead:        origHead,
+			TrunkGreenSeq:        tgSeq,
+		}
+		if err := WriteRebasedBaseAtomic(durableDir, rb); err != nil {
+			return LaneRebaseResult{}, Externalf("writing %s: %v", RebasedBaseFile, err)
+		}
+		return LaneRebaseResult{
+			Status:               "rebased",
+			StagedBaseSHA:        stagedBase,
+			PreviousBaseSHA:      effectiveBase,
+			EffectiveBaseSHA:     targetSHA,
+			EffectiveNodeBaseSHA: newNodeBase,
+			RebasedFromHead:      origHead,
+			RebasedToHead:        origHead,
+			TrunkGreenSeq:        tgSeq,
+			Message:              fmt.Sprintf("HEAD %s already contains %s; advanced base from %s to %s", shortSHA(origHead), shortSHA(targetSHA), shortSHA(effectiveBase), shortSHA(targetSHA)),
+		}, nil
+	}
+
 	var nodeAncestors []string
+	nodeBaseAlreadyInTarget := false
 	if multiNode {
 		if _, err := gitOut(ctx, gitBin, worktree, "merge-base", "--is-ancestor", effectiveBase, effectiveNodeBase); err != nil {
 			return LaneRebaseResult{}, Externalf("item base %s is not an ancestor of node base %s", shortSHA(effectiveBase), shortSHA(effectiveNodeBase))
@@ -98,7 +154,9 @@ func LaneRebase(ctx context.Context, opts LaneRebaseOptions) (LaneRebaseResult, 
 		if _, err := gitOut(ctx, gitBin, worktree, "merge-base", "--is-ancestor", effectiveNodeBase, "HEAD"); err != nil {
 			return LaneRebaseResult{}, Externalf("node base %s is not an ancestor of HEAD", shortSHA(effectiveNodeBase))
 		}
-		if out, err := gitOut(ctx, gitBin, worktree, "rev-list", "--reverse", effectiveBase+".."+effectiveNodeBase); err == nil && out != "" {
+		if _, ancErr := gitOut(ctx, gitBin, worktree, "merge-base", "--is-ancestor", effectiveNodeBase, targetSHA); ancErr == nil {
+			nodeBaseAlreadyInTarget = true
+		} else if out, err := gitOut(ctx, gitBin, worktree, "rev-list", "--reverse", rebaseFrom+".."+effectiveNodeBase); err == nil && out != "" {
 			for _, line := range strings.Split(out, "\n") {
 				if sha := strings.TrimSpace(line); sha != "" {
 					nodeAncestors = append(nodeAncestors, sha)
@@ -107,23 +165,18 @@ func LaneRebase(ctx context.Context, opts LaneRebaseOptions) (LaneRebaseResult, 
 		}
 	}
 
-	origHead, err := gitOut(ctx, gitBin, worktree, "rev-parse", "--verify", "HEAD")
-	if err != nil {
-		return LaneRebaseResult{}, Externalf("reading HEAD: %v", err)
-	}
-
 	var rebaseErr error
 	var rewriteMapPath string
-	if multiNode {
+	if multiNode && !nodeBaseAlreadyInTarget {
 		var hooksDir string
 		hooksDir, rewriteMapPath, err = createScratchPostRewriteHook(durableDir)
 		if err != nil {
 			return LaneRebaseResult{}, Externalf("creating scratch post-rewrite hook: %v", err)
 		}
 		defer os.RemoveAll(hooksDir)
-		_, rebaseErr = gitOut(ctx, gitBin, worktree, "-c", "core.hooksPath="+hooksDir, "rebase", "--autostash", "--onto", tg.TargetSHA, effectiveBase)
+		_, rebaseErr = gitOut(ctx, gitBin, worktree, "-c", "core.hooksPath="+hooksDir, "rebase", "--autostash", "--onto", targetSHA, rebaseFrom)
 	} else {
-		_, rebaseErr = gitOut(ctx, gitBin, worktree, "rebase", "--autostash", "--onto", tg.TargetSHA, effectiveBase)
+		_, rebaseErr = gitOut(ctx, gitBin, worktree, "rebase", "--autostash", "--onto", targetSHA, rebaseFrom)
 	}
 	if rebaseErr == nil {
 		newHead, err := gitOut(ctx, gitBin, worktree, "rev-parse", "--verify", "HEAD")
@@ -132,52 +185,56 @@ func LaneRebase(ctx context.Context, opts LaneRebaseOptions) (LaneRebaseResult, 
 		}
 		var newNodeBase string
 		if multiNode {
-			newNodeBase, err = resolveMappedNodeBase(rewriteMapPath, effectiveNodeBase, nodeAncestors, tg.TargetSHA)
-			if err != nil {
-				return LaneRebaseResult{}, Externalf("mapping NodeBaseSHA %s: %v", shortSHA(effectiveNodeBase), err)
+			if nodeBaseAlreadyInTarget {
+				newNodeBase = targetSHA
+			} else {
+				newNodeBase, err = resolveMappedNodeBase(rewriteMapPath, effectiveNodeBase, nodeAncestors, targetSHA)
+				if err != nil {
+					return LaneRebaseResult{}, Externalf("mapping NodeBaseSHA %s: %v", shortSHA(effectiveNodeBase), err)
+				}
 			}
 		}
 		rb := RebasedBase{
 			StagedBaseSHA:        stagedBase,
 			PreviousBaseSHA:      effectiveBase,
-			EffectiveBaseSHA:     tg.TargetSHA,
+			EffectiveBaseSHA:     targetSHA,
 			EffectiveNodeBaseSHA: newNodeBase,
 			RebasedFromHead:      origHead,
 			RebasedToHead:        newHead,
-			TrunkGreenSeq:        tg.Seq,
+			TrunkGreenSeq:        tgSeq,
 		}
 		if err := WriteRebasedBaseAtomic(durableDir, rb); err != nil {
 			return LaneRebaseResult{}, Externalf("writing %s: %v", RebasedBaseFile, err)
 		}
-		if newHead == tg.TargetSHA {
+		if newHead == targetSHA {
 			return LaneRebaseResult{
 				Status:               "superseded",
 				StagedBaseSHA:        stagedBase,
 				PreviousBaseSHA:      effectiveBase,
-				EffectiveBaseSHA:     tg.TargetSHA,
+				EffectiveBaseSHA:     targetSHA,
 				EffectiveNodeBaseSHA: newNodeBase,
 				RebasedFromHead:      origHead,
 				RebasedToHead:        newHead,
-				TrunkGreenSeq:        tg.Seq,
-				Message:              fmt.Sprintf("target_sha %s already contains every committed change from %s..%s (orig_head %s); base advanced to %s", shortSHA(tg.TargetSHA), shortSHA(effectiveBase), shortSHA(origHead), shortSHA(origHead), shortSHA(tg.TargetSHA)),
+				TrunkGreenSeq:        tgSeq,
+				Message:              fmt.Sprintf("target_sha %s already contains every committed change from %s..%s (orig_head %s); base advanced to %s", shortSHA(targetSHA), shortSHA(rebaseFrom), shortSHA(origHead), shortSHA(origHead), shortSHA(targetSHA)),
 			}, nil
 		}
 		return LaneRebaseResult{
 			Status:               "rebased",
 			StagedBaseSHA:        stagedBase,
 			PreviousBaseSHA:      effectiveBase,
-			EffectiveBaseSHA:     tg.TargetSHA,
+			EffectiveBaseSHA:     targetSHA,
 			EffectiveNodeBaseSHA: newNodeBase,
 			RebasedFromHead:      origHead,
 			RebasedToHead:        newHead,
-			TrunkGreenSeq:        tg.Seq,
-			Message:              fmt.Sprintf("rebased %s..%s onto %s (new HEAD %s)", shortSHA(effectiveBase), shortSHA(origHead), shortSHA(tg.TargetSHA), shortSHA(newHead)),
+			TrunkGreenSeq:        tgSeq,
+			Message:              fmt.Sprintf("rebased %s..%s onto %s (new HEAD %s)", shortSHA(rebaseFrom), shortSHA(origHead), shortSHA(targetSHA), shortSHA(newHead)),
 		}, nil
 	}
 
 	// Rebase conflicted: capture conflicting paths and commits, then abort cleanly.
 	conflicts := conflictingPaths(ctx, gitBin, worktree)
-	commits := conflictingCommits(ctx, gitBin, worktree, effectiveBase, tg.TargetSHA, conflicts)
+	commits := conflictingCommits(ctx, gitBin, worktree, rebaseFrom, targetSHA, conflicts)
 
 	if _, abortErr := gitOut(ctx, gitBin, worktree, "rebase", "--abort"); abortErr != nil {
 		return LaneRebaseResult{}, Externalf("rebase conflicted and git rebase --abort failed: %v (original error: %v)", abortErr, rebaseErr)
@@ -194,18 +251,18 @@ func LaneRebase(ctx context.Context, opts LaneRebaseOptions) (LaneRebaseResult, 
 			EffectiveBaseSHA:   effectiveBase,
 			RebasedFromHead:    origHead,
 			RebasedToHead:      origHead,
-			TrunkGreenSeq:      tg.Seq,
+			TrunkGreenSeq:      tgSeq,
 			ConflictingPaths:   conflicts,
 			ConflictingCommits: commits,
-			Message:            fmt.Sprintf("rebase onto %s conflicted on %d path(s); aborted cleanly back to %s", shortSHA(tg.TargetSHA), len(conflicts), shortSHA(origHead)),
+			Message:            fmt.Sprintf("rebase onto %s conflicted on %d path(s); aborted cleanly back to %s", shortSHA(targetSHA), len(conflicts), shortSHA(origHead)),
 		}
-		return res, Externalf("lane-rebase onto %s conflicted (%s); aborted cleanly", shortSHA(tg.TargetSHA), strings.Join(conflicts, ", "))
+		return res, Externalf("lane-rebase onto %s conflicted (%s); aborted cleanly", shortSHA(targetSHA), strings.Join(conflicts, ", "))
 	}
 
-	return reconcileOntoTarget(ctx, gitBin, worktree, durableDir, stagedBase, effectiveBase, origHead, tg, conflicts, commits)
+	return reconcileOntoTarget(ctx, gitBin, worktree, durableDir, stagedBase, effectiveBase, rebaseFrom, origHead, targetSHA, tgSeq, conflicts, commits)
 }
 
-func reconcileOntoTarget(ctx context.Context, gitBin, worktree, durableDir, stagedBase, effectiveBase, origHead string, tg trunkGreenFile, conflicts, commits []string) (LaneRebaseResult, error) {
+func reconcileOntoTarget(ctx context.Context, gitBin, worktree, durableDir, stagedBase, effectiveBase, rebaseFrom, origHead, targetSHA string, tgSeq int, conflicts, commits []string) (LaneRebaseResult, error) {
 	// Pin orig_head in the run's scratch notes without touching .git/refs/.
 	notePath := filepath.Join(durableDir, "reconcile-orig-head")
 	if err := os.MkdirAll(durableDir, 0o755); err != nil {
@@ -222,17 +279,17 @@ func reconcileOntoTarget(ctx context.Context, gitBin, worktree, durableDir, stag
 		}
 	}
 
-	if _, err := gitOut(ctx, gitBin, worktree, "reset", "--hard", tg.TargetSHA); err != nil {
-		return LaneRebaseResult{}, Externalf("resetting onto %s for --reconcile: %v", shortSHA(tg.TargetSHA), err)
+	if _, err := gitOut(ctx, gitBin, worktree, "reset", "--hard", targetSHA); err != nil {
+		return LaneRebaseResult{}, Externalf("resetting onto %s for --reconcile: %v", shortSHA(targetSHA), err)
 	}
 
-	if origHead != effectiveBase {
-		diffCmd := exec.CommandContext(ctx, gitBin, "-C", worktree, "diff", "--binary", effectiveBase, origHead)
+	if origHead != rebaseFrom {
+		diffCmd := exec.CommandContext(ctx, gitBin, "-C", worktree, "diff", "--binary", rebaseFrom, origHead)
 		var diffOut, diffErr bytes.Buffer
 		diffCmd.Stdout = &diffOut
 		diffCmd.Stderr = &diffErr
 		if err := diffCmd.Run(); err != nil {
-			return LaneRebaseResult{}, Externalf("computing diff %s..%s: %v (%s)", shortSHA(effectiveBase), shortSHA(origHead), err, strings.TrimSpace(diffErr.String()))
+			return LaneRebaseResult{}, Externalf("computing diff %s..%s: %v (%s)", shortSHA(rebaseFrom), shortSHA(origHead), err, strings.TrimSpace(diffErr.String()))
 		}
 		if diffOut.Len() > 0 {
 			applyCmd := exec.CommandContext(ctx, gitBin, "-C", worktree, "apply", "--3way")
@@ -255,10 +312,10 @@ func reconcileOntoTarget(ctx context.Context, gitBin, worktree, durableDir, stag
 	rb := RebasedBase{
 		StagedBaseSHA:    stagedBase,
 		PreviousBaseSHA:  effectiveBase,
-		EffectiveBaseSHA: tg.TargetSHA,
+		EffectiveBaseSHA: targetSHA,
 		RebasedFromHead:  origHead,
-		RebasedToHead:    tg.TargetSHA,
-		TrunkGreenSeq:    tg.Seq,
+		RebasedToHead:    targetSHA,
+		TrunkGreenSeq:    tgSeq,
 		Reconciled:       true,
 	}
 	if err := WriteRebasedBaseAtomic(durableDir, rb); err != nil {
@@ -269,13 +326,13 @@ func reconcileOntoTarget(ctx context.Context, gitBin, worktree, durableDir, stag
 		Status:             "reconciled",
 		StagedBaseSHA:      stagedBase,
 		PreviousBaseSHA:    effectiveBase,
-		EffectiveBaseSHA:   tg.TargetSHA,
+		EffectiveBaseSHA:   targetSHA,
 		RebasedFromHead:    origHead,
-		RebasedToHead:      tg.TargetSHA,
-		TrunkGreenSeq:      tg.Seq,
+		RebasedToHead:      targetSHA,
+		TrunkGreenSeq:      tgSeq,
 		ConflictingPaths:   conflicts,
 		ConflictingCommits: commits,
-		Message:            fmt.Sprintf("advanced base to %s and materialized conflict markers from %s (orig_head saved in %s)", shortSHA(tg.TargetSHA), shortSHA(origHead), notePath),
+		Message:            fmt.Sprintf("advanced base to %s and materialized conflict markers from %s (orig_head saved in %s)", shortSHA(targetSHA), shortSHA(origHead), notePath),
 	}, nil
 }
 
@@ -399,20 +456,20 @@ func resolveMappedNodeBase(rewriteMapPath, oldNodeBase string, nodeAncestors []s
 	return targetSHA, nil
 }
 
-func readLaneTrunkGreen(laneDir string) (trunkGreenFile, error) {
+func readLaneTrunkGreenOptional(laneDir string) (trunkGreenFile, bool, error) {
 	path := filepath.Join(laneDir, "trunk-green.json")
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return trunkGreenFile{}, Externalf("no %s found in %s", "trunk-green.json", laneDir)
+			return trunkGreenFile{}, false, nil
 		}
-		return trunkGreenFile{}, err
+		return trunkGreenFile{}, false, err
 	}
 	var tg trunkGreenFile
 	if err := json.Unmarshal(raw, &tg); err != nil {
-		return trunkGreenFile{}, Externalf("decoding %s: %v", path, err)
+		return trunkGreenFile{}, false, Externalf("decoding %s: %v", path, err)
 	}
-	return tg, nil
+	return tg, true, nil
 }
 
 func resolveRealGit() (string, error) {
@@ -459,20 +516,33 @@ func checkNoActiveRebase(ctx context.Context, gitBin, worktree string) error {
 	return nil
 }
 
-func validateTargetAndLineage(ctx context.Context, gitBin, worktree, effectiveBase, targetSHA string) error {
+func validateTargetAndLineage(ctx context.Context, gitBin, worktree, effectiveBase, targetSHA string) (string, error) {
 	if _, err := gitOut(ctx, gitBin, worktree, "cat-file", "-e", targetSHA+"^{commit}"); err != nil {
-		return Externalf("target_sha %s is not a valid commit in %s", targetSHA, worktree)
+		return "", Externalf("target_sha %s is not a valid commit in %s", targetSHA, worktree)
 	}
 	if _, err := gitOut(ctx, gitBin, worktree, "merge-base", "--is-ancestor", targetSHA, "refs/heads/main"); err != nil {
-		return Externalf("target_sha %s is not an ancestor of refs/heads/main", targetSHA)
+		return "", Externalf("target_sha %s is not an ancestor of refs/heads/main", targetSHA)
 	}
 	if _, err := gitOut(ctx, gitBin, worktree, "merge-base", "--is-ancestor", effectiveBase, targetSHA); err != nil {
-		return Externalf("effective base %s is not an ancestor of target_sha %s", shortSHA(effectiveBase), shortSHA(targetSHA))
+		return "", Externalf("effective base %s is not an ancestor of target_sha %s", shortSHA(effectiveBase), shortSHA(targetSHA))
 	}
-	if _, err := gitOut(ctx, gitBin, worktree, "merge-base", "--is-ancestor", effectiveBase, "HEAD"); err != nil {
-		return Externalf("effective base %s is not an ancestor of HEAD", shortSHA(effectiveBase))
+	if _, err := gitOut(ctx, gitBin, worktree, "merge-base", "--is-ancestor", effectiveBase, "HEAD"); err == nil {
+		mb, mbErr := gitOut(ctx, gitBin, worktree, "merge-base", "HEAD", targetSHA)
+		if mbErr == nil && mb != "" {
+			if _, ancErr := gitOut(ctx, gitBin, worktree, "merge-base", "--is-ancestor", effectiveBase, mb); ancErr == nil {
+				return mb, nil
+			}
+		}
+		return effectiveBase, nil
 	}
-	return nil
+	if _, err := gitOut(ctx, gitBin, worktree, "merge-base", effectiveBase, "HEAD"); err != nil {
+		return "", Externalf("effective base %s shares no common history with HEAD", shortSHA(effectiveBase))
+	}
+	mb, err := gitOut(ctx, gitBin, worktree, "merge-base", "HEAD", targetSHA)
+	if err != nil || mb == "" {
+		return "", Externalf("HEAD shares no common history with target_sha %s", shortSHA(targetSHA))
+	}
+	return mb, nil
 }
 
 func gitOut(ctx context.Context, gitBin, worktree string, args ...string) (string, error) {

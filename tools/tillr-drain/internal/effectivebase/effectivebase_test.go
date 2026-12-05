@@ -151,4 +151,23 @@ func TestEffectiveBase(t *testing.T) {
 			t.Fatalf("got %s, want %s", got, b0)
 		}
 	})
+
+	t.Run("multi-commit branch from newer trunk ancestor returns that ancestor", func(t *testing.T) {
+		repo := initTestRepo(t)
+		b0 := commitFile(t, repo, "a.txt", "v0\n", "base")
+		t1 := commitFile(t, repo, "a.txt", "v1\n", "trunk 1")
+		t2 := commitFile(t, repo, "b.txt", "t2\n", "trunk 2")
+
+		runGit(t, repo, "checkout", "-b", "worker", t1)
+		commitFile(t, repo, "w1.txt", "w1\n", "worker 1")
+		reapplyHead := commitFile(t, repo, "w2.txt", "w2\n", "worker 2")
+
+		got, err := EffectiveBase(ctx, repo, b0, reapplyHead, t2)
+		if err != nil {
+			t.Fatalf("EffectiveBase: %v", err)
+		}
+		if got != t1 {
+			t.Fatalf("got %s, want %s", got, t1)
+		}
+	})
 }
