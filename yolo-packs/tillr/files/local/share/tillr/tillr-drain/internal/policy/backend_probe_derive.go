@@ -32,6 +32,9 @@ func DeriveProbePlan(ctx context.Context, storePath, root, backendName, routeOve
 	if route == "" {
 		route = b.DefaultRoute()
 	}
+	if resolved, err := ResolveAdapterPath(root, b.Adapter); err == nil {
+		b.Adapter = resolved
+	}
 	argv, err := b.ProbeCommand(backendName, route)
 	if err != nil {
 		return nil, ProbeProvenance{}, err
