@@ -102,7 +102,7 @@ func previewScopedRanks(plan syncPlan, held []orderedItem, writes []fileWrites, 
 		return rest
 	}
 	insert := func(id, from string, rest []orderedItem, pos int) error {
-		key, keys := insertionKeys(rest, pos)
+		key, keys := scopedInsertionKeys(id, rest, pos, plan.allowed)
 		if err := scopedPlacementRefusal(id, from, rest, pos, keys, plan.allowed); err != nil {
 			return err
 		}

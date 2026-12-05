@@ -7,6 +7,10 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 func TestSyncForwardsRoadmapsInOrderEveryTime(t *testing.T) {
@@ -49,5 +53,72 @@ func TestSyncForwardsRoadmapsInOrderEveryTime(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestNarrowedSyncSettlesPlacementBesideSourceTiedWithAnUnreadItem is the rank-gap
+// regression: a source and an unread in-queue item share one rank key, so no key
+// lies between them. A narrowed sync (the settle path) that read the source must
+// place the new companion beside it without re-keying the unread item.
+func TestNarrowedSyncSettlesPlacementBesideSourceTiedWithAnUnreadItem(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	block := func(id, from string) string {
+		attr := ""
+		if from != "" {
+			attr = ` from="` + from + `"`
+		}
+		return "### " + id + "\n\n<!-- tillr: item id=\"" + id + "\" paths=\"tools/x/\"" + attr + " -->\n- **c1:** done\n\n"
+	}
+	at := time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
+	sync := func(partial bool, docs ...item.SyncDocument) error {
+		return s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := item.Sync(ctx, tx.Reader(), tx, item.SyncInput{Partial: partial, Documents: docs, At: at})
+			return err
+		})
+	}
+	if err := sync(false, item.SyncDocument{Path: "docs/plan.md", Content: []byte("# Plan\n\n" + block("item-gp1", "") + block("item-oc4", ""))}); err != nil {
+		t.Fatal(err)
+	}
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET rank='r-01520' WHERE item_id IN ('item-gp1','item-oc4')`)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Only the plan document is read; item-oc4 lives in another document.
+	plan := "# Plan\n\n" + block("item-gp1", "") + block("item-gp9a", "item-gp1")
+	if err := sync(true, item.SyncDocument{Path: "docs/plan.md", Content: []byte(plan)}); err != nil {
+		t.Fatalf("narrowed sync refused the placement: %v", err)
+	}
+	ranks := map[string]string{}
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		rows, err := r.Query(`SELECT item_id, rank FROM items`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, rank string
+			if err := rows.Scan(&id, &rank); err != nil {
+				return err
+			}
+			ranks[id] = rank
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ranks["item-oc4"] != "r-01520" {
+		t.Fatalf("unread item re-keyed to %q", ranks["item-oc4"])
+	}
+	if !(ranks["item-gp1"] < ranks["item-gp9a"] && ranks["item-gp9a"] < ranks["item-oc4"]) {
+		t.Fatalf("companion not placed between its source and the unread item: %v", ranks)
 	}
 }

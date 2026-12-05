@@ -79,3 +79,24 @@ func TestNarrowedSyncRefusalNamesThePlacementAndDryRunReportsIt(t *testing.T) {
 		t.Fatalf("a refused sync changed ranks: %s -> %s", before, after)
 	}
 }
+
+// A narrowed sync that read the source but not the source's tied neighbor places
+// beside the source by re-keying the source side of the tie, below it, so the
+// unread neighbor keeps its key.
+func TestNarrowedSyncPlacesBesideReadSourceWhenUnreadNeighborSharesItsKey(t *testing.T) {
+	s := tiedFixture(t)
+	in := item.SyncInput{Partial: true, At: syncAt, Documents: []item.SyncDocument{
+		doc("docs/seed.md", fromBlock("item-source", "")+fromBlock("item-first", "item-source")),
+	}}
+	preview, perr, written, werr := previewAndWrite(t, s, in)
+	if perr != nil || werr != nil {
+		t.Fatalf("preview %v, write %v", perr, werr)
+	}
+	if !reflect.DeepEqual(preview.Placed, written.Placed) {
+		t.Fatalf("preview %v, written %v", preview.Placed, written.Placed)
+	}
+	assertFromOrder(t, s, "item-source,item-first,item-tie,item-out")
+	if got := column(t, s, `SELECT rank FROM items WHERE item_id='item-tie'`); got != "aa" {
+		t.Fatalf("unread neighbor re-keyed to %q", got)
+	}
+}

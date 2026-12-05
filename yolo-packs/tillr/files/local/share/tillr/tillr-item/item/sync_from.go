@@ -65,11 +65,11 @@ func placeFrom(tx *store.Tx, id, from string, at time.Time, allowed map[string]b
 			pos = i + 1
 		}
 	}
-	if _, keys := insertionKeys(rest, pos); keys != nil {
+	if _, keys := scopedInsertionKeys(id, rest, pos, allowed); keys != nil {
 		if err := scopedPlacementRefusal(id, from, rest, pos, keys, allowed); err != nil {
 			return err
 		}
 	}
-	_, err = insertOrdered(tx, target, rest, pos, at, "", "sync", placeSyncImport, from)
+	_, err = insertOrdered(tx, target, rest, pos, at, "", "sync", placeSyncImport, from, allowed)
 	return err
 }

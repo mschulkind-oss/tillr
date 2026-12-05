@@ -180,7 +180,7 @@ func PlaceWhy(ctx context.Context, tx *store.Tx, id string, d Destination, at ti
 		}
 		return result(old + 1)
 	}
-	seq, err = insertOrdered(tx, target, rest, pos, at, by, via, why, "")
+	seq, err = insertOrdered(tx, target, rest, pos, at, by, via, why, "", nil)
 	if err != nil {
 		return record.Envelope{}, err
 	}
@@ -195,12 +195,12 @@ func PlaceWhy(ctx context.Context, tx *store.Tx, id string, d Destination, at ti
 // insertOrdered shares the sparse key choice and crowded-order respacing between
 // manual moves and first-import placement. The caller decides which rows belong
 // in its order; sync includes keyed terminal sources, unlike the place face.
-func insertOrdered(tx *store.Tx, target orderedItem, rest []orderedItem, pos int, at time.Time, by, via, why, from string) (int64, error) {
+func insertOrdered(tx *store.Tx, target orderedItem, rest []orderedItem, pos int, at time.Time, by, via, why, from string, allowed map[string]bool) (int64, error) {
 	var seq int64
 	if err := tx.Reader().QueryRow(`SELECT event_seq FROM items WHERE item_id=?`, target.id).Scan(&seq); err != nil {
 		return 0, Internalf("reading the placement receipt: %v", err)
 	}
-	key, respaced := insertionKeys(rest, pos)
+	key, respaced := scopedInsertionKeys(target.id, rest, pos, allowed)
 	write := func(v orderedItem, key string) error {
 		payload, _, err := readStoredItem(tx.Reader(), v.id)
 		if err != nil {
@@ -344,6 +344,59 @@ func betweenKeys(lo, hi string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// scopedInsertionKeys is insertionKeys for a narrowed sync (allowed non-nil). When
+// the forward re-key of a tied run would reach an item the sync did not read, it
+// re-keys the tied items before the insertion point instead, below the tie, so the
+// unread neighbor keeps its key. Otherwise it is insertionKeys.
+func scopedInsertionKeys(target string, rest []orderedItem, pos int, allowed map[string]bool) (string, []string) {
+	key, keys := insertionKeys(rest, pos)
+	if allowed == nil || keys == nil || scopedPlacementRefusal(target, "", rest, pos, keys, allowed) == nil {
+		return key, keys
+	}
+	if back := tiedRunKeysBefore(rest, pos); back != nil && scopedPlacementRefusal(target, "", rest, pos, back, allowed) == nil {
+		return "", back
+	}
+	return key, keys
+}
+
+// tiedRunKeysBefore is tiedRunKeys' mirror: the tied items just before the
+// insertion point, and the new item, take ascending keys in the open range below
+// the tie; the tied items at and after pos keep their key. It is nil when the
+// neighbors are not tied or the range below has no room.
+func tiedRunKeysBefore(rest []orderedItem, pos int) []string {
+	if pos <= 0 || pos >= len(rest) || rest[pos-1].rank == "" || rest[pos-1].rank != rest[pos].rank {
+		return nil
+	}
+	tie := rest[pos].rank
+	start := pos - 1
+	for start > 0 && rest[start-1].rank == tie {
+		start--
+	}
+	lo := ""
+	if start > 0 {
+		lo = rest[start-1].rank
+		if lo == "" {
+			return nil
+		}
+	}
+	keys := make([]string, 0, len(rest)+1)
+	for _, v := range rest[:start] {
+		keys = append(keys, v.rank)
+	}
+	for i := start; i <= pos; i++ {
+		next, ok := betweenKeys(lo, tie)
+		if !ok {
+			return nil
+		}
+		keys = append(keys, next)
+		lo = next
+	}
+	for _, v := range rest[pos:] {
+		keys = append(keys, v.rank)
+	}
+	return keys
 }
 
 // tiedRunKeys answers a placement whose two neighbors share one key, which
