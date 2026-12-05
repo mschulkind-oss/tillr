@@ -185,7 +185,11 @@ func (s *LaneStager) workflowNodeBrief(spec StageSpec, brief string, landing boo
 		for _, in := range spec.checkInputs {
 			brief += "Staged input " + in[0] + ": " + filepath.Join(runDir, in[0]) + "\n"
 		}
-		brief += "The answer's own report is withheld: judge the committed diff (item base to HEAD) and the tree, not the author's account of it.\n"
+		if objector := spec.BlockConflict.ObjectorHeadSHA; objector != "" {
+			brief += "The answer was committed on top of the objector's preserved build commits, so judge `git diff " + objector + "..HEAD` (objector_head_sha..HEAD), not item_base_sha..HEAD: the preserved objector work is not part of the answer and is not a contradiction. The answer's own report is withheld: judge that committed diff and the tree, not the author's account of it.\n"
+		} else {
+			brief += "The answer's own report is withheld: judge the committed diff (item base to HEAD) and the tree, not the author's account of it.\n"
+		}
 	}
 	// Preserve report-only workflows; explicit inputs receive only their wired files.
 	// A conflict answer's check never reads the answer's narrative report.

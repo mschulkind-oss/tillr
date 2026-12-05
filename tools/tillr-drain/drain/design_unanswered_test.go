@@ -515,6 +515,74 @@ func TestConflictCheckStagesOnTheAnswerWithoutItsReport(t *testing.T) {
 	}
 }
 
+// When the conflict records an objector head, the check judges objector_head_sha..HEAD (a
+// docs-only answer committed on top of preserved build commits), not item_base_sha..HEAD.
+func TestConflictCheckBriefJudgesObjectorHeadToHeadWhenSet(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	l, _ := newWorktreeCollectTestLoop(t, f)
+	_ = l
+	const itemID = "item-conflict-check-objector"
+	const objector = "0123456789abcdef0123456789abcdef01234567"
+	answerRun := "run-" + itemID + "-a1-n1"
+	_, wt, _, _, head := stageFixtureItemDir(t, f, itemID, answerRun)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO item_criteria(item_id, criterion_id, text, state) VALUES(?, 'c1', 'criterion 1', 'open')`, itemID)
+		return err
+	})
+	// The fixture's worktree commit is the answer; the trunk commit it was cut from is the base.
+	itemBase := runGit(t, wt, "rev-parse", "HEAD~1")
+	w, err := loadWorkflow(filepath.Join("..", "..", ".."), conflictAnswerWorkflow, &Policy{Seats: map[string]string{"design": "x", "review": "x"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpl := filepath.Join(f.root, "brief-template.md")
+	writeCollectFile(t, tpl, "# {{ITEM_ID}}\n{{TASK}}\n")
+	reportPath := filepath.Join(f.root, "answer-report.md")
+	writeCollectFile(t, reportPath, "ANSWER NARRATIVE\n")
+	stager := &LaneStager{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, Template: tpl}
+	node := w.Stages[1]
+	checkRun := "run-" + itemID + "-a1-n2"
+	if err := stager.Stage(ctx, StageSpec{
+		ItemID: itemID, RunID: checkRun, LaneID: itemID, WorkingDir: WorktreeDir,
+		BaseSHA: head, ItemBaseSHA: itemBase, Continue: true, Node: &node,
+		BlockConflict:      &item.Conflict{ConflictID: "conflict-1", WaitingOn: "design", ObjectorHeadSHA: objector},
+		PreviousReport:     reportPath,
+		PreviousReportText: "ANSWER NARRATIVE",
+	}); err != nil {
+		t.Fatalf("staging the check: %v", err)
+	}
+	if got := runGit(t, wt, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("check staged on %s, want the answer's head %s", got, head)
+	}
+	runDir := RunDir(f.root, checkRun)
+	for _, name := range []string{"conflict.json", "statement.md"} {
+		if _, err := os.Stat(filepath.Join(runDir, name)); err != nil {
+			t.Fatalf("check input %s not staged: %v", name, err)
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join(runDir, ItemBaseSHAFile))
+	if err != nil || strings.TrimSpace(string(raw)) != itemBase {
+		t.Fatalf("item base = %q (%v), want %s", raw, err, itemBase)
+	}
+	brief, err := os.ReadFile(filepath.Join(runDir, BriefFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(brief)
+	for _, want := range []string{"git diff " + objector + "..HEAD", "objector_head_sha..HEAD"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("the brief does not tell the check to judge %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "item base to HEAD") {
+		t.Fatalf("the brief still sends the check to the item base:\n%s", got)
+	}
+	if strings.Contains(got, "ANSWER NARRATIVE") {
+		t.Fatalf("the answer's report reached the check's brief:\n%s", got)
+	}
+}
+
 // Advancing from answer to check keeps the conflict the answer was dispatched for.
 func TestAdvanceFromConflictAnswerKeepsTheConflict(t *testing.T) {
 	f := newRefusalLoopFixture(t, "item-a")
