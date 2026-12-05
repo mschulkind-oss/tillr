@@ -340,6 +340,50 @@ func TestRoutineHoldEscalatesToDeduplicatedDefectItem(t *testing.T) {
 	})
 }
 
+func TestRoutineHoldDefectDedupScopedByRootCause(t *testing.T) {
+	f, l := passFixture(t, "item-a", "item-b", "item-c", "item-d")
+	if err := os.MkdirAll(filepath.Join(f.root, "tools", "tillr-drain"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hold := func(id, detail string) {
+		t.Helper()
+		if err := l.holdItemFault(context.Background(), Candidate{ItemID: id, RunID: "run-" + id + "1", LaneID: "lane-" + id}, ReasonSettleFailed, detail); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hold("item-a", "settle: no document block exists for item-a")
+	hold("item-b", `judge: narrowed sync cannot place item "item-b" after its source "item-src": its neighbors "item-1" (key "r-01520") and "item-2" (key "r-01520") left no key gap, and re-keying unread item "item-2" needs a sync of every document`)
+	hold("item-c", "settle: no document block exists for item-c")
+	hold("item-d", `judge: narrowed sync cannot place item "item-d" after its source "item-other": its neighbors "item-3" (key "r-01600") and "item-4" (key "r-01600") left no key gap, and re-keying unread item "item-4" needs a sync of every document`)
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		a, b, c, d := faults["item-a"].ClearItem, faults["item-b"].ClearItem, faults["item-c"].ClearItem, faults["item-d"].ClearItem
+		if a == "" || b == "" || a == b {
+			t.Fatalf("distinct root causes share a defect: a=%q b=%q", a, b)
+		}
+		if c != a {
+			t.Fatalf("same missing-block root cause not deduplicated: a=%q c=%q", a, c)
+		}
+		if d != b {
+			t.Fatalf("same rank-gap root cause not deduplicated: b=%q d=%q", b, d)
+		}
+		var dkA, dkB string
+		if err := r.QueryRow(`SELECT dedup_key FROM request_words WHERE item_id = ?`, a).Scan(&dkA); err != nil {
+			return err
+		}
+		if err := r.QueryRow(`SELECT dedup_key FROM request_words WHERE item_id = ?`, b).Scan(&dkB); err != nil {
+			return err
+		}
+		if !strings.HasPrefix(dkA, "drain-hold:settle-failed:") || !strings.HasPrefix(dkB, "drain-hold:settle-failed:") || dkA == dkB {
+			t.Fatalf("unexpected dedup keys: a=%q b=%q", dkA, dkB)
+		}
+		return nil
+	})
+}
+
 func TestRoutineHoldDoesNotEscalateInConsumerRepo(t *testing.T) {
 	f, l := passFixture(t, "item-a")
 	if err := l.holdItemFault(context.Background(), Candidate{ItemID: "item-a", RunID: "run-a1", LaneID: "lane-1"}, ReasonSettleFailed, "outside-work seat error"); err != nil {

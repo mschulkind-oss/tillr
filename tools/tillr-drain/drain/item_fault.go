@@ -2,12 +2,15 @@ package drain
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -163,7 +166,7 @@ func (l *Loop) fileRoutineHoldDefectTx(tx *store.Tx, f ItemFault) string {
 	if !l.hasDrainSource() {
 		return ""
 	}
-	dedupKey := "drain-hold:" + f.Reason
+	dedupKey := "drain-hold:" + f.Reason + routineHoldCauseSuffix(f.Detail)
 	title := fmt.Sprintf("Fix drain %s hold", f.Reason)
 	words := fmt.Sprintf("Item %s hit %s (run %s, lane %s): %s\n\nDiagnose and fix the underlying drain/machinery fault so %s clears automatically.\n",
 		f.ItemID, f.Reason, f.RunID, f.LaneID, f.Detail, f.Reason)
@@ -190,6 +193,30 @@ func (l *Loop) fileRoutineHoldDefectTx(tx *store.Tx, f ItemFault) string {
 		return ""
 	}
 	return payload.ItemID
+}
+
+var (
+	causeItemID = regexp.MustCompile(`item-[a-z0-9][a-z0-9-]*`)
+	causeRunID  = regexp.MustCompile(`run-[a-z0-9][a-z0-9-]*`)
+	causeHex    = regexp.MustCompile(`\b[0-9a-f]{7,}\b`)
+	causeDigits = regexp.MustCompile(`[0-9]+`)
+)
+
+// routineHoldCauseSuffix scopes a defect's dedup key to its root cause: the fault detail with
+// item ids, run ids, hashes and numbers masked, so two items failing the same way share one
+// defect while a different failure under the same reason files its own.
+func routineHoldCauseSuffix(detail string) string {
+	d := strings.ToLower(strings.TrimSpace(detail))
+	if d == "" {
+		return ""
+	}
+	d = causeItemID.ReplaceAllString(d, "item")
+	d = causeRunID.ReplaceAllString(d, "run")
+	d = causeHex.ReplaceAllString(d, "#")
+	d = causeDigits.ReplaceAllString(d, "#")
+	d = strings.Join(strings.Fields(d), " ")
+	sum := sha256.Sum256([]byte(d))
+	return ":" + hex.EncodeToString(sum[:6])
 }
 
 // clearLandedItemFaults clears each fault whose item clearing fact has landed.
