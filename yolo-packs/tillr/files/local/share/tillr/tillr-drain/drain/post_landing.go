@@ -185,8 +185,11 @@ func (l *Loop) landWithActions(ctx context.Context, candidate Candidate) (LandOu
 				l.checkActiveGatesOnTrunkMove(ctx, tip)
 			}
 		}
-		if out.TrunkAfter != "" {
+		if tip := out.TrunkAfter; tip != "" {
+			l.settleLandedWorkingMethods(context.WithoutCancel(ctx), candidate.ItemID, candidate.RunID, tip)
 			l.afterLandingCandidate(context.WithoutCancel(ctx), candidate, out.TrunkAfter)
+		} else {
+			l.settleLandedWorkingMethods(context.WithoutCancel(ctx), candidate.ItemID, candidate.RunID, "")
 		}
 	}
 	return out, err

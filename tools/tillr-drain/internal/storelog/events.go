@@ -68,6 +68,17 @@ const (
 	DiagnosisTicketUpdatedKind = "drain.diagnosis-ticket-updated"
 	// DiagnosisTicketClosedKind records closing a diagnosis ticket once cleared.
 	DiagnosisTicketClosedKind = "drain.diagnosis-ticket-closed"
+	// ToolingObstacleAnsweredByMethodKind records an unseen OBSTACLE: tooling answered
+	// in place by a recorded working method instead of filing a defect hold.
+	ToolingObstacleAnsweredByMethodKind = "drain.tooling-obstacle-answered-by-method"
+	// WorkingMethodFailedKind records an informed worker still hitting OBSTACLE: tooling
+	// after receiving a recorded working method.
+	WorkingMethodFailedKind = "drain.working-method-failed"
+	// WorkingMethodRetiredKind records a working method transitioning to retired.
+	WorkingMethodRetiredKind = "drain.working-method-retired"
+	// WorkingMethodsOverBudgetKind records that selected working methods exceeded the
+	// 2048-byte brief budget and were summarized to one-line index bullets.
+	WorkingMethodsOverBudgetKind = "drain.working-methods-over-budget"
 )
 
 const (
@@ -121,6 +132,10 @@ func init() {
 		DiagnosisTicketOpenedKind,
 		DiagnosisTicketUpdatedKind,
 		DiagnosisTicketClosedKind,
+		ToolingObstacleAnsweredByMethodKind,
+		WorkingMethodFailedKind,
+		WorkingMethodRetiredKind,
+		WorkingMethodsOverBudgetKind,
 	} {
 		if err := event.Register(kind, drainmodel.Utility); err != nil {
 			panic(err)

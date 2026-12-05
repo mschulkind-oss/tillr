@@ -1,0 +1,96 @@
+package workingmethods
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/settings"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+func openSettleStore(t *testing.T) string {
+	t.Helper()
+	dbPath := filepath.Join(t.TempDir(), "state.db")
+	s, err := store.Open(context.Background(), dbPath, true)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	s.Close()
+	return dbPath
+}
+
+func countRows(t *testing.T, dbPath, query string, args ...any) int {
+	t.Helper()
+	ctx := context.Background()
+	s, err := store.Open(ctx, dbPath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var n int
+	if err := s.ReadTx(ctx, func(r *store.Reader) error { return r.QueryRow(query, args...).Scan(&n) }); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestSettleLandedReportsDedupMalformedAndDefectRetirement(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	cfg := settings.WorkingMethods{WorkerActivation: item.WorkingMethodStateActive}
+	dbPath := openSettleStore(t)
+
+	e1 := item.WorkingMethodEntry{
+		MethodKey: "pip/offline", Summary: "Offline pip", Commands: []string{"pip install"},
+		Paths: []string{"python/"}, Recipe: "pip install --no-index -r requirements.txt", RetireWhen: "fixed",
+	}
+	if err := SettleLandedReports(ctx, dbPath, "item-a", "run-a", "sha1", []item.WorkingMethodEntry{e1}, "", "", cfg, now); err != nil {
+		t.Fatal(err)
+	}
+	// Same method_key again, and the same (commands, recipe) under a new key.
+	dup := e1
+	dup.MethodKey = "pip/offline-copy"
+	if err := SettleLandedReports(ctx, dbPath, "item-b", "run-b", "sha2", []item.WorkingMethodEntry{e1, dup}, "", "", cfg, now); err != nil {
+		t.Fatal(err)
+	}
+	if n := countRows(t, dbPath, `SELECT count(*) FROM working_methods`); n != 1 {
+		t.Fatalf("working_methods rows = %d, want 1 after dedup", n)
+	}
+	if n := countRows(t, dbPath, `SELECT count(*) FROM working_method_reports`); n < 2 {
+		t.Fatalf("working_method_reports rows = %d, want provenance for both runs", n)
+	}
+
+	// Malformed footer entries are logged and do not fail settlement.
+	if err := SettleLandedReports(ctx, dbPath, "item-c", "run-c", "sha3", nil, "bad entry", "{raw}", cfg, now); err != nil {
+		t.Fatalf("malformed settle returned error: %v", err)
+	}
+	if n := countRows(t, dbPath, `SELECT count(*) FROM events WHERE kind = 'item.working-method-malformed'`); n != 1 {
+		t.Fatalf("malformed events = %d, want 1", n)
+	}
+
+	// A landed defect-* repair retires the matching run-staged method.
+	s, err := store.Open(ctx, dbPath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO items (item_id, title, body_ref, state, allowed_paths, updated_at) VALUES ('defect-abc123', 'make ` + "`" + `pip install -r requirements.txt` + "`" + ` work', '', 'closed', '["python/"]', 1)`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	retired, err := RetireRunStagedForDefect(ctx, dbPath, "defect-abc123", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(retired) != 1 || retired[0] != "pip/offline" {
+		t.Fatalf("retired = %v, want [pip/offline]", retired)
+	}
+	if n := countRows(t, dbPath, `SELECT count(*) FROM events WHERE kind = ?`, WorkingMethodRetiredKind); n != 1 {
+		t.Fatalf("retired events = %d, want 1", n)
+	}
+}

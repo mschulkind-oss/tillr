@@ -238,6 +238,9 @@ func (l *Loop) completeNoChangeExit(ctx context.Context, d Decision, c Candidate
 		if err := endItemUnfinishedRunsInTx(ctx, tx, c.ItemID, c.RunID, at); err != nil {
 			return err
 		}
+		if err := l.settleLandedWorkingMethodsInTx(ctx, tx, c.ItemID, c.NoChange.RunID, at); err != nil {
+			return err
+		}
 		return appendEffect(tx, "drain.no-change-closed", c.ItemID, map[string]any{
 			"item_id":    c.ItemID,
 			"attempt":    d.Attempt,

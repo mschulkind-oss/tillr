@@ -58,6 +58,7 @@ EarlierFindingFate
 EarlierFindingFates
 EdgeKindAfter
 EdgeKindBlockedBy
+EntryHash
 ErrOwnerQuestionNoBlock
 EvaluatorBinding
 ExitCode
@@ -106,6 +107,7 @@ MarkNoticesDelivered
 MarkSplitCallAmended
 MoveReceipt
 NeedsDesignIndex
+NormalizeEntry
 NormalizeOutsideWorkTitle
 OutsideWorkBlockRefusedKind
 OutsideWorkBlockedSelfKind
@@ -129,6 +131,7 @@ OutsideWorkTriageFailedKind
 OwnerDecision
 OwnerQuestion
 OwnerQuestionID
+ParseWorkingMethods
 PendingLeftUndone
 ProseRewriteFindings
 ProseRewriteOriginal
@@ -173,6 +176,7 @@ RecordedSplitGap
 RejectionKind
 RejectionOf
 Rejectionf
+RenderWorkingMethods
 Reopen
 RequestDefaultWorkflow
 RequestFiler
@@ -252,6 +256,8 @@ UpdateDocumentDependencyLastSeenBlob
 UpdateKind
 UpdateTitle
 ValidSeatName
+ValidateEntries
+ValidateEntry
 ValidateOutsideWorkEntry
 ValidateProseRewrite
 VerdictBlocked
@@ -266,4 +272,11 @@ WaitReleasedKind
 WaitingOn
 WithdrawVerdicts
 WorkflowRefValid
+WorkingMethodEntry
+WorkingMethodMalformedKind
+WorkingMethodOriginRunStaged
+WorkingMethodOriginTracked
+WorkingMethodStateActive
+WorkingMethodStateCandidate
+WorkingMethodStateRetired
 WriteWorkerObstacleWait
