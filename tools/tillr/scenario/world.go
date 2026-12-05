@@ -54,7 +54,10 @@ type CheckSpec struct {
 	Scope         string   `json:"scope"`
 	Reads         []string `json:"reads"`
 	OutsideInputs []string `json:"outside_inputs,omitempty"`
-	Command       []string `json:"command"`
+	// LaneGateSelects names paths whose change runs this heavy check in the
+	// candidate's gate as well as in the trunk proof.
+	LaneGateSelects []string `json:"lane_gate_selects,omitempty"`
+	Command         []string `json:"command"`
 }
 
 // ItemSpec describes one queued item intaken into the throwaway store.
@@ -657,6 +660,9 @@ func (w *World) writeCheckFile(c CheckSpec, tier string) error {
 	}
 	if len(c.OutsideInputs) > 0 {
 		doc["outside_inputs"] = c.OutsideInputs
+	}
+	if len(c.LaneGateSelects) > 0 {
+		doc["lane_gate_selects"] = c.LaneGateSelects
 	}
 	if tier == "fast" {
 		doc["budget_ms"] = 10000

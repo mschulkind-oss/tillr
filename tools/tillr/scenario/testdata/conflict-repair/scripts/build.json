@@ -1,0 +1,41 @@
+{
+  "record_version": 1,
+  "seat": "build",
+  "rules": [
+    {
+      "id": "route-one-edits-users",
+      "when": {"prompt_contains": "Route one", "worktree_file_contains": {"path": "shared/routes.go", "contains": "\"/users\","}},
+      "tool_calls": [
+        {"tool": "edit_file", "path": "shared/routes.go", "old_string": "\"/users\"", "new_string": "\"/users/v1\""},
+        {"tool": "report_progress", "criterion": "c1"},
+        {"tool": "bash", "command": "git add shared/routes.go && git commit -m 'feat(shared): version the users route'"}
+      ],
+      "pause_barrier": {"barrier": "lane-one-ready"},
+      "end": {"kind": "done", "summary": "Versioned the users route."},
+      "usage": {"input": 1000, "output": 120, "cache_read": 400, "cost_usd": 0.0025}
+    },
+    {
+      "id": "route-two-edits-users",
+      "when": {"prompt_contains": "Route two", "worktree_file_contains": {"path": "shared/routes.go", "contains": "\"/users\","}},
+      "tool_calls": [
+        {"tool": "edit_file", "path": "shared/routes.go", "old_string": "\"/users\"", "new_string": "\"/users/v2\""},
+        {"tool": "report_progress", "criterion": "c1"},
+        {"tool": "bash", "command": "git add shared/routes.go && git commit -m 'feat(shared): add the v2 users route'"}
+      ],
+      "pause_barrier": {"barrier": "lane-two-ready"},
+      "end": {"kind": "done", "summary": "Added the v2 users route."},
+      "usage": {"input": 1000, "output": 120, "cache_read": 400, "cost_usd": 0.0025}
+    },
+    {
+      "id": "loser-merges-both-on-the-new-trunk",
+      "when": {"worktree_file_contains": {"path": "shared/routes.go", "contains": "\"/users/v"}},
+      "tool_calls": [
+        {"tool": "write_file", "path": "shared/routes.go", "content": "package shared\n\nvar Routes = []string{\n\t\"/health\",\n\t\"/users/v1\",\n\t\"/users/v2\",\n\t\"/orders\",\n}\n"},
+        {"tool": "report_progress", "criterion": "c1"},
+        {"tool": "bash", "command": "git add shared/routes.go && git commit -m 'feat(shared): carry both users routes'"}
+      ],
+      "end": {"kind": "done", "summary": "Merged both users routes on the new trunk."},
+      "usage": {"input": 1000, "output": 120, "cache_read": 400, "cost_usd": 0.0025}
+    }
+  ]
+}

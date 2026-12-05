@@ -1,0 +1,89 @@
+{
+  "record_version": 1,
+  "name": "trunk-proof-revert-and-reland",
+  "description": "candidate passes the fast gate and lands, fails heavy suite-heavy in the trunk proof, is auto-reverted as revert-main-<sha12>, then the worker repairs and re-lands",
+  "seed": {
+    "files": {
+      "heavy/status.txt": "ok\n",
+      "feature/README.txt": "feature area\n"
+    },
+    "fast_checks": [
+      {
+        "id": "fast-ok",
+        "scope": "change",
+        "reads": [
+          "feature/"
+        ],
+        "command": [
+          "sh",
+          "-c",
+          "true"
+        ]
+      }
+    ],
+    "heavy_checks": [
+      {
+        "id": "suite-heavy",
+        "scope": "tree",
+        "reads": [
+          "heavy/"
+        ],
+        "command": [
+          "sh",
+          "-c",
+          "! grep -q broken heavy/status.txt"
+        ]
+      }
+    ]
+  },
+  "seat_profile": {
+    "tiers": {
+      "classify": "fast",
+      "build": "worker"
+    }
+  },
+  "items": [
+    {
+      "id": "item-feature",
+      "id_alias": "feature_item",
+      "intake": "apply",
+      "seat": "build",
+      "workflow": "single-worker@v1",
+      "title": "Ship the feature",
+      "paths": [
+        "feature/",
+        "heavy/"
+      ],
+      "criteria": [
+        {
+          "id": "c1",
+          "text": "feature/shipped.txt says shipped and heavy/status.txt stays healthy.",
+          "claim_class": "verification-only"
+        }
+      ],
+      "words": "Record the feature as shipped in feature/shipped.txt without breaking heavy/status.txt."
+    }
+  ],
+  "scripts": {
+    "classify": "scripts/classify.json",
+    "build": "scripts/build.json"
+  },
+  "expect": {
+    "items": {
+      "feature_item": {
+        "state": "landed",
+        "all_criteria_done": true
+      }
+    },
+    "trunk": {
+      "green_matches_head": true,
+      "file_contains": {
+        "feature/shipped.txt": "shipped",
+        "heavy/status.txt": "ok"
+      },
+      "no_trailers": [
+        "Tillr-Item:"
+      ]
+    }
+  }
+}

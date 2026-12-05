@@ -1,0 +1,109 @@
+{
+  "record_version": 1,
+  "name": "conflict-repair",
+  "description": "two lanes branch from the same trunk and edit the same line of shared/routes.go: the first landing wins, the lander records squash-conflict for the second, and the repair merges both edits on the new trunk and lands",
+  "seed": {
+    "files": {
+      "shared/routes.go": "package shared\n\nvar Routes = []string{\n\t\"/health\",\n\t\"/users\",\n\t\"/orders\",\n}\n"
+    },
+    "fast_checks": [
+      {
+        "id": "routes-fast",
+        "scope": "change",
+        "reads": [
+          "shared/"
+        ],
+        "command": [
+          "sh",
+          "-c",
+          "true"
+        ]
+      }
+    ],
+    "heavy_checks": [
+      {
+        "id": "suite-heavy",
+        "scope": "tree",
+        "reads": [
+          "shared/"
+        ],
+        "command": [
+          "sh",
+          "-c",
+          "true"
+        ]
+      }
+    ]
+  },
+  "seat_profile": {
+    "tiers": {
+      "classify": "fast",
+      "build": "worker"
+    }
+  },
+  "items": [
+    {
+      "id": "item-route-one",
+      "id_alias": "route_one",
+      "intake": "apply",
+      "seat": "build",
+      "workflow": "single-worker@v1",
+      "title": "Route one: version the users route",
+      "paths": [
+        "shared/"
+      ],
+      "criteria": [
+        {
+          "id": "c1",
+          "text": "shared/routes.go carries /users/v1.",
+          "claim_class": "verification-only"
+        }
+      ],
+      "words": "Route one: replace the /users route with /users/v1 in shared/routes.go."
+    },
+    {
+      "id": "item-route-two",
+      "id_alias": "route_two",
+      "intake": "apply",
+      "seat": "build",
+      "workflow": "single-worker@v1",
+      "title": "Route two: add the v2 users route",
+      "paths": [
+        "shared/"
+      ],
+      "criteria": [
+        {
+          "id": "c1",
+          "text": "shared/routes.go carries /users/v2.",
+          "claim_class": "verification-only"
+        }
+      ],
+      "words": "Route two: replace the /users route with /users/v2 in shared/routes.go."
+    }
+  ],
+  "scripts": {
+    "classify": "scripts/classify.json",
+    "build": "scripts/build.json"
+  },
+  "expect": {
+    "items": {
+      "route_one": {
+        "state": "landed",
+        "all_criteria_done": true
+      },
+      "route_two": {
+        "state": "landed",
+        "all_criteria_done": true
+      }
+    },
+    "trunk": {
+      "green_matches_head": true,
+      "file_contains": {
+        "shared/routes.go": "/users/v2"
+      },
+      "no_trailers": [
+        "Tillr-Item:"
+      ]
+    }
+  }
+}

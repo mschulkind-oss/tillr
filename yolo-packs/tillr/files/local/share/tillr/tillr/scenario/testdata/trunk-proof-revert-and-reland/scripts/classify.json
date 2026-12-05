@@ -1,0 +1,12 @@
+{
+  "record_version": 1,
+  "seat": "classify",
+  "rules": [
+    {
+      "id": "classify-repo", "when": {"turn": 1},
+      "tool_calls": [{"tool": "write_output", "name": "delivery", "content": "{\"kind\": \"repo\", \"write_paths\": [\"feature/draft.txt\", \"feature/shipped.txt\", \"heavy/status.txt\"]}\n"}],
+      "end": {"kind": "done", "summary": "Delivery is to the repository."},
+      "usage": {"input": 400, "output": 60, "cache_read": 200, "cost_usd": 0.001}
+    }
+  ]
+}

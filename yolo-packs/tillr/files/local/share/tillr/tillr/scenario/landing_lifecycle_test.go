@@ -1,0 +1,468 @@
+package scenario_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr/fakes"
+	"github.com/mschulkind-oss/tillr/scenario"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+// hangGuard bounds every wait on the product: a hung drain fails the test
+// rather than stalling the suite. No scenario here asserts elapsed time.
+const hangGuard = 5 * time.Minute
+
+// liveDrain is a running `tillr drain loop` in a throwaway world, so a test
+// can rendezvous with scripted workers through barrier files and inspect the
+// world mid-flight.
+type liveDrain struct {
+	world    *scenario.World
+	barriers fakes.Barriers
+	// ctx ends when the drain process exits, so a barrier wait cannot outlive it.
+	ctx    context.Context
+	done   chan struct{}
+	out    []byte
+	runErr error
+	sp     *scenario.ScenarioProvider
+}
+
+func startLiveDrain(t *testing.T, ctx context.Context, bundle, target string, lanes int) *liveDrain {
+	t.Helper()
+	w, err := scenario.CreateWorld(ctx, scenario.WorldOptions{
+		Dir:           filepath.Join(t.TempDir(), "world"),
+		BundlePath:    bundle,
+		TargetBackend: target,
+		SourceRoot:    sharedRoot,
+		BinDir:        sharedBinDir,
+	})
+	if err != nil {
+		t.Fatalf("CreateWorld(%s): %v", target, err)
+	}
+	sp, err := scenario.StartScenarioProvider(w)
+	if err != nil {
+		t.Fatalf("StartScenarioProvider: %v", err)
+	}
+	t.Cleanup(sp.Close)
+	if err := w.WriteEnvFile(sp.URL(), sp.QuotaURL()); err != nil {
+		t.Fatal(err)
+	}
+	env, err := w.SandboxEnv(sp.URL(), sp.QuotaURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, filepath.Join(w.BinDir, "tillr"),
+		"drain", "loop",
+		"--root", w.RepoDir,
+		"--store", w.StorePath,
+		"--lane-root", w.LaneRoot,
+		"--policy", w.PolicyPath,
+		"--rolling", "",
+		"--lanes", fmt.Sprintf("%d", lanes),
+		"--exit-when-drained",
+	)
+	cmd.Dir = w.RepoDir
+	cmd.Env = env
+	var buf lockedBuffer
+	cmd.Stdout = &buf
+	cmd.Stderr = &buf
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("starting tillr drain loop: %v", err)
+	}
+	d := &liveDrain{
+		world:    w,
+		barriers: fakes.Barriers{Dir: filepath.Join(w.FakeStateDir, "barriers")},
+		done:     make(chan struct{}),
+		sp:       sp,
+	}
+	waitCtx, cancelWait := context.WithCancel(ctx)
+	d.ctx = waitCtx
+	go func() {
+		d.runErr = cmd.Wait()
+		d.out = buf.Bytes()
+		cancelWait()
+		close(d.done)
+	}()
+	return d
+}
+
+// reached blocks until a scripted worker reaches barrier name. It fails the
+// test when the drain exits first.
+func (d *liveDrain) reached(t *testing.T, name string) {
+	t.Helper()
+	if err := d.barriers.WaitReached(d.ctx, name); err != nil {
+		<-d.done
+		t.Fatalf("barrier %q never reached: %v (drain: %v)\n%s", name, err, d.runErr, d.out)
+	}
+}
+
+func (d *liveDrain) release(t *testing.T, name string) {
+	t.Helper()
+	if err := d.barriers.Release(name); err != nil {
+		t.Fatalf("release %q: %v", name, err)
+	}
+}
+
+// finish waits for the drain to exit, requires success, and returns the
+// scenario's declarative CheckWorld result.
+func (d *liveDrain) finish(t *testing.T, ctx context.Context) *scenario.CheckResult {
+	t.Helper()
+	select {
+	case <-d.done:
+	case <-ctx.Done():
+		t.Fatalf("drain did not finish: %v", ctx.Err())
+	}
+	res, checkErr := scenario.CheckWorld(ctx, d.world.Dir)
+	if d.runErr != nil {
+		t.Fatalf("tillr drain loop failed (world %s): %v\n%s", d.world.Dir, d.runErr, d.out)
+	}
+	if checkErr != nil {
+		t.Fatalf("scenario check failed (world %s): %v\n%s", d.world.Dir, checkErr, d.out)
+	}
+	if res == nil || res.CapturesChecked == 0 {
+		t.Fatalf("expected DialectContract captures checked, got %+v", res)
+	}
+	return res
+}
+
+// storeInt runs a COUNT-style query against the world's store.
+func (d *liveDrain) storeInt(t *testing.T, ctx context.Context, query string, args ...any) int {
+	t.Helper()
+	s, err := store.Open(ctx, d.world.StorePath, false)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer s.Close()
+	var n int
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(query, args...).Scan(&n)
+	}); err != nil {
+		t.Fatalf("query %q: %v", query, err)
+	}
+	return n
+}
+
+func (d *liveDrain) git(t *testing.T, args ...string) string {
+	t.Helper()
+	return gitInWorld(t, d.world, d.world.RepoDir, args...)
+}
+
+// mainSubjects lists first-parent subjects on main, oldest first, after the seed commit.
+func (d *liveDrain) mainSubjects(t *testing.T) []string {
+	t.Helper()
+	out := d.git(t, "log", "--first-parent", "--reverse", "--format=%s", "main")
+	lines := strings.Split(out, "\n")
+	if len(lines) > 0 {
+		lines = lines[1:] // the seed commit
+	}
+	return lines
+}
+
+// greenTips lists the commits the trunk proof ended green on, in order.
+func (d *liveDrain) greenTips(t *testing.T, ctx context.Context) []string {
+	t.Helper()
+	s, err := store.Open(ctx, d.world.StorePath, false)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer s.Close()
+	var tips []string
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		rows, err := r.Query(`SELECT json_extract(payload, '$.tip_sha') FROM events
+			WHERE kind = 'drain.heavy-progress' AND json_extract(payload, '$.phase') = 'ended'
+			AND json_extract(payload, '$.outcome') = 'green' ORDER BY seq ASC`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var tip string
+			if err := rows.Scan(&tip); err != nil {
+				return err
+			}
+			tips = append(tips, tip)
+		}
+		return rows.Err()
+	}); err != nil {
+		t.Fatalf("querying green tips: %v", err)
+	}
+	return tips
+}
+
+// waitStore blocks until query (a COUNT) returns at least one row's worth of
+// evidence (n > 0) in the world's store, or the drain exits. It rendezvous on
+// recorded state, not on elapsed time.
+func (d *liveDrain) waitStore(t *testing.T, what, query string, args ...any) {
+	t.Helper()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		ctx, cancel := context.WithTimeout(d.ctx, hangGuard)
+		s, err := store.Open(ctx, d.world.StorePath, false)
+		if err == nil {
+			var n int
+			err = s.ReadTx(ctx, func(r *store.Reader) error { return r.QueryRow(query, args...).Scan(&n) })
+			s.Close()
+			if err == nil && n > 0 {
+				cancel()
+				return
+			}
+		}
+		cancel()
+		select {
+		case <-d.ctx.Done():
+			<-d.done
+			t.Fatalf("never saw %s (drain: %v)\n%s", what, d.runErr, d.out)
+		case <-tick.C:
+		}
+	}
+}
+
+func TestScenarioTrunkProofRevert(t *testing.T) {
+	t.Parallel()
+	bundleDir := filepath.Join(sharedRoot, "tools", "tillr", "scenario", "testdata", "trunk-proof-revert-and-reland")
+	for _, target := range activeWorkflowBackends {
+		target := target
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+			acquireWorld(t)
+			ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+			defer cancel()
+
+			d := startLiveDrain(t, ctx, bundleDir, target, 1)
+
+			// The repair worker starts only after the broken landing was reverted.
+			d.reached(t, "repair-started")
+			subjects := d.mainSubjects(t)
+			if len(subjects) != 2 || !strings.HasPrefix(subjects[1], "revert: ") {
+				t.Fatalf("main at the repair barrier = %q, want the original landing then its revert", subjects)
+			}
+			brokenSHA := d.git(t, "rev-parse", "main~1")
+			if got := d.git(t, "show", "-s", "--format=%s", brokenSHA); got != subjects[0] {
+				t.Fatalf("main~1 subject = %q, want %q", got, subjects[0])
+			}
+			if green := d.git(t, "rev-parse", "refs/tillr/green"); green == brokenSHA {
+				t.Fatalf("refs/tillr/green = %s, the broken landing", green)
+			}
+			if n := d.storeInt(t, ctx, `SELECT COUNT(*) FROM events WHERE kind = 'land.landing'
+				AND object_id = 'revert-main-' || substr(?, 1, 12) AND json_extract(payload, '$.result') = 'landed'`, brokenSHA); n != 1 {
+				t.Fatalf("landed revert-main-<sha12> landings for %s = %d, want 1", brokenSHA, n)
+			}
+			if st := queryItemState(t, ctx, d.world.StorePath, "item-feature"); st != "in-queue" {
+				t.Fatalf("item-feature at the repair barrier = %q, want in-queue", st)
+			}
+			d.release(t, "repair-started")
+
+			d.finish(t, ctx)
+
+			subjects = d.mainSubjects(t)
+			if len(subjects) != 3 || !strings.HasPrefix(subjects[1], "revert: ") || strings.HasPrefix(subjects[2], "revert: ") {
+				t.Fatalf("final main = %q, want original landing, revert, repaired landing", subjects)
+			}
+			head := d.git(t, "rev-parse", "main")
+			if green := d.git(t, "rev-parse", "refs/tillr/green"); green != head {
+				t.Fatalf("refs/tillr/green = %s, want main %s", green, head)
+			}
+			for _, tip := range d.greenTips(t, ctx) {
+				if tip == brokenSHA {
+					t.Fatalf("trunk proof ended green on the broken landing %s", brokenSHA)
+				}
+			}
+			if n := d.storeInt(t, ctx, `SELECT COUNT(*) FROM events WHERE kind = 'drain.revert'`); n != 1 {
+				t.Fatalf("drain.revert events = %d, want 1", n)
+			}
+			if st := queryItemState(t, ctx, d.world.StorePath, "item-feature"); st != "landed" {
+				t.Fatalf("item-feature = %q, want landed", st)
+			}
+		})
+	}
+}
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) Bytes() []byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]byte(nil), b.buf.Bytes()...)
+}
+
+func TestScenarioTrunkFixer(t *testing.T) {
+	t.Parallel()
+	bundleDir := filepath.Join(sharedRoot, "tools", "tillr", "scenario", "testdata", "trunk-fixer-and-inherited-pass")
+	for _, target := range activeWorkflowBackends {
+		target := target
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+			acquireWorld(t)
+			ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+			defer cancel()
+
+			d := startLiveDrain(t, ctx, bundleDir, target, 2)
+
+			// Both ordinary items reach their workers' barrier first. Releasing
+			// them gates a candidate that reads the red check and one that does not.
+			d.reached(t, "greet-hold")
+			d.reached(t, "broken-hold")
+			d.release(t, "greet-hold")
+			d.release(t, "broken-hold")
+			// The loop files the fixer once the intersecting candidate is acquitted.
+			d.reached(t, "fixer-hold")
+			d.waitStore(t, "item-greet landed", `SELECT COUNT(*) FROM items WHERE item_id = 'item-greet' AND state = 'landed'`)
+			d.waitStore(t, "item-broken waiting on the fixer", `SELECT COUNT(*) FROM items WHERE item_id = 'item-broken' AND state = 'blocked'`)
+
+			if subjects := d.mainSubjects(t); len(subjects) != 1 || subjects[0] != "feat(greet): update the greeting" {
+				t.Fatalf("main while the fixer is held = %q, want only the unrelated item's landing", subjects)
+			}
+			if n := d.storeInt(t, ctx, `SELECT COUNT(*) FROM items WHERE item_id GLOB 'fixer-main-[0-9a-f]*' AND length(item_id) = length('fixer-main-') + 12`); n != 1 {
+				t.Fatalf("fixer-main-<sha12> items = %d, want exactly 1 (deduplicated)", n)
+			}
+			if n := d.storeInt(t, ctx, `SELECT COUNT(*) FROM events WHERE kind = 'drain.refusal' AND object_id = 'run-item-broken-a1-n2'
+				AND json_extract(payload, '$.step') = 'trunk-already-red' AND json_extract(payload, '$.failing_checks[0]') = 'lint-tree'
+				AND json_extract(payload, '$.fixer_item') GLOB 'fixer-main-*'`); n != 1 {
+				t.Fatalf("trunk-already-red refusals for the intersecting item = %d, want 1", n)
+			}
+			verdict, err := os.ReadFile(filepath.Join(d.world.RepoDir, ".tillr", "loop", "run-item-greet-a1-n2", "gate.verdict.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(verdict), `"pass-inherited"`) {
+				t.Fatalf("item-greet gate.verdict.json is not pass-inherited:\n%s", verdict)
+			}
+			if n := d.storeInt(t, ctx, `SELECT COUNT(*) FROM events WHERE kind = 'drain.refusal' AND object_id = 'run-item-greet-a1-n2'`); n != 0 {
+				t.Fatalf("unrelated item was refused %d time(s), want 0", n)
+			}
+			waiting, err := runInWorld(t, d.world, d.world.RepoDir, "tillr", "view", "waiting", "--store", d.world.StorePath)
+			if err != nil {
+				t.Fatalf("tillr view waiting: %v\n%s", err, waiting)
+			}
+			if !strings.Contains(waiting, "item-broken") || !strings.Contains(waiting, "trunk-broken") || !strings.Contains(waiting, "not waiting on owner") {
+				t.Fatalf("tillr view waiting does not show item-broken waiting uncharged on the trunk repair:\n%s", waiting)
+			}
+			d.release(t, "fixer-hold")
+
+			d.finish(t, ctx)
+
+			subjects := d.mainSubjects(t)
+			want := []string{"feat(greet): update the greeting", "fix(broken): clear the lint finding", "docs(broken): annotate the package"}
+			if strings.Join(subjects, "\n") != strings.Join(want, "\n") {
+				t.Fatalf("final main = %q, want %q (the fixer lands before the item it held)", subjects, want)
+			}
+			if green, head := d.git(t, "rev-parse", "refs/tillr/green"), d.git(t, "rev-parse", "main"); green != head {
+				t.Fatalf("refs/tillr/green = %s, want main %s", green, head)
+			}
+			for _, id := range []string{"item-greet", "item-broken"} {
+				if st := queryItemState(t, ctx, d.world.StorePath, id); st != "landed" {
+					t.Fatalf("%s = %q, want landed", id, st)
+				}
+			}
+			if n := d.storeInt(t, ctx, `SELECT COUNT(*) FROM items WHERE item_id GLOB 'fixer-main-*' AND state = 'landed'`); n != 1 {
+				t.Fatalf("landed fixer-main-<sha12> items = %d, want 1", n)
+			}
+			// The fixer's Phase 1 named-check gate judges only lint-tree (not suite-heavy)
+			// and records logs/fixer-named.log + gate.verdict.json.
+			namedLogs, _ := filepath.Glob(filepath.Join(d.world.RepoDir, ".tillr", "loop", "run-fixer-main-*", "logs", "fixer-named.log"))
+			if len(namedLogs) != 1 {
+				t.Fatalf("fixer-named.log files = %v, want exactly one", namedLogs)
+			}
+			verdictFiles, _ := filepath.Glob(filepath.Join(d.world.RepoDir, ".tillr", "loop", "run-fixer-main-*", "gate.verdict.json"))
+			if len(verdictFiles) != 1 {
+				t.Fatalf("fixer gate.verdict.json files = %v, want exactly one", verdictFiles)
+			}
+			verdictRaw, err := os.ReadFile(verdictFiles[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			var gv struct {
+				Payload struct {
+					Result string `json:"result"`
+					Checks []struct {
+						CheckID string `json:"check_id"`
+						Result  string `json:"result"`
+					} `json:"checks"`
+				} `json:"payload"`
+			}
+			if err := json.Unmarshal(verdictRaw, &gv); err != nil {
+				t.Fatalf("parse fixer gate.verdict.json: %v\n%s", err, verdictRaw)
+			}
+			if gv.Payload.Result != "pass" {
+				t.Fatalf("fixer gate.verdict.json result = %q, want pass\n%s", gv.Payload.Result, verdictRaw)
+			}
+			var sawLint, sawSuite bool
+			for _, c := range gv.Payload.Checks {
+				if c.CheckID == "lint-tree" && c.Result == "pass" {
+					sawLint = true
+				}
+				if c.CheckID == "suite-heavy" {
+					sawSuite = true
+				}
+			}
+			if !sawLint || sawSuite {
+				t.Fatalf("fixer gate.verdict.json checks = %+v, want only lint-tree pass (no suite-heavy)", gv.Payload.Checks)
+			}
+		})
+	}
+}
+
+func TestScenarioConflictRepair(t *testing.T) {
+	t.Parallel()
+	bundleDir := filepath.Join(sharedRoot, "tools", "tillr", "scenario", "testdata", "conflict-repair")
+	for _, target := range activeWorkflowBackends {
+		target := target
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+			acquireWorld(t)
+			ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+			defer cancel()
+
+			d := startLiveDrain(t, ctx, bundleDir, target, 2)
+
+			// Both lanes branch from the same trunk and are released together, so
+			// both gate on it: the second landing reaches the lander on a moved trunk.
+			d.reached(t, "lane-one-ready")
+			d.reached(t, "lane-two-ready")
+			d.release(t, "lane-one-ready")
+			d.release(t, "lane-two-ready")
+
+			d.finish(t, ctx)
+
+			const q = `SELECT COUNT(*) FROM landings WHERE result = 'squash-conflict'`
+			if n := d.storeInt(t, ctx, q); n != 1 {
+				t.Fatalf("squash-conflict landings = %d, want 1", n)
+			}
+			if n := d.storeInt(t, ctx, `SELECT COUNT(DISTINCT item_id) FROM landings WHERE result = 'landed' AND item_id IN ('item-route-one', 'item-route-two')`); n != 2 {
+				t.Fatalf("items with a landed landing = %d, want both", n)
+			}
+			if n := d.storeInt(t, ctx, `SELECT COUNT(*) FROM landings l WHERE l.result = 'landed' AND EXISTS (
+				SELECT 1 FROM landings c WHERE c.item_id = l.item_id AND c.result = 'squash-conflict')`); n != 1 {
+				t.Fatalf("landed repairs of a conflicted item = %d, want 1", n)
+			}
+			routes := d.git(t, "show", "main:shared/routes.go")
+			for _, want := range []string{`"/users/v1"`, `"/users/v2"`} {
+				if !strings.Contains(routes, want) {
+					t.Fatalf("shared/routes.go on main lacks %s:\n%s", want, routes)
+				}
+			}
+			if subjects := d.mainSubjects(t); len(subjects) != 2 {
+				t.Fatalf("main subjects = %q, want one landing per item", subjects)
+			}
+		})
+	}
+}

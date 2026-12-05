@@ -1,0 +1,145 @@
+{
+  "record_version": 1,
+  "seat": "build",
+  "rules": [
+    {
+      "id": "repair-after-reverted-landing-call-suspends",
+      "when": {
+        "last_tool_result_contains": "suite-heavy"
+      },
+      "tool_calls": [
+        {
+          "tool": "write_file",
+          "path": "feature/shipped.txt",
+          "content": "shipped\n"
+        },
+        {
+          "tool": "bash",
+          "command": "if grep -q broken heavy/status.txt; then echo ok > heavy/status.txt; fi"
+        },
+        {
+          "tool": "report_progress",
+          "criterion": "c1"
+        },
+        {
+          "tool": "bash",
+          "command": "rm -f feature/.mode && git add feature/shipped.txt heavy/status.txt && git commit -m 'feat(feature): ship the feature without breaking heavy'"
+        }
+      ],
+      "pause_barrier": {
+        "barrier": "repair-started"
+      },
+      "end": {
+        "kind": "done",
+        "summary": "Shipped the feature and left heavy/status.txt healthy."
+      },
+      "usage": {
+        "input": 1000,
+        "output": 120,
+        "cache_read": 400,
+        "cost_usd": 0.0025
+      }
+    },
+    {
+      "id": "probe-base",
+      "when": {
+        "turn": 1
+      },
+      "tool_calls": [
+        {
+          "tool": "bash",
+          "command": "if git log --format=%s | grep -q '^revert' || grep -q broken heavy/status.txt; then echo repair > feature/.mode; else echo first > feature/.mode; fi"
+        }
+      ],
+      "usage": {
+        "input": 1000,
+        "output": 120,
+        "cache_read": 400,
+        "cost_usd": 0.0025
+      }
+    },
+    {
+      "id": "first-attempt-breaks-heavy",
+      "when": {
+        "turn": 2,
+        "worktree_file_contains": {
+          "path": "feature/.mode",
+          "contains": "first"
+        }
+      },
+      "tool_calls": [
+        {
+          "tool": "write_file",
+          "path": "feature/draft.txt",
+          "content": "draft\n"
+        },
+        {
+          "tool": "edit_file",
+          "path": "heavy/status.txt",
+          "old_string": "ok",
+          "new_string": "broken"
+        },
+        {
+          "tool": "report_progress",
+          "criterion": "c1"
+        },
+        {
+          "tool": "bash",
+          "command": "rm feature/.mode && git add feature/draft.txt heavy/status.txt && git commit -m 'feat(feature): draft the feature'"
+        }
+      ],
+      "end": {
+        "kind": "done",
+        "summary": "Drafted the feature."
+      },
+      "usage": {
+        "input": 1000,
+        "output": 120,
+        "cache_read": 400,
+        "cost_usd": 0.0025
+      }
+    },
+    {
+      "id": "repair-after-reverted-landing",
+      "when": {
+        "turn": 2,
+        "worktree_file_contains": {
+          "path": "feature/.mode",
+          "contains": "repair"
+        }
+      },
+      "tool_calls": [
+        {
+          "tool": "write_file",
+          "path": "feature/shipped.txt",
+          "content": "shipped\n"
+        },
+        {
+          "tool": "bash",
+          "command": "if grep -q broken heavy/status.txt; then echo ok > heavy/status.txt; fi"
+        },
+        {
+          "tool": "report_progress",
+          "criterion": "c1"
+        },
+        {
+          "tool": "bash",
+          "command": "rm -f feature/.mode && git add feature/shipped.txt heavy/status.txt && git commit -m 'feat(feature): ship the feature without breaking heavy'"
+        }
+      ],
+      "pause_barrier": {
+        "barrier": "repair-started"
+      },
+      "end": {
+        "kind": "done",
+        "summary": "Shipped the feature and left heavy/status.txt healthy."
+      },
+      "usage": {
+        "input": 1000,
+        "output": 120,
+        "cache_read": 400,
+        "cost_usd": 0.0025
+      }
+    }
+  ]
+}

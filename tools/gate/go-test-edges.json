@@ -2028,97 +2028,133 @@
         "TestHermeticIsolation",
         "TestPlannedBuildHappy",
         "TestReadFacesOnThrowawayWorld",
+        "TestScenarioConflictRepair",
         "TestScenarioGateRefusal",
         "TestScenarioItemSplit",
-        "TestScenarioPieces"
+        "TestScenarioPieces",
+        "TestScenarioTrunkFixer",
+        "TestScenarioTrunkProofRevert"
       ],
       "github.com/mschulkind-oss/tillr-cli": [
         "TestHermeticIsolation",
         "TestPlannedBuildHappy",
         "TestReadFacesOnThrowawayWorld",
+        "TestScenarioConflictRepair",
         "TestScenarioGateRefusal",
         "TestScenarioItemSplit",
-        "TestScenarioPieces"
+        "TestScenarioPieces",
+        "TestScenarioTrunkFixer",
+        "TestScenarioTrunkProofRevert"
       ],
       "github.com/mschulkind-oss/tillr-drain": [
         "TestHermeticIsolation",
         "TestPlannedBuildHappy",
         "TestReadFacesOnThrowawayWorld",
+        "TestScenarioConflictRepair",
         "TestScenarioGateRefusal",
         "TestScenarioItemSplit",
-        "TestScenarioPieces"
+        "TestScenarioPieces",
+        "TestScenarioTrunkFixer",
+        "TestScenarioTrunkProofRevert"
       ],
       "github.com/mschulkind-oss/tillr-gate": [
         "TestHermeticIsolation",
         "TestPlannedBuildHappy",
         "TestReadFacesOnThrowawayWorld",
+        "TestScenarioConflictRepair",
         "TestScenarioGateRefusal",
         "TestScenarioItemSplit",
-        "TestScenarioPieces"
+        "TestScenarioPieces",
+        "TestScenarioTrunkFixer",
+        "TestScenarioTrunkProofRevert"
       ],
       "github.com/mschulkind-oss/tillr-item": [
         "TestHermeticIsolation",
         "TestPlannedBuildHappy",
         "TestReadFacesOnThrowawayWorld",
+        "TestScenarioConflictRepair",
         "TestScenarioGateRefusal",
         "TestScenarioItemSplit",
-        "TestScenarioPieces"
+        "TestScenarioPieces",
+        "TestScenarioTrunkFixer",
+        "TestScenarioTrunkProofRevert"
       ],
       "github.com/mschulkind-oss/tillr-land": [
         "TestHermeticIsolation",
         "TestPlannedBuildHappy",
         "TestReadFacesOnThrowawayWorld",
+        "TestScenarioConflictRepair",
         "TestScenarioGateRefusal",
         "TestScenarioItemSplit",
-        "TestScenarioPieces"
+        "TestScenarioPieces",
+        "TestScenarioTrunkFixer",
+        "TestScenarioTrunkProofRevert"
       ],
       "github.com/mschulkind-oss/tillr-loop": [
         "TestHermeticIsolation",
         "TestPlannedBuildHappy",
         "TestReadFacesOnThrowawayWorld",
+        "TestScenarioConflictRepair",
         "TestScenarioGateRefusal",
         "TestScenarioItemSplit",
-        "TestScenarioPieces"
+        "TestScenarioPieces",
+        "TestScenarioTrunkFixer",
+        "TestScenarioTrunkProofRevert"
       ],
       "github.com/mschulkind-oss/tillr-run": [
         "TestHermeticIsolation",
         "TestPlannedBuildHappy",
         "TestReadFacesOnThrowawayWorld",
+        "TestScenarioConflictRepair",
         "TestScenarioGateRefusal",
         "TestScenarioItemSplit",
-        "TestScenarioPieces"
+        "TestScenarioPieces",
+        "TestScenarioTrunkFixer",
+        "TestScenarioTrunkProofRevert"
       ],
       "github.com/mschulkind-oss/tillr-store": [
         "TestHermeticIsolation",
         "TestPlannedBuildHappy",
         "TestReadFacesOnThrowawayWorld",
+        "TestScenarioConflictRepair",
         "TestScenarioGateRefusal",
         "TestScenarioItemSplit",
-        "TestScenarioPieces"
+        "TestScenarioPieces",
+        "TestScenarioTrunkFixer",
+        "TestScenarioTrunkProofRevert"
       ],
       "github.com/mschulkind-oss/tillr-trace": [
         "TestHermeticIsolation",
         "TestPlannedBuildHappy",
         "TestReadFacesOnThrowawayWorld",
+        "TestScenarioConflictRepair",
         "TestScenarioGateRefusal",
         "TestScenarioItemSplit",
-        "TestScenarioPieces"
+        "TestScenarioPieces",
+        "TestScenarioTrunkFixer",
+        "TestScenarioTrunkProofRevert"
       ],
       "github.com/mschulkind-oss/tillr-view": [
         "TestHermeticIsolation",
         "TestPlannedBuildHappy",
         "TestReadFacesOnThrowawayWorld",
+        "TestScenarioConflictRepair",
         "TestScenarioGateRefusal",
         "TestScenarioItemSplit",
-        "TestScenarioPieces"
+        "TestScenarioPieces",
+        "TestScenarioTrunkFixer",
+        "TestScenarioTrunkProofRevert"
       ],
       "github.com/mschulkind-oss/tillr-watch": [
         "TestHermeticIsolation",
         "TestPlannedBuildHappy",
         "TestReadFacesOnThrowawayWorld",
+        "TestScenarioConflictRepair",
         "TestScenarioGateRefusal",
         "TestScenarioItemSplit",
-        "TestScenarioPieces"
+        "TestScenarioPieces",
+        "TestScenarioTrunkFixer",
+        "TestScenarioTrunkProofRevert"
       ]
     },
     "reads": [
@@ -2134,49 +2170,67 @@
         "TestHermeticIsolation",
         "TestPlannedBuildHappy",
         "TestReadFacesOnThrowawayWorld",
+        "TestScenarioConflictRepair",
         "TestScenarioGateRefusal",
         "TestScenarioItemSplit",
-        "TestScenarioPieces"
+        "TestScenarioPieces",
+        "TestScenarioTrunkFixer",
+        "TestScenarioTrunkProofRevert"
       ],
       "config/tillr/deny-list.json": [
         "TestHermeticIsolation",
         "TestPlannedBuildHappy",
         "TestReadFacesOnThrowawayWorld",
+        "TestScenarioConflictRepair",
         "TestScenarioGateRefusal",
         "TestScenarioItemSplit",
-        "TestScenarioPieces"
+        "TestScenarioPieces",
+        "TestScenarioTrunkFixer",
+        "TestScenarioTrunkProofRevert"
       ],
       "config/tillr/workflows/": [
         "TestHermeticIsolation",
         "TestPlannedBuildHappy",
         "TestReadFacesOnThrowawayWorld",
+        "TestScenarioConflictRepair",
         "TestScenarioGateRefusal",
         "TestScenarioItemSplit",
-        "TestScenarioPieces"
+        "TestScenarioPieces",
+        "TestScenarioTrunkFixer",
+        "TestScenarioTrunkProofRevert"
       ],
       "tools/tillr-run/backends/": [
         "TestHermeticIsolation",
         "TestPlannedBuildHappy",
         "TestReadFacesOnThrowawayWorld",
+        "TestScenarioConflictRepair",
         "TestScenarioGateRefusal",
         "TestScenarioItemSplit",
-        "TestScenarioPieces"
+        "TestScenarioPieces",
+        "TestScenarioTrunkFixer",
+        "TestScenarioTrunkProofRevert"
       ],
       "tools/tillr/definition/": [
         "TestHermeticIsolation",
         "TestPlannedBuildHappy",
         "TestReadFacesOnThrowawayWorld",
+        "TestScenarioConflictRepair",
         "TestScenarioGateRefusal",
         "TestScenarioItemSplit",
-        "TestScenarioPieces"
+        "TestScenarioPieces",
+        "TestScenarioTrunkFixer",
+        "TestScenarioTrunkProofRevert"
       ],
       "tools/tillr/eventcontract/": [
         "TestHermeticIsolation",
         "TestPlannedBuildHappy",
         "TestReadFacesOnThrowawayWorld",
+        "TestScenarioConflictRepair",
         "TestScenarioGateRefusal",
         "TestScenarioItemSplit",
-        "TestScenarioPieces"
+        "TestScenarioPieces",
+        "TestScenarioTrunkFixer",
+        "TestScenarioTrunkProofRevert"
       ]
     }
   },

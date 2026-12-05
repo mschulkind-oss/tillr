@@ -1,0 +1,115 @@
+{
+  "record_version": 1,
+  "name": "trunk-fixer-and-inherited-pass",
+  "description": "seeded main is red on lint-tree: the loop files fixer-main-<sha12>, an unrelated item is acquitted as pass-inherited and lands, an intersecting item waits as trunk-already-red, and the fixer lands through fixer-gate --only lint-tree and releases it",
+  "seed": {
+    "files": {
+      "greet/greet.txt": "hello\n",
+      "pkg/broken/lint.txt": "BAD\n",
+      "pkg/broken/README.txt": "broken package\n"
+    },
+    "heavy_checks": [
+      {
+        "id": "lint-tree",
+        "scope": "tree",
+        "reads": [
+          "pkg/broken/"
+        ],
+        "command": [
+          "sh",
+          "-c",
+          "! grep -q BAD pkg/broken/lint.txt"
+        ],
+        "lane_gate_selects": [
+          "greet/",
+          "pkg/broken/"
+        ]
+      },
+      {
+        "id": "suite-heavy",
+        "scope": "tree",
+        "reads": [
+          "."
+        ],
+        "command": [
+          "sh",
+          "-c",
+          "true"
+        ]
+      }
+    ]
+  },
+  "seat_profile": {
+    "tiers": {
+      "classify": "fast",
+      "build": "worker"
+    }
+  },
+  "items": [
+    {
+      "id": "item-greet",
+      "id_alias": "greet_item",
+      "intake": "apply",
+      "seat": "build",
+      "workflow": "single-worker@v1",
+      "title": "Update the greeting",
+      "paths": [
+        "greet/"
+      ],
+      "criteria": [
+        {
+          "id": "c1",
+          "text": "greet/greet.txt says salutations.",
+          "claim_class": "verification-only"
+        }
+      ],
+      "words": "Change greet/greet.txt to salutations."
+    },
+    {
+      "id": "item-broken",
+      "id_alias": "broken_item",
+      "intake": "apply",
+      "seat": "build",
+      "workflow": "single-worker@v1",
+      "title": "Annotate the broken package",
+      "paths": [
+        "pkg/broken/"
+      ],
+      "criteria": [
+        {
+          "id": "c1",
+          "text": "pkg/broken/notes.txt exists.",
+          "claim_class": "verification-only"
+        }
+      ],
+      "words": "Add pkg/broken/notes.txt."
+    }
+  ],
+  "scripts": {
+    "classify": "scripts/classify.json",
+    "build": "scripts/build.json"
+  },
+  "expect": {
+    "items": {
+      "greet_item": {
+        "state": "landed",
+        "all_criteria_done": true
+      },
+      "broken_item": {
+        "state": "landed",
+        "all_criteria_done": true
+      }
+    },
+    "trunk": {
+      "green_matches_head": true,
+      "file_contains": {
+        "greet/greet.txt": "salutations",
+        "pkg/broken/lint.txt": "clean",
+        "pkg/broken/notes.txt": "annotated"
+      },
+      "no_trailers": [
+        "Tillr-Item:"
+      ]
+    }
+  }
+}

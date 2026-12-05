@@ -1,0 +1,110 @@
+{
+  "record_version": 1,
+  "seat": "build",
+  "rules": [
+    {
+      "id": "fixer-repairs-lint",
+      "when": {
+        "prompt_contains": "- **Item:** fixer-main-"
+      },
+      "tool_calls": [
+        {
+          "tool": "edit_file",
+          "path": "pkg/broken/lint.txt",
+          "old_string": "BAD",
+          "new_string": "clean"
+        },
+        {
+          "tool": "report_progress",
+          "criterion": "c1"
+        },
+        {
+          "tool": "bash",
+          "command": "git add pkg/broken/lint.txt && git commit -m 'fix(broken): clear the lint finding'"
+        }
+      ],
+      "end": {
+        "kind": "done",
+        "summary": "Cleared the lint finding in pkg/broken."
+      },
+      "usage": {
+        "input": 1000,
+        "output": 120,
+        "cache_read": 400,
+        "cost_usd": 0.0025
+      },
+      "pause_barrier": {
+        "barrier": "fixer-hold"
+      }
+    },
+    {
+      "id": "greet-unrelated",
+      "when": {
+        "prompt_contains": "Update the greeting"
+      },
+      "tool_calls": [
+        {
+          "tool": "edit_file",
+          "path": "greet/greet.txt",
+          "old_string": "hello",
+          "new_string": "salutations"
+        },
+        {
+          "tool": "report_progress",
+          "criterion": "c1"
+        },
+        {
+          "tool": "bash",
+          "command": "git add greet/greet.txt && git commit -m 'feat(greet): update the greeting'"
+        }
+      ],
+      "end": {
+        "kind": "done",
+        "summary": "Updated the greeting."
+      },
+      "usage": {
+        "input": 1000,
+        "output": 120,
+        "cache_read": 400,
+        "cost_usd": 0.0025
+      },
+      "pause_barrier": {
+        "barrier": "greet-hold"
+      }
+    },
+    {
+      "id": "broken-intersecting",
+      "when": {
+        "prompt_contains": "Annotate the broken package"
+      },
+      "tool_calls": [
+        {
+          "tool": "write_file",
+          "path": "pkg/broken/notes.txt",
+          "content": "annotated\n"
+        },
+        {
+          "tool": "report_progress",
+          "criterion": "c1"
+        },
+        {
+          "tool": "bash",
+          "command": "git add pkg/broken/notes.txt && git commit -m 'docs(broken): annotate the package'"
+        }
+      ],
+      "end": {
+        "kind": "done",
+        "summary": "Annotated the broken package."
+      },
+      "usage": {
+        "input": 1000,
+        "output": 120,
+        "cache_read": 400,
+        "cost_usd": 0.0025
+      },
+      "pause_barrier": {
+        "barrier": "broken-hold"
+      }
+    }
+  ]
+}
