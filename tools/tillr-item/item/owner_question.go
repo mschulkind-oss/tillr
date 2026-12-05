@@ -3,6 +3,7 @@ package item
 import (
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -70,6 +71,11 @@ func OwnerQuestionID(body, itemID, runID string) string {
 	return ""
 }
 
+// ErrOwnerQuestionNoBlock is returned when the document holds no item directive block
+// for the item. A companion-plan task is declared without one, and a plan may carry no
+// question, so the question has no home there.
+var ErrOwnerQuestionNoBlock = errors.New("no document block exists")
+
 // OwnerQuestion places the report's decision after the item's criteria and before
 // the next block or heading. It writes no file or store. The origin marker makes a
 // repeated migration or settlement return the existing question without rewriting it.
@@ -88,7 +94,7 @@ func OwnerQuestion(body, itemID, runID, report string, at time.Time) (string, st
 		}
 	}
 	if start < 0 {
-		return body, "", fmt.Errorf("no document block exists for %s", itemID)
+		return body, "", fmt.Errorf("%w for %s", ErrOwnerQuestionNoBlock, itemID)
 	}
 	indent := len(lines[start-1]) - len(strings.TrimLeft(lines[start-1], " \t"))
 	fence := fenceState{}

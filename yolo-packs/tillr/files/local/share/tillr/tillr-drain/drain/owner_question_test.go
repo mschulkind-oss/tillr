@@ -557,3 +557,28 @@ func TestOwnerAnswerLedgerEvidence(t *testing.T) {
 		})
 	}
 }
+
+// A companion-plan task has no directive block and its plan may hold no question, so an
+// owner report leaves the question on the board rather than failing settlement.
+func TestPrepareOwnerQuestionForACompanionPlanTaskWritesNothingAndDoesNotFail(t *testing.T) {
+	_, l, d, _ := designAnswerFixture(t)
+	target := l.laneTarget(d.LaneID)
+	plan := "docs/design/foo-plan.md"
+	if err := os.MkdirAll(filepath.Join(target, "docs/design"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(target, plan), "## Tasks\n\n### Task t1: Build it\n\n- **Seat:** build\n- **c1:** Do it.\n")
+	runGit(t, target, "add", plan)
+	runGit(t, target, "commit", "-qm", "plan")
+	c := *d.BlockConflict
+	c.ItemID, c.BodyRef = "item-foo-t1", plan+"#item-foo-t1"
+	d.BlockConflict = &c
+	head := runGit(t, target, "rev-parse", "HEAD")
+	wrote, err := l.prepareOwnerQuestion(context.Background(), &d, ownerChoiceReport)
+	if err != nil || wrote {
+		t.Fatalf("prepare: wrote=%v err=%v", wrote, err)
+	}
+	if runGit(t, target, "rev-parse", "HEAD") != head {
+		t.Fatal("a commit was written")
+	}
+}

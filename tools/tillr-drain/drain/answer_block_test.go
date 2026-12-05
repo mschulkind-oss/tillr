@@ -434,12 +434,16 @@ func TestReleaseAnswerDefinitionSettleFaultsClearsOnlyThatHold(t *testing.T) {
 	}
 	seedRefusalItem(t, s, "item-gone")
 	seedRefusalItem(t, s, "item-other")
+	seedRefusalItem(t, s, "item-plan")
 	s.Close()
 	ctx := context.Background()
 	if err := l.holdItemFault(ctx, Candidate{ItemID: "item-gone"}, ReasonSettleFailed, "judge: landed conflict answer c-1 does not declare item item-gone in doc.md"); err != nil {
 		t.Fatal(err)
 	}
 	if err := l.holdItemFault(ctx, Candidate{ItemID: "item-other"}, ReasonSettleFailed, "judge: some other settle failure"); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.holdItemFault(ctx, Candidate{ItemID: "item-plan"}, ReasonSettleFailed, "settle: no document block exists for item-plan"); err != nil {
 		t.Fatal(err)
 	}
 	if err := l.releaseAnswerDefinitionSettleFaults(ctx); err != nil {
@@ -450,6 +454,9 @@ func TestReleaseAnswerDefinitionSettleFaultsClearsOnlyThatHold(t *testing.T) {
 	}
 	if _, held := faultOf(t, f, "item-other"); !held {
 		t.Fatal("an unrelated settle-failed hold was cleared")
+	}
+	if fault, held := faultOf(t, f, "item-plan"); held {
+		t.Fatalf("the no-document-block settle hold stands: %+v", fault)
 	}
 }
 

@@ -156,6 +156,13 @@ func (l *Loop) prepareOwnerQuestion(ctx context.Context, d *Decision, report str
 		}
 	}
 	body, id, err := item.OwnerQuestion(string(raw), blockID, d.RunRequest.RunID, report, l.cfg.Now())
+	if errors.Is(err, item.ErrOwnerQuestionNoBlock) {
+		// A companion-plan task passes the block check above but has no directive
+		// block, and a plan may hold no question. Leave the report on the board
+		// rather than hold the item as settle-failed.
+		l.reportf("loop: %s is a companion-plan task with no directive block in %s; its owner question stays on the board\n", c.ItemID, file)
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}

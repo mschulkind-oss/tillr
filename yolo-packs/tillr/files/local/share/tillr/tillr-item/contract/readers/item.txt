@@ -54,6 +54,7 @@ EarlierFindingFate
 EarlierFindingFates
 EdgeKindAfter
 EdgeKindBlockedBy
+ErrOwnerQuestionNoBlock
 EvaluatorBinding
 ExitCode
 ExtendSplit

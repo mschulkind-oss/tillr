@@ -1,6 +1,7 @@
 package item
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -70,5 +71,16 @@ func TestOwnerQuestionRequiresTheItemBlock(t *testing.T) {
 	_, _, err := OwnerQuestion("# No block\n", "item-a", "run-a", "Which?\nOptions:\n- A\n- B\n", time.Now())
 	if err == nil {
 		t.Fatal("invented a home for an undeclared item")
+	}
+}
+
+func TestOwnerQuestionForACompanionPlanTaskReportsNoDirectiveBlock(t *testing.T) {
+	plan := "## Tasks\n\n### Task t1: Build it\n\n- **Seat:** build\n- **c1:** Do it.\n"
+	if !DefinitionBlockExists("docs/design/foo-plan.md", "item-foo-t1", []byte(plan)) {
+		t.Fatal("fixture: the plan task is not recognized")
+	}
+	_, _, err := OwnerQuestion(plan, "item-foo-t1", "run-a", "Which?\nOptions:\n- A\n- B\n", time.Now())
+	if !errors.Is(err, ErrOwnerQuestionNoBlock) {
+		t.Fatalf("err = %v, want ErrOwnerQuestionNoBlock", err)
 	}
 }

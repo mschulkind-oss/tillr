@@ -118,6 +118,10 @@ func (l *Loop) settleDefinitionHolds(ctx context.Context, outcome SyncOutcome) e
 }
 
 func isAnswerDefinitionSettleDetail(detail string) bool {
+	// Pre-fix owner-question settlements for a companion-plan task failed with this.
+	if strings.Contains(detail, "no document block exists for ") {
+		return true
+	}
 	return strings.Contains(detail, "landed conflict answer ") &&
 		(strings.Contains(detail, " does not declare item ") || strings.Contains(detail, " could not sync its definition: "))
 }
