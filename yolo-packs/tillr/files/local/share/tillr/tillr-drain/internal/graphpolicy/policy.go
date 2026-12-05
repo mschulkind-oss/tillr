@@ -34,12 +34,17 @@ type Facts struct {
 	// is read when a node is about to claim, never as a trigger (R8, R2): a stored
 	// graph with no ready node produces nothing from it.
 	TrunkMoved bool
+	// ChangedDocumentPaths maps a design answer node to the document_paths it changed
+	// when it ended `answered` (row 27).
+	ChangedDocumentPaths map[graphstore.NodeID][]string
+	// RevertedLandings maps a landed land-attempt node to the revert check detail (row 22).
+	RevertedLandings map[graphstore.NodeID]string
 }
 
 // FactKinds is the closed list of fact kinds, as recorded on the nodes a rule adds.
 var FactKinds = []string{
 	"backend", "session", "question", "item-landed", "trunk-check",
-	"queue-edge", "intake-finding", "owner-release", "trunk-moved",
+	"queue-edge", "intake-finding", "owner-release", "trunk-moved", "document-paths",
 }
 
 // ForbiddenFacts are inputs no rule may name (Section 5.2).
@@ -81,14 +86,18 @@ type Wait struct {
 // Transformation is what the loop hands the store's writer: nodes and edges to add in
 // fog, with the rule and facts that are their premises.
 type Transformation struct {
-	Rule     string
-	Facts    []string
-	Add      []graphstore.Node
-	AddEdges []graphstore.Edge
+	Rule        string
+	Facts       []string
+	Add         []graphstore.Node
+	AddEdges    []graphstore.Edge
+	Remove      []graphstore.NodeID
+	RemoveEdges []graphstore.Edge
 }
 
 // Empty reports that nothing is to be applied.
-func (t Transformation) Empty() bool { return len(t.Add) == 0 && len(t.AddEdges) == 0 }
+func (t Transformation) Empty() bool {
+	return len(t.Add) == 0 && len(t.AddEdges) == 0 && len(t.Remove) == 0 && len(t.RemoveEdges) == 0
+}
 
 // Evaluate is the policy function. It is pure, total and idempotent: it reads only g
 // and f, never changes them, answers every done node's ending with a node, a wait or
@@ -114,12 +123,27 @@ func Evaluate(g graphstore.Graph, f Facts) (Transformation, []Wait) {
 		t.Add = append(t.Add, add...)
 		t.AddEdges = append(t.AddEdges, edges...)
 		waits = append(waits, w...)
+		if n.Ending.Cause == "submitted" && isWriterKind(n.Kind) && !repairsCut(g, n) {
+			if rem := cancelFogCuts(g); len(rem) > 0 {
+				rules["row-26"] = true
+				t.Remove = append(t.Remove, rem...)
+			}
+		}
 	}
+	if len(f.ChangedDocumentPaths) > 0 {
+		add, edges := scheduleDesignCuts(g, t, f.ChangedDocumentPaths)
+		if len(add) > 0 {
+			rules["row-27"], facts["document-paths"] = true, true
+			t.Add = append(t.Add, add...)
+			t.AddEdges = append(t.AddEdges, edges...)
+		}
+	}
+	serializeFogCuts(g, &t)
 	if f.TrunkMoved {
 		// Take-ins are scheduled on the graph as it will be once this transformation
 		// is applied, so a node the rules just added is covered in the same call and
 		// the next evaluation of the applied graph adds nothing.
-		after := graphstore.ApplyTransform(g, graphstore.TransformRequest{Add: t.Add, AddEdges: t.AddEdges})
+		after := graphstore.ApplyTransform(g, graphstore.TransformRequest{Add: t.Add, AddEdges: t.AddEdges, Remove: t.Remove, RemoveEdges: t.RemoveEdges})
 		add, edges := scheduleTakeIns(after)
 		if len(add) > 0 {
 			rules["R8"], facts["trunk-moved"] = true, true
@@ -129,7 +153,7 @@ func Evaluate(g graphstore.Graph, f Facts) (Transformation, []Wait) {
 	}
 	// A question the rules just added is ready in the graph as it will be, so the item
 	// enters "Needs you" in the same call.
-	waits = append(waits, ownerQuestionWaits(graphstore.ApplyTransform(g, graphstore.TransformRequest{Add: t.Add, AddEdges: t.AddEdges}))...)
+	waits = append(waits, ownerQuestionWaits(graphstore.ApplyTransform(g, graphstore.TransformRequest{Add: t.Add, AddEdges: t.AddEdges, Remove: t.Remove, RemoveEdges: t.RemoveEdges}))...)
 	t.Rule = joinKeys(rules)
 	t.Facts = keys(facts)
 	return t, waits
@@ -262,9 +286,15 @@ func answered(g graphstore.Graph, id graphstore.NodeID) bool {
 	// A take-in that ended conflict is answered only by the resume row 11 adds: the node
 	// wired after it was waiting for the take-in, which says nothing about the conflict.
 	conflicted := g.Nodes[id].Kind == graphstore.KindTakeIn && g.Nodes[id].Ending != nil && g.Nodes[id].Ending.Cause == "conflict"
+	isCut := g.Nodes[id].Kind == graphstore.KindCut || g.Nodes[id].Kind == graphstore.KindGateRun || g.Nodes[id].Kind == graphstore.KindLandAttempt
 	for _, e := range g.Edges {
 		if conflicted && e.Type == graphstore.EdgeAfter {
 			continue
+		}
+		if isCut && e.Type == graphstore.EdgeAfter {
+			if target, ok := g.Nodes[e.To]; ok && target.Kind == graphstore.KindCut && !hasPremise(target, id) {
+				continue // serialization edge to a later cut does not answer this node
+			}
 		}
 		if e.From == id && (e.Type == graphstore.EdgeAfter || e.Type == graphstore.EdgeResumes || e.Type == graphstore.EdgeForks) {
 			return true
@@ -275,6 +305,15 @@ func answered(g graphstore.Graph, id graphstore.NodeID) bool {
 			if p.Node == id && p.Output == "" {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+func hasPremise(n graphstore.Node, id graphstore.NodeID) bool {
+	for _, p := range n.Premises {
+		if p.Node == id {
+			return true
 		}
 	}
 	return false
@@ -298,10 +337,13 @@ func isAgent(k graphstore.Kind) bool {
 }
 
 // producer is the node whose session last wrote: the node itself for a writer, else the
-// node it continues.
+// node it continues. For a cut chain, a design answer is also a producer (the session
+// that wrote the documents).
 func producer(g graphstore.Graph, n graphstore.Node) graphstore.Node {
+	_, isCut := cutOf(g, n)
+	allowDesign := n.Kind == graphstore.KindCut || isCut
 	seen := map[graphstore.NodeID]bool{}
-	for !isWriterKind(n.Kind) || n.Seat == "" {
+	for (!isWriterKind(n.Kind) && !(allowDesign && n.Kind == graphstore.KindDesignAnswer)) || n.Seat == "" {
 		var next graphstore.Node
 		found := false
 		for _, e := range g.Edges {
@@ -360,7 +402,7 @@ func route(g graphstore.Graph, n graphstore.Node, f Facts) (add []graphstore.Nod
 	case cause == "missing-output" && isAgent(n.Kind): // row 6
 		add, edges = resume(g, n, "row-6", "missing output: "+n.Ending.Evidence)
 		return add, edges, nil, "row-6", ""
-	case cause == "submitted" && isWriterKind(n.Kind) && repairsCut(g, n): // row 24: a repaired cut is cut again
+	case (cause == "submitted" && isWriterKind(n.Kind) && repairsCut(g, n)) || (cause == "answered" && n.Kind == graphstore.KindResume && repairsCut(g, n)): // row 24: a repaired cut is cut again
 		add, edges = command(n, "cut-after-", graphstore.KindCut, "cut", "row-24")
 		return add, edges, nil, "row-24", ""
 	case cause == "submitted" && isWriterKind(n.Kind): // row 4
@@ -384,7 +426,11 @@ func route(g graphstore.Graph, n graphstore.Node, f Facts) (add []graphstore.Nod
 	case n.Kind == graphstore.KindGateRun && cause == "refused": // row 9
 		add, edges = resume(g, n, "row-9", n.Ending.Evidence)
 		return add, edges, nil, "row-9", ""
-	case n.Kind == graphstore.KindLandAttempt && cause == "landed": // rows 10 and 25
+	case n.Kind == graphstore.KindLandAttempt && cause == "landed": // rows 10, 22, and 25
+		if detail, reverted := f.RevertedLandings[n.ID]; reverted {
+			add, edges = resume(g, n, "row-22", detail)
+			return add, edges, nil, "row-22", "trunk-check"
+		}
 		if _, early := cutOf(g, n); early {
 			if add, edges, ok := ownerQuestion(g, n, "row-25"); ok {
 				return add, edges, nil, "row-25", ""
@@ -434,11 +480,24 @@ func route(g graphstore.Graph, n graphstore.Node, f Facts) (add []graphstore.Nod
 		}, nil, "row-16", "backend"
 	case cause == "objection": // rows 12 to 15
 		return objection(g, n, f)
-	case n.Kind == graphstore.KindDesignAnswer && cause == "answered": // row 12, the way back
-		if add, edges, ok := answeredObjection(g, n); ok {
-			return add, edges, nil, "row-12", ""
+	case n.Kind == graphstore.KindDesignAnswer && cause == "answered": // row 12 (+ row 27 when changed document_paths)
+		add, edges, ok := answeredObjection(g, n)
+		rule, fact := "", ""
+		if ok {
+			rule = "row-12"
 		}
-		return nil, nil, nil, "", ""
+		if paths := f.ChangedDocumentPaths[n.ID]; len(paths) > 0 {
+			cnode, cedge := designCutNode(n, paths)
+			add = append(add, cnode)
+			edges = append(edges, cedge)
+			fact = "document-paths"
+			if rule == "" {
+				rule = "row-27"
+			} else {
+				rule = "row-12,row-27"
+			}
+		}
+		return add, edges, nil, rule, fact
 	case cause == "answered" || cause == "pass" || cause == "joined" || cause == "clean" || cause == "cut" || cause == "empty":
 		if n.Kind == graphstore.KindCommand || n.Kind == graphstore.KindJoin || n.Kind == graphstore.KindTakeIn || n.Kind == graphstore.KindCut || n.Kind == graphstore.KindDesignAnswer || n.Kind == graphstore.KindOwnerQuestion {
 			// The graph holds no successor for it: the template's last node is final.

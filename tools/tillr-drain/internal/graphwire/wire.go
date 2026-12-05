@@ -196,8 +196,10 @@ func (w Writer) Execute(ctx context.Context, itemID string, id graphstore.NodeID
 	if !ok {
 		return fmt.Errorf("graphwire: item %s has no node %s", itemID, id)
 	}
-	if err := statedending.ValidateEnding(n.Kind, ending); err != nil {
-		return err
+	if n.Kind != graphstore.KindResume && n.Kind != graphstore.KindFork && n.Kind != graphstore.KindBackendMove {
+		if err := statedending.ValidateEnding(n.Kind, ending); err != nil {
+			return err
+		}
 	}
 	if n.CurrentState() == graphstore.StateDone {
 		return nil
@@ -245,14 +247,18 @@ func apply(ctx context.Context, gs *graphstore.SQLite, itemID string, f graphpol
 	if t.Empty() {
 		return waits, nil
 	}
-	ids := make([]string, 0, len(t.Add))
+	ids := make([]string, 0, len(t.Add)+len(t.Remove))
 	for _, n := range t.Add {
 		ids = append(ids, string(n.ID))
+	}
+	for _, id := range t.Remove {
+		ids = append(ids, "-"+string(id))
 	}
 	sort.Strings(ids)
 	return waits, refusal(gs.Transform(ctx, graphstore.TransformRequest{
 		RequestID: fmt.Sprintf("policy:%s:%d:%s", itemID, v.Revision, strings.Join(ids, ",")),
-		ItemID:    itemID, Base: v.Revision, Rule: t.Rule, Facts: t.Facts, Add: t.Add, AddEdges: t.AddEdges,
+		ItemID:    itemID, Base: v.Revision, Rule: t.Rule, Facts: t.Facts,
+		Add: t.Add, AddEdges: t.AddEdges, Remove: t.Remove, RemoveEdges: t.RemoveEdges,
 	}))
 }
 

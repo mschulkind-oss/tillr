@@ -141,3 +141,177 @@ func ownerQuestionWaits(g graphstore.Graph) []Wait {
 	sort.Slice(waits, func(i, j int) bool { return waits[i].Node < waits[j].Node })
 	return waits
 }
+
+func designCutNode(d graphstore.Node, paths []string) (graphstore.Node, graphstore.Edge) {
+	id := graphstore.NodeID("cut-of-" + string(d.ID))
+	node := graphstore.Node{
+		ID: id, Kind: graphstore.KindCut, Command: "cut", Rule: "row-27",
+		Assets: append([]string(nil), paths...), Premises: premiseOf(d.ID),
+	}
+	return node, graphstore.Edge{Type: graphstore.EdgeAfter, From: d.ID, To: id}
+}
+
+func scheduleDesignCuts(g graphstore.Graph, t Transformation, changed map[graphstore.NodeID][]string) ([]graphstore.Node, []graphstore.Edge) {
+	inAdd := map[graphstore.NodeID]bool{}
+	for _, n := range t.Add {
+		inAdd[n.ID] = true
+	}
+	var add []graphstore.Node
+	var edges []graphstore.Edge
+	for _, id := range g.NodeIDs() {
+		paths := changed[id]
+		if len(paths) == 0 {
+			continue
+		}
+		n := g.Nodes[id]
+		if n.Kind != graphstore.KindDesignAnswer || n.CurrentState() != graphstore.StateDone || n.Ending == nil || n.Ending.Cause != "answered" {
+			continue
+		}
+		cutID := graphstore.NodeID("cut-of-" + string(id))
+		if _, exists := g.Nodes[cutID]; exists || inAdd[cutID] {
+			continue
+		}
+		if hasSubmittedAfter(g, id) {
+			continue
+		}
+		cnode, cedge := designCutNode(n, paths)
+		add = append(add, cnode)
+		edges = append(edges, cedge)
+	}
+	return add, edges
+}
+
+func hasSubmittedAfter(g graphstore.Graph, start graphstore.NodeID) bool {
+	seen := map[graphstore.NodeID]bool{start: true}
+	queue := []graphstore.NodeID{start}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, e := range g.Edges {
+			if e.From != cur || e.Type != graphstore.EdgeAfter || seen[e.To] {
+				continue
+			}
+			seen[e.To] = true
+			n, ok := g.Nodes[e.To]
+			if !ok {
+				continue
+			}
+			if isWriterKind(n.Kind) && !repairsCut(g, n) && n.CurrentState() == graphstore.StateDone && n.Ending != nil && n.Ending.Cause == "submitted" {
+				return true
+			}
+			queue = append(queue, e.To)
+		}
+	}
+	return false
+}
+
+// cancelFogCuts implements row 26: when a deliverable submits while any cut of the item
+// is still in fog, those unstarted cuts (and any fog followers) are removed.
+func cancelFogCuts(g graphstore.Graph) []graphstore.NodeID {
+	rem := map[graphstore.NodeID]bool{}
+	var queue []graphstore.NodeID
+	for _, id := range g.NodeIDs() {
+		n := g.Nodes[id]
+		if n.Kind == graphstore.KindCut && n.CurrentState() == graphstore.StateFog {
+			rem[id] = true
+			queue = append(queue, id)
+		}
+	}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, e := range g.Edges {
+			if e.From != cur || e.Type != graphstore.EdgeAfter || rem[e.To] {
+				continue
+			}
+			if n, ok := g.Nodes[e.To]; ok && n.CurrentState() == graphstore.StateFog {
+				rem[e.To] = true
+				queue = append(queue, e.To)
+			}
+		}
+	}
+	out := make([]graphstore.NodeID, 0, len(rem))
+	for id := range rem {
+		out = append(out, id)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
+func isCutChainNode(g graphstore.Graph, n graphstore.Node) bool {
+	if n.Kind == graphstore.KindCut || repairsCut(g, n) {
+		return true
+	}
+	_, ok := cutOf(g, n)
+	return ok
+}
+
+func hasAfterEdge(g graphstore.Graph, from, to graphstore.NodeID) bool {
+	for _, e := range g.Edges {
+		if e.Type == graphstore.EdgeAfter && e.From == from && e.To == to {
+			return true
+		}
+	}
+	return false
+}
+
+func reachesAfter(g graphstore.Graph, from, target graphstore.NodeID) bool {
+	seen := map[graphstore.NodeID]bool{from: true}
+	queue := []graphstore.NodeID{from}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		if cur == target {
+			return true
+		}
+		for _, e := range g.Edges {
+			if e.Type == graphstore.EdgeAfter && e.From == cur && !seen[e.To] {
+				seen[e.To] = true
+				queue = append(queue, e.To)
+			}
+		}
+	}
+	return false
+}
+
+// serializeFogCuts ensures at most one cut gates/lands per item at a time by wiring
+// any fog cut after earlier active or fog cut-chain nodes.
+func serializeFogCuts(g graphstore.Graph, t *Transformation) {
+	after := graphstore.ApplyTransform(g, graphstore.TransformRequest{
+		Add: t.Add, AddEdges: t.AddEdges, Remove: t.Remove, RemoveEdges: t.RemoveEdges,
+	})
+	var fogCuts []graphstore.NodeID
+	var chainNodes []graphstore.NodeID
+	for _, id := range after.NodeIDs() {
+		n := after.Nodes[id]
+		if n.CurrentState() == graphstore.StateDone {
+			continue
+		}
+		if n.Kind == graphstore.KindCut && n.CurrentState() == graphstore.StateFog {
+			fogCuts = append(fogCuts, id)
+		}
+		if isCutChainNode(after, n) {
+			chainNodes = append(chainNodes, id)
+		}
+	}
+	if len(fogCuts) == 0 {
+		return
+	}
+	for _, fc := range fogCuts {
+		for _, u := range chainNodes {
+			if u == fc {
+				continue
+			}
+			un := after.Nodes[u]
+			if un.Kind == graphstore.KindCut && un.CurrentState() == graphstore.StateFog && u > fc && un.Rule != "row-24" {
+				continue
+			}
+			if reachesAfter(after, fc, u) || hasAfterEdge(after, u, fc) {
+				continue
+			}
+			e := graphstore.Edge{Type: graphstore.EdgeAfter, From: u, To: fc}
+			t.AddEdges = append(t.AddEdges, e)
+			after.Edges = append(after.Edges, e)
+		}
+	}
+}

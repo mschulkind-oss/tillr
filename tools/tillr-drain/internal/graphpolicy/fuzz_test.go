@@ -60,7 +60,7 @@ var fuzzActors = []string{"design", "owner", "tooling", "item-b"}
 // fuzzApply checks tr against the graphstore refusals and applies it.
 func fuzzApply(t *testing.T, g gs.Graph, tr Transformation, p gs.Policy) gs.Graph {
 	t.Helper()
-	req := gs.TransformRequest{ItemID: g.ItemID, Base: g.Revision, Rule: tr.Rule, Facts: tr.Facts, Add: tr.Add, AddEdges: tr.AddEdges}
+	req := gs.TransformRequest{ItemID: g.ItemID, Base: g.Revision, Rule: tr.Rule, Facts: tr.Facts, Add: tr.Add, AddEdges: tr.AddEdges, Remove: tr.Remove, RemoveEdges: tr.RemoveEdges}
 	if ref := gs.CheckTransform(g, req, p); ref != nil {
 		t.Fatalf("graphstore refused the policy's transformation %+v: %v", tr, ref)
 	}

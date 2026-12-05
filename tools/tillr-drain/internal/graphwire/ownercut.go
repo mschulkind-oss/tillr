@@ -133,3 +133,80 @@ func (w Writer) EarlyConflict(ctx context.Context, itemID, run, paths string) er
 	}
 	return w.Advance(ctx, itemID, k, Execution{Run: run, Result: "conflict"}, graphstore.Ending{Cause: "conflict", Evidence: paths}, graphpolicy.Facts{})
 }
+
+// EarlyRefused ends the cut's gate run `refused` with the gate output, which routes back
+// to the producer (row 9) to repair the cut.
+func (w Writer) EarlyRefused(ctx context.Context, itemID, run, detail string) error {
+	return w.Advance(ctx, itemID, graphstore.KindGateRun, Execution{Run: run, Command: "gate", Result: "refused"},
+		graphstore.Ending{Cause: "refused", Evidence: detail}, graphpolicy.Facts{})
+}
+
+// EarlyReverted applies row 22 when a landed early cut is reverted for a named check,
+// adding a resume of the designer session that wrote the documents.
+func (w Writer) EarlyReverted(ctx context.Context, itemID, run, detail string) error {
+	g, err := w.ReadGraph(ctx, itemID)
+	if err != nil {
+		if errors.Is(err, graphstore.ErrNoSuchItem) {
+			return nil
+		}
+		return err
+	}
+	var target graphstore.NodeID
+	var matchedRun graphstore.NodeID
+	for _, id := range g.NodeIDs() {
+		n := g.Nodes[id]
+		if n.Kind != graphstore.KindLandAttempt || n.Brief != graphpolicy.EarlyLanding || n.CurrentState() != graphstore.StateDone || n.Ending == nil || n.Ending.Cause != "landed" {
+			continue
+		}
+		if _, already := g.Nodes[graphstore.NodeID("resume-of-"+string(id))]; already {
+			continue
+		}
+		target = id
+		if run != "" && n.Claim != nil && n.Claim.By == run {
+			matchedRun = id
+		}
+	}
+	if matchedRun != "" {
+		target = matchedRun
+	}
+	if target == "" {
+		return nil
+	}
+	_, err = w.Apply(ctx, itemID, graphpolicy.Facts{RevertedLandings: map[graphstore.NodeID]string{target: detail}})
+	return err
+}
+
+// ScheduleDesignAnswerCut applies row 27 for a design answer that ended `answered` with
+// changed document_paths, adding its cut node in fog without holding row 12's resume.
+func (w Writer) ScheduleDesignAnswerCut(ctx context.Context, itemID, designRunID string, paths []string) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	g, err := w.ReadGraph(ctx, itemID)
+	if err != nil {
+		if errors.Is(err, graphstore.ErrNoSuchItem) {
+			return nil
+		}
+		return err
+	}
+	var daID graphstore.NodeID
+	var matchedRun graphstore.NodeID
+	for _, id := range g.NodeIDs() {
+		n := g.Nodes[id]
+		if n.Kind != graphstore.KindDesignAnswer || n.CurrentState() != graphstore.StateDone || n.Ending == nil || n.Ending.Cause != "answered" {
+			continue
+		}
+		daID = id
+		if designRunID != "" && n.Claim != nil && n.Claim.By == designRunID {
+			matchedRun = id
+		}
+	}
+	if matchedRun != "" {
+		daID = matchedRun
+	}
+	if daID == "" {
+		return nil
+	}
+	_, err = w.Apply(ctx, itemID, graphpolicy.Facts{ChangedDocumentPaths: map[graphstore.NodeID][]string{daID: paths}})
+	return err
+}

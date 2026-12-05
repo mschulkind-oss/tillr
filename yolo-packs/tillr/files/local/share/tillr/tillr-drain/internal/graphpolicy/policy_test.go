@@ -31,7 +31,7 @@ func ended(id string, k gs.Kind, e gs.Ending) gs.Node {
 }
 
 func apply(g gs.Graph, t Transformation) gs.Graph {
-	return gs.ApplyTransform(g, gs.TransformRequest{Add: t.Add, AddEdges: t.AddEdges})
+	return gs.ApplyTransform(g, gs.TransformRequest{Add: t.Add, AddEdges: t.AddEdges, Remove: t.Remove, RemoveEdges: t.RemoveEdges})
 }
 
 func lastNode(g gs.Graph, id gs.NodeID) gs.Node { return g.Nodes[id] }

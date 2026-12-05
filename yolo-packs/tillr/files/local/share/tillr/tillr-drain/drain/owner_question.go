@@ -407,6 +407,10 @@ func (l *Loop) recordEarlyCutGraph(ctx context.Context, itemID, runID, outcome, 
 		_ = w.EarlyLanded(ctx, itemID, runID)
 	case "conflict":
 		_ = w.EarlyConflict(ctx, itemID, runID, evidence)
+	case "refused":
+		_ = w.EarlyRefused(ctx, itemID, runID, evidence)
+	case "reverted":
+		_ = w.EarlyReverted(ctx, itemID, runID, evidence)
 	default:
 		_ = w.EarlyCut(ctx, itemID, runID, outcome, evidence)
 	}
@@ -538,6 +542,7 @@ func (l *Loop) handleEarlyCutGateRefusal(ctx context.Context, candidate Candidat
 			return nil
 		})
 	}
+	l.recordEarlyCutGraph(ctx, candidate.ItemID, candidate.RunID, "refused", detail)
 	if candidate.BlockConflict.QuestionRef == "" && l.itemHasRunningWriter(ctx, candidate.ItemID) {
 		l.queueEarlyCutRepair(ctx, bgactors.EarlyCutRepair{
 			Kind:       bgactors.EarlyCutRepairGateRefusal,
@@ -742,6 +747,9 @@ func (l *Loop) queueAsyncEarlyCut(ctx context.Context, req bgactors.EarlyCutRequ
 		return
 	}
 	req.Paths = paths
+	if l.cfg.Store != "" {
+		_ = graphwire.Writer{Path: l.cfg.Store}.ScheduleDesignAnswerCut(ctx, req.ItemID, req.DesignRunID, paths)
+	}
 	if l.actors.EnqueueEarlyCut(req) {
 		go l.runAsyncEarlyCutLoop(ctx, req)
 	}
@@ -804,12 +812,14 @@ func (l *Loop) executeAsyncEarlyCut(ctx context.Context, req bgactors.EarlyCutRe
 	}
 	switch cutRes.Outcome {
 	case earlycut.OutcomeEmpty:
+		l.recordEarlyCutGraph(ctx, req.ItemID, req.DesignRunID, "empty", "")
 		return
 	case earlycut.OutcomeConflict:
 		bc := l.earlyCutConflictSnapshot(ctx, req, branchHead, lastTakeIn, "", trunkTip)
 		_ = l.handleEarlyCutConflict(ctx, Decision{ItemID: req.ItemID, LaneID: req.LaneID, ConflictID: bc.ConflictID, BlockConflict: bc}, run.Request{RunID: req.DesignRunID, ItemID: req.ItemID, LaneID: req.LaneID}, req.LaneID, target, branchHead, trunkTip, cutRes.ConflictPaths)
 		return
 	case earlycut.OutcomeCut:
+		l.recordEarlyCutGraph(ctx, req.ItemID, req.DesignRunID, "cut", cutRes.Commit)
 		cutWT, err := l.prepareCutWorktree(ctx, req.LaneID, cutRes.Commit)
 		if err != nil {
 			l.reportf("loop: early cut %s: prepare worktree: %v\n", req.ItemID, err)
@@ -901,6 +911,7 @@ func (l *Loop) handleEarlyCutRevert(ctx context.Context, of landingOf, landing, 
 		RevertedSHA:  landing,
 		Detail:       detail,
 	}
+	l.recordEarlyCutGraph(ctx, of.itemID, of.runID, "reverted", detail)
 	if l.itemHasRunningWriter(ctx, of.itemID) {
 		l.queueEarlyCutRepair(ctx, repair)
 		return nil
