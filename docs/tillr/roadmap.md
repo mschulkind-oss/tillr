@@ -554,11 +554,11 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
   [build plan](../design/design-workflow-open-step-plan.md)). Built under designer's decision
   [`D-DWO1`](../design/design-workflow-open-step.md#D-DWO1) and
   [`OQ-RD1`](../design/tillr-designer-scouts.md#OQ-RD1) Option A (owner may overturn):
-  `RequestDefaultWorkflow["design"]` now defaults to `single-worker@v1` while
+  `RequestDefaultWorkflow["design"]` defaults to `single-worker@v1` (`f2d0dda7`) while
   `scouted-design@v1.json`, `design-from-scouts@v1.json`, and
-  `workflowProposalOnlyPredecessors` remain intact; remaining design-session briefing updates
-  stay in
-  [Task `rs4`](../design/tillr-designer-scouts-plan.md#task-rs4-apply-the-ruled-design-workflow-session-topology).
+  `workflowProposalOnlyPredecessors` remain intact, and
+  [Task `rs4`](../design/tillr-designer-scouts-plan.md#task-rs4-apply-the-ruled-design-workflow-session-topology)
+  landed the design-session briefing and skill updates (`ba3da96a`).
 
 - **In-doc audit tracking for designs waiting on owner OQs, and strict non-design folder routing**
   ([design](../design/design-audit-tracking-for-ephemeral-store.md)). Implements the owner's
