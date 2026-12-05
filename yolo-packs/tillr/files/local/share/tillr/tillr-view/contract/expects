@@ -138,10 +138,13 @@ item-rejection-rule intake-store-failed
 item-symbol docshare IsCommentItem
 item-symbol docshare ReadTracked
 item-symbol intakemeta Resolve
+item-symbol itemmeta CategoryInput
+item-symbol itemmeta ClassifyCategory
 item-symbol itemmeta CommentReceipt
 item-symbol itemmeta IdeaWordsPath
 item-symbol itemmeta InOrder
 item-symbol itemmeta IsFinished
+item-symbol itemmeta OperationalMilestone
 item-symbol itemmeta ReadBlockedWaitingOn
 item-symbol itemmeta ReadBlockedWaitingOnForItems
 item-symbol itemmeta ReadCommentReceipt

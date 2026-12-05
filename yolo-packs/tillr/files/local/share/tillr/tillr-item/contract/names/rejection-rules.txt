@@ -107,6 +107,7 @@ intake-source-immutable
 intake-source-not-allowed
 intake-source-reserved
 intake-store-failed
+invalid-category
 invalid-intake-source
 invalid-item
 invalid-judge

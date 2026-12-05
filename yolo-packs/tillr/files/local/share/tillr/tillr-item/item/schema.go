@@ -5,6 +5,7 @@
 package item
 
 import (
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	_ "github.com/mschulkind-oss/tillr-item/schema"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
@@ -106,6 +107,37 @@ func IntakeSources() []string {
 // ValidIntakeSource reports whether v is one of the ten closed intake_source values.
 func ValidIntakeSource(v string) bool {
 	return validIntakeSources[v]
+}
+
+// Closed set of item category values (docs/design/observatory-control-room.md §5.1).
+const (
+	CategoryFeature     = itemmeta.CategoryFeature
+	CategoryFix         = itemmeta.CategoryFix
+	CategoryDoc         = itemmeta.CategoryDoc
+	CategoryMaintenance = itemmeta.CategoryMaintenance
+)
+
+// Categories returns the closed set of category values in canonical order.
+func Categories() []string {
+	return itemmeta.Categories()
+}
+
+// ValidCategory reports whether v is one of the four closed category values.
+func ValidCategory(v string) bool {
+	return itemmeta.ValidCategory(v)
+}
+
+// ClassifyCategory deterministically classifies an item's category from its attributes.
+func ClassifyCategory(p itemPayload) string {
+	return itemmeta.ClassifyCategory(itemmeta.CategoryInput{
+		ItemID:       p.ItemID,
+		Title:        p.Title,
+		Seat:         p.Seat,
+		Workflow:     p.Workflow,
+		IntakeSource: p.IntakeSource,
+		TrunkRepair:  p.TrunkRepair,
+		AllowedPaths: p.AllowedPaths,
+	})
 }
 
 // Version is this utility's producer version. The version set is released together

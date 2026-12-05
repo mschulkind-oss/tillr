@@ -1,10 +1,13 @@
 AllStates
+CategoryInput
+ClassifyCategory
 CommentReceipt
 EnsureItemTables
 IdeaWordsFileName
 IdeaWordsPath
 InOrder
 IsFinished
+OperationalMilestone
 ReadBlockedWaitingOn
 ReadBlockedWaitingOnForItems
 ReadCommentReceipt

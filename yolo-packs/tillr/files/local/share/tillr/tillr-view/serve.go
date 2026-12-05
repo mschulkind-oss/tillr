@@ -887,23 +887,25 @@ func summarizeRun(r storeRun) runSummary {
 // carried beside the order it produced: a client told the order and not the token could
 // not say where the next item goes.
 type itemView struct {
-	Kind            string               `json:"kind,omitempty"`
-	ItemID          string               `json:"item_id"`
-	Title           string               `json:"title"`
-	Place           int                  `json:"place,omitempty"`
-	Projected       itemProjection       `json:"projected_state"`
-	UpdatedAtMS     int64                `json:"updated_at_ms"`
-	CostUSD         *float64             `json:"cost_usd"`
-	LatestDecision  *dispatchView        `json:"latest_decision"`
-	LatestRun       *runSummary          `json:"latest_run"`
-	BlockedBy       []string             `json:"blocked_by"`
-	SplitProgress   string               `json:"split_progress,omitempty"`
-	SplitPart       *whySplitPart        `json:"split_part,omitempty"`
-	DeferralSummary *deferralSummaryView `json:"deferral_summary,omitempty"`
-	DeferredFrom    *deferralOriginView  `json:"deferred_from,omitempty"`
-	UnblocksCount   int                  `json:"unblocks_count,omitempty"`
-	OwedProofs      []owedProof          `json:"owed_proofs,omitempty"`
-	LiveProofFlags  []liveProofFlag      `json:"live_proof_flags,omitempty"`
+	Kind             string               `json:"kind,omitempty"`
+	ItemID           string               `json:"item_id"`
+	Title            string               `json:"title"`
+	Category         string               `json:"category,omitempty"`
+	RoadmapMilestone string               `json:"roadmap_milestone,omitempty"`
+	Place            int                  `json:"place,omitempty"`
+	Projected        itemProjection       `json:"projected_state"`
+	UpdatedAtMS      int64                `json:"updated_at_ms"`
+	CostUSD          *float64             `json:"cost_usd"`
+	LatestDecision   *dispatchView        `json:"latest_decision"`
+	LatestRun        *runSummary          `json:"latest_run"`
+	BlockedBy        []string             `json:"blocked_by"`
+	SplitProgress    string               `json:"split_progress,omitempty"`
+	SplitPart        *whySplitPart        `json:"split_part,omitempty"`
+	DeferralSummary  *deferralSummaryView `json:"deferral_summary,omitempty"`
+	DeferredFrom     *deferralOriginView  `json:"deferred_from,omitempty"`
+	UnblocksCount    int                  `json:"unblocks_count,omitempty"`
+	OwedProofs       []owedProof          `json:"owed_proofs,omitempty"`
+	LiveProofFlags   []liveProofFlag      `json:"live_proof_flags,omitempty"`
 }
 
 // snapshotData is the two-item drain view: every item projected, with its runs and the
@@ -1384,13 +1386,15 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 		projected := ProjectItemStateFromPartition(part.Of(it.ItemID), it, enqueuedCandidate, active, waitingOn, holds[it.ItemID])
 		projectClosedBlockers(&projected, closedBlockersFor(it, edgesByItem[it.ItemID], states, itemFindings(items)))
 		view := itemView{
-			BlockedBy:     blockers,
-			ItemID:        it.ItemID,
-			Title:         it.Title,
-			Place:         places[it.ItemID],
-			UpdatedAtMS:   it.UpdatedAtMS,
-			Projected:     projected,
-			UnblocksCount: unblocksCounts[it.ItemID],
+			BlockedBy:        blockers,
+			ItemID:           it.ItemID,
+			Title:            it.Title,
+			Category:         it.Category,
+			RoadmapMilestone: it.RoadmapMilestone,
+			Place:            places[it.ItemID],
+			UpdatedAtMS:      it.UpdatedAtMS,
+			Projected:        projected,
+			UnblocksCount:    unblocksCounts[it.ItemID],
 		}
 		if costSeenItem {
 			view.CostUSD = &cost
@@ -1903,6 +1907,8 @@ type itemDetail struct {
 	BodyRef          string   `json:"body_ref"`
 	DesignDoc        string   `json:"design_doc"`
 	IntakeSource     string   `json:"intake_source,omitempty"`
+	Category         string   `json:"category,omitempty"`
+	RoadmapMilestone string   `json:"roadmap_milestone,omitempty"`
 	AllowedPaths     []string `json:"allowed_paths"`
 	// Place is counted in the full order, just as in the snapshot.
 	Place     int            `json:"place,omitempty"`
@@ -1963,7 +1969,7 @@ func (s *server) itemPayload(r *store.Reader, req *http.Request) (any, *apiFailu
 	places := itemPlaces(items)
 	out := itemData{
 		Item: itemDetail{ItemID: it.ItemID, Kind: it.Kind, Title: it.Title, BodyRef: it.BodyRef,
-			DesignDoc: it.DesignDoc, IntakeSource: it.IntakeSource, AllowedPaths: it.AllowedPaths, Place: places[it.ItemID]},
+			DesignDoc: it.DesignDoc, IntakeSource: it.IntakeSource, Category: it.Category, RoadmapMilestone: it.RoadmapMilestone, AllowedPaths: it.AllowedPaths, Place: places[it.ItemID]},
 		Criteria:       []criterionView{},
 		BlockedBy:      []string{},
 		Decisions:      []dispatchView{},

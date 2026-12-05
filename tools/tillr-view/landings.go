@@ -18,6 +18,8 @@ type landingRow struct {
 	Kind              string   `json:"kind"`
 	LandingID         string   `json:"landing_id,omitempty"`
 	ItemID            string   `json:"item_id,omitempty"`
+	Category          string   `json:"category,omitempty"`
+	RoadmapMilestone  string   `json:"roadmap_milestone,omitempty"`
 	RunID             string   `json:"run_id,omitempty"`
 	PassID            string   `json:"pass_id,omitempty"`
 	VerdictID         string   `json:"verdict_id,omitempty"`
@@ -195,6 +197,25 @@ func readLandingHistory(r *store.Reader) ([]landingRow, error) {
 		}
 		if l.Result == "squash-conflict" {
 			l.FixRunID = repairs[l.RunID].FixRunID
+		}
+	}
+	items, err := readItems(r)
+	if err != nil && !isMissingTable(err) {
+		return nil, err
+	}
+	if len(items) > 0 {
+		byID := make(map[string]storeItem, len(items))
+		for _, it := range items {
+			byID[it.ItemID] = it
+		}
+		for i := range out {
+			if out[i].ItemID == "" {
+				continue
+			}
+			if it, ok := byID[out[i].ItemID]; ok {
+				out[i].Category = it.Category
+				out[i].RoadmapMilestone = it.RoadmapMilestone
+			}
 		}
 	}
 	// Rows whose event is absent remain readable, but cannot be placed in the

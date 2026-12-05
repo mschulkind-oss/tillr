@@ -79,11 +79,13 @@ type storeItem struct {
 	AllowedPaths []string
 	// Rank is the item's place in the queue's order (schema 5): a sparse lexical token,
 	// empty for an item the queue sorts after every ranked one.
-	Rank          string
-	Waiter        string
-	WaitingReason string
-	Finished      bool
-	HasFinding    bool
+	Rank             string
+	Category         string
+	RoadmapMilestone string
+	Waiter           string
+	WaitingReason    string
+	Finished         bool
+	HasFinding       bool
 }
 
 // storeCriterion is one row of item_criteria.
@@ -283,6 +285,9 @@ func readItems(r *store.Reader) ([]storeItem, error) {
 	if err := fillItemKinds(r, items); err != nil {
 		return nil, err
 	}
+	if err := fillItemCategoriesAndMilestones(r, items); err != nil {
+		return nil, err
+	}
 	finished := definitionFinished(r)
 	def, hasDef := definitionForReader(r)
 	owed, err := ownercriteria.ReadOwnerCriteria(r)
@@ -456,11 +461,101 @@ func fillItemKinds(r *store.Reader, items []storeItem) error {
 	return nil
 }
 
+func fillItemCategoriesAndMilestones(r *store.Reader, items []storeItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	type itemMetaRow struct {
+		category         string
+		roadmapMilestone string
+		seat             string
+		workflow         string
+		trunkRepair      bool
+	}
+	cols := map[string]bool{}
+	for _, col := range []string{"category", "roadmap_milestone", "seat", "workflow", "trunk_repair"} {
+		has, err := hasItemsColumn(r, col)
+		if err != nil {
+			return err
+		}
+		cols[col] = has
+	}
+	meta := map[string]itemMetaRow{}
+	if cols["category"] || cols["roadmap_milestone"] || cols["seat"] || cols["workflow"] || cols["trunk_repair"] {
+		sel := func(name, fallback string) string {
+			if cols[name] {
+				return "COALESCE(" + name + ", " + fallback + ")"
+			}
+			return fallback
+		}
+		selectCols := `SELECT item_id, ` +
+			sel("category", "''") + `, ` +
+			sel("roadmap_milestone", "''") + `, ` +
+			sel("seat", "''") + `, ` +
+			sel("workflow", "''") + `, ` +
+			sel("trunk_repair", "0") + ` FROM items WHERE item_id IN (`
+		const batchSize = 200
+		for start := 0; start < len(items); start += batchSize {
+			end := start + batchSize
+			if end > len(items) {
+				end = len(items)
+			}
+			batch := items[start:end]
+			args := make([]any, len(batch))
+			for i, it := range batch {
+				args[i] = it.ItemID
+			}
+			placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+			rows, err := r.Query(selectCols+placeholders+`)`, args...)
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				var id string
+				var row itemMetaRow
+				var tr int
+				if err := rows.Scan(&id, &row.category, &row.roadmapMilestone, &row.seat, &row.workflow, &tr); err != nil {
+					rows.Close()
+					return err
+				}
+				row.trunkRepair = tr != 0
+				meta[id] = row
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return err
+			}
+			rows.Close()
+		}
+	}
+	for i := range items {
+		m := meta[items[i].ItemID]
+		cat := m.category
+		if cat == "" {
+			cat = itemmeta.ClassifyCategory(itemmeta.CategoryInput{
+				ItemID:       items[i].ItemID,
+				Title:        items[i].Title,
+				Seat:         m.seat,
+				Workflow:     m.workflow,
+				IntakeSource: items[i].IntakeSource,
+				TrunkRepair:  m.trunkRepair,
+				AllowedPaths: items[i].AllowedPaths,
+			})
+		}
+		items[i].Category = cat
+		items[i].RoadmapMilestone = itemmeta.OperationalMilestone(m.roadmapMilestone, cat, items[i].ItemID, items[i].IntakeSource, m.trunkRepair)
+	}
+	return nil
+}
+
 func enrichOpenItems(r *store.Reader, items []storeItem, finished map[string]bool) ([]storeItem, error) {
 	if len(items) == 0 {
 		return items, nil
 	}
 	if err := fillItemKinds(r, items); err != nil {
+		return nil, err
+	}
+	if err := fillItemCategoriesAndMilestones(r, items); err != nil {
 		return nil, err
 	}
 	def, hasDef := definitionForReader(r)
@@ -654,7 +749,11 @@ func readItem(r *store.Reader, itemID string) (storeItem, bool, error) {
 			it.Waiter, it.WaitingReason = w.Waiter, w.Reason
 		}
 	}
-	return it, true, nil
+	one := []storeItem{it}
+	if err := fillItemCategoriesAndMilestones(r, one); err != nil {
+		return storeItem{}, false, err
+	}
+	return one[0], true, nil
 }
 
 func itemCriteriaColumns(r *store.Reader) (hasClaimClass, hasLiveCheck bool, err error) {

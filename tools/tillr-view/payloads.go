@@ -27,12 +27,14 @@ type itemRecord struct {
 	// sparse lexical token over the store's rank alphabet, compared as a plain string,
 	// and empty for an item the queue sorts after every ranked one. It is the same
 	// spelling the store column has, because the two are the same fact.
-	Rank         string `json:"rank"` // decoded from legacy records; hidden by MarshalJSON
-	Place        int    `json:"place,omitempty"`
-	DesignDoc    string `json:"design_doc,omitempty"`
-	IntakeSource string `json:"intake_source,omitempty"`
-	UpdatedAt    string `json:"updated_at,omitempty"`
-	EventSeq     int64  `json:"event_seq,omitempty"`
+	Rank             string `json:"rank"` // decoded from legacy records; hidden by MarshalJSON
+	Place            int    `json:"place,omitempty"`
+	DesignDoc        string `json:"design_doc,omitempty"`
+	IntakeSource     string `json:"intake_source,omitempty"`
+	Category         string `json:"category,omitempty"`
+	RoadmapMilestone string `json:"roadmap_milestone,omitempty"`
+	UpdatedAt        string `json:"updated_at,omitempty"`
+	EventSeq         int64  `json:"event_seq,omitempty"`
 	// Questions and QuestionsSource are the read-through of the design document the
 	// item points at. They are never stored: the document is the only copy, so the
 	// assembly overwrites whatever the record carried with what the document says now.

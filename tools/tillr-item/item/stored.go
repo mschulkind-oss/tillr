@@ -19,10 +19,10 @@ func storedItem(r *store.Reader, id string) (itemPayload, bool, error) {
 			itemTextColumnExpr(cols, "allowed_paths")+`, `+itemTextColumnExpr(cols, "rank")+`, `+
 			itemTextColumnExpr(cols, "seat")+`, `+itemTextColumnExpr(cols, "prose")+`, `+
 			itemTextColumnExpr(cols, "workflow")+`, `+itemTextColumnExpr(cols, "kind")+`, `+
-			itemTextColumnExpr(cols, "roadmap_milestone")+`
+			itemTextColumnExpr(cols, "roadmap_milestone")+`, `+itemTextColumnExpr(cols, "category")+`
 		   FROM items WHERE item_id = ?`, id,
 	).Scan(&payload.ItemID, &payload.Title, &payload.BodyRef, &payload.Task, &payload.State, &payload.DesignDoc,
-		&allowedPaths, &payload.Rank, &payload.Seat, &payload.Prose, &payload.Workflow, &payload.Kind, &payload.RoadmapMilestone)
+		&allowedPaths, &payload.Rank, &payload.Seat, &payload.Prose, &payload.Workflow, &payload.Kind, &payload.RoadmapMilestone, &payload.Category)
 	if errors.Is(err, sql.ErrNoRows) {
 		return itemPayload{}, false, nil
 	}

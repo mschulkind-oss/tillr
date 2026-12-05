@@ -44,6 +44,9 @@ func ReadStored(r *store.Reader, id, root string) (record.Envelope, error) {
 		}
 		payload.IntakeSource = resolved
 	}
+	if payload.Category == "" {
+		payload.Category = ClassifyCategory(payload)
+	}
 	if payload.State == "blocked" && (payload.WaitingOn == nil || payload.WaitingOn.Waiter == "") {
 		payload.WaitingOn = &WaitingOn{Waiter: "waiter not recorded"}
 	}
@@ -498,11 +501,13 @@ func readStoredItem(r *store.Reader, id string) (itemPayload, time.Time, error) 
 	}
 	// Read-only opens must also work before finished-state receipt columns exist.
 	for column, value := range map[string]*string{
-		"lifecycle_reason": &payload.LifecycleReason,
-		"lifecycle_by":     &payload.LifecycleBy,
-		"resolves_via":     &payload.ResolvesVia,
-		"roadmap_file":     &payload.RoadmapFile,
-		"rank_before":      &payload.RankBefore,
+		"lifecycle_reason":  &payload.LifecycleReason,
+		"lifecycle_by":      &payload.LifecycleBy,
+		"resolves_via":      &payload.ResolvesVia,
+		"roadmap_file":      &payload.RoadmapFile,
+		"rank_before":       &payload.RankBefore,
+		"roadmap_milestone": &payload.RoadmapMilestone,
+		"category":          &payload.Category,
 	} {
 		var present bool
 		if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = ?)`, column).Scan(&present); err != nil {

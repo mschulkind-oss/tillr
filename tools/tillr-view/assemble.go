@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"sort"
 
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
@@ -89,6 +90,7 @@ func (v view) assembleSubject(itemID string, source vantage.QuestionSource) (sub
 			if err := decodePayload(env, i, &payload); err != nil {
 				return subjectAssembly{}, err
 			}
+			normalizeItemRecord(&payload)
 			if payload.ItemID == itemID {
 				// The newest record for the subject is its current state.
 				current := payload
@@ -207,6 +209,7 @@ func (v view) assembleBoard() (boardAssembly, error) {
 			if err := decodePayload(env, i, &payload); err != nil {
 				return boardAssembly{}, err
 			}
+			normalizeItemRecord(&payload)
 			if _, seen := items[payload.ItemID]; !seen {
 				order = append(order, payload.ItemID)
 			}
@@ -310,4 +313,15 @@ func decodePayload(env record.Envelope, position int, into any) error {
 		return usageErrorf("record %d (%s): reading the payload: %v", position+1, env.Kind, err)
 	}
 	return nil
+}
+
+func normalizeItemRecord(p *itemRecord) {
+	if p.Category == "" {
+		p.Category = itemmeta.ClassifyCategory(itemmeta.CategoryInput{
+			ItemID:       p.ItemID,
+			Title:        p.Title,
+			IntakeSource: p.IntakeSource,
+		})
+	}
+	p.RoadmapMilestone = itemmeta.OperationalMilestone(p.RoadmapMilestone, p.Category, p.ItemID, p.IntakeSource, false)
 }
