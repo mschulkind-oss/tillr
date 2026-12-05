@@ -1641,7 +1641,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 	if !l.nonLanding && effectiveAccess == "write" && head != "" && head != nodeBase && !isParallelWriterDecision(d) && lastWriterBeforeEvaluator(d) {
 		// Pre-verify: an unjudged candidate over the S1 limit goes to design, not verify.
 		cand := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: base, HeadSHA: head, BaseRef: l.lanePatchRef(d.LaneID),
-			RefusalDetail: "candidate is over the size limit before verify"}
+			RefusalDetail: preVerifySizeLimitDetail}
 		size, sizeErr := l.measureCandidateSize(ctx, cand)
 		if sizeErr == nil && s1Holds(size) {
 			call, err := l.verifierSplitCall(ctx, cand, &size, l.cfg.Now().UTC())
@@ -2357,6 +2357,8 @@ func (l *Loop) checkPlainWriteTarget(ctx context.Context, runID, targetDir strin
 	}
 	return CheckPlainWriteScope(before, after, targetDir, writeScope, l.cfg.Root)
 }
+
+const preVerifySizeLimitDetail = "candidate is over the size limit before verify"
 
 // lastWriterBeforeEvaluator reports whether the node that just settled is the last
 // write node ahead of the workflow's evaluator, so the next step is verify.

@@ -916,7 +916,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	}
 	splitParts := item.SplitPartIndex(splits)
 	for itemID, call := range noSplitCalls {
-		if call.DesignRunID != "" && latest[itemID] == call.DesignRunID && call.RunID != "" {
+		if call.DesignRunID != "" && latest[itemID] == call.DesignRunID && call.RunID != "" && !isPreVerifyS1Refusal(history.endings[call.RunID]) {
 			latest[itemID] = call.RunID
 		}
 	}
@@ -2142,6 +2142,21 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 					})
 					if w != nil && loadErr == nil {
 						if d, idx, ok := amendedSplitDonor(ac.Call, workBase, w); ok {
+							resumeNode = idx
+							donor = d
+							useSplitDonor = true
+						}
+					}
+				} else if call, ok := p.noSplitCalls[item.ItemID]; ok && call.DesignRunID != "" && p.latest[item.ItemID] == call.DesignRunID && isPreVerifyS1Refusal(p.history.endings[call.RunID]) && e == nil && !retainedGraph {
+					var workBase string
+					_ = p.withReader(func(r *store.Reader) error {
+						if rw, _, wb := reconstructSplitCallWorkflow(r, call); rw != nil {
+							w, loadErr, workBase = rw, nil, wb
+						}
+						return nil
+					})
+					if w != nil && loadErr == nil {
+						if d, idx, ok := amendedSplitDonor(call, workBase, w); ok {
 							resumeNode = idx
 							donor = d
 							useSplitDonor = true
@@ -4086,6 +4101,9 @@ func (p *planner) mayBeARetry(itemID string) bool {
 	if ac, ok := p.amendedSplitCalls[itemID]; ok && !ac.RequiresCandidateChange && ac.Call.DesignRunID != "" && p.latest[itemID] == ac.Call.DesignRunID {
 		return false
 	}
+	if call, ok := p.noSplitCalls[itemID]; ok && call.DesignRunID != "" && p.latest[itemID] == call.DesignRunID && isPreVerifyS1Refusal(p.history.endings[call.RunID]) {
+		return false
+	}
 	if p.answeredRewriteRuns[p.latest[itemID]] {
 		return false
 	}
@@ -4270,6 +4288,10 @@ func (p *planner) returnedEnding(itemID string) *ReturnedEnding {
 		}
 	}
 	return &ReturnedEnding{RunID: latest, Cause: cause, Detail: detail, Checks: e.Checks, WorkerSession: ws, Replan: e.Replan, ScopeEscapes: e.ScopeEscapes, ReadOnlyEscape: e.ReadOnlyEscape}
+}
+
+func isPreVerifyS1Refusal(e refusalPayload) bool {
+	return e.Step == RefusalVerifyNotDone && e.VerifyFeedback == nil && !e.Replan && e.Detail == preVerifySizeLimitDetail
 }
 
 // retry is one item's operator authorization, resolved against the store: which run it

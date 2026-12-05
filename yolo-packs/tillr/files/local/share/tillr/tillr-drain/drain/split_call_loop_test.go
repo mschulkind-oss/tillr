@@ -676,3 +676,136 @@ func TestSplitCallDesignDispatchUsesItemDirectoryUnderItemWorktrees(t *testing.T
 		t.Fatalf("split design run lane = %q (request %+v), want the item's own directory %q", d.LaneID, d.RunRequest, parent)
 	}
 }
+
+func TestSplitCallPreVerifyNoSplitAdvancesToVerifyWithoutReRunningWork(t *testing.T) {
+	f, l, parent := splitFixture(t)
+	ctx := context.Background()
+	l.cfg.Policy = splitTestDesignPolicy(t, "designer")
+	l.cfg.CandidateSizeLimits = &settings.CandidateSizeLimits{FileLimit: 2, AddedLineLimit: 5}
+
+	wfJSON := `{"name":"planned-build","version":1,"stages":[{"id":"plan","kind":"agent","seat":"plan","access":"read_only"},{"id":"work","kind":"agent","seat":"build","access":"write"},{"id":"verify","kind":"agent","seat":"verify","access":"read_only","judge_classes":["verification-only"]}],"edges":[{"from_node":"plan","to_node":"work"},{"from_node":"work","to_node":"verify"}],"exit":{"requires_nodes":["plan","work","verify"],"requires_candidate":"commit_required","evaluator_slot":"verify"}}`
+	var wf Workflow
+	if err := json.Unmarshal([]byte(wfJSON), &wf); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/planned-build@v1.json"), wfJSON)
+
+	workRunID := "run-preverify-s1-a1-n2"
+	base, head := commitTestFiles(t, f.root, 3, 2, workRunID)
+
+	workDecision := Decision{
+		ItemID:    parent,
+		LaneID:    "lane-1",
+		Seat:      "build",
+		Attempt:   1,
+		Workflow:  &wf,
+		NodeIndex: 1,
+		RunRequest: &run.Request{
+			RunID:   workRunID,
+			ItemID:  parent,
+			LaneID:  "lane-1",
+			Backend: "builder",
+		},
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		pw := pendingWork{
+			BaseSHA:  base,
+			Decision: workDecision,
+		}
+		if err := appendEffect(tx, dispatchStartedKind, workRunID, pw, l.cfg.Now()); err != nil {
+			return err
+		}
+		if err := appendEffect(tx, examinationDoneKind, workRunID, Candidate{ItemID: parent, RunID: workRunID, LaneID: "lane-1"}, l.cfg.Now()); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO lanes(lane_id, state) VALUES (?,'free')`, "lane-1"); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at, artifact_refs, event_seq) VALUES (?,?,?,?,?,?,?,?,?,(SELECT MAX(seq) FROM events))`,
+			workRunID, parent, "lane-1", "builder", run.StateExited, 0, 1000, 2000, "[]")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	if err := l.nodeOutcome(ctx, workDecision, "refused"); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.recordRefusal(ctx, Candidate{
+		ItemID:        parent,
+		LaneID:        "lane-1",
+		RunID:         workRunID,
+		Worktree:      f.root,
+		BaseSHA:       base,
+		HeadSHA:       head,
+		RefusalDetail: "candidate is over the size limit before verify",
+	}, RefusalVerifyNotDone); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		p, err := item.PendingSplitCall(r, parent)
+		if err != nil {
+			return err
+		}
+		if p == nil || p.RunID != workRunID || p.DonorSHA != head {
+			t.Fatalf("expected pending split call for %s (%s), got %+v", workRunID, head, p)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	d := decisionFor(t, l, parent).decision
+	if d.Action != ActionDispatch || d.Seat != "design" || d.SplitCall == nil {
+		t.Fatalf("expected split-call design dispatch, got %+v", d)
+	}
+	designRunID := d.RunRequest.RunID
+	rec := run.Record{RunID: designRunID, ItemID: parent, LaneID: d.LaneID, Backend: "designer", State: run.StateExited, ExitCode: intPtr(0)}
+	s, err = store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO lanes(lane_id, state) VALUES (?,'free')`, d.LaneID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at, artifact_refs, event_seq) VALUES (?,?,?,?,?,?,?,?,?,(SELECT MAX(seq) FROM events))`,
+			designRunID, parent, d.LaneID, "designer", run.StateExited, 0, 3000, 4000, "[]")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	log := "SPLIT-ANSWER: no-split\nREASON: one shared invariant prevents splitting\nRESULT: done\n"
+	outcome := l.settleSplitCallRun(ctx, d, *d.RunRequest, rec, d.LaneID, log, l.cfg.Now())
+	if outcome.err != nil {
+		t.Fatalf("settleSplitCallRun error = %v", outcome.err)
+	}
+
+	next := decisionFor(t, l, parent).decision
+	if next.Action != ActionDispatch || next.SplitCall != nil {
+		t.Fatalf("expected non-split-call dispatch after pre-verify no-split, got %+v", next)
+	}
+	if next.Seat != "verify" {
+		t.Fatalf("expected Seat=verify after pre-verify no-split, got seat=%q (returned=%+v)", next.Seat, next.Returned)
+	}
+	if next.Returned != nil {
+		t.Fatalf("expected nil Returned when advancing to verify, got %+v", next.Returned)
+	}
+	if next.Workflow == nil || next.NodeIndex != 2 || next.Workflow.Stages[next.NodeIndex].ID != "verify" {
+		t.Fatalf("expected verify stage (NodeIndex=2), got NodeIndex=%d wf=%+v", next.NodeIndex, next.Workflow)
+	}
+	if next.SplitDonor == nil || next.SplitDonor.SHA != head || next.SplitDonor.BaseSHA != base || next.SplitDonor.RunID != workRunID {
+		t.Fatalf("expected SplitDonor (%s..%s, run=%s), got %+v", base, head, workRunID, next.SplitDonor)
+	}
+	if next.NodeBaseSHA != head {
+		t.Fatalf("expected NodeBaseSHA=%s, got %s", head, next.NodeBaseSHA)
+	}
+}
