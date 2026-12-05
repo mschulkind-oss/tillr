@@ -313,6 +313,10 @@ try {
 }
 
 pi_prepare_harness_env() {
+    # Inherited Pi subagent-child markers from an enclosing Pi subagent session would
+    # cause pi-subagents to return early without registering --subagents-model-settings
+    # (and disable subagent spawning for this worker).
+    unset PI_SUBAGENT_CHILD PI_SUBAGENT_PARENT_SESSION PI_SUBAGENT_RUNNER_PID PI_SUBAGENTS_HERDR_BRIDGE
     if [ "${PI_HARNESS_REBUILT:-0}" = 1 ]; then
         pi_apply_yolo_session_home
         [ -n "${HOME:-}" ] ||
