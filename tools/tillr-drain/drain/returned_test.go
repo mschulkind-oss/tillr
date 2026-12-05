@@ -1,6 +1,16 @@
 package drain
 
-import "testing"
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/store"
+)
 
 func TestNormalizeEvidenceKeepsWhatTellsFailuresApart(t *testing.T) {
 	t.Parallel()
@@ -124,5 +134,138 @@ func TestConflictEndingKey(t *testing.T) {
 	}
 	if conflictEndingKey(nil, "", "run-x-a1") != "" {
 		t.Fatal("a conflict that names nothing has a key")
+	}
+}
+
+func TestReopenedItemClearsReopenedAfterRunAndReturnsRefusalBrief(t *testing.T) {
+	t.Parallel()
+	const itemID = "item-a"
+	f, l := passFixture(t, itemID)
+	at := l.cfg.Now()
+
+	// Seed an initial landed run and a subsequent verdicts-withdrawn reopen,
+	// with zero retired StateInProgress item-state events.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if err := applyTerminal(tx, run.Record{
+			RunID:        "run-landed-1",
+			ItemID:       itemID,
+			LaneID:       "lane-1",
+			Backend:      "fixture",
+			State:        run.StateExited,
+			ExitCode:     countPtr(0),
+			EndCause:     run.EndNormalExit,
+			StartedAt:    at.Add(-2 * time.Hour).Format(time.RFC3339),
+			FinishedAt:   at.Add(-2*time.Hour + time.Minute).Format(time.RFC3339),
+			ArtifactRefs: []run.ArtifactRef{},
+		}); err != nil {
+			return err
+		}
+		id := itemID
+		_, err := tx.Append(event.Event{
+			Kind:       item.VerdictsWithdrawnKind,
+			ObjectType: "item",
+			ObjectID:   &id,
+			Payload:    []byte(`{"reason":"sync-design","by":"tillr-item"}`),
+			At:         at.Add(-time.Hour),
+		})
+		return err
+	})
+
+	// Before any post-reopen run, reopenedAfterRun is true in both readers and the item
+	// dispatches cold (reason: ready, Returned: nil).
+	s, err := store.OpenRead(context.Background(), f.storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		full, err := readRunHistory(r)
+		if err != nil {
+			return err
+		}
+		if !full.reopenedAfterRun[itemID] {
+			t.Fatalf("readRunHistory: reopenedAfterRun[%q] = false, want true", itemID)
+		}
+		scoped, err := readRunHistoryForItems(r, []string{itemID}, []string{"run-landed-1"})
+		if err != nil {
+			return err
+		}
+		if !scoped.reopenedAfterRun[itemID] {
+			t.Fatalf("readRunHistoryForItems: reopenedAfterRun[%q] = false, want true", itemID)
+		}
+		return nil
+	}); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	s.Close()
+
+	first := mustPlan(t, l)[0].decision
+	if first.Action != ActionDispatch || first.Reason != ReasonReady || first.Returned != nil {
+		t.Fatalf("first post-reopen dispatch = %+v, want ready dispatch with nil Returned", first)
+	}
+
+	// Simulate the post-reopen run executing and failing a pre-gate refusal (RefusalFence).
+	const refusalDetail = "fence escape: touched outside allowed_paths"
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		runID := first.RunRequest.RunID
+		if err := applyTerminal(tx, run.Record{
+			RunID:        runID,
+			ItemID:       itemID,
+			LaneID:       first.LaneID,
+			Backend:      first.RunRequest.Backend,
+			State:        run.StateExited,
+			ExitCode:     countPtr(0),
+			EndCause:     run.EndNormalExit,
+			StartedAt:    at.Format(time.RFC3339),
+			FinishedAt:   at.Add(time.Minute).Format(time.RFC3339),
+			ArtifactRefs: []run.ArtifactRef{},
+		}); err != nil {
+			return err
+		}
+		return appendEffect(tx, RefusalKind, runID, refusalPayload{
+			ItemID: itemID,
+			Step:   RefusalFence,
+			Detail: refusalDetail,
+		}, at.Add(time.Minute))
+	})
+
+	// After the post-reopen run finishes, reopenedAfterRun clears in both readers.
+	s, err = store.OpenRead(context.Background(), f.storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		full, err := readRunHistory(r)
+		if err != nil {
+			return err
+		}
+		if full.reopenedAfterRun[itemID] {
+			t.Fatalf("readRunHistory: reopenedAfterRun[%q] = true after run, want false", itemID)
+		}
+		scoped, err := readRunHistoryForItems(r, []string{itemID}, []string{"run-landed-1", first.RunRequest.RunID})
+		if err != nil {
+			return err
+		}
+		if scoped.reopenedAfterRun[itemID] {
+			t.Fatalf("readRunHistoryForItems: reopenedAfterRun[%q] = true after run, want false", itemID)
+		}
+		return nil
+	}); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	s.Close()
+
+	// The subsequent dispatch receives returnedEnding and "## Your previous attempt" refusal detail.
+	second := mustPlan(t, l)[0].decision
+	if second.Action != ActionDispatch || second.Returned == nil {
+		t.Fatalf("second post-reopen dispatch = %+v, want dispatch with Returned ending", second)
+	}
+	if second.Returned.Cause != RefusalFence || !strings.Contains(second.Returned.Detail, refusalDetail) {
+		t.Fatalf("Returned = %+v, want Cause=%q and Detail containing %q", second.Returned, RefusalFence, refusalDetail)
+	}
+	brief := returnedBrief(*second.Returned)
+	if !strings.Contains(brief, "## Your previous attempt") || !strings.Contains(brief, refusalDetail) {
+		t.Fatalf("returnedBrief missing '## Your previous attempt' or refusal detail:\n%s", brief)
 	}
 }

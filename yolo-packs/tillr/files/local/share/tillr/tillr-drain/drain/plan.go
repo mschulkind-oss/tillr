@@ -6133,7 +6133,7 @@ type runHistory struct {
 	ranBefore map[string]bool
 	// verdictsWithdrawnSeq tracks the latest VerdictsWithdrawnKind event seq per item.
 	verdictsWithdrawnSeq map[string]int64
-	// reopenedAfterRun is true when an item's verdicts were withdrawn (reopened) after its last in-progress seq.
+	// reopenedAfterRun is true when an item's verdicts were withdrawn (reopened) after its latest run allocation or terminal event seq.
 	reopenedAfterRun map[string]bool
 	// waitReleases binds the last fulfilled named wait to the run it answered.
 	waitReleases map[string]string
@@ -6406,7 +6406,102 @@ func populateObstacleCallBackends(r *store.Reader, runIDs []string, calls map[st
 	return nil
 }
 
+func latestItemRunEventSeqs(r *store.Reader, itemIDs []string) (map[string]int64, error) {
+	if len(itemIDs) == 0 {
+		return nil, nil
+	}
+	seqs := make(map[string]int64, len(itemIDs))
+	const chunk = 400
+	for start := 0; start < len(itemIDs); start += chunk {
+		end := start + chunk
+		if end > len(itemIDs) {
+			end = len(itemIDs)
+		}
+		batch := itemIDs[start:end]
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+
+		args := make([]any, 0, len(batch)+2)
+		args = append(args, run.AllocateKind, run.FinishKind)
+		for _, id := range batch {
+			args = append(args, id)
+		}
+		rows, err := r.Query(`SELECT json_extract(payload, '$.item_id'), MAX(seq)
+ FROM events
+ WHERE kind IN (?, ?)
+  AND json_valid(payload)
+  AND json_extract(payload, '$.item_id') IN (`+placeholders+`)
+ GROUP BY json_extract(payload, '$.item_id')`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var itemID string
+			var seq int64
+			if err := rows.Scan(&itemID, &seq); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if seq > seqs[itemID] {
+				seqs[itemID] = seq
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+
+		runArgs := make([]any, len(batch))
+		for i, id := range batch {
+			runArgs[i] = id
+		}
+		rRows, err := r.Query(`SELECT item_id, COALESCE(MAX(event_seq), 0)
+ FROM runs
+ WHERE item_id IN (`+placeholders+`)
+ GROUP BY item_id`, runArgs...)
+		if err != nil {
+			if strings.Contains(err.Error(), "no such table: runs") {
+				continue
+			}
+			return nil, err
+		}
+		for rRows.Next() {
+			var itemID string
+			var seq int64
+			if err := rRows.Scan(&itemID, &seq); err != nil {
+				rRows.Close()
+				return nil, err
+			}
+			if seq > seqs[itemID] {
+				seqs[itemID] = seq
+			}
+		}
+		if err := rRows.Err(); err != nil {
+			rRows.Close()
+			return nil, err
+		}
+		rRows.Close()
+	}
+	return seqs, nil
+}
+
 func readItemStateHistory(r *store.Reader, history *runHistory) error {
+	withdrawnIDs := make([]string, 0, len(history.verdictsWithdrawnSeq))
+	for id, wSeq := range history.verdictsWithdrawnSeq {
+		if wSeq > 0 {
+			withdrawnIDs = append(withdrawnIDs, id)
+		}
+	}
+	runSeqs, err := latestItemRunEventSeqs(r, withdrawnIDs)
+	if err != nil {
+		return err
+	}
+	for _, id := range withdrawnIDs {
+		if history.verdictsWithdrawnSeq[id] > runSeqs[id] {
+			history.reopenedAfterRun[id] = true
+		}
+	}
+
 	rows, err := r.Query(`SELECT object_id,
  MAX(CASE WHEN json_extract(payload, '$.state') = ? THEN seq ELSE 0 END)
  FROM events
@@ -6422,7 +6517,6 @@ func readItemStateHistory(r *store.Reader, history *runHistory) error {
 			if selErr != nil {
 				return selErr
 			}
-			ranSeqs := map[string]int64{}
 			for _, e := range events {
 				if e.ObjectType != "item" || e.ObjectID == nil {
 					continue
@@ -6436,14 +6530,6 @@ func readItemStateHistory(r *store.Reader, history *runHistory) error {
 				history.known[*e.ObjectID] = true
 				if payload.State == StateInProgress {
 					history.ranBefore[*e.ObjectID] = true
-					if e.Seq > ranSeqs[*e.ObjectID] {
-						ranSeqs[*e.ObjectID] = e.Seq
-					}
-				}
-			}
-			for id, wSeq := range history.verdictsWithdrawnSeq {
-				if wSeq > ranSeqs[id] {
-					history.reopenedAfterRun[id] = true
 				}
 			}
 			return nil
@@ -6461,9 +6547,6 @@ func readItemStateHistory(r *store.Reader, history *runHistory) error {
 		if ranSeq != 0 {
 			history.ranBefore[itemID] = true
 		}
-		if history.verdictsWithdrawnSeq[itemID] > ranSeq {
-			history.reopenedAfterRun[itemID] = true
-		}
 	}
 	return rows.Err()
 }
@@ -6472,6 +6555,22 @@ func readItemStateHistoryForItems(r *store.Reader, itemIDs []string, history *ru
 	if len(itemIDs) == 0 {
 		return nil
 	}
+	var withdrawnIDs []string
+	for _, id := range itemIDs {
+		if history.verdictsWithdrawnSeq[id] > 0 {
+			withdrawnIDs = append(withdrawnIDs, id)
+		}
+	}
+	runSeqs, err := latestItemRunEventSeqs(r, withdrawnIDs)
+	if err != nil {
+		return err
+	}
+	for _, id := range withdrawnIDs {
+		if history.verdictsWithdrawnSeq[id] > runSeqs[id] {
+			history.reopenedAfterRun[id] = true
+		}
+	}
+
 	const chunk = 400
 	for start := 0; start < len(itemIDs); start += chunk {
 		end := start + chunk
@@ -6507,9 +6606,6 @@ func readItemStateHistoryForItems(r *store.Reader, itemIDs []string, history *ru
 			history.known[id] = true
 			if ranSeq != 0 {
 				history.ranBefore[id] = true
-			}
-			if history.verdictsWithdrawnSeq[id] > ranSeq {
-				history.reopenedAfterRun[id] = true
 			}
 		}
 		if err := rows.Err(); err != nil {
