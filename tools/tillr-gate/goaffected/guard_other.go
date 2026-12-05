@@ -229,7 +229,7 @@ func RunGuardedCommandBounded(cmd []string, cwd string, env []string, onLine fun
 		case r := <-readCh:
 			return r
 		case <-killTimer.C:
-			_ = syscall.Kill(-pid, syscall.SIGKILL)
+			_ = procgroup.Kill(pid)
 			return <-readCh
 		}
 	}
