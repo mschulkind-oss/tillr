@@ -3,6 +3,7 @@ package lanepool
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -376,4 +377,104 @@ func TestBlockBaseAtAdvancesPastLandedBlockedByAndCompanionPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestWritePreservedRefIdempotentForSameRunOrTree(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("same run ID", func(t *testing.T) {
+		t.Parallel()
+		root, laneRoot, storePath := initGuardRepo(t)
+		h := guardHost(root, laneRoot, storePath)
+		wt := filepath.Join(laneRoot, "lane-1", "worktree")
+		writeTestFile(t, filepath.Join(wt, "base.txt"), "edited\n")
+		runGitTest(t, wt, "add", "base.txt")
+		tree := runGitTest(t, wt, "write-tree")
+		ref := PreservedPrefix + "run-1"
+
+		if err := h.WritePreservedRef(ctx, wt, preserved.PreservedWork{RunID: "run-1", Ref: ref, Summary: "first"}, "commit-tree", tree, "-p", "HEAD"); err != nil {
+			t.Fatalf("first WritePreservedRef = %v", err)
+		}
+		firstSHA := runGitTest(t, wt, "rev-parse", ref)
+
+		if err := h.WritePreservedRef(ctx, wt, preserved.PreservedWork{RunID: "run-1", Ref: ref, Summary: "second"}, "commit-tree", tree, "-p", "HEAD"); err != nil {
+			t.Fatalf("second WritePreservedRef = %v, want idempotent nil", err)
+		}
+		if got := runGitTest(t, wt, "rev-parse", ref); got != firstSHA {
+			t.Fatalf("ref moved from %s to %s on idempotent write", firstSHA, got)
+		}
+	})
+
+	t.Run("same tree", func(t *testing.T) {
+		t.Parallel()
+		root, laneRoot, storePath := initGuardRepo(t)
+		h := guardHost(root, laneRoot, storePath)
+		wt := filepath.Join(laneRoot, "lane-1", "worktree")
+		writeTestFile(t, filepath.Join(wt, "base.txt"), "edited\n")
+		runGitTest(t, wt, "add", "base.txt")
+		tree := runGitTest(t, wt, "write-tree")
+		ref := PreservedPrefix + "run-same-tree"
+		existing := runGitTest(t, wt, "commit-tree", tree, "-p", "HEAD", "-m", "manual snapshot")
+		runGitTest(t, wt, "update-ref", ref, existing)
+
+		if err := h.WritePreservedRef(ctx, wt, preserved.PreservedWork{RunID: "run-same-tree", Ref: ref}, "commit-tree", tree, "-p", "HEAD"); err != nil {
+			t.Fatalf("WritePreservedRef(same tree) = %v, want idempotent nil", err)
+		}
+		if got := runGitTest(t, wt, "rev-parse", ref); got != existing {
+			t.Fatalf("ref moved from %s to %s on idempotent write", existing, got)
+		}
+	})
+
+	t.Run("different run ID fails", func(t *testing.T) {
+		t.Parallel()
+		root, laneRoot, storePath := initGuardRepo(t)
+		h := guardHost(root, laneRoot, storePath)
+		wt := filepath.Join(laneRoot, "lane-1", "worktree")
+		writeTestFile(t, filepath.Join(wt, "base.txt"), "edited\n")
+		runGitTest(t, wt, "add", "base.txt")
+		tree := runGitTest(t, wt, "write-tree")
+		ref := PreservedPrefix + "run-conflict"
+		foreignBody, err := json.Marshal(preserved.PreservedWork{RunID: "run-other", Ref: ref})
+		if err != nil {
+			t.Fatal(err)
+		}
+		foreign := runGitTest(t, wt, "commit-tree", tree, "-p", "HEAD", "-m", string(foreignBody))
+		runGitTest(t, wt, "update-ref", ref, foreign)
+
+		if err := h.WritePreservedRef(ctx, wt, preserved.PreservedWork{RunID: "run-conflict", Ref: ref}, "commit-tree", tree, "-p", "HEAD"); err == nil {
+			t.Fatal("WritePreservedRef(different run ID) = nil, want error")
+		}
+	})
+
+	t.Run("repeated PreserveWorkFromBase", func(t *testing.T) {
+		t.Parallel()
+		root, laneRoot, storePath := initGuardRepo(t)
+		h := guardHost(root, laneRoot, storePath)
+		s, err := store.Open(ctx, storePath, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES('item-a','Item A','open',1)`); err != nil {
+				return err
+			}
+			_, err := tx.Exec(`INSERT INTO dispatches(decision_id,item_id,lane_id,run_id,action,reason,dispatched_at) VALUES('dec-1','item-a','lane-1','run-repeat','dispatch','ready',1)`)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		s.Close()
+
+		writeTestFile(t, filepath.Join(laneRoot, "lane-1", FenceFile), "")
+		wt := filepath.Join(laneRoot, "lane-1", "worktree")
+		writeTestFile(t, filepath.Join(wt, "base.txt"), "edited\n")
+
+		if err := h.PreserveWorkFromBase(ctx, "lane-1", "run-repeat", "", "first"); err != nil {
+			t.Fatalf("first PreserveWorkFromBase = %v", err)
+		}
+		if err := h.PreserveWorkFromBase(ctx, "lane-1", "run-repeat", "", "second"); err != nil {
+			t.Fatalf("second PreserveWorkFromBase = %v", err)
+		}
+	})
 }

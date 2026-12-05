@@ -533,8 +533,34 @@ func (h RepoHost) WritePreservedRef(ctx context.Context, target string, p preser
 	if err != nil {
 		return drainmodel.Externalf("writing %s (%d files, %d staged files): git commit-tree in %s: %v: %s", p.Ref, len(p.Files), len(p.IndexFiles), target, err, strings.TrimSpace(stderr.String()))
 	}
-	_, err = h.git(ctx, target, "update-ref", p.Ref, strings.TrimSpace(string(sha)), "")
-	return err
+	newSHA := strings.TrimSpace(string(sha))
+	_, err = h.git(ctx, target, "update-ref", p.Ref, newSHA, "")
+	if err == nil {
+		return nil
+	}
+	return h.verifyExistingPreservedRef(ctx, target, p, newSHA, err)
+}
+
+func (h RepoHost) verifyExistingPreservedRef(ctx context.Context, target string, p preserved.PreservedWork, newSHA string, updateErr error) error {
+	existingSHA, err := h.revParse(ctx, target, p.Ref+"^{commit}")
+	if err != nil || existingSHA == "" {
+		return updateErr
+	}
+	if body, err := h.git(ctx, target, "show", "-s", "--format=%B", p.Ref); err == nil {
+		var existing preserved.PreservedWork
+		if json.Unmarshal([]byte(body), &existing) == nil && existing.RunID != "" {
+			if existing.RunID == p.RunID && (existing.Ref == "" || existing.Ref == p.Ref) {
+				return nil
+			}
+			return drainmodel.Externalf("preserved ref %s names a different run (%s): %v", p.Ref, existing.RunID, updateErr)
+		}
+	}
+	existingTree, err1 := h.revParse(ctx, target, p.Ref+"^{tree}")
+	newTree, err2 := h.revParse(ctx, target, newSHA+"^{tree}")
+	if err1 == nil && err2 == nil && existingTree != "" && existingTree == newTree {
+		return nil
+	}
+	return updateErr
 }
 
 func (h RepoHost) PreservationDisposition(ctx context.Context, runID string) (*preserved.PreservedWork, bool, error) {
