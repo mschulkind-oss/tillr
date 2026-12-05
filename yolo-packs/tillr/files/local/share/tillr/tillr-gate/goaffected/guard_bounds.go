@@ -14,6 +14,9 @@ const (
 	DefaultInvocationMaxScratchBytes = int64(1 << 30)
 	// DefaultScratchPollInterval is how often a guarded invocation checks scratch directory size.
 	DefaultScratchPollInterval = 5 * time.Second
+
+	// guardDrainGrace is how long output is still collected after the guard exits.
+	guardDrainGrace = 2 * time.Second
 )
 
 // GuardOptions configures wall-clock and scratch-size bounds for RunGuardedCommandBounded.

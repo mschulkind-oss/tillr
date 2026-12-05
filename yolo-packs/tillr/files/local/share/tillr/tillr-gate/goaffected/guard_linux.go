@@ -780,6 +780,30 @@ func RunGuardedCommandBounded(cmd []string, cwd string, env []string, onLine fun
 		scratchCh = scratchTicker.C
 	}
 
+	// The guard process exiting ends the invocation. Its output pipe reaches EOF only
+	// when every holder of the write end has closed it, so a process that escaped the
+	// guard's cleanup would otherwise keep this call alive past the guard's exit.
+	waitCh := make(chan error, 1)
+	go func() { waitCh <- proc.Wait() }()
+
+	var werr error
+	var waited bool
+	drainAfterExit := func() readResult {
+		grace := time.NewTimer(guardDrainGrace)
+		defer grace.Stop()
+		select {
+		case r := <-readCh:
+			return r
+		case <-grace.C:
+			_ = outR.Close()
+			r := <-readCh
+			if errors.Is(r.err, os.ErrClosed) {
+				r.err = nil
+			}
+			return r
+		}
+	}
+
 	terminateGuard := func() readResult {
 		_ = syscall.Kill(pid, syscall.SIGTERM)
 		closeLifeline()
@@ -788,9 +812,18 @@ func RunGuardedCommandBounded(cmd []string, cwd string, env []string, onLine fun
 		select {
 		case r := <-readCh:
 			return r
+		case werr = <-waitCh:
+			waited = true
+			return drainAfterExit()
 		case <-killTimer.C:
 			_ = procgroup.Kill(pid)
-			return <-readCh
+			select {
+			case r := <-readCh:
+				return r
+			case werr = <-waitCh:
+				waited = true
+				return drainAfterExit()
+			}
 		}
 	}
 
@@ -800,6 +833,10 @@ waitLoop:
 	for {
 		select {
 		case res = <-readCh:
+			break waitLoop
+		case werr = <-waitCh:
+			waited = true
+			res = drainAfterExit()
 			break waitLoop
 		case <-wallCh:
 			boundReason = fmt.Sprintf("go-affected: invocation wall-clock limit (%s) exceeded\n", opts.WallTimeout)
@@ -815,7 +852,9 @@ waitLoop:
 	}
 
 	_ = outR.Close()
-	werr := proc.Wait()
+	if !waited {
+		werr = <-waitCh
+	}
 
 	output := res.output
 	if boundReason != "" {
