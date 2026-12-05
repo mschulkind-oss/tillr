@@ -4,6 +4,7 @@ package run
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -80,6 +81,55 @@ func TestTriageMountOpsBindsActiveLaneRootReadOnly(t *testing.T) {
 		}
 		if customIdx >= laneDirIdx {
 			t.Fatalf("custom lane root read-only mount (%d) must precede writable laneDir mount (%d)", customIdx, laneDirIdx)
+		}
+	})
+
+	t.Run("trace-dir-writable-after-loop-ro", func(t *testing.T) {
+		root := t.TempDir()
+		lanesRoot := filepath.Join(root, ".tillr", "lanes")
+		loopRoot := filepath.Join(root, ".tillr", "loop")
+		laneDir := filepath.Join(lanesRoot, "triage-1")
+		workDir := filepath.Join(laneDir, "work")
+		traceDir := filepath.Join(loopRoot, "run-triage-1")
+		for _, d := range []string{lanesRoot, loopRoot, workDir} {
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		mounts := triageMountOps(root, lanesRoot, laneDir, workDir, "", traceDir, filepath.Join(root, ".tillr"))
+		loopROIdx := -1
+		traceRWIdx := -1
+		for i, m := range mounts {
+			if m.Dst == loopRoot && m.ReadOnly {
+				loopROIdx = i
+			}
+			if m.Dst == traceDir && !m.ReadOnly {
+				traceRWIdx = i
+			}
+		}
+		if loopROIdx == -1 {
+			t.Fatalf("missing read-only mount for %s in %+v", loopRoot, mounts)
+		}
+		if traceRWIdx == -1 {
+			t.Fatalf("missing writable mount for %s in %+v", traceDir, mounts)
+		}
+		if loopROIdx >= traceRWIdx {
+			t.Fatalf(".tillr/loop read-only mount (%d) must precede writable traceDir mount (%d)", loopROIdx, traceRWIdx)
+		}
+
+		if CanUseReadOnlyMountNS() {
+			cmd := exec.Command("/bin/true")
+			usedNS, err := prepareTriageExecCmd(cmd, "/bin/true", nil, root, lanesRoot, laneDir, workDir, "", traceDir, filepath.Join(root, ".tillr"))
+			if err != nil {
+				t.Fatalf("prepareTriageExecCmd: %v", err)
+			}
+			if !usedNS {
+				t.Fatalf("expected prepareTriageExecCmd to use mount namespace when CanUseReadOnlyMountNS is true")
+			}
+			if info, err := os.Stat(traceDir); err != nil || !info.IsDir() {
+				t.Fatalf("expected prepareTriageExecCmd to create traceDir %s: %v", traceDir, err)
+			}
 		}
 	})
 }

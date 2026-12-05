@@ -650,6 +650,12 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	}
 	env = append(withoutEnv(env, "GIT_CEILING_DIRECTORIES"), "GIT_CEILING_DIRECTORIES="+filepath.Dir(root))
 	if req.Seat == triageSeatName {
+		if req.RunID != "" && lookupEnvValue(env, "TILLR_TRACE_DIR") == "" {
+			if traceRepo := triageRepoRoot(root, env); traceRepo != "" {
+				traceDir := filepath.Join(traceRepo, ".tillr", "loop", req.RunID)
+				env = append(withoutEnv(env, "TILLR_TRACE_DIR"), "TILLR_TRACE_DIR="+traceDir)
+			}
+		}
 		env, err = installTriageGuard(durableDir, env)
 		if err != nil {
 			logFile.Close()

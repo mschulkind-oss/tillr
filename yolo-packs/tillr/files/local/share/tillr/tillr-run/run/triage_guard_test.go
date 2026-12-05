@@ -287,6 +287,7 @@ func TestTriageExecInstallsGuardAndReadOnlyView(t *testing.T) {
 	defer s.Close()
 
 	adapterPath := filepath.Join(base, "triage-adapter.sh")
+	wantTraceDir := filepath.Join(repoRoot, ".tillr", "loop", "run-triage-exec-1")
 	adapterScript := `#!/bin/sh
 set -e
 # Verify env vars.
@@ -294,6 +295,7 @@ set -e
 [ -z "${TILLR_PI_AGENT_DIRS_DIR:-}" ]
 [ -n "$BASH_ENV" ]
 [ "$BASH_ENV" = "$TILLR_SEAT_BASH_ENV" ]
+[ "$TILLR_TRACE_DIR" = "` + wantTraceDir + `" ]
 # Verify read-only view has README.md and hides .tillr / .yolo (in symlink fallback) or is read-only.
 test -r README.md
 # Verify writing to work dir fails.
@@ -301,8 +303,9 @@ if touch should-fail.txt 2>/dev/null; then
     echo "unexpected write in work dir succeeded" >&2
     exit 1
 fi
-# Verify writing in durable dir succeeds.
+# Verify writing in durable dir and trace dir succeeds.
 touch "$TILLR_PROGRESS_FILE"
+: >> "$TILLR_TRACE_DIR/trace.jsonl"
 printf 'RESULT: done\n'
 `
 	if err := os.WriteFile(adapterPath, []byte(adapterScript), 0o755); err != nil {

@@ -176,6 +176,11 @@ func prepareTriageExecCmd(cmd *exec.Cmd, adapterPath string, reqArgs []string, r
 	if err := os.MkdirAll(workDir, 0o755); err != nil {
 		return false, Internalf("creating triage work dir %q: %v", workDir, err)
 	}
+	if traceDir != "" {
+		if err := os.MkdirAll(traceDir, 0o755); err != nil {
+			return false, Internalf("creating triage trace dir %q: %v", traceDir, err)
+		}
+	}
 	mounts := triageMountOps(root, laneRoot, laneDir, workDir, durableDir, traceDir, storeDir)
 	return PrepareReadOnlyMountCmd(cmd, ReadOnlyMountConfig{
 		TargetPath: adapterPath,

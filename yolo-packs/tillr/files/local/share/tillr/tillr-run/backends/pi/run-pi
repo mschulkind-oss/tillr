@@ -210,7 +210,9 @@ fi
 pi_prepare_harness_env
 landing_promptless=
 set -- "$PI_HARNESS_BIN" --print --mode json --model "$model" --thinking "$effort"
-if [ -n "$session" ]; then
+if [ "${TILLR_SEAT:-}" = triage ] && [ "${TILLR_SESSION_MODE:-new}" != resume ]; then
+    set -- "$@" --no-session
+elif [ -n "$session" ]; then
     if [ "${TILLR_SESSION_MODE:-new}" = resume ]; then
         # --session-id creates a cold session when the id is gone. --session
         # requires an existing session, so the drain can record and replace a
