@@ -1,5 +1,6 @@
-# D-TW52, docs/design/tillr-watch.md Section 5.5: 60 seconds sits above the
-# ~40-second fast gate accepted in D-GR38 (2026-11-22 operator request).
+# D-TW-FGRS1, docs/design/tillr-watch/fast-gate-run-slow-cpu.md Section 2.1:
+# amends D-TW52 and D-TW-DRT4 (item 1) backward-only to key on sustained
+# load-invariant total CPU time with automatic clear_when.
 [[rule]]
 id = "fast-gate-run-slow"
 scope = "core"
@@ -9,18 +10,20 @@ severity = "warning"
 events = ["drain.fast-gate-timing"]
 
 [rule.thresholds]
-wall_ms = 60000
+total_cpu_ms = 120000
 
 [rule.when]
-group_by = "slowest_check"
-pattern = "predicate_match"
-match = 'event.wall_ms > threshold.wall_ms'
+group_by = "slowest_cpu_check"
+pattern = "consecutive_count"
+match = 'event.total_cpu_ms > threshold.total_cpu_ms'
+clear_when = 'event.total_cpu_ms <= threshold.total_cpu_ms'
+threshold = 3
 window = "1h"
 
 [rule.guidance]
-summary = "The fast gate took longer than {{threshold.wall_ms}} ms in {{count}} runs in the last hour; the slowest check was {{subject}} (latest {{event.wall_ms}} ms)."
+summary = "The fast gate exceeded {{threshold.total_cpu_ms}} ms total CPU in {{count}} consecutive runs within {{when.window}} (threshold {{when.threshold}}); the top CPU check was {{subject}} (latest {{event.total_cpu_ms}} ms total CPU, {{event.slowest_cpu_ms}} ms on {{subject}})."
 check = [
-  "Read gate.timing.jsonl in the run's directory. If the subject is unmeasured, the record gives no check's time.",
+  "Read gate.timing.jsonl in the run's directory to inspect per-check cpu_time_ms and total_cpu_ms.",
   "Run `tillr-trace slow --json` to inspect phase, check, and test-level bottlenecks.",
 ]
 do = ["Establish which check grew and what change made it grow."]

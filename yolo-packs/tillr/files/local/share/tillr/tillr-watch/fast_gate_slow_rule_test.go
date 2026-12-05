@@ -22,7 +22,7 @@ func TestFastGateSlowRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	findRule := func(id, group string, window time.Duration, clear bool) watch.Rule {
+	findRule := func(id, pattern, group string, threshold int64, window time.Duration, clear bool) watch.Rule {
 		t.Helper()
 		idx := slices.IndexFunc(rules, func(r watch.Rule) bool { return r.ID == id })
 		if idx < 0 {
@@ -31,14 +31,17 @@ func TestFastGateSlowRules(t *testing.T) {
 		r := rules[idx]
 		if r.Scope != "core" || r.Severity != "warning" || !r.Enabled ||
 			!slices.Equal(r.Reads.Events, []string{wire.FastGateTimingKind}) || len(r.Reads.Projections) != 0 ||
-			r.When.Pattern != watch.PredicateMatch || r.When.GroupBy != group || r.When.Window != window ||
+			r.When.Pattern != pattern || r.When.GroupBy != group || r.When.Threshold != threshold || r.When.Window != window ||
 			r.When.Match == nil || (r.When.ClearWhen != nil) != clear || r.Delivery.Receiver != "triage" {
 			t.Fatalf("unexpected configuration for %s: %+v", id, r)
 		}
 		return r
 	}
-	runRule := findRule("fast-gate-run-slow", "slowest_check", time.Hour, false)
-	medianRule := findRule("fast-gate-median-slow", "global", 24*time.Hour, true)
+	runRule := findRule("fast-gate-run-slow", watch.ConsecutiveCount, "slowest_cpu_check", 3, time.Hour, true)
+	if runRule.Thresholds["total_cpu_ms"] != 120000 {
+		t.Fatalf("expected fast-gate-run-slow threshold total_cpu_ms=120000, got %+v", runRule.Thresholds)
+	}
+	medianRule := findRule("fast-gate-median-slow", watch.PredicateMatch, "global", 1, 24*time.Hour, true)
 
 	fixture := func(t *testing.T, rule watch.Rule) (func(time.Time, map[string]any), func() []watch.Notice, func() []watch.AlertStatus, time.Time) {
 		t.Helper()
@@ -100,41 +103,60 @@ func TestFastGateSlowRules(t *testing.T) {
 	}
 
 	t.Run("run", func(t *testing.T) {
-		appendTiming, pending, _, now := fixture(t, runRule)
-		appendTiming(now.Add(-2*time.Hour), map[string]any{"wall_ms": 61000, "slowest_check": "old-check"})
-		appendTiming(now, map[string]any{"wall_ms": 59000, "slowest_check": "quiet-check"})
-		appendTiming(now, map[string]any{"wall_ms": 60000, "slowest_check": "boundary-check"})
+		appendTiming, pending, openAlerts, now := fixture(t, runRule)
+		// Out-of-window slow runs, at-or-below-threshold runs, and runs omitting CPU fields must not alert.
+		appendTiming(now.Add(-2*time.Hour), map[string]any{"wall_ms": 150000, "slowest_check": "old-check", "total_cpu_ms": 130000, "slowest_cpu_check": "old-check", "slowest_cpu_ms": 90000})
+		appendTiming(now.Add(-2*time.Hour), map[string]any{"wall_ms": 150000, "slowest_check": "old-check", "total_cpu_ms": 130000, "slowest_cpu_check": "old-check", "slowest_cpu_ms": 90000})
+		appendTiming(now.Add(-2*time.Hour), map[string]any{"wall_ms": 150000, "slowest_check": "old-check", "total_cpu_ms": 130000, "slowest_cpu_check": "old-check", "slowest_cpu_ms": 90000})
+		appendTiming(now, map[string]any{"wall_ms": 90000, "slowest_check": "quiet-check", "total_cpu_ms": 119000, "slowest_cpu_check": "quiet-check", "slowest_cpu_ms": 80000})
+		appendTiming(now, map[string]any{"wall_ms": 90000, "slowest_check": "boundary-check", "total_cpu_ms": 120000, "slowest_cpu_check": "boundary-check", "slowest_cpu_ms": 80000})
+		appendTiming(now, map[string]any{"wall_ms": 200000, "slowest_check": "unmeasured-cpu"})
+		appendTiming(now, map[string]any{"wall_ms": 200000, "slowest_check": "unmeasured-cpu"})
+		appendTiming(now, map[string]any{"wall_ms": 200000, "slowest_check": "unmeasured-cpu"})
 		if notices := pending(); len(notices) != 0 {
-			t.Fatalf("59s, 60s boundary, and out-of-window runs should not alert: %+v", notices)
+			t.Fatalf("out-of-window, <=120s CPU, and unmeasured-CPU runs should not alert: %+v", notices)
 		}
-		appendTiming(now, map[string]any{"wall_ms": 61000, "slowest_check": "go-test:example"})
+
+		// 1 or 2 consecutive slow runs must not alert.
+		appendTiming(now, map[string]any{"wall_ms": 50000, "slowest_check": "go-test:example", "total_cpu_ms": 125000, "slowest_cpu_check": "go-test:example", "slowest_cpu_ms": 90000})
+		if notices := pending(); len(notices) != 0 {
+			t.Fatalf("single slow CPU run should not alert: %+v", notices)
+		}
+		appendTiming(now, map[string]any{"wall_ms": 50000, "slowest_check": "go-test:example", "total_cpu_ms": 126000, "slowest_cpu_check": "go-test:example", "slowest_cpu_ms": 91000})
+		if notices := pending(); len(notices) != 0 {
+			t.Fatalf("two slow CPU runs should not alert: %+v", notices)
+		}
+
+		// A fast run resets the streak, so two more slow runs still do not alert.
+		appendTiming(now, map[string]any{"wall_ms": 40000, "slowest_check": "go-test:example", "total_cpu_ms": 120000, "slowest_cpu_check": "go-test:example", "slowest_cpu_ms": 85000})
+		appendTiming(now, map[string]any{"wall_ms": 50000, "slowest_check": "go-test:example", "total_cpu_ms": 127000, "slowest_cpu_check": "go-test:example", "slowest_cpu_ms": 92000})
+		appendTiming(now, map[string]any{"wall_ms": 50000, "slowest_check": "go-test:example", "total_cpu_ms": 128000, "slowest_cpu_check": "go-test:example", "slowest_cpu_ms": 93000})
+		if notices := pending(); len(notices) != 0 {
+			t.Fatalf("interrupted streak (2 + fast + 2) should not alert: %+v", notices)
+		}
+
+		// 3rd consecutive slow run within 1h opens one alert with rendered guidance.
+		appendTiming(now, map[string]any{"wall_ms": 55000, "slowest_check": "go-test:example", "total_cpu_ms": 135000, "slowest_cpu_check": "go-test:example", "slowest_cpu_ms": 98000})
 		notices := pending()
 		if len(notices) != 1 || notices[0].Bundle.Subject != "go-test:example" {
-			t.Fatalf("expected named slowest check: %+v", notices)
+			t.Fatalf("expected named slowest_cpu_check alert: %+v", notices)
 		}
 		guidance := notices[0].Bundle.Guidance
-		if !strings.Contains(guidance.Summary, "go-test:example") || !strings.Contains(guidance.Summary, "longer than 60000 ms") ||
-			!strings.Contains(guidance.Summary, "latest 61000 ms") ||
+		if !strings.Contains(guidance.Summary, "go-test:example") ||
+			!strings.Contains(guidance.Summary, "120000 ms") ||
+			!strings.Contains(guidance.Summary, "3 consecutive runs") ||
+			!strings.Contains(guidance.Summary, "1h") ||
+			!strings.Contains(guidance.Summary, "135000 ms total CPU") ||
+			!strings.Contains(guidance.Summary, "98000 ms on go-test:example") ||
 			!strings.Contains(strings.Join(guidance.Check, " "), "gate.timing.jsonl") ||
-			!strings.Contains(strings.Join(guidance.Check, " "), "tillr-trace slow --json") ||
-			!strings.Contains(strings.Join(guidance.Check, " "), "unmeasured") {
+			!strings.Contains(strings.Join(guidance.Check, " "), "tillr-trace slow --json") {
 			t.Fatalf("missing rendered check or investigation guidance: %+v", guidance)
 		}
-		firstID := notices[0].AlertID
-		appendTiming(now, map[string]any{"wall_ms": 60001, "slowest_check": "go-test:example"})
-		appendTiming(now, map[string]any{"wall_ms": 59000, "slowest_check": "go-test:example"})
-		if again := pending(); len(again) != 1 || again[0].AlertID != firstID {
-			t.Fatalf("repeat slow run or faster run should retain the episode: %+v", again)
-		}
-		appendTiming(now, map[string]any{"wall_ms": 60001, "slowest_check": "unmeasured"})
-		notices = pending()
-		idx := slices.IndexFunc(notices, func(n watch.Notice) bool { return n.Bundle.Subject == "unmeasured" })
-		if len(notices) != 2 || idx < 0 {
-			t.Fatalf("expected a separate unmeasured alert: %+v", notices)
-		}
-		guidance = notices[idx].Bundle.Guidance
-		if !strings.Contains(guidance.Summary, "unmeasured") || !strings.Contains(strings.Join(guidance.Check, " "), "no check") {
-			t.Fatalf("unmeasured fallback not explained: %+v", guidance)
+
+		// Subsequent fast run auto-clears the open alert.
+		appendTiming(now, map[string]any{"wall_ms": 35000, "slowest_check": "go-test:example", "total_cpu_ms": 120000, "slowest_cpu_check": "go-test:example", "slowest_cpu_ms": 80000})
+		if alerts := openAlerts(); len(alerts) != 0 {
+			t.Fatalf("total_cpu_ms at threshold should auto-clear open alert: %+v", alerts)
 		}
 	})
 
@@ -182,7 +204,7 @@ func TestShippedRuleThresholdOverrides(t *testing.T) {
 [[override]]
 id = "fast-gate-run-slow"
 [override.thresholds]
-wall_ms = 420000
+total_cpu_ms = 420000
 
 [[override]]
 id = "fast-gate-median-slow"
@@ -220,8 +242,14 @@ threshold_duration = "7205s"
 		t.Cleanup(func() { s.Close() })
 		now := time.Date(2026, 11, 27, 1, 36, 0, 0, time.UTC)
 		e := watch.Evaluator{Store: s, Rules: []watch.Rule{byID["fast-gate-run-slow"]}, Clock: func() time.Time { return now }}
-		appendTiming := func(run string, wallMS int64) {
-			body, _ := json.Marshal(map[string]any{"wall_ms": wallMS, "slowest_check": "go-test:slow"})
+		appendTiming := func(run string, totalCPUMS, slowestCPUMS int64) {
+			body, _ := json.Marshal(map[string]any{
+				"wall_ms":           1000,
+				"slowest_check":     "go-test:slow",
+				"total_cpu_ms":      totalCPUMS,
+				"slowest_cpu_check": "go-test:slow",
+				"slowest_cpu_ms":    slowestCPUMS,
+			})
 			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 				_, err := tx.Append(event.Event{Kind: wire.FastGateTimingKind, ObjectType: "run", ObjectID: &run, At: now, Payload: body})
 				return err
@@ -229,24 +257,45 @@ threshold_duration = "7205s"
 				t.Fatal(err)
 			}
 		}
-		appendTiming("run-under", 420000)
+		for i := 1; i <= 3; i++ {
+			appendTiming(fmt.Sprintf("run-under-%d", i), 420000, 300000)
+		}
 		if _, err := e.EvaluateRules(ctx); err != nil {
 			t.Fatal(err)
 		}
 		if notices, err := e.Pending(ctx, "tillr-triage"); err != nil || len(notices) != 0 {
-			t.Fatalf("420000ms at overridden threshold should not alert: notices=%+v err=%v", notices, err)
+			t.Fatalf("3 runs at 420000ms overridden threshold should not alert: notices=%+v err=%v", notices, err)
 		}
-		appendTiming("run-over", 435000)
+		appendTiming("run-over-1", 435000, 310000)
+		appendTiming("run-over-2", 435000, 310000)
+		if _, err := e.EvaluateRules(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if notices, err := e.Pending(ctx, "tillr-triage"); err != nil || len(notices) != 0 {
+			t.Fatalf("2 runs above overridden threshold should not alert: notices=%+v err=%v", notices, err)
+		}
+		appendTiming("run-over-3", 435000, 310000)
 		if _, err := e.EvaluateRules(ctx); err != nil {
 			t.Fatal(err)
 		}
 		notices, err := e.Pending(ctx, "tillr-triage")
 		if err != nil || len(notices) != 1 {
-			t.Fatalf("expected 1 alert above overridden threshold: notices=%+v err=%v", notices, err)
+			t.Fatalf("expected 1 alert after 3rd consecutive run above overridden threshold: notices=%+v err=%v", notices, err)
 		}
 		summary := notices[0].Bundle.Guidance.Summary
 		if !strings.Contains(summary, "420000 ms") || !strings.Contains(summary, "435000 ms") {
 			t.Fatalf("expected overridden threshold 420000 ms and observed 435000 ms in summary: %q", summary)
+		}
+		appendTiming("run-clear", 420000, 300000)
+		if _, err := e.EvaluateRules(ctx); err != nil {
+			t.Fatal(err)
+		}
+		st, err := e.ReadStatus(ctx, func(string) (bool, error) { return false, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(st.Alerts) != 0 {
+			t.Fatalf("follow-up run at overridden threshold should clear alert: %+v", st.Alerts)
 		}
 	})
 
