@@ -1873,6 +1873,9 @@ func briefValuesFor(recorded stagedItem, spec StageSpec, target, targetKind, bas
 	if carriesDesignCompanionPlanRule(seat) {
 		settled += "\n\n" + DesignCompanionPlanRule
 	}
+	if carriesPlanCompanionSchemaRule(seat) {
+		settled += "\n\n" + PlanCompanionSchemaRule
+	}
 	if seat == "design" {
 		if spec.BlockConflict != nil && spec.BlockConflict.TriageVersion == "" {
 			settled += "\n\n" + policy.ConflictDesignTriage + "\n\n" + policy.ConflictDesignEarlyLanding

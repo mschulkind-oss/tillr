@@ -113,6 +113,9 @@ func (s *LaneStager) stagePlain(ctx context.Context, spec StageSpec, def definit
 	if carriesDesignCompanionPlanRule(seat) {
 		settled += "\n\n" + DesignCompanionPlanRule
 	}
+	if carriesPlanCompanionSchemaRule(seat) {
+		settled += "\n\n" + PlanCompanionSchemaRule
+	}
 	if seat == "design" && (spec.Node == nil || spec.Node.Access == "write") {
 		settled += "\n\n" + policy.DesignActivitySplit
 	}

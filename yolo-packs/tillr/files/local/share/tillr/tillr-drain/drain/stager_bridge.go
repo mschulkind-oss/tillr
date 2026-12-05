@@ -66,6 +66,7 @@ const (
 	DesignProvenanceRule        = stager.DesignProvenanceRule
 	DesignOpenQuestionRule      = stager.DesignOpenQuestionRule
 	DesignCompanionPlanRule     = stager.DesignCompanionPlanRule
+	PlanCompanionSchemaRule     = stager.PlanCompanionSchemaRule
 	DesignDecisionRule          = stager.DesignDecisionRule
 )
 
@@ -279,6 +280,10 @@ func carriesDesignOpenQuestionRule(seat string) bool {
 
 func carriesDesignCompanionPlanRule(seat string) bool {
 	return stager.CarriesDesignCompanionPlanRule(seat)
+}
+
+func carriesPlanCompanionSchemaRule(seat string) bool {
+	return stager.CarriesPlanCompanionSchemaRule(seat)
 }
 
 func seatLines(policy *Policy) string {

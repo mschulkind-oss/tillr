@@ -713,6 +713,11 @@ const DesignOpenQuestionRule = "Open-question gate (§2.2a): zero open questions
 // plans are general advice, updated in place without blob-SHA restamping) in design-seat briefs.
 const DesignCompanionPlanRule = "Companion plans (`<topic>-plan.md`) are general advice (§2.4): whenever you edit a design document and a companion `<topic>-plan.md` exists, update the companion plan in the same commit when requirements, decisions, or task scope changed (no `**Design stamped at:**` blob stamp is required; leave the `plan` seat as the last defense on plan quality)."
 
+// PlanCompanionSchemaRule states the required companion-plan frontmatter and task heading
+// schema upfront in plan-seat briefs so pre-gate companion-plan validation does not reject
+// missing frontmatter or malformed task headings.
+const PlanCompanionSchemaRule = "Companion-plan schema (when writing or updating a `<stem>-plan.md` companion plan): frontmatter must include `status: accepted`, `stage: DECIDED`, `planning-actions: none`, and `depends-on` naming `<stem>.md`; under `## Tasks`, every task heading must use `### Task <local_id>: <Title>` (for example `### Task s1: Build feature`, never `### Task 1 — ...`), with `- **After:**`, `- **Seat:**`, `- **Waits on questions:**`, and `- **Criteria:**`."
+
 // DesignDecisionRule instructs the build seat, on its first turn, to check the governing
 // design decisions and to hand a design change it needs to the design seat (D-PSS2).
 const DesignDecisionRule = "On turn 1, before editing code, check the governing docs/design/ decisions for this task. When fulfilling the task alters or requires a design decision those documents do not settle, stop immediately without editing and end with `OBSTACLE: definition` (with `CRITERIA:`, `EVIDENCE:`, and `DECISIONS:` where applicable) so the design seat updates docs/design/ first."
@@ -745,6 +750,11 @@ func CarriesDesignOpenQuestionRule(seat string) bool {
 // carriesDesignCompanionPlanRule answers whether a seat's brief carries DesignCompanionPlanRule.
 func CarriesDesignCompanionPlanRule(seat string) bool {
 	return seat == "design"
+}
+
+// CarriesPlanCompanionSchemaRule answers whether a seat's brief carries PlanCompanionSchemaRule.
+func CarriesPlanCompanionSchemaRule(seat string) bool {
+	return seat == "plan"
 }
 
 // seatLines describes every mapped seat in stable order, without choosing a backend.

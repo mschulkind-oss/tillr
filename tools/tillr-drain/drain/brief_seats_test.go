@@ -529,6 +529,15 @@ func TestBriefDesignOpenQuestionRuleBySeat(t *testing.T) {
 			t.Fatalf("DesignCompanionPlanRule missing %q: %q", want, DesignCompanionPlanRule)
 		}
 	}
+	for _, want := range []string{
+		"Companion-plan schema",
+		"planning-actions: none",
+		"### Task <local_id>: <Title>",
+	} {
+		if !strings.Contains(PlanCompanionSchemaRule, want) {
+			t.Fatalf("PlanCompanionSchemaRule missing %q: %q", want, PlanCompanionSchemaRule)
+		}
+	}
 	template, err := filepath.Abs(filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"))
 	if err != nil {
 		t.Fatal(err)
@@ -566,6 +575,10 @@ func TestBriefDesignOpenQuestionRuleBySeat(t *testing.T) {
 			}
 			if brief := renderFor(recorded, spec, capability); strings.Contains(brief, DesignCompanionPlanRule) {
 				t.Fatalf("capability=%s seat=%q: unexpected companion plan rule in brief", capability, seat)
+			}
+			wantPlanSchema := seat == "plan"
+			if got := strings.Contains(renderFor(recorded, spec, capability), PlanCompanionSchemaRule); got != wantPlanSchema {
+				t.Fatalf("capability=%s seat=%q: contains plan companion schema rule = %v, want %v", capability, seat, got, wantPlanSchema)
 			}
 		}
 	}
