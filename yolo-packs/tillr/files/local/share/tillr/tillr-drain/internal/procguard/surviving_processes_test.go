@@ -278,3 +278,128 @@ func TestSurvivingRunProcessesRealSubprocessOutsideLane(t *testing.T) {
 		t.Fatalf("got %+v, want single PID %d", procs, pid)
 	}
 }
+
+func TestScanRunSurvivorsExcludesSelfChildSubprocessesWithoutRunMarkers(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	procRoot := filepath.Join(dir, "proc")
+	laneDir := filepath.Join(dir, "lanes", "item-restart-mid")
+	worktreeDir := filepath.Join(laneDir, "worktree")
+	runTmp := filepath.Join(dir, "tmp", "tr-run-1")
+	for _, d := range []string{procRoot, worktreeDir, runTmp} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	storePath := filepath.Join(dir, "state.db")
+
+	const selfPID = 5000
+	// Self and parent shell.
+	writeSyntheticProc(t, procRoot, syntheticProcSpec{PID: 100, PPID: 1, Cwd: "/tmp", Cmdline: []string{"bash"}})
+	writeSyntheticProc(t, procRoot, syntheticProcSpec{PID: selfPID, PPID: 100, Cwd: "/tmp", Cmdline: []string{"tillr-drain"}})
+
+	// 1. Direct child of selfPID without run env markers (e.g. observeRunCommitted git shim).
+	writeSyntheticProc(t, procRoot, syntheticProcSpec{
+		PID: 5001, PPID: selfPID, Cwd: "/tmp",
+		Cmdline: []string{"/bin/sh", "/tmp/shims/bin/git", "-C", worktreeDir, "show", "-s", "--format=%ct", "HEAD"},
+	})
+	// 2. Grandchild of selfPID without run env markers (sh shim -> git).
+	writeSyntheticProc(t, procRoot, syntheticProcSpec{
+		PID: 5002, PPID: 5001, Cwd: "/tmp",
+		Cmdline: []string{"git", "-C", worktreeDir, "show", "-s", "--format=%ct", "HEAD"},
+	})
+	// 3. Direct child of selfPID carrying outer-store markers (!= storePath).
+	writeSyntheticProc(t, procRoot, syntheticProcSpec{
+		PID: 5003, PPID: selfPID, Cwd: "/tmp",
+		Cmdline: []string{"git", "-C", worktreeDir, "rev-parse", "--verify", "HEAD"},
+		Env: map[string]string{
+			"TILLR_ROOT_RUN_ID":     "outer-run",
+			"TILLR_ROOT_LOOP_STORE": filepath.Join(dir, "outer.db"),
+		},
+	})
+	// 4. Grandchild of selfPID whose parent IS a marked run process for storePath,
+	// with env scrubbed on the grandchild: MUST still be detected.
+	writeSyntheticProc(t, procRoot, syntheticProcSpec{
+		PID: 5004, PPID: selfPID, Cwd: "/tmp", Cmdline: []string{"tillr-run"},
+		Env: map[string]string{
+			"TILLR_RUN_ID":     "run-1",
+			"TILLR_LOOP_STORE": storePath,
+		},
+	})
+	writeSyntheticProc(t, procRoot, syntheticProcSpec{
+		PID: 5005, PPID: 5004, Cwd: "/tmp",
+		Cmdline: []string{"sleep", "60", runTmp},
+	})
+	// 5. Orphaned env-scrubbed process (ppid == 1) matching worktreeDir: MUST still be detected.
+	writeSyntheticProc(t, procRoot, syntheticProcSpec{
+		PID: 5006, PPID: 1, Cwd: "/tmp",
+		Cmdline: []string{"worker", worktreeDir},
+	})
+
+	matches, err := ScanRunSurvivors(SurvivorMatchInput{
+		ProcRoot:  procRoot,
+		SelfPID:   selfPID,
+		UID:       uint32(os.Geteuid()),
+		StorePath: storePath,
+		Runs: []RunSurvivorSpec{{
+			RunID:      "run-1",
+			LaneID:     "item-restart-mid",
+			RunTmpDirs: []string{runTmp},
+			LaneDir:    laneDir,
+		}},
+		UnleasedLanes: map[string]string{"item-restart-mid": laneDir},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(matches) != 3 {
+		t.Fatalf("got %d matches, want 3 (5004, 5005, 5006): %+v", len(matches), matches)
+	}
+	for i, wantPID := range []int{5004, 5005, 5006} {
+		if matches[i].Process.PID != wantPID {
+			t.Fatalf("matches[%d].Process.PID = %d, want %d (all=%+v)", i, matches[i].Process.PID, wantPID, matches)
+		}
+	}
+}
+
+func TestSurvivingRunProcessesRealSelfChildGitSubprocessExcluded(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	storePath := filepath.Join(dir, "state.db")
+	laneRoot := filepath.Join(dir, "lanes")
+	worktreeDir := filepath.Join(laneRoot, "item-restart-mid", "worktree")
+	if err := os.MkdirAll(worktreeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s := openTestProcStore(t, storePath)
+	ctx := context.Background()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at, artifact_refs, event_seq)
+			VALUES ('run-1', 'item-restart-mid', 'item-restart-mid', 'pi', 'exited', '2026-12-02T00:00:00Z', '2026-12-02T00:01:00Z', '[]', 1)`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO lanes(lane_id, state, run_id) VALUES ('item-restart-mid', 'idle', NULL)`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate tillr-drain's own child sh/git subprocess referencing worktreeDir without run markers.
+	cmd := exec.Command("sh", "-c", "sleep 60", "_", worktreeDir)
+	cmd.Dir = "/tmp"
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+
+	procs, err := SurvivingRunProcessesWithOptions(storePath, "run-1", SurvivingOptions{
+		LaneRoot: laneRoot,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(procs) != 0 {
+		t.Fatalf("got %+v, want 0 (own child subprocess without run markers must be excluded)", procs)
+	}
+}

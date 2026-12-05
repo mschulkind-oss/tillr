@@ -741,17 +741,26 @@ func TestSurvivingRunProcessesRootLineageAndEnvScrubbedTmp(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = pRoot.Process.Kill(); _ = pRoot.Wait() })
 
+	shBin, err := exec.LookPath("sh")
+	if err != nil {
+		t.Fatal(err)
+	}
 	sleepBin, err := exec.LookPath("sleep")
 	if err != nil {
 		t.Fatal(err)
 	}
-	pScrubbed := exec.Command("sh", "-c", `trap 'kill $c 2>/dev/null; exit 0' TERM; "`+sleepBin+`" 60 & c=$!; wait $c`, "_", runTmp)
-	pScrubbed.Dir = "/tmp"
-	pScrubbed.Env = []string{}
-	if err := pScrubbed.Start(); err != nil {
+	pScrubbedCmd := exec.Command(shBin, "-c", `"`+shBin+`" -c 'trap "kill \$c 2>/dev/null; exit 0" TERM; "`+sleepBin+`" 60 & c=$!; wait $c' _ "$1" </dev/null >/dev/null 2>&1 & echo $!`, "_", runTmp)
+	pScrubbedCmd.Dir = "/tmp"
+	pScrubbedCmd.Env = []string{}
+	pScrubbedOut, err := pScrubbedCmd.Output()
+	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = pScrubbed.Process.Signal(syscall.SIGTERM); _ = pScrubbed.Wait() })
+	pScrubbedPID, err := strconv.Atoi(strings.TrimSpace(string(pScrubbedOut)))
+	if err != nil {
+		t.Fatalf("parse scrubbed pid %q: %v", string(pScrubbedOut), err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(pScrubbedPID, syscall.SIGTERM) })
 
 	_, held := l.checkSurvivingRunProcesses(context.Background(), d.ItemID, d.LaneID, rec.RunID)
 	if !held {
@@ -775,7 +784,7 @@ func TestSurvivingRunProcessesRootLineageAndEnvScrubbedTmp(t *testing.T) {
 			if row.Reason != ReasonRunProcessesLive {
 				t.Fatalf("why reason = %q, want %q", row.Reason, ReasonRunProcessesLive)
 			}
-			pid1, pid2 := pRoot.Process.Pid, pScrubbed.Process.Pid
+			pid1, pid2 := pRoot.Process.Pid, pScrubbedPID
 			if pid1 > pid2 {
 				pid1, pid2 = pid2, pid1
 			}

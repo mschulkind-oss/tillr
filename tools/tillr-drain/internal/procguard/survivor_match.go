@@ -171,6 +171,56 @@ func parseProcEnvMarkers(env []byte) procEnvMarkers {
 	return m
 }
 
+func (m procEnvMarkers) hasRunMarker(storePath string) bool {
+	if m.execID != "" || m.rootExecID != "" {
+		return true
+	}
+	if storePath == "" {
+		return m.runID != "" || m.rootRunID != "" || m.rootLaneID != ""
+	}
+	return (m.runID != "" && m.store == storePath) ||
+		(m.rootRunID != "" && m.rootStore == storePath) ||
+		(m.rootLaneID != "" && m.rootStore == storePath)
+}
+
+func isSelfChildWithoutRunMarkers(procRoot string, selfPID, pid, ppid int, markers procEnvMarkers, storePath string, uid uint32, ancestors map[int]bool) bool {
+	if selfPID <= 1 || markers.hasRunMarker(storePath) {
+		return false
+	}
+	if ppid == selfPID {
+		return true
+	}
+	seen := map[int]bool{pid: true}
+	cur := ppid
+	for range 64 {
+		if cur == selfPID {
+			return true
+		}
+		if cur <= 1 || ancestors[cur] || seen[cur] {
+			return false
+		}
+		seen[cur] = true
+		dir := filepath.Join(procRoot, strconv.Itoa(cur))
+		owned, gone, err := sameUIDProcess(dir, uid)
+		if gone || err != nil || !owned {
+			return false
+		}
+		env, err := RunProcessEnvironment(dir, uid)
+		if err != nil {
+			return false
+		}
+		if parseProcEnvMarkers(env).hasRunMarker(storePath) {
+			return false
+		}
+		nextPPID, _, live, err := readSurvivorProcStat(procRoot, cur)
+		if err != nil || !live || nextPPID <= 0 {
+			return false
+		}
+		cur = nextPPID
+	}
+	return false
+}
+
 func readProcLink(path string) (string, bool, error) {
 	target, err := os.Readlink(path)
 	if ProcessGone(err) {
@@ -294,7 +344,8 @@ func procPathsMatchAny(cwd, exe string, cmdArgs [][]byte, dirs []preparedDir) bo
 
 // ScanRunSurvivors scans ProcRoot once for live non-zombie same-UID processes
 // matching any run in Runs or unleased lane in UnleasedLanes, excluding self,
-// ancestors, PID 1, and processes belonging to LiveRunIDs.
+// ancestors, self's own unmarked child/descendant processes, PID 1, and
+// processes belonging to LiveRunIDs.
 func ScanRunSurvivors(in SurvivorMatchInput) ([]MatchedSurvivor, error) {
 	procRoot := in.ProcRoot
 	if procRoot == "" {
@@ -367,6 +418,9 @@ func ScanRunSurvivors(in SurvivorMatchInput) ([]MatchedSurvivor, error) {
 		if in.LiveRunIDs[markers.runID] || in.LiveRunIDs[markers.rootRunID] {
 			continue
 		}
+		if selfPID > 1 && ppid == selfPID && !markers.hasRunMarker(in.StorePath) {
+			continue
+		}
 
 		cwd, gone, err := readProcLink(filepath.Join(dir, "cwd"))
 		if gone {
@@ -425,6 +479,9 @@ func ScanRunSurvivors(in SurvivorMatchInput) ([]MatchedSurvivor, error) {
 			}
 		}
 		if !matched {
+			continue
+		}
+		if isSelfChildWithoutRunMarkers(procRoot, selfPID, pid, ppid, markers, in.StorePath, in.UID, ancestors) {
 			continue
 		}
 

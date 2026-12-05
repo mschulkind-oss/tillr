@@ -395,17 +395,30 @@ func TestLaneChildrenRootLineageTmpAndAutoRestore(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = pRoot.Process.Kill(); _ = pRoot.Wait() })
 
+	shBin, err := exec.LookPath("sh")
+	if err != nil {
+		t.Fatal(err)
+	}
 	sleepBin, err := exec.LookPath("sleep")
 	if err != nil {
 		t.Fatal(err)
 	}
-	pScrubbed := exec.Command("sh", "-c", `trap 'kill $c 2>/dev/null; exit 0' TERM; "`+sleepBin+`" 60 & c=$!; wait $c`, "_", runTmp)
-	pScrubbed.Dir = "/tmp"
-	pScrubbed.Env = []string{}
-	if err := pScrubbed.Start(); err != nil {
+	pScrubbedCmd := exec.Command(shBin, "-c", `"`+shBin+`" -c 'trap "kill \$c 2>/dev/null; exit 0" TERM; "`+sleepBin+`" 60 & c=$!; wait $c' _ "$1" </dev/null >/dev/null 2>&1 & echo $!`, "_", runTmp)
+	pScrubbedCmd.Dir = "/tmp"
+	pScrubbedCmd.Env = []string{}
+	pScrubbedOut, err := pScrubbedCmd.Output()
+	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = pScrubbed.Process.Signal(syscall.SIGTERM); _ = pScrubbed.Wait() })
+	pScrubbedPID, err := strconv.Atoi(strings.TrimSpace(string(pScrubbedOut)))
+	if err != nil {
+		t.Fatalf("parse scrubbed pid %q: %v", string(pScrubbedOut), err)
+	}
+	pScrubbedStart, err := processStart(pScrubbedPID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(pScrubbedPID, syscall.SIGTERM) })
 
 	pLive := exec.Command("sleep", "60")
 	pLive.Dir = "/tmp"
@@ -426,7 +439,7 @@ func TestLaneChildrenRootLineageTmpAndAutoRestore(t *testing.T) {
 	if c == nil || !c.out || c.reason != ReasonLaneChildren {
 		t.Fatalf("expected %s to hold %s, got %+v", ReasonLaneChildren, d.LaneID, c)
 	}
-	pid1, pid2 := pRoot.Process.Pid, pScrubbed.Process.Pid
+	pid1, pid2 := pRoot.Process.Pid, pScrubbedPID
 	if pid1 > pid2 {
 		pid1, pid2 = pid2, pid1
 	}
@@ -448,8 +461,10 @@ func TestLaneChildrenRootLineageTmpAndAutoRestore(t *testing.T) {
 
 	_ = pRoot.Process.Kill()
 	_ = pRoot.Wait()
-	_ = pScrubbed.Process.Signal(syscall.SIGTERM)
-	_ = pScrubbed.Wait()
+	_ = syscall.Kill(pScrubbedPID, syscall.SIGTERM)
+	if err := waitProcessExit(context.Background(), pScrubbedPID, pScrubbedStart); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := l.recheckLanes(context.Background()); err != nil {
 		t.Fatal(err)
