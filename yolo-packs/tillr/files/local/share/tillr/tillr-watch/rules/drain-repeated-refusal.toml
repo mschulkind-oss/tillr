@@ -31,7 +31,7 @@ check = [
   "Inspect the candidate runs and gate verdicts for {{distinct_values}} (`tillr run show {{event.object_id}}`) before retrying queued items against {{subject}}.",
 ]
 do = [
-  "Repair the shared failure behind {{subject}} blocking {{distinct_values}}, or file and track a remediation item (`tillr watch track {{alert_id}} --item <item-id> --by <who>`).",
+  "Repair the shared failure behind {{subject}} blocking {{distinct_values}}, or file a remediation item and settle this alert (`tillr watch settle {{alert_id}} --store <path> --by <who> --outcome <fix-rule|fix-fault> --item <item-id>`).",
   "Once a landing succeeds (`land.landing` with `result == \"landed\"`), verify this alert clears automatically.",
 ]
 

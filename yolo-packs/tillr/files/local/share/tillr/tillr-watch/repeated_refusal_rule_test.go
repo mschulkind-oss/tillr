@@ -257,6 +257,8 @@ func TestDrainRepeatedRefusalRule(t *testing.T) {
 		!strings.Contains(guidance.Summary, "item-between-b") ||
 		!strings.Contains(guidance.Summary, "run-second-distinct") ||
 		!strings.Contains(strings.Join(guidance.Check, " "), "failing checks: documents") ||
+		!strings.Contains(strings.Join(guidance.Do, " "), "tillr watch settle "+firstAlert.AlertID+" --store <path> --by <who> --outcome <fix-rule|fix-fault> --item <item-id>") ||
+		strings.Contains(strings.Join(guidance.Do, " "), "tillr watch track") ||
 		strings.Contains(strings.ToLower(allText), "unknown") ||
 		strings.Contains(strings.ToLower(allText), "expected") ||
 		strings.Contains(strings.ToLower(allText), "normal") {
