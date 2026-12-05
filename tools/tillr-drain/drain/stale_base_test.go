@@ -341,3 +341,94 @@ func TestStaleBaseDesignRunReportDoesNotReachTheOwner(t *testing.T) {
 		t.Fatalf("answered stale base did not restage: %+v", next)
 	}
 }
+
+func TestReopenedSyncDesignItemUsesPlanSeatAndFloorsBaseAtPriorLanding(t *testing.T) {
+	f, l := passFixture(t, "item-design-seat-profiles")
+	l.gatePolicy.LaneBase = "green"
+	l.cfg.Policy.Seats = map[string]string{"design": "fixture", "plan": "fixture"}
+	l.cfg.Policy.SeatLists = map[string][]string{"design": {"fixture"}, "plan": {"fixture"}}
+
+	if err := os.MkdirAll(filepath.Join(f.root, "docs", "design"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, "docs", "design", "seat-profiles.md"), "---\nstage: DRAFT\n---\n# Seat profiles\n")
+	runGit(t, f.root, "add", ".")
+	runGit(t, f.root, "commit", "-qm", "draft design doc")
+	green := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "update-ref", GreenRef, green)
+
+	// Attempt 3 landed DECIDED on trunk while refs/tillr/green still lags at green.
+	writeForkFile(t, filepath.Join(f.root, "docs", "design", "seat-profiles.md"), "---\nstage: DECIDED\nstatus: accepted\n---\n# Seat profiles\n")
+	runGit(t, f.root, "add", ".")
+	runGit(t, f.root, "commit", "-qm", "land decided design doc")
+	priorLanding := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	frozenGraph := `{"name":"single-worker","version":1,"stages":[{"id":"work","kind":"agent","seat":"design","access":"write"}],"edges":[]}`
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET seat='plan', body_ref='docs/design/seat-profiles.md' WHERE item_id='item-design-seat-profiles'`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO workflow_selections(item_id, workflow, source, graph) VALUES('item-design-seat-profiles', 'single-worker@v1', 'implicit', ?) ON CONFLICT(item_id) DO UPDATE SET workflow=excluded.workflow, source=excluded.source, graph=excluded.graph`, frozenGraph); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO landings(landing_id, item_id, run_id, verdict_id, result, base_sha, head_sha, trunk_before, trunk_after, event_seq) VALUES('l-3', 'item-design-seat-profiles', 'run-3', 'v-3', 'landed', ?, ?, ?, ?, 1)`, green, priorLanding, green, priorLanding)
+		return err
+	})
+
+	p := decisionFor(t, l, "item-design-seat-profiles")
+	if p.decision.Action != ActionDispatch {
+		t.Fatalf("reopened sync-design item decision = %+v, want dispatch", p.decision)
+	}
+	if p.decision.Workflow == nil || len(p.decision.Workflow.Stages) == 0 || p.decision.Workflow.Stages[0].Seat != "plan" {
+		t.Fatalf("reopened workflow stages = %+v, want work stage seat=plan", p.decision.Workflow)
+	}
+	ok, work, err := l.applyPlan(context.Background(), p, priorLanding, l.cfg.Now())
+	if err != nil || !ok || work == nil {
+		t.Fatalf("applyPlan reopened item: ok=%v work=%+v err=%v", ok, work, err)
+	}
+	if work.BaseSHA != priorLanding || work.Decision.NodeBaseSHA != priorLanding {
+		t.Fatalf("reopened base = (%s, %s), want prior landing %s (not lagging green %s)", work.BaseSHA, work.Decision.NodeBaseSHA, priorLanding, green)
+	}
+}
+
+func TestBlockBaseDoesNotRegressGreenPastPriorLanding(t *testing.T) {
+	f, l := passFixture(t, "item-design-seat-profiles")
+	l.gatePolicy.LaneBase = "green"
+	l.cfg.Policy.Seats = map[string]string{"plan": "fixture", "build": "fixture", "verify": "fixture"}
+	l.cfg.Policy.SeatLists = map[string][]string{"plan": {"fixture"}, "build": {"fixture"}, "verify": {"fixture"}}
+
+	if err := os.MkdirAll(filepath.Join(f.root, "docs", "design"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, "docs", "design", "seat-profiles.md"), "---\nstage: DECIDED\n---\n# Seat profiles\n")
+	runGit(t, f.root, "add", ".")
+	runGit(t, f.root, "commit", "-qm", "prior landing")
+	priorLanding := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	runGit(t, f.root, "commit", "--allow-empty", "-qm", "newer proved green")
+	newerGreen := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "update-ref", GreenRef, newerGreen)
+
+	runGit(t, f.root, "commit", "--allow-empty", "-qm", "unproved tip")
+	tip := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET seat='plan', body_ref='docs/design/seat-profiles.md' WHERE item_id='item-design-seat-profiles'`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO landings(landing_id, item_id, run_id, verdict_id, result, base_sha, head_sha, trunk_before, trunk_after, event_seq) VALUES('l-3', 'item-design-seat-profiles', 'run-3', 'v-3', 'landed', ?, ?, ?, ?, 1)`, priorLanding, priorLanding, priorLanding, priorLanding)
+		return err
+	})
+
+	p := decisionFor(t, l, "item-design-seat-profiles")
+	if p.decision.Action != ActionDispatch {
+		t.Fatalf("decision = %+v, want dispatch", p.decision)
+	}
+	ok, work, err := l.applyPlan(context.Background(), p, tip, l.cfg.Now())
+	if err != nil || !ok || work == nil {
+		t.Fatalf("applyPlan: ok=%v work=%+v err=%v", ok, work, err)
+	}
+	if work.BaseSHA != newerGreen || work.Decision.NodeBaseSHA != newerGreen {
+		t.Fatalf("base = (%s, %s), want newer green %s (not regressed to %s)", work.BaseSHA, work.Decision.NodeBaseSHA, newerGreen, priorLanding)
+	}
+}

@@ -136,6 +136,16 @@ func selectWorkflowFromStored(stored storedWorkflowSelection, root string, row i
 				return w, selected, source, err
 			}
 		}
+		if (selected == singleWorkerWorkflow || (selected == "" && w.Name == "single-worker")) && row.Seat != "" {
+			if policy != nil && policy.Seats[row.Seat] == "" {
+				return nil, selected, source, fmt.Errorf("workflow-unknown-seat: work: seat %s is not mapped by policy; %s", row.Seat, policy.SeatDeclaration())
+			}
+			for i := range w.Stages {
+				if w.Stages[i].ID == "work" {
+					w.Stages[i].Seat = row.Seat
+				}
+			}
+		}
 		return &w, selected, source, nil
 	}
 	if strings.HasPrefix(row.ItemID, "item-part-") {

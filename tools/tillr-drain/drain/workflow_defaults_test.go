@@ -359,3 +359,57 @@ func TestWorkflowDefaultsDesignSingleWorkerAndInFlightScouted(t *testing.T) {
 		t.Fatalf("in-flight design-from-scouts = (%v, %q, %q, %v), want preserved 3-stage graph", w, selected, source, err)
 	}
 }
+
+func TestSelectWorkflowRefreshesSingleWorkerSeatOnReopen(t *testing.T) {
+	policy := &Policy{Seats: map[string]string{"design": "fixture", "plan": "fixture", "classify": "fixture"}}
+	reopenedRow := itemRow{ItemID: "item-design-seat-profiles", Seat: "plan"}
+
+	// 1. Frozen single-stage single-worker@v1 graph from Attempt 1 (seat=design) refreshes to row.Seat=plan.
+	singleStageGraph := `{"name":"single-worker","version":1,"stages":[{"id":"work","kind":"agent","seat":"design","access":"write"}],"edges":[]}`
+	w, selected, source, err := selectWorkflowFromStored(storedWorkflowSelection{
+		selected: singleWorkerWorkflow,
+		source:   "implicit",
+		graph:    singleStageGraph,
+	}, t.TempDir(), reopenedRow, map[string]string{}, policy)
+	if err != nil || w == nil || selected != singleWorkerWorkflow || source != "implicit" {
+		t.Fatalf("single-stage reopened = (%v, %q, %q, %v), want single-worker@v1", w, selected, source, err)
+	}
+	if len(w.Stages) != 1 || w.Stages[0].ID != "work" || w.Stages[0].Seat != "plan" {
+		t.Fatalf("single-stage reopened stages = %+v, want work stage with seat=plan", w.Stages)
+	}
+
+	// 2. Frozen two-stage single-worker@v1 graph (classify -> work) refreshes only the work stage seat to plan.
+	twoStageGraph := `{"name":"single-worker","version":1,"stages":[{"id":"classify","kind":"agent","seat":"classify","access":"read_only"},{"id":"work","kind":"agent","seat":"design","access":"write"}],"edges":[{"from":"classify","to":"work"}]}`
+	w, _, _, err = selectWorkflowFromStored(storedWorkflowSelection{
+		selected: singleWorkerWorkflow,
+		source:   "implicit",
+		graph:    twoStageGraph,
+	}, t.TempDir(), reopenedRow, map[string]string{}, policy)
+	if err != nil || w == nil || len(w.Stages) != 2 {
+		t.Fatalf("two-stage reopened = (%v, %v), want 2 stages", w, err)
+	}
+	if w.Stages[0].Seat != "classify" || w.Stages[1].Seat != "plan" {
+		t.Fatalf("two-stage reopened seats = (%q, %q), want (classify, plan)", w.Stages[0].Seat, w.Stages[1].Seat)
+	}
+
+	// 3. Unmapped refreshed seat fails closed with workflow-unknown-seat.
+	unmappedPolicy := &Policy{Seats: map[string]string{"design": "fixture"}}
+	if _, _, _, err := selectWorkflowFromStored(storedWorkflowSelection{
+		selected: singleWorkerWorkflow,
+		source:   "implicit",
+		graph:    singleStageGraph,
+	}, t.TempDir(), reopenedRow, map[string]string{}, unmappedPolicy); err == nil || !strings.Contains(err.Error(), "workflow-unknown-seat") {
+		t.Fatalf("unmapped seat err = %v, want workflow-unknown-seat", err)
+	}
+
+	// 4. Non-single-worker graphs keep their stored stage seats.
+	scoutedGraph := `{"name":"scouted-design","version":1,"stages":[{"id":"scout","kind":"agent","seat":"scout","access":"read_only"},{"id":"work","kind":"agent","seat":"design","access":"write"}],"edges":[{"from":"scout","to":"work"}]}`
+	w, _, _, err = selectWorkflowFromStored(storedWorkflowSelection{
+		selected: "scouted-design@v1",
+		source:   "default",
+		graph:    scoutedGraph,
+	}, t.TempDir(), reopenedRow, map[string]string{}, policy)
+	if err != nil || w == nil || len(w.Stages) != 2 || w.Stages[1].Seat != "design" {
+		t.Fatalf("scouted-design seats = %+v, err=%v, want preserved design seat", w, err)
+	}
+}

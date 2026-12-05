@@ -645,6 +645,17 @@ func BlockBaseAt(ctx context.Context, r *store.Reader, root, base, tip, itemID s
 			base = landed
 		}
 	}
+	if landed, err := PriorItemLanding(ctx, r, root, tip, itemID); err != nil {
+		return "", err
+	} else if landed != "" && landed != base {
+		// Never cut a reopened item's lane from a commit older than its own prior
+		// landing, even when refs/tillr/green lags behind that landing.
+		if ok, err := ContainsCommit(ctx, root, base, landed); err != nil {
+			return "", err
+		} else if ok {
+			base = landed
+		}
+	}
 	if ref != "" {
 		cache := BlockSource{}
 		want, wantOK, err := BlockBodyAt(ctx, root, tip, ref, itemID, cache)
@@ -819,4 +830,40 @@ func DesignAnswerLanded(ctx context.Context, r *store.Reader, root, tip, itemID 
 		Reason: drainmodel.ReasonStaleBase,
 		Err:    fmt.Errorf("neither landing %s nor answer head %s for %s is contained in trunk %s", boundary.ShortSHA(after), boundary.ShortSHA(c.AnswerHead), itemID, boundary.ShortSHA(tip)),
 	}
+}
+
+// PriorItemLanding answers the latest trunk commit at which itemID landed on the trunk
+// (excluding fork landings), or "" when itemID has no prior trunk landing in tip.
+func PriorItemLanding(ctx context.Context, r *store.Reader, root, tip, itemID string) (string, error) {
+	var exists bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='landings')`).Scan(&exists); err != nil || !exists {
+		return "", err
+	}
+	var sha, ref string
+	err := r.QueryRow(`SELECT l.trunk_after, COALESCE(json_extract(e.payload, '$.base_ref'), '')
+		FROM landings l LEFT JOIN events e ON e.seq=l.event_seq AND e.kind='land.landing'
+		WHERE l.item_id=? AND l.result='landed' AND COALESCE(json_extract(e.payload, '$.base_ref'), '') NOT LIKE 'refs/heads/patch/%'
+		ORDER BY l.event_seq DESC, l.rowid DESC LIMIT 1`, itemID).Scan(&sha, &ref)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if sha == "" || strings.HasPrefix(ref, "refs/heads/patch/") {
+		return "", nil
+	}
+	if resolved, err := heavy.RewriteResolve(r, sha); err != nil {
+		return "", err
+	} else if resolved != "" {
+		sha = resolved
+	}
+	ok, err := ContainsCommit(ctx, root, sha, tip)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", nil
+	}
+	return sha, nil
 }
