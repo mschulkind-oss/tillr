@@ -212,6 +212,9 @@ func TestSourceLauncherLinkedWorktreeResolvesMainCheckoutTools(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(mainTools, "tillr-view"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(mainTools, "tillr-view", "go.mod"), []byte("module example.com/tillr-view\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(mainTools, "tillr-view", "main.go"), []byte("main-tree\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -277,6 +280,9 @@ func TestSourceLauncherRefusesForeignCheckoutSlot(t *testing.T) {
 
 	for _, co := range []string{checkoutA, checkoutB} {
 		if err := os.MkdirAll(filepath.Join(co, "tools", "tillr-view"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(co, "tools", "tillr-view", "go.mod"), []byte("module example.com/tillr-view\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(co, "tools", "tillr-view", "main.go"), []byte(filepath.Base(co)+"\n"), 0o644); err != nil {
@@ -435,5 +441,84 @@ func TestSourceLauncherCompileFailureDeletesTempAndDoesNotFallBack(t *testing.T)
 		if strings.HasPrefix(name, "tillr-view-") && strings.Contains(name, ".") && !strings.HasSuffix(name, ".obs") {
 			t.Fatalf("leftover temporary build artifact in cache: %s", name)
 		}
+	}
+}
+
+func TestSourceLauncherIgnoresNonGoToolsDirAndFallsBackToInstalledRoot(t *testing.T) {
+	repo := launcherRepoRoot(t)
+	launcher := filepath.Join(repo, "yolo-packs", "tillr", "programs", "tillr-drain", "run")
+
+	home := t.TempDir()
+	consumerRepo := t.TempDir()
+
+	runGit := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+
+	// Consumer git checkout with a non-Go tools/tillr-drain directory (no go.mod).
+	runGit(consumerRepo, "init", "-b", "main")
+	runGit(consumerRepo, "config", "user.name", "Test User")
+	runGit(consumerRepo, "config", "user.email", "test@example.com")
+	consumerToolsMod := filepath.Join(consumerRepo, "tools", "tillr-drain")
+	if err := os.MkdirAll(consumerToolsMod, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(consumerToolsMod, "README.md"), []byte("non-go consumer dir\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(consumerRepo, "add", ".")
+	runGit(consumerRepo, "commit", "-m", "init consumer repo")
+
+	// Installed pack root under $HOME/.local/share/tillr.
+	installedRoot := filepath.Join(home, ".local", "share", "tillr")
+	installedMod := filepath.Join(installedRoot, "tillr-drain")
+	if err := os.MkdirAll(installedMod, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(installedMod, "go.mod"), []byte("module example.com/tillr-drain\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(installedMod, "main.go"), []byte("installed-tree\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	fakebin := filepath.Join(home, "bin")
+	if err := os.MkdirAll(fakebin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	goStub := "#!/bin/sh\n" +
+		"if [ \"$1\" = build ]; then\n" +
+		"  v=$(cat \"$PWD/main.go\")\n" +
+		"  printf '%s\\n' '#!/bin/sh' \"printf '%s\\\\n' '$v'\" > \"$3\"\n" +
+		"  chmod +x \"$3\"\n" +
+		"else exit 1; fi\n"
+	if err := os.WriteFile(filepath.Join(fakebin, "go"), []byte(goStub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command(launcher)
+	cmd.Dir = consumerRepo
+	cmd.Env = cleanLauncherEnv(home, fakebin)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("consumer repo launcher call failed: %v\nstderr:\n%s", err, stderr.String())
+	}
+	if got := strings.TrimSpace(stdout.String()); got != "installed-tree" {
+		t.Fatalf("consumer repo stdout = %q, want installed-tree", got)
+	}
+	realInstalledRoot, err := filepath.EvalSymlinks(installedRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, tree, _, state := parseLauncherStatus(t, stderr.String())
+	if tree != realInstalledRoot || state != "built" {
+		t.Fatalf("consumer repo status = (tree=%q, state=%q), want (%q, built)", tree, state, realInstalledRoot)
 	}
 }

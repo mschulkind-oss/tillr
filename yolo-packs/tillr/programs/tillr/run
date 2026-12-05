@@ -92,7 +92,7 @@ else
 		case ${common_dir##*/} in
 		.git)
 			main_checkout=${common_dir%/.git}
-			if [ -d "$main_checkout/tools/$mod" ]; then
+			if [ -d "$main_checkout/tools/$mod" ] && [ -f "$main_checkout/tools/$mod/go.mod" ]; then
 				root=$(cd "$main_checkout/tools" && pwd -P)
 			fi
 			;;
@@ -121,7 +121,7 @@ if [ -L "$0" ]; then
 		case ${slot_common##*/} in
 		.git)
 			slot_checkout=${slot_common%/.git}
-			if [ -d "$slot_checkout/tools/$mod" ]; then
+			if [ -d "$slot_checkout/tools/$mod" ] && [ -f "$slot_checkout/tools/$mod/go.mod" ]; then
 				slot_tools=$(cd "$slot_checkout/tools" && pwd -P)
 			fi
 			;;
@@ -131,7 +131,7 @@ if [ -L "$0" ]; then
 		case $slot_real in
 		*/yolo-packs/tillr/programs/*/run)
 			slot_checkout=${slot_real%/yolo-packs/tillr/programs/*}
-			if [ -d "$slot_checkout/tools/$mod" ]; then
+			if [ -d "$slot_checkout/tools/$mod" ] && [ -f "$slot_checkout/tools/$mod/go.mod" ]; then
 				slot_tools=$(cd "$slot_checkout/tools" && pwd -P)
 			fi
 			;;

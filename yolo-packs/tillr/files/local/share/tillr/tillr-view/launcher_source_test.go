@@ -27,6 +27,9 @@ func TestSourceLauncherTillrViewResolvesAndRefusesForeignSlot(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(co, "tools", "tillr-view"), 0o755); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(filepath.Join(co, "tools", "tillr-view", "go.mod"), []byte("module example.com/tillr-view\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(filepath.Join(co, "tools", "tillr-view", "main.go"), []byte(filepath.Base(co)+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
