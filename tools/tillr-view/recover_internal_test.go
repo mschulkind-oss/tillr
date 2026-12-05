@@ -105,10 +105,9 @@ func TestHotJournalDiagnosisAndRetryAfterRecoveryOnSameServer(t *testing.T) {
 	if w.Code != 503 {
 		t.Fatalf("hot store: %d %s", w.Code, w.Body)
 	}
-	for _, note := range []string{"uncommitted writer", "SQLITE_READONLY_ROLLBACK", "tillr-store recover --store"} {
-		if !bytes.Contains(w.Body.Bytes(), []byte(note)) {
-			t.Fatalf("missing diagnosis %q: %s", note, w.Body)
-		}
+	// The view matches the library's contracted recovery code, never its sentence (RI-45).
+	if !bytes.Contains(w.Body.Bytes(), []byte(store.RecoveryCodeNeedsRecovery)) {
+		t.Fatalf("missing recovery code %q: %s", store.RecoveryCodeNeedsRecovery, w.Body)
 	}
 	after, err := os.ReadFile(path)
 	if err != nil {

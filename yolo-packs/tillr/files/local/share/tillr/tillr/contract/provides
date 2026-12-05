@@ -1,2 +1,13 @@
 # tillr contract: provides (docs/design/tillr-utility-contracts.md, P1)
-# Baseline manifest (Slice 5). Populated with pinned package and schema entries in Slice 10.
+# One entry per line: <kind> <name> <file under contract/ that holds it>. Every entry is
+# pinned by a test in tools/tillr/contract/contract_test.go (RI-40, RI-45, D-UC28).
+package record packages/record.txt
+package event packages/event.txt
+package store packages/store.txt
+package definition packages/definition.txt
+package settings packages/settings.txt
+package vantage packages/vantage.txt
+package watch packages/watch.txt
+package buildstamp packages/buildstamp.txt
+package setupcheck packages/setupcheck.txt
+name-set recovery-codes names/recovery-codes.txt

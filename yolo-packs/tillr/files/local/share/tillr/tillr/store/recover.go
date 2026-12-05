@@ -10,6 +10,11 @@ import (
 	"modernc.org/sqlite"
 )
 
+// RecoveryCodeNeedsRecovery is the structured code for a read that needs a writer to
+// recover a dead writer's rollback journal. It is the name a consumer matches beside
+// the human sentence, which may be reworded (RI-45, D-UC28).
+const RecoveryCodeNeedsRecovery = "store-needs-recovery"
+
 // NeedsRecovery identifies SQLite's extended SQLITE_READONLY_ROLLBACK code (776):
 // the reader needs a writer to undo a dead writer's uncommitted rollback journal.
 func NeedsRecovery(err error) bool {

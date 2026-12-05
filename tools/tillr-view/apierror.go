@@ -173,7 +173,7 @@ func storeVerdictFor(path string, err error) *storeVerdict {
 	}
 	if store.NeedsRecovery(err) {
 		return &storeVerdict{code: codeStoreUnreadable, state: stateUnreadable,
-			note: fmt.Sprintf("%s carries an uncommitted writer's transaction (SQLITE_READONLY_ROLLBACK, 776): run tillr-store recover --store %q, then Read it again; this face never writes the store", path, path)}
+			note: fmt.Sprintf("%s: %s needs a writer to recover it before it can be read; this face never writes the store", store.RecoveryCodeNeedsRecovery, path)}
 	}
 	return &storeVerdict{code: codeStoreUnreadable, state: stateUnreadable, note: err.Error()}
 }

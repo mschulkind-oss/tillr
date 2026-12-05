@@ -1,0 +1,15 @@
+Decode
+Encode
+Envelope
+ErrForeignSystem
+ErrUnsupportedVersion
+ExitExternal
+ExitIncompatible
+ExitInternal
+ExitNegative
+ExitOK
+ExitUsage
+Producer
+Subject
+SupportedVersion
+System
