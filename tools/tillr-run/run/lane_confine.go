@@ -2,6 +2,7 @@ package run
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -27,6 +28,9 @@ type LaneConfinement struct {
 	ShimLogDir  string
 	ReadOnly    bool
 }
+
+// errNSStatusClosed means the status pipe closed before the supervisor reported a start status.
+var errNSStatusClosed = errors.New("confined target status pipe closed before a start status")
 
 type laneStatusPipe interface {
 	waitStart() error

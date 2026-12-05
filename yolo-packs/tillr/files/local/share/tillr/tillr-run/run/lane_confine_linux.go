@@ -52,7 +52,7 @@ func (p *linuxNSStatusPipe) waitStart() error {
 		return errors.New(msg)
 	}
 	if err != nil {
-		return fmt.Errorf("confined target failed to start: %w", err)
+		return fmt.Errorf("confined target failed to start: %w: %w", errNSStatusClosed, err)
 	}
 	return fmt.Errorf("unexpected namespace start status %q", line)
 }

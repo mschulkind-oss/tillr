@@ -785,8 +785,14 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	startErr := cmd.Start()
 	if startErr == nil && nsStatus != nil {
 		if err := nsStatus.waitStart(); err != nil {
-			_ = cmd.Wait()
-			startErr = err
+			if errors.Is(err, errNSStatusClosed) && runCtx.Err() != nil {
+				// The context ended after the child began running and killed the supervisor
+				// before its "ok" was read: the run started and was cancelled, so fall
+				// through to the normal wait path and record the signalled end.
+			} else {
+				_ = cmd.Wait()
+				startErr = err
+			}
 		}
 	}
 	if startErr != nil {

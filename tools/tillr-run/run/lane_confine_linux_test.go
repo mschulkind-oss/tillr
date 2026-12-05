@@ -5,6 +5,7 @@ package run
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -459,4 +460,38 @@ exec "`+realTillrRun+`" "$@"
 			t.Fatalf("expected Read-only file system error, got:\n%s", out)
 		}
 	})
+}
+
+// A status pipe that closes with no start status (the supervisor was killed between
+// starting the target and reporting "ok") is reported as errNSStatusClosed, so Exec can
+// tell it from a real start failure when the context has ended.
+func TestNSStatusPipeClosedBeforeStartIsDistinguishable(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &linuxNSStatusPipe{r: r, w: w}
+	defer p.close()
+	// waitStart closes the parent's write end; closing the only other one is the EOF.
+	err = p.waitStart()
+	if !errors.Is(err, errNSStatusClosed) {
+		t.Fatalf("waitStart = %v, want errNSStatusClosed", err)
+	}
+}
+
+func TestNSStatusPipeErrStatusIsNotClosed(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &linuxNSStatusPipe{r: r}
+	defer p.close()
+	if _, err := fmt.Fprintln(w, "err:boom"); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	err = p.waitStart()
+	if err == nil || errors.Is(err, errNSStatusClosed) {
+		t.Fatalf("waitStart = %v, want a plain start error", err)
+	}
 }
