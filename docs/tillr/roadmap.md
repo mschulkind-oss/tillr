@@ -48,9 +48,7 @@ which entry waits. A question that blocks nothing yet is reached through its des
 | How public releases and the Homebrew formula are published, whether `tillr-pi` ships prebuilt packages, and whether macOS bottles wait on Darwin loop supervision | [`OQ-HI1`](../design/installing-tillr-outside-yolo.md#OQ-HI1) to [`OQ-HI3`](../design/installing-tillr-outside-yolo.md#OQ-HI3) | Slices 2 to 5 of entry 75 |
 | Which recorded decisions the owner keeps | [The provenance review](./decision-provenance-review.md) | Nothing is held; a decision overturned there reopens the design that rests on it |
 
-## 0. Queue, escalation, graph correctness, fast tests, and drain decomposition
-
-### Tier 0: Queue, escalation, and graph correctness
+## Tier 0: Queue, escalation, and graph correctness
 
 Top priority per the owner's 2026-12-04 direction: make sure Tier 0 actually happens — unify every conflict and hold path onto `worker -> designer -> whale -> owner` with live executable handlers, and cut `tillr-drain` over to the graph executor and fog-of-war `graphpolicy` / `graphstore` transformations so design fixups run as normal downstream graph nodes instead of `blocked` side-channels.
 
@@ -69,7 +67,7 @@ Top priority per the owner's 2026-12-04 direction: make sure Tier 0 actually hap
    downstream graph nodes, and deletes the legacy count/hash/hold/failover side-channels (`gp1`
    through `gp9`, zero open-question waits).
 
-### Tier 0.5: Observatory Control Room (orthogonal `+1` berth)
+## Tier 0.5: Observatory Control Room (orthogonal `+1` berth)
 
 Promoted per the owner's 2026-12-04 direction to run in parallel alongside Tier 0–2 on a dedicated `+1` ordinary berth (`--lanes 6`) because `tools/tillr-view/web/` and `tools/tillr-view/` do not contend with `tools/tillr-drain/`:
 
@@ -82,7 +80,7 @@ Promoted per the owner's 2026-12-04 direction to run in parallel alongside Tier 
    [`OQ-OCR3`](../design/observatory-control-room.md#OQ-OCR3) are settled as Option A
    (2026-12-04), ready for implementation planning and build.
 
-### Tier 1–2: Fast tests, caching, and drain decomposition
+## Tier 1–2: Fast tests, caching, and drain decomposition
 
 Second priority (2026-12-03 direction): bring `go-test-tillr-drain` and the fast gate under budget, parallelize and cache test work, and split the drain package into single-job internal packages before general feature work.
 
