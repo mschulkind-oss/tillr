@@ -3113,6 +3113,13 @@ func identifyDecision(decision *Decision) {
 	if decision.From == "candidate" && decision.Action != ActionHold {
 		decision.DecisionID += "-lane-" + decision.LaneID
 	}
+	// A paused run resumed on another backend via drain.backend-moved + run.resume
+	// settles under the same run_id with a different backend column. Distinguish
+	// settlements by backend so the post-resume settle does not collide with the
+	// pre-resume settle row.
+	if decision.Action == ActionSettle && decision.From == "running" && decision.RunRequest != nil && decision.RunRequest.Backend != "" {
+		decision.DecisionID += "-backend-" + decision.RunRequest.Backend
+	}
 	if decision.Action == ActionHold {
 		// A hold is not a transition. Its reason and the names explaining that reason
 		// distinguish it from other holds at this position. Hash the JSON array so

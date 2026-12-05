@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -321,4 +322,125 @@ func TestSettleDecisionIDNamesItsRun(t *testing.T) {
 	if again := settle("run-item-a-a2-n1"); again.DecisionID != first.DecisionID {
 		t.Fatalf("one run's settle changed id: %s then %s", first.DecisionID, again.DecisionID)
 	}
+}
+
+func TestSettleAfterBackendMovedResumeDoesNotCollide(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixtureWithLanes(t, 1, "item-a")
+	if err := os.MkdirAll(filepath.Join(f.root, "config/tillr/workflows"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/single-worker@v1.json"), `{"name":"single-worker","version":1,"stages":[{"id":"work","kind":"agent","seat":"build","access":"write"}],"edges":[]}`)
+	runGit(t, f.root, "add", ".")
+	runGit(t, f.root, "commit", "-qm", "single-worker workflow")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET workflow='single-worker@v1', seat='build', body_ref='' WHERE item_id='item-a'`)
+		return err
+	})
+	stage := &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md")}
+	l := f.loop(t, &recordingSteps{}, stage)
+	holdWALKeeper(t, f.storePath)
+	l.cfg.Lanes = []string{"lane-1"}
+	l.cfg.DisableFilingRead = true
+	l.cfg.Policy.Seats = map[string]string{"build": "backend-a"}
+	l.cfg.Policy.Backends = map[string]Backend{
+		"backend-a": {Adapter: "backend-a"},
+		"backend-b": {Adapter: "backend-b"},
+	}
+
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	at := l.cfg.Now().UTC().Truncate(time.Second)
+
+	// 1. Dispatch run-item-a-a1-n1 on backend-a.
+	dispatchPlan := decisionFor(t, l, "item-a")
+	if d := dispatchPlan.decision; d.Action != ActionDispatch || d.RunRequest == nil || d.RunRequest.Backend != "backend-a" {
+		t.Fatalf("initial plan = %+v, want ActionDispatch on backend-a", d)
+	}
+	ok, work, err := l.applyPlan(ctx, dispatchPlan, base, at)
+	if err != nil || !ok || work == nil {
+		t.Fatalf("claim dispatch: ok=%v work=%v err=%v", ok, work, err)
+	}
+	runID := work.Decision.RunRequest.RunID
+
+	// 2. Run pauses on backend-a; ActionSettle records the settle row with backend = "backend-a".
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return applyTerminal(tx, run.Record{
+			RunID: runID, ItemID: "item-a", LaneID: "lane-1", Backend: "backend-a",
+			State: run.StatePaused, EndCause: run.EndRestart,
+			StartedAt: at.Format(time.RFC3339), FinishedAt: at.Format(time.RFC3339),
+			ArtifactRefs: []run.ArtifactRef{},
+		})
+	})
+	pauseSettle := decisionFor(t, l, "item-a")
+	if d := pauseSettle.decision; d.Action != ActionSettle || d.RunRequest == nil || d.RunRequest.Backend != "backend-a" {
+		t.Fatalf("pause settle plan = %+v, want ActionSettle on backend-a", d)
+	}
+	if ok, _, err := l.applyPlan(ctx, pauseSettle, base, at); err != nil || !ok {
+		t.Fatalf("claim pause settle: ok=%v err=%v", ok, err)
+	}
+
+	// 3. Backend moves from backend-a to backend-b (drain.backend-moved) and run.resume
+	// resumes the same run_id on backend-b in a fresh session.
+	delete(l.cfg.Policy.Backends, "backend-a")
+	l.cfg.Policy.Seats["build"] = "backend-b"
+	resumedReq := *pauseSettle.decision.RunRequest
+	resumedReq.Backend = "backend-b"
+	resumedReq.Resume = true
+	resumedReq.FreshSession = true
+	if err := recordBackendMove(ctx, l.cfg.Store, BackendMove{
+		ItemID:      "item-a",
+		RunID:       runID,
+		Seat:        "build",
+		NodeID:      resumedReq.NodeID,
+		FromBackend: "backend-a",
+		ToBackend:   "backend-b",
+		Reason:      ReasonBackendMissing,
+	}, at.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if err := appendEffectOn(tx, run.ResumeKind, "run", runID, map[string]any{
+			"request":    resumedReq,
+			"run_id":     runID,
+			"item_id":    "item-a",
+			"lane_id":    "lane-1",
+			"backend":    "backend-b",
+			"session_id": "33b5f2d2-0cd4-4a49-b293-c58f5635561f",
+			"resumed_at": at.Add(2 * time.Second).Format(time.RFC3339),
+		}, at.Add(2*time.Second)); err != nil {
+			return err
+		}
+		return applyTerminal(tx, run.Record{
+			RunID: runID, ItemID: "item-a", LaneID: "lane-1", Backend: "backend-b",
+			State: run.StateExited, ExitCode: code(0), Resumed: true,
+			StartedAt: at.Add(2 * time.Second).Format(time.RFC3339), FinishedAt: at.Add(3 * time.Second).Format(time.RFC3339),
+			ArtifactRefs: []run.ArtifactRef{}, EndCause: run.EndNormalExit,
+		})
+	})
+
+	// 4. Post-finish ActionSettle on backend-b must succeed without DecisionCollisionError.
+	finishSettle := decisionFor(t, l, "item-a")
+	if d := finishSettle.decision; d.Action != ActionSettle || d.RunRequest == nil || d.RunRequest.RunID != runID || d.RunRequest.Backend != "backend-b" {
+		t.Fatalf("post-resume settle plan = %+v, want ActionSettle for %s on backend-b", d, runID)
+	}
+	if ok, _, err := l.applyPlan(ctx, finishSettle, base, at.Add(4*time.Second)); err != nil || !ok {
+		t.Fatalf("post-resume ActionSettle failed: ok=%v err=%v; next=%+v", ok, err, decisionFor(t, l, "item-a").decision)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if faults["item-a"].Seq != 0 {
+			t.Fatalf("unexpected item fault after post-resume settle: %+v", faults["item-a"])
+		}
+		var count int
+		if err := r.QueryRow(`SELECT count(*) FROM dispatches WHERE item_id='item-a' AND action='settle' AND run_id=?`, runID).Scan(&count); err != nil {
+			return err
+		}
+		if count != 2 {
+			t.Fatalf("settle rows for %s = %d, want 2 (backend-a and backend-b)", runID, count)
+		}
+		return nil
+	})
 }
