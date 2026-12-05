@@ -11,15 +11,17 @@ import (
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/docquestions"
 	"github.com/mschulkind-oss/tillr/vantage"
+	"github.com/pelletier/go-toml/v2"
 )
 
 // GitRunner executes a git subcommand in dir and returns stdout.
 type GitRunner func(ctx context.Context, dir string, args ...string) (string, error)
 
 type candidateDesign struct {
-	path   string
-	stage  string
-	status string
+	path    string
+	stage   string
+	status  string
+	content string
 }
 
 // ValidateZeroOQStage enforces design-zero-oq-stage-mismatch on design-seat and
@@ -56,7 +58,7 @@ func ValidateZeroOQStage(ctx context.Context, itemID, seat, worktree, baseSHA, h
 		if !hasStage {
 			continue
 		}
-		designs = append(designs, candidateDesign{path: p, stage: fmStage, status: fmStatus})
+		designs = append(designs, candidateDesign{path: p, stage: fmStage, status: fmStatus, content: content})
 	}
 	if len(designs) == 0 {
 		return "", nil
@@ -66,10 +68,12 @@ func ValidateZeroOQStage(ctx context.Context, itemID, seat, worktree, baseSHA, h
 	var idx vantage.VantageIndex
 	if preloaded != nil {
 		idx = *preloaded
-	} else if len(questionsCmd) > 0 {
-		idx = vantage.ReadVantageIndex(ctx, worktree, questionsCmd)
 	} else {
-		idx = docquestions.ReadTree(worktree)
+		var err error
+		idx, err = readCandidateIndex(ctx, worktree, headSHA, designs, git)
+		if err != nil {
+			return "", err
+		}
 	}
 
 	var findings []string
@@ -122,10 +126,84 @@ func isExcludedMarkdownPath(p string) bool {
 }
 
 func readCandidateFile(ctx context.Context, worktree, headSHA, p string, git GitRunner) (string, error) {
-	if raw, err := os.ReadFile(filepath.Join(worktree, filepath.FromSlash(p))); err == nil {
-		return string(raw), nil
+	if headSHA != "" && git != nil {
+		return git(ctx, worktree, "show", headSHA+":"+p)
 	}
-	return git(ctx, worktree, "show", headSHA+":"+p)
+	raw, err := os.ReadFile(filepath.Join(worktree, filepath.FromSlash(p)))
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}
+
+type vantagePlanningConfig struct {
+	Planning struct {
+		Stages map[string]string `toml:"stages"`
+	} `toml:"planning"`
+}
+
+func readStagesAtCommit(ctx context.Context, worktree, headSHA string, git GitRunner) (map[string]string, error) {
+	listed, err := git(ctx, worktree, "ls-tree", "--name-only", headSHA, ".vantage.toml")
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(listed) == "" {
+		return docquestions.DefaultStages(), nil
+	}
+	raw, err := git(ctx, worktree, "show", headSHA+":.vantage.toml")
+	if err != nil {
+		return nil, err
+	}
+	var cfg vantagePlanningConfig
+	if err := toml.Unmarshal([]byte(raw), &cfg); err != nil {
+		return nil, fmt.Errorf("parsing .vantage.toml at %s: %w", headSHA, err)
+	}
+	if len(cfg.Planning.Stages) == 0 {
+		return docquestions.DefaultStages(), nil
+	}
+	return cfg.Planning.Stages, nil
+}
+
+// readCandidateIndex builds a docquestions.Index from the candidate commit headSHA
+// so stage roles, status, own questions, and #OQ-* depends-on targets are all
+// evaluated consistently against headSHA rather than the working tree on disk.
+func readCandidateIndex(ctx context.Context, worktree, headSHA string, designs []candidateDesign, git GitRunner) (vantage.VantageIndex, error) {
+	stages, err := readStagesAtCommit(ctx, worktree, headSHA, git)
+	if err != nil {
+		return vantage.VantageIndex{}, err
+	}
+	docs := make([]docquestions.DocumentInfo, 0, len(designs))
+	parsed := make(map[string]bool, len(designs))
+	for _, d := range designs {
+		info := docquestions.ParseDocument(d.path, []byte(d.content), stages)
+		docs = append(docs, info)
+		parsed[info.Path] = true
+	}
+	for i := 0; i < len(designs); i++ {
+		for _, dep := range docs[i].DependsOn {
+			if strings.TrimSpace(dep.Fragment) == "" {
+				continue
+			}
+			target := filepath.ToSlash(filepath.Clean(dep.Target))
+			if target == "" || target == "." || parsed[target] {
+				continue
+			}
+			parsed[target] = true
+			listed, err := git(ctx, worktree, "ls-tree", "--name-only", headSHA, "--", target)
+			if err != nil {
+				return vantage.VantageIndex{}, err
+			}
+			if strings.TrimSpace(listed) == "" {
+				continue
+			}
+			raw, err := git(ctx, worktree, "show", headSHA+":"+target)
+			if err != nil {
+				return vantage.VantageIndex{}, err
+			}
+			docs = append(docs, docquestions.ParseDocument(target, []byte(raw), stages))
+		}
+	}
+	return docquestions.NewIndex(stages, docs), nil
 }
 
 func parseFrontmatterStageAndStatus(text string) (stage, status string, hasStage bool) {

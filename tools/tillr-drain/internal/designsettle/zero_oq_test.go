@@ -198,3 +198,118 @@ func TestZeroOQStageMismatchUnit(t *testing.T) {
 		}
 	})
 }
+
+func writeWorktreeFile(t *testing.T, dir, rel, content string) {
+	t.Helper()
+	abs := filepath.Join(dir, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(abs, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestZeroOQStageCandidateHeadSHAVsStaleWorktree(t *testing.T) {
+	t.Parallel()
+
+	const openQ = "## Open Questions\n\n1. 💬 **OQ-1: Still open?**\n\n   <!-- vantage: question id=OQ-1 -->\n\n   **Answer:**\n   > _(empty — fill in when decided)_\n"
+	const answeredQ = "## Open Questions\n\n1. ✅ **OQ-1: Answered.**\n\n   <!-- vantage: question id=OQ-1 -->\n\n   **Answer:**\n   Settled.\n"
+
+	t.Run("headSHA decided accepted allowed despite stale worktree open stage", func(t *testing.T) {
+		dir, base := initGitRepo(t)
+		head := commitFile(t, dir, "docs/design/foo.md", "---\ntitle: Foo\nstage: DECIDED\nstatus: accepted\n---\n# Foo\n")
+		writeWorktreeFile(t, dir, "docs/design/foo.md", "---\ntitle: Foo\nstage: DESIGN\nstatus: in-review\n---\n# Foo\n")
+
+		got, err := ValidateZeroOQStage(context.Background(), "item-design-foo", "design", dir, base, head, nil, nil, testGitRunner)
+		if err != nil {
+			t.Fatalf("ValidateZeroOQStage: %v", err)
+		}
+		if got != "" {
+			t.Fatalf("unexpected refusal when headSHA is DECIDED/accepted: %s", got)
+		}
+	})
+
+	t.Run("headSHA open stage zero OQ refused despite stale worktree decided", func(t *testing.T) {
+		dir, base := initGitRepo(t)
+		head := commitFile(t, dir, "docs/design/foo.md", "---\ntitle: Foo\nstage: DESIGN\nstatus: in-review\n---\n# Foo\n")
+		writeWorktreeFile(t, dir, "docs/design/foo.md", "---\ntitle: Foo\nstage: DECIDED\nstatus: accepted\n---\n# Foo\n")
+
+		got, err := ValidateZeroOQStage(context.Background(), "item-design-foo", "design", dir, base, head, nil, nil, testGitRunner)
+		if err != nil {
+			t.Fatalf("ValidateZeroOQStage: %v", err)
+		}
+		if !strings.Contains(got, "docs/design/foo.md") {
+			t.Fatalf("got %q, want refusal naming docs/design/foo.md", got)
+		}
+	})
+
+	t.Run("headSHA zero OQ open stage refused despite stale worktree open question", func(t *testing.T) {
+		dir, base := initGitRepo(t)
+		head := commitFile(t, dir, "docs/design/foo.md", "---\ntitle: Foo\nstage: DESIGN\nstatus: in-review\n---\n# Foo\n")
+		writeWorktreeFile(t, dir, "docs/design/foo.md", "---\ntitle: Foo\nstage: DESIGN\nstatus: in-review\n---\n# Foo\n\n"+openQ)
+
+		got, err := ValidateZeroOQStage(context.Background(), "item-design-foo", "design", dir, base, head, nil, nil, testGitRunner)
+		if err != nil {
+			t.Fatalf("ValidateZeroOQStage: %v", err)
+		}
+		if !strings.Contains(got, "docs/design/foo.md") {
+			t.Fatalf("got %q, want refusal naming docs/design/foo.md", got)
+		}
+	})
+
+	t.Run("headSHA open question allowed despite stale worktree zero OQ", func(t *testing.T) {
+		dir, base := initGitRepo(t)
+		head := commitFile(t, dir, "docs/design/foo.md", "---\ntitle: Foo\nstage: DESIGN\nstatus: in-review\n---\n# Foo\n\n"+openQ)
+		writeWorktreeFile(t, dir, "docs/design/foo.md", "---\ntitle: Foo\nstage: DESIGN\nstatus: in-review\n---\n# Foo\n")
+
+		got, err := ValidateZeroOQStage(context.Background(), "item-design-foo", "design", dir, base, head, nil, nil, testGitRunner)
+		if err != nil {
+			t.Fatalf("ValidateZeroOQStage: %v", err)
+		}
+		if got != "" {
+			t.Fatalf("unexpected refusal when headSHA has open question: %s", got)
+		}
+	})
+
+	t.Run("depends-on OQ fragment evaluated at headSHA vs stale worktree", func(t *testing.T) {
+		dir, base := initGitRepo(t)
+		commitFile(t, dir, "docs/design/upstream.md", "---\ntitle: Upstream\nstage: DESIGN\nstatus: in-review\n---\n# Upstream\n\n"+openQ)
+		headOpen := commitFile(t, dir, "docs/design/child.md", "---\ntitle: Child\nstage: DESIGN\nstatus: in-review\ndepends-on:\n  - upstream.md#OQ-1\n---\n# Child\n")
+		writeWorktreeFile(t, dir, "docs/design/upstream.md", "---\ntitle: Upstream\nstage: DECIDED\nstatus: accepted\n---\n# Upstream\n\n"+answeredQ)
+
+		got, err := ValidateZeroOQStage(context.Background(), "item-design-child", "design", dir, base, headOpen, nil, nil, testGitRunner)
+		if err != nil {
+			t.Fatalf("ValidateZeroOQStage (headOpen): %v", err)
+		}
+		if got != "" {
+			t.Fatalf("unexpected refusal when upstream OQ is open at headSHA: %s", got)
+		}
+
+		headAnswered := commitFile(t, dir, "docs/design/upstream.md", "---\ntitle: Upstream\nstage: DECIDED\nstatus: accepted\n---\n# Upstream\n\n"+answeredQ)
+		writeWorktreeFile(t, dir, "docs/design/upstream.md", "---\ntitle: Upstream\nstage: DESIGN\nstatus: in-review\n---\n# Upstream\n\n"+openQ)
+
+		got, err = ValidateZeroOQStage(context.Background(), "item-design-child", "design", dir, base, headAnswered, nil, nil, testGitRunner)
+		if err != nil {
+			t.Fatalf("ValidateZeroOQStage (headAnswered): %v", err)
+		}
+		if !strings.Contains(got, "docs/design/child.md") {
+			t.Fatalf("got %q, want refusal naming docs/design/child.md when upstream OQ is answered at headSHA", got)
+		}
+	})
+
+	t.Run("vantage.toml stages evaluated at headSHA vs stale worktree", func(t *testing.T) {
+		dir, base := initGitRepo(t)
+		commitFile(t, dir, ".vantage.toml", "[planning.stages]\nPROPOSED = \"ready\"\n")
+		head := commitFile(t, dir, "docs/design/foo.md", "---\ntitle: Foo\nstage: PROPOSED\nstatus: accepted\n---\n# Foo\n")
+		writeWorktreeFile(t, dir, ".vantage.toml", "[planning.stages]\nPROPOSED = \"open\"\n")
+
+		got, err := ValidateZeroOQStage(context.Background(), "item-design-foo", "design", dir, base, head, nil, nil, testGitRunner)
+		if err != nil {
+			t.Fatalf("ValidateZeroOQStage: %v", err)
+		}
+		if got != "" {
+			t.Fatalf("unexpected refusal when .vantage.toml at headSHA maps PROPOSED=ready: %s", got)
+		}
+	})
+}
