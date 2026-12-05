@@ -331,8 +331,8 @@ func TestNameOnlyInOneConstantAndOnlyLifecycleConsumers(t *testing.T) {
 			for _, imp := range parsed.Imports {
 				value, _ := strconv.Unquote(imp.Path.Value)
 				if value == "github.com/mschulkind-oss/tillr/definition" &&
-					filepath.Base(module) != "tillr-store" && filepath.Base(module) != "tillr-item" && filepath.Base(module) != "tillr-drain" && filepath.Base(module) != "tillr-view" && filepath.Base(module) != "tillr-watch" && filepath.Dir(path) != defDir && filepath.Clean(filepath.Dir(path)) != filepath.Join(defDir, "..", "watch") {
-					t.Errorf("utility other than store, item, drain, view or watch imports definition: %s", path)
+					filepath.Base(module) != "tillr-store" && filepath.Base(module) != "tillr-item" && filepath.Base(module) != "tillr-drain" && filepath.Base(module) != "tillr-view" && filepath.Base(module) != "tillr-watch" && filepath.Dir(path) != defDir && filepath.Clean(filepath.Dir(path)) != filepath.Join(defDir, "..", "watch") && filepath.Clean(filepath.Dir(path)) != filepath.Join(defDir, "..", "loops") {
+					t.Errorf("utility other than store, item, drain, view, watch or loops imports definition: %s", path)
 				}
 			}
 			if n == 0 {

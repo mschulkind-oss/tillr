@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr/definition"
 )
 
 func TestLoadRepoBugClassAuditConfig(t *testing.T) {
@@ -17,7 +19,7 @@ func TestLoadRepoBugClassAuditConfig(t *testing.T) {
 	if cfg.ID != "bug-class-audit" {
 		t.Fatalf("id = %q, want bug-class-audit", cfg.ID)
 	}
-	if !cfg.MatchesCharter("git-landing") || !cfg.MatchesCharter("compliance") {
+	if !cfg.MatchesCharter(definition.GitLandingName) || !cfg.MatchesCharter("compliance") {
 		t.Fatalf("expected charters [\"*\"] to match any charter, got %v", cfg.Charters)
 	}
 	if cfg.BugClassAudit == nil || len(cfg.BugClassAudit.FailureShapes) != 5 {
@@ -31,7 +33,7 @@ func TestConfigValidation(t *testing.T) {
 		"version": 1,
 		"id": "periodic-checkin",
 		"kind": "meta-loop",
-		"charters": ["git-landing"],
+		"charters": ["` + definition.GitLandingName + `"],
 		"trigger": {"type": "schedule", "interval": "30m"},
 		"prose": {"playbook_file": "yolo-packs/tillr/skills/whale/checkin-playbook.md"},
 		"mechanical": {
@@ -45,8 +47,8 @@ func TestConfigValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadConfigBytes(valid): %v", err)
 	}
-	if !cfg.MatchesCharter("git-landing") {
-		t.Fatal("expected git-landing charter match")
+	if !cfg.MatchesCharter(definition.GitLandingName) {
+		t.Fatalf("expected %s charter match", definition.GitLandingName)
 	}
 	if cfg.MatchesCharter("triage") {
 		t.Fatal("did not expect triage charter match")
@@ -74,7 +76,7 @@ func TestConfigValidation(t *testing.T) {
 		},
 		{
 			name:    "empty charters",
-			json:    strings.Replace(valid, `["git-landing"]`, `[]`, 1),
+			json:    strings.Replace(valid, `["`+definition.GitLandingName+`"]`, `[]`, 1),
 			wantErr: "charters must be non-empty",
 		},
 		{
@@ -158,10 +160,10 @@ func TestLoadDirAndCharterFilter(t *testing.T) {
 		}
 	}
 	writeLoop("alpha", "*")
-	writeLoop("beta", "git-landing")
+	writeLoop("beta", definition.GitLandingName)
 	writeLoop("gamma", "compliance")
 
-	matched, err := LoadForCharter(dir, "git-landing")
+	matched, err := LoadForCharter(dir, definition.GitLandingName)
 	if err != nil {
 		t.Fatalf("LoadForCharter: %v", err)
 	}

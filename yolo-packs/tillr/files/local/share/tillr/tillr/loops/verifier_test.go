@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -28,7 +29,7 @@ func periodicCheckinTestConfig() Config {
 		Version:  1,
 		ID:       "periodic-checkin",
 		Kind:     KindMetaLoop,
-		Charters: []string{"git-landing"},
+		Charters: []string{definition.GitLandingName},
 		Trigger:  TriggerConfig{Type: "schedule", Interval: "30m", TimerName: "attended-drain-checkin-30m"},
 		Prose:    ProseConfig{PlaybookFile: "yolo-packs/tillr/skills/whale/checkin-playbook.md"},
 		Mechanical: MechanicalConfig{

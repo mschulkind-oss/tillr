@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -52,7 +53,7 @@ func TestDeepDiveAuditConfigAndPrecondition(t *testing.T) {
 	if cfg.ID != "deep-dive-audit" {
 		t.Fatalf("id = %q, want deep-dive-audit", cfg.ID)
 	}
-	if !cfg.MatchesCharter("git-landing") || cfg.MatchesCharter("compliance") {
+	if !cfg.MatchesCharter(definition.GitLandingName) || cfg.MatchesCharter("compliance") {
 		t.Fatalf("unexpected charter attachment: %v", cfg.Charters)
 	}
 	if cfg.DeepDiveAudit == nil || len(cfg.DeepDiveAudit.SMSpecs) == 0 {

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/loops"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
@@ -29,7 +30,7 @@ func seedAuditTestStore(t *testing.T, now time.Time) string {
 		Version:  1,
 		ID:       "periodic-checkin",
 		Kind:     loops.KindMetaLoop,
-		Charters: []string{"git-landing"},
+		Charters: []string{definition.GitLandingName},
 		Trigger:  loops.TriggerConfig{Type: "schedule", Interval: "30m"},
 		Prose:    loops.ProseConfig{Instructions: "run periodic check-in"},
 		Mechanical: loops.MechanicalConfig{

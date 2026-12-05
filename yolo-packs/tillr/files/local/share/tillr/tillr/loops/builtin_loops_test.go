@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -49,7 +50,7 @@ func TestPeriodicCheckinConfigAndCheckpoints(t *testing.T) {
 	if cfg.ID != "periodic-checkin" {
 		t.Fatalf("id = %q, want periodic-checkin", cfg.ID)
 	}
-	if !cfg.MatchesCharter("git-landing") || cfg.MatchesCharter("compliance") {
+	if !cfg.MatchesCharter(definition.GitLandingName) || cfg.MatchesCharter("compliance") {
 		t.Fatalf("unexpected charter attachment: %v", cfg.Charters)
 	}
 	if cfg.Prose.PlaybookFile != "yolo-packs/tillr/skills/whale/checkin-playbook.md" {
@@ -251,7 +252,7 @@ func TestWatchAlertResponseConfigAndCheckpoints(t *testing.T) {
 	if cfg.ID != "watch-alert-response" {
 		t.Fatalf("id = %q, want watch-alert-response", cfg.ID)
 	}
-	if !cfg.MatchesCharter("git-landing") || !cfg.MatchesCharter("triage") {
+	if !cfg.MatchesCharter(definition.GitLandingName) || !cfg.MatchesCharter("triage") {
 		t.Fatalf("expected [\"*\"] charter match, got %v", cfg.Charters)
 	}
 	if cfg.Prose.PlaybookFile != "yolo-packs/tillr/skills/whale/alert-playbook.md" {
