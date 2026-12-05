@@ -1,6 +1,7 @@
 package drain
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -275,4 +276,133 @@ func openFixture(t *testing.T, storePath string) *store.Store {
 		t.Fatalf("opening the store failed: %v", err)
 	}
 	return read
+}
+
+func TestRollingRealTillrGateHeavyTreeFailureTriggersTrunkRed(t *testing.T) {
+	gateBin := buildGateBinary(t)
+	root := scratchUnderDurable(t)
+	runGit(t, root, "init", "-q", "-b", "main")
+	if err := os.MkdirAll(filepath.Join(root, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "tools", "gate", "checks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(root, "src", "app.txt"), "broken\n")
+	writeForkFile(t, filepath.Join(root, "tools", "gate", "checks", "lint-ci.json"), `{
+  "id": "lint-ci",
+  "label": "lint ci",
+  "scope": "tree",
+  "tier": "heavy",
+  "remember": false,
+  "timeout_ms": 5000,
+  "reads": ["src/"],
+  "command": ["sh", "-c", "echo lint failed >&2; exit 1"]
+}
+`)
+	writeForkFile(t, filepath.Join(root, "tools", "gate", "checks", "test-fast.json"), `{
+  "id": "test-fast",
+  "label": "test fast",
+  "scope": "tree",
+  "tier": "heavy",
+  "remember": false,
+  "budget_ms": 1,
+  "timeout_ms": 5000,
+  "reads": ["tests/"],
+  "command": ["sh", "-c", "sleep 0.02; echo over budget failed >&2; exit 1"]
+}
+`)
+	runGit(t, root, "add", ".")
+	runGit(t, root, "commit", "-qm", "base with failing heavy checks")
+	tip := runGit(t, root, "rev-parse", "HEAD")
+
+	laneRoot := filepath.Join(root, ".tillr", "lanes")
+	storePath := filepath.Join(root, ".tillr", "state.db")
+	s, err := store.InitFixture(context.Background(), storePath)
+	if err != nil {
+		t.Fatalf("creating the fixture store failed: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("closing the fixture store failed: %v", err)
+	}
+
+	logsDir := filepath.Join(laneRoot, ".rolling", "gate-logs")
+	now := time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
+	steps := &ProcessSteps{
+		Root:     root,
+		LaneRoot: laneRoot,
+		Store:    storePath,
+		RollingProgram: gateBin + " checks --heavy-tree --base " + tip + " --head " + tip +
+			" --worktree . --logs " + logsDir,
+		Now: func() time.Time { return now },
+	}
+	var report bytes.Buffer
+	loop := &Loop{cfg: LoopConfig{
+		Root:     root,
+		Store:    storePath,
+		LaneRoot: laneRoot,
+		Steps:    steps,
+		Now:      func() time.Time { return now },
+		Report:   &report,
+	}}
+	result := &LoopResult{}
+	if err := loop.maybeRolling(context.Background(), tip, true, result); err != nil {
+		t.Fatalf("maybeRolling failed: %v\nreport:\n%s", err, report.String())
+	}
+	if result.RollingRed != 1 || result.RollingGreen != 0 {
+		t.Fatalf("got green=%d red=%d, want 0 and 1\nreport:\n%s", result.RollingGreen, result.RollingRed, report.String())
+	}
+	if strings.Contains(report.String(), "could not judge") || strings.Contains(report.String(), "no readable spans") {
+		t.Fatalf("rolling logged unknown instead of trunk-red:\n%s", report.String())
+	}
+
+	spansPath := filepath.Join(laneRoot, ".rolling", GateSpansFile)
+	if _, err := os.Stat(spansPath); err != nil {
+		t.Fatalf("expected %s to exist: %v", spansPath, err)
+	}
+	verdictPath := filepath.Join(laneRoot, ".rolling", "gate.verdict.json")
+	if _, err := os.Stat(verdictPath); err != nil {
+		t.Fatalf("expected %s to exist: %v", verdictPath, err)
+	}
+
+	if got := rollingChecks(t, storePath); !reflect.DeepEqual(got, []string{"lint-ci", "test-fast"}) {
+		t.Fatalf("rolling failing_checks = %v, want [lint-ci test-fast]", got)
+	}
+
+	prefix := TrunkFixerID(tip) + "-"
+	read := openFixture(t, storePath)
+	defer read.Close()
+	var fixerIDs []string
+	if err := read.ReadTx(context.Background(), func(r *store.Reader) error {
+		rows, err := r.Query(`SELECT item_id, state, rank, express FROM items WHERE item_id LIKE ? ORDER BY item_id`, prefix+"%")
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, state, rank string
+			var express int
+			if err := rows.Scan(&id, &state, &rank, &express); err != nil {
+				return err
+			}
+			if state != StateInQueue || rank != TrunkFixerRank || express != 1 {
+				t.Fatalf("trunk fixer %s = (state=%q rank=%q express=%d), want state=%q rank=%q express=1", id, state, rank, express, StateInQueue, TrunkFixerRank)
+			}
+			fixerIDs = append(fixerIDs, id)
+		}
+		return rows.Err()
+	}); err != nil {
+		t.Fatalf("querying trunk fixers failed: %v\nreport:\n%s", err, report.String())
+	}
+	if len(fixerIDs) != 2 {
+		t.Fatalf("got %d trunk fixers (%v), want 2\nreport:\n%s", len(fixerIDs), fixerIDs, report.String())
+	}
+	var allPaths []string
+	for _, id := range fixerIDs {
+		allPaths = append(allPaths, fixerPaths(t, storePath, id)...)
+	}
+	joined := strings.Join(allPaths, ",")
+	if !strings.Contains(joined, "src/") || !strings.Contains(joined, "tests/") {
+		t.Fatalf("fixer fences = %v, want both src/ and tests/", allPaths)
+	}
 }

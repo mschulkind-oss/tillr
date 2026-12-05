@@ -86,6 +86,27 @@ func verdictWord(res checkresult.Result) string {
 	}
 }
 
+func legacySpanStatus(res checkresult.Result) string {
+	switch res.Outcome {
+	case checkresult.Pass:
+		if res.Detail == checkresult.DetailCached {
+			return "CACHED"
+		}
+		return "PASS"
+	case checkresult.Fail:
+		return "FAIL"
+	case checkresult.Unavailable:
+		return "skip"
+	case checkresult.Disabled:
+		return "QUARANTINED"
+	default:
+		if res.Detail == checkresult.DetailStalled {
+			return "STALLED"
+		}
+		return "ERR"
+	}
+}
+
 func legacyFastSpanID(id, label, root string) string {
 	text := label
 	if root != "" {

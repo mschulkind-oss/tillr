@@ -331,6 +331,10 @@ func checksFace(args []string) int {
 			fmt.Fprintln(os.Stderr, err)
 			return exitCode(err)
 		}
+		if err := writeChecksOutputs(plan, payload, body, started); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return record.ExitInternal
+		}
 		if _, err := os.Stdout.Write(body); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return record.ExitInternal
@@ -341,4 +345,156 @@ func checksFace(args []string) int {
 		return exitCode(runErr)
 	}
 	return record.ExitOK
+}
+
+type checksGateSpan struct {
+	CheckID        string `json:"check_id"`
+	Kind           string `json:"kind"`
+	Label          string `json:"label"`
+	Status         string `json:"status"`
+	StartNS        int64  `json:"start_ns"`
+	EndNS          int64  `json:"end_ns"`
+	WaitedMSJSON   string `json:"waited_ms_json"`
+	AttributesJSON string `json:"attributes_json"`
+}
+
+type checksGateSkip struct {
+	CheckID string `json:"check_id"`
+	Kind    string `json:"kind"`
+	Label   string `json:"label"`
+	Reason  string `json:"reason"`
+	Planned bool   `json:"planned"`
+	Owed    bool   `json:"owed"`
+}
+
+type checksGateSummary struct {
+	Checks   int    `json:"checks"`
+	Executed int    `json:"executed"`
+	Skipped  int    `json:"skipped"`
+	Outcome  string `json:"outcome"`
+}
+
+type checksGateSpansFile struct {
+	PlanSpan      *checksGateSpan   `json:"plan_span,omitempty"`
+	CheckSpans    []checksGateSpan  `json:"check_spans"`
+	SkippedChecks []checksGateSkip  `json:"skipped_checks"`
+	Summary       checksGateSummary `json:"summary"`
+}
+
+func writeChecksOutputs(planRecord record.Envelope, payload VerdictPayload, verdictBody []byte, started time.Time) error {
+	spansOut := strings.TrimSpace(os.Getenv("TILLR_GATE_SPANS_OUT"))
+	verdictOut := strings.TrimSpace(os.Getenv("TILLR_FAST_VERDICT_OUT"))
+	if verdictOut == "" && spansOut != "" {
+		verdictOut = filepath.Join(filepath.Dir(spansOut), "gate.verdict.json")
+	}
+	if verdictOut != "" {
+		if err := os.MkdirAll(filepath.Dir(verdictOut), 0o755); err != nil {
+			return internalf("creating verdict output directory: %v", err)
+		}
+		if err := os.WriteFile(verdictOut, verdictBody, 0o644); err != nil {
+			return internalf("writing verdict %q: %v", verdictOut, err)
+		}
+	}
+	if spansOut != "" {
+		spansBody, err := encodeChecksSpans(planRecord, payload, started)
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(spansOut), 0o755); err != nil {
+			return internalf("creating spans output directory: %v", err)
+		}
+		if err := os.WriteFile(spansOut, spansBody, 0o644); err != nil {
+			return internalf("writing spans %q: %v", spansOut, err)
+		}
+	}
+	return nil
+}
+
+func encodeChecksSpans(planRecord record.Envelope, payload VerdictPayload, started time.Time) ([]byte, error) {
+	planMeta := map[string]PlanCheck{}
+	if parsedPlan, err := planPayload(planRecord); err == nil {
+		for _, chk := range parsedPlan.Checks {
+			planMeta[chk.CheckID] = chk
+		}
+	}
+	planRes := classifyCheck(checkresult.Observation{
+		Commit: payload.TreeSHA,
+		Source: checkresult.ResultWord,
+		Word:   payload.Result,
+	})
+	out := checksGateSpansFile{
+		PlanSpan: &checksGateSpan{
+			CheckID:        "plan",
+			Kind:           "plan",
+			Label:          "gate plan",
+			Status:         legacySpanStatus(planRes),
+			StartNS:        started.UnixNano(),
+			EndNS:          time.Now().UnixNano(),
+			WaitedMSJSON:   "{}",
+			AttributesJSON: "{}",
+		},
+		CheckSpans:    []checksGateSpan{},
+		SkippedChecks: []checksGateSkip{},
+	}
+	for _, chk := range payload.Checks {
+		res := classifyCheck(checkresult.Observation{
+			Check:  chk.CheckID,
+			Commit: payload.TreeSHA,
+			Source: checkresult.ResultWord,
+			Word:   chk.Result,
+		})
+		meta := planMeta[chk.CheckID]
+		kind := meta.Kind
+		if kind == "" {
+			kind = "check"
+		}
+		label := meta.Label
+		if label == "" {
+			label = chk.CheckID
+		}
+		if res.Outcome == checkresult.Unavailable && res.Detail == checkresult.DetailSkipped {
+			out.SkippedChecks = append(out.SkippedChecks, checksGateSkip{
+				CheckID: chk.CheckID,
+				Kind:    kind,
+				Label:   label,
+				Reason:  chk.Result,
+			})
+			continue
+		}
+		attrs := map[string]any{}
+		if len(meta.Reads) > 0 {
+			attrs["reads"] = meta.Reads
+		}
+		if len(meta.Writes) > 0 {
+			attrs["writes"] = meta.Writes
+		}
+		if chk.Execution == executionReused {
+			attrs["cached"] = true
+		}
+		attrsRaw, err := json.Marshal(attrs)
+		if err != nil {
+			return nil, internalf("encoding check span attributes: %v", err)
+		}
+		out.CheckSpans = append(out.CheckSpans, checksGateSpan{
+			CheckID:        chk.CheckID,
+			Kind:           kind,
+			Label:          label,
+			Status:         legacySpanStatus(res),
+			StartNS:        chk.StartUnixNano,
+			EndNS:          chk.EndUnixNano,
+			WaitedMSJSON:   "{}",
+			AttributesJSON: string(attrsRaw),
+		})
+	}
+	out.Summary = checksGateSummary{
+		Checks:   len(out.CheckSpans) + len(out.SkippedChecks),
+		Executed: len(out.CheckSpans),
+		Skipped:  len(out.SkippedChecks),
+		Outcome:  payload.Result,
+	}
+	encoded, err := json.Marshal(out)
+	if err != nil {
+		return nil, internalf("encoding spans: %v", err)
+	}
+	return append(encoded, '\n'), nil
 }
