@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -508,11 +509,47 @@ func TestRecordTriageFailureAndHelpers(t *testing.T) {
 		t.Fatalf("RecordTriageFailure with item: %v", err)
 	}
 
-	var tState, tOutcome, escTo, trk, active string
-	lifecycleRead(t, s, `SELECT triage_state, triage_outcome, escalated_to, tracking_item_id, COALESCE(active_triage_run_id, '') FROM alert_episodes WHERE alert_id='`+id1+`'`,
-		&tState, &tOutcome, &escTo, &trk, &active)
-	if tState != "escalated" || tOutcome != "triage-failed" || escTo != "operator-session" || trk != "item-fail" || active != "" {
-		t.Fatalf("unexpected state after RecordTriageFailure: state=%s outcome=%s esc=%s trk=%s active=%q", tState, tOutcome, escTo, trk, active)
+	var tState, tOutcome, escTo, trk, active, settle, settledBy, outcome, linkKind string
+	var links int
+	lifecycleRead(t, s, `SELECT triage_state, triage_outcome, escalated_to, COALESCE(tracking_item_id, ''), COALESCE(active_triage_run_id, ''),
+		settlement_state, COALESCE(settled_by, ''), COALESCE(outcome, ''), COALESCE(item_link_kind, '') FROM alert_episodes WHERE alert_id='`+id1+`'`,
+		&tState, &tOutcome, &escTo, &trk, &active, &settle, &settledBy, &outcome, &linkKind)
+	if tState != "escalated" || tOutcome != "triage-failed" || escTo != "operator-session" || active != "" {
+		t.Fatalf("unexpected state after RecordTriageFailure: state=%s outcome=%s esc=%s active=%q", tState, tOutcome, escTo, active)
+	}
+	// The meta-item is diagnostic only: nothing settles or links the alert.
+	if settle == "settled" || settledBy != "" || outcome != "" || trk != "" || linkKind != "" {
+		t.Fatalf("triage-failed settled the alert: settlement=%s settled_by=%q outcome=%q tracking=%q link_kind=%q", settle, settledBy, outcome, trk, linkKind)
+	}
+	lifecycleRead(t, s, `SELECT COUNT(*) FROM alert_item_links WHERE alert_id='`+id1+`'`, &links)
+	if links != 0 {
+		t.Fatalf("triage-failed wrote %d alert_item_links rows, want 0", links)
+	}
+	var governing string
+	if err := s.ReadTx(ctx, func(rd *store.Reader) error {
+		var gErr error
+		governing, gErr = governingFixItemID(rd, id1, trk)
+		return gErr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if governing != "" {
+		t.Fatalf("governingFixItemID = %q, want none (meta-item must not govern)", governing)
+	}
+	// The diagnostic id is kept in the bundle header.
+	var bundle string
+	lifecycleRead(t, s, `SELECT bundle_json FROM alert_episodes WHERE alert_id='`+id1+`'`, &bundle)
+	if !strings.Contains(bundle, "item-fail") {
+		t.Fatalf("bundle does not record the meta-item: %s", bundle)
+	}
+	// The operator can still settle the alert onto the real fix item.
+	watchSQL(t, s, `INSERT INTO items(item_id, state, event_seq) VALUES ('item-real', 'in-queue', 0)`)
+	if err := e.Settle(ctx, id1, SettleOptions{By: "operator", Outcome: "fix-fault", ItemID: "item-real"}); err != nil {
+		t.Fatalf("settle after triage-failed: %v", err)
+	}
+	lifecycleRead(t, s, `SELECT COALESCE(tracking_item_id, '') FROM alert_episodes WHERE alert_id='`+id1+`'`, &trk)
+	if trk != "item-real" {
+		t.Fatalf("tracking_item_id = %q, want item-real", trk)
 	}
 
 	// Fail id2 without an item and without a run id (closed backend).
@@ -521,6 +558,12 @@ func TestRecordTriageFailureAndHelpers(t *testing.T) {
 		ActionNeeded: "reopen pi-scout",
 	}); err != nil {
 		t.Fatalf("RecordTriageFailure without item: %v", err)
+	}
+
+	// A triage-failed alert is not settled, so the operator can silence it.
+	until := now.Add(time.Hour).UTC().Format(time.RFC3339)
+	if _, err := e.Silence(ctx, SilenceOptions{AlertID: id2, By: "operator", ItemID: "item-real", Reason: "known", Until: &until}); err != nil {
+		t.Fatalf("silence after triage-failed: %v", err)
 	}
 
 	// Both failures wake operator-session with Bundle.Triage.Outcome == "triage-failed".

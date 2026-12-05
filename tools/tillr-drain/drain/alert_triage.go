@@ -251,6 +251,9 @@ func (l *Loop) hasEligibleTriageEpisodes(ctx context.Context) bool {
 	return len(eligible) > 0
 }
 
+// fileTriageDefect files the triage-infrastructure meta-item. It deliberately
+// passes no Alerts: a link would be a governing alert_item_links row and would
+// hijack the subject alert's quiet/wake loop; alertID is diagnostic only.
 func (l *Loop) fileTriageDefect(ctx context.Context, s *store.Store, alertID, dedupKey, title, words string) string {
 	var itemID string
 	err := s.WriteTx(ctx, func(tx *store.Tx) error {
@@ -259,7 +262,6 @@ func (l *Loop) fileTriageDefect(ctx context.Context, s *store.Store, alertID, de
 			Title:       title,
 			Seat:        item.SeatBuild,
 			Workflow:    item.SingleWorkerWorkflow,
-			Alerts:      []string{alertID},
 			FiledBy:     "tillr-triage",
 			DedupKey:    dedupKey,
 			Ordinary:    true,

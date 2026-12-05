@@ -495,15 +495,24 @@ func TestAlertTriageStaleClaimRecovery(t *testing.T) {
 	l.cfg.Report = &logBuf
 	l.recoverStaleTriageClaims(context.Background())
 
-	var tState, tOutcome, trk, active string
+	var tState, tOutcome, trk, settle, settledBy, outcome, linkKind, active string
+	var links int
 	if err := s.ReadTx(context.Background(), func(rd *store.Reader) error {
-		return rd.QueryRow(`SELECT triage_state, triage_outcome, COALESCE(tracking_item_id, ''), COALESCE(active_triage_run_id, '') FROM alert_episodes WHERE alert_id=?`, alertID).
-			Scan(&tState, &tOutcome, &trk, &active)
+		if err := rd.QueryRow(`SELECT triage_state, triage_outcome, COALESCE(tracking_item_id, ''), settlement_state, COALESCE(settled_by, ''), COALESCE(outcome, ''), COALESCE(item_link_kind, ''), COALESCE(active_triage_run_id, '') FROM alert_episodes WHERE alert_id=?`, alertID).
+			Scan(&tState, &tOutcome, &trk, &settle, &settledBy, &outcome, &linkKind, &active); err != nil {
+			return err
+		}
+		return rd.QueryRow(`SELECT COUNT(*) FROM alert_item_links WHERE alert_id=?`, alertID).Scan(&links)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if tState != "escalated" || tOutcome != "triage-failed" || trk == "" || active != "" {
-		t.Fatalf("expected escalated/triage-failed/item/empty, got %s/%s/%q/%q\nlog:\n%s", tState, tOutcome, trk, active, logBuf.String())
+	if tState != "escalated" || tOutcome != "triage-failed" || active != "" {
+		t.Fatalf("expected escalated/triage-failed/empty, got %s/%s/%q\nlog:\n%s", tState, tOutcome, active, logBuf.String())
+	}
+	// The triage-defect meta-item is diagnostic only: the alert stays unsettled.
+	if settle == "settled" || settledBy != "" || outcome != "" || trk != "" || linkKind != "" || links != 0 {
+		t.Fatalf("triage-failed settled or linked the alert: settlement=%s settled_by=%q outcome=%q tracking=%q link_kind=%q links=%d",
+			settle, settledBy, outcome, trk, linkKind, links)
 	}
 }
 

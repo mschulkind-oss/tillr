@@ -590,7 +590,11 @@ type TriageFailureOptions struct {
 }
 
 // RecordTriageFailure clears active_triage_run_id and escalates the episode to
-// operator-session with triage_outcome = "triage-failed".
+// operator-session with triage_outcome = "triage-failed". The episode stays
+// unsettled (settlement_state='investigated'): an ItemID names a triage-defect
+// meta-item and is recorded only as diagnostic metadata in the bundle header
+// and event body. It never sets tracking_item_id, item_link_kind, outcome or
+// settled_by, and never writes a governing alert_item_links row.
 func (e Evaluator) RecordTriageFailure(ctx context.Context, alertID string, opts TriageFailureOptions) error {
 	if strings.TrimSpace(opts.Finding) == "" {
 		return fmt.Errorf("finding is required and must not be empty")
@@ -633,22 +637,8 @@ func (e Evaluator) RecordTriageFailure(ctx context.Context, alertID string, opts
 		if err := tx.QueryRow(`SELECT bundle_json FROM alert_episodes WHERE alert_id = ?`, alertID).Scan(&bundleRaw); err != nil {
 			return err
 		}
-		if opts.ItemID != "" {
-			if err := validateStoreSettleItem(tx, a, alertID, SettleOptions{ItemID: opts.ItemID}); err != nil {
-				return err
-			}
-		}
-
 		now := e.now()
 		nowMs := now.UnixMilli()
-		settledSeq := a.lastObservedSeq
-		if a.trackedLagPair.Valid && a.trackedLagPair.String != "" {
-			headSeq, err := stateHeadSeq(tx)
-			if err != nil {
-				return err
-			}
-			settledSeq = max(settledSeq, headSeq)
-		}
 
 		var b Bundle
 		if len(bundleRaw) > 0 {
@@ -677,64 +667,29 @@ func (e Evaluator) RecordTriageFailure(ctx context.Context, alertID string, opts
 			return sql.NullString{String: s, Valid: true}
 		}
 
-		if opts.ItemID != "" {
-			if _, err := tx.Exec(`UPDATE alert_episodes SET
-				settlement_state='settled',
-				investigated_by='tillr-triage',
-				investigated_at=?,
-				investigation_cause=?,
-				investigation_evidence=?,
-				outcome=?,
-				tracking_item_id=?,
-				item_link_kind='filed',
-				settled_by='tillr-triage',
-				settled_at=?,
-				settled_seq=?,
-				settled_fingerprint=condition_fingerprint,
-				settled_lag_pair=tracked_lag_pair,
-				triage_state='escalated',
-				triage_outcome='triage-failed',
-				triage_outcome_kind=?,
-				triage_run_id=?,
-				triage_finding=?,
-				triage_action_needed=?,
-				triage_question=NULL,
-				triage_options_json=NULL,
-				triaged_at=?,
-				active_triage_run_id=NULL,
-				escalated_to='operator-session',
-				bundle_json=?
-				WHERE alert_id=?`,
-				nowMs, opts.Finding, opts.Finding, opts.OutcomeKind, opts.ItemID, nowMs, settledSeq,
-				opts.OutcomeKind, nullStr(opts.RunID), opts.Finding, opts.ActionNeeded, nowMs, string(newBundle), alertID); err != nil {
-				return err
-			}
-		} else {
-			if _, err := tx.Exec(`UPDATE alert_episodes SET
-				settlement_state='investigated',
-				investigated_by='tillr-triage',
-				investigated_at=?,
-				investigation_cause=?,
-				investigation_evidence=?,
-				triage_state='escalated',
-				triage_outcome='triage-failed',
-				triage_outcome_kind=NULL,
-				triage_run_id=?,
-				triage_finding=?,
-				triage_action_needed=?,
-				triage_question=NULL,
-				triage_options_json=NULL,
-				triaged_at=?,
-				active_triage_run_id=NULL,
-				escalated_to='operator-session',
-				bundle_json=?
-				WHERE alert_id=?`,
-				nowMs, opts.Finding, opts.Finding,
-				nullStr(opts.RunID), opts.Finding, opts.ActionNeeded, nowMs, string(newBundle), alertID); err != nil {
-				return err
-			}
+		if _, err := tx.Exec(`UPDATE alert_episodes SET
+			settlement_state='investigated',
+			investigated_by='tillr-triage',
+			investigated_at=?,
+			investigation_cause=?,
+			investigation_evidence=?,
+			triage_state='escalated',
+			triage_outcome='triage-failed',
+			triage_outcome_kind=?,
+			triage_run_id=?,
+			triage_finding=?,
+			triage_action_needed=?,
+			triage_question=NULL,
+			triage_options_json=NULL,
+			triaged_at=?,
+			active_triage_run_id=NULL,
+			escalated_to='operator-session',
+			bundle_json=?
+			WHERE alert_id=?`,
+			nowMs, opts.Finding, opts.Finding,
+			nullStr(opts.OutcomeKind), nullStr(opts.RunID), opts.Finding, opts.ActionNeeded, nowMs, string(newBundle), alertID); err != nil {
+			return err
 		}
-
 		body := map[string]any{
 			"alert_id":      alertID,
 			"rule_id":       a.payload["rule_id"],
@@ -752,14 +707,8 @@ func (e Evaluator) RecordTriageFailure(ctx context.Context, alertID string, opts
 			body["item_id"] = opts.ItemID
 			body["outcome_kind"] = opts.OutcomeKind
 		}
-		seq, err := appendAlertSeq(tx, alertID, triagedKind, now, body)
-		if err != nil {
+		if err := appendAlert(tx, alertID, triagedKind, now, body); err != nil {
 			return err
-		}
-		if opts.ItemID != "" {
-			if err := upsertAlertItemLink(tx, alertID, opts.ItemID, opts.OutcomeKind, "tillr-triage", "", nowMs, seq); err != nil {
-				return err
-			}
 		}
 		return appendAlert(tx, alertID, escalatedKind, now, body)
 	})
