@@ -298,7 +298,15 @@ func (l *Loop) intakeLandingOffer(ctx context.Context, d Decision, rec run.Recor
 				return nil
 			}
 			// An unfinished replay still submits the recorded commit. Never judge a
-			// new lane head or base under an earlier call's immutable offer.
+			// new lane head or base under an earlier call's immutable offer. A lane
+			// whose HEAD or base moved since the offer (a rebase, a restart) no longer
+			// names a new HEAD on its staged base: that is the same no-op refusal the
+			// lane retries, not a settle fault that holds the item for good.
+			var replayMismatch *landingOfferMismatchError
+			if errors.As(validateErr, &replayMismatch) {
+				intake = landingOfferMissingCommit
+				return nil
+			}
 			return validateErr
 		}
 		if !errors.Is(err, sql.ErrNoRows) {

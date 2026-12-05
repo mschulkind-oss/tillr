@@ -837,16 +837,16 @@ func TestLandingCallReplayRejectsChangedHeadOrBase(t *testing.T) {
 	}
 	baseFile := filepath.Join(l.laneDirPath(d.LaneID), BaseSHAFile)
 	writeForkFile(t, baseFile, "different-base\n")
-	if _, err := l.intakeLandingOffer(ctx, d, rec, base); err == nil {
-		t.Fatal("unfinished replay accepted a different base")
+	if got, err := l.intakeLandingOffer(ctx, d, rec, base); err != nil || got != landingOfferMissingCommit {
+		t.Fatalf("unfinished replay under a different base = (%v, %v), want (%v, nil): a no-op refusal, not a settle fault", got, err, landingOfferMissingCommit)
 	}
 	writeForkFile(t, baseFile, base+"\n")
 	target := l.laneTarget(d.LaneID)
 	writeForkFile(t, filepath.Join(target, "candidate.txt"), "changed after offer\n")
 	runGit(t, target, "add", "candidate.txt")
 	runGit(t, target, "commit", "-qm", "advance after offer")
-	if _, err := l.intakeLandingOffer(ctx, d, rec, base); err == nil {
-		t.Fatal("unfinished replay accepted a different HEAD")
+	if got, err := l.intakeLandingOffer(ctx, d, rec, base); err != nil || got != landingOfferMissingCommit {
+		t.Fatalf("unfinished replay under a different HEAD = (%v, %v), want (%v, nil): a no-op refusal, not a settle fault", got, err, landingOfferMissingCommit)
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		return appendLandingCallEvent(tx, callAnswered, "first", landingAnswer{CallID: "first", Kind: "refused"}, l.cfg.Now())
