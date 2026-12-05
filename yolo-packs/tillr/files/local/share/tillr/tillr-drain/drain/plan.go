@@ -810,6 +810,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var pendingLeftUndone map[string][]item.LeftUndoneEntry
 	var repeatedUnfixed map[string]verifyRepeatedUnfixed
 	var splits map[string]item.SplitStatement
+	leasedLanes := maps.Clone(lanes)
 	if err := readTx(func(r *store.Reader) error {
 		var err error
 		forks, err = liveForksForItems(r, at, works, items)
@@ -1170,6 +1171,44 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		}
 		if details != nil {
 			p.retryLaneWait = make(map[string]bool)
+		}
+		// Release lanes held only by candidate-less pending work whose transient fault is
+		// superseded by an active drain.retry authorization, so the retry can re-claim them.
+		supersededWork := map[string]bool{}
+		for _, it := range items {
+			fault, faulted := faults[it.ItemID]
+			if !faulted || p.finished(it.State) || !isTransientRetryFault(fault.Reason) {
+				continue
+			}
+			work := works[it.ItemID]
+			if work == nil || work.Done || work.Candidate != nil || work.BoundaryFailed || work.Decision.RunRequest == nil {
+				continue
+			}
+			if retry := p.retryFor(it.ItemID); retrySupersedesTransientFault(fault, retry) && work.Decision.RunRequest.RunID == retry.supersedesRunID {
+				supersededWork[it.ItemID] = true
+			}
+		}
+		if len(supersededWork) > 0 {
+			for itemID := range supersededWork {
+				lane := works[itemID].Decision.LaneID
+				if lane == "" || leasedLanes[lane] {
+					continue
+				}
+				heldByOther := false
+				for otherID, otherWork := range works {
+					if otherID == itemID || supersededWork[otherID] || otherWork == nil || otherWork.Done || otherWork.LaneReleased || otherWork.LaneBusyByOther {
+						continue
+					}
+					if otherWork.Decision.LaneID == lane {
+						heldByOther = true
+						break
+					}
+				}
+				if !heldByOther {
+					delete(p.held, lane)
+					delete(p.deskOwners, lane)
+				}
+			}
 		}
 		p.reserveWorkerLanes(items, released)
 		if _, err := p.reserveDrainingWork(items, edges); err != nil {
@@ -1564,23 +1603,29 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 		ownerOwed := item.State == StateInQueue && item.OwnerOwed != nil
 		wait, waiting := p.waits[item.ItemID]
 		fault, faulted := faults[item.ItemID]
-		faultHeld := faulted && !p.finished(item.State) && holdEnabled(def, fault.Reason)
+		var faultRetry *retry
+		if faulted && !p.finished(item.State) && isTransientRetryFault(fault.Reason) {
+			faultRetry = p.retryFor(item.ItemID)
+		}
+		faultSuperseded := faulted && retrySupersedesTransientFault(fault, faultRetry)
+		faultHeld := faulted && !faultSuperseded && !p.finished(item.State) && holdEnabled(def, fault.Reason)
+		workSuperseded := faultSuperseded && work != nil && !work.Done && work.Candidate == nil && !work.BoundaryFailed && work.Decision.RunRequest != nil && work.Decision.RunRequest.RunID == faultRetry.supersedesRunID
 		obsHold, held := p.obstacleHolds[item.ItemID]
-		if waiting && (work == nil || work.Done || faultHeld || (work.Candidate != nil && candidateHeldWait(wait))) {
+		if waiting && (work == nil || work.Done || workSuperseded || faultHeld || (work.Candidate != nil && candidateHeldWait(wait))) {
 			decision = p.namedWaitDecision(item.ItemID, wait)
 		} else if faultHeld {
 			decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: fault.Reason, LaneID: fault.LaneID, From: "held"}
 			identifyDecision(&decision)
-		} else if reason := tick.loopHolds[item.ItemID]; reason != "" && (works[item.ItemID] == nil || works[item.ItemID].Done) && holdEnabled(def, reason) {
+		} else if reason := tick.loopHolds[item.ItemID]; reason != "" && (works[item.ItemID] == nil || works[item.ItemID].Done || workSuperseded) && holdEnabled(def, reason) {
 			// The loop will not stage this item (Loop.heldFor), so it is held before any
 			// lane is offered: a lane given to it would sit unused for the pass while the
 			// next item in order is held as no-lane.
 			decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: reason, From: "held", Attempt: p.nextAttempt(item.ItemID)}
 			identifyDecision(&decision)
-		} else if hold := diagnosisHold(diagState, item.ItemID, inputs[item.ItemID], laneDiagnosisInputs(item, policy, diagBaseTip, buildHash, inputs[item.ItemID]), at, liveHolders); !hold.Admit && !p.finished(item.State) && (work == nil || work.Done) && holdEnabled(def, hold.Reason) {
+		} else if hold := diagnosisHold(diagState, item.ItemID, inputs[item.ItemID], laneDiagnosisInputs(item, policy, diagBaseTip, buildHash, inputs[item.ItemID]), at, liveHolders); !hold.Admit && !p.finished(item.State) && (work == nil || work.Done || workSuperseded) && holdEnabled(def, hold.Reason) {
 			decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: hold.Reason, DeferredBy: hold.TicketRef, From: "held", Attempt: p.nextAttempt(item.ItemID)}
 			identifyDecision(&decision)
-		} else if work != nil && !work.Done {
+		} else if work != nil && !work.Done && !workSuperseded {
 			// An operator retry targeting this pending candidate's run withdraws it before
 			// settlement or gating can proceed.
 			if p.lands() && work.Candidate != nil && work.Decision.RunRequest != nil && !work.BoundaryFailed && (!faultHeld || supersededByRetry[fault.Reason]) {

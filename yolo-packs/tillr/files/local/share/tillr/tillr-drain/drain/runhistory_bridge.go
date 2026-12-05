@@ -295,3 +295,6 @@ func (l *Loop) clearUnrunNode(ctx context.Context, runID string) error {
 func clearItemFaultBy(tx *store.Tx, f ItemFault, at time.Time, by string) error {
 	return runhistory.ClearItemFaultByTx(tx, f, at, by)
 }
+func clearItemFaultWith(tx *store.Tx, f ItemFault, at time.Time, by string, extra map[string]any) error {
+	return runhistory.ClearItemFaultWithTx(tx, f, at, by, extra)
+}

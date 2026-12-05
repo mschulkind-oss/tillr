@@ -933,7 +933,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 			if (d.Reason == ReasonConflictOwner || d.Reason == ReasonConflictWhale) && d.DeferredBy != "" {
 				row.WaitingOn = append(row.WaitingOn, "design run "+d.DeferredBy)
 			}
-		case d.Action == ActionRetry && d.RetryID != "" && (work == nil || work.Done):
+		case d.Action == ActionRetry && d.RetryID != "" && (work == nil || work.Done || (work.Candidate == nil && work.Decision.RunRequest != nil && work.Decision.RunRequest.RunID == d.SupersedesRunID)):
 			row.Why = "operator retry planned for " + d.LaneID + " (lane is free)"
 			row.tableReason = row.Why
 			row.Mover = "dispatch the authorized retry on " + d.LaneID

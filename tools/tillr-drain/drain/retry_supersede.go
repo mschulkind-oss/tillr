@@ -48,6 +48,27 @@ var supersededByRetry = map[string]bool{
 	ReasonLandRecordMissing:  true,
 }
 
+// isTransientRetryFault reports whether reason is a transient fault hold that an active
+// drain.retry authorization on the failed run supersedes.
+func isTransientRetryFault(reason string) bool {
+	switch reason {
+	case ReasonResumeFailed, ReasonSettleFailed, ReasonInfrastructureRepeat:
+		return true
+	default:
+		return false
+	}
+}
+
+// retrySupersedesTransientFault reports whether an active, unrefused retry authorization
+// supersedes fault. A fault naming a specific run is only superseded when the retry
+// supersedes that same run.
+func retrySupersedesTransientFault(fault ItemFault, r *retry) bool {
+	if r == nil || r.refusal != "" || !isTransientRetryFault(fault.Reason) {
+		return false
+	}
+	return fault.RunID == "" || fault.RunID == r.supersedesRunID
+}
+
 type candidateSuperseded struct {
 	Candidate Candidate `json:"candidate"`
 	RetryID   string    `json:"retry_id"`
@@ -93,8 +114,13 @@ func supersedableCandidates(r *store.Reader) ([]supersession, error) {
 			continue
 		}
 		f, held := faults[id]
-		if held && (!supersededByRetry[f.Reason] || f.RunID != w.Decision.RunRequest.RunID) {
-			continue
+		if held {
+			runID := w.Decision.RunRequest.RunID
+			candidateMatch := supersededByRetry[f.Reason] && f.RunID == runID
+			transientMatch := isTransientRetryFault(f.Reason) && (f.RunID == "" || f.RunID == runID)
+			if !candidateMatch && !transientMatch {
+				continue
+			}
 		}
 		if retries == nil {
 			if retries, err = readRetries(r); err != nil {

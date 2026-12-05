@@ -2763,13 +2763,23 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 			if p.definition != nil {
 				def = *p.definition
 			}
+			var clearRetryFault *ItemFault
 			if f, faulted := faults[d.ItemID]; faulted && holdEnabled(def, f.Reason) {
-				return decline("item has an active fault hold ("+f.Reason+")", "clear the item fault hold")
+				if d.Action == ActionRetry && d.SupersedesRunID != "" && isTransientRetryFault(f.Reason) && (f.RunID == "" || f.RunID == d.SupersedesRunID) {
+					fc := f
+					clearRetryFault = &fc
+				} else {
+					return decline("item has an active fault hold ("+f.Reason+")", "clear the item fault hold")
+				}
 			}
+			supersedeWork := clearRetryFault != nil && work != nil && !work.Done && work.Candidate == nil && !work.BoundaryFailed && work.Decision.RunRequest != nil && work.Decision.RunRequest.RunID == d.SupersedesRunID
 			if err := item.ClearActiveHoldsByCause(tx, d.ItemID, item.HoldCauseItemFault, "operator", "", at); err != nil {
 				return err
 			}
 			for _, owner := range works {
+				if supersedeWork && owner == work {
+					continue
+				}
 				if !owner.Done && !owner.LaneReleased && owner.Decision.LaneID == d.LaneID && !(owner.Decision.ItemID == d.ItemID && (owner.Ready || d.WorkflowRestart)) {
 					return decline("lane is held by "+owner.Decision.ItemID, owner.Decision.ItemID+" to release "+d.LaneID)
 				}
@@ -2865,7 +2875,7 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 					}
 				}
 			}
-			if work != nil && !work.Done && !work.Ready && !d.WorkflowRestart {
+			if work != nil && !work.Done && !work.Ready && !d.WorkflowRestart && !supersedeWork {
 				return decline("the item still has unfinished work", "the previous work for "+d.ItemID+" to settle")
 			}
 			exclByID := exclusiveByIDFromRows(items)
@@ -3071,6 +3081,16 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 					return err
 				}
 			} else if d.Action == ActionRetry && d.SupersedesRunID != "" {
+				if clearRetryFault != nil {
+					if err := clearItemFaultWith(tx, *clearRetryFault, at, "drain", map[string]any{"why": "superseded by retry " + d.RetryID}); err != nil {
+						return err
+					}
+				}
+				if supersedeWork {
+					if err := appendEffect(tx, examinationDoneKind, work.Decision.RunRequest.RunID, struct{}{}, at); err != nil {
+						return err
+					}
+				}
 				// The operator's retry answers the operator hold that the superseded run's
 				// conflict raised (a conflict after a restart, D-JL12): a later conflict is
 				// then read against the new retry cycle, not against that parked one.
