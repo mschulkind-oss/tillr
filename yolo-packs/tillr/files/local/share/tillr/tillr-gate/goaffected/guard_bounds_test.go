@@ -190,3 +190,15 @@ func TestRunawayGOTMPDIRGrowth(t *testing.T) {
 	}
 	assertScratchSlotsEmpty(t, tmpRoot)
 }
+
+func TestDefaultGuardOptionsScratchBound(t *testing.T) {
+	opts := goaffected.DefaultGuardOptions("/tmp/example-scratch")
+	want := int64(4 << 30)
+	if opts.MaxScratchBytes != want {
+		t.Fatalf("DefaultGuardOptions MaxScratchBytes = %d, want %d (4 GiB)", opts.MaxScratchBytes, want)
+	}
+	empty := goaffected.DefaultGuardOptions("")
+	if empty.MaxScratchBytes != 0 {
+		t.Fatalf("DefaultGuardOptions(\"\") MaxScratchBytes = %d, want 0", empty.MaxScratchBytes)
+	}
+}

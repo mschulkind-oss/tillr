@@ -10,8 +10,8 @@ import (
 const (
 	// DefaultInvocationWallTimeout is the maximum wall-clock duration for a single guarded invocation.
 	DefaultInvocationWallTimeout = 15 * time.Minute
-	// DefaultInvocationMaxScratchBytes is the maximum scratch directory size (1 GiB) for a single guarded invocation.
-	DefaultInvocationMaxScratchBytes = int64(1 << 30)
+	// DefaultInvocationMaxScratchBytes is the maximum scratch directory size (4 GiB) for a single guarded invocation.
+	DefaultInvocationMaxScratchBytes = int64(4 << 30)
 	// DefaultScratchPollInterval is how often a guarded invocation checks scratch directory size.
 	DefaultScratchPollInterval = 5 * time.Second
 
