@@ -33,6 +33,10 @@ func Show(r *store.Reader, id, root string) (record.Envelope, error) {
 // index. A design_doc must still name a regular file, resolved against root.
 // Staging and resume use this read so neither starts a program for discarded questions.
 func ReadStored(r *store.Reader, id, root string) (record.Envelope, error) {
+	return readStored(r, id, root, false)
+}
+
+func readStored(r *store.Reader, id, root string, allowMissingDesignDoc bool) (record.Envelope, error) {
 	payload, updatedAt, err := readStoredItem(r, id)
 	if err != nil {
 		return record.Envelope{}, err
@@ -50,7 +54,7 @@ func ReadStored(r *store.Reader, id, root string) (record.Envelope, error) {
 	if payload.State == "blocked" && (payload.WaitingOn == nil || payload.WaitingOn.Waiter == "") {
 		payload.WaitingOn = &WaitingOn{Waiter: "waiter not recorded"}
 	}
-	if payload.DesignDoc != "" {
+	if payload.DesignDoc != "" && !allowMissingDesignDoc {
 		path := payload.DesignDoc
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(root, path)
@@ -149,7 +153,18 @@ func addChecklistFields(r *store.Reader, id string, fields map[string]json.RawMe
 // ShowWithQuestions shares the same question source as the loop and view. The CLI
 // supplies a source with the caller's command override; Show uses the default.
 func ShowWithQuestions(r *store.Reader, id, root string, source vantage.QuestionSource) (record.Envelope, error) {
-	env, err := ReadStored(r, id, root)
+	return showWithQuestions(r, id, root, source, false)
+}
+
+// ShowWithQuestionsAllowMissingDesignDoc answers the stored item.record even when
+// payload.DesignDoc is absent on disk (for example after a landed graduation commit
+// retired it).
+func ShowWithQuestionsAllowMissingDesignDoc(r *store.Reader, id, root string, source vantage.QuestionSource) (record.Envelope, error) {
+	return showWithQuestions(r, id, root, source, true)
+}
+
+func showWithQuestions(r *store.Reader, id, root string, source vantage.QuestionSource, allowMissingDesignDoc bool) (record.Envelope, error) {
+	env, err := readStored(r, id, root, allowMissingDesignDoc)
 	if err != nil {
 		return record.Envelope{}, err
 	}
@@ -165,8 +180,13 @@ func ShowWithQuestions(r *store.Reader, id, root string, source vantage.Question
 			payload.QuestionsStatus = "unknown"
 			payload.QuestionsReason = err.Error()
 		case !answer.Present:
-			return record.Envelope{}, Rejectionf("design-doc-missing", id,
-				"item %q points at %s, which is not there", id, payload.DesignDoc)
+			if allowMissingDesignDoc {
+				payload.QuestionsStatus = "unknown"
+				payload.QuestionsReason = "design-doc-missing"
+			} else {
+				return record.Envelope{}, Rejectionf("design-doc-missing", id,
+					"item %q points at %s, which is not there", id, payload.DesignDoc)
+			}
 		default:
 			payload.QuestionsStatus = "known"
 			payload.Questions = []Question{}

@@ -612,6 +612,21 @@ type itemShowDoc struct {
 	} `json:"payload"`
 }
 
+type itemRejectionDoc struct {
+	Kind    string `json:"kind"`
+	Payload struct {
+		Rule string `json:"rule"`
+	} `json:"payload"`
+}
+
+func isDesignDocMissingRejection(raw []byte) bool {
+	var rej itemRejectionDoc
+	if err := json.Unmarshal(raw, &rej); err != nil {
+		return false
+	}
+	return rej.Kind == "item.rejection" && rej.Payload.Rule == "design-doc-missing"
+}
+
 func composeVerdict(ctx Ctx, dry bool, stdout io.Writer) ([]Step, error) {
 	if ctx.Verdict != "pass" && ctx.Verdict != "pass-inherited" {
 		return nil, &Refusal{
@@ -642,19 +657,45 @@ func composeVerdict(ctx Ctx, dry bool, stdout io.Writer) ([]Step, error) {
 	var outBuf, errBuf bytes.Buffer
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &errBuf
-	if err := cmd.Run(); err != nil {
-		code := ExitExternal
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			code = exitErr.ExitCode()
-		}
-		return nil, &Refusal{
-			Code:    ExitExternal,
-			Message: fmt.Sprintf("cannot name the item's criteria: %s show answered exit %d: %s", show.Argv[0], code, strings.TrimSpace(errBuf.String())),
-		}
-	}
 	var shown itemShowDoc
-	if err := json.Unmarshal(outBuf.Bytes(), &shown); err != nil {
+	if err := cmd.Run(); err != nil {
+		if isDesignDocMissingRejection(outBuf.Bytes()) {
+			retryArgv := append(append([]string(nil), show.Argv...), "--allow-missing-design-doc")
+			retryCmd := exec.Command(retryArgv[0], retryArgv[1:]...)
+			retryCmd.Dir = show.Cwd
+			outBuf.Reset()
+			errBuf.Reset()
+			retryCmd.Stdout = &outBuf
+			retryCmd.Stderr = &errBuf
+			if retryErr := retryCmd.Run(); retryErr != nil {
+				code := ExitExternal
+				var exitErr *exec.ExitError
+				if errors.As(retryErr, &exitErr) {
+					code = exitErr.ExitCode()
+				}
+				return nil, &Refusal{
+					Code:    ExitExternal,
+					Message: fmt.Sprintf("cannot name the item's criteria after design-doc-missing: %s show answered exit %d: %s", show.Argv[0], code, strings.TrimSpace(errBuf.String())),
+				}
+			}
+			if err := json.Unmarshal(outBuf.Bytes(), &shown); err != nil {
+				return nil, &Refusal{
+					Code:    ExitExternal,
+					Message: fmt.Sprintf("reading the item.record %s show printed: %v", itemBin, err),
+				}
+			}
+		} else {
+			code := ExitExternal
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) {
+				code = exitErr.ExitCode()
+			}
+			return nil, &Refusal{
+				Code:    ExitExternal,
+				Message: fmt.Sprintf("cannot name the item's criteria: %s show answered exit %d: %s", show.Argv[0], code, strings.TrimSpace(errBuf.String())),
+			}
+		}
+	} else if err := json.Unmarshal(outBuf.Bytes(), &shown); err != nil {
 		return nil, &Refusal{
 			Code:    ExitExternal,
 			Message: fmt.Sprintf("reading the item.record %s show printed: %v", itemBin, err),

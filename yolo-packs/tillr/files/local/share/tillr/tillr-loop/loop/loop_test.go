@@ -21,6 +21,11 @@ var (
 	gateBinaryMu   sync.Mutex
 	gateBinaryDir  string
 	gateBinaryPath string
+
+	itemBinaryOnce sync.Once
+	itemBinaryDir  string
+	itemBinaryPath string
+	itemBinaryErr  error
 )
 
 func TestMain(m *testing.M) {
@@ -28,7 +33,35 @@ func TestMain(m *testing.M) {
 	if gateBinaryDir != "" {
 		_ = os.RemoveAll(gateBinaryDir)
 	}
+	if itemBinaryDir != "" {
+		_ = os.RemoveAll(itemBinaryDir)
+	}
 	os.Exit(code)
+}
+
+func buildItemBinary(t *testing.T) string {
+	t.Helper()
+	itemBinaryOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "tillr-item-bin-*")
+		if err != nil {
+			itemBinaryErr = err
+			return
+		}
+		itemBinaryDir = dir
+		bin := filepath.Join(dir, "tillr-item")
+		cmd := exec.Command("go", "build", "-o", bin, ".")
+		cmd.Dir = filepath.Join("..", "..", "tillr-item")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			itemBinaryErr = &os.PathError{Op: "build tillr-item", Path: bin, Err: err}
+			_ = out
+			return
+		}
+		itemBinaryPath = bin
+	})
+	if itemBinaryErr != nil {
+		t.Fatalf("build tillr-item: %v", itemBinaryErr)
+	}
+	return itemBinaryPath
 }
 
 func buildGateBinary(t *testing.T) string {
@@ -1439,5 +1472,114 @@ func TestComposeGateRunStepPropagatesPriorVerdictsRunForConflictReturn(t *testin
 	run = steps[len(steps)-1]
 	if got := run.Env["TILLR_GO_VERDICTS_PRIOR_RUN"]; got != "run-item-1-a1-n3" {
 		t.Fatalf("file-based TILLR_GO_VERDICTS_PRIOR_RUN = %q, want run-item-1-a1-n3", got)
+	}
+}
+
+func TestVerdictReadsStoredCriteriaWhenLandedCommitDeletedDesignDoc(t *testing.T) {
+	itemBin := buildItemBinary(t)
+	f := newFixture(t, false)
+	f.gateVerdict()
+
+	designRel := filepath.Join("docs", "design", "retired.md")
+	designAbs := filepath.Join(f.repo, designRel)
+	if err := os.MkdirAll(filepath.Dir(designAbs), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	designDoc := `# Retire Design
+
+<!-- tillr: item id="item-grad-1" -->
+
+Graduate the retired design document by deleting it.
+
+- **c1:** (verification-only) Delete the superseded design doc.
+- **c2:** (owner-only) Owner confirms retirement.
+`
+	if err := os.WriteFile(designAbs, []byte(designDoc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, f.repo, nil, "add", designRel)
+	runGit(t, f.repo, nil, "commit", "-m", "add design doc")
+	preLandBase := runGit(t, f.repo, nil, "rev-parse", "HEAD")
+
+	storePath := filepath.Join(f.tmp, "state.db")
+	if out, err := exec.Command(itemBin, "sync", "--store", storePath, "--root", f.repo, "--now", "2026-12-05T00:00:00Z").CombinedOutput(); err != nil {
+		t.Fatalf("tillr-item sync failed: %v\n%s", err, out)
+	}
+
+	// Simulate the landed graduation commit deleting the design_doc on trunk.
+	runGit(t, f.repo, nil, "rm", designRel)
+	runGit(t, f.repo, nil, "commit", "-m", "graduate and remove design doc")
+	landedHead := runGit(t, f.repo, nil, "rev-parse", "HEAD")
+
+	// Active/direct tillr-item show must still reject with design-doc-missing.
+	showCmd := exec.Command(itemBin, "show", "--store", storePath, "--item", "item-grad-1", "--root", f.repo)
+	showOut, showErr := showCmd.Output()
+	if showErr == nil {
+		t.Fatalf("expected tillr-item show to reject missing design_doc, got success: %s", showOut)
+	}
+	if !isDesignDocMissingRejection(showOut) {
+		t.Fatalf("expected design-doc-missing rejection from tillr-item show, got: %s", showOut)
+	}
+
+	// Post-land tillr-loop verdict must fall back to stored criteria and record the mechanical verdict.
+	var stdout, stderr bytes.Buffer
+	code := Main([]string{
+		"verdict",
+		"--verdict", "pass",
+		"--item", "item-grad-1",
+		"--lane", "lane-1",
+		"--run", f.run,
+		"--worktree", f.repo,
+		"--base", preLandBase,
+		"--head", landedHead,
+		"--root", f.repo,
+		"--store", storePath,
+		"--work-dir", f.workDir,
+		"--now", "2026-12-05T00:01:00Z",
+		"--tillr-item", itemBin,
+	}, strings.NewReader(""), &stdout, &stderr)
+	if code != ExitPass {
+		t.Fatalf("tillr-loop verdict got exit %d, want %d; stdout=%s stderr=%s", code, ExitPass, stdout.String(), stderr.String())
+	}
+
+	s, err := store.OpenRead(context.Background(), storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var c1State, c2State string
+	err = s.ReadTx(context.Background(), func(r *store.Reader) error {
+		if err := r.QueryRow(`SELECT state FROM item_criteria WHERE item_id='item-grad-1' AND criterion_id='c1'`).Scan(&c1State); err != nil {
+			return err
+		}
+		return r.QueryRow(`SELECT state FROM item_criteria WHERE item_id='item-grad-1' AND criterion_id='c2'`).Scan(&c2State)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c1State != "done" || c2State != "done" {
+		t.Fatalf("criteria states = (c1=%q, c2=%q), want (c1=done, c2=done)", c1State, c2State)
+	}
+
+	// Non-design-doc-missing rejections (such as unknown item) must still exit 4.
+	stdout.Reset()
+	stderr.Reset()
+	code = Main([]string{
+		"verdict",
+		"--verdict", "pass",
+		"--item", "item-does-not-exist",
+		"--lane", "lane-1",
+		"--run", f.run,
+		"--worktree", f.repo,
+		"--base", preLandBase,
+		"--head", landedHead,
+		"--root", f.repo,
+		"--store", storePath,
+		"--work-dir", f.workDir,
+		"--now", "2026-12-05T00:01:00Z",
+		"--tillr-item", itemBin,
+	}, strings.NewReader(""), &stdout, &stderr)
+	if code != ExitExternal {
+		t.Fatalf("tillr-loop verdict on unknown item got exit %d, want %d; stderr=%s", code, ExitExternal, stderr.String())
 	}
 }

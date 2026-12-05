@@ -1296,7 +1296,8 @@
   "github.com/mschulkind-oss/tillr-loop/loop": {
     "builds": [
       "github.com/mschulkind-oss/tillr-drain/drain",
-      "github.com/mschulkind-oss/tillr-gate"
+      "github.com/mschulkind-oss/tillr-gate",
+      "github.com/mschulkind-oss/tillr-item"
     ],
     "build_tests": {
       "github.com/mschulkind-oss/tillr-drain/drain": [
@@ -1317,6 +1318,9 @@
         "TestVerdictFlowAndBuildNames",
         "TestVerdictSkipsLiveRunCriteria",
         "TestWorktreeRootAgreementAndNoRootRefusal"
+      ],
+      "github.com/mschulkind-oss/tillr-item": [
+        "TestVerdictReadsStoredCriteriaWhenLandedCommitDeletedDesignDoc"
       ]
     },
     "reads": [

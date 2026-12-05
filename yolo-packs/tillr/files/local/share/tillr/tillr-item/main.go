@@ -566,6 +566,7 @@ func showFace(args []string) (record.Envelope, int) {
 	root := fs.String("root", ".", "the directory a relative design_doc resolves against")
 	questionsCmd := fs.String("questions-cmd", "", "the program that answers Vantage's index, as one command line (default: "+vantage.IndexCommandName(nil)+")")
 	text := fs.Bool("text", false, "print a human-readable summary instead of the item.record")
+	allowMissingDesignDoc := fs.Bool("allow-missing-design-doc", false, "return the stored item.record even if design_doc is absent on disk")
 	if err := parseFlags(fs, args); err != nil {
 		return record.Envelope{}, fail(err)
 	}
@@ -589,7 +590,11 @@ func showFace(args []string) (record.Envelope, int) {
 			qSrc = docquestions.NewTreeQuestions(*root)
 		}
 		var err error
-		stored, err = item.ShowWithQuestions(r, *id, *root, qSrc)
+		if *allowMissingDesignDoc {
+			stored, err = item.ShowWithQuestionsAllowMissingDesignDoc(r, *id, *root, qSrc)
+		} else {
+			stored, err = item.ShowWithQuestions(r, *id, *root, qSrc)
+		}
 		return err
 	})
 	if err != nil {
