@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -27,8 +28,10 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/desk"
+	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -82,7 +85,10 @@ func TestContractNameSets(t *testing.T) {
 	for reason := range holdrules.Rules {
 		reasons = append(reasons, reason)
 	}
-	movers := map[string]bool{}
+	movers := map[string]bool{
+		// conflict-whale and HandlerWhale holds route to whale.
+		"whale": true,
+	}
 	for _, kind := range drain.ObstacleKinds() {
 		movers[obstacles.NewHold("i", "r", kind, nil, []string{"c"}, "", nil).Mover] = true
 	}
@@ -134,15 +140,17 @@ func TestContractEveryHoldReasonHasARule(t *testing.T) {
 // even where the planner needs a live system to write that reason.
 func TestContractHoldRulesRecord(t *testing.T) {
 	type row struct {
-		Reason string `json:"reason"`
-		Class  string `json:"class"`
-		Where  string `json:"where"`
-		Mover  string `json:"mover"`
+		Reason      string                `json:"reason"`
+		Class       string                `json:"class"`
+		Where       string                `json:"where"`
+		Mover       string                `json:"mover"`
+		HandlerKind holdrules.HandlerKind `json:"handler_kind"`
+		HandlerID   string                `json:"handler_id"`
 	}
 	var rows []row
 	for _, reason := range readNameSet(t, "names/hold-reasons.txt") {
 		r := holdrules.For(reason)
-		rows = append(rows, row{reason, r.Class, r.Where, r.Mover})
+		rows = append(rows, row{reason, r.Class, r.Where, r.Mover, r.HandlerKind, r.HandlerID})
 	}
 	raw, err := json.MarshalIndent(rows, "", "  ")
 	if err != nil {
@@ -556,4 +564,278 @@ func TestNoUnapprovedDirectOwnerWaitingOn(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestContractEveryNonTerminalStateHasExecutableHandler enforces D17/D19:
+// every non-terminal item state, every non-terminal conflict status, and every
+// hold reason in holdrules.Rules maps to a live executable handler, prose-only
+// "drain;" movers without a registered LoopHandlerRegistry function are refused,
+// and any HandlerHistory reason is AST-verified to have zero live writers.
+func TestContractEveryNonTerminalStateHasExecutableHandler(t *testing.T) {
+	def, err := definition.GitLanding()
+	if err != nil {
+		t.Fatal(err)
+	}
+	itemHandlers := drain.ItemStateHandlers()
+	if bad := escalation.NilEntries(itemHandlers); len(bad) != 0 {
+		t.Fatalf("ItemStateHandlers has nil entries: %v", bad)
+	}
+	for _, state := range def.AllStates() {
+		if slices.Contains(def.AllFinished(), state) {
+			continue
+		}
+		if h, ok := itemHandlers[state]; !ok || !h.Bound() {
+			t.Errorf("non-terminal item state %q lacks a bound executable handler", state)
+		}
+	}
+
+	conflictHandlers := drain.ConflictStateHandlers()
+	if bad := escalation.NilEntries(conflictHandlers); len(bad) != 0 {
+		t.Fatalf("ConflictStateHandlers has nil entries: %v", bad)
+	}
+	for _, status := range []string{"raised", "awaiting", "whale", "owner", "question", "answered"} {
+		if h, ok := conflictHandlers[status]; !ok || !h.Bound() {
+			t.Errorf("non-terminal conflict status %q lacks a bound executable handler", status)
+		}
+	}
+	if _, ok := conflictHandlers["closed"]; ok {
+		t.Errorf("terminal conflict status \"closed\" should not appear in ConflictStateHandlers")
+	}
+	whaleRoute := escalation.RouteEscalation(escalation.Input{Whale: true})
+	ownerRoute := escalation.RouteEscalation(escalation.Input{Whale: false})
+	if whaleRoute.WaitingOn != escalation.Whale || whaleRoute.Status != "whale" {
+		t.Errorf("active whale route = %+v, want waiting_on=%q status=\"whale\"", whaleRoute, escalation.Whale)
+	}
+	if ownerRoute.WaitingOn != escalation.Owner || ownerRoute.Status != "owner" {
+		t.Errorf("no-whale route = %+v, want waiting_on=%q status=\"owner\"", ownerRoute, escalation.Owner)
+	}
+	if drain.ReasonConflictWhale == drain.ReasonConflictOwner {
+		t.Errorf("ReasonConflictWhale (%q) must be distinct from ReasonConflictOwner (%q)", drain.ReasonConflictWhale, drain.ReasonConflictOwner)
+	}
+
+	loopHandlers := drain.LoopHandlerRegistry()
+	if bad := escalation.NilEntries(loopHandlers); len(bad) != 0 {
+		t.Fatalf("LoopHandlerRegistry has nil entries: %v", bad)
+	}
+	seatHandlers := drain.SeatHandlerRegistry()
+	if bad := escalation.NilEntries(seatHandlers); len(bad) != 0 {
+		t.Fatalf("SeatHandlerRegistry has nil entries: %v", bad)
+	}
+
+	validKinds := map[holdrules.HandlerKind]bool{}
+	for _, k := range holdrules.HandlerKinds {
+		validKinds[k] = true
+	}
+
+	var historyReasons []string
+	for reason, rule := range holdrules.Rules {
+		if !validKinds[rule.HandlerKind] {
+			t.Errorf("%s: HandlerKind %q is not in closed HandlerKinds", reason, rule.HandlerKind)
+			continue
+		}
+		if rule.HandlerID == "" {
+			t.Errorf("%s: empty HandlerID", reason)
+			continue
+		}
+		if strings.HasPrefix(rule.Mover, "drain;") {
+			if rule.HandlerKind != holdrules.HandlerDrain {
+				t.Errorf("%s: \"drain;\" mover has HandlerKind %q, want %q", reason, rule.HandlerKind, holdrules.HandlerDrain)
+			} else if h, ok := loopHandlers[rule.HandlerID]; !ok || !h.Bound() {
+				t.Errorf("%s: \"drain;\" mover names %q which is missing or nil in LoopHandlerRegistry", reason, rule.HandlerID)
+			}
+		}
+		switch rule.HandlerKind {
+		case holdrules.HandlerDrain:
+			if h, ok := loopHandlers[rule.HandlerID]; !ok || !h.Bound() {
+				t.Errorf("%s: HandlerDrain %q is missing or nil in LoopHandlerRegistry", reason, rule.HandlerID)
+			}
+		case holdrules.HandlerWorker, holdrules.HandlerDesigner:
+			if h, ok := seatHandlers[rule.HandlerID]; !ok || !h.Bound() {
+				t.Errorf("%s: %s handler %q is missing or nil in SeatHandlerRegistry", reason, rule.HandlerKind, rule.HandlerID)
+			}
+		case holdrules.HandlerWhale:
+			if rule.HandlerID != "rung:whale" {
+				t.Errorf("%s: HandlerWhale has HandlerID %q, want \"rung:whale\"", reason, rule.HandlerID)
+			}
+		case holdrules.HandlerOwner:
+			if !slices.Contains(holdrules.OwnerHandlerIDs, rule.HandlerID) {
+				t.Errorf("%s: HandlerOwner %q is outside OwnerHandlerIDs", reason, rule.HandlerID)
+			}
+		case holdrules.HandlerHistory:
+			if rule.HandlerID != holdrules.HandlerRetired {
+				t.Errorf("%s: HandlerHistory has HandlerID %q, want %q", reason, rule.HandlerID, holdrules.HandlerRetired)
+			}
+			historyReasons = append(historyReasons, reason)
+		}
+	}
+
+	if len(historyReasons) > 0 {
+		if writers := findHistoryReasonWriters(t, historyReasons); len(writers) > 0 {
+			for _, w := range writers {
+				t.Errorf("HandlerHistory reason has a live production writer: %s", w)
+			}
+		}
+	}
+
+	t.Run("history-ast-negative-control", func(t *testing.T) {
+		writers := findHistoryReasonWriters(t, []string{drain.ReasonNodeAnswerUnread})
+		if len(writers) == 0 {
+			t.Fatalf("negative control failed: expected AST scanner to catch live writer for %q", drain.ReasonNodeAnswerUnread)
+		}
+		foundWorkflowOrder := false
+		for _, w := range writers {
+			if strings.Contains(w, "drain/workflow_order.go:") {
+				foundWorkflowOrder = true
+				break
+			}
+		}
+		if !foundWorkflowOrder {
+			t.Errorf("negative control writers = %v, want a hit in drain/workflow_order.go", writers)
+		}
+	})
+}
+
+// findHistoryReasonWriters AST-scans all production Go files in tools/tillr-drain/
+// (excluding holdrules/ which is the rule table itself) for any function body that
+// constructs or emits one of the given hold reasons, ignoring pure equality
+// comparisons and switch case labels used when reading historical rows.
+func findHistoryReasonWriters(t *testing.T, reasons []string) []string {
+	t.Helper()
+	reasonSet := make(map[string]bool, len(reasons))
+	for _, r := range reasons {
+		reasonSet[r] = true
+	}
+
+	fset := token.NewFileSet()
+	prodFiles := drainProductionFiles(t)
+	parsed := make(map[string]*ast.File, len(prodFiles))
+	constNames := map[string]bool{}
+
+	for _, path := range prodFiles {
+		file, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed[path] = file
+		for _, decl := range file.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.CONST {
+				continue
+			}
+			for _, spec := range gen.Specs {
+				vs, ok := spec.(*ast.ValueSpec)
+				if !ok {
+					continue
+				}
+				for i, name := range vs.Names {
+					if i >= len(vs.Values) {
+						continue
+					}
+					if lit, ok := vs.Values[i].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+						if s, err := strconv.Unquote(lit.Value); err == nil && reasonSet[s] {
+							constNames[name.Name] = true
+						}
+					}
+				}
+			}
+		}
+	}
+	// Propagate constant aliases (e.g. drain/docintake_bridge.go: ReasonX = docintake.ReasonX).
+	for changed := true; changed; {
+		changed = false
+		for _, file := range parsed {
+			for _, decl := range file.Decls {
+				gen, ok := decl.(*ast.GenDecl)
+				if !ok || gen.Tok != token.CONST {
+					continue
+				}
+				for _, spec := range gen.Specs {
+					vs, ok := spec.(*ast.ValueSpec)
+					if !ok {
+						continue
+					}
+					for i, name := range vs.Names {
+						if i >= len(vs.Values) || constNames[name.Name] {
+							continue
+						}
+						switch v := vs.Values[i].(type) {
+						case *ast.Ident:
+							if constNames[v.Name] {
+								constNames[name.Name] = true
+								changed = true
+							}
+						case *ast.SelectorExpr:
+							if constNames[v.Sel.Name] {
+								constNames[name.Name] = true
+								changed = true
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	var hits []string
+	for _, path := range prodFiles {
+		slash := filepath.ToSlash(path)
+		if strings.HasPrefix(slash, "holdrules/") {
+			continue
+		}
+		file := parsed[path]
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			var stack []ast.Node
+			var inspect func(ast.Node) bool
+			inspect = func(n ast.Node) bool {
+				if n == nil {
+					return false
+				}
+				stack = append(stack, n)
+				defer func() { stack = stack[:len(stack)-1] }()
+
+				inComparisonOrCase := func() bool {
+					if len(stack) < 2 {
+						return false
+					}
+					parent := stack[len(stack)-2]
+					switch p := parent.(type) {
+					case *ast.BinaryExpr:
+						return p.Op == token.EQL || p.Op == token.NEQ
+					case *ast.CaseClause:
+						return true
+					}
+					return false
+				}
+
+				switch node := n.(type) {
+				case *ast.Ident:
+					if constNames[node.Name] && !inComparisonOrCase() {
+						pos := fset.Position(node.Pos())
+						hits = append(hits, slash+":"+strconv.Itoa(pos.Line)+":"+fn.Name.Name+"("+node.Name+")")
+					}
+				case *ast.SelectorExpr:
+					if constNames[node.Sel.Name] && !inComparisonOrCase() {
+						pos := fset.Position(node.Pos())
+						hits = append(hits, slash+":"+strconv.Itoa(pos.Line)+":"+fn.Name.Name+"("+node.Sel.Name+")")
+						return false
+					}
+				case *ast.BasicLit:
+					if node.Kind == token.STRING && !inComparisonOrCase() {
+						if s, err := strconv.Unquote(node.Value); err == nil && reasonSet[s] {
+							pos := fset.Position(node.Pos())
+							hits = append(hits, slash+":"+strconv.Itoa(pos.Line)+":"+fn.Name.Name+"("+node.Value+")")
+						}
+					}
+				}
+				return true
+			}
+			ast.Inspect(fn.Body, inspect)
+		}
+	}
+	sort.Strings(hits)
+	return hits
 }

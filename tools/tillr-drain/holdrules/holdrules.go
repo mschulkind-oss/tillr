@@ -105,10 +105,10 @@ var Rules = map[string]Rule{
 	"owner-only-owed":       {"needs you", "queue", "the owner", HandlerOwner, "rung:owner:decision"},
 	"workflow-invalid":      {"needs you", "queue", "correct the named workflow file and run `tillr drain workflow check`", HandlerWhale, "rung:whale"},
 	"node-failed":           {"needs you", "lane", "inspect the named node and authorize a retry", HandlerWhale, "rung:whale"},
-	// A node recorded blocked whose own report does not say blocked: a misread answer
-	// left by a loop built before footers were read through Markdown emphasis. No
-	// settlement writes it now; the retry keeps every read-only node that passed.
-	"node-answer-unread": {"needs you", "lane", "authorize a retry: `tillr drain retry --item <item> --run <its latest finished run>`; read-only nodes that passed are kept", HandlerHistory, "retired"},
+	// A node recorded blocked whose own report does not say blocked: emitted by
+	// commandNodeHold -> unreadAnswerHold in drain/workflow_order.go. The retry keeps
+	// every read-only node that passed.
+	"node-answer-unread": {"needs you", "lane", "authorize a retry: `tillr drain retry --item <item> --run <its latest finished run>`; read-only nodes that passed are kept", HandlerWhale, "rung:whale"},
 	"gate-stall-rerun":   {"waits on work", "gate", "same candidate reruns when fewer gates are in flight or none other are", HandlerDrain, "drain:requeueGate"},
 	"gate-stalled":       {"needs you", "gate", "diagnose the stalled check and clear the fault; or tillr drain retry naming the held run, which supersedes its candidate", HandlerWhale, "rung:whale"},
 	// A gate that ran and reached no verdict judged nothing: the next pass gates the same

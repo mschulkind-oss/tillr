@@ -182,6 +182,7 @@ drain.stop-requested
 drain.store-busy
 drain.sync-refused
 drain.tmp-usage
+drain.tooling-obstacle-answered-by-method
 drain.trunk-core-worktree
 drain.trunk-failure-linked
 drain.trunk-history-rewritten
@@ -198,6 +199,9 @@ drain.verify-triage.reset
 drain.work-preserved
 drain.work-pruned
 drain.workflow-released
+drain.working-method-failed
+drain.working-method-retired
+drain.working-methods-over-budget
 drain.worktree-budget-overshoot
 drain.worktree-budget-overshoot-cleared
 drain.worktree-collected

@@ -193,10 +193,10 @@ func TestHandlerKindCountsMatchTheDesignTable(t *testing.T) {
 	for _, rule := range Rules {
 		counts[rule.HandlerKind]++
 	}
-	// The design table covers 161 reasons (70/6/15/44/25/1); four recorded rows that
+	// The design table covers 161 reasons (70/6/15/45/25/0); four recorded rows that
 	// postdate it are bound to the same ladder: three drain waits on a ticket or defect
 	// and one whale clear-fault.
-	want := map[HandlerKind]int{HandlerDrain: 73, HandlerWorker: 6, HandlerDesigner: 15, HandlerWhale: 45, HandlerOwner: 25, HandlerHistory: 1}
+	want := map[HandlerKind]int{HandlerDrain: 73, HandlerWorker: 6, HandlerDesigner: 15, HandlerWhale: 46, HandlerOwner: 25, HandlerHistory: 0}
 	for k, n := range want {
 		if counts[k] != n {
 			t.Errorf("%s rules = %d, want %d", k, counts[k], n)
@@ -205,7 +205,7 @@ func TestHandlerKindCountsMatchTheDesignTable(t *testing.T) {
 	if r := Rules["conflict-whale"]; r.HandlerKind != HandlerWhale || r.HandlerID != "rung:whale" {
 		t.Errorf("conflict-whale = %+v", r)
 	}
-	if r := Rules["node-answer-unread"]; r.HandlerKind != HandlerHistory {
-		t.Errorf("node-answer-unread = %+v, want history", r)
+	if r := Rules["node-answer-unread"]; r.HandlerKind != HandlerWhale || r.HandlerID != "rung:whale" {
+		t.Errorf("node-answer-unread = %+v, want whale / rung:whale", r)
 	}
 }

@@ -3,990 +3,1320 @@
     "reason": "Vantage not answering",
     "class": "needs a cause",
     "where": "queue",
-    "mover": "check Vantage availability"
+    "mover": "check Vantage availability",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "adapter-refused",
     "class": "needs you",
     "where": "lane",
-    "mover": "correct what the adapter's words name, then tillr drain clear-fault"
+    "mover": "correct what the adapter's words name, then tillr drain clear-fault",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "agent-limit",
     "class": "waits on work",
     "where": "queue",
-    "mover": "a running ordinary agent to finish"
+    "mover": "a running ordinary agent to finish",
+    "handler_kind": "drain",
+    "handler_id": "drain:scheduleCapacity"
   },
   {
     "reason": "awaiting-oq-qm2",
     "class": "needs you",
     "where": "queue",
-    "mover": "owner; answer OQ-QM2 in docs/design/tillr-queue-mirrors-designs.md"
+    "mover": "owner; answer OQ-QM2 in docs/design/tillr-queue-mirrors-designs.md",
+    "handler_kind": "owner",
+    "handler_id": "rung:owner:question"
   },
   {
     "reason": "awaiting-oq-qm3",
     "class": "needs you",
     "where": "queue",
-    "mover": "owner; answer OQ-QM3 in docs/design/tillr-queue-mirrors-designs.md"
+    "mover": "owner; answer OQ-QM3 in docs/design/tillr-queue-mirrors-designs.md",
+    "handler_kind": "owner",
+    "handler_id": "rung:owner:question"
   },
   {
     "reason": "awaiting-replan",
     "class": "waits on work",
     "where": "drain",
-    "mover": "drain; reconcile \u003ctopic\u003e-plan.md with newly answered question in \u003ctopic\u003e.md"
+    "mover": "drain; reconcile \u003ctopic\u003e-plan.md with newly answered question in \u003ctopic\u003e.md",
+    "handler_kind": "drain",
+    "handler_id": "drain:reconcileReplan"
   },
   {
     "reason": "awaits-rewrite",
     "class": "waits on work",
     "where": "queue",
-    "mover": "the prose rewrite to land"
+    "mover": "the prose rewrite to land",
+    "handler_kind": "drain",
+    "handler_id": "drain:awaitDependency"
   },
   {
     "reason": "backend-closed",
     "class": "alarm",
     "where": "backend",
-    "mover": "drain while a probe is owed or running; triage while triage is pending; drain; \u003citem_id\u003e while an open repair item tracks it; operator-session or owner with the required action or question once escalated"
+    "mover": "drain while a probe is owed or running; triage while triage is pending; drain; \u003citem_id\u003e while an open repair item tracks it; operator-session or owner with the required action or question once escalated",
+    "handler_kind": "drain",
+    "handler_id": "drain:probeBackend"
   },
   {
     "reason": "backend-missing",
     "class": "waits on work",
     "where": "backend",
-    "mover": "drain; fail over to an available backend or wait for policy"
+    "mover": "drain; fail over to an available backend or wait for policy",
+    "handler_kind": "drain",
+    "handler_id": "drain:failoverBackend"
   },
   {
     "reason": "backend-window",
     "class": "alarm",
     "where": "backend",
-    "mover": "drain; wait for the recorded quota reset or fail over"
+    "mover": "drain; wait for the recorded quota reset or fail over",
+    "handler_kind": "drain",
+    "handler_id": "drain:waitBackendWindow"
   },
   {
     "reason": "blocked",
     "class": "waits on work",
     "where": "queue",
-    "mover": "the owner; clear the item's blocked state"
+    "mover": "the owner; clear the item's blocked state",
+    "handler_kind": "owner",
+    "handler_id": "rung:owner:decision"
   },
   {
     "reason": "blocker-landing-not-on-trunk",
     "class": "needs you",
     "where": "trunk",
-    "mover": "the owner; restore the named landing to the trunk, or map its replacement with tillr drain accept-rewrite"
+    "mover": "the owner; restore the named landing to the trunk, or map its replacement with tillr drain accept-rewrite",
+    "handler_kind": "owner",
+    "handler_id": "rung:owner:decision"
   },
   {
     "reason": "boundary-scope-escape",
     "class": "waits on work",
     "where": "fence",
-    "mover": "builder; repair the fence violation or escalate to design"
+    "mover": "builder; repair the fence violation or escalate to design",
+    "handler_kind": "worker",
+    "handler_id": "seat:worker"
   },
   {
     "reason": "candidate-lost",
     "class": "needs you",
     "where": "lane",
-    "mover": "restore the missing commits or start fresh with tillr drain retry"
+    "mover": "restore the missing commits or start fresh with tillr drain retry",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "candidate-no-op",
     "class": "needs a cause",
     "where": "lane",
-    "mover": "inspect the run's report for why it committed nothing, then authorize a retry"
+    "mover": "inspect the run's report for why it committed nothing, then authorize a retry",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "candidate-record-incomplete",
     "class": "waits on work",
     "where": "lane",
-    "mover": "drain; rebuild candidate record or file a deduplicated defect item"
+    "mover": "drain; rebuild candidate record or file a deduplicated defect item",
+    "handler_kind": "drain",
+    "handler_id": "drain:recoverOrFileDefect"
   },
   {
     "reason": "candidate-record-mismatch",
     "class": "needs you",
     "where": "lane",
-    "mover": "restore the recorded candidate and clear the fault; or tillr drain retry naming the held run, which supersedes its candidate"
+    "mover": "restore the recorded candidate and clear the fault; or tillr drain retry naming the held run, which supersedes its candidate",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "capacity",
     "class": "waits on work",
     "where": "queue",
-    "mover": "the next pass"
+    "mover": "the next pass",
+    "handler_kind": "drain",
+    "handler_id": "drain:scheduleCapacity"
   },
   {
     "reason": "charter-sync-failed",
     "class": "waits on work",
     "where": "queue",
-    "mover": "drain; retry charter sync or file a deduplicated defect item"
+    "mover": "drain; retry charter sync or file a deduplicated defect item",
+    "handler_kind": "drain",
+    "handler_id": "drain:recoverOrFileDefect"
   },
   {
     "reason": "command-fault",
     "class": "needs a cause",
     "where": "lane",
-    "mover": "repair the command process and authorize a retry"
+    "mover": "repair the command process and authorize a retry",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "complete-item-fault",
     "class": "needs a cause",
     "where": "lane",
-    "mover": "repair the fault the detail names, then authorize a retry"
+    "mover": "repair the fault the detail names, then authorize a retry",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "conflict-answered",
     "class": "ready",
     "where": "queue",
-    "mover": "the next pass"
+    "mover": "the next pass",
+    "handler_kind": "drain",
+    "handler_id": "drain:dispatchReady"
   },
   {
     "reason": "conflict-design",
     "class": "waits on work",
     "where": "queue",
-    "mover": "design"
+    "mover": "design",
+    "handler_kind": "designer",
+    "handler_id": "seat:designer"
   },
   {
     "reason": "conflict-exhausted",
     "class": "ready",
     "where": "queue",
-    "mover": "the next pass"
+    "mover": "the next pass",
+    "handler_kind": "drain",
+    "handler_id": "drain:dispatchReady"
   },
   {
     "reason": "conflict-fix",
     "class": "ready",
     "where": "land",
-    "mover": "the next pass"
+    "mover": "the next pass",
+    "handler_kind": "drain",
+    "handler_id": "drain:dispatchConflictFix"
   },
   {
     "reason": "conflict-owner",
     "class": "needs you",
     "where": "queue",
-    "mover": "owner"
+    "mover": "owner",
+    "handler_kind": "owner",
+    "handler_id": "rung:owner:decision"
   },
   {
     "reason": "conflict-repair-staging-failed",
     "class": "needs you",
     "where": "land",
-    "mover": "correct the reported staging cause; the next pass retries the retained candidate"
+    "mover": "correct the reported staging cause; the next pass retries the retained candidate",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "conflict-whale",
     "class": "waits on work",
     "where": "queue",
-    "mover": "whale"
+    "mover": "whale",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "criteria-unjudged",
     "class": "needs a cause",
     "where": "lane",
-    "mover": "the judge seat; inspect the judge run and authorize a retry"
+    "mover": "the judge seat; inspect the judge run and authorize a retry",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "decision-collision",
     "class": "needs a cause",
     "where": "loop",
-    "mover": "fix the drain defect the fault names, then tillr drain clear-fault"
+    "mover": "fix the drain defect the fault names, then tillr drain clear-fault",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "definition-sync-failed",
     "class": "needs you",
     "where": "queue",
-    "mover": "correct the item's block on the trunk as the detail says; the next document sync applies it and ends the hold"
+    "mover": "correct the item's block on the trunk as the detail says; the next document sync applies it and ends the hold",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "delivery-order",
     "class": "waits on work",
     "where": "land",
-    "mover": "the worker lands the fork before offering the repository candidate"
+    "mover": "the worker lands the fork before offering the repository candidate",
+    "handler_kind": "worker",
+    "handler_id": "seat:worker"
   },
   {
     "reason": "dependency-cycle",
     "class": "needs you",
     "where": "queue",
-    "mover": "owner; break question dependency cycle"
+    "mover": "owner; break question dependency cycle",
+    "handler_kind": "owner",
+    "handler_id": "rung:owner:question"
   },
   {
     "reason": "dependency-target-missing",
     "class": "waits on work",
     "where": "queue",
-    "mover": "designer; fix broken reference in source document"
+    "mover": "designer; fix broken reference in source document",
+    "handler_kind": "designer",
+    "handler_id": "seat:designer"
   },
   {
     "reason": "design-doc-missing",
     "class": "needs you",
     "where": "queue",
-    "mover": "the owner"
+    "mover": "the owner",
+    "handler_kind": "owner",
+    "handler_id": "rung:owner:decision"
   },
   {
     "reason": "design-under-comment",
     "class": "waits on work",
     "where": "queue",
-    "mover": "the comment item"
+    "mover": "the comment item",
+    "handler_kind": "drain",
+    "handler_id": "drain:awaitDependency"
   },
   {
     "reason": "diagnosis-fleet-suspended",
     "class": "waits on work",
     "where": "queue",
-    "mover": "the tripped fingerprint's diagnosis ticket to clear; admission under that inputs_hash is suspended meanwhile"
+    "mover": "the tripped fingerprint's diagnosis ticket to clear; admission under that inputs_hash is suspended meanwhile",
+    "handler_kind": "drain",
+    "handler_id": "drain:awaitDependency"
   },
   {
     "reason": "diagnosis-ticket-held",
     "class": "waits on work",
     "where": "queue",
-    "mover": "the item's diagnosis ticket to clear: a named change in its clearing-condition field, or its checked clearing condition (Retry-After, quota reset, lock holder) verified clear"
+    "mover": "the item's diagnosis ticket to clear: a named change in its clearing-condition field, or its checked clearing condition (Retry-After, quota reset, lock holder) verified clear",
+    "handler_kind": "drain",
+    "handler_id": "drain:awaitDependency"
   },
   {
     "reason": "eval-failed",
     "class": "waits on work",
     "where": "judge",
-    "mover": "amend the candidate against the judge's reason"
+    "mover": "amend the candidate against the judge's reason",
+    "handler_kind": "worker",
+    "handler_id": "seat:worker"
   },
   {
     "reason": "exclusive-active",
     "class": "waits on work",
     "where": "queue",
-    "mover": "the running exclusive item to finish"
+    "mover": "the running exclusive item to finish",
+    "handler_kind": "drain",
+    "handler_id": "drain:scheduleCapacity"
   },
   {
     "reason": "exclusive-busy",
     "class": "waits on work",
     "where": "queue",
-    "mover": "running work to finish so the exclusive item can run solo"
+    "mover": "running work to finish so the exclusive item can run solo",
+    "handler_kind": "drain",
+    "handler_id": "drain:scheduleCapacity"
   },
   {
     "reason": "exclusive-waiting",
     "class": "waits on work",
     "where": "queue",
-    "mover": "an earlier exclusive item waiting for idle capacity"
+    "mover": "an earlier exclusive item waiting for idle capacity",
+    "handler_kind": "drain",
+    "handler_id": "drain:scheduleCapacity"
   },
   {
     "reason": "failover",
     "class": "ready",
     "where": "queue",
-    "mover": "the next pass"
+    "mover": "the next pass",
+    "handler_kind": "drain",
+    "handler_id": "drain:dispatchReady"
   },
   {
     "reason": "failover: the earlier sessions repeated one identical call",
     "class": "ready",
     "where": "queue",
-    "mover": "the next pass"
+    "mover": "the next pass",
+    "handler_kind": "drain",
+    "handler_id": "drain:dispatchReady"
   },
   {
     "reason": "fence-overlap",
     "class": "waits on work",
     "where": "queue",
-    "mover": "the item holding the overlapping fence to land"
+    "mover": "the item holding the overlapping fence to land",
+    "handler_kind": "drain",
+    "handler_id": "drain:scheduleCapacity"
   },
   {
     "reason": "filing-read",
     "class": "waits on work",
     "where": "queue",
-    "mover": "the pre-worker filing flaw reader"
+    "mover": "the pre-worker filing flaw reader",
+    "handler_kind": "drain",
+    "handler_id": "drain:dispatchFilingRead"
   },
   {
     "reason": "fixer-package-busy",
     "class": "waits on work",
     "where": "queue",
-    "mover": "the active trunk fixer on the same package or fence; the next pass"
+    "mover": "the active trunk fixer on the same package or fence; the next pass",
+    "handler_kind": "drain",
+    "handler_id": "drain:scheduleCapacity"
   },
   {
     "reason": "fork-held",
     "class": "waits on work",
     "where": "queue",
-    "mover": "the fork lane landing the shared patch branch; the next pass"
+    "mover": "the fork lane landing the shared patch branch; the next pass",
+    "handler_kind": "drain",
+    "handler_id": "drain:scheduleCapacity"
   },
   {
     "reason": "gate-failed",
     "class": "needs a cause",
     "where": "gate",
-    "mover": "inspect the gate verdict; the item's worker repairs the failing check"
+    "mover": "inspect the gate verdict; the item's worker repairs the failing check",
+    "handler_kind": "worker",
+    "handler_id": "seat:worker"
   },
   {
     "reason": "gate-harness-error",
     "class": "needs you",
     "where": "gate",
-    "mover": "diagnose the gate and clear the fault; or tillr drain retry naming the held run, which supersedes its candidate"
+    "mover": "diagnose the gate and clear the fault; or tillr drain retry naming the held run, which supersedes its candidate",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "gate-no-verdict",
     "class": "waits on the loop",
     "where": "gate",
-    "mover": "the loop gates the same candidate again when a lane is available"
+    "mover": "the loop gates the same candidate again when a lane is available",
+    "handler_kind": "drain",
+    "handler_id": "drain:requeueGate"
   },
   {
     "reason": "gate-replay",
     "class": "waits on the loop",
     "where": "gate",
-    "mover": "the loop's post-verdict trunk replay for the candidate to finish and record its refusal or inherited pass"
+    "mover": "the loop's post-verdict trunk replay for the candidate to finish and record its refusal or inherited pass",
+    "handler_kind": "drain",
+    "handler_id": "drain:settleGateReplay"
   },
   {
     "reason": "gate-stall-rerun",
     "class": "waits on work",
     "where": "gate",
-    "mover": "same candidate reruns when fewer gates are in flight or none other are"
+    "mover": "same candidate reruns when fewer gates are in flight or none other are",
+    "handler_kind": "drain",
+    "handler_id": "drain:requeueGate"
   },
   {
     "reason": "gate-stalled",
     "class": "needs you",
     "where": "gate",
-    "mover": "diagnose the stalled check and clear the fault; or tillr drain retry naming the held run, which supersedes its candidate"
+    "mover": "diagnose the stalled check and clear the fault; or tillr drain retry naming the held run, which supersedes its candidate",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "harness-refused",
     "class": "ready",
     "where": "queue",
-    "mover": "the next pass"
+    "mover": "the next pass",
+    "handler_kind": "drain",
+    "handler_id": "drain:dispatchReady"
   },
   {
     "reason": "held behind release cutoff",
     "class": "parked",
     "where": "queue",
-    "mover": "the owner; clear or advance the release cutoff with tillr-drain release-mode --clear-cutoff"
+    "mover": "the owner; clear or advance the release cutoff with tillr-drain release-mode --clear-cutoff",
+    "handler_kind": "owner",
+    "handler_id": "rung:owner:parked"
   },
   {
     "reason": "host-boundary-violation",
     "class": "needs you",
     "where": "fence",
-    "mover": "inspect the recorded violation and clear the fault"
+    "mover": "inspect the recorded violation and clear the fault",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "icebox",
     "class": "parked",
     "where": "queue",
-    "mover": "owner; move the design out of the roadmap Icebox, or close the item"
+    "mover": "owner; move the design out of the roadmap Icebox, or close the item",
+    "handler_kind": "owner",
+    "handler_id": "rung:owner:parked"
   },
   {
     "reason": "idea-no-outcome",
     "class": "needs a cause",
     "where": "fence",
-    "mover": "add item blocks carrying from the idea and authorize a retry"
+    "mover": "add item blocks carrying from the idea and authorize a retry",
+    "handler_kind": "designer",
+    "handler_id": "seat:designer"
   },
   {
     "reason": "infrastructure-repeat",
     "class": "waits on work",
     "where": "backend",
-    "mover": "drain; fail over backend or file a deduplicated defect item"
+    "mover": "drain; fail over backend or file a deduplicated defect item",
+    "handler_kind": "drain",
+    "handler_id": "drain:failoverOrFileDefect"
   },
   {
     "reason": "inputs-changed",
     "class": "ready",
     "where": "queue",
-    "mover": "the next pass"
+    "mover": "the next pass",
+    "handler_kind": "drain",
+    "handler_id": "drain:dispatchReady"
   },
   {
     "reason": "installed-gate-fault",
     "class": "waits on work",
     "where": "gate",
-    "mover": "drain; file a deduplicated defect item for the installed gate fault"
+    "mover": "drain; file a deduplicated defect item for the installed gate fault",
+    "handler_kind": "drain",
+    "handler_id": "drain:recoverOrFileDefect"
   },
   {
     "reason": "item-already-terminal",
     "class": "moving",
     "where": "lane",
-    "mover": "the next pass settles the run without judging it"
+    "mover": "the next pass settles the run without judging it",
+    "handler_kind": "drain",
+    "handler_id": "drain:settleTerminalRun"
   },
   {
     "reason": "item-definition-fault",
     "class": "needs you",
     "where": "queue",
-    "mover": "design seat; inspect the missing item body source in the hold detail and restore or name it, then tillr drain clear-fault"
+    "mover": "design seat; inspect the missing item body source in the hold detail and restore or name it, then tillr drain clear-fault",
+    "handler_kind": "designer",
+    "handler_id": "seat:designer"
   },
   {
     "reason": "item-unstagleable",
     "class": "needs a cause",
     "where": "queue",
-    "mover": "correct the item's staging fault the detail names; the next pass stages it"
+    "mover": "correct the item's staging fault the detail names; the next pass stages it",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "judge-backend-unavailable",
     "class": "alarm",
     "where": "judge",
-    "mover": "drain while a probe of the closed review backend is owed or running; otherwise the projected mover of backend-closed, with the candidate's lane intact"
+    "mover": "drain while a probe of the closed review backend is owed or running; otherwise the projected mover of backend-closed, with the candidate's lane intact",
+    "handler_kind": "drain",
+    "handler_id": "drain:probeBackend"
   },
   {
     "reason": "judge-blocked",
     "class": "waits on work",
     "where": "judge",
-    "mover": "the recorded waiter; answer the judge's blocker"
+    "mover": "the recorded waiter; answer the judge's blocker",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "judge-defective",
     "class": "waits on work",
     "where": "judge",
-    "mover": "the design seat; supersede the defective criterion and return the item to the queue"
+    "mover": "the design seat; supersede the defective criterion and return the item to the queue",
+    "handler_kind": "owner",
+    "handler_id": "rung:owner:decision"
   },
   {
     "reason": "judge-defective-close-refused",
     "class": "needs you",
     "where": "judge",
-    "mover": "resolve the recorded close refusal before authorizing a retry"
+    "mover": "resolve the recorded close refusal before authorizing a retry",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "judge-defective-evidence-mismatch",
     "class": "needs you",
     "where": "judge",
-    "mover": "inspect the verifier run and authorize a retry with the corrected verdict meaning"
+    "mover": "inspect the verifier run and authorize a retry with the corrected verdict meaning",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "judge-unreadable",
     "class": "waits on work",
     "where": "judge",
-    "mover": "drain; re-judge or file a deduplicated defect item"
+    "mover": "drain; re-judge or file a deduplicated defect item",
+    "handler_kind": "drain",
+    "handler_id": "drain:rejudgeOrFileDefect"
   },
   {
     "reason": "land-harness-error",
     "class": "needs you",
     "where": "land",
-    "mover": "repair what the lander refused and clear the fault; or tillr drain retry naming the held run, which supersedes its candidate"
+    "mover": "repair what the lander refused and clear the fault; or tillr drain retry naming the held run, which supersedes its candidate",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "land-record-missing",
     "class": "needs you",
     "where": "land",
-    "mover": "repair the land program so it writes its record and lock observation, then tillr drain clear-fault; or tillr drain retry naming the held run, which supersedes its candidate"
+    "mover": "repair the land program so it writes its record and lock observation, then tillr drain clear-fault; or tillr drain retry naming the held run, which supersedes its candidate",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "land-refused",
     "class": "needs you",
     "where": "land",
-    "mover": "inspect the refused landing and authorize a retry"
+    "mover": "inspect the refused landing and authorize a retry",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "landing-reverted",
     "class": "ready",
     "where": "queue",
-    "mover": "the next pass returns it to its worker with the failing check"
+    "mover": "the next pass returns it to its worker with the failing check",
+    "handler_kind": "drain",
+    "handler_id": "drain:dispatchReady"
   },
   {
     "reason": "lane-branch-held",
     "class": "needs you",
     "where": "lane",
-    "mover": "remove the worktree holding the lane's branch, or stage a different lane id"
+    "mover": "remove the worktree holding the lane's branch, or stage a different lane id",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "lane-holds-uncommitted-work",
     "class": "needs you",
     "where": "lane",
-    "mover": "commit or remove the files, or reset the lane deliberately"
+    "mover": "commit or remove the files, or reset the lane deliberately",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "lane-holds-unlanded-change",
     "class": "needs you",
     "where": "lane",
-    "mover": "land the change, or reset the lane deliberately"
+    "mover": "land the change, or reset the lane deliberately",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "lane-run-children-live",
     "class": "waits on work",
     "where": "lane",
-    "mover": "wait for the named processes to exit, or end them with the recorded kill command"
+    "mover": "wait for the named processes to exit, or end them with the recorded kill command",
+    "handler_kind": "drain",
+    "handler_id": "drain:reapLaneChildren"
   },
   {
     "reason": "left-undone-design",
     "class": "waits on work",
     "where": "queue",
-    "mover": "design"
+    "mover": "design",
+    "handler_kind": "designer",
+    "handler_id": "seat:designer"
   },
   {
     "reason": "live-proof-owed",
     "class": "waits on work",
     "where": "live",
-    "mover": "the live runner or owner to record the owed live-run proof on the blocker"
+    "mover": "the live runner or owner to record the owed live-run proof on the blocker",
+    "handler_kind": "worker",
+    "handler_id": "seat:live-runner"
   },
   {
     "reason": "live-run-failed",
     "class": "ready",
     "where": "queue",
-    "mover": "the next pass returns it to its worker with the live failure log"
+    "mover": "the next pass returns it to its worker with the live failure log",
+    "handler_kind": "drain",
+    "handler_id": "drain:dispatchReady"
   },
   {
     "reason": "needs-companion-plan-slice",
     "class": "needs you",
     "where": "queue",
-    "mover": "write the companion plan (\u003ctopic\u003e-plan.md) with ### Task \u003clocal_id\u003e: \u003cTitle\u003e headings, then tillr drain clear-fault or tillr drain retry"
+    "mover": "write the companion plan (\u003ctopic\u003e-plan.md) with ### Task \u003clocal_id\u003e: \u003cTitle\u003e headings, then tillr drain clear-fault or tillr drain retry",
+    "handler_kind": "designer",
+    "handler_id": "seat:designer"
   },
   {
     "reason": "no-fence",
     "class": "needs you",
     "where": "queue",
-    "mover": "the owner"
+    "mover": "the owner",
+    "handler_kind": "owner",
+    "handler_id": "rung:owner:decision"
   },
   {
     "reason": "no-lane",
     "class": "waits on work",
     "where": "queue",
-    "mover": "a free lane"
+    "mover": "a free lane",
+    "handler_kind": "drain",
+    "handler_id": "drain:scheduleCapacity"
   },
   {
     "reason": "no-policy",
     "class": "needs you",
     "where": "queue",
-    "mover": "the owner"
+    "mover": "the owner",
+    "handler_kind": "owner",
+    "handler_id": "rung:owner:decision"
   },
   {
     "reason": "node-answer-unread",
     "class": "needs you",
     "where": "lane",
-    "mover": "authorize a retry: `tillr drain retry --item \u003citem\u003e --run \u003cits latest finished run\u003e`; read-only nodes that passed are kept"
+    "mover": "authorize a retry: `tillr drain retry --item \u003citem\u003e --run \u003cits latest finished run\u003e`; read-only nodes that passed are kept",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "node-failed",
     "class": "needs you",
     "where": "lane",
-    "mover": "inspect the named node and authorize a retry"
+    "mover": "inspect the named node and authorize a retry",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "node-output-missing",
     "class": "needs a cause",
     "where": "lane",
-    "mover": "inspect the named node's output declarations and saved artifacts"
+    "mover": "inspect the named node's output declarations and saved artifacts",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "node-scope-outside-fence",
     "class": "needs you",
     "where": "fence",
-    "mover": "correct the named node's write_scope"
+    "mover": "correct the named node's write_scope",
+    "handler_kind": "designer",
+    "handler_id": "seat:designer"
   },
   {
     "reason": "not-due",
     "class": "waits on the loop",
     "where": "queue",
-    "mover": "the due time to arrive"
+    "mover": "the due time to arrive",
+    "handler_kind": "drain",
+    "handler_id": "drain:waitUntilDue"
   },
   {
     "reason": "not-ready",
     "class": "needs you",
     "where": "queue",
-    "mover": "the owner"
+    "mover": "the owner",
+    "handler_kind": "owner",
+    "handler_id": "rung:owner:parked"
   },
   {
     "reason": "obstacle-access",
     "class": "needs you",
     "where": "queue",
-    "mover": "the owner; grant the access or answer with tillr drain retry, or close the item"
+    "mover": "the owner; grant the access or answer with tillr drain retry, or close the item",
+    "handler_kind": "owner",
+    "handler_id": "rung:owner:access"
   },
   {
     "reason": "obstacle-definition",
     "class": "needs you",
     "where": "queue",
-    "mover": "refile or close the item, or retry the run"
+    "mover": "refile or close the item, or retry the run",
+    "handler_kind": "designer",
+    "handler_id": "seat:designer"
   },
   {
     "reason": "obstacle-owner",
     "class": "needs you",
     "where": "queue",
-    "mover": "the owner; answer the question with tillr drain retry, or close the item"
+    "mover": "the owner; answer the question with tillr drain retry, or close the item",
+    "handler_kind": "owner",
+    "handler_id": "rung:owner:decision"
   },
   {
     "reason": "obstacle-seat",
     "class": "needs you",
     "where": "queue",
-    "mover": "change seat or split the request, then retry the run"
+    "mover": "change seat or split the request, then retry the run",
+    "handler_kind": "designer",
+    "handler_id": "seat:designer"
   },
   {
     "reason": "obstacle-tooling",
     "class": "needs you",
     "where": "queue",
-    "mover": "repair the tool or harness and retry the run"
+    "mover": "repair the tool or harness and retry the run",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "obstacle-trunk",
     "class": "waits on work",
     "where": "trunk",
-    "mover": "returns when the named checks are green"
+    "mover": "returns when the named checks are green",
+    "handler_kind": "drain",
+    "handler_id": "drain:waitTrunkGreen"
   },
   {
     "reason": "operator-retry",
     "class": "ready",
     "where": "queue",
-    "mover": "dispatch the authorized retry"
+    "mover": "dispatch the authorized retry",
+    "handler_kind": "drain",
+    "handler_id": "drain:dispatchReady"
   },
   {
     "reason": "over-budget-throttle",
     "class": "waits on work",
     "where": "queue",
-    "mover": "over-budget check speedup to land so ordinary dispatch resumes"
+    "mover": "over-budget check speedup to land so ordinary dispatch resumes",
+    "handler_kind": "drain",
+    "handler_id": "drain:awaitDependency"
   },
   {
     "reason": "owner-only-owed",
     "class": "needs you",
     "where": "queue",
-    "mover": "the owner"
+    "mover": "the owner",
+    "handler_kind": "owner",
+    "handler_id": "rung:owner:decision"
   },
   {
     "reason": "pack-sync-failed",
     "class": "needs you",
     "where": "lane",
-    "mover": "supersede the candidate with tillr drain retry naming the held run, or fix the mirror regeneration error, then tillr drain clear-fault"
+    "mover": "supersede the candidate with tillr drain retry naming the held run, or fix the mirror regeneration error, then tillr drain clear-fault",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "pi-extensions-build-failed",
     "class": "waits on work",
     "where": "roll",
-    "mover": "the next extension or patch-branch landing, or tillr-run pi-build-agent-dir"
+    "mover": "the next extension or patch-branch landing, or tillr-run pi-build-agent-dir",
+    "handler_kind": "drain",
+    "handler_id": "drain:awaitDependency"
   },
   {
     "reason": "predecessor-unstaged",
     "class": "waits on work",
     "where": "lane",
-    "mover": "drain; restage predecessor run or start fresh"
+    "mover": "drain; restage predecessor run or start fresh",
+    "handler_kind": "drain",
+    "handler_id": "drain:recoverStaging"
   },
   {
     "reason": "preserve-failed",
     "class": "needs you",
     "where": "lane",
-    "mover": "correct the preservation failure named in the detail"
+    "mover": "correct the preservation failure named in the detail",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "preserve-incomplete",
     "class": "waits on work",
     "where": "lane",
-    "mover": "drain; reset or recover the incomplete staged index"
+    "mover": "drain; reset or recover the incomplete staged index",
+    "handler_kind": "drain",
+    "handler_id": "drain:recoverStaging"
   },
   {
     "reason": "preserved-work-missing",
     "class": "waits on work",
     "where": "lane",
-    "mover": "drain; restart from the item's base or file a deduplicated defect item"
+    "mover": "drain; restart from the item's base or file a deduplicated defect item",
+    "handler_kind": "drain",
+    "handler_id": "drain:recoverOrFileDefect"
   },
   {
     "reason": "prose-criteria-count",
     "class": "needs you",
     "where": "queue",
-    "mover": "the owner; reconcile the original criteria"
+    "mover": "the owner; reconcile the original criteria",
+    "handler_kind": "owner",
+    "handler_id": "rung:owner:decision"
   },
   {
     "reason": "question-blocked",
     "class": "needs you",
     "where": "queue",
-    "mover": "owner; answer the upstream question blocker"
+    "mover": "owner; answer the upstream question blocker",
+    "handler_kind": "owner",
+    "handler_id": "rung:owner:question"
   },
   {
     "reason": "question-blocked-external",
     "class": "needs you",
     "where": "queue",
-    "mover": "owner; satisfy the external blocker and answer the question"
+    "mover": "owner; satisfy the external blocker and answer the question",
+    "handler_kind": "owner",
+    "handler_id": "rung:owner:question"
   },
   {
     "reason": "question-open",
     "class": "needs you",
     "where": "queue",
-    "mover": "question not recorded"
+    "mover": "question not recorded",
+    "handler_kind": "owner",
+    "handler_id": "rung:owner:question"
   },
   {
     "reason": "question-removed",
     "class": "needs you",
     "where": "queue",
-    "mover": "restore the removed question under the item's block and land it"
+    "mover": "restore the removed question under the item's block and land it",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "questions-unknown",
     "class": "needs a cause",
     "where": "queue",
-    "mover": "restore the Vantage index command (--questions-cmd)"
+    "mover": "restore the Vantage index command (--questions-cmd)",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "readmission-exhausted",
     "class": "needs you",
     "where": "lane",
-    "mover": "automatic re-admission failed; run `tillr drain retry` after diagnosis"
+    "mover": "automatic re-admission failed; run `tillr drain retry` after diagnosis",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "ready",
     "class": "ready",
     "where": "queue",
-    "mover": "the next pass"
+    "mover": "the next pass",
+    "handler_kind": "drain",
+    "handler_id": "drain:dispatchReady"
   },
   {
     "reason": "red-cap",
     "class": "waits on work",
     "where": "land",
-    "mover": "the heavy runner; prove trunk or file its fixer"
+    "mover": "the heavy runner; prove trunk or file its fixer",
+    "handler_kind": "drain",
+    "handler_id": "drain:proveTrunkOrFileFixer"
   },
   {
     "reason": "release-mode",
     "class": "waits on work",
     "where": "queue",
-    "mover": "release mode stabilization; wait for the heavy gate to turn green or disable release mode"
+    "mover": "release mode stabilization; wait for the heavy gate to turn green or disable release mode",
+    "handler_kind": "owner",
+    "handler_id": "rung:owner:parked"
   },
   {
     "reason": "repeated-unfixed-criterion",
     "class": "waits on work",
     "where": "queue",
-    "mover": "design"
+    "mover": "design",
+    "handler_kind": "designer",
+    "handler_id": "seat:designer"
   },
   {
     "reason": "repeating-call",
     "class": "waits on work",
     "where": "lane",
-    "mover": "drain; start a fresh session or file a deduplicated defect item"
+    "mover": "drain; start a fresh session or file a deduplicated defect item",
+    "handler_kind": "drain",
+    "handler_id": "drain:restartFreshOrFileDefect"
   },
   {
     "reason": "report-missing",
     "class": "needs a cause",
     "where": "lane",
-    "mover": "the run returns to its builder with a refusal naming the missing report"
+    "mover": "the run returns to its builder with a refusal naming the missing report",
+    "handler_kind": "worker",
+    "handler_id": "seat:worker"
   },
   {
     "reason": "restaged: the earlier run's base lacked what made the item ready",
     "class": "ready",
     "where": "queue",
-    "mover": "the next pass"
+    "mover": "the next pass",
+    "handler_kind": "drain",
+    "handler_id": "drain:dispatchReady"
   },
   {
     "reason": "restarted in a fresh session: the earlier session repeated one identical call",
     "class": "ready",
     "where": "queue",
-    "mover": "the next pass"
+    "mover": "the next pass",
+    "handler_kind": "drain",
+    "handler_id": "drain:dispatchReady"
   },
   {
     "reason": "resume-failed",
     "class": "waits on work",
     "where": "lane",
-    "mover": "drain; start a fresh session or file a deduplicated defect item"
+    "mover": "drain; start a fresh session or file a deduplicated defect item",
+    "handler_kind": "drain",
+    "handler_id": "drain:restartFreshOrFileDefect"
   },
   {
     "reason": "retry-judged",
     "class": "needs you",
     "where": "gate",
-    "mover": "the owner"
+    "mover": "the owner",
+    "handler_kind": "owner",
+    "handler_id": "rung:owner:decision"
   },
   {
     "reason": "retry-stale",
     "class": "needs you",
     "where": "lane",
-    "mover": "the owner"
+    "mover": "the owner",
+    "handler_kind": "owner",
+    "handler_id": "rung:owner:decision"
   },
   {
     "reason": "retry-unjudged",
     "class": "needs you",
     "where": "lane",
-    "mover": "the owner"
+    "mover": "the owner",
+    "handler_kind": "owner",
+    "handler_id": "rung:owner:decision"
   },
   {
     "reason": "returned-with-evidence",
     "class": "ready",
     "where": "queue",
-    "mover": "the next pass"
+    "mover": "the next pass",
+    "handler_kind": "drain",
+    "handler_id": "drain:dispatchReady"
   },
   {
     "reason": "rewrite-call-design",
     "class": "waits on work",
     "where": "queue",
-    "mover": "design"
+    "mover": "design",
+    "handler_kind": "designer",
+    "handler_id": "seat:designer"
   },
   {
     "reason": "run-committed-not-ended",
     "class": "needs you",
     "where": "lane",
-    "mover": "save the lane's commit under a ref, end the run, and retry the item"
+    "mover": "save the lane's commit under a ref, end the run, and retry the item",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "run-ending-call-failed",
     "class": "needs you",
     "where": "lane",
-    "mover": "save the lane's commit under a ref, end the run, and retry the item"
+    "mover": "save the lane's commit under a ref, end the run, and retry the item",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "run-infra-exhausted",
     "class": "waits on work",
     "where": "backend",
-    "mover": "a successful tillr-drain probe-backend or a non-infrastructure run"
+    "mover": "a successful tillr-drain probe-backend or a non-infrastructure run",
+    "handler_kind": "drain",
+    "handler_id": "drain:probeBackend"
   },
   {
     "reason": "run-link-missing",
     "class": "waits on work",
     "where": "lane",
-    "mover": "drain; recover run outcome or file a deduplicated defect item"
+    "mover": "drain; recover run outcome or file a deduplicated defect item",
+    "handler_kind": "drain",
+    "handler_id": "drain:recoverOrFileDefect"
   },
   {
     "reason": "run-live",
     "class": "waits on work",
     "where": "lane",
-    "mover": "the run from the earlier loop to finish; `tillr drain stop --end-runs` ends it"
+    "mover": "the run from the earlier loop to finish; `tillr drain stop --end-runs` ends it",
+    "handler_kind": "drain",
+    "handler_id": "drain:awaitPriorRun"
   },
   {
     "reason": "run-lost",
     "class": "waits on work",
     "where": "lane",
-    "mover": "drain; recover or restart the lost run"
+    "mover": "drain; recover or restart the lost run",
+    "handler_kind": "drain",
+    "handler_id": "drain:recoverOrFileDefect"
   },
   {
     "reason": "run-processes-live",
     "class": "needs you",
     "where": "lane",
-    "mover": "end the surviving processes the detail lists, then tillr drain clear-fault"
+    "mover": "end the surviving processes the detail lists, then tillr drain clear-fault",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "run-release-failed",
     "class": "needs you",
     "where": "lane",
-    "mover": "repair the external resource release failure and run tillr drain retry naming the held run"
+    "mover": "repair the external resource release failure and run tillr drain retry naming the held run",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "run-reprompted",
     "class": "needs you",
     "where": "lane",
-    "mover": "save the lane's commit under a ref, end the run, and retry the item"
+    "mover": "save the lane's commit under a ref, end the run, and retry the item",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "run-unjudged",
     "class": "needs a cause",
     "where": "lane",
-    "mover": "authorize a retry acknowledging the unjudged run: `tillr drain retry --item \u003citem\u003e --run \u003cthe held run\u003e`"
+    "mover": "authorize a retry acknowledging the unjudged run: `tillr drain retry --item \u003citem\u003e --run \u003cthe held run\u003e`",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "seat-degraded",
     "class": "ready",
     "where": "queue",
-    "mover": "the next pass"
+    "mover": "the next pass",
+    "handler_kind": "drain",
+    "handler_id": "drain:dispatchReady"
   },
   {
     "reason": "seat-unmapped",
     "class": "waits on work",
     "where": "backend",
-    "mover": "drain; wait for policy mapping the named seat"
+    "mover": "drain; wait for policy mapping the named seat",
+    "handler_kind": "drain",
+    "handler_id": "drain:waitPolicyOrEscalateWhale"
   },
   {
     "reason": "session-lost",
     "class": "waits on work",
     "where": "lane",
-    "mover": "drain; start a fresh session or file a deduplicated defect item"
+    "mover": "drain; start a fresh session or file a deduplicated defect item",
+    "handler_kind": "drain",
+    "handler_id": "drain:restartFreshOrFileDefect"
   },
   {
     "reason": "settle-failed",
     "class": "waits on work",
     "where": "loop",
-    "mover": "drain; recover settlement or file a deduplicated defect item"
+    "mover": "drain; recover settlement or file a deduplicated defect item",
+    "handler_kind": "drain",
+    "handler_id": "drain:recoverOrFileDefect"
   },
   {
     "reason": "shared-path-held",
     "class": "waits on work",
     "where": "queue",
-    "mover": "the active lane or landing holding the shared file; the next pass"
+    "mover": "the active lane or landing holding the shared file; the next pass",
+    "handler_kind": "drain",
+    "handler_id": "drain:scheduleCapacity"
   },
   {
     "reason": "split-call-design",
     "class": "waits on work",
     "where": "queue",
-    "mover": "design"
+    "mover": "design",
+    "handler_kind": "designer",
+    "handler_id": "seat:designer"
   },
   {
     "reason": "stage-failed",
     "class": "waits on work",
     "where": "lane",
-    "mover": "drain; retry staging or file a deduplicated defect item"
+    "mover": "drain; retry staging or file a deduplicated defect item",
+    "handler_kind": "drain",
+    "handler_id": "drain:recoverOrFileDefect"
   },
   {
     "reason": "staging-failed",
     "class": "needs you",
     "where": "lane",
-    "mover": "correct the reported staging cause on the named lane; then tillr drain retry or clear the lane condition"
+    "mover": "correct the reported staging cause on the named lane; then tillr drain retry or clear the lane condition",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "stale-base",
     "class": "needs you",
     "where": "queue",
-    "mover": "design seat; inspect what was searched in the hold detail and update the item's base or landing, then tillr drain clear-fault"
+    "mover": "design seat; inspect what was searched in the hold detail and update the item's base or landing, then tillr drain clear-fault",
+    "handler_kind": "designer",
+    "handler_id": "seat:designer"
   },
   {
     "reason": "store-read-failed",
     "class": "waits on work",
     "where": "queue",
-    "mover": "drain; retry store read or file a deduplicated defect item"
+    "mover": "drain; retry store read or file a deduplicated defect item",
+    "handler_kind": "drain",
+    "handler_id": "drain:recoverOrFileDefect"
   },
   {
     "reason": "tooling-defect",
     "class": "waits on work",
     "where": "queue",
-    "mover": "the tooling defect item to land or close"
+    "mover": "the tooling defect item to land or close",
+    "handler_kind": "drain",
+    "handler_id": "drain:awaitDependency"
   },
   {
     "reason": "triage-no-block",
     "class": "waits on work",
     "where": "queue",
-    "mover": "triage on the design seat"
+    "mover": "triage on the design seat",
+    "handler_kind": "designer",
+    "handler_id": "seat:designer"
   },
   {
     "reason": "trunk-broken",
     "class": "waits on work",
     "where": "trunk",
-    "mover": "the trunk fixer to land, or a heavy proof green past its red commit"
+    "mover": "the trunk fixer to land, or a heavy proof green past its red commit",
+    "handler_kind": "drain",
+    "handler_id": "drain:proveTrunkOrFileFixer"
   },
   {
     "reason": "trunk-path-dirty",
     "class": "waits on work",
     "where": "land",
-    "mover": "commit, restore, or change your edit; the landing proceeds as soon as it no longer conflicts"
+    "mover": "commit, restore, or change your edit; the landing proceeds as soon as it no longer conflicts",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "trunk-rewritten",
     "class": "needs you",
     "where": "trunk",
-    "mover": "restore the trunk's history"
+    "mover": "restore the trunk's history",
+    "handler_kind": "owner",
+    "handler_id": "rung:owner:decision"
   },
   {
     "reason": "trunk-unproved",
     "class": "waits on work",
     "where": "trunk",
-    "mover": "the heavy runner; prove the trunk"
+    "mover": "the heavy runner; prove the trunk",
+    "handler_kind": "drain",
+    "handler_id": "drain:proveTrunkOrFileFixer"
   },
   {
     "reason": "unrelated-failure-stop",
     "class": "waits on work",
     "where": "queue",
-    "mover": "the defect item the stop names to land so dispatch resumes"
+    "mover": "the defect item the stop names to land so dispatch resumes",
+    "handler_kind": "drain",
+    "handler_id": "drain:awaitDependency"
   },
   {
     "reason": "untracked-save-bound-exceeded",
     "class": "needs you",
     "where": "lane",
-    "mover": "inspect or remove the large untracked files in the lane, then tillr drain clear-fault"
+    "mover": "inspect or remove the large untracked files in the lane, then tillr drain clear-fault",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "upstream-live-failed",
     "class": "waits on work",
     "where": "land",
-    "mover": "reopened blocker to land its fix and pass live proof"
+    "mover": "reopened blocker to land its fix and pass live proof",
+    "handler_kind": "drain",
+    "handler_id": "drain:awaitDependency"
   },
   {
     "reason": "verify-triage",
     "class": "waits on work",
     "where": "queue",
-    "mover": "design"
+    "mover": "design",
+    "handler_kind": "designer",
+    "handler_id": "seat:designer"
   },
   {
     "reason": "waits on a desk",
     "class": "waits on work",
     "where": "desk",
-    "mover": "a design desk to free up"
+    "mover": "a design desk to free up",
+    "handler_kind": "drain",
+    "handler_id": "drain:scheduleCapacity"
   },
   {
     "reason": "waits on the document's desk",
     "class": "waits on work",
     "where": "desk",
-    "mover": "the document's desk to finish its current item"
+    "mover": "the document's desk to finish its current item",
+    "handler_kind": "drain",
+    "handler_id": "drain:scheduleCapacity"
   },
   {
     "reason": "waits-on-pieces",
     "class": "waits on work",
     "where": "queue",
-    "mover": "the design's companion-plan tasks to land or be answered"
+    "mover": "the design's companion-plan tasks to land or be answered",
+    "handler_kind": "drain",
+    "handler_id": "drain:awaitDependency"
   },
   {
     "reason": "words-altered",
     "class": "needs a cause",
     "where": "fence",
-    "mover": "restore the saved words unchanged and authorize a retry"
+    "mover": "restore the saved words unchanged and authorize a retry",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "words-missing",
     "class": "needs a cause",
     "where": "fence",
-    "mover": "inspect the missing words file and authorize a retry"
+    "mover": "inspect the missing words file and authorize a retry",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "workflow-invalid",
     "class": "needs you",
     "where": "queue",
-    "mover": "correct the named workflow file and run `tillr drain workflow check`"
+    "mover": "correct the named workflow file and run `tillr drain workflow check`",
+    "handler_kind": "whale",
+    "handler_id": "rung:whale"
   },
   {
     "reason": "worktree-bound",
     "class": "waits on work",
     "where": "queue",
-    "mover": "a running node holding a worktree to finish"
+    "mover": "a running node holding a worktree to finish",
+    "handler_kind": "drain",
+    "handler_id": "drain:scheduleCapacity"
   }
 ]

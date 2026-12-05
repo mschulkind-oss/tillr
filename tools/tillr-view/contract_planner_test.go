@@ -274,3 +274,35 @@ func sameContractedRows(got, want []waitingRow) bool {
 	}
 	return true
 }
+
+// TestHoldRulesContract verifies tillr-view reads the drain's updated hold-rules.json
+// (with handler_kind and handler_id) and mover-owners.txt (including whale) cleanly.
+func TestHoldRulesContract(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(drainContractDir, "holds", "hold-rules.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []struct {
+		Reason      string `json:"reason"`
+		Class       string `json:"class"`
+		Where       string `json:"where"`
+		Mover       string `json:"mover"`
+		HandlerKind string `json:"handler_kind"`
+		HandlerID   string `json:"handler_id"`
+	}
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		t.Fatalf("decoding hold-rules.json: %v", err)
+	}
+	if len(rows) == 0 {
+		t.Fatal("hold-rules.json is empty")
+	}
+	for _, r := range rows {
+		if r.Reason == "" || r.Class == "" || r.Where == "" || r.Mover == "" || r.HandlerKind == "" || r.HandlerID == "" {
+			t.Errorf("incomplete hold-rules.json row: %+v", r)
+		}
+	}
+	owners := drainNameSet(t, "mover-owners")
+	if !owners["whale"] {
+		t.Errorf("mover-owners.txt does not include \"whale\"")
+	}
+}
