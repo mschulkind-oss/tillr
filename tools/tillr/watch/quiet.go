@@ -158,14 +158,24 @@ func evaluateItemQuietState(item QuietItem, activeLease bool, lastActivityAt tim
 	case "closed":
 		dec.WakeCause = "linked-item-closed"
 		dec.NextWakeCause = dec.WakeCause
-		dec.ShouldEmitWake = ep.QuietWakeCause == ""
+		// A terminal transition replaces an earlier non-terminal cause (such as
+		// linked-item-stalled); any cause already recording this closed state
+		// stays one-shot.
+		switch ep.QuietWakeCause {
+		case dec.WakeCause, "recurred-after-item-closed", "silence-item-closed":
+			dec.NextWakeCause = ep.QuietWakeCause
+			dec.ShouldEmitWake = false
+		default:
+			dec.ShouldEmitWake = true
+		}
 		return dec
 
 	case "landed", "resolved-elsewhere":
 		if ep.ConditionFiring && ep.PostLandingRecurrence {
 			dec.WakeCause = "recurred-after-item-" + item.State
 			dec.NextWakeCause = dec.WakeCause
-			dec.ShouldEmitWake = ep.QuietWakeCause == ""
+			dec.ShouldEmitWake = ep.QuietWakeCause != dec.WakeCause &&
+				ep.QuietWakeCause != "silence-item-"+item.State
 			return dec
 		}
 		dec.NextWakeCause = ""

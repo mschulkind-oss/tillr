@@ -1999,7 +1999,9 @@ func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[s
 				})
 			}
 			if ep.state == "open" && ep.settlementState != "settled" && qDec.ItemID != "" {
-				if qDec.QuietActive && ep.quietWakeCause.String != "" {
+				terminalClear := !qDec.ShouldEmitWake && qDec.NextWakeCause == "" &&
+					(qDec.ItemState == "landed" || qDec.ItemState == "resolved-elsewhere")
+				if (qDec.QuietActive || terminalClear) && ep.quietWakeCause.String != "" {
 					epID := ep.id
 					*changes = append(*changes, func(tx StateWriter) error {
 						hasQuietCol, err := alertEpisodesHasColumn(tx, "quiet_wake_cause")

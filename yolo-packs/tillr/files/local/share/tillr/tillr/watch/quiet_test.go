@@ -111,6 +111,49 @@ func TestEvaluateItemQuietStateUnit(t *testing.T) {
 		}
 	})
 
+	t.Run("terminal transition replaces a stale earlier wake cause", func(t *testing.T) {
+		for _, termState := range []string{"closed", "landed", "resolved-elsewhere"} {
+			ep := openEp
+			ep.QuietWakeCause = "linked-item-stalled"
+			ep.PostLandingRecurrence = true
+			item := QuietItem{ItemID: "item-1", Exists: true, State: termState}
+			dec := evaluateItemQuietState(item, false, now, ep, now, cfg)
+			want := "linked-item-closed"
+			if termState != "closed" {
+				want = "recurred-after-item-" + termState
+			}
+			if dec.WakeCause != want || dec.NextWakeCause != want || !dec.ShouldEmitWake {
+				t.Fatalf("%s: got %+v, want cause %q", termState, dec, want)
+			}
+			// Unchanged cause stays one-shot.
+			ep.QuietWakeCause = want
+			dec = evaluateItemQuietState(item, false, now, ep, now, cfg)
+			if dec.ShouldEmitWake || dec.NextWakeCause != want {
+				t.Fatalf("%s: duplicate wake: %+v", termState, dec)
+			}
+			// Terminal reopen/silence causes for the same terminal state stay one-shot.
+			for _, equiv := range []string{"recurred-after-item-" + termState, "silence-item-" + termState} {
+				ep.QuietWakeCause = equiv
+				dec = evaluateItemQuietState(item, false, now, ep, now, cfg)
+				if dec.ShouldEmitWake {
+					t.Fatalf("%s: duplicate wake for %q: %+v", termState, equiv, dec)
+				}
+			}
+		}
+	})
+
+	t.Run("landed without recurrence clears a stale cause", func(t *testing.T) {
+		for _, termState := range []string{"landed", "resolved-elsewhere"} {
+			ep := openEp
+			ep.QuietWakeCause = "linked-item-stalled"
+			item := QuietItem{ItemID: "item-1", Exists: true, State: termState}
+			dec := evaluateItemQuietState(item, false, now, ep, now, cfg)
+			if dec.NextWakeCause != "" || dec.ShouldEmitWake || dec.ItemState != termState {
+				t.Fatalf("%s: got %+v", termState, dec)
+			}
+		}
+	})
+
 	t.Run("resuming active in-queue clears quiet_wake_cause", func(t *testing.T) {
 		ep := openEp
 		ep.QuietWakeCause = "linked-item-blocked"
