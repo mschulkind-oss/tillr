@@ -136,6 +136,18 @@ type FooterOutsideWork struct {
 	RawExcerpt string
 }
 
+// WorkingMethodEntry is one structured working method extracted from a footer block.
+type WorkingMethodEntry = run.WorkingMethodEntry
+
+// FooterWorkingMethods is the result of extracting a WORKING-METHODS: block above RESULT: done.
+type FooterWorkingMethods struct {
+	Found      bool
+	Entries    []WorkingMethodEntry
+	Warnings   []string
+	Malformed  string
+	RawExcerpt string
+}
+
 // FooterSurfaceBlock is the result of extracting a SURFACE-BLOCK: block above RESULT: blocked.
 type FooterSurfaceBlock struct {
 	Found      bool
@@ -157,7 +169,8 @@ func isFooterHeaderLine(trimmed string) bool {
 		strings.HasPrefix(upper, "OBSTACLE:") ||
 		strings.HasPrefix(upper, "OUTSIDE-WORK:") ||
 		strings.HasPrefix(upper, "SURFACE-BLOCK:") ||
-		strings.HasPrefix(upper, "LEFT-UNDONE:")
+		strings.HasPrefix(upper, "LEFT-UNDONE:") ||
+		strings.HasPrefix(upper, "WORKING-METHODS:")
 }
 
 func extractFooterJSONBlock(text, headerPrefix string) (rawJSON, rawExcerpt string, found bool) {
@@ -258,6 +271,78 @@ func ExtractOutsideWork(text string) FooterOutsideWork {
 	return FooterOutsideWork{
 		Found:      true,
 		Entries:    entries,
+		RawExcerpt: excerpt,
+	}
+}
+
+// ExtractWorkingMethods extracts an optional WORKING-METHODS: JSON array above RESULT: done.
+// Malformed JSON or invalid entries are surfaced as non-fatal warnings without invalidating RESULT: done.
+// Any WORKING-METHODS: block above OBSTACLE: + RESULT: blocked is ignored.
+func ExtractWorkingMethods(text string) FooterWorkingMethods {
+	if FooterResult(text) != "done" {
+		return FooterWorkingMethods{}
+	}
+	rawJSON, excerpt, found := extractFooterJSONBlock(text, "WORKING-METHODS:")
+	if !found {
+		return FooterWorkingMethods{}
+	}
+	if rawJSON == "" {
+		msg := "WORKING-METHODS block is empty"
+		return FooterWorkingMethods{
+			Found:      true,
+			Warnings:   []string{msg},
+			Malformed:  msg,
+			RawExcerpt: excerpt,
+		}
+	}
+	var rawArray []json.RawMessage
+	if err := json.Unmarshal([]byte(rawJSON), &rawArray); err != nil || rawArray == nil {
+		msg := fmt.Sprintf("WORKING-METHODS JSON is malformed: %v", err)
+		if err == nil {
+			msg = "WORKING-METHODS JSON must be a JSON array"
+		}
+		return FooterWorkingMethods{
+			Found:      true,
+			Warnings:   []string{msg},
+			Malformed:  msg,
+			RawExcerpt: excerpt,
+		}
+	}
+	var entries []WorkingMethodEntry
+	if err := json.Unmarshal([]byte(rawJSON), &entries); err != nil {
+		msg := fmt.Sprintf("WORKING-METHODS JSON is malformed: %v", err)
+		return FooterWorkingMethods{
+			Found:      true,
+			Warnings:   []string{msg},
+			Malformed:  msg,
+			RawExcerpt: excerpt,
+		}
+	}
+	var valid []WorkingMethodEntry
+	var warnings []string
+	seen := make(map[string]bool, len(entries))
+	for i, e := range entries {
+		if i >= run.MaxWorkingMethodsPerRun {
+			warnings = append(warnings, fmt.Sprintf("WORKING-METHODS[%d]: exceeds max %d entries per run", i, run.MaxWorkingMethodsPerRun))
+			continue
+		}
+		if err := run.ValidateWorkingMethodEntry(e); err != nil {
+			warnings = append(warnings, fmt.Sprintf("WORKING-METHODS[%d]: %v", i, err))
+			continue
+		}
+		norm := run.NormalizeWorkingMethodEntry(e)
+		if seen[norm.MethodKey] {
+			warnings = append(warnings, fmt.Sprintf("WORKING-METHODS[%d]: duplicate method_key %q", i, norm.MethodKey))
+			continue
+		}
+		seen[norm.MethodKey] = true
+		valid = append(valid, norm)
+	}
+	return FooterWorkingMethods{
+		Found:      true,
+		Entries:    valid,
+		Warnings:   warnings,
+		Malformed:  strings.Join(warnings, "; "),
 		RawExcerpt: excerpt,
 	}
 }

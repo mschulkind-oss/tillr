@@ -1151,3 +1151,104 @@ test('offer-check refusal returns in-session, short-circuits same SHA, and passe
   assert.equal(lines3.length, 2);
   assert.match(lines3[1], /"result":"unknown"/);
 });
+
+test('working_methods on land and no_change enforce D-WM3 bounds, persist offers, and leave obstacle unchanged', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'pi-working-methods-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cwd = join(dir, 'repo');
+  mkdirSync(cwd);
+  const run = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' });
+  run('init', '-q');
+  run('config', 'user.name', 'Test');
+  run('config', 'user.email', 'test@example.com');
+  writeFileSync(join(cwd, 'a.txt'), 'base\n');
+  run('add', 'a.txt');
+  run('commit', '-q', '-m', 'base');
+  const base = run('rev-parse', 'HEAD').trim();
+  const validMethod = {
+    method_key: 'pip/offline-wheelhouse',
+    summary: 'Install Python packages from /opt/wheelhouse offline',
+    commands: ['pip install', 'uv pip install'],
+    paths: ['python/', 'requirements.txt'],
+    symptom: 'Temporary failure in name resolution',
+    recipe: 'pip install --no-index --find-links /opt/wheelhouse -r requirements.txt',
+    retire_when: '.justfile wraps pip install with --find-links by default.',
+  };
+
+  // Rejects > 3 entries and forbidden tokens pre-park without writing landing-offer.json.
+  assert.throws(
+    () => executeNoChange(
+      'nc-wm-too-many',
+      { cause: 'c', evidence: 'e', why_no_change: 'w', working_methods: [validMethod, validMethod, validMethod, validMethod] },
+      cwd, dir, base, () => [], () => false, '',
+    ),
+    /at most 3 entries/,
+  );
+  assert.throws(
+    () => executeNoChange(
+      'nc-wm-item-id',
+      {
+        cause: 'c', evidence: 'e', why_no_change: 'w',
+        working_methods: [{ ...validMethod, summary: 'Workaround for item-abc-1' }],
+      },
+      cwd, dir, base, () => [], () => false, '',
+    ),
+    /item id/,
+  );
+  assert.throws(
+    () => executeNoChange(
+      'nc-wm-scratch',
+      {
+        cause: 'c', evidence: 'e', why_no_change: 'w',
+        working_methods: [{ ...validMethod, recipe: 'cat $YOLO_DURABLE_DIR/foo' }],
+      },
+      cwd, dir, base, () => [], () => false, '',
+    ),
+    /durable scratch path/,
+  );
+  assert.equal(existsSync(join(dir, 'landing-offer.json')), false);
+
+  // no_change accepts valid working_methods and persists it.
+  const ncPark = executeNoChange(
+    'nc-wm-ok',
+    { cause: 'c', evidence: 'e', why_no_change: 'w', working_methods: [validMethod] },
+    cwd, dir, base, () => [], () => false, '',
+  );
+  assert.equal(ncPark.park, true);
+  const ncRecorded = JSON.parse(readFileSync(join(dir, 'landing-offer.json'), 'utf8'));
+  assert.equal(ncRecorded.working_methods.length, 1);
+  assert.equal(ncRecorded.working_methods[0].method_key, 'pip/offline-wheelhouse');
+  unlinkSync(join(dir, 'landing-offer.json'));
+
+  // Commit a change so land can be tested.
+  writeFileSync(join(cwd, 'a.txt'), 'changed\n');
+  execFileSync('git', ['add', 'a.txt'], { cwd });
+  execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'change'], { cwd });
+
+  // land rejects duplicate method_key pre-park.
+  assert.throws(
+    () => executeLand('l-wm-dup', cwd, dir, base, () => [], () => false, '', undefined, undefined, undefined, undefined, [validMethod, validMethod]),
+    /repeated in one ending call/,
+  );
+  assert.equal(existsSync(join(dir, 'landing-offer.json')), false);
+
+  // land accepts valid working_methods and persists it.
+  const landPark = executeLand(
+    'l-wm-ok', cwd, dir, base, () => [], () => false, '',
+    undefined, undefined, undefined, undefined, [validMethod],
+  );
+  assert.equal(landPark.park, true);
+  const landRecorded = JSON.parse(readFileSync(join(dir, 'landing-offer.json'), 'utf8'));
+  assert.equal(landRecorded.working_methods.length, 1);
+  assert.equal(landRecorded.working_methods[0].method_key, 'pip/offline-wheelhouse');
+
+  // Tool registration exposes working_methods on land and no_change, not obstacle.
+  const registered = new Map();
+  const pi = { registerTool: (def) => registered.set(def.name, def) };
+  landTool(pi);
+  noChangeTool(pi);
+  obstacleTool(pi);
+  assert.ok(registered.get('land').parameters.properties.working_methods);
+  assert.ok(registered.get('no_change').parameters.properties.working_methods);
+  assert.equal(registered.get('obstacle').parameters.properties.working_methods, undefined);
+});

@@ -116,6 +116,8 @@ When you discover broken work outside this item, never touch `.tillr/` or `tillr
 
 Never attach `outside_work` to `obstacle` or `OBSTACLE:` (use `OBSTACLE: tooling` when a tool or harness is broken).
 
+When you discover a reusable tool, build, or environment recipe (such as offline install flags or a local cache) that future runs would otherwise hit as `OBSTACLE: tooling`, you may optionally record up to 3 `working_methods` entries (`{method_key, summary, commands, paths?, symptom?, recipe, retire_when}`) on `no_change` (when available) or in a `WORKING-METHODS:` JSON array immediately before `RESULT: done`. Keep entries in repository terms with zero item IDs, run IDs, or durable scratch paths.
+
 Your final message on success is just `RESULT: done`. For an obstacle, give its
 `OBSTACLE:` line and its required fields, each on a line of its own.
 In either case the last line is exactly one of:

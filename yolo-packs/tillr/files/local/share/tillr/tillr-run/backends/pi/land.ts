@@ -4,6 +4,7 @@ import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { queryOwedWakes, resolveEffectiveBase, writeAdapterFault } from "./keep-going.ts";
 import { currentItemTitle, outsideWorkEntrySchema, validateOutsideWorkList } from "./outside_work.ts";
+import { validateWorkingMethodsList, workingMethodEntrySchema } from "./working_methods.ts";
 
 function readRecord(path: string) {
 	try {
@@ -92,7 +93,7 @@ function validateFlakeClaims(raw: unknown): Record<string, string>[] | undefined
 export function executeLand(
 	callId: string, cwd: string, durable: string, base: string,
 	owedWakes: () => string[], answered: (id: string) => boolean = () => false, transcript = "",
-	leftUndone?: unknown, outsideWork?: unknown, briefPath?: string, flakeClaims?: unknown,
+	leftUndone?: unknown, outsideWork?: unknown, briefPath?: string, flakeClaims?: unknown, workingMethods?: unknown,
 ) {
 	if (!durable || !base) throw new Error("The run's scratch or base is not staged.");
 	const effectiveBase = resolveEffectiveBase(durable, base);
@@ -144,12 +145,14 @@ export function executeLand(
 	const normalizedLeftUndone = validateLeftUndone(leftUndone);
 	const normalizedOutsideWork = validateOutsideWorkList(outsideWork, currentItemTitle(briefPath));
 	const normalizedFlakeClaims = validateFlakeClaims(flakeClaims);
+	const normalizedWorkingMethods = validateWorkingMethodsList(workingMethods);
 	runOfferChecks(cwd, durable, effectiveBase, commit, callId);
 
 	const payload: Record<string, unknown> = { call_id: callId, commit, base: effectiveBase, transcript };
 	if (normalizedLeftUndone) payload.left_undone = normalizedLeftUndone;
 	if (normalizedOutsideWork) payload.outside_work = normalizedOutsideWork;
 	if (normalizedFlakeClaims) payload.flake_claims = normalizedFlakeClaims;
+	if (normalizedWorkingMethods) payload.working_methods = normalizedWorkingMethods;
 
 	const temp = `${path}.${randomUUID()}`;
 	try {
@@ -204,18 +207,23 @@ export default function land(pi: any) {
 						additionalProperties: false,
 					},
 				},
+				working_methods: {
+					type: "array",
+					description: "Optional list of up to 3 reusable working methods discovered during this run (repository terms only; no item or run IDs).",
+					items: workingMethodEntrySchema,
+				},
 			},
 			additionalProperties: false,
 		},
 		// Pi settles execute's value with `.then`, so it must be a promise; async also turns a
 		// throw into a rejection.
-		async execute(callId: string, args: { left_undone?: unknown; outside_work?: unknown; flake_claims?: unknown }, _signal: unknown, _update: unknown, ctx: { cwd: string; sessionManager: { getSessionId?(): string; getSessionFile(): string | undefined; getBranch(): { type: string; message?: { role: string; toolCallId?: string } }[] } }) {
+		async execute(callId: string, args: { left_undone?: unknown; outside_work?: unknown; flake_claims?: unknown; working_methods?: unknown }, _signal: unknown, _update: unknown, ctx: { cwd: string; sessionManager: { getSessionId?(): string; getSessionFile(): string | undefined; getBranch(): { type: string; message?: { role: string; toolCallId?: string } }[] } }) {
 			const { YOLO_DURABLE_DIR, TILLR_GOAL_BASE } = process.env;
 			if (!YOLO_DURABLE_DIR || !TILLR_GOAL_BASE) throw new Error("The run's scratch or base is not staged.");
 			const sessionId = typeof ctx.sessionManager.getSessionId === "function" ? ctx.sessionManager.getSessionId() : "";
 			return executeLand(callId, ctx.cwd, YOLO_DURABLE_DIR, TILLR_GOAL_BASE, () => queryOwedWakes(since, "offering", sessionId),
 				(id) => ctx.sessionManager.getBranch().some((entry) =>
-					entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolCallId === id), ctx.sessionManager.getSessionFile() ?? "", args?.left_undone, args?.outside_work, args?.flake_claims);
+					entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolCallId === id), ctx.sessionManager.getSessionFile() ?? "", args?.left_undone, args?.outside_work, undefined, args?.flake_claims, args?.working_methods);
 		},
 	});
 }

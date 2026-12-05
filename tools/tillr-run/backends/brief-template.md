@@ -185,6 +185,8 @@ Never attach `outside_work` to `obstacle` or `OBSTACLE:` (use `OBSTACLE: tooling
 
 When an unrelated test fails during your run and you have inspected it against your diff to confirm your change could not reasonably have caused it, you may pass `flake_claims` (`[{selector, evidence, output?}]`) on `land` so the drain can judge and quarantine it (under bounded caps) instead of blocking your candidate.
 
+When you discover a reusable tool, build, or environment recipe (such as offline install flags or a local cache) that future runs would otherwise hit as `OBSTACLE: tooling`, you may optionally record up to 3 `working_methods` entries (`{method_key, summary, commands, paths?, symptom?, recipe, retire_when}`) on `land` or `no_change`, or in a `WORKING-METHODS:` JSON array immediately before `RESULT: done`. Keep entries in repository terms with zero item IDs, run IDs, or durable scratch paths.
+
 Your final message on success is just `RESULT: done`. For an obstacle, give its
 `OBSTACLE:` line and its required fields, each on a line of its own.
 In either case the last line is exactly one of:

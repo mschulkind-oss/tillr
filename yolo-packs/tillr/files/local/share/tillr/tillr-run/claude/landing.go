@@ -1024,6 +1024,10 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
+		workingMethods, err := validateWorkingMethods(toolInput["working_methods"])
+		if err != nil {
+			return nil, err
+		}
 		offer := map[string]any{
 			"call_id":    req.CallID,
 			"commit":     head,
@@ -1039,6 +1043,9 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 		if len(flakeClaims) > 0 {
 			offer["flake_claims"] = flakeClaims
 		}
+		if len(workingMethods) > 0 {
+			offer["working_methods"] = workingMethods
+		}
 		return offer, nil
 
 	case "no_change":
@@ -1047,6 +1054,10 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 			return nil, err
 		}
 		outsideWork, err := validateOutsideWorkList(toolInput["outside_work"], curTitle)
+		if err != nil {
+			return nil, err
+		}
+		workingMethods, err := validateWorkingMethods(toolInput["working_methods"])
 		if err != nil {
 			return nil, err
 		}
@@ -1093,6 +1104,9 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 		}
 		if len(outsideWork) > 0 {
 			offer["outside_work"] = outsideWork
+		}
+		if len(workingMethods) > 0 {
+			offer["working_methods"] = workingMethods
 		}
 		return offer, nil
 
@@ -2071,6 +2085,14 @@ func prepare(durable, base, baseSettings, extraSettingsFile string) (map[string]
 	return paths, nil
 }
 
+func validateWorkingMethods(raw any) ([]run.WorkingMethodEntry, error) {
+	entries, err := run.ValidateWorkingMethodsAny(raw)
+	if err != nil {
+		return nil, &RefusalError{err.Error()}
+	}
+	return entries, nil
+}
+
 func mcpTools(allowNoChange bool) []map[string]any {
 	kinds := make([]string, 0, len(obstacleRequired))
 	for k := range obstacleRequired {
@@ -2103,6 +2125,25 @@ func mcpTools(allowNoChange bool) []map[string]any {
 		},
 	}
 
+	workingMethodsSchema := map[string]any{
+		"type":        "array",
+		"description": "Optional list of up to 3 reusable working methods discovered during this run (repository terms only; no item or run IDs).",
+		"items": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"method_key":  map[string]any{"type": "string"},
+				"summary":     map[string]any{"type": "string"},
+				"commands":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"paths":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"symptom":     map[string]any{"type": "string"},
+				"recipe":      map[string]any{"type": "string"},
+				"retire_when": map[string]any{"type": "string"},
+			},
+			"required":             []string{"method_key", "summary", "commands", "recipe", "retire_when"},
+			"additionalProperties": false,
+		},
+	}
+
 	items := []map[string]any{
 		{
 			"name":        "land",
@@ -2125,7 +2166,8 @@ func mcpTools(allowNoChange bool) []map[string]any {
 							"additionalProperties": false,
 						},
 					},
-					"outside_work": outsideWorkSchema,
+					"outside_work":    outsideWorkSchema,
+					"working_methods": workingMethodsSchema,
 					"flake_claims": map[string]any{
 						"type":        "array",
 						"description": "Optional list of failing tests judged unrelated to this change, with evidence for flake quarantine.",
@@ -2182,10 +2224,11 @@ func mcpTools(allowNoChange bool) []map[string]any {
 				"type":     "object",
 				"required": []string{"cause", "evidence", "why_no_change"},
 				"properties": map[string]any{
-					"cause":         map[string]any{"type": "string"},
-					"evidence":      map[string]any{"type": "string"},
-					"why_no_change": map[string]any{"type": "string"},
-					"outside_work":  outsideWorkSchema,
+					"cause":           map[string]any{"type": "string"},
+					"evidence":        map[string]any{"type": "string"},
+					"why_no_change":   map[string]any{"type": "string"},
+					"outside_work":    outsideWorkSchema,
+					"working_methods": workingMethodsSchema,
 				},
 				"additionalProperties": false,
 			},

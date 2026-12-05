@@ -4,6 +4,7 @@ import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { queryOwedWakes, resolveEffectiveBase, writeAdapterFault } from "./keep-going.ts";
 import { currentItemTitle, outsideWorkEntrySchema, validateOutsideWorkList } from "./outside_work.ts";
+import { validateWorkingMethodsList, workingMethodEntrySchema } from "./working_methods.ts";
 
 function readRecord(path: string) {
 	try { return JSON.parse(readFileSync(path, "utf8")); }
@@ -12,7 +13,7 @@ function readRecord(path: string) {
 
 const park = { content: [], details: {}, park: true };
 
-export interface NoChangeArgs { cause?: string; evidence?: string; why_no_change?: string; outside_work?: unknown; }
+export interface NoChangeArgs { cause?: string; evidence?: string; why_no_change?: string; outside_work?: unknown; working_methods?: unknown; }
 
 export function validateNoChangeArgs(args: NoChangeArgs): { cause: string; evidence: string; why_no_change: string } {
 	const cause = typeof args?.cause === "string" ? args.cause.trim() : "";
@@ -57,6 +58,7 @@ export function executeNoChange(
 
 	const finding = validateNoChangeArgs(args);
 	const normalizedOutsideWork = validateOutsideWorkList(args?.outside_work, currentItemTitle(briefPath));
+	const normalizedWorkingMethods = validateWorkingMethodsList(args?.working_methods);
 	const git = (...gitArgs: string[]) => execFileSync("git", gitArgs, { cwd, encoding: "utf8" });
 	if (git("rev-parse", "--verify", "HEAD").trim() !== effectiveBase) {
 		throw new Error(`A commit exists at HEAD (HEAD is not the ${effectiveBase !== base ? "current" : "staged"} base); call \`land\` instead.`);
@@ -76,6 +78,7 @@ export function executeNoChange(
 	}
 	const payload: Record<string, unknown> = { call_id: callId, tool: "no_change", base: effectiveBase, finding, transcript };
 	if (normalizedOutsideWork) payload.outside_work = normalizedOutsideWork;
+	if (normalizedWorkingMethods) payload.working_methods = normalizedWorkingMethods;
 	const temp = `${path}.${randomUUID()}`;
 	try {
 		writeFileSync(temp, JSON.stringify(payload) + "\n", { mode: 0o600, flag: "wx" });
@@ -103,6 +106,11 @@ export default function noChange(pi: any) {
 					type: "array",
 					description: "Optional list of outside-work defects discovered while working (surface-and-continue).",
 					items: outsideWorkEntrySchema,
+				},
+				working_methods: {
+					type: "array",
+					description: "Optional list of up to 3 reusable working methods discovered during this run (repository terms only; no item or run IDs).",
+					items: workingMethodEntrySchema,
 				},
 			},
 			additionalProperties: false,
