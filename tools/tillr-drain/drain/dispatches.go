@@ -47,6 +47,9 @@ func recordPassDecision(tx *store.Tx, decision Decision, at time.Time) error {
 		if err := holdcause.Record(tx, decision.DecisionID, *decision.Cause, at); err != nil {
 			return err
 		}
+		if err := recordDiagnosisFailure(tx, decision, at); err != nil {
+			return err
+		}
 	}
 	if decision.Action == ActionDispatch || decision.Action == ActionRetry {
 		for _, node := range parallelNodes(decision) {

@@ -116,6 +116,8 @@ const (
 	ReasonDeskCapacity               = drainmodel.ReasonDeskCapacity
 	ReasonDocumentDeskBusy           = drainmodel.ReasonDocumentDeskBusy
 	ReasonInfrastructureRepeat       = drainmodel.ReasonInfrastructureRepeat
+	ReasonDiagnosisTicketHeld        = drainmodel.ReasonDiagnosisTicketHeld
+	ReasonDiagnosisFleetSuspended    = drainmodel.ReasonDiagnosisFleetSuspended
 	ReasonJudgeBlocked               = drainmodel.ReasonJudgeBlocked
 	ReasonJudgeCloseRefused          = drainmodel.ReasonJudgeCloseRefused
 	ReasonJudgeDefective             = drainmodel.ReasonJudgeDefective

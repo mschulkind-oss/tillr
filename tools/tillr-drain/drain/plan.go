@@ -82,6 +82,7 @@ type Pass struct {
 	// that lease before the gate claim commits.
 	ownExaminationLane  string
 	ownExaminationRunID string
+	sessionID           string
 	// GatesInFlight is the planning pass's observation, not a concurrency cap.
 	GatesInFlight       int `json:"gates_in_flight,omitempty"`
 	baseReplaysInFlight []exclusiveBlocker
@@ -207,6 +208,10 @@ type Decision struct {
 	// Cause is a post-run hold's cause statement (internal/holdcause): the failed stage,
 	// the normalized error and the held run's dispatch-time inputs.
 	Cause *HoldCause `json:"cause,omitempty"`
+	// DiagnosisInputsHash and DiagnosisSession ride with Cause so the failure the hold
+	// states is recorded under the lane's own inputs hash and the current drain session.
+	DiagnosisInputsHash string `json:"diagnosis_inputs_hash,omitempty"`
+	DiagnosisSession    string `json:"diagnosis_session,omitempty"`
 
 	// ReusedNodes are the read-only nodes a retry keeps from attempt ReusedAttempt: they
 	// passed there, no write node had run, so the new attempt starts at the first node not
@@ -595,6 +600,9 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		root = source.Root
 	case interface{ RootDir() string }:
 		root = source.RootDir()
+	}
+	if root == "" {
+		root = tick.Root
 	}
 	unshared := map[string]bool{}
 	rewriteHolds, rewriteOwnerHolds := map[string]string{}, map[string]string{}
@@ -1520,6 +1528,31 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 		}
 	}
 	p.iceboxSchema = iceboxSchema
+	// Ticket-referenced admission (D-FD1, D-FD2): an item whose last run failed, and any
+	// lane under a T3-suspended inputs_hash, is held by its fingerprint's ticket.
+	var diagState diagnosisState
+	if err := p.withReader(func(r *store.Reader) error {
+		var err error
+		diagState, err = diagnosisLoad(r, p.tick.sessionID)
+		return err
+	}); err != nil {
+		return nil, nil, readFailure(err)
+	}
+	var diagBaseTip string
+	if p.tick.startRefs != nil {
+		diagBaseTip = p.tick.startRefs.tip
+	} else if root != "" {
+		if sha, ok := revParseLooseFast(root, trunkBranchFor(root)); ok {
+			diagBaseTip = sha
+		}
+	}
+	p.diagBaseTip, p.diagBuildHash = diagBaseTip, buildHash
+	liveHolders := map[string]bool{}
+	for id, w := range works {
+		if w != nil && !w.Done {
+			liveHolders[id], liveHolders[w.Decision.LaneID] = true, true
+		}
+	}
 	decisions := make([]record.Envelope, 0, len(items))
 	var itemOrder map[string]int
 	for idx, item := range items {
@@ -1543,6 +1576,9 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 			// lane is offered: a lane given to it would sit unused for the pass while the
 			// next item in order is held as no-lane.
 			decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: reason, From: "held", Attempt: p.nextAttempt(item.ItemID)}
+			identifyDecision(&decision)
+		} else if hold := diagnosisHold(diagState, item.ItemID, inputs[item.ItemID], laneDiagnosisInputs(item, policy, diagBaseTip, buildHash, inputs[item.ItemID]), at, liveHolders); !hold.Admit && !p.finished(item.State) && (work == nil || work.Done) && holdEnabled(def, hold.Reason) {
+			decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: hold.Reason, DeferredBy: hold.TicketRef, From: "held", Attempt: p.nextAttempt(item.ItemID)}
 			identifyDecision(&decision)
 		} else if work != nil && !work.Done {
 			// An operator retry targeting this pending candidate's run withdraws it before
@@ -2321,6 +2357,9 @@ func plannerDocumentKey(root, doc string) string {
 }
 
 type planner struct {
+	// diagBaseTip and diagBuildHash are the trunk tip and build the lane's diagnosis
+	// inputs hash is computed from (set by planItems).
+	diagBaseTip, diagBuildHash string
 	// dispatchStop is the stop in force when two unrelated items are held by one failure
 	// (internal/unrelatedstop); nil when dispatch is open.
 	dispatchStop *unrelatedstop.Stop
@@ -2778,6 +2817,8 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 			decision.SupersedesRunID = p.latestFinished[item.ItemID]
 		}
 		decision.Cause = p.holdCause(item.ItemID, decision.Reason)
+		decision.DiagnosisSession = p.tick.sessionID
+		decision.DiagnosisInputsHash = diagnosisInputsHash(laneDiagnosisInputs(item, p.policy, p.diagBaseTip, p.diagBuildHash, p.inputs[item.ItemID]))
 	case p.lands() && forkHeld:
 		decision.Action, decision.Reason = ActionHold, ReasonForkHeld
 		decision.DeferredBy = heldBy
@@ -6523,3 +6564,33 @@ func checkHoldRepeatDigest(r *store.Reader, itemID, headSHA string) (string, err
 // conflictOwnerHoldCause names the hold cause that plan code cannot spell through item, which a
 // loop variable shadows there.
 const conflictOwnerHoldCause = item.HoldCauseConflictOwner
+
+func laneDiagnosisInputs(it itemRow, pol *Policy, baseTip, buildHash string, in *RunInputs) DiagnosisInputs {
+	var model, provider string
+	if pol != nil {
+		if name, ok := seatCurrentBackend(pol, it.ItemID, it.Seat); ok {
+			b := pol.Backends[name]
+			model = b.Model
+			if model == "" && len(b.Models) > 0 {
+				model = b.Models[0]
+			}
+			if model == "" {
+				model = name
+			}
+			provider = b.Adapter
+			if provider == "" {
+				provider = name
+			}
+		}
+	}
+	gateID := buildHash
+	if gateID == "" && in != nil {
+		gateID = in.TillrBuild
+	}
+	return DiagnosisInputs{
+		Model:        model,
+		Provider:     provider,
+		BaseTip:      baseTip,
+		GateIdentity: gateID,
+	}
+}

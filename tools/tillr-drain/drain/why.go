@@ -879,6 +879,11 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 			row.WaitingOn = append(row.WaitingOn, d.DeferredBy)
 		case (d.Reason == ReasonDeskCapacity || d.Reason == ReasonDocumentDeskBusy || d.Reason == ReasonForkHeld || d.Reason == ReasonPathHeld || d.Reason == ReasonTrunkBroken || d.Reason == ReasonFixerPackageBusy || d.Reason == "awaits-rewrite" || strings.HasPrefix(d.Reason, ReasonRedCap+": ")) && d.DeferredBy != "":
 			row.WaitingOn = append(row.WaitingOn, d.DeferredBy)
+		case (d.Reason == ReasonDiagnosisTicketHeld || d.Reason == ReasonDiagnosisFleetSuspended) && d.DeferredBy != "":
+			row.WaitingOn = append(row.WaitingOn, "diagnosis ticket "+d.DeferredBy)
+			row.Why = "blocked by diagnosis ticket " + d.DeferredBy
+			row.tableReason = row.Why
+			row.Mover = "clear diagnosis ticket " + d.DeferredBy
 		case d.Reason == ReasonOwnerOnlyOwed && it.OwnerOwed != nil:
 			row.Why, row.Mover = it.OwnerOwed.Explanation(), it.OwnerOwed.Mover()
 		case d.Reason == ReasonBlocked:

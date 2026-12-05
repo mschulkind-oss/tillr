@@ -34,6 +34,8 @@ dependency-cycle
 dependency-target-missing
 design-doc-missing
 design-under-comment
+diagnosis-fleet-suspended
+diagnosis-ticket-held
 eval-failed
 exclusive-active
 exclusive-busy

@@ -1779,6 +1779,14 @@ func (l *Loop) passPlansMode(ctx context.Context, at time.Time, generation *stri
 	if err := l.releaseCountedVerifyHolds(ctx, s); err != nil {
 		return nil, nil, err
 	}
+	if !l.isRestartReplaced() {
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := migrateLegacyHolds(tx, l.cfg.Root, at)
+			return err
+		}); err != nil {
+			return nil, nil, err
+		}
+	}
 	var plans []plannedApplication
 	var leases []LaneLease
 	for {
@@ -1887,7 +1895,7 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		proseRewrite := l.proseRewriteSettings()
 		expressLimit, expressLimitSet := l.expressAgentLimit()
 		replaysInFlight, proofInFlight := l.exclusiveInFlightState()
-		tick = Pass{examineItem: onlyItem, ownerMigration: l.ownerMigrationItem != "", loopHolds: loopHolds, startRefs: refs, Comments: l.commentsSettings(), Mechanic: l.mechanicSettings(), WorkflowDefaults: l.workflowDefaultsSettings(), SyncRoadmaps: &syncRoadmaps, ProseRewrite: &proseRewrite, GatesInFlight: l.gateCount(), baseReplaysInFlight: replaysInFlight, trunkProofInFlight: proofInFlight, Build: &l.build, Now: at.Format(time.RFC3339Nano), AvailableLanes: &available, ItemWorktrees: l.cfg.ItemWorktrees, ExpressLimit: expressLimit, ExpressLimitSet: expressLimitSet, ClassifyUnanchored: l.cfg.ClassifyUnanchored, DisableFilingRead: l.cfg.DisableFilingRead, WorktreeSnapshot: wtSnap, OutLanes: l.outLanes()}
+		tick = Pass{examineItem: onlyItem, sessionID: l.currentSessionID(), ownerMigration: l.ownerMigrationItem != "", loopHolds: loopHolds, startRefs: refs, Comments: l.commentsSettings(), Mechanic: l.mechanicSettings(), WorkflowDefaults: l.workflowDefaultsSettings(), SyncRoadmaps: &syncRoadmaps, ProseRewrite: &proseRewrite, GatesInFlight: l.gateCount(), baseReplaysInFlight: replaysInFlight, trunkProofInFlight: proofInFlight, Build: &l.build, Now: at.Format(time.RFC3339Nano), AvailableLanes: &available, ItemWorktrees: l.cfg.ItemWorktrees, ExpressLimit: expressLimit, ExpressLimitSet: expressLimitSet, ClassifyUnanchored: l.cfg.ClassifyUnanchored, DisableFilingRead: l.cfg.DisableFilingRead, WorktreeSnapshot: wtSnap, OutLanes: l.outLanes()}
 		if refs != nil && refs.purePass {
 			tick.docPrereqs = l.cachedDocPrereqs()
 		}

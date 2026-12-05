@@ -202,21 +202,26 @@ func IsDefectItem(itemID string) bool {
 // Hold reasons and stop reasons moved down from drain so that internal/docintake can
 // classify them by name.
 const (
-	ReasonCompleteItemFault      = "complete-item-fault"
-	ReasonRunReleaseFailed       = "run-release-failed"
-	ReasonConflictDesign         = "conflict-design"
-	ReasonConflictOwner          = "conflict-owner"
-	ReasonConflictWhale          = "conflict-whale"
-	ReasonVerifyRepeatedUnfixed  = "repeated-unfixed-criterion"
-	ReasonCriteriaUnjudged       = "criteria-unjudged"
-	ReasonDeskCapacity           = "waits on a desk"
-	ReasonDocumentDeskBusy       = "waits on the document's desk"
-	ReasonInfrastructureRepeat   = "infrastructure-repeat"
-	ReasonJudgeBlocked           = "judge-blocked"
-	ReasonJudgeCloseRefused      = "judge-defective-close-refused"
-	ReasonJudgeDefective         = "judge-defective"
-	ReasonJudgeDefectiveMismatch = "judge-defective-evidence-mismatch"
-	ReasonJudgeUnreadable        = "judge-unreadable"
+	ReasonCompleteItemFault     = "complete-item-fault"
+	ReasonRunReleaseFailed      = "run-release-failed"
+	ReasonConflictDesign        = "conflict-design"
+	ReasonConflictOwner         = "conflict-owner"
+	ReasonConflictWhale         = "conflict-whale"
+	ReasonVerifyRepeatedUnfixed = "repeated-unfixed-criterion"
+	ReasonCriteriaUnjudged      = "criteria-unjudged"
+	ReasonDeskCapacity          = "waits on a desk"
+	ReasonDocumentDeskBusy      = "waits on the document's desk"
+	ReasonInfrastructureRepeat  = "infrastructure-repeat"
+	// ReasonDiagnosisTicketHeld holds an item whose last run failed until its fingerprint's
+	// diagnosis ticket clears (D-FD1); the stored condition is the ticket reference.
+	ReasonDiagnosisTicketHeld = "diagnosis-ticket-held"
+	// ReasonDiagnosisFleetSuspended refuses a lane under an inputs_hash a T3 fleet trip suspended.
+	ReasonDiagnosisFleetSuspended = "diagnosis-fleet-suspended"
+	ReasonJudgeBlocked            = "judge-blocked"
+	ReasonJudgeCloseRefused       = "judge-defective-close-refused"
+	ReasonJudgeDefective          = "judge-defective"
+	ReasonJudgeDefectiveMismatch  = "judge-defective-evidence-mismatch"
+	ReasonJudgeUnreadable         = "judge-unreadable"
 	// ReasonLaneBranchHeld is a lane whose branch another worktree has checked out
 	// (refuseBranchHeld).
 	ReasonLaneBranchHeld = "lane-branch-held"

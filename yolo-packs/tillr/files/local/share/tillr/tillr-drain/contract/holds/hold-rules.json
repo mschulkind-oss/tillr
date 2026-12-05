@@ -216,6 +216,18 @@
     "mover": "the comment item"
   },
   {
+    "reason": "diagnosis-fleet-suspended",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "the tripped fingerprint's diagnosis ticket to clear; admission under that inputs_hash is suspended meanwhile"
+  },
+  {
+    "reason": "diagnosis-ticket-held",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "the item's diagnosis ticket to clear: a named change in its clearing-condition field, or its checked clearing condition (Retry-After, quota reset, lock holder) verified clear"
+  },
+  {
     "reason": "eval-failed",
     "class": "waits on work",
     "where": "judge",

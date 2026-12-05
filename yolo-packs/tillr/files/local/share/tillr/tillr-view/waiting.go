@@ -768,6 +768,11 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 				}
 			}
 		}
+		if found && (last.Reason == "diagnosis-ticket-held" || last.Reason == "diagnosis-fleet-suspended") && deferredBy != "" {
+			// The stored condition of the hold is the ticket reference, never a time.
+			row.Why = last.Reason + ": blocked by diagnosis ticket " + deferredBy
+			row.Mover = "diagnosis ticket " + deferredBy
+		}
 		if found && last.Reason == "shared-path-held" {
 			// The holder is the mover (set above from deferred_by); the files name the contention.
 			var paths string

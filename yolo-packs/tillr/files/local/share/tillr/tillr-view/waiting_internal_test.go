@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 )
 
@@ -526,6 +527,22 @@ func TestWaitingBlockedWaiterParity(t *testing.T) {
 			if pair.row.ClassSource != w.source {
 				t.Errorf("%s %s class_source = %q, want %q", id, pair.name, pair.row.ClassSource, w.source)
 			}
+		}
+	}
+}
+
+// Every reason the drain records has a complete display rule; the diagnosis ticket
+// reasons are named so a missing row fails here, in the module that renders them.
+func TestWaitingEveryDrainReasonHasARule(t *testing.T) {
+	for reason, rule := range holdrules.Rules {
+		got := waitingRuleFor(reason)
+		if got.class == "" || got.where == "" || got.mover == "" || got.class != rule.Class {
+			t.Errorf("reason %q renders an incomplete rule %+v", reason, got)
+		}
+	}
+	for _, reason := range []string{"diagnosis-ticket-held", "diagnosis-fleet-suspended"} {
+		if _, ok := holdrules.Rules[reason]; !ok {
+			t.Errorf("diagnosis reason %q has no rule", reason)
 		}
 	}
 }

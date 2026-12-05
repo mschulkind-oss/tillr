@@ -186,6 +186,8 @@ var Rules = map[string]Rule{
 	"shared-path-held":          {"waits on work", "queue", "the active lane or landing holding the shared file; the next pass"},
 	"failover":                  {"ready", "queue", "the next pass"},
 	"seat-degraded":             {"ready", "queue", "the next pass"},
+	"diagnosis-ticket-held":     {"waits on work", "queue", "the item's diagnosis ticket to clear: a named change in its clearing-condition field, or its checked clearing condition (Retry-After, quota reset, lock holder) verified clear"},
+	"diagnosis-fleet-suspended": {"waits on work", "queue", "the tripped fingerprint's diagnosis ticket to clear; admission under that inputs_hash is suspended meanwhile"},
 	"infrastructure-repeat":     {"waits on work", "backend", "drain; fail over backend or file a deduplicated defect item"},
 	"backend-closed":            {"alarm", "backend", "drain while a probe is owed or running; triage while triage is pending; drain; <item_id> while an open repair item tracks it; operator-session or owner with the required action or question once escalated"},
 	"backend-missing":           {"waits on work", "backend", "drain; fail over to an available backend or wait for policy"},
