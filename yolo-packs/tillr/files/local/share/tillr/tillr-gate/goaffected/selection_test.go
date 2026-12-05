@@ -475,6 +475,7 @@ func TestSelectionRules(t *testing.T) {
 	}
 
 	// High-fanout builds edges in go-test-edges.json narrow to the tests that build each sibling.
+	deferredPkgs, _, _ := goaffected.ResolveDeferredPackages(root)
 	for _, bc := range []struct {
 		changedSib  string
 		consumerPkg string
@@ -485,7 +486,7 @@ func TestSelectionRules(t *testing.T) {
 		{"tools/tillr-gate/main.go", "github.com/mschulkind-oss/tillr-land", "github.com/mschulkind-oss/tillr-gate"},
 	} {
 		var dropPkgs map[string]bool
-		if goaffected.DeferredProofPackages[bc.consumerPkg] {
+		if deferredPkgs[bc.consumerPkg] {
 			dropPkgs = map[string]bool{}
 		}
 		sel, err = goaffected.SelectAffectedPackagesWithDrop(root, []string{bc.changedSib}, nil, dropPkgs, rootGraph, nil)
@@ -545,7 +546,7 @@ func TestSelectionRules(t *testing.T) {
 		byPkg = byImportPath(sel)
 		var preMergeExpected, deferredExpected []string
 		for _, want := range rc.expected {
-			if goaffected.DeferredProofPackages[want] {
+			if deferredPkgs[want] {
 				deferredExpected = append(deferredExpected, want)
 			} else {
 				preMergeExpected = append(preMergeExpected, want)

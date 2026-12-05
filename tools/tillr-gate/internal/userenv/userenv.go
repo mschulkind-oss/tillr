@@ -20,10 +20,21 @@ var GitSelectionVars = []string{
 	"GIT_ALTERNATE_OBJECT_DIRECTORIES",
 }
 
+// GitConfigOverrideVars are the git variables that inject or redirect configuration
+// outside GIT_CONFIG_GLOBAL. A child process inherits none of them, so its private
+// gitconfig is the sole configuration source.
+var GitConfigOverrideVars = []string{
+	"GIT_CONFIG",
+	"GIT_CONFIG_PARAMETERS",
+	"GIT_CONFIG_COUNT",
+	"GIT_CONFIG_SYSTEM",
+}
+
 // Apply writes the contract into env for one invocation whose private scratch is scratch:
 // TMPDIR, GOTMPDIR and YOLO_DURABLE_DIR live under scratch, GIT_CONFIG_NOSYSTEM is 1,
 // GIT_CONFIG_GLOBAL is scratch/gitconfig (the caller writes that file), GIT_CEILING_DIRECTORIES
-// contains scratch, TZ is UTC, and the git selection variables are removed.
+// contains scratch, TZ is UTC, and inherited git selection and config-override variables
+// are removed.
 // It returns the absolute GOTMPDIR it created.
 func Apply(env map[string]string, scratch string) string {
 	absScratch, err := filepath.Abs(scratch)
@@ -41,6 +52,14 @@ func Apply(env map[string]string, scratch string) string {
 	env["TZ"] = "UTC"
 	for _, k := range GitSelectionVars {
 		delete(env, k)
+	}
+	for _, k := range GitConfigOverrideVars {
+		delete(env, k)
+	}
+	for k := range env {
+		if strings.HasPrefix(k, "GIT_CONFIG_KEY_") || strings.HasPrefix(k, "GIT_CONFIG_VALUE_") {
+			delete(env, k)
+		}
 	}
 	return gotmp
 }

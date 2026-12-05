@@ -1502,11 +1502,17 @@ func TestGitShimBypassAndAutoMaintenanceOff(t *testing.T) {
 	gatePath := strings.Join([]string{fakeBlock, origPATH}, string(os.PathListSeparator))
 
 	env1 := withEnvOverrides(os.Environ(), map[string]string{
-		"PATH":              workerPath,
-		"GIT_CONFIG_GLOBAL": inheritedCfg,
-		"YOLO_DURABLE_DIR":  durable,
-		"GOCACHE":           gocache,
-		"YOLO_BYPASS_SHIMS": "",
+		"PATH":                  workerPath,
+		"GIT_CONFIG_GLOBAL":     inheritedCfg,
+		"GIT_CONFIG_COUNT":      "2",
+		"GIT_CONFIG_KEY_0":      "maintenance.auto",
+		"GIT_CONFIG_VALUE_0":    "false",
+		"GIT_CONFIG_KEY_1":      "gc.auto",
+		"GIT_CONFIG_VALUE_1":    "0",
+		"GIT_CONFIG_PARAMETERS": "'maintenance.auto=false'",
+		"YOLO_DURABLE_DIR":      durable,
+		"GOCACHE":               gocache,
+		"YOLO_BYPASS_SHIMS":     "",
 	})
 	args := []string{"go-affected", "--root", repo, "--changed", "tools/tillr-gitshim/gitshim_test.go", "--evidence-out", evFile}
 
