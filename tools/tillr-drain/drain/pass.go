@@ -19,6 +19,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
+	"github.com/mschulkind-oss/tillr-drain/internal/capacity"
 	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdrelease"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
@@ -4268,6 +4269,7 @@ plans:
 	}); err != nil {
 		return "", err
 	}
+	l.recordPassCapacity(ctx, plans, at)
 	if !purePass {
 		endCollect := l.startPassPhase("collect_worktrees")
 		l.runWorktreeCollection(ctx)
@@ -4358,6 +4360,85 @@ plans:
 
 // prepareClaimedStage stages a fresh lane or checks an already staged parallel
 // restart. A boundary refusal owns its own settlement, not cancelStaging.
+func (l *Loop) recordPassCapacity(ctx context.Context, plans []plannedApplication, at time.Time) {
+	if l.cfg.Store == "" {
+		return
+	}
+	rs, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		l.reportf("loop: reading pass capacity: %v\n", err)
+		return
+	}
+	var summary capacity.Summary
+	rerr := rs.ReadTx(ctx, func(r *store.Reader) error {
+		works, byRun, err := readPendingHistory(r)
+		if err != nil {
+			return err
+		}
+		items, err := readItems(r)
+		if err != nil {
+			return err
+		}
+		expressByID := expressByIDFromRows(items)
+		ordinary, _, err := collectActiveAgentPools(r, at, works, byRun, expressByID)
+		if err != nil {
+			return err
+		}
+		express, err := collectActiveExpressAgents(r, at, works, byRun, expressByID)
+		if err != nil {
+			return err
+		}
+		rawLanes, err := readRawLanes(r)
+		if err != nil {
+			return err
+		}
+		nowMS := at.UnixMilli()
+		for _, row := range rawLanes {
+			if row.state != LaneStateLeased || !isExpressLane(row.laneID) {
+				continue
+			}
+			if row.leasedUntil.Valid && row.leasedUntil.Int64 <= nowMS {
+				continue
+			}
+			key := row.runID.String
+			if key == "" {
+				key = "lane:" + row.laneID
+			}
+			if _, ok := express[key]; !ok {
+				express[key] = row.laneID
+			}
+		}
+		var heldReasons []string
+		for _, p := range plans {
+			if p.decision.Action != ActionHold {
+				continue
+			}
+			if p.finished && p.decision.Reason == ReasonNotReady {
+				continue
+			}
+			if expressByID[p.decision.ItemID] {
+				continue
+			}
+			heldReasons = append(heldReasons, p.decision.Reason)
+		}
+		summary = capacity.Compute(capacity.PassInput{
+			LaneCap:        ordinaryLaneCount(l.lanes()),
+			ActiveOrdinary: len(ordinary),
+			ActiveExpress:  len(express),
+			HeldReasons:    heldReasons,
+		})
+		return nil
+	})
+	rs.Close()
+	if rerr != nil {
+		l.reportf("loop: computing pass capacity: %v\n", rerr)
+		return
+	}
+	if _, err := capacity.RecordIfChanged(ctx, l.cfg.Store, summary, at); err != nil {
+		l.reportf("loop: recording pass capacity: %v\n", err)
+	}
+}
+
 func (l *Loop) prepareClaimedStage(ctx context.Context, d *Decision, base *string, result *LoopResult) ([]Decision, bool, error) {
 	if len(d.Parallel) > 0 && d.WorkflowRestart {
 		owned, err := l.stagedNodeRun(*d)

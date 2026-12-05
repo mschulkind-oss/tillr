@@ -69,6 +69,7 @@
         "drain.candidate-rewrite-conflict",
         "drain.candidate-staged",
         "drain.candidate-superseded",
+        "drain.capacity",
         "drain.cgroup-pids",
         "drain.checkpoint-not-restarted",
         "drain.ci-probe-error",
