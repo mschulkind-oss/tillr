@@ -570,6 +570,17 @@ func evalPrecondition(pre Precondition, cfg Config, charter string, triggerObj m
 			}
 		}
 		return nil
+	case strings.HasPrefix(pre.Check, "trigger.") && strings.HasSuffix(pre.Check, ".non_empty"):
+		field := strings.TrimSuffix(strings.TrimPrefix(pre.Check, "trigger."), ".non_empty")
+		if v, ok := triggerObj[field]; !ok || !isValueNonEmpty(v) {
+			return &CheckpointFailure{
+				ID:     pre.ID,
+				Kind:   "precondition",
+				Reason: fmt.Sprintf("trigger payload field %q must be non-empty", field),
+				Hint:   fmt.Sprintf("include a non-empty %q value in --trigger-payload JSON", field),
+			}
+		}
+		return nil
 	case strings.HasPrefix(pre.Check, "trigger.") && strings.HasSuffix(pre.Check, ".present"):
 		field := strings.TrimSuffix(strings.TrimPrefix(pre.Check, "trigger."), ".present")
 		if v, ok := triggerObj[field]; !ok || !isValuePresent(v) {
@@ -586,7 +597,7 @@ func evalPrecondition(pre Precondition, cfg Config, charter string, triggerObj m
 			ID:     pre.ID,
 			Kind:   "precondition",
 			Reason: fmt.Sprintf("unknown precondition check %q", pre.Check),
-			Hint:   "use a supported precondition check (store.accessible, charter.matches, trigger.payload.present, trigger.<field>.present)",
+			Hint:   "use a supported precondition check (store.accessible, charter.matches, trigger.payload.present, trigger.<field>.present, trigger.<field>.non_empty)",
 		}
 	}
 }
@@ -605,6 +616,16 @@ func evalPostcondition(
 	switch pred {
 	case "alerts.all_dispositioned":
 		return evalAlertsAllDispositioned(r, triggerObj, latestByKind)
+	case "alerts.rule_audit_recorded":
+		return evalRuleAuditRecorded(r, triggerObj, latestByKind)
+	case "watch.cursor_advanced":
+		return evalWatchCursorAdvanced(triggerObj, latestByKind)
+	case "subagent.fresh_session":
+		return evalSubagentFreshSession(triggerObj, latestByKind)
+	case "metrics.stratified_cpu_valid":
+		return evalStratifiedCPUValid(latestByKind)
+	case "corks.audited":
+		return evalCorksAudited(latestByKind)
 	case "briefs.covered_for_flagged_clusters":
 		return evalBriefsCoveredForFlaggedClusters(r, cycle.CycleID, latestByKind, allByKind)
 	case "briefs.valid":
@@ -649,7 +670,7 @@ func evalPostcondition(
 		}
 		lhsExpr := strings.TrimSpace(pred[:idx])
 		rhsExpr := strings.TrimSpace(pred[idx+len(op)+2:])
-		return evalComparison(cycle, latestByKind, lhsExpr, op, rhsExpr)
+		return evalComparison(cycle, triggerObj, latestByKind, lhsExpr, op, rhsExpr)
 	}
 
 	return false,
@@ -657,12 +678,12 @@ func evalPostcondition(
 		"check the loop config postcondition predicate syntax"
 }
 
-func evalComparison(cycle Cycle, latestByKind map[string]map[string]any, lhsExpr, op, rhsExpr string) (bool, string, string) {
-	lhsVal, ok, errMsg := resolveExpr(cycle, latestByKind, lhsExpr)
+func evalComparison(cycle Cycle, triggerObj map[string]any, latestByKind map[string]map[string]any, lhsExpr, op, rhsExpr string) (bool, string, string) {
+	lhsVal, ok, errMsg := resolveExpr(cycle, triggerObj, latestByKind, lhsExpr)
 	if !ok {
 		return false, errMsg, fmt.Sprintf("record the evidence required to satisfy %s %s %s", lhsExpr, op, rhsExpr)
 	}
-	rhsVal, ok, errMsg := resolveExpr(cycle, latestByKind, rhsExpr)
+	rhsVal, ok, errMsg := resolveExpr(cycle, triggerObj, latestByKind, rhsExpr)
 	if !ok {
 		return false, errMsg, fmt.Sprintf("check right-hand operand %q in predicate", rhsExpr)
 	}
@@ -705,7 +726,7 @@ func evalComparison(cycle Cycle, latestByKind map[string]map[string]any, lhsExpr
 	return false, fmt.Sprintf("unsupported operator %q", op), ""
 }
 
-func resolveExpr(cycle Cycle, latestByKind map[string]map[string]any, expr string) (any, bool, string) {
+func resolveExpr(cycle Cycle, triggerObj map[string]any, latestByKind map[string]map[string]any, expr string) (any, bool, string) {
 	if expr == "true" {
 		return true, true, ""
 	}
@@ -714,6 +735,14 @@ func resolveExpr(cycle Cycle, latestByKind map[string]map[string]any, expr strin
 	}
 	if expr == "cycle.started_at" {
 		return float64(cycle.StartedAt), true, ""
+	}
+	if strings.HasPrefix(expr, "trigger.") {
+		field := strings.TrimPrefix(expr, "trigger.")
+		val, found := triggerObj[field]
+		if !found {
+			return nil, false, fmt.Sprintf("trigger.%s is missing", field)
+		}
+		return val, true, ""
 	}
 	if (strings.HasPrefix(expr, `"`) && strings.HasSuffix(expr, `"`)) ||
 		(strings.HasPrefix(expr, `'`) && strings.HasSuffix(expr, `'`)) {
@@ -775,21 +804,23 @@ func evalAlertsAllDispositioned(r *store.Reader, triggerObj map[string]any, late
 	hasAlertTable := tableExists(r, "alert_episodes")
 	var unsettled []string
 	for _, aid := range alertIDs {
-		if d, ok := recorded[aid]; ok && validDispositions[d] {
-			continue
-		}
 		if hasAlertTable {
 			var state, settlementState string
 			var trackingItem sql.NullString
 			err := r.QueryRow(
-				`SELECT state, COALESCE(settlement_state, 'uninvestigated'), tracking_item_id FROM alert_episodes WHERE alert_id = ?`,
+				`SELECT state, COALESCE(NULLIF(settlement_state, ''), 'uninvestigated'), tracking_item_id FROM alert_episodes WHERE alert_id = ?`,
 				aid,
 			).Scan(&state, &settlementState, &trackingItem)
 			if err == nil {
 				if settlementState == "settled" || state == "resolved" || state == "silenced" || state == "acknowledged" || strings.TrimSpace(trackingItem.String) != "" {
 					continue
 				}
+				unsettled = append(unsettled, aid)
+				continue
 			}
+		}
+		if d, ok := recorded[aid]; ok && validDispositions[d] {
+			continue
 		}
 		unsettled = append(unsettled, aid)
 	}
@@ -797,6 +828,233 @@ func evalAlertsAllDispositioned(r *store.Reader, triggerObj map[string]any, late
 		return false,
 			fmt.Sprintf("fired alert(s) still unsettled/uninvestigated: %s", strings.Join(unsettled, ", ")),
 			"investigate and settle, silence/ack, or link each alert_id before closing the cycle"
+	}
+	return true, "", ""
+}
+
+func evalRuleAuditRecorded(r *store.Reader, triggerObj map[string]any, latestByKind map[string]map[string]any) (bool, string, string) {
+	auditObj, ok := latestByKind["rule_audit"]
+	if !ok {
+		return false,
+			"rule_audit evidence is not recorded",
+			"record rule_audit evidence with a clean/noisy verdict for every fired rule_id"
+	}
+	verdicts, ok := auditObj["verdicts"].(map[string]any)
+	if !ok || len(verdicts) == 0 {
+		return false,
+			"rule_audit.verdicts must be a non-empty JSON object mapping rule_id to clean or noisy",
+			"record verdicts for each fired rule_id (and item_id/fix_items when noisy)"
+	}
+
+	fixItems := map[string]string{}
+	if m, ok := auditObj["fix_items"].(map[string]any); ok {
+		for k, v := range m {
+			if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
+				fixItems[k] = strings.TrimSpace(s)
+			}
+		}
+	}
+
+	validateVerdict := func(ruleID string, raw any) (bool, string) {
+		switch v := raw.(type) {
+		case string:
+			switch strings.TrimSpace(v) {
+			case "clean":
+				return true, ""
+			case "noisy":
+				if fixItems[ruleID] == "" {
+					return false, fmt.Sprintf("rule %q marked noisy without a filed/linked fix item_id", ruleID)
+				}
+				return true, ""
+			default:
+				return false, fmt.Sprintf("rule %q has invalid verdict %q (want clean or noisy)", ruleID, v)
+			}
+		case map[string]any:
+			verdict, _ := v["verdict"].(string)
+			verdict = strings.TrimSpace(verdict)
+			switch verdict {
+			case "clean":
+				return true, ""
+			case "noisy":
+				itemID, _ := v["item_id"].(string)
+				if strings.TrimSpace(itemID) == "" {
+					itemID, _ = v["fix_item_id"].(string)
+				}
+				if strings.TrimSpace(itemID) == "" {
+					itemID = fixItems[ruleID]
+				}
+				if strings.TrimSpace(itemID) == "" {
+					return false, fmt.Sprintf("rule %q marked noisy without a filed/linked item_id", ruleID)
+				}
+				return true, ""
+			default:
+				return false, fmt.Sprintf("rule %q has invalid verdict %q (want clean or noisy)", ruleID, verdict)
+			}
+		default:
+			return false, fmt.Sprintf("rule %q verdict must be a string or object", ruleID)
+		}
+	}
+
+	// Validate every recorded verdict entry.
+	for ruleID, raw := range verdicts {
+		if ok, msg := validateVerdict(ruleID, raw); !ok {
+			return false, msg, "set verdict to \"clean\" or {\"verdict\":\"noisy\",\"item_id\":\"<id>\"}"
+		}
+	}
+
+	// Collect fired rule_ids from trigger payload and from alert_episodes in the store.
+	firedRules := map[string]bool{}
+	for _, rid := range extractStringSlice(triggerObj["rule_ids"]) {
+		firedRules[rid] = true
+	}
+	if tableExists(r, "alert_episodes") {
+		for _, aid := range extractStringSlice(triggerObj["alert_ids"]) {
+			var rid string
+			if err := r.QueryRow(`SELECT rule_id FROM alert_episodes WHERE alert_id = ?`, aid).Scan(&rid); err == nil && strings.TrimSpace(rid) != "" {
+				firedRules[strings.TrimSpace(rid)] = true
+			}
+		}
+	}
+
+	var missing []string
+	for rid := range firedRules {
+		if _, ok := verdicts[rid]; !ok {
+			missing = append(missing, rid)
+		}
+	}
+	if len(missing) > 0 {
+		return false,
+			fmt.Sprintf("fired rule(s) missing clean/noisy audit verdict: %s", strings.Join(missing, ", ")),
+			"record a rule_audit verdict for every fired rule_id before closing the cycle"
+	}
+	return true, "", ""
+}
+
+func evalWatchCursorAdvanced(triggerObj map[string]any, latestByKind map[string]map[string]any) (bool, string, string) {
+	cursorObj, ok := latestByKind["watch_cursor"]
+	if !ok {
+		return false,
+			"watch_cursor evidence is not recorded",
+			"advance the tillr-watch cursor and re-arm tillr-watch wait before closing the cycle"
+	}
+	rearmed, _ := cursorObj["rearmed"].(bool)
+	if !rearmed {
+		return false,
+			"watch_cursor.rearmed is not true",
+			"re-arm tillr-watch wait with --seen-through >= wake seq and record rearmed=true"
+	}
+	seenSeq, ok := toNumericOrTime(cursorObj["seen_through_seq"])
+	if !ok || seenSeq < 0 {
+		return false,
+			fmt.Sprintf("watch_cursor.seen_through_seq must be a non-negative number (got %v)", cursorObj["seen_through_seq"]),
+			"record numeric seen_through_seq from the re-armed tillr-watch wait command"
+	}
+	if trigRaw, exists := triggerObj["seen_through_seq"]; exists {
+		trigSeq, tok := toNumericOrTime(trigRaw)
+		if tok && seenSeq < trigSeq {
+			return false,
+				fmt.Sprintf("watch_cursor.seen_through_seq (%.0f) did not advance to wake seen_through_seq (%.0f)", seenSeq, trigSeq),
+				fmt.Sprintf("advance --seen-through to at least %.0f and re-arm tillr-watch wait", trigSeq)
+		}
+	}
+	if prevRaw, exists := cursorObj["previous_seq"]; exists {
+		prevSeq, pok := toNumericOrTime(prevRaw)
+		if pok && seenSeq < prevSeq {
+			return false,
+				fmt.Sprintf("watch_cursor.seen_through_seq (%.0f) regressed below previous_seq (%.0f)", seenSeq, prevSeq),
+				"ensure the watch cursor advances monotonically"
+		}
+	}
+	return true, "", ""
+}
+
+func evalSubagentFreshSession(triggerObj map[string]any, latestByKind map[string]map[string]any) (bool, string, string) {
+	subObj, ok := latestByKind["subagent_run"]
+	if !ok {
+		return false,
+			"subagent_run evidence is not recorded",
+			"spawn a fresh check-in subagent and record its run_id, session_id, and distinct_from_coordinator=true"
+	}
+	runID, _ := subObj["run_id"].(string)
+	sessionID, _ := subObj["session_id"].(string)
+	if strings.TrimSpace(runID) == "" || strings.TrimSpace(sessionID) == "" {
+		return false,
+			"subagent_run requires non-empty run_id and session_id",
+			"record both run_id and session_id from the spawned check-in subagent"
+	}
+	distinct, _ := subObj["distinct_from_coordinator"].(bool)
+	if !distinct {
+		return false,
+			"subagent_run.distinct_from_coordinator is not true",
+			"execute the periodic check-in in a fresh subagent session distinct from the coordinator"
+	}
+	coordSession, _ := subObj["coordinator_session_id"].(string)
+	if strings.TrimSpace(coordSession) == "" {
+		coordSession, _ = triggerObj["coordinator_session_id"].(string)
+	}
+	if strings.TrimSpace(coordSession) != "" && strings.TrimSpace(sessionID) == strings.TrimSpace(coordSession) {
+		return false,
+			fmt.Sprintf("subagent_run.session_id (%q) matches coordinator_session_id (%q)", sessionID, coordSession),
+			"spawn a fresh subagent with a distinct session_id instead of running in the coordinator session"
+	}
+	return true, "", ""
+}
+
+func evalStratifiedCPUValid(latestByKind map[string]map[string]any) (bool, string, string) {
+	mObj, ok := latestByKind["stratified_cpu_metrics"]
+	if !ok {
+		return false,
+			"stratified_cpu_metrics evidence is not recorded",
+			"capture code_p50_ms, code_p90_ms, doc_p50_ms, over_budget_rate, and goodput"
+	}
+	for _, field := range []string{"code_p50_ms", "code_p90_ms", "doc_p50_ms", "goodput"} {
+		val, exists := mObj[field]
+		f, nok := toNumericOrTime(val)
+		if !exists || !nok || f < 0 {
+			return false,
+				fmt.Sprintf("stratified_cpu_metrics.%s must be a non-negative number (got %v)", field, val),
+				fmt.Sprintf("record numeric %s from stratified gate.timing.jsonl readings", field)
+		}
+	}
+	obrRaw, exists := mObj["over_budget_rate"]
+	obr, nok := toNumericOrTime(obrRaw)
+	if !exists || !nok || obr < 0 || obr > 1 {
+		return false,
+			fmt.Sprintf("stratified_cpu_metrics.over_budget_rate must be a ratio in [0, 1] (got %v)", obrRaw),
+			"record over_budget_rate as a ratio between 0 and 1"
+	}
+	return true, "", ""
+}
+
+func evalCorksAudited(latestByKind map[string]map[string]any) (bool, string, string) {
+	cObj, ok := latestByKind["priority_cork_audit"]
+	if !ok {
+		return false,
+			"priority_cork_audit evidence is not recorded",
+			"audit top-ranked in-queue items and active berths, then record priority_cork_audit"
+	}
+	checked, ok := toNumericOrTime(cObj["top_items_checked"])
+	if !ok || checked < 0 {
+		return false,
+			fmt.Sprintf("priority_cork_audit.top_items_checked must be a non-negative number (got %v)", cObj["top_items_checked"]),
+			"record how many top-ranked queue items were inspected"
+	}
+	corks, ok := toNumericOrTime(cObj["corks_found"])
+	if !ok || corks < 0 {
+		return false,
+			fmt.Sprintf("priority_cork_audit.corks_found must be a non-negative number (got %v)", cObj["corks_found"]),
+			"record the count of priority corks or idle-berth gaps found"
+	}
+	actions, exists := cObj["actions_taken"]
+	if !exists || actions == nil {
+		return false,
+			"priority_cork_audit.actions_taken is missing",
+			"record actions_taken (empty array if no corks were found)"
+	}
+	if corks > 0 && !isValueNonEmpty(actions) {
+		return false,
+			fmt.Sprintf("priority_cork_audit found %.0f cork(s) but actions_taken is empty", corks),
+			"record the concrete action(s) taken to clear or track every priority cork found"
 	}
 	return true, "", ""
 }
@@ -988,6 +1246,22 @@ func isValuePresent(v any) bool {
 		return true
 	case map[string]any:
 		return true
+	default:
+		return true
+	}
+}
+
+func isValueNonEmpty(v any) bool {
+	if v == nil {
+		return false
+	}
+	switch t := v.(type) {
+	case string:
+		return strings.TrimSpace(t) != ""
+	case []any:
+		return len(t) > 0
+	case map[string]any:
+		return len(t) > 0
 	default:
 		return true
 	}

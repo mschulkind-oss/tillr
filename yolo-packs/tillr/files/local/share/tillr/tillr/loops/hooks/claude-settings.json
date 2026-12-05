@@ -1,0 +1,25 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "tools/tillr/loops/hooks/claude-tillr-audit-hook.sh"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "tools/tillr/loops/hooks/claude-tillr-audit-hook.sh"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "id": "periodic-checkin",
+  "kind": "meta-loop",
+  "charters": ["git-landing"],
+  "trigger": {
+    "type": "schedule",
+    "interval": "30m",
+    "timer_name": "attended-drain-checkin-30m"
+  },
+  "prose": {
+    "playbook_file": "yolo-packs/tillr/skills/whale/checkin-playbook.md",
+    "summary": "Run the 6-step proactive drain diagnosis and immediate repair pass in a fresh subagent, capture stratified code-vs-doc gate CPU and goodput readings, audit priority corks and berth utilization, and re-arm the next check-in timer.",
+    "instructions": "Spawn a fresh check-in subagent distinct from the coordinating session to execute the 6-step checkin-playbook: (1) inspect trunk, consumer reports, and backend health; (2) verify berth utilization and priority order against the lane target; (3) auto-fix false waiting_on=owner holds, completed split parents, and dead-end faults; (4) audit >=4-attempt wheel-spin items and break spin loops; (5) compute stratified load-invariant gate CPU (code-touching vs doc/config-only p50, p90, over-budget rate) and spend goodput; (6) report actions taken first and re-arm the next check-in timer before closing the cycle.",
+    "context_inputs": [
+      "lane_target",
+      "policy_path",
+      "priority_queue",
+      "gate_timing_jsonl"
+    ]
+  },
+  "mechanical": {
+    "preconditions": [
+      {
+        "id": "store-readable",
+        "check": "store.accessible"
+      },
+      {
+        "id": "charter-match",
+        "check": "charter.matches"
+      }
+    ],
+    "evidence_required": [
+      {
+        "kind": "subagent_run",
+        "fields": [
+          "run_id",
+          "session_id",
+          "distinct_from_coordinator"
+        ]
+      },
+      {
+        "kind": "stratified_cpu_metrics",
+        "fields": [
+          "code_p50_ms",
+          "code_p90_ms",
+          "doc_p50_ms",
+          "over_budget_rate",
+          "goodput"
+        ]
+      },
+      {
+        "kind": "priority_cork_audit",
+        "fields": [
+          "top_items_checked",
+          "corks_found",
+          "actions_taken"
+        ]
+      },
+      {
+        "kind": "timer_rearmed",
+        "fields": [
+          "timer_name",
+          "next_due_at"
+        ]
+      }
+    ],
+    "postconditions": [
+      {
+        "id": "fresh-subagent",
+        "predicate": "subagent.fresh_session"
+      },
+      {
+        "id": "stratified-readings",
+        "predicate": "metrics.stratified_cpu_valid"
+      },
+      {
+        "id": "corks-audited",
+        "predicate": "corks.audited"
+      },
+      {
+        "id": "next-timer-armed",
+        "predicate": "evidence.timer_rearmed.next_due_at > cycle.started_at"
+      }
+    ],
+    "on_violation": "refuse-close"
+  }
+}
