@@ -1,0 +1,292 @@
+{
+  "version": 1,
+  "id": "bug-class-audit",
+  "kind": "meta-loop",
+  "charters": ["*"],
+  "trigger": {
+    "type": "schedule",
+    "interval": "24h",
+    "every_landings": 50
+  },
+  "prose": {
+    "summary": "Cluster recent defects, alerts, direct fixes, and handoffs by structural failure shape and emit a 1-page Owner Brainstorm Brief whenever a class crosses >=3 incidents or >=15% window spend/attempts.",
+    "instructions": "Inspect every cluster meeting the >=3 incident or >=15% spend/attempt bar. Verify primary evidence pointers (commit SHAs, item IDs, alert IDs), confirm 2-3 structural-impossibility options with blast radius, cost, and reversibility, state one clear recommendation and what would change it, and ask a single owner decision question with real options (never 'please run X').",
+    "context_inputs": [
+      "items",
+      "alert_episodes",
+      "runs",
+      "rolling_window"
+    ]
+  },
+  "mechanical": {
+    "preconditions": [
+      {
+        "id": "store-readable",
+        "check": "store.accessible"
+      },
+      {
+        "id": "charter-match",
+        "check": "charter.matches"
+      }
+    ],
+    "evidence_required": [
+      {
+        "kind": "cluster_scan",
+        "fields": [
+          "window_start",
+          "window_end",
+          "total_spend_usd",
+          "total_attempts",
+          "clusters"
+        ]
+      }
+    ],
+    "postconditions": [
+      {
+        "id": "cluster-scan-recorded",
+        "predicate": "evidence.cluster_scan.present"
+      },
+      {
+        "id": "flagged-clusters-briefed",
+        "predicate": "briefs.covered_for_flagged_clusters"
+      },
+      {
+        "id": "briefs-structured",
+        "predicate": "briefs.valid"
+      }
+    ],
+    "on_violation": "refuse-close"
+  },
+  "bug_class_audit": {
+    "window": "168h",
+    "min_incidents": 3,
+    "min_spend_share": 0.15,
+    "min_attempt_share": 0.15,
+    "failure_shapes": [
+      {
+        "id": "routing-self-loop",
+        "name": "Routing self-loops & terminal hijacks",
+        "description": "Scattered if/switch state transitions with no static self-loop progress witness or terminal immutability check.",
+        "match_tags": [
+          "routing-self-loop",
+          "self-loop",
+          "terminal-hijack"
+        ],
+        "match_any": [
+          "self-loop",
+          "prepareOwnerQuestion",
+          "reopenedAfterRun",
+          "StateInProgress",
+          "terminal hijack",
+          "settlement hijack",
+          "stale base",
+          "frozen design seat",
+          "routing loop",
+          "triage-failed"
+        ],
+        "default_options": [
+          {
+            "label": "Option A",
+            "title": "Declarative .sm transition specs + compile-time Go Handlers/Step() router (statemap)",
+            "summary": "Model routing state machines declaratively and statically verify self-loop progress witnesses and terminal immutability at build time.",
+            "blast_radius": "Medium (replaces hand-rolled routing switches in drain/triage)",
+            "cost": "Medium (1-2 slices per state machine)",
+            "reversibility": "High (generated routers sit behind existing entry points)"
+          },
+          {
+            "label": "Option B",
+            "title": "Runtime progress-witness wrapper on every decide()/finish*() call",
+            "summary": "Require every routing handler to emit a monotonic progress digest and halt when (state, actor, input_digest) repeats unchanged.",
+            "blast_radius": "Low-Medium (wraps existing routing call sites)",
+            "cost": "Low (single shared wrapper + unit tests)",
+            "reversibility": "High (additive guard layer)"
+          },
+          {
+            "label": "Option C",
+            "title": "SQLite trigger guards on terminal state columns only",
+            "summary": "Refuse updates out of terminal states in SQLite without changing Go routing logic.",
+            "blast_radius": "Low (schema-only enforcement)",
+            "cost": "Low (migration + trigger tests)",
+            "reversibility": "High (triggers are droppable), but leaves non-terminal self-loops unguarded"
+          }
+        ],
+        "default_recommendation": "Option A for high-churn routers (alert triage, planner dispatch, reopen) paired with Option B's runtime witness until all routers migrate to .sm specs.",
+        "what_would_change": "If statemap adoption is deferred, adopt Option B across all drain routers immediately.",
+        "decision_question": "Should we migrate the routing state machines to declarative .sm specs (Option A), add a runtime progress-witness wrapper first (Option B), or limit enforcement to SQLite terminal triggers (Option C)?"
+      },
+      {
+        "id": "subprocess-env-leak",
+        "name": "Subprocess env/PATH leaks",
+        "description": "Ad-hoc cmd.Env / PATH assembly across separate pi-* and lane launchers instead of one canonical env constructor.",
+        "match_tags": [
+          "subprocess-env-leak",
+          "env-leak",
+          "path-leak"
+        ],
+        "match_any": [
+          "cmd.Env",
+          "env/PATH",
+          "env leak",
+          "PATH leak",
+          "TILLR_PI_BUILDS_DIR",
+          "TILLR_TRACE_DIR",
+          "--no-session",
+          "sibling-binary",
+          "sibling binary",
+          "lane shim",
+          "pi-compact",
+          "harness env",
+          "subprocess env"
+        ],
+        "default_options": [
+          {
+            "label": "Option A",
+            "title": "Single typed SubprocessEnvSpec builder mandatory for every pi-*/lane exec.Cmd, enforced by TestArchitecture",
+            "summary": "Route all pi-* and lane subprocess spawns through one canonical constructor and forbid ad-hoc cmd.Env assembly in architecture tests.",
+            "blast_radius": "Medium (touches all subprocess launcher call sites)",
+            "cost": "Low-Medium (1 builder package + AST architecture test)",
+            "reversibility": "High (pure Go refactor)"
+          },
+          {
+            "label": "Option B",
+            "title": "Hermetic launcher wrapper binary injecting harness env at exec time",
+            "summary": "Spawn agent and helper commands through a thin wrapper binary that injects canonical PATH and TILLR_* env vars.",
+            "blast_radius": "Medium-High (adds a runtime wrapper hop for every spawn)",
+            "cost": "Medium (new binary + packaging + roll)",
+            "reversibility": "Medium (requires rolling out wrapper across lanes)"
+          },
+          {
+            "label": "Option C",
+            "title": "Per-command CI smoke tests asserting required env keys",
+            "summary": "Keep current launcher code and add smoke tests for each known pi-* binary.",
+            "blast_radius": "Low (tests only)",
+            "cost": "Low (test additions), but new commands can still regress",
+            "reversibility": "High"
+          }
+        ],
+        "default_recommendation": "Option A: a single typed SubprocessEnvSpec builder enforced by TestArchitecture makes ad-hoc env/PATH omission structurally impossible.",
+        "what_would_change": "If non-Go launchers also spawn pi-* subprocesses, pair Option A with Option B's wrapper binary.",
+        "decision_question": "Should we enforce a single typed SubprocessEnvSpec builder via TestArchitecture (Option A), introduce a hermetic launcher wrapper binary (Option B), or rely on per-command CI smoke tests (Option C)?"
+      },
+      {
+        "id": "stale-field-read",
+        "name": "Stale or retired field/state reads",
+        "description": "Readers still branch on retired column values or legacy state names that writers no longer emit.",
+        "match_tags": [
+          "stale-field-read",
+          "retired-field"
+        ],
+        "match_any": [
+          "stale field",
+          "retired field",
+          "retired state",
+          "deprecated field",
+          "legacy column",
+          "obsolete state",
+          "dead constant"
+        ],
+        "default_options": [
+          {
+            "label": "Option A",
+            "title": "Delete retired constants/columns and add static linter for retired names",
+            "summary": "Remove retired enum constants from shared packages and fail CI if any reader references a retired state or column.",
+            "blast_radius": "Low-Medium (compile-time cleanup of stale readers)",
+            "cost": "Low (single pass + check)",
+            "reversibility": "High"
+          },
+          {
+            "label": "Option B",
+            "title": "Generated schema/state enum contract checked against SQLite migrations",
+            "summary": "Generate valid state constants from charter/schema definitions so retired names fail compilation automatically.",
+            "blast_radius": "Medium (introduces codegen step)",
+            "cost": "Medium",
+            "reversibility": "Medium"
+          }
+        ],
+        "default_recommendation": "Option A immediately to eliminate current retired-state branches, followed by Option B as charters stabilize.",
+        "what_would_change": "If external tools read SQLite directly, keep a compatibility view while enforcing Option A in Go.",
+        "decision_question": "Should we delete retired state/field constants with a static check (Option A) or generate state enums from schema definitions (Option B)?"
+      },
+      {
+        "id": "concurrency-stampede",
+        "name": "Concurrency stampedes & lock contention",
+        "description": "Uncoordinated parallel workers or pollers contend on shared SQLite locks, berths, or external probes without single-flight coordination.",
+        "match_tags": [
+          "concurrency-stampede",
+          "stampede",
+          "lock-contention"
+        ],
+        "match_any": [
+          "stampede",
+          "thundering herd",
+          "lock contention",
+          "SQLITE_BUSY",
+          "concurrent dispatch",
+          "duplicate claim",
+          "race condition"
+        ],
+        "default_options": [
+          {
+            "label": "Option A",
+            "title": "Single-flight coordinator + bounded concurrency semaphore per resource",
+            "summary": "Coalesce duplicate concurrent work by key and enforce explicit concurrency caps at the admission boundary.",
+            "blast_radius": "Medium (centralizes admission control)",
+            "cost": "Low-Medium",
+            "reversibility": "High"
+          },
+          {
+            "label": "Option B",
+            "title": "Jittered backoff and lease-epoch fencing on contending writers",
+            "summary": "Keep decentralized callers but enforce monotonic lease epochs and jittered retry windows.",
+            "blast_radius": "Low",
+            "cost": "Low",
+            "reversibility": "High"
+          }
+        ],
+        "default_recommendation": "Option A at the drain/store admission boundary so contending bursts coalesce instead of retrying in lockstep.",
+        "what_would_change": "If contention is strictly cross-process, combine Option A with Option B's lease-epoch fencing.",
+        "decision_question": "Should we add single-flight admission control (Option A) or rely on jittered backoff with lease-epoch fencing (Option B)?"
+      },
+      {
+        "id": "spec-vs-code-drift",
+        "name": "Spec-vs-code and reference drift",
+        "description": "Design documents, transition references, or JSON schemas diverge silently from live Go implementations.",
+        "match_tags": [
+          "spec-vs-code-drift",
+          "doc-drift",
+          "schema-drift"
+        ],
+        "match_any": [
+          "spec-vs-code",
+          "doc-vs-code",
+          "spec drift",
+          "doc drift",
+          "schema drift",
+          "reference mismatch",
+          "statemap drift"
+        ],
+        "default_options": [
+          {
+            "label": "Option A",
+            "title": "Gate-enforced --check generation from single source-of-truth specs",
+            "summary": "Run statemap/schema --check in the fast gate so any code or doc change that drifts from the spec fails before landing.",
+            "blast_radius": "Low-Medium (adds fast gate check)",
+            "cost": "Low",
+            "reversibility": "High"
+          },
+          {
+            "label": "Option B",
+            "title": "Scheduled weekly deep-dive-audit loop filing deduplicated drift items",
+            "summary": "Detect drift asynchronously via deep-dive-audit rather than blocking every commit in the gate.",
+            "blast_radius": "Low",
+            "cost": "Low",
+            "reversibility": "High"
+          }
+        ],
+        "default_recommendation": "Option A for machine-checkable specs (.sm, JSON schemas) and Option B for prose-heavy design references.",
+        "what_would_change": "If gate latency budgets are tight, run Option A only when touched packages own a spec file.",
+        "decision_question": "Should we enforce spec-vs-code parity in the fast gate via --check (Option A) or audit drift asynchronously on a schedule (Option B)?"
+      }
+    ]
+  }
+}

@@ -1,0 +1,1065 @@
+package loops
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/mschulkind-oss/tillr/definition"
+	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+// Cycle is one persisted execution of a composable audit loop.
+type Cycle struct {
+	CycleID          string          `json:"cycle_id"`
+	LoopID           string          `json:"loop_id"`
+	Charter          string          `json:"charter"`
+	State            string          `json:"state"`
+	TriggerPayload   json.RawMessage `json:"trigger_payload"`
+	Config           Config          `json:"config"`
+	StartedAt        int64           `json:"started_at"`
+	VerifiedAt       *int64          `json:"verified_at,omitempty"`
+	ClosedAt         *int64          `json:"closed_at,omitempty"`
+	ClosedBy         string          `json:"closed_by,omitempty"`
+	EscalationReason string          `json:"escalation_reason,omitempty"`
+}
+
+// Evidence is one typed evidence packet attached to an audit cycle.
+type Evidence struct {
+	EvidenceID int64           `json:"evidence_id"`
+	CycleID    string          `json:"cycle_id"`
+	Kind       string          `json:"kind"`
+	Payload    json.RawMessage `json:"payload"`
+	RecordedAt int64           `json:"recorded_at"`
+}
+
+// CheckpointFailure describes one unsatisfied precondition, evidence artifact, or postcondition.
+type CheckpointFailure struct {
+	ID     string `json:"id"`
+	Kind   string `json:"kind"` // "precondition", "evidence", "postcondition"
+	Reason string `json:"reason"`
+	Hint   string `json:"hint"`
+}
+
+// VerifyResult is the deterministic output of VerifyCycle and CloseCycle.
+type VerifyResult struct {
+	OK        bool                `json:"ok"`
+	CycleID   string              `json:"cycle_id"`
+	LoopID    string              `json:"loop_id"`
+	State     string              `json:"state"`
+	Passed    []string            `json:"passed"`
+	Failures  []CheckpointFailure `json:"failures"`
+	CheckedAt int64               `json:"checked_at"`
+}
+
+// RefusalError is returned when a precondition check or cycle close is mechanically refused.
+type RefusalError struct {
+	Message  string
+	Failures []CheckpointFailure
+	Result   *VerifyResult
+}
+
+func (e *RefusalError) Error() string {
+	if e.Message != "" {
+		return e.Message
+	}
+	ids := make([]string, 0, len(e.Failures))
+	for _, f := range e.Failures {
+		ids = append(ids, f.ID)
+	}
+	return fmt.Sprintf("loops: checkpoint refusal (%d unsatisfied: %s)", len(e.Failures), strings.Join(ids, ", "))
+}
+
+// StartCycle validates all preconditions, creates an open audit cycle in s, and returns it.
+func StartCycle(ctx context.Context, s *store.Store, cfg Config, triggerPayload json.RawMessage, now time.Time) (Cycle, error) {
+	if s == nil {
+		return Cycle{}, errors.New("loops: store is required")
+	}
+	if err := cfg.Validate(); err != nil {
+		return Cycle{}, fmt.Errorf("loops: invalid config: %w", err)
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	if len(bytesTrimSpace(triggerPayload)) == 0 {
+		triggerPayload = json.RawMessage(`{}`)
+	}
+	var triggerObj map[string]any
+	if err := json.Unmarshal(triggerPayload, &triggerObj); err != nil || triggerObj == nil {
+		return Cycle{}, fmt.Errorf("loops: trigger payload must be a JSON object")
+	}
+
+	var charter string
+	var failures []CheckpointFailure
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		rec, err := definition.ForReader(r)
+		if err != nil {
+			return err
+		}
+		charter = rec.Name
+		for _, pre := range cfg.Mechanical.Preconditions {
+			if f := evalPrecondition(pre, cfg, charter, triggerObj); f != nil {
+				failures = append(failures, *f)
+			}
+		}
+		return nil
+	}); err != nil {
+		return Cycle{}, fmt.Errorf("loops: evaluating preconditions: %w", err)
+	}
+
+	if len(failures) > 0 {
+		return Cycle{}, &RefusalError{
+			Message:  fmt.Sprintf("loops: cannot start %q: %d precondition(s) failed", cfg.ID, len(failures)),
+			Failures: failures,
+		}
+	}
+
+	cfgBytes, err := json.Marshal(cfg)
+	if err != nil {
+		return Cycle{}, fmt.Errorf("loops: encoding config: %w", err)
+	}
+	startedAt := now.UnixMilli()
+	cycleID := makeCycleID(cfg.ID, startedAt, triggerPayload)
+
+	cycle := Cycle{
+		CycleID:        cycleID,
+		LoopID:         cfg.ID,
+		Charter:        charter,
+		State:          CycleStateOpen,
+		TriggerPayload: triggerPayload,
+		Config:         cfg,
+		StartedAt:      startedAt,
+	}
+
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(
+			`INSERT INTO audit_cycles (cycle_id, loop_id, charter, state, trigger_payload, config_json, started_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			cycle.CycleID, cycle.LoopID, cycle.Charter, cycle.State,
+			string(cycle.TriggerPayload), string(cfgBytes), cycle.StartedAt,
+		); err != nil {
+			return fmt.Errorf("loops: inserting audit cycle: %w", err)
+		}
+		evPayload, _ := json.Marshal(map[string]any{
+			"cycle_id": cycle.CycleID,
+			"loop_id":  cycle.LoopID,
+			"charter":  cycle.Charter,
+		})
+		if _, err := tx.Append(event.Event{
+			At:         now,
+			Kind:       EventCycleStarted,
+			ObjectType: "audit_cycle",
+			ObjectID:   &cycle.CycleID,
+			Payload:    evPayload,
+		}); err != nil {
+			return fmt.Errorf("loops: appending start event: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return Cycle{}, err
+	}
+
+	return cycle, nil
+}
+
+// RecordEvidence validates and attaches one typed evidence artifact to an open cycle.
+func RecordEvidence(ctx context.Context, s *store.Store, cycleID, kind string, payload json.RawMessage, now time.Time) (Evidence, error) {
+	if s == nil {
+		return Evidence{}, errors.New("loops: store is required")
+	}
+	if strings.TrimSpace(cycleID) == "" || strings.TrimSpace(kind) == "" {
+		return Evidence{}, errors.New("loops: cycle_id and kind are required")
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(payload, &obj); err != nil || obj == nil {
+		return Evidence{}, errors.New("loops: evidence payload must be a JSON object")
+	}
+	if hasScratchCitation(string(payload)) {
+		return Evidence{}, errors.New("loops: evidence payload must not cite durable scratch paths ($YOLO_DURABLE_DIR or .yolo/durable/)")
+	}
+
+	var ev Evidence
+	recordedAt := now.UnixMilli()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		cycle, err := loadCycleTx(tx.Reader(), cycleID)
+		if err != nil {
+			return err
+		}
+		if cycle.State == CycleStateClosed || cycle.State == CycleStateEscalated {
+			return fmt.Errorf("loops: cycle %s is terminal (%s) and immutable", cycleID, cycle.State)
+		}
+		for _, spec := range cycle.Config.Mechanical.EvidenceRequired {
+			if spec.Kind != kind {
+				continue
+			}
+			if missing := missingEvidenceFields(obj, spec.Fields); len(missing) > 0 {
+				return fmt.Errorf("loops: evidence %q missing required field(s): %s", kind, strings.Join(missing, ", "))
+			}
+		}
+		res, err := tx.Exec(
+			`INSERT INTO audit_evidence (cycle_id, kind, payload_json, recorded_at) VALUES (?, ?, ?, ?)`,
+			cycleID, kind, string(payload), recordedAt,
+		)
+		if err != nil {
+			return fmt.Errorf("loops: inserting evidence: %w", err)
+		}
+		id, _ := res.LastInsertId()
+		if cycle.State == CycleStateVerified {
+			if _, err := tx.Exec(`UPDATE audit_cycles SET state = ?, verified_at = NULL WHERE cycle_id = ?`, CycleStateOpen, cycleID); err != nil {
+				return fmt.Errorf("loops: resetting verified state: %w", err)
+			}
+		}
+		evPayload, _ := json.Marshal(map[string]any{
+			"cycle_id":    cycleID,
+			"evidence_id": id,
+			"kind":        kind,
+		})
+		if _, err := tx.Append(event.Event{
+			At:         now,
+			Kind:       EventEvidenceRecorded,
+			ObjectType: "audit_cycle",
+			ObjectID:   &cycleID,
+			Payload:    evPayload,
+		}); err != nil {
+			return fmt.Errorf("loops: appending evidence event: %w", err)
+		}
+		ev = Evidence{
+			EvidenceID: id,
+			CycleID:    cycleID,
+			Kind:       kind,
+			Payload:    payload,
+			RecordedAt: recordedAt,
+		}
+		return nil
+	}); err != nil {
+		return Evidence{}, err
+	}
+	return ev, nil
+}
+
+// VerifyCycle evaluates all required evidence and postconditions for cycleID.
+// When all checkpoints pass on an open cycle, the cycle transitions to verified.
+func VerifyCycle(ctx context.Context, s *store.Store, cycleID string, now time.Time) (VerifyResult, error) {
+	if s == nil {
+		return VerifyResult{}, errors.New("loops: store is required")
+	}
+	if strings.TrimSpace(cycleID) == "" {
+		return VerifyResult{}, errors.New("loops: cycle_id is required")
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+
+	var result VerifyResult
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		var err error
+		result, err = verifyCycleTx(tx.Reader(), cycleID, now)
+		if err != nil {
+			return err
+		}
+		if result.OK && result.State == CycleStateOpen {
+			verifiedAt := now.UnixMilli()
+			if _, err := tx.Exec(
+				`UPDATE audit_cycles SET state = ?, verified_at = ? WHERE cycle_id = ?`,
+				CycleStateVerified, verifiedAt, cycleID,
+			); err != nil {
+				return fmt.Errorf("loops: marking cycle verified: %w", err)
+			}
+			result.State = CycleStateVerified
+			evPayload, _ := json.Marshal(map[string]any{
+				"cycle_id": cycleID,
+				"loop_id":  result.LoopID,
+			})
+			if _, err := tx.Append(event.Event{
+				At:         now,
+				Kind:       EventCycleVerified,
+				ObjectType: "audit_cycle",
+				ObjectID:   &cycleID,
+				Payload:    evPayload,
+			}); err != nil {
+				return fmt.Errorf("loops: appending verified event: %w", err)
+			}
+		}
+		return nil
+	}); err != nil {
+		return VerifyResult{}, err
+	}
+	return result, nil
+}
+
+// CloseCycle verifies all checkpoints and transitions the cycle to closed only if OK.
+// If any checkpoint fails, the cycle remains open and a *RefusalError is returned.
+func CloseCycle(ctx context.Context, s *store.Store, cycleID, actor string, now time.Time) (VerifyResult, error) {
+	if s == nil {
+		return VerifyResult{}, errors.New("loops: store is required")
+	}
+	if strings.TrimSpace(cycleID) == "" {
+		return VerifyResult{}, errors.New("loops: cycle_id is required")
+	}
+	if strings.TrimSpace(actor) == "" {
+		return VerifyResult{}, errors.New("loops: actor (--by) is required to close a cycle")
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+
+	var result VerifyResult
+	var refused bool
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		cycle, err := loadCycleTx(tx.Reader(), cycleID)
+		if err != nil {
+			return err
+		}
+		if cycle.State == CycleStateClosed || cycle.State == CycleStateEscalated {
+			return fmt.Errorf("loops: cycle %s is already terminal (%s)", cycleID, cycle.State)
+		}
+		result, err = verifyCycleTx(tx.Reader(), cycleID, now)
+		if err != nil {
+			return err
+		}
+		if !result.OK {
+			refused = true
+			return nil
+		}
+		closedAt := now.UnixMilli()
+		if _, err := tx.Exec(
+			`UPDATE audit_cycles SET state = ?, verified_at = COALESCE(verified_at, ?), closed_at = ?, closed_by = ? WHERE cycle_id = ?`,
+			CycleStateClosed, closedAt, closedAt, actor, cycleID,
+		); err != nil {
+			return fmt.Errorf("loops: closing cycle: %w", err)
+		}
+		result.State = CycleStateClosed
+		evPayload, _ := json.Marshal(map[string]any{
+			"cycle_id":  cycleID,
+			"loop_id":   result.LoopID,
+			"closed_by": actor,
+		})
+		if _, err := tx.Append(event.Event{
+			At:         now,
+			Kind:       EventCycleClosed,
+			ObjectType: "audit_cycle",
+			ObjectID:   &cycleID,
+			Payload:    evPayload,
+		}); err != nil {
+			return fmt.Errorf("loops: appending closed event: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return VerifyResult{}, err
+	}
+
+	if refused {
+		return result, &RefusalError{
+			Message:  fmt.Sprintf("loops: refused to close cycle %s (%d unsatisfied checkpoint(s))", cycleID, len(result.Failures)),
+			Failures: result.Failures,
+			Result:   &result,
+		}
+	}
+	return result, nil
+}
+
+// EscalateCycle marks an open or verified cycle as escalated with an explicit reason.
+func EscalateCycle(ctx context.Context, s *store.Store, cycleID, actor, reason string, now time.Time) error {
+	if s == nil {
+		return errors.New("loops: store is required")
+	}
+	if strings.TrimSpace(cycleID) == "" || strings.TrimSpace(actor) == "" || strings.TrimSpace(reason) == "" {
+		return errors.New("loops: cycle_id, actor, and reason are required")
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		cycle, err := loadCycleTx(tx.Reader(), cycleID)
+		if err != nil {
+			return err
+		}
+		if cycle.State == CycleStateClosed || cycle.State == CycleStateEscalated {
+			return fmt.Errorf("loops: cycle %s is already terminal (%s)", cycleID, cycle.State)
+		}
+		closedAt := now.UnixMilli()
+		if _, err := tx.Exec(
+			`UPDATE audit_cycles SET state = ?, closed_at = ?, closed_by = ?, escalation_reason = ? WHERE cycle_id = ?`,
+			CycleStateEscalated, closedAt, actor, reason, cycleID,
+		); err != nil {
+			return fmt.Errorf("loops: escalating cycle: %w", err)
+		}
+		evPayload, _ := json.Marshal(map[string]any{
+			"cycle_id": cycleID,
+			"loop_id":  cycle.LoopID,
+			"actor":    actor,
+			"reason":   reason,
+		})
+		if _, err := tx.Append(event.Event{
+			At:         now,
+			Kind:       EventCycleEscalated,
+			ObjectType: "audit_cycle",
+			ObjectID:   &cycleID,
+			Payload:    evPayload,
+		}); err != nil {
+			return fmt.Errorf("loops: appending escalated event: %w", err)
+		}
+		return nil
+	})
+}
+
+// GetCycle loads one cycle by ID.
+func GetCycle(ctx context.Context, s *store.Store, cycleID string) (Cycle, error) {
+	var c Cycle
+	err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		c, err = loadCycleTx(r, cycleID)
+		return err
+	})
+	return c, err
+}
+
+// ListCycles returns recent audit cycles, optionally filtered by loopID.
+func ListCycles(ctx context.Context, s *store.Store, loopID string, limit int) ([]Cycle, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	var out []Cycle
+	err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var (
+			rows *sql.Rows
+			err  error
+		)
+		if loopID != "" {
+			rows, err = r.Query(
+				`SELECT cycle_id, loop_id, charter, state, trigger_payload, config_json, started_at, verified_at, closed_at, closed_by, escalation_reason
+				 FROM audit_cycles WHERE loop_id = ? ORDER BY started_at DESC, cycle_id DESC LIMIT ?`,
+				loopID, limit,
+			)
+		} else {
+			rows, err = r.Query(
+				`SELECT cycle_id, loop_id, charter, state, trigger_payload, config_json, started_at, verified_at, closed_at, closed_by, escalation_reason
+				 FROM audit_cycles ORDER BY started_at DESC, cycle_id DESC LIMIT ?`,
+				limit,
+			)
+		}
+		if err != nil {
+			return fmt.Errorf("loops: listing cycles: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			c, err := scanCycle(rows)
+			if err != nil {
+				return err
+			}
+			out = append(out, c)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+func verifyCycleTx(r *store.Reader, cycleID string, now time.Time) (VerifyResult, error) {
+	cycle, err := loadCycleTx(r, cycleID)
+	if err != nil {
+		return VerifyResult{}, err
+	}
+	evList, err := loadEvidenceTx(r, cycleID)
+	if err != nil {
+		return VerifyResult{}, err
+	}
+
+	latestByKind := map[string]map[string]any{}
+	allByKind := map[string][]map[string]any{}
+	for _, ev := range evList {
+		var obj map[string]any
+		if err := json.Unmarshal(ev.Payload, &obj); err != nil || obj == nil {
+			continue
+		}
+		latestByKind[ev.Kind] = obj
+		allByKind[ev.Kind] = append(allByKind[ev.Kind], obj)
+	}
+
+	var triggerObj map[string]any
+	_ = json.Unmarshal(cycle.TriggerPayload, &triggerObj)
+	if triggerObj == nil {
+		triggerObj = map[string]any{}
+	}
+
+	res := VerifyResult{
+		CycleID:   cycle.CycleID,
+		LoopID:    cycle.LoopID,
+		State:     cycle.State,
+		Passed:    []string{},
+		Failures:  []CheckpointFailure{},
+		CheckedAt: now.UnixMilli(),
+	}
+
+	// 1. Verify required evidence artifacts.
+	for _, spec := range cycle.Config.Mechanical.EvidenceRequired {
+		checkID := "evidence." + spec.Kind
+		obj, ok := latestByKind[spec.Kind]
+		if !ok {
+			res.Failures = append(res.Failures, CheckpointFailure{
+				ID:     checkID,
+				Kind:   "evidence",
+				Reason: fmt.Sprintf("required evidence %q has not been recorded", spec.Kind),
+				Hint:   fmt.Sprintf("run tillr-audit record --cycle %s --kind %s --payload '{...}' with fields: %s", cycle.CycleID, spec.Kind, strings.Join(spec.Fields, ", ")),
+			})
+			continue
+		}
+		if missing := missingEvidenceFields(obj, spec.Fields); len(missing) > 0 {
+			res.Failures = append(res.Failures, CheckpointFailure{
+				ID:     checkID,
+				Kind:   "evidence",
+				Reason: fmt.Sprintf("evidence %q is missing required field(s): %s", spec.Kind, strings.Join(missing, ", ")),
+				Hint:   fmt.Sprintf("record %q with non-empty fields: %s", spec.Kind, strings.Join(missing, ", ")),
+			})
+			continue
+		}
+		res.Passed = append(res.Passed, checkID)
+	}
+
+	// 2. Verify postconditions.
+	for _, post := range cycle.Config.Mechanical.Postconditions {
+		ok, reason, hint := evalPostcondition(r, cycle, triggerObj, latestByKind, allByKind, post.Predicate)
+		if ok {
+			res.Passed = append(res.Passed, post.ID)
+		} else {
+			res.Failures = append(res.Failures, CheckpointFailure{
+				ID:     post.ID,
+				Kind:   "postcondition",
+				Reason: reason,
+				Hint:   hint,
+			})
+		}
+	}
+
+	res.OK = len(res.Failures) == 0
+	return res, nil
+}
+
+func evalPrecondition(pre Precondition, cfg Config, charter string, triggerObj map[string]any) *CheckpointFailure {
+	switch {
+	case pre.Check == "store.accessible":
+		return nil
+	case pre.Check == "charter.matches":
+		if !cfg.MatchesCharter(charter) {
+			return &CheckpointFailure{
+				ID:     pre.ID,
+				Kind:   "precondition",
+				Reason: fmt.Sprintf("loop %q attaches to charters %v, which does not match active charter %q", cfg.ID, cfg.Charters, charter),
+				Hint:   fmt.Sprintf("add %q or \"*\" to charters in %s.json", charter, cfg.ID),
+			}
+		}
+		return nil
+	case pre.Check == "trigger.payload.present":
+		if len(triggerObj) == 0 {
+			return &CheckpointFailure{
+				ID:     pre.ID,
+				Kind:   "precondition",
+				Reason: "trigger payload is empty",
+				Hint:   "pass --trigger-payload with a non-empty JSON object",
+			}
+		}
+		return nil
+	case strings.HasPrefix(pre.Check, "trigger.") && strings.HasSuffix(pre.Check, ".present"):
+		field := strings.TrimSuffix(strings.TrimPrefix(pre.Check, "trigger."), ".present")
+		if v, ok := triggerObj[field]; !ok || !isValuePresent(v) {
+			return &CheckpointFailure{
+				ID:     pre.ID,
+				Kind:   "precondition",
+				Reason: fmt.Sprintf("trigger payload missing required field %q", field),
+				Hint:   fmt.Sprintf("include %q in --trigger-payload JSON", field),
+			}
+		}
+		return nil
+	default:
+		return &CheckpointFailure{
+			ID:     pre.ID,
+			Kind:   "precondition",
+			Reason: fmt.Sprintf("unknown precondition check %q", pre.Check),
+			Hint:   "use a supported precondition check (store.accessible, charter.matches, trigger.payload.present, trigger.<field>.present)",
+		}
+	}
+}
+
+func evalPostcondition(
+	r *store.Reader,
+	cycle Cycle,
+	triggerObj map[string]any,
+	latestByKind map[string]map[string]any,
+	allByKind map[string][]map[string]any,
+	predicate string,
+) (bool, string, string) {
+	pred := strings.TrimSpace(predicate)
+
+	// Built-in domain predicates.
+	switch pred {
+	case "alerts.all_dispositioned":
+		return evalAlertsAllDispositioned(r, triggerObj, latestByKind)
+	case "briefs.covered_for_flagged_clusters":
+		return evalBriefsCoveredForFlaggedClusters(r, cycle.CycleID, latestByKind, allByKind)
+	case "briefs.valid":
+		return evalBriefsValid(r, cycle.CycleID, allByKind)
+	}
+
+	// evidence.<kind>.present
+	if strings.HasPrefix(pred, "evidence.") && strings.HasSuffix(pred, ".present") {
+		rest := strings.TrimSuffix(strings.TrimPrefix(pred, "evidence."), ".present")
+		if !strings.Contains(rest, ".") {
+			if _, ok := latestByKind[rest]; ok {
+				return true, "", ""
+			}
+			return false,
+				fmt.Sprintf("evidence %q is not present", rest),
+				fmt.Sprintf("record %q evidence before closing cycle %s", rest, cycle.CycleID)
+		}
+	}
+
+	// evidence.<kind>.<field>.non_empty
+	if strings.HasPrefix(pred, "evidence.") && strings.HasSuffix(pred, ".non_empty") {
+		rest := strings.TrimSuffix(strings.TrimPrefix(pred, "evidence."), ".non_empty")
+		kind, field, ok := strings.Cut(rest, ".")
+		if ok && kind != "" && field != "" {
+			obj, exists := latestByKind[kind]
+			if !exists {
+				return false, fmt.Sprintf("evidence %q is not present", kind), fmt.Sprintf("record %q evidence", kind)
+			}
+			val, found := obj[field]
+			if !found || !isValuePresent(val) {
+				return false, fmt.Sprintf("evidence.%s.%s is missing or empty", kind, field), fmt.Sprintf("populate %s in %s evidence", field, kind)
+			}
+			return true, "", ""
+		}
+	}
+
+	// Binary comparison: <lhs> <op> <rhs>
+	for _, op := range []string{"==", "!=", ">=", "<=", ">", "<"} {
+		idx := strings.Index(pred, " "+op+" ")
+		if idx == -1 {
+			continue
+		}
+		lhsExpr := strings.TrimSpace(pred[:idx])
+		rhsExpr := strings.TrimSpace(pred[idx+len(op)+2:])
+		return evalComparison(cycle, latestByKind, lhsExpr, op, rhsExpr)
+	}
+
+	return false,
+		fmt.Sprintf("unsupported postcondition predicate %q", pred),
+		"check the loop config postcondition predicate syntax"
+}
+
+func evalComparison(cycle Cycle, latestByKind map[string]map[string]any, lhsExpr, op, rhsExpr string) (bool, string, string) {
+	lhsVal, ok, errMsg := resolveExpr(cycle, latestByKind, lhsExpr)
+	if !ok {
+		return false, errMsg, fmt.Sprintf("record the evidence required to satisfy %s %s %s", lhsExpr, op, rhsExpr)
+	}
+	rhsVal, ok, errMsg := resolveExpr(cycle, latestByKind, rhsExpr)
+	if !ok {
+		return false, errMsg, fmt.Sprintf("check right-hand operand %q in predicate", rhsExpr)
+	}
+
+	switch op {
+	case "==", "!=":
+		eq := valuesEqual(lhsVal, rhsVal)
+		if (op == "==" && eq) || (op == "!=" && !eq) {
+			return true, "", ""
+		}
+		return false,
+			fmt.Sprintf("predicate %s %s %s failed (got %v)", lhsExpr, op, rhsExpr, lhsVal),
+			fmt.Sprintf("ensure %s satisfies %s %v", lhsExpr, op, rhsVal)
+	case ">", ">=", "<", "<=":
+		lf, lok := toNumericOrTime(lhsVal)
+		rf, rok := toNumericOrTime(rhsVal)
+		if !lok || !rok {
+			return false,
+				fmt.Sprintf("cannot compare %s (%v) %s %s (%v) numerically or as timestamps", lhsExpr, lhsVal, op, rhsExpr, rhsVal),
+				fmt.Sprintf("provide numeric or RFC3339 timestamp values for %s", lhsExpr)
+		}
+		var pass bool
+		switch op {
+		case ">":
+			pass = lf > rf
+		case ">=":
+			pass = lf >= rf
+		case "<":
+			pass = lf < rf
+		case "<=":
+			pass = lf <= rf
+		}
+		if pass {
+			return true, "", ""
+		}
+		return false,
+			fmt.Sprintf("predicate %s %s %s failed (lhs=%v, rhs=%v)", lhsExpr, op, rhsExpr, lhsVal, rhsVal),
+			fmt.Sprintf("ensure %s is %s %s", lhsExpr, op, rhsExpr)
+	}
+	return false, fmt.Sprintf("unsupported operator %q", op), ""
+}
+
+func resolveExpr(cycle Cycle, latestByKind map[string]map[string]any, expr string) (any, bool, string) {
+	if expr == "true" {
+		return true, true, ""
+	}
+	if expr == "false" {
+		return false, true, ""
+	}
+	if expr == "cycle.started_at" {
+		return float64(cycle.StartedAt), true, ""
+	}
+	if (strings.HasPrefix(expr, `"`) && strings.HasSuffix(expr, `"`)) ||
+		(strings.HasPrefix(expr, `'`) && strings.HasSuffix(expr, `'`)) {
+		return expr[1 : len(expr)-1], true, ""
+	}
+	if n, err := strconv.ParseFloat(expr, 64); err == nil {
+		return n, true, ""
+	}
+	if strings.HasPrefix(expr, "evidence.") {
+		rest := strings.TrimPrefix(expr, "evidence.")
+		kind, field, ok := strings.Cut(rest, ".")
+		if !ok || kind == "" || field == "" {
+			return nil, false, fmt.Sprintf("malformed evidence expression %q", expr)
+		}
+		obj, exists := latestByKind[kind]
+		if !exists {
+			return nil, false, fmt.Sprintf("evidence %q is not recorded", kind)
+		}
+		val, found := obj[field]
+		if !found {
+			return nil, false, fmt.Sprintf("evidence.%s.%s is missing", kind, field)
+		}
+		return val, true, ""
+	}
+	return nil, false, fmt.Sprintf("unknown expression %q", expr)
+}
+
+func evalAlertsAllDispositioned(r *store.Reader, triggerObj map[string]any, latestByKind map[string]map[string]any) (bool, string, string) {
+	alertIDs := extractStringSlice(triggerObj["alert_ids"])
+	if len(alertIDs) == 0 {
+		// Also check if alert_dispositions evidence lists alerts.
+		if dispObj, ok := latestByKind["alert_dispositions"]; ok {
+			alertIDs = extractStringSlice(dispObj["alert_ids"])
+		}
+	}
+	if len(alertIDs) == 0 {
+		return true, "", ""
+	}
+
+	validDispositions := map[string]bool{
+		"settled":  true,
+		"silenced": true,
+		"acked":    true,
+		"linked":   true,
+	}
+
+	// Collect recorded dispositions from evidence.
+	recorded := map[string]string{}
+	if dispObj, ok := latestByKind["alert_dispositions"]; ok {
+		if m, ok := dispObj["dispositions"].(map[string]any); ok {
+			for k, v := range m {
+				if s, ok := v.(string); ok {
+					recorded[k] = s
+				}
+			}
+		}
+	}
+
+	hasAlertTable := tableExists(r, "alert_episodes")
+	var unsettled []string
+	for _, aid := range alertIDs {
+		if d, ok := recorded[aid]; ok && validDispositions[d] {
+			continue
+		}
+		if hasAlertTable {
+			var state, settlementState string
+			var trackingItem sql.NullString
+			err := r.QueryRow(
+				`SELECT state, COALESCE(settlement_state, 'uninvestigated'), tracking_item_id FROM alert_episodes WHERE alert_id = ?`,
+				aid,
+			).Scan(&state, &settlementState, &trackingItem)
+			if err == nil {
+				if settlementState == "settled" || state == "resolved" || state == "silenced" || state == "acknowledged" || strings.TrimSpace(trackingItem.String) != "" {
+					continue
+				}
+			}
+		}
+		unsettled = append(unsettled, aid)
+	}
+	if len(unsettled) > 0 {
+		return false,
+			fmt.Sprintf("fired alert(s) still unsettled/uninvestigated: %s", strings.Join(unsettled, ", ")),
+			"investigate and settle, silence/ack, or link each alert_id before closing the cycle"
+	}
+	return true, "", ""
+}
+
+func evalBriefsCoveredForFlaggedClusters(
+	r *store.Reader,
+	cycleID string,
+	latestByKind map[string]map[string]any,
+	allByKind map[string][]map[string]any,
+) (bool, string, string) {
+	scanObj, ok := latestByKind["cluster_scan"]
+	if !ok {
+		return false, "cluster_scan evidence is missing", "record cluster_scan evidence first"
+	}
+	rawClusters, _ := scanObj["clusters"].([]any)
+	var flagged []string
+	for _, item := range rawClusters {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		met, _ := m["threshold_met"].(bool)
+		if !met {
+			continue
+		}
+		fp, _ := m["fingerprint"].(string)
+		if fp != "" {
+			flagged = append(flagged, fp)
+		}
+	}
+	if len(flagged) == 0 {
+		return true, "", ""
+	}
+
+	covered := map[string]bool{}
+	for _, briefObj := range allByKind["brainstorm_brief"] {
+		if fp, _ := briefObj["fingerprint"].(string); fp != "" {
+			covered[fp] = true
+		}
+	}
+
+	var missing []string
+	for _, fp := range flagged {
+		if covered[fp] {
+			continue
+		}
+		// Check persisted brainstorm_briefs table for an open brief or one emitted for this cycle.
+		var count int
+		if err := r.QueryRow(
+			`SELECT count(*) FROM brainstorm_briefs WHERE fingerprint = ? AND (status = 'open' OR cycle_id = ?)`,
+			fp, cycleID,
+		).Scan(&count); err == nil && count > 0 {
+			continue
+		}
+		missing = append(missing, fp)
+	}
+	if len(missing) > 0 {
+		return false,
+			fmt.Sprintf("flagged cluster(s) lack a Brainstorm Brief: %s", strings.Join(missing, ", ")),
+			"emit and record a brainstorm_brief for every cluster meeting the threshold"
+	}
+	return true, "", ""
+}
+
+func evalBriefsValid(r *store.Reader, cycleID string, allByKind map[string][]map[string]any) (bool, string, string) {
+	for _, briefObj := range allByKind["brainstorm_brief"] {
+		raw, err := json.Marshal(briefObj)
+		if err != nil {
+			return false, fmt.Sprintf("malformed brainstorm_brief evidence: %v", err), "record a valid brainstorm_brief JSON payload"
+		}
+		var b BrainstormBrief
+		if err := json.Unmarshal(raw, &b); err != nil {
+			return false, fmt.Sprintf("decoding brainstorm_brief evidence: %v", err), "record a valid brainstorm_brief JSON payload"
+		}
+		if err := ValidateBrief(b); err != nil {
+			return false, fmt.Sprintf("invalid brainstorm_brief %q: %v", b.BriefID, err), "ensure brief has >=2 options, primary evidence pointers, and a single owner question"
+		}
+	}
+	// Also validate any briefs persisted for this cycle in brainstorm_briefs.
+	rows, err := r.Query(`SELECT brief_json FROM brainstorm_briefs WHERE cycle_id = ?`, cycleID)
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var raw string
+			if err := rows.Scan(&raw); err != nil {
+				continue
+			}
+			var b BrainstormBrief
+			if err := json.Unmarshal([]byte(raw), &b); err != nil {
+				return false, fmt.Sprintf("corrupt persisted brainstorm_brief: %v", err), "re-emit valid brainstorm_brief"
+			}
+			if err := ValidateBrief(b); err != nil {
+				return false, fmt.Sprintf("invalid persisted brainstorm_brief %q: %v", b.BriefID, err), "ensure brief meets structural requirements"
+			}
+		}
+	}
+	return true, "", ""
+}
+
+func loadCycleTx(r *store.Reader, cycleID string) (Cycle, error) {
+	row := r.QueryRow(
+		`SELECT cycle_id, loop_id, charter, state, trigger_payload, config_json, started_at, verified_at, closed_at, closed_by, escalation_reason
+		 FROM audit_cycles WHERE cycle_id = ?`,
+		cycleID,
+	)
+	c, err := scanCycle(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Cycle{}, fmt.Errorf("loops: cycle %q not found", cycleID)
+	}
+	return c, err
+}
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanCycle(sc rowScanner) (Cycle, error) {
+	var (
+		c          Cycle
+		trigStr    string
+		cfgStr     string
+		verifiedAt sql.NullInt64
+		closedAt   sql.NullInt64
+	)
+	if err := sc.Scan(
+		&c.CycleID, &c.LoopID, &c.Charter, &c.State,
+		&trigStr, &cfgStr, &c.StartedAt,
+		&verifiedAt, &closedAt, &c.ClosedBy, &c.EscalationReason,
+	); err != nil {
+		return Cycle{}, err
+	}
+	c.TriggerPayload = json.RawMessage(trigStr)
+	if err := json.Unmarshal([]byte(cfgStr), &c.Config); err != nil {
+		return Cycle{}, fmt.Errorf("loops: decoding stored config for cycle %s: %w", c.CycleID, err)
+	}
+	if verifiedAt.Valid {
+		v := verifiedAt.Int64
+		c.VerifiedAt = &v
+	}
+	if closedAt.Valid {
+		v := closedAt.Int64
+		c.ClosedAt = &v
+	}
+	return c, nil
+}
+
+func loadEvidenceTx(r *store.Reader, cycleID string) ([]Evidence, error) {
+	rows, err := r.Query(
+		`SELECT evidence_id, cycle_id, kind, payload_json, recorded_at
+		 FROM audit_evidence WHERE cycle_id = ? ORDER BY evidence_id ASC`,
+		cycleID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("loops: loading evidence for cycle %s: %w", cycleID, err)
+	}
+	defer rows.Close()
+	var out []Evidence
+	for rows.Next() {
+		var ev Evidence
+		var payloadStr string
+		if err := rows.Scan(&ev.EvidenceID, &ev.CycleID, &ev.Kind, &payloadStr, &ev.RecordedAt); err != nil {
+			return nil, err
+		}
+		ev.Payload = json.RawMessage(payloadStr)
+		out = append(out, ev)
+	}
+	return out, rows.Err()
+}
+
+func missingEvidenceFields(obj map[string]any, fields []string) []string {
+	var missing []string
+	for _, f := range fields {
+		v, ok := obj[f]
+		if !ok || !isValuePresent(v) {
+			missing = append(missing, f)
+		}
+	}
+	return missing
+}
+
+func isValuePresent(v any) bool {
+	if v == nil {
+		return false
+	}
+	switch t := v.(type) {
+	case string:
+		return strings.TrimSpace(t) != ""
+	case []any:
+		return true
+	case map[string]any:
+		return true
+	default:
+		return true
+	}
+}
+
+func valuesEqual(a, b any) bool {
+	if af, ok := toNumericOrTime(a); ok {
+		if bf, ok := toNumericOrTime(b); ok {
+			return math.Abs(af-bf) < 1e-9
+		}
+	}
+	return fmt.Sprintf("%v", a) == fmt.Sprintf("%v", b)
+}
+
+func toNumericOrTime(v any) (float64, bool) {
+	switch t := v.(type) {
+	case float64:
+		return t, true
+	case int:
+		return float64(t), true
+	case int64:
+		return float64(t), true
+	case json.Number:
+		f, err := t.Float64()
+		return f, err == nil
+	case string:
+		if ts, err := time.Parse(time.RFC3339Nano, t); err == nil {
+			return float64(ts.UnixMilli()), true
+		}
+		if ts, err := time.Parse(time.RFC3339, t); err == nil {
+			return float64(ts.UnixMilli()), true
+		}
+		if f, err := strconv.ParseFloat(t, 64); err == nil {
+			return f, true
+		}
+	}
+	return 0, false
+}
+
+func extractStringSlice(v any) []string {
+	raw, ok := v.([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func hasScratchCitation(s string) bool {
+	return strings.Contains(s, "$YOLO_DURABLE_DIR") || strings.Contains(s, ".yolo/durable/")
+}
+
+func tableExists(r *store.Reader, name string) bool {
+	var n int
+	err := r.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, name).Scan(&n)
+	return err == nil && n > 0
+}
+
+func makeCycleID(loopID string, startedAt int64, payload []byte) string {
+	h := sha256.New()
+	h.Write([]byte(loopID))
+	h.Write([]byte(strconv.FormatInt(startedAt, 10)))
+	h.Write(payload)
+	sum := hex.EncodeToString(h.Sum(nil))[:8]
+	return fmt.Sprintf("cycle-%s-%d-%s", loopID, startedAt, sum)
+}
+
+func bytesTrimSpace(b []byte) []byte {
+	return []byte(strings.TrimSpace(string(b)))
+}

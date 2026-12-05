@@ -1,0 +1,339 @@
+// Package loops implements composable audit and meta-loop configurations,
+// mechanical checkpoint verification, failure-shape clustering, and Owner
+// Brainstorm Brief emission (docs/design/composable-audit-loops.md).
+package loops
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+)
+
+// SchemaVersion is the supported loop configuration schema version.
+const SchemaVersion = 1
+
+// KindMetaLoop is the required kind for supervisory meta-loops.
+const KindMetaLoop = "meta-loop"
+
+var (
+	slugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
+	validTriggerTypes = map[string]bool{
+		"schedule":   true,
+		"watch-wake": true,
+		"threshold":  true,
+		"manual":     true,
+	}
+
+	validViolationPolicies = map[string]bool{
+		"refuse-close": true,
+		"escalate":     true,
+	}
+)
+
+// Config is one declarative composable loop configuration loaded from
+// config/tillr/loops/<id>.json.
+type Config struct {
+	Version       int                  `json:"version"`
+	ID            string               `json:"id"`
+	Kind          string               `json:"kind"`
+	Charters      []string             `json:"charters"`
+	Trigger       TriggerConfig        `json:"trigger"`
+	Prose         ProseConfig          `json:"prose"`
+	Mechanical    MechanicalConfig     `json:"mechanical"`
+	BugClassAudit *BugClassAuditConfig `json:"bug_class_audit,omitempty"`
+}
+
+// TriggerConfig declares when a composable loop fires.
+type TriggerConfig struct {
+	Type          string   `json:"type"`
+	Interval      string   `json:"interval,omitempty"`
+	TimerName     string   `json:"timer_name,omitempty"`
+	EveryLandings int      `json:"every_landings,omitempty"`
+	RuleIDs       []string `json:"rule_ids,omitempty"`
+}
+
+// ProseConfig holds natural-language guidance for the executing agent.
+type ProseConfig struct {
+	PlaybookFile  string   `json:"playbook_file,omitempty"`
+	Instructions  string   `json:"instructions,omitempty"`
+	Summary       string   `json:"summary,omitempty"`
+	ContextInputs []string `json:"context_inputs,omitempty"`
+}
+
+// MechanicalConfig declares deterministic checks enforced by tillr-audit.
+type MechanicalConfig struct {
+	Preconditions    []Precondition  `json:"preconditions"`
+	EvidenceRequired []EvidenceSpec  `json:"evidence_required"`
+	Postconditions   []Postcondition `json:"postconditions"`
+	OnViolation      string          `json:"on_violation"`
+}
+
+// Precondition is a typed check verified before opening an audit cycle.
+type Precondition struct {
+	ID    string `json:"id"`
+	Check string `json:"check"`
+}
+
+// EvidenceSpec declares a required evidence artifact kind and its required JSON fields.
+type EvidenceSpec struct {
+	Kind   string   `json:"kind"`
+	Fields []string `json:"fields"`
+}
+
+// Postcondition is a deterministic predicate verified before closing a cycle.
+type Postcondition struct {
+	ID        string `json:"id"`
+	Predicate string `json:"predicate"`
+}
+
+// BugClassAuditConfig configures rolling-window thresholds and structural
+// failure shapes for the bug-class-audit loop.
+type BugClassAuditConfig struct {
+	Window          string             `json:"window,omitempty"`
+	MinIncidents    int                `json:"min_incidents,omitempty"`
+	MinSpendShare   float64            `json:"min_spend_share,omitempty"`
+	MinAttemptShare float64            `json:"min_attempt_share,omitempty"`
+	FailureShapes   []FailureShapeRule `json:"failure_shapes,omitempty"`
+}
+
+// FailureShapeRule defines one structural failure shape and its brief templates.
+type FailureShapeRule struct {
+	ID                    string        `json:"id"`
+	Name                  string        `json:"name"`
+	Description           string        `json:"description"`
+	MatchAny              []string      `json:"match_any,omitempty"`
+	MatchTags             []string      `json:"match_tags,omitempty"`
+	DefaultOptions        []BriefOption `json:"default_options,omitempty"`
+	DefaultRecommendation string        `json:"default_recommendation,omitempty"`
+	WhatWouldChange       string        `json:"what_would_change,omitempty"`
+	DecisionQuestion      string        `json:"decision_question,omitempty"`
+}
+
+// MatchesCharter reports whether the loop attaches to the given active charter.
+func (c Config) MatchesCharter(charter string) bool {
+	for _, ch := range c.Charters {
+		if ch == "*" || (charter != "" && ch == charter) {
+			return true
+		}
+	}
+	return false
+}
+
+// LoadConfig reads, strictly decodes, and validates one loop JSON file.
+// The filename stem must match the config's id field.
+func LoadConfig(path string) (Config, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, fmt.Errorf("loops: reading %s: %w", path, err)
+	}
+	cfg, err := LoadConfigBytes(raw)
+	if err != nil {
+		return Config{}, fmt.Errorf("loops: %s: %w", path, err)
+	}
+	base := filepath.Base(path)
+	stem := strings.TrimSuffix(base, filepath.Ext(base))
+	if stem != cfg.ID {
+		return Config{}, fmt.Errorf("loops: %s: filename stem %q does not match id %q", path, stem, cfg.ID)
+	}
+	return cfg, nil
+}
+
+// LoadConfigBytes strictly decodes and validates a loop configuration from JSON bytes.
+// Unknown fields and trailing tokens are rejected.
+func LoadConfigBytes(raw []byte) (Config, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+
+	var cfg Config
+	if err := dec.Decode(&cfg); err != nil {
+		return Config{}, fmt.Errorf("decoding loop config: %w", err)
+	}
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return Config{}, errors.New("decoding loop config: unexpected trailing data")
+	}
+	if err := cfg.Validate(); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+// LoadDir loads all *.json loop configs from dir, sorted by id.
+func LoadDir(dir string) ([]Config, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("loops: reading directory %s: %w", dir, err)
+	}
+	var configs []Config
+	seen := map[string]string{}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		cfg, err := LoadConfig(path)
+		if err != nil {
+			return nil, err
+		}
+		if prev, dup := seen[cfg.ID]; dup {
+			return nil, fmt.Errorf("loops: duplicate loop id %q in %s and %s", cfg.ID, prev, path)
+		}
+		seen[cfg.ID] = path
+		configs = append(configs, cfg)
+	}
+	sort.Slice(configs, func(i, j int) bool { return configs[i].ID < configs[j].ID })
+	return configs, nil
+}
+
+// LoadForCharter returns all loop configs in dir that attach to charter.
+func LoadForCharter(dir, charter string) ([]Config, error) {
+	all, err := LoadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var matched []Config
+	for _, cfg := range all {
+		if cfg.MatchesCharter(charter) {
+			matched = append(matched, cfg)
+		}
+	}
+	return matched, nil
+}
+
+// Validate checks all required fields and invariants on a loop Config.
+func (c Config) Validate() error {
+	if c.Version != SchemaVersion {
+		return fmt.Errorf("version must be %d, got %d", SchemaVersion, c.Version)
+	}
+	if !slugPattern.MatchString(c.ID) {
+		return fmt.Errorf("id %q must be a lowercase slug matching %s", c.ID, slugPattern.String())
+	}
+	if c.Kind != KindMetaLoop {
+		return fmt.Errorf("kind must be %q, got %q", KindMetaLoop, c.Kind)
+	}
+	if len(c.Charters) == 0 {
+		return errors.New("charters must be non-empty")
+	}
+	for i, ch := range c.Charters {
+		if strings.TrimSpace(ch) == "" {
+			return fmt.Errorf("charters[%d] must be non-empty", i)
+		}
+	}
+	if !validTriggerTypes[c.Trigger.Type] {
+		return fmt.Errorf("trigger.type %q must be one of schedule, watch-wake, threshold, manual", c.Trigger.Type)
+	}
+	if c.Trigger.Interval != "" {
+		if _, err := time.ParseDuration(c.Trigger.Interval); err != nil {
+			return fmt.Errorf("trigger.interval %q: %w", c.Trigger.Interval, err)
+		}
+	}
+	if c.Trigger.EveryLandings < 0 {
+		return fmt.Errorf("trigger.every_landings must be >= 0, got %d", c.Trigger.EveryLandings)
+	}
+	if strings.TrimSpace(c.Prose.PlaybookFile) == "" && strings.TrimSpace(c.Prose.Instructions) == "" {
+		return errors.New("prose must specify playbook_file or instructions")
+	}
+	if c.Mechanical.Preconditions == nil {
+		return errors.New("mechanical.preconditions is required")
+	}
+	preIDs := map[string]bool{}
+	for i, pre := range c.Mechanical.Preconditions {
+		if strings.TrimSpace(pre.ID) == "" || strings.TrimSpace(pre.Check) == "" {
+			return fmt.Errorf("mechanical.preconditions[%d] requires id and check", i)
+		}
+		if preIDs[pre.ID] {
+			return fmt.Errorf("mechanical.preconditions duplicate id %q", pre.ID)
+		}
+		preIDs[pre.ID] = true
+	}
+	if c.Mechanical.EvidenceRequired == nil {
+		return errors.New("mechanical.evidence_required is required")
+	}
+	evKinds := map[string]bool{}
+	for i, ev := range c.Mechanical.EvidenceRequired {
+		if strings.TrimSpace(ev.Kind) == "" {
+			return fmt.Errorf("mechanical.evidence_required[%d] requires kind", i)
+		}
+		if len(ev.Fields) == 0 {
+			return fmt.Errorf("mechanical.evidence_required[%d] (%s) requires at least one field", i, ev.Kind)
+		}
+		if evKinds[ev.Kind] {
+			return fmt.Errorf("mechanical.evidence_required duplicate kind %q", ev.Kind)
+		}
+		for j, f := range ev.Fields {
+			if strings.TrimSpace(f) == "" {
+				return fmt.Errorf("mechanical.evidence_required[%d].fields[%d] must be non-empty", i, j)
+			}
+		}
+		evKinds[ev.Kind] = true
+	}
+	if c.Mechanical.Postconditions == nil {
+		return errors.New("mechanical.postconditions is required")
+	}
+	postIDs := map[string]bool{}
+	for i, post := range c.Mechanical.Postconditions {
+		if strings.TrimSpace(post.ID) == "" || strings.TrimSpace(post.Predicate) == "" {
+			return fmt.Errorf("mechanical.postconditions[%d] requires id and predicate", i)
+		}
+		if postIDs[post.ID] {
+			return fmt.Errorf("mechanical.postconditions duplicate id %q", post.ID)
+		}
+		postIDs[post.ID] = true
+	}
+	if !validViolationPolicies[c.Mechanical.OnViolation] {
+		return fmt.Errorf("mechanical.on_violation %q must be refuse-close or escalate", c.Mechanical.OnViolation)
+	}
+	if c.BugClassAudit != nil {
+		if err := c.BugClassAudit.Validate(); err != nil {
+			return fmt.Errorf("bug_class_audit: %w", err)
+		}
+	}
+	return nil
+}
+
+// Validate checks BugClassAuditConfig fields.
+func (b BugClassAuditConfig) Validate() error {
+	if b.Window != "" {
+		d, err := time.ParseDuration(b.Window)
+		if err != nil {
+			return fmt.Errorf("window %q: %w", b.Window, err)
+		}
+		if d <= 0 {
+			return fmt.Errorf("window must be positive, got %s", b.Window)
+		}
+	}
+	if b.MinIncidents < 0 {
+		return fmt.Errorf("min_incidents must be >= 0, got %d", b.MinIncidents)
+	}
+	if b.MinSpendShare < 0 || b.MinSpendShare > 1 {
+		return fmt.Errorf("min_spend_share must be in [0, 1], got %v", b.MinSpendShare)
+	}
+	if b.MinAttemptShare < 0 || b.MinAttemptShare > 1 {
+		return fmt.Errorf("min_attempt_share must be in [0, 1], got %v", b.MinAttemptShare)
+	}
+	seen := map[string]bool{}
+	for i, s := range b.FailureShapes {
+		if !slugPattern.MatchString(s.ID) {
+			return fmt.Errorf("failure_shapes[%d].id %q must be a lowercase slug", i, s.ID)
+		}
+		if seen[s.ID] {
+			return fmt.Errorf("failure_shapes duplicate id %q", s.ID)
+		}
+		seen[s.ID] = true
+		if strings.TrimSpace(s.Name) == "" {
+			return fmt.Errorf("failure_shapes[%d] (%s) requires name", i, s.ID)
+		}
+		if len(s.MatchAny) == 0 && len(s.MatchTags) == 0 {
+			return fmt.Errorf("failure_shapes[%d] (%s) requires match_any or match_tags", i, s.ID)
+		}
+	}
+	return nil
+}
