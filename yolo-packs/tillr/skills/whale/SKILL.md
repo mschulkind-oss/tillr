@@ -40,7 +40,7 @@ This skill holds the generic **method** for operating any `tillr` repository. Re
 When invoked in a fresh session (or after a jail relaunch), recover any interrupted state and bring the harbor directly into the standard two-monitor operating state before yielding:
 
 1. **Recover interrupted session state and background fixes:**
-   - **Interrupted direct-fix worktrees:** Check `$YOLO_DURABLE_DIR/worktrees/` (excluding `pi-subagents/`) and recent session history (`session_list` / `session_read` on the prior whale session) for any interrupted async background blocker-fix worker. If an unlanded fix worktree exists, **resume it immediately** by dispatching a fresh async background worker with `cwd: <existing-worktree>` and `worktree: false` so uncommitted edits in that worktree are preserved rather than discarded.
+   - **Interrupted direct-fix worktrees:** Check `git worktree list` (looking for durable direct-fix worktrees outside `pi-subagents/` and `.tillr/lanes/`) and recent session history (`session_list` / `session_read` on the prior whale session) for any interrupted async background blocker-fix worker. If an unlanded fix worktree exists, **resume it immediately** by dispatching a fresh async background worker with `cwd: <existing-worktree>` and `worktree: false` so uncommitted edits in that worktree are preserved rather than discarded.
    - **Active seat profile and quota windows:** Check the prior keeper log and `tillr-view alarms` for an active `ALARM backend-window` (or saved `seat_profile` in `.tillr/state.db`) before launching the keeper so a relaunch does not override an active failover profile back onto a rate-limited backend.
 
 2. **Inspect harbor processes:**
