@@ -195,7 +195,7 @@ func gatePlanForChange(t *testing.T, w *scenario.World, runID, baseSHA, headSHA,
 func TestScenarioIncidentDrainChangeLandsRed(t *testing.T) {
 	t.Parallel()
 	acquireWorld(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
 
 	tmp := t.TempDir()
@@ -292,7 +292,7 @@ func TestScenarioIncidentDrainChangeLandsRed(t *testing.T) {
 func TestScenarioIncidentRepairWithRedForkCheck(t *testing.T) {
 	t.Parallel()
 	acquireWorld(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
 
 	tmp := t.TempDir()
@@ -401,7 +401,7 @@ func TestScenarioIncidentRepairWithRedForkCheck(t *testing.T) {
 func TestScenarioIncidentRedVerdictWithLaterLanding(t *testing.T) {
 	t.Parallel()
 	acquireWorld(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
 
 	tmp := t.TempDir()
@@ -542,7 +542,7 @@ func TestScenarioIncidentRedVerdictWithLaterLanding(t *testing.T) {
 func TestScenarioIncidentRevertOnMovedTrunk(t *testing.T) {
 	t.Parallel()
 	acquireWorld(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
 
 	tmp := t.TempDir()
@@ -670,7 +670,7 @@ func TestScenarioIncidentRevertOnMovedTrunk(t *testing.T) {
 func TestScenarioIncidentHeldItemKeepsLane(t *testing.T) {
 	t.Parallel()
 	acquireWorld(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
 
 	tmp := t.TempDir()
@@ -781,7 +781,7 @@ func TestScenarioIncidentHeldItemKeepsLane(t *testing.T) {
 func TestScenarioIncidentStagingFailureIsolated(t *testing.T) {
 	t.Parallel()
 	acquireWorld(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
 
 	tmp := t.TempDir()
@@ -842,7 +842,7 @@ func TestScenarioIncidentStagingFailureIsolated(t *testing.T) {
 func TestScenarioIncidentPendingRollDoesNotHoldStarts(t *testing.T) {
 	t.Parallel()
 	acquireWorld(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
 
 	tmp := t.TempDir()
@@ -951,7 +951,7 @@ func TestScenarioIncidentPendingRollDoesNotHoldStarts(t *testing.T) {
 func TestScenarioIncidentItemErrorDoesNotEndLoop(t *testing.T) {
 	t.Parallel()
 	acquireWorld(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
 
 	tmp := t.TempDir()
@@ -1021,7 +1021,7 @@ func TestScenarioIncidentItemErrorDoesNotEndLoop(t *testing.T) {
 func TestScenarioIncidentLandedBlockerReleasesWaiter(t *testing.T) {
 	t.Parallel()
 	acquireWorld(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
 
 	tmp := t.TempDir()
@@ -1093,7 +1093,7 @@ func TestScenarioIncidentLandedBlockerReleasesWaiter(t *testing.T) {
 func TestScenarioIncidentForkRebaseGateScope(t *testing.T) {
 	t.Parallel()
 	acquireWorld(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
 
 	tmp := t.TempDir()
@@ -1165,7 +1165,7 @@ func TestScenarioIncidentForkRebaseGateScope(t *testing.T) {
 func TestScenarioIncidentDenyListNotItemPathList(t *testing.T) {
 	t.Parallel()
 	acquireWorld(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
 
 	// Part A: worker modifies extra/unlisted.txt outside item's listed paths ["greet/"] -> lands.
@@ -1302,7 +1302,7 @@ func TestScenarioIncidentDenyListNotItemPathList(t *testing.T) {
 func TestScenarioIncidentRepeatedRefusalsGoToDesigner(t *testing.T) {
 	t.Parallel()
 	acquireWorld(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
 
 	bundleDir := filepath.Join(sharedRoot, "tools", "tillr", "scenario", "testdata", "item-split")
@@ -1339,7 +1339,7 @@ func TestScenarioIncidentRepeatedRefusalsGoToDesigner(t *testing.T) {
 func TestScenarioIncidentLandedDesignQueuesBuild(t *testing.T) {
 	t.Parallel()
 	acquireWorld(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
 
 	tmp := t.TempDir()
@@ -1393,7 +1393,7 @@ func TestScenarioIncidentLandedDesignQueuesBuild(t *testing.T) {
 func TestScenarioIncidentClosedBackendRaisesAlert(t *testing.T) {
 	t.Parallel()
 	acquireWorld(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
 
 	tmp := t.TempDir()
