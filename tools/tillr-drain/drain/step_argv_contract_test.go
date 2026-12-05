@@ -248,9 +248,10 @@ func TestEveryArgvTheDrainSendsIsAcceptedByTheTillrLoopAdapter(t *testing.T) {
 		{"land-observed-trunk", func(c *Candidate) { c.ObservedTrunk = fixtureObserved }, []string{"--observed-trunk " + fixtureObserved}},
 		{"land-base-ref", func(c *Candidate) { c.BaseRef = "refs/heads/patch/pi" }, []string{"--base-ref refs/heads/patch/pi"}},
 		{"land-message-from", func(c *Candidate) { c.WorkerHeadSHA = fixtureWorker }, []string{"--message-from " + fixtureWorker}},
+		{"land-kind-early", func(c *Candidate) { c.LandingKind = "early" }, []string{"--kind early"}},
 		{"land-every-flag", func(c *Candidate) {
-			c.ObservedTrunk, c.BaseRef, c.WorkerHeadSHA = fixtureObserved, "refs/heads/patch/pi", fixtureWorker
-		}, []string{"--observed-trunk " + fixtureObserved, "--base-ref refs/heads/patch/pi", "--message-from " + fixtureWorker}},
+			c.ObservedTrunk, c.BaseRef, c.WorkerHeadSHA, c.LandingKind = fixtureObserved, "refs/heads/patch/pi", fixtureWorker, "early"
+		}, []string{"--observed-trunk " + fixtureObserved, "--base-ref refs/heads/patch/pi", "--message-from " + fixtureWorker, "--kind early"}},
 	}
 	for _, l := range lands {
 		run := "run-" + l.name

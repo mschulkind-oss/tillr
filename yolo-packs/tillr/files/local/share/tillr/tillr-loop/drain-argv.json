@@ -155,6 +155,29 @@
     ]
   },
   {
+    "case": "land-kind-early",
+    "face": "land",
+    "run": "run-land-kind-early",
+    "args": [
+      "--item",
+      "item-a",
+      "--lane",
+      "lane-1",
+      "--run",
+      "run-land-kind-early",
+      "--worktree",
+      "<worktree>",
+      "--base",
+      "1111111111111111111111111111111111111111",
+      "--head",
+      "2222222222222222222222222222222222222222",
+      "--root",
+      "<root>",
+      "--kind",
+      "early"
+    ]
+  },
+  {
     "case": "land-every-flag",
     "face": "land",
     "run": "run-land-every-flag",
@@ -178,7 +201,9 @@
       "--base-ref",
       "refs/heads/patch/pi",
       "--message-from",
-      "5555555555555555555555555555555555555555"
+      "5555555555555555555555555555555555555555",
+      "--kind",
+      "early"
     ]
   },
   {

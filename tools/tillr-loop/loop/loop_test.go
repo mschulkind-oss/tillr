@@ -549,19 +549,26 @@ func TestLandExitMappingAndFlags(t *testing.T) {
 		" --verdict " + filepath.Join(f.runDir, "gate.verdict.json") +
 		" --base-ref main --now 2026-01-01T00:00:00Z --run-dir " + f.runDir
 	if len(calls) != 1 || calls[0] != wantPlain || strings.Contains(calls[0], "--candidate") ||
-		strings.Contains(calls[0], "--message-from") || strings.Contains(calls[0], "--observed-trunk") {
+		strings.Contains(calls[0], "--message-from") || strings.Contains(calls[0], "--observed-trunk") ||
+		strings.Contains(calls[0], "--kind") {
 		t.Fatalf("plain pass got %v, want %q", calls, wantPlain)
 	}
 
 	f.clearLog()
-	code, _, stderr = f.runAdapter("land", "--message-from", "worker-sha", "--observed-trunk", f.base)
+	code, _, stderr = f.runAdapter("land", "--message-from", "worker-sha", "--observed-trunk", f.base, "--kind", "early")
 	if code != ExitPass {
 		t.Fatalf("got %d: %s", code, stderr)
 	}
 	calls = f.calls()
-	want := wantPlain + " --message-from worker-sha --observed-trunk " + f.base
+	want := wantPlain + " --message-from worker-sha --observed-trunk " + f.base + " --kind early"
 	if len(calls) != 1 || calls[0] != want {
 		t.Fatalf("pass got %v, want %q", calls, want)
+	}
+
+	f.clearLog()
+	code, _, stderr = f.runAdapter("land", "--kind", "bogus")
+	if code != ExitUsage || !strings.Contains(stderr, "--kind") {
+		t.Fatalf("invalid --kind got %d (%s), want ExitUsage", code, stderr)
 	}
 }
 
@@ -597,7 +604,7 @@ func TestDescribeContract(t *testing.T) {
 	}
 	expected := map[string][]string{
 		"gate":       {"--item", "--lane", "--run", "--worktree", "--base", "--head", "--root"},
-		"land":       {"--item", "--lane", "--run", "--worktree", "--base", "--head", "--root", "--observed-trunk", "--base-ref", "--message-from"},
+		"land":       {"--item", "--lane", "--run", "--worktree", "--base", "--head", "--root", "--observed-trunk", "--base-ref", "--message-from", "--kind"},
 		"verdict":    {"--item", "--lane", "--run", "--worktree", "--base", "--head", "--root", "--store", "--verdict"},
 		"fixer-gate": {"--item", "--lane", "--run", "--worktree", "--base", "--head", "--root", "--only"},
 		"replay":     {"--only"},
@@ -731,7 +738,7 @@ func TestEveryArgvDrainSendsIsAccepted(t *testing.T) {
 			t.Fatalf("case %s: last call %q does not start with %q (calls=%v)", tc.Case, last, wantPrefix, filtered)
 		}
 		if tc.Face == "land" {
-			for _, flag := range []string{"--observed-trunk", "--message-from", "--base-ref"} {
+			for _, flag := range []string{"--observed-trunk", "--message-from", "--base-ref", "--kind"} {
 				if idx := slices.Index(args, flag); idx >= 0 {
 					if !strings.Contains(last, flag+" "+args[idx+1]) {
 						t.Fatalf("case %s: missing %s %s in %q", tc.Case, flag, args[idx+1], last)

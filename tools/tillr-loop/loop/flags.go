@@ -37,6 +37,7 @@ type parsedArgs struct {
 	baseRef       string
 	messageFrom   string
 	observedTrunk string
+	kind          string
 	verdict       string
 	only          string
 	all           bool
@@ -103,6 +104,7 @@ func flagsFor(kind string) []flagDef {
 			flagDef{name: "--base-ref", help: "the branch the base sha is on"},
 			flagDef{name: "--message-from", help: "the commit in base..head whose message and author date to land"},
 			flagDef{name: "--observed-trunk", help: "the loop's last observed trunk tip, handed to `tillr-land pass`, which refuses with trunk-rewritten if the trunk no longer contains it"},
+			flagDef{name: "--kind", choices: []string{"final", "early"}, help: "the landing kind: final or early"},
 		)
 	}
 	if kind == "verdict" {
@@ -268,6 +270,7 @@ func parseArgs(kind string, args []string, stdout, stderr io.Writer) (parsedArgs
 	out.baseRef = values["--base-ref"]
 	out.messageFrom = values["--message-from"]
 	out.observedTrunk = values["--observed-trunk"]
+	out.kind = values["--kind"]
 	out.verdict = values["--verdict"]
 	out.only = values["--only"]
 	out.all = seen["--all"]

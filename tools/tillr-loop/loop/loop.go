@@ -64,7 +64,7 @@ Revision hooks run the drain's default repository checks. The embedded definitio
 leaves hooks unset; explicit step programs keep their existing behavior.
 
   tools/tillr-loop/tillr-loop gate    [--registry <check-directory>] <candidate flags>
-  tools/tillr-loop/tillr-loop land    [--observed-trunk <sha>] [--base-ref <ref>] [--message-from <sha>] <candidate flags>
+  tools/tillr-loop/tillr-loop land    [--observed-trunk <sha>] [--base-ref <ref>] [--message-from <sha>] [--kind <kind>] <candidate flags>
   tools/tillr-loop/tillr-loop verdict --verdict pass <candidate flags>
   tools/tillr-loop/tillr-loop fixer-gate --only <check> <candidate flags>
   tools/tillr-loop/tillr-loop replay --only <check>
@@ -114,6 +114,7 @@ type Ctx struct {
 	BaseRef          string
 	MessageFrom      string
 	ObservedTrunk    string
+	Kind             string
 	Verdict          string
 	GateBin          string
 	LandBin          string
@@ -599,6 +600,9 @@ func composeLand(ctx Ctx, dry bool) ([]Step, error) {
 	if ctx.ObservedTrunk != "" {
 		argv = append(argv, "--observed-trunk", ctx.ObservedTrunk)
 	}
+	if ctx.Kind != "" {
+		argv = append(argv, "--kind", ctx.Kind)
+	}
 	return []Step{{Argv: argv, Cwd: ctx.Root}}, nil
 }
 
@@ -884,6 +888,7 @@ func buildContext(kind string, args parsedArgs) (Ctx, error) {
 		BaseRef:       args.baseRef,
 		MessageFrom:   args.messageFrom,
 		ObservedTrunk: args.observedTrunk,
+		Kind:          args.kind,
 		Verdict:       args.verdict,
 		GateBin:       args.tillrGate,
 		LandBin:       args.tillrLand,

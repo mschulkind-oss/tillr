@@ -3,23 +3,50 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
 
-func TestTillrLoopDefinitionHookFlagParity(t *testing.T) {
+var (
+	loopBinaryOnce sync.Once
+	loopBinaryPath string
+	loopBinaryErr  error
+)
+
+func buildLoopBinary(t *testing.T) string {
+	t.Helper()
 	declareSiblingInputs(t)
-	adapter := filepath.Join(scratchUnderDurable(t), "tillr-loop")
-	build := exec.Command("go", "build", "-o", adapter, ".")
-	build.Dir = filepath.Join("..", "..", "tillr-loop")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build tillr-loop: %v: %s", err, out)
+	loopBinaryOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "tillr-loop-bin-*")
+		if err != nil {
+			loopBinaryErr = err
+			return
+		}
+		RegisterTestCleanup(func() { _ = os.RemoveAll(dir) })
+		bin := filepath.Join(dir, "tillr-loop")
+		cmd := exec.Command("go", "build", "-o", bin, ".")
+		cmd.Dir = filepath.Join("..", "..", "tillr-loop")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			loopBinaryErr = fmt.Errorf("build tillr-loop: %v: %s", err, out)
+			return
+		}
+		loopBinaryPath = bin
+	})
+	if loopBinaryErr != nil {
+		t.Fatal(loopBinaryErr)
 	}
+	return loopBinaryPath
+}
+
+func TestTillrLoopDefinitionHookFlagParity(t *testing.T) {
+	adapter := buildLoopBinary(t)
 	_, fixture := repositoryFile(t, drainArgvFixture)
 	raw, err := os.ReadFile(fixture)
 	if err != nil {
@@ -67,7 +94,7 @@ func TestTillrLoopDefinitionHookFlagParity(t *testing.T) {
 					i++
 				}
 			}
-			c := Candidate{ItemID: values["--item"], LaneID: values["--lane"], RunID: values["--run"], Worktree: values["--worktree"], BaseSHA: values["--base"], HeadSHA: values["--head"], ObservedTrunk: values["--observed-trunk"], BaseRef: values["--base-ref"], WorkerHeadSHA: values["--message-from"]}
+			c := Candidate{ItemID: values["--item"], LaneID: values["--lane"], RunID: values["--run"], Worktree: values["--worktree"], BaseSHA: values["--base"], HeadSHA: values["--head"], ObservedTrunk: values["--observed-trunk"], BaseRef: values["--base-ref"], WorkerHeadSHA: values["--message-from"], LandingKind: values["--kind"]}
 			if tc.Face == "land" || tc.Face == "verdict" {
 				writeRunRecord(t, RunDir(f.root, c.RunID), "{}\n")
 			}
