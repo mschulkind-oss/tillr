@@ -15,6 +15,7 @@ import (
 )
 
 func TestRecordedVerdictExampleREADME(t *testing.T) {
+	t.Parallel()
 	if err := testinputs.Track(".."); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +94,6 @@ func TestRecordedVerdictExampleREADME(t *testing.T) {
 	if err := writeForkSafe(filepath.Join(sentinelDir, "git"), []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$GIT_CALLS\"\nexit 99\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", sentinelDir+":"+binaries+":"+os.Getenv("PATH"))
 	t.Cleanup(func() {
 		if raw, err := os.ReadFile(calls); !os.IsNotExist(err) {
 			t.Errorf("Git ran: %s (%v)", raw, err)
@@ -122,18 +122,22 @@ func TestRecordedVerdictExampleREADME(t *testing.T) {
 	if err := writeForkSafe(installedRev, revBytes, 0644); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("TILLR_INSTALL_ROOT", installRoot)
-	t.Setenv("TILLR_EXAMPLE", copied)
-	t.Setenv("GIT_CALLS", calls)
-	t.Setenv("GIT_CEILING_DIRECTORIES", parent)
-	t.Setenv("BOARD_DB", "")
-	t.Setenv("TILLR_SQLITE_TRACE", "")
-	t.Setenv("TILLR_TRACE_DIR", "")
-	t.Setenv("TILLR_PAUSE_REQUEST", "")
-	t.Setenv("TILLR_SESSION_MODE", "new")
-	t.Setenv("TILLR_RESUME_PROMPT_FILE", "")
 	cmd := exec.Command("sh", "-c", sequence)
 	cmd.Dir = root
+	// The README sequence's environment is the sequence's alone, so no other case sees it.
+	cmd.Env = append(os.Environ(),
+		"PATH="+sentinelDir+":"+binaries+":"+os.Getenv("PATH"),
+		"TILLR_INSTALL_ROOT="+installRoot,
+		"TILLR_EXAMPLE="+copied,
+		"GIT_CALLS="+calls,
+		"GIT_CEILING_DIRECTORIES="+parent,
+		"BOARD_DB=",
+		"TILLR_SQLITE_TRACE=",
+		"TILLR_TRACE_DIR=",
+		"TILLR_PAUSE_REQUEST=",
+		"TILLR_SESSION_MODE=new",
+		"TILLR_RESUME_PROMPT_FILE=",
+	)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("README sequence: %v\n%s", err, out)
 	}
@@ -257,6 +261,7 @@ func TestRecordedVerdictExampleREADME(t *testing.T) {
 }
 
 func TestRecordedVerdictExtractReportAcceptsDrainArgs(t *testing.T) {
+	t.Parallel()
 	if err := testinputs.Track(".."); err != nil {
 		t.Fatal(err)
 	}

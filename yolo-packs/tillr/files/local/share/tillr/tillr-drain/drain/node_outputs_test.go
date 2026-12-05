@@ -131,7 +131,6 @@ func (s *outputSteps) Run(ctx context.Context, req run.Request) (run.Record, str
 	return rec, report, err
 }
 func TestNamedOutputsProducerBindingAndValidation(t *testing.T) {
-	shareFixtureGitIdentity(t)
 	for _, mode := range []string{"valid", "missing", "invalid", "duplicate", "nested-duplicate", "trailing", "directory", "symlink"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()

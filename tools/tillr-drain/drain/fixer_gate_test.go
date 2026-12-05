@@ -136,7 +136,6 @@ func TestFixerGateJudgesOwnDiffThenNamedChecksAndLands(t *testing.T) {
 	t.Setenv("PATH", tmp+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("TILLR_LOOP_REGISTRY", "")
 	// Environment is set once here so the independent cases below can run in parallel.
-	shareFixtureGitIdentity(t)
 	installRoot, _ := repositoryFile(t, "tools/tillr-loop/go.mod")
 	t.Setenv("TILLR_INSTALL_ROOT", filepath.Join(installRoot, "tools"))
 	const testPath = "tools/tillr-drain/repair_test.go"

@@ -204,6 +204,9 @@ type LoopConfig struct {
 	// GetEnv reads the environment variables the loop consults in process (TILLR_RUN_BIN for
 	// designer compaction); nil reads the process environment.
 	GetEnv func(string) string
+	// ActionBaseEnv is the environment (NAME=value entries) post-landing actions such as the
+	// roll start from; nil starts them from this process's environment.
+	ActionBaseEnv []string
 	// ConfigDir is the per-user tillr configuration directory seat profiles resolve in;
 	// empty resolves it from TILLR_CONFIG_DIR, XDG_CONFIG_HOME and HOME.
 	ConfigDir string

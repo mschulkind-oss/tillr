@@ -292,7 +292,7 @@ func (l *Loop) rollChanged(ctx context.Context, r settings.Roll, changed, tip st
 				program, args = "env", append(append(envArgs, program), args...)
 			}
 			rollStarted := time.Now().UnixMilli()
-			output, cpuMS, cpuSource, err := actionCommandWithCPU(ctx, l.cfg.Root, program, args...)
+			output, cpuMS, cpuSource, err := actionCommandWithCPUEnv(ctx, l.cfg.ActionBaseEnv, l.cfg.Root, program, args...)
 			if cpuMS != nil {
 				recordLaneCPU(context.WithoutCancel(ctx), l.cfg.Root, l.cfg.Store, LaneCPUFact{
 					LaneID:       "trunk",
@@ -653,9 +653,18 @@ func actionCommand(ctx context.Context, root, program string, args ...string) (s
 }
 
 func actionCommandWithCPU(ctx context.Context, root, program string, args ...string) (string, *int64, string, error) {
+	return actionCommandWithCPUEnv(ctx, nil, root, program, args...)
+}
+
+// actionCommandWithCPUEnv runs one action from base (nil is this process's environment),
+// with the SQLite trace toggle stripped.
+func actionCommandWithCPUEnv(ctx context.Context, base []string, root, program string, args ...string) (string, *int64, string, error) {
 	cmd := exec.CommandContext(ctx, program, args...)
 	cmd.Dir = root
-	cmd.Env = withoutProcessEnv(os.Environ(), "TILLR_SQLITE_TRACE")
+	if base == nil {
+		base = os.Environ()
+	}
+	cmd.Env = withoutProcessEnv(base, "TILLR_SQLITE_TRACE")
 	output, err := cmd.CombinedOutput()
 	cpuMS, cpuSource := cmdCPUMS(cmd)
 	if err != nil {

@@ -117,7 +117,7 @@ func (s *ProcessSteps) checkHooks(ctx context.Context) error {
 	argv := append(append([]string{}, s.hooks.Argv...), "describe")
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = s.Root
-	cmd.Env = withGitCeilingEnv(os.Environ(), s.LaneRoot)
+	cmd.Env = withGitCeilingEnv(s.baseEnv(), s.LaneRoot)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

@@ -40,6 +40,7 @@ func (s reworkLandingSteps) JudgeRequired(ctx context.Context, dir, id, _ string
 }
 
 func TestRevertedItemReworkRetainsPinAndRelands(t *testing.T) {
+	t.Parallel()
 	t.Run("still red refuses", func(t *testing.T) { testRevertedItemRework(t, "a", false) })
 	t.Run("corrected lands", func(t *testing.T) { testRevertedItemRework(t, "fixed", true) })
 }
@@ -164,9 +165,6 @@ VALUES('item-broke','external-review@v1','block',json_remove(?, '$.compatibility
 		s.Close()
 	}
 	bin := scratchUnderDurable(t)
-	config := filepath.Join(bin, "gitconfig")
-	writeForkFile(t, config, "[user]\n name = Fixture\n email = fixture@example.invalid\n")
-	t.Setenv("GIT_CONFIG_GLOBAL", config)
 	declareSiblingInputs(t)
 	for _, module := range []string{"tillr-land", "tillr-item"} {
 		cmd := exec.Command("go", "build", "-o", filepath.Join(bin, module), ".")

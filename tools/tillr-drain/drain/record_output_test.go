@@ -13,13 +13,13 @@ import (
 // driveRecord separates protocol stdout from diagnostic stderr and logs the
 // latter if the test fails. Only exact opt-in trace lines may be excluded
 // from record decoding; unknown stderr and every stdout byte remain observable.
-func driveRecord(t *testing.T, path string, args ...string) (int, []byte) {
+func driveRecord(t *testing.T, trace bool, path string, args ...string) (int, []byte) {
 	t.Helper()
-	if os.Getenv("TILLR_SQLITE_TRACE") != "1" {
+	if !trace {
 		return drive(t, path, args...)
 	}
 	cmd := exec.Command(path, args...)
-	cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+scratch(t, "state"))
+	cmd.Env = append(os.Environ(), "TILLR_SQLITE_TRACE=1", "BOARD_DB=", "XDG_STATE_HOME="+scratch(t, "state"))
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
@@ -29,7 +29,7 @@ func driveRecord(t *testing.T, path string, args ...string) (int, []byte) {
 			t.Logf("face %v stderr:\n%s", args, stderr.String())
 		}
 	})
-	output := recordFaceOutput(stdout.Bytes(), stderr.Bytes(), os.Getenv("TILLR_SQLITE_TRACE") == "1")
+	output := recordFaceOutput(stdout.Bytes(), stderr.Bytes(), true)
 	if exit, ok := err.(*exec.ExitError); ok {
 		return exit.ExitCode(), output
 	}
@@ -59,6 +59,7 @@ func recordFaceOutput(stdout, stderr []byte, trace bool) []byte {
 }
 
 func TestRecordFaceOutputSeparatesOnlyKnownOptInTrace(t *testing.T) {
+	t.Parallel()
 	good := []byte(`{"kind":"fixture"}`)
 	traces := []byte("tillr-sqlite pid=1\ntillr-sqlite-stack frame=blocked\ntillr-git command=rev-parse\n")
 	for _, tc := range []struct {
@@ -90,18 +91,17 @@ func TestRecordFaceOutputSeparatesOnlyKnownOptInTrace(t *testing.T) {
 }
 
 func TestDriveRecordPreservesTraceOffProtocolAndTraceOnUnknownRejection(t *testing.T) {
+	t.Parallel()
 	child := filepath.Join(scratch(t, "record-child"), "child")
 	script := "#!/bin/sh\nprintf '{\"kind\":\"fixture\"}\\n'\nprintf 'tillr-sqlite pid=1\\n' >&2\n"
 	if err := writeForkSafe(child, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("TILLR_SQLITE_TRACE", "")
-	code, output := driveRecord(t, child)
+	code, output := driveRecord(t, false, child)
 	if code != 0 || json.Valid(output) || !bytes.Contains(output, []byte("tillr-sqlite pid=1")) {
 		t.Fatalf("trace-off changed combined protocol rejection: %d/%q", code, output)
 	}
-	t.Setenv("TILLR_SQLITE_TRACE", "1")
-	code, output = driveRecord(t, child)
+	code, output = driveRecord(t, true, child)
 	if code != 0 || !json.Valid(output) {
 		t.Fatalf("trace-on did not isolate record: %d/%q", code, output)
 	}
@@ -109,7 +109,7 @@ func TestDriveRecordPreservesTraceOffProtocolAndTraceOnUnknownRejection(t *testi
 	if err := writeForkSafe(child, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	_, output = driveRecord(t, child)
+	_, output = driveRecord(t, true, child)
 	if json.Valid(output) || !bytes.Contains(output, []byte("unknown stderr")) {
 		t.Fatalf("unknown stderr was silently accepted: %q", output)
 	}

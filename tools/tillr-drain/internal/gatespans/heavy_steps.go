@@ -75,6 +75,16 @@ type HeavyJudgeConfig struct {
 	ReplayProgram        string
 	HeavyReplaySelectors *sync.Map
 	LogSampleInterval    time.Duration
+	// BaseEnv is the environment judged children start from; nil is this process's own.
+	BaseEnv []string
+}
+
+// baseEnv is a fresh copy of the environment judged children start from.
+func (cfg HeavyJudgeConfig) baseEnv() []string {
+	if cfg.BaseEnv != nil {
+		return append([]string(nil), cfg.BaseEnv...)
+	}
+	return os.Environ()
 }
 
 func (cfg HeavyJudgeConfig) env(base []string, extra ...string) []string {
@@ -300,7 +310,7 @@ func JudgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]
 		}
 		cmd := exec.CommandContext(ctx, bin, args...)
 		cmd.Dir = dir
-		cmd.Env = cfg.env(os.Environ(), extraEnv...)
+		cmd.Env = cfg.env(cfg.baseEnv(), extraEnv...)
 		stepFailed := false
 		if stepTmp := makeHeavyStepTmp(); stepTmp != "" {
 			artDest := ""
@@ -468,7 +478,7 @@ func RunHeavyLegacy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string)
 	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = dir
-	cmd.Env = cfg.env(os.Environ(), extraEnv...)
+	cmd.Env = cfg.env(cfg.baseEnv(), extraEnv...)
 	logPath := LegacyLogPath(ctx, cfg.LaneRoot, dir, only)
 	stepFailed := false
 	if stepTmp := makeHeavyStepTmp(); stepTmp != "" {

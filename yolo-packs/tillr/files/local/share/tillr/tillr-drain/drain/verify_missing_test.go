@@ -62,7 +62,6 @@ func (s *missingVerifySteps) Run(ctx context.Context, req run.Request) (run.Reco
 }
 
 func TestVerifyMissingVerdictReturnsToVerify(t *testing.T) {
-	shareFixtureGitIdentity(t)
 	// The three axes are independent switches, so an orthogonal cover of four cases pairs
 	// every value of each axis with every value of the others; the full cube repeated each
 	// pairing and cost twice the CPU.

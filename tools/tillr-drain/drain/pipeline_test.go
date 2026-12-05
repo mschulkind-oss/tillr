@@ -137,8 +137,8 @@ func git(t *testing.T, dir string, args ...string) string {
 	// gate's commit-identity check judges the range the candidate adds against that identity
 	// and a repo-local one is refused rather than read.
 	cmd.Env = append(gitEnv(),
-		"GIT_AUTHOR_NAME=Fixture Landing", "GIT_AUTHOR_EMAIL=landing@example.invalid",
-		"GIT_COMMITTER_NAME=Fixture Landing", "GIT_COMMITTER_EMAIL=landing@example.invalid")
+		"GIT_AUTHOR_NAME=tillr", "GIT_AUTHOR_EMAIL=tillr@example.invalid",
+		"GIT_COMMITTER_NAME=tillr", "GIT_COMMITTER_EMAIL=tillr@example.invalid")
 	out, err := cmd.Output()
 	if err != nil {
 		stderr := ""
@@ -211,12 +211,9 @@ func newRepoFixture(t *testing.T) repoFixture {
 	}
 	// The repository's configured identity is what a landing normalizes authorship to, and
 	// it must come from a scope a lane cannot write: a repo-local identity is refused by
-	// design, so the fixture supplies a global config file instead. The candidate's own
-	// commits carry that same identity, because the gate leg judges the range they add
-	// against it.
-	globalConfig := filepath.Join(scratch(t, "identity"), "gitconfig")
-	writeFile(t, globalConfig, "[user]\n\tname = Fixture Landing\n\temail = landing@example.invalid\n")
-	t.Setenv("GIT_CONFIG_GLOBAL", globalConfig)
+	// design, so the fixture reads the suite's shared global config (GIT_CONFIG_GLOBAL,
+	// stated once in TestMain). The candidate's own commits carry that same identity, because
+	// the gate leg judges the range they add against it.
 
 	base := git(t, dir, "rev-parse", "HEAD")
 	// A clone checks out whatever branch the source repository had checked out, and git
@@ -296,6 +293,7 @@ STREAM
 // claims: every step's input is a record a fixture can supply, every step's output is a
 // record the next face consumes, and the drain's dispatch is the link that starts it.
 func TestTheComposedPipelineRunsEndToEndOnAFixture(t *testing.T) {
+	t.Parallel()
 	const now = "2026-11-10T00:00:00Z"
 	storePath := filepath.Join(scratch(t, "store"), "board.sqlite3")
 	repo := newRepoFixture(t)
@@ -329,7 +327,7 @@ func TestTheComposedPipelineRunsEndToEndOnAFixture(t *testing.T) {
 	requestPath := filepath.Join(scratch(t, "records"), "run-request.json")
 	writeFile(t, requestPath, string(sinkElement(t, sink, 0)))
 	laneRoot := filepath.Join(scratch(t, "lanes"), "lanes")
-	runCode, runOut := driveRecord(t, sibling(t, "run"), "exec", "--store", storePath,
+	runCode, runOut := driveRecord(t, false, sibling(t, "run"), "exec", "--store", storePath,
 		"--lane-root", laneRoot, "--input", requestPath, "--now", now)
 	if runCode != 0 {
 		t.Fatalf("run exec exited %d: %s", runCode, runOut)
@@ -390,7 +388,7 @@ func TestTheComposedPipelineRunsEndToEndOnAFixture(t *testing.T) {
 	// Step 7: land pass, which squashes the judged head onto the trunk because the verdict
 	// binds the tree. There is no queue step: the landing takes the item, the run, the base
 	// and the head directly.
-	attemptCode, attemptOut := driveRecord(t, sibling(t, "land"), "pass", "--store", storePath, "--repo", repo.dir,
+	attemptCode, attemptOut := driveRecord(t, false, sibling(t, "land"), "pass", "--store", storePath, "--repo", repo.dir,
 		"--item", "item_042", "--run", requests[0].Payload.RunID,
 		"--base", repo.baseSHA, "--head", repo.headSHA,
 		"--verdict", verdictPath, "--now", now)
@@ -415,7 +413,7 @@ func TestTheComposedPipelineRunsEndToEndOnAFixture(t *testing.T) {
 	if trunk := git(t, repo.dir, "rev-parse", "main^{tree}"); trunk != repo.treeSHA {
 		t.Fatalf("the trunk's tree is %s, want the candidate's tree %s", trunk, repo.treeSHA)
 	}
-	if author := git(t, repo.dir, "log", "-1", "--format=%an <%ae>", "main"); author != "Fixture Landing <landing@example.invalid>" {
+	if author := git(t, repo.dir, "log", "-1", "--format=%an <%ae>", "main"); author != "tillr <tillr@example.invalid>" {
 		t.Fatalf("the landed commit's author is %q, want the repository's configured identity", author)
 	}
 	if count := git(t, repo.dir, "rev-list", "--count", repo.baseSHA+"..main"); count != "1" {
@@ -425,7 +423,7 @@ func TestTheComposedPipelineRunsEndToEndOnAFixture(t *testing.T) {
 	// Step 8: view status, from a read-only snapshot of the same store. Exit 0 is the
 	// assertion that matters: the face answers 1 for a subject the snapshot does not
 	// hold, so a completed status record says the item the drain dispatched is there.
-	statusCode, statusOut := driveRecord(t, sibling(t, "view"), "status", "--store", storePath, "--item", "item_042")
+	statusCode, statusOut := driveRecord(t, false, sibling(t, "view"), "status", "--store", storePath, "--item", "item_042")
 	if statusCode != 0 {
 		t.Fatalf("view status exited %d: %s", statusCode, statusOut)
 	}

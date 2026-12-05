@@ -65,21 +65,20 @@ var nativeFakeCoverageGaps = []nativeFakeGap{
 // profile, and real tillr binaries, all under t.TempDir() and completely apart
 // from the working repository.
 type nativeE2EFixture struct {
-	root        string
-	storePath   string
-	laneRoot    string
-	policyPath  string
-	policy      *drain.Policy
-	template    string
-	baseSHA     string
-	now         time.Time
-	gateBin     string
-	landBin     string
-	runBin      string
-	itemBin     string
-	runNative   string
-	checksDir   string
-	globalGitCf string
+	root       string
+	storePath  string
+	laneRoot   string
+	policyPath string
+	policy     *drain.Policy
+	template   string
+	baseSHA    string
+	now        time.Time
+	gateBin    string
+	landBin    string
+	runBin     string
+	itemBin    string
+	runNative  string
+	checksDir  string
 }
 
 func newNativeE2EFixture(t *testing.T) nativeE2EFixture {
@@ -112,10 +111,8 @@ func newNativeE2EFixture(t *testing.T) nativeE2EFixture {
 		t.Fatal(err)
 	}
 
-	// Global git config outside the repo so tillr-land reads a non-lane-writable identity.
-	globalGitCf := filepath.Join(tmp, "gitconfig")
-	writeFile(t, globalGitCf, "[user]\n\tname = Fixture Landing\n\temail = landing@example.invalid\n")
-	t.Setenv("GIT_CONFIG_GLOBAL", globalGitCf)
+	// tillr-land reads a non-lane-writable identity from the suite's shared global git config
+	// (GIT_CONFIG_GLOBAL, stated once in TestMain).
 
 	// Initialize a throwaway repository with one fenced file, one out-of-fence file,
 	// and a real fast tillr-gate check declaration.
@@ -193,21 +190,20 @@ func newNativeE2EFixture(t *testing.T) nativeE2EFixture {
 	}
 
 	return nativeE2EFixture{
-		root:        root,
-		storePath:   storePath,
-		laneRoot:    laneRoot,
-		policyPath:  policyPath,
-		policy:      pol,
-		template:    template,
-		baseSHA:     baseSHA,
-		now:         time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC),
-		gateBin:     gateBin,
-		landBin:     landBin,
-		runBin:      runBin,
-		itemBin:     itemBin,
-		runNative:   runNative,
-		checksDir:   checksDir,
-		globalGitCf: globalGitCf,
+		root:       root,
+		storePath:  storePath,
+		laneRoot:   laneRoot,
+		policyPath: policyPath,
+		policy:     pol,
+		template:   template,
+		baseSHA:    baseSHA,
+		now:        time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC),
+		gateBin:    gateBin,
+		landBin:    landBin,
+		runBin:     runBin,
+		itemBin:    itemBin,
+		runNative:  runNative,
+		checksDir:  checksDir,
 	}
 }
 

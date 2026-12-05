@@ -320,11 +320,9 @@ func TestEveryArgvTheDrainSendsIsAcceptedByTheTillrLoopAdapter(t *testing.T) {
 // a trunk observation in the store. The observation is honored rather than swallowed: the
 // same landing refuses with trunk-rewritten when the observed tip is no longer on the trunk.
 func TestTheDrainLandsThroughTheRealAdapterAndTheRealLander(t *testing.T) {
+	t.Parallel()
 	_, _ = repositoryFile(t, "tools/tillr-loop/go.mod")
 	root := scratchUnderDurable(t)
-	config := filepath.Join(root, "gitconfig")
-	writeForkFile(t, config, "[user]\n name = tillr\n email = tillr@example.invalid\n")
-	t.Setenv("GIT_CONFIG_GLOBAL", config)
 	bin := filepath.Join(root, "tillr-land")
 	declareSiblingInputs(t)
 	build := exec.Command("go", "build", "-o", bin, ".")

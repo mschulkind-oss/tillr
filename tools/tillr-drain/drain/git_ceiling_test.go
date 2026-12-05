@@ -14,6 +14,7 @@ import (
 )
 
 func TestProcessStepsSetsGitCeilingDirectoriesForWorkerGateProofAndHook(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := scratchUnderDurable(t)
 	outer := filepath.Join(tmp, "outer")
@@ -69,9 +70,8 @@ fi
 		Store:    filepath.Join(tmp, "store.db"),
 		LaneRoot: laneRoot,
 		RunBin:   probe,
+		BaseEnv:  append(os.Environ(), "GIT_CEILING_DIRECTORIES="),
 	}
-
-	t.Setenv("GIT_CEILING_DIRECTORIES", "")
 
 	// 1. Worker process env (cmd built for RunBin, plus stepCommand).
 	workerCmd := steps.stepCommand(ctx, []string{probe, filepath.Join(tmp, "worker.ceiling")}, nil)
@@ -109,7 +109,7 @@ fi
 	proofCeiling := filepath.Join(tmp, "proof.ceiling")
 	proofCmd := exec.CommandContext(ctx, probe, proofCeiling)
 	proofCmd.Dir = nonRepo
-	proofCmd.Env = steps.checkProcessEnv(os.Environ())
+	proofCmd.Env = steps.checkProcessEnv(steps.baseEnv())
 	if out, err := proofCmd.CombinedOutput(); err != nil {
 		t.Fatalf("proof probe failed: %v\n%s", err, out)
 	}

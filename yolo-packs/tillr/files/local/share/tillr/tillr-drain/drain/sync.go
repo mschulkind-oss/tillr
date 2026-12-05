@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -155,8 +154,8 @@ func (s *ProcessSteps) Sync(ctx context.Context) (SyncOutcome, error) {
 	cmd := exec.CommandContext(ctx, s.ItemBin, args...)
 	var stderr stderrTail
 	cmd.Stderr = &stderr
-	if len(s.ChildEnv) > 0 {
-		cmd.Env = append(os.Environ(), s.ChildEnv...)
+	if len(s.ChildEnv) > 0 || s.BaseEnv != nil {
+		cmd.Env = append(s.baseEnv(), s.ChildEnv...)
 	}
 	if s.childEnvValue("TILLR_SQLITE_TRACE") == "1" {
 		traces := &sqliteTraceForwarder{Output: s.traceWriter()}

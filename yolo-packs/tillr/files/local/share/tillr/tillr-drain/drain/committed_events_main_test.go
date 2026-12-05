@@ -53,6 +53,10 @@ func TestMain(m *testing.M) {
 		// The surrounding lane or proof run names its own store; cases build their stores and
 		// must not resolve the ambient one, so the suite drops it once for every case.
 		_ = os.Unsetenv("TILLR_LOOP_STORE")
+		// A runner that traces SQLite would put trace lines on the stderr and combined output
+		// in-process cases read; cases that want tracing state it per instance (ChildEnv,
+		// ActionBaseEnv, invokeEnv, cmd.Env), so the ambient toggle is dropped once here.
+		_ = os.Unsetenv("TILLR_SQLITE_TRACE")
 		// Every refusal-style fixture commits under one identity, so the suite states it once
 		// here instead of each fixture setting GIT_CONFIG_GLOBAL and so refusing t.Parallel.
 		if cfgDir, err := os.MkdirTemp("", "tillr-fixture-git-"); err == nil {

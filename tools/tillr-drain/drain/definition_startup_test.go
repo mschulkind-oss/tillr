@@ -8,6 +8,7 @@ import (
 )
 
 func TestNonLandingLoopStartsWithoutGit(t *testing.T) {
+	t.Parallel()
 	for _, nested := range []bool{false, true} {
 		name := "outside-repository"
 		if nested {
@@ -15,6 +16,7 @@ func TestNonLandingLoopStartsWithoutGit(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			root := scratch(t, "findings-root")
+			var env []string
 			if nested {
 				git(t, root, "init", "-b", "main")
 				root = filepath.Join(root, "findings")
@@ -22,7 +24,7 @@ func TestNonLandingLoopStartsWithoutGit(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(root))
+				env = append(env, "GIT_CEILING_DIRECTORIES="+filepath.Dir(root))
 			}
 			path := fixture(t)
 			d := plannerFixtureDefinition(t)
@@ -37,8 +39,8 @@ func TestNonLandingLoopStartsWithoutGit(t *testing.T) {
  exit 0
 fi
 `+"echo invoked >> '"+count+"'\nexit 99")
-			t.Setenv("PATH", filepath.Dir(forbidden)+":"+os.Getenv("PATH"))
-			code, out := invoke(t, "loop", "--root", root, "--store", path,
+			env = append(env, "PATH="+filepath.Dir(forbidden)+":"+os.Getenv("PATH"))
+			code, out := invokeEnv(t, env, "loop", "--root", root, "--store", path,
 				"--policy", policy(t, "true"), "--item-bin", itemBin,
 				"--gate", "/bin/true", "--land", "/bin/true", "--verdict", "/bin/true",
 				"--rolling", forbidden, "--exit-when-drained")
@@ -58,6 +60,7 @@ fi
 }
 
 func TestNonLandingLoopRefusesLandingSettings(t *testing.T) {
+	t.Parallel()
 	for _, setting := range []string{"roll.command = ''", "roll.paths = []", "roll.pause_timeout_seconds = 120", "push.after_landing = false", "push.remote = ''", "push.ref = ''"} {
 		t.Run(strings.Split(setting, " =")[0], func(t *testing.T) {
 			root := scratch(t, "findings-settings")

@@ -95,6 +95,7 @@ func TestConflictCodeWithBracePairsSurvivesBriefPreflight(t *testing.T) {
 }
 
 func TestABracePairInAnItemFieldIsCarriedIntact(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name   string
 		itemID string
@@ -211,6 +212,7 @@ func TestABrokenTemplateIsRefusedNamingTheTemplate(t *testing.T) {
 // adapters run it — sourced, with `preflight_brief` called on a brief — and not re-spelled
 // here, so the case fails if the two spellings drift apart.
 func TestTheAdaptersPreflightTellsATemplateFaultFromAnItemFault(t *testing.T) {
+	t.Parallel()
 	preflight, err := filepath.Abs(filepath.Join("..", "..", "tillr-run", "backends", "preflight.sh"))
 	if err != nil {
 		t.Fatalf("resolving the adapters' preflight path failed: %v", err)
@@ -261,6 +263,7 @@ func refusalBrief(task string) string {
 // refused as the record's fault too, because staging it again cannot succeed.
 // An item with no allowed_paths list is valid (owner ruling 2026-11-19).
 func TestAnItemWithNoTitleOrCriterionOrFenceIsRefusedAgainstItsOwnField(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		field  string
@@ -304,6 +307,7 @@ func TestAnItemWithNoTitleOrCriterionOrFenceIsRefusedAgainstItsOwnField(t *testi
 // infrastructure, `InfraFailures` is 1 and the batch is unchanged, so the assertions below
 // fail on the count and on the hold even though the sibling happens to dispatch.
 func TestAnItemItsOwnRecordRefusesIsHeldAndItsSiblingDispatches(t *testing.T) {
+	t.Parallel()
 	f := newRefusalLoopFixture(t, "item-a", "item-b")
 	steps := &recordingSteps{}
 	loop := f.loop(t, steps, &itemContentStager{refusing: "item-a"})
@@ -351,6 +355,7 @@ func TestAnItemItsOwnRecordRefusesIsHeldAndItsSiblingDispatches(t *testing.T) {
 // A staging refusal changes the next plan's position and identity, not a stored
 // dispatch's payload. Replanning the unchanged record repeats an unwritten hold.
 func TestStagingRefusalPlansADifferentIdentityWithoutRecordingAHold(t *testing.T) {
+	t.Parallel()
 	f := newRefusalLoopFixture(t, "item-a")
 	steps := &recordingSteps{}
 	loop := f.loop(t, steps, &itemContentStager{refusing: "item-a"})
@@ -439,6 +444,7 @@ func TestTheHoldDropsWhenTheItemRecordIsWrittenAgain(t *testing.T) {
 // whole batch waits — because a template that will not render is the machine's fault and
 // retrying it is right.
 func TestABrokenTemplateStillFailsTheWholeStageAndBacksOff(t *testing.T) {
+	t.Parallel()
 	f := newRefusalLoopFixture(t, "item-a", "item-b")
 	steps := &recordingSteps{}
 	loop := f.loop(t, steps, &brokenTemplateStager{template: "/repo/tools/tillr-run/backends/brief-template.md"})
@@ -609,24 +615,12 @@ func newRefusalLoopFixture(t *testing.T, ids ...string) refusalLoopFixture {
 	return newRefusalLoopFixtureWithLanes(t, len(ids), ids...)
 }
 
-// sharedFixtureGitConfig is the identity file one parent test shares with its parallel cases.
+// sharedFixtureGitConfig is the identity file TestMain writes once and points GIT_CONFIG_GLOBAL
+// at for the whole suite, so no case sets that variable itself and every case may run in parallel.
 var sharedFixtureGitConfig string
 
 // fixtureGitConfigBody is the identity every refusal-style fixture commits under.
-const fixtureGitConfigBody = "[user]\n name = tillr\n email = tillr@example.invalid\n"
-
-// shareFixtureGitIdentity is called once by a serial parent test before it starts parallel
-// cases that each build a fixture: t.Setenv is legal only while no ancestor is parallel, so
-// the environment is set here and each fixture sees it already in place.
-func shareFixtureGitIdentity(t *testing.T) {
-	t.Helper()
-	config := filepath.Join(scratchUnderDurable(t), "gitconfig")
-	writeForkFile(t, config, fixtureGitConfigBody)
-	t.Setenv("GIT_CONFIG_GLOBAL", config)
-	previous := sharedFixtureGitConfig
-	sharedFixtureGitConfig = config
-	t.Cleanup(func() { sharedFixtureGitConfig = previous })
-}
+const fixtureGitConfigBody = "[user]\n name = tillr\n email = tillr@example.invalid\n[maintenance]\n auto = false\n autoDetach = false\n[gc]\n auto = 0\n autoDetach = false\n"
 
 // newRefusalLoopFixtureWithLanes is the fixture with laneCount lane worktrees, however
 // many items it seeds.
@@ -641,13 +635,6 @@ func newRefusalLoopFixtureWithLanes(t *testing.T, laneCount int, ids ...string) 
 			t.Fatalf("resolving fixture scratch path failed: %v", err)
 		}
 		baseDir = abs
-	}
-	// A parent test that runs its cases in parallel has already pointed Git at the shared
-	// identity (see shareFixtureGitIdentity); t.Setenv would panic inside a parallel case.
-	if sharedFixtureGitConfig == "" || os.Getenv("GIT_CONFIG_GLOBAL") != sharedFixtureGitConfig {
-		config := filepath.Join(baseDir, "gitconfig")
-		writeForkFile(t, config, "[user]\n name = tillr\n email = tillr@example.invalid\n")
-		t.Setenv("GIT_CONFIG_GLOBAL", config)
 	}
 	tpl := getRefusalTemplate(t)
 	root := filepath.Join(baseDir, "repo")

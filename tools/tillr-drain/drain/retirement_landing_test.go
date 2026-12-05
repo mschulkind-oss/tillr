@@ -13,11 +13,9 @@ import (
 )
 
 func TestLoopRetiredBlockLandsUnderTheWorkerMessage(t *testing.T) {
+	t.Parallel()
 	f, loop := passFixture(t, "item-a")
 	root := scratchUnderDurable(t)
-	config := filepath.Join(root, "gitconfig")
-	writeForkFile(t, config, "[user]\n name = tillr\n email = tillr@example.invalid\n")
-	t.Setenv("GIT_CONFIG_GLOBAL", config)
 	repo := filepath.Join(root, "repo")
 	if err := os.MkdirAll(filepath.Join(repo, "docs"), 0o755); err != nil {
 		t.Fatal(err)

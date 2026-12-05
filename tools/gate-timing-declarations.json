@@ -286,6 +286,41 @@
       "kind": "backlog",
       "reason": "pre-existing polling sleep in TestItemWorktreesFaultLeavesTwoRunsToFinishAndReplacementJudgesOnce touched only to match the run-id suffix",
       "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/heavy_steps_test.go",
+      "snippet": "cmd := exec.Command(\"go\", \"build\", \"-o\", bin, \".\")",
+      "kind": "backlog",
+      "reason": "pre-existing go build in TestGateAndHeavyProofStripSQLiteTraceFromCheckEnv touched only to move Git and SQLite trace env out of Setenv",
+      "repair": "move the go build into TestMain or a shared sync.Once helper"
+    },
+    {
+      "file": "tools/tillr-drain/drain/recovery_landing_test.go",
+      "snippet": "cmd := exec.Command(\"go\", \"build\", \"-o\", filepath.Join(root, module), \".\")",
+      "kind": "backlog",
+      "reason": "pre-existing go build in TestExamineLandsRealFixtureWithTheLoopsRecords touched only to move Git and SQLite trace env out of Setenv",
+      "repair": "move the go build into TestMain or a shared sync.Once helper"
+    },
+    {
+      "file": "tools/tillr-drain/drain/retirement_landing_test.go",
+      "snippet": "build := exec.Command(\"go\", \"build\", \"-o\", bin, \".\")",
+      "kind": "backlog",
+      "reason": "pre-existing go build in TestLoopRetiredBlockLandsUnderTheWorkerMessage touched only to move Git and SQLite trace env out of Setenv",
+      "repair": "move the go build into TestMain or a shared sync.Once helper"
+    },
+    {
+      "file": "tools/tillr-drain/drain/reverted_rework_test.go",
+      "snippet": "cmd := exec.Command(\"go\", \"build\", \"-o\", filepath.Join(bin, module), \".\")",
+      "kind": "backlog",
+      "reason": "pre-existing go build in testRevertedItemRework touched only to move Git and SQLite trace env out of Setenv",
+      "repair": "move the go build into TestMain or a shared sync.Once helper"
+    },
+    {
+      "file": "tools/tillr-drain/drain/step_argv_contract_test.go",
+      "snippet": "build := exec.Command(\"go\", \"build\", \"-o\", bin, \".\")",
+      "kind": "backlog",
+      "reason": "pre-existing go build in TestTheDrainLandsThroughTheRealAdapterAndTheRealLander touched only to move Git and SQLite trace env out of Setenv",
+      "repair": "move the go build into TestMain or a shared sync.Once helper"
     }
   ]
 }

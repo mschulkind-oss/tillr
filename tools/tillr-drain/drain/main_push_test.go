@@ -32,7 +32,8 @@ type pushFixture struct{ repo, remote, path, base, first, tip string }
 
 func newPushFixture(t *testing.T, mode string) pushFixture {
 	t.Helper()
-	t.Setenv("TILLR_SQLITE_TRACE", "") // CombinedOutput must contain only the face's report.
+	// CombinedOutput must contain only the face's report: TestMain drops the ambient
+	// TILLR_SQLITE_TRACE once for the whole suite.
 	dir := scratch(t, "push-face")
 	f := pushFixture{repo: filepath.Join(dir, "repo"), remote: filepath.Join(dir, "remote.git")}
 	pushGit(t, dir, "init", "--bare", "-q", f.remote)
@@ -119,6 +120,7 @@ func (f pushFixture) checkJSON(t *testing.T, wantKind, wantWhat, wantTip, wantMo
 }
 
 func TestPushFaceJSONAndRecordsEvent(t *testing.T) {
+	t.Parallel()
 	f := newPushFixture(t, "tip")
 	f.checkJSON(t, "push-ok", "tip", f.tip, "", 1)
 	if got := pushGit(t, f.remote, "rev-parse", "refs/heads/"+drain.TrunkRef); got != f.tip {
@@ -127,6 +129,7 @@ func TestPushFaceJSONAndRecordsEvent(t *testing.T) {
 }
 
 func TestPushFaceNoPublicationStillRecordsOutcome(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"none", "after-post-gate"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newPushFixture(t, mode)
@@ -139,6 +142,7 @@ func TestPushFaceNoPublicationStillRecordsOutcome(t *testing.T) {
 }
 
 func TestPushFaceGreenModePublishesParkedGreenAndAdvancesPublishedRef(t *testing.T) {
+	t.Parallel()
 	f := newPushFixture(t, "after-post-gate")
 	pushGit(t, f.repo, "update-ref", drain.GreenRef, f.first)
 	f.checkJSON(t, "push-ok", "after-post-gate", f.first, "", 1)
@@ -151,6 +155,7 @@ func TestPushFaceGreenModePublishesParkedGreenAndAdvancesPublishedRef(t *testing
 }
 
 func TestPushFaceProofHoldWithOldGreenAlreadyPublished(t *testing.T) {
+	t.Parallel()
 	f := newPushFixture(t, "after-post-gate")
 	pushGit(t, f.repo, "update-ref", drain.GreenRef, f.base)
 	f.append(t, "drain.post-landing-action", "landing", f.base, fmt.Sprintf(`{"action":"push","kind":"remote-sync-proving","what":"after-post-gate","remote":"origin","ref":"refs/heads/%s","rebased_tip":%q}`, drain.TrunkRef, f.tip))
@@ -173,6 +178,7 @@ func TestPushFaceProofHoldWithOldGreenAlreadyPublished(t *testing.T) {
 }
 
 func TestPushFaceRecordsSuccessfulRetryAfterRefusedTip(t *testing.T) {
+	t.Parallel()
 	f := newPushFixture(t, "tip")
 	if err := os.WriteFile(filepath.Join(f.repo, "local"), []byte("local\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -201,6 +207,7 @@ func TestPushFaceRecordsSuccessfulRetryAfterRefusedTip(t *testing.T) {
 }
 
 func TestPushFaceReportsStoredOperatorOnRemoteRewrite(t *testing.T) {
+	t.Parallel()
 	f := newPushFixture(t, "tip")
 	pushGit(t, f.repo, "push", "origin", f.first+":refs/heads/"+drain.TrunkRef)
 	pushGit(t, f.remote, "update-ref", "refs/heads/"+drain.TrunkRef, f.base)
@@ -208,6 +215,7 @@ func TestPushFaceReportsStoredOperatorOnRemoteRewrite(t *testing.T) {
 }
 
 func TestPushFaceRetriesAfterAcknowledgingPatchMove(t *testing.T) {
+	t.Parallel()
 	f := newPushFixture(t, "tip")
 	seq := f.append(t, drain.BoundaryCheckKind, "run", "observing-run", `{"clean":true,"runs":[{"run_id":"observing-run"}],"patch_moves":[{"ref":"refs/heads/patch/pi","old":"old","new":"new"}]}`)
 	code, out := invoke(t, "acknowledge-patch-move", "--store", f.path, "--observation", fmt.Sprint(seq), "--fork", "pi", "--by", "owner")

@@ -416,16 +416,16 @@ func JudgeHeavyGo(ctx context.Context, cfg HeavyJudgeConfig, dir, id string) ([]
 	}
 	defer os.RemoveAll(scratch)
 	config := filepath.Join(scratch, "gitconfig")
-	if err := PrivateGoReplayGitConfig(ctx, root, config); err != nil {
+	if err := privateGoReplayGitConfig(ctx, cfg.BaseEnv, root, config); err != nil {
 		return nil, err
 	}
 	cmd := exec.CommandContext(ctx, "go", "test", "-json", "-count=1", "-run", strings.Join(patterns, "/"), rel)
 	cmd.Dir = root
 	if stepTmp := makeHeavyStepTmp(); stepTmp != "" {
 		defer os.RemoveAll(stepTmp)
-		cmd.Env = withHeavyStepTmp(cfg.env(os.Environ(), "CGO_ENABLED=0", "YOLO_DURABLE_DIR="+scratch, "GIT_CONFIG_GLOBAL="+config), stepTmp)
+		cmd.Env = withHeavyStepTmp(cfg.env(cfg.baseEnv(), "CGO_ENABLED=0", "YOLO_DURABLE_DIR="+scratch, "GIT_CONFIG_GLOBAL="+config), stepTmp)
 	} else {
-		cmd.Env = cfg.env(os.Environ(), "CGO_ENABLED=0", "TMPDIR="+scratch, "YOLO_DURABLE_DIR="+scratch, "GIT_CONFIG_GLOBAL="+config)
+		cmd.Env = cfg.env(cfg.baseEnv(), "CGO_ENABLED=0", "TMPDIR="+scratch, "YOLO_DURABLE_DIR="+scratch, "GIT_CONFIG_GLOBAL="+config)
 	}
 	if err := cfg.applyPriority(ctx, cmd); err != nil {
 		return nil, err
@@ -493,11 +493,18 @@ func JudgeHeavyGo(ctx context.Context, cfg HeavyJudgeConfig, dir, id string) ([]
 // PrivateGoReplayGitConfig flattens global includes so their values are visible
 // but their files stay untouched.
 func PrivateGoReplayGitConfig(ctx context.Context, dir, dest string) error {
+	return privateGoReplayGitConfig(ctx, nil, dir, dest)
+}
+
+// privateGoReplayGitConfig reads the global Git config as env (nil is this process's own
+// environment) states it.
+func privateGoReplayGitConfig(ctx context.Context, env []string, dir, dest string) error {
 	if err := os.WriteFile(dest, nil, 0600); err != nil {
 		return err
 	}
 	cmd := exec.CommandContext(ctx, "git", "config", "--list", "--includes", "--show-scope", "--null")
 	cmd.Dir = dir
+	cmd.Env = env
 	raw, err := cmd.Output()
 	if err != nil {
 		return fmt.Errorf("read Git config for focused replay: %w", err)

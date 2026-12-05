@@ -94,7 +94,7 @@ func (s *ProcessSteps) RunCompleteItemHook(ctx context.Context, itemID, runID, a
 	argv := append(append([]string{}, d.Hooks.Argv...), "complete-item", "--item", itemID, "--run", runID, "--store", db, "--root", root, "--artifact-dir", absArtifactDir)
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = root
-	cmd.Env = withGitCeilingEnv(append(withoutProcessEnv(os.Environ(), "TILLR_NON_LANDING"), "TILLR_NON_LANDING=1"), s.LaneRoot)
+	cmd.Env = withGitCeilingEnv(append(withoutProcessEnv(s.baseEnv(), "TILLR_NON_LANDING"), "TILLR_NON_LANDING=1"), s.LaneRoot)
 	var stderr stderrTail
 	cmd.Stderr = &stderr
 	started := time.Now().UnixMilli()

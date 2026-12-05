@@ -117,7 +117,7 @@ func TestHeavyCancellationEndsDeclarationChildrenBeforeRemovingTree(t *testing.T
 // it runs. Both a lane's gate and the trunk proof (declaration and legacy) must hand the
 // same TILLR_SQLITE_TRACE value—unset—to the checks they execute.
 func TestGateAndHeavyProofStripSQLiteTraceFromCheckEnv(t *testing.T) {
-	t.Setenv("TILLR_SQLITE_TRACE", "1")
+	t.Parallel()
 	root, base := heavyRepo(t)
 	work := scratchUnderDurable(t)
 	bin := filepath.Join(work, "tillr-gate")
@@ -158,6 +158,8 @@ JSON`)
 		HeavyGateBin:   bin,
 		RollingProgram: legacyProg,
 		ReplayProgram:  replayProg,
+		// A loop started with TILLR_SQLITE_TRACE=1 traces its own writes; the base is that loop's.
+		BaseEnv: append(os.Environ(), "TILLR_SQLITE_TRACE=1"),
 	}
 	outcome, err := steps.Gate(context.Background(), Candidate{
 		ItemID: "item-a", LaneID: "lane-1", RunID: "run-1",

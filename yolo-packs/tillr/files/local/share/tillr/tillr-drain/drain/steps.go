@@ -106,6 +106,11 @@ type ProcessSteps struct {
 	// environment into every child this step set starts. A later entry wins. It is how a
 	// caller configures one ProcessSteps without mutating process-global state.
 	ChildEnv []string
+	// BaseEnv is the environment (NAME=value entries) every child this step set starts
+	// begins from, before ChildEnv and per-call entries are merged over it. Nil starts
+	// children from this process's own environment (os.Environ()). A test sets it to give one
+	// ProcessSteps its own ambient environment without mutating process-global state.
+	BaseEnv []string
 	// ClassifyCheck overrides the check-result classifier for this ProcessSteps.
 	ClassifyCheck func(checkresult.Observation) checkresult.Result
 	// GateProgram, LandProgram and VerdictProgram are the programs the loop runs, each in
@@ -139,8 +144,25 @@ func (s *ProcessSteps) childEnvValue(name string) string {
 				return v
 			}
 		}
+		if s.BaseEnv != nil {
+			for i := len(s.BaseEnv) - 1; i >= 0; i-- {
+				if v, ok := strings.CutPrefix(s.BaseEnv[i], name+"="); ok {
+					return v
+				}
+			}
+			return ""
+		}
 	}
 	return os.Getenv(name)
+}
+
+// baseEnv is a fresh copy of the environment children start from: BaseEnv when set, else
+// this process's own.
+func (s *ProcessSteps) baseEnv() []string {
+	if s != nil && s.BaseEnv != nil {
+		return append([]string(nil), s.BaseEnv...)
+	}
+	return os.Environ()
 }
 
 func (s *ProcessSteps) traceWriter() io.Writer {
@@ -279,7 +301,7 @@ func (s *ProcessSteps) Run(ctx context.Context, req run.Request) (run.Record, st
 	if err != nil {
 		return run.Record{}, "", err
 	}
-	runEnv := append(withoutProcessEnv(os.Environ(), "TILLR_RUN_ID", "TILLR_LOOP_STORE", "TILLR_RUN_RESUME", "TILLR_NON_LANDING", "TILLR_REPO_ROOT"), "TILLR_RUN_ID="+req.RunID, "TILLR_LOOP_STORE="+storeIdentity, fmt.Sprintf("TILLR_RUN_RESUME=%t", req.Resume))
+	runEnv := append(withoutProcessEnv(s.baseEnv(), "TILLR_RUN_ID", "TILLR_LOOP_STORE", "TILLR_RUN_RESUME", "TILLR_NON_LANDING", "TILLR_REPO_ROOT"), "TILLR_RUN_ID="+req.RunID, "TILLR_LOOP_STORE="+storeIdentity, fmt.Sprintf("TILLR_RUN_RESUME=%t", req.Resume))
 	if s.Root != "" {
 		if absRoot, err := filepath.Abs(s.Root); err == nil {
 			runEnv = append(runEnv, "TILLR_REPO_ROOT="+absRoot)
@@ -714,7 +736,7 @@ func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate 
 	dropEnv := []string{"TILLR_SQLITE_TRACE", "PYTHONDONTWRITEBYTECODE"}
 	if s.isHookCommand(program) {
 		childArgv = append([]string(nil), argv...)
-		baseEnv := withoutProcessEnv(os.Environ(), dropEnv...)
+		baseEnv := withoutProcessEnv(s.baseEnv(), dropEnv...)
 		childEnv = withGitCeilingEnv(append(baseEnv, env...), s.LaneRoot)
 	} else {
 		probeCmd := s.stepCommand(ctx, argv, nil)
@@ -1573,7 +1595,7 @@ func (s *ProcessSteps) programWithEnv(ctx context.Context, step, dir, program st
 		// The definition selects this exact executable, even at the legacy
 		// adapter path. Only CLI programs opt into the embedded adapter.
 		cmd = exec.CommandContext(ctx, argv[0], argv[1:]...)
-		baseEnv := append(os.Environ(), s.ChildEnv...)
+		baseEnv := append(s.baseEnv(), s.ChildEnv...)
 		if gateCheck {
 			baseEnv = withoutProcessEnv(baseEnv, append([]string{"TILLR_SQLITE_TRACE", "PYTHONDONTWRITEBYTECODE"}, workerRunEnv...)...)
 		}
@@ -2411,7 +2433,7 @@ func (s *ProcessSteps) Rolling(ctx context.Context, baseSHA, tipSHA string) (Rol
 	}
 	cmd := s.stepCommand(ctx, argv, nil)
 	cmd.Dir = dir
-	env := s.checkProcessEnv(os.Environ(), "TILLR_GATE_SPANS_OUT="+spans)
+	env := s.checkProcessEnv(s.baseEnv(), "TILLR_GATE_SPANS_OUT="+spans)
 	env = append(withoutProcessEnv(env, "TILLR_LOOP_ADAPTER_BUILD", "TILLR_DRAIN_EXEC_LOOP_ADAPTER"), stepBuildEnv())
 	if s.standardAdapterArg(argv) >= 0 {
 		env = append(env, execLoopAdapterEnv)

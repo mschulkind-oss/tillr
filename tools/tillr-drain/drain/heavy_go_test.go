@@ -9,6 +9,7 @@ import (
 )
 
 func TestHeavyGoReplaySelectsOneTestAndRejectsOtherFailures(t *testing.T) {
+	t.Parallel()
 	root := scratchUnderDurable(t)
 	mod := filepath.Join(root, "tools/example")
 	if err := os.MkdirAll(mod, 0755); err != nil {
@@ -17,10 +18,10 @@ func TestHeavyGoReplaySelectsOneTestAndRejectsOtherFailures(t *testing.T) {
 	writeForkFile(t, filepath.Join(mod, "go.mod"), "module example.com/suite\ngo 1.22\n")
 	config := filepath.Join(root, "gitconfig")
 	writeForkFile(t, config, "[test]\n value = original\n")
-	t.Setenv("GIT_CONFIG_GLOBAL", config)
 	writeForkFile(t, filepath.Join(mod, "suite_test.go"), `package suite
 import ("os/exec"; "testing")
 func TestPrivateGit(t *testing.T) {
+	t.Parallel()
     if out, err := exec.Command("git", "config", "--global", "test.value").Output(); err != nil || string(out) != "original\n" {
         t.Fatalf("missing inherited config: %q, %v", out, err)
     }
@@ -28,11 +29,12 @@ func TestPrivateGit(t *testing.T) {
 }
 func TestSibling(t *testing.T) { t.Fatal("not the selected test") }
 func TestSelected(t *testing.T) {
+	t.Parallel()
     t.Run("passes", func(t *testing.T) {})
     t.Run("fails", func(t *testing.T) { t.Fatal("selected failure") })
 }
 `)
-	s := &ProcessSteps{}
+	s := &ProcessSteps{BaseEnv: append(os.Environ(), "GIT_CONFIG_GLOBAL="+config)}
 	for name, want := range map[string]string{"TestSelected/passes": "pass", "TestSelected/fails": "fail", "TestNotAddedYet": "pass", "TestPrivateGit": "pass"} {
 		t.Run(name, func(t *testing.T) {
 			id := "go-test:tools/example:example.com/suite:" + name

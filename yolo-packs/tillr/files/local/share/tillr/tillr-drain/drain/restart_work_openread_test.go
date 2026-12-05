@@ -15,7 +15,7 @@ import (
 )
 
 func TestRestartWorkDoesNotOpenReadPerTickOrDuplicateStopCheck(t *testing.T) {
-	t.Setenv("TILLR_SQLITE_TRACE", "")
+	t.Parallel()
 	t.Run("no_duplicate_stop_check_in_settle", func(t *testing.T) {
 		h := newRestartHarness(t, nil, func(context.Context, string) error { return nil }, "")
 		ctx := context.Background()
@@ -122,7 +122,7 @@ func TestRestartWorkDoesNotOpenReadPerTickOrDuplicateStopCheck(t *testing.T) {
 }
 
 func TestRestartWorkConcurrentGoroutinesCoalesceTicks(t *testing.T) {
-	t.Setenv("TILLR_SQLITE_TRACE", "")
+	t.Parallel()
 	h := newRestartHarness(t, nil, func(context.Context, string) error { return nil }, "")
 	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
@@ -263,8 +263,7 @@ func (s *blockingMultiWorkerSteps) Run(ctx context.Context, req run.Request) (ru
 }
 
 func TestRestartWorkConcurrentGoroutinesShareLoopPollReader(t *testing.T) {
-	t.Setenv("TILLR_LOOP_STORE", "")
-	t.Setenv("TILLR_SQLITE_TRACE", "")
+	t.Parallel()
 	f := newRefusalLoopFixtureWithLanes(t, 4)
 	{
 		s, err := store.Open(context.Background(), f.storePath, true)

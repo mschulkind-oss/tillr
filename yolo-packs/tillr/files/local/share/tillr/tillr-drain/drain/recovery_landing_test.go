@@ -48,9 +48,6 @@ func (s *recoveryLandingSteps) Gate(ctx context.Context, c Candidate) (GateOutco
 
 func TestExamineLandsRealFixtureWithTheLoopsRecords(t *testing.T) {
 	root := scratchUnderDurable(t)
-	config := filepath.Join(root, "gitconfig")
-	writeForkFile(t, config, "[user]\n name = tillr\n email = tillr@example.invalid\n")
-	t.Setenv("GIT_CONFIG_GLOBAL", config)
 	for _, module := range []string{"tillr-land", "tillr-item"} {
 		declareSiblingInputs(t)
 		cmd := exec.Command("go", "build", "-o", filepath.Join(root, module), ".")

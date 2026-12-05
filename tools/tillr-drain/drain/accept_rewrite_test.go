@@ -55,7 +55,7 @@ func TestAcceptRewriteFace(t *testing.T) {
 	tree := acceptGit(t, repo, nil, "rev-parse", current+"^{tree}")
 	args := []string{"accept-rewrite", "--root", repo, "--store", path, "--lost", lost, "--current", current, "--by", "owner", "--why", "re-authored", "--now", "2026-11-17T20:00:00Z"}
 	want := "accepted the rewrite " + lost + " -> " + current + ": same tree " + tree + ", 1 commits replaced one for one; lost tip pinned at refs/tillr/trunk-history/accepted/" + lost + "\n"
-	if code, out := driveRecord(t, drainBin(t), args...); code != 0 || string(out) != want {
+	if code, out := driveRecord(t, false, drainBin(t), args...); code != 0 || string(out) != want {
 		t.Fatalf("accept: %d %q, want %q", code, out, want)
 	}
 	if code, out := invoke(t, args...); code == 0 || !strings.Contains(string(out), "no rewrite is recorded") {
@@ -113,7 +113,7 @@ func TestAcceptRewriteFaceRebase(t *testing.T) {
 	}
 
 	args := []string{"accept-rewrite", "--root", repo, "--store", path, "--lost", lost, "--current", current, "--by", "owner", "--why", "rebased onto origin/main", "--now", "2026-11-20T01:36:20Z"}
-	code, out := driveRecord(t, drainBin(t), args...)
+	code, out := driveRecord(t, false, drainBin(t), args...)
 	got := string(out)
 	want := "accepted the rewrite " + lost + " -> " + current + ": rebase onto a moved base, 2 lost commits matched by patch, current tree " + currentTree + "; lost tip pinned at refs/tillr/trunk-history/accepted/" + lost + "\n"
 	if code != 0 || got != want {
@@ -196,7 +196,7 @@ func TestAcceptRewriteFaceInteriorLanding(t *testing.T) {
 	tree := acceptGit(t, repo, nil, "rev-parse", replacement+"^{tree}")
 	args := []string{"accept-rewrite", "--root", repo, "--store", path, "--lost", lost, "--current", replacement, "--by", "owner", "--why", "re-authored landing", "--now", "2026-11-22T00:00:00Z"}
 	want := "accepted the landing rewrite " + lost + " -> " + replacement + ": same stable patch id, current tree " + tree + "; lost landing pinned at refs/tillr/trunk-history/accepted/" + lost + "\n"
-	if code, out := driveRecord(t, drainBin(t), args...); code != 0 || string(out) != want {
+	if code, out := driveRecord(t, false, drainBin(t), args...); code != 0 || string(out) != want {
 		t.Fatalf("accept interior landing: %d %q, want %q", code, out, want)
 	}
 	if code, out := invoke(t, args...); code == 0 || !strings.Contains(string(out), "no rewrite is recorded") {

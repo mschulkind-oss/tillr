@@ -122,9 +122,6 @@ func fileRed(names ...string) func(context.Context, string, string) ([]HeavyChec
 
 func newRevertHarness(t *testing.T, judge func(context.Context, string, string) ([]HeavyCheck, error)) *revertHarness {
 	t.Helper()
-	config := filepath.Join(scratchUnderDurable(t), "gitconfig")
-	writeForkFile(t, config, "[user]\n\tname = Fixture\n\temail = fixture@example.invalid\n")
-	t.Setenv("GIT_CONFIG_GLOBAL", config)
 	root, base := heavyRepo(t)
 	heavyGit(t, root, "update-ref", GreenRef, base)
 	s, err := store.InitFixture(context.Background(), filepath.Join(scratchUnderDurable(t), "store.db"))
@@ -237,6 +234,7 @@ func (h *revertHarness) replay() HeavyReplay {
 // the check as a required one, and the next proof is green past the revert, which
 // releases every hold.
 func TestHeavyRedRevertsTheLandingAndTheTrunkIsGreenAgain(t *testing.T) {
+	t.Parallel()
 	h := newRevertHarness(t, fileRed("a"))
 	culprit := h.land("item-broke", "a", "broken\n")
 	tip := h.land("item-later", "c", "unrelated\n")
@@ -340,6 +338,7 @@ func (h *revertHarness) fixerText(id string) string {
 // Each way the revert path ends "not possible" files the fixer, with the reason in its
 // brief, and leaves the trunk where it was.
 func TestHeavyRevertNotPossibleFilesTheFixer(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		setup  func(h *revertHarness) (culprit, against string)
@@ -436,6 +435,7 @@ func TestHeavyRevertNotPossibleFilesTheFixer(t *testing.T) {
 // A red with no landing named (red at the pointer too) is never reverted: the fixer is
 // filed against the tip, as with automatic revert off.
 func TestHeavyUnattributedRedIsNotReverted(t *testing.T) {
+	t.Parallel()
 	h := newRevertHarness(t, fileRed("value"))
 	tip := h.land("item-innocent", "c", "unrelated\n")
 	h.proof()
@@ -453,6 +453,7 @@ func TestHeavyUnattributedRedIsNotReverted(t *testing.T) {
 // The returned item's next gate includes the check its revert named, until it lands
 // again: a candidate that still fails it is refused back to its worker with the output.
 func TestRevertedItemsGateRunsTheFailingCheck(t *testing.T) {
+	t.Parallel()
 	h := newRevertHarness(t, fileRed("a"))
 	culprit := h.land("item-broke", "a", "broken\n")
 	tip := h.land("item-later", "c", "unrelated\n")
@@ -608,6 +609,7 @@ func (h *revertHarness) judgedLanded() {
 // amends the block (its first criterion, here) syncs instead of being refused definition-frozen,
 // the hold item-gate-stall-watch-without-perf-counter met on 2026-11-18.
 func TestARevertWithdrawsItsLandingsVerdictsAndADesignAnswerAfterItSyncs(t *testing.T) {
+	t.Parallel()
 	h := newRevertHarness(t, fileRed("a"))
 	h.judgedLanded()
 	culprit := h.land("item-broke", "a", "broken\n")
@@ -647,6 +649,7 @@ func TestARevertWithdrawsItsLandingsVerdictsAndADesignAnswerAfterItSyncs(t *test
 // verdicts are withdrawn and its amended block applies. A verdict recorded after the
 // revert (the item was judged again) is left alone.
 func TestTheNextSyncWithdrawsVerdictsAnEarlierRevertLeftStanding(t *testing.T) {
+	t.Parallel()
 	h := newRevertHarness(t, fileRed("a"))
 	h.judgedLanded()
 	// The build of 2026-11-18 recorded the revert, returned the item and withdrew nothing.
@@ -706,6 +709,7 @@ type syncedRevertSteps struct{ *revertSteps }
 func (syncedRevertSteps) Sync(context.Context) (SyncOutcome, error) { return SyncOutcome{}, nil }
 
 func TestRevertLandingConflictEmitsDiagnosticLine(t *testing.T) {
+	t.Parallel()
 	h := newRevertHarness(t, fileRed("a"))
 	culprit := h.land("item-broke", "a", "broken\n")
 	tip := h.land("item-later", "a", "later conflicting change\n")

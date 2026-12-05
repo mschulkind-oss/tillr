@@ -216,8 +216,9 @@ func copyDirTree(src, dst string) error {
 // bracket at all (run writes it).
 func newLoopFixture(t *testing.T, adapter string) loopFixture {
 	t.Helper()
-	tplRepo, tplGitCfg := getLoopRepoTemplate(t)
-	t.Setenv("GIT_CONFIG_GLOBAL", tplGitCfg)
+	// Git reads the suite's shared global config (TestMain), which carries the same
+	// maintenance and gc settings the template repository was built under.
+	tplRepo, _ := getLoopRepoTemplate(t)
 	root := filepath.Join(scratch(t, "loop-repo"), "repo")
 	if err := copyDirTree(tplRepo, root); err != nil {
 		t.Fatalf("copying the fixture repository failed: %v", err)

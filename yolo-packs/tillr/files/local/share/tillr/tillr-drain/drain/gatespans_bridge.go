@@ -201,7 +201,7 @@ func (s *ProcessSteps) heavyJudgeConfig() gatespans.HeavyJudgeConfig {
 		CheckProcessEnv: s.checkProcessEnv, CommandArgv: s.commandArgv,
 		GateProgram: s.HeavyGateBin, HeavyLegacyProgram: s.RollingProgram,
 		ReplayProgram: s.ReplayProgram, HeavyReplaySelectors: &s.heavyReplaySelectors,
-		LogSampleInterval: s.heavyLogSampleInterval,
+		LogSampleInterval: s.heavyLogSampleInterval, BaseEnv: s.BaseEnv,
 	}
 }
 func heavyCheckDeclarations(dir string) (map[string]heavyDeclaration, error) {

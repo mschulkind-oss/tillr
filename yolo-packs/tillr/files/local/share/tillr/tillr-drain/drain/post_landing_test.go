@@ -102,6 +102,7 @@ func waitActionCondition(t testing.TB, action *landingAction, condition func() b
 }
 
 func TestPostLandingRoll(t *testing.T) {
+	t.Parallel()
 	l, _, commit := actionFixture(t)
 	ctx := context.Background()
 	l.cfg.PostLanding.Roll = settings.Roll{Paths: []string{"tools/tillr*/"}, Command: `echo run >> runs; while [ ! -f release ]; do sleep .01; done`}
@@ -148,6 +149,7 @@ func TestPostLandingRoll(t *testing.T) {
 }
 
 func TestPostLandingFailureAndDisabledDefaults(t *testing.T) {
+	t.Parallel()
 	l, _, commit := actionFixture(t)
 	ctx := context.Background()
 	cfg, err := settings.Read(l.cfg.Root)
@@ -180,6 +182,7 @@ func TestPostLandingFailureAndDisabledDefaults(t *testing.T) {
 }
 
 func TestPostLandingPushDoesNotBlockRestartAdmission(t *testing.T) {
+	t.Parallel()
 	l, _, _ := actionFixture(t)
 	l.cfg.Restart = &RestartConfig{}
 	ctx := context.Background()
@@ -197,6 +200,7 @@ func TestPostLandingPushDoesNotBlockRestartAdmission(t *testing.T) {
 }
 
 func TestPostLandingPush(t *testing.T) {
+	t.Parallel()
 	l, git, commit := actionFixture(t)
 	remote := filepath.Join(t.TempDir(), "upstream.git")
 	git("init", "--bare", remote)
@@ -295,6 +299,7 @@ func lastPushDetail(t *testing.T, l *Loop, object string) (string, bool) {
 // In green mode a landing pushes nothing; the green pointer's advance pushes the
 // proven commit, never the newer tip, and a refused push is retried at the next advance.
 func TestPostLandingPushGreen(t *testing.T) {
+	t.Parallel()
 	l, git, commit := actionFixture(t)
 	remote := filepath.Join(t.TempDir(), "upstream.git")
 	git("init", "--bare", remote)
@@ -373,6 +378,7 @@ func TestPostLandingPushGreen(t *testing.T) {
 // A green commit that would not fast-forward the remote is refused by git and is
 // never forced.
 func TestPostLandingPushGreenNeverForces(t *testing.T) {
+	t.Parallel()
 	l, git, commit := actionFixture(t)
 	remote := filepath.Join(t.TempDir(), "upstream.git")
 	git("init", "--bare", remote)
@@ -402,6 +408,7 @@ func TestPostLandingPushGreenNeverForces(t *testing.T) {
 
 // Without a green pointer there is nothing proven to push; the other modes ignore the advance.
 func TestAfterGreenNeedsGreenMode(t *testing.T) {
+	t.Parallel()
 	l, git, commit := actionFixture(t)
 	git("remote", "add", "origin", t.TempDir())
 	for _, what := range []string{settings.PushNone, settings.PushTip, settings.PushAfterLand} {
@@ -420,6 +427,7 @@ func TestAfterGreenNeedsGreenMode(t *testing.T) {
 }
 
 func TestPostLandingPushAfterLand(t *testing.T) {
+	t.Parallel()
 	l, git, commit := actionFixture(t)
 	remote := filepath.Join(t.TempDir(), "upstream.git")
 	git("init", "--bare", remote)
@@ -448,6 +456,7 @@ func (s landStepsStub) Land(ctx context.Context, c Candidate) (LandOutcome, erro
 }
 
 func TestPostLandingPiSeriesRoll(t *testing.T) {
+	t.Parallel()
 	l, git, commit := actionFixture(t)
 	ctx := context.Background()
 	script := filepath.Join(l.cfg.Root, "roll.sh")
@@ -542,6 +551,7 @@ func TestPostLandingPiSeriesRoll(t *testing.T) {
 }
 
 func TestPostLandingPiRollFailurePreservesWorkingPiAndRecordsAction(t *testing.T) {
+	t.Parallel()
 	l, _, _ := actionFixture(t)
 	ctx := context.Background()
 	workingPi := filepath.Join(l.cfg.Root, "working-pi")
@@ -613,6 +623,7 @@ func TestPostLandingPiRollFailurePreservesWorkingPiAndRecordsAction(t *testing.T
 }
 
 func TestPostLandingPiRollCoalesces(t *testing.T) {
+	t.Parallel()
 	l, _, _ := actionFixture(t)
 	ctx := context.Background()
 	script := filepath.Join(l.cfg.Root, "roll.sh")
@@ -648,6 +659,7 @@ func TestPostLandingPiRollCoalesces(t *testing.T) {
 }
 
 func TestPostLandingRollFailureRecordsFailingTestsAndShardLineWithoutTrace(t *testing.T) {
+	t.Parallel()
 	l, _, commit := actionFixture(t)
 	ctx := context.Background()
 
@@ -681,10 +693,9 @@ exit 1
 		Command: "./roll-fail.sh --no-request",
 	}
 	tip := commit("tools/tillr-drain/change.go")
-	t.Setenv("TILLR_SQLITE_TRACE", "1")
+	l.cfg.ActionBaseEnv = append(os.Environ(), "TILLR_SQLITE_TRACE=1")
 	l.afterLanding(ctx, tip)
 	waitAction(t, &l.rollAction)
-	t.Setenv("TILLR_SQLITE_TRACE", "")
 
 	s, err := store.OpenRead(ctx, l.cfg.Store)
 	if err != nil {
@@ -724,6 +735,7 @@ type ctxRecordingTB struct {
 func (c *ctxRecordingTB) Context() context.Context { return c.ctx }
 
 func TestWaitActionEndsOnCompletionOrContext(t *testing.T) {
+	t.Parallel()
 	t.Run("completion and cascading action", func(t *testing.T) {
 		var first, second landingAction
 		releaseFirst := make(chan struct{})
@@ -786,6 +798,7 @@ func TestWaitActionEndsOnCompletionOrContext(t *testing.T) {
 }
 
 func TestRollCommandWithNoPathsRunsOnlyForkRoll(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		toml string
@@ -863,6 +876,7 @@ func TestRollCommandWithNoPathsRunsOnlyForkRoll(t *testing.T) {
 }
 
 func TestPostLandingRollWaitsForBusyStoreOnViewRestartRequest(t *testing.T) {
+	t.Parallel()
 	l, _, commit := actionFixture(t)
 	ctx := context.Background()
 	report := &lockedBuffer{}
