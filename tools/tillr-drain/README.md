@@ -63,7 +63,10 @@ The faces, each of which prints its own flags with `--help`:
   backend.
 - `why` also prints one `hosted ci <target>:` line per target when a `[[ci.target]]` is configured or a CI event exists: the latest
   completed run's conclusion, commit, workflow, URL and failure signature, the commits published since that run, and an active probe
-  error. The Observatory shows the same in its snapshot's `hosted_ci`. Both read through `hostedci` and write nothing.
+  error. The Observatory shows the same in its snapshot's `hosted_ci`. Both read through `hostedci` and write nothing. When a worker is
+  staged for an item linked to a failed `drain.ci-run` (an `alert_item_links` row to a `ci-run-failed` episode, or a `ci:<target>:<workflow>:<signature>`
+  dedup key), the scrubbed log is copied to `ci.logs/<commit>-<run>.log` in the run's durable directory and the brief names that copy, so
+  the worker never reads `.tillr/`.
 - `boundary snapshot` and `boundary check` record the write boundary before and after a run
   and compare the pair.
 

@@ -715,6 +715,17 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 			earlier = fixerFacts
 		}
 	}
+	ciLogsDir := filepath.Join(durableDir, "ci.logs")
+	ciFacts, ciCopies, err := HostedCIBriefFacts(ctx, s.Store, spec.ItemID, ciLogsDir)
+	if err != nil {
+		return Externalf("reading the hosted CI failure linked to %s: %v", spec.ItemID, err)
+	}
+	if ciFacts != "" {
+		if earlier != "" {
+			earlier += "\n\n"
+		}
+		earlier += ciFacts
+	}
 	if slowFacts, slowErr := gatespans.StageSlowProfile(s.Root, spec.ItemID, durableDir); slowErr != nil {
 		return Externalf("staging the slowness profile under %s: %v", durableDir, slowErr)
 	} else if slowFacts != "" {
@@ -1140,6 +1151,14 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 		}
 		if err := os.WriteFile(copyFile.Path, copyFile.Body, 0o644); err != nil {
 			return Externalf("writing fixer log %s: %v", copyFile.Path, err)
+		}
+	}
+	for _, copyFile := range ciCopies {
+		if err := os.MkdirAll(filepath.Dir(copyFile.Path), 0o755); err != nil {
+			return Externalf("creating hosted CI log directory %s: %v", filepath.Dir(copyFile.Path), err)
+		}
+		if err := os.WriteFile(copyFile.Path, copyFile.Body, 0o644); err != nil {
+			return Externalf("writing hosted CI log %s: %v", copyFile.Path, err)
 		}
 	}
 	runDir := RunDir(s.Root, spec.RunID)
