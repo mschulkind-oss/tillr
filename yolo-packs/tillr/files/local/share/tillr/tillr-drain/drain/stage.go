@@ -821,7 +821,24 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 	}
 	var brief, ending string
 	classifyOnly := isClassifyNode(spec)
+	var methodSel workingMethodsSelectResult
 	if !classifyOnly {
+		if s.Store != "" {
+			fence := predictedAllowed
+			if len(recorded.AllowedPaths) > 0 {
+				fence = recorded.AllowedPaths
+			}
+			taskPaths := extractTaskPathsForMethod(recorded.Title, recorded.BodyRef)
+			var methodText string
+			methodText, methodSel = selectStageWorkingMethods(ctx, s.Root, s.Store, spec.ItemID, spec.RunID, fence, taskPaths)
+			if methodText != "" {
+				for i := range values {
+					if values[i].Placeholder == "METHOD" {
+						values[i].Text += methodText
+					}
+				}
+			}
+		}
 		brief, err = renderBriefWithEnding(s.Template, recorded.ItemID, values, capability)
 		if err != nil {
 			return err
@@ -1140,6 +1157,13 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 		if err := depnotice.MarkDelivered(ctx, s.Store, depNoticeIDs, spec.RunID); err != nil {
 			return err
 		}
+	}
+	if s.Store != "" {
+		nowFn := s.Now
+		if nowFn == nil {
+			nowFn = time.Now
+		}
+		recordStageWorkingMethodDeliveries(ctx, s.Store, spec.RunID, spec.ItemID, methodSel, nowFn())
 	}
 	return nil
 }

@@ -151,6 +151,19 @@ func (s *LaneStager) stagePlain(ctx context.Context, spec StageSpec, def definit
 		{Placeholder: "METHOD", Text: "The item states no method; the order of work is yours."},
 		{Placeholder: "VERIFICATION", Text: "None recorded: run targeted checks for the change."},
 	}
+	var methodSel workingMethodsSelectResult
+	if s.Store != "" {
+		taskPaths := extractTaskPathsForMethod(recorded.Title, recorded.BodyRef)
+		var methodText string
+		methodText, methodSel = selectStageWorkingMethods(ctx, s.Root, s.Store, spec.ItemID, spec.RunID, recorded.AllowedPaths, taskPaths)
+		if methodText != "" {
+			for i := range values {
+				if values[i].Placeholder == "METHOD" {
+					values[i].Text += methodText
+				}
+			}
+		}
+	}
 	brief, err := renderBrief(template, recorded.ItemID, values)
 	if err != nil {
 		return err
@@ -223,6 +236,9 @@ func (s *LaneStager) stagePlain(ctx context.Context, spec StageSpec, def definit
 				return Externalf("writing %s: %v", name, err)
 			}
 		}
+	}
+	if s.Store != "" {
+		recordStageWorkingMethodDeliveries(ctx, s.Store, spec.RunID, spec.ItemID, methodSel, now())
 	}
 	return nil
 }
