@@ -141,12 +141,13 @@ func RecordHold(tx *store.Tx, h HoldRecord, at time.Time) (string, error) {
 }
 
 // ClearHold transitions an active hold to cleared if mover matches authorized_mover
-// and (when input_digest is set) newInputDigest differs from the recorded input_digest.
+// and (when input_digest is set, except for a conflict-owner hold) newInputDigest differs
+// from the recorded input_digest.
 func ClearHold(tx *store.Tx, holdID, mover, newInputDigest string, at time.Time) error {
-	var state, authMover, inputDigest string
+	var state, authMover, inputDigest, cause string
 	var gen int64
-	err := tx.QueryRow(`SELECT state, generation, authorized_mover, input_digest FROM holds WHERE hold_id = ?`, holdID).
-		Scan(&state, &gen, &authMover, &inputDigest)
+	err := tx.QueryRow(`SELECT state, generation, authorized_mover, input_digest, cause FROM holds WHERE hold_id = ?`, holdID).
+		Scan(&state, &gen, &authMover, &inputDigest, &cause)
 	if errors.Is(err, sql.ErrNoRows) {
 		return &statemachine.RefusalError{
 			Table:  "holds",
@@ -171,7 +172,9 @@ func ClearHold(tx *store.Tx, holdID, mover, newInputDigest string, at time.Time)
 			Reason: fmt.Sprintf("mover %q is not authorized (expected %q)", mover, authMover),
 		}
 	}
-	if inputDigest != "" && newInputDigest == inputDigest {
+	// A conflict-owner hold clears on settlement even when its input is unchanged: the
+	// unchanged-digest rule only prevents re-raising a duplicate (CheckRepeatInputDigest).
+	if cause != HoldCauseConflictOwner && inputDigest != "" && newInputDigest == inputDigest {
 		return &statemachine.RefusalError{
 			Table:  "holds",
 			Req:    statemachine.Request{ID: holdID, From: HoldStateActive, To: HoldStateCleared, ExpectedGen: gen, At: at},
@@ -205,7 +208,7 @@ func CheckRepeatInputDigest(r *store.Reader, itemID, cause, newInputDigest strin
 	if digest != "" && digest == newInputDigest {
 		return &statemachine.RefusalError{
 			Table:  "holds",
-			Req:    statemachine.Request{ID: holdID, From: HoldStateActive, To: HoldStateCleared},
+			Req:    statemachine.Request{ID: holdID, From: HoldStateActive, To: HoldStateActive},
 			Reason: fmt.Sprintf("item %s already has active %s hold %s with unchanged input digest %s", itemID, cause, holdID, digest),
 		}
 	}

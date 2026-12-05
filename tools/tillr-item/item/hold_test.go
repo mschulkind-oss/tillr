@@ -151,3 +151,38 @@ func TestHoldMachineTypedCausesMoversAndInputDigestGuard(t *testing.T) {
 		t.Fatalf("ClearTrunkRedHolds cleared = %d, want 1", cleared)
 	}
 }
+
+// An active conflict-owner hold clears with an unchanged input digest: only re-raising
+// a duplicate checks the digest.
+func TestClearHoldConflictOwnerUnchangedDigest(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "store.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Unix(1700000000, 0)
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := RecordHold(tx, HoldRecord{
+			HoldID: "hold-co", ItemID: "item-a", Cause: HoldCauseConflictOwner,
+			AuthorizedMover: "operator", InputDigest: "digest-v1",
+		}, now)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		return ClearHold(tx, "hold-co", "operator", "digest-v1", now.Add(time.Second))
+	}); err != nil {
+		t.Fatalf("ClearHold(conflict-owner, unchanged digest) = %v, want nil", err)
+	}
+	var state string
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT state FROM holds WHERE hold_id='hold-co'`).Scan(&state)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if state != HoldStateCleared {
+		t.Fatalf("state = %q, want cleared", state)
+	}
+}
