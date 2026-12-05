@@ -12,6 +12,7 @@
   "reads": [
     "tools/statemap/",
     "tools/tillr/",
+    "tools/gate/disabled-tests.json",
     "tools/go-test-durations.json",
     "tools/tillr-gate/",
     ".tillr.toml"
