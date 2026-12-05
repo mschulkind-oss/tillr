@@ -277,6 +277,17 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 	if isFork {
 		recorded.AllowedPaths = []string{fork.Path + "/"}
 	}
+	if !isFork && spec.KeptHeadSHA != "" && spec.KeptItemBaseSHA == spec.KeptHeadSHA {
+		// A kept candidate offered against its own head offers an empty range, and the
+		// work already committed then falls outside every later base..head. Recover the
+		// boundary the candidate diverged from the trunk at; leave the value alone when
+		// the head is already on the trunk, since no earlier boundary exists.
+		if mb, mbErr := s.git(ctx, s.Root, "merge-base", s.trunkRef(), spec.KeptHeadSHA); mbErr == nil {
+			if mb = strings.TrimSpace(mb); mb != "" && mb != spec.KeptHeadSHA {
+				spec.KeptItemBaseSHA = mb
+			}
+		}
+	}
 	target, targetKind := primaryWorktree, "lane worktree"
 	baseSHA := spec.BaseSHA
 	if isFork {
