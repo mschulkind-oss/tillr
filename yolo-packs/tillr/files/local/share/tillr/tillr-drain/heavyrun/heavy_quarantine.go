@@ -141,7 +141,7 @@ func (r HeavyRunner) settleHeavyRedChecks(ctx context.Context, run *HeavyRun) er
 			continue
 		}
 		culprit := ""
-		if run.BaseSHA != "" && run.BaseSHA != run.TipSHA && c.CheckID != "" {
+		if run.BaseSHA != "" && run.BaseSHA != run.TipSHA && c.CheckID != "" && !c.GoTimedOut && c.Stalls < 2 {
 			red, fault, reason, err := r.FindFirstRed(ctx, *run, *c)
 			if err != nil {
 				return err

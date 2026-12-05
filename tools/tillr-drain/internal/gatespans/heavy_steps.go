@@ -246,13 +246,20 @@ func JudgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]
 			if len(checks) != 1 || checks[0].CheckID != id {
 				return nil, drainmodel.Externalf("heavy check %s gave no verdict", id)
 			}
-			if err := SaveHeavyCheck(ctx, checks[0]); err != nil {
-				return nil, err
-			}
 			HeavyProgressReport(ctx, "loop: heavy %s %s in %s\n", id, checks[0].Result, (time.Duration(checks[0].DurationMS) * time.Millisecond).Round(time.Second))
-			HeavyStoreWholeStepCheck(ctx, checks[0])
-			HeavyCheckEnded(ctx, checks[0])
-			result = append(result, checks...)
+			emitted := checks
+			if !HeavyDisabling(ctx) && strings.HasPrefix(id, "go-test") && checks[0].Stalls < 2 &&
+				drainmodel.ClassifyCheckFromContext(ctx, checkresult.Observation{Check: checks[0].CheckID, Source: checkresult.HeavyCheckWord, Word: checks[0].Result}).Outcome == checkresult.Fail {
+				emitted = DeclarationGoSuiteFailures(ctx, cfg.LaneRoot, dir, id, declared[id], checks[0])
+			}
+			for _, check := range emitted {
+				if err := SaveHeavyCheck(ctx, check); err != nil {
+					return nil, err
+				}
+				HeavyStoreWholeStepCheck(ctx, check)
+				HeavyCheckEnded(ctx, check)
+				result = append(result, check)
+			}
 		}
 		if !legacyFirst {
 			err = runLegacy()

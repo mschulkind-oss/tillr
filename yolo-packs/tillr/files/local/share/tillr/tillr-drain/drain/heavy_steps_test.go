@@ -281,3 +281,87 @@ JSON`)
 		}
 	}
 }
+
+func TestNonDisablingJudgeHeavySplitsGoSuiteAndSkipsTimeoutSoloReplay(t *testing.T) {
+	root, base := heavyRepo(t)
+	heavyGit(t, root, "update-ref", GreenRef, base)
+	work := scratchUnderDurable(t)
+	if err := os.MkdirAll(filepath.Join(root, "tools", "tillr-drain", "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(root, "tools", "tillr-drain", "go.mod"), "module github.com/mschulkind-oss/tillr-drain\n\ngo 1.22\n")
+	writeForkFile(t, filepath.Join(root, "tools", "tillr-drain", "sub", "sub_test.go"), "package sub\n")
+	if err := os.MkdirAll(filepath.Join(root, "tools", "gate", "checks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(root, "tools", "gate", "checks", "go-test-tillr-drain.json"),
+		`{"id":"go-test-tillr-drain","label":"tools/tillr-drain's whole Go suite passes","scope":"tree","tier":"heavy","reads":["tools/tillr-drain/"],"command":["true"]}`)
+	heavyCommit(t, root, "go suite decl")
+
+	fakeGate := executable(t, `
+only=""
+logs=""
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+		--only) only="$2"; shift 2 ;;
+		--logs) logs="$2"; shift 2 ;;
+		*) shift ;;
+	esac
+done
+mkdir -p "$logs"
+cat > "$logs/00-go-test-tillr-drain.log" <<'EOF'
+=== RUN   TestHung
+panic: test timed out after 10m0s
+--- FAIL: TestHung (600.00s)
+FAIL
+FAIL	github.com/mschulkind-oss/tillr-drain/sub	600.00s
+EOF
+printf '{"kind":"gate.verdict","payload":{"checks":[{"check_id":"%s","result":"fail","duration_ms":10,"log_ref":"%s/00-go-test-tillr-drain.log"}]}}\n' "$only" "$logs"
+`)
+	steps := &ProcessSteps{Root: root, LaneRoot: work, HeavyGateBin: fakeGate, heavyLogSampleInterval: 20 * time.Millisecond}
+
+	advanced := false
+	runner := heavyFixture(t, root, func(ctx context.Context, dir, only string) ([]HeavyCheck, error) {
+		if strings.HasPrefix(only, "go-test:") {
+			t.Fatalf("unexpected solo replay for timed-out test %s", only)
+		}
+		checks, err := steps.JudgeHeavy(ctx, dir, only)
+		if err != nil {
+			return nil, err
+		}
+		if only == "" && !advanced {
+			advanced = true
+			writeForkFile(t, filepath.Join(root, "tools", "tillr-drain", "sub", "other.go"), "package sub\n")
+			heavyCommit(t, root, "advance trunk")
+		}
+		return checks, nil
+	})
+	var filed [][]string
+	runner.Fix = func(_ context.Context, _ string, checks []HeavyCheck) error {
+		var ids []string
+		for _, c := range checks {
+			ids = append(ids, c.CheckID)
+		}
+		filed = append(filed, ids)
+		return nil
+	}
+
+	out, err := runner.Run(context.Background())
+	if err != nil {
+		t.Fatalf("runner.Run: %v", err)
+	}
+	if len(out.Runs) == 0 || len(out.Runs[0].Checks) != 1 {
+		t.Fatalf("out.Runs = %+v", out.Runs)
+	}
+	got := out.Runs[0].Checks[0]
+	wantID := "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/sub:TestHung"
+	if got.CheckID != wantID || !got.GoTimedOut || got.Reads != nil {
+		t.Fatalf("got check = %+v, want %s with GoTimedOut=true and Reads=nil", got, wantID)
+	}
+	if got.LogPath == "" || got.LogPath != got.LogRef {
+		t.Fatalf("expected LogPath == LogRef, got (%q, %q)", got.LogPath, got.LogRef)
+	}
+	if len(filed) == 0 || len(filed[0]) != 1 || filed[0][0] != wantID {
+		t.Fatalf("filed fixers = %v, want [[%s] ...]", filed, wantID)
+	}
+}

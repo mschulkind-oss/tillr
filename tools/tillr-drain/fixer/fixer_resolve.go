@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/checkresult"
+	"github.com/mschulkind-oss/tillr/disabledtests"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -55,6 +57,20 @@ func GoSuiteProofID(id string) string {
 	}
 	slug := strings.Join(strings.FieldsFunc(module, func(r rune) bool { return r == '/' || r == '-' }), "-")
 	return "go-tool/" + slug + "-s-whole-suite-passes"
+}
+
+// GoSuiteProofIDs returns both the declaration suite id ("go-test-<slug>") and the
+// legacy GoSuiteProofID ("go-tool/tools-<slug>-s-whole-suite-passes") for a named
+// go-test:<module>:<pkg>:<TestName> selector.
+func GoSuiteProofIDs(id string) []string {
+	legacy := GoSuiteProofID(id)
+	if legacy == "" {
+		return nil
+	}
+	test, _ := strings.CutPrefix(id, goTestPrefix)
+	module, _, _ := strings.Cut(test, ":")
+	decl := "go-test-" + strings.TrimPrefix(module, "tools/")
+	return []string{decl, legacy}
 }
 
 // ProvableChecks is the checks a proof must have passed to cover a fixer.
@@ -114,6 +130,30 @@ type CheckProof struct {
 	At       map[string]time.Time
 	Whole    bool
 	ProvedAt time.Time
+	Disabled map[string]bool
+}
+
+func (p CheckProof) isDisabled(check string) bool {
+	if len(p.Disabled) == 0 {
+		return false
+	}
+	if p.Disabled[check] {
+		return true
+	}
+	if sel, ok := disabledtests.ParseGoSelector(check); ok {
+		if sel.IsSubtest() && p.Disabled[goTestPrefix+sel.Module+":"+sel.Package+":"+sel.Top()] {
+			return true
+		}
+		if !sel.IsSubtest() {
+			prefix := check + "/"
+			for k := range p.Disabled {
+				if strings.HasPrefix(k, prefix) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // Passed answers whether every named check passed in this proof after seen (unix ms).
@@ -129,7 +169,16 @@ func (p CheckProof) Passed(checks []string, seen int64) bool {
 		if at, ok := p.At[check]; ok && at.UnixMilli() > seen {
 			continue
 		}
-		if suite := GoSuiteProofID(check); suite != "" && p.At[suite].UnixMilli() > seen {
+		suiteMatched := false
+		if !p.isDisabled(check) {
+			for _, suite := range GoSuiteProofIDs(check) {
+				if at, ok := p.At[suite]; ok && at.UnixMilli() > seen {
+					suiteMatched = true
+					break
+				}
+			}
+		}
+		if suiteMatched {
 			continue
 		}
 		if p.Whole && !strings.Contains(check, "/") {
@@ -162,6 +211,28 @@ func (p CheckProof) Describe(checks []string) string {
 	return "the heavy run of " + p.Commit + ", which contains the red commit, passed " + named + " (" + p.ProvedAt.UTC().Format("2006-01-02T15:04:05Z") + "); the rest of that run is not needed to show this fixer's check repaired"
 }
 
+func readDisabledAtCommit(ctx context.Context, root, commit string) (map[string]bool, error) {
+	if root == "" || commit == "" {
+		return nil, nil
+	}
+	raw, err := exec.CommandContext(ctx, "git", "-C", root, "show", commit+":tools/gate/disabled-tests.json").Output()
+	if err != nil {
+		return nil, nil
+	}
+	list, err := disabledtests.Parse(raw)
+	if err != nil {
+		return nil, err
+	}
+	if len(list.Disabled) == 0 {
+		return nil, nil
+	}
+	disabled := make(map[string]bool, len(list.Disabled))
+	for _, e := range list.Disabled {
+		disabled[e.Selector] = true
+	}
+	return disabled, nil
+}
+
 // ReadCheckProofs answers the green proof and the current tip run's recorded passes.
 func ReadCheckProofs(ctx context.Context, root string) ([]CheckProof, error) {
 	proofs := []CheckProof{}
@@ -188,6 +259,22 @@ func ReadCheckProofs(ctx context.Context, root string) ([]CheckProof, error) {
 	}
 	if progress.Commit != "" {
 		proofs = append(proofs, progress)
+	}
+	disabledByCommit := map[string]map[string]bool{}
+	for i := range proofs {
+		commit := proofs[i].Commit
+		if commit == "" {
+			continue
+		}
+		disabled, ok := disabledByCommit[commit]
+		if !ok {
+			disabled, err = readDisabledAtCommit(ctx, root, commit)
+			if err != nil {
+				return nil, err
+			}
+			disabledByCommit[commit] = disabled
+		}
+		proofs[i].Disabled = disabled
 	}
 	return proofs, nil
 }

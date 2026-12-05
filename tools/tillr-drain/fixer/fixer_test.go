@@ -390,3 +390,60 @@ func TestSortFixerChecksSpecificityAndPriorFailure(t *testing.T) {
 		t.Fatalf("SortFixerChecks(nil) = %v, want empty", gotEmpty)
 	}
 }
+
+func TestCheckProofPassedDeclarationSuiteAndDisabledTests(t *testing.T) {
+	if got := GoSuiteProofIDs("go-test:tools/gate:github.com/mschulkind-oss/gate:TestGate"); !slices.Equal(got, []string{"go-test-gate", "go-tool/tools-gate-s-whole-suite-passes"}) {
+		t.Fatalf("GoSuiteProofIDs(gate) = %v", got)
+	}
+	if got := GoSuiteProofIDs("go-test:tools/tillr:github.com/mschulkind-oss/tillr:TestTillr"); !slices.Equal(got, []string{"go-test-tillr", "go-tool/tools-tillr-s-whole-suite-passes"}) {
+		t.Fatalf("GoSuiteProofIDs(tillr) = %v", got)
+	}
+
+	repo := initTestRepo(t)
+	if err := os.MkdirAll(filepath.Join(repo, "tools", "gate"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	disabledJSON := `{"version":1,"disabled":[{"selector":"go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestDisabled","source":"trunk-proof"}]}`
+	if err := os.WriteFile(filepath.Join(repo, "tools", "gate", "disabled-tests.json"), []byte(disabledJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, repo, "add", "tools/gate/disabled-tests.json")
+	runGitTest(t, repo, "commit", "-m", "add disabled tests")
+	tip := runGitTest(t, repo, "rev-parse", "HEAD")
+
+	dir, err := heavy.Directory(context.Background(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, repo, "update-ref", heavy.GreenRef, tip)
+
+	provedAt := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	green := heavy.GreenProof{
+		Commit:   tip,
+		ProvedAt: provedAt,
+		Passed:   []string{"go-test-tillr-drain"},
+	}
+	if err := PublishHeavyJSON(dir, "green-"+tip+".json", green); err != nil {
+		t.Fatal(err)
+	}
+
+	proofs, err := ReadCheckProofs(context.Background(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(proofs) != 1 {
+		t.Fatalf("ReadCheckProofs len = %d, want 1", len(proofs))
+	}
+	if !proofs[0].Disabled["go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestDisabled"] {
+		t.Fatalf("expected Disabled to contain TestDisabled: %+v", proofs[0].Disabled)
+	}
+	if !proofs[0].Passed([]string{"go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestEnabled"}, 0) {
+		t.Fatal("expected go-test-tillr-drain to resolve enabled go-test: selector")
+	}
+	if proofs[0].Passed([]string{"go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestDisabled"}, 0) {
+		t.Fatal("expected go-test-tillr-drain to refuse resolving disabled go-test: selector")
+	}
+}

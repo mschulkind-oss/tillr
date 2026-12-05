@@ -50,6 +50,276 @@ func GoSuiteProofID(id string) string {
 	return "go-tool/" + slug + "-s-whole-suite-passes"
 }
 
+// GoSuiteProofIDs returns both the declaration suite id ("go-test-<slug>") and the
+// legacy GoSuiteProofID ("go-tool/tools-<slug>-s-whole-suite-passes") for a named
+// go-test:<module>:<pkg>:<TestName> selector.
+func GoSuiteProofIDs(id string) []string {
+	legacy := GoSuiteProofID(id)
+	if legacy == "" {
+		return nil
+	}
+	test, _ := strings.CutPrefix(id, GoTestPrefix)
+	module, _, _ := strings.Cut(test, ":")
+	decl := "go-test-" + strings.TrimPrefix(module, "tools/")
+	return []string{decl, legacy}
+}
+
+func DeclarationGoSuiteFailures(ctx context.Context, laneRoot, dir, id string, decl HeavyDeclaration, suite HeavyCheck) []HeavyCheck {
+	if !strings.HasPrefix(id, "go-test") || suite.Stalls >= 2 {
+		return []HeavyCheck{suite}
+	}
+	f, err := openCheckLogFile(suite.LogRef)
+	if err != nil && suite.LogPath != "" && suite.LogPath != suite.LogRef {
+		f, err = openCheckLogFile(suite.LogPath)
+	}
+	if err != nil {
+		return []HeavyCheck{suite}
+	}
+	defer f.Close()
+
+	candidates := candidateGoModules(dir, decl)
+	if modDir, ok := strings.CutPrefix(id, "go-test-"); ok {
+		modRel := "tools/" + modDir
+		if validGoModuleDir(modRel) {
+			seen := false
+			for _, c := range candidates {
+				if c.dir == modRel {
+					seen = true
+					break
+				}
+			}
+			if !seen {
+				if modPath := readGoModPath(filepath.Join(dir, modRel, "go.mod")); modPath != "" {
+					candidates = append(candidates, goModuleCandidate{dir: modRel, modulePath: modPath})
+				}
+			}
+		}
+	}
+
+	type caseKey struct {
+		pkg  string
+		test string
+	}
+	var (
+		failingCases       []caseKey
+		seenCases          = map[caseKey]bool{}
+		pkgHasNamedFailure = map[string]bool{}
+		testHasPkg         = map[string]bool{}
+		pendingTests       []string
+		pendingSeen        = map[string]bool{}
+		pendingOutput      = map[string][]string{}
+		pendingTimedOut    = map[string]string{}
+		caseOutput         = map[caseKey][]string{}
+		caseTimedOut       = map[caseKey]string{}
+		activeTest         string
+		suiteTimeoutLine   string
+		unpinnable         bool
+	)
+	addPending := func(name string) {
+		if !pendingSeen[name] {
+			pendingSeen[name] = true
+			pendingTests = append(pendingTests, name)
+		}
+	}
+	recordCase := func(pkg, name string) {
+		key := caseKey{pkg: pkg, test: name}
+		if !seenCases[key] {
+			seenCases[key] = true
+			failingCases = append(failingCases, key)
+		}
+		pkgHasNamedFailure[pkg] = true
+		testHasPkg[name] = true
+	}
+
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 64<<10), runhistory.TriageScanMax)
+	for scanner.Scan() {
+		line := scanner.Text()
+		trimmed := strings.TrimSpace(line)
+
+		if goBuildFailLineRe.MatchString(trimmed) {
+			unpinnable = true
+			break
+		}
+		if strings.Contains(trimmed, "panic: test timed out after ") || strings.Contains(trimmed, "fatal error: all goroutines are asleep - deadlock!") {
+			if suiteTimeoutLine == "" {
+				suiteTimeoutLine = trimmed
+			}
+			if activeTest != "" && pendingTimedOut[activeTest] == "" {
+				pendingTimedOut[activeTest] = trimmed
+			}
+		}
+		if shardLine, shardNames := runhistory.ParseShardFailureLine(trimmed); shardLine != "" {
+			if len(shardNames) == 0 {
+				unpinnable = true
+				break
+			}
+			rest := strings.TrimPrefix(shardLine, "go-test-shards: ")
+			pkg := ""
+			if fields := strings.Fields(rest); len(fields) >= 3 && fields[1] == "shard" {
+				pkg = fields[0]
+			}
+			if pkg == "" {
+				unpinnable = true
+				break
+			}
+			for _, name := range shardNames {
+				top, _, _ := strings.Cut(name, "/")
+				if !goTestName.MatchString(top) {
+					unpinnable = true
+					break
+				}
+				recordCase(pkg, top)
+				key := caseKey{pkg: pkg, test: top}
+				if len(pendingOutput[top]) > 0 && len(caseOutput[key]) == 0 {
+					caseOutput[key] = append(caseOutput[key], pendingOutput[top]...)
+				}
+				if len(caseOutput[key]) == 0 {
+					caseOutput[key] = append(caseOutput[key], line)
+				}
+				if pendingTimedOut[top] != "" && caseTimedOut[key] == "" {
+					caseTimedOut[key] = pendingTimedOut[top]
+				}
+			}
+			if unpinnable {
+				break
+			}
+			continue
+		}
+		if strings.HasPrefix(trimmed, "=== RUN") {
+			fields := strings.Fields(strings.TrimPrefix(trimmed, "=== RUN"))
+			if len(fields) > 0 {
+				top, _, _ := strings.Cut(fields[0], "/")
+				activeTest = top
+				pendingOutput[activeTest] = append(pendingOutput[activeTest], line)
+			}
+			continue
+		}
+		if strings.HasPrefix(trimmed, "--- FAIL:") {
+			fields := strings.Fields(strings.TrimPrefix(trimmed, "--- FAIL:"))
+			if len(fields) == 0 {
+				unpinnable = true
+				break
+			}
+			top, _, _ := strings.Cut(fields[0], "/")
+			if !goTestName.MatchString(top) {
+				unpinnable = true
+				break
+			}
+			activeTest = top
+			pendingOutput[activeTest] = append(pendingOutput[activeTest], line)
+			addPending(top)
+			continue
+		}
+		if strings.HasPrefix(trimmed, "--- PASS:") || strings.HasPrefix(trimmed, "--- SKIP:") {
+			if activeTest != "" {
+				pendingOutput[activeTest] = append(pendingOutput[activeTest], line)
+			}
+			activeTest = ""
+			continue
+		}
+		if rest, ok := strings.CutPrefix(trimmed, "FAIL"); ok && (rest == "" || rest[0] == '\t' || rest[0] == ' ') {
+			if rest == "" {
+				activeTest = ""
+				continue
+			}
+			fields := strings.Fields(rest)
+			if len(fields) == 0 {
+				unpinnable = true
+				break
+			}
+			pkg := fields[0]
+			if len(pendingTests) > 0 {
+				for _, t := range pendingTests {
+					recordCase(pkg, t)
+					key := caseKey{pkg: pkg, test: t}
+					if len(pendingOutput[t]) > 0 {
+						caseOutput[key] = append(caseOutput[key], pendingOutput[t]...)
+					} else {
+						caseOutput[key] = append(caseOutput[key], line)
+					}
+					if pendingTimedOut[t] != "" {
+						caseTimedOut[key] = pendingTimedOut[t]
+					}
+				}
+				pendingTests = nil
+				pendingSeen = map[string]bool{}
+			} else if !pkgHasNamedFailure[pkg] {
+				unpinnable = true
+				break
+			}
+			pendingOutput = map[string][]string{}
+			pendingTimedOut = map[string]string{}
+			activeTest = ""
+			continue
+		}
+		if strings.HasPrefix(trimmed, "ok\t") || strings.HasPrefix(trimmed, "ok  \t") ||
+			strings.HasPrefix(trimmed, "?\t") || strings.HasPrefix(trimmed, "?   \t") {
+			pendingTests = nil
+			pendingSeen = map[string]bool{}
+			pendingOutput = map[string][]string{}
+			pendingTimedOut = map[string]string{}
+			activeTest = ""
+			continue
+		}
+		if activeTest != "" {
+			pendingOutput[activeTest] = append(pendingOutput[activeTest], line)
+		}
+	}
+	if scanner.Err() != nil {
+		unpinnable = true
+	}
+	for _, t := range pendingTests {
+		if !testHasPkg[t] {
+			unpinnable = true
+			break
+		}
+	}
+	if unpinnable || len(failingCases) == 0 {
+		return []HeavyCheck{suite}
+	}
+
+	checks := make([]HeavyCheck, 0, len(failingCases))
+	for _, fc := range failingCases {
+		if !goImport.MatchString(fc.pkg) || !goTestName.MatchString(fc.test) {
+			return []HeavyCheck{suite}
+		}
+		mod := resolveGoModuleForPackage(dir, candidates, fc.pkg)
+		if mod == "" {
+			return []HeavyCheck{suite}
+		}
+		checkID := GoTestPrefix + mod + ":" + fc.pkg + ":" + fc.test
+		check := suite
+		check.CheckID = checkID
+		check.Reads = nil
+		check.Needs = nil
+		check.Tools = nil
+		check.Disabled = nil
+		timeoutLine := caseTimedOut[fc]
+		if timeoutLine == "" && len(failingCases) == 1 {
+			timeoutLine = suiteTimeoutLine
+		}
+		if timeoutLine != "" {
+			check.GoTimedOut = true
+			check.Detail = timeoutLine + "; not replayed; fixer filed against the tip"
+		}
+		if laneRoot != "" {
+			if logPath := LegacyLogPath(ctx, laneRoot, dir, checkID); logPath != "" {
+				body := strings.Join(caseOutput[fc], "\n")
+				if body == "" {
+					body = fmt.Sprintf("FAIL\t%s (%s)", fc.pkg, fc.test)
+				}
+				if os.WriteFile(logPath, []byte(body+"\n"), 0o644) == nil {
+					check.LogPath = logPath
+					check.LogRef = logPath
+				}
+			}
+		}
+		checks = append(checks, check)
+	}
+	return checks
+}
+
 func GoSuiteFailures(label string, evidence LegacyFailure, suite HeavyCheck) []HeavyCheck {
 	module, ok := strings.CutSuffix(label, "'s whole suite passes")
 	if !ok || !goToolModule.MatchString(module) {
