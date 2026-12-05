@@ -1488,6 +1488,7 @@ func (l *Loop) reapDeadAndExpired(ctx context.Context, at time.Time, generation 
 	}
 	var reapedSingle []*pendingWork
 	var releaseFailed map[string]bool
+	var reapedOrphans []string
 	reapedAny := false
 	// The process-table evidence is gathered with no transaction open. The run-start
 	// lock spans it and the write, so no run face starts between the scan and the reap.
@@ -1536,12 +1537,25 @@ func (l *Loop) reapDeadAndExpired(ctx context.Context, at time.Time, generation 
 		if err == nil && ev.ReapedSingle != nil {
 			reapedSingle = *ev.ReapedSingle
 		}
+		if err == nil && ev.ReapedOrphans != nil {
+			reapedOrphans = *ev.ReapedOrphans
+		}
 		return err
 	}); err != nil {
 		return false, err
 	}
 	if generation != nil {
 		*generation = nextGeneration
+	}
+	for _, id := range reapedOrphans {
+		if releaseFailed[id] {
+			continue
+		}
+		// A reaped graph node has no settlement of its own: the restart that follows
+		// starts a fresh run, so the dead run's open graph observation is closed here.
+		if err := pipelineCloseGraph(l.cfg.Root, id); err != nil {
+			return reapedAny, err
+		}
 	}
 	for _, work := range reapedSingle {
 		d := work.Decision

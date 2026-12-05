@@ -52,12 +52,14 @@ func (s *zeroOQSteps) Run(ctx context.Context, req run.Request) (run.Record, str
 `, session, transcript)
 	writeForkFile(s.t, transcript, stream)
 	writeForkFile(s.t, log, stream)
+	report := filepath.Join(durable, "report.md")
+	writeForkFile(s.t, report, "Done.\nRESULT: done\n")
 	rec := run.Record{
 		RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID,
 		Backend: req.Backend, Route: "fixture-model",
 		State: run.StateExited, ExitCode: countPtr(0),
 		StartedAt: "2026-12-01T00:00:00Z", FinishedAt: "2026-12-01T00:00:00Z",
-		ArtifactRefs: []run.ArtifactRef{{Kind: "log", Ref: log}},
+		ArtifactRefs: []run.ArtifactRef{{Kind: "log", Ref: log}, {Kind: "report", Ref: report}},
 	}
 	fixtureWrite(s.t, s.f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
 	return rec, "Done.\nRESULT: done\n", nil

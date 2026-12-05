@@ -25,6 +25,7 @@ func hookFixture(t *testing.T, answer string, verdict bool) (loopFixture, *drain
 	f := loopFixture{root: root, store: db, laneRoot: filepath.Join(scratch(t, "hook-lanes"), "lanes"), count: filepath.Join(root, "calls"), policy: &drain.Policy{DefaultBackend: "fixture", Backends: map[string]drain.Backend{"fixture": {Adapter: stub(t, "adapter", "printf 'RESULT: done\\n'"), Model: "fixture", TimeoutSeconds: 0}}}}
 	itemBin := sibling(t, "item")
 	sibling(t, "view") // Build observers before installing the Git sentinel.
+	cliBin := sibling(t, "cli")
 	body := "set -e\necho called >> " + f.count + "\n"
 	if verdict {
 		// Read frozen criterion text and record through the real item utility.
@@ -53,6 +54,9 @@ PY
 	stager := &drain.LaneStager{Root: root, Store: db, LaneRoot: f.laneRoot, Now: steps.Now}
 	gitSentinel := filepath.Join(root, "git-called")
 	forbidden := stub(t, "git", "echo called \"$*\" >> "+gitSentinel+"\nexit 99")
+	if err := os.Symlink(cliBin, filepath.Join(filepath.Dir(forbidden), "tillr")); err != nil && !os.IsExist(err) {
+		t.Fatal(err)
+	}
 	t.Setenv("PATH", filepath.Dir(forbidden)+":"+os.Getenv("PATH"))
 	t.Cleanup(func() {
 		if b, err := os.ReadFile(gitSentinel); err == nil {
@@ -622,6 +626,7 @@ exec %q "$@"
 		Stage:           stager,
 		Now:             now,
 		Report:          os.Stderr,
+		NotifyBin:       "/bin/true",
 		ExitWhenDrained: true,
 		BackoffBase:     time.Millisecond,
 	})
@@ -652,8 +657,8 @@ exec %q "$@"
 	if _, err := os.Stat(hookWorkFile); err != nil {
 		t.Fatalf("expected hook working file %s: %v", hookWorkFile, err)
 	}
-	if _, err := os.Stat(filepath.Join(plainRoot, ".tillr", "loop", "run-finding-a1", "proc-exec.jsonl")); err != nil {
-		t.Fatalf("expected proc-exec.jsonl under %s/.tillr/loop/run-finding-a1: %v", plainRoot, err)
+	if _, err := os.Stat(filepath.Join(plainRoot, ".tillr", "loop", "run-finding-a1-n1", "proc-exec.jsonl")); err != nil {
+		t.Fatalf("expected proc-exec.jsonl under %s/.tillr/loop/run-finding-a1-n1: %v", plainRoot, err)
 	}
 	// Verify item reached finished state.
 	st, err := store.OpenRead(context.Background(), plainStore)
@@ -1181,7 +1186,7 @@ printf 'RESULT: done\n'
 		wantSt  string
 	}{
 		{name: "blocked", verdict: "blocked", extra: `,"waiting_on":{"waiter":"owner"}`, wantSt: "blocked"},
-		{name: "defective", verdict: "defective", extra: ``, wantSt: "closed"},
+		{name: "defective", verdict: "defective", extra: ``, wantSt: "blocked"},
 	} {
 		t.Run("short-circuit-"+tc.name, func(t *testing.T) {
 			f, steps, stager, hash := setupEvalFixture(t, `echo '{"state":"confirmed","reason":"should not run"}'`, "true")

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -185,6 +184,11 @@ func TestItemWorktreesHeldAndGateStalledCandidatesKeepDirectoryPinsAndFreeAgentL
 			if d.ItemID != "item-a" || d.LaneID != "item-a" {
 				t.Fatalf("initial plan = (%s on %s), want item-a on item-a", d.ItemID, d.LaneID)
 			}
+			// A workflow node is claimed before it is staged: staging records the claimed node.
+			ok, work, err := l.applyPlan(ctx, p, base, l.cfg.Now())
+			if err != nil || !ok {
+				t.Fatalf("applyPlan: %v %v", ok, err)
+			}
 			if _, err := l.stageDispatches(ctx, []Decision{d}, base, &LoopResult{}); err != nil {
 				t.Fatalf("stageDispatches: %v", err)
 			}
@@ -194,10 +198,6 @@ func TestItemWorktreesHeldAndGateStalledCandidatesKeepDirectoryPinsAndFreeAgentL
 			runGit(t, target, "commit", "-qm", "candidate "+mode)
 			head := runGit(t, target, "rev-parse", "HEAD")
 
-			ok, work, err := l.applyPlan(ctx, p, base, l.cfg.Now())
-			if err != nil || !ok {
-				t.Fatalf("applyPlan: %v %v", ok, err)
-			}
 			runID := d.RunRequest.RunID
 			stamp := l.cfg.Now().Format(time.RFC3339)
 			c := Candidate{
@@ -497,8 +497,9 @@ func stageRevertedItem(t *testing.T, evict, dropSession bool) (*Loop, Decision, 
 	}
 	d := next[0].decision
 	if dropSession {
-		if d.Action != ActionHold || d.WorkerSessionReason != ReasonSessionLost || !strings.HasPrefix(d.Reason, ReasonSessionLost) {
-			t.Fatalf("missing transcript should hold session-lost, got %+v", d)
+		// A lost session is recovered, not held: the returned brief starts a fresh session.
+		if d.Action != ActionDispatch || d.WorkerSessionReason != ReasonSessionLost || d.RunRequest == nil || d.RunRequest.SessionTurn {
+			t.Fatalf("missing transcript should start a fresh session after session-lost, got %+v", d)
 		}
 		return l, d, head, landing, tip, lane
 	}

@@ -99,11 +99,11 @@ func TestPlanTransitionIdentityDoesNotReadTheClock(t *testing.T) {
 			t.Errorf("item %s changed decision id %q -> %q", a.ItemID, a.DecisionID, b.DecisionID)
 		}
 		if a.RunRequest != nil {
-			want := fmt.Sprintf("run-%s-a%d", a.ItemID, a.Attempt)
+			want := fmt.Sprintf("run-%s-a%d-n1", a.ItemID, a.Attempt)
 			if a.RunRequest.RunID != want || b.RunRequest == nil || b.RunRequest.RunID != want {
 				t.Errorf("run requests = %+v / %+v, want %q", a.RunRequest, b.RunRequest, want)
 			}
-			wantDecision := fmt.Sprintf("decision-%s-a%d-queued-running", a.ItemID, a.Attempt)
+			wantDecision := fmt.Sprintf("decision-%s-a%d-n1-queued-running", a.ItemID, a.Attempt)
 			if a.DecisionID != wantDecision {
 				t.Errorf("decision id = %q, want %q", a.DecisionID, wantDecision)
 			}

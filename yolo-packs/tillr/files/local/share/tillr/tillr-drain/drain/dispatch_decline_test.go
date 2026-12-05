@@ -48,7 +48,9 @@ func TestDispatchApplicationErrorLogsAndRecordsADeclineAndReturnsTheError(t *tes
 		return err
 	})
 	before := eventCount(t, f.storePath)
-	ok, _, err := l.applyPlan(context.Background(), plan, runGit(t, f.root, "rev-parse", TrunkRef), l.cfg.Now())
+	tip := runGit(t, f.root, "rev-parse", TrunkRef)
+	gen := ""
+	ok, _, err := l.applyPlanRecorded(context.Background(), plan, &tip, l.cfg.Now(), &gen)
 	if err == nil || !strings.Contains(err.Error(), failure) {
 		t.Fatalf("application error = %v, want original failure %q", err, failure)
 	}

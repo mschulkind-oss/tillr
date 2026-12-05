@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -176,7 +177,7 @@ func commandNodeHold(r *store.Reader, id string) (string, error) {
 		if err != nil && err != sql.ErrNoRows {
 			return "", err
 		}
-		if step == RefusalPlanWrong {
+		if step == RefusalPlanWrong || step == RefusalNoOp {
 			return "", nil
 		}
 		if step == RefusalNodeOutput {
@@ -204,6 +205,12 @@ func commandNodeHold(r *store.Reader, id string) (string, error) {
 		}
 		if raised {
 			return "", nil
+		}
+		// An identical repeat of the refusal raised its conflict for this run (the design
+		// seat's, or the owner's when no design seat exists): that conflict is the hold,
+		// named as the conflict, not as the boundary report it repeats.
+		if repeat, err := repeatConflictOpen(r, id, runID); err != nil || repeat {
+			return "", err
 		}
 		return ReasonBoundaryScopeEscape, nil
 	}
@@ -302,4 +309,15 @@ func conflictRaisedForDesign(r *store.Reader, itemID string) (bool, error) {
 	}
 	c, ok := conflicts[itemID]
 	return ok && c.Status == "raised" && c.WaitingOn == "design" && c.TriageVersion == "", nil
+}
+
+// repeatConflictOpen answers whether the item has an open conflict that the identical-repeat
+// rule raised on runID.
+func repeatConflictOpen(r *store.Reader, itemID, runID string) (bool, error) {
+	conflicts, err := item.ReadConflictsForItems(r, []string{itemID})
+	if err != nil {
+		return false, err
+	}
+	c, ok := conflicts[itemID]
+	return ok && c.RunID == runID && c.Status != "closed" && c.Status != "answered" && strings.HasPrefix(c.Text, IdenticalRepeatPrefix), nil
 }

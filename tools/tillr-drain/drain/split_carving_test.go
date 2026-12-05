@@ -251,7 +251,7 @@ func (s *splitCarvingSteps) Run(ctx context.Context, req run.Request) (run.Recor
 		writeForkFile(s.t, reportPath, "RESULT: done\n")
 		rec := run.Record{
 			RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend,
-			State: run.StateExited, ExitCode: countPtr(0),
+			State: run.StateExited, ExitCode: countPtr(0), EndCause: run.EndNormalExit,
 			StartedAt: "2026-11-27T08:05:00Z", FinishedAt: "2026-11-27T08:05:01Z",
 			ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}},
 		}
@@ -276,7 +276,7 @@ func (s *splitCarvingSteps) Run(ctx context.Context, req run.Request) (run.Recor
 	writeForkFile(s.t, reportPath, "RESULT: done\n")
 	rec := run.Record{
 		RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend,
-		State: run.StateExited, ExitCode: countPtr(0),
+		State: run.StateExited, ExitCode: countPtr(0), EndCause: run.EndNormalExit,
 		StartedAt: "2026-11-27T08:05:00Z", FinishedAt: "2026-11-27T08:05:01Z",
 		ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}},
 	}
@@ -316,6 +316,13 @@ func TestSplitPartTakesWholePassesStraightToLand(t *testing.T) {
 			t.Fatal(err)
 		}
 		drainOwned(t, l, result)
+		var st string
+		fixtureRead(t, f, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT state FROM items WHERE item_id=?`, wholeID).Scan(&st)
+		})
+		if st == StateLanded {
+			break
+		}
 	}
 
 	if judgeCalls != 1 {

@@ -42,7 +42,14 @@ func TestMain(m *testing.M) {
 		// the surrounding session or proof runner, and must not read the host's
 		// installed tillr support-revision when running freshly built binaries.
 		_ = os.Unsetenv("TILLR_LAUNCHER")
-		_ = os.Setenv("TILLR_INSTALL_ROOT", "")
+		// Items run on the single-worker@v1 graph, so fixture repositories that carry no
+		// config/tillr/workflows resolve it from the source checkout's tools directory rather
+		// than from the host's install or the (changing) working directory.
+		installRoot := ""
+		if abs, err := filepath.Abs(filepath.Join("..", "..")); err == nil && filepath.Base(abs) == "tools" {
+			installRoot = abs
+		}
+		_ = os.Setenv("TILLR_INSTALL_ROOT", installRoot)
 		// The surrounding lane or proof run names its own store; cases build their stores and
 		// must not resolve the ambient one, so the suite drops it once for every case.
 		_ = os.Unsetenv("TILLR_LOOP_STORE")

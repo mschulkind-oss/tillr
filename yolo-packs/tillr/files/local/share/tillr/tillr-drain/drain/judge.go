@@ -509,11 +509,11 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 			if req == nil {
 				policy := l.currentPolicy()
 				if policy == nil {
-					return c, false, Usagef("agent judge requires the review seat")
+					return c, false, l.holdJudge(ctx, c, judgeRunID(c.RunID), ReasonJudgeUnreadable, "agent judge requires the review seat", result)
 				}
 				seat := policy.SeatList("review")
 				if len(seat) == 0 {
-					return c, false, Usagef("agent judge requires the review seat")
+					return c, false, l.holdJudge(ctx, c, judgeRunID(c.RunID), ReasonJudgeUnreadable, "agent judge requires the review seat", result)
 				}
 				req = policy.Request(c.ItemID, c.LaneID, judgeRunID(c.RunID), seat[0])
 				if req != nil {
@@ -905,7 +905,11 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 				return c, false, Internalf("checked judge outcome %q has no matching entry", checked.Outcome)
 			}
 			if !l.nonLanding && receipt.Request.RunID != "" && receipt.Options.Head != "" {
-				if err := writeRunPin(ctx, l.git, repo, receipt.Request.RunID, receipt.Options.Head, false); err != nil {
+				pinRepo := repo
+				if c.Worktree != "" && filepath.Clean(c.Worktree) != filepath.Clean(l.lanePath(c.LaneID)) {
+					pinRepo = c.Worktree
+				}
+				if err := writeRunPin(ctx, l.git, pinRepo, receipt.Request.RunID, receipt.Options.Head, false); err != nil {
 					return c, false, err
 				}
 			}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -135,7 +134,8 @@ func TestGateRefusalNonWorkflowSessionMissingStagesOnCandidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := mustPlan(t, l)[0]
-	if p.decision.Action != ActionHold || p.decision.WorkerSessionReason != ReasonSessionLost || !strings.HasPrefix(p.decision.Reason, ReasonSessionLost) {
-		t.Fatalf("expected session-lost hold, got %+v", p.decision)
+	// A lost session is recovered, not held: the returned brief starts a fresh session.
+	if p.decision.Action != ActionDispatch || p.decision.WorkerSessionReason != ReasonSessionLost || p.decision.RunRequest == nil || p.decision.RunRequest.SessionTurn {
+		t.Fatalf("expected a fresh-session dispatch after session-lost, got %+v", p.decision)
 	}
 }

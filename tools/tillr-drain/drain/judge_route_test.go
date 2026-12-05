@@ -396,7 +396,11 @@ func TestJudgeRouteBeforeGate(t *testing.T) {
 				t.Errorf("mechanical verdict ran %d times", s.mechanical)
 			}
 			if mode == "dirty" || mode == "commit" {
-				if head := runGit(t, f.root, "rev-parse", "refs/tillr/runs/run-item-a-a1"); head != s.workerHead {
+				ref := "refs/tillr/runs/run-item-a-a1-n1"
+				if _, err := l.git(context.Background(), f.root, "rev-parse", "--verify", ref); err != nil {
+					ref = "refs/tillr/runs/run-item-a-a1"
+				}
+				if head := runGit(t, f.root, "rev-parse", ref); head != s.workerHead {
 					t.Errorf("candidate changed %s != %s", head, s.workerHead)
 				}
 			}

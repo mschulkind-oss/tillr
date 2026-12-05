@@ -85,7 +85,7 @@ while [ ! -f "$LIVE_SCALE_TEST/$TILLR_RUN_ID.release" ] && [ ! -f "$LIVE_SCALE_T
 	runBin := stub(t, "record-run-pid", `if [ "$1" = exec ]; then echo "$$" > "$LIVE_SCALE_TEST/$TILLR_RUN_ID.pid"; fi
 exec "`+sibling(t, "run")+`" "$@"`)
 	cmd, out := startStopFixtureWithRun(t, f, 1, runBin)
-	const first, second = "run-item_a-a1", "run-item_b-a1"
+	const first, second = "run-item_a-a1-n1", "run-item_b-a1-n1"
 	waitForFileOrExit(t, filepath.Join(markers, first+".started"), hangGuard, cmd, out.String)
 	scale := func(count string) {
 		t.Helper()
@@ -222,7 +222,7 @@ while [ ! -f "$FRESH_LANES_TEST/$TILLR_RUN_ID.release" ] && [ ! -f "$FRESH_LANES
 	// Fresh start with --lanes 1 replaces saved target 6, runs 1 lane, and says so at start.
 	cmd, out := startStopFixture(t, f, 1)
 	t.Cleanup(func() { writeFile(t, filepath.Join(markers, "cleanup"), "finish") })
-	waitForFileOrExit(t, filepath.Join(markers, "run-item_a-a1.started"), hangGuard, cmd, out.String)
+	waitForFileOrExit(t, filepath.Join(markers, "run-item_a-a1-n1.started"), hangGuard, cmd, out.String)
 
 	// Wait until at least one pass has completed in drain_passes so pass-start
 	// refreshLaneCount and full ready-set planning have both executed.
@@ -250,7 +250,7 @@ while [ ! -f "$FRESH_LANES_TEST/$TILLR_RUN_ID.release" ] && [ ! -f "$FRESH_LANES
 		time.Sleep(20 * time.Millisecond)
 	}
 
-	if _, err := os.Stat(filepath.Join(markers, "run-item_b-a1.started")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(markers, "run-item_b-a1-n1.started")); !os.IsNotExist(err) {
 		t.Fatalf("second item started while first item held the single lane (err=%v)", err)
 	}
 	if _, err := os.Stat(filepath.Join(f.laneRoot, "lane-2")); !os.IsNotExist(err) {
@@ -279,9 +279,9 @@ while [ ! -f "$FRESH_LANES_TEST/$TILLR_RUN_ID.release" ] && [ ! -f "$FRESH_LANES
 		t.Fatalf("saved ordinary_lanes after fresh --lanes 1 = %d (ok=%v), want 1", saved, ok)
 	}
 
-	writeFile(t, filepath.Join(markers, "run-item_a-a1.release"), "finish")
-	writeFile(t, filepath.Join(markers, "run-item_b-a1.release"), "finish")
-	waitForFileOrExit(t, filepath.Join(markers, "run-item_b-a1.started"), hangGuard, cmd, out.String)
+	writeFile(t, filepath.Join(markers, "run-item_a-a1-n1.release"), "finish")
+	writeFile(t, filepath.Join(markers, "run-item_b-a1-n1.release"), "finish")
+	waitForFileOrExit(t, filepath.Join(markers, "run-item_b-a1-n1.started"), hangGuard, cmd, out.String)
 	stopFixture(t, f, cmd, out, false)
 
 	log := out.String()

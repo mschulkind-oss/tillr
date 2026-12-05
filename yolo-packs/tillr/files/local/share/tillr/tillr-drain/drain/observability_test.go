@@ -362,7 +362,7 @@ func TestTheLoopRecordsAStepSpanForEveryStepItRuns(t *testing.T) {
 
 	// The run id is the plan's: the same id the store records in `runs`, which is what makes
 	// the step file and the run row one run.
-	spans := stepSpans(t, f.root, "run-item_041-a1")
+	spans := stepSpans(t, f.root, "run-item_041-a1-n1")
 	want := []string{"run", "gate", "land", "verdict", "item-state"}
 	if len(spans) != len(want) {
 		t.Fatalf("the run recorded %d step span(s), want %d (%s): %+v", len(spans), len(want), strings.Join(want, ", "), spans)
@@ -439,7 +439,7 @@ func TestAStepThatNeverStartedRecordsNoExitCode(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	spans := stepSpans(t, f.root, "run-item_041-a1")
+	spans := stepSpans(t, f.root, "run-item_041-a1-n1")
 	var gate *stepSpan
 	for i := range spans {
 		if spans[i].Step == "gate" {

@@ -1000,6 +1000,9 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 	}
 	if stage.Kind == "agent" {
 		if ClassifyAttempt(rec, log) == AttemptUnjudged {
+			if offered {
+				return true, l.restartInterruptedNode(ctx, d, base, rec)
+			}
 			if exKind, exObs, ok := statedending.IsExceptionRun(rec); ok {
 				_ = l.recordNodeException(ctx, d, rec, exKind, exObs)
 			} else {
@@ -1010,7 +1013,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		if rec.EndCause == run.EndRepeatingCall && !offered {
 			return true, l.restartRepeatingNode(ctx, d, base, rec)
 		}
-		if ClassifyAttempt(rec, log) == AttemptInterrupted && !offered {
+		if ClassifyAttempt(rec, log) == AttemptInterrupted {
 			return true, l.restartInterruptedNode(ctx, d, base, rec)
 		}
 		if !offered {
@@ -1037,10 +1040,23 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 			}
 			return true, l.markExamined(ctx, d)
 		}
-		if classifyDecisionAttempt(d, rec, log) == AttemptInfrastructure {
+		class := classifyDecisionAttempt(d, rec, log)
+		if class == AttemptInfrastructure {
+			diagnostic, diagErr := runOutputTail(RunDir(l.cfg.Root, rec.RunID))
+			if diagErr != nil {
+				return true, diagErr
+			}
+			if fault := ReclassifyStoreFault(class, diagnostic); fault != class {
+				if err := l.saveInterruptedOutcome(ctx, rec); err != nil {
+					return true, err
+				}
+				class = fault
+			}
+		}
+		if class == AttemptInfrastructure {
 			return true, l.holdFailedWorkflowNode(ctx, d, base, rec, result)
 		}
-		if rec.State == run.StateExited && !readableFooter(footer) && !noChangeAllowed {
+		if rec.State == run.StateExited && !readableFooter(footer) && !noChangeAllowed && !(d.WorkflowSource == "implicit" && effectiveAccess == "write" && !l.nonLanding && strings.TrimSpace(dirty) != "") {
 			repeats, err := l.unreadReportRepeats(ctx, d, rec)
 			if err != nil {
 				return true, err
@@ -1064,6 +1080,21 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 			}
 			return true, l.restartUnreadWorkflowNode(ctx, d, base, rec, footer)
 		}
+	}
+	if rec.State == run.StateExited && rec.EndCause == run.EndNormalExit {
+		if raw, rErr := os.ReadFile(filepath.Join(run.DurableDir(l.laneDirPath(d.LaneID), rec.RunID), landingOfferFile)); rErr == nil {
+			var offer landingOffer
+			if json.Unmarshal(raw, &offer) == nil && offer.Tool == "surface_work" {
+				return false, nil
+			}
+		}
+	}
+	if d.WorkflowSource == "implicit" && !offered && footer != "blocked" && effectiveAccess == "write" && !l.nonLanding &&
+		!item.IsCommentItem(d.ItemID) && (stage.Seat == "" || stage.Seat == "build") &&
+		head == nodeBase && strings.TrimSpace(dirty) != "" &&
+		rec.State == run.StateExited && rec.EndCause == run.EndNormalExit &&
+		classifyDecisionAttempt(d, rec, log) == AttemptAnswered {
+		return false, nil
 	}
 	if !l.nonLanding && effectiveAccess == "write" {
 		seat := stage.Seat
@@ -1111,6 +1142,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 				if err := l.refuse(ctx, c, result, step); err != nil {
 					return true, err
 				}
+				l.reportf("loop: %s\n", c.RefusalDetail)
 				if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, c.RefusalDetail); stop != "" {
 					return true, retainedAfter(d.LaneID, stop)
 				}
@@ -1134,22 +1166,43 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 					return true, err
 				}
 				replan := pieceScopeReturnTo(d, stage) && planStepReachable(d)
-				if len(paths) > 0 && (replan || !pieceScopeReturnTo(d, stage)) {
+				if len(paths) > 0 {
+					// A repeat with no plan step to go back to keeps the first refusal's words,
+					// so both endings carry one evidence key and the identical-repeat rule
+					// routes it, instead of a hold on a key that differs only in its wording.
 					c.RefusalDetail = "node " + stage.ID + ": " + fenceReturnDetail(escape, replan)
 					if replan {
 						step = RefusalPlanWrong
-					} else {
-						c.PieceScope = &pieceScopeEscape{Paths: paths, Session: &WorkerSession{
+					} else if !pieceScopeReturnTo(d, stage) {
+						ws := &WorkerSession{
 							RunID: rec.RunID, LaneDir: l.laneDirPath(d.LaneID), LaneID: d.LaneID,
 							BaseSHA: base, HeadSHA: nodeBase, NodeBaseSHA: nodeBase,
 							Workflow: d.Workflow, NodeIndex: d.NodeIndex, Attempt: d.Attempt,
-						}}
+						}
+						if d.WorkflowSource == "implicit" {
+							if captured, capErr := l.captureWorkerSession(ctx, c); capErr == nil && captured != nil {
+								ws = captured
+								ws.HeadSHA = nodeBase
+								ws.NodeBaseSHA = nodeBase
+								ws.Workflow = d.Workflow
+								ws.NodeIndex = d.NodeIndex
+								ws.Attempt = d.Attempt
+							}
+						}
+						c.PieceScope = &pieceScopeEscape{Paths: paths, Session: ws}
 					}
 				}
+			}
+			if head != "" && head != nodeBase {
+				// A node that committed made a candidate, though the fence refused it before the judge counted it.
+				l.mu.Lock()
+				result.Candidates++
+				l.mu.Unlock()
 			}
 			if err := l.refuse(ctx, c, result, step); err != nil {
 				return true, err
 			}
+			l.reportf("loop: %s\n", c.RefusalDetail)
 			if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, c.RefusalDetail); stop != "" {
 				return true, retainedAfter(d.LaneID, stop)
 			}
@@ -1191,6 +1244,8 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 						return true, retainedAfter(d.LaneID, retained)
 					}
 					return true, err
+				} else if d.WorkflowSource == "implicit" || (d.Workflow != nil && d.Workflow.Name == "single-worker") {
+					return false, nil
 				}
 				if writer, finding := missingCandidateFinding(d, base, head, dirty, log); writer >= 0 {
 					ready, err := l.canReturnMissingCandidate(ctx, d, writer)
@@ -1218,6 +1273,9 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		}
 	}
 	failedCommand := (stage.Kind == "command" || preconditionRan) && rec.ExitCode != nil && *rec.ExitCode == 1
+	if (d.WorkflowSource == "implicit" || (d.Workflow != nil && d.Workflow.Name == "single-worker")) && stage.Kind == "agent" && footer == "failed" && !failedCommand {
+		return false, nil
+	}
 	if failedCommand || (stage.Kind == "agent" && footer == "failed") {
 		if err := l.nodeOutcome(ctx, d, "failed"); err != nil {
 			return true, err

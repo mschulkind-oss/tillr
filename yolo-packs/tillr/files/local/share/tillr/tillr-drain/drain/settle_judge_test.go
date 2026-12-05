@@ -94,6 +94,11 @@ func stageFinishedCandidateOnLane(t *testing.T, f refusalLoopFixture, l *Loop, i
 	writeForkFile(t, filepath.Join(lane, "candidate.txt"), "candidate "+itemID+"\n")
 	runGit(t, lane, "add", "candidate.txt")
 	runGit(t, lane, "commit", "-qm", "candidate "+itemID)
+	reportPath := filepath.Join(run.DurableDir(l.laneDirPath(laneID), target.decision.RunRequest.RunID), "report.md")
+	if err := os.MkdirAll(filepath.Dir(reportPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, reportPath, "Done.\nRESULT: done\n")
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		return applyTerminal(tx, run.Record{
 			RunID:        target.decision.RunRequest.RunID,
@@ -104,7 +109,7 @@ func stageFinishedCandidateOnLane(t *testing.T, f refusalLoopFixture, l *Loop, i
 			ExitCode:     countPtr(0),
 			StartedAt:    l.cfg.Now().Format(time.RFC3339),
 			FinishedAt:   l.cfg.Now().Format(time.RFC3339),
-			ArtifactRefs: []run.ArtifactRef{},
+			ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}},
 		})
 	})
 	return target.decision

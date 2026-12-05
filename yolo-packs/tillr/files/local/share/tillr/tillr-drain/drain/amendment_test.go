@@ -1403,6 +1403,7 @@ func TestCancelStaleEditedRunAndRedispatchCleanly(t *testing.T) {
 	}
 
 	l.cfg.Policy = splitTestDesignPolicy(t, "designer")
+	l.cfg.Policy.Seats["build"] = "designer"
 	l.cfg.Stage = &LaneStager{
 		Root:     f.root,
 		Store:    f.storePath,
@@ -1410,13 +1411,17 @@ func TestCancelStaleEditedRunAndRedispatchCleanly(t *testing.T) {
 		Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"),
 	}
 
-	d1 := planFor(t, l, reqID)
-	if d1.Action != ActionDispatch || d1.RunRequest == nil {
-		t.Fatalf("expected initial dispatch, got %+v", d1)
-	}
 	mainSHA, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
 	if err != nil {
 		t.Fatal(err)
+	}
+	p1 := decisionFor(t, l, reqID)
+	d1 := p1.decision
+	if d1.Action != ActionDispatch || d1.RunRequest == nil {
+		t.Fatalf("expected initial dispatch, got %+v", d1)
+	}
+	if ok, _, err := l.applyPlan(ctx, p1, mainSHA, l.cfg.Now()); err != nil || !ok {
+		t.Fatalf("applyPlan 1 failed: ok=%v err=%v", ok, err)
 	}
 	var res LoopResult
 	staged1, err := l.stageDispatches(ctx, []Decision{d1}, mainSHA, &res)
@@ -1492,9 +1497,13 @@ func TestCancelStaleEditedRunAndRedispatchCleanly(t *testing.T) {
 	})
 
 	// Re-dispatch cleanly with updated wording and criteria in the new brief.
-	d2 := planFor(t, l, reqID)
+	p2 := decisionFor(t, l, reqID)
+	d2 := p2.decision
 	if d2.Action != ActionDispatch || d2.RunRequest == nil {
 		t.Fatalf("expected re-dispatch after edit cancel, got %+v", d2)
+	}
+	if ok, _, err := l.applyPlan(ctx, p2, mainSHA, l.cfg.Now()); err != nil || !ok {
+		t.Fatalf("applyPlan 2 failed: ok=%v err=%v", ok, err)
 	}
 	staged2, err := l.stageDispatches(ctx, []Decision{d2}, mainSHA, &res)
 	if err != nil || len(staged2) != 1 {

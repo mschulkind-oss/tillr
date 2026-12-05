@@ -90,6 +90,7 @@ case "$(cat "$TILLR_RESUME_PROMPT_FILE")" in *"fixture refusal"*"current run ide
 printf 'second\n' > candidate.txt
 git add candidate.txt
 git commit -qm second
+printf 'RESULT: done\n'
 `
 			p.decision.RunRequest.Command = []string{continuationShell(t), "-c", script}
 			// The old session has no pin, and the adapter now supports calls. It
@@ -187,8 +188,9 @@ func TestReturnedWorkerFreshFallback(t *testing.T) {
 			t.Fatal(err)
 		}
 		p := mustPlan(t, l)[0]
-		if p.decision.Action != ActionHold || p.decision.WorkerSessionReason != ReasonSessionLost || !strings.HasPrefix(p.decision.Reason, ReasonSessionLost) {
-			t.Fatalf("expected session-lost hold, got %+v", p.decision)
+		// A lost session is recovered, not held: the returned brief starts a fresh session.
+		if p.decision.Action != ActionDispatch || p.decision.WorkerSessionReason != ReasonSessionLost || p.decision.RunRequest == nil || p.decision.RunRequest.SessionTurn {
+			t.Fatalf("expected a fresh-session dispatch after session-lost, got %+v", p.decision)
 		}
 	})
 }
@@ -204,7 +206,7 @@ func TestReturnedSessionIdenticalRepeat(t *testing.T) {
 	previous := ""
 	for i := 0; i < 2; i++ {
 		p := mustPlan(t, l)[0]
-		if !p.decision.RunRequest.SessionTurn {
+		if p.decision.RunRequest == nil || !p.decision.RunRequest.SessionTurn {
 			t.Fatal("session was not continued")
 		}
 		p.decision.RunRequest.Command = []string{continuationShell(t), "-c", `test "$TILLR_SESSION_MODE" = resume || exit 71
@@ -212,6 +214,7 @@ mkdir -p .forks
 printf '%s\n' "$TILLR_RUN_ID" > .forks/outside.txt
 git add -f .forks/outside.txt
 git commit -qm escaped
+printf 'RESULT: done\n'
 `}
 		d := applyReturnedTurn(t, l, p, base)
 		session, err := ReadSessionID(l.laneDirPath(d.LaneID))

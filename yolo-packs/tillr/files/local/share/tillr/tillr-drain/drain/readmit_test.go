@@ -98,10 +98,11 @@ func TestOrphanedNoCommitPassSpendsNoReadmission(t *testing.T) {
 	for _, cause := range []string{run.EndSignal, run.EndLeaseReclaimed, run.EndTimeLimit, run.EndNormalExit} {
 		t.Run(cause, func(t *testing.T) {
 			f, l := passFixture(t, "item-a")
-			finishHeldPass(t, f, l, mustPlan(t, l)[0], cause)
+			first := mustPlan(t, l)[0]
+			finishHeldPass(t, f, l, first, cause)
 			if cause == run.EndSignal || cause == run.EndLeaseReclaimed {
 				fixtureWrite(t, f, func(tx *store.Tx) error {
-					return appendEffect(tx, loopOrphanedKind, "run-item-a-a1", struct{}{}, l.cfg.Now())
+					return appendEffect(tx, loopOrphanedKind, first.decision.RunRequest.RunID, struct{}{}, l.cfg.Now())
 				})
 			}
 			d := mustPlan(t, l)[0].decision
@@ -178,6 +179,7 @@ func TestStoppedLoopSettlementExaminesTheTreeBeforeFailover(t *testing.T) {
 		t.Run(cause, func(t *testing.T) {
 			f, l := passFixture(t, "item-a")
 			p := mustPlan(t, l)[0]
+			p.decision.Workflow = nil
 			base := runGit(t, f.root, "rev-parse", TrunkRef)
 			ok, _, err := l.applyPlan(context.Background(), p, base, l.cfg.Now())
 			if err != nil || !ok {

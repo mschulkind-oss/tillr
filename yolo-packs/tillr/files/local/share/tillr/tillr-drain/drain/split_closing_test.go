@@ -713,7 +713,7 @@ func TestSplitClosingExtensionRefusalAndMissingOutput(t *testing.T) {
 		}
 
 		whyHeld := parentWhyRow(t, ctx, l, f.storePath, parent)
-		if whyHeld.State != StateBlocked || whyHeld.Class != "needs you" || !strings.HasPrefix(whyHeld.Mover, "operator;") {
+		if whyHeld.State != StateBlocked || whyHeld.Class != "needs you" || !strings.HasPrefix(whyHeld.Mover, "drain;") {
 			t.Fatalf("parent why after repeated refusal: %+v", whyHeld)
 		}
 
@@ -764,7 +764,7 @@ func TestSplitClosingExtensionRefusalAndMissingOutput(t *testing.T) {
 		}
 
 		whyHeld := parentWhyRow(t, ctx, l, f.storePath, parent)
-		if whyHeld.State != StateBlocked || whyHeld.Class != "needs you" || !strings.HasPrefix(whyHeld.Mover, "operator;") || !strings.Contains(whyHeld.Why, "missing split-extension.json") {
+		if whyHeld.State != StateBlocked || whyHeld.Class != "needs you" || !strings.HasPrefix(whyHeld.Mover, "drain;") || !strings.Contains(whyHeld.Why, "missing split-extension.json") {
 			t.Fatalf("parent why after missing design output: %+v", whyHeld)
 		}
 
@@ -1148,6 +1148,13 @@ func TestSplitClosingCheckNonBlockingLetsSecondItemLand(t *testing.T) {
 		runGit(t, wt, "commit", "-m", "second item commit")
 		now := l.cfg.Now().UTC().Format(time.RFC3339)
 		code := 0
+		reportPath := filepath.Join(l.laneDirPath(req.LaneID), req.RunID+".report")
+		if err := os.MkdirAll(filepath.Dir(reportPath), 0o755); err != nil {
+			return run.Record{}, "", err
+		}
+		if err := os.WriteFile(reportPath, []byte("RESULT: done\n"), 0o644); err != nil {
+			return run.Record{}, "", err
+		}
 		rec := run.Record{
 			RunID:        req.RunID,
 			ItemID:       req.ItemID,
@@ -1159,7 +1166,7 @@ func TestSplitClosingCheckNonBlockingLetsSecondItemLand(t *testing.T) {
 			ExitCode:     &code,
 			StartedAt:    now,
 			FinishedAt:   now,
-			ArtifactRefs: []run.ArtifactRef{},
+			ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}},
 		}
 		fixtureWrite(t, f, func(tx *store.Tx) error {
 			return applyTerminal(tx, rec)
@@ -1523,7 +1530,7 @@ func TestSplitClosingCheckSurvivesLoopRestart(t *testing.T) {
 			t.Fatalf("expected 1 closing check run (no retry), got %d", len(steps.runs))
 		}
 		why := parentWhyRow(t, ctx, l, f.storePath, parent)
-		if why.State != StateBlocked || why.Class != "needs you" || !strings.HasPrefix(why.Mover, "operator;") || !strings.Contains(why.Why, "exited with code 1") {
+		if why.State != StateBlocked || why.Class != "needs you" || !strings.HasPrefix(why.Mover, "drain;") || !strings.Contains(why.Why, "exited with code 1") {
 			t.Fatalf("unexpected parent why after failed closing check: %+v", why)
 		}
 	})

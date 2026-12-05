@@ -314,7 +314,7 @@ func fillPendingViewRequest(v procguard.PendingWorkView[*pendingWork], d Decisio
 
 func isSingleWorkerRecoverable(work *pendingWork) bool {
 	d := work.Decision
-	return d.Workflow == nil && !work.Done && work.Candidate == nil && work.DirtyHold == nil && work.RepairHold == nil && work.GateStall == nil && !work.BoundaryFailed
+	return (d.Workflow == nil || d.WorkflowSource == "implicit") && !work.Done && work.Candidate == nil && work.DirtyHold == nil && work.RepairHold == nil && work.GateStall == nil && !work.BoundaryFailed
 }
 
 func clonePendingWork(w *pendingWork) *pendingWork {

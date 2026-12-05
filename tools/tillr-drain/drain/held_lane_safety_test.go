@@ -132,7 +132,9 @@ func TestHeldCandidateUnreadablePinKeepsLane(t *testing.T) {
 	if err := os.MkdirAll(bin, 0755); err != nil {
 		t.Fatal(err)
 	}
-	script := fmt.Sprintf("#!/bin/sh\ncase \"$4\" in 'refs/tillr/runs/'*'^{commit}') exit 1;; esac\nexec %q \"$@\"\n", realGit)
+	// Make the pin write succeed without creating the ref so the subsequent commit
+	// readback fails — even through RevParseFast.
+	script := fmt.Sprintf("#!/bin/sh\nif [ \"$3\" = \"update-ref\" ]; then\n  for a in \"$@\"; do case \"$a\" in refs/tillr/runs/*) exit 0;; esac; done\nfi\nexec %q \"$@\"\n", realGit)
 	if err := writeForkSafe(filepath.Join(bin, "git"), []byte(script), 0755); err != nil {
 		t.Fatal(err)
 	}

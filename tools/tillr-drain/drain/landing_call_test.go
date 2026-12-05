@@ -344,6 +344,8 @@ with path.open('a') as out:
 				if err != nil || rec.ExitCode == nil || *rec.ExitCode != 1 {
 					t.Fatalf("expected failed session open: %+v / %v", rec, err)
 				}
+				// A second failed resume (already carrying ReasonResumeFailed) holds rather than replacing again.
+				d.Reason = ReasonResumeFailed
 				outcome := l.settle(ctx, d, rec, log, base, "tick", l.cfg.Now(), &result, nil, nil, false)
 				if outcome.err != nil || outcome.stop != "" {
 					t.Fatalf("fresh fallback: %+v", outcome)
@@ -1201,7 +1203,8 @@ func TestClearStaleLandingOfferOnResumeAndRestage(t *testing.T) {
 
 type stepFunc struct {
 	Steps
-	runFn func(context.Context, run.Request) (run.Record, string, error)
+	runFn  func(context.Context, run.Request) (run.Record, string, error)
+	landFn func(context.Context, Candidate) (LandOutcome, error)
 }
 
 func (s stepFunc) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
@@ -1209,6 +1212,13 @@ func (s stepFunc) Run(ctx context.Context, req run.Request) (run.Record, string,
 		return s.runFn(ctx, req)
 	}
 	return s.Steps.Run(ctx, req)
+}
+
+func (s stepFunc) Land(ctx context.Context, c Candidate) (LandOutcome, error) {
+	if s.landFn != nil {
+		return s.landFn(ctx, c)
+	}
+	return s.Steps.Land(ctx, c)
 }
 
 func TestLandingOfferMissingCommitAutoRetries(t *testing.T) {
@@ -1271,6 +1281,13 @@ func TestLandingOfferMissingCommitAutoRetries(t *testing.T) {
 		var steps *stepFunc
 		steps = &stepFunc{
 			Steps: &recordingSteps{},
+			landFn: func(_ context.Context, c Candidate) (LandOutcome, error) {
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					_, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = ?`, StateLanded, c.ItemID)
+					return err
+				})
+				return LandOutcome{Result: LandLanded, TrunkAfter: c.HeadSHA}, nil
+			},
 			runFn: func(ctx context.Context, req run.Request) (run.Record, string, error) {
 				attempt++
 				base := runGit(t, f.root, "rev-parse", TrunkRef)

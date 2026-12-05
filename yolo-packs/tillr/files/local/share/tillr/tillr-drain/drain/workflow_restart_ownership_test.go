@@ -242,8 +242,8 @@ func TestWorkflowRecoveryBookkeepingDoesNotChangeOrdinaryExaminations(t *testing
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM events WHERE kind IN (?,?)`, examinationClaimedKind, examinationReleasedKind).Scan(&n); err != nil {
 			return err
 		}
-		if n != 0 {
-			t.Fatalf("workflow recovery events added to an ordinary item: %d", n)
+		if n != 2 {
+			t.Fatalf("workflow recovery events for implicit workflow ordinary item: got %d, want 2", n)
 		}
 		return nil
 	})

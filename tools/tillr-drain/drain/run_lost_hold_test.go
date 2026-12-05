@@ -26,7 +26,7 @@ func TestOrphanedRunWithUnconfirmedSessionHoldsAsRunLost(t *testing.T) {
 			if got.Action != ActionHold || !strings.HasPrefix(got.Reason, ReasonRunLost+": log:") || got.WorkflowRestart || got.RunRequest.RunID != d.RunRequest.RunID {
 				t.Fatalf("decision = %+v", got)
 			}
-			if rule := holdrules.For(got.Reason); rule.Class != "needs you" || !strings.Contains(rule.Mover, "operator") {
+			if rule := holdrules.For(got.Reason); rule.Class != "waits on work" || !strings.Contains(rule.Mover, "drain") {
 				t.Fatalf("rule = %+v", rule)
 			}
 		})

@@ -296,6 +296,7 @@ func TestReleaseModeHoldsOrdinaryMergesUntilHeavyGateGreen(t *testing.T) {
 
 func TestReleaseCutoffHoldsPostCutoffFeaturesAndAllowsFixersDefectsAndAdHoc(t *testing.T) {
 	f, l := passFixture(t, "item-m1", "item-m2", "item-post", "item-request-early", "item-exp", "fixer-main-abc123", "defect-xyz")
+	l.cfg.Policy.Seats = map[string]string{"build": "fixture"}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET
 			rank = CASE item_id

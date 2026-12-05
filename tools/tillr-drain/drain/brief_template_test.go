@@ -119,6 +119,13 @@ func TestLoopUsesBriefTemplateFromSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, decoyTemplate, "DECOY_INSTALLED_TEMPLATE\n")
+	wfPath := filepath.Join(f.root, "config", "tillr", "workflows", "single-worker@v1.json")
+	if err := os.MkdirAll(filepath.Dir(wfPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, wfPath, `{"name":"single-worker","version":1,"stages":[{"id":"work","kind":"agent","seat":"build","access":"write"}],"edges":[]}`+"\n")
+	git(t, f.root, "add", "config/tillr/workflows/single-worker@v1.json")
+	git(t, f.root, "commit", "-qm", "add default single-worker workflow")
 
 	cmd := exec.Command(drainBin(t), "loop",
 		"--exit-when-drained",

@@ -267,6 +267,7 @@ func TestTwoWorkersSelfBlockingOnSamePrerequisiteShareOneBlockerAndAutoResume(t 
 			RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend,
 			State:     run.StateExited,
 			ExitCode:  &code,
+			EndCause:  run.EndNormalExit,
 			StartedAt: "2026-12-02T12:00:00Z", FinishedAt: "2026-12-02T12:00:01Z",
 		}, nil
 	}

@@ -65,14 +65,20 @@ func TestOperatorRetryOfCollectedLaneRecordsBaseTheLaneDescendsFrom(t *testing.T
 		return err
 	})
 	tip := conflictTestCommit(t, f.root, "later.txt", "later\n", "advance trunk")
+	l.cfg.ItemWorktrees = true
 	l.cfg.Stage = &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), Now: l.cfg.Now}
-	d = mustPlan(t, l)[0].decision
+	p := mustPlan(t, l)[0]
+	d = p.decision
 	if d.Action != ActionRetry || d.RetryCandidate == nil {
 		t.Fatalf("retry: %+v candidate=%+v", d, d.RetryCandidate)
 	}
 	// The retry runs on the item's own lane, whose worktree directory was collected (it does
 	// not exist), the lane shape an item run has outside the pool.
 	d.LaneID, d.RunRequest.LaneID = d.ItemID, d.ItemID
+	p.decision = d
+	if ok, _, err := l.applyPlan(ctx, p, tip, l.cfg.Now()); err != nil || !ok {
+		t.Fatalf("applyPlan: ok=%v err=%v", ok, err)
+	}
 	if staged, err := l.stageDispatches(ctx, []Decision{d}, tip, &LoopResult{}); err != nil || len(staged) != 1 {
 		t.Fatalf("stage: %v %+v", err, staged)
 	}

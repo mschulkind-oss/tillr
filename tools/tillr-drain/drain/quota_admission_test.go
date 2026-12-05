@@ -84,11 +84,17 @@ func TestClaimedDispatchStartsAfterQuotaClosesDuringStaging(t *testing.T) {
 	}
 }
 
-type quotaDesignerSteps struct{ *commentSteps }
+type quotaDesignerSteps struct {
+	*commentSteps
+	payload string
+}
 
 func (s *quotaDesignerSteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
 	rec, log, err := s.commentSteps.Run(ctx, req)
 	if rec.ExitCode != nil && *rec.ExitCode != 0 {
+		if s.payload != "" {
+			_ = os.WriteFile(s.payload, []byte(`{"windows":[{"kind":"five_hour","fraction":1,"reset_at":"2099-11-18T00:00:00Z"}]}`), 0600)
+		}
 		fixtureWrite(s.t, s.f, func(tx *store.Tx) error {
 			_, err := tx.Exec(`UPDATE backend_quota SET windows='[{"kind":"five_hour","fraction":1,"reset_at":"2099-11-18T00:00:00Z"}]'`)
 			return err
@@ -118,13 +124,16 @@ func TestFailedDesignerReplacementWaitsForQuotaAcrossRestart(t *testing.T) {
 	number = 2
 	id := takeFixtureComment(t, f, server.URL)
 	fixtureBackend := l.cfg.Policy.Backends["fixture"]
+	quotaPayload := filepath.Join(f.root, "designer-quota.json")
+	writeForkFile(t, quotaPayload, `{"windows":[{"kind":"five_hour","fraction":0,"reset_at":null}]}`)
 	newLoop := func() *Loop {
 		stage := &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md")}
-		next := f.loop(t, &quotaDesignerSteps{steps}, stage)
+		next := f.loop(t, &quotaDesignerSteps{commentSteps: steps, payload: quotaPayload}, stage)
 		next.cfg.Policy.Seats = map[string]string{"design": "fixture"}
-		next.cfg.Policy.Backends["fixture"] = fixtureBackend
+		b := fixtureBackend
+		b.Quota = []string{"/bin/cat", quotaPayload}
+		next.cfg.Policy.Backends["fixture"] = b
 		next.cfg.QuestionsCmd = []string{"sh", "-c", `printf '%s\n' '{"index":{"documents":[]}}'`}
-		enableFixtureQuota(next, "fixture")
 		return next
 	}
 	l = newLoop()

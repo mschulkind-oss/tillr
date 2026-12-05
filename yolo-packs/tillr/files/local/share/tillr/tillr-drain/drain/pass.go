@@ -1141,7 +1141,11 @@ func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, i
 			identifyDecision(&d)
 			return d, nil
 		}
-		d.Action, d.Reason, d.From, d.To = ActionDispatch, "workflow-next-node", "running", "running"
+		reason := "workflow-next-node"
+		if d.RepeatedCall != nil {
+			reason = ReasonRepeatingCallFresh
+		}
+		d.Action, d.Reason, d.From, d.To = ActionDispatch, reason, "running", "running"
 		d.SelectSeat = !d.WorkflowRestart
 		prevBackend := ""
 		if d.RunRequest != nil {
@@ -1453,7 +1457,11 @@ func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, i
 					}
 				}
 			}
-			d.To, d.Action, d.Reason, d.WorkflowRestart = "running", ActionDispatch, "workflow-next-node", true
+			reason := "workflow-next-node"
+			if d.RepeatedCall != nil {
+				reason = ReasonRepeatingCallFresh
+			}
+			d.To, d.Action, d.Reason, d.WorkflowRestart = "running", ActionDispatch, reason, true
 		}
 	}
 	if d.Action != ActionHold {
@@ -3372,10 +3380,6 @@ func (l *Loop) releaseExamination(ctx context.Context, d Decision) error {
 			if err := appendEffect(tx, examinationReleasedKind, d.RunRequest.RunID, struct{}{}, l.cfg.Now().UTC()); err != nil {
 				return err
 			}
-			if w := byRun[d.RunRequest.RunID]; w != nil && !w.Done && w.Examiner != nil {
-				return appendEffect(tx, examinationOwnerKind, d.RunRequest.RunID, (*LoopOwner)(nil), l.cfg.Now().UTC())
-			}
-			return nil
 		}
 		if w := byRun[d.RunRequest.RunID]; w != nil && !w.Done && w.Examiner != nil {
 			if err := appendEffect(tx, examinationOwnerKind, d.RunRequest.RunID, (*LoopOwner)(nil), l.cfg.Now().UTC()); err != nil {
@@ -3489,6 +3493,7 @@ func (l *Loop) markExamined(ctx context.Context, d Decision) error {
 		return recordSecondFailure(tx, routed, at)
 	})
 	if err == nil {
+		l.actors.PassSignals.Add(1)
 		l.signalPassWake()
 	}
 	if err == nil && routed != nil && IsRemoteSyncItem(routed.itemID) {
@@ -3524,7 +3529,9 @@ func (l *Loop) launchRun(ctx context.Context, d Decision, at time.Time, watch *l
 
 	l.reportf("loop: tick %d dispatch %s -> %s on %s\n", ticks, d.ItemID, d.RunRequest.Backend, d.LaneID)
 	handoff := !l.nonLanding && !l.pollOnly && l.ownerMigrationItem == ""
+	l.workers.Add(1)
 	go func() {
+		defer l.workers.Done()
 		defer cancel()
 		bracketCleared := false
 		// bracketed is the group's run and every replacement of its primary reader: the
@@ -3960,10 +3967,12 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 	l.mu.Unlock()
 	passClaims := map[string]bool{}
 	var coordEpoch uint64
+	var passSignals int64
 	plan := func(ctx context.Context, at time.Time, generation *string) ([]plannedApplication, []LaneLease, error) {
 		l.mu.Lock()
 		coordEpoch = l.coordinatorCompletionEpochLocked()
 		l.mu.Unlock()
+		passSignals = l.actors.PassSignals.Load()
 		endPlan := l.startPassPhase("plan")
 		plans, leases, err := l.passPlansMode(ctx, at, generation)
 		endPlan()
@@ -4312,7 +4321,7 @@ plans:
 	coordChanged := l.coordinatorCompletionEpochLocked() != coordEpoch ||
 		len(l.stageLaunch.Stage.Runs) > 0 || len(l.stageLaunch.Launch.Runs) > 0
 	l.mu.Unlock()
-	if coordChanged {
+	if coordChanged || l.actors.PassSignals.Load() != passSignals {
 		l.idleWait.detail = ""
 		return "", nil
 	}
@@ -5188,6 +5197,9 @@ func (l *Loop) cancelStaleEditedRuns(ctx context.Context) error {
 					return err
 				}
 			} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if err := appendEffect(tx, loopOrphanedKind, st.RunID, struct{}{}, at); err != nil {
 				return err
 			}
 			var unexamined int

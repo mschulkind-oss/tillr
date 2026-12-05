@@ -33,7 +33,7 @@ else
     echo candidate > candidate.txt
     git add candidate.txt
     git -c user.name=stub -c user.email=stub@example.invalid commit -q -m candidate
-    printf 'RESULT: done\n'
+    printf '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"RESULT: done"}]}}\n'
 fi
 `
 	f := newWalledFixture(t, harness)
@@ -102,7 +102,7 @@ fi
 				}
 			}
 		}
-		err = run.RequestPause(ctx, s, "run-item_041-a1", 2*time.Second, time.Now())
+		err = run.RequestPause(ctx, s, "run-item_041-a1-n1", 2*time.Second, time.Now())
 		s.Close()
 		if err != nil {
 			t.Fatal(err)
@@ -135,7 +135,7 @@ fi
 	if countMatching(calls, "gate --item item_041") != 1 || countMatching(calls, "land --item item_041") != 1 || countMatching(calls, "verdict") != 1 {
 		t.Fatalf("judged more than once: %v", calls)
 	}
-	log, err := os.ReadFile(filepath.Join(f.laneDir, "run-item_041-a1.log"))
+	log, err := os.ReadFile(filepath.Join(f.laneDir, "run-item_041-a1-n1.log"))
 	if err != nil {
 		t.Fatal(err)
 	}

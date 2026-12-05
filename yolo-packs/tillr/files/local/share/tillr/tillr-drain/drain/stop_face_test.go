@@ -113,8 +113,8 @@ printf 'RESULT: done\n'`)
 			fixtureAt(t, f.store, itemRecordWithFence("item_a", "in-queue", "candidate.txt"), itemRecordWithFence("item_b", "in-queue", "candidate.txt"))
 			t.Cleanup(func() { writeFile(t, filepath.Join(markers, "release"), "finish") })
 			cmd, out := startStopFixture(t, f, 2)
-			waitForFileOrExit(t, filepath.Join(markers, "run-item_a-a1.started"), hangGuard, cmd, out.String)
-			waitForFileOrExit(t, filepath.Join(markers, "run-item_b-a1.started"), hangGuard, cmd, out.String)
+			waitForFileOrExit(t, filepath.Join(markers, "run-item_a-a1-n1.started"), hangGuard, cmd, out.String)
+			waitForFileOrExit(t, filepath.Join(markers, "run-item_b-a1-n1.started"), hangGuard, cmd, out.String)
 			stopFixture(t, f, cmd, out, end)
 			if !end {
 				if len(matchingPIDs(t, f.store)) != 2 {
@@ -148,8 +148,8 @@ printf 'RESULT: done\n'`)
 				// Neither ended run spent a retry: the next loop dispatches both
 				// items again with no authorization.
 				cmd, out := startStopFixture(t, f, 2)
-				waitForFile(t, filepath.Join(markers, "run-item_a-a2.started"), hangGuard)
-				waitForFile(t, filepath.Join(markers, "run-item_b-a2.started"), hangGuard)
+				waitForFile(t, filepath.Join(markers, "run-item_a-a2-n1.started"), hangGuard)
+				waitForFile(t, filepath.Join(markers, "run-item_b-a2-n1.started"), hangGuard)
 				writeFile(t, filepath.Join(markers, "release"), "finish")
 				stopFixture(t, f, cmd, out, false)
 				for _, kind := range []string{"drain.retry", "drain.retry.ack"} {
@@ -173,7 +173,7 @@ while [ ! -f "$STOP_MARKERS/release" ]; do sleep 0.02; done
 	t.Cleanup(func() { writeFile(t, filepath.Join(markers, "release"), "finish") })
 	for attempt := 1; attempt <= 3; attempt++ {
 		cmd, out := startStopFixture(t, f, 1)
-		waitForFile(t, filepath.Join(markers, "run-item_a-a"+fmtInt(attempt)+".started"), hangGuard)
+		waitForFile(t, filepath.Join(markers, "run-item_a-a"+fmtInt(attempt)+"-n1.started"), hangGuard)
 		stopFixture(t, f, cmd, out, true)
 		deadline := time.Now().Add(hangGuard)
 		for len(runsForItem(t, f.store, "item_a")) < attempt && time.Now().Before(deadline) {
@@ -181,7 +181,7 @@ while [ ! -f "$STOP_MARKERS/release" ]; do sleep 0.02; done
 		}
 	}
 	cmd, out := startStopFixture(t, f, 1)
-	waitForFile(t, filepath.Join(markers, "run-item_a-a4.started"), hangGuard)
+	waitForFile(t, filepath.Join(markers, "run-item_a-a4-n1.started"), hangGuard)
 	writeFile(t, filepath.Join(markers, "release"), "finish")
 	deadline := time.Now().Add(hangGuard)
 	for len(callsNamed(lines(t, f.count), "land")) < 1 && time.Now().Before(deadline) {

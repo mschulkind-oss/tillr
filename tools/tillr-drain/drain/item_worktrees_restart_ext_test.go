@@ -186,7 +186,7 @@ exec "`+adapter+`" "$@"`)
 		for _, face := range []string{"gate", "land"} {
 			n := 0
 			for _, call := range callsNamed(lines(t, f.count), face) {
-				if strings.Contains(call, "--run run-"+id+"-a1 ") {
+				if strings.Contains(call, "--run run-"+id+"-a1-n1 ") {
 					n++
 				}
 			}
@@ -235,6 +235,8 @@ func TestItemWorktreesHoldsSpentWindowAcrossRestartAndReopens(t *testing.T) {
 	if err := os.WriteFile(refused, []byte("#!/bin/sh\n"+committingAdapter), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// The reopened backend's report states its footer, which the graph executor reads.
+	spendBackends(t, refused, "# run report\ntokens: 0\ncost usd: 0\n---\nRESULT: done\n")
 	fixtureAt(t, f.store, itemRecordSeatedWithCriterion("item_054", "in-queue", "build"))
 	result := runLoop()
 	if result.Landed != 4 {

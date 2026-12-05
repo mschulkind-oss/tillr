@@ -404,7 +404,7 @@ func TestSupersedeCandidateEndsUnfinishedRuns(t *testing.T) {
 		if _, err := tx.Exec(`INSERT INTO read_only_runs(run_id, group_id, item_id, lane_id, settled) VALUES(?, ?, ?, ?, 0)`, c.RunID, c.RunID, c.ItemID, c.LaneID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO node_runs(item_id, attempt, node_id, run_id, outcome) VALUES(?, 1, 'build', ?, 'running')`, c.ItemID, c.RunID); err != nil {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO node_runs(item_id, attempt, node_id, run_id, outcome) VALUES(?, 1, 'build', ?, 'running')`, c.ItemID, c.RunID); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`INSERT INTO quota_pauses(run_id, item_id, lane_id, backend, state, paused_at) VALUES(?, ?, ?, 'claude', 'waiting', ?)`, c.RunID, c.ItemID, c.LaneID, at.UnixMilli()); err != nil {

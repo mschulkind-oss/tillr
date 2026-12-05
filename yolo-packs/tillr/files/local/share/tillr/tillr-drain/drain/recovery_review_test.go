@@ -9,7 +9,7 @@ import (
 )
 
 func TestExaminePreparesThenJudgesUnrecordedTerminalCandidate(t *testing.T) {
-	p := newPendingTerminalFixture(t, false, "")
+	p := newPendingTerminalFixture(t, false, "RESULT: done\n")
 	steps := &terminalSteps{}
 	l := p.replacement(t, steps)
 	result, err := l.Examine(context.Background(), p.runID)

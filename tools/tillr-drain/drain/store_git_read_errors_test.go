@@ -30,8 +30,8 @@ func openTestStore(t *testing.T) (*store.Store, string) {
 
 func TestStoreAndGitReadErrorsD37(t *testing.T) {
 	rule := holdrules.For(ReasonStoreReadFailed)
-	if rule.Class != "needs you" || !strings.Contains(rule.Mover, "operator") {
-		t.Fatalf("holdrules.For(%q) = %+v, want needs you / operator mover", ReasonStoreReadFailed, rule)
+	if rule.Class != "waits on work" || !strings.Contains(rule.Mover, "drain") {
+		t.Fatalf("holdrules.For(%q) = %+v, want waits on work / drain mover", ReasonStoreReadFailed, rule)
 	}
 
 	ctx := context.Background()

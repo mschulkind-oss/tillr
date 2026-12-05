@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -417,6 +418,8 @@ func (s *paritySteps) Run(ctx context.Context, req run.Request) (run.Record, str
 		}
 	}
 	ts := "2026-11-24T00:00:00Z"
+	reportPath := filepath.Join(s.f.laneRoot, req.LaneID, req.RunID+"-report.md")
+	writeForkFile(s.t, reportPath, "RESULT: done\n")
 	rec := run.Record{
 		RunID:        req.RunID,
 		ItemID:       req.ItemID,
@@ -424,9 +427,10 @@ func (s *paritySteps) Run(ctx context.Context, req run.Request) (run.Record, str
 		Backend:      req.Backend,
 		State:        run.StateExited,
 		ExitCode:     countPtr(0),
+		EndCause:     run.EndNormalExit,
 		StartedAt:    ts,
 		FinishedAt:   ts,
-		ArtifactRefs: []run.ArtifactRef{},
+		ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}},
 	}
 	st, err := store.Open(ctx, s.f.storePath, true)
 	if err != nil {
@@ -861,7 +865,26 @@ func TestDrainNotifyAndNoNotifyParityUnderSteppedClock(t *testing.T) {
 	if !reflect.DeepEqual(withNotify.Landings, withoutNotify.Landings) {
 		t.Fatalf("landings differ:\nwith notify:    %+v\nwithout notify: %+v", withNotify.Landings, withoutNotify.Landings)
 	}
-	if !reflect.DeepEqual(withNotify.Events, withoutNotify.Events) {
+	sortEvents := func(in []parityEvent) []parityEvent {
+		out := append([]parityEvent(nil), in...)
+		sort.Slice(out, func(i, j int) bool {
+			if out[i].Kind != out[j].Kind {
+				return out[i].Kind < out[j].Kind
+			}
+			if out[i].ObjectType != out[j].ObjectType {
+				return out[i].ObjectType < out[j].ObjectType
+			}
+			if out[i].ObjectID != out[j].ObjectID {
+				return out[i].ObjectID < out[j].ObjectID
+			}
+			if out[i].ItemID != out[j].ItemID {
+				return out[i].ItemID < out[j].ItemID
+			}
+			return out[i].RunID < out[j].RunID
+		})
+		return out
+	}
+	if !reflect.DeepEqual(sortEvents(withNotify.Events), sortEvents(withoutNotify.Events)) {
 		t.Fatalf("events differ:\nwith notify:    %+v\nwithout notify: %+v", withNotify.Events, withoutNotify.Events)
 	}
 }

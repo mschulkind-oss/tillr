@@ -22,7 +22,7 @@ func TestLoopRunsRelativeAdapterFromRootNotLane(t *testing.T) {
 	}
 	writeFile(t, filepath.Join(filepath.Dir(rootAdapter), "pause-kind"), "stops-where-it-stands\n")
 	writeFile(t, filepath.Join(filepath.Dir(rootAdapter), "extract-report"),
-		"#!/bin/sh\nfor a in \"$@\"; do if [ \"$prev\" = --out ]; then out=$a; fi; prev=$a; done\nprintf '# run report\\ntokens: 10\\ncost usd: 0.01\\n---\\n' > \"$out\"\n")
+		"#!/bin/sh\nfor a in \"$@\"; do if [ \"$prev\" = --out ]; then out=$a; fi; prev=$a; done\nprintf '# run report\\ntokens: 10\\ncost usd: 0.01\\n---\\nRESULT: done\\n' > \"$out\"\n")
 	if err := os.Chmod(filepath.Join(filepath.Dir(rootAdapter), "extract-report"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -97,9 +97,13 @@ func TestLoopRunsRelativeAdapterFromInstallRootInConsumerRepo(t *testing.T) {
 	marker := filepath.Join(scratch(t, "install-marker"), "which")
 	t.Setenv("TILLR_INSTALL_ROOT", installRoot)
 
+	if err := os.MkdirAll(filepath.Join(installRoot, "workflows"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(installRoot, "workflows", "single-worker@v1.json"), `{"name":"single-worker","version":1,"stages":[{"id":"work","kind":"agent","seat":"build","access":"write"}],"edges":[]}`+"\n")
 	writeFile(t, filepath.Join(installedDir, "pause-kind"), "stops-where-it-stands\n")
 	writeFile(t, filepath.Join(installedDir, "extract-report"),
-		"#!/bin/sh\nfor a in \"$@\"; do if [ \"$prev\" = --out ]; then out=$a; fi; prev=$a; done\nprintf '# run report\\ntokens: 10\\ncost usd: 0.01\\n---\\n' > \"$out\"\n")
+		"#!/bin/sh\nfor a in \"$@\"; do if [ \"$prev\" = --out ]; then out=$a; fi; prev=$a; done\nprintf '# run report\\ntokens: 10\\ncost usd: 0.01\\n---\\nRESULT: done\\n' > \"$out\"\n")
 	if err := os.Chmod(filepath.Join(installedDir, "extract-report"), 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -77,7 +77,7 @@ func TestBlockedReportRoutesOnceToDesignThenOwner(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if waiting == nil || waiting.Waiter != "owner" || waiting.Reason != "Conflict: c1 contradicts the API" || underlying != "in-queue" {
+		if waiting == nil || waiting.Waiter != "owner" || waiting.Reason != "c1 contradicts the API" || underlying != "in-queue" {
 			t.Fatalf("stored blocked metadata: %+v, from %q", waiting, underlying)
 		}
 		return nil

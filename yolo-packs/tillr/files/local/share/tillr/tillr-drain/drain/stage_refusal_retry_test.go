@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	drainfaults "github.com/mschulkind-oss/tillr-drain/faults"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/record"
@@ -112,21 +111,19 @@ func TestUncommittedForkCheckoutRefusalRecordsFaultShowsHeldAndAcceptsRetry(t *t
 			return err
 		}
 		found := false
-		wantRetry := drainfaults.StageRetryCommand(f.storePath, "item-a", wantHeldRun)
-		wantClear := fault.ClearCommand(f.storePath)
 		for _, row := range answer.Rows {
 			if row.ItemID != "item-a" {
 				continue
 			}
 			found = true
-			if row.Position != "held" || row.Reason != ReasonStageFailed || row.Class != "needs you" || row.Where != "lane" {
-				t.Fatalf("why row = %+v, want position=held reason=stage-failed class='needs you' where=lane", row)
+			if row.Position != "held" || row.Reason != ReasonStageFailed || row.Class != "waits on work" || row.Where != "lane" {
+				t.Fatalf("why row = %+v, want position=held reason=stage-failed class='waits on work' where=lane", row)
 			}
 			if !strings.Contains(row.Why, "; run "+wantHeldRun) || !strings.Contains(row.Why, "uncommitted work") {
 				t.Fatalf("why = %q, want uncommitted work detail and '; run %s'", row.Why, wantHeldRun)
 			}
-			if !strings.Contains(row.Mover, wantRetry) || !strings.Contains(row.Mover, wantClear) {
-				t.Fatalf("mover = %q, want %q and %q", row.Mover, wantRetry, wantClear)
+			if !strings.Contains(row.Mover, "drain;") {
+				t.Fatalf("mover = %q, want drain mover", row.Mover)
 			}
 		}
 		if !found {

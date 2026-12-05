@@ -18,7 +18,7 @@ func TestClosingItemMidRunEndsLiveWorkerReleasesLaneAndLandsNothing(t *testing.T
 	// when the drain ends it. item_b writes its marker and waits for release so we
 	// can prove lane-1 was released and handed to the waiting item.
 	adapter := stub(t, "close-midrun-worker", counting+`echo started > "$CLOSE_MARKERS/$TILLR_RUN_ID.started"
-if [ "$TILLR_RUN_ID" = "run-item_a-a1" ]; then
+if [ "$TILLR_RUN_ID" = "run-item_a-a1-n1" ]; then
   while [ ! -f "$CLOSE_MARKERS/never" ]; do sleep 0.02; done
 else
   while [ ! -f "$CLOSE_MARKERS/release-b" ]; do sleep 0.02; done
@@ -35,7 +35,7 @@ printf 'RESULT: done\n'`)
 	})
 
 	cmd, out := startStopFixture(t, f, 1)
-	waitForFile(t, filepath.Join(markers, "run-item_a-a1.started"), hangGuard)
+	waitForFile(t, filepath.Join(markers, "run-item_a-a1-n1.started"), hangGuard)
 
 	// Close item_a mid-run while its worker holds the single lane.
 	s, err := store.Open(context.Background(), f.store, true)
@@ -52,7 +52,7 @@ printf 'RESULT: done\n'`)
 	s.Close()
 
 	// Closing item_a must end its live worker and release lane-1 so item_b starts.
-	waitForFile(t, filepath.Join(markers, "run-item_b-a1.started"), hangGuard)
+	waitForFile(t, filepath.Join(markers, "run-item_b-a1-n1.started"), hangGuard)
 
 	writeFile(t, filepath.Join(markers, "release-b"), "finish")
 	stopFixture(t, f, cmd, out, false)
@@ -62,8 +62,8 @@ printf 'RESULT: done\n'`)
 	if len(closedEvents) != 1 {
 		t.Fatalf("drain.run-ended-item-closed count = %d, want 1; loop output:\n%s", len(closedEvents), out.String())
 	}
-	if closedEvents[0].ObjectID == nil || *closedEvents[0].ObjectID != "run-item_a-a1" {
-		t.Fatalf("closed event object_id = %v, want run-item_a-a1", closedEvents[0].ObjectID)
+	if closedEvents[0].ObjectID == nil || *closedEvents[0].ObjectID != "run-item_a-a1-n1" {
+		t.Fatalf("closed event object_id = %v, want run-item_a-a1-n1", closedEvents[0].ObjectID)
 	}
 	var payload struct {
 		ItemID    string `json:"item_id"`
@@ -76,13 +76,13 @@ printf 'RESULT: done\n'`)
 	if err := json.Unmarshal(closedEvents[0].Payload, &payload); err != nil {
 		t.Fatalf("unmarshal payload: %v", err)
 	}
-	if payload.ItemID != "item_a" || payload.RunID != "run-item_a-a1" || payload.ItemState != "closed" || payload.Reason != "item-closed" || payload.Detail == "" {
+	if payload.ItemID != "item_a" || payload.RunID != "run-item_a-a1-n1" || payload.ItemState != "closed" || payload.Reason != "item-closed" || payload.Detail == "" {
 		t.Fatalf("unexpected drain.run-ended-item-closed payload: %+v", payload)
 	}
 
 	orphaned := stopEventsOf(t, f.store, "drain.orphaned")
-	if len(orphaned) != 1 || orphaned[0].ObjectID == nil || *orphaned[0].ObjectID != "run-item_a-a1" {
-		t.Fatalf("drain.orphaned events = %+v, want 1 for run-item_a-a1", orphaned)
+	if len(orphaned) != 1 || orphaned[0].ObjectID == nil || *orphaned[0].ObjectID != "run-item_a-a1-n1" {
+		t.Fatalf("drain.orphaned events = %+v, want 1 for run-item_a-a1-n1", orphaned)
 	}
 
 	rs, err := store.OpenRead(context.Background(), f.store)
@@ -106,7 +106,7 @@ printf 'RESULT: done\n'`)
 			t.Errorf("item_a landings = %d, want 0", landings)
 		}
 		var runCount int
-		if err := r.QueryRow(`SELECT COUNT(*) FROM runs WHERE run_id = 'run-item_a-a1'`).Scan(&runCount); err != nil {
+		if err := r.QueryRow(`SELECT COUNT(*) FROM runs WHERE run_id = 'run-item_a-a1-n1'`).Scan(&runCount); err != nil {
 			return err
 		}
 		if runCount != 1 {

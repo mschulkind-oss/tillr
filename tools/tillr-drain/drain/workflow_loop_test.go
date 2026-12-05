@@ -102,7 +102,16 @@ func (s *workflowSteps) Run(ctx context.Context, req run.Request) (run.Record, s
 	}
 	report := "Scout findings.\nRESULT: done\n"
 	code := 0
-	if strings.HasSuffix(req.RunID, "-n1") {
+	if req.NodeID == "work" {
+		if s.mode == "fail-work" {
+			report = "Build failed.\nRESULT: failed\n"
+			code = 1
+		} else {
+			writeForkFile(s.t, filepath.Join(target, "tools/item-a/result.txt"), "built\n")
+			runGit(s.t, target, "add", ".")
+			runGit(s.t, target, "commit", "-qm", "build")
+		}
+	} else if strings.HasSuffix(req.RunID, "-n1") {
 		s.firstHead = head
 		s.marker = filepath.Join(target, ".git-workflow-marker")
 		// Git's private directory holds a sentinel the stager would remove with the worktree.

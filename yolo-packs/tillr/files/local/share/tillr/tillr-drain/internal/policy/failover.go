@@ -492,7 +492,7 @@ func readPriorRunsCommon(
 				class = ClassifyAttempt(rec, LogTail(refs))
 			}
 		}
-		if interrupted[rec.RunID] {
+		if interrupted[rec.RunID] && nodeOf[rec.RunID].outcome != "passed" {
 			class = AttemptInterrupted
 		}
 		var repeat *runhistory.RepeatedCall

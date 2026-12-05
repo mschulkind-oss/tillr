@@ -188,17 +188,16 @@ echo 'RESULT: done'
 		}
 	}
 	if gone {
-		if steps.gates != 0 || steps.lands != 0 {
-			t.Fatalf("failed resume replaced instead of held: gates=%d lands=%d", steps.gates, steps.lands)
+		if steps.gates != 1 || steps.lands != 1 {
+			t.Fatalf("failed resume did not fall back to fresh session and land: gates=%d lands=%d", steps.gates, steps.lands)
 		}
 		fixtureRead(t, f, func(r *store.Reader) error {
 			faults, err := ReadItemFaults(r)
 			if err != nil {
 				return err
 			}
-			fault, ok := faults["item-a"]
-			if !ok || fault.Reason != ReasonResumeFailed {
-				t.Fatalf("expected resume-failed fault, got (%v, %+v)", ok, fault)
+			if fault, ok := faults["item-a"]; ok {
+				t.Fatalf("unexpected fault after fresh-session fallback: %+v", fault)
 			}
 			return nil
 		})

@@ -251,6 +251,41 @@
       "kind": "backlog",
       "reason": "pre-existing version-raising builds in schemaRollFixture touched only to return the install root and pass roll state inline",
       "repair": "move the go build into TestMain or a shared sync.Once helper"
+    },
+    {
+      "file": "tools/tillr-drain/drain/examine_coordinator_test.go",
+      "snippet": "time.Sleep(5 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing sleep in TestExamineCoordinatorClaimsOnRunExitedWithoutQueuePass touched only to write report.md for single-worker@v1",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/examine_coordinator_test.go",
+      "snippet": "time.Sleep(50 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing sleep waiting for notify subscriber in TestExamineCoordinatorClaimsOnRunExitedWithoutQueuePass touched only to write report.md for single-worker@v1",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/remote_roll_test.go",
+      "snippet": "build := exec.Command(\"go\", \"build\", \"-buildvcs=false\", \"-o\", bin, \"..\")",
+      "kind": "backlog",
+      "reason": "pre-existing go build in TestRemoteRollSurvivesManualPushProcess touched only to replace retired push.what = green",
+      "repair": "move the go build into TestMain or a shared sync.Once helper"
+    },
+    {
+      "file": "tools/tillr-drain/drain/stop_recovery_test.go",
+      "snippet": "time.Sleep(20 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing polling sleep in TestFaultLeavesTwoRunsToFinishAndReplacementJudgesOnce touched only to match the run-id suffix",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/item_worktrees_restart_ext_test.go",
+      "snippet": "time.Sleep(20 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing polling sleep in TestItemWorktreesFaultLeavesTwoRunsToFinishAndReplacementJudgesOnce touched only to match the run-id suffix",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
     }
   ]
 }

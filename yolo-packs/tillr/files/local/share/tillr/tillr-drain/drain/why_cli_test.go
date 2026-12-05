@@ -144,7 +144,7 @@ func TestWhyNamesQuestionsAndCapacity(t *testing.T) {
 	if err := json.Unmarshal(out, &answer); err != nil {
 		t.Fatal(err)
 	}
-	if answer.Rows[1].Reason != drain.ReasonAgentLimit || answer.Rows[1].Mover != "drain; run-first-a1" || answer.Rows[2].Reason != drain.ReasonQuestionOpen || answer.Rows[2].Mover != "owner; answer docs/design/open.md#OQ-1" {
+	if answer.Rows[1].Reason != drain.ReasonAgentLimit || answer.Rows[1].Mover != "drain; run-first-a1-n1" || answer.Rows[2].Reason != drain.ReasonQuestionOpen || answer.Rows[2].Mover != "owner; answer docs/design/open.md#OQ-1" {
 		t.Fatalf("references: %+v", answer.Rows)
 	}
 	code, out = invoke(t, "why", "missing", "--store", path)
@@ -157,7 +157,7 @@ func TestWhyEmptyStoreAndMissingStore(t *testing.T) {
 	t.Parallel()
 	path := fixture(t)
 	code, out := invoke(t, "why", "--store", path)
-	if code != 0 || strings.TrimSpace(string(out)) != "definition: "+definition.GitLandingName+"\nlanes (store): none\nworktrees: 0 on disk (0 in use, 0 idle; limit 0), 0 B worktrees + 0 B scratch / 0 B budget, 0 B run logs\nsummary: lanes 0/0 busy; reserved 0; workers 0; examining 0; running 0; could run now 0; owner-waiting 0; next [drain=0, design seat=0]; held []; operator hand actions today [none]\nno ordered work remains: queue is idle\nmedian cost, last 20 landed build items: unknown" {
+	if code != 0 || strings.TrimSpace(string(out)) != "definition: "+definition.GitLandingName+"\nlanes (store): none\nworktrees: 0 active (0 in use, 0 idle; no count limit, disk check only), 0 B worktrees + 0 B scratch / 0 B budget, 0 B run logs\nsummary: lanes 0/0 busy; reserved 0; workers 0; examining 0; running 0; could run now 0; owner-waiting 0; next [drain=0, design seat=0]; held []; operator hand actions today [none]\nno ordered work remains: queue is idle\nmedian cost, last 20 landed build items: unknown" {
 		t.Fatalf("empty: %d %s", code, out)
 	}
 	path = filepath.Join(scratch(t, "absent-why"), "absent.db")
@@ -351,7 +351,7 @@ func TestWhyDefaultsToLiveLoopLanesAndReportsLaneSet(t *testing.T) {
 	if !reflect.DeepEqual(answer.Lanes, []string{"lane-1", "express-1"}) || answer.LanesSource != "live loop" {
 		t.Fatalf("lanes=%v source=%q, want [lane-1 express-1] live loop", answer.Lanes, answer.LanesSource)
 	}
-	if answer.Summary.LanesOffered != 2 || answer.Rows[0].Reason != drain.ReasonReady || answer.Rows[1].Reason != drain.ReasonAgentLimit || answer.Rows[1].Mover != "drain; run-first-a1" {
+	if answer.Summary.LanesOffered != 2 || answer.Rows[0].Reason != drain.ReasonReady || answer.Rows[1].Reason != drain.ReasonAgentLimit || answer.Rows[1].Mover != "drain; run-first-a1-n1" {
 		t.Fatalf("unexpected plan with live loop lanes: summary=%+v rows=%+v", answer.Summary, answer.Rows)
 	}
 	if answer.ProcessPriority == nil || answer.ProcessPriority.Mechanism != "nice" || answer.ProcessPriority.Classes["worker"] != 15 {

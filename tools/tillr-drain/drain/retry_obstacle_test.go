@@ -64,7 +64,8 @@ func TestOperatorRetryRestoresObstacleCandidate(t *testing.T) {
 			tip := conflictTestCommit(t, f.root, "later.txt", "later\n", "advance trunk")
 			runGit(t, target, "reset", "--hard", tip)
 			l.cfg.Stage = &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), Now: l.cfg.Now}
-			d = mustPlan(t, l)[0].decision
+			plan := mustPlan(t, l)[0]
+			d = plan.decision
 			if state == "missing" {
 				missingHead := strings.Repeat("b", 40)
 				if d.Action != ActionHold || !strings.HasPrefix(d.Reason, ReasonCandidateLost+": ") || !strings.Contains(d.Reason, missingHead) || !strings.Contains(d.Reason, base) {
@@ -75,6 +76,9 @@ func TestOperatorRetryRestoresObstacleCandidate(t *testing.T) {
 			available := state == "recorded head"
 			if d.Action != ActionRetry || d.RetryCandidate == nil || d.RetryCandidate.Available != available {
 				t.Fatalf("retry: %+v candidate=%+v", d, d.RetryCandidate)
+			}
+			if ok, _, err := l.applyPlan(ctx, plan, tip, l.cfg.Now()); err != nil || !ok {
+				t.Fatalf("applyPlan: %v %v", ok, err)
 			}
 			staged, err := l.stageDispatches(ctx, []Decision{d}, tip, &LoopResult{})
 			if err != nil || len(staged) != 1 {

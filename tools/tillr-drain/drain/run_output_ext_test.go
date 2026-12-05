@@ -111,7 +111,7 @@ func TestFailedRunReportsFileOutput(t *testing.T) {
 	if _, err := loop.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	output, err := os.ReadFile(filepath.Join(drain.RunDir(f.root, "run-item_041-a1"), "run.stderr"))
+	output, err := os.ReadFile(filepath.Join(drain.RunDir(f.root, "run-item_041-a1-n1"), "run.stderr"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestLegacyRunWithoutOutputSettles(t *testing.T) {
 	steps := f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0))
 	// Simulate an older launcher: the real face records the outcome but there
 	// is no output file by the time the loop settles it.
-	path := filepath.Join(drain.RunDir(f.root, "run-item_041-a1"), "run.stderr")
+	path := filepath.Join(drain.RunDir(f.root, "run-item_041-a1-n1"), "run.stderr")
 	steps.RunBin = stub(t, "legacy-run", `"`+steps.RunBin+`" "$@"
 status=$?
 rm -f "`+path+`"

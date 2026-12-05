@@ -86,8 +86,8 @@ func TestARepeatingCallStartsFreshThenHolds(t *testing.T) {
 	if held.Action != ActionHold || held.Reason != ReasonRepeatingCall || held.SupersedesRunID != second.RunRequest.RunID {
 		t.Fatalf("not held for the operator: %+v", held)
 	}
-	if rule := holdrules.For(ReasonRepeatingCall); rule == holdrules.Unknown || !strings.Contains(rule.Mover, "operator") {
-		t.Fatalf("the hold does not name the operator as its mover: %+v", rule)
+	if rule := holdrules.For(ReasonRepeatingCall); rule == holdrules.Unknown || !strings.Contains(rule.Mover, "drain") {
+		t.Fatalf("the hold does not name drain as its mover: %+v", rule)
 	}
 }
 
@@ -136,8 +136,8 @@ func TestARepeatingCallAfterInRunRecoveryHolds(t *testing.T) {
 	if held.Action != ActionHold || held.Reason != ReasonRepeatingCall || held.SupersedesRunID != first.RunRequest.RunID {
 		t.Fatalf("not held for the operator: %+v", held)
 	}
-	if rule := holdrules.For(ReasonRepeatingCall); rule == holdrules.Unknown || !strings.Contains(rule.Mover, "operator") {
-		t.Fatalf("the hold does not name the operator as its mover: %+v", rule)
+	if rule := holdrules.For(ReasonRepeatingCall); rule == holdrules.Unknown || !strings.Contains(rule.Mover, "drain") {
+		t.Fatalf("the hold does not name drain as its mover: %+v", rule)
 	}
 }
 
@@ -167,8 +167,8 @@ func TestARepeatingCallAfterInRunRecoveryWithNoOtherBackendHolds(t *testing.T) {
 	if held.Action != ActionHold || held.Reason != ReasonRepeatingCall || held.SupersedesRunID != first.RunRequest.RunID {
 		t.Fatalf("not held for the operator: %+v", held)
 	}
-	if rule := holdrules.For(ReasonRepeatingCall); rule == holdrules.Unknown || !strings.Contains(rule.Mover, "operator") {
-		t.Fatalf("the hold does not name the operator as its mover: %+v", rule)
+	if rule := holdrules.For(ReasonRepeatingCall); rule == holdrules.Unknown || !strings.Contains(rule.Mover, "drain") {
+		t.Fatalf("the hold does not name drain as its mover: %+v", rule)
 	}
 }
 

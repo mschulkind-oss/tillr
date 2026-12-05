@@ -22,6 +22,7 @@ git add candidate.txt
 git commit -qm replacement
 `}
 	d := applyReturnedTurn(t, l, p, base)
+	d.Reason = ReasonResumeFailed
 	steps := &returnedLandingSteps{continuationSteps: &continuationSteps{t: t, store: f.storePath, laneRoot: f.laneRoot, at: l.cfg.Now()}, root: f.root}
 	l.cfg.Steps = steps
 	rec, log, err := steps.Run(context.Background(), *d.RunRequest)
@@ -55,7 +56,7 @@ git commit -qm replacement
 func TestReturnedTurnWithoutNewCommitIsRefused(t *testing.T) {
 	f, l, _, base := returnedSessionFixture(t, RefusalGate)
 	p := mustPlan(t, l)[0]
-	p.decision.RunRequest.Command = []string{continuationShell(t), "-c", "exit 0"}
+	p.decision.RunRequest.Command = []string{continuationShell(t), "-c", "printf 'RESULT: done\\n'"}
 	d := applyReturnedTurn(t, l, p, base)
 	steps := &continuationSteps{t: t, store: f.storePath, laneRoot: f.laneRoot, at: l.cfg.Now()}
 	l.cfg.Steps = steps

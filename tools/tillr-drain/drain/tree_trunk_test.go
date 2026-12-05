@@ -140,7 +140,7 @@ func TestAcquittedAuthorizedRetryIsNotChargedOrStranded(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = s.WriteTx(context.Background(), func(tx *store.Tx) error {
-		_, err := drain.AuthorizeRetry(context.Background(), tx, drain.RetryRequest{ItemID: "item_041", RunID: "run-item_041-a2", By: "owner", Why: "diagnosed", Acknowledge: drain.RetryAckGateFailed, At: steps.Now()})
+		_, err := drain.AuthorizeRetry(context.Background(), tx, drain.RetryRequest{ItemID: "item_041", RunID: "run-item_041-a2-n1", By: "owner", Why: "diagnosed", Acknowledge: drain.RetryAckGateFailed, At: steps.Now()})
 		return err
 	})
 	s.Close()
@@ -301,7 +301,7 @@ func TestTreeCheckRedOnlyOnNewerTrunkStillChargesTheCandidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Charged, returned to its worker, and charged identically again.
-	if result.Rejected != 2 || result.TrunkAcquitted != 0 || firstRefusalStep(t, f.store, "run-item_041-a1") != drain.RefusalGate {
+	if result.Rejected != 2 || result.TrunkAcquitted != 0 || firstRefusalStep(t, f.store, "run-item_041-a1-n1") != drain.RefusalGate {
 		t.Fatalf("own failure acquitted against later trunk: %+v", result)
 	}
 }

@@ -60,7 +60,7 @@ printf 'RESULT: done\n'
 			continue
 		}
 		runs := p["runs"].([]any)
-		if len(runs) != 1 || runs[0].(map[string]any)["run_id"] != "run-item_041-a1" {
+		if len(runs) != 1 || runs[0].(map[string]any)["run_id"] != "run-item_041-a1-n1" {
 			t.Fatalf("wrong conviction: %v", p)
 		}
 		first := p["first_violation"].(map[string]any)

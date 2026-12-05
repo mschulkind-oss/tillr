@@ -100,7 +100,7 @@ func TestRecordedWaitsHoldOnlyTheNamedQuestion(t *testing.T) {
 			{item: "both", ref: "docs/d.md#OQ-1", doc: "docs/d.md", qid: "OQ-1"},
 		},
 		[][]string{{"none", "*", "drop", "", ""}})
-	if d := got["legacy"]; d.Action != "hold" || d.Reason != "question-open" || d.QuestionID != "OQ-1" || len(d.QuestionRefs) != 0 {
+	if d := got["legacy"]; d.Action != "hold" || d.Reason != "question-open" || d.QuestionID != "OQ-1" || !reflect.DeepEqual(d.QuestionRefs, []string{"docs/d.md#OQ-1"}) {
 		t.Fatalf("a legacy item keeps the whole-document hold: %+v", d)
 	}
 	if d := got["none"]; d.Action != "dispatch" {

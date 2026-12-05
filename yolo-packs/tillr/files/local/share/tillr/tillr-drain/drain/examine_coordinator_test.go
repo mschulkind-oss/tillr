@@ -138,15 +138,21 @@ func TestExamineCoordinatorClaimsOnRunExitedWithoutQueuePass(t *testing.T) {
 	// Simulate tillr-run committing the terminal run record, which publishes run.exited post-commit.
 	exitAt := time.Now().UTC()
 	code := 0
+	reportPath := filepath.Join(run.DurableDir(l.laneDirPath(d.LaneID), d.RunRequest.RunID), "report.md")
+	if err := os.MkdirAll(filepath.Dir(reportPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, reportPath, "Done.\nRESULT: done\n")
 	rec := run.Record{
-		RunID:      d.RunRequest.RunID,
-		ItemID:     d.ItemID,
-		LaneID:     d.LaneID,
-		Backend:    d.RunRequest.Backend,
-		State:      run.StateExited,
-		ExitCode:   &code,
-		StartedAt:  at.Format(time.RFC3339Nano),
-		FinishedAt: exitAt.Format(time.RFC3339Nano),
+		RunID:        d.RunRequest.RunID,
+		ItemID:       d.ItemID,
+		LaneID:       d.LaneID,
+		Backend:      d.RunRequest.Backend,
+		State:        run.StateExited,
+		ExitCode:     &code,
+		StartedAt:    at.Format(time.RFC3339Nano),
+		FinishedAt:   exitAt.Format(time.RFC3339Nano),
+		ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}},
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		return applyTerminal(tx, rec)

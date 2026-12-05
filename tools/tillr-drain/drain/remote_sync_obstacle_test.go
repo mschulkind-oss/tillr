@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -100,16 +101,18 @@ type remoteSyncNoCandidateSteps struct {
 }
 
 func (s *remoteSyncNoCandidateSteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
+	reportPath := filepath.Join(s.f.laneRoot, req.LaneID, req.RunID+"-report.md")
+	_ = os.WriteFile(reportPath, []byte("RESULT: done\n"), 0o644)
 	rec := run.Record{RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend,
 		State: run.StateExited, ExitCode: countPtr(0), EndCause: run.EndNormalExit,
-		StartedAt: "2026-11-15T00:00:00Z", FinishedAt: "2026-11-15T00:00:00Z", ArtifactRefs: []run.ArtifactRef{}}
+		StartedAt: "2026-11-15T00:00:00Z", FinishedAt: "2026-11-15T00:00:00Z", ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}}}
 	db, err := store.Open(ctx, s.f.storePath, true)
 	if err != nil {
 		return rec, "", err
 	}
 	defer db.Close()
 	err = db.WriteTx(ctx, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
-	return rec, "", err
+	return rec, "RESULT: done\n", err
 }
 
 func TestRemoteSyncRepeatedEndingThroughPass(t *testing.T) {
@@ -121,7 +124,7 @@ func TestRemoteSyncRepeatedEndingThroughPass(t *testing.T) {
 		Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md")}
 	l.cfg.Steps = &remoteSyncNoCandidateSteps{recordingSteps: &recordingSteps{}, f: p.f}
 	result := &LoopResult{}
-	for i := 0; i < 8; i++ {
+	for i := 0; i < 16; i++ {
 		graphPass(t, l, result)
 		if _, ok := conflictOf(t, p.f, st.ItemID); ok {
 			break

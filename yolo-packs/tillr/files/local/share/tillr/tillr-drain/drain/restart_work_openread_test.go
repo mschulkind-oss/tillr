@@ -265,7 +265,20 @@ func (s *blockingMultiWorkerSteps) Run(ctx context.Context, req run.Request) (ru
 func TestRestartWorkConcurrentGoroutinesShareLoopPollReader(t *testing.T) {
 	t.Setenv("TILLR_LOOP_STORE", "")
 	t.Setenv("TILLR_SQLITE_TRACE", "")
-	f := newRefusalLoopFixtureWithLanes(t, 4, "item-a", "item-b", "item-c", "item-d")
+	f := newRefusalLoopFixtureWithLanes(t, 4)
+	{
+		s, err := store.Open(context.Background(), f.storePath, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []string{"item-a", "item-b", "item-c", "item-d"} {
+			seedRefusalItem(t, s, id)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.items = []string{"item-a", "item-b", "item-c", "item-d"}
 	steps := &blockingMultiWorkerSteps{allIn: make(chan struct{})}
 	l := f.loop(t, steps, settlingStartStager{f.laneRoot})
 	l.cfg.Lanes = []string{"lane-1", "lane-2", "lane-3", "lane-4"}

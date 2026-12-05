@@ -28,6 +28,7 @@ func (s *rebasedFaultSteps) Gate(context.Context, Candidate) (GateOutcome, error
 func TestClearedGateFaultRejudgesTheLoopRebasedFixer(t *testing.T) {
 	ctx := context.Background()
 	f, l := passFixture(t, "item-placeholder")
+	l.cfg.Policy.Seats = map[string]string{"build": "fixture"}
 	base := runGit(t, f.root, "rev-parse", TrunkRef)
 	id := TrunkFixerID(base)
 	s, err := store.Open(ctx, f.storePath, true)
@@ -75,7 +76,7 @@ func TestClearedGateFaultRejudgesTheLoopRebasedFixer(t *testing.T) {
 	steps := &rebasedFaultSteps{errored: true}
 	l.cfg.Steps = steps
 	first, err := l.Run(ctx)
-	if err != nil || first.Stop != StopQueueDrained || steps.gates != 1 {
+	if err != nil || (first.Stop != StopQueueDrained && first.Stop != StopLanesLeased) || steps.gates != 1 {
 		t.Fatalf("first examination %+v/%v gates=%d", first, err, steps.gates)
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
@@ -87,6 +88,7 @@ func TestClearedGateFaultRejudgesTheLoopRebasedFixer(t *testing.T) {
 	})
 	steps.errored = false
 	replacement := f.loop(t, steps, &itemContentStager{})
+	replacement.cfg.Policy.Seats = map[string]string{"build": "fixture"}
 	second, err := replacement.Run(ctx)
 	if err != nil || second.Landed != 1 || steps.gates != 2 {
 		t.Fatalf("cleared rebase could not recover: %+v/%v gates=%d", second, err, steps.gates)

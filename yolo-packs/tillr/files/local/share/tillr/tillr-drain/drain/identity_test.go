@@ -18,7 +18,8 @@ func TestSameSecondRetryPreservesEachDispatch(t *testing.T) {
 			adapterBody := noOpAdapter
 			item := itemRecord("item_041", "in-queue")
 			if recovery == "backend-probe" {
-				adapterBody = `if [ ! -e "$ATTEMPT_MARKER" ]; then touch "$ATTEMPT_MARKER"; exit 2; fi
+				adapterBody = `case " $* " in *" --probe "*) echo 'harness credential failed' >&2; exit 2 ;; esac
+if [ ! -e "$ATTEMPT_MARKER" ]; then touch "$ATTEMPT_MARKER"; echo 'harness credential failed' >&2; exit 2; fi
 ` + committingAdapter
 				t.Setenv("ATTEMPT_MARKER", filepath.Join(scratch(t, "marker"), "started"))
 				item = fencedItemRecord("item_041", "in-queue", "candidate.txt")
@@ -28,7 +29,7 @@ func TestSameSecondRetryPreservesEachDispatch(t *testing.T) {
 			steps := f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0))
 			planned, _ := transitionPlan(t, f.store, steps.Now().Format("2006-01-02T15:04:05Z"), []string{"lane-1"}, 1, f.policy)
 			d := planned[0]
-			original := dispatchRow{DecisionID: d.DecisionID, ItemID: d.ItemID, LaneID: d.LaneID, RunID: d.RunRequest.RunID, Action: d.Action, Reason: d.Reason}
+			original := dispatchRow{DecisionID: d.DecisionID, ItemID: d.ItemID, LaneID: d.LaneID, RunID: d.RunRequest.RunID, Action: d.Action, Reason: d.Reason, Seat: d.Seat}
 			first, err := f.newLoop(t, 1, steps).Run(context.Background())
 			if err != nil {
 				t.Fatal(err)
@@ -37,7 +38,7 @@ func TestSameSecondRetryPreservesEachDispatch(t *testing.T) {
 			wantFirst := 2
 			if recovery == "backend-probe" {
 				wantFirst = 1
-				if len(before) != wantFirst || before[0] != (itemRun{RunID: "run-item_041-a1", Backend: "fixture"}) ||
+				if len(before) != wantFirst || before[0] != (itemRun{RunID: "run-item_041-a1-n1", Backend: "fixture"}) ||
 					!strings.Contains(first.Detail, "item_041 ("+drain.ReasonBackendClosed+": fixture:") {
 					t.Fatalf("expected one run held on fixture, got %+v / %s", before, first.Detail)
 				}
@@ -74,7 +75,10 @@ func TestSameSecondRetryPreservesEachDispatch(t *testing.T) {
 			}
 			seen := map[string]bool{}
 			for i, rec := range runs {
-				want := fmt.Sprintf("run-item_041-a%d", i+1)
+				want := fmt.Sprintf("run-item_041-a%d-n1", i+1)
+				if recovery == "backend-probe" && i == 1 {
+					want = "run-item_041-a1-n1-restart"
+				}
 				if rec.RunID != want || seen[rec.RunID] {
 					t.Errorf("run %d = %q, want %q uniquely", i, rec.RunID, want)
 				}

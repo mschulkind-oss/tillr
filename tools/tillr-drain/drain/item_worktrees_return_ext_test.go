@@ -86,11 +86,11 @@ func TestItemWorktreesGateRefusalAndNewerTrunkTreeCheckReturnToItemDirectory(t *
 		t.Fatal(err)
 	}
 	// Charged, returned to its worker in the item's own directory, and charged identically again.
-	if result.Rejected != 2 || result.TrunkAcquitted != 0 || firstRefusalStep(t, f.store, "run-item_041-a1") != drain.RefusalGate {
+	if result.Rejected != 2 || result.TrunkAcquitted != 0 || firstRefusalStep(t, f.store, "run-item_041-a1-n1") != drain.RefusalGate {
 		t.Fatalf("own failure acquitted against later trunk: %+v", result)
 	}
-	if len(stage.specs) != 2 {
-		t.Fatalf("staged %d runs, want 2: %+v", len(stage.specs), stage.specs)
+	if result.Dispatched != 2 || len(stage.specs) < 2 {
+		t.Fatalf("staged %d runs (dispatched=%d), want 2: %+v", len(stage.specs), result.Dispatched, stage.specs)
 	}
 	for i, spec := range stage.specs {
 		if spec.LaneID != "item_041" {
@@ -101,8 +101,8 @@ func TestItemWorktreesGateRefusalAndNewerTrunkTreeCheckReturnToItemDirectory(t *
 
 func TestItemWorktreesConflictFixDispatchedToItemDirectory(t *testing.T) {
 	adapter := counting + `case "$TILLR_RUN_ID" in
- *-a2)
-  orig="run-item-repair-a1"
+ *-a2-n1)
+  orig="run-item-repair-a1-n1"
   git show "refs/tillr/runs/$orig:docs/work.md" > docs/work.md
   echo repaired > base.txt
   git add base.txt docs/work.md

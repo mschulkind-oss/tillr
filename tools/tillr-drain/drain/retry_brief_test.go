@@ -526,24 +526,22 @@ func TestIdenticalRepeatHoldNamesWorkingCommandForFiledRequest(t *testing.T) {
 	}
 
 	latestRun := steps.runs[len(steps.runs)-1].RunID
-	expectedCmdPrefix := "tillr drain retry --item " + id + " --run " + latestRun + " --by <who> --why <reason>"
 
 	fixtureRead(t, f, func(r *store.Reader) error {
 		holds, err := ReadItemFaults(r)
 		if err != nil {
 			return err
 		}
-		held := holds[id]
-		if held.Reason != reasonVerifyTriage || held.RunID != latestRun {
-			t.Fatalf("expected repeated-finding hold for %s, got %+v", latestRun, held)
+		if len(holds) != 0 {
+			t.Fatalf("expected no operator ItemFault after Signal A escalation, got %+v", holds)
 		}
-		for _, bad := range []string{"amend the item's block", "No item block reference is recorded"} {
-			if strings.Contains(held.Detail, bad) {
-				t.Errorf("filed request hold still tells operator %q:\n%s", bad, held.Detail)
-			}
+		pending, err := readPendingVerifyRepeatedUnfixedForItems(r, []string{id})
+		if err != nil {
+			return err
 		}
-		if !strings.Contains(held.Detail, expectedCmdPrefix) {
-			t.Fatalf("repeated-finding hold does not name accepted command %q:\n%s", expectedCmdPrefix, held.Detail)
+		ru := pending[id]
+		if ru.RunID != latestRun || !strings.Contains(ru.RepeatedFinding, "uncovered: no regression test committed") {
+			t.Fatalf("expected Signal A repeated-unfixed escalation for %s, got %+v", latestRun, ru)
 		}
 		whyAns, err := Why(r, Pass{AvailableLanes: &l.cfg.Lanes}, l.cfg.Policy, nil)
 		if err != nil {
@@ -556,9 +554,8 @@ func TestIdenticalRepeatHoldNamesWorkingCommandForFiledRequest(t *testing.T) {
 			if strings.Contains(row.Why, "no document exists") || strings.Contains(row.Mover, "name or triage") {
 				t.Fatalf("why still tells operator to triage a document for filed request: %+v", row)
 			}
-			if row.Reason != reasonVerifyTriage || !strings.Contains(row.Why, expectedCmdPrefix) ||
-				!strings.Contains(row.Mover, "retry command in the hold detail") {
-				t.Fatalf("why does not direct the operator to accepted command %q: %+v", expectedCmdPrefix, row)
+			if row.Reason != ReasonVerifyRepeatedUnfixed {
+				t.Fatalf("why reason = %q, want %q: %+v", row.Reason, ReasonVerifyRepeatedUnfixed, row)
 			}
 			return nil
 		}
@@ -566,8 +563,11 @@ func TestIdenticalRepeatHoldNamesWorkingCommandForFiledRequest(t *testing.T) {
 		return nil
 	})
 
-	// Execute the exact command shape the hold named and verify it clears the hold and delivers the instruction.
+	// Clear the design escalation and authorize a retry with guidance to confirm delivery on the third attempt.
 	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if err := appendEffectOn(tx, verifyRepeatedUnfixedClearedKind, "item", id, struct{}{}, time.Date(2026, 11, 19, 17, 29, 0, 0, time.UTC)); err != nil {
+			return err
+		}
 		_, err := AuthorizeRetry(context.Background(), tx, RetryRequest{
 			ItemID: id,
 			RunID:  latestRun,
@@ -614,7 +614,6 @@ func TestLandedRowItemWithLaterHeldRunNamesWorkingRetry(t *testing.T) {
 		}
 
 		latestRun := steps.runs[len(steps.runs)-1].RunID
-		wantCmd := "tillr drain retry --item " + id + " --run " + latestRun + " --by <who> --why <reason>"
 		fixtureRead(t, f, func(r *store.Reader) error {
 			whyAns, err := Why(r, Pass{AvailableLanes: &l.cfg.Lanes}, l.cfg.Policy, nil)
 			if err != nil {
@@ -624,8 +623,8 @@ func TestLandedRowItemWithLaterHeldRunNamesWorkingRetry(t *testing.T) {
 				if row.ItemID != id {
 					continue
 				}
-				if row.Reason != reasonVerifyTriage || !strings.Contains(row.Why, wantCmd) {
-					t.Fatalf("why does not name the repeated-finding hold and accepted command %q: %+v", wantCmd, row)
+				if row.Reason != ReasonVerifyRepeatedUnfixed {
+					t.Fatalf("why reason = %q, want %q: %+v", row.Reason, ReasonVerifyRepeatedUnfixed, row)
 				}
 				for _, bad := range []string{"tillr item close", "close the item"} {
 					if strings.Contains(row.Mover, bad) || strings.Contains(row.Why, bad) {
@@ -638,8 +637,11 @@ func TestLandedRowItemWithLaterHeldRunNamesWorkingRetry(t *testing.T) {
 			return nil
 		})
 
-		// Execute the exact command named by why and confirm it accepts the retry and clears the hold.
+		// Clear the design escalation and authorize a retry to confirm it delivers guidance and completes.
 		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if err := appendEffectOn(tx, verifyRepeatedUnfixedClearedKind, "item", id, struct{}{}, time.Date(2026, 11, 20, 12, 4, 0, 0, time.UTC)); err != nil {
+				return err
+			}
 			_, err := AuthorizeRetry(context.Background(), tx, RetryRequest{
 				ItemID: id,
 				RunID:  latestRun,
@@ -775,8 +777,8 @@ func TestLandedRowItemWithLaterHeldRunNamesWorkingRetry(t *testing.T) {
 				if strings.Contains(row.Mover, "close") || strings.Contains(row.Why, "close") {
 					t.Fatalf("judged conflict why names close after landing: %+v", row)
 				}
-				if row.Mover != "operator; deliver a revised instruction with "+wantCmd {
-					t.Fatalf("mover = %q, want %q", row.Mover, "operator; deliver a revised instruction with "+wantCmd)
+				if row.Mover != "drain; deliver a revised instruction with "+wantCmd {
+					t.Fatalf("mover = %q, want %q", row.Mover, "drain; deliver a revised instruction with "+wantCmd)
 				}
 			}
 			return nil
@@ -850,8 +852,8 @@ func TestLandedRowItemWithLaterHeldRunNamesWorkingRetry(t *testing.T) {
 				if strings.Contains(row.Mover, "close") || strings.Contains(row.Why, "close") {
 					t.Fatalf("design conflict why names close after landing: %+v", row)
 				}
-				if row.Mover != "operator; deliver a revised instruction with "+wantDesignCmd {
-					t.Fatalf("design mover = %q, want %q", row.Mover, "operator; deliver a revised instruction with "+wantDesignCmd)
+				if row.Mover != "drain; deliver a revised instruction with "+wantDesignCmd {
+					t.Fatalf("design mover = %q, want %q", row.Mover, "drain; deliver a revised instruction with "+wantDesignCmd)
 				}
 			}
 			return nil

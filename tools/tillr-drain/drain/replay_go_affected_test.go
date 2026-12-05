@@ -175,7 +175,6 @@ sys.exit(0)
 		}
 		envStr := string(gotEnv)
 		for _, want := range []string{
-			"TILLR_RUN_ID=" + runID,
 			"TILLR_ITEM_ID=item-3",
 			"gc.auto",
 			"maintenance.auto",
@@ -184,7 +183,7 @@ sys.exit(0)
 				t.Fatalf("replay env missing %q:\n%s", want, envStr)
 			}
 		}
-		for _, forbid := range []string{"TILLR_LANE_ID=", "TILLR_LOOP_STORE="} {
+		for _, forbid := range []string{"TILLR_RUN_ID=", "TILLR_LANE_ID=", "TILLR_LOOP_STORE="} {
 			if strings.Contains(envStr, forbid) {
 				t.Fatalf("replay env unexpectedly contains %q:\n%s", forbid, envStr)
 			}
@@ -249,7 +248,6 @@ func main() {
 		}
 		envStr := string(gotEnv)
 		for _, want := range []string{
-			"TILLR_RUN_ID=" + runID,
 			"TILLR_ITEM_ID=item-4",
 			"gc.auto",
 			"maintenance.auto",
@@ -292,8 +290,8 @@ with open(`+`"`+customOut+`"`+`, "w") as f:
 		if err != nil {
 			t.Fatalf("read customOut: %v", err)
 		}
-		if got := string(raw); got != "run-custom|item-4||"+goAffectedCheckID {
-			t.Fatalf("custom replay output = %q, want run-custom|item-4||%s", got, goAffectedCheckID)
+		if got := string(raw); got != "|item-4||"+goAffectedCheckID {
+			t.Fatalf("custom replay output = %q, want |item-4||%s", got, goAffectedCheckID)
 		}
 	})
 }

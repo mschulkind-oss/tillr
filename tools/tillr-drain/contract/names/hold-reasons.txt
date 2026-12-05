@@ -151,6 +151,7 @@ trunk-path-dirty
 trunk-rewritten
 trunk-unproved
 unrelated-failure-stop
+untracked-save-bound-exceeded
 upstream-live-failed
 verify-triage
 waits on a desk

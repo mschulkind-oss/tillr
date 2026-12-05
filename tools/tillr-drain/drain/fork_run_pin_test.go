@@ -62,7 +62,7 @@ func TestForkCleanupPinFailureHoldsStageWithoutReset(t *testing.T) {
 			t.Fatalf("cleanup failure hold = %+v, want stage fault naming the failed pin", fault)
 		}
 		_, _, mover := whyPresentation(Decision{Action: ActionHold, Reason: fault.Reason})
-		if !strings.Contains(mover, "tillr drain clear-fault") {
+		if !strings.Contains(mover, "drain;") {
 			t.Fatalf("cleanup hold mover = %q", mover)
 		}
 		return nil

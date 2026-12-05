@@ -281,7 +281,14 @@ func (l *Loop) cleanupOrphanedReplayWorktrees(ctx context.Context, repoRoot, lan
 	}
 
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".meta.json") {
+		if entry.IsDir() {
+			continue
+		}
+		if strings.HasPrefix(entry.Name(), ".replay-meta-") {
+			_ = os.Remove(filepath.Join(replayParent, entry.Name()))
+			continue
+		}
+		if !strings.HasSuffix(entry.Name(), ".meta.json") {
 			continue
 		}
 		metaPath := filepath.Join(replayParent, entry.Name())

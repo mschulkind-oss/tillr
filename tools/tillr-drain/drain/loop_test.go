@@ -34,6 +34,15 @@ func stub(t *testing.T, name, body string) string {
 	if err := os.Chmod(path, 0o755); err != nil {
 		t.Fatalf("making %s executable failed: %v", path, err)
 	}
+	// The graph executor reads the footer from the extracted report, so a stub
+	// adapter that prints it on stdout needs an extractor that carries the log over.
+	extractor := filepath.Join(filepath.Dir(path), "extract-report")
+	if _, err := os.Stat(extractor); err != nil {
+		writeFile(t, extractor, "#!/bin/sh\nfor a in \"$@\"; do [ \"$prev\" != --out ] || out=$a; prev=$a; log=$a; done\nprintf '# run report\\ntokens: 0\\n---\\n' > \"$out\"\ncat \"$log\" >> \"$out\" 2>/dev/null\nexit 0\n")
+		if err := os.Chmod(extractor, 0o755); err != nil {
+			t.Fatalf("making %s executable failed: %v", extractor, err)
+		}
+	}
 	return path
 }
 
@@ -273,7 +282,7 @@ func (s passStager) Stage(_ context.Context, spec drain.StageSpec) error {
 	itemBaseSHA := baseSHA
 	if spec.KeptItemBaseSHA != "" {
 		baseSHA, itemBaseSHA = spec.KeptItemBaseSHA, spec.KeptItemBaseSHA
-	} else if spec.Node != nil && spec.Continue {
+	} else if spec.Node != nil && spec.Continue && spec.ItemBaseSHA != "" {
 		itemBaseSHA = spec.ItemBaseSHA
 	}
 	sessionID := spec.SessionID
@@ -396,7 +405,7 @@ func (f loopFixture) newLoopAt(t *testing.T, lanes int, steps *drain.ProcessStep
 	loop, err := drain.NewLoop(drain.LoopConfig{ExitWhenDrained: true,
 		Root: f.root, Store: f.store, LaneRoot: f.laneRoot, Lanes: ids,
 		Policy: f.policy, Steps: &evidenceProcessSteps{steps}, Stage: stage,
-		Now: now, Report: report,
+		Now: now, Report: report, TmpUsagePath: t.TempDir(),
 	})
 	if err != nil {
 		t.Fatalf("building the loop failed: %v", err)
@@ -598,7 +607,7 @@ func TestTheLoopMeasuresWhatEveryRunSpentAndRunsOn(t *testing.T) {
 	land := always(t, "land", 0)
 	verdict := always(t, "verdict", 0)
 	steps := f.steps(t, gate, land, verdict)
-	steps.BackendsDir = spendBackends(t, adapter, "# run report\ntokens: 1000000\ncost usd: 3.000000\n---\n")
+	steps.BackendsDir = spendBackends(t, adapter, "# run report\ntokens: 1000000\ncost usd: 3.000000\n---\nRESULT: done\n")
 
 	loop, err := drain.NewLoop(drain.LoopConfig{ExitWhenDrained: true,
 		Root: f.root, Store: f.store, LaneRoot: f.laneRoot, Lanes: []string{laneName(1)},
@@ -643,7 +652,7 @@ func TestTheLoopPrintsOneSpendLinePerRunAndComparesNoCeiling(t *testing.T) {
 	land := always(t, "land", 0)
 	verdict := always(t, "verdict", 0)
 	steps := f.steps(t, gate, land, verdict)
-	steps.BackendsDir = spendBackends(t, adapter, "# run report\ntokens: 1000000\ncost usd: 3.000000\n---\n")
+	steps.BackendsDir = spendBackends(t, adapter, "# run report\ntokens: 1000000\ncost usd: 3.000000\n---\nRESULT: done\n")
 	var report strings.Builder
 
 	loop, err := drain.NewLoop(drain.LoopConfig{ExitWhenDrained: true,
@@ -701,7 +710,7 @@ func TestACostTheBackendNeverReportedIsMeasuredAsUnknownNotZero(t *testing.T) {
 	land := always(t, "land", 0)
 	verdict := always(t, "verdict", 0)
 	steps := f.steps(t, gate, land, verdict)
-	steps.BackendsDir = spendBackends(t, adapter, "# run report\ntokens: 42\ncost usd: unknown\n---\n")
+	steps.BackendsDir = spendBackends(t, adapter, "# run report\ntokens: 42\ncost usd: unknown\n---\nRESULT: done\n")
 
 	loop, err := drain.NewLoop(drain.LoopConfig{ExitWhenDrained: true,
 		Root: f.root, Store: f.store, LaneRoot: f.laneRoot, Lanes: []string{laneName(1)},
@@ -941,7 +950,7 @@ exit 4
 		}
 	}
 	invocations := lines(t, f.count)
-	if countMatching(invocations, "pi-adapter") != 2 || countMatching(invocations, "agy-adapter") != 0 {
+	if countMatching(invocations, "pi-adapter --backend") != 2 || countMatching(invocations, "agy-adapter") != 0 {
 		t.Fatalf("unexpected adapters: %v", invocations)
 	}
 }
@@ -2436,7 +2445,7 @@ func runsForItem(t *testing.T, storePath, itemID string) []itemRun {
 // plans, dispatches, gates and lands — and the retry's own run is what retires the
 // authorization, so a second loop over the same store holds instead of spending again.
 func TestTheLoopDispatchesAnAuthorizedRetry(t *testing.T) {
-	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
+	f := newLoopFixture(t, stub(t, "adapter", "[ \"${1:-}\" != --probe ] || exit 0\n"+committingAdapter))
 	const failedRun = "run-item_041-20260909T000000Z"
 	fixtureAt(t, f.store,
 		itemRecordFenced("item_041", "in-queue", "", []string{"candidate.txt"}),
@@ -2708,13 +2717,13 @@ func TestARedGatePinsTheHeadAndFreezesNoVerdict(t *testing.T) {
 	if result.Stop != drain.StopQueueDrained {
 		t.Fatalf("the loop stopped %q (%s), want %q", result.Stop, result.Detail, drain.StopQueueDrained)
 	}
-	pinned := strings.TrimSpace(git(t, f.root, "rev-parse", "refs/tillr/runs/run-item_041-a1"))
+	pinned := strings.TrimSpace(git(t, f.root, "rev-parse", "refs/tillr/runs/run-item_041-a1-n1"))
 	if pinned == "" {
 		t.Fatal("the refused head was not pinned")
 	}
 	// The refusal goes back to the worker, and the second, identical one waits on the owner
 	// as a conflict: the item is blocked by that conflict, not by a verdict.
-	if strings.TrimSpace(git(t, f.root, "rev-parse", "refs/tillr/runs/run-item_041-a2")) == "" {
+	if strings.TrimSpace(git(t, f.root, "rev-parse", "refs/tillr/runs/run-item_041-a2-n1")) == "" {
 		t.Fatal("the returned run's refused head was not pinned")
 	}
 	returnedThenRepeated(t, f.store, result, "item_041", drain.RefusalGate)

@@ -144,9 +144,13 @@ func (r HeavyRunner) settleHeavyRedChecks(ctx context.Context, run *HeavyRun) er
 		if run.BaseSHA != "" && run.BaseSHA != run.TipSHA && c.CheckID != "" && !c.GoTimedOut && c.Stalls < 2 {
 			red, fault, reason, err := r.FindFirstRed(ctx, *run, *c)
 			if err != nil {
-				return err
-			}
-			if !fault && red != "" {
+				if ctx.Err() != nil || CleanupLost(err) {
+					return err
+				}
+				if c.Detail == "" {
+					c.Detail = err.Error()
+				}
+			} else if !fault && red != "" {
 				culprit = red
 				c.FirstRedLanding = red
 				attributed[red] = true

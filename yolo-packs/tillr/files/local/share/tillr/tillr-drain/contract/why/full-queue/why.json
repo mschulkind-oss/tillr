@@ -138,11 +138,11 @@
       "why": "agent-limit",
       "class": "waits on work",
       "where": "queue",
-      "mover": "drain; run-ready-a1",
+      "mover": "drain; run-ready-a1-n1",
       "since": "current plan",
       "class_source": "planner",
       "waiting_on": [
-        "run-ready-a1"
+        "run-ready-a1-n1"
       ],
       "decision": {
         "selected_workflow": "single-worker@v1",
@@ -152,11 +152,11 @@
         "transition_id": "transition-second-ready-a1-queued",
         "attempt": 1,
         "from": "queued",
-        "decision_id": "decision-second-ready-a1-queued-3e262c4f00bf24877f72ec3aebd983c87dc0ea2e0203ba1e1fce7eac082f4613",
+        "decision_id": "decision-second-ready-a1-queued-2f21ace811753f336b93fe31fce9fa5ca64e567113e7ad3748f96ed208e7a6d4",
         "item_id": "second-ready",
         "action": "hold",
         "reason": "agent-limit",
-        "deferred_by": "run-ready-a1",
+        "deferred_by": "run-ready-a1-n1",
         "seat": "build"
       }
     }

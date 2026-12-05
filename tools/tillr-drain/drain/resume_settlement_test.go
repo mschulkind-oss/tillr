@@ -38,7 +38,7 @@ func (s *continuationSteps) Run(ctx context.Context, req run.Request) (run.Recor
 	}
 	var rec run.Record
 	err = json.Unmarshal(env.Payload, &rec)
-	return rec, "", err
+	return rec, logTail(rec.ArtifactRefs), err
 }
 func (s *continuationSteps) Gate(ctx context.Context, c Candidate) (GateOutcome, error) {
 	s.gates++
@@ -78,6 +78,10 @@ func continuationFixture(t *testing.T, command string) (refusalLoopFixture, *Loo
 }
 
 func continuationDispatchFixture(t *testing.T, command string, orphaned bool) (refusalLoopFixture, *Loop, *continuationSteps, Decision) {
+	return continuationDispatchFixtureWithWorkflow(t, command, orphaned, true)
+}
+
+func continuationDispatchFixtureWithWorkflow(t *testing.T, command string, orphaned, keepWorkflow bool) (refusalLoopFixture, *Loop, *continuationSteps, Decision) {
 	t.Helper()
 	f, l := passFixture(t, "item-a")
 	l.cfg.Lanes = []string{"lane-1"}
@@ -95,6 +99,9 @@ func continuationDispatchFixture(t *testing.T, command string, orphaned bool) (r
 	writeForkFile(t, filepath.Join(dir, BriefFile), "continue this attempt\n")
 	writeForkFile(t, filepath.Join(dir, SessionIDFile), "33b5f2d2-0cd4-4a49-b293-c58f5635561f\n")
 	plan := mustPlan(t, l)[0]
+	if !keepWorkflow {
+		plan.decision.Workflow = nil
+	}
 	runDir := RunDir(f.root, plan.decision.RunRequest.RunID)
 	if err := os.MkdirAll(runDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -130,7 +137,7 @@ func settleContinuation(t *testing.T, l *Loop, result *LoopResult) {
 func TestResumeReopensExaminedAttemptAndSettlesOnce(t *testing.T) {
 	for _, first := range []string{"kill -TERM $$", "exit 0"} {
 		t.Run(first, func(t *testing.T) {
-			f, l, steps, d := continuationFixture(t, first)
+			f, l, steps, d := continuationDispatchFixtureWithWorkflow(t, first, true, false)
 			var result LoopResult
 			settleContinuation(t, l, &result)
 			before := readContinuationWork(t, f)
@@ -217,7 +224,7 @@ func replayContinuation(t *testing.T, f refusalLoopFixture) {
 }
 
 func TestResumeMultipleInterruptedSegmentsAndReplay(t *testing.T) {
-	f, l, steps, d := continuationFixture(t, "kill -TERM $$")
+	f, l, steps, d := continuationDispatchFixtureWithWorkflow(t, "kill -TERM $$", true, false)
 	var result LoopResult
 	settleContinuation(t, l, &result)
 	cfg := ResumeConfig{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, Steps: steps, Now: func() time.Time { return steps.at }}
@@ -259,7 +266,7 @@ func TestResumeMultipleInterruptedSegmentsAndReplay(t *testing.T) {
 func TestResumeDoesNotReopenJudgedOrLandedAttempt(t *testing.T) {
 	for _, kind := range []string{GateVerdictKind, "land.landing", candidateGatedKind} {
 		t.Run(kind, func(t *testing.T) {
-			f, l, steps, d := continuationFixture(t, "exit 0")
+			f, l, steps, d := continuationDispatchFixtureWithWorkflow(t, "exit 0", true, false)
 			var result LoopResult
 			settleContinuation(t, l, &result)
 			if kind == "land.landing" {
@@ -295,7 +302,7 @@ func TestResumeDoesNotReopenJudgedOrLandedAttempt(t *testing.T) {
 }
 
 func TestResumeKeepsBoundaryFaultAndSupersedesSegmentCandidate(t *testing.T) {
-	f, l, steps, d := continuationFixture(t, "exit 0")
+	f, l, steps, d := continuationDispatchFixtureWithWorkflow(t, "exit 0", true, false)
 	var result LoopResult
 	settleContinuation(t, l, &result)
 	fixtureWrite(t, f, func(tx *store.Tx) error {

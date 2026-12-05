@@ -32,14 +32,14 @@ func TestPlanDispatchesAQueuedItemOntoAnAvailableLane(t *testing.T) {
 	if got.ItemID != "item_042" || got.LaneID != "item_042" {
 		t.Fatalf("the decision names item %q on lane %q", got.ItemID, got.LaneID)
 	}
-	if got.DecisionID != "decision-item_042-a1-queued-running" {
+	if got.DecisionID != "decision-item_042-a1-n1-queued-running" {
 		t.Fatalf("the decision id is %q", got.DecisionID)
 	}
 	request := got.RunRequest
 	if request == nil {
 		t.Fatalf("a dispatch carries no run_request")
 	}
-	if request.RunID != "run-item_042-a1" || request.ItemID != "item_042" || request.LaneID != "item_042" {
+	if request.RunID != "run-item_042-a1-n1" || request.ItemID != "item_042" || request.LaneID != "item_042" {
 		t.Fatalf("the request names run %q / item %q / lane %q", request.RunID, request.ItemID, request.LaneID)
 	}
 	// The command is the policy's backend composed for the adapter: the program, the
@@ -558,10 +558,10 @@ func TestPlanIsDeterministic(t *testing.T) {
 	// The record time is injected, and identities name the attempt. Re-running the
 	// same plan therefore answers the same bytes without reading the process clock.
 	for _, record := range readDecisions(t, first) {
-		if want := "decision-" + record.Payload.ItemID + "-a1-queued-running"; record.Payload.DecisionID != want {
+		if want := "decision-" + record.Payload.ItemID + "-a1-n1-queued-running"; record.Payload.DecisionID != want {
 			t.Fatalf("the decision id is %q, want %q", record.Payload.DecisionID, want)
 		}
-		if want := "run-" + record.Payload.ItemID + "-a1"; record.Payload.RunRequest.RunID != want {
+		if want := "run-" + record.Payload.ItemID + "-a1-n1"; record.Payload.RunRequest.RunID != want {
 			t.Fatalf("the run id is %q, want %q", record.Payload.RunRequest.RunID, want)
 		}
 	}

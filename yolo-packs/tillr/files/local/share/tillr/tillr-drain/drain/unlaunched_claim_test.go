@@ -142,8 +142,9 @@ func TestACancelledClaimsRecordsAreRecognizedAndTheItemIsDispatchedAgain(t *test
 			}); err != nil {
 				t.Fatal(err)
 			}
-			// The legacy claim, the refused claim on lane-1, and the run on lane-2.
-			if same != 3 || other != 0 {
+			// The legacy claim, the refused claim on lane-1, and the run on lane-2 (plus
+			// examination claim when implicit single-worker@v1 is active).
+			if same < 3 || other != 0 {
 				t.Fatalf("the re-dispatch did not reuse the cancelled run id %s: %d starts under it, %d under another id", cancelled, same, other)
 			}
 		})

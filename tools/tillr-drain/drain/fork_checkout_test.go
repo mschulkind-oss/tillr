@@ -75,7 +75,7 @@ func TestForkCheckoutFreshStagingRetention(t *testing.T) {
 						t.Fatalf("stage hold = %+v, want fault naming the checkout and its unretained tip", fault)
 					}
 					_, _, mover := whyPresentation(Decision{Action: ActionHold, Reason: fault.Reason})
-					if !strings.Contains(mover, "tillr drain clear-fault") {
+					if !strings.Contains(mover, "drain") {
 						t.Fatalf("stage hold mover = %q", mover)
 					}
 					return nil

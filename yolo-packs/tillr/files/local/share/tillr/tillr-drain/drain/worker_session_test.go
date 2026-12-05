@@ -53,9 +53,13 @@ func TestReturnedWorkerKeepsLaneAndSession(t *testing.T) {
 			if got := runGit(t, target, "rev-parse", "HEAD"); got != head {
 				t.Fatalf("refused lane was reset: %s != %s", got, head)
 			}
-			second := mustPlan(t, l)[0].decision
+			plan := mustPlan(t, l)[0]
+			second := plan.decision
 			if second.LaneID != lane || second.RunRequest.RunID == first.decision.RunRequest.RunID {
 				t.Fatalf("returned turn lost lane or distinct record: %+v", second)
+			}
+			if ok, _, err := l.applyPlan(context.Background(), plan, base, l.cfg.Now()); err != nil || !ok {
+				t.Fatalf("applyPlan: %v %v", ok, err)
 			}
 			staged, err := l.stageDispatches(context.Background(), []Decision{second}, base, &LoopResult{})
 			if err != nil || len(staged) != 1 {

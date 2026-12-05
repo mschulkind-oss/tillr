@@ -55,7 +55,7 @@ IFS= read -r prompt < "$TILLR_RESUME_PROMPT_FILE"
 case "$prompt" in *candidate.txt*"one requested commit"*) ;; *) exit 71 ;; esac
 `
 			if commit {
-				command += "git commit -qm finished\n"
+				command += "git commit -qm finished\nprintf 'RESULT: done\\n'\n"
 			} else {
 				command += "exit 0\n"
 			}
@@ -179,7 +179,7 @@ func TestDirtyExitContinuesAKilledContinuationAgain(t *testing.T) {
 }
 
 func TestCleanExitDoesNotContinue(t *testing.T) {
-	_, l, original, _ := continuationDispatchFixture(t, "exit 0", false)
+	_, l, original, _ := continuationDispatchFixture(t, "printf 'RESULT: done\\n'", false)
 	steps := &commitContinuationSteps{continuationSteps: original}
 	l.cfg.Steps = steps
 	var result LoopResult
@@ -227,7 +227,7 @@ func TestDirtyExitContinuesForAsLongAsEachContinuationChangesTheWork(t *testing.
 if [ -f candidate.txt ] && [ "$(wc -l < candidate.txt)" -ge 4 ]; then exit 1; fi
 echo step >> candidate.txt
 if [ "$TILLR_SESSION_MODE" = new ]; then exit 0; fi
-if [ "$(wc -l < candidate.txt)" -ge 4 ]; then git add candidate.txt; git commit -qm finished; fi
+if [ "$(wc -l < candidate.txt)" -ge 4 ]; then git add candidate.txt; git commit -qm finished; printf 'RESULT: done\n'; fi
 exit 0
 `
 	_, l, original, _ := continuationDispatchFixture(t, command, false)

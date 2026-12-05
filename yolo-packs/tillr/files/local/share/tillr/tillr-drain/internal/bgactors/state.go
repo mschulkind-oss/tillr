@@ -85,6 +85,10 @@ type State struct {
 	refreshing   bool
 	refreshSince time.Time
 
+	// PassSignals counts facts that land while a pass plans (an examination ending), so a pass can tell that a fact it did not plan
+	// against arrived while it planned (an examination finished and raised a conflict).
+	PassSignals atomic.Int64
+
 	DocsGen  atomic.Int64
 	TrunkGen atomic.Int64
 	GCGen    atomic.Int64

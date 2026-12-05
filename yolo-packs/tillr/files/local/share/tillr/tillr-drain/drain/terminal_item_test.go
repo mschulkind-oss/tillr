@@ -101,7 +101,7 @@ func newPendingTerminalFixture(t *testing.T, candidate bool, report string) pend
 	}
 	stamp := l.cfg.Now().Format(time.RFC3339)
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		return applyTerminal(tx, run.Record{RunID: runID, ItemID: "item-a", LaneID: "lane-1", Backend: "fixture", State: run.StateExited, ExitCode: countPtr(0), StartedAt: stamp, FinishedAt: stamp, ArtifactRefs: refs})
+		return applyTerminal(tx, run.Record{RunID: runID, ItemID: "item-a", LaneID: "lane-1", Backend: "fixture", State: run.StateExited, ExitCode: countPtr(0), EndCause: run.EndNormalExit, StartedAt: stamp, FinishedAt: stamp, ArtifactRefs: refs})
 	})
 	if candidate {
 		c := Candidate{ItemID: "item-a", RunID: runID, LaneID: "lane-1", Worktree: lane, BaseSHA: base, HeadSHA: head, Request: plan.decision.RunRequest}

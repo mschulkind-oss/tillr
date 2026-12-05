@@ -363,6 +363,9 @@ func TestDirtyWaitReopensWhenTheEditStopsConflictingWhileStillDirty(t *testing.T
 	writeForkFile(t, filepath.Join(lane2, "other.txt"), "other\n")
 	runGit(t, lane2, "add", "other.txt")
 	runGit(t, lane2, "commit", "-qm", "item b")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, dispatchStartedKind, "run-item-b-a1", pendingWork{Decision: Decision{ItemID: "item-b", LaneID: "lane-2", RunRequest: &run.Request{RunID: "run-item-b-a1", ItemID: "item-b", LaneID: "lane-2", Backend: "fixture"}}}, l.cfg.Now())
+	})
 	var other LoopResult
 	stop, landedB, err := l.Verify(context.Background(), Candidate{ItemID: "item-b", RunID: "run-item-b-a1", LaneID: "lane-2", Worktree: lane2, BaseSHA: base, HeadSHA: runGit(t, lane2, "rev-parse", "HEAD")}, &other, nil)
 	if err != nil || stop != "" || !landedB {

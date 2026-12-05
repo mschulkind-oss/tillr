@@ -26,6 +26,10 @@ func TestDesignerPolicyAdapterPauseKindPaths(t *testing.T) {
 			if tc.absolute {
 				root := filepath.Join(f.root, "install")
 				t.Setenv("TILLR_INSTALL_ROOT", root)
+				if err := os.MkdirAll(filepath.Join(root, "workflows"), 0755); err != nil {
+					t.Fatal(err)
+				}
+				writeForkFile(t, filepath.Join(root, "workflows", "single-worker@v1.json"), `{"name":"single-worker","version":1,"stages":[{"id":"work","kind":"agent","seat":"build","access":"write"}],"edges":[]}`+"\n")
 				dir = filepath.Join(root, "tillr-run", "backends", "pi")
 			}
 			if err := os.MkdirAll(dir, 0755); err != nil {

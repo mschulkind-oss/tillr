@@ -44,8 +44,10 @@ var nonEffectfulPassPhases = map[string]bool{
 	"report_alarms":                true,
 	"snapshot_idle_siblings":       true,
 	"take_completion":              true,
+	"unrelated_failure_stop":       true,
 	"wait_for_trigger":             true,
 	"watch_claimed_siblings":       true,
+	"whale_bound_promote":          true,
 }
 
 type effectfulStepFaultRow struct {

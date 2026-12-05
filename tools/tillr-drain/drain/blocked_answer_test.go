@@ -136,7 +136,7 @@ fi
 	record, err := os.ReadFile(filepath.Join(f.root, ".tillr", "loop", routed, "conflict.json"))
 	wantEvidence := "c1 contradicts the API"
 	if repeat {
-		wantEvidence = drain.IdenticalRepeatPrefix + " run run-item-route-a2 ended (refused at no-op) with the same evidence as run run-item-route-a1"
+		wantEvidence = drain.IdenticalRepeatPrefix + " run run-item-route-a2-n1 ended (refused at no-op) with the same evidence as run run-item-route-a1-n1"
 	}
 	if err != nil || !strings.Contains(string(record), wantEvidence) {
 		t.Fatalf("conflict record %s / %v", record, err)

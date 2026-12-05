@@ -176,15 +176,19 @@ func (s *orphanReplaceSteps) Run(ctx context.Context, req run.Request) (run.Reco
 	runGit(s.t, wt, "add", ".")
 	runGit(s.t, wt, "commit", "-qm", "replacement "+req.RunID)
 	zero := 0
+	reportPath := filepath.Join(s.f.laneRoot, req.LaneID, req.RunID+"-report.md")
+	writeItemTestFile(s.t, reportPath, "RESULT: done\n")
 	rec := run.Record{
-		RunID:      req.RunID,
-		ItemID:     req.ItemID,
-		LaneID:     req.LaneID,
-		Backend:    req.Backend,
-		State:      run.StateExited,
-		ExitCode:   &zero,
-		StartedAt:  "2026-11-27T01:00:00Z",
-		FinishedAt: "2026-11-27T01:01:00Z",
+		RunID:        req.RunID,
+		ItemID:       req.ItemID,
+		LaneID:       req.LaneID,
+		Backend:      req.Backend,
+		State:        run.StateExited,
+		ExitCode:     &zero,
+		EndCause:     run.EndNormalExit,
+		StartedAt:    "2026-11-27T01:00:00Z",
+		FinishedAt:   "2026-11-27T01:01:00Z",
+		ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}},
 	}
 	st, err := store.Open(ctx, s.f.storePath, true)
 	if err != nil {

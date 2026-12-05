@@ -36,14 +36,31 @@ func (s *schedulingSteps) Run(ctx context.Context, req run.Request) (run.Record,
 	writeForkFile(s.t, filepath.Join(path, "candidate.txt"), "candidate\n")
 	runGit(s.t, path, "add", "candidate.txt")
 	runGit(s.t, path, "commit", "-qm", "candidate")
-	rec := run.Record{RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend, State: run.StateExited, Resumed: req.Resume, ExitCode: countPtr(0), StartedAt: time.Now().UTC().Format(time.RFC3339), FinishedAt: time.Now().UTC().Format(time.RFC3339), ArtifactRefs: []run.ArtifactRef{}}
+	reportPath := filepath.Join(s.fixture.laneRoot, req.LaneID, req.RunID+"-report.md")
+	writeForkFile(s.t, reportPath, "RESULT: done\n")
+	rec := run.Record{RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend, State: run.StateExited, Resumed: req.Resume, ExitCode: countPtr(0), EndCause: run.EndNormalExit, StartedAt: time.Now().UTC().Format(time.RFC3339), FinishedAt: time.Now().UTC().Format(time.RFC3339), ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}}}
 	st, err := store.Open(ctx, s.fixture.storePath, true)
 	if err != nil {
 		return rec, "", err
 	}
 	defer st.Close()
 	err = st.WriteTx(ctx, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
-	return rec, "", err
+	return rec, "RESULT: done\n", err
+}
+
+func (s *schedulingSteps) Land(ctx context.Context, c Candidate) (LandOutcome, error) {
+	st, err := store.Open(ctx, s.fixture.storePath, true)
+	if err != nil {
+		return LandOutcome{}, err
+	}
+	defer st.Close()
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = ?`, StateLanded, c.ItemID)
+		return err
+	}); err != nil {
+		return LandOutcome{}, err
+	}
+	return LandOutcome{Result: LandLanded, TrunkAfter: c.HeadSHA}, nil
 }
 
 func (s *schedulingSteps) Gate(ctx context.Context, c Candidate) (GateOutcome, error) {
@@ -100,11 +117,18 @@ func TestABlockedContinuationOrGateDoesNotHoldASiblingsNextItem(t *testing.T) {
 					runGit(t, path, "commit", "-qm", "candidate")
 				}
 				exitCode := countPtr(exit)
+				endCause := run.EndNormalExit
+				var refs []run.ArtifactRef
 				if state == run.StateTimedOut {
 					exitCode = nil
+					endCause = ""
+				} else {
+					reportPath := filepath.Join(dir, d.RunRequest.RunID+"-report.md")
+					writeForkFile(t, reportPath, "RESULT: done\n")
+					refs = []run.ArtifactRef{{Kind: "report", Ref: reportPath}}
 				}
 				fixtureWrite(t, f, func(tx *store.Tx) error {
-					return applyTerminal(tx, run.Record{RunID: d.RunRequest.RunID, ItemID: d.ItemID, LaneID: d.LaneID, Backend: "fixture", State: state, ExitCode: exitCode, StartedAt: l.cfg.Now().Format(time.RFC3339), FinishedAt: l.cfg.Now().Format(time.RFC3339), ArtifactRefs: []run.ArtifactRef{}})
+					return applyTerminal(tx, run.Record{RunID: d.RunRequest.RunID, ItemID: d.ItemID, LaneID: d.LaneID, Backend: "fixture", State: state, ExitCode: exitCode, EndCause: endCause, StartedAt: l.cfg.Now().Format(time.RFC3339), FinishedAt: l.cfg.Now().Format(time.RFC3339), ArtifactRefs: refs})
 				})
 			}
 			ctx, cancel := context.WithCancel(context.Background())

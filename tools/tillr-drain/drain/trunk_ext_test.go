@@ -253,8 +253,9 @@ func TestAGateFailureRedOnlyOnAnOldBaseFilesNoFixer(t *testing.T) {
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 	base := git(t, f.root, "rev-parse", "main")
 	var tip string
+	intersectingGate := strings.ReplaceAll(failingGateBody, `"reads":["src/"]`, `"reads":["candidate.txt"]`)
 	steps := &trunkSteps{
-		ProcessSteps: f.steps(t, stub(t, "gate", failingGateBody), always(t, "land", 0), always(t, "verdict", 0)),
+		ProcessSteps: f.steps(t, stub(t, "gate", intersectingGate), always(t, "land", 0), always(t, "verdict", 0)),
 		replays:      map[string]drain.ReplayOutcome{base: {Red: []string{"unit"}, Known: true}},
 		beforeReplay: func() {
 			if err := os.WriteFile(filepath.Join(f.root, "repair.txt"), []byte("repaired\n"), 0o644); err != nil {
@@ -327,11 +328,12 @@ exit 0
 		// to start at base by setting refs/tillr/green to base and policy lane_base=green?
 		// Simpler: move main back to base, start the run, and advance main to tip on gate!
 		git(t, f.root, "update-ref", "refs/heads/main", base)
+		intersectingGate := strings.ReplaceAll(failingGateBody, `"reads":["src/"]`, `"reads":["candidate.txt"]`)
 		gateWithTrunkMove := `if [ -f tools/gate/checks/unit.json ]; then
   if [ -z "${TRUNK_MOVED:-}" ]; then
     git -C "` + f.root + `" update-ref refs/heads/main "` + tip + `"
   fi
-` + failingGateBody + `fi
+` + intersectingGate + `fi
 exit 0
 `
 		steps := &trunkSteps{
@@ -379,7 +381,8 @@ exit 0
 	t.Run("rebase_conflict_stays_on_base", func(t *testing.T) {
 		conflictAdapter := `echo "worker edit" > shared.txt
 git add shared.txt
-git commit -qm "worker edit shared.txt"
+git -c user.name=stub -c user.email=stub@example.invalid commit -qm "worker edit shared.txt"
+printf 'RESULT: done\n'
 `
 		f := newLoopFixture(t, stub(t, "adapter", conflictAdapter)).withSeats()
 		fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
@@ -400,8 +403,9 @@ git commit -qm "worker edit shared.txt"
 		tip := git(t, f.root, "rev-parse", "main")
 
 		git(t, f.root, "update-ref", "refs/heads/main", base)
+		intersectingGate := strings.ReplaceAll(failingGateBody, `"reads":["src/"]`, `"reads":["shared.txt"]`)
 		gateWithTrunkMove := `git -C "` + f.root + `" update-ref refs/heads/main "` + tip + `"
-` + failingGateBody
+` + intersectingGate
 		steps := &trunkSteps{
 			ProcessSteps: f.steps(t, stub(t, "gate", gateWithTrunkMove), always(t, "land", 0), always(t, "verdict", 0)),
 			replays:      map[string]drain.ReplayOutcome{},
@@ -450,8 +454,9 @@ git commit -qm "worker edit shared.txt"
 		tip := git(t, f.root, "rev-parse", "main")
 
 		git(t, f.root, "update-ref", "refs/heads/main", base)
+		intersectingGate := strings.ReplaceAll(failingGateBody, `"reads":["src/"]`, `"reads":["candidate.txt"]`)
 		gateWithTrunkMove := `git -C "` + f.root + `" update-ref refs/heads/main "` + tip + `"
-` + failingGateBody
+` + intersectingGate
 		steps := &trunkSteps{
 			ProcessSteps: f.steps(t, stub(t, "gate", gateWithTrunkMove), always(t, "land", 0), always(t, "verdict", 0)),
 			replays:      map[string]drain.ReplayOutcome{},
@@ -477,7 +482,8 @@ git commit -qm "worker edit shared.txt"
 		srcAdapter := `mkdir -p src
 echo "change" >> src/x.txt
 git add src/x.txt
-git commit -qm "edit src/x.txt"
+git -c user.name=stub -c user.email=stub@example.invalid commit -qm "edit src/x.txt"
+printf 'RESULT: done\n'
 `
 		f := newLoopFixture(t, stub(t, "adapter", srcAdapter)).withSeats()
 		fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
@@ -518,7 +524,8 @@ git commit -qm "edit src/x.txt"
 		srcAdapter := `mkdir -p src
 echo "change" >> src/x.txt
 git add src/x.txt
-git commit -qm "edit src/x.txt"
+git -c user.name=stub -c user.email=stub@example.invalid commit -qm "edit src/x.txt"
+printf 'RESULT: done\n'
 `
 		f := newLoopFixture(t, stub(t, "adapter", srcAdapter)).withSeats()
 		fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
@@ -695,8 +702,9 @@ func TestAGateFailureGreenOnTheBaseIsTheCandidatesRefusal(t *testing.T) {
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter)).withSeats()
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 	base := git(t, f.root, "rev-parse", "main")
+	intersectingGate := strings.ReplaceAll(failingGateBody, `"reads":["src/"]`, `"reads":["candidate.txt"]`)
 	steps := &trunkSteps{
-		ProcessSteps: f.steps(t, stub(t, "gate", failingGateBody), always(t, "land", 0), always(t, "verdict", 0)),
+		ProcessSteps: f.steps(t, stub(t, "gate", intersectingGate), always(t, "land", 0), always(t, "verdict", 0)),
 		replays:      map[string]drain.ReplayOutcome{},
 	}
 	result, err := runTrunkLoop(t, f, steps, io.Discard)

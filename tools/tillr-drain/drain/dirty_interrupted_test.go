@@ -634,6 +634,6 @@ func TestNormalExitClaimingCommitWithDirtyWorktreeRefusesBoundaryScopeEscape(t *
 		if len(steps.requests) != result.RefusedSteps[RefusalFence] {
 			t.Fatalf("%d runs for %d fence refusals: every run must end at the fence, none by continuation", len(steps.requests), result.RefusedSteps[RefusalFence])
 		}
-		assertFenceEscapeRefusal(t, f, "run-item-a-a1")
+		assertFenceEscapeRefusal(t, f, "run-item-a-a1-n1")
 	})
 }

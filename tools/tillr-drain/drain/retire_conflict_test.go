@@ -26,8 +26,8 @@ func (s *replayRetirementStager) Stage(ctx context.Context, spec drain.StageSpec
 
 func TestConflictRepairReappliesWorkerHeadThenRegeneratesRetirement(t *testing.T) {
 	adapter := counting + `case "$TILLR_RUN_ID" in
- *-a2)
-  git show "refs/tillr/runs/run-item-repair-a1^1:docs/work.md" > docs/work.md
+ *-a2-n1)
+  git show "refs/tillr/runs/run-item-repair-a1-n1^1:docs/work.md" > docs/work.md
   echo repaired > base.txt
   git add base.txt docs/work.md
   git -c user.name=stub -c user.email=stub@example.invalid commit -qm repaired

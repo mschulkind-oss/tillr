@@ -44,7 +44,7 @@ fi
 echo candidate > candidate.txt
 git add candidate.txt
 git -c user.name=stub -c user.email=stub@example.invalid commit -q -m candidate
-printf 'RESULT: done\n'
+printf '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"RESULT: done"}]}}\n'
 exit 0
 `
 

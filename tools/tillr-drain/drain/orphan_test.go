@@ -41,7 +41,8 @@ func TestReplacementRecoversUnboundedDeadLoopWithoutTerminalRecord(t *testing.T)
 	}
 	next := f.loop(t, &recordingSteps{}, &itemContentStager{})
 	d := mustPlan(t, next)[0].decision
-	if d.Action != ActionDispatch || !strings.Contains(d.Reason, "orphaned by a loop stop") {
+	// A graph run is recovered as a restart of its node; a bare run keeps the orphan reason.
+	if d.Action != ActionDispatch || !(d.WorkflowRestart || strings.Contains(d.Reason, "orphaned by a loop stop")) {
 		t.Fatalf("dead unbounded run did not recover and re-dispatch in Pass 1: %+v", d)
 	}
 	// The original dispatch and the replacement's reap each applied a transition.
@@ -77,7 +78,7 @@ func TestThreeDeadSupervisorsDoNotSpendAnyAttemptBudget(t *testing.T) {
 	f, l := passFixture(t, "item-a")
 	for attempt := 1; attempt <= 3; attempt++ {
 		p := mustPlan(t, l)[0]
-		if p.decision.Action != ActionDispatch || p.decision.Attempt != attempt || p.decision.Readmitted || p.decision.RetryID != "" {
+		if p.decision.Action != ActionDispatch || p.decision.Attempt != attempt || p.decision.Readmitted || p.decision.RetryID != "" || p.decision.Reason == "failover" {
 			t.Fatalf("dispatch %d: %+v", attempt, p.decision)
 		}
 		deadOwnerClaim(t, f, l, p)
@@ -133,6 +134,7 @@ func TestDeadExaminationReleasesOnlyItsLeaseAndKeepsTheTerminalResult(t *testing
 func TestDeadOwnerDoesNotExemptAnIndependentlySignaledTerminalRun(t *testing.T) {
 	f, l := passFixture(t, "item-a")
 	p := mustPlan(t, l)[0]
+	p.decision.Workflow = nil
 	deadOwnerClaim(t, f, l, p)
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		return applyTerminal(tx, run.Record{RunID: p.decision.RunRequest.RunID, ItemID: "item-a", LaneID: p.decision.LaneID, Backend: "fixture", State: run.StateExited, ExitCode: countPtr(-1), StartedAt: l.cfg.Now().Format("2006-01-02T15:04:05Z07:00"), FinishedAt: l.cfg.Now().Format("2006-01-02T15:04:05Z07:00"), ArtifactRefs: []run.ArtifactRef{}, EndCause: run.EndSignal})

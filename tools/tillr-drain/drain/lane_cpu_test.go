@@ -34,7 +34,7 @@ func TestLoopRecordsPerLaneCPUByActivityCategory(t *testing.T) {
 		t.Fatalf("the loop landed %d candidate(s), want 1: %s", result.Landed, result.Detail)
 	}
 
-	const runID = "run-item_cpu_1-a1"
+	const runID = "run-item_cpu_1-a1-n1"
 
 	// 1. steps.jsonl carries cpu_time_ms, cpu_source, and category for each step.
 	rawSteps, err := os.ReadFile(filepath.Join(drain.RunDir(f.root, runID), drain.StepsFile))

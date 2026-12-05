@@ -584,7 +584,11 @@ func TestIntakeLandingOfferReexaminesNoChangeOffer(t *testing.T) {
 	f, l := setupSingleWorkerNoChange(t, ctx, steps, run.EndingCallSuspends)
 	l.cfg.Lanes = []string{"lane-1"}
 	base := runGit(t, f.root, "rev-parse", TrunkRef)
-	d := mustPlan(t, l)[0].decision
+	p := mustPlan(t, l)[0]
+	d := p.decision
+	if ok, _, err := l.applyPlan(ctx, p, base, l.cfg.Now()); err != nil || !ok {
+		t.Fatalf("applyPlan: ok=%v err=%v", ok, err)
+	}
 	staged, err := l.stageDispatches(ctx, []Decision{d}, base, &LoopResult{})
 	if err != nil || len(staged) != 1 {
 		t.Fatalf("stage: %v (len=%d)", err, len(staged))

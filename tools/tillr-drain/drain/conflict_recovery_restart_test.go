@@ -20,7 +20,7 @@ func TestInterruptedRecoveredRepairSettlesExistingCommitWithoutColdRestart(t *te
 	}
 	marker := filepath.Join(signals, "repair-committed")
 	adapter := stub(t, "adapter", fmt.Sprintf(`case "$TILLR_RUN_ID" in
- *-a2)
+ *-a2-n1)
   if [ -f %q ]; then echo duplicate-cold-repair; printf 'RESULT: done\n'; exit 0; fi
   echo repair-only-marker
   echo repaired > base.txt
@@ -83,7 +83,7 @@ esac
 	if err != nil || stopped.Stop != drain.StopOperatorStop {
 		t.Fatalf("operator stop: %+v / %v", stopped, err)
 	}
-	logPath := filepath.Join(f.laneRoot, "lane-1", "run-item_041-a2.log")
+	logPath := filepath.Join(f.laneRoot, "lane-1", "run-item_041-a2-n1.log")
 	before := readText(t, logPath)
 	writeFile(t, marker+".release", "finish")
 	restarted, restartErr := f.newLoopWith(t, 1, steps, stage, os.Stderr).Run(context.Background())
@@ -97,7 +97,7 @@ esac
 	found := false
 	owned := false
 	for _, e := range eventsOf(t, f.store) {
-		if e.Kind == "drain.started" && e.ObjectID != nil && *e.ObjectID == "run-item_041-a2" {
+		if e.Kind == "drain.started" && e.ObjectID != nil && *e.ObjectID == "run-item_041-a2-n1" {
 			var work struct {
 				Decision drain.Decision `json:"decision"`
 			}
@@ -109,7 +109,7 @@ esac
 			}
 			owned = true
 		}
-		if e.Kind == "drain.candidate" && strings.Contains(string(e.Payload), "run-item_041-a2") && strings.Contains(string(e.Payload), head) {
+		if e.Kind == "drain.candidate" && strings.Contains(string(e.Payload), "run-item_041-a2-n1") && strings.Contains(string(e.Payload), head) {
 			found = true
 		}
 	}

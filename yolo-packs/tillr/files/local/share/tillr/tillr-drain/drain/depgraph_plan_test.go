@@ -181,7 +181,13 @@ func TestMissingTargetAndMissingFragmentHoldWithDiagnosticDrain(t *testing.T) {
 	tick := Pass{Root: f.root, StorePath: f.storePath, Now: "2026-12-03T00:00:00Z", AvailableLanes: &lanes, ItemWorktrees: true}
 
 	policy := *l.cfg.Policy
-	policy.Seats = map[string]string{"build": l.cfg.Policy.Seats["build"], "design": l.cfg.Policy.Seats["build"]}
+	backend := policy.FirstBackend("", "build")
+	if backend == "" {
+		backend = "fixture"
+	}
+	policy.Seats = map[string]string{"build": backend, "design": backend}
+	policy.SeatLists = map[string][]string{"build": {backend}, "design": {backend}}
+	policy.SeatShares = map[string][]float64{"build": {1}, "design": {1}}
 	// Turn 1: OQ-DDQ4 Option A routes one design-seat repair turn for item-design-broken,
 	// while item-build-broken holds immediately with ReasonDependencyTargetMissing.
 	decs1 := planDecisions(t, f.storePath, tick, &policy, vantage.Preloaded(f.root, idx))

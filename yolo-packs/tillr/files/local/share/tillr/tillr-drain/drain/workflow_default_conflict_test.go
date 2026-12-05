@@ -56,7 +56,7 @@ func TestSeatDefaultConflictFixRunsOneNode(t *testing.T) {
 	if result.Landed != 1 || len(stage.specs) != 2 {
 		t.Fatalf("runs: %+v specs=%+v", result, stage.specs)
 	}
-	if stage.specs[1].Node != nil || stage.specs[1].Returned == nil || stage.specs[1].Returned.Cause != drain.RefusalConflict {
+	if (stage.specs[1].Node != nil && stage.specs[1].Node.ID != "work") || stage.specs[1].Returned == nil || stage.specs[1].Returned.Cause != drain.RefusalConflict {
 		t.Fatalf("repair expanded: %+v", stage.specs[1])
 	}
 }

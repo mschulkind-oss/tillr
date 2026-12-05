@@ -261,7 +261,9 @@ func TestDeliveryObstacleSettlesOnWorkflowWritingNodes(t *testing.T) {
 				if steps.ended == 0 {
 					t.Fatalf("the writing node never ran: %+v", steps.runs)
 				}
-				graphPass(t, l, &LoopResult{})
+				if c.kind != "" || workflow != singleWorkerWorkflow {
+					graphPass(t, l, &LoopResult{})
+				}
 				got, err := boundary.RecordedDelivery(context.Background(), f.storePath, "item-a")
 				if err != nil {
 					t.Fatal(err)

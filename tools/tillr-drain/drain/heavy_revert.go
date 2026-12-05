@@ -97,6 +97,11 @@ func (l *Loop) revertLanding(ctx context.Context, tip, landing string, checks []
 		return RevertOutcome{Reverted: prior}, nil
 	}
 	ids := heavyIDs(checks)
+	if priorDrop, err := droppedRevertFor(ctx, l.cfg.Store, landing, ids); err != nil {
+		return RevertOutcome{}, err
+	} else if priorDrop != "" {
+		return RevertOutcome{Dropped: priorDrop}, nil
+	}
 	logs := l.snapshotCheckLogs(filepath.Join(".revert", "logs", tip, landing), l.heavyCheckLogs(tip, checks))
 	record := revertPayload{Landing: landing, Tip: tip, Checks: ids, CheckLogs: logs}
 	refuse := func(reason string) (RevertOutcome, error) {
@@ -962,6 +967,10 @@ func (l *Loop) landDisabledTests(ctx context.Context, run HeavyRun) error {
 	if err != nil {
 		return err
 	}
+	live, err = l.linkMatchingOpenFixers(ctx, run.TipSHA, live)
+	if err != nil {
+		return err
+	}
 	run.Checks = live
 	disabled := disabledByRun(run)
 	if len(disabled) == 0 {
@@ -1250,4 +1259,57 @@ func (l *Loop) landingsSince(ctx context.Context, since, tip string) []string {
 		}
 	}
 	return landings
+}
+
+func droppedRevertFor(ctx context.Context, storePath, landing string, ids []string) (string, error) {
+	if storePath == "" || landing == "" || len(ids) == 0 {
+		return "", nil
+	}
+	s, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		return "", err
+	}
+	defer s.Close()
+	want := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		want[id] = true
+	}
+	var reason string
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		rows, err := r.Query(`SELECT payload FROM events WHERE kind = ? AND object_type = 'landing' AND object_id = ? AND json_extract(payload, '$.result') = 'dropped' ORDER BY seq DESC`, RevertKind, landing)
+		if err != nil {
+			if strings.Contains(err.Error(), "no such table") {
+				return nil
+			}
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var raw string
+			if err := rows.Scan(&raw); err != nil {
+				return err
+			}
+			var p revertPayload
+			if json.Unmarshal([]byte(raw), &p) != nil || p.Reason == "" {
+				continue
+			}
+			seen := make(map[string]bool, len(p.Checks))
+			for _, id := range p.Checks {
+				seen[id] = true
+			}
+			allCovered := true
+			for id := range want {
+				if !seen[id] {
+					allCovered = false
+					break
+				}
+			}
+			if allCovered {
+				reason = p.Reason
+				return nil
+			}
+		}
+		return rows.Err()
+	})
+	return reason, err
 }

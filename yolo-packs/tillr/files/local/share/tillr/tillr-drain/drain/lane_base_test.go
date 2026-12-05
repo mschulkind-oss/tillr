@@ -37,6 +37,7 @@ func TestLaneBasePlannerRequiresGitForLandedBlockers(t *testing.T) {
 		_, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='blocker'`)
 		return err
 	})
+	runGit(t, f.root, "update-ref", GreenRef, runGit(t, f.root, "rev-parse", TrunkRef))
 	t.Setenv("PATH", scratchUnderDurable(t))
 	if _, err := provedLaneBase(context.Background(), f.root, "green"); err == nil || !strings.Contains(err.Error(), "git") {
 		t.Fatalf("missing Git silently bypassed lane-base proof: %v", err)
@@ -58,6 +59,7 @@ func TestLaneBasePolicyStagesAndRecordsSelectedCommit(t *testing.T) {
 				ids = append(ids, "item-z")
 			}
 			f, l := passFixture(t, ids...)
+			l.cfg.Policy.Seats = map[string]string{"build": "fixture"}
 			base := runGit(t, f.root, "rev-parse", TrunkRef)
 			runGit(t, f.root, "commit", "--allow-empty", "-qm", "unproved tip")
 			tip := runGit(t, f.root, "rev-parse", TrunkRef)
@@ -84,9 +86,10 @@ func TestLaneBasePolicyStagesAndRecordsSelectedCommit(t *testing.T) {
 				t.Fatal(err)
 			}
 			l.cfg.Stage = &LaneStager{Root: f.root, LaneRoot: l.cfg.LaneRoot, Store: f.storePath, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md")}
-			ok, work, err := l.applyPlan(context.Background(), mustPlan(t, l)[0], tip, l.cfg.Now())
+			plan := mustPlan(t, l)[0]
+			ok, work, err := l.applyPlan(context.Background(), plan, tip, l.cfg.Now())
 			if err != nil || !ok || work == nil {
-				t.Fatalf("claim: %v %v %+v", err, ok, work)
+				t.Fatalf("claim: %v %v %+v (plan=%+v)", err, ok, work, plan.decision)
 			}
 			if work.BaseSHA != want {
 				t.Fatalf("recorded base=%s want=%s", work.BaseSHA, want)

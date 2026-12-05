@@ -52,6 +52,7 @@ func charterKindsTestDefinition() definition.Definition {
 
 func TestCharterKindDefaultsAndExpressReplaceIDPrefixes(t *testing.T) {
 	f, l := passFixture(t, "item-idea-123", "item-ordinary-urgent", "item-proposal-1", "item-proposal-override")
+	l.cfg.Policy.Seats = map[string]string{"build": "fixture", "design": "fixture"}
 	d := charterKindsTestDefinition()
 	if err := d.Validate(); err != nil {
 		t.Fatalf("charterKindsTestDefinition.Validate: %v", err)

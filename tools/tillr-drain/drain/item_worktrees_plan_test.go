@@ -53,7 +53,7 @@ func TestItemWorktreesPlanOrdinaryLimitAndDeferral(t *testing.T) {
 	if c.Action != ActionHold || c.Reason != ReasonAgentLimit {
 		t.Fatalf("on item-c = %+v, want hold/%s", c, ReasonAgentLimit)
 	}
-	if !strings.Contains(c.DeferredBy, on["item-a"].RunRequest.RunID) || !strings.Contains(c.DeferredBy, on["item-b"].RunRequest.RunID) {
+	if !strings.Contains(c.DeferredBy, strings.TrimSuffix(on["item-a"].RunRequest.RunID, "-n1")) || !strings.Contains(c.DeferredBy, strings.TrimSuffix(on["item-b"].RunRequest.RunID, "-n1")) {
 		t.Fatalf("on item-c DeferredBy = %q, want both dispatched ordinary run ids", c.DeferredBy)
 	}
 }

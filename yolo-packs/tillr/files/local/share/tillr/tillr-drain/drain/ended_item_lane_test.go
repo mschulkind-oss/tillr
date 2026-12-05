@@ -98,6 +98,7 @@ func TestClosingItemAfterTestWriteUncommittedWorkRestoresLane(t *testing.T) {
 		if stop, err := l.pass(ctx, &r); err != nil || stop != "" {
 			t.Fatalf("pass %d: stop=%q err=%v", i, stop, err)
 		}
+		drainOwned(t, l, &LoopResult{})
 	}
 	if steps.testWriteRun == "" {
 		t.Fatal("test-write step never ran")
@@ -108,6 +109,7 @@ func TestClosingItemAfterTestWriteUncommittedWorkRestoresLane(t *testing.T) {
 		if stop, err := l.pass(ctx, &r); err != nil || (stop != "" && stop != "queue-drained") {
 			t.Fatalf("settle test-write %d: stop=%q err=%v", i, stop, err)
 		}
+		drainOwned(t, l, &r)
 	}
 	if l.activeCount() > 0 {
 		t.Fatalf("test-write examination still active after settle passes")
@@ -128,6 +130,7 @@ func TestClosingItemAfterTestWriteUncommittedWorkRestoresLane(t *testing.T) {
 	if stop, err := l.pass(ctx, &r); err != nil || (stop != "" && stop != "queue-drained") {
 		t.Fatalf("pass after close: stop=%q err=%v", stop, err)
 	}
+	drainOwned(t, l, &r)
 	if err := l.pruneRunRefs(ctx); err != nil {
 		t.Fatalf("pruneRunRefs: %v", err)
 	}
@@ -264,12 +267,14 @@ func TestAllTerminalEndingsSaveUncommittedWorkAndRestoreLane(t *testing.T) {
 				if stop, err := l.pass(ctx, &r); err != nil || (stop != "" && stop != "queue-drained") {
 					t.Fatalf("pass %d: stop=%q err=%v", i, stop, err)
 				}
+				drainOwned(t, l, &r)
 			}
 			var r LoopResult
 			for i := 0; i < 6 && (i == 0 || l.activeCount() > 0); i++ {
 				if stop, err := l.pass(ctx, &r); err != nil || (stop != "" && stop != "queue-drained") {
 					t.Fatalf("settle %d: stop=%q err=%v", i, stop, err)
 				}
+				drainOwned(t, l, &r)
 			}
 			if l.activeCount() > 0 {
 				t.Fatalf("examination still active after settle passes")
@@ -280,6 +285,7 @@ func TestAllTerminalEndingsSaveUncommittedWorkAndRestoreLane(t *testing.T) {
 			if stop, err := l.pass(ctx, &r); err != nil || (stop != "" && stop != "queue-drained") {
 				t.Fatalf("pass after %s: stop=%q err=%v", tc.name, stop, err)
 			}
+			drainOwned(t, l, &r)
 			if err := l.pruneRunRefs(ctx); err != nil {
 				t.Fatalf("pruneRunRefs: %v", err)
 			}
@@ -483,12 +489,14 @@ func TestReclaimEndedItemLanesSkipsPendingFoldAndTempSorts(t *testing.T) {
 		if stop, err := l.pass(ctx, &r); err != nil || (stop != "" && stop != "queue-drained") {
 			t.Fatalf("pass %d: stop=%q err=%v", i, stop, err)
 		}
+		drainOwned(t, l, &r)
 	}
 	var r LoopResult
 	for i := 0; i < 6 && (i == 0 || l.activeCount() > 0); i++ {
 		if stop, err := l.pass(ctx, &r); err != nil || (stop != "" && stop != "queue-drained") {
 			t.Fatalf("settle %d: stop=%q err=%v", i, stop, err)
 		}
+		drainOwned(t, l, &r)
 	}
 
 	var recorded []recordedSQLQuery

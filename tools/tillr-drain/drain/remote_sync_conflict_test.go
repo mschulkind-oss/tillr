@@ -51,7 +51,7 @@ func TestRemoteSyncAlreadyPublishedGreenKeepsEscalation(t *testing.T) {
 			p, st := fileDispatchableRemoteSyncRepair(t)
 			ctx, root := context.Background(), p.f.root
 			blockRemoteSyncRepair(t, p, st, remoteSyncOwnerReport)
-			writeForkFile(t, filepath.Join(root, ".tillr.toml"), "[push]\nwhat = \"green\"\n")
+			writeForkFile(t, filepath.Join(root, ".tillr.toml"), "[push]\nwhat = \"after-post-gate\"\n")
 			runGit(t, root, "update-ref", GreenRef, st.RemoteTip)
 			push := func() {
 				t.Helper()

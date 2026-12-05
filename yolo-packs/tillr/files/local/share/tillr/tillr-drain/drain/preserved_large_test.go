@@ -116,6 +116,7 @@ func TestPreservationKeepsThousandsOfFiles(t *testing.T) {
 			}
 			// The record exceeds Linux's single-argument limit (128 KiB with 4 KiB
 			// pages). Running preservation again also exercises dirty snapshot coverage.
+			l.cfg.PostLanding.Preservation.MaxUntrackedFiles = count + 1
 			for range 2 {
 				if err := l.preserveWorkFromBase(ctx, lane, runID, base, "blocked"); err != nil {
 					t.Fatalf("preserving %d files: %.500s", count, err)

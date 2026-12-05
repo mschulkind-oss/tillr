@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -57,7 +56,7 @@ func initNoMainRepo(t *testing.T, branch string) (root string, git func(...strin
 		return strings.TrimSpace(string(out))
 	}
 	git("init", "-b", branch)
-	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[trunk]\nbranch = \""+branch+"\"\n[push]\nwhat = \"green\"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[trunk]\nbranch = \""+branch+"\"\n[push]\nwhat = \"after-post-gate\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("init\n"), 0o644); err != nil {
@@ -99,15 +98,23 @@ func (s *trunkBranchTestSteps) Run(_ context.Context, req run.Request) (run.Reco
 	}
 	s.t.Logf("steps.Run called for %s", req.ItemID)
 	zero := 0
+	reportPath := filepath.Join(run.DurableDir(filepath.Join(s.laneRoot, req.LaneID), req.RunID), "report.md")
+	if err := os.MkdirAll(filepath.Dir(reportPath), 0o755); err != nil {
+		return run.Record{}, "", err
+	}
+	if err := os.WriteFile(reportPath, []byte("Done.\nRESULT: done\n"), 0o644); err != nil {
+		return run.Record{}, "", err
+	}
 	rec := run.Record{
-		RunID:      req.RunID,
-		ItemID:     req.ItemID,
-		LaneID:     req.LaneID,
-		Backend:    req.Backend,
-		State:      run.StateExited,
-		ExitCode:   &zero,
-		StartedAt:  "2026-11-25T00:00:00Z",
-		FinishedAt: "2026-11-25T00:00:00Z",
+		RunID:        req.RunID,
+		ItemID:       req.ItemID,
+		LaneID:       req.LaneID,
+		Backend:      req.Backend,
+		State:        run.StateExited,
+		ExitCode:     &zero,
+		StartedAt:    "2026-11-25T00:00:00Z",
+		FinishedAt:   "2026-11-25T00:00:00Z",
+		ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}},
 	}
 	if db, err := store.Open(context.Background(), s.store, true); err == nil {
 		_ = db.WriteTx(context.Background(), func(tx *store.Tx) error {
@@ -314,6 +321,7 @@ func TestTrunkBranchMainCheckoutOnOtherBranch(t *testing.T) {
 	tpl := filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md")
 	stager := &LaneStager{Root: root, LaneRoot: laneRoot, Store: dbPath, Template: tpl, Now: time.Now, TrunkRef: cfg.TrunkBranch()}
 	p := twoBackends()
+	var log bytes.Buffer
 	l, err := NewLoop(LoopConfig{
 		Root:              root,
 		Store:             dbPath,
@@ -326,7 +334,7 @@ func TestTrunkBranchMainCheckoutOnOtherBranch(t *testing.T) {
 		Steps:             steps,
 		Stage:             stager,
 		Now:               time.Now,
-		Report:            io.Discard,
+		Report:            &log,
 		PostLanding:       cfg,
 		TrunkBranch:       cfg.TrunkBranch(),
 	})
@@ -342,7 +350,7 @@ func TestTrunkBranchMainCheckoutOnOtherBranch(t *testing.T) {
 
 	devTip := git("rev-parse", "refs/heads/dev")
 	if devTip == initialDev {
-		t.Fatal("refs/heads/dev did not advance")
+		t.Fatalf("refs/heads/dev did not advance\n%s", log.String())
 	}
 	if got := git("symbolic-ref", "--short", "HEAD"); got != "work" {
 		t.Fatalf("main checkout moved to %q, want work", got)

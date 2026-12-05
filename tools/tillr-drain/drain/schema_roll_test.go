@@ -65,7 +65,31 @@ func TestSchemaRollHelperProcess(t *testing.T) {
 			if err := os.MkdirAll(filepath.Dir(policy), 0o755); err != nil {
 				return err
 			}
-			return os.WriteFile(policy, policyJSON, 0o644)
+			if err := os.WriteFile(policy, policyJSON, 0o644); err != nil {
+				return err
+			}
+			install := filepath.Join(live, "install")
+			if err := os.MkdirAll(filepath.Join(dest, "tools", "tillr", "buildstamp"), 0o755); err != nil {
+				return err
+			}
+			if err := os.WriteFile(filepath.Join(dest, "tools", "tillr", "go.mod"), []byte("module github.com/mschulkind-oss/tillr\n"), 0o644); err != nil {
+				return err
+			}
+			data, err := os.ReadFile(filepath.Join(install, "tillr", "buildstamp", "support-revision"))
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(filepath.Join(dest, "tools", "tillr", "buildstamp", "support-revision"), data, 0o644); err != nil {
+				return err
+			}
+			if err := os.MkdirAll(filepath.Join(dest, "tools", "tillr-run", "backends"), 0o755); err != nil {
+				return err
+			}
+			tpl, err := os.ReadFile(filepath.Join(install, "tillr-run", "backends", "brief-template.md"))
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(dest, "tools", "tillr-run", "backends", "brief-template.md"), tpl, 0o644)
 		},
 		TestCommit: func(rootDir, source, work, tip, storeDir string, old map[string]roll.BuildFact, buildEnv []string) error {
 			return nil
@@ -183,5 +207,12 @@ CREATE TABLE IF NOT EXISTS schema_migrations`, 1)
 		t.Fatal(err)
 	}
 	copyFile(t, "../../tillr/buildstamp/support-revision", installedRev, nil)
+	wfPath := filepath.Join(f.root, "config", "tillr", "workflows", "single-worker@v1.json")
+	if err := os.MkdirAll(filepath.Dir(wfPath), 0755); err != nil {
+		t.Fatal(err)
+	}
+	copyFile(t, "../../../config/tillr/workflows/single-worker@v1.json", wfPath, nil)
+	git(t, f.root, "add", "config/tillr/workflows/single-worker@v1.json")
+	git(t, f.root, "commit", "-qm", "add default single-worker workflow")
 	return fmt.Sprintf(`GO_WANT_SCHEMA_ROLL_HELPER=1 SCHEMA_ROLL_STORE="%s" SCHEMA_ROLL_POLICY="%s" SCHEMA_ROLL_LIVE="%s" TILLR_INSTALL_ROOT="%s" "%s" -test.run=^TestSchemaRollHelperProcess$`, f.store, policyPath, dir, installRoot, exe), installRoot
 }

@@ -50,17 +50,22 @@ func (s *settlingStartSteps) Run(ctx context.Context, req run.Request) (run.Reco
 		return run.Record{}, "", err
 	}
 	defer st.Close()
+	reportPath := filepath.Join(s.fixture.laneRoot, req.LaneID, req.RunID+".report.md")
+	if err := os.WriteFile(reportPath, []byte("# run report\ntokens: 0\n---\nRESULT: done\n"), 0o644); err != nil {
+		return run.Record{}, "", err
+	}
 	exit := 0
 	stamp := s.now().UTC().Format(time.RFC3339Nano)
 	rec := run.Record{RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend,
-		State: run.StateExited, ExitCode: &exit, StartedAt: stamp, FinishedAt: stamp, ArtifactRefs: []run.ArtifactRef{}}
+		State: run.StateExited, EndCause: run.EndNormalExit, ExitCode: &exit, StartedAt: stamp, FinishedAt: stamp,
+		ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}}}
 	if err := st.WriteTx(ctx, func(tx *store.Tx) error { return applyTerminal(tx, rec) }); err != nil {
 		return rec, "", err
 	}
 	if req.ItemID == "item-b" {
 		s.started <- req.LaneID
 	}
-	return rec, "", nil
+	return rec, "RESULT: done\n", nil
 }
 
 func (s *settlingStartSteps) Gate(ctx context.Context, candidate Candidate) (GateOutcome, error) {

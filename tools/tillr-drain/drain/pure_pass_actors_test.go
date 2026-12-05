@@ -226,6 +226,21 @@ type purePassSlotSteps struct {
 	started []string
 }
 
+func (s *purePassSlotSteps) Land(ctx context.Context, c Candidate) (LandOutcome, error) {
+	st, err := store.Open(ctx, s.fixture.storePath, true)
+	if err != nil {
+		return LandOutcome{}, err
+	}
+	defer st.Close()
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = ?`, StateLanded, c.ItemID)
+		return err
+	}); err != nil {
+		return LandOutcome{}, err
+	}
+	return LandOutcome{Result: LandLanded, TrunkAfter: c.HeadSHA}, nil
+}
+
 func (s *purePassSlotSteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
 	wt := filepath.Join(s.fixture.laneRoot, req.LaneID, req.WorkingDir)
 	file := filepath.Join("tools", req.ItemID, "work.txt")
@@ -247,10 +262,12 @@ func (s *purePassSlotSteps) Run(ctx context.Context, req run.Request) (run.Recor
 	defer st.Close()
 	exit := 0
 	stamp := s.now().UTC().Format(time.RFC3339Nano)
+	reportPath := filepath.Join(s.fixture.laneRoot, req.LaneID, req.RunID+"-report.md")
+	_ = os.WriteFile(reportPath, []byte("RESULT: done\n"), 0o644)
 	rec := run.Record{
 		RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend,
-		State: run.StateExited, ExitCode: &exit, StartedAt: stamp, FinishedAt: stamp,
-		ArtifactRefs: []run.ArtifactRef{},
+		State: run.StateExited, ExitCode: &exit, EndCause: run.EndNormalExit, StartedAt: stamp, FinishedAt: stamp,
+		ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}},
 	}
 	if err := st.WriteTx(ctx, func(tx *store.Tx) error { return applyTerminal(tx, rec) }); err != nil {
 		return rec, "", err
@@ -258,7 +275,7 @@ func (s *purePassSlotSteps) Run(ctx context.Context, req run.Request) (run.Recor
 	s.mu.Lock()
 	s.started = append(s.started, req.ItemID)
 	s.mu.Unlock()
-	return rec, "", nil
+	return rec, "RESULT: done\n", nil
 }
 
 // TestPurePassSlotRefillAndNoNotifyParity proves structurally (without

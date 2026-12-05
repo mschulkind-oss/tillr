@@ -14,7 +14,7 @@ import (
 // is the one the gate judged, and it is refused as `candidate-no-op` without a second gate run.
 func TestReturnedAttemptOnAnAlreadyJudgedHeadIsStillANoOp(t *testing.T) {
 	adapter := stub(t, "adapter", counting+`case "$TILLR_RUN_ID" in
- *-a1)
+ *-a1-n1)
 `+committingAdapterBody+` ;;
 esac
 printf 'RESULT: done\n'
@@ -36,7 +36,7 @@ printf 'RESULT: done\n'
 	for _, r := range refusalsOf(t, eventsOf(t, f.store)) {
 		steps[r.runID] = r.step
 	}
-	if steps["run-item_041-a1"] != drain.RefusalGate || steps["run-item_041-a2"] != drain.RefusalNoOp {
+	if steps["run-item_041-a1-n1"] != drain.RefusalGate || steps["run-item_041-a2-n1"] != drain.RefusalNoOp {
 		t.Fatalf("refusals %v, want a1 refused by the gate and a2 refused as %s on the head the gate already judged: %s", steps, drain.RefusalNoOp, result.Detail)
 	}
 	if n := countMatching(lines(t, f.count), "gate --item"); n != 1 {

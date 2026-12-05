@@ -100,7 +100,7 @@ func TestRestartOffersAlreadyCommittedWork(t *testing.T) {
 			}
 			want := []string{p.decision.RunRequest.RunID + "-restart"}
 			if ending == "hold" {
-				want = append(want, "run-"+defect+"-a1")
+				want = append(want, "run-"+defect+"-a1-n1")
 			}
 			if strings.Join(steps.runs, " ") != strings.Join(want, " ") {
 				t.Fatalf("expected runs %v, got %v", want, steps.runs)

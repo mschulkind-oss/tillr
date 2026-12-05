@@ -62,7 +62,7 @@ func TestResumeDistinctSameSecondSegments(t *testing.T) {
 		{"exec-nanosecond", time.Nanosecond, false},
 	} {
 		t.Run(mode.name, func(t *testing.T) {
-			f, l, steps, d := continuationFixture(t, "kill -TERM $$")
+			f, l, steps, d := continuationDispatchFixtureWithWorkflow(t, "kill -TERM $$", true, false)
 			steps.at = steps.at.Truncate(time.Second)
 			if mode.process {
 				useContinuationProcess(steps, bin)
@@ -150,7 +150,7 @@ func TestResumeSecondFailureHonorsContinuedHistory(t *testing.T) {
 	for _, mode := range []string{"current", "current-and-prior", "owner", "prior-still-orphaned"} {
 		t.Run(mode, func(t *testing.T) {
 			priorOrphaned := mode == "current-and-prior" || mode == "prior-still-orphaned"
-			f, l, steps, first := continuationDispatchFixture(t, "exit 0", priorOrphaned)
+			f, l, steps, first := continuationDispatchFixtureWithWorkflow(t, "exit 0", priorOrphaned, false)
 			useContinuationProcess(steps, bin)
 			l.cfg.Policy.Seats = map[string]string{"build": "fixture", "design": "fixture"}
 			fixtureWrite(t, f, func(tx *store.Tx) error {
@@ -188,6 +188,7 @@ func TestResumeSecondFailureHonorsContinuedHistory(t *testing.T) {
 			} else if second.decision.Readmitted || second.decision.Reason != ReasonReturned {
 				t.Fatalf("not returned with its evidence: %+v", second.decision)
 			}
+			second.decision.Workflow = nil
 			second.decision.RunRequest.Command = []string{continuationShell(t), "-c", "kill -TERM $$"}
 			steps.at = steps.at.Add(100 * time.Millisecond)
 			base := readContinuationWork(t, f).BaseSHA

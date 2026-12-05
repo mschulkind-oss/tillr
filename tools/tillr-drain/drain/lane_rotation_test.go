@@ -304,8 +304,8 @@ func TestAnItemOfferedFiveRefusingLanesStartsOnTheFreeLaneAsAttemptOne(t *testin
 		t.Fatalf("item-a ran on %v in the first pass, want lane-6", got)
 	}
 	ids := claimedRunIDs(t, f, "item-a")
-	if len(ids) == 0 || ids[len(ids)-1] != "run-item-a-a1" {
-		t.Fatalf("the item's run claims were %v, want the started run to be run-item-a-a1", ids)
+	if len(ids) == 0 || ids[len(ids)-1] != "run-item-a-a1-n1" {
+		t.Fatalf("the item's run claims were %v, want the started run to be run-item-a-a1-n1", ids)
 	}
 }
 

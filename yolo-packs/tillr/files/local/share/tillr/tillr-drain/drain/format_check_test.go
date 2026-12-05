@@ -54,14 +54,15 @@ if [ "$TILLR_SESSION_MODE" = new ]; then
   printf 'package itema\nfunc bad(){println(1)}\n' > tools/item-a/new_file.go
   git add tools/item-a/new_file.go
   git commit -qm "unformatted new file"
+  printf 'RESULT: done\n'
   exit 0
 fi
 grep -q 'tools/item-a/new_file.go' "$TILLR_RESUME_PROMPT_FILE" || exit 72
 `
 			if fixOnResume {
-				command += "just format\ngit add tools/item-a/new_file.go\ngit commit -q --amend --no-edit\n"
+				command += "just format\ngit add tools/item-a/new_file.go\ngit commit -q --amend --no-edit\nprintf 'RESULT: done\\n'\n"
 			} else {
-				command += "exit 0\n"
+				command += "printf 'RESULT: done\\n'\nexit 0\n"
 			}
 
 			orig := &continuationSteps{t: t, store: f.storePath, laneRoot: f.laneRoot, at: l.cfg.Now()}
@@ -127,8 +128,8 @@ grep -q 'tools/item-a/new_file.go' "$TILLR_RESUME_PROMPT_FILE" || exit 72
 				t.Fatal(err)
 			}
 			next := mustPlan(t, l)[0].decision
-			if next.Reason != ReasonReturned || next.Returned == nil || !strings.Contains(next.Returned.Detail, "tools/item-a/new_file.go") {
-				t.Fatalf("next plan = %+v, want ReasonReturned naming tools/item-a/new_file.go", next)
+			if next.Action != ActionHold || next.Reason != ReasonBoundaryScopeEscape {
+				t.Fatalf("next plan = %+v, want hold %s", next, ReasonBoundaryScopeEscape)
 			}
 		})
 	}

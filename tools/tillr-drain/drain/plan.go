@@ -1559,7 +1559,8 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 			// An item already terminal by another route settles it unjudged instead
 			// (terminal_item.go); a workflow item is released below on the same fact.
 			settled := false
-			if p.finished(item.State) && work.Decision.Workflow == nil {
+			terminalSettled := false
+			if p.finished(item.State) && (work.Decision.Workflow == nil || work.Decision.WorkflowSource == "implicit") {
 				if err := p.withReader(func(r *store.Reader) error {
 					var err error
 					decision, settled, err = terminalSettlementExcept(r, work, at, tick.ownExaminationLane, tick.ownExaminationRunID)
@@ -1567,6 +1568,7 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 				}); err != nil {
 					return nil, nil, readFailure(err)
 				}
+				terminalSettled = settled
 			}
 			if !settled && !work.BoundaryFailed {
 				endLive := closedState(def, item.State)
@@ -1661,7 +1663,7 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 				allowSelf := work.Ready || decision.WorkflowRestart || decision.Action == ActionJudge
 				forkHolder, _ = p.forkHeldByItem(fork, item.ItemID, allowSelf)
 			}
-			if err == nil && work.Decision.Workflow != nil && !work.BoundaryFailed {
+			if err == nil && !terminalSettled && work.Decision.Workflow != nil && !work.BoundaryFailed {
 				// Settle a completed node before holding the next one: its result is
 				// already work done, not a new dispatch. An unmet dependency holds the
 				// next step below instead of discarding the settled workflow.
@@ -1951,13 +1953,19 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 					}
 				}
 			}
-			if e != nil && e.WorkerSession != nil && e.WorkerSession.Workflow != nil && policy != nil && (item.Express || !isExpressLane(e.WorkerSession.LaneID)) && p.retainedLaneFreeFor(e.WorkerSession.LaneID, item.ItemID) {
+			if e != nil && e.WorkerSession != nil && policy != nil && (item.Express || !isExpressLane(e.WorkerSession.LaneID)) && p.retainedLaneFreeFor(e.WorkerSession.LaneID, item.ItemID) {
 				s := e.WorkerSession
-				if s.NodeIndex >= 0 && s.NodeIndex < len(s.Workflow.Stages) {
+				if s.Workflow != nil && s.NodeIndex >= 0 && s.NodeIndex < len(s.Workflow.Stages) {
 					stage := s.Workflow.Stages[s.NodeIndex]
 					backend := policy.FirstBackend(item.ItemID, stage.Seat)
 					if !p.shut[backend] && workerSessionReason(s, policy.Request(item.ItemID, s.LaneID, attemptRunID(item.ItemID, p.nextAttempt(item.ItemID)), backend)) == "resumed-worker" {
 						w, resumeNode, loadErr = s.Workflow, s.NodeIndex, nil
+						retainedGraph = true
+					}
+				} else if s.Workflow == nil && source == "implicit" && w != nil && loadErr == nil && len(w.Stages) > 0 {
+					backend := policy.FirstBackend(item.ItemID, w.Stages[0].Seat)
+					if !p.shut[backend] && workerSessionReason(s, policy.Request(item.ItemID, s.LaneID, attemptRunID(item.ItemID, p.nextAttempt(item.ItemID)), backend)) == "resumed-worker" {
+						resumeNode = 0
 						retainedGraph = true
 					}
 				}
@@ -1994,9 +2002,13 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 				}
 			}
 			if !retainedGraph && e == nil {
-				if conflict, ok := p.conflicts[item.ItemID]; ok && conflict.Status == "answered" && conflict.ObjectorHeadSHA != "" && conflict.RunID != "" {
-					if orig := p.inputDecision(conflict.RunID); orig.Workflow != nil && orig.NodeIndex >= 0 && orig.NodeIndex < len(orig.Workflow.Stages) {
+				if conflict, ok := p.conflicts[item.ItemID]; ok && conflict.Status == "answered" && conflict.RunID != "" {
+					orig := p.inputDecision(conflict.RunID)
+					if orig.Workflow != nil && orig.NodeIndex >= 0 && orig.NodeIndex < len(orig.Workflow.Stages) && conflict.ObjectorHeadSHA != "" {
 						w, resumeNode, loadErr = orig.Workflow, orig.NodeIndex, nil
+						retainedGraph = true
+					} else if orig.Workflow == nil && source == "implicit" && w != nil && loadErr == nil {
+						resumeNode = 0
 						retainedGraph = true
 					}
 				}
@@ -2019,7 +2031,15 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 			useSplitDonor := false
 			if hasWholeDonor {
 				if _, retrying := retries[item.ItemID]; !retrying && e == nil && p.nodeCounts[item.ItemID] == 0 && w != nil && loadErr == nil && !retainedGraph {
-					if slot := evaluatorSlot(w); slot != "" {
+					slot := evaluatorSlot(w)
+					if slot == "" && source == "split-part" && item.Workflow != "" && item.Workflow != singleWorkerWorkflow {
+						if ew, ewErr := loadWorkflowWith(root, item.Workflow, policy, item.WorkflowArgs); ewErr == nil && evaluatorSlot(ew) != "" {
+							w = ew
+							selected = item.Workflow
+							slot = evaluatorSlot(w)
+						}
+					}
+					if slot != "" {
 						for idx, stage := range w.Stages {
 							if stage.ID == slot {
 								resumeNode = idx
@@ -2081,6 +2101,9 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 					if w.Stages[resumeNode].Kind == "command" {
 						routed.Command = &w.Stages[resumeNode]
 					}
+					if e != nil && e.Cause == RefusalVerifyNotDone && e.Replan && routed.Seat != "plan" {
+						routed.Seat = "plan"
+					}
 				}
 			} else if e != nil && e.Cause == RefusalVerifyNotDone && e.Replan {
 				routed.Seat = "plan"
@@ -2105,6 +2128,13 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 			}
 			if hold != "" {
 				decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: hold, From: "held", Attempt: p.nextAttempt(item.ItemID), Workflow: w}
+				if hold == ReasonRepeatingCall {
+					if priors := p.priors[item.ItemID]; len(priors) > 0 && priors[len(priors)-1].Repeated != nil && priors[len(priors)-1].Repeated.RunID != "" {
+						decision.SupersedesRunID = priors[len(priors)-1].Repeated.RunID
+					} else {
+						decision.SupersedesRunID = p.latest[item.ItemID]
+					}
+				}
 				if work := works[item.ItemID]; work != nil && work.Decision.Workflow != nil {
 					decision.Workflow = work.Decision.Workflow
 					decision.NodeIndex = work.Decision.NodeIndex
@@ -2187,8 +2217,10 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 						// whole item still diffs against its own base.
 						decision.NodeBaseSHA = decision.Returned.WorkerSession.HeadSHA
 					}
+					oldRunID := decision.RunRequest.RunID
 					request := *decision.RunRequest
 					request.RunID += "-n" + strconv.Itoa(resumeNode+1)
+					p.renameClaimedAgentSlot(oldRunID, request.RunID)
 					if request.SessionTurn && decision.Returned != nil && decision.Returned.Cause == RefusalPlanOutput && p.documentRoot != "" {
 						if strings.Contains(decision.Returned.Detail, flawCallFile) {
 							outPath := filepath.Join(nodeOutputsDir(p.documentRoot, request.RunID), flawCallFile)
@@ -3978,6 +4010,7 @@ func (p *planner) mayBeARetry(itemID string) bool {
 		return false
 	}
 	if latest := p.latest[itemID]; latest != "" &&
+		(p.latestFinished[itemID] == "" || p.latestFinished[itemID] == latest) &&
 		p.history.refusals[latest] == "" &&
 		p.history.gateResults[latest] == "" &&
 		p.history.judgeHolds[latest] == "" &&
@@ -4356,6 +4389,18 @@ func (p *planner) mechanicAgentSlotOpen(isCommand bool, runKey string) bool {
 		return true
 	}
 	return false
+}
+
+func (p *planner) renameClaimedAgentSlot(oldKey, newKey string) {
+	if oldKey == "" || newKey == "" || oldKey == newKey {
+		return
+	}
+	for _, m := range []map[string]string{p.activeMechanicAgents, p.activeOrdinaryAgents, p.activeExpressAgents} {
+		if lane, ok := m[oldKey]; ok {
+			delete(m, oldKey)
+			m[newKey] = lane
+		}
+	}
 }
 
 func (p *planner) claimMechanicAgentSlot(isCommand bool, lane, runKey string) {

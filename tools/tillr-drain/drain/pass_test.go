@@ -46,6 +46,7 @@ func passFixture(t *testing.T, ids ...string) (refusalLoopFixture, *Loop) {
 	t.Helper()
 	f := newRefusalLoopFixture(t, ids...)
 	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+	l.cfg.TmpUsagePath = t.TempDir()
 	l.cfg.Policy.Backends = map[string]Backend{"fixture": {Adapter: "fixture"}}
 	holdWALKeeper(t, f.storePath)
 	return f, l
@@ -214,8 +215,16 @@ func (s *persistentSteps) Run(ctx context.Context, req run.Request) (run.Record,
 	if err := os.WriteFile(filepath.Join(dir, "candidate.txt"), []byte("candidate\n"), 0o644); err != nil {
 		return run.Record{}, "", err
 	}
+	// The graph executor reads the footer from the run's report.
+	reportPath := filepath.Join(filepath.Dir(s.store), "reports", req.RunID+".md")
+	if err := os.MkdirAll(filepath.Dir(reportPath), 0o755); err != nil {
+		return run.Record{}, "", err
+	}
+	if err := os.WriteFile(reportPath, []byte("Done.\nRESULT: done\n"), 0o644); err != nil {
+		return run.Record{}, "", err
+	}
 	// Git's fixture helper is used by the test to commit before releasing the runner.
-	rec := run.Record{RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend, State: run.StateExited, ExitCode: countPtr(0), StartedAt: time.Now().UTC().Format(time.RFC3339), FinishedAt: time.Now().UTC().Format(time.RFC3339), ArtifactRefs: []run.ArtifactRef{}}
+	rec := run.Record{RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend, State: run.StateExited, ExitCode: countPtr(0), StartedAt: time.Now().UTC().Format(time.RFC3339), FinishedAt: time.Now().UTC().Format(time.RFC3339), ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}}}
 	st, err := store.Open(ctx, s.store, true)
 	if err != nil {
 		return rec, "", err
@@ -271,8 +280,13 @@ func TestTheGateReclaimsItsLaneUntilItAnswers(t *testing.T) {
 	writeForkFile(t, filepath.Join(lane, "candidate.txt"), "candidate\n")
 	runGit(t, lane, "add", "candidate.txt")
 	runGit(t, lane, "commit", "-qm", "candidate")
+	reportPath := filepath.Join(run.DurableDir(l.laneDirPath("lane-1"), plan.decision.RunRequest.RunID), "report.md")
+	if err := os.MkdirAll(filepath.Dir(reportPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, reportPath, "Done.\nRESULT: done\n")
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		return applyTerminal(tx, run.Record{RunID: plan.decision.RunRequest.RunID, ItemID: "item-a", LaneID: "lane-1", Backend: "fixture", State: run.StateExited, ExitCode: countPtr(0), StartedAt: l.cfg.Now().Format(time.RFC3339), FinishedAt: l.cfg.Now().Format(time.RFC3339), ArtifactRefs: []run.ArtifactRef{}})
+		return applyTerminal(tx, run.Record{RunID: plan.decision.RunRequest.RunID, ItemID: "item-a", LaneID: "lane-1", Backend: "fixture", State: run.StateExited, ExitCode: countPtr(0), StartedAt: l.cfg.Now().Format(time.RFC3339), FinishedAt: l.cfg.Now().Format(time.RFC3339), ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}}})
 	})
 	var result LoopResult
 	finished := make(chan laneOutcome, 1)

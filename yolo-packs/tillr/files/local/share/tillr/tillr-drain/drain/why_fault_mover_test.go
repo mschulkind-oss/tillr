@@ -84,6 +84,13 @@ func TestFaultMoverNamesTheActiveFaultSequence(t *testing.T) {
 				}
 				for _, row := range answer.Rows {
 					if row.ItemID == "item-a" {
+						if reason == ReasonStageFailed || reason == ReasonSettleFailed {
+							rule := holdrules.For(reason)
+							if row.Reason != reason || row.Mover != rule.Mover || !strings.Contains(row.Why, "current evidence") {
+								t.Fatalf("held row = %+v, want current %s detail and mover %q", row, reason, rule.Mover)
+							}
+							return nil
+						}
 						if row.Reason != reason || !strings.HasSuffix(row.Mover, want) || strings.Count(row.Mover, "clear-fault") != 1 || !strings.Contains(row.Why, "current evidence") {
 							t.Fatalf("held row = %+v, want current %s detail and mover ending in %q", row, reason, want)
 						}

@@ -254,7 +254,7 @@ func TestHeavyDeferredGateFaultFilesTrunkFixerInStore(t *testing.T) {
 	if count != 1 || id != TrunkFixerID(second) {
 		t.Fatalf("fixers count=%d id=%q, want 1 item %q", count, id, TrunkFixerID(second))
 	}
-	if !strings.Contains(text, checkID) || !strings.Contains(text, logSecond) {
+	if !strings.Contains(text, checkID) || (!strings.Contains(text, logSecond) && !strings.Contains(text, "Disabled test: "+checkID)) {
 		t.Fatalf("fixer %s criteria missing check or log: %q", id, text)
 	}
 }

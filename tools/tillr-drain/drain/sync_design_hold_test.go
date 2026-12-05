@@ -12,6 +12,7 @@ import (
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -74,8 +75,9 @@ func copyPlannedBuildWorkflow(t *testing.T, root string) {
 // while the same design linked only under ## Icebox is held.
 func TestMirroredDesignZeroQuestionsDispatchesRegardlessOfStageAndHoldsInIcebox(t *testing.T) {
 	f, l := passFixture(t)
-	// Offer enough lanes so every ready design can dispatch in one pass.
+	// Offer enough lanes and desks so every ready design can dispatch in one pass.
 	l.cfg.Lanes = []string{"lane-1", "lane-2", "lane-3", "lane-4"}
+	l.cfg.Comments = &settings.Comments{MaxRunning: 4}
 	configureDesignAndPlanPolicy(l)
 	copyPlannedBuildWorkflow(t, f.root)
 
@@ -902,8 +904,8 @@ func TestDecidedDesignFilenamePrefixCompanionTaskHoldsOnWaitsOnPieces(t *testing
 	if d := decisionFor(t, l, id).decision; d.Action != ActionHold || d.Reason != ReasonWaitsOnPieces {
 		t.Fatalf("with current plan and unfinished %s: decision = %s / %s, want hold / %s", taskID, d.Action, d.Reason, ReasonWaitsOnPieces)
 	}
-	if d := decisionFor(t, l, taskID).decision; d.Action != ActionDispatch || d.RunRequest == nil || d.RunRequest.Node != "worker" {
-		t.Fatalf("companion task %s decision = %s / %s (req=%+v), want dispatch worker", taskID, d.Action, d.Reason, d.RunRequest)
+	if d := decisionFor(t, l, taskID).decision; d.Action != ActionDispatch || d.RunRequest == nil || d.RunRequest.Node != "work" {
+		t.Fatalf("companion task %s decision = %s / %s (req=%+v), want dispatch work", taskID, d.Action, d.Reason, d.RunRequest)
 	}
 }
 

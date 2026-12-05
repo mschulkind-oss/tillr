@@ -46,7 +46,7 @@ func TestLoopHoldsSpentWindowAcrossRestartAndReopens(t *testing.T) {
 	steps := f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0))
 	now := steps.Now()
 	reset := now.Add(time.Hour)
-	steps.BackendsDir = spendBackends(t, refused, "# run report\ntokens: unknown\ncost usd: unknown\nrate limit kind: five_hour\nfraction: 1\nstatus: rejected\nreset: "+strconv.FormatInt(reset.Unix(), 10)+"\n---\n"+strings.Repeat("x", 70000))
+	steps.BackendsDir = spendBackends(t, refused, "# run report\ntokens: unknown\ncost usd: unknown\nrate limit kind: five_hour\nfraction: 1\nstatus: rejected\nreset: "+strconv.FormatInt(reset.Unix(), 10)+"\n---\n"+strings.Repeat("x", 70000)+"\nRESULT: done\n")
 	fixtureAt(t, f.store, itemRecordSeated("item_051", "in-queue", "build"), itemRecordSeated("item_052", "in-queue", "build"))
 	runLoop := func() drain.LoopResult {
 		t.Helper()

@@ -48,7 +48,7 @@ func TestRemoteRollSurvivesManualPushProcess(t *testing.T) {
 	p := newPushFixture(t)
 	ctx := context.Background()
 	rolled := filepath.Join(filepath.Dir(p.f.root), "manual-rolled.txt")
-	writeForkFile(t, filepath.Join(p.f.root, ".tillr.toml"), "[push]\nwhat = \"green\"\n[roll]\ncommand = "+strconv.Quote("echo rolled >> "+rolled)+"\npaths = [\"tools/tillr-drain/\"]\n")
+	writeForkFile(t, filepath.Join(p.f.root, ".tillr.toml"), "[push]\nwhat = \"after-post-gate\"\n[roll]\ncommand = "+strconv.Quote("echo rolled >> "+rolled)+"\npaths = [\"tools/tillr-drain/\"]\n")
 	if err := os.MkdirAll(filepath.Join(p.other, "tools", "tillr-drain"), 0o755); err != nil {
 		t.Fatal(err)
 	}

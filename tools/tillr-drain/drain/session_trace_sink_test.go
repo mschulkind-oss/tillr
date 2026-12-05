@@ -25,10 +25,6 @@ func TestBlockedTraceSinkDoesNotRetainRealSessionMutex(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(restore)
-	f, l := passFixture(t, "item-a")
-	if err := l.refreshSession(context.Background(), l.cfg.Now().Add(PassInterval)); err != nil {
-		t.Fatal(err)
-	}
 	entered, proceed := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	unblock := func() { once.Do(func() { close(proceed) }) }
@@ -39,6 +35,10 @@ func TestBlockedTraceSinkDoesNotRetainRealSessionMutex(t *testing.T) {
 		<-proceed
 		return int64(1), nil
 	}); err != nil {
+		t.Fatal(err)
+	}
+	f, l := passFixture(t, "item-a")
+	if err := l.refreshSession(context.Background(), l.cfg.Now().Add(PassInterval)); err != nil {
 		t.Fatal(err)
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
@@ -63,7 +63,11 @@ func TestBlockedTraceSinkDoesNotRetainRealSessionMutex(t *testing.T) {
 	operation := runtime.FuncForPC(reflect.ValueOf(storelog.WriteTxWithBusyFacts).Pointer()).Name()
 	result := make(chan error, 1)
 	go func() { result <- l.refreshSession(context.Background(), l.cfg.Now().Add(PassInterval)) }()
-	<-entered
+	select {
+	case <-entered:
+	case err := <-result:
+		t.Fatalf("refreshSession returned before trigger: %v", err)
+	}
 	fd := int(writer.Fd())
 	if err := syscall.SetNonblock(fd, true); err != nil {
 		t.Fatal(err)

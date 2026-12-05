@@ -71,7 +71,7 @@ func TestRewriteHoldsLandingButLiveRunFinishes(t *testing.T) {
 	close(steps.release)
 	drainOwned(t, l, &result)
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		rec, err := terminalRecord(tx.Reader(), "run-item-b-a1")
+		rec, err := terminalRecord(tx.Reader(), "run-item-b-a1-n1")
 		if err != nil {
 			return err
 		}

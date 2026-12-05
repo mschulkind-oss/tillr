@@ -379,7 +379,7 @@ func TestHeavyRestartMidBisectionReusesFinishedReplays(t *testing.T) {
 	}
 	l.heavyWG.Wait()
 	var text string
-	if err := s.ReadTx(context.Background(), func(r *store.Reader) error { return r.QueryRow(`SELECT text FROM item_criteria`).Scan(&text) }); err != nil || !strings.Contains(text, tip[:7]) || !strings.Contains(text, base[:7]) {
-		t.Fatalf("no fixer against %s: %v; text=%s log=%s", tip, err, text, log.String())
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error { return r.QueryRow(`SELECT text FROM item_criteria`).Scan(&text) }); err != nil || !strings.Contains(text, c3[:7]) || !strings.Contains(text, base[:7]) {
+		t.Fatalf("no fixer against %s: %v; text=%s log=%s", c3, err, text, log.String())
 	}
 }

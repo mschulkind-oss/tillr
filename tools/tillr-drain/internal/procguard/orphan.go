@@ -270,6 +270,9 @@ type ReapEvidence[W any] struct {
 	// ReapedSingle collects single-worker runs reaped from a dead loop so the caller
 	// can finish their preservation, lane reset, and examination in Pass 1.
 	ReapedSingle *[]W
+	// ReapedOrphans collects every run marked orphaned in the reap, so the caller can close
+	// the open graph observation of a run no examination will settle.
+	ReapedOrphans *[]string
 }
 
 func (ev ReapEvidence[W]) OwnerDead(owner *LoopOwner) bool {
@@ -359,6 +362,7 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 		DetachedGates:   map[string]bool{},
 		Reclaimed:       &[]string{},
 		ReapedSingle:    &[]W{},
+		ReapedOrphans:   &[]string{},
 	}
 	var owners []LoopOwner
 	stuck := map[string]PendingWorkView[W]{}
@@ -1118,6 +1122,9 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 			}
 			if err := h.AppendEffect(tx, LoopOrphanedKind, id, effect, at); err != nil {
 				return err
+			}
+			if ev.ReapedOrphans != nil {
+				*ev.ReapedOrphans = append(*ev.ReapedOrphans, id)
 			}
 			if effect.ResumeAfterRestart && ev.Reclaimed != nil {
 				*ev.Reclaimed = append(*ev.Reclaimed, fmt.Sprintf("loop: continuing orphaned run %s on %s in recorded session: %s\n", id, work.LaneID, effect.Provenance))

@@ -465,7 +465,7 @@ func TestRemoteSyncLandingPreservesNewerPublication(t *testing.T) {
 	runGit(t, root, "update-ref", GreenRef, st.MergeBase)
 	r2 := p.remoteCommit(t, "remote.txt", "forward remote change\n")
 	pub := publishedRef(st.Remote, st.Ref)
-	writeForkFile(t, filepath.Join(root, ".tillr.toml"), "[push]\nwhat = \"green\"\n")
+	writeForkFile(t, filepath.Join(root, ".tillr.toml"), "[push]\nwhat = \"after-post-gate\"\n")
 	_, _ = PushOnce(ctx, root, p.l.cfg.Store)
 	if got := runGit(t, root, "rev-parse", pub); got != r2 {
 		t.Fatalf("already-published green confirmed %s; want %s", got, r2)

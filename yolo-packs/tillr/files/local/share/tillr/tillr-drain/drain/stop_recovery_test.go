@@ -110,7 +110,7 @@ exec "`+adapter+`" "$@"`)
 		for _, face := range []string{"gate", "land"} {
 			n := 0
 			for _, call := range callsNamed(lines(t, f.count), face) {
-				if strings.Contains(call, "--run run-"+id+"-a1 ") {
+				if strings.Contains(call, "--run run-"+id+"-a1-n1 ") {
 					n++
 				}
 			}

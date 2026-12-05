@@ -176,7 +176,20 @@ func (l *Loop) replaceFailedDesigner(ctx context.Context, old Decision, rec run.
 		return laneOutcome{err: err}
 	}
 	if ((rec.Resumed && old.DesignerSessionID == "" && (old.RunRequest == nil || !old.RunRequest.SessionTurn)) || (old.Reason != ReasonResumeFailed && old.DesignerReason != ReasonResumeFailed)) && old.RunRequest != nil {
-		return l.replaceQuotaMissingConversation(ctx, old, rec, mainSHA, tick, at, result, timing, watched, deferJudge, checkWait, &held)
+		quotaClosed := false
+		if err := l.readStore(ctx, func(r *store.Reader) error {
+			shut, err := readQuotaOnlyShut(r, l.cfg.Now().UTC(), l.currentPolicy())
+			if err != nil {
+				return err
+			}
+			quotaClosed = shut[old.RunRequest.Backend]
+			return nil
+		}); err != nil {
+			return laneOutcome{err: err}
+		}
+		if !quotaClosed {
+			return l.replaceQuotaMissingConversation(ctx, old, rec, mainSHA, tick, at, result, timing, watched, deferJudge, checkWait, &held)
+		}
 	}
 	sessionID := old.DesignerSessionID
 	if sessionID == "" && old.Returned != nil && old.Returned.WorkerSession != nil {

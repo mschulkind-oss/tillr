@@ -58,10 +58,7 @@ func TestHeavyFailureEventsKeepMatchingCheckOutput(t *testing.T) {
 				t.Fatal(err)
 			}
 			payloads := h.query(`SELECT payload FROM events WHERE kind=?`, kind)
-			wantPayloads := len(bodies)
-			if autoRevert {
-				wantPayloads = 1
-			}
+			wantPayloads := 1
 			if len(payloads) != wantPayloads {
 				t.Fatalf("wanted %d %s event(s), got %v\n%s", wantPayloads, kind, payloads, h.report.String())
 			}

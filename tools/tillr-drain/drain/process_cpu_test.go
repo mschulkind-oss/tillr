@@ -118,6 +118,7 @@ func TestProcessCPUEventShapeAndMinuteCadenceFromFakeProc(t *testing.T) {
 	}
 	l.procRoot = fakeProc
 	l.selfPID = 1001
+	l.cfg.TmpUsagePath = t.TempDir()
 
 	now := time.Date(2026, 11, 23, 5, 50, 0, 0, time.UTC)
 	l.cfg.Now = func() time.Time { return now }

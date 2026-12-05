@@ -918,6 +918,12 @@
     "mover": "the defect item the stop names to land so dispatch resumes"
   },
   {
+    "reason": "untracked-save-bound-exceeded",
+    "class": "needs you",
+    "where": "lane",
+    "mover": "inspect or remove the large untracked files in the lane, then tillr drain clear-fault"
+  },
+  {
     "reason": "upstream-live-failed",
     "class": "waits on work",
     "where": "land",

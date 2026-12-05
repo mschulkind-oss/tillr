@@ -648,6 +648,7 @@ type Loop struct {
 	triageSlots              map[string]bool   // in-use "triage-1".."triage-<N>"
 	triageWake               chan struct{}
 	triageRT                 triageRuntime
+	workers                  sync.WaitGroup
 	examineTimer             func(time.Duration) (<-chan time.Time, func())
 	// heartbeatClock is a test seam: when set, the heartbeat waits on the ticker it
 	// returns instead of a wall-clock one, so a test decides when each tick happens.
@@ -1126,6 +1127,7 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 		l.mu.Unlock()
 		// Judging workers own short-lived leases, not model lifetimes. Finish
 		// their cancellation cleanup before this process exits.
+		l.workers.Wait()
 		l.examinations.Wait()
 		if l.isFaultExit() && !l.nonLanding && l.cfg.Store != "" {
 			_ = l.releaseRestartExaminations(context.Background())
@@ -3496,8 +3498,24 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 		}
 		return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, "", l.settleBase(lane, mainSHA), settled.Reason)}
 	}
-	if decision.Workflow != nil {
-		if ClassifyAttempt(record, log) == AttemptUnjudged && !commandStage(decision) && !evaluatorNode(decision) {
+	// An interrupted run is evidence about the supervisor, not the item. It is
+	// neither judged nor charged to any attempt budget, even if it left a commit.
+	orphaned, err := l.orphanedRun(ctx, record)
+	if err != nil {
+		return laneOutcome{err: err}
+	}
+	if orphaned && !offered && !(decision.Workflow != nil && decision.WorkflowSource != "implicit" && record.State == run.StateExited && record.ExitCode != nil && *record.ExitCode == 0) {
+		runBase := mainSHA
+		if decision.Workflow != nil && decision.NodeBaseSHA != "" {
+			runBase = decision.NodeBaseSHA
+		}
+		if err := l.preserveWorkFromBase(ctx, lane, request.RunID, runBase, "orphaned by a loop stop"); err != nil {
+			return laneOutcome{stop: l.retainUnpreserved(ctx, lane, request.RunID, l.headOf(ctx, lane), err)}
+		}
+		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "orphaned by a loop stop")}
+	}
+	if decision.Workflow != nil && !(decision.WorkflowSource == "implicit" && ClassifyAttempt(record, log) == AttemptUnjudged && !l.nonLanding && l.headOf(ctx, lane) != l.settleBase(lane, mainSHA)) {
+		if ClassifyAttempt(record, log) == AttemptUnjudged && !offered && !commandStage(decision) && !evaluatorNode(decision) {
 			if exKind, exObs, ok := statedending.IsExceptionRun(record); ok {
 				_ = l.recordNodeException(ctx, decision, record, exKind, exObs)
 			} else {
@@ -3555,22 +3573,6 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 				return laneOutcome{err: readErr}
 			}
 		}
-	}
-	// An interrupted run is evidence about the supervisor, not the item. It is
-	// neither judged nor charged to any attempt budget, even if it left a commit.
-	orphaned, err := l.orphanedRun(ctx, record)
-	if err != nil {
-		return laneOutcome{err: err}
-	}
-	if orphaned && !offered {
-		runBase := mainSHA
-		if decision.Workflow != nil && decision.NodeBaseSHA != "" {
-			runBase = decision.NodeBaseSHA
-		}
-		if err := l.preserveWorkFromBase(ctx, lane, request.RunID, runBase, "orphaned by a loop stop"); err != nil {
-			return laneOutcome{stop: l.retainUnpreserved(ctx, lane, request.RunID, l.headOf(ctx, lane), err)}
-		}
-		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "orphaned by a loop stop")}
 	}
 	// pi ended the session because the model kept repeating one identical call. That
 	// conversation is not continued and the ending is not judged: the item starts again
@@ -4323,7 +4325,7 @@ func (l *Loop) runContinuation(ctx context.Context, lane string, request run.Req
 				}
 			}
 		}
-	} else if pol != nil && record.Backend != "" && record.Backend != request.Backend && policyHasBackend(pol, record.Backend) {
+	} else if !request.FreshSession && pol != nil && record.Backend != "" && record.Backend != request.Backend && policyHasBackend(pol, record.Backend) {
 		// The segment being continued ran on record.Backend, and only that backend can resume
 		// its session; a request that names another would hand the session to a harness that
 		// cannot read it. Continue on the recorded backend with the prompt and session intact.
@@ -5957,6 +5959,9 @@ func (l *Loop) changeFenceEscapeAt(ctx context.Context, candidate Candidate, fen
 			return detail, nil, err
 		}
 		if IsRemoteSyncItem(candidate.ItemID) {
+			if candidate.HeadSHA == candidate.BaseSHA {
+				return "", nil, nil
+			}
 			detail, err := l.checkRemoteSyncTree(ctx, candidate)
 			return detail, nil, err
 		}

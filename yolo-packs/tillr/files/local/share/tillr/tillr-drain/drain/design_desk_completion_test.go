@@ -50,8 +50,13 @@ func TestDesignDeskRecordsOnlyDeskRuns(t *testing.T) {
 			})
 			setDesignFence(t, f, "item-other", tc.paths...)
 			ctx := context.Background()
-			d := mustPlan(t, l)[0].decision
-			staged, err := l.stageDispatches(ctx, []Decision{d}, runGit(t, f.root, "rev-parse", "HEAD"), &LoopResult{})
+			plan := mustPlan(t, l)[0]
+			d := plan.decision
+			base := runGit(t, f.root, "rev-parse", "HEAD")
+			if ok, _, err := l.applyPlan(ctx, plan, base, l.cfg.Now()); err != nil || !ok {
+				t.Fatalf("applyPlan %v: %v", ok, err)
+			}
+			staged, err := l.stageDispatches(ctx, []Decision{d}, base, &LoopResult{})
 			if err != nil || len(staged) != 1 {
 				t.Fatalf("stage %v: %v", staged, err)
 			}

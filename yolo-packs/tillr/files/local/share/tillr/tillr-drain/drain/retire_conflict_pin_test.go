@@ -17,15 +17,15 @@ import (
 func retiredConflictFixture(t *testing.T, repair string) (drain.LoopResult, *recordingStager, loopFixture) {
 	t.Helper()
 	adapter := counting + `case "$TILLR_RUN_ID" in
- *-a2)
-  orig="run-item-repair-a1"
+ *-a2|*-a2-n*)
+  orig="run-item-repair-a1-n1"
 ` + repair + `
   echo repaired > base.txt
   git add base.txt docs/work.md
   git -c user.name=stub -c user.email=stub@example.invalid commit -qm repaired
   printf 'RESULT: done\n'
   exit 0 ;;
- *-a3)
+ *-a3|*-a3-n*)
   git checkout "$(cat ../base_sha)" -- docs/work.md
   echo candidate > base.txt
   git add base.txt docs/work.md

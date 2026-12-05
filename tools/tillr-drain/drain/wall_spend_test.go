@@ -22,7 +22,7 @@ printf 'tokens: 4500\ncost usd: 0.090000\n'
 	spendBackends(t, adapter, "")
 	writeFile(t, filepath.Join(dir, "extract-report"), `#!/bin/sh
 for a in "$@"; do [ "$prev" != --out ] || out=$a; prev=$a; log=$a; done
-awk '/^tokens:/ { tokens=$2 }; /^cost usd:/ { cost=$3 }; END { printf "tokens: %s\ncost usd: %s\n---\n",tokens,cost }' "$log" > "$out"
+awk '/^tokens:/ { tokens=$2 }; /^cost usd:/ { cost=$3 }; END { printf "tokens: %s\ncost usd: %s\n---\nRESULT: done\n",tokens,cost }' "$log" > "$out"
 `)
 	writeFile(t, filepath.Join(dir, "pause-kind"), "stops-where-it-stands\n")
 	f := newLoopFixture(t, adapter)
@@ -45,7 +45,7 @@ awk '/^tokens:/ { tokens=$2 }; /^cost usd:/ { cost=$3 }; END { printf "tokens: %
 	err = s.ReadTx(context.Background(), func(r *store.Reader) error {
 		var cost float64
 		var tokens int64
-		err := r.QueryRow(`SELECT usage_cost_usd,usage_tokens FROM drain_pass_spend WHERE run_id=?`, "run-item_a-a1").Scan(&cost, &tokens)
+		err := r.QueryRow(`SELECT usage_cost_usd,usage_tokens FROM drain_pass_spend WHERE run_id=?`, "run-item_a-a1-n1").Scan(&cost, &tokens)
 		if err == nil && (cost != .09 || tokens != 4500) {
 			t.Fatalf("pass kept pre-continuation spend: $%f %d tokens", cost, tokens)
 		}

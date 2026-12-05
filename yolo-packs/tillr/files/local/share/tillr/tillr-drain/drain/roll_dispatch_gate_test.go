@@ -46,16 +46,23 @@ func (s *rollDispatchTestSteps) Run(ctx context.Context, req run.Request) (run.R
 			exitCode = 1
 		}
 	}
+	var reportRefs []run.ArtifactRef
+	if exitCode == 0 {
+		reportPath := filepath.Join(s.laneRoot, req.LaneID, req.RunID+".report.md")
+		_ = os.WriteFile(reportPath, []byte("RESULT: done\n"), 0o644)
+		reportRefs = []run.ArtifactRef{{Kind: "report", Ref: reportPath}}
+	}
 	rec := run.Record{
-		RunID:      req.RunID,
-		ItemID:     req.ItemID,
-		LaneID:     req.LaneID,
-		Backend:    req.Backend,
-		State:      run.StateExited,
-		ExitCode:   code(exitCode),
-		StderrTail: stderr.String(),
-		StartedAt:  "2026-11-25T15:37:00Z",
-		FinishedAt: "2026-11-25T15:37:01Z",
+		RunID:        req.RunID,
+		ItemID:       req.ItemID,
+		LaneID:       req.LaneID,
+		Backend:      req.Backend,
+		State:        run.StateExited,
+		ExitCode:     code(exitCode),
+		StderrTail:   stderr.String(),
+		StartedAt:    "2026-11-25T15:37:00Z",
+		FinishedAt:   "2026-11-25T15:37:01Z",
+		ArtifactRefs: reportRefs,
 	}
 	s.mu.Lock()
 	s.runs = append(s.runs, rec)
@@ -82,6 +89,9 @@ func (s *rollDispatchTestSteps) Run(ctx context.Context, req run.Request) (run.R
 		if _, err := actionCommand(ctx, target, "git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "candidate "+req.ItemID); err != nil {
 			return run.Record{}, "", err
 		}
+	}
+	if exitCode == 0 {
+		return rec, "RESULT: done\n", nil
 	}
 	return rec, stdout.String(), nil
 }

@@ -418,7 +418,7 @@ func TestDispatchStampsWorkflowAndSingleWorkerRunRecords(t *testing.T) {
 		if strings.HasSuffix(workerID, "-judge") {
 			t.Fatalf("expected worker run first, got %s", workerID)
 		}
-		assertRunStamped(t, f.root, f.laneRoot, f.storePath, workerID, "build", singleWorkerWorkflow, "worker", "")
+		assertRunStamped(t, f.root, f.laneRoot, f.storePath, workerID, "build", singleWorkerWorkflow, "work", "work")
 	})
 }
 

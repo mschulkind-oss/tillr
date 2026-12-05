@@ -218,7 +218,7 @@ func TestACompanionPlanTaskDesignAnswerWithIntactHeadingIsAccepted(t *testing.T)
 	writeForkFile(t, filepath.Join(RunDir(l.cfg.Root, d.RunRequest.RunID), ItemBaseSHAFile), base+"\n")
 	rec := run.Record{RunID: d.RunRequest.RunID, ItemID: d.ItemID, LaneID: d.LaneID, Backend: d.RunRequest.Backend, State: run.StateExited, ExitCode: countPtr(0), StartedAt: l.cfg.Now().Format(time.RFC3339), FinishedAt: l.cfg.Now().Format(time.RFC3339), EndCause: run.EndNormalExit, ArtifactRefs: []run.ArtifactRef{}}
 	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
-	outcome := l.settle(context.Background(), d, rec, "RESULT: done\n", base, "tick", l.cfg.Now(), &LoopResult{}, &PassTiming{}, nil, false)
+	outcome := l.settle(context.Background(), d, rec, "RESULT: done\n", base, "tick", l.cfg.Now(), &LoopResult{}, &PassTiming{}, nil, true)
 	if outcome.err != nil {
 		t.Fatalf("settle: %v", outcome.err)
 	}
