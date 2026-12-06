@@ -1877,7 +1877,7 @@ func whyPresentation(d Decision) (class, where, mover string) {
 		return "waits on work", where, mover
 	case ReasonTrunkBroken:
 		return "waits on work", "trunk", "the trunk fixer"
-	case ReasonTrunkUnproved:
+	case ReasonTrunkUnproved, ReasonTrunkProofPending:
 		return "waits on work", "trunk", "the heavy runner; prove the trunk"
 	case ReasonRepairStagingFailed:
 		return "needs you", "land", "correct the reported staging cause"
@@ -3024,6 +3024,7 @@ func isLoopWideHold(reason string) bool {
 	switch reason {
 	case ReasonTrunkBroken,
 		ReasonTrunkUnproved,
+		ReasonTrunkProofPending,
 		ReasonObstacleTrunk,
 		ReasonNoPolicy,
 		ReasonCharterSyncFailed,

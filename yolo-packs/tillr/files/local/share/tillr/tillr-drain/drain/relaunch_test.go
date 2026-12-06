@@ -409,7 +409,7 @@ func TestResumedSingleWorkerRunKilledByRelaunchRecoversInPass1(t *testing.T) {
 		if err := applyTerminal(tx, rec); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE lanes SET state = ?, run_id = ?, leased_until = NULL WHERE lane_id = ?`, run.LaneStateLeased, req.RunID, p.decision.LaneID); err != nil {
+		if _, err := tx.Exec(`UPDATE lanes SET state = ?, retention_state = 'leased', run_id = ?, leased_until = NULL WHERE lane_id = ?`, run.LaneStateLeased, req.RunID, p.decision.LaneID); err != nil {
 			return err
 		}
 		body, _ := json.Marshal(map[string]any{
@@ -497,7 +497,7 @@ func TestResumedWorkflowNodeKilledByRelaunchMarksInterruptedAndPreservesCommit(t
 		if err := applyTerminal(tx, rec); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE lanes SET state = ?, run_id = ?, leased_until = NULL WHERE lane_id = ?`, run.LaneStateLeased, req.RunID, p.decision.LaneID); err != nil {
+		if _, err := tx.Exec(`UPDATE lanes SET state = ?, retention_state = 'leased', run_id = ?, leased_until = NULL WHERE lane_id = ?`, run.LaneStateLeased, req.RunID, p.decision.LaneID); err != nil {
 			return err
 		}
 		body, _ := json.Marshal(map[string]any{

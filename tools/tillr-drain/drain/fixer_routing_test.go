@@ -485,10 +485,10 @@ func TestGreenProofResolvesCandidateFixerWaitingToGate(t *testing.T) {
 				if err := appendEffect(tx, examinationReleasedKind, runID, struct{}{}, now.Add(21*time.Second)); err != nil {
 					return err
 				}
-				if _, err := tx.Exec(`UPDATE lanes SET state='leased', run_id='run-other-busy', leased_until=NULL WHERE lane_id='lane-1'`); err != nil {
+				if _, err := tx.Exec(`UPDATE lanes SET state='leased', retention_state='leased', run_id='run-other-busy', leased_until=NULL WHERE lane_id='lane-1'`); err != nil {
 					return err
 				}
-				if _, err := tx.Exec(`INSERT OR REPLACE INTO lanes(lane_id, state, run_id, leased_until) VALUES ('lane-2', 'leased', 'run-other-busy-2', NULL)`); err != nil {
+				if _, err := tx.Exec(`INSERT OR REPLACE INTO lanes(lane_id, state, retention_state, run_id, leased_until) VALUES ('lane-2', 'leased', 'leased', 'run-other-busy-2', NULL)`); err != nil {
 					return err
 				}
 			}
@@ -497,7 +497,7 @@ func TestGreenProofResolvesCandidateFixerWaitingToGate(t *testing.T) {
 		recordFixerRunExit(t, f, runID, fixer, "lane-1", "fixture", now, now.Add(10*time.Second), 0, run.EndNormalExit, "fixture/test", 20, 0.02)
 		if !releaseLane {
 			fixtureWrite(t, f, func(tx *store.Tx) error {
-				_, err := tx.Exec(`UPDATE lanes SET state='leased', run_id=?, leased_until=NULL WHERE lane_id='lane-1'`, runID)
+				_, err := tx.Exec(`UPDATE lanes SET state='leased', retention_state='leased', run_id=?, leased_until=NULL WHERE lane_id='lane-1'`, runID)
 				return err
 			})
 		}

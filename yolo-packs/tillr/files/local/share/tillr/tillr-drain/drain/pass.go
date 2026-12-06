@@ -3217,7 +3217,7 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 			if work == nil || work.Done || work.Examining || work.Examiner != nil {
 				return nil
 			}
-			if d.Action == ActionSettle && work.Candidate != nil {
+			if d.Action == ActionSettle && work.Candidate != nil && d.Reason != ReasonItemAlreadyTerminal && !d.WorkflowRelease {
 				return nil
 			}
 			if d.Action == ActionSettle && d.RunRequest != nil && (work.Decision.RunRequest == nil || work.Decision.RunRequest.RunID != d.RunRequest.RunID) {

@@ -253,7 +253,7 @@ func TestScaledDownDrainingAgentBlocksOrdinaryStartOnFreeLaneButAllowsExpress(t 
 
 	// Release lane-2 and close item-exp: item-ord can now start on lane-1.
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`UPDATE lanes SET state='free', run_id=NULL, leased_until=NULL WHERE lane_id='lane-2'`); err != nil {
+		if _, err := tx.Exec(`UPDATE lanes SET state='free', retention_state='free', run_id=NULL, leased_until=NULL WHERE lane_id='lane-2'`); err != nil {
 			return err
 		}
 		_, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id='item-exp'`)
@@ -304,7 +304,7 @@ func TestCommandNodeDoesNotCountAgainstRunningAgentLimitAndNeverInventsLane(t *t
 	// Free lane-3 so 0 ordinary agents are running, and offer only lane-1 (occupied by command node).
 	// Even though 0 < 1, no staged lane worktree is free -> item-ord must hold (never invent lane-2).
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE lanes SET state='free', run_id=NULL, leased_until=NULL WHERE lane_id='lane-3'`)
+		_, err := tx.Exec(`UPDATE lanes SET state='free', retention_state='free', run_id=NULL, leased_until=NULL WHERE lane_id='lane-3'`)
 		return err
 	})
 	oneLane := []string{"lane-1"}

@@ -103,7 +103,7 @@ func seedScaleWorker(t *testing.T, tx *store.Tx, lane, runID string, express boo
 		args []any
 	}{
 		{`INSERT INTO items(item_id,title,state,updated_at,express) VALUES(?,?,?,?,?)`, []any{lane, lane, "in-queue", 1, exp}},
-		{`INSERT INTO lanes(lane_id,state,run_id,leased_until) VALUES(?,?,?,NULL)`, []any{lane, "leased", runID}},
+		{`INSERT INTO lanes(lane_id,state, retention_state,run_id,leased_until) VALUES(?,?,'leased',?,NULL)`, []any{lane, "leased", runID}},
 		{`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,artifact_refs,event_seq) VALUES(?,?,?,?,?,?,0,'[]',0)`, []any{runID, lane, lane, "alpha", "running", started}},
 	} {
 		if _, err := tx.Exec(q.sql, q.args...); err != nil {

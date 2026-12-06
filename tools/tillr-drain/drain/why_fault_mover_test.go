@@ -123,7 +123,7 @@ func TestRunAwaitsRecoveryMoverNamesLoopAndNextPass(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`INSERT INTO lanes(lane_id,state,run_id,leased_until) VALUES ('lane-1','leased','ended-run',NULL)`); err != nil {
+		if _, err := tx.Exec(`INSERT INTO lanes(lane_id,state, retention_state,run_id,leased_until) VALUES ('lane-1','leased', 'leased','ended-run',NULL)`); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`INSERT INTO drain_sessions(session_id,started_at,refreshed_at,next_pass_at,ended_at) VALUES ('ended-session',1,2,3,4)`); err != nil {

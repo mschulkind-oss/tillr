@@ -129,7 +129,7 @@ func TestWhyDistinguishesAResumedSegmentFromItsFinishAndExamination(t *testing.T
 		if err := applyTerminal(tx, run.Record{RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend, State: run.StateExited, ExitCode: countPtr(0), StartedAt: at, FinishedAt: at, ArtifactRefs: []run.ArtifactRef{}, EndCause: run.EndNormalExit}); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`UPDATE lanes SET state='leased', run_id=?, leased_until=NULL WHERE lane_id=?`, req.RunID, req.LaneID)
+		_, err := tx.Exec(`UPDATE lanes SET state='leased', retention_state='leased', run_id=?, leased_until=NULL WHERE lane_id=?`, req.RunID, req.LaneID)
 		return err
 	})
 	check(false)

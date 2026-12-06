@@ -142,6 +142,7 @@
       "config/tillr/plan-guidance.md",
       "config/tillr/seats.json",
       "config/tillr/workflows/",
+      "mise.toml",
       "tools/gate/checks/commit-identity-test.json",
       "tools/gate/checks/format.json",
       "tools/tillr-loop/drain-argv.json",

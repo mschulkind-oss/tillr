@@ -89,7 +89,7 @@ func singleWorkerUnlaunchedBuildFixture(t *testing.T) (refusalLoopFixture, *Loop
 		t.Fatalf("run classify: %v", err)
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE lanes SET state='idle', run_id=NULL, leased_until=NULL WHERE lane_id=?`, staged[0].LaneID)
+		_, err := tx.Exec(`UPDATE lanes SET state='idle', retention_state='free', run_id=NULL, leased_until=NULL WHERE lane_id=?`, staged[0].LaneID)
 		return err
 	})
 	graphPass(t, l, &LoopResult{})
@@ -187,7 +187,7 @@ func TestSettleUnlaunchedBuildAfterReleasedClassify(t *testing.T) {
 			if _, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id='item-a'`); err != nil {
 				return err
 			}
-			_, err := tx.Exec(`UPDATE lanes SET state='leased', run_id='run-item-b-a1', leased_until=NULL WHERE lane_id='lane-1'`)
+			_, err := tx.Exec(`UPDATE lanes SET state='leased', retention_state='leased', run_id='run-item-b-a1', leased_until=NULL WHERE lane_id='lane-1'`)
 			return err
 		})
 		next := replaceGraphLoop(t, f, l, steps)

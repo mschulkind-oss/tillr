@@ -112,7 +112,7 @@ func TestDesignConflictCandidateGatedAndRecordedByCoordinators(t *testing.T) {
 		if err := applyTerminal(tx, rec); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`UPDATE lanes SET state='idle', run_id=NULL, leased_until=NULL WHERE lane_id=?`, d.LaneID)
+		_, err := tx.Exec(`UPDATE lanes SET state='idle', retention_state='free', run_id=NULL, leased_until=NULL WHERE lane_id=?`, d.LaneID)
 		return err
 	})
 
@@ -354,7 +354,7 @@ func TestConflictAnswerCandidateGatedAndLandedWhileBlocked(t *testing.T) {
 		if err := applyTerminal(tx, answerRec); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`UPDATE lanes SET state='idle', run_id=NULL, leased_until=NULL WHERE lane_id=?`, d.LaneID)
+		_, err := tx.Exec(`UPDATE lanes SET state='idle', retention_state='free', run_id=NULL, leased_until=NULL WHERE lane_id=?`, d.LaneID)
 		return err
 	})
 
@@ -419,7 +419,7 @@ func TestConflictAnswerCandidateGatedAndLandedWhileBlocked(t *testing.T) {
 		if err := applyTerminal(tx, checkRec); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`UPDATE lanes SET state='idle', run_id=NULL, leased_until=NULL WHERE lane_id=?`, d.LaneID)
+		_, err := tx.Exec(`UPDATE lanes SET state='idle', retention_state='free', run_id=NULL, leased_until=NULL WHERE lane_id=?`, d.LaneID)
 		return err
 	})
 

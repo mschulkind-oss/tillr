@@ -90,7 +90,7 @@ func TestRemoteSyncRepairUsesSerialDeskWhenLanesAreOccupied(t *testing.T) {
 	p, st := fileDispatchableRemoteSyncRepair(t)
 	p.l.cfg.Lanes = []string{"lane-1"}
 	fixtureWrite(t, p.f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO lanes (lane_id,state,run_id) VALUES ('lane-1','leased','held')`)
+		_, err := tx.Exec(`INSERT INTO lanes (lane_id,state, retention_state,run_id) VALUES ('lane-1','leased', 'leased','held')`)
 		return err
 	})
 	check := func(source string, d Decision) {

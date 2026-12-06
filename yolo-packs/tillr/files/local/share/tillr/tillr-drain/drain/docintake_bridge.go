@@ -148,6 +148,7 @@ const (
 	ReasonRepairStagingFailed        = drainmodel.ReasonRepairStagingFailed
 	ReasonTrunkPathDirty             = drainmodel.ReasonTrunkPathDirty
 	ReasonTrunkUnproved              = drainmodel.ReasonTrunkUnproved
+	ReasonTrunkProofPending          = drainmodel.ReasonTrunkProofPending
 	StopGateHarnessError             = drainmodel.StopGateHarnessError
 	ReasonInstalledGateFault         = drainmodel.ReasonInstalledGateFault
 	StopHostBoundaryViolation        = drainmodel.StopHostBoundaryViolation

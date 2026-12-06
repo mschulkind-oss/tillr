@@ -113,7 +113,7 @@ func TestWhyOrdinaryOperatorRetryNamesEarlierDispatchAndExamination(t *testing.T
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET express=0, rank='z' WHERE item_id='retry-item';
 			UPDATE items SET rank='a' WHERE item_id='earlier-item';
-			INSERT INTO lanes(lane_id,state,run_id) VALUES ('lane-3','leased','candidate-run')`)
+			INSERT INTO lanes(lane_id,state, retention_state,run_id) VALUES ('lane-3','leased', 'leased','candidate-run')`)
 		return err
 	})
 	row := retryWhyRow(t, f, l)

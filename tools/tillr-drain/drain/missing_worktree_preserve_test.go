@@ -235,7 +235,7 @@ func TestLaneIsNotReapedWhileRunAwaitsPreservation(t *testing.T) {
 		if err := appendEffect(tx, examinationOwnerKind, id, dead, l.cfg.Now()); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`UPDATE lanes SET state = ?, run_id = ?, leased_until = NULL WHERE lane_id = ?`, run.LaneStateLeased, id, lane)
+		_, err := tx.Exec(`UPDATE lanes SET state = ?, retention_state = 'leased', run_id = ?, leased_until = NULL WHERE lane_id = ?`, run.LaneStateLeased, id, lane)
 		return err
 	})
 
@@ -309,7 +309,7 @@ func TestEndedRunHeldOnFaultDoesNotCountTowardRunningAgentLimit(t *testing.T) {
 		}); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`UPDATE lanes SET state = ?, run_id = ?, leased_until = NULL WHERE lane_id = ?`, run.LaneStateLeased, runID, lane)
+		_, err := tx.Exec(`UPDATE lanes SET state = ?, retention_state = 'leased', run_id = ?, leased_until = NULL WHERE lane_id = ?`, run.LaneStateLeased, runID, lane)
 		return err
 	})
 	if err := l.holdItemFault(ctx, Candidate{ItemID: "item-a", RunID: runID, LaneID: lane}, ReasonPreserveFailed, "lane worktree missing"); err != nil {
@@ -343,7 +343,7 @@ func TestEndedRunHeldOnFaultDoesNotCountTowardRunningAgentLimit(t *testing.T) {
 
 	// Case 2: lane lease is idle while !work.Done and preserve-failed fault is active.
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE lanes SET state = ?, run_id = NULL, leased_until = NULL WHERE lane_id = ?`, run.LaneStateIdle, lane)
+		_, err := tx.Exec(`UPDATE lanes SET state = ?, retention_state = 'free', run_id = NULL, leased_until = NULL WHERE lane_id = ?`, run.LaneStateIdle, lane)
 		return err
 	})
 	checkNotCounted("lane-idle-pending")

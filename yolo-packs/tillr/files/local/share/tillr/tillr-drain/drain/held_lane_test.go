@@ -19,6 +19,11 @@ func heldCandidateFixture(t *testing.T) (refusalLoopFixture, *Loop, Candidate) {
 
 func heldCandidateFixtureInLane(t *testing.T, lane string) (refusalLoopFixture, *Loop, Candidate) {
 	t.Helper()
+	return heldCandidateFixtureInLaneSeed(t, lane, true)
+}
+
+func heldCandidateFixtureInLaneSeed(t *testing.T, lane string, seedCandidate bool) (refusalLoopFixture, *Loop, Candidate) {
+	t.Helper()
 	f, l := passFixture(t, "item-a", "item-b")
 	l.cfg.Lanes = []string{"lane-1"}
 	l.cfg.Steps = &faultSteps{fault: "gate"}
@@ -61,6 +66,9 @@ func heldCandidateFixtureInLane(t *testing.T, lane string) (refusalLoopFixture, 
 		rec := run.Record{RunID: c.RunID, ItemID: c.ItemID, LaneID: c.LaneID, Backend: "fixture", State: run.StateExited, ExitCode: countPtr(0), StartedAt: l.cfg.Now().Format(time.RFC3339), FinishedAt: l.cfg.Now().Format(time.RFC3339), ArtifactRefs: []run.ArtifactRef{}}
 		if err := applyTerminal(tx, rec); err != nil {
 			return err
+		}
+		if !seedCandidate {
+			return nil
 		}
 		return appendEffect(tx, candidateReadyKind, c.RunID, c, l.cfg.Now())
 	})

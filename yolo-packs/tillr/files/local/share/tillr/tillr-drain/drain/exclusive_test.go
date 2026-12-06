@@ -87,7 +87,7 @@ func TestExclusiveItemHeldWhenOtherAgentRunning(t *testing.T) {
 
 	// Finish item-1-run; item-2-excl now dispatches solo and holds item-3-behind on exclusive-active.
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`UPDATE lanes SET state='free', run_id=NULL, leased_until=NULL WHERE lane_id='lane-1'`); err != nil {
+		if _, err := tx.Exec(`UPDATE lanes SET state='free', retention_state='free', run_id=NULL, leased_until=NULL WHERE lane_id='lane-1'`); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`UPDATE items SET state=? WHERE item_id='item-1-run'`, StateLanded); err != nil {
@@ -168,7 +168,7 @@ func TestExclusiveItemHoldsOtherStartsUntilItEnds(t *testing.T) {
 	n2Req := &run.Request{RunID: "run-item-excl-a1-n2", ItemID: "item-excl", LaneID: "lane-1", Backend: backend, NodeID: "build"}
 	n2Dec := Decision{ItemID: "item-excl", LaneID: "lane-1", Action: ActionDispatch, Attempt: 1, Workflow: w, NodeIndex: 1, Seat: "build", RunRequest: n2Req}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`UPDATE lanes SET state='free', run_id=NULL, leased_until=NULL WHERE lane_id='lane-1'`); err != nil {
+		if _, err := tx.Exec(`UPDATE lanes SET state='free', retention_state='free', run_id=NULL, leased_until=NULL WHERE lane_id='lane-1'`); err != nil {
 			return err
 		}
 		return appendEffect(tx, nodeAdvancedKind, n2Req.RunID, &pendingWork{Decision: n2Dec, Ready: true, ParentRunID: n1Req.RunID}, at)
@@ -359,7 +359,7 @@ func TestExclusiveActiveDefersCandidateGateAndTrunkProofAndPreventsSameTickCoDis
 
 	// End item-solo; claimCandidateGate now succeeds!
 	fixtureWrite(t, fc, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`UPDATE lanes SET state='free', run_id=NULL, leased_until=NULL WHERE lane_id='lane-2'`); err != nil {
+		if _, err := tx.Exec(`UPDATE lanes SET state='free', retention_state='free', run_id=NULL, leased_until=NULL WHERE lane_id='lane-2'`); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`UPDATE items SET state=? WHERE item_id='item-solo'`, StateLanded); err != nil {
@@ -393,7 +393,7 @@ func TestExclusiveItemReleasesStaleUnboundedLeaseWithNoRunRow(t *testing.T) {
 	}
 
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES (?, 'leased', ?, NULL)`, staleLane, staleRun)
+		_, err := tx.Exec(`INSERT INTO lanes(lane_id, state, retention_state, run_id, leased_until) VALUES (?, 'leased', 'leased', ?, NULL)`, staleLane, staleRun)
 		return err
 	})
 
@@ -470,8 +470,8 @@ func TestExclusiveItemHeldWhenUnboundedLeaseHasLiveRun(t *testing.T) {
 	t.Cleanup(func() { recFile.Close() })
 
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES (?, 'leased', ?, NULL)
-			ON CONFLICT(lane_id) DO UPDATE SET state='leased', run_id=excluded.run_id, leased_until=NULL`, liveLane, liveRun)
+		_, err := tx.Exec(`INSERT INTO lanes(lane_id, state, retention_state, run_id, leased_until) VALUES (?, 'leased', 'leased', ?, NULL)
+			ON CONFLICT(lane_id) DO UPDATE SET state='leased', retention_state='leased', run_id=excluded.run_id, leased_until=NULL`, liveLane, liveRun)
 		return err
 	})
 

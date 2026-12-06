@@ -57,7 +57,7 @@ func TestSharedQuotaPoolFourBackendsProbeOnceCloseAndPauseTogether(t *testing.T)
 			RunRequest: &run.Request{RunID: runID, ItemID: itemID, LaneID: laneID, Backend: backend},
 		}
 		fixtureWrite(t, f, func(tx *store.Tx) error {
-			if _, err := tx.Exec(`INSERT OR REPLACE INTO lanes(lane_id,state,run_id) VALUES(?,?,?)`, laneID, run.LaneStateLeased, runID); err != nil {
+			if _, err := tx.Exec(`INSERT OR REPLACE INTO lanes(lane_id,state, retention_state,run_id) VALUES(?,?,'leased',?)`, laneID, run.LaneStateLeased, runID); err != nil {
 				return err
 			}
 			return appendEffect(tx, dispatchStartedKind, runID, pendingWork{Decision: d}, at)

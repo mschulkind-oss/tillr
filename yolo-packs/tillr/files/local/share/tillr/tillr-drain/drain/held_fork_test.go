@@ -13,7 +13,12 @@ import (
 
 func heldForkFixture(t *testing.T) (refusalLoopFixture, *Loop, Candidate) {
 	t.Helper()
-	f, l, c := heldCandidateFixture(t)
+	return heldForkFixtureSeed(t, true)
+}
+
+func heldForkFixtureSeed(t *testing.T, seedCandidate bool) (refusalLoopFixture, *Loop, Candidate) {
+	t.Helper()
+	f, l, c := heldCandidateFixtureInLaneSeed(t, "lane-1", seedCandidate)
 	runGit(t, c.Worktree, "reset", "--hard", c.BaseSHA)
 	const fork = "fixture-fork"
 	c.BaseRef = "refs/heads/patch/" + fork
@@ -43,9 +48,11 @@ func heldForkFixture(t *testing.T) (refusalLoopFixture, *Loop, Candidate) {
 	} {
 		writeForkFile(t, filepath.Join(l.laneDirPath(c.LaneID), name), body)
 	}
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		return appendEffect(tx, candidateReadyKind, c.RunID, c, l.cfg.Now())
-	})
+	if seedCandidate {
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			return appendEffect(tx, candidateReadyKind, c.RunID, c, l.cfg.Now())
+		})
+	}
 	return f, l, c
 }
 

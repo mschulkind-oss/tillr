@@ -396,7 +396,7 @@ func TestRevertedLandingFreshFallbacks(t *testing.T) {
 			case "lane-unavailable":
 				// Another item owns this still-offered lane; do not touch its checkout.
 				fixtureWrite(t, f, func(tx *store.Tx) error {
-					_, err := tx.Exec(`UPDATE lanes SET state=?, leased_until=NULL WHERE lane_id=?`, LaneStateLeased, lane)
+					_, err := tx.Exec(`UPDATE lanes SET state=?, retention_state='leased', leased_until=NULL WHERE lane_id=?`, LaneStateLeased, lane)
 					return err
 				})
 				writeForkFile(t, filepath.Join(l.laneTarget(lane), "other-item.txt"), "other item\n")

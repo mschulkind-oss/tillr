@@ -69,7 +69,7 @@ func stageFixtureItemDir(t *testing.T, f refusalLoopFixture, itemID, runID strin
 			itemID, itemID, StateInQueue, now, ""); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO lanes(lane_id,state,run_id,leased_until) VALUES(?,?,NULL,NULL) ON CONFLICT(lane_id) DO UPDATE SET state='idle',run_id=NULL,leased_until=NULL`,
+		if _, err := tx.Exec(`INSERT INTO lanes(lane_id,state,run_id,leased_until) VALUES(?,?,NULL,NULL) ON CONFLICT(lane_id) DO UPDATE SET state='idle', retention_state='free',run_id=NULL,leased_until=NULL`,
 			itemID, run.LaneStateIdle); err != nil {
 			return err
 		}
@@ -278,7 +278,7 @@ func TestCollectNeverDeletesRunningLeasedOrInterruptedItem(t *testing.T) {
 			name: "leased-lane",
 			setup: func(t *testing.T, f refusalLoopFixture, itemID, runID string) {
 				fixtureWrite(t, f, func(tx *store.Tx) error {
-					_, err := tx.Exec(`UPDATE lanes SET state = ?, run_id = ? WHERE lane_id = ?`, run.LaneStateLeased, runID, itemID)
+					_, err := tx.Exec(`UPDATE lanes SET state = ?, retention_state = 'leased', run_id = ? WHERE lane_id = ?`, run.LaneStateLeased, runID, itemID)
 					return err
 				})
 			},

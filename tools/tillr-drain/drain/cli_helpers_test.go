@@ -557,7 +557,7 @@ func seedLease(t *testing.T, path, laneID, runID string, leasedUntil int64) {
 	defer s.Close()
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		_, err := tx.Exec(
-			`INSERT INTO lanes (lane_id, state, run_id, leased_until) VALUES (?, 'leased', ?, ?)`,
+			`INSERT INTO lanes (lane_id, state, retention_state, run_id, leased_until) VALUES (?, 'leased', 'leased', ?, ?)`,
 			laneID, runID, leasedUntil,
 		)
 		return err

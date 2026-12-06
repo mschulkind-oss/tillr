@@ -166,15 +166,8 @@ func TestTheShippedPoliciesPassCheckWithoutEscalation(t *testing.T) {
 		t.Fatalf("policies %v: %v", paths, err)
 	}
 	for _, path := range paths {
-		raw, err := os.ReadFile(path)
+		p, err := LoadPolicyAt("../../..", path)
 		if err != nil {
-			t.Fatal(err)
-		}
-		var p Policy
-		if err := json.Unmarshal(raw, &p); err != nil {
-			t.Fatalf("%s: %v", path, err)
-		}
-		if err := p.Check(); err != nil {
 			t.Fatalf("%s: %v", path, err)
 		}
 		for seat, list := range p.Escalate {

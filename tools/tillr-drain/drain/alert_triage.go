@@ -192,7 +192,9 @@ func (l *Loop) effectiveWatchRules(ctx context.Context) []watch.Rule {
 		}
 		repoDir := l.cfg.WatchRulesDir
 		if repoDir == "" && l.cfg.Root != "" {
-			repoDir = filepath.Join(l.cfg.Root, "config", "tillr", "watch")
+			if candidate := filepath.Join(l.cfg.Root, "config", "tillr", "watch"); dirExists(candidate) {
+				repoDir = candidate
+			}
 		}
 		if loaded, err := watch.LoadRuleLayersWithOptions(shippedFS, repoDir, watch.RuleLoadOptions{AllowUnregisteredKinds: true}); err == nil {
 			fileRules = loaded

@@ -45,7 +45,7 @@ func endOffRotationRun(t *testing.T, f refusalLoopFixture, l *Loop, req run.Requ
 		if err := applyTerminal(tx, run.Record{RunID: req.RunID, ItemID: "item-a", LaneID: "lane-2", Backend: "fixture", State: run.StateTimedOut, EndCause: run.EndLeaseReclaimed, StartedAt: at, FinishedAt: at, ArtifactRefs: []run.ArtifactRef{}}); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`UPDATE lanes SET state='leased', run_id=?, leased_until=NULL WHERE lane_id='lane-2'`, req.RunID)
+		_, err := tx.Exec(`UPDATE lanes SET state='leased', retention_state='leased', run_id=?, leased_until=NULL WHERE lane_id='lane-2'`, req.RunID)
 		return err
 	})
 }

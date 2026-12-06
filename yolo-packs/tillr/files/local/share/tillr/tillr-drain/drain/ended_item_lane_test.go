@@ -515,7 +515,7 @@ func TestReclaimEndedItemLanesSkipsPendingFoldAndTempSorts(t *testing.T) {
 
 	// 2. All on-disk lanes are leased: must skip readPending.
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE lanes SET state = 'leased', run_id = 'busy-run' WHERE lane_id = 'lane-1'`)
+		_, err := tx.Exec(`UPDATE lanes SET state = 'leased', retention_state='leased', run_id = 'busy-run' WHERE lane_id = 'lane-1'`)
 		return err
 	})
 	before = pendingFolds.Load()
@@ -526,7 +526,7 @@ func TestReclaimEndedItemLanesSkipsPendingFoldAndTempSorts(t *testing.T) {
 		t.Errorf("all-leased lanes folded pending history %d times, want 0", folds)
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE lanes SET state = 'idle', run_id = NULL WHERE lane_id = 'lane-1'`)
+		_, err := tx.Exec(`UPDATE lanes SET state = 'idle', retention_state='free', run_id = NULL WHERE lane_id = 'lane-1'`)
 		return err
 	})
 

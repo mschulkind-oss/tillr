@@ -229,7 +229,7 @@ func TestRefSweepKeepsLiveLaneRetryableAndUnrecordedMarker(t *testing.T) {
 	seedRefRun(t, f, "retry", "item-b", 2)
 	finishByHand(t, f, "closed")
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE lanes SET state='leased',run_id='live' WHERE lane_id='lane-1'`)
+		_, err := tx.Exec(`UPDATE lanes SET state='leased', retention_state='leased',run_id='live' WHERE lane_id='lane-1'`)
 		return err
 	})
 	for _, ref := range []string{"refs/tillr/runs/live", "refs/tillr/runs/earlier-conflict-attempt", "refs/tillr/runs/retry", "refs/tillr/landed/unrecorded"} {
@@ -240,7 +240,10 @@ func TestRefSweepKeepsLiveLaneRetryableAndUnrecordedMarker(t *testing.T) {
 			t.Fatalf("unsafe deletion: %+v", ref)
 		}
 	}
-	fixtureWrite(t, f, func(tx *store.Tx) error { _, err := tx.Exec(`UPDATE lanes SET state='idle',run_id=NULL`); return err })
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE lanes SET state='idle', retention_state='free',run_id=NULL`)
+		return err
+	})
 	sweepFixture(t, f, false)
 	if refExists(t, f, "refs/tillr/runs/live") || refExists(t, f, "refs/tillr/runs/earlier-conflict-attempt") {
 		t.Fatal("closed pins not removed after lane release")
@@ -423,7 +426,7 @@ func TestRefSweepOrdinaryMarkerDoesNotWaitForSibling(t *testing.T) {
 	head := runGit(t, f.root, "rev-parse", TrunkRef)
 	seedRefLanding(t, f, "ordinary", "item-a", head, head)
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`INSERT INTO lanes(lane_id,state,run_id) VALUES('lane-2','leased','sibling')`); err != nil {
+		if _, err := tx.Exec(`INSERT INTO lanes(lane_id,state, retention_state,run_id) VALUES('lane-2','leased', 'leased','sibling')`); err != nil {
 			return err
 		}
 		return appendEffect(tx, "land.landing", "ordinary", map[string]string{"run_id": "ordinary", "item_id": "item-a", "result": "landed", "base_ref": "main"}, time.Now().UTC())

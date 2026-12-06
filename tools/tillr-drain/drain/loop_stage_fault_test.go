@@ -395,7 +395,7 @@ func TestPassReplansInsteadOfLanesLeasedWhenCoordinatorCompletesMidPass(t *testi
 		t.Fatal(err)
 	}
 	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE lanes SET state = ?, run_id = 'run-item-b-a1', leased_until = NULL WHERE lane_id = 'lane-1'`, run.LaneStateLeased)
+		_, err := tx.Exec(`UPDATE lanes SET state = ?, retention_state = 'leased', run_id = 'run-item-b-a1', leased_until = NULL WHERE lane_id = 'lane-1'`, run.LaneStateLeased)
 		return err
 	}); err != nil {
 		s.Close()
@@ -428,7 +428,7 @@ func TestPassReplansInsteadOfLanesLeasedWhenCoordinatorCompletesMidPass(t *testi
 				t.Errorf("open store to release lane: %v", openErr)
 			} else {
 				if txErr := st.WriteTx(context.Background(), func(tx *store.Tx) error {
-					_, execErr := tx.Exec(`UPDATE lanes SET state = ?, run_id = NULL, leased_until = NULL WHERE lane_id = 'lane-1'`, run.LaneStateIdle)
+					_, execErr := tx.Exec(`UPDATE lanes SET state = ?, retention_state = 'free', run_id = NULL, leased_until = NULL WHERE lane_id = 'lane-1'`, run.LaneStateIdle)
 					return execErr
 				}); txErr != nil {
 					t.Errorf("release lane: %v", txErr)

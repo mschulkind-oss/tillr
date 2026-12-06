@@ -151,7 +151,7 @@ func TestForkCheckoutLeftoverReportedWhenRunEnds(t *testing.T) {
 	})
 
 	t.Run("settled candidate leaving uncommitted work reports it", func(t *testing.T) {
-		f, l, c := heldForkFixture(t)
+		f, l, c := heldForkFixtureSeed(t, false)
 		ctx := context.Background()
 		// A worker committed candidate.txt and also left an untracked file behind.
 		writeForkFile(t, filepath.Join(c.Worktree, "scratch.tmp"), "left behind\n")

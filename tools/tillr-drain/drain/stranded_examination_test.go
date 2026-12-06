@@ -14,7 +14,7 @@ func strandSameOwnerClaim(t *testing.T, f refusalLoopFixture, l *Loop, c Candida
 		if err := appendEffect(tx, examinationClaimedKind, c.RunID, owner, l.cfg.Now()); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`UPDATE lanes SET state=?, run_id=?, leased_until=NULL WHERE lane_id=?`, run.LaneStateLeased, leaseRun, c.LaneID)
+		_, err := tx.Exec(`UPDATE lanes SET state=?, retention_state='leased', run_id=?, leased_until=NULL WHERE lane_id=?`, run.LaneStateLeased, leaseRun, c.LaneID)
 		return err
 	})
 }
@@ -66,7 +66,7 @@ func TestAnUnboundedLeaseOfAnEarlierEndedRunOfTheSameItemIsReclaimed(t *testing.
 		if err := applyTerminal(tx, run.Record{RunID: earlier, ItemID: c.ItemID, LaneID: c.LaneID, Backend: "fixture", State: run.StateExited, ExitCode: countPtr(0), StartedAt: at, FinishedAt: at, ArtifactRefs: []run.ArtifactRef{}, EndCause: run.EndNormalExit}); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`UPDATE lanes SET state=?, run_id=?, leased_until=NULL WHERE lane_id=?`, run.LaneStateLeased, earlier, c.LaneID)
+		_, err := tx.Exec(`UPDATE lanes SET state=?, retention_state='leased', run_id=?, leased_until=NULL WHERE lane_id=?`, run.LaneStateLeased, earlier, c.LaneID)
 		return err
 	})
 	if err := l.reclaimDetachedGateExaminations(context.Background()); err != nil {

@@ -1955,7 +1955,7 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 				p.forks = append(p.forks, plannedFork{itemID: item.ItemID, fork: fork})
 			}
 		} else if lc := lifecycleFor(def, item.Kind); p.tick.FullProofPending && item.State == lc.Ready && !IsTrunkFixer(item.ItemID) {
-			decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: "trunk-proof-pending", From: "held", Attempt: p.nextAttempt(item.ItemID)}
+			decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: ReasonTrunkProofPending, From: "held", Attempt: p.nextAttempt(item.ItemID)}
 			identifyDecision(&decision)
 		} else if lc := lifecycleFor(def, item.Kind); item.State == lc.Ready && p.notDue(item) {
 			decision = p.decide(item, edges[item.ItemID])

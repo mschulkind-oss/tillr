@@ -150,24 +150,25 @@ func TestItemWorktreesOrphanedRunPreservedAndReplacementJudgesOnce(t *testing.T)
 	if !preservedFound {
 		t.Fatalf("expected drain.preserved record for orphaned run %s in item-a with tools/item-a/orphan.txt", oldRunID)
 	}
-	refs := strings.TrimSpace(runGit(t, f.root, "for-each-ref", "--format=%(refname)", "refs/tillr/preserved/"))
-	if !strings.Contains(refs, oldRunID) {
-		t.Fatalf("expected preserved ref for %s, got %q", oldRunID, refs)
+	if !strings.Contains(steps.preservedRefs, oldRunID) {
+		t.Fatalf("expected preserved ref for %s before landing sweep, got %q", oldRunID, steps.preservedRefs)
 	}
 }
 
 type orphanReplaceSteps struct {
 	stubSteps
-	t            *testing.T
-	f            refusalLoopFixture
-	runs         []run.Request
-	gates        int
-	lands        int
-	sawPreserved bool
+	t             *testing.T
+	f             refusalLoopFixture
+	runs          []run.Request
+	gates         int
+	lands         int
+	sawPreserved  bool
+	preservedRefs string
 }
 
 func (s *orphanReplaceSteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
 	s.runs = append(s.runs, req)
+	s.preservedRefs = strings.TrimSpace(runGit(s.t, s.f.root, "for-each-ref", "--format=%(refname)", "refs/tillr/preserved/"))
 	wt := filepath.Join(s.f.laneRoot, req.LaneID, WorktreeDir)
 	if _, err := os.Stat(filepath.Join(wt, "tools", "item-a", "orphan.txt")); err == nil {
 		s.sawPreserved = true
@@ -196,7 +197,7 @@ func (s *orphanReplaceSteps) Run(ctx context.Context, req run.Request) (run.Reco
 	}
 	defer st.Close()
 	err = st.WriteTx(ctx, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`UPDATE lanes SET state='idle', run_id=NULL, leased_until=NULL WHERE lane_id=?`, req.LaneID); err != nil {
+		if _, err := tx.Exec(`UPDATE lanes SET state='idle', retention_state='free', run_id=NULL, leased_until=NULL WHERE lane_id=?`, req.LaneID); err != nil {
 			return err
 		}
 		return applyTerminal(tx, rec)
@@ -215,13 +216,17 @@ func (s *orphanReplaceSteps) Land(ctx context.Context, c Candidate) (LandOutcome
 }
 
 func (s *orphanReplaceSteps) Verdict(ctx context.Context, c Candidate, to string) error {
+	state := to
+	if state == VerdictPassed {
+		state = StateLanded
+	}
 	st, err := store.Open(ctx, s.f.storePath, true)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
 	return st.WriteTx(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE items SET state=? WHERE item_id=?`, to, c.ItemID)
+		_, err := tx.Exec(`UPDATE items SET state=? WHERE item_id=?`, state, c.ItemID)
 		return err
 	})
 }

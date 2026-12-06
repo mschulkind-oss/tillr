@@ -19,8 +19,13 @@ func TestRecordedVerdictExampleREADME(t *testing.T) {
 	if err := testinputs.Track(".."); err != nil {
 		t.Fatal(err)
 	}
-	// Use the module-local alias so edits to example assets invalidate Go's test cache.
-	source, err := filepath.Abs("../.sibling-inputs/tillr/examples/recorded-verdict")
+	// Use the module-local alias so edits to example assets invalidate Go's test cache;
+	// under Landlock, testinputs.Track skips creating .sibling-inputs, so read directly.
+	relSource := "../.sibling-inputs/tillr/examples/recorded-verdict"
+	if os.Getenv(testinputs.LandlockPolicyEnv) != "" {
+		relSource = "../../tillr/examples/recorded-verdict"
+	}
+	source, err := filepath.Abs(relSource)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +270,11 @@ func TestRecordedVerdictExtractReportAcceptsDrainArgs(t *testing.T) {
 	if err := testinputs.Track(".."); err != nil {
 		t.Fatal(err)
 	}
-	extractor, err := filepath.Abs("../.sibling-inputs/tillr/examples/recorded-verdict/extract-report")
+	relExtractor := "../.sibling-inputs/tillr/examples/recorded-verdict/extract-report"
+	if os.Getenv(testinputs.LandlockPolicyEnv) != "" {
+		relExtractor = "../../tillr/examples/recorded-verdict/extract-report"
+	}
+	extractor, err := filepath.Abs(relExtractor)
 	if err != nil {
 		t.Fatal(err)
 	}

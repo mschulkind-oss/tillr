@@ -103,7 +103,7 @@ func legacyCancelledClaim(t *testing.T, f refusalLoopFixture, l *Loop) string {
 		if _, err := tx.Exec(`DELETE FROM dispatches WHERE decision_id=? AND item_id=? AND run_id=?`, d.DecisionID, d.ItemID, d.RunRequest.RunID); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`UPDATE lanes SET state=?,run_id=NULL,leased_until=NULL WHERE lane_id=? AND run_id=?`, "idle", d.LaneID, d.RunRequest.RunID)
+		_, err := tx.Exec(`UPDATE lanes SET state=?, retention_state='free',run_id=NULL,leased_until=NULL WHERE lane_id=? AND run_id=?`, "idle", d.LaneID, d.RunRequest.RunID)
 		return err
 	})
 	return d.RunRequest.RunID

@@ -279,6 +279,8 @@ const (
 	// ReasonTrunkUnproved means a finished blocker's landing is not yet contained in
 	// refs/tillr/green. The blocker is done; proof of the trunk is what is pending.
 	ReasonTrunkUnproved = "trunk-unproved"
+	// ReasonTrunkProofPending means a proof node is waiting for a full trunk proof to pass.
+	ReasonTrunkProofPending = "trunk-proof-pending"
 	// StopGateHarnessError holds an item whose gate could not judge; it is not
 	// a verdict against the candidate's code.
 	StopGateHarnessError = "gate-harness-error"

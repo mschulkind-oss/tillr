@@ -155,7 +155,7 @@ func TestClosingWorkflowItemMidRunEndsLiveNodeBeforeRelease(t *testing.T) {
 			req.RunID, "item-a", req.LaneID, req.Backend, run.StatePaused, 1, 2); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`UPDATE lanes SET state=?, run_id=NULL, leased_until=NULL WHERE lane_id=?`, run.LaneStateIdle, req.LaneID)
+		_, err := tx.Exec(`UPDATE lanes SET state=?, retention_state='free', run_id=NULL, leased_until=NULL WHERE lane_id=?`, run.LaneStateIdle, req.LaneID)
 		return err
 	})
 

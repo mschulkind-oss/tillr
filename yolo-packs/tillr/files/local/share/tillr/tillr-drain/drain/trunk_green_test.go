@@ -61,14 +61,14 @@ func TestTrunkGreenLoopExclusionsAndReset(t *testing.T) {
 			if _, err := tx.Exec(`INSERT OR REPLACE INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES(?,?,?,?,?,?,?)`, spec.runID, spec.item, spec.lane, "fixture", "running", "2026-12-02T00:00:00Z", ""); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(`INSERT OR REPLACE INTO lanes(lane_id, state, run_id) VALUES(?,?,?)`, spec.lane, LaneStateLeased, spec.runID); err != nil {
+			if _, err := tx.Exec(`INSERT OR REPLACE INTO lanes(lane_id, state, retention_state, run_id) VALUES(?,?,'leased',?)`, spec.lane, LaneStateLeased, spec.runID); err != nil {
 				return err
 			}
 		}
 		if _, err := tx.Exec(`INSERT OR REPLACE INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES(?,?,?,?,?,?,?)`, "run-ordinary-1", "item-spare", "lane-1", "fixture", "running", "2026-12-02T00:00:00Z", ""); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`INSERT OR REPLACE INTO lanes(lane_id, state, run_id) VALUES(?,?,?)`, "lane-1", LaneStateLeased, "run-ordinary-1")
+		_, err := tx.Exec(`INSERT OR REPLACE INTO lanes(lane_id, state, retention_state, run_id) VALUES(?,?,'leased',?)`, "lane-1", LaneStateLeased, "run-ordinary-1")
 		return err
 	})
 

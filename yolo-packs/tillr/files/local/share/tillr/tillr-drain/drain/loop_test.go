@@ -2105,7 +2105,7 @@ func seedLeaseNoExpiry(t *testing.T, path, laneID, runID string) {
 	defer s.Close()
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		_, err := tx.Exec(
-			`INSERT INTO lanes (lane_id, state, run_id, leased_until) VALUES (?, 'leased', ?, NULL)`,
+			`INSERT INTO lanes (lane_id, state, retention_state, run_id, leased_until) VALUES (?, 'leased', 'leased', ?, NULL)`,
 			laneID, runID,
 		)
 		return err

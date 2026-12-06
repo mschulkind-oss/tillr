@@ -49,7 +49,7 @@ func TestReturnedJudgeFindingOwnLaneAfterTrunkAdvances(t *testing.T) {
 					l.cfg.Lanes = []string{"lane-1"}
 				}
 				fixtureWrite(t, f, func(tx *store.Tx) error {
-					_, err := tx.Exec(`UPDATE lanes SET state='leased',run_id=?,leased_until=? WHERE lane_id='lane-1'`, d.RunRequest.RunID, l.cfg.Now().Add(time.Hour).UnixMilli())
+					_, err := tx.Exec(`UPDATE lanes SET state='leased', retention_state='leased',run_id=?,leased_until=? WHERE lane_id='lane-1'`, d.RunRequest.RunID, l.cfg.Now().Add(time.Hour).UnixMilli())
 					return err
 				})
 			case "out":

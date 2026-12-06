@@ -67,7 +67,7 @@ func TestWhyShowsTheSameAttemptForAnInterruptedNodeRestart(t *testing.T) {
 	d := work.Decision
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		// The run face holds a worker lease until it publishes a terminal record.
-		_, err := tx.Exec(`UPDATE lanes SET state='leased',run_id=?,leased_until=? WHERE lane_id=?`, replacement, l.cfg.Now().Add(time.Hour).UnixMilli(), d.LaneID)
+		_, err := tx.Exec(`UPDATE lanes SET state='leased', retention_state='leased',run_id=?,leased_until=? WHERE lane_id=?`, replacement, l.cfg.Now().Add(time.Hour).UnixMilli(), d.LaneID)
 		return err
 	})
 	show(l.cfg.Lanes, ActionHold, ReasonRunLive, replacement, 1)

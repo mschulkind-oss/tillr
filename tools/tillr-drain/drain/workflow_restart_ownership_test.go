@@ -193,7 +193,7 @@ func TestWorkflowRestartReleasesCompletedExaminationLease(t *testing.T) {
 			}
 			owner.PID = 2147483647
 			fixtureWrite(t, f, func(tx *store.Tx) error {
-				if _, err := tx.Exec(`UPDATE lanes SET state='leased',run_id=?,leased_until=NULL WHERE lane_id='lane-1'`, w.ParentRunID); err != nil {
+				if _, err := tx.Exec(`UPDATE lanes SET state='leased', retention_state='leased',run_id=?,leased_until=NULL WHERE lane_id='lane-1'`, w.ParentRunID); err != nil {
 					return err
 				}
 				if err := appendEffect(tx, examinationClaimedKind, w.Decision.RunRequest.RunID, owner, l.cfg.Now()); err != nil {

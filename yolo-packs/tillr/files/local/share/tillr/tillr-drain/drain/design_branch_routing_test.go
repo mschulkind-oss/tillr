@@ -305,7 +305,7 @@ func finishTestRun(t *testing.T, f refusalLoopFixture, l *Loop, d Decision, runI
 		if err := applyTerminal(tx, rec); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`UPDATE lanes SET state='idle', run_id=NULL, leased_until=NULL WHERE lane_id=?`, laneID)
+		_, err := tx.Exec(`UPDATE lanes SET state='idle', retention_state='free', run_id=NULL, leased_until=NULL WHERE lane_id=?`, laneID)
 		return err
 	})
 	if err := l.markExamined(context.Background(), d); err != nil {

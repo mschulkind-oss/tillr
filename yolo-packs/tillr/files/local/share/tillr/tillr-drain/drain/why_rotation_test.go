@@ -15,7 +15,7 @@ func TestWhyNamesARefusedLaneAndTheExaminationHoldingTheOther(t *testing.T) {
 	ctx := context.Background()
 	at := l.cfg.Now()
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO lanes(lane_id,state,run_id) VALUES ('lane-1','leased','examining-run'), ('lane-4','idle',NULL)`)
+		_, err := tx.Exec(`INSERT INTO lanes(lane_id,state,retention_state,run_id) VALUES ('lane-1','leased','leased','examining-run'), ('lane-4','idle','free',NULL)`)
 		return err
 	})
 	const detail = "lane lane-4 holds uncommitted work (M file.go)"

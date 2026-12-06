@@ -219,7 +219,7 @@ func TestItemWorktreesHeldAndGateStalledCandidatesKeepDirectoryPinsAndFreeAgentL
 				if err := appendEffect(tx, candidateReadyKind, runID, c, l.cfg.Now()); err != nil {
 					return err
 				}
-				if _, err := tx.Exec(`UPDATE lanes SET state=?, run_id=?, leased_until=NULL WHERE lane_id='item-a'`, run.LaneStateLeased, runID); err != nil {
+				if _, err := tx.Exec(`UPDATE lanes SET state=?, retention_state='leased', run_id=?, leased_until=NULL WHERE lane_id='item-a'`, run.LaneStateLeased, runID); err != nil {
 					return err
 				}
 				return appendEffect(tx, examinationOwnerKind, runID, owner, l.cfg.Now())
@@ -321,7 +321,7 @@ func TestItemWorktreesReleasedCandidateStartsBeforeFastStartCandidate(t *testing
 		if _, err := tx.Exec(`UPDATE items SET rank='02m' WHERE item_id='item-b'`); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO lanes(lane_id, state) VALUES ('lane-1', 'idle') ON CONFLICT(lane_id) DO UPDATE SET state='idle', run_id=NULL, leased_until=NULL`); err != nil {
+		if _, err := tx.Exec(`INSERT INTO lanes(lane_id, state) VALUES ('lane-1', 'idle') ON CONFLICT(lane_id) DO UPDATE SET state='idle', retention_state='free', run_id=NULL, leased_until=NULL`); err != nil {
 			return err
 		}
 		if err := appendEffect(tx, dispatchStartedKind, req.RunID, pendingWork{Decision: startDecision, BaseSHA: "base-sha"}, at.Add(-time.Hour)); err != nil {

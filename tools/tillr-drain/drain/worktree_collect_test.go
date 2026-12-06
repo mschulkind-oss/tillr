@@ -168,7 +168,7 @@ func TestWorktreeCollectProtectsInUseInterruptedAndReportsOvershoot(t *testing.T
 	writeCollectFile(t, filepath.Join(scInUse, "huge.bin"), strings.Repeat("a", 4096))
 
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`UPDATE lanes SET state='leased', run_id='run-inuse' WHERE lane_id='item-in-use'`); err != nil {
+		if _, err := tx.Exec(`UPDATE lanes SET state='leased', retention_state='leased', run_id='run-inuse' WHERE lane_id='item-in-use'`); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`UPDATE runs SET state=?, finished_at=0, event_seq=0 WHERE run_id='run-paused'`, run.StatePaused); err != nil {
@@ -328,7 +328,7 @@ func TestWorktreeOvershootDedupesUnchangedAndRecordsChange(t *testing.T) {
 	_, _, scInUse, _, _ := stageFixtureItemDir(t, f, "item-overshoot", "run-overshoot-1")
 	writeCollectFile(t, filepath.Join(scInUse, "data.bin"), strings.Repeat("x", 4096))
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE lanes SET state='leased', run_id='run-overshoot-1' WHERE lane_id='item-overshoot'`)
+		_, err := tx.Exec(`UPDATE lanes SET state='leased', retention_state='leased', run_id='run-overshoot-1' WHERE lane_id='item-overshoot'`)
 		return err
 	})
 
@@ -501,7 +501,7 @@ func TestWorktreeCollectInUseItemEndedRunScratchOverBudget(t *testing.T) {
 
 	now := time.Now().UnixMilli()
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`UPDATE lanes SET state='leased', run_id='run-attempt-3' WHERE lane_id=?`, itemID); err != nil {
+		if _, err := tx.Exec(`UPDATE lanes SET state='leased', retention_state='leased', run_id='run-attempt-3' WHERE lane_id=?`, itemID); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`UPDATE runs SET state='running', finished_at=0 WHERE run_id='run-attempt-3'`); err != nil {
@@ -636,7 +636,7 @@ func TestWorktreeOvershootNamesLargestWorktreeAndHoldState(t *testing.T) {
 	reports.Reset()
 	writeCollectFile(t, filepath.Join(wtIdle, "build-out", "artifact2.bin"), strings.Repeat("x", 1024))
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE lanes SET state='leased', run_id='run-big-idle-1' WHERE lane_id='item-big-idle'`)
+		_, err := tx.Exec(`UPDATE lanes SET state='leased', retention_state='leased', run_id='run-big-idle-1' WHERE lane_id='item-big-idle'`)
 		return err
 	})
 

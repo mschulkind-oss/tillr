@@ -418,7 +418,7 @@ func TestPolicyStartingSeats(t *testing.T) {
 	}
 	for _, path := range paths {
 		t.Run(filepath.Base(path), func(t *testing.T) {
-			p, err := LoadPolicy(path)
+			p, err := LoadPolicyAt("../../..", path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -527,11 +527,12 @@ func TestPolicyTriageValidation(t *testing.T) {
 		t.Fatalf("expected exit-2 escalate.triage refusal, got %v", err)
 	}
 
-	// Tracked example policy must pass Check().
-	repoPolicy := filepath.Join("..", "..", "..", "config", "tillr", "backend-policy.json")
-	loaded, err := LoadPolicy(repoPolicy)
+	// Tracked example policy must pass Check() with the repository's seat catalog.
+	repoRoot := filepath.Join("..", "..", "..")
+	repoPolicy := filepath.Join(repoRoot, "config", "tillr", "backend-policy.json")
+	loaded, err := LoadPolicyAt(repoRoot, repoPolicy)
 	if err != nil {
-		t.Fatalf("LoadPolicy(%s): %v", repoPolicy, err)
+		t.Fatalf("LoadPolicyAt(%s, %s): %v", repoRoot, repoPolicy, err)
 	}
 	if loaded.Seats["triage"] != "pi-scout" {
 		t.Fatalf("backend-policy.json seats[triage] = %q, want pi-scout", loaded.Seats["triage"])

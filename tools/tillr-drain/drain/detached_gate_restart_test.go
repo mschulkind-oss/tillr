@@ -415,7 +415,7 @@ PY
 			t.Fatal(err)
 		}
 		fixtureWrite(t, f, func(tx *store.Tx) error {
-			if _, err := tx.Exec(`UPDATE lanes SET state=?, run_id=?, leased_until=NULL WHERE lane_id=?`, run.LaneStateLeased, cB.RunID, cB.LaneID); err != nil {
+			if _, err := tx.Exec(`UPDATE lanes SET state=?, retention_state='leased', run_id=?, leased_until=NULL WHERE lane_id=?`, run.LaneStateLeased, cB.RunID, cB.LaneID); err != nil {
 				return err
 			}
 			return appendEffect(tx, examinationOwnerKind, cB.RunID, here, l.cfg.Now())
@@ -478,7 +478,7 @@ PY
 			t.Fatal(err)
 		}
 		fixtureWrite(t, f, func(tx *store.Tx) error {
-			if _, err := tx.Exec(`UPDATE lanes SET state=?, run_id=?, leased_until=NULL WHERE lane_id=?`, run.LaneStateLeased, cB.RunID, cB.LaneID); err != nil {
+			if _, err := tx.Exec(`UPDATE lanes SET state=?, retention_state='leased', run_id=?, leased_until=NULL WHERE lane_id=?`, run.LaneStateLeased, cB.RunID, cB.LaneID); err != nil {
 				return err
 			}
 			return appendEffect(tx, examinationOwnerKind, cB.RunID, here, l.cfg.Now())
@@ -1131,7 +1131,7 @@ PY
 		t.Fatal(err)
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`UPDATE lanes SET state=?, run_id=?, leased_until=NULL WHERE lane_id=?`, run.LaneStateLeased, c.RunID, c.LaneID); err != nil {
+		if _, err := tx.Exec(`UPDATE lanes SET state=?, retention_state='leased', run_id=?, leased_until=NULL WHERE lane_id=?`, run.LaneStateLeased, c.RunID, c.LaneID); err != nil {
 			return err
 		}
 		return appendEffect(tx, examinationOwnerKind, c.RunID, here, l.cfg.Now())

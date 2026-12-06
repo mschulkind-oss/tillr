@@ -398,7 +398,7 @@ func TestPlannedBuildSeatsMappedEveryPolicy(t *testing.T) {
 		t.Fatalf("policies: %v %v", paths, err)
 	}
 	for _, policy := range paths {
-		p, err := LoadPolicy(policy)
+		p, err := LoadPolicyAt(root, policy)
 		if err != nil {
 			t.Fatal(err)
 		}

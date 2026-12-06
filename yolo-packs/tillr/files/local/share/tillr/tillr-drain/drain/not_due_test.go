@@ -33,7 +33,7 @@ func TestNotDuePlannerGateAndPrecedence(t *testing.T) {
 			{`UPDATE items SET due_at = ? WHERE item_id = 'inflight-future'`, []any{future}},
 			{`INSERT INTO item_edges(item_id, blocked_by) VALUES ('not-due-dep', 'blocked-future')`, nil},
 			{`INSERT INTO lanes(lane_id, state) VALUES ('lane-1', 'idle')`, nil},
-			{`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES ('lane-2', 'leased', 'run-inflight-1', ?)`, []any{now.Add(time.Hour).UnixMilli()}},
+			{`INSERT INTO lanes(lane_id, state, retention_state, run_id, leased_until) VALUES ('lane-2', 'leased', 'leased', 'run-inflight-1', ?)`, []any{now.Add(time.Hour).UnixMilli()}},
 			{`INSERT INTO events(ts, kind, object_type, object_id, payload) VALUES (?, 'drain.started', 'run', 'run-inflight-1', '{"run_id":"run-inflight-1","item_id":"inflight-future","lane_id":"lane-2","backend":"pi","decision":{"item_id":"inflight-future","action":"dispatch","reason":"ready","lane_id":"lane-2","attempt":1,"from":"queued","to":"running","run_request":{"run_id":"run-inflight-1","item_id":"inflight-future","lane_id":"lane-2","backend":"pi"}}}')`, []any{now.UnixMilli()}},
 		} {
 			if _, err := tx.Exec(stmt.q, stmt.args...); err != nil {

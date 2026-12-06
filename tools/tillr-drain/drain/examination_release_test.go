@@ -241,7 +241,7 @@ func TestADeadExaminersCandidateIsJudgedInItsOwnLaneDespiteAStrayChild(t *testin
 		if err := appendEffect(tx, examinationOwnerKind, id, dead, l.cfg.Now()); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE lanes SET state = ?, run_id = ?, leased_until = NULL WHERE lane_id = ?`, run.LaneStateLeased, id, "lane-1"); err != nil {
+		if _, err := tx.Exec(`UPDATE lanes SET state = ?, retention_state = 'leased', run_id = ?, leased_until = NULL WHERE lane_id = ?`, run.LaneStateLeased, id, "lane-1"); err != nil {
 			return err
 		}
 		if err := appendEffect(tx, candidateReadyKind, id, Candidate{ItemID: "item-a", LaneID: "lane-1", RunID: id, Worktree: filepath.Join(f.laneRoot, "lane-1", WorktreeDir), BaseSHA: base, HeadSHA: base}, l.cfg.Now()); err != nil {
@@ -305,7 +305,7 @@ func TestADeadExaminersLeaseIsKeptWhileTheRunFaceIsAlive(t *testing.T) {
 		if err := appendEffect(tx, examinationOwnerKind, id, dead, l.cfg.Now()); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`UPDATE lanes SET state = ?, run_id = ?, leased_until = NULL WHERE lane_id = ?`, run.LaneStateLeased, id, p.decision.LaneID)
+		_, err := tx.Exec(`UPDATE lanes SET state = ?, retention_state = 'leased', run_id = ?, leased_until = NULL WHERE lane_id = ?`, run.LaneStateLeased, id, p.decision.LaneID)
 		return err
 	})
 	fakeRunFace(t, l, id)
@@ -400,7 +400,7 @@ func TestCandidateReleaseAfterExaminationEndedAndReapDoesNotFaultWithCode4(t *te
 		t.Fatalf("claimCandidateRelease = (%v, %v), want (true, nil)", claimed, err)
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`UPDATE lanes SET state = ?, run_id = NULL, leased_until = NULL WHERE lane_id = ? AND run_id = ?`, run.LaneStateIdle, d.LaneID, c.RunID); err != nil {
+		if _, err := tx.Exec(`UPDATE lanes SET state = ?, retention_state = 'free', run_id = NULL, leased_until = NULL WHERE lane_id = ? AND run_id = ?`, run.LaneStateIdle, d.LaneID, c.RunID); err != nil {
 			return err
 		}
 		if err := appendEffect(tx, examinationOwnerKind, c.RunID, (*LoopOwner)(nil), l.cfg.Now()); err != nil {

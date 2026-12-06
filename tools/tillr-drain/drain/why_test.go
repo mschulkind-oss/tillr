@@ -87,7 +87,7 @@ func TestWhyConflictContextDoesNotReplaceCurrentMover(t *testing.T) {
 	f, l := passFixture(t, "conflicted")
 	l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`UPDATE items SET state='blocked'; INSERT INTO lanes(lane_id,state,run_id,leased_until) VALUES ('lane-1','leased','busy-run',NULL)`); err != nil {
+		if _, err := tx.Exec(`UPDATE items SET state='blocked'; INSERT INTO lanes(lane_id,state, retention_state,run_id,leased_until) VALUES ('lane-1','leased', 'leased','busy-run',NULL)`); err != nil {
 			return err
 		}
 		return item.RecordConflict(tx, item.Conflict{ConflictID: "conflict-a", ItemID: "conflicted", RunID: "blocked-run", BodyRef: "docs/a.md", Text: "requires design", Status: "raised", WaitingOn: "design", BlockedCriteria: []string{}}, l.cfg.Now())
@@ -118,7 +118,7 @@ func TestWhyConflictContextDoesNotReplaceCurrentMover(t *testing.T) {
 func TestWhyAccountsForBusyLanesAndPendingRun(t *testing.T) {
 	f, l := passFixture(t, "running", "queued", "held")
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE items SET state='blocked' WHERE item_id='held'; INSERT INTO lanes(lane_id,state,run_id,leased_until) VALUES ('lane-1','leased','live-run',NULL),('lane-2','idle',NULL,NULL)`)
+		_, err := tx.Exec(`UPDATE items SET state='blocked' WHERE item_id='held'; INSERT INTO lanes(lane_id,state,retention_state,run_id,leased_until) VALUES ('lane-1','leased','leased','live-run',NULL),('lane-2','idle','free',NULL,NULL)`)
 		return err
 	})
 	s := openFixture(t, f.storePath)
@@ -240,7 +240,7 @@ func TestWhyNamesOnlyTheOwnLaneOfWorkHeldBehindItsLease(t *testing.T) {
 		if err := appendEffect(tx, examinationOwnerKind, id, owner, l.cfg.Now()); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE lanes SET state = ?, run_id = ?, leased_until = NULL WHERE lane_id = ?`, run.LaneStateLeased, id, lane); err != nil {
+		if _, err := tx.Exec(`UPDATE lanes SET state = ?, retention_state = 'leased', run_id = ?, leased_until = NULL WHERE lane_id = ?`, run.LaneStateLeased, id, lane); err != nil {
 			return err
 		}
 		other := "lane-2"

@@ -37,7 +37,7 @@ func pausedThenResumedAndKilled(t *testing.T, f refusalLoopFixture, l *Loop) Dec
 		if _, err := tx.Append(event.Event{Kind: run.ResumeKind, ObjectType: "run", ObjectID: &id, Payload: body, At: l.cfg.Now().UTC()}); err != nil {
 			return err
 		}
-		_, err = tx.Exec(`UPDATE lanes SET state = ?, run_id = ?, leased_until = NULL WHERE lane_id = ?`, run.LaneStateLeased, id, d.LaneID)
+		_, err = tx.Exec(`UPDATE lanes SET state = ?, retention_state = 'leased', run_id = ?, leased_until = NULL WHERE lane_id = ?`, run.LaneStateLeased, id, d.LaneID)
 		return err
 	})
 	return d

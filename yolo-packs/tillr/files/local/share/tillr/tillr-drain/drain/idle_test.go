@@ -261,6 +261,9 @@ func TestIdleLoopRunDoesNotReplanUntilChange(t *testing.T) {
 		t.Fatal("timed out waiting for loop to enter idle wait")
 	}
 
+	// Let the initial pass's deferred cleanup and startup goroutines settle before
+	// sampling settledCalls (sig.waiting fires inside pass() before its defers run).
+	time.Sleep(50 * time.Millisecond)
 	settledCalls := planCalls.Load()
 	if settledCalls == 0 {
 		t.Fatal("expected at least one planDefinition call before entering idle wait")

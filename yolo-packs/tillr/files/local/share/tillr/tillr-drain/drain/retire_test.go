@@ -83,14 +83,14 @@ func TestUnusablePolicyFaultWritesNoPolicyHold(t *testing.T) {
 func TestTwoLoopsInOneSecondKeepBothGenerationReports(t *testing.T) {
 	f, l := passFixture(t, "item-a")
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE items SET state = ?; INSERT INTO lanes(lane_id,state,run_id,leased_until) VALUES ('lane-1','leased','foreign',1)`, StateBlocked)
+		_, err := tx.Exec(`UPDATE items SET state = ?; INSERT INTO lanes(lane_id,state, retention_state,run_id,leased_until) VALUES ('lane-1','leased', 'leased','foreign',1)`, StateBlocked)
 		return err
 	})
 	if _, err := l.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE lanes SET state = 'leased', run_id = 'foreign-2', leased_until = 1 WHERE lane_id = 'lane-1'`)
+		_, err := tx.Exec(`UPDATE lanes SET state = 'leased', retention_state='leased', run_id = 'foreign-2', leased_until = 1 WHERE lane_id = 'lane-1'`)
 		return err
 	})
 	_, second := passFixtureForExisting(t, f)

@@ -141,8 +141,8 @@ func TestJudgeUnreadableHoldOverPausedRunReleasesAndResumesWithoutOperatorComman
 			l.cfg.Lanes = []string{"lane-1"}
 			at := l.cfg.Now()
 			fixtureWrite(t, f, func(tx *store.Tx) error {
-				if _, err := tx.Exec(`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES ('lane-1', 'leased', 'busy-run', ?)
-					ON CONFLICT(lane_id) DO UPDATE SET state='leased', run_id='busy-run', leased_until=excluded.leased_until`,
+				if _, err := tx.Exec(`INSERT INTO lanes(lane_id, state, retention_state, run_id, leased_until) VALUES ('lane-1', 'leased', 'leased', 'busy-run', ?)
+					ON CONFLICT(lane_id) DO UPDATE SET state='leased', retention_state='leased', run_id='busy-run', leased_until=excluded.leased_until`,
 					at.Add(time.Hour).UnixMilli()); err != nil {
 					return err
 				}
@@ -173,7 +173,7 @@ func TestJudgeUnreadableHoldOverPausedRunReleasesAndResumesWithoutOperatorComman
 			// Once lane-1 frees, the next plan treats the paused run as paused work
 			// (ActionSettle / ActionJudge) and resumes it without any operator command.
 			fixtureWrite(t, f, func(tx *store.Tx) error {
-				_, err := tx.Exec(`UPDATE lanes SET state='idle', run_id=NULL, leased_until=NULL WHERE lane_id='lane-1'`)
+				_, err := tx.Exec(`UPDATE lanes SET state='idle', retention_state='free', run_id=NULL, leased_until=NULL WHERE lane_id='lane-1'`)
 				return err
 			})
 

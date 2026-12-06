@@ -27,7 +27,7 @@ func finishHeldPass(t *testing.T, f refusalLoopFixture, l *Loop, p plannedApplic
 		if err := appendEffect(tx, examinationDoneKind, d.RunRequest.RunID, struct{}{}, l.cfg.Now()); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`UPDATE lanes SET state = 'idle', run_id = NULL, leased_until = NULL WHERE lane_id = ?`, d.LaneID)
+		_, err := tx.Exec(`UPDATE lanes SET state = 'idle', retention_state='free', run_id = NULL, leased_until = NULL WHERE lane_id = ?`, d.LaneID)
 		return err
 	})
 	head := base

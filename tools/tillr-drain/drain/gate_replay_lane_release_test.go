@@ -662,7 +662,7 @@ func TestWhyNeverReportsRunLiveAfterFinalVerdictWithoutProcess(t *testing.T) {
 			if err := appendEffect(tx, "gate.verdict", c.RunID, map[string]any{"outcome": "fail", "failing_checks": []string{"unit"}}, l.cfg.Now()); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(`UPDATE lanes SET state = ?, run_id = NULL, leased_until = NULL WHERE lane_id = ?`, run.LaneStateIdle, c.LaneID); err != nil {
+			if _, err := tx.Exec(`UPDATE lanes SET state = ?, retention_state = 'free', run_id = NULL, leased_until = NULL WHERE lane_id = ?`, run.LaneStateIdle, c.LaneID); err != nil {
 				return err
 			}
 			if err := appendEffect(tx, candidateLaneKind, c.RunID, candidateLane{Candidate: c, Released: true}, l.cfg.Now()); err != nil {

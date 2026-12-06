@@ -29,7 +29,7 @@ func TestPassHoldsChildrenAfterExpiryRelease(t *testing.T) {
 			start := l.cfg.Now().Add(-time.Hour)
 			fixtureWrite(t, f, func(tx *store.Tx) error {
 				if legacy {
-					_, err := tx.Exec(`INSERT INTO lanes(lane_id,state,run_id,leased_until) VALUES(?,?,?,?) ON CONFLICT(lane_id) DO UPDATE SET state=excluded.state,run_id=excluded.run_id,leased_until=excluded.leased_until`, lane, run.LaneStateLeased, id, start.UnixMilli())
+					_, err := tx.Exec(`INSERT INTO lanes(lane_id,state, retention_state,run_id,leased_until) VALUES(?,?,'leased',?,?) ON CONFLICT(lane_id) DO UPDATE SET state=excluded.state,retention_state=excluded.retention_state,run_id=excluded.run_id,leased_until=excluded.leased_until`, lane, run.LaneStateLeased, id, start.UnixMilli())
 					return err
 				}
 				_, err := run.ClaimLease(context.Background(), tx, run.Request{RunID: id, Backend: "fixture", TimeoutMS: 1}, lane, start)

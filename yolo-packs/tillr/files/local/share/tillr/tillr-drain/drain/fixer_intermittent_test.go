@@ -812,7 +812,7 @@ func TestSettleResolvedFixerRunsAcrossPass(t *testing.T) {
 				claimFixerLease(t, f, runID, fixer, "lane-1", "fixture", started)
 				recordFixerRunExit(t, f, runID, fixer, "lane-1", "fixture", started, started.Add(time.Second), 0, run.EndNormalExit, "fixture/preserved", 42, 0.42)
 				fixtureWrite(t, f, func(tx *store.Tx) error {
-					if _, err := tx.Exec(`UPDATE lanes SET state='leased', run_id=?, leased_until=NULL WHERE lane_id='lane-1'`, runID); err != nil {
+					if _, err := tx.Exec(`UPDATE lanes SET state='leased', retention_state='leased', run_id=?, leased_until=NULL WHERE lane_id='lane-1'`, runID); err != nil {
 						return err
 					}
 					return appendEffect(tx, dispatchStartedKind, runID, pendingWork{

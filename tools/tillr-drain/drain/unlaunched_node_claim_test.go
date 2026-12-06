@@ -139,7 +139,7 @@ func TestACrashLeftNodeClaimIsRetractedBeforeStaging(t *testing.T) {
 		if _, err := tx.Exec(`DELETE FROM dispatches WHERE decision_id=? AND item_id=? AND run_id=?`, d.DecisionID, d.ItemID, d.RunRequest.RunID); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`UPDATE lanes SET state='idle',run_id=NULL,leased_until=NULL WHERE lane_id=? AND run_id=?`, d.LaneID, d.RunRequest.RunID)
+		_, err := tx.Exec(`UPDATE lanes SET state='idle', retention_state='free',run_id=NULL,leased_until=NULL WHERE lane_id=? AND run_id=?`, d.LaneID, d.RunRequest.RunID)
 		return err
 	})
 	if w := pendingForTest(t, f, "item-a"); !w.Done {

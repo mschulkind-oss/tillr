@@ -229,8 +229,8 @@ func TestCommentOutcome1And2ValidationAndAnswerWithoutCommit(t *testing.T) {
 	t.Run("outcome 1 owner on dep-doc#OQ-*", func(t *testing.T) {
 		steps := &commentSettleSteps{}
 		f, l := setupCommentSettleLoop(t, indexFile, steps)
-		writeForkFile(t, filepath.Join(f.root, "docs/design/upstream.md"), "---\ntitle: Upstream\nstage: DESIGN\nstatus: in-review\n---\n\n# Upstream\n\n1. 💬 **OQ-UP1: Upstream choice?**\n")
-		writeForkFile(t, filepath.Join(f.root, "docs/design/feat.md"), "---\ntitle: Feat\nstage: DESIGN\nstatus: in-review\ndepends-on:\n  - upstream.md#OQ-UP1\n---\n\n# Feat\n\n1. 🔒 **OQ-1: Depends on upstream.**\n")
+		writeForkFile(t, filepath.Join(f.root, "docs/design/upstream.md"), "---\ntitle: Upstream\nstage: DESIGN\nstatus: in-review\n---\n\n# Upstream\n\n## Open Questions\n\n1. 💬 **OQ-UP1: Upstream choice?**\n   <!-- vantage: question id=OQ-UP1 -->\n")
+		writeForkFile(t, filepath.Join(f.root, "docs/design/feat.md"), "---\ntitle: Feat\nstage: DESIGN\nstatus: in-review\ndepends-on:\n  - upstream.md#OQ-UP1\n---\n\n# Feat\n\n## Open Questions\n\n1. 🔒 **OQ-1: Depends on upstream.**\n   <!-- vantage: question id=OQ-1 -->\n")
 		runGit(t, f.root, "add", ".")
 		runGit(t, f.root, "commit", "-qm", "docs: add upstream dep")
 		writeStubIndex(t, indexFile, []map[string]any{
@@ -249,7 +249,7 @@ func TestCommentOutcome1And2ValidationAndAnswerWithoutCommit(t *testing.T) {
 			},
 		})
 		steps.onRun = func(call int, req run.Request, dir, target, durable string) (string, bool) {
-			writeForkFile(t, filepath.Join(target, "docs/design/feat.md"), "---\ntitle: Feat\nstage: DESIGN\nstatus: in-review\ndepends-on:\n  - upstream.md#OQ-UP1\n---\n\n# Feat\n\nUpdated.\n\n1. 🔒 **OQ-1: Depends on upstream.**\n")
+			writeForkFile(t, filepath.Join(target, "docs/design/feat.md"), "---\ntitle: Feat\nstage: DESIGN\nstatus: in-review\ndepends-on:\n  - upstream.md#OQ-UP1\n---\n\n# Feat\n\nUpdated.\n\n## Open Questions\n\n1. 🔒 **OQ-1: Depends on upstream.**\n   <!-- vantage: question id=OQ-1 -->\n")
 			runGit(t, target, "add", "docs/design/feat.md")
 			runGit(t, target, "commit", "-qm", "docs: update feat")
 			writeReplies(t, durable, "c-1", "OQ-1 depends on upstream OQ-UP1; nothing is built.")

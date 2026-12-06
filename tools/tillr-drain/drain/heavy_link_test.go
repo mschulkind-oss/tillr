@@ -550,7 +550,7 @@ func TestHeavyProofAttributedChecksLinkWhenFirstOpenItemFixesFailingTest(t *test
 	insertOpenTestFixItem(t, s,
 		"item-request-tree-deps",
 		"Fix "+testName,
-		StateInProgress,
+		StateInQueue,
 		"Fix "+testName+" failing with missing Go dependencies in reads.\n",
 	)
 
@@ -949,7 +949,7 @@ func TestHeavyProofHeldOrBlockedMatchingItemFilesFixerAndLogsWhy(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer s.Close()
-		insertOpenTestFixItem(t, s, "flaky-lint-check", "Repair lint-check on main", StateInProgress, "Repair lint-check.\n")
+		insertOpenTestFixItem(t, s, "flaky-lint-check", "Repair lint-check on main", StateInQueue, "Repair lint-check.\n")
 		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 			if err := recordFixtureLanding(tx, "fixture", "fixture-run", tip, 0); err != nil {
 				return err

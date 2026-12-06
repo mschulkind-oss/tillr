@@ -219,7 +219,7 @@ func TestParallelReadersLiveContinuationKeepsDeadExaminersLease(t *testing.T) {
 		if err := appendEffect(tx, examinationClaimedKind, d.RunRequest.RunID, *work.Owner, l.cfg.Now()); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`UPDATE lanes SET state=?,run_id=?,leased_until=NULL WHERE lane_id=?`, run.LaneStateLeased, d.RunRequest.RunID, d.LaneID)
+		_, err := tx.Exec(`UPDATE lanes SET state=?, retention_state='leased',run_id=?,leased_until=NULL WHERE lane_id=?`, run.LaneStateLeased, d.RunRequest.RunID, d.LaneID)
 		return err
 	})
 	reclaimed := []string{}
@@ -322,7 +322,7 @@ func TestWhyReportsSharedLaneSurvivorAfterLateReap(t *testing.T) {
 		if _, err := tx.Exec(`UPDATE read_only_runs SET settled=0 WHERE run_id=?`, sibling.RunID); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`UPDATE lanes SET state='leased',run_id=?,leased_until=NULL WHERE lane_id=?`, sibling.ReadOnlyGroup, sibling.LaneID)
+		_, err := tx.Exec(`UPDATE lanes SET state='leased', retention_state='leased',run_id=?,leased_until=NULL WHERE lane_id=?`, sibling.ReadOnlyGroup, sibling.LaneID)
 		return err
 	})
 	assertReaderWhy(t, f, l, sibling, false, "", primary)

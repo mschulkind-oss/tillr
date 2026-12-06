@@ -304,7 +304,7 @@ func TestOneAppliedPassSharesItsGenerationAcrossRequests(t *testing.T) {
 func TestReapingWithoutDispatchIsAnAppliedPassBeforeQueueDrained(t *testing.T) {
 	f, l := passFixture(t)
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO lanes (lane_id, state, run_id, leased_until) VALUES ('lane-1', ?, 'foreign', ?)`, run.LaneStateLeased, l.cfg.Now().Add(-time.Second).UnixMilli())
+		_, err := tx.Exec(`INSERT INTO lanes (lane_id, state, retention_state, run_id, leased_until) VALUES ('lane-1', ?, 'leased', 'foreign', ?)`, run.LaneStateLeased, l.cfg.Now().Add(-time.Second).UnixMilli())
 		return err
 	})
 	var result LoopResult
@@ -330,7 +330,7 @@ func TestSeparateLeaseExpiriesEachRecordTheirGenerationTiming(t *testing.T) {
 	l.cfg.Now = func() time.Time { return at }
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		for i, until := range []time.Time{at.Add(-time.Second), at.Add(time.Second)} {
-			if _, err := tx.Exec(`INSERT INTO lanes (lane_id, state, run_id, leased_until) VALUES (?, ?, 'foreign', ?)`, fmt.Sprintf("lane-%d", i+1), run.LaneStateLeased, until.UnixMilli()); err != nil {
+			if _, err := tx.Exec(`INSERT INTO lanes (lane_id, state, retention_state, run_id, leased_until) VALUES (?, ?, 'leased', 'foreign', ?)`, fmt.Sprintf("lane-%d", i+1), run.LaneStateLeased, until.UnixMilli()); err != nil {
 				return err
 			}
 		}
@@ -435,7 +435,7 @@ func TestDirectReapInGCStepAndPassPlansRecordsTimingAndGenerationBounds(t *testi
 	f, l := passFixture(t)
 	at := l.cfg.Now()
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO lanes (lane_id, state, run_id, leased_until) VALUES ('lane-1', ?, 'foreign-gc', ?)`, run.LaneStateLeased, at.Add(-time.Second).UnixMilli())
+		_, err := tx.Exec(`INSERT INTO lanes (lane_id, state, retention_state, run_id, leased_until) VALUES ('lane-1', ?, 'leased', 'foreign-gc', ?)`, run.LaneStateLeased, at.Add(-time.Second).UnixMilli())
 		return err
 	})
 	var result LoopResult
@@ -448,7 +448,7 @@ func TestDirectReapInGCStepAndPassPlansRecordsTimingAndGenerationBounds(t *testi
 	}
 
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE lanes SET state = ?, run_id = 'foreign-plan', leased_until = ? WHERE lane_id = 'lane-1'`, run.LaneStateLeased, at.Add(-time.Second).UnixMilli())
+		_, err := tx.Exec(`UPDATE lanes SET state = ?, retention_state = 'leased', run_id = 'foreign-plan', leased_until = ? WHERE lane_id = 'lane-1'`, run.LaneStateLeased, at.Add(-time.Second).UnixMilli())
 		return err
 	})
 	if _, _, err := l.passPlans(context.Background(), at); err != nil {

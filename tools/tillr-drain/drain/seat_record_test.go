@@ -434,7 +434,7 @@ func TestEndNonTerminalAndResumePreserveSeatWorkflowAndNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`INSERT INTO lanes(lane_id, state, run_id) VALUES ('lane-paused', 'leased', 'run-paused-seat')`); err != nil {
+		if _, err := tx.Exec(`INSERT INTO lanes(lane_id, state, retention_state, run_id) VALUES ('lane-paused', 'leased', 'leased', 'run-paused-seat')`); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(

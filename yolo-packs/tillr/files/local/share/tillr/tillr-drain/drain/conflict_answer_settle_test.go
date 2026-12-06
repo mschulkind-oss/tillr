@@ -299,7 +299,7 @@ func TestConflictCheckReadOnlyViolationAndMalformedVerdict(t *testing.T) {
 			t.Fatalf("answer settleNode = (%v, %v)", handled, err)
 		}
 		fixtureWrite(t, f, func(tx *store.Tx) error {
-			_, err := tx.Exec(`UPDATE lanes SET state='idle', run_id=NULL, leased_until=NULL WHERE lane_id=?`, d.LaneID)
+			_, err := tx.Exec(`UPDATE lanes SET state='idle', retention_state='free', run_id=NULL, leased_until=NULL WHERE lane_id=?`, d.LaneID)
 			return err
 		})
 		if stop, err := l.pass(context.Background(), &LoopResult{}); err != nil || stop != "" {
@@ -320,7 +320,7 @@ func TestConflictCheckReadOnlyViolationAndMalformedVerdict(t *testing.T) {
 			t.Fatal(err)
 		}
 		fixtureWrite(t, f, func(tx *store.Tx) error {
-			_, err := tx.Exec(`UPDATE lanes SET state='idle', run_id=NULL, leased_until=NULL WHERE lane_id=?`, d.LaneID)
+			_, err := tx.Exec(`UPDATE lanes SET state='idle', retention_state='free', run_id=NULL, leased_until=NULL WHERE lane_id=?`, d.LaneID)
 			return err
 		})
 
@@ -538,7 +538,7 @@ func TestConflictCheckContradictionWarmReturnAndIdenticalRepeat(t *testing.T) {
 	}
 
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE lanes SET state='idle', run_id=NULL, leased_until=NULL WHERE lane_id=?`, d.LaneID)
+		_, err := tx.Exec(`UPDATE lanes SET state='idle', retention_state='free', run_id=NULL, leased_until=NULL WHERE lane_id=?`, d.LaneID)
 		return err
 	})
 
@@ -637,7 +637,7 @@ func TestConflictCheckPassCopiesConflictToCandidateAndSkipsJudgeAndRetire(t *tes
 		t.Fatalf("answer settleNode = (%v, %v)", handled, err)
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE lanes SET state='idle', run_id=NULL, leased_until=NULL WHERE lane_id=?`, d.LaneID)
+		_, err := tx.Exec(`UPDATE lanes SET state='idle', retention_state='free', run_id=NULL, leased_until=NULL WHERE lane_id=?`, d.LaneID)
 		return err
 	})
 	if stop, err := l.pass(context.Background(), &LoopResult{}); err != nil || stop != "" {
@@ -739,7 +739,7 @@ func TestConflictCheckMechanicalCorrectionAppliesFixupAndProceedsToGate(t *testi
 		t.Fatalf("answer settleNode = (%v, %v)", handled, err)
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE lanes SET state='idle', run_id=NULL, leased_until=NULL WHERE lane_id=?`, d.LaneID)
+		_, err := tx.Exec(`UPDATE lanes SET state='idle', retention_state='free', run_id=NULL, leased_until=NULL WHERE lane_id=?`, d.LaneID)
 		return err
 	})
 	if stop, err := l.pass(context.Background(), &LoopResult{}); err != nil || stop != "" {
@@ -905,7 +905,7 @@ func TestConflictCheckCorrectionsBounceOnAmbiguousOrStructural(t *testing.T) {
 				t.Fatalf("answer settleNode = (%v, %v)", handled, err)
 			}
 			fixtureWrite(t, f, func(tx *store.Tx) error {
-				_, err := tx.Exec(`UPDATE lanes SET state='idle', run_id=NULL, leased_until=NULL WHERE lane_id=?`, d.LaneID)
+				_, err := tx.Exec(`UPDATE lanes SET state='idle', retention_state='free', run_id=NULL, leased_until=NULL WHERE lane_id=?`, d.LaneID)
 				return err
 			})
 			if stop, err := l.pass(context.Background(), &LoopResult{}); err != nil || stop != "" {

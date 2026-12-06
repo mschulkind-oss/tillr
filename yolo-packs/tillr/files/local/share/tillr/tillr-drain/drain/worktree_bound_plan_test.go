@@ -48,7 +48,7 @@ func TestWorktreeBoundDiskDefersReadyItemAndCountNeverDoes(t *testing.T) {
 			if err := applyItem(pair.item); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES(?, 'leased', ?, ?) ON CONFLICT(lane_id) DO UPDATE SET state='leased', run_id=excluded.run_id, leased_until=excluded.leased_until`,
+			if _, err := tx.Exec(`INSERT INTO lanes(lane_id, state, retention_state, run_id, leased_until) VALUES(?, 'leased', 'leased', ?, ?) ON CONFLICT(lane_id) DO UPDATE SET state='leased', retention_state='leased', run_id=excluded.run_id, leased_until=excluded.leased_until`,
 				pair.lane, pair.runID, nowMs+60000); err != nil {
 				return err
 			}

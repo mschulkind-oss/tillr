@@ -136,8 +136,10 @@ func Apply(p Policy) error {
 	defer func() { _ = syscall.Close(rulesetFD) }()
 
 	// Standard device nodes needed by Go binaries and subprocesses.
-	if err := addPathRule(rulesetFD, "/dev/null", (fsAccessReadFile|fsAccessWriteFile|fsAccessTruncate)&supportedFS); err != nil {
-		return err
+	for _, dev := range []string{"/dev/null", "/dev/full"} {
+		if err := addPathRule(rulesetFD, dev, (fsAccessReadFile|fsAccessWriteFile|fsAccessTruncate)&supportedFS); err != nil {
+			return err
+		}
 	}
 	for _, dev := range []string{"/dev/zero", "/dev/urandom", "/dev/random"} {
 		if err := addPathRule(rulesetFD, dev, fsAccessReadFile&supportedFS); err != nil {

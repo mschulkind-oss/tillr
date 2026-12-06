@@ -14,8 +14,8 @@ func insertParallelClaim(t *testing.T, tx *store.Tx, itemID, laneID, groupID str
 	t.Helper()
 	atMS := at.UTC().UnixMilli()
 	if _, err := tx.Exec(
-		`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES(?, 'leased', ?, NULL)
-		 ON CONFLICT(lane_id) DO UPDATE SET state='leased', run_id=excluded.run_id, leased_until=NULL`,
+		`INSERT INTO lanes(lane_id, state, retention_state, run_id, leased_until) VALUES(?, 'leased', 'leased', ?, NULL)
+		 ON CONFLICT(lane_id) DO UPDATE SET state='leased', retention_state='leased', run_id=excluded.run_id, leased_until=NULL`,
 		laneID, groupID,
 	); err != nil {
 		t.Fatal(err)
@@ -79,7 +79,7 @@ func TestItemLandingEndsEarlierUnfinishedParallelRuns(t *testing.T) {
 		if _, err := tx.Exec(`INSERT INTO quota_pauses(run_id, item_id, lane_id, backend, state, paused_at) VALUES(?, 'item-doc-triage', 'lane-4', 'claude', 'waiting', ?)`, oldReaders[0], at.UnixMilli()); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE lanes SET state='leased', run_id=? WHERE lane_id='lane-4'`, oldGroup); err != nil {
+		if _, err := tx.Exec(`UPDATE lanes SET state='leased', retention_state='leased', run_id=? WHERE lane_id='lane-4'`, oldGroup); err != nil {
 			return err
 		}
 		// Newer attempt run on lane-1 that actually landed the item.

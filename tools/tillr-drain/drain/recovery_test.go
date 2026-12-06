@@ -110,7 +110,7 @@ func TestRecoveryRefusesLeasedLane(t *testing.T) {
 		p := newPendingTerminalFixture(t, true, "")
 		l := p.replacement(t, &terminalSteps{})
 		fixtureWrite(t, p.f, func(tx *store.Tx) error {
-			if _, err := tx.Exec(`UPDATE lanes SET state='leased',run_id=?,leased_until=NULL WHERE lane_id='lane-1'`, p.runID); err != nil {
+			if _, err := tx.Exec(`UPDATE lanes SET state='leased', retention_state='leased',run_id=?,leased_until=NULL WHERE lane_id='lane-1'`, p.runID); err != nil {
 				return err
 			}
 			if face == "set-aside" {
@@ -152,7 +152,7 @@ func TestSetAsideAllowsLaneLeasedToDeadRunOnStoppedLoop(t *testing.T) {
 	p := newPendingTerminalFixture(t, true, "")
 	l := p.replacement(t, &terminalSteps{})
 	fixtureWrite(t, p.f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE lanes SET state='leased',run_id=?,leased_until=NULL WHERE lane_id='lane-1'`, p.runID)
+		_, err := tx.Exec(`UPDATE lanes SET state='leased', retention_state='leased',run_id=?,leased_until=NULL WHERE lane_id='lane-1'`, p.runID)
 		return err
 	})
 	ref, err := l.SetAside(context.Background(), "item-a", "needs rework")

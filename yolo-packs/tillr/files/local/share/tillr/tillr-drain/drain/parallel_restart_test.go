@@ -65,7 +65,7 @@ func TestParallelReadersEndRunsFindsSiblingsAfterPrimaryFinished(t *testing.T) {
 		if _, err := tx.Exec(`UPDATE read_only_runs SET settled=0 WHERE run_id IN ('run-item-a-a1-n3','run-item-a-a1-n4')`); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`UPDATE lanes SET state='leased',run_id='run-item-a-a1-n1' WHERE lane_id='lane-1'`)
+		_, err := tx.Exec(`UPDATE lanes SET state='leased', retention_state='leased',run_id='run-item-a-a1-n1' WHERE lane_id='lane-1'`)
 		return err
 	})
 	if skipped, err := EndRuns(context.Background(), f.storePath); err != nil || len(skipped) != 0 {

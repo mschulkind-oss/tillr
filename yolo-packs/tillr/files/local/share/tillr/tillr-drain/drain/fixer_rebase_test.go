@@ -433,7 +433,7 @@ PY
 			runID, fixer, now.UnixMilli(), now.UnixMilli()); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE lanes SET state='leased', run_id=?, leased_until=NULL WHERE lane_id='lane-1'`, runID); err != nil {
+		if _, err := tx.Exec(`UPDATE lanes SET state='leased', retention_state='leased', run_id=?, leased_until=NULL WHERE lane_id='lane-1'`, runID); err != nil {
 			return err
 		}
 		return nil

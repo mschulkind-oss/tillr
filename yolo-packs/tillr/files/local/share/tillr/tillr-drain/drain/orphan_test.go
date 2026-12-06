@@ -108,7 +108,7 @@ func TestDeadExaminationReleasesOnlyItsLeaseAndKeepsTheTerminalResult(t *testing
 		if err := appendEffect(tx, examinationOwnerKind, id, owner, l.cfg.Now()); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`UPDATE lanes SET state = ?, run_id = ?, leased_until = NULL WHERE lane_id = ?`, run.LaneStateLeased, id, p.decision.LaneID)
+		_, err := tx.Exec(`UPDATE lanes SET state = ?, retention_state = 'leased', run_id = ?, leased_until = NULL WHERE lane_id = ?`, run.LaneStateLeased, id, p.decision.LaneID)
 		return err
 	})
 	next := f.loop(t, &recordingSteps{}, &itemContentStager{})
