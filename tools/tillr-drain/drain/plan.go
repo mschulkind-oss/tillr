@@ -120,9 +120,13 @@ type Pass struct {
 	DisableFilingRead bool `json:"disable_filing_read,omitempty"`
 	// OutLanes are the lanes a staging refusal took out of rotation. A node waiting to
 	// start on one is planned onto a free lane.
-	OutLanes      map[string]bool `json:"-"`
-	MaxDispatches *int            `json:"max_dispatches"`
-	PolicyRef     string          `json:"policy_ref"`
+	OutLanes            map[string]bool                               `json:"-"`
+	DiagnosisProbe      func(DiagnosisProbeSpec) DiagnosisProbeResult `json:"-"`
+	DiagnosisProbeCache *DiagnosisProbeCache                          `json:"-"`
+	EnableTier1Probes   bool                                          `json:"-"`
+	GetEnv              func(string) string                           `json:"-"`
+	MaxDispatches       *int                                          `json:"max_dispatches"`
+	PolicyRef           string                                        `json:"policy_ref"`
 }
 
 // At is the tick's injected clock, parsed. It is the only clock this face reads: every
@@ -211,8 +215,9 @@ type Decision struct {
 	Cause *HoldCause `json:"cause,omitempty"`
 	// DiagnosisInputsHash and DiagnosisSession ride with Cause so the failure the hold
 	// states is recorded under the lane's own inputs hash and the current drain session.
-	DiagnosisInputsHash string `json:"diagnosis_inputs_hash,omitempty"`
-	DiagnosisSession    string `json:"diagnosis_session,omitempty"`
+	DiagnosisInputsHash   string                `json:"diagnosis_inputs_hash,omitempty"`
+	DiagnosisSession      string                `json:"diagnosis_session,omitempty"`
+	DiagnosisProbeFailure *DiagnosisProbeResult `json:"diagnosis_probe_failure,omitempty"`
 
 	// ReusedNodes are the read-only nodes a retry keeps from attempt ReusedAttempt: they
 	// passed there, no write node had run, so the new attempt starts at the first node not
@@ -1593,6 +1598,10 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 		}
 	}
 	p.diagBaseTip, p.diagBuildHash = diagBaseTip, buildHash
+	probeCache := tick.DiagnosisProbeCache
+	if probeCache == nil {
+		probeCache = diagnosisProbeCacheFor("", "")
+	}
 	liveHolders := map[string]bool{}
 	for id, w := range works {
 		if w != nil && !w.Done {
@@ -1629,9 +1638,8 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 			// next item in order is held as no-lane.
 			decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: reason, From: "held", Attempt: p.nextAttempt(item.ItemID)}
 			identifyDecision(&decision)
-		} else if hold := diagnosisHold(diagState, item.ItemID, inputs[item.ItemID], laneDiagnosisInputs(item, policy, diagBaseTip, buildHash, inputs[item.ItemID]), at, liveHolders); !hold.Admit && !p.finished(item.State) && (work == nil || work.Done || workSuperseded) && holdEnabled(def, hold.Reason) {
-			decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: hold.Reason, DeferredBy: hold.TicketRef, From: "held", Attempt: p.nextAttempt(item.ItemID)}
-			identifyDecision(&decision)
+		} else if diagDec, heldByDiag := p.diagnosisPreAdmitDecision(diagState, probeCache, item, inputs[item.ItemID], policy, diagBaseTip, buildHash, at, liveHolders, def, work, workSuperseded); heldByDiag {
+			decision = diagDec
 		} else if work != nil && !work.Done && !workSuperseded {
 			// An operator retry targeting this pending candidate's run withdraws it before
 			// settlement or gating can proceed.
@@ -6848,4 +6856,106 @@ func laneDiagnosisInputs(it itemRow, pol *Policy, baseTip, buildHash string, in 
 		BaseTip:      baseTip,
 		GateIdentity: gateID,
 	}
+}
+
+func laneProbeSpec(it itemRow, pol *Policy, laneIn DiagnosisInputs, ih, root string, getEnv func(string) string) DiagnosisProbeSpec {
+	var tools []string
+	model := laneIn.Model
+	if pol != nil {
+		if name, ok := seatCurrentBackend(pol, it.ItemID, it.Seat); ok {
+			b := pol.Backends[name]
+			model = b.Model
+			if model == "" && len(b.Models) > 0 {
+				model = b.Models[0]
+			}
+			if b.Adapter != "" {
+				tools = append(tools, b.Adapter)
+			}
+			if len(b.Quota) > 0 && b.Quota[0] != "" {
+				tools = append(tools, b.Quota[0])
+			}
+			if len(b.Probe) > 0 && b.Probe[0] != "" {
+				tools = append(tools, b.Probe[0])
+			}
+		}
+	}
+	var hasEnv func(string) bool
+	if getEnv != nil {
+		hasEnv = func(k string) bool { return getEnv(k) != "" }
+	}
+	return DiagnosisProbeSpec{
+		InputsHash:   ih,
+		Model:        model,
+		Provider:     laneIn.Provider,
+		EnvKeys:      laneIn.EnvKeys,
+		Tools:        tools,
+		BaseTip:      laneIn.BaseTip,
+		GateIdentity: laneIn.GateIdentity,
+		Root:         root,
+		HasEnv:       hasEnv,
+	}
+}
+
+func (p *planner) diagnosisPreAdmitDecision(diagState diagnosisState, probeCache *DiagnosisProbeCache, item itemRow, in *RunInputs, policy *Policy, baseTip, buildHash string, at time.Time, liveHolders map[string]bool, def definition.Definition, work *pendingWork, workSuperseded bool) (Decision, bool) {
+	if p.finished(item.State) || (work != nil && !work.Done && !workSuperseded) {
+		return Decision{}, false
+	}
+	laneIn := laneDiagnosisInputs(item, policy, baseTip, buildHash, in)
+	ih := diagnosisInputsHash(laneIn)
+	hold := diagnosisHold(diagState, item.ItemID, in, laneIn, at, liveHolders)
+	probesActive := p.tick.EnableTier1Probes || p.tick.DiagnosisProbe != nil
+	if !hold.Admit {
+		if hold.Reason == ReasonDiagnosisFleetSuspended && probesActive && item.Command == nil && policy != nil {
+			spec := laneProbeSpec(item, policy, laneIn, ih, p.root, p.tick.GetEnv)
+			if res, ran := diagnosisT3Probe(probeCache, spec, hold.TicketRef, p.tick.DiagnosisProbe); ran && !res.Passed && holdEnabled(def, ReasonDiagnosisTicketHeld) {
+				d := Decision{
+					ItemID:                item.ItemID,
+					Action:                ActionHold,
+					Reason:                ReasonDiagnosisTicketHeld,
+					DeferredBy:            res.Fingerprint,
+					From:                  "held",
+					Attempt:               p.nextAttempt(item.ItemID),
+					DiagnosisSession:      p.tick.sessionID,
+					DiagnosisInputsHash:   ih,
+					DiagnosisProbeFailure: &res,
+				}
+				identifyDecision(&d)
+				return d, true
+			}
+		}
+		if holdEnabled(def, hold.Reason) {
+			d := Decision{ItemID: item.ItemID, Action: ActionHold, Reason: hold.Reason, DeferredBy: hold.TicketRef, From: "held", Attempt: p.nextAttempt(item.ItemID)}
+			identifyDecision(&d)
+			return d, true
+		}
+		return Decision{}, false
+	}
+	if !probesActive || item.Command != nil || policy == nil || !holdEnabled(def, ReasonDiagnosisTicketHeld) {
+		return Decision{}, false
+	}
+	if item.State != StateInQueue && item.State != StateInProgress {
+		return Decision{}, false
+	}
+	if name, ok := seatCurrentBackend(policy, item.ItemID, item.Seat); ok {
+		if !policyHasBackend(policy, name) {
+			return Decision{}, false
+		}
+	}
+	spec := laneProbeSpec(item, policy, laneIn, ih, p.root, p.tick.GetEnv)
+	if res := diagnosisPreAdmitProbe(probeCache, spec, p.tick.DiagnosisProbe); !res.Passed {
+		d := Decision{
+			ItemID:                item.ItemID,
+			Action:                ActionHold,
+			Reason:                ReasonDiagnosisTicketHeld,
+			DeferredBy:            res.Fingerprint,
+			From:                  "held",
+			Attempt:               p.nextAttempt(item.ItemID),
+			DiagnosisSession:      p.tick.sessionID,
+			DiagnosisInputsHash:   ih,
+			DiagnosisProbeFailure: &res,
+		}
+		identifyDecision(&d)
+		return d, true
+	}
+	return Decision{}, false
 }

@@ -205,6 +205,9 @@ type LoopConfig struct {
 	// GetEnv reads the environment variables the loop consults in process (TILLR_RUN_BIN for
 	// designer compaction); nil reads the process environment.
 	GetEnv func(string) string
+	// DiagnosisProbe optionally overrides or enables Tier 1 pre-admission probing
+	// during planning. Nil uses the default agentless probe when staging with LaneStager.
+	DiagnosisProbe func(DiagnosisProbeSpec) DiagnosisProbeResult
 	// ActionBaseEnv is the environment (NAME=value entries) post-landing actions such as the
 	// roll start from; nil starts them from this process's environment.
 	ActionBaseEnv []string

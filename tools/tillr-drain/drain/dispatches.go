@@ -51,6 +51,11 @@ func recordPassDecision(tx *store.Tx, decision Decision, at time.Time) error {
 			return err
 		}
 	}
+	if decision.Action == ActionHold && decision.DiagnosisProbeFailure != nil {
+		if err := recordDiagnosisProbeFailure(tx, decision, at); err != nil {
+			return err
+		}
+	}
 	if decision.Action == ActionDispatch || decision.Action == ActionRetry {
 		for _, node := range parallelNodes(decision) {
 			if err := recordSeatDispatch(tx, node); err != nil {

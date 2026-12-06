@@ -1900,7 +1900,9 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		proseRewrite := l.proseRewriteSettings()
 		expressLimit, expressLimitSet := l.expressAgentLimit()
 		replaysInFlight, proofInFlight := l.exclusiveInFlightState()
-		tick = Pass{examineItem: onlyItem, sessionID: l.currentSessionID(), ownerMigration: l.ownerMigrationItem != "", loopHolds: loopHolds, startRefs: refs, Comments: l.commentsSettings(), Mechanic: l.mechanicSettings(), WorkflowDefaults: l.workflowDefaultsSettings(), SyncRoadmaps: &syncRoadmaps, ProseRewrite: &proseRewrite, GatesInFlight: l.gateCount(), baseReplaysInFlight: replaysInFlight, trunkProofInFlight: proofInFlight, Build: &l.build, Now: at.Format(time.RFC3339Nano), AvailableLanes: &available, ItemWorktrees: l.cfg.ItemWorktrees, ExpressLimit: expressLimit, ExpressLimitSet: expressLimitSet, ClassifyUnanchored: l.cfg.ClassifyUnanchored, DisableFilingRead: l.cfg.DisableFilingRead, WorktreeSnapshot: wtSnap, OutLanes: l.outLanes()}
+		_, isLaneStager := l.cfg.Stage.(*LaneStager)
+		_, isProcessSteps := l.cfg.Steps.(*ProcessSteps)
+		tick = Pass{examineItem: onlyItem, sessionID: l.currentSessionID(), ownerMigration: l.ownerMigrationItem != "", loopHolds: loopHolds, startRefs: refs, Comments: l.commentsSettings(), Mechanic: l.mechanicSettings(), WorkflowDefaults: l.workflowDefaultsSettings(), SyncRoadmaps: &syncRoadmaps, ProseRewrite: &proseRewrite, GatesInFlight: l.gateCount(), baseReplaysInFlight: replaysInFlight, trunkProofInFlight: proofInFlight, Build: &l.build, Now: at.Format(time.RFC3339Nano), AvailableLanes: &available, ItemWorktrees: l.cfg.ItemWorktrees, ExpressLimit: expressLimit, ExpressLimitSet: expressLimitSet, ClassifyUnanchored: l.cfg.ClassifyUnanchored, DisableFilingRead: l.cfg.DisableFilingRead, WorktreeSnapshot: wtSnap, OutLanes: l.outLanes(), DiagnosisProbe: l.cfg.DiagnosisProbe, DiagnosisProbeCache: diagnosisProbeCacheFor(l.cfg.Store, l.currentSessionID()), EnableTier1Probes: (isLaneStager && isProcessSteps) || l.cfg.DiagnosisProbe != nil, GetEnv: l.cfg.GetEnv}
 		if refs != nil && refs.purePass {
 			tick.docPrereqs = l.cachedDocPrereqs()
 		}
