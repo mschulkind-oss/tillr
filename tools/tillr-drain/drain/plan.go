@@ -28,7 +28,6 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/pathclaims"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-drain/ownercriteria"
-	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-item/requestmeta"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -2981,45 +2980,6 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 	}
 	identifyDecision(&decision)
 	return decision
-}
-
-func stampDecisionRequest(d Decision, req *run.Request) {
-	if req == nil {
-		return
-	}
-	if d.Attempt > 0 {
-		req.Attempt = d.Attempt
-	}
-	if d.PostLandingAttempt > 0 {
-		req.PostLandingAttempt = d.PostLandingAttempt
-	}
-	if wf := d.WorkflowRef(); wf != "" {
-		req.Workflow = wf
-	}
-	if d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) {
-		stage := d.Workflow.Stages[d.NodeIndex]
-		if stage.Kind == "command" || stage.Kind == "join" {
-			req.Seat = ""
-		} else if d.Seat != "" {
-			req.Seat = d.Seat
-		} else {
-			req.Seat = stage.Seat
-		}
-		if workflow.HasConcurrentWriter(d.Workflow, stage.ID) {
-			req.WorkingDir = "nodes/" + nodeKey(stage.ID) + "/worktree"
-		} else if strings.HasPrefix(req.WorkingDir, "nodes/") {
-			req.WorkingDir = WorktreeDir
-		}
-		req.NodeID = stage.ID
-		req.Node = stage.ID
-		return
-	}
-	if d.Seat != "" {
-		req.Seat = d.Seat
-	}
-	if d.Workflow == nil && req.Node == "" {
-		req.Node = "worker"
-	}
 }
 
 // identifyDecision names the decision's current position, including loop-only holds
@@ -5999,33 +5959,6 @@ func activeLeases(r *store.Reader, now time.Time, lanes []string) ([]LaneLease, 
 	return activeLeasesExcept(r, now, lanes, "", "")
 }
 
-type rawLaneRow struct {
-	laneID      string
-	state       string
-	runID       sql.NullString
-	leasedUntil sql.NullInt64
-}
-
-func readRawLanes(r *store.Reader) ([]rawLaneRow, error) {
-	rows, err := r.Query(`SELECT lane_id, state, run_id, leased_until FROM lanes ORDER BY lane_id`)
-	if err != nil {
-		return nil, readFailure(err)
-	}
-	defer rows.Close()
-	var out []rawLaneRow
-	for rows.Next() {
-		var row rawLaneRow
-		if err := rows.Scan(&row.laneID, &row.state, &row.runID, &row.leasedUntil); err != nil {
-			return nil, readFailure(err)
-		}
-		out = append(out, row)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, readFailure(err)
-	}
-	return out, nil
-}
-
 func activeLeasesFromRows(raw []rawLaneRow, now time.Time, lanes []string, exceptLane, exceptRunID string) []LaneLease {
 	offered := make(map[string]bool, len(lanes))
 	for _, lane := range lanes {
@@ -6033,19 +5966,19 @@ func activeLeasesFromRows(raw []rawLaneRow, now time.Time, lanes []string, excep
 	}
 	leases := []LaneLease{}
 	for _, row := range raw {
-		if !offered[row.laneID] || row.state != LaneStateLeased {
+		if !offered[row.LaneID] || row.State != LaneStateLeased {
 			continue
 		}
-		if !row.leasedUntil.Valid {
-			if exceptLane != "" && row.laneID == exceptLane && row.runID.Valid && row.runID.String == exceptRunID {
+		if !row.LeasedUntil.Valid {
+			if exceptLane != "" && row.LaneID == exceptLane && row.RunID.Valid && row.RunID.String == exceptRunID {
 				continue
 			}
-			leases = append(leases, LaneLease{LaneID: row.laneID, RunID: row.runID.String})
+			leases = append(leases, LaneLease{LaneID: row.LaneID, RunID: row.RunID.String})
 			continue
 		}
-		until := time.UnixMilli(row.leasedUntil.Int64).UTC()
+		until := time.UnixMilli(row.LeasedUntil.Int64).UTC()
 		if until.After(now) {
-			leases = append(leases, LaneLease{LaneID: row.laneID, RunID: row.runID.String, LeasedUntil: &until})
+			leases = append(leases, LaneLease{LaneID: row.LaneID, RunID: row.RunID.String, LeasedUntil: &until})
 		}
 	}
 	return leases

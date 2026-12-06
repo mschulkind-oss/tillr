@@ -3749,18 +3749,18 @@ func (l *Loop) recordPassCapacity(ctx context.Context, plans []plannedApplicatio
 		}
 		nowMS := at.UnixMilli()
 		for _, row := range rawLanes {
-			if row.state != LaneStateLeased || !isExpressLane(row.laneID) {
+			if row.State != LaneStateLeased || !isExpressLane(row.LaneID) {
 				continue
 			}
-			if row.leasedUntil.Valid && row.leasedUntil.Int64 <= nowMS {
+			if row.LeasedUntil.Valid && row.LeasedUntil.Int64 <= nowMS {
 				continue
 			}
-			key := row.runID.String
+			key := row.RunID.String
 			if key == "" {
-				key = "lane:" + row.laneID
+				key = "lane:" + row.LaneID
 			}
 			if _, ok := express[key]; !ok {
-				express[key] = row.laneID
+				express[key] = row.LaneID
 			}
 		}
 		var heldReasons []string

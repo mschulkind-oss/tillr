@@ -29,10 +29,6 @@ func commandRequest(s WorkflowStage, itemID, laneID, runID string) *run.Request 
 	return &run.Request{RunID: runID, ItemID: itemID, NodeID: s.ID, Node: s.ID, LaneID: laneID, Backend: "command", Command: append([]string(nil), s.Command...), WorkingDir: WorktreeDir, TimeoutMS: s.TimeoutMS, EnvRefs: []string{}}
 }
 
-func commandStage(d Decision) bool {
-	return d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) && (d.Workflow.Stages[d.NodeIndex].Kind == "command" || d.Workflow.Stages[d.NodeIndex].Kind == "join")
-}
-
 func joinStage(d Decision) bool {
 	return d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) && d.Workflow.Stages[d.NodeIndex].Kind == "join"
 }

@@ -1,15 +1,22 @@
 // Reference: docs/reference/tillr-muse-backend.md
-package drain
+package planner
 
 import (
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/desk"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// readPriorRuns answers every item's terminal runs, oldest first, keyed by item id.
+const callOfferedKind = "call.offered"
+
+func isDesignWork(w *PendingWork) bool {
+	return w != nil && (w.Decision.BlockConflict != nil || w.Decision.Seat == "design")
+}
+
+// ReadPriorRuns answers every item's terminal runs, oldest first, keyed by item id.
 //
 // The runs table is the item→run link (D-UT19), so the planner reads the link rather than
 // inferring it from the event log: a run's backend and its exit are what the failover
@@ -19,31 +26,31 @@ import (
 // artifact — the record's own artifact_refs name it — so the plan stays a function of the
 // store and what the store points at, and a log that is gone reads as "no report" rather
 // than as an error.
-func readPriorRuns(r *store.Reader) (map[string][]priorRun, error) {
-	return readPriorRunsFrom(r, nil)
+func ReadPriorRuns(r *store.Reader) (map[string][]policy.PriorRun, error) {
+	return ReadPriorRunsFrom(r, nil)
 }
 
-func readPriorRunsFrom(r *store.Reader, byRun map[string]*pendingWork) (map[string][]priorRun, error) {
-	return readPriorRunsWithOutcomes(r, byRun, nil, nil)
+func ReadPriorRunsFrom(r *store.Reader, byRun map[string]*PendingWork) (map[string][]policy.PriorRun, error) {
+	return ReadPriorRunsWithOutcomes(r, byRun, nil, nil)
 }
 
-func readPriorRunsWithOutcomes(r *store.Reader, byRun map[string]*pendingWork, cached *backendOutcomesState, latestFinished map[string]string) (map[string][]priorRun, error) {
-	var outcomes []backendOutcome
+func ReadPriorRunsWithOutcomes(r *store.Reader, byRun map[string]*PendingWork, cached *policy.BackendOutcomesState, latestFinished map[string]string) (map[string][]policy.PriorRun, error) {
+	var outcomes []policy.BackendOutcome
 	var err error
 	if cached != nil {
 		outcomes = cached.Entries
 	} else {
-		outcomes, err = readBackendOutcomesFrom(r, byRun)
+		outcomes, err = ReadBackendOutcomesFrom(r, byRun)
 		if err != nil {
 			return nil, err
 		}
 	}
-	return policy.ReadPriorRunsWith(r, outcomes, latestFinished, func(rec run.Record, saved bool, class AttemptClass) (bool, error) {
+	return policy.ReadPriorRunsWith(r, outcomes, latestFinished, func(rec run.Record, saved bool, class policy.AttemptClass) (bool, error) {
 		piErr := false
-		if (!saved || class == AttemptInfrastructure) && (byRun == nil || isDesignWork(byRun[rec.RunID])) {
-			piErr = hasPiTransportError(rec)
+		if (!saved || class == policy.AttemptInfrastructure) && (byRun == nil || isDesignWork(byRun[rec.RunID])) {
+			piErr = desk.HasPiTransportError(rec)
 			if piErr && byRun == nil {
-				if _, byRun, err = readPendingHistory(r); err != nil {
+				if _, byRun, err = ReadPendingHistory(r); err != nil {
 					return false, err
 				}
 			}
@@ -52,7 +59,7 @@ func readPriorRunsWithOutcomes(r *store.Reader, byRun map[string]*pendingWork, c
 	})
 }
 
-func readPriorRunsWithOutcomesForItems(r *store.Reader, itemIDs, runIDs []string, byRun map[string]*pendingWork, latestFinished map[string]string) (map[string][]priorRun, error) {
+func ReadPriorRunsWithOutcomesForItems(r *store.Reader, itemIDs, runIDs []string, byRun map[string]*PendingWork, latestFinished map[string]string) (map[string][]policy.PriorRun, error) {
 	outcomes, unsaved, err := policy.QueryBackendOutcomesForRuns(r, runIDs)
 	if err != nil {
 		return nil, err
@@ -68,16 +75,16 @@ func readPriorRunsWithOutcomesForItems(r *store.Reader, itemIDs, runIDs []string
 		if err != nil {
 			return nil, err
 		}
-		if err := classifyUnsavedBackendOutcomes(r, outcomes, offered, byRun); err != nil {
+		if err := ClassifyUnsavedBackendOutcomes(r, outcomes, offered, byRun); err != nil {
 			return nil, err
 		}
 	}
-	return policy.ReadPriorRunsForItems(r, itemIDs, runIDs, outcomes, latestFinished, func(rec run.Record, saved bool, class AttemptClass) (bool, error) {
+	return policy.ReadPriorRunsForItems(r, itemIDs, runIDs, outcomes, latestFinished, func(rec run.Record, saved bool, class policy.AttemptClass) (bool, error) {
 		piErr := false
-		if (!saved || class == AttemptInfrastructure) && (byRun == nil || isDesignWork(byRun[rec.RunID])) {
-			piErr = hasPiTransportError(rec)
+		if (!saved || class == policy.AttemptInfrastructure) && (byRun == nil || isDesignWork(byRun[rec.RunID])) {
+			piErr = desk.HasPiTransportError(rec)
 			if piErr && byRun == nil {
-				if _, byRun, err = readPendingHistoryForItems(r, itemIDs, runIDs); err != nil {
+				if _, byRun, err = ReadPendingHistoryForItems(r, itemIDs, runIDs); err != nil {
 					return false, err
 				}
 			}
@@ -99,7 +106,7 @@ func queryOfferedForSeqs(r *store.Reader, seqs []int64) (map[int64]bool, error) 
 		}
 		batch := seqs[start:end]
 		args := make([]any, 0, 1+len(batch))
-		args = append(args, callOffered)
+		args = append(args, callOfferedKind)
 		for _, seq := range batch {
 			args = append(args, seq)
 		}

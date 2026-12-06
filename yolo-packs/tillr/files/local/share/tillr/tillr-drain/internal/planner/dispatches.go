@@ -1,23 +1,33 @@
 // Architecture and invariants: docs/reference/tillr-drain-successor.md
-package drain
+package planner
 
 import (
-	"github.com/mschulkind-oss/tillr-drain/internal/holdcause"
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/diagnosis"
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdalert"
+	"github.com/mschulkind-oss/tillr-drain/internal/holdcause"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// recordPassDecision inserts an immutable decision in the tick's transaction. A replay
+var runLinkMissingHoldFn func(*store.Reader, string, string) (string, string, string, error)
+
+// RegisterRunLinkMissingHold wires runLinkMissingHold from drain until retry_brief.go is extracted.
+func RegisterRunLinkMissingHold(fn func(*store.Reader, string, string) (string, string, string, error)) {
+	runLinkMissingHoldFn = fn
+}
+
+// RecordPassDecision inserts an immutable decision in the tick's transaction. A replay
 // of the same payload is a no-op; its first recording time stays intact. Reusing an
 // identity for different columns is an error, never permission to overwrite history.
-func recordPassDecision(tx *store.Tx, decision Decision, at time.Time) error {
+func RecordPassDecision(tx *store.Tx, decision Decision, at time.Time) error {
 	columns := decisionColumns(decision)
-	if columns.deferredBy == nil && decision.Action == ActionHold && strings.HasPrefix(decision.Reason, ReasonRunLinkMissing) {
-		_, _, moverAction, err := runLinkMissingHold(tx.Reader(), decision.ItemID, decision.SupersedesRunID)
+	if columns.deferredBy == nil && decision.Action == drainmodel.ActionHold && strings.HasPrefix(decision.Reason, drainmodel.ReasonRunLinkMissing) && runLinkMissingHoldFn != nil {
+		_, _, moverAction, err := runLinkMissingHoldFn(tx.Reader(), decision.ItemID, decision.SupersedesRunID)
 		if err != nil {
 			return err
 		}
@@ -43,22 +53,31 @@ func recordPassDecision(tx *store.Tx, decision Decision, at time.Time) error {
 	if err := holdalert.Observe(tx, decision.ItemID, decision.Action, decision.Reason, at); err != nil {
 		return err
 	}
-	if decision.Action == ActionHold && decision.Cause != nil {
+	if decision.Action == drainmodel.ActionHold && decision.Cause != nil {
 		if err := holdcause.Record(tx, decision.DecisionID, *decision.Cause, at); err != nil {
 			return err
 		}
-		if err := recordDiagnosisFailure(tx, decision, at); err != nil {
+		c := decision.Cause
+		if _, err := diagnosis.RecordFailureTx(tx, diagnosis.FailureRecord{
+			RunID:          c.RunID,
+			ItemID:         decision.ItemID,
+			DrainSessionID: decision.DiagnosisSession,
+			Stage:          c.Stage,
+			ErrorLines:     []string{c.Error},
+			ExitCode:       1,
+			InputsHash:     decision.DiagnosisInputsHash,
+		}, at); err != nil {
 			return err
 		}
 	}
-	if decision.Action == ActionHold && decision.DiagnosisProbeFailure != nil {
-		if err := recordDiagnosisProbeFailure(tx, decision, at); err != nil {
+	if decision.Action == drainmodel.ActionHold && decision.DiagnosisProbeFailure != nil {
+		if _, err := diagnosis.RecordProbeFailureTx(tx, decision.ItemID, decision.DiagnosisSession, *decision.DiagnosisProbeFailure, at); err != nil {
 			return err
 		}
 	}
-	if decision.Action == ActionDispatch || decision.Action == ActionRetry {
-		for _, node := range parallelNodes(decision) {
-			if err := recordSeatDispatch(tx, node); err != nil {
+	if decision.Action == drainmodel.ActionDispatch || decision.Action == drainmodel.ActionRetry {
+		for _, node := range ParallelNodes(decision) {
+			if err := RecordSeatDispatch(tx, node); err != nil {
 				return err
 			}
 		}
@@ -67,12 +86,12 @@ func recordPassDecision(tx *store.Tx, decision Decision, at time.Time) error {
 	// owner-question dispatch) records the planning build alone.
 	inputs := decision.Inputs
 	if inputs == nil && decision.DispatchBuild != "" {
-		inputs = &RunInputs{TillrBuild: decision.DispatchBuild}
+		inputs = &runhistory.RunInputs{TillrBuild: decision.DispatchBuild}
 	}
-	if inputs != nil && decision.RunRequest != nil && (decision.Action == ActionDispatch || decision.Action == ActionRetry) {
-		for _, node := range parallelNodes(decision) {
+	if inputs != nil && decision.RunRequest != nil && (decision.Action == drainmodel.ActionDispatch || decision.Action == drainmodel.ActionRetry) {
+		for _, node := range ParallelNodes(decision) {
 			node.Inputs = inputs
-			if err := appendEffect(tx, inputRecordedKind, node.RunRequest.RunID, node, at); err != nil {
+			if err := runhistory.AppendEffect(tx, runhistory.InputRecordedKind, node.RunRequest.RunID, node, at); err != nil {
 				return err
 			}
 		}
@@ -113,13 +132,13 @@ func decisionColumns(decision Decision) dispatchColumns {
 	return columns
 }
 
-// recordDecision writes one decision's row inside the tick's transaction.
-func recordDecision(tx *store.Tx, decision Decision, at time.Time) error {
-	if decision.Action == ActionHold {
-		return recordPassDecision(tx, decision, at)
+// RecordDecision writes one decision's row inside the tick's transaction.
+func RecordDecision(tx *store.Tx, decision Decision, at time.Time) error {
+	if decision.Action == drainmodel.ActionHold {
+		return RecordPassDecision(tx, decision, at)
 	}
 	if err := storelog.EnsureDispatchUnrecorded(tx, decision.DecisionID, decision.ItemID); err != nil {
 		return err
 	}
-	return recordPassDecision(tx, decision, at)
+	return RecordPassDecision(tx, decision, at)
 }
