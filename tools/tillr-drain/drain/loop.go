@@ -4000,12 +4000,27 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	noNewCommit := headSHA == baseSHA || headSHA == decision.DesignContinuationHead || (decision.BlockConflict != nil && decision.BlockConflict.ObjectorHeadSHA != "" && headSHA == decision.BlockConflict.ObjectorHeadSHA)
 	if decision.Returned != nil && decision.Returned.WorkerSession != nil && !verifyNoVerdictReturn(decision.Returned) && decision.Returned.Cause != RefusalPlanOutput {
 		previous := decision.Returned.WorkerSession.HeadSHA
-		// An evaluator can ask for evidence without asking for a code change.
+		// An evaluator can ask for evidence without asking for a code change, and a resumed
+		// gate worker can re-offer an intact candidate with flake claims.
 		// Keep the real base guard above, but let that retained commit be judged again.
 		// An equal hash is "nothing changed" only for a head a gate or judge verdict already
 		// answered: a commit an earlier attempt left (a conflict repair, say) and nobody judged
 		// is this attempt's candidate, not a no-commit refusal.
-		if !noNewCommit && headSHA == previous && judgedCandidateReturn(decision) == nil {
+		retained := judgedCandidateReturn(decision)
+		if retained != nil && decision.Returned.Cause == RefusalGate {
+			var claims []FlakeClaimEntry
+			if offered && l.cfg.Store != "" && request.RunID != "" {
+				var cerr error
+				claims, cerr = l.offeredFlakeClaims(ctx, request.RunID)
+				if cerr != nil {
+					return laneOutcome{err: cerr}
+				}
+			}
+			if len(claims) == 0 {
+				retained = nil
+			}
+		}
+		if !noNewCommit && headSHA == previous && retained == nil {
 			judged, err := l.headJudged(ctx, request.ItemID, target, headSHA)
 			if err != nil {
 				return laneOutcome{err: err}

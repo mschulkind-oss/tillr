@@ -1229,6 +1229,7 @@ func TestClearStaleLandingOfferOnResumeAndRestage(t *testing.T) {
 type stepFunc struct {
 	Steps
 	runFn  func(context.Context, run.Request) (run.Record, string, error)
+	gateFn func(context.Context, Candidate) (GateOutcome, error)
 	landFn func(context.Context, Candidate) (LandOutcome, error)
 }
 
@@ -1237,6 +1238,13 @@ func (s stepFunc) Run(ctx context.Context, req run.Request) (run.Record, string,
 		return s.runFn(ctx, req)
 	}
 	return s.Steps.Run(ctx, req)
+}
+
+func (s stepFunc) Gate(ctx context.Context, c Candidate) (GateOutcome, error) {
+	if s.gateFn != nil {
+		return s.gateFn(ctx, c)
+	}
+	return s.Steps.Gate(ctx, c)
 }
 
 func (s stepFunc) Land(ctx context.Context, c Candidate) (LandOutcome, error) {
@@ -1531,5 +1539,121 @@ func TestCallAlreadyAnsweredSettleFaultClears(t *testing.T) {
 			t.Fatal("unrelated settle-failed fault was cleared")
 		}
 		return err
+	})
+}
+
+func TestResumedGateRefusalReofferWithFlakeClaims(t *testing.T) {
+	t.Parallel()
+
+	t.Run("re-offer with flake claims proceeds to gate evaluation without no-op refusal", func(t *testing.T) {
+		f, l, _, base := returnedSessionFixture(t, RefusalGate)
+		p := mustPlan(t, l)[0]
+		if !p.decision.RunRequest.SessionTurn || p.decision.WorkerSessionReason != "resumed-worker" {
+			t.Fatalf("expected resumed-worker dispatch, got %+v", p.decision)
+		}
+		// Resumed worker verifies the intact candidate commit without making a new commit.
+		p.decision.RunRequest.Command = []string{continuationShell(t), "-c", `test "$TILLR_SESSION_MODE" = resume || exit 71
+echo 'RESULT: done'
+`}
+		d := applyReturnedTurn(t, l, p, base)
+		target := l.laneTarget(d.LaneID)
+		intactHead := runGit(t, target, "rev-parse", "HEAD")
+
+		var sawCandidate Candidate
+		steps := &returnedLandingSteps{continuationSteps: &continuationSteps{t: t, store: f.storePath, laneRoot: f.laneRoot, at: l.cfg.Now()}, root: f.root}
+		gateSteps := &stepFunc{
+			Steps: steps,
+			gateFn: func(_ context.Context, c Candidate) (GateOutcome, error) {
+				sawCandidate = c
+				return GateOutcome{Outcome: GatePassed}, nil
+			},
+			landFn: steps.Land,
+		}
+		l.cfg.Steps = gateSteps
+		rec, log, err := steps.Run(context.Background(), *d.RunRequest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stagedBase := l.laneFile(d.LaneID, BaseSHAFile)
+		if err := writeLandingArtifact(run.DurableDir(l.laneDirPath(d.LaneID), d.RunRequest.RunID), landingOfferFile, landingOffer{
+			CallID: "land-flake-reoffer",
+			Tool:   "land",
+			Commit: intactHead,
+			Base:   stagedBase,
+			FlakeClaims: []FlakeClaimEntry{{
+				Selector: "tools/tillr-drain/drain:TestFlakyThing",
+				Evidence: "unrelated test flake verified on clean base",
+				Output:   "--- FAIL: TestFlakyThing",
+			}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var result LoopResult
+		outcome := l.settle(context.Background(), d, rec, log, base, "tick", l.cfg.Now(), &result, nil, nil, false)
+		if outcome.err != nil || outcome.stop != "" {
+			t.Fatalf("settle resumed re-offer: stop=%q err=%v", outcome.stop, outcome.err)
+		}
+		if result.RefusedSteps[RefusalNoOp] != 0 {
+			t.Fatalf("unexpected RefusalNoOp: %+v", result.RefusedSteps)
+		}
+		if sawCandidate.HeadSHA != intactHead && sawCandidate.RebasedFromHead != intactHead {
+			t.Fatalf("gate did not examine intact candidate %s: got %+v", intactHead, sawCandidate)
+		}
+		if len(sawCandidate.FlakeClaims) != 1 || sawCandidate.FlakeClaims[0].Selector != "tools/tillr-drain/drain:TestFlakyThing" {
+			t.Fatalf("gate candidate missing flake claims: %+v", sawCandidate.FlakeClaims)
+		}
+		if steps.landedHead != sawCandidate.HeadSHA {
+			t.Fatalf("landedHead = %q, want %q", steps.landedHead, sawCandidate.HeadSHA)
+		}
+	})
+
+	t.Run("re-offer without flake claims on already gate-judged head is still no-op", func(t *testing.T) {
+		f, l, _, base := returnedSessionFixture(t, RefusalGate)
+		p := mustPlan(t, l)[0]
+		if !p.decision.RunRequest.SessionTurn || p.decision.WorkerSessionReason != "resumed-worker" {
+			t.Fatalf("expected resumed-worker dispatch, got %+v", p.decision)
+		}
+		p.decision.RunRequest.Command = []string{continuationShell(t), "-c", `test "$TILLR_SESSION_MODE" = resume || exit 71
+echo 'RESULT: done'
+`}
+		d := applyReturnedTurn(t, l, p, base)
+		target := l.laneTarget(d.LaneID)
+		intactHead := runGit(t, target, "rev-parse", "HEAD")
+
+		gateCalled := false
+		steps := &returnedLandingSteps{continuationSteps: &continuationSteps{t: t, store: f.storePath, laneRoot: f.laneRoot, at: l.cfg.Now()}, root: f.root}
+		gateSteps := &stepFunc{
+			Steps: steps,
+			gateFn: func(_ context.Context, _ Candidate) (GateOutcome, error) {
+				gateCalled = true
+				return GateOutcome{Outcome: GatePassed}, nil
+			},
+			landFn: steps.Land,
+		}
+		l.cfg.Steps = gateSteps
+		rec, log, err := steps.Run(context.Background(), *d.RunRequest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stagedBase := l.laneFile(d.LaneID, BaseSHAFile)
+		if err := writeLandingArtifact(run.DurableDir(l.laneDirPath(d.LaneID), d.RunRequest.RunID), landingOfferFile, landingOffer{
+			CallID: "land-no-claims",
+			Tool:   "land",
+			Commit: intactHead,
+			Base:   stagedBase,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var result LoopResult
+		outcome := l.settle(context.Background(), d, rec, log, base, "tick", l.cfg.Now(), &result, nil, nil, false)
+		if outcome.err != nil {
+			t.Fatalf("settle: %v", outcome.err)
+		}
+		if result.RefusedSteps[RefusalNoOp] != 1 {
+			t.Fatalf("RefusedSteps[RefusalNoOp] = %d, want 1 (%+v)", result.RefusedSteps[RefusalNoOp], result.RefusedSteps)
+		}
+		if gateCalled {
+			t.Fatal("gate was unexpectedly called for unchanged head without flake claims")
+		}
 	})
 }

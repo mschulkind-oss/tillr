@@ -599,7 +599,10 @@ func judgedCandidateReturn(d Decision) *WorkerSession {
 	if c := d.RetryCandidate; c != nil && c.Available && c.Cause == ReasonEvalFailed {
 		return &WorkerSession{RunID: c.RunID, BaseSHA: c.BaseSHA, HeadSHA: c.HeadSHA}
 	}
-	if d.Returned == nil || d.Returned.Cause != ReasonEvalFailed || d.WorkerSessionReason != "resumed-worker" {
+	if d.Returned == nil || d.WorkerSessionReason != "resumed-worker" {
+		return nil
+	}
+	if d.Returned.Cause != ReasonEvalFailed && d.Returned.Cause != RefusalGate {
 		return nil
 	}
 	s := d.Returned.WorkerSession
