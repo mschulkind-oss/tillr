@@ -222,13 +222,16 @@ func (l *Loop) recordStagedNode(ctx context.Context, d Decision) error {
 		if work == nil || work.Done || work.Decision.RunRequest.RunID != d.RunRequest.RunID {
 			return fmt.Errorf("workflow staging lost its claim for %s", d.RunRequest.RunID)
 		}
-		work.Decision = d
+		// The pending state is shared with concurrent plan reads, so the staged decision goes on a
+		// copy instead of the shared record.
+		staged := *work
+		staged.Decision = d
 		if !l.nonLanding && d.LaneID != "" {
 			if stagedBase := l.laneBase(d.LaneID); stagedBase != "" {
-				work.BaseSHA = stagedBase
+				staged.BaseSHA = stagedBase
 			}
 		}
-		return appendEffect(tx, dispatchStartedKind, d.RunRequest.RunID, work, l.cfg.Now().UTC())
+		return appendEffect(tx, dispatchStartedKind, d.RunRequest.RunID, &staged, l.cfg.Now().UTC())
 	})
 }
 

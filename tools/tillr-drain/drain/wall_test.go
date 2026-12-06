@@ -110,6 +110,7 @@ func (f walledFixture) newLoop(t *testing.T, gate, land, verdict string, report 
 		Store: f.loop.store, LaneRoot: f.loop.laneRoot, Root: f.loop.root,
 		Now:         func() time.Time { return now },
 		GateProgram: gate, LandProgram: land, VerdictProgram: verdict,
+		ChildEnv: append([]string(nil), f.loop.env...),
 	}
 	stager := &drain.LaneStager{
 		Root: f.loop.root, LaneRoot: f.loop.laneRoot, Store: f.loop.store,

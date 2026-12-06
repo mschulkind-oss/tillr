@@ -445,13 +445,16 @@ func TestAStaleBranchHolderIsRefusedByName(t *testing.T) {
 
 // commitStager is a stager stub that records its own call where the adapter stubs record
 // theirs, so a case reads the order from one file rather than from a clock.
-type commitStager struct{ err error }
+type commitStager struct {
+	err   error
+	count string
+}
 
 func (s commitStager) Stage(_ context.Context, spec drain.StageSpec) error {
 	if s.err != nil {
 		return s.err
 	}
-	f, err := os.OpenFile(os.Getenv("STUB_COUNT"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(s.count, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}
@@ -472,7 +475,7 @@ func TestATickStagesBeforeItDispatches(t *testing.T) {
 	steps := f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0))
 	loop, err := drain.NewLoop(drain.LoopConfig{ExitWhenDrained: true,
 		Root: f.root, Store: f.store, LaneRoot: f.laneRoot, Lanes: []string{"lane-1"},
-		Policy: f.policy, Steps: &evidenceProcessSteps{steps}, Stage: commitStager{},
+		Policy: f.policy, Steps: &evidenceProcessSteps{steps}, Stage: commitStager{count: f.count},
 		Now: steps.Now, Report: os.Stderr,
 	})
 	if err != nil {
@@ -541,7 +544,7 @@ func TestAStagingFailureBacksOffAndTheLoopKeepsTrying(t *testing.T) {
 	loop, err := drain.NewLoop(drain.LoopConfig{ExitWhenDrained: true,
 		Root: f.root, Store: f.store, LaneRoot: f.laneRoot, Lanes: []string{"lane-1"},
 		Policy: f.policy, Steps: &evidenceProcessSteps{steps},
-		Stage:       &recoveringStager{passStager: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, failures: 2, count: os.Getenv("STUB_COUNT")},
+		Stage:       &recoveringStager{passStager: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, failures: 2, count: f.count},
 		BackoffBase: time.Millisecond,
 		Now:         steps.Now, Report: &report,
 	})

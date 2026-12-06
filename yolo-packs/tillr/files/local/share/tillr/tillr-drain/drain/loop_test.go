@@ -77,6 +77,15 @@ type loopFixture struct {
 	policy   *drain.Policy
 	// count is the file every stub appends its invocation to, so a case reads what ran.
 	count string
+	// env is the per-fixture environment steps hands to every child as ProcessSteps.ChildEnv,
+	// in place of a process-global Setenv, so cases using it run in parallel.
+	env []string
+}
+
+// setenv adds one NAME=value entry to the environment f.steps gives its children. Call it
+// before steps is built; a later entry wins.
+func (f *loopFixture) setenv(name, value string) {
+	f.env = append(f.env, name+"="+value)
 }
 
 var (
@@ -225,7 +234,6 @@ func newLoopFixture(t *testing.T, adapter string) loopFixture {
 	}
 
 	count := filepath.Join(scratch(t, "loop-count"), "count")
-	t.Setenv("STUB_COUNT", count)
 	laneRoot := filepath.Join(scratch(t, "loop-lanes"), "lanes")
 	if err := os.MkdirAll(laneRoot, 0o755); err != nil {
 		t.Fatalf("creating the fixture lane root failed: %v", err)
@@ -235,6 +243,7 @@ func newLoopFixture(t *testing.T, adapter string) loopFixture {
 		laneRoot: laneRoot,
 		store:    filepath.Join(scratch(t, "loop-store"), "board.sqlite3"),
 		count:    count,
+		env:      []string{"STUB_COUNT=" + count},
 		policy: &drain.Policy{
 			DefaultBackend: "fixture",
 			Backends: map[string]drain.Backend{
@@ -259,6 +268,7 @@ func (f loopFixture) steps(t *testing.T, gate, land, verdict string) *drain.Proc
 		Root:        f.root,
 		Now:         func() time.Time { return now },
 		GateProgram: gate, LandProgram: land, VerdictProgram: verdict,
+		ChildEnv: append([]string(nil), f.env...),
 	}
 }
 
@@ -529,6 +539,7 @@ func assertCoordinatorGenerations(t *testing.T, result drain.LoopResult, minTick
 // given a verdict, and the second tick's item is a different one — the item that already
 // ran holds, which is A-NORETRY read through `runs.item_id`.
 func TestTwoConsecutiveTicksDispatchAndRecord(t *testing.T) {
+	t.Parallel()
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 	fixtureAt(t, f.store,
 		itemRecord("item_041", "in-queue"),
@@ -598,6 +609,7 @@ func spendBackends(t *testing.T, adapter, report string) string {
 // one tick in, with a million tokens against a one-token ceiling; it now pins that the same
 // million tokens buys the next item instead, and that both items are worked.
 func TestTheLoopMeasuresWhatEveryRunSpentAndRunsOn(t *testing.T) {
+	t.Parallel()
 	adapter := stub(t, "adapter", committingAdapter)
 	f := newLoopFixture(t, adapter)
 	fixtureAt(t, f.store,
@@ -643,6 +655,7 @@ func TestTheLoopMeasuresWhatEveryRunSpentAndRunsOn(t *testing.T) {
 // This case is the removed "no ceiling set" control's rewrite: it used to end at a tick
 // budget with a line per run, and it now ends at the drained pile with the same lines.
 func TestTheLoopPrintsOneSpendLinePerRunAndComparesNoCeiling(t *testing.T) {
+	t.Parallel()
 	adapter := stub(t, "adapter", committingAdapter)
 	f := newLoopFixture(t, adapter)
 	fixtureAt(t, f.store,
@@ -704,6 +717,7 @@ func TestTheLoopPrintsOneSpendLinePerRunAndComparesNoCeiling(t *testing.T) {
 // on a $10 ceiling, and it now pins that the same cost-less run is worked and the total says
 // how much of it is unmeasured.
 func TestACostTheBackendNeverReportedIsMeasuredAsUnknownNotZero(t *testing.T) {
+	t.Parallel()
 	adapter := stub(t, "adapter", committingAdapter)
 	f := newLoopFixture(t, adapter)
 	fixtureAt(t, f.store, itemRecord("item_061", "in-queue"))
@@ -755,11 +769,12 @@ func countMatching(lines []string, needle string) int {
 
 // A sibling-worktree violation holds the responsible item before gating or landing.
 func TestABoundaryViolationHoldsTheItemAndNamesThePath(t *testing.T) {
+	t.Parallel()
 	escape := stub(t, "escaping-adapter", counting+`echo escaped > "$STUB_ESCAPE/escaped.txt"
 printf 'RESULT: done\n'
 `)
 	f := newLoopFixture(t, escape)
-	t.Setenv("STUB_ESCAPE", filepath.Join(f.laneRoot, "lane-2", "worktree"))
+	f.setenv("STUB_ESCAPE", filepath.Join(f.laneRoot, "lane-2", "worktree"))
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 
 	gate := always(t, "gate", 0)
@@ -797,6 +812,7 @@ printf 'RESULT: done\n'
 // A candidate failure is a verdict, not a stopping condition, and it does not fail over: the
 // adapter answers, the gate says no, the loop records a failing verdict and moves on.
 func TestACandidateFailureDoesNotStopTheLoopAndDoesNotFailOver(t *testing.T) {
+	t.Parallel()
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 	fixtureAt(t, f.store,
 		itemRecord("item_041", "in-queue"),
@@ -843,6 +859,7 @@ func TestACandidateFailureDoesNotStopTheLoopAndDoesNotFailOver(t *testing.T) {
 // An infrastructure failure closes the shared backend. Other queued items wait
 // without redispatching to it; a recorded successful probe permits one new attempt.
 func TestConsecutiveInfrastructureFailuresDoNotStopTheLoop(t *testing.T) {
+	t.Parallel()
 	f := newLoopFixture(t, stub(t, "adapter", failingAdapter))
 	fixtureAt(t, f.store,
 		itemRecord("item_041", "in-queue"),
@@ -899,6 +916,7 @@ func TestConsecutiveInfrastructureFailuresDoNotStopTheLoop(t *testing.T) {
 // Count actual starts across two explicit reopenings. An open alternative must
 // never run, and the second identical terminal failure holds only this item.
 func TestAnInfrastructureFailureHoldsAndRepeatsOnlyOnTheBuildBackend(t *testing.T) {
+	t.Parallel()
 	pi := stub(t, "pi-adapter", counting+`printf 'harness credential failed\n' >&2
 exit 4
 `)
@@ -930,6 +948,7 @@ exit 4
 			"--brief-template", filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"),
 			"--gate", always(t, "gate", 0), "--land", always(t, "land", 0), "--verdict", always(t, "verdict", 0),
 		)
+		cmd.Env = append(os.Environ(), f.env...)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("the loop exited %v: %s", err, out)
@@ -997,6 +1016,7 @@ func (failingStager) Stage(_ context.Context, _ drain.StageSpec) error {
 // The negative control is the base itself: make waitFor select only on the timer and this
 // case never returns (it fails as a test timeout) instead of reporting operator-stop.
 func TestAnOperatorStopInterruptsTheBackoff(t *testing.T) {
+	t.Parallel()
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 	ctx, cancel := context.WithCancel(context.Background())
@@ -1035,6 +1055,7 @@ func TestAnOperatorStopInterruptsTheBackoff(t *testing.T) {
 // A tick that plans nothing dispatchable stops the loop cleanly: the queue is the answer, and
 // another tick would spend a run's worth of tokens saying so again.
 func TestAnEmptyTickStopsTheLoop(t *testing.T) {
+	t.Parallel()
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 	fixtureAt(t, f.store, itemRecord("item_041", "landed"))
 
@@ -1059,6 +1080,7 @@ func TestAnEmptyTickStopsTheLoop(t *testing.T) {
 // `--max-ticks 1` ran exactly one tick while the second item stayed queued; that stop is the
 // outcome docs/design/momentum-principle.md rules out, and the case now pins its absence.
 func TestTheLoopHasNoTickBudget(t *testing.T) {
+	t.Parallel()
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 	fixtureAt(t, f.store,
 		itemRecord("item_041", "in-queue"),
@@ -1085,6 +1107,7 @@ func TestTheLoopHasNoTickBudget(t *testing.T) {
 // The negative control is the holder's path: a refusal that named only the lane would leave
 // the operator with the same `fatal:` line to decode.
 func TestTheLoopNamesTheWorktreeHoldingALanesBranch(t *testing.T) {
+	t.Parallel()
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 	fixtureAt(t, f.store, fencedItemRecord("item_041", "in-queue", "tools/tillr-drain"))
 	base := strings.TrimSpace(git(t, f.root, "rev-parse", "HEAD"))
@@ -1162,9 +1185,10 @@ printf 'RESULT: done\n'
 // Both runs commit on their own lanes and neither is a violation, which is the positive
 // control for the bracket excusing each target worktree's own writes and its own branch.
 func TestTwoLanesRunConcurrentlyInOneBatch(t *testing.T) {
+	t.Parallel()
 	f := newLoopFixture(t, stub(t, "adapter", rendezvousAdapter))
 	markers := scratch(t, "markers")
-	t.Setenv("STUB_MARKERS", markers)
+	f.setenv("STUB_MARKERS", markers)
 	fixtureAt(t, f.store,
 		itemRecord("item_041", "in-queue"),
 		itemRecord("item_042", "in-queue"),
@@ -1199,6 +1223,7 @@ func TestTwoLanesRunConcurrentlyInOneBatch(t *testing.T) {
 // The negative control is the case's shape: two lanes, one dispatch, so lane-2 is named as a
 // lane and is not a target, and the write is caught by the status comparison alone.
 func TestAWriteToALaneOutsideTheRunIsCaught(t *testing.T) {
+	t.Parallel()
 	escape := stub(t, "escaping-adapter", counting+`echo escaped > "$STUB_LANES/lane-2/worktree/escaped.txt"
 echo candidate > candidate.txt
 git add candidate.txt
@@ -1206,7 +1231,7 @@ git -c user.name=stub -c user.email=stub@example.invalid commit -q -m candidate
 printf 'RESULT: done\n'
 `)
 	f := newLoopFixture(t, escape)
-	t.Setenv("STUB_LANES", f.laneRoot)
+	f.setenv("STUB_LANES", f.laneRoot)
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 
 	loop := f.newLoop(t, 2, f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0)))
@@ -1228,6 +1253,7 @@ printf 'RESULT: done\n'
 
 // Main-checkout edits during one of two runs convict neither run.
 func TestMainCheckoutEditsDoNotStopConcurrentRuns(t *testing.T) {
+	t.Parallel()
 	escape := stub(t, "escaping-adapter", counting+`here=$(git rev-parse --show-toplevel)
 lane=$(basename "$(dirname "$here")")
 echo candidate > candidate.txt
@@ -1237,7 +1263,7 @@ if [ "$lane" = lane-1 ]; then echo escaped > "$STUB_ESCAPE/escaped.txt"; fi
 printf 'RESULT: done\n'
 `)
 	f := newLoopFixture(t, escape)
-	t.Setenv("STUB_ESCAPE", f.root)
+	f.setenv("STUB_ESCAPE", f.root)
 	fixtureAt(t, f.store,
 		itemRecord("item_041", "in-queue"),
 		itemRecord("item_042", "in-queue"),
@@ -1267,6 +1293,7 @@ printf 'RESULT: done\n'
 // (CompareRunObserved). The candidate is still gated and landed on its own merits, and the
 // movement is named on the run's boundary.check and in one report line.
 func TestARefWrittenDuringARunIsObservedNotConvicted(t *testing.T) {
+	t.Parallel()
 	marker := filepath.Join(scratch(t, "ref-marker"), "head")
 	tagging := stub(t, "tagging-adapter", counting+committingAdapterBody+`# Confined runs mount .git/refs read-only; signal the test harness to write
 # the out-of-band ref while the run is in flight.
@@ -1275,7 +1302,7 @@ while [ ! -f "$STUB_MARKER.done" ]; do sleep 0.02; done
 printf 'RESULT: done\n'
 `)
 	f := newLoopFixture(t, tagging)
-	t.Setenv("STUB_MARKER", marker)
+	f.setenv("STUB_MARKER", marker)
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 	report := &strings.Builder{}
 	loop := f.newLoopWith(t, 1, f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0)), passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, report)
@@ -1338,7 +1365,9 @@ const dirtyAdapterBody = `echo leftover > leftover.txt
 // The same pre-gate policy admits ordinary paths regardless of legacy item lists and
 // refuses a denied path even when the item has no list.
 func TestACandidateTouchingDeniedPathIsRefusedWithoutTheGateAndOldFenceExcludedPathLands(t *testing.T) {
+	t.Parallel()
 	t.Run("old list excluded path lands", func(t *testing.T) {
+		t.Parallel()
 		f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 		// Even when the stored item record still carries an old allowed_paths list ("docs/")
 		// that excludes candidate.txt, the candidate stages, runs, gates, and lands.
@@ -1365,6 +1394,7 @@ func TestACandidateTouchingDeniedPathIsRefusedWithoutTheGateAndOldFenceExcludedP
 	})
 
 	t.Run("item with no list stages runs gates and lands", func(t *testing.T) {
+		t.Parallel()
 		f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 		fixtureAt(t, f.store, strings.ReplaceAll(fencedItemRecord("item_042", "in-queue"), "briefs/item_042.md", ""))
 		templatePath, err := filepath.Abs(filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"))
@@ -1390,6 +1420,7 @@ func TestACandidateTouchingDeniedPathIsRefusedWithoutTheGateAndOldFenceExcludedP
 	})
 
 	t.Run("denied path refused without the gate", func(t *testing.T) {
+		t.Parallel()
 		deniedAdapter := stub(t, "denied-adapter", counting+`mkdir -p .tillr
 echo bad > .tillr/escaped.txt
 git add -f .tillr/escaped.txt
@@ -1436,6 +1467,7 @@ printf 'RESULT: done\n'`)
 }
 
 func TestACandidateAddingExecutableBinaryUnderToolsIsRefusedBeforeGate(t *testing.T) {
+	t.Parallel()
 	binAdapter := stub(t, "binary-adapter", counting+`mkdir -p tools/tillr-drain
 printf '\177ELF\002\001\001\000' > tools/tillr-drain/tillr-drain
 chmod 755 tools/tillr-drain/tillr-drain
@@ -1553,6 +1585,7 @@ const wallAdapter = counting + `exit 124
 // judge saw its work, so its item keeps its criteria, stays in the queue, and the next tick
 // holds it with the outcome it actually reached.
 func TestARunThatCommitsNothingLeavesTheItemQueuedAndHoldsItAsANoOp(t *testing.T) {
+	t.Parallel()
 	f := newLoopFixture(t, stub(t, "adapter", noOpAdapter))
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 	loop := f.newLoop(t, 1, f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0)))
@@ -1576,6 +1609,7 @@ func TestARunThatCommitsNothingLeavesTheItemQueuedAndHoldsItAsANoOp(t *testing.T
 // is blocked for a person to decide, nothing is judged, and the gate never runs. The block
 // is checked before the candidate path, so a blocked run that did commit still lands nothing.
 func TestARunThatReportsBlockedBlocksTheItemWithoutJudging(t *testing.T) {
+	t.Parallel()
 	f := newLoopFixture(t, stub(t, "adapter", blockedAdapter))
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 	loop := f.newLoop(t, 1, f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0)))
@@ -1605,6 +1639,7 @@ func TestARunThatReportsBlockedBlocksTheItemWithoutJudging(t *testing.T) {
 // A run a wall cut short stays queued and is held as `run-unjudged`: the tree may hold
 // half-finished work, so nothing re-dispatches it and nothing calls it a candidate.
 func TestARunCutShortByAWallLeavesTheItemQueuedAndHoldsItUnjudged(t *testing.T) {
+	t.Parallel()
 	f := newLoopFixture(t, stub(t, "adapter", wallAdapter))
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 	loop := f.newLoop(t, 1, f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0)))
@@ -1635,6 +1670,7 @@ func TestARunCutShortByAWallLeavesTheItemQueuedAndHoldsItUnjudged(t *testing.T) 
 // A candidate whose commit stays inside its fence is gated and landed: the fence refuses the
 // change it was not written for and nothing else.
 func TestACandidateInsideItsFenceIsGated(t *testing.T) {
+	t.Parallel()
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 	report := &strings.Builder{}
@@ -1660,6 +1696,7 @@ func TestACandidateInsideItsFenceIsGated(t *testing.T) {
 // Negative control: committingAdapter makes the same commit and leaves nothing behind, which
 // is TestACandidateInsideItsFenceIsGated — the two differ only in the leftover file.
 func TestADirtyCandidateWorktreeIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newLoopFixture(t, stub(t, "dirty-adapter", counting+committingAdapterBody+dirtyAdapterBody+`printf 'RESULT: done\n'
 `))
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
@@ -1692,6 +1729,7 @@ func TestADirtyCandidateWorktreeIsRefused(t *testing.T) {
 // argv no longer carries the loop's store path, so the case fails while every other case in
 // this file still passes.
 func TestTheVerdictProgramIsGivenTheStoreTheLoopPlannedFrom(t *testing.T) {
+	t.Parallel()
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 	verdict := stub(t, "verdict", counting+"exit 0\n")
 	steps := f.steps(t, stub(t, "gate", counting+"exit 0\n"), stub(t, "land", counting+"exit 0\n"), verdict)
@@ -1738,6 +1776,7 @@ func itemStateOf(t *testing.T, storePath, id string) string {
 // still `in-queue`, where the planner held it for a retry all night. The assertions below
 // are the two halves of the repair: the row says `landed`, and the adapter ran once.
 func TestALandedCandidateMovesItsItemToLanded(t *testing.T) {
+	t.Parallel()
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 	loop := f.newLoop(t, 1, f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0)))
@@ -1775,6 +1814,7 @@ func TestALandedCandidateMovesItsItemToLanded(t *testing.T) {
 // The negative control is the run count: a loop that parked the item after one red gate ran
 // the adapter once, and a loop that returned it without the repeat rule never drains.
 func TestAFailedCandidateGoesBackToItsWorkerUntilItRepeats(t *testing.T) {
+	t.Parallel()
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 	loop := f.newLoop(t, 1, f.steps(t, always(t, "gate", 1), always(t, "land", 0), always(t, "verdict", 0)))
@@ -1807,6 +1847,7 @@ func TestAFailedCandidateGoesBackToItsWorkerUntilItRepeats(t *testing.T) {
 // (TestASingleRefusalIsNotARepeatedRefusal), so a loop that named every refusal or none
 // fails one of the three.
 func TestADrainThatRefusedEveryCandidateNamesItAsARepeatedRefusal(t *testing.T) {
+	t.Parallel()
 	deniedAdapter := counting + `mkdir -p .forks
 echo denied > .forks/escape.txt
 git add -f .forks/escape.txt
@@ -1877,6 +1918,7 @@ printf 'RESULT: done\n'
 // worker and was refused again: the threshold counts items, which is what keeps the report
 // from firing on the first item every drain refuses.
 func TestASingleRefusalIsNotARepeatedRefusal(t *testing.T) {
+	t.Parallel()
 	deniedAdapter := counting + `mkdir -p .forks
 echo denied > .forks/escape.txt
 git add -f .forks/escape.txt
@@ -1908,6 +1950,7 @@ printf 'RESULT: done\n'
 // A drain that lands both candidates is not a repeated refusal, whatever it refused on
 // the way: the report is about a run that has never landed, not about a rejection count.
 func TestALandedDrainIsNotARepeatedRefusal(t *testing.T) {
+	t.Parallel()
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 	fixtureAt(t, f.store,
 		itemRecord("item_041", "in-queue"),
@@ -1936,6 +1979,7 @@ func TestALandedDrainIsNotARepeatedRefusal(t *testing.T) {
 // fact from a fence that admits nothing, and an operator chasing the wrong one wastes the
 // night the report exists to save.
 func TestARepeatedRefusalNamesTheGateWhenTheGateRefused(t *testing.T) {
+	t.Parallel()
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 	fixtureAt(t, f.store,
 		itemRecord("item_041", "in-queue"),
@@ -1963,6 +2007,7 @@ func TestARepeatedRefusalNamesTheGateWhenTheGateRefused(t *testing.T) {
 // The stop detail names every held item and the plan's reason for each, rather than the
 // bare "nothing dispatchable" that hid three held items behind one sentence.
 func TestTheStopDetailNamesEveryHeldItemAndItsReason(t *testing.T) {
+	t.Parallel()
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 	fixtureAt(t, f.store,
 		itemRecord("item_041", "landed"),
@@ -2001,6 +2046,7 @@ func TestTheStopDetailNamesEveryHeldItemAndItsReason(t *testing.T) {
 // in the queue records where the work stands; it is not a licence to spend a second run on
 // the same item.
 func TestARetryStillHoldsAfterANonLandingRun(t *testing.T) {
+	t.Parallel()
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 	fixtureAt(t, f.store,
 		itemRecord("item_041", "in-queue"),
@@ -2087,6 +2133,7 @@ func (r *leaseExpiryReport) Write(p []byte) (int, error) {
 }
 
 func TestALaneHeldByAFiniteLeaseIsWaitedOnNotStopped(t *testing.T) {
+	t.Parallel()
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 	base := time.Date(2026, 11, 17, 0, 0, 0, 0, time.UTC)
@@ -2123,6 +2170,7 @@ func TestALaneHeldByAFiniteLeaseIsWaitedOnNotStopped(t *testing.T) {
 // A lane held with no expiry is a hard stop, not a wait: no clock frees it, so the loop
 // stops `lanes-leased` non-zero and names the release that is the missing act.
 func TestALaneHeldWithNoExpiryStopsTheLoopAsLanesLeased(t *testing.T) {
+	t.Parallel()
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 	seedLeaseNoExpiry(t, f.store, "lane-1", "run-1")
@@ -2158,13 +2206,14 @@ func TestALaneHeldWithNoExpiryStopsTheLoopAsLanesLeased(t *testing.T) {
 // A raw supervisor signal leaves the run alive. The explicit stop face is
 // covered separately, including its opt-in end-runs behavior.
 func TestASigtermStopsOnlyTheLoop(t *testing.T) {
+	t.Parallel()
 	marker := filepath.Join(scratch(t, "sigterm-marker"), "started")
 	adapter := stub(t, "sleeping-adapter", counting+`echo started > "$STUB_MARKER"
 while [ ! -f "$STUB_MARKER.release" ]; do sleep 0.02; done
 printf 'RESULT: done\n'
 `)
 	f := newLoopFixture(t, adapter)
-	t.Setenv("STUB_MARKER", marker)
+	f.setenv("STUB_MARKER", marker)
 	fixtureAt(t, f.store, itemRecordWithFence("item_041", "in-queue", "candidate.txt"))
 	policyPath := filepath.Join(scratch(t, "policy"), "policy.json")
 	raw, err := json.Marshal(f.policy)
@@ -2180,6 +2229,7 @@ printf 'RESULT: done\n'
 		"--brief-template", filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"),
 		"--gate", always(t, "gate", 0), "--land", always(t, "land", 0), "--verdict", always(t, "verdict", 0),
 	)
+	cmd.Env = append(os.Environ(), f.env...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	var out strings.Builder
 	cmd.Stdout = &out
@@ -2446,6 +2496,7 @@ func runsForItem(t *testing.T, storePath, itemID string) []itemRun {
 // plans, dispatches, gates and lands — and the retry's own run is what retires the
 // authorization, so a second loop over the same store holds instead of spending again.
 func TestTheLoopDispatchesAnAuthorizedRetry(t *testing.T) {
+	t.Parallel()
 	f := newLoopFixture(t, stub(t, "adapter", "[ \"${1:-}\" != --probe ] || exit 0\n"+committingAdapter))
 	const failedRun = "run-item_041-20260909T000000Z"
 	fixtureAt(t, f.store,
@@ -2494,6 +2545,7 @@ func TestTheLoopDispatchesAnAuthorizedRetry(t *testing.T) {
 // dispatches. A retry's attempt-based run id differs from the run it supersedes,
 // so the authorization retires after one dispatch even under a fixed clock.
 func TestEveryNonLandingOutcomeRecovers(t *testing.T) {
+	t.Parallel()
 	// The adapter is one program that answers a different outcome per item on the first
 	// pass. Once STUB_RECOVER is set, every item is ordinary committed work, so the second
 	// pass is the recovery's proof rather than a second copy of the same failure.
@@ -2550,11 +2602,11 @@ exit 0
 	// The wrapper records every `tillr-item` invocation so the recovery can prove it did
 	// not move an item through `tillr-item state`.
 	calls := filepath.Join(scratch(t, "item-calls"), "calls")
-	item := stub(t, "item", `echo "$@" >> "$STUB_ITEM_CALLS"
-exec "$STUB_ITEM_REAL" "$@"
+	// The paths are baked into the wrapper: the case also runs it directly, outside any
+	// ProcessSteps, so no ChildEnv would reach it there.
+	item := stub(t, "item", `echo "$@" >> "`+calls+`"
+exec "`+sibling(t, "item")+`" "$@"
 `)
-	t.Setenv("STUB_ITEM_CALLS", calls)
-	t.Setenv("STUB_ITEM_REAL", sibling(t, "item"))
 
 	steps := f.steps(t, gate, land, verdict)
 	steps.ItemBin = item
@@ -2650,7 +2702,7 @@ exec "$STUB_ITEM_REAL" "$@"
 
 	// The next pass dispatches and lands all four. The adapter answers `done` for every
 	// item once STUB_RECOVER is set.
-	t.Setenv("STUB_RECOVER", "1")
+	steps.ChildEnv = append(steps.ChildEnv, "STUB_RECOVER=1")
 	second := f.newLoopAt(t, 1, steps, passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, io.Discard, now)
 	again, err := second.Run(context.Background())
 	if err != nil {
@@ -2674,6 +2726,7 @@ exec "$STUB_ITEM_REAL" "$@"
 // deliverable. This is the case that used to stop with StopHostBoundaryViolation whenever a
 // second lane landed, reset its branch or committed on the host while another lane ran.
 func TestALaneLandingDoesNotStopTheOtherLane(t *testing.T) {
+	t.Parallel()
 	adapter := stub(t, "adapter", counting+`lane=$(basename "$(dirname "$(git rev-parse --show-toplevel)")")
 echo candidate > candidate.txt
 git add candidate.txt
@@ -2684,7 +2737,7 @@ fi
 printf 'RESULT: done\n'
 `)
 	f := newLoopFixture(t, adapter)
-	t.Setenv("STUB_ROOT", f.root)
+	f.setenv("STUB_ROOT", f.root)
 	fixtureAt(t, f.store,
 		itemRecord("item_041", "in-queue"),
 		itemRecord("item_042", "in-queue"),
@@ -2707,6 +2760,7 @@ printf 'RESULT: done\n'
 // make the head unreachable, and no judge retired the item's criteria. Both halves are MQ1's
 // rule read in one place — the head survives for inspection and the item stays in-queue.
 func TestARedGatePinsTheHeadAndFreezesNoVerdict(t *testing.T) {
+	t.Parallel()
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 	loop := f.newLoop(t, 1, f.steps(t, always(t, "gate", 1), always(t, "land", 0), always(t, "verdict", 0)))
@@ -2744,6 +2798,7 @@ exit 2
 // closes no backend, and stages no second run. The second item still dispatches, which a
 // closed backend would not allow.
 func TestAnAdapterRefusalHoldsTheItemWithTheAdaptersWords(t *testing.T) {
+	t.Parallel()
 	f := newLoopFixture(t, stub(t, "adapter", refusingAdapter))
 	fixtureAt(t, f.store,
 		itemRecord("item_041", "in-queue"),

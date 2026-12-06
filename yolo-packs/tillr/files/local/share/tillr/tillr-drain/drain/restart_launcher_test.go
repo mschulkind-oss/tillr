@@ -195,7 +195,7 @@ fi
 exec "`+realItem+`" "$@"
 `)
 	cmd := exec.Command(drainBin(t), "loop", "--root", f.root, "--store", f.store, "--lane-root", f.laneRoot, "--lanes", "1", "--policy", policy, "--run-bin", sibling(t, "run"), "--item-bin", itemWrapper, "--brief-template", filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), "--gate", always(t, "gate", 0), "--land", always(t, "land", 0), "--verdict", always(t, "verdict", 0))
-	cmd.Env = append(os.Environ(), "TILLR_TEST_HOLD_STORE="+f.store, "TILLR_TEST_HOLD_LOCKED="+lockedMarker, "TILLR_TEST_HOLD_MARKER="+holdMarker)
+	cmd.Env = append(append(os.Environ(), f.env...), "TILLR_TEST_HOLD_STORE="+f.store, "TILLR_TEST_HOLD_LOCKED="+lockedMarker, "TILLR_TEST_HOLD_MARKER="+holdMarker)
 	cmd.Stdout, cmd.Stderr = outFile, outFile
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)

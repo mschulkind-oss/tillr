@@ -118,7 +118,8 @@ func (f resumableFixture) steps(t *testing.T) *drain.ProcessSteps {
 	return &drain.ProcessSteps{
 		RunBin: sibling(t, "run"), ItemBin: sibling(t, "item"),
 		Store: f.loop.store, LaneRoot: f.loop.laneRoot, Root: f.loop.root,
-		Now: func() time.Time { return now },
+		Now:      func() time.Time { return now },
+		ChildEnv: append([]string(nil), f.loop.env...),
 	}
 }
 

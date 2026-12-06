@@ -301,7 +301,7 @@ func (s *ProcessSteps) Run(ctx context.Context, req run.Request) (run.Record, st
 	if err != nil {
 		return run.Record{}, "", err
 	}
-	runEnv := append(withoutProcessEnv(s.baseEnv(), "TILLR_RUN_ID", "TILLR_LOOP_STORE", "TILLR_RUN_RESUME", "TILLR_NON_LANDING", "TILLR_REPO_ROOT"), "TILLR_RUN_ID="+req.RunID, "TILLR_LOOP_STORE="+storeIdentity, fmt.Sprintf("TILLR_RUN_RESUME=%t", req.Resume))
+	runEnv := append(withoutProcessEnv(append(s.baseEnv(), s.ChildEnv...), "TILLR_RUN_ID", "TILLR_LOOP_STORE", "TILLR_RUN_RESUME", "TILLR_NON_LANDING", "TILLR_REPO_ROOT"), "TILLR_RUN_ID="+req.RunID, "TILLR_LOOP_STORE="+storeIdentity, fmt.Sprintf("TILLR_RUN_RESUME=%t", req.Resume))
 	if s.Root != "" {
 		if absRoot, err := filepath.Abs(s.Root); err == nil {
 			runEnv = append(runEnv, "TILLR_REPO_ROOT="+absRoot)
@@ -1771,6 +1771,12 @@ func (s *ProcessSteps) checkProcessEnv(base []string, extra ...string) []string 
 	out = append(out, s.forkRootEnv()...)
 	out = append(out, s.gitCeilingEnv()...)
 	return append(out, extra...)
+}
+
+// replayCheckProcessEnv starts a replay child from this step set's own environment (BaseEnv,
+// else the process's, then ChildEnv) rather than the base the replay config would read.
+func (s *ProcessSteps) replayCheckProcessEnv(_ []string, extra ...string) []string {
+	return s.checkProcessEnv(append(s.baseEnv(), s.ChildEnv...), extra...)
 }
 
 // stderrReason is the tail a failed step's error carries: why the program said it failed, from

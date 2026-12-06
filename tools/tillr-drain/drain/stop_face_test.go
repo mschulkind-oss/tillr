@@ -69,7 +69,7 @@ func startStopFixtureWithRun(t *testing.T, f loopFixture, lanes int, runBin stri
 		land = gateOverride[1]
 	}
 	cmd := exec.Command(drainBin(t), "loop", "--root", f.root, "--store", f.store, "--lane-root", f.laneRoot, "--lanes", fmtInt(lanes), "--policy", policy, "--run-bin", runBin, "--item-bin", sibling(t, "item"), "--brief-template", filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), "--classify-unanchored=false", "--gate", gate, "--land", land, "--verdict", always(t, "verdict", 0))
-	cmd.Env = append(os.Environ(), "PATH="+drainBinDir(t)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cmd.Env = append(append(os.Environ(), f.env...), "PATH="+drainBinDir(t)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	out := new(strings.Builder)
 	cmd.Stdout = out
 	cmd.Stderr = out
@@ -102,14 +102,16 @@ func stopFixture(t *testing.T, f loopFixture, cmd *exec.Cmd, out *strings.Builde
 }
 
 func TestStopFaceOnlyEndsRunsOnExplicitFlag(t *testing.T) {
+	t.Parallel()
 	for _, end := range []bool{false, true} {
 		t.Run(fmtBool(end), func(t *testing.T) {
+			t.Parallel()
 			markers := scratch(t, "stop-markers")
-			t.Setenv("STOP_MARKERS", markers)
 			adapter := stub(t, "stop-worker", counting+`echo started > "$STOP_MARKERS/$TILLR_RUN_ID.started"
 while [ ! -f "$STOP_MARKERS/release" ]; do sleep 0.02; done
 printf 'RESULT: done\n'`)
 			f := newLoopFixture(t, adapter)
+			f.setenv("STOP_MARKERS", markers)
 			fixtureAt(t, f.store, itemRecordWithFence("item_a", "in-queue", "candidate.txt"), itemRecordWithFence("item_b", "in-queue", "candidate.txt"))
 			t.Cleanup(func() { writeFile(t, filepath.Join(markers, "release"), "finish") })
 			cmd, out := startStopFixture(t, f, 2)
@@ -163,12 +165,13 @@ printf 'RESULT: done\n'`)
 }
 
 func TestThreeExplicitStopsDispatchAFourthTimeWithoutAuthorization(t *testing.T) {
+	t.Parallel()
 	markers := scratch(t, "repeat-stops")
-	t.Setenv("STOP_MARKERS", markers)
 	adapter := stub(t, "repeated-worker", counting+`echo started > "$STOP_MARKERS/$TILLR_RUN_ID.started"
 while [ ! -f "$STOP_MARKERS/release" ]; do sleep 0.02; done
 `+committingAdapterBody+`printf 'RESULT: done\n'`)
 	f := newLoopFixture(t, adapter)
+	f.setenv("STOP_MARKERS", markers)
 	fixtureAt(t, f.store, itemRecordWithFence("item_a", "in-queue", "candidate.txt"))
 	t.Cleanup(func() { writeFile(t, filepath.Join(markers, "release"), "finish") })
 	for attempt := 1; attempt <= 3; attempt++ {
@@ -205,6 +208,7 @@ while [ ! -f "$STOP_MARKERS/release" ]; do sleep 0.02; done
 }
 
 func TestStopFaceDuringInFlightGateEndsPromptlyAndNextLoopLandsCandidate(t *testing.T) {
+	t.Parallel()
 	markers := scratch(t, "stop-gate-face")
 	ready := filepath.Join(markers, "gate.ready")
 	pidsFile := filepath.Join(markers, "gate.pids")

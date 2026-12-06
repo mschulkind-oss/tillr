@@ -35,6 +35,7 @@ func startUnflaggedFixture(t *testing.T, f loopFixture, extraArgs ...string) (*e
 	}
 	args = append(args, extraArgs...)
 	cmd := exec.Command(drainBin(t), args...)
+	cmd.Env = append(os.Environ(), f.env...)
 	out := new(strings.Builder)
 	cmd.Stdout = out
 	cmd.Stderr = out

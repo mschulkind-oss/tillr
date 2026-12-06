@@ -314,6 +314,34 @@
       "kind": "backlog",
       "reason": "pre-existing polling sleep in TestViewRestartReplacesTheServerInPlaceAndTheHeaderReportsIt and TestViewRestartThroughALauncherReachesTheLaunchersBuild touched only to use lazy viewBinPath(t)",
       "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/loop_test.go",
+      "snippet": "time.Sleep(10 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing polling sleep in a case that now runs in parallel after its Setenv calls moved to ProcessSteps.ChildEnv",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/restart_launcher_test.go",
+      "snippet": "time.Sleep(50 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing polling sleep in a case that now runs in parallel after its Setenv calls moved to ProcessSteps.ChildEnv",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/restart_live_test.go",
+      "snippet": "time.Sleep(5 * time.Second)",
+      "kind": "backlog",
+      "reason": "pre-existing negative-control wait in TestNoRequestMeansTheRunningBinaryNeverRestarts touched only to move Setenv calls to cmd.Env and run in parallel",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/stop_face_test.go",
+      "snippet": "time.Sleep(10 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing polling sleep in a case that now runs in parallel after its Setenv calls moved to ProcessSteps.ChildEnv",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
     }
   ]
 }

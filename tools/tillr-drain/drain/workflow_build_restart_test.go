@@ -14,8 +14,14 @@ import (
 )
 
 func TestInPlaceRestartKeepsLiveWorkflowReaders(t *testing.T) {
+	t.Parallel()
+	inPlaceRestartKeepsLiveWorkflowReaders(t, "")
+}
+
+// inPlaceRestartKeepsLiveWorkflowReaders runs the case; a non-empty marker is exported to the
+// loop it starts so a caller can find every process the case left alive.
+func inPlaceRestartKeepsLiveWorkflowReaders(t *testing.T, marker string) {
 	dir := scratch(t, "workflow-build-restart")
-	t.Setenv("RESTART_TEST_DIR", dir)
 	adapter := stub(t, "adapter", `set -eu
 case "$TILLR_NODE_ID" in
     one|two)
@@ -37,6 +43,7 @@ printf 'RESULT: done\n'
 `)
 	writeFile(t, filepath.Join(filepath.Dir(adapter), "pause-kind"), run.PauseAtGap+"\n")
 	f := newLoopFixture(t, adapter)
+	f.setenv("RESTART_TEST_DIR", dir)
 	fixtureAt(t, f.store, fencedItemRecord("item_041", "in-queue", "candidate.txt"))
 	ctx := context.Background()
 	db, err := store.Open(ctx, f.store, true)
@@ -81,6 +88,10 @@ printf 'RESULT: done\n'
 	}
 	defer out.Close()
 	s.cmd = exec.Command(s.exe, "loop", "--root", f.root, "--store", f.store, "--lane-root", f.laneRoot, "--lanes", "2", "--policy", policy, "--run-bin", sibling(t, "run"), "--item-bin", sibling(t, "item"), "--brief-template", filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), "--gate", always(t, "gate", 0), "--land", always(t, "land", 0), "--verdict", always(t, "verdict", 0))
+	s.cmd.Env = append(os.Environ(), f.env...)
+	if marker != "" {
+		s.cmd.Env = append(s.cmd.Env, "TILLR_ROLL_TEST_MARKER="+marker)
+	}
 	s.cmd.Stdout, s.cmd.Stderr = out, out
 	if err := s.cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -134,5 +145,6 @@ printf 'RESULT: done\n'
 }
 
 func TestInPlaceRestartWorkflowReadersEndsFixtureProcesses(t *testing.T) {
-	assertNoMarkedProcessAliveAfter(t, "workflow_build_restart", TestInPlaceRestartKeepsLiveWorkflowReaders)
+	t.Parallel()
+	assertNoMarkedProcessAliveAfterMarker(t, "workflow_build_restart", inPlaceRestartKeepsLiveWorkflowReaders)
 }

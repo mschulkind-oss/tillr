@@ -63,10 +63,20 @@ type rollScenario struct {
 
 func startRoll(t *testing.T, lanes int, pauseKind string, harnessBody ...string) *rollScenario {
 	t.Helper()
-	return startConfiguredRoll(t, lanes, pauseKind, nil, harnessBody...)
+	return startConfiguredRollWithEnv(t, lanes, pauseKind, nil, nil, harnessBody...)
+}
+
+func startRollWithEnv(t *testing.T, lanes int, pauseKind string, extraEnv []string, harnessBody ...string) *rollScenario {
+	t.Helper()
+	return startConfiguredRollWithEnv(t, lanes, pauseKind, nil, extraEnv, harnessBody...)
 }
 
 func startConfiguredRoll(t *testing.T, lanes int, pauseKind string, configure func(loopFixture), harnessBody ...string) *rollScenario {
+	t.Helper()
+	return startConfiguredRollWithEnv(t, lanes, pauseKind, configure, nil, harnessBody...)
+}
+
+func startConfiguredRollWithEnv(t *testing.T, lanes int, pauseKind string, configure func(loopFixture), extraEnv []string, harnessBody ...string) *rollScenario {
 	t.Helper()
 	adapterDir, err := filepath.Abs(filepath.Join("..", "..", "tillr-run", "backends"))
 	if err != nil {
@@ -87,13 +97,8 @@ func startConfiguredRoll(t *testing.T, lanes int, pauseKind string, configure fu
 		body = harnessBody[0]
 	}
 	harness := stub(t, "pi", body)
-	t.Setenv("PATH", filepath.Dir(harness)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	dir := scratch(t, "roll")
 	s := &rollScenario{pids: filepath.Join(dir, "pids"), signal: filepath.Join(dir, "signals"), lanes: lanes}
-	t.Setenv("STUB_PIDS", s.pids)
-	t.Setenv("STUB_SIGNALS", s.signal)
-	t.Setenv("STUB_SEGMENT", filepath.Join(dir, "segment"))
-	t.Setenv("STUB_ARGV", filepath.Join(dir, "argv"))
 	adapter := filepath.Join(adapterDir, "pi", "run-pi")
 	s.f = newLoopFixture(t, adapter)
 	s.f.policy.DefaultBackend = "pi"
@@ -125,6 +130,14 @@ func startConfiguredRoll(t *testing.T, lanes int, pauseKind string, configure fu
 	t.Cleanup(func() { outFile.Close() })
 	backends := filepath.Join(adapterDir, "brief-template.md")
 	s.cmd = exec.Command(s.exe, "loop", "--root", s.f.root, "--store", s.f.store, "--lane-root", s.f.laneRoot, "--lanes", strconv.Itoa(lanes), "--policy", policy, "--run-bin", sibling(t, "run"), "--item-bin", sibling(t, "item"), "--brief-template", backends, "--gate", always(t, "gate", 0), "--land", always(t, "land", 0), "--verdict", always(t, "verdict", 0), "--fallback-poll", "100ms")
+	s.cmd.Env = append(append(os.Environ(), s.f.env...),
+		"PATH="+filepath.Dir(harness)+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"STUB_PIDS="+s.pids,
+		"STUB_SIGNALS="+s.signal,
+		"STUB_SEGMENT="+filepath.Join(dir, "segment"),
+		"STUB_ARGV="+filepath.Join(dir, "argv"),
+	)
+	s.cmd.Env = append(s.cmd.Env, extraEnv...)
 	s.cmd.Stdout, s.cmd.Stderr = outFile, outFile
 	if err := s.cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -512,11 +525,15 @@ func alive(pid int) bool { return proctest.IsAlive(pid) }
 
 // The replacement keeps its PID, prints a new build line, and leaves the run alone.
 func TestRestartReplacesTheLoopInPlaceWithoutSignalingARun(t *testing.T) {
+	t.Parallel()
+	restartReplacesTheLoopInPlaceWithoutSignalingARun(t)
+}
+
+func restartReplacesTheLoopInPlaceWithoutSignalingARun(t *testing.T, extraEnv ...string) {
 	// waitForSuccessorPass counts SQLite trace lines. Enable tracing before
 	// launch so the loop carries it through the exec regardless of the runner.
-	t.Setenv("TILLR_SQLITE_TRACE", "1")
-	t.Setenv("TILLR_LAUNCHER", "")
-	s := startRoll(t, 1, "")
+	env := append([]string{"TILLR_SQLITE_TRACE=1", "TILLR_LAUNCHER="}, extraEnv...)
+	s := startRollWithEnv(t, 1, "", env)
 	s.inFlight(t, 1)
 	const id = "run-item_041-a1-n1"
 	s.assertLiveWorkerWhy(t, id, false, false)
@@ -537,7 +554,7 @@ func TestRestartReplacesTheLoopInPlaceWithoutSignalingARun(t *testing.T) {
 	if len(after) != 2 || after[0] == after[1] {
 		t.Fatalf("build lines = %v: want two, and the second new", after)
 	}
-	workerPID := resolveWorkerPID(t, s.pids)
+	workerPID := resolveWorkerPID(t, s.cmd.Process.Pid, s.pids)
 	if !alive(workerPID) || len(lines(t, s.signal)) != 0 {
 		t.Fatal("replacement signaled or ended the in-flight worker")
 	}
@@ -546,6 +563,7 @@ func TestRestartReplacesTheLoopInPlaceWithoutSignalingARun(t *testing.T) {
 }
 
 func TestRestartRequestFiledOfflineIsAnsweredByTheNextLoop(t *testing.T) {
+	t.Parallel()
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 	fixtureAt(t, f.store)
 	waiter := exec.Command(drainBin(t), "restart", "--root", f.root, "--store", f.store, "--wait")
@@ -588,6 +606,7 @@ func TestRestartRequestFiledOfflineIsAnsweredByTheNextLoop(t *testing.T) {
 	raw, _ := json.Marshal(f.policy)
 	writeFile(t, policy, string(raw))
 	loop := exec.Command(drainBin(t), "loop", "--exit-when-drained", "--root", f.root, "--store", f.store, "--lane-root", f.laneRoot, "--lanes", "1", "--policy", policy, "--run-bin", sibling(t, "run"), "--item-bin", sibling(t, "item"), "--brief-template", filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), "--gate", always(t, "gate", 0), "--land", always(t, "land", 0), "--verdict", always(t, "verdict", 0))
+	loop.Env = append(os.Environ(), f.env...)
 	if raw, err := loop.CombinedOutput(); err != nil {
 		t.Fatalf("loop: %v: %s", err, raw)
 	}
@@ -605,7 +624,12 @@ func TestRestartRequestFiledOfflineIsAnsweredByTheNextLoop(t *testing.T) {
 // The binary on disk is replaced and no request is made: a hundred polls later the real
 // running process still prints one build line and is still the original image.
 func TestNoRequestMeansTheRunningBinaryNeverRestarts(t *testing.T) {
-	s := startRoll(t, 1, "")
+	t.Parallel()
+	noRequestMeansTheRunningBinaryNeverRestarts(t)
+}
+
+func noRequestMeansTheRunningBinaryNeverRestarts(t *testing.T, extraEnv ...string) {
+	s := startRollWithEnv(t, 1, "", extraEnv)
 	s.inFlight(t, 1)
 	before := buildLines(s.output(t))
 	image, _ := os.Readlink("/proc/" + strconv.Itoa(s.cmd.Process.Pid) + "/exe")
@@ -626,13 +650,18 @@ func TestNoRequestMeansTheRunningBinaryNeverRestarts(t *testing.T) {
 // A launcher can name a new build while a worker remains in flight; replacement does
 // not wait for that worker.
 func TestARestartThroughALauncherReachesTheLaunchersBuild(t *testing.T) {
+	t.Parallel()
+	restartThroughALauncherReachesTheLaunchersBuild(t)
+}
+
+func restartThroughALauncherReachesTheLaunchersBuild(t *testing.T, extraEnv ...string) {
 	dir := scratch(t, "roll-launcher")
 	current := filepath.Join(dir, "current")
 	launcher := filepath.Join(dir, "launcher")
 	writeFile(t, launcher, "#!/bin/sh\n[ -n \"$TILLR_LAUNCHER_RESOLVE\" ] && cat "+current+" && exit 0\nexit 9\n")
 	os.Chmod(launcher, 0o755)
-	t.Setenv("TILLR_LAUNCHER", launcher)
-	s := startRoll(t, 1, "")
+	env := append([]string{"TILLR_LAUNCHER=" + launcher}, extraEnv...)
+	s := startRollWithEnv(t, 1, "", env)
 	s.inFlight(t, 1)
 	next := filepath.Join(dir, "tillr-drain-next")
 	copyFile(t, drainBin(t), next, []byte("\n# the launcher's build\n"))
@@ -746,17 +775,17 @@ func cleanupLeakedMarkedProcesses(here *presence.Owner, owners []presence.Owner)
 	}
 }
 
-func assertNoMarkedProcessAliveAfter(t *testing.T, name string, fn func(t *testing.T)) {
+// assertNoMarkedProcessAliveAfterMarker is assertNoMarkedProcessAliveAfter for a case that
+// hands the marker to its own children (the loop it starts) instead of mutating the
+// process environment, so the case can run in parallel.
+func assertNoMarkedProcessAliveAfterMarker(t *testing.T, name string, fn func(t *testing.T, marker string)) {
 	t.Helper()
 	here, err := presence.CurrentOwner()
 	if err != nil {
 		t.Fatalf("current owner: %v", err)
 	}
 	marker := randomRollTestMarker(t)
-	ok := t.Run(name, func(t *testing.T) {
-		t.Setenv("TILLR_ROLL_TEST_MARKER", marker)
-		fn(t)
-	})
+	ok := t.Run(name, func(t *testing.T) { fn(t, marker) })
 	owners, desc := markedRollProcesses(t, here, marker)
 	if len(owners) > 0 {
 		cleanupLeakedMarkedProcesses(here, owners)
@@ -768,16 +797,17 @@ func assertNoMarkedProcessAliveAfter(t *testing.T, name string, fn func(t *testi
 }
 
 func TestRollTestsEndEveryProcessTheyStartBeforeReturning(t *testing.T) {
+	t.Parallel()
 	here, err := presence.CurrentOwner()
 	if err != nil {
 		t.Fatalf("current owner: %v", err)
 	}
 
 	var recorded []presence.Owner
-	assertNoMarkedProcessAliveAfter(t, "roll_process_tree", func(t *testing.T) {
-		s := startRoll(t, 1, "")
+	assertNoMarkedProcessAliveAfterMarker(t, "roll_process_tree", func(t *testing.T, marker string) {
+		s := startRollWithEnv(t, 1, "", []string{"TILLR_ROLL_TEST_MARKER=" + marker})
 		s.inFlight(t, 1)
-		workerPID := resolveWorkerPID(t, s.pids)
+		workerPID := resolveWorkerPID(t, s.cmd.Process.Pid, s.pids)
 		stopAtGapPID := procParentPID(t, workerPID)
 		runFacePID := procParentPID(t, stopAtGapPID)
 		if cmd := procCmdline(stopAtGapPID); !strings.Contains(cmd, "stop-at-gap") {
@@ -806,10 +836,10 @@ func TestRollTestsEndEveryProcessTheyStartBeforeReturning(t *testing.T) {
 		}
 	}
 
-	assertNoMarkedProcessAliveAfter(t, "roll_adapter_stop_at_gap", func(t *testing.T) {
-		s := startRoll(t, 1, run.PauseWhereItStands)
+	assertNoMarkedProcessAliveAfterMarker(t, "roll_adapter_stop_at_gap", func(t *testing.T, marker string) {
+		s := startRollWithEnv(t, 1, run.PauseWhereItStands, []string{"TILLR_ROLL_TEST_MARKER=" + marker})
 		s.inFlight(t, 1)
-		workerPID := resolveWorkerPID(t, s.pids)
+		workerPID := resolveWorkerPID(t, s.cmd.Process.Pid, s.pids)
 		stopAtGapPID := procParentPID(t, workerPID)
 		if cmd := procCmdline(stopAtGapPID); !strings.Contains(cmd, "pi-stop-at-gap") {
 			t.Fatalf("worker parent %d cmdline = %q, want pi-stop-at-gap", stopAtGapPID, cmd)
@@ -823,23 +853,86 @@ func TestRollTestsEndEveryProcessTheyStartBeforeReturning(t *testing.T) {
 		}
 	})
 
-	assertNoMarkedProcessAliveAfter(t, "restart_in_place", TestRestartReplacesTheLoopInPlaceWithoutSignalingARun)
-	assertNoMarkedProcessAliveAfter(t, "no_request", TestNoRequestMeansTheRunningBinaryNeverRestarts)
-	assertNoMarkedProcessAliveAfter(t, "launcher_restart", TestARestartThroughALauncherReachesTheLaunchersBuild)
+	assertNoMarkedProcessAliveAfterMarker(t, "restart_in_place", func(t *testing.T, marker string) {
+		restartReplacesTheLoopInPlaceWithoutSignalingARun(t, "TILLR_ROLL_TEST_MARKER="+marker)
+	})
+	assertNoMarkedProcessAliveAfterMarker(t, "no_request", func(t *testing.T, marker string) {
+		noRequestMeansTheRunningBinaryNeverRestarts(t, "TILLR_ROLL_TEST_MARKER="+marker)
+	})
+	assertNoMarkedProcessAliveAfterMarker(t, "launcher_restart", func(t *testing.T, marker string) {
+		restartThroughALauncherReachesTheLaunchersBuild(t, "TILLR_ROLL_TEST_MARKER="+marker)
+	})
 }
 
-// resolveWorkerPID reads the first worker pid the stub wrote to pidsFile and resolves it through
-// proctest: the stub writes its own pid from inside the run's PID namespace, so the raw number
-// is not a pid here. It fails the test when no live process the test owns has that number.
-func resolveWorkerPID(t *testing.T, pidsFile string) int {
+// resolveWorkerPID reads the first worker pid the stub wrote to pidsFile and resolves it
+// among descendants of rootPID: the stub writes its own pid from inside the run's PID
+// namespace, so the raw number is not unique across parallel runs. It fails the test when no
+// live owned descendant has that number.
+func resolveWorkerPID(t *testing.T, rootPID int, pidsFile string) int {
 	t.Helper()
 	reported, err := strconv.Atoi(strings.Fields(lines(t, pidsFile)[0])[0])
 	if err != nil {
 		t.Fatalf("parsing worker pid: %v", err)
+	}
+	want := strconv.Itoa(reported)
+	entries, err := os.ReadDir("/proc")
+	if err == nil {
+		for _, e := range entries {
+			pid, err := strconv.Atoi(e.Name())
+			if err != nil || pid <= 1 || pid == os.Getpid() {
+				continue
+			}
+			status, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
+			if err != nil || nsLastField(string(status)) != want {
+				continue
+			}
+			if ok, _ := proctest.Owned(pid); ok && hasAncestor(pid, rootPID) {
+				return pid
+			}
+		}
 	}
 	pid := proctest.Resolve(reported)
 	if pid == 0 {
 		t.Fatalf("worker pid %d is not a live process this test owns", reported)
 	}
 	return pid
+}
+
+func nsLastField(status string) string {
+	for line := range strings.SplitSeq(status, "\n") {
+		if after, ok := strings.CutPrefix(line, "NSpid:"); ok {
+			fields := strings.Fields(after)
+			if len(fields) > 0 {
+				return fields[len(fields)-1]
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
+func hasAncestor(pid, rootPID int) bool {
+	for cur := pid; cur > 1; {
+		if cur == rootPID {
+			return true
+		}
+		raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", cur))
+		if err != nil {
+			return false
+		}
+		end := bytes.LastIndexByte(raw, ')')
+		if end < 0 {
+			return false
+		}
+		fields := strings.Fields(string(raw[end+1:]))
+		if len(fields) < 2 {
+			return false
+		}
+		ppid, err := strconv.Atoi(fields[1])
+		if err != nil || ppid <= 1 || ppid == cur {
+			return false
+		}
+		cur = ppid
+	}
+	return false
 }

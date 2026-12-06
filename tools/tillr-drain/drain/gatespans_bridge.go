@@ -255,7 +255,7 @@ func legacyWatchFiles(root string, files []string, watch legacyWatch) ([]string,
 func (s *ProcessSteps) replayConfig(c Candidate) gatespans.ReplayConfig {
 	return gatespans.ReplayConfig{
 		Root: s.Root, LaneRoot: s.LaneRoot, SelfExe: s.selfExe, Priority: s.priority,
-		CheckProcessEnv: s.checkProcessEnv, RunID: c.RunID, ItemID: c.ItemID,
+		CheckProcessEnv: s.replayCheckProcessEnv, RunID: c.RunID, ItemID: c.ItemID,
 		BaseSHA: c.BaseSHA, HeadSHA: c.HeadSHA,
 		CandidateChangedPaths: c.CandidateChangedPaths, ReplayCheckLogs: c.ReplayCheckLogs,
 	}
