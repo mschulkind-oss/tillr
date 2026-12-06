@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/candland"
 	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -135,16 +136,29 @@ func (l *Loop) settleGraphExit(ctx context.Context, d Decision, c Candidate) err
 
 // completeItem settles a passed, landed candidate through the configured verdict program.
 func (l *Loop) completeItem(ctx context.Context, c Candidate) error {
-	if c.LandingKind == "early" {
-		if c.BlockConflict != nil && (c.BlockConflict.QuestionRef != "" || c.BlockConflict.Status != "answered") {
-			return l.answerBlock(ctx, c)
-		}
-		return nil
-	}
+	var questionRef, conflictStatus string
 	if c.BlockConflict != nil {
+		questionRef = c.BlockConflict.QuestionRef
+		conflictStatus = c.BlockConflict.Status
+	}
+	res, err := candland.Step(ctx, candland.StateCandidateGated, candland.EventCompleteLandedCandidate, candland.CompleteLandedCandidateInput{
+		LandingKind:      c.LandingKind,
+		HasBlockConflict: c.BlockConflict != nil,
+		QuestionRef:      questionRef,
+		ConflictStatus:   conflictStatus,
+		HasJudge:         c.Judge != nil,
+	}, candland.DefaultHandlers{})
+	if err != nil {
+		return err
+	}
+	out, _ := res.Output.(candland.CompleteLandedCandidateOutput)
+	if out.AnswerBlock {
 		return l.answerBlock(ctx, c)
 	}
-	if c.Judge != nil {
+	if out.EarlyCut {
+		return nil
+	}
+	if out.RecordJudge {
 		return l.recordLandedJudge(ctx, c)
 	}
 	if err := l.cfg.Steps.Verdict(ctx, c, VerdictPassed); err != nil {

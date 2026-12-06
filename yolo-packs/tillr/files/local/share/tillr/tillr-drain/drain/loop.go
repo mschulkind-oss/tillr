@@ -5289,7 +5289,13 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 		if err := l.refuse(ctx, candidate, result, RefusalGate); err != nil {
 			return "", false, err
 		}
-		if candidate.LandingKind == "early" {
+		refuseStep, stepErr := candland.Step(ctx, candland.StateCandidateReady, candland.EventGateRefused, candland.GateRefusedInput{
+			LandingKind: candidate.LandingKind,
+		}, candland.DefaultHandlers{})
+		if stepErr != nil {
+			return "", false, stepErr
+		}
+		if out, ok := refuseStep.Output.(candland.GateRefusedOutput); ok && out.HandleEarlyCutGateRefusal {
 			if err := l.handleEarlyCutGateRefusal(ctx, candidate, candidate.RefusalDetail); err != nil {
 				return "", false, err
 			}
@@ -5614,7 +5620,16 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 			finishPreLand()
 			endConflict := timeHandoffPhase(ctx, "conflict_fix")
 			defer endConflict()
-			if candidate.LandingKind == "early" && candidate.BlockConflict != nil && candidate.Request != nil {
+			priorStep, stepErr := candland.Step(ctx, candland.StateCandidateGated, candland.EventResolveLandOutcome, candland.ResolveLandOutcomeInput{
+				LandingKind:      candidate.LandingKind,
+				HasBlockConflict: candidate.BlockConflict != nil,
+				HasRequest:       candidate.Request != nil,
+				LandResult:       LandSquashConflict,
+			}, candland.DefaultHandlers{})
+			if stepErr != nil {
+				return "", false, stepErr
+			}
+			if priorStep.To == candland.StateCandidateEarlyConflictPending {
 				l.cleanupCutWorktree(ctx, candidate.LaneID)
 				branchHead := candidate.BlockConflict.DesignBranchHeadSHA
 				if branchHead == "" {
@@ -5690,41 +5705,61 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 	if landed.Result == LandRefused && landed.Reason == ReasonRedCap {
 		return "", false, l.holdRedCap(ctx, candidate, landed.RedCap)
 	}
-	if landed.Result == LandRefused && landed.Reason == ReasonTrunkRewritten {
-		h, err := l.observeTrunk(ctx, candidate.ObservedTrunk)
-		if err != nil {
-			return "", false, err
-		}
-		if h.Lost == "" {
-			// History was restored after the lock-time refusal. Retain the gated
-			// candidate for the next pass, not a refusal or a second gate.
-			return "", false, errTrunkRewritten
-		}
-		return "", false, l.holdRewrite(ctx, candidate, h)
+	var questionRef, conflictStatus string
+	if candidate.BlockConflict != nil {
+		questionRef = candidate.BlockConflict.QuestionRef
+		conflictStatus = candidate.BlockConflict.Status
 	}
-	if landed.Result == LandRefused && landed.Reason == "trunk-worktree-uncommitted" {
-		return "", false, l.holdDirty(ctx, candidate, landed.ConflictPaths)
+	landStep, stepErr := candland.Step(ctx, candland.StateCandidateGated, candland.EventResolveLandOutcome, candland.ResolveLandOutcomeInput{
+		LandingKind:      candidate.LandingKind,
+		HasBlockConflict: candidate.BlockConflict != nil,
+		HasRequest:       candidate.Request != nil,
+		LandResult:       landed.Result,
+		LandReason:       landed.Reason,
+		QuestionRef:      questionRef,
+		ConflictStatus:   conflictStatus,
+		HasJudge:         candidate.Judge != nil,
+	}, candland.DefaultHandlers{})
+	if stepErr != nil {
+		return "", false, stepErr
 	}
-	if landed.Result == LandRefused && landed.Reason == LandAlreadyOnTrunk {
-		return "", false, l.settleAlreadyOnTrunk(ctx, candidate)
-	}
-	if landed.Result == LandSquashConflict {
-		if candidate.LandingKind == "early" && candidate.BlockConflict != nil && candidate.Request != nil {
-			l.cleanupCutWorktree(ctx, candidate.LaneID)
-			branchHead := candidate.BlockConflict.DesignBranchHeadSHA
-			if branchHead == "" {
-				branchHead = l.headOf(ctx, candidate.LaneID)
+	switch landStep.To {
+	case candland.StateCandidateHeld:
+		switch landed.Reason {
+		case ReasonTrunkRewritten:
+			h, err := l.observeTrunk(ctx, candidate.ObservedTrunk)
+			if err != nil {
+				return "", false, err
 			}
-			var tip string
-			if l.cfg.Root != "" {
-				tip, _ = l.revParse(ctx, l.cfg.Root, l.trunkRef())
+			if h.Lost == "" {
+				// History was restored after the lock-time refusal. Retain the gated
+				// candidate for the next pass, not a refusal or a second gate.
+				return "", false, errTrunkRewritten
 			}
-			if tip == "" {
-				tip = candidate.ObservedTrunk
-			}
-			outcome := l.handleEarlyCutConflict(ctx, Decision{ItemID: candidate.ItemID, LaneID: candidate.LaneID, ConflictID: candidate.BlockConflict.ConflictID, BlockConflict: candidate.BlockConflict}, *candidate.Request, candidate.LaneID, l.laneTarget(candidate.LaneID), branchHead, tip, landed.ConflictPaths)
-			return outcome.stop, false, outcome.err
+			return "", false, l.holdRewrite(ctx, candidate, h)
+		case "trunk-worktree-uncommitted":
+			return "", false, l.holdDirty(ctx, candidate, landed.ConflictPaths)
 		}
+	case candland.StateCandidateFinalLanded:
+		if landed.Result == LandRefused && landed.Reason == LandAlreadyOnTrunk {
+			return "", false, l.settleAlreadyOnTrunk(ctx, candidate)
+		}
+	case candland.StateCandidateEarlyConflictPending:
+		l.cleanupCutWorktree(ctx, candidate.LaneID)
+		branchHead := candidate.BlockConflict.DesignBranchHeadSHA
+		if branchHead == "" {
+			branchHead = l.headOf(ctx, candidate.LaneID)
+		}
+		var tip string
+		if l.cfg.Root != "" {
+			tip, _ = l.revParse(ctx, l.cfg.Root, l.trunkRef())
+		}
+		if tip == "" {
+			tip = candidate.ObservedTrunk
+		}
+		outcome := l.handleEarlyCutConflict(ctx, Decision{ItemID: candidate.ItemID, LaneID: candidate.LaneID, ConflictID: candidate.BlockConflict.ConflictID, BlockConflict: candidate.BlockConflict}, *candidate.Request, candidate.LaneID, l.laneTarget(candidate.LaneID), branchHead, tip, landed.ConflictPaths)
+		return outcome.stop, false, outcome.err
+	case candland.StateCandidateFinalConflictPending:
 		// A conflict is not a refusal: the trunk moved and the candidate no longer squashes
 		// onto it. It is the one negative outcome the next run can resolve, so it becomes
 		// one bounded fix request instead of a failing verdict.
@@ -5732,8 +5767,7 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 		endConflict := timeHandoffPhase(ctx, "conflict_fix")
 		defer endConflict()
 		return l.conflictFix(ctx, candidate, landed, result, timing)
-	}
-	if landed.Result != LandLanded {
+	case candland.StateCandidateRefused:
 		l.reportf("loop: land did not take %s (%s): recording a refusal\n", candidate.ItemID, landed.Result)
 		if candidate.RefusalDetail == "" {
 			candidate.RefusalDetail = strings.TrimSpace("the lander answered " + landed.Result + " " + landed.Reason)
@@ -5845,7 +5879,7 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 			l.reportf("loop: consume needs_help for %s: %v\n", candidate.ItemID, err)
 		}
 	}
-	if candidate.LandingKind == "early" {
+	if landStep.To == candland.StateCandidateEarlyLanded {
 		l.cleanupCutWorktree(ctx, candidate.LaneID)
 		l.recordEarlyCutGraph(ctx, candidate.ItemID, candidate.RunID, "landed", "")
 	}

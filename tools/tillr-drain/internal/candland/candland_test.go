@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -70,4 +71,281 @@ func TestEvaluateCandidateMissingVerifyKeepsLaneRetainingCandidate(t *testing.T)
 	}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestCandidateLandingEarlyVsFinalTransitions(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	h := DefaultHandlers{}
+
+	t.Run("post-gate stage routing", func(t *testing.T) {
+		res, err := Step(ctx, StateCandidateReady, EventRoutePostGate, RoutePostGateInput{LandingKind: "early"}, h)
+		if err != nil {
+			t.Fatalf("early post-gate step failed: %v", err)
+		}
+		if res.To != StateCandidateGated || res.Output.(RoutePostGateOutput).Stage != "early_cut" {
+			t.Fatalf("got %+v, want candidate_gated / early_cut", res)
+		}
+
+		res, err = Step(ctx, StateCandidateReady, EventRoutePostGate, RoutePostGateInput{LandingKind: "final", IsDesignItem: false}, h)
+		if err != nil {
+			t.Fatalf("final post-gate step failed: %v", err)
+		}
+		if res.To != StateCandidateGated || res.Output.(RoutePostGateOutput).Stage != "final_merge" {
+			t.Fatalf("got %+v, want candidate_gated / final_merge", res)
+		}
+	})
+
+	t.Run("gate refusal routing", func(t *testing.T) {
+		res, err := Step(ctx, StateCandidateReady, EventGateRefused, GateRefusedInput{LandingKind: "early"}, h)
+		if err != nil {
+			t.Fatalf("early gate refusal failed: %v", err)
+		}
+		if res.To != StateCandidateRefused || !res.Output.(GateRefusedOutput).HandleEarlyCutGateRefusal {
+			t.Fatalf("got %+v, want candidate_refused with HandleEarlyCutGateRefusal=true", res)
+		}
+
+		res, err = Step(ctx, StateCandidateReady, EventGateRefused, GateRefusedInput{LandingKind: "final"}, h)
+		if err != nil {
+			t.Fatalf("final gate refusal failed: %v", err)
+		}
+		if res.To != StateCandidateRefused || res.Output.(GateRefusedOutput).HandleEarlyCutGateRefusal {
+			t.Fatalf("got %+v, want candidate_refused with HandleEarlyCutGateRefusal=false", res)
+		}
+	})
+
+	t.Run("resolve land outcome early vs final", func(t *testing.T) {
+		cases := []struct {
+			name string
+			in   ResolveLandOutcomeInput
+			want State
+			act  string
+		}{
+			{
+				name: "early cut conflict",
+				in:   ResolveLandOutcomeInput{LandingKind: "early", HasBlockConflict: true, HasRequest: true, LandResult: "squash-conflict"},
+				want: StateCandidateEarlyConflictPending,
+				act:  "early_cut_conflict",
+			},
+			{
+				name: "final squash conflict",
+				in:   ResolveLandOutcomeInput{LandingKind: "final", LandResult: "squash-conflict"},
+				want: StateCandidateFinalConflictPending,
+				act:  "conflict_fix",
+			},
+			{
+				name: "trunk rewritten held",
+				in:   ResolveLandOutcomeInput{LandingKind: "final", LandResult: "refused", LandReason: "trunk-rewritten"},
+				want: StateCandidateHeld,
+				act:  "hold",
+			},
+			{
+				name: "already on trunk",
+				in:   ResolveLandOutcomeInput{LandingKind: "final", LandResult: "refused", LandReason: "already-on-trunk"},
+				want: StateCandidateFinalLanded,
+				act:  "already_on_trunk",
+			},
+			{
+				name: "early cut landed",
+				in:   ResolveLandOutcomeInput{LandingKind: "early", LandResult: "landed", HasBlockConflict: true, QuestionRef: "q-1"},
+				want: StateCandidateEarlyLanded,
+				act:  "complete_early",
+			},
+			{
+				name: "final landed",
+				in:   ResolveLandOutcomeInput{LandingKind: "final", LandResult: "landed"},
+				want: StateCandidateFinalLanded,
+				act:  "complete_final",
+			},
+			{
+				name: "other refusal",
+				in:   ResolveLandOutcomeInput{LandingKind: "final", LandResult: "refused", LandReason: "gate-missing"},
+				want: StateCandidateRefused,
+				act:  "refuse",
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				res, err := Step(ctx, StateCandidateGated, EventResolveLandOutcome, tc.in, h)
+				if err != nil {
+					t.Fatalf("Step failed: %v", err)
+				}
+				if res.To != tc.want {
+					t.Fatalf("To = %q, want %q", res.To, tc.want)
+				}
+				out := res.Output.(ResolveLandOutcomeOutput)
+				if out.Action != tc.act {
+					t.Fatalf("Action = %q, want %q", out.Action, tc.act)
+				}
+			})
+		}
+	})
+
+	t.Run("complete landed candidate", func(t *testing.T) {
+		res, err := Step(ctx, StateCandidateGated, EventCompleteLandedCandidate, CompleteLandedCandidateInput{
+			LandingKind:      "early",
+			HasBlockConflict: true,
+			QuestionRef:      "q-1",
+		}, h)
+		if err != nil {
+			t.Fatalf("early complete failed: %v", err)
+		}
+		out := res.Output.(CompleteLandedCandidateOutput)
+		if res.To != StateCandidateEarlyLanded || !out.EarlyCut || !out.AnswerBlock || out.MarkItemLanded {
+			t.Fatalf("unexpected early complete: res=%+v out=%+v", res, out)
+		}
+
+		res, err = Step(ctx, StateCandidateGated, EventCompleteLandedCandidate, CompleteLandedCandidateInput{
+			LandingKind: "final",
+		}, h)
+		if err != nil {
+			t.Fatalf("final complete failed: %v", err)
+		}
+		out = res.Output.(CompleteLandedCandidateOutput)
+		if res.To != StateCandidateFinalLanded || out.EarlyCut || !out.MarkItemLanded {
+			t.Fatalf("unexpected final complete: res=%+v out=%+v", res, out)
+		}
+	})
+
+	t.Run("conflict pending requeue or escalate", func(t *testing.T) {
+		res, err := Step(ctx, StateCandidateEarlyConflictPending, EventSettleConflictPending, SettleConflictPendingInput{Requeued: true}, h)
+		if err != nil || res.To != StateCandidateReady {
+			t.Fatalf("early requeue = (%+v, %v), want candidate_ready", res, err)
+		}
+		res, err = Step(ctx, StateCandidateFinalConflictPending, EventSettleConflictPending, SettleConflictPendingInput{Requeued: false}, h)
+		if err != nil || res.To != StateCandidateHeld {
+			t.Fatalf("final escalate = (%+v, %v), want candidate_held", res, err)
+		}
+	})
+}
+
+func TestSplitParentCompletionTransitions(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	h := DefaultHandlers{}
+
+	t.Run("advance split parent", func(t *testing.T) {
+		res, err := Step(ctx, StateSplitWaitingParts, EventAdvanceSplitParent, AdvanceSplitParentInput{
+			AllPartsLanded: true, CanStart: true, HasReviewSeat: true,
+		}, h)
+		if err != nil || res.To != StateSplitChecking {
+			t.Fatalf("advance to check = (%+v, %v), want split_checking", res, err)
+		}
+
+		res, err = Step(ctx, StateSplitWaitingParts, EventAdvanceSplitParent, AdvanceSplitParentInput{
+			HasDefectiveParts: true, CanStart: true, HasDesignSeat: true,
+		}, h)
+		if err != nil || res.To != StateSplitDefectiveExtending {
+			t.Fatalf("advance to defective = (%+v, %v), want split_defective_extending", res, err)
+		}
+
+		res, err = Step(ctx, StateSplitFindingRecorded, EventAdvanceSplitParent, AdvanceSplitParentInput{
+			HasFinding: true, CanStart: true, HasDesignSeat: true,
+		}, h)
+		if err != nil || res.To != StateSplitExtending {
+			t.Fatalf("advance from finding to extend = (%+v, %v), want split_extending", res, err)
+		}
+
+		res, err = Step(ctx, StateSplitExtendRefused, EventAdvanceSplitParent, AdvanceSplitParentInput{
+			CanStart: false, HasDesignSeat: true,
+		}, h)
+		if err != nil || res.To != StateSplitExtendRefused {
+			t.Fatalf("defer on capacity = (%+v, %v), want split_extend_refused", res, err)
+		}
+	})
+
+	t.Run("settle split check", func(t *testing.T) {
+		res, err := Step(ctx, StateSplitChecking, EventSettleSplitCheck, SettleSplitCheckInput{RunRunning: true}, h)
+		if err != nil || res.To != StateSplitChecking {
+			t.Fatalf("running check = (%+v, %v), want split_checking", res, err)
+		}
+		res, err = Step(ctx, StateSplitChecking, EventSettleSplitCheck, SettleSplitCheckInput{Outcome: "pass"}, h)
+		if err != nil || res.To != StateSplitLanded {
+			t.Fatalf("pass check = (%+v, %v), want split_landed", res, err)
+		}
+		res, err = Step(ctx, StateSplitChecking, EventSettleSplitCheck, SettleSplitCheckInput{Outcome: "not-done"}, h)
+		if err != nil || res.To != StateSplitFindingRecorded {
+			t.Fatalf("not-done check = (%+v, %v), want split_finding_recorded", res, err)
+		}
+		res, err = Step(ctx, StateSplitChecking, EventSettleSplitCheck, SettleSplitCheckInput{Outcome: "defective"}, h)
+		if err != nil || res.To != StateSplitHeld || res.Output.(SettleSplitCheckOutput).HeldMover != "owner" {
+			t.Fatalf("defective check = (%+v, %v), want split_held owner", res, err)
+		}
+	})
+
+	t.Run("settle split extend", func(t *testing.T) {
+		res, err := Step(ctx, StateSplitExtending, EventSettleSplitExtend, SettleSplitExtendInput{OwnerDecision: true}, h)
+		if err != nil || res.To != StateSplitExtendRefused {
+			t.Fatalf("owner_decision on non-defective extend = (%+v, %v), want split_extend_refused", res, err)
+		}
+		res, err = Step(ctx, StateSplitDefectiveExtending, EventSettleSplitExtend, SettleSplitExtendInput{OwnerDecision: true}, h)
+		if err != nil || res.To != StateSplitHeld || res.Output.(SettleSplitExtendOutput).HeldMover != "owner" {
+			t.Fatalf("owner_decision on defective extend = (%+v, %v), want split_held owner", res, err)
+		}
+		res, err = Step(ctx, StateSplitExtending, EventSettleSplitExtend, SettleSplitExtendInput{}, h)
+		if err != nil || res.To != StateSplitWaitingParts {
+			t.Fatalf("applied extend = (%+v, %v), want split_waiting_parts", res, err)
+		}
+	})
+}
+
+func TestCandidateLandingRefusesUndeclaredAndTerminalTransitions(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	h := DefaultHandlers{}
+
+	refused := []struct {
+		from  State
+		event Event
+		in    any
+	}{
+		{StateCandidateEarlyLanded, EventResolveLandOutcome, ResolveLandOutcomeInput{LandResult: "landed"}},
+		{StateCandidateFinalLanded, EventCompleteLandedCandidate, CompleteLandedCandidateInput{LandingKind: "final"}},
+		{StateCandidateRefused, EventRoutePostGate, RoutePostGateInput{}},
+		{StateCandidateHeld, EventSettleConflictPending, SettleConflictPendingInput{Requeued: true}},
+		{StateCandidateReady, EventResolveLandOutcome, ResolveLandOutcomeInput{LandResult: "landed"}},
+		{StateSplitHeld, EventAdvanceSplitParent, AdvanceSplitParentInput{AllPartsLanded: true, CanStart: true, HasReviewSeat: true}},
+		{StateSplitLanded, EventAdvanceSplitParent, AdvanceSplitParentInput{AllPartsLanded: true, CanStart: true, HasReviewSeat: true}},
+		{StateSplitWaitingParts, EventSettleSplitCheck, SettleSplitCheckInput{Outcome: "pass"}},
+		{StateSplitChecking, EventAdvanceSplitParent, AdvanceSplitParentInput{AllPartsLanded: true, CanStart: true, HasReviewSeat: true}},
+	}
+	for _, tc := range refused {
+		_, err := Step(ctx, tc.from, tc.event, tc.in, h)
+		if !errors.Is(err, ErrUndeclaredTransition) {
+			t.Fatalf("Step(%q, %q) err = %v, want ErrUndeclaredTransition", tc.from, tc.event, err)
+		}
+	}
+}
+
+func TestCandidateLandingRouterConcurrentRace(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	h := DefaultHandlers{}
+
+	var wg sync.WaitGroup
+	for g := range 16 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := range 25 {
+				kind := "final"
+				if (id+i)%2 == 0 {
+					kind = "early"
+				}
+				if _, err := Step(ctx, StateCandidateReady, EventRoutePostGate, RoutePostGateInput{LandingKind: kind}, h); err != nil {
+					t.Errorf("concurrent route_post_gate failed: %v", err)
+				}
+				if _, err := Step(ctx, StateCandidateGated, EventCompleteLandedCandidate, CompleteLandedCandidateInput{LandingKind: kind}, h); err != nil {
+					t.Errorf("concurrent complete_landed_candidate failed: %v", err)
+				}
+				if _, err := Step(ctx, StateSplitWaitingParts, EventAdvanceSplitParent, AdvanceSplitParentInput{AllPartsLanded: true, CanStart: true, HasReviewSeat: true}, h); err != nil {
+					t.Errorf("concurrent advance_split_parent failed: %v", err)
+				}
+				if _, err := Step(ctx, StateSplitChecking, EventSettleSplitCheck, SettleSplitCheckInput{Outcome: "pass"}, h); err != nil {
+					t.Errorf("concurrent settle_split_check failed: %v", err)
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
 }

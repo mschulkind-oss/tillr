@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/candland"
 	"github.com/mschulkind-oss/tillr-drain/internal/conflictcheck"
 	"github.com/mschulkind-oss/tillr-drain/internal/diffreview"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
@@ -674,8 +675,14 @@ type postGateRoute struct {
 // (docs/design/tillr-early-design-landing.md) has no cut node in the drain yet, so a design
 // item's own landing is the designer's cut; every other landing is an item's final merge.
 func postGateStage(c Candidate) string {
-	if c.LandingKind == "early" || isDesignItemWithSource(c.Kind, c.IntakeSource, c.ItemID) {
-		return reviewrules.StageEarlyCut
+	res, err := candland.Step(context.Background(), candland.StateCandidateReady, candland.EventRoutePostGate, candland.RoutePostGateInput{
+		LandingKind:  c.LandingKind,
+		IsDesignItem: isDesignItemWithSource(c.Kind, c.IntakeSource, c.ItemID),
+	}, candland.DefaultHandlers{})
+	if err == nil {
+		if out, ok := res.Output.(candland.RoutePostGateOutput); ok && out.Stage == "early_cut" {
+			return reviewrules.StageEarlyCut
+		}
 	}
 	return reviewrules.StageFinalMerge
 }

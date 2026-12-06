@@ -1,0 +1,392 @@
+machine candidate_landing
+  package candland
+  rationale:
+    Candidate landing (early cut vs final deliverable) and split-parent
+    completion routing in tillr-drain.
+    Governs post-gate review stage selection, gate refusal routing, trunk
+    landing outcome resolution, early vs final item completion, and split-parent
+    closing check and extension transitions.
+
+state candidate_ready initial
+  rationale: Candidate is staged and ready for gate refusal routing or post-gate review stage selection.
+
+state candidate_gated
+  rationale: Candidate passed gate and post-gate review and is ready for trunk landing or completion.
+
+state candidate_early_conflict_pending wait owner=drain timeout=5m escalate=candidate_held
+  rationale: Early cut hit a squash conflict and is routed to handleEarlyCutConflict for re-cut or conflict escalation.
+
+state candidate_final_conflict_pending wait owner=seat:build timeout=30m escalate=candidate_held
+  rationale: Final candidate hit a squash conflict and is routed to conflictFix for a bounded build conflict repair.
+
+state candidate_early_landed terminal
+  rationale: Early cut landed on trunk; cut worktree is cleaned up and graph state recorded without marking the item landed.
+
+state candidate_final_landed terminal
+  rationale: Final candidate landed on trunk and completed through answerBlock, recordLandedJudge, or VerdictPassed and StateLanded.
+
+state candidate_refused terminal
+  rationale: Candidate was refused by gate or lander; early cuts also run handleEarlyCutGateRefusal on gate refusal.
+
+state candidate_held terminal
+  rationale: Candidate landing is held for operator or owner intervention (trunk rewrite, dirty trunk, or escalated conflict).
+
+state split_waiting_parts initial
+  rationale: Split parent is blocked waiting on required child parts; once all required parts land or one closes defective, it advances to closing check or defective repair.
+
+state split_checking wait owner=seat:review timeout=30m escalate=split_held
+  rationale: Closing check run (RunKindCheck) is verifying the split parent criteria against trunk.
+
+state split_finding_recorded
+  rationale: Closing check returned not-done and recorded drain.split-closing-finding; ready to dispatch a design extension run.
+
+state split_extending wait owner=seat:design timeout=30m escalate=split_held
+  rationale: Design extension run (RunKindExtend) is extending the split statement for missing work.
+
+state split_defective_extending wait owner=seat:design timeout=30m escalate=split_held
+  rationale: Design defective-part repair run (RunKindDefectiveExtend) is replacing defective required parts.
+
+state split_extend_refused
+  rationale: First invalid extension output recorded drain.split-closing-refused; next pass retries extension before holding on repeat.
+
+state split_held terminal
+  rationale: Split parent closing is held (drain.split-closing-held recorded for loop, operator, owner, or blocking item).
+
+state split_landed terminal
+  rationale: Split parent closing check passed, closing-check.json and drain.graph-completed recorded, and item state set to landed.
+
+event route_post_gate
+  input  { LandingKind string, IsDesignItem bool }
+  output { Stage string }
+
+event gate_refused
+  input  { LandingKind string }
+  output { HandleEarlyCutGateRefusal bool }
+
+event resolve_land_outcome
+  input  { LandingKind string, HasBlockConflict bool, HasRequest bool, LandResult string, LandReason string, QuestionRef string, ConflictStatus string, HasJudge bool }
+  output { Action string, AnswerBlock bool, RecordJudge bool, MarkItemLanded bool, CleanupEarlyCut bool }
+
+event complete_landed_candidate
+  input  { LandingKind string, HasBlockConflict bool, QuestionRef string, ConflictStatus string, HasJudge bool }
+  output { EarlyCut bool, AnswerBlock bool, RecordJudge bool, MarkItemLanded bool }
+
+event settle_conflict_pending
+  input  { Requeued bool }
+  output { Escalated bool }
+
+event advance_split_parent
+  input  { HasDefectiveParts bool, AllPartsLanded bool, HasFinding bool, CanStart bool, HasDesignSeat bool, HasReviewSeat bool }
+  output { Action string }
+
+event settle_split_check
+  input  { RunRunning bool, NoTerminalRecord bool, RunFailed bool, MissingOutput bool, InvalidVerdict bool, Outcome string }
+  output { Action string, HeldMover string }
+
+event settle_split_extend
+  input  { RunRunning bool, NoTerminalRecord bool, RunFailed bool, MissingOutput bool, InvalidExtension bool, OwnerDecision bool, MissingReplaces bool, RepeatSameRefusal bool }
+  output { Action string, HeldMover string }
+
+subsystem candidate_landing_routing
+  rationale:
+    Routes early cut vs final deliverable candidates through post-gate stage
+    selection, gate refusal handling, trunk landing outcome resolution, and
+    final item completion.
+
+  from candidate_ready on route_post_gate -> candidate_gated
+    guard  IsEarlyCutOrDesignStage
+    effect SelectEarlyCutStage
+    actor  drain
+    code   "postGateStage in tools/tillr-drain/drain/judge_landing.go"
+
+  from candidate_ready on route_post_gate -> candidate_gated
+    guard  IsFinalMergeStage
+    effect SelectFinalMergeStage
+    actor  drain
+    code   "postGateStage in tools/tillr-drain/drain/judge_landing.go"
+
+  from candidate_ready on gate_refused -> candidate_refused
+    guard  IsEarlyCandidate
+    effect RouteEarlyGateRefusal
+    actor  drain
+    code   "(*Loop).verifyStepOnce in tools/tillr-drain/drain/loop.go"
+
+  from candidate_ready on gate_refused -> candidate_refused
+    guard  IsFinalCandidate
+    effect RouteFinalGateRefusal
+    actor  drain
+    code   "(*Loop).verifyStepOnce in tools/tillr-drain/drain/loop.go"
+
+  from candidate_gated on resolve_land_outcome -> candidate_early_conflict_pending
+    guard  IsEarlyCutConflict
+    effect RouteEarlyCutConflict
+    actor  drain
+    code   "(*Loop).landCandidate in tools/tillr-drain/drain/loop.go"
+
+  from candidate_gated on resolve_land_outcome -> candidate_final_conflict_pending
+    guard  IsFinalSquashConflict
+    effect RouteFinalConflictFix
+    actor  seat:build
+    code   "(*Loop).landCandidate in tools/tillr-drain/drain/loop.go"
+
+  from candidate_gated on resolve_land_outcome -> candidate_held
+    guard  IsLandHeld
+    effect HoldLandingRefusal
+    actor  operator
+    code   "(*Loop).landCandidate in tools/tillr-drain/drain/loop.go"
+
+  from candidate_gated on resolve_land_outcome -> candidate_final_landed
+    guard  IsLandAlreadyOnTrunk
+    effect SettleAlreadyOnTrunk
+    actor  drain
+    code   "(*Loop).landCandidate in tools/tillr-drain/drain/loop.go"
+
+  from candidate_gated on resolve_land_outcome -> candidate_early_landed
+    guard  IsEarlyCutLanded
+    effect CompleteEarlyCutOutcome
+    actor  drain
+    code   "(*Loop).landCandidate in tools/tillr-drain/drain/loop.go"
+
+  from candidate_gated on resolve_land_outcome -> candidate_final_landed
+    guard  IsFinalCandidateLanded
+    effect CompleteFinalOutcome
+    actor  drain
+    code   "(*Loop).landCandidate in tools/tillr-drain/drain/loop.go"
+
+  from candidate_gated on resolve_land_outcome -> candidate_refused
+    guard  IsLandRefused
+    effect RefuseLanding
+    actor  drain
+    code   "(*Loop).landCandidate in tools/tillr-drain/drain/loop.go"
+
+  from candidate_gated on complete_landed_candidate -> candidate_early_landed
+    guard  IsEarlyLandedCompletion
+    effect CompleteEarlyCutLanding
+    actor  drain
+    code   "(*Loop).completeItem in tools/tillr-drain/drain/workflow_exit.go"
+
+  from candidate_gated on complete_landed_candidate -> candidate_final_landed
+    guard  IsFinalLandedCompletion
+    effect CompleteFinalLanding
+    actor  drain
+    code   "(*Loop).completeItem in tools/tillr-drain/drain/workflow_exit.go"
+
+  from candidate_early_conflict_pending on settle_conflict_pending -> candidate_ready
+    guard   ConflictRequeued
+    actor   drain
+    witness "conflict_recut_dispatched"
+    code    "(*Loop).handleEarlyCutConflict in tools/tillr-drain/drain/owner_question.go"
+
+  from candidate_early_conflict_pending on settle_conflict_pending -> candidate_held
+    guard  ConflictEscalatedToHold
+    effect EscalateConflictHold
+    actor  operator
+    code   "(*Loop).handleEarlyCutConflict in tools/tillr-drain/drain/owner_question.go"
+
+  from candidate_final_conflict_pending on settle_conflict_pending -> candidate_ready
+    guard   ConflictRequeued
+    actor   seat:build
+    witness "conflict_fix_dispatched"
+    code    "(*Loop).conflictFix in tools/tillr-drain/drain/conflict.go"
+
+  from candidate_final_conflict_pending on settle_conflict_pending -> candidate_held
+    guard  ConflictEscalatedToHold
+    effect EscalateConflictHold
+    actor  operator
+    code   "(*Loop).conflictFix in tools/tillr-drain/drain/conflict.go"
+
+subsystem split_parent_completion
+  rationale:
+    Governs split-parent closing verification, not-done finding extension,
+    defective-part replacement, and terminal hold or landed completion in
+    splitclosing.
+
+  from split_waiting_parts on advance_split_parent -> split_defective_extending
+    guard  SplitHasDefectivePartsAndCanStart
+    effect StartSplitDefectiveExtend
+    actor  seat:design
+    code   "Advance in tools/tillr-drain/internal/splitclosing/split_closing.go"
+
+  from split_waiting_parts on advance_split_parent -> split_checking
+    guard  SplitReadyForClosingCheck
+    effect StartSplitClosingCheck
+    actor  seat:review
+    code   "Advance in tools/tillr-drain/internal/splitclosing/split_closing.go"
+
+  from split_waiting_parts on advance_split_parent -> split_waiting_parts
+    guard   SplitWaitingOnPartsOrCapacity
+    effect  DeferSplitAdvance
+    actor   drain
+    witness "parts_or_capacity_pending"
+    code    "Advance in tools/tillr-drain/internal/splitclosing/split_closing.go"
+
+  from split_finding_recorded on advance_split_parent -> split_defective_extending
+    guard  SplitHasDefectivePartsAndCanStart
+    effect StartSplitDefectiveExtend
+    actor  seat:design
+    code   "Advance in tools/tillr-drain/internal/splitclosing/split_closing.go"
+
+  from split_finding_recorded on advance_split_parent -> split_extending
+    guard  SplitReadyForClosingExtend
+    effect StartSplitClosingExtend
+    actor  seat:design
+    code   "Advance in tools/tillr-drain/internal/splitclosing/split_closing.go"
+
+  from split_finding_recorded on advance_split_parent -> split_finding_recorded
+    guard   SplitExtendWaitingCapacity
+    effect  DeferSplitAdvance
+    actor   drain
+    witness "extend_capacity_pending"
+    code    "Advance in tools/tillr-drain/internal/splitclosing/split_closing.go"
+
+  from split_extend_refused on advance_split_parent -> split_defective_extending
+    guard  SplitHasDefectivePartsAndCanStart
+    effect StartSplitDefectiveExtend
+    actor  seat:design
+    code   "Advance in tools/tillr-drain/internal/splitclosing/split_closing.go"
+
+  from split_extend_refused on advance_split_parent -> split_extending
+    guard  SplitReadyForClosingExtend
+    effect StartSplitClosingExtend
+    actor  seat:design
+    code   "Advance in tools/tillr-drain/internal/splitclosing/split_closing.go"
+
+  from split_extend_refused on advance_split_parent -> split_extend_refused
+    guard   SplitExtendWaitingCapacity
+    effect  DeferSplitAdvance
+    actor   drain
+    witness "extend_retry_capacity_pending"
+    code    "Advance in tools/tillr-drain/internal/splitclosing/split_closing.go"
+
+  from split_checking on settle_split_check -> split_checking
+    guard   SplitCheckStillRunning
+    effect  KeepSplitCheckRunning
+    actor   seat:review
+    witness "closing_check_running"
+    code    "settleCheck in tools/tillr-drain/internal/splitclosing/split_closing.go"
+
+  from split_checking on settle_split_check -> split_held
+    guard  SplitCheckNoTerminalRecord
+    effect HoldSplitCheckLoopRetry
+    actor  drain
+    code   "settleCheck in tools/tillr-drain/internal/splitclosing/split_closing.go"
+
+  from split_checking on settle_split_check -> split_held
+    guard  SplitCheckRunOrVerdictFailed
+    effect HoldSplitCheckOperator
+    actor  operator
+    code   "settleCheck in tools/tillr-drain/internal/splitclosing/split_closing.go"
+
+  from split_checking on settle_split_check -> split_landed
+    guard  SplitCheckPassed
+    effect CompleteSplitParentLanded
+    actor  drain
+    code   "settleCheck in tools/tillr-drain/internal/splitclosing/split_closing.go"
+
+  from split_checking on settle_split_check -> split_finding_recorded
+    guard  SplitCheckNotDone
+    effect RecordSplitClosingFinding
+    actor  seat:design
+    code   "settleCheck in tools/tillr-drain/internal/splitclosing/split_closing.go"
+
+  from split_checking on settle_split_check -> split_held
+    guard  SplitCheckDefective
+    effect HoldSplitCheckOwner
+    actor  owner
+    code   "settleCheck in tools/tillr-drain/internal/splitclosing/split_closing.go"
+
+  from split_checking on settle_split_check -> split_held
+    guard  SplitCheckBlocked
+    effect HoldSplitCheckBlocked
+    actor  operator
+    code   "settleCheck in tools/tillr-drain/internal/splitclosing/split_closing.go"
+
+  from split_checking on settle_split_check -> split_held
+    guard  SplitCheckUnexpectedOutcome
+    effect HoldSplitCheckOperator
+    actor  operator
+    code   "settleCheck in tools/tillr-drain/internal/splitclosing/split_closing.go"
+
+  from split_extending on settle_split_extend -> split_extending
+    guard   SplitExtendStillRunning
+    effect  KeepSplitExtendRunning
+    actor   seat:design
+    witness "closing_extend_running"
+    code    "settleExtend in tools/tillr-drain/internal/splitclosing/split_closing.go"
+
+  from split_extending on settle_split_extend -> split_held
+    guard  SplitExtendNoTerminalRecord
+    effect HoldSplitExtendLoopRetry
+    actor  drain
+    code   "settleExtend in tools/tillr-drain/internal/splitclosing/split_closing.go"
+
+  from split_extending on settle_split_extend -> split_held
+    guard  SplitExtendRunFailed
+    effect HoldSplitExtendOperator
+    actor  operator
+    code   "settleExtend in tools/tillr-drain/internal/splitclosing/split_closing.go"
+
+  from split_extending on settle_split_extend -> split_held
+    guard  SplitExtendRepeatRefusal
+    effect HoldSplitExtendOperator
+    actor  operator
+    code   "settleExtend in tools/tillr-drain/internal/splitclosing/split_closing.go"
+
+  from split_extending on settle_split_extend -> split_extend_refused
+    guard   SplitExtendFirstRefusal
+    effect  RefuseSplitExtend
+    actor   seat:design
+    witness "refusal_reason_recorded"
+    code    "settleExtend in tools/tillr-drain/internal/splitclosing/split_closing.go"
+
+  from split_extending on settle_split_extend -> split_waiting_parts
+    guard   SplitExtendApplied
+    effect  ApplySplitExtension
+    actor   drain
+    witness "split_extended"
+    code    "settleExtend in tools/tillr-drain/internal/splitclosing/split_closing.go"
+
+  from split_defective_extending on settle_split_extend -> split_defective_extending
+    guard   SplitExtendStillRunning
+    effect  KeepSplitExtendRunning
+    actor   seat:design
+    witness "defective_extend_running"
+    code    "settleExtend in tools/tillr-drain/internal/splitclosing/split_closing.go"
+
+  from split_defective_extending on settle_split_extend -> split_held
+    guard  SplitExtendNoTerminalRecord
+    effect HoldSplitExtendLoopRetry
+    actor  drain
+    code   "settleExtend in tools/tillr-drain/internal/splitclosing/split_closing.go"
+
+  from split_defective_extending on settle_split_extend -> split_held
+    guard  SplitExtendRunFailed
+    effect HoldSplitExtendOperator
+    actor  operator
+    code   "settleExtend in tools/tillr-drain/internal/splitclosing/split_closing.go"
+
+  from split_defective_extending on settle_split_extend -> split_held
+    guard  SplitDefectiveOwnerDecision
+    effect HoldSplitExtendOwner
+    actor  owner
+    code   "settleExtend in tools/tillr-drain/internal/splitclosing/split_closing.go"
+
+  from split_defective_extending on settle_split_extend -> split_held
+    guard  SplitDefectiveRepeatRefusal
+    effect HoldSplitExtendOperator
+    actor  operator
+    code   "settleExtend in tools/tillr-drain/internal/splitclosing/split_closing.go"
+
+  from split_defective_extending on settle_split_extend -> split_extend_refused
+    guard   SplitDefectiveFirstRefusal
+    effect  RefuseSplitExtend
+    actor   seat:design
+    witness "refusal_reason_recorded"
+    code    "settleExtend in tools/tillr-drain/internal/splitclosing/split_closing.go"
+
+  from split_defective_extending on settle_split_extend -> split_waiting_parts
+    guard   SplitDefectiveExtendApplied
+    effect  ApplySplitExtension
+    actor   drain
+    witness "split_defective_replaced"
+    code    "settleExtend in tools/tillr-drain/internal/splitclosing/split_closing.go"

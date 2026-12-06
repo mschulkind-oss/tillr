@@ -17,6 +17,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/candland"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
@@ -901,6 +902,18 @@ func Advance(ctx context.Context, env Env, mainSHA string) (AdvanceResult, error
 				return out, err
 			}
 			if state == RunStateRunning {
+				checkState := candland.StateSplitExtending
+				checkEvent := candland.EventSettleSplitExtend
+				if st.Started.Kind == RunKindCheck {
+					checkState = candland.StateSplitChecking
+					checkEvent = candland.EventSettleSplitCheck
+					_, _ = candland.Step(ctx, checkState, checkEvent, candland.SettleSplitCheckInput{RunRunning: true}, candland.DefaultHandlers{})
+				} else {
+					if st.Started.Kind == RunKindDefectiveExtend {
+						checkState = candland.StateSplitDefectiveExtending
+					}
+					_, _ = candland.Step(ctx, checkState, checkEvent, candland.SettleSplitExtendInput{RunRunning: true}, candland.DefaultHandlers{})
+				}
 				out.Pending = true
 				continue
 			}
@@ -921,10 +934,28 @@ func Advance(ctx context.Context, env Env, mainSHA string) (AdvanceResult, error
 			}
 			continue
 		}
-		if env.CanStart != nil && !env.CanStart(ctx) {
-			continue
+		canStart := env.CanStart == nil || env.CanStart(ctx)
+		curSplitState := candland.StateSplitWaitingParts
+		if st.Refused != nil {
+			curSplitState = candland.StateSplitExtendRefused
+		} else if st.Finding != nil {
+			curSplitState = candland.StateSplitFindingRecorded
 		}
-		if len(defectiveParts) > 0 {
+		_, hasDesignSeat := env.SelectSeats("design")
+		_, hasReviewSeat := env.SelectSeats("review")
+		advStep, err := candland.Step(ctx, curSplitState, candland.EventAdvanceSplitParent, candland.AdvanceSplitParentInput{
+			HasDefectiveParts: len(defectiveParts) > 0,
+			AllPartsLanded:    true,
+			HasFinding:        st.Finding != nil,
+			CanStart:          canStart,
+			HasDesignSeat:     hasDesignSeat,
+			HasReviewSeat:     hasReviewSeat,
+		}, candland.DefaultHandlers{})
+		if err != nil {
+			return out, err
+		}
+		switch advStep.To {
+		case candland.StateSplitDefectiveExtending:
 			w, err := startExtendWithDefective(ctx, env, s, parent, st, defectiveParts)
 			if w {
 				out.Worked = true
@@ -933,9 +964,7 @@ func Advance(ctx context.Context, env Env, mainSHA string) (AdvanceResult, error
 			if err != nil {
 				return out, err
 			}
-			continue
-		}
-		if st.Finding == nil {
+		case candland.StateSplitChecking:
 			w, err := startCheck(ctx, env, s, parent, mainSHA, st.StatementHash)
 			if w {
 				out.Worked = true
@@ -944,7 +973,7 @@ func Advance(ctx context.Context, env Env, mainSHA string) (AdvanceResult, error
 			if err != nil {
 				return out, err
 			}
-		} else {
+		case candland.StateSplitExtending:
 			w, err := startExtendWithDefective(ctx, env, s, parent, st, nil)
 			if w {
 				out.Worked = true
@@ -1064,8 +1093,21 @@ func settleCheck(ctx context.Context, env Env, s *store.Store, parent string, st
 		return true, nil
 	}
 
+	checkHold := func(in candland.SettleSplitCheckInput, reason, moverOverride string) (bool, error) {
+		res, stepErr := candland.Step(ctx, candland.StateSplitChecking, candland.EventSettleSplitCheck, in, candland.DefaultHandlers{})
+		if stepErr != nil {
+			return false, stepErr
+		}
+		out, _ := res.Output.(candland.SettleSplitCheckOutput)
+		mover := out.HeldMover
+		if moverOverride != "" {
+			mover = moverOverride
+		}
+		return hold(reason, mover)
+	}
+
 	if errors.Is(runErr, ErrNoTerminalRecord) {
-		return hold(fmt.Sprintf("closing check run %s failed: %v; the loop runs the check again", runID, runErr), MoverLoop)
+		return checkHold(candland.SettleSplitCheckInput{NoTerminalRecord: true}, fmt.Sprintf("closing check run %s failed: %v; the loop runs the check again", runID, runErr), MoverLoop)
 	}
 	if runErr != nil || rec.State == run.StateTimedOut || rec.EndCause == run.EndTimeLimit || (rec.ExitCode != nil && *rec.ExitCode != 0) {
 		reason := fmt.Sprintf("closing check run %s failed", runID)
@@ -1074,12 +1116,12 @@ func settleCheck(ctx context.Context, env Env, s *store.Store, parent string, st
 		} else if rec.ExitCode != nil {
 			reason = fmt.Sprintf("closing check run %s exited with code %d", runID, *rec.ExitCode)
 		}
-		return hold(reason, "operator")
+		return checkHold(candland.SettleSplitCheckInput{RunFailed: true}, reason, "")
 	}
 
 	rawEval, err := os.ReadFile(evalOut)
 	if err != nil {
-		return hold(fmt.Sprintf("closing check %s missing eval.output: %v", runID, err), "operator")
+		return checkHold(candland.SettleSplitCheckInput{MissingOutput: true}, fmt.Sprintf("closing check %s missing eval.output: %v", runID, err), "")
 	}
 
 	var checked item.JudgeResult
@@ -1101,11 +1143,18 @@ func settleCheck(ctx context.Context, env Env, s *store.Store, parent string, st
 		checked, err = item.CheckJudge(ctx, r, rawEval, judgeOpts)
 		return err
 	}); err != nil {
-		return hold(fmt.Sprintf("closing check %s invalid verdict: %v", runID, err), "operator")
+		return checkHold(candland.SettleSplitCheckInput{InvalidVerdict: true}, fmt.Sprintf("closing check %s invalid verdict: %v", runID, err), "")
 	}
 
-	switch checked.Outcome {
-	case "pass":
+	checkRes, stepErr := candland.Step(ctx, candland.StateSplitChecking, candland.EventSettleSplitCheck, candland.SettleSplitCheckInput{
+		Outcome: checked.Outcome,
+	}, candland.DefaultHandlers{})
+	if stepErr != nil {
+		return false, stepErr
+	}
+
+	switch checkRes.To {
+	case candland.StateSplitLanded:
 		recordPath := filepath.Join(drainmodel.RunDir(env.Root, runID), "closing-check.json")
 		recordBody := Record{
 			ItemID:    parent,
@@ -1151,7 +1200,7 @@ func settleCheck(ctx context.Context, env Env, s *store.Store, parent string, st
 		}
 		return true, nil
 
-	case item.VerdictNotDone:
+	case candland.StateSplitFindingRecorded:
 		var entries []FindingEntry
 		var reasons []string
 		for _, v := range checked.Output.Verdicts {
@@ -1176,37 +1225,39 @@ func settleCheck(ctx context.Context, env Env, s *store.Store, parent string, st
 		}
 		return true, nil
 
-	case item.VerdictDefective:
-		var reasons []string
-		for _, v := range checked.Output.Verdicts {
-			if v.Verdict == item.VerdictDefective {
-				reasons = append(reasons, fmt.Sprintf("%s: %s", v.CriterionID, v.Reason))
-			}
-		}
-		return hold("closing check defective: "+strings.Join(reasons, "; "), "owner")
-
-	case item.VerdictBlocked:
-		mover := "operator"
-		var reasons []string
-		for _, v := range checked.Output.Verdicts {
-			if v.Verdict == item.VerdictBlocked {
-				reasons = append(reasons, fmt.Sprintf("%s: %s", v.CriterionID, v.Reason))
-				var w struct {
-					Waiter string `json:"waiter"`
+	default:
+		out, _ := checkRes.Output.(candland.SettleSplitCheckOutput)
+		switch checked.Outcome {
+		case item.VerdictDefective:
+			var reasons []string
+			for _, v := range checked.Output.Verdicts {
+				if v.Verdict == item.VerdictDefective {
+					reasons = append(reasons, fmt.Sprintf("%s: %s", v.CriterionID, v.Reason))
 				}
-				if len(v.WaitingOn) > 0 && json.Unmarshal(v.WaitingOn, &w) == nil {
-					if w.Waiter == "owner" {
-						mover = "owner"
-					} else if strings.HasPrefix(w.Waiter, "item:") && mover != "owner" {
-						mover = w.Waiter
+			}
+			return hold("closing check defective: "+strings.Join(reasons, "; "), out.HeldMover)
+		case item.VerdictBlocked:
+			mover := out.HeldMover
+			var reasons []string
+			for _, v := range checked.Output.Verdicts {
+				if v.Verdict == item.VerdictBlocked {
+					reasons = append(reasons, fmt.Sprintf("%s: %s", v.CriterionID, v.Reason))
+					var w struct {
+						Waiter string `json:"waiter"`
+					}
+					if len(v.WaitingOn) > 0 && json.Unmarshal(v.WaitingOn, &w) == nil {
+						if w.Waiter == "owner" {
+							mover = "owner"
+						} else if strings.HasPrefix(w.Waiter, "item:") && mover != "owner" {
+							mover = w.Waiter
+						}
 					}
 				}
 			}
+			return hold("closing check blocked: "+strings.Join(reasons, "; "), mover)
+		default:
+			return hold(fmt.Sprintf("closing check %s unexpected outcome %q", runID, checked.Outcome), out.HeldMover)
 		}
-		return hold("closing check blocked: "+strings.Join(reasons, "; "), mover)
-
-	default:
-		return hold(fmt.Sprintf("closing check %s unexpected outcome %q", runID, checked.Outcome), "operator")
 	}
 }
 
@@ -1302,8 +1353,37 @@ func settleExtend(ctx context.Context, env Env, s *store.Store, parent string, s
 		return true, nil
 	}
 
+	extendState := candland.StateSplitExtending
+	if len(defectiveParts) > 0 {
+		extendState = candland.StateSplitDefectiveExtending
+	}
+
+	stepHold := func(in candland.SettleSplitExtendInput, reason, moverOverride string) (bool, error) {
+		stepRes, stepErr := candland.Step(ctx, extendState, candland.EventSettleSplitExtend, in, candland.DefaultHandlers{})
+		if stepErr != nil {
+			return false, stepErr
+		}
+		out, _ := stepRes.Output.(candland.SettleSplitExtendOutput)
+		if stepRes.To == candland.StateSplitExtendRefused {
+			if err := storelog.AppendJudgment(ctx, env.Store, RefusedKind, "item", parent, RefusedPayload{
+				ItemID:        parent,
+				RunID:         runID,
+				StatementHash: st.StatementHash,
+				Reason:        reason,
+			}, env.Now().UTC()); err != nil {
+				return false, err
+			}
+			return true, nil
+		}
+		mover := out.HeldMover
+		if moverOverride != "" {
+			mover = moverOverride
+		}
+		return hold(reason, mover)
+	}
+
 	if errors.Is(runErr, ErrNoTerminalRecord) {
-		return hold(fmt.Sprintf("design extension run %s failed: %v; the loop runs the extension again", runID, runErr), MoverLoop)
+		return stepHold(candland.SettleSplitExtendInput{NoTerminalRecord: true}, fmt.Sprintf("design extension run %s failed: %v; the loop runs the extension again", runID, runErr), MoverLoop)
 	}
 	if runErr != nil || rec.State == run.StateTimedOut || rec.EndCause == run.EndTimeLimit || (rec.ExitCode != nil && *rec.ExitCode != 0) {
 		reason := fmt.Sprintf("design extension run %s failed", runID)
@@ -1312,41 +1392,45 @@ func settleExtend(ctx context.Context, env Env, s *store.Store, parent string, s
 		} else if rec.ExitCode != nil {
 			reason = fmt.Sprintf("design extension run %s exited with code %d", runID, *rec.ExitCode)
 		}
-		return hold(reason, "operator")
+		return stepHold(candland.SettleSplitExtendInput{RunFailed: true}, reason, "")
 	}
 
 	rawExt, err := os.ReadFile(extOut)
 	if err != nil {
-		return hold(fmt.Sprintf("design extension run %s missing split-extension.json: %v", runID, err), "operator")
+		return stepHold(candland.SettleSplitExtendInput{MissingOutput: true}, fmt.Sprintf("design extension run %s missing split-extension.json: %v", runID, err), "")
 	}
 
-	refuseOrHold := func(reason string) (bool, error) {
-		if st.Refused != nil && st.Refused.Reason == reason {
-			return hold(reason, "operator")
-		}
-		if err := storelog.AppendJudgment(ctx, env.Store, RefusedKind, "item", parent, RefusedPayload{
-			ItemID:        parent,
-			RunID:         runID,
-			StatementHash: st.StatementHash,
-			Reason:        reason,
-		}, env.Now().UTC()); err != nil {
-			return false, err
-		}
-		return true, nil
+	repeatReason := func(reason string) bool {
+		return st.Refused != nil && st.Refused.Reason == reason
 	}
 
 	ext, od, err := parseExtensionOrOwnerDecision(rawExt)
 	if err != nil {
-		return refuseOrHold(err.Error())
+		return stepHold(candland.SettleSplitExtendInput{
+			InvalidExtension:  true,
+			RepeatSameRefusal: repeatReason(err.Error()),
+		}, err.Error(), "")
 	}
 	if od != nil {
-		if len(defectiveParts) == 0 {
-			return refuseOrHold("owner_decision is only valid when repairing a defective required part")
+		reason := "owner_decision is only valid when repairing a defective required part"
+		if len(defectiveParts) > 0 {
+			reason = strings.TrimSpace(od.Question)
 		}
-		return hold(strings.TrimSpace(od.Question), "owner")
+		return stepHold(candland.SettleSplitExtendInput{
+			OwnerDecision:     true,
+			RepeatSameRefusal: repeatReason(reason),
+		}, reason, "")
 	}
 	if len(defectiveParts) > 0 && len(ext.Replaces) == 0 {
-		return refuseOrHold("defective-part repair must specify replaces naming the defective part label(s)")
+		reason := "defective-part repair must specify replaces naming the defective part label(s)"
+		return stepHold(candland.SettleSplitExtendInput{
+			MissingReplaces:   true,
+			RepeatSameRefusal: repeatReason(reason),
+		}, reason, "")
+	}
+
+	if _, stepErr := candland.Step(ctx, extendState, candland.EventSettleSplitExtend, candland.SettleSplitExtendInput{}, candland.DefaultHandlers{}); stepErr != nil {
+		return false, stepErr
 	}
 
 	ws, err := store.Open(ctx, env.Store, true)
@@ -1358,7 +1442,10 @@ func settleExtend(ctx context.Context, env Env, s *store.Store, parent string, s
 		_, err := item.ExtendSplit(ctx, tx, parent, ext, env.Now().UTC())
 		return err
 	}); err != nil {
-		return refuseOrHold(err.Error())
+		return stepHold(candland.SettleSplitExtendInput{
+			InvalidExtension:  true,
+			RepeatSameRefusal: repeatReason(err.Error()),
+		}, err.Error(), "")
 	}
 	return true, nil
 }
