@@ -422,7 +422,7 @@ func precheckPausedJudgeUnreadableItem(r *store.Reader, itemID string, work *pen
 		var later bool
 		if err := r.QueryRow(
 			`SELECT EXISTS(SELECT 1 FROM events WHERE seq > ? AND object_id = ? AND kind IN (?, ?, ?, ?))`,
-			refusalSeq, id, GateVerdictKind, DrainGateVerdictKind, "land.landing", item.VerdictRecordKind,
+			refusalSeq, id, GateVerdictKind, LegacyGateVerdictKind, "land.landing", item.VerdictRecordKind,
 		).Scan(&later); err != nil {
 			return pausedJudgeHoldInfo{}, false, err
 		}
@@ -536,7 +536,7 @@ func latestItemRunForPausedCheck(r *store.Reader, itemID string) (itemRunOrderRo
 		var endingSeq sql.NullInt64
 		if err := r.QueryRow(
 			`SELECT MAX(seq) FROM events WHERE object_id = ? AND kind IN (?, ?, ?, ?, ?)`,
-			all[i].runID, run.FinishKind, RefusalKind, GateVerdictKind, DrainGateVerdictKind, "land.landing",
+			all[i].runID, run.FinishKind, RefusalKind, GateVerdictKind, LegacyGateVerdictKind, "land.landing",
 		).Scan(&endingSeq); err != nil && !isMissingSchemaErr(err) {
 			return itemRunOrderRow{}, false, err
 		}

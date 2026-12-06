@@ -144,7 +144,7 @@ printf 'RESULT: done\n'`)
 						t.Fatal("end event has no run")
 					}
 				}
-				if n := len(stopEventsOf(t, f.store, "gate.verdict")); n != 0 {
+				if n := len(stopEventsOf(t, f.store, "drain.gate-verdict")); n != 0 {
 					t.Fatalf("ended runs judged %d times", n)
 				}
 				// Neither ended run spent a retry: the next loop dispatches both
@@ -194,7 +194,7 @@ while [ ! -f "$STOP_MARKERS/release" ]; do sleep 0.02; done
 	if n := len(runsForItem(t, f.store, "item_a")); n != 4 {
 		t.Fatalf("runs=%d, want 4", n)
 	}
-	if n := len(stopEventsOf(t, f.store, "gate.verdict")); n != 1 {
+	if n := len(stopEventsOf(t, f.store, "drain.gate-verdict")); n != 1 {
 		t.Fatalf("gate verdicts=%d, want only the fourth run", n)
 	}
 	if n := len(callsNamed(lines(t, f.count), "land")); n != 1 {
@@ -262,7 +262,7 @@ PY`)
 			t.Fatalf("separate-session gate descendant %d outlived tillr drain stop", pid)
 		}
 	}
-	if n := len(stopEventsOf(t, f.store, "gate.verdict")); n != 0 {
+	if n := len(stopEventsOf(t, f.store, "drain.gate-verdict")); n != 0 {
 		t.Fatalf("stopped gate recorded %d gate.verdict event(s), want 0", n)
 	}
 

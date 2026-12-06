@@ -31,18 +31,18 @@ func TestJudgmentSeenDualMatchesLegacyAndDrainKinds(t *testing.T) {
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		// Pre-regate rows for run-epoch should be excluded after drain.candidate-regate.
 		insertRaw(tx, GatePlanKind, "run-epoch")
-		insertRaw(tx, DrainGateVerdictKind, "run-epoch")
+		insertRaw(tx, LegacyGateVerdictKind, "run-epoch")
 		insertRaw(tx, CandidateRegateKind, "run-epoch")
 
 		// Post-regate rows: one legacy plan, one drain verdict.
 		insertRaw(tx, GatePlanKind, "run-epoch")
-		insertRaw(tx, DrainGateVerdictKind, "run-epoch")
+		insertRaw(tx, LegacyGateVerdictKind, "run-epoch")
 
 		// Separate runs with only legacy or only drain kinds.
 		insertRaw(tx, GatePlanKind, "run-legacy")
 		insertRaw(tx, GateVerdictKind, "run-legacy")
-		insertRaw(tx, DrainGatePlanKind, "run-drain")
-		insertRaw(tx, DrainGateVerdictKind, "run-drain")
+		insertRaw(tx, LegacyGatePlanKind, "run-drain")
+		insertRaw(tx, LegacyGateVerdictKind, "run-drain")
 
 		for _, tc := range []struct {
 			name  string
@@ -51,17 +51,17 @@ func TestJudgmentSeenDualMatchesLegacyAndDrainKinds(t *testing.T) {
 			want  int
 		}{
 			{"legacy-plan-via-gate-plan", "run-legacy", GatePlanKind, 1},
-			{"legacy-plan-via-drain-gate-plan", "run-legacy", DrainGatePlanKind, 1},
+			{"legacy-plan-via-drain-gate-plan", "run-legacy", LegacyGatePlanKind, 1},
 			{"legacy-verdict-via-gate-verdict", "run-legacy", GateVerdictKind, 1},
-			{"legacy-verdict-via-drain-gate-verdict", "run-legacy", DrainGateVerdictKind, 1},
+			{"legacy-verdict-via-drain-gate-verdict", "run-legacy", LegacyGateVerdictKind, 1},
 			{"drain-plan-via-gate-plan", "run-drain", GatePlanKind, 1},
-			{"drain-plan-via-drain-gate-plan", "run-drain", DrainGatePlanKind, 1},
+			{"drain-plan-via-drain-gate-plan", "run-drain", LegacyGatePlanKind, 1},
 			{"drain-verdict-via-gate-verdict", "run-drain", GateVerdictKind, 1},
-			{"drain-verdict-via-drain-gate-verdict", "run-drain", DrainGateVerdictKind, 1},
+			{"drain-verdict-via-drain-gate-verdict", "run-drain", LegacyGateVerdictKind, 1},
 			{"epoch-plan", "run-epoch", GatePlanKind, 1},
 			{"epoch-verdict", "run-epoch", GateVerdictKind, 1},
 			{"unseen-plan", "run-none", GatePlanKind, 0},
-			{"unseen-verdict", "run-none", DrainGateVerdictKind, 0},
+			{"unseen-verdict", "run-none", LegacyGateVerdictKind, 0},
 		} {
 			got, err := JudgmentSeen(tx, tc.kind, "run", tc.runID)
 			if err != nil {

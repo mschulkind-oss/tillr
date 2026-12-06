@@ -6430,7 +6430,7 @@ type runHistory struct {
 // Item-object state writes are recognized by the state in their payload, regardless of
 // kind. Other evidence (including a wait release without a state) is folded by kind.
 func readRunHistory(r *store.Reader) (runHistory, error) {
-	events, err := r.EventsOfKind(0, GateVerdictKind, DrainGateVerdictKind, RefusalKind, callOffered, obstacles.HeldKind, item.WaitReleasedKind, item.VerdictsWithdrawnKind, missingWorktreeSettledKind, workflowReleasedKind)
+	events, err := r.EventsOfKind(0, GateVerdictKind, LegacyGateVerdictKind, RefusalKind, callOffered, obstacles.HeldKind, item.WaitReleasedKind, item.VerdictsWithdrawnKind, missingWorktreeSettledKind, workflowReleasedKind)
 	if err != nil {
 		return runHistory{}, readFailure(err)
 	}
@@ -6448,7 +6448,7 @@ func readRunHistoryForItems(r *store.Reader, itemIDs, runIDs []string) (runHisto
 	objectIDs := make([]string, 0, len(itemIDs)+len(runIDs))
 	objectIDs = append(objectIDs, itemIDs...)
 	objectIDs = append(objectIDs, runIDs...)
-	events, err := r.EventsForObjects(0, objectIDs, GateVerdictKind, DrainGateVerdictKind, RefusalKind, obstacles.HeldKind, item.WaitReleasedKind, item.VerdictsWithdrawnKind, missingWorktreeSettledKind, workflowReleasedKind)
+	events, err := r.EventsForObjects(0, objectIDs, GateVerdictKind, LegacyGateVerdictKind, RefusalKind, obstacles.HeldKind, item.WaitReleasedKind, item.VerdictsWithdrawnKind, missingWorktreeSettledKind, workflowReleasedKind)
 	if err != nil {
 		return runHistory{}, readFailure(err)
 	}
@@ -6567,7 +6567,7 @@ func foldRunHistoryEvents(r *store.Reader, events []event.Event) (runHistory, er
 			history.workflowReleased[*e.ObjectID] = true
 			continue
 		}
-		if (e.Kind == GateVerdictKind || e.Kind == DrainGateVerdictKind) && e.ObjectType == "run" && e.ObjectID != nil {
+		if (e.Kind == GateVerdictKind || e.Kind == LegacyGateVerdictKind) && e.ObjectType == "run" && e.ObjectID != nil {
 			history.judged[*e.ObjectID] = true
 			var payload struct {
 				Result string `json:"result"`

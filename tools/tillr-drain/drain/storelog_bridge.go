@@ -38,7 +38,8 @@ const (
 	GateStoppedKind        = storelog.GateStoppedKind
 	GatePlanKind           = storelog.GatePlanKind
 	GateVerdictKind        = storelog.GateVerdictKind
-	DrainGateVerdictKind   = storelog.DrainGateVerdictKind
+	LegacyGatePlanKind     = storelog.LegacyGatePlanKind
+	LegacyGateVerdictKind  = storelog.LegacyGateVerdictKind
 	RefusalKind            = storelog.RefusalKind
 	FixerAttachedKind      = storelog.FixerAttachedKind
 	FixerLogsKind          = storelog.FixerLogsKind

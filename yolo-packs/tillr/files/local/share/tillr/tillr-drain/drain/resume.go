@@ -306,7 +306,7 @@ func refuseJudged(ctx context.Context, storePath, runID string) error {
 	if err := r.ReadTx(ctx, func(reader *store.Reader) error {
 		return reader.QueryRow(
 			`SELECT count(*) FROM events WHERE kind IN (?, ?) AND object_type = 'run' AND object_id = ?`,
-			GateVerdictKind, DrainGateVerdictKind, runID,
+			GateVerdictKind, LegacyGateVerdictKind, runID,
 		).Scan(&judged)
 	}); err != nil {
 		return readFailure(err)

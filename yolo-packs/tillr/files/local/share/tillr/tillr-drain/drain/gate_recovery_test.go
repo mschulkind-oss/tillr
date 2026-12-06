@@ -1159,7 +1159,7 @@ func TestConsumerInstalledGateFaultReleasesOnLaterVerdictWithoutDigestAdvance(t 
 	runID := candGates[0].RunID
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Append(event.Event{
-			Kind:       "gate.verdict",
+			Kind:       GateVerdictKind,
 			ObjectType: "run",
 			ObjectID:   &runID,
 			Payload:    []byte(`{"result":"pass","checks":[]}`),

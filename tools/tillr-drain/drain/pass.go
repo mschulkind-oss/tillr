@@ -111,7 +111,7 @@ func readPending(r *store.Reader) (map[string]*pendingWork, error) {
 // TestEveryFoldReadsTheKindsItSelects holds this list to the fold's cases.
 var pendingHistoryKinds = []string{
 	dispatchStartedKind, dispatchStagedKind, nodeAdvancedKind, graphChangedKind,
-	GateVerdictKind, DrainGateVerdictKind,
+	GateVerdictKind, LegacyGateVerdictKind,
 	"land.landing",
 	run.ResumeKind,
 	examinationClaimedKind,
@@ -303,7 +303,7 @@ func foldPendingHistoryWithMeta(r *store.Reader, seq int64, s *pendingHistorySta
 					byRun[node.RunRequest.RunID] = &work
 				}
 			}
-		case GateVerdictKind, DrainGateVerdictKind:
+		case GateVerdictKind, LegacyGateVerdictKind:
 			if e.ObjectType == "run" {
 				judged[*e.ObjectID] = true
 				if work := byRun[*e.ObjectID]; work != nil && work.GateStall != nil {

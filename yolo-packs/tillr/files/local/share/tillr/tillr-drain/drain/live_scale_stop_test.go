@@ -105,7 +105,7 @@ exec "`+sibling(t, "run")+`" "$@"`)
 		}
 	}
 	verdict := func(id string) bool {
-		for _, e := range stopEventsOf(t, f.store, "gate.verdict") {
+		for _, e := range stopEventsOf(t, f.store, drain.GateVerdictKind) {
 			if e.ObjectID != nil && *e.ObjectID == id {
 				return true
 			}

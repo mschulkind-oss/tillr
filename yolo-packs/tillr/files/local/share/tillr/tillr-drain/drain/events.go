@@ -764,7 +764,7 @@ func (l *Loop) recordKeptCandidateFixerAttached(ctx context.Context, candidate C
 		var afterGateSeq int64
 		if err := tx.QueryRow(
 			`SELECT COALESCE(MAX(seq), 0) FROM events WHERE kind IN (?, ?) AND object_type = 'run' AND object_id = ?`,
-			GateVerdictKind, DrainGateVerdictKind, candidate.RunID,
+			GateVerdictKind, LegacyGateVerdictKind, candidate.RunID,
 		).Scan(&afterGateSeq); err != nil {
 			return err
 		}

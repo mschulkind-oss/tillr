@@ -21,12 +21,12 @@ func TestHeadJudgedAndRunGateResultDualMatchLegacyAndDrainKinds(t *testing.T) {
 		}{
 			// Direct tree_sha match on verdict payload.
 			{storelog.GateVerdictKind, "run-tree-legacy", `{"item_id":"item-1","tree_sha":"tree-legacy","result":"fail"}`},
-			{storelog.DrainGateVerdictKind, "run-tree-drain", `{"item_id":"item-1","tree_sha":"tree-drain","result":"pass"}`},
+			{storelog.LegacyGateVerdictKind, "run-tree-drain", `{"item_id":"item-1","tree_sha":"tree-drain","result":"pass"}`},
 			// Join match via drain.candidate-ready.
 			{CandidateReadyKind, "run-join-legacy", `{"item_id":"item-2","head_sha":"head-legacy"}`},
 			{storelog.GateVerdictKind, "run-join-legacy", `{"result":"fail"}`},
 			{CandidateReadyKind, "run-join-drain", `{"item_id":"item-2","head_sha":"head-drain"}`},
-			{storelog.DrainGateVerdictKind, "run-join-drain", `{"result":"inherited-pass"}`},
+			{storelog.LegacyGateVerdictKind, "run-join-drain", `{"result":"inherited-pass"}`},
 		}
 		for i, r := range rows {
 			if _, err := tx.Exec(

@@ -87,7 +87,7 @@
     "events_in_order": [
       "item.add",
       "drain.profile-switched",
-      "gate.verdict",
+      "drain.gate-verdict",
       "land.landing",
       "item.verdict"
     ]

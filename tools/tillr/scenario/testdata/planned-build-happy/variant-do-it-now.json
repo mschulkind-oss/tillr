@@ -76,7 +76,7 @@
       "item.add",
       "run.allocate",
       "drain.plan-quick",
-      "gate.verdict",
+      "drain.gate-verdict",
       "land.landing",
       "item.verdict"
     ]

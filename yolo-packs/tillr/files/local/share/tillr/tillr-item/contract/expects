@@ -24,4 +24,5 @@ name-set tillr-drain adapter-wall-exit
 event tillr-drain drain.revert
 event tillr-drain drain.graph-completed
 event tillr-drain drain.refusal
-event tillr-drain gate.verdict
+event tillr-drain drain.gate-verdict
+event tillr-gate gate.verdict

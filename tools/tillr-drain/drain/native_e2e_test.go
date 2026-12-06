@@ -481,12 +481,12 @@ func TestNativeBackendEndToEndWithFakeProvider(t *testing.T) {
 		// Confirm the real gate ran and recorded a passing verdict for this item.
 		var gateVerdicts int
 		if err := db.ReadTx(context.Background(), func(r *store.Reader) error {
-			return r.QueryRow(`SELECT count(*) FROM events WHERE kind = 'gate.verdict'`).Scan(&gateVerdicts)
+			return r.QueryRow(`SELECT count(*) FROM events WHERE kind = 'drain.gate-verdict'`).Scan(&gateVerdicts)
 		}); err != nil {
 			t.Fatal(err)
 		}
 		if gateVerdicts == 0 {
-			t.Fatalf("expected at least one gate.verdict event from real tillr-gate\nreport:\n%s", report)
+			t.Fatalf("expected at least one drain.gate-verdict event from real tillr-gate\nreport:\n%s", report)
 		}
 	})
 

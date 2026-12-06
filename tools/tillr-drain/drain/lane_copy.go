@@ -159,7 +159,7 @@ func (s *LaneStager) clearableLaneCopy(ctx context.Context, lane, itemID, sha, c
 			}
 		}
 		if err == sql.ErrNoRows {
-			err = reader.QueryRow(`SELECT COALESCE(object_id, '') FROM events WHERE kind IN (?, ?) AND json_extract(payload, '$.head_sha') = ? ORDER BY seq DESC LIMIT 1`, GateVerdictKind, DrainGateVerdictKind, sha).Scan(&runID)
+			err = reader.QueryRow(`SELECT COALESCE(object_id, '') FROM events WHERE kind IN (?, ?) AND json_extract(payload, '$.head_sha') = ? ORDER BY seq DESC LIMIT 1`, GateVerdictKind, LegacyGateVerdictKind, sha).Scan(&runID)
 			if err != nil && err != sql.ErrNoRows {
 				return err
 			}

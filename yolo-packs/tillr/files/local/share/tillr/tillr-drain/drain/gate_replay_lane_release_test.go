@@ -659,7 +659,7 @@ func TestWhyNeverReportsRunLiveAfterFinalVerdictWithoutProcess(t *testing.T) {
 		}
 		deadOwner := &LoopOwner{Domain: here.Domain, UID: here.UID, PID: 99999999, Start: "1"}
 		fixtureWrite(t, f, func(tx *store.Tx) error {
-			if err := appendEffect(tx, "gate.verdict", c.RunID, map[string]any{"outcome": "fail", "failing_checks": []string{"unit"}}, l.cfg.Now()); err != nil {
+			if err := appendEffect(tx, GateVerdictKind, c.RunID, map[string]any{"outcome": "fail", "failing_checks": []string{"unit"}}, l.cfg.Now()); err != nil {
 				return err
 			}
 			if _, err := tx.Exec(`UPDATE lanes SET state = ?, retention_state = 'free', run_id = NULL, leased_until = NULL WHERE lane_id = ?`, run.LaneStateIdle, c.LaneID); err != nil {
@@ -713,7 +713,7 @@ func TestWhyNeverReportsRunLiveAfterFinalVerdictWithoutProcess(t *testing.T) {
 	t.Run("final verdict without examiner or worker process never reports run-live", func(t *testing.T) {
 		f, l, c := heldCandidateFixture(t)
 		fixtureWrite(t, f, func(tx *store.Tx) error {
-			return appendEffect(tx, "gate.verdict", c.RunID, map[string]any{"outcome": "fail", "failing_checks": []string{"unit"}}, l.cfg.Now())
+			return appendEffect(tx, GateVerdictKind, c.RunID, map[string]any{"outcome": "fail", "failing_checks": []string{"unit"}}, l.cfg.Now())
 		})
 		lanes := l.lanes()
 		var why WhyAnswer

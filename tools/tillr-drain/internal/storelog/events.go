@@ -27,15 +27,18 @@ const (
 	// because the drain stopped it (trunk conflict, loop stop, cancelled revert)
 	// or the gate subprocess exited before producing a verdict.
 	GateStoppedKind = "gate.stopped"
-	// GatePlanKind is the plan the gate computed for a candidate.
-	GatePlanKind = "gate.plan"
-	// GateVerdictKind is the verdict the gate answered for it.
-	GateVerdictKind = "gate.verdict"
-	// DrainGatePlanKind and DrainGateVerdictKind are the drain's own event kinds for
-	// wrapped gate plan/verdict records; readers dual-match both these and GatePlanKind/
-	// GateVerdictKind before the emitter flips.
-	DrainGatePlanKind    = "drain.gate-plan"
-	DrainGateVerdictKind = "drain.gate-verdict"
+	// GatePlanKind is the drain's event for the plan the gate computed for a candidate.
+	// It is the drain's own kind: tillr-gate owns the record kind "gate.plan", and a
+	// binary that links both must not register one name twice.
+	GatePlanKind = "drain.gate-plan"
+	// GateVerdictKind is the drain's event for the verdict the gate answered for it.
+	GateVerdictKind = "drain.gate-verdict"
+	// LegacyGatePlanKind and LegacyGateVerdictKind are the names the drain wrote these
+	// events under before it took kinds of its own. Rows under them stay in every store,
+	// so every reader of GatePlanKind or GateVerdictKind reads these too. The drain
+	// registers neither: the gate owns them as record kinds.
+	LegacyGatePlanKind    = "gate.plan"
+	LegacyGateVerdictKind = "gate.verdict"
 	// RefusalKind is the loop's record of a candidate refused before the gate judged it.
 	RefusalKind = "drain.refusal"
 	// FixerAttachedKind retains a new red tip attached to an unresolved repair.
@@ -114,12 +117,13 @@ const (
 	refusalTrunkAlreadyRed = "trunk-already-red"
 )
 
-// GateVerdictKinds are the names a gate verdict event carries in the store.
-var GateVerdictKinds = []string{GateVerdictKind, DrainGateVerdictKind}
+// GateVerdictKinds are the names a gate verdict event carries in the store: the drain's
+// own kind and the historical one.
+var GateVerdictKinds = []string{GateVerdictKind, LegacyGateVerdictKind}
 
 // IsGateVerdictKind reports whether kind names a gate verdict event under either name.
 func IsGateVerdictKind(kind string) bool {
-	return kind == GateVerdictKind || kind == DrainGateVerdictKind
+	return kind == GateVerdictKind || kind == LegacyGateVerdictKind
 }
 
 func init() {
@@ -373,7 +377,16 @@ func GateJudgmentPayload(root, kind string, obs GateStepObservation, name string
 	body, err := os.ReadFile(path)
 	switch {
 	case err == nil:
-		own, readErr := RecordPayload(body, kind)
+		// The event is named for the drain; the record the gate wrote carries the gate's
+		// own kind, which the two Legacy names also are.
+		recordKind := kind
+		switch kind {
+		case GatePlanKind:
+			recordKind = LegacyGatePlanKind
+		case GateVerdictKind:
+			recordKind = LegacyGateVerdictKind
+		}
+		own, readErr := RecordPayload(body, recordKind)
 		if readErr != nil {
 			return nil, readErr
 		}
@@ -430,20 +443,20 @@ func JudgmentSeen(tx *store.Tx, kind, objectType, id string) (int, error) {
 	var after int64
 	kinds := []string{kind}
 	switch kind {
-	case GatePlanKind, DrainGatePlanKind:
+	case GatePlanKind, LegacyGatePlanKind:
 		var err error
 		after, err = GateJudgmentEpoch(tx.Reader(), id)
 		if err != nil {
 			return 0, err
 		}
-		kinds = []string{GatePlanKind, DrainGatePlanKind}
-	case GateVerdictKind, DrainGateVerdictKind:
+		kinds = []string{GatePlanKind, LegacyGatePlanKind}
+	case GateVerdictKind, LegacyGateVerdictKind:
 		var err error
 		after, err = GateJudgmentEpoch(tx.Reader(), id)
 		if err != nil {
 			return 0, err
 		}
-		kinds = []string{GateVerdictKind, DrainGateVerdictKind}
+		kinds = []string{GateVerdictKind, LegacyGateVerdictKind}
 	default:
 		if kind == RefusalKind && objectType == "run" {
 			if err := tx.QueryRow(`SELECT COALESCE(MAX(seq),0) FROM events WHERE kind=? AND object_type='run' AND object_id=?`,

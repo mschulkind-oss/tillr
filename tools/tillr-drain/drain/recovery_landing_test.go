@@ -31,7 +31,7 @@ func (s *recoveryLandingSteps) Gate(ctx context.Context, c Candidate) (GateOutco
 	if err != nil {
 		return GateOutcome{}, err
 	}
-	body, err := record.Encode(record.Envelope{RecordVersion: record.SupportedVersion, Kind: GateVerdictKind, ID: "fixture-verdict", Producer: record.Producer{System: record.System, Utility: "gate", Version: "0.1.0"}, CreatedAt: s.Now(), Payload: raw})
+	body, err := record.Encode(record.Envelope{RecordVersion: record.SupportedVersion, Kind: LegacyGateVerdictKind, ID: "fixture-verdict", Producer: record.Producer{System: record.System, Utility: "gate", Version: "0.1.0"}, CreatedAt: s.Now(), Payload: raw})
 	if err != nil {
 		return GateOutcome{}, err
 	}

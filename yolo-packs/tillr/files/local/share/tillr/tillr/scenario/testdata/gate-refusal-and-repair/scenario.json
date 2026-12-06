@@ -72,7 +72,7 @@
     "events_in_order": [
       "item.add",
       "run.allocate",
-      "gate.verdict",
+      "drain.gate-verdict",
       "land.landing",
       "item.verdict"
     ],

@@ -182,7 +182,7 @@ func hasLaterGateVerdict(r *store.Reader, f ItemFault) bool {
 	err := r.QueryRow(`SELECT COUNT(*) FROM events
 WHERE kind IN (?, ?) AND seq > ? AND object_id = ?
   AND json_extract(payload, '$.result') IN ('pass', 'fail', 'inherited-pass')`,
-		GateVerdictKind, DrainGateVerdictKind, f.Seq, f.RunID).Scan(&count)
+		GateVerdictKind, LegacyGateVerdictKind, f.Seq, f.RunID).Scan(&count)
 	return err == nil && count > 0
 }
 

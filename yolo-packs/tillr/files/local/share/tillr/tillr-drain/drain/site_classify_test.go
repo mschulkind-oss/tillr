@@ -39,7 +39,7 @@ func writeVerdictRecord(t *testing.T, path string, payload map[string]any) {
 	}
 	raw, err := record.Encode(record.Envelope{
 		RecordVersion: record.SupportedVersion,
-		Kind:          GateVerdictKind,
+		Kind:          LegacyGateVerdictKind,
 		ID:            "verdict-site-test",
 		Producer:      record.Producer{System: record.System, Utility: "gate", Version: "0.1.0"},
 		CreatedAt:     time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC),

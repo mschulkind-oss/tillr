@@ -114,7 +114,7 @@ func (l *Loop) readRepeatedEnding(r *store.Reader, d Decision) (*secondFailure, 
 	if !repeated {
 		return nil, nil
 	}
-	events, err := r.EventsOfKind(0, GateVerdictKind, DrainGateVerdictKind, RefusalKind)
+	events, err := r.EventsOfKind(0, GateVerdictKind, LegacyGateVerdictKind, RefusalKind)
 	if err != nil {
 		return nil, err
 	}
@@ -166,7 +166,7 @@ func (l *Loop) readRepeatedEnding(r *store.Reader, d Decision) (*secondFailure, 
 			if e.ObjectID == nil || *e.ObjectID != id {
 				continue
 			}
-			if e.Kind == GateVerdictKind || e.Kind == DrainGateVerdictKind || e.Kind == RefusalKind {
+			if e.Kind == GateVerdictKind || e.Kind == LegacyGateVerdictKind || e.Kind == RefusalKind {
 				text += "\n" + e.Kind + ": " + string(e.Payload)
 			}
 		}

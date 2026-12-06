@@ -68,7 +68,7 @@ func TestSettlementSavesBlockedNoCandidateAndOrphanedWork(t *testing.T) {
 					t.Fatalf("saved: %+v", saved)
 				}
 				var n int
-				if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind IN ('gate.verdict','drain.candidate-ready')`).Scan(&n); err != nil {
+				if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind IN ('gate.verdict','drain.gate-verdict','drain.candidate-ready')`).Scan(&n); err != nil {
 					return err
 				}
 				if n != 0 {

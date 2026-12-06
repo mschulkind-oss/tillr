@@ -115,7 +115,7 @@ func (l *Loop) priorFixerFailedCheck(ctx context.Context, itemID string) string 
 	_ = l.readStore(ctx, func(r *store.Reader) error {
 		return r.QueryRow(
 			`SELECT COALESCE(json_extract(payload, '$.checks'), '') FROM events WHERE kind IN (?, ?) AND object_type = 'run' AND object_id = ? ORDER BY seq DESC LIMIT 1`,
-			GateVerdictKind, DrainGateVerdictKind, priorRunID,
+			GateVerdictKind, LegacyGateVerdictKind, priorRunID,
 		).Scan(&checksJSON)
 	})
 	extractFailed := func(raw json.RawMessage) string {

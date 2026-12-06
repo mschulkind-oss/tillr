@@ -580,7 +580,7 @@ func TestSettleFixerGatePhaseTwoAndEmptyIDs(t *testing.T) {
 	writePhase2Verdict := func(t *testing.T, root, base, tree, result string) func(Candidate) {
 		return func(c Candidate) {
 			path := filepath.Join(RunDir(root, c.RunID), GateVerdictRecord)
-			writeTestRecordEnvelope(t, path, GateVerdictKind, "verdict-phase2", map[string]any{
+			writeTestRecordEnvelope(t, path, LegacyGateVerdictKind, "verdict-phase2", map[string]any{
 				"verdict_id":      "verdict-phase2",
 				"plan_id":         "plan-phase2",
 				"registry_digest": "sha256:0000",

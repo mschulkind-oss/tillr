@@ -13,7 +13,7 @@ func TestDrainDualMatchReaders(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 
-	for _, verdictKind := range []string{GateVerdictKind, DrainGateVerdictKind} {
+	for _, verdictKind := range []string{GateVerdictKind, LegacyGateVerdictKind} {
 		t.Run(verdictKind, func(t *testing.T) {
 			t.Parallel()
 			storePath := filepath.Join(t.TempDir(), "tillr.db")
@@ -147,7 +147,7 @@ func TestDrainDualMatchReaders(t *testing.T) {
 				var laneCopyRunID string
 				if err := r.QueryRow(
 					`SELECT COALESCE(object_id, '') FROM events WHERE kind IN (?, ?) AND json_extract(payload, '$.head_sha') = ? ORDER BY seq DESC LIMIT 1`,
-					GateVerdictKind, DrainGateVerdictKind, "deadbeef",
+					GateVerdictKind, LegacyGateVerdictKind, "deadbeef",
 				).Scan(&laneCopyRunID); err != nil {
 					t.Fatalf("lane_copy query: %v", err)
 				}

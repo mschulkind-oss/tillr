@@ -83,7 +83,7 @@
       "item.add",
       "run.allocate",
       "run.finish",
-      "gate.verdict",
+      "drain.gate-verdict",
       "land.landing",
       "item.verdict"
     ]

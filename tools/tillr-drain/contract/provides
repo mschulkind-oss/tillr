@@ -66,3 +66,5 @@ table drain_sessions
 event drain.revert
 event drain.graph-completed
 event drain.refusal
+event drain.gate-plan
+event drain.gate-verdict

@@ -48,7 +48,7 @@ func TestProcessStepsGateReadsPassInheritedVerdict(t *testing.T) {
 	}
 	envBytes, err := record.Encode(record.Envelope{
 		RecordVersion: record.SupportedVersion,
-		Kind:          GateVerdictKind,
+		Kind:          LegacyGateVerdictKind,
 		ID:            "v-inh-1",
 		Producer:      record.Producer{System: record.System, Utility: "gate", Version: "0.1.0"},
 		CreatedAt:     time.Date(2026, 11, 19, 0, 0, 0, 0, time.UTC),
