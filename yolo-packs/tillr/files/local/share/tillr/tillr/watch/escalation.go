@@ -429,12 +429,18 @@ func (e Evaluator) planEscalations(rd StateQuerier, rules []Rule, now time.Time)
 		rung2Expr = "COALESCE((SELECT ae.escalated_at FROM alert_escalations ae WHERE ae.alert_id = a.alert_id AND ae.rung = 2), 0)"
 	}
 
+	ruleIDArgs := make([]any, 0, len(escalateRules))
+	for id := range escalateRules {
+		ruleIDArgs = append(ruleIDArgs, id)
+	}
+	ruleIDPlaceholders := "?" + strings.Repeat(",?", len(ruleIDArgs)-1)
+
 	rows, err := rd.Query(`SELECT a.alert_id, a.rule_id, a.subject_key, a.severity,
-		a.opened_at, a.last_observed_at, ` + ackedExpr + `, ` + invExpr + `, ` + trackExpr + `,
-		` + escToExpr + `, ` + rungExpr + `, ` + varsExpr + `, a.bundle_json, ` + rung2Expr + `
+		a.opened_at, a.last_observed_at, `+ackedExpr+`, `+invExpr+`, `+trackExpr+`,
+		`+escToExpr+`, `+rungExpr+`, `+varsExpr+`, a.bundle_json, `+rung2Expr+`
 		FROM alert_episodes a
-		WHERE a.state != 'resolved'
-		ORDER BY a.opened_at, a.alert_id`)
+		WHERE a.state != 'resolved' AND a.rule_id IN (`+ruleIDPlaceholders+`)
+		ORDER BY a.opened_at, a.alert_id`, ruleIDArgs...)
 	if err != nil {
 		return nil, err
 	}

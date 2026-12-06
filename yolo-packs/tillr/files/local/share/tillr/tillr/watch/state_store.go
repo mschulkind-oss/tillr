@@ -113,6 +113,9 @@ func storeWriter(tx *store.Tx) StateWriter {
 // storeReaderOf answers the tillr store reader behind q, or nil when q reads
 // a standalone state file.
 func storeReaderOf(q StateQuerier) *store.Reader {
+	if u, ok := q.(interface{ unwrap() StateQuerier }); ok {
+		q = u.unwrap()
+	}
 	switch v := q.(type) {
 	case *store.Reader:
 		return v

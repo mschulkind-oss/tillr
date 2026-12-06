@@ -339,7 +339,11 @@ func effectiveFirstLoadedSeq(r Rule, baselines map[string]ruleBaseline, defaultH
 }
 
 func effectiveLoadedSeq(r Rule, baselines map[string]ruleBaseline, defaultHead int64) int64 {
-	if b, ok := baselines[r.ID]; ok && b.enabled && b.definitionHash == definitionHash(r) {
+	return effectiveLoadedSeqWith(r, baselines, defaultHead, definitionHash)
+}
+
+func effectiveLoadedSeqWith(r Rule, baselines map[string]ruleBaseline, defaultHead int64, hashFn func(Rule) string) int64 {
+	if b, ok := baselines[r.ID]; ok && b.enabled && b.definitionHash == hashFn(r) {
 		return b.loadedSeq
 	}
 	return defaultHead
@@ -370,11 +374,22 @@ type ruleCacheEntry struct {
 	skipped          int
 }
 
+type defHashEntry struct {
+	rule Rule
+	hash string
+}
+
 type evalCache struct {
 	sourceKey              any
 	kinds                  map[string]*kindCache
 	rules                  map[string]*ruleCacheEntry
+	defHashes              map[string]defHashEntry
+	schema                 *schemaCache
 	git                    gitCache
+	charterLoaded          bool
+	charterMissing         bool
+	charterRaw             string
+	charterName            string
 	hasAlertTrackingCols   bool
 	hasAlertAckCols        bool
 	hasAlertSettlementCols bool
@@ -386,7 +401,21 @@ func newEvalCache(sourceKey any) *evalCache {
 		sourceKey: sourceKey,
 		kinds:     map[string]*kindCache{},
 		rules:     map[string]*ruleCacheEntry{},
+		defHashes: map[string]defHashEntry{},
+		schema:    newSchemaCache(),
 	}
+}
+
+func (c *evalCache) definitionHash(r Rule) string {
+	if c == nil {
+		return definitionHash(r)
+	}
+	if entry, ok := c.defHashes[r.ID]; ok && ruleEqual(entry.rule, r) {
+		return entry.hash
+	}
+	h := definitionHash(r)
+	c.defHashes[r.ID] = defHashEntry{rule: r, hash: h}
+	return h
 }
 
 func windowStartMillis(w When, now time.Time) int64 {
@@ -442,6 +471,9 @@ func ruleEqual(a, b Rule) bool {
 		a.When.ThresholdCommits == b.When.ThresholdCommits &&
 		a.When.Window == b.When.Window &&
 		a.When.ThresholdDuration == b.When.ThresholdDuration &&
+		a.When.Leader == b.When.Leader &&
+		a.When.Follower == b.When.Follower &&
+		a.When.Mode == b.When.Mode &&
 		a.When.KeepOnTerminalItem == b.When.KeepOnTerminalItem &&
 		exprEqual(a.When.Match, b.When.Match) &&
 		exprEqual(a.When.Reset, b.When.Reset) &&

@@ -24,6 +24,9 @@ CREATE TABLE IF NOT EXISTS watch_rule_baselines (
 type ruleBaselineColKey string
 
 func watchRuleBaselinesHasColumn(rd StateQuerier, name string) (bool, error) {
+	if sp, ok := rd.(schemaCacheProvider); ok {
+		return sp.schemaCache().tableHasColumn(rd, "watch_rule_baselines", name)
+	}
 	v, err := readOnce(rd, ruleBaselineColKey(name), func() (any, error) {
 		var ok bool
 		err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('watch_rule_baselines') WHERE name = ?)`, name).Scan(&ok)
@@ -48,6 +51,10 @@ func ensureRuleBaselinesEvalColumn(tx StateWriter) error {
 }
 
 func ruleDefinitionChanged(r Rule, baselines map[string]ruleBaseline) bool {
+	return ruleDefinitionChangedWith(r, baselines, definitionHash)
+}
+
+func ruleDefinitionChangedWith(r Rule, baselines map[string]ruleBaseline, hashFn func(Rule) string) bool {
 	b, ok := baselines[r.ID]
 	if !ok {
 		return false
@@ -56,7 +63,7 @@ func ruleDefinitionChanged(r Rule, baselines map[string]ruleBaseline) bool {
 	if evalHash == "" {
 		evalHash = b.definitionHash
 	}
-	return evalHash != definitionHash(r)
+	return evalHash != hashFn(r)
 }
 
 func readRuleBaselines(rd StateQuerier) (map[string]ruleBaseline, error) {
@@ -119,13 +126,17 @@ func readRuleBaselineRow(q interface {
 }
 
 func (changes *episodeChanges) planBaselines(rules []Rule, results []RuleResult, fullRules []Rule, live bool, baselines map[string]ruleBaseline, startHead int64, now time.Time) {
+	changes.planBaselinesWith(rules, results, fullRules, live, baselines, startHead, now, definitionHash)
+}
+
+func (changes *episodeChanges) planBaselinesWith(rules []Rule, results []RuleResult, fullRules []Rule, live bool, baselines map[string]ruleBaseline, startHead int64, now time.Time, hashFn func(Rule) string) {
 	nowMS := now.UnixMilli()
 	seen := make(map[string]bool, len(rules))
 	for i, r := range rules {
 		seen[r.ID] = true
 		res := results[i]
 		if !res.Disabled && res.Diagnostic() == "" {
-			hash := definitionHash(r)
+			hash := hashFn(r)
 			row, exists := baselines[r.ID]
 			if !exists {
 				ruleID := r.ID
@@ -160,7 +171,7 @@ func (changes *episodeChanges) planBaselines(rules []Rule, results []RuleResult,
 			}
 		} else if res.Diagnostic() != "" {
 			if row, exists := baselines[r.ID]; exists {
-				hash := definitionHash(r)
+				hash := hashFn(r)
 				if row.enabled || row.definitionHash != hash || row.evalDefinitionHash != hash {
 					ruleID := r.ID
 					*changes = append(*changes, func(tx StateWriter) error {

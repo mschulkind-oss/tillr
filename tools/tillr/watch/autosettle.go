@@ -11,7 +11,7 @@ import (
 // that were investigated and whose governing fix item has landed (D-TW-AF5).
 // Episodes that are not investigated, have no linked fix item, or whose item
 // is not in landed or resolved-elsewhere are never touched (R-AW1, OQ-TWAF2).
-func (changes *episodeChanges) autoSettleInvestigated(rd *store.Reader, now time.Time) error {
+func (changes *episodeChanges) autoSettleInvestigated(rd StateQuerier, storeRd *store.Reader, now time.Time) error {
 	hasSettle, err := hasSettlementColumns(rd)
 	if err != nil || !hasSettle {
 		return err
@@ -77,7 +77,7 @@ func (changes *episodeChanges) autoSettleInvestigated(rd *store.Reader, now time
 	if len(gov) == 0 {
 		return nil
 	}
-	lookup, err := newStoreItemTerminal(rd, nil, ids)
+	lookup, err := newStoreItemTerminal(storeRd, nil, ids)
 	if err != nil || !lookup.ready {
 		return err
 	}

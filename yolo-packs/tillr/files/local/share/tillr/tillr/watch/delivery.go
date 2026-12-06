@@ -48,7 +48,8 @@ func (e Evaluator) Pending(ctx context.Context, owner string) ([]Notice, error) 
 	triageOwner := isTriageOwner(owner)
 	acceptsEscalations := ownerAcceptsEscalations(owner)
 	var notices []Notice
-	err := e.watchState().ReadState(ctx, func(rd StateReader) error {
+	err := e.watchState().ReadState(ctx, func(rawRd StateReader) error {
+		rd := withSchemaCache(rawRd, e.cache)
 		t := noticeTables(rd)
 		hasSettlement, err := alertEpisodesHasColumn(rd, "settlement_state")
 		if err != nil {
@@ -299,7 +300,8 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 	}
 	now := e.now()
 	var reminders []UnsettledReminder
-	err := e.watchState().ReadState(ctx, func(rd StateReader) error {
+	err := e.watchState().ReadState(ctx, func(rawRd StateReader) error {
+		rd := withSchemaCache(rawRd, e.cache)
 		t := noticeTables(rd)
 		hasAlerts, err := tableExists(rd, "alert_episodes")
 		if err != nil || !hasAlerts {

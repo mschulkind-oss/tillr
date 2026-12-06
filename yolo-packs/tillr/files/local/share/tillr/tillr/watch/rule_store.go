@@ -33,12 +33,32 @@ type EffectiveRule struct {
 	Source string
 }
 
+func isSortedUniqueByID(rules []Rule) bool {
+	for i := 1; i < len(rules); i++ {
+		if rules[i-1].ID >= rules[i].ID {
+			return false
+		}
+	}
+	return true
+}
+
 // EffectiveRules returns the validated effective rules in ID order with their source.
 // A stored rule replaces the whole file or shipped rule of the same ID, even when disabled.
 func EffectiveRules(rd StateQuerier, fileRules []Rule) ([]EffectiveRule, error) {
 	stored, err := ReadStoredRules(rd)
 	if err != nil {
 		return nil, err
+	}
+	if len(stored) == 0 && isSortedUniqueByID(fileRules) {
+		result := make([]EffectiveRule, len(fileRules))
+		for i, r := range fileRules {
+			src := r.origin
+			if src == "" {
+				src = RuleSourceFile
+			}
+			result[i] = EffectiveRule{Rule: r, Source: src}
+		}
+		return result, nil
 	}
 	byID := make(map[string]EffectiveRule, len(fileRules)+len(stored))
 	for _, r := range fileRules {
@@ -67,15 +87,31 @@ func ReadEffectiveRules(rd StateQuerier, fileRules []Rule) ([]Rule, error) {
 }
 
 func readEffectiveRules(rd StateQuerier, fileRules []Rule) ([]Rule, map[string]bool, error) {
-	effective, err := EffectiveRules(rd, fileRules)
+	stored, err := ReadStoredRules(rd)
 	if err != nil {
 		return nil, nil, err
 	}
+	if len(stored) == 0 && isSortedUniqueByID(fileRules) {
+		return fileRules, nil, nil
+	}
+	byID := make(map[string]EffectiveRule, len(fileRules)+len(stored))
+	for _, r := range fileRules {
+		src := r.origin
+		if src == "" {
+			src = RuleSourceFile
+		}
+		byID[r.ID] = EffectiveRule{Rule: r, Source: src}
+	}
+	for _, r := range stored {
+		r.origin = RuleSourceStore
+		byID[r.ID] = EffectiveRule{Rule: r, Source: RuleSourceStore}
+	}
 	disabledOverrides := make(map[string]bool)
-	result := make([]Rule, len(effective))
-	for i, r := range effective {
-		result[i] = r.Rule
-		if r.Source == "store" && !r.Enabled {
+	result := make([]Rule, 0, len(byID))
+	for _, id := range slices.Sorted(maps.Keys(byID)) {
+		r := byID[id]
+		result = append(result, r.Rule)
+		if r.Source == RuleSourceStore && !r.Enabled {
 			disabledOverrides[r.ID] = true
 		}
 	}
@@ -135,6 +171,9 @@ func isMissingTableError(err error, table string) bool {
 }
 
 func tableExists(rd StateQuerier, table string) (bool, error) {
+	if sp, ok := rd.(schemaCacheProvider); ok {
+		return sp.schemaCache().tableExists(rd, table)
+	}
 	var exists bool
 	err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?)`, table).Scan(&exists)
 	return exists, err

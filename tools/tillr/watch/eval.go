@@ -620,17 +620,18 @@ func (e *Evaluator) evaluateRules(ctx context.Context, live bool) ([]RuleResult,
 		var rules []Rule
 		var fixerSHAs []string
 		var charterName string
-		if err := e.Store.ReadTx(ctx, func(rd *store.Reader) error {
+		if err := e.Store.ReadTx(ctx, func(rawRd *store.Reader) error {
+			rd := withSchemaCache(rawRd, e.cache)
 			var err error
-			startHead, err = rd.EventHeadSeq()
+			startHead, err = rawRd.EventHeadSeq()
 			if err == nil {
 				rules, _, err = readRules(rd)
 			}
 			if err == nil {
-				charterName = charterNameForReader(rd)
+				charterName = charterNameForReaderWith(rawRd, e.cache)
 			}
 			if err == nil && needsFixerCandidates(rulesInCharterScope(rules, charterName)) {
-				fixerSHAs, err = readFixerCandidateSHAs(rd)
+				fixerSHAs, err = readFixerCandidateSHAs(rawRd)
 			}
 			return err
 		}); err != nil {
@@ -653,12 +654,13 @@ func (e *Evaluator) evaluateRules(ctx context.Context, live bool) ([]RuleResult,
 		}
 		var results []RuleResult
 		var ownerNotices []notify.OwnerEscalationNotice
-		err = e.Store.ApplyPlan(ctx, func(rd *store.Reader) (func(*store.Tx) error, error) {
+		err = e.Store.ApplyPlan(ctx, func(rawRd *store.Reader) (func(*store.Tx) error, error) {
+			rd := withSchemaCache(rawRd, e.cache)
 			rules, disabledOverrides, err := readRules(rd)
 			if err != nil {
 				return nil, err
 			}
-			if !git.covers(rulesInCharterScope(rules, charterNameForReader(rd))) {
+			if !git.covers(rulesInCharterScope(rules, charterNameForReaderWith(rawRd, e.cache))) {
 				return nil, errNewGitFact
 			}
 			baselines, err := readRuleBaselines(rd)
@@ -674,19 +676,19 @@ func (e *Evaluator) evaluateRules(ctx context.Context, live bool) ([]RuleResult,
 				return nil, err
 			}
 			var derived []map[string]*condition
-			results, derived, err = e.deriveRules(rd, rules, git, ancestors, now, e.cache, baselines, startHead, &activeSnap)
+			results, derived, err = e.deriveRules(rawRd, rules, git, ancestors, now, e.cache, baselines, startHead, &activeSnap)
 			if err != nil {
 				return nil, err
 			}
 			var lookup itemTerminalChecker
 			if candidateIDs := candidateItemTerminalIDs(derived, rules, activeSnap, silences.active); len(candidateIDs) > 0 {
-				lookup, err = newStoreItemTerminal(rd, e.cache, candidateIDs)
+				lookup, err = newStoreItemTerminal(rawRd, e.cache, candidateIDs)
 				if err != nil {
 					return nil, err
 				}
 			}
 			silences.evaluateAutoLift(rules, derived, activeSnap.forRule, startHead, now, lookup)
-			snapHead, err := rd.EventHeadSeq()
+			snapHead, err := rawRd.EventHeadSeq()
 			if err != nil {
 				return nil, err
 			}
@@ -704,7 +706,7 @@ func (e *Evaluator) evaluateRules(ctx context.Context, live bool) ([]RuleResult,
 			changes.liftSilences(silences.liftedNow, now)
 			for i, subjects := range derived {
 				rule := rules[i]
-				defChanged := ruleDefinitionChanged(rule, baselines)
+				defChanged := ruleDefinitionChangedWith(rule, baselines, e.cache.definitionHash)
 				if subjects == nil {
 					if !disabledOverrides[rule.ID] && !(defChanged && results[i].Diagnostic() != "") {
 						continue
@@ -713,7 +715,7 @@ func (e *Evaluator) evaluateRules(ctx context.Context, live bool) ([]RuleResult,
 					subjects = make(map[string]*condition)
 				}
 				reconciled[rule.ID] = true
-				loadedSeq := effectiveLoadedSeq(rule, baselines, startHead)
+				loadedSeq := effectiveLoadedSeqWith(rule, baselines, startHead, e.cache.definitionHash)
 				qCfg := e.quietConfig()
 				if err := changes.reconcile(rd, rule, subjects, activeSnap.forRule(rule.ID), startHead, snapHead, loadedSeq, defChanged, now, lookup, silences, &qCfg); err != nil {
 					return nil, fmt.Errorf("rule %s: %w", rule.ID, err)
@@ -722,14 +724,14 @@ func (e *Evaluator) evaluateRules(ctx context.Context, live bool) ([]RuleResult,
 			if err := changes.resolveTerminalRemaining(rd, activeSnap, ruleByID, reconciled, snapHead, now, lookup); err != nil {
 				return nil, err
 			}
-			if err := changes.autoSettleInvestigated(rd, now); err != nil {
+			if err := changes.autoSettleInvestigated(rd, rawRd, now); err != nil {
 				return nil, err
 			}
 			fullRules := rules
 			if !live {
 				fullRules = e.Rules
 			}
-			changes.planBaselines(rules, results, fullRules, live, baselines, startHead, now)
+			changes.planBaselinesWith(rules, results, fullRules, live, baselines, startHead, now, e.cache.definitionHash)
 			escTransitions, err := e.planEscalations(rd, rules, now)
 			if err != nil {
 				return nil, err

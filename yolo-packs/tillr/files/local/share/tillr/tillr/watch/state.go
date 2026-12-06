@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"sync"
 	"time"
 )
 
@@ -81,6 +82,9 @@ var storeTables = StateTables{Events: "events", Delivery: "foreground_delivery"}
 // noticeTables names the notice log and delivery cursor tables q reads: the
 // tillr store's unless q is a backend transaction that names its own.
 func noticeTables(q StateQuerier) StateTables {
+	if u, ok := q.(interface{ unwrap() StateQuerier }); ok {
+		q = u.unwrap()
+	}
 	if t, ok := q.(stateTabler); ok {
 		return t.stateTables()
 	}
@@ -91,6 +95,9 @@ func noticeTables(q StateQuerier) StateTables {
 // the tillr store's event head, or for a standalone state file the newest
 // recorded source cursor.
 func stateHeadSeq(q StateQuerier) (int64, error) {
+	if u, ok := q.(interface{ unwrap() StateQuerier }); ok {
+		q = u.unwrap()
+	}
 	if h, ok := q.(interface{ EventHeadSeq() (int64, error) }); ok {
 		return h.EventHeadSeq()
 	}
@@ -108,4 +115,86 @@ func readOnce(q StateQuerier, key any, load func() (any, error)) (any, error) {
 		return ro.ReadOnce(key, load)
 	}
 	return load()
+}
+
+type schemaColKey struct {
+	table string
+	col   string
+}
+
+type schemaCache struct {
+	mu     sync.Mutex
+	tables map[string]bool
+	cols   map[schemaColKey]bool
+}
+
+func newSchemaCache() *schemaCache {
+	return &schemaCache{
+		tables: map[string]bool{},
+		cols:   map[schemaColKey]bool{},
+	}
+}
+
+func (c *schemaCache) tableExists(rd StateQuerier, table string) (bool, error) {
+	c.mu.Lock()
+	ok := c.tables[table]
+	c.mu.Unlock()
+	if ok {
+		return true, nil
+	}
+	var exists bool
+	if err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?)`, table).Scan(&exists); err != nil {
+		return false, err
+	}
+	if exists {
+		c.mu.Lock()
+		c.tables[table] = true
+		c.mu.Unlock()
+	}
+	return exists, nil
+}
+
+func (c *schemaCache) tableHasColumn(rd StateQuerier, table, col string) (bool, error) {
+	key := schemaColKey{table: table, col: col}
+	c.mu.Lock()
+	ok := c.cols[key]
+	c.mu.Unlock()
+	if ok {
+		return true, nil
+	}
+	var exists bool
+	if err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('`+table+`') WHERE name = ?)`, col).Scan(&exists); err != nil {
+		return false, err
+	}
+	if exists {
+		c.mu.Lock()
+		c.cols[key] = true
+		c.mu.Unlock()
+	}
+	return exists, nil
+}
+
+type schemaCacheProvider interface {
+	schemaCache() *schemaCache
+}
+
+type schemaCachedQuerier struct {
+	StateQuerier
+	cache *schemaCache
+}
+
+func (q schemaCachedQuerier) schemaCache() *schemaCache { return q.cache }
+func (q schemaCachedQuerier) unwrap() StateQuerier      { return q.StateQuerier }
+func (q schemaCachedQuerier) ReadOnce(key any, load func() (any, error)) (any, error) {
+	return readOnce(q.StateQuerier, key, load)
+}
+
+func withSchemaCache(rd StateQuerier, cache *evalCache) StateQuerier {
+	if cache == nil || cache.schema == nil {
+		return rd
+	}
+	if _, ok := rd.(schemaCacheProvider); ok {
+		return rd
+	}
+	return schemaCachedQuerier{StateQuerier: rd, cache: cache.schema}
 }

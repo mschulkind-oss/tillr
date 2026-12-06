@@ -298,9 +298,39 @@ func (s Status) markAttached(attached func(string) (bool, error)) (Status, error
 }
 
 func charterNameForReader(rd StateQuerier) string {
+	return charterNameForReaderWith(rd, nil)
+}
+
+func charterNameForReaderWith(rd StateQuerier, cache *evalCache) string {
 	srd := storeReaderOf(rd)
 	if srd == nil {
 		return ""
+	}
+	if cache != nil {
+		var raw string
+		err := srd.QueryRow(`SELECT value FROM meta WHERE key = 'definition'`).Scan(&raw)
+		if err == nil && cache.charterLoaded && !cache.charterMissing && raw == cache.charterRaw {
+			return cache.charterName
+		}
+		if errors.Is(err, sql.ErrNoRows) && cache.charterLoaded && cache.charterMissing {
+			return cache.charterName
+		}
+		rec, defErr := definition.ForReader(srd)
+		if defErr != nil {
+			return ""
+		}
+		if err == nil {
+			cache.charterLoaded = true
+			cache.charterMissing = false
+			cache.charterRaw = raw
+			cache.charterName = rec.Parsed.Name
+		} else if errors.Is(err, sql.ErrNoRows) {
+			cache.charterLoaded = true
+			cache.charterMissing = true
+			cache.charterRaw = ""
+			cache.charterName = rec.Parsed.Name
+		}
+		return rec.Parsed.Name
 	}
 	rec, err := definition.ForReader(srd)
 	if err != nil {
@@ -342,6 +372,9 @@ func statusTime(ms int64) string { return time.UnixMilli(ms).UTC().Format(time.R
 type alertEpisodeColKey string
 
 func alertEpisodesHasColumn(rd StateQuerier, name string) (bool, error) {
+	if sp, ok := rd.(schemaCacheProvider); ok {
+		return sp.schemaCache().tableHasColumn(rd, "alert_episodes", name)
+	}
 	v, err := readOnce(rd, alertEpisodeColKey(name), func() (any, error) {
 		var ok bool
 		err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('alert_episodes') WHERE name = ?)`, name).Scan(&ok)

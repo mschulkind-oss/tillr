@@ -211,6 +211,9 @@ func governingFixItemID(rd StateQuerier, alertID, trackingItemID string) (string
 }
 
 func tableHasColumn(rd StateQuerier, table, col string) (bool, error) {
+	if sp, ok := rd.(schemaCacheProvider); ok {
+		return sp.schemaCache().tableHasColumn(rd, table, col)
+	}
 	var exists bool
 	err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('`+table+`') WHERE name = ?)`, col).Scan(&exists)
 	return exists, err
