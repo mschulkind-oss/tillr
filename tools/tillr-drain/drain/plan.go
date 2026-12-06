@@ -2157,20 +2157,43 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 					}
 				}
 			}
+			var reused []string
+			reusedFrom := 0
 			if !retainedGraph && e == nil {
 				if conflict, ok := p.conflicts[item.ItemID]; ok && conflict.Status == "answered" && conflict.RunID != "" {
 					orig := p.inputDecision(conflict.RunID)
 					if orig.Workflow != nil && orig.NodeIndex >= 0 && orig.NodeIndex < len(orig.Workflow.Stages) && conflict.ObjectorHeadSHA != "" {
 						w, resumeNode, loadErr = orig.Workflow, orig.NodeIndex, nil
 						retainedGraph = true
+						if resumeNode > 0 && hasNodes {
+							reusedFrom = orig.Attempt
+							if reusedFrom == 0 {
+								reusedFrom = p.nodeCounts[item.ItemID]
+							}
+							if reusedFrom > 0 {
+								if err := p.withReader(func(r *store.Reader) error {
+									outcomes, oErr := workflowOutcomes(r, item.ItemID, reusedFrom)
+									if oErr != nil {
+										return oErr
+									}
+									for i := 0; i < resumeNode; i++ {
+										st := w.Stages[i]
+										if st.Access == "read_only" && (outcomes[st.ID] == "passed" || outcomes[st.ID] == "skipped") {
+											reused = append(reused, st.ID)
+										}
+									}
+									return nil
+								}); err != nil {
+									return nil, nil, readFailure(err)
+								}
+							}
+						}
 					} else if orig.Workflow == nil && source == "implicit" && w != nil && loadErr == nil {
 						resumeNode = 0
 						retainedGraph = true
 					}
 				}
 			}
-			var reused []string
-			reusedFrom := 0
 			if _, retrying := retries[item.ItemID]; retrying && !retainedGraph && w != nil && loadErr == nil && hasNodes {
 				reusedFrom = p.nextAttempt(item.ItemID) - 1
 				if n := p.nodeCounts[item.ItemID]; n > 0 {
@@ -2340,7 +2363,7 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 				if decision.BlockConflict == nil && decision.SplitCall == nil && decision.RewriteCall == nil && !decision.FilingRead && decision.RepeatedUnfixed == nil {
 					decision.SelectedWorkflow, decision.WorkflowSource = selected, source
 				}
-				if len(reused) > 0 && decision.Action == ActionRetry {
+				if len(reused) > 0 && (decision.Action == ActionRetry || (decision.ConflictID != "" && decision.Action == ActionDispatch)) {
 					decision.ReusedNodes, decision.ReusedAttempt = reused, reusedFrom
 				} else if len(reused) > 0 {
 					resumeNode = 0

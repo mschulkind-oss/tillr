@@ -630,3 +630,124 @@ func TestFiledRequestTechnicalHoldDesignSeatEscalatesToOwner(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkflowResumesAfterAnsweredConflictWithoutRerunningPlan(t *testing.T) {
+	worker := counting + `
+if grep -q 'Use atomic snapshot swap' ../brief.md; then
+  printf 'implemented\n' > work.txt
+  git add work.txt
+  git -c user.name=stub -c user.email=stub@example.invalid commit -qm 'implement work'
+  printf 'RESULT: done\n'
+else
+  printf 'OBSTACLE: seat\nTRIED: initial attempt\nMISSING: design guidance\nRESULT: blocked\n'
+fi
+`
+	designer := counting + `
+printf 'Use atomic snapshot swap.\nNEXT-ACTOR: build\nRESULT: done\n'
+`
+	planner := counting + `
+printf 'Plan: edit work.txt\nRESULT: done\n'
+`
+	verifier := counting + `
+if [ ! -f work.txt ]; then
+  printf 'missing work.txt: base_sha was checked out over work commit\nRESULT: failed\n'
+  exit 0
+fi
+printf 'RESULT: done\n'
+`
+	f, itemID, steps := filedRequestObstacleFixture(t, "Implement feature X.", []string{"Feature X works"}, worker, designer)
+	wfDir := filepath.Join(f.root, "config", "tillr", "workflows")
+	if err := os.MkdirAll(wfDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wfJSON := `{
+  "name": "plan-work-verify",
+  "version": 1,
+  "stages": [
+    {"id": "plan", "kind": "agent", "seat": "plan", "access": "read_only"},
+    {"id": "work", "kind": "agent", "seat": "build", "access": "write"},
+    {"id": "verify", "kind": "agent", "seat": "verify", "access": "read_only"}
+  ],
+  "edges": [
+    {"from_node": "plan", "to_node": "work"},
+    {"from_node": "work", "to_node": "verify"}
+  ],
+  "exit": {"requires_nodes": ["plan", "work", "verify"], "requires_candidate": "commit_required"}
+}`
+	writeFile(t, filepath.Join(wfDir, "plan-work-verify@v1.json"), wfJSON)
+	git(t, f.root, "add", "config/tillr/workflows/plan-work-verify@v1.json")
+	git(t, f.root, "commit", "-m", "add plan-work-verify workflow")
+
+	f.policy.Seats["plan"] = "planner"
+	f.policy.Seats["verify"] = "verifier"
+	f.policy.Backends["planner"] = drain.Backend{Adapter: stub(t, "planner", planner), Model: "plan-model"}
+	f.policy.Backends["verifier"] = drain.Backend{Adapter: stub(t, "verifier", verifier), Model: "verify-model"}
+
+	s, err := store.Open(context.Background(), f.store, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET workflow='plan-work-verify@v1' WHERE item_id=?`, itemID)
+		return err
+	}); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	s.Close()
+
+	stage := &drain.LaneStager{Root: f.root, Store: f.store, LaneRoot: f.laneRoot, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), Now: func() time.Time { return steps.Now() }}
+	result, err := routeLoop(t, f, steps, stage, os.Stderr).Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Landed != 1 {
+		t.Fatalf("result = %+v, want Landed=1", result)
+	}
+	if got := itemStateOf(t, f.store, itemID); got != "landed" {
+		t.Fatalf("state = %s, want landed", got)
+	}
+	if got := countMatching(lines(t, f.count), "planner"); got != 1 {
+		t.Fatalf("planner ran %d times, want 1 (lines: %v)", got, lines(t, f.count))
+	}
+	if got := countMatching(lines(t, f.count), "verifier"); got != 1 {
+		t.Fatalf("verifier ran %d times, want 1 (lines: %v)", got, lines(t, f.count))
+	}
+
+	var resumedDecision *drain.Decision
+	for _, e := range eventsOf(t, f.store) {
+		if e.Kind == "drain.started" {
+			var w struct {
+				Decision drain.Decision `json:"decision"`
+			}
+			if err := json.Unmarshal(e.Payload, &w); err == nil && w.Decision.Reason == drain.ReasonConflictAnswered {
+				d := w.Decision
+				resumedDecision = &d
+			}
+		}
+	}
+	if resumedDecision == nil {
+		t.Fatal("missing conflict-answered drain.started decision")
+	}
+	if len(resumedDecision.ReusedNodes) != 1 || resumedDecision.ReusedNodes[0] != "plan" {
+		t.Fatalf("resumed ReusedNodes = %v, want [plan]", resumedDecision.ReusedNodes)
+	}
+
+	rs, err := store.OpenRead(context.Background(), f.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rs.Close()
+	if err := rs.ReadTx(context.Background(), func(r *store.Reader) error {
+		var count int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM node_reused WHERE item_id=? AND attempt=? AND node_id='plan'`, itemID, resumedDecision.Attempt).Scan(&count); err != nil {
+			return err
+		}
+		if count != 1 {
+			t.Fatalf("node_reused count for (item=%s, attempt=%d, node_id=plan) = %d, want 1", itemID, resumedDecision.Attempt, count)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

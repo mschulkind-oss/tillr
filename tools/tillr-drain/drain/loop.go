@@ -2639,7 +2639,7 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 		// a later node (retainedReaders), on the current trunk and on whatever lane the plan
 		// offered. Its first node is staged fresh, like node 0: it continues no lane state,
 		// so the lane is not required to sit at this attempt's node start.
-		freshRetry := len(decision.ReusedNodes) > 0 && !decision.WorkflowRestart
+		freshRetry := len(decision.ReusedNodes) > 0 && !decision.WorkflowRestart && decision.ConflictID == ""
 		resumeCommitted := false
 		if decision.Workflow != nil {
 			node := decision.Workflow.Stages[decision.NodeIndex]
