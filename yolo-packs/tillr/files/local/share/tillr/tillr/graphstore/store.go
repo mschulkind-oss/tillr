@@ -36,6 +36,14 @@ type Store interface {
 	ReviseItem(ctx context.Context, req ReviseItemRequest) (Result, error)
 	// ChangeQueue sets rank or adds or removes an inter-item edge.
 	ChangeQueue(ctx context.Context, req ChangeQueueRequest) (Result, error)
+	// TransformQueue adds, replaces or removes queue-graph nodes and edges in fog.
+	TransformQueue(ctx context.Context, req TransformQueueRequest) (Result, error)
+	// ClaimQueueNode fixes a queue-graph node.
+	ClaimQueueNode(ctx context.Context, req ClaimQueueNodeRequest) (Result, error)
+	// EndQueueNode makes a queue-graph node done with its ending.
+	EndQueueNode(ctx context.Context, req EndQueueNodeRequest) (Result, error)
+	// NoteQueueNode records bookkeeping against a running queue-graph node.
+	NoteQueueNode(ctx context.Context, req NoteQueueNodeRequest) (Result, error)
 	// RecordFact appends a fact of a declared kind.
 	RecordFact(ctx context.Context, req RecordFactRequest) (Result, error)
 

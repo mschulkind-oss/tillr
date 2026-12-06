@@ -18,7 +18,13 @@ type Factory func(t *testing.T, p graphstore.Policy) graphstore.Store
 
 // Policy is the policy the suite runs under.
 func Policy() graphstore.Policy {
-	return graphstore.NewPolicy([]string{"build", "design"}, []string{"gate", "land"}, []string{"backend-reopens"})
+	return graphstore.NewPolicy([]string{"build", "design"}, []string{"gate", "land"}, []string{
+		"backend-reopens",
+		graphstore.FactTrunkGreen,
+		graphstore.FactTrunkRed,
+		graphstore.FactTrunkCheckDisabled,
+		graphstore.FactOwnerRelease,
+	})
 }
 
 var ctx = context.Background()
@@ -96,6 +102,8 @@ func Run(t *testing.T, newStore Factory) {
 		{"ListReadyNodesInRankOrder", caseReady},
 		{"ChangeQueueAndReadQueue", caseQueue},
 		{"RecordFact", caseFact},
+		{"QueueGraphNodesAndFogChecks", caseQueueGraph},
+		{"TrunkFactsRoundTrip", caseTrunkFacts},
 		{"RequestIDDeduplicates", caseDedup},
 		{"ConcurrentClaimHasOneWinner", caseConcurrentClaim},
 		{"CursorReplay", caseCursor},
@@ -464,5 +472,234 @@ func caseWaitPast(f *fixture) {
 	h, _ := f.s.Head(ctx)
 	if _, err := f.s.WaitPast(cctx, h); err == nil {
 		f.t.Fatal("WaitPast ignored its context")
+	}
+}
+
+func caseQueueGraph(f *fixture) {
+	// Item graph + item ListReadyNodes remain isolated from queue-graph nodes.
+	f.item("a")
+	f.add("a", 1, []graphstore.Node{work("n1")})
+
+	// Item Transform refuses queue-only kinds.
+	f.no(graphstore.ReasonMalformed)(f.s.Transform(ctx, graphstore.TransformRequest{
+		RequestID: f.id(), ItemID: "a", Base: 2,
+		Add: []graphstore.Node{{ID: "bad-proof", Kind: graphstore.KindProof}},
+	}))
+
+	fullProof := graphstore.QueueNode{
+		ID:      "proof-full",
+		Kind:    graphstore.KindProof,
+		Command: "gate",
+		Proof:   &graphstore.ProofSpec{Mode: "full", CommitSHA: "tip-1", Checks: []string{"k1", "k2"}},
+	}
+	bisectProof := graphstore.QueueNode{
+		ID:   "proof-bisect",
+		Kind: graphstore.KindProof,
+		Proof: &graphstore.ProofSpec{
+			Mode: "bisect", CommitSHA: "mid-1", Checks: []string{"k2"},
+			BisectCheck: "k2", GreenSHA: "green-0", RedSHA: "tip-1", ParentProofID: "proof-full", CandidateLandingID: "land-1",
+		},
+	}
+	qPlan := graphstore.QueueNode{ID: "qplan-1", Kind: graphstore.KindQueuePlan, Seat: "design"}
+	revertNode := graphstore.QueueNode{
+		ID:      "rev-1",
+		Kind:    graphstore.KindLandAttempt,
+		Command: "land",
+		Revert: &graphstore.RevertSpec{
+			Target: "revert", CheckID: "k2", AttributedLandingID: "land-1",
+			AttributedItemID: "item-1", AttributedCommitSHA: "mid-1", BaseTipSHA: "tip-1",
+		},
+	}
+
+	// TransformQueue request-id idempotency.
+	tReq := graphstore.TransformQueueRequest{
+		RequestID: "tq-1",
+		Base:      0,
+		Rule:      "r-queue",
+		Add:       []graphstore.QueueNode{fullProof, bisectProof, qPlan, revertNode},
+		AddEdges:  []graphstore.Edge{{Type: graphstore.EdgeAfter, From: "proof-full", To: "proof-bisect"}},
+	}
+	first := f.ok(f.s.TransformQueue(ctx, tReq))
+	again := f.ok(f.s.TransformQueue(ctx, tReq))
+	if again.Seq != first.Seq || again.Revision != first.Revision {
+		f.t.Fatalf("TransformQueue dedup mismatch: first=%+v again=%+v", first, again)
+	}
+
+	// Queue nodes never appear in item ListReadyNodes.
+	ready, err := f.s.ListReadyNodes(ctx, 0)
+	if err != nil || len(ready) != 1 || ready[0].ItemID != "a" || ready[0].NodeID != "n1" {
+		f.t.Fatalf("ListReadyNodes polluted: %+v, %v", ready, err)
+	}
+
+	// Cannot claim bisect before proof-full is done.
+	f.no(graphstore.ReasonClaim)(f.s.ClaimQueueNode(ctx, graphstore.ClaimQueueNodeRequest{
+		RequestID: f.id(), NodeID: "proof-bisect", Base: first.Revision, By: "drain",
+	}))
+
+	// Claim proof-full.
+	cRes := f.ok(f.s.ClaimQueueNode(ctx, graphstore.ClaimQueueNodeRequest{
+		RequestID: f.id(), NodeID: "proof-full", Base: first.Revision, By: "drain", Lane: "L-proof",
+	}))
+	// Fixed proof node cannot be modified or removed.
+	badMod := fullProof
+	badMod.Proof = &graphstore.ProofSpec{Mode: "full", CommitSHA: "other", Checks: []string{"k1"}}
+	f.no(graphstore.ReasonFixedField)(f.s.TransformQueue(ctx, graphstore.TransformQueueRequest{
+		RequestID: f.id(), Base: cRes.Revision, Replace: []graphstore.QueueNode{badMod},
+	}))
+
+	// NoteQueueNode preserves NoteProgress and NoteException without advancing queue revision.
+	n1 := f.ok(f.s.NoteQueueNode(ctx, graphstore.NoteQueueNodeRequest{
+		RequestID: f.id(), NodeID: "proof-full",
+		Note: graphstore.NoteRecord{
+			Kind:     graphstore.NoteProgress,
+			Progress: &graphstore.ProofProgressNote{CheckID: "k1", Status: "pass", OutputHash: "h1"},
+		},
+	}))
+	n2 := f.ok(f.s.NoteQueueNode(ctx, graphstore.NoteQueueNodeRequest{
+		RequestID: f.id(), NodeID: "proof-full",
+		Note: graphstore.NoteRecord{
+			Kind:      graphstore.NoteException,
+			Exception: &graphstore.ExceptionNote{Observation: "no-verdict: restart", InterruptedChecks: []string{"k2"}},
+		},
+	}))
+	if n1.Revision != cRes.Revision || n2.Revision != cRes.Revision {
+		f.t.Fatalf("NoteQueueNode changed revision: %d -> %d / %d", cRes.Revision, n1.Revision, n2.Revision)
+	}
+
+	// EndQueueNode refuses "no-verdict" under check 8, then accepts red with structured outputs.
+	f.no(graphstore.ReasonEnding)(f.s.EndQueueNode(ctx, graphstore.EndQueueNodeRequest{
+		RequestID: f.id(), NodeID: "proof-full",
+		Ending: graphstore.Ending{Cause: "no-verdict"},
+	}))
+	eRes := f.ok(f.s.EndQueueNode(ctx, graphstore.EndQueueNodeRequest{
+		RequestID: f.id(), NodeID: "proof-full",
+		Ending: graphstore.Ending{
+			Cause: "red",
+			Proof: &graphstore.ProofEnding{
+				CommitSHA:     "tip-1",
+				PassingChecks: []string{"k1"},
+				FailingChecks: []graphstore.ProofCheckOutput{{CheckID: "k2", OutputHash: "h2", OutputExcerpt: "failed", Reads: []string{"tools/"}}},
+			},
+		},
+	}))
+
+	// Claim and end bisect (green), qplan (proposed), and revert (refused).
+	_ = f.ok(f.s.ClaimQueueNode(ctx, graphstore.ClaimQueueNodeRequest{
+		RequestID: f.id(), NodeID: "proof-bisect", Base: eRes.Revision, By: "drain",
+	}))
+	bEnd := f.ok(f.s.EndQueueNode(ctx, graphstore.EndQueueNodeRequest{
+		RequestID: f.id(), NodeID: "proof-bisect",
+		Ending: graphstore.Ending{
+			Cause: "green",
+			Proof: &graphstore.ProofEnding{CommitSHA: "mid-1", ChecksPassed: []string{"k2"}, OutputHashes: map[string]string{"k2": "h-ok"}},
+		},
+	}))
+	_ = f.ok(f.s.ClaimQueueNode(ctx, graphstore.ClaimQueueNodeRequest{
+		RequestID: f.id(), NodeID: "qplan-1", Base: bEnd.Revision, By: "planner",
+	}))
+	qEnd := f.ok(f.s.EndQueueNode(ctx, graphstore.EndQueueNodeRequest{
+		RequestID: f.id(), NodeID: "qplan-1",
+		Ending: graphstore.Ending{Cause: "proposed", Evidence: "ranked"},
+	}))
+	_ = f.ok(f.s.ClaimQueueNode(ctx, graphstore.ClaimQueueNodeRequest{
+		RequestID: f.id(), NodeID: "rev-1", Base: qEnd.Revision, By: "lander",
+	}))
+	f.ok(f.s.EndQueueNode(ctx, graphstore.EndQueueNodeRequest{
+		RequestID: f.id(), NodeID: "rev-1",
+		Ending: graphstore.Ending{Cause: "refused", Evidence: "check-k-still-fails"},
+	}))
+
+	q, err := f.s.ReadQueue(ctx)
+	if err != nil {
+		f.t.Fatalf("ReadQueue: %v", err)
+	}
+	if len(q.Nodes) != 4 || len(q.NodeEdges) != 1 {
+		f.t.Fatalf("ReadQueue nodes/edges = %d/%d, want 4/1", len(q.Nodes), len(q.NodeEdges))
+	}
+	byID := map[graphstore.NodeID]graphstore.QueueNode{}
+	for _, n := range q.Nodes {
+		byID[n.ID] = n
+	}
+	if pf := byID["proof-full"]; pf.State != graphstore.StateDone || len(pf.Notes) != 2 || pf.Notes[0].Kind != graphstore.NoteProgress || pf.Notes[1].Kind != graphstore.NoteException || pf.Ending == nil || pf.Ending.Proof == nil || len(pf.Ending.Proof.FailingChecks) != 1 {
+		f.t.Fatalf("proof-full round-trip = %+v", pf)
+	}
+	if pb := byID["proof-bisect"]; pb.State != graphstore.StateDone || pb.Proof == nil || pb.Proof.Mode != "bisect" || pb.Ending == nil || pb.Ending.Cause != "green" {
+		f.t.Fatalf("proof-bisect round-trip = %+v", pb)
+	}
+	if rv := byID["rev-1"]; rv.State != graphstore.StateDone || rv.Revert == nil || rv.Revert.Target != "revert" || rv.Ending == nil || rv.Ending.Cause != "refused" {
+		f.t.Fatalf("rev-1 round-trip = %+v", rv)
+	}
+}
+
+func caseTrunkFacts(f *fixture) {
+	greenReq, err := graphstore.NewTrunkGreenFactRequest(f.id(), "main", graphstore.TrunkGreenFact{
+		CommitSHA: "sha-green", ProofNodeID: "p-1", ProvedSeq: 12,
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.ok(f.s.RecordFact(ctx, greenReq))
+
+	redReq, err := graphstore.NewTrunkRedFactRequest(f.id(), graphstore.TrunkRedFact{
+		CheckID: "chk-a", Status: graphstore.TrunkRedStatusCleared,
+		RedCommitSHA: "sha-red", ProofNodeID: "p-2", OutputHash: "h-red",
+		Reads: []string{"tools/"}, Attribution: graphstore.AttributionAttributed,
+		AttributedLandingID: "land-1", AttributedItemID: "item-1", AttributedCommitSHA: "sha-red",
+		RemedyKind: graphstore.RemedyMechanic, RemedyItemID: "mech-1",
+		OpenedSeq: 15, ClearedSeq: 22,
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.ok(f.s.RecordFact(ctx, redReq))
+
+	wrongJudgeReq, err := graphstore.NewTrunkRedFactRequest(f.id(), graphstore.TrunkRedFact{
+		CheckID: "chk-b", Status: graphstore.TrunkRedStatusRed,
+		RedCommitSHA: "sha-red2", ProofNodeID: "p-3",
+		Attribution: graphstore.AttributionWrongJudge, RemedyKind: graphstore.RemedyNone,
+		OpenedSeq: 25,
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.ok(f.s.RecordFact(ctx, wrongJudgeReq))
+
+	disReq, err := graphstore.NewTrunkCheckDisabledFactRequest(f.id(), graphstore.TrunkCheckDisabledFact{
+		CheckID: "chk-flaky", Disabled: true, ContradictedCommitSHA: "sha-red",
+		RedProofNodeID: "p-2", GreenProofNodeID: "p-4", DefectItemID: "def-1",
+		Reason: "contradicted-flaky",
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.ok(f.s.RecordFact(ctx, disReq))
+
+	relReq, err := graphstore.NewOwnerReleaseFactRequest(f.id(), graphstore.OwnerReleaseFact{
+		ItemID: "item-2", CheckID: "chk-b", Reason: "owner approved", CommitSHA: "sha-red2",
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.ok(f.s.RecordFact(ctx, relReq))
+
+	q, err := f.s.ReadQueue(ctx)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	greens, err := graphstore.TrunkGreenFacts(q.Facts)
+	if err != nil || greens["main"].CommitSHA != "sha-green" || greens["main"].ProvedSeq != 12 {
+		f.t.Fatalf("greens = %+v, %v", greens, err)
+	}
+	reds, err := graphstore.TrunkRedFacts(q.Facts)
+	if err != nil || len(reds) != 2 || reds[0].RemedyKind != graphstore.RemedyMechanic || reds[1].Attribution != graphstore.AttributionWrongJudge {
+		f.t.Fatalf("reds = %+v, %v", reds, err)
+	}
+	dis, err := graphstore.TrunkCheckDisabledFacts(q.Facts)
+	if err != nil || !dis["chk-flaky"].Disabled || dis["chk-flaky"].DefectItemID != "def-1" {
+		f.t.Fatalf("disabled = %+v, %v", dis, err)
+	}
+	rels, err := graphstore.OwnerReleaseFacts(q.Facts)
+	if err != nil || len(rels) != 1 || rels[0].Reason != "owner approved" {
+		f.t.Fatalf("releases = %+v, %v", rels, err)
 	}
 }

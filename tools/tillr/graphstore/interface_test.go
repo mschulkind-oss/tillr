@@ -34,7 +34,8 @@ func TestStoreInterfaceIsTheSectionSixCallsAndNothingWiderThanData(t *testing.T)
 			}
 		}
 	}
-	want := []string{"Transform", "Claim", "End", "Note", "CreateItem", "ReviseItem", "ChangeQueue", "RecordFact",
+	want := []string{"Transform", "Claim", "End", "Note", "CreateItem", "ReviseItem", "ChangeQueue",
+		"TransformQueue", "ClaimQueueNode", "EndQueueNode", "NoteQueueNode", "RecordFact",
 		"ReadItem", "ListReadyNodes", "ReadQueue", "EventsSince", "Head", "WaitPast"}
 	sort.Strings(want)
 	if !reflect.DeepEqual(names, want) { // reflect lists methods sorted

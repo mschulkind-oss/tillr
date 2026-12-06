@@ -68,6 +68,16 @@ CREATE TABLE IF NOT EXISTS gs_facts (
   seq INTEGER NOT NULL,
   PRIMARY KEY (kind, subject)
 );
+CREATE TABLE IF NOT EXISTS gs_queue_nodes (
+  node_id TEXT PRIMARY KEY,
+  node TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS gs_queue_edges (
+  from_node TEXT NOT NULL,
+  to_node TEXT NOT NULL,
+  edge_type TEXT NOT NULL,
+  PRIMARY KEY (from_node, to_node, edge_type)
+);
 INSERT OR IGNORE INTO gs_queue (id, revision, items, edges) VALUES (1, 0, '[]', '[]');
 `
 
@@ -277,7 +287,11 @@ func (s *SQLite) Claim(ctx context.Context, req ClaimRequest) (Result, error) {
 			if err != nil {
 				return Result{}, err
 			}
-			lanes = LanesInUse(graphs)
+			qg, err := loadQueueGraph(tx, 0)
+			if err != nil {
+				return Result{}, err
+			}
+			lanes = QueueLanesInUse(qg, LanesInUse(graphs))
 		}
 		if ref := CheckClaim(g, req, lanes); ref != nil {
 			return refused(tx, req.ItemID, req.NodeID, g.Revision, req.RequestID, ref)
@@ -412,6 +426,9 @@ func (s *SQLite) RecordFact(ctx context.Context, req RecordFactRequest) (Result,
 		if ref := CheckFactKind(s.policy, req.Kind); ref != nil {
 			return refused(tx, "", "", 0, req.RequestID, ref)
 		}
+		if ref := ValidateTrunkFact(req.Kind, req.Subject, req.Value); ref != nil {
+			return refused(tx, "", "", 0, req.RequestID, ref)
+		}
 		seq, err := appendLog(tx, "fact.recorded", "", "", 0, req.RequestID, req)
 		if err != nil {
 			return Result{}, err
@@ -423,6 +440,192 @@ func (s *SQLite) RecordFact(ctx context.Context, req RecordFactRequest) (Result,
 		}
 		return Result{Applied: true, Seq: seq}, nil
 	})
+}
+
+// TransformQueue implements Store.
+func (s *SQLite) TransformQueue(ctx context.Context, req TransformQueueRequest) (Result, error) {
+	return s.write(ctx, req.RequestID, func(tx *store.Tx) (Result, error) {
+		q, err := loadQueueRow(tx)
+		if err != nil {
+			return Result{}, err
+		}
+		qg, err := loadQueueGraph(tx, q.Revision)
+		if err != nil {
+			return Result{}, err
+		}
+		if ref := CheckTransformQueue(qg, req, s.policy); ref != nil {
+			return refused(tx, "", "", q.Revision, req.RequestID, ref)
+		}
+		next := ApplyTransformQueue(qg, req)
+		q.Revision++
+		seq, err := appendLog(tx, "queue.transformed", "", "", q.Revision, req.RequestID, req)
+		if err != nil {
+			return Result{}, err
+		}
+		if err := saveQueueRow(tx, q); err != nil {
+			return Result{}, err
+		}
+		if err := saveQueueGraph(tx, next); err != nil {
+			return Result{}, err
+		}
+		return Result{Applied: true, Revision: q.Revision, Seq: seq}, nil
+	})
+}
+
+// ClaimQueueNode implements Store.
+func (s *SQLite) ClaimQueueNode(ctx context.Context, req ClaimQueueNodeRequest) (Result, error) {
+	return s.write(ctx, req.RequestID, func(tx *store.Tx) (Result, error) {
+		q, err := loadQueueRow(tx)
+		if err != nil {
+			return Result{}, err
+		}
+		qg, err := loadQueueGraph(tx, q.Revision)
+		if err != nil {
+			return Result{}, err
+		}
+		var lanes map[string]NodeRef
+		if req.Lane != "" {
+			graphs, err := loadAll(tx)
+			if err != nil {
+				return Result{}, err
+			}
+			lanes = QueueLanesInUse(qg, LanesInUse(graphs))
+		}
+		if ref := CheckClaimQueueNode(qg, req, lanes); ref != nil {
+			return refused(tx, "", req.NodeID, q.Revision, req.RequestID, ref)
+		}
+		next := ApplyClaimQueueNode(qg, req)
+		q.Revision++
+		seq, err := appendLog(tx, "queue.node.claimed", "", req.NodeID, q.Revision, req.RequestID, req)
+		if err != nil {
+			return Result{}, err
+		}
+		if err := saveQueueRow(tx, q); err != nil {
+			return Result{}, err
+		}
+		if err := saveQueueGraph(tx, next); err != nil {
+			return Result{}, err
+		}
+		return Result{Applied: true, Revision: q.Revision, Seq: seq}, nil
+	})
+}
+
+// EndQueueNode implements Store.
+func (s *SQLite) EndQueueNode(ctx context.Context, req EndQueueNodeRequest) (Result, error) {
+	return s.write(ctx, req.RequestID, func(tx *store.Tx) (Result, error) {
+		q, err := loadQueueRow(tx)
+		if err != nil {
+			return Result{}, err
+		}
+		qg, err := loadQueueGraph(tx, q.Revision)
+		if err != nil {
+			return Result{}, err
+		}
+		if ref := CheckEndQueueNode(qg, req); ref != nil {
+			return refused(tx, "", req.NodeID, q.Revision, req.RequestID, ref)
+		}
+		next := ApplyEndQueueNode(qg, req)
+		q.Revision++
+		seq, err := appendLog(tx, "queue.node.ended", "", req.NodeID, q.Revision, req.RequestID, req)
+		if err != nil {
+			return Result{}, err
+		}
+		if err := saveQueueRow(tx, q); err != nil {
+			return Result{}, err
+		}
+		if err := saveQueueGraph(tx, next); err != nil {
+			return Result{}, err
+		}
+		return Result{Applied: true, Revision: q.Revision, Seq: seq}, nil
+	})
+}
+
+// NoteQueueNode implements Store. Bookkeeping updates the queue node and the log and
+// does not advance the queue revision.
+func (s *SQLite) NoteQueueNode(ctx context.Context, req NoteQueueNodeRequest) (Result, error) {
+	return s.write(ctx, req.RequestID, func(tx *store.Tx) (Result, error) {
+		q, err := loadQueueRow(tx)
+		if err != nil {
+			return Result{}, err
+		}
+		qg, err := loadQueueGraph(tx, q.Revision)
+		if err != nil {
+			return Result{}, err
+		}
+		if ref := CheckNoteQueueNode(qg, req); ref != nil {
+			return refused(tx, "", req.NodeID, q.Revision, req.RequestID, ref)
+		}
+		next := ApplyNoteQueueNode(qg, req)
+		seq, err := appendLog(tx, "queue.node.noted", "", req.NodeID, q.Revision, req.RequestID, req)
+		if err != nil {
+			return Result{}, err
+		}
+		if err := saveQueueGraph(tx, next); err != nil {
+			return Result{}, err
+		}
+		return Result{Applied: true, Revision: q.Revision, Seq: seq}, nil
+	})
+}
+
+func loadQueueGraph(q query, revision int64) (QueueGraph, error) {
+	qg := QueueGraph{Revision: revision, Nodes: map[NodeID]QueueNode{}}
+	rows, err := q.Query(`SELECT node_id, node FROM gs_queue_nodes ORDER BY node_id`)
+	if err != nil {
+		return qg, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, raw string
+		if err := rows.Scan(&id, &raw); err != nil {
+			return qg, err
+		}
+		var n QueueNode
+		if err := json.Unmarshal([]byte(raw), &n); err != nil {
+			return qg, err
+		}
+		qg.Nodes[NodeID(id)] = n
+	}
+	if err := rows.Err(); err != nil {
+		return qg, err
+	}
+	erows, err := q.Query(`SELECT from_node, to_node, edge_type FROM gs_queue_edges ORDER BY to_node, from_node, edge_type`)
+	if err != nil {
+		return qg, err
+	}
+	defer erows.Close()
+	for erows.Next() {
+		var e Edge
+		if err := erows.Scan(&e.From, &e.To, &e.Type); err != nil {
+			return qg, err
+		}
+		qg.Edges = append(qg.Edges, e)
+	}
+	return qg, erows.Err()
+}
+
+func saveQueueGraph(tx execQuery, qg QueueGraph) error {
+	if _, err := tx.Exec(`DELETE FROM gs_queue_nodes`); err != nil {
+		return err
+	}
+	for _, id := range qg.NodeIDs() {
+		raw, err := json.Marshal(qg.Nodes[id])
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO gs_queue_nodes (node_id, node) VALUES (?, ?)`, string(id), string(raw)); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`DELETE FROM gs_queue_edges`); err != nil {
+		return err
+	}
+	for _, e := range qg.Edges {
+		if _, err := tx.Exec(`INSERT INTO gs_queue_edges (from_node, to_node, edge_type) VALUES (?, ?, ?)`,
+			string(e.From), string(e.To), string(e.Type)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func loadQueueRow(q query) (Queue, error) {
@@ -541,8 +744,16 @@ func (s *SQLite) ReadQueue(ctx context.Context) (Queue, error) {
 		if err != nil {
 			return err
 		}
+		qg, err := loadQueueGraph(r, q.Revision)
+		if err != nil {
+			return err
+		}
 		q.Items = OrderedItems(q)
-		q.LanesInUse = LanesInUse(graphs)
+		for _, id := range qg.NodeIDs() {
+			q.Nodes = append(q.Nodes, qg.Nodes[id])
+		}
+		q.NodeEdges = qg.Edges
+		q.LanesInUse = QueueLanesInUse(qg, LanesInUse(graphs))
 		if q.Seq, err = headOf(r); err != nil {
 			return err
 		}

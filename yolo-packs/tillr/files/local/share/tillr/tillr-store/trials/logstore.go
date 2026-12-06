@@ -144,16 +144,17 @@ type LogStore struct {
 	dir    string
 	policy graphstore.Policy
 
-	files  map[string]*logFile
-	seq    int64
-	graphs map[string]graphstore.Graph
-	defs   map[string]graphstore.Definition
-	hist   map[string][]histRec
-	queue  graphstore.Queue
-	facts  map[[2]string]graphstore.Fact
-	reqs   map[string]graphstore.Result
-	events []graphstore.Event
-	wake   chan struct{}
+	files      map[string]*logFile
+	seq        int64
+	graphs     map[string]graphstore.Graph
+	defs       map[string]graphstore.Definition
+	hist       map[string][]histRec
+	queue      graphstore.Queue
+	queueGraph graphstore.QueueGraph
+	facts      map[[2]string]graphstore.Fact
+	reqs       map[string]graphstore.Result
+	events     []graphstore.Event
+	wake       chan struct{}
 
 	// Recovered is what the open did.
 	Recovered Recovery
@@ -255,8 +256,9 @@ func OpenLog(opt LogOptions) (*LogStore, error) {
 	s := &LogStore{
 		dir: opt.Dir, policy: opt.Policy, files: map[string]*logFile{},
 		graphs: map[string]graphstore.Graph{}, defs: map[string]graphstore.Definition{},
-		hist: map[string][]histRec{}, facts: map[[2]string]graphstore.Fact{},
-		reqs: map[string]graphstore.Result{}, wake: make(chan struct{}),
+		hist: map[string][]histRec{}, queueGraph: graphstore.NewQueueGraph(),
+		facts: map[[2]string]graphstore.Fact{},
+		reqs:  map[string]graphstore.Result{}, wake: make(chan struct{}),
 	}
 	if err := os.MkdirAll(filepath.Join(opt.Dir, "items"), 0o755); err != nil {
 		return nil, err
@@ -458,6 +460,41 @@ func (s *LogStore) apply(r rec) error {
 			return err
 		}
 		s.queue = graphstore.ApplyQueueChange(s.queue, req.Change)
+		s.queueGraph.Revision = s.queue.Revision
+		return nil
+	case "queue.transformed":
+		var req graphstore.TransformQueueRequest
+		if err := json.Unmarshal(r.Body, &req); err != nil {
+			return err
+		}
+		s.queueGraph = graphstore.ApplyTransformQueue(s.queueGraph, req)
+		s.queue.Revision++
+		s.queueGraph.Revision = s.queue.Revision
+		return nil
+	case "queue.node.claimed":
+		var req graphstore.ClaimQueueNodeRequest
+		if err := json.Unmarshal(r.Body, &req); err != nil {
+			return err
+		}
+		s.queueGraph = graphstore.ApplyClaimQueueNode(s.queueGraph, req)
+		s.queue.Revision++
+		s.queueGraph.Revision = s.queue.Revision
+		return nil
+	case "queue.node.ended":
+		var req graphstore.EndQueueNodeRequest
+		if err := json.Unmarshal(r.Body, &req); err != nil {
+			return err
+		}
+		s.queueGraph = graphstore.ApplyEndQueueNode(s.queueGraph, req)
+		s.queue.Revision++
+		s.queueGraph.Revision = s.queue.Revision
+		return nil
+	case "queue.node.noted":
+		var req graphstore.NoteQueueNodeRequest
+		if err := json.Unmarshal(r.Body, &req); err != nil {
+			return err
+		}
+		s.queueGraph = graphstore.ApplyNoteQueueNode(s.queueGraph, req)
 		return nil
 	case "fact.recorded":
 		var req graphstore.RecordFactRequest
@@ -634,7 +671,7 @@ func (s *LogStore) Claim(_ context.Context, req graphstore.ClaimRequest) (graphs
 		}
 		var lanes map[string]graphstore.NodeRef
 		if req.Lane != "" {
-			lanes = graphstore.LanesInUse(s.graphs)
+			lanes = graphstore.QueueLanesInUse(s.queueGraph, graphstore.LanesInUse(s.graphs))
 		}
 		if ref := graphstore.CheckClaim(g, req, lanes); ref != nil {
 			return s.refuse(req.ItemID, req.NodeID, g.Revision, req.RequestID, ref)
@@ -712,10 +749,65 @@ func (s *LogStore) ChangeQueue(_ context.Context, req graphstore.ChangeQueueRequ
 	})
 }
 
+// TransformQueue implements graphstore.Store.
+func (s *LogStore) TransformQueue(_ context.Context, req graphstore.TransformQueueRequest) (graphstore.Result, error) {
+	return s.write(req.RequestID, func() (graphstore.Result, error) {
+		qg := s.queueGraph
+		qg.Revision = s.queue.Revision
+		if ref := graphstore.CheckTransformQueue(qg, req, s.policy); ref != nil {
+			return s.refuse("", "", s.queue.Revision, req.RequestID, ref)
+		}
+		return s.accept("queue.transformed", queueLogName, "", "", s.queue.Revision+1, req.RequestID, req)
+	})
+}
+
+// ClaimQueueNode implements graphstore.Store.
+func (s *LogStore) ClaimQueueNode(_ context.Context, req graphstore.ClaimQueueNodeRequest) (graphstore.Result, error) {
+	return s.write(req.RequestID, func() (graphstore.Result, error) {
+		qg := s.queueGraph
+		qg.Revision = s.queue.Revision
+		var lanes map[string]graphstore.NodeRef
+		if req.Lane != "" {
+			lanes = graphstore.QueueLanesInUse(qg, graphstore.LanesInUse(s.graphs))
+		}
+		if ref := graphstore.CheckClaimQueueNode(qg, req, lanes); ref != nil {
+			return s.refuse("", req.NodeID, s.queue.Revision, req.RequestID, ref)
+		}
+		return s.accept("queue.node.claimed", queueLogName, "", req.NodeID, s.queue.Revision+1, req.RequestID, req)
+	})
+}
+
+// EndQueueNode implements graphstore.Store.
+func (s *LogStore) EndQueueNode(_ context.Context, req graphstore.EndQueueNodeRequest) (graphstore.Result, error) {
+	return s.write(req.RequestID, func() (graphstore.Result, error) {
+		qg := s.queueGraph
+		qg.Revision = s.queue.Revision
+		if ref := graphstore.CheckEndQueueNode(qg, req); ref != nil {
+			return s.refuse("", req.NodeID, s.queue.Revision, req.RequestID, ref)
+		}
+		return s.accept("queue.node.ended", queueLogName, "", req.NodeID, s.queue.Revision+1, req.RequestID, req)
+	})
+}
+
+// NoteQueueNode implements graphstore.Store.
+func (s *LogStore) NoteQueueNode(_ context.Context, req graphstore.NoteQueueNodeRequest) (graphstore.Result, error) {
+	return s.write(req.RequestID, func() (graphstore.Result, error) {
+		qg := s.queueGraph
+		qg.Revision = s.queue.Revision
+		if ref := graphstore.CheckNoteQueueNode(qg, req); ref != nil {
+			return s.refuse("", req.NodeID, s.queue.Revision, req.RequestID, ref)
+		}
+		return s.accept("queue.node.noted", queueLogName, "", req.NodeID, s.queue.Revision, req.RequestID, req)
+	})
+}
+
 // RecordFact implements graphstore.Store.
 func (s *LogStore) RecordFact(_ context.Context, req graphstore.RecordFactRequest) (graphstore.Result, error) {
 	return s.write(req.RequestID, func() (graphstore.Result, error) {
 		if ref := graphstore.CheckFactKind(s.policy, req.Kind); ref != nil {
+			return s.refuse("", "", 0, req.RequestID, ref)
+		}
+		if ref := graphstore.ValidateTrunkFact(req.Kind, req.Subject, req.Value); ref != nil {
 			return s.refuse("", "", 0, req.RequestID, ref)
 		}
 		return s.accept("fact.recorded", queueLogName, "", "", 0, req.RequestID, req)
@@ -767,7 +859,11 @@ func (s *LogStore) ReadQueue(_ context.Context) (graphstore.Queue, error) {
 	q := s.queue
 	q.Items = graphstore.OrderedItems(q)
 	q.Edges = append([]graphstore.QueueEdge(nil), q.Edges...)
-	q.LanesInUse = graphstore.LanesInUse(s.graphs)
+	for _, id := range s.queueGraph.NodeIDs() {
+		q.Nodes = append(q.Nodes, s.queueGraph.Nodes[id].Clone())
+	}
+	q.NodeEdges = append([]graphstore.Edge(nil), s.queueGraph.Edges...)
+	q.LanesInUse = graphstore.QueueLanesInUse(s.queueGraph, graphstore.LanesInUse(s.graphs))
 	q.Seq = s.seq
 	for _, f := range s.facts {
 		q.Facts = append(q.Facts, f)

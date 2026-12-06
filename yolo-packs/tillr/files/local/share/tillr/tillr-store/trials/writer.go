@@ -21,7 +21,10 @@ import (
 
 // Policy is the policy every trial store runs under.
 func Policy() graphstore.Policy {
-	return graphstore.NewPolicy([]string{"build", "design"}, []string{"gate", "land"}, []string{"backend-reopens", "proof", "alert-link"})
+	return graphstore.NewPolicy([]string{"build", "design"}, []string{"gate", "land"}, []string{
+		"backend-reopens", "proof", "alert-link",
+		graphstore.FactTrunkGreen, graphstore.FactTrunkRed, graphstore.FactTrunkCheckDisabled, graphstore.FactOwnerRelease,
+	})
 }
 
 // ErrNotWriter is what RunWriter returns to a process that lost the election: another
@@ -425,6 +428,26 @@ func (c *Client) ReviseItem(ctx context.Context, r graphstore.ReviseItemRequest)
 // ChangeQueue implements graphstore.Store.
 func (c *Client) ChangeQueue(ctx context.Context, r graphstore.ChangeQueueRequest) (graphstore.Result, error) {
 	return call[graphstore.Result](c, ctx, "ChangeQueue", r)
+}
+
+// ChangeQueue implements graphstore.Store.
+func (c *Client) TransformQueue(ctx context.Context, r graphstore.TransformQueueRequest) (graphstore.Result, error) {
+	return call[graphstore.Result](c, ctx, "TransformQueue", r)
+}
+
+// ClaimQueueNode implements graphstore.Store.
+func (c *Client) ClaimQueueNode(ctx context.Context, r graphstore.ClaimQueueNodeRequest) (graphstore.Result, error) {
+	return call[graphstore.Result](c, ctx, "ClaimQueueNode", r)
+}
+
+// EndQueueNode implements graphstore.Store.
+func (c *Client) EndQueueNode(ctx context.Context, r graphstore.EndQueueNodeRequest) (graphstore.Result, error) {
+	return call[graphstore.Result](c, ctx, "EndQueueNode", r)
+}
+
+// NoteQueueNode implements graphstore.Store.
+func (c *Client) NoteQueueNode(ctx context.Context, r graphstore.NoteQueueNodeRequest) (graphstore.Result, error) {
+	return call[graphstore.Result](c, ctx, "NoteQueueNode", r)
 }
 
 // RecordFact implements graphstore.Store.

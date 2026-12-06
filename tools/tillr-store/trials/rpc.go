@@ -41,7 +41,8 @@ type sinceReq struct {
 
 var writeOps = map[string]bool{
 	"Transform": true, "Claim": true, "End": true, "Note": true, "CreateItem": true,
-	"ReviseItem": true, "ChangeQueue": true, "RecordFact": true,
+	"ReviseItem": true, "ChangeQueue": true, "TransformQueue": true, "ClaimQueueNode": true,
+	"EndQueueNode": true, "NoteQueueNode": true, "RecordFact": true,
 }
 
 // Server serves a graphstore.Store on a listener. Writes run one at a time, so a
@@ -190,6 +191,14 @@ func (s *Server) dispatch(ctx context.Context, req rpcReq) (json.RawMessage, err
 		out, err = callWith(req.Body, func(r graphstore.ReviseItemRequest) (graphstore.Result, error) { return st.ReviseItem(ctx, r) })
 	case "ChangeQueue":
 		out, err = callWith(req.Body, func(r graphstore.ChangeQueueRequest) (graphstore.Result, error) { return st.ChangeQueue(ctx, r) })
+	case "TransformQueue":
+		out, err = callWith(req.Body, func(r graphstore.TransformQueueRequest) (graphstore.Result, error) { return st.TransformQueue(ctx, r) })
+	case "ClaimQueueNode":
+		out, err = callWith(req.Body, func(r graphstore.ClaimQueueNodeRequest) (graphstore.Result, error) { return st.ClaimQueueNode(ctx, r) })
+	case "EndQueueNode":
+		out, err = callWith(req.Body, func(r graphstore.EndQueueNodeRequest) (graphstore.Result, error) { return st.EndQueueNode(ctx, r) })
+	case "NoteQueueNode":
+		out, err = callWith(req.Body, func(r graphstore.NoteQueueNodeRequest) (graphstore.Result, error) { return st.NoteQueueNode(ctx, r) })
 	case "RecordFact":
 		out, err = callWith(req.Body, func(r graphstore.RecordFactRequest) (graphstore.Result, error) { return st.RecordFact(ctx, r) })
 	case "ReadItem":

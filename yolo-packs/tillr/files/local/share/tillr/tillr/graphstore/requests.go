@@ -149,11 +149,52 @@ type QueueItem struct {
 	Rank   int64  `json:"rank"`
 }
 
+// TransformQueueRequest adds, replaces or removes queue-graph nodes and edges in fog
+// at the queue revision Base.
+type TransformQueueRequest struct {
+	RequestID   string      `json:"request_id"`
+	Base        int64       `json:"base"`
+	Rule        string      `json:"rule,omitempty"`
+	Facts       []string    `json:"facts,omitempty"`
+	Add         []QueueNode `json:"add,omitempty"`
+	Replace     []QueueNode `json:"replace,omitempty"`
+	Remove      []NodeID    `json:"remove,omitempty"`
+	AddEdges    []Edge      `json:"add_edges,omitempty"`
+	RemoveEdges []Edge      `json:"remove_edges,omitempty"`
+}
+
+// ClaimQueueNodeRequest fixes a queue-graph node at the queue revision read.
+type ClaimQueueNodeRequest struct {
+	RequestID string    `json:"request_id"`
+	NodeID    NodeID    `json:"node_id"`
+	Base      int64     `json:"base"`
+	By        string    `json:"by"`
+	Lane      string    `json:"lane,omitempty"`
+	Premises  []Premise `json:"premises,omitempty"`
+	Chosen    Chosen    `json:"chosen"`
+}
+
+// EndQueueNodeRequest makes a queue-graph node done.
+type EndQueueNodeRequest struct {
+	RequestID string `json:"request_id"`
+	NodeID    NodeID `json:"node_id"`
+	Ending    Ending `json:"ending"`
+}
+
+// NoteQueueNodeRequest records bookkeeping against a running queue-graph node.
+type NoteQueueNodeRequest struct {
+	RequestID string     `json:"request_id"`
+	NodeID    NodeID     `json:"node_id"`
+	Note      NoteRecord `json:"note"`
+}
+
 // Queue is what belongs to no single item.
 type Queue struct {
 	Revision   int64              `json:"revision"`
 	Items      []QueueItem        `json:"items"`
 	Edges      []QueueEdge        `json:"edges,omitempty"`
+	Nodes      []QueueNode        `json:"nodes,omitempty"`
+	NodeEdges  []Edge             `json:"node_edges,omitempty"`
 	LanesInUse map[string]NodeRef `json:"lanes_in_use,omitempty"`
 	Facts      []Fact             `json:"facts,omitempty"`
 	Seq        int64              `json:"seq"`

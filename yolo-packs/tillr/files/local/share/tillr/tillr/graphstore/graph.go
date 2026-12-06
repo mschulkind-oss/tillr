@@ -27,6 +27,12 @@ const (
 	KindFork          Kind = "fork"
 	KindBackendMove   Kind = "backend-move"
 	KindHoistedChild  Kind = "hoisted-child"
+
+	// Queue-graph node kinds (Section 3.1, D-GP21). KindProof and KindQueuePlan live
+	// only in the queue's graph; KindLandAttempt is reused in the queue graph for
+	// model-free trunk reverts.
+	KindProof     Kind = "proof"
+	KindQueuePlan Kind = "queue-plan"
 )
 
 // State is where a node is in its life.
@@ -91,11 +97,30 @@ type ClaimRecord struct {
 	Revision int64     `json:"revision"`
 }
 
+// ProofCheckOutput is one failing check's structured output in a red ProofEnding.
+type ProofCheckOutput struct {
+	CheckID       string   `json:"check_id"`
+	OutputHash    string   `json:"output_hash,omitempty"`
+	OutputExcerpt string   `json:"output_excerpt,omitempty"`
+	OutputPath    string   `json:"output_path,omitempty"`
+	Reads         []string `json:"reads,omitempty"`
+}
+
+// ProofEnding is the structured ending payload for KindProof (D-GP21).
+type ProofEnding struct {
+	CommitSHA     string             `json:"commit_sha"`
+	ChecksPassed  []string           `json:"checks_passed,omitempty"`
+	OutputHashes  map[string]string  `json:"output_hashes,omitempty"`
+	FailingChecks []ProofCheckOutput `json:"failing_checks,omitempty"`
+	PassingChecks []string           `json:"passing_checks,omitempty"`
+}
+
 // Ending is the record a node is done with.
 type Ending struct {
-	Cause     string `json:"cause"`
-	Evidence  string `json:"evidence,omitempty"`
-	NextActor string `json:"next_actor,omitempty"`
+	Cause     string       `json:"cause"`
+	Evidence  string       `json:"evidence,omitempty"`
+	NextActor string       `json:"next_actor,omitempty"`
+	Proof     *ProofEnding `json:"proof,omitempty"`
 }
 
 // NoteKind is a kind of bookkeeping against a running node.
@@ -109,12 +134,29 @@ const (
 	NoteChild     NoteKind = "child"
 )
 
+// ProofProgressNote records one finished check inside a running proof node (D-GP21).
+type ProofProgressNote struct {
+	CheckID    string `json:"check_id"`
+	Status     string `json:"status"` // "pass" | "fail"
+	OutputHash string `json:"output_hash,omitempty"`
+	OutputRef  string `json:"output_ref,omitempty"`
+	Excerpt    string `json:"excerpt,omitempty"`
+}
+
+// ExceptionNote records an interruption/stall observation on a running node (D-GP21).
+type ExceptionNote struct {
+	Observation       string   `json:"observation"`
+	InterruptedChecks []string `json:"interrupted_checks,omitempty"`
+}
+
 // NoteRecord is one bookkeeping entry. It never advances the item's revision.
 type NoteRecord struct {
 	Kind NoteKind `json:"kind"`
 	Text string   `json:"text,omitempty"`
 	// Child names the hoisted child when Kind is NoteChild.
-	Child NodeID `json:"child,omitempty"`
+	Child     NodeID             `json:"child,omitempty"`
+	Progress  *ProofProgressNote `json:"progress,omitempty"`
+	Exception *ExceptionNote     `json:"exception,omitempty"`
 }
 
 // Node is one act. Its definition is the fields from ID through Assets; State, Claim,
@@ -200,9 +242,151 @@ func (n Node) Clone() Node {
 	}
 	if n.Ending != nil {
 		e := *n.Ending
+		if n.Ending.Proof != nil {
+			pe := *n.Ending.Proof
+			pe.ChecksPassed = append([]string(nil), n.Ending.Proof.ChecksPassed...)
+			pe.PassingChecks = append([]string(nil), n.Ending.Proof.PassingChecks...)
+			if n.Ending.Proof.OutputHashes != nil {
+				pe.OutputHashes = make(map[string]string, len(n.Ending.Proof.OutputHashes))
+				for k, v := range n.Ending.Proof.OutputHashes {
+					pe.OutputHashes[k] = v
+				}
+			}
+			pe.FailingChecks = make([]ProofCheckOutput, 0, len(n.Ending.Proof.FailingChecks))
+			for _, fc := range n.Ending.Proof.FailingChecks {
+				fcCopy := fc
+				fcCopy.Reads = append([]string(nil), fc.Reads...)
+				pe.FailingChecks = append(pe.FailingChecks, fcCopy)
+			}
+			e.Proof = &pe
+		}
 		c.Ending = &e
 	}
 	return c
+}
+
+// ProofSpec is the fixed specification of a KindProof queue node (D-GP21).
+type ProofSpec struct {
+	Mode               string   `json:"mode"` // "full" | "bisect"
+	CommitSHA          string   `json:"commit_sha"`
+	Checks             []string `json:"checks"`
+	BisectCheck        string   `json:"bisect_check,omitempty"`
+	GreenSHA           string   `json:"green_sha,omitempty"`
+	RedSHA             string   `json:"red_sha,omitempty"`
+	ParentProofID      NodeID   `json:"parent_proof_id,omitempty"`
+	CandidateLandingID string   `json:"candidate_landing_id,omitempty"`
+}
+
+// RevertSpec is the fixed specification of a queue-graph revert KindLandAttempt node (D-GP21).
+type RevertSpec struct {
+	Target              string `json:"target"` // "revert"
+	CheckID             string `json:"check_id"`
+	AttributedLandingID string `json:"attributed_landing_id"`
+	AttributedItemID    string `json:"attributed_item_id"`
+	AttributedCommitSHA string `json:"attributed_commit_sha"`
+	BaseTipSHA          string `json:"base_tip_sha"`
+}
+
+// QueueNode is one node in the queue's own graph (D-GP21).
+type QueueNode struct {
+	ID       NodeID       `json:"id"`
+	Kind     Kind         `json:"kind"`
+	Seat     string       `json:"seat,omitempty"`
+	Command  string       `json:"command,omitempty"`
+	Rule     string       `json:"rule,omitempty"`
+	Facts    []string     `json:"facts,omitempty"`
+	Premises []Premise    `json:"premises,omitempty"`
+	Proof    *ProofSpec   `json:"proof,omitempty"`
+	Revert   *RevertSpec  `json:"revert,omitempty"`
+	State    State        `json:"state,omitempty"`
+	Claim    *ClaimRecord `json:"claim,omitempty"`
+	Ending   *Ending      `json:"ending,omitempty"`
+	Notes    []NoteRecord `json:"notes,omitempty"`
+}
+
+// CurrentState reads the zero value as fog.
+func (n QueueNode) CurrentState() State {
+	if n.State == "" {
+		return StateFog
+	}
+	return n.State
+}
+
+// Clone deep-copies the queue node.
+func (n QueueNode) Clone() QueueNode {
+	c := n
+	c.Facts = append([]string(nil), n.Facts...)
+	c.Premises = append([]Premise(nil), n.Premises...)
+	c.Notes = append([]NoteRecord(nil), n.Notes...)
+	if n.Proof != nil {
+		p := *n.Proof
+		p.Checks = append([]string(nil), n.Proof.Checks...)
+		c.Proof = &p
+	}
+	if n.Revert != nil {
+		r := *n.Revert
+		c.Revert = &r
+	}
+	if n.Claim != nil {
+		cl := *n.Claim
+		cl.Premises = append([]Premise(nil), n.Claim.Premises...)
+		c.Claim = &cl
+	}
+	if n.Ending != nil {
+		e := *n.Ending
+		if n.Ending.Proof != nil {
+			pe := *n.Ending.Proof
+			pe.ChecksPassed = append([]string(nil), n.Ending.Proof.ChecksPassed...)
+			pe.PassingChecks = append([]string(nil), n.Ending.Proof.PassingChecks...)
+			if n.Ending.Proof.OutputHashes != nil {
+				pe.OutputHashes = make(map[string]string, len(n.Ending.Proof.OutputHashes))
+				for k, v := range n.Ending.Proof.OutputHashes {
+					pe.OutputHashes[k] = v
+				}
+			}
+			pe.FailingChecks = make([]ProofCheckOutput, 0, len(n.Ending.Proof.FailingChecks))
+			for _, fc := range n.Ending.Proof.FailingChecks {
+				fcCopy := fc
+				fcCopy.Reads = append([]string(nil), fc.Reads...)
+				pe.FailingChecks = append(pe.FailingChecks, fcCopy)
+			}
+			e.Proof = &pe
+		}
+		c.Ending = &e
+	}
+	return c
+}
+
+// QueueGraph is the queue's own graph at one queue revision.
+type QueueGraph struct {
+	Revision int64                `json:"revision"`
+	Nodes    map[NodeID]QueueNode `json:"nodes"`
+	Edges    []Edge               `json:"edges,omitempty"`
+}
+
+// NewQueueGraph builds an empty QueueGraph at revision 0.
+func NewQueueGraph() QueueGraph {
+	return QueueGraph{Nodes: map[NodeID]QueueNode{}}
+}
+
+// NodeIDs lists the queue nodes in order.
+func (g QueueGraph) NodeIDs() []NodeID {
+	ids := make([]NodeID, 0, len(g.Nodes))
+	for id := range g.Nodes {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids
+}
+
+// Clone deep-copies the queue graph.
+func (g QueueGraph) Clone() QueueGraph {
+	out := QueueGraph{Revision: g.Revision, Nodes: make(map[NodeID]QueueNode, len(g.Nodes))}
+	for id, n := range g.Nodes {
+		out.Nodes[id] = n.Clone()
+	}
+	out.Edges = append([]Edge(nil), g.Edges...)
+	return out
 }
 
 // NodeRef names a node in an item, for "who holds it" answers.

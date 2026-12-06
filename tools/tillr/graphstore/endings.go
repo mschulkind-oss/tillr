@@ -40,6 +40,23 @@ func KnownKind(k Kind) bool {
 	return agentKinds[k]
 }
 
+var queueEndingCauses = map[Kind][]string{
+	KindProof:       {"green", "red"},
+	KindQueuePlan:   {"proposed", "objection", "backend-closed", "missing-output", "refused-by-check"},
+	KindLandAttempt: {"landed", "conflict", "refused"},
+}
+
+// KnownQueueKind reports whether k is a queue-graph kind (Section 3.1, D-GP21).
+func KnownQueueKind(k Kind) bool {
+	_, ok := queueEndingCauses[k]
+	return ok
+}
+
+// QueueEndingCauses is the closed list of causes queue node n may end with.
+func QueueEndingCauses(k Kind) []string {
+	return queueEndingCauses[k]
+}
+
 // EndingCauses is the closed list of causes node n may end with in g.
 func EndingCauses(g Graph, n Node) []string {
 	seen := map[NodeID]bool{}
