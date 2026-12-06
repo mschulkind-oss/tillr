@@ -21,12 +21,19 @@ import (
 )
 
 const (
-	endedEvent          = "tillr_harness_ended"
-	defaultExitBound    = 120.0
-	defaultParkedGrace  = 2.0
-	owedRecheckInterval = 1 * time.Second
-	defaultSettledGrace = 30.0
-	journalEnv          = "PI_BACKGROUND_TASK_JOURNAL"
+	endedEvent            = "tillr_harness_ended"
+	defaultExitBound      = 120.0
+	defaultParkedGrace    = 2.0
+	owedRecheckInterval   = 1 * time.Second
+	owedWakesPollInterval = 50 * time.Millisecond
+	defaultSettledGrace   = 30.0
+	journalEnv            = "PI_BACKGROUND_TASK_JOURNAL"
+)
+
+var (
+	owedWakesRetryBound = 2 * time.Second
+	owedWakesSleep      = time.Sleep
+	owedWakesNow        = time.Now
 )
 
 var journalDisabled = map[string]bool{
@@ -86,16 +93,21 @@ func OwedWakesReason(path string, pid int, sinceMS int64) ([]string, string) {
 // OwedWakesReasonForSession reports whether sessionID in process pid still owes a wake turn,
 // returning a non-empty reason naming the journal path when it cannot tell.
 func OwedWakesReasonForSession(path string, pid int, sinceMS int64, sessionID string) ([]string, string) {
+	wakes, reason, _ := owedWakesReasonForSession(path, pid, sinceMS, sessionID)
+	return wakes, reason
+}
+
+func owedWakesReasonForSession(path string, pid int, sinceMS int64, sessionID string) ([]string, string, bool) {
 	if path == "" {
-		return nil, "background task journal is disabled or unset"
+		return nil, "background task journal is disabled or unset", false
 	}
 	if _, err := os.Stat(path); err != nil {
-		return nil, fmt.Sprintf("cannot stat journal %s: %v", path, err)
+		return nil, fmt.Sprintf("cannot stat journal %s: %v", path, err), errors.Is(err, os.ErrNotExist)
 	}
 	uri := fmt.Sprintf("file:%s?mode=ro&_busy_timeout=1000", path)
 	db, err := sql.Open("sqlite", uri)
 	if err != nil {
-		return nil, fmt.Sprintf("cannot open journal %s: %v", path, err)
+		return nil, fmt.Sprintf("cannot open journal %s: %v", path, err), false
 	}
 	defer db.Close()
 
@@ -112,7 +124,7 @@ func OwedWakesReasonForSession(path string, pid int, sinceMS int64, sessionID st
 		)
 	}
 	if err != nil {
-		return nil, fmt.Sprintf("cannot query instances in journal %s: %v", path, err)
+		return nil, fmt.Sprintf("cannot query instances in journal %s: %v", path, err), strings.Contains(err.Error(), "no such table")
 	}
 	var currentIDs []any
 	sessions := make(map[string]struct{})
@@ -123,7 +135,7 @@ func OwedWakesReasonForSession(path string, pid int, sinceMS int64, sessionID st
 		var disabledAt sql.NullString
 		if err := rows.Scan(&instID, &sessID, &disabledAt); err != nil {
 			rows.Close()
-			return nil, fmt.Sprintf("cannot read instances in journal %s: %v", path, err)
+			return nil, fmt.Sprintf("cannot read instances in journal %s: %v", path, err), false
 		}
 		if disabledAt.Valid || !sessID.Valid || sessID.String == "" || !instID.Valid {
 			hasInvalid = true
@@ -134,21 +146,21 @@ func OwedWakesReasonForSession(path string, pid int, sinceMS int64, sessionID st
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return nil, fmt.Sprintf("cannot read instances in journal %s: %v", path, err)
+		return nil, fmt.Sprintf("cannot read instances in journal %s: %v", path, err), false
 	}
 	rows.Close()
 
 	if len(currentIDs) == 0 {
 		if sessionID != "" {
-			return nil, fmt.Sprintf("no instance row for session %s pid %d since %d in journal %s", sessionID, pid, sinceMS, path)
+			return nil, fmt.Sprintf("no instance row for session %s pid %d since %d in journal %s", sessionID, pid, sinceMS, path), true
 		}
-		return nil, fmt.Sprintf("no instance row for pid %d since %d in journal %s", pid, sinceMS, path)
+		return nil, fmt.Sprintf("no instance row for pid %d since %d in journal %s", pid, sinceMS, path), true
 	}
 	if hasInvalid {
-		return nil, fmt.Sprintf("invalid or disabled instance row for pid %d in journal %s", pid, path)
+		return nil, fmt.Sprintf("invalid or disabled instance row for pid %d in journal %s", pid, path), false
 	}
 	if len(sessions) != 1 {
-		return nil, fmt.Sprintf("ambiguous instance rows (%d sessions) for pid %d in journal %s", len(sessions), pid, path)
+		return nil, fmt.Sprintf("ambiguous instance rows (%d sessions) for pid %d in journal %s", len(sessions), pid, path), false
 	}
 	var session string
 	for s := range sessions {
@@ -157,24 +169,24 @@ func OwedWakesReasonForSession(path string, pid int, sinceMS int64, sessionID st
 
 	instRows, err := db.Query("SELECT instance_id FROM instances WHERE pi_session_id=?", session)
 	if err != nil {
-		return nil, fmt.Sprintf("cannot query session instances in journal %s: %v", path, err)
+		return nil, fmt.Sprintf("cannot query session instances in journal %s: %v", path, err), false
 	}
 	var ids []any
 	for instRows.Next() {
 		var id sql.NullString
 		if err := instRows.Scan(&id); err != nil {
 			instRows.Close()
-			return nil, fmt.Sprintf("cannot read session instances in journal %s: %v", path, err)
+			return nil, fmt.Sprintf("cannot read session instances in journal %s: %v", path, err), false
 		}
 		ids = append(ids, id.String)
 	}
 	if err := instRows.Err(); err != nil {
 		instRows.Close()
-		return nil, fmt.Sprintf("cannot read session instances in journal %s: %v", path, err)
+		return nil, fmt.Sprintf("cannot read session instances in journal %s: %v", path, err), false
 	}
 	instRows.Close()
 	if len(ids) == 0 {
-		return nil, fmt.Sprintf("no session instance rows for session %s in journal %s", session, path)
+		return nil, fmt.Sprintf("no session instance rows for session %s in journal %s", session, path), false
 	}
 
 	marks := placeholders(len(ids))
@@ -195,21 +207,21 @@ func OwedWakesReasonForSession(path string, pid int, sinceMS int64, sessionID st
 
 	taskRows, err := db.Query(query, qArgs...)
 	if err != nil {
-		return nil, fmt.Sprintf("cannot query tasks in journal %s: %v", path, err)
+		return nil, fmt.Sprintf("cannot query tasks in journal %s: %v", path, err), false
 	}
 	defer taskRows.Close()
 	keys := []string{}
 	for taskRows.Next() {
 		var key string
 		if err := taskRows.Scan(&key); err != nil {
-			return nil, fmt.Sprintf("cannot read tasks in journal %s: %v", path, err)
+			return nil, fmt.Sprintf("cannot read tasks in journal %s: %v", path, err), false
 		}
 		keys = append(keys, key)
 	}
 	if err := taskRows.Err(); err != nil {
-		return nil, fmt.Sprintf("cannot read tasks in journal %s: %v", path, err)
+		return nil, fmt.Sprintf("cannot read tasks in journal %s: %v", path, err), false
 	}
-	return keys, ""
+	return keys, "", false
 }
 
 func placeholders(n int) string {
@@ -329,6 +341,14 @@ func secondsFromEnv(env map[string]string, name string, def float64) (time.Durat
 	return time.Duration(val * float64(time.Second)), nil
 }
 
+func processAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
 // RunStopAtGap implements the pi-stop-at-gap face.
 func RunStopAtGap(args []string, env []string, stdout, stderr io.Writer) int {
 	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
@@ -369,7 +389,15 @@ func RunStopAtGap(args []string, env []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "stop-at-gap: invalid since_ms %q: %v\n", pos[1], err)
 			return 2
 		}
-		wakes, reason := OwedWakesReasonForSession(JournalPath(envMap), pid, sinceMS, sessionID)
+		journalPath := JournalPath(envMap)
+		wakes, reason, retryable := owedWakesReasonForSession(journalPath, pid, sinceMS, sessionID)
+		if retryable && processAlive(pid) {
+			deadline := owedWakesNow().Add(owedWakesRetryBound)
+			for retryable && processAlive(pid) && owedWakesNow().Before(deadline) {
+				owedWakesSleep(owedWakesPollInterval)
+				wakes, reason, retryable = owedWakesReasonForSession(journalPath, pid, sinceMS, sessionID)
+			}
+		}
 		if reason != "" {
 			fmt.Fprintln(stderr, reason)
 			_, _ = fmt.Fprintln(stdout, "null")

@@ -456,3 +456,245 @@ func TestStopAtGapRefusesInvalidSeconds(t *testing.T) {
 		}
 	}
 }
+
+func TestStopAtGapOwedWakesWaitsForDeferredInstance(t *testing.T) {
+	createEmptyJournal := func(t *testing.T) string {
+		t.Helper()
+		dbPath := filepath.Join(t.TempDir(), "journal.sqlite")
+		db, err := sql.Open("sqlite", dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if _, err := db.Exec("PRAGMA synchronous=OFF; PRAGMA journal_mode=WAL;\n" + testJournalSchema); err != nil {
+			t.Fatal(err)
+		}
+		return dbPath
+	}
+
+	t.Run("delayed instance insertion while process is alive", func(t *testing.T) {
+		dbPath := createEmptyJournal(t)
+		pid := os.Getpid()
+		oldSleep := owedWakesSleep
+		t.Cleanup(func() { owedWakesSleep = oldSleep })
+
+		sleepCalls := 0
+		owedWakesSleep = func(time.Duration) {
+			sleepCalls++
+			db, err := sql.Open("sqlite", dbPath)
+			if err != nil {
+				t.Fatalf("open journal for delayed insert: %v", err)
+			}
+			defer db.Close()
+			if _, err := db.Exec(
+				"PRAGMA synchronous=OFF; INSERT INTO instances VALUES ('inst-1', 1000, ?, NULL, 's-deferred')",
+				pid,
+			); err != nil {
+				t.Fatalf("delayed insert failed: %v", err)
+			}
+		}
+
+		var out, errBuf bytes.Buffer
+		code := RunStopAtGap(
+			[]string{"--owed-wakes", "--session", "s-deferred", strconv.Itoa(pid), "500"},
+			[]string{"PI_BACKGROUND_TASK_JOURNAL=" + dbPath},
+			&out,
+			&errBuf,
+		)
+		if sleepCalls != 1 {
+			t.Fatalf("sleepCalls = %d, want 1", sleepCalls)
+		}
+		if code != 0 {
+			t.Fatalf("expected exit 0, got %d (stderr=%q)", code, errBuf.String())
+		}
+		if strings.TrimSpace(out.String()) != "[]" {
+			t.Fatalf("stdout = %q, want %q (stderr=%q)", out.String(), "[]\n", errBuf.String())
+		}
+		if errBuf.String() != "" {
+			t.Fatalf("expected empty stderr, got %q", errBuf.String())
+		}
+	})
+
+	t.Run("delayed journal file creation while process is alive", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "deferred-journal.sqlite")
+		pid := os.Getpid()
+		oldSleep := owedWakesSleep
+		t.Cleanup(func() { owedWakesSleep = oldSleep })
+
+		sleepCalls := 0
+		owedWakesSleep = func(time.Duration) {
+			sleepCalls++
+			db, err := sql.Open("sqlite", dbPath)
+			if err != nil {
+				t.Fatalf("open journal for delayed creation: %v", err)
+			}
+			defer db.Close()
+			if _, err := db.Exec("PRAGMA synchronous=OFF; PRAGMA journal_mode=WAL;\n" + testJournalSchema); err != nil {
+				t.Fatalf("delayed schema failed: %v", err)
+			}
+			if _, err := db.Exec(
+				"PRAGMA synchronous=OFF; INSERT INTO instances VALUES ('inst-file', 1000, ?, NULL, 's-nofile')",
+				pid,
+			); err != nil {
+				t.Fatalf("delayed insert failed: %v", err)
+			}
+		}
+
+		var out, errBuf bytes.Buffer
+		code := RunStopAtGap(
+			[]string{"--owed-wakes", "--session", "s-nofile", strconv.Itoa(pid), "500"},
+			[]string{"PI_BACKGROUND_TASK_JOURNAL=" + dbPath},
+			&out,
+			&errBuf,
+		)
+		if sleepCalls != 1 {
+			t.Fatalf("sleepCalls = %d, want 1", sleepCalls)
+		}
+		if code != 0 {
+			t.Fatalf("expected exit 0, got %d (stderr=%q)", code, errBuf.String())
+		}
+		if strings.TrimSpace(out.String()) != "[]" {
+			t.Fatalf("stdout = %q, want %q (stderr=%q)", out.String(), "[]\n", errBuf.String())
+		}
+		if errBuf.String() != "" {
+			t.Fatalf("expected empty stderr, got %q", errBuf.String())
+		}
+	})
+
+	t.Run("delayed schema creation while process is alive", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "empty-db.sqlite")
+		f, err := os.Create(dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = f.Close()
+
+		pid := os.Getpid()
+		oldSleep := owedWakesSleep
+		t.Cleanup(func() { owedWakesSleep = oldSleep })
+
+		sleepCalls := 0
+		owedWakesSleep = func(time.Duration) {
+			sleepCalls++
+			db, err := sql.Open("sqlite", dbPath)
+			if err != nil {
+				t.Fatalf("open journal for delayed schema: %v", err)
+			}
+			defer db.Close()
+			if _, err := db.Exec("PRAGMA synchronous=OFF; PRAGMA journal_mode=WAL;\n" + testJournalSchema); err != nil {
+				t.Fatalf("delayed schema failed: %v", err)
+			}
+			if _, err := db.Exec(
+				"PRAGMA synchronous=OFF; INSERT INTO instances VALUES ('inst-schema', 1000, ?, NULL, 's-notable')",
+				pid,
+			); err != nil {
+				t.Fatalf("delayed insert failed: %v", err)
+			}
+		}
+
+		var out, errBuf bytes.Buffer
+		code := RunStopAtGap(
+			[]string{"--owed-wakes", "--session", "s-notable", strconv.Itoa(pid), "500"},
+			[]string{"PI_BACKGROUND_TASK_JOURNAL=" + dbPath},
+			&out,
+			&errBuf,
+		)
+		if sleepCalls != 1 {
+			t.Fatalf("sleepCalls = %d, want 1", sleepCalls)
+		}
+		if code != 0 {
+			t.Fatalf("expected exit 0, got %d (stderr=%q)", code, errBuf.String())
+		}
+		if strings.TrimSpace(out.String()) != "[]" {
+			t.Fatalf("stdout = %q, want %q (stderr=%q)", out.String(), "[]\n", errBuf.String())
+		}
+		if errBuf.String() != "" {
+			t.Fatalf("expected empty stderr, got %q", errBuf.String())
+		}
+	})
+
+	t.Run("retry bound expires while process is alive", func(t *testing.T) {
+		oldBound := owedWakesRetryBound
+		oldSleep := owedWakesSleep
+		oldNow := owedWakesNow
+		t.Cleanup(func() {
+			owedWakesRetryBound = oldBound
+			owedWakesSleep = oldSleep
+			owedWakesNow = oldNow
+		})
+
+		now := time.Unix(1700000000, 0)
+		owedWakesRetryBound = 100 * time.Millisecond
+		owedWakesNow = func() time.Time { return now }
+		sleepCalls := 0
+		owedWakesSleep = func(time.Duration) {
+			sleepCalls++
+			now = now.Add(60 * time.Millisecond)
+		}
+
+		dbPath := createEmptyJournal(t)
+		var out, errBuf bytes.Buffer
+		code := RunStopAtGap(
+			[]string{"--owed-wakes", "--session", "s-missing", strconv.Itoa(os.Getpid()), "500"},
+			[]string{"PI_BACKGROUND_TASK_JOURNAL=" + dbPath},
+			&out,
+			&errBuf,
+		)
+		if sleepCalls != 2 {
+			t.Fatalf("sleepCalls = %d, want 2", sleepCalls)
+		}
+		if code != 0 {
+			t.Fatalf("expected exit 0, got %d (stderr=%q)", code, errBuf.String())
+		}
+		if strings.TrimSpace(out.String()) != "null" {
+			t.Fatalf("stdout = %q, want %q", out.String(), "null\n")
+		}
+		if !strings.Contains(errBuf.String(), "no instance row for session s-missing") {
+			t.Fatalf("stderr = %q, want reason containing %q", errBuf.String(), "no instance row for session s-missing")
+		}
+	})
+
+	t.Run("does not wait when pid is not alive", func(t *testing.T) {
+		oldBound := owedWakesRetryBound
+		oldSleep := owedWakesSleep
+		t.Cleanup(func() {
+			owedWakesRetryBound = oldBound
+			owedWakesSleep = oldSleep
+		})
+		owedWakesRetryBound = 5 * time.Second
+		sleepCalls := 0
+		owedWakesSleep = func(time.Duration) {
+			sleepCalls++
+		}
+
+		cmd := exec.Command("true")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		deadPID := cmd.Process.Pid
+		if err := cmd.Wait(); err != nil {
+			t.Fatal(err)
+		}
+
+		dbPath := createEmptyJournal(t)
+		var out, errBuf bytes.Buffer
+		code := RunStopAtGap(
+			[]string{"--owed-wakes", "--session", "s-dead", strconv.Itoa(deadPID), "500"},
+			[]string{"PI_BACKGROUND_TASK_JOURNAL=" + dbPath},
+			&out,
+			&errBuf,
+		)
+		if sleepCalls != 0 {
+			t.Fatalf("sleepCalls = %d, want 0 for dead pid %d", sleepCalls, deadPID)
+		}
+		if code != 0 {
+			t.Fatalf("expected exit 0, got %d (stderr=%q)", code, errBuf.String())
+		}
+		if strings.TrimSpace(out.String()) != "null" {
+			t.Fatalf("stdout = %q, want %q", out.String(), "null\n")
+		}
+		if !strings.Contains(errBuf.String(), "no instance row for session s-dead") {
+			t.Fatalf("stderr = %q, want reason containing %q", errBuf.String(), "no instance row for session s-dead")
+		}
+	})
+}
