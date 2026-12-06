@@ -414,15 +414,25 @@ remediation = "auto-item"
 	}
 	s.Close()
 
-	start := time.Now()
+	qBefore := store.SQLQueriesIssued()
+	rBefore := store.SQLRowsRead()
+	evBefore := store.EventRowsRead()
 	var stdout, stderr bytes.Buffer
 	code := runOperatorBrief([]string{"--json", "--root", repo, "--store", storePath, "--rules", rulesDir}, &stdout, &stderr)
-	elapsed := time.Since(start)
+	queries := store.SQLQueriesIssued() - qBefore
+	rowsRead := store.SQLRowsRead() - rBefore
+	eventRowsRead := store.EventRowsRead() - evBefore
 	if code != 0 || stderr.Len() != 0 {
 		t.Fatalf("populated brief: code=%d stderr=%q", code, stderr.String())
 	}
-	if elapsed >= 500*time.Millisecond {
-		t.Fatalf("populated brief took %s, want < 500ms", elapsed)
+	if queries <= 0 || queries > 200 {
+		t.Fatalf("populated brief issued %d SQL queries, want 1..200", queries)
+	}
+	if rowsRead > 300 {
+		t.Fatalf("populated brief read %d SQL rows, want <= 300", rowsRead)
+	}
+	if eventRowsRead > 50 {
+		t.Fatalf("populated brief read %d event rows, want <= 50", eventRowsRead)
 	}
 
 	var got operatorBrief
