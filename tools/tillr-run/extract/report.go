@@ -30,8 +30,9 @@ const (
 )
 
 var (
-	footerPattern    = regexp.MustCompile(`^RESULT: (done|blocked|failed|trunk-broken)\s*$`)
-	footerResultExit = map[string]int{
+	footerPattern             = regexp.MustCompile(`^RESULT: (done|blocked|failed|trunk-broken)\s*$`)
+	launcherStatusLinePattern = regexp.MustCompile(`^tillr-run: tree=.+ hash=\S+ (built|reused)$`)
+	footerResultExit          = map[string]int{
 		"done":         ExitDone,
 		"failed":       ExitFailed,
 		"blocked":      ExitBlocked,
@@ -558,7 +559,8 @@ func Records(streamText string) ([]map[string]any, int) {
 	var parsed []map[string]any
 	unparseable := 0
 	for _, line := range SplitLines(streamText) {
-		if strings.TrimSpace(line) == "" {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || launcherStatusLinePattern.MatchString(trimmed) {
 			continue
 		}
 		var value map[string]any

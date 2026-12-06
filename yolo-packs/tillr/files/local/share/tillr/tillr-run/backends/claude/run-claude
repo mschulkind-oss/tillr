@@ -283,7 +283,7 @@ if [ -n "$goal_base" ] && [ -r "$capability" ] && [ "$(cat "$capability")" = cal
     done
     prepared=$("${TILLR_RUN_BIN:-tillr-run}" claude-landing prepare --durable "$landing_dir" --base "$goal_base" \
         ${subscription_settings:+--settings-json} ${subscription_settings:+"$subscription_settings"} \
-        --extra-settings-file "$extra_settings_file") ||
+        --extra-settings-file "$extra_settings_file" 2>>"$err") ||
         refuse "cannot write the delivery call's MCP and settings files"
     rm -f -- "$extra_settings_file"
     # The generated settings carry the subscription override and any harness_args --settings,
@@ -292,7 +292,7 @@ if [ -n "$goal_base" ] && [ -r "$capability" ] && [ "$(cat "$capability")" = cal
     landing_args="--mcp-config $landing_dir/claude-mcp.json --settings $landing_dir/claude-settings.json"
     if [ -e "$landing_dir/landing-answer.json" ]; then
         [ -n "$session" ] && [ "${TILLR_SESSION_MODE:-new}" = resume ] || refuse "landing answer requires an existing Claude session"
-        "${TILLR_RUN_BIN:-tillr-run}" claude-landing answer "$landing_dir/landing-answer.json" "$landing_dir/landing-call-id" "$landing_dir/landing-prompt" ||
+        "${TILLR_RUN_BIN:-tillr-run}" claude-landing answer "$landing_dir/landing-answer.json" "$landing_dir/landing-call-id" "$landing_dir/landing-prompt" 2>>"$err" ||
             refuse "landing answer requires a call id and text"
         transcript=
         if [ -r "$landing_dir/landing-transcript" ]; then
@@ -306,7 +306,7 @@ if [ -n "$goal_base" ] && [ -r "$capability" ] && [ "$(cat "$capability")" = cal
         # window; otherwise, or when the replay is refused, the answer travels as a message.
         held=1
         if [ -n "$transcript" ]; then
-            "${TILLR_RUN_BIN:-tillr-run}" claude-landing held "$transcript" "$(cat "$landing_dir/landing-call-id")" && held=0 || held=$?
+            "${TILLR_RUN_BIN:-tillr-run}" claude-landing held "$transcript" "$(cat "$landing_dir/landing-call-id")" 2>>"$err" && held=0 || held=$?
         fi
         case $held in
             0)

@@ -292,3 +292,27 @@ func TestClaudeResumeKeepsOtherFailuresAsTheyAre(t *testing.T) {
 		t.Fatalf("err = %v, want exit 3 (dir %s)", err, dir)
 	}
 }
+
+func TestClaudeLauncherBannerDoesNotEnterStreamLog(t *testing.T) {
+	adapter, dir, worktree, durable, bin := stageClaudeLane(t)
+	realBin := ensureTillrRunBin(t)
+	wrapper := filepath.Join(bin, "tillr-run")
+	writeExecutable(t, wrapper, "#!/bin/sh\nprintf 'tillr-run: tree=/home/agent/.local/share/tillr hash=49f2a235abcd reused\\n' >&2\nexec \""+realBin+"\" \"$@\"\n")
+	writeExecutable(t, filepath.Join(bin, "claude"), "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s1\",\"model\":\"fixture-model\"}'\n")
+
+	cmd := exec.Command(adapter, "--backend", "claude", "--model", "fixture-model", "--effort", "medium")
+	cmd.Dir = worktree
+	cmd.Env = append(os.Environ(), "PATH="+withTillrRunPath(t, bin), "TILLR_RUN_BIN="+wrapper, "YOLO_DURABLE_DIR="+durable,
+		"TILLR_SESSION_MODE=new", "TILLR_RESUME_PROMPT_FILE=", "TILLR_READ_ONLY_GROUP=", "TILLR_PAUSE_REQUEST=")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("adapter failed: %v\n%s", err, out)
+	}
+	if strings.Contains(string(out), "tillr-run: tree=") {
+		t.Fatalf("launcher status banner leaked into captured stream output:\n%s", out)
+	}
+	if strings.TrimSpace(string(out)) != `{"type":"system","subtype":"init","session_id":"s1","model":"fixture-model"}` {
+		t.Fatalf("unexpected captured stream output:\n%s", out)
+	}
+	_ = dir
+}

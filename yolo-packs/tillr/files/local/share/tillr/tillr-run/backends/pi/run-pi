@@ -367,7 +367,7 @@ try {
                 printf 'Pi landing transcript not found: %s\n' "$transcript" >&2
                 exit 1
             fi
-            if [ -n "$transcript" ] && "${TILLR_RUN_BIN:-tillr-run}" pi-landing-call-held "$transcript" "$(cat "$landing_id")"; then
+            if [ -n "$transcript" ] && "${TILLR_RUN_BIN:-tillr-run}" pi-landing-call-held "$transcript" "$(cat "$landing_id")" 2>>"$err"; then
                 printf '%s\n' tool-result > "$landing_dir/landing-delivery"
                 prompt=/dev/null
                 landing_promptless=1
