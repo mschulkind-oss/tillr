@@ -832,6 +832,25 @@ restores store-declared and synced items idempotently inside one `s.WriteTx` (em
 `item.add`, `item.update`, `decision.record`, `mail.send`, and `mail.ack` events,
 resetting `leased` items to `in-queue`, and stripping unmapped pre-rewrite commit pins).
 
+## Stamping design-audit frontmatter
+
+`stamp-audit` writes or clears the top-level `design-audit` YAML frontmatter key on
+frontmatter-bearing design documents with unanswered open questions so a cold
+`tillr item sync` against an empty store parks already-audited documents in `blocked`
+(`waiting_on: owner`) instead of re-dispatching `seat: design`.
+
+```sh
+tillr-item stamp-audit --root /path/to/repo docs/design/example.md
+tillr-item stamp-audit --root /path/to/repo --all-open-oqs --dry-run
+tillr-item stamp-audit --root /path/to/repo --clear docs/design/example.md
+```
+
+Named documents with zero unanswered open questions or without YAML frontmatter are
+refused. `--all-open-oqs` stamps every routed `open`-stage frontmatter-bearing
+document with unanswered questions idempotently, `--dry-run` prints planned changes
+without writing, and `--clear` removes `design-audit:` to force a re-audit on the next
+sync. Run `tillr-item stamp-audit --help` for all flags.
+
 ## What it refuses
 
 - **A record from another system** — `producer.system` must be `tillr`. Any other

@@ -409,7 +409,9 @@ pool by default unless marked ordinary, carries four fixed criteria plus optiona
 and refuses any candidate diff that touches item blocks. `tillr item dep` adds or removes
 dependencies on an existing item without rewriting the rest of its record or changing its
 place in the queue. `tillr item idea` saves an owner idea,
-`tillr item doc-triage` files a one-document reconciliation run, and `tillr item` also
+`tillr item doc-triage` files a one-document reconciliation run, `tillr item stamp-audit`
+writes or clears in-doc `design-audit` frontmatter stamps for open-question backfill and
+forced re-audits, and `tillr item` also
 provides `apply`, `list`, `show`, `order`, `state`, `close`, `reopen`, `edit`, `decision`, `mail`,
 `verdict` and `judge`.
 

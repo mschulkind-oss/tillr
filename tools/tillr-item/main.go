@@ -81,6 +81,8 @@ func run(args []string) int {
 		env, code = answerConditionFace(rest)
 	case "sync":
 		return syncFace(rest)
+	case "stamp-audit":
+		return stampAuditFace(rest)
 	case "reconcile":
 		return reconcileFace(rest)
 	case "comments":
@@ -1627,7 +1629,7 @@ func parseBatchEditInputs(raw []byte, defaultBy, defaultReason string, defaultAt
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "apply, rank, dep, schedule, wait-question, wait-condition, answer-condition, sync, reconcile, comments, comment, list, show, state, place, idea, doc-triage, request, edit, close, reopen, supersede, class, decision, mail, verdict, judge, amend-call, release-deferred, outside-work, export, import or compete-select"
+const faceList = "apply, rank, dep, schedule, wait-question, wait-condition, answer-condition, sync, stamp-audit, reconcile, comments, comment, list, show, state, place, idea, doc-triage, request, edit, close, reopen, supersede, class, decision, mail, verdict, judge, amend-call, release-deferred, outside-work, export, import or compete-select"
 
 func competeSelectFace(args []string) int {
 	fs := newFlagSet("compete-select")
@@ -1666,6 +1668,193 @@ func parseFlags(fs *flag.FlagSet, args []string) error {
 		return item.Usagef("unexpected argument %q", fs.Arg(0))
 	}
 	return nil
+}
+
+func parseFlagsAllowPositional(fs *flag.FlagSet, args []string) error {
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			printHelp(fs)
+			return errHelp
+		}
+		return item.Usagef("%v", err)
+	}
+	return nil
+}
+
+func stampAuditFace(args []string) int {
+	fs := newFlagSet("stamp-audit")
+	root := fs.String("root", ".", "the repository root whose docs/ are read")
+	allOpenOQs := fs.Bool("all-open-oqs", false, "stamp all routed open-stage frontmatter-bearing documents with unanswered questions")
+	clear := fs.Bool("clear", false, "remove the design-audit frontmatter key from the named documents")
+	dryRun := fs.Bool("dry-run", false, "print planned actions without writing files")
+	questionsCmd := fs.String("questions-cmd", "", "the program that answers Vantage's index, as one command line (default: "+vantage.IndexCommandName(nil)+")")
+	if err := parseFlagsAllowPositional(fs, args); err != nil {
+		return fail(err)
+	}
+	if *allOpenOQs && *clear {
+		return fail(item.Usagef("stamp-audit cannot combine --all-open-oqs with --clear"))
+	}
+	if *allOpenOQs && fs.NArg() > 0 {
+		return fail(item.Usagef("stamp-audit cannot combine --all-open-oqs with <doc>..."))
+	}
+	if !*allOpenOQs && fs.NArg() == 0 {
+		return fail(item.Usagef("stamp-audit needs <doc>... or --all-open-oqs"))
+	}
+
+	absRoot, err := filepath.Abs(*root)
+	if err != nil {
+		return fail(item.Usagef("resolving --root %q: %v", *root, err))
+	}
+	resolveDoc := func(arg string) (string, string, error) {
+		rel := arg
+		if filepath.IsAbs(arg) {
+			r, err := filepath.Rel(absRoot, arg)
+			if err != nil {
+				return "", "", item.Usagef("resolving %q relative to %q: %v", arg, absRoot, err)
+			}
+			rel = r
+		}
+		rel = filepath.ToSlash(filepath.Clean(rel))
+		return rel, filepath.Join(absRoot, filepath.FromSlash(rel)), nil
+	}
+
+	type pendingWrite struct {
+		relPath  string
+		fullPath string
+		data     []byte
+		mode     os.FileMode
+		changed  bool
+	}
+	var pending []pendingWrite
+
+	switch {
+	case *clear:
+		for _, arg := range fs.Args() {
+			relPath, fullPath, err := resolveDoc(arg)
+			if err != nil {
+				return fail(err)
+			}
+			info, err := os.Stat(fullPath)
+			if err != nil {
+				return fail(item.Usagef("reading %s: %v", relPath, err))
+			}
+			raw, err := os.ReadFile(fullPath)
+			if err != nil {
+				return fail(item.Usagef("reading %s: %v", relPath, err))
+			}
+			cleared, err := vantage.ClearDesignAudit(raw)
+			if err != nil {
+				return fail(item.Usagef("%s: %v", relPath, err))
+			}
+			pending = append(pending, pendingWrite{
+				relPath:  relPath,
+				fullPath: fullPath,
+				data:     cleared,
+				mode:     info.Mode().Perm(),
+				changed:  !bytes.Equal(cleared, raw),
+			})
+		}
+		for _, p := range pending {
+			if !p.changed {
+				fmt.Printf("unchanged %s\n", p.relPath)
+				continue
+			}
+			if *dryRun {
+				fmt.Printf("would clear %s\n", p.relPath)
+				continue
+			}
+			if err := os.WriteFile(p.fullPath, p.data, p.mode); err != nil {
+				return fail(item.Internalf("writing %s: %v", p.relPath, err))
+			}
+			fmt.Printf("cleared %s\n", p.relPath)
+		}
+		return record.ExitOK
+
+	case *allOpenOQs:
+		docs, index, byPath, err := item.RoutedOpenOQDesignDocs(context.Background(), *root, strings.Fields(*questionsCmd))
+		if err != nil {
+			return fail(err)
+		}
+		for _, relPath := range docs {
+			doc := byPath[relPath]
+			fullPath := filepath.Join(absRoot, filepath.FromSlash(relPath))
+			info, err := os.Stat(fullPath)
+			if err != nil {
+				return fail(item.Usagef("reading %s: %v", relPath, err))
+			}
+			unanswered, err := index.DesignUnansweredQuestions(relPath)
+			if err != nil {
+				return fail(item.Externalf("index-unreadable: %v", err))
+			}
+			stamped, err := vantage.StampDesignAudit(relPath, doc.Content, unanswered, "")
+			if err != nil {
+				return fail(item.Usagef("%s: %v", relPath, err))
+			}
+			pending = append(pending, pendingWrite{
+				relPath:  relPath,
+				fullPath: fullPath,
+				data:     stamped,
+				mode:     info.Mode().Perm(),
+				changed:  !bytes.Equal(stamped, doc.Content),
+			})
+		}
+
+	default:
+		var index vantage.VantageIndex
+		if fields := strings.Fields(*questionsCmd); len(fields) > 0 {
+			index = vantage.ReadVantageIndex(context.Background(), *root, fields)
+		} else {
+			index = docquestions.ReadTree(*root)
+		}
+		if _, err := index.StageRole(""); err != nil {
+			return fail(item.Externalf("index-unreadable: %v", err))
+		}
+		for _, arg := range fs.Args() {
+			relPath, fullPath, err := resolveDoc(arg)
+			if err != nil {
+				return fail(err)
+			}
+			info, err := os.Stat(fullPath)
+			if err != nil {
+				return fail(item.Usagef("reading %s: %v", relPath, err))
+			}
+			raw, err := os.ReadFile(fullPath)
+			if err != nil {
+				return fail(item.Usagef("reading %s: %v", relPath, err))
+			}
+			unanswered, err := index.DesignUnansweredQuestions(relPath)
+			if err != nil {
+				return fail(item.Externalf("index-unreadable: %v", err))
+			}
+			stamped, err := vantage.StampDesignAudit(relPath, raw, unanswered, "")
+			if err != nil {
+				return fail(item.Usagef("%s: %v", relPath, err))
+			}
+			pending = append(pending, pendingWrite{
+				relPath:  relPath,
+				fullPath: fullPath,
+				data:     stamped,
+				mode:     info.Mode().Perm(),
+				changed:  !bytes.Equal(stamped, raw),
+			})
+		}
+	}
+
+	for _, p := range pending {
+		if !p.changed {
+			fmt.Printf("unchanged %s\n", p.relPath)
+			continue
+		}
+		if *dryRun {
+			fmt.Printf("would stamp %s\n", p.relPath)
+			continue
+		}
+		if err := os.WriteFile(p.fullPath, p.data, p.mode); err != nil {
+			return fail(item.Internalf("writing %s: %v", p.relPath, err))
+		}
+		fmt.Printf("stamped %s\n", p.relPath)
+	}
+	return record.ExitOK
 }
 
 // printHelp writes one face's flags to stdout, under the face's own name: a reader
