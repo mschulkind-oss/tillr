@@ -284,10 +284,13 @@ func TestCollectNeverDeletesRunningLeasedOrInterruptedItem(t *testing.T) {
 			},
 		},
 		{
-			name: "interrupted-node",
+			name: "interrupted-node-with-active-run",
 			setup: func(t *testing.T, f refusalLoopFixture, itemID, runID string) {
 				fixtureWrite(t, f, func(tx *store.Tx) error {
-					_, err := tx.Exec(`UPDATE node_runs SET outcome = 'interrupted' WHERE run_id = ?`, runID)
+					if _, err := tx.Exec(`UPDATE node_runs SET outcome = 'interrupted' WHERE run_id = ?`, runID); err != nil {
+						return err
+					}
+					_, err := tx.Exec(`UPDATE runs SET state = ? WHERE run_id = ?`, run.StateRunning, runID)
 					return err
 				})
 			},
@@ -341,6 +344,44 @@ func TestCollectNeverDeletesRunningLeasedOrInterruptedItem(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func TestCollectDeletesClosedItemWithHistoricalInterruptedNode(t *testing.T) {
+	f := newRefusalLoopFixtureWithLanes(t, 1, "lane-1")
+	l := &Loop{cfg: LoopConfig{
+		Root:     f.root,
+		Store:    f.storePath,
+		LaneRoot: f.laneRoot,
+		Lanes:    []string{"lane-1"},
+		Report:   io.Discard,
+		Now:      func() time.Time { return time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC) },
+	}}
+
+	itemID := "item-closed-historical-interrupted"
+	runID := "run-closed-historical-interrupted-a1-n1"
+	_, worktree, scratchDir, _, _ := stageFixtureItemDir(t, f, itemID, runID)
+
+	ctx := context.Background()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := item.Close(ctx, tx, itemID, "closed after timeout", "owner", l.cfg.Now()); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE node_runs SET outcome = 'interrupted' WHERE run_id = ?`, runID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE runs SET state = ? WHERE run_id = ?`, run.StateTimedOut, runID)
+		return err
+	})
+
+	if err := l.reclaimEndedItemLanes(ctx); err != nil {
+		t.Fatalf("reclaimEndedItemLanes: %v", err)
+	}
+	if _, err := os.Stat(worktree); !os.IsNotExist(err) {
+		t.Errorf("closed item worktree still exists: err=%v", err)
+	}
+	if _, err := os.Stat(scratchDir); !os.IsNotExist(err) {
+		t.Errorf("closed item scratch still exists: err=%v", err)
 	}
 }
 

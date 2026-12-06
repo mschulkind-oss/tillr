@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -334,6 +335,13 @@ func LatestLandedTrunkAfter(r *store.Reader, itemID string) (string, error) {
 }
 
 func ItemHasLiveOrInterruptedNode(r *store.Reader, itemID string, leasedRunIDs, activeRunIDs map[string]bool) (bool, error) {
+	var itemState string
+	err := QueryEndedLaneRow(r, `SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&itemState)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	finished := itemState == "closed" || itemState == drainmodel.StateLanded || itemState == "resolved-elsewhere"
+
 	rows, err := QueryEndedLaneRows(r, `SELECT run_id, outcome FROM node_runs WHERE item_id = ?`, itemID)
 	if err != nil {
 		return false, err
@@ -344,7 +352,7 @@ func ItemHasLiveOrInterruptedNode(r *store.Reader, itemID string, leasedRunIDs, 
 			rows.Close()
 			return false, err
 		}
-		if outcome == "" || outcome == "running" || outcome == "interrupted" || leasedRunIDs[runID] || activeRunIDs[runID] {
+		if outcome == "" || outcome == "running" || (!finished && outcome == "interrupted") || leasedRunIDs[runID] || activeRunIDs[runID] {
 			rows.Close()
 			return true, nil
 		}
