@@ -354,9 +354,14 @@ remediation = "auto-item"
 			{"item-access", "blocked", "build", "obstacle-access", 0},
 		}
 		for _, it := range items {
-			if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at, seat, express, waiting_on) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-				it.id, it.id, it.state, nowMS-60000, it.seat, it.exp, it.wait); err != nil {
+			if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at, seat, express, waiting_on) VALUES (?, ?, 'in-queue', ?, ?, ?, ?)`,
+				it.id, it.id, nowMS-60000, it.seat, it.exp, it.wait); err != nil {
 				return err
+			}
+			if it.state != "in-queue" {
+				if _, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = ?`, it.state, it.id); err != nil {
+					return err
+				}
 			}
 		}
 		if _, err := tx.Exec(`INSERT INTO alert_episodes(alert_id, rule_id, subject_key, episode_num, state, severity, condition_fingerprint, opened_seq, opened_at, last_observed_seq, last_observed_at, tracking_item_id, bundle_json, settlement_state) VALUES (?, ?, ?, 1, 'open', 'high', 'fp1', 1, ?, 1, ?, NULL, '{}', 'uninvestigated')`,
@@ -490,7 +495,10 @@ func TestOperatorBriefAlertProjectionSummaryLinksAndQuiet(t *testing.T) {
 		if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at) VALUES ('item-quiet-active', 'quiet', 'in-queue', ?)`, nowMS-5000); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at, waiting_on) VALUES ('item-woken-blocked', 'woken', 'blocked', ?, 'owner-answer')`, nowMS-5000); err != nil {
+		if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at, waiting_on) VALUES ('item-woken-blocked', 'woken', 'in-queue', ?, 'owner-answer')`, nowMS-5000); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET state = 'blocked' WHERE item_id = 'item-woken-blocked'`); err != nil {
 			return err
 		}
 		// 1. Live escalated alert with explicit escalation_rung = 3.
@@ -581,8 +589,11 @@ func TestOperatorBriefWaitingOnJSONParsing(t *testing.T) {
 			{"item-plain", `trunk-broken`},
 		}
 		for i, r := range rows {
-			if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at, seat, waiting_on) VALUES (?, ?, 'blocked', ?, 'build', ?)`,
+			if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at, seat, waiting_on) VALUES (?, ?, 'in-queue', ?, 'build', ?)`,
 				r.id, r.id, nowMS-int64(1000*(len(rows)-i)), r.wait); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE items SET state = 'blocked' WHERE item_id = ?`, r.id); err != nil {
 				return err
 			}
 		}
@@ -708,7 +719,10 @@ func TestOperatorBriefLargeStoreLatency(t *testing.T) {
 	runStmt.Close()
 
 	// Insert active blocked item with obstacle hold, active alert, and recent 1h events.
-	if _, err := sqlTx.Exec(`INSERT INTO items(item_id, title, state, updated_at, seat, waiting_on) VALUES ('item-blocked-owner', 'blocked', 'blocked', ?, 'build', '{"waiter":"owner","reason":"needs token"}')`, nowMS-30000); err != nil {
+	if _, err := sqlTx.Exec(`INSERT INTO items(item_id, title, state, updated_at, seat, waiting_on) VALUES ('item-blocked-owner', 'blocked', 'in-queue', ?, 'build', '{"waiter":"owner","reason":"needs token"}')`, nowMS-30000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sqlTx.Exec(`UPDATE items SET state = 'blocked' WHERE item_id = 'item-blocked-owner'`); err != nil {
 		t.Fatal(err)
 	}
 	hold := obstacles.NewHold("item-blocked-owner", "run-blocked", "access", map[string]string{
