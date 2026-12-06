@@ -129,6 +129,27 @@ switches.
    (`item-request-a2c0933859`), all sequenced after the recurring `.sm` drift and switch audit
    (`item-request-11c9023c9c`).
 
+3. **Unify `tools/tillr/statemachine` SQLite DDL and triggers onto `.sm` specs compiled by `tools/statemap`:**
+   extend [`tools/statemap/`](../../tools/statemap/) to compile `.sm` specifications into SQLite
+   `CHECK` and `RAISE(ABORT)` trigger DDL, typed Go `Declaration` and router types, and
+   drift-checked transition docs for all eight store entities (`item`, `hold`, `lane`, `run`,
+   `candidate`, `landing`, `trunk_proof`, and `backend_closure`), retiring the hand-written and
+   duplicated `Declared*Machine()` structs across [`tools/tillr/statemachine/`](../../tools/tillr/statemachine/)
+   and the utility schema/runtime packages (`item-request-d46dc0960c`, blocked by
+   `item-request-11c9023c9c`).
+
+4. **Collapse dual state columns on `runs` and `lanes` onto single state-machine-backed columns:**
+   unify `runs.state` / `runs.machine_state` and `lanes.state` / `lanes.retention_state` in
+   [`tools/tillr-run/`](../../tools/tillr-run/) onto one canonical `.sm`-backed state column per
+   table, retiring the hand-written translation switch and updating all state-partition, drain, and
+   observatory readers (`item-request-948b3cdbaa`, blocked by `item-request-11c9023c9c`).
+
+5. **Unify observatory item and node state projections onto one shared contract:**
+   consolidate [`tools/tillr-view/`](../../tools/tillr-view/) server-side item projections,
+   terminal-state tables, node-run outcome switches, and TypeScript board state constants onto one
+   canonical state contract served in the snapshot payload (`item-request-8c471ffcf7`, blocked by
+   `item-request-11c9023c9c`).
+
 ## Milestone: Declarative Domain Policy & Core/Git-Landing Separation
 
 Ordered after the `statemap` core drain migrations: tie the remaining core-and-charter separation
