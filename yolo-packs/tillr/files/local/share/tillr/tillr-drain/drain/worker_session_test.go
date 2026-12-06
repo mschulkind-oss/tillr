@@ -21,6 +21,7 @@ func declareWorkerResumeFixture(t *testing.T, l *Loop) {
 	adapter := filepath.Join(dir, "run-fixture")
 	writeForkFile(t, adapter, "#!/bin/sh\nexit 0\n")
 	writeForkFile(t, filepath.Join(dir, "pause-kind"), run.PauseAtGap+"\n")
+	writeForkFile(t, filepath.Join(dir, "ending-capability"), "footer\n")
 	l.cfg.Policy.Backends["fixture"] = Backend{Adapter: adapter}
 }
 

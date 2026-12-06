@@ -89,6 +89,7 @@ while [ ! -s "$WORKER_PIDS" ]; do sleep 0.02; done
 	if mode == "live" || mode == "schema" {
 		writeFile(t, filepath.Join(filepath.Dir(adapter), "pause-kind"), run.PauseAtGap+"\n")
 	}
+	writeFile(t, filepath.Join(filepath.Dir(adapter), "ending-capability"), "footer\n")
 	land := stub(t, "land", `head=''
 run_id=''
 prev=''

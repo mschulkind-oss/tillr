@@ -104,6 +104,7 @@ func TestFailedRunReportsFileOutput(t *testing.T) {
 	// tail is pinned in drain/land_reason_trace_test.go.
 	dir := scratch(t, "missing-adapter")
 	writeFile(t, filepath.Join(dir, "pause-kind"), "stops-where-it-stands\n")
+	writeFile(t, filepath.Join(dir, "ending-capability"), "footer\n")
 	f := newLoopFixture(t, filepath.Join(dir, "absent"))
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 	report := &strings.Builder{}

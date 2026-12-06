@@ -18,6 +18,7 @@ func TestRecoveredBackendReusesOnlyItsOwnResumableSession(t *testing.T) {
 	f, l := passFixture(t, "item-a")
 	adapterDir := t.TempDir()
 	writeForkFile(t, filepath.Join(adapterDir, "pause-kind"), run.PauseAtGap+"\n")
+	writeForkFile(t, filepath.Join(adapterDir, "ending-capability"), "footer\n")
 	transcript := filepath.Join(adapterDir, "session.jsonl")
 	writeForkFile(t, transcript, "{}\n")
 	request := run.Request{RunID: "next", ItemID: "item-a", LaneID: "lane-1", Backend: "fixture",

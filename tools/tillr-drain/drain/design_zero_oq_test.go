@@ -145,6 +145,7 @@ func TestZeroOQStageMismatchRefusedAndReturnedToWarmDesigner(t *testing.T) {
 
 	adapterDir := t.TempDir()
 	writeForkFile(t, filepath.Join(adapterDir, "pause-kind"), run.PauseAtGap+"\n")
+	writeForkFile(t, filepath.Join(adapterDir, "ending-capability"), "footer\n")
 	stage := &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md")}
 	l := f.loop(t, steps, stage)
 	l.cfg.Lanes = []string{"lane-1"}

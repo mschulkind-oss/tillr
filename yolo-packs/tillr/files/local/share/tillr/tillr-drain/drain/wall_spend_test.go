@@ -25,6 +25,7 @@ for a in "$@"; do [ "$prev" != --out ] || out=$a; prev=$a; log=$a; done
 awk '/^tokens:/ { tokens=$2 }; /^cost usd:/ { cost=$3 }; END { printf "tokens: %s\ncost usd: %s\n---\nRESULT: done\n",tokens,cost }' "$log" > "$out"
 `)
 	writeFile(t, filepath.Join(dir, "pause-kind"), "stops-where-it-stands\n")
+	writeFile(t, filepath.Join(dir, "ending-capability"), "footer\n")
 	f := newLoopFixture(t, adapter)
 	fixtureAt(t, f.store, itemRecordWithFence("item_a", "in-queue", "candidate.txt"))
 	steps := f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0))

@@ -152,6 +152,7 @@ func TestReturnedWorkerFreshFallback(t *testing.T) {
 			}
 			writeForkFile(t, adapter, "#!/bin/sh\nexit 0\n")
 			writeForkFile(t, filepath.Join(filepath.Dir(adapter), "pause-kind"), run.PauseCannotResume+"\n")
+			writeForkFile(t, filepath.Join(filepath.Dir(adapter), "ending-capability"), "footer\n")
 			l.cfg.Policy.Backends["fixture"] = Backend{Adapter: adapter}
 			p := mustPlan(t, l)[0]
 			if p.decision.WorkerSessionReason != why || p.decision.RunRequest.SessionTurn {

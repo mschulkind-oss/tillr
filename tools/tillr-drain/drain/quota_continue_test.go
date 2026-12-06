@@ -64,6 +64,7 @@ func quotaContinuationFixture(t *testing.T, work bool) (refusalLoopFixture, *Loo
 			t.Fatal(err)
 		}
 		writeForkFile(t, filepath.Join(dir, "pause-kind"), run.PauseWhereItStands+"\n")
+		writeForkFile(t, filepath.Join(dir, "ending-capability"), "footer\n")
 		extract := fmt.Sprintf("#!/bin/sh\nprev=; out=; code=\nfor arg in \"$@\"; do [ \"$prev\" != --out ] || out=$arg; [ \"$prev\" != --exit-code ] || code=$arg; prev=$arg; done\nif [ \"$code\" = 1 ]; then printf '# run report\\nrate limit kind: five_hour\\nfraction: 1\\nstatus: rejected\\nreset: %d\\n---\\n' > \"$out\"; else printf '# run report\\n---\\nRESULT: done\\n' > \"$out\"; fi\n", steps.at.Add(time.Hour).Unix())
 		writeForkFile(t, filepath.Join(dir, "extract-report"), extract)
 		if err := os.Chmod(filepath.Join(dir, "extract-report"), 0755); err != nil {

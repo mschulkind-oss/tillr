@@ -90,6 +90,7 @@ func startConfiguredRollWithEnv(t *testing.T, lanes int, pauseKind string, confi
 		}
 		adapterDir = copyTo
 		writeFile(t, filepath.Join(adapterDir, "pi", "pause-kind"), pauseKind+"\n")
+		writeFile(t, filepath.Join(adapterDir, "pi", "ending-capability"), "footer\n")
 	}
 	body := `[ "${1:-}" != --features ] || exit 2
 ` + rollHarness

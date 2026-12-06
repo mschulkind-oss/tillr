@@ -25,6 +25,7 @@ func TestDesignerDispatchChoices(t *testing.T) {
 			transcript := filepath.Join(dir, "session.jsonl")
 			writeForkFile(t, transcript, "transcript")
 			writeForkFile(t, filepath.Join(dir, "pause-kind"), run.PauseAtGap+"\n")
+			writeForkFile(t, filepath.Join(dir, "ending-capability"), "footer\n")
 			writeForkFile(t, filepath.Join(dir, "compact"), "#!/bin/sh\n")
 			if err := os.Chmod(filepath.Join(dir, "compact"), 0755); err != nil {
 				t.Fatal(err)
@@ -78,6 +79,7 @@ func TestDesignerLifetimeAndNoCompactAdapter(t *testing.T) {
 			writeForkFile(t, file, "old")
 			adapterDir := t.TempDir()
 			writeForkFile(t, filepath.Join(adapterDir, "pause-kind"), run.PauseAtGap+"\n")
+			writeForkFile(t, filepath.Join(adapterDir, "ending-capability"), "footer\n")
 			d := &lastDesigner{SessionID: "old", Backend: "fixture", Model: "model", Transcript: file, LastRequest: at.Format(time.RFC3339Nano), CacheLifetimeSeconds: &lifetime, ContextTokens: &tokens}
 			req := run.Request{Backend: "fixture", Command: []string{filepath.Join(adapterDir, "adapter"), "--model", "model"}}
 			_, reason := chooseDesigner(d, &req, at.Add(time.Duration(delta)*time.Second), req.Command[0])
@@ -154,6 +156,7 @@ func TestFailedDesignerResumeStartsNewSessionOnce(t *testing.T) {
 	l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
 	adapterDir := t.TempDir()
 	writeForkFile(t, filepath.Join(adapterDir, "pause-kind"), "in-place\n")
+	writeForkFile(t, filepath.Join(adapterDir, "ending-capability"), "footer\n")
 	l.cfg.Policy.Backends["fixture"] = Backend{Adapter: filepath.Join(adapterDir, "run"), Model: "fixture-model"}
 	l.cfg.QuestionsCmd = []string{"sh", "-c", `printf '%s\n' '{"index":{"documents":[]}}'`}
 	result, err := l.Run(ctx)
@@ -200,6 +203,7 @@ func TestDesignerCompactRunsOnlyAtColdDispatch(t *testing.T) {
 			writeForkFile(t, compact, "#!/bin/sh\necho compact >> '"+marker+"'\necho '{\"tokens_before\":50000,\"tokens_after\":20000,\"tokens\":1000,\"cost_usd\":0.12}'\n")
 			os.Chmod(compact, 0755)
 			writeForkFile(t, filepath.Join(dir, "pause-kind"), "in-place\n")
+			writeForkFile(t, filepath.Join(dir, "ending-capability"), "footer\n")
 			l.cfg.Policy.Backends["fixture"] = Backend{Adapter: filepath.Join(dir, "run"), Model: "fixture-model"}
 			lifetime, tokens := 300, 50000
 			age := 301
@@ -314,6 +318,7 @@ func TestDesignerCompactRunPiInvokesTillrRunPiCompact(t *testing.T) {
 	}
 	l.cfg.GetEnv = mapEnv(map[string]string{"TILLR_RUN_BIN": runStub})
 	writeForkFile(t, filepath.Join(dir, "pause-kind"), "in-place\n")
+	writeForkFile(t, filepath.Join(dir, "ending-capability"), "footer\n")
 	l.cfg.Policy.Backends["fixture"] = Backend{Adapter: runPi, Model: "fixture-model"}
 	lifetime, tokens := 300, 50000
 	transcript := filepath.Join(dir, "old.jsonl")
@@ -382,6 +387,7 @@ func TestDesignerCompactPopulatesPiBuildsDirEnvWhenUnset(t *testing.T) {
 	}
 	l.cfg.GetEnv = mapEnv(map[string]string{"TILLR_RUN_BIN": runStub})
 	writeForkFile(t, filepath.Join(dir, "pause-kind"), "in-place\n")
+	writeForkFile(t, filepath.Join(dir, "ending-capability"), "footer\n")
 	l.cfg.Policy.Backends["fixture"] = Backend{Adapter: runPi, Model: "fixture-model"}
 	lifetime, tokens := 300, 50000
 	transcript := filepath.Join(dir, "old.jsonl")

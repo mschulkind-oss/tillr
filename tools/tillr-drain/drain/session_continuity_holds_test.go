@@ -22,6 +22,7 @@ func TestFailedDesignerResumeHoldsInsteadOfReplacing(t *testing.T) {
 	transcript := filepath.Join(dir, "designer.jsonl")
 	writeForkFile(t, transcript, "designer-turn-1\n")
 	writeForkFile(t, filepath.Join(dir, "pause-kind"), run.PauseAtGap+"\n")
+	writeForkFile(t, filepath.Join(dir, "ending-capability"), "footer\n")
 	adapter := filepath.Join(dir, "run-fixture")
 	writeForkFile(t, adapter, "#!/bin/sh\nexit 0\n")
 	if err := os.Chmod(adapter, 0755); err != nil {
@@ -112,6 +113,7 @@ func TestDesignerTranscriptLostAndPauseKindUnreadableHold(t *testing.T) {
 			writeForkFile(t, transcript, "transcript\n")
 			pauseKind := filepath.Join(dir, "pause-kind")
 			writeForkFile(t, pauseKind, run.PauseAtGap+"\n")
+			writeForkFile(t, filepath.Join(dir, "ending-capability"), "footer\n")
 			adapter := filepath.Join(dir, "run-fixture")
 			writeForkFile(t, adapter, "#!/bin/sh\nexit 0\n")
 			if err := os.Chmod(adapter, 0755); err != nil {
@@ -185,6 +187,7 @@ func TestLoopStartupRefusesNonExecutableCompactDeclaration(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeForkFile(t, filepath.Join(dir, "pause-kind"), run.PauseAtGap+"\n")
+	writeForkFile(t, filepath.Join(dir, "ending-capability"), "footer\n")
 	compact := filepath.Join(dir, "compact")
 	writeForkFile(t, compact, "#!/bin/sh\nexit 0\n")
 	if err := os.Chmod(compact, 0644); err != nil {
@@ -213,6 +216,7 @@ func TestWorkerSessionReasonSplitsNotOwedFromLost(t *testing.T) {
 	adapter := filepath.Join(dir, "run-fixture")
 	writeForkFile(t, adapter, "#!/bin/sh\nexit 0\n")
 	writeForkFile(t, filepath.Join(dir, "pause-kind"), run.PauseAtGap+"\n")
+	writeForkFile(t, filepath.Join(dir, "ending-capability"), "footer\n")
 	req := &run.Request{Backend: "fixture", Command: []string{adapter}}
 
 	if got := workerSessionReason(nil, req); got != "no-worker-session" {

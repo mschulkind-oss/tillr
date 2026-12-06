@@ -112,6 +112,7 @@ func earlyQuestionFixture(t *testing.T, bodyRef string) (refusalLoopFixture, *Lo
 		t.Fatal(err)
 	}
 	writeForkFile(t, filepath.Join(adapterDir, "pause-kind"), run.PauseWhereItStands+"\n")
+	writeForkFile(t, filepath.Join(adapterDir, "ending-capability"), "footer\n")
 
 	tplPath := filepath.Join(t.TempDir(), "brief-template.md")
 	writeForkFile(t, tplPath, "item={{ITEM_ID}}\nbase={{BASE_SHA}}\ntarget={{TARGET}}\n{{SETTLED}}\n{{FACTS}}\n")

@@ -42,6 +42,7 @@ esac
 printf 'RESULT: done\n'
 `)
 	writeFile(t, filepath.Join(filepath.Dir(adapter), "pause-kind"), run.PauseAtGap+"\n")
+	writeFile(t, filepath.Join(filepath.Dir(adapter), "ending-capability"), "footer\n")
 	f := newLoopFixture(t, adapter)
 	f.setenv("RESTART_TEST_DIR", dir)
 	fixtureAt(t, f.store, fencedItemRecord("item_041", "in-queue", "candidate.txt"))

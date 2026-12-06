@@ -291,6 +291,7 @@ func TestSwitchedProfileGivesAWorkerSessionSeatChangedOnItsRetainedLane(t *testi
 	adapter := filepath.Join(dir, "adapter")
 	writeForkFile(t, adapter, "#!/bin/sh\n")
 	writeForkFile(t, filepath.Join(dir, "pause-kind"), run.PauseAtGap+"\n")
+	writeForkFile(t, filepath.Join(dir, "ending-capability"), "footer\n")
 	preferred := sf.l.cfg.Policy.Request("item-a", "lane-1", "run-1", "pref")
 	preferred.Command = []string{adapter}
 	worker := &WorkerSession{SessionID: id, LaneID: "lane-1", LaneDir: dir, Backend: preferred.Backend, Route: preferred.Route()}
