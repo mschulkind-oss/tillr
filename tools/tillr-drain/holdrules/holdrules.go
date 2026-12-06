@@ -264,6 +264,7 @@ var Rules = map[string]Rule{
 	"trunk-broken":              {"waits on work", "trunk", "the trunk fixer to land, or a heavy proof green past its red commit", HandlerDrain, "drain:proveTrunkOrFileFixer", "Main branch checks are red; waiting for fixer"},
 	"fixer-package-busy":        {"waits on work", "queue", "the active trunk fixer on the same package or fence; the next pass", HandlerDrain, "drain:scheduleCapacity", "Waiting for an active fixer on the same package"},
 	"trunk-unproved":            {"waits on work", "trunk", "the heavy runner; prove the trunk", HandlerDrain, "drain:proveTrunkOrFileFixer", "Waiting for full main branch verification"},
+	"trunk-proof-pending":       {"waits on work", "trunk", "the heavy runner; wait for the trunk proof to complete", HandlerDrain, "drain:proveTrunkOrFileFixer", "Waiting for full main branch proof to complete"},
 	"obstacle-access":           {"needs you", "queue", "the owner; grant the access or answer with tillr drain retry, or close the item", HandlerOwner, "rung:owner:access", "Blocked on missing external access or credentials"},
 	"obstacle-owner":            {"needs you", "queue", "the owner; answer the question with tillr drain retry, or close the item", HandlerOwner, "rung:owner:decision", "Worker needs your decision to continue"},
 

@@ -1216,6 +1216,14 @@
     "handler_id": "rung:whale"
   },
   {
+    "reason": "trunk-proof-pending",
+    "class": "waits on work",
+    "where": "trunk",
+    "mover": "the heavy runner; wait for the trunk proof to complete",
+    "handler_kind": "drain",
+    "handler_id": "drain:proveTrunkOrFileFixer"
+  },
+  {
     "reason": "trunk-rewritten",
     "class": "needs you",
     "where": "trunk",

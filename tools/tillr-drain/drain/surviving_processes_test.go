@@ -761,6 +761,7 @@ func TestSurvivingRunProcessesRootLineageAndEnvScrubbedTmp(t *testing.T) {
 		t.Fatalf("parse scrubbed pid %q: %v", string(pScrubbedOut), err)
 	}
 	t.Cleanup(func() { _ = syscall.Kill(pScrubbedPID, syscall.SIGTERM) })
+	waitForProcCmdlineContains(t, pScrubbedPID, runTmp)
 
 	_, held := l.checkSurvivingRunProcesses(context.Background(), d.ItemID, d.LaneID, rec.RunID)
 	if !held {
@@ -801,4 +802,18 @@ func TestSurvivingRunProcessesRootLineageAndEnvScrubbedTmp(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func waitForProcCmdlineContains(t *testing.T, pid int, substr string) {
+	t.Helper()
+	path := filepath.Join("/proc", strconv.Itoa(pid), "cmdline")
+	deadline := time.Now().Add(hangGuard)
+	for time.Now().Before(deadline) {
+		raw, err := os.ReadFile(path)
+		if err == nil && strings.Contains(string(raw), substr) {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("process %d cmdline never contained %q", pid, substr)
 }

@@ -174,33 +174,46 @@ func (l *Loop) runStageCoordinator(ctx context.Context, result *LoopResult) {
 }
 
 func (l *Loop) scanAndStage(ctx context.Context, result *LoopResult) {
-	if ctx.Err() != nil || l.ownerMigrationItem != "" || l.isRestartReplaced() {
-		return
-	}
-	if stopped, err := l.stopRequested(ctx); stopped || err != nil {
-		return
-	}
-	candidates, err := l.findStageableRuns(ctx)
-	if err != nil || len(candidates) == 0 {
-		return
-	}
-	for _, c := range candidates {
+	for {
+		if ctx.Err() != nil || l.ownerMigrationItem != "" || l.isRestartReplaced() {
+			return
+		}
+		if stopped, err := l.stopRequested(ctx); stopped || err != nil {
+			return
+		}
+		l.mu.Lock()
+		genBefore := l.stageLaunch.StageGen
+		l.mu.Unlock()
+
+		candidates, err := l.findStageableRuns(ctx)
+		if err != nil || len(candidates) == 0 {
+			return
+		}
 		l.mu.Lock()
 		if ctx.Err() != nil {
 			l.mu.Unlock()
 			return
 		}
-		l.stageLaunch.Ensure()
-		if l.stageLaunch.HasRun(c.runID) || l.decisionAlreadyLaunched(c.work.Decision) || l.active[c.runID] || l.activeBrackets[c.runID] {
+		// If a runCoordinatedStage goroutine finished while findStageableRuns
+		// was reading the store, its drain.staged or cancelStaging commit may
+		// postdate that ReadTx snapshot. Re-scan with a fresh snapshot rather
+		// than launching a duplicate stage for the same run.
+		if l.stageLaunch.StageGen != genBefore {
 			l.mu.Unlock()
 			continue
 		}
-		l.stageLaunch.Stage.MarkStart(c.itemID, c.runID)
-		l.stageLaunch.MarkOffered(c.itemID)
-		l.stageLaunch.StageWG.Add(1)
+		l.stageLaunch.Ensure()
+		for _, c := range candidates {
+			if l.stageLaunch.HasRun(c.runID) || l.decisionAlreadyLaunched(c.work.Decision) || l.active[c.runID] || l.activeBrackets[c.runID] {
+				continue
+			}
+			l.stageLaunch.Stage.MarkStart(c.itemID, c.runID)
+			l.stageLaunch.MarkOffered(c.itemID)
+			l.stageLaunch.StageWG.Add(1)
+			go l.runCoordinatedStage(ctx, c.itemID, c.runID, c.work, result)
+		}
 		l.mu.Unlock()
-
-		go l.runCoordinatedStage(ctx, c.itemID, c.runID, c.work, result)
+		return
 	}
 }
 
@@ -284,6 +297,7 @@ func (l *Loop) runCoordinatedStage(ctx context.Context, itemID, runID string, wo
 	defer func() {
 		l.mu.Lock()
 		l.stageLaunch.Stage.MarkDone(itemID, runID)
+		l.stageLaunch.StageGen++
 		l.mu.Unlock()
 		l.signalPassWake()
 	}()

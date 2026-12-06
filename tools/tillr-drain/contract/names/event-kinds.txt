@@ -18,6 +18,7 @@ drain.candidate-release-started
 drain.candidate-rewrite-conflict
 drain.candidate-staged
 drain.candidate-superseded
+drain.capacity
 drain.cgroup-pids
 drain.checkpoint-not-restarted
 drain.ci-probe-error
@@ -60,12 +61,10 @@ drain.fork-commits-held
 drain.fork-drift-inherited
 drain.fork-leftover
 drain.fork-rebase-request
-drain.gate-plan
 drain.gate-recovery
 drain.gate-stall
 drain.gate-start-cleared
 drain.gate-start-failed
-drain.gate-verdict
 drain.gated
 drain.generated-block
 drain.graph-changed

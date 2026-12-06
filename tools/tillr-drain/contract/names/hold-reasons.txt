@@ -150,6 +150,7 @@ tooling-defect
 triage-no-block
 trunk-broken
 trunk-path-dirty
+trunk-proof-pending
 trunk-rewritten
 trunk-unproved
 unrelated-failure-stop

@@ -418,9 +418,6 @@ func ScanRunSurvivors(in SurvivorMatchInput) ([]MatchedSurvivor, error) {
 		if in.LiveRunIDs[markers.runID] || in.LiveRunIDs[markers.rootRunID] {
 			continue
 		}
-		if selfPID > 1 && ppid == selfPID && !markers.hasRunMarker(in.StorePath) {
-			continue
-		}
 
 		cwd, gone, err := readProcLink(filepath.Join(dir, "cwd"))
 		if gone {
@@ -447,15 +444,18 @@ func ScanRunSurvivors(in SurvivorMatchInput) ([]MatchedSurvivor, error) {
 
 		var matchedRunID, matchedLaneID string
 		matched := false
+		matchedRunTmp := false
 		for _, r := range runs {
+			hitRunTmp := procPathsMatchAny(cwd, exe, cmdArgs, r.runTmpDirs)
 			if (markers.runID != "" && markers.runID == r.runID && in.StorePath != "" && markers.store == in.StorePath) ||
 				(markers.rootRunID != "" && markers.rootRunID == r.runID && in.StorePath != "" && markers.rootStore == in.StorePath) ||
 				(markers.execID != "" && r.execIDs[markers.execID]) ||
 				(markers.rootExecID != "" && r.execIDs[markers.rootExecID]) ||
 				procPathsMatchAny(cwd, exe, cmdArgs, r.scratchDirs) ||
-				procPathsMatchAny(cwd, exe, cmdArgs, r.runTmpDirs) ||
+				hitRunTmp ||
 				(r.laneDir != nil && procPathsMatchDir(cwd, exe, cmdArgs, *r.laneDir)) {
 				matched = true
+				matchedRunTmp = hitRunTmp
 				matchedRunID = r.runID
 				matchedLaneID = r.laneID
 				break
@@ -481,7 +481,7 @@ func ScanRunSurvivors(in SurvivorMatchInput) ([]MatchedSurvivor, error) {
 		if !matched {
 			continue
 		}
-		if isSelfChildWithoutRunMarkers(procRoot, selfPID, pid, ppid, markers, in.StorePath, in.UID, ancestors) {
+		if !matchedRunTmp && isSelfChildWithoutRunMarkers(procRoot, selfPID, pid, ppid, markers, in.StorePath, in.UID, ancestors) {
 			continue
 		}
 

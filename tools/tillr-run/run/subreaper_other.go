@@ -4,4 +4,4 @@ package run
 
 func setChildSubreaper() error { return nil }
 
-func reapSubreaperZombies() {}
+func reapSubreaperZombies(int, map[int]struct{}) {}

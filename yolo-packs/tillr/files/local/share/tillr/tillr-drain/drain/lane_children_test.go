@@ -419,6 +419,7 @@ func TestLaneChildrenRootLineageTmpAndAutoRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = syscall.Kill(pScrubbedPID, syscall.SIGTERM) })
+	waitForProcCmdlineContains(t, pScrubbedPID, runTmp)
 
 	pLive := exec.Command("sleep", "60")
 	pLive.Dir = "/tmp"

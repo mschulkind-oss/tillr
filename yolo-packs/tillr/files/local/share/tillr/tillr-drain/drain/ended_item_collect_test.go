@@ -469,15 +469,14 @@ func TestCollectPoolLaneScratchDeletesEndedRunsAndKeepsWorktree(t *testing.T) {
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO lanes(lane_id,state) VALUES('lane-1','idle')`); err != nil {
 			return err
 		}
-		for _, it := range []struct{ id, state string }{
-			{"item-pool-ended", StateInQueue},
-			{"item-pool-active", StateInQueue},
-			{"item-pool-landed", StateLanded},
-		} {
+		for _, id := range []string{"item-pool-ended", "item-pool-active", "item-pool-landed"} {
 			if _, err := tx.Exec(`INSERT OR IGNORE INTO items(item_id,title,state,updated_at,seat) VALUES(?,?,?,?,?)`,
-				it.id, it.id, it.state, now, ""); err != nil {
+				id, id, StateInQueue, now, ""); err != nil {
 				return err
 			}
+		}
+		if _, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = ?`, StateLanded, "item-pool-landed"); err != nil {
+			return err
 		}
 		if _, err := item.Close(ctx, tx, "item-pool-ended", "done", "owner", l.cfg.Now()); err != nil {
 			return err

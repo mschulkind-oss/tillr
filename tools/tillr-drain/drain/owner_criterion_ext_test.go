@@ -32,7 +32,7 @@ func TestPlanOwnerCriterionHoldAndHumanRelease(t *testing.T) {
 	if dispatches != 0 || got.Action != drain.ActionHold || got.Reason != "owner-only-owed" || got.LaneID != "" || got.RunRequest != nil {
 		t.Fatalf("two free lanes: dispatches=%d, decision=%+v", dispatches, got)
 	}
-	code, output := invoke(t, "why", "item-owner", "--store", path, "--policy", policy(t, "/bin/true"), "--root", repoRoot(t), "--questions-cmd", indexStub(t), "--json")
+	code, output := invoke(t, "why", "item-owner", "--store", path, "--policy", policy(t, "/bin/true"), "--root", t.TempDir(), "--questions-cmd", indexStub(t), "--json")
 	if code != 0 {
 		t.Fatalf("why: %d %s", code, output)
 	}

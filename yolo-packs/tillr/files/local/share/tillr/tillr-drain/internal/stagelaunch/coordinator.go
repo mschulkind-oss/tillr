@@ -28,6 +28,7 @@ const (
 type State struct {
 	Stage        gateland.LaneState
 	Launch       gateland.LaneState
+	StageGen     uint64
 	StageWG      sync.WaitGroup
 	LaunchWG     sync.WaitGroup
 	LaunchedRuns map[string]bool

@@ -380,13 +380,22 @@ func endRunProcessesNoReap(pid int, mark execMark) error {
 }
 
 func endRunProcessesMode(pid int, mark execMark, includeDescendants, reap bool) error {
+	ownedPIDs := map[int]struct{}{}
+	recordOwned := func(procs []markedProcess) {
+		for _, p := range procs {
+			if p.pid > 0 {
+				ownedPIDs[p.pid] = struct{}{}
+			}
+		}
+	}
 	if reap {
-		reapSubreaperZombies()
+		reapSubreaperZombies(pid, ownedPIDs)
 	}
 	procs, err := scanOwnedRunProcesses(mark, includeDescendants)
 	if err != nil {
 		return err
 	}
+	recordOwned(procs)
 	if len(procs) == 0 && (pid <= 0 || !pgidAlive(pid)) {
 		return nil
 	}
@@ -402,7 +411,7 @@ func endRunProcessesMode(pid int, mark execMark, includeDescendants, reap bool) 
 		}
 	}
 	if reap {
-		reapSubreaperZombies()
+		reapSubreaperZombies(pid, ownedPIDs)
 	}
 	termDeadline := time.Now().Add(runTermGrace)
 	for {
@@ -410,9 +419,10 @@ func endRunProcessesMode(pid int, mark execMark, includeDescendants, reap bool) 
 		if err != nil {
 			return err
 		}
+		recordOwned(procs)
 		if len(procs) == 0 && (pid <= 0 || !pgidAlive(pid)) {
 			if reap {
-				reapSubreaperZombies()
+				reapSubreaperZombies(pid, ownedPIDs)
 			}
 			return nil
 		}
@@ -421,7 +431,7 @@ func endRunProcessesMode(pid int, mark execMark, includeDescendants, reap bool) 
 		}
 		time.Sleep(runCleanupInterval)
 		if reap {
-			reapSubreaperZombies()
+			reapSubreaperZombies(pid, ownedPIDs)
 		}
 	}
 	killDeadline := time.Now().Add(runKillTimeout)
@@ -437,15 +447,16 @@ func endRunProcessesMode(pid int, mark execMark, includeDescendants, reap bool) 
 			}
 		}
 		if reap {
-			reapSubreaperZombies()
+			reapSubreaperZombies(pid, ownedPIDs)
 		}
 		procs, err = scanOwnedRunProcesses(mark, includeDescendants)
 		if err != nil {
 			return err
 		}
+		recordOwned(procs)
 		if len(procs) == 0 && (pid <= 0 || !pgidAlive(pid)) {
 			if reap {
-				reapSubreaperZombies()
+				reapSubreaperZombies(pid, ownedPIDs)
 			}
 			return nil
 		}

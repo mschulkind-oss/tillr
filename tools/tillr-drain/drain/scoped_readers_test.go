@@ -175,8 +175,8 @@ func TestReadItemTitlesAndSplitCallsForItems(t *testing.T) {
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		for _, row := range [][2]string{{"item-open", "Open title"}, {"item-open-2", "Open 2"}, {"item-closed", "Closed title"}} {
 			if _, err := tx.Exec(
-				`INSERT INTO items(item_id, title, state, updated_at, event_seq) VALUES (?, ?, 'queued', ?, 1)`,
-				row[0], row[1], at.UnixMilli(),
+				`INSERT INTO items(item_id, title, state, updated_at, event_seq) VALUES (?, ?, ?, ?, 1)`,
+				row[0], row[1], StateInQueue, at.UnixMilli(),
 			); err != nil {
 				return err
 			}
