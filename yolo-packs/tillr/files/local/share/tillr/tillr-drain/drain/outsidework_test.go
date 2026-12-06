@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/settings"
+	"github.com/mschulkind-oss/tillr/statepartition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -1074,6 +1076,280 @@ func TestOutsideWorkPolicySeatsAndInvalidSeatsInDrain(t *testing.T) {
 		})
 		if faults != 0 || malformed != 1 {
 			t.Fatalf("faults=%d malformed=%d, want 0 and 1", faults, malformed)
+		}
+	})
+}
+
+func TestOutsideWorkTriageReapsStaleLeaselessRunBeforeLaneReuse(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("reaps_stale_leaseless_run_on_triage_1_and_admits_ordinary_items", func(t *testing.T) {
+		triageStarted := make(chan run.Request, 1)
+		releaseTriage := make(chan struct{})
+		ordinaryRan := make(chan string, 1)
+		steps := &outsideWorkTestSteps{}
+		steps.onRun = func(runCtx context.Context, req run.Request, laneDir, target, base string) (run.Record, error) {
+			if strings.HasPrefix(req.RunID, "ow-triage-") {
+				s, err := store.Open(runCtx, steps.storePath, true)
+				if err != nil {
+					return run.Record{}, err
+				}
+				err = s.WriteTx(runCtx, func(tx *store.Tx) error {
+					_, e := tx.Exec(
+						`INSERT INTO runs (run_id, item_id, lane_id, backend, seat, state, started_at, finished_at)
+						 VALUES (?, ?, ?, ?, ?, 'running', 2, 0)`,
+						req.RunID, req.ItemID, req.LaneID, req.Backend, req.Seat,
+					)
+					return e
+				})
+				s.Close()
+				if err != nil {
+					return run.Record{}, err
+				}
+				triageStarted <- req
+				<-releaseTriage
+				durable := run.DurableDir(laneDir, req.RunID)
+				_ = os.MkdirAll(durable, 0o755)
+				_ = os.WriteFile(filepath.Join(durable, "outside-work-triage.json"), []byte(`{"decisions":[]}`), 0o644)
+				code := 0
+				return run.Record{
+					RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend, Seat: req.Seat,
+					State: run.StateExited, ExitCode: &code,
+					StartedAt: "2026-12-05T07:50:00Z", FinishedAt: "2026-12-05T07:50:01Z",
+				}, nil
+			}
+			ordinaryRan <- req.ItemID
+			code := 0
+			return run.Record{
+				RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend,
+				State: run.StateExited, ExitCode: &code,
+				StartedAt: "2026-12-05T07:50:00Z", FinishedAt: "2026-12-05T07:50:01Z",
+			}, nil
+		}
+
+		f, l := setupOutsideWorkLoopFixture(t, []string{"lane-1"}, steps, "item-alpha", "item-ordinary")
+		pol := *l.currentPolicy()
+		pol.Seats = map[string]string{
+			item.SeatBuild:  "fixture",
+			item.SeatDesign: "fixture",
+			item.SeatTriage: "fixture",
+		}
+		pol.ReadOnlySeats = []string{item.SeatTriage}
+		l.cfg.Policy = &pol
+
+		const staleRunID = "ow-triage-item-alpha-1796454355042-5"
+		l.staleRunsRepaired = true
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`UPDATE items SET state = 'closed' WHERE item_id = 'item-alpha'`); err != nil {
+				return err
+			}
+			if _, err := item.RecordOutsideWork(ctx, tx, item.OutsideWorkInput{
+				SourceItemID: "item-alpha",
+				SourceRunID:  "run-alpha-1",
+				At:           time.Date(2026, 12, 5, 7, 0, 0, 0, time.UTC),
+				Entries: []item.OutsideWorkEntry{{
+					Title: "Stale triage report",
+					Words: "Report waiting on dead triage run.",
+				}},
+			}); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE item_followups SET triage_run_id = ? WHERE source_item_id = 'item-alpha'`, staleRunID); err != nil {
+				return err
+			}
+			_, err := tx.Exec(
+				`INSERT INTO runs (run_id, item_id, lane_id, backend, seat, state, started_at, finished_at)
+				 VALUES (?, 'item-alpha', 'triage-1', 'fixture', 'triage', 'running', 1, 0)`,
+				staleRunID,
+			)
+			return err
+		})
+
+		l.recoverStaleTriageClaims(ctx)
+		l.dispatchOutsideWorkTriage(ctx)
+
+		var newTriageReq run.Request
+		select {
+		case newTriageReq = <-triageStarted:
+		case <-time.After(hangGuard):
+			t.Fatal("timed out waiting for new outside-work triage run to start")
+		}
+		if newTriageReq.LaneID != "triage-1" {
+			close(releaseTriage)
+			l.triageWG.Wait()
+			t.Fatalf("new triage lane = %q, want triage-1", newTriageReq.LaneID)
+		}
+
+		// While the new triage run is running on triage-1, pass() must not hit
+		// cross-item-lease-collision and must admit item-ordinary.
+		if _, err := l.pass(ctx, &LoopResult{}); err != nil {
+			close(releaseTriage)
+			l.triageWG.Wait()
+			t.Fatalf("pass: %v", err)
+		}
+		select {
+		case gotItem := <-ordinaryRan:
+			if gotItem != "item-ordinary" {
+				t.Errorf("ordinary item = %q, want item-ordinary", gotItem)
+			}
+		case <-time.After(hangGuard):
+			close(releaseTriage)
+			l.triageWG.Wait()
+			t.Fatal("timed out waiting for item-ordinary to be admitted")
+		}
+
+		close(releaseTriage)
+		l.triageWG.Wait()
+		drainActiveRuns(t, l, &LoopResult{})
+
+		var staleState, staleEndCause string
+		var faultCount int
+		fixtureRead(t, f, func(r *store.Reader) error {
+			if err := r.QueryRow(`SELECT state, COALESCE(end_cause, '') FROM runs WHERE run_id = ?`, staleRunID).Scan(&staleState, &staleEndCause); err != nil {
+				return err
+			}
+			return r.QueryRow(`SELECT count(*) FROM events WHERE kind = ?`, statepartition.ReconciliationFaultKind).Scan(&faultCount)
+		})
+		if staleState != run.StateTimedOut || staleEndCause != run.EndLeaseReclaimed {
+			t.Fatalf("stale triage run = (%q, %q), want (%q, %q)", staleState, staleEndCause, run.StateTimedOut, run.EndLeaseReclaimed)
+		}
+		if faultCount != 0 {
+			t.Fatalf("reconciliation faults = %d, want 0", faultCount)
+		}
+	})
+
+	t.Run("reaped_even_when_followup_claim_already_cleared", func(t *testing.T) {
+		steps := &outsideWorkTestSteps{}
+		var sawTriageRun run.Request
+		var faultsDuringRun []statepartition.Fault
+		steps.onRun = func(runCtx context.Context, req run.Request, laneDir, target, base string) (run.Record, error) {
+			sawTriageRun = req
+			s, err := store.Open(runCtx, steps.storePath, true)
+			if err != nil {
+				return run.Record{}, err
+			}
+			err = s.WriteTx(runCtx, func(tx *store.Tx) error {
+				_, e := tx.Exec(
+					`INSERT INTO runs (run_id, item_id, lane_id, backend, seat, state, started_at, finished_at)
+					 VALUES (?, ?, ?, ?, ?, 'running', 2, 0)`,
+					req.RunID, req.ItemID, req.LaneID, req.Backend, req.Seat,
+				)
+				return e
+			})
+			if err == nil {
+				_ = s.ReadTx(runCtx, func(r *store.Reader) error {
+					faultsDuringRun, _ = statepartition.ReconcileSnapshot(r)
+					return nil
+				})
+			}
+			s.Close()
+			if err != nil {
+				return run.Record{}, err
+			}
+			durable := run.DurableDir(laneDir, req.RunID)
+			_ = os.MkdirAll(durable, 0o755)
+			_ = os.WriteFile(filepath.Join(durable, "outside-work-triage.json"), []byte(`{"decisions":[]}`), 0o644)
+			code := 0
+			return run.Record{
+				RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend, Seat: req.Seat,
+				State: run.StateExited, ExitCode: &code,
+				StartedAt: "2026-12-05T07:55:00Z", FinishedAt: "2026-12-05T07:55:01Z",
+			}, nil
+		}
+
+		f, l := setupOutsideWorkLoopFixture(t, []string{"lane-1"}, steps, "item-alpha")
+		pol := *l.currentPolicy()
+		pol.Seats = map[string]string{
+			item.SeatBuild:  "fixture",
+			item.SeatDesign: "fixture",
+			item.SeatTriage: "fixture",
+		}
+		pol.ReadOnlySeats = []string{item.SeatTriage}
+		l.cfg.Policy = &pol
+
+		const staleRunID = "ow-triage-item-alpha-1796454355042-6"
+		l.staleRunsRepaired = true
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`UPDATE items SET state = 'closed' WHERE item_id = 'item-alpha'`); err != nil {
+				return err
+			}
+			if _, err := item.RecordOutsideWork(ctx, tx, item.OutsideWorkInput{
+				SourceItemID: "item-alpha",
+				SourceRunID:  "run-alpha-1",
+				At:           time.Date(2026, 12, 5, 7, 0, 0, 0, time.UTC),
+				Entries: []item.OutsideWorkEntry{{
+					Title: "Unclaimed report after cleared claim",
+					Words: "Details.",
+				}},
+			}); err != nil {
+				return err
+			}
+			_, err := tx.Exec(
+				`INSERT INTO runs (run_id, item_id, lane_id, backend, seat, state, started_at, finished_at)
+				 VALUES (?, 'item-alpha', 'triage-1', 'fixture', 'triage', 'running', 1, 0)`,
+				staleRunID,
+			)
+			return err
+		})
+
+		l.dispatchOutsideWorkTriage(ctx)
+		l.triageWG.Wait()
+
+		if sawTriageRun.LaneID != "triage-1" {
+			t.Fatalf("new triage lane = %q, want triage-1", sawTriageRun.LaneID)
+		}
+		if len(faultsDuringRun) != 0 {
+			t.Fatalf("reconciliation faults during triage run = %+v, want none", faultsDuringRun)
+		}
+		var staleState string
+		fixtureRead(t, f, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT state FROM runs WHERE run_id = ?`, staleRunID).Scan(&staleState)
+		})
+		if staleState != run.StateTimedOut {
+			t.Fatalf("stale run state = %q, want %q", staleState, run.StateTimedOut)
+		}
+	})
+
+	t.Run("live_triage_process_is_not_reaped", func(t *testing.T) {
+		f, l := setupOutsideWorkLoopFixture(t, []string{"lane-1"}, &outsideWorkTestSteps{}, "item-alpha")
+		storeID, err := run.ProcessStoreIdentity(f.storePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const liveRunID = "ow-triage-live-1796454355042-7"
+		cmd := exec.Command("sleep", "30")
+		cmd.Env = append(os.Environ(),
+			"TILLR_RUN_ID="+liveRunID,
+			"TILLR_LOOP_STORE="+storeID,
+		)
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if cmd.Process != nil {
+				_ = cmd.Process.Kill()
+				_, _ = cmd.Process.Wait()
+			}
+		})
+
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Exec(
+				`INSERT INTO runs (run_id, item_id, lane_id, backend, seat, state, started_at, finished_at)
+				 VALUES (?, 'item-alpha', 'triage-1', 'fixture', 'triage', 'running', 1, 0)`,
+				liveRunID,
+			)
+			return err
+		})
+
+		if _, err := l.reapDeadAndExpired(ctx, l.cfg.Now(), nil); err != nil {
+			t.Fatalf("reapDeadAndExpired: %v", err)
+		}
+		var state string
+		fixtureRead(t, f, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT state FROM runs WHERE run_id = ?`, liveRunID).Scan(&state)
+		})
+		if state != run.StateRunning {
+			t.Fatalf("live triage run state = %q, want %q", state, run.StateRunning)
 		}
 	})
 }

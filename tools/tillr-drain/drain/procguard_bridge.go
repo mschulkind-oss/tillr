@@ -252,7 +252,7 @@ func (l *Loop) failedSessionConfirmation(ctx context.Context, w *pendingWork) (s
 func (l *Loop) gatherReapEvidence(ctx context.Context, s *store.Store) (reapEvidence, error) {
 	locator, _ := l.cfg.Steps.(runStreamLocator)
 	return procguard.GatherReapEvidence(ctx, s, procguard.GatherHost[*pendingWork]{
-		StorePath: l.cfg.Store, CurrentSessionID: l.currentSessionID, IsActive: l.isActive,
+		StorePath: l.cfg.Store, CurrentSessionID: l.currentSessionID, IsActive: func(id string) bool { return l.isActive(id) || l.isTriageRunActive(id) },
 		IsRotatedLane: func(lane string) bool { return l.isRotatedLane(lane) || !isPoolLaneName(lane) }, IsDocumentDesk: documentDesk, ReadPending: readPendingViews,
 		TerminalRecord: terminalRecord, HasDetachedGate: l.workHasDetachedGate, FailedSessionConfirmation: l.failedSessionConfirmation,
 		RunOutputFiles: locatorFunc(locator),

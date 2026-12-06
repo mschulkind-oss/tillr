@@ -61,6 +61,14 @@ type DeadBlockedRun struct {
 	NodeID string
 }
 
+// OrphanedTriageRun describes a triage run in runs.state='running' with no
+// live lane lease in lanes and no live worker process.
+type OrphanedTriageRun struct {
+	RunID  string
+	ItemID string
+	LaneID string
+}
+
 type orphanedRunEffectPayload struct {
 	ResumeAfterRestart bool `json:"resume_after_restart,omitempty"`
 	// Provenance records why an orphaned run is continuing in its recorded session.
@@ -263,10 +271,11 @@ type ReapEvidence[W any] struct {
 	DetachedGates map[string]bool
 	// ReleaseFailed names runs whose charter release-run hook failed or timed out,
 	// so their lanes must remain leased/quarantined until retry succeeds.
-	ReleaseFailed   map[string]bool
-	StaleLeases     []StaleLease
-	BlockedDeadRuns []DeadBlockedRun
-	Reclaimed       *[]string
+	ReleaseFailed      map[string]bool
+	StaleLeases        []StaleLease
+	BlockedDeadRuns    []DeadBlockedRun
+	OrphanedTriageRuns []OrphanedTriageRun
+	Reclaimed          *[]string
 	// ReapedSingle collects single-worker runs reaped from a dead loop so the caller
 	// can finish their preservation, lane reset, and examination in Pass 1.
 	ReapedSingle *[]W
@@ -379,6 +388,7 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 	}
 	var staleCandidates []staleLeaseCandidate
 	var blockedRunningCandidates []DeadBlockedRun
+	var orphanedTriageCandidates []OrphanedTriageRun
 	blockedSeen := map[string]bool{}
 	here, err := CurrentLoopOwner()
 	if err != nil {
@@ -650,6 +660,39 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 				}
 			}
 		}
+		var hasLanes int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='lanes'`).Scan(&hasLanes); err != nil {
+			return err
+		}
+		if hasRuns > 0 && hasLanes > 0 {
+			tRows, err := r.Query(`SELECT r.run_id, COALESCE(r.item_id,''), COALESCE(r.lane_id,'')
+				FROM runs r
+				WHERE r.state = ?
+				  AND (r.run_id LIKE 'ow-triage-%' OR r.lane_id LIKE 'triage-%')
+				  AND NOT EXISTS (
+				      SELECT 1 FROM lanes l
+				      WHERE l.run_id = r.run_id AND l.state = ?
+				  )`, run.StateRunning, run.LaneStateLeased)
+			if err != nil {
+				return err
+			}
+			for tRows.Next() {
+				var cand OrphanedTriageRun
+				if err := tRows.Scan(&cand.RunID, &cand.ItemID, &cand.LaneID); err != nil {
+					tRows.Close()
+					return err
+				}
+				if cand.RunID == "" || h.IsActive(cand.RunID) {
+					continue
+				}
+				orphanedTriageCandidates = append(orphanedTriageCandidates, cand)
+			}
+			if err := tRows.Err(); err != nil {
+				tRows.Close()
+				return err
+			}
+			tRows.Close()
+		}
 		return nil
 	}); err != nil {
 		return ev, err
@@ -682,7 +725,7 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 		ev.Dead[owner] = dead
 		anyDead = anyDead || dead
 	}
-	if anyDead || len(ev.Prior) > 0 || len(stuck) > 0 || len(resumed) > 0 || len(stranded) > 0 || len(staleCandidates) > 0 || len(blockedRunningCandidates) > 0 {
+	if anyDead || len(ev.Prior) > 0 || len(stuck) > 0 || len(resumed) > 0 || len(stranded) > 0 || len(staleCandidates) > 0 || len(blockedRunningCandidates) > 0 || len(orphanedTriageCandidates) > 0 {
 		if ev.Live, ev.Faces, err = liveRunProcessIDs(h.StorePath, h.ProcScans); err != nil {
 			return ev, err
 		}
@@ -781,6 +824,17 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 				}
 			}
 			ev.BlockedDeadRuns = append(ev.BlockedDeadRuns, cand)
+		}
+		for _, cand := range orphanedTriageCandidates {
+			if h.IsActive(cand.RunID) || ev.Live[cand.RunID] || ev.Faces[cand.RunID] || ev.DetachedGates[cand.RunID] {
+				continue
+			}
+			if h.RunOutputFiles != nil {
+				if open, err := streamsOpenForWriting(h.RunOutputFiles, cand.RunID); err != nil || open {
+					continue
+				}
+			}
+			ev.OrphanedTriageRuns = append(ev.OrphanedTriageRuns, cand)
 		}
 	}
 	return ev, nil
@@ -1495,6 +1549,67 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 		}
 		if settledAny && ev.Reclaimed != nil {
 			*ev.Reclaimed = append(*ev.Reclaimed, fmt.Sprintf("loop: settled dead run %s for %s item %s: worker process is dead\n", cand.RunID, itemState, cand.ItemID))
+		}
+	}
+	for _, cand := range ev.OrphanedTriageRuns {
+		var leased int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM lanes WHERE run_id = ? AND state = ?`, cand.RunID, run.LaneStateLeased).Scan(&leased); err != nil {
+			return err
+		}
+		if leased > 0 {
+			continue
+		}
+		var runState, laneID, backend, seat, workflow, node string
+		var startedAtMS int64
+		err := tx.QueryRow(`SELECT state, COALESCE(lane_id,''), COALESCE(backend,''), COALESCE(seat,''), COALESCE(workflow,''), COALESCE(node,''), COALESCE(started_at,0) FROM runs WHERE run_id = ?`, cand.RunID).
+			Scan(&runState, &laneID, &backend, &seat, &workflow, &node, &startedAtMS)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && runState != run.StateRunning) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !ev.ReleaseFailed[cand.RunID] && laneID != "" && backend != "" {
+			startedAt := at.UTC()
+			if startedAtMS > 0 {
+				startedAt = time.UnixMilli(startedAtMS).UTC()
+			}
+			rec := run.Record{
+				RunID:        cand.RunID,
+				ItemID:       cand.ItemID,
+				LaneID:       laneID,
+				Backend:      backend,
+				Seat:         seat,
+				Workflow:     workflow,
+				Node:         node,
+				State:        run.StateTimedOut,
+				EndCause:     run.EndLeaseReclaimed,
+				StartedAt:    startedAt.Format(time.RFC3339),
+				FinishedAt:   at.UTC().Format(time.RFC3339),
+				ArtifactRefs: []run.ArtifactRef{},
+			}
+			body, mErr := json.Marshal(rec)
+			if mErr != nil {
+				return mErr
+			}
+			if _, aErr := run.Apply(ctx, tx, record.Envelope{
+				RecordVersion: record.SupportedVersion,
+				Kind:          run.RecordKind,
+				ID:            "run-record-" + cand.RunID + "-reap",
+				Producer:      record.Producer{System: record.System, Utility: drainmodel.Utility, Version: drainmodel.Version},
+				CreatedAt:     at.UTC(),
+				Subject:       &record.Subject{Kind: "run", ID: cand.RunID},
+				Payload:       body,
+			}); aErr != nil {
+				return aErr
+			}
+		} else {
+			if uErr := run.TimeOutLeaseReclaimedRun(tx, cand.RunID, at); uErr != nil {
+				return uErr
+			}
+		}
+		if ev.Reclaimed != nil {
+			*ev.Reclaimed = append(*ev.Reclaimed, fmt.Sprintf("loop: settled orphaned triage run %s on %s: no live lease or process\n", cand.RunID, laneID))
 		}
 	}
 	return nil

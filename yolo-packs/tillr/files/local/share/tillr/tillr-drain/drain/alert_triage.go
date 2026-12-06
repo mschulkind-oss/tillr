@@ -927,6 +927,9 @@ func (l *Loop) dispatchOutsideWorkTriage(ctx context.Context) {
 		}
 		return
 	}
+	if _, reapErr := l.reapDeadAndExpired(ctx, now, nil); reapErr != nil {
+		l.reportf("loop: outside-work triage pre-dispatch reap failed: %v\n", reapErr)
+	}
 	for _, sourceID := range sources {
 		if ctx.Err() != nil {
 			return

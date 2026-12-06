@@ -693,6 +693,9 @@ func FailOutsideWorkTriage(ctx context.Context, dbPath, sourceItemID, triageRunI
 			); err != nil {
 				return err
 			}
+			if err := run.TimeOutLeaseReclaimedRun(tx, triageRunID, at); err != nil {
+				return err
+			}
 		}
 		return appendBlockEvent(tx, item.OutsideWorkTriageFailedKind, sourceItemID, map[string]any{
 			"source_item_id": sourceItemID,
