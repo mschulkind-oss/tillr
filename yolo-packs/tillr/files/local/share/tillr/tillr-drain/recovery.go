@@ -102,7 +102,7 @@ func recoveryFace(face string, args []string) int {
 			return fail(drain.Usagef("examine needs a backend policy"))
 		}
 		for i, r := range refs {
-			p, err := readPolicy(r)
+			p, err := readPolicy(*root, r)
 			if err != nil {
 				return fail(err)
 			}
@@ -114,7 +114,7 @@ func recoveryFace(face string, args []string) int {
 			}
 		}
 		if len(refs) == 0 {
-			policy, err = readPolicy(ref)
+			policy, err = readPolicy(*root, ref)
 			if err != nil {
 				return fail(err)
 			}

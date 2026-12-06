@@ -1438,3 +1438,41 @@ func TestLintCharterHooksMultiKind(t *testing.T) {
 	}
 	assertHasLintCode(t, badFindings, CodeWatchLintHookContract, `kind "bug"`)
 }
+
+// A repository seat catalog supplies read_only_seats and seat_purposes: the policy's inline
+// blocks are ignored, a catalog seat the policy does not map is a finding, and without a
+// catalog the inline blocks stand (D-DSP1).
+func TestLintTakesSeatsFromTheRepositoryCatalog(t *testing.T) {
+	registerLintTestKinds(t)
+	policyNoInline := strings.Replace(minimalPolicyJSON, `"read_only_seats": ["scout"],`, "", 1)
+	if policyNoInline == minimalPolicyJSON {
+		t.Fatal("fixture no longer carries the inline read_only_seats block")
+	}
+	lint := func(root string) []LintFinding {
+		writeLintFile(t, root, "config/tillr/workflows/simple-build@v1.json", minimalLandingWorkflowJSON)
+		writeLintFile(t, root, "config/tillr/watch/refusals.toml", minimalRuleTOML)
+		findings, err := Lint(context.Background(), LintOptions{Root: root})
+		if err != nil {
+			t.Fatalf("Lint: %v", err)
+		}
+		return findings
+	}
+
+	catalogRoot := t.TempDir()
+	writeLintFile(t, catalogRoot, "config/tillr/backend-policy.json", policyNoInline)
+	writeLintFile(t, catalogRoot, "config/tillr/seats.json", `{"read_only_seats":["scout"],"seat_purposes":{"build":"Build it.","scout":"Scout it."}}`)
+	if findings := lint(catalogRoot); len(findings) != 0 {
+		t.Fatalf("a catalog-backed policy with no inline blocks must lint clean, got: %v", findings)
+	}
+
+	missingRoot := t.TempDir()
+	writeLintFile(t, missingRoot, "config/tillr/backend-policy.json", policyNoInline)
+	writeLintFile(t, missingRoot, "config/tillr/seats.json", `{"read_only_seats":[],"seat_purposes":{"build":"Build it.","design":"Design it."}}`)
+	assertHasLintCode(t, lint(missingRoot), CodeWatchLintSeatUnmapped, "design")
+
+	legacyRoot := t.TempDir()
+	writeLintFile(t, legacyRoot, "config/tillr/backend-policy.json", minimalPolicyJSON)
+	if findings := lint(legacyRoot); len(findings) != 0 {
+		t.Fatalf("a legacy inline policy with no seats.json must lint clean, got: %v", findings)
+	}
+}

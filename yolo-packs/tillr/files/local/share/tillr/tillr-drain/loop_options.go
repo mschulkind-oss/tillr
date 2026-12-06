@@ -202,7 +202,7 @@ func resolvePolicyAndProfileOptionsWithStore(root, storePath string, inPlaceRest
 		if err != nil {
 			return "", nil, nil, "", "", nil, withRungReport(err, 0, nil)
 		}
-		if err := refuseHeldOrExample(ref, names, refs); err != nil {
+		if err := refuseHeldOrExample(root, ref, names, refs); err != nil {
 			return "", nil, nil, "", "", nil, withRungReport(err, 0, nil)
 		}
 		return ref, names, refs, src, det, skippedRungs(src), nil
@@ -213,7 +213,7 @@ func resolvePolicyAndProfileOptionsWithStore(root, storePath string, inPlaceRest
 			return "", nil, nil, "", "", nil, withRungReport(err, 1, nil)
 		}
 		if handled {
-			if err := refuseHeldOrExample(ref, names, refs); err != nil {
+			if err := refuseHeldOrExample(root, ref, names, refs); err != nil {
 				return "", nil, nil, "", "", nil, withRungReport(err, 1, nil)
 			}
 			return ref, names, refs, sourceOperator, "seat_profile", skippedRungs(sourceOperator), nil
@@ -224,7 +224,7 @@ func resolvePolicyAndProfileOptionsWithStore(root, storePath string, inPlaceRest
 		if err != nil {
 			return "", nil, nil, "", "", nil, withRungReport(err, 0, nil)
 		}
-		if err := refuseHeldOrExample(ref, names, refs); err != nil {
+		if err := refuseHeldOrExample(root, ref, names, refs); err != nil {
 			return "", nil, nil, "", "", nil, withRungReport(err, 0, nil)
 		}
 		return ref, names, refs, src, det, skippedRungs(src), nil
@@ -238,12 +238,12 @@ func resolvePolicyAndProfileOptionsWithStore(root, storePath string, inPlaceRest
 		return "", nil, nil, "", "", nil, withRungReport(err, stop, nil)
 	}
 	if handled {
-		if err := refuseHeldOrExample(ref, names, refs); err != nil {
+		if err := refuseHeldOrExample(root, ref, names, refs); err != nil {
 			return "", nil, nil, "", "", nil, withRungReport(err, rungIndex(src), nil)
 		}
 		return ref, names, refs, src, det, skippedRungs(src), nil
 	}
-	ref, names, refs, src, handled, found, err := resolveFallbackRungs()
+	ref, names, refs, src, handled, found, err := resolveFallbackRungs(root)
 	if err != nil {
 		return "", nil, nil, "", "", nil, withRungReport(err, 4, found)
 	}
@@ -252,7 +252,7 @@ func resolvePolicyAndProfileOptionsWithStore(root, storePath string, inPlaceRest
 	}
 	defaultPolicy := filepath.Join(root, "config", "tillr", "backend-policy.json")
 	if _, statErr := os.Stat(defaultPolicy); statErr == nil {
-		if err := refuseHeldOrExample(defaultPolicy, nil, nil); err != nil {
+		if err := refuseHeldOrExample(root, defaultPolicy, nil, nil); err != nil {
 			return "", nil, nil, "", "", nil, withRungReport(err, 6, found)
 		}
 		return defaultPolicy, nil, nil, sourceBuiltinDefault, "", skippedRungs(sourceBuiltinDefault), nil

@@ -94,15 +94,15 @@ func activeUpperRung(explicit map[string]bool, s settings.Settings) int {
 
 // refuseHeldOrExample loads each chosen policy and refuses a held or example one. A policy
 // that does not load is left for the loader's own diagnostic.
-func refuseHeldOrExample(ref string, names, refs []string) error {
+func refuseHeldOrExample(root string, ref string, names, refs []string) error {
 	if len(refs) == 0 {
-		if p, err := drain.LoadPolicy(ref); err == nil && p != nil {
+		if p, err := drain.LoadPolicyAt(root, ref); err == nil && p != nil {
 			return p.RefuseDispatch("policy " + ref)
 		}
 		return nil
 	}
 	for i, r := range refs {
-		if p, err := drain.LoadPolicy(r); err == nil && p != nil {
+		if p, err := drain.LoadPolicyAt(root, r); err == nil && p != nil {
 			if err := p.RefuseDispatch(fmt.Sprintf("profile %q", names[i])); err != nil {
 				return err
 			}
@@ -132,7 +132,7 @@ type userDefault struct {
 
 // resolveUserDefaultRung reads <config-dir>/drain.json. ok is false when the file is
 // absent (the rung is skipped); any other problem is a refusal.
-func resolveUserDefaultRung(configDir string) (names, refs []string, ok bool, err error) {
+func resolveUserDefaultRung(root, configDir string) (names, refs []string, ok bool, err error) {
 	path := filepath.Join(configDir, userDefaultFile)
 	raw, readErr := os.ReadFile(path)
 	if os.IsNotExist(readErr) {
@@ -171,7 +171,7 @@ func resolveUserDefaultRung(configDir string) (names, refs []string, ok bool, er
 		return nil, nil, false, drain.Usagef("%s: %v", path, err)
 	}
 	for i, ref := range refs {
-		p, err := drain.LoadPolicy(ref)
+		p, err := drain.LoadPolicyAt(root, ref)
 		if err != nil {
 			return nil, nil, false, drain.Usagef("%s profile %q: %v", path, names[i], err)
 		}
@@ -184,14 +184,14 @@ func resolveUserDefaultRung(configDir string) (names, refs []string, ok bool, er
 
 // resolveSoleProfileRung selects the one valid, non-held, non-example profile in
 // configDir. It reports what it found; ok is false unless exactly one qualifies.
-func resolveSoleProfileRung(configDir string) (name, ref, found string, ok bool) {
+func resolveSoleProfileRung(root, configDir string) (name, ref, found string, ok bool) {
 	all, err := drain.ListProfileNames(configDir)
 	if err != nil {
 		return "", "", fmt.Sprintf("cannot read %s: %v", configDir, err), false
 	}
 	var ready []string
 	for _, n := range all {
-		p, err := drain.LoadPolicy(filepath.Join(configDir, "backend-policy."+n+".json"))
+		p, err := drain.LoadPolicyAt(root, filepath.Join(configDir, "backend-policy."+n+".json"))
 		if err != nil || p == nil || p.Hold != nil || p.Example {
 			continue
 		}
@@ -208,7 +208,7 @@ func resolveSoleProfileRung(configDir string) (name, ref, found string, ok bool)
 
 // resolveFallbackRungs walks the two per-user rungs below the environment. handled is
 // false when neither names a policy. found carries what each rung saw, for the report.
-func resolveFallbackRungs() (ref string, names, refs []string, source string, handled bool, found map[int]string, err error) {
+func resolveFallbackRungs(root string) (ref string, names, refs []string, source string, handled bool, found map[int]string, err error) {
 	found = map[int]string{}
 	configDir, cdErr := drain.ResolveConfigDir()
 	if cdErr != nil {
@@ -216,7 +216,7 @@ func resolveFallbackRungs() (ref string, names, refs []string, source string, ha
 		found[5] = cdErr.Error()
 		return "", nil, nil, "", false, found, nil
 	}
-	names, refs, ok, err := resolveUserDefaultRung(configDir)
+	names, refs, ok, err := resolveUserDefaultRung(root, configDir)
 	if err != nil {
 		found[4] = err.Error()
 		return "", nil, nil, "", false, found, err
@@ -225,7 +225,7 @@ func resolveFallbackRungs() (ref string, names, refs []string, source string, ha
 		return refs[0], names, refs, sourceUserDefault, true, found, nil
 	}
 	found[4] = filepath.Join(configDir, userDefaultFile) + " is absent"
-	name, soleRef, what, ok := resolveSoleProfileRung(configDir)
+	name, soleRef, what, ok := resolveSoleProfileRung(root, configDir)
 	if ok {
 		return soleRef, []string{name}, []string{soleRef}, sourceSoleProfile, true, found, nil
 	}

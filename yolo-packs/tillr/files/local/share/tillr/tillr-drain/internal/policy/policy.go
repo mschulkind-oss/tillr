@@ -59,6 +59,9 @@ type Policy struct {
 	// Profile is the seat-profile name this policy was loaded as, or "" for a policy
 	// named by path. The loop sets it; it is never read from the document.
 	Profile string `json:"-"`
+	// catalogBacked is set when read_only_seats and seat_purposes came from the
+	// repository's seat catalog rather than the document (seat_catalog.go).
+	catalogBacked bool
 
 	DefaultBackend string `json:"default_backend"`
 	// Seats maps each seat the item model defines (seat.go) to the backend that fills it. It is where a role reaches a model: an item names the seat and never a model
@@ -551,7 +554,11 @@ func BackendNames(backends map[string]Backend) []string {
 
 // LoadPolicy is shared by planning and read faces. No policy is an explicit input:
 // Plan reports no-policy, rather than pretending to know the loop's configuration.
-func LoadPolicy(ref string) (*Policy, error) {
+func LoadPolicy(ref string) (*Policy, error) { return LoadPolicyAt("", ref) }
+
+// LoadPolicyAt is LoadPolicy against a repository root: when <root>/config/tillr/seats.json
+// exists, the policy takes its seat catalog from it. An empty root loads inline only.
+func LoadPolicyAt(root, ref string) (*Policy, error) {
 	if ref == "" {
 		return nil, nil
 	}
@@ -559,15 +566,26 @@ func LoadPolicy(ref string) (*Policy, error) {
 	if err != nil {
 		return nil, drainmodel.Usagef("reading the policy %s: %v", ref, err)
 	}
-	return DecodePolicy(ref, raw)
+	return DecodePolicyAt(root, ref, raw)
 }
 
-func DecodePolicy(ref string, raw []byte) (*Policy, error) {
+func DecodePolicy(ref string, raw []byte) (*Policy, error) { return DecodePolicyAt("", ref, raw) }
+
+// DecodePolicyAt decodes a policy document and, when root has a seat catalog, replaces the
+// document's inline read_only_seats and seat_purposes with the catalog's (D-DSP1).
+func DecodePolicyAt(root, ref string, raw []byte) (*Policy, error) {
 	var p Policy
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, drainmodel.Usagef("reading the policy %s: %v", ref, err)
 	}
 	p.Ref = ref
+	catalog, err := LoadSeatCatalog(root)
+	if err != nil {
+		return nil, err
+	}
+	if catalog != nil {
+		p.applySeatCatalog(catalog)
+	}
 	if err := p.Check(); err != nil {
 		return nil, err
 	}

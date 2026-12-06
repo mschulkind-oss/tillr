@@ -36,7 +36,7 @@ LaneStager
 ListProfileNames
 LiveLoopLanes
 LiveLoopProcessPriority
-LoadPolicy
+LoadPolicyAt
 LoadSavedQuestionsIndexAny
 LoopConfig
 LoopResult

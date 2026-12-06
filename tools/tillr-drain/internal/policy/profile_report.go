@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -64,7 +65,7 @@ func activeProfileName(root string) string {
 
 // validateProfileFile reads and fully validates one profile file without writing anything.
 func validateProfileFile(root, path string) (*Policy, error) {
-	p, err := LoadPolicy(path)
+	p, err := LoadPolicyAt(root, path)
 	if err != nil {
 		return nil, err
 	}
@@ -166,12 +167,14 @@ type ProfileShow struct {
 	DefaultBackend string              `json:"default_backend"`
 	Seats          map[string][]string `json:"seats"`
 	Escalate       map[string][]string `json:"escalate,omitempty"`
-	Backends       []BackendRoute      `json:"backends"`
+	// UnusedSeats are mapped seats the repository's seat catalog does not declare.
+	UnusedSeats []string       `json:"unused_seats,omitempty"`
+	Backends    []BackendRoute `json:"backends"`
 }
 
 func buildShow(p *Policy, name, path, state string) ProfileShow {
 	s := ProfileShow{Name: name, Path: path, State: state, Summary: p.EffectiveSummary(), Hold: p.Hold,
-		DefaultBackend: p.DefaultBackend, Seats: map[string][]string{}, Escalate: p.Escalate}
+		DefaultBackend: p.DefaultBackend, Seats: map[string][]string{}, Escalate: p.Escalate, UnusedSeats: p.UnusedSeats()}
 	for _, seat := range p.SeatNames() {
 		s.Seats[seat] = p.SeatList(seat)
 	}
@@ -192,7 +195,7 @@ func ShowActiveProfile(root string) (ProfileShow, error) {
 	if state.Profile == "" {
 		return ProfileShow{}, drainmodel.Usagef("no profile is active: the policy in force (%s) was not chosen as a profile", state.Ref)
 	}
-	p, err := DecodePolicy(state.Ref, []byte(state.Content))
+	p, err := DecodePolicyAt(root, state.Ref, []byte(state.Content))
 	if err != nil {
 		return ProfileShow{}, err
 	}
@@ -246,7 +249,11 @@ func (s ProfileShow) WriteText(w io.Writer) {
 	}
 	fmt.Fprintf(w, "default backend: %s\nseats:\n", s.DefaultBackend)
 	for _, seat := range sortedKeys(s.Seats) {
-		fmt.Fprintf(w, "  %-12s %s\n", seat, strings.Join(s.Seats[seat], ", "))
+		note := ""
+		if slices.Contains(s.UnusedSeats, seat) {
+			note = " (unused: not in the seat catalog)"
+		}
+		fmt.Fprintf(w, "  %-12s %s%s\n", seat, strings.Join(s.Seats[seat], ", "), note)
 	}
 	if len(s.Escalate) > 0 {
 		fmt.Fprintln(w, "escalation:")

@@ -283,6 +283,10 @@ func checkDoctorPolicy(root, policyPath string) doctorCheckResult {
 		}
 	}
 
+	if res, bad := checkDoctorSeatCatalog(root, policyPath, doc.Seats); bad {
+		return res
+	}
+
 	seatNames := make([]string, 0, len(doc.Seats))
 	for seat := range doc.Seats {
 		seatNames = append(seatNames, seat)
@@ -738,4 +742,42 @@ func checkDoctorGateChecks(checksDir string) doctorCheckResult {
 		ok:     true,
 		detail: fmt.Sprintf("%s (%d check(s))", checksDir, len(files)),
 	}
+}
+
+// checkDoctorSeatCatalog requires the policy to map every seat in
+// <root>/config/tillr/seats.json when that catalog exists. Without a catalog the policy's
+// inline seat_purposes stand and doctor checks nothing here. The bool reports a refusal.
+func checkDoctorSeatCatalog(root, policyPath string, seats map[string]json.RawMessage) (doctorCheckResult, bool) {
+	catalogPath := filepath.Join(root, "config", "tillr", "seats.json")
+	raw, err := os.ReadFile(catalogPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return doctorCheckResult{}, false
+	}
+	refuse := func(detail string) (doctorCheckResult, bool) {
+		return doctorCheckResult{name: "policy", detail: detail, fix: catalogPath}, true
+	}
+	if err != nil {
+		return refuse(fmt.Sprintf("reading seat catalog %s: %v", catalogPath, err))
+	}
+	var catalog struct {
+		SeatPurposes map[string]string `json:"seat_purposes"`
+	}
+	if err := json.Unmarshal(raw, &catalog); err != nil {
+		return refuse(fmt.Sprintf("%s: invalid JSON: %v", catalogPath, err))
+	}
+	missing := make([]string, 0)
+	for seat := range catalog.SeatPurposes {
+		if _, ok := seats[seat]; !ok {
+			missing = append(missing, seat)
+		}
+	}
+	if len(missing) > 0 {
+		sort.Strings(missing)
+		return doctorCheckResult{
+			name:   "policy",
+			detail: fmt.Sprintf("%s: seats omits catalog seat(s) %s declared in %s", policyPath, strings.Join(missing, ", "), catalogPath),
+			fix:    policyPath,
+		}, true
+	}
+	return doctorCheckResult{}, false
 }

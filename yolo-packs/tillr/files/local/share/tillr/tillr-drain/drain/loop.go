@@ -878,13 +878,13 @@ func NewLoop(cfg LoopConfig) (*Loop, error) {
 	}
 	l.stageLaunch.Ensure()
 	if cfg.PolicyRef != "" {
-		p, raw, hash, err := readPolicyContent(cfg.PolicyRef)
+		p, raw, hash, err := readPolicyContentAt(cfg.Root, cfg.PolicyRef)
 		if err != nil {
 			return nil, err
 		}
 		loaded := []*Policy{p}
 		for i := 1; i < len(cfg.PolicyProfileRefs); i++ {
-			other, _, _, err := readPolicyContent(cfg.PolicyProfileRefs[i])
+			other, _, _, err := readPolicyContentAt(cfg.Root, cfg.PolicyProfileRefs[i])
 			if err != nil {
 				name := cfg.PolicyProfileRefs[i]
 				if i < len(cfg.PolicyProfiles) {

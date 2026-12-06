@@ -78,7 +78,7 @@ func resolveProbePolicy(root, storePath, backend string, fs *flag.FlagSet, polic
 	if len(refs) > 0 {
 		var first *drain.Policy
 		for _, r := range refs {
-			p, err := readPolicy(r)
+			p, err := readPolicy(root, r)
 			if err != nil {
 				return nil, err
 			}
@@ -94,5 +94,5 @@ func resolveProbePolicy(root, storePath, backend string, fs *flag.FlagSet, polic
 	if ref == "" {
 		return nil, drain.Usagef("probe-backend without -- <command> needs a backend policy (--policy or --profile)")
 	}
-	return readPolicy(ref)
+	return readPolicy(root, ref)
 }

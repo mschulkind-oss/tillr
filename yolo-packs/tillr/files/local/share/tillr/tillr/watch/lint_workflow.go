@@ -3,6 +3,7 @@ package watch
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -828,6 +829,9 @@ func loadAndValidatePolicyFile(absRoot, path string, fc *findingCollector) (lint
 	}
 	lp.source = path
 	lp.seatLists = make(map[string][]string)
+	if !applySeatCatalog(absRoot, &lp, fc) {
+		return lintPolicy{}, false
+	}
 
 	valid := true
 	if len(lp.Backends) == 0 {
@@ -1256,5 +1260,41 @@ func validSeatName(seat string) bool {
 			return false
 		}
 	}
+	return true
+}
+
+// seatCatalog is <root>/config/tillr/seats.json: the repository's canonical
+// read_only_seats and seat_purposes (the drain's policy.SeatCatalog reads the same file).
+type seatCatalog struct {
+	ReadOnlySeats []string          `json:"read_only_seats"`
+	SeatPurposes  map[string]string `json:"seat_purposes"`
+}
+
+// applySeatCatalog replaces the policy's inline read_only_seats and seat_purposes with the
+// repository's seat catalog when <root>/config/tillr/seats.json exists, and leaves the
+// inline blocks alone when it does not. It reports false after recording a finding when
+// the catalog exists and cannot be read.
+func applySeatCatalog(absRoot string, lp *lintPolicy, fc *findingCollector) bool {
+	path := filepath.Join(absRoot, "config", "tillr", "seats.json")
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	if err != nil {
+		fc.add(path, CodeWatchLintInput, fmt.Sprintf("reading seat catalog %q: %v", path, err))
+		return false
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var c seatCatalog
+	if err := dec.Decode(&c); err != nil {
+		fc.add(path, CodeWatchLintSeatUnmapped, fmt.Sprintf("seat catalog schema: %v", err))
+		return false
+	}
+	if len(c.SeatPurposes) == 0 {
+		fc.add(path, CodeWatchLintSeatUnmapped, "seat catalog declares no seat_purposes")
+		return false
+	}
+	lp.ReadOnlySeats, lp.SeatPurposes = c.ReadOnlySeats, c.SeatPurposes
 	return true
 }

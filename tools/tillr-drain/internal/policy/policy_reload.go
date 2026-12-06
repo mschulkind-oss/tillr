@@ -78,7 +78,7 @@ func ReadPolicyState(root string) (PolicyState, error) {
 	if ContentHash([]byte(state.Content)) != state.Hash {
 		return state, drainmodel.Usagef("the recorded policy content does not match its hash")
 	}
-	if _, err := DecodePolicy(state.Ref, []byte(state.Content)); err != nil {
+	if _, err := DecodePolicyAt(root, state.Ref, []byte(state.Content)); err != nil {
 		return state, err
 	}
 	return state, nil
@@ -87,11 +87,16 @@ func ReadPolicyState(root string) (PolicyState, error) {
 func ContentHash(raw []byte) string { return fmt.Sprintf("%x", sha256.Sum256(raw)) }
 
 func ReadPolicyContent(ref string) (*Policy, []byte, string, error) {
+	return ReadPolicyContentAt("", ref)
+}
+
+// ReadPolicyContentAt is ReadPolicyContent against a repository root's seat catalog.
+func ReadPolicyContentAt(root, ref string) (*Policy, []byte, string, error) {
 	raw, err := os.ReadFile(ref)
 	if err != nil {
 		return nil, nil, "", drainmodel.Usagef("reading the policy %s: %v", ref, err)
 	}
-	p, err := DecodePolicy(ref, raw)
+	p, err := DecodePolicyAt(root, ref, raw)
 	return p, raw, ContentHash(raw), err
 }
 
@@ -112,7 +117,7 @@ func EffectivePolicy(root, ref string) (*Policy, error) {
 	state, err := ReadPolicyState(root)
 	if err != nil {
 		if _, statErr := os.Stat(PolicyStateFile(root)); os.IsNotExist(statErr) {
-			return withRoot(LoadPolicy(ref))
+			return withRoot(LoadPolicyAt(root, ref))
 		}
 		return nil, err
 	}
@@ -126,10 +131,10 @@ func EffectivePolicy(root, ref string) (*Policy, error) {
 			return nil, e
 		}
 		if a != b {
-			return withRoot(LoadPolicy(ref))
+			return withRoot(LoadPolicyAt(root, ref))
 		}
 	}
-	return withRoot(DecodePolicy(state.Ref, []byte(state.Content)))
+	return withRoot(DecodePolicyAt(root, state.Ref, []byte(state.Content)))
 }
 
 // ReloadTarget holds pointers to Loop's policy configuration fields updated
@@ -232,7 +237,7 @@ func refreshFromSeatProfile(root string, sel SeatProfileSelection, target Reload
 	if len(refs) > 0 {
 		loaded = make([]*Policy, 0, len(refs))
 		for i, r := range refs {
-			p, raw, h, readErr := ReadPolicyContent(r)
+			p, raw, h, readErr := ReadPolicyContentAt(root, r)
 			if i == 0 {
 				firstRaw, firstHash = raw, h
 			}
@@ -254,7 +259,7 @@ func refreshFromSeatProfile(root string, sel SeatProfileSelection, target Reload
 			return recordPolicyRefusal(root, state.Ref, firstHash, qErr.Error(), now, mu, active, state, recorded, reportf)
 		}
 	} else {
-		p, raw, h, readErr := ReadPolicyContent(newRef)
+		p, raw, h, readErr := ReadPolicyContentAt(root, newRef)
 		firstRaw, firstHash = raw, h
 		if readErr != nil {
 			diskHash := h
@@ -362,7 +367,7 @@ func refreshPolicyFile(root, policyRef string, now func() time.Time, mu *sync.RW
 	if policyRef == "" {
 		return nil
 	}
-	p, raw, hash, err := ReadPolicyContent(policyRef)
+	p, raw, hash, err := ReadPolicyContentAt(root, policyRef)
 	if err == nil {
 		targetName := "policy " + policyRef
 		mu.RLock()

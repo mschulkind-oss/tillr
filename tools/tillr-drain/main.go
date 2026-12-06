@@ -490,7 +490,7 @@ func planFace(args []string) int {
 	// The policy is loaded before the store is read, so a tick naming an unreadable
 	// policy is refused as malformed input rather than silently holding every item with
 	// `no-policy`.
-	policy, err := readPolicy(tick.PolicyRef)
+	policy, err := readPolicy(*root, tick.PolicyRef)
 	if err != nil {
 		return fail(err)
 	}
@@ -574,7 +574,7 @@ func onceFace(args []string) int {
 	tick.WorkflowDefaults = repositorySettings.WorkflowDefaults
 	tick.Comments = repositorySettings.Comments
 	tick.ItemWorktrees = true
-	policy, err := readPolicy(tick.PolicyRef)
+	policy, err := readPolicy(*root, tick.PolicyRef)
 	if err != nil {
 		return fail(err)
 	}
@@ -947,8 +947,8 @@ func readPass(path string) (drain.Pass, error) {
 // readPolicy reads the policy document the tick names, and answers nil for a tick that
 // names none: a tick without a policy is not an error, it is a tick that can dispatch
 // nothing, and every otherwise-dispatchable item holds with reason `no-policy`.
-func readPolicy(ref string) (*drain.Policy, error) {
-	return drain.LoadPolicy(ref)
+func readPolicy(root, ref string) (*drain.Policy, error) {
+	return drain.LoadPolicyAt(root, ref)
 }
 
 // The two flags the question hold is configured by. They are shared because the root and
@@ -1689,7 +1689,7 @@ func loopFace(args []string) int {
 		}
 		loadedPolicies := make([]*drain.Policy, 0, len(resolvedProfileRefs))
 		for i, ref := range resolvedProfileRefs {
-			p, err := readPolicy(ref)
+			p, err := readPolicy(*root, ref)
 			if err != nil {
 				return failStartup(wrapProfileErr(i, ref, err))
 			}
@@ -1716,7 +1716,7 @@ func loopFace(args []string) int {
 		}
 	} else if *policyPath != "" {
 		var err error
-		policy, err = readPolicy(*policyPath)
+		policy, err = readPolicy(*root, *policyPath)
 		if err != nil {
 			if policySrc == sourceEnv {
 				return failStartup(drain.Usagef("environment variable %s=%q: %v", policyDetail, *policyPath, err))

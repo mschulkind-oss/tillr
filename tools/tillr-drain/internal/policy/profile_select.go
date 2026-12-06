@@ -108,15 +108,23 @@ func ActiveSeatBackends(p *Policy) []string {
 		}
 	}
 	add(p.DefaultBackend)
-	for _, name := range p.Seats {
-		add(name)
+	for seat, name := range p.Seats {
+		if !p.seatUnused(seat) {
+			add(name)
+		}
 	}
-	for _, list := range p.SeatLists {
+	for seat, list := range p.SeatLists {
+		if p.seatUnused(seat) {
+			continue
+		}
 		for _, name := range list {
 			add(name)
 		}
 	}
-	for _, list := range p.Escalate {
+	for seat, list := range p.Escalate {
+		if p.seatUnused(seat) {
+			continue
+		}
 		for _, name := range list {
 			add(name)
 		}
@@ -483,7 +491,7 @@ func (s ProfileSwitcher) Startup(ctx context.Context) error {
 	if sel.Index == 0 || sel.Index >= len(s.Refs) {
 		return nil
 	}
-	_, raw, hash, err := ReadPolicyContent(s.Refs[sel.Index])
+	_, raw, hash, err := ReadPolicyContentAt(s.Root, s.Refs[sel.Index])
 	if err != nil {
 		return err
 	}
@@ -507,7 +515,7 @@ func (s ProfileSwitcher) apply(ctx context.Context, names []string, from int, se
 	var raw []byte
 	var hash string
 	if ref != "" {
-		if p, content, h, err := ReadPolicyContent(ref); err == nil {
+		if p, content, h, err := ReadPolicyContentAt(s.Root, ref); err == nil {
 			p.Root, p.Profile = s.Root, target.Profile
 			target, raw, hash = p, content, h
 			s.Profiles[sel.Index] = p

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -253,16 +252,20 @@ func TestTheDispatchRecordCarriesTheSeatAndTheBackendThatAnswered(t *testing.T) 
 // is the failure the seat layer exists to make loud.
 func TestTheShippedPolicyMapsEverySeat(t *testing.T) {
 	t.Parallel()
-	raw, err := os.ReadFile("../../../config/tillr/backend-policy.json")
+	// The shipped policy takes read_only_seats and seat_purposes from the repository's
+	// seat catalog, config/tillr/seats.json (D-DSP1), so it loads against the repo root.
+	loaded, err := drain.LoadPolicyAt("../../..", "../../../config/tillr/backend-policy.json")
 	if err != nil {
-		t.Fatalf("reading the shipped policy failed: %v", err)
-	}
-	var policy drain.Policy
-	if err := json.Unmarshal(raw, &policy); err != nil {
-		t.Fatalf("decoding the shipped policy failed: %v", err)
-	}
-	if err := policy.Check(); err != nil {
 		t.Fatalf("the shipped policy fails its own check: %v", err)
+	}
+	policy := *loaded
+	if len(policy.SeatPurposes) != 15 {
+		t.Fatalf("the seat catalog declares %d seats, want 15: %v", len(policy.SeatPurposes), policy.SeatPurposes)
+	}
+	for seat := range policy.SeatPurposes {
+		if _, ok := policy.Seats[seat]; !ok {
+			t.Fatalf("the shipped policy does not map catalog seat %q: it maps %v", seat, policy.Seats)
+		}
 	}
 	for _, seat := range []string{item.SeatDesign, item.SeatBuild, item.SeatReview, item.SeatScout} {
 		if _, ok := policy.Seats[seat]; !ok {

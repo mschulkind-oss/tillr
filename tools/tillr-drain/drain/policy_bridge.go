@@ -75,6 +75,9 @@ func backendNames(backends map[string]Backend) []string {
 	return policy.BackendNames(backends)
 }
 func LoadPolicy(ref string) (*Policy, error) { return policy.LoadPolicy(ref) }
+func LoadPolicyAt(root, ref string) (*Policy, error) {
+	return policy.LoadPolicyAt(root, ref)
+}
 func decodePolicy(ref string, raw []byte) (*Policy, error) {
 	return policy.DecodePolicy(ref, raw)
 }
@@ -83,6 +86,9 @@ func ReadPolicyState(root string) (PolicyState, error) { return policy.ReadPolic
 func contentHash(raw []byte) string                    { return policy.ContentHash(raw) }
 func readPolicyContent(ref string) (*Policy, []byte, string, error) {
 	return policy.ReadPolicyContent(ref)
+}
+func readPolicyContentAt(root, ref string) (*Policy, []byte, string, error) {
+	return policy.ReadPolicyContentAt(root, ref)
 }
 func EffectivePolicy(root, ref string) (*Policy, error) { return policy.EffectivePolicy(root, ref) }
 func ReadSeatProfile(ctx context.Context, storePath string) (SeatProfileSelection, bool, error) {

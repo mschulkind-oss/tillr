@@ -119,7 +119,7 @@ func profileUseFace(args []string) int {
 			return fail(drain.Usagef("profile use --file %q: %v", *filePath, err))
 		}
 		abs = filepath.Clean(abs)
-		p, err := readPolicy(abs)
+		p, err := readPolicy(*root, abs)
 		if err != nil {
 			return fail(err)
 		}
@@ -147,7 +147,7 @@ func profileUseFace(args []string) int {
 		}
 		loaded := make([]*drain.Policy, 0, len(refs))
 		for i, ref := range refs {
-			p, err := readPolicy(ref)
+			p, err := readPolicy(*root, ref)
 			if err != nil {
 				return fail(err)
 			}

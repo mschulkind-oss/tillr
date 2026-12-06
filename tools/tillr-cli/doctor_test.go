@@ -242,6 +242,18 @@ func TestDoctorFailingChecks(t *testing.T) {
 			wantFix:  "bin/run-fixture",
 		},
 		{
+			name: "policy omits a seat the seat catalog declares",
+			mutate: func(t *testing.T, root string) []string {
+				catalog := `{"read_only_seats":[],"seat_purposes":{"build":"Build it.","review":"Review it."}}`
+				if err := os.WriteFile(filepath.Join(root, "config", "tillr", "seats.json"), []byte(catalog), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				return nil
+			},
+			wantName: "policy",
+			wantFix:  "backend-policy.json",
+		},
+		{
 			name: "non-executable adapter",
 			mutate: func(t *testing.T, root string) []string {
 				if err := os.Chmod(filepath.Join(root, "bin", "run-fixture"), 0o644); err != nil {
