@@ -922,3 +922,180 @@ func TestReopeningLandedDesignItemDemotesFinalLandingReceipt(t *testing.T) {
 		assertDemoted(t, s, id)
 	})
 }
+
+func TestSyncStrictNonDesignFolderRouting(t *testing.T) {
+	syncWithRoot := func(t *testing.T, s *store.Store, root string, idx *vantage.VantageIndex, designDirs []string, docs ...item.SyncDocument) item.SyncReport {
+		t.Helper()
+		var report item.SyncReport
+		if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+			var err error
+			report, err = item.Sync(context.Background(), tx.Reader(), tx, item.SyncInput{
+				Root:       root,
+				Documents:  docs,
+				Index:      idx,
+				DesignDirs: designDirs,
+				At:         syncAt,
+			})
+			return err
+		}); err != nil {
+			t.Fatalf("sync failed: %v", err)
+		}
+		return report
+	}
+
+	t.Run("default-design-dirs-and-exclusions", func(t *testing.T) {
+		s := syncStore(t)
+		idx := indexForStages(
+			map[string]string{"DESIGN": "open", "DECIDED": "ready", "BUILT": "built", "CURRENT": "done"},
+			map[string]string{
+				"docs/design/unstaged.md":         "DESIGN",
+				"docs/research/opted-in.md":       "DESIGN",
+				"docs/design/title-double.md":     "DESIGN",
+				"docs/design/title-single.md":     "DESIGN",
+				"docs/design/in-reference.md":     "DESIGN",
+				"docs/design/in-references.md":    "DESIGN",
+				"docs/design/no-actions.md":       "DESIGN",
+				"docs/design/no-actions-built.md": "BUILT",
+			},
+		)
+		roadmap := strings.Join([]string{
+			"# Roadmap",
+			"- [Research note](research/note.md)",
+			"- [Example](examples/demo.md)",
+			"- [Plan](plans/plan.md)",
+			"- [Reference doc](reference/ref.md)",
+			"- [Unstaged design](design/unstaged.md)",
+			"- [Opted-in research](research/opted-in.md)",
+			`- [Double title ref](design/title-double.md "reference")`,
+			`- [Single title ref](design/title-single.md 'reference')`,
+			"- [No actions design](design/no-actions.md)",
+			"- [No actions built](design/no-actions-built.md)",
+			"## Reference",
+			"- [In Reference](design/in-reference.md)",
+			"## References",
+			"- [In References](design/in-references.md)",
+		}, "\n")
+		docs := []item.SyncDocument{
+			doc("docs/roadmap.md", roadmap),
+			doc("docs/research/note.md", "# Research Note\n"),
+			doc("docs/examples/demo.md", "# Example\n"),
+			doc("docs/plans/plan.md", "# Plan\n"),
+			doc("docs/reference/ref.md", "# Reference\n"),
+			doc("docs/design/unstaged.md", "# Unstaged Design\n"),
+			doc("docs/research/opted-in.md", "---\nstage: DESIGN\n---\n# Opted-In Research\n"),
+			doc("docs/design/title-double.md", "---\nstage: DESIGN\n---\n# Title Double\n"),
+			doc("docs/design/title-single.md", "---\nstage: DESIGN\n---\n# Title Single\n"),
+			doc("docs/design/in-reference.md", "---\nstage: DESIGN\n---\n# In Reference\n"),
+			doc("docs/design/in-references.md", "---\nstage: DESIGN\n---\n# In References\n"),
+			doc("docs/design/no-actions.md", "---\nstage: DESIGN\nplanning-actions: none\n---\n# No Actions\n"),
+			doc("docs/design/no-actions-built.md", "---\nstage: BUILT\nplanning-actions: none\n---\n# No Actions Built\n"),
+		}
+
+		report := syncWithRoot(t, s, "", idx, nil, docs...)
+		wantCreated := map[string]bool{
+			"item-design-design-unstaged":   true,
+			"item-design-research-opted-in": true,
+		}
+		if len(report.Created) != len(wantCreated) {
+			t.Fatalf("created = %v, want exactly %v", report.Created, wantCreated)
+		}
+		for _, id := range report.Created {
+			if !wantCreated[id] {
+				t.Fatalf("unexpected created item %q (created=%v)", id, report.Created)
+			}
+		}
+		if n := count(t, s, `SELECT count(*) FROM items WHERE item_id LIKE 'item-graduate-%'`); n != 0 {
+			t.Fatalf("expected 0 graduation items for planning-actions: none, got %d", n)
+		}
+	})
+
+	t.Run("configured-design-dirs-via-settings", func(t *testing.T) {
+		s := syncStore(t)
+		root := t.TempDir()
+		if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[sync]\ndesign_dirs = [\"docs/rfcs/\", \"docs/architecture\"]\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		idx := indexForStages(
+			map[string]string{"DESIGN": "open"},
+			map[string]string{
+				"docs/rfcs/rfc1.md":         "DESIGN",
+				"docs/architecture/arch.md": "DESIGN",
+				"docs/design/unstaged.md":   "DESIGN",
+				"docs/research/note.md":     "DESIGN",
+			},
+		)
+		docs := []item.SyncDocument{
+			doc("docs/roadmap.md", "# Roadmap\n- [RFC](rfcs/rfc1.md)\n- [Arch](architecture/arch.md)\n- [Unstaged](design/unstaged.md)\n- [Research](research/note.md)\n"),
+			doc("docs/rfcs/rfc1.md", "# RFC 1\n"),
+			doc("docs/architecture/arch.md", "# Architecture\n"),
+			doc("docs/design/unstaged.md", "# Unstaged Design\n"),
+			doc("docs/research/note.md", "# Research\n"),
+		}
+
+		report := syncWithRoot(t, s, root, idx, nil, docs...)
+		wantCreated := map[string]bool{
+			"item-design-rfcs-rfc1":         true,
+			"item-design-architecture-arch": true,
+		}
+		if len(report.Created) != len(wantCreated) {
+			t.Fatalf("created = %v, want %v", report.Created, wantCreated)
+		}
+		for _, id := range report.Created {
+			if !wantCreated[id] {
+				t.Fatalf("unexpected created item %q", id)
+			}
+		}
+	})
+
+	t.Run("explicit-empty-design-dirs-staged-only-and-closes-unrouted", func(t *testing.T) {
+		s := syncStore(t)
+		root := t.TempDir()
+		idx := indexForStages(
+			map[string]string{"DESIGN": "open"},
+			map[string]string{
+				"docs/design/unstaged.md":   "DESIGN",
+				"docs/research/opted-in.md": "DESIGN",
+			},
+		)
+		docs := []item.SyncDocument{
+			doc("docs/roadmap.md", "# Roadmap\n- [Unstaged](design/unstaged.md)\n- [Opted-in](research/opted-in.md)\n- [Legacy](research/legacy.md)\n"),
+			doc("docs/design/unstaged.md", "# Unstaged Design\n"),
+			doc("docs/research/opted-in.md", "---\nstage: DESIGN\n---\n# Opted-In\n"),
+			doc("docs/research/legacy.md", "# Legacy\n"),
+		}
+
+		// Initial sync with default design_dirs creates item-design-design-unstaged and item-design-research-opted-in.
+		syncWithRoot(t, s, root, idx, nil, docs...)
+		if st := column(t, s, `SELECT state FROM items WHERE item_id='item-design-design-unstaged'`); st != "in-queue" {
+			t.Fatalf("initial unstaged design state = %q, want in-queue", st)
+		}
+
+		// Seed a previously created unrouted item-design-* row (e.g. from before strict routing).
+		if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+			_, err := item.Apply(context.Background(), tx, record.Envelope{
+				Kind:      item.RecordKind,
+				CreatedAt: syncAt,
+				Payload:   []byte(`{"item_id":"item-design-research-legacy","title":"Legacy","body_ref":"docs/research/legacy.md","design_doc":"docs/research/legacy.md","seat":"design","state":"in-queue","criteria":[{"criterion_id":"c1","text":"legacy","claim_class":"verification-only"}]}`),
+			})
+			return err
+		}); err != nil {
+			t.Fatalf("seeding legacy unrouted row: %v", err)
+		}
+
+		// Reconfigure to explicit empty design_dirs = [] (staged-only).
+		if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[sync]\ndesign_dirs = []\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		syncWithRoot(t, s, root, idx, nil, docs...)
+
+		if st := column(t, s, `SELECT state FROM items WHERE item_id='item-design-research-opted-in'`); st != "in-queue" {
+			t.Fatalf("staged opt-in state = %q, want in-queue", st)
+		}
+		if st := column(t, s, `SELECT state FROM items WHERE item_id='item-design-design-unstaged'`); st != "closed" {
+			t.Fatalf("unstaged design after design_dirs=[] state = %q, want closed", st)
+		}
+		if st := column(t, s, `SELECT state FROM items WHERE item_id='item-design-research-legacy'`); st != "closed" {
+			t.Fatalf("previously created unrouted row state = %q, want closed", st)
+		}
+	})
+}

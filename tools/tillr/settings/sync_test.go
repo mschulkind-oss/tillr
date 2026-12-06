@@ -64,7 +64,7 @@ func TestSyncDesignDirsSettings(t *testing.T) {
 		{"", `["docs/design/"]`, false},
 		{"[sync]\ndesign_dirs = []", "[]", true},
 		{`[sync]
-design_dirs = ["docs/rfcs/", "docs/architecture"]`, `["docs/rfcs/","docs/architecture"]`, true},
+design_dirs = ["docs/rfcs/", "docs/architecture", "./docs/specs//"]`, `["docs/rfcs/","docs/architecture/","docs/specs/"]`, true},
 	} {
 		t.Run(tc.want+tc.body, func(t *testing.T) {
 			dir := root(t)

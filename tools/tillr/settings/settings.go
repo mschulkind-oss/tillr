@@ -341,6 +341,18 @@ func (s Sync) EffectiveDesignDirs() []string {
 	return append([]string(nil), DefaultDesignDirs...)
 }
 
+func normalizeDesignDir(raw string) string {
+	d := strings.TrimSpace(filepath.ToSlash(raw))
+	if d == "" {
+		return ""
+	}
+	d = filepath.ToSlash(filepath.Clean(d))
+	if d == "." || d == "/" {
+		return ""
+	}
+	return strings.TrimSuffix(d, "/") + "/"
+}
+
 // Prose enables automatic rewrite items; its zero value leaves findings advisory.
 type Prose struct{ Rewrite bool }
 
@@ -736,13 +748,17 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 					}
 					paths[i] = str
 				}
-				if table == "sync" {
-					if key == "design_dirs" {
-						s.Sync.DesignDirs = paths
-						s.Sync.DesignDirsSet = true
-					} else {
-						s.Sync.Roadmaps = paths
+				if table == "sync" && key == "design_dirs" {
+					normalized := make([]string, 0, len(paths))
+					for _, p := range paths {
+						if d := normalizeDesignDir(p); d != "" {
+							normalized = append(normalized, d)
+						}
 					}
+					s.Sync.DesignDirs = normalized
+					s.Sync.DesignDirsSet = true
+				} else if table == "sync" {
+					s.Sync.Roadmaps = paths
 				} else if table == "intake" {
 					s.Intake.Paths = paths
 				} else if table == "comments" {

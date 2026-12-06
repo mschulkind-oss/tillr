@@ -27,6 +27,7 @@ import (
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/buildstamp"
 	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
@@ -424,7 +425,11 @@ func syncFace(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
-	in := item.SyncInput{Root: *root, Documents: docs, At: at, Partial: len(selected) > 0, Roadmaps: selected, QuestionsCmd: strings.Fields(*questionsCmd)}
+	cfg, err := settings.Read(*root)
+	if err != nil {
+		return fail(item.Externalf("%v", err))
+	}
+	in := item.SyncInput{Root: *root, Documents: docs, At: at, Partial: len(selected) > 0, Roadmaps: selected, DesignDirs: cfg.Sync.EffectiveDesignDirs(), QuestionsCmd: strings.Fields(*questionsCmd)}
 
 	ctx := context.Background()
 	var report item.SyncReport

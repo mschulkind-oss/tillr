@@ -120,7 +120,7 @@ func graduationCandidates(rd routedDesigns, in SyncInput) []string {
 		if strings.HasPrefix(target, "docs/reference/") {
 			continue
 		}
-		if doc, ok := rd.byPath[target]; ok && strings.EqualFold(designStage(doc.Content), "CURRENT") {
+		if doc, ok := rd.byPath[target]; ok && (strings.EqualFold(designStage(doc.Content), "CURRENT") || isPlanningActionsNone(doc.Content)) {
 			continue
 		}
 		seen[target] = true
@@ -142,7 +142,7 @@ func graduationCandidates(rd routedDesigns, in SyncInput) []string {
 			if strings.HasPrefix(p, "docs/reference/") {
 				continue
 			}
-			if strings.EqualFold(designStage(doc.Content), "CURRENT") {
+			if strings.EqualFold(designStage(doc.Content), "CURRENT") || isPlanningActionsNone(doc.Content) {
 				continue
 			}
 			seen[p] = true
@@ -265,6 +265,11 @@ func inDesignDir(target string, dirs []string) bool {
 	return false
 }
 
+func isPlanningActionsNone(content []byte) bool {
+	actions, ok := frontmatterValues(content, "planning-actions")
+	return ok && len(actions) == 1 && strings.EqualFold(strings.TrimSpace(actions[0]), "none")
+}
+
 func isReferenceLinkTitle(m []string) bool {
 	if len(m) < 4 {
 		return false
@@ -362,6 +367,9 @@ func collectRoutedDesigns(in SyncInput) routedDesigns {
 					continue
 				}
 				if isPairedCompanionPlan(target, rd.byPath) {
+					continue
+				}
+				if isPlanningActionsNone(targetDoc.Content) {
 					continue
 				}
 				// Route only if the document declares a stage: key or lives under a
