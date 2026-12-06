@@ -119,14 +119,14 @@ func populateWorkersAndCapacity(r *store.Reader, storePath string, now time.Time
 		return nil
 	}
 
-	// Look up item seats, express flags, and run start times.
+	// Look up item seats, express flags, and run start times only for active workers.
 	hasItems, err := briefTableExists(r, "items")
 	if err != nil {
 		return err
 	}
 	itemSeat := map[string]string{}
 	itemExpress := map[string]bool{}
-	if hasItems {
+	if hasItems && len(workers) > 0 {
 		hasSeat, _ := briefTableHasColumn(r, "items", "seat")
 		hasExpress, _ := briefTableHasColumn(r, "items", "express")
 		seatCol := "''"
@@ -137,30 +137,38 @@ func populateWorkersAndCapacity(r *store.Reader, storePath string, now time.Time
 		if hasExpress {
 			expCol = "COALESCE(express, 0)"
 		}
-		if rows, err := r.Query(fmt.Sprintf(`SELECT item_id, %s, %s FROM items`, seatCol, expCol)); err == nil {
-			for rows.Next() {
-				var id, seat string
-				var exp int
-				if rows.Scan(&id, &seat, &exp) == nil {
-					itemSeat[id] = seat
-					itemExpress[id] = exp != 0
-				}
+		q := fmt.Sprintf(`SELECT %s, %s FROM items WHERE item_id = ?`, seatCol, expCol)
+		for _, w := range workers {
+			if w.Item == "" {
+				continue
 			}
-			rows.Close()
+			if _, seen := itemSeat[w.Item]; seen {
+				continue
+			}
+			var seat string
+			var exp int
+			if r.QueryRow(q, w.Item).Scan(&seat, &exp) == nil {
+				itemSeat[w.Item] = seat
+				itemExpress[w.Item] = exp != 0
+			}
 		}
 	}
 
 	runStart := map[string]int64{}
-	if hasStartedAt, err := briefTableHasColumn(r, "runs", "started_at"); err == nil && hasStartedAt {
-		if rows, err := r.Query(`SELECT run_id, COALESCE(started_at, 0) FROM runs`); err == nil {
-			for rows.Next() {
-				var id string
+	if len(workers) > 0 {
+		if hasStartedAt, err := briefTableHasColumn(r, "runs", "started_at"); err == nil && hasStartedAt {
+			for _, w := range workers {
+				if w.Run == "" {
+					continue
+				}
+				if _, seen := runStart[w.Run]; seen {
+					continue
+				}
 				var st int64
-				if rows.Scan(&id, &st) == nil {
-					runStart[id] = st
+				if r.QueryRow(`SELECT COALESCE(started_at, 0) FROM runs WHERE run_id = ?`, w.Run).Scan(&st) == nil {
+					runStart[w.Run] = st
 				}
 			}
-			rows.Close()
 		}
 	}
 
@@ -220,25 +228,7 @@ func populateFixersAndQueue(r *store.Reader, now time.Time, brief *operatorBrief
 		waitCol = "COALESCE(waiting_on, '')"
 	}
 
-	// Build latest run per item if runs table exists.
-	latestRun := map[string]struct {
-		runID string
-		lane  string
-	}{}
-	if hasRuns, err := briefTableExists(r, "runs"); err == nil && hasRuns {
-		if rows, err := r.Query(`SELECT item_id, run_id, COALESCE(lane_id, '') FROM runs ORDER BY rowid ASC`); err == nil {
-			for rows.Next() {
-				var itemID, runID, laneID string
-				if rows.Scan(&itemID, &runID, &laneID) == nil {
-					latestRun[itemID] = struct {
-						runID string
-						lane  string
-					}{runID: runID, lane: laneID}
-				}
-			}
-			rows.Close()
-		}
-	}
+	hasRuns, _ := briefTableExists(r, "runs")
 
 	liveWorkerItems := map[string]bool{}
 	for _, w := range brief.Workers {
@@ -285,13 +275,16 @@ func populateFixersAndQueue(r *store.Reader, now time.Time, brief *operatorBrief
 					ageSec = 0
 				}
 			}
-			lr := latestRun[itemID]
+			var runID, laneID string
+			if hasRuns {
+				_ = r.QueryRow(`SELECT run_id, COALESCE(lane_id, '') FROM runs WHERE item_id = ? ORDER BY rowid DESC LIMIT 1`, itemID).Scan(&runID, &laneID)
+			}
 			stalled := state == "blocked" || (!liveWorkerItems[itemID] && updatedAt > 0 && now.Sub(time.UnixMilli(updatedAt)) > briefFixerStallAge)
 			brief.Trunk.ActiveFixers = append(brief.Trunk.ActiveFixers, briefActiveFixer{
 				ItemID:         itemID,
 				State:          state,
-				Lane:           lr.lane,
-				RunID:          lr.runID,
+				Lane:           laneID,
+				RunID:          runID,
 				AgeSeconds:     ageSec,
 				LastActivityAt: lastAct,
 				Stalled:        stalled,
@@ -299,15 +292,7 @@ func populateFixersAndQueue(r *store.Reader, now time.Time, brief *operatorBrief
 		}
 
 		if state == "blocked" || (state == "in-queue" && waitingOn != "") {
-			reason := waitingOn
-			if reason == "" {
-				reason = "blocked"
-			}
-			rule := holdrules.For(reason)
-			mover := rule.Mover
-			if mover == "" {
-				mover = "drain"
-			}
+			reason, mover := parseWaitingOn(waitingOn)
 			var waited int64
 			if updatedAt > 0 {
 				waited = int64(now.Sub(time.UnixMilli(updatedAt)).Seconds())
@@ -328,29 +313,83 @@ func populateFixersAndQueue(r *store.Reader, now time.Time, brief *operatorBrief
 	return rows.Err()
 }
 
-func populateAuthorityQueue(r *store.Reader, now time.Time, aq *briefAuthorityQueue) error {
-	// D-OD13 / OBSTACLE: owner holds.
-	if hasItems, err := briefTableExists(r, "items"); err == nil && hasItems {
-		if holds, _, err := obstacles.Read(r); err == nil {
-			itemIDs := make([]string, 0, len(holds))
-			for id, h := range holds {
-				if h.Mover == "owner" || h.Kind == "access" || h.Kind == "owner" {
-					itemIDs = append(itemIDs, id)
+func parseWaitingOn(raw string) (reason, mover string) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "blocked", "drain"
+	}
+	if strings.HasPrefix(trimmed, "{") {
+		var w struct {
+			Waiter string `json:"waiter"`
+			Reason string `json:"reason"`
+		}
+		if json.Unmarshal([]byte(trimmed), &w) == nil {
+			reason = strings.TrimSpace(w.Reason)
+			waiter := strings.TrimSpace(w.Waiter)
+			if reason == "" {
+				if waiter != "" {
+					reason = waiter
+				} else {
+					reason = "blocked"
 				}
 			}
-			sort.Strings(itemIDs)
-			for _, id := range itemIDs {
-				h := holds[id]
-				since := ""
-				if h.AtMS > 0 {
-					since = time.UnixMilli(h.AtMS).UTC().Format(time.RFC3339)
+			if waiter != "" {
+				mover = waiter
+			} else {
+				rule := holdrules.For(reason)
+				if rule.Mover != "" && rule.Mover != holdrules.Unknown.Mover {
+					mover = rule.Mover
+				} else {
+					mover = "drain"
 				}
-				aq.OwnerWaits = append(aq.OwnerWaits, briefOwnerWait{
-					Kind:   h.Kind,
-					ID:     h.ItemID,
-					Reason: h.Reason,
-					Since:  since,
-				})
+			}
+			return reason, mover
+		}
+	}
+	reason = trimmed
+	rule := holdrules.For(reason)
+	mover = rule.Mover
+	if mover == "" {
+		mover = "drain"
+	}
+	return reason, mover
+}
+
+func populateAuthorityQueue(r *store.Reader, now time.Time, aq *briefAuthorityQueue) error {
+	// D-OD13 / OBSTACLE: owner holds, scoped to currently blocked/held items via events_by_object.
+	if hasItems, err := briefTableExists(r, "items"); err == nil && hasItems {
+		var blockedIDs []string
+		if rows, err := r.Query(`SELECT item_id FROM items WHERE state IN ('blocked', 'held')`); err == nil {
+			for rows.Next() {
+				var id string
+				if rows.Scan(&id) == nil && id != "" {
+					blockedIDs = append(blockedIDs, id)
+				}
+			}
+			rows.Close()
+		}
+		if len(blockedIDs) > 0 {
+			if holds, _, err := obstacles.ReadForItems(r, blockedIDs, nil); err == nil {
+				itemIDs := make([]string, 0, len(holds))
+				for id, h := range holds {
+					if h.Mover == "owner" || h.Kind == "access" || h.Kind == "owner" {
+						itemIDs = append(itemIDs, id)
+					}
+				}
+				sort.Strings(itemIDs)
+				for _, id := range itemIDs {
+					h := holds[id]
+					since := ""
+					if h.AtMS > 0 {
+						since = time.UnixMilli(h.AtMS).UTC().Format(time.RFC3339)
+					}
+					aq.OwnerWaits = append(aq.OwnerWaits, briefOwnerWait{
+						Kind:   h.Kind,
+						ID:     h.ItemID,
+						Reason: h.Reason,
+						Since:  since,
+					})
+				}
 			}
 		}
 	}
@@ -377,72 +416,74 @@ func populateAuthorityQueue(r *store.Reader, now time.Time, aq *briefAuthorityQu
 
 func populateWastedWork1H(r *store.Reader, now time.Time, ww *briefWastedWork1H) error {
 	cutoffMS := now.Add(-1 * time.Hour).UnixMilli()
-	rows, err := r.Query(`SELECT kind, ts, payload FROM events WHERE ts >= ? AND kind IN ('gate.verdict', 'land.landing', 'drain.heavy-progress') ORDER BY seq ASC`, cutoffMS)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
 
 	var totalGateMS int64
-	var gateVerdicts int
 	var landings int
+
+	// Scan each event kind in descending seq order using events_by_kind(kind, seq)
+	// and stop as soon as ts < cutoffMS.
+	if err := scanRecentEventsByKind(r, "gate.verdict", cutoffMS, func(_ int64, payload []byte) {
+		var v struct {
+			Result     string `json:"result"`
+			DurationMS int64  `json:"duration_ms"`
+		}
+		if json.Unmarshal(payload, &v) == nil {
+			totalGateMS += v.DurationMS
+			if v.Result != "pass" {
+				ww.RegateCount++
+			}
+		}
+	}); err != nil {
+		return err
+	}
+
+	if err := scanRecentEventsByKind(r, "land.landing", cutoffMS, func(_ int64, payload []byte) {
+		var l struct {
+			Result string `json:"result"`
+		}
+		if json.Unmarshal(payload, &l) == nil {
+			switch l.Result {
+			case "landed":
+				landings++
+			case "squash-conflict":
+				ww.SquashConflicts++
+			}
+		}
+	}); err != nil {
+		return err
+	}
+
+	type heavyEvt struct {
+		ts      int64
+		outcome string
+	}
+	var heavyDesc []heavyEvt
+	if err := scanRecentEventsByKind(r, "drain.heavy-progress", cutoffMS, func(ts int64, payload []byte) {
+		var h struct {
+			Phase   string `json:"phase"`
+			Outcome string `json:"outcome"`
+		}
+		if json.Unmarshal(payload, &h) == nil {
+			heavyDesc = append(heavyDesc, heavyEvt{ts: ts, outcome: h.Outcome})
+		}
+	}); err != nil {
+		return err
+	}
+
 	var redStartMS int64
 	var redTotalMS int64
-
-	for rows.Next() {
-		var kind string
-		var ts int64
-		var payload []byte
-		if err := rows.Scan(&kind, &ts, &payload); err != nil {
-			return err
-		}
-		switch kind {
-		case "gate.verdict":
-			gateVerdicts++
-			var v struct {
-				Result     string `json:"result"`
-				DurationMS int64  `json:"duration_ms"`
+	for i := len(heavyDesc) - 1; i >= 0; i-- {
+		switch heavyDesc[i].outcome {
+		case "red":
+			if redStartMS == 0 {
+				redStartMS = heavyDesc[i].ts
 			}
-			if json.Unmarshal(payload, &v) == nil {
-				totalGateMS += v.DurationMS
-				if v.Result != "pass" {
-					ww.RegateCount++
-				}
-			}
-		case "land.landing":
-			var l struct {
-				Result string `json:"result"`
-			}
-			if json.Unmarshal(payload, &l) == nil {
-				switch l.Result {
-				case "landed":
-					landings++
-				case "squash-conflict":
-					ww.SquashConflicts++
-				}
-			}
-		case "drain.heavy-progress":
-			var h struct {
-				Phase   string `json:"phase"`
-				Outcome string `json:"outcome"`
-			}
-			if json.Unmarshal(payload, &h) == nil {
-				switch h.Outcome {
-				case "red":
-					if redStartMS == 0 {
-						redStartMS = ts
-					}
-				case "green":
-					if redStartMS > 0 {
-						redTotalMS += ts - redStartMS
-						redStartMS = 0
-					}
-				}
+		case "green":
+			if redStartMS > 0 {
+				redTotalMS += heavyDesc[i].ts - redStartMS
+				redStartMS = 0
 			}
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
 	}
 	if redStartMS > 0 {
 		redTotalMS += now.UnixMilli() - redStartMS
@@ -453,8 +494,28 @@ func populateWastedWork1H(r *store.Reader, now time.Time, ww *briefWastedWork1H)
 	if redTotalMS > 0 {
 		ww.TrunkRedMinutes = float64(redTotalMS) / 60000.0
 	}
-	_ = gateVerdicts
 	return nil
+}
+
+func scanRecentEventsByKind(r *store.Reader, kind string, cutoffMS int64, fn func(ts int64, payload []byte)) error {
+	rows, err := r.Query(`SELECT ts, payload FROM events WHERE kind = ? ORDER BY seq DESC`, kind)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var ts int64
+		var payload []byte
+		if err := rows.Scan(&ts, &payload); err != nil {
+			return err
+		}
+		if ts < cutoffMS {
+			break
+		}
+		fn(ts, payload)
+	}
+	return rows.Err()
 }
 
 func populateAlerts(ctx context.Context, s *store.Store, root, rulesDir string, brief *operatorBrief) error {
@@ -479,80 +540,68 @@ func populateAlerts(ctx context.Context, s *store.Store, root, rulesDir string, 
 		return err
 	}
 
-	// Look up item states for any linked items.
-	itemStates := map[string]struct {
-		state     string
-		updatedAt int64
-	}{}
+	brief.Alerts.LiveUnsettledCount = st.Summary.LiveUnsettled
+	brief.Alerts.HistoricalUnsettledCount = st.Summary.HistoricalUnsettled
+
+	// Look up updated_at only for auto-item alerts that have a linked item.
+	itemUpdated := map[string]int64{}
 	_ = s.ReadTx(ctx, func(r *store.Reader) error {
-		if hasItems, err := briefTableExists(r, "items"); err == nil && hasItems {
-			if rows, err := r.Query(`SELECT item_id, state, updated_at FROM items`); err == nil {
-				for rows.Next() {
-					var id, state string
-					var upd int64
-					if rows.Scan(&id, &state, &upd) == nil {
-						itemStates[id] = struct {
-							state     string
-							updatedAt int64
-						}{state: state, updatedAt: upd}
-					}
-				}
-				rows.Close()
+		hasItems, err := briefTableExists(r, "items")
+		if err != nil || !hasItems {
+			return err
+		}
+		for _, a := range st.Alerts {
+			id := a.LinkedItemID
+			if id == "" && a.ItemID != nil {
+				id = *a.ItemID
+			}
+			if id == "" {
+				continue
+			}
+			if _, seen := itemUpdated[id]; seen {
+				continue
+			}
+			var upd int64
+			if r.QueryRow(`SELECT COALESCE(updated_at, 0) FROM items WHERE item_id = ?`, id).Scan(&upd) == nil {
+				itemUpdated[id] = upd
 			}
 		}
 		return nil
 	})
 
 	for _, a := range st.Alerts {
-		if a.State == "resolved" {
-			brief.Alerts.HistoricalUnsettledCount++
+		itemID := a.LinkedItemID
+		if itemID == "" && a.ItemID != nil {
+			itemID = *a.ItemID
 		}
-
 		rule, hasRule := ruleByID[a.RuleID]
-		isAutoItem := (hasRule && rule.Delivery.Remediation == watch.RemediationAutoItem) || (a.ItemID != nil && *a.ItemID != "")
+		isAutoItem := (hasRule && rule.Delivery.Remediation == watch.RemediationAutoItem) || itemID != ""
 		if isAutoItem {
-			itemID := ""
-			if a.ItemID != nil {
-				itemID = *a.ItemID
-			}
-			it := itemStates[itemID]
-			quiet := it.state == "in-queue" || it.state == "running"
-			wakeCause := ""
-			if it.state == "blocked" {
-				wakeCause = "linked-item-blocked"
-			} else if it.state == "closed" {
-				wakeCause = "linked-item-closed"
-			}
 			lastAct := ""
-			if it.updatedAt > 0 {
-				lastAct = time.UnixMilli(it.updatedAt).UTC().Format(time.RFC3339)
-			}
-			if a.State != "resolved" && !quiet {
-				brief.Alerts.LiveUnsettledCount++
-			} else if quiet && a.State != "resolved" {
-				brief.Alerts.HistoricalUnsettledCount++
+			if upd := itemUpdated[itemID]; upd > 0 {
+				lastAct = time.UnixMilli(upd).UTC().Format(time.RFC3339)
 			}
 			brief.Alerts.AutoItems = append(brief.Alerts.AutoItems, briefAutoItemAlert{
 				AlertID:        a.ID,
 				RuleID:         a.RuleID,
 				Subject:        a.Subject,
 				ItemID:         itemID,
-				ItemState:      it.state,
-				Quiet:          quiet,
-				QuietWakeCause: wakeCause,
+				ItemState:      a.LinkedItemState,
+				Quiet:          a.QuietActive,
+				QuietWakeCause: a.QuietWakeCause,
 				LastActivityAt: lastAct,
 			})
 			continue
 		}
 
-		if a.State != "resolved" {
-			brief.Alerts.LiveUnsettledCount++
-		}
-		rung := 2
-		if a.EscalatedTo == "owner" {
-			rung = 3
-		} else if strings.HasPrefix(a.Subject, "fixer-main-") || a.RuleID == "drain-trunk-fixer-filed" {
-			rung = 1
+		rung := a.EscalationRung
+		if rung == 0 {
+			rung = 2
+			if a.EscalatedTo == "owner" {
+				rung = 3
+			} else if strings.HasPrefix(a.Subject, "fixer-main-") || a.RuleID == "drain-trunk-fixer-filed" {
+				rung = 1
+			}
 		}
 		brief.Alerts.Escalated = append(brief.Alerts.Escalated, briefEscalatedAlert{
 			AlertID:         a.ID,

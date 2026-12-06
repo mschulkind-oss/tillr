@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-drain/presence"
 	"github.com/mschulkind-oss/tillr/event"
@@ -454,5 +456,320 @@ remediation = "auto-item"
 	}
 	if got.WastedWork1H.RegateCount != 1 || got.WastedWork1H.SquashConflicts != 1 || got.WastedWork1H.GateMinutesPerLanding != 3.0 || got.WastedWork1H.TrunkRedMinutes <= 0 {
 		t.Fatalf("unexpected wasted_work_1h: %+v", got.WastedWork1H)
+	}
+}
+
+func TestOperatorBriefAlertProjectionSummaryLinksAndQuiet(t *testing.T) {
+	repo, _ := initBriefGitRepo(t)
+	tillrDir := filepath.Join(repo, ".tillr")
+	if err := os.MkdirAll(tillrDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rulesDir := filepath.Join(repo, "config", "tillr", "watch")
+	if err := os.MkdirAll(rulesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	storePath := filepath.Join(tillrDir, "state.db")
+	s, err := store.Open(context.Background(), storePath, true)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+
+	nowMS := time.Now().UTC().UnixMilli()
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		ddls := []string{
+			`CREATE TABLE IF NOT EXISTS items (item_id TEXT PRIMARY KEY, title TEXT NOT NULL, state TEXT NOT NULL, updated_at INTEGER NOT NULL, seat TEXT NOT NULL DEFAULT '', express INTEGER NOT NULL DEFAULT 0, waiting_on TEXT NOT NULL DEFAULT '')`,
+			`CREATE TABLE IF NOT EXISTS alert_episodes (alert_id TEXT PRIMARY KEY, rule_id TEXT NOT NULL, subject_key TEXT NOT NULL, episode_num INTEGER NOT NULL, state TEXT NOT NULL, severity TEXT NOT NULL, condition_fingerprint TEXT NOT NULL, opened_seq INTEGER NOT NULL, opened_at INTEGER NOT NULL, last_observed_seq INTEGER NOT NULL, last_observed_at INTEGER NOT NULL, observation_count INTEGER NOT NULL DEFAULT 1, occurrence_count INTEGER NOT NULL DEFAULT 1, tracking_item_id TEXT, bundle_json TEXT NOT NULL, variables_json TEXT NOT NULL DEFAULT '{}', settlement_state TEXT NOT NULL DEFAULT 'uninvestigated', escalated_to TEXT, escalation_rung INTEGER NOT NULL DEFAULT 0, quiet_wake_cause TEXT, triage_state TEXT NOT NULL DEFAULT 'untriaged')`,
+			`CREATE TABLE IF NOT EXISTS alert_item_links (alert_id TEXT NOT NULL, item_id TEXT NOT NULL, relation TEXT NOT NULL, linked_at INTEGER NOT NULL, linked_by TEXT, note TEXT, event_seq INTEGER NOT NULL, PRIMARY KEY (alert_id, item_id))`,
+		}
+		for _, ddl := range ddls {
+			if _, err := tx.Exec(ddl); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at) VALUES ('item-quiet-active', 'quiet', 'in-queue', ?)`, nowMS-5000); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at, waiting_on) VALUES ('item-woken-blocked', 'woken', 'blocked', ?, 'owner-answer')`, nowMS-5000); err != nil {
+			return err
+		}
+		// 1. Live escalated alert with explicit escalation_rung = 3.
+		if _, err := tx.Exec(`INSERT INTO alert_episodes(alert_id, rule_id, subject_key, episode_num, state, severity, condition_fingerprint, opened_seq, opened_at, last_observed_seq, last_observed_at, bundle_json, settlement_state, escalated_to, escalation_rung) VALUES ('al-esc', 'rule-esc', 'subj-esc', 1, 'open', 'high', 'fp-esc', 1, ?, 1, ?, '{}', 'uninvestigated', 'owner', 3)`, nowMS-10000, nowMS-10000); err != nil {
+			return err
+		}
+		// 2. Live quiet auto-item alert linked ONLY via alert_item_links (tracking_item_id is NULL).
+		// Must be counted in live_unsettled_count (NOT historical_unsettled_count).
+		if _, err := tx.Exec(`INSERT INTO alert_episodes(alert_id, rule_id, subject_key, episode_num, state, severity, condition_fingerprint, opened_seq, opened_at, last_observed_seq, last_observed_at, tracking_item_id, bundle_json, settlement_state) VALUES ('al-quiet', 'rule-auto', 'subj-quiet', 1, 'open', 'medium', 'fp-quiet', 2, ?, 2, ?, NULL, '{}', 'investigating')`, nowMS-8000, nowMS-8000); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO alert_item_links(alert_id, item_id, relation, linked_at, event_seq) VALUES ('al-quiet', 'item-quiet-active', 'filed', ?, 2)`, nowMS-8000); err != nil {
+			return err
+		}
+		// 3. Live auto-item alert woken because linked item is blocked.
+		if _, err := tx.Exec(`INSERT INTO alert_episodes(alert_id, rule_id, subject_key, episode_num, state, severity, condition_fingerprint, opened_seq, opened_at, last_observed_seq, last_observed_at, tracking_item_id, bundle_json, settlement_state, quiet_wake_cause) VALUES ('al-woken', 'rule-auto', 'subj-woken', 1, 'open', 'medium', 'fp-woken', 3, ?, 3, ?, 'item-woken-blocked', '{}', 'uninvestigated', 'linked-item-blocked')`, nowMS-6000, nowMS-6000); err != nil {
+			return err
+		}
+		// 4. Historical unsettled alert (state = 'resolved', settlement_state = 'uninvestigated').
+		if _, err := tx.Exec(`INSERT INTO alert_episodes(alert_id, rule_id, subject_key, episode_num, state, severity, condition_fingerprint, opened_seq, opened_at, last_observed_seq, last_observed_at, bundle_json, settlement_state) VALUES ('al-hist', 'rule-hist', 'subj-hist', 1, 'resolved', 'low', 'fp-hist', 4, ?, 4, ?, '{}', 'uninvestigated')`, nowMS-4000, nowMS-4000); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed alerts: %v", err)
+	}
+	s.Close()
+
+	var stdout, stderr bytes.Buffer
+	code := runOperatorBrief([]string{"--json", "--root", repo, "--store", storePath, "--rules", rulesDir}, &stdout, &stderr)
+	if code != 0 || stderr.Len() != 0 {
+		t.Fatalf("brief failed: code=%d stderr=%q", code, stderr.String())
+	}
+	var got operatorBrief
+	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got.Alerts.LiveUnsettledCount != 3 {
+		t.Fatalf("live_unsettled_count = %d, want 3 (live quiet auto-item must not be miscounted as historical)", got.Alerts.LiveUnsettledCount)
+	}
+	if got.Alerts.HistoricalUnsettledCount != 1 {
+		t.Fatalf("historical_unsettled_count = %d, want 1", got.Alerts.HistoricalUnsettledCount)
+	}
+	if len(got.Alerts.Escalated) != 1 || got.Alerts.Escalated[0].AlertID != "al-esc" || got.Alerts.Escalated[0].Rung != 3 {
+		t.Fatalf("unexpected escalated alerts: %+v", got.Alerts.Escalated)
+	}
+	if len(got.Alerts.AutoItems) != 2 {
+		t.Fatalf("auto_items len = %d, want 2: %+v", len(got.Alerts.AutoItems), got.Alerts.AutoItems)
+	}
+	byID := map[string]briefAutoItemAlert{}
+	for _, ai := range got.Alerts.AutoItems {
+		byID[ai.AlertID] = ai
+	}
+	q := byID["al-quiet"]
+	if q.ItemID != "item-quiet-active" || q.ItemState != "in-queue" || !q.Quiet || q.QuietWakeCause != "" {
+		t.Fatalf("al-quiet mismatch: %+v", q)
+	}
+	w := byID["al-woken"]
+	if w.ItemID != "item-woken-blocked" || w.ItemState != "blocked" || w.Quiet || w.QuietWakeCause != "linked-item-blocked" {
+		t.Fatalf("al-woken mismatch: %+v", w)
+	}
+}
+
+func TestOperatorBriefWaitingOnJSONParsing(t *testing.T) {
+	repo, _ := initBriefGitRepo(t)
+	tillrDir := filepath.Join(repo, ".tillr")
+	if err := os.MkdirAll(tillrDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	storePath := filepath.Join(tillrDir, "state.db")
+	s, err := store.Open(context.Background(), storePath, true)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+
+	nowMS := time.Now().UTC().UnixMilli()
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS items (item_id TEXT PRIMARY KEY, title TEXT NOT NULL, state TEXT NOT NULL, updated_at INTEGER NOT NULL, seat TEXT NOT NULL DEFAULT '', express INTEGER NOT NULL DEFAULT 0, waiting_on TEXT NOT NULL DEFAULT '')`); err != nil {
+			return err
+		}
+		rows := []struct {
+			id, wait string
+		}{
+			{"item-json-owner", `{"waiter":"owner","reason":"needs owner ruling"}`},
+			{"item-json-dep", `{"waiter":"item:fixer-123","reason":"waiting for trunk fixer"}`},
+			{"item-json-known-reason", `{"waiter":"","reason":"trunk-broken"}`},
+			{"item-json-custom", `{"waiter":"","reason":"unlisted-custom-reason"}`},
+			{"item-plain", `trunk-broken`},
+		}
+		for i, r := range rows {
+			if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at, seat, waiting_on) VALUES (?, ?, 'blocked', ?, 'build', ?)`,
+				r.id, r.id, nowMS-int64(1000*(len(rows)-i)), r.wait); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed items: %v", err)
+	}
+	s.Close()
+
+	var stdout, stderr bytes.Buffer
+	code := runOperatorBrief([]string{"--json", "--root", repo, "--store", storePath}, &stdout, &stderr)
+	if code != 0 || stderr.Len() != 0 {
+		t.Fatalf("brief failed: code=%d stderr=%q", code, stderr.String())
+	}
+	var got operatorBrief
+	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	byID := map[string]briefBottleneck{}
+	for _, b := range got.Queue.Bottlenecks {
+		byID[b.ItemID] = b
+		if strings.HasPrefix(b.ItemID, "item-json-") && b.Mover == holdrules.Unknown.Mover {
+			t.Fatalf("structured waiting_on emitted Unknown mover %q for %s: %+v", b.Mover, b.ItemID, b)
+		}
+	}
+	if b := byID["item-json-owner"]; b.Reason != "needs owner ruling" || b.Mover != "owner" {
+		t.Fatalf("item-json-owner = %+v, want reason='needs owner ruling' mover='owner'", b)
+	}
+	if b := byID["item-json-dep"]; b.Reason != "waiting for trunk fixer" || b.Mover != "item:fixer-123" {
+		t.Fatalf("item-json-dep = %+v, want reason='waiting for trunk fixer' mover='item:fixer-123'", b)
+	}
+	wantTrunkMover := holdrules.For("trunk-broken").Mover
+	if b := byID["item-json-known-reason"]; b.Reason != "trunk-broken" || b.Mover != wantTrunkMover {
+		t.Fatalf("item-json-known-reason = %+v, want reason='trunk-broken' mover=%q", b, wantTrunkMover)
+	}
+	if b := byID["item-json-custom"]; b.Reason != "unlisted-custom-reason" || b.Mover != "drain" {
+		t.Fatalf("item-json-custom = %+v, want reason='unlisted-custom-reason' mover='drain'", b)
+	}
+	if b := byID["item-plain"]; b.Reason != "trunk-broken" || b.Mover != wantTrunkMover {
+		t.Fatalf("item-plain = %+v, want reason='trunk-broken' mover=%q", b, wantTrunkMover)
+	}
+}
+
+func TestOperatorBriefLargeStoreLatency(t *testing.T) {
+	repo, head := initBriefGitRepo(t)
+	if out, err := exec.Command("git", "-C", repo, "update-ref", "refs/tillr/green", head).CombinedOutput(); err != nil {
+		t.Fatalf("update-ref: %v\n%s", err, out)
+	}
+	tillrDir := filepath.Join(repo, ".tillr")
+	if err := os.MkdirAll(tillrDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rulesDir := filepath.Join(repo, "config", "tillr", "watch")
+	if err := os.MkdirAll(rulesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	storePath := filepath.Join(tillrDir, "state.db")
+	s, err := store.Open(context.Background(), storePath, true)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	s.Close()
+
+	// Seed 500k+ historical events and historical runs directly via database/sql for fast setup.
+	db, err := sql.Open("sqlite", "file:"+storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	now := time.Now().UTC()
+	nowMS := now.UnixMilli()
+	oldMS := now.Add(-24 * time.Hour).UnixMilli()
+
+	sqlTx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ddls := []string{
+		`CREATE TABLE IF NOT EXISTS items (item_id TEXT PRIMARY KEY, title TEXT NOT NULL, state TEXT NOT NULL, updated_at INTEGER NOT NULL, seat TEXT NOT NULL DEFAULT '', express INTEGER NOT NULL DEFAULT 0, waiting_on TEXT NOT NULL DEFAULT '')`,
+		`CREATE TABLE IF NOT EXISTS lanes (lane_id TEXT PRIMARY KEY, state TEXT NOT NULL, item_id TEXT, run_id TEXT)`,
+		`CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, lane_id TEXT, started_at INTEGER)`,
+		`CREATE TABLE IF NOT EXISTS alert_episodes (alert_id TEXT PRIMARY KEY, rule_id TEXT NOT NULL, subject_key TEXT NOT NULL, episode_num INTEGER NOT NULL, state TEXT NOT NULL, severity TEXT NOT NULL, condition_fingerprint TEXT NOT NULL, opened_seq INTEGER NOT NULL, opened_at INTEGER NOT NULL, last_observed_seq INTEGER NOT NULL, last_observed_at INTEGER NOT NULL, observation_count INTEGER NOT NULL DEFAULT 1, occurrence_count INTEGER NOT NULL DEFAULT 1, tracking_item_id TEXT, bundle_json TEXT NOT NULL, variables_json TEXT NOT NULL DEFAULT '{}', settlement_state TEXT NOT NULL DEFAULT 'uninvestigated', escalated_to TEXT, escalation_rung INTEGER NOT NULL DEFAULT 0, quiet_wake_cause TEXT, triage_state TEXT NOT NULL DEFAULT 'untriaged')`,
+	}
+	for _, ddl := range ddls {
+		if _, err := sqlTx.Exec(ddl); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Insert 500,000 historical events (mix of item.update, gate.verdict, land.landing, drain.heavy-progress).
+	stmt, err := sqlTx.Prepare(`INSERT INTO events(kind, ts, object_type, object_id, payload) VALUES (?, ?, 'item', 'item-hist', ?)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := []struct {
+		kind, payload string
+	}{
+		{"item.update", `{"state":"landed"}`},
+		{"gate.verdict", `{"result":"fail","duration_ms":60000}`},
+		{"land.landing", `{"result":"squash-conflict"}`},
+		{"drain.heavy-progress", `{"phase":"ended","outcome":"red"}`},
+	}
+	const histCount = 500000
+	for i := 0; i < histCount; i++ {
+		k := kinds[i%len(kinds)]
+		if _, err := stmt.Exec(k.kind, oldMS, k.payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stmt.Close()
+
+	// Insert 5,000 historical runs.
+	runStmt, err := sqlTx.Prepare(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES (?, 'item-hist', 'lane-1', 'test', 'finished', ?, ?)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5000; i++ {
+		if _, err := runStmt.Exec(fmt.Sprintf("run-%d", i), oldMS, oldMS); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runStmt.Close()
+
+	// Insert active blocked item with obstacle hold, active alert, and recent 1h events.
+	if _, err := sqlTx.Exec(`INSERT INTO items(item_id, title, state, updated_at, seat, waiting_on) VALUES ('item-blocked-owner', 'blocked', 'blocked', ?, 'build', '{"waiter":"owner","reason":"needs token"}')`, nowMS-30000); err != nil {
+		t.Fatal(err)
+	}
+	hold := obstacles.NewHold("item-blocked-owner", "run-blocked", "access", map[string]string{
+		"MISSING":  "API token",
+		"EVIDENCE": "401",
+	}, nil, head, nil)
+	holdPayload, _ := json.Marshal(hold)
+	if _, err := sqlTx.Exec(`INSERT INTO events(kind, ts, object_type, object_id, payload) VALUES (?, ?, 'item', 'item-blocked-owner', ?)`, obstacles.HeldKind, nowMS-30000, string(holdPayload)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sqlTx.Exec(`INSERT INTO alert_episodes(alert_id, rule_id, subject_key, episode_num, state, severity, condition_fingerprint, opened_seq, opened_at, last_observed_seq, last_observed_at, bundle_json, settlement_state) VALUES ('al-large-1', 'drain-store-busy', 'store', 1, 'open', 'high', 'fp-l1', 1, ?, 1, ?, '{}', 'uninvestigated')`, nowMS-5000, nowMS-5000); err != nil {
+		t.Fatal(err)
+	}
+	recentEvts := []struct {
+		kind    string
+		ts      int64
+		payload string
+	}{
+		{"gate.verdict", nowMS - 120000, `{"result":"pass","duration_ms":180000}`},
+		{"land.landing", nowMS - 60000, `{"result":"landed"}`},
+		{"drain.heavy-progress", nowMS - 180000, `{"phase":"ended","outcome":"red"}`},
+		{"drain.heavy-progress", nowMS - 60000, `{"phase":"ended","outcome":"green"}`},
+	}
+	for _, ev := range recentEvts {
+		if _, err := sqlTx.Exec(`INSERT INTO events(kind, ts, object_type, payload) VALUES (?, ?, 'test', ?)`, ev.kind, ev.ts, ev.payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := sqlTx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	start := time.Now()
+	var stdout, stderr bytes.Buffer
+	code := runOperatorBrief([]string{"--json", "--root", repo, "--store", storePath, "--rules", rulesDir}, &stdout, &stderr)
+	elapsed := time.Since(start)
+	if code != 0 || stderr.Len() != 0 {
+		t.Fatalf("large store brief failed: code=%d elapsed=%s stderr=%q", code, elapsed, stderr.String())
+	}
+	if elapsed >= 500*time.Millisecond {
+		t.Fatalf("large store brief took %s, want < 500ms", elapsed)
+	}
+
+	var got operatorBrief
+	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if !got.Loop.StoreHealthy {
+		t.Fatalf("expected store_healthy=true, got %+v", got.Loop)
+	}
+	if got.EventHeadSeq < histCount {
+		t.Fatalf("event_head_seq = %d, want >= %d", got.EventHeadSeq, histCount)
+	}
+	if got.WastedWork1H.RegateCount != 0 || got.WastedWork1H.SquashConflicts != 0 || got.WastedWork1H.GateMinutesPerLanding != 3.0 || got.WastedWork1H.TrunkRedMinutes != 2.0 {
+		t.Fatalf("wasted_work_1h included historical events or miscalculated: %+v", got.WastedWork1H)
+	}
+	if len(got.AuthorityQueue.OwnerWaits) != 1 || got.AuthorityQueue.OwnerWaits[0].ID != "item-blocked-owner" {
+		t.Fatalf("unexpected owner_waits: %+v", got.AuthorityQueue.OwnerWaits)
+	}
+	if len(got.Alerts.Escalated) != 1 || got.Alerts.Escalated[0].AlertID != "al-large-1" {
+		t.Fatalf("unexpected alerts: %+v", got.Alerts)
 	}
 }
