@@ -723,12 +723,28 @@ func TestSelectionRules(t *testing.T) {
 	}
 
 	// Pairing a scoped read path with a scoped builds edge narrows to the union of both.
-	selScopedBoth, err := goaffected.SelectAffectedPackagesWithDrop(root, []string{scopedRead, "tools/tillr-view/main.go"}, nil, map[string]bool{}, rootGraph, scopedEdges)
+	scopedBothEdges := make(map[string]goaffected.EdgeSpec, len(scopedEdges))
+	for ip, spec := range scopedEdges {
+		bt := make(map[string][]string, len(spec.BuildTests))
+		for k, v := range spec.BuildTests {
+			bt[k] = slices.Clone(v)
+		}
+		if ip == drainPkg {
+			bt["github.com/mschulkind-oss/tillr-view"] = []string{"TestTheComposedPipelineRunsEndToEndOnAFixture"}
+		}
+		scopedBothEdges[ip] = goaffected.EdgeSpec{
+			Builds:     slices.Clone(spec.Builds),
+			BuildTests: bt,
+			Reads:      slices.Clone(spec.Reads),
+			ReadTests:  spec.ReadTests,
+		}
+	}
+	selScopedBoth, err := goaffected.SelectAffectedPackagesWithDrop(root, []string{scopedRead, "tools/tillr-view/main.go"}, nil, map[string]bool{}, rootGraph, scopedBothEdges)
 	if err != nil {
 		t.Fatalf("SelectAffectedPackages(selScopedBoth): %v", err)
 	}
 	byPkg = byImportPath(selScopedBoth)
-	viewBuilders := scopedEdges[drainPkg].BuildTests["github.com/mschulkind-oss/tillr-view"]
+	viewBuilders := scopedBothEdges[drainPkg].BuildTests["github.com/mschulkind-oss/tillr-view"]
 	var unionWant []string
 	unionWant = append(unionWant, drainReaders...)
 	unionWant = append(unionWant, viewBuilders...)
@@ -740,8 +756,8 @@ func TestSelectionRules(t *testing.T) {
 	}
 
 	// Pairing with an unscoped builds edge widens back to whole-package execution.
-	unscopedBuildEdges := make(map[string]goaffected.EdgeSpec, len(scopedEdges))
-	for ip, spec := range scopedEdges {
+	unscopedBuildEdges := make(map[string]goaffected.EdgeSpec, len(scopedBothEdges))
+	for ip, spec := range scopedBothEdges {
 		var bt map[string][]string
 		if len(spec.BuildTests) > 0 {
 			bt = make(map[string][]string, len(spec.BuildTests))

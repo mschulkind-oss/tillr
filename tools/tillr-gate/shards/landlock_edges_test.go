@@ -81,7 +81,7 @@ func TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards(t *testing.T) {
 			},
 		},
 		{
-			name:        "tillr-drain/drain shard building sibling bundle reads all 7 sibling modules",
+			name:        "tillr-drain/drain shard building sibling bundle reads all sibling modules and shared repo paths",
 			importPath:  "github.com/mschulkind-oss/tillr-drain/drain",
 			activeTests: []string{"TestACandidateInsideItsFenceIsGated"},
 			wantRO: []string{
@@ -92,6 +92,15 @@ func TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards(t *testing.T) {
 				filepath.Join(repoRoot, "tools/tillr-item"),
 				filepath.Join(repoRoot, "tools/tillr-store"),
 				filepath.Join(repoRoot, "tools/tillr-cli"),
+				filepath.Join(repoRoot, "tools/tillr-view"),
+				filepath.Join(repoRoot, "tools/tillr-trace/bash-shim.sh"),
+				filepath.Join(repoRoot, "tools/tillr-watch/rules"),
+				filepath.Join(repoRoot, ".justfile"),
+				filepath.Join(repoRoot, "config/tillr/brief-template.md"),
+				filepath.Join(repoRoot, "yolo-packs/tillr/files"),
+				filepath.Join(repoRoot, "tools/gate/checks/commit-identity-test.json"),
+				filepath.Join(repoRoot, "tools/gate/checks/format.json"),
+				filepath.Join(repoRoot, "tools/tillr"),
 			},
 		},
 	} {

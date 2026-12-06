@@ -708,10 +708,7 @@ var (
 func getRefusalTemplate(t *testing.T) string {
 	t.Helper()
 	refusalTemplateOnce.Do(func() {
-		durable := os.Getenv("YOLO_DURABLE_DIR")
-		if durable == "" {
-			durable = filepath.Join("..", "..", "..", ".yolo", "durable")
-		}
+		durable := scratchParentRoot()
 		if err := os.MkdirAll(durable, 0o755); err != nil {
 			refusalTemplateErr = err
 			return

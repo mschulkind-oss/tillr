@@ -111,6 +111,7 @@ fi
 			return false
 		})
 		resumeCmd := exec.Command(s.exe, "resume", "--root", s.f.root, "--store", s.f.store, "--lane-root", s.f.laneRoot, "--run", id, "--run-bin", sibling(t, "run"))
+		resumeCmd.Env = s.cmd.Env
 		var output bytes.Buffer
 		resumeCmd.Stdout, resumeCmd.Stderr = &output, &output
 		if err := resumeCmd.Start(); err != nil {

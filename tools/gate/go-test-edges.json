@@ -115,19 +115,6 @@
   },
   "github.com/mschulkind-oss/tillr-drain/drain": {
     "build_tests": {
-      "github.com/mschulkind-oss/tillr-view": [
-        "TestGateStartedWrittenOncePerGateStartAndVisibleToViewEvents",
-        "TestHookCompletionCommandWorkflowDirectoryAndEnvironment",
-        "TestHookCompletionHoldsAndNegativeAnswer",
-        "TestHookCompletionParallelPlainDirectory",
-        "TestHookCompletionPlainDirectory",
-        "TestHookCompletionRelativePaths",
-        "TestHookCompletionRestartAfterMove",
-        "TestRecordedVerdictExampleREADME",
-        "TestTheComposedPipelineRunsEndToEndOnAFixture",
-        "TestWhyAfterRestartOverLiveEvaluator",
-        "TestWhyAfterRestartOverLiveResumedRun"
-      ],
       "github.com/mschulkind-oss/tillr/cmd/git-identity": [
         "TestTrunkProofNeverReusesCommitIdentityAcrossCommitsAndFailsDisallowedAuthor"
       ]
@@ -145,16 +132,24 @@
       "github.com/mschulkind-oss/tillr/cmd/git-identity"
     ],
     "reads": [
+      ".justfile",
       "config/tillr/backend-policy.json",
+      "config/tillr/brief-template.md",
       "config/tillr/commands.json",
       "config/tillr/deny-list.json",
       "config/tillr/gate-policy.json",
       "config/tillr/plan-guidance.md",
       "config/tillr/seats.json",
       "config/tillr/workflows/",
+      "tools/gate/checks/commit-identity-test.json",
+      "tools/gate/checks/format.json",
       "tools/tillr-loop/drain-argv.json",
       "tools/tillr-run/backends/",
+      "tools/tillr-trace/bash-shim.sh",
+      "tools/tillr-watch/rules/",
+      "tools/tillr/",
       "tools/tillr/examples/",
+      "yolo-packs/tillr/files/",
       "yolo-packs/tillr/pack.json",
       "yolo-packs/tillr/programs/"
     ]
