@@ -104,6 +104,58 @@ Second priority (2026-12-03 direction): bring `go-test-tillr-drain` and the fast
    splits `tools/tillr-drain/drain` into single-job internal packages so test packages stay small,
    parallel, and conflict-free (`e11`–`e22`).
 
+## Milestone: `statemap` Core Drain Migrations
+
+Ordered immediately after `sm7` in [tillr state machines](../design/tillr-state-machines.md)
+([build plan](../design/tillr-state-machines-plan.md)): once SQLite state-machine triggers and
+adjudication are active, migrate the core drain transition routers onto
+[`statemap`](../design/statemap.md) ([build plan](../design/statemap-plan.md)) so behavioral
+routing is statically verified and compile-time checked instead of living in hand-rolled Go
+switches.
+
+1. **Migrate `lane-lease.sm`, `hold-lifecycle.sm`, and `candidate-landing.sm` onto `tools/statemap`:**
+   declare each machine as a `.sm` specification under [`tools/tillr-drain/`](../../tools/tillr-drain/),
+   generate compile-time-checked Go `Handlers` interfaces and exhaustive `Step()` routers with
+   [`tools/statemap`](../../tools/statemap/), export drift-checked Markdown and Mermaid transition
+   tables, and retire the corresponding hand-rolled `if`/`switch` chains.
+
+## Milestone: Declarative Domain Policy & Core/Git-Landing Separation
+
+Ordered after the `statemap` core drain migrations: tie the remaining core-and-charter separation
+units together with declarative domain policy so `chart` and other non-Git consumers are
+first-class citizens on the same queue-and-graph substrate.
+
+1. [Core and `git-landing` charter separation](../design/tillr-core-and-git-landing.md)
+   ([build plan](../design/tillr-core-and-git-landing-plan.md)): complete the remaining units
+   (`cg1`–`cg5` [3/6] — charter `finished_by_state` Observatory views, `detail` hook panel,
+   `blocked`-item waiting parity, charter `graph_policy` and `workflow-size-budget` hold, and
+   `after-completion` hooks).
+
+2. **Declarative review/iteration loops, escalation ladders, and portable domain packs:** express
+   review and iteration loops, escalation ladders, and domain-specific policies declaratively in
+   portable domain packs (inspired by Gas City) so non-Git consumers such as `chart` declare their
+   lifecycle, review cadence, and escalation rules without branching `tillr` core code.
+
+## Milestone: Operational Audits on `composable-audit-loops` (`tillr-audit`)
+
+Ordered alongside ongoing drain operations on top of the built
+[composable audit and meta-loops](../design/composable-audit-loops.md)
+([build plan](../design/composable-audit-loops-plan.md)) engine: wire our actual recurring
+repository and drain audits onto `tillr-audit` and [`config/tillr/loops/`](../../config/tillr/loops/)
+so drift and regressions are caught mechanically and linked to deduplicated queue items.
+
+1. **Doc-drift and link/citation audit:** schedule recurring Markdown link, anchor, commit-SHA
+   citation, and scratch-path checks on `tillr-audit` with mechanical evidence verification and
+   deduplicated follow-up filing (`item-request-2dc0702166`).
+
+2. **State-machine `.sm` drift and hand-rolled switch audit:** schedule recurring `statemap`
+   `check` / `export --check` / `gen --check` sweeps and hand-rolled Go switch tracking across core
+   drain packages on `tillr-audit` (`item-request-11c9023c9c`).
+
+3. **Slow-check and gate-CPU regression audit:** schedule recurring gate verdict timing and CPU
+   regression scans across fast and heavy checks on `tillr-audit` so checks regressing past budget
+   are linked or filed automatically (`item-request-dd5e062f0f`).
+
 ## 1. A clone that builds and tests
 
 First by rule 3: every other entry is built and verified by someone who starts from a clone.
