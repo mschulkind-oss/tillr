@@ -3,7 +3,6 @@ package heavy
 import (
 	"database/sql"
 	"fmt"
-	"github.com/mschulkind-oss/tillr-drain/schema/ddl"
 	"strings"
 )
 
@@ -13,7 +12,19 @@ import (
 // so a reader that looks a sha up in the store, or asks whether the trunk contains it,
 // can follow the replacement. trunk_rewrite_unmatched holds the commits of a rewrite the
 // drain could not map, so the hold that stops the loop can name them.
-const RewritesDDL = ddl.RewritesDDL
+const RewritesDDL = `
+CREATE TABLE IF NOT EXISTS trunk_rewrites (
+ old_sha TEXT PRIMARY KEY,
+ new_sha TEXT NOT NULL,
+ recorded_at TEXT NOT NULL,
+ evidence TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS trunk_rewrites_new ON trunk_rewrites(new_sha);
+CREATE TABLE IF NOT EXISTS trunk_rewrite_unmatched (
+ sha TEXT PRIMARY KEY,
+ lost_tip TEXT NOT NULL
+);
+`
 
 // Querier is what a store reader and a store transaction's reader both answer.
 type Querier interface {

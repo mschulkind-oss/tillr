@@ -399,6 +399,9 @@
       ],
       "tools/tillr-gate/": [
         "TestClassificationScanGoSites"
+      ],
+      "tools/tillr/heavy/status.go": [
+        "TestClassificationScanGoSites"
       ]
     },
     "reads": [
@@ -407,7 +410,8 @@
       "tools/gate/",
       "tools/gate/checks/",
       "tools/tillr-drain/",
-      "tools/tillr-gate/"
+      "tools/tillr-gate/",
+      "tools/tillr/heavy/status.go"
     ]
   },
   "github.com/mschulkind-oss/tillr-gate/goaffected": {

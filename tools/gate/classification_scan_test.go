@@ -60,7 +60,7 @@ var goSites = map[string][]string{
 		"maybeRolling", "recordRollingRun", "repeatedRollingStalls", "rollingUnknownStreak",
 	},
 	"tools/tillr-drain/drain/trunk_release.go": {"repairedTrunkWaiter", "releaseTrunkAcquittals"},
-	"tools/tillr-drain/heavy/status.go":        {"ReadStatus"},
+	"tools/tillr/heavy/status.go":              {"ReadStatus"},
 	"tools/tillr-loop/loop/loop.go":            {"execute"},
 }
 

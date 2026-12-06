@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/redcap"
 	"github.com/mschulkind-oss/tillr-drain/shadowpartition"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/redcap"
 	"github.com/mschulkind-oss/tillr/store"
 )
 

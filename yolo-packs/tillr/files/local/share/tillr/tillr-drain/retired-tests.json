@@ -363,6 +363,58 @@
     {
       "test": "TestConflictFixFailureAndRetryHaveTheirOwnAttempts",
       "reason": "conflict-fix run deleted; a returned conflict run is an ordinary producer resume (gp5)"
+    },
+    {
+      "test": "TestAdvanceWatermarkTransitionsAndCarryForward",
+      "reason": "moved with heavy package from tools/tillr-drain/heavy into tools/tillr/heavy"
+    },
+    {
+      "test": "TestCheckScopedPerCheckOverlapAndExemptions",
+      "reason": "moved with redcap package from tools/tillr-drain/redcap into tools/tillr/redcap"
+    },
+    {
+      "test": "TestHeavyRunReuseCounts",
+      "reason": "moved with heavy package from tools/tillr-drain/heavy into tools/tillr/heavy"
+    },
+    {
+      "test": "TestReadGatePolicyRedCapDefaultsAndValidation",
+      "reason": "moved with redcap package from tools/tillr-drain/redcap into tools/tillr/redcap"
+    },
+    {
+      "test": "TestReadGatePolicyTestBudgetsAbsentAndValid",
+      "reason": "moved with redcap package from tools/tillr-drain/redcap into tools/tillr/redcap"
+    },
+    {
+      "test": "TestReadGatePolicyTestBudgetsRejectsInvalid",
+      "reason": "moved with redcap package from tools/tillr-drain/redcap into tools/tillr/redcap"
+    },
+    {
+      "test": "TestReadStatusPopulatesDisabledCount",
+      "reason": "moved with heavy package from tools/tillr-drain/heavy into tools/tillr/heavy"
+    },
+    {
+      "test": "TestReadStatusRecordsGateTierOnFirstRedLanding",
+      "reason": "moved with heavy package from tools/tillr-drain/heavy into tools/tillr/heavy"
+    },
+    {
+      "test": "TestReadStatusReportsLiveRunningProofOnlyWhileLocked",
+      "reason": "moved with heavy package from tools/tillr-drain/heavy into tools/tillr/heavy"
+    },
+    {
+      "test": "TestReadStatusUsesClassifier",
+      "reason": "moved with heavy package from tools/tillr-drain/heavy into tools/tillr/heavy"
+    },
+    {
+      "test": "TestScopesOverlapPrefixAndObservedReads",
+      "reason": "moved with heavy package from tools/tillr-drain/heavy into tools/tillr/heavy"
+    },
+    {
+      "test": "TestStatusReadsConfiguredTrunkBranchWithoutMain",
+      "reason": "moved with heavy package from tools/tillr-drain/heavy into tools/tillr/heavy"
+    },
+    {
+      "test": "TestWatermarkMigrationAndCorruptFallback",
+      "reason": "moved with heavy package from tools/tillr-drain/heavy into tools/tillr/heavy"
     }
   ]
 }

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr/heavy"
 )
 
 func TestCheckScopedPerCheckOverlapAndExemptions(t *testing.T) {

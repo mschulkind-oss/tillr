@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr/heavy"
 )
 
 const Reason = "red-cap"
