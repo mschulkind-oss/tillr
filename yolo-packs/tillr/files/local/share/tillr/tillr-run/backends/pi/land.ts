@@ -144,13 +144,12 @@ export function executeLand(
 	const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
 	const commit = git("rev-parse", "--verify", "HEAD").trim();
 	if (commit === effectiveBase) {
-		// A restage after a refusal pins the node base at the refused commit, so HEAD
-		// equals it while the item's own base (item_base_sha) is still behind HEAD:
-		// that commit is the work to offer, and its refusal record (below) decides
-		// whether it may be offered again.
+		// When the node base was pinned at HEAD (e.g. after a restage or between-node
+		// rebase) while the item's own base (item_base_sha) is still behind HEAD,
+		// item_base_sha..HEAD is the commit range to offer; any prior refusal on
+		// HEAD is still enforced below.
 		const itemBase = laneItemBase(durable, cwd);
-		if (itemBase && itemBase !== commit && Array.isArray(state?.refused) &&
-			state.refused.some((entry: { commit?: string }) => entry?.commit === commit)) {
+		if (itemBase && itemBase !== commit) {
 			try {
 				git("merge-base", "--is-ancestor", itemBase, commit);
 				effectiveBase = itemBase;

@@ -1253,7 +1253,7 @@ test('working_methods on land and no_change enforce D-WM3 bounds, persist offers
   assert.equal(registered.get('obstacle').parameters.properties.working_methods, undefined);
 });
 
-test('land falls back to item_base_sha for a refused commit when staged base was pinned at HEAD', (t) => {
+test('land falls back to item_base_sha when staged base was pinned at HEAD', (t) => {
   const { dir, put, cwd, git } = landFixture(t);
   const base = git('rev-parse', 'HEAD');
   put('repo/work.txt', 'committed work\n');
@@ -1264,7 +1264,6 @@ test('land falls back to item_base_sha for a refused commit when staged base was
   const laneDir = join(dir, 'lane-1');
   const durable = join(laneDir, 'runs', 'run-1');
   mkdirSync(durable, { recursive: true });
-  writeFileSync(join(laneDir, 'item_base_sha'), `${base}\n`);
 
   const prevLaneRoot = process.env.TILLR_LANE_ROOT;
   const prevLaneId = process.env.TILLR_LANE_ID;
@@ -1275,19 +1274,27 @@ test('land falls back to item_base_sha for a refused commit when staged base was
   delete process.env.TILLR_LANE_ROOT;
   delete process.env.TILLR_LANE_ID;
 
-  // Without a refusal record for HEAD, HEAD == staged base is still rejected.
+  // Without item_base_sha behind HEAD, HEAD == staged base is still rejected.
   assert.throws(
-    () => executeLand('call-never-refused', cwd, durable, head, () => []),
+    () => executeLand('call-no-item-base', cwd, durable, head, () => []),
     /HEAD is still the staged base/,
   );
 
-  // With a report-only refusal record for HEAD, land falls back to item_base_sha and offers HEAD.
-  writeFileSync(join(durable, 'landing-state.json'), JSON.stringify({
-    refused: [{ commit: head, answer: 'Criterion c1: flaky', report_only: true }],
-  }));
-  const res = executeLand('call-refused-fallback', cwd, durable, head, () => []);
+  // With item_base_sha behind HEAD (e.g. after a between-node rebase), land falls back to item_base_sha and offers HEAD.
+  writeFileSync(join(laneDir, 'item_base_sha'), `${base}\n`);
+  const res = executeLand('call-item-base-fallback', cwd, durable, head, () => []);
   assert.equal(res.park, true);
   const recorded = JSON.parse(readFileSync(join(durable, 'landing-offer.json'), 'utf8'));
   assert.equal(recorded.commit, head);
   assert.equal(recorded.base, base);
+
+  // A non-report-only refusal on HEAD is still enforced even when falling back to item_base_sha.
+  unlinkSync(join(durable, 'landing-offer.json'));
+  writeFileSync(join(durable, 'landing-state.json'), JSON.stringify({
+    refused: [{ commit: head, answer: 'Criterion c1: failed' }],
+  }));
+  assert.throws(
+    () => executeLand('call-refused-blocked', cwd, durable, head, () => []),
+    /This commit was already refused/,
+  );
 });

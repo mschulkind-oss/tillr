@@ -1269,24 +1269,33 @@ func TestLandOffersARefusedCommitWhenTheNodeBaseWasRestagedAtIt(t *testing.T) {
 	t.Setenv("TILLR_LANE_ROOT", "")
 	t.Setenv("TILLR_LANE_ID", "")
 	head := f.commit("2")
-	// The restage pinned the node base at the refused commit; the item base stays behind it.
-	if err := os.WriteFile(filepath.Join(f.root, "item_base_sha"), []byte(f.base+"\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
+	origBase := f.base
 	f.base = head
 
+	// Without item_base_sha behind HEAD, HEAD == staged base is still rejected.
 	if d, reason := f.pre("", "first", nil); d != "deny" || !strings.Contains(reason, "HEAD is still the staged base") {
-		t.Fatalf("never-refused commit: got (%q, %q)", d, reason)
+		t.Fatalf("missing item_base_sha: got (%q, %q)", d, reason)
 	}
 
-	statePath := filepath.Join(f.durable, "landing-state.json")
-	report := map[string]any{"commit": head, "answer": "Criterion c1: flaky", "report_only": true}
-	raw, _ := json.Marshal(map[string]any{"refused": []any{report}})
-	if err := os.WriteFile(statePath, raw, 0644); err != nil {
+	// With item_base_sha behind HEAD (e.g. after a between-node rebase or restage),
+	// land falls back to item_base_sha and offers HEAD even without a refusal record.
+	if err := os.WriteFile(filepath.Join(f.root, "item_base_sha"), []byte(origBase+"\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if d, reason := f.pre("", "next", nil); d != "defer" || reason != "" {
-		t.Fatalf("report-only refused commit: got (%q, %q), want defer", d, reason)
+		t.Fatalf("item_base_sha fallback: got (%q, %q), want defer", d, reason)
+	}
+
+	// A non-report-only refusal on HEAD is still enforced.
+	_ = os.Remove(filepath.Join(f.durable, "landing-offer.json"))
+	statePath := filepath.Join(f.durable, "landing-state.json")
+	refusal := map[string]any{"commit": head, "answer": "Criterion c1: failed"}
+	raw, _ := json.Marshal(map[string]any{"refused": []any{refusal}})
+	if err := os.WriteFile(statePath, raw, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if d, reason := f.pre("", "blocked", nil); d != "deny" || !strings.Contains(reason, "already refused") {
+		t.Fatalf("refused commit: got (%q, %q), want already refused", d, reason)
 	}
 }
 

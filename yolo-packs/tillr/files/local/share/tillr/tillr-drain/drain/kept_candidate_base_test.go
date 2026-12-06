@@ -214,3 +214,55 @@ func TestResumedGateRefusalAfterAutoRebaseKeepsTrunkGoalBase(t *testing.T) {
 		t.Errorf("resumed gate refusal offer rejected: %v", err)
 	}
 }
+
+func TestValidateLandingOfferAcceptsItemBaseFallbackWhenNodeBasePinnedAtHead(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	original := stageFinishedCandidateOnLane(t, f, l, "item-a", "lane-1")
+	target := l.laneTarget(original.LaneID)
+	laneDir := l.laneDirPath(original.LaneID)
+	oldBase := l.laneBase(original.LaneID)
+
+	newTrunk := conflictTestCommit(t, f.root, "trunk-only.txt", "trunk advance\n", "advance trunk")
+	runGit(t, target, "rebase", "--onto", newTrunk, oldBase)
+	rebasedHead := runGit(t, target, "rev-parse", "HEAD")
+
+	// Simulate a between-node rebase that sets base_sha to HEAD and item_base_sha to trunk.
+	if err := os.WriteFile(filepath.Join(laneDir, BaseSHAFile), []byte(rebasedHead+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(laneDir, ItemBaseSHAFile), []byte(newTrunk+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(laneDir, SessionIDFile), []byte("22222222-2222-4222-8222-222222222222\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	w := &Workflow{Name: "build", Version: 1, Stages: []WorkflowStage{
+		{ID: "plan", Kind: "agent", Seat: "plan", Access: "read_only"},
+		{ID: "build", Kind: "agent", Seat: "build", Access: "write", WriteScope: WorkflowScope{Paths: []string{"candidate.txt"}}},
+	}}
+	d := Decision{
+		ItemID:      original.ItemID,
+		LaneID:      original.LaneID,
+		Workflow:    w,
+		NodeIndex:   1,
+		NodeBaseSHA: rebasedHead,
+		RunRequest: &run.Request{
+			ItemID:  original.ItemID,
+			LaneID:  original.LaneID,
+			RunID:   "run-item-a-fallback",
+			Command: []string{"pi"},
+		},
+	}
+	offer := landingOffer{CallID: "fallback-offer", Commit: rebasedHead, Base: newTrunk}
+	if _, err := l.validateLandingOffer(ctx, d, run.Record{RunID: d.RunRequest.RunID}, newTrunk, offer); err != nil {
+		t.Fatalf("writer node item_base_sha fallback rejected: %v", err)
+	}
+
+	// Read-only nodes must still be rejected.
+	d.NodeIndex = 0
+	if _, err := l.validateLandingOffer(ctx, d, run.Record{RunID: d.RunRequest.RunID}, newTrunk, offer); err == nil {
+		t.Fatalf("read-only node item_base_sha fallback unexpectedly accepted")
+	}
+}

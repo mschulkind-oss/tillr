@@ -356,11 +356,13 @@ func (l *Loop) validateLandingOffer(ctx context.Context, d Decision, rec run.Rec
 	}
 	// A writer staged against the whole item can offer a kept candidate even
 	// when it has not moved HEAD past its node's own start.
-	wholeItemWriter := false
-	if d.Workflow != nil && base == settledBase {
+	writerNode := d.Workflow == nil
+	if d.Workflow != nil {
 		node := d.Workflow.Stages[d.NodeIndex]
-		wholeItemWriter = node.Kind == "agent" && node.Access == "write"
+		writerNode = node.Kind == "agent" && node.Access == "write"
 	}
+	wholeItemWriter := d.Workflow != nil && base == settledBase && writerNode
+	itemBaseFallback := writerNode && head == base && settledBase != "" && head != settledBase && offer.Base == settledBase
 	switch offer.toolName() {
 	case "obstacle":
 		if offer.Base != base {
@@ -395,8 +397,12 @@ func (l *Loop) validateLandingOffer(ctx context.Context, d Decision, rec run.Rec
 			return landingCall{}, Externalf("surface_work call for %s does not match its staged base", rec.RunID)
 		}
 	default:
-		if offer.Commit != head || offer.Base != base || head == base || head == settledBase ||
-			(d.Workflow != nil && d.NodeBaseSHA != "" && head == d.NodeBaseSHA && !wholeItemWriter) {
+		validBase := offer.Base == base && head != base
+		if itemBaseFallback {
+			validBase = true
+		}
+		if offer.Commit != head || !validBase || head == settledBase ||
+			(d.Workflow != nil && d.NodeBaseSHA != "" && head == d.NodeBaseSHA && !wholeItemWriter && !itemBaseFallback) {
 			return landingCall{}, &landingOfferMismatchError{RunID: rec.RunID}
 		}
 	}
