@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -266,7 +267,17 @@ func preserveSetpgid(cmd *exec.Cmd) {
 func RunCheckGroupStarted(cmd *exec.Cmd, started func(pid int)) error {
 	preserveSetpgid(cmd)
 	cmd.Cancel = func() error {
-		return cmd.Process.Signal(syscall.SIGTERM)
+		if cmd.Process == nil {
+			return os.ErrProcessDone
+		}
+		err := procgroup.Signal(cmd.Process.Pid, syscall.SIGTERM)
+		if errors.Is(err, syscall.ESRCH) {
+			return os.ErrProcessDone
+		}
+		if err != nil {
+			return cmd.Process.Signal(syscall.SIGTERM)
+		}
+		return nil
 	}
 	cmd.WaitDelay = CheckGroupGrace
 	err := StartAndWait(cmd, started)

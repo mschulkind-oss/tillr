@@ -291,6 +291,9 @@ type LoopConfig struct {
 	// test can measure the overrun path with a bound it can cross, and a face that never sets
 	// it is reading the statement rather than a second copy of the number.
 	GateBudget time.Duration
+	// BaseReplayTimeout bounds the wall time of one base-replay flight. Zero selects
+	// DefaultBaseReplayTimeout.
+	BaseReplayTimeout time.Duration
 	// Policy is the backend policy a dispatch's run.request is built from.
 	Policy *Policy
 	// PolicyRef enables content-checked reloads at the start of each pass.

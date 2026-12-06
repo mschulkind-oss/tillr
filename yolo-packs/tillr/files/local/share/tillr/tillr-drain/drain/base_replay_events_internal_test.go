@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -459,4 +461,179 @@ func TestRunReplaySingleFlightCanonicalChecksAndContextCancellation(t *testing.T
 	}
 
 	waitForActiveReplaysZero(t, loop)
+}
+
+func TestRunReplayTimeoutEmitsEndedAndDecrementsActiveReplays(t *testing.T) {
+	ctx := context.Background()
+	loop, storePath := newTestReplayLoop(t)
+	if got := loop.baseReplayTimeout(); got != DefaultBaseReplayTimeout {
+		t.Fatalf("default baseReplayTimeout() = %v, want %v", got, DefaultBaseReplayTimeout)
+	}
+	loop.cfg.BaseReplayTimeout = 50 * time.Millisecond
+
+	hung := &singleFlightReplayStep{
+		started: make(chan string, 1),
+		release: make(chan struct{}), // never closed
+		ctxDone: make(chan struct{}),
+	}
+	out, err := loop.runReplay(ctx, hung, Candidate{ItemID: "item-hung", RunID: "run-hung"}, "sha-hung", []string{"go-test-tillr-drain"})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("hung runReplay err = %v, want context.DeadlineExceeded", err)
+	}
+	if out.Known {
+		t.Fatalf("hung runReplay out.Known = true, want false")
+	}
+	select {
+	case <-hung.ctxDone:
+	case <-time.After(hangGuard):
+		t.Fatalf("hung replay context was not cancelled on timeout")
+	}
+	waitForActiveReplaysZero(t, loop)
+
+	// A subsequent replay must start with active_replays=1 (not 2) and finish cleanly.
+	loop.cfg.BaseReplayTimeout = 5 * time.Second
+	healthy := &singleFlightReplayStep{
+		outcome: ReplayOutcome{Rev: "sha-next", Known: true},
+	}
+	out2, err := loop.runReplay(ctx, healthy, Candidate{ItemID: "item-next", RunID: "run-next"}, "sha-next", []string{"unit"})
+	if err != nil {
+		t.Fatalf("subsequent runReplay err = %v", err)
+	}
+	if !out2.Known {
+		t.Fatalf("subsequent runReplay out.Known = false, want true")
+	}
+	waitForActiveReplaysZero(t, loop)
+
+	st, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		t.Fatalf("store.OpenRead: %v", err)
+	}
+	defer st.Close()
+	events, err := st.Events(ctx, 0)
+	if err != nil {
+		t.Fatalf("Events: %v", err)
+	}
+	type evSummary struct {
+		kind          string
+		runID         string
+		activeReplays int
+		outcome       string
+	}
+	var got []evSummary
+	for _, ev := range events {
+		switch ev.Kind {
+		case BaseReplayStartedKind:
+			var p BaseReplayStartedPayload
+			if err := json.Unmarshal(ev.Payload, &p); err != nil {
+				t.Fatalf("unmarshal started: %v", err)
+			}
+			got = append(got, evSummary{kind: ev.Kind, runID: p.RunID, activeReplays: p.ActiveReplays})
+		case BaseReplayEndedKind:
+			var p BaseReplayEndedPayload
+			if err := json.Unmarshal(ev.Payload, &p); err != nil {
+				t.Fatalf("unmarshal ended: %v", err)
+			}
+			got = append(got, evSummary{kind: ev.Kind, runID: p.RunID, activeReplays: p.ActiveReplays, outcome: p.Outcome})
+		}
+	}
+	want := []evSummary{
+		{kind: BaseReplayStartedKind, runID: "run-hung", activeReplays: 1},
+		{kind: BaseReplayEndedKind, runID: "run-hung", activeReplays: 0, outcome: "cancelled"},
+		{kind: BaseReplayStartedKind, runID: "run-next", activeReplays: 1},
+		{kind: BaseReplayEndedKind, runID: "run-next", activeReplays: 0, outcome: "green"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("base replay events =\n%#v\nwant\n%#v", got, want)
+	}
+}
+
+func TestRunReplayTimeoutKillsProcessGroupAndCleansWorktree(t *testing.T) {
+	root, tip := committedRoot(t)
+	tmp := t.TempDir()
+	laneRoot := filepath.Join(tmp, "lanes")
+	storePath := filepath.Join(tmp, "state.db")
+	initEmptyStore(t, storePath)
+
+	parentPIDFile := filepath.Join(tmp, "parent.pid")
+	childPIDFile := filepath.Join(tmp, "child.pid")
+	scriptPath := filepath.Join(tmp, "hung-replay.sh")
+	script := fmt.Sprintf("#!/bin/sh\necho $$ > %q\nsleep 60 &\necho $! > %q\nwait\n", parentPIDFile, childPIDFile)
+	if err := os.WriteFile(scriptPath, []byte(script), 0o755); err != nil {
+		t.Fatalf("write script: %v", err)
+	}
+
+	steps := &ProcessSteps{
+		Root:          root,
+		LaneRoot:      laneRoot,
+		ReplayProgram: scriptPath,
+	}
+	loop := &Loop{
+		cfg: LoopConfig{
+			Root:              root,
+			LaneRoot:          laneRoot,
+			Store:             storePath,
+			Steps:             steps,
+			Report:            io.Discard,
+			Now:               time.Now,
+			BaseReplayTimeout: 5 * time.Second,
+		},
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel()
+
+	out, err := loop.runReplay(ctx, steps, Candidate{
+		ItemID:  "item-pg-timeout",
+		RunID:   "run-pg-timeout",
+		BaseSHA: tip,
+	}, tip, []string{"unit"})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("runReplay err = %v, want context.DeadlineExceeded", err)
+	}
+	if out.Known {
+		t.Fatalf("runReplay out.Known = true, want false")
+	}
+
+	parentPID := waitForPIDFile(t, parentPIDFile)
+	childPID := waitForPIDFile(t, childPIDFile)
+	killPIDCleanup(t, parentPID)
+	killPIDCleanup(t, childPID)
+	waitForProcessDead(t, parentPID)
+	waitForProcessDead(t, childPID)
+	waitForActiveReplaysZero(t, loop)
+
+	st, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		t.Fatalf("store.OpenRead: %v", err)
+	}
+	defer st.Close()
+	events, err := st.Events(ctx, 0)
+	if err != nil {
+		t.Fatalf("Events: %v", err)
+	}
+	var endedCount int
+	for _, ev := range events {
+		if ev.Kind != BaseReplayEndedKind {
+			continue
+		}
+		endedCount++
+		var p BaseReplayEndedPayload
+		if err := json.Unmarshal(ev.Payload, &p); err != nil {
+			t.Fatalf("unmarshal ended: %v", err)
+		}
+		if p.ActiveReplays != 0 || p.Outcome != "cancelled" {
+			t.Fatalf("ended payload = %+v, want ActiveReplays=0 Outcome=cancelled", p)
+		}
+	}
+	if endedCount != 1 {
+		t.Fatalf("ended event count = %d, want 1", endedCount)
+	}
+
+	replayEntries, err := os.ReadDir(filepath.Join(laneRoot, ".replay"))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatalf("ReadDir .replay: %v", err)
+	}
+	if len(replayEntries) != 0 {
+		t.Fatalf("leftover .replay entries after timeout: %v", replayEntries)
+	}
 }

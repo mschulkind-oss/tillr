@@ -186,6 +186,17 @@ func (l *Loop) releaseBaseReplayFlight(flight *baseReplayFlight) {
 	}
 }
 
+// DefaultBaseReplayTimeout is the default wall-time bound for a single base-replay
+// flight so a hung or unbounded-timeout replay cannot hold active_replays indefinitely.
+const DefaultBaseReplayTimeout = 30 * time.Minute
+
+func (l *Loop) baseReplayTimeout() time.Duration {
+	if l != nil && l.cfg.BaseReplayTimeout > 0 {
+		return l.cfg.BaseReplayTimeout
+	}
+	return DefaultBaseReplayTimeout
+}
+
 func (l *Loop) runReplay(ctx context.Context, replay ReplayStep, candidate Candidate, rev string, checks []string) (ReplayOutcome, error) {
 	if _, ok := replay.(unknownReplay); ok {
 		return replay.Replay(ctx, candidate, rev, checks)
@@ -203,7 +214,7 @@ func (l *Loop) runReplay(ctx context.Context, replay ReplayStep, candidate Candi
 		flight.refs++
 		l.baseReplayMu.Unlock()
 	} else {
-		flightCtx, flightCancel := context.WithCancel(context.WithoutCancel(ctx))
+		flightCtx, flightCancel := context.WithTimeout(context.WithoutCancel(ctx), l.baseReplayTimeout())
 		flight = &baseReplayFlight{
 			key:    key,
 			done:   make(chan struct{}),
