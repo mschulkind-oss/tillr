@@ -2191,7 +2191,7 @@ func (l *Loop) settleConflictAnswerMechanical(ctx context.Context, d Decision, r
 		if err != nil {
 			return true, err
 		}
-		if designReadingOf(true, exists, "") == designBlockRemoved {
+		if designReadingOf(true, exists, true, "") == designBlockRemoved {
 			if err := l.pinLane(ctx, d.LaneID, d.ItemID, rec.RunID, head); err != nil {
 				return true, err
 			}

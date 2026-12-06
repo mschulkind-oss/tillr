@@ -71,19 +71,21 @@ func TestABlockedDesignReportNamingNoActorGoesBackToTheDesignSeat(t *testing.T) 
 func TestADesignRunsEndingHasOneReading(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		committed, exists bool
-		actor             string
-		want              designReading
+		committed, exists, baseExists bool
+		actor                         string
+		want                          designReading
 	}{
-		{true, true, "", designAmended},
-		{true, true, DesignNextOwner, designAmended},
-		{true, false, "", designBlockRemoved},
-		{false, true, DesignNextBuild, designObjectionBuild},
-		{false, true, DesignNextOwner, designObjectionOwner},
-		{false, true, "", designMissingActor},
+		{true, true, true, "", designAmended},
+		{true, true, false, "", designAmended},
+		{true, false, false, "", designAmended},
+		{true, true, true, DesignNextOwner, designAmended},
+		{true, false, true, "", designBlockRemoved},
+		{false, true, true, DesignNextBuild, designObjectionBuild},
+		{false, true, true, DesignNextOwner, designObjectionOwner},
+		{false, true, true, "", designMissingActor},
 	} {
-		if got := designReadingOf(tc.committed, tc.exists, tc.actor); got != tc.want {
-			t.Fatalf("designReadingOf(%v, %v, %q) = %s, want %s", tc.committed, tc.exists, tc.actor, got, tc.want)
+		if got := designReadingOf(tc.committed, tc.exists, tc.baseExists, tc.actor); got != tc.want {
+			t.Fatalf("designReadingOf(%v, %v, %v, %q) = %s, want %s", tc.committed, tc.exists, tc.baseExists, tc.actor, got, tc.want)
 		}
 	}
 }

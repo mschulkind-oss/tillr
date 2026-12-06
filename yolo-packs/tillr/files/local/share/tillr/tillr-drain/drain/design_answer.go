@@ -32,6 +32,16 @@ func (l *Loop) designBlockAnswer(ctx context.Context, candidate Candidate, ref s
 		return false, false, err
 	}
 	if !item.DefinitionBlockExists(file, blockID, []byte(head)) {
+		base, err := l.fileAt(ctx, candidate.Worktree, candidate.BaseSHA, file)
+		if err != nil {
+			return false, false, err
+		}
+		if !item.DefinitionBlockExists(file, blockID, []byte(base)) {
+			// When the item block was already absent at base (for example, an unlanded
+			// plan task or a trunk tip where the task anchor does not yet exist), an
+			// absent block at HEAD is not a removal.
+			return true, false, nil
+		}
 		return false, false, nil
 	}
 	byID := candidate

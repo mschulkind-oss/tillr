@@ -344,7 +344,7 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 					nextActor = DesignNextOwner
 				}
 			}
-			switch designReadingOf(false, true, nextActor) {
+			switch designReadingOf(false, true, true, nextActor) {
 			case designObjectionOwner:
 				if c.DesignRunID == "" {
 					c.DesignRunID = d.RunRequest.RunID

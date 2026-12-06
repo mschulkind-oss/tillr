@@ -511,3 +511,143 @@ func TestNodeOutputMissingAndNodeFailedHoldWithoutRaisedDesignConflict(t *testin
 		})
 	}
 }
+
+func TestDesignBlockAnswerDoesNotReportRemovalWhenBlockAbsentAtBase(t *testing.T) {
+	planWithOtherTask := "---\ntitle: Foo plan\nstage: DECIDED\nplanning-actions: none\ndepends-on:\n  - foo.md\n---\n\n## Tasks\n\n### Task t2: Other task\n\n- **Seat:** build\n- **Criteria:**\n  - **c1:** other\n"
+	planWithTaskT1 := "---\ntitle: Foo plan\nstage: DECIDED\nplanning-actions: none\ndepends-on:\n  - foo.md\n---\n\n## Tasks\n\n### Task t1: Build it\n\n- **Seat:** build\n- **Criteria:**\n  - **c1:** the first criterion\n"
+
+	for _, tc := range []struct {
+		name       string
+		basePlan   string
+		headPlan   string
+		baseExists bool
+		wantExists bool
+		wantRead   designReading
+	}{
+		{
+			name:       "plan file absent at base and head",
+			baseExists: false,
+			wantExists: true,
+			wantRead:   designAmended,
+		},
+		{
+			name:       "task block absent in plan at base and head",
+			basePlan:   planWithOtherTask,
+			headPlan:   planWithOtherTask,
+			baseExists: false,
+			wantExists: true,
+			wantRead:   designAmended,
+		},
+		{
+			name:       "task block present at base and removed at head",
+			basePlan:   planWithTaskT1,
+			headPlan:   planWithOtherTask,
+			baseExists: true,
+			wantExists: false,
+			wantRead:   designBlockRemoved,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRefusalLoopFixture(t, "item-foo-t1")
+			l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+			if err := os.MkdirAll(filepath.Join(f.root, "docs/design"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeForkFile(t, filepath.Join(f.root, "docs/design/foo.md"), "# Foo\n\nInitial design.\n")
+			if tc.basePlan != "" {
+				writeForkFile(t, filepath.Join(f.root, "docs/design/foo-plan.md"), tc.basePlan)
+			}
+			runGit(t, f.root, "add", ".")
+			runGit(t, f.root, "commit", "-qm", "base")
+			base := runGit(t, f.root, "rev-parse", "HEAD")
+
+			writeForkFile(t, filepath.Join(f.root, "docs/design/foo.md"), "# Foo\n\nAmended governing design.\n")
+			if tc.headPlan != "" {
+				writeForkFile(t, filepath.Join(f.root, "docs/design/foo-plan.md"), tc.headPlan)
+			}
+			runGit(t, f.root, "add", ".")
+			runGit(t, f.root, "commit", "-qm", "design edit")
+			head := runGit(t, f.root, "rev-parse", "HEAD")
+
+			exists, changed, err := l.designBlockAnswer(context.Background(), Candidate{
+				ItemID:   "item-foo-t1",
+				RunID:    "run-item-foo-t1-a2",
+				BaseSHA:  base,
+				HeadSHA:  head,
+				Worktree: f.root,
+			}, "docs/design/foo-plan.md#task-t1-build-it")
+			if err != nil {
+				t.Fatalf("designBlockAnswer: %v", err)
+			}
+			if exists != tc.wantExists {
+				t.Fatalf("designBlockAnswer exists = %v, want %v (changed=%v)", exists, tc.wantExists, changed)
+			}
+			if got := designReadingOf(true, exists, tc.baseExists, ""); got != tc.wantRead {
+				t.Fatalf("designReadingOf(true, %v, %v, \"\") = %s, want %s", exists, tc.baseExists, got, tc.wantRead)
+			}
+		})
+	}
+}
+
+func TestAbsentBaseBlockDesignAnswerSettlesWithoutBlockRemovedRefusal(t *testing.T) {
+	f, l := passFixture(t, "item-foo-t1")
+	l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
+	l.cfg.QuestionsCmd = []string{"sh", "-c", `printf '%s\n' '{"index":{"documents":[]}}'`}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET body_ref = ? WHERE item_id = ?`, "docs/design/foo-plan.md#task-t1-build-it", "item-foo-t1"); err != nil {
+			return err
+		}
+		return item.RecordConflict(tx, item.Conflict{
+			ConflictID:      "conflict-foo-t1",
+			ItemID:          "item-foo-t1",
+			RunID:           "blocked-run",
+			BodyRef:         "docs/design/foo-plan.md#task-t1-build-it",
+			Text:            "requires design",
+			Status:          "raised",
+			WaitingOn:       "design",
+			BlockedCriteria: []string{"c1"},
+		}, l.cfg.Now())
+	})
+	if err := os.MkdirAll(filepath.Join(f.root, "docs/design"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, "docs/design/foo.md"), "# Foo\n\nInitial design.\n")
+	runGit(t, f.root, "add", ".")
+	runGit(t, f.root, "commit", "-qm", "base without plan block")
+	base := runGit(t, f.root, "rev-parse", "HEAD")
+	runGit(t, l.laneTarget("lane-1"), "reset", "--hard", base)
+	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), FenceFile), "docs/design/foo.md\n")
+
+	plan := mustPlan(t, l)[0]
+	ok, work, err := l.applyPlan(context.Background(), plan, base, l.cfg.Now())
+	if err != nil || !ok {
+		t.Fatalf("design claim: %v %v", err, ok)
+	}
+	d := work.Decision
+	target := l.laneTarget("lane-1")
+	writeForkFile(t, filepath.Join(target, "docs/design/foo.md"), "# Foo\n\nClarified design decision.\n")
+	runGit(t, target, "add", ".")
+	runGit(t, target, "commit", "-qm", "clarify governing design")
+
+	if err := os.MkdirAll(RunDir(l.cfg.Root, d.RunRequest.RunID), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(RunDir(l.cfg.Root, d.RunRequest.RunID), SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
+	writeForkFile(t, filepath.Join(RunDir(l.cfg.Root, d.RunRequest.RunID), ItemBaseSHAFile), base+"\n")
+	rec := run.Record{RunID: d.RunRequest.RunID, ItemID: d.ItemID, LaneID: d.LaneID, Backend: d.RunRequest.Backend, State: run.StateExited, ExitCode: countPtr(0), StartedAt: l.cfg.Now().Format(time.RFC3339), FinishedAt: l.cfg.Now().Format(time.RFC3339), EndCause: run.EndNormalExit, ArtifactRefs: []run.ArtifactRef{}}
+	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+	outcome := l.settle(context.Background(), d, rec, "RESULT: done\n", base, "tick", l.cfg.Now(), &LoopResult{}, &PassTiming{}, nil, true)
+	if outcome.err != nil {
+		t.Fatalf("settle: %v", outcome.err)
+	}
+	c, _ := conflictOf(t, f, d.ItemID)
+	if strings.Contains(c.Text, "removed or renamed its item block") {
+		t.Fatalf("absent-at-base item block was refused as removed/renamed: %+v", c)
+	}
+	if strings.Contains(c.Text, "did not amend the blocked item block") {
+		t.Fatalf("absent-at-base item block was refused as not amending: %+v", c)
+	}
+	if c.Status != "awaiting" || c.WaitingOn != "design" || c.DesignRunID != d.RunRequest.RunID {
+		t.Fatalf("expected conflict to await gate after governing design edit, got: %+v", c)
+	}
+}

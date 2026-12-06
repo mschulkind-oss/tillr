@@ -41,12 +41,12 @@ const (
 )
 
 // DesignReadingOf answers what a non-triage design run's ending means: whether it left a
-// commit, whether that commit still holds the item block, and the next actor its report
-// names. A commit is the answer unless it removed the block; a run with no commit is an
-// objection only when it names its actor.
-func DesignReadingOf(committed, blockExists bool, actor string) DesignReading {
+// commit, whether that commit still holds the item block (when the base held one), and
+// the next actor its report names. A commit is the answer unless it removed a block that
+// was present at base; a run with no commit is an objection only when it names its actor.
+func DesignReadingOf(committed, blockExists, baseBlockExists bool, actor string) DesignReading {
 	switch {
-	case committed && blockExists:
+	case committed && (blockExists || !baseBlockExists):
 		return DesignAmended
 	case committed:
 		return DesignBlockRemoved

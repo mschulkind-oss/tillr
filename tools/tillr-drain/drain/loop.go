@@ -4858,7 +4858,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 					c.Text += "\nDesign run " + candidate.RunID + " removed or renamed its item block " + ref
 				})
 			}
-			if !triage && designReadingOf(true, exists, "") == designBlockRemoved {
+			if !triage && designReadingOf(true, exists, true, "") == designBlockRemoved {
 				// A commit that removes the block leaves no item for the worker to build, so it
 				// cannot be the answer: it goes back to the design seat, naming the commit, and
 				// never to the owner (the owner's ruling of 2026-11-17).
@@ -4874,7 +4874,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 				})
 			}
 			changed = answered
-			if !triage && designReadingOf(true, exists, "") == designAmended {
+			if !triage && designReadingOf(true, exists, true, "") == designAmended {
 				// A design run's gated commit is its answer whatever it changed: the owner
 				// ruled on 2026-11-17 that a commit outside the block (the design document, a
 				// sibling) is the design seat's judgment and not "no answer".
