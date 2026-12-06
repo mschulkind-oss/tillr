@@ -307,7 +307,7 @@ func (l *Loop) rollChanged(ctx context.Context, r settings.Roll, changed, tip st
 			if err == nil {
 				roles := []string{restart.RoleView, restart.RoleDrain}
 				for _, line := range strings.Split(output, "\n") {
-					if line == SchemaRollCheckLine {
+					if schemaRollRecord(line) {
 						// The replacement requests the view after activating its binaries.
 						roles = []string{restart.RoleDrain}
 						break
@@ -997,4 +997,14 @@ func (l *Loop) recordActionWhat(ctx context.Context, action, what, tip string, f
 		detail = failure.Error()
 	}
 	l.appendPostLanding(ctx, action, tip, map[string]any{"action": action, "detail": detail, "what": what}, failure)
+}
+
+// schemaRollRecord reads one line of the roll command's output as the record `loop --check
+// --json` prints. The roller relays that record from the replacement's own check, so the
+// loop reads a record its own face made and not a sentence the roller could rephrase.
+func schemaRollRecord(line string) bool {
+	var rec struct {
+		Required bool `json:"schema_migration_required"`
+	}
+	return strings.HasPrefix(line, "{") && json.Unmarshal([]byte(line), &rec) == nil && rec.Required
 }

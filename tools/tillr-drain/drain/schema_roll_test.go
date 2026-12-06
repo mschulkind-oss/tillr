@@ -118,6 +118,9 @@ func TestSchemaRollHelperProcess(t *testing.T) {
 				}
 				return roll.CmdResult{}, nil
 			}
+			if res, handled, err := rollFaceStandInExternal(args); handled {
+				return res, err
+			}
 			return roll.Run(args, opts, nil)
 		},
 	}

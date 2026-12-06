@@ -45,7 +45,7 @@ var baselineReachInIDs = map[string]bool{
 	"RI-34": true,
 	"RI-40": true, "RI-41": true, "RI-42": true, "RI-43": true, "RI-44": true, "RI-45": true, "RI-46": true,
 	"RI-47": true, "RI-48": true,
-	"RI-51": true, "RI-52": true, "RI-53": true, "RI-54": true, "RI-55": true, "RI-56": true, "RI-57": true, "RI-58": true,
+	"RI-55": true, "RI-56": true, "RI-57": true, "RI-58": true,
 }
 
 // currentReachInAllowlist lists the remaining Section 10 reach-ins at Slice 5.
@@ -106,11 +106,6 @@ var currentReachInAllowlist = []reachInRule{
 
 	// Slice 6 (tillr-run reading items.title)
 	{ID: "RI-21", Consumer: "tillr-run", Provider: "tillr-item", Kind: riSQL, Target: "items"},
-
-	// Slice 12 (tillr-roll)
-	{ID: "RI-51", Consumer: "tillr-roll", Provider: "tillr-land", Kind: riSQL},
-	{ID: "RI-52", Consumer: "tillr-roll", Provider: "tillr-drain", Kind: riExec},
-	{ID: "RI-52", Consumer: "tillr-roll", Provider: "tillr-view", Kind: riExec},
 
 	// Slice 13 (tillr-trace, tillr-view)
 	{ID: "RI-55", Consumer: "tillr-trace", Provider: "tillr-run", Kind: riSQL},

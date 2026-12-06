@@ -218,13 +218,6 @@
       "repair": "move the go build into TestMain or a shared sync.Once helper"
     },
     {
-      "file": "tools/tillr-drain/drain/schema_roll_test.go",
-      "snippet": "cmd := exec.Command(\"go\", \"build\", \"-overlay\", overlay, \"-o\", filepath.Join(dir, \"next-\"+module), \".\")",
-      "kind": "backlog",
-      "reason": "pre-existing version-raising builds in schemaRollFixture touched only to return the install root and pass roll state inline",
-      "repair": "move the go build into TestMain or a shared sync.Once helper"
-    },
-    {
       "file": "tools/tillr-drain/drain/examine_coordinator_test.go",
       "snippet": "time.Sleep(5 * time.Millisecond)",
       "kind": "backlog",

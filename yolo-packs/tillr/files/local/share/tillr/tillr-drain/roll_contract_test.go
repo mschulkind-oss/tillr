@@ -13,7 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/alarms"
+	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-drain/restart"
+	"github.com/mschulkind-oss/tillr-roll/roll"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -99,5 +102,66 @@ func TestContractRestartAnswerRecords(t *testing.T) {
 			t.Fatal(err)
 		}
 		checkContractFile(t, rel, append(body, '\n'))
+	}
+}
+
+// The names the roller and the drain both type, and the exit codes the roller copies.
+func TestContractRollPlacesAndExitCodes(t *testing.T) {
+	checkContractFile(t, "names/roll-places.txt", nameSet([]string{
+		roll.Rolled, roll.WatchRetire, roll.SchemaStage + "<digest>", "roll.json",
+		"<store>.roll-alarm.json", "<store>.roll-side-duty-alarm.json",
+	}))
+	if roll.ExitIncompatible != record.ExitIncompatible || roll.ExitUsage != record.ExitUsage {
+		t.Fatalf("the roller copies exit codes %d and %d; the library has %d and %d", roll.ExitIncompatible, roll.ExitUsage, record.ExitIncompatible, record.ExitUsage)
+	}
+
+	// The staged directory and roll.json the roller writes are the ones the drain finds.
+	dir := scratch(t, "roll-places")
+	stage, live := filepath.Join(dir, "stage"), filepath.Join(dir, "bin")
+	for _, d := range []string{stage, live} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range roll.Modules {
+		n := "tillr-" + name
+		if name == "cli" {
+			n = "tillr"
+		}
+		for _, d := range []string{stage, live} {
+			if err := os.WriteFile(filepath.Join(d, n), []byte("x"+n), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	digest, err := roll.Digest(filepath.Join(stage, "tillr-drain"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	storePath := filepath.Join(dir, "state.db")
+	pending, err := roll.StageSchemaRoll(stage, live, "abc123", storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := storelog.SchemaRollDir(filepath.Join(live, "tillr-drain"), digest); pending != want {
+		t.Fatalf("roller staged %s, the drain looks in %s", pending, want)
+	}
+	got, err := storelog.ReadSchemaRoll(pending)
+	if err != nil || got.Commit != "abc123" || got.Store != storePath {
+		t.Fatalf("ReadSchemaRoll = %+v, %v", got, err)
+	}
+
+	// The fallback files the roller leaves beside an unrecordable store are the ones the
+	// drain's alarms package reads back.
+	refuse := &roll.Deps{Stderr: os.Stderr, Run: func([]string, roll.RunOpts) (roll.CmdResult, error) {
+		return roll.CmdResult{}, &roll.ExitError{ExitCode: 1}
+	}}
+	roll.RecordFailure(refuse, storePath, "abc123", "store check", "schema mismatch")
+	if a, err := alarms.ReadStoreRollFallback(storePath); err != nil || a == nil {
+		t.Fatalf("ReadStoreRollFallback = %v, %v; the roller's roll-alarm file was not read", a, err)
+	}
+	roll.RecordFailure(refuse, storePath, "abc123", "test", "go test failed")
+	if a, err := alarms.ReadSideDutyFallbacks(storePath); err != nil || len(a) != 1 {
+		t.Fatalf("ReadSideDutyFallbacks = %v, %v; the roller's side-duty file was not read", a, err)
 	}
 }

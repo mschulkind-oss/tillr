@@ -115,7 +115,7 @@ func TestNamedRollWatchInstallation(t *testing.T) {
 				isDeferred := deferred
 				mu.Unlock()
 				if isDeferred {
-					return roll.CmdResult{Stdout: roll.SchemaCheck + "\n"}, nil
+					return roll.CmdResult{Stdout: roll.SchemaRollRecord + "\n"}, nil
 				}
 				return roll.CmdResult{}, nil
 			}

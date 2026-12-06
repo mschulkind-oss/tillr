@@ -76,6 +76,9 @@ func TestRollHelperProcess(t *testing.T) {
 				}
 				return roll.CmdResult{}, nil
 			}
+			if res, handled, err := rollFaceStandIn(args); handled {
+				return res, err
+			}
 			return roll.Run(args, opts, nil)
 		},
 	}

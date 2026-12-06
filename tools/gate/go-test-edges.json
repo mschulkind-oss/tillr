@@ -967,6 +967,20 @@
       "yolo-packs/"
     ]
   },
+  "github.com/mschulkind-oss/tillr-roll": {
+    "read_tests": {
+      "tools/tillr-drain/contract/": [
+        "TestContractRollerReadsProviderExamples"
+      ],
+      "tools/tillr-land/contract/": [
+        "TestContractRollerReadsProviderExamples"
+      ]
+    },
+    "reads": [
+      "tools/tillr-drain/contract/",
+      "tools/tillr-land/contract/"
+    ]
+  },
   "github.com/mschulkind-oss/tillr-roll/roll": {
     "read_tests": {
       ".justfile": [
@@ -981,6 +995,27 @@
       "tools/tillr-drain/README.md": [
         "TestRepositoryEnablesRollAndPushAndExplainsTheInstall"
       ],
+      "tools/tillr-drain/contract/": [
+        "TestBuildsAndRecordFailure",
+        "TestChangedWebInputsRunNpmBuildBeforeObservatoryBuild",
+        "TestDefaultRestartReadsTheAnswerRecordNotPrintedLines",
+        "TestFailedRollRecordsTheCommitAndFailingStep",
+        "TestFrontEndBuildFailureRefusesAndLeavesLiveUntouched",
+        "TestGreenPointerProvesEverySuiteAndAGatedLandingItsOwn",
+        "TestLateBuildFailurePreservesEveryLiveBinary",
+        "TestMissingDigestMatchingDistRebuildsEvenWhenInputsUnchanged",
+        "TestNpmCiGatedByPlatformAndLockfile",
+        "TestRecordFailureSideDutyAlarm",
+        "TestRequestsDuringARollYieldOneFurtherRollOfTheNewestTip",
+        "TestRollCommitFailsWhenWebDistIndexIsAbsent",
+        "TestRollOfACommitInstallsThatCommitWhileTheSharedCheckoutAdvances",
+        "TestSchemaRollRequiredReadsTheCheckRecord",
+        "TestTestCommitShardsChangedToolsGate",
+        "TestUnchangedWebInputsReuseDistWithoutNodeOrNpm"
+      ],
+      "tools/tillr-land/contract/": [
+        "TestGreenPointerProvesEverySuiteAndAGatedLandingItsOwn"
+      ],
       "tools/tillr-roll/main.go": [
         "TestLateBuildFailurePreservesEveryLiveBinary"
       ],
@@ -993,6 +1028,8 @@
       ".tillr.toml",
       "tools/gate/checks/",
       "tools/tillr-drain/README.md",
+      "tools/tillr-drain/contract/",
+      "tools/tillr-land/contract/",
       "tools/tillr-roll/main.go",
       "yolo-packs/tillr/skills/tillr-operating/SKILL.md"
     ]

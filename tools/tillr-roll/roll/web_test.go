@@ -1,8 +1,6 @@
 package roll
 
 import (
-	"database/sql"
-	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -85,15 +83,7 @@ func writeWeb(t *testing.T, root, body string) {
 // recordView records a drain.build-started view fact at revision, as the running view would.
 func recordView(t *testing.T, root, revision string) {
 	t.Helper()
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(root, ".tillr", "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	payload, _ := json.Marshal(map[string]any{"role": "view", "revision": revision})
-	if _, err := db.Exec(`INSERT INTO events(ts, kind, payload) VALUES (0, 'drain.build-started', ?)`, string(payload)); err != nil {
-		t.Fatal(err)
-	}
+	providersOf(t).setBuilds(t, map[string]string{"drain": revision, "view": revision})
 }
 
 // webFixture commits web sources (commit W), records the running view at W, then commits an

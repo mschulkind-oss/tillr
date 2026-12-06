@@ -10,10 +10,11 @@ import (
 
 func TestRecordFailureSideDutyAlarm(t *testing.T) {
 	dir := t.TempDir()
-	// Non-existent store causes insertRollFailed to fail when opening sqlite with mode=rw.
+	// A drain that refuses the record, as for a store it cannot open, leaves the side-duty alarm file.
+	installProviders(t).refuseRecords(t)
 	missingStore := filepath.Join(dir, "missing.db")
 	var stderr bytes.Buffer
-	RecordFailure(missingStore, "abcdef1234567890", "test", "go test failed", &stderr)
+	RecordFailure(&Deps{Stderr: &stderr}, missingStore, "abcdef1234567890", "test", "go test failed")
 
 	alarmPath := missingStore + ".roll-side-duty-alarm.json"
 	raw, err := os.ReadFile(alarmPath)

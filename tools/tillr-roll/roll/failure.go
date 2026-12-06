@@ -1,18 +1,14 @@
 package roll
 
 import (
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
-
-	_ "modernc.org/sqlite"
 )
 
 var (
@@ -186,11 +182,11 @@ func writeAlarmFile(store, suffix string, body []byte) error {
 	return os.Rename(alarmPath, store+suffix)
 }
 
-// RecordFailure appends a drain.roll-failed event to the store (best effort).
-func RecordFailure(store, commit, step, detail string, stderr io.Writer) {
-	if stderr == nil {
-		stderr = os.Stderr
-	}
+// RecordFailure records a failed roll through `tillr-drain roll-failed`, the writer of the
+// drain.roll-failed event (best effort). When the face cannot record it, the roller leaves
+// the same alarm in a file beside the store, which the drain reads back.
+func RecordFailure(deps *Deps, store, commit, step, detail string) {
+	stderr := deps.stderr()
 	fact := rollFailedFact{
 		Commit: commit,
 		Step:   step,
@@ -200,17 +196,7 @@ func RecordFailure(store, commit, step, detail string, stderr io.Writer) {
 	if step == "store check" {
 		fact.Mover = "operator"
 	}
-	payloadBytes, err := json.Marshal(fact)
-	if err != nil {
-		short := commit
-		if len(short) > 12 {
-			short = short[:12]
-		}
-		fmt.Fprintf(stderr, "tillr-roll: could not record the failed roll of %s: %v\n", short, err)
-		return
-	}
-
-	if err := insertRollFailed(store, at, commit, string(payloadBytes)); err != nil {
+	if err := insertRollFailed(deps, store, commit, step, fact.Detail); err != nil {
 		short := commit
 		if len(short) > 12 {
 			short = short[:12]
@@ -249,19 +235,12 @@ func RecordFailure(store, commit, step, detail string, stderr io.Writer) {
 	_ = os.Remove(store + ".roll-side-duty-alarm.json")
 }
 
-func insertRollFailed(store string, at int64, commit, payload string) error {
+func insertRollFailed(deps *Deps, store, commit, step, detail string) error {
 	absStore, err := filepath.Abs(store)
 	if err != nil {
 		return err
 	}
-	db, err := sql.Open("sqlite", "file:"+absStore+"?mode=rw&_pragma=busy_timeout(30000)")
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	_, err = db.Exec(
-		"INSERT INTO events(ts, kind, object_type, object_id, payload) VALUES (?, ?, ?, ?, ?)",
-		at, "drain.roll-failed", "commit", commit, payload,
-	)
+	_, err = deps.run([]string{DrainProgram, "roll-failed", "--store", absStore, "--commit", commit, "--step", step, "--detail", detail},
+		RunOpts{CaptureOutput: true})
 	return err
 }

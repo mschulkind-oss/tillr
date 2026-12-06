@@ -1,2 +1,13 @@
 # tillr-roll contract: expects (docs/design/tillr-utility-contracts.md, P1)
-# Baseline manifest (Slice 5). Populated in Slices 10 and 12.
+# What the roller reads from other utilities. The roller opens no store: it runs these faces.
+# Each entry names a provider entry in that utility's contract/provides, and
+# tools/tillr-roll/contract_test.go reads the provider's example files.
+#
+# face <utility> <face>   a face the roller runs and the record or exit it reads
+face tillr-drain build-facts
+face tillr-drain roll-failed
+face tillr-drain restart
+face tillr-drain loop-check
+face tillr-view restart
+face tillr-land landing-proof
+name-set tillr-drain roll-places

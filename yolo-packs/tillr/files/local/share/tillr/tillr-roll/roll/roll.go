@@ -1,8 +1,8 @@
 package roll
 
 import (
+	"bytes"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -18,47 +18,37 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
-	_ "modernc.org/sqlite"
 )
 
 var watchStageRe = regexp.MustCompile(`^` + regexp.QuoteMeta(SchemaStage) + `[a-f0-9]{64}$`)
 
-// Builds reads the latest drain.build-started fact per role from the store.
-func Builds(store string) (map[string]BuildFact, error) {
+// Builds reads the latest drain.build-started fact per role through `tillr-drain
+// build-facts`, the drain's face for the kind it owns. A drain too old to have the face
+// answers the usage exit; that is "no facts yet", not a failed roll, so the first roll
+// onto a build that has the face still happens.
+func Builds(store string, deps *Deps) (map[string]BuildFact, error) {
 	absStore, err := filepath.Abs(store)
 	if err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", "file:"+absStore+"?mode=ro")
+	res, err := deps.run([]string{DrainProgram, "build-facts", "--store", absStore}, RunOpts{CaptureOutput: true})
 	if err != nil {
+		var exitErr *ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode == ExitUsage {
+			fmt.Fprintf(deps.stderr(), "tillr-roll: the running %s has no build-facts face; treating every running build as unknown\n", DrainProgram)
+			return map[string]BuildFact{}, nil
+		}
 		return nil, err
 	}
-	defer db.Close()
-
-	rows, err := db.Query("SELECT seq, payload FROM events WHERE kind = 'drain.build-started' ORDER BY seq DESC")
-	if err != nil {
-		return nil, err
+	var rows []BuildFact
+	if err := json.Unmarshal([]byte(res.Stdout), &rows); err != nil {
+		return nil, fmt.Errorf("decoding %s build-facts: %w", DrainProgram, err)
 	}
-	defer rows.Close()
-
-	facts := make(map[string]BuildFact)
-	for rows.Next() {
-		var seq int64
-		var payload string
-		if err := rows.Scan(&seq, &payload); err != nil {
-			return nil, err
-		}
-		var fact BuildFact
-		if err := json.Unmarshal([]byte(payload), &fact); err != nil {
-			return nil, err
-		}
-		fact.Seq = seq
+	facts := make(map[string]BuildFact, len(rows))
+	for _, fact := range rows {
 		if _, exists := facts[fact.Role]; !exists {
 			facts[fact.Role] = fact
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 	return facts, nil
 }
@@ -149,23 +139,20 @@ func GatedModules(root, tip, store string, deps *Deps) map[string]bool {
 		fmt.Fprintf(deps.stderr(), "tillr-roll: store path %s unusable (%v); skipping gated-module proof credit\n", store, err)
 		return map[string]bool{}
 	}
-	db, err := sql.Open("sqlite", "file:"+absStore+"?mode=ro")
-	if err != nil {
-		fmt.Fprintf(deps.stderr(), "tillr-roll: store %s unreadable (%v); skipping gated-module proof credit\n", absStore, err)
-		return map[string]bool{}
-	}
-	defer db.Close()
-
-	var gatedTree, landedTree sql.NullString
-	err = db.QueryRow(
-		"SELECT gated_tree, landed_tree FROM landings WHERE trunk_after = ? AND result = 'landed'",
-		tip,
-	).Scan(&gatedTree, &landedTree)
+	res, err := deps.run([]string{LandProgram, "landing-proof", "--store", absStore, "--trunk-after", tip}, RunOpts{CaptureOutput: true})
 	if err != nil {
 		fmt.Fprintf(deps.stderr(), "tillr-roll: landing proof for %s unreadable (%v); skipping gated-module proof credit\n", tip, err)
 		return map[string]bool{}
 	}
-	if !gatedTree.Valid || gatedTree.String == "" || gatedTree.String != landedTree.String {
+	var proof struct {
+		GatedTree  string `json:"gated_tree"`
+		LandedTree string `json:"landed_tree"`
+	}
+	if err := json.Unmarshal([]byte(res.Stdout), &proof); err != nil {
+		fmt.Fprintf(deps.stderr(), "tillr-roll: landing proof for %s undecodable (%v); skipping gated-module proof credit\n", tip, err)
+		return map[string]bool{}
+	}
+	if proof.GatedTree == "" || proof.GatedTree != proof.LandedTree {
 		fmt.Fprintf(deps.stderr(), "tillr-roll: landing proof for %s has mismatched gated/landed tree; skipping gated-module proof credit\n", tip)
 		return map[string]bool{}
 	}
@@ -174,8 +161,8 @@ func GatedModules(root, tip, store string, deps *Deps) map[string]bool {
 		fmt.Fprintf(deps.stderr(), "tillr-roll: tree for %s unreadable (%v); skipping gated-module proof credit\n", tip, err)
 		return map[string]bool{}
 	}
-	if landedTree.String != tipTree {
-		fmt.Fprintf(deps.stderr(), "tillr-roll: landed tree %s differs from tip tree %s; skipping gated-module proof credit\n", landedTree.String, tipTree)
+	if proof.LandedTree != tipTree {
+		fmt.Fprintf(deps.stderr(), "tillr-roll: landed tree %s differs from tip tree %s; skipping gated-module proof credit\n", proof.LandedTree, tipTree)
 		return map[string]bool{}
 	}
 	changed, err := deps.git(root, "diff", "--name-only", "-z", "--no-renames", tip+"^", tip, "--", "tools")
@@ -616,7 +603,7 @@ func InstallCommit(root, live, tip string, noRequest bool, store string, retirem
 		}
 	}
 
-	checkArgs := []string{filepath.Join(stage, "tillr-drain"), "loop", "--check", "--root", source, "--store", store}
+	checkArgs := []string{filepath.Join(stage, DrainProgram), "loop", "--check", "--json", "--root", source, "--store", store}
 	for _, face := range []string{"gate", "land", "verdict"} {
 		checkArgs = append(checkArgs, "--"+face, "tillr-loop "+face)
 	}
@@ -630,7 +617,7 @@ func InstallCommit(root, live, tip string, noRequest bool, store string, retirem
 	}); err != nil {
 		return 1, err
 	}
-	schemaRoll := containsLine(checkedRes.Stdout, SchemaCheck)
+	schemaRoll := schemaRollRequired(checkedRes.Stdout)
 
 	if err := deps.stepped("store check", func() error {
 		var err error
@@ -852,21 +839,32 @@ func RollPiExtensions(root string, deps *Deps) (int, error) {
 	return 0, nil
 }
 
+// defaultRestart asks one role's installed program to restart and wait, and reads the
+// answer from the JSON record the face prints with --json. A refusal exits nonzero with its
+// record; any other nonzero exit, or output that is not a record, is "error".
 func defaultRestart(live, root, role string) string {
-	cmd := exec.Command(filepath.Join(live, "tillr-"+role), "restart", "--root", root, "--wait")
+	cmd := exec.Command(filepath.Join(live, "tillr-"+role), "restart", "--root", root, "--wait", "--json")
 	cmd.Stderr = os.Stderr
 	out, err := cmd.Output()
-	lines := splitLines(string(out))
-	if len(lines) == 2 && strings.HasPrefix(lines[1], lines[0]+": ") {
-		fields := strings.Fields(lines[1])
-		if len(fields) >= 2 {
-			answer := fields[1]
-			if err == nil || answer == "refused" {
-				return answer
-			}
-		}
+	var answer struct {
+		Answer string `json:"answer"`
+	}
+	if json.Unmarshal(bytes.TrimSpace(out), &answer) != nil || answer.Answer == "" {
+		return "error"
+	}
+	if err == nil || answer.Answer == "refused" {
+		return answer.Answer
 	}
 	return "error"
+}
+
+// schemaRollRequired reads the record `loop --check --json` prints. Output that is not a
+// record (a program that prints nothing) means no schema roll.
+func schemaRollRequired(stdout string) bool {
+	var rec struct {
+		Required bool `json:"schema_migration_required"`
+	}
+	return json.Unmarshal([]byte(strings.TrimSpace(stdout)), &rec) == nil && rec.Required
 }
 
 func isSharded(rel string) bool {
@@ -942,15 +940,6 @@ func splitLines(s string) []string {
 		raw[i] = strings.TrimSuffix(raw[i], "\r")
 	}
 	return raw
-}
-
-func containsLine(s, target string) bool {
-	for _, line := range splitLines(s) {
-		if line == target {
-			return true
-		}
-	}
-	return false
 }
 
 func shellJoin(args []string) string {

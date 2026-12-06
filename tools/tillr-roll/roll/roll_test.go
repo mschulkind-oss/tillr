@@ -3,7 +3,6 @@ package roll
 import (
 	"bytes"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -18,8 +17,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	_ "modernc.org/sqlite"
 )
 
 const hangGuard = 5 * time.Minute
@@ -66,38 +63,33 @@ func TestSteppedMapsExitIncompatible(t *testing.T) {
 func TestBuildsAndRecordFailure(t *testing.T) {
 	dir := t.TempDir()
 	store := filepath.Join(dir, "state.db")
-	db, err := sql.Open("sqlite", "file:"+store)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = db.Exec(`CREATE TABLE events(seq INTEGER PRIMARY KEY, ts INTEGER NOT NULL DEFAULT 0, kind TEXT, object_type TEXT, object_id TEXT, payload TEXT)`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = db.Exec(`INSERT INTO events(kind, payload) VALUES ('drain.build-started', '{"role":"drain","revision":"abc123","digest":"deadbeef"}')`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = db.Close()
+	p := installProviders(t)
+	p.setBuilds(t, map[string]string{"drain": "abc123"})
 
-	facts, err := Builds(store)
+	facts, err := Builds(store, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if facts["drain"].Revision != "abc123" || facts["drain"].Seq != 1 {
+	if facts["drain"].Revision != "abc123" || facts["drain"].Seq != 3 || facts["drain"].Digest == "" {
 		t.Fatalf("unexpected facts: %+v", facts)
 	}
 
 	var errBuf bytes.Buffer
-	RecordFailure(store, "abc123def4567890", "build tillr-drain", "compile\nfailed", &errBuf)
+	deps := &Deps{Stderr: &errBuf}
+	RecordFailure(deps, store, "abc123def4567890", "build tillr-drain", "compile\nfailed")
 	if errBuf.Len() != 0 {
 		t.Fatalf("unexpected stderr: %s", errBuf.String())
 	}
+	recorded := p.recorded(t)
+	if len(recorded) != 1 || recorded[0]["commit"] != "abc123def4567890" || recorded[0]["step"] != "build tillr-drain" || recorded[0]["detail"] != "compile failed" {
+		t.Fatalf("roll-failed invocations = %v", recorded)
+	}
 
-	// Missing store with store check writes roll-alarm.json.
+	// A drain that cannot record a store check failure leaves roll-alarm.json.
+	p.refuseRecords(t)
 	badStore := filepath.Join(dir, "missing.db")
 	errBuf.Reset()
-	RecordFailure(badStore, "abc123def4567890", "store check", "schema mismatch", &errBuf)
+	RecordFailure(deps, badStore, "abc123def4567890", "store check", "schema mismatch")
 	if !strings.Contains(errBuf.String(), "could not record the failed roll of abc123def456") {
 		t.Fatalf("expected stderr warning, got %q", errBuf.String())
 	}
@@ -111,6 +103,61 @@ func TestBuildsAndRecordFailure(t *testing.T) {
 	}
 	if alarm["mover"] != "operator" || alarm["step"] != "store check" {
 		t.Fatalf("unexpected alarm payload: %+v", alarm)
+	}
+}
+
+func TestBuildsTreatsADrainWithoutTheFaceAsUnknown(t *testing.T) {
+	installProviders(t)
+	var errBuf bytes.Buffer
+	deps := &Deps{Run: func(args []string, opts RunOpts) (CmdResult, error) {
+		return CmdResult{}, &ExitError{ExitCode: ExitUsage}
+	}, Stderr: &errBuf}
+	facts, err := Builds(filepath.Join(t.TempDir(), "state.db"), deps)
+	if err != nil || len(facts) != 0 {
+		t.Fatalf("Builds = %v, %v; want no facts and no error", facts, err)
+	}
+	if !strings.Contains(errBuf.String(), "no build-facts face") {
+		t.Fatalf("stderr = %q", errBuf.String())
+	}
+}
+
+func TestDefaultRestartReadsTheAnswerRecordNotPrintedLines(t *testing.T) {
+	live := t.TempDir()
+	for role, example := range map[string]string{"drain": "answer-restarted.json", "view": "answer-refused.json"} {
+		body := fmt.Sprintf("#!/bin/sh\ncat '%s'\n", filepath.Join(drainContractDir, "restart", example))
+		if role == "view" {
+			body += "exit 1\n"
+		}
+		if err := os.WriteFile(filepath.Join(live, "tillr-"+role), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := defaultRestart(live, "/root", "drain"); got != "restarted" {
+		t.Fatalf("drain answer = %q, want restarted", got)
+	}
+	if got := defaultRestart(live, "/root", "view"); got != "refused" {
+		t.Fatalf("view answer = %q, want refused", got)
+	}
+	if err := os.WriteFile(filepath.Join(live, "tillr-view"), []byte("#!/bin/sh\necho garbage\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := defaultRestart(live, "/root", "view"); got != "error" {
+		t.Fatalf("garbage answer = %q, want error", got)
+	}
+}
+
+func TestSchemaRollRequiredReadsTheCheckRecord(t *testing.T) {
+	for example, want := range map[string]bool{"schema-roll.json": true, "no-schema-roll.json": false} {
+		raw, err := os.ReadFile(filepath.Join(drainContractDir, "loop-check", example))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := schemaRollRequired(string(raw)); got != want {
+			t.Fatalf("%s: schemaRollRequired = %v, want %v", example, got, want)
+		}
+	}
+	if schemaRollRequired("") || !schemaRollRequired(SchemaRollRecord) {
+		t.Fatal("empty output must mean no schema roll, and SchemaRollRecord must mean one")
 	}
 }
 
@@ -396,32 +443,7 @@ func setupRollFixture(t *testing.T, work, viewSource string) (string, string, fu
 	if err := os.MkdirAll(filepath.Join(root, ".tillr"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(root, ".tillr", "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	_, err = db.Exec(`CREATE TABLE events(
-		seq INTEGER PRIMARY KEY AUTOINCREMENT,
-		ts INTEGER NOT NULL,
-		kind TEXT NOT NULL,
-		actor TEXT,
-		seat TEXT,
-		session_id TEXT,
-		object_type TEXT,
-		object_id TEXT,
-		revision INTEGER,
-		payload TEXT NOT NULL DEFAULT '{}'
-	)`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, role := range []string{"drain", "view"} {
-		payload, _ := json.Marshal(map[string]string{"role": role, "revision": revision})
-		if _, err := db.Exec(`INSERT INTO events(ts, kind, payload) VALUES (0, 'drain.build-started', ?)`, string(payload)); err != nil {
-			t.Fatal(err)
-		}
-	}
+	installProviders(t).setBuilds(t, map[string]string{"drain": revision, "view": revision})
 	return root, live, git
 }
 
@@ -574,23 +596,7 @@ func TestLateBuildFailurePreservesEveryLiveBinary(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, ".tillr"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(root, ".tillr", "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = db.Exec(`CREATE TABLE events(seq INTEGER PRIMARY KEY, ts INTEGER NOT NULL DEFAULT 0, kind TEXT, object_type TEXT, object_id TEXT, payload TEXT)`)
-	if err != nil {
-		_ = db.Close()
-		t.Fatal(err)
-	}
-	for _, role := range []string{"drain", "view"} {
-		payload, _ := json.Marshal(map[string]string{"role": role, "revision": revision})
-		if _, err := db.Exec(`INSERT INTO events(kind, payload) VALUES ('drain.build-started', ?)`, string(payload)); err != nil {
-			_ = db.Close()
-			t.Fatal(err)
-		}
-	}
-	_ = db.Close()
+	installProviders(t).setBuilds(t, map[string]string{"drain": revision, "view": revision})
 
 	checksums := func() map[string]string {
 		out := make(map[string]string)
@@ -643,17 +649,7 @@ func TestRollOfACommitInstallsThatCommitWhileTheSharedCheckoutAdvances(t *testin
 	git("add", "tools/tillr-view/web/dist/index.html")
 	git("commit", "-qm", "add view web dist")
 	baseRev := git("rev-parse", "HEAD")
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(root, ".tillr", "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, role := range []string{"drain", "view"} {
-		payload, _ := json.Marshal(map[string]string{"role": role, "revision": baseRev})
-		if _, err := db.Exec(`UPDATE events SET payload = ? WHERE kind = 'drain.build-started' AND json_extract(payload, '$.role') = ?`, string(payload), role); err != nil {
-			t.Fatal(err)
-		}
-	}
-	_ = db.Close()
+	providersOf(t).setBuilds(t, map[string]string{"drain": baseRev, "view": baseRev})
 	if err := os.WriteFile(filepath.Join(root, "tools", "tillr-drain", "main.go"), []byte("package main\nfunc main() { _ = 1 }\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -873,26 +869,12 @@ func TestFailedRollRecordsTheCommitAndFailingStep(t *testing.T) {
 		t.Fatalf("expected RollFailedError, got %v", err)
 	}
 
-	db, dbErr := sql.Open("sqlite", "file:"+filepath.Join(root, ".tillr", "state.db")+"?mode=ro")
-	if dbErr != nil {
-		t.Fatal(dbErr)
+	recorded := providersOf(t).recorded(t)
+	if len(recorded) != 1 || recorded[0]["commit"] != commit {
+		t.Fatalf("roll-failed invocations = %v, want one for %s", recorded, commit)
 	}
-	defer db.Close()
-	var kind, objectID, payload string
-	if qErr := db.QueryRow("SELECT kind, object_id, payload FROM events WHERE kind = 'drain.roll-failed'").Scan(&kind, &objectID, &payload); qErr != nil {
-		t.Fatal(qErr)
-	}
-	if kind != "drain.roll-failed" || objectID != commit {
-		t.Fatalf("got kind=%q object_id=%q, want drain.roll-failed %q", kind, objectID, commit)
-	}
-	var p struct {
-		Step string `json:"step"`
-	}
-	if jErr := json.Unmarshal([]byte(payload), &p); jErr != nil {
-		t.Fatal(jErr)
-	}
-	if p.Step != "build tillr-view" {
-		t.Fatalf("step = %q, want 'build tillr-view'", p.Step)
+	if recorded[0]["step"] != "build tillr-view" {
+		t.Fatalf("step = %q, want 'build tillr-view'", recorded[0]["step"])
 	}
 	if _, statErr := os.Stat(filepath.Join(filepath.Dir(live), Rolled)); !os.IsNotExist(statErr) {
 		t.Fatalf("expected rolled stamp not to exist, err=%v", statErr)
@@ -926,18 +908,7 @@ func TestGreenPointerProvesEverySuiteAndAGatedLandingItsOwn(t *testing.T) {
 		t.Fatalf("expected empty GatedModules before landing row, got %v", got)
 	}
 	tree := git("rev-parse", tip+"^{tree}")
-	db, err := sql.Open("sqlite", "file:"+store)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = db.Exec("CREATE TABLE landings(trunk_after TEXT, result TEXT, gated_tree TEXT, landed_tree TEXT)")
-	if err == nil {
-		_, err = db.Exec("INSERT INTO landings VALUES (?, 'landed', ?, ?)", tip, tree, tree)
-	}
-	_ = db.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
+	providersOf(t).setProof(t, tip, tree, tree)
 	got := GatedModules(root, tip, store, nil)
 	if !reflect.DeepEqual(got, map[string]bool{"tillr-drain": true}) {
 		t.Fatalf("GatedModules = %v, want map[tillr-drain:true]", got)

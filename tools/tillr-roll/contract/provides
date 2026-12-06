@@ -1,2 +1,7 @@
 # tillr-roll contract: provides (docs/design/tillr-utility-contracts.md, P1)
-# Baseline manifest (Slice 5). Populated in Slice 12.
+# One entry per line: <kind> <name> <file under contract/ that holds it>. Every entry is
+# pinned by a test in tools/tillr-roll/contract_test.go. Sentences are never contract (P5).
+face roller roller/flags.txt
+record roll-json roller/roll.json
+record roll-alarm roller/roll-alarm.json
+record roll-side-duty-alarm roller/roll-side-duty-alarm.json

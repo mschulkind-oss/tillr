@@ -34,12 +34,19 @@ const (
 	Rolled = "tillr-roll.commit"
 	// WatchRetire is the pending watch-retirement marker beside the live bin directory.
 	WatchRetire = "tillr-watch.retire"
-	// SchemaCheck is the marker line printed by tillr-drain loop --check when a schema migration is required.
-	SchemaCheck = "tillr-drain: schema migration required"
+	// SchemaRollRecord is the record `tillr-drain loop --check --json` prints when the store
+	// needs a schema migration the new build has not yet made.
+	SchemaRollRecord = `{"schema_migration_required":true}`
+	// DrainProgram and LandProgram are the sibling programs whose faces the roller runs in
+	// place of opening the store: build-facts and roll-failed, and landing-proof.
+	DrainProgram = "tillr-drain"
+	LandProgram  = "tillr-land"
 	// SchemaStage is the directory prefix for staged schema-roll sibling binaries.
 	SchemaStage = ".tillr-schema-roll-"
-	// ExitIncompatible is tillr/record.ExitIncompatible.
+	// ExitIncompatible is tillr/record.ExitIncompatible; the drain's contract test pins the copy.
 	ExitIncompatible = 3
+	// ExitUsage is tillr/record.ExitUsage: the exit of a face the program does not have.
+	ExitUsage = 2
 )
 
 // Modules lists the tillr modules built and installed by tillr-roll.
@@ -164,7 +171,7 @@ func (d *Deps) builds(store string) (map[string]BuildFact, error) {
 	if d != nil && d.Builds != nil {
 		return d.Builds(store)
 	}
-	return Builds(store)
+	return Builds(store, d)
 }
 
 func (d *Deps) recordFailure(store, commit, step, detail string) {
@@ -172,7 +179,7 @@ func (d *Deps) recordFailure(store, commit, step, detail string) {
 		d.RecordFailure(store, commit, step, detail)
 		return
 	}
-	RecordFailure(store, commit, step, detail, d.stderr())
+	RecordFailure(d, store, commit, step, detail)
 }
 
 func (d *Deps) testCommit(root, source, work, tip, store string, old map[string]BuildFact, buildEnv []string) error {
