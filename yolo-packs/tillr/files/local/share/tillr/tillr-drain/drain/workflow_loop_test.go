@@ -206,6 +206,11 @@ func workflowLoopFixture(t *testing.T, mode string) (refusalLoopFixture, *Loop, 
 
 func workflowLoopFixtureWithLanes(t *testing.T, laneCount int, mode string) (refusalLoopFixture, *Loop, *workflowSteps) {
 	t.Helper()
+	return workflowLoopFixtureSetup(t, laneCount, mode, nil, "")
+}
+
+func workflowLoopFixtureSetup(t *testing.T, laneCount int, mode string, extra func(f refusalLoopFixture), itemSQL string) (refusalLoopFixture, *Loop, *workflowSteps) {
+	t.Helper()
 	f := newRefusalLoopFixtureWithLanes(t, laneCount, "item-a", "item-b")
 	for _, p := range []string{"config/tillr/workflows", "briefs"} {
 		if err := os.MkdirAll(filepath.Join(f.root, p), 0755); err != nil {
@@ -214,10 +219,16 @@ func workflowLoopFixtureWithLanes(t *testing.T, laneCount int, mode string) (ref
 	}
 	writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/scout-then-build@v1.json"), workflowFixture)
 	writeForkFile(t, filepath.Join(f.root, "briefs/item-a.md"), "# Task\nBuild a result.\n")
+	if extra != nil {
+		extra(f)
+	}
 	runGit(t, f.root, "add", ".")
 	runGit(t, f.root, "commit", "-qm", "workflow fixture")
+	if itemSQL == "" {
+		itemSQL = `UPDATE items SET workflow='scout-then-build@v1', body_ref='' WHERE item_id='item-a'`
+	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE items SET workflow='scout-then-build@v1', body_ref='' WHERE item_id='item-a'`)
+		_, err := tx.Exec(itemSQL)
 		return err
 	})
 	stage := &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md")}

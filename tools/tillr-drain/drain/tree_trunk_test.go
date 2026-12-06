@@ -74,11 +74,13 @@ func TestTreeCheckAcquittalHoldsOnTheFixerWithoutAConflict(t *testing.T) {
 }
 
 func TestAcquittedTreeItemReturnsOnlyAfterItsFixerLands(t *testing.T) {
+	t.Parallel()
 	// "landed" and "closed" take one release path, so each is paired with one check
 	// kind; the open fixer ("in-queue") keeps both.
 	for _, c := range [][2]string{{"landed", "scratch"}, {"closed", "unit"}, {"in-queue", "scratch"}, {"in-queue", "unit"}} {
 		state, check := c[0], c[1]
 		t.Run(state+"/"+check, func(t *testing.T) {
+			t.Parallel()
 			f := newLoopFixture(t, stub(t, "adapter", committingAdapter)).withSeats()
 			fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 			base := git(t, f.root, "rev-parse", "main")

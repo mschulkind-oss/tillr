@@ -377,13 +377,6 @@
       "kind": "backlog",
       "reason": "explicitly required by criterion 4 of wo-b5 to verify the < 500ms latency target on a populated store",
       "repair": "replace wall-clock latency check with query-count or span-count invariant once a deterministic read budget test exists"
-    },
-    {
-      "file": "tools/tillr-drain/drain/cli_helpers_test.go",
-      "snippet": "build := exec.Command(\"go\", \"build\", \"-o\", target, \".\")",
-      "kind": "backlog",
-      "reason": "pre-existing go build helper shared by ensureDrainBinDir sync.Once and TestSharedBinaryBuildIgnoresAStubbedGit",
-      "repair": "keep buildSiblingCommand only for TestSharedBinaryBuildIgnoresAStubbedGit or test build.Env without invoking go build twice"
     }
   ]
 }

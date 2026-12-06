@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-drain/internal/statepartition"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -589,11 +590,19 @@ func AuthorizeRegate(ctx context.Context, tx *store.Tx, req RegateRequest) (Rega
 	if worktree == "" {
 		return Regate{}, Usagef("run %q has no lane worktree path", req.RunID)
 	}
-	out, err := exec.CommandContext(ctx, "git", "-C", worktree, "rev-parse", "HEAD").Output()
-	if err != nil {
-		return Regate{}, Usagef("lane %q worktree %s cannot be read: %v", laneID, worktree, err)
+	var head string
+	if out, ferr, handled := boundaryPkg.RevParseFast(worktree, "rev-parse", "HEAD"); handled {
+		if ferr != nil {
+			return Regate{}, Usagef("lane %q worktree %s cannot be read: %v", laneID, worktree, ferr)
+		}
+		head = strings.TrimSpace(out)
+	} else {
+		out, err := exec.CommandContext(ctx, "git", "-C", worktree, "rev-parse", "HEAD").Output()
+		if err != nil {
+			return Regate{}, Usagef("lane %q worktree %s cannot be read: %v", laneID, worktree, err)
+		}
+		head = strings.TrimSpace(string(out))
 	}
-	head := strings.TrimSpace(string(out))
 	if head != w.Candidate.HeadSHA {
 		return Regate{}, Usagef("lane %q no longer holds candidate head %s (HEAD is %s)", laneID, w.Candidate.HeadSHA, head)
 	}

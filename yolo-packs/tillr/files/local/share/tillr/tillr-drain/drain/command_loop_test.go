@@ -65,8 +65,8 @@ func (s *commandSteps) Run(ctx context.Context, req run.Request) (run.Record, st
 }
 
 func commandLoopFixture(t *testing.T, mode, access string, commandFirst bool) (refusalLoopFixture, *Loop, *commandSteps) {
-	f, l, _ := workflowLoopFixture(t, "")
-	script := `import os, sys, subprocess, time
+	f, l, _ := workflowLoopFixtureSetup(t, 2, "", func(f refusalLoopFixture) {
+		script := `import os, sys, subprocess, time
 mode=sys.argv[1]
 if mode=='write' or mode=='dirty' or mode=='escape-commit':
     open('tools/item-a/generated.txt','w').write('generated\n')
@@ -79,40 +79,36 @@ if mode=='report-blocked-pass': print('RESULT: blocked')
 if mode=='report-fail': print('RESULT: done')
 sys.exit(1 if mode in ('fail','report-fail') else 2 if mode=='fault' else 0)
 `
-	scriptPath := filepath.Join(f.root, "tools/item-a/check.py")
-	if err := os.MkdirAll(filepath.Dir(scriptPath), 0755); err != nil {
-		t.Fatal(err)
-	}
-	writeForkFile(t, scriptPath, script)
-	argv := []string{"python3", scriptPath, mode}
-	if mode == "missing" {
-		argv = []string{filepath.Join(f.root, "does-not-exist")}
-	}
-	raw, _ := json.Marshal(map[string]any{"check": CommandEntry{Argv: argv, Flags: map[string]string{}}})
-	writeForkFile(t, filepath.Join(f.root, "config/tillr/commands.json"), string(raw))
-	stage := map[string]any{"id": "check", "kind": "command", "command_ref": "check", "access": access}
-	if mode == "wall" {
-		stage["timeout_ms"] = 50
-	}
-	stages := []any{map[string]any{"id": "work", "kind": "agent", "seat": "build", "access": "write"}, stage}
-	edges := []any{map[string]any{"from_node": "work", "to_node": "check"}}
-	if !commandFirst && mode != "pass" && mode != "report-pass" && mode != "report-blocked-pass" && mode != "write" {
-		stages = append(stages, map[string]any{"id": "after", "kind": "agent", "seat": "build", "access": "write"})
-		edges = append(edges, map[string]any{"from_node": "check", "to_node": "after"})
-	}
-	if commandFirst {
-		stages = []any{stage, stages[0]}
-		edges = []any{map[string]any{"from_node": "check", "to_node": "work"}}
-	}
-	raw, _ = json.Marshal(map[string]any{"name": "scout-then-build", "version": 1, "stages": stages, "edges": edges})
-	writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/scout-then-build@v1.json"), string(raw))
-	runGit(t, f.root, "add", ".")
-	runGit(t, f.root, "commit", "-qm", "command fixture")
-	// Only this item participates; a sibling landing would obscure trunk invariance.
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id='item-b'`)
-		return err
-	})
+		scriptPath := filepath.Join(f.root, "tools/item-a/check.py")
+		if err := os.MkdirAll(filepath.Dir(scriptPath), 0755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, scriptPath, script)
+		argv := []string{"python3", scriptPath, mode}
+		if mode == "missing" {
+			argv = []string{filepath.Join(f.root, "does-not-exist")}
+		}
+		raw, _ := json.Marshal(map[string]any{"check": CommandEntry{Argv: argv, Flags: map[string]string{}}})
+		writeForkFile(t, filepath.Join(f.root, "config/tillr/commands.json"), string(raw))
+		stage := map[string]any{"id": "check", "kind": "command", "command_ref": "check", "access": access}
+		if mode == "wall" {
+			stage["timeout_ms"] = 50
+		} else {
+			stage["timeout_ms"] = 30000
+		}
+		stages := []any{map[string]any{"id": "work", "kind": "agent", "seat": "build", "access": "write"}, stage}
+		edges := []any{map[string]any{"from_node": "work", "to_node": "check"}}
+		if !commandFirst && mode != "pass" && mode != "report-pass" && mode != "report-blocked-pass" && mode != "write" {
+			stages = append(stages, map[string]any{"id": "after", "kind": "agent", "seat": "build", "access": "write"})
+			edges = append(edges, map[string]any{"from_node": "check", "to_node": "after"})
+		}
+		if commandFirst {
+			stages = []any{stage, stages[0]}
+			edges = []any{map[string]any{"from_node": "check", "to_node": "work"}}
+		}
+		raw, _ = json.Marshal(map[string]any{"name": "scout-then-build", "version": 1, "stages": stages, "edges": edges})
+		writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/scout-then-build@v1.json"), string(raw))
+	}, `UPDATE items SET workflow='scout-then-build@v1', body_ref='' WHERE item_id='item-a'; UPDATE items SET state='closed' WHERE item_id='item-b'`)
 	steps := &commandSteps{workflowSteps: workflowSteps{t: t, f: f}, escapeCommit: mode == "escape-commit"}
 	l.cfg.Steps = steps
 	return f, l, steps

@@ -400,7 +400,7 @@ func forEachRefFast(dir string, rest []string) (string, bool) {
 	if allEmpty {
 		return "", true
 	}
-	if hasMerged || (format != "%(refname) %(objectname)" && !(count1 && format == "%(refname)")) {
+	if hasMerged || (format != "%(refname) %(objectname)" && format != "%(refname) %(objectname) %(symref)" && format != "%(refname)") {
 		return "", false
 	}
 	type refEntry struct {
@@ -454,9 +454,15 @@ func forEachRefFast(dir string, rest []string) (string, bool) {
 	}
 	var out strings.Builder
 	for _, r := range refs {
-		if format == "%(refname)" {
+		switch format {
+		case "%(refname)":
 			out.WriteString(r.name)
-		} else {
+		case "%(refname) %(objectname) %(symref)":
+			out.WriteString(r.name)
+			out.WriteByte(' ')
+			out.WriteString(r.sha)
+			out.WriteByte(' ')
+		default:
 			out.WriteString(r.name)
 			out.WriteByte(' ')
 			out.WriteString(r.sha)

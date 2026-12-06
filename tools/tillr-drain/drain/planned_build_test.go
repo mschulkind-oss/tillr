@@ -32,22 +32,15 @@ func plannedSources(t *testing.T, root string) {
 
 func plannedFixture(t *testing.T) (refusalLoopFixture, *Loop, *workflowSteps) {
 	t.Helper()
-	f, l, steps := workflowLoopFixture(t, "")
-	plannedSources(t, f.root)
-	runGit(t, f.root, "commit", "-qm", "planned fixture")
+	f, l, steps := workflowLoopFixtureSetup(t, 2, "", func(f refusalLoopFixture) {
+		plannedSources(t, f.root)
+	}, `UPDATE items SET workflow='planned-build@v1', body_ref='' WHERE item_id='item-a'; UPDATE items SET state='closed' WHERE item_id='item-b'`)
 	l.cfg.Policy.Seats["plan"] = "fixture"
 	l.cfg.Policy.Seats["verify"] = "reviewer"
 	l.cfg.Policy.Backends["reviewer"] = Backend{Adapter: "fixture", Model: "review-model"}
 	l.cfg.Policy.Seats["edit"] = "fixture"
 	l.cfg.Policy.ReadOnlySeats = []string{"scout"}
 	l.cfg.Policy.Ref = "fixture-policy.json"
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE items SET workflow='planned-build@v1' WHERE item_id='item-a'; UPDATE items SET state='closed' WHERE item_id='item-b'`)
-		if err != nil {
-			return err
-		}
-		return nil
-	})
 	return f, l, steps
 }
 

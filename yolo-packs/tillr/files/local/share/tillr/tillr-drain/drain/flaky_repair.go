@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/contradictions"
 	"github.com/mschulkind-oss/tillr-drain/internal/flakequarantine"
 	"github.com/mschulkind-oss/tillr-drain/internal/mechanicjob"
@@ -31,6 +32,9 @@ func (l *Loop) gateResultsStoreDir(ctx context.Context) (string, error) {
 	dotGit := filepath.Join(l.cfg.Root, ".git")
 	if info, err := os.Stat(dotGit); err == nil && info.IsDir() {
 		return filepath.Join(dotGit, "tillr-gate", "results"), nil
+	}
+	if _, commonDir, ok := boundaryPkg.GitLayoutFast(l.cfg.Root); ok {
+		return filepath.Join(commonDir, "tillr-gate", "results"), nil
 	}
 	cmd := exec.CommandContext(ctx, "git", "-C", l.cfg.Root, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	raw, err := cmd.Output()

@@ -131,17 +131,13 @@ func (s *outputSteps) Run(ctx context.Context, req run.Request) (run.Record, str
 	return rec, report, err
 }
 func TestNamedOutputsProducerBindingAndValidation(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"valid", "missing", "invalid", "duplicate", "nested-duplicate", "trailing", "directory", "symlink"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
-			f, l, baseSteps := workflowLoopFixture(t, "")
-			writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/scout-then-build@v1.json"), namedWorkflow)
-			runGit(t, f.root, "add", ".")
-			runGit(t, f.root, "commit", "-qm", "named outputs fixture")
-			fixtureWrite(t, f, func(tx *store.Tx) error {
-				_, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id='item-b'`)
-				return err
-			})
+			f, l, baseSteps := workflowLoopFixtureSetup(t, 2, "", func(f refusalLoopFixture) {
+				writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/scout-then-build@v1.json"), namedWorkflow)
+			}, `UPDATE items SET workflow='scout-then-build@v1', body_ref='' WHERE item_id='item-a'; UPDATE items SET state='closed' WHERE item_id='item-b'`)
 			steps := &outputSteps{workflowSteps: baseSteps, mode: mode}
 			l.cfg.Steps = steps
 			result := &LoopResult{}

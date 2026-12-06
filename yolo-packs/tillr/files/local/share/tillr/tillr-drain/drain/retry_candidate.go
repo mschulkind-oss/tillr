@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/joinmerge"
 )
 
@@ -154,8 +155,14 @@ func (p *planner) retryCandidate(itemID, runID string) *RetryCandidate {
 		c.BaseSHA = hold.BaseSHA
 	}
 	if c.BaseSHA != "" && c.HeadSHA != "" && c.BaseSHA != c.HeadSHA {
-		baseErr := exec.Command("git", "-C", p.documentRoot, "cat-file", "-e", c.BaseSHA+"^{commit}").Run()
-		headErr := exec.Command("git", "-C", p.documentRoot, "cat-file", "-e", c.HeadSHA+"^{commit}").Run()
+		catFileCommit := func(sha string) error {
+			if _, ferr, handled := boundaryPkg.RevParseFast(p.documentRoot, "cat-file", "-e", sha+"^{commit}"); handled {
+				return ferr
+			}
+			return exec.Command("git", "-C", p.documentRoot, "cat-file", "-e", sha+"^{commit}").Run()
+		}
+		baseErr := catFileCommit(c.BaseSHA)
+		headErr := catFileCommit(c.HeadSHA)
 		c.Available = baseErr == nil && headErr == nil
 		c.CommitsLost = !c.Available
 	}

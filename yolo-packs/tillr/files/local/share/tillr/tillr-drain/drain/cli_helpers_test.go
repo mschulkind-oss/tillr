@@ -78,6 +78,25 @@ func buildSiblingCommand(dir, target string) *exec.Cmd {
 	return build
 }
 
+func reuseOrBuildSibling(dir, name, envKey, target string) error {
+	if existing := os.Getenv(envKey); existing != "" {
+		if info, err := os.Stat(existing); err == nil && !info.IsDir() {
+			if err := os.Link(existing, target); err == nil {
+				return nil
+			}
+			if raw, err := os.ReadFile(existing); err == nil {
+				if err := os.WriteFile(target, raw, 0o755); err == nil {
+					return nil
+				}
+			}
+		}
+	}
+	if out, err := buildSiblingBinary(dir, target); err != nil {
+		return fmt.Errorf("building %s: %w\n%s", name, err, out)
+	}
+	return nil
+}
+
 func ensureDrainBinDir(t *testing.T) string {
 	t.Helper()
 	drainBinOnce.Do(func() {
@@ -99,20 +118,35 @@ func ensureDrainBinDir(t *testing.T) string {
 		drainBinDirV = dir
 		drainBinPath = filepath.Join(dir, "tillr-drain")
 		bundle := []struct {
-			name string
-			dir  string
+			name   string
+			dir    string
+			envKey string
 		}{
-			{"tillr-drain", ".."},
-			{"tillr-gate", filepath.Join("..", "..", "tillr-gate")},
-			{"tillr-land", filepath.Join("..", "..", "tillr-land")},
-			{"tillr-run", filepath.Join("..", "..", "tillr-run")},
-			{"tillr-item", filepath.Join("..", "..", "tillr-item")},
-			{"tillr-store", filepath.Join("..", "..", "tillr-store")},
-			{"tillr", filepath.Join("..", "..", "tillr-cli")},
+			{"tillr-drain", "..", ""},
+			{"tillr-gate", filepath.Join("..", "..", "tillr-gate"), "TILLR_DRAIN_TEST_GATE_BIN"},
+			{"tillr-land", filepath.Join("..", "..", "tillr-land"), ""},
+			{"tillr-run", filepath.Join("..", "..", "tillr-run"), "TILLR_RUN_BIN"},
+			{"tillr-item", filepath.Join("..", "..", "tillr-item"), ""},
+			{"tillr-store", filepath.Join("..", "..", "tillr-store"), ""},
+			{"tillr", filepath.Join("..", "..", "tillr-cli"), ""},
 		}
-		for _, prog := range bundle {
-			if out, err := buildSiblingBinary(prog.dir, filepath.Join(dir, prog.name)); err != nil {
-				drainBinErr = fmt.Errorf("building %s: %w\n%s", prog.name, err, out)
+		var wg sync.WaitGroup
+		errs := make([]error, len(bundle))
+		for i, prog := range bundle {
+			wg.Add(1)
+			go func(idx int, p struct {
+				name   string
+				dir    string
+				envKey string
+			}) {
+				defer wg.Done()
+				errs[idx] = reuseOrBuildSibling(p.dir, p.name, p.envKey, filepath.Join(dir, p.name))
+			}(i, prog)
+		}
+		wg.Wait()
+		for _, err := range errs {
+			if err != nil {
+				drainBinErr = err
 				return
 			}
 		}

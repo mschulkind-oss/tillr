@@ -91,7 +91,7 @@ func TestMain(m *testing.M) {
 						}
 						defer os.RemoveAll(dir)
 						bin := filepath.Join(dir, "tillr-run")
-						build := exec.Command("go", "-C", tillrRunDir, "build", "-ldflags=-s -w", "-o", bin, ".")
+						build := exec.Command("go", "-C", tillrRunDir, "build", "-buildvcs=false", "-ldflags=-s -w", "-o", bin, ".")
 						if out, err := build.CombinedOutput(); err != nil {
 							os.Stderr.Write(out)
 							return 1
@@ -109,7 +109,7 @@ func TestMain(m *testing.M) {
 						}
 						defer os.RemoveAll(dir)
 						bin := filepath.Join(dir, "tillr-gate")
-						build := exec.Command("go", "-C", tillrGateDir, "build", "-ldflags=-s -w", "-o", bin, ".")
+						build := exec.Command("go", "-C", tillrGateDir, "build", "-buildvcs=false", "-ldflags=-s -w", "-o", bin, ".")
 						if out, err := build.CombinedOutput(); err != nil {
 							os.Stderr.Write(out)
 							return 1

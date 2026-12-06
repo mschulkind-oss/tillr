@@ -3,6 +3,8 @@ package drain
 import (
 	"os/exec"
 	"strings"
+
+	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
 )
 
 // returnedJudgeLane binds a returned judge finding to the offered checkout still
@@ -26,8 +28,20 @@ func (p *planner) returnedJudgeLane(itemID string, e *ReturnedEnding) string {
 	if c.LaneID != ending.LaneID || c.HeadSHA != ending.HeadSHA || c.Worktree == "" {
 		return ""
 	}
-	head, err := exec.Command("git", "-C", c.Worktree, "rev-parse", "HEAD").Output()
-	if err != nil || strings.TrimSpace(string(head)) != ending.HeadSHA {
+	var headStr string
+	if out, ferr, handled := boundaryPkg.RevParseFast(c.Worktree, "rev-parse", "HEAD"); handled {
+		if ferr != nil {
+			return ""
+		}
+		headStr = strings.TrimSpace(out)
+	} else {
+		head, err := exec.Command("git", "-C", c.Worktree, "rev-parse", "HEAD").Output()
+		if err != nil {
+			return ""
+		}
+		headStr = strings.TrimSpace(string(head))
+	}
+	if headStr != ending.HeadSHA {
 		return ""
 	}
 	return ending.LaneID

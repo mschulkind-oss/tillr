@@ -112,15 +112,34 @@ func fixerGateToolsDir(t *testing.T, repo string) string {
 			fixerGateToolsErr = err
 			return
 		}
-		for _, tool := range []string{"tillr-land", "tillr-gate"} {
-			bin := filepath.Join(dir, tool)
-			cmd := exec.Command("go", "build", "-o", bin, ".")
-			cmd.Dir = filepath.Join(repo, "tools", tool)
-			if out, err := cmd.CombinedOutput(); err != nil {
-				fixerGateToolsErr = fmt.Errorf("build %s: %v: %s", tool, err, out)
-				return
+		RegisterTestCleanup(func() { _ = os.RemoveAll(dir) })
+		if gateBin := os.Getenv("TILLR_DRAIN_TEST_GATE_BIN"); gateBin != "" {
+			if raw, err := os.ReadFile(gateBin); err == nil {
+				_ = os.WriteFile(filepath.Join(dir, "tillr-gate"), raw, 0o755)
 			}
 		}
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		for _, tool := range []string{"tillr-land", "tillr-gate"} {
+			bin := filepath.Join(dir, tool)
+			if _, err := os.Stat(bin); err == nil {
+				continue
+			}
+			wg.Add(1)
+			go func(tool, bin string) {
+				defer wg.Done()
+				cmd := exec.Command("go", "build", "-buildvcs=false", "-o", bin, ".")
+				cmd.Dir = filepath.Join(repo, "tools", tool)
+				if out, err := cmd.CombinedOutput(); err != nil {
+					mu.Lock()
+					if fixerGateToolsErr == nil {
+						fixerGateToolsErr = fmt.Errorf("build %s: %v: %s", tool, err, out)
+					}
+					mu.Unlock()
+				}
+			}(tool, bin)
+		}
+		wg.Wait()
 		fixerGateToolsPath = dir
 	})
 	if fixerGateToolsErr != nil {
@@ -196,13 +215,20 @@ func TestVariants(t *testing.T) {
 `
 			}
 			write(testPath, test("repaired"))
-			// The named check is a heavy whole-tree declaration running one Go test. The
-			// unavailable case declares a tool no machine has, so the check cannot be judged.
-			suiteTools := `["sh","go"]`
-			if tc.name == "named unavailable" {
-				suiteTools = `["sh","go","fixture-tool-nobody-installs"]`
+			// The named check is a heavy whole-tree declaration. Only the subtests that
+			// exercise go-test subtest retirement or skip need `go test`; the rest check the
+			// fixture file directly in shell to avoid compiling a module per subtest.
+			// The unavailable case declares a tool no machine has, so the check cannot be judged.
+			suiteCmd := `["sh","-c","if grep -q '\"still red\"' tools/tillr-drain/repair_test.go; then echo 'repair test still red'; exit 1; fi"]`
+			suiteTools := `["sh"]`
+			if allIn([]string{retiredID}, tc.names) || allIn([]string{skippedID}, tc.names) || tc.name == "named failure" {
+				suiteCmd = `["sh","-c","cd tools/tillr-drain && exec go test -run '^TestBroken$'"]`
+				suiteTools = `["sh","go"]`
 			}
-			write("tools/gate/checks/fixture-suite.json", `{"id":"fixture-suite","label":"fixture suite","scope":"tree","tier":"heavy","timeout_ms":600000,"reads":["tools/tillr-drain/"],"tools":`+suiteTools+`,"command":["sh","-c","cd tools/tillr-drain && exec go test -run '^TestBroken$'"]}`)
+			if tc.name == "named unavailable" {
+				suiteTools = `["sh","fixture-tool-nobody-installs"]`
+			}
+			write("tools/gate/checks/fixture-suite.json", `{"id":"fixture-suite","label":"fixture suite","scope":"tree","tier":"heavy","timeout_ms":600000,"reads":["tools/tillr-drain/"],"tools":`+suiteTools+`,"command":`+suiteCmd+`}`)
 			write("tools/gate/checks/fixture-change.json", `{"id":"fixture-change","label":"fixture change","scope":"change","tier":"fast","budget_ms":2000,"reads":["tools/tillr-drain/"],"command":["sh","-c","! grep -q 'ordinary red' tools/tillr-drain/repair_test.go"]}`)
 			write("tools/gate/checks/fixture-fast.json", `{"id":"fixture-fast","label":"fixture fast","scope":"tree","tier":"fast","budget_ms":2000,"reads":["tools/tillr-drain/"],"command":["true"]}`)
 			// go_build_needed and tillr-gate both read go-build.json, so use a real declaration.

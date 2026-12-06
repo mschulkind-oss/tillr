@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr-drain/heavy"
 )
 
 // Suffix is the outbox record's file-name suffix; tillr-gate's testverdicts package writes it.
@@ -30,6 +32,9 @@ type Record struct {
 // Dir returns the outbox directory for the repository at root:
 // <git-common-dir>/tillr-gate/test-verdicts.
 func Dir(ctx context.Context, root string) (string, error) {
+	if _, commonDir, ok := heavy.GitLayoutFast(root); ok {
+		return filepath.Join(commonDir, "tillr-gate", "test-verdicts"), nil
+	}
 	cmd := exec.CommandContext(ctx, "git", "rev-parse", "--path-format=absolute", "--git-common-dir")
 	cmd.Dir = root
 	out, err := cmd.Output()
