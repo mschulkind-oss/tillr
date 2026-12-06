@@ -16,8 +16,9 @@ import (
 
 func TestGateRepeatedStallRule(t *testing.T) {
 	const (
-		ruleID      = "gate-repeated-stall"
-		verdictKind = "gate.verdict"
+		ruleID           = "gate-repeated-stall"
+		verdictKind      = "gate.verdict"
+		drainVerdictKind = "drain.gate-verdict"
 	)
 	rules, err := watch.LoadRules("rules")
 	if err != nil {
@@ -45,8 +46,15 @@ func TestGateRepeatedStallRule(t *testing.T) {
 	if _, err := e.EvaluateRules(ctx); err != nil {
 		t.Fatal(err)
 	}
+	// The drain wrote verdict events as gate.verdict before it took drain.gate-verdict, so
+	// the rule must count both: successive records alternate between the two names.
+	recorded := 0
 	recordVerdict := func(runID, treeSHA, result string, at time.Time) {
 		t.Helper()
+		kind := verdictKind
+		if recorded++; recorded%2 == 0 {
+			kind = drainVerdictKind
+		}
 		body, err := json.Marshal(map[string]any{
 			"verdict_id": "verdict-" + runID,
 			"tree_sha":   treeSHA,
@@ -58,7 +66,7 @@ func TestGateRepeatedStallRule(t *testing.T) {
 		id := runID
 		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 			_, err := tx.Append(event.Event{
-				Kind:       verdictKind,
+				Kind:       kind,
 				ObjectType: "run",
 				ObjectID:   &id,
 				At:         at,

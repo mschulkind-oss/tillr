@@ -60,7 +60,7 @@ func TestGateVerdictOverdueRule(t *testing.T) {
 	rule := allRules[idx]
 	if rule.Scope != "core" || rule.Severity != "warning" || !rule.Enabled ||
 		rule.Delivery.Receiver != "operator-session" ||
-		!slices.Equal(rule.Reads.Events, []string{wire.GateStartedKind, wire.GateVerdictKind, wire.GateStoppedKind, wire.RefusalKind, "drain.set-aside", "drain.candidate-superseded"}) ||
+		!slices.Equal(rule.Reads.Events, []string{wire.GateStartedKind, wire.LegacyGateVerdictKind, wire.GateVerdictKind, wire.GateStoppedKind, wire.RefusalKind, "drain.set-aside", "drain.candidate-superseded"}) ||
 		rule.When.GroupBy != "object_id" ||
 		rule.When.Pattern != watch.DurationWithoutEvent ||
 		rule.When.ThresholdDuration != 3650*time.Second ||

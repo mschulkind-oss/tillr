@@ -2,20 +2,21 @@
 # 04:55 ET with a finished candidate, and at 08:53 ET after the fixer closed the
 # drain started run-item-request-b70a54f954-a2-n1 instead of gating the kept
 # candidate.
-# Registered event kinds read: drain.fixer-attached, gate.started, gate.verdict, run.allocate.
+# Registered event kinds read: drain.fixer-attached, gate.started, gate.verdict (the name
+# before the drain took drain.gate-verdict), drain.gate-verdict, run.allocate.
 [[rule]]
 id = "drain-fixer-held-new-attempt"
 scope = "core"
 severity = "warning"
 
 [rule.reads]
-events = ["drain.fixer-attached", "gate.started", "gate.verdict", "run.allocate"]
+events = ["drain.fixer-attached", "gate.started", "gate.verdict", "drain.gate-verdict", "run.allocate"]
 
 [rule.when]
 group_by = "item_id"
 pattern = "predicate_match"
 after = 'event.kind == "drain.fixer-attached" and not (event.kept_candidate == false)'
-reset = 'event.kind in ["gate.started", "gate.verdict"]'
+reset = 'event.kind in ["gate.started", "gate.verdict", "drain.gate-verdict"]'
 match = 'event.kind == "run.allocate" and not (event.seat in ["design", "review", "verify"]) and not (event.run_id matches "-(judge|cfix|fresh|restart|interrupted|failover)$")'
 window = "24h"
 

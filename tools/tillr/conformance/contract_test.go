@@ -35,14 +35,14 @@ type reachInRule struct {
 }
 
 // baselineReachInIDs is the closed set of Section 10 reach-in IDs remaining at Slice 5
-// (docs/design/tillr-utility-contracts.md §10, D-UC9). Already-cleared IDs (RI-01,
+// (docs/design/tillr-utility-contracts.md §10, D-UC9). Already-cleared IDs (RI-01, RI-35..RI-39,
 // RI-05..RI-15, RI-49..RI-50) are excluded; the active allowlist may only shrink from
 // this set.
 var baselineReachInIDs = map[string]bool{
 	"RI-02": true, "RI-03": true, "RI-04": true,
 	"RI-16": true, "RI-17": true, "RI-18": true, "RI-19": true, "RI-20": true, "RI-21": true,
 	"RI-27": true, "RI-28": true, "RI-29": true, "RI-30": true, "RI-31": true, "RI-32": true, "RI-33": true,
-	"RI-34": true, "RI-35": true, "RI-36": true, "RI-37": true, "RI-38": true, "RI-39": true,
+	"RI-34": true,
 	"RI-40": true, "RI-41": true, "RI-42": true, "RI-43": true, "RI-44": true, "RI-45": true, "RI-46": true,
 	"RI-47": true, "RI-48": true,
 	"RI-51": true, "RI-52": true, "RI-53": true, "RI-54": true, "RI-55": true, "RI-56": true, "RI-57": true, "RI-58": true,
@@ -75,10 +75,6 @@ var currentReachInAllowlist = []reachInRule{
 	// Slice 9 (tillr-gate -> readers)
 	{ID: "RI-34", Consumer: "tillr-drain", Provider: "tillr-gate", Kind: riImport},
 	{ID: "RI-34", Consumer: "tillr-land", Provider: "tillr-gate", Kind: riImport},
-	{ID: "RI-35", Consumer: "tillr-gate", Provider: "tillr-drain", Kind: riImport},
-	{ID: "RI-36", Consumer: "tillr-loop", Provider: "tillr-gate", Kind: riExec},
-	{ID: "RI-37", Consumer: "tillr-item", Provider: "tillr-drain", Kind: riExpect},
-	{ID: "RI-38", Consumer: "tillr-drain", Provider: "tillr-gate", Kind: riExec},
 
 	// Slice 10 (tillr library <-> utilities)
 	{ID: "RI-40", Consumer: "*", Provider: "tillr", Kind: riImport},

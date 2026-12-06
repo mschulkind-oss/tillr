@@ -17,8 +17,9 @@ import (
 
 func TestGateFailThenPassRule(t *testing.T) {
 	const (
-		ruleID      = "gate-fail-then-pass"
-		verdictKind = "gate.verdict"
+		ruleID           = "gate-fail-then-pass"
+		verdictKind      = "gate.verdict"
+		drainVerdictKind = "drain.gate-verdict"
 	)
 
 	rules, err := watch.LoadRules("rules")
@@ -35,7 +36,7 @@ func TestGateFailThenPassRule(t *testing.T) {
 	}
 	if rule.Scope != "core" || rule.Severity != "warning" || !rule.Enabled ||
 		rule.Delivery.Receiver != "triage" ||
-		!slices.Equal(rule.Reads.Events, []string{verdictKind}) ||
+		!slices.Equal(rule.Reads.Events, []string{verdictKind, drainVerdictKind}) ||
 		rule.When.GroupBy != "tree_sha" ||
 		rule.When.Pattern != watch.AlternatingPair ||
 		rule.When.Field != "result" ||

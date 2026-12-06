@@ -25,7 +25,7 @@ scope = "core"
 severity = "warning"
 
 [rule.reads]
-events = ["gate.verdict"]
+events = ["gate.verdict", "drain.gate-verdict"]
 
 [rule.when]
 group_by = "global"

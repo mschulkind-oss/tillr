@@ -18,9 +18,10 @@ import (
 
 func TestGateDrainStallsRule(t *testing.T) {
 	const (
-		ruleID      = "gate-drain-stalls"
-		verdictKind = "gate.verdict"
-		rulePath    = "rules/gate-drain-stalls.toml"
+		ruleID           = "gate-drain-stalls"
+		verdictKind      = "gate.verdict"
+		drainVerdictKind = "drain.gate-verdict"
+		rulePath         = "rules/gate-drain-stalls.toml"
 	)
 	rawRule, err := os.ReadFile(rulePath)
 	if err != nil {
@@ -54,7 +55,7 @@ func TestGateDrainStallsRule(t *testing.T) {
 	}
 	if rule.Scope != "core" || rule.Severity != "warning" || !rule.Enabled ||
 		rule.Delivery.Receiver != "operator-session" ||
-		!slices.Equal(rule.Reads.Events, []string{verdictKind}) ||
+		!slices.Equal(rule.Reads.Events, []string{verdictKind, drainVerdictKind}) ||
 		rule.When.GroupBy != "global" ||
 		rule.When.Pattern != watch.CountInWindow ||
 		rule.When.Threshold != 3 ||

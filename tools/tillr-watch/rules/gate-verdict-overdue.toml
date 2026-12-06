@@ -18,14 +18,14 @@ scope = "core"
 severity = "warning"
 
 [rule.reads]
-events = ["gate.started", "gate.verdict", "gate.stopped", "drain.refusal", "drain.set-aside", "drain.candidate-superseded"]
+events = ["gate.started", "gate.verdict", "drain.gate-verdict", "gate.stopped", "drain.refusal", "drain.set-aside", "drain.candidate-superseded"]
 projections = ["items", "charter"]
 
 [rule.when]
 group_by = "object_id"
 pattern = "duration_without_event"
 after = 'event.kind == "gate.started"'
-match = 'event.kind in ["gate.verdict", "gate.stopped", "drain.refusal", "drain.set-aside", "drain.candidate-superseded"]'
+match = 'event.kind in ["gate.verdict", "drain.gate-verdict", "gate.stopped", "drain.refusal", "drain.set-aside", "drain.candidate-superseded"]'
 clear_when = 'item.state == charter.closed or item.state in charter.finished'
 threshold_duration = "3650s"
 window = "24h"
