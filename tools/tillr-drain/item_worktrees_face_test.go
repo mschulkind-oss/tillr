@@ -583,7 +583,8 @@ printf 'RESULT: done\n'
 		t.Fatalf("still-running node scratch %s was deleted or missing: %v", runningScratchFile, err)
 	}
 
-	// Branch head (item pin + run pin), records, and run log for the ended item must remain present.
+	// Branch head (item pin + run pin) and records remain present; the ended item's
+	// top-level run log in the lane directory is pruned after collection.
 	itemPin := runFixtureGit(t, root, "rev-parse", "refs/tillr/items/"+doneID)
 	if itemPin == "" {
 		t.Errorf("pinned item ref refs/tillr/items/%s is empty", doneID)
@@ -593,8 +594,8 @@ printf 'RESULT: done\n'
 		t.Errorf("pinned run ref refs/tillr/runs/%s = %s, want %s", doneRunID, runPin, doneHead)
 	}
 	doneLog := filepath.Join(laneRoot, doneID, doneRunID+".log")
-	if _, err := os.Stat(doneLog); err != nil {
-		t.Errorf("ended item run log %s missing: %v", doneLog, err)
+	if _, err := os.Stat(doneLog); !os.IsNotExist(err) {
+		t.Errorf("ended item run log %s still present after collection: err=%v", doneLog, err)
 	}
 
 	// Release item_still_running and let the loop drain and exit cleanly.

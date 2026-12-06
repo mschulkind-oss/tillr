@@ -710,3 +710,214 @@ func TestCollectEndedItemDirHoldsOverBoundUntrackedFilesInPlace(t *testing.T) {
 		return nil
 	})
 }
+
+func TestCollectEndedItemDirPrunesLogsReportsBriefAndEmptyLaneDir(t *testing.T) {
+	f := newRefusalLoopFixtureWithLanes(t, 1, "lane-1")
+	l := &Loop{cfg: LoopConfig{
+		Root:     f.root,
+		Store:    f.storePath,
+		LaneRoot: f.laneRoot,
+		Lanes:    []string{"lane-1"},
+		Report:   io.Discard,
+		Now:      func() time.Time { return time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC) },
+	}}
+
+	itemID := "item-prune-empty"
+	runID := "run-item-prune-empty-a1-n1"
+	itemDir, worktree, scratchDir, durableDir, _ := stageFixtureItemDir(t, f, itemID, runID)
+	// Remove FenceFile from stageFixtureItemDir so itemDir becomes empty after pruning.
+	if err := os.Remove(filepath.Join(itemDir, FenceFile)); err != nil {
+		t.Fatal(err)
+	}
+
+	logFile := filepath.Join(itemDir, runID+".log")
+	otherLogFile := filepath.Join(itemDir, "run-item-prune-empty-a1-n2.log")
+	reportFile := filepath.Join(itemDir, runID+".report.md")
+	genericReport := filepath.Join(itemDir, "run.report.md")
+	briefFile := filepath.Join(itemDir, BriefFile)
+	for _, p := range []string{logFile, otherLogFile, reportFile, genericReport, briefFile} {
+		writeCollectFile(t, p, "artifact\n")
+	}
+
+	ctx := context.Background()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := item.Close(ctx, tx, itemID, "done", "owner", l.cfg.Now())
+		return err
+	})
+
+	if err := l.reclaimEndedItemLanes(ctx); err != nil {
+		t.Fatalf("reclaimEndedItemLanes: %v", err)
+	}
+
+	for _, gone := range []string{worktree, scratchDir, durableDir, logFile, otherLogFile, reportFile, genericReport, briefFile, itemDir} {
+		if _, err := os.Stat(gone); !os.IsNotExist(err) {
+			t.Errorf("expected %s to be deleted, stat err=%v", gone, err)
+		}
+	}
+
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var raw []byte
+		if err := r.QueryRow(`SELECT payload FROM events WHERE kind = ? AND object_id = ? ORDER BY seq DESC LIMIT 1`,
+			endedWorktreeCollectedKind, itemID).Scan(&raw); err != nil {
+			return err
+		}
+		var p EndedWorktreeCollected
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return err
+		}
+		for _, want := range []string{"worktree", "scratch", "durable", "logs", "reports", "brief", "lane-row", "lane-dir"} {
+			if !slices.Contains(p.Deleted, want) {
+				t.Errorf("expected %q in Deleted %v", want, p.Deleted)
+			}
+		}
+		return nil
+	})
+}
+
+func TestCollectEndedItemDirKeepsNonEmptyLaneDirAndNestedFiles(t *testing.T) {
+	f := newRefusalLoopFixtureWithLanes(t, 1, "lane-1")
+	l := &Loop{cfg: LoopConfig{
+		Root:     f.root,
+		Store:    f.storePath,
+		LaneRoot: f.laneRoot,
+		Lanes:    []string{"lane-1"},
+		Report:   io.Discard,
+		Now:      func() time.Time { return time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC) },
+	}}
+
+	itemID := "item-prune-nonempty"
+	runID := "run-item-prune-nonempty-a1-n1"
+	itemDir := filepath.Join(f.laneRoot, itemID)
+	logFile := filepath.Join(itemDir, runID+".log")
+	reportFile := filepath.Join(itemDir, runID+".report.md")
+	briefFile := filepath.Join(itemDir, BriefFile)
+	nestedLog := filepath.Join(itemDir, "nodes", runID+".log")
+	extraFile := filepath.Join(itemDir, FenceFile)
+	for _, p := range []string{logFile, reportFile, briefFile, nestedLog, extraFile} {
+		writeCollectFile(t, p, "content\n")
+	}
+
+	now := time.Now().UnixMilli()
+	ctx := context.Background()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at,seat) VALUES(?,?,?,?,?)`,
+			itemID, itemID, StateInQueue, now, ""); err != nil {
+			return err
+		}
+		_, err := item.Close(ctx, tx, itemID, "done", "owner", l.cfg.Now())
+		return err
+	})
+
+	if err := l.reclaimEndedItemLanes(ctx); err != nil {
+		t.Fatalf("reclaimEndedItemLanes: %v", err)
+	}
+
+	for _, gone := range []string{logFile, reportFile, briefFile} {
+		if _, err := os.Stat(gone); !os.IsNotExist(err) {
+			t.Errorf("expected top-level %s to be deleted, stat err=%v", gone, err)
+		}
+	}
+	for _, kept := range []string{itemDir, nestedLog, extraFile} {
+		if _, err := os.Stat(kept); err != nil {
+			t.Errorf("expected %s to remain, stat err=%v", kept, err)
+		}
+	}
+}
+
+func TestCollectEndedItemDirWaitsForProofBeforePruningArtifactsAndEmptyDir(t *testing.T) {
+	f := newRefusalLoopFixtureWithLanes(t, 1, "lane-1")
+	l := &Loop{cfg: LoopConfig{
+		Root:     f.root,
+		Store:    f.storePath,
+		LaneRoot: f.laneRoot,
+		Lanes:    []string{"lane-1"},
+		Report:   io.Discard,
+		Now:      func() time.Time { return time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC) },
+	}}
+
+	initialTrunk := runGit(t, f.root, "rev-parse", "HEAD")
+	runGit(t, f.root, "update-ref", GreenRef, initialTrunk)
+
+	itemID := "item-prune-landed"
+	runID := "run-item-prune-landed-a1-n1"
+	itemDir, _, _, _, head := stageFixtureItemDir(t, f, itemID, runID)
+	if err := os.Remove(filepath.Join(itemDir, FenceFile)); err != nil {
+		t.Fatal(err)
+	}
+	logFile := filepath.Join(itemDir, runID+".log")
+	reportFile := filepath.Join(itemDir, runID+".report.md")
+	briefFile := filepath.Join(itemDir, BriefFile)
+	for _, p := range []string{logFile, reportFile, briefFile} {
+		writeCollectFile(t, p, "artifact\n")
+	}
+
+	writeForkFile(t, filepath.Join(f.root, "landed-prune.txt"), "landed\n")
+	runGit(t, f.root, "add", "landed-prune.txt")
+	runGit(t, f.root, "commit", "-qm", "land "+itemID)
+	landedTrunk := runGit(t, f.root, "rev-parse", "HEAD")
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = ?`, StateLanded, itemID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO landings(landing_id,item_id,run_id,verdict_id,result,base_sha,head_sha,trunk_before,trunk_after,event_seq) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+			"land-prune-1", itemID, runID, "verdict-1", "landed", initialTrunk, head, initialTrunk, landedTrunk, 10)
+		return err
+	})
+
+	ctx := context.Background()
+	if err := l.reclaimEndedItemLanes(ctx); err != nil {
+		t.Fatalf("reclaimEndedItemLanes before green: %v", err)
+	}
+	for _, kept := range []string{itemDir, logFile, reportFile, briefFile} {
+		if _, err := os.Stat(kept); err != nil {
+			t.Errorf("unproven landed item lost %s early: %v", kept, err)
+		}
+	}
+
+	runGit(t, f.root, "update-ref", GreenRef, landedTrunk)
+	if err := l.reclaimEndedItemLanes(ctx); err != nil {
+		t.Fatalf("reclaimEndedItemLanes after green: %v", err)
+	}
+	for _, gone := range []string{logFile, reportFile, briefFile, itemDir} {
+		if _, err := os.Stat(gone); !os.IsNotExist(err) {
+			t.Errorf("proven landed item still has %s: err=%v", gone, err)
+		}
+	}
+}
+
+func TestCollectEndedItemDirRemovesAlreadyEmptyLaneDir(t *testing.T) {
+	f := newRefusalLoopFixtureWithLanes(t, 1, "lane-1")
+	l := &Loop{cfg: LoopConfig{
+		Root:     f.root,
+		Store:    f.storePath,
+		LaneRoot: f.laneRoot,
+		Lanes:    []string{"lane-1"},
+		Report:   io.Discard,
+		Now:      func() time.Time { return time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC) },
+	}}
+
+	itemID := "item-already-empty"
+	itemDir := filepath.Join(f.laneRoot, itemID)
+	if err := os.MkdirAll(itemDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().UnixMilli()
+	ctx := context.Background()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at,seat) VALUES(?,?,?,?,?)`,
+			itemID, itemID, StateInQueue, now, ""); err != nil {
+			return err
+		}
+		_, err := item.Close(ctx, tx, itemID, "done", "owner", l.cfg.Now())
+		return err
+	})
+
+	if err := l.reclaimEndedItemLanes(ctx); err != nil {
+		t.Fatalf("reclaimEndedItemLanes: %v", err)
+	}
+	if _, err := os.Stat(itemDir); !os.IsNotExist(err) {
+		t.Errorf("expected empty lane dir %s to be deleted, stat err=%v", itemDir, err)
+	}
+}

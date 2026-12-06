@@ -346,6 +346,12 @@ func (l *Loop) removeEndedDir(path string) error {
 	return os.RemoveAll(path)
 }
 
+func isPrunableEndedArtifact(name string) bool {
+	return (strings.HasPrefix(name, "run-") && strings.HasSuffix(name, ".log")) ||
+		strings.HasSuffix(name, ".report.md") ||
+		name == BriefFile
+}
+
 func (l *Loop) hasCollectableDir(lane string) bool {
 	if _, err := os.Stat(l.laneTarget(lane)); err == nil {
 		return true
@@ -353,6 +359,18 @@ func (l *Loop) hasCollectableDir(lane string) bool {
 	dir := l.laneDirPath(lane)
 	for _, sub := range []string{"scratch", "durable"} {
 		if _, err := os.Stat(filepath.Join(dir, sub)); err == nil {
+			return true
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	if len(entries) == 0 {
+		return true
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() && isPrunableEndedArtifact(entry.Name()) {
 			return true
 		}
 	}
@@ -1101,6 +1119,45 @@ func (l *Loop) collectEndedItemDir(ctx context.Context, c endedLaneCandidate, ep
 		}
 		deleted = append(deleted, sub)
 	}
+	entries, err := os.ReadDir(itemDir)
+	if err != nil && !os.IsNotExist(err) {
+		l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.lane, itemDir, err)
+		return
+	}
+	if err == nil {
+		var removedLog, removedReport, removedBrief bool
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			name := entry.Name()
+			if !isPrunableEndedArtifact(name) {
+				continue
+			}
+			artifactPath := filepath.Join(itemDir, name)
+			if rmErr := os.Remove(artifactPath); rmErr != nil && !os.IsNotExist(rmErr) {
+				l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.lane, artifactPath, rmErr)
+				return
+			}
+			switch {
+			case strings.HasPrefix(name, "run-") && strings.HasSuffix(name, ".log"):
+				removedLog = true
+			case strings.HasSuffix(name, ".report.md"):
+				removedReport = true
+			case name == BriefFile:
+				removedBrief = true
+			}
+		}
+		if removedLog {
+			deleted = append(deleted, "logs")
+		}
+		if removedReport {
+			deleted = append(deleted, "reports")
+		}
+		if removedBrief {
+			deleted = append(deleted, "brief")
+		}
+	}
 	removedRow, err := l.deleteIdleItemLaneRow(ctx, c.lane)
 	if err != nil {
 		l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.lane, itemDir, fmt.Errorf("deleting idle lane row: %w", err))
@@ -1108,6 +1165,18 @@ func (l *Loop) collectEndedItemDir(ctx context.Context, c endedLaneCandidate, ep
 	}
 	if removedRow {
 		deleted = append(deleted, "lane-row")
+	}
+	remaining, err := os.ReadDir(itemDir)
+	if err != nil && !os.IsNotExist(err) {
+		l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.lane, itemDir, err)
+		return
+	}
+	if err == nil && len(remaining) == 0 {
+		if rmErr := os.Remove(itemDir); rmErr != nil && !os.IsNotExist(rmErr) {
+			l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.lane, itemDir, rmErr)
+			return
+		}
+		deleted = append(deleted, "lane-dir")
 	}
 	if len(deleted) > 0 {
 		l.recordCollectionCompleted(ctx, c.itemID, c.itemState, c.lane, deleted)
