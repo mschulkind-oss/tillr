@@ -22,6 +22,7 @@ git commit -q -m "work"
 printf 'RESULT: done\n'
 `)
 	writeFile(t, filepath.Join(scripts, "pause-kind"), "stops-where-it-stands\n")
+	writeFile(t, filepath.Join(scripts, "ending-capability"), "footer\n")
 	passStub = writeExecScript(t, scripts, "pass.sh", `exit 0`)
 
 	// Write default repo policy at config/tillr/backend-policy.json.
@@ -55,13 +56,12 @@ printf 'RESULT: done\n'
 	for _, kv := range os.Environ() {
 		if k, _, ok := strings.Cut(kv, "="); ok && strings.HasPrefix(k, "TILLR_DRAIN_") {
 			t.Setenv(k, "")
-			os.Unsetenv(k)
 		}
 	}
 	clearDrainEnv = func() {
 		for _, kv := range os.Environ() {
 			if k, _, ok := strings.Cut(kv, "="); ok && strings.HasPrefix(k, "TILLR_DRAIN_") {
-				os.Unsetenv(k)
+				t.Setenv(k, "")
 			}
 		}
 	}

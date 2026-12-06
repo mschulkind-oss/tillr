@@ -29,6 +29,7 @@ git commit -q -m "work for %s"
 printf 'RESULT: done\n'
 `, observed, itemID))
 	writeFile(t, filepath.Join(scripts, "pause-kind"), "stops-where-it-stands\n")
+	writeFile(t, filepath.Join(scripts, "ending-capability"), "footer\n")
 	passStub := writeExecScript(t, scripts, "pass.sh", `exit 0`)
 	landStub := writeFaceLandStub(t, scripts, root, storePath)
 	policyPath := writeFaceAdapterPolicy(t, adapter)

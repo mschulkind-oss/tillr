@@ -192,6 +192,7 @@ func TestLiveJudgeRunSurvivesLoopRestartAndIsEnteredOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeForkFile(t, filepath.Join(adapterDir, "pause-kind"), "cannot-resume\n")
+	writeForkFile(t, filepath.Join(adapterDir, "ending-capability"), "footer\n")
 	adapterPath := filepath.Join(adapterDir, "run-verifier")
 	writeForkFile(t, adapterPath, fmt.Sprintf(`#!/usr/bin/env bash
 set -euo pipefail

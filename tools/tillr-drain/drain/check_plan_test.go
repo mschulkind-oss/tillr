@@ -98,6 +98,7 @@ depends-on:
 
 	adapterDir := t.TempDir()
 	writeForkFile(t, filepath.Join(adapterDir, "pause-kind"), run.PauseAtGap+"\n")
+	writeForkFile(t, filepath.Join(adapterDir, "ending-capability"), "footer\n")
 	stage := &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md")}
 	l := f.loop(t, steps, stage)
 	l.cfg.Lanes = []string{"lane-1"}
@@ -228,6 +229,7 @@ depends-on:
 
 	adapterDir := t.TempDir()
 	writeForkFile(t, filepath.Join(adapterDir, "pause-kind"), run.PauseAtGap+"\n")
+	writeForkFile(t, filepath.Join(adapterDir, "ending-capability"), "footer\n")
 	stage := &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md")}
 	l := f.loop(t, steps, stage)
 	l.cfg.Lanes = []string{"lane-1"}
@@ -385,6 +387,7 @@ depends-on:
 
 	adapterDir := t.TempDir()
 	writeForkFile(t, filepath.Join(adapterDir, "pause-kind"), run.PauseAtGap+"\n")
+	writeForkFile(t, filepath.Join(adapterDir, "ending-capability"), "footer\n")
 	stage := &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md")}
 	l := f.loop(t, steps, stage)
 	l.cfg.Lanes = []string{"lane-1"}
@@ -509,13 +512,15 @@ depends-on:
 	}
 
 	// No pause-kind: retries dispatch as fresh attempts (SessionTurn=false).
+	adapterDir := t.TempDir()
+	writeForkFile(t, filepath.Join(adapterDir, "ending-capability"), "footer\n")
 	stage := &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md")}
 	l := f.loop(t, steps, stage)
 	l.cfg.Lanes = []string{"lane-1"}
 	l.cfg.Comments = &settings.Comments{Paths: []string{"docs/design/"}, MaxRunning: 3}
 	l.cfg.QuestionsCmd = []string{"cat", indexFile}
 	l.cfg.Policy.Seats = map[string]string{"plan": "fixture", "design": "fixture", "build": "fixture"}
-	l.cfg.Policy.Backends["fixture"] = Backend{Adapter: filepath.Join(t.TempDir(), "run"), Model: "fixture-model"}
+	l.cfg.Policy.Backends["fixture"] = Backend{Adapter: filepath.Join(adapterDir, "run"), Model: "fixture-model"}
 	holdWALKeeper(t, f.storePath)
 
 	fenceRaw, _ := json.Marshal([]string{"docs/design/example.md", "docs/design/example-plan.md"})
@@ -630,8 +635,10 @@ depends-on:
 	l.cfg.Comments = &settings.Comments{Paths: []string{"docs/design/"}, MaxRunning: 3}
 	l.cfg.QuestionsCmd = []string{"cat", indexFile}
 	// Omit design seat so the repeated-refusal escalation holds for operator/whale without dispatching design.
+	adapterDir := t.TempDir()
+	writeForkFile(t, filepath.Join(adapterDir, "ending-capability"), "footer\n")
 	l.cfg.Policy.Seats = map[string]string{"plan": "fixture", "build": "fixture"}
-	l.cfg.Policy.Backends["fixture"] = Backend{Adapter: filepath.Join(t.TempDir(), "run"), Model: "fixture-model"}
+	l.cfg.Policy.Backends["fixture"] = Backend{Adapter: filepath.Join(adapterDir, "run"), Model: "fixture-model"}
 	holdWALKeeper(t, f.storePath)
 
 	fenceRaw, _ := json.Marshal([]string{"docs/design/example.md", "docs/design/example-plan.md"})

@@ -41,6 +41,7 @@ func declarePauseKind(t *testing.T, l *Loop, kind string) {
 	if kind != "" {
 		writeForkFile(t, filepath.Join(dir, "pause-kind"), kind+"\n")
 	}
+	writeForkFile(t, filepath.Join(dir, "ending-capability"), "footer\n")
 	b := l.cfg.Policy.Backends["fixture"]
 	b.Adapter = filepath.Join(dir, "fixture")
 	l.cfg.Policy.Backends["fixture"] = b

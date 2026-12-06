@@ -196,6 +196,7 @@ func commentFixture(t *testing.T, mode string) (refusalLoopFixture, *Loop, *comm
 		t.Fatal(err)
 	}
 	writeForkFile(t, filepath.Join(adapterDir, "pause-kind"), run.PauseAtGap+"\n")
+	writeForkFile(t, filepath.Join(adapterDir, "ending-capability"), "footer\n")
 	l.cfg.Policy.Backends["fixture"] = Backend{Adapter: filepath.Join(adapterDir, "fixture"), Model: "fixture-model"}
 	holdWALKeeper(t, f.storePath)
 	return f, l, steps

@@ -240,7 +240,7 @@ func TestLaneIsNotReapedWhileRunAwaitsPreservation(t *testing.T) {
 	})
 
 	next := f.loop(t, &recordingSteps{}, &itemContentStager{})
-	next.cfg.Policy.Backends = map[string]Backend{"fixture": {Adapter: "fixture"}}
+	next.cfg.Policy.Backends = map[string]Backend{"fixture": {Adapter: fixtureAdapterPath(t)}}
 	next.cfg.ItemWorktrees = true
 	next.cfg.WorktreeCountOverride = 1
 

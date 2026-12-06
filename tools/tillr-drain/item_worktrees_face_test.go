@@ -189,6 +189,12 @@ PY
 
 func writeFaceAdapterPolicy(t *testing.T, adapter string) string {
 	t.Helper()
+	capPath := filepath.Join(filepath.Dir(adapter), "ending-capability")
+	if _, err := os.Stat(capPath); os.IsNotExist(err) {
+		if wErr := os.WriteFile(capPath, []byte("footer\n"), 0o644); wErr != nil {
+			t.Fatal(wErr)
+		}
+	}
 	return policyDoc(t, map[string]any{
 		"default_backend": "fixture",
 		"seats":           map[string]string{"build": "fixture", "plan": "fixture", "verify": "fixture"},
@@ -235,6 +241,7 @@ git commit -q -m "work for %s"
 printf 'RESULT: done\n'
 `, observed, itemID))
 	writeFile(t, filepath.Join(scripts, "pause-kind"), "stops-where-it-stands\n")
+	writeFile(t, filepath.Join(scripts, "ending-capability"), "footer\n")
 
 	passStub := writeExecScript(t, scripts, "pass.sh", `exit 0`)
 	landStub := writeFaceLandStub(t, scripts, root, storePath)
@@ -325,6 +332,7 @@ git commit -q -m "express work"
 printf 'RESULT: done\n'
 `, observed))
 	writeFile(t, filepath.Join(scripts, "pause-kind"), "stops-where-it-stands\n")
+	writeFile(t, filepath.Join(scripts, "ending-capability"), "footer\n")
 	passStub := writeExecScript(t, scripts, "pass.sh", `exit 0`)
 	landStub := writeFaceLandStub(t, scripts, root, storePath)
 	policyPath := writeFaceAdapterPolicy(t, adapter)
@@ -460,6 +468,7 @@ git commit -q -m "running work"
 printf 'RESULT: done\n'
 `, doneID, doneInfo, runningStarted, releaseRunning))
 	writeFile(t, filepath.Join(scripts, "pause-kind"), "stops-where-it-stands\n")
+	writeFile(t, filepath.Join(scripts, "ending-capability"), "footer\n")
 
 	// When item_done_collect finishes its run, leave it ready to end (we close it via
 	// tillr-item once both runs have produced their artifacts, while item_still_running

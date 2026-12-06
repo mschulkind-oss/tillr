@@ -99,6 +99,7 @@ func TestLoopUsesBriefTemplateFromSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(adapterDir, "pause-kind"), "cannot-resume\n")
+	writeFile(t, filepath.Join(adapterDir, "ending-capability"), "footer\n")
 
 	policyPath := filepath.Join(scratch(t, "brief-policy"), "policy.json")
 	writeFile(t, policyPath, `{

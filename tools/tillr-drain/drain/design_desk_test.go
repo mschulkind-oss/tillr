@@ -232,6 +232,7 @@ func TestWritingSessionAnswersFirstComment(t *testing.T) {
 	l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
 	adapterDir := t.TempDir()
 	writeForkFile(t, filepath.Join(adapterDir, "pause-kind"), "in-place\n")
+	writeForkFile(t, filepath.Join(adapterDir, "ending-capability"), "footer\n")
 	l.cfg.Policy.Backends["fixture"] = Backend{Adapter: filepath.Join(adapterDir, "run"), Model: "fixture-model"}
 	for _, p := range mustPlan(t, l) {
 		if p.decision.ItemID == id && p.decision.DesignerSessionID != writingSession {

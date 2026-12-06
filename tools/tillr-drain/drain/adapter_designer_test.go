@@ -36,6 +36,7 @@ func TestDesignerPolicyAdapterPauseKindPaths(t *testing.T) {
 				t.Fatal(err)
 			}
 			writeForkFile(t, filepath.Join(dir, "pause-kind"), "cannot-resume\n")
+			writeForkFile(t, filepath.Join(dir, "ending-capability"), "footer\n")
 			transcript := filepath.Join(f.root, "session.jsonl")
 			writeForkFile(t, transcript, "transcript")
 			adapter := "./designer-adapter-fixture/run"

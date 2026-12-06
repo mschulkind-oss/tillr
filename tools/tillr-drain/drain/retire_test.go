@@ -175,6 +175,6 @@ func TestRecoveryRequiresTheBoundWorkerParentAndMaintenanceTree(t *testing.T) {
 
 func passFixtureForExisting(t *testing.T, f refusalLoopFixture) (refusalLoopFixture, *Loop) {
 	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
-	l.cfg.Policy.Backends = map[string]Backend{"fixture": {Adapter: "fixture"}}
+	l.cfg.Policy.Backends = map[string]Backend{"fixture": {Adapter: fixtureAdapterPath(t)}}
 	return f, l
 }

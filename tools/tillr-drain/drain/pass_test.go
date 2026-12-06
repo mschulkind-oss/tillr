@@ -42,12 +42,19 @@ func procExited(pid int) bool {
 	return len(fields) > 0 && fields[0] == "Z"
 }
 
+func fixtureAdapterPath(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	writeForkFile(t, filepath.Join(dir, "ending-capability"), "footer\n")
+	return filepath.Join(dir, "fixture")
+}
+
 func passFixture(t *testing.T, ids ...string) (refusalLoopFixture, *Loop) {
 	t.Helper()
 	f := newRefusalLoopFixture(t, ids...)
 	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
 	l.cfg.TmpUsagePath = t.TempDir()
-	l.cfg.Policy.Backends = map[string]Backend{"fixture": {Adapter: "fixture"}}
+	l.cfg.Policy.Backends = map[string]Backend{"fixture": {Adapter: fixtureAdapterPath(t)}}
 	holdWALKeeper(t, f.storePath)
 	return f, l
 }

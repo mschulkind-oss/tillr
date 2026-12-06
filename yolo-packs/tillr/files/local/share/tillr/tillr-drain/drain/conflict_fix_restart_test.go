@@ -257,6 +257,7 @@ esac
 `, cfixCountFile, planCountFile, buildCountFile))
 
 	writeFile(t, filepath.Join(filepath.Dir(adapter), "pause-kind"), run.PauseAtGap+"\n")
+	writeFile(t, filepath.Join(filepath.Dir(adapter), "ending-capability"), "footer\n")
 	f := newLoopFixture(t, adapter)
 	f.policy.Seats = map[string]string{
 		"plan":  "fixture",

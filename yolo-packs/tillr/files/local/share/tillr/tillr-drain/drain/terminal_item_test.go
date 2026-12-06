@@ -125,7 +125,7 @@ func finishByHand(t *testing.T, f refusalLoopFixture, state string) {
 func (p pendingTerminalFixture) replacement(t *testing.T, steps Steps) *Loop {
 	t.Helper()
 	l := p.f.loop(t, steps, &itemContentStager{})
-	l.cfg.Policy.Backends = map[string]Backend{"fixture": {Adapter: "fixture"}}
+	l.cfg.Policy.Backends = map[string]Backend{"fixture": {Adapter: fixtureAdapterPath(t)}}
 	l.cfg.Lanes = []string{"lane-1"}
 	return l
 }

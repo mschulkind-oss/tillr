@@ -301,7 +301,7 @@ func TestRewriteHistory20261125FiveCandidatesAndConflict(t *testing.T) {
 		trunkSquash: trunk,
 	}
 	l := f.loop(t, steps, &itemContentStager{})
-	l.cfg.Policy.Backends = map[string]Backend{"fixture": {Adapter: "fixture"}}
+	l.cfg.Policy.Backends = map[string]Backend{"fixture": {Adapter: fixtureAdapterPath(t)}}
 	holdWALKeeper(t, f.storePath)
 
 	// Verify planner schedules examination (never ActionDispatch) for the 5 carried
