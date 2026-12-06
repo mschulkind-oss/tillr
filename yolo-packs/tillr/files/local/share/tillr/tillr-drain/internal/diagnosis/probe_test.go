@@ -47,7 +47,7 @@ func TestRunProbeChecksModelCredentialAndTools(t *testing.T) {
 
 	// Example placeholder model fails.
 	placeholderModel := okSpec
-	placeholderModel.Model = "example-vendor/model-medium"
+	placeholderModel.Model = "example-vendor/model-placeholder"
 	if res := RunProbe(placeholderModel); res.Passed {
 		t.Fatal("example placeholder model must fail")
 	}
