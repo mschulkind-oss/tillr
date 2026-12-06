@@ -295,7 +295,7 @@ func TestProposalLoopOrderCompletedOutputsAndRestart(t *testing.T) {
 			runGit(t, f.root, "add", ".")
 			runGit(t, f.root, "commit", "-qm", "proposal fixture")
 			fixtureWrite(t, f, func(tx *store.Tx) error {
-				_, err := tx.Exec(`UPDATE items SET state='done' WHERE item_id='item-b'`)
+				_, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='item-b'`)
 				return err
 			})
 			steps := &proposalSteps{workflowSteps: base, mode: mode}

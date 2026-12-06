@@ -118,13 +118,16 @@ func TestFixerChecksAndTrunkFixerWait(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at,seat) VALUES('fixer-main-abc123','Fix trunk','queued',?,'build')`, now.UnixMilli()); err != nil {
+		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at,seat) VALUES('fixer-main-abc123','Fix trunk','in-queue',?,'build')`, now.UnixMilli()); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`INSERT INTO item_criteria(item_id,criterion_id,text,state,claim_class) VALUES('fixer-main-abc123','trunk-green','Fix trunk (red: chk-1, chk-2)','not-done','verification-only')`); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at,seat) VALUES('fixer-main-def456','Fix trunk','blocked',?,'build')`, now.UnixMilli()); err != nil {
+		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at,seat) VALUES('fixer-main-def456','Fix trunk','in-queue',?,'build')`, now.UnixMilli()); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET state='blocked' WHERE item_id='fixer-main-def456'`); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`INSERT INTO item_criteria(item_id,criterion_id,text,state,claim_class) VALUES('fixer-main-def456','trunk-green','Fix trunk (red: chk-3)','not-done','verification-only')`); err != nil {
