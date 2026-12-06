@@ -798,20 +798,46 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 	} else if spec.Isolated {
 		metadataDir = run.NodeDir(laneDir, spec.RunID)
 	}
+	eligibleForCallSuspends := spec.EndingCapability == run.EndingCallSuspends && !spec.Isolated && !isFork && spec.BlockConflict == nil && spec.SplitCall == nil && spec.RewriteCall == nil && !spec.FilingRead && spec.RepeatedUnfixed == nil && !item.IsCommentItem(spec.ItemID) &&
+		((spec.Node == nil && (recorded.Seat == "" || recorded.Seat == "build")) ||
+			(spec.Node != nil && spec.Node.Kind == "agent" && spec.Node.Seat == "build" && spec.Node.Access == "write"))
 	if spec.SessionID != "" {
-		previous, err := ReadSessionID(metadataDir)
-		if err != nil {
-			return err
+		resolved := false
+		if s.Root != "" {
+			var runIDs []string
+			if spec.Returned != nil && spec.Returned.WorkerSession != nil && spec.Returned.WorkerSession.RunID != "" {
+				runIDs = append(runIDs, spec.Returned.WorkerSession.RunID)
+			}
+			if spec.PreviousRunID != "" {
+				runIDs = append(runIDs, spec.PreviousRunID)
+			}
+			for _, runID := range runIDs {
+				runDir := RunDir(s.Root, runID)
+				if id, err := ReadSessionID(runDir); err == nil && id == spec.SessionID {
+					capability, err = stagedEndingCapability(runDir)
+					if err != nil {
+						return err
+					}
+					resolved = true
+					break
+				}
+			}
 		}
-		if previous == spec.SessionID {
-			capability, err = stagedEndingCapability(metadataDir)
+		if !resolved {
+			previous, err := ReadSessionID(metadataDir)
 			if err != nil {
 				return err
 			}
+			if previous == spec.SessionID {
+				capability, err = stagedEndingCapability(metadataDir)
+				if err != nil {
+					return err
+				}
+			} else if eligibleForCallSuspends {
+				capability = run.EndingCallSuspends
+			}
 		}
-	} else if spec.EndingCapability == run.EndingCallSuspends && !spec.Isolated && !isFork && spec.BlockConflict == nil && spec.SplitCall == nil && spec.RewriteCall == nil && !spec.FilingRead && spec.RepeatedUnfixed == nil && !item.IsCommentItem(spec.ItemID) &&
-		((spec.Node == nil && (recorded.Seat == "" || recorded.Seat == "build")) ||
-			(spec.Node != nil && spec.Node.Kind == "agent" && spec.Node.Seat == "build" && spec.Node.Access == "write")) {
+	} else if eligibleForCallSuspends {
 		capability = run.EndingCallSuspends
 	}
 	stagedUnprovedBase := trunkNotice != ""

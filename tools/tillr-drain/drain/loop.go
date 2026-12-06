@@ -2557,6 +2557,24 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 						}
 						continue
 					}
+					if conflict.RunID != "" && l.cfg.Root != "" {
+						objectorRunDir := RunDir(l.cfg.Root, conflict.RunID)
+						if id, idErr := ReadSessionID(objectorRunDir); idErr == nil && id == conflict.ObjectorSessionID {
+							cap, capErr := stagedEndingCapability(objectorRunDir)
+							if capErr != nil {
+								if holdErr := failStage("restore objector ending capability", capErr); holdErr != nil {
+									return nil, holdErr
+								}
+								continue
+							}
+							if wErr := os.WriteFile(filepath.Join(laneDir, endingCapabilityFile), []byte(cap+"\n"), 0o644); wErr != nil {
+								if holdErr := failStage("restore objector ending capability", wErr); holdErr != nil {
+									return nil, holdErr
+								}
+								continue
+							}
+						}
+					}
 				}
 			}
 		}
