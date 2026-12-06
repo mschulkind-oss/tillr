@@ -499,7 +499,7 @@ func (l *Loop) renderStagedRequest(d Decision, at time.Time) (string, error) {
 		return "", Externalf("creating the request directory %s: %v", requests, err)
 	}
 	input := filepath.Join(requests, req.RunID+".request.json")
-	if err := os.WriteFile(input, body, 0o644); err != nil {
+	if err := writeFileAtomic(input, body, 0o644); err != nil {
 		return "", Externalf("writing %s: %v", input, err)
 	}
 	return input, nil

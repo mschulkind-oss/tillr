@@ -3,14 +3,18 @@ package drain
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/restart"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -215,5 +219,83 @@ func TestPendingRestartAnsweredDuringSlowStagePreservesStagedRun(t *testing.T) {
 				return nil
 			})
 		})
+	}
+}
+
+func TestRenderStagedRequestAtomicUnderConcurrentReads(t *testing.T) {
+	f := newRefusalLoopFixtureWithLanes(t, 1, "item-a")
+	l := f.loop(t, &recordingSteps{}, stagerFunc(func(context.Context, StageSpec) error { return nil }))
+	d := Decision{
+		ItemID: "item-a",
+		LaneID: "lane-1",
+		RunRequest: &run.Request{
+			RunID:   "run-atomic-req",
+			ItemID:  "item-a",
+			LaneID:  "lane-1",
+			Backend: "native",
+			Command: []string{"/bin/true"},
+		},
+	}
+
+	reqPath, err := l.renderStagedRequest(d, l.cfg.Now().UTC())
+	if err != nil {
+		t.Fatalf("initial renderStagedRequest: %v", err)
+	}
+
+	const writers = 4
+	const readers = 4
+	const iters = 100
+	var wg sync.WaitGroup
+	errs := make(chan error, writers*iters+readers*iters)
+
+	for range writers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range iters {
+				if _, err := l.renderStagedRequest(d, l.cfg.Now().UTC()); err != nil {
+					errs <- err
+					return
+				}
+			}
+		}()
+	}
+
+	for range readers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range iters {
+				raw, err := os.ReadFile(reqPath)
+				if err != nil {
+					errs <- err
+					return
+				}
+				env, err := record.Decode(raw)
+				if err != nil {
+					errs <- err
+					return
+				}
+				if env.Kind != run.RequestKind {
+					errs <- errors.New("unexpected envelope kind: " + env.Kind)
+					return
+				}
+			}
+		}()
+	}
+
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent request envelope read/write failed: %v", err)
+	}
+	entries, err := os.ReadDir(filepath.Dir(reqPath))
+	if err != nil {
+		t.Fatalf("reading requests dir: %v", err)
+	}
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".tmp") {
+			t.Fatalf("leftover temp file in requests dir: %s", entry.Name())
+		}
 	}
 }

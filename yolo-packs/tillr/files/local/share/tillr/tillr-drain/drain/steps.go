@@ -262,7 +262,7 @@ func (s *ProcessSteps) Run(ctx context.Context, req run.Request) (run.Record, st
 		return run.Record{}, "", Externalf("creating the request directory %s: %v", requests, err)
 	}
 	input := filepath.Join(requests, req.RunID+".request.json")
-	if err := os.WriteFile(input, body, 0o644); err != nil {
+	if err := writeFileAtomic(input, body, 0o644); err != nil {
 		return run.Record{}, "", Externalf("writing %s: %v", input, err)
 	}
 	args := []string{"exec",
@@ -643,16 +643,43 @@ func (s *ProcessSteps) hasSettledDetachedGate(candidate Candidate) bool {
 	return detachedGateSettled(candidate, d)
 }
 
+func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
 func writeJSONAtomic(path string, v any) error {
 	body, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, body, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return writeFileAtomic(path, body, 0o600)
 }
 
 func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate Candidate) (detachedGateHandle, error) {
