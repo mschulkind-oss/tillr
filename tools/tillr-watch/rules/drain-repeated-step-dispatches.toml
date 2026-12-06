@@ -3,6 +3,10 @@
 # adapter refused the brief. Read registered run.allocate events (which carry
 # item_id, node, lane_id, and run_id), count starts per (item_id, node), and
 # warn at five or more runs within ten minutes.
+#
+# Concurrent post-gate review readers carry distinct post-gate-<slug> node
+# names so each reader's dispatches are counted separately; legacy -pgr-
+# allocations recorded under node = "review" are excluded here.
 [[rule]]
 id = "drain-repeated-step-dispatches"
 scope = "core"
@@ -14,6 +18,7 @@ events = ["run.allocate"]
 [rule.when]
 group_by = ["item_id", "node"]
 pattern = "count_in_window"
+match = 'not (event.node == "review" and event.run_id matches "-pgr-")'
 threshold = 5
 window = "10m"
 

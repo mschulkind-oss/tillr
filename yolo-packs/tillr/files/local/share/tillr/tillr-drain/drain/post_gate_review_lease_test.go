@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -311,6 +312,9 @@ func TestPostGateReaderStagedBriefsPassPreflight(t *testing.T) {
 			cmd := exec.Command("sh", "-c", `. "$1"; PROG=run-pi; preflight_brief "$2"`, "test", preflight, briefPath)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Errorf("preflight_brief rejected staged post-gate reader brief %s: %v: %s", briefPath, err, out)
+			}
+			if !strings.HasPrefix(req.Node, "post-gate-") || req.Node != req.NodeID {
+				t.Errorf("reader %s node = (%q, %q), want matching post-gate-* node and node_id", req.RunID, req.Node, req.NodeID)
 			}
 			mu.Lock()
 			checked = append(checked, req.Seat)

@@ -107,6 +107,16 @@ func TestDrainRepeatedStepDispatchesRule(t *testing.T) {
 		t.Fatalf("item whose steps each run once opened notices: %+v", notices)
 	}
 
+	// Six concurrent post-gate review readers for the same item in one pass stay quiet,
+	// both with distinct post-gate-<slug> nodes and with legacy node="review" + -pgr- run IDs.
+	for i, slug := range []string{"compliance-1111", "landing-2222", "plan-a-3333", "audit-a-4444", "audit-b-5555", "audit-c-6666"} {
+		allocate(fmt.Sprintf("run-item-pgr-a2-n1-judge-pgr-%s", slug), "item-pgr", "post-gate-"+slug, "lane-pgr", now.Add(-time.Duration(6-i)*time.Second))
+		allocate(fmt.Sprintf("run-item-pgr-legacy-a2-n1-judge-pgr-%s", slug), "item-pgr-legacy", "review", "lane-pgr-legacy", now.Add(-time.Duration(6-i)*time.Second))
+	}
+	if notices := pending(); len(notices) != 0 {
+		t.Fatalf("concurrent post-gate review readers opened notices: %+v", notices)
+	}
+
 	// An expired fifth run older than ten minutes, four runs of the same step in the window,
 	// and four runs of the same step on another item all stay quiet.
 	allocate("run-item-loop-a0-n3", "item-loop", "verify", "express-1", now.Add(-11*time.Minute))
@@ -156,6 +166,21 @@ func TestDrainRepeatedStepDispatchesRule(t *testing.T) {
 	}
 	if st, err := e.ReadStatus(ctx, func(string) (bool, error) { return false, nil }); err != nil || len(st.Alerts) != 0 {
 		t.Fatalf("episode should resolve once fewer than five runs remain in the 10m window, got %+v (err=%v)", st.Alerts, err)
+	}
+
+	// Sequential retries of a single post-gate reader still trigger the rule at five runs in ten minutes.
+	for i := 1; i <= 5; i++ {
+		allocate(fmt.Sprintf("run-item-pgr-loop-a2-n1-judge-pgr-compliance-1111-%d", i), "item-pgr-loop", "post-gate-compliance-1111", "lane-pgr-loop", now.Add(-time.Duration(5-i)*time.Minute))
+	}
+	pgrLoop := pending()
+	if !slices.ContainsFunc(pgrLoop, func(n watch.Notice) bool {
+		return n.Bundle.RuleID == ruleID && n.Bundle.Subject == "item-pgr-loop/post-gate-compliance-1111"
+	}) {
+		t.Fatalf("want warning notice for item-pgr-loop/post-gate-compliance-1111, got %+v", pgrLoop)
+	}
+	now = now.Add(11 * time.Minute)
+	if _, err := e.EvaluateRules(ctx); err != nil {
+		t.Fatal(err)
 	}
 
 	// Evaluating all command-eligible rules in config/tillr/watch on five run.allocate

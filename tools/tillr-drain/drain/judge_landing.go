@@ -1197,7 +1197,7 @@ func (l *Loop) runPostGateReader(ctx context.Context, c Candidate, group string,
 		return nil, Usagef("cannot build a %s request", s.Seat)
 	}
 	req.Seat, req.Access, req.ReadOnlyGroup = s.Seat, run.AccessReadOnly, group
-	req.NodeID, req.Node = "post-gate-"+slug, "review"
+	req.NodeID, req.Node = "post-gate-"+slug, "post-gate-"+slug
 	lane := l.laneDirPath(c.LaneID)
 	dir := run.NodeDir(lane, runID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
