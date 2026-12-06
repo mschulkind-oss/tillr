@@ -44,12 +44,17 @@ type liveDrain struct {
 
 func startLiveDrain(t *testing.T, ctx context.Context, bundle, target string, lanes int) *liveDrain {
 	t.Helper()
+	return startLiveDrainWithBinDir(t, ctx, bundle, target, sharedBinDir, lanes)
+}
+
+func startLiveDrainWithBinDir(t *testing.T, ctx context.Context, bundle, target, binDir string, lanes int) *liveDrain {
+	t.Helper()
 	w, err := scenario.CreateWorld(ctx, scenario.WorldOptions{
 		Dir:           filepath.Join(t.TempDir(), "world"),
 		BundlePath:    bundle,
 		TargetBackend: target,
 		SourceRoot:    sharedRoot,
-		BinDir:        sharedBinDir,
+		BinDir:        binDir,
 	})
 	if err != nil {
 		t.Fatalf("CreateWorld(%s): %v", target, err)
@@ -449,6 +454,49 @@ func TestScenarioTrunkFixer(t *testing.T) {
 	}
 }
 
+// wrapLandWithBarrier clones srcBinDir via symlinks and wraps tillr-land so its
+// first `pass` invocation pauses on barrier until released, preventing an early
+// landing from canceling a peer lane's still-finishing gate before it reaches
+// the lander.
+func wrapLandWithBarrier(t *testing.T, srcBinDir, barrier string) string {
+	t.Helper()
+	dst := filepath.Join(t.TempDir(), "bin")
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(srcBinDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		srcPath := filepath.Join(srcBinDir, e.Name())
+		dstPath := filepath.Join(dst, e.Name())
+		if e.Name() == "tillr-land" {
+			script := fmt.Sprintf(`#!/bin/sh
+if [ "$1" = "pass" ]; then
+  b="$TILLR_FAKE_STATE_DIR/barriers"
+  mkdir -p "$b"
+  if [ ! -f "$b/%s.release" ]; then
+    : > "$b/%s.reached"
+    while [ ! -f "$b/%s.release" ]; do
+      sleep 0.01
+    done
+  fi
+fi
+exec %q "$@"
+`, barrier, barrier, barrier, srcPath)
+			if err := os.WriteFile(dstPath, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if err := os.Symlink(srcPath, dstPath); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dst
+}
+
 func TestScenarioConflictRepair(t *testing.T) {
 	t.Parallel()
 	bundleDir := filepath.Join(sharedRoot, "tools", "tillr", "scenario", "testdata", "conflict-repair")
@@ -460,12 +508,16 @@ func TestScenarioConflictRepair(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 			defer cancel()
 
-			d := startLiveDrain(t, ctx, bundleDir, target, 2)
+			binDir := wrapLandWithBarrier(t, sharedBinDir, "land-first")
+			d := startLiveDrainWithBinDir(t, ctx, bundleDir, target, binDir, 2)
 
 			// Both lanes branch from the same trunk and are released together, then
 			// held inside routes-fast until both are gating on that trunk so neither
-			// can land before the other enters its gate and bypass the lander's
-			// squash-conflict check via a pre-gate rebase or gate-conflict cancel.
+			// can land before the other enters its gate. The land-first barrier then
+			// holds the first `tillr-land pass` until both candidates have completed
+			// gating and recorded `drain.gated` (strictly after unregisterActiveGate),
+			// preventing checkActiveGatesOnTrunkMove from canceling the peer's gate
+			// before it reaches the lander's squash-conflict check.
 			d.reached(t, "lane-one-ready")
 			d.reached(t, "lane-two-ready")
 			d.release(t, "lane-one-ready")
@@ -474,6 +526,8 @@ func TestScenarioConflictRepair(t *testing.T) {
 			d.reached(t, "gate-two")
 			d.release(t, "gate-one")
 			d.release(t, "gate-two")
+			d.waitStore(t, "both candidates gated", `SELECT COUNT(*) >= 2 FROM events WHERE kind = 'drain.gated'`)
+			d.release(t, "land-first")
 
 			d.finish(t, ctx)
 
