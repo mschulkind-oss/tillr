@@ -2175,7 +2175,7 @@ func (l *Loop) applyPlanTrunk(ctx context.Context, p plannedApplication, mainSHA
 		}
 		return false, nil, nil
 	}
-	if !stoppedByOperator(ctx, err) && ctx.Err() == nil && !errors.Is(err, errRestartPending) && !isStoreReadFailure(err) && p.decision.ItemID != "" && l.cfg.Store != "" {
+	if !stoppedByOperator(ctx, err) && ctx.Err() == nil && !errors.Is(err, errRestartPending) && !isStoreReadFailure(err) && !store.IsBusy(err) && p.decision.ItemID != "" && l.cfg.Store != "" {
 		reason := ReasonSettleFailed
 		if isDispatch(p.decision) {
 			reason = ReasonStageFailed
@@ -4190,7 +4190,7 @@ plans:
 		}
 		if d.Action == ActionHold {
 			if err := l.releasePathHeldCandidate(ctx, p); err != nil {
-				if !stoppedByOperator(ctx, err) && ctx.Err() == nil && !errors.Is(err, errRestartPending) && !isStoreReadFailure(err) && d.ItemID != "" && l.cfg.Store != "" {
+				if !stoppedByOperator(ctx, err) && ctx.Err() == nil && !errors.Is(err, errRestartPending) && !isStoreReadFailure(err) && !store.IsBusy(err) && d.ItemID != "" && l.cfg.Store != "" {
 					if holdErr := l.holdItemFault(ctx, Candidate{ItemID: d.ItemID, LaneID: d.LaneID}, ReasonSettleFailed, "clean up: "+err.Error()); holdErr == nil {
 						continue
 					}

@@ -589,7 +589,7 @@ func (l *Loop) holdExaminationFailure(ctx context.Context, d Decision, work *pen
 	}
 	code := ExitCode(failure)
 	if ctx.Err() != nil || stoppedByOperator(ctx, failure) || errors.Is(failure, context.Canceled) ||
-		errors.Is(failure, errRestartPending) || code == record.ExitUsage || (code == record.ExitIncompatible && !isStoreReadFailure(failure)) {
+		errors.Is(failure, errRestartPending) || store.IsBusy(failure) || code == record.ExitUsage || (code == record.ExitIncompatible && !isStoreReadFailure(failure)) {
 		return failure
 	}
 	if terminal := asItemTerminal(failure); terminal != nil {

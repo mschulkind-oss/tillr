@@ -440,3 +440,40 @@ func TestStagingSQLiteBusyRetriesWithoutStageFailedHold(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A SQLITE_BUSY error during examination is transient store contention, not a per-item
+// settlement fault: holdExaminationFailure returns the busy error without recording
+// settle-failed so the loop retries examination on a later pass.
+func TestExaminationSQLiteBusyReturnsBusyWithoutSettleFailedHold(t *testing.T) {
+	t.Parallel()
+	f := newRefusalLoopFixtureWithLanes(t, 1, "item-a")
+	loop := f.loop(t, &recordingSteps{}, noopStager{})
+	stager := &busyTwiceStager{storePath: f.storePath}
+	busyProbeErr := stager.Stage(context.Background(), StageSpec{ItemID: "item-a", RunID: "run-item-a-a1"})
+	if !store.IsBusy(busyProbeErr) {
+		t.Fatalf("busyProbeErr = %v, want store.IsBusy", busyProbeErr)
+	}
+	d := Decision{
+		ItemID:     "item-a",
+		LaneID:     "lane-1",
+		RunRequest: &run.Request{ItemID: "item-a", RunID: "run-item-a-a1", LaneID: "lane-1"},
+	}
+	holdErr := loop.holdExaminationFailure(context.Background(), d, &pendingWork{Decision: d}, ActionSettle, busyProbeErr)
+	if !store.IsBusy(holdErr) {
+		t.Fatalf("holdExaminationFailure(SQLITE_BUSY) = %v, want store.IsBusy error returned without holding", holdErr)
+	}
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if f, ok := faults["item-a"]; ok {
+			t.Fatalf("holdExaminationFailure recorded fault %+v for SQLITE_BUSY", f)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
