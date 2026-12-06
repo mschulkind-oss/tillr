@@ -29,6 +29,51 @@ func TestReviewCheckComplianceBriefBundlesPolicies(t *testing.T) {
 			t.Errorf("brief lacks %q", want)
 		}
 	}
+	if strings.Contains(b, "truncated:") || strings.Contains(b, "omitted:") {
+		t.Errorf("small brief unexpectedly truncated: %s", b)
+	}
+}
+
+func TestReviewCheckComplianceBriefBoundsLargeFiles(t *testing.T) {
+	t.Parallel()
+	bigLine := strings.Repeat("a", 1024) + "\n"
+	bigContent := strings.Repeat(bigLine, 120) // ~120 KiB
+	bigDiff := "+" + strings.Repeat("b", 80*1024)
+
+	// Single oversized file is truncated within ComplianceMaxFileBytes.
+	in := ComplianceInput{
+		BaseSHA: "aaa", HeadSHA: "bbb", VerdictPath: "v.json",
+		Policies: []reviewrules.RulebookMatch{
+			{Rulebook: reviewrules.Rulebook{ID: "repo-pack"}, Files: []string{"yolo-packs/big.go"}},
+		},
+		Files: []ComplianceFile{{Path: "yolo-packs/big.go", Content: bigContent, Diff: bigDiff}},
+	}
+	single := ComplianceBrief(in)
+	if len(single) > ComplianceMaxFileBytes+8*1024 {
+		t.Fatalf("single-file brief too large: %d bytes", len(single))
+	}
+	if !strings.Contains(single, "[truncated:") || !strings.Contains(single, "read yolo-packs/big.go in worktree") {
+		t.Errorf("missing truncation notice in single-file brief")
+	}
+
+	// Many large files are bounded by ComplianceMaxTotalBytes and overflow files are omitted.
+	in.Files = nil
+	in.Policies[0].Files = nil
+	for i := range 6 {
+		p := strings.Replace("yolo-packs/fileN.go", "N", string(rune('0'+i)), 1)
+		in.Policies[0].Files = append(in.Policies[0].Files, p)
+		in.Files = append(in.Files, ComplianceFile{Path: p, Content: bigContent, Diff: "+x\n"})
+	}
+	multi := ComplianceBrief(in)
+	if len(multi) > ComplianceMaxTotalBytes+16*1024 {
+		t.Fatalf("multi-file brief exceeded budget: %d bytes", len(multi))
+	}
+	if !strings.Contains(multi, "Content and diff omitted: compliance brief size budget") {
+		t.Errorf("expected omission notice for overflow files")
+	}
+	if !strings.Contains(multi, "yolo-packs/file5.go") {
+		t.Errorf("expected overflow file path to still be listed")
+	}
 }
 
 func TestReviewCheckComplianceVerdict(t *testing.T) {

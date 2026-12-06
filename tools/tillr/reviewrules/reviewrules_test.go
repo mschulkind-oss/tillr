@@ -400,6 +400,17 @@ func TestShippedAndRepoRulebooks(t *testing.T) {
 		t.Fatalf("plan and roadmap matched %v", matchedIDs(plan))
 	}
 
+	// Generated web distribution assets under yolo-packs/ are excluded from repo-pack-and-scope-rules.
+	for _, p := range []string{
+		"yolo-packs/tillr/files/local/share/tillr/tillr-view/web/dist/index.html",
+		"yolo-packs/tillr/files/local/share/tillr/tillr-view/web/dist/assets/index-DdxI23fp.js",
+	} {
+		got := ClassifyCandidate(books, settings.Review{}, Candidate{Stage: StageFinalMerge, Files: []FileChange{{Path: p, After: "bundle"}}})
+		if len(got.Rulebooks) != 0 {
+			t.Errorf("dist asset %s matched %v", p, matchedIDs(got))
+		}
+	}
+
 	// A mixed commit bundles every matching policy into one run.
 	mixed := ClassifyCandidate(books, settings.Review{}, Candidate{Stage: StageFinalMerge, Files: []FileChange{
 		{Path: "AGENTS.md", After: "rules"},

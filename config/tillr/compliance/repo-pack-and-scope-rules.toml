@@ -1,6 +1,7 @@
 id = "repo-pack-and-scope-rules"
 summary = "This repository's agent guide, loop settings, tillr config, skills and pack follow the file-level rules of AGENTS.md."
 include = ["AGENTS.md", ".tillr.toml", "config/tillr/**", ".agents/skills/**", "yolo-packs/**"]
+exclude = ["yolo-packs/**/web/dist/**"]
 stages = ["final_merge"]
 sources = ["AGENTS.md"]
 

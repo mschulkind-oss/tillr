@@ -6,8 +6,16 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/mschulkind-oss/tillr/reviewrules"
+)
+
+// Compliance brief size bounds (bytes of embedded file content and diff) so large
+// candidates stay within backend model working context windows.
+const (
+	ComplianceMaxTotalBytes = 128 * 1024
+	ComplianceMaxFileBytes  = 64 * 1024
 )
 
 // Compliance verdict outcomes.
@@ -72,11 +80,54 @@ func ComplianceBrief(in ComplianceInput) string {
 		}
 	}
 	b.WriteString("\n## Changed files\n")
+	remaining := ComplianceMaxTotalBytes
 	for _, f := range in.Files {
+		content := strings.TrimRight(f.Content, "\n")
+		diff := strings.TrimRight(f.Diff, "\n")
+		fileBudget := min(ComplianceMaxFileBytes, remaining)
+		if fileBudget <= 0 {
+			fmt.Fprintf(&b, "\n### %s\n\nContent and diff omitted: compliance brief size budget (%d bytes) reached; read %s in the worktree.\n",
+				f.Path, ComplianceMaxTotalBytes, f.Path)
+			continue
+		}
+		var contentShown, diffShown string
+		var contentTrunc, diffTrunc bool
+		if len(content)+len(diff) <= fileBudget {
+			contentShown, diffShown = content, diff
+		} else {
+			diffBudget := min(len(diff), max(fileBudget/3, fileBudget-len(content)))
+			diffShown, diffTrunc = truncateComplianceText(diff, diffBudget)
+			contentBudget := fileBudget - len(diffShown)
+			contentShown, contentTrunc = truncateComplianceText(content, contentBudget)
+		}
+		remaining -= len(contentShown) + len(diffShown)
+		if contentTrunc {
+			contentShown += fmt.Sprintf("\n... [truncated: showed %d of %d bytes; read %s in worktree]", len(contentShown), len(content), f.Path)
+		}
+		if diffTrunc {
+			diffShown += fmt.Sprintf("\n... [truncated: showed %d of %d bytes]", len(diffShown), len(diff))
+		}
 		fmt.Fprintf(&b, "\n### %s\n\nContent at %s:\n\n```text\n%s\n```\n\nDiff %s..%s:\n\n```diff\n%s\n```\n",
-			f.Path, in.HeadSHA, strings.TrimRight(f.Content, "\n"), in.BaseSHA, in.HeadSHA, strings.TrimRight(f.Diff, "\n"))
+			f.Path, in.HeadSHA, contentShown, in.BaseSHA, in.HeadSHA, diffShown)
 	}
 	return b.String()
+}
+
+func truncateComplianceText(s string, maxBytes int) (string, bool) {
+	if maxBytes <= 0 {
+		return "", len(s) > 0
+	}
+	if len(s) <= maxBytes {
+		return s, false
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	if nl := strings.LastIndexByte(s[:cut], '\n'); nl > cut/2 {
+		cut = nl
+	}
+	return s[:cut], true
 }
 
 // ComplianceFinding is one quoted objection of a compliance verdict.
