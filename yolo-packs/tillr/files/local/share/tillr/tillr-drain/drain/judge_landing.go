@@ -773,7 +773,16 @@ func (l *Loop) postGateReview(ctx context.Context, c Candidate, result *LoopResu
 			return l.restoreLaneWorktree(ctx, c, group, head)
 		},
 	}
+	handedOff, err := l.handoffPostGateLaneLease(ctx, c, group)
+	if err != nil {
+		return false, err
+	}
 	res, err := postgatereview.RunReaders(ctx, c.HeadSHA, readers, hooks)
+	if handedOff {
+		if restoreErr := l.restorePostGateLaneLease(context.WithoutCancel(ctx), c, group); restoreErr != nil && restart == nil && err == nil {
+			return false, restoreErr
+		}
+	}
 	if restart != nil {
 		return false, restart
 	}
@@ -1086,6 +1095,67 @@ func (l *Loop) postGateLandingBrief(ctx context.Context, c Candidate) (diffrevie
 	return in, nil
 }
 
+// handoffPostGateLaneLease transfers c.LaneID's lease from c.RunID to the post-gate
+// read-only group before concurrent reader sessions call run.ClaimLease, so readers do
+// not collide with the examination lease held on c.RunID. It answers whether it
+// transferred the lease (so the caller restores it to c.RunID once readers finish).
+func (l *Loop) handoffPostGateLaneLease(ctx context.Context, c Candidate, group string) (bool, error) {
+	if l.cfg.Store == "" || c.LaneID == "" || c.RunID == "" || group == "" {
+		return false, nil
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return false, err
+	}
+	defer s.Close()
+	transferred := false
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		retState, _, curRunID, _, found, err := run.ReadLaneEpoch(tx.Reader(), c.LaneID)
+		if err != nil {
+			return err
+		}
+		if !found || retState != run.LaneRetentionLeased || curRunID == nil || *curRunID != c.RunID {
+			return nil
+		}
+		if _, err := run.LeaseLane(tx, c.LaneID, group, nil, l.cfg.Now().UTC()); err != nil {
+			return err
+		}
+		transferred = true
+		return nil
+	})
+	return transferred, err
+}
+
+// restorePostGateLaneLease returns c.LaneID's lease to c.RunID after post-gate readers
+// finish (when the lane is free because the last reader settled, or still leased to
+// group because a reader did not settle), so landing and releaseExamination still see
+// the candidate's examination lease.
+func (l *Loop) restorePostGateLaneLease(ctx context.Context, c Candidate, group string) error {
+	if l.cfg.Store == "" || c.LaneID == "" || c.RunID == "" {
+		return nil
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		retState, _, curRunID, _, found, err := run.ReadLaneEpoch(tx.Reader(), c.LaneID)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return nil
+		}
+		if retState == run.LaneRetentionFree || (retState == run.LaneRetentionLeased && curRunID != nil && *curRunID == group) {
+			if _, err := run.LeaseLane(tx, c.LaneID, c.RunID, nil, l.cfg.Now().UTC()); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // runPostGateReader launches one fresh read-only reader session through the backend
 // policy, in the item's read-only group so concurrent readers share the lane's lease, and
 // answers the verdict it wrote to its declared output directory.
@@ -1130,6 +1200,7 @@ func (l *Loop) runPostGateReader(ctx context.Context, c Candidate, group string,
 	files := map[string]string{
 		BriefFile:            brief,
 		braceLiteralsFile:    strconv.Itoa(braceLiteralCount(brief)) + "\n",
+		"brief-kind":         "post-gate-reader\n",
 		endingCapabilityFile: run.EndingFooter + "\n",
 		SessionIDFile:        session + "\n",
 	}

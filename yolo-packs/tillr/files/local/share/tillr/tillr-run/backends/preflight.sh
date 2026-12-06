@@ -120,6 +120,22 @@ preflight_brief() {
         fi
         refuse "the brief '$1' carries a literal '{{' that is not a template placeholder: it arrived in an item field (the title, the body reference, a criterion or an allowed path), so the item's record is the thing to fix and backends/brief-template.md is not"
     fi
+    # Bespoke judge/post-gate-reader briefs do not use backends/brief-template.md, so they
+    # skip the worker-template section check while keeping empty and placeholder checks.
+    brief_kind=$(lane_path "$1" brief-kind)
+    if [ -r "$brief_kind" ]; then
+        kind=$(tr -d ' \t\r\n' < "$brief_kind")
+        case $kind in
+            post-gate-reader|bespoke) return 0 ;;
+            template) ;;
+            *) refuse "invalid brief-kind '$kind' in '$brief_kind'" ;;
+        esac
+    elif ! printf '%s\n' "$template_text" | grep -q '^## Header' \
+        && printf '%s\n' "$template_text" | grep -qx '## Files' \
+        && printf '%s\n' "$template_text" | grep -q '^- Verdict file: '; then
+        # Compatibility with post-gate reader briefs staged before brief-kind was written.
+        return 0
+    fi
     headings=$REQUIRED_HEADINGS
     contract="all ten of the template's sections"
     capability=$(lane_path "$1" ending-capability)

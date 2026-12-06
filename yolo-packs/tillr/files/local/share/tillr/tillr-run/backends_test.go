@@ -619,3 +619,124 @@ func TestTriageBriefTemplatePreflightAndNoLandingHooks(t *testing.T) {
 		t.Fatalf("triage brief unexpectedly enabled lane-worktree hooks:\n%s", argvStr)
 	}
 }
+
+func TestBriefPreflightAcceptsPostGateReaderBriefs(t *testing.T) {
+	preflight, err := filepath.Abs(filepath.Join("backends", "preflight.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runPreflight := func(brief string) ([]byte, error) {
+		cmd := exec.Command("sh", "-c", `. "$1"; PROG=test; preflight_brief "$2"`, "test", preflight, brief)
+		return cmd.CombinedOutput()
+	}
+
+	complianceBrief := "You are the compliance officer for a change before it lands. You did not write\nit. Nothing you do may change this worktree.\n\n## Files\n\n- Change: aaa..bbb\n- Verdict file: /tmp/verdict.json\n\n## Policies\n\n### Policy p1\n"
+	landingBrief := "You are reviewing a change before it lands on the main branch. You did not\nwrite it. Nothing you do may change this worktree.\n\n## Files\n\n- Diff: /tmp/candidate.diff\n- Verdict file: /tmp/verdict.json\n\n## Item\n\nFix bug\n"
+	bespokeBrief := "Custom non-template reader brief.\n\n## Instructions\n\nCheck the diff.\n"
+
+	for _, tc := range []struct {
+		name      string
+		body      string
+		briefKind string // empty means omit brief-kind file
+		literals  string
+		wantOK    bool
+		wantMsg   string
+	}{
+		{
+			name:      "compliance brief with brief-kind marker",
+			body:      complianceBrief,
+			briefKind: "post-gate-reader\n",
+			literals:  "0\n",
+			wantOK:    true,
+		},
+		{
+			name:      "landing brief with brief-kind marker",
+			body:      landingBrief,
+			briefKind: "post-gate-reader\n",
+			literals:  "0\n",
+			wantOK:    true,
+		},
+		{
+			name:      "compliance brief without brief-kind marker",
+			body:      complianceBrief,
+			briefKind: "",
+			literals:  "0\n",
+			wantOK:    true,
+		},
+		{
+			name:      "landing brief without brief-kind marker",
+			body:      landingBrief,
+			briefKind: "",
+			literals:  "0\n",
+			wantOK:    true,
+		},
+		{
+			name:      "bespoke brief with brief-kind marker",
+			body:      bespokeBrief,
+			briefKind: "bespoke\n",
+			literals:  "0\n",
+			wantOK:    true,
+		},
+		{
+			name:      "post-gate reader brief still refuses unfilled placeholder",
+			body:      complianceBrief + "\n{{UNFILLED}}\n",
+			briefKind: "post-gate-reader\n",
+			literals:  "0\n",
+			wantOK:    false,
+			wantMsg:   "unfilled template placeholder",
+		},
+		{
+			name:      "post-gate reader brief still refuses empty file",
+			body:      "",
+			briefKind: "post-gate-reader\n",
+			literals:  "0\n",
+			wantOK:    false,
+			wantMsg:   "missing or empty",
+		},
+		{
+			name:      "invalid brief-kind is refused",
+			body:      complianceBrief,
+			briefKind: "unknown-kind\n",
+			literals:  "0\n",
+			wantOK:    false,
+			wantMsg:   "invalid brief-kind",
+		},
+		{
+			name:      "non-reader brief missing Header is still refused",
+			body:      bespokeBrief,
+			briefKind: "",
+			literals:  "0\n",
+			wantOK:    false,
+			wantMsg:   "no '## Header' section",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := scratch(t, strings.ReplaceAll(tc.name, " ", "-"))
+			brief := filepath.Join(dir, "brief.md")
+			if err := os.WriteFile(brief, []byte(tc.body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "brace-literals"), []byte(tc.literals), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if tc.briefKind != "" {
+				if err := os.WriteFile(filepath.Join(dir, "brief-kind"), []byte(tc.briefKind), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out, err := runPreflight(brief)
+			if tc.wantOK {
+				if err != nil {
+					t.Fatalf("preflight_brief refused %s: %v: %s", tc.name, err, out)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("preflight_brief accepted %s, want refusal containing %q", tc.name, tc.wantMsg)
+			}
+			if !strings.Contains(string(out), tc.wantMsg) {
+				t.Fatalf("preflight_brief refusal for %s = %q, want substring %q", tc.name, string(out), tc.wantMsg)
+			}
+		})
+	}
+}

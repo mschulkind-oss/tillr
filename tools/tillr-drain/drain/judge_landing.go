@@ -1200,6 +1200,7 @@ func (l *Loop) runPostGateReader(ctx context.Context, c Candidate, group string,
 	files := map[string]string{
 		BriefFile:            brief,
 		braceLiteralsFile:    strconv.Itoa(braceLiteralCount(brief)) + "\n",
+		"brief-kind":         "post-gate-reader\n",
 		endingCapabilityFile: run.EndingFooter + "\n",
 		SessionIDFile:        session + "\n",
 	}

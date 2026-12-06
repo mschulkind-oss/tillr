@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -263,4 +264,77 @@ func TestPostGateReviewLeaseHandoff(t *testing.T) {
 			t.Fatalf("lane = (%q, %q), want (%q, %q)", state, owner, run.LaneStateLeased, "other-run")
 		}
 	})
+}
+
+func TestPostGateReaderStagedBriefsPassPreflight(t *testing.T) {
+	ctx := context.Background()
+	preflight, err := filepath.Abs(filepath.Join("..", "..", "tillr-run", "backends", "preflight.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	p := newPGFixture(t, "item-a")
+	head := p.commit(t, "add note", map[string]string{"notes/a.txt": "clean\n"})
+	c := p.candidate("item-a", "run-item-a-preflight", p.base, head)
+
+	policy := &Policy{
+		DefaultBackend: "fixture",
+		Backends:       map[string]Backend{"fixture": {Adapter: "fixture"}},
+		Seats: map[string]string{
+			reviewcheck.ReaderCompliance: "fixture",
+			reviewcheck.ReaderReview:     "fixture",
+		},
+	}
+
+	var mu sync.Mutex
+	var checked []string
+	steps := &leaseClaimingSteps{
+		storePath: p.l.cfg.Store,
+		root:      p.l.cfg.Root,
+		now:       p.l.cfg.Now,
+		verdict: func(req run.Request, _ int) string {
+			var briefPath string
+			for i := 0; i+1 < len(req.Command); i++ {
+				if req.Command[i] == "--brief" {
+					briefPath = req.Command[i+1]
+					break
+				}
+			}
+			if briefPath == "" {
+				t.Errorf("reader request %s missing --brief flag", req.RunID)
+				return ""
+			}
+			kindBytes, err := os.ReadFile(filepath.Join(filepath.Dir(briefPath), "brief-kind"))
+			if err != nil || string(kindBytes) != "post-gate-reader\n" {
+				t.Errorf("reader %s brief-kind = (%q, %v), want %q", req.RunID, string(kindBytes), err, "post-gate-reader\n")
+			}
+			cmd := exec.Command("sh", "-c", `. "$1"; PROG=run-pi; preflight_brief "$2"`, "test", preflight, briefPath)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Errorf("preflight_brief rejected staged post-gate reader brief %s: %v: %s", briefPath, err, out)
+			}
+			mu.Lock()
+			checked = append(checked, req.Seat)
+			mu.Unlock()
+			if req.Seat == reviewcheck.ReaderCompliance {
+				return pgCompliancePass
+			}
+			return pgLandingPass("notes/a.txt")
+		},
+	}
+	p.l.cfg.Steps = steps
+	p.l.cfg.Policy = policy
+	p.l.cfg.PostGateReaders = nil
+
+	leaseLaneForTest(t, p.l.cfg.Store, c.LaneID, c.RunID, p.l.cfg.Now().UTC())
+
+	advance, err := p.l.postGateReview(ctx, c, &LoopResult{})
+	if err != nil {
+		t.Fatalf("postGateReview error: %v", err)
+	}
+	if !advance {
+		t.Fatalf("postGateReview advance = false, want true")
+	}
+	if len(checked) != 2 {
+		t.Fatalf("checked %d reader briefs (%v), want 2", len(checked), checked)
+	}
 }
