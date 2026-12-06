@@ -385,7 +385,7 @@ func TestSelectionRules(t *testing.T) {
 	}
 
 	// 5. Unplaceable go.mod change triggers floor for module and replacing modules.
-	// tillr-watch no longer replaces tillr-drain, so it is not floored.
+	// tillr-watch and tillr-land no longer replace tillr-drain, so they are not floored.
 	sel, err = goaffected.SelectAffectedPackages(root, []string{"tools/tillr-drain/go.mod"}, nil, rootGraph, nil)
 	if err != nil {
 		t.Fatalf("SelectAffectedPackages(tillr-drain/go.mod): %v", err)
@@ -395,14 +395,17 @@ func TestSelectionRules(t *testing.T) {
 		floorMods[fm] = true
 	}
 	for _, wantMod := range []string{
+		"tools/tillr-cli",
 		"tools/tillr-drain",
-		"tools/tillr-land",
 		"tools/tillr-store",
 		"tools/tillr-view",
 	} {
 		if !floorMods[wantMod] {
 			t.Fatalf("floor_modules %v missing %s", sel.FloorModules, wantMod)
 		}
+	}
+	if floorMods["tools/tillr-land"] {
+		t.Fatalf("floor_modules %v unexpectedly includes tools/tillr-land", sel.FloorModules)
 	}
 	for _, item := range sel.Selected {
 		if floorMods[item.Module] {
