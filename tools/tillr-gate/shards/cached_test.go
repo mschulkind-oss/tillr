@@ -11,11 +11,20 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-gate/goaffected"
 	"github.com/mschulkind-oss/tillr-gate/internal/landlock"
 )
+
+var cacheBustSeq atomic.Uint64
+
+func uniqueCacheBust(t *testing.T) string {
+	t.Helper()
+	return fmt.Sprintf("%s-%d-%d-%d", t.Name(), os.Getpid(), time.Now().UnixNano(), cacheBustSeq.Add(1))
+}
 
 func clearGitRepoEnv(env []string) []string {
 	kept := make([]string, 0, len(env))
@@ -67,17 +76,23 @@ func TestCachedSubThresholdRunsSingleGroupAndHitsAcrossWorktrees(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(mod, "lib", "lib.go"), []byte("package lib\nfunc Val() int { return 1 }\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	subTest := `package sub
+	subTest := fmt.Sprintf(`package sub
 import (
 	"os"
 	"testing"
 )
+var cacheBust = %q
+func init() {
+	if cacheBust == "" {
+		panic("empty cacheBust")
+	}
+}
 func TestAlpha(t *testing.T) {}
 func Example() {
 	// Output:
 }
 func TestMain(m *testing.M) { os.Exit(m.Run()) }
-`
+`, uniqueCacheBust(t))
 	if err := os.WriteFile(filepath.Join(mod, "sub", "sub_test.go"), []byte(subTest), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +101,6 @@ func TestMain(m *testing.M) { os.Exit(m.Run()) }
 	wt2 := filepath.Join(root, "wt-two")
 	runGit(t, repo, "worktree", "add", "-q", wt2, "HEAD")
 
-	gocache := filepath.Join(root, "wt-gocache")
 	durable := filepath.Join(root, "wt-durable")
 	ev1 := filepath.Join(root, "ev1.json")
 	ev2 := filepath.Join(root, "ev2.json")
@@ -104,7 +118,6 @@ func TestMain(m *testing.M) { os.Exit(m.Run()) }
 		"--events", eventsFile, "--progress-file", progressFile,
 		"--progress-interval", "0.01", "--record", durationsFile,
 	}, map[string]string{
-		"GOCACHE":                      gocache,
 		"YOLO_DURABLE_DIR":             durable,
 		"TILLR_RUN_ID":                 "",
 		"TILLR_GO_SHARDS_EVIDENCE_OUT": ev1,
@@ -166,7 +179,6 @@ func TestMain(m *testing.M) { os.Exit(m.Run()) }
 		filepath.Join(wt2, "mod"), "-k", "6", "--cache", "--durations", durationsFile,
 		"--record", durationsFile,
 	}, map[string]string{
-		"GOCACHE":                      gocache,
 		"YOLO_DURABLE_DIR":             durable,
 		"TILLR_RUN_ID":                 "",
 		"TILLR_GO_SHARDS_EVIDENCE_OUT": ev2,
@@ -203,7 +215,6 @@ func TestMain(m *testing.M) { os.Exit(m.Run()) }
 	code3, out3, err3 := runCLIInSubprocess(t, []string{
 		mod, "-k", "2", "--durations", durationsFile,
 	}, map[string]string{
-		"GOCACHE":                      gocache,
 		"YOLO_DURABLE_DIR":             durable,
 		"TILLR_RUN_ID":                 "",
 		"TILLR_GO_SHARDS_EVIDENCE_OUT": ev3,
@@ -237,7 +248,12 @@ func TestCachedLargePackageShardsWithFormulaAndHitsOnRepeat(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(mod, "go.mod"), []byte("module example.com/largemod\n\ngo 1.22\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	lines := []string{"package largemod", `import "testing"`}
+	lines := []string{
+		"package largemod",
+		`import "testing"`,
+		fmt.Sprintf("var cacheBust = %q", uniqueCacheBust(t)),
+		`func init() { if cacheBust == "" { panic("empty") } }`,
+	}
 	for i := 0; i < 105; i++ {
 		lines = append(lines, fmt.Sprintf("func TestCase%03d(t *testing.T) {}", i))
 	}
@@ -245,12 +261,10 @@ func TestCachedLargePackageShardsWithFormulaAndHitsOnRepeat(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	gocache := filepath.Join(root, "large-gocache")
 	durable := filepath.Join(root, "large-durable")
 	ev1 := filepath.Join(root, "large-ev1.json")
 	ev2 := filepath.Join(root, "large-ev2.json")
 
-	t.Setenv("GOCACHE", gocache)
 	t.Setenv("YOLO_DURABLE_DIR", durable)
 	t.Setenv("TILLR_RUN_ID", "")
 
@@ -323,18 +337,25 @@ func TestCachedEdgeDigestInvalidationAndCLIEdgeDigest(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, "tools", "tillr-app", "go.mod"), []byte("module github.com/mschulkind-oss/tillr-app\n\ngo 1.22\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	appTest := `package app
+	nonce := uniqueCacheBust(t)
+	appTest := fmt.Sprintf(`package app
 import (
 	"os"
 	"testing"
 )
+var cacheBust = %q
+func init() {
+	if cacheBust == "" {
+		panic("empty")
+	}
+}
 func TestEdgeInputs(t *testing.T) { _ = os.Getenv("TILLR_GATE_EDGE_INPUTS") }
 func TestApp(t *testing.T) { _ = os.Getenv("TILLR_GATE_EDGE_INPUTS") }
-`
+`, nonce)
 	if err := os.WriteFile(filepath.Join(repo, "tools", "tillr-app", "app_test.go"), []byte(appTest), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(repo, "data", "input.txt"), []byte("v1\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, "data", "input.txt"), []byte("v1-"+nonce+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	edgesJSON := `{
@@ -363,7 +384,6 @@ func TestApp(t *testing.T) { _ = os.Getenv("TILLR_GATE_EDGE_INPUTS") }
 		t.Fatalf("expected empty stdout for unknown import path, got %q", outMiss)
 	}
 
-	gocache := filepath.Join(root, "edge-gocache")
 	durable := filepath.Join(root, "edge-durable")
 	appDir := filepath.Join(repo, "tools", "tillr-app")
 	durPath := filepath.Join(root, "durations.json")
@@ -373,7 +393,6 @@ func TestApp(t *testing.T) { _ = os.Getenv("TILLR_GATE_EDGE_INPUTS") }
 
 	runApp := func(evPath string) string {
 		code, stdout, stderr := runCLIInSubprocess(t, []string{appDir, "--cache", "--durations", durPath}, map[string]string{
-			"GOCACHE":                      gocache,
 			"YOLO_DURABLE_DIR":             durable,
 			"TILLR_RUN_ID":                 "",
 			"TILLR_GO_SHARDS_EVIDENCE_OUT": evPath,
@@ -402,7 +421,7 @@ func TestApp(t *testing.T) { _ = os.Getenv("TILLR_GATE_EDGE_INPUTS") }
 	}
 
 	// Changing declared reads invalidates cache.
-	if err := os.WriteFile(filepath.Join(repo, "data", "input.txt"), []byte("v2\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, "data", "input.txt"), []byte("v2-"+nonce+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if got := runApp(filepath.Join(root, "e-ev3.json")); got != "miss" {
@@ -436,7 +455,6 @@ func TestCachedFailureFormattingAndRunIDRefusal(t *testing.T) {
 	}
 
 	code, _, stderr := runCLIInSubprocess(t, []string{mod, "--cache", "--durations", durPath}, map[string]string{
-		"GOCACHE":          filepath.Join(root, "fail-gocache"),
 		"YOLO_DURABLE_DIR": filepath.Join(root, "fail-durable"),
 		"TILLR_RUN_ID":     "",
 	}, root)
@@ -486,7 +504,6 @@ func TestCachedFailureFormattingAndRunIDRefusal(t *testing.T) {
 		"TILLR_REPO_ROOT":  realRepoRoot,
 		"YOLO_DURABLE_DIR": root,
 		"TMPDIR":           root,
-		"GOCACHE":          filepath.Join(root, "allow-gocache"),
 	}, root)
 	if cAllow != 0 {
 		t.Fatalf("expected fixture under TMPDIR/YOLO_DURABLE_DIR to be allowed, got code=%d\nstdout=%s\nstderr=%s", cAllow, outAllow, errAllow)
@@ -502,7 +519,8 @@ func TestCachedCrossToolGoAffectedHitsGoTestShards(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(repo, "data"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(repo, "data", "edge.txt"), []byte("v1\n"), 0o644); err != nil {
+	nonce := uniqueCacheBust(t)
+	if err := os.WriteFile(filepath.Join(repo, "data", "edge.txt"), []byte("v1-"+nonce+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -513,15 +531,21 @@ func TestCachedCrossToolGoAffectedHitsGoTestShards(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(smallMod, "go.mod"), []byte("module github.com/mschulkind-oss/tillr-small\n\ngo 1.22\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	smallTest := `package small
+	smallTest := fmt.Sprintf(`package small
 import (
 	"os"
 	"testing"
 )
+var cacheBust = %q
+func init() {
+	if cacheBust == "" {
+		panic("empty")
+	}
+}
 func TestEdgeInputs(t *testing.T) { _ = os.Getenv("TILLR_GATE_EDGE_INPUTS") }
 func TestSmallA(t *testing.T) {}
 func TestSmallB(t *testing.T) {}
-`
+`, nonce)
 	if err := os.WriteFile(filepath.Join(smallMod, "small_test.go"), []byte(smallTest), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -539,6 +563,8 @@ func TestSmallB(t *testing.T) {}
 		`	"os"`,
 		`	"testing"`,
 		`)`,
+		fmt.Sprintf("var cacheBust = %q", nonce),
+		`func init() { if cacheBust == "" { panic("empty") } }`,
 		`func TestEdgeInputs(t *testing.T) { _ = os.Getenv("TILLR_GATE_EDGE_INPUTS") }`,
 	}
 	for i := 0; i < 105; i++ {
@@ -556,9 +582,7 @@ func TestSmallB(t *testing.T) {}
 		t.Fatal(err)
 	}
 
-	gocache := filepath.Join(root, "cross-gocache")
 	durable := filepath.Join(root, "cross-durable")
-	t.Setenv("GOCACHE", gocache)
 	t.Setenv("YOLO_DURABLE_DIR", durable)
 	t.Setenv("TILLR_RUN_ID", "")
 
