@@ -170,6 +170,41 @@ type Definition struct {
 	IntakeSources []string       `json:"intake_sources,omitempty"`
 	Hooks         *Hooks         `json:"hooks"`
 	Observability *Observability `json:"observability,omitempty"`
+	GraphPolicy   *GraphPolicy   `json:"graph_policy,omitempty"`
+}
+
+// GraphPolicy is the charter's optional policy for reshaping a running
+// workflow graph and bounding its size. It never relaxes the core invariants:
+// a started node is never altered, a proposer never replaces itself, and the
+// downstream input/output shape is always checked.
+type GraphPolicy struct {
+	// AllowDownstreamInsert lets a running stage's graph proposal insert one
+	// tracked stage or sub-workflow immediately downstream of itself.
+	AllowDownstreamInsert bool `json:"allow_downstream_insert,omitempty"`
+	// AllowAppendAfterFinished lets stages be appended when a finished item is
+	// reopened. Valid only when a finished state can move back to ready.
+	AllowAppendAfterFinished bool `json:"allow_append_after_finished,omitempty"`
+	// MaxExpandedNodes bounds an item's expanded workflow; 0 is unlimited.
+	MaxExpandedNodes int `json:"max_expanded_nodes,omitempty"`
+}
+
+// hasReopenTransition reports whether any lifecycle declares a move from a
+// finished state back to its ready state.
+func (d Definition) hasReopenTransition() bool {
+	lifecycles := []Lifecycle{d.topLifecycle()}
+	for _, k := range d.sortedKindNames() {
+		if lc, ok := d.LifecycleFor(k); ok {
+			lifecycles = append(lifecycles, lc)
+		}
+	}
+	for _, lc := range lifecycles {
+		for _, tr := range lc.Transitions {
+			if lc.IsFinished(tr.From) && tr.To == lc.Ready {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // DefaultCriterion is a criterion declared by a charter to apply to items
@@ -669,6 +704,14 @@ func (d Definition) Validate() error {
 			if !validRulePackPath(d.Observability.RulePack) {
 				return fmt.Errorf("observability.rule_pack: must be a clean relative .toml path, got %q", d.Observability.RulePack)
 			}
+		}
+	}
+	if gp := d.GraphPolicy; gp != nil {
+		if gp.MaxExpandedNodes < 0 {
+			return fmt.Errorf("graph_policy.max_expanded_nodes: must not be negative, got %d", gp.MaxExpandedNodes)
+		}
+		if gp.AllowAppendAfterFinished && !d.hasReopenTransition() {
+			return fmt.Errorf("graph_policy.allow_append_after_finished: requires a transition from a finished state back to ready")
 		}
 	}
 	if d.Hooks == nil {

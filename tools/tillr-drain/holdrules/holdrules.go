@@ -162,6 +162,7 @@ var Rules = map[string]Rule{
 	"left-undone-design":   {"waits on work", "queue", "design", HandlerDesigner, "seat:designer", "Worker left part of the request undone; needs design review"},
 	"design-under-comment": {"waits on work", "queue", "the comment item", HandlerDrain, "drain:awaitDependency", "Waiting on a related design comment item"},
 	"conflict-owner":       {"needs you", "queue", "owner", HandlerOwner, "rung:owner:decision", "Waiting on your decision to resolve a conflict"},
+	"workflow-size-budget": {"needs you", "queue", "owner; raise graph_policy.max_expanded_nodes in the charter or shrink the item's workflow", HandlerOwner, "rung:owner:decision", "Expanded workflow exceeds the charter's node size budget"},
 	"conflict-whale":       {"waits on work", "queue", "whale", HandlerWhale, "rung:whale", "Waiting on coordinator to resolve a conflict"},
 	"conflict-answered":    {"ready", "queue", "the next pass", HandlerDrain, "drain:dispatchReady", "Conflict resolved; ready to resume"},
 	"restaged: the earlier run's base lacked what made the item ready":              {"ready", "queue", "the next pass", HandlerDrain, "drain:dispatchReady", "Restaged onto a newer base; ready to run"},
@@ -307,7 +308,7 @@ func For(reason string) Rule {
 	if strings.HasPrefix(reason, "workflow-invalid: ") {
 		return Rules["workflow-invalid"]
 	}
-	for _, named := range []string{"node-failed", "run-link-missing", "node-answer-unread", "node-scope-outside-fence", "boundary-scope-escape", "prose-criteria-count", "backend-missing", "seat-unmapped", "icebox", "run-lost", "resume-failed", "session-lost", "candidate-record-incomplete", "adapter-refused"} {
+	for _, named := range []string{"node-failed", "run-link-missing", "node-answer-unread", "node-scope-outside-fence", "boundary-scope-escape", "prose-criteria-count", "backend-missing", "seat-unmapped", "icebox", "run-lost", "resume-failed", "session-lost", "candidate-record-incomplete", "adapter-refused", "workflow-size-budget"} {
 		if strings.HasPrefix(reason, named+": ") {
 			return Rules[named]
 		}

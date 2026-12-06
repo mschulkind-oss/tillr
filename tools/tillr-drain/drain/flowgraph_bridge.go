@@ -152,6 +152,10 @@ func replaceProposalGraph(w *Workflow, target string, inner *Workflow) (*Workflo
 	return flowgraph.ReplaceProposalGraph(w, target, inner)
 }
 
+func insertGraph(w *Workflow, mode, proposer string, inner *Workflow) (*Workflow, error) {
+	return flowgraph.InsertGraph(w, mode, proposer, inner)
+}
+
 func hasOverlappingWritePieces(inner *Workflow) (string, bool) {
 	return flowgraph.HasOverlappingWritePieces(inner)
 }

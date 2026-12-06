@@ -17,6 +17,9 @@ type GraphProposal struct {
 	Target   string         `json:"target"`
 	Workflow string         `json:"workflow"`
 	Args     map[string]any `json:"args,omitempty"`
+	// Insert, when set, adds Workflow without replacing anything: "downstream"
+	// or "append". Target then names the proposing stage itself.
+	Insert string `json:"insert,omitempty"`
 }
 
 func InGraphGroup(id, target string) bool { return workflow.InGraphGroup(id, target) }

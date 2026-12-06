@@ -163,4 +163,5 @@ waits-on-pieces
 words-altered
 words-missing
 workflow-invalid
+workflow-size-budget
 worktree-bound

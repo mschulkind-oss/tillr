@@ -110,6 +110,7 @@ const (
 	ReasonCompleteItemFault          = drainmodel.ReasonCompleteItemFault
 	ReasonConflictDesign             = drainmodel.ReasonConflictDesign
 	ReasonConflictOwner              = drainmodel.ReasonConflictOwner
+	ReasonWorkflowSizeBudget         = drainmodel.ReasonWorkflowSizeBudget
 	ReasonConflictWhale              = drainmodel.ReasonConflictWhale
 	ReasonVerifyRepeatedUnfixed      = drainmodel.ReasonVerifyRepeatedUnfixed
 	ReasonCriteriaUnjudged           = drainmodel.ReasonCriteriaUnjudged

@@ -2320,6 +2320,11 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 					hold = scopeErr.Error()
 				}
 			}
+			if hold == "" && loadErr == nil && w != nil {
+				if gp := p.rules().GraphPolicy; gp != nil && gp.MaxExpandedNodes > 0 && len(w.Stages) > gp.MaxExpandedNodes {
+					hold = fmt.Sprintf("%s: %d nodes exceed graph_policy.max_expanded_nodes %d", ReasonWorkflowSizeBudget, len(w.Stages), gp.MaxExpandedNodes)
+				}
+			}
 			if hold != "" {
 				decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: hold, From: "held", Attempt: p.nextAttempt(item.ItemID), Workflow: w}
 				if hold == ReasonRepeatingCall {

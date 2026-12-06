@@ -2,6 +2,7 @@ package definition
 
 import (
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -701,6 +702,38 @@ func TestKindsGitLandingFields(t *testing.T) {
 			_, err := Read(strings.NewReader(tc.raw))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got err=%v, want substring %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestGraphPolicy(t *testing.T) {
+	base := `{"definition":"findings","version":1,"states":["queued","waiting","closed","done"],"ready":"queued","blocked":"waiting","closed":"closed","finished":["done","closed"],"transitions":[{"from":"queued","to":"done"}%s],"prerequisites":[],"completes":"landing"%s}`
+	reopen := `,{"from":"done","to":"queued"}`
+	for _, tc := range []struct {
+		name, transitions, policy, wantErr string
+		want                               *GraphPolicy
+	}{
+		{"omitted", "", "", "", nil},
+		{"all fields", reopen, `,"graph_policy":{"allow_downstream_insert":true,"allow_append_after_finished":true,"max_expanded_nodes":12}`, "", &GraphPolicy{true, true, 12}},
+		{"empty object", "", `,"graph_policy":{}`, "", &GraphPolicy{}},
+		{"append needs reopen", "", `,"graph_policy":{"allow_append_after_finished":true}`, "graph_policy.allow_append_after_finished", nil},
+		{"negative budget", "", `,"graph_policy":{"max_expanded_nodes":-1}`, "graph_policy.max_expanded_nodes", nil},
+		{"unknown key", "", `,"graph_policy":{"surprise":true}`, "surprise", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, err := Read(strings.NewReader(fmt.Sprintf(base, tc.transitions, tc.policy)))
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(d.GraphPolicy, tc.want) {
+				t.Fatalf("got %+v, want %+v", d.GraphPolicy, tc.want)
 			}
 		})
 	}

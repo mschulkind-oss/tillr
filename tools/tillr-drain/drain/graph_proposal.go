@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -40,11 +41,19 @@ func (l *Loop) settleProposal(tx *store.Tx, d *Decision, artifacts []nodeArtifac
 		return nil
 	}
 	stage := d.Workflow.Stages[d.NodeIndex]
-	if len(stage.MayReplace) == 0 {
+	var policy definition.GraphPolicy
+	rec, err := definition.ForReader(tx.Reader())
+	if err != nil {
+		return err
+	}
+	if rec.Parsed.GraphPolicy != nil {
+		policy = *rec.Parsed.GraphPolicy
+	}
+	if len(stage.MayReplace) == 0 && !policy.AllowDownstreamInsert && !policy.AllowAppendAfterFinished {
 		return fmt.Errorf("proposal-not-allowed: %s", stage.ID)
 	}
 	var recorded, rule string
-	err := tx.QueryRow(`SELECT after_graph,rule FROM graph_revisions WHERE proposing_run=?`, d.RunRequest.RunID).Scan(&recorded, &rule)
+	err = tx.QueryRow(`SELECT after_graph,rule FROM graph_revisions WHERE proposing_run=?`, d.RunRequest.RunID).Scan(&recorded, &rule)
 	if err == nil {
 		if rule == "" {
 			var w Workflow
@@ -97,12 +106,29 @@ func (l *Loop) settleProposal(tx *store.Tx, d *Decision, artifacts []nodeArtifac
 		refuse("proposal-json", fmt.Errorf("trailing content"))
 	}
 	var next *Workflow
-	if rule == "" {
+	insert := p.Insert != ""
+	if rule == "" && insert {
+		switch {
+		case p.Target != stage.ID:
+			refuse("proposal-insert-target", fmt.Errorf("an insertion names the proposing stage %s, not %s", stage.ID, p.Target))
+		case p.Insert == "downstream" && !policy.AllowDownstreamInsert, p.Insert != "downstream" && p.Insert != "append":
+			refuse("proposal-insert-not-allowed", fmt.Errorf("graph_policy does not allow insert %q", p.Insert))
+		case p.Insert == "append":
+			reopened, err := reopenedFromFinished(tx.Reader(), rec.Parsed, d.ItemID)
+			if err != nil {
+				return err
+			}
+			if !policy.AllowAppendAfterFinished || !reopened {
+				refuse("proposal-insert-not-allowed", fmt.Errorf("append needs graph_policy.allow_append_after_finished and a reopened item"))
+			}
+		}
+	}
+	if rule == "" && !insert {
 		if !proposalLater(d.Workflow, stage.ID, p.Target) {
 			refuse("proposal-target-order", fmt.Errorf("%s is not after %s", p.Target, stage.ID))
 		}
 	}
-	if rule == "" {
+	if rule == "" && !insert {
 		rows, err := tx.Query(`SELECT node_id FROM node_runs WHERE item_id=? AND attempt=?`, d.ItemID, d.Attempt)
 		if err != nil {
 			return err
@@ -127,7 +153,7 @@ func (l *Loop) settleProposal(tx *store.Tx, d *Decision, artifacts []nodeArtifac
 			refuse("proposal-target-started", fmt.Errorf("%s or a descendant has a run", p.Target))
 		}
 	}
-	if rule == "" {
+	if rule == "" && !insert {
 		allowed := false
 		for _, ref := range stage.MayReplace[p.Target] {
 			if ref == p.Workflow {
@@ -137,6 +163,9 @@ func (l *Loop) settleProposal(tx *store.Tx, d *Decision, artifacts []nodeArtifac
 		if !allowed || !item.WorkflowRefValid(p.Workflow) {
 			refuse("proposal-workflow-not-allowed", fmt.Errorf("%s is not allowed for %s", p.Workflow, p.Target))
 		}
+	}
+	if rule == "" && insert && !item.WorkflowRefValid(p.Workflow) {
+		refuse("proposal-workflow-not-allowed", fmt.Errorf("%s is not a valid workflow reference", p.Workflow))
 	}
 	if rule == "" {
 		innerPath, fromRepo, err := item.ResolveWorkflowFile(l.cfg.Root, p.Workflow)
@@ -190,7 +219,12 @@ func (l *Loop) settleProposal(tx *store.Tx, d *Decision, artifacts []nodeArtifac
 						}
 					}
 					if rule == "" {
-						if next, err = replaceProposalGraph(d.Workflow, p.Target, inner); err != nil {
+						if insert {
+							next, err = insertGraph(d.Workflow, p.Insert, stage.ID, inner)
+						} else {
+							next, err = replaceProposalGraph(d.Workflow, p.Target, inner)
+						}
+						if err != nil {
 							r := strings.SplitN(err.Error(), ":", 2)[0]
 							refuse(r, err)
 						}
@@ -233,4 +267,33 @@ func (l *Loop) settleProposal(tx *store.Tx, d *Decision, artifacts []nodeArtifac
 		return appendEffect(tx, graphChangedKind, d.RunRequest.RunID, work, l.cfg.Now().UTC())
 	}
 	return nil
+}
+
+func reopenedFromFinished(r *store.Reader, def definition.Definition, itemID string) (bool, error) {
+	var current string
+	err := r.QueryRow(`SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&current)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if def.IsFinished(current) {
+		return false, nil
+	}
+	rows, err := r.Query(`SELECT json_extract(payload, '$.state') FROM events WHERE object_type = 'item' AND object_id = ? AND json_valid(payload) AND json_type(payload, '$.state') = 'text' ORDER BY seq`, itemID)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var state string
+		if err := rows.Scan(&state); err != nil {
+			return false, err
+		}
+		if def.IsFinished(state) {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }

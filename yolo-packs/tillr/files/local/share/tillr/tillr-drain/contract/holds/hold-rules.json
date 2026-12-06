@@ -1320,6 +1320,14 @@
     "handler_id": "rung:whale"
   },
   {
+    "reason": "workflow-size-budget",
+    "class": "needs you",
+    "where": "queue",
+    "mover": "owner; raise graph_policy.max_expanded_nodes in the charter or shrink the item's workflow",
+    "handler_kind": "owner",
+    "handler_id": "rung:owner:decision"
+  },
+  {
     "reason": "worktree-bound",
     "class": "waits on work",
     "where": "queue",

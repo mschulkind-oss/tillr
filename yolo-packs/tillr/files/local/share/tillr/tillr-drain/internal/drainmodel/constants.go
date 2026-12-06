@@ -41,7 +41,10 @@ const (
 
 // Planner hold/dispatch reasons defined in schema.go.
 const (
-	ReasonBackendWindow             = "backend-window"
+	ReasonBackendWindow = "backend-window"
+	// ReasonWorkflowSizeBudget holds an item whose expanded workflow exceeds the
+	// charter graph_policy.max_expanded_nodes; the owner moves it.
+	ReasonWorkflowSizeBudget        = "workflow-size-budget"
 	ReasonBackendClosed             = "backend-closed"
 	ReasonBackendMissing            = "backend-missing"
 	ReasonSeatUnmapped              = "seat-unmapped"
