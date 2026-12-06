@@ -266,7 +266,7 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 		parking[id] = true
 	}
 	for _, e := range plan.designMirror.entries {
-		if e.parkedOnly {
+		if e.parkedOnly || e.blocked {
 			parking[e.id] = true
 		}
 	}
@@ -293,12 +293,12 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 		}
 	}
 	for _, tr := range plan.designMirror.creates {
-		if tr.payload.Rank == "" && InOrder(tr.payload.State) {
+		if tr.payload.Rank == "" && tr.payload.State != "blocked" && InOrder(tr.payload.State) {
 			needsKey[tr.id] = true
 		}
 	}
 	for _, tr := range plan.designMirror.updates {
-		if tr.payload.Rank == "" && InOrder(tr.payload.State) {
+		if tr.payload.Rank == "" && tr.payload.State != "blocked" && InOrder(tr.payload.State) {
 			needsKey[tr.id] = true
 		}
 	}
@@ -395,12 +395,12 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 			if rf := plan.roadmap.governingFile[payload.ItemID]; rf != "" {
 				payload.RoadmapFile = rf
 			}
-			if rr := plan.roadmap.ranks[payload.ItemID]; rr != "" {
-				payload.Rank = rr
-			} else if parking[payload.ItemID] {
+			if payload.State == d.Blocked || parking[payload.ItemID] {
 				payload.Rank = ""
+			} else if rr := plan.roadmap.ranks[payload.ItemID]; rr != "" {
+				payload.Rank = rr
 			}
-		} else if payload.Rank == "" && InOrder(payload.State) {
+		} else if payload.Rank == "" && payload.State != d.Blocked && InOrder(payload.State) {
 			payload.Rank = appendRank[payload.ItemID]
 		}
 		env, err := envelopeOf(RecordKind, "item-"+payload.ItemID, in.At, payload)
@@ -440,12 +440,12 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 			if rf := plan.roadmap.governingFile[payload.ItemID]; rf != "" {
 				payload.RoadmapFile = rf
 			}
-			if rr := plan.roadmap.ranks[payload.ItemID]; rr != "" {
-				payload.Rank = rr
-			} else if tr.isPark || parking[payload.ItemID] {
+			if payload.State == d.Blocked || tr.isPark || parking[payload.ItemID] {
 				payload.Rank = ""
+			} else if rr := plan.roadmap.ranks[payload.ItemID]; rr != "" {
+				payload.Rank = rr
 			}
-		} else if payload.Rank == "" && InOrder(payload.State) {
+		} else if payload.Rank == "" && payload.State != d.Blocked && InOrder(payload.State) {
 			if !tr.isUnpark {
 				if err := tx.Reader().QueryRow(`SELECT rank FROM items WHERE item_id=?`, payload.ItemID).Scan(&payload.Rank); err != nil {
 					return SyncReport{}, err

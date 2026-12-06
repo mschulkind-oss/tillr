@@ -22,15 +22,17 @@ import (
 )
 
 const (
-	designItemPrefix   = "item-design-"
-	graduateItemPrefix = "item-graduate-"
-	DesignLandingFiler = "sync-design"
+	designItemPrefix      = "item-design-"
+	graduateItemPrefix    = "item-graduate-"
+	DesignLandingFiler    = "sync-design"
+	DesignAuditWaitSource = "design-audit"
 )
 
 type designMirrorEntry struct {
 	id         string
 	target     string
 	parkedOnly bool
+	blocked    bool
 	spinePos   int // order across interleaved roadmaps; -1 when parked-only
 }
 
@@ -620,6 +622,265 @@ func designRole(index vantage.VantageIndex, byPath map[string]SyncDocument, targ
 	return role, nil
 }
 
+type companionPlanSummary struct {
+	currentDecided          bool
+	hasUnheldUnfinishedTask bool
+}
+
+type designMirrorDesired struct {
+	terminal  bool
+	state     string
+	seat      string
+	waitingOn *WaitingOn
+}
+
+func isAutoManageableDesignHold(w *WaitingOn) bool {
+	return w != nil && (w.Reason == "icebox" || w.Source == DesignAuditWaitSource)
+}
+
+func summarizeCompanionPlan(
+	target string,
+	docContent []byte,
+	byPath map[string]SyncDocument,
+	index vantage.VantageIndex,
+	held map[string]storedState,
+	finished func(string) bool,
+	recordedWaits map[string]QuestionWaits,
+) (companionPlanSummary, error) {
+	planPath := companionPlanPath(target)
+	planDoc, ok := byPath[planPath]
+	if !ok {
+		return companionPlanSummary{}, nil
+	}
+	planRole, err := index.StageRole(planPath)
+	if err != nil {
+		return companionPlanSummary{}, Externalf("index-unreadable: %v", err)
+	}
+	if planRole != vantage.StageRoleReady {
+		return companionPlanSummary{}, nil
+	}
+	plan := parseCompanionPlan(planDoc, target, byPath, &index)
+	if len(plan.findings) > 0 {
+		return companionPlanSummary{}, nil
+	}
+	summary := companionPlanSummary{currentDecided: true}
+	for _, t := range plan.tasks {
+		if st, exists := held[t.payload.ItemID]; exists && finished(st.state) {
+			continue
+		}
+		refs := t.waits
+		if w, ok := recordedWaits[t.payload.ItemID]; ok {
+			refs = w.Refs
+		}
+		heldOnOQ := false
+		for _, ref := range refs {
+			if ref.QuestionID == "" {
+				heldOnOQ = true
+				break
+			}
+			qs, qErr := index.Questions(ref.DocPath)
+			if qErr != nil {
+				return companionPlanSummary{}, Externalf("index-unreadable: %v", qErr)
+			}
+			found := false
+			for _, q := range qs {
+				if q.ID == ref.QuestionID {
+					found = true
+					if q.State != vantage.QuestionAnswered {
+						heldOnOQ = true
+					}
+					break
+				}
+			}
+			if !found {
+				heldOnOQ = true
+			}
+			if heldOnOQ {
+				break
+			}
+		}
+		if !heldOnOQ {
+			summary.hasUnheldUnfinishedTask = true
+			break
+		}
+	}
+	return summary, nil
+}
+
+// desiredDesignMirrorState implements the 8-row precedence table in
+// docs/design/design-audit-tracking-for-ephemeral-store.md Section 3.1.
+func desiredDesignMirrorState(
+	d definition.Definition,
+	docPath string,
+	docContent []byte,
+	role string,
+	parkedOnly bool,
+	unanswered []vantage.Question,
+	cp companionPlanSummary,
+) designMirrorDesired {
+	// 1. built or done -> terminal
+	if role == vantage.StageRoleBuilt || role == vantage.StageRoleDone {
+		return designMirrorDesired{terminal: true}
+	}
+	// 2. parkedOnly (linked only under ## Icebox)
+	if parkedOnly {
+		seat := "design"
+		if role == vantage.StageRoleReady && len(unanswered) == 0 {
+			seat = "plan"
+		}
+		return designMirrorDesired{
+			state:     d.Blocked,
+			seat:      seat,
+			waitingOn: &WaitingOn{Waiter: "owner", Reason: "icebox"},
+		}
+	}
+	// 3. zero unanswered and DECIDED (ready)
+	if len(unanswered) == 0 && role == vantage.StageRoleReady {
+		return designMirrorDesired{state: d.Ready, seat: "plan"}
+	}
+	// 4. zero unanswered and open or unstaged
+	if len(unanswered) == 0 {
+		return designMirrorDesired{state: d.Ready, seat: "design"}
+	}
+	// 5. >0 unanswered and current DECIDED companion plan has >= 1 unfinished unheld task
+	if cp.currentDecided && cp.hasUnheldUnfinishedTask {
+		return designMirrorDesired{state: d.Ready, seat: "plan"}
+	}
+	audit := vantage.EvaluateDesignAudit(docPath, docContent, unanswered)
+	isProvisional := strings.EqualFold(designStage(docContent), "PROVISIONAL")
+	// 6. >0 unanswered and (fresh waiting-on-owner audit [or fresh PROVISIONAL audit] or current DECIDED companion plan with 0 unheld unfinished tasks)
+	if (audit.Fresh && (audit.Status == vantage.DesignAuditStatusWaitingOnOwner || isProvisional)) ||
+		(cp.currentDecided && !cp.hasUnheldUnfinishedTask) {
+		keys := vantage.CanonicalDesignAuditKeys(docPath, unanswered)
+		return designMirrorDesired{
+			state: d.Blocked,
+			seat:  "design",
+			waitingOn: &WaitingOn{
+				Waiter: "owner",
+				Reason: "open-questions: " + strings.Join(keys, ", "),
+				Source: DesignAuditWaitSource,
+			},
+		}
+	}
+	// 7. >0 unanswered and fresh plan-ready audit (never for PROVISIONAL)
+	if audit.Fresh && audit.Status == vantage.DesignAuditStatusPlanReady && !isProvisional {
+		return designMirrorDesired{state: d.Ready, seat: "plan"}
+	}
+	// 8. >0 unanswered and no fresh audit
+	return designMirrorDesired{state: d.Ready, seat: "design"}
+}
+
+func waitingOnEqual(a, b *WaitingOn) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Waiter == b.Waiter && a.Reason == b.Reason && a.Source == b.Source
+}
+
+func planExistingDesignMirrorTransition(
+	d definition.Definition,
+	stored itemPayload,
+	waiting *WaitingOn,
+	desired designMirrorDesired,
+	parkedOnly bool,
+	milestone string,
+) (designMirrorTransition, bool) {
+	judged := judgedCriterion(stored)
+	seatChanged := judged == "" && stored.Seat != desired.seat
+	milestoneChanged := stored.RoadmapMilestone != milestone
+
+	var park, unpark bool
+	var wait *WaitingOn
+	next := stored
+	if seatChanged {
+		next.Seat = desired.seat
+	}
+	if milestoneChanged {
+		next.RoadmapMilestone = milestone
+	}
+
+	switch {
+	case stored.State == d.Ready && desired.state == d.Blocked:
+		park = true
+		next.State = d.Blocked
+		next.Rank = ""
+		wait = desired.waitingOn
+	case stored.State == d.Blocked && desired.state == d.Ready:
+		if isAutoManageableDesignHold(waiting) {
+			unpark = true
+			next.State = d.Ready
+			next.Rank = ""
+		}
+	case stored.State == d.Blocked && desired.state == d.Blocked:
+		if parkedOnly && (waiting == nil || waiting.Reason != "icebox") {
+			wait = desired.waitingOn
+		} else if !parkedOnly && isAutoManageableDesignHold(waiting) && desired.waitingOn != nil && !waitingOnEqual(waiting, desired.waitingOn) {
+			wait = desired.waitingOn
+		}
+	}
+
+	if !seatChanged && !milestoneChanged && !park && !unpark && wait == nil {
+		return designMirrorTransition{}, false
+	}
+	return designMirrorTransition{
+		id:          stored.ItemID,
+		toState:     next.State,
+		waitingOn:   wait,
+		isPark:      park,
+		isUnpark:    unpark,
+		applyUpdate: true,
+		payload:     next,
+	}, true
+}
+
+// RoutedOpenOQDesignDocs returns sorted repo-relative paths of routed open-stage
+// frontmatter-bearing design documents that currently have at least one unanswered question.
+func RoutedOpenOQDesignDocs(ctx context.Context, root string, questionsCmd []string) ([]string, vantage.VantageIndex, map[string]SyncDocument, error) {
+	docs, selected, err := ReadRoadmapDocuments(root, nil)
+	if err != nil {
+		return nil, vantage.VantageIndex{}, nil, err
+	}
+	in := SyncInput{
+		Root:         root,
+		Documents:    docs,
+		Partial:      len(selected) > 0,
+		Roadmaps:     selected,
+		QuestionsCmd: questionsCmd,
+	}
+	index, err := readDesignIndex(ctx, in)
+	if err != nil {
+		return nil, vantage.VantageIndex{}, nil, err
+	}
+	rd := collectRoutedDesigns(in)
+	var out []string
+	for _, target := range rd.routedList {
+		doc, ok := rd.byPath[target]
+		if !ok {
+			continue
+		}
+		lines := splitLines(doc.Content)
+		if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
+			continue
+		}
+		role, err := designRole(index, rd.byPath, target)
+		if err != nil {
+			return nil, index, rd.byPath, Externalf("index-unreadable: %v", err)
+		}
+		if role != vantage.StageRoleOpen {
+			continue
+		}
+		unanswered, err := index.DesignUnansweredQuestions(target)
+		if err != nil {
+			return nil, index, rd.byPath, Externalf("index-unreadable: %v", err)
+		}
+		if len(unanswered) == 0 {
+			continue
+		}
+		out = append(out, target)
+	}
+	return out, index, rd.byPath, nil
+}
+
 func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held map[string]storedState, finished func(string) bool, blocks []syncBlock) (designMirrorPlan, error) {
 	var out designMirrorPlan
 	if in.Partial && len(in.Roadmaps) == 0 {
@@ -655,6 +916,13 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 	d, err := itemDefinition(r)
 	if err != nil {
 		return out, err
+	}
+	var recordedWaits map[string]QuestionWaits
+	if r != nil {
+		recordedWaits, err = ReadQuestionWaits(r)
+		if err != nil {
+			return out, err
+		}
 	}
 
 	// Close unfinished item-design-* rows whose design_doc is no longer routed,
@@ -705,7 +973,16 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 		if !found {
 			continue
 		}
-		if role == vantage.StageRoleBuilt || role == vantage.StageRoleDone {
+		unanswered, err := index.DesignUnansweredQuestions(target)
+		if err != nil {
+			return out, Externalf("index-unreadable: %v", err)
+		}
+		cp, err := summarizeCompanionPlan(target, byPath[target].Content, byPath, index, held, finished, recordedWaits)
+		if err != nil {
+			return out, err
+		}
+		desired := desiredDesignMirrorState(d, target, byPath[target].Content, role, false, unanswered, cp)
+		if desired.terminal {
 			if !finished(stored.State) {
 				out.resolves = append(out.resolves, designMirrorTransition{
 					id:      id,
@@ -723,33 +1000,31 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 			out.unchanged = append(out.unchanged, id)
 			continue
 		}
-		unanswered, err := index.DesignUnansweredQuestions(target)
-		if err != nil {
-			return out, Externalf("index-unreadable: %v", err)
-		}
-		seat := "design"
-		if role == vantage.StageRoleReady && len(unanswered) == 0 {
-			seat = "plan"
-		}
 		if d.IsFinished(stored.State) {
 			if noChangeSettled(r, in.Root, stored, byPath[target].Content) {
 				out.unchanged = append(out.unchanged, id)
 				continue
 			}
-			desired := stored
-			desired.Seat = seat
-			desired.RoadmapMilestone = rd.milestoneByTarget[target]
-			desired.State = d.Ready
-			desired.Criteria = append([]criterion(nil), stored.Criteria...)
-			for i := range desired.Criteria {
-				desired.Criteria[i].State = ""
+			next := stored
+			next.Seat = desired.seat
+			next.RoadmapMilestone = rd.milestoneByTarget[target]
+			next.State = desired.state
+			next.Criteria = append([]criterion(nil), stored.Criteria...)
+			for i := range next.Criteria {
+				next.Criteria[i].State = ""
+			}
+			if desired.state == d.Blocked {
+				next.Rank = ""
+				out.parkedIDs = append(out.parkedIDs, id)
 			}
 			out.updates = append(out.updates, designMirrorTransition{
 				id:          id,
-				toState:     d.Ready,
+				toState:     desired.state,
+				waitingOn:   desired.waitingOn,
+				isPark:      desired.state == d.Blocked,
 				isReopen:    true,
 				applyUpdate: true,
-				payload:     desired,
+				payload:     next,
 				receipt: MoveReceipt{
 					By:             "tillr-item/sync",
 					Reason:         fmt.Sprintf("design %s has outstanding stage %q", target, role),
@@ -758,20 +1033,23 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 			})
 			continue
 		}
-		milestone := rd.milestoneByTarget[target]
-		if judgedCriterion(stored) == "" && (stored.Seat != seat || stored.RoadmapMilestone != milestone) {
-			desired := stored
-			desired.Seat = seat
-			desired.RoadmapMilestone = milestone
-			out.updates = append(out.updates, designMirrorTransition{
-				id:          id,
-				toState:     desired.State,
-				applyUpdate: true,
-				payload:     desired,
-			})
-		} else {
-			out.unchanged = append(out.unchanged, id)
+		waiting, _, err := ReadWaitingOn(r, id)
+		if err != nil {
+			return out, err
 		}
+		milestone := rd.milestoneByTarget[target]
+		tr, changed := planExistingDesignMirrorTransition(d, stored, waiting, desired, false, milestone)
+		if !changed {
+			out.unchanged = append(out.unchanged, id)
+			continue
+		}
+		if tr.isPark {
+			out.parkedIDs = append(out.parkedIDs, id)
+		}
+		if tr.isUnpark {
+			out.unparkedIDs = append(out.unparkedIDs, id)
+		}
+		out.updates = append(out.updates, tr)
 	}
 
 	spinePosByTarget := make(map[string]int, len(orderedSpineTargets))
@@ -818,15 +1096,12 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 		if err != nil {
 			return out, Externalf("index-unreadable: %v", err)
 		}
-		seat := "design"
-		if role == vantage.StageRoleReady && len(unanswered) == 0 {
-			seat = "plan"
-		}
 		parkedOnly := parkedLinked[target] && !spineLinked[target]
-		desiredState := d.Ready
-		if parkedOnly {
-			desiredState = d.Blocked
+		cp, err := summarizeCompanionPlan(target, byPath[target].Content, byPath, index, held, finished, recordedWaits)
+		if err != nil {
+			return out, err
 		}
+		desired := desiredDesignMirrorState(d, target, byPath[target].Content, role, parkedOnly, unanswered, cp)
 		spinePos := -1
 		if pos, ok := spinePosByTarget[target]; ok && !parkedOnly {
 			spinePos = pos
@@ -835,6 +1110,7 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 			id:         id,
 			target:     target,
 			parkedOnly: parkedOnly,
+			blocked:    desired.state == d.Blocked,
 			spinePos:   spinePos,
 		})
 
@@ -846,24 +1122,20 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 				BodyRef:          target,
 				DesignDoc:        target,
 				RoadmapMilestone: rd.milestoneByTarget[target],
-				Seat:             seat,
-				State:            desiredState,
+				Seat:             desired.seat,
+				State:            desired.state,
 				Criteria: []criterion{
 					{
 						CriterionID: "c1",
-						Text:        designCriterionText(target, seat),
+						Text:        designCriterionText(target, desired.seat),
 						ClaimClass:  ClaimVerification,
 					},
 				},
 			}
-			var wait *WaitingOn
-			if parkedOnly {
-				wait = &WaitingOn{Waiter: "owner", Reason: "icebox"}
-			}
 			out.creates = append(out.creates, designMirrorTransition{
 				id:           id,
-				toState:      desiredState,
-				waitingOn:    wait,
+				toState:      desired.state,
+				waitingOn:    desired.waitingOn,
 				isCreate:     true,
 				intakeSource: IntakeSourceSyncDesign,
 				applyUpdate:  true,
@@ -885,33 +1157,30 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 				out.unchanged = append(out.unchanged, id)
 				continue
 			}
-			desired := stored
-			desired.Seat = seat
-			desired.RoadmapMilestone = rd.milestoneByTarget[target]
-			desired.State = desiredState
-			desired.Criteria = append([]criterion(nil), stored.Criteria...)
-			for i := range desired.Criteria {
-				desired.Criteria[i].State = ""
+			next := stored
+			next.Seat = desired.seat
+			next.RoadmapMilestone = rd.milestoneByTarget[target]
+			next.State = desired.state
+			next.Criteria = append([]criterion(nil), stored.Criteria...)
+			for i := range next.Criteria {
+				next.Criteria[i].State = ""
 			}
-			var wait *WaitingOn
-			if parkedOnly {
-				desired.Rank = ""
-				wait = &WaitingOn{Waiter: "owner", Reason: "icebox"}
+			if desired.state == d.Blocked {
+				next.Rank = ""
 				out.parkedIDs = append(out.parkedIDs, id)
 			}
 			out.updates = append(out.updates, designMirrorTransition{
 				id:          id,
-				toState:     desired.State,
+				toState:     desired.state,
 				receipt:     MoveReceipt{By: "tillr-item/sync", Reason: fmt.Sprintf("design %s has outstanding stage %q", target, role), reopenFinished: true},
-				waitingOn:   wait,
-				isPark:      parkedOnly,
+				waitingOn:   desired.waitingOn,
+				isPark:      desired.state == d.Blocked,
 				isReopen:    true,
 				applyUpdate: true,
-				payload:     desired,
+				payload:     next,
 			})
 			continue
 		}
-		judged := judgedCriterion(stored)
 		waiting, _, err := ReadWaitingOn(r, id)
 		if err != nil {
 			return out, err
@@ -920,43 +1189,18 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 		if parkedOnly {
 			milestone = ""
 		}
-		seatChanged := judged == "" && stored.Seat != seat
-		milestoneChanged := stored.RoadmapMilestone != milestone
-		park := stored.State == d.Ready && parkedOnly
-		unpark := stored.State == d.Blocked && waiting != nil && waiting.Reason == "icebox" && !parkedOnly
-		if !seatChanged && !milestoneChanged && !park && !unpark {
+		tr, changed := planExistingDesignMirrorTransition(d, stored, waiting, desired, parkedOnly, milestone)
+		if !changed {
 			out.unchanged = append(out.unchanged, id)
 			continue
 		}
-
-		desired := stored
-		if seatChanged {
-			desired.Seat = seat
-		}
-		if milestoneChanged {
-			desired.RoadmapMilestone = milestone
-		}
-		var wait *WaitingOn
-		if park {
-			desired.State = d.Blocked
-			desired.Rank = ""
-			wait = &WaitingOn{Waiter: "owner", Reason: "icebox"}
+		if tr.isPark {
 			out.parkedIDs = append(out.parkedIDs, id)
 		}
-		if unpark {
-			desired.State = d.Ready
-			desired.Rank = ""
+		if tr.isUnpark {
 			out.unparkedIDs = append(out.unparkedIDs, id)
 		}
-		out.updates = append(out.updates, designMirrorTransition{
-			id:          id,
-			toState:     desired.State,
-			waitingOn:   wait,
-			isPark:      park,
-			isUnpark:    unpark,
-			applyUpdate: true,
-			payload:     desired,
-		})
+		out.updates = append(out.updates, tr)
 	}
 
 	if err := planDesignGraduations(rd, index, held, finished, blocks, d, gradCandidates, &out); err != nil {
@@ -1204,13 +1448,35 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 	if err != nil {
 		return SyncReport{}, Externalf("index-unreadable: %v", err)
 	}
-	seat := "design"
-	if role == vantage.StageRoleReady && len(unanswered) == 0 {
-		seat = "plan"
-	}
 	d, err := itemDefinition(tx.Reader())
 	if err != nil {
 		return SyncReport{}, err
+	}
+	finished := func(state string) bool { return d.IsFinished(state) || frozenStates[state] }
+	held, err := readStoredStates(tx.Reader())
+	if err != nil {
+		return SyncReport{}, err
+	}
+	recordedWaits, err := ReadQuestionWaits(tx.Reader())
+	if err != nil {
+		return SyncReport{}, err
+	}
+	byPath := map[string]SyncDocument{
+		target: {Path: target, Content: content},
+	}
+	if in.Root != "" {
+		planPath := companionPlanPath(target)
+		if planRaw, readErr := os.ReadFile(filepath.Join(in.Root, filepath.FromSlash(planPath))); readErr == nil {
+			byPath[planPath] = SyncDocument{Path: planPath, Content: planRaw}
+		}
+	}
+	cp, err := summarizeCompanionPlan(target, content, byPath, index, held, finished, recordedWaits)
+	if err != nil {
+		return SyncReport{}, err
+	}
+	desired := desiredDesignMirrorState(d, target, content, role, false, unanswered, cp)
+	if desired.terminal {
+		return SyncReport{}, nil
 	}
 	id := designItemID(target)
 	report := SyncReport{Documents: 1}
@@ -1219,24 +1485,27 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 		return SyncReport{}, err
 	}
 	if !found {
-		var last string
-		if err := tx.Reader().QueryRow(`SELECT COALESCE(MAX(rank),'') FROM items`).Scan(&last); err != nil {
-			return SyncReport{}, err
+		var rank string
+		if desired.state != d.Blocked && InOrder(desired.state) {
+			var last string
+			if err := tx.Reader().QueryRow(`SELECT COALESCE(MAX(rank),'') FROM items`).Scan(&last); err != nil {
+				return SyncReport{}, err
+			}
+			rank = appendKeys(last, 1)[0]
 		}
-		keys := appendKeys(last, 1)
 		payload := itemPayload{
 			ItemID:    id,
 			Kind:      declaredDesignKind(d),
 			Title:     designTitle(target, content),
 			BodyRef:   target,
 			DesignDoc: target,
-			Seat:      seat,
-			State:     d.Ready,
-			Rank:      keys[0],
+			Seat:      desired.seat,
+			State:     desired.state,
+			Rank:      rank,
 			Criteria: []criterion{
 				{
 					CriterionID: "c1",
-					Text:        designCriterionText(target, seat),
+					Text:        designCriterionText(target, desired.seat),
 					ClaimClass:  ClaimVerification,
 				},
 			},
@@ -1252,6 +1521,13 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 			if err := writeDerivedFromIfTargetExists(ctx, tx, id, in.OriginItemID); err != nil {
 				return SyncReport{}, err
 			}
+		}
+		if desired.waitingOn != nil {
+			if _, err := SetState(ctx, tx, id, d.Blocked, in.At, *desired.waitingOn); err != nil {
+				return SyncReport{}, err
+			}
+		}
+		if desired.state != d.Blocked && InOrder(desired.state) && in.OriginItemID != "" && in.OriginItemID != id {
 			if err := placeFrom(tx, id, in.OriginItemID, in.At, nil); err != nil {
 				return SyncReport{}, err
 			}
@@ -1287,45 +1563,73 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 		if _, err := WithdrawVerdicts(ctx, tx, id, reason, "tillr-item/sync", in.At); err != nil {
 			return SyncReport{}, err
 		}
-		desired := stored
-		desired.State = d.Ready
-		desired.Seat = seat
-		desired.Criteria = append([]criterion(nil), stored.Criteria...)
-		for i := range desired.Criteria {
-			desired.Criteria[i].State = ""
+		next := stored
+		next.State = d.Ready
+		next.Seat = desired.seat
+		next.Criteria = append([]criterion(nil), stored.Criteria...)
+		for i := range next.Criteria {
+			next.Criteria[i].State = ""
 		}
-		if desired.Rank == "" {
+		if desired.state != d.Blocked && InOrder(desired.state) && next.Rank == "" {
 			var last string
 			if err := tx.Reader().QueryRow(`SELECT COALESCE(MAX(rank),'') FROM items`).Scan(&last); err != nil {
 				return SyncReport{}, err
 			}
-			desired.Rank = appendKeys(last, 1)[0]
+			next.Rank = appendKeys(last, 1)[0]
 		}
-		env, err := envelopeOf(RecordKind, "item-"+id, in.At, desired)
+		env, err := envelopeOf(RecordKind, "item-"+id, in.At, next)
 		if err != nil {
 			return SyncReport{}, err
 		}
 		if _, err := ApplyFiledWithSource(ctx, tx, env, DesignLandingFiler, IntakeSourceSyncDesign); err != nil {
 			return SyncReport{}, err
+		}
+		if desired.waitingOn != nil {
+			if _, err := SetState(ctx, tx, id, d.Blocked, in.At, *desired.waitingOn); err != nil {
+				return SyncReport{}, err
+			}
+			report.Parked = append(report.Parked, id)
 		}
 		report.Updated = append(report.Updated, id)
 		return finishReport(report), nil
 	}
 
-	if judgedCriterion(stored) == "" && stored.Seat != seat {
-		desired := stored
-		desired.Seat = seat
-		env, err := envelopeOf(RecordKind, "item-"+id, in.At, desired)
-		if err != nil {
-			return SyncReport{}, err
-		}
-		if _, err := ApplyFiledWithSource(ctx, tx, env, DesignLandingFiler, IntakeSourceSyncDesign); err != nil {
-			return SyncReport{}, err
-		}
-		report.Updated = append(report.Updated, id)
+	waiting, _, err := ReadWaitingOn(tx.Reader(), id)
+	if err != nil {
+		return SyncReport{}, err
+	}
+	tr, changed := planExistingDesignMirrorTransition(d, stored, waiting, desired, false, "")
+	if !changed {
+		report.Unchanged = append(report.Unchanged, id)
 		return finishReport(report), nil
 	}
-	report.Unchanged = append(report.Unchanged, id)
+	next := tr.payload
+	if next.State != d.Blocked && InOrder(next.State) && (tr.isUnpark || next.Rank == "") {
+		var last string
+		if err := tx.Reader().QueryRow(`SELECT COALESCE(MAX(rank),'') FROM items`).Scan(&last); err != nil {
+			return SyncReport{}, err
+		}
+		next.Rank = appendKeys(last, 1)[0]
+	}
+	env, err := envelopeOf(RecordKind, "item-"+id, in.At, next)
+	if err != nil {
+		return SyncReport{}, err
+	}
+	if _, err := ApplyFiledWithSource(ctx, tx, env, DesignLandingFiler, IntakeSourceSyncDesign); err != nil {
+		return SyncReport{}, err
+	}
+	if tr.waitingOn != nil {
+		if _, err := SetState(ctx, tx, id, d.Blocked, in.At, *tr.waitingOn); err != nil {
+			return SyncReport{}, err
+		}
+	}
+	if tr.isPark {
+		report.Parked = append(report.Parked, id)
+	}
+	if tr.isUnpark {
+		report.Unparked = append(report.Unparked, id)
+	}
+	report.Updated = append(report.Updated, id)
 	return finishReport(report), nil
 }
 
