@@ -67,7 +67,7 @@ func TestHeavyRevertDroppedAndGateCancelledWhenRepairLandsDuringGate(t *testing.
 		case <-ctx.Done():
 			gateCancelled = true
 			return GateOutcome{}, ctx.Err()
-		case <-time.After(3 * time.Second):
+		case <-time.After(hangGuard):
 			return GateOutcome{Outcome: GatePassed}, nil
 		}
 	}
@@ -459,7 +459,7 @@ fi`)
 		case <-ctx.Done():
 			gateCancelled = true
 			return GateOutcome{}, ctx.Err()
-		case <-time.After(3 * time.Second):
+		case <-time.After(hangGuard):
 			return GateOutcome{Outcome: GatePassed}, nil
 		}
 	}

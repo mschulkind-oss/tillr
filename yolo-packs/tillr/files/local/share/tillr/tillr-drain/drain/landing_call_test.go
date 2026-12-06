@@ -1299,7 +1299,7 @@ func TestLandingOfferMissingCommitAutoRetries(t *testing.T) {
 	})
 
 	t.Run("recovers automatically on retry without settle-failed hold", func(t *testing.T) {
-		runCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		runCtx, cancel := context.WithTimeout(ctx, hangGuard)
 		defer cancel()
 		f := newRefusalLoopFixture(t, "item-a")
 		var attempt int
