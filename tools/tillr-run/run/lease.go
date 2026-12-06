@@ -104,6 +104,9 @@ func claimLeaseWithExec(ctx context.Context, tx *store.Tx, req Request, laneID s
 	if req.Attempt < 0 {
 		return 0, Usagef("run %q names attempt %d: attempt must be zero (omitted) or a positive integer", req.RunID, req.Attempt)
 	}
+	if req.PostLandingAttempt < 0 {
+		return 0, Usagef("run %q names post_landing_attempt %d: post_landing_attempt must be zero (omitted) or a positive integer", req.RunID, req.PostLandingAttempt)
+	}
 	// A nil expiry is SQL NULL: the lane is leased and no clock reaches it, and the
 	// reaper's `leased_until IS NOT NULL` is what tells the two shapes apart.
 	var leasedUntil *int64
@@ -193,19 +196,20 @@ func claimLeaseWithExec(ctx context.Context, tx *store.Tx, req Request, laneID s
 	// what the reaper writes its record from, and neither is on the runs row, which the
 	// terminal write creates.
 	body, err := json.Marshal(claim{
-		RunID:         req.RunID,
-		ItemID:        req.ItemID,
-		Attempt:       req.Attempt,
-		Backend:       req.Backend,
-		Seat:          req.Seat,
-		Workflow:      req.Workflow,
-		Node:          req.effectiveNode(),
-		LaneID:        laneID,
-		ExecID:        execID,
-		RunTmpDir:     runTmpDir,
-		StartedAt:     startedAt.UTC().Format(time.RFC3339),
-		LeasedUntil:   leasedUntil,
-		CorrelationID: req.CorrelationID,
+		RunID:              req.RunID,
+		ItemID:             req.ItemID,
+		Attempt:            req.Attempt,
+		PostLandingAttempt: req.PostLandingAttempt,
+		Backend:            req.Backend,
+		Seat:               req.Seat,
+		Workflow:           req.Workflow,
+		Node:               req.effectiveNode(),
+		LaneID:             laneID,
+		ExecID:             execID,
+		RunTmpDir:          runTmpDir,
+		StartedAt:          startedAt.UTC().Format(time.RFC3339),
+		LeasedUntil:        leasedUntil,
+		CorrelationID:      req.CorrelationID,
 	})
 	if err != nil {
 		return 0, Internalf("encoding the %s event: %v", AllocateKind, err)
@@ -230,17 +234,18 @@ func claimLeaseWithExec(ctx context.Context, tx *store.Tx, req Request, laneID s
 // about (run_id), the work it was dispatched for (item_id), and the adapter that
 // produced it (backend).
 type claim struct {
-	RunID     string `json:"run_id"`
-	ItemID    string `json:"item_id,omitempty"`
-	Attempt   int    `json:"attempt,omitempty"`
-	Backend   string `json:"backend"`
-	Seat      string `json:"seat,omitempty"`
-	Workflow  string `json:"workflow,omitempty"`
-	Node      string `json:"node,omitempty"`
-	LaneID    string `json:"lane_id"`
-	ExecID    string `json:"exec_id,omitempty"`
-	RunTmpDir string `json:"run_tmpdir,omitempty"`
-	StartedAt string `json:"started_at"`
+	RunID              string `json:"run_id"`
+	ItemID             string `json:"item_id,omitempty"`
+	Attempt            int    `json:"attempt,omitempty"`
+	PostLandingAttempt int    `json:"post_landing_attempt,omitempty"`
+	Backend            string `json:"backend"`
+	Seat               string `json:"seat,omitempty"`
+	Workflow           string `json:"workflow,omitempty"`
+	Node               string `json:"node,omitempty"`
+	LaneID             string `json:"lane_id"`
+	ExecID             string `json:"exec_id,omitempty"`
+	RunTmpDir          string `json:"run_tmpdir,omitempty"`
+	StartedAt          string `json:"started_at"`
 	// CorrelationID is the tick the request named, copied from the request so the
 	// run.allocate event carries the same key as the run.request record that dispatched
 	// it. A request no tick emitted claims no correlation, and the field is then absent.

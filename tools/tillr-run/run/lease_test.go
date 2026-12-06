@@ -549,7 +549,7 @@ func TestClaimLeaseRecordsAttemptAndOmitsZeroAndRefusesNegative(t *testing.T) {
 
 	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
 		_, err := run.ClaimLease(context.Background(), tx, run.Request{
-			RunID: "run_att_5", ItemID: "item_042", Attempt: 5,
+			RunID: "run_att_5", ItemID: "item_042", Attempt: 5, PostLandingAttempt: 2,
 			LaneID: "lane_001", Backend: "muse", Command: []string{"/bin/true"}, WorkingDir: ".",
 		}, "lane_001", start)
 		return err
@@ -578,6 +578,17 @@ func TestClaimLeaseRecordsAttemptAndOmitsZeroAndRefusesNegative(t *testing.T) {
 		t.Fatalf("ClaimLease attempt=-2 exit code = %d, want 2: %v", code, err)
 	}
 
+	err = s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := run.ClaimLease(context.Background(), tx, run.Request{
+			RunID: "run_att_post_neg", ItemID: "item_042", Attempt: 1, PostLandingAttempt: -1,
+			LaneID: "lane_003", Backend: "muse", Command: []string{"/bin/true"}, WorkingDir: ".",
+		}, "lane_003", start)
+		return err
+	})
+	if code := run.ExitCode(err); code != 2 {
+		t.Fatalf("ClaimLease post_landing_attempt=-1 exit code = %d, want 2: %v", code, err)
+	}
+
 	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
 		readPayload := func(laneID string) map[string]any {
 			var raw []byte
@@ -594,9 +605,15 @@ func TestClaimLeaseRecordsAttemptAndOmitsZeroAndRefusesNegative(t *testing.T) {
 		if got, ok := p5["attempt"].(float64); !ok || got != 5 {
 			t.Fatalf("lane_001 run.allocate attempt = %v, want 5", p5["attempt"])
 		}
+		if got, ok := p5["post_landing_attempt"].(float64); !ok || got != 2 {
+			t.Fatalf("lane_001 run.allocate post_landing_attempt = %v, want 2", p5["post_landing_attempt"])
+		}
 		p0 := readPayload("lane_002")
 		if _, present := p0["attempt"]; present {
 			t.Fatalf("lane_002 run.allocate attempt unexpectedly present: %v", p0["attempt"])
+		}
+		if _, present := p0["post_landing_attempt"]; present {
+			t.Fatalf("lane_002 run.allocate post_landing_attempt unexpectedly present: %v", p0["post_landing_attempt"])
 		}
 		return nil
 	}); err != nil {

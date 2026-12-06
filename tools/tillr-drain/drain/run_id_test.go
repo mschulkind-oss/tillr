@@ -1,12 +1,16 @@
 package drain
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 // A node's run id carries one counter across restarts and historical failover ids.
@@ -233,20 +237,96 @@ func TestStampDecisionRequestCarriesAttemptAndOmitsZero(t *testing.T) {
 		},
 	}
 	reqWF := &run.Request{RunID: "run-item-a-a5-n2", ItemID: "item-a"}
-	stampDecisionRequest(Decision{ItemID: "item-a", Attempt: 5, Workflow: wf, NodeIndex: 1}, reqWF)
-	if reqWF.Attempt != 5 {
-		t.Fatalf("workflow req.Attempt = %d, want 5", reqWF.Attempt)
+	stampDecisionRequest(Decision{ItemID: "item-a", Attempt: 5, PostLandingAttempt: 2, Workflow: wf, NodeIndex: 1}, reqWF)
+	if reqWF.Attempt != 5 || reqWF.PostLandingAttempt != 2 {
+		t.Fatalf("workflow req = (Attempt=%d, PostLandingAttempt=%d), want (5, 2)", reqWF.Attempt, reqWF.PostLandingAttempt)
 	}
 
 	reqSingle := &run.Request{RunID: "run-item-a-a7", ItemID: "item-a"}
-	stampDecisionRequest(Decision{ItemID: "item-a", Attempt: 7}, reqSingle)
-	if reqSingle.Attempt != 7 {
-		t.Fatalf("single-worker req.Attempt = %d, want 7", reqSingle.Attempt)
+	stampDecisionRequest(Decision{ItemID: "item-a", Attempt: 7, PostLandingAttempt: 7}, reqSingle)
+	if reqSingle.Attempt != 7 || reqSingle.PostLandingAttempt != 7 {
+		t.Fatalf("single-worker req = (Attempt=%d, PostLandingAttempt=%d), want (7, 7)", reqSingle.Attempt, reqSingle.PostLandingAttempt)
 	}
 
 	reqTriage := &run.Request{RunID: "run-triage-1"}
-	stampDecisionRequest(Decision{Attempt: 0}, reqTriage)
-	if reqTriage.Attempt != 0 {
-		t.Fatalf("triage req.Attempt = %d, want 0", reqTriage.Attempt)
+	stampDecisionRequest(Decision{Attempt: 0, PostLandingAttempt: 0}, reqTriage)
+	if reqTriage.Attempt != 0 || reqTriage.PostLandingAttempt != 0 {
+		t.Fatalf("triage req = (Attempt=%d, PostLandingAttempt=%d), want (0, 0)", reqTriage.Attempt, reqTriage.PostLandingAttempt)
+	}
+}
+
+func TestReadLandedAttemptsAndPostLandingAttemptFor(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+
+	now := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		// item-a landed at attempt 2, then had a conflict landing at attempt 3 (ignored).
+		if err := appendEffect(tx, "land.landing", "item-a", map[string]any{
+			"item_id": "item-a",
+			"run_id":  "run-item-a-a2-n2",
+			"result":  "landed",
+		}, now); err != nil {
+			return err
+		}
+		if err := appendEffect(tx, "land.landing", "item-a", map[string]any{
+			"item_id": "item-a",
+			"run_id":  "run-item-a-a3-n1",
+			"result":  "conflict",
+		}, now.Add(time.Minute)); err != nil {
+			return err
+		}
+		// item-b has a custom run_id on land.landing, backed by run.allocate attempt 4.
+		if err := appendEffect(tx, run.AllocateKind, "lane-1", map[string]any{
+			"item_id": "item-b",
+			"run_id":  "custom-b",
+			"attempt": 4,
+		}, now.Add(2*time.Minute)); err != nil {
+			return err
+		}
+		objB := "item-b"
+		if _, err := tx.Append(event.Event{
+			Kind:       "land.landing",
+			ObjectType: "item",
+			ObjectID:   &objB,
+			At:         now.Add(3 * time.Minute),
+			Payload:    []byte(`{"run_id":"custom-b","result":"landed"}`),
+		}); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var landed map[string]int
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		landed, err = readLandedAttemptsForItems(r, []string{"item-a", "item-b", "item-c"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if landed["item-a"] != 2 || landed["item-b"] != 4 || landed["item-c"] != 0 {
+		t.Fatalf("landed = %+v, want item-a=2 item-b=4 item-c=0", landed)
+	}
+
+	p := &planner{landedAttempts: landed}
+	if got := p.postLandingAttemptFor("item-a", 3); got != 1 {
+		t.Fatalf("item-a attempt 3 post-landing = %d, want 1", got)
+	}
+	if got := p.postLandingAttemptFor("item-a", 7); got != 5 {
+		t.Fatalf("item-a attempt 7 post-landing = %d, want 5", got)
+	}
+	if got := p.postLandingAttemptFor("item-b", 5); got != 1 {
+		t.Fatalf("item-b attempt 5 post-landing = %d, want 1", got)
+	}
+	if got := p.postLandingAttemptFor("item-c", 5); got != 5 {
+		t.Fatalf("item-c attempt 5 post-landing = %d, want 5", got)
 	}
 }

@@ -46,6 +46,10 @@ type Request struct {
 	// Attempt is the 1-based item attempt ordinal when the run executes an item
 	// attempt; 0 omits it from run.request and run.allocate payloads.
 	Attempt int `json:"attempt,omitempty"`
+	// PostLandingAttempt is the 1-based attempt ordinal since the item's last
+	// landed land.landing receipt (or equal to Attempt when no landing has
+	// occurred); 0 omits it from run.request and run.allocate payloads.
+	PostLandingAttempt int `json:"post_landing_attempt,omitempty"`
 	// NodeID optionally identifies the node whose program this run executes.
 	NodeID     string   `json:"node_id,omitempty"`
 	Seat       string   `json:"seat,omitempty"`
@@ -1288,6 +1292,9 @@ func checkRequest(req Request) error {
 	}
 	if req.Attempt < 0 {
 		return Usagef("a run.request names attempt %d: attempt must be zero (omitted) or a positive integer", req.Attempt)
+	}
+	if req.PostLandingAttempt < 0 {
+		return Usagef("a run.request names post_landing_attempt %d: post_landing_attempt must be zero (omitted) or a positive integer", req.PostLandingAttempt)
 	}
 	if len(req.EnvRefs) > 0 {
 		return Usagef("env_refs %v cannot be resolved: the substrate config loader that resolves them is SUB-2 (tools/tillr/config) and has not landed, and resolving them from this process's environment would be a silent divergence from design §5.6", req.EnvRefs)

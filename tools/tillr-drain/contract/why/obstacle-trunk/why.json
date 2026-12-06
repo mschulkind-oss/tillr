@@ -25,6 +25,7 @@
         "transition": "none",
         "transition_id": "transition-held-a1-held",
         "attempt": 1,
+        "post_landing_attempt": 1,
         "from": "held",
         "decision_id": "decision-held-a1-held-76c5925fd4165f66326df7d2983f4caed227a1b4bed1569f04b935eeb1fc55e2",
         "item_id": "held",

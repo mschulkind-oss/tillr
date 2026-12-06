@@ -26,12 +26,12 @@ events = ["run.allocate", "land.landing"]
 [rule.when]
 group_by = "item_id"
 pattern = "predicate_match"
-match = 'event.kind == "run.allocate" and event.attempt >= 5 and event.attempt % 5 == 0'
+match = 'event.kind == "run.allocate" and event.post_landing_attempt >= 5 and event.post_landing_attempt % 5 == 0'
 clear_when = 'event.kind == "land.landing" and event.result == "landed"'
-fingerprint = ["attempt"]
+fingerprint = ["post_landing_attempt"]
 
 [rule.guidance]
-summary = "{{subject}} started attempt {{event.attempt}} ({{event.run_id}}) without landing"
+summary = "{{subject}} started attempt {{event.post_landing_attempt}} ({{event.run_id}}) without landing"
 check = [
   "Run tillr drain why {{subject}} --store <path> and inspect the run records, refusals, obstacles, and gate verdicts for {{subject}} (and .tillr/loop/run-* logs for prior attempts) to read why each previous attempt ended."
 ]

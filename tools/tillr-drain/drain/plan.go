@@ -246,12 +246,13 @@ type Decision struct {
 	// clock. Attempt is one more than the item's count of terminal runs, including
 	// failover runs. Positions use the design's closed set: queued, running, candidate,
 	// landed, held. A hold has no destination: it records a position, not a transition.
-	Position     string `json:"position"`
-	Transition   string `json:"transition"`
-	TransitionID string `json:"transition_id"`
-	Attempt      int    `json:"attempt"`
-	From         string `json:"from"`
-	To           string `json:"to,omitempty"`
+	Position           string `json:"position"`
+	Transition         string `json:"transition"`
+	TransitionID       string `json:"transition_id"`
+	Attempt            int    `json:"attempt"`
+	PostLandingAttempt int    `json:"post_landing_attempt,omitempty"`
+	From               string `json:"from"`
+	To                 string `json:"to,omitempty"`
 	// PassID names the observing pass; it does not change the transition's identity.
 	PassID     string       `json:"pass_id,omitempty"`
 	DecisionID string       `json:"decision_id"`
@@ -933,6 +934,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var finishedRunIDs map[string][]string
 	var finishedTerminalCounts map[string]int
 	var nodeMaxByItem map[string]int
+	var landedAttempts map[string]int
 	if err := readTx(func(r *store.Reader) error {
 		for _, row := range items {
 			if row.State != lifecycleFor(def, row.Kind).Blocked {
@@ -976,6 +978,10 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			return readFailure(err)
 		}
 		runIDsByItem, err = readAllRunIDsForItems(r, openItemIDs)
+		if err != nil {
+			return readFailure(err)
+		}
+		landedAttempts, err = readLandedAttemptsForItems(r, openItemIDs)
 		if err != nil {
 			return readFailure(err)
 		}
@@ -1166,7 +1172,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			unproved:      unproved,
 			liveFailed:    liveFailed,
 			releaseCutoff: releaseState.Cutoff,
-			designHistory: designHistory, inputs: inputs, inputDecisions: inputDecisions, inputDecisionsLoaded: inputDecisionsLoaded, inputDecisionReader: singleReader, readTx: readTx, works: works, attempts: attempts, nodeCounts: nodeCounts, requests: requests,
+			designHistory: designHistory, inputs: inputs, inputDecisions: inputDecisions, inputDecisionsLoaded: inputDecisionsLoaded, inputDecisionReader: singleReader, readTx: readTx, works: works, attempts: attempts, landedAttempts: landedAttempts, nodeCounts: nodeCounts, requests: requests,
 			ignoredCycleHolders: ignoredCycleHolders, cycleWinnerReason: cycleWinnerReason,
 		}
 		if details != nil {
@@ -2343,6 +2349,9 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 		if reason := p.cycleWinnerReason[item.ItemID]; reason != "" {
 			decision.CycleResolution = reason
 		}
+		if decision.Attempt > 0 && decision.PostLandingAttempt == 0 {
+			decision.PostLandingAttempt = p.postLandingAttemptFor(item.ItemID, decision.Attempt)
+		}
 		if decision.RunRequest != nil {
 			request := *decision.RunRequest
 			stampDecisionRequest(decision, &request)
@@ -2440,6 +2449,7 @@ type planner struct {
 	needsHelpReady map[string]bool
 	documentRoot   string
 	attempts       map[string]int
+	landedAttempts map[string]int
 	// nodeCounts is each item's highest attempt backed by a node run, which an operator retry reuses.
 	nodeCounts map[string]int
 	// requests holds the ids of filed requests, which have no item block.
@@ -3125,6 +3135,7 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 		}
 	}
 	decision.Attempt = p.nextAttempt(item.ItemID)
+	decision.PostLandingAttempt = p.nextPostLandingAttempt(item.ItemID)
 	decision.From = "held"
 	if item.State == StateLanded {
 		decision.From = "landed"
@@ -3186,6 +3197,9 @@ func stampDecisionRequest(d Decision, req *run.Request) {
 	}
 	if d.Attempt > 0 {
 		req.Attempt = d.Attempt
+	}
+	if d.PostLandingAttempt > 0 {
+		req.PostLandingAttempt = d.PostLandingAttempt
 	}
 	if wf := d.workflowRef(); wf != "" {
 		req.Workflow = wf
@@ -4802,6 +4816,80 @@ func (p *planner) nextAttempt(id string) int {
 		return n
 	}
 	return len(p.priors[id]) + 1
+}
+
+func (p *planner) nextPostLandingAttempt(id string) int {
+	return p.postLandingAttemptFor(id, p.nextAttempt(id))
+}
+
+func (p *planner) postLandingAttemptFor(id string, attempt int) int {
+	if attempt <= 0 {
+		return 0
+	}
+	landed := p.landedAttempts[id]
+	if landed <= 0 {
+		return attempt
+	}
+	if attempt <= landed {
+		return 1
+	}
+	return attempt - landed
+}
+
+func readLandedAttemptsForItems(r *store.Reader, itemIDs []string) (map[string]int, error) {
+	out := map[string]int{}
+	if len(itemIDs) == 0 {
+		return out, nil
+	}
+	want := make(map[string]bool, len(itemIDs))
+	for _, id := range itemIDs {
+		want[id] = true
+	}
+	rows, err := r.Query(`SELECT seq, COALESCE(NULLIF(json_extract(payload, '$.item_id'), ''), CASE WHEN object_type = 'item' THEN object_id ELSE '' END), COALESCE(json_extract(payload, '$.run_id'), '') FROM events WHERE kind = 'land.landing' AND json_valid(payload) AND json_extract(payload, '$.result') = 'landed' ORDER BY seq DESC`)
+	if err != nil {
+		return nil, err
+	}
+	type landedRef struct {
+		seq   int64
+		runID string
+	}
+	latest := map[string]landedRef{}
+	for rows.Next() {
+		var seq int64
+		var itemID, runID string
+		if err := rows.Scan(&seq, &itemID, &runID); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if itemID == "" || !want[itemID] {
+			continue
+		}
+		if _, seen := latest[itemID]; !seen {
+			latest[itemID] = landedRef{seq: seq, runID: runID}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	for itemID, ref := range latest {
+		if n := attemptFromRunID(itemID, ref.runID); n > 0 {
+			out[itemID] = n
+			continue
+		}
+		var allocAttempt int
+		if err := r.QueryRow(`SELECT COALESCE(MAX(CAST(json_extract(payload, '$.attempt') AS INTEGER)), 0) FROM events WHERE kind = ? AND json_valid(payload) AND json_extract(payload, '$.item_id') = ? AND seq < ?`, run.AllocateKind, itemID, ref.seq).Scan(&allocAttempt); err != nil {
+			return nil, err
+		}
+		if allocAttempt > 0 {
+			out[itemID] = allocAttempt
+		} else {
+			out[itemID] = 1
+		}
+	}
+	return out, nil
 }
 
 // readAttemptInputs is shared with the shadow seed so it cannot reuse an ordinal

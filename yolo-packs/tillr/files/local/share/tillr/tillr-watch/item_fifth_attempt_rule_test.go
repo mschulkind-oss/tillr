@@ -70,6 +70,7 @@ func TestDrainItemFifthAttemptRule(t *testing.T) {
 		}
 		if attempt > 0 {
 			payload["attempt"] = attempt
+			payload["post_landing_attempt"] = attempt
 		}
 		if node != "" {
 			payload["seat"] = "plan"
@@ -373,15 +374,16 @@ func TestDrainItemFifthAttemptRuleSettleSuppressesUntilNextMilestone(t *testing.
 	appendAllocate := func(runID, seat, node, laneID string, attempt int, at time.Time) {
 		t.Helper()
 		payload := map[string]any{
-			"run_id":     runID,
-			"item_id":    itemID,
-			"attempt":    attempt,
-			"backend":    "pi-" + seat,
-			"lane_id":    laneID,
-			"seat":       seat,
-			"workflow":   "planned-build@v1",
-			"node":       node,
-			"started_at": at.UTC().Format(time.RFC3339),
+			"run_id":               runID,
+			"item_id":              itemID,
+			"attempt":              attempt,
+			"post_landing_attempt": attempt,
+			"backend":              "pi-" + seat,
+			"lane_id":              laneID,
+			"seat":                 seat,
+			"workflow":             "planned-build@v1",
+			"node":                 node,
+			"started_at":           at.UTC().Format(time.RFC3339),
 		}
 		body, err := json.Marshal(payload)
 		if err != nil {
@@ -499,5 +501,164 @@ func TestDrainItemFifthAttemptRuleSettleSuppressesUntilNextMilestone(t *testing.
 	}
 	if episodes, reopened := episodeCounts(); episodes != 1 || reopened != 1 {
 		t.Fatalf("after attempt 10: episodes=%d reopened=%d, want 1 and 1", episodes, reopened)
+	}
+}
+
+func TestDrainItemFifthAttemptRulePostLandingAttempts(t *testing.T) {
+	const (
+		ruleID       = "drain-item-fifth-attempt"
+		allocateKind = "run.allocate"
+		landingKind  = "land.landing"
+		itemID       = "item-design-multi-stage"
+	)
+
+	rules, err := watch.LoadRules("rules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := slices.IndexFunc(rules, func(rule watch.Rule) bool { return rule.ID == ruleID })
+	if idx < 0 {
+		t.Fatalf("missing %s rule in rules/", ruleID)
+	}
+	rule := rules[idx]
+
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+
+	now := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	e := watch.Evaluator{Store: s, Rules: []watch.Rule{rule}, Clock: func() time.Time { return now }}
+	if _, err := e.EvaluateRules(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(
+			`INSERT INTO items (item_id, title, state, updated_at) VALUES (?, ?, 'in-queue', ?)`,
+			itemID, itemID, now.UnixMilli(),
+		)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	appendAllocate := func(runID string, attempt, postLandingAttempt int, at time.Time) {
+		t.Helper()
+		payload := map[string]any{
+			"run_id":               runID,
+			"item_id":              itemID,
+			"attempt":              attempt,
+			"post_landing_attempt": postLandingAttempt,
+			"backend":              "pi-build",
+			"lane_id":              "lane-1",
+			"seat":                 "build",
+			"workflow":             "planned-build@v1",
+			"node":                 "work",
+			"started_at":           at.UTC().Format(time.RFC3339),
+		}
+		body, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lane := "lane-1"
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Append(event.Event{
+				Kind:       allocateKind,
+				ObjectType: "lane",
+				ObjectID:   &lane,
+				At:         at,
+				Payload:    body,
+			})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	appendLanding := func(runID, result string, at time.Time) {
+		t.Helper()
+		body, err := json.Marshal(map[string]any{
+			"landing_id":   "landing_" + runID,
+			"item_id":      itemID,
+			"run_id":       runID,
+			"verdict_id":   "verdict_" + runID,
+			"result":       result,
+			"base_sha":     "1111111111111111111111111111111111111111",
+			"head_sha":     "2222222222222222222222222222222222222222",
+			"trunk_before": "1111111111111111111111111111111111111111",
+			"trunk_after":  "3333333333333333333333333333333333333333",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		objID := "landing_" + runID
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Append(event.Event{
+				Kind:       landingKind,
+				ObjectType: "landing",
+				ObjectID:   &objID,
+				At:         at,
+				Payload:    body,
+			})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	evalAndPending := func() []watch.Notice {
+		t.Helper()
+		results, err := e.EvaluateRules(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(results) != 1 || results[0].ID != ruleID || results[0].Diagnostic() != "" || results[0].Skipped != 0 {
+			t.Fatalf("unexpected evaluation results: %+v", results)
+		}
+		notices, err := e.Pending(ctx, "foreground")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return notices
+	}
+
+	// Stage 1: attempts 1..3, landing cleanly on attempt 3.
+	for attempt := 1; attempt <= 3; attempt++ {
+		now = now.Add(time.Hour)
+		appendAllocate(fmt.Sprintf("run-%s-a%d-n1", itemID, attempt), attempt, attempt, now)
+		if notices := evalAndPending(); len(notices) != 0 {
+			t.Fatalf("stage 1 attempt %d should stay quiet, got %+v", attempt, notices)
+		}
+	}
+	now = now.Add(10 * time.Minute)
+	appendLanding(fmt.Sprintf("run-%s-a3-n1", itemID), wire.ResultLanded, now)
+	if notices := evalAndPending(); len(notices) != 0 {
+		t.Fatalf("after clean landing, expected 0 notices, got %+v", notices)
+	}
+
+	// Stage 2 (reopened / next stage): cumulative attempts 4..7 have post_landing_attempt 1..4.
+	// Cumulative attempt 5 (post_landing_attempt 2) must NOT false-alert 'without landing'.
+	for postAttempt := 1; postAttempt <= 4; postAttempt++ {
+		now = now.Add(time.Hour)
+		cumAttempt := 3 + postAttempt
+		appendAllocate(fmt.Sprintf("run-%s-a%d-n1", itemID, cumAttempt), cumAttempt, postAttempt, now)
+		if notices := evalAndPending(); len(notices) != 0 {
+			t.Fatalf("post-landing attempt %d (cumulative %d) should stay quiet, got %+v", postAttempt, cumAttempt, notices)
+		}
+	}
+
+	// Post-landing attempt 5 (cumulative attempt 8) DOES fire the warning alert.
+	now = now.Add(time.Hour)
+	eighthRun := fmt.Sprintf("run-%s-a8-n1", itemID)
+	appendAllocate(eighthRun, 8, 5, now)
+	notices := evalAndPending()
+	if len(notices) != 1 || notices[0].Bundle.RuleID != ruleID || notices[0].Bundle.Subject != itemID {
+		t.Fatalf("post-landing attempt 5 (cumulative 8): want 1 notice for %s, got %+v", itemID, notices)
+	}
+	if !strings.Contains(notices[0].Bundle.Guidance.Summary, "attempt 5") || !strings.Contains(notices[0].Bundle.Guidance.Summary, eighthRun) {
+		t.Fatalf("summary %q does not name attempt 5 and %q", notices[0].Bundle.Guidance.Summary, eighthRun)
 	}
 }
