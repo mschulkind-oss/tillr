@@ -348,3 +348,166 @@ func TestUnreadReaderHoldYieldsToAnAnsweredConflict(t *testing.T) {
 		t.Fatalf("with an answered conflict the item is still held: %q", got)
 	}
 }
+
+func TestRaisedDesignConflictDispatchableAcrossNodeOutputMissingAndNodeFailed(t *testing.T) {
+	cases := []struct {
+		name     string
+		nodeID   string
+		backend  string
+		exitCode int
+		outcome  string
+		refusal  string
+	}{
+		{
+			name:     "node-output-missing refused",
+			nodeID:   "design",
+			backend:  "fixture",
+			exitCode: 0,
+			outcome:  "refused",
+			refusal:  RefusalNodeOutput,
+		},
+		{
+			name:     "node-output-missing failed",
+			nodeID:   "design",
+			backend:  "fixture",
+			exitCode: 0,
+			outcome:  "failed",
+			refusal:  RefusalNodeOutput,
+		},
+		{
+			name:     "node-failed check",
+			nodeID:   "check",
+			backend:  "command",
+			exitCode: 1,
+			outcome:  "failed",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l := designQuotaFixture(t)
+			runID := "run-item-a-a1-n1"
+			rec := run.Record{
+				RunID:      runID,
+				ItemID:     "item-a",
+				LaneID:     "lane-1",
+				Backend:    tc.backend,
+				State:      run.StateExited,
+				ExitCode:   countPtr(tc.exitCode),
+				StartedAt:  l.cfg.Now().Format(time.RFC3339),
+				FinishedAt: l.cfg.Now().Format(time.RFC3339),
+				EndCause:   run.EndNormalExit,
+			}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				if err := applyTerminal(tx, rec); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES(?,?,?,?,?)`, "item-a", 1, tc.nodeID, runID, tc.outcome); err != nil {
+					return err
+				}
+				if tc.refusal != "" {
+					return appendEffect(tx, RefusalKind, runID, refusalPayload{Step: tc.refusal, ItemID: "item-a", LaneID: "lane-1"}, l.cfg.Now())
+				}
+				return nil
+			})
+
+			var hold string
+			if err := l.readStore(context.Background(), func(r *store.Reader) error {
+				var e error
+				hold, e = commandNodeHold(r, "item-a")
+				return e
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if hold != "" {
+				t.Fatalf("commandNodeHold holds a raised design conflict as %q", hold)
+			}
+
+			next := decisionFor(t, l, "item-a").decision
+			if next.Action == ActionHold {
+				t.Fatalf("raised design conflict held as %q (%s) instead of dispatching design: %+v", next.Reason, next.Action, next)
+			}
+			if !isDispatch(next) || next.BlockConflict == nil || next.BlockConflict.Status != "raised" || next.BlockConflict.WaitingOn != "design" {
+				t.Fatalf("expected conflictDecision dispatch for design, got: %+v", next)
+			}
+		})
+	}
+}
+
+func TestNodeOutputMissingAndNodeFailedHoldWithoutRaisedDesignConflict(t *testing.T) {
+	cases := []struct {
+		name     string
+		nodeID   string
+		outcome  string
+		refusal  string
+		wantHold string
+	}{
+		{
+			name:     "node-output-missing refused",
+			nodeID:   "build",
+			outcome:  "refused",
+			refusal:  RefusalNodeOutput,
+			wantHold: RefusalNodeOutput,
+		},
+		{
+			name:     "node-output-missing failed",
+			nodeID:   "build",
+			outcome:  "failed",
+			refusal:  RefusalNodeOutput,
+			wantHold: RefusalNodeOutput,
+		},
+		{
+			name:     "node-failed check",
+			nodeID:   "check",
+			outcome:  "failed",
+			wantHold: ReasonNodeFailed + ": check",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l := passFixture(t, "item-a")
+			runID := "run-item-a-a1-n1"
+			rec := run.Record{
+				RunID:      runID,
+				ItemID:     "item-a",
+				LaneID:     "lane-1",
+				Backend:    "fixture",
+				State:      run.StateExited,
+				ExitCode:   countPtr(1),
+				StartedAt:  l.cfg.Now().Format(time.RFC3339),
+				FinishedAt: l.cfg.Now().Format(time.RFC3339),
+				EndCause:   run.EndNormalExit,
+			}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				if err := applyTerminal(tx, rec); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES(?,?,?,?,?)`, "item-a", 1, tc.nodeID, runID, tc.outcome); err != nil {
+					return err
+				}
+				if tc.refusal != "" {
+					return appendEffect(tx, RefusalKind, runID, refusalPayload{Step: tc.refusal, ItemID: "item-a", LaneID: "lane-1"}, l.cfg.Now())
+				}
+				return nil
+			})
+
+			var hold string
+			if err := l.readStore(context.Background(), func(r *store.Reader) error {
+				var e error
+				hold, e = commandNodeHold(r, "item-a")
+				return e
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if hold != tc.wantHold {
+				t.Fatalf("commandNodeHold = %q, want %q", hold, tc.wantHold)
+			}
+
+			next := decisionFor(t, l, "item-a").decision
+			if next.Action != ActionHold || next.Reason != tc.wantHold {
+				t.Fatalf("decision = (%s, %q), want (%s, %q)", next.Action, next.Reason, ActionHold, tc.wantHold)
+			}
+		})
+	}
+}

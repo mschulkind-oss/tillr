@@ -191,6 +191,13 @@ func commandNodeHold(r *store.Reader, id string) (string, error) {
 			return "", nil
 		}
 		if step == RefusalNodeOutput {
+			raised, err := conflictRaisedForDesign(r, id)
+			if err != nil {
+				return "", err
+			}
+			if raised {
+				return "", nil
+			}
 			return RefusalNodeOutput, nil
 		}
 		if step == RefusalVerifyNotDone {
@@ -260,6 +267,13 @@ func commandNodeHold(r *store.Reader, id string) (string, error) {
 		return "", err
 	}
 	if step == RefusalPlanOutput || step == RefusalReportMissing || step == RefusalLeftUndoneNotRequest {
+		return "", nil
+	}
+	raised, err := conflictRaisedForDesign(r, id)
+	if err != nil {
+		return "", err
+	}
+	if raised {
 		return "", nil
 	}
 	if step == RefusalNodeOutput {
