@@ -8,7 +8,7 @@ depends-on:
   - tillr-graph-is-the-path.md
   - tillr-storage-plan.md
   - tillr-early-design-landing-plan.md
-summary: "Surveyed at commit 05286fd8: ahead-of-migration Slices 1–5 of Section 13 (running-agent limit, item-owned worktrees, worktree bounds, Observatory Running work view, per-writer checkouts and join), Section 12 drain-rule precursors, tools/tillr/graphstore (tillr-storage-plan.md t3), and docs/reference/tillr-landing-call.md (CURRENT) are on HEAD. Remaining unbuilt work is cut into 24 single-commit tasks: gp0a–gp0b (D-GP18 undeclared-at-tip gate refusal handling), gp1–gp8, gp9 + gp9a–gp9f (Section 13 Migration Step 9 split into policy rows 16–19, fog-node dispatcher cutover, and per-subsystem legacy deletions), and gp10–gp15, gp17; Step 16 is owned by tillr-storage-plan.md (t5–t7) and pre-graph early design landing by tillr-early-design-landing-plan.md (el1–el6)."
+summary: "Surveyed at commit 05286fd8: ahead-of-migration Slices 1–5 of Section 13 (running-agent limit, item-owned worktrees, worktree bounds, Observatory Running work view, per-writer checkouts and join), Section 12 drain-rule precursors, tools/tillr/graphstore (tillr-storage-plan.md t3), and docs/reference/tillr-landing-call.md (CURRENT) are on HEAD. Remaining unbuilt work is cut into 28 single-commit tasks: gp0a–gp0b (D-GP18 undeclared-at-tip gate refusal handling), gp1–gp8, gp9 + gp9a–gp9f (Section 13 Migration Step 9 split into policy rows 16–19, fog-node dispatcher cutover, and per-subsystem legacy deletions), gp10–gp11, gp12a–gp12e (Section 13 Migration Step 12 split into graphstore queue-graph/trunk facts, drain proof/bisect scheduling, revert/row-22/mechanic, waiting rule + red-cap deletion, and tillr-view trunk panel), and gp13–gp15, gp17; Step 16 is owned by tillr-storage-plan.md (t5–t7) and pre-graph early design landing by tillr-early-design-landing-plan.md (el1–el6)."
 ---
 
 # The item graph is the whole path, and one pure function decides what comes next — implementation plan
@@ -17,7 +17,7 @@ summary: "Surveyed at commit 05286fd8: ahead-of-migration Slices 1–5 of Sectio
 **Design stamped at:** `d8e1566830588deb8814b688668221ccbd3714ff`
 **Tree surveyed at:** `05286fd8` (2026-12-03)
 
-In [`tillr-graph-is-the-path.md`](./tillr-graph-is-the-path.md), [`OQ-GP1`](./tillr-graph-is-the-path.md#OQ-GP1), [`OQ-GP3`](./tillr-graph-is-the-path.md#OQ-GP3) through [`OQ-GP7`](./tillr-graph-is-the-path.md#OQ-GP7), [`R-GP1`](./tillr-graph-is-the-path.md#R-GP1), and [`R-GP2`](./tillr-graph-is-the-path.md#R-GP2) are **owner rulings** (with [`OQ-GP2`](./tillr-graph-is-the-path.md#OQ-GP2) closed as superseded by [`tillr-storage.md`](./tillr-storage.md)). [`D-GP1`](./tillr-graph-is-the-path.md#decision-ledger) through [`D-GP20`](./tillr-graph-is-the-path.md#D-GP20), together with the task cuts, package boundaries, and internal interfaces in this plan, are **designer engineering decisions**, which the owner may overturn.
+In [`tillr-graph-is-the-path.md`](./tillr-graph-is-the-path.md), [`OQ-GP1`](./tillr-graph-is-the-path.md#OQ-GP1), [`OQ-GP3`](./tillr-graph-is-the-path.md#OQ-GP3) through [`OQ-GP7`](./tillr-graph-is-the-path.md#OQ-GP7), [`R-GP1`](./tillr-graph-is-the-path.md#R-GP1), and [`R-GP2`](./tillr-graph-is-the-path.md#R-GP2) are **owner rulings** (with [`OQ-GP2`](./tillr-graph-is-the-path.md#OQ-GP2) closed as superseded by [`tillr-storage.md`](./tillr-storage.md)). [`D-GP1`](./tillr-graph-is-the-path.md#decision-ledger) through [`D-GP21`](./tillr-graph-is-the-path.md#D-GP21), together with the task cuts, package boundaries, and internal interfaces in this plan, are **designer engineering decisions**, which the owner may overturn.
 
 ## Ground truth on HEAD (`05286fd8`)
 
@@ -240,7 +240,7 @@ Execute the design-conflict legacy-retirement slice of [Section 13](./tillr-grap
 
 Execute the legacy-counts retirement slice of [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 9 ([Section 7](./tillr-graph-is-the-path.md#7-what-stops-repetition), [Section 12.4](./tillr-graph-is-the-path.md#124-audit-findings) `F-02`, `F-06`, `F-09`, `F-12`, `F-13`, `F-14`, `F-22`; designer engineering decision, 2026-12-06; the owner may overturn it):
 - Delete the single-continuation `Record.Resumed` cap (`resumeAfterWall` in `drain/loop.go`, `continuationStarted` in `drain/commit_continuation.go`, and `Record.Resumed` gating across `drain/` and `internal/`, while retaining `uncommittedPaths` in `drain/commit_continuation.go` for dirty-worktree checks).
-- Delete remaining count caps: `unreadReportRepeats` / `ReportMissingDetail` (`drain/workflow_failover.go`, `internal/flowgraph/workflow_failover.go`), `conflictCycle` / `restartConflicted` (`drain/conflict_restart.go`, `drain/repeated_ending.go`), `gateStallHold` / `secondGateStallFault` / `CanRetryGateStall` (`drain/gate_stall.go`, `internal/gatespans/gate_stall.go`, preserving the stall liveness detector itself per `F-14`), `ReasonProseCriteriaCount` and the single-triage `triage_version` cap (`internal/docintake/`, `drain/document_prerequisite.go`), `FleetRecurrenceThreshold` (`internal/diagnosis/classify.go`), and `nextAttempt` attempt-ordinal gating (`drain/plan.go`). Leave `redcap` (`F-05`) removal to `gp12`.
+- Delete remaining count caps: `unreadReportRepeats` / `ReportMissingDetail` (`drain/workflow_failover.go`, `internal/flowgraph/workflow_failover.go`), `conflictCycle` / `restartConflicted` (`drain/conflict_restart.go`, `drain/repeated_ending.go`), `gateStallHold` / `secondGateStallFault` / `CanRetryGateStall` (`drain/gate_stall.go`, `internal/gatespans/gate_stall.go`, preserving the stall liveness detector itself per `F-14`), `ReasonProseCriteriaCount` and the single-triage `triage_version` cap (`internal/docintake/`, `drain/document_prerequisite.go`), `FleetRecurrenceThreshold` (`internal/diagnosis/classify.go`), and `nextAttempt` attempt-ordinal gating (`drain/plan.go`). Leave `redcap` (`F-05`) removal to `gp12d`.
 - Migrate affected drain and internal tests. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
 
 - **After:** gp9b, gp9c
@@ -306,18 +306,82 @@ Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 11 in
   - **c2:** Item detail (`/api/v1/items/{id}` and `#/item/<id>`) renders causal nodes, `resumes` chains, parallel branches + `join`, per-node execution records, fog nodes with adding rules, derived waits with movers, exception counts/records, revision history, and branch-revised definition vs trunk definition.
   - **c3:** `tools/tillr-view` Go and frontend tests pass, and `just pack-sync` is clean.
 
-### Task gp12: Move trunk `proof`, bisection, waiting rule, revert, and mechanic to graph nodes and add the trunk panel
+### Task gp12a: Add queue-graph node records and typed trunk-fact storage to `tools/tillr/graphstore`
 
-Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 12 across [`tools/tillr-drain/`](../../tools/tillr-drain/), [`tools/tillr-land/`](../../tools/tillr-land/), and [`tools/tillr-view/`](../../tools/tillr-view/): schedule queue-level `proof` nodes ([Section 8.2](./tillr-graph-is-the-path.md#82-proof-and-a-red-trunk)) ahead of unstarted items' first nodes (resuming interrupted proofs with remembered check results as exceptions), run bisection `proof` nodes to attribute red checks or mark `wrong judge` / disable flaky checks, execute auto-revert (`land attempt` with no model) and rule row 22 producer resume (plus mechanic item creation when revert is unsafe/insufficient), implement the waiting rule and `pass-inherited` via `graphstore` trunk facts, delete remaining red-cap code in `tools/tillr-land`, and add the [Section 8.2](./tillr-graph-is-the-path.md#82-proof-and-a-red-trunk) trunk panel to `tools/tillr-view/`. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+Execute slice 1 of [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 12 ([Section 3.1](./tillr-graph-is-the-path.md#31-node-kinds), [Section 8.2](./tillr-graph-is-the-path.md#82-proof-and-a-red-trunk), [`D-GP21`](./tillr-graph-is-the-path.md#D-GP21); designer engineering decision, 2026-12-06; the owner may overturn it) in [`tools/tillr/graphstore/`](../../tools/tillr/graphstore/):
+- Add queue-graph node kinds (`KindProof`, `KindQueuePlan`, and revert `KindLandAttempt` with `RevertSpec`), `ProofSpec` (`mode`: `"full"` | `"bisect"`, `commit_sha`, `checks`, and bisection bounds/parent fields), `QueueNode` envelope, and `gs_queue_nodes` SQLite persistence behind `Store` (`TransformQueue`, `ClaimQueueNode`, `EndQueueNode`, `NoteQueueNode`, surfaced on `ReadQueue`) enforcing the fog-of-war invariant and request-id idempotency.
+- Enforce closed ending cause lists (`KindProof`: `green`, `red` with check outputs; queue-graph revert `KindLandAttempt`: `landed`, `conflict`, `refused`), refusing `"no-verdict"` as an ending cause under [Section 4.3](./tillr-graph-is-the-path.md#43-what-the-store-refuses) check 8 while supporting `NoteProgress` (remembered per-check results) and `NoteException` (interruption/stall observations) on running proof nodes.
+- Add typed trunk-fact helpers over `gs_facts` (`trunk-green`, `trunk-red` covering `pending`/`attributed`/`wrong-judge`/`cleared` and remedy references, `trunk-check-disabled`, and `owner-release`) and extend `storetest` conformance tests. Run `just format` and `just pack-sync`.
 
 - **After:** gp4
 - **Seat:** build
 - **Waits on questions:** none
-- **Verify:** `go -C tools/tillr-land test ./... && go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./drain -run 'TestProofNode|TestBisectProof|TestRevertAndMechanic' && go -C tools/tillr-view test ./...`
+- **Verify:** `go -C tools/tillr test ./graphstore/...`
 - **Criteria:**
-  - **c1:** Queue-level `proof` nodes schedule on unproven tips ahead of new items' first nodes, resume on interruption without marking red, and bisect between the green pointer and red tip to attribute landings, detect `wrong judge`, or disable contradicted flaky checks.
-  - **c2:** Auto-revert runs as a model-free `land attempt` node triggering rule row 22 producer resume; mechanics file only when revert is unsafe or ineffective; red-cap code in `tools/tillr-land` is deleted and the waiting rule reads `graphstore` trunk facts.
-  - **c3:** `tools/tillr-view/` renders the trunk panel (green pointer, unproven/red landings, running proof checks, red attribution/remedy, waiting and bypassed candidates, and red duration history); tests, `TestArchitecture`, and `just pack-sync` pass.
+  - **c1:** `tools/tillr/graphstore` persists `QueueNode` records (`KindProof` with `"full"`/`"bisect"` `ProofSpec`, `KindQueuePlan`, and revert `KindLandAttempt` with `RevertSpec`) in `gs_queue_nodes` via `TransformQueue`, `ClaimQueueNode`, `EndQueueNode`, `NoteQueueNode`, and `ReadQueue` without polluting item-graph fog checks or item `ListReadyNodes`.
+  - **c2:** `KindProof` accepts only `green` and `red` endings with their structured check outputs, refuses `"no-verdict"` as an ending (check 8), and preserves `NoteProgress` and `NoteException` records on `fixed` proof nodes; typed `trunk-green`, `trunk-red`, `trunk-check-disabled`, and `owner-release` facts round-trip cleanly through `gs_facts`.
+  - **c3:** Unit and `storetest` conformance tests cover queue-node fog checks, endings, `no-verdict` refusal, and all four trunk-fact kinds; `just pack-sync` is clean.
+
+### Task gp12b: Schedule queue-level `proof` and bisection nodes in `tools/tillr-drain`
+
+Execute slice 2 of [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 12 ([Section 8.2](./tillr-graph-is-the-path.md#82-proof-and-a-red-trunk), [`D-GP21`](./tillr-graph-is-the-path.md#D-GP21); designer engineering decision, 2026-12-06; the owner may overturn it) in [`tools/tillr-drain/`](../../tools/tillr-drain/) (placing new domain logic under `tools/tillr-drain/internal/` with valid `// tillr-arch:` headers rather than adding domain files to `drain/` or fields/mutexes to `struct Loop`):
+- Schedule a `"full"` `KindProof` queue node on any unproven trunk tip ahead of every unstarted item's first node, resuming interrupted, killed, or stalled proof nodes from their remembered `NoteProgress` check results while recording `NoteException` (never marking the trunk red on `no-verdict`, and filing a tooling defect item on a repeated identical stall per [Section 7](./tillr-graph-is-the-path.md#7-what-stops-repetition)).
+- On a `green` ending, advance the `trunk-green` fact; on a `red` ending, record `trunk-red` (`attribution: "pending"`) and schedule `"bisect"` `KindProof` queue nodes between the green pointer and red commit to record `attributed` (naming landing `L`, item, and commit), `wrong-judge` (red at the green pointer with unchanged inputs), or `trunk-check-disabled` (contradicted red-then-green flaky check per `D-GR21`, filing one defect item and suppressing waits on `K`). Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** gp12a
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/heavyproof/... ./internal/trunkproof/... && go -C tools/tillr-drain test ./drain -run 'TestProofNode|TestBisectProof'`
+- **Criteria:**
+  - **c1:** `"full"` `KindProof` queue nodes schedule on unproven trunk tips ahead of unstarted items' first nodes, resume on interruption/stall from remembered `NoteProgress` results with `NoteException` logged (never ending `no-verdict` or marking red), and advance `trunk-green` on `green`.
+  - **c2:** `"bisect"` `KindProof` queue nodes attribute red checks to landing `L` (`attribution: "attributed"`), record `wrong-judge` when red at the green pointer with unchanged inputs, or record `trunk-check-disabled` and file one defect item when contradicted flaky.
+  - **c3:** `TestProofNode`, `TestBisectProof`, internal package tests, `TestArchitecture`, and `just pack-sync` pass.
+
+### Task gp12c: Execute model-free revert `land attempt`, rule row 22 producer resume, and mechanic filing
+
+Execute slice 3 of [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 12 ([Section 8.2](./tillr-graph-is-the-path.md#82-proof-and-a-red-trunk), [`OQ-GP1`](./tillr-graph-is-the-path.md#OQ-GP1), [`D-GP21`](./tillr-graph-is-the-path.md#D-GP21); designer engineering decision, 2026-12-06; the owner may overturn it) across [`tools/tillr-drain/internal/graphpolicy/`](../../tools/tillr-drain/internal/graphpolicy/), [`tools/tillr-drain/internal/heavyproof/`](../../tools/tillr-drain/internal/heavyproof/), and [`tools/tillr-drain/drain/`](../../tools/tillr-drain/drain/):
+- When `trunk-red` reaches `attribution = "attributed"` for landing `L`, add and execute a model-free queue-graph `KindLandAttempt` (`RevertSpec`, `target = "revert"`) enforcing all five [Section 8.2](./tillr-graph-is-the-path.md#82-proof-and-a-red-trunk) safety preconditions (clean apply on tip, fast gate pass, check `K` pass, no landed item depending on `L`'s item, and `L` not itself a revert or mechanic landing).
+- When the revert `KindLandAttempt` ends `landed`, record the reverted-landing fact so policy rule row 22 adds a `KindResume` node for `L`'s producing session carrying check `K`'s output (delivered as the `reverted` answer to its open landing call where supported) and includes `K` in its next gate run.
+- When the revert `KindLandAttempt` ends `conflict` or `refused`, or when `trunk-red` has `attribution = "wrong-judge"`, file an ordinary remedy-ranked mechanic item starting from the trunk tip (its gate run including `K`), deduplicated at most one open mechanic per `(check_id, attribution)` key, and link `remedy_kind = "mechanic"` and `remedy_item_id` on `trunk-red`. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** gp12b
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... ./internal/heavyproof/... && go -C tools/tillr-drain test ./drain -run 'TestRevertAndMechanic|TestRuleRow22'`
+- **Criteria:**
+  - **c1:** Attributed red checks execute a model-free queue-graph `KindLandAttempt` (`target = "revert"`) verifying all five safety preconditions and ending `landed`, `conflict`, or `refused`.
+  - **c2:** A `landed` revert triggers policy rule row 22 to resume `L`'s producing session with `K`'s output and include `K` in its next gate run; a `conflict`/`refused` revert or `wrong-judge` attribution files a deduplicated remedy-ranked mechanic item from the trunk tip linked on `trunk-red`.
+  - **c3:** `TestRevertAndMechanic`, `TestRuleRow22`, policy/heavyproof tests, `TestArchitecture`, and `just pack-sync` pass.
+
+### Task gp12d: Drive the waiting rule from `graphstore` trunk facts and delete red-cap code
+
+Execute slice 4 of [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 12 ([Section 8.2](./tillr-graph-is-the-path.md#82-proof-and-a-red-trunk), [`OQ-GP7`](./tillr-graph-is-the-path.md#OQ-GP7), `D-GP14`, [Section 12.4](./tillr-graph-is-the-path.md#124-audit-findings) `F-05`, [`D-GP21`](./tillr-graph-is-the-path.md#D-GP21); designer engineering decision, 2026-12-06; the owner may overturn it) across [`tools/tillr-drain/`](../../tools/tillr-drain/) and [`tools/tillr-land/`](../../tools/tillr-land/):
+- Drive policy rule row 8, the `pass-inherited` verdict, and the red-trunk waiting rule directly from `graphstore` trunk facts (`trunk-red`, `trunk-check-disabled`, `owner-release`): a candidate waits only when its changed paths intersect an active (non-disabled, non-cleared) red check's declared `reads` without making that check pass (and without an `owner-release` fact), naming the revert or mechanic as mover; unproven commits never hold landings.
+- Delete all red-cap code and tests in [`tools/tillr-land/`](../../tools/tillr-land/) (`ReasonRedCap`, `RedCap` fields in `land/landing.go`, `red_cap*_test.go`) and [`tools/tillr-drain/redcap/`](../../tools/tillr-drain/redcap/) together with drain red-cap bridges/config (`tools/tillr-drain/drain/red_cap.go`, `tools/tillr-drain/internal/heavyproof/red_cap.go`, and obsolete `red_cap` entries in `tools/tillr-drain/architecture_test.go`). Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** gp12c
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-land test ./... && go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... && go -C tools/tillr-drain test ./drain -run 'TestWaitingRuleGraphFacts|TestPassInherited'`
+- **Criteria:**
+  - **c1:** Policy rule row 8 and the drain waiting rule read `trunk-red`, `trunk-check-disabled`, and `owner-release` from `graphstore`, promoting disjoint candidates to `pass-inherited`, holding intersecting failing candidates with the revert/mechanic as mover, and never waiting on unproven or disabled checks.
+  - **c2:** All red-cap code and tests in `tools/tillr-land/` and `tools/tillr-drain/redcap/` (plus drain red-cap bridges) are deleted.
+  - **c3:** `tools/tillr-land` tests, `TestWaitingRuleGraphFacts`, `TestPassInherited`, `TestArchitecture`, and `just pack-sync` pass.
+
+### Task gp12e: Add the trunk panel to `tools/tillr-view`
+
+Execute slice 5 of [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 12 ([Section 8.2](./tillr-graph-is-the-path.md#82-proof-and-a-red-trunk), [Section 11](./tillr-graph-is-the-path.md#11-the-view), [`D-GP21`](./tillr-graph-is-the-path.md#D-GP21); designer engineering decision, 2026-12-06; the owner may overturn it) in [`tools/tillr-view/`](../../tools/tillr-view/):
+- Project queue-graph `proof`/revert nodes and `trunk-green` / `trunk-red` / `trunk-check-disabled` / `owner-release` facts from [`tools/tillr/graphstore/`](../../tools/tillr/graphstore/) into the Observatory API.
+- Update [`tools/tillr-view/web/src/components/TrunkView.tsx`](../../tools/tillr-view/web/src/components/TrunkView.tsx) and the queue/home view to render the always-present [Section 8.2](./tillr-graph-is-the-path.md#82-proof-and-a-red-trunk) trunk panel: green pointer and landings since it (marked unproven or red), running proof progress (commit, ended vs pending checks, logged exceptions), each red check's attribution (first red landing or "unattributed: wrong judge") and active remedy (revert node or mechanic item with its current node), waiting candidates with intersecting paths and bypassed (`pass-inherited` / `owner-release`) candidates, and red-duration history as a measurement (never a cap). Keep red trunk work under "draining" unless a remedy objects naming the owner. Run `just format` and `just pack-sync`.
+
+- **After:** gp12d
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-view test ./...`
+- **Criteria:**
+  - **c1:** `tools/tillr-view` API endpoints project `graphstore` queue-graph nodes (`proof`, revert `land-attempt`) and trunk facts (`trunk-green`, `trunk-red`, `trunk-check-disabled`, `owner-release`) including waiting/bypassed candidates and red-duration history.
+  - **c2:** The always-present trunk panel in `tools/tillr-view/web/` renders all six [Section 8.2](./tillr-graph-is-the-path.md#82-proof-and-a-red-trunk) elements and keeps red trunk work under "draining" unless a remedy objects naming the owner.
+  - **c3:** `tools/tillr-view` Go and frontend tests pass, and `just pack-sync` is clean.
 
 ### Task gp13: Hoist subagents as observed (L1/L2) and dispatched (L3) nodes
 
