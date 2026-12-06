@@ -22,7 +22,7 @@ const (
 	ActionRetry = "retry"
 	ActionHold  = "hold"
 
-	ReasonRetry         = "retry"
+	ReasonRetry         = "operator-retry"
 	ReasonAgentLimit    = "agent-limit"
 	ReasonNoLane        = "no-lane"
 	ReasonRetryJudged   = "retry-judged"

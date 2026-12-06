@@ -70,6 +70,7 @@ func TestDesignConflictRoutesOntoItemBranchAndPreservesObjectorSession(t *testin
 		}
 
 		l := f.loop(t, &recordingSteps{}, stager)
+		t.Cleanup(l.actors.WaitEarlyCuts)
 		l.cfg.QuestionsCmd = []string{"sh", "-c", `printf '{"index":{"documents":[{"path":"docs/design/item-a.md","questions":[]}]}}'`}
 		l.questions = &VantageQuestions{Root: f.root, Command: l.cfg.QuestionsCmd}
 		var reportBuf strings.Builder
@@ -199,6 +200,7 @@ func TestDesignConflictRoutesOntoItemBranchAndPreservesObjectorSession(t *testin
 			if err != nil || stop != "" || !landed {
 				t.Fatalf("verify branch design answer: stop=%q landed=%v err=%v", stop, landed, err)
 			}
+			l.actors.WaitEarlyCuts()
 			finishTestRun(t, f, l, work2.Decision, designRunID, "item-a", "item-a", "fixture")
 			if trunkTip := runGit(t, f.root, "rev-parse", TrunkRef); trunkTip != base {
 				t.Fatalf("trunk moved to %s, want %s (D_1 stays on branch in el3)", trunkTip, base)

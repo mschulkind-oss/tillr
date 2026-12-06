@@ -160,7 +160,7 @@ func (s *maintenanceOverlapSteps) Land(_ context.Context, c Candidate) (LandOutc
 	return LandOutcome{Result: LandLanded}, nil
 }
 
-func (s *maintenanceOverlapSteps) ItemState(_ context.Context, itemID, state, _ string, _ ...item.WaitingOn) error {
+func (s *maintenanceOverlapSteps) ItemState(_ context.Context, itemID, _, state string, _ ...item.WaitingOn) error {
 	fixtureWrite(s.t, s.f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET state=?, updated_at=updated_at+1 WHERE item_id=?`, state, itemID)
 		return err

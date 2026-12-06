@@ -300,18 +300,23 @@ func (l *Loop) adoptRestart(ctx context.Context) error {
 	}
 	if adopted {
 		l.heavyState.ReuseRed = true
-		// This runs before the new image starts any subprocess. Wait only on children
-		// inherited from the old image, never children whose exec.Cmd owns their exit.
-		reapCtx, cancel := context.WithCancel(ctx)
-		pids := inheritedChildren()
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			reapInherited(reapCtx, pids)
-		}()
-		l.stopInheritedReaper = func() {
-			cancel()
-			<-done // The collector makes one last nonblocking sweep on cancellation.
+		// Only reap pre-existing children of os.Getpid() when the real process
+		// environment carried the execve restart (GetEnv == nil). In-process
+		// simulated restarts inject GetEnv without replacing the process image,
+		// so os.Getpid()'s children belong to live exec.Cmd waiters in this
+		// process (including parallel tests).
+		if l.cfg.GetEnv == nil {
+			reapCtx, cancel := context.WithCancel(ctx)
+			pids := inheritedChildren()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				reapInherited(reapCtx, pids)
+			}()
+			l.stopInheritedReaper = func() {
+				cancel()
+				<-done // The collector makes one last nonblocking sweep on cancellation.
+			}
 		}
 		l.reportf("loop: restarted in place onto build %s\n", l.build)
 	}

@@ -7,6 +7,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/amendment"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/gatespans"
+	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-drain/internal/procguard"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/workflow"
@@ -107,7 +108,7 @@ var GeneralHolds = map[string]string{
 	drainmodel.ReasonObstacleAccess:          "", drainmodel.ReasonObstacleOwner: "", drainmodel.ReasonObstacleTooling: "",
 	drainmodel.ReasonObstacleSeat: "", drainmodel.ReasonObstacleDefinition: "",
 	ReasonIcebox: "", drainmodel.ReasonNeedsCompanionPlanSlice: "", drainmodel.ReasonWaitsOnPieces: "",
-	ReasonSplitCallDesign: "", amendment.ReasonRewriteCallDesign: "", amendment.ReasonLeftUndoneDesign: "", amendment.ReasonFilingRead: "", drainmodel.ReasonVerifyRepeatedUnfixed: "",
+	ReasonSplitCallDesign: "", amendment.ReasonRewriteCallDesign: "", amendment.ReasonLeftUndoneDesign: "", amendment.ReasonFilingRead: "", drainmodel.ReasonVerifyRepeatedUnfixed: "", holdlifecycle.ReasonVerifyTriage: "",
 }
 
 func HasPrerequisite(d definition.Definition, name string) bool {

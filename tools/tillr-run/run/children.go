@@ -245,13 +245,14 @@ func scanOwnedRunProcesses(mark execMark, includeDescendants bool) ([]markedProc
 	}
 	if includeDescendants {
 		selfPID := os.Getpid()
+		selfPgid := syscall.Getpgrp()
 		visited := map[int]bool{selfPID: true}
 		queue := []int{selfPID}
 		for len(queue) > 0 {
 			cur := queue[0]
 			queue = queue[1:]
 			for _, child := range childrenByPPID[cur] {
-				if cur == selfPID && mark.preExisting[child.pid] {
+				if cur == selfPID && (mark.preExisting[child.pid] || child.pgid == selfPgid) {
 					continue
 				}
 				if visited[child.pid] {
