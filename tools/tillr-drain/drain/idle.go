@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/capacity"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -44,6 +45,12 @@ func isIdleTelemetryEvent(kind, objectType string) bool {
 	switch kind {
 	case CheckpointNotRestartedKind, LoopPassKind, ProcessCPUKind, TmpUsageKind, StoreBusyKind:
 		return objectType == "session"
+	case CgroupPidsKind:
+		return objectType == "cgroup"
+	case capacity.EventKind:
+		return objectType == "drain"
+	case ReadFaceTimingKind:
+		return objectType == "read_face"
 	case "watch.alert.opened", "watch.alert.resolved":
 		return objectType == "alert"
 	default:

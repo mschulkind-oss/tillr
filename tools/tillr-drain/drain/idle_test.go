@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
+	"github.com/mschulkind-oss/tillr-drain/internal/capacity"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/store"
@@ -665,6 +666,36 @@ func TestSyncActorIgnoresConcurrentIdleTelemetryEvents(t *testing.T) {
 			Kind:       LoopPassKind,
 			ObjectType: "session",
 			ObjectID:   &sid,
+			Payload:    []byte(`{}`),
+		}, false)
+	})
+
+	t.Run("cgroup-pids telemetry does not bump DocsGen", func(t *testing.T) {
+		cid := "cgroup-1"
+		runCase(t, event.Event{
+			Kind:       CgroupPidsKind,
+			ObjectType: "cgroup",
+			ObjectID:   &cid,
+			Payload:    []byte(`{}`),
+		}, false)
+	})
+
+	t.Run("capacity telemetry does not bump DocsGen", func(t *testing.T) {
+		did := "drain"
+		runCase(t, event.Event{
+			Kind:       capacity.EventKind,
+			ObjectType: "drain",
+			ObjectID:   &did,
+			Payload:    []byte(`{}`),
+		}, false)
+	})
+
+	t.Run("read-face-timing telemetry does not bump DocsGen", func(t *testing.T) {
+		fid := "drain.why"
+		runCase(t, event.Event{
+			Kind:       ReadFaceTimingKind,
+			ObjectType: "read_face",
+			ObjectID:   &fid,
 			Payload:    []byte(`{}`),
 		}, false)
 	})
