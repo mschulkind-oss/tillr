@@ -1,0 +1,76 @@
+{
+  "record_version": 1,
+  "seat": "build",
+  "rules": [
+    {
+      "id": "resume-after-pause",
+      "when": {
+        "node": "work",
+        "prompt_contains": "same attempt"
+      },
+      "tool_calls": [
+        {
+          "tool": "write_file",
+          "path": "feature/part2.txt",
+          "content": "part2\n"
+        },
+        {
+          "tool": "report_progress",
+          "criterion": "c1"
+        },
+        {
+          "tool": "bash",
+          "command": "git add feature/part1.txt feature/part2.txt && git commit -m 'feat(feature): complete part1 and part2'"
+        }
+      ],
+      "end": {
+        "kind": "done",
+        "summary": "Completed part1 and part2 after pause."
+      },
+      "usage": {
+        "input": 1000,
+        "output": 120,
+        "cache_read": 400,
+        "cost_usd": 0.0025
+      }
+    },
+    {
+      "id": "turn-1-write-part1",
+      "when": {
+        "node": "work",
+        "turn": 1
+      },
+      "tool_calls": [
+        {
+          "tool": "write_file",
+          "path": "feature/part1.txt",
+          "content": "part1\n"
+        }
+      ],
+      "text": "Wrote feature/part1.txt.",
+      "usage": {
+        "input": 800,
+        "output": 90,
+        "cache_read": 300,
+        "cost_usd": 0.002
+      }
+    },
+    {
+      "id": "turn-2-wait-at-barrier",
+      "when": {
+        "node": "work",
+        "turn": 2
+      },
+      "pause_barrier": {
+        "barrier": "turn-1-done"
+      },
+      "text": "Waiting at turn-1-done.",
+      "usage": {
+        "input": 800,
+        "output": 50,
+        "cache_read": 300,
+        "cost_usd": 0.0015
+      }
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "record_version": 1,
+  "name": "restart-mid-run",
+  "description": "worker hits pause_barrier turn-1-done, controller stops/restarts the loop, and replacement loop resumes or continues per pause-kind without duplicate landings",
+  "seed": {
+    "files": {
+      "feature/README.txt": "feature area\n"
+    },
+    "fast_checks": [
+      {
+        "id": "fast-ok",
+        "scope": "change",
+        "reads": [
+          "feature/"
+        ],
+        "command": [
+          "sh",
+          "-c",
+          "test -f feature/part1.txt && test -f feature/part2.txt"
+        ]
+      }
+    ],
+    "heavy_checks": [
+      {
+        "id": "suite-heavy",
+        "scope": "tree",
+        "reads": [
+          "feature/"
+        ],
+        "command": [
+          "sh",
+          "-c",
+          "test -f feature/README.txt"
+        ]
+      }
+    ]
+  },
+  "seat_profile": {
+    "tiers": {
+      "classify": "fast",
+      "build": "worker"
+    }
+  },
+  "items": [
+    {
+      "id": "item-restart-mid",
+      "id_alias": "restart_item",
+      "intake": "apply",
+      "seat": "build",
+      "workflow": "single-worker@v1",
+      "title": "Write part1 and part2",
+      "paths": [
+        "feature/"
+      ],
+      "criteria": [
+        {
+          "id": "c1",
+          "text": "feature/part1.txt and feature/part2.txt exist on main.",
+          "claim_class": "verification-only"
+        }
+      ],
+      "words": "Write feature/part1.txt and feature/part2.txt and commit them."
+    }
+  ],
+  "scripts": {
+    "classify": "scripts/classify.json",
+    "build": "scripts/build.json"
+  },
+  "expect": {
+    "items": {
+      "restart_item": {
+        "state": "landed",
+        "all_criteria_done": true
+      }
+    },
+    "trunk": {
+      "commits_added": 1,
+      "green_matches_head": true,
+      "file_contains": {
+        "feature/part1.txt": "part1",
+        "feature/part2.txt": "part2"
+      },
+      "no_trailers": [
+        "Tillr-Item:"
+      ]
+    },
+    "events_in_order": [
+      "item.add",
+      "run.allocate",
+      "run.finish",
+      "gate.verdict",
+      "land.landing",
+      "item.verdict"
+    ]
+  }
+}

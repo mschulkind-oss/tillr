@@ -146,6 +146,10 @@ func (sp *ScenarioProvider) providerFor(key string, meta briefMeta) (*fakes.Prov
 			}
 		}
 	}
+	var pauseReqPath string
+	if meta.workDir != "" && meta.runID != "" {
+		pauseReqPath = filepath.Join(filepath.Dir(meta.workDir), "scratch", meta.runID, "pause-request")
+	}
 	p, err := fakes.NewProvider(fakes.ProviderOptions{
 		Script:           script,
 		StateDir:         sp.world.FakeStateDir,
@@ -157,6 +161,7 @@ func (sp *ScenarioProvider) providerFor(key string, meta briefMeta) (*fakes.Prov
 		EndingCapability: endCap,
 		OutputsDir:       meta.outputsDir,
 		WorkDir:          meta.workDir,
+		PauseRequestPath: pauseReqPath,
 	})
 	if err != nil {
 		return nil, err

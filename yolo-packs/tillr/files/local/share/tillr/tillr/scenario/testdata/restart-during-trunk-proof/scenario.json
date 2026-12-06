@@ -1,0 +1,112 @@
+{
+  "record_version": 1,
+  "name": "restart-during-trunk-proof",
+  "description": "heavy check suite-heavy pauses on barrier heavy-mid-flight after item A lands while item B is in flight and tillr drain restart is requested; proof and candidate gating survive restart and refs/tillr/green advances past both items",
+  "seed": {
+    "files": {
+      "pkg/a.txt": "init\n",
+      "pkg/b.txt": "init\n"
+    },
+    "fast_checks": [
+      {
+        "id": "fast-ok",
+        "scope": "change",
+        "reads": [
+          "pkg/"
+        ],
+        "command": [
+          "sh",
+          "-c",
+          "true"
+        ]
+      }
+    ],
+    "heavy_checks": [
+      {
+        "id": "suite-heavy",
+        "scope": "tree",
+        "reads": [
+          "pkg/"
+        ],
+        "command": [
+          "sh",
+          "-c",
+          "b=\"$TILLR_FAKE_STATE_DIR/barriers\"; mkdir -p \"$b\"; if [ ! -f \"$b/heavy-mid-flight.release\" ]; then : > \"$b/heavy-mid-flight.reached\"; while [ ! -f \"$b/heavy-mid-flight.release\" ]; do sleep 0.02; done; fi"
+        ]
+      }
+    ]
+  },
+  "seat_profile": {
+    "tiers": {
+      "classify": "fast",
+      "build": "worker"
+    }
+  },
+  "items": [
+    {
+      "id": "item-proof-a",
+      "id_alias": "item_a",
+      "intake": "apply",
+      "seat": "build",
+      "workflow": "single-worker@v1",
+      "title": "Update pkg/a.txt",
+      "paths": [
+        "pkg/a.txt"
+      ],
+      "criteria": [
+        {
+          "id": "c1",
+          "text": "pkg/a.txt contains a-done on main.",
+          "claim_class": "verification-only"
+        }
+      ],
+      "words": "Update pkg/a.txt to a-done."
+    },
+    {
+      "id": "item-proof-b",
+      "id_alias": "item_b",
+      "intake": "apply",
+      "seat": "build",
+      "workflow": "single-worker@v1",
+      "title": "Update pkg/b.txt",
+      "paths": [
+        "pkg/b.txt"
+      ],
+      "criteria": [
+        {
+          "id": "c1",
+          "text": "pkg/b.txt contains b-done on main.",
+          "claim_class": "verification-only"
+        }
+      ],
+      "words": "Update pkg/b.txt to b-done."
+    }
+  ],
+  "scripts": {
+    "classify": "scripts/classify.json",
+    "build": "scripts/build.json"
+  },
+  "expect": {
+    "items": {
+      "item_a": {
+        "state": "landed",
+        "all_criteria_done": true
+      },
+      "item_b": {
+        "state": "landed",
+        "all_criteria_done": true
+      }
+    },
+    "trunk": {
+      "commits_added": 2,
+      "green_matches_head": true,
+      "file_contains": {
+        "pkg/a.txt": "a-done",
+        "pkg/b.txt": "b-done"
+      },
+      "no_trailers": [
+        "Tillr-Item:"
+      ]
+    }
+  }
+}

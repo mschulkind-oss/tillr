@@ -1,0 +1,75 @@
+{
+  "record_version": 1,
+  "seat": "build",
+  "rules": [
+    {
+      "id": "work-a",
+      "when": {
+        "node": "work",
+        "prompt_contains": "pkg/a.txt",
+        "turn": 1
+      },
+      "tool_calls": [
+        {
+          "tool": "write_file",
+          "path": "pkg/a.txt",
+          "content": "a-done\n"
+        },
+        {
+          "tool": "report_progress",
+          "criterion": "c1"
+        },
+        {
+          "tool": "bash",
+          "command": "git add pkg/a.txt && git commit -m 'feat(pkg): update a.txt'"
+        }
+      ],
+      "end": {
+        "kind": "done",
+        "summary": "Updated pkg/a.txt."
+      },
+      "usage": {
+        "input": 900,
+        "output": 110,
+        "cache_read": 350,
+        "cost_usd": 0.0022
+      }
+    },
+    {
+      "id": "work-b",
+      "when": {
+        "node": "work",
+        "prompt_contains": "pkg/b.txt",
+        "turn": 1
+      },
+      "pause_barrier": {
+        "barrier": "item-b-ready"
+      },
+      "tool_calls": [
+        {
+          "tool": "write_file",
+          "path": "pkg/b.txt",
+          "content": "b-done\n"
+        },
+        {
+          "tool": "report_progress",
+          "criterion": "c1"
+        },
+        {
+          "tool": "bash",
+          "command": "git add pkg/b.txt && git commit -m 'feat(pkg): update b.txt'"
+        }
+      ],
+      "end": {
+        "kind": "done",
+        "summary": "Updated pkg/b.txt."
+      },
+      "usage": {
+        "input": 900,
+        "output": 110,
+        "cache_read": 350,
+        "cost_usd": 0.0022
+      }
+    }
+  ]
+}
