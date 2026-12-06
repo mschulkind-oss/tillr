@@ -19,6 +19,7 @@ import {
   fetchRunGate,
   fetchRunTimeline,
   fetchRunTranscript,
+  fetchControlRoom,
   fetchSnapshot,
   fetchLanes,
   fetchRunningWork,
@@ -37,6 +38,7 @@ import type {
   AuditLoopsData,
   ApiEnvelope,
   ArtifactData,
+  ControlRoomData,
   DocData,
   DesignsData,
   ExchangesData,
@@ -65,6 +67,7 @@ export const queryKeys = {
   lanes: (): readonly unknown[] => ["lanes"],
   runningWork: (): readonly unknown[] => ["running-work"],
   snapshot: (): readonly unknown[] => ["snapshot"],
+  controlRoom: (): readonly unknown[] => ["control-room"],
   passes: (): readonly unknown[] => ["passes"],
   waiting: (): readonly unknown[] => ["waiting"],
   landings: (): readonly unknown[] => ["landings"],
@@ -161,6 +164,9 @@ export const useRoadmapQuery = (enabled: boolean, paused = false) =>
 
 export const useSnapshotQuery = (live: boolean, paused = false) =>
   useRead(queryKeys.snapshot(), fetchSnapshot, true, live, paused);
+
+export const useControlRoomQuery = (live: boolean, paused = false, enabled = true) =>
+  useRead<ControlRoomData>(queryKeys.controlRoom(), fetchControlRoom, enabled, live, paused);
 
 /** How often an open question list re-reads. Slower than the board on purpose: the index
  * walks every planning document, and the list is read when the operator opens it. */

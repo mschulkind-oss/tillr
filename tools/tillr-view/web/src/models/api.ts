@@ -9,6 +9,7 @@ import type {
   ApiFailure,
   ArtifactData,
   ArtifactPayload,
+  ControlRoomData,
   DocData,
   DesignsData,
   ExchangesData,
@@ -187,6 +188,9 @@ export async function fetchPassRange(since: number | null, end: number, signal?:
 
 export const fetchSnapshot = (signal?: AbortSignal) =>
   read<SnapshotData>("/api/v1/snapshot", signal);
+
+export const fetchControlRoom = (signal?: AbortSignal) =>
+  read<ControlRoomData>("/api/v1/control-room", signal);
 
 /** The board's one place for the questions waiting on the owner. The server needs Vantage's
  * index for it (cached while the tree's Markdown is unchanged, but a walk of the whole tree

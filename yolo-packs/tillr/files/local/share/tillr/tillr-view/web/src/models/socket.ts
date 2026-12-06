@@ -57,6 +57,7 @@ export function reconnectDelay(attempt: number): number {
  * refresh, it is a loop. */
 export function invalidationKey(name: string): readonly unknown[] | null {
   if (name === "snapshot") return queryKeys.snapshot();
+  if (name === "control-room") return queryKeys.controlRoom();
   if (name === "landings") return queryKeys.landings();
   if (name === "alerts") return queryKeys.alertsRoot();
   if (name.startsWith("alerts:")) return queryKeys.alert(name.slice("alerts:".length));
@@ -226,7 +227,10 @@ export function useObservatorySocket(
         // refreshes it, but without cancelRefetch: invalidating an in-flight query cancels
         // and restarts it by default, so a busy drain's frames would keep the slow read from
         // ever finishing. With it off, a read already running is the refresh.
-        if (frame.changed.includes("snapshot")) void refresh(client, { queryKey: queryKeys.waiting() });
+        if (frame.changed.includes("snapshot")) {
+          void refresh(client, { queryKey: queryKeys.waiting() });
+          void refresh(client, { queryKey: queryKeys.controlRoom() });
+        }
         for (const name of frame.changed) {
           const key = invalidationKey(name);
           if (key !== null) void refresh(client, { queryKey: key });

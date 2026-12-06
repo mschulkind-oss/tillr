@@ -2177,3 +2177,151 @@ export interface AuditLoopsData {
   briefs: BrainstormBriefView[];
   cluster_trends: ClusterTrendView[];
 }
+
+export interface ControlRoomTrunk {
+  state: "green" | "red" | "unknown";
+  red_sha?: string;
+  failing_checks: string[];
+}
+
+export interface ControlRoomCapacity {
+  available: boolean;
+  partial: boolean;
+  lane_cap: number;
+  active_ordinary: number;
+  active_express: number;
+  idle_reasons: Record<string, number>;
+  recorded_at_ms?: number | null;
+}
+
+export interface ControlRoomAlertRow {
+  alert_id: string;
+  rule_id: string;
+  severity: string;
+  handling_status: "Being fixed" | "Fix queued" | "Triaging" | "Unhandled" | string;
+  summary: string;
+  age_ms: number;
+  linked_item_id?: string;
+  linked_item_title?: string;
+  linked_item_state?: string;
+}
+
+export interface ControlRoomAlerts {
+  absent: boolean;
+  active: number;
+  being_fixed: number;
+  fix_queued: number;
+  triaging: number;
+  unhandled: number;
+  rows: ControlRoomAlertRow[];
+}
+
+export interface ControlRoomOQBlocker {
+  item_id: string;
+  item_title: string;
+  design_doc?: string;
+  question_id?: string;
+  question?: string;
+  reason?: string;
+  impact_count: number;
+  vantage_path?: string;
+  vantage_url?: string;
+}
+
+export interface ControlRoomOQRunway {
+  before_first_skip: number;
+  current_milestone_ready: number;
+  total_queue_ready: number;
+  held_on_open_rulings: number;
+  current_milestone?: string;
+  highest_impact_blocker?: ControlRoomOQBlocker | null;
+  vantage_unavailable: boolean;
+}
+
+export interface ControlRoomActiveWork {
+  active_runs: number;
+  by_milestone: Record<string, number>;
+  by_category: Record<string, number>;
+}
+
+export interface ControlRoomThroughputRow {
+  window: string;
+  landings_total: number;
+  landings_feature: number;
+  landings_fix: number;
+  landings_doc: number;
+  landings_maintenance: number;
+  items_added: number;
+  queue_start: number;
+  queue_now: number;
+  net_queue_change: number;
+  sample_size: number;
+  partial: boolean;
+}
+
+export interface QueueTrendBucket {
+  start_ms: number;
+  end_ms: number;
+  in_queue: number;
+  blocked: number;
+  landed: number;
+}
+
+export interface QueueTrendSeries {
+  window: string;
+  partial: boolean;
+  sample_size: number;
+  buckets: QueueTrendBucket[];
+}
+
+export interface ControlRoomMetric {
+  value: number | null;
+  sample_size: number;
+  partial: boolean;
+}
+
+export interface ControlRoomCountMetric {
+  count: number;
+  sample_size: number;
+  partial: boolean;
+}
+
+export interface ControlRoomEfficiencyRow {
+  window: string;
+  gate_cpu_median_ms: ControlRoomMetric;
+  over_budget_rate: ControlRoomMetric;
+  spend_goodput: ControlRoomMetric;
+  wheel_spin_rate: ControlRoomMetric;
+  rebase_rejudge_contention: ControlRoomCountMetric;
+  sample_size: number;
+  partial: boolean;
+}
+
+export interface ControlRoomAnomaly {
+  class: string;
+  severity: string;
+  headline: string;
+  detail?: string;
+  item_id?: string;
+  item_title?: string;
+  run_id?: string;
+  target_kind: string;
+  target_id: string;
+  deep_link: string;
+  raw_reason?: string;
+}
+
+export interface ControlRoomData {
+  generated_at: string;
+  empty: boolean;
+  trunk: ControlRoomTrunk;
+  capacity: ControlRoomCapacity;
+  alerts: ControlRoomAlerts;
+  oq_runway: ControlRoomOQRunway;
+  active_work: ControlRoomActiveWork;
+  throughput: ControlRoomThroughputRow[];
+  queue_trends: Record<string, QueueTrendSeries>;
+  efficiency: ControlRoomEfficiencyRow[];
+  hosted_ci: HostedCiTarget[];
+  anomalies: ControlRoomAnomaly[];
+}

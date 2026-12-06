@@ -13,6 +13,8 @@ import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { App } from "../src/App";
+import { QuestionsView } from "../src/components/QuestionsView";
+import { navigate } from "../src/models/route";
 import type {
   ApiEnvelope,
   ItemData,
@@ -143,16 +145,6 @@ function renderApp() {
   );
 }
 
-/** openQuestions clicks the header's Questions count, which is the control the item-less
- * reader uses: no item has to be known first. */
-async function openQuestions(container: HTMLElement) {
-  await waitFor(() => expect(container.textContent).toContain("Questions"));
-  const link = container.querySelector('nav[aria-label="Observatory"] a[href="/questions"]');
-  if (!link) throw new Error("the shell carries no Questions link");
-  fireEvent.click(link);
-  await waitFor(() => expect(container.textContent).toContain("Questions waiting on you"));
-}
-
 beforeEach(() => {
   window.history.replaceState(null, "", "/item/item-seed-06");
   globalThis.WebSocket = SilentSocket as unknown as typeof WebSocket;
@@ -165,15 +157,21 @@ afterEach(() => {
 });
 
 describe("the questions view is the board's one place for a ruling", () => {
-  test("the header count opens a list that links each question into Vantage", async () => {
-    stubFetch("http://vantage.test:1234");
-    const { container } = renderApp();
-    await waitFor(() => expect(container.textContent).toContain("item-seed-06"));
-
-    expect(container.querySelector('[aria-label="Item page"]')).not.toBeNull();
-
-    await openQuestions(container);
-    await waitFor(() => expect(container.textContent).toContain("OQ-1"));
+  test("renders a list that links each question into Vantage", () => {
+    const { container } = render(
+      <QuestionsView
+        data={envelope(questions)}
+        error={null}
+        pending={false}
+        refreshing={false}
+        onRetry={() => {}}
+        onClose={() => {}}
+        baseUrl="http://vantage.test:1234"
+        items={snapshot.items}
+        onSelectItem={() => {}}
+      />,
+    );
+    expect(container.textContent).toContain("OQ-1");
     expect(container.textContent).toContain("does the first thing work?");
     expect(container.textContent).toContain("docs/design/seed.md");
 
@@ -185,37 +183,51 @@ describe("the questions view is the board's one place for a ruling", () => {
     expect(container.textContent).not.toContain("go somewhere");
   });
 
-  test("a pasted #/questions link opens the list rather than selecting an item", async () => {
+  test("a pasted /questions link redirects in place to /queue?tab=owner-blocked", async () => {
     stubFetch("http://vantage.test:1234");
     window.history.replaceState(null, "", "/questions");
     const { container } = renderApp();
-    await waitFor(() => expect(container.textContent).toContain("Questions waiting on you"));
-    await waitFor(() => expect(container.textContent).toContain("OQ-1"));
-    // The default "land on the queue's head" must not replace the pasted route.
-    expect((window.location.pathname + window.location.search)).toBe("/questions");
+    await waitFor(() => expect(container.textContent).toContain("Items"));
+    expect((window.location.pathname + window.location.search)).toBe("/queue?tab=owner-blocked");
   });
 
-  test("selecting an item leaves the list on that item's own route", async () => {
-    stubFetch("http://vantage.test:1234");
-    window.history.replaceState(null, "", "/questions");
-    const { container } = renderApp();
-    await waitFor(() => expect(container.textContent).toContain("OQ-1"));
+  test("selecting an item navigates to that item's own route", () => {
+    const { container } = render(
+      <QuestionsView
+        data={envelope(questions)}
+        error={null}
+        pending={false}
+        refreshing={false}
+        onRetry={() => {}}
+        onClose={() => {}}
+        baseUrl="http://vantage.test:1234"
+        items={snapshot.items}
+        onSelectItem={(item) => navigate(`/item/${encodeURIComponent(item)}`)}
+      />,
+    );
     const title = Array.from(container.querySelectorAll("button.question-item__title")).find(
       (node) => node.textContent?.includes("sixth seed"),
     );
     if (!title) throw new Error("the list carries no item title to open");
     fireEvent.click(title as HTMLElement);
-    await waitFor(() => expect((window.location.pathname + window.location.search)).toBe("/item/item-seed-06"));
-    await waitFor(() => expect(container.textContent).not.toContain("Questions waiting on you"));
+    expect((window.location.pathname + window.location.search)).toBe("/item/item-seed-06");
   });
 
-  test("with no base URL the links are drawn, are correct, and go nowhere", async () => {
-    stubFetch(undefined);
-    const { container } = renderApp();
-    await waitFor(() => expect(container.textContent).toContain("item-seed-06"));
-    await openQuestions(container);
-    await waitFor(() => expect(container.textContent).toContain("OQ-1"));
-
+  test("with no base URL the links are drawn, are correct, and go nowhere", () => {
+    const { container } = render(
+      <QuestionsView
+        data={envelope(questions)}
+        error={null}
+        pending={false}
+        refreshing={false}
+        onRetry={() => {}}
+        onClose={() => {}}
+        baseUrl=""
+        items={snapshot.items}
+        onSelectItem={() => {}}
+      />,
+    );
+    expect(container.textContent).toContain("OQ-1");
     expect(container.querySelectorAll("a.question__link")).toHaveLength(0);
     const inert = Array.from(container.querySelectorAll(".question__link--inert"));
     expect(inert.map((link) => link.getAttribute("data-href"))).toEqual([

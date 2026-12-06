@@ -118,13 +118,14 @@ describe("the live channel invalidates the cache the panels already read", () =>
       event_head_seq: 49,
       changed: ["items:item-seed-02", "runs:run-item-seed-02", "snapshot"],
     });
-    expect(invalidate).toHaveBeenCalledTimes(7);
+    expect(invalidate).toHaveBeenCalledTimes(8);
     expect(invalidate).toHaveBeenNthCalledWith(2, { queryKey: ["lanes"] }, { cancelRefetch: false });
     expect(invalidate).toHaveBeenNthCalledWith(3, { queryKey: ["running-work"] }, { cancelRefetch: false });
     expect(invalidate).toHaveBeenNthCalledWith(4, { queryKey: ["waiting"] }, { cancelRefetch: false });
-    expect(invalidate).toHaveBeenNthCalledWith(5, { queryKey: ["items", "item-seed-02"] }, { cancelRefetch: false });
-    expect(invalidate).toHaveBeenNthCalledWith(6, { queryKey: ["runs", "run-item-seed-02"] }, { cancelRefetch: false });
-    expect(invalidate).toHaveBeenNthCalledWith(7, { queryKey: ["snapshot"] }, { cancelRefetch: false });
+    expect(invalidate).toHaveBeenNthCalledWith(5, { queryKey: ["control-room"] }, { cancelRefetch: false });
+    expect(invalidate).toHaveBeenNthCalledWith(6, { queryKey: ["items", "item-seed-02"] }, { cancelRefetch: false });
+    expect(invalidate).toHaveBeenNthCalledWith(7, { queryKey: ["runs", "run-item-seed-02"] }, { cancelRefetch: false });
+    expect(invalidate).toHaveBeenNthCalledWith(8, { queryKey: ["snapshot"] }, { cancelRefetch: false });
   });
 
   // 2026-11-22, the owner's HAR: 58 of 78 /snapshot reads ended net::ERR_ABORTED because each
@@ -163,13 +164,17 @@ describe("the live channel invalidates the cache the panels already read", () =>
     expect(reads).toBe(2);
   });
 
-  test("a snapshot frame refreshes the snapshot and /why without restarting a read in flight, never /lanes", () => {
+  test("a snapshot frame refreshes the snapshot, control-room, and /why without restarting a read in flight, never /lanes", () => {
     const { invalidate } = renderProbe();
     const socket = FakeSocket.opened[0];
     socket.accept();
     invalidate.mockClear();
     socket.deliver({ type: "snapshot.invalidated", event_head_seq: 50, changed: ["snapshot"] });
-    expect(invalidate.mock.calls).toEqual([[{ queryKey: ["waiting"] }, { cancelRefetch: false }], [{ queryKey: ["snapshot"] }, { cancelRefetch: false }]]);
+    expect(invalidate.mock.calls).toEqual([
+      [{ queryKey: ["waiting"] }, { cancelRefetch: false }],
+      [{ queryKey: ["control-room"] }, { cancelRefetch: false }],
+      [{ queryKey: ["snapshot"] }, { cancelRefetch: false }],
+    ]);
   });
 
   test("log growth also refreshes the Home lane strip", () => {

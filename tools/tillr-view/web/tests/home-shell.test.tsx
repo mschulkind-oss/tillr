@@ -40,10 +40,17 @@ test("Home shell reads snapshot, passes and the planner's why rows; nav and paus
     while (walker.nextNode()) if (walker.currentNode.textContent?.includes(id)) expect(walker.currentNode.parentElement?.closest(".entity-link")).not.toBeNull();
   }
   expect((window.location.pathname + window.location.search)).toBe("/");
-  expect(screen.getByRole("navigation", { name: "Observatory" }).querySelectorAll("a")).toHaveLength(13);
-  expect(screen.getByRole("link", { name: "Alerts" }).getAttribute("href")).toBe("/alerts");
-  expect(screen.getByRole("link", { name: "Admin" }).getAttribute("href")).toBe("/admin");
-  expect(screen.getByRole("link", {name:"Designs"}).getAttribute("href")).toBe("/designs");
+  const primaryLinks = screen.getByRole("navigation", { name: "Observatory" }).querySelectorAll("a");
+  expect(primaryLinks).toHaveLength(3);
+  expect([...primaryLinks].map(a => [a.textContent, a.getAttribute("href")])).toEqual([
+    ["Pulse", "/"],
+    ["Queue", "/queue"],
+    ["Trunk", "/trunk"],
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "Internals ▾" }));
+  expect(screen.getByRole("menuitem", { name: "Alerts" }).getAttribute("href")).toBe("/internals/alerts");
+  expect(screen.getByRole("menuitem", { name: "Admin" }).getAttribute("href")).toBe("/internals/admin");
+  expect(screen.getByRole("menuitem", { name: "Designs" }).getAttribute("href")).toBe("/internals/designs");
   fireEvent.click(screen.getByRole("button", { name: "Pause updates" }));
   expect(screen.getByRole("button", { name: "Resume updates" })).toBeTruthy();
   expect(container.querySelector(".observatory-nav__freshness")?.textContent).toContain("paused");
@@ -86,25 +93,21 @@ test("a Lane page shows its usage sum and opens model kinds", async () => {
 test("Designs navigation opens the list and a document's designer page", async () => {
   mount();
   await screen.findAllByRole("link",{name:"item-held"});
-  fireEvent.click(screen.getByRole("link",{name:"Designs"}));
+  fireEvent.click(screen.getByRole("button",{name:"Internals ▾"}));
+  fireEvent.click(screen.getByRole("menuitem",{name:"Designs"}));
   await screen.findByRole("heading",{name:"Designs",level:1});
   fireEvent.click(screen.getByRole("link",{name:"docs/design.md"}));
   await screen.findByRole("heading",{name:"docs/design.md",level:1});
   expect(screen.getByText("no last designer recorded")).toBeTruthy();
 });
 
-test("Questions Close and browser Back keep the shell route synchronized", async () => {
+test("Legacy /questions redirects in place to /queue?tab=owner-blocked", async () => {
   mount();
   await screen.findAllByRole("link", { name: "item-held" });
   window.history.pushState(null, "", "/questions");
   fireEvent(window, new Event("popstate"));
-  await screen.findByRole("button", { name: "Back to the board" });
-  fireEvent.click(screen.getByRole("button", { name: "Back to the board" }));
-  await screen.findByRole("heading", { name: "Home", level: 1 });
-  expect((window.location.pathname + window.location.search)).toBe("/");
-  window.history.back();
-  await screen.findByRole("button", { name: "Back to the board" });
-  expect((window.location.pathname + window.location.search)).toBe("/questions");
+  await screen.findByRole("heading", { name: "Items", level: 1 });
+  expect((window.location.pathname + window.location.search)).toBe("/queue?tab=owner-blocked");
 });
 
 test("a refused waiting route stays visible in the shell", async () => {

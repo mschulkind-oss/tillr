@@ -23,9 +23,12 @@ export type AdminRoute =
   | { view: "table"; table: string; params: URLSearchParams }
   | { view: "row"; table: string; rowid: string };
 
-/** adminRoute reads `/admin`, `/admin/<table>?...` and `/admin/<table>/<rowid>`. */
+/** adminRoute reads `/admin`, `/admin/<table>?...`, `/admin/<table>/<rowid>` and their `/internals/admin` counterparts. */
 export function adminRoute(route: string): AdminRoute | null {
-  const [path, query] = route.split("?");
+  const [rawPath, query] = route.split("?");
+  const path = rawPath === "/internals/admin" || rawPath.startsWith("/internals/admin/")
+    ? rawPath.slice("/internals".length)
+    : rawPath;
   if (path !== "/admin" && !path.startsWith("/admin/")) return null;
   const parts = path.split("/").slice(2).filter(Boolean).map(part => { try { return decodeURIComponent(part); } catch { return part; } });
   if (parts.length === 0) return { view: "index" };

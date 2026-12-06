@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { App } from "../src/App";
 import { envelope, snapshotData } from "./fixtures";
@@ -23,7 +23,8 @@ test("graph route restores URL selection and reacts to navigation and live data"
   const client = new QueryClient({defaultOptions:{queries:{retry:false}}});
   const {container} = render(<QueryClientProvider client={client}><App /></QueryClientProvider>);
   await screen.findByRole("link", {name:"Select b"});
-  expect(screen.getByRole("link", {name:"Graph"}).getAttribute("aria-current")).toBe("page");
+  fireEvent.click(screen.getByRole("button", {name:"Internals ▾"}));
+  expect(screen.getByRole("menuitem", {name:"Graph"}).getAttribute("href")).toBe("/internals/graph");
   expect(container.querySelector('[data-item="b"]')?.getAttribute("data-selected")).toBe("true");
   expect(container.querySelector('[data-item="unrelated"]')?.getAttribute("data-dimmed")).toBe("true");
   window.history.replaceState(null, "", "/graph?item=a");

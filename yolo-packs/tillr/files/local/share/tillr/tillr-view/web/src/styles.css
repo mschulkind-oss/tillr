@@ -2960,3 +2960,84 @@ kbd {
 .design-rollup__tasks { margin: 0.3rem 0 0 1rem; padding: 0; list-style: none; }
 .question-controls { display: inline-flex; gap: 0.3rem; align-items: center; flex-wrap: wrap; margin-top: 0.2rem; }
 .roadmap__entries li { margin: 0.4rem 0; }
+
+/* ── Control Room top navigation & Internals menu (D-OCR1) ──────────────── */
+.observatory-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+}
+.observatory-nav nav {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.observatory-nav nav a[aria-current="page"] {
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.observatory-internals {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.observatory-internals__toggle {
+  font-size: 0.875rem;
+  color: var(--ink-2);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: var(--r-1);
+  padding: 2px 8px;
+  cursor: pointer;
+}
+.observatory-internals__toggle[data-active="true"] {
+  color: var(--ink-1);
+  border-color: var(--line-strong);
+}
+.observatory-internals__menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 50;
+  min-width: 11rem;
+  display: flex;
+  flex-direction: column;
+  padding: var(--s1);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-1);
+  background: var(--surface-1);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 18%);
+}
+.observatory-internals__menu a {
+  padding: 4px 8px;
+  border-radius: var(--r-1);
+  color: var(--ink-1);
+  text-decoration: none;
+  font-size: 0.875rem;
+}
+.observatory-internals__menu a:hover,
+.observatory-internals__menu a[aria-current="page"] {
+  background: var(--surface-2);
+}
+
+/* ── Tier 1 partial / estimated indicator (D-OCR4) ──────────────────────── */
+.partial-indicator {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: help;
+}
+.partial-indicator--chip {
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-2);
+}
+.partial-indicator--tilde {
+  padding: 0 2px;
+}

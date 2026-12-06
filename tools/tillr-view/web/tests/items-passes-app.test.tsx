@@ -58,7 +58,8 @@ test.each(["/items", "/passes?range=all"])("%s renders a ledger rather than the 
   await screen.findAllByRole("link", { name: "item-held" });
   expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(hash.startsWith("/items") ? "Items" : "Passes");
   expect(view.container.querySelector(".board")).toBeNull();
-  expect((window.location.pathname + window.location.search)).toBe(hash);
+  const expectedRoute = hash.startsWith("/items") ? `/queue${hash.slice("/items".length)}` : hash;
+  expect((window.location.pathname + window.location.search)).toBe(expectedRoute);
   const shell = view.container.querySelector(".observatory-shell")!;
   fireEvent.scroll(shell, { target: { scrollTop: 200 } });
   arrived = true;
@@ -69,7 +70,7 @@ test.each(["/items", "/passes?range=all"])("%s renders a ledger rather than the 
   expect(shell.scrollTop).toBe(0);
   await screen.findAllByRole("link", { name: "item-new" });
   fireEvent.keyDown(window, { key: "j" });
-  expect((window.location.pathname + window.location.search)).toBe(hash);
+  expect((window.location.pathname + window.location.search)).toBe(expectedRoute);
   expect(view.container.querySelector('[data-focused="true"]')).toBeTruthy();
   expect(fetch.mock.calls.every(([path]) => ["/api/v1/snapshot", "/api/v1/why", "/api/v1/passes"].includes(String(path)))).toBe(true);
 });

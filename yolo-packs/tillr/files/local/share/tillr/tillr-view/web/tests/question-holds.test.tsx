@@ -83,7 +83,7 @@ test("the Roadmap tab lists each entry with its summary and waiting tasks", () =
   expect(document.querySelector('li[data-design="docs/design/other.md"]')!.textContent).toContain("[not planned]");
 });
 
-test("the Roadmap nav link opens the tab, which reads /api/v1/roadmap", async () => {
+test("the Roadmap route reads /api/v1/roadmap", async () => {
   window.history.replaceState(null, "", "/roadmap");
   vi.stubGlobal("WebSocket", class { close() {} });
   const fetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -97,7 +97,6 @@ test("the Roadmap nav link opens the tab, which reads /api/v1/roadmap", async ()
   vi.stubGlobal("fetch", fetch);
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><App /></QueryClientProvider>);
   await screen.findByText("[partly built: 1/2 landed]");
-  expect(screen.getByRole("link", { name: "Roadmap" }).getAttribute("href")).toBe("/roadmap");
 });
 
 test("Home and Items show the drain why's question_holds as Vantage chips", () => {
