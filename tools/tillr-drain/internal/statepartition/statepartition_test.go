@@ -2,7 +2,9 @@ package statepartition
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -571,4 +573,167 @@ func TestReconcileAllowsReadOnlyGroupMembersAndFlagsCollisions(t *testing.T) {
 			})
 		})
 	}
+}
+
+func splitPartID(parentID, label string) string {
+	sum := sha256.Sum256([]byte(parentID + "\x00" + label))
+	return fmt.Sprintf("item-part-%x", sum)
+}
+
+func splitRow(parentID, stmtJSON string) string {
+	return fmt.Sprintf("INSERT INTO item_splits (parent_id, statement) VALUES ('%s', '%s')", parentID, stmtJSON)
+}
+
+func TestReconcileSplitParentLandedWithoutReceipt(t *testing.T) {
+	t.Parallel()
+
+	t.Run("landed-split-parent-with-open-dependent-and-non-split-landed-item", func(t *testing.T) {
+		t.Parallel()
+		parentID := "item-split-parent"
+		part1 := splitPartID(parentID, "part-1")
+		part2 := splitPartID(parentID, "part-2")
+		optPart := splitPartID(parentID, "opt-part")
+
+		stmt := `{"parts":[{"label":"part-1","required":true},{"label":"part-2","required":true},{"label":"opt-part","required":false}]}`
+		path := newStore(t,
+			item(parentID, "landed"),
+			item(part1, "landed"), landing("l-p1", part1, "final"),
+			item(part2, "landed"), landing("l-p2", part2, "final"),
+			item(optPart, "in-queue"),
+			splitRow(parentID, stmt),
+			item("item-dependent", "in-queue"),
+			`INSERT INTO item_edges (item_id, blocked_by) VALUES ('item-dependent', '`+parentID+`')`,
+			item("item-bare-landed", "landed"),
+		)
+
+		read(t, path, func(r *store.Reader) {
+			blast, err := AssessSnapshot(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if blast.GlobalHalt {
+				t.Fatalf("unexpected GlobalHalt: %+v", blast)
+			}
+			if !blast.AllowsItem(parentID) {
+				t.Fatalf("landed split parent %s must not be quarantined; faults=%+v", parentID, blast.Faults)
+			}
+			if !blast.AllowsItem("item-dependent") {
+				t.Fatalf("open dependent item-dependent must not be quarantined; reason=%q", blast.RefusalReason("item-dependent"))
+			}
+			if blast.AllowsItem("item-bare-landed") {
+				t.Fatalf("genuine non-split landed item without receipt must still be quarantined")
+			}
+			if len(blast.Faults) != 1 || blast.Faults[0].Kind != FaultLandedNoReceipt || blast.Faults[0].ItemID != "item-bare-landed" {
+				t.Fatalf("faults = %+v, want only FaultLandedNoReceipt for item-bare-landed", blast.Faults)
+			}
+
+			for name, snap := range map[string]func() (Partition, error){
+				"full":   func() (Partition, error) { return PartitionSnapshot(r) },
+				"scoped": func() (Partition, error) { return PartitionSnapshotForItems(r, []string{parentID, "item-dependent"}) },
+			} {
+				p, err := snap()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := p.Of(parentID); got != BucketTerminal {
+					t.Errorf("%s: parent bucket = %q, want %q (faults=%+v)", name, got, BucketTerminal, p.Faults)
+				}
+				if got := p.Of("item-dependent"); got != BucketReady {
+					t.Errorf("%s: dependent bucket = %q, want %q (faults=%+v)", name, got, BucketReady, p.Faults)
+				}
+			}
+		})
+	})
+
+	t.Run("landed-split-parent-with-unlanded-required-part-still-faults", func(t *testing.T) {
+		t.Parallel()
+		parentID := "item-split-unlanded-part"
+		part1 := splitPartID(parentID, "part-1")
+		part2 := splitPartID(parentID, "part-2")
+
+		stmt := `{"parts":[{"label":"part-1","required":true},{"label":"part-2","required":true}]}`
+		path := newStore(t,
+			item(parentID, "landed"),
+			item(part1, "landed"), landing("l-p1", part1, "final"),
+			item(part2, "in-queue"),
+			splitRow(parentID, stmt),
+			item("item-dependent", "in-queue"),
+			`INSERT INTO item_edges (item_id, blocked_by) VALUES ('item-dependent', '`+parentID+`')`,
+		)
+
+		read(t, path, func(r *store.Reader) {
+			blast, err := AssessSnapshot(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if blast.AllowsItem(parentID) || blast.AllowsItem("item-dependent") {
+				t.Fatalf("expected parent and dependent to be quarantined when required part is unlanded, got %+v", blast)
+			}
+			if len(blast.Faults) != 1 || blast.Faults[0].Kind != FaultLandedNoReceipt || blast.Faults[0].ItemID != parentID {
+				t.Fatalf("faults = %+v, want FaultLandedNoReceipt for %s", blast.Faults, parentID)
+			}
+		})
+	})
+
+	t.Run("landed-split-parent-with-required-part-missing-receipt-still-faults", func(t *testing.T) {
+		t.Parallel()
+		parentID := "item-split-part-no-receipt"
+		part1 := splitPartID(parentID, "part-1")
+
+		stmt := `{"parts":[{"label":"part-1","required":true}]}`
+		path := newStore(t,
+			item(parentID, "landed"),
+			item(part1, "landed"),
+			splitRow(parentID, stmt),
+		)
+
+		read(t, path, func(r *store.Reader) {
+			fs, err := ReconcileSnapshot(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := kinds(fs)
+			if got[parentID] != FaultLandedNoReceipt || got[part1] != FaultLandedNoReceipt {
+				t.Fatalf("got faults %v, want %s for both %s and %s", got, FaultLandedNoReceipt, parentID, part1)
+			}
+		})
+	})
+
+	t.Run("nested-split-parent-and-replaced-part", func(t *testing.T) {
+		t.Parallel()
+		rootID := "item-root-split"
+		replacedPart := splitPartID(rootID, "old-part")
+		childSplit := splitPartID(rootID, "child-split")
+		grandChild := splitPartID(childSplit, "leaf")
+
+		rootStmt := `{"parts":[{"label":"old-part","required":true,"replaced_by":["child-split"]},{"label":"child-split","required":true}]}`
+		childStmt := `{"parts":[{"label":"leaf","required":true}]}`
+		path := newStore(t,
+			item(rootID, "landed"),
+			item(replacedPart, "closed"),
+			item(childSplit, "landed"),
+			item(grandChild, "landed"), landing("l-gc", grandChild, "final"),
+			splitRow(rootID, rootStmt),
+			splitRow(childSplit, childStmt),
+			item("item-dep", "in-queue"),
+			`INSERT INTO item_edges (item_id, blocked_by) VALUES ('item-dep', '`+rootID+`')`,
+		)
+
+		read(t, path, func(r *store.Reader) {
+			blast, err := AssessSnapshot(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if blast.HasFaults() || !blast.AllowsItem(rootID) || !blast.AllowsItem("item-dep") {
+				t.Fatalf("expected zero faults for nested landed split, got %+v", blast)
+			}
+			p, err := PartitionSnapshotForItems(r, []string{rootID, "item-dep"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.Of(rootID) != BucketTerminal || p.Of("item-dep") != BucketReady {
+				t.Fatalf("scoped partition = %+v, want %s terminal and item-dep ready", p, rootID)
+			}
+		})
+	})
 }

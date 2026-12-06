@@ -1,7 +1,9 @@
 package statepartition
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -77,17 +79,19 @@ type BackendWindow struct {
 
 // Snapshot is everything the reconciler and the partition read, taken in one transaction.
 type Snapshot struct {
-	Items          []Item
-	Runs           []Run
-	Attempts       []Attempt
-	Checkouts      []Checkout
-	Receipts       []Receipt
-	Claims         map[string]string // landing_claims: item id to run id
-	Holds          []Hold
-	Blockers       map[string][]string // item id to the items it waits on
-	BlockerStates  map[string]string   // optional state lookup for blockers outside Items
-	TrunkProofs    []TrunkProof
-	BackendWindows []BackendWindow
+	Items              []Item
+	Runs               []Run
+	Attempts           []Attempt
+	Checkouts          []Checkout
+	Receipts           []Receipt
+	Claims             map[string]string // landing_claims: item id to run id
+	Holds              []Hold
+	Blockers           map[string][]string // item id to the items it waits on
+	BlockerStates      map[string]string   // optional state lookup for blockers outside Items
+	SplitRequiredParts map[string][]string // item_splits: parent item id to required part item ids
+	SplitPartStates    map[string]string   // optional state lookup for split parts outside Items
+	TrunkProofs        []TrunkProof
+	BackendWindows     []BackendWindow
 }
 
 func tables(r Reader) (map[string]bool, error) {
@@ -121,7 +125,7 @@ func ReadSnapshot(r Reader) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("statepartition: listing tables: %w", err)
 	}
-	s := Snapshot{Claims: map[string]string{}, Blockers: map[string][]string{}}
+	s := Snapshot{Claims: map[string]string{}, Blockers: map[string][]string{}, SplitRequiredParts: map[string][]string{}}
 	each := func(query string, scan func(*sql.Rows) error, args ...any) error {
 		rows, err := r.Query(query, args...)
 		if err != nil {
@@ -341,13 +345,38 @@ func ReadSnapshot(r Reader) (Snapshot, error) {
 			return Snapshot{}, err
 		}
 	}
+	if have["item_splits"] {
+		if err := each(`SELECT parent_id, statement FROM item_splits`, func(rows *sql.Rows) error {
+			var parentID string
+			var raw []byte
+			if err := rows.Scan(&parentID, &raw); err != nil {
+				return err
+			}
+			req, err := requiredSplitPartIDs(parentID, raw)
+			if err != nil {
+				return err
+			}
+			if len(req) > 0 {
+				s.SplitRequiredParts[parentID] = req
+			}
+			return nil
+		}); err != nil {
+			return Snapshot{}, err
+		}
+	}
 	return s, nil
 }
 
 // ReadSnapshotForItems reads a scoped snapshot for itemIDs without scanning finished
 // history. When itemIDs is empty, it returns an empty snapshot.
 func ReadSnapshotForItems(r Reader, itemIDs []string) (Snapshot, error) {
-	s := Snapshot{Claims: map[string]string{}, Blockers: map[string][]string{}, BlockerStates: map[string]string{}}
+	s := Snapshot{
+		Claims:             map[string]string{},
+		Blockers:           map[string][]string{},
+		BlockerStates:      map[string]string{},
+		SplitRequiredParts: map[string][]string{},
+		SplitPartStates:    map[string]string{},
+	}
 	if len(itemIDs) == 0 {
 		return s, nil
 	}
@@ -576,7 +605,120 @@ func ReadSnapshotForItems(r Reader, itemIDs []string) (Snapshot, error) {
 			}
 		}
 	}
+	if have["item_splits"] {
+		known := map[string]bool{}
+		for _, id := range itemIDs {
+			known[id] = true
+		}
+		seenParents := map[string]bool{}
+		queue := append([]string(nil), itemIDs...)
+		var extraParts []string
+		extraSeen := map[string]bool{}
+		for len(queue) > 0 {
+			var batch []string
+			for _, id := range queue {
+				if !seenParents[id] {
+					seenParents[id] = true
+					batch = append(batch, id)
+				}
+			}
+			queue = nil
+			if len(batch) == 0 {
+				break
+			}
+			bph := inClause(len(batch))
+			if err := each(`SELECT parent_id, statement FROM item_splits WHERE parent_id IN (`+bph+`)`, func(rows *sql.Rows) error {
+				var parentID string
+				var raw []byte
+				if err := rows.Scan(&parentID, &raw); err != nil {
+					return err
+				}
+				req, err := requiredSplitPartIDs(parentID, raw)
+				if err != nil {
+					return err
+				}
+				if len(req) > 0 {
+					s.SplitRequiredParts[parentID] = req
+					for _, partID := range req {
+						if !known[partID] && !extraSeen[partID] {
+							extraSeen[partID] = true
+							extraParts = append(extraParts, partID)
+						}
+						if !seenParents[partID] {
+							queue = append(queue, partID)
+						}
+					}
+				}
+				return nil
+			}, argsOf(batch)...); err != nil {
+				return Snapshot{}, err
+			}
+		}
+		if len(extraParts) > 0 {
+			epph := inClause(len(extraParts))
+			epArgs := argsOf(extraParts)
+			if have["items"] {
+				if err := each(`SELECT item_id, state FROM items WHERE item_id IN (`+epph+`)`, func(rows *sql.Rows) error {
+					var it Item
+					if err := rows.Scan(&it.ItemID, &it.State); err != nil {
+						return err
+					}
+					s.SplitPartStates[it.ItemID] = it.State
+					return nil
+				}, epArgs...); err != nil {
+					return Snapshot{}, err
+				}
+			}
+			if have["landings"] {
+				query := `SELECT item_id, result, 'final' FROM landings WHERE item_id IN (` + epph + `)`
+				if ok, err := hasColumn(r, "landings", "kind"); err != nil {
+					return Snapshot{}, fmt.Errorf("statepartition: %w", err)
+				} else if ok {
+					query = `SELECT item_id, result, kind FROM landings WHERE item_id IN (` + epph + `)`
+				}
+				if err := each(query, func(rows *sql.Rows) error {
+					var c Receipt
+					err := rows.Scan(&c.ItemID, &c.Result, &c.Kind)
+					s.Receipts = append(s.Receipts, c)
+					return err
+				}, epArgs...); err != nil {
+					return Snapshot{}, err
+				}
+			}
+			if have["candidates"] && have["landing_attempts"] {
+				if err := each(`SELECT c.item_id FROM landing_attempts a JOIN candidates c ON c.candidate_id=a.candidate_id WHERE c.item_id IN (`+epph+`) AND a.result='landed'`, func(rows *sql.Rows) error {
+					c := Receipt{Result: "landed", Kind: "final"}
+					err := rows.Scan(&c.ItemID)
+					s.Receipts = append(s.Receipts, c)
+					return err
+				}, epArgs...); err != nil {
+					return Snapshot{}, err
+				}
+			}
+		}
+	}
 	return s, nil
+}
+
+func requiredSplitPartIDs(parentID string, raw []byte) ([]string, error) {
+	var st struct {
+		Parts []struct {
+			Label      string   `json:"label"`
+			Required   *bool    `json:"required"`
+			ReplacedBy []string `json:"replaced_by,omitempty"`
+		} `json:"parts"`
+	}
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return nil, err
+	}
+	var req []string
+	for _, p := range st.Parts {
+		if p.Required != nil && *p.Required && len(p.ReplacedBy) == 0 {
+			sum := sha256.Sum256([]byte(parentID + "\x00" + p.Label))
+			req = append(req, fmt.Sprintf("item-part-%x", sum))
+		}
+	}
+	return req, nil
 }
 
 // attemptRunLive narrows a node_runs scan to attempts whose run is not known to have

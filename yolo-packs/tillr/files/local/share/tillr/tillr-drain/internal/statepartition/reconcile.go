@@ -84,6 +84,44 @@ func Reconcile(s Snapshot) []Fault {
 			final[c.ItemID] = append(final[c.ItemID], "landings:"+c.ItemID)
 		}
 	}
+	itemState := map[string]string{}
+	for id, st := range s.SplitPartStates {
+		itemState[id] = st
+	}
+	for _, it := range s.Items {
+		itemState[it.ItemID] = it.State
+	}
+	landedCache := map[string]bool{}
+	visiting := map[string]bool{}
+	var isLegitimatelyLanded func(string) bool
+	isLegitimatelyLanded = func(id string) bool {
+		if ok, cached := landedCache[id]; cached {
+			return ok
+		}
+		if visiting[id] {
+			return false
+		}
+		visiting[id] = true
+		defer delete(visiting, id)
+
+		if len(final[id]) > 0 {
+			landedCache[id] = true
+			return true
+		}
+		reqParts := s.SplitRequiredParts[id]
+		if len(reqParts) == 0 {
+			landedCache[id] = false
+			return false
+		}
+		for _, partID := range reqParts {
+			if itemState[partID] != itemLanded || !isLegitimatelyLanded(partID) {
+				landedCache[id] = false
+				return false
+			}
+		}
+		landedCache[id] = true
+		return true
+	}
 	for _, it := range s.Items {
 		if heldState(it.State) {
 			if ev := runs[it.ItemID]; len(ev) > 0 {
@@ -93,7 +131,7 @@ func Reconcile(s Snapshot) []Fault {
 				out = append(out, Fault{Kind: FaultBlockedLeased, Scope: ScopeItem, ItemID: it.ItemID, Reason: fmt.Sprintf("item is %s while its checkout holds a live lease", it.State), Evidence: withItem(it.ItemID, ev)})
 			}
 		}
-		if it.State == itemLanded && len(final[it.ItemID]) == 0 {
+		if it.State == itemLanded && !isLegitimatelyLanded(it.ItemID) {
 			out = append(out, Fault{Kind: FaultLandedNoReceipt, Scope: ScopeItem, ItemID: it.ItemID, Reason: "item is landed with no final landed receipt", Evidence: []string{"items:" + it.ItemID}})
 		}
 		if openStates[it.State] && len(final[it.ItemID]) > 0 {
