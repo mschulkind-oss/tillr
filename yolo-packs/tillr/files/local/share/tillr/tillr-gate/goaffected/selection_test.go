@@ -723,15 +723,15 @@ func TestSelectionRules(t *testing.T) {
 	}
 
 	// Pairing a scoped read path with a scoped builds edge narrows to the union of both.
-	selScopedBoth, err := goaffected.SelectAffectedPackagesWithDrop(root, []string{scopedRead, "tools/tillr-cli/main.go"}, nil, map[string]bool{}, rootGraph, scopedEdges)
+	selScopedBoth, err := goaffected.SelectAffectedPackagesWithDrop(root, []string{scopedRead, "tools/tillr-view/main.go"}, nil, map[string]bool{}, rootGraph, scopedEdges)
 	if err != nil {
 		t.Fatalf("SelectAffectedPackages(selScopedBoth): %v", err)
 	}
 	byPkg = byImportPath(selScopedBoth)
-	cliBuilders := scopedEdges[drainPkg].BuildTests["github.com/mschulkind-oss/tillr-cli"]
+	viewBuilders := scopedEdges[drainPkg].BuildTests["github.com/mschulkind-oss/tillr-view"]
 	var unionWant []string
 	unionWant = append(unionWant, drainReaders...)
-	unionWant = append(unionWant, cliBuilders...)
+	unionWant = append(unionWant, viewBuilders...)
 	if !sameStringSet(byPkg[drainPkg].SelectedTests, unionWant) {
 		t.Fatalf("selScopedBoth drain SelectedTests = %v, want union %v", byPkg[drainPkg].SelectedTests, unionWant)
 	}
@@ -746,7 +746,7 @@ func TestSelectionRules(t *testing.T) {
 		if len(spec.BuildTests) > 0 {
 			bt = make(map[string][]string, len(spec.BuildTests))
 			for k, v := range spec.BuildTests {
-				if ip == drainPkg && k == "github.com/mschulkind-oss/tillr-cli" {
+				if ip == drainPkg && k == "github.com/mschulkind-oss/tillr-view" {
 					continue
 				}
 				bt[k] = slices.Clone(v)
@@ -759,7 +759,7 @@ func TestSelectionRules(t *testing.T) {
 			ReadTests:  spec.ReadTests,
 		}
 	}
-	selBuilds, err := goaffected.SelectAffectedPackagesWithDrop(root, []string{scopedRead, "tools/tillr-cli/main.go"}, nil, map[string]bool{}, rootGraph, unscopedBuildEdges)
+	selBuilds, err := goaffected.SelectAffectedPackagesWithDrop(root, []string{scopedRead, "tools/tillr-view/main.go"}, nil, map[string]bool{}, rootGraph, unscopedBuildEdges)
 	if err != nil {
 		t.Fatalf("SelectAffectedPackages(selBuilds): %v", err)
 	}

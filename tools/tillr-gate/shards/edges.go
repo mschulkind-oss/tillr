@@ -582,9 +582,12 @@ func SelfBuildPaths(importPath string, pkgInfo map[string]PkgInfo) (buildDirs, m
 func ResolveLandlockEdgePaths(edge Edge, pkgInfo map[string]PkgInfo, activeTests []string) (readPaths, buildDirs, modRoots []string) {
 	var activeSet map[string]bool
 	if len(activeTests) > 0 {
-		activeSet = make(map[string]bool, len(activeTests))
+		activeSet = make(map[string]bool, len(activeTests)*2)
 		for _, t := range activeTests {
 			activeSet[t] = true
+			if top, _, ok := strings.Cut(t, "/"); ok && top != "" {
+				activeSet[top] = true
+			}
 		}
 	}
 	anyMatch := func(tests []string) bool {

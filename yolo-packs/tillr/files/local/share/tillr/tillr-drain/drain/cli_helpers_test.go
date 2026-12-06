@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -107,8 +108,7 @@ func ensureDrainBinDir(t *testing.T) string {
 		}
 		for _, prog := range bundle {
 			if out, err := buildSiblingBinary(prog.dir, filepath.Join(dir, prog.name)); err != nil {
-				drainBinErr = os.ErrInvalid
-				t.Logf("building %s failed: %v\n%s", prog.name, err, out)
+				drainBinErr = fmt.Errorf("building %s: %w\n%s", prog.name, err, out)
 				return
 			}
 		}
