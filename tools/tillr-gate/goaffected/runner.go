@@ -810,15 +810,7 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 	}
 
 	fallbackGraph := opts.Graph
-	needsBuildsGraph := false
-	if landlockActive {
-		for _, item := range selected {
-			if edge, ok := edges[item.ImportPath]; ok && len(edge.Builds) > 0 {
-				needsBuildsGraph = true
-				break
-			}
-		}
-	}
+	needsBuildsGraph := landlockActive && len(selected) > 0
 	if (opts.VerdictsIn != "" || opts.VerdictsOut != "" || sharedVerdictsActive || needsBuildsGraph) && fallbackGraph == nil {
 		fallbackGraph, err = LoadTillrGraph(resolvedRoot, nil)
 		if err != nil {
@@ -1972,9 +1964,12 @@ func buildInvocationLandlockPolicy(
 		}
 		var activeSet map[string]bool
 		if len(item.SelectedTests) > 0 {
-			activeSet = make(map[string]bool, len(item.SelectedTests))
+			activeSet = make(map[string]bool, len(item.SelectedTests)*2)
 			for _, t := range item.SelectedTests {
 				activeSet[t] = true
+				if top, _, ok := strings.Cut(t, "/"); ok && top != "" {
+					activeSet[top] = true
+				}
 			}
 		}
 		for _, r := range edge.Reads {

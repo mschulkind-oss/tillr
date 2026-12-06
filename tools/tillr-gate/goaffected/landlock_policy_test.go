@@ -24,3 +24,103 @@ func TestLandlockPolicyGrantsThePackagesOwnBuildClosure(t *testing.T) {
 		t.Fatalf("policy grants tools/lib/other, which the package does not depend on")
 	}
 }
+
+func TestLandlockPolicyGrantsScopedEdgesForSubtestSelections(t *testing.T) {
+	repo := t.TempDir()
+	graph := &Graph{PkgInfo: map[string]PkgInfo{
+		"example.com/app": {ImportPath: "example.com/app", Module: "tools/app", DirRel: "tools/app"},
+		"example.com/sib": {ImportPath: "example.com/sib", Module: "tools/sib", DirRel: "tools/sib",
+			Deps: map[string]bool{"example.com/sib/sub": true}},
+		"example.com/sib/sub": {ImportPath: "example.com/sib/sub", Module: "tools/sib", DirRel: "tools/sib/sub"},
+	}}
+	edges := map[string]EdgeSpec{
+		"example.com/app": {
+			Builds:     []string{"example.com/sib"},
+			BuildTests: map[string][]string{"example.com/sib": {"TestFoo"}},
+			Reads:      []string{"tools/contract/"},
+			ReadTests:  map[string][]string{"tools/contract/": {"TestFoo"}},
+		},
+	}
+	items := []SelectedPackage{{
+		ImportPath:    "example.com/app",
+		Module:        "tools/app",
+		DirRel:        "tools/app",
+		SelectedTests: []string{"TestFoo/subcase"},
+	}}
+	pol := buildInvocationLandlockPolicy(repo, "tools/app", items, edges, graph,
+		filepath.Join(repo, "scratch"), "", "", "", "", "", "", "")
+	for _, want := range []string{
+		filepath.Join(repo, "tools/contract"),
+		filepath.Join(repo, "tools/sib"),
+		filepath.Join(repo, "tools/sib/sub"),
+	} {
+		if !slices.Contains(pol.ReadOnly, want) {
+			t.Fatalf("subtest selection %v missing %s in ReadOnly: %v", items[0].SelectedTests, want, pol.ReadOnly)
+		}
+	}
+}
+
+func TestLandlockPolicyGrantsRepoContractAndHookParityEdges(t *testing.T) {
+	root := filepath.Join("..", "..", "..")
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edges, err := LoadEdges(absRoot)
+	if err != nil {
+		t.Fatalf("LoadEdges: %v", err)
+	}
+	graph, err := LoadTillrGraph(absRoot, nil)
+	if err != nil {
+		t.Fatalf("LoadTillrGraph: %v", err)
+	}
+
+	for _, tc := range []struct {
+		pkg  string
+		test string
+		want []string
+	}{
+		{
+			pkg:  "github.com/mschulkind-oss/tillr-loop/loop",
+			test: "TestHookDispatchMatchesDrainFlagCases",
+			want: []string{
+				filepath.Join(absRoot, "tools/tillr-gate"),
+				filepath.Join(absRoot, "tools/tillr-gate/internal/profile"),
+				filepath.Join(absRoot, "tools/tillr/testbin"),
+			},
+		},
+		{
+			pkg:  "github.com/mschulkind-oss/tillr-view",
+			test: "TestGateContractVerdictExamplesDecode",
+			want: []string{filepath.Join(absRoot, "tools/tillr-gate/contract")},
+		},
+		{
+			pkg:  "github.com/mschulkind-oss/tillr-loop",
+			test: "TestGateContractExitCodes",
+			want: []string{filepath.Join(absRoot, "tools/tillr-gate/contract")},
+		},
+		{
+			pkg:  "github.com/mschulkind-oss/tillr-trace",
+			test: "TestGateContractExamplesParse",
+			want: []string{filepath.Join(absRoot, "tools/tillr-gate/contract")},
+		},
+	} {
+		info, ok := graph.PkgInfo[tc.pkg]
+		if !ok {
+			t.Fatalf("missing %s in graph", tc.pkg)
+		}
+		items := []SelectedPackage{{
+			ImportPath:    tc.pkg,
+			Module:        info.Module,
+			DirRel:        info.DirRel,
+			SelectedTests: []string{tc.test},
+		}}
+		pol := buildInvocationLandlockPolicy(absRoot, info.Module, items, edges, graph,
+			filepath.Join(t.TempDir(), "scratch"), "", "", "", "", "", "", "")
+		for _, want := range tc.want {
+			if !slices.Contains(pol.ReadOnly, want) {
+				t.Fatalf("%s (%s): missing %s in ReadOnly", tc.pkg, tc.test, want)
+			}
+		}
+	}
+}
