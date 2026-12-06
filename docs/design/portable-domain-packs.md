@@ -2,11 +2,11 @@
 title: "Portable domain packs, lockfile SHA pinning, no-fork overrides, and secret-by-pointer credentials"
 author: "Agent"
 date: 2026-12-06
-status: in-review
-stage: DESIGN
-next: "Rule OQ-PDP1 (pack.toml field alignment) after statemap, P1, and P2 complete, then author the implementation plan."
+status: accepted
+stage: DECIDED
+next: "Wait for statemap core migrations, P1 (declarative-review-loops.md), and P2 (declarative-escalation-ladders.md) to complete, then author the implementation plan."
 depends-on:
-  - declarative-domain-policy.md#OQ-DDP1
+  - declarative-domain-policy.md
   - declarative-review-loops.md
   - declarative-escalation-ladders.md
   - tillr-core-and-git-landing.md
@@ -18,7 +18,7 @@ vantage:
 
 # Package charters, loops, ladders, and checks into SHA-pinned domain packs with no-fork overrides
 
-**Status:** 2026-12-06. Nothing built; grounded against `HEAD` (`de776483884a`) and [`gascity-borrowing.md`](../research/gascity-borrowing.md). Priority **P3** after `statemap` core migrations, P1, and P2.
+**Status:** 2026-12-06. Nothing built; grounded against `HEAD` (`b06d6939503b`) and [`gascity-borrowing.md`](../research/gascity-borrowing.md). Priority **P3** after `statemap` core migrations, P1, and P2. Every `D-PDP` decision below is a designer decision (not an owner ruling; the owner may overturn any of them).
 
 > **In short.** Bundling a consumer's charter (`definition.json`), P1 review loops, P2 escalation ladders, checks, watch rules, and prompt assets into a SHA-pinned **domain pack** (`pack.toml` + `packs.lock`) with `[[patches.*]]` no-fork overrides and secret-by-pointer `credentials.toml` completes the extraction of `git-landing` from `tillr` core and makes non-Git consumers like **`chart`** first-class, reproducible, zero-fork peers.
 
@@ -26,11 +26,11 @@ vantage:
 
 **The shape.** A conventional pack directory (`pack.toml` + reserved subdirs), a deterministic resolver + `packs.lock` SHA-256/commit verifier, a `[[patches.*]]` no-fork override merger, a secret-by-pointer `credentials.toml` loader, and `git-landing` embedded as the default built-in pack.
 
-**Cost.** Adds a `tools/tillr/pack` package and `tillr pack {sync,lock,check,resolve}` CLI subcommands, and moves the embedded `git-landing` charter, workflows, loops, escalation tables, and watch rules into one built-in pack directory compiled into the binary.
+**Cost.** Adds a `tools/tillr/pack` package (strict TOML via `github.com/pelletier/go-toml/v2` with `DisallowUnknownFields()`, per [`D-DDP5`](./declarative-domain-policy.md#D-DDP5), kept distinct from the existing `tools/tillr/packsync` and `tools/tillr/packmirror` repository-mirror packages), `tillr pack {sync,lock,check,resolve}` and `tillr credential add` CLI subcommands, and moves the embedded `git-landing` charter (`tools/tillr/definition/landing.json`), workflows, loops, escalation tables, and watch rules into one built-in pack directory compiled into the binary.
 
 **Start at [§2](#2-domain-pack-layout-and-packslock)** for the pack layout and pinning rules, and [§5](#5-peer-packs-git-landing-extracted-vs-chart) for the `git-landing` vs. `chart` comparison.
 
-**Needs your ruling:** [`OQ-PDP1`](#OQ-PDP1) (plus umbrella format choice [`OQ-DDP1`](./declarative-domain-policy.md#OQ-DDP1)).
+**Needs your ruling:** None — [`OQ-PDP1`](#OQ-PDP1) is withdrawn and superseded by designer decision [`D-PDP4`](#D-PDP4) (all four designer's decisions [`D-PDP1`](#D-PDP1)–[`D-PDP4`](#D-PDP4) may be overturned by the owner); umbrella format choice [`OQ-DDP1`](./declarative-domain-policy.md#OQ-DDP1) is already settled in [`D-DDP5`](./declarative-domain-policy.md#D-DDP5).
 
 **Reads with:** [`declarative-domain-policy.md`](./declarative-domain-policy.md) (umbrella boundary), [`gascity-borrowing.md`](../research/gascity-borrowing.md) (Gas City Packs v2 audit), [`declarative-review-loops.md`](./declarative-review-loops.md) (P1), [`declarative-escalation-ladders.md`](./declarative-escalation-ladders.md) (P2), and [`tillr-core-and-git-landing.md`](./tillr-core-and-git-landing.md) (charter split).
 
@@ -49,7 +49,7 @@ This design borrows Gas City Packs v2's **best architectural ideas** (well-known
 
 ### 2.1 Reserved directory layout
 
-Every domain pack is a directory containing `pack.toml` (`schema = 1` for `tillr` packs) and zero or more reserved subdirectories (unknown top-level machine-readable directories are refused by `tillr pack check`):
+Every domain pack is a directory containing `pack.toml` (`schema = 1` for `tillr` packs, strict TOML per [`D-DDP5`](./declarative-domain-policy.md#D-DDP5), outer envelope aligned with Gas City Packs v2 per [`D-PDP4`](#D-PDP4)) and zero or more reserved `tillr`-native subdirectories (unknown top-level machine-readable directories are refused by `tillr pack check`):
 
 ```text
 <pack-root>/
@@ -85,7 +85,7 @@ version = "sha:9f2c8b4e1a7d3c6e5b0a8f1d2e3c4b5a6d7e8f9a"
 ```
 
 - **Lockfile (`packs.lock`, committed to the repo):** Records the flattened transitive closure of every imported pack: `(binding, source, subpath, resolved_sha, tree_sha256)`.
-- **Zero silent network fetches:** `tillr drain` and `tillr-gate` **never** run `git fetch` or float against a branch. Only explicit `tillr pack sync` / `tillr pack lock` touches the network, invoking the system `git` binary so `yolo-git` broker permissions apply transparently.
+- **Zero silent network fetches ([`D-PDP3`](#D-PDP3)):** `tillr drain` and `tillr-gate` **never** run `git fetch` or float against a branch. Only explicit `tillr pack sync` / `tillr pack lock` touches the network, invoking the system `git` binary so `yolo-git` broker permissions apply transparently.
 - **Cache location:** Extracted content-addressed pack trees live under `$XDG_CACHE_HOME/tillr/packs/` on a host or the jail's configured durable cache root (never `/tmp`).
 - **Diamond conflict rule:** Two transitive imports naming the same `(source, subpath)` at different commit SHAs fail loudly at resolution time — never silently picking one.
 
@@ -127,7 +127,7 @@ Once P3 lands, `tillr` core ships **zero** Git-landing logic outside the embedde
 | :--- | :--- | :--- |
 | **Charter (`charter/definition.json`)** | `in-queue -> landed`, `completes: "landing"`, `document_paths: ["docs/**/*.md"]` | `queued -> reviewed -> published`, `completes: "hook"`, `hooks.argv: ["chart-hook"]` |
 | **Loops (`loops/`)** | `post-gate-review.toml` (diff-review + compliance readers, worktree hygiene) | `artifact-review.toml` (schema validator + domain reviewer loop) |
-| **Escalation (`escalation/`)** | `worker -> designer -> whale (optional) -> owner`; Git holds (`trunk-red`, `merge-conflict`, `gate-stall`) | `worker -> reviewer -> owner`; domain holds (`upstream-api-down`, `schema-check-stalled`) |
+| **Escalation (`escalation/`)** | `worker -> designer -> whale (optional) -> owner`; Git holds (`trunk-broken`, `conflict-fix`, `gate-stalled`, `fork-held`) | `worker -> reviewer -> owner`; domain holds (`upstream-api-down`, `schema-check-stalled`) |
 | **Checks & Watch (`checks/`, `watch/`)** | `tillr-gate` checks (`go-test-*`, `documents`, `scratch`, `citations`) + drain watch rules | `chart` artifact checks + `chart` SLA watch rules |
 | **Credentials (`credentials.toml`)** | Optional `yolo-git` broker / GitHub token pointer for remote pack sync | `chart_api` pointer (`env:CHART_API_TOKEN` or `helper`) injected only into `chart-hook` |
 
@@ -148,26 +148,15 @@ Once P3 lands, `tillr` core ships **zero** Git-landing logic outside the embedde
 
 ## 7. Open Questions
 
-1. 💬 **OQ-PDP1: Should `tillr` domain packs keep `pack.toml` and `packs.lock` field names aligned with Gas City Packs v2 where concepts overlap, or optimize purely for `tillr`?**
-
-   <!-- vantage: question id=OQ-PDP1 leaning="Keep the overlapping outer envelope aligned ([pack], [imports.<binding>], packs.lock) while using tillr-native tables for loops, escalation, and charter — low cost and preserves future optional export without runtime coupling." -->
-
-   We are not coupling `tillr` to `gc`'s runtime, so we are free to name every table in `pack.toml` however we like. Keeping the small overlapping envelope (`[pack]`, `[imports.<binding>]`, `packs.lock`) aligned with Gas City Packs v2 costs almost nothing and leaves the door open to share simple prompt/check packs later, whereas diverging freely avoids tracking any upstream naming conventions.
-
-   - **Option A (Align outer envelope, `tillr`-native internals):** Use `[pack]`, `[imports.<binding>]`, `packs.lock`, and `[[patches.*]]` matching Gas City's conventions where they overlap, with `tillr`-native `charter/`, `loops/`, `escalation/` directories.
-   - **Option B (Purely `tillr`-native naming):** Design `tillr-pack.toml` and `.tillr-pack.lock` strictly around `tillr` vocabulary with zero attention to Gas City field names.
-
-   _Leaning:_ Keep the overlapping outer envelope aligned ([pack], [imports.<binding>], packs.lock) while using tillr-native tables for loops, escalation, and charter — low cost and preserves future optional export without runtime coupling.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
+None — [`OQ-PDP1`](#OQ-PDP1) is withdrawn under [Operating rulings Section 2.2a](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) and superseded by designer decision [`D-PDP4`](#D-PDP4) in the [Decision Ledger](#decision-ledger) below (the owner may overturn it).
 
 ---
 
-## 8. Decision Ledger
+## Decision Ledger
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
 | <a id="D-PDP1"></a>`D-PDP1` | **Designer's decision (owner may overturn):** Local seat policy remains authoritative for backends, models, fallback chains, and quota shares; imported packs name capability seats only. | 2026-12-06 | [§3](#3-binding-namespaces-defaults-and-no-fork-patches) | not built |
 | <a id="D-PDP2"></a>`D-PDP2` | **Designer's decision (owner may overturn):** Enforce secret-by-pointer `credentials.toml` with literal-token refusal and ambient secret-env stripping for all pack commands and hooks. | 2026-12-06 | [§4](#4-secret-by-pointer-credentialstoml-and-env-scrubbing) | not built |
 | <a id="D-PDP3"></a>`D-PDP3` | **Designer's decision (owner may overturn):** Forbid silent network fetches during drain/gate runs; resolve remote packs strictly from `packs.lock` and the local content-addressed cache via system `git`. | 2026-12-06 | [§2.2](#22-packtoml-and-packslock-pinning) | not built |
+| <a id="D-PDP4"></a><a id="OQ-PDP1"></a>`D-PDP4` ([`OQ-PDP1`](#OQ-PDP1)) | **Designer's decision (owner may overturn); [`OQ-PDP1`](#OQ-PDP1) withdrawn / superseded:** Keep the overlapping outer pack envelope aligned with Gas City Packs v2 conventions (`pack.toml` with `[pack]`, `[imports.<binding>]`, `[defaults]`, `[[patches.*]]`, plus `packs.lock`) while keeping all internal directories and schemas `tillr`-native (`charter/`, `loops/`, `escalation/`, `checks/`, `watch/`), decoded in strict TOML per [`D-DDP5`](./declarative-domain-policy.md#D-DDP5) with zero `gc` runtime coupling ([`D-DDP1`](./declarative-domain-policy.md#D-DDP1)). **Rejected:** Purely custom outer filenames (`tillr-pack.toml`, `.tillr-pack.lock`, Option B), which adds naming divergence without reducing schema complexity. | 2026-12-06 | [§2.1](#21-reserved-directory-layout), [§2.2](#22-packtoml-and-packslock-pinning) | not built |
