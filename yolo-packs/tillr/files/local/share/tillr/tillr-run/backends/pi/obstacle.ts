@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { forkProblem, OBSTACLE_OPTIONAL, OBSTACLE_REQUIRED, queryOwedWakes, SEAT_NEEDS_ATTEMPT, writeAdapterFault } from "./keep-going.ts";
+import { forkProblem, OBSTACLE_OPTIONAL, OBSTACLE_REQUIRED, queryOwedWakesAsync, SEAT_NEEDS_ATTEMPT, writeAdapterFault } from "./keep-going.ts";
 import { checkObstacleTrunkGuard, readEffectiveBase } from "./rebase_trunk.ts";
 
 function readRecord(path: string) {
@@ -80,22 +80,25 @@ export function defaultAttempted(cwd: string, base: string): boolean {
 	return status.length > 0;
 }
 
-export function executeObstacle(
+type ObstaclePrepared =
+	| { result: unknown }
+	| { path: string; effectiveBase: string; obstacle: ReturnType<typeof validateObstacleArgs> };
+
+function prepareObstacle(
 	callId: string, args: ObstacleArgs, cwd: string, durable: string, base: string,
-	owedWakes: () => string[], answered: (id: string) => boolean = () => false, transcript = "",
-	attempted?: () => boolean,
-) {
+	answered: (id: string) => boolean, attempted?: () => boolean,
+): ObstaclePrepared {
 	if (!durable || !base) throw new Error("The run's scratch or base is not staged.");
 	const effectiveBase = readEffectiveBase(durable, base);
 	const didAttempt = attempted ?? (() => defaultAttempted(cwd, effectiveBase));
 	const answer = readRecord(join(durable, "landing-answer.json"));
 	if (answer !== undefined && answer?.call_id === callId) {
 		if (typeof answer.text !== "string" || !answer.text.trim()) throw new Error("The obstacle answer has no text.");
-		return { content: [{ type: "text", text: answer.text }], details: answer, isError: true };
+		return { result: { content: [{ type: "text", text: answer.text }], details: answer, isError: true } };
 	}
 	const path = join(durable, "landing-offer.json");
 	const offer = readRecord(path);
-	if (offer?.call_id === callId) return park;
+	if (offer?.call_id === callId) return { result: park };
 	// A parked call never gets a tool result, so an offer whose call already has one never
 	// parked: pi failed it after the write. Leaving it would refuse every later ending call.
 	if (offer !== undefined && typeof offer?.call_id === "string" && answered(offer.call_id)) unlinkSync(path);
@@ -103,7 +106,7 @@ export function executeObstacle(
 	const state = readRecord(join(durable, "landing-state.json"));
 	const open = state?.open?.find((entry: { call_id: string }) => entry.call_id !== callId && !answered(entry.call_id));
 	if (open) throw new Error(`Another ending call is open: ${open.call_id}.`);
-	if (state?.open?.some((entry: { call_id: string }) => entry.call_id === callId)) return park;
+	if (state?.open?.some((entry: { call_id: string }) => entry.call_id === callId)) return { result: park };
 	if (answer !== undefined && !answered(answer?.call_id)) throw new Error("The staged landing answer belongs to a different call.");
 
 	const obstacle = validateObstacleArgs(args);
@@ -114,6 +117,32 @@ export function executeObstacle(
 	if (obstacle.kind === "seat" && !didAttempt()) {
 		throw new Error(SEAT_NEEDS_ATTEMPT);
 	}
+	return { path, effectiveBase, obstacle };
+}
+
+function finishObstacle(
+	prep: { path: string; effectiveBase: string; obstacle: ReturnType<typeof validateObstacleArgs> },
+	callId: string, wakes: string[], transcript: string,
+) {
+	if (wakes.length) throw new Error(`Wait for these background task wakes before calling obstacle: ${wakes.join(", ")}.`);
+
+	const temp = `${prep.path}.${randomUUID()}`;
+	try {
+		writeFileSync(temp, JSON.stringify({ call_id: callId, tool: "obstacle", base: prep.effectiveBase, obstacle: prep.obstacle, transcript }) + "\n", { mode: 0o600, flag: "wx" });
+		renameSync(temp, prep.path);
+	} finally {
+		try { unlinkSync(temp); } catch (error: any) { if (error.code !== "ENOENT") throw error; }
+	}
+	return park;
+}
+
+export function executeObstacle(
+	callId: string, args: ObstacleArgs, cwd: string, durable: string, base: string,
+	owedWakes: () => string[], answered: (id: string) => boolean = () => false, transcript = "",
+	attempted?: () => boolean,
+) {
+	const prep = prepareObstacle(callId, args, cwd, durable, base, answered, attempted);
+	if ("result" in prep) return prep.result;
 	let wakes: string[];
 	try {
 		wakes = owedWakes();
@@ -121,16 +150,7 @@ export function executeObstacle(
 		writeAdapterFault(durable, callId, "owed-wakes-unanswered", error?.message ? String(error.message) : String(error), transcript);
 		throw error;
 	}
-	if (wakes.length) throw new Error(`Wait for these background task wakes before calling obstacle: ${wakes.join(", ")}.`);
-
-	const temp = `${path}.${randomUUID()}`;
-	try {
-		writeFileSync(temp, JSON.stringify({ call_id: callId, tool: "obstacle", base: effectiveBase, obstacle, transcript }) + "\n", { mode: 0o600, flag: "wx" });
-		renameSync(temp, path);
-	} finally {
-		try { unlinkSync(temp); } catch (error: any) { if (error.code !== "ENOENT") throw error; }
-	}
-	return park;
+	return finishObstacle(prep, callId, wakes, transcript);
 }
 
 export default function obstacle(pi: any) {
@@ -164,9 +184,19 @@ export default function obstacle(pi: any) {
 			const { YOLO_DURABLE_DIR, TILLR_GOAL_BASE } = process.env;
 			if (!YOLO_DURABLE_DIR || !TILLR_GOAL_BASE) throw new Error("The run's scratch or base is not staged.");
 			const sessionId = typeof ctx.sessionManager.getSessionId === "function" ? ctx.sessionManager.getSessionId() : "";
-			return executeObstacle(callId, args, ctx.cwd, YOLO_DURABLE_DIR, TILLR_GOAL_BASE, () => queryOwedWakes(since, "reporting an obstacle", sessionId),
-				(id) => ctx.sessionManager.getBranch().some((entry) =>
-					entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolCallId === id), ctx.sessionManager.getSessionFile() ?? "");
+			const answered = (id: string) => ctx.sessionManager.getBranch().some((entry) =>
+				entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolCallId === id);
+			const transcript = ctx.sessionManager.getSessionFile() ?? "";
+			const prep = prepareObstacle(callId, args, ctx.cwd, YOLO_DURABLE_DIR, TILLR_GOAL_BASE, answered);
+			if ("result" in prep) return prep.result;
+			let wakes: string[];
+			try {
+				wakes = await queryOwedWakesAsync(since, "reporting an obstacle", sessionId);
+			} catch (error: any) {
+				writeAdapterFault(YOLO_DURABLE_DIR, callId, "owed-wakes-unanswered", error?.message ? String(error.message) : String(error), transcript);
+				throw error;
+			}
+			return finishObstacle(prep, callId, wakes, transcript);
 		},
 	});
 }

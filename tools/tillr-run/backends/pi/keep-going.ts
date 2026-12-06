@@ -26,7 +26,7 @@
 // "RESULT: failed" and "no blocker established" after one to five read-only commands. In
 // an interactive session a human says "continue"; an unattended run had nobody to say it.
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -47,28 +47,33 @@ export function resolveEffectiveBase(durable: string | undefined, fallbackBase: 
 	return fallbackBase.trim();
 }
 
-export function queryOwedWakes(since: number, verb = "offering", sessionId = ""): string[] {
+function owedWakesArgs(since: number, sessionId: string): string[] {
 	const args = ["pi-stop-at-gap", "--owed-wakes"];
 	if (sessionId) args.push("--session", sessionId);
 	args.push(String(process.pid), String(since));
-	const result = spawnSync(
-		process.env.TILLR_RUN_BIN || "tillr-run",
-		args,
-		{ encoding: "utf8" },
-	);
-	if (result.error) {
-		throw new Error(`Cannot determine whether this Pi session owes a background task wake: ${result.error.message}`);
+	return args;
+}
+
+function parseOwedWakesOutput(
+	status: number | null,
+	stdout: string,
+	stderrText: string,
+	error: Error | undefined,
+	verb: string,
+): string[] {
+	if (error) {
+		throw new Error(`Cannot determine whether this Pi session owes a background task wake: ${error.message}`);
 	}
-	const stderr = String(result.stderr ?? "").trim();
-	if (result.status !== 0) {
-		const detail = stderr || String(result.stdout ?? "").trim() || `exit ${result.status}`;
+	const stderr = stderrText.trim();
+	if (status !== 0) {
+		const detail = stderr || stdout.trim() || `exit ${status}`;
 		throw new Error(`Cannot determine whether this Pi session owes a background task wake: ${detail}`);
 	}
 	let wakes: unknown;
 	try {
-		wakes = JSON.parse(String(result.stdout ?? ""));
-	} catch (error: any) {
-		const detail = stderr || error?.message || "invalid JSON";
+		wakes = JSON.parse(stdout);
+	} catch (parseErr: any) {
+		const detail = stderr || parseErr?.message || "invalid JSON";
 		throw new Error(`Cannot determine whether this Pi session owes a background task wake: ${detail}`);
 	}
 	if (!Array.isArray(wakes)) {
@@ -79,6 +84,79 @@ export function queryOwedWakes(since: number, verb = "offering", sessionId = "")
 		);
 	}
 	return wakes;
+}
+
+function spawnOwedWakes(
+	bin: string,
+	args: string[],
+): Promise<{ status: number | null; stdout: string; stderr: string; error?: Error }> {
+	return new Promise((resolve) => {
+		const child = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"] });
+		let stdout = "";
+		let stderr = "";
+		let settled = false;
+		child.stdout?.setEncoding("utf8");
+		child.stderr?.setEncoding("utf8");
+		child.stdout?.on("data", (chunk: string) => { stdout += chunk; });
+		child.stderr?.on("data", (chunk: string) => { stderr += chunk; });
+		child.on("error", (error: Error) => {
+			if (settled) return;
+			settled = true;
+			resolve({ status: null, stdout, stderr, error });
+		});
+		child.on("close", (status: number | null) => {
+			if (settled) return;
+			settled = true;
+			resolve({ status, stdout, stderr });
+		});
+	});
+}
+
+function owedWakesWaitMs(): number {
+	const raw = process.env.TILLR_OWED_WAKES_WAIT_MS;
+	if (raw === undefined || raw.trim() === "") return 5000;
+	const parsed = Number(raw);
+	if (!Number.isFinite(parsed) || parsed < 0) return 5000;
+	return parsed;
+}
+
+export function queryOwedWakes(since: number, verb = "offering", sessionId = ""): string[] {
+	const args = owedWakesArgs(since, sessionId);
+	const result = spawnSync(
+		process.env.TILLR_RUN_BIN || "tillr-run",
+		args,
+		{ encoding: "utf8" },
+	);
+	return parseOwedWakesOutput(
+		result.status,
+		String(result.stdout ?? ""),
+		String(result.stderr ?? ""),
+		result.error,
+		verb,
+	);
+}
+
+// Async variant that yields to the Node.js event loop when the journal has not yet
+// recorded an instance row for this session (pi-background-tasks opens the journal with
+// deferConnect: true and retries SQLITE_BUSY on a timer in this same process).
+export async function queryOwedWakesAsync(since: number, verb = "offering", sessionId = ""): Promise<string[]> {
+	const bin = process.env.TILLR_RUN_BIN || "tillr-run";
+	const args = owedWakesArgs(since, sessionId);
+	const deadline = Date.now() + owedWakesWaitMs();
+	let delayMs = 50;
+	for (;;) {
+		const res = await spawnOwedWakes(bin, args);
+		try {
+			return parseOwedWakesOutput(res.status, res.stdout, res.stderr, res.error, verb);
+		} catch (error) {
+			if (!res.stderr.trim().startsWith("no instance row for ") || Date.now() >= deadline) {
+				throw error;
+			}
+		}
+		const sleepMs = Math.min(delayMs, Math.max(0, deadline - Date.now()));
+		await new Promise((resolve) => setTimeout(resolve, sleepMs));
+		delayMs = Math.min(delayMs * 2, 500);
+	}
 }
 
 export function writeAdapterFault(durable: string, callId: string, kind: string, detail: string, transcript = ""): void {
@@ -534,7 +612,7 @@ export default function keepGoing(pi: any) {
 			if (!obstacle) {
 				const sessionId = typeof ctx?.sessionManager?.getSessionId === "function" ? ctx.sessionManager.getSessionId() : "";
 				try {
-					wakes = queryOwedWakes(since, "ending", sessionId);
+					wakes = await queryOwedWakesAsync(since, "ending", sessionId);
 				} catch {
 					wakes = [];
 				}

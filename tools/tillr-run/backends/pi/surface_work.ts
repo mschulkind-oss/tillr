@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { queryOwedWakes, writeAdapterFault } from "./keep-going.ts";
+import { queryOwedWakesAsync, writeAdapterFault } from "./keep-going.ts";
 import {
 	currentItemTitle,
 	MAX_OUTSIDE_WORK_PER_CALL,
@@ -33,39 +33,44 @@ export interface SurfaceWorkArgs {
 	seat?: string;
 }
 
-export function executeSurfaceWork(
-	callId: string, args: SurfaceWorkArgs, _cwd: string, durable: string, base: string,
-	owedWakes: () => string[], answered: (id: string) => boolean = () => false, transcript = "",
-	briefPath?: string,
-) {
+type SurfaceWorkPrepared =
+	| { result: unknown }
+	| { path: string };
+
+function prepareSurfaceWork(
+	callId: string, durable: string, base: string,
+	answered: (id: string) => boolean,
+): SurfaceWorkPrepared {
 	if (!durable || !base) throw new Error("The run's scratch or base is not staged.");
 	const answer = readRecord(join(durable, "landing-answer.json"));
 	if (answer !== undefined && answer?.call_id === callId) {
 		if (typeof answer.text !== "string" || !answer.text.trim()) throw new Error("The surface_work answer has no text.");
 		return {
-			content: [{ type: "text", text: answer.text }],
-			details: answer,
-			isError: answer.kind !== "surfaced",
+			result: {
+				content: [{ type: "text", text: answer.text }],
+				details: answer,
+				isError: answer.kind !== "surfaced",
+			},
 		};
 	}
 	const path = join(durable, "landing-offer.json");
 	const offer = readRecord(path);
-	if (offer?.call_id === callId) return park;
+	if (offer?.call_id === callId) return { result: park };
 	if (offer !== undefined && typeof offer?.call_id === "string" && answered(offer.call_id)) unlinkSync(path);
 	else if (offer !== undefined) throw new Error(`Another ending call is open: ${offer?.call_id}.`);
 	const state = readRecord(join(durable, "landing-state.json"));
 	const open = state?.open?.find((entry: { call_id: string }) => entry.call_id !== callId && !answered(entry.call_id));
 	if (open) throw new Error(`Another ending call is open: ${open.call_id}.`);
-	if (state?.open?.some((entry: { call_id: string }) => entry.call_id === callId)) return park;
+	if (state?.open?.some((entry: { call_id: string }) => entry.call_id === callId)) return { result: park };
 	if (answer !== undefined && !answered(answer?.call_id)) throw new Error("The staged landing answer belongs to a different call.");
+	return { path };
+}
 
-	let wakes: string[];
-	try {
-		wakes = owedWakes();
-	} catch (error: any) {
-		writeAdapterFault(durable, callId, "owed-wakes-unanswered", error?.message ? String(error.message) : String(error), transcript);
-		throw error;
-	}
+function finishSurfaceWork(
+	prep: { path: string },
+	callId: string, args: SurfaceWorkArgs, durable: string, base: string,
+	wakes: string[], transcript: string, briefPath?: string,
+) {
 	if (wakes.length) throw new Error(`Wait for these background task wakes before calling surface_work: ${wakes.join(", ")}.`);
 
 	const calls = readSurfaceWorkCalls(durable);
@@ -76,14 +81,14 @@ export function executeSurfaceWork(
 	const surfaceWork = validateOutsideWorkEntry(args, "surface_work", true, currentItemTitle(briefPath));
 	const effectiveBase = readEffectiveBase(durable, base);
 
-	const temp = `${path}.${randomUUID()}`;
+	const temp = `${prep.path}.${randomUUID()}`;
 	try {
 		writeFileSync(
 			temp,
 			JSON.stringify({ call_id: callId, tool: "surface_work", base: effectiveBase, surface_work: surfaceWork, transcript }) + "\n",
 			{ mode: 0o600, flag: "wx" },
 		);
-		renameSync(temp, path);
+		renameSync(temp, prep.path);
 	} finally {
 		try {
 			unlinkSync(temp);
@@ -93,6 +98,23 @@ export function executeSurfaceWork(
 	}
 	recordSurfaceWorkCall(durable, callId);
 	return park;
+}
+
+export function executeSurfaceWork(
+	callId: string, args: SurfaceWorkArgs, _cwd: string, durable: string, base: string,
+	owedWakes: () => string[], answered: (id: string) => boolean = () => false, transcript = "",
+	briefPath?: string,
+) {
+	const prep = prepareSurfaceWork(callId, durable, base, answered);
+	if ("result" in prep) return prep.result;
+	let wakes: string[];
+	try {
+		wakes = owedWakes();
+	} catch (error: any) {
+		writeAdapterFault(durable, callId, "owed-wakes-unanswered", error?.message ? String(error.message) : String(error), transcript);
+		throw error;
+	}
+	return finishSurfaceWork(prep, callId, args, durable, base, wakes, transcript, briefPath);
 }
 
 export default function surfaceWork(pi: any) {
@@ -120,13 +142,19 @@ export default function surfaceWork(pi: any) {
 			const { YOLO_DURABLE_DIR, TILLR_GOAL_BASE } = process.env;
 			if (!YOLO_DURABLE_DIR || !TILLR_GOAL_BASE) throw new Error("The run's scratch or base is not staged.");
 			const sessionId = typeof ctx.sessionManager?.getSessionId === "function" ? ctx.sessionManager.getSessionId() : "";
-			return executeSurfaceWork(
-				callId, args, ctx.cwd, YOLO_DURABLE_DIR, TILLR_GOAL_BASE,
-				() => queryOwedWakes(since, "calling surface_work", sessionId),
-				(id) => ctx.sessionManager.getBranch().some((entry: any) =>
-					entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolCallId === id),
-				ctx.sessionManager.getSessionFile() ?? "",
-			);
+			const answered = (id: string) => ctx.sessionManager.getBranch().some((entry: any) =>
+				entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolCallId === id);
+			const transcript = ctx.sessionManager.getSessionFile() ?? "";
+			const prep = prepareSurfaceWork(callId, YOLO_DURABLE_DIR, TILLR_GOAL_BASE, answered);
+			if ("result" in prep) return prep.result;
+			let wakes: string[];
+			try {
+				wakes = await queryOwedWakesAsync(since, "calling surface_work", sessionId);
+			} catch (error: any) {
+				writeAdapterFault(YOLO_DURABLE_DIR, callId, "owed-wakes-unanswered", error?.message ? String(error.message) : String(error), transcript);
+				throw error;
+			}
+			return finishSurfaceWork(prep, callId, args, YOLO_DURABLE_DIR, TILLR_GOAL_BASE, wakes, transcript);
 		},
 	});
 }

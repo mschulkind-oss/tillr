@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { queryOwedWakes, resolveEffectiveBase, writeAdapterFault } from "./keep-going.ts";
+import { queryOwedWakesAsync, resolveEffectiveBase, writeAdapterFault } from "./keep-going.ts";
 import { currentItemTitle, outsideWorkEntrySchema, validateOutsideWorkList } from "./outside_work.ts";
 import { validateWorkingMethodsList, workingMethodEntrySchema } from "./working_methods.ts";
 
@@ -111,35 +111,40 @@ function laneItemBase(durable: string, cwd: string): string {
 	return "";
 }
 
-export function executeLand(
+type LandPrepared =
+	| { result: unknown }
+	| { path: string; commit: string; effectiveBase: string };
+
+function prepareLand(
 	callId: string, cwd: string, durable: string, base: string,
-	owedWakes: () => string[], answered: (id: string) => boolean = () => false, transcript = "",
-	leftUndone?: unknown, outsideWork?: unknown, briefPath?: string, flakeClaims?: unknown, workingMethods?: unknown,
-) {
+	answered: (id: string) => boolean,
+): LandPrepared {
 	if (!durable || !base) throw new Error("The run's scratch or base is not staged.");
 	let effectiveBase = resolveEffectiveBase(durable, base);
 	const answer = readRecord(join(durable, "landing-answer.json"));
 	if (answer !== undefined && answer?.call_id === callId) {
 		if (typeof answer.text !== "string" || !answer.text.trim()) throw new Error("The landing answer has no text.");
-		return { content: [{ type: "text", text: answer.text }], details: answer, isError: true };
+		return { result: { content: [{ type: "text", text: answer.text }], details: answer, isError: true } };
 	}
 	const path = join(durable, "landing-offer.json");
 	const offer = readRecord(path);
-	if (offer?.call_id === callId) return park;
+	if (offer?.call_id === callId) return { result: park };
 	// A parked call never gets a tool result, so an offer whose call already has one never
 	// parked: pi failed it after the write. Leaving it would refuse every later ending call.
 	if (offer !== undefined && typeof offer?.call_id === "string" && answered(offer.call_id)) unlinkSync(path);
 	else if (offer !== undefined) {
 		return {
-			content: [{ type: "text", text: `Land call ${offer?.call_id ?? "unknown"} was already accepted. Make no other tool call; this session is ending.` }],
-			details: { already_accepted: true, call_id: offer?.call_id },
-			isError: false,
+			result: {
+				content: [{ type: "text", text: `Land call ${offer?.call_id ?? "unknown"} was already accepted. Make no other tool call; this session is ending.` }],
+				details: { already_accepted: true, call_id: offer?.call_id },
+				isError: false,
+			},
 		};
 	}
 	const state = readRecord(join(durable, "landing-state.json"));
 	const open = state?.open?.find((entry: { call_id: string }) => entry.call_id !== callId && !answered(entry.call_id));
 	if (open) throw new Error(`Another land call is open: ${open.call_id}.`);
-	if (state?.open?.some((entry: { call_id: string }) => entry.call_id === callId)) return park;
+	if (state?.open?.some((entry: { call_id: string }) => entry.call_id === callId)) return { result: park };
 	if (answer !== undefined && !answered(answer?.call_id)) throw new Error("The staged landing answer belongs to a different call.");
 	const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
 	const commit = git("rev-parse", "--verify", "HEAD").trim();
@@ -170,6 +175,45 @@ export function executeLand(
 	const refusal = state?.refused?.find((entry: { commit: string; report_only?: boolean }) =>
 		entry.commit === commit && entry.report_only !== true);
 	if (refusal) throw new Error(`This commit was already refused. A new commit is required.\n${refusal.answer}`);
+	return { path, commit, effectiveBase };
+}
+
+function finishLand(
+	prep: { path: string; commit: string; effectiveBase: string },
+	callId: string, cwd: string, durable: string,
+	wakes: string[], transcript: string,
+	leftUndone?: unknown, outsideWork?: unknown, briefPath?: string, flakeClaims?: unknown, workingMethods?: unknown,
+) {
+	if (wakes.length) throw new Error(`Wait for these background task wakes before calling land: ${wakes.join(", ")}.`);
+	const normalizedLeftUndone = validateLeftUndone(leftUndone);
+	const normalizedOutsideWork = validateOutsideWorkList(outsideWork, currentItemTitle(briefPath));
+	const normalizedFlakeClaims = validateFlakeClaims(flakeClaims);
+	const normalizedWorkingMethods = validateWorkingMethodsList(workingMethods);
+	runOfferChecks(cwd, durable, prep.effectiveBase, prep.commit, callId);
+
+	const payload: Record<string, unknown> = { call_id: callId, commit: prep.commit, base: prep.effectiveBase, transcript };
+	if (normalizedLeftUndone) payload.left_undone = normalizedLeftUndone;
+	if (normalizedOutsideWork) payload.outside_work = normalizedOutsideWork;
+	if (normalizedFlakeClaims) payload.flake_claims = normalizedFlakeClaims;
+	if (normalizedWorkingMethods) payload.working_methods = normalizedWorkingMethods;
+
+	const temp = `${prep.path}.${randomUUID()}`;
+	try {
+		writeFileSync(temp, JSON.stringify(payload) + "\n", { mode: 0o600, flag: "wx" });
+		renameSync(temp, prep.path);
+	} finally {
+		try { unlinkSync(temp); } catch (error: any) { if (error.code !== "ENOENT") throw error; }
+	}
+	return park;
+}
+
+export function executeLand(
+	callId: string, cwd: string, durable: string, base: string,
+	owedWakes: () => string[], answered: (id: string) => boolean = () => false, transcript = "",
+	leftUndone?: unknown, outsideWork?: unknown, briefPath?: string, flakeClaims?: unknown, workingMethods?: unknown,
+) {
+	const prep = prepareLand(callId, cwd, durable, base, answered);
+	if ("result" in prep) return prep.result;
 	let wakes: string[];
 	try {
 		wakes = owedWakes();
@@ -177,27 +221,7 @@ export function executeLand(
 		writeAdapterFault(durable, callId, "owed-wakes-unanswered", error?.message ? String(error.message) : String(error), transcript);
 		throw error;
 	}
-	if (wakes.length) throw new Error(`Wait for these background task wakes before calling land: ${wakes.join(", ")}.`);
-	const normalizedLeftUndone = validateLeftUndone(leftUndone);
-	const normalizedOutsideWork = validateOutsideWorkList(outsideWork, currentItemTitle(briefPath));
-	const normalizedFlakeClaims = validateFlakeClaims(flakeClaims);
-	const normalizedWorkingMethods = validateWorkingMethodsList(workingMethods);
-	runOfferChecks(cwd, durable, effectiveBase, commit, callId);
-
-	const payload: Record<string, unknown> = { call_id: callId, commit, base: effectiveBase, transcript };
-	if (normalizedLeftUndone) payload.left_undone = normalizedLeftUndone;
-	if (normalizedOutsideWork) payload.outside_work = normalizedOutsideWork;
-	if (normalizedFlakeClaims) payload.flake_claims = normalizedFlakeClaims;
-	if (normalizedWorkingMethods) payload.working_methods = normalizedWorkingMethods;
-
-	const temp = `${path}.${randomUUID()}`;
-	try {
-		writeFileSync(temp, JSON.stringify(payload) + "\n", { mode: 0o600, flag: "wx" });
-		renameSync(temp, path);
-	} finally {
-		try { unlinkSync(temp); } catch (error: any) { if (error.code !== "ENOENT") throw error; }
-	}
-	return park;
+	return finishLand(prep, callId, cwd, durable, wakes, transcript, leftUndone, outsideWork, briefPath, flakeClaims, workingMethods);
 }
 
 export default function land(pi: any) {
@@ -257,9 +281,19 @@ export default function land(pi: any) {
 			const { YOLO_DURABLE_DIR, TILLR_GOAL_BASE } = process.env;
 			if (!YOLO_DURABLE_DIR || !TILLR_GOAL_BASE) throw new Error("The run's scratch or base is not staged.");
 			const sessionId = typeof ctx.sessionManager.getSessionId === "function" ? ctx.sessionManager.getSessionId() : "";
-			return executeLand(callId, ctx.cwd, YOLO_DURABLE_DIR, TILLR_GOAL_BASE, () => queryOwedWakes(since, "offering", sessionId),
-				(id) => ctx.sessionManager.getBranch().some((entry) =>
-					entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolCallId === id), ctx.sessionManager.getSessionFile() ?? "", args?.left_undone, args?.outside_work, undefined, args?.flake_claims, args?.working_methods);
+			const answered = (id: string) => ctx.sessionManager.getBranch().some((entry) =>
+				entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolCallId === id);
+			const transcript = ctx.sessionManager.getSessionFile() ?? "";
+			const prep = prepareLand(callId, ctx.cwd, YOLO_DURABLE_DIR, TILLR_GOAL_BASE, answered);
+			if ("result" in prep) return prep.result;
+			let wakes: string[];
+			try {
+				wakes = await queryOwedWakesAsync(since, "offering", sessionId);
+			} catch (error: any) {
+				writeAdapterFault(YOLO_DURABLE_DIR, callId, "owed-wakes-unanswered", error?.message ? String(error.message) : String(error), transcript);
+				throw error;
+			}
+			return finishLand(prep, callId, ctx.cwd, YOLO_DURABLE_DIR, wakes, transcript, args?.left_undone, args?.outside_work, undefined, args?.flake_claims, args?.working_methods);
 		},
 	});
 }

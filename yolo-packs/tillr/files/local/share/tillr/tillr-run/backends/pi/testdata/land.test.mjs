@@ -10,7 +10,7 @@ import noChangeTool, { executeNoChange } from '../no_change.ts';
 import obstacleTool, { executeObstacle } from '../obstacle.ts';
 import rebaseTrunkTool, { checkTurnGapTrunkGreen, executeRebaseTrunk } from '../rebase_trunk.ts';
 import surfaceWorkTool, { executeSurfaceWork } from '../surface_work.ts';
-import keepGoing from '../keep-going.ts';
+import keepGoing, { queryOwedWakesAsync } from '../keep-going.ts';
 
 const adapter = fileURLToPath(new URL('../', import.meta.url));
 const tillrRunDir = fileURLToPath(new URL('../../../', import.meta.url));
@@ -1298,4 +1298,81 @@ test('land falls back to item_base_sha when staged base was pinned at HEAD', (t)
     () => executeLand('call-refused-blocked', cwd, durable, head, () => []),
     /This commit was already refused/,
   );
+});
+
+test('land yields to the event loop and retries when no instance row is recorded yet', async (t) => {
+  const { cwd, base, change, offer } = landFixture(t);
+  const dir = join(cwd, '..');
+  const old = { ...process.env };
+  t.after(() => { process.env = old; });
+
+  const readyFlag = join(dir, 'instance-ready');
+  const fakeBin = join(dir, 'tillr-run');
+  writeFileSync(
+    fakeBin,
+    `#!/bin/sh
+if [ "$1" = "pi-stop-at-gap" ] && [ "$2" = "--owed-wakes" ]; then
+  if [ -f "${readyFlag}" ]; then
+    printf "[]\\n"
+    exit 0
+  fi
+  printf "no instance row for session s1 pid 1 since 100 in journal /tmp/j.sqlite\\n" >&2
+  printf "null\\n"
+  exit 0
+fi
+exit 0
+`,
+    { mode: 0o700 },
+  );
+
+  Object.assign(process.env, {
+    YOLO_DURABLE_DIR: dir,
+    TILLR_GOAL_BASE: base,
+    BOARD_DRAIN_BRIEF: join(dir, 'brief.md'),
+    TILLR_RUN_BIN: fakeBin,
+    TILLR_OWED_WAKES_WAIT_MS: '2000',
+  });
+  change();
+
+  const ctx = { cwd, sessionManager: { getSessionId: () => 's1', getSessionFile: () => '', getBranch: () => [] } };
+  const tools = {};
+  landTool({ on() {}, registerTool: (value) => { tools.land = value; } });
+
+  // Simulate pi-background-tasks inserting its instance row on a deferred timer
+  // in the same Node.js process while land is waiting.
+  const timer = setTimeout(() => { writeFileSync(readyFlag, '1'); }, 150);
+  t.after(() => clearTimeout(timer));
+
+  const settled = await settle(tools.land.execute('call-retry', {}, undefined, undefined, ctx));
+  assert.equal(settled.kind, 'result', settled.error?.message);
+  assert.equal(settled.result.park, true);
+  assert.equal(existsSync(offer), true);
+  assert.equal(existsSync(join(dir, 'adapter-fault.json')), false);
+
+  // If the instance row never appears within TILLR_OWED_WAKES_WAIT_MS, land faults as before.
+  unlinkSync(offer);
+  unlinkSync(readyFlag);
+  process.env.TILLR_OWED_WAKES_WAIT_MS = '120';
+  const failed = await settle(tools.land.execute('call-timeout', {}, undefined, undefined, ctx));
+  assert.equal(failed.kind, 'failed');
+  assert.match(failed.error.message, /no instance row for session s1/);
+  assert.equal(existsSync(join(dir, 'adapter-fault.json')), true);
+
+  // Non-transient journal errors fail immediately without retrying.
+  const callsLog = join(dir, 'calls.log');
+  writeFileSync(
+    fakeBin,
+    `#!/bin/sh
+echo call >> "${callsLog}"
+printf "cannot stat journal /tmp/missing.sqlite: no such file\\n" >&2
+printf "null\\n"
+`,
+    { mode: 0o700 },
+  );
+  process.env.TILLR_OWED_WAKES_WAIT_MS = '5000';
+  await assert.rejects(
+    () => queryOwedWakesAsync(100, 'offering', 's1'),
+    /cannot stat journal \/tmp\/missing\.sqlite/,
+  );
+  assert.equal(readFileSync(callsLog, 'utf8').trim().split('\n').length, 1, 'non-transient journal error must not retry');
 });
