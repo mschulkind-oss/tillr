@@ -609,7 +609,7 @@ func (l *Loop) findGateableCandidates(ctx context.Context) ([]gateland.GateCandi
 			if !pendingWorkStateEligible(declared.Parsed, work, states[itemID], kind) {
 				continue
 			}
-			if work.GateStall != nil && !work.GateStall.canRetry(gates) {
+			if work.GateStall != nil && !work.GateStall.CanRetry(gates) {
 				continue
 			}
 			if policy != nil {
@@ -674,7 +674,7 @@ func (l *Loop) claimCandidateGate(ctx context.Context, itemID, runID string, at 
 		if !isCandidateGateEligible(work, runID) {
 			return nil
 		}
-		if work.GateStall != nil && !work.GateStall.canRetry(gates) {
+		if work.GateStall != nil && !work.GateStall.CanRetry(gates) {
 			return nil
 		}
 		if l.rollBlocksDispatch() && work.Candidate != nil {

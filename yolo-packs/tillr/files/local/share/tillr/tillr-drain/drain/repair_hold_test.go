@@ -19,7 +19,7 @@ func TestRepairHoldReopensForCorrectedTemplateNotUnchangedInputs(t *testing.T) {
 	inputs := RunInputs{ItemBlock: "definition", AllowedPaths: "fence", BackendPolicy: "policy", TillrBuild: "build"}
 	hold := repairHold{Inputs: inputs, Template: path, TemplateHash: hash}
 	for i := 0; i < 3; i++ {
-		same, err := hold.unchanged(&inputs, nil)
+		same, err := hold.Unchanged(&inputs, nil)
 		if err != nil || !same {
 			t.Fatalf("unchanged repair reopened: %v / %v", same, err)
 		}
@@ -27,7 +27,7 @@ func TestRepairHoldReopensForCorrectedTemplateNotUnchangedInputs(t *testing.T) {
 	if err := os.WriteFile(path, []byte("correct template"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	same, err := hold.unchanged(&inputs, nil)
+	same, err := hold.Unchanged(&inputs, nil)
 	if err != nil || same {
 		t.Fatalf("corrected template did not reopen: %v / %v", same, err)
 	}
@@ -40,7 +40,7 @@ func TestRepairHoldReopensForCorrectedTemplateNotUnchangedInputs(t *testing.T) {
 	if err := os.WriteFile(other, []byte("new configured template"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	same, err = hold.unchanged(&inputs, &other)
+	same, err = hold.Unchanged(&inputs, &other)
 	if err != nil || same {
 		t.Fatalf("new configured template did not reopen: %v / %v", same, err)
 	}

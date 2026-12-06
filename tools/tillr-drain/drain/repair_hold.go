@@ -3,59 +3,13 @@ package drain
 import (
 	"context"
 	"errors"
-	"os"
 
 	"github.com/mschulkind-oss/tillr-run/run"
-	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-const repairHeldKind = "drain.repair-held"
-
 var errRepairHeld = errors.New("conflict repair held")
 var errRepairPending = errors.New("conflict repair owns the pending transition")
-
-type repairHold struct {
-	ItemID     string `json:"item_id"`
-	Cause      string `json:"cause"`
-	NextAction string `json:"next_action"`
-	// TrunkSHA retains the third input to the original conflicted merge even
-	// when later landings move the trunk before an operator inspects the cause.
-	TrunkSHA     string      `json:"trunk_sha"`
-	Candidate    Candidate   `json:"candidate"`
-	Conflict     LandOutcome `json:"conflict"`
-	Inputs       RunInputs   `json:"inputs"`
-	Template     string      `json:"template,omitempty"`
-	TemplateHash string      `json:"template_hash,omitempty"`
-}
-
-func init() {
-	if err := event.Register(repairHeldKind, Utility); err != nil {
-		panic(err)
-	}
-}
-
-// Missing/unreadable template inputs are themselves a stable value, so correcting
-// them reopens the repair. Trunk movement and item timestamps are not an allowance.
-func repairTemplateHash(path string) (string, error) {
-	if path == "" {
-		return "", nil
-	}
-	body, err := os.ReadFile(path)
-	if err != nil {
-		return inputHash(err.Error())
-	}
-	return inputHash(string(body))
-}
-
-func (h *repairHold) unchanged(inputs *RunInputs, template *string) (bool, error) {
-	path := h.Template
-	if template != nil {
-		path = *template
-	}
-	hash, err := repairTemplateHash(path)
-	return inputs == nil || (*inputs == h.Inputs && hash == h.TemplateHash), err
-}
 
 func (l *Loop) repairBasis(ctx context.Context, c Candidate, landed LandOutcome, policy *Policy) (*repairHold, error) {
 	s, err := store.OpenRead(ctx, l.cfg.Store)

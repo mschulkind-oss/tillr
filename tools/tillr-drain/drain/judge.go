@@ -24,7 +24,6 @@ import (
 const (
 	judgeRequestKind = "drain.judge.request"
 	judgeReceiptFile = "judge.json"
-	judgeLandedKind  = "drain.judge.landed"
 	evalOutputFile   = "eval.output"
 )
 

@@ -18,15 +18,6 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-type candidateLane struct {
-	Candidate Candidate      `json:"candidate"`
-	Released  bool           `json:"released"`
-	Reason    string         `json:"reason"`
-	Fence     string         `json:"fence"`
-	ResetSHA  string         `json:"reset_sha,omitempty"`
-	Stage     *heldLaneStage `json:"stage,omitempty"`
-}
-
 // retainLane enumerates examination outcomes that hold a pending candidate. Only
 // the repair handoff owns worktree-dependent progress; the others wait on inputs.
 func retainLane(err error) (held, keep bool) {

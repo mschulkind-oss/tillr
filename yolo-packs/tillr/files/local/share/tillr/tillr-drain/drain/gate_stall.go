@@ -6,46 +6,14 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
-	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/internal/gatespans"
-	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
 )
-
-type gateStallHold struct {
-	Candidate          Candidate          `json:"candidate"`
-	HeadTree           string             `json:"head_tree"`
-	GatesInFlight      int                `json:"gates_in_flight"`
-	Observations       []StallObservation `json:"observations"`
-	SecondObservations []StallObservation `json:"-"`
-}
 
 func (l *Loop) gateCount() int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.gatesInFlight
-}
-
-// First-stall evidence and the waiting transition share the verdict's transaction.
-func recordGateStallHold(tx *store.Tx, hold gateStallHold, at time.Time) error {
-	c := hold.Candidate
-	if err := appendEffect(tx, gateStallHeldKind, c.RunID, hold, at); err != nil {
-		return err
-	}
-	if _, err := item.RecordHold(tx, item.HoldRecord{
-		ItemID:              c.ItemID,
-		Cause:               item.HoldCauseGateStall,
-		AuthorizedMover:     "operator",
-		ReleasePredicate:    "gate-retry",
-		ReleaseAfterAttempt: int64(hold.GatesInFlight),
-		InputDigest:         hold.HeadTree,
-	}, at); err != nil {
-		return err
-	}
-	d := Decision{ItemID: c.ItemID, LaneID: c.LaneID, RunRequest: c.Request, Seat: c.Seat, From: "candidate", Action: ActionHold, Reason: ReasonGateStallRerun, PassID: c.TickID}
-	identifyDecision(&d)
-	return recordDirtyDecision(tx, d, at)
 }
 
 func (s *ProcessSteps) firstStallHold(ctx context.Context, c Candidate, observations []StallObservation) (*gateStallHold, error) {
@@ -120,10 +88,6 @@ func (l *Loop) holdGateStall(ctx context.Context, c Candidate, gate GateOutcome,
 	evidence, _ := json.Marshal(hold.Observations)
 	l.reportf("loop: holding %s (%s): %s; %d gates in flight; rerun when fewer gates or none other are in flight\n", c.ItemID, ReasonGateStallRerun, evidence, count)
 	return errGateStallHeld
-}
-
-func (h *gateStallHold) canRetry(gates int) bool {
-	return gatespans.CanRetryGateStall(len(h.SecondObservations), gates, h.GatesInFlight)
 }
 
 func (l *Loop) secondGateStallFault(ctx context.Context, c Candidate, first *gateStallHold, second []StallObservation) error {

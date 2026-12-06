@@ -692,7 +692,7 @@ func TestWhyJoinsDecisionsByItemID(t *testing.T) {
 	s := openFixture(t, f.storePath)
 	defer s.Close()
 	err := s.ReadTx(context.Background(), func(r *store.Reader) error {
-		answer, err := Why(r, Pass{examineItems: map[string]bool{"ccc": true, "aaa": true}}, l.cfg.Policy, nil)
+		answer, err := Why(r, Pass{ExamineItems: map[string]bool{"ccc": true, "aaa": true}}, l.cfg.Policy, nil)
 		if err != nil {
 			return err
 		}

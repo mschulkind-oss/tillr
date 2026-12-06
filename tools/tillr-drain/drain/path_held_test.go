@@ -39,7 +39,7 @@ func pathHeldRepo(t *testing.T, files map[string]string) (root, base, head strin
 }
 
 func pathHeldPlanner(works map[string]*pendingWork, states map[string]string) *planner {
-	return &planner{itemStates: states, works: works, latest: map[string]string{}, obstacleHolds: nil, tick: Pass{loopHolds: map[string]string{}}}
+	return &planner{itemStates: states, works: works, latest: map[string]string{}, obstacleHolds: nil, tick: Pass{LoopHolds: map[string]string{}}}
 }
 
 func TestPathHeldLivePathsSeedFromCommittedDiff(t *testing.T) {

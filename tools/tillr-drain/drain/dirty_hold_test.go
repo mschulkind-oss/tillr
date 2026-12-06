@@ -196,7 +196,7 @@ func TestDirtyWaitUsesChangeReappliedToCurrentTrunk(t *testing.T) {
 	runGit(t, f.root, "commit", "-qm", "owner applied part")
 	writeForkFile(t, filepath.Join(f.root, "base.txt"), "owner new edit\n")
 	hold := dirtyHold{Root: f.root, Candidate: Candidate{BaseSHA: base, HeadSHA: head}}
-	paths, err := hold.paths(context.Background())
+	paths, err := hold.Paths(context.Background())
 	if err != nil || len(paths) != 0 {
 		t.Fatalf("already-applied path still blocks landing: %v / %v", paths, err)
 	}
@@ -206,7 +206,7 @@ func TestDirtyWaitUsesChangeReappliedToCurrentTrunk(t *testing.T) {
 	runGit(t, f.root, "add", "base.txt")
 	runGit(t, f.root, "commit", "-qm", "conflict")
 	writeForkFile(t, filepath.Join(f.root, "b.txt"), "dirty owner b\n")
-	paths, err = hold.paths(context.Background())
+	paths, err = hold.Paths(context.Background())
 	if err != nil || len(paths) != 0 {
 		t.Fatalf("dirt masks a squash conflict: %v / %v", paths, err)
 	}
@@ -303,11 +303,11 @@ func TestDirtyHoldPathsFollowThePredictionNotAnyOverlap(t *testing.T) {
 	hold := &dirtyHold{Root: root, Candidate: Candidate{BaseRef: TrunkRef, BaseSHA: base, HeadSHA: head, RunID: "run-x"}}
 
 	writeForkFile(t, filepath.Join(root, "a.txt"), "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nW9\n")
-	if paths, err := hold.paths(context.Background()); err != nil || len(paths) != 0 {
+	if paths, err := hold.Paths(context.Background()); err != nil || len(paths) != 0 {
 		t.Fatalf("a non-overlapping edit held the landing: %v %v", paths, err)
 	}
 	writeForkFile(t, filepath.Join(root, "a.txt"), "OWN1\n"+strings.TrimPrefix(body, "l1\n"))
-	if paths, err := hold.paths(context.Background()); err != nil || len(paths) != 1 || paths[0] != "a.txt" {
+	if paths, err := hold.Paths(context.Background()); err != nil || len(paths) != 1 || paths[0] != "a.txt" {
 		t.Fatalf("a conflicting edit did not hold: %v %v", paths, err)
 	}
 }

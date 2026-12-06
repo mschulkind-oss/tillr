@@ -23,11 +23,9 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
-	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/depgraph"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-drain/internal/pathclaims"
-	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-drain/ownercriteria"
 	"github.com/mschulkind-oss/tillr-drain/workflow"
@@ -42,325 +40,6 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/testbudgets"
 )
-
-// expressBounded reports whether the express pool has a limit, including a limit of zero.
-func (t Pass) expressBounded() bool { return t.ExpressLimit > 0 || t.ExpressLimitSet }
-
-// Pass is the pure planner's input. The store supplies lanes when none are offered.
-// MaxDispatches optionally limits a simulation; the live loop never sets it.
-// Now optionally supplies observation metadata, never an identity.
-type Pass struct {
-	// Comments is the repository's shared settings, not a caller-supplied pass field.
-	Comments *settings.Comments `json:"-"`
-	// Mechanic is the repository's [mechanic] settings, not a caller-supplied pass field.
-	Mechanic *settings.MechanicSettings `json:"-"`
-	// ExpressLimit is the [lanes] express cap on concurrent express agents in item-worktree
-	// mode. Zero leaves express work uncapped unless ExpressLimitSet is true.
-	ExpressLimit int `json:"-"`
-	// ExpressLimitSet makes ExpressLimit binding at zero: an operator's saved express
-	// target of 0 stops new express starts, where an unset limit leaves them uncapped.
-	ExpressLimitSet bool `json:"-"`
-	// Operator examination considers one item's next step while still reading
-	// every existing lane reservation and readiness dependency. It must not
-	// allocate free lanes to sibling plans that this command will not execute.
-	examineItem string
-	// examineItems narrows planning to an explicit set of items (for example,
-	// a freshly settled candidate plus active interactive requests that could
-	// contend for its lane) without scanning finished history or unrelated items.
-	examineItems map[string]bool
-	// ownerMigration permits only the deterministic conversion of a legacy owner report.
-	ownerMigration bool
-	// loopHolds is the running loop's own in-memory holds (Loop.held), keyed by item, with
-	// the reason. The planner holds these items before it offers any lane, so a lane is
-	// never given to an item the loop will not stage and kept from the next item in order.
-	loopHolds map[string]string
-	// The legacy loop shares one ref observation between dependency planning and
-	// base selection for new starts. Standalone and settlement plans need no snapshot.
-	startRefs  *startRefs
-	docPrereqs *bgactors.DocPrereqsCache
-	// ownExaminationLane and ownExaminationRunID let an in-flight settle examination
-	// ask what the planner would decide once its own lease ends, without clearing
-	// that lease before the gate claim commits.
-	ownExaminationLane  string
-	ownExaminationRunID string
-	sessionID           string
-	// GatesInFlight is the planning pass's observation, not a concurrency cap.
-	GatesInFlight       int `json:"gates_in_flight,omitempty"`
-	baseReplaysInFlight []exclusiveBlocker
-	trunkProofInFlight  string
-	FullProofPending    bool `json:"full_proof_pending,omitempty"`
-	// Build is supplied by a loop so the snapshot identifies that running binary.
-	Build *BuildStamp `json:"-"`
-	// WorkflowDefaults comes from settings.Read, never from a caller-supplied pass.
-	WorkflowDefaults map[string]string `json:"-"`
-	// SyncRoadmaps carries the loop's running [sync] roadmaps so planning does not
-	// re-read .tillr.toml from disk on every pass.
-	SyncRoadmaps *[]string `json:"-"`
-	// ProseRewrite carries the loop's running [prose] rewrite so planning does not
-	// re-read .tillr.toml from disk on every pass.
-	ProseRewrite *bool `json:"-"`
-	// BriefTemplate is the loop's actual staging input, not a stored tick field.
-	// A standalone plan with no stager compares the retained template instead.
-	BriefTemplate *string `json:"-"`
-	Root          string  `json:"-"`
-	StorePath     string  `json:"-"`
-	// runFaces is a fixed process observation supplied by the live loop.
-	// The planner does not consult the process table, even with StorePath set.
-	runFaces         map[string]bool
-	Now              string                   `json:"now"`
-	AvailableLanes   *[]string                `json:"available_lanes"`
-	WorktreeSnapshot *worktreebudget.Snapshot `json:"worktrees,omitempty"`
-	// ItemWorktrees plans dispatches into item-owned directories (<lane-root>/<item-id>)
-	// instead of pool lanes. Off by default; AvailableLanes still supplies the
-	// running-agent limit count.
-	ItemWorktrees bool `json:"item_worktrees,omitempty"`
-	// ClassifyUnanchored makes an unanchored repository request classify its write_paths
-	// before a lane is allocated, even with no fork catalog. Off by default.
-	ClassifyUnanchored bool `json:"classify_unanchored,omitempty"`
-	// DisableFilingRead skips pre-worker filing flaw reads when set by test fixtures.
-	DisableFilingRead bool `json:"disable_filing_read,omitempty"`
-	// OutLanes are the lanes a staging refusal took out of rotation. A node waiting to
-	// start on one is planned onto a free lane.
-	OutLanes            map[string]bool                               `json:"-"`
-	DiagnosisProbe      func(DiagnosisProbeSpec) DiagnosisProbeResult `json:"-"`
-	DiagnosisProbeCache *DiagnosisProbeCache                          `json:"-"`
-	EnableTier1Probes   bool                                          `json:"-"`
-	GetEnv              func(string) string                           `json:"-"`
-	MaxDispatches       *int                                          `json:"max_dispatches"`
-	PolicyRef           string                                        `json:"policy_ref"`
-}
-
-// At is the tick's injected clock, parsed. It is the only clock this face reads: every
-// decision's created_at is stamped from it. Decision, run and transition identities
-// instead come from the item's attempt and positions.
-func (t Pass) At() (time.Time, error) {
-	if t.Now == "" {
-		return time.Unix(0, 0).UTC(), nil
-	}
-	at, err := time.Parse(time.RFC3339, t.Now)
-	if err != nil {
-		return time.Time{}, Usagef("now %q is not an RFC 3339 timestamp: %v", t.Now, err)
-	}
-	return at.UTC(), nil
-}
-
-// check refuses a tick the face cannot honour, before the store is read.
-func (t Pass) check() error {
-	if _, err := t.At(); err != nil {
-		return err
-	}
-	if t.MaxDispatches != nil && *t.MaxDispatches < 0 {
-		return Usagef("max_dispatches %d is negative: a tick dispatches zero or more items", *t.MaxDispatches)
-	}
-	return nil
-}
-
-// Policy is the document `policy_ref` names: the command a dispatch's run.request
-// carries, and the three fields run's request takes from the same place.
-//
-// Decision is the drain.decision payload: design §5.5's field list.
-//
-// RunRequest is run's own type rather than a copy of it, so the two utilities cannot
-// drift on the shape of the request drain emits and run consumes.
-type Decision struct {
-	WorkerSessionReason string       `json:"worker_session_reason,omitempty"`
-	BackendMove         *BackendMove `json:"backend_move,omitempty"`
-	// Parallel lists sibling readers claimed with this node; the item retains one pending owner.
-	Parallel []Decision `json:"parallel,omitempty"`
-	// BuildRestartFrom is the interrupted reader whose face must end before this
-	// replacement uses its shared lane. It is drain-owned, never a run field.
-	BuildRestartFrom string `json:"build_restart_from,omitempty"`
-	// Designer is the row read when the session choice was made, not a later reread.
-	DeskDocument      string        `json:"desk_document,omitempty"`
-	Designer          *lastDesigner `json:"-"`
-	DesignerSessionID string        `json:"designer_session_id,omitempty"`
-	DesignerReason    string        `json:"designer_reason,omitempty"`
-	NodeStartRunID    string        `json:"node_start_run_id,omitempty"`
-	WorkflowRestart   bool          `json:"workflow_restart,omitempty"`
-	UnreadFooter      string        `json:"unread_footer,omitempty"`
-	// UnreadReportRestart says this run is the one restart a node gets for an unreadable
-	// report: a second unreadable ending takes the report-missing refusal, not a restart.
-	UnreadReportRestart   bool                   `json:"unread_report_restart,omitempty"`
-	NodeInfraFailures     int                    `json:"node_infra_failures,omitempty"`
-	WorkflowRelease       bool                   `json:"workflow_release,omitempty"`
-	FreshNodeStage        bool                   `json:"fresh_node_stage,omitempty"`
-	Workflow              *Workflow              `json:"workflow,omitempty"`
-	SelectedWorkflow      string                 `json:"selected_workflow,omitempty"`
-	WorkflowSource        string                 `json:"workflow_source,omitempty"`
-	NodeIndex             int                    `json:"node_index,omitempty"`
-	NodeBaseSHA           string                 `json:"node_base_sha,omitempty"`
-	PreviousReport        string                 `json:"previous_report,omitempty"`
-	ConflictID            string                 `json:"conflict_id,omitempty"`
-	BlockConflict         *item.Conflict         `json:"block_conflict,omitempty"`
-	SplitCall             *item.SplitCall        `json:"split_call,omitempty"`
-	RewriteCall           *item.RewriteCall      `json:"rewrite_call,omitempty"`
-	FilingRead            bool                   `json:"filing_read,omitempty"`
-	RewriteWorkflow       *Workflow              `json:"rewrite_workflow,omitempty"`
-	RewriteNodeIndex      int                    `json:"rewrite_node_index,omitempty"`
-	RewriteNodeBase       string                 `json:"rewrite_node_base,omitempty"`
-	RewriteAttempt        int                    `json:"rewrite_attempt,omitempty"`
-	RewritePreviousReport string                 `json:"rewrite_previous_report,omitempty"`
-	RewriteProposal       bool                   `json:"rewrite_proposal,omitempty"`
-	RewriteCandidate      *Candidate             `json:"rewrite_candidate,omitempty"`
-	EditRevision          int                    `json:"edit_revision,omitempty"`
-	LeftUndone            []item.LeftUndoneEntry `json:"left_undone,omitempty"`
-	LeftUndoneCandidate   *Candidate             `json:"left_undone_candidate,omitempty"`
-	LeftUndoneWorkflow    *Workflow              `json:"left_undone_workflow,omitempty"`
-	LeftUndoneNodeIndex   int                    `json:"left_undone_node_index,omitempty"`
-	LeftUndoneNodeBase    string                 `json:"left_undone_node_base,omitempty"`
-	RepeatedUnfixed       *verifyRepeatedUnfixed `json:"repeated_unfixed,omitempty"`
-	SplitDonor            *item.SplitDonor       `json:"split_donor,omitempty"`
-	Inputs                *RunInputs             `json:"inputs,omitempty"`
-	// Cause is a post-run hold's cause statement (internal/holdcause): the failed stage,
-	// the normalized error and the held run's dispatch-time inputs.
-	Cause *HoldCause `json:"cause,omitempty"`
-	// DiagnosisInputsHash and DiagnosisSession ride with Cause so the failure the hold
-	// states is recorded under the lane's own inputs hash and the current drain session.
-	DiagnosisInputsHash   string                `json:"diagnosis_inputs_hash,omitempty"`
-	DiagnosisSession      string                `json:"diagnosis_session,omitempty"`
-	DiagnosisProbeFailure *DiagnosisProbeResult `json:"diagnosis_probe_failure,omitempty"`
-
-	// ReusedNodes are the read-only nodes a retry keeps from attempt ReusedAttempt: they
-	// passed there, no write node had run, so the new attempt starts at the first node not
-	// kept and records each kept one in node_reused at claim (retainedReaders).
-	ReusedNodes   []string `json:"reused_nodes,omitempty"`
-	ReusedAttempt int      `json:"reused_attempt,omitempty"`
-
-	DesignContinuationFrom string `json:"design_continuation_from,omitempty"`
-	DesignContinuationHead string `json:"design_continuation_head,omitempty"`
-
-	// DispatchBuild is the loop build that planned a dispatch whose decision carries no
-	// Inputs (a design-seat or owner-question dispatch). The dispatch fact records it as
-	// its TillrBuild, so the dispatch records which build started it.
-	DispatchBuild string `json:"dispatch_build,omitempty"`
-	IntakeSource  string `json:"-"`
-	// Readmitted marked a dispatch the removed input-change rule allowed. No pass writes
-	// it since the owner's ruling of 2026-11-17; recorded decisions still carry it.
-	Readmitted bool `json:"readmitted,omitempty"`
-	// Returned is the earlier run's ending a dispatch carries back to the item's worker:
-	// a gate refusal, a run that committed nothing, a fence escape or a refused landing.
-	// Staging writes it into the brief (returnedBrief). It is nil on every other decision.
-	Returned *ReturnedEnding `json:"returned,omitempty"`
-	// RetryCandidate restores recorded judge/obstacle work without resuming its session
-	// or requiring a new code commit. Detail remains visible when the work is missing.
-	RetryCandidate *RetryCandidate `json:"retry_candidate,omitempty"`
-	// RepeatedCall is the repeating-call ending this dispatch answers: the earlier run
-	// whose session pi ended because the model kept repeating one identical call. Staging
-	// writes it into the brief (repeatedCallBrief), and a run dispatched with it that ends
-	// the same way holds rather than starting another session (repeatingRoute).
-	RepeatedCall *RepeatedCall `json:"repeated_call,omitempty"`
-	// TransitionID identifies (item, attempt, from, to), independently of the tick's
-	// clock. Attempt is one more than the item's count of terminal runs, including
-	// failover runs. Positions use the design's closed set: queued, running, candidate,
-	// landed, held. A hold has no destination: it records a position, not a transition.
-	Position           string `json:"position"`
-	Transition         string `json:"transition"`
-	TransitionID       string `json:"transition_id"`
-	Attempt            int    `json:"attempt"`
-	PostLandingAttempt int    `json:"post_landing_attempt,omitempty"`
-	From               string `json:"from"`
-	To                 string `json:"to,omitempty"`
-	// PassID names the observing pass; it does not change the transition's identity.
-	PassID     string       `json:"pass_id,omitempty"`
-	DecisionID string       `json:"decision_id"`
-	ItemID     string       `json:"item_id"`
-	Kind       string       `json:"kind,omitempty"`
-	Action     string       `json:"action"`
-	Reason     string       `json:"reason"`
-	DueAt      *int64       `json:"due_at,omitempty"`
-	LaneID     string       `json:"lane_id,omitempty"`
-	RunRequest *run.Request `json:"run_request,omitempty"`
-	// liveContinuation distinguishes a running segment from its previous finish.
-	liveContinuation bool
-	// RetryID names the operator's authorization a `retry` decision spends, and the
-	// SupersedesRunID names the run that authorization supersedes. A hold that refuses the
-	// claim — `retry-judged`, `retry-unjudged` — names the same pair, so an
-	// operator reading why their authorization did not hold can see what it named. A first
-	// dispatch and every other hold leave both empty.
-	RetryID         string `json:"retry_id,omitempty"`
-	SupersedesRunID string `json:"supersedes_run_id,omitempty"`
-	// DeferredBy names the resource hold's blocker, such as a fork owner,
-	// the trunk's fixer, or a closed backend.
-	DeferredBy string `json:"deferred_by,omitempty"`
-	// CycleResolution records why the planner broke a wait cycle in this item's favor.
-	CycleResolution string `json:"cycle_resolution,omitempty"`
-	// ContendedPaths are the files a ReasonPathHeld hold overlaps with DeferredBy's claim.
-	ContendedPaths []string `json:"contended_paths,omitempty"`
-	// Backend holds carry the closure evidence and what can reopen the backend.
-	BackendHoldCause string `json:"backend_hold_cause,omitempty"`
-	BackendHoldMover string `json:"backend_hold_mover,omitempty"`
-	// InfrastructureFrom links a reopened dispatch to the run it can resume.
-	InfrastructureFrom string `json:"infrastructure_from,omitempty"`
-	// QuestionID names the question a `question-open` hold is waiting on: the first
-	// unanswered question in the design document's own order, as Vantage's index reports it.
-	// It is empty for every other hold and for every dispatch, so an operator who reads one
-	// decision can follow the hold to the question rather than to the section.
-	QuestionID string `json:"question_id,omitempty"`
-	// QuestionRefs lists every question an item recorded as waiting on that is still open,
-	// as `<doc>#<id>` in the item's own order. QuestionID is its first entry's id, kept for
-	// readers that predate the list. Items with no recorded waits hold on the document's
-	// first unanswered question and leave this empty.
-	QuestionRefs []string `json:"question_refs,omitempty"`
-	// ConditionKeys names the outside conditions a `condition-wait` hold is waiting on, in
-	// key order. It is empty for every other hold and for every dispatch.
-	ConditionKeys []string `json:"condition_keys,omitempty"`
-	// Seat is the seat the item asked for, recorded beside the request it produced. It is
-	// what explains the request's backend and the model in its argv: the policy mapped this
-	// seat to that backend, and the backend names its model, so a decision read back later
-	// answers "why this model" without the policy that happened to be live when it was
-	// planned. Empty for an item that asked for no seat.
-	Seat string `json:"seat,omitempty"`
-	// SelectSeat marks a fresh backend choice, as opposed to a continuation.
-	SelectSeat bool `json:"select_seat,omitempty"`
-}
-
-// itemRow is the item state this face reads: the columns a decision turns on, and the
-// rank that decides the order the decisions come in.
-type itemRow struct {
-	OwnerOwed *ownercriteria.OwnerCriterion
-	// Express is read from the stored definition before workflow seat routing.
-	Express             bool
-	StoredExpress       bool
-	Exclusive           bool
-	KindDefaultWorkflow string
-	JudgeMode           string
-	Designer            *lastDesigner
-	// Designers holds every saved designer for the item's document, one per
-	// (backend, route), so dispatch resumes the one the seat now maps to.
-	Designers []*lastDesigner
-	Workflow  string
-	// WorkflowArgs binds the item's own workflow's top-level args (item's workflow_args):
-	// nil for an item that supplies none, which is every document-declared item.
-	WorkflowArgs map[string]any
-	Command      *WorkflowStage
-	ItemID       string
-	Kind         string
-	IntakeSource string
-	Title        string
-	State        string
-	Rank         string
-	// Allowed is the item's allowed_paths, the source of the fence its run is held to.
-	Allowed       []string
-	FixerPackages []string
-	Delivery      deliveryDecision
-	// DesignDoc is the design document the item names, relative to the repository or
-	// absolute. It is empty for an item that names none, and such an item has no question
-	// state to read: an item with no document is not an item whose document is missing.
-	DesignDoc string
-	// BodyRef is the item's block reference (file#anchor), empty for an item with none.
-	BodyRef string
-	// Seat is the role the item asks for (the item model's seat.go vocabulary), empty when it
-	// asks for none. The policy maps it to the backend its dispatch runs on, so the item never
-	// names a model.
-	Seat string
-	// QuestionWaits is the item's recorded question-wait metadata, nil for an item with
-	// none: a legacy item, which keeps the whole-document hold.
-	QuestionWaits *item.QuestionWaits
-	// DueAt and RecurIntervalMs are nullable unix millisecond schedule fields from items.
-	DueAt           *int64
-	RecurIntervalMs *int64
-	HasFinding      bool
-}
 
 // Plan computes one tick's decisions: one drain.decision record per item in the store, in
 // the queue's order (readItems), and nothing written.
@@ -405,16 +84,6 @@ func planDefinitionWith(readTx func(func(*store.Reader) error) error, singleRead
 	return planWithDetailsWith(readTx, singleReader, tick, policy, questions, def, nil)
 }
 
-func (t Pass) plansItem(id string, work *pendingWork) bool {
-	if t.examineItem != "" && t.examineItem != id {
-		return false
-	}
-	if len(t.examineItems) > 0 && !t.examineItems[id] {
-		return false
-	}
-	return true
-}
-
 // planDetails supplies read faces with facts that are not part of the decisions.
 // A no-lane decision alone does not say whether it is an unspent retry waiting
 // for capacity, a continuation waiting for its own lane, or a dispatch cap.
@@ -449,7 +118,7 @@ func planWithDetails(r *store.Reader, tick Pass, policy *Policy, questions Quest
 }
 
 func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleReader *store.Reader, tick Pass, policy *Policy, questions QuestionSource, def definition.Definition, details *planDetails) ([]record.Envelope, error) {
-	if err := tick.check(); err != nil {
+	if err := tick.Check(); err != nil {
 		return nil, err
 	}
 	at, err := tick.At()
@@ -515,7 +184,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		} else if cached, ok, err := readPendingHistoryStateIfCached(r); err != nil {
 			return readFailure(err)
 		} else if ok {
-			works, designHistory = cached.works, cached.byRun
+			works, designHistory = cached.Works, cached.ByRun
 		} else {
 			works, designHistory, err = readPendingHistoryForItems(r, openItemIDs, openRunIDs)
 			if err != nil {
@@ -529,7 +198,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	if err := readTx(func(r *store.Reader) error {
 		var err error
 		for i := range items {
-			if !tick.plansItem(items[i].ItemID, works[items[i].ItemID]) {
+			if !tick.PlansItem(items[i].ItemID, works[items[i].ItemID]) {
 				continue
 			}
 			if doc := deskDocument(items[i], tick.Comments); doc != "" {
@@ -618,15 +287,15 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	unshared := map[string]bool{}
 	rewriteHolds, rewriteOwnerHolds := map[string]string{}, map[string]string{}
 	if hasPrerequisite(def, definition.PrerequisiteDesignDocument) && def.Completes == "landing" {
-		if tick.docPrereqs != nil && tick.docPrereqs.Valid {
-			if tick.docPrereqs.Unshared != nil {
-				unshared = tick.docPrereqs.Unshared
+		if tick.DocPrereqs != nil && tick.DocPrereqs.Valid {
+			if tick.DocPrereqs.Unshared != nil {
+				unshared = tick.DocPrereqs.Unshared
 			}
-			if tick.docPrereqs.RewriteHolds != nil {
-				rewriteHolds = tick.docPrereqs.RewriteHolds
+			if tick.DocPrereqs.RewriteHolds != nil {
+				rewriteHolds = tick.DocPrereqs.RewriteHolds
 			}
-			if tick.docPrereqs.RewriteOwnerHolds != nil {
-				rewriteOwnerHolds = tick.docPrereqs.RewriteOwnerHolds
+			if tick.DocPrereqs.RewriteOwnerHolds != nil {
+				rewriteOwnerHolds = tick.DocPrereqs.RewriteOwnerHolds
 			}
 		} else {
 			if err := readTx(func(r *store.Reader) error {
@@ -647,7 +316,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	}
 	readyRows := make([]itemRow, 0)
 	for _, row := range items {
-		if !tick.plansItem(row.ItemID, works[row.ItemID]) || row.State != lifecycleFor(def, row.Kind).Ready || (!itemIsComment(row.ItemID) && unshared[row.ItemID]) {
+		if !tick.PlansItem(row.ItemID, works[row.ItemID]) || row.State != lifecycleFor(def, row.Kind).Ready || (!itemIsComment(row.ItemID) && unshared[row.ItemID]) {
 			continue
 		}
 		readyRows = append(readyRows, row)
@@ -726,7 +395,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	}
 	plannedEdges := make(map[string][]itemEdge)
 	for id, blockers := range edges {
-		if tick.plansItem(id, works[id]) && !finishedState(def, states[id]) {
+		if tick.PlansItem(id, works[id]) && !finishedState(def, states[id]) {
 			plannedEdges[id] = blockers
 		}
 	}
@@ -740,11 +409,11 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		// reuse that observation to select fresh starts' bases.
 		if hasLandedBlocker(states, plannedEdges) {
 			gitCtx := context.Background()
-			if tick.startRefs != nil && len(tick.startRefs.gitEnv) > 0 {
-				gitCtx = heavy.WithGitEnv(gitCtx, tick.startRefs.gitEnv)
+			if tick.StartRefs != nil && len(tick.StartRefs.GitEnv) > 0 {
+				gitCtx = heavy.WithGitEnv(gitCtx, tick.StartRefs.GitEnv)
 			}
-			if tick.startRefs != nil {
-				green, err = tick.startRefs.proved(gitCtx, root, gatePolicy.LaneBase)
+			if tick.StartRefs != nil {
+				green, err = tick.StartRefs.Proved(gitCtx, root, gatePolicy.LaneBase)
 			} else {
 				green, err = provedLaneBase(gitCtx, root, gatePolicy.LaneBase)
 			}
@@ -755,9 +424,9 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	}
 	unproved := map[string]string{}
 	if def.Completes == "landing" {
-		if tick.startRefs != nil && tick.startRefs.purePass {
+		if tick.StartRefs != nil && tick.StartRefs.PurePass {
 			if err := readTx(func(r *store.Reader) error {
-				unproved, err = unprovedBlockersPure(r, green, tick.startRefs.unprovedSet, states, plannedEdges)
+				unproved, err = unprovedBlockersPure(r, green, tick.StartRefs.UnprovedSet, states, plannedEdges)
 				return err
 			}); err != nil {
 				return nil, err
@@ -772,10 +441,10 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			}
 			tip := trunkBranchFor(root)
 			gitCtx := context.Background()
-			if tick.startRefs != nil {
-				tip = tick.startRefs.tip
-				if len(tick.startRefs.gitEnv) > 0 {
-					gitCtx = heavy.WithGitEnv(gitCtx, tick.startRefs.gitEnv)
+			if tick.StartRefs != nil {
+				tip = tick.StartRefs.Tip
+				if len(tick.StartRefs.GitEnv) > 0 {
+					gitCtx = heavy.WithGitEnv(gitCtx, tick.StartRefs.GitEnv)
 				}
 			}
 			unproved, err = unprovedBlockersFromCommits(gitCtx, root, green, tip, states, plannedEdges, commits)
@@ -1005,7 +674,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		}
 		if details == nil || details.itemIDs == nil {
 			for _, row := range items {
-				if lifecycleFor(def, row.Kind).IsFinished(row.State) && tick.plansItem(row.ItemID, works[row.ItemID]) {
+				if lifecycleFor(def, row.Kind).IsFinished(row.State) && tick.PlansItem(row.ItemID, works[row.ItemID]) {
 					finishedIDs = append(finishedIDs, row.ItemID)
 				}
 			}
@@ -1057,7 +726,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	}
 	attempts, nodeCounts := map[string]int{}, map[string]int{}
 	for _, row := range items {
-		if !tick.plansItem(row.ItemID, works[row.ItemID]) {
+		if !tick.PlansItem(row.ItemID, works[row.ItemID]) {
 			continue
 		}
 		ids := runIDsByItem[row.ItemID]
@@ -1114,7 +783,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		if err != nil {
 			return err
 		}
-		if tick.ItemWorktrees && tick.expressBounded() {
+		if tick.ItemWorktrees && tick.ExpressBounded() {
 			initialActiveExpress, err = collectActiveExpressAgents(r, at, works, designHistory, expressByIDFromRows(items))
 			if err != nil {
 				return err
@@ -1359,7 +1028,7 @@ func (p *planner) reserveWorkerLanes(items []itemRow, released map[string]bool) 
 func (p *planner) reserveDrainingWork(items []itemRow, edges map[string][]itemEdge) ([]bool, error) {
 	p.pausedBlocked = map[string]bool{}
 	p.pausedReserved = map[string]string{}
-	if p.tick.AvailableLanes == nil || p.tick.examineItem != "" {
+	if p.tick.AvailableLanes == nil || p.tick.ExamineItem != "" {
 		return nil, nil
 	}
 	pausedByItem := map[string]bool{}
@@ -1488,7 +1157,7 @@ func (p *planner) reserveDrainingWork(items []itemRow, edges map[string][]itemEd
 		var d Decision
 		if err := p.withReader(func(r *store.Reader) error {
 			var err error
-			d, err = pendingDecisionExcept(r, work, p.at, p.inputs[row.ItemID], p.tick.BriefTemplate, p.policy, p.shut, p.tick.GatesInFlight, p.tick.ownExaminationLane, p.tick.ownExaminationRunID, waiting)
+			d, err = pendingDecisionExcept(r, work, p.at, p.inputs[row.ItemID], p.tick.BriefTemplate, p.policy, p.shut, p.tick.GatesInFlight, p.tick.OwnExaminationLane, p.tick.OwnExaminationRunID, waiting)
 			return err
 		}); err != nil {
 			return nil, err
@@ -1627,14 +1296,14 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 	var diagState diagnosisState
 	if err := p.withReader(func(r *store.Reader) error {
 		var err error
-		diagState, err = diagnosisLoad(r, p.tick.sessionID)
+		diagState, err = diagnosisLoad(r, p.tick.SessionID)
 		return err
 	}); err != nil {
 		return nil, nil, readFailure(err)
 	}
 	var diagBaseTip string
-	if p.tick.startRefs != nil {
-		diagBaseTip = p.tick.startRefs.tip
+	if p.tick.StartRefs != nil {
+		diagBaseTip = p.tick.StartRefs.Tip
 	} else if root != "" {
 		if sha, ok := revParseLooseFast(root, trunkBranchFor(root)); ok {
 			diagBaseTip = sha
@@ -1655,7 +1324,7 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 	var itemOrder map[string]int
 	for idx, item := range items {
 		work := works[item.ItemID]
-		if !tick.plansItem(item.ItemID, work) {
+		if !tick.PlansItem(item.ItemID, work) {
 			continue
 		}
 		var decision Decision
@@ -1705,7 +1374,7 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 		} else if faultHeld {
 			decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: fault.Reason, LaneID: fault.LaneID, From: "held"}
 			identifyDecision(&decision)
-		} else if reason := tick.loopHolds[item.ItemID]; reason != "" && (works[item.ItemID] == nil || works[item.ItemID].Done || workSuperseded) && holdEnabled(def, reason) {
+		} else if reason := tick.LoopHolds[item.ItemID]; reason != "" && (works[item.ItemID] == nil || works[item.ItemID].Done || workSuperseded) && holdEnabled(def, reason) {
 			// The loop will not stage this item (Loop.heldFor), so it is held before any
 			// lane is offered: a lane given to it would sit unused for the pass while the
 			// next item in order is held as no-lane.
@@ -1732,7 +1401,7 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 			if p.finished(item.State) && (work.Decision.Workflow == nil || work.Decision.WorkflowSource == "implicit") {
 				if err := p.withReader(func(r *store.Reader) error {
 					var err error
-					decision, settled, err = terminalSettlementExcept(r, work, at, tick.ownExaminationLane, tick.ownExaminationRunID)
+					decision, settled, err = terminalSettlementExcept(r, work, at, tick.OwnExaminationLane, tick.OwnExaminationRunID)
 					return err
 				}); err != nil {
 					return nil, nil, readFailure(err)
@@ -1765,10 +1434,10 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 				// launched. A wait bars the next launch, not the live face;
 				// treating it as an ordinary hold can stop the loop before it
 				// settles the worker's result.
-				if len(tick.runFaces) != 0 && (waiting || evaluatorNode(work.Decision)) {
+				if len(tick.RunFaces) != 0 && (waiting || evaluatorNode(work.Decision)) {
 					if err := p.withReader(func(r *store.Reader) error {
 						var err error
-						liveFirstSegment, err = liveFirstSegmentWorker(r, work, at, tick.runFaces)
+						liveFirstSegment, err = liveFirstSegmentWorker(r, work, at, tick.RunFaces)
 						return err
 					}); err != nil {
 						return nil, nil, readFailure(err)
@@ -1781,7 +1450,7 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 				} else {
 					if err := p.withReader(func(r *store.Reader) error {
 						var err error
-						decision, err = pendingDecisionExcept(r, definitionWork(def, work), at, inputs[item.ItemID], tick.BriefTemplate, policy, shut, tick.GatesInFlight, tick.ownExaminationLane, tick.ownExaminationRunID, waiting)
+						decision, err = pendingDecisionExcept(r, definitionWork(def, work), at, inputs[item.ItemID], tick.BriefTemplate, policy, shut, tick.GatesInFlight, tick.OwnExaminationLane, tick.OwnExaminationRunID, waiting)
 						return err
 					}); err != nil {
 						return nil, nil, readFailure(err)
@@ -1853,7 +1522,7 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 					if !(work.LaneReleased && work.Candidate == nil) && (!ownerNextNode || !work.LaneReleased) {
 						var leaseErr error
 						if err := p.withReader(func(r *store.Reader) error {
-							leases, leaseErr = activeLeasesExcept(r, at, []string{laneID}, tick.ownExaminationLane, tick.ownExaminationRunID)
+							leases, leaseErr = activeLeasesExcept(r, at, []string{laneID}, tick.OwnExaminationLane, tick.OwnExaminationRunID)
 							return leaseErr
 						}); err != nil {
 							return nil, nil, readFailure(err)
@@ -2026,7 +1695,7 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 				identifyDecision(&decision)
 			}
 			// Keep a live segment's running decision and report the wait separately.
-			if waiting && !liveFirstSegment && !decision.liveContinuation && (decision.Action == ActionHold || isDispatch(decision)) {
+			if waiting && !liveFirstSegment && !decision.LiveContinuation && (decision.Action == ActionHold || isDispatch(decision)) {
 				if p.maskedWorkers != nil && mayMaskPendingWorker(decision) {
 					p.maskedWorkers[item.ItemID] = decision
 				}
@@ -3018,7 +2687,7 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 			decision.SupersedesRunID = p.latestFinished[item.ItemID]
 		}
 		decision.Cause = p.holdCause(item.ItemID, decision.Reason)
-		decision.DiagnosisSession = p.tick.sessionID
+		decision.DiagnosisSession = p.tick.SessionID
 		decision.DiagnosisInputsHash = diagnosisInputsHash(laneDiagnosisInputs(item, p.policy, p.diagBaseTip, p.diagBuildHash, p.inputs[item.ItemID]))
 	case p.lands() && forkHeld:
 		decision.Action, decision.Reason = ActionHold, ReasonForkHeld
@@ -3309,19 +2978,6 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 	return decision
 }
 
-func (d Decision) workflowRef() string {
-	if d.SelectedWorkflow != "" {
-		return d.SelectedWorkflow
-	}
-	if d.Workflow != nil && d.Workflow.Name != "" {
-		return fmt.Sprintf("%s@v%d", d.Workflow.Name, d.Workflow.Version)
-	}
-	if d.ItemID != "" {
-		return singleWorkerWorkflow
-	}
-	return ""
-}
-
 func stampDecisionRequest(d Decision, req *run.Request) {
 	if req == nil {
 		return
@@ -3332,7 +2988,7 @@ func stampDecisionRequest(d Decision, req *run.Request) {
 	if d.PostLandingAttempt > 0 {
 		req.PostLandingAttempt = d.PostLandingAttempt
 	}
-	if wf := d.workflowRef(); wf != "" {
+	if wf := d.WorkflowRef(); wf != "" {
 		req.Workflow = wf
 	}
 	if d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) {
@@ -3860,7 +3516,7 @@ func (p *planner) seedLivePaths(items []itemRow, works map[string]*pendingWork, 
 		}
 		_, faulted := faults[it.ItemID]
 		_, obstructed := p.obstacleHolds[it.ItemID]
-		parked := faulted || obstructed || waiting || it.State == lifecycleFor(p.rules(), it.Kind).Blocked || p.tick.loopHolds[it.ItemID] != "" || it.OwnerOwed != nil
+		parked := faulted || obstructed || waiting || it.State == lifecycleFor(p.rules(), it.Kind).Blocked || p.tick.LoopHolds[it.ItemID] != "" || it.OwnerOwed != nil
 		if parked && !live {
 			continue
 		}
@@ -4122,8 +3778,8 @@ func detectWaitCycle(decisions []record.Envelope) []string {
 
 func resolveWaitCycle(cycle []string, works map[string]*pendingWork, itemOrder map[string]int) (string, string) {
 	claimSeqOf := func(id string) int64 {
-		if w := works[id]; w != nil && w.claimSeq > 0 {
-			return w.claimSeq
+		if w := works[id]; w != nil && w.ClaimSeq > 0 {
+			return w.ClaimSeq
 		}
 		return 0
 	}
@@ -4574,7 +4230,7 @@ func (p *planner) borrowExpressSlot(desk string) {
 		return
 	}
 	if p.tick.ItemWorktrees {
-		if !p.tick.expressBounded() {
+		if !p.tick.ExpressBounded() {
 			return
 		}
 		key := "desk:" + desk
@@ -4700,7 +4356,7 @@ func (p *planner) ordinaryAgentSlotOpen(express, isCommand bool, runKey string) 
 // expressCapped reports whether an express start is bounded by [lanes] express: only in
 // item-worktree mode, where express work has no express-* directory to bound it.
 func (p *planner) expressCapped(express, isCommand bool) bool {
-	return express && !isCommand && p.captureStart == nil && p.tick.ItemWorktrees && p.tick.expressBounded()
+	return express && !isCommand && p.captureStart == nil && p.tick.ItemWorktrees && p.tick.ExpressBounded()
 }
 
 func (p *planner) claimOrdinaryAgentSlot(express, isCommand bool, lane, runKey string) {
@@ -4752,7 +4408,7 @@ func (p *planner) recordPlannedStart(itemID string, exclusive bool, runKey strin
 		return
 	}
 	label := exclusiveRunLabel(runKey, itemID, "", itemID)
-	entry := exclusiveBlocker{label: label, itemID: itemID}
+	entry := exclusiveBlocker{Label: label, ItemID: itemID}
 	p.exclusiveBusyList = append(p.exclusiveBusyList, entry)
 	if exclusive {
 		p.activeExclusiveList = append(p.activeExclusiveList, entry)
@@ -6326,19 +5982,6 @@ func readLanesWithRuns(r *store.Reader, now time.Time, runs *map[string]string) 
 	return held, nil
 }
 
-// LaneLease is one lane the store holds under a live lease at a tick's clock. A lease
-// with no expiry is a different fact from a finite one: no clock will free it, so it is
-// held until an operator releases the lane.
-//
-// It is the stop check's read and not the planner's: the planner only needs to know
-// whether a lane is free, while the stop check needs to tell a lane waiting on the clock
-// from a lane waiting on a person.
-type LaneLease struct {
-	LaneID      string
-	RunID       string
-	LeasedUntil *time.Time
-}
-
 // activeLeases answers the leases the store holds on the given lanes at now, in lane-id
 // order so two reads over one store answer the same sequence. A lease at or before now is
 // expired and not returned: the caller reads this after the reap, and a lease the reap
@@ -7034,7 +6677,7 @@ func (p *planner) diagnosisPreAdmitDecision(diagState diagnosisState, probeCache
 					DeferredBy:            res.Fingerprint,
 					From:                  "held",
 					Attempt:               p.nextAttempt(item.ItemID),
-					DiagnosisSession:      p.tick.sessionID,
+					DiagnosisSession:      p.tick.SessionID,
 					DiagnosisInputsHash:   ih,
 					DiagnosisProbeFailure: &res,
 				}
@@ -7069,7 +6712,7 @@ func (p *planner) diagnosisPreAdmitDecision(diagState diagnosisState, probeCache
 			DeferredBy:            res.Fingerprint,
 			From:                  "held",
 			Attempt:               p.nextAttempt(item.ItemID),
-			DiagnosisSession:      p.tick.sessionID,
+			DiagnosisSession:      p.tick.SessionID,
 			DiagnosisInputsHash:   ih,
 			DiagnosisProbeFailure: &res,
 		}

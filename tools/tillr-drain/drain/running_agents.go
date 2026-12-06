@@ -639,11 +639,6 @@ func workRunID(w *pendingWork) string {
 	return w.Decision.RunRequest.RunID
 }
 
-type exclusiveBlocker struct {
-	label  string
-	itemID string
-}
-
 func exclusiveByIDFromRows(items []itemRow) map[string]bool {
 	out := make(map[string]bool)
 	for _, row := range items {
@@ -685,15 +680,15 @@ func filterExclusiveBlockers(list []exclusiveBlocker, excludeItemID string) []st
 	seen := make(map[string]bool, len(list))
 	out := make([]string, 0, len(list))
 	for _, b := range list {
-		if b.label == "" {
+		if b.Label == "" {
 			continue
 		}
-		if excludeItemID != "" && b.itemID != "" && b.itemID == excludeItemID {
+		if excludeItemID != "" && b.ItemID != "" && b.ItemID == excludeItemID {
 			continue
 		}
-		if !seen[b.label] {
-			seen[b.label] = true
-			out = append(out, b.label)
+		if !seen[b.Label] {
+			seen[b.Label] = true
+			out = append(out, b.Label)
 		}
 	}
 	sort.Strings(out)
@@ -835,9 +830,9 @@ func collectExclusiveState(r *store.Reader, at time.Time, works, byRun map[strin
 					continue
 				}
 				label := exclusiveRunLabel(m.RunID, m.ItemID, "lane:", row.laneID)
-				busyBlockers = append(busyBlockers, exclusiveBlocker{label: label, itemID: m.ItemID})
+				busyBlockers = append(busyBlockers, exclusiveBlocker{Label: label, ItemID: m.ItemID})
 				if exclusiveByID[m.ItemID] {
-					activeExclusive = append(activeExclusive, exclusiveBlocker{label: label, itemID: m.ItemID})
+					activeExclusive = append(activeExclusive, exclusiveBlocker{Label: label, ItemID: m.ItemID})
 				}
 			}
 			continue
@@ -860,9 +855,9 @@ func collectExclusiveState(r *store.Reader, at time.Time, works, byRun map[strin
 			continue
 		}
 		label := exclusiveRunLabel(runID, itemID, "lane:", row.laneID)
-		busyBlockers = append(busyBlockers, exclusiveBlocker{label: label, itemID: itemID})
+		busyBlockers = append(busyBlockers, exclusiveBlocker{Label: label, ItemID: itemID})
 		if itemID != "" && exclusiveByID[itemID] {
-			activeExclusive = append(activeExclusive, exclusiveBlocker{label: label, itemID: itemID})
+			activeExclusive = append(activeExclusive, exclusiveBlocker{Label: label, ItemID: itemID})
 		}
 	}
 
@@ -880,9 +875,9 @@ func collectExclusiveState(r *store.Reader, at time.Time, works, byRun map[strin
 				gateRunsSeen[runID] = true
 			}
 			gateLabel := "gate:" + exclusiveRunLabel(runID, itemID, "", itemID)
-			busyBlockers = append(busyBlockers, exclusiveBlocker{label: gateLabel, itemID: itemID})
+			busyBlockers = append(busyBlockers, exclusiveBlocker{Label: gateLabel, ItemID: itemID})
 			if exclusiveByID[itemID] {
-				activeExclusive = append(activeExclusive, exclusiveBlocker{label: gateLabel, itemID: itemID})
+				activeExclusive = append(activeExclusive, exclusiveBlocker{Label: gateLabel, ItemID: itemID})
 			}
 		}
 		if !exclusiveByID[itemID] {
@@ -915,7 +910,7 @@ func collectExclusiveState(r *store.Reader, at time.Time, works, byRun map[strin
 				}
 				if !failed {
 					label := exclusiveRunLabel(work.Candidate.RunID, itemID, "", itemID)
-					activeExclusive = append(activeExclusive, exclusiveBlocker{label: label, itemID: itemID})
+					activeExclusive = append(activeExclusive, exclusiveBlocker{Label: label, ItemID: itemID})
 				}
 			}
 			continue
@@ -927,7 +922,7 @@ func collectExclusiveState(r *store.Reader, at time.Time, works, byRun map[strin
 			}
 			if !paused {
 				label := exclusiveRunLabel(workRunID(work), itemID, "", itemID)
-				activeExclusive = append(activeExclusive, exclusiveBlocker{label: label, itemID: itemID})
+				activeExclusive = append(activeExclusive, exclusiveBlocker{Label: label, ItemID: itemID})
 			}
 			continue
 		}
@@ -947,7 +942,7 @@ func collectExclusiveState(r *store.Reader, at time.Time, works, byRun map[strin
 		}
 		if finished {
 			label := exclusiveRunLabel(workRunID(work), itemID, "", itemID)
-			activeExclusive = append(activeExclusive, exclusiveBlocker{label: label, itemID: itemID})
+			activeExclusive = append(activeExclusive, exclusiveBlocker{Label: label, ItemID: itemID})
 		}
 	}
 
@@ -960,13 +955,13 @@ func collectExclusiveState(r *store.Reader, at time.Time, works, byRun map[strin
 		return nil, nil, err
 	}
 	if tick.GatesInFlight > len(gateRunsSeen) {
-		busyBlockers = append(busyBlockers, exclusiveBlocker{label: "gate", itemID: ""})
+		busyBlockers = append(busyBlockers, exclusiveBlocker{Label: "gate", ItemID: ""})
 	}
 
-	if err := appendStoreBaseReplayBlockers(r, cutoffMS, tick.baseReplaysInFlight, &busyBlockers); err != nil {
+	if err := appendStoreBaseReplayBlockers(r, cutoffMS, tick.BaseReplaysInFlight, &busyBlockers); err != nil {
 		return nil, nil, err
 	}
-	if err := appendStoreTrunkProofBlockers(r, cutoffMS, tick.trunkProofInFlight, &busyBlockers); err != nil {
+	if err := appendStoreTrunkProofBlockers(r, cutoffMS, tick.TrunkProofInFlight, &busyBlockers); err != nil {
 		return nil, nil, err
 	}
 
@@ -1034,9 +1029,9 @@ func appendStoreGateBlockers(r *store.Reader, cutoffMS int64, byRun map[string]*
 		}
 		gateRunsSeen[c.runID] = true
 		label := "gate:" + exclusiveRunLabel(c.runID, itemID, "", c.runID)
-		*busyBlockers = append(*busyBlockers, exclusiveBlocker{label: label, itemID: itemID})
+		*busyBlockers = append(*busyBlockers, exclusiveBlocker{Label: label, ItemID: itemID})
 		if itemID != "" && exclusiveByID[itemID] {
-			*activeExclusive = append(*activeExclusive, exclusiveBlocker{label: label, itemID: itemID})
+			*activeExclusive = append(*activeExclusive, exclusiveBlocker{Label: label, ItemID: itemID})
 		}
 	}
 	return nil
@@ -1045,8 +1040,8 @@ func appendStoreGateBlockers(r *store.Reader, cutoffMS int64, byRun map[string]*
 func appendStoreBaseReplayBlockers(r *store.Reader, cutoffMS int64, inFlight []exclusiveBlocker, busyBlockers *[]exclusiveBlocker) error {
 	seen := map[string]bool{}
 	for _, b := range inFlight {
-		if b.label != "" && !seen[b.label] {
-			seen[b.label] = true
+		if b.Label != "" && !seen[b.Label] {
+			seen[b.Label] = true
 			*busyBlockers = append(*busyBlockers, b)
 		}
 	}
@@ -1150,7 +1145,7 @@ func appendStoreBaseReplayBlockers(r *store.Reader, cutoffMS int64, inFlight []e
 		label := "base-replay:" + target
 		if !seen[label] {
 			seen[label] = true
-			*busyBlockers = append(*busyBlockers, exclusiveBlocker{label: label, itemID: e.itemID})
+			*busyBlockers = append(*busyBlockers, exclusiveBlocker{Label: label, ItemID: e.itemID})
 		}
 	}
 	return nil
@@ -1165,7 +1160,7 @@ func appendStoreTrunkProofBlockers(r *store.Reader, cutoffMS int64, inFlightTip 
 		}
 		if !seen[label] {
 			seen[label] = true
-			*busyBlockers = append(*busyBlockers, exclusiveBlocker{label: label, itemID: ""})
+			*busyBlockers = append(*busyBlockers, exclusiveBlocker{Label: label, ItemID: ""})
 		}
 	}
 	if inFlightTip != "" {

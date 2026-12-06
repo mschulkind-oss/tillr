@@ -1399,21 +1399,6 @@ waitLoop:
 // reason it gave, and the conflict paths a squash conflict reported. The record is the
 // lander's own, so the drain reads the outcome instead of inferring it from an exit code:
 // a squash conflict and a refused landing both exit 1, and only the record says which.
-//
-// ConflictPaths is the lander's `conflict_paths` field, which carries the CONFLICT lines
-// git reported rather than a list of bare paths. A conflict-fix run's brief names both the
-// paths that can be parsed out of those lines and the lines themselves.
-type LandOutcome struct {
-	TrunkAfter      string
-	LockObservation *LandObservation
-	RedCap          *redcap.Hold
-	Result          string
-	Reason          string
-	ConflictPaths   []string
-	// TrunkBefore is the trunk commit a squash conflict was read against.
-	TrunkBefore string
-}
-
 // Land runs the land program in the repository and maps its answer: 0 is a landing, 1 is a
 // completed negative answer (a refusal or a squash conflict), and anything else is the step
 // failing. The record the lander prints on stdout is what distinguishes a conflict from a

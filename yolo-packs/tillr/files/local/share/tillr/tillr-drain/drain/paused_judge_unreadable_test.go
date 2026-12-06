@@ -453,18 +453,18 @@ func TestPendingHistoryCacheReopensPausedJudgeUnreadableWithoutMutatingCachedBas
 		}
 		return nil
 	})
-	if w := reopenedSnap.works["item-a"]; w == nil || w.Done || !w.ReopenedPausedJudge {
+	if w := reopenedSnap.Works["item-a"]; w == nil || w.Done || !w.ReopenedPausedJudge {
 		t.Fatalf("expected reopened paused-judge work for item-a, got %+v", w)
 	}
 
-	eventsFolded := &pendingHistoryCacheFor(f.storePath).eventsFolded
+	eventsFolded := &pendingHistoryCacheFor(f.storePath).EventsFolded
 	beforeFolded := eventsFolded.Load()
 	fixtureRead(t, f, func(r *store.Reader) error {
 		again, err := readPendingHistoryState(r)
 		if err != nil {
 			return err
 		}
-		if w := again.works["item-a"]; w == nil || w.Done || !w.ReopenedPausedJudge {
+		if w := again.Works["item-a"]; w == nil || w.Done || !w.ReopenedPausedJudge {
 			t.Fatalf("second ReadTx lost reopened paused-judge work: %+v", w)
 		}
 		return nil
@@ -485,10 +485,10 @@ func TestPendingHistoryCacheReopensPausedJudgeUnreadableWithoutMutatingCachedBas
 		afterQuota, err = readPendingHistoryState(r)
 		return err
 	})
-	if w := afterQuota.works["item-a"]; w == nil || !w.Done || w.ReopenedPausedJudge {
+	if w := afterQuota.Works["item-a"]; w == nil || !w.Done || w.ReopenedPausedJudge {
 		t.Fatalf("expected Done work after quota_pauses insert, got %+v", w)
 	}
-	if w := reopenedSnap.works["item-a"]; w == nil || w.Done || !w.ReopenedPausedJudge {
+	if w := reopenedSnap.Works["item-a"]; w == nil || w.Done || !w.ReopenedPausedJudge {
 		t.Fatalf("prior cached snapshot was mutated: %+v", w)
 	}
 }

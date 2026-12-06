@@ -354,7 +354,7 @@ func (l *Loop) findLandableCandidates(ctx context.Context) ([]gateland.LandCandi
 				continue
 			}
 			if work.RedCapHold != nil {
-				cap, err := work.RedCapHold.current(ctx, r, at)
+				cap, err := work.RedCapHold.Current(ctx, r, at)
 				if err != nil {
 					return err
 				}
@@ -363,7 +363,7 @@ func (l *Loop) findLandableCandidates(ctx context.Context) ([]gateland.LandCandi
 				}
 			}
 			if work.DirtyHold != nil {
-				paths, err := work.DirtyHold.paths(ctx)
+				paths, err := work.DirtyHold.Paths(ctx)
 				if err != nil {
 					return err
 				}
@@ -432,13 +432,13 @@ func (l *Loop) claimCandidateLand(ctx context.Context, itemID, runID string, at 
 			return nil
 		}
 		if work.RedCapHold != nil {
-			cap, err := work.RedCapHold.current(claimCtx, r, at)
+			cap, err := work.RedCapHold.Current(claimCtx, r, at)
 			if err != nil || cap != nil {
 				return err
 			}
 		}
 		if work.DirtyHold != nil {
-			paths, err := work.DirtyHold.paths(claimCtx)
+			paths, err := work.DirtyHold.Paths(claimCtx)
 			if err != nil || len(paths) > 0 {
 				return err
 			}

@@ -388,11 +388,11 @@ func TestClonePendingHistoryForDeltaPreservesByParent(t *testing.T) {
 	}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if !base.works[childItemID].Examining {
+	if !base.Works[childItemID].Examining {
 		t.Fatalf("base child should start examining")
 	}
 
-	meta := &pendingFoldMeta{cow: true}
+	meta := &pendingFoldMeta{COW: true}
 	if err := foldPendingHistoryWithMeta(nil, 1, base, []event.Event{{
 		Seq:        2,
 		Kind:       examinationReleasedKind,
@@ -403,13 +403,13 @@ func TestClonePendingHistoryForDeltaPreservesByParent(t *testing.T) {
 	}}, meta); err != nil {
 		t.Fatal(err)
 	}
-	if meta.state == nil {
+	if meta.State == nil {
 		t.Fatalf("expected cloned state in meta")
 	}
-	if meta.state.works[childItemID].Examining {
+	if meta.State.Works[childItemID].Examining {
 		t.Fatalf("delta examination-released did not clear child Examining via byParent")
 	}
-	if !base.works[childItemID].Examining {
+	if !base.Works[childItemID].Examining {
 		t.Fatalf("delta examination-released mutated base snapshot")
 	}
 }

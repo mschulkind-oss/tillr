@@ -45,7 +45,7 @@ var movedRunnerSites = map[string][]string{
 	"tools/tillr-drain/drain/loop.go":                     {"verify"},
 	"tools/tillr-drain/internal/triage/obstacle_hold.go":  {"ObstacleProofPassed", "ReleaseTrunkObstacleHolds"},
 	"tools/tillr-drain/internal/triage/obstacle_route.go": {"RouteObstacle"},
-	"tools/tillr-drain/drain/pass.go":                     {"foldPendingHistory"},
+	"tools/tillr-drain/internal/planner/pass.go":          {"FoldPendingHistory"},
 	"tools/tillr-drain/drain/plan.go":                     {"readRunHistory", "retryHoldReason"},
 	"tools/tillr-drain/drain/remote_sync_landing.go":      {"landRemoteSync"},
 	"tools/tillr-drain/internal/steps/failing_checks.go":  {"GateFailingChecksWith"},

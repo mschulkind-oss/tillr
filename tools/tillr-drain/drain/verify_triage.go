@@ -22,19 +22,6 @@ const (
 	verifyRepeatedUnfixedClearedKind = "drain.repeated-unfixed-criterion-cleared"
 )
 
-type verifyRepeatedUnfixed struct {
-	ItemID          string                    `json:"item_id"`
-	RunID           string                    `json:"run_id"`
-	PreviousRunID   string                    `json:"previous_run_id,omitempty"`
-	BaseSHA         string                    `json:"base_sha,omitempty"`
-	HeadSHA         string                    `json:"head_sha,omitempty"`
-	CandidateRef    string                    `json:"candidate_ref,omitempty"`
-	RepeatedFinding string                    `json:"repeated_finding"`
-	PreviousVerdict *verifyFeedback           `json:"previous_verdict,omitempty"`
-	CurrentVerdict  *verifyFeedback           `json:"current_verdict,omitempty"`
-	NotFixedFates   []item.EarlierFindingFate `json:"not_fixed_fates,omitempty"`
-}
-
 type repeatedUnfixedBriefContext struct {
 	Escalation          verifyRepeatedUnfixed
 	Criteria            []amendmentCriterion

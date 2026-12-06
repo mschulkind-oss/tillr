@@ -15,12 +15,6 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-func parallelNodes(d Decision) []Decision {
-	primary := d
-	primary.Parallel = nil
-	return append([]Decision{primary}, d.Parallel...)
-}
-
 // dispatchQuotaOpen checks only requests this dispatch will start. Retained
 // parallel groups keep completed results; those backends cannot block a retry.
 func dispatchQuotaOpen(r *store.Reader, d Decision, shut map[string]bool, policy *Policy) (bool, error) {

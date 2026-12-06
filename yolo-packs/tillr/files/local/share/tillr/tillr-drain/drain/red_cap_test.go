@@ -303,7 +303,7 @@ func TestRedCapHoldLiftsWhenOverlappingChecksTurnGreen(t *testing.T) {
 
 	hold := &redCapHold{Root: f.root, Store: f.storePath, Candidate: c, Cap: *capHold}
 	// While check-a is still red, hold remains active.
-	cur, err := hold.current(context.Background(), nil, now)
+	cur, err := hold.Current(context.Background(), nil, now)
 	if err != nil || cur == nil {
 		t.Fatalf("expected hold to remain while check-a is red, got cur=%+v err=%v", cur, err)
 	}
@@ -320,7 +320,7 @@ func TestRedCapHoldLiftsWhenOverlappingChecksTurnGreen(t *testing.T) {
 
 	// Turn check-a green while unrelated check-b remains red -> hold lifts immediately!
 	writeWM("green", "red")
-	cur, err = hold.current(context.Background(), nil, now)
+	cur, err = hold.Current(context.Background(), nil, now)
 	if err != nil || cur != nil {
 		t.Fatalf("expected hold to lift when check-a turned green (even with check-b red), got cur=%+v err=%v", cur, err)
 	}
@@ -328,7 +328,7 @@ func TestRedCapHoldLiftsWhenOverlappingChecksTurnGreen(t *testing.T) {
 	// Re-arm hold with check-a red again, then disable red_cap.enabled -> hold lifts immediately!
 	writeWM("red", "red")
 	writeForkFile(t, filepath.Join(f.root, "config/tillr/gate-policy.json"), `{"landing_strategy":"after-merge","red_cap":{"enabled":false,"landings":1,"minutes":30}}`)
-	cur, err = hold.current(context.Background(), nil, now)
+	cur, err = hold.Current(context.Background(), nil, now)
 	if err != nil || cur != nil {
 		t.Fatalf("expected hold to lift when red_cap.enabled=false, got cur=%+v err=%v", cur, err)
 	}

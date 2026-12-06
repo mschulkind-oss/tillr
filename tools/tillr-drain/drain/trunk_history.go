@@ -12,7 +12,6 @@ import (
 
 // ReasonTrunkRewritten holds landings until the trunk contains its lost history again.
 const ReasonTrunkRewritten = fixer.ReasonTrunkRewritten
-const candidateGatedKind = "drain.gated"
 const observedTrunkRef = fixer.ObservedTrunkRef
 const lostTrunkRef = fixer.LostTrunkRef
 const trunkHistoryDDL = fixer.TrunkHistoryDDL

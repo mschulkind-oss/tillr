@@ -16,19 +16,6 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// dispatchStaged is the payload of a drain.staged event committed by Step 1
-// (the staging coordinator) after preparing the worktree and rendering the
-// run.request file under <worktree>.stage.lock.
-type dispatchStaged struct {
-	RunID        string   `json:"run_id"`
-	ItemID       string   `json:"item_id,omitempty"`
-	LaneID       string   `json:"lane_id,omitempty"`
-	WorktreePath string   `json:"worktree_path,omitempty"`
-	BaseSHA      string   `json:"base_sha,omitempty"`
-	RequestPath  string   `json:"request_path,omitempty"`
-	Decision     Decision `json:"decision"`
-}
-
 type stageableRun struct {
 	itemID string
 	runID  string

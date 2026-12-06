@@ -281,7 +281,7 @@ func (l *Loop) exclusiveInFlightState() ([]exclusiveBlocker, string) {
 	var replays []exclusiveBlocker
 	l.baseReplayMu.Lock()
 	if l.activeBaseReplays > 0 {
-		replays = append(replays, exclusiveBlocker{label: "base-replay", itemID: ""})
+		replays = append(replays, exclusiveBlocker{Label: "base-replay", ItemID: ""})
 	}
 	l.baseReplayMu.Unlock()
 

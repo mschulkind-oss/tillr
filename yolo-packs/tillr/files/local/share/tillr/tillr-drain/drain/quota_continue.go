@@ -11,16 +11,6 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-func isSingleWorkerWorkflow(w *Workflow) bool {
-	return w != nil && w.Name == "single-worker" && w.Version == 1 && len(w.Stages) == 1 && w.Stages[0].ID == "work"
-}
-
-// Quota pauses are durable exceptions to the restart rule that resumes every
-// paused run on the next pass. Only single-worker runs participate here.
-func quotaSingleRun(d Decision) bool {
-	return d.RunRequest != nil && (d.Workflow == nil || isSingleWorkerWorkflow(d.Workflow)) && len(d.Parallel) == 0 && d.BlockConflict == nil && d.RunRequest.Backend != "command"
-}
-
 // pauseTimeoutSeconds is roll.pause_timeout_seconds, the bound on a session-pause request.
 func (l *Loop) pauseTimeoutSeconds() int64 {
 	pauseTimeout := l.postLandingSettings().Roll.PauseTimeoutSeconds

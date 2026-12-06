@@ -4158,7 +4158,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	candidate := Candidate{
 		ItemID: request.ItemID, LaneID: lane, RunID: request.RunID, TickID: tick,
 		Worktree: target, BaseRef: baseRef, BaseSHA: baseSHA, HeadSHA: headSHA,
-		Request: &request, Seat: decision.Seat, Workflow: decision.workflowRef(), BlockConflict: copyBlockConflict(decision.BlockConflict, decision.ConflictID), SplitCall: decision.SplitCall, RewriteCall: decision.RewriteCall,
+		Request: &request, Seat: decision.Seat, Workflow: decision.WorkflowRef(), BlockConflict: copyBlockConflict(decision.BlockConflict, decision.ConflictID), SplitCall: decision.SplitCall, RewriteCall: decision.RewriteCall,
 	}
 	if err := l.attachWorkflowJudge(ctx, decision, &candidate); err != nil {
 		return laneOutcome{err: err}
@@ -4293,7 +4293,7 @@ func (l *Loop) settleSingleWorkerNoChange(ctx context.Context, decision Decision
 	candidate := Candidate{
 		ItemID: request.ItemID, LaneID: lane, RunID: request.RunID, TickID: tick,
 		Worktree: target, BaseSHA: baseSHA, HeadSHA: baseSHA, BaseRef: l.lanePatchRef(lane),
-		Request: &request, Seat: decision.Seat, Workflow: decision.workflowRef(),
+		Request: &request, Seat: decision.Seat, Workflow: decision.WorkflowRef(),
 		NoChange: &nc,
 	}
 	if deferJudge {
@@ -5706,7 +5706,7 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 	defer finishPostLand()
 	if err == nil {
 		l.mu.Lock()
-		if hold, ok := landed.LockObservation.holdNS(); ok {
+		if hold, ok := landed.LockObservation.HoldNS(); ok {
 			l.landLockHolds = append(l.landLockHolds, hold)
 		} else {
 			l.landLockUnmeasured++
@@ -6995,12 +6995,12 @@ func (l *Loop) cachedTrunkRefs() *startRefs {
 		return nil
 	}
 	return &startRefs{
-		tip:         c.Tip,
-		green:       c.Green,
-		readGreen:   true,
-		purePass:    true,
-		unprovedSet: c.UnprovedSet,
-		blockBases:  c.BlockBases,
+		Tip:         c.Tip,
+		Green:       c.Green,
+		ReadGreen:   true,
+		PurePass:    true,
+		UnprovedSet: c.UnprovedSet,
+		BlockBases:  c.BlockBases,
 	}
 }
 

@@ -42,7 +42,7 @@ func (p *planner) conflictDecision(row itemRow, c item.Conflict) Decision {
 			d.Reason = ReasonQuestionRemoved
 			d.Seat = "operator"
 		}
-	case c.WaitingOn == "owner" && p.tick.ownerMigration && (c.Mover == "" || c.Mover == "owner"):
+	case c.WaitingOn == "owner" && p.tick.OwnerMigration && (c.Mover == "" || c.Mover == "owner"):
 		if exclReason, exclDeferred := p.exclusiveStartHold(row.ItemID, row.Exclusive); exclReason != "" {
 			d.Reason, d.DeferredBy = exclReason, exclDeferred
 			break

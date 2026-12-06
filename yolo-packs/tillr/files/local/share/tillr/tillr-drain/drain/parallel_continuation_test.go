@@ -391,7 +391,7 @@ func TestPlanDoesNotObserveWorkerProcesses(t *testing.T) {
 		return err
 	})
 	fixtureRead(t, f, func(r *store.Reader) error {
-		tick := Pass{Now: at.Format(time.RFC3339Nano), StorePath: f.storePath, examineItem: d.ItemID}
+		tick := Pass{Now: at.Format(time.RFC3339Nano), StorePath: f.storePath, ExamineItem: d.ItemID}
 		before, err := Plan(r, tick, l.cfg.Policy, nil)
 		if err != nil {
 			return err

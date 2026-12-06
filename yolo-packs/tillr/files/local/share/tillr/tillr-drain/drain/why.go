@@ -323,7 +323,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 	if err != nil {
 		return answer, err
 	}
-	tick.runFaces = runFaces
+	tick.RunFaces = runFaces
 	answerCounts, err := answeredObstacleCountsForItems(r, openItemIDs)
 	if err != nil {
 		return WhyAnswer{}, err
@@ -688,10 +688,10 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 				if err != nil {
 					return answer, err
 				}
-				if rec != nil && !d.liveContinuation {
+				if rec != nil && !d.LiveContinuation {
 					openResume := false
 					if work != nil {
-						if seg, ok := work.resumes[d.RunRequest.RunID]; ok {
+						if seg, ok := work.Resumes[d.RunRequest.RunID]; ok {
 							openResume, err = liveContinuation(r, seg, d, at)
 							if err != nil {
 								return answer, err
@@ -2092,13 +2092,13 @@ func reportLiveWorkers(r *store.Reader, work *pendingWork, d Decision, at time.T
 		if req == nil || (survivingRuns != nil && !survivingRuns[req.RunID]) {
 			continue
 		}
-		segment := work.resumes[req.RunID]
+		segment := work.Resumes[req.RunID]
 		continued, err := liveContinuation(r, segment, node, at)
 		if err != nil {
 			return nil, err
 		}
 		if continued {
-			workers = append(workers, reportedWorker{id: req.RunID, nodeID: req.NodeID, resumed: true, startedAt: segment.at.UnixMilli()})
+			workers = append(workers, reportedWorker{id: req.RunID, nodeID: req.NodeID, resumed: true, startedAt: segment.At.UnixMilli()})
 			continue
 		}
 		leased, err := activeWorkerLease(r, req, node.LaneID, at)

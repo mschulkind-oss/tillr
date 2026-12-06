@@ -83,7 +83,7 @@ func TestPendingHistoryCacheSkipsUnchangedHistoryAndExtendsIncrementally(t *test
 	}
 	defer ro.Close()
 
-	eventsFolded := &pendingHistoryCacheFor(path).eventsFolded
+	eventsFolded := &pendingHistoryCacheFor(path).EventsFolded
 
 	// 1. Cold read folds the seeded pending-history events once.
 	before := eventsFolded.Load()
@@ -110,7 +110,7 @@ func TestPendingHistoryCacheSkipsUnchangedHistoryAndExtendsIncrementally(t *test
 	if want := int64(itemCount*4 - 1); coldFolded != want {
 		t.Fatalf("cold fold processed %d events, want %d", coldFolded, want)
 	}
-	if snap1.byRun[lastRunID].Done {
+	if snap1.ByRun[lastRunID].Done {
 		t.Fatalf("expected %s to be pending before completion", lastRunID)
 	}
 
@@ -181,7 +181,7 @@ func TestPendingHistoryCacheSkipsUnchangedHistoryAndExtendsIncrementally(t *test
 		if err != nil {
 			return err
 		}
-		if !got.byRun[lastRunID].Done {
+		if !got.ByRun[lastRunID].Done {
 			t.Fatalf("WriteTx reader did not observe its own uncommitted event")
 		}
 		return rollbackErr
@@ -193,7 +193,7 @@ func TestPendingHistoryCacheSkipsUnchangedHistoryAndExtendsIncrementally(t *test
 		if err != nil {
 			return err
 		}
-		if got.byRun[lastRunID].Done {
+		if got.ByRun[lastRunID].Done {
 			t.Fatalf("rolled-back event leaked into committed cache")
 		}
 		return nil
@@ -220,10 +220,10 @@ func TestPendingHistoryCacheSkipsUnchangedHistoryAndExtendsIncrementally(t *test
 	if folded := eventsFolded.Load() - before; folded != 1 {
 		t.Fatalf("incremental update folded %d events, want 1", folded)
 	}
-	if !snap2.byRun[lastRunID].Done || !snap2.works[lastItemID].Done {
+	if !snap2.ByRun[lastRunID].Done || !snap2.Works[lastItemID].Done {
 		t.Fatalf("incremental update did not mark %s done", lastRunID)
 	}
-	if snap1.byRun[lastRunID].Done || snap1.works[lastItemID].Done {
+	if snap1.ByRun[lastRunID].Done || snap1.Works[lastItemID].Done {
 		t.Fatalf("incremental update mutated prior immutable snapshot")
 	}
 
@@ -239,8 +239,8 @@ func TestPendingHistoryCacheSkipsUnchangedHistoryAndExtendsIncrementally(t *test
 					if err != nil {
 						return err
 					}
-					_ = len(st.works)
-					_ = st.byRun[lastRunID].Done
+					_ = len(st.Works)
+					_ = st.ByRun[lastRunID].Done
 					return nil
 				})
 			}
@@ -281,8 +281,8 @@ func TestPendingHistoryCacheSkipsUnchangedHistoryAndExtendsIncrementally(t *test
 		if err != nil {
 			return err
 		}
-		if len(got.works) != 3 {
-			t.Fatalf("replaced store had %d works, want 3", len(got.works))
+		if len(got.Works) != 3 {
+			t.Fatalf("replaced store had %d works, want 3", len(got.Works))
 		}
 		return nil
 	}); err != nil {

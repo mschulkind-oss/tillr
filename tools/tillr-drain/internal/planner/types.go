@@ -1,0 +1,498 @@
+package planner
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
+	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
+	"github.com/mschulkind-oss/tillr-drain/internal/desk"
+	"github.com/mschulkind-oss/tillr-drain/internal/diagnosis"
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
+	"github.com/mschulkind-oss/tillr-drain/internal/holdcause"
+	"github.com/mschulkind-oss/tillr-drain/internal/judgesettle"
+	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
+	"github.com/mschulkind-oss/tillr-drain/internal/policy"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-drain/internal/stager"
+	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
+	"github.com/mschulkind-oss/tillr-drain/ownercriteria"
+	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/settings"
+)
+
+const (
+	CandidateDiscardedKind = "drain.candidate-discarded"
+	CandidateGatedKind     = "drain.gated"
+	JudgeLandedKind        = "drain.judge.landed"
+)
+
+// ExpressBounded reports whether the express pool has a limit, including a limit of zero.
+func (t Pass) ExpressBounded() bool { return t.ExpressLimit > 0 || t.ExpressLimitSet }
+
+// Pass is the pure planner's input. The store supplies lanes when none are offered.
+// MaxDispatches optionally limits a simulation; the live loop never sets it.
+// Now optionally supplies observation metadata, never an identity.
+type Pass struct {
+	// Comments is the repository's shared settings, not a caller-supplied pass field.
+	Comments *settings.Comments `json:"-"`
+	// Mechanic is the repository's [mechanic] settings, not a caller-supplied pass field.
+	Mechanic *settings.MechanicSettings `json:"-"`
+	// ExpressLimit is the [lanes] express cap on concurrent express agents in item-worktree
+	// mode. Zero leaves express work uncapped unless ExpressLimitSet is true.
+	ExpressLimit int `json:"-"`
+	// ExpressLimitSet makes ExpressLimit binding at zero: an operator's saved express
+	// target of 0 stops new express starts, where an unset limit leaves them uncapped.
+	ExpressLimitSet bool `json:"-"`
+	// Operator examination considers one item's next step while still reading
+	// every existing lane reservation and readiness dependency. It must not
+	// allocate free lanes to sibling plans that this command will not execute.
+	ExamineItem string `json:"-"`
+	// ExamineItems narrows planning to an explicit set of items (for example,
+	// a freshly settled candidate plus active interactive requests that could
+	// contend for its lane) without scanning finished history or unrelated items.
+	ExamineItems map[string]bool `json:"-"`
+	// OwnerMigration permits only the deterministic conversion of a legacy owner report.
+	OwnerMigration bool `json:"-"`
+	// LoopHolds is the running loop's own in-memory holds (Loop.held), keyed by item, with
+	// the reason. The planner holds these items before it offers any lane, so a lane is
+	// never given to an item the loop will not stage and kept from the next item in order.
+	LoopHolds map[string]string `json:"-"`
+	// The legacy loop shares one ref observation between dependency planning and
+	// base selection for new starts. Standalone and settlement plans need no snapshot.
+	StartRefs  *StartRefs                `json:"-"`
+	DocPrereqs *bgactors.DocPrereqsCache `json:"-"`
+	// OwnExaminationLane and OwnExaminationRunID let an in-flight settle examination
+	// ask what the planner would decide once its own lease ends, without clearing
+	// that lease before the gate claim commits.
+	OwnExaminationLane  string `json:"-"`
+	OwnExaminationRunID string `json:"-"`
+	SessionID           string `json:"-"`
+	// GatesInFlight is the planning pass's observation, not a concurrency cap.
+	GatesInFlight       int                `json:"gates_in_flight,omitempty"`
+	BaseReplaysInFlight []ExclusiveBlocker `json:"-"`
+	TrunkProofInFlight  string             `json:"-"`
+	FullProofPending    bool               `json:"full_proof_pending,omitempty"`
+	// Build is supplied by a loop so the snapshot identifies that running binary.
+	Build *BuildStamp `json:"-"`
+	// WorkflowDefaults comes from settings.Read, never from a caller-supplied pass.
+	WorkflowDefaults map[string]string `json:"-"`
+	// SyncRoadmaps carries the loop's running [sync] roadmaps so planning does not
+	// re-read .tillr.toml from disk on every pass.
+	SyncRoadmaps *[]string `json:"-"`
+	// ProseRewrite carries the loop's running [prose] rewrite so planning does not
+	// re-read .tillr.toml from disk on every pass.
+	ProseRewrite *bool `json:"-"`
+	// BriefTemplate is the loop's actual staging input, not a stored tick field.
+	// A standalone plan with no stager compares the retained template instead.
+	BriefTemplate *string `json:"-"`
+	Root          string  `json:"-"`
+	StorePath     string  `json:"-"`
+	// RunFaces is a fixed process observation supplied by the live loop.
+	// The planner does not consult the process table, even with StorePath set.
+	RunFaces         map[string]bool          `json:"-"`
+	Now              string                   `json:"now"`
+	AvailableLanes   *[]string                `json:"available_lanes"`
+	WorktreeSnapshot *worktreebudget.Snapshot `json:"worktrees,omitempty"`
+	// ItemWorktrees plans dispatches into item-owned directories (<lane-root>/<item-id>)
+	// instead of pool lanes. Off by default; AvailableLanes still supplies the
+	// running-agent limit count.
+	ItemWorktrees bool `json:"item_worktrees,omitempty"`
+	// ClassifyUnanchored makes an unanchored repository request classify its write_paths
+	// before a lane is allocated, even with no fork catalog. Off by default.
+	ClassifyUnanchored bool `json:"classify_unanchored,omitempty"`
+	// DisableFilingRead skips pre-worker filing flaw reads when set by test fixtures.
+	DisableFilingRead bool `json:"disable_filing_read,omitempty"`
+	// OutLanes are the lanes a staging refusal took out of rotation. A node waiting to
+	// start on one is planned onto a free lane.
+	OutLanes            map[string]bool                                 `json:"-"`
+	DiagnosisProbe      func(diagnosis.ProbeSpec) diagnosis.ProbeResult `json:"-"`
+	DiagnosisProbeCache *diagnosis.ProbeCache                           `json:"-"`
+	EnableTier1Probes   bool                                            `json:"-"`
+	GetEnv              func(string) string                             `json:"-"`
+	MaxDispatches       *int                                            `json:"max_dispatches"`
+	PolicyRef           string                                          `json:"policy_ref"`
+}
+
+// At is the tick's injected clock, parsed. It is the only clock this face reads: every
+// decision's created_at is stamped from it. Decision, run and transition identities
+// instead come from the item's attempt and positions.
+func (t Pass) At() (time.Time, error) {
+	if t.Now == "" {
+		return time.Unix(0, 0).UTC(), nil
+	}
+	at, err := time.Parse(time.RFC3339, t.Now)
+	if err != nil {
+		return time.Time{}, drainmodel.Usagef("now %q is not an RFC 3339 timestamp: %v", t.Now, err)
+	}
+	return at.UTC(), nil
+}
+
+// Check refuses a tick the face cannot honour, before the store is read.
+func (t Pass) Check() error {
+	if _, err := t.At(); err != nil {
+		return err
+	}
+	if t.MaxDispatches != nil && *t.MaxDispatches < 0 {
+		return drainmodel.Usagef("max_dispatches %d is negative: a tick dispatches zero or more items", *t.MaxDispatches)
+	}
+	return nil
+}
+
+func (t Pass) PlansItem(id string, work *PendingWork) bool {
+	if t.ExamineItem != "" && t.ExamineItem != id {
+		return false
+	}
+	if len(t.ExamineItems) > 0 && !t.ExamineItems[id] {
+		return false
+	}
+	return true
+}
+
+// Decision is the drain.decision payload: design §5.5's field list.
+type Decision struct {
+	WorkerSessionReason string              `json:"worker_session_reason,omitempty"`
+	BackendMove         *policy.BackendMove `json:"backend_move,omitempty"`
+	// Parallel lists sibling readers claimed with this node; the item retains one pending owner.
+	Parallel []Decision `json:"parallel,omitempty"`
+	// BuildRestartFrom is the interrupted reader whose face must end before this
+	// replacement uses its shared lane. It is drain-owned, never a run field.
+	BuildRestartFrom string `json:"build_restart_from,omitempty"`
+	// Designer is the row read when the session choice was made, not a later reread.
+	DeskDocument      string             `json:"desk_document,omitempty"`
+	Designer          *desk.LastDesigner `json:"-"`
+	DesignerSessionID string             `json:"designer_session_id,omitempty"`
+	DesignerReason    string             `json:"designer_reason,omitempty"`
+	NodeStartRunID    string             `json:"node_start_run_id,omitempty"`
+	WorkflowRestart   bool               `json:"workflow_restart,omitempty"`
+	UnreadFooter      string             `json:"unread_footer,omitempty"`
+	// UnreadReportRestart says this run is the one restart a node gets for an unreadable
+	// report: a second unreadable ending takes the report-missing refusal, not a restart.
+	UnreadReportRestart   bool                   `json:"unread_report_restart,omitempty"`
+	NodeInfraFailures     int                    `json:"node_infra_failures,omitempty"`
+	WorkflowRelease       bool                   `json:"workflow_release,omitempty"`
+	FreshNodeStage        bool                   `json:"fresh_node_stage,omitempty"`
+	Workflow              *flowgraph.Workflow    `json:"workflow,omitempty"`
+	SelectedWorkflow      string                 `json:"selected_workflow,omitempty"`
+	WorkflowSource        string                 `json:"workflow_source,omitempty"`
+	NodeIndex             int                    `json:"node_index,omitempty"`
+	NodeBaseSHA           string                 `json:"node_base_sha,omitempty"`
+	PreviousReport        string                 `json:"previous_report,omitempty"`
+	ConflictID            string                 `json:"conflict_id,omitempty"`
+	BlockConflict         *item.Conflict         `json:"block_conflict,omitempty"`
+	SplitCall             *item.SplitCall        `json:"split_call,omitempty"`
+	RewriteCall           *item.RewriteCall      `json:"rewrite_call,omitempty"`
+	FilingRead            bool                   `json:"filing_read,omitempty"`
+	RewriteWorkflow       *flowgraph.Workflow    `json:"rewrite_workflow,omitempty"`
+	RewriteNodeIndex      int                    `json:"rewrite_node_index,omitempty"`
+	RewriteNodeBase       string                 `json:"rewrite_node_base,omitempty"`
+	RewriteAttempt        int                    `json:"rewrite_attempt,omitempty"`
+	RewritePreviousReport string                 `json:"rewrite_previous_report,omitempty"`
+	RewriteProposal       bool                   `json:"rewrite_proposal,omitempty"`
+	RewriteCandidate      *judgesettle.Candidate `json:"rewrite_candidate,omitempty"`
+	EditRevision          int                    `json:"edit_revision,omitempty"`
+	LeftUndone            []item.LeftUndoneEntry `json:"left_undone,omitempty"`
+	LeftUndoneCandidate   *judgesettle.Candidate `json:"left_undone_candidate,omitempty"`
+	LeftUndoneWorkflow    *flowgraph.Workflow    `json:"left_undone_workflow,omitempty"`
+	LeftUndoneNodeIndex   int                    `json:"left_undone_node_index,omitempty"`
+	LeftUndoneNodeBase    string                 `json:"left_undone_node_base,omitempty"`
+	RepeatedUnfixed       *VerifyRepeatedUnfixed `json:"repeated_unfixed,omitempty"`
+	SplitDonor            *item.SplitDonor       `json:"split_donor,omitempty"`
+	Inputs                *runhistory.RunInputs  `json:"inputs,omitempty"`
+	// Cause is a post-run hold's cause statement (internal/holdcause): the failed stage,
+	// the normalized error and the held run's dispatch-time inputs.
+	Cause *holdcause.Statement `json:"cause,omitempty"`
+	// DiagnosisInputsHash and DiagnosisSession ride with Cause so the failure the hold
+	// states is recorded under the lane's own inputs hash and the current drain session.
+	DiagnosisInputsHash   string                 `json:"diagnosis_inputs_hash,omitempty"`
+	DiagnosisSession      string                 `json:"diagnosis_session,omitempty"`
+	DiagnosisProbeFailure *diagnosis.ProbeResult `json:"diagnosis_probe_failure,omitempty"`
+
+	// ReusedNodes are the read-only nodes a retry keeps from attempt ReusedAttempt: they
+	// passed there, no write node had run, so the new attempt starts at the first node not
+	// kept and records each kept one in node_reused at claim (retainedReaders).
+	ReusedNodes   []string `json:"reused_nodes,omitempty"`
+	ReusedAttempt int      `json:"reused_attempt,omitempty"`
+
+	DesignContinuationFrom string `json:"design_continuation_from,omitempty"`
+	DesignContinuationHead string `json:"design_continuation_head,omitempty"`
+
+	// DispatchBuild is the loop build that planned a dispatch whose decision carries no
+	// Inputs (a design-seat or owner-question dispatch). The dispatch fact records it as
+	// its TillrBuild, so the dispatch records which build started it.
+	DispatchBuild string `json:"dispatch_build,omitempty"`
+	IntakeSource  string `json:"-"`
+	// Readmitted marked a dispatch the removed input-change rule allowed. No pass writes
+	// it since the owner's ruling of 2026-11-17; recorded decisions still carry it.
+	Readmitted bool `json:"readmitted,omitempty"`
+	// Returned is the earlier run's ending a dispatch carries back to the item's worker:
+	// a gate refusal, a run that committed nothing, a fence escape or a refused landing.
+	// Staging writes it into the brief (returnedBrief). It is nil on every other decision.
+	Returned *ReturnedEnding `json:"returned,omitempty"`
+	// RetryCandidate restores recorded judge/obstacle work without resuming its session
+	// or requiring a new code commit. Detail remains visible when the work is missing.
+	RetryCandidate *RetryCandidate `json:"retry_candidate,omitempty"`
+	// RepeatedCall is the repeating-call ending this dispatch answers: the earlier run
+	// whose session pi ended because the model kept repeating one identical call. Staging
+	// writes it into the brief (repeatedCallBrief), and a run dispatched with it that ends
+	// the same way holds rather than starting another session (repeatingRoute).
+	RepeatedCall *runhistory.RepeatedCall `json:"repeated_call,omitempty"`
+	// TransitionID identifies (item, attempt, from, to), independently of the tick's
+	// clock. Attempt is one more than the item's count of terminal runs, including
+	// failover runs. Positions use the design's closed set: queued, running, candidate,
+	// landed, held. A hold has no destination: it records a position, not a transition.
+	Position           string `json:"position"`
+	Transition         string `json:"transition"`
+	TransitionID       string `json:"transition_id"`
+	Attempt            int    `json:"attempt"`
+	PostLandingAttempt int    `json:"post_landing_attempt,omitempty"`
+	From               string `json:"from"`
+	To                 string `json:"to,omitempty"`
+	// PassID names the observing pass; it does not change the transition's identity.
+	PassID     string       `json:"pass_id,omitempty"`
+	DecisionID string       `json:"decision_id"`
+	ItemID     string       `json:"item_id"`
+	Kind       string       `json:"kind,omitempty"`
+	Action     string       `json:"action"`
+	Reason     string       `json:"reason"`
+	DueAt      *int64       `json:"due_at,omitempty"`
+	LaneID     string       `json:"lane_id,omitempty"`
+	RunRequest *run.Request `json:"run_request,omitempty"`
+	// LiveContinuation distinguishes a running segment from its previous finish.
+	LiveContinuation bool `json:"-"`
+	// RetryID names the operator's authorization a `retry` decision spends, and the
+	// SupersedesRunID names the run that authorization supersedes. A hold that refuses the
+	// claim — `retry-judged`, `retry-unjudged` — names the same pair, so an
+	// operator reading why their authorization did not hold can see what it named. A first
+	// dispatch and every other hold leave both empty.
+	RetryID         string `json:"retry_id,omitempty"`
+	SupersedesRunID string `json:"supersedes_run_id,omitempty"`
+	// DeferredBy names the resource hold's blocker, such as a fork owner,
+	// the trunk's fixer, or a closed backend.
+	DeferredBy string `json:"deferred_by,omitempty"`
+	// CycleResolution records why the planner broke a wait cycle in this item's favor.
+	CycleResolution string `json:"cycle_resolution,omitempty"`
+	// ContendedPaths are the files a ReasonPathHeld hold overlaps with DeferredBy's claim.
+	ContendedPaths []string `json:"contended_paths,omitempty"`
+	// Backend holds carry the closure evidence and what can reopen the backend.
+	BackendHoldCause string `json:"backend_hold_cause,omitempty"`
+	BackendHoldMover string `json:"backend_hold_mover,omitempty"`
+	// InfrastructureFrom links a reopened dispatch to the run it can resume.
+	InfrastructureFrom string `json:"infrastructure_from,omitempty"`
+	// QuestionID names the question a `question-open` hold is waiting on: the first
+	// unanswered question in the design document's own order, as Vantage's index reports it.
+	// It is empty for every other hold and for every dispatch, so an operator who reads one
+	// decision can follow the hold to the question rather than to the section.
+	QuestionID string `json:"question_id,omitempty"`
+	// QuestionRefs lists every question an item recorded as waiting on that is still open,
+	// as `<doc>#<id>` in the item's own order. QuestionID is its first entry's id, kept for
+	// readers that predate the list. Items with no recorded waits hold on the document's
+	// first unanswered question and leave this empty.
+	QuestionRefs []string `json:"question_refs,omitempty"`
+	// ConditionKeys names the outside conditions a `condition-wait` hold is waiting on, in
+	// key order. It is empty for every other hold and for every dispatch.
+	ConditionKeys []string `json:"condition_keys,omitempty"`
+	// Seat is the seat the item asked for, recorded beside the request it produced. It is
+	// what explains the request's backend and the model in its argv: the policy mapped this
+	// seat to that backend, and the backend names its model, so a decision read back later
+	// answers "why this model" without the policy that happened to be live when it was
+	// planned. Empty for an item that asked for no seat.
+	Seat string `json:"seat,omitempty"`
+	// SelectSeat marks a fresh backend choice, as opposed to a continuation.
+	SelectSeat bool `json:"select_seat,omitempty"`
+}
+
+// ItemRow is the item state this face reads: the columns a decision turns on, and the
+// rank that decides the order the decisions come in.
+type ItemRow struct {
+	OwnerOwed *ownercriteria.OwnerCriterion
+	// Express is read from the stored definition before workflow seat routing.
+	Express             bool
+	StoredExpress       bool
+	Exclusive           bool
+	KindDefaultWorkflow string
+	JudgeMode           string
+	Designer            *desk.LastDesigner
+	// Designers holds every saved designer for the item's document, one per
+	// (backend, route), so dispatch resumes the one the seat now maps to.
+	Designers []*desk.LastDesigner
+	Workflow  string
+	// WorkflowArgs binds the item's own workflow's top-level args (item's workflow_args):
+	// nil for an item that supplies none, which is every document-declared item.
+	WorkflowArgs map[string]any
+	Command      *flowgraph.WorkflowStage
+	ItemID       string
+	Kind         string
+	IntakeSource string
+	Title        string
+	State        string
+	Rank         string
+	// Allowed is the item's allowed_paths, the source of the fence its run is held to.
+	Allowed       []string
+	FixerPackages []string
+	Delivery      boundary.DeliveryDecision
+	// DesignDoc is the design document the item names, relative to the repository or
+	// absolute. It is empty for an item that names none, and such an item has no question
+	// state to read: an item with no document is not an item whose document is missing.
+	DesignDoc string
+	// BodyRef is the item's block reference (file#anchor), empty for an item with none.
+	BodyRef string
+	// Seat is the role the item asks for (the item model's seat.go vocabulary), empty when it
+	// asks for none. The policy maps it to the backend its dispatch runs on, so the item never
+	// names a model.
+	Seat string
+	// QuestionWaits is the item's recorded question-wait metadata, nil for an item with
+	// none: a legacy item, which keeps the whole-document hold.
+	QuestionWaits *item.QuestionWaits
+	// DueAt and RecurIntervalMs are nullable unix millisecond schedule fields from items.
+	DueAt           *int64
+	RecurIntervalMs *int64
+	HasFinding      bool
+}
+
+// LaneLease is one lane the store holds under a live lease at a tick's clock. A lease
+// with no expiry is a different fact from a finite one: no clock will free it, so it is
+// held until an operator releases the lane.
+type LaneLease struct {
+	LaneID      string
+	RunID       string
+	LeasedUntil *time.Time
+}
+
+type ExclusiveBlocker struct {
+	Label  string
+	ItemID string
+}
+
+type StartRefs struct {
+	Tip, Green  string
+	ReadGreen   bool
+	PurePass    bool
+	UnprovedSet map[string]bool
+	BlockBases  map[string]string
+	GitEnv      []string
+}
+
+func (s *StartRefs) Proved(ctx context.Context, root, mode string) (string, error) {
+	if mode == "tip" || root == "" {
+		return "", nil
+	}
+	if !s.ReadGreen {
+		green, err := lanepool.ProvedLaneBaseAt(ctx, root, mode, s.Tip)
+		if err != nil {
+			return "", err
+		}
+		s.Green, s.ReadGreen = green, true
+	}
+	return s.Green, nil
+}
+
+// ReturnedEnding is one worker run's ending as the item's next run is given it: the run,
+// the step that refused it, the refusal's own words, and the gate checks that failed with
+// where their output is.
+type ReturnedEnding struct {
+	WorkerSession *flowgraph.WorkerSession `json:"worker_session,omitempty"`
+	RunID         string                   `json:"run_id"`
+	Cause         string                   `json:"cause"`
+	Detail        string                   `json:"detail,omitempty"`
+	// Checks are the gate checks that failed, for a gate refusal.
+	Checks []runhistory.EndingCheck `json:"checks,omitempty"`
+	// Restart marks the ending of a candidate the drain discarded after its second
+	// identical squash conflict: the next run is a fresh attempt from the current trunk,
+	// and its brief says so instead of asking for a reconciliation (D-JL12).
+	Restart bool `json:"restart,omitempty"`
+	// Replan is a verify-not-done ending whose findings say the plan was wrong; its next
+	// run is the plan step, not the build step.
+	Replan bool `json:"replan,omitempty"`
+	// ScopeEscapes are the paths a piece wrote outside its own write_scope but inside its
+	// item's; the ending returns to that piece (pieceScopeReturn).
+	ScopeEscapes   []string `json:"scope_escapes,omitempty"`
+	ReadOnlyEscape bool     `json:"read_only_escape,omitempty"`
+}
+
+// RetryCandidate is the recorded work and hold an operator retry supersedes.
+// Missing commits keep their hold text, but start fresh on the current trunk.
+type RetryCandidate struct {
+	RunID         string                   `json:"run_id"`
+	Cause         string                   `json:"cause"`
+	Detail        string                   `json:"detail"`
+	BaseSHA       string                   `json:"base_sha,omitempty"`
+	HeadSHA       string                   `json:"head_sha,omitempty"`
+	Available     bool                     `json:"available"`
+	CommitsLost   bool                     `json:"commits_lost,omitempty"`
+	WorkerSession *flowgraph.WorkerSession `json:"worker_session,omitempty"`
+	// ReplayedFrom is the kept head and KeptBaseSHA its recorded item base when the kept
+	// work was replayed onto the moved trunk; HeadSHA and BaseSHA are then the replay.
+	ReplayedFrom string `json:"replayed_from,omitempty"`
+	KeptBaseSHA  string `json:"kept_base_sha,omitempty"`
+	// ReplayConflict names the paths where the kept work would not replay onto the moved
+	// trunk. The candidate is then unavailable, and the retry starts the item's workflow
+	// again from its first step rather than finishing a piece on the bare trunk.
+	ReplayConflict []string `json:"replay_conflict,omitempty"`
+}
+
+type VerifyRepeatedUnfixed struct {
+	ItemID          string                      `json:"item_id"`
+	RunID           string                      `json:"run_id"`
+	PreviousRunID   string                      `json:"previous_run_id,omitempty"`
+	BaseSHA         string                      `json:"base_sha,omitempty"`
+	HeadSHA         string                      `json:"head_sha,omitempty"`
+	CandidateRef    string                      `json:"candidate_ref,omitempty"`
+	RepeatedFinding string                      `json:"repeated_finding"`
+	PreviousVerdict *judgesettle.VerifyFeedback `json:"previous_verdict,omitempty"`
+	CurrentVerdict  *judgesettle.VerifyFeedback `json:"current_verdict,omitempty"`
+	NotFixedFates   []item.EarlierFindingFate   `json:"not_fixed_fates,omitempty"`
+}
+
+type CandidateLane struct {
+	Candidate judgesettle.Candidate `json:"candidate"`
+	Released  bool                  `json:"released"`
+	Reason    string                `json:"reason"`
+	Fence     string                `json:"fence"`
+	ResetSHA  string                `json:"reset_sha,omitempty"`
+	Stage     *stager.HeldLaneStage `json:"stage,omitempty"`
+}
+
+// DispatchStaged is the payload of a drain.staged event committed by Step 1
+// (the staging coordinator) after preparing the worktree and rendering the
+// run.request file under <worktree>.stage.lock.
+type DispatchStaged struct {
+	RunID        string   `json:"run_id"`
+	ItemID       string   `json:"item_id,omitempty"`
+	LaneID       string   `json:"lane_id,omitempty"`
+	WorktreePath string   `json:"worktree_path,omitempty"`
+	BaseSHA      string   `json:"base_sha,omitempty"`
+	RequestPath  string   `json:"request_path,omitempty"`
+	Decision     Decision `json:"decision"`
+}
+
+func ParallelNodes(d Decision) []Decision {
+	primary := d
+	primary.Parallel = nil
+	return append([]Decision{primary}, d.Parallel...)
+}
+
+func IsSingleWorkerWorkflow(w *flowgraph.Workflow) bool {
+	return w != nil && w.Name == "single-worker" && w.Version == 1 && len(w.Stages) == 1 && w.Stages[0].ID == "work"
+}
+
+// QuotaSingleRun reports whether d is a single-worker run eligible for quota pause handling.
+func QuotaSingleRun(d Decision) bool {
+	return d.RunRequest != nil && (d.Workflow == nil || IsSingleWorkerWorkflow(d.Workflow)) && len(d.Parallel) == 0 && d.BlockConflict == nil && d.RunRequest.Backend != "command"
+}
+
+func (d Decision) WorkflowRef() string {
+	if d.SelectedWorkflow != "" {
+		return d.SelectedWorkflow
+	}
+	if d.Workflow != nil && d.Workflow.Name != "" {
+		return fmt.Sprintf("%s@v%d", d.Workflow.Name, d.Workflow.Version)
+	}
+	if d.ItemID != "" {
+		return flowgraph.SingleWorkerWorkflow
+	}
+	return ""
+}

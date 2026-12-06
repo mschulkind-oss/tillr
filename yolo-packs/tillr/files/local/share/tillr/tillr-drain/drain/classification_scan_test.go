@@ -35,7 +35,7 @@ var slice1cDrainSites = []drainSiteRef{
 	{"drain/loop.go", "verify"},
 	// D4
 	{"internal/gatespans/gate_stall.go", "GateStallContext"},
-	{"drain/pass.go", "foldPendingHistory"},
+	{"internal/planner/pass.go", "FoldPendingHistory"},
 	// D5
 	{"remotesync/fork_drift.go", "ReadForkConflicts"},
 	// D6

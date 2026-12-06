@@ -219,7 +219,7 @@ func (l *Loop) Examine(ctx context.Context, runID string) (LoopResult, error) {
 				lanes = l.cfg.Lanes
 			}
 		}
-		tick := Pass{examineItem: w.Decision.ItemID, Build: &l.build, Now: at.Format(time.RFC3339), AvailableLanes: &lanes, ItemWorktrees: itemWorktrees}
+		tick := Pass{ExamineItem: w.Decision.ItemID, Build: &l.build, Now: at.Format(time.RFC3339), AvailableLanes: &lanes, ItemWorktrees: itemWorktrees}
 		if stager, ok := l.cfg.Stage.(*LaneStager); ok {
 			tick.BriefTemplate = &stager.Template
 		}

@@ -12,27 +12,6 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/joinmerge"
 )
 
-// RetryCandidate is the recorded work and hold an operator retry supersedes.
-// Missing commits keep their hold text, but start fresh on the current trunk.
-type RetryCandidate struct {
-	RunID         string         `json:"run_id"`
-	Cause         string         `json:"cause"`
-	Detail        string         `json:"detail"`
-	BaseSHA       string         `json:"base_sha,omitempty"`
-	HeadSHA       string         `json:"head_sha,omitempty"`
-	Available     bool           `json:"available"`
-	CommitsLost   bool           `json:"commits_lost,omitempty"`
-	WorkerSession *WorkerSession `json:"worker_session,omitempty"`
-	// ReplayedFrom is the kept head and KeptBaseSHA its recorded item base when the kept
-	// work was replayed onto the moved trunk; HeadSHA and BaseSHA are then the replay.
-	ReplayedFrom string `json:"replayed_from,omitempty"`
-	KeptBaseSHA  string `json:"kept_base_sha,omitempty"`
-	// ReplayConflict names the paths where the kept work would not replay onto the moved
-	// trunk. The candidate is then unavailable, and the retry starts the item's workflow
-	// again from its first step rather than finishing a piece on the bare trunk.
-	ReplayConflict []string `json:"replay_conflict,omitempty"`
-}
-
 // operatorRetryCandidate is the work an operator retry restores. Beyond retryCandidate's
 // judge and obstacle holds, a boundary refusal of a later writing piece of a multi-piece
 // workflow keeps the pieces before it: the retried piece starts from the item's kept head,
@@ -93,8 +72,8 @@ func (p *planner) keptPieceCandidate(itemID, runID string) *RetryCandidate {
 	c := &RetryCandidate{RunID: runID, Cause: e.Step, Detail: e.Detail, BaseSHA: base, HeadSHA: head, Available: true}
 	c.WorkerSession = &WorkerSession{RunID: runID, Workflow: d.Workflow, NodeIndex: d.NodeIndex, NodeBaseSHA: nodeBase, Attempt: d.Attempt, BaseSHA: base, HeadSHA: head}
 	tip := ""
-	if p.tick.startRefs != nil {
-		tip = p.tick.startRefs.tip
+	if p.tick.StartRefs != nil {
+		tip = p.tick.StartRefs.Tip
 	}
 	if tip == "" {
 		tip = git("rev-parse", "--verify", "--quiet", trunkBranchFor(p.documentRoot)+"^{commit}")

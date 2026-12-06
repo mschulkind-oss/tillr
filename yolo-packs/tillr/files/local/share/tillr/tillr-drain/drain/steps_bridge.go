@@ -21,6 +21,9 @@ const (
 type (
 	GateOutcome      = steps.GateOutcome
 	InheritedFailure = steps.InheritedFailure
+	LandLockEvent    = steps.LandLockEvent
+	LandObservation  = steps.LandObservation
+	LandOutcome      = steps.LandOutcome
 )
 
 func runOutputTail(dir string) (string, error) { return steps.RunOutputTail(dir) }

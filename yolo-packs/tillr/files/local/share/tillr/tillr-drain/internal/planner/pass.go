@@ -1,0 +1,705 @@
+package planner
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"sync/atomic"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
+	"github.com/mschulkind-oss/tillr-drain/internal/gatespans"
+	"github.com/mschulkind-oss/tillr-drain/internal/heavyproof"
+	"github.com/mschulkind-oss/tillr-drain/internal/judgesettle"
+	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
+	"github.com/mschulkind-oss/tillr-drain/internal/procguard"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-drain/internal/stager"
+	"github.com/mschulkind-oss/tillr-drain/internal/steps"
+	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
+	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/checkresult"
+	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+// ResumedSegment is set only by the validated, deduplicated run.resume fold.
+// The runs row still describes the previous finish until this segment ends.
+type ResumedSegment struct {
+	Seq                 int64
+	At                  time.Time
+	ItemID, RunID, Lane string
+}
+
+type PendingWork struct {
+	Resumes        map[string]ResumedSegment `json:"-"`
+	LoopID         string                    `json:"loop_id,omitempty"`
+	Examining      bool                      `json:"examining,omitempty"`
+	Ready          bool                      `json:"ready,omitempty"`
+	Staged         bool                      `json:"staged,omitempty"`
+	Gated          bool                      `json:"-"`
+	JudgeLanded    bool                      `json:"-"`
+	ParentRunID    string                    `json:"parent_run_id,omitempty"`
+	GateStall      *GateStallHold            `json:"gate_stall,omitempty"`
+	DirtyHold      *DirtyHold                `json:"dirty_hold,omitempty"`
+	RedCapHold     *RedCapHold               `json:"red_cap_hold,omitempty"`
+	RepairHold     *RepairHold               `json:"repair_hold,omitempty"`
+	Decision       Decision                  `json:"decision"`
+	Examiner       *procguard.LoopOwner      `json:"examination_owner,omitempty"`
+	Owner          *procguard.LoopOwner      `json:"loop_owner,omitempty"`
+	BaseSHA        string                    `json:"base_sha"`
+	Candidate      *judgesettle.Candidate    `json:"candidate,omitempty"`
+	Done           bool                      `json:"-"`
+	Orphaned       bool                      `json:"-"`
+	BoundaryFailed bool                      `json:"boundary_failed,omitempty"`
+	LaneReleased   bool                      `json:"lane_released,omitempty"`
+	Optimistic     bool                      `json:"-"` // shadow claim, not folded from the store
+	LaneKeepReason string                    `json:"lane_keep_reason,omitempty"`
+	HeldFence      string                    `json:"held_fence,omitempty"`
+	HeldStage      *stager.HeldLaneStage     `json:"held_stage,omitempty"`
+	NeedsStage     bool                      `json:"needs_stage,omitempty"`
+	ReleasePending string                    `json:"release_pending,omitempty"`
+
+	ResumeAfterRestart    bool      `json:"-"`
+	InterruptedProvenance string    `json:"-"`
+	RunLost               string    `json:"-"`
+	DesignQuotaBackend    string    `json:"-"`
+	ReopenedPausedJudge   bool      `json:"-"`
+	LaneBusyByOther       bool      `json:"-"`
+	ReopenedHeadSHA       string    `json:"-"`
+	ReopenedBaseSHA       string    `json:"-"`
+	ReopenedWriterRunID   string    `json:"-"`
+	ConflictHeadSHA       string    `json:"-"`
+	ConflictTrunkSHA      string    `json:"-"`
+	ConflictPaths         []string  `json:"-"`
+	StagedWorktree        string    `json:"-"`
+	StagedRequestPath     string    `json:"-"`
+	ExaminationStartedAt  time.Time `json:"-"`
+	ClaimSeq              int64     `json:"-"`
+}
+
+func ReadPending(r *store.Reader) (map[string]*PendingWork, error) {
+	works, _, err := ReadPendingHistory(r)
+	return works, err
+}
+
+// PendingHistoryKinds are the kinds ReadPendingHistory folds, and the only ones it reads: it
+// runs inside write transactions, where a read of the whole log (mostly worker records) held
+// the write lock past a landing's busy timeout on 2026-11-19 (whole_log_test.go).
+// TestEveryFoldReadsTheKindsItSelects holds this list to the fold's cases.
+var PendingHistoryKinds = []string{
+	runhistory.DispatchStartedKind, runhistory.DispatchStagedKind, flowgraph.NodeAdvancedKind, flowgraph.GraphChangedKind,
+	storelog.GateVerdictKind, storelog.LegacyGateVerdictKind,
+	"land.landing",
+	run.ResumeKind,
+	runhistory.ExaminationClaimedKind,
+	runhistory.ExaminationReleasedKind,
+	runhistory.CandidateReadyKind, runhistory.CandidateRetirementKind, runhistory.CandidatePreparedKind, runhistory.CandidateCarriedKind,
+	runhistory.CandidateRewriteConflictKind,
+	JudgeLandedKind,
+	CandidateGatedKind,
+	storelog.BoundaryCheckKind,
+	runhistory.LoopOrphanedKind,
+	heavyproof.RedCapHeldKind,
+	lanepool.DirtyHeldKind,
+	gatespans.GateStallHeldKind,
+	RepairHeldKind,
+	runhistory.ItemFaultClearedKind,
+	runhistory.ExaminationOwnerKind,
+	stager.CandidateReleaseStartedKind, stager.CandidateLaneKind,
+	stager.CandidateAssignedKind,
+	stager.CandidateStagedKind,
+	runhistory.DesignQuotaRefusedKind,
+	runhistory.ExaminationDoneKind,
+	CandidateDiscardedKind,
+	storelog.CandidateRegateKind,
+}
+
+// PendingFolds counts full pending-history folds in this process: observation
+// for tests that keep an application's fold in its read phase.
+var PendingFolds atomic.Int64
+
+// PendingDeltaFoldHook observes the fold itself, including incremental reads.
+var PendingDeltaFoldHook func()
+
+var (
+	reopenPausedJudgeUnreadableSnapshotFn func(*store.Reader, *PendingHistoryState, bool) (*PendingHistoryState, []string, error)
+	reopenPausedJudgeUnreadableForItemsFn func(*store.Reader, *PendingHistoryState, []string) error
+)
+
+// RegisterReopenPausedJudgeUnreadable wires the paused-judge-unreadable reopening
+// callbacks from drain until paused_judge_unreadable.go is extracted.
+func RegisterReopenPausedJudgeUnreadable(
+	snapshot func(*store.Reader, *PendingHistoryState, bool) (*PendingHistoryState, []string, error),
+	forItems func(*store.Reader, *PendingHistoryState, []string) error,
+) {
+	reopenPausedJudgeUnreadableSnapshotFn = snapshot
+	reopenPausedJudgeUnreadableForItemsFn = forItems
+}
+
+// ReadPendingHistory returns the folded pending-work maps keyed by item and by run.
+func ReadPendingHistory(r *store.Reader) (map[string]*PendingWork, map[string]*PendingWork, error) {
+	state, err := ReadPendingHistoryState(r)
+	if err != nil {
+		return nil, nil, err
+	}
+	return state.Works, state.ByRun, nil
+}
+
+func ReadPendingHistoryWithClassifier(r *store.Reader, classify func(checkresult.Observation) checkresult.Result) (map[string]*PendingWork, map[string]*PendingWork, error) {
+	if classify == nil {
+		return ReadPendingHistory(r)
+	}
+	state := NewPendingHistoryState()
+	if err := FoldPendingHistoryWithMeta(r, 0, state, nil, &PendingFoldMeta{Classify: classify}); err != nil {
+		return nil, nil, err
+	}
+	return state.Works, state.ByRun, nil
+}
+
+// ReadPendingHistoryForItems folds PendingHistoryKinds scoped to itemIDs and runIDs
+// via events_by_object so callers never scan finished items' dispatch history.
+func ReadPendingHistoryForItems(r *store.Reader, itemIDs, runIDs []string) (map[string]*PendingWork, map[string]*PendingWork, error) {
+	PendingFolds.Add(1)
+	state := NewPendingHistoryState()
+	if len(itemIDs) == 0 && len(runIDs) == 0 {
+		return state.Works, state.ByRun, nil
+	}
+	objectIDs := make([]string, 0, len(itemIDs)+len(runIDs))
+	objectIDs = append(objectIDs, itemIDs...)
+	objectIDs = append(objectIDs, runIDs...)
+	events, err := r.EventsForObjects(0, objectIDs, PendingHistoryKinds...)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(events) > 0 {
+		if err := FoldPendingHistory(r, 0, state, events); err != nil {
+			return nil, nil, err
+		}
+	}
+	if reopenPausedJudgeUnreadableForItemsFn != nil {
+		if err := reopenPausedJudgeUnreadableForItemsFn(r, state, itemIDs); err != nil {
+			return nil, nil, err
+		}
+	}
+	return state.Works, state.ByRun, nil
+}
+
+type PendingHistoryState struct {
+	Works, ByRun                map[string]*PendingWork
+	ByParent                    map[string][]*PendingWork
+	Judged, Segments, Discarded map[string]bool
+	ClearedSettleFault          map[string]bool
+}
+
+func NewPendingHistoryState() *PendingHistoryState {
+	return &PendingHistoryState{
+		Works: map[string]*PendingWork{}, ByRun: map[string]*PendingWork{},
+		ByParent: map[string][]*PendingWork{},
+		Judged:   map[string]bool{}, Segments: map[string]bool{}, Discarded: map[string]bool{},
+		ClearedSettleFault: map[string]bool{},
+	}
+}
+
+func ReadPendingHistoryState(r *store.Reader) (*PendingHistoryState, error) {
+	return ReadPendingHistoryStateWithHook(r, nil)
+}
+
+func ReadPendingHistoryStateWithHook(r *store.Reader, hook func()) (*PendingHistoryState, error) {
+	PendingFolds.Add(1)
+	if hook != nil {
+		hook()
+	}
+	return ReadPendingHistoryStateCached(r)
+}
+
+// FoldPendingHistory extends a private state with ordered events, or reads the
+// relevant kinds after seq if no events were supplied.
+func FoldPendingHistory(r *store.Reader, seq int64, s *PendingHistoryState, events []event.Event) error {
+	return FoldPendingHistoryWithMeta(r, seq, s, events, nil)
+}
+
+type PendingFoldMeta struct {
+	COW      bool
+	State    *PendingHistoryState
+	Last     event.Event
+	Count    int
+	Classify func(checkresult.Observation) checkresult.Result
+}
+
+func FoldPendingHistoryWithMeta(r *store.Reader, seq int64, s *PendingHistoryState, events []event.Event, meta *PendingFoldMeta) error {
+	if PendingDeltaFoldHook != nil {
+		PendingDeltaFoldHook()
+	}
+	if events == nil {
+		var err error
+		events, err = r.EventsOfKind(seq, PendingHistoryKinds...)
+		if err != nil {
+			return err
+		}
+	}
+	if len(events) == 0 {
+		if meta != nil {
+			meta.State = s
+		}
+		return nil
+	}
+	if meta != nil && meta.COW {
+		s = ClonePendingHistoryForDelta(s, events)
+	}
+	if s.ByParent == nil {
+		s.ByParent = map[string][]*PendingWork{}
+		for _, w := range s.Works {
+			if w != nil && w.Ready && w.ParentRunID != "" {
+				s.ByParent[w.ParentRunID] = append(s.ByParent[w.ParentRunID], w)
+			}
+		}
+	}
+	runhistory.PendingEventsFolded.Add(int64(len(events)))
+	if path, err := runhistory.ReaderStorePath(r); err == nil && path != "" {
+		PendingHistoryCacheFor(path).EventsFolded.Add(int64(len(events)))
+	}
+	if s.ClearedSettleFault == nil {
+		s.ClearedSettleFault = map[string]bool{}
+	}
+	works, byRun, byParent, judged, segments, discarded, clearedSettleFault := s.Works, s.ByRun, s.ByParent, s.Judged, s.Segments, s.Discarded, s.ClearedSettleFault
+	for _, e := range events {
+		if e.ObjectID == nil {
+			continue
+		}
+		switch e.Kind {
+		case runhistory.DispatchStartedKind, flowgraph.NodeAdvancedKind, flowgraph.GraphChangedKind:
+			var work PendingWork
+			if err := json.Unmarshal(e.Payload, &work); err != nil {
+				return err
+			}
+			if work.Candidate != nil {
+				work.Candidate.Request, work.Candidate.Seat = work.Decision.RunRequest, work.Decision.Seat
+			}
+			if work.Examining || work.Examiner != nil {
+				work.ExaminationStartedAt = e.At
+			}
+			if prev := works[work.Decision.ItemID]; prev != nil && !prev.Done && prev.Decision.Attempt == work.Decision.Attempt && prev.ClaimSeq > 0 {
+				work.ClaimSeq = prev.ClaimSeq
+			} else {
+				work.ClaimSeq = e.Seq
+			}
+			works[work.Decision.ItemID] = &work
+			byRun[*e.ObjectID] = &work
+			if work.Ready && work.ParentRunID != "" {
+				byParent[work.ParentRunID] = append(byParent[work.ParentRunID], &work)
+			}
+			// Every sibling belongs to this pending set. Standalone continuation
+			// may name any one of them, not just the primary dispatch run.
+			for _, node := range ParallelNodes(work.Decision) {
+				if node.RunRequest != nil {
+					byRun[node.RunRequest.RunID] = &work
+				}
+			}
+		case storelog.GateVerdictKind, storelog.LegacyGateVerdictKind:
+			if e.ObjectType == "run" {
+				judged[*e.ObjectID] = true
+				if work := byRun[*e.ObjectID]; work != nil && work.GateStall != nil {
+					var verdict struct {
+						Result string                       `json:"result"`
+						Checks []gatespans.StallObservation `json:"checks"`
+					}
+					if err := json.Unmarshal(e.Payload, &verdict); err != nil {
+						return err
+					}
+					classify := checkresult.Classify
+					if meta != nil && meta.Classify != nil {
+						classify = meta.Classify
+					}
+					runRes := classify(checkresult.Observation{
+						Source: checkresult.ResultWord,
+						Word:   verdict.Result,
+					})
+					if runRes.Outcome == checkresult.Unknown && runRes.Detail == checkresult.DetailStalled {
+						for _, check := range verdict.Checks {
+							res := classify(checkresult.Observation{
+								Check:  check.CheckID,
+								Source: checkresult.ResultWord,
+								Word:   check.Result,
+							})
+							if res.Outcome == checkresult.Unknown && res.Detail == checkresult.DetailStalled {
+								work.GateStall.SecondObservations = append(work.GateStall.SecondObservations, check)
+							}
+						}
+					}
+				}
+			}
+		case "land.landing":
+			var landing struct {
+				RunID         string   `json:"run_id"`
+				Result        string   `json:"result"`
+				HeadSHA       string   `json:"head_sha"`
+				TrunkBefore   string   `json:"trunk_before"`
+				TrunkAfter    string   `json:"trunk_after"`
+				ConflictPaths []string `json:"conflict_paths"`
+			}
+			if err := json.Unmarshal(e.Payload, &landing); err != nil {
+				return err
+			}
+			judged[landing.RunID] = true
+			if work := byRun[landing.RunID]; work != nil {
+				if landing.Result == steps.LandSquashConflict {
+					trunk := landing.TrunkAfter
+					if trunk == "" {
+						trunk = landing.TrunkBefore
+					}
+					work.ConflictHeadSHA = landing.HeadSHA
+					work.ConflictTrunkSHA = trunk
+					work.ConflictPaths = slices.Clone(landing.ConflictPaths)
+				} else {
+					work.ConflictHeadSHA = ""
+					work.ConflictTrunkSHA = ""
+					work.ConflictPaths = nil
+				}
+			}
+		case run.ResumeKind:
+			// Exec emits this in the claim transaction, after run.allocate and
+			// before the continued process starts. A terminal record alone is
+			// not continuation authorization. Replayed segment events must not
+			// undo a later examination of that same segment.
+			var segment struct {
+				Request   *run.Request `json:"request,omitempty"`
+				RunID     string       `json:"run_id"`
+				ItemID    string       `json:"item_id"`
+				LaneID    string       `json:"lane_id"`
+				Backend   string       `json:"backend"`
+				SessionID string       `json:"session_id"`
+				ResumedAt string       `json:"resumed_at"`
+			}
+			if err := json.Unmarshal(e.Payload, &segment); err != nil {
+				return err
+			}
+			key := fmt.Sprintf("%s@%d:%s", *e.ObjectID, e.At.UnixMilli(), e.Payload)
+			if segments[key] {
+				continue
+			}
+			segments[key] = true
+			work := byRun[*e.ObjectID]
+			if e.ObjectType != "run" || work == nil || judged[*e.ObjectID] || work.Gated || work.Decision.RunRequest == nil {
+				continue
+			}
+			req := work.Decision.RunRequest
+			for _, node := range ParallelNodes(work.Decision) {
+				if node.RunRequest != nil && node.RunRequest.RunID == *e.ObjectID {
+					req = node.RunRequest
+					break
+				}
+			}
+			if segment.RunID != req.RunID || segment.ItemID != req.ItemID || segment.LaneID != work.Decision.LaneID || !run.IsSessionID(segment.SessionID) || segment.ResumedAt == "" {
+				continue
+			}
+			if segment.Request != nil && segment.Backend != req.Backend && QuotaSingleRun(work.Decision) {
+				next := *segment.Request
+				if next.RunID == req.RunID && next.ItemID == req.ItemID && next.LaneID == req.LaneID && next.Backend == segment.Backend && next.Resume && next.FreshSession {
+					next.Resume, next.FreshSession, next.ResumePrompt = false, false, ""
+					work.Decision.RunRequest = &next
+					req = &next
+				}
+			}
+			if segment.Backend != req.Backend {
+				continue
+			}
+			if work.Resumes == nil {
+				work.Resumes = map[string]ResumedSegment{}
+			}
+			work.Resumes[req.RunID] = ResumedSegment{Seq: e.Seq, At: e.At, ItemID: segment.ItemID, RunID: segment.RunID, Lane: segment.LaneID}
+			resumingOwner := work.Examiner
+			if resumingOwner == nil {
+				resumingOwner = work.Owner
+			}
+			if work.Done {
+				// Standalone resume after examination settled stays unowned.
+				resumingOwner = nil
+			}
+			work.Done, work.Orphaned, work.Examining, work.ResumeAfterRestart, work.InterruptedProvenance, work.RunLost = false, false, false, false, "", ""
+			work.Owner, work.Examiner, work.Candidate, work.DirtyHold, work.RepairHold, work.GateStall = resumingOwner, nil, nil, nil, nil, nil
+			work.ExaminationStartedAt = time.Time{}
+		case runhistory.ExaminationClaimedKind:
+			if work := byRun[*e.ObjectID]; work != nil {
+				if err := json.Unmarshal(e.Payload, &work.Owner); err != nil {
+					return err
+				}
+				work.Examining = true
+				work.ExaminationStartedAt = e.At
+			}
+		case runhistory.ExaminationReleasedKind:
+			if work := byRun[*e.ObjectID]; work != nil {
+				work.Examining = false
+				if work.Examiner == nil {
+					work.ExaminationStartedAt = time.Time{}
+				}
+			}
+			for _, work := range byParent[*e.ObjectID] {
+				if works[work.Decision.ItemID] == work && work.Ready && work.ParentRunID == *e.ObjectID {
+					work.Examining = false
+					if work.Examiner == nil {
+						work.ExaminationStartedAt = time.Time{}
+					}
+				}
+			}
+		case runhistory.CandidateReadyKind, runhistory.CandidateRetirementKind, runhistory.CandidatePreparedKind:
+			if work := byRun[*e.ObjectID]; work != nil {
+				var c judgesettle.Candidate
+				if err := json.Unmarshal(e.Payload, &c); err != nil {
+					return err
+				}
+				c.Request = work.Decision.RunRequest
+				c.Seat = work.Decision.Seat
+				work.Candidate = &c
+				// A newer candidate record is a rebased or re-prepared candidate; an
+				// earlier gate or judge verdict was for the pre-rebase head.
+				work.Gated, work.JudgeLanded = false, false
+				if clearedSettleFault[*e.ObjectID] {
+					work.Done = false
+					work.Examining = false
+					work.Examiner = nil
+					work.ExaminationStartedAt = time.Time{}
+				}
+			}
+		case runhistory.CandidateCarriedKind:
+			// A carried candidate is the same work on a rewritten trunk: its bindings are
+			// the replayed ones and any earlier verdict or claim speaks no more, so the
+			// planner examines it again without dispatching a worker run.
+			if work := byRun[*e.ObjectID]; work != nil {
+				var c judgesettle.Candidate
+				if err := json.Unmarshal(e.Payload, &c); err != nil {
+					return err
+				}
+				c.Request, c.Seat = work.Decision.RunRequest, work.Decision.Seat
+				work.BaseSHA = c.BaseSHA
+				work.Candidate = &c
+				work.Gated, work.JudgeLanded, work.Examining, work.Examiner = false, false, false, nil
+				work.ExaminationStartedAt = time.Time{}
+			}
+		case runhistory.CandidateRewriteConflictKind:
+			// A candidate that conflicted during trunk-history rewrite replay is discarded
+			// so only that item returns to a worker on the new trunk.
+			if work := byRun[*e.ObjectID]; work != nil {
+				work.Done = true
+				work.Candidate = nil
+				work.Gated, work.JudgeLanded, work.Examining, work.Examiner = false, false, false, nil
+				work.ExaminationStartedAt = time.Time{}
+			}
+		case JudgeLandedKind:
+			if work := byRun[*e.ObjectID]; work != nil {
+				var c judgesettle.Candidate
+				if err := json.Unmarshal(e.Payload, &c); err != nil {
+					return err
+				}
+				c.Request, c.Seat = work.Decision.RunRequest, work.Decision.Seat
+				work.Candidate, work.Gated, work.JudgeLanded = &c, true, true
+				work.DirtyHold, work.RedCapHold, work.RepairHold = nil, nil, nil
+			}
+		case CandidateGatedKind:
+			if work := byRun[*e.ObjectID]; work != nil {
+				var c judgesettle.Candidate
+				if err := json.Unmarshal(e.Payload, &c); err != nil {
+					return err
+				}
+				c.Request, c.Seat = work.Decision.RunRequest, work.Decision.Seat
+				work.Candidate, work.Gated, work.GateStall = &c, true, nil
+			}
+		case storelog.BoundaryCheckKind:
+			var check storelog.BoundaryCheckPayload
+			if err := json.Unmarshal(e.Payload, &check); err != nil {
+				return err
+			}
+			if !check.Clean {
+				// Continuation checks have segment identities; the payload retains
+				// the attempt's run identity, including standalone resume checks.
+				for _, ref := range check.Runs {
+					if work := byRun[ref.RunID]; work != nil {
+						work.BoundaryFailed = true
+					}
+				}
+			}
+		case runhistory.LoopOrphanedKind:
+			if work := byRun[*e.ObjectID]; work != nil {
+				var interrupted runhistory.OrphanedRunEffect
+				if err := json.Unmarshal(e.Payload, &interrupted); err != nil {
+					return err
+				}
+				work.Orphaned, work.ResumeAfterRestart, work.InterruptedProvenance, work.RunLost = true, interrupted.ResumeAfterRestart, interrupted.Provenance, interrupted.RunLost
+			}
+		case heavyproof.RedCapHeldKind:
+			if work := byRun[*e.ObjectID]; work != nil {
+				var hold RedCapHold
+				if err := json.Unmarshal(e.Payload, &hold); err != nil {
+					return err
+				}
+				hold.Candidate.Request, hold.Candidate.Seat = work.Decision.RunRequest, work.Decision.Seat
+				work.RedCapHold, work.Candidate, work.Gated = &hold, &hold.Candidate, true
+			}
+		case CandidateDiscardedKind:
+			// A discarded candidate's holds speak no more, including a replayed one.
+			discarded[*e.ObjectID] = true
+			if work := byRun[*e.ObjectID]; work != nil {
+				work.DirtyHold, work.RedCapHold, work.RepairHold, work.GateStall = nil, nil, nil, nil
+			}
+		case lanepool.DirtyHeldKind:
+			if work := byRun[*e.ObjectID]; work != nil && !discarded[*e.ObjectID] {
+				var hold DirtyHold
+				if err := json.Unmarshal(e.Payload, &hold); err != nil {
+					return err
+				}
+				work.DirtyHold = &hold
+				work.Candidate = &hold.Candidate
+			}
+		case gatespans.GateStallHeldKind:
+			if work := byRun[*e.ObjectID]; work != nil {
+				var hold GateStallHold
+				if err := json.Unmarshal(e.Payload, &hold); err != nil {
+					return err
+				}
+				hold.Candidate.Request, hold.Candidate.Seat = work.Decision.RunRequest, work.Decision.Seat
+				work.GateStall, work.Candidate = &hold, &hold.Candidate
+			}
+		case RepairHeldKind:
+			if work := byRun[*e.ObjectID]; work != nil && !discarded[*e.ObjectID] {
+				var hold RepairHold
+				if err := json.Unmarshal(e.Payload, &hold); err != nil {
+					return err
+				}
+				work.RepairHold = &hold
+			}
+		case runhistory.ItemFaultClearedKind:
+			var fault runhistory.ItemFault
+			if err := json.Unmarshal(e.Payload, &fault); err != nil {
+				return err
+			}
+			if work := byRun[fault.RunID]; work != nil && fault.Reason == drainmodel.StopHostBoundaryViolation {
+				work.BoundaryFailed = false
+			}
+			if work := byRun[fault.RunID]; work != nil && fault.Reason == gatespans.ReasonGateStalled {
+				work.GateStall = nil
+			}
+			if fault.Reason == runhistory.ReasonSettleFailed && fault.RunID != "" {
+				clearedSettleFault[fault.RunID] = true
+				if work := byRun[fault.RunID]; work != nil && work.Candidate != nil {
+					work.Examining = false
+					work.Examiner = nil
+					work.ExaminationStartedAt = time.Time{}
+					work.Gated = false
+					if work.Done {
+						work.Done = false
+						work.LaneReleased = true
+					}
+				}
+			}
+		case runhistory.ExaminationOwnerKind:
+			if work := byRun[*e.ObjectID]; work != nil {
+				if err := json.Unmarshal(e.Payload, &work.Examiner); err != nil {
+					return err
+				}
+				if work.Examiner != nil {
+					work.ExaminationStartedAt = e.At
+				} else if !work.Examining {
+					work.ExaminationStartedAt = time.Time{}
+				}
+			}
+		case stager.CandidateReleaseStartedKind, stager.CandidateLaneKind:
+			if work := byRun[*e.ObjectID]; work != nil {
+				var lane CandidateLane
+				if err := json.Unmarshal(e.Payload, &lane); err != nil {
+					return err
+				}
+				lane.Candidate.Request, lane.Candidate.Seat = work.Decision.RunRequest, work.Decision.Seat
+				work.Candidate = &lane.Candidate
+				work.LaneReleased, work.LaneKeepReason, work.HeldFence, work.HeldStage = lane.Released, lane.Reason, lane.Fence, lane.Stage
+				if e.Kind == stager.CandidateReleaseStartedKind {
+					work.ReleasePending = lane.ResetSHA
+				} else if lane.Released {
+					work.ReleasePending = ""
+				}
+				if clearedSettleFault[*e.ObjectID] {
+					work.Done = false
+					work.Gated = false
+					work.Examining = false
+					work.Examiner = nil
+					work.ExaminationStartedAt = time.Time{}
+				}
+			}
+		case stager.CandidateAssignedKind:
+			if work := byRun[*e.ObjectID]; work != nil {
+				work.LaneReleased, work.LaneKeepReason, work.ReleasePending = false, "", ""
+				if err := json.Unmarshal(e.Payload, work); err != nil {
+					return err
+				}
+				if work.Ready && work.ParentRunID != "" {
+					byParent[work.ParentRunID] = append(byParent[work.ParentRunID], work)
+				}
+				if work.Candidate != nil {
+					work.Candidate.Request, work.Candidate.Seat = work.Decision.RunRequest, work.Decision.Seat
+				}
+				if work.Examining || work.Examiner != nil {
+					if work.ExaminationStartedAt.IsZero() {
+						work.ExaminationStartedAt = e.At
+					}
+				} else {
+					work.ExaminationStartedAt = time.Time{}
+				}
+			}
+		case stager.CandidateStagedKind:
+			if work := byRun[*e.ObjectID]; work != nil {
+				work.NeedsStage = false
+			}
+		case runhistory.DispatchStagedKind:
+			if work := byRun[*e.ObjectID]; work != nil {
+				var staged DispatchStaged
+				if err := json.Unmarshal(e.Payload, &staged); err != nil {
+					return err
+				}
+				work.Staged = true
+				if staged.BaseSHA != "" {
+					work.BaseSHA = staged.BaseSHA
+				}
+				if staged.Decision.RunRequest != nil {
+					work.Decision = staged.Decision
+				}
+				work.StagedWorktree = staged.WorktreePath
+				work.StagedRequestPath = staged.RequestPath
+			}
+		case runhistory.DesignQuotaRefusedKind:
+			if work := byRun[*e.ObjectID]; work != nil {
+				if err := json.Unmarshal(e.Payload, &work.DesignQuotaBackend); err != nil {
+					return err
+				}
+			}
+		case runhistory.ExaminationDoneKind:
+			if work := byRun[*e.ObjectID]; work != nil {
+				work.Done = true
+				work.ExaminationStartedAt = time.Time{}
+			}
+			delete(clearedSettleFault, *e.ObjectID)
+		case storelog.CandidateRegateKind:
+			if work := byRun[*e.ObjectID]; work != nil && work.Candidate != nil {
+				work.Done = false
+				work.Gated = false
+				work.JudgeLanded = false
+				work.Examining = false
+				work.Examiner = nil
+				work.Orphaned = false
+				work.ExaminationStartedAt = time.Time{}
+				work.GateStall = nil
+				work.DirtyHold = nil
+				work.RedCapHold = nil
+				work.RepairHold = nil
+				if work.Decision.ItemID != "" {
+					works[work.Decision.ItemID] = work
+				}
+			}
+		}
+	}
+	if meta != nil {
+		meta.State = s
+		meta.Last = events[len(events)-1]
+		meta.Count = len(events)
+	}
+	return nil
+}

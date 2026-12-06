@@ -22,29 +22,6 @@ import (
 // earlier ending of the same item goes to the design seat with both records instead
 // (repeatedEnding, readRepeatedEnding).
 
-// ReturnedEnding is one worker run's ending as the item's next run is given it: the run,
-// the step that refused it, the refusal's own words, and the gate checks that failed with
-// where their output is.
-type ReturnedEnding struct {
-	WorkerSession *WorkerSession `json:"worker_session,omitempty"`
-	RunID         string         `json:"run_id"`
-	Cause         string         `json:"cause"`
-	Detail        string         `json:"detail,omitempty"`
-	// Checks are the gate checks that failed, for a gate refusal.
-	Checks []EndingCheck `json:"checks,omitempty"`
-	// Restart marks the ending of a candidate the drain discarded after its second
-	// identical squash conflict: the next run is a fresh attempt from the current trunk,
-	// and its brief says so instead of asking for a reconciliation (D-JL12).
-	Restart bool `json:"restart,omitempty"`
-	// Replan is a verify-not-done ending whose findings say the plan was wrong; its next
-	// run is the plan step, not the build step.
-	Replan bool `json:"replan,omitempty"`
-	// ScopeEscapes are the paths a piece wrote outside its own write_scope but inside its
-	// item's; the ending returns to that piece (pieceScopeReturn).
-	ScopeEscapes   []string `json:"scope_escapes,omitempty"`
-	ReadOnlyEscape bool     `json:"read_only_escape,omitempty"`
-}
-
 // returnedBrief is the brief's section for a run dispatched with an earlier run's ending:
 // what refused it, in the refusal's own words and the failing checks' own logs, and where
 // the earlier run's work is kept.

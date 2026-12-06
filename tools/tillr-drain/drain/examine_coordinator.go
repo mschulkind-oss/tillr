@@ -228,13 +228,13 @@ func (l *Loop) findExaminableRuns(ctx context.Context) ([]examinableRun, error) 
 			if !pendingWorkStateEligible(declared.Parsed, work, itemState, itemKind) {
 				continue
 			}
-			if len(work.resumes) != 0 {
+			if len(work.Resumes) != 0 {
 				liveFound := false
 				for _, node := range parallelNodes(work.Decision) {
 					if node.RunRequest == nil {
 						continue
 					}
-					live, err := liveContinuation(r, work.resumes[node.RunRequest.RunID], node, at)
+					live, err := liveContinuation(r, work.Resumes[node.RunRequest.RunID], node, at)
 					if err != nil {
 						return err
 					}

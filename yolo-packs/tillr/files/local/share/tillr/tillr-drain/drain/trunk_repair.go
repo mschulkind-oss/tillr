@@ -789,7 +789,7 @@ func (l *Loop) rebaseWorkflowLaneOntoTarget(ctx context.Context, decision *Decis
 		Worktree: worktree,
 		BaseSHA:  itemBase,
 		HeadSHA:  headBefore,
-		Workflow: decision.workflowRef(),
+		Workflow: decision.WorkflowRef(),
 	}
 	if err := l.restoreCandidateLane(ctx, cand, headBefore); err != nil {
 		return false, err

@@ -114,12 +114,12 @@ func (l *Loop) claimWorkerSettlement(ctx context.Context, itemID, runID string, 
 		if err != nil || len(leases) > 0 {
 			return err
 		}
-		if len(work.resumes) != 0 {
+		if len(work.Resumes) != 0 {
 			for _, node := range parallelNodes(d) {
 				if node.RunRequest == nil {
 					continue
 				}
-				live, err := liveContinuation(r, work.resumes[node.RunRequest.RunID], node, at)
+				live, err := liveContinuation(r, work.Resumes[node.RunRequest.RunID], node, at)
 				if err != nil {
 					return err
 				}
@@ -328,12 +328,12 @@ func (l *Loop) holdUnsettledExamination(ctx context.Context, d Decision, work *p
 		if !pendingWorkStateEligible(declared.Parsed, w, itemState, itemKind) {
 			return nil
 		}
-		if len(w.resumes) != 0 {
+		if len(w.Resumes) != 0 {
 			for _, node := range parallelNodes(w.Decision) {
 				if node.RunRequest == nil {
 					continue
 				}
-				live, err := liveContinuation(r, w.resumes[node.RunRequest.RunID], node, at)
+				live, err := liveContinuation(r, w.Resumes[node.RunRequest.RunID], node, at)
 				if err != nil {
 					return err
 				}

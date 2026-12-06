@@ -151,7 +151,7 @@ func TestAStaleUnsharedCacheDoesNotTriageAFinishedItem(t *testing.T) {
 		}
 		avail := append([]string(nil), l.cfg.Lanes...)
 		tick := Pass{Now: l.cfg.Now().UTC().Format(time.RFC3339Nano), AvailableLanes: &avail,
-			docPrereqs: &bgactors.DocPrereqsCache{Valid: true, Unshared: map[string]bool{"item-request": true}}}
+			DocPrereqs: &bgactors.DocPrereqsCache{Valid: true, Unshared: map[string]bool{"item-request": true}}}
 		envs, err := planDefinition(r, tick, l.cfg.Policy, l.questions, declared.Parsed)
 		if err != nil {
 			return err

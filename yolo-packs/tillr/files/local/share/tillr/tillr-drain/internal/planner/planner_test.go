@@ -1,0 +1,263 @@
+package planner
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
+	"github.com/mschulkind-oss/tillr-drain/internal/gatespans"
+	"github.com/mschulkind-oss/tillr-drain/internal/judgesettle"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
+	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/checkresult"
+	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+func TestPassValidationAndPlansItem(t *testing.T) {
+	t.Parallel()
+
+	p := Pass{}
+	at, err := p.At()
+	if err != nil {
+		t.Fatalf("empty Now At(): %v", err)
+	}
+	if !at.Equal(time.Unix(0, 0).UTC()) {
+		t.Fatalf("empty Now At() = %v, want epoch", at)
+	}
+
+	p.Now = "2026-12-05T12:00:00Z"
+	if err := p.Check(); err != nil {
+		t.Fatalf("valid Pass.Check(): %v", err)
+	}
+
+	neg := -1
+	p.MaxDispatches = &neg
+	if err := p.Check(); err == nil {
+		t.Fatal("expected error for negative MaxDispatches")
+	}
+
+	p = Pass{Now: "not-a-timestamp"}
+	if err := p.Check(); err == nil {
+		t.Fatal("expected error for invalid Now timestamp")
+	}
+
+	if (Pass{}).ExpressBounded() {
+		t.Fatal("zero Pass should not be ExpressBounded")
+	}
+	if !(Pass{ExpressLimitSet: true}).ExpressBounded() {
+		t.Fatal("Pass with ExpressLimitSet=true should be ExpressBounded")
+	}
+	if !(Pass{ExpressLimit: 2}).ExpressBounded() {
+		t.Fatal("Pass with ExpressLimit=2 should be ExpressBounded")
+	}
+
+	p = Pass{ExamineItem: "item-a"}
+	if !p.PlansItem("item-a", nil) || p.PlansItem("item-b", nil) {
+		t.Fatalf("PlansItem with ExamineItem=item-a failed")
+	}
+	p = Pass{ExamineItems: map[string]bool{"item-b": true}}
+	if p.PlansItem("item-a", nil) || !p.PlansItem("item-b", nil) {
+		t.Fatalf("PlansItem with ExamineItems={item-b} failed")
+	}
+}
+
+func TestDecisionHelpers(t *testing.T) {
+	t.Parallel()
+
+	d := Decision{
+		ItemID:     "item-a",
+		RunRequest: &run.Request{RunID: "run-1", Backend: "pi"},
+		Parallel: []Decision{
+			{ItemID: "item-a", RunRequest: &run.Request{RunID: "run-2", Backend: "pi"}},
+		},
+	}
+	nodes := ParallelNodes(d)
+	if len(nodes) != 2 || nodes[0].Parallel != nil || nodes[0].RunRequest.RunID != "run-1" || nodes[1].RunRequest.RunID != "run-2" {
+		t.Fatalf("ParallelNodes = %+v", nodes)
+	}
+
+	if QuotaSingleRun(d) {
+		t.Fatal("expected QuotaSingleRun=false when Parallel is non-empty")
+	}
+	d.Parallel = nil
+	if !QuotaSingleRun(d) {
+		t.Fatal("expected QuotaSingleRun=true for single-worker request")
+	}
+	if got := d.WorkflowRef(); got != flowgraph.SingleWorkerWorkflow {
+		t.Fatalf("WorkflowRef() = %q, want %q", got, flowgraph.SingleWorkerWorkflow)
+	}
+	d.Workflow = &flowgraph.Workflow{Name: "custom", Version: 3}
+	if got := d.WorkflowRef(); got != "custom@v3" {
+		t.Fatalf("WorkflowRef() = %q, want custom@v3", got)
+	}
+	d.SelectedWorkflow = "selected@v2"
+	if got := d.WorkflowRef(); got != "selected@v2" {
+		t.Fatalf("WorkflowRef() = %q, want selected@v2", got)
+	}
+}
+
+func TestBuildStampAndHolds(t *testing.T) {
+	t.Parallel()
+
+	var empty BuildStamp
+	if empty.Named() {
+		t.Fatal("empty BuildStamp should not be Named")
+	}
+	if len(empty.MissingMetadata()) != 1 || empty.MissingMetadata()[0] != "executable" {
+		t.Fatalf("MissingMetadata() = %v", empty.MissingMetadata())
+	}
+
+	b := BuildStamp{Revision: "abcdef1234567890", Digest: "deadbeef", Executable: "/bin/tillr"}
+	if !b.Named() {
+		t.Fatal("BuildStamp with Revision should be Named")
+	}
+	if len(b.MissingMetadata()) != 0 {
+		t.Fatalf("unexpected MissingMetadata: %v", b.MissingMetadata())
+	}
+	h1, err := b.Hash()
+	if err != nil || h1 == "" {
+		t.Fatalf("Hash() = (%q, %v)", h1, err)
+	}
+	b.Executable = "/other/tillr"
+	h2, err := b.Hash()
+	if err != nil || h1 != h2 {
+		t.Fatalf("Hash() should ignore Executable: %q vs %q (%v)", h1, h2, err)
+	}
+
+	dir := t.TempDir()
+	tmpl := filepath.Join(dir, "brief.md")
+	if err := os.WriteFile(tmpl, []byte("v1"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	hash1, err := RepairTemplateHash(tmpl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold := RepairHold{Inputs: runhistory.RunInputs{ItemBlock: "x"}, Template: tmpl, TemplateHash: hash1}
+	same, err := hold.Unchanged(&runhistory.RunInputs{ItemBlock: "x"}, &tmpl)
+	if err != nil || !same {
+		t.Fatalf("Unchanged = (%v, %v), want (true, nil)", same, err)
+	}
+	if err := os.WriteFile(tmpl, []byte("v2"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	same, err = hold.Unchanged(&runhistory.RunInputs{ItemBlock: "x"}, &tmpl)
+	if err != nil || same {
+		t.Fatalf("Unchanged after template edit = (%v, %v), want (false, nil)", same, err)
+	}
+
+	stall := GateStallHold{GatesInFlight: 3}
+	if !stall.CanRetry(1) {
+		t.Fatal("expected GateStallHold.CanRetry(1) = true")
+	}
+}
+
+func TestReadPendingAndFoldPendingHistory(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	storePath := filepath.Join(t.TempDir(), "tillr.db")
+	st, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	now := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	work := PendingWork{
+		Decision: Decision{
+			ItemID:     "item-1",
+			LaneID:     "lane-1",
+			Seat:       "build",
+			Attempt:    1,
+			RunRequest: &run.Request{RunID: "run-1", ItemID: "item-1", LaneID: "lane-1", Backend: "pi"},
+		},
+		BaseSHA: "base-sha-1",
+	}
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		if err := runhistory.AppendEffect(tx, runhistory.DispatchStartedKind, "run-1", work, now); err != nil {
+			return err
+		}
+		cand := judgesettle.Candidate{ItemID: "item-1", RunID: "run-1", LaneID: "lane-1", BaseSHA: "base-sha-1", HeadSHA: "head-sha-1"}
+		stall := GateStallHold{Candidate: cand, HeadTree: "tree-1", GatesInFlight: 2}
+		if err := runhistory.AppendEffect(tx, gatespans.GateStallHeldKind, "run-1", stall, now.Add(time.Second)); err != nil {
+			return err
+		}
+		verdict := map[string]any{
+			"result": "stalled",
+			"checks": []gatespans.StallObservation{{CheckID: "go-test", Result: "stalled"}},
+		}
+		return runhistory.AppendEffectOn(tx, storelog.GateVerdictKind, "run", "run-1", verdict, now.Add(2*time.Second))
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var works map[string]*PendingWork
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		var rerr error
+		works, rerr = ReadPending(r)
+		return rerr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := works["item-1"]
+	if got == nil {
+		t.Fatal("ReadPending missing item-1")
+	}
+	if got.GateStall == nil || len(got.GateStall.SecondObservations) != 1 || got.GateStall.SecondObservations[0].CheckID != "go-test" {
+		t.Fatalf("unexpected GateStall after fold: %+v", got.GateStall)
+	}
+	if got.Candidate == nil || got.Candidate.Seat != "build" || got.Candidate.Request == nil || got.Candidate.Request.RunID != "run-1" {
+		t.Fatalf("Candidate bindings not populated: %+v", got.Candidate)
+	}
+
+	// Verify FoldPendingHistory handles CandidateGatedKind and CandidateRegateKind directly.
+	payload, _ := json.Marshal(judgesettle.Candidate{ItemID: "item-1", RunID: "run-1", HeadSHA: "head-sha-1"})
+	state := NewPendingHistoryState()
+	state.Works["item-1"] = got
+	state.ByRun["run-1"] = got
+	runID := "run-1"
+	if err := FoldPendingHistory(nil, 0, state, []event.Event{
+		{Kind: CandidateGatedKind, ObjectType: "run", ObjectID: &runID, Payload: payload, At: now.Add(3 * time.Second)},
+		{Kind: runhistory.ExaminationDoneKind, ObjectType: "run", ObjectID: &runID, Payload: []byte(`{}`), At: now.Add(4 * time.Second)},
+		{Kind: storelog.CandidateRegateKind, ObjectType: "run", ObjectID: &runID, Payload: []byte(`{}`), At: now.Add(5 * time.Second)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got.Done || got.Gated || got.GateStall != nil {
+		t.Fatalf("CandidateRegateKind should clear Done/Gated/GateStall, got %+v", got)
+	}
+
+	// Verify custom classifier hook on FoldPendingHistoryWithMeta.
+	state2 := NewPendingHistoryState()
+	verdictPayload, _ := json.Marshal(map[string]any{
+		"result": "custom-stalled",
+		"checks": []gatespans.StallObservation{{CheckID: "chk-1", Result: "custom-stalled"}},
+	})
+	dispatchPayload, _ := json.Marshal(work)
+	stallPayload, _ := json.Marshal(GateStallHold{Candidate: judgesettle.Candidate{ItemID: "item-1", RunID: "run-1"}, HeadTree: "t1"})
+	err = FoldPendingHistoryWithMeta(nil, 0, state2, []event.Event{
+		{Kind: runhistory.DispatchStartedKind, ObjectType: "run", ObjectID: &runID, Payload: dispatchPayload, At: now, Seq: 1},
+		{Kind: gatespans.GateStallHeldKind, ObjectType: "run", ObjectID: &runID, Payload: stallPayload, At: now, Seq: 2},
+		{Kind: storelog.GateVerdictKind, ObjectType: "run", ObjectID: &runID, Payload: verdictPayload, At: now, Seq: 3},
+	}, &PendingFoldMeta{
+		Classify: func(obs checkresult.Observation) checkresult.Result {
+			if obs.Word == "custom-stalled" {
+				return checkresult.Result{Outcome: checkresult.Unknown, Detail: checkresult.DetailStalled}
+			}
+			return checkresult.Classify(obs)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(state2.Works["item-1"].GateStall.SecondObservations) != 1 {
+		t.Fatalf("custom classifier did not record second observation")
+	}
+}

@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
@@ -30,7 +29,6 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
-	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/statepartition"
@@ -45,686 +43,12 @@ func init() {
 	}
 }
 
-// resumedSegment is set only by the validated, deduplicated run.resume fold.
-// The runs row still describes the previous finish until this segment ends.
-type resumedSegment struct {
-	seq                 int64
-	at                  time.Time
-	itemID, runID, lane string
-}
-
-type pendingWork struct {
-	resumes        map[string]resumedSegment
-	LoopID         string         `json:"loop_id,omitempty"`
-	Examining      bool           `json:"examining,omitempty"`
-	Ready          bool           `json:"ready,omitempty"`
-	Staged         bool           `json:"staged,omitempty"`
-	Gated          bool           `json:"-"`
-	JudgeLanded    bool           `json:"-"`
-	ParentRunID    string         `json:"parent_run_id,omitempty"`
-	GateStall      *gateStallHold `json:"gate_stall,omitempty"`
-	DirtyHold      *dirtyHold     `json:"dirty_hold,omitempty"`
-	RedCapHold     *redCapHold    `json:"red_cap_hold,omitempty"`
-	RepairHold     *repairHold    `json:"repair_hold,omitempty"`
-	Decision       Decision       `json:"decision"`
-	Examiner       *LoopOwner     `json:"examination_owner,omitempty"`
-	Owner          *LoopOwner     `json:"loop_owner,omitempty"`
-	BaseSHA        string         `json:"base_sha"`
-	Candidate      *Candidate     `json:"candidate,omitempty"`
-	Done           bool           `json:"-"`
-	Orphaned       bool           `json:"-"`
-	BoundaryFailed bool           `json:"boundary_failed,omitempty"`
-	LaneReleased   bool           `json:"lane_released,omitempty"`
-	Optimistic     bool           `json:"-"` // shadow claim, not folded from the store
-	LaneKeepReason string         `json:"lane_keep_reason,omitempty"`
-	HeldFence      string         `json:"held_fence,omitempty"`
-	HeldStage      *heldLaneStage `json:"held_stage,omitempty"`
-	NeedsStage     bool           `json:"needs_stage,omitempty"`
-	ReleasePending string         `json:"release_pending,omitempty"`
-
-	ResumeAfterRestart    bool      `json:"-"`
-	InterruptedProvenance string    `json:"-"`
-	RunLost               string    `json:"-"`
-	DesignQuotaBackend    string    `json:"-"`
-	ReopenedPausedJudge   bool      `json:"-"`
-	LaneBusyByOther       bool      `json:"-"`
-	ReopenedHeadSHA       string    `json:"-"`
-	ReopenedBaseSHA       string    `json:"-"`
-	ReopenedWriterRunID   string    `json:"-"`
-	ConflictHeadSHA       string    `json:"-"`
-	ConflictTrunkSHA      string    `json:"-"`
-	ConflictPaths         []string  `json:"-"`
-	StagedWorktree        string    `json:"-"`
-	StagedRequestPath     string    `json:"-"`
-	examinationStartedAt  time.Time `json:"-"`
-	claimSeq              int64     `json:"-"`
-}
-
-func readPending(r *store.Reader) (map[string]*pendingWork, error) {
-	works, _, err := readPendingHistory(r)
-	return works, err
-}
-
-// pendingHistoryKinds are the kinds readPendingHistory folds, and the only ones it reads: it
-// runs inside write transactions, where a read of the whole log (mostly worker records) held
-// the write lock past a landing's busy timeout on 2026-11-19 (whole_log_test.go).
-// TestEveryFoldReadsTheKindsItSelects holds this list to the fold's cases.
-var pendingHistoryKinds = []string{
-	dispatchStartedKind, dispatchStagedKind, nodeAdvancedKind, graphChangedKind,
-	GateVerdictKind, LegacyGateVerdictKind,
-	"land.landing",
-	run.ResumeKind,
-	examinationClaimedKind,
-	examinationReleasedKind,
-	candidateReadyKind, candidateRetirementKind, candidatePreparedKind, candidateCarriedKind,
-	candidateRewriteConflictKind,
-	judgeLandedKind,
-	candidateGatedKind,
-	BoundaryCheckKind,
-	loopOrphanedKind,
-	redCapHeldKind,
-	dirtyHeldKind,
-	gateStallHeldKind,
-	repairHeldKind,
-	itemFaultClearedKind,
-	examinationOwnerKind,
-	candidateReleaseStartedKind, candidateLaneKind,
-	candidateAssignedKind,
-	candidateStagedKind,
-	designQuotaRefusedKind,
-	examinationDoneKind,
-	candidateDiscardedKind,
-	CandidateRegateKind,
-}
-
-// pendingFolds counts full pending-history folds in this process: observation
-// for tests that keep an application's fold in its read phase.
-var pendingFolds atomic.Int64
-
-// pendingDeltaFoldHook observes the fold itself, including incremental reads.
-var pendingDeltaFoldHook func()
-
-// pendingHistoryHead marks the event sequence covered by a read-phase fold.
-// Keep every attempt's effective examination state, including superseded dispatches.
-// Second-failure routing needs the same continuation semantics as current planning.
-func readPendingHistory(r *store.Reader) (map[string]*pendingWork, map[string]*pendingWork, error) {
-	state, err := readPendingHistoryState(r)
-	if err != nil {
-		return nil, nil, err
-	}
-	return state.works, state.byRun, nil
-}
-
-func readPendingHistoryWithClassifier(r *store.Reader, classify func(checkresult.Observation) checkresult.Result) (map[string]*pendingWork, map[string]*pendingWork, error) {
-	if classify == nil {
-		return readPendingHistory(r)
-	}
-	state := newPendingHistoryState()
-	if err := foldPendingHistoryWithMeta(r, 0, state, nil, &pendingFoldMeta{classify: classify}); err != nil {
-		return nil, nil, err
-	}
-	return state.works, state.byRun, nil
-}
-
-// readPendingHistoryForItems folds pendingHistoryKinds scoped to itemIDs and runIDs
-// via events_by_object so callers never scan finished items' dispatch history.
-func readPendingHistoryForItems(r *store.Reader, itemIDs, runIDs []string) (map[string]*pendingWork, map[string]*pendingWork, error) {
-	pendingFolds.Add(1)
-	state := newPendingHistoryState()
-	if len(itemIDs) == 0 && len(runIDs) == 0 {
-		return state.works, state.byRun, nil
-	}
-	objectIDs := make([]string, 0, len(itemIDs)+len(runIDs))
-	objectIDs = append(objectIDs, itemIDs...)
-	objectIDs = append(objectIDs, runIDs...)
-	events, err := r.EventsForObjects(0, objectIDs, pendingHistoryKinds...)
-	if err != nil {
-		return nil, nil, err
-	}
-	if len(events) > 0 {
-		if err := foldPendingHistory(r, 0, state, events); err != nil {
-			return nil, nil, err
-		}
-	}
-	if err := reopenPausedJudgeUnreadableForItems(r, state, itemIDs); err != nil {
-		return nil, nil, err
-	}
-	return state.works, state.byRun, nil
-}
-
-type pendingHistoryState struct {
-	works, byRun                map[string]*pendingWork
-	byParent                    map[string][]*pendingWork
-	judged, segments, discarded map[string]bool
-	clearedSettleFault          map[string]bool
-}
-
-func newPendingHistoryState() *pendingHistoryState {
-	return &pendingHistoryState{
-		works: map[string]*pendingWork{}, byRun: map[string]*pendingWork{},
-		byParent: map[string][]*pendingWork{},
-		judged:   map[string]bool{}, segments: map[string]bool{}, discarded: map[string]bool{},
-		clearedSettleFault: map[string]bool{},
-	}
-}
-
-func readPendingHistoryState(r *store.Reader) (*pendingHistoryState, error) {
-	return readPendingHistoryStateWithHook(r, nil)
-}
-
-func readPendingHistoryStateWithHook(r *store.Reader, hook func()) (*pendingHistoryState, error) {
-	pendingFolds.Add(1)
-	if hook != nil {
-		hook()
-	}
-	return readPendingHistoryStateCached(r)
-}
-
-// foldPendingHistory extends a private state with ordered events, or reads the
-// relevant kinds after seq if no events were supplied.
-func foldPendingHistory(r *store.Reader, seq int64, s *pendingHistoryState, events []event.Event) error {
-	return foldPendingHistoryWithMeta(r, seq, s, events, nil)
-}
-
-type pendingFoldMeta struct {
-	cow      bool
-	state    *pendingHistoryState
-	last     event.Event
-	count    int
-	classify func(checkresult.Observation) checkresult.Result
-}
-
-func foldPendingHistoryWithMeta(r *store.Reader, seq int64, s *pendingHistoryState, events []event.Event, meta *pendingFoldMeta) error {
-	if pendingDeltaFoldHook != nil {
-		pendingDeltaFoldHook()
-	}
-	if events == nil {
-		var err error
-		events, err = r.EventsOfKind(seq, pendingHistoryKinds...)
-		if err != nil {
-			return err
-		}
-	}
-	if len(events) == 0 {
-		if meta != nil {
-			meta.state = s
-		}
-		return nil
-	}
-	if meta != nil && meta.cow {
-		s = clonePendingHistoryForDelta(s, events)
-	}
-	if s.byParent == nil {
-		s.byParent = map[string][]*pendingWork{}
-		for _, w := range s.works {
-			if w != nil && w.Ready && w.ParentRunID != "" {
-				s.byParent[w.ParentRunID] = append(s.byParent[w.ParentRunID], w)
-			}
-		}
-	}
-	pendingEventsFolded.Add(int64(len(events)))
-	if path, err := readerStorePath(r); err == nil && path != "" {
-		pendingHistoryCacheFor(path).eventsFolded.Add(int64(len(events)))
-	}
-	if s.clearedSettleFault == nil {
-		s.clearedSettleFault = map[string]bool{}
-	}
-	works, byRun, byParent, judged, segments, discarded, clearedSettleFault := s.works, s.byRun, s.byParent, s.judged, s.segments, s.discarded, s.clearedSettleFault
-	for _, e := range events {
-		if e.ObjectID == nil {
-			continue
-		}
-		switch e.Kind {
-		case dispatchStartedKind, nodeAdvancedKind, graphChangedKind:
-			var work pendingWork
-			if err := json.Unmarshal(e.Payload, &work); err != nil {
-				return err
-			}
-			if work.Candidate != nil {
-				work.Candidate.Request, work.Candidate.Seat = work.Decision.RunRequest, work.Decision.Seat
-			}
-			if work.Examining || work.Examiner != nil {
-				work.examinationStartedAt = e.At
-			}
-			if prev := works[work.Decision.ItemID]; prev != nil && !prev.Done && prev.Decision.Attempt == work.Decision.Attempt && prev.claimSeq > 0 {
-				work.claimSeq = prev.claimSeq
-			} else {
-				work.claimSeq = e.Seq
-			}
-			works[work.Decision.ItemID] = &work
-			byRun[*e.ObjectID] = &work
-			if work.Ready && work.ParentRunID != "" {
-				byParent[work.ParentRunID] = append(byParent[work.ParentRunID], &work)
-			}
-			// Every sibling belongs to this pending set. Standalone continuation
-			// may name any one of them, not just the primary dispatch run.
-			for _, node := range parallelNodes(work.Decision) {
-				if node.RunRequest != nil {
-					byRun[node.RunRequest.RunID] = &work
-				}
-			}
-		case GateVerdictKind, LegacyGateVerdictKind:
-			if e.ObjectType == "run" {
-				judged[*e.ObjectID] = true
-				if work := byRun[*e.ObjectID]; work != nil && work.GateStall != nil {
-					var verdict struct {
-						Result string             `json:"result"`
-						Checks []StallObservation `json:"checks"`
-					}
-					if err := json.Unmarshal(e.Payload, &verdict); err != nil {
-						return err
-					}
-					classify := classifyCheck
-					if meta != nil && meta.classify != nil {
-						classify = meta.classify
-					}
-					runRes := classify(checkresult.Observation{
-						Source: checkresult.ResultWord,
-						Word:   verdict.Result,
-					})
-					if runRes.Outcome == checkresult.Unknown && runRes.Detail == checkresult.DetailStalled {
-						for _, check := range verdict.Checks {
-							res := classify(checkresult.Observation{
-								Check:  check.CheckID,
-								Source: checkresult.ResultWord,
-								Word:   check.Result,
-							})
-							if res.Outcome == checkresult.Unknown && res.Detail == checkresult.DetailStalled {
-								work.GateStall.SecondObservations = append(work.GateStall.SecondObservations, check)
-							}
-						}
-					}
-				}
-			}
-		case "land.landing":
-			var landing struct {
-				RunID         string   `json:"run_id"`
-				Result        string   `json:"result"`
-				HeadSHA       string   `json:"head_sha"`
-				TrunkBefore   string   `json:"trunk_before"`
-				TrunkAfter    string   `json:"trunk_after"`
-				ConflictPaths []string `json:"conflict_paths"`
-			}
-			if err := json.Unmarshal(e.Payload, &landing); err != nil {
-				return err
-			}
-			judged[landing.RunID] = true
-			if work := byRun[landing.RunID]; work != nil {
-				if landing.Result == LandSquashConflict {
-					trunk := landing.TrunkAfter
-					if trunk == "" {
-						trunk = landing.TrunkBefore
-					}
-					work.ConflictHeadSHA = landing.HeadSHA
-					work.ConflictTrunkSHA = trunk
-					work.ConflictPaths = slices.Clone(landing.ConflictPaths)
-				} else {
-					work.ConflictHeadSHA = ""
-					work.ConflictTrunkSHA = ""
-					work.ConflictPaths = nil
-				}
-			}
-		case run.ResumeKind:
-			// Exec emits this in the claim transaction, after run.allocate and
-			// before the continued process starts. A terminal record alone is
-			// not continuation authorization. Replayed segment events must not
-			// undo a later examination of that same segment.
-			var segment struct {
-				Request   *run.Request `json:"request,omitempty"`
-				RunID     string       `json:"run_id"`
-				ItemID    string       `json:"item_id"`
-				LaneID    string       `json:"lane_id"`
-				Backend   string       `json:"backend"`
-				SessionID string       `json:"session_id"`
-				ResumedAt string       `json:"resumed_at"`
-			}
-			if err := json.Unmarshal(e.Payload, &segment); err != nil {
-				return err
-			}
-			key := fmt.Sprintf("%s@%d:%s", *e.ObjectID, e.At.UnixMilli(), e.Payload)
-			if segments[key] {
-				continue
-			}
-			segments[key] = true
-			work := byRun[*e.ObjectID]
-			if e.ObjectType != "run" || work == nil || judged[*e.ObjectID] || work.Gated || work.Decision.RunRequest == nil {
-				continue
-			}
-			req := work.Decision.RunRequest
-			for _, node := range parallelNodes(work.Decision) {
-				if node.RunRequest != nil && node.RunRequest.RunID == *e.ObjectID {
-					req = node.RunRequest
-					break
-				}
-			}
-			if segment.RunID != req.RunID || segment.ItemID != req.ItemID || segment.LaneID != work.Decision.LaneID || !run.IsSessionID(segment.SessionID) || segment.ResumedAt == "" {
-				continue
-			}
-			if segment.Request != nil && segment.Backend != req.Backend && quotaSingleRun(work.Decision) {
-				next := *segment.Request
-				if next.RunID == req.RunID && next.ItemID == req.ItemID && next.LaneID == req.LaneID && next.Backend == segment.Backend && next.Resume && next.FreshSession {
-					next.Resume, next.FreshSession, next.ResumePrompt = false, false, ""
-					work.Decision.RunRequest = &next
-					req = &next
-				}
-			}
-			if segment.Backend != req.Backend {
-				continue
-			}
-			if work.resumes == nil {
-				work.resumes = map[string]resumedSegment{}
-			}
-			work.resumes[req.RunID] = resumedSegment{seq: e.Seq, at: e.At, itemID: segment.ItemID, runID: segment.RunID, lane: segment.LaneID}
-			resumingOwner := work.Examiner
-			if resumingOwner == nil {
-				resumingOwner = work.Owner
-			}
-			if work.Done {
-				// Standalone resume after examination settled stays unowned.
-				resumingOwner = nil
-			}
-			work.Done, work.Orphaned, work.Examining, work.ResumeAfterRestart, work.InterruptedProvenance, work.RunLost = false, false, false, false, "", ""
-			work.Owner, work.Examiner, work.Candidate, work.DirtyHold, work.RepairHold, work.GateStall = resumingOwner, nil, nil, nil, nil, nil
-			work.examinationStartedAt = time.Time{}
-		case examinationClaimedKind:
-			if work := byRun[*e.ObjectID]; work != nil {
-				if err := json.Unmarshal(e.Payload, &work.Owner); err != nil {
-					return err
-				}
-				work.Examining = true
-				work.examinationStartedAt = e.At
-			}
-		case examinationReleasedKind:
-			if work := byRun[*e.ObjectID]; work != nil {
-				work.Examining = false
-				if work.Examiner == nil {
-					work.examinationStartedAt = time.Time{}
-				}
-			}
-			for _, work := range byParent[*e.ObjectID] {
-				if works[work.Decision.ItemID] == work && work.Ready && work.ParentRunID == *e.ObjectID {
-					work.Examining = false
-					if work.Examiner == nil {
-						work.examinationStartedAt = time.Time{}
-					}
-				}
-			}
-		case candidateReadyKind, candidateRetirementKind, candidatePreparedKind:
-			if work := byRun[*e.ObjectID]; work != nil {
-				var c Candidate
-				if err := json.Unmarshal(e.Payload, &c); err != nil {
-					return err
-				}
-				c.Request = work.Decision.RunRequest
-				c.Seat = work.Decision.Seat
-				work.Candidate = &c
-				// A newer candidate record is a rebased or re-prepared candidate; an
-				// earlier gate or judge verdict was for the pre-rebase head.
-				work.Gated, work.JudgeLanded = false, false
-				if clearedSettleFault[*e.ObjectID] {
-					work.Done = false
-					work.Examining = false
-					work.Examiner = nil
-					work.examinationStartedAt = time.Time{}
-				}
-			}
-		case candidateCarriedKind:
-			// A carried candidate is the same work on a rewritten trunk: its bindings are
-			// the replayed ones and any earlier verdict or claim speaks no more, so the
-			// planner examines it again without dispatching a worker run.
-			if work := byRun[*e.ObjectID]; work != nil {
-				var c Candidate
-				if err := json.Unmarshal(e.Payload, &c); err != nil {
-					return err
-				}
-				c.Request, c.Seat = work.Decision.RunRequest, work.Decision.Seat
-				work.BaseSHA = c.BaseSHA
-				work.Candidate = &c
-				work.Gated, work.JudgeLanded, work.Examining, work.Examiner = false, false, false, nil
-				work.examinationStartedAt = time.Time{}
-			}
-		case candidateRewriteConflictKind:
-			// A candidate that conflicted during trunk-history rewrite replay is discarded
-			// so only that item returns to a worker on the new trunk.
-			if work := byRun[*e.ObjectID]; work != nil {
-				work.Done = true
-				work.Candidate = nil
-				work.Gated, work.JudgeLanded, work.Examining, work.Examiner = false, false, false, nil
-				work.examinationStartedAt = time.Time{}
-			}
-		case judgeLandedKind:
-			if work := byRun[*e.ObjectID]; work != nil {
-				var c Candidate
-				if err := json.Unmarshal(e.Payload, &c); err != nil {
-					return err
-				}
-				c.Request, c.Seat = work.Decision.RunRequest, work.Decision.Seat
-				work.Candidate, work.Gated, work.JudgeLanded = &c, true, true
-				work.DirtyHold, work.RedCapHold, work.RepairHold = nil, nil, nil
-			}
-		case candidateGatedKind:
-			if work := byRun[*e.ObjectID]; work != nil {
-				var c Candidate
-				if err := json.Unmarshal(e.Payload, &c); err != nil {
-					return err
-				}
-				c.Request, c.Seat = work.Decision.RunRequest, work.Decision.Seat
-				work.Candidate, work.Gated, work.GateStall = &c, true, nil
-			}
-		case BoundaryCheckKind:
-			var check boundaryCheckPayload
-			if err := json.Unmarshal(e.Payload, &check); err != nil {
-				return err
-			}
-			if !check.Clean {
-				// Continuation checks have segment identities; the payload retains
-				// the attempt's run identity, including standalone resume checks.
-				for _, ref := range check.Runs {
-					if work := byRun[ref.RunID]; work != nil {
-						work.BoundaryFailed = true
-					}
-				}
-			}
-		case loopOrphanedKind:
-			if work := byRun[*e.ObjectID]; work != nil {
-				var interrupted orphanedRunEffect
-				if err := json.Unmarshal(e.Payload, &interrupted); err != nil {
-					return err
-				}
-				work.Orphaned, work.ResumeAfterRestart, work.InterruptedProvenance, work.RunLost = true, interrupted.ResumeAfterRestart, interrupted.Provenance, interrupted.RunLost
-			}
-		case redCapHeldKind:
-			if work := byRun[*e.ObjectID]; work != nil {
-				var hold redCapHold
-				if err := json.Unmarshal(e.Payload, &hold); err != nil {
-					return err
-				}
-				hold.Candidate.Request, hold.Candidate.Seat = work.Decision.RunRequest, work.Decision.Seat
-				work.RedCapHold, work.Candidate, work.Gated = &hold, &hold.Candidate, true
-			}
-		case candidateDiscardedKind:
-			// A discarded candidate's holds speak no more, including a replayed one.
-			discarded[*e.ObjectID] = true
-			if work := byRun[*e.ObjectID]; work != nil {
-				work.DirtyHold, work.RedCapHold, work.RepairHold, work.GateStall = nil, nil, nil, nil
-			}
-		case dirtyHeldKind:
-			if work := byRun[*e.ObjectID]; work != nil && !discarded[*e.ObjectID] {
-				var hold dirtyHold
-				if err := json.Unmarshal(e.Payload, &hold); err != nil {
-					return err
-				}
-				work.DirtyHold = &hold
-				work.Candidate = &hold.Candidate
-			}
-		case gateStallHeldKind:
-			if work := byRun[*e.ObjectID]; work != nil {
-				var hold gateStallHold
-				if err := json.Unmarshal(e.Payload, &hold); err != nil {
-					return err
-				}
-				hold.Candidate.Request, hold.Candidate.Seat = work.Decision.RunRequest, work.Decision.Seat
-				work.GateStall, work.Candidate = &hold, &hold.Candidate
-			}
-		case repairHeldKind:
-			if work := byRun[*e.ObjectID]; work != nil && !discarded[*e.ObjectID] {
-				var hold repairHold
-				if err := json.Unmarshal(e.Payload, &hold); err != nil {
-					return err
-				}
-				work.RepairHold = &hold
-			}
-		case itemFaultClearedKind:
-			var fault ItemFault
-			if err := json.Unmarshal(e.Payload, &fault); err != nil {
-				return err
-			}
-			if work := byRun[fault.RunID]; work != nil && fault.Reason == StopHostBoundaryViolation {
-				work.BoundaryFailed = false
-			}
-			if work := byRun[fault.RunID]; work != nil && fault.Reason == ReasonGateStalled {
-				work.GateStall = nil
-			}
-			if fault.Reason == ReasonSettleFailed && fault.RunID != "" {
-				clearedSettleFault[fault.RunID] = true
-				if work := byRun[fault.RunID]; work != nil && work.Candidate != nil {
-					work.Examining = false
-					work.Examiner = nil
-					work.examinationStartedAt = time.Time{}
-					work.Gated = false
-					if work.Done {
-						work.Done = false
-						work.LaneReleased = true
-					}
-				}
-			}
-		case examinationOwnerKind:
-			if work := byRun[*e.ObjectID]; work != nil {
-				if err := json.Unmarshal(e.Payload, &work.Examiner); err != nil {
-					return err
-				}
-				if work.Examiner != nil {
-					work.examinationStartedAt = e.At
-				} else if !work.Examining {
-					work.examinationStartedAt = time.Time{}
-				}
-			}
-		case candidateReleaseStartedKind, candidateLaneKind:
-			if work := byRun[*e.ObjectID]; work != nil {
-				var lane candidateLane
-				if err := json.Unmarshal(e.Payload, &lane); err != nil {
-					return err
-				}
-				lane.Candidate.Request, lane.Candidate.Seat = work.Decision.RunRequest, work.Decision.Seat
-				work.Candidate = &lane.Candidate
-				work.LaneReleased, work.LaneKeepReason, work.HeldFence, work.HeldStage = lane.Released, lane.Reason, lane.Fence, lane.Stage
-				if e.Kind == candidateReleaseStartedKind {
-					work.ReleasePending = lane.ResetSHA
-				} else if lane.Released {
-					work.ReleasePending = ""
-				}
-				if clearedSettleFault[*e.ObjectID] {
-					work.Done = false
-					work.Gated = false
-					work.Examining = false
-					work.Examiner = nil
-					work.examinationStartedAt = time.Time{}
-				}
-			}
-		case candidateAssignedKind:
-			if work := byRun[*e.ObjectID]; work != nil {
-				// The payload is the pending state at assignment, and its omitempty
-				// fields drop a false lane_released and an empty keep reason or release
-				// intent. Decoding over the replayed value kept the earlier release's
-				// lane_released, so the newly occupied lane read as free: its next hold
-				// skipped the reset and the pin moved on, leaving a copy of the
-				// candidate on every lane it passed through. The assignment ends that
-				// release, so clear its state first. Everything else decodes over the
-				// replayed value as before, keeping replay-only facts such as a gate
-				// stall's second observations.
-				work.LaneReleased, work.LaneKeepReason, work.ReleasePending = false, "", ""
-				if err := json.Unmarshal(e.Payload, work); err != nil {
-					return err
-				}
-				if work.Ready && work.ParentRunID != "" {
-					byParent[work.ParentRunID] = append(byParent[work.ParentRunID], work)
-				}
-				if work.Candidate != nil {
-					work.Candidate.Request, work.Candidate.Seat = work.Decision.RunRequest, work.Decision.Seat
-				}
-				if work.Examining || work.Examiner != nil {
-					if work.examinationStartedAt.IsZero() {
-						work.examinationStartedAt = e.At
-					}
-				} else {
-					work.examinationStartedAt = time.Time{}
-				}
-			}
-		case candidateStagedKind:
-			if work := byRun[*e.ObjectID]; work != nil {
-				work.NeedsStage = false
-			}
-		case dispatchStagedKind:
-			if work := byRun[*e.ObjectID]; work != nil {
-				var staged dispatchStaged
-				if err := json.Unmarshal(e.Payload, &staged); err != nil {
-					return err
-				}
-				work.Staged = true
-				if staged.BaseSHA != "" {
-					work.BaseSHA = staged.BaseSHA
-				}
-				if staged.Decision.RunRequest != nil {
-					work.Decision = staged.Decision
-				}
-				work.StagedWorktree = staged.WorktreePath
-				work.StagedRequestPath = staged.RequestPath
-			}
-		case designQuotaRefusedKind:
-			if work := byRun[*e.ObjectID]; work != nil {
-				if err := json.Unmarshal(e.Payload, &work.DesignQuotaBackend); err != nil {
-					return err
-				}
-			}
-		case examinationDoneKind:
-			if work := byRun[*e.ObjectID]; work != nil {
-				work.Done = true
-				work.examinationStartedAt = time.Time{}
-			}
-			delete(clearedSettleFault, *e.ObjectID)
-		case CandidateRegateKind:
-			if work := byRun[*e.ObjectID]; work != nil && work.Candidate != nil {
-				work.Done = false
-				work.Gated = false
-				work.JudgeLanded = false
-				work.Examining = false
-				work.Examiner = nil
-				work.Orphaned = false
-				work.examinationStartedAt = time.Time{}
-				work.GateStall = nil
-				work.DirtyHold = nil
-				work.RedCapHold = nil
-				work.RepairHold = nil
-				if work.Decision.ItemID != "" {
-					works[work.Decision.ItemID] = work
-				}
-			}
-		}
-	}
-	if meta != nil {
-		meta.state = s
-		meta.last = events[len(events)-1]
-		meta.count = len(events)
-	}
-	return nil
-}
-
 // liveContinuation requires both a newer segment and that segment's own active
 // lease. An examination can also lease a lane under the run's ID, but only its
 // finished segment is on record. A reaped continuation has no lease, so the
 // previous finish can again authorize settlement and recovery.
 func liveContinuation(r *store.Reader, segment resumedSegment, d Decision, at time.Time) (bool, error) {
-	if d.RunRequest == nil || segment.seq == 0 || segment.itemID != d.ItemID || segment.runID != d.RunRequest.RunID || segment.lane != d.LaneID {
+	if d.RunRequest == nil || segment.Seq == 0 || segment.ItemID != d.ItemID || segment.RunID != d.RunRequest.RunID || segment.Lane != d.LaneID {
 		return false, nil
 	}
 	leased, err := activeWorkerLease(r, d.RunRequest, d.LaneID, at)
@@ -733,7 +57,7 @@ func liveContinuation(r *store.Reader, segment resumedSegment, d Decision, at ti
 	}
 	var live bool
 	err = r.QueryRow(`SELECT NOT EXISTS(SELECT 1 FROM events WHERE kind = ? AND object_type = 'run' AND object_id = ? AND seq > ?)`,
-		run.FinishKind, segment.runID, segment.seq).Scan(&live)
+		run.FinishKind, segment.RunID, segment.Seq).Scan(&live)
 	return live, err
 }
 
@@ -776,7 +100,7 @@ func observeFirstSegmentFaces(r *store.Reader, path string, tick Pass, works map
 		return nil, nil, nil
 	}
 	for id, work := range works {
-		if !tick.plansItem(id, work) || !mayHaveFirstSegmentWorker(work) {
+		if !tick.PlansItem(id, work) || !mayHaveFirstSegmentWorker(work) {
 			continue
 		}
 		if !evaluatorNode(work.Decision) {
@@ -883,7 +207,7 @@ func liveDrainingWorker(r *store.Reader, work *pendingWork, at time.Time) (bool,
 		}
 		nodeCopy := node
 		nodeCopy.RunRequest = &req
-		live, err := liveContinuation(r, work.resumes[req.RunID], nodeCopy, at)
+		live, err := liveContinuation(r, work.Resumes[req.RunID], nodeCopy, at)
 		if err != nil || live {
 			return live, err
 		}
@@ -918,7 +242,7 @@ func finishPendingDecision(pre pendingStoreDecision, work *pendingWork, at time.
 		d.Inputs = inputs
 	}
 	if pre.reachedRepair && work.RepairHold != nil {
-		unchanged, err := work.RepairHold.unchanged(inputs, template)
+		unchanged, err := work.RepairHold.Unchanged(inputs, template)
 		if err != nil {
 			return Decision{}, err
 		}
@@ -931,7 +255,7 @@ func finishPendingDecision(pre pendingStoreDecision, work *pendingWork, at time.
 	}
 	if pre.reachedCandidate {
 		if work.RedCapHold != nil {
-			cap, err := work.RedCapHold.current(context.Background(), nil, at)
+			cap, err := work.RedCapHold.Current(context.Background(), nil, at)
 			if err != nil {
 				return Decision{}, err
 			}
@@ -943,7 +267,7 @@ func finishPendingDecision(pre pendingStoreDecision, work *pendingWork, at time.
 			}
 		}
 		if work.DirtyHold != nil {
-			paths, err := work.DirtyHold.paths(context.Background())
+			paths, err := work.DirtyHold.Paths(context.Background())
 			if err != nil {
 				return Decision{}, err
 			}
@@ -1252,7 +576,7 @@ func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, i
 		*reachedRepair = true
 	}
 	if work.RepairHold != nil {
-		unchanged, err := work.RepairHold.unchanged(inputs, template)
+		unchanged, err := work.RepairHold.Unchanged(inputs, template)
 		if err != nil {
 			return Decision{}, err
 		}
@@ -1299,7 +623,7 @@ func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, i
 			return d, nil
 		}
 	}
-	if work.GateStall != nil && !work.GateStall.canRetry(gates) {
+	if work.GateStall != nil && !work.GateStall.CanRetry(gates) {
 		d.From, d.To, d.Action, d.Reason = "candidate", "", ActionHold, ReasonGateStallRerun
 		identifyDecision(&d)
 		return d, nil
@@ -1308,7 +632,7 @@ func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, i
 		*reachedCandidate = true
 	}
 	if work.RedCapHold != nil {
-		cap, err := work.RedCapHold.current(context.Background(), r, at)
+		cap, err := work.RedCapHold.Current(context.Background(), r, at)
 		if err != nil {
 			return Decision{}, err
 		}
@@ -1319,7 +643,7 @@ func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, i
 		}
 	}
 	if work.DirtyHold != nil {
-		paths, err := work.DirtyHold.paths(context.Background())
+		paths, err := work.DirtyHold.Paths(context.Background())
 		if err != nil {
 			return Decision{}, err
 		}
@@ -1341,16 +665,16 @@ func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, i
 		if err != nil {
 			return Decision{}, err
 		}
-		if !work.Examining && len(work.resumes) != 0 {
+		if !work.Examining && len(work.Resumes) != 0 {
 			for _, node := range parallelNodes(d) {
 				if node.RunRequest == nil {
 					continue
 				}
-				d.liveContinuation, err = liveContinuation(r, work.resumes[node.RunRequest.RunID], node, at)
+				d.LiveContinuation, err = liveContinuation(r, work.Resumes[node.RunRequest.RunID], node, at)
 				if err != nil {
 					return Decision{}, err
 				}
-				if d.liveContinuation {
+				if d.LiveContinuation {
 					identifyDecision(&d)
 					return d, nil
 				}
@@ -1608,10 +932,10 @@ func inputVersionFrom(r *store.Reader, d Decision, folds versionFolds) (string, 
 		}
 	}
 	var resumeSeqs map[string]int64
-	if work != nil && len(work.resumes) != 0 {
-		resumeSeqs = make(map[string]int64, len(work.resumes))
-		for id, segment := range work.resumes {
-			resumeSeqs[id] = segment.seq
+	if work != nil && len(work.Resumes) != 0 {
+		resumeSeqs = make(map[string]int64, len(work.Resumes))
+		for id, segment := range work.Resumes {
+			resumeSeqs[id] = segment.Seq
 		}
 	}
 	raw, err := json.Marshal(append(itemInputs, latest, seq, laneState, laneRun, until, work, work != nil && work.Done, resumeSeqs, faults[d.ItemID], faults[d.ItemID].Seq, triageVersion, ownerOwed))
@@ -1643,29 +967,6 @@ type plannedStart struct {
 	unprovedSet      map[string]bool
 	holdReason       string
 	holdDetail       string
-}
-
-type startRefs struct {
-	tip, green  string
-	readGreen   bool
-	purePass    bool
-	unprovedSet map[string]bool
-	blockBases  map[string]string
-	gitEnv      []string
-}
-
-func (s *startRefs) proved(ctx context.Context, root, mode string) (string, error) {
-	if mode == "tip" || root == "" {
-		return "", nil
-	}
-	if !s.readGreen {
-		green, err := provedLaneBaseAt(ctx, root, mode, s.tip)
-		if err != nil {
-			return "", err
-		}
-		s.green, s.readGreen = green, true
-	}
-	return s.green, nil
 }
 
 // currentDefinition refuses a stale application before it claims a run or records
@@ -1808,7 +1109,7 @@ func (l *Loop) passPlansMode(ctx context.Context, at time.Time, generation *stri
 			if err != nil {
 				return nil, nil, err
 			}
-			refs = &startRefs{tip: tip, gitEnv: l.cfg.ChildEnv}
+			refs = &startRefs{Tip: tip, GitEnv: l.cfg.ChildEnv}
 		}
 		var wtSnap *worktreebudget.Snapshot
 		if l.cfg.ItemWorktrees && !l.nonLanding {
@@ -1824,7 +1125,7 @@ func (l *Loop) passPlansMode(ctx context.Context, at time.Time, generation *stri
 		// Planning also reads working-tree inputs. A landing during that read
 		// can mix versions before a start has been decided; retry the snapshot.
 		current, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
-		if err != nil || current == refs.tip {
+		if err != nil || current == refs.Tip {
 			return plans, leases, err
 		}
 		plans = nil
@@ -1910,23 +1211,23 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		replaysInFlight, proofInFlight := l.exclusiveInFlightState()
 		_, isLaneStager := l.cfg.Stage.(*LaneStager)
 		_, isProcessSteps := l.cfg.Steps.(*ProcessSteps)
-		tick = Pass{examineItem: onlyItem, sessionID: l.currentSessionID(), ownerMigration: l.ownerMigrationItem != "", loopHolds: loopHolds, startRefs: refs, Comments: l.commentsSettings(), Mechanic: l.mechanicSettings(), WorkflowDefaults: l.workflowDefaultsSettings(), SyncRoadmaps: &syncRoadmaps, ProseRewrite: &proseRewrite, GatesInFlight: l.gateCount(), baseReplaysInFlight: replaysInFlight, trunkProofInFlight: proofInFlight, Build: &l.build, Now: at.Format(time.RFC3339Nano), AvailableLanes: &available, ItemWorktrees: l.cfg.ItemWorktrees, ExpressLimit: expressLimit, ExpressLimitSet: expressLimitSet, ClassifyUnanchored: l.cfg.ClassifyUnanchored, DisableFilingRead: l.cfg.DisableFilingRead, WorktreeSnapshot: wtSnap, OutLanes: l.outLanes(), DiagnosisProbe: l.cfg.DiagnosisProbe, DiagnosisProbeCache: diagnosisProbeCacheFor(l.cfg.Store, l.currentSessionID()), EnableTier1Probes: (isLaneStager && isProcessSteps) || l.cfg.DiagnosisProbe != nil, GetEnv: l.cfg.GetEnv}
-		if refs != nil && refs.purePass {
-			tick.docPrereqs = l.cachedDocPrereqs()
+		tick = Pass{ExamineItem: onlyItem, SessionID: l.currentSessionID(), OwnerMigration: l.ownerMigrationItem != "", LoopHolds: loopHolds, StartRefs: refs, Comments: l.commentsSettings(), Mechanic: l.mechanicSettings(), WorkflowDefaults: l.workflowDefaultsSettings(), SyncRoadmaps: &syncRoadmaps, ProseRewrite: &proseRewrite, GatesInFlight: l.gateCount(), BaseReplaysInFlight: replaysInFlight, TrunkProofInFlight: proofInFlight, Build: &l.build, Now: at.Format(time.RFC3339Nano), AvailableLanes: &available, ItemWorktrees: l.cfg.ItemWorktrees, ExpressLimit: expressLimit, ExpressLimitSet: expressLimitSet, ClassifyUnanchored: l.cfg.ClassifyUnanchored, DisableFilingRead: l.cfg.DisableFilingRead, WorktreeSnapshot: wtSnap, OutLanes: l.outLanes(), DiagnosisProbe: l.cfg.DiagnosisProbe, DiagnosisProbeCache: diagnosisProbeCacheFor(l.cfg.Store, l.currentSessionID()), EnableTier1Probes: (isLaneStager && isProcessSteps) || l.cfg.DiagnosisProbe != nil, GetEnv: l.cfg.GetEnv}
+		if refs != nil && refs.PurePass {
+			tick.DocPrereqs = l.cachedDocPrereqs()
 		}
-		if l.settingsUnreadable() && (tick.docPrereqs == nil || !tick.docPrereqs.Valid) {
+		if l.settingsUnreadable() && (tick.DocPrereqs == nil || !tick.DocPrereqs.Valid) {
 			if cached := l.cachedDocPrereqs(); cached != nil && cached.Valid {
-				tick.docPrereqs = cached
+				tick.DocPrereqs = cached
 			} else {
-				tick.docPrereqs = &bgactors.DocPrereqsCache{Valid: true}
+				tick.DocPrereqs = &bgactors.DocPrereqsCache{Valid: true}
 			}
 		}
 		if l.ownerMigrationItem != "" {
-			tick.examineItem = l.ownerMigrationItem
+			tick.ExamineItem = l.ownerMigrationItem
 		}
 		if l.cfg.Store != "" {
 			for id, work := range works {
-				if !tick.plansItem(id, work) || !mayHaveFirstSegmentWorker(work) {
+				if !tick.PlansItem(id, work) || !mayHaveFirstSegmentWorker(work) {
 					continue
 				}
 				if !evaluatorNode(work.Decision) {
@@ -1961,7 +1262,7 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 	if hasQueueNodes && l.cfg.Store != "" {
 		tip := ""
 		if refs != nil {
-			tip = refs.tip
+			tip = refs.Tip
 		}
 		if pending, pErr := hasActiveQueueFullProof(ctx, l.cfg.Store, l.trunkRef(), tip); pErr == nil {
 			tick.FullProofPending = pending
@@ -1972,7 +1273,7 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		if err != nil {
 			return readFailure(err)
 		}
-		tick.runFaces = faces
+		tick.RunFaces = faces
 	}
 	if stager, ok := l.cfg.Stage.(*LaneStager); ok {
 		tick.BriefTemplate = &stager.Template
@@ -1980,7 +1281,7 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 	l.mu.Lock()
 	questions := l.questions
 	l.mu.Unlock()
-	if refs != nil && refs.purePass {
+	if refs != nil && refs.PurePass {
 		if cachedQ := l.cachedVantageQuestions(); cachedQ != nil {
 			questions = cachedQ
 		}
@@ -2108,13 +1409,13 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		var start *plannedStart
 		work := folds.works[d.ItemID]
 		if refs != nil && isDispatch(d) && !d.WorkflowRestart && (work == nil || !work.Ready) {
-			start = &plannedStart{tip: refs.tip, base: refs.tip, purePass: refs.purePass, unprovedSet: refs.unprovedSet}
+			start = &plannedStart{tip: refs.Tip, base: refs.Tip, purePass: refs.PurePass, unprovedSet: refs.UnprovedSet}
 			if !IsTrunkFixer(d.ItemID) && !IsRemoteSyncItem(d.ItemID) {
 				var err error
-				start.green, err = refs.proved(ctx, l.cfg.Root, l.gatePolicy.LaneBase)
+				start.green, err = refs.Proved(ctx, l.cfg.Root, l.gatePolicy.LaneBase)
 				if err == nil && start.green != "" {
-					if refs.purePass {
-						if cachedBase := refs.blockBases[d.ItemID]; cachedBase != "" {
+					if refs.PurePass {
+						if cachedBase := refs.BlockBases[d.ItemID]; cachedBase != "" {
 							start.base = cachedBase
 						} else {
 							start.base = start.green
@@ -2122,7 +1423,7 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 					} else {
 						err = readTx(func(r *store.Reader) error {
 							var bErr error
-							start.base, bErr = blockBaseAt(ctx, r, l.cfg.Root, start.green, refs.tip, d.ItemID)
+							start.base, bErr = blockBaseAt(ctx, r, l.cfg.Root, start.green, refs.Tip, d.ItemID)
 							var ph *lanepool.PreserveHoldError
 							if errors.As(bErr, &ph) && ph.Reason != "" {
 								start.holdReason = ph.Reason
@@ -2697,7 +1998,7 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 			})
 			return err
 		}
-		works, designHistory := pending.works, pending.byRun
+		works, designHistory := pending.Works, pending.ByRun
 		faults, err := ReadItemFaults(tx.Reader())
 		if err != nil {
 			return err
@@ -2930,7 +2231,7 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 			exclByID := exclusiveByIDFromRows(items)
 			if len(exclByID) > 0 {
 				replaysInFlight, proofInFlight := l.exclusiveInFlightState()
-				exclTick := Pass{GatesInFlight: l.gateCount(), baseReplaysInFlight: replaysInFlight, trunkProofInFlight: proofInFlight}
+				exclTick := Pass{GatesInFlight: l.gateCount(), BaseReplaysInFlight: replaysInFlight, TrunkProofInFlight: proofInFlight}
 				activeExcl, busyExcl, err := collectExclusiveState(tx.Reader(), at, works, designHistory, exclByID, exclTick)
 				if err != nil {
 					return err
@@ -3001,8 +2302,8 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 					unprovedSet = p.start.unprovedSet
 				} else if purePass {
 					if refs := l.cachedTrunkRefs(); refs != nil {
-						green = refs.green
-						unprovedSet = refs.unprovedSet
+						green = refs.Green
+						unprovedSet = refs.UnprovedSet
 					}
 				} else {
 					green, err = provedLaneBase(ctx, l.cfg.Root, l.gatePolicy.LaneBase)
@@ -5137,10 +4438,10 @@ func liveForksForItems(r *store.Reader, at time.Time, works map[string]*pendingW
 		}
 		var si, sj int64
 		if w := works[out[i].itemID]; w != nil {
-			si = w.claimSeq
+			si = w.ClaimSeq
 		}
 		if w := works[out[j].itemID]; w != nil {
-			sj = w.claimSeq
+			sj = w.ClaimSeq
 		}
 		if si != sj && si > 0 && sj > 0 {
 			return si < sj

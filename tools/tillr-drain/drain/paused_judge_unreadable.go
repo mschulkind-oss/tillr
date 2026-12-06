@@ -157,7 +157,7 @@ func reopenPausedJudgeUnreadableSnapshotForItems(r *store.Reader, s *pendingHist
 	}
 
 	hadReopened := false
-	for _, w := range s.works {
+	for _, w := range s.Works {
 		if w != nil && w.ReopenedPausedJudge {
 			hadReopened = true
 			break
@@ -171,7 +171,7 @@ func reopenPausedJudgeUnreadableSnapshotForItems(r *store.Reader, s *pendingHist
 	var preMatched []pausedJudgeHoldInfo
 	var preMatchedIDs []string
 	for _, id := range candidateItems {
-		info, ok, err := precheckPausedJudgeUnreadableItem(r, id, s.works[id])
+		info, ok, err := precheckPausedJudgeUnreadableItem(r, id, s.Works[id])
 		if err != nil {
 			return s, nil, err
 		}
@@ -242,7 +242,7 @@ func reopenPausedJudgeUnreadableSnapshotForItems(r *store.Reader, s *pendingHist
 
 	// Revert any previously reopened work whose run is no longer a paused
 	// judge-unreadable hold, unless an examination currently holds it in flight.
-	for id, w := range s.works {
+	for id, w := range s.Works {
 		if w == nil || !w.ReopenedPausedJudge {
 			continue
 		}
@@ -251,7 +251,7 @@ func reopenPausedJudgeUnreadableSnapshotForItems(r *store.Reader, s *pendingHist
 		}
 		if !w.Examining && (w.Candidate == nil || w.Candidate.Judge == nil || len(w.Candidate.Judge.Raw) == 0) {
 			ensureCloned()
-			cur := s.works[id]
+			cur := s.Works[id]
 			cp := *cur
 			cp.Done = true
 			cp.ReopenedPausedJudge = false
@@ -266,7 +266,7 @@ func reopenPausedJudgeUnreadableSnapshotForItems(r *store.Reader, s *pendingHist
 		if !ok {
 			continue
 		}
-		w := s.works[id]
+		w := s.Works[id]
 		if w != nil {
 			if !w.Done && !w.ReopenedPausedJudge {
 				continue
@@ -276,7 +276,7 @@ func reopenPausedJudgeUnreadableSnapshotForItems(r *store.Reader, s *pendingHist
 			}
 			if !w.ReopenedPausedJudge || w.Done || w.ReopenedHeadSHA != info.headSHA || w.ReopenedBaseSHA != info.baseSHA || w.ReopenedWriterRunID != info.writerRunID {
 				ensureCloned()
-				cur := s.works[id]
+				cur := s.Works[id]
 				cp := *cur
 				cp.Done = false
 				cp.ReopenedPausedJudge = true
@@ -285,7 +285,7 @@ func reopenPausedJudgeUnreadableSnapshotForItems(r *store.Reader, s *pendingHist
 				cp.ReopenedWriterRunID = info.writerRunID
 				if !cp.Examining {
 					cp.Examiner = nil
-					cp.examinationStartedAt = time.Time{}
+					cp.ExaminationStartedAt = time.Time{}
 				}
 				replacePendingWorkPtr(s, id, cur, &cp)
 				markChanged(id)
@@ -297,13 +297,13 @@ func reopenPausedJudgeUnreadableSnapshotForItems(r *store.Reader, s *pendingHist
 			return s, nil, err
 		}
 		ensureCloned()
-		s.works[id] = synth
-		s.byRun[info.runID] = synth
+		s.Works[id] = synth
+		s.ByRun[info.runID] = synth
 		markChanged(id)
 	}
 
 	var reopenedIDs []string
-	for id, w := range s.works {
+	for id, w := range s.Works {
 		if w != nil && !w.Done && w.ReopenedPausedJudge {
 			reopenedIDs = append(reopenedIDs, id)
 		}
@@ -313,7 +313,7 @@ func reopenPausedJudgeUnreadableSnapshotForItems(r *store.Reader, s *pendingHist
 	}
 
 	busyLanes := map[string]string{}
-	for id, w := range s.works {
+	for id, w := range s.Works {
 		if w == nil || w.Done || w.LaneReleased || w.ReopenedPausedJudge || w.Decision.LaneID == "" {
 			continue
 		}
@@ -321,7 +321,7 @@ func reopenPausedJudgeUnreadableSnapshotForItems(r *store.Reader, s *pendingHist
 	}
 	sort.Strings(reopenedIDs)
 	for _, id := range reopenedIDs {
-		w := s.works[id]
+		w := s.Works[id]
 		lane := w.Decision.LaneID
 		busy := false
 		if lane != "" {
@@ -333,7 +333,7 @@ func reopenPausedJudgeUnreadableSnapshotForItems(r *store.Reader, s *pendingHist
 		}
 		if w.LaneBusyByOther != busy {
 			ensureCloned()
-			cur := s.works[id]
+			cur := s.Works[id]
 			cp := *cur
 			cp.LaneBusyByOther = busy
 			replacePendingWorkPtr(s, id, cur, &cp)
@@ -344,10 +344,10 @@ func reopenPausedJudgeUnreadableSnapshotForItems(r *store.Reader, s *pendingHist
 }
 
 func replacePendingWorkPtr(s *pendingHistoryState, itemID string, oldWork, newWork *pendingWork) {
-	s.works[itemID] = newWork
-	for runID, cur := range s.byRun {
+	s.Works[itemID] = newWork
+	for runID, cur := range s.ByRun {
 		if cur == oldWork {
-			s.byRun[runID] = newWork
+			s.ByRun[runID] = newWork
 		}
 	}
 }

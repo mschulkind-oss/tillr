@@ -18,11 +18,6 @@ import (
 // when that fresh attempt conflicts at landing does the item park for the operator. A
 // retry cycle is the runs since the item's latest `tillr drain retry`.
 
-// candidateDiscardedKind records that the drain discarded a candidate whose second identical
-// conflict restarted its item: the candidate stays pinned, and no dirty or repair hold
-// recorded for its run speaks any more, including one a replay folds in later.
-const candidateDiscardedKind = "drain.candidate-discarded"
-
 func init() {
 	if err := event.Register(candidateDiscardedKind, Utility); err != nil {
 		panic(err)

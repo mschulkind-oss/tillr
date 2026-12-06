@@ -17,22 +17,6 @@ var errLandRecordMissing = errors.New("land record missing")
 // and ends at the sample immediately before release.
 const LandObservationFile = "land.observation.json"
 
-type LandObservation struct {
-	RunID  string          `json:"run_id"`
-	Events []LandLockEvent `json:"events"`
-}
-type LandLockEvent struct {
-	Kind string `json:"kind"`
-	AtNS int64  `json:"at_ns"`
-}
-
-func (o *LandObservation) holdNS() (int64, bool) {
-	if o == nil || len(o.Events) < 2 {
-		return 0, false
-	}
-	first, last := o.Events[0], o.Events[len(o.Events)-1]
-	return last.AtNS - first.AtNS, first.Kind == "acquired" && last.Kind == "released" && last.AtNS >= first.AtNS
-}
 func (s *ProcessSteps) saveLandObservation(runID string, o *LandObservation) error {
 	if o == nil {
 		return fmt.Errorf("%w: land observation for %s is missing", errLandRecordMissing, runID)
@@ -40,7 +24,7 @@ func (s *ProcessSteps) saveLandObservation(runID string, o *LandObservation) err
 	if o.RunID != runID {
 		return Internalf("land observation for %s names %s", runID, o.RunID)
 	}
-	if _, ok := o.holdNS(); !ok {
+	if _, ok := o.HoldNS(); !ok {
 		return Internalf("land observation for %s has no complete hold", runID)
 	}
 	raw, err := json.Marshal(o)

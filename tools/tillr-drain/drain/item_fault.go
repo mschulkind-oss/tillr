@@ -819,7 +819,7 @@ func (l *Loop) recoverClearedSettleFaultCandidates(ctx context.Context) error {
 			HeadSHA:       strings.TrimSpace(pinnedSHA),
 			Request:       cand.work.Decision.RunRequest,
 			Seat:          cand.work.Decision.Seat,
-			Workflow:      cand.work.Decision.workflowRef(),
+			Workflow:      cand.work.Decision.WorkflowRef(),
 			BlockConflict: cand.work.Decision.BlockConflict,
 			SplitCall:     cand.work.Decision.SplitCall,
 			RewriteCall:   cand.work.Decision.RewriteCall,

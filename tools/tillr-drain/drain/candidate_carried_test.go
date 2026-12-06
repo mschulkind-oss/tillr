@@ -62,7 +62,7 @@ func TestCandidateCarriedRebindsAGatedCandidateForExamination(t *testing.T) {
 		return appendEffect(tx, candidateCarriedKind, old.RunID, carried, now)
 	})
 	check(t, carried, false, false)
-	if got := before.byRun[old.RunID]; got.Candidate.HeadSHA != "h0" || !got.Gated || !got.Examining {
+	if got := before.ByRun[old.RunID]; got.Candidate.HeadSHA != "h0" || !got.Gated || !got.Examining {
 		t.Errorf("the earlier cached snapshot was mutated: %+v", got.Candidate)
 	}
 }

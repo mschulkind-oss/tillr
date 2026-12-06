@@ -36,7 +36,7 @@ func (l *Loop) recordResult(result *LoopResult) {
 // signal that this build cannot be named.
 func RecordLoopResult(root string, at time.Time, build BuildStamp, result LoopResult, report io.Writer) {
 	result.StopExplanation = ExplainStop(result, at)
-	if build.named() {
+	if build.Named() {
 		result.Build = &build
 	}
 	storelog.WriteLoopResultRecord(root, result.FirstGeneration, result.LastGeneration, at, result, report)

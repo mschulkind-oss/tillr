@@ -7,21 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr/store"
 )
-
-type dirtyHold struct {
-	Root      string    `json:"root"`
-	Candidate Candidate `json:"candidate"`
-}
-
-// Recheck the candidate's change reapplied onto today's trunk, never the stale
-// original path set. A conflict must reach Land's conflict handling; it is not
-// evidence that owner dirt is still blocking a clean landing.
-func (h *dirtyHold) paths(ctx context.Context) ([]string, error) {
-	return lanepool.DirtyHoldPaths(ctx, h.Root, h.Candidate.BaseRef, h.Candidate.BaseSHA, h.Candidate.HeadSHA, h.Candidate.RunID)
-}
 
 func (l *Loop) holdDirty(ctx context.Context, c Candidate, paths []string) error {
 	s, err := store.Open(ctx, l.cfg.Store, true)
