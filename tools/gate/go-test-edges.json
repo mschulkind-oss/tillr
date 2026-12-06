@@ -1859,7 +1859,7 @@
         "TestFailedBuildInstallsNothing",
         "TestInstalledPrefixRunsOutsideTheCheckout"
       ],
-      "tools/tillr-view/web/": [
+      "tools/tillr-view/": [
         "TestFailedBuildInstallsNothing",
         "TestInstalledPrefixRunsOutsideTheCheckout"
       ],
@@ -1880,7 +1880,7 @@
       "tools/tillr-run/backends/",
       "tools/tillr-run/shims/",
       "tools/tillr-trace/bash-shim.sh",
-      "tools/tillr-view/web/",
+      "tools/tillr-view/",
       "yolo-packs/tillr/skills/tillr-designs/SKILL.md",
       "yolo-packs/tillr/skills/tillr-operating/SKILL.md"
     ]
@@ -2226,6 +2226,20 @@
         "TestScenarioTrunkFixer",
         "TestScenarioTrunkProofRevert"
       ],
+      "tools/tillr-view/": [
+        "TestHermeticIsolation",
+        "TestPlannedBuildHappy",
+        "TestReadFacesOnThrowawayWorld",
+        "TestScenarioConflictRepair",
+        "TestScenarioGateRefusal",
+        "TestScenarioItemSplit",
+        "TestScenarioPieces",
+        "TestScenarioQuotaPauseAndResume",
+        "TestScenarioRestartDuringTrunkProof",
+        "TestScenarioRestartMidRun",
+        "TestScenarioTrunkFixer",
+        "TestScenarioTrunkProofRevert"
+      ],
       "tools/tillr/definition/": [
         "TestHermeticIsolation",
         "TestPlannedBuildHappy",
@@ -2260,6 +2274,7 @@
       "config/tillr/deny-list.json",
       "config/tillr/workflows/",
       "tools/tillr-run/backends/",
+      "tools/tillr-view/",
       "tools/tillr/definition/",
       "tools/tillr/eventcontract/"
     ]
@@ -2350,8 +2365,10 @@
         "TestExplicitStoreRecipeRunsOutsideGit"
       ],
       "github.com/mschulkind-oss/tillr-view": [
+        "TestConsumerContractHelpPositiveAndNegative",
         "TestExplicitStoreRecipeCommandsAnswerHelp",
-        "TestExplicitStoreRecipeRunsOutsideGit"
+        "TestExplicitStoreRecipeRunsOutsideGit",
+        "TestFacesHelpFixtureError"
       ]
     },
     "builds": [
@@ -2452,7 +2469,11 @@
       "tools/tillr-view/": [
         "TestCallout",
         "TestCheckRollingEnabled",
+        "TestConsumerContractHelpPositiveAndNegative",
         "TestConsumerContractStaticPositiveAndNegative",
+        "TestExplicitStoreRecipeCommandsAnswerHelp",
+        "TestExplicitStoreRecipeRunsOutsideGit",
+        "TestFacesHelpFixtureError",
         "TestNoFlagTable",
         "TestRefusedPushDocumented",
         "TestRunTimingAndScheduleDocumented",

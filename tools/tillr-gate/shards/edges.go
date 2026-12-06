@@ -397,18 +397,24 @@ func bytesReader(b []byte) io.Reader {
 }
 
 func listModulePackages(root, module string, env []string) (bool, []goListPkg) {
-	cmd := exec.Command("go", "list", "-deps", "-test", "-json", "./...")
-	cmd.Dir = filepath.Join(root, module)
-	cmd.Env = env
-	out, err := cmd.Output()
-	if err != nil {
-		return false, nil
+	run := func(args ...string) (bool, []goListPkg) {
+		cmd := exec.Command("go", args...)
+		cmd.Dir = filepath.Join(root, module)
+		cmd.Env = env
+		out, err := cmd.Output()
+		if err != nil {
+			return false, nil
+		}
+		pkgs, err := parseGoListStream(out, false)
+		if err != nil {
+			return false, nil
+		}
+		return true, pkgs
 	}
-	pkgs, err := parseGoListStream(out, false)
-	if err != nil {
-		return false, nil
+	if ok, pkgs := run("list", "-deps", "-test", "-json", "./..."); ok {
+		return true, pkgs
 	}
-	return true, pkgs
+	return run("list", "-deps", "-json", "./...")
 }
 
 // LoadTillrGraph builds the package dependency graph across tillr modules.
@@ -577,6 +583,24 @@ func SelfBuildPaths(importPath string, pkgInfo map[string]PkgInfo) (buildDirs, m
 	return buildDirs, modRoots
 }
 
+func fallbackRepoPackagePaths(importPath string) (dirRel, modRoot string, ok bool) {
+	const prefix = "github.com/mschulkind-oss/"
+	if !strings.HasPrefix(importPath, prefix) {
+		return "", "", false
+	}
+	rest := strings.TrimPrefix(importPath, prefix)
+	modName, sub, hasSub := strings.Cut(rest, "/")
+	if modName != "tillr" && !strings.HasPrefix(modName, "tillr-") {
+		return "", "", false
+	}
+	modRoot = "tools/" + modName
+	dirRel = modRoot
+	if hasSub && sub != "" {
+		dirRel = modRoot + "/" + sub
+	}
+	return dirRel, modRoot, true
+}
+
 // ResolveLandlockEdgePaths returns the declared reads paths, builds package directories,
 // and touched module roots for edge narrowed to activeTests (or all if activeTests is empty).
 func ResolveLandlockEdgePaths(edge Edge, pkgInfo map[string]PkgInfo, activeTests []string) (readPaths, buildDirs, modRoots []string) {
@@ -614,6 +638,10 @@ func ResolveLandlockEdgePaths(edge Edge, pkgInfo map[string]PkgInfo, activeTests
 		}
 		info, ok := pkgInfo[target]
 		if !ok {
+			if dirRel, modRoot, fallbackOK := fallbackRepoPackagePaths(target); fallbackOK {
+				buildDirs = append(buildDirs, dirRel)
+				modRoots = append(modRoots, modRoot)
+			}
 			continue
 		}
 		if info.DirRel != "" {

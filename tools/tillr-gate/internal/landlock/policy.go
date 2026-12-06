@@ -227,10 +227,17 @@ func BuildPolicy(opts PolicyOptions) Policy {
 		addAncestorReadDirs(p)
 	}
 
+	var filteredRD []string
+	for _, dir := range rd {
+		if !rwSeen[dir] && !roSeen[dir] {
+			filteredRD = append(filteredRD, dir)
+		}
+	}
+
 	return Policy{
 		ReadWrite:        rw,
 		ReadOnly:         ro,
-		ReadDirOnly:      rd,
+		ReadDirOnly:      filteredRD,
 		AllowLoopbackTCP: opts.AllowLoopbackTCP,
 	}
 }

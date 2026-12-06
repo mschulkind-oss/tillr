@@ -139,3 +139,98 @@ func TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards(t *testing.T) {
 		})
 	}
 }
+
+func TestShardsLandlockPolicyGrantsTillrViewForTillrBuilders(t *testing.T) {
+	repoRoot, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	edges, err := LoadEdges(repoRoot)
+	if err != nil {
+		t.Fatalf("LoadEdges: %v", err)
+	}
+	mods := DiscoverTillrModules(repoRoot)
+	graph, err := LoadTillrGraph(repoRoot, mods)
+	if err != nil {
+		t.Fatalf("LoadTillrGraph: %v", err)
+	}
+	degradedPkgInfo := make(map[string]PkgInfo, len(graph.PkgInfo))
+	for k, v := range graph.PkgInfo {
+		if k == "github.com/mschulkind-oss/tillr-view" {
+			continue
+		}
+		degradedPkgInfo[k] = v
+	}
+
+	wantView := filepath.Join(repoRoot, "tools/tillr-view")
+	cases := []struct {
+		name        string
+		importPath  string
+		activeTests []string
+	}{
+		{
+			name:        "installprefix unscoped",
+			importPath:  "github.com/mschulkind-oss/tillr/installprefix",
+			activeTests: nil,
+		},
+		{
+			name:        "installprefix scoped to TestInstalledPrefixRunsOutsideTheCheckout",
+			importPath:  "github.com/mschulkind-oss/tillr/installprefix",
+			activeTests: []string{"TestInstalledPrefixRunsOutsideTheCheckout"},
+		},
+		{
+			name:        "scenario unscoped",
+			importPath:  "github.com/mschulkind-oss/tillr/scenario",
+			activeTests: nil,
+		},
+		{
+			name:        "scenario scoped to TestScenarioConflictRepair",
+			importPath:  "github.com/mschulkind-oss/tillr/scenario",
+			activeTests: []string{"TestScenarioConflictRepair"},
+		},
+		{
+			name:        "tillrdocs unscoped",
+			importPath:  "github.com/mschulkind-oss/tillr/tillrdocs",
+			activeTests: nil,
+		},
+		{
+			name:        "tillrdocs scoped to build-binary tests",
+			importPath:  "github.com/mschulkind-oss/tillr/tillrdocs",
+			activeTests: []string{"TestConsumerContractHelpPositiveAndNegative", "TestExplicitStoreRecipeCommandsAnswerHelp", "TestExplicitStoreRecipeRunsOutsideGit", "TestFacesHelpFixtureError"},
+		},
+	}
+
+	for _, graphMode := range []struct {
+		label   string
+		pkgInfo map[string]PkgInfo
+	}{
+		{label: "full-graph", pkgInfo: graph.PkgInfo},
+		{label: "missing-tillr-view-in-graph", pkgInfo: degradedPkgInfo},
+	} {
+		for _, tc := range cases {
+			t.Run(graphMode.label+"/"+tc.name, func(t *testing.T) {
+				info, ok := graph.PkgInfo[tc.importPath]
+				if !ok {
+					t.Fatalf("missing %s in graph", tc.importPath)
+				}
+				edge := edges[tc.importPath]
+				rp, bd, mr := ResolveLandlockEdgePaths(edge, graphMode.pkgInfo, tc.activeTests)
+				selfBD, selfMR := SelfBuildPaths(tc.importPath, graphMode.pkgInfo)
+				pol := landlock.BuildPolicy(landlock.PolicyOptions{
+					RepoRoot:    repoRoot,
+					PackageDirs: []string{filepath.Join(repoRoot, info.DirRel)},
+					ModuleRoots: append(append([]string{filepath.Join(repoRoot, info.Module)}, selfMR...), mr...),
+					ReadPaths:   rp,
+					BuildDirs:   append(selfBD, bd...),
+					ScratchDir:  t.TempDir(),
+				})
+				if !slices.Contains(pol.ReadOnly, wantView) {
+					t.Errorf("policy missing %s in ReadOnly (activeTests=%v)", wantView, tc.activeTests)
+				}
+				if slices.Contains(pol.ReadDirOnly, wantView) {
+					t.Errorf("policy unexpectedly keeps %s in ReadDirOnly despite ReadOnly grant", wantView)
+				}
+			})
+		}
+	}
+}

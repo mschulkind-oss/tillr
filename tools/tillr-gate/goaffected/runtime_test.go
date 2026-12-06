@@ -1152,16 +1152,16 @@ func TestCLIHelperFlagsMissingEdgesEdgeDigestAndScanTests(t *testing.T) {
 	}
 
 	// 3. --edge-digest computes digests with and without --active-tests (CSV and JSON array).
-	const drainPkg = "github.com/mschulkind-oss/tillr-drain/drain"
-	rc, dFull, errOut := runCLI("--root", root, "--edge-digest", drainPkg)
+	const scopedPkg = "github.com/mschulkind-oss/tillr/tillrdocs"
+	rc, dFull, errOut := runCLI("--root", root, "--edge-digest", scopedPkg)
 	if rc != 0 || len(strings.TrimSpace(dFull)) != 64 {
 		t.Fatalf("--edge-digest failed rc=%d out=%q err=%q", rc, dFull, errOut)
 	}
-	rc, dCSV, errOut := runCLI("--root", root, "--edge-digest", drainPkg, "--active-tests", "TestEdgeInputs,TestNonExistent")
+	rc, dCSV, errOut := runCLI("--root", root, "--edge-digest", scopedPkg, "--active-tests", "TestEdgeInputs,TestNonExistent")
 	if rc != 0 || len(strings.TrimSpace(dCSV)) != 64 {
 		t.Fatalf("--edge-digest CSV failed rc=%d out=%q err=%q", rc, dCSV, errOut)
 	}
-	rc, dJSON, errOut := runCLI("--root", root, "--edge-digest", drainPkg, "--active-tests", `["TestEdgeInputs","TestNonExistent"]`)
+	rc, dJSON, errOut := runCLI("--root", root, "--edge-digest", scopedPkg, "--active-tests", `["TestEdgeInputs","TestNonExistent"]`)
 	if rc != 0 || strings.TrimSpace(dJSON) != strings.TrimSpace(dCSV) {
 		t.Fatalf("--edge-digest JSON=%q != CSV=%q (rc=%d err=%q)", dJSON, dCSV, rc, errOut)
 	}
