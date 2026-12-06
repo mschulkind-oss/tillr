@@ -48,6 +48,19 @@ which entry waits. A question that blocks nothing yet is reached through its des
 | How public releases and the Homebrew formula are published, whether `tillr-pi` ships prebuilt packages, and whether macOS bottles wait on Darwin loop supervision | [`OQ-HI1`](../design/installing-tillr-outside-yolo.md#OQ-HI1) to [`OQ-HI3`](../design/installing-tillr-outside-yolo.md#OQ-HI3) | Slices 2 to 5 of entry 75 |
 | Which recorded decisions the owner keeps | [The provenance review](./decision-provenance-review.md) | Nothing is held; a decision overturned there reopens the design that rests on it |
 
+## Milestone: Heavy-Gate Decoupling & Release Mode
+
+Top priority per the owner's 2026-12-03 rulings and ordering rule 2 (eliminating the 84-hour red-trunk starvation and priority-inversion failure mode): decouple post-merge heavy suites from trunk red/green, keep scheduled heavy proofs running to completion on their snapshot commits without ordinary-landing supersession, and complete Stage 2 `release-mode` hold visibility.
+
+1. [Heavy-gate decoupling and release mode](../design/heavy-gate-decoupling-and-release-mode.md)
+   ([build plan](../design/heavy-gate-decoupling-and-release-mode-plan.md)): stops ordinary
+   landings from superseding in-flight heavy proofs and enforces the `120m` / `30`-landing cadence
+   across loop re-entry (`hgd1`), decouples `obstacle-trunk` and `trunk-broken` holds from heavy
+   post-merge checks in normal mode (`hgd2`), and surfaces `ReasonReleaseMode` holds in `planner`,
+   `why`, and `tillr-view waiting` (`hgd3`, zero open-question waits; `tillr-drain release-mode`
+   Stage 1 `--stop-after` cutoff and `[push]` modes `after-land` / `after-post-gate` are already
+   built on `HEAD`).
+
 ## Tier 0: Queue, escalation, and graph correctness
 
 Top priority per the owner's 2026-12-04 direction: make sure Tier 0 actually happens — unify every conflict and hold path onto `worker -> designer -> whale -> owner` with live executable handlers, and cut `tillr-drain` over to the graph executor and fog-of-war `graphpolicy` / `graphstore` transformations so design fixups run as normal downstream graph nodes instead of `blocked` side-channels.
