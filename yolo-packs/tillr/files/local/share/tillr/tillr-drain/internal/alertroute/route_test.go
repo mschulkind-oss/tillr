@@ -3,9 +3,11 @@ package alertroute
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -263,4 +265,137 @@ func TestWordsAskForInvestigationOnTheAlert(t *testing.T) {
 	if !strings.Contains(w, "tillr watch investigate alrt-1") {
 		t.Fatalf("words do not ask for an investigation record:\n%s", w)
 	}
+}
+
+func TestRouteWithOptionsSkipsCoreAndShippedRulesInConsumerRepos(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+
+	shippedFS := fstest.MapFS{
+		"drain-backend-closed.toml": &fstest.MapFile{Data: []byte(`
+[[rule]]
+id = "drain-backend-closed"
+scope = "core"
+severity = "high"
+
+[rule.reads]
+events = ["item.conflict"]
+
+[rule.when]
+pattern = "consecutive_count"
+group_by = "global"
+match = "1 == 1"
+threshold = 1
+window = "1h"
+
+[rule.guidance]
+summary = "backend closed"
+check = ["check"]
+do = ["do"]
+
+[rule.delivery]
+remediation = "auto-item"
+receiver = "operator-session"
+`)},
+		"trunk-proof-lag.toml": &fstest.MapFile{Data: []byte(`
+[[rule]]
+id = "trunk-proof-lag"
+scope = "charter:custom"
+severity = "warning"
+
+[rule.reads]
+events = ["item.conflict"]
+
+[rule.when]
+pattern = "consecutive_count"
+group_by = "global"
+match = "1 == 1"
+threshold = 1
+window = "1h"
+
+[rule.guidance]
+summary = "trunk proof lag"
+check = ["check"]
+do = ["do"]
+
+[rule.delivery]
+remediation = "auto-item"
+receiver = "operator-session"
+`)},
+	}
+
+	repoDir := filepath.Join(t.TempDir(), "config", "tillr", "watch")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, "repo-custom.toml"), []byte(`
+[[rule]]
+id = "repo-custom"
+severity = "warning"
+
+[rule.reads]
+events = ["repo.custom"]
+
+[rule.when]
+pattern = "consecutive_count"
+group_by = "global"
+match = "1 == 1"
+threshold = 1
+window = "1h"
+
+[rule.guidance]
+summary = "repo custom"
+check = ["check"]
+do = ["do"]
+
+[rule.delivery]
+remediation = "auto-item"
+receiver = "operator-session"
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rules, err := watch.LoadRuleLayersWithOptions(shippedFS, repoDir, watch.RuleLoadOptions{AllowUnregisteredKinds: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Include an in-memory/store-origin core rule not defined in config/tillr/watch/.
+	rules = append(rules, watch.Rule{ID: "drain-item-fifth-attempt", Scope: "core"})
+
+	t.Run("consumer repo filters core and shipped rules", func(t *testing.T) {
+		s := routeStore(t)
+		seedEpisode(t, s, "alrt-core", "drain-backend-closed", "resolved", "uninvestigated", 1)
+		seedEpisode(t, s, "alrt-charter", "trunk-proof-lag", "resolved", "uninvestigated", 2)
+		seedEpisode(t, s, "alrt-store-core", "drain-item-fifth-attempt", "resolved", "uninvestigated", 3)
+		seedEpisode(t, s, "alrt-repo", "repo-custom", "resolved", "uninvestigated", 4)
+
+		filed, err := RouteWithOptions(ctx, s, now, Options{
+			ConsumerRepo: true,
+			Rules:        rules,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(filed) != 1 || filed[0].AlertID != "alrt-repo" {
+			t.Fatalf("filed = %+v, want only repo-custom alrt-repo", filed)
+		}
+	})
+
+	t.Run("tillr source repo keeps core and shipped rules", func(t *testing.T) {
+		s := routeStore(t)
+		seedEpisode(t, s, "alrt-core", "drain-backend-closed", "resolved", "uninvestigated", 1)
+		seedEpisode(t, s, "alrt-charter", "trunk-proof-lag", "resolved", "uninvestigated", 2)
+		seedEpisode(t, s, "alrt-repo", "repo-custom", "resolved", "uninvestigated", 3)
+
+		filed, err := RouteWithOptions(ctx, s, now, Options{
+			ConsumerRepo: false,
+			Rules:        rules,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(filed) != 3 {
+			t.Fatalf("filed = %+v, want all 3 rules routed in tillr source repo", filed)
+		}
+	})
 }

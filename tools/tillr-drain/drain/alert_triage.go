@@ -14,6 +14,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/alertroute"
 	"github.com/mschulkind-oss/tillr-drain/internal/alertrouting"
+	"github.com/mschulkind-oss/tillr-drain/internal/invariants"
 	pol "github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -170,7 +171,7 @@ func (l *Loop) releaseTriageReceiver() {
 	}
 }
 
-func (l *Loop) triageRuleIDs(ctx context.Context) map[string]bool {
+func (l *Loop) effectiveWatchRules(ctx context.Context) []watch.Rule {
 	var fileRules []watch.Rule
 	if l.cfg.WatchRules != nil {
 		fileRules = l.cfg.WatchRules
@@ -211,8 +212,12 @@ func (l *Loop) triageRuleIDs(ctx context.Context) map[string]bool {
 			_ = rdStore.Close()
 		}
 	}
+	return effective
+}
+
+func (l *Loop) triageRuleIDs(ctx context.Context) map[string]bool {
 	out := map[string]bool{}
-	for _, r := range effective {
+	for _, r := range l.effectiveWatchRules(ctx) {
 		if r.Enabled && r.Delivery.EffectiveReceiver() == "triage" {
 			out[r.ID] = true
 		}
@@ -283,18 +288,30 @@ func (l *Loop) fileTriageDefect(ctx context.Context, s *store.Store, alertID, de
 }
 
 // routeResolvedAlerts files an investigation item for each resolved alert nobody
-// investigated and no item answers, leaving rules a runnable triage seat owns to it.
+// investigated and no item answers, leaving rules a runnable triage seat owns to it
+// and skipping core/shipped tillr-watch rules in consumer repositories.
 func (l *Loop) routeResolvedAlerts(ctx context.Context) {
+	effective := l.effectiveWatchRules(ctx)
 	var skip map[string]bool
 	if l.hasRunnableTriageSeat() {
-		skip = l.triageRuleIDs(ctx)
+		skip = map[string]bool{}
+		for _, r := range effective {
+			if r.Enabled && r.Delivery.EffectiveReceiver() == "triage" {
+				skip[r.ID] = true
+			}
+		}
 	}
+	consumerRepo := !invariants.IsTillrSourceRepo(l.cfg.Root)
 	wStore, err := store.Open(ctx, l.cfg.Store, false)
 	if err != nil {
 		return
 	}
 	defer wStore.Close()
-	if _, err := alertroute.Route(ctx, wStore, l.cfg.Now(), skip); err != nil {
+	if _, err := alertroute.RouteWithOptions(ctx, wStore, l.cfg.Now(), alertroute.Options{
+		SkipRules:    skip,
+		ConsumerRepo: consumerRepo,
+		Rules:        effective,
+	}); err != nil {
 		l.reportf("loop: alert routing failed: %v\n", err)
 	}
 }

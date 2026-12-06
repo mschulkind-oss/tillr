@@ -29,11 +29,34 @@ type Filed struct {
 	ItemID  string
 }
 
+// Options configures optional filtering for RouteWithOptions.
+type Options struct {
+	// SkipRules lists rule IDs to skip (for example, rules owned by a triage seat).
+	SkipRules map[string]bool
+	// ConsumerRepo reports whether the operated repository is a consumer
+	// repository (not tillr's own source repository). When true, core and
+	// shipped rules not defined in the operated repository's config/tillr/watch/
+	// are skipped instead of being filed into the consumer's landing queue.
+	ConsumerRepo bool
+	// Rules holds the effective watch rules for the operated repository.
+	Rules []watch.Rule
+}
+
 // Route files an investigation/fix item for every resolved uninvestigated alert
 // without a linked item, skipping rules in skipRules (those a triage seat owns).
 // Filing links the alert to the item, so the episode drops out of the next read;
 // DedupKey makes a repeated filing return the same item.
 func Route(ctx context.Context, s *store.Store, now time.Time, skipRules map[string]bool) ([]Filed, error) {
+	return RouteWithOptions(ctx, s, now, Options{SkipRules: skipRules})
+}
+
+// RouteWithOptions files an investigation/fix item for every resolved uninvestigated
+// alert without a linked item, applying opts.
+func RouteWithOptions(ctx context.Context, s *store.Store, now time.Time, opts Options) ([]Filed, error) {
+	skipRules := opts.SkipRules
+	if opts.ConsumerRepo {
+		skipRules = ConsumerCoreSkipRules(opts.Rules, skipRules)
+	}
 	var eps []watch.UnroutedEpisode
 	if err := s.ReadTx(ctx, func(rd *store.Reader) error {
 		var err error
@@ -109,6 +132,37 @@ func Route(ctx context.Context, s *store.Store, now time.Time, skipRules map[str
 		out = append(out, Filed{AlertID: ep.AlertID, ItemID: itemID})
 	}
 	return out, nil
+}
+
+// ConsumerCoreSkipRules returns a copy of base augmented with every rule ID in
+// rules that is a tillr core or shipped rule not defined in the operated
+// repository's config/tillr/watch/.
+func ConsumerCoreSkipRules(rules []watch.Rule, base map[string]bool) map[string]bool {
+	var out map[string]bool
+	for k, v := range base {
+		if v {
+			if out == nil {
+				out = make(map[string]bool, len(base))
+			}
+			out[k] = true
+		}
+	}
+	for _, r := range rules {
+		if isConsumerCoreRule(r) {
+			if out == nil {
+				out = make(map[string]bool)
+			}
+			out[r.ID] = true
+		}
+	}
+	return out
+}
+
+func isConsumerCoreRule(r watch.Rule) bool {
+	if r.Origin() == watch.RuleSourceShipped {
+		return true
+	}
+	return r.Scope == "core" && r.Origin() != watch.RuleSourceFile
 }
 
 // Words is the filed item's body. It asks the worker to record the investigation
