@@ -38,6 +38,7 @@ const (
 	GateStoppedKind        = storelog.GateStoppedKind
 	GatePlanKind           = storelog.GatePlanKind
 	GateVerdictKind        = storelog.GateVerdictKind
+	DrainGateVerdictKind   = storelog.DrainGateVerdictKind
 	RefusalKind            = storelog.RefusalKind
 	FixerAttachedKind      = storelog.FixerAttachedKind
 	FixerLogsKind          = storelog.FixerLogsKind
@@ -299,3 +300,4 @@ func withPreHandoffSpans(ctx context.Context, start time.Time, phases []handoffS
 func timeHandoffPhase(ctx context.Context, phase string) func() {
 	return storelog.TimeHandoffPhase(ctx, phase)
 }
+func IsGateVerdictKind(kind string) bool { return storelog.IsGateVerdictKind(kind) }

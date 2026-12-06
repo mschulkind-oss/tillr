@@ -10,7 +10,14 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+// A gate verdict event is read under its historical name and the drain's own.
 func TestReadReservationHistoryNeedsNoDrainSchema(t *testing.T) {
+	for _, kind := range []string{"gate.verdict", "drain.gate-verdict"} {
+		t.Run(kind, func(t *testing.T) { readReservationHistory(t, kind) })
+	}
+}
+
+func readReservationHistory(t *testing.T, verdictKind string) {
 	root := os.Getenv("YOLO_DURABLE_DIR")
 	if root == "" {
 		root = filepath.Join("..", "..", "..", ".yolo", "durable")
@@ -98,7 +105,7 @@ func TestReadReservationHistoryNeedsNoDrainSchema(t *testing.T) {
 	appendEvent("run.resume", segment)
 	assert("", "")
 	segment["session_id"] = "33b5f2d2-0cd4-4a49-b293-c58f5635561f"
-	appendEvent("gate.verdict", map[string]any{"result": "pass"})
+	appendEvent(verdictKind, map[string]any{"result": "pass"})
 	appendEvent("run.resume", segment)
 	assert("", "")
 }

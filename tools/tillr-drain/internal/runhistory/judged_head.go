@@ -17,13 +17,13 @@ func HeadJudged(r *store.Reader, itemID, headSHA, treeSHA string) (bool, error) 
 	}
 	var judged bool
 	err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind = ? AND object_type = 'item' AND object_id = ? AND json_extract(payload, '$.evaluated_head') = ?)
-		OR EXISTS(SELECT 1 FROM events WHERE kind = ? AND json_extract(payload, '$.item_id') = ? AND ? <> '' AND json_extract(payload, '$.tree_sha') = ?)
+		OR EXISTS(SELECT 1 FROM events WHERE kind IN (?, ?) AND json_extract(payload, '$.item_id') = ? AND ? <> '' AND json_extract(payload, '$.tree_sha') = ?)
 		OR EXISTS(SELECT 1 FROM events g JOIN events c ON c.object_type = 'run' AND c.object_id = g.object_id
-			WHERE g.kind = ? AND g.object_type = 'run' AND c.kind = ? AND json_extract(c.payload, '$.item_id') = ? AND json_extract(c.payload, '$.head_sha') = ?)
+			WHERE g.kind IN (?, ?) AND g.object_type = 'run' AND c.kind = ? AND json_extract(c.payload, '$.item_id') = ? AND json_extract(c.payload, '$.head_sha') = ?)
 		OR EXISTS(SELECT 1 FROM events WHERE kind = ? AND json_extract(payload, '$.item_id') = ? AND json_extract(payload, '$.worker_session.head_sha') = ? AND json_extract(payload, '$.step') IN (?, ?, ?))`,
 		item.VerdictRecordKind, itemID, headSHA,
-		storelog.GateVerdictKind, itemID, treeSHA, treeSHA,
-		storelog.GateVerdictKind, CandidateReadyKind, itemID, headSHA,
+		storelog.GateVerdictKind, storelog.DrainGateVerdictKind, itemID, treeSHA, treeSHA,
+		storelog.GateVerdictKind, storelog.DrainGateVerdictKind, CandidateReadyKind, itemID, headSHA,
 		storelog.RefusalKind, itemID, headSHA, RefusalGate, ReasonEvalFailed, RefusalVerifyNotDone,
 	).Scan(&judged)
 	return judged, err

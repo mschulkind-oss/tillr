@@ -97,7 +97,7 @@ func (w *pending) findRun(runID string) *runReq {
 }
 
 var replayKinds = []string{
-	"gate.verdict",
+	"gate.verdict", "drain.gate-verdict",
 	"land.landing",
 	"run.resume",
 	"drain.started",
@@ -151,7 +151,7 @@ func replayEvents(events []event.Event) (map[string]*pending, error) {
 		}
 		id := *e.ObjectID
 		switch e.Kind {
-		case "gate.verdict":
+		case "gate.verdict", "drain.gate-verdict":
 			if e.ObjectType == "run" {
 				judged[id] = true
 			}

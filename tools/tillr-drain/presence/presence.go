@@ -492,7 +492,7 @@ func DeadRuns(r *store.Reader, storePath, loopDir string) (map[string]bool, erro
 		"drain.done",
 		"drain.candidate-gated",
 		"drain.judge-landed",
-		"gate.verdict",
+		"gate.verdict", "drain.gate-verdict",
 		"land.landing",
 		"drain.orphaned",
 		"run.resume",
@@ -559,7 +559,7 @@ func DeadRuns(r *store.Reader, storePath, loopDir string) (map[string]bool, erro
 				work.Examiner = nil
 				work.Examining = false
 			}
-		case "gate.verdict":
+		case "gate.verdict", "drain.gate-verdict":
 			if e.ObjectType == "run" {
 				judged[*e.ObjectID] = true
 				if work := byRun[*e.ObjectID]; work != nil {

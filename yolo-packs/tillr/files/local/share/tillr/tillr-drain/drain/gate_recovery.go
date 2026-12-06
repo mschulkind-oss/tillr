@@ -180,9 +180,9 @@ func hasLaterGateVerdict(r *store.Reader, f ItemFault) bool {
 	}
 	var count int
 	err := r.QueryRow(`SELECT COUNT(*) FROM events
-WHERE kind = ? AND seq > ? AND object_id = ?
+WHERE kind IN (?, ?) AND seq > ? AND object_id = ?
   AND json_extract(payload, '$.result') IN ('pass', 'fail', 'inherited-pass')`,
-		"gate.verdict", f.Seq, f.RunID).Scan(&count)
+		GateVerdictKind, DrainGateVerdictKind, f.Seq, f.RunID).Scan(&count)
 	return err == nil && count > 0
 }
 

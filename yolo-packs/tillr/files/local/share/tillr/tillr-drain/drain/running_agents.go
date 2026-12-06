@@ -730,8 +730,8 @@ func candidateHasFailedVerdict(r *store.Reader, runID string) (bool, error) {
 	}
 	var payload []byte
 	err := r.QueryRow(
-		`SELECT payload FROM events INDEXED BY events_by_object WHERE object_id = ? AND object_type = 'run' AND kind = ? ORDER BY seq DESC LIMIT 1`,
-		runID, GateVerdictKind,
+		`SELECT payload FROM events INDEXED BY events_by_object WHERE object_id = ? AND object_type = 'run' AND kind IN (?, ?) ORDER BY seq DESC LIMIT 1`,
+		runID, GateVerdictKind, DrainGateVerdictKind,
 	).Scan(&payload)
 	if err == sql.ErrNoRows {
 		return false, nil
@@ -1008,8 +1008,8 @@ func appendStoreGateBlockers(r *store.Reader, cutoffMS int64, byRun map[string]*
 		}
 		var ended bool
 		err := r.QueryRow(
-			`SELECT EXISTS(SELECT 1 FROM events INDEXED BY events_by_object WHERE object_id = ? AND seq > ? AND kind IN (?, ?, ?))`,
-			c.runID, c.seq, GateVerdictKind, examinationDoneKind, examinationReleasedKind,
+			`SELECT EXISTS(SELECT 1 FROM events INDEXED BY events_by_object WHERE object_id = ? AND seq > ? AND kind IN (?, ?, ?, ?))`,
+			c.runID, c.seq, GateVerdictKind, DrainGateVerdictKind, examinationDoneKind, examinationReleasedKind,
 		).Scan(&ended)
 		if err != nil {
 			return err

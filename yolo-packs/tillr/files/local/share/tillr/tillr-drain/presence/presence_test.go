@@ -272,3 +272,68 @@ func cutDomain(d string) (string, string, bool) {
 	}
 	return d, "", false
 }
+
+// A verdict ends a run's examination: replay drops the examiner, so a run whose own loop
+// is gone is dead once judged. DeadRuns reads the verdict event under the name the drain
+// used to write and under the drain's own kind; the unjudged run keeps its live examiner.
+func TestDeadRunsTreatsAVerdictUnderEitherNameAsJudged(t *testing.T) {
+	path, s := openPresenceTestStore(t)
+	here, err := CurrentOwner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rebooted := *here
+	rebooted.Domain = "old-boot:pid:[1]"
+	rebooted.PID = 4242
+	now := time.Now().UTC()
+	kinds := map[string]string{"run-legacy": "gate.verdict", "run-drain": "drain.gate-verdict", "run-unjudged": ""}
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		for runID, verdictKind := range kinds {
+			lane := "lane-" + runID
+			payload, _ := json.Marshal(map[string]any{
+				"loop_owner": rebooted,
+				"decision": map[string]any{
+					"item_id": "item-" + runID, "lane_id": lane,
+					"run_request": map[string]any{"run_id": runID, "item_id": "item-" + runID, "lane_id": lane, "backend": "fixture"},
+				},
+			})
+			id := runID
+			if _, err := tx.Append(event.Event{Kind: "drain.started", ObjectType: "run", ObjectID: &id, Payload: payload, At: now}); err != nil {
+				return err
+			}
+			examiner, _ := json.Marshal(here)
+			if _, err := tx.Exec(`INSERT INTO events (ts,kind,object_type,object_id,payload) VALUES (1,'drain.examination.owner','run',?,?)`, id, string(examiner)); err != nil {
+				return err
+			}
+			if verdictKind != "" {
+				// Raw rows: drain.gate-verdict is not yet registered in storelog during this phase.
+				if _, err := tx.Exec(`INSERT INTO events (ts,kind,object_type,object_id,payload) VALUES (1,?,'run',?,'{"result":"pass"}')`, verdictKind, id); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.Exec(`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES(?, 'leased', ?, NULL)`, lane, runID); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		dead, err := DeadRuns(r, path, "")
+		if err != nil {
+			return err
+		}
+		if dead["run-unjudged"] {
+			t.Fatalf("the unjudged run keeps its live examiner but is marked dead: %v", dead)
+		}
+		for _, runID := range []string{"run-legacy", "run-drain"} {
+			if !dead[runID] {
+				t.Fatalf("%s was judged under its verdict kind, so its examiner is gone and it is dead: %v", runID, dead)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

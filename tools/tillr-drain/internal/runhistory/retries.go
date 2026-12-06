@@ -343,8 +343,8 @@ func RunJudged(r *store.Reader, runID string) (bool, error) {
 func RunGateResult(r *store.Reader, runID string) (bool, string, error) {
 	var payload []byte
 	err := r.QueryRow(
-		`SELECT payload FROM events WHERE kind = ? AND object_type = 'run' AND object_id = ? ORDER BY seq DESC LIMIT 1`,
-		storelog.GateVerdictKind, runID,
+		`SELECT payload FROM events WHERE kind IN (?, ?) AND object_type = 'run' AND object_id = ? ORDER BY seq DESC LIMIT 1`,
+		storelog.GateVerdictKind, storelog.DrainGateVerdictKind, runID,
 	).Scan(&payload)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, "", nil

@@ -441,10 +441,11 @@ func (h *History) retryRefused(itemID string, authorization retryAuthorization) 
 	return false
 }
 
-// readGateVerdicts answers each run's latest `gate.verdict` result. A run the gate answered
-// is judged; the result says whether it passed.
+// readGateVerdicts answers each run's latest gate verdict result, matching both
+// historical `gate.verdict` rows and `drain.gate-verdict` rows. A run the gate
+// answered is judged; the result says whether it passed.
 func readGateVerdicts(r *store.Reader) (map[string]string, error) {
-	rows, err := r.Query(`SELECT COALESCE(object_id, ''), payload FROM events WHERE kind = ? AND object_type = 'run' ORDER BY seq`, "gate.verdict")
+	rows, err := r.Query(`SELECT COALESCE(object_id, ''), payload FROM events WHERE kind IN ('gate.verdict', 'drain.gate-verdict') AND object_type = 'run' ORDER BY seq`)
 	if err != nil {
 		if IsMissingTable(err) {
 			return map[string]string{}, nil

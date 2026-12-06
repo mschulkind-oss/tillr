@@ -114,3 +114,52 @@ func TestItemHistoryReadsStatesFromPayloads(t *testing.T) {
 		}
 	}
 }
+
+func TestReadGateVerdictsDualMatchesLegacyAndDrainKinds(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "test.db")
+	s, err := store.Open(ctx, dbPath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.WriteTx(ctx, func(w *store.Tx) error {
+		for i, row := range []struct {
+			kind    string
+			runID   string
+			payload string
+		}{
+			{"gate.verdict", "run-legacy", `{"result":"fail"}`},
+			{"drain.gate-verdict", "run-drain", `{"result":"pass"}`},
+		} {
+			if _, err := w.Exec(
+				`INSERT INTO events(kind,object_type,object_id,payload,ts) VALUES (?,?,?,?,?)`,
+				row.kind, "run", row.runID, row.payload, 3000+i,
+			); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.OpenRead(ctx, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var got map[string]string
+	if err := db.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		got, err = readGateVerdicts(r)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got["run-legacy"] != "fail" {
+		t.Errorf("run-legacy = %q, want fail", got["run-legacy"])
+	}
+	if got["run-drain"] != "pass" {
+		t.Errorf("run-drain = %q, want pass", got["run-drain"])
+	}
+}

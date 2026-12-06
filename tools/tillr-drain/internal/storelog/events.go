@@ -31,6 +31,11 @@ const (
 	GatePlanKind = "gate.plan"
 	// GateVerdictKind is the verdict the gate answered for it.
 	GateVerdictKind = "gate.verdict"
+	// DrainGatePlanKind and DrainGateVerdictKind are the drain's own event kinds for
+	// wrapped gate plan/verdict records; readers dual-match both these and GatePlanKind/
+	// GateVerdictKind before the emitter flips.
+	DrainGatePlanKind    = "drain.gate-plan"
+	DrainGateVerdictKind = "drain.gate-verdict"
 	// RefusalKind is the loop's record of a candidate refused before the gate judged it.
 	RefusalKind = "drain.refusal"
 	// FixerAttachedKind retains a new red tip attached to an unresolved repair.
@@ -108,6 +113,14 @@ const (
 	refusalStaging         = "staging"
 	refusalTrunkAlreadyRed = "trunk-already-red"
 )
+
+// GateVerdictKinds are the names a gate verdict event carries in the store.
+var GateVerdictKinds = []string{GateVerdictKind, DrainGateVerdictKind}
+
+// IsGateVerdictKind reports whether kind names a gate verdict event under either name.
+func IsGateVerdictKind(kind string) bool {
+	return kind == GateVerdictKind || kind == DrainGateVerdictKind
+}
 
 func init() {
 	for _, kind := range []string{
@@ -415,22 +428,40 @@ func RecordPayload(body []byte, kind string) (map[string]json.RawMessage, error)
 // JudgmentSeen returns how many events of kind for (objectType, id) exist in the current epoch.
 func JudgmentSeen(tx *store.Tx, kind, objectType, id string) (int, error) {
 	var after int64
-	if kind == GatePlanKind || kind == GateVerdictKind {
+	kinds := []string{kind}
+	switch kind {
+	case GatePlanKind, DrainGatePlanKind:
 		var err error
 		after, err = GateJudgmentEpoch(tx.Reader(), id)
 		if err != nil {
 			return 0, err
 		}
-	} else if kind == RefusalKind && objectType == "run" {
-		if err := tx.QueryRow(`SELECT COALESCE(MAX(seq),0) FROM events WHERE kind=? AND object_type='run' AND object_id=?`,
-			CandidateRegateKind, id,
-		).Scan(&after); err != nil {
+		kinds = []string{GatePlanKind, DrainGatePlanKind}
+	case GateVerdictKind, DrainGateVerdictKind:
+		var err error
+		after, err = GateJudgmentEpoch(tx.Reader(), id)
+		if err != nil {
 			return 0, err
+		}
+		kinds = []string{GateVerdictKind, DrainGateVerdictKind}
+	default:
+		if kind == RefusalKind && objectType == "run" {
+			if err := tx.QueryRow(`SELECT COALESCE(MAX(seq),0) FROM events WHERE kind=? AND object_type='run' AND object_id=?`,
+				CandidateRegateKind, id,
+			).Scan(&after); err != nil {
+				return 0, err
+			}
 		}
 	}
 	var seen int
-	err := tx.QueryRow(`SELECT count(*) FROM events WHERE kind=? AND object_type=? AND object_id=? AND seq>?`, kind, objectType, id, after).Scan(&seen)
-	return seen, err
+	for _, k := range kinds {
+		var n int
+		if err := tx.QueryRow(`SELECT count(*) FROM events WHERE kind=? AND object_type=? AND object_id=? AND seq>?`, k, objectType, id, after).Scan(&n); err != nil {
+			return 0, err
+		}
+		seen += n
+	}
+	return seen, nil
 }
 
 // SessionHoldsCall reports whether any landing call recorded for the session is
