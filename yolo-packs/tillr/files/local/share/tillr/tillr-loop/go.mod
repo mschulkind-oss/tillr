@@ -2,7 +2,10 @@ module github.com/mschulkind-oss/tillr-loop
 
 go 1.26.0
 
-require github.com/mschulkind-oss/tillr v0.0.0
+require (
+	github.com/mschulkind-oss/tillr v0.0.0
+	github.com/mschulkind-oss/tillr-item v0.0.0
+)
 
 require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
@@ -18,4 +21,7 @@ require (
 	modernc.org/sqlite v1.61.0 // indirect
 )
 
-replace github.com/mschulkind-oss/tillr => ../tillr
+replace (
+	github.com/mschulkind-oss/tillr => ../tillr
+	github.com/mschulkind-oss/tillr-item => ../tillr-item
+)

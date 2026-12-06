@@ -250,21 +250,22 @@ func newFixture(t *testing.T, withStubs bool) *testFixture {
 		t.Fatal(err)
 	}
 
-	itemShowData := map[string]any{
-		"record_version": 1,
-		"kind":           "item.record",
-		"id":             "item-1",
-		"producer":       map[string]any{"system": "tillr", "utility": "tillr-item", "version": "0.1.0"},
-		"created_at":     "2026-01-01T00:00:00Z",
-		"payload": map[string]any{
-			"item_id": "item-1",
-			"title":   "the item under test",
-			"state":   "ready",
-			"criteria": []map[string]any{
-				{"criterion_id": "c1", "text": "the first criterion", "state": "pending", "claim_class": "verification-only"},
-				{"criterion_id": "c2", "text": "the second criterion", "state": "pending", "claim_class": "verification-only"},
-			},
-		},
+	rawItemRecord, err := os.ReadFile(filepath.Join("..", "..", "tillr-item", "contract", "records", "item-record.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var itemShowData map[string]any
+	if err := json.Unmarshal(rawItemRecord, &itemShowData); err != nil {
+		t.Fatal(err)
+	}
+	itemShowData["id"] = "item-1"
+	payload := itemShowData["payload"].(map[string]any)
+	payload["item_id"] = "item-1"
+	payload["title"] = "the item under test"
+	payload["state"] = "ready"
+	payload["criteria"] = []map[string]any{
+		{"criterion_id": "c1", "text": "the first criterion", "state": "pending", "claim_class": "verification-only"},
+		{"criterion_id": "c2", "text": "the second criterion", "state": "pending", "claim_class": "verification-only"},
 	}
 	itemShowBytes, _ := json.Marshal(itemShowData)
 	itemShowFile := filepath.Join(tmp, "item-show.json")
@@ -295,7 +296,80 @@ func newFixture(t *testing.T, withStubs bool) *testFixture {
 	t.Setenv("STUB_LOG", logFile)
 	t.Setenv("STUB_ITEM_SHOW", itemShowFile)
 	t.Setenv("YOLO_DURABLE_DIR", durable)
+	t.Cleanup(func() {
+		validateFixtureCallsAgainstContracts(t, logFile)
+	})
 	return f
+}
+
+func validateFixtureCallsAgainstContracts(t *testing.T, logFile string) {
+	t.Helper()
+	raw, err := os.ReadFile(logFile)
+	if err != nil {
+		return
+	}
+	type faceContract struct {
+		Verb  string   `json:"verb"`
+		Flags []string `json:"flags"`
+	}
+	load := func(util, face string) faceContract {
+		b, err := os.ReadFile(filepath.Join("..", "..", util, "contract", "faces", face+".json"))
+		if err != nil {
+			t.Fatalf("read %s/contract/faces/%s.json: %v", util, face, err)
+		}
+		var fc faceContract
+		if err := json.Unmarshal(b, &fc); err != nil {
+			t.Fatal(err)
+		}
+		return fc
+	}
+	faces := map[string]faceContract{
+		"change":      load("tillr-gate", "change"),
+		"plan":        load("tillr-gate", "plan"),
+		"run":         load("tillr-gate", "run"),
+		"checks":      load("tillr-gate", "checks"),
+		"change-gate": load("tillr-gate", "change-gate"),
+		"tree-check":  load("tillr-gate", "tree-check"),
+		"pass":        load("tillr-land", "pass"),
+		"show":        load("tillr-item", "show"),
+		"verdict":     load("tillr-item", "verdict"),
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if line == "" {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		fc, ok := faces[fields[0]]
+		if !ok {
+			continue
+		}
+		start := 1
+		if fc.Verb != "" {
+			if len(fields) < 2 || fields[1] != fc.Verb {
+				continue
+			}
+			start = 2
+		}
+		for i := start; i < len(fields); i++ {
+			arg := fields[i]
+			if !strings.HasPrefix(arg, "--") {
+				continue
+			}
+			flagName := arg
+			if eq := strings.IndexByte(arg, '='); eq >= 0 {
+				flagName = arg[:eq]
+			}
+			if !slices.Contains(fc.Flags, flagName) {
+				t.Errorf("stub call %q passed undeclared flag %q (contract allows %v)", fields[0], flagName, fc.Flags)
+			}
+			if flagName == "--gate-arg" && !strings.Contains(arg, "=") && i+1 < len(fields) {
+				i++
+			}
+		}
+	}
 }
 
 func (f *testFixture) writeStub(name, body string) string {

@@ -1,0 +1,7 @@
+{
+  "face": "replay",
+  "flags": [
+    "--only",
+    "--check-argv"
+  ]
+}

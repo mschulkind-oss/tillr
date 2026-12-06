@@ -1,2 +1,10 @@
-# tillr-loop contract: provides (docs/design/tillr-utility-contracts.md, P1)
-# Baseline manifest (Slice 5). Populated in Slice 11.
+# tillr-loop contract: provides (docs/design/tillr-utility-contracts.md, Slice 11)
+face describe faces/describe.json
+face gate faces/gate.json
+face land faces/land.json
+face verdict faces/verdict.json
+face fixer-gate faces/fixer-gate.json
+face replay faces/replay.json
+face rolling faces/rolling.json
+exit-codes loop exit-codes.txt
+package loop readers/loop.txt

@@ -1,0 +1,8 @@
+{
+  "face": "rolling",
+  "flags": [
+    "--all",
+    "--since",
+    "--check-argv"
+  ]
+}

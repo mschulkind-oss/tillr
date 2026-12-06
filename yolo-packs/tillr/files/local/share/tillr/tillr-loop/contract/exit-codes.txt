@@ -1,0 +1,6 @@
+# tillr-loop exit codes: <code> <name>
+0 ok
+1 negative
+2 usage
+4 external
+6 stalled

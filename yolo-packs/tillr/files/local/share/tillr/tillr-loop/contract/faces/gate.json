@@ -1,0 +1,21 @@
+{
+  "face": "gate",
+  "flags": [
+    "--item",
+    "--lane",
+    "--run",
+    "--worktree",
+    "--base",
+    "--head",
+    "--root",
+    "--store",
+    "--work-dir",
+    "--now",
+    "--tillr-gate",
+    "--tillr-land",
+    "--tillr-item",
+    "--registry",
+    "--gate-program",
+    "--check-argv"
+  ]
+}

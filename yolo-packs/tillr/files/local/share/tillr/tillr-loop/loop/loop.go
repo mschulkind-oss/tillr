@@ -21,6 +21,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
@@ -332,11 +333,6 @@ func writeRecord(path string, body any) error {
 	return os.WriteFile(path, buf.Bytes(), 0o644)
 }
 
-func criterionHash(text string) string {
-	sum := sha256.Sum256([]byte(text))
-	return hex.EncodeToString(sum[:])
-}
-
 func pathDigest(path string, data []byte) string {
 	sum := sha256.Sum256(data)
 	return fmt.Sprintf("path %s digest sha256:%s", path, hex.EncodeToString(sum[:]))
@@ -624,7 +620,7 @@ func isDesignDocMissingRejection(raw []byte) bool {
 	if err := json.Unmarshal(raw, &rej); err != nil {
 		return false
 	}
-	return rej.Kind == "item.rejection" && rej.Payload.Rule == "design-doc-missing"
+	return rej.Kind == item.RejectionKind && rej.Payload.Rule == "design-doc-missing"
 }
 
 func composeVerdict(ctx Ctx, dry bool, stdout io.Writer) ([]Step, error) {
@@ -726,33 +722,32 @@ func composeVerdict(ctx Ctx, dry bool, stdout io.Writer) ([]Step, error) {
 			}
 		}
 		var claimClass string
-		if err := json.Unmarshal(rawClass, &claimClass); err != nil ||
-			(claimClass != "verification-only" && claimClass != "live-run" && claimClass != "red-gate-triage" && claimClass != "direction" && claimClass != "owner-only") {
+		if err := json.Unmarshal(rawClass, &claimClass); err != nil || !item.IsValidClaimClass(claimClass) {
 			return nil, &Refusal{
 				Code:    ExitExternal,
 				Message: fmt.Sprintf("criterion %s has no valid stored claim_class", cid),
 			}
 		}
-		if claimClass == "live-run" {
+		if claimClass == item.ClaimLiveRun {
 			fmt.Fprintf(stdout, "left criterion %s: stored claim class %s is proved after landing\n", cid, claimClass)
 			continue
 		}
-		if claimClass != "verification-only" {
+		if claimClass != item.ClaimVerification {
 			fmt.Fprintf(stdout, "left criterion %s: stored claim class %s requires a non-mechanical verdict\n", cid, claimClass)
 			continue
 		}
 		rec := makeEnvelope(
-			"item.verdict",
+			item.VerdictRecordKind,
 			fmt.Sprintf("verdict-%s-%s", ctx.Item, cid),
-			map[string]any{
-				"item_id":        ctx.Item,
-				"criterion_id":   cid,
-				"criterion_hash": criterionHash(text),
-				"verdict":        "done",
-				"claim_class":    "verification-only",
-				"evidence":       []string{ctx.verdictRecord(), "run:" + ctx.Run, "head:" + ctx.Head},
-				"evaluated_head": ctx.Head,
-				"actor_kind":     "mechanical",
+			item.VerdictPayload{
+				ItemID:        ctx.Item,
+				CriterionID:   cid,
+				CriterionHash: item.CriterionHash(text),
+				Verdict:       item.VerdictDone,
+				ClaimClass:    item.ClaimVerification,
+				Evidence:      []string{ctx.verdictRecord(), "run:" + ctx.Run, "head:" + ctx.Head},
+				EvaluatedHead: ctx.Head,
+				ActorKind:     item.ActorMechanical,
 			},
 			ctx.Now,
 		)

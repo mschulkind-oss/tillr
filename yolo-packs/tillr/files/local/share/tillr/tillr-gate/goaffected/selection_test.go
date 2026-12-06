@@ -2811,7 +2811,8 @@ func TestSelectAffectedPackagesContractConsumers(t *testing.T) {
 	}
 
 	// 2. Changing tools/tillr-item/contract/... selects contract tests of tillr-view
-	//    (declares item-* and delegate tillr-item), and does not select tillr-drain.
+	//    (declares item-* and delegate tillr-item) and tillr-loop (declares item-* expectations),
+	//    and does not select tillr-roll.
 	selItem, err := goaffected.SelectAffectedPackages(root, []string{"tools/tillr-item/contract/provides"}, nil, rootGraph, nil)
 	if err != nil {
 		t.Fatalf("SelectAffectedPackages(tillr-item contract): %v", err)
@@ -2827,8 +2828,15 @@ func TestSelectAffectedPackagesContractConsumers(t *testing.T) {
 	if viewItem.Reason != "edge" || !slices.Contains(viewItem.SelectedTests, "TestContractItemExpectations") {
 		t.Fatalf("unexpected tillr-view selection: %+v", viewItem)
 	}
-	if _, ok := byItemPkg["github.com/mschulkind-oss/tillr-loop"]; ok {
-		t.Fatalf("did not expect tillr-loop to be selected when tools/tillr-item/contract/ changes")
+	loopItem, ok := byItemPkg["github.com/mschulkind-oss/tillr-loop"]
+	if !ok {
+		t.Fatalf("expected tillr-loop to be selected when tools/tillr-item/contract/ changes")
+	}
+	if loopItem.Reason != "edge" || !slices.Contains(loopItem.SelectedTests, "TestContractProviderFacesValidateComposedInvocations") {
+		t.Fatalf("unexpected tillr-loop selection: %+v", loopItem)
+	}
+	if _, ok := byItemPkg["github.com/mschulkind-oss/tillr-roll"]; ok {
+		t.Fatalf("did not expect tillr-roll to be selected when tools/tillr-item/contract/ changes")
 	}
 
 	// 3. When contract/ is untouched (e.g. tools/tillr-drain/why.go), no extra consumer

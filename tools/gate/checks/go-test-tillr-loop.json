@@ -18,6 +18,8 @@
     "tools/go-test-durations.json",
     "tools/tillr-drain/drain/",
     "tools/tillr-gate/",
+    "tools/tillr-item/",
+    "tools/tillr-land/contract/",
     "tools/tillr-loop/",
     "tools/tillr/",
     "yolo-packs/tillr/programs/tillr-item/run"

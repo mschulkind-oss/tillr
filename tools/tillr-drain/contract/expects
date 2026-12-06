@@ -47,3 +47,13 @@ example tillr-gate gate.verdict.error
 example tillr-gate gate.verdict.stalled
 example tillr-gate gate.verdict.pass-inherited
 exit-codes tillr-gate gate
+# Slice 11: the drain links tillr-loop/loop and invokes its describe and step faces.
+package tillr-loop loop
+face tillr-loop describe
+face tillr-loop gate
+face tillr-loop land
+face tillr-loop verdict
+face tillr-loop fixer-gate
+face tillr-loop replay
+face tillr-loop rolling
+exit-codes tillr-loop loop

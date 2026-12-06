@@ -846,11 +846,20 @@
     "builds": [],
     "read_tests": {
       "tools/tillr-gate/contract/": [
+        "TestContractProviderFacesValidateComposedInvocations",
         "TestGateContractExitCodes"
+      ],
+      "tools/tillr-item/contract/": [
+        "TestContractProviderFacesValidateComposedInvocations"
+      ],
+      "tools/tillr-land/contract/": [
+        "TestContractProviderFacesValidateComposedInvocations"
       ]
     },
     "reads": [
-      "tools/tillr-gate/contract/"
+      "tools/tillr-gate/contract/",
+      "tools/tillr-item/contract/",
+      "tools/tillr-land/contract/"
     ]
   },
   "github.com/mschulkind-oss/tillr-loop/loop": {
@@ -929,6 +938,9 @@
       ]
     },
     "reads": [
+      "tools/tillr-gate/contract/",
+      "tools/tillr-item/contract/",
+      "tools/tillr-land/contract/",
       "tools/tillr-loop/drain-argv.json",
       "yolo-packs/tillr/programs/tillr-item/run"
     ]

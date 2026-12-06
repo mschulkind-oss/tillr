@@ -1,0 +1,79 @@
+{
+  "hooks": {
+    "fixer-gate": [
+      "--item",
+      "--lane",
+      "--run",
+      "--worktree",
+      "--base",
+      "--head",
+      "--root",
+      "--store",
+      "--work-dir",
+      "--now",
+      "--tillr-gate",
+      "--tillr-land",
+      "--tillr-item",
+      "--only"
+    ],
+    "gate": [
+      "--item",
+      "--lane",
+      "--run",
+      "--worktree",
+      "--base",
+      "--head",
+      "--root",
+      "--store",
+      "--work-dir",
+      "--now",
+      "--tillr-gate",
+      "--tillr-land",
+      "--tillr-item",
+      "--registry",
+      "--gate-program"
+    ],
+    "land": [
+      "--item",
+      "--lane",
+      "--run",
+      "--worktree",
+      "--base",
+      "--head",
+      "--root",
+      "--store",
+      "--work-dir",
+      "--now",
+      "--tillr-gate",
+      "--tillr-land",
+      "--tillr-item",
+      "--base-ref",
+      "--message-from",
+      "--observed-trunk",
+      "--kind"
+    ],
+    "replay": [
+      "--only"
+    ],
+    "rolling": [
+      "--all",
+      "--since"
+    ],
+    "verdict": [
+      "--item",
+      "--lane",
+      "--run",
+      "--worktree",
+      "--base",
+      "--head",
+      "--root",
+      "--store",
+      "--work-dir",
+      "--now",
+      "--tillr-gate",
+      "--tillr-land",
+      "--tillr-item",
+      "--verdict"
+    ]
+  }
+}
