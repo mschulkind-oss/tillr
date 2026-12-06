@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/triage"
 	"github.com/mschulkind-oss/tillr-run/run"
 )
 
@@ -113,6 +114,107 @@ func TestStagedWorkerBriefForbidsPollingForMachineOrOutsideCondition(t *testing.
 		for _, want := range wantPhrases {
 			if !strings.Contains(rendered, want) {
 				t.Fatalf("rendered non-landing brief missing %q:\n%s", want, rendered)
+			}
+		}
+	})
+}
+
+func TestStagedWorkerBriefTrunkChecksGuidance(t *testing.T) {
+	backends := filepath.Join("..", "..", "tillr-run", "backends")
+	wantPhrases := []string{
+		"exact trunk proof check IDs",
+		"Facts carried",
+		"exact reproducing commands",
+		"change-scoped gate checks cannot be waited on as trunk checks",
+	}
+	forbiddenPhrases := []string{
+		"the failing gate check ids",
+		"the failing check ids",
+	}
+	templates := []struct {
+		name string
+		path string
+	}{
+		{name: "backends", path: filepath.Join(backends, "brief-template.md")},
+		{name: "repo-config", path: filepath.Join("..", "..", "..", "config", "tillr", "brief-template.md")},
+	}
+	for _, tpl := range templates {
+		for _, capability := range []string{run.EndingFooter, run.EndingCallSuspends} {
+			t.Run(tpl.name+"/"+capability, func(t *testing.T) {
+				ctx := context.Background()
+				f := newRefusalLoopFixture(t, "item-a")
+				stager := &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: tpl.path}
+				l := f.loop(t, &continuationSteps{}, stager)
+				d := f.decisions()[0]
+				adapter := filepath.Join(backends, "pi", "run-pi")
+				d.RunRequest.Command = []string{adapter}
+				l.endingCapabilities = map[string]string{adapter: capability}
+				base := runGit(t, f.root, "rev-parse", TrunkRef)
+				staged, err := l.stageDispatches(ctx, []Decision{d}, base, &LoopResult{})
+				if err != nil || len(staged) != 1 {
+					t.Fatalf("stage: %v %v", staged, err)
+				}
+				raw, err := os.ReadFile(filepath.Join(l.laneDirPath(d.LaneID), BriefFile))
+				if err != nil {
+					t.Fatal(err)
+				}
+				brief := string(raw)
+				for _, forbidden := range forbiddenPhrases {
+					if strings.Contains(brief, forbidden) {
+						t.Fatalf("staged %s (%s) brief still contains %q:\n%s", tpl.name, capability, forbidden, brief)
+					}
+				}
+				for _, want := range wantPhrases {
+					if !strings.Contains(brief, want) {
+						t.Fatalf("staged %s (%s) brief missing %q:\n%s", tpl.name, capability, want, brief)
+					}
+				}
+			})
+		}
+	}
+	t.Run("non-landing", func(t *testing.T) {
+		recorded := refusalStagedItem("item-a")
+		spec := refusalSpec(recorded.ItemID)
+		values, err := briefValuesFor(recorded, spec, "/wt", "plain", strings.Repeat("0", 40), "/lane/durable", time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		values = append(values, briefValue{Placeholder: "DURABLE_DIR", Text: "/lane/durable"})
+		template, err := filepath.Abs(filepath.Join(backends, "brief-template-non-landing.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rendered, err := renderBrief(template, recorded.ItemID, values)
+		if err != nil {
+			t.Fatalf("rendering non-landing template: %v", err)
+		}
+		for _, forbidden := range forbiddenPhrases {
+			if strings.Contains(rendered, forbidden) {
+				t.Fatalf("rendered non-landing brief still contains %q:\n%s", forbidden, rendered)
+			}
+		}
+		for _, want := range wantPhrases {
+			if !strings.Contains(rendered, want) {
+				t.Fatalf("rendered non-landing brief missing %q:\n%s", want, rendered)
+			}
+		}
+	})
+	t.Run("classify-matches-guidance", func(t *testing.T) {
+		proof := map[string]bool{"go-test-tillr-drain": true}
+		other := map[string]string{
+			"go-affected": "diff",
+			"go-build":    "changed",
+			"go-vet":      "changed",
+		}
+		if got := triage.ClassifyTrunkObstacle(parseObstacle("OBSTACLE: trunk\nCHECKS: go-test-tillr-drain\nBASE: 0123456\nRESULT: blocked"), proof, other); got.Kind != triage.TrunkObstacleProofChecks {
+			t.Fatalf("proof check kind = %v, want TrunkObstacleProofChecks (rejected=%+v)", got.Kind, got.Rejected)
+		}
+		if got := triage.ClassifyTrunkObstacle(parseObstacle("OBSTACLE: trunk\nCHECKS: go -C tools/tillr-drain test ./drain -run '^TestFoo$'\nBASE: 0123456\nRESULT: blocked"), proof, other); got.Kind != triage.TrunkObstaclePlainCommand {
+			t.Fatalf("reproducing command kind = %v, want TrunkObstaclePlainCommand (rejected=%+v)", got.Kind, got.Rejected)
+		}
+		for _, gateCheck := range []string{"go-affected", "go-build", "go-vet"} {
+			if got := triage.ClassifyTrunkObstacle(parseObstacle("OBSTACLE: trunk\nCHECKS: "+gateCheck+"\nBASE: 0123456\nRESULT: blocked"), proof, other); got.Kind != triage.TrunkObstacleInvalid {
+				t.Fatalf("change-scoped gate check %q kind = %v, want TrunkObstacleInvalid", gateCheck, got.Kind)
 			}
 		}
 	})

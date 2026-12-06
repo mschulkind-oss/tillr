@@ -152,7 +152,7 @@ the one that holds:
 | `OBSTACLE:` | When | Required lines | What happens next |
 |---|---|---|---|
 | `definition` | The item's own words are wrong or contradict the tree | `CRITERIA:` the criteria affected; `EVIDENCE:` the contradiction, quoted; optional `DECISIONS: <id>, ...` (or `<path>#<id>`): the settled decision IDs it breaks | The design seat amends the item |
-| `trunk` | The base is red, and this change did not cause it | `CHECKS:` the failing gate check ids; `BASE:` the base sha | The loop replays those checks on the base; if they are red there, the item waits on the trunk's repair |
+| `trunk` | The base is red, and this change did not cause it | `CHECKS:` exact trunk proof check IDs (from **Facts carried**) or exact reproducing commands (change-scoped gate checks cannot be waited on as trunk checks); `BASE:` the base sha | The loop replays those checks on the base; if they are red there, the item waits on the trunk's repair |
 | `tooling` | A tool or the harness is defective: a hung suite, a broken adapter, a missing binary | `COMMAND:` the command; `EVIDENCE:` its output; `PATHS:` the tool's paths | The loop files a defect item for the tool, and this item waits on it |
 | `seat` | You made the attempt, and it shows the task exceeds what this model can do | `TRIED:` the change you made and what its tests showed; `MISSING:` what you could not do | The item routes to the `design` seat for a plan or split |
 | `owner` | A decision only the owner can make | `QUESTION:` the question | The design seat answers it from the documents, or asks the owner |
