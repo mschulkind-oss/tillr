@@ -294,9 +294,11 @@ func collectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 			continue
 		}
 		// Only hold a slot on the settle pass when the current node actually
-		// finished (has a terminal record) and the workflow has a subsequent
-		// ordinary agent node to run. An expired lease without a terminal
-		// record does not hold a slot.
+		// finished (has a terminal record) and either the workflow has a
+		// subsequent ordinary agent node to run or this is an unsettled
+		// item-directory run (including implicit single-worker@v1) whose
+		// settlement has not yet recorded its outcome or backend window. An
+		// expired lease without a terminal record does not hold a slot.
 		finished, err := workCurrentNodeTerminal(r, work)
 		if err != nil {
 			return nil, nil, err
@@ -308,12 +310,16 @@ func collectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 		if err != nil {
 			return nil, nil, err
 		}
-		if !hasNext {
+		if !hasNext && isPoolLaneName(lane) {
 			continue
 		}
 		key := workRunID(work)
 		if key == "" {
-			key = "continuing:" + itemID
+			if hasNext {
+				key = "continuing:" + itemID
+			} else {
+				key = "settling:" + itemID
+			}
 		}
 		if isMechanic(itemID, work, "") {
 			mechanic[key] = lane

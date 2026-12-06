@@ -1027,3 +1027,59 @@ func TestReapDeadAndExpiredClosesOrphanedRunAndReleasesLaneForBlockedItemAcrossR
 		t.Fatalf("item-queued after reap = %+v, want dispatch on item-queued", queued)
 	}
 }
+
+func TestUnsettledSingleWorkerWorkflowItemDirectoryKeepsRunningAgentSlot(t *testing.T) {
+	t.Parallel()
+	f, l := passFixture(t, "item-settling", "item-queued")
+	at := l.cfg.Now().UTC()
+	l.cfg.Policy.Seats = map[string]string{"build": "fixture"}
+
+	w := &Workflow{
+		Name:    "single-worker",
+		Version: 1,
+		Stages: []WorkflowStage{
+			{ID: "work", Kind: "agent", Seat: "build", Access: "write"},
+		},
+	}
+	req := &run.Request{RunID: "run-item-settling-a1-n1", ItemID: "item-settling", LaneID: "item-settling", Backend: "fixture", NodeID: "work"}
+	dec := Decision{ItemID: "item-settling", LaneID: "item-settling", Action: ActionDispatch, Attempt: 1, Workflow: w, NodeIndex: 0, Seat: "build", RunRequest: req}
+
+	code := 0
+	rec := run.Record{
+		RunID: req.RunID, ItemID: "item-settling", LaneID: "item-settling", Backend: "fixture",
+		State: run.StateExited, ExitCode: &code,
+		StartedAt: at.Format(time.RFC3339), FinishedAt: at.Format(time.RFC3339),
+	}
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := run.ClaimLease(context.Background(), tx, *req, "item-settling", at); err != nil {
+			return err
+		}
+		if err := appendEffect(tx, dispatchStartedKind, req.RunID, &pendingWork{Decision: dec}, at); err != nil {
+			return err
+		}
+		return applyTerminal(tx, rec)
+	})
+
+	fixtureRead(t, f, func(r *store.Reader) error {
+		works, byRun, err := readPendingHistory(r)
+		if err != nil {
+			return err
+		}
+		active, err := collectActiveOrdinaryAgents(r, at, works, byRun, nil)
+		if err != nil {
+			return err
+		}
+		if len(active) != 1 || active[req.RunID] != "item-settling" {
+			t.Fatalf("collectActiveOrdinaryAgents = %v, want %s on item-settling", active, req.RunID)
+		}
+		return nil
+	})
+
+	lanes := []string{"lane-1"}
+	pass := Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, ItemWorktrees: true, Build: &l.build}
+	got := planDecisionByItem(t, f, pass, l.cfg.Policy)
+	if got["item-queued"].Action != ActionHold || got["item-queued"].Reason != ReasonAgentLimit || got["item-queued"].DeferredBy != req.RunID {
+		t.Fatalf("item-queued = %+v, want hold/%s deferred by %s until single-worker@v1 item-settling finishes settling", got["item-queued"], ReasonAgentLimit, req.RunID)
+	}
+}

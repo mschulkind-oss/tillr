@@ -383,11 +383,12 @@ echo '{"type":"tillr_run_report","outcome":"ok"}'
 		Now:         l.cfg.Now,
 	}
 
+	rejudgeStarted := make(chan struct{})
 	steps := &liveRejudgeRestartSteps{
 		rebasedJudgeRouteSteps: base,
 		proc:                   procSteps,
 		adapterPath:            adapterPath,
-		rejudgeStarted:         make(chan struct{}),
+		rejudgeStarted:         rejudgeStarted,
 	}
 	l.cfg.Steps = steps
 	t.Cleanup(func() {
@@ -476,7 +477,7 @@ startExamination:
 	if _, err := l.pass(ctx1, result); err != nil {
 		t.Fatalf("examination pass: %v\n%s", err, report.String())
 	}
-	awaitRestartTest(t, steps.rejudgeStarted, "pre-gate rebase re-judgment start")
+	awaitRestartTest(t, rejudgeStarted, "pre-gate rebase re-judgment start")
 	deadline := time.Now().Add(hangGuard)
 	ticker := time.NewTicker(15 * time.Millisecond)
 	defer ticker.Stop()
