@@ -1,0 +1,284 @@
+machine hold_lifecycle
+  package holdlifecycle
+  rationale:
+    Hold and retry clearing lifecycle across retries, plan, pass, and why in
+    tillr-drain. Governs which fault holds an operator retry or regate may
+    clear, when a retry supersedes a transient fault or a retained candidate
+    hold, when a dispatch transaction clears a superseded fault, and how why
+    explains the resulting hold or retry state.
+
+state unheld initial
+  rationale: Item has no active fault hold in item_faults.
+
+state transient_fault_held
+  rationale: Item has an active transient retry fault hold (resume-failed, settle-failed, or infrastructure-repeat) that an active, unrefused retry for the same run supersedes.
+
+state candidate_fault_held
+  rationale: Item has an active candidate-level fault hold (gate-stalled, gate-harness-error, installed-gate-fault, candidate-record-mismatch, land-harness-error, or land-record-missing) that a retry supersedes by replacing the candidate rather than clearing the fault alone.
+
+state triage_fault_held
+  rationale: Item has an active triage or stage fault hold (verify-triage, adapter-refused, stage-failed, or run-release-failed) clearable by operator retry or regate when its preconditions hold.
+
+state non_retryable_fault_held
+  rationale: Item has an active fault hold that cannot be cleared by retry or regate (such as exec-setup-refused, preserve-failed, decision-collision, or host-boundary-violation) and requires explicit fault clearing or acquittal.
+
+state retry_authorized
+  rationale: Item has an active, unrefused operator retry authorization ready to plan or dispatch.
+
+state retry_refused
+  rationale: Item has a retry authorization whose acknowledgment does not match the store record (retry-judged or retry-unjudged).
+
+state cleared terminal
+  rationale: Fault hold or retry cycle has been cleared by dispatch, regate, or explicit fault clearing; no outgoing transitions are permitted.
+
+event raise_fault
+  input  { ItemID string, FaultReason string, FaultRunID string }
+  output { State State }
+
+event authorize_retry
+  input  { ItemID string, RunID string, FaultReason string, FaultRunID string, HasRunRow bool, RunReleased bool, Acknowledge string }
+  output { ClearFault bool, ReleaseLane bool, SupersedesCandidate bool }
+
+event authorize_regate
+  input  { ItemID string, RunID string, FaultReason string }
+  output { ClearFault bool }
+
+event evaluate_plan
+  input  { ItemID string, Finished bool, FaultReason string, FaultRunID string, HoldEnabled bool, HasRetry bool, RetryID string, SupersedesRunID string, RetryRefusal string, HasWork bool, WorkDone bool, WorkHasCandidate bool, WorkBoundaryFailed bool, WorkRunID string }
+  output { FaultHeld bool, FaultSuperseded bool, WorkSuperseded bool, CandidateSupersededByRetry bool, Action string, Reason string }
+
+event dispatch_retry
+  input  { ItemID string, Action string, RetryID string, SupersedesRunID string, FaultReason string, FaultRunID string, HasWork bool, WorkDone bool, WorkHasCandidate bool, WorkBoundaryFailed bool, WorkRunID string }
+  output { ClearFault bool, SupersedeWork bool }
+
+event clear_fault
+  input  { ItemID string, FaultReason string, By string }
+  output { Cleared bool }
+
+event explain_status
+  input  { ItemID string, Action string, Reason string, RetryID string, SupersedesRunID string, LaneID string, HasWork bool, WorkDone bool, WorkHasCandidate bool, WorkRunID string, RetryLaneWait bool, FaultReason string, FaultDetail string }
+  output { Why string, TableReason string, Mover string, WaitingOnRunID string }
+
+subsystem fault_classification
+  rationale:
+    Classifies an item fault reason into its lifecycle hold state when raised.
+
+  from unheld on raise_fault -> transient_fault_held
+    guard  IsTransientFaultReason
+    actor  drain
+    code   "ClassifyFaultState in tools/tillr-drain/internal/holdlifecycle/classify.go"
+
+  from unheld on raise_fault -> candidate_fault_held
+    guard  IsCandidateFaultReason
+    actor  drain
+    code   "ClassifyFaultState in tools/tillr-drain/internal/holdlifecycle/classify.go"
+
+  from unheld on raise_fault -> triage_fault_held
+    guard  IsTriageFaultReason
+    actor  drain
+    code   "ClassifyFaultState in tools/tillr-drain/internal/holdlifecycle/classify.go"
+
+  from unheld on raise_fault -> non_retryable_fault_held
+    guard  IsNonRetryableFaultReason
+    actor  drain
+    code   "ClassifyFaultState in tools/tillr-drain/internal/holdlifecycle/classify.go"
+
+subsystem operator_retry_and_regate
+  rationale:
+    Operator retry and regate authorizations clear eligible holds atomically
+    and refuse ineligible holds before recording an authorization.
+
+  from unheld on authorize_retry -> retry_authorized
+    guard  CanAuthorizeUnheldRetry
+    actor  operator
+    code   "AuthorizeRetry in tools/tillr-drain/drain/retries.go"
+
+  from transient_fault_held on authorize_retry -> retry_authorized
+    guard  TransientFaultMatchesRetryRun
+    effect ClearFaultForRetry
+    actor  operator
+    code   "AuthorizeRetry in tools/tillr-drain/drain/retries.go"
+
+  from triage_fault_held on authorize_retry -> retry_authorized
+    guard  TriageFaultClearableByRetry
+    effect ClearTriageFaultForRetry
+    actor  operator
+    code   "AuthorizeRetry in tools/tillr-drain/drain/retries.go"
+
+  from candidate_fault_held on authorize_retry -> candidate_fault_held
+    guard   CandidateFaultAllowsRetryRecord
+    actor   operator
+    witness "retry_authorized_for_candidate_supersession"
+    code    "AuthorizeRetry in tools/tillr-drain/drain/retries.go"
+
+  from retry_refused on authorize_retry -> retry_authorized
+    guard  ReplacementAckMatchesOutcome
+    effect ReplaceRetryAck
+    actor  operator
+    code   "AuthorizeRetry in tools/tillr-drain/drain/retries.go"
+
+  from unheld on authorize_regate -> cleared
+    guard  CanRegateUnheldCandidate
+    effect RecordRegate
+    actor  operator
+    code   "AuthorizeRegate in tools/tillr-drain/drain/retries.go"
+
+  from triage_fault_held on authorize_regate -> cleared
+    guard  IsVerifyTriageFault
+    effect ClearVerifyTriageForRegate
+    actor  operator
+    code   "AuthorizeRegate in tools/tillr-drain/drain/retries.go"
+
+subsystem planner_hold_and_retry_evaluation
+  rationale:
+    Pure planner evaluation of fault holds, transient retry supersession,
+    candidate supersession, and retry acknowledgment refusals.
+
+  from transient_fault_held on evaluate_plan -> retry_authorized
+    guard  PlanRetrySupersedesTransientFault
+    effect SupersedeTransientFaultInPlan
+    actor  drain
+    code   "(*planner).planItems in tools/tillr-drain/drain/plan.go"
+
+  from transient_fault_held on evaluate_plan -> transient_fault_held
+    guard   PlanFaultHoldActive
+    effect  HoldOnFaultInPlan
+    actor   drain
+    witness "hold_evaluated"
+    code    "(*planner).planItems in tools/tillr-drain/drain/plan.go"
+
+  from candidate_fault_held on evaluate_plan -> retry_authorized
+    guard  PlanRetrySupersedesCandidate
+    effect SupersedeCandidateInPlan
+    actor  drain
+    code   "(*planner).planItems in tools/tillr-drain/drain/plan.go"
+
+  from candidate_fault_held on evaluate_plan -> candidate_fault_held
+    guard   PlanFaultHoldActive
+    effect  HoldOnFaultInPlan
+    actor   drain
+    witness "hold_evaluated"
+    code    "(*planner).planItems in tools/tillr-drain/drain/plan.go"
+
+  from triage_fault_held on evaluate_plan -> triage_fault_held
+    guard   PlanFaultHoldActive
+    effect  HoldOnFaultInPlan
+    actor   drain
+    witness "hold_evaluated"
+    code    "(*planner).planItems in tools/tillr-drain/drain/plan.go"
+
+  from non_retryable_fault_held on evaluate_plan -> non_retryable_fault_held
+    guard   PlanFaultHoldActive
+    effect  HoldOnFaultInPlan
+    actor   drain
+    witness "hold_evaluated"
+    code    "(*planner).planItems in tools/tillr-drain/drain/plan.go"
+
+  from unheld on evaluate_plan -> retry_refused
+    guard  PlanRetryRefused
+    effect HoldRefusedRetryInPlan
+    actor  operator
+    code   "(*planner).retryFor in tools/tillr-drain/drain/plan.go"
+
+  from unheld on evaluate_plan -> retry_authorized
+    guard  PlanRetryAuthorized
+    effect AllowRetryInPlan
+    actor  drain
+    code   "(*planner).planItems in tools/tillr-drain/drain/plan.go"
+
+  from retry_refused on evaluate_plan -> retry_refused
+    guard   PlanRetryRefused
+    effect  HoldRefusedRetryInPlan
+    actor   operator
+    witness "retry_refusal_retained"
+    code    "(*planner).retryFor in tools/tillr-drain/drain/plan.go"
+
+  from retry_authorized on evaluate_plan -> retry_authorized
+    guard   PlanRetryAuthorized
+    effect  AllowRetryInPlan
+    actor   drain
+    witness "retry_ready_in_plan"
+    code    "(*planner).planItems in tools/tillr-drain/drain/plan.go"
+
+subsystem dispatch_and_clear
+  rationale:
+    Dispatch transaction clearing of superseded transient faults and explicit
+    fault clearing transitions to the terminal cleared state.
+
+  from transient_fault_held on dispatch_retry -> cleared
+    guard  DispatchRetrySupersedesTransientFault
+    effect ClearTransientFaultOnDispatch
+    actor  drain
+    code   "(*Loop).applyPlanRecorded in tools/tillr-drain/drain/pass.go"
+
+  from retry_authorized on dispatch_retry -> cleared
+    guard  DispatchRetryUnheld
+    effect ProceedWithRetryDispatch
+    actor  drain
+    code   "(*Loop).applyPlanRecorded in tools/tillr-drain/drain/pass.go"
+
+  from transient_fault_held on clear_fault -> cleared
+    effect ClearActiveFault
+    actor  operator
+    code   "ClearItemFaultHoldBy in tools/tillr-drain/drain/item_fault.go"
+
+  from candidate_fault_held on clear_fault -> cleared
+    effect ClearActiveFault
+    actor  operator
+    code   "ClearItemFaultHoldBy in tools/tillr-drain/drain/item_fault.go"
+
+  from triage_fault_held on clear_fault -> cleared
+    effect ClearActiveFault
+    actor  operator
+    code   "ClearItemFaultHoldBy in tools/tillr-drain/drain/item_fault.go"
+
+  from non_retryable_fault_held on clear_fault -> cleared
+    effect ClearActiveFault
+    actor  operator
+    code   "ClearItemFaultHoldBy in tools/tillr-drain/drain/item_fault.go"
+
+subsystem why_explanation
+  rationale:
+    Read-only explanation projection of hold and retry status in tillr drain why.
+
+  from unheld on explain_status -> unheld
+    effect  ExplainHoldOrRetry
+    actor   drain
+    witness "read_only_why_projection"
+    code    "why in tools/tillr-drain/drain/why.go"
+
+  from transient_fault_held on explain_status -> transient_fault_held
+    effect  ExplainHoldOrRetry
+    actor   drain
+    witness "read_only_why_projection"
+    code    "why in tools/tillr-drain/drain/why.go"
+
+  from candidate_fault_held on explain_status -> candidate_fault_held
+    effect  ExplainHoldOrRetry
+    actor   drain
+    witness "read_only_why_projection"
+    code    "why in tools/tillr-drain/drain/why.go"
+
+  from triage_fault_held on explain_status -> triage_fault_held
+    effect  ExplainHoldOrRetry
+    actor   drain
+    witness "read_only_why_projection"
+    code    "why in tools/tillr-drain/drain/why.go"
+
+  from non_retryable_fault_held on explain_status -> non_retryable_fault_held
+    effect  ExplainHoldOrRetry
+    actor   drain
+    witness "read_only_why_projection"
+    code    "why in tools/tillr-drain/drain/why.go"
+
+  from retry_authorized on explain_status -> retry_authorized
+    effect  ExplainHoldOrRetry
+    actor   drain
+    witness "read_only_why_projection"
+    code    "why in tools/tillr-drain/drain/why.go"
+
+  from retry_refused on explain_status -> retry_refused
+    effect  ExplainHoldOrRetry
+    actor   drain
+    witness "read_only_why_projection"
+    code    "why in tools/tillr-drain/drain/why.go"

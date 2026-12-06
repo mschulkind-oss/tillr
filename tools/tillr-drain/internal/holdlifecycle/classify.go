@@ -1,0 +1,99 @@
+package holdlifecycle
+
+// Fault reason constants mirrored from drain/runhistory so holdlifecycle stays
+// dependency-free at architecture layer 0 while sharing one canonical vocabulary.
+const (
+	ReasonResumeFailed         = "resume-failed"
+	ReasonSettleFailed         = "settle-failed"
+	ReasonInfrastructureRepeat = "infrastructure-repeat"
+
+	ReasonGateHarnessError   = "gate-harness-error"
+	ReasonGateStalled        = "gate-stalled"
+	ReasonInstalledGateFault = "installed-gate-fault"
+	ReasonCandidateMismatch  = "candidate-record-mismatch"
+	ReasonLandHarnessError   = "land-harness-error"
+	ReasonLandRecordMissing  = "land-record-missing"
+
+	ReasonVerifyTriage     = "verify-triage"
+	ReasonAdapterRefused   = "adapter-refused"
+	ReasonStageFailed      = "stage-failed"
+	ReasonRunReleaseFailed = "run-release-failed"
+
+	ActionRetry = "retry"
+	ActionHold  = "hold"
+
+	ReasonRetry         = "retry"
+	ReasonAgentLimit    = "agent-limit"
+	ReasonNoLane        = "no-lane"
+	ReasonRetryJudged   = "retry-judged"
+	ReasonRetryUnjudged = "retry-unjudged"
+)
+
+// AllStates lists every declared state in hold-lifecycle.sm.
+var AllStates = []State{
+	StateUnheld,
+	StateTransientFaultHeld,
+	StateCandidateFaultHeld,
+	StateTriageFaultHeld,
+	StateNonRetryableFaultHeld,
+	StateRetryAuthorized,
+	StateRetryRefused,
+	StateCleared,
+}
+
+// IsTransientRetryFault reports whether reason is a transient fault hold that
+// an active drain.retry authorization on the failed run supersedes.
+func IsTransientRetryFault(reason string) bool {
+	switch reason {
+	case ReasonResumeFailed, ReasonSettleFailed, ReasonInfrastructureRepeat:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsCandidateFault reports whether reason is a candidate-level fault hold
+// under which clearing the fault alone re-examines the same candidate, so an
+// operator retry supersedes the candidate instead.
+func IsCandidateFault(reason string) bool {
+	switch reason {
+	case ReasonGateHarnessError,
+		ReasonGateStalled,
+		ReasonInstalledGateFault,
+		ReasonCandidateMismatch,
+		ReasonLandHarnessError,
+		ReasonLandRecordMissing:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsTriageFault reports whether reason is a triage/stage fault hold clearable
+// by operator retry or regate when its preconditions hold.
+func IsTriageFault(reason string) bool {
+	switch reason {
+	case ReasonVerifyTriage, ReasonAdapterRefused, ReasonStageFailed, ReasonRunReleaseFailed:
+		return true
+	default:
+		return false
+	}
+}
+
+// ClassifyFaultState maps an item fault reason onto its holdlifecycle.State.
+// An empty reason maps to StateUnheld.
+func ClassifyFaultState(reason string) State {
+	if reason == "" {
+		return StateUnheld
+	}
+	if IsTransientRetryFault(reason) {
+		return StateTransientFaultHeld
+	}
+	if IsCandidateFault(reason) {
+		return StateCandidateFaultHeld
+	}
+	if IsTriageFault(reason) {
+		return StateTriageFaultHeld
+	}
+	return StateNonRetryableFaultHeld
+}

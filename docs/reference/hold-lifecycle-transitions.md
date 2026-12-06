@@ -1,0 +1,136 @@
+# hold_lifecycle
+
+Hold and retry clearing lifecycle across retries, plan, pass, and why in
+tillr-drain. Governs which fault holds an operator retry or regate may
+clear, when a retry supersedes a transient fault or a retained candidate
+hold, when a dispatch transaction clears a superseded fault, and how why
+explains the resulting hold or retry state.
+
+## State Diagram
+
+```mermaid
+stateDiagram-v2
+    [*] --> unheld
+    unheld --> transient_fault_held: raise_fault [IsTransientFaultReason]
+    unheld --> candidate_fault_held: raise_fault [IsCandidateFaultReason]
+    unheld --> triage_fault_held: raise_fault [IsTriageFaultReason]
+    unheld --> non_retryable_fault_held: raise_fault [IsNonRetryableFaultReason]
+    unheld --> retry_authorized: authorize_retry [CanAuthorizeUnheldRetry]
+    transient_fault_held --> retry_authorized: authorize_retry [TransientFaultMatchesRetryRun]
+    triage_fault_held --> retry_authorized: authorize_retry [TriageFaultClearableByRetry]
+    candidate_fault_held --> candidate_fault_held: authorize_retry [CandidateFaultAllowsRetryRecord] / witness: retry_authorized_for_candidate_supersession
+    retry_refused --> retry_authorized: authorize_retry [ReplacementAckMatchesOutcome]
+    unheld --> cleared: authorize_regate [CanRegateUnheldCandidate]
+    triage_fault_held --> cleared: authorize_regate [IsVerifyTriageFault]
+    transient_fault_held --> retry_authorized: evaluate_plan [PlanRetrySupersedesTransientFault]
+    transient_fault_held --> transient_fault_held: evaluate_plan [PlanFaultHoldActive] / witness: hold_evaluated
+    candidate_fault_held --> retry_authorized: evaluate_plan [PlanRetrySupersedesCandidate]
+    candidate_fault_held --> candidate_fault_held: evaluate_plan [PlanFaultHoldActive] / witness: hold_evaluated
+    triage_fault_held --> triage_fault_held: evaluate_plan [PlanFaultHoldActive] / witness: hold_evaluated
+    non_retryable_fault_held --> non_retryable_fault_held: evaluate_plan [PlanFaultHoldActive] / witness: hold_evaluated
+    unheld --> retry_refused: evaluate_plan [PlanRetryRefused]
+    unheld --> retry_authorized: evaluate_plan [PlanRetryAuthorized]
+    retry_refused --> retry_refused: evaluate_plan [PlanRetryRefused] / witness: retry_refusal_retained
+    retry_authorized --> retry_authorized: evaluate_plan [PlanRetryAuthorized] / witness: retry_ready_in_plan
+    transient_fault_held --> cleared: dispatch_retry [DispatchRetrySupersedesTransientFault]
+    retry_authorized --> cleared: dispatch_retry [DispatchRetryUnheld]
+    transient_fault_held --> cleared: clear_fault
+    candidate_fault_held --> cleared: clear_fault
+    triage_fault_held --> cleared: clear_fault
+    non_retryable_fault_held --> cleared: clear_fault
+    unheld --> unheld: explain_status / witness: read_only_why_projection
+    transient_fault_held --> transient_fault_held: explain_status / witness: read_only_why_projection
+    candidate_fault_held --> candidate_fault_held: explain_status / witness: read_only_why_projection
+    triage_fault_held --> triage_fault_held: explain_status / witness: read_only_why_projection
+    non_retryable_fault_held --> non_retryable_fault_held: explain_status / witness: read_only_why_projection
+    retry_authorized --> retry_authorized: explain_status / witness: read_only_why_projection
+    retry_refused --> retry_refused: explain_status / witness: read_only_why_projection
+    cleared --> [*]
+```
+
+## States
+
+| State | Role | Owner | Timeout / Escalate | Rationale |
+| :--- | :--- | :--- | :--- | :--- |
+| `unheld` | initial | — | — | Item has no active fault hold in item_faults. |
+| `transient_fault_held` | normal | — | — | Item has an active transient retry fault hold (resume-failed, settle-failed, or infrastructure-repeat) that an active, unrefused retry for the same run supersedes. |
+| `candidate_fault_held` | normal | — | — | Item has an active candidate-level fault hold (gate-stalled, gate-harness-error, installed-gate-fault, candidate-record-mismatch, land-harness-error, or land-record-missing) that a retry supersedes by replacing the candidate rather than clearing the fault alone. |
+| `triage_fault_held` | normal | — | — | Item has an active triage or stage fault hold (verify-triage, adapter-refused, stage-failed, or run-release-failed) clearable by operator retry or regate when its preconditions hold. |
+| `non_retryable_fault_held` | normal | — | — | Item has an active fault hold that cannot be cleared by retry or regate (such as exec-setup-refused, preserve-failed, decision-collision, or host-boundary-violation) and requires explicit fault clearing or acquittal. |
+| `retry_authorized` | normal | — | — | Item has an active, unrefused operator retry authorization ready to plan or dispatch. |
+| `retry_refused` | normal | — | — | Item has a retry authorization whose acknowledgment does not match the store record (retry-judged or retry-unjudged). |
+| `cleared` | terminal | — | — | Fault hold or retry cycle has been cleared by dispatch, regate, or explicit fault clearing; no outgoing transitions are permitted. |
+
+## Transitions
+
+### fault_classification
+
+Classifies an item fault reason into its lifecycle hold state when raised.
+
+| From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `unheld` | `raise_fault(ItemID, FaultReason, FaultRunID)` | `IsTransientFaultReason` | — | — | `transient_fault_held` | `drain` | `ClassifyFaultState in tools/tillr-drain/internal/holdlifecycle/classify.go` |
+| `unheld` | `raise_fault(ItemID, FaultReason, FaultRunID)` | `IsCandidateFaultReason` | — | — | `candidate_fault_held` | `drain` | `ClassifyFaultState in tools/tillr-drain/internal/holdlifecycle/classify.go` |
+| `unheld` | `raise_fault(ItemID, FaultReason, FaultRunID)` | `IsTriageFaultReason` | — | — | `triage_fault_held` | `drain` | `ClassifyFaultState in tools/tillr-drain/internal/holdlifecycle/classify.go` |
+| `unheld` | `raise_fault(ItemID, FaultReason, FaultRunID)` | `IsNonRetryableFaultReason` | — | — | `non_retryable_fault_held` | `drain` | `ClassifyFaultState in tools/tillr-drain/internal/holdlifecycle/classify.go` |
+
+### operator_retry_and_regate
+
+Operator retry and regate authorizations clear eligible holds atomically
+and refuse ineligible holds before recording an authorization.
+
+| From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `unheld` | `authorize_retry(ItemID, RunID, FaultReason, FaultRunID, HasRunRow, RunReleased, Acknowledge)` | `CanAuthorizeUnheldRetry` | — | — | `retry_authorized` | `operator` | `AuthorizeRetry in tools/tillr-drain/drain/retries.go` |
+| `transient_fault_held` | `authorize_retry(ItemID, RunID, FaultReason, FaultRunID, HasRunRow, RunReleased, Acknowledge)` | `TransientFaultMatchesRetryRun` | — | `ClearFaultForRetry` -> `{ClearFault, ReleaseLane, SupersedesCandidate}` | `retry_authorized` | `operator` | `AuthorizeRetry in tools/tillr-drain/drain/retries.go` |
+| `triage_fault_held` | `authorize_retry(ItemID, RunID, FaultReason, FaultRunID, HasRunRow, RunReleased, Acknowledge)` | `TriageFaultClearableByRetry` | — | `ClearTriageFaultForRetry` -> `{ClearFault, ReleaseLane, SupersedesCandidate}` | `retry_authorized` | `operator` | `AuthorizeRetry in tools/tillr-drain/drain/retries.go` |
+| `candidate_fault_held` | `authorize_retry(ItemID, RunID, FaultReason, FaultRunID, HasRunRow, RunReleased, Acknowledge)` | `CandidateFaultAllowsRetryRecord` | `retry_authorized_for_candidate_supersession` | — | `candidate_fault_held` | `operator` | `AuthorizeRetry in tools/tillr-drain/drain/retries.go` |
+| `retry_refused` | `authorize_retry(ItemID, RunID, FaultReason, FaultRunID, HasRunRow, RunReleased, Acknowledge)` | `ReplacementAckMatchesOutcome` | — | `ReplaceRetryAck` -> `{ClearFault, ReleaseLane, SupersedesCandidate}` | `retry_authorized` | `operator` | `AuthorizeRetry in tools/tillr-drain/drain/retries.go` |
+| `unheld` | `authorize_regate(ItemID, RunID, FaultReason)` | `CanRegateUnheldCandidate` | — | `RecordRegate` -> `{ClearFault}` | `cleared` | `operator` | `AuthorizeRegate in tools/tillr-drain/drain/retries.go` |
+| `triage_fault_held` | `authorize_regate(ItemID, RunID, FaultReason)` | `IsVerifyTriageFault` | — | `ClearVerifyTriageForRegate` -> `{ClearFault}` | `cleared` | `operator` | `AuthorizeRegate in tools/tillr-drain/drain/retries.go` |
+
+### planner_hold_and_retry_evaluation
+
+Pure planner evaluation of fault holds, transient retry supersession,
+candidate supersession, and retry acknowledgment refusals.
+
+| From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `transient_fault_held` | `evaluate_plan(ItemID, Finished, FaultReason, FaultRunID, HoldEnabled, HasRetry, RetryID, SupersedesRunID, RetryRefusal, HasWork, WorkDone, WorkHasCandidate, WorkBoundaryFailed, WorkRunID)` | `PlanRetrySupersedesTransientFault` | — | `SupersedeTransientFaultInPlan` -> `{FaultHeld, FaultSuperseded, WorkSuperseded, CandidateSupersededByRetry, Action, Reason}` | `retry_authorized` | `drain` | `(*planner).planItems in tools/tillr-drain/drain/plan.go` |
+| `transient_fault_held` | `evaluate_plan(ItemID, Finished, FaultReason, FaultRunID, HoldEnabled, HasRetry, RetryID, SupersedesRunID, RetryRefusal, HasWork, WorkDone, WorkHasCandidate, WorkBoundaryFailed, WorkRunID)` | `PlanFaultHoldActive` | `hold_evaluated` | `HoldOnFaultInPlan` -> `{FaultHeld, FaultSuperseded, WorkSuperseded, CandidateSupersededByRetry, Action, Reason}` | `transient_fault_held` | `drain` | `(*planner).planItems in tools/tillr-drain/drain/plan.go` |
+| `candidate_fault_held` | `evaluate_plan(ItemID, Finished, FaultReason, FaultRunID, HoldEnabled, HasRetry, RetryID, SupersedesRunID, RetryRefusal, HasWork, WorkDone, WorkHasCandidate, WorkBoundaryFailed, WorkRunID)` | `PlanRetrySupersedesCandidate` | — | `SupersedeCandidateInPlan` -> `{FaultHeld, FaultSuperseded, WorkSuperseded, CandidateSupersededByRetry, Action, Reason}` | `retry_authorized` | `drain` | `(*planner).planItems in tools/tillr-drain/drain/plan.go` |
+| `candidate_fault_held` | `evaluate_plan(ItemID, Finished, FaultReason, FaultRunID, HoldEnabled, HasRetry, RetryID, SupersedesRunID, RetryRefusal, HasWork, WorkDone, WorkHasCandidate, WorkBoundaryFailed, WorkRunID)` | `PlanFaultHoldActive` | `hold_evaluated` | `HoldOnFaultInPlan` -> `{FaultHeld, FaultSuperseded, WorkSuperseded, CandidateSupersededByRetry, Action, Reason}` | `candidate_fault_held` | `drain` | `(*planner).planItems in tools/tillr-drain/drain/plan.go` |
+| `triage_fault_held` | `evaluate_plan(ItemID, Finished, FaultReason, FaultRunID, HoldEnabled, HasRetry, RetryID, SupersedesRunID, RetryRefusal, HasWork, WorkDone, WorkHasCandidate, WorkBoundaryFailed, WorkRunID)` | `PlanFaultHoldActive` | `hold_evaluated` | `HoldOnFaultInPlan` -> `{FaultHeld, FaultSuperseded, WorkSuperseded, CandidateSupersededByRetry, Action, Reason}` | `triage_fault_held` | `drain` | `(*planner).planItems in tools/tillr-drain/drain/plan.go` |
+| `non_retryable_fault_held` | `evaluate_plan(ItemID, Finished, FaultReason, FaultRunID, HoldEnabled, HasRetry, RetryID, SupersedesRunID, RetryRefusal, HasWork, WorkDone, WorkHasCandidate, WorkBoundaryFailed, WorkRunID)` | `PlanFaultHoldActive` | `hold_evaluated` | `HoldOnFaultInPlan` -> `{FaultHeld, FaultSuperseded, WorkSuperseded, CandidateSupersededByRetry, Action, Reason}` | `non_retryable_fault_held` | `drain` | `(*planner).planItems in tools/tillr-drain/drain/plan.go` |
+| `unheld` | `evaluate_plan(ItemID, Finished, FaultReason, FaultRunID, HoldEnabled, HasRetry, RetryID, SupersedesRunID, RetryRefusal, HasWork, WorkDone, WorkHasCandidate, WorkBoundaryFailed, WorkRunID)` | `PlanRetryRefused` | — | `HoldRefusedRetryInPlan` -> `{FaultHeld, FaultSuperseded, WorkSuperseded, CandidateSupersededByRetry, Action, Reason}` | `retry_refused` | `operator` | `(*planner).retryFor in tools/tillr-drain/drain/plan.go` |
+| `unheld` | `evaluate_plan(ItemID, Finished, FaultReason, FaultRunID, HoldEnabled, HasRetry, RetryID, SupersedesRunID, RetryRefusal, HasWork, WorkDone, WorkHasCandidate, WorkBoundaryFailed, WorkRunID)` | `PlanRetryAuthorized` | — | `AllowRetryInPlan` -> `{FaultHeld, FaultSuperseded, WorkSuperseded, CandidateSupersededByRetry, Action, Reason}` | `retry_authorized` | `drain` | `(*planner).planItems in tools/tillr-drain/drain/plan.go` |
+| `retry_refused` | `evaluate_plan(ItemID, Finished, FaultReason, FaultRunID, HoldEnabled, HasRetry, RetryID, SupersedesRunID, RetryRefusal, HasWork, WorkDone, WorkHasCandidate, WorkBoundaryFailed, WorkRunID)` | `PlanRetryRefused` | `retry_refusal_retained` | `HoldRefusedRetryInPlan` -> `{FaultHeld, FaultSuperseded, WorkSuperseded, CandidateSupersededByRetry, Action, Reason}` | `retry_refused` | `operator` | `(*planner).retryFor in tools/tillr-drain/drain/plan.go` |
+| `retry_authorized` | `evaluate_plan(ItemID, Finished, FaultReason, FaultRunID, HoldEnabled, HasRetry, RetryID, SupersedesRunID, RetryRefusal, HasWork, WorkDone, WorkHasCandidate, WorkBoundaryFailed, WorkRunID)` | `PlanRetryAuthorized` | `retry_ready_in_plan` | `AllowRetryInPlan` -> `{FaultHeld, FaultSuperseded, WorkSuperseded, CandidateSupersededByRetry, Action, Reason}` | `retry_authorized` | `drain` | `(*planner).planItems in tools/tillr-drain/drain/plan.go` |
+
+### dispatch_and_clear
+
+Dispatch transaction clearing of superseded transient faults and explicit
+fault clearing transitions to the terminal cleared state.
+
+| From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `transient_fault_held` | `dispatch_retry(ItemID, Action, RetryID, SupersedesRunID, FaultReason, FaultRunID, HasWork, WorkDone, WorkHasCandidate, WorkBoundaryFailed, WorkRunID)` | `DispatchRetrySupersedesTransientFault` | — | `ClearTransientFaultOnDispatch` -> `{ClearFault, SupersedeWork}` | `cleared` | `drain` | `(*Loop).applyPlanRecorded in tools/tillr-drain/drain/pass.go` |
+| `retry_authorized` | `dispatch_retry(ItemID, Action, RetryID, SupersedesRunID, FaultReason, FaultRunID, HasWork, WorkDone, WorkHasCandidate, WorkBoundaryFailed, WorkRunID)` | `DispatchRetryUnheld` | — | `ProceedWithRetryDispatch` -> `{ClearFault, SupersedeWork}` | `cleared` | `drain` | `(*Loop).applyPlanRecorded in tools/tillr-drain/drain/pass.go` |
+| `transient_fault_held` | `clear_fault(ItemID, FaultReason, By)` | — | — | `ClearActiveFault` -> `{Cleared}` | `cleared` | `operator` | `ClearItemFaultHoldBy in tools/tillr-drain/drain/item_fault.go` |
+| `candidate_fault_held` | `clear_fault(ItemID, FaultReason, By)` | — | — | `ClearActiveFault` -> `{Cleared}` | `cleared` | `operator` | `ClearItemFaultHoldBy in tools/tillr-drain/drain/item_fault.go` |
+| `triage_fault_held` | `clear_fault(ItemID, FaultReason, By)` | — | — | `ClearActiveFault` -> `{Cleared}` | `cleared` | `operator` | `ClearItemFaultHoldBy in tools/tillr-drain/drain/item_fault.go` |
+| `non_retryable_fault_held` | `clear_fault(ItemID, FaultReason, By)` | — | — | `ClearActiveFault` -> `{Cleared}` | `cleared` | `operator` | `ClearItemFaultHoldBy in tools/tillr-drain/drain/item_fault.go` |
+
+### why_explanation
+
+Read-only explanation projection of hold and retry status in tillr drain why.
+
+| From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `unheld` | `explain_status(ItemID, Action, Reason, RetryID, SupersedesRunID, LaneID, HasWork, WorkDone, WorkHasCandidate, WorkRunID, RetryLaneWait, FaultReason, FaultDetail)` | — | `read_only_why_projection` | `ExplainHoldOrRetry` -> `{Why, TableReason, Mover, WaitingOnRunID}` | `unheld` | `drain` | `why in tools/tillr-drain/drain/why.go` |
+| `transient_fault_held` | `explain_status(ItemID, Action, Reason, RetryID, SupersedesRunID, LaneID, HasWork, WorkDone, WorkHasCandidate, WorkRunID, RetryLaneWait, FaultReason, FaultDetail)` | — | `read_only_why_projection` | `ExplainHoldOrRetry` -> `{Why, TableReason, Mover, WaitingOnRunID}` | `transient_fault_held` | `drain` | `why in tools/tillr-drain/drain/why.go` |
+| `candidate_fault_held` | `explain_status(ItemID, Action, Reason, RetryID, SupersedesRunID, LaneID, HasWork, WorkDone, WorkHasCandidate, WorkRunID, RetryLaneWait, FaultReason, FaultDetail)` | — | `read_only_why_projection` | `ExplainHoldOrRetry` -> `{Why, TableReason, Mover, WaitingOnRunID}` | `candidate_fault_held` | `drain` | `why in tools/tillr-drain/drain/why.go` |
+| `triage_fault_held` | `explain_status(ItemID, Action, Reason, RetryID, SupersedesRunID, LaneID, HasWork, WorkDone, WorkHasCandidate, WorkRunID, RetryLaneWait, FaultReason, FaultDetail)` | — | `read_only_why_projection` | `ExplainHoldOrRetry` -> `{Why, TableReason, Mover, WaitingOnRunID}` | `triage_fault_held` | `drain` | `why in tools/tillr-drain/drain/why.go` |
+| `non_retryable_fault_held` | `explain_status(ItemID, Action, Reason, RetryID, SupersedesRunID, LaneID, HasWork, WorkDone, WorkHasCandidate, WorkRunID, RetryLaneWait, FaultReason, FaultDetail)` | — | `read_only_why_projection` | `ExplainHoldOrRetry` -> `{Why, TableReason, Mover, WaitingOnRunID}` | `non_retryable_fault_held` | `drain` | `why in tools/tillr-drain/drain/why.go` |
+| `retry_authorized` | `explain_status(ItemID, Action, Reason, RetryID, SupersedesRunID, LaneID, HasWork, WorkDone, WorkHasCandidate, WorkRunID, RetryLaneWait, FaultReason, FaultDetail)` | — | `read_only_why_projection` | `ExplainHoldOrRetry` -> `{Why, TableReason, Mover, WaitingOnRunID}` | `retry_authorized` | `drain` | `why in tools/tillr-drain/drain/why.go` |
+| `retry_refused` | `explain_status(ItemID, Action, Reason, RetryID, SupersedesRunID, LaneID, HasWork, WorkDone, WorkHasCandidate, WorkRunID, RetryLaneWait, FaultReason, FaultDetail)` | — | `read_only_why_projection` | `ExplainHoldOrRetry` -> `{Why, TableReason, Mover, WaitingOnRunID}` | `retry_refused` | `drain` | `why in tools/tillr-drain/drain/why.go` |

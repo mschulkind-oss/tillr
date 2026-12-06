@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
@@ -40,23 +41,18 @@ func init() {
 // because ReasonGateStalled was absent, so plan kept routing to the retained candidate before
 // consulting retryFor. An operator's retry of the run is the release such a hold names.
 var supersededByRetry = map[string]bool{
-	StopGateHarnessError:     true,
-	ReasonGateStalled:        true,
-	ReasonInstalledGateFault: true,
-	ReasonCandidateMismatch:  true,
-	ReasonLandHarnessError:   true,
-	ReasonLandRecordMissing:  true,
+	holdlifecycle.ReasonGateHarnessError:   true,
+	holdlifecycle.ReasonGateStalled:        true,
+	holdlifecycle.ReasonInstalledGateFault: true,
+	holdlifecycle.ReasonCandidateMismatch:  true,
+	holdlifecycle.ReasonLandHarnessError:   true,
+	holdlifecycle.ReasonLandRecordMissing:  true,
 }
 
 // isTransientRetryFault reports whether reason is a transient fault hold that an active
 // drain.retry authorization on the failed run supersedes.
 func isTransientRetryFault(reason string) bool {
-	switch reason {
-	case ReasonResumeFailed, ReasonSettleFailed, ReasonInfrastructureRepeat:
-		return true
-	default:
-		return false
-	}
+	return holdlifecycle.IsTransientRetryFault(reason)
 }
 
 // retrySupersedesTransientFault reports whether an active, unrefused retry authorization

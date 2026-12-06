@@ -24,6 +24,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/depgraph"
 	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdalert"
+	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-drain/internal/noorderedwork"
 	"github.com/mschulkind-oss/tillr-drain/internal/readystephold"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
@@ -934,9 +935,10 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 				row.WaitingOn = append(row.WaitingOn, "design run "+d.DeferredBy)
 			}
 		case d.Action == ActionRetry && d.RetryID != "" && (work == nil || work.Done || (work.Candidate == nil && work.Decision.RunRequest != nil && work.Decision.RunRequest.RunID == d.SupersedesRunID)):
-			row.Why = "operator retry planned for " + d.LaneID + " (lane is free)"
-			row.tableReason = row.Why
-			row.Mover = "dispatch the authorized retry on " + d.LaneID
+			exp := explainHoldRetryStatus(holdlifecycle.StateRetryAuthorized, d, work, details.retryLaneWait[it.ItemID])
+			row.Why = exp.Why
+			row.tableReason = exp.TableReason
+			row.Mover = exp.Mover
 		case d.Reason == ReasonAgentLimit:
 			runs := splitDeferredRuns(d.DeferredBy)
 			if excluded := refusedLaneWaits(configured, it.Express, refused); len(excluded) != 0 {
@@ -947,8 +949,9 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 			}
 			row.WaitingOn = append(row.WaitingOn, runs...)
 			if details.retryLaneWait[it.ItemID] {
-				row.Why = "operator retry waiting for running-agent limit"
-				row.tableReason = row.Why
+				exp := explainHoldRetryStatus(holdlifecycle.StateRetryAuthorized, d, work, true)
+				row.Why = exp.Why
+				row.tableReason = exp.TableReason
 				if len(row.WaitingOn) > 0 {
 					row.Why += ": " + strings.Join(row.WaitingOn, "; ")
 				}
@@ -979,8 +982,9 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 					}
 				}
 			}
-			row.Why = "operator retry waiting for a lane"
-			row.tableReason = row.Why
+			exp := explainHoldRetryStatus(holdlifecycle.StateRetryAuthorized, d, work, true)
+			row.Why = exp.Why
+			row.tableReason = exp.TableReason
 			row.WaitingOn = laneWaitHolders(lanes, it.Express, busy, works, laneLeases, assigned, details.workerLanes)
 			if len(row.WaitingOn) == 0 {
 				row.Why += ": no eligible lanes offered"
@@ -1101,7 +1105,10 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 		case d.From == "candidate" && d.Reason != ReasonGateReplay:
 			row.WaitingOn = append(row.WaitingOn, candidateWaitingFor(work, d, it.JudgeMode))
 		case (d.Reason == ReasonRetryJudged || d.Reason == ReasonRetryUnjudged) && d.SupersedesRunID != "":
-			row.WaitingOn = append(row.WaitingOn, d.SupersedesRunID)
+			exp := explainHoldRetryStatus(holdlifecycle.StateRetryRefused, d, work, false)
+			if exp.WaitingOnRunID != "" {
+				row.WaitingOn = append(row.WaitingOn, exp.WaitingOnRunID)
+			}
 		}
 		if d.Reason == ReasonBackendWindow && d.ConflictID != "" && policy != nil && d.BackendHoldCause == "" {
 			seat := d.Seat
@@ -3232,4 +3239,30 @@ func routeBoundaryNoSplit(r *store.Reader, d Decision, noSplit map[string]item.S
 	}
 	class, where, mover = escalation.BoundaryNoSplitPresentation(escalation.RouteEscalation(escalation.Input{Whale: whale}), d.ItemID)
 	return class, where, mover, true, nil
+}
+
+func explainHoldRetryStatus(state holdlifecycle.State, d Decision, work *pendingWork, retryLaneWait bool) holdlifecycle.ExplainStatusOutput {
+	in := holdlifecycle.ExplainStatusInput{
+		ItemID:          d.ItemID,
+		Action:          d.Action,
+		Reason:          d.Reason,
+		RetryID:         d.RetryID,
+		SupersedesRunID: d.SupersedesRunID,
+		LaneID:          d.LaneID,
+		RetryLaneWait:   retryLaneWait,
+	}
+	if work != nil {
+		in.HasWork = true
+		in.WorkDone = work.Done
+		in.WorkHasCandidate = work.Candidate != nil
+		if work.Decision.RunRequest != nil {
+			in.WorkRunID = work.Decision.RunRequest.RunID
+		}
+	}
+	res, err := holdlifecycle.Step(context.Background(), state, holdlifecycle.EventExplainStatus, in, holdlifecycle.DefaultHandlers{})
+	if err != nil {
+		return holdlifecycle.ExplainStatusOutput{}
+	}
+	out, _ := res.Output.(holdlifecycle.ExplainStatusOutput)
+	return out
 }

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-drain/internal/statepartition"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -161,21 +162,41 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 		return Retry{}, readFailure(err)
 	}
 	triage := faults[req.ItemID]
-	if triage.Reason == ReasonRunReleaseFailed {
-		targetRun := triage.RunID
-		if targetRun == "" {
-			targetRun = req.RunID
-		}
+	var retryRouteOut holdlifecycle.AuthorizeRetryOutput
+	if triage.Reason != "" {
 		var released bool
-		if err := tx.Reader().QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE object_type='run' AND object_id=? AND kind=?)`, targetRun, runReleasedKind).Scan(&released); err != nil {
-			return Retry{}, readFailure(err)
+		if triage.Reason == ReasonRunReleaseFailed {
+			targetRun := triage.RunID
+			if targetRun == "" {
+				targetRun = req.RunID
+			}
+			if err := tx.Reader().QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE object_type='run' AND object_id=? AND kind=?)`, targetRun, runReleasedKind).Scan(&released); err != nil {
+				return Retry{}, readFailure(err)
+			}
+			if !released {
+				return Retry{}, Usagef("item %q is held by %s for run %q; release-run has not succeeded yet", req.ItemID, ReasonRunReleaseFailed, targetRun)
+			}
 		}
-		if !released {
-			return Retry{}, Usagef("item %q is held by %s for run %q; release-run has not succeeded yet", req.ItemID, ReasonRunReleaseFailed, targetRun)
+		if triage.Reason == reasonVerifyTriage && triage.RunID != req.RunID {
+			return Retry{}, Usagef("item %q needs an operator retry of its held run: %s", req.ItemID, retryCommand(req.ItemID, triage.RunID, triage.RetryAck))
 		}
-	}
-	if triage.Reason == reasonVerifyTriage && triage.RunID != req.RunID {
-		return Retry{}, Usagef("item %q needs an operator retry of its held run: %s", req.ItemID, retryCommand(req.ItemID, triage.RunID, triage.RetryAck))
+		curState := holdlifecycle.ClassifyFaultState(triage.Reason)
+		if curState != holdlifecycle.StateNonRetryableFaultHeld {
+			res, stepErr := holdlifecycle.Step(ctx, curState, holdlifecycle.EventAuthorizeRetry, holdlifecycle.AuthorizeRetryInput{
+				ItemID:      req.ItemID,
+				RunID:       req.RunID,
+				FaultReason: triage.Reason,
+				FaultRunID:  triage.RunID,
+				HasRunRow:   true,
+				RunReleased: released,
+				Acknowledge: req.Acknowledge,
+			}, holdlifecycle.DefaultHandlers{})
+			if stepErr == nil {
+				if out, ok := res.Output.(holdlifecycle.AuthorizeRetryOutput); ok {
+					retryRouteOut = out
+				}
+			}
+		}
 	}
 	// A recovered verifier hold can name a later design run. The command
 	// answers the triage hold, not that run's design disposition or answer.
@@ -325,13 +346,12 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 	}); err != nil {
 		return Retry{}, Internalf("resetting verifier triage for %q: %v", req.ItemID, err)
 	}
-	if triage.Reason == reasonVerifyTriage || triage.Reason == ReasonAdapterRefused || triage.Reason == ReasonStageFailed || triage.Reason == ReasonRunReleaseFailed ||
-		(isTransientRetryFault(triage.Reason) && (triage.RunID == "" || triage.RunID == req.RunID)) {
+	if retryRouteOut.ClearFault {
 		if err := clearItemFault(tx, triage, at); err != nil {
 			return Retry{}, Internalf("releasing %s hold for %q: %v", triage.Reason, req.ItemID, err)
 		}
 	}
-	if triage.Reason == ReasonRunReleaseFailed && triage.LaneID != "" {
+	if retryRouteOut.ReleaseLane && triage.LaneID != "" {
 		if _, err := run.ReleaseLaneAnyRun(tx, triage.LaneID, []string{triage.RunID, req.RunID}, true, false, at); err != nil {
 			return Retry{}, Internalf("releasing quarantined lane %q for %q: %v", triage.LaneID, req.ItemID, err)
 		}
@@ -536,9 +556,15 @@ func AuthorizeRegate(ctx context.Context, tx *store.Tx, req RegateRequest) (Rega
 		return Regate{}, readFailure(err)
 	}
 	triage := faults[req.ItemID]
-	if triage.Reason != "" && triage.Reason != reasonVerifyTriage {
+	regateRes, regateErr := holdlifecycle.Step(ctx, holdlifecycle.ClassifyFaultState(triage.Reason), holdlifecycle.EventAuthorizeRegate, holdlifecycle.AuthorizeRegateInput{
+		ItemID:      req.ItemID,
+		RunID:       req.RunID,
+		FaultReason: triage.Reason,
+	}, holdlifecycle.DefaultHandlers{})
+	if regateErr != nil {
 		return Regate{}, Usagef("item %q is held by fault %d: %s; diagnose and clear or acquit first", triage.ItemID, triage.Seq, triage.Detail)
 	}
+	regateOut, _ := regateRes.Output.(holdlifecycle.AuthorizeRegateOutput)
 
 	laneID := w.Decision.LaneID
 	if w.LaneReleased {
@@ -598,7 +624,7 @@ func AuthorizeRegate(ctx context.Context, tx *store.Tx, req RegateRequest) (Rega
 		return Regate{}, Internalf("recording the re-gate for %q: %v", req.ItemID, err)
 	}
 
-	if triage.Reason == reasonVerifyTriage {
+	if regateOut.ClearFault {
 		if err := clearItemFault(tx, triage, at); err != nil {
 			return Regate{}, Internalf("releasing %s hold for %q: %v", triage.Reason, req.ItemID, err)
 		}

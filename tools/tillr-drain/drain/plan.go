@@ -25,6 +25,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/depgraph"
+	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-drain/internal/pathclaims"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
@@ -1189,15 +1190,41 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		supersededWork := map[string]bool{}
 		for _, it := range items {
 			fault, faulted := faults[it.ItemID]
-			if !faulted || p.finished(it.State) || !isTransientRetryFault(fault.Reason) {
+			if !faulted || p.finished(it.State) {
+				continue
+			}
+			curState := holdlifecycle.ClassifyFaultState(fault.Reason)
+			if curState != holdlifecycle.StateTransientFaultHeld {
 				continue
 			}
 			work := works[it.ItemID]
 			if work == nil || work.Done || work.Candidate != nil || work.BoundaryFailed || work.Decision.RunRequest == nil {
 				continue
 			}
-			if retry := p.retryFor(it.ItemID); retrySupersedesTransientFault(fault, retry) && work.Decision.RunRequest.RunID == retry.supersedesRunID {
-				supersededWork[it.ItemID] = true
+			retry := p.retryFor(it.ItemID)
+			if retry == nil {
+				continue
+			}
+			res, stepErr := holdlifecycle.Step(context.Background(), curState, holdlifecycle.EventEvaluatePlan, holdlifecycle.EvaluatePlanInput{
+				ItemID:             it.ItemID,
+				Finished:           false,
+				FaultReason:        fault.Reason,
+				FaultRunID:         fault.RunID,
+				HoldEnabled:        true,
+				HasRetry:           true,
+				RetryID:            retry.retryID,
+				SupersedesRunID:    retry.supersedesRunID,
+				RetryRefusal:       retry.refusal,
+				HasWork:            true,
+				WorkDone:           work.Done,
+				WorkHasCandidate:   work.Candidate != nil,
+				WorkBoundaryFailed: work.BoundaryFailed,
+				WorkRunID:          work.Decision.RunRequest.RunID,
+			}, holdlifecycle.DefaultHandlers{})
+			if stepErr == nil {
+				if out, ok := res.Output.(holdlifecycle.EvaluatePlanOutput); ok && out.WorkSuperseded {
+					supersededWork[it.ItemID] = true
+				}
 			}
 		}
 		if len(supersededWork) > 0 {
@@ -1620,12 +1647,42 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 		wait, waiting := p.waits[item.ItemID]
 		fault, faulted := faults[item.ItemID]
 		var faultRetry *retry
-		if faulted && !p.finished(item.State) && isTransientRetryFault(fault.Reason) {
+		if faulted && !p.finished(item.State) && (isTransientRetryFault(fault.Reason) || supersededByRetry[fault.Reason]) {
 			faultRetry = p.retryFor(item.ItemID)
 		}
-		faultSuperseded := faulted && retrySupersedesTransientFault(fault, faultRetry)
+		var planEval holdlifecycle.EvaluatePlanOutput
+		if faulted && !p.finished(item.State) {
+			in := holdlifecycle.EvaluatePlanInput{
+				ItemID:      item.ItemID,
+				Finished:    false,
+				FaultReason: fault.Reason,
+				FaultRunID:  fault.RunID,
+				HoldEnabled: holdEnabled(def, fault.Reason),
+			}
+			if faultRetry != nil {
+				in.HasRetry = true
+				in.RetryID = faultRetry.retryID
+				in.SupersedesRunID = faultRetry.supersedesRunID
+				in.RetryRefusal = faultRetry.refusal
+			}
+			if work != nil {
+				in.HasWork = true
+				in.WorkDone = work.Done
+				in.WorkHasCandidate = work.Candidate != nil
+				in.WorkBoundaryFailed = work.BoundaryFailed
+				if work.Decision.RunRequest != nil {
+					in.WorkRunID = work.Decision.RunRequest.RunID
+				}
+			}
+			if res, stepErr := holdlifecycle.Step(context.Background(), holdlifecycle.ClassifyFaultState(fault.Reason), holdlifecycle.EventEvaluatePlan, in, holdlifecycle.DefaultHandlers{}); stepErr == nil {
+				if out, ok := res.Output.(holdlifecycle.EvaluatePlanOutput); ok {
+					planEval = out
+				}
+			}
+		}
+		faultSuperseded := faulted && planEval.FaultSuperseded
 		faultHeld := faulted && !faultSuperseded && !p.finished(item.State) && holdEnabled(def, fault.Reason)
-		workSuperseded := faultSuperseded && work != nil && !work.Done && work.Candidate == nil && !work.BoundaryFailed && work.Decision.RunRequest != nil && work.Decision.RunRequest.RunID == faultRetry.supersedesRunID
+		workSuperseded := faultSuperseded && planEval.WorkSuperseded
 		obsHold, held := p.obstacleHolds[item.ItemID]
 		if waiting && (work == nil || work.Done || workSuperseded || faultHeld || (work.Candidate != nil && candidateHeldWait(wait))) {
 			decision = p.namedWaitDecision(item.ItemID, wait)

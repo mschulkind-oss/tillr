@@ -21,6 +21,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/capacity"
 	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
+	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdrelease"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/readystephold"
@@ -2783,15 +2784,37 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 				def = *p.definition
 			}
 			var clearRetryFault *ItemFault
+			supersedeWork := false
 			if f, faulted := faults[d.ItemID]; faulted && holdEnabled(def, f.Reason) {
-				if d.Action == ActionRetry && d.SupersedesRunID != "" && isTransientRetryFault(f.Reason) && (f.RunID == "" || f.RunID == d.SupersedesRunID) {
+				dispatchIn := holdlifecycle.DispatchRetryInput{
+					ItemID:          d.ItemID,
+					Action:          d.Action,
+					RetryID:         d.RetryID,
+					SupersedesRunID: d.SupersedesRunID,
+					FaultReason:     f.Reason,
+					FaultRunID:      f.RunID,
+				}
+				if work != nil {
+					dispatchIn.HasWork = true
+					dispatchIn.WorkDone = work.Done
+					dispatchIn.WorkHasCandidate = work.Candidate != nil
+					dispatchIn.WorkBoundaryFailed = work.BoundaryFailed
+					if work.Decision.RunRequest != nil {
+						dispatchIn.WorkRunID = work.Decision.RunRequest.RunID
+					}
+				}
+				res, stepErr := holdlifecycle.Step(ctx, holdlifecycle.ClassifyFaultState(f.Reason), holdlifecycle.EventDispatchRetry, dispatchIn, holdlifecycle.DefaultHandlers{})
+				if stepErr != nil {
+					return decline("item has an active fault hold ("+f.Reason+")", "clear the item fault hold")
+				}
+				if out, ok := res.Output.(holdlifecycle.DispatchRetryOutput); ok && out.ClearFault {
 					fc := f
 					clearRetryFault = &fc
+					supersedeWork = out.SupersedeWork
 				} else {
 					return decline("item has an active fault hold ("+f.Reason+")", "clear the item fault hold")
 				}
 			}
-			supersedeWork := clearRetryFault != nil && work != nil && !work.Done && work.Candidate == nil && !work.BoundaryFailed && work.Decision.RunRequest != nil && work.Decision.RunRequest.RunID == d.SupersedesRunID
 			if err := item.ClearActiveHoldsByCause(tx, d.ItemID, item.HoldCauseItemFault, "operator", "", at); err != nil {
 				return err
 			}
