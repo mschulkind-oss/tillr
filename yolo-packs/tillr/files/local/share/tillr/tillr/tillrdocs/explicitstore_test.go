@@ -92,7 +92,12 @@ func TestExplicitStoreRecipeRunsOutsideGit(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	env := scrubHelpEnv(bin)
+	var env []string
+	for _, entry := range scrubHelpEnv(bin) {
+		if !strings.HasPrefix(entry, "TILLR_") {
+			env = append(env, entry)
+		}
+	}
 	env = append(env, "GIT_CEILING_DIRECTORIES="+filepath.Dir(dir), "TILLR_INSTALL_ROOT="+filepath.Join(dir, "no-install-root"))
 	if out, err := exec.Command("git", "-C", dir, "rev-parse", "--git-dir").CombinedOutput(); err == nil {
 		t.Fatalf("the fixture directory is inside a Git checkout: %s", out)
