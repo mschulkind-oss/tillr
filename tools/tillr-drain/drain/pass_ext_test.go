@@ -11,6 +11,7 @@ import (
 )
 
 func TestASettledLaneTakesTheThirdItemBeforeItsSiblingEnds(t *testing.T) {
+	t.Parallel()
 	signals := scratch(t, "pass-signals")
 	release := filepath.Join(signals, "release")
 	third := filepath.Join(signals, "third")
@@ -23,9 +24,9 @@ fi
 `+committingAdapter)
 	f := newLoopFixture(t, adapter)
 	t.Cleanup(func() { cleanupStoreRuns(t, f.store) })
-	t.Setenv("PASS_RELEASE", release)
-	t.Setenv("PASS_FIRST", filepath.Join(signals, "first"))
-	t.Setenv("PASS_THIRD", third)
+	f.setenv("PASS_RELEASE", release)
+	f.setenv("PASS_FIRST", filepath.Join(signals, "first"))
+	f.setenv("PASS_THIRD", third)
 	backend := f.policy.Backends["fixture"]
 	backend.TimeoutSeconds = 0
 	f.policy.Backends["fixture"] = backend

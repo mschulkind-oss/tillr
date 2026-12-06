@@ -41,6 +41,7 @@ func runGitForTest(t *testing.T, dir string, args ...string) string {
 // tools/ path (no mirror in paths, reports, or markers), and pack-sync regenerates the
 // mirrored copy after the worker repairs the tools/ file.
 func TestConflictWithToolsAndMirrorHandsOnlyToolsPathToWorkerAndRegeneratesMirror(t *testing.T) {
+	t.Parallel()
 	const (
 		sourcePath = "tools/tillr-drain/shared.go"
 		mirrorPath = "yolo-packs/tillr/files/local/share/tillr/tillr-drain/shared.go"
@@ -49,7 +50,6 @@ func TestConflictWithToolsAndMirrorHandsOnlyToolsPathToWorkerAndRegeneratesMirro
 	// On run 1 the worker edits both tools/ and its mirror copy; on run 2 (conflict-fix)
 	// the worker edits only tools/ and leaves the mirror untouched for pack-sync.
 	marker := filepath.Join(scratch(t, "mirror-mixed-count"), "count")
-	t.Setenv("MIRROR_MIXED_COUNT", marker)
 	adapter := stub(t, "adapter", fmt.Sprintf(`n=0
 if [ -f "$MIRROR_MIXED_COUNT" ]; then read -r n < "$MIRROR_MIXED_COUNT"; fi
 n=$((n+1))
@@ -68,6 +68,7 @@ printf 'RESULT: done\n'
 `, sourcePath, mirrorPath))
 
 	f := newLoopFixture(t, adapter)
+	f.setenv("MIRROR_MIXED_COUNT", marker)
 	writeRepoFileForTest(t, f.root, "yolo-packs/tillr/pack.json", "{}\n")
 	writeRepoFileForTest(t, f.root, sourcePath, "package drain\n// base\n")
 	writeRepoFileForTest(t, f.root, mirrorPath, "package drain\n// base\n")
@@ -161,6 +162,7 @@ exit 0
 // the drain repairs it mechanically onto the moved trunk and regenerates the mirror via
 // pack-sync with no worker run.
 func TestMirrorOnlyConflictRepairsWithoutWorkerRun(t *testing.T) {
+	t.Parallel()
 	const (
 		sourcePath = "tools/tillr-drain/shared.go"
 		mirrorPath = "yolo-packs/tillr/files/local/share/tillr/tillr-drain/shared.go"

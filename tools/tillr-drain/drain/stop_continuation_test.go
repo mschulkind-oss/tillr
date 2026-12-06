@@ -11,6 +11,7 @@ import (
 )
 
 func TestStopDuringGateReleasesExaminationLease(t *testing.T) {
+	t.Parallel()
 	marker := filepath.Join(scratch(t, "gate-stop"), "started")
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 	fixtureAt(t, f.store, itemRecordWithFence("item_a", "in-queue", "candidate.txt"))
@@ -72,10 +73,11 @@ func TestWallContinuationFixtureClearsTheResumeWall(t *testing.T) {
 }
 
 func TestStopDuringWallContinuation(t *testing.T) {
+	t.Parallel()
 	for _, end := range []bool{false, true} {
 		t.Run(fmtBool(end), func(t *testing.T) {
+			t.Parallel()
 			markers := scratch(t, "wall-stop")
-			t.Setenv("WALL_STOP", markers)
 			adapter := stub(t, "wall-worker", counting+`if [ "$TILLR_RUN_RESUME" = true ]; then
  echo resumed > "$WALL_STOP/resumed"
  while [ ! -f "$WALL_STOP/release" ]; do sleep 0.01; done
@@ -84,6 +86,7 @@ else
  exec sleep 300
 fi`)
 			f := newLoopFixture(t, adapter)
+			f.setenv("WALL_STOP", markers)
 			backend := f.policy.Backends["fixture"]
 			backend.TimeoutSeconds = 1
 			f.policy.Backends["fixture"] = backend
@@ -129,11 +132,12 @@ exec "`+sibling(t, "run")+`" "$@"`)
 }
 
 func TestOfflineEndFindsFaceAfterSupervisorCrash(t *testing.T) {
+	t.Parallel()
 	markers := scratch(t, "crash-stop")
-	t.Setenv("CRASH_STOP", markers)
 	adapter := stub(t, "crash-worker", `echo started > "$CRASH_STOP/started"
 while [ ! -f "$CRASH_STOP/release" ]; do sleep 0.02; done`)
 	f := newLoopFixture(t, adapter)
+	f.setenv("CRASH_STOP", markers)
 	fixtureAt(t, f.store, itemRecordWithFence("item_a", "in-queue", "candidate.txt"))
 	t.Cleanup(func() { writeFile(t, filepath.Join(markers, "release"), "finish") })
 	cmd, out := startStopFixture(t, f, 1)

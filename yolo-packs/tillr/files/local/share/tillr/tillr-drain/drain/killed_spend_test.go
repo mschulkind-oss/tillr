@@ -18,7 +18,6 @@ import (
 func spendStopFixture(t *testing.T) (loopFixture, string) {
 	t.Helper()
 	markers := scratch(t, "spend-stop")
-	t.Setenv("SPEND_STOP", markers)
 	adapter := stub(t, "spend-worker", counting+`printf 'tokens: 1500\ncost usd: 0.030000\n---\n'
 echo ready > "$SPEND_STOP/$TILLR_RUN_ID.ready"
 while [ ! -f "$SPEND_STOP/release" ]; do sleep 0.01; done
@@ -27,6 +26,7 @@ while [ ! -f "$SPEND_STOP/release" ]; do sleep 0.01; done
 	writeFile(t, filepath.Join(filepath.Dir(adapter), "extract-report"), "#!/bin/sh\nfor a in \"$@\"; do [ \"$prev\" != --out ] || out=$a; prev=$a; log=$a; done\ncp \"$log\" \"$out\"\n")
 	// writeFile retains the extractor's executable mode.
 	f := newLoopFixture(t, adapter)
+	f.setenv("SPEND_STOP", markers)
 	fixtureAt(t, f.store, itemRecordWithFence("item_a", "in-queue", "candidate.txt"))
 	t.Cleanup(func() { writeFile(t, filepath.Join(markers, "release"), "finish") })
 	return f, markers
@@ -77,6 +77,7 @@ func storedSpendRun(t *testing.T, f loopFixture, id string) run.Record {
 }
 
 func TestStoppedLoopLeavesSpendToFinishingWorkerAndReplacementCarry(t *testing.T) {
+	t.Parallel()
 	f, markers := spendStopFixture(t)
 	cmd, out := startStopFixture(t, f, 1)
 	waitForFileOrExit(t, filepath.Join(markers, "run-item_a-a1-n1.ready"), hangGuard, cmd, out.String)
@@ -128,6 +129,7 @@ func TestStoppedLoopLeavesSpendToFinishingWorkerAndReplacementCarry(t *testing.T
 }
 
 func TestTwoExplicitEndsRemainInNextLoopSpend(t *testing.T) {
+	t.Parallel()
 	f, markers := spendStopFixture(t)
 	for attempt := 1; attempt <= 2; attempt++ {
 		cmd, out := startStopFixture(t, f, 1)
@@ -155,6 +157,7 @@ func TestTwoExplicitEndsRemainInNextLoopSpend(t *testing.T) {
 }
 
 func TestWaitForSpendRunsWaitsForDelayedWorkerEnd(t *testing.T) {
+	t.Parallel()
 	f, markers := spendStopFixture(t)
 	extractor := filepath.Join(filepath.Dir(f.policy.Backends["fixture"].Adapter), "extract-report")
 	writeFile(t, extractor, `#!/bin/sh

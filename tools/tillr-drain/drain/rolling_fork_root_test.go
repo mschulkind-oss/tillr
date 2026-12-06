@@ -47,11 +47,11 @@ func committedRoot(t *testing.T) (root, tip string) {
 // The loop's own repository is that root, so the program is handed it, and an inherited value
 // that names some other tree does not win.
 func TestTheRollingProgramIsHandedTheSharedForkRoot(t *testing.T) {
+	t.Parallel()
 	root, tip := committedRoot(t)
-	t.Setenv("PI_FORKS_ROOT", "/inherited/elsewhere")
 	program, record := forkRootRecorder(t, "0")
 	laneRoot := filepath.Join(root, ".tillr", "lanes")
-	steps := &ProcessSteps{Root: root, LaneRoot: laneRoot, RollingProgram: program}
+	steps := &ProcessSteps{Root: root, LaneRoot: laneRoot, RollingProgram: program, BaseEnv: append(os.Environ(), "PI_FORKS_ROOT=/inherited/elsewhere")}
 	if _, err := steps.Rolling(context.Background(), "", tip); err != nil {
 		t.Fatalf("the rolling run failed: %v", err)
 	}
@@ -66,6 +66,7 @@ func TestTheRollingProgramIsHandedTheSharedForkRoot(t *testing.T) {
 
 // The replay program is the same fork-check in a scratch worktree, so it needs the same root.
 func TestTheReplayProgramIsHandedTheSharedForkRoot(t *testing.T) {
+	t.Parallel()
 	root, tip := committedRoot(t)
 	program, record := forkRootRecorder(t, "0")
 	steps := &ProcessSteps{Root: root, LaneRoot: filepath.Join(root, ".tillr", "lanes"), ReplayProgram: program + " {only}"}
@@ -80,11 +81,11 @@ func TestTheReplayProgramIsHandedTheSharedForkRoot(t *testing.T) {
 
 // Base replays do not inherit or set GO_TEST_SHARDS_CLASS.
 func TestBaseReplayOmitsSlotClassEnv(t *testing.T) {
-	t.Setenv("GO_TEST_SHARDS_CLASS", "proof")
+	t.Parallel()
 	root, tip := committedRoot(t)
 	record := filepath.Join(scratchUnderDurable(t), "slot-class")
 	program := executable(t, `printf '%s' "${GO_TEST_SHARDS_CLASS-<unset>}" > `+record+"\nexit 0")
-	steps := &ProcessSteps{Root: root, LaneRoot: filepath.Join(root, ".tillr", "lanes"), ReplayProgram: program + " {only}"}
+	steps := &ProcessSteps{Root: root, LaneRoot: filepath.Join(root, ".tillr", "lanes"), ReplayProgram: program + " {only}", BaseEnv: append(os.Environ(), "GO_TEST_SHARDS_CLASS=proof")}
 	out, err := steps.Replay(context.Background(), Candidate{}, tip, []string{"unit"})
 	if err != nil || !out.Known {
 		t.Fatalf("the replay answered %+v, %v", out, err)
@@ -100,6 +101,7 @@ func TestBaseReplayOmitsSlotClassEnv(t *testing.T) {
 
 // Named checks run in the candidate lane but can need the shared fork root.
 func TestTheFixerGateProgramIsHandedTheSharedForkRoot(t *testing.T) {
+	t.Parallel()
 	f, _ := passFixture(t, "item-a")
 	program, record := forkRootRecorder(t, "0")
 	worktree := t.TempDir()
@@ -120,8 +122,10 @@ func TestTheFixerGateProgramIsHandedTheSharedForkRoot(t *testing.T) {
 // A program that could not judge says why on stderr, and the outcome carries that tail for
 // every exit code instead of leaving the loop's line to end in an empty sentence.
 func TestARollingRunThatCouldNotJudgeCarriesItsStderrTail(t *testing.T) {
+	t.Parallel()
 	for _, code := range []string{"1", "2", "3"} {
 		t.Run("exit-"+code, func(t *testing.T) {
+			t.Parallel()
 			root, tip := committedRoot(t)
 			steps := &ProcessSteps{
 				Root: root, LaneRoot: filepath.Join(root, ".tillr", "lanes"),
@@ -142,6 +146,7 @@ func TestARollingRunThatCouldNotJudgeCarriesItsStderrTail(t *testing.T) {
 // Runs that never judge are counted, so a tier that can never judge is visible as a streak
 // instead of one forgettable line each time.
 func TestTheCouldNotJudgeLineSaysWhenThereIsNoWatermarkAndCountsTheStreak(t *testing.T) {
+	t.Parallel()
 	f, l := passFixture(t, "item-a")
 	tip := runGit(t, f.root, "rev-parse", "HEAD")
 	var report bytes.Buffer

@@ -14,17 +14,18 @@ import (
 )
 
 func TestSyncForwardsRoadmapsInOrderEveryTime(t *testing.T) {
+	t.Parallel()
 	for _, roadmaps := range [][]string{nil, {}, {"docs/b/roadmap.md", "docs/a/roadmap.md"}} {
 		t.Run(strings.Join(roadmaps, ","), func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			log := filepath.Join(dir, "args")
-			t.Setenv("SYNC_ARGS", log)
 			child := filepath.Join(dir, "item")
 			body := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$SYNC_ARGS\"\nprintf '{\"kind\":\"item.sync\",\"payload\":{}}\\n'\n"
 			if err := writeForkSafe(child, []byte(body), 0700); err != nil {
 				t.Fatal(err)
 			}
-			steps := &ProcessSteps{Root: dir, Store: filepath.Join(dir, "fixture.db"), ItemBin: child, SyncRoadmaps: roadmaps}
+			steps := &ProcessSteps{Root: dir, Store: filepath.Join(dir, "fixture.db"), ItemBin: child, SyncRoadmaps: roadmaps, ChildEnv: []string{"SYNC_ARGS=" + log}}
 			for call := 0; call < 2; call++ {
 				if _, err := steps.Sync(context.Background()); err != nil {
 					t.Fatal(err)
@@ -61,6 +62,7 @@ func TestSyncForwardsRoadmapsInOrderEveryTime(t *testing.T) {
 // lies between them. A narrowed sync (the settle path) that read the source must
 // place the new companion beside it without re-keying the unread item.
 func TestNarrowedSyncSettlesPlacementBesideSourceTiedWithAnUnreadItem(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
 	if err != nil {
@@ -128,6 +130,7 @@ func TestNarrowedSyncSettlesPlacementBesideSourceTiedWithAnUnreadItem(t *testing
 // and its next neighbor lives in another document, so both tied neighbors are
 // unread. The new item takes the tie key and neither unread item is re-keyed.
 func TestNarrowedSyncSettlesPlacementBetweenTwoUnreadTiedNeighbors(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
 	if err != nil {

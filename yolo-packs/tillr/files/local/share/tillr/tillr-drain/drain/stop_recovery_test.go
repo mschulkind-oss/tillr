@@ -48,8 +48,8 @@ func (s faultWithSiblings) Run(ctx context.Context, req run.Request) (run.Record
 }
 
 func TestFaultLeavesTwoRunsToFinishAndReplacementJudgesOnce(t *testing.T) {
+	t.Parallel()
 	markers := scratch(t, "survivors")
-	t.Setenv("SURVIVOR_MARKERS", markers)
 	t.Cleanup(func() {
 		writeFile(t, filepath.Join(markers, "item_a.finish"), "finish")
 		writeFile(t, filepath.Join(markers, "item_b.finish"), "finish")
@@ -63,6 +63,7 @@ printf 'RESULT: done\n'`)
 export TILLR_ITEM_ID
 exec "`+adapter+`" "$@"`)
 	f := newLoopFixture(t, adapter)
+	f.setenv("SURVIVOR_MARKERS", markers)
 	fixtureAt(t, f.store, itemRecordWithFence("item_a", "in-queue", "candidate.txt"), itemRecordWithFence("item_b", "in-queue", "candidate.txt"), itemRecordWithFence("item_fault", "in-queue", "candidate.txt"))
 	steps := f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0))
 	l, err := drain.NewLoop(drain.LoopConfig{Root: f.root, Store: f.store, LaneRoot: f.laneRoot, Lanes: []string{"lane-1", "lane-2", "lane-3"}, Policy: f.policy, Steps: faultWithSiblings{steps, markers}, Stage: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, Now: steps.Now, ExitWhenDrained: true})

@@ -342,6 +342,34 @@
       "kind": "backlog",
       "reason": "pre-existing polling sleep in a case that now runs in parallel after its Setenv calls moved to ProcessSteps.ChildEnv",
       "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/gate_started_test.go",
+      "snippet": "time.Sleep(20 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing polling sleep in a case that now runs in parallel after its Setenv calls moved to ProcessSteps.ChildEnv",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/killed_spend_test.go",
+      "snippet": "time.Sleep(injectedDelay)",
+      "kind": "backlog",
+      "reason": "pre-existing polling sleep in a case that now runs in parallel after its Setenv calls moved to ProcessSteps.ChildEnv",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/pass_ext_test.go",
+      "snippet": "time.Sleep(10 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing polling sleep in a case that now runs in parallel after its Setenv calls moved to ProcessSteps.ChildEnv",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/stop_continuation_test.go",
+      "snippet": "time.Sleep(10 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing polling sleep in a case that now runs in parallel after its Setenv calls moved to ProcessSteps.ChildEnv",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
     }
   ]
 }

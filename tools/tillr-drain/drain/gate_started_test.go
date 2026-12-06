@@ -28,6 +28,7 @@ func TestGateStartedEventIsRegistered(t *testing.T) {
 }
 
 func TestGateStartedWrittenOncePerGateStartAndVisibleToViewEvents(t *testing.T) {
+	t.Parallel()
 	dir := scratch(t, "gate-started")
 	root := filepath.Join(dir, "repo")
 	worktree := filepath.Join(dir, "worktree")
@@ -42,7 +43,6 @@ func TestGateStartedWrittenOncePerGateStartAndVisibleToViewEvents(t *testing.T) 
 	} else {
 		_ = initStore.Close()
 	}
-	t.Setenv("GATE_ROOT", root)
 
 	enteredFile := filepath.Join(dir, "gate.entered")
 	releaseFile := filepath.Join(dir, "gate.release")
@@ -64,8 +64,6 @@ printf '{"record_version":1,"kind":"gate.plan","id":"plan-1","producer":{"system
 printf '{"record_version":1,"kind":"gate.verdict","id":"verdict-1","producer":{"system":"tillr","utility":"gate","version":"0.1.0"},"created_at":"2026-11-24T00:00:00Z","payload":%s}\n' "$payload" > "$dir/gate.verdict.json"
 exit 0
 `)
-	t.Setenv("GATE_ENTERED", enteredFile)
-	t.Setenv("GATE_RELEASE", releaseFile)
 
 	now := time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC)
 	steps := &drain.ProcessSteps{
@@ -73,6 +71,7 @@ exit 0
 		Root:        root,
 		Now:         func() time.Time { return now },
 		GateProgram: blockingGate,
+		ChildEnv:    []string{"GATE_ROOT=" + root, "GATE_ENTERED=" + enteredFile, "GATE_RELEASE=" + releaseFile},
 	}
 
 	candidates := []drain.Candidate{

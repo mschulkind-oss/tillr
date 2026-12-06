@@ -76,9 +76,10 @@ func kinds(log []event.Event) []string {
 // `boundary.check` event anywhere, so the log ran `run.finish` -> `land.enqueue` with no
 // verdict in between.
 func TestTheLoopRecordsItsJudgmentsAsEvents(t *testing.T) {
+	t.Parallel()
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 	fixtureAt(t, f.store, itemRecord("item_061", "in-queue"))
-	t.Setenv("GATE_ROOT", f.root)
+	f.setenv("GATE_ROOT", f.root)
 	gate := stub(t, "gate", judgingGate)
 	land := always(t, "land", 0)
 	verdict := always(t, "verdict", 0)
@@ -204,6 +205,7 @@ func TestTheLoopRecordsItsJudgmentsAsEvents(t *testing.T) {
 // count rather than the absence of an error, because a second and third append are exactly
 // what an idempotency claim that is only documented leaves behind.
 func TestAGateStepThatRunsTwiceAppendsOneJudgment(t *testing.T) {
+	t.Parallel()
 	dir := scratch(t, "replay")
 	root := filepath.Join(dir, "repo")
 	worktree := filepath.Join(dir, "worktree")
@@ -212,13 +214,13 @@ func TestAGateStepThatRunsTwiceAppendsOneJudgment(t *testing.T) {
 			t.Fatalf("creating %s failed: %v", path, err)
 		}
 	}
-	t.Setenv("GATE_ROOT", root)
 	gate := stub(t, "gate", judgingGate)
 	path := filepath.Join(dir, "board.sqlite3")
 	now := time.Date(2026, 11, 13, 6, 21, 56, 0, time.UTC)
 	steps := &drain.ProcessSteps{
 		RunBin: sibling(t, "run"), ItemBin: sibling(t, "item"), Store: path,
 		Root: root, Now: func() time.Time { return now }, GateProgram: gate,
+		ChildEnv: []string{"GATE_ROOT=" + root},
 	}
 	candidate := drain.Candidate{
 		ItemID: "item_071", LaneID: laneName(1), RunID: "run-item_071-20261113T062156Z", TickID: "tick-20261113T062156Z-abc",
@@ -249,10 +251,11 @@ func TestAGateStepThatRunsTwiceAppendsOneJudgment(t *testing.T) {
 // recorded `boundary.check` whose first violation names the path, which is what the design's
 // OBS-1 asks for and what a report-only stop could not answer after the process was gone.
 func TestABoundaryViolationIsRecordedAsAnEvent(t *testing.T) {
+	t.Parallel()
 	f := newLoopFixture(t, stub(t, "adapter", escapingAdapter))
 	fixtureAt(t, f.store, itemRecord("item_081", "in-queue"))
-	t.Setenv("GATE_ROOT", f.root)
-	t.Setenv("ESCAPE_LANE", filepath.Join(f.laneRoot, "lane-2", "worktree"))
+	f.setenv("GATE_ROOT", f.root)
+	f.setenv("ESCAPE_LANE", filepath.Join(f.laneRoot, "lane-2", "worktree"))
 	gate := stub(t, "gate", judgingGate)
 	loop := f.newLoop(t, 2, f.steps(t, gate, always(t, "land", 0), always(t, "verdict", 0)))
 	result, err := loop.Run(context.Background())
@@ -299,9 +302,10 @@ printf 'RESULT: done\n'
 // candidate unjudged. It is driven through the loop rather than the step so the case pins the
 // outcome an operator sees: no landing, and a loop that stopped.
 func TestAJudgmentTheLoopCannotRecordFailsTheStep(t *testing.T) {
+	t.Parallel()
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 	fixtureAt(t, f.store, itemRecord("item_091", "in-queue"))
-	t.Setenv("GATE_ROOT", f.root)
+	f.setenv("GATE_ROOT", f.root)
 	steps := f.steps(t, stub(t, "gate", unreadableGate), always(t, "land", 0), always(t, "verdict", 0))
 	loop := f.newLoop(t, 1, steps)
 	if _, err := loop.Run(context.Background()); err == nil {
@@ -354,6 +358,7 @@ exit 0
 // tick -> run -> verdict -> check complete. The skipped step stays in the file and is not a
 // not-run row.
 func TestGateSpansLandInTheStore(t *testing.T) {
+	t.Parallel()
 	dir := scratch(t, "spans")
 	root := filepath.Join(dir, "repo")
 	worktree := filepath.Join(dir, "worktree")
@@ -362,12 +367,12 @@ func TestGateSpansLandInTheStore(t *testing.T) {
 			t.Fatalf("creating %s failed: %v", path, err)
 		}
 	}
-	t.Setenv("GATE_ROOT", root)
 	gate := stub(t, "gate", spansGate)
 	path := filepath.Join(dir, "board.sqlite3")
 	now := time.Date(2026, 11, 15, 5, 28, 33, 0, time.UTC)
 	steps := &drain.ProcessSteps{
 		Store: path, Root: root, Now: func() time.Time { return now }, GateProgram: gate,
+		ChildEnv: []string{"GATE_ROOT=" + root},
 	}
 	candidate := drain.Candidate{
 		ItemID: "item_101", LaneID: laneName(1), RunID: "run-item_101-20261115T052833Z",

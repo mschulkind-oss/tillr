@@ -18,6 +18,7 @@ import (
 // document is the work product, so the edit reaches the gate; an ordinary item that
 // edits its own item block is still refused.
 func TestAMirroredDesignItemThatEditsItsDesignReachesTheGate(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, id, ref, doc, edit string
 		refused                  bool
@@ -39,13 +40,14 @@ func TestAMirroredDesignItemThatEditsItsDesignReachesTheGate(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			adapter := counting + committingAdapterBody + `printf '%s' "$FIXTURE_EDIT" > docs/design/fixture.md
 git add docs/design/fixture.md
 git -c user.name=stub -c user.email=stub@example.invalid commit -q --amend --no-edit
 printf 'RESULT: done\n'
 `
-			t.Setenv("FIXTURE_EDIT", tc.edit)
 			f := newLoopFixture(t, stub(t, "adapter", adapter))
+			f.setenv("FIXTURE_EDIT", tc.edit)
 			if err := os.MkdirAll(filepath.Join(f.root, "docs", "design"), 0o755); err != nil {
 				t.Fatal(err)
 			}

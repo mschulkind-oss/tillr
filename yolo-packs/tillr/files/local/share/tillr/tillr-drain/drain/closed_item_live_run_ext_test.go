@@ -12,8 +12,8 @@ import (
 )
 
 func TestClosingItemMidRunEndsLiveWorkerReleasesLaneAndLandsNothing(t *testing.T) {
+	t.Parallel()
 	markers := scratch(t, "close-midrun-markers")
-	t.Setenv("CLOSE_MARKERS", markers)
 	// item_a blocks until a release file that is never created, so it can only exit
 	// when the drain ends it. item_b writes its marker and waits for release so we
 	// can prove lane-1 was released and handed to the waiting item.
@@ -25,6 +25,7 @@ else
 fi
 printf 'RESULT: done\n'`)
 	f := newLoopFixture(t, adapter)
+	f.setenv("CLOSE_MARKERS", markers)
 	fixtureAt(t, f.store,
 		itemRecordWithFence("item_a", "in-queue", "candidate.txt"),
 		itemRecordWithFence("item_b", "in-queue", "candidate.txt"),

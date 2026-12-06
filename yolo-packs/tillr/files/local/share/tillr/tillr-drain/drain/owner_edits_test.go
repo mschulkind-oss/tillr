@@ -11,12 +11,13 @@ import (
 // The fixture adapter makes the edits while its run is in flight. The observer
 // cannot attribute main-checkout content to an adapter rather than the owner.
 func TestOwnerEditsDuringRunStillSettleJudgeAndLand(t *testing.T) {
+	t.Parallel()
 	adapter := stub(t, "adapter", counting+committingAdapterBody+`echo owner > "$STUB_ROOT/base.txt"
 echo owner > "$STUB_ROOT/owner-new.txt"
 printf 'RESULT: done\n'
 `)
 	f := newLoopFixture(t, adapter)
-	t.Setenv("STUB_ROOT", f.root)
+	f.setenv("STUB_ROOT", f.root)
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 	loop := f.newLoop(t, 1, f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0)))
 	result, err := loop.Run(context.Background())
@@ -39,11 +40,12 @@ printf 'RESULT: done\n'
 }
 
 func TestSiblingWriteConvictsOnlyItsRun(t *testing.T) {
+	t.Parallel()
 	adapter := stub(t, "adapter", counting+committingAdapterBody+`echo escape > "$STUB_LANES/lane-2/worktree/escape.txt"
 printf 'RESULT: done\n'
 `)
 	f := newLoopFixture(t, adapter)
-	t.Setenv("STUB_LANES", f.laneRoot)
+	f.setenv("STUB_LANES", f.laneRoot)
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 	loop := f.newLoop(t, 2, f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0)))
 	result, err := loop.Run(context.Background())

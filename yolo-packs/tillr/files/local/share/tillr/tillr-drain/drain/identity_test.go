@@ -13,18 +13,24 @@ import (
 // The same fixed clock drives both loop invocations and every run record. The
 // operator can authorize a no-op retry or reopen a failed backend without moving it.
 func TestSameSecondRetryPreservesEachDispatch(t *testing.T) {
+	t.Parallel()
 	for _, recovery := range []string{"operator-retry", "backend-probe"} {
 		t.Run(recovery, func(t *testing.T) {
+			t.Parallel()
 			adapterBody := noOpAdapter
 			item := itemRecord("item_041", "in-queue")
+			var attemptMarker string
 			if recovery == "backend-probe" {
 				adapterBody = `case " $* " in *" --probe "*) echo 'harness credential failed' >&2; exit 2 ;; esac
 if [ ! -e "$ATTEMPT_MARKER" ]; then touch "$ATTEMPT_MARKER"; echo 'harness credential failed' >&2; exit 2; fi
 ` + committingAdapter
-				t.Setenv("ATTEMPT_MARKER", filepath.Join(scratch(t, "marker"), "started"))
+				attemptMarker = filepath.Join(scratch(t, "marker"), "started")
 				item = fencedItemRecord("item_041", "in-queue", "candidate.txt")
 			}
 			f := newLoopFixture(t, stub(t, "adapter", adapterBody))
+			if attemptMarker != "" {
+				f.setenv("ATTEMPT_MARKER", attemptMarker)
+			}
 			fixtureAt(t, f.store, item)
 			steps := f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0))
 			planned, _ := transitionPlan(t, f.store, steps.Now().Format("2006-01-02T15:04:05Z"), []string{"lane-1"}, 1, f.policy)
@@ -105,6 +111,7 @@ if [ ! -e "$ATTEMPT_MARKER" ]; then touch "$ATTEMPT_MARKER"; echo 'harness crede
 }
 
 func TestHoldIdentityChangesWithReason(t *testing.T) {
+	t.Parallel()
 	path := fixture(t, itemRecord("item_041", "in-queue"))
 	first, _ := transitionPlan(t, path, "2026-11-10T00:00:00Z", nil, 1, transitionPolicy())
 	second, _ := transitionPlan(t, path, "2026-11-10T00:00:00Z", nil, 0, nil)
@@ -129,8 +136,10 @@ func TestOnceReusesAnUnchangedHoldAcrossClocks(t *testing.T) {
 }
 
 func TestOnceRefusesRecordedDispatchAndRetryAcrossClocks(t *testing.T) {
+	t.Parallel()
 	for _, retry := range []bool{false, true} {
 		t.Run(fmt.Sprintf("retry=%t", retry), func(t *testing.T) {
+			t.Parallel()
 			path := fixture(t, itemRecord("item_041", "in-queue"))
 			if retry {
 				fixtureAt(t, path, runRecord("old-run", "item_041", "lane-9", "fixture", "failed-to-start", nil, ""))

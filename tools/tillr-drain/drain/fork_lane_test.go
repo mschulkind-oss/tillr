@@ -157,6 +157,7 @@ func TestAForkLaneRefusesAMissingCheckoutByName(t *testing.T) {
 // bracket. A worker-style fetch into refs/heads/patch/pi is observed (not convicted),
 // recorded in patch_moves on boundary.check, and holds publication until acknowledged.
 func TestAForkLaneBoundaryObservesItsPatchRefAndIgnoresMarkedLandings(t *testing.T) {
+	t.Parallel()
 	f := newForkLaneFixture(t)
 	if err := f.stager().Stage(context.Background(), f.spec("lane-1")); err != nil {
 		t.Fatalf("staging a fork item failed: %v", err)
@@ -223,7 +224,6 @@ func TestAForkLaneBoundaryObservesItsPatchRefAndIgnoresMarkedLandings(t *testing
 	lf := newForkLaneFixture(t)
 	writeFile(t, filepath.Join(lf.root, ".git", "info", "exclude"), ".tillr/\n.forks/\n")
 	marker := filepath.Join(scratch(t, "fork-ref-marker"), "ready")
-	t.Setenv("STUB_MARKER", marker)
 	adapter := stub(t, "fork-export-adapter", fmt.Sprintf(`cd %q
 echo "the fork's change" > fork.txt
 git add fork.txt
@@ -237,6 +237,7 @@ printf 'RESULT: done\n'
 		RunBin: sibling(t, "run"), ItemBin: sibling(t, "item"), Store: lf.store, LaneRoot: lf.laneRoot,
 		Root: lf.root, Now: func() time.Time { return now },
 		GateProgram: always(t, "gate", 0), LandProgram: always(t, "land", 0), VerdictProgram: always(t, "verdict", 0),
+		ChildEnv: []string{"STUB_MARKER=" + marker},
 	}
 	report := &strings.Builder{}
 	loop, err := drain.NewLoop(drain.LoopConfig{

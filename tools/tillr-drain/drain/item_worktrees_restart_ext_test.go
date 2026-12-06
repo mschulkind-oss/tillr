@@ -118,8 +118,8 @@ func newItemWorktreesLoop(t *testing.T, f loopFixture, lanes int, steps drain.St
 }
 
 func TestItemWorktreesFaultLeavesTwoRunsToFinishAndReplacementJudgesOnce(t *testing.T) {
+	t.Parallel()
 	markers := scratch(t, "survivors-item-wt")
-	t.Setenv("SURVIVOR_MARKERS", markers)
 	t.Cleanup(func() {
 		writeFile(t, filepath.Join(markers, "item_a.finish"), "finish")
 		writeFile(t, filepath.Join(markers, "item_b.finish"), "finish")
@@ -132,6 +132,7 @@ printf 'RESULT: done\n'`)
 export TILLR_ITEM_ID
 exec "`+adapter+`" "$@"`)
 	f := newLoopFixture(t, adapter)
+	f.setenv("SURVIVOR_MARKERS", markers)
 	t.Cleanup(func() { cleanupStoreRuns(t, f.store) })
 	fixtureAt(t, f.store,
 		itemRecordWithFence("item_a", "in-queue", "candidate.txt"),
@@ -198,6 +199,7 @@ exec "`+adapter+`" "$@"`)
 }
 
 func TestItemWorktreesHoldsSpentWindowAcrossRestartAndReopens(t *testing.T) {
+	t.Parallel()
 	refused := stub(t, "spent", counting+"exit 1\n")
 	fallback := stub(t, "fallback", committingAdapter)
 	f := newLoopFixture(t, refused)
@@ -281,8 +283,8 @@ func (s *failingItemWorktreeRepairStager) Stage(ctx context.Context, spec drain.
 }
 
 func TestItemWorktreesRepairStagingFailureSurvivesRestartWithoutCancelingSiblings(t *testing.T) {
+	t.Parallel()
 	signals := scratch(t, "repair-signals-item-wt")
-	t.Setenv("REPAIR_SIGNALS", signals)
 	adapter := stub(t, "adapter", `lane=$(basename "$(dirname "$(pwd)")")
 case "$lane" in
  item_041) while [ ! -f "$REPAIR_SIGNALS/started-item_042" ] || [ ! -f "$REPAIR_SIGNALS/started-item_043" ]; do sleep 0.01; done ;;
@@ -297,6 +299,7 @@ case "$lane" in
 esac
 `+conflictAdapter)
 	f := newLoopFixture(t, adapter)
+	f.setenv("REPAIR_SIGNALS", signals)
 	t.Cleanup(func() { cleanupStoreRuns(t, f.store) })
 	fixtureAt(t, f.store, itemRecordReadyWithFence("item_041", "in-queue", "base.txt"), itemRecordReadyWithFence("item_042", "in-queue", "sibling-item_042.txt"), itemRecordReadyWithFence("item_043", "in-queue", "sibling-item_043.txt"))
 	conflict := landingEnvelope(t, "squash-conflict", []string{"CONFLICT (content): Merge conflict in base.txt"})
@@ -378,8 +381,8 @@ esac
 }
 
 func TestItemWorktreesLoopLetsExistingPoolLaneRunsFinish(t *testing.T) {
+	t.Parallel()
 	markers := scratch(t, "pool-transition")
-	t.Setenv("SURVIVOR_MARKERS", markers)
 	t.Cleanup(func() {
 		writeFile(t, filepath.Join(markers, "item_a.finish"), "finish")
 		writeFile(t, filepath.Join(markers, "item_b.finish"), "finish")
@@ -394,6 +397,7 @@ printf 'RESULT: done\n'`)
 export TILLR_ITEM_ID
 exec "`+adapter+`" "$@"`)
 	f := newLoopFixture(t, adapter)
+	f.setenv("SURVIVOR_MARKERS", markers)
 	t.Cleanup(func() { cleanupStoreRuns(t, f.store) })
 	fixtureAt(t, f.store,
 		itemRecordReadyWithFence("item_a", "in-queue", "candidate.txt"),

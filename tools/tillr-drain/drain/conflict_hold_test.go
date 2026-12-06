@@ -66,8 +66,8 @@ func clearStageFailedFault(t *testing.T, storePath, itemID string, at time.Time)
 }
 
 func TestRepairStagingFailureSurvivesRestartWithoutCancelingSiblings(t *testing.T) {
+	t.Parallel()
 	signals := scratch(t, "repair-signals")
-	t.Setenv("REPAIR_SIGNALS", signals)
 	adapter := stub(t, "adapter", `lane=$(basename "$(dirname "$(pwd)")")
 case "$lane" in
  lane-1) while [ ! -f "$REPAIR_SIGNALS/started-2" ] || [ ! -f "$REPAIR_SIGNALS/started-3" ]; do sleep 0.01; done ;;
@@ -82,6 +82,7 @@ case "$lane" in
 esac
 `+conflictAdapter)
 	f := newLoopFixture(t, adapter)
+	f.setenv("REPAIR_SIGNALS", signals)
 	t.Cleanup(func() { cleanupStoreRuns(t, f.store) })
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"), itemRecord("item_042", "in-queue"), itemRecord("item_043", "in-queue"))
 	conflict := landingEnvelope(t, "squash-conflict", []string{"CONFLICT (content): Merge conflict in base.txt"})
