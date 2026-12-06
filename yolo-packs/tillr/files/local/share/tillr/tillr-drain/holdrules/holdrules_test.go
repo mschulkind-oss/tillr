@@ -1,6 +1,7 @@
 package holdrules
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -133,7 +134,7 @@ func TestOperatorMovedRulesDeclareReservedDecision(t *testing.T) {
 	}
 	// Negative controls: each operator spelling fails without a declaration, and passes with one.
 	for _, mover := range []string{"operator; do something", "the operator: inspect and retry", "Operator"} {
-		bad := map[string]Rule{"dummy-operator-hold": {"needs you", "queue", mover, HandlerOwner, "rung:owner:decision"}}
+		bad := map[string]Rule{"dummy-operator-hold": {Class: "needs you", Where: "queue", Mover: mover, HandlerKind: HandlerOwner, HandlerID: "rung:owner:decision", HumanPhrase: "Waiting on operator"}}
 		if got := ReservedDecisionProblems(bad, nil); len(got) != 1 {
 			t.Fatalf("mover %q without a reserved decision produced %d problems, want 1: %v", mover, len(got), got)
 		}
@@ -142,7 +143,7 @@ func TestOperatorMovedRulesDeclareReservedDecision(t *testing.T) {
 		}
 	}
 	for _, mover := range []string{"the owner", "operators-not", "drain; operator later"} {
-		ok := map[string]Rule{"dummy": {"needs you", "queue", mover, HandlerOwner, "rung:owner:decision"}}
+		ok := map[string]Rule{"dummy": {Class: "needs you", Where: "queue", Mover: mover, HandlerKind: HandlerOwner, HandlerID: "rung:owner:decision", HumanPhrase: "Waiting on owner"}}
 		if got := ReservedDecisionProblems(ok, nil); len(got) != 0 {
 			t.Fatalf("mover %q is not the operator but produced %v", mover, got)
 		}
@@ -207,5 +208,39 @@ func TestHandlerKindCountsMatchTheDesignTable(t *testing.T) {
 	}
 	if r := Rules["node-answer-unread"]; r.HandlerKind != HandlerWhale || r.HandlerID != "rung:whale" {
 		t.Errorf("node-answer-unread = %+v, want whale / rung:whale", r)
+	}
+}
+
+var bannedTier1JargonPattern = regexp.MustCompile(`(?i)\b(pass|dispatch|settling|epistemic_state|unobserved_seam|lane_copy|operator_next)\b`)
+
+func bannedTier1JargonMatches(phrase string) []string {
+	return bannedTier1JargonPattern.FindAllString(phrase, -1)
+}
+
+func TestEveryRuleHasPlainEnglishHumanPhrase(t *testing.T) {
+	rules := map[string]Rule{"Unknown": Unknown}
+	for reason, rule := range Rules {
+		rules[reason] = rule
+	}
+	for reason, rule := range rules {
+		if strings.TrimSpace(rule.HumanPhrase) == "" {
+			t.Errorf("%q has empty HumanPhrase", reason)
+		}
+		if bad := bannedTier1JargonMatches(rule.HumanPhrase); len(bad) > 0 {
+			t.Errorf("%q HumanPhrase %q contains banned Tier 1 jargon: %v", reason, rule.HumanPhrase, bad)
+		}
+	}
+	for _, sample := range []string{
+		"Waiting for the next pass",
+		"Ready for dispatch",
+		"Run is settling now",
+		"Unknown epistemic_state",
+		"Recorded unobserved_seam",
+		"Blocked on lane_copy",
+		"Check operator_next",
+	} {
+		if bad := bannedTier1JargonMatches(sample); len(bad) == 0 {
+			t.Errorf("expected banned jargon match in %q, got none", sample)
+		}
 	}
 }
