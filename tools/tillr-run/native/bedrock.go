@@ -413,12 +413,12 @@ func (p *BedrockProvider) readEventStream(
 
 	for {
 		msg, err := dec.Next()
-		if errors.Is(err, io.EOF) {
-			break
-		}
 		if err != nil {
 			if idleReader.TimedOut() || isTimeoutErr(err) || (ctx.Err() != nil && errors.Is(ctx.Err(), context.DeadlineExceeded)) {
 				return TurnResponse{}, &TimeoutError{Message: "request body timeout"}
+			}
+			if errors.Is(err, io.EOF) {
+				break
 			}
 			return TurnResponse{}, fmt.Errorf("bedrock: reading eventstream: %w", err)
 		}
