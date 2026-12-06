@@ -86,6 +86,7 @@ const (
 	ReasonRetryJudged               = "retry-judged"
 	ReasonRetryUnjudged             = "retry-unjudged"
 	ReasonQuestionOpen              = "question-open"
+	ReasonConditionWait             = "condition-wait"
 	ReasonQuestionBlocked           = "question-blocked"
 	ReasonQuestionBlockedExternal   = "question-blocked-external"
 	ReasonQuestionsUnknown          = "questions-unknown"

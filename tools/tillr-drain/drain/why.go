@@ -784,6 +784,10 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 			row.Why = ReasonNotDue + ": " + detail
 			row.tableReason = row.Why
 		}
+		if d.Reason == ReasonConditionWait && len(d.ConditionKeys) > 0 {
+			row.Why = ReasonConditionWait + ": " + strings.Join(d.ConditionKeys, ", ")
+			row.tableReason = row.Why
+		}
 		if d.Reason == ReasonIcebox || strings.HasPrefix(d.Reason, "icebox: ") {
 			if entry, ok := details.iceboxDocs[plannerDocumentKey(tick.Root, it.DesignDoc)]; ok {
 				row.Mover = fmt.Sprintf("owner; move %q out of the Icebox in %s", entry.Title, entry.Roadmap)

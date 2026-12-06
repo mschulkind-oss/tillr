@@ -1,0 +1,131 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/notify"
+	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+func runAnswerConditionFace(t *testing.T, args ...string) (int, string) {
+	t.Helper()
+	old := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout = w
+	done := make(chan string, 1)
+	go func() { b, _ := io.ReadAll(r); done <- string(b) }()
+	code := answerConditionFace(args)
+	os.Stdout = old
+	_ = w.Close()
+	return code, <-done
+}
+
+func TestAnswerConditionFaceUsageAndIdleRefusal(t *testing.T) {
+	root, storePath := configFixture(t)
+	if code, _ := runAnswerConditionFace(t, "--root", root, "--store", storePath); code != record.ExitUsage {
+		t.Fatalf("missing flags exit = %d, want %d", code, record.ExitUsage)
+	}
+	if code, _ := runAnswerConditionFace(t, "--root", root, "--store", storePath, "--condition", "models present", "--by", "owner", "--why", "ok", "--now", "not-rfc3339"); code != record.ExitUsage {
+		t.Fatalf("invalid --now exit = %d, want %d", code, record.ExitUsage)
+	}
+	if code, _ := runAnswerConditionFace(t, "--root", root, "--store", filepath.Join(root, "missing.db"), "--condition", "models present", "--by", "owner", "--why", "ok"); code != record.ExitIncompatible {
+		t.Fatalf("missing store exit = %d, want %d", code, record.ExitIncompatible)
+	}
+	if code, _ := runAnswerConditionFace(t, "--root", root, "--store", storePath, "--condition", "models present", "--by", "owner", "--why", "ok"); code != record.ExitUsage {
+		t.Fatalf("idle condition exit = %d, want %d", code, record.ExitUsage)
+	}
+}
+
+func TestAnswerConditionFaceClearsWaitersAndWakesLoop(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	root, storePath := configFixture(t)
+	at := time.Date(2026, 11, 28, 2, 0, 0, 0, time.UTC)
+
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, id := range []string{"item-1", "item-2"} {
+			if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, updated_at) VALUES (?, ?, 'in-queue', ?)`, id, id, at.Unix()); err != nil {
+				return err
+			}
+			if _, err := item.WaitCondition(ctx, tx, item.WaitConditionRequest{ItemID: id, Condition: "models present", Source: item.ConditionSourceHand, By: "owner", At: at}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	s.Close()
+
+	const hangGuard = 5 * time.Minute
+	ready := make(chan string, 1)
+	go func() {
+		_ = notify.Serve(ctx, notify.ServeConfig{StorePath: storePath, IdleExit: hangGuard, Ready: ready})
+	}()
+	select {
+	case <-ready:
+	case <-time.After(hangGuard):
+		t.Fatal("notify relay did not become ready")
+	}
+	sub, err := notify.Subscribe(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close()
+
+	code, out := runAnswerConditionFace(t, "--root", root, "--store", storePath, "--condition", "Models Present", "--by", "owner", "--why", "placed weights", "--now", "2026-11-28T02:05:00Z")
+	if code != record.ExitOK {
+		t.Fatalf("answer-condition exit %d: %s", code, out)
+	}
+	var env record.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatalf("answer-condition output is not JSON: %v: %q", err, out)
+	}
+	if env.Kind != "condition.answer" {
+		t.Fatalf("event kind = %q, want %q", env.Kind, "condition.answer")
+	}
+
+	readCtx, readCancel := context.WithTimeout(ctx, hangGuard)
+	defer readCancel()
+	frame, err := sub.Next(readCtx)
+	if err != nil {
+		t.Fatalf("sub.Next = %v", err)
+	}
+	if frame.Topic != notify.TopicQueueChanged {
+		t.Fatalf("notify topic = %q, want %q", frame.Topic, notify.TopicQueueChanged)
+	}
+
+	r, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if err := r.ReadTx(ctx, func(rd *store.Reader) error {
+		waits, err := item.ReadConditionWaits(rd)
+		if err != nil {
+			return err
+		}
+		if len(waits) != 0 {
+			t.Fatalf("remaining waits = %v, want empty", waits)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -497,6 +497,7 @@ type decision struct {
 	BackendHoldCause string       `json:"backend_hold_cause"`
 	QuestionID       string       `json:"question_id"`
 	QuestionRefs     []string     `json:"question_refs"`
+	ConditionKeys    []string     `json:"condition_keys"`
 	Seat             string       `json:"seat"`
 }
 

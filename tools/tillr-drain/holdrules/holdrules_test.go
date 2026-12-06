@@ -194,11 +194,11 @@ func TestHandlerKindCountsMatchTheDesignTable(t *testing.T) {
 	for _, rule := range Rules {
 		counts[rule.HandlerKind]++
 	}
-	// The design table covers 161 reasons (70/6/15/45/25/0); six recorded rows that
+	// The design table covers 161 reasons (70/6/15/45/25/0); seven recorded rows that
 	// postdate it are bound to the same ladder: four drain waits (three on a ticket or
-	// defect, one on a pending trunk proof), one whale clear-fault, and one owner
-	// workflow-size-budget hold.
-	want := map[HandlerKind]int{HandlerDrain: 74, HandlerWorker: 6, HandlerDesigner: 15, HandlerWhale: 46, HandlerOwner: 26, HandlerHistory: 0}
+	// defect, one on a pending trunk proof), one whale clear-fault, and two owner
+	// holds (workflow-size-budget, condition-wait).
+	want := map[HandlerKind]int{HandlerDrain: 74, HandlerWorker: 6, HandlerDesigner: 15, HandlerWhale: 46, HandlerOwner: 27, HandlerHistory: 0}
 	for k, n := range want {
 		if counts[k] != n {
 			t.Errorf("%s rules = %d, want %d", k, counts[k], n)

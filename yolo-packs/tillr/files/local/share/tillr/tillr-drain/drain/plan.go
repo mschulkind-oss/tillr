@@ -301,6 +301,9 @@ type Decision struct {
 	// readers that predate the list. Items with no recorded waits hold on the document's
 	// first unanswered question and leave this empty.
 	QuestionRefs []string `json:"question_refs,omitempty"`
+	// ConditionKeys names the outside conditions a `condition-wait` hold is waiting on, in
+	// key order. It is empty for every other hold and for every dispatch.
+	ConditionKeys []string `json:"condition_keys,omitempty"`
 	// Seat is the seat the item asked for, recorded beside the request it produced. It is
 	// what explains the request's backend and the model in its argv: the policy mapped this
 	// seat to that backend, and the backend names its model, so a decision read back later
@@ -1075,6 +1078,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var faults map[string]ItemFault
 	var obstacleHolds map[string]obstacles.Hold
 	var releasedObstacles map[string]string
+	var conditionWaits map[string][]item.ConditionWait
 	var initialActiveOrdinary map[string]string
 	var initialActiveMechanic map[string]string
 	var initialActiveExpress map[string]string
@@ -1089,6 +1093,10 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			return readFailure(err)
 		}
 		obstacleHolds, releasedObstacles, err = ReadObstacleHoldsForItems(r, openItemIDs, openRunIDs)
+		if err != nil {
+			return readFailure(err)
+		}
+		conditionWaits, err = readConditionWaits(r)
 		if err != nil {
 			return readFailure(err)
 		}
@@ -1179,7 +1187,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			forks:               append([]plannedFork(nil), forks...),
 			tick:                tick, policy: policy, held: lanes, deskOwners: owners, itemStates: states, itemFindings: itemFindings, history: history,
 			priors: attemptPriors, retries: retries, classes: classes, latest: latest, latestFinished: latestFinished,
-			obstacleHolds: obstacleHolds, releasedObstacles: releasedObstacles, questions: questions,
+			obstacleHolds: obstacleHolds, releasedObstacles: releasedObstacles, questions: questions, conditionWaits: conditionWaits,
 			waits: waits, maskedWorkers: maskedWorkers,
 			at: at, assigned: map[string]bool{}, runningAgentLimit: runningAgentLimit, activeOrdinaryAgents: maps.Clone(initialActiveOrdinary), activeExpressAgents: maps.Clone(initialActiveExpress),
 			mechanicMaxConcurrent: mechanicMaxConcurrent, activeMechanicAgents: maps.Clone(initialActiveMechanic),
@@ -2037,7 +2045,17 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 			decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: ReasonOwnerOnlyOwed, From: "held", Attempt: p.nextAttempt(item.ItemID)}
 			identifyDecision(&decision)
 		} else if held && !lc.IsFinished(item.State) && holdEnabled(def, obsHold.ReasonCode()) && !(item.State == lc.Ready && retries[item.ItemID].SupersedesRunID == obsHold.RunID && p.latest[item.ItemID] == obsHold.RunID) {
-			decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: obsHold.ReasonCode(), From: "held", Attempt: p.nextAttempt(item.ItemID)}
+			if item.State == lc.Ready && len(p.conditionWaits[item.ItemID]) > 0 {
+				if p.isBlocked(item, edges[item.ItemID]) {
+					decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: ReasonBlocked, From: "held", Attempt: p.nextAttempt(item.ItemID)}
+				} else if q := p.questionState(item); q.reason != "" {
+					decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: q.reason, QuestionID: q.questionID, QuestionRefs: q.questionRefs, DeferredBy: q.deferredBy, From: "held", Attempt: p.nextAttempt(item.ItemID)}
+				} else {
+					decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: ReasonConditionWait, ConditionKeys: conditionKeys(p.conditionWaits[item.ItemID]), From: "held", Attempt: p.nextAttempt(item.ItemID)}
+				}
+			} else {
+				decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: obsHold.ReasonCode(), From: "held", Attempt: p.nextAttempt(item.ItemID)}
+			}
 			identifyDecision(&decision)
 		} else if rewriteOwnerHolds[item.ItemID] != "" && !lc.IsFinished(item.State) {
 			decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: rewriteOwnerHolds[item.ItemID], From: "held", Attempt: p.nextAttempt(item.ItemID)}
@@ -2602,6 +2620,9 @@ type planner struct {
 	latestFinished    map[string]string
 	obstacleHolds     map[string]obstacles.Hold
 	releasedObstacles map[string]string
+	// conditionWaits is every active outside condition wait, by item. An item with an entry
+	// is held before it is offered a lane or a backend (conditionhold.Held).
+	conditionWaits map[string][]item.ConditionWait
 	// questions answers what each item's design document still asks. It is the planner's
 	// only read outside the store, and it is nil-safe: a nil source answers "unknown".
 	questions             QuestionSource
@@ -2973,6 +2994,11 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 		if questions.deferredBy != "" {
 			decision.DeferredBy = questions.deferredBy
 		}
+	case len(p.conditionWaits[item.ItemID]) > 0:
+		// An outside condition holds the item before any lane or backend is offered; one
+		// condition answer releases every waiter (docs/design/tillr-outside-condition-holds.md).
+		decision.Action, decision.Reason = ActionHold, ReasonConditionWait
+		decision.ConditionKeys = conditionKeys(p.conditionWaits[item.ItemID])
 	case retry != nil && retry.refusal != "":
 		// The operator claimed this run was the harness's failure and the store says
 		// otherwise: the claim is recorded, and the decision names why it does not hold.

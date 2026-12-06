@@ -19,6 +19,7 @@ capacity
 charter-sync-failed
 command-fault
 complete-item-fault
+condition-wait
 conflict-answered
 conflict-design
 conflict-exhausted

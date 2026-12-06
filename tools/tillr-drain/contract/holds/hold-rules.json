@@ -168,6 +168,14 @@
     "handler_id": "rung:whale"
   },
   {
+    "reason": "condition-wait",
+    "class": "needs you",
+    "where": "condition",
+    "mover": "owner",
+    "handler_kind": "owner",
+    "handler_id": "rung:owner:decision"
+  },
+  {
     "reason": "conflict-answered",
     "class": "ready",
     "where": "queue",
