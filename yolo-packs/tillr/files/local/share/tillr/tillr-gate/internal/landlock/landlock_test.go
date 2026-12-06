@@ -123,6 +123,15 @@ func TestLandlockEnforcesFilesystemAndNetworkBoundaries(t *testing.T) {
 			if string(buf[:n]) != "unix-ok" {
 				t.Fatalf("unexpected unix response: %q", string(buf[:n]))
 			}
+		case "dev_full":
+			f, err := os.OpenFile("/dev/full", os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatalf("expected /dev/full open to succeed: %v", err)
+			}
+			defer func() { _ = f.Close() }()
+			if _, err := f.Write([]byte("x")); !errors.Is(err, syscall.ENOSPC) {
+				t.Fatalf("expected ENOSPC writing /dev/full, got: %v", err)
+			}
 		case "non_loopback_tcp":
 			if !SupportsNetwork() {
 				t.Skip("landlock ABI v4+ not available")
@@ -177,7 +186,7 @@ func TestLandlockEnforcesFilesystemAndNetworkBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, probe := range []string{"allowed_read", "undeclared_read", "loopback_httptest", "unix_socket", "non_loopback_tcp"} {
+	for _, probe := range []string{"allowed_read", "undeclared_read", "dev_full", "loopback_httptest", "unix_socket", "non_loopback_tcp"} {
 		t.Run(probe, func(t *testing.T) {
 			cmd := exec.Command(exe, "-test.run=^TestLandlockEnforcesFilesystemAndNetworkBoundaries$")
 			cmd.Env = append(os.Environ(),
