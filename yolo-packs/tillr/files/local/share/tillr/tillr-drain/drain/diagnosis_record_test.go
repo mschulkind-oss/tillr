@@ -112,6 +112,9 @@ func TestDiagnosisFleetTripSuspendsAFreshItem(t *testing.T) {
 func TestDiagnosisMigrationRunsOncePerTimestampHold(t *testing.T) {
 	f, l := passFixture(t, "item-w")
 	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`DROP TRIGGER IF EXISTS items_sm_update`); err != nil {
+			return err
+		}
 		_, err := tx.Exec(`UPDATE items SET state = 'held', waiting_on = '2099-01-01T00:00:00Z' WHERE item_id = 'item-w'`)
 		return err
 	})
