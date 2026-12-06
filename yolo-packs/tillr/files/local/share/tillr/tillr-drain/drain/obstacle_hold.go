@@ -22,10 +22,16 @@ import (
 // gateCheckInventory reads every declared check in tools/gate/checks/*.json and any
 // legacy registry, separating checks the trunk proof runs from other gate checks.
 func (l *Loop) gateCheckInventory(ctx context.Context) (proof map[string]bool, other map[string]string, err error) {
+	proof, _, other, err = l.gateCheckInventoryWithHeavy(ctx)
+	return proof, other, err
+}
+
+func (l *Loop) gateCheckInventoryWithHeavy(ctx context.Context) (proof, heavy map[string]bool, other map[string]string, err error) {
 	proof = map[string]bool{}
+	heavy = map[string]bool{}
 	other = map[string]string{}
 	if l.cfg.Root == "" {
-		return proof, other, nil
+		return proof, heavy, other, nil
 	}
 	var checksDir string
 	if l.settingsUnreadable() {
@@ -33,13 +39,13 @@ func (l *Loop) gateCheckInventory(ctx context.Context) (proof map[string]bool, o
 	} else {
 		configured, err := settings.ReadChecksDir(l.cfg.Root)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		checksDir = filepath.Join(l.cfg.Root, filepath.FromSlash(configured))
 	}
 	entries, err := os.ReadDir(checksDir)
 	if err != nil && !os.IsNotExist(err) {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	for _, entry := range entries {
 		if !strings.HasSuffix(entry.Name(), ".json") {
@@ -47,19 +53,20 @@ func (l *Loop) gateCheckInventory(ctx context.Context) (proof map[string]bool, o
 		}
 		raw, err := os.ReadFile(filepath.Join(checksDir, entry.Name()))
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		var check struct {
 			ID, Scope, Tier string
 		}
 		if err := json.Unmarshal(raw, &check); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if check.ID == "" {
 			continue
 		}
 		if check.Scope == "tree" && check.Tier == "heavy" {
 			proof[check.ID] = true
+			heavy[check.ID] = true
 		} else {
 			kind := strings.Trim(strings.Join([]string{check.Scope, check.Tier}, "/"), "/")
 			if kind == "" {
@@ -70,7 +77,7 @@ func (l *Loop) gateCheckInventory(ctx context.Context) (proof map[string]bool, o
 	}
 	legacy, err := legacyCheckDeclarations(ctx, l.cfg.Root)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	for _, check := range legacy {
 		if check.ID == "" {
@@ -86,7 +93,25 @@ func (l *Loop) gateCheckInventory(ctx context.Context) (proof map[string]bool, o
 			other[check.ID] = tier
 		}
 	}
-	return proof, other, nil
+	return proof, heavy, other, nil
+}
+
+// allHeavyPostMergeChecks answers whether every check ID in checks is a declared
+// heavy post-merge check (Scope == "tree" && Tier == "heavy").
+func (l *Loop) allHeavyPostMergeChecks(ctx context.Context, checks []string) (bool, error) {
+	if len(checks) == 0 || l.cfg.Root == "" {
+		return false, nil
+	}
+	_, heavy, _, err := l.gateCheckInventoryWithHeavy(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, id := range checks {
+		if !heavy[id] {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // trunkProofLists checks against the inventory the trunk proof can actually run:
@@ -276,18 +301,20 @@ func (l *Loop) recordObstacleHold(ctx context.Context, d Decision, obs Obstacle)
 
 func (l *Loop) releaseTrunkObstacleHolds(ctx context.Context) error {
 	return triage.ReleaseTrunkObstacleHolds(ctx, triage.ReleaseTrunkHoldDeps{
-		Root:           l.cfg.Root,
-		Store:          l.cfg.Store,
-		LaneBaseMode:   l.gatePolicy.LaneBase,
-		Now:            l.cfg.Now,
-		RegisterStore:  registerRewriteStore,
-		ReadProofs:     readCheckProofs,
-		ReadLostCommit: func(r *store.Reader) (string, error) { th, err := readTrunkHistory(r); return th.Lost, err },
-		ProvedLaneBase: provedLaneBase,
-		ResolveCommit:  resolveCommit,
-		ProofPastRed:   proofPastRed,
-		ContainsCommit: containsCommit,
-		ProvableChecks: provableChecks,
+		Root:                l.cfg.Root,
+		Store:               l.cfg.Store,
+		LaneBaseMode:        l.gatePolicy.LaneBase,
+		Now:                 l.cfg.Now,
+		RegisterStore:       registerRewriteStore,
+		ReadProofs:          readCheckProofs,
+		ReadLostCommit:      func(r *store.Reader) (string, error) { th, err := readTrunkHistory(r); return th.Lost, err },
+		ProvedLaneBase:      provedLaneBase,
+		ResolveCommit:       resolveCommit,
+		ProofPastRed:        proofPastRed,
+		ContainsCommit:      containsCommit,
+		ProvableChecks:      provableChecks,
+		DecoupleHeavyChecks: l.decoupleHeavyFailures(ctx),
+		AllHeavyChecks:      l.allHeavyPostMergeChecks,
 	})
 }
 

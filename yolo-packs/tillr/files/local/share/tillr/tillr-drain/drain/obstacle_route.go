@@ -57,16 +57,17 @@ func (l *Loop) routeObstacle(ctx context.Context, d Decision, req run.Request, l
 	}
 	_, hasReplayStep := l.cfg.Steps.(ReplayStep)
 	out := triage.RouteObstacle(ctx, triage.RouteInput{
-		ItemID:        req.ItemID,
-		LaneID:        lane,
-		RunID:         req.RunID,
-		TickID:        tick,
-		Seat:          d.Seat,
-		Backend:       req.Backend,
-		BaseSHA:       base,
-		HeadSHA:       head,
-		Obstacle:      o,
-		HasReplayStep: hasReplayStep,
+		ItemID:                req.ItemID,
+		LaneID:                lane,
+		RunID:                 req.RunID,
+		TickID:                tick,
+		Seat:                  d.Seat,
+		Backend:               req.Backend,
+		BaseSHA:               base,
+		HeadSHA:               head,
+		Obstacle:              o,
+		HasReplayStep:         hasReplayStep,
+		DecoupleHeavyFailures: l.decoupleHeavyFailures(ctx),
 	}, triage.RouteDeps{
 		SettleDelivery: func(ctx context.Context) (string, error) {
 			_, retained, err := l.settleDeliveryObstacle(ctx, candidate, d, o, result, false)
@@ -133,6 +134,18 @@ func (l *Loop) routeObstacle(ctx context.Context, d Decision, req run.Request, l
 		FileDefectItem:      l.fileDefectItem,
 		HoldBehindDefect: func(ctx context.Context, defectID, command string) error {
 			return l.holdBehindDefect(ctx, candidate, defectID, command)
+		},
+		AreHeavyPostMergeChecks: l.allHeavyPostMergeChecks,
+		FileBestEffortHeavyRepair: func(ctx context.Context, baseSHA string, checks []string, evidence string) error {
+			heavyChecks := make([]HeavyCheck, 0, len(checks))
+			for _, id := range checks {
+				heavyChecks = append(heavyChecks, HeavyCheck{
+					CheckID: id,
+					Result:  "fail",
+					Detail:  evidence,
+				})
+			}
+			return l.fileBestEffortHeavyRepairs(ctx, baseSHA, heavyChecks)
 		},
 		Reportf: l.reportf,
 	})

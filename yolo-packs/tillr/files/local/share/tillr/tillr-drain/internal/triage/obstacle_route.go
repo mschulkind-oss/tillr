@@ -11,16 +11,17 @@ import (
 
 // RouteInput carries the loop-free fields needed by RouteObstacle.
 type RouteInput struct {
-	ItemID        string
-	LaneID        string
-	RunID         string
-	TickID        string
-	Seat          string
-	Backend       string
-	BaseSHA       string
-	HeadSHA       string
-	Obstacle      Obstacle
-	HasReplayStep bool
+	ItemID                string
+	LaneID                string
+	RunID                 string
+	TickID                string
+	Seat                  string
+	Backend               string
+	BaseSHA               string
+	HeadSHA               string
+	Obstacle              Obstacle
+	HasReplayStep         bool
+	DecoupleHeavyFailures bool
 }
 
 // TrunkRedReading summarizes the replay reading for a trunk obstacle claim.
@@ -41,24 +42,26 @@ type RouteOutcome struct {
 
 // RouteDeps provides the loop-coupled callbacks required by RouteObstacle.
 type RouteDeps struct {
-	SettleDelivery        func(ctx context.Context) (string, error)
-	HasRequestWords       func(ctx context.Context, itemID string) bool
-	ResolveKeptFixer      func(ctx context.Context, itemID string) (bool, error)
-	ForgetSegment         func(runID string)
-	Abandon               func(ctx context.Context, laneID, runID, headSHA, reason string) string
-	AbandonFromBase       func(ctx context.Context, laneID, runID, headSHA, baseSHA, reason string) string
-	RefuseNoOp            func(ctx context.Context, headSHA, detail, key string) error
-	ClassifyTrunkObstacle func(ctx context.Context, o Obstacle) (TrunkObstacleCheck, error)
-	RecordObstacleHold    func(ctx context.Context, o Obstacle) error
-	ReplayTrunkChecks     func(ctx context.Context, checks []string) (TrunkRedReading, error)
-	AcquitRedWithPaths    func(ctx context.Context, checks []string, reading TrunkRedReading) (held bool, newHead, refusalDetail string, err error)
-	HoldForOpenTestFix    func(ctx context.Context, checks []string, reading TrunkRedReading) (bool, error)
-	RecordTrunkRepair     func(ctx context.Context, repairedAt, note string) error
-	MoveLaneOntoTip       func(ctx context.Context, laneID, headSHA, repairedAt string) (string, error)
-	RepairedAtTipDetail   func(checks []string, oldBase, repairedAt, moved string) string
-	FileDefectItem        func(ctx context.Context, reporter string, o Obstacle) (string, error)
-	HoldBehindDefect      func(ctx context.Context, defectID, command string) error
-	Reportf               func(format string, args ...any)
+	SettleDelivery            func(ctx context.Context) (string, error)
+	HasRequestWords           func(ctx context.Context, itemID string) bool
+	ResolveKeptFixer          func(ctx context.Context, itemID string) (bool, error)
+	ForgetSegment             func(runID string)
+	Abandon                   func(ctx context.Context, laneID, runID, headSHA, reason string) string
+	AbandonFromBase           func(ctx context.Context, laneID, runID, headSHA, baseSHA, reason string) string
+	RefuseNoOp                func(ctx context.Context, headSHA, detail, key string) error
+	ClassifyTrunkObstacle     func(ctx context.Context, o Obstacle) (TrunkObstacleCheck, error)
+	RecordObstacleHold        func(ctx context.Context, o Obstacle) error
+	ReplayTrunkChecks         func(ctx context.Context, checks []string) (TrunkRedReading, error)
+	AcquitRedWithPaths        func(ctx context.Context, checks []string, reading TrunkRedReading) (held bool, newHead, refusalDetail string, err error)
+	HoldForOpenTestFix        func(ctx context.Context, checks []string, reading TrunkRedReading) (bool, error)
+	RecordTrunkRepair         func(ctx context.Context, repairedAt, note string) error
+	MoveLaneOntoTip           func(ctx context.Context, laneID, headSHA, repairedAt string) (string, error)
+	RepairedAtTipDetail       func(checks []string, oldBase, repairedAt, moved string) string
+	FileDefectItem            func(ctx context.Context, reporter string, o Obstacle) (string, error)
+	HoldBehindDefect          func(ctx context.Context, defectID, command string) error
+	AreHeavyPostMergeChecks   func(ctx context.Context, checks []string) (bool, error)
+	FileBestEffortHeavyRepair func(ctx context.Context, baseSHA string, checks []string, evidence string) error
+	Reportf                   func(format string, args ...any)
 }
 
 // RouteObstacle takes a complete obstacle the loop acts on itself: delivery, trunk, and tooling.
@@ -74,10 +77,46 @@ func RouteObstacle(ctx context.Context, in RouteInput, deps RouteDeps) RouteOutc
 		}
 		return RouteOutcome{Stop: retained, Handled: true}
 	}
-	if !IsGeneratedItem(in.ItemID) && deps.HasRequestWords(ctx, in.ItemID) {
-		return RouteOutcome{}
-	}
 	head := in.HeadSHA
+	returnToWorker := func(detail, key string) RouteOutcome {
+		if err := deps.RefuseNoOp(ctx, head, detail, key); err != nil {
+			return RouteOutcome{Err: err, Handled: true}
+		}
+		deps.ForgetSegment(in.RunID)
+		return RouteOutcome{Stop: deps.AbandonFromBase(ctx, in.LaneID, in.RunID, head, in.BaseSHA, "returned to its worker: "+o.Kind+" obstacle"), Handled: true}
+	}
+	isRequest := !IsGeneratedItem(in.ItemID) && deps.HasRequestWords(ctx, in.ItemID)
+	if isRequest {
+		if o.Kind != ObstacleTrunk || !in.DecoupleHeavyFailures || deps.AreHeavyPostMergeChecks == nil {
+			return RouteOutcome{}
+		}
+		checks := o.TrunkChecks()
+		if len(checks) == 0 && deps.ClassifyTrunkObstacle != nil {
+			classified, err := deps.ClassifyTrunkObstacle(ctx, o)
+			if err != nil {
+				return RouteOutcome{Err: err, Handled: true}
+			}
+			if classified.Kind != TrunkObstacleProofChecks {
+				return RouteOutcome{}
+			}
+			checks = classified.ProofChecks
+			o = o.WithEvidence(classified.Evidence)
+		}
+		allHeavy, err := deps.AreHeavyPostMergeChecks(ctx, checks)
+		if err != nil {
+			return RouteOutcome{Err: err, Handled: true}
+		}
+		if !allHeavy {
+			return RouteOutcome{}
+		}
+		if deps.FileBestEffortHeavyRepair != nil {
+			if repErr := deps.FileBestEffortHeavyRepair(ctx, in.BaseSHA, checks, o.Field("EVIDENCE")); repErr != nil {
+				return RouteOutcome{Err: repErr, Handled: true}
+			}
+		}
+		deps.Reportf("loop: %s named decoupled heavy check(s) (%s) in normal mode: filed best-effort heavy repair and returned to its worker\n", in.ItemID, strings.Join(checks, ", "))
+		return returnToWorker(fmt.Sprintf("The named check(s) (%s) are decoupled post-merge heavy checks and do not block ordinary landing in normal mode; continue and commit your change. %s", strings.Join(checks, ", "), ObstacleContract), "")
+	}
 	if drainmodel.IsTrunkFixer(in.ItemID) {
 		if resolved, err := deps.ResolveKeptFixer(ctx, in.ItemID); err != nil {
 			return RouteOutcome{Err: err, Handled: true}
@@ -85,13 +124,6 @@ func RouteObstacle(ctx context.Context, in RouteInput, deps RouteDeps) RouteOutc
 			deps.ForgetSegment(in.RunID)
 			return RouteOutcome{Stop: deps.AbandonFromBase(ctx, in.LaneID, in.RunID, head, in.BaseSHA, "resolved elsewhere: rerun passed"), Handled: true}
 		}
-	}
-	returnToWorker := func(detail, key string) RouteOutcome {
-		if err := deps.RefuseNoOp(ctx, head, detail, key); err != nil {
-			return RouteOutcome{Err: err, Handled: true}
-		}
-		deps.ForgetSegment(in.RunID)
-		return RouteOutcome{Stop: deps.AbandonFromBase(ctx, in.LaneID, in.RunID, head, in.BaseSHA, "returned to its worker: "+o.Kind+" obstacle"), Handled: true}
 	}
 	switch o.Kind {
 	case ObstacleTrunk:
@@ -119,6 +151,21 @@ func RouteObstacle(ctx context.Context, in RouteInput, deps RouteDeps) RouteOutc
 			default:
 				deps.Reportf("loop: %s named an invalid trunk obstacle (%s): returned to its worker\n", in.ItemID, FormatInvalidTrunkObstacle(classified.Entries, classified.Rejected))
 				return returnToWorker(InvalidTrunkObstacleDetail(o, classified.Rejected...), "")
+			}
+		}
+		if in.DecoupleHeavyFailures && deps.AreHeavyPostMergeChecks != nil {
+			allHeavy, heavyErr := deps.AreHeavyPostMergeChecks(ctx, checks)
+			if heavyErr != nil {
+				return RouteOutcome{Err: heavyErr, Handled: true}
+			}
+			if allHeavy {
+				if deps.FileBestEffortHeavyRepair != nil {
+					if repErr := deps.FileBestEffortHeavyRepair(ctx, in.BaseSHA, checks, o.Field("EVIDENCE")); repErr != nil {
+						return RouteOutcome{Err: repErr, Handled: true}
+					}
+				}
+				deps.Reportf("loop: %s named decoupled heavy check(s) (%s) in normal mode: filed best-effort heavy repair and returned to its worker\n", in.ItemID, strings.Join(checks, ", "))
+				return returnToWorker(fmt.Sprintf("The named check(s) (%s) are decoupled post-merge heavy checks and do not block ordinary landing in normal mode; continue and commit your change. %s", strings.Join(checks, ", "), ObstacleContract), "")
 			}
 		}
 		// The replay runs in a scratch worktree of its own and holds no store transaction;

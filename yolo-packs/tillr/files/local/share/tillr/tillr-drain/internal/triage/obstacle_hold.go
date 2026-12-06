@@ -217,29 +217,35 @@ func ObstacleProofPassed(p fixer.CheckProof, checks []string, seen int64, provab
 
 // ReleaseTrunkHoldDeps supplies the trunk and proof readers needed by ReleaseTrunkObstacleHolds.
 type ReleaseTrunkHoldDeps struct {
-	Root           string
-	Store          string
-	LaneBaseMode   string
-	Now            func() time.Time
-	RegisterStore  func(root, storePath string)
-	ReadProofs     func(ctx context.Context, root string) ([]fixer.CheckProof, error)
-	ReadLostCommit func(r *store.Reader) (string, error)
-	ProvedLaneBase func(ctx context.Context, root, mode string) (string, error)
-	ResolveCommit  func(ctx context.Context, root, sha string) (string, error)
-	ProofPastRed   func(ctx context.Context, root, lost, red, proofCommit string) (bool, error)
-	ContainsCommit func(ctx context.Context, root, ancestor, tip string) (bool, error)
-	ProvableChecks func(checks []string) []string
+	Root                string
+	Store               string
+	LaneBaseMode        string
+	Now                 func() time.Time
+	RegisterStore       func(root, storePath string)
+	ReadProofs          func(ctx context.Context, root string) ([]fixer.CheckProof, error)
+	ReadLostCommit      func(r *store.Reader) (string, error)
+	ProvedLaneBase      func(ctx context.Context, root, mode string) (string, error)
+	ResolveCommit       func(ctx context.Context, root, sha string) (string, error)
+	ProofPastRed        func(ctx context.Context, root, lost, red, proofCommit string) (bool, error)
+	ContainsCommit      func(ctx context.Context, root, ancestor, tip string) (bool, error)
+	ProvableChecks      func(checks []string) []string
+	DecoupleHeavyChecks bool
+	AllHeavyChecks      func(ctx context.Context, checks []string) (bool, error)
 }
 
-// ReleaseTrunkObstacleHolds clears active trunk obstacle holds once trunk proof has passed their checks.
+// ReleaseTrunkObstacleHolds clears active trunk obstacle holds once trunk proof has passed their checks,
+// or immediately when DecoupleHeavyChecks is true and all named checks are decoupled heavy checks.
 func ReleaseTrunkObstacleHolds(ctx context.Context, deps ReleaseTrunkHoldDeps) error {
 	if deps.Root == "" {
 		return nil
 	}
 	deps.RegisterStore(deps.Root, deps.Store)
 	proofs, err := deps.ReadProofs(ctx, deps.Root)
-	if err != nil || len(proofs) == 0 {
+	if err != nil {
 		return err
+	}
+	if len(proofs) == 0 && !deps.DecoupleHeavyChecks {
+		return nil
 	}
 	s, err := store.Open(ctx, deps.Store, true)
 	if err != nil {
@@ -269,9 +275,12 @@ func ReleaseTrunkObstacleHolds(ctx context.Context, deps ReleaseTrunkHoldDeps) e
 		return err
 	}
 
-	green, err := deps.ProvedLaneBase(ctx, deps.Root, deps.LaneBaseMode)
-	if err != nil {
-		return err
+	green := ""
+	if len(proofs) > 0 {
+		green, err = deps.ProvedLaneBase(ctx, deps.Root, deps.LaneBaseMode)
+		if err != nil {
+			return err
+		}
 	}
 
 	type release struct {
@@ -280,6 +289,19 @@ func ReleaseTrunkObstacleHolds(ctx context.Context, deps ReleaseTrunkHoldDeps) e
 	}
 	var ready []release
 	for _, h := range holds {
+		if deps.DecoupleHeavyChecks && deps.AllHeavyChecks != nil {
+			allHeavy, err := deps.AllHeavyChecks(ctx, h.Checks)
+			if err != nil {
+				return err
+			}
+			if allHeavy {
+				ready = append(ready, release{hold: h, reason: "decoupled heavy check in normal mode"})
+				continue
+			}
+		}
+		if len(proofs) == 0 {
+			continue
+		}
 		redCommit := ""
 		if h.BaseSHA != "" {
 			redCommit, err = deps.ResolveCommit(ctx, deps.Root, h.BaseSHA)

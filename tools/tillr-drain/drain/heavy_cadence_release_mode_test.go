@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,6 +14,8 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/heavyrun"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkproof"
+	"github.com/mschulkind-oss/tillr-drain/obstacles"
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -529,5 +532,196 @@ func TestHeavyCadenceSkipsBackToBackRerunInDetachedLoop(t *testing.T) {
 	}
 	if strings.Contains(reportBuf.String(), "heavy runner fault") {
 		t.Fatalf("unexpected fault in detached loop (tried to rerun c2): %s", reportBuf.String())
+	}
+}
+
+func TestDecoupledHeavyTrunkObstacleDoesNotHoldHighPriorityItemAndFilesHeavyRepair(t *testing.T) {
+	ctx := context.Background()
+	setup := func(t *testing.T, red []string) (refusalLoopFixture, *Loop, *pendingWork, *obstacleSteps) {
+		t.Helper()
+		steps := &obstacleSteps{red: red, known: true}
+		f, l, work := obstacleFixture(t, steps, "item-a")
+		checksDir := filepath.Join(f.root, "tools", "gate", "checks")
+		if err := os.MkdirAll(checksDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, filepath.Join(checksDir, "heavy-e2e.json"), `{"id":"heavy-e2e","scope":"tree","tier":"heavy","command":["true"],"reads":["pkg/red/..."]}`)
+		writeForkFile(t, filepath.Join(checksDir, "pre-gate-unit.json"), `{"id":"pre-gate-unit","scope":"change","tier":"fast","command":["true"]}`)
+		if err := os.MkdirAll(filepath.Join(f.root, "config", "tillr"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, filepath.Join(f.root, "config", "tillr", "gate-policy.json"), `{
+			"landing_strategy": "after-merge",
+			"heavy_cadence": {"interval_minutes": 120, "commit_threshold": 30, "decouple_trunk": true}
+		}`)
+		gp, _, err := ReadGatePolicy(f.root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l.gatePolicy = gp
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`UPDATE items SET rank='001', allowed_paths='["pkg/red/fix.go"]' WHERE item_id='item-a'`); err != nil {
+				return err
+			}
+			return nil
+		})
+		return f, l, work, steps
+	}
+
+	countPrefix := func(t *testing.T, f refusalLoopFixture, prefix string) int {
+		t.Helper()
+		var count int
+		fixtureRead(t, f, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT count(*) FROM items WHERE item_id LIKE ?`, prefix+"%").Scan(&count)
+		})
+		return count
+	}
+
+	t.Run("normal_decoupled_mode_files_dedup_heavy_repair_and_never_holds", func(t *testing.T) {
+		f, l, work, steps := setup(t, []string{"heavy-e2e"})
+		if !l.decoupleHeavyFailures(ctx) {
+			t.Fatal("decoupleHeavyFailures = false, want true in normal mode")
+		}
+		heavyReport := "OBSTACLE: trunk\nCHECKS: heavy-e2e\nBASE: " + work.BaseSHA + "\nRESULT: blocked\n"
+		settleReport(t, f, l, work, heavyReport)
+
+		if p := refusalOf(t, f, work.Decision.RunRequest.RunID); p.Step != RefusalNoOp {
+			t.Fatalf("refusal step = %q, want %q", p.Step, RefusalNoOp)
+		}
+		if d := planFor(t, l, "item-a"); d.Action == ActionHold && (d.Reason == ReasonObstacleTrunk || d.Reason == ReasonTrunkBroken) {
+			t.Fatalf("high-priority item held in normal decoupled mode: %+v", d)
+		}
+		if len(steps.revs) != 0 {
+			t.Fatalf("ReplayTrunkChecks called %v in normal decoupled mode, want none", steps.revs)
+		}
+		if got := countPrefix(t, f, HeavyRepairPrefix); got != 1 {
+			t.Fatalf("heavy-repair-* count = %d, want 1", got)
+		}
+		if got := countPrefix(t, f, TrunkFixerPrefix); got != 0 {
+			t.Fatalf("fixer-main-* count = %d, want 0", got)
+		}
+
+		// Re-claim and report the same heavy obstacle again -> deduplicates heavy-repair-* (count remains 1).
+		p2 := decisionFor(t, l, "item-a")
+		ok, work2, err := l.applyPlan(ctx, p2, work.BaseSHA, l.cfg.Now())
+		if err != nil || !ok {
+			t.Fatalf("second claim: ok=%v err=%v", ok, err)
+		}
+		seedRunRecordFiles(t, f.root, l.laneDirPath(work2.Decision.LaneID), work2.Decision.RunRequest.RunID, "", work.BaseSHA)
+		settleReport(t, f, l, work2, heavyReport)
+		if got := countPrefix(t, f, HeavyRepairPrefix); got != 1 {
+			t.Fatalf("heavy-repair-* count after duplicate report = %d, want 1 (deduplicated)", got)
+		}
+	})
+
+	t.Run("pre_gate_check_keeps_existing_behavior", func(t *testing.T) {
+		f, l, work, steps := setup(t, []string{"pre-gate-unit"})
+		settleReport(t, f, l, work, "OBSTACLE: trunk\nCHECKS: pre-gate-unit\nBASE: "+work.BaseSHA+"\nRESULT: blocked\n")
+		if got := countPrefix(t, f, HeavyRepairPrefix); got != 0 {
+			t.Fatalf("pre-gate check should not file heavy-repair-*: count=%d", got)
+		}
+		if len(steps.revs) == 0 {
+			t.Fatal("pre-gate check did not replay trunk checks")
+		}
+	})
+
+	t.Run("release_mode_blocks_and_files_fixer_main", func(t *testing.T) {
+		f, l, work, steps := setup(t, []string{"heavy-e2e"})
+		if _, err := SetReleaseMode(ctx, f.storePath, true); err != nil {
+			t.Fatal(err)
+		}
+		if l.decoupleHeavyFailures(ctx) {
+			t.Fatal("decoupleHeavyFailures = true in release mode, want false")
+		}
+		settleReport(t, f, l, work, "OBSTACLE: trunk\nCHECKS: heavy-e2e\nBASE: "+work.BaseSHA+"\nRESULT: blocked\n")
+		if len(steps.revs) == 0 {
+			t.Fatal("release mode did not replay trunk checks")
+		}
+		if got := countPrefix(t, f, TrunkFixerPrefix); got == 0 {
+			t.Fatal("release mode did not file fixer-main-*")
+		}
+		if p := refusalOf(t, f, work.Decision.RunRequest.RunID); p.Step != RefusalTrunkAlreadyRed || !IsTrunkFixer(p.FixerItem) {
+			t.Fatalf("release mode refusal = %+v, want RefusalTrunkAlreadyRed with fixer-main-*", p)
+		}
+	})
+}
+
+func TestReleaseTrunkObstacleHoldsClearsStaleHeavyOnlyHoldsInNormalMode(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t, "item-a", "item-b")
+	l := f.loop(t, &obstacleSteps{recordingSteps: &recordingSteps{}}, &itemContentStager{})
+	base := commitBlock(t, f.root, "item-a", "- **c1:** the only version")
+	runGit(t, f.root, "update-ref", GreenRef, base)
+
+	checksDir := filepath.Join(f.root, "tools", "gate", "checks")
+	if err := os.MkdirAll(checksDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(checksDir, "heavy-e2e.json"), `{"id":"heavy-e2e","scope":"tree","tier":"heavy"}`)
+	writeForkFile(t, filepath.Join(checksDir, "go-tool-unit.json"), `{"id":"go-tool-unit","scope":"tree","tier":"rolling"}`)
+	if err := os.MkdirAll(filepath.Join(f.root, "config", "tillr"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, "config", "tillr", "gate-policy.json"), `{
+		"landing_strategy": "after-merge",
+		"heavy_cadence": {"interval_minutes": 120, "commit_threshold": 30, "decouple_trunk": true}
+	}`)
+	gp, _, err := ReadGatePolicy(f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.gatePolicy = gp
+
+	at := l.cfg.Now().UTC()
+	recordHold := func(itemID string, checks []string) {
+		hold := obstacles.NewHold(itemID, "run-"+itemID, ObstacleTrunk, map[string]string{"CHECKS": strings.Join(checks, ", "), "BASE": base}, checks, base, nil)
+		body, err := json.Marshal(hold)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			id := itemID
+			_, err := tx.Append(event.Event{
+				Kind:       obstacles.HeldKind,
+				ObjectType: "item",
+				ObjectID:   &id,
+				Payload:    body,
+				At:         at,
+			})
+			return err
+		})
+	}
+
+	// item-a has only heavy post-merge checks; item-b has a mixed heavy + rolling hold.
+	recordHold("item-a", []string{"heavy-e2e"})
+	recordHold("item-b", []string{"heavy-e2e", "go-tool-unit"})
+
+	// In release mode (decoupleHeavyFailures == false) with no proofs, neither hold is cleared.
+	if _, err := SetReleaseMode(ctx, f.storePath, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.releaseTrunkObstacleHolds(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if d := planFor(t, l, "item-a"); d.Action != ActionHold || d.Reason != ReasonObstacleTrunk {
+		t.Fatalf("release mode cleared item-a hold unexpectedly: %+v", d)
+	}
+	if d := planFor(t, l, "item-b"); d.Action != ActionHold || d.Reason != ReasonObstacleTrunk {
+		t.Fatalf("release mode cleared item-b hold unexpectedly: %+v", d)
+	}
+
+	// In normal decoupled mode (decoupleHeavyFailures == true) even with no proofs,
+	// item-a (all heavy) is cleared, while item-b (mixed) remains held.
+	if _, err := SetReleaseMode(ctx, f.storePath, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.releaseTrunkObstacleHolds(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if d := planFor(t, l, "item-a"); d.Action == ActionHold && d.Reason == ReasonObstacleTrunk {
+		t.Fatalf("normal mode did not clear stale heavy-only obstacle-trunk hold on item-a: %+v", d)
+	}
+	if d := planFor(t, l, "item-b"); d.Action != ActionHold || d.Reason != ReasonObstacleTrunk {
+		t.Fatalf("normal mode cleared mixed-check hold on item-b: %+v", d)
 	}
 }
