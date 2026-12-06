@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/schema"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
@@ -256,7 +257,7 @@ func (l *Loop) settleProposal(tx *store.Tx, d *Decision, artifacts []nodeArtifac
 	}
 	judgeGraph := string(after)
 	if compatibilityReviewSlot(pinned) != "" {
-		judgeGraph = store.CompatibilityJudgeGraph(d.SelectedWorkflow, judgeGraph)
+		judgeGraph = schema.CompatibilityJudgeGraph(d.SelectedWorkflow, judgeGraph)
 	}
 	if _, err := tx.Exec(`UPDATE workflow_selections SET judge_graph=?, judge_attempt=? WHERE item_id=?`, judgeGraph, d.Attempt, d.ItemID); err != nil {
 		return err

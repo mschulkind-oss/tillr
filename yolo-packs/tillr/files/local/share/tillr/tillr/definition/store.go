@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mschulkind-oss/tillr/event"
@@ -136,6 +137,55 @@ func (e *OccupiedStatesError) Error() string {
 	return "definition: replacement drops states held by items: " + strings.Join(e.Items, ", ")
 }
 
+// OccupiedStatesFunc is the owner's check that a replacement definition keeps every
+// state its rows hold. It answers one entry per row whose state the definition drops.
+type OccupiedStatesFunc func(r *store.Reader, next Definition) ([]string, error)
+
+var (
+	checkerMu    sync.RWMutex
+	checkerOwner string
+	checker      OccupiedStatesFunc
+)
+
+// RegisterOccupiedStatesChecker registers the one owner of the lifecycle's rows, whose
+// check SetTx runs before it replaces the declaration. The same owner registering again
+// is a no-op, for the reason store.RegisterDDL gives; a second owner is refused.
+func RegisterOccupiedStatesChecker(owner string, fn OccupiedStatesFunc) error {
+	if owner == "" || fn == nil {
+		return errors.New("definition: an occupied-states checker needs an owner and a function")
+	}
+	checkerMu.Lock()
+	defer checkerMu.Unlock()
+	if checker != nil {
+		if checkerOwner == owner {
+			return nil
+		}
+		return fmt.Errorf("definition: occupied-states checker is already registered by owner %q", checkerOwner)
+	}
+	checkerOwner, checker = owner, fn
+	return nil
+}
+
+// occupiedStates runs the registered checker. With none registered, a store that holds
+// an items table is refused rather than checked by guesswork: the program did not link
+// the owner of those rows, so it cannot tell whether the replacement strands one.
+func occupiedStates(r *store.Reader, next Definition) ([]string, error) {
+	checkerMu.RLock()
+	fn := checker
+	checkerMu.RUnlock()
+	if fn != nil {
+		return fn(r, next)
+	}
+	var exists int
+	if err := r.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'items'`).Scan(&exists); err != nil {
+		return nil, err
+	}
+	if exists != 0 {
+		return nil, errors.New("definition: the store holds items but this program registered no occupied-states checker; replace the definition with a program that links tillr-item")
+	}
+	return nil, nil
+}
+
 // Set validates content before acquiring SQLite's writer. Under that lock it checks
 // every current item state and atomically replaces the declaration and appends its
 // event. It does no filesystem, Git, or process work in the write transaction.
@@ -168,47 +218,12 @@ func SetTx(ctx context.Context, tx *store.Tx, content []byte) (Record, error) {
 	if err != nil {
 		return Record{}, err
 	}
-	var exists int
-	if err := tx.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'items'`).Scan(&exists); err != nil {
+	occupied, err := occupiedStates(tx.Reader(), next.Parsed)
+	if err != nil {
 		return Record{}, err
 	}
-	if exists != 0 {
-		var hasKind int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('items') WHERE name = 'kind'`).Scan(&hasKind); err != nil {
-			return Record{}, err
-		}
-		query := `SELECT item_id, '', state FROM items ORDER BY item_id`
-		if hasKind != 0 {
-			query = `SELECT item_id, COALESCE(kind, ''), state FROM items ORDER BY item_id`
-		}
-		rows, err := tx.Query(query)
-		if err != nil {
-			return Record{}, err
-		}
-		var occupied []string
-		for rows.Next() {
-			var id, kind, state string
-			if err := rows.Scan(&id, &kind, &state); err != nil {
-				rows.Close()
-				return Record{}, err
-			}
-			lc, ok := next.Parsed.LifecycleFor(kind)
-			if !ok || !lc.HasState(state) {
-				if kind == "" {
-					occupied = append(occupied, fmt.Sprintf("%s (%s)", id, state))
-				} else {
-					occupied = append(occupied, fmt.Sprintf("%s (%s: %s)", id, kind, state))
-				}
-			}
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return Record{}, err
-		}
-		if len(occupied) != 0 {
-			return Record{}, &OccupiedStatesError{Items: occupied}
-		}
+	if len(occupied) != 0 {
+		return Record{}, &OccupiedStatesError{Items: occupied}
 	}
 	if _, err := tx.Exec(`INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, storeKey, string(raw)); err != nil {
 		return Record{}, err

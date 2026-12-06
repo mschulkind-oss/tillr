@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/schema"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -196,7 +197,7 @@ func recordWorkflowSelection(tx *store.Tx, d Decision) error {
 		return err
 	}
 	if mode == "agent" {
-		graph = store.CompatibilityJudgeGraph(d.SelectedWorkflow, graph)
+		graph = schema.CompatibilityJudgeGraph(d.SelectedWorkflow, graph)
 	}
 	revised := ""
 	if d.Workflow != nil && d.Workflow.Revision > 0 {

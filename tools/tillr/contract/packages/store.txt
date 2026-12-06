@@ -29,10 +29,12 @@ RegisterColumnBackfill
 RegisterDDL
 RegisterMaterializer
 RegisterTableBackfill
+RegisterVersionMigration
 ReportIO
 SchemaVersion
 Seed
 Store
 Tx
+VersionMigrationFunc
 WithBusyTimeout
 WriteTx

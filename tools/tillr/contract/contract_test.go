@@ -17,6 +17,8 @@ import (
 // definition package is named there, not imported, because only its lifecycle consumers
 // may import it.
 var (
+	_ = store.RegisterVersionMigration
+	_ store.VersionMigrationFunc
 	_ = store.RecoveryCodeNeedsRecovery
 	_ = store.NeedsRecovery
 )

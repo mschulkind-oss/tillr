@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/schema"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -117,7 +118,7 @@ func testRevertedItemRework(t *testing.T, path string, wantLand bool) {
 		// This is an external evaluator, not a request for drain to dispatch its
 		// compatibility review. Record the review here before verifying rework.
 		_, err := tx.Exec(`INSERT INTO workflow_selections(item_id,workflow,source,graph)
-VALUES('item-broke','external-review@v1','block',json_remove(?, '$.compatibility_review'))`, store.CompatibilityJudgeGraph("external-review@v1", ""))
+VALUES('item-broke','external-review@v1','block',json_remove(?, '$.compatibility_review'))`, schema.CompatibilityJudgeGraph("external-review@v1", ""))
 		return err
 	}); err != nil {
 		t.Fatal(err)

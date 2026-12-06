@@ -93,6 +93,15 @@ func migrate(ctx context.Context, tx migrationsExec) error {
 			return fmt.Errorf("store: schema version %d is newer than supported version %d", version, SchemaVersion)
 		}
 	}
+	if version > 0 {
+		missing, err := missingVersionOwners(ctx, tx, version)
+		if err != nil {
+			return fmt.Errorf("store: checking versioned migrations: %w", err)
+		}
+		if len(missing) != 0 {
+			return fmt.Errorf("store: schema version %d predates versioned migrations this program did not link: %s; migrate the store with tillr-store or tillr-drain first", version, strings.Join(missing, ", "))
+		}
+	}
 	var pendingBackfills []ownerTableBackfill
 	for _, tb := range tableBackfills() {
 		var n int
@@ -126,9 +135,9 @@ func migrate(ctx context.Context, tx migrationsExec) error {
 			return fmt.Errorf("store: backfilling table %s: %w", tb.table, err)
 		}
 	}
-	if version < 6 {
-		if err := migrateJudgeSteps(ctx, tx); err != nil {
-			return fmt.Errorf("store: migrating judge steps: %w", err)
+	for _, step := range versionSteps(version) {
+		if err := step.fn(ctx, tx); err != nil {
+			return fmt.Errorf("store: migrating %s to schema %d: %w", step.owner, step.targetVersion, err)
 		}
 	}
 	if _, err := tx.ExecContext(ctx,

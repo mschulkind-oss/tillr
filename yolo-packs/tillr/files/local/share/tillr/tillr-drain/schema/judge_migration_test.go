@@ -1,4 +1,4 @@
-package store_test
+package schema_test
 
 import (
 	"context"
@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-drain/schema"
+	_ "github.com/mschulkind-oss/tillr-item/schema"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -38,9 +40,11 @@ func TestJudgeMigrationArchivesLegacyRowsAtomically(t *testing.T) {
 		_, err := tx.Exec(`
 CREATE TABLE item_grants(grant_id TEXT PRIMARY KEY, claim_classes TEXT NOT NULL, grantor TEXT NOT NULL, issued_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
 INSERT INTO item_grants VALUES('z','direction','owner',12,345),('a','verification-only','owner',6,789);
+DROP TABLE workflow_selections;
+DROP TABLE node_runs;
+DROP TABLE graph_revisions;
 CREATE TABLE workflow_selections(item_id TEXT PRIMARY KEY, workflow TEXT, source TEXT, graph TEXT);
 INSERT INTO workflow_selections VALUES('item-a','test@v1','block',?1),('item-b','single-worker@v1','implicit',''),('item-c','single-worker@v1','implicit','');
-ALTER TABLE items ADD COLUMN judge_mode TEXT NOT NULL DEFAULT '';
 INSERT INTO items(item_id,title,updated_at,state,judge_mode) VALUES
  ('item-a','Evaluator',1,'in-queue',''),('item-b','Opt-in',1,'in-queue','agent'),('item-c','Mechanical',1,'in-queue','');
 CREATE TABLE node_runs(item_id TEXT, attempt INTEGER);
@@ -117,7 +121,7 @@ BEGIN SELECT RAISE(ABORT, 'test migration rollback'); END;`, graph, grant, verdi
 			if err := r.QueryRow(`SELECT graph FROM workflow_selections WHERE item_id='item-c'`).Scan(&unchanged); err != nil {
 				return err
 			}
-			if want := store.CompatibilityJudgeGraph("single-worker@v1", ""); compat != want || compat == "" || unchanged != "" {
+			if want := schema.CompatibilityJudgeGraph("single-worker@v1", ""); compat != want || compat == "" || unchanged != "" {
 				t.Errorf("legacy opt-ins changed incorrectly: compat=%q mechanical=%q", compat, unchanged)
 			}
 			var raw []byte

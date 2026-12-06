@@ -29,3 +29,17 @@ func SetSelectedEventCache(on bool) func() {
 	narrowCacheEnabled.Store(on)
 	return func() { narrowCacheEnabled.Store(previous) }
 }
+
+// ResetVersionMigrations clears the registered version steps and returns a function
+// that restores them, so a test can exercise a writer that linked none, or a fake pair.
+func ResetVersionMigrations() (restore func()) {
+	registryMu.Lock()
+	saved := registeredVersionSteps
+	registeredVersionSteps = nil
+	registryMu.Unlock()
+	return func() {
+		registryMu.Lock()
+		registeredVersionSteps = saved
+		registryMu.Unlock()
+	}
+}

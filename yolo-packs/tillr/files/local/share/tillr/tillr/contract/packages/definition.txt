@@ -5,11 +5,13 @@ GitLanding
 GitLandingName
 Hooks
 OccupiedStatesError
+OccupiedStatesFunc
 PrerequisiteDesignDocument
 PrerequisiteDesignQuestions
 PrerequisiteFence
 PrerequisiteOwnerClean
 Read
 Record
+RegisterOccupiedStatesChecker
 Set
 SetTx

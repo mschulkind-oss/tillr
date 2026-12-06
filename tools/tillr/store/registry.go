@@ -43,6 +43,7 @@ var (
 	registeredColumnBackfills []ownerColumnBackfill
 	registeredTableBackfills  []ownerTableBackfill
 	registeredMachines        []MachineSpec
+	registeredVersionSteps    []ownerVersionStep
 	materializers             = map[string]materializerEntry{}
 )
 
@@ -380,4 +381,122 @@ func RegisteredMachines() []MachineSpec {
 	registryMu.RUnlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+// archivedJudgeGrants is the event kind the item owner's schema-6 step appends when it
+// archives the retired grant table; the library keeps the registration.
+const archivedJudgeGrants = "store.judge-grants-archived"
+
+func init() {
+	if err := event.Register(archivedJudgeGrants, "store"); err != nil {
+		panic(err)
+	}
+}
+
+// VersionMigrationFunc is one owner's step of a versioned schema migration. It runs
+// inside the migration transaction, after the DDL, columns and backfills have been
+// applied, so every table an owner registered exists when its step runs.
+type VersionMigrationFunc func(ctx context.Context, tx MigrationExec) error
+
+type ownerVersionStep struct {
+	owner         string
+	targetVersion int
+	fn            VersionMigrationFunc
+}
+
+// requiredVersionSteps names the owners whose step a legacy store needs before it can
+// be marked at the target version when the store holds that owner's table. The tables a
+// step reads belong to those owners, so a writer that did not link them cannot run the
+// step, and refuses the open.
+var requiredVersionSteps = map[int][]struct {
+	owner string
+	table string
+}{
+	6: {
+		{owner: "drain", table: "workflow_selections"},
+		{owner: "item", table: "item_grants"},
+	},
+}
+
+// RegisterVersionMigration registers the owner's step that brings a legacy store to
+// targetVersion. Steps run in (targetVersion, owner) order in the same transaction as
+// the schema marker. The same (owner, targetVersion) registered again is a no-op, for
+// the reason RegisterDDL gives.
+func RegisterVersionMigration(owner string, targetVersion int, fn VersionMigrationFunc) error {
+	if owner == "" || targetVersion < 1 || fn == nil {
+		return fmt.Errorf("store: a version migration registration needs an owner, a target version and a function")
+	}
+	registryMu.Lock()
+	defer registryMu.Unlock()
+	for _, existing := range registeredVersionSteps {
+		if existing.owner == owner && existing.targetVersion == targetVersion {
+			return nil
+		}
+	}
+	registeredVersionSteps = append(registeredVersionSteps, ownerVersionStep{owner: owner, targetVersion: targetVersion, fn: fn})
+	return nil
+}
+
+// versionSteps answers the registered steps for a store at version, in application order.
+func versionSteps(version int) []ownerVersionStep {
+	registryMu.RLock()
+	var steps []ownerVersionStep
+	for _, s := range registeredVersionSteps {
+		if version < s.targetVersion && s.targetVersion <= SchemaVersion {
+			steps = append(steps, s)
+		}
+	}
+	registryMu.RUnlock()
+	sort.Slice(steps, func(i, j int) bool {
+		if steps[i].targetVersion != steps[j].targetVersion {
+			return steps[i].targetVersion < steps[j].targetVersion
+		}
+		return steps[i].owner < steps[j].owner
+	})
+	return steps
+}
+
+// missingVersionOwners names the owners whose required step is unregistered for a
+// legacy store at version that holds the owner's table.
+func missingVersionOwners(ctx context.Context, tx migrationsExec, version int) ([]string, error) {
+	registryMu.RLock()
+	var missing []string
+	var checkTables []struct {
+		owner  string
+		target int
+		table  string
+	}
+	for target, reqs := range requiredVersionSteps {
+		if version >= target {
+			continue
+		}
+		for _, req := range reqs {
+			found := false
+			for _, s := range registeredVersionSteps {
+				if s.owner == req.owner && s.targetVersion == target {
+					found = true
+					break
+				}
+			}
+			if !found {
+				checkTables = append(checkTables, struct {
+					owner  string
+					target int
+					table  string
+				}{owner: req.owner, target: target, table: req.table})
+			}
+		}
+	}
+	registryMu.RUnlock()
+	for _, req := range checkTables {
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?`, req.table).Scan(&n); err != nil {
+			return nil, err
+		}
+		if n != 0 {
+			missing = append(missing, fmt.Sprintf("%q (schema %d)", req.owner, req.target))
+		}
+	}
+	sort.Strings(missing)
+	return missing, nil
 }

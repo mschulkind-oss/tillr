@@ -1,4 +1,4 @@
-package store
+package schema
 
 import (
 	"context"
@@ -8,48 +8,36 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
-const archivedJudgeGrants = "store.judge-grants-archived"
-
 func init() {
-	if err := event.Register(archivedJudgeGrants, "store"); err != nil {
+	if err := store.RegisterVersionMigration("drain", 6, migrateJudgeGraphs); err != nil {
 		panic(err)
 	}
 }
 
-// migrateJudgeSteps runs under the schema writer, including for programs that
-// do not link the item or drain packages. Archive and drop the old table in the
-// same transaction as the graph upgrade and schema marker.
-func migrateJudgeSteps(ctx context.Context, tx migrationsExec) error {
+// migrateJudgeGraphs is drain's step of the schema-6 migration: it adds the judge
+// columns to workflow_selections and upgrades each stored graph to carry its evaluator
+// step. It runs in the migration transaction with the item owner's step, which archives
+// the retired grants.
+func migrateJudgeGraphs(ctx context.Context, tx store.MigrationExec) error {
 	exists := func(table string) (bool, error) {
 		var n int
 		err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&n)
 		return n != 0, err
 	}
-	if old, err := exists("item_grants"); err != nil {
-		return err
-	} else if old {
-		if _, err := tx.ExecContext(ctx, `
-INSERT INTO events(ts, kind, object_type, object_id, payload)
-SELECT unixepoch('subsec')*1000, ?, 'store', 'judge-grants',
-       json_object('rows', json_group_array(json_object(
-         'grant_id', grant_id, 'claim_classes', claim_classes, 'grantor', grantor,
-         'issued_at', issued_at, 'expires_at', expires_at)))
-FROM (SELECT * FROM item_grants ORDER BY grant_id);`, archivedJudgeGrants); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DROP TABLE item_grants`); err != nil {
-			return err
-		}
+	columnExists := func(table, column string) (bool, error) {
+		var n int
+		err := tx.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info(?) WHERE name = ?`, table, column).Scan(&n)
+		return n > 0, err
 	}
 	if hasSelections, err := exists("workflow_selections"); err != nil || !hasSelections {
 		return err
 	}
 	// A writer that does not link drain may be the first to open this store.
 	for name, decl := range map[string]string{"judge_graph": "TEXT NOT NULL DEFAULT ''", "judge_attempt": "INTEGER NOT NULL DEFAULT 0"} {
-		present, err := columnExists(ctx, tx, "workflow_selections", name)
+		present, err := columnExists("workflow_selections", name)
 		if err != nil {
 			return err
 		}
@@ -59,7 +47,7 @@ FROM (SELECT * FROM item_grants ORDER BY grant_id);`, archivedJudgeGrants); err 
 			}
 		}
 	}
-	mode, err := columnExists(ctx, tx, "items", "judge_mode")
+	mode, err := columnExists("items", "judge_mode")
 	if err != nil {
 		return err
 	}
@@ -113,7 +101,7 @@ FROM workflow_selections s LEFT JOIN items i ON i.item_id=s.item_id`
 	return nil
 }
 
-func migrateJudgeRevisions(ctx context.Context, tx migrationsExec) error {
+func migrateJudgeRevisions(ctx context.Context, tx store.MigrationExec) error {
 	rows, err := tx.QueryContext(ctx, `SELECT s.item_id,s.workflow,r.after_graph,r.attempt,i.judge_mode='agent'
 FROM workflow_selections s JOIN items i USING(item_id)
 JOIN graph_revisions r ON r.revision_id=(SELECT max(g.revision_id)

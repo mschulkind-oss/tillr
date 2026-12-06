@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/schema"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -315,7 +316,7 @@ with path.open('a') as out:
 				// This fixture selects review after staging the worker. Model the
 				// selection migration rather than relying on a late mode toggle.
 				fixtureWrite(t, f, func(tx *store.Tx) error {
-					_, err := tx.Exec(`UPDATE workflow_selections SET graph=? WHERE item_id='item-a'`, store.CompatibilityJudgeGraph(singleWorkerWorkflow, ""))
+					_, err := tx.Exec(`UPDATE workflow_selections SET graph=? WHERE item_id='item-a'`, schema.CompatibilityJudgeGraph(singleWorkerWorkflow, ""))
 					return err
 				})
 				l.cfg.Steps = &judgeRouteSteps{workflowSteps: &workflowSteps{t: t, f: f}, mode: "not-done", workerHead: head}

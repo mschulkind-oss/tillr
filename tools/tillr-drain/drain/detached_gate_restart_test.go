@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/restart"
+	"github.com/mschulkind-oss/tillr-drain/schema"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/proctest"
@@ -687,7 +688,7 @@ func TestDetachedGateSurvivesLoopRestartForAgentJudgedCandidate(t *testing.T) {
 	holdWALKeeper(t, f.storePath)
 	persistFixtureJudgeSelection(t, f)
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`UPDATE workflow_selections SET graph=? WHERE item_id='item-a'`, store.CompatibilityJudgeGraph(singleWorkerWorkflow, "")); err != nil {
+		if _, err := tx.Exec(`UPDATE workflow_selections SET graph=? WHERE item_id='item-a'`, schema.CompatibilityJudgeGraph(singleWorkerWorkflow, "")); err != nil {
 			return err
 		}
 		_, err := tx.Exec(`UPDATE items SET judge_mode='agent', body_ref='' WHERE item_id='item-a'`)

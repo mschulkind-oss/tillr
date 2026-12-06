@@ -13,6 +13,14 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+func init() {
+	if err := definition.RegisterOccupiedStatesChecker("test-fixture", func(*store.Reader, definition.Definition) ([]string, error) {
+		return nil, nil
+	}); err != nil {
+		panic(err)
+	}
+}
+
 func TestShippedRulesConsumerRepoWithoutConfigDir(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
