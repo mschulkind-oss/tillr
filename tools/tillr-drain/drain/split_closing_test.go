@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -1881,6 +1882,78 @@ func TestSplitClosingCheckLaneKeptByEndedItemCollector(t *testing.T) {
 		}
 		assertClosingLaneKept(t, ctx, l, lane, filepath.Join("scratch", runID))
 	})
+}
+
+func TestSplitClosingStagingLaneKeptByEndedItemCollector(t *testing.T) {
+	f, l, steps, parent, parts := splitClosingFixture(t)
+	ctx := context.Background()
+	landPartOnTrunk(t, f, parts["first"], "run-first", "first.txt", "A works\n", 101)
+	landPartOnTrunk(t, f, parts["second"], "run-second", "second.txt", "B works\n", 102)
+	if l.cfg.LaneRoot == "" {
+		t.Fatal("fixture has no lane root; the collector would not run")
+	}
+
+	expectedRunID := "closing-" + parent + "-1"
+	expectedLane := splitclosing.LaneID(expectedRunID)
+	baseNow := l.cfg.Now
+	var collectedDuringStage bool
+	var collectErr error
+	l.cfg.Now = func() time.Time {
+		if !collectedDuringStage {
+			if _, err := os.Stat(filepath.Join(l.laneDirPath(expectedLane), BriefFile)); err == nil {
+				collectedDuringStage = true
+				collectErr = l.reclaimEndedItemLanes(ctx)
+			}
+		}
+		return baseNow()
+	}
+
+	steps.onClosingCtx = func(_ context.Context, req run.Request, _ string, evalOut string) (run.Record, string, error) {
+		if _, err := os.Stat(filepath.Join(l.laneDirPath(expectedLane), BriefFile)); err != nil {
+			t.Errorf("brief.md missing at launch: %v", err)
+		}
+		head := runGit(t, f.root, "rev-parse", TrunkRef)
+		tree := runGit(t, f.root, "rev-parse", head+"^{tree}")
+		writeClosingEvalOutput(t, f, parent, evalOut, head, tree, "pass", nil)
+		now := baseNow().UTC().Format(time.RFC3339)
+		code := 0
+		return run.Record{
+			RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend,
+			Seat: req.Seat, Workflow: req.Workflow, State: run.StateExited, ExitCode: &code,
+			StartedAt: now, FinishedAt: now, ArtifactRefs: []run.ArtifactRef{},
+		}, "RESULT: done\n", nil
+	}
+
+	if worked, err := l.advanceSplitClosingChecks(ctx, "", &LoopResult{}); err != nil || !worked {
+		t.Fatalf("start closing check: worked=%v err=%v", worked, err)
+	}
+	if !collectedDuringStage {
+		t.Fatal("test hook did not observe staged brief.md before started event")
+	}
+	if collectErr != nil {
+		t.Fatalf("reclaimEndedItemLanes during staging: %v", collectErr)
+	}
+	assertClosingLaneKept(t, ctx, l, expectedLane, BriefFile, filepath.Join("scratch", expectedRunID))
+
+	deadline := time.Now().Add(hangGuard)
+	for {
+		l.mu.Lock()
+		active := len(l.splitClosing.active)
+		l.mu.Unlock()
+		if active == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for the closing check to finish")
+		}
+		runtime.Gosched()
+	}
+	if worked, err := l.advanceSplitClosingChecks(ctx, "", &LoopResult{}); err != nil || !worked {
+		t.Fatalf("settle closing check: worked=%v err=%v", worked, err)
+	}
+	if got := itemStateInStore(t, f, parent); got != StateLanded {
+		t.Fatalf("parent state after closing check = %q, want %q", got, StateLanded)
+	}
 }
 
 func TestSplitClosingCheckEndedWithoutRecordRerunByLoop(t *testing.T) {

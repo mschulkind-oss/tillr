@@ -597,9 +597,13 @@ func (l *Loop) reclaimEndedItemLanes(ctx context.Context) error {
 		activeRunIDs[id] = true
 	}
 	// A split-closing run's lane names no item, so the item lookup below would read it
-	// as removed; a closing run this process is running keeps its lane.
+	// as removed; a closing run this process is running or settling keeps its lane.
 	closingLanes := map[string]bool{}
 	for id := range l.splitClosing.active {
+		activeRunIDs[id] = true
+		closingLanes[splitclosing.LaneID(id)] = true
+	}
+	for id := range l.splitClosing.results {
 		activeRunIDs[id] = true
 		closingLanes[splitclosing.LaneID(id)] = true
 	}

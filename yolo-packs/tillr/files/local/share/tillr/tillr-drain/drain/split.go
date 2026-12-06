@@ -846,14 +846,15 @@ func (l *Loop) advanceSplitClosingChecks(ctx context.Context, mainSHA string, re
 	l.splitClosing.advanceMu.Lock()
 	defer l.splitClosing.advanceMu.Unlock()
 	adv, err := splitclosing.Advance(ctx, splitclosing.Env{
-		NonLanding: l.nonLanding,
-		Root:       l.cfg.Root,
-		Store:      l.cfg.Store,
-		LaneRoot:   l.cfg.LaneRoot,
-		TrunkRef:   l.trunkRef(),
-		Now:        l.cfg.Now,
-		LaneDir:    l.laneDirPath,
-		RevParse:   l.revParse,
+		NonLanding:       l.nonLanding,
+		Root:             l.cfg.Root,
+		Store:            l.cfg.Store,
+		LaneRoot:         l.cfg.LaneRoot,
+		TrunkRef:         l.trunkRef(),
+		Now:              l.cfg.Now,
+		LaneDir:          l.laneDirPath,
+		BeginLaneStaging: l.beginLaneStaging,
+		RevParse:         l.revParse,
 		SelectSeats: func(seat string) (splitclosing.SeatSelection, bool) {
 			p := l.currentPolicy()
 			if p == nil {

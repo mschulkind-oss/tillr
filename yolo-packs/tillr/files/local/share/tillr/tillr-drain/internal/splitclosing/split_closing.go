@@ -147,6 +147,7 @@ type Env struct {
 	TrunkRef           string
 	Now                func() time.Time
 	LaneDir            func(laneID string) string
+	BeginLaneStaging   func(laneID string) func()
 	RevParse           func(ctx context.Context, dir, rev string) (string, error)
 	SelectSeats        func(seat string) (SeatSelection, bool)
 	CanStart           func(ctx context.Context) bool
@@ -1019,6 +1020,10 @@ func startCheck(ctx context.Context, env Env, s *store.Store, parent, mainSHA, s
 		return false, err
 	}
 	laneID, laneDir, durableDir := Dirs(env.Root, env.LaneRoot, env.LaneDir, runID)
+	if env.BeginLaneStaging != nil {
+		end := env.BeginLaneStaging(laneID)
+		defer end()
+	}
 	evalOut := filepath.Join(durableDir, "eval.output")
 
 	var words []byte
@@ -1279,6 +1284,10 @@ func startExtendWithDefective(ctx context.Context, env Env, s *store.Store, pare
 		return false, err
 	}
 	laneID, laneDir, durableDir := Dirs(env.Root, env.LaneRoot, env.LaneDir, runID)
+	if env.BeginLaneStaging != nil {
+		end := env.BeginLaneStaging(laneID)
+		defer end()
+	}
 	extOut := filepath.Join(durableDir, "split-extension.json")
 
 	var words []byte
