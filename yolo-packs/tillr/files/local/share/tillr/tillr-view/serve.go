@@ -431,6 +431,7 @@ func (s *server) close() {
 func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/snapshot", arrival(s.get(s.snapshotPayload)))
+	mux.HandleFunc("GET /api/v1/control-room", s.vantage.prefetch(s.get(s.controlRoomPayload)))
 	mux.HandleFunc("POST /api/v1/items/{id}/place", s.placeHandler)
 	mux.HandleFunc("POST /api/v1/ideas", s.ideaHandler)
 	mux.HandleFunc("POST /api/v1/items/{id}/question-wait", s.questionWaitHandler)

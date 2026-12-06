@@ -25,6 +25,7 @@ route GET /api/v1/alerts
 route GET /api/v1/alerts/{id}
 route GET /api/v1/audits
 route GET /api/v1/checks/{id}
+route GET /api/v1/control-room
 route GET /api/v1/designs
 route GET /api/v1/disabled-tests
 route GET /api/v1/items/{id}
