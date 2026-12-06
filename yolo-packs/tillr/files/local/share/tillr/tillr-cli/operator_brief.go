@@ -267,7 +267,6 @@ func newEmptyBrief(now time.Time) operatorBrief {
 }
 
 func buildOperatorBrief(root, storePath, rulesDir string, now time.Time) (operatorBrief, int) {
-	_ = rulesDir
 	brief := newEmptyBrief(now)
 	laneRoot := filepath.Join(filepath.Dir(storePath), "lanes")
 
@@ -312,12 +311,30 @@ func buildOperatorBrief(root, storePath, rulesDir string, now time.Time) (operat
 
 	// Verify the store is actually readable within the 2s deadline.
 	var headSeq int64
+	var hasAlertsTable bool
 	if err := s.ReadTx(storeCtx, func(r *store.Reader) error {
 		if err := r.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM events`).Scan(&headSeq); err != nil {
 			return err
 		}
 		brief.EventHeadSeq = headSeq
 		brief.Loop.StoreHealthy = true
+
+		if err := populateLoopFromStore(r, storePath, now, &brief.Loop, &brief.Capacity); err != nil {
+			return err
+		}
+		if err := populateWorkersAndCapacity(r, storePath, now, &brief); err != nil {
+			return err
+		}
+		if err := populateFixersAndQueue(r, now, &brief); err != nil {
+			return err
+		}
+		if err := populateAuthorityQueue(r, now, &brief.AuthorityQueue); err != nil {
+			return err
+		}
+		if err := populateWastedWork1H(r, now, &brief.WastedWork1H); err != nil {
+			return err
+		}
+		hasAlertsTable, _ = briefTableExists(r, "alert_episodes")
 		return nil
 	}); err != nil {
 		<-trunkDone
@@ -328,6 +345,22 @@ func buildOperatorBrief(root, storePath, rulesDir string, now time.Time) (operat
 		brief.Capacity.WorktreeBytes = worktreeBytes
 		populateWorkersFromOS(storePath, &brief)
 		return brief, record.ExitUsage
+	}
+
+	// Read watch alerts using watch.Evaluator (strictly read-only) when alert_episodes exists.
+	if hasAlertsTable {
+		if err := populateAlerts(storeCtx, s, root, rulesDir, &brief); err != nil {
+			// If alert reading failed due to lock/timeout, degrade cleanly.
+			if store.IsBusy(err) || errors.Is(err, context.DeadlineExceeded) {
+				<-trunkDone
+				<-wtDone
+				brief.Trunk = trunk
+				brief.Loop.StoreHealthy = false
+				brief.Loop.StoreError = err.Error()
+				brief.Capacity.WorktreeBytes = worktreeBytes
+				return brief, record.ExitUsage
+			}
+		}
 	}
 
 	<-trunkDone

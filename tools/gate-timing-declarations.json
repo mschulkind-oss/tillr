@@ -370,6 +370,13 @@
       "kind": "backlog",
       "reason": "pre-existing polling sleep in a case that now runs in parallel after its Setenv calls moved to ProcessSteps.ChildEnv",
       "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-cli/operator_brief_test.go",
+      "snippet": "if elapsed >= 500*time.Millisecond {",
+      "kind": "backlog",
+      "reason": "explicitly required by criterion 4 of wo-b5 to verify the < 500ms latency target on a populated store",
+      "repair": "replace wall-clock latency check with query-count or span-count invariant once a deterministic read budget test exists"
     }
   ]
 }

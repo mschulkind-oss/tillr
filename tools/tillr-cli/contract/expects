@@ -1,2 +1,6 @@
 # tillr-cli contract: expects (docs/design/tillr-utility-contracts.md, P1)
 # Baseline manifest (Slice 5). Program list and library expectations populated in Slices 10 and 14.
+table tillr-drain drain_sessions
+table tillr-item items
+table tillr-run lanes
+table tillr-run runs

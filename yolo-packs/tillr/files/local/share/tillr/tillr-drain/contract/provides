@@ -59,6 +59,7 @@ table workflow_selections
 table dispatches
 table node_artifacts
 table trunk_rewrites
+table drain_sessions
 event drain.revert
 event drain.graph-completed
 event drain.refusal

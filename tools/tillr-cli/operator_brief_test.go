@@ -10,7 +10,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/obstacles"
+	"github.com/mschulkind-oss/tillr-drain/presence"
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 	_ "modernc.org/sqlite"
 )
@@ -227,4 +231,228 @@ func listTables(t *testing.T, db *sql.DB) []string {
 		out = append(out, name)
 	}
 	return out
+}
+
+func ptrStr(s string) *string { return &s }
+
+func TestOperatorBriefPopulatedStoreAndLatency(t *testing.T) {
+	repo, baseSHA := initBriefGitRepo(t)
+	// Point refs/tillr/green at baseSHA, then advance HEAD by 1 commit.
+	if out, err := exec.Command("git", "-C", repo, "update-ref", "refs/tillr/green", baseSHA).CombinedOutput(); err != nil {
+		t.Fatalf("update-ref: %v\n%s", err, out)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "file2.txt"), []byte("v2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", repo, "add", "file2.txt").CombinedOutput(); err != nil {
+		t.Fatalf("git add: %v\n%s", err, out)
+	}
+	if out, err := exec.Command("git", "-C", repo, "commit", "-m", "second").CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v\n%s", err, out)
+	}
+	tipOut, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tipSHA := strings.TrimSpace(string(tipOut))
+
+	// Write watch rules for remediation classification.
+	rulesDir := filepath.Join(repo, "config", "tillr", "watch")
+	if err := os.MkdirAll(rulesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ruleEsc := `
+[rule]
+id = "drain-store-busy"
+scope = "drain"
+severity = "high"
+
+[rule.reads]
+events = ["drain.pass"]
+
+[rule.when]
+type = "predicate_match"
+match = { kind = "drain.pass" }
+
+[rule.guidance]
+summary = "Store is busy."
+
+[rule.delivery]
+remediation = "escalate"
+`
+	ruleAuto := `
+[rule]
+id = "fast-gate-run-slow"
+scope = "gate"
+severity = "medium"
+
+[rule.reads]
+events = ["gate.verdict"]
+
+[rule.when]
+type = "predicate_match"
+match = { kind = "gate.verdict" }
+
+[rule.guidance]
+summary = "Fast gate check slow."
+
+[rule.delivery]
+remediation = "auto-item"
+`
+	if err := os.WriteFile(filepath.Join(rulesDir, "esc.toml"), []byte(ruleEsc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rulesDir, "auto.toml"), []byte(ruleAuto), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	tillrDir := filepath.Join(repo, ".tillr")
+	if err := os.MkdirAll(tillrDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	storePath := filepath.Join(tillrDir, "state.db")
+	s, err := store.Open(context.Background(), storePath, true)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+
+	now := time.Now().UTC()
+	nowMS := now.UnixMilli()
+	here, err := presence.CurrentOwner()
+	if err != nil {
+		t.Fatalf("CurrentOwner: %v", err)
+	}
+	ownerJSON, _ := json.Marshal(here)
+
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		ddls := []string{
+			`CREATE TABLE IF NOT EXISTS drain_sessions (session_id TEXT PRIMARY KEY, started_at INTEGER NOT NULL, refreshed_at INTEGER NOT NULL, next_pass_at INTEGER NOT NULL, loop_owner TEXT, lanes TEXT, stop_requested INTEGER, ended_at INTEGER)`,
+			`CREATE TABLE IF NOT EXISTS items (item_id TEXT PRIMARY KEY, title TEXT NOT NULL, state TEXT NOT NULL, updated_at INTEGER NOT NULL, seat TEXT NOT NULL DEFAULT '', express INTEGER NOT NULL DEFAULT 0, waiting_on TEXT NOT NULL DEFAULT '')`,
+			`CREATE TABLE IF NOT EXISTS lanes (lane_id TEXT PRIMARY KEY, state TEXT NOT NULL, item_id TEXT, run_id TEXT)`,
+			`CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, lane_id TEXT, started_at INTEGER)`,
+			`CREATE TABLE IF NOT EXISTS alert_episodes (alert_id TEXT PRIMARY KEY, rule_id TEXT NOT NULL, subject_key TEXT NOT NULL, episode_num INTEGER NOT NULL, state TEXT NOT NULL, severity TEXT NOT NULL, condition_fingerprint TEXT NOT NULL, opened_seq INTEGER NOT NULL, opened_at INTEGER NOT NULL, last_observed_seq INTEGER NOT NULL, last_observed_at INTEGER NOT NULL, observation_count INTEGER NOT NULL DEFAULT 1, occurrence_count INTEGER NOT NULL DEFAULT 1, tracking_item_id TEXT, bundle_json TEXT NOT NULL, variables_json TEXT NOT NULL DEFAULT '{}', settlement_state TEXT NOT NULL DEFAULT 'uninvestigated', escalated_to TEXT, triage_state TEXT NOT NULL DEFAULT 'untriaged')`,
+		}
+		for _, ddl := range ddls {
+			if _, err := tx.Exec(ddl); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`INSERT INTO drain_sessions(session_id, started_at, refreshed_at, next_pass_at, loop_owner, lanes, stop_requested) VALUES (?, ?, ?, ?, ?, ?, 0)`,
+			"sess-1", nowMS-10000, nowMS-2000, nowMS+3000, string(ownerJSON), `["lane-1","lane-2"]`); err != nil {
+			return err
+		}
+		items := []struct {
+			id, state, seat, wait string
+			exp                   int
+		}{
+			{"fixer-main-abc", "in-queue", "build", "", 1},
+			{"item-blocked", "blocked", "build", "trunk-broken", 0},
+			{"slow-check-go-affected", "in-queue", "build", "", 0},
+			{"item-landed", "landed", "build", "", 0},
+			{"item-access", "blocked", "build", "obstacle-access", 0},
+		}
+		for _, it := range items {
+			if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at, seat, express, waiting_on) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				it.id, it.id, it.state, nowMS-60000, it.seat, it.exp, it.wait); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`INSERT INTO alert_episodes(alert_id, rule_id, subject_key, episode_num, state, severity, condition_fingerprint, opened_seq, opened_at, last_observed_seq, last_observed_at, tracking_item_id, bundle_json, settlement_state) VALUES (?, ?, ?, 1, 'open', 'high', 'fp1', 1, ?, 1, ?, NULL, '{}', 'uninvestigated')`,
+			"alert-esc-1", "drain-store-busy", "store", nowMS-5000, nowMS-5000); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO alert_episodes(alert_id, rule_id, subject_key, episode_num, state, severity, condition_fingerprint, opened_seq, opened_at, last_observed_seq, last_observed_at, tracking_item_id, bundle_json, settlement_state) VALUES (?, ?, ?, 1, 'open', 'medium', 'fp2', 2, ?, 2, ?, 'slow-check-go-affected', '{}', 'investigating')`,
+			"alert-auto-1", "fast-gate-run-slow", "go-affected", nowMS-5000, nowMS-5000); err != nil {
+			return err
+		}
+
+		// Record obstacle hold (D-OD13 access wait).
+		hold := obstacles.NewHold("item-access", "run-access", "access", map[string]string{
+			"MISSING":  "API token",
+			"EVIDENCE": "401 unauthorized",
+		}, nil, baseSHA, nil)
+		holdPayload, _ := json.Marshal(hold)
+		if _, err := tx.Append(event.Event{
+			Kind:       obstacles.HeldKind,
+			At:         time.UnixMilli(nowMS - 30000).UTC(),
+			ObjectType: "item",
+			ObjectID:   ptrStr("item-access"),
+			Payload:    holdPayload,
+		}); err != nil {
+			return err
+		}
+
+		// Record 1h wasted work events.
+		evts := []struct {
+			kind    string
+			ts      int64
+			payload string
+		}{
+			{"gate.verdict", nowMS - 200000, `{"result":"fail","duration_ms":60000}`},
+			{"gate.verdict", nowMS - 120000, `{"result":"pass","duration_ms":120000}`},
+			{"land.landing", nowMS - 100000, `{"result":"landed"}`},
+			{"land.landing", nowMS - 90000, `{"result":"squash-conflict"}`},
+			{"drain.heavy-progress", nowMS - 180000, `{"phase":"ended","outcome":"red"}`},
+			{"drain.heavy-fault", nowMS - 60000, `{"tip":"` + tipSHA + `","error":"disk full"}`},
+		}
+		for _, ev := range evts {
+			if _, err := tx.Exec(`INSERT INTO events(kind, ts, object_type, payload) VALUES (?, ?, 'test', ?)`,
+				ev.kind, ev.ts, ev.payload); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed store: %v", err)
+	}
+	s.Close()
+
+	start := time.Now()
+	var stdout, stderr bytes.Buffer
+	code := runOperatorBrief([]string{"--json", "--root", repo, "--store", storePath, "--rules", rulesDir}, &stdout, &stderr)
+	elapsed := time.Since(start)
+	if code != 0 || stderr.Len() != 0 {
+		t.Fatalf("populated brief: code=%d stderr=%q", code, stderr.String())
+	}
+	if elapsed >= 500*time.Millisecond {
+		t.Fatalf("populated brief took %s, want < 500ms", elapsed)
+	}
+
+	var got operatorBrief
+	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal populated brief: %v\n%s", err, stdout.String())
+	}
+	if !got.Loop.Running || got.Loop.PID != here.PID || !got.Loop.StoreHealthy {
+		t.Fatalf("unexpected loop: %+v (want running=true pid=%d)", got.Loop, here.PID)
+	}
+	if got.Trunk.TipSHA != tipSHA || got.Trunk.GreenSHA != baseSHA || got.Trunk.CommitsUnproved != 1 {
+		t.Fatalf("unexpected trunk: %+v", got.Trunk)
+	}
+	if len(got.Trunk.ActiveFixers) != 1 || got.Trunk.ActiveFixers[0].ItemID != "fixer-main-abc" {
+		t.Fatalf("unexpected active_fixers: %+v", got.Trunk.ActiveFixers)
+	}
+	if got.Capacity.OrdinaryLimit != 2 {
+		t.Fatalf("ordinary_limit = %d, want 2", got.Capacity.OrdinaryLimit)
+	}
+	if got.Queue.Counts.InQueue != 2 || got.Queue.Counts.Blocked != 2 || got.Queue.Counts.Landed != 1 {
+		t.Fatalf("unexpected queue counts: %+v", got.Queue.Counts)
+	}
+	if len(got.Queue.Bottlenecks) != 2 {
+		t.Fatalf("bottlenecks = %+v, want 2", got.Queue.Bottlenecks)
+	}
+	if len(got.Alerts.Escalated) != 1 || got.Alerts.Escalated[0].RuleID != "drain-store-busy" {
+		t.Fatalf("unexpected escalated alerts: %+v", got.Alerts.Escalated)
+	}
+	if len(got.Alerts.AutoItems) != 1 || !got.Alerts.AutoItems[0].Quiet || got.Alerts.AutoItems[0].ItemID != "slow-check-go-affected" {
+		t.Fatalf("unexpected auto_items alerts: %+v", got.Alerts.AutoItems)
+	}
+	if len(got.AuthorityQueue.OwnerWaits) != 1 || got.AuthorityQueue.OwnerWaits[0].ID != "item-access" || got.AuthorityQueue.OwnerWaits[0].Kind != "access" {
+		t.Fatalf("unexpected owner_waits: %+v", got.AuthorityQueue.OwnerWaits)
+	}
+	if len(got.AuthorityQueue.WhaleActions) == 0 || got.AuthorityQueue.WhaleActions[0].Kind != "invariant-remedy" || got.AuthorityQueue.WhaleActions[0].ID != "heavy-fault:heavy" || got.AuthorityQueue.WhaleActions[0].SuggestedCommand == "" {
+		t.Fatalf("unexpected whale_actions: %+v", got.AuthorityQueue.WhaleActions)
+	}
+	if got.WastedWork1H.RegateCount != 1 || got.WastedWork1H.SquashConflicts != 1 || got.WastedWork1H.GateMinutesPerLanding != 3.0 || got.WastedWork1H.TrunkRedMinutes <= 0 {
+		t.Fatalf("unexpected wasted_work_1h: %+v", got.WastedWork1H)
+	}
 }
