@@ -176,6 +176,8 @@ type LaneStager struct {
 	// Questions answers a fresh questions index per staging, so a worker brief can list the
 	// open questions of the item's design document. Nil leaves the section out.
 	Questions func(context.Context) QuestionSource
+	// GitEnv is extra NAME=value entries for git subprocesses; nil uses the process environment.
+	GitEnv []string
 }
 
 // openQuestionsSection is the worker brief's open-question guard (design
@@ -1745,8 +1747,16 @@ func (s *LaneStager) git(ctx context.Context, dir string, args ...string) (strin
 		}
 		return out, nil
 	}
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = withGitCeilingEnv(os.Environ(), s.LaneRoot)
+	gitBin := "git"
+	if resolved, err := lookPathInEnv("git", s.GitEnv); err == nil {
+		gitBin = resolved
+	}
+	cmd := exec.CommandContext(ctx, gitBin, append([]string{"-C", dir}, args...)...)
+	baseEnv := os.Environ()
+	if len(s.GitEnv) > 0 {
+		baseEnv = append(baseEnv, s.GitEnv...)
+	}
+	cmd.Env = withGitCeilingEnv(baseEnv, s.LaneRoot)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

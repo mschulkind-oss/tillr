@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -277,7 +278,10 @@ func TestNextNodeStartRecordsSubPhasesAndReusesWorktreeWithoutLandLock(t *testin
 	// Hold land.lock and guard git worktree registry commands. Reusing lane-1's
 	// already-registered worktree for node 2 must not wait on land.lock or call
 	// git worktree remove/add.
-	registryGuardGit(t, f.root)
+	for _, kv := range registryGuardGit(t, f.root) {
+		k, v, _ := strings.Cut(kv, "=")
+		t.Setenv(k, v)
+	}
 	unlock, err := l.lockTrunkHistory(ctx)
 	if err != nil {
 		t.Fatal(err)

@@ -162,6 +162,9 @@ func (l *Loop) revertLanding(ctx context.Context, tip, landing string, checks []
 	}
 	candidate := Candidate{ItemID: RevertItemID(landing), LaneID: "revert", RunID: "run-revert-" + shortSHA(landing) + "-" + shortSHA(tip), Worktree: work, BaseSHA: confirmedRedTip, HeadSHA: revert}
 	gateCtx, cancelGate := context.WithCancel(ctx)
+	if len(l.cfg.ChildEnv) > 0 {
+		ctx = heavy.WithGitEnv(ctx, l.cfg.ChildEnv)
+	}
 	watchCtx, cancelWatch := context.WithCancel(ctx)
 	var (
 		watchWG    sync.WaitGroup

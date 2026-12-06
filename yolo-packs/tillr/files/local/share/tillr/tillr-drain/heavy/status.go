@@ -169,10 +169,61 @@ type HeavyStatus struct {
 	Rewrite string `json:"rewrite,omitempty"`
 }
 
+type gitEnvContextKey struct{}
+
+// WithGitEnv attaches extra NAME=value environment entries for git subprocesses.
+func WithGitEnv(ctx context.Context, env []string) context.Context {
+	if len(env) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, gitEnvContextKey{}, append([]string(nil), env...))
+}
+
+// GitEnv returns any extra NAME=value environment entries attached to ctx.
+func GitEnv(ctx context.Context) []string {
+	if ctx == nil {
+		return nil
+	}
+	env, _ := ctx.Value(gitEnvContextKey{}).([]string)
+	return env
+}
+
+// GitCommandContext constructs a git -C root command using any git environment
+// attached via WithGitEnv, resolving git from that environment's PATH when set.
+func GitCommandContext(ctx context.Context, root string, args ...string) *exec.Cmd {
+	env := GitEnv(ctx)
+	gitBin := "git"
+	for i := len(env) - 1; i >= 0; i-- {
+		if pathVal, ok := strings.CutPrefix(env[i], "PATH="); ok {
+			gitBin = ""
+			dirs := filepath.SplitList(pathVal)
+			for _, dir := range dirs {
+				if dir == "" {
+					dir = "."
+				}
+				candidate := filepath.Join(dir, "git")
+				if info, err := os.Stat(candidate); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+					gitBin = candidate
+					break
+				}
+			}
+			if gitBin == "" {
+				gitBin = filepath.Join(string(filepath.Separator)+"nonexistent", "git")
+			}
+			break
+		}
+	}
+	cmd := exec.CommandContext(ctx, gitBin, append([]string{"-C", root}, args...)...)
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
+	return cmd
+}
+
 // gitCommandContext configures process-group SIGTERM cancellation so a cancelled git
 // subprocess (and any child git it spawns) unlinks active .lock files before exiting.
 func gitCommandContext(ctx context.Context, root string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...)
+	cmd := GitCommandContext(ctx, root, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {

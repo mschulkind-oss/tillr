@@ -55,6 +55,7 @@ func (h *revertHarness) itemState(itemID string) string {
 // land, the reverted item stays landed, no fixer is filed, and a drain.revert event
 // records that the tip already passes.
 func TestHeavyRevertDroppedAndGateCancelledWhenRepairLandsDuringGate(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newRevertHarness(t, fileRed("a"))
 	culprit := h.land("item-broke", "a", "broken\n")
@@ -113,6 +114,7 @@ func TestHeavyRevertDroppedAndGateCancelledWhenRepairLandsDuringGate(t *testing.
 // Even if a repair lands right as the revert's gate finishes (before the watcher ticks),
 // the pre-landing check sees the moved tip already passes and drops the revert.
 func TestHeavyRevertDroppedBeforeLandWhenRepairLandsAtGateEnd(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	h := newRevertHarness(t, fileRed("a"))
 	culprit := h.land("item-broke", "a", "broken\n")
@@ -155,6 +157,7 @@ func TestHeavyRevertDroppedBeforeLandWhenRepairLandsAtGateEnd(t *testing.T) {
 // When the trunk tip has already moved and passes the failing check before revertLanding
 // even builds the revert commit, the revert is dropped without starting its gate.
 func TestHeavyRevertDroppedBeforeGateWhenTipAlreadyPasses(t *testing.T) {
+	t.Parallel()
 	h := newRevertHarness(t, fileRed("a"))
 	culprit := h.land("item-broke", "a", "broken\n")
 	repair := h.landRemoval("item-repair", "a")
@@ -187,6 +190,7 @@ func TestHeavyRevertDroppedBeforeGateWhenTipAlreadyPasses(t *testing.T) {
 // When a partial repair fixes only one of several failing checks on the new tip, the
 // revert's gate is not cancelled and the revert still lands.
 func TestHeavyRevertContinuesWhenPartialRepairLeavesOneCheckRed(t *testing.T) {
+	t.Parallel()
 	judge := func(_ context.Context, dir, only string) ([]HeavyCheck, error) {
 		check := func(id, file string) HeavyCheck {
 			res := "pass"
@@ -251,6 +255,7 @@ func TestHeavyRevertContinuesWhenPartialRepairLeavesOneCheckRed(t *testing.T) {
 // With SIGTERM process-group cancellation in heavy.GitOutput, git unlinks packed-refs.lock
 // before watchWG.Wait() returns so land.Land succeeds and records one reverted event.
 func TestHeavyRevertCancelDuringCheckoutReleasesPackedRefsLock(t *testing.T) {
+	t.Parallel()
 	judge := func(_ context.Context, dir, only string) ([]HeavyCheck, error) {
 		check := func(id, file string) HeavyCheck {
 			res := "pass"
@@ -300,7 +305,7 @@ exec %q "$@"
 	if err := writeForkSafe(filepath.Join(bin, "git"), []byte(script), 0755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	h.loop.cfg.ChildEnv = []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
 
 	prepared := make(chan struct{})
 	driverDone := make(chan error, 1)
@@ -379,6 +384,7 @@ exec %q "$@"
 // repair lands during the revert's gate, the gate is cancelled and the revert is dropped
 // before the slow check ends, leaving the item landed and filing no fixer.
 func TestHeavyEarlyRevertDroppedWhileProofContinues(t *testing.T) {
+	t.Parallel()
 	var h *revertHarness
 	var culprit string
 	first, seenDropped := true, false
@@ -532,6 +538,7 @@ func assertRevertGateStopped(t *testing.T, storePath, runID, wantItemID, wantRea
 // When the loop drops an automatic revert whose detached ProcessSteps gate has started,
 // the store records gate.stopped (with reason cancelled) and no gate.verdict.
 func TestHeavyRevertDroppedDuringProcessGateRecordsGateStopped(t *testing.T) {
+	t.Parallel()
 	h := newRevertHarness(t, fileRed("a"))
 	h.loop.heavyState.RevertTipPoll = 10 * time.Millisecond
 	culprit := h.land("item-broke", "a", "broken\n")
@@ -581,6 +588,7 @@ func TestHeavyRevertDroppedDuringProcessGateRecordsGateStopped(t *testing.T) {
 // When a loop restart cancels an in-flight automatic revert gate and the revert is not
 // resumed, the store records gate.stopped (with reason cancelled) and no gate.verdict.
 func TestHeavyRevertRestartCancelRecordsGateStopped(t *testing.T) {
+	t.Parallel()
 	h := newRevertHarness(t, fileRed("a"))
 	culprit := h.land("item-broke", "a", "broken\n")
 

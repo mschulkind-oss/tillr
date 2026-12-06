@@ -736,10 +736,14 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		// The planner needs green to prove landed dependencies. The loop can
 		// reuse that observation to select fresh starts' bases.
 		if hasLandedBlocker(states, plannedEdges) {
+			gitCtx := context.Background()
+			if tick.startRefs != nil && len(tick.startRefs.gitEnv) > 0 {
+				gitCtx = heavy.WithGitEnv(gitCtx, tick.startRefs.gitEnv)
+			}
 			if tick.startRefs != nil {
-				green, err = tick.startRefs.proved(context.Background(), root, gatePolicy.LaneBase)
+				green, err = tick.startRefs.proved(gitCtx, root, gatePolicy.LaneBase)
 			} else {
-				green, err = provedLaneBase(context.Background(), root, gatePolicy.LaneBase)
+				green, err = provedLaneBase(gitCtx, root, gatePolicy.LaneBase)
 			}
 			if err != nil {
 				return nil, err
@@ -764,10 +768,14 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 				return nil, err
 			}
 			tip := trunkBranchFor(root)
+			gitCtx := context.Background()
 			if tick.startRefs != nil {
 				tip = tick.startRefs.tip
+				if len(tick.startRefs.gitEnv) > 0 {
+					gitCtx = heavy.WithGitEnv(gitCtx, tick.startRefs.gitEnv)
+				}
 			}
-			unproved, err = unprovedBlockersFromCommits(context.Background(), root, green, tip, states, plannedEdges, commits)
+			unproved, err = unprovedBlockersFromCommits(gitCtx, root, green, tip, states, plannedEdges, commits)
 			if err != nil {
 				return nil, err
 			}

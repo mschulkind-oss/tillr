@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/capacity"
@@ -1648,6 +1649,7 @@ type startRefs struct {
 	purePass    bool
 	unprovedSet map[string]bool
 	blockBases  map[string]string
+	gitEnv      []string
 }
 
 func (s *startRefs) proved(ctx context.Context, root, mode string) (string, error) {
@@ -1716,6 +1718,9 @@ func (l *Loop) passPlansGeneration(ctx context.Context, at time.Time, generation
 }
 
 func (l *Loop) passPlansMode(ctx context.Context, at time.Time, generation *string) ([]plannedApplication, []LaneLease, error) {
+	if len(l.cfg.ChildEnv) > 0 {
+		ctx = heavy.WithGitEnv(ctx, l.cfg.ChildEnv)
+	}
 	if l.actorsActive() {
 		// Pure scheduling pass (D-SN1): read one consistent SQLite snapshot
 		// using cached trunk/green/worktree state — zero subprocesses, zero
@@ -1801,7 +1806,7 @@ func (l *Loop) passPlansMode(ctx context.Context, at time.Time, generation *stri
 			if err != nil {
 				return nil, nil, err
 			}
-			refs = &startRefs{tip: tip}
+			refs = &startRefs{tip: tip, gitEnv: l.cfg.ChildEnv}
 		}
 		var wtSnap *worktreebudget.Snapshot
 		if l.cfg.ItemWorktrees && !l.nonLanding {

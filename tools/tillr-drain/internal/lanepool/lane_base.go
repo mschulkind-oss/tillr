@@ -44,7 +44,7 @@ func TrunkBranchFor(root string) string {
 }
 
 func CheckAncestry(ctx context.Context, root, a, t string) (bool, error) {
-	cmd := exec.CommandContext(ctx, "git", "-C", root, "merge-base", "--is-ancestor", a, t)
+	cmd := heavy.GitCommandContext(ctx, root, "merge-base", "--is-ancestor", a, t)
 	raw, err := cmd.CombinedOutput()
 	if err == nil {
 		return true, nil
@@ -77,7 +77,7 @@ func notContainedCommits(ctx context.Context, root string, ancestors []string, t
 		stdin.WriteString(a)
 		stdin.WriteByte('\n')
 	}
-	cmd := exec.CommandContext(ctx, "git", "-C", root, "rev-list", "--stdin")
+	cmd := heavy.GitCommandContext(ctx, root, "rev-list", "--stdin")
 	cmd.Stdin = strings.NewReader(stdin.String())
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

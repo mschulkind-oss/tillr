@@ -45,6 +45,7 @@ func waitForPath[T any](t testing.TB, path string, ended <-chan T) {
 // host-boundary-violation for "worktree <lane root>/.rolling/worktree appeared". The loop's
 // own scratch worktree is its designed work, never a run's escape.
 func TestARealRollingRunDuringASiblingRunConvictsNothing(t *testing.T) {
+	t.Parallel()
 	f, l := passFixture(t, "item-a", "item-b")
 	tip := runGit(t, f.root, "rev-parse", "HEAD")
 	gate := scratchUnderDurable(t)
@@ -284,18 +285,22 @@ func processAlive(pid int) bool {
 // removed: on 2026-11-17 a `go test -parallel 48 ./...` kept running for two minutes in the
 // deleted worktree after the loop stopped, because the cancellation reached only the program.
 func TestAStoppedRollingRunEndsItsWholeProcessTreeBeforeRemovingItsWorktree(t *testing.T) {
+	t.Parallel()
 	testStoppedScratchChecks(t, false, false)
 }
 
 func TestAStoppedReplayEndsItsWholeProcessTreeBeforeRemovingItsWorktree(t *testing.T) {
+	t.Parallel()
 	testStoppedScratchChecks(t, true, false)
 }
 
 func TestStoppedRollingAdapterEndsItsChecks(t *testing.T) {
+	t.Parallel()
 	testStoppedScratchChecks(t, false, true)
 }
 
 func TestStoppedReplayAdapterEndsItsChecks(t *testing.T) {
+	t.Parallel()
 	testStoppedScratchChecks(t, true, true)
 }
 
@@ -320,6 +325,7 @@ pathlib.Path('` + inside + `').touch()
 signal.pause()
 `
 	program := executable(t, "exec python3 - <<'PY'\n"+fixture+"PY")
+	var childEnv []string
 	if adapter {
 		// The adapter replaces itself with the judge on PATH, so the stand-in judge is the
 		// fixture program, and the named check is a heavy whole-tree declaration at the tip.
@@ -331,7 +337,7 @@ signal.pause()
 		if err := os.WriteFile(filepath.Join(bin, "tillr-gate"), raw, 0755); err != nil {
 			t.Fatal(err)
 		}
-		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		childEnv = []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
 		if err := os.MkdirAll(filepath.Join(root, "tools", "gate", "checks"), 0755); err != nil {
 			t.Fatal(err)
 		}
@@ -347,7 +353,7 @@ signal.pause()
 		}
 	}
 	laneRoot := filepath.Join(root, ".tillr", "lanes")
-	steps := &ProcessSteps{Root: root, LaneRoot: laneRoot, RollingProgram: program, ReplayProgram: program}
+	steps := &ProcessSteps{Root: root, LaneRoot: laneRoot, RollingProgram: program, ReplayProgram: program, ChildEnv: childEnv}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
@@ -433,6 +439,7 @@ PY`)
 // after the lane reset. On 2026-11-17 the stop's cancellation cut off
 // `git update-ref refs/tillr/runs/...` with "context canceled".
 func TestAPinSurvivesTheStopsCancellation(t *testing.T) {
+	t.Parallel()
 	f, l := passFixture(t, "item-a")
 	head := runGit(t, f.root, "rev-parse", "HEAD")
 	ctx, cancel := context.WithCancel(context.Background())

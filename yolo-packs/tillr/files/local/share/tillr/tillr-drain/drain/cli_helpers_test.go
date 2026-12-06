@@ -68,10 +68,14 @@ func buildDrainBinary(target string) ([]byte, error) {
 // buildSiblingBinary builds one program into target in the environment the process started
 // with, so a case's stubbed tools never take part.
 func buildSiblingBinary(dir, target string) ([]byte, error) {
+	return buildSiblingCommand(dir, target).CombinedOutput()
+}
+
+func buildSiblingCommand(dir, target string) *exec.Cmd {
 	build := exec.Command("go", "build", "-o", target, ".")
 	build.Dir = dir
 	build.Env = processEnvironment
-	return build.CombinedOutput()
+	return build
 }
 
 func ensureDrainBinDir(t *testing.T) string {

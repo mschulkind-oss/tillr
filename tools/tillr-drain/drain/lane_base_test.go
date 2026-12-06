@@ -19,6 +19,7 @@ import (
 )
 
 func TestLaneBasePlannerRequiresGitForLandedBlockers(t *testing.T) {
+	t.Parallel()
 	f, l := passFixture(t, "blocker", "dependent")
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`INSERT INTO item_edges(item_id,blocked_by) VALUES('dependent','blocker')`)
@@ -38,16 +39,18 @@ func TestLaneBasePlannerRequiresGitForLandedBlockers(t *testing.T) {
 		return err
 	})
 	runGit(t, f.root, "update-ref", GreenRef, runGit(t, f.root, "rev-parse", TrunkRef))
-	t.Setenv("PATH", scratchUnderDurable(t))
-	if _, err := provedLaneBase(context.Background(), f.root, "green"); err == nil || !strings.Contains(err.Error(), "git") {
+	noGitEnv := []string{"PATH=" + scratchUnderDurable(t)}
+	if _, err := provedLaneBase(heavy.WithGitEnv(context.Background(), noGitEnv), f.root, "green"); err == nil || !strings.Contains(err.Error(), "git") {
 		t.Fatalf("missing Git silently bypassed lane-base proof: %v", err)
 	}
+	l.cfg.ChildEnv = noGitEnv
 	if _, _, err := l.passPlans(context.Background(), l.cfg.Now()); err == nil || !strings.Contains(err.Error(), "git") {
 		t.Fatalf("missing Git silently bypassed proof: %v", err)
 	}
 }
 
 func TestLaneBasePolicyStagesAndRecordsSelectedCommit(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"green", "tip", "fixer", "bootstrap"} {
 		t.Run(mode, func(t *testing.T) {
 			id := "item-a"
@@ -129,6 +132,7 @@ func TestLaneBasePolicyStagesAndRecordsSelectedCommit(t *testing.T) {
 }
 
 func TestLaneBaseRejectsRewrittenPointer(t *testing.T) {
+	t.Parallel()
 	f, _ := passFixture(t, "item-a")
 	base := runGit(t, f.root, "rev-parse", TrunkRef)
 	runGit(t, f.root, "checkout", "-qb", "other-history")
@@ -141,6 +145,7 @@ func TestLaneBaseRejectsRewrittenPointer(t *testing.T) {
 }
 
 func TestLaneBaseReuseRetainsUnlandedWork(t *testing.T) {
+	t.Parallel()
 	f, _ := passFixture(t, "item-a")
 	base := runGit(t, f.root, "rev-parse", TrunkRef)
 	runGit(t, f.root, "commit", "--allow-empty", "-qm", "newer trunk")
@@ -157,6 +162,7 @@ func TestLaneBaseReuseRetainsUnlandedWork(t *testing.T) {
 }
 
 func TestLaneBaseForkBlockerUsesDeliveredPatchHistory(t *testing.T) {
+	t.Parallel()
 	f, l := passFixture(t, "blocker", "dependent")
 	main := runGit(t, f.root, "rev-parse", TrunkRef)
 	runGit(t, f.root, "update-ref", GreenRef, main)
@@ -215,6 +221,7 @@ func TestLaneBaseWaitingPresentationNamesProof(t *testing.T) {
 }
 
 func TestLaneBaseNamesLandingMissingFromGreenTrunk(t *testing.T) {
+	t.Parallel()
 	f, l := passFixture(t, "blocker", "dependent")
 	base := runGit(t, f.root, "rev-parse", TrunkRef)
 	runGit(t, f.root, "commit", "--allow-empty", "-qm", "blocker landed")
@@ -268,6 +275,7 @@ func TestLaneBaseNamesLandingMissingFromGreenTrunk(t *testing.T) {
 }
 
 func TestLaneBaseWaitsForBlockerLandingToBeProved(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"green", "tip"} {
 		t.Run(mode, func(t *testing.T) {
 			f, l := passFixture(t, "blocker", "dependent")
@@ -316,6 +324,7 @@ func TestLaneBaseWaitsForBlockerLandingToBeProved(t *testing.T) {
 }
 
 func TestApplyPlannedChecksOnlyDispatchedItemsBlockers(t *testing.T) {
+	t.Parallel()
 	f, l := passFixture(t, "unrelated-blocker-1", "unrelated-blocker-2", "unrelated-dependent", "target-blocker", "target")
 	runGit(t, f.root, "commit", "--allow-empty", "-qm", "unrelated blocker 1")
 	unrelatedSHA1 := runGit(t, f.root, "rev-parse", TrunkRef)
@@ -406,6 +415,7 @@ func TestApplyPlannedChecksOnlyDispatchedItemsBlockers(t *testing.T) {
 }
 
 func TestLaneBaseUnprovedBriefWarning(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f, l := passFixture(t, "item-a")
 	l.cfg.Stage = &LaneStager{
@@ -513,7 +523,7 @@ func TestLaneBaseUnprovedBriefWarning(t *testing.T) {
 	})
 }
 
-func wrapGitLog(t *testing.T) (logPath string) {
+func wrapGitLog(t *testing.T) (logPath string, gitEnv []string) {
 	t.Helper()
 	realGit, err := exec.LookPath("git")
 	if err != nil {
@@ -526,8 +536,7 @@ func wrapGitLog(t *testing.T) (logPath string) {
 	if err := os.WriteFile(bin, []byte(script), 0755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	return logPath
+	return logPath, []string{"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH")}
 }
 
 func readGitLog(t *testing.T, logPath string) []string {
@@ -549,6 +558,7 @@ func readGitLog(t *testing.T, logPath string) []string {
 }
 
 func TestUnprovedBlockersUsesOneGitProcessPerTip(t *testing.T) {
+	t.Parallel()
 	f, l := passFixture(t,
 		"proved-1", "proved-2", "proved-3", "proved-4", "proved-5",
 		"unproved-1", "unproved-2", "missing-1",
@@ -602,8 +612,8 @@ func TestUnprovedBlockersUsesOneGitProcessPerTip(t *testing.T) {
 		"missing-1":  {SHA: missingSHA},
 	}
 
-	logPath := wrapGitLog(t)
-	waits, err := unprovedBlockersFromCommits(context.Background(), f.root, green, tip, states, edges, commits)
+	logPath, gitEnv := wrapGitLog(t)
+	waits, err := unprovedBlockersFromCommits(heavy.WithGitEnv(context.Background(), gitEnv), f.root, green, tip, states, edges, commits)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -633,6 +643,7 @@ func TestUnprovedBlockersUsesOneGitProcessPerTip(t *testing.T) {
 }
 
 func TestUnprovedBlockersBatchHonorsRewriteTranslate(t *testing.T) {
+	t.Parallel()
 	f, l := passFixture(t, "direct", "rewritten-proved", "rewritten-unproved", "unmapped",
 		"dep-direct", "dep-rewritten-proved", "dep-rewritten-unproved", "dep-unmapped")
 	base := runGit(t, f.root, "rev-parse", TrunkRef)
@@ -707,6 +718,7 @@ func TestUnprovedBlockersBatchHonorsRewriteTranslate(t *testing.T) {
 }
 
 func TestUnprovedBlockersBatchWorksWithGather(t *testing.T) {
+	t.Parallel()
 	f, _ := passFixture(t, "b1", "b2", "b3", "dep")
 	runGit(t, f.root, "commit", "--allow-empty", "-qm", "b1")
 	s1 := runGit(t, f.root, "rev-parse", TrunkRef)
@@ -725,10 +737,10 @@ func TestUnprovedBlockersBatchWorksWithGather(t *testing.T) {
 	commits := map[string]landedBlockerCommit{"b1": {SHA: s1}, "b2": {SHA: s2}, "b3": {SHA: s3}}
 
 	s := gatheredStore(t)
-	logPath := wrapGitLog(t)
+	logPath, gitEnv := wrapGitLog(t)
 
 	// Read phase gathers once; write phase reuses the gathered batch with zero git processes.
-	gctx, facts := gatheringFor(context.Background())
+	gctx, facts := gatheringFor(heavy.WithGitEnv(context.Background(), gitEnv))
 	waits, err := unprovedBlockersFromCommits(gctx, f.root, green, "", states, edges, commits)
 	if err != nil || waits["dep"] != ReasonTrunkUnproved {
 		t.Fatalf("read phase: waits=%v err=%v", waits, err)
@@ -755,6 +767,7 @@ func TestUnprovedBlockersBatchWorksWithGather(t *testing.T) {
 }
 
 func TestUnprovedBaseNoticeScopedToPredictedPaths(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f, l := passFixture(t, "item-docs", "item-drain")
 	l.cfg.Stage = &LaneStager{

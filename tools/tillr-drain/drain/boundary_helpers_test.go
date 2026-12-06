@@ -25,7 +25,7 @@ func commitDenyListFixture(t *testing.T, root string) {
 
 // The wrapper checks exclusion at the exact registry command, not whether a
 // race happened to hit the brief empty-commondir window on this run.
-func registryGuardGit(t *testing.T, root string) {
+func registryGuardGit(t *testing.T, root string) []string {
 	t.Helper()
 	real, err := exec.LookPath("git")
 	if err != nil {
@@ -56,6 +56,8 @@ os.execv(%q,[%q]+args)
 	if err := writeForkSafe(filepath.Join(bin, "git"), []byte(script), 0755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("TILLR_TEST_COMMON", filepath.Join(root, ".git"))
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return []string{
+		"TILLR_TEST_COMMON=" + filepath.Join(root, ".git"),
+		"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"),
+	}
 }

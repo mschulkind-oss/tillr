@@ -16,6 +16,7 @@ import (
 )
 
 func TestRetainLaneHoldClasses(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -44,6 +45,7 @@ func TestRetainLaneHoldClasses(t *testing.T) {
 }
 
 func TestIdleReleaseCannotResetAClaimedExaminer(t *testing.T) {
+	t.Parallel()
 	f, l, c := heldCandidateFixture(t)
 	// Reconciliation read this snapshot before the operator acquitted the hold
 	// and claimed examination. Reproduce that exact interleaving without sleeps.
@@ -77,6 +79,7 @@ func TestIdleReleaseCannotResetAClaimedExaminer(t *testing.T) {
 }
 
 func TestReleaseClaimExcludesConcurrentOperatorExamination(t *testing.T) {
+	t.Parallel()
 	_, l, c := heldCandidateFixture(t)
 	w := &pendingWork{Decision: mustPlan(t, l)[0].decision, Candidate: &c}
 	claimed := make(chan error, 1)
@@ -121,6 +124,7 @@ func TestReleaseClaimExcludesConcurrentOperatorExamination(t *testing.T) {
 }
 
 func TestHeldCandidateUnreadablePinKeepsLane(t *testing.T) {
+	t.Parallel()
 	f, l, c := heldCandidateFixture(t)
 	// The pin write succeeds; the subsequent commit read fails. All other Git
 	// calls use the real binary, so this specifically reproduces unreadable pins.
@@ -138,7 +142,7 @@ func TestHeldCandidateUnreadablePinKeepsLane(t *testing.T) {
 	if err := writeForkSafe(filepath.Join(bin, "git"), []byte(script), 0755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	l.cfg.ChildEnv = []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
 	work := &pendingWork{Decision: mustPlan(t, l)[0].decision, Candidate: &c}
 	released, err := l.releaseHeldCandidate(context.Background(), work, "gate-harness-error")
 	if err != nil || released {
@@ -167,6 +171,7 @@ func TestHeldCandidateUnreadablePinKeepsLane(t *testing.T) {
 }
 
 func TestHeldCandidateWorktreeDependentHoldsKeepLane(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, reason string
 		mutate       func(*pendingWork)
@@ -193,6 +198,7 @@ func TestHeldCandidateWorktreeDependentHoldsKeepLane(t *testing.T) {
 }
 
 func TestIdleRedCapCandidateFromOlderLoopReleasesBeforePlanning(t *testing.T) {
+	t.Parallel()
 	f, l, c := heldCandidateFixture(t)
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		return appendEffect(tx, redCapHeldKind, c.RunID, redCapHold{Root: f.root, Candidate: c}, l.cfg.Now())
@@ -220,6 +226,7 @@ func TestIdleRedCapCandidateFromOlderLoopReleasesBeforePlanning(t *testing.T) {
 }
 
 func TestIdleHeldCandidateFromOlderLoopReleasesBeforePlanning(t *testing.T) {
+	t.Parallel()
 	f, l, c := heldCandidateFixture(t)
 	if err := l.holdItemFault(context.Background(), c, StopGateHarnessError, "old loop hold"); err != nil {
 		t.Fatal(err)
@@ -255,6 +262,7 @@ func TestIdleHeldCandidateFromOlderLoopReleasesBeforePlanning(t *testing.T) {
 // same lane from another PID namespace of the same boot had an oversized run_id
 // (>255 bytes) whose stream path returned ENAMETOOLONG from os.Open.
 func TestHeldCandidateReleasesLaneDespiteForeignENAMETOOLONGHistoryRun(t *testing.T) {
+	t.Parallel()
 	f, l, c := heldCandidateFixture(t)
 	l.cfg.Steps = streamSteps{&recordingSteps{}, f.root}
 	// The candidate's own run finished and left closed stream files in .tillr/loop/.
@@ -346,6 +354,7 @@ func TestHeldCandidateReleasesLaneDespiteForeignENAMETOOLONGHistoryRun(t *testin
 // A run that is genuinely live in another process domain (its stream file is still
 // open for writing) must still keep the lane.
 func TestHeldCandidateKeepsLaneWhenForeignRunStreamIsOpenForWriting(t *testing.T) {
+	t.Parallel()
 	f, l, c := heldCandidateFixture(t)
 	l.cfg.Steps = streamSteps{&recordingSteps{}, f.root}
 
@@ -420,6 +429,7 @@ func TestHeldCandidateKeepsLaneWhenForeignRunStreamIsOpenForWriting(t *testing.T
 // item later landed or closed. That leftover record must not keep the lane, while an
 // unfinished resume for an item that has not landed or closed still keeps it.
 func TestHeldCandidateIgnoresUnfinishedResumeOfEndedItem(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		itemState string
@@ -525,6 +535,7 @@ func TestHeldCandidateIgnoresUnfinishedResumeOfEndedItem(t *testing.T) {
 // from releasing its lane, while a paused run of an open item or a non-paused
 // unfinished run still keeps it.
 func TestHeldCandidateIgnoresPausedRunOfEndedItem(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		itemState string

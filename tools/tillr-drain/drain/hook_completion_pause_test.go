@@ -28,6 +28,7 @@ func (s *countedCompletion) CompleteItem(context.Context, string, string, string
 }
 
 func TestHookCompletionWaitsForPausedParallelMember(t *testing.T) {
+	t.Parallel()
 	t.Run("missing-session", func(t *testing.T) { testHookCompletionPausedParallelMember(t, false) })
 	t.Run("staged-session", func(t *testing.T) { testHookCompletionPausedParallelMember(t, true) })
 }
@@ -75,7 +76,7 @@ func testHookCompletionPausedParallelMember(t *testing.T, staged bool) {
 	if err := os.Chmod(bin, 0755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", filepath.Dir(bin)+":"+os.Getenv("PATH"))
+	l.cfg.ChildEnv = []string{"PATH=" + filepath.Dir(bin) + ":" + os.Getenv("PATH")}
 	outcome := l.settleHookGroup(context.Background(), &pendingWork{Decision: d}, &LoopResult{}, &PassTiming{})
 	if outcome.err != nil || outcome.stop != "" {
 		t.Fatalf("settlement: %+v", outcome)

@@ -14,6 +14,7 @@ import (
 )
 
 func TestNonLandingStagesPlainDirectory(t *testing.T) {
+	t.Parallel()
 	root := scratch(t, "plain-root")
 	laneRoot := filepath.Join(scratch(t, "plain-lanes"), "lanes")
 	path := fixture(t, fencedItemRecord("finding", "in-queue"))
@@ -36,8 +37,7 @@ func TestNonLandingStagesPlainDirectory(t *testing.T) {
 		t.Fatalf("plain directory request: %s", out)
 	}
 	forbidden := stub(t, "git", "echo Git must not run >&2\nexit 99")
-	t.Setenv("PATH", filepath.Dir(forbidden)+":"+os.Getenv("PATH"))
-	stager := &drain.LaneStager{Root: root, LaneRoot: laneRoot, Store: path, Template: "must-not-read", Now: func() time.Time { return time.Date(2026, 11, 17, 0, 0, 0, 0, time.UTC) }}
+	stager := &drain.LaneStager{Root: root, LaneRoot: laneRoot, Store: path, Template: "must-not-read", Now: func() time.Time { return time.Date(2026, 11, 17, 0, 0, 0, 0, time.UTC) }, GitEnv: []string{"PATH=" + filepath.Dir(forbidden) + ":" + os.Getenv("PATH")}}
 	spec := drain.StageSpec{LaneID: req.LaneID, ItemID: req.ItemID, RunID: req.RunID, Backend: req.Backend, WorkingDir: req.WorkingDir, TimeoutMS: req.TimeoutMS}
 	if err := stager.Stage(context.Background(), spec); err != nil {
 		t.Fatal(err)

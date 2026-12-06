@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,7 +12,10 @@ import (
 
 func TestRegistryLockCoversDetachedReplayAndLaneStaging(t *testing.T) {
 	root, tip := heavyRepo(t)
-	registryGuardGit(t, root)
+	for _, kv := range registryGuardGit(t, root) {
+		k, v, _ := strings.Cut(kv, "=")
+		t.Setenv(k, v)
+	}
 	scratch := scratchUnderDurable(t)
 	steps := &ProcessSteps{Root: root}
 	work, cleanup, err := steps.detachedWorktree(context.Background(), filepath.Join(scratch, "replay"), tip)
