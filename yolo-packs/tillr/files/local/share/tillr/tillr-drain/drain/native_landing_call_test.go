@@ -14,6 +14,7 @@ import (
 )
 
 func TestNativeEndingCapabilityWithoutFeaturesProbe(t *testing.T) {
+	t.Parallel()
 	f, l := passFixture(t, "item-native-cap")
 	backendsDir, err := filepath.Abs(filepath.Join("..", "..", "tillr-run", "backends"))
 	if err != nil {
@@ -31,7 +32,7 @@ func TestNativeEndingCapabilityWithoutFeaturesProbe(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Setenv("PATH", trapDir)
+	l.cfg.ChildEnv = []string{"PATH=" + trapDir}
 
 	l.cfg.Policy.DefaultBackend = "native"
 	l.cfg.Policy.Backends = map[string]Backend{
@@ -80,6 +81,7 @@ func (p *drainScriptedProvider) StreamTurn(_ context.Context, _ native.TurnReque
 }
 
 func TestNativeLandingResultPersistedAndReconciled(t *testing.T) {
+	t.Parallel()
 	const sessionID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 	answer := landingAnswer{
 		CallID: "call-native-1",

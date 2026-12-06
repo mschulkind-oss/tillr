@@ -2466,7 +2466,7 @@ func (s *ProcessSteps) Rolling(ctx context.Context, baseSHA, tipSHA string) (Rol
 	}
 	cmd := s.stepCommand(ctx, argv, nil)
 	cmd.Dir = dir
-	env := s.checkProcessEnv(s.baseEnv(), "TILLR_GATE_SPANS_OUT="+spans)
+	env := s.checkProcessEnv(append(s.baseEnv(), s.ChildEnv...), "TILLR_GATE_SPANS_OUT="+spans)
 	env = append(withoutProcessEnv(env, "TILLR_LOOP_ADAPTER_BUILD", "TILLR_DRAIN_EXEC_LOOP_ADAPTER"), stepBuildEnv())
 	if s.standardAdapterArg(argv) >= 0 {
 		env = append(env, execLoopAdapterEnv)

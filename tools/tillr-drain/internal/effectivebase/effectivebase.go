@@ -6,7 +6,9 @@ package effectivebase
 
 import (
 	"context"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -15,10 +17,15 @@ import (
 // baseSHA is an ancestor of it. Otherwise it returns baseSHA, keeping
 // single-parent checks safe on root and merge commits.
 func EffectiveBase(ctx context.Context, repo, baseSHA, reapplyHead, trunkSHA string) (string, error) {
+	return EffectiveBaseEnv(ctx, repo, baseSHA, reapplyHead, trunkSHA, nil)
+}
+
+// EffectiveBaseEnv is EffectiveBase with extra NAME=value entries for git subprocesses.
+func EffectiveBaseEnv(ctx context.Context, repo, baseSHA, reapplyHead, trunkSHA string, env []string) (string, error) {
 	if repo == "" || baseSHA == "" || reapplyHead == "" || trunkSHA == "" {
 		return baseSHA, nil
 	}
-	parentsOut, err := gitOutput(ctx, repo, "show", "-s", "--format=%P", reapplyHead)
+	parentsOut, err := gitOutput(ctx, repo, env, "show", "-s", "--format=%P", reapplyHead)
 	if err != nil {
 		if ctx.Err() != nil {
 			return baseSHA, ctx.Err()
@@ -29,7 +36,7 @@ func EffectiveBase(ctx context.Context, repo, baseSHA, reapplyHead, trunkSHA str
 	if len(parents) != 1 || parents[0] == baseSHA {
 		return baseSHA, nil
 	}
-	mb, err := gitOutput(ctx, repo, "merge-base", reapplyHead, trunkSHA)
+	mb, err := gitOutput(ctx, repo, env, "merge-base", reapplyHead, trunkSHA)
 	if err != nil {
 		if ctx.Err() != nil {
 			return baseSHA, ctx.Err()
@@ -39,15 +46,35 @@ func EffectiveBase(ctx context.Context, repo, baseSHA, reapplyHead, trunkSHA str
 	if mb == "" || mb == baseSHA {
 		return baseSHA, nil
 	}
-	ok, err := isAncestor(ctx, repo, baseSHA, mb)
+	ok, err := isAncestor(ctx, repo, env, baseSHA, mb)
 	if err != nil || !ok {
 		return baseSHA, err
 	}
 	return mb, nil
 }
 
-func isAncestor(ctx context.Context, repo, ancestor, descendant string) (bool, error) {
-	cmd := exec.CommandContext(ctx, "git", "-C", repo, "merge-base", "--is-ancestor", ancestor, descendant)
+func lookPathGit(env []string) string {
+	for i := len(env) - 1; i >= 0; i-- {
+		if pathVal, ok := strings.CutPrefix(env[i], "PATH="); ok {
+			for _, dir := range filepath.SplitList(pathVal) {
+				if dir == "" {
+					dir = "."
+				}
+				candidate := filepath.Join(dir, "git")
+				if info, err := os.Stat(candidate); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+					return candidate
+				}
+			}
+		}
+	}
+	return "git"
+}
+
+func isAncestor(ctx context.Context, repo string, env []string, ancestor, descendant string) (bool, error) {
+	cmd := exec.CommandContext(ctx, lookPathGit(env), "-C", repo, "merge-base", "--is-ancestor", ancestor, descendant)
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	err := cmd.Run()
 	if err == nil {
 		return true, nil
@@ -58,8 +85,11 @@ func isAncestor(ctx context.Context, repo, ancestor, descendant string) (bool, e
 	return false, nil
 }
 
-func gitOutput(ctx context.Context, repo string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", repo}, args...)...)
+func gitOutput(ctx context.Context, repo string, env []string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, lookPathGit(env), append([]string{"-C", repo}, args...)...)
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	out, err := cmd.Output()
 	if err != nil {
 		return "", err

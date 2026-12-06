@@ -73,6 +73,14 @@ func InstalledGateDigest() string {
 }
 
 func (l *Loop) installedGateDigest() string {
+	if len(l.cfg.ChildEnv) > 0 {
+		if path, err := lookPathInEnv("tillr-gate", l.cfg.ChildEnv); err == nil {
+			return fileDigest(path)
+		}
+		if _, ok := envLookup(l.cfg.ChildEnv, "PATH"); ok {
+			return ""
+		}
+	}
 	return InstalledGateDigest()
 }
 
@@ -526,7 +534,7 @@ func (s *ProcessSteps) GateWithBinary(ctx context.Context, candidate Candidate, 
 			"TILLR_FAST_VERDICT_OUT="+filepath.Join(runDir, GateFastVerdictFile))
 	}
 	pathVal := filepath.Dir(gateBin)
-	if cur := os.Getenv("PATH"); cur != "" {
+	if cur := s.childEnvValue("PATH"); cur != "" {
 		pathVal += string(os.PathListSeparator) + cur
 	}
 	env = append(env, "PATH="+pathVal, "TILLR_FORK_DRIFT=1", "TILLR_ORDINARY_GATE_TIMING=")

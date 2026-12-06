@@ -108,6 +108,7 @@ func worktreeCount(t *testing.T, root string) int {
 // candidate whose squash no longer applies to the trunk tip is sent to conflict
 // repair before any gate starts, without creating a worktree.
 func TestConflictingCandidateGoesToConflictRepairBeforeGateStarts(t *testing.T) {
+	t.Parallel()
 	l, c, _, stager := conflictBaseFixture(t, true)
 	var gateStarted atomic.Int32
 	steps := &conflictGateSteps{
@@ -166,6 +167,7 @@ func conflictReturnRecorded(t *testing.T, l *Loop, itemID string) bool {
 // squash no longer applies has its gate stopped immediately and goes to conflict
 // repair, while a disjoint sibling's gate keeps running and lands.
 func TestRunningGateStopsImmediatelyWhenTrunkLandingConflicts(t *testing.T) {
+	t.Parallel()
 	items := []string{"item-winner", "item-loser", "item-disjoint"}
 	lanes := []string{"lane-1", "lane-2", "lane-3"}
 	f := newRefusalLoopFixtureWithLanes(t, len(lanes), items...)
@@ -348,6 +350,7 @@ func TestRunningGateStopsImmediatelyWhenTrunkLandingConflicts(t *testing.T) {
 // gate supervisor process is stopped promptly when a trunk landing invalidates
 // its candidate's squash.
 func TestDetachedGateStopsWhenTrunkLandingConflicts(t *testing.T) {
+	t.Parallel()
 	l, c, _, stager := conflictBaseFixture(t, false)
 	if s, err := store.Open(context.Background(), l.cfg.Store, true); err != nil {
 		t.Fatal(err)
@@ -416,6 +419,7 @@ func TestDetachedGateStopsWhenTrunkLandingConflicts(t *testing.T) {
 // checking active gates on a trunk move spawns exactly one git process per
 // candidate per trunk move and starts no worktree.
 func TestTrunkSquashCheckRunsOneGitProcessPerCandidatePerTrunkMove(t *testing.T) {
+	t.Parallel()
 	f := newRefusalLoopFixtureWithLanes(t, 2, "item-1", "item-2")
 	writeForkFile(t, filepath.Join(f.root, "a.txt"), "base\n")
 	writeForkFile(t, filepath.Join(f.root, "b.txt"), "base\n")
@@ -481,7 +485,7 @@ func TestTrunkSquashCheckRunsOneGitProcessPerCandidatePerTrunkMove(t *testing.T)
 	if err := os.WriteFile(filepath.Join(binDir, "git"), []byte(wrapper), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	l.cfg.ChildEnv = []string{"PATH=" + binDir + string(os.PathListSeparator) + os.Getenv("PATH")}
 
 	l.checkActiveGatesOnTrunkMove(context.Background(), tip)
 	// Duplicate notification for the same tip must spawn zero additional processes.
@@ -529,6 +533,7 @@ func TestTrunkSquashCheckRunsOneGitProcessPerCandidatePerTrunkMove(t *testing.T)
 // checkActiveGatesOnTrunkMove, while a candidate with a real non-mirror
 // conflict is still aborted with only the non-mirror conflict reported.
 func TestActiveGateIgnoresSupportRevisionAndPackMirrorConflicts(t *testing.T) {
+	t.Parallel()
 	items := []string{"item-1", "item-2", "item-3"}
 	f := newRefusalLoopFixtureWithLanes(t, 3, items...)
 	writeForkFile(t, filepath.Join(f.root, ".git", "info", "exclude"), ".tillr/\n")

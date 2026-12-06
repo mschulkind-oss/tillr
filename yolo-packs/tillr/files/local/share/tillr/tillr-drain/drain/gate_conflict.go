@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -82,15 +83,22 @@ func (l *Loop) checkTrunkSquashConflict(ctx context.Context, tip string, candida
 	if candidate.WorkerHeadSHA != "" {
 		reapplyHead = candidate.WorkerHeadSHA
 	}
-	baseSHA, err := effectivebase.EffectiveBase(ctx, l.cfg.Root, candidate.BaseSHA, reapplyHead, tip)
+	baseSHA, err := effectivebase.EffectiveBaseEnv(ctx, l.cfg.Root, candidate.BaseSHA, reapplyHead, tip, l.cfg.ChildEnv)
 	if err != nil {
 		return nil, err
 	}
 	if baseSHA == tip {
 		return nil, nil
 	}
-	cmd := exec.CommandContext(ctx, "git", "-C", l.cfg.Root,
+	gitBin := "git"
+	if resolved, err := lookPathInEnv("git", l.cfg.ChildEnv); err == nil {
+		gitBin = resolved
+	}
+	cmd := exec.CommandContext(ctx, gitBin, "-C", l.cfg.Root,
 		"merge-tree", "--write-tree", "--merge-base="+baseSHA, tip, candidate.HeadSHA)
+	if len(l.cfg.ChildEnv) > 0 {
+		cmd.Env = append(os.Environ(), l.cfg.ChildEnv...)
+	}
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

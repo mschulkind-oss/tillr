@@ -58,15 +58,14 @@ func (s *gateRecoveryTestSteps) GateWithBinary(ctx context.Context, c Candidate,
 	return GateOutcome{Outcome: GatePassed}, nil
 }
 
-func installFakeTillrGateOnPath(t *testing.T, body string) (string, string) {
+func installFakeTillrGateEnv(t *testing.T, body string) (string, string, []string) {
 	t.Helper()
 	binDir := t.TempDir()
 	binPath := filepath.Join(binDir, "tillr-gate")
 	if err := os.WriteFile(binPath, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	return binPath, fileDigest(binPath)
+	return binPath, fileDigest(binPath), []string{"PATH=" + binDir + string(os.PathListSeparator) + os.Getenv("PATH")}
 }
 
 func writeMinimalGateModule(t *testing.T, dir string, tag string) {
@@ -210,6 +209,7 @@ func readGateRecoveryEvents(t *testing.T, storePath string) []gateRecoveryEvent 
 }
 
 func TestDirectGateChecksRespectsChecksDirScopeAndReads(t *testing.T) {
+	t.Parallel()
 	dir := initDrainChecksDirRepo(t, "custom/checks", true)
 	base := runGit(t, dir, "rev-parse", "HEAD")
 
@@ -250,8 +250,10 @@ func TestDirectGateChecksRespectsChecksDirScopeAndReads(t *testing.T) {
 }
 
 func TestGateHealthyPathUsesInstalledBinaryWithoutRecovery(t *testing.T) {
-	_, _ = installFakeTillrGateOnPath(t, "#!/bin/sh\nexit 0\n")
+	t.Parallel()
+	_, _, gateEnv := installFakeTillrGateEnv(t, "#!/bin/sh\nexit 0\n")
 	f, l := passFixture(t, "item-a")
+	l.cfg.ChildEnv = gateEnv
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET body_ref = ''`)
 		return err
@@ -280,8 +282,10 @@ func TestGateHealthyPathUsesInstalledBinaryWithoutRecovery(t *testing.T) {
 }
 
 func TestGateRecoveryPathBindsCandidateBuildAndEmitsBothDigests(t *testing.T) {
-	installedPath, installedDigest := installFakeTillrGateOnPath(t, "#!/bin/sh\n# installed-v1\nexit 6\n")
+	t.Parallel()
+	installedPath, installedDigest, gateEnv := installFakeTillrGateEnv(t, "#!/bin/sh\n# installed-v1\nexit 6\n")
 	f, l := passFixture(t, "item-gate-fix")
+	l.cfg.ChildEnv = gateEnv
 	steps := &gateRecoveryTestSteps{
 		gateFn: func(ctx context.Context, c Candidate) (GateOutcome, error) {
 			return GateOutcome{
@@ -326,9 +330,11 @@ func TestGateRecoveryPathBindsCandidateBuildAndEmitsBothDigests(t *testing.T) {
 }
 
 func TestGateRecoveryRefusesWhenDirectChecksOrCandidateGateFails(t *testing.T) {
+	t.Parallel()
 	t.Run("direct check fails", func(t *testing.T) {
-		_, _ = installFakeTillrGateOnPath(t, "#!/bin/sh\nexit 4\n")
+		_, _, gateEnv := installFakeTillrGateEnv(t, "#!/bin/sh\nexit 4\n")
 		f, l := passFixture(t, "item-direct-fail")
+		l.cfg.ChildEnv = gateEnv
 		steps := &gateRecoveryTestSteps{
 			gateFn: func(ctx context.Context, c Candidate) (GateOutcome, error) {
 				return GateOutcome{Outcome: GateErrored, ErrorDetail: "flag provided but not defined: -bad"}, nil
@@ -354,8 +360,9 @@ func TestGateRecoveryRefusesWhenDirectChecksOrCandidateGateFails(t *testing.T) {
 	})
 
 	t.Run("candidate gate fails", func(t *testing.T) {
-		_, _ = installFakeTillrGateOnPath(t, "#!/bin/sh\nexit 6\n")
+		_, _, gateEnv := installFakeTillrGateEnv(t, "#!/bin/sh\nexit 6\n")
 		f, l := passFixture(t, "item-cand-fail")
+		l.cfg.ChildEnv = gateEnv
 		steps := &gateRecoveryTestSteps{
 			gateFn: func(ctx context.Context, c Candidate) (GateOutcome, error) {
 				return GateOutcome{
@@ -388,8 +395,10 @@ func TestGateRecoveryRefusesWhenDirectChecksOrCandidateGateFails(t *testing.T) {
 }
 
 func TestGateNonGateAcquittalDeduplicatesDefectAndReleasesOnLanding(t *testing.T) {
-	_, _ = installFakeTillrGateOnPath(t, "#!/bin/sh\n# broken-installed-v1\nexit 6\n")
+	t.Parallel()
+	_, _, gateEnv := installFakeTillrGateEnv(t, "#!/bin/sh\n# broken-installed-v1\nexit 6\n")
 	f, l := passFixture(t, "item-a", "item-b")
+	l.cfg.ChildEnv = gateEnv
 	if err := os.MkdirAll(filepath.Join(f.root, "tools", "tillr-gate"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -515,8 +524,10 @@ func TestGateNonGateAcquittalDeduplicatesDefectAndReleasesOnLanding(t *testing.T
 }
 
 func TestGateDigestAdvanceClearsStallAndHarnessErrorHolds(t *testing.T) {
-	binPath, digestV1 := installFakeTillrGateOnPath(t, "#!/bin/sh\n# v1\nexit 0\n")
+	t.Parallel()
+	binPath, digestV1, gateEnv := installFakeTillrGateEnv(t, "#!/bin/sh\n# v1\nexit 0\n")
 	f, l := passFixture(t, "item-stalled", "item-errored", "item-other")
+	l.cfg.ChildEnv = gateEnv
 
 	cStalled := Candidate{ItemID: "item-stalled", LaneID: "lane-1", RunID: "run-1", HeadSHA: "aaa"}
 	cErrored := Candidate{ItemID: "item-errored", LaneID: "lane-2", RunID: "run-2", HeadSHA: "bbb"}
@@ -592,8 +603,10 @@ func TestGateDigestAdvanceClearsStallAndHarnessErrorHolds(t *testing.T) {
 }
 
 func TestGateRecoveryUnrestrictedFenceRequiresGateTouch(t *testing.T) {
-	_, _ = installFakeTillrGateOnPath(t, "#!/bin/sh\nexit 6\n")
+	t.Parallel()
+	_, _, gateEnv := installFakeTillrGateEnv(t, "#!/bin/sh\nexit 6\n")
 	f, l := passFixture(t, "item-touches-gate", "item-no-gate")
+	l.cfg.ChildEnv = gateEnv
 	steps := &gateRecoveryTestSteps{
 		gateFn: func(ctx context.Context, c Candidate) (GateOutcome, error) {
 			return GateOutcome{
@@ -631,6 +644,7 @@ func TestGateRecoveryUnrestrictedFenceRequiresGateTouch(t *testing.T) {
 }
 
 func TestProcessStepsGateWithBinaryPrependsPath(t *testing.T) {
+	t.Parallel()
 	f, l := passFixture(t, "item-a")
 	candDir := t.TempDir()
 	candBin := filepath.Join(candDir, "tillr-gate")
@@ -669,10 +683,12 @@ func TestProcessStepsGateWithBinaryPrependsPath(t *testing.T) {
 }
 
 func TestGateNonGateDirectCheckFailureHoldsInsteadOfAcquitting(t *testing.T) {
-	_, _ = installFakeTillrGateOnPath(t, "#!/bin/sh\n# broken-installed-v1\nexit 6\n")
+	t.Parallel()
+	_, _, gateEnv := installFakeTillrGateEnv(t, "#!/bin/sh\n# broken-installed-v1\nexit 6\n")
 
 	t.Run("second stall", func(t *testing.T) {
 		f, l := passFixture(t, "item-a")
+		l.cfg.ChildEnv = gateEnv
 		steps := &gateRecoveryTestSteps{
 			storePath: f.storePath,
 			gateFn: func(ctx context.Context, c Candidate) (GateOutcome, error) {
@@ -732,6 +748,7 @@ func TestGateNonGateDirectCheckFailureHoldsInsteadOfAcquitting(t *testing.T) {
 
 	t.Run("deterministic error", func(t *testing.T) {
 		f, l := passFixture(t, "item-b")
+		l.cfg.ChildEnv = gateEnv
 		steps := &gateRecoveryTestSteps{
 			storePath: f.storePath,
 			gateFn: func(ctx context.Context, c Candidate) (GateOutcome, error) {
@@ -785,6 +802,7 @@ func TestGateNonGateDirectCheckFailureHoldsInsteadOfAcquitting(t *testing.T) {
 // rebased onto the repaired trunk and gated again with no worker run when the fix
 // lands through another commit and the defect item is closed.
 func TestNoVerdictDefectClosedAfterTrunkFixReGatesWithoutWorkerRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f, l, _ := workflowLoopFixture(t, "")
 	fixtureWrite(t, f, func(tx *store.Tx) error {
@@ -884,9 +902,11 @@ func TestNoVerdictDefectClosedAfterTrunkFixReGatesWithoutWorkerRun(t *testing.T)
 }
 
 func TestConsumerInstalledGateFaultAlertsAndHoldsWithoutDefectOrWorker(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	_, digestV1 := installFakeTillrGateOnPath(t, "#!/bin/sh\n# broken-installed-v1\nexit 6\n")
+	_, digestV1, gateEnv := installFakeTillrGateEnv(t, "#!/bin/sh\n# broken-installed-v1\nexit 6\n")
 	f, l, _ := workflowLoopFixture(t, "")
+	l.cfg.ChildEnv = gateEnv
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET state='closed'`)
 		return err
@@ -1038,7 +1058,8 @@ func TestConsumerInstalledGateFaultAlertsAndHoldsWithoutDefectOrWorker(t *testin
 	})
 
 	// Install a repaired tillr-gate binary (digest advances) and pass the gate on Pass 2.
-	_, _ = installFakeTillrGateOnPath(t, "#!/bin/sh\n# repaired-installed-v2\nexit 0\n")
+	_, _, gateEnv2 := installFakeTillrGateEnv(t, "#!/bin/sh\n# repaired-installed-v2\nexit 0\n")
+	l.cfg.ChildEnv = gateEnv2
 	gateHealthy = true
 	res2 := &LoopResult{}
 	if stop, err := l.pass(ctx, res2); err != nil || stop == StopFault {
@@ -1083,9 +1104,11 @@ func TestConsumerInstalledGateFaultAlertsAndHoldsWithoutDefectOrWorker(t *testin
 }
 
 func TestConsumerInstalledGateFaultReleasesOnLaterVerdictWithoutDigestAdvance(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	_, _ = installFakeTillrGateOnPath(t, "#!/bin/sh\n# same-installed-v1\nexit 0\n")
+	_, _, gateEnv := installFakeTillrGateEnv(t, "#!/bin/sh\n# same-installed-v1\nexit 0\n")
 	f, l, _ := workflowLoopFixture(t, "")
+	l.cfg.ChildEnv = gateEnv
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET state='closed'`)
 		return err

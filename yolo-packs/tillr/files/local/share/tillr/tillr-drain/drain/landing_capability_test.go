@@ -13,6 +13,7 @@ import (
 )
 
 func TestPiEndingCapabilityProbe(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, script, want string }{
 		{"supported", "printf '[\"parked-tool-calls\"]\\n'", "call-suspends"},
 		{"unsupported", "printf '[\"other\"]\\n'", "footer"},
@@ -25,8 +26,7 @@ func TestPiEndingCapabilityProbe(t *testing.T) {
 			if err := writeForkSafe(pi, []byte("#!/bin/sh\n"+tc.script+"\n"), 0755); err != nil {
 				t.Fatal(err)
 			}
-			t.Setenv("PATH", dir)
-			got, path, _ := probePiEndingCapability(context.Background())
+			got, path, _ := probePiEndingCapability(context.Background(), "PATH="+dir)
 			if got != tc.want || path != pi {
 				t.Fatalf("got %q (%q), want %q (%q)", got, path, tc.want, pi)
 			}
@@ -35,13 +35,12 @@ func TestPiEndingCapabilityProbe(t *testing.T) {
 }
 
 func TestPiEndingCapabilityProbeBoundsSleeperAndChildHoldingOutput(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	pi := filepath.Join(dir, "pi")
 	if err := writeForkSafe(pi, []byte("#!/bin/sh\nsleep 30 &\nsleep 30\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", dir)
-
 	done := make(chan struct{})
 	var (
 		got      string
@@ -50,7 +49,7 @@ func TestPiEndingCapabilityProbeBoundsSleeperAndChildHoldingOutput(t *testing.T)
 	)
 	go func() {
 		defer close(done)
-		got, path, features = probePiEndingCapabilityWithTiming(context.Background(), 100*time.Millisecond, 100*time.Millisecond)
+		got, path, features = probePiEndingCapabilityWithTiming(context.Background(), 100*time.Millisecond, 100*time.Millisecond, "PATH="+dir)
 	}()
 	select {
 	case <-done:
@@ -63,6 +62,7 @@ func TestPiEndingCapabilityProbeBoundsSleeperAndChildHoldingOutput(t *testing.T)
 }
 
 func TestClaudeEndingCapabilityProbe(t *testing.T) {
+	t.Parallel()
 	sysPath := os.Getenv("PATH")
 	for _, tc := range []struct{ name, script, env, want string }{
 		{"knows deferred resume", "echo 'No deferred tool marker found in the resumed session' >&2; exit 1", "", "call-suspends"},
@@ -74,15 +74,12 @@ func TestClaudeEndingCapabilityProbe(t *testing.T) {
 			if err := writeForkSafe(filepath.Join(dir, "claude"), []byte("#!/bin/sh\n"+tc.script+"\n"), 0755); err != nil {
 				t.Fatal(err)
 			}
-			t.Setenv("PATH", dir)
-			t.Setenv("CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME", tc.env)
-			if got, _ := probeClaudeEndingCapability(context.Background()); got != tc.want {
+			if got, _ := probeClaudeEndingCapability(context.Background(), "PATH="+dir, "CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME="+tc.env); got != tc.want {
 				t.Fatalf("got %q, want %q", got, tc.want)
 			}
 		})
 	}
-	t.Setenv("PATH", t.TempDir())
-	if got, path := probeClaudeEndingCapability(context.Background()); got != "footer" || path != "" {
+	if got, path := probeClaudeEndingCapability(context.Background(), "PATH="+t.TempDir()); got != "footer" || path != "" {
 		t.Fatalf("absent binary: got %q (%q), want footer", got, path)
 	}
 
@@ -92,13 +89,11 @@ func TestClaudeEndingCapabilityProbe(t *testing.T) {
 	if err := writeForkSafe(claudeBin, []byte("#!/bin/sh\necho 'No deferred tool marker found in the resumed session' >&2\nsleep 30 &\nsleep 30\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", hungDir+string(os.PathListSeparator)+sysPath)
-	t.Setenv("CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME", "")
 	done := make(chan struct{})
 	var got, path string
 	go func() {
 		defer close(done)
-		got, path = probeClaudeEndingCapabilityWithTiming(context.Background(), 100*time.Millisecond, 100*time.Millisecond)
+		got, path = probeClaudeEndingCapabilityWithTiming(context.Background(), 100*time.Millisecond, 100*time.Millisecond, "PATH="+hungDir+string(os.PathListSeparator)+sysPath, "CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME=")
 	}()
 	select {
 	case <-done:
@@ -111,6 +106,7 @@ func TestClaudeEndingCapabilityProbe(t *testing.T) {
 }
 
 func TestClaudeLandingResultPersisted(t *testing.T) {
+	t.Parallel()
 	answer := landingAnswer{CallID: "toolu_1", Kind: "refused", Text: "ANSWER: refused\n"}
 	row := func(session, id string, isError bool, content string) string {
 		return `{"type":"user","sessionId":"` + session + `","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"` + id + `","is_error":` + map[bool]string{true: "true", false: "false"}[isError] + `,"content":` + content + `}]}}` + "\n"
@@ -167,6 +163,7 @@ func (s *claudeLandingCallSteps) Land(ctx context.Context, c Candidate) (LandOut
 }
 
 func TestClaudeLandingCallDeliversGateRefusalAndRecordsAcceptance(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	adapter, err := filepath.Abs(filepath.Join("..", "..", "tillr-run", "backends", "claude", "run-claude"))
 	if err != nil {
@@ -254,11 +251,14 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "st
 		t.Fatal(err)
 	}
 	runBinDir := filepath.Dir(continuationRunBin(t))
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+runBinDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("TEST_CLAUDE_TRANSCRIPT", transcript)
-	t.Setenv("CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME", "")
+	childEnv := []string{
+		"PATH=" + bin + string(os.PathListSeparator) + runBinDir + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"TEST_CLAUDE_TRANSCRIPT=" + transcript,
+		"CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME=",
+	}
 
 	f, l := passFixture(t, "item-a")
+	l.cfg.ChildEnv = childEnv
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET body_ref='' WHERE item_id='item-a'`)
 		return err
@@ -268,8 +268,11 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "st
 	l.cfg.Policy.Backends = map[string]Backend{"claude": {Adapter: adapter, Model: "fixture-model", Effort: "medium"}}
 	steps := &claudeLandingCallSteps{&designRepairSteps{
 		returnedLandingSteps: &returnedLandingSteps{
-			continuationSteps: &continuationSteps{t: t, store: f.storePath, laneRoot: f.laneRoot, at: l.cfg.Now()},
-			root:              f.root,
+			continuationSteps: &continuationSteps{
+				t: t, store: f.storePath, laneRoot: f.laneRoot, at: l.cfg.Now(),
+				process: &ProcessSteps{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, Now: l.cfg.Now, RunBin: continuationRunBin(t), ChildEnv: childEnv},
+			},
+			root: f.root,
 		},
 		failures: 1,
 		output:   triageFixtureBlock,

@@ -14,6 +14,7 @@ import (
 // The real adapter invokes a wrapper stand-in with the same record contract as
 // tillr-gate run --gate. No watchdog sleeps or elapsed-time assertions enter it.
 func TestProcessStepsRealAdapterPreservesStallAndStartError(t *testing.T) {
+	t.Parallel()
 	_, _ = repositoryFile(t, "tools/tillr-loop/go.mod")
 	f, l, _, c := stalledFixture(t, false)
 	dir := scratchUnderDurable(t)
@@ -44,11 +45,19 @@ if face=='run':
 		t.Fatal(err)
 	}
 	repoRoot, _ := repositoryFile(t, "tools/tillr-loop/go.mod")
-	t.Setenv("TILLR_INSTALL_ROOT", filepath.Join(repoRoot, "tools"))
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("TILLR_LOOP_REGISTRY", filepath.Join(dir, "registry.json"))
-	t.Setenv("STUB_GATE_RESULT", "stalled")
-	steps := &ProcessSteps{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, Now: time.Now, GateProgram: "tillr-loop gate"}
+	baseEnv := []string{
+		"TILLR_INSTALL_ROOT=" + filepath.Join(repoRoot, "tools"),
+		"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"TILLR_LOOP_REGISTRY=" + filepath.Join(dir, "registry.json"),
+	}
+	steps := &ProcessSteps{
+		Root:        f.root,
+		Store:       f.storePath,
+		LaneRoot:    f.laneRoot,
+		Now:         time.Now,
+		GateProgram: "tillr-loop gate",
+		ChildEnv:    append(append([]string(nil), baseEnv...), "STUB_GATE_RESULT=stalled"),
+	}
 	gate, err := steps.Gate(context.Background(), c)
 	if err != nil || gate.Outcome != GateStalled || len(gate.StalledChecks) != 1 || gate.StalledChecks[0].CheckID != "documents" || gate.StalledChecks[0].CPUTimeMS != 12 {
 		t.Fatalf("stall: %+v %v", gate, err)
@@ -65,7 +74,7 @@ if face=='run':
 	if err := l.holdGateStall(context.Background(), c, gate, 1); err != errGateStallHeld {
 		t.Fatal(err)
 	}
-	t.Setenv("STUB_GATE_RESULT", "pass")
+	steps.ChildEnv = append(append([]string(nil), baseEnv...), "STUB_GATE_RESULT=pass")
 	if gate, err := steps.Gate(context.Background(), c); err != nil || gate.Outcome != GatePassed {
 		t.Fatalf("pass: %+v %v", gate, err)
 	}
@@ -91,7 +100,7 @@ if face=='run':
 		}
 		return nil
 	})
-	t.Setenv("STUB_GATE_RESULT", "error")
+	steps.ChildEnv = append(append([]string(nil), baseEnv...), "STUB_GATE_RESULT=error")
 	c.RunID += "-error"
 	gate, err = steps.Gate(context.Background(), c)
 	if err != nil || gate.Outcome != GateErrored || len(gate.StalledChecks) != 0 {
@@ -114,8 +123,7 @@ if face=='run':
 		}
 		return ClearItemFault(tx, c.ItemID, faults[c.ItemID].Seq, l.cfg.Now())
 	})
-	t.Setenv("STUB_GATE_RESULT", "stalled")
-	t.Setenv("SKIP_REMAINING", "1")
+	steps.ChildEnv = append(append([]string(nil), baseEnv...), "STUB_GATE_RESULT=stalled", "SKIP_REMAINING=1")
 	gate, err = steps.Gate(context.Background(), c)
 	if err != nil || gate.Outcome != GateStalled {
 		t.Fatalf("stall after clearance: %+v %v", gate, err)

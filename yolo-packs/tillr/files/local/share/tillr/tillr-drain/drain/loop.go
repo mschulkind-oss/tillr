@@ -211,6 +211,9 @@ type LoopConfig struct {
 	// ActionBaseEnv is the environment (NAME=value entries) post-landing actions such as the
 	// roll start from; nil starts them from this process's environment.
 	ActionBaseEnv []string
+	// ChildEnv is per-instance environment (NAME=value entries) merged over this
+	// process's environment for capability probes, conflict checks, and lane-base git calls.
+	ChildEnv []string
 	// ConfigDir is the per-user tillr configuration directory seat profiles resolve in;
 	// empty resolves it from TILLR_CONFIG_DIR, XDG_CONFIG_HOME and HOME.
 	ConfigDir string
@@ -6770,6 +6773,10 @@ func (l *Loop) git(ctx context.Context, dir string, args ...string) (string, err
 			}
 			return out, nil
 		}
+		gitBin := "git"
+		if resolved, err := lookPathInEnv("git", l.cfg.ChildEnv); err == nil {
+			gitBin = resolved
+		}
 		var cmd *exec.Cmd
 		if isGitUpdateRef(args) {
 			// A ref write holds a .lock file that SIGKILL from exec.CommandContext
@@ -6778,11 +6785,15 @@ func (l *Loop) git(ctx context.Context, dir string, args ...string) (string, err
 			if err := ctx.Err(); err != nil {
 				return "", Externalf("git %s in %s: %v", strings.Join(args, " "), dir, err)
 			}
-			cmd = exec.Command("git", append([]string{"-C", dir}, args...)...)
+			cmd = exec.Command(gitBin, append([]string{"-C", dir}, args...)...)
 		} else {
-			cmd = exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+			cmd = exec.CommandContext(ctx, gitBin, append([]string{"-C", dir}, args...)...)
 		}
-		cmd.Env = withGitCeilingEnv(os.Environ(), l.cfg.LaneRoot)
+		baseEnv := os.Environ()
+		if len(l.cfg.ChildEnv) > 0 {
+			baseEnv = append(baseEnv, l.cfg.ChildEnv...)
+		}
+		cmd.Env = withGitCeilingEnv(baseEnv, l.cfg.LaneRoot)
 		var stderr strings.Builder
 		cmd.Stderr = &stderr
 		out, err := cmd.Output()

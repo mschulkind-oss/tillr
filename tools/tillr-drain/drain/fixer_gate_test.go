@@ -21,6 +21,7 @@ import (
 )
 
 func TestFixerInheritedGateFailure(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                string
 		changed             string
@@ -129,15 +130,16 @@ func fixerGateToolsDir(t *testing.T, repo string) string {
 }
 
 func TestFixerGateJudgesOwnDiffThenNamedChecksAndLands(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo, _ := repositoryFile(t, "tools/tillr-loop/go.mod")
 	declareSiblingInputs(t)
 	tmp := fixerGateToolsDir(t, repo)
-	t.Setenv("PATH", tmp+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("TILLR_LOOP_REGISTRY", "")
-	// Environment is set once here so the independent cases below can run in parallel.
-	installRoot, _ := repositoryFile(t, "tools/tillr-loop/go.mod")
-	t.Setenv("TILLR_INSTALL_ROOT", filepath.Join(installRoot, "tools"))
+	childEnv := []string{
+		"PATH=" + tmp + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"TILLR_LOOP_REGISTRY=",
+		"TILLR_INSTALL_ROOT=" + filepath.Join(repo, "tools"),
+	}
 	const testPath = "tools/tillr-drain/repair_test.go"
 	const namedID = "fixture-suite"
 	const retiredID = "go-test:tools/tillr-drain:example.invalid/repair:TestVariants/failover=true"
@@ -179,6 +181,7 @@ import "testing"
 // ` + comment + `
 func TestBroken(t *testing.T) { if "` + value + `" != "repaired" { t.Fatal("repair test still red") } }
 func TestVariants(t *testing.T) {
+	t.Parallel()
     t.Run("skipped", func(t *testing.T) { t.Skip("fixture skipped") })
 }
 `
@@ -187,6 +190,7 @@ func TestVariants(t *testing.T) {
 import "testing"
 func TestBroken(t *testing.T) { if "` + value + `" != "repaired" { t.Fatal("repair test still red") } }
 func TestVariants(t *testing.T) {
+	t.Parallel()
     t.Run("skipped", func(t *testing.T) { t.Skip("fixture skipped") })
 }
 `
@@ -239,7 +243,8 @@ func TestVariants(t *testing.T) {
 				writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), file), testPath+"\n")
 			}
 			steps := &ProcessSteps{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, Now: time.Now,
-				GateProgram: "tillr-loop gate", LandProgram: "tillr-loop land", FixerGateProgram: DefaultFixerGateProgram}
+				GateProgram: "tillr-loop gate", LandProgram: "tillr-loop land", FixerGateProgram: DefaultFixerGateProgram,
+				ChildEnv: childEnv}
 			l.cfg.Steps = &fixerGateFixtureSteps{ProcessSteps: steps}
 			c := Candidate{ItemID: id, RunID: "run-fixer", LaneID: "lane-1", BaseSHA: base, HeadSHA: head, Worktree: lane}
 			seedRunRecordFiles(t, f.root, l.laneDirPath("lane-1"), c.RunID, "", base)
@@ -355,6 +360,7 @@ func TestVariants(t *testing.T) {
 }
 
 func TestTrunkRepairGateUsesRepairPriorityClass(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	work := t.TempDir()
@@ -459,6 +465,7 @@ func (s *twoPhaseFixerSteps) Gate(_ context.Context, c Candidate) (GateOutcome, 
 }
 
 func TestSettleFixerGateTargetedFirstAndFailFast(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	broad := "go-test-tillr-drain"
 	narrow := "suite/sub"
@@ -564,6 +571,7 @@ func TestSettleFixerGateTargetedFirstAndFailFast(t *testing.T) {
 }
 
 func TestSettleFixerGatePhaseTwoAndEmptyIDs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	narrow := "suite/sub"
 	leaf := "go-test:tools/tillr-drain:./drain:TestTargeted"

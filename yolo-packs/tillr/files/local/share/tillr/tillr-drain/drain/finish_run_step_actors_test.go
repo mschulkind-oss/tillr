@@ -20,7 +20,7 @@ import (
 // store's write-ahead log could not restart. The actors and the pure pass schedule ready
 // work from cached inputs, so the step starts no subprocess at all.
 func TestFinishRunStepStartsNoSubprocessWhenActorsAreActive(t *testing.T) {
-	t.Setenv("TILLR_LOOP_STORE", "")
+	t.Parallel()
 	ctx := context.Background()
 	_, l := passFixture(t, "item-a", "item-b")
 	l.cfg.Lanes = []string{"lane-1"}
@@ -40,7 +40,8 @@ func TestFinishRunStepStartsNoSubprocessWhenActorsAreActive(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Setenv("PATH", trapDir)
+	l.cfg.ChildEnv = []string{"PATH=" + trapDir}
+	l.cfg.QuestionsCmd = []string{filepath.Join(trapDir, "vantage-trap")}
 
 	stop, err := l.finishRunStep(ctx, runCompletion{id: "run-a", itemID: "item-a"}, &LoopResult{})
 	if stop != "" || err != nil {
@@ -59,7 +60,7 @@ func TestFinishRunStepStartsNoSubprocessWhenActorsAreActive(t *testing.T) {
 // loop claimed the same way: the same reap releases it, so the live run's survival is
 // the reaper's judgment of a live owner and not a reap that cannot reach a lane.
 func TestALiveRunKeepsItsLeaseWhileAnotherRunFinishes(t *testing.T) {
-	t.Setenv("TILLR_LOOP_STORE", "")
+	t.Parallel()
 	ctx := context.Background()
 	f, l := passFixture(t, "item-a", "item-b")
 	l.cfg.Lanes = []string{"lane-1", "lane-2"}
@@ -130,7 +131,7 @@ func TestALiveRunKeepsItsLeaseWhileAnotherRunFinishes(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(trapDir, "git"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", trapDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	l.cfg.ChildEnv = []string{"PATH=" + trapDir + string(os.PathListSeparator) + os.Getenv("PATH")}
 	close(release)
 	if err := <-done; err != nil {
 		t.Fatalf("drainCompletions: %v", err)
@@ -168,6 +169,7 @@ func TestALiveRunKeepsItsLeaseWhileAnotherRunFinishes(t *testing.T) {
 // moves the item off the backend. The control is the same ending with a different
 // tillr-run error, which is still the backend's failure.
 func TestSettleDoesNotCountAStoreLockingEndingAsAnInfrastructureFailure(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, stderr string
 		wantInfra    int

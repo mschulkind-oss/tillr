@@ -2,7 +2,6 @@ package drain
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +14,7 @@ import (
 )
 
 func TestRecoveredBackendReusesOnlyItsOwnResumableSession(t *testing.T) {
+	t.Parallel()
 	f, l := passFixture(t, "item-a")
 	adapterDir := t.TempDir()
 	writeForkFile(t, filepath.Join(adapterDir, "pause-kind"), run.PauseAtGap+"\n")
@@ -57,6 +57,7 @@ func TestRecoveredBackendReusesOnlyItsOwnResumableSession(t *testing.T) {
 }
 
 func TestNonZeroPiWorkerStderrAppearsInEndingAndAlarm(t *testing.T) {
+	t.Parallel()
 	f, _ := passFixture(t, "item-a")
 	ctx := context.Background()
 	laneDir := filepath.Join(f.laneRoot, "lane-1")
@@ -77,9 +78,6 @@ func TestNonZeroPiWorkerStderrAppearsInEndingAndAlarm(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Setenv("PI_CODING_AGENT_DIR", agentDir)
-	t.Setenv("TILLR_DEPLOYED_PI_AGENT_DIR", "")
-
 	const stderrLine = "Error: ECONNRESET while streaming github-copilot response"
 	fakePi := "#!/bin/sh\n" +
 		"printf '%s\\n' '{\"type\":\"turn_start\"}' '{\"type\":\"request_start\",\"timestamp\":1795365026487}'\n" +
@@ -88,9 +86,6 @@ func TestNonZeroPiWorkerStderrAppearsInEndingAndAlarm(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(binDir, "pi"), []byte(fakePi), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("TILLR_PI_BUILDS_DIR", "")
-	t.Setenv("TILLR_PI_AGENT_DIRS_DIR", "")
 
 	backendsDir, err := filepath.Abs(filepath.Join("..", "..", "tillr-run", "backends"))
 	if err != nil {
@@ -98,31 +93,31 @@ func TestNonZeroPiWorkerStderrAppearsInEndingAndAlarm(t *testing.T) {
 	}
 	adapter := filepath.Join(backendsDir, "pi", "run-pi")
 
-	s, err := store.Open(ctx, f.storePath, true)
-	if err != nil {
-		t.Fatal(err)
+	steps := &ProcessSteps{
+		Root:        f.root,
+		Store:       f.storePath,
+		LaneRoot:    f.laneRoot,
+		BackendsDir: backendsDir,
+		RunBin:      continuationRunBin(t),
+		Now:         func() time.Time { return time.Date(2026, 11, 22, 16, 30, 26, 0, time.UTC) },
+		ChildEnv: []string{
+			"PI_CODING_AGENT_DIR=" + agentDir,
+			"TILLR_DEPLOYED_PI_AGENT_DIR=",
+			"PATH=" + binDir + string(os.PathListSeparator) + os.Getenv("PATH"),
+			"TILLR_PI_BUILDS_DIR=",
+			"TILLR_PI_AGENT_DIRS_DIR=",
+		},
 	}
-	env, err := run.Exec(ctx, s, run.Request{
+	rec, _, err := steps.Run(ctx, run.Request{
 		RunID:      "run-pi-exit-1",
 		ItemID:     "item-a",
 		LaneID:     "lane-1",
 		Backend:    "pi",
 		WorkingDir: "worktree",
 		Command:    []string{adapter, "--backend", "pi", "--model", "fixture/model", "--effort", "low"},
-	}, run.ExecOptions{
-		LaneRoot:    f.laneRoot,
-		BackendsDir: backendsDir,
-		Now:         time.Date(2026, 11, 22, 16, 30, 26, 0, time.UTC),
 	})
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
 	if err != nil {
-		t.Fatalf("run.Exec: %v", err)
-	}
-	var rec run.Record
-	if err := json.Unmarshal(env.Payload, &rec); err != nil {
-		t.Fatal(err)
+		t.Fatalf("ProcessSteps.Run: %v", err)
 	}
 	if rec.ExitCode == nil || *rec.ExitCode != 1 {
 		t.Fatalf("exit_code = %v, want 1", rec.ExitCode)

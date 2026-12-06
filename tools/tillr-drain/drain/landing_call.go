@@ -875,20 +875,56 @@ const (
 	defaultPiFeaturesWaitDelay    = time.Second
 )
 
-// Probe the executable, not its version or an adapter declaration: a rejected or
-// malformed feature response means the original footer protocol remains in force.
-func probePiEndingCapability(ctx context.Context) (string, string, []string) {
-	return probePiEndingCapabilityWithTiming(ctx, defaultPiFeaturesProbeTimeout, defaultPiFeaturesWaitDelay)
+func envLookup(env []string, name string) (string, bool) {
+	for i := len(env) - 1; i >= 0; i-- {
+		if v, ok := strings.CutPrefix(env[i], name+"="); ok {
+			return v, true
+		}
+	}
+	return "", false
 }
 
-func probePiEndingCapabilityWithTiming(ctx context.Context, probeTimeout, waitDelay time.Duration) (string, string, []string) {
-	path, err := exec.LookPath("pi")
+func lookPathInEnv(file string, env []string) (string, error) {
+	if strings.ContainsRune(file, filepath.Separator) {
+		return exec.LookPath(file)
+	}
+	pathVal, ok := envLookup(env, "PATH")
+	if !ok {
+		return exec.LookPath(file)
+	}
+	for _, dir := range filepath.SplitList(pathVal) {
+		if dir == "" {
+			dir = "."
+		}
+		candidate := filepath.Join(dir, file)
+		info, err := os.Stat(candidate)
+		if err != nil || info.IsDir() {
+			continue
+		}
+		if info.Mode()&0o111 != 0 {
+			return candidate, nil
+		}
+	}
+	return "", &exec.Error{Name: file, Err: exec.ErrNotFound}
+}
+
+// Probe the executable, not its version or an adapter declaration: a rejected or
+// malformed feature response means the original footer protocol remains in force.
+func probePiEndingCapability(ctx context.Context, env ...string) (string, string, []string) {
+	return probePiEndingCapabilityWithTiming(ctx, defaultPiFeaturesProbeTimeout, defaultPiFeaturesWaitDelay, env...)
+}
+
+func probePiEndingCapabilityWithTiming(ctx context.Context, probeTimeout, waitDelay time.Duration, env ...string) (string, string, []string) {
+	path, err := lookPathInEnv("pi", env)
 	if err != nil {
 		return run.EndingFooter, "", nil
 	}
 	probe, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(probe, path, "--features")
+	if len(env) > 0 {
+		cmd.Env = append(append([]string(nil), os.Environ()...), env...)
+	}
 	cmd.WaitDelay = waitDelay
 	out, err := cmd.Output()
 	var features []string
@@ -909,13 +945,20 @@ const claudeDeferredMarker = "No deferred tool marker found in the resumed sessi
 // absent one, or one with the feature switched off in the environment keeps the footer.
 // `--continue` in an empty directory has no session to continue, so the probe starts no
 // model turn; a binary that knows deferred-tool resume names its marker on standard error.
-func probeClaudeEndingCapability(ctx context.Context) (string, string) {
-	return probeClaudeEndingCapabilityWithTiming(ctx, defaultPiFeaturesProbeTimeout, defaultPiFeaturesWaitDelay)
+func probeClaudeEndingCapability(ctx context.Context, env ...string) (string, string) {
+	return probeClaudeEndingCapabilityWithTiming(ctx, defaultPiFeaturesProbeTimeout, defaultPiFeaturesWaitDelay, env...)
 }
 
-func probeClaudeEndingCapabilityWithTiming(ctx context.Context, probeTimeout, waitDelay time.Duration) (string, string) {
-	path, err := exec.LookPath("claude")
-	if err != nil || os.Getenv("CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME") != "" {
+func probeClaudeEndingCapabilityWithTiming(ctx context.Context, probeTimeout, waitDelay time.Duration, env ...string) (string, string) {
+	path, err := lookPathInEnv("claude", env)
+	if err != nil {
+		return run.EndingFooter, ""
+	}
+	disabled := os.Getenv("CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME")
+	if v, ok := envLookup(env, "CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME"); ok {
+		disabled = v
+	}
+	if disabled != "" {
 		return run.EndingFooter, ""
 	}
 	dir, err := os.MkdirTemp("", "tillr-claude-probe-")
@@ -927,7 +970,7 @@ func probeClaudeEndingCapabilityWithTiming(ctx context.Context, probeTimeout, wa
 	defer cancel()
 	cmd := exec.CommandContext(probe, path, "-p", "--setting-sources", "", "--continue")
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "YOLO_NO_LAUNCH_FLAGS=1")
+	cmd.Env = append(append(append([]string(nil), os.Environ()...), env...), "YOLO_NO_LAUNCH_FLAGS=1")
 	cmd.Stdin = strings.NewReader("")
 	cmd.WaitDelay = waitDelay
 	var stderr strings.Builder
@@ -977,14 +1020,14 @@ func (l *Loop) recordEndingCapabilities(ctx context.Context) error {
 		}
 		if filepath.Base(filepath.Dir(path)) == "pi" {
 			if !probed {
-				piCapability, piPath, piFeatures = probePiEndingCapability(ctx)
+				piCapability, piPath, piFeatures = probePiEndingCapability(ctx, l.cfg.ChildEnv...)
 				probed = true
 			}
 			capability = piCapability
 		}
 		if filepath.Base(filepath.Dir(path)) == "claude" && capability == run.EndingCallSuspends {
 			if !claudeProbed {
-				claudeCapability, _ = probeClaudeEndingCapability(ctx)
+				claudeCapability, _ = probeClaudeEndingCapability(ctx, l.cfg.ChildEnv...)
 				claudeProbed = true
 			}
 			capability = claudeCapability

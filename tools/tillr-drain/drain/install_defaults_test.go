@@ -21,6 +21,7 @@ func writeTestFile(t *testing.T, path, content string) {
 }
 
 func TestProcessStepsRunOmitsDefaultBackendsDir(t *testing.T) {
+	t.Parallel()
 	f, _ := passFixture(t)
 	// Place a decoy tools/tillr-run/backends in the consumer root.
 	decoyBackends := filepath.Join(f.root, "tools", "tillr-run", "backends")
@@ -85,6 +86,7 @@ printf '{"record_version":1,"kind":"run.record","id":"run-1","producer":{"system
 }
 
 func TestProcessStepsGateUsesTillrDrainForkGate(t *testing.T) {
+	t.Parallel()
 	f, _ := passFixture(t)
 	// Place a decoy tools/tillr-drain/fork-gate.py in the consumer root.
 	writeTestFile(t, filepath.Join(f.root, "tools", "tillr-drain", "fork-gate.py"), "import sys; sys.exit(99)\n")
@@ -95,14 +97,13 @@ func TestProcessStepsGateUsesTillrDrainForkGate(t *testing.T) {
 	if err := os.WriteFile(drainStub, []byte("#!/bin/sh\nprintf '%s' \"$*\" > "+calledFile+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-
 	steps := &ProcessSteps{
 		Root:        f.root,
 		Store:       f.storePath,
 		LaneRoot:    f.laneRoot,
 		Now:         time.Now,
 		GateProgram: "true",
+		ChildEnv:    []string{"PATH=" + binDir + string(os.PathListSeparator) + os.Getenv("PATH")},
 	}
 	worktree := filepath.Join(f.laneRoot, "lane-1", WorktreeDir)
 	if err := os.MkdirAll(worktree, 0o755); err != nil {

@@ -86,6 +86,8 @@ func continuationDispatchFixtureWithWorkflow(t *testing.T, command string, orpha
 	f, l := passFixture(t, "item-a")
 	l.cfg.Lanes = []string{"lane-1"}
 	steps := &continuationSteps{t: t, store: f.storePath, laneRoot: f.laneRoot, at: l.cfg.Now()}
+	useContinuationProcess(steps, continuationRunBin(t))
+	steps.process.Root = f.root
 	l.cfg.Steps = steps
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET allowed_paths = '["candidate.txt"]'`)
@@ -135,6 +137,7 @@ func settleContinuation(t *testing.T, l *Loop, result *LoopResult) {
 }
 
 func TestResumeReopensExaminedAttemptAndSettlesOnce(t *testing.T) {
+	t.Parallel()
 	for _, first := range []string{"kill -TERM $$", "exit 0"} {
 		t.Run(first, func(t *testing.T) {
 			f, l, steps, d := continuationDispatchFixtureWithWorkflow(t, first, true, false)
@@ -224,6 +227,7 @@ func replayContinuation(t *testing.T, f refusalLoopFixture) {
 }
 
 func TestResumeMultipleInterruptedSegmentsAndReplay(t *testing.T) {
+	t.Parallel()
 	f, l, steps, d := continuationDispatchFixtureWithWorkflow(t, "kill -TERM $$", true, false)
 	var result LoopResult
 	settleContinuation(t, l, &result)
@@ -264,6 +268,7 @@ func TestResumeMultipleInterruptedSegmentsAndReplay(t *testing.T) {
 }
 
 func TestResumeDoesNotReopenJudgedOrLandedAttempt(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{GateVerdictKind, "land.landing", candidateGatedKind} {
 		t.Run(kind, func(t *testing.T) {
 			f, l, steps, d := continuationDispatchFixtureWithWorkflow(t, "exit 0", true, false)
@@ -302,6 +307,7 @@ func TestResumeDoesNotReopenJudgedOrLandedAttempt(t *testing.T) {
 }
 
 func TestResumeKeepsBoundaryFaultAndSupersedesSegmentCandidate(t *testing.T) {
+	t.Parallel()
 	f, l, steps, d := continuationDispatchFixtureWithWorkflow(t, "exit 0", true, false)
 	var result LoopResult
 	settleContinuation(t, l, &result)

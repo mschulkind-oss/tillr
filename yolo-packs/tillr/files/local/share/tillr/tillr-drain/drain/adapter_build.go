@@ -101,6 +101,8 @@ func (s *ProcessSteps) standardAdapterArg(argv []string) int {
 func (s *ProcessSteps) stepCommand(ctx context.Context, argv []string, env []string) *exec.Cmd {
 	argv = append([]string(nil), argv...)
 	index := s.standardAdapterArg(argv)
+	mergedEnv := append(withoutProcessEnv(s.baseEnv(), "TILLR_LOOP_ADAPTER_BUILD", "TILLR_DRAIN_EXEC_LOOP_ADAPTER"), s.ChildEnv...)
+	mergedEnv = append(mergedEnv, env...)
 	var cmd *exec.Cmd
 	if index >= 0 {
 		exe, err := os.Executable()
@@ -109,10 +111,13 @@ func (s *ProcessSteps) stepCommand(ctx context.Context, argv []string, env []str
 		}
 		cmd = exec.CommandContext(ctx, exe, argv[index+1:]...)
 	} else {
-		cmd = exec.CommandContext(ctx, argv[0], argv[1:]...)
+		bin := argv[0]
+		if resolved, err := lookPathInEnv(bin, mergedEnv); err == nil {
+			bin = resolved
+		}
+		cmd = exec.CommandContext(ctx, bin, argv[1:]...)
 	}
-	cmd.Env = append(withoutProcessEnv(s.baseEnv(), "TILLR_LOOP_ADAPTER_BUILD", "TILLR_DRAIN_EXEC_LOOP_ADAPTER"), s.ChildEnv...)
-	cmd.Env = append(cmd.Env, env...)
+	cmd.Env = mergedEnv
 	cmd.Env = append(cmd.Env, stepBuildEnv())
 	if index >= 0 {
 		cmd.Env = append(cmd.Env, execLoopAdapterEnv)

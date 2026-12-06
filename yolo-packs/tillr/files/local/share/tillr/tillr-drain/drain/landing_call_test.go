@@ -38,6 +38,7 @@ exit 29
 `
 
 func TestLandingCallOfferAndFooterSettlement(t *testing.T) {
+	t.Parallel()
 	for _, offers := range []bool{false, true} {
 		t.Run(map[bool]string{false: "footer", true: "killed-after-offer-is-written-run-ends-submitted"}[offers], func(t *testing.T) {
 			script := `set -eu; echo first > candidate.txt; git add candidate.txt; git commit -qm first; echo 'RESULT: done'`
@@ -97,6 +98,7 @@ func TestLandingCallOfferAndFooterSettlement(t *testing.T) {
 }
 
 func TestLandingCallRefusesSecondAnswer(t *testing.T) {
+	t.Parallel()
 	f, l := passFixture(t, "item-a")
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		if err := appendLandingCallEvent(tx, callOffered, "first", landingCall{landingOffer: landingOffer{CallID: "first"}, ItemID: "item-a", RunID: "writer"}, l.cfg.Now()); err != nil {
@@ -113,6 +115,7 @@ func TestLandingCallRefusesSecondAnswer(t *testing.T) {
 }
 
 func TestLandingStateIncludesPriorRefusalsAndOpenCalls(t *testing.T) {
+	t.Parallel()
 	f, l := passFixture(t)
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		for _, c := range []landingCall{
@@ -170,6 +173,7 @@ func returnedLandingFixture(t *testing.T, transcript string) (refusalLoopFixture
 }
 
 func TestReturnedLandingAnswerStaging(t *testing.T) {
+	t.Parallel()
 	for _, transcript := range []string{"", "/session/file.jsonl"} {
 		t.Run(map[bool]string{true: "path", false: "no-path"}[transcript != ""], func(t *testing.T) {
 			f, l, d, dir := returnedLandingFixture(t, transcript)
@@ -226,6 +230,7 @@ func TestReturnedLandingAnswerStaging(t *testing.T) {
 }
 
 func TestLandingCallDeliversRefusalsAsToolResults(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	adapter, err := filepath.Abs(filepath.Join("..", "..", "tillr-run", "backends", "pi", "run-pi"))
 	if err != nil {
@@ -267,12 +272,13 @@ with path.open('a') as out:
 `), 0700); err != nil {
 				t.Fatal(err)
 			}
-			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			childEnv := []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
 			script := "set -- first\n" + strings.Replace(standInLandingOffer, `"summary":"candidate"`, `"summary":"candidate","transcript":`+strconv.Quote(transcript), 1)
 			if stage == "fence" {
 				script = "mkdir -p .forks\n" + strings.ReplaceAll(strings.ReplaceAll(script, "candidate.txt", ".forks/outside.txt"), "git add ", "git add -f ")
 			}
 			f, l, steps, first := continuationDispatchFixture(t, script, false)
+			steps.process = &ProcessSteps{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, Now: l.cfg.Now, RunBin: continuationRunBin(t), ChildEnv: childEnv}
 			if stage == "fence" {
 				commitDenyListFixture(t, f.root)
 			}
@@ -336,7 +342,7 @@ with path.open('a') as out:
 				}
 			}
 			if scenario == "open-refusal" {
-				t.Setenv("LANDING_OPEN_REFUSAL", "1")
+				steps.process.ChildEnv = append(append([]string(nil), childEnv...), "LANDING_OPEN_REFUSAL=1")
 				writeForkFile(t, transcript, parked+`{"type":"compaction","id":"compacted","parentId":"offered"}`+"\n")
 			}
 			rec, log, err := steps.Run(ctx, *d.RunRequest)
@@ -439,6 +445,7 @@ with path.open('a') as out:
 }
 
 func TestLandingTranscriptIsWrittenBeforeAnswer(t *testing.T) {
+	t.Parallel()
 	_, l, d, dir := returnedLandingFixture(t, "/session/file.jsonl")
 	if err := os.Remove(filepath.Join(dir, landingAnswerFile)); err != nil {
 		t.Fatal(err)
@@ -459,6 +466,7 @@ func TestLandingTranscriptIsWrittenBeforeAnswer(t *testing.T) {
 }
 
 func TestLandingCallAnswerCannotExistBeforeOfferProcessExits(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f, l, _, d := continuationDispatchFixture(t, "set -- first\n"+standInLandingOffer, false)
 	rec := run.Record{RunID: d.RunRequest.RunID}
@@ -484,6 +492,7 @@ func TestLandingCallAnswerCannotExistBeforeOfferProcessExits(t *testing.T) {
 }
 
 func TestLandingMessageWaitsForRunEnd(t *testing.T) {
+	t.Parallel()
 	f, l, d, dir := returnedLandingFixture(t, "")
 	if err := os.WriteFile(filepath.Join(dir, "landing-delivery"), []byte("message\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -510,6 +519,7 @@ func TestLandingMessageWaitsForRunEnd(t *testing.T) {
 }
 
 func TestLandingDeliveryForms(t *testing.T) {
+	t.Parallel()
 	for _, form := range []string{"message", "tool-result", "absent"} {
 		t.Run(form, func(t *testing.T) {
 			f, l, d, dir := returnedLandingFixture(t, "")
@@ -582,6 +592,7 @@ func TestLandingDeliveryForms(t *testing.T) {
 }
 
 func TestLandingCallLoopRecordsShippedCapabilities(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name           string
 		script         string
@@ -617,8 +628,8 @@ func TestLandingCallLoopRecordsShippedCapabilities(t *testing.T) {
 				t.Fatal(err)
 			}
 			fakeClaude(t, bin, "echo 'No conversation found to continue' >&2; exit 1")
-			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 			f, l := passFixture(t)
+			l.cfg.ChildEnv = []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
 			l.cfg.Policy.Backends = map[string]Backend{}
 			want := map[string]string{}
 			for _, name := range []string{"agy", "claude", "muse", "pi"} {
@@ -676,6 +687,7 @@ func TestLandingCallLoopRecordsShippedCapabilities(t *testing.T) {
 }
 
 func TestLandingCallLoopWithoutPiBackendSkipsProbe(t *testing.T) {
+	t.Parallel()
 	bin := t.TempDir()
 	marker := filepath.Join(bin, "pi-started")
 	piPath := filepath.Join(bin, "pi")
@@ -683,8 +695,8 @@ func TestLandingCallLoopWithoutPiBackendSkipsProbe(t *testing.T) {
 		t.Fatal(err)
 	}
 	fakeClaude(t, bin, "echo 'No conversation found to continue' >&2; exit 1")
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	f, l := passFixture(t)
+	l.cfg.ChildEnv = []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
 	l.cfg.Policy.Backends = map[string]Backend{}
 	want := map[string]string{}
 	for _, name := range []string{"agy", "claude", "muse"} {
@@ -725,6 +737,7 @@ func TestLandingCallLoopWithoutPiBackendSkipsProbe(t *testing.T) {
 }
 
 func TestLandingCallClosesOnProvenSupersededOrWithdrawn(t *testing.T) {
+	t.Parallel()
 	for _, outcome := range []string{"proven", "superseded", "withdrawn"} {
 		t.Run(outcome, func(t *testing.T) {
 			ctx := context.Background()
@@ -779,6 +792,7 @@ func TestLandingCallClosesOnProvenSupersededOrWithdrawn(t *testing.T) {
 }
 
 func TestLandingCallReplayDistinguishesOpenSettledAndDuplicate(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f, l, steps, d := continuationDispatchFixture(t, "set -- first\n"+standInLandingOffer, false)
 	req := *d.RunRequest
@@ -828,6 +842,7 @@ func TestLandingCallReplayDistinguishesOpenSettledAndDuplicate(t *testing.T) {
 }
 
 func TestLandingCallReplayRejectsChangedHeadOrBase(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f, l, _, d := continuationDispatchFixture(t, "set -- first\n"+standInLandingOffer, false)
 	rec := run.Record{RunID: d.RunRequest.RunID}
@@ -857,6 +872,7 @@ func TestLandingCallReplayRejectsChangedHeadOrBase(t *testing.T) {
 }
 
 func TestLandingCallAnswersJudgeAndRevertFromTheirDurableRecords(t *testing.T) {
+	t.Parallel()
 	for _, outcome := range []string{"judge", "reverted"} {
 		t.Run(outcome, func(t *testing.T) {
 			ctx := context.Background()
@@ -910,6 +926,7 @@ func TestLandingCallAnswersJudgeAndRevertFromTheirDurableRecords(t *testing.T) {
 }
 
 func TestLandingCallIdenticalRefusalWaitsForDesign(t *testing.T) {
+	t.Parallel()
 	f, l := designSeatFixture(t)
 	for _, id := range []string{"first", "second"} {
 		p := mustPlan(t, l)[0]
@@ -934,6 +951,7 @@ func TestLandingCallIdenticalRefusalWaitsForDesign(t *testing.T) {
 }
 
 func TestLandingCallFooterLandingDoesNotTakeWriter(t *testing.T) {
+	t.Parallel()
 	f, l := passFixture(t, "item-a")
 	fixtureWrite(t, f, func(_ *store.Tx) error {
 		// A footer-only landing must not wait on the writer already held here.
@@ -944,6 +962,7 @@ func TestLandingCallFooterLandingDoesNotTakeWriter(t *testing.T) {
 }
 
 func TestLandingResultPersisted(t *testing.T) {
+	t.Parallel()
 	answer := landingAnswer{CallID: "c", Kind: "refused", Text: "ANSWER: refused"}
 	header := `{"type":"session","id":"s"}` + "\n"
 	result := `{"type":"message","id":"r","parentId":null,"message":{"role":"toolResult","toolName":"land","toolCallId":"c","isError":true,"content":[{"type":"text","text":"ANSWER: refused"}],"details":{"call_id":"c","kind":"refused","text":"ANSWER: refused"}}}` + "\n"
@@ -975,6 +994,7 @@ func fakeClaude(t *testing.T, dir, script string) {
 }
 
 func TestLandingCallLoopRecordsClaudeCallSuspendsOnlyWhenTheBinaryProbesSo(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, script, want string }{
 		{"binary knows deferred resume", "echo 'No deferred tool marker found in the resumed session' >&2; exit 1", run.EndingCallSuspends},
 		{"binary predates it", "echo 'No conversation found to continue' >&2; exit 1", run.EndingFooter},
@@ -982,9 +1002,11 @@ func TestLandingCallLoopRecordsClaudeCallSuspendsOnlyWhenTheBinaryProbesSo(t *te
 		t.Run(tc.name, func(t *testing.T) {
 			bin := t.TempDir()
 			fakeClaude(t, bin, tc.script)
-			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-			t.Setenv("CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME", "")
 			f, l := passFixture(t)
+			l.cfg.ChildEnv = []string{
+				"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"),
+				"CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME=",
+			}
 			adapter, err := filepath.Abs(filepath.Join("..", "..", "tillr-run", "backends", "claude", "run"))
 			if err != nil {
 				t.Fatal(err)
@@ -1014,6 +1036,7 @@ func TestLandingCallLoopRecordsClaudeCallSuspendsOnlyWhenTheBinaryProbesSo(t *te
 // A restart run whose worker session is missing opens a fresh session, so the old call
 // cannot be answered as a call: the outcome goes in the brief and staging succeeds.
 func TestLandingAnswerForMissingSessionGoesInBrief(t *testing.T) {
+	t.Parallel()
 	_, l, d, dir := returnedLandingFixture(t, "")
 	if err := os.Remove(filepath.Join(dir, landingAnswerFile)); err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
@@ -1031,6 +1054,7 @@ func TestLandingAnswerForMissingSessionGoesInBrief(t *testing.T) {
 }
 
 func TestClearStaleLandingOfferOnResumeAndRestage(t *testing.T) {
+	t.Parallel()
 	t.Run("runContinuation clears stale offer after base_sha change", func(t *testing.T) {
 		ctx := context.Background()
 		f, l, _, d := continuationDispatchFixture(t, "echo continuation\n", false)
@@ -1222,6 +1246,7 @@ func (s stepFunc) Land(ctx context.Context, c Candidate) (LandOutcome, error) {
 }
 
 func TestLandingOfferMissingCommitAutoRetries(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("intake returns landingOfferMissingCommit", func(t *testing.T) {
@@ -1395,6 +1420,7 @@ func TestLandingOfferMissingCommitAutoRetries(t *testing.T) {
 }
 
 func TestAnswerLandingRefusalSkipsAlreadyAnsweredCalls(t *testing.T) {
+	t.Parallel()
 	f := newRefusalLoopFixture(t, "item-a")
 	l := f.loop(t, &recordingSteps{}, &LaneStager{
 		Root:     f.root,
@@ -1483,6 +1509,7 @@ func TestAnswerLandingRefusalSkipsAlreadyAnsweredCalls(t *testing.T) {
 }
 
 func TestCallAlreadyAnsweredSettleFaultClears(t *testing.T) {
+	t.Parallel()
 	f, l, _ := workflowLoopFixture(t, "")
 	ctx := context.Background()
 	if err := l.holdItemFault(ctx, Candidate{ItemID: "item-a", RunID: "run-item-a-a1-n1", LaneID: "lane-1"}, ReasonSettleFailed, `settle: call "call_MHxMWmUxQ1VpQ21PUjE3NDY4aFo" already has a call.answered event`); err != nil {
