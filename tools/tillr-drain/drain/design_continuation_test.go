@@ -150,6 +150,12 @@ func TestDesignContinuationRejectsStaleClaimForItsLane(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedRefusalItem(t, db, "item-b")
+	if err := db.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET rank = 'a' WHERE item_id = 'item-b'`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	db.Close()
 	stale := decisionFor(t, l, "item-b")
 	if stale.decision.Action != ActionDispatch || stale.decision.LaneID != "lane-1" {

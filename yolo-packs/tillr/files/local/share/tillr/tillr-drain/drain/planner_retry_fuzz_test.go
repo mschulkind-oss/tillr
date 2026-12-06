@@ -405,7 +405,15 @@ func TestRetryAcceptsADesignRunWhoseConflictWaitsOnTheWhale(t *testing.T) {
 			s := openFixture(t, h.f.storePath)
 			defer s.Close()
 			if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
-				for id := range func() map[string]bool { m, _ := desk.DesignRunsOf(r, "item-a"); return m }() {
+				cs, err := item.ReadConflicts(r)
+				if err != nil {
+					return err
+				}
+				runs, err := desk.DesignRunsOf(r, "item-a")
+				if err != nil {
+					return err
+				}
+				if id := cs["item-a"].DesignRunID; runs[id] {
 					named = id
 				}
 				return nil
@@ -417,6 +425,12 @@ func TestRetryAcceptsADesignRunWhoseConflictWaitsOnTheWhale(t *testing.T) {
 			}
 			if err := h.probeRetry(named); err != nil {
 				t.Fatalf("retry of design run %s refused with the conflict %s/%s: %v", named, c.status, c.waiting, err)
+			}
+			if design != named {
+				err := h.probeRetry(design)
+				if err == nil || moverLoopMoves(err) || !strings.Contains(err.Error(), named) {
+					t.Fatalf("retry of older design run %s with conflict %s/%s naming %s = %v, want refusal naming %s", design, c.status, c.waiting, named, err, named)
+				}
 			}
 		})
 	}

@@ -104,7 +104,7 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 	case (c.Status == "raised" || c.Status == "awaiting") && (c.WaitingOn == "whale" || c.WaitingOn == "owner") && c.DesignRunID == req.RunID:
 		// The planner holds this conflict for the whale or the owner, never for the design
 		// seat (conflictDecision), so no one else moves it: the retry raises it again.
-	case (c.Status == "owner" || c.Status == "whale") && c.DesignRunID != "":
+	case (c.Status == "owner" || c.Status == "whale" || ((c.Status == "raised" || c.Status == "awaiting") && (c.WaitingOn == "whale" || c.WaitingOn == "owner"))) && c.DesignRunID != "":
 		return nil, drainmodel.Usagef("design run %q is not the one item %q's conflict %s now names: that is design run %s. The accepted command: %s", req.RunID, req.ItemID, c.ConflictID, c.DesignRunID, RetryCommand(req.ItemID, c.DesignRunID, ""))
 	case (c.Status == "raised" || c.Status == "awaiting") && (clearableFault || nodeFailed):
 		// An active resume-failed or settle-failed fault, or a node-failed hold on

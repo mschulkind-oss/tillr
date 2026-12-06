@@ -140,6 +140,7 @@ func main() {
 	}
 	cmd := exec.Command("go", "run", "-mod=mod", ".")
 	cmd.Dir = probeDir
+	cmd.Env = append(os.Environ(), "GOPROXY=off", "GOSUMDB=off")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("shard assignment: %v\n%s", err, out)
 	}
