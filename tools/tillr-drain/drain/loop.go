@@ -2928,6 +2928,14 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			}
 		}
 		endPrepare()
+		if handled, rebaseErr := l.advanceStaleWorkflowSpecForLandedBlockers(ctx, &decision, &spec, mainSHA, result); rebaseErr != nil {
+			if holdErr := failStage("advance stale workflow base", rebaseErr); holdErr != nil {
+				return nil, holdErr
+			}
+			continue
+		} else if handled {
+			continue
+		}
 		endStageLane := timeHandoffPhase(ctx, "stage_lane")
 		observation, observeErr := pipelineStart(l.cfg.Root, spec.RunID, "stage")
 		if observeErr != nil {

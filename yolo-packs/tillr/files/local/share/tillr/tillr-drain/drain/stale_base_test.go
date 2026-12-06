@@ -1,6 +1,7 @@
 package drain
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -574,5 +575,228 @@ func TestStageRefusesResettingWorktreeBackwardPastLandedBlockedBy(t *testing.T) 
 	}
 	if _, err := os.Stat(filepath.Join(wt, "internal", "storegc", "gc.go")); err != nil {
 		t.Fatalf("internal/storegc/gc.go was stripped: %v", err)
+	}
+}
+
+func TestStageDispatchesWorkflowContinuationRebasesOntoLandedBlocker(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-blocker", "item-cont")
+	var report bytes.Buffer
+	l.cfg.Report = &report
+	oldBase := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	wf := &Workflow{
+		Name: "two-piece", Version: 1,
+		Stages: []WorkflowStage{
+			{ID: "piece1", Kind: "agent", Seat: "build", Access: "write", WriteScope: WorkflowScope{Paths: []string{"piece1.txt"}}},
+			{ID: "piece2", Kind: "agent", Seat: "build", Access: "write", WriteScope: WorkflowScope{Paths: []string{"piece2.txt"}}},
+		},
+	}
+
+	// Stage item-cont on its retained lane at oldBase and commit piece1 work (unlanded continuation commit).
+	stager := &LaneStager{
+		Root:     f.root,
+		Store:    f.storePath,
+		LaneRoot: f.laneRoot,
+		Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"),
+		Now:      l.cfg.Now,
+	}
+	l.cfg.Stage = stager
+	if err := stager.Stage(ctx, StageSpec{
+		LaneID:     "item-cont",
+		ItemID:     "item-cont",
+		RunID:      "run-cont-1",
+		Backend:    "fixture",
+		BaseSHA:    oldBase,
+		WorkingDir: WorktreeDir,
+		TimeoutMS:  60000,
+		Node:       &wf.Stages[0],
+	}); err != nil {
+		t.Fatalf("initial Stage at oldBase: %v", err)
+	}
+	laneDir := l.laneDirPath("item-cont")
+	wt := l.laneTarget("item-cont")
+	writeForkFile(t, filepath.Join(wt, "piece1.txt"), "piece 1 work\n")
+	runGit(t, wt, "add", "piece1.txt")
+	runGit(t, wt, "commit", "-qm", "piece1 work")
+	p1Head := runGit(t, wt, "rev-parse", "HEAD")
+
+	// item-blocker lands on trunk AFTER oldBase, with no trunk-green.json written to item-cont's lane.
+	writeForkFile(t, filepath.Join(f.root, "blocker.txt"), "blocker landed\n")
+	runGit(t, f.root, "add", "blocker.txt")
+	runGit(t, f.root, "commit", "-qm", "item-blocker landed")
+	blockerSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='item-blocker'`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO item_edges(item_id,blocked_by,kind) VALUES('item-cont','item-blocker','blocked_by')`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO landings(landing_id,item_id,run_id,verdict_id,result,base_sha,head_sha,trunk_before,trunk_after,event_seq) VALUES('l-blocker','item-blocker','run-blocker','v-blocker','landed',?,?,?,?,1)`,
+			oldBase, blockerSHA, oldBase, blockerSHA)
+		return err
+	})
+
+	d := Decision{
+		Action:         ActionDispatch,
+		ItemID:         "item-cont",
+		LaneID:         "item-cont",
+		Workflow:       wf,
+		NodeIndex:      1,
+		NodeBaseSHA:    p1Head,
+		NodeStartRunID: "run-cont-1",
+		Attempt:        1,
+		RunRequest: &run.Request{
+			RunID:      "run-cont-2",
+			ItemID:     "item-cont",
+			LaneID:     "item-cont",
+			Backend:    "fixture",
+			WorkingDir: WorktreeDir,
+			Command:    []string{"true"},
+		},
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, dispatchStartedKind, d.RunRequest.RunID, pendingWork{
+			Decision: d,
+			BaseSHA:  oldBase,
+		}, l.cfg.Now())
+	})
+	staged, err := l.stageDispatches(ctx, []Decision{d}, blockerSHA, &LoopResult{})
+	if err != nil {
+		t.Fatalf("stageDispatches: %v", err)
+	}
+	if len(staged) != 1 {
+		t.Fatalf("staged = %d, want 1 (lane must stage and dispatch, not hold on stale-base)\n%s", len(staged), report.String())
+	}
+	if l.laneRefusedNow {
+		t.Fatalf("laneRefusedNow = true, want false")
+	}
+	newHead := runGit(t, wt, "rev-parse", "HEAD")
+	if staged[0].NodeBaseSHA != newHead || newHead == p1Head || newHead == blockerSHA {
+		t.Fatalf("staged NodeBaseSHA = %s (HEAD=%s), want rebased commit distinct from %s and %s",
+			staged[0].NodeBaseSHA, newHead, p1Head, blockerSHA)
+	}
+	if ok, err := containsCommit(ctx, f.root, blockerSHA, newHead); err != nil || !ok {
+		t.Fatalf("rebased HEAD %s does not descend from landed blocker %s (ok=%v err=%v)", newHead, blockerSHA, ok, err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(wt, "piece1.txt")); err != nil || string(raw) != "piece 1 work\n" {
+		t.Fatalf("piece1.txt after rebase = %q, %v; want preserved continuation commit", string(raw), err)
+	}
+	if got := l.laneFile("item-cont", ItemBaseSHAFile); got != blockerSHA {
+		t.Fatalf("ItemBaseSHAFile = %s, want %s", got, blockerSHA)
+	}
+	if got := l.laneFile("item-cont", BaseSHAFile); got != newHead {
+		t.Fatalf("BaseSHAFile = %s, want %s", got, newHead)
+	}
+	briefRaw, err := os.ReadFile(filepath.Join(laneDir, BriefFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	brief := string(briefRaw)
+	if !strings.Contains(brief, "- **Base sha:** "+newHead) {
+		t.Fatalf("brief missing updated Base sha %s:\n%s", newHead, brief)
+	}
+	if !strings.Contains(brief, "Base advanced:") {
+		t.Fatalf("brief missing Base advanced note:\n%s", brief)
+	}
+}
+
+func TestStageDispatchesWorkflowRestartAdvancesStaleBaseOntoLandedBlocker(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-blocker", "item-restart")
+	var report bytes.Buffer
+	l.cfg.Report = &report
+	oldBase := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	wf := &Workflow{
+		Name: "two-piece", Version: 1,
+		Stages: []WorkflowStage{
+			{ID: "piece1", Kind: "agent", Seat: "build", Access: "write", WriteScope: WorkflowScope{Paths: []string{"piece1.txt"}}},
+			{ID: "piece2", Kind: "agent", Seat: "build", Access: "write", WriteScope: WorkflowScope{Paths: []string{"piece2.txt"}}},
+		},
+	}
+
+	stager := &LaneStager{
+		Root:     f.root,
+		Store:    f.storePath,
+		LaneRoot: f.laneRoot,
+		Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"),
+		Now:      l.cfg.Now,
+	}
+	l.cfg.Stage = stager
+	if err := stager.Stage(ctx, StageSpec{
+		LaneID:     "item-restart",
+		ItemID:     "item-restart",
+		RunID:      "run-restart-1",
+		Backend:    "fixture",
+		BaseSHA:    oldBase,
+		WorkingDir: WorktreeDir,
+		TimeoutMS:  60000,
+		Node:       &wf.Stages[0],
+	}); err != nil {
+		t.Fatalf("initial Stage at oldBase: %v", err)
+	}
+
+	// item-blocker lands on trunk AFTER oldBase.
+	writeForkFile(t, filepath.Join(f.root, "blocker.txt"), "blocker landed\n")
+	runGit(t, f.root, "add", "blocker.txt")
+	runGit(t, f.root, "commit", "-qm", "item-blocker landed")
+	blockerSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='item-blocker'`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO item_edges(item_id,blocked_by,kind) VALUES('item-restart','item-blocker','blocked_by')`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO landings(landing_id,item_id,run_id,verdict_id,result,base_sha,head_sha,trunk_before,trunk_after,event_seq) VALUES('l-blocker','item-blocker','run-blocker','v-blocker','landed',?,?,?,?,1)`,
+			oldBase, blockerSHA, oldBase, blockerSHA)
+		return err
+	})
+
+	// WorkflowRestart at NodeIndex 0 with NodeBaseSHA=oldBase (and no prior run commit)
+	// previously set spec.BaseSHA=oldBase and hit refuseStaleBlockedByBase -> ReasonStaleBase.
+	d := Decision{
+		Action:          ActionDispatch,
+		ItemID:          "item-restart",
+		LaneID:          "item-restart",
+		Workflow:        wf,
+		NodeIndex:       0,
+		NodeBaseSHA:     oldBase,
+		WorkflowRestart: true,
+		Attempt:         1,
+		RunRequest: &run.Request{
+			RunID:      "run-restart-2",
+			ItemID:     "item-restart",
+			LaneID:     "item-restart",
+			Backend:    "fixture",
+			WorkingDir: WorktreeDir,
+			Command:    []string{"true"},
+		},
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, dispatchStartedKind, d.RunRequest.RunID, pendingWork{
+			Decision: d,
+			BaseSHA:  oldBase,
+		}, l.cfg.Now())
+	})
+	staged, err := l.stageDispatches(ctx, []Decision{d}, blockerSHA, &LoopResult{})
+	if err != nil {
+		t.Fatalf("stageDispatches: %v", err)
+	}
+	if len(staged) != 1 {
+		t.Fatalf("staged = %d, want 1 (must advance stale base onto landed blocker)\n%s", len(staged), report.String())
+	}
+	if l.laneRefusedNow {
+		t.Fatalf("laneRefusedNow = true, want false")
+	}
+	if staged[0].NodeBaseSHA != blockerSHA {
+		t.Fatalf("staged NodeBaseSHA = %s, want %s", staged[0].NodeBaseSHA, blockerSHA)
+	}
+	if got := runGit(t, l.laneTarget("item-restart"), "rev-parse", "HEAD"); got != blockerSHA {
+		t.Fatalf("worktree HEAD = %s, want %s", got, blockerSHA)
 	}
 }

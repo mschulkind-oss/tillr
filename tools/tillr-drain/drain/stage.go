@@ -1454,20 +1454,19 @@ func (s *LaneStager) clearFailedAdd(ctx context.Context, worktree string, addErr
 	return addErr
 }
 
-// refuseStaleBlockedByBase refuses to stage or reset a lane worktree onto a base SHA
-// that predates any already-landed blocked_by dependency's trunk landing commit.
-func (s *LaneStager) refuseStaleBlockedByBase(ctx context.Context, spec StageSpec) error {
-	if s.Store == "" || s.Root == "" || spec.ItemID == "" || spec.BaseSHA == "" {
-		return nil
-	}
-	type blockerLanding struct {
-		blocker string
-		sha     string
+type blockerLanding struct {
+	blocker string
+	sha     string
+}
+
+func readLandedBlockedBySHAs(ctx context.Context, storePath, itemID string) ([]blockerLanding, error) {
+	if storePath == "" || itemID == "" {
+		return nil, nil
 	}
 	var landings []blockerLanding
-	st, err := store.OpenRead(ctx, s.Store)
+	st, err := store.OpenRead(ctx, storePath)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer st.Close()
 	err = st.ReadTx(ctx, func(r *store.Reader) error {
@@ -1482,7 +1481,7 @@ func (s *LaneStager) refuseStaleBlockedByBase(ctx context.Context, spec StageSpe
 			  AND COALESCE(NULLIF(e.kind, ''), ?) = ?
 			  AND i.state = ?
 			ORDER BY e.blocked_by`,
-			spec.ItemID, item.EdgeKindBlockedBy, item.EdgeKindBlockedBy, drainmodel.StateLanded)
+			itemID, item.EdgeKindBlockedBy, item.EdgeKindBlockedBy, drainmodel.StateLanded)
 		if err != nil {
 			return err
 		}
@@ -1524,6 +1523,19 @@ func (s *LaneStager) refuseStaleBlockedByBase(ctx context.Context, spec StageSpe
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return landings, nil
+}
+
+// refuseStaleBlockedByBase refuses to stage or reset a lane worktree onto a base SHA
+// that predates any already-landed blocked_by dependency's trunk landing commit.
+func (s *LaneStager) refuseStaleBlockedByBase(ctx context.Context, spec StageSpec) error {
+	if s.Store == "" || s.Root == "" || spec.ItemID == "" || spec.BaseSHA == "" {
+		return nil
+	}
+	landings, err := readLandedBlockedBySHAs(ctx, s.Store, spec.ItemID)
 	if err != nil {
 		return err
 	}

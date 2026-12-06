@@ -557,11 +557,44 @@ func (l *Loop) unmergedReports(ctx context.Context, candidate Candidate) []strin
 	return reports
 }
 
+// latestLandedBlockerTarget returns the furthest-ahead landed blocked_by
+// dependency commit on mainSHA that is strictly ahead of baseSHA.
+func latestLandedBlockerTarget(ctx context.Context, storePath, root, itemID, baseSHA, mainSHA string) (targetSHA, blockerID string, err error) {
+	if storePath == "" || root == "" || itemID == "" || baseSHA == "" || mainSHA == "" {
+		return "", "", nil
+	}
+	landings, err := readLandedBlockedBySHAs(ctx, storePath, itemID)
+	if err != nil {
+		return "", "", err
+	}
+	for _, bl := range landings {
+		if !lanepool.IsFullHexSHA(bl.sha) || bl.sha == baseSHA {
+			continue
+		}
+		afterBase, aErr := lanepool.ContainsCommit(ctx, root, baseSHA, bl.sha)
+		if aErr != nil || !afterBase {
+			continue
+		}
+		onMain, mErr := lanepool.ContainsCommit(ctx, root, bl.sha, mainSHA)
+		if mErr != nil || !onMain {
+			continue
+		}
+		if targetSHA == "" {
+			targetSHA, blockerID = bl.sha, bl.blocker
+			continue
+		}
+		if ahead, err := lanepool.ContainsCommit(ctx, root, targetSHA, bl.sha); err == nil && ahead {
+			targetSHA, blockerID = bl.sha, bl.blocker
+		}
+	}
+	return targetSHA, blockerID, nil
+}
+
 // betweenNodeRebaseTrunkGreen linearly rebases an unapplied actionable
-// <lane>/trunk-green.json target between sequential workflow nodes on the primary
-// item worktree. If the rebase conflicts, it aborts cleanly, pins the worktree head
-// via preserveWork, and routes the conflict uncounted via conflictFix (returning
-// handled=true).
+// <lane>/trunk-green.json target (or a newer landed blocked_by dependency commit)
+// between sequential workflow nodes on the primary item worktree. If the rebase
+// conflicts, it aborts cleanly, pins the worktree head via preserveWork, and routes
+// the conflict uncounted via conflictFix (returning handled=true).
 func (l *Loop) betweenNodeRebaseTrunkGreen(ctx context.Context, decision *Decision, spec *StageSpec, mainSHA string, result *LoopResult) (bool, error) {
 	if l.nonLanding || l.cfg.Root == "" || l.cfg.LaneRoot == "" || decision == nil || decision.LaneID == "" || decision.Workflow == nil || decision.NodeIndex <= 0 {
 		return false, nil
@@ -575,19 +608,17 @@ func (l *Loop) betweenNodeRebaseTrunkGreen(ctx context.Context, decision *Decisi
 	if decision.RunRequest != nil && strings.HasPrefix(decision.RunRequest.WorkingDir, "nodes/") {
 		return false, nil
 	}
-	laneDir := l.laneDirPath(decision.LaneID)
-	tg, hasTG, tgErr := trunkgreen.Read(laneDir)
-	if tgErr != nil || !hasTG {
-		return false, tgErr
-	}
-	if (tg.State != trunkgreen.StateGreenAdvanced && tg.State != trunkgreen.StateCheckRepairedOnTip) || tg.TargetSHA == "" {
-		return false, nil
-	}
 	itemBase := l.laneFile(decision.LaneID, ItemBaseSHAFile)
 	if itemBase == "" {
 		itemBase = l.laneFile(decision.LaneID, BaseSHAFile)
 	}
-	if itemBase == "" || tg.TargetSHA == itemBase {
+	if itemBase == "" && spec != nil {
+		itemBase = spec.ItemBaseSHA
+		if itemBase == "" {
+			itemBase = spec.KeptItemBaseSHA
+		}
+	}
+	if itemBase == "" {
 		return false, nil
 	}
 	if mainSHA == "" {
@@ -597,22 +628,148 @@ func (l *Loop) betweenNodeRebaseTrunkGreen(ctx context.Context, decision *Decisi
 			return false, err
 		}
 	}
-	afterBase, err := lanepool.ContainsCommit(ctx, l.cfg.Root, itemBase, tg.TargetSHA)
-	if err != nil || !afterBase {
-		return false, err
+	laneDir := l.laneDirPath(decision.LaneID)
+	var targetSHA, targetReason string
+	tg, hasTG, tgErr := trunkgreen.Read(laneDir)
+	if tgErr != nil {
+		return false, tgErr
 	}
-	onMain, err := lanepool.ContainsCommit(ctx, l.cfg.Root, tg.TargetSHA, mainSHA)
-	if err != nil || !onMain {
-		return false, err
+	if hasTG && (tg.State == trunkgreen.StateGreenAdvanced || tg.State == trunkgreen.StateCheckRepairedOnTip) && tg.TargetSHA != "" && tg.TargetSHA != itemBase {
+		afterBase, err := lanepool.ContainsCommit(ctx, l.cfg.Root, itemBase, tg.TargetSHA)
+		if err != nil {
+			return false, err
+		}
+		onMain, err := lanepool.ContainsCommit(ctx, l.cfg.Root, tg.TargetSHA, mainSHA)
+		if err != nil {
+			return false, err
+		}
+		if afterBase && onMain {
+			targetSHA = tg.TargetSHA
+			targetReason = tg.State
+		}
+	}
+	blockerSHA, blockerID, bErr := latestLandedBlockerTarget(ctx, l.cfg.Store, l.cfg.Root, decision.ItemID, itemBase, mainSHA)
+	if bErr != nil {
+		return false, bErr
+	}
+	if blockerSHA != "" {
+		if targetSHA == "" {
+			targetSHA = blockerSHA
+			targetReason = "landed blocker " + blockerID
+		} else if ahead, err := lanepool.ContainsCommit(ctx, l.cfg.Root, targetSHA, blockerSHA); err == nil && ahead {
+			targetSHA = blockerSHA
+			targetReason = "landed blocker " + blockerID
+		}
+	}
+	if targetSHA == "" || targetSHA == itemBase {
+		return false, nil
 	}
 	worktree := l.laneTarget(decision.LaneID)
 	prevRunID := decision.NodeStartRunID
 	if spec != nil && spec.PreviousRunID != "" {
 		prevRunID = spec.PreviousRunID
 	}
+	return l.rebaseWorkflowLaneOntoTarget(ctx, decision, spec, laneDir, worktree, itemBase, targetSHA, targetReason, prevRunID, result)
+}
+
+// advanceStaleWorkflowSpecForLandedBlockers advances or rebases a workflow
+// continuation's stale retained base onto the latest landed blocked_by dependency
+// when betweenNodeRebaseTrunkGreen did not already run (such as NodeIndex == 0
+// restarts/continuations, WorkflowRestart, or fresh-candidate/retry returns).
+func (l *Loop) advanceStaleWorkflowSpecForLandedBlockers(ctx context.Context, decision *Decision, spec *StageSpec, mainSHA string, result *LoopResult) (bool, error) {
+	if l.nonLanding || l.cfg.Root == "" || l.cfg.LaneRoot == "" || l.cfg.Store == "" || decision == nil || spec == nil || decision.LaneID == "" || decision.Workflow == nil {
+		return false, nil
+	}
+	if IsTrunkFixer(decision.ItemID) || IsRemoteSyncItem(decision.ItemID) || l.laneForkTarget(decision.LaneID) != "" {
+		return false, nil
+	}
+	if len(decision.Parallel) > 0 || joinStage(*decision) {
+		return false, nil
+	}
+	if decision.RunRequest != nil && strings.HasPrefix(decision.RunRequest.WorkingDir, "nodes/") {
+		return false, nil
+	}
+	if decision.BlockConflict != nil || decision.ConflictID != "" || decision.DesignContinuationFrom != "" || len(decision.LeftUndone) > 0 || decision.SplitDonor != nil || decision.FreshNodeStage {
+		return false, nil
+	}
+	if mainSHA == "" {
+		var err error
+		mainSHA, err = l.revParse(ctx, l.cfg.Root, l.trunkRef())
+		if err != nil || mainSHA == "" {
+			return false, err
+		}
+	}
+	if !spec.Continue && spec.KeptHeadSHA == "" {
+		if spec.BaseSHA == "" {
+			return false, nil
+		}
+		blockerSHA, blockerID, err := latestLandedBlockerTarget(ctx, l.cfg.Store, l.cfg.Root, decision.ItemID, spec.BaseSHA, mainSHA)
+		if err != nil || blockerSHA == "" {
+			return false, err
+		}
+		oldBase := spec.BaseSHA
+		spec.BaseSHA = blockerSHA
+		if spec.ItemBaseSHA == "" || spec.ItemBaseSHA == oldBase {
+			spec.ItemBaseSHA = blockerSHA
+		}
+		if decision.NodeBaseSHA == oldBase {
+			decision.NodeBaseSHA = blockerSHA
+		}
+		spec.BaseAdvanceNote = fmt.Sprintf("Base advanced: moved stale base from %s onto landed blocker %s (%s) before staging.",
+			shortSHA(oldBase), blockerID, shortSHA(blockerSHA))
+		l.reportf("loop: advanced stale workflow base for %s from %s onto %s (landed blocker %s)\n",
+			decision.ItemID, shortSHA(oldBase), shortSHA(blockerSHA), blockerID)
+		return false, nil
+	}
+	var itemBase string
+	if !spec.Continue && spec.KeptItemBaseSHA != "" {
+		itemBase = spec.KeptItemBaseSHA
+	} else {
+		itemBase = l.laneFile(decision.LaneID, ItemBaseSHAFile)
+		if itemBase == "" {
+			itemBase = l.laneFile(decision.LaneID, BaseSHAFile)
+		}
+		if itemBase == "" {
+			itemBase = spec.ItemBaseSHA
+		}
+		if itemBase == "" {
+			itemBase = spec.BaseSHA
+		}
+	}
+	if itemBase == "" {
+		return false, nil
+	}
+	blockerSHA, blockerID, err := latestLandedBlockerTarget(ctx, l.cfg.Store, l.cfg.Root, decision.ItemID, itemBase, mainSHA)
+	if err != nil || blockerSHA == "" {
+		return false, err
+	}
+	if !spec.Continue && spec.KeptHeadSHA != "" && spec.KeptHeadSHA == itemBase {
+		spec.KeptHeadSHA = blockerSHA
+		spec.KeptItemBaseSHA = blockerSHA
+		spec.BaseSHA = blockerSHA
+		spec.ItemBaseSHA = blockerSHA
+		if decision.NodeBaseSHA == itemBase {
+			decision.NodeBaseSHA = blockerSHA
+		}
+		spec.BaseAdvanceNote = fmt.Sprintf("Base advanced: moved stale base from %s onto landed blocker %s (%s) before staging.",
+			shortSHA(itemBase), blockerID, shortSHA(blockerSHA))
+		l.reportf("loop: advanced stale workflow base for %s from %s onto %s (landed blocker %s)\n",
+			decision.ItemID, shortSHA(itemBase), shortSHA(blockerSHA), blockerID)
+		return false, nil
+	}
+	laneDir := l.laneDirPath(decision.LaneID)
+	worktree := l.laneTarget(decision.LaneID)
+	prevRunID := decision.NodeStartRunID
+	if spec.PreviousRunID != "" {
+		prevRunID = spec.PreviousRunID
+	}
+	return l.rebaseWorkflowLaneOntoTarget(ctx, decision, spec, laneDir, worktree, itemBase, blockerSHA, "landed blocker "+blockerID, prevRunID, result)
+}
+
+func (l *Loop) rebaseWorkflowLaneOntoTarget(ctx context.Context, decision *Decision, spec *StageSpec, laneDir, worktree, itemBase, targetSHA, targetReason, prevRunID string, result *LoopResult) (bool, error) {
 	restoredMissing := false
 	if _, statErr := os.Stat(filepath.Join(worktree, ".git")); os.IsNotExist(statErr) {
-		fresh, err := l.restageMissingWorktreeForBetweenNodeRebase(ctx, decision, spec, laneDir, worktree, prevRunID, tg)
+		fresh, err := l.restageMissingWorktreeForBetweenNodeRebase(ctx, decision, spec, laneDir, worktree, prevRunID, targetSHA, targetReason, itemBase)
 		if err != nil {
 			return false, err
 		}
@@ -638,14 +795,14 @@ func (l *Loop) betweenNodeRebaseTrunkGreen(ctx context.Context, decision *Decisi
 		return false, err
 	}
 	rebase := func() error {
-		_, err := l.git(ctx, worktree, "rebase", "--onto", tg.TargetSHA, itemBase)
+		_, err := l.git(ctx, worktree, "rebase", "--onto", targetSHA, itemBase)
 		if err != nil && boundary.IsIndexLockError(err) {
 			_, _ = l.git(ctx, worktree, "rebase", "--abort")
 		}
 		return err
 	}
 	if err := l.withLaneIndexLock(ctx, cand, rebase); err != nil {
-		conflictErr := l.abortCandidateRebase(ctx, cand, tg.TargetSHA, err)
+		conflictErr := l.abortCandidateRebase(ctx, cand, targetSHA, err)
 		c := asCandidateRebaseConflict(conflictErr)
 		if c == nil || l.cfg.Store == "" {
 			return false, conflictErr
@@ -665,12 +822,12 @@ func (l *Loop) betweenNodeRebaseTrunkGreen(ctx context.Context, decision *Decisi
 	if err != nil {
 		return false, err
 	}
-	if err := l.recordBetweenNodeBaseFiles(laneDir, decision.LaneID, prevRunID, tg.TargetSHA, newHead); err != nil {
+	if err := l.recordBetweenNodeBaseFiles(laneDir, decision.LaneID, prevRunID, targetSHA, newHead); err != nil {
 		return false, err
 	}
 	decision.NodeBaseSHA = newHead
 	if spec != nil {
-		spec.ItemBaseSHA = tg.TargetSHA
+		spec.ItemBaseSHA = targetSHA
 		spec.BaseSHA = newHead
 		if restoredMissing {
 			spec.Continue = true
@@ -678,17 +835,17 @@ func (l *Loop) betweenNodeRebaseTrunkGreen(ctx context.Context, decision *Decisi
 			spec.KeptItemBaseSHA = ""
 		} else {
 			if spec.KeptItemBaseSHA != "" {
-				spec.KeptItemBaseSHA = tg.TargetSHA
+				spec.KeptItemBaseSHA = targetSHA
 			}
 			if spec.KeptHeadSHA != "" {
 				spec.KeptHeadSHA = newHead
 			}
 		}
 		spec.BaseAdvanceNote = fmt.Sprintf("Base advanced: rebased prior node work from %s onto %s (%s) before staging this node; node base is %s.",
-			shortSHA(itemBase), shortSHA(tg.TargetSHA), tg.State, shortSHA(newHead))
+			shortSHA(itemBase), shortSHA(targetSHA), targetReason, shortSHA(newHead))
 	}
 	l.reportf("loop: rebased %s between nodes onto %s (%s, node base %s)\n",
-		decision.ItemID, shortSHA(tg.TargetSHA), tg.State, shortSHA(newHead))
+		decision.ItemID, shortSHA(targetSHA), targetReason, shortSHA(newHead))
 	return false, nil
 }
 
@@ -716,9 +873,9 @@ func (l *Loop) recordBetweenNodeBaseFiles(laneDir, laneID, prevRunID, itemBaseSH
 // restageMissingWorktreeForBetweenNodeRebase recovers when a lane worktree's .git
 // is absent (for example after LRU worktree GC deleted a held lane's worktree).
 // When a prior candidate commit can be resolved, it restores the worktree at that
-// commit so betweenNodeRebaseTrunkGreen can rebase it onto tg.TargetSHA. Otherwise
-// it stages a fresh worktree directly at tg.TargetSHA and returns fresh=true.
-func (l *Loop) restageMissingWorktreeForBetweenNodeRebase(ctx context.Context, decision *Decision, spec *StageSpec, laneDir, worktree, prevRunID string, tg trunkgreen.Status) (bool, error) {
+// commit so rebaseWorkflowLaneOntoTarget can rebase it onto targetSHA. Otherwise
+// it stages a fresh worktree directly at targetSHA and returns fresh=true.
+func (l *Loop) restageMissingWorktreeForBetweenNodeRebase(ctx context.Context, decision *Decision, spec *StageSpec, laneDir, worktree, prevRunID, targetSHA, targetReason, itemBase string) (bool, error) {
 	var candidates []string
 	if spec != nil && spec.KeptHeadSHA != "" {
 		candidates = append(candidates, spec.KeptHeadSHA)
@@ -735,7 +892,7 @@ func (l *Loop) restageMissingWorktreeForBetweenNodeRebase(ctx context.Context, d
 	var restoreHead string
 	for _, ref := range candidates {
 		sha, err := l.revParse(ctx, l.cfg.Root, ref+"^{commit}")
-		if err == nil && sha != "" {
+		if err == nil && sha != "" && sha != itemBase {
 			restoreHead = sha
 			break
 		}
@@ -756,25 +913,25 @@ func (l *Loop) restageMissingWorktreeForBetweenNodeRebase(ctx context.Context, d
 	if err := stager.ensureWorktree(ctx, StageSpec{
 		LaneID:  decision.LaneID,
 		ItemID:  decision.ItemID,
-		BaseSHA: tg.TargetSHA,
+		BaseSHA: targetSHA,
 	}, laneDir, worktree); err != nil {
 		return false, err
 	}
-	if err := l.recordBetweenNodeBaseFiles(laneDir, decision.LaneID, prevRunID, tg.TargetSHA, tg.TargetSHA); err != nil {
+	if err := l.recordBetweenNodeBaseFiles(laneDir, decision.LaneID, prevRunID, targetSHA, targetSHA); err != nil {
 		return false, err
 	}
-	decision.NodeBaseSHA = tg.TargetSHA
+	decision.NodeBaseSHA = targetSHA
 	if spec != nil {
-		spec.ItemBaseSHA = tg.TargetSHA
-		spec.BaseSHA = tg.TargetSHA
+		spec.ItemBaseSHA = targetSHA
+		spec.BaseSHA = targetSHA
 		spec.KeptHeadSHA = ""
 		spec.KeptItemBaseSHA = ""
 		spec.Continue = false
 		spec.BaseAdvanceNote = fmt.Sprintf("Base advanced: re-staged fresh worktree at %s (%s) after missing lane worktree during between-node rebase.",
-			shortSHA(tg.TargetSHA), tg.State)
+			shortSHA(targetSHA), targetReason)
 	}
 	l.reportf("loop: re-staged fresh worktree for %s at %s (%s) after missing worktree during between-node rebase\n",
-		decision.ItemID, shortSHA(tg.TargetSHA), tg.State)
+		decision.ItemID, shortSHA(targetSHA), targetReason)
 	return true, nil
 }
 
