@@ -1193,14 +1193,16 @@ reason.
 ### Reading and resetting the runtime configuration
 
 `tillr drain config --root .` prints each runtime setting (ordinary lanes, express lanes, the
-policy path, and the backend, seat and work caps) with its effective value, its transition
+policy path, `seat_profile`, and the backend, seat and work caps) plus the active policy snapshot
+(`profile`, `path`, `source`, `hash`, and any `refusal`) with its effective value, its transition
 status and the source that supplied it: `operator` for a row in `drain_runtime_config`,
 `.tillr.toml`, a `TILLR_DRAIN_*` variable, or the built-in default. `--json` prints the same
-settings as JSON. `tillr drain config --root . --reset alloc` deletes the operator rows of one
-group (`lanes`, `express`, `policy`, `alloc` or `all`) so the lower sources apply again; each
-deleted row appends a `drain.config-changed` event holding the cleared value. Every change to
-a runtime setting appends that event with the key, the previous and new values, the source, the
-actor and whether a loop was running.
+settings and policy snapshot as JSON. `tillr drain config --root . --reset` (defaulting to `all`,
+or `--reset <group>` for `lanes`, `express`, `policy`, `alloc` or `all`) deletes the operator rows
+(including `ordinary_lanes` and `seat_profile`) so the lower sources apply again; each deleted row
+appends a `drain.config-changed` event holding the cleared value. Every change to a runtime setting
+appends that event with the key, the previous and new values, the source, the actor and whether a
+loop was running.
 
 ### Changing the ordinary lane count with work in flight
 

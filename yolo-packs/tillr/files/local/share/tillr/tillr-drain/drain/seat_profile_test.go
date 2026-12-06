@@ -70,7 +70,7 @@ func TestSeatProfileReloadAtPassBoundaryAndRefusal(t *testing.T) {
 	cfgDir := t.TempDir()
 
 	alphaRef := writeSeatProfileFile(t, cfgDir, "alpha", seatProfileDoc("b1", "m1", ""))
-	betaRef := writeSeatProfileFile(t, cfgDir, "beta", seatProfileDoc("b2", "m2", ""))
+	betaRef := writeSeatProfileFile(t, cfgDir, "beta", seatProfileDoc("b2", "m2", `"summary":"beta summary",`))
 	heldRef := writeSeatProfileFile(t, cfgDir, "held", seatProfileDoc("b3", "m3", `"hold":{"reason":"held in test"},`))
 	_ = heldRef
 
@@ -105,7 +105,7 @@ func TestSeatProfileReloadAtPassBoundaryAndRefusal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state.Profile != "beta" || state.Ref != betaRef || state.Source != "operator" || state.Refusal != "" {
+	if state.Profile != "beta" || state.Ref != betaRef || state.Source != "operator" || state.Refusal != "" || state.Summary != "beta summary" {
 		t.Fatalf("PolicyState = %+v", state)
 	}
 	changesRaw, err := os.ReadFile(filepath.Join(LoopDir(f.root), "backend-policy-changes.jsonl"))

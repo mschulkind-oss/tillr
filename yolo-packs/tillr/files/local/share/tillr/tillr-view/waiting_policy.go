@@ -20,13 +20,18 @@ func policyWaitingRows(root string, rows []waitingRow) ([]waitingRow, error) {
 		return nil, fmt.Errorf("reading policy in force: %w", err)
 	}
 	var state struct {
+		Profile string `json:"profile"`
 		Refusal string `json:"refusal"`
 	}
 	if err := json.Unmarshal(raw, &state); err != nil {
 		return nil, fmt.Errorf("reading policy in force: %w", err)
 	}
 	if state.Refusal != "" {
-		rows = append(rows, waitingRow{ItemID: "backend-policy", Class: "needs you", Where: "policy", Why: "policy on disk is not the policy in force: " + strings.Join(strings.Fields(state.Refusal), " "), Mover: "the owner", ClassSource: "rule"})
+		why := "policy on disk is not the policy in force: " + strings.Join(strings.Fields(state.Refusal), " ")
+		if state.Profile != "" {
+			why = fmt.Sprintf("profile %q on disk is not the policy in force: %s", state.Profile, strings.Join(strings.Fields(state.Refusal), " "))
+		}
+		rows = append(rows, waitingRow{ItemID: "backend-policy", Class: "needs you", Where: "policy", Why: why, Mover: "the owner", ClassSource: "rule"})
 	}
 	return rows, nil
 }

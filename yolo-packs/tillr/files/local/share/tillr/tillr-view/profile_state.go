@@ -22,11 +22,14 @@ type profileSummary struct {
 	Profile         string                `json:"profile,omitempty"`
 	Profiles        []string              `json:"profiles,omitempty"`
 	ProfileIndex    int                   `json:"profile_index"`
+	Ref             string                `json:"ref,omitempty"`
 	Source          string                `json:"source,omitempty"`
+	Summary         string                `json:"summary,omitempty"`
 	Why             string                `json:"why,omitempty"`
 	SwitchedFrom    string                `json:"switched_from,omitempty"`
 	SwitchedAt      *time.Time            `json:"switched_at,omitempty"`
 	SkippedProfiles []skippedProfileQuota `json:"skipped_profiles,omitempty"`
+	Refusal         string                `json:"refusal,omitempty"`
 }
 
 func readProfileState(root string) (*profileSummary, map[string]bool, error) {
@@ -45,11 +48,14 @@ func readProfileState(root string) (*profileSummary, map[string]bool, error) {
 		Profile         string                `json:"profile,omitempty"`
 		Profiles        []string              `json:"profiles,omitempty"`
 		ProfileIndex    int                   `json:"profile_index"`
+		Ref             string                `json:"ref,omitempty"`
 		Source          string                `json:"source,omitempty"`
+		Summary         string                `json:"summary,omitempty"`
 		Why             string                `json:"why,omitempty"`
 		SwitchedFrom    string                `json:"switched_from,omitempty"`
 		SwitchedAt      *time.Time            `json:"switched_at,omitempty"`
 		SkippedProfiles []skippedProfileQuota `json:"skipped_profiles,omitempty"`
+		Refusal         string                `json:"refusal,omitempty"`
 		Content         string                `json:"content"`
 	}
 	if err := json.Unmarshal(raw, &state); err != nil {
@@ -67,17 +73,20 @@ func readProfileState(root string) (*profileSummary, map[string]bool, error) {
 			}
 		}
 	}
-	if state.Profile == "" && len(state.Profiles) == 0 && state.Source == "" {
+	if state.Profile == "" && len(state.Profiles) == 0 && state.Source == "" && state.Ref == "" && state.Refusal == "" {
 		return nil, backends, nil
 	}
 	return &profileSummary{
 		Profile:         state.Profile,
 		Profiles:        state.Profiles,
 		ProfileIndex:    state.ProfileIndex,
+		Ref:             state.Ref,
 		Source:          state.Source,
+		Summary:         state.Summary,
 		Why:             state.Why,
 		SwitchedFrom:    state.SwitchedFrom,
 		SwitchedAt:      state.SwitchedAt,
 		SkippedProfiles: state.SkippedProfiles,
+		Refusal:         state.Refusal,
 	}, backends, nil
 }

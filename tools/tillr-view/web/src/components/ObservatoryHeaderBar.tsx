@@ -166,43 +166,67 @@ function formatUntilUTC(iso: string | null | undefined): string {
 /** Shows the active seat profile (and fallback status when a preferred profile is bypassed). */
 export function ProfilePill({ profile }: { profile?: ProfileSummary | null }) {
   const [open, setOpen] = useState(false);
-  if (!profile || (!profile.profile && !profile.profiles?.length)) return null;
+  if (!profile || (!profile.profile && !profile.profiles?.length && !profile.ref && !profile.refusal)) return null;
 
   const profiles = profile.profiles?.length ? profile.profiles : profile.profile ? [profile.profile] : [];
-  const active = profile.profile || profiles[profile.profile_index] || profiles[0] || "";
+  const active = profile.profile || profiles[profile.profile_index] || profiles[0] || (profile.ref ? `custom (${profile.ref})` : "custom");
   const isFallback = profile.profile_index > 0;
   const preferred = profiles[0] || profile.switched_from || "";
   const preferredSkipped = profile.skipped_profiles?.find((sp) => sp.profile === preferred) ?? profile.skipped_profiles?.[0];
   const until = isFallback ? formatUntilUTC(preferredSkipped?.reset_at) : "";
-  const badgeLabel = isFallback && preferred ? `${active} · fallback from ${preferred}${until}` : active;
+  const baseLabel = isFallback && preferred ? `${active} · fallback from ${preferred}${until}` : active;
+  const badgeLabel = profile.refusal ? `${baseLabel} · reload refused` : baseLabel;
+  const pillClass = [
+    "profile-pill",
+    isFallback ? "profile-pill--fallback" : "",
+    profile.refusal ? "profile-pill--refused" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   return (
-    <span className={isFallback ? "profile-pill profile-pill--fallback" : "profile-pill"}>
+    <span className={pillClass}>
       <button
         type="button"
         className="profile-pill__btn"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        title={profile.why || `Seat profile: ${active}`}
+        title={profile.refusal || profile.summary || profile.why || `Seat profile: ${active}`}
       >
         {badgeLabel}
       </button>
       {open ? (
         <div className="profile-pill__popover" role="dialog" aria-label="Seat profile details">
-          <div className="profile-pill__section">
-            <strong>Profiles</strong>
-            <ol className="profile-pill__list">
-              {profiles.map((name, i) => {
-                const inForce = i === profile.profile_index || (profiles.length === 1 && name === active);
-                return (
-                  <li key={name}>
-                    <span>{name}</span>
-                    {inForce ? <span className="profile-pill__active"> (in force)</span> : null}
-                  </li>
-                );
-              })}
-            </ol>
-          </div>
+          {profiles.length > 0 ? (
+            <div className="profile-pill__section">
+              <strong>Profiles</strong>
+              <ol className="profile-pill__list">
+                {profiles.map((name, i) => {
+                  const inForce = i === profile.profile_index || (profiles.length === 1 && name === active);
+                  return (
+                    <li key={name}>
+                      <span>{name}</span>
+                      {inForce ? <span className="profile-pill__active"> (in force)</span> : null}
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+          ) : profile.ref ? (
+            <div className="profile-pill__meta">
+              <span>Policy: custom ({profile.ref})</span>
+            </div>
+          ) : null}
+          {profile.summary ? (
+            <div className="profile-pill__meta">
+              <span>Summary: {profile.summary}</span>
+            </div>
+          ) : null}
+          {profile.refusal ? (
+            <div className="profile-pill__meta profile-pill__refusal">
+              <span>Reload refused: {profile.refusal}</span>
+            </div>
+          ) : null}
           {profile.source ? (
             <div className="profile-pill__meta">
               <span>Source: {profile.source}</span>

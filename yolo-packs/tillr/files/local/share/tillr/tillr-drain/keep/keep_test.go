@@ -2078,3 +2078,65 @@ func TestWaitForKeeperPIDFileFailsFastOnImmediateExit(t *testing.T) {
 		}
 	})
 }
+
+func TestKeepDropsOverriddenPolicyFlagsOnceSeatProfileSaved(t *testing.T) {
+	stripped := StripPolicyAndProfiles([]string{
+		"--policy", "p.json",
+		"--profile", "a",
+		"--profiles", "a,b",
+		"--lanes", "2",
+		"--policy=q.json",
+		"-profile=c",
+		"-profiles=d,e",
+		"--rolling", "",
+	})
+	wantStripped := []string{"--lanes", "2", "--rolling", ""}
+	if !reflect.DeepEqual(stripped, wantStripped) {
+		t.Fatalf("StripPolicyAndProfiles = %q, want %q", stripped, wantStripped)
+	}
+
+	root := t.TempDir()
+	dbPath := filepath.Join(root, ".tillr", "state.db")
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE drain_runtime_config (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, source TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+
+	sessionStart := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	extra := []string{"--profile", "bootprof", "--lanes", "2"}
+
+	// Before seat_profile is written, LaunchExtraForAttempt keeps boot flags.
+	if got := LaunchExtraForAttempt(root, extra, sessionStart, false, 1); !reflect.DeepEqual(got, extra) {
+		t.Fatalf("before seat_profile: got %q, want %q", got, extra)
+	}
+
+	// Older seat_profile (before sessionStart) does not strip boot flags on own launch 1.
+	oldAt := sessionStart.Add(-1 * time.Minute).Format(time.RFC3339Nano)
+	if _, err := db.Exec(`INSERT INTO drain_runtime_config(key,value_json,source,updated_at,updated_by) VALUES('seat_profile','{"profile":"old"}','operator',?,'op')`, oldAt); err != nil {
+		t.Fatal(err)
+	}
+	if got := LaunchExtraForAttempt(root, extra, sessionStart, false, 1); !reflect.DeepEqual(got, extra) {
+		t.Fatalf("stale seat_profile: got %q, want %q", got, extra)
+	}
+
+	// Updated seat_profile at or after sessionStart drops boot --profile/--policy/--profiles.
+	newAt := sessionStart.Add(5 * time.Second).Format(time.RFC3339Nano)
+	if _, err := db.Exec(`UPDATE drain_runtime_config SET value_json='{"profile":"newprof"}', updated_at=? WHERE key='seat_profile'`, newAt); err != nil {
+		t.Fatal(err)
+	}
+	wantNoProfile := []string{"--lanes", "2"}
+	if got := LaunchExtraForAttempt(root, extra, sessionStart, false, 1); !reflect.DeepEqual(got, wantNoProfile) {
+		t.Fatalf("updated seat_profile: got %q, want %q", got, wantNoProfile)
+	}
+	// Adopted loop also drops boot --profile when seat_profile is saved.
+	if got := LaunchExtraForAttempt(root, []string{"--profiles", "a,b"}, sessionStart, true, 0); len(got) != 0 {
+		t.Fatalf("adopted with seat_profile: got %q, want empty", got)
+	}
+}

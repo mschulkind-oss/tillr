@@ -125,6 +125,8 @@ func statusText(p statusPayload) string {
 		var parts []string
 		if p.Profile.Profile != "" {
 			parts = append(parts, p.Profile.Profile)
+		} else if p.Profile.Ref != "" {
+			parts = append(parts, fmt.Sprintf("custom (%s)", p.Profile.Ref))
 		}
 		if len(p.Profile.Profiles) > 0 {
 			parts = append(parts, fmt.Sprintf("(%d/%d of [%s])", p.Profile.ProfileIndex+1, len(p.Profile.Profiles), strings.Join(p.Profile.Profiles, ", ")))
@@ -134,6 +136,9 @@ func statusText(p statusPayload) string {
 		}
 		if p.Profile.Why != "" {
 			parts = append(parts, p.Profile.Why)
+		}
+		if p.Profile.Refusal != "" {
+			parts = append(parts, "[reload refused]")
 		}
 		if len(parts) > 0 {
 			fmt.Fprintf(&b, "profile: %s\n", strings.Join(parts, " "))

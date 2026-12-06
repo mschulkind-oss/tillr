@@ -42,6 +42,7 @@ type PolicyState struct {
 	Profile         string                `json:"profile,omitempty"`
 	Profiles        []string              `json:"profiles,omitempty"`
 	ProfileIndex    int                   `json:"profile_index"`
+	Summary         string                `json:"summary,omitempty"`
 	Why             string                `json:"why,omitempty"`
 	SwitchedFrom    string                `json:"switched_from,omitempty"`
 	SwitchedAt      *time.Time            `json:"switched_at,omitempty"`
@@ -299,6 +300,7 @@ func refreshFromSeatProfile(root string, sel SeatProfileSelection, target Reload
 		next.SwitchedFrom = old.Ref
 	}
 	next.SwitchedAt = &at
+	next.Summary = loaded[0].EffectiveSummary()
 	next.Why = why
 	next.SkippedProfiles = nil
 	next.Hash = firstHash
@@ -394,6 +396,7 @@ func refreshPolicyFile(root, policyRef string, now func() time.Time, mu *sync.RW
 	if err == nil {
 		p.Root = root
 		p.Profile = old.Profile
+		next.Summary = p.EffectiveSummary()
 		next.Hash, next.Content = hash, string(raw)
 		*active = p
 	}

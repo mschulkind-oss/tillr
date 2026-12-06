@@ -81,4 +81,24 @@ describe("ProfilePill", () => {
     expect(dialog.textContent).toContain("reserve 0.2");
     expect(dialog.textContent).toContain("reopen <= 0.7");
   });
+
+  test("renders summary, reload refused badge/popover, and custom ref", () => {
+    const { getByRole } = render(
+      <ProfilePill
+        profile={{
+          profile_index: 0,
+          ref: "/tmp/custom-policy.json",
+          source: "option",
+          summary: "Local custom policy",
+          refusal: "missing backend",
+        }}
+      />,
+    );
+    const btn = getByRole("button", { name: "custom (/tmp/custom-policy.json) · reload refused" });
+    fireEvent.click(btn);
+    const dialog = getByRole("dialog", { name: "Seat profile details" });
+    expect(dialog.textContent).toContain("Policy: custom (/tmp/custom-policy.json)");
+    expect(dialog.textContent).toContain("Summary: Local custom policy");
+    expect(dialog.textContent).toContain("Reload refused: missing backend");
+  });
 });

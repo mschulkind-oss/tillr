@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
+	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -194,4 +195,103 @@ func TestConfigChangedEventCarriesSourceActorAndLoopPresence(t *testing.T) {
 	if e["key"] != "backend_caps" || e["source"] != "operator" || e["updated_by"] != "pat" || e["loop_present"] != true || e["previous"] != nil {
 		t.Errorf("event = %v", e)
 	}
+}
+
+func TestConfigFaceShowsSeatProfilePolicyStateAndBareReset(t *testing.T) {
+	root, storePath := configFixture(t)
+	ctx := context.Background()
+	at := time.Now().UTC()
+
+	if _, err := runtimeconfig.Set(ctx, storePath, runtimeconfig.OrdinaryLanes, 4, "op", at, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtimeconfig.Set(ctx, storePath, runtimeconfig.SeatProfile, map[string]any{"profile": "claude-sub"}, "op", at, false); err != nil {
+		t.Fatal(err)
+	}
+	loopDir := filepath.Join(root, ".tillr", "loop")
+	if err := os.MkdirAll(loopDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	content := `{"default_backend":"claude","seats":{"build":"claude"},"backends":{"claude":{"adapter":"run-claude","model":"sonnet","effort":"medium"}}}`
+	ref := "/home/user/.config/tillr/backend-policy.claude-sub.json"
+	ps := policy.PolicyState{
+		Ref:      ref,
+		Source:   "operator",
+		Profile:  "claude-sub",
+		Summary:  "Claude subscription",
+		Hash:     policy.ContentHash([]byte(content)),
+		DiskHash: policy.ContentHash([]byte(content)),
+		Content:  content,
+		Refusal:  "held in test",
+	}
+	if err := policy.WritePolicyState(root, ps, policy.PolicyChange{}); err != nil {
+		t.Fatal(err)
+	}
+
+	code, jsonOut := runConfigFace(t, "--root", root, "--store", storePath, "--json")
+	if code != 0 {
+		t.Fatalf("config --json exit %d: %s", code, jsonOut)
+	}
+	var doc struct {
+		Settings []configSetting    `json:"settings"`
+		Policy   *configPolicyState `json:"policy"`
+	}
+	if err := json.Unmarshal([]byte(jsonOut), &doc); err != nil {
+		t.Fatalf("unmarshal config --json: %v\n%s", err, jsonOut)
+	}
+	by := map[string]configSetting{}
+	for _, s := range doc.Settings {
+		by[s.Key] = s
+	}
+	if sp, ok := by[runtimeconfig.SeatProfile]; !ok || sp.Source != "operator" {
+		t.Fatalf("seat_profile setting = %+v, want operator", sp)
+	}
+	if doc.Policy == nil || doc.Policy.Profile != "claude-sub" || doc.Policy.Path != ref || doc.Policy.Source != "operator" || doc.Policy.Hash == "" || doc.Policy.Refusal != "held in test" {
+		t.Fatalf("policy = %+v", doc.Policy)
+	}
+
+	code, textOut := runConfigFace(t, "--root", root, "--store", storePath)
+	if code != 0 {
+		t.Fatalf("config text exit %d: %s", code, textOut)
+	}
+	for _, want := range []string{"seat_profile", "claude-sub", "active_policy", ref, "profile: claude-sub", "source: operator", "hash: ", "refusal: held in test"} {
+		if !containsStr(textOut, want) {
+			t.Errorf("text output missing %q:\n%s", want, textOut)
+		}
+	}
+
+	// Bare --reset clears both ordinary_lanes and seat_profile and emits drain.config-changed events.
+	if code, out := runConfigFace(t, "--root", root, "--store", storePath, "--reset"); code != 0 {
+		t.Fatalf("bare --reset exit %d: %s", code, out)
+	}
+	byAfter := configJSON(t, root, storePath)
+	if byAfter[runtimeconfig.OrdinaryLanes].Source == "operator" {
+		t.Errorf("ordinary_lanes still operator after bare --reset")
+	}
+	if byAfter[runtimeconfig.SeatProfile].Source == "operator" {
+		t.Errorf("seat_profile still operator after bare --reset")
+	}
+	events := configEvents(t, storePath)
+	clearedKeys := map[string]bool{}
+	for _, ev := range events {
+		if ev["value"] == nil {
+			if k, ok := ev["key"].(string); ok {
+				clearedKeys[k] = true
+			}
+		}
+	}
+	if !clearedKeys[runtimeconfig.OrdinaryLanes] || !clearedKeys[runtimeconfig.SeatProfile] {
+		t.Errorf("bare --reset cleared events = %+v", clearedKeys)
+	}
+}
+
+func containsStr(haystack, needle string) bool {
+	return len(needle) == 0 || (len(haystack) >= len(needle) && (func() bool {
+		for i := 0; i+len(needle) <= len(haystack); i++ {
+			if haystack[i:i+len(needle)] == needle {
+				return true
+			}
+		}
+		return false
+	})())
 }

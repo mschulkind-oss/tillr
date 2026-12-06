@@ -38,6 +38,7 @@ func TestProfileStatusAndSnapshotSummary(t *testing.T) {
 		"ref":           filepath.Join(h.dir, "backend-policy.copilot-gemini.json"),
 		"source":        "toml",
 		"profile":       "copilot-gemini",
+		"summary":       "Copilot + Gemini fallback",
 		"profiles":      []string{"claude-sub", "copilot-gemini"},
 		"profile_index": 1,
 		"why":           "switched from claude-sub at 2026-11-27T18:08:12Z",
@@ -55,6 +56,7 @@ func TestProfileStatusAndSnapshotSummary(t *testing.T) {
 		},
 		"hash":    fmt.Sprintf("%x", sha256.Sum256([]byte(policyContent))),
 		"content": policyContent,
+		"refusal": "held in test",
 	})
 
 	// 1. statusFaceFormat JSON
@@ -68,6 +70,7 @@ func TestProfileStatusAndSnapshotSummary(t *testing.T) {
 	}
 	if payload.Profile == nil || payload.Profile.Profile != "copilot-gemini" || payload.Profile.ProfileIndex != 1 ||
 		payload.Profile.Source != "toml" || len(payload.Profile.Profiles) != 2 ||
+		payload.Profile.Summary != "Copilot + Gemini fallback" || payload.Profile.Refusal != "held in test" ||
 		len(payload.Profile.SkippedProfiles) != 1 || payload.Profile.SkippedProfiles[0].Profile != "claude-sub" {
 		t.Fatalf("statusPayload.Profile = %+v", payload.Profile)
 	}
@@ -75,7 +78,7 @@ func TestProfileStatusAndSnapshotSummary(t *testing.T) {
 	// 2. statusText
 	text := statusText(payload)
 	for _, want := range []string{
-		"profile: copilot-gemini (2/2 of [claude-sub, copilot-gemini]) source=toml switched from claude-sub",
+		"profile: copilot-gemini (2/2 of [claude-sub, copilot-gemini]) source=toml switched from claude-sub at 2026-11-27T18:08:12Z [reload refused]",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("statusText missing %q:\n%s", want, text)
@@ -89,7 +92,34 @@ func TestProfileStatusAndSnapshotSummary(t *testing.T) {
 	}
 	drainSum := snapBody["data"].(map[string]any)["drain_summary"].(map[string]any)
 	prof, ok := drainSum["profile"].(map[string]any)
-	if !ok || prof["profile"] != "copilot-gemini" || prof["source"] != "toml" || prof["profile_index"] != float64(1) {
+	if !ok || prof["profile"] != "copilot-gemini" || prof["source"] != "toml" || prof["profile_index"] != float64(1) ||
+		prof["summary"] != "Copilot + Gemini fallback" || prof["refusal"] != "held in test" {
 		t.Fatalf("snapshot drain_summary.profile = %v", drainSum["profile"])
+	}
+}
+
+func TestProfileStatusCustomRefAndReloadRefused(t *testing.T) {
+	h := newServeHarness(t)
+	policyContent := `{"default_backend":"copilot","seats":{"build":"copilot"},"backends":{"copilot":{"adapter":"true","model":"m","effort":"low"}}}`
+	customRef := filepath.Join(h.dir, "custom-policy.json")
+	writeTestLoopPolicyState(t, h.dir, map[string]any{
+		"ref":     customRef,
+		"source":  "option",
+		"hash":    fmt.Sprintf("%x", sha256.Sum256([]byte(policyContent))),
+		"content": policyContent,
+		"refusal": "syntax error",
+	})
+	env, code := statusFaceFormat([]string{"--store", h.store, "--root", h.dir, "--json"}, nil)
+	if code != record.ExitOK {
+		t.Fatalf("statusFaceFormat JSON exited %d", code)
+	}
+	var payload statusPayload
+	if err := json.Unmarshal(env.Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	text := statusText(payload)
+	want := fmt.Sprintf("profile: custom (%s) source=option [reload refused]", customRef)
+	if !strings.Contains(text, want) {
+		t.Fatalf("statusText missing %q:\n%s", want, text)
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
+	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
@@ -33,7 +34,29 @@ type configSetting struct {
 	UpdatedAt string `json:"updated_at,omitempty"`
 }
 
+type configPolicyState struct {
+	Profile string `json:"profile,omitempty"`
+	Path    string `json:"path,omitempty"`
+	Source  string `json:"source,omitempty"`
+	Hash    string `json:"hash,omitempty"`
+	Refusal string `json:"refusal,omitempty"`
+}
+
 const configSourceOperator = "operator"
+
+func normalizeConfigArgs(args []string) []string {
+	out := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--reset" || args[i] == "-reset" {
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+				out = append(out, "--reset=all")
+				continue
+			}
+		}
+		out = append(out, args[i])
+	}
+	return out
+}
 
 func configFace(args []string) int {
 	fs := newFlagSet("config")
@@ -41,7 +64,7 @@ func configFace(args []string) int {
 	path := fs.String("store", "", "the loop's store (default: <root>/.tillr/state.db)")
 	asJSON := fs.Bool("json", false, "print the settings as JSON")
 	reset := fs.String("reset", "", "delete the operator overrides of one group (lanes, express, policy, alloc or all) so lower sources apply")
-	if err := parseFlags(fs, args); err != nil {
+	if err := parseFlags(fs, normalizeConfigArgs(args)); err != nil {
 		return fail(err)
 	}
 	if *path == "" {
@@ -78,15 +101,29 @@ func configFace(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
+	var polState *configPolicyState
+	if state, stateErr := drain.ReadPolicyState(*root); stateErr == nil {
+		polState = &configPolicyState{
+			Profile: state.Profile,
+			Path:    state.Ref,
+			Source:  state.Source,
+			Hash:    state.Hash,
+			Refusal: state.Refusal,
+		}
+	}
 	if *asJSON {
-		raw, err := json.MarshalIndent(map[string]any{"settings": rows}, "", "  ")
+		out := struct {
+			Settings []configSetting    `json:"settings"`
+			Policy   *configPolicyState `json:"policy,omitempty"`
+		}{Settings: rows, Policy: polState}
+		raw, err := json.MarshalIndent(out, "", "  ")
 		if err != nil {
 			return fail(err)
 		}
 		fmt.Println(string(raw))
 		return record.ExitOK
 	}
-	printConfigSettings(rows)
+	printConfigSettings(rows, polState)
 	return record.ExitOK
 }
 
@@ -124,15 +161,15 @@ func collectConfigSettings(ctx context.Context, root, storePath string) ([]confi
 	add(express)
 	out[len(out)-1].Status = settledStatus(live)
 
-	policy := configSetting{Key: runtimeconfig.PolicyPath, Value: filepath.Join(root, "config", "tillr", "backend-policy.json"), Source: sourceBuiltinDefault}
-	ref, _, _, polSource, polDetail, handled, err := resolveSettingsAndEnvRungs(root, cfg)
+	polSetting := configSetting{Key: runtimeconfig.PolicyPath, Value: filepath.Join(root, "config", "tillr", "backend-policy.json"), Source: sourceBuiltinDefault}
+	ref, profileNames, _, polSource, polDetail, handled, err := resolveSettingsAndEnvRungs(root, cfg)
 	if err != nil {
 		return nil, err
 	}
 	if handled {
-		policy.Value, policy.Source, policy.Detail = ref, polSource, polDetail
+		polSetting.Value, polSetting.Source, polSetting.Detail = ref, polSource, polDetail
 	}
-	add(policy)
+	add(polSetting)
 	last = &out[len(out)-1]
 	if p, ok := last.Value.(string); ok {
 		if raw, readErr := os.ReadFile(p); readErr == nil {
@@ -140,6 +177,13 @@ func collectConfigSettings(ctx context.Context, root, storePath string) ([]confi
 		}
 	}
 	last.Status = settledStatus(live)
+
+	seatProf := configSetting{Key: runtimeconfig.SeatProfile, Value: "(none)", Source: sourceBuiltinDefault}
+	if handled && len(profileNames) > 0 {
+		seatProf.Value, seatProf.Source, seatProf.Detail = strings.Join(profileNames, ","), polSource, polDetail
+	}
+	add(seatProf)
+	out[len(out)-1].Status = settledStatus(live)
 
 	for _, key := range []string{runtimeconfig.BackendCaps, runtimeconfig.SeatCaps, runtimeconfig.WorkCaps} {
 		add(configSetting{Key: key, Value: map[string]int{}, Source: sourceBuiltinDefault})
@@ -190,10 +234,14 @@ func laneStatus(ctx context.Context, storePath string, live bool, target int) st
 	return fmt.Sprintf("%d active of target %d", active, target)
 }
 
-func printConfigSettings(rows []configSetting) {
+func printConfigSettings(rows []configSetting, pol *configPolicyState) {
 	for _, r := range rows {
 		value := fmt.Sprint(r.Value)
-		if m, ok := r.Value.(map[string]int); ok {
+		if r.Key == runtimeconfig.SeatProfile {
+			if m, ok := r.Value.(map[string]any); ok {
+				value = formatSeatProfileValue(m)
+			}
+		} else if m, ok := r.Value.(map[string]int); ok {
 			value = formatCaps(m)
 		} else if m, ok := r.Value.(map[string]any); ok {
 			caps := map[string]int{}
@@ -210,6 +258,35 @@ func printConfigSettings(rows []configSetting) {
 		fmt.Printf("%-15s source: %s\n", "", source)
 		fmt.Printf("%-15s status: %s\n", "", r.Status)
 	}
+	if pol != nil {
+		prof := pol.Profile
+		if prof == "" {
+			prof = "custom"
+		}
+		fmt.Printf("%-15s %s\n", "active_policy", pol.Path)
+		fmt.Printf("%-15s profile: %s\n", "", prof)
+		if pol.Source != "" {
+			fmt.Printf("%-15s source: %s\n", "", pol.Source)
+		}
+		if pol.Hash != "" {
+			fmt.Printf("%-15s hash: %s\n", "", pol.Hash)
+		}
+		if pol.Refusal != "" {
+			fmt.Printf("%-15s refusal: %s\n", "", pol.Refusal)
+		}
+	}
+}
+
+func formatSeatProfileValue(m map[string]any) string {
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return fmt.Sprint(m)
+	}
+	sel, err := policy.DecodeSeatProfile(raw)
+	if err != nil {
+		return string(raw)
+	}
+	return sel.Display()
 }
 
 func formatCaps(m map[string]int) string {

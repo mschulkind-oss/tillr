@@ -575,11 +575,14 @@ export interface ProfileSummary {
   profile?: string;
   profiles?: string[];
   profile_index: number;
+  ref?: string;
   source?: string;
+  summary?: string;
   why?: string;
   switched_from?: string;
   switched_at?: string | null;
   skipped_profiles?: SkippedProfileQuota[];
+  refusal?: string;
 }
 
 export interface DrainSummary {

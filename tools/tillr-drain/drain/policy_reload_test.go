@@ -141,6 +141,42 @@ func TestPolicyStartupPinsCheckedContentBeforeFirstPass(t *testing.T) {
 	}
 }
 
+func TestPolicyStateSummaryPopulatedAcrossStartupAndReload(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	ref := filepath.Join(f.root, "policy.json")
+	p := twoBackends()
+	p.Summary = "initial summary"
+	raw, err := json.MarshalIndent(p, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, ref, string(raw))
+	cfg := l.cfg
+	cfg.PolicyRef = ref
+	loop, err := NewLoop(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loop.policyState.Summary != "initial summary" {
+		t.Fatalf("startup policyState.Summary = %q, want %q", loop.policyState.Summary, "initial summary")
+	}
+
+	p.Summary = ""
+	p.About = "reloaded about"
+	raw, err = json.MarshalIndent(p, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, ref, string(raw))
+	if err := loop.refreshPolicy(); err != nil {
+		t.Fatal(err)
+	}
+	state, err := ReadPolicyState(f.root)
+	if err != nil || state.Summary != "reloaded about" {
+		t.Fatalf("reloaded PolicyState.Summary = %q, err=%v", state.Summary, err)
+	}
+}
+
 func TestRepairPolicyReadDuringReload(t *testing.T) {
 	f, l := passFixture(t, "item-a")
 	p := twoBackends()

@@ -538,7 +538,7 @@ func (s ProfileSwitcher) apply(ctx context.Context, names []string, from int, se
 	old := *s.State
 	*s.Active = target
 	next := old
-	next.Ref, next.Profile, next.ProfileIndex, next.Why = ref, name, sel.Index, ProfileWhy(names, from, sel, at)
+	next.Ref, next.Profile, next.ProfileIndex, next.Summary, next.Why = ref, name, sel.Index, target.EffectiveSummary(), ProfileWhy(names, from, sel, at)
 	next.SwitchedFrom, next.SwitchedAt, next.SkippedProfiles = fromName, &at, sel.Skipped
 	next.Hash, next.DiskHash, next.Content, next.Refusal, next.At = hash, hash, string(raw), refusal, at
 	*s.State = next

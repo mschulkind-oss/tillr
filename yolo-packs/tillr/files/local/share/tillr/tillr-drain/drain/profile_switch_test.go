@@ -35,7 +35,7 @@ func newSwitchFixture(t *testing.T) *switchFixture {
 	dir := t.TempDir()
 	pref := &Policy{Root: f.root, DefaultBackend: "pref", Seats: map[string]string{"build": "pref"}, Backends: map[string]Backend{
 		"pref": {Adapter: "fixture", Model: "m-pref", Quota: sf.quota, Reserve: 0.2}}}
-	fall := &Policy{Root: f.root, DefaultBackend: "fall", Seats: map[string]string{"build": "fall"}, Backends: map[string]Backend{
+	fall := &Policy{Root: f.root, About: "fallback about", DefaultBackend: "fall", Seats: map[string]string{"build": "fall"}, Backends: map[string]Backend{
 		"fall": {Adapter: "fixture", Model: "m-fall"}}}
 	refs := []string{filepath.Join(dir, "backend-policy.pref.json"), filepath.Join(dir, "backend-policy.fall.json")}
 	for i, p := range []*Policy{pref, fall} {
@@ -160,7 +160,7 @@ func TestProfileSwitchesAwayAndBackWithEventStateAndLines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state.Profile != "fall" || state.ProfileIndex != 1 || state.SwitchedFrom != "pref" || state.SwitchedAt == nil || !strings.Contains(state.Why, "switched from pref") || state.Ref != l.cfg.PolicyProfileRefs[1] {
+	if state.Profile != "fall" || state.ProfileIndex != 1 || state.SwitchedFrom != "pref" || state.SwitchedAt == nil || !strings.Contains(state.Why, "switched from pref") || state.Ref != l.cfg.PolicyProfileRefs[1] || state.Summary != "fallback about" {
 		t.Fatalf("recorded state = %+v", state)
 	}
 	if len(state.SkippedProfiles) != 1 || state.SkippedProfiles[0].Profile != "pref" || state.SkippedProfiles[0].ReopenThreshold != 0 {

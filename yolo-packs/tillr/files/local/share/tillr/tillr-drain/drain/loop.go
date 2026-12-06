@@ -932,6 +932,7 @@ func NewLoop(cfg LoopConfig) (*Loop, error) {
 			Profile:      activeProfile,
 			Profiles:     append([]string(nil), cfg.PolicyProfiles...),
 			ProfileIndex: 0,
+			Summary:      p.EffectiveSummary(),
 			Why:          why,
 			Hash:         hash,
 			DiskHash:     hash,

@@ -49,4 +49,16 @@ func TestWaitingPolicyRefusalIsOneLineAndClears(t *testing.T) {
 	if _, err := policyWaitingRows(root, initial); err == nil {
 		t.Fatal("corrupt state silently ignored")
 	}
+
+	// Active profile is named on the backend-policy row when present.
+	if err := os.WriteFile(path, []byte(`{"profile":"claude-sub","refusal":"bad edit"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = policyWaitingRows(root, initial)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("named profile refusal rows: %+v / %v", rows, err)
+	}
+	if !strings.Contains(rows[1].Why, `profile "claude-sub"`) || !strings.Contains(rows[1].Why, "bad edit") {
+		t.Fatalf("named profile refusal why = %q", rows[1].Why)
+	}
 }

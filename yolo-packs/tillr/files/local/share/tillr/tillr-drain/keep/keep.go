@@ -319,20 +319,83 @@ func parseISO8601(s string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// LaunchExtraForAttempt returns loop extra args for launch; drops boot --lanes once
-// runtime config was seeded in this session.
+// StripPolicyAndProfiles returns loop arguments with any --policy, --profile, or --profiles option removed.
+func StripPolicyAndProfiles(args []string) []string {
+	cleaned := make([]string, 0, len(args))
+	for i := 0; i < len(args); {
+		arg := args[i]
+		switch {
+		case (arg == "--policy" || arg == "-policy" || arg == "--profile" || arg == "-profile" || arg == "--profiles" || arg == "-profiles") && i+1 < len(args):
+			i += 2
+		case strings.HasPrefix(arg, "--policy=") || strings.HasPrefix(arg, "-policy=") ||
+			strings.HasPrefix(arg, "--profile=") || strings.HasPrefix(arg, "-profile=") ||
+			strings.HasPrefix(arg, "--profiles=") || strings.HasPrefix(arg, "-profiles="):
+			i++
+		default:
+			cleaned = append(cleaned, arg)
+			i++
+		}
+	}
+	return cleaned
+}
+
+// ReadSavedSeatProfile reads (updatedAt, hasProfile, hasUpdatedAt) for 'seat_profile' from .tillr/state.db without creating or mutating it.
+func ReadSavedSeatProfile(root string) (updatedAt time.Time, hasProfile bool, hasUpdatedAt bool) {
+	dbPath := filepath.Join(root, ".tillr", "state.db")
+	info, err := os.Stat(dbPath)
+	if err != nil || info.IsDir() {
+		return time.Time{}, false, false
+	}
+	dsn := fmt.Sprintf("file:%s?mode=ro&_pragma=busy_timeout(1000)", dbPath)
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return time.Time{}, false, false
+	}
+	defer db.Close()
+
+	var valueRaw string
+	var updatedRaw sql.NullString
+	err = db.QueryRow(
+		"SELECT value_json, updated_at FROM drain_runtime_config WHERE key='seat_profile'",
+	).Scan(&valueRaw, &updatedRaw)
+	if err != nil {
+		return time.Time{}, false, false
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(valueRaw), &parsed); err != nil || len(parsed) == 0 {
+		return time.Time{}, false, false
+	}
+	hasProfile = true
+	if updatedRaw.Valid && updatedRaw.String != "" {
+		if t, ok := parseISO8601(updatedRaw.String); ok {
+			updatedAt = t
+			hasUpdatedAt = true
+		}
+	}
+	return updatedAt, hasProfile, hasUpdatedAt
+}
+
+// LaunchExtraForAttempt returns loop extra args for launch; drops boot --lanes and
+// boot --policy/--profile/--profiles once runtime config was seeded in this session.
 func LaunchExtraForAttempt(root string, extra []string, sessionStart time.Time, adopted bool, launches int) []string {
+	out := make([]string, len(extra))
+	copy(out, extra)
 	if adopted {
-		return StripLanes(extra)
+		out = StripLanes(out)
+		if _, hasProfile, _ := ReadSavedSeatProfile(root); hasProfile {
+			out = StripPolicyAndProfiles(out)
+		}
+		return out
 	}
 	if launches > 0 {
 		_, updatedAt, hasLanes, hasUpdatedAt := ReadSavedOrdinaryLanes(root)
 		if hasLanes && hasUpdatedAt && !updatedAt.Before(sessionStart) {
-			return StripLanes(extra)
+			out = StripLanes(out)
+		}
+		if profUpdatedAt, hasProfile, hasProfUpdatedAt := ReadSavedSeatProfile(root); hasProfile && hasProfUpdatedAt && !profUpdatedAt.Before(sessionStart) {
+			out = StripPolicyAndProfiles(out)
 		}
 	}
-	out := make([]string, len(extra))
-	copy(out, extra)
 	return out
 }
 
