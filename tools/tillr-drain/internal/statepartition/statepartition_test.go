@@ -55,6 +55,9 @@ func landing(id, itemID, kind string) string {
 func attempt(itemID string, n string) string {
 	return "INSERT INTO node_runs (item_id,attempt,node_id,run_id,outcome) VALUES ('" + itemID + "'," + n + ",'build','nr-" + itemID + n + "','running')"
 }
+func readOnlyRun(runID, groupID, itemID, laneID, settled string) string {
+	return "INSERT INTO read_only_runs (run_id,group_id,item_id,lane_id,settled) VALUES ('" + runID + "','" + groupID + "','" + itemID + "','" + laneID + "'," + settled + ")"
+}
 
 func read(t *testing.T, path string, fn func(*store.Reader)) {
 	t.Helper()
@@ -420,4 +423,146 @@ func TestExitedRunWithUnclosedAttemptIsNotActive(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestReconcileAllowsReadOnlyGroupMembersAndFlagsCollisions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("concurrent-post-gate-readers-in-shared-group", func(t *testing.T) {
+		t.Parallel()
+		path := newStore(t,
+			item("item-review", "in-queue"),
+			item("item-other", "in-queue"),
+			lane("l1", "item-review-pgr-abc-judge", "NULL"),
+			run("item-review-pgr-compliance-1", "item-review", "l1", "running"),
+			run("item-review-pgr-landing-1", "item-review", "l1", "running"),
+			readOnlyRun("item-review-pgr-compliance-1", "item-review-pgr-abc-judge", "item-review", "l1", "0"),
+			readOnlyRun("item-review-pgr-landing-1", "item-review-pgr-abc-judge", "item-review", "l1", "0"),
+		)
+		read(t, path, func(r *store.Reader) {
+			blast, err := AssessSnapshot(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if blast.GlobalHalt || blast.HasFaults() || !blast.AllowsItem("item-other") {
+				t.Fatalf("expected no faults for concurrent readers in shared group, got %+v", blast)
+			}
+			for name, snap := range map[string]func() (Partition, error){
+				"full":   func() (Partition, error) { return PartitionSnapshot(r) },
+				"scoped": func() (Partition, error) { return PartitionSnapshotForItems(r, []string{"item-review"}) },
+			} {
+				p, err := snap()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := p.Of("item-review"); got != BucketActive {
+					t.Errorf("%s: item-review bucket = %q, want %q (faults=%+v)", name, got, BucketActive, p.Faults)
+				}
+			}
+		})
+	})
+
+	t.Run("single-reader-in-group-lease", func(t *testing.T) {
+		t.Parallel()
+		path := newStore(t,
+			item("item-review", "in-queue"),
+			lane("l1", "item-review-pgr-abc-judge", "NULL"),
+			run("item-review-pgr-compliance-1", "item-review", "l1", "running"),
+			readOnlyRun("item-review-pgr-compliance-1", "item-review-pgr-abc-judge", "item-review", "l1", "0"),
+		)
+		read(t, path, func(r *store.Reader) {
+			blast, err := AssessSnapshot(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if blast.GlobalHalt || blast.HasFaults() {
+				t.Fatalf("expected no faults for single reader in leased group, got %+v", blast)
+			}
+		})
+	})
+
+	cases := []struct {
+		name  string
+		stmts []string
+	}{
+		{
+			name: "writer-alongside-reader",
+			stmts: []string{
+				item("item-a", "in-queue"),
+				lane("l1", "grp-a", "NULL"),
+				run("reader-1", "item-a", "l1", "running"),
+				run("writer-1", "item-a", "l1", "running"),
+				readOnlyRun("reader-1", "grp-a", "item-a", "l1", "0"),
+			},
+		},
+		{
+			name: "mismatched-group-reader",
+			stmts: []string{
+				item("item-a", "in-queue"),
+				lane("l1", "grp-a", "NULL"),
+				run("reader-1", "item-a", "l1", "running"),
+				run("reader-2", "item-a", "l1", "running"),
+				readOnlyRun("reader-1", "grp-a", "item-a", "l1", "0"),
+				readOnlyRun("reader-2", "grp-b", "item-a", "l1", "0"),
+			},
+		},
+		{
+			name: "same-group-cross-item-readers",
+			stmts: []string{
+				item("item-a", "in-queue"),
+				item("item-b", "in-queue"),
+				lane("l1", "grp-a", "NULL"),
+				run("reader-1", "item-a", "l1", "running"),
+				run("reader-2", "item-b", "l1", "running"),
+				readOnlyRun("reader-1", "grp-a", "item-a", "l1", "0"),
+				readOnlyRun("reader-2", "grp-a", "item-b", "l1", "0"),
+			},
+		},
+		{
+			name: "settled-reader-still-running",
+			stmts: []string{
+				item("item-a", "in-queue"),
+				lane("l1", "grp-a", "NULL"),
+				run("reader-1", "item-a", "l1", "running"),
+				readOnlyRun("reader-1", "grp-a", "item-a", "l1", "1"),
+			},
+		},
+		{
+			name: "readers-on-lane-leased-to-other-run",
+			stmts: []string{
+				item("item-a", "in-queue"),
+				lane("l1", "other-run", "99"),
+				run("reader-1", "item-a", "l1", "running"),
+				run("reader-2", "item-a", "l1", "running"),
+				readOnlyRun("reader-1", "grp-a", "item-a", "l1", "0"),
+				readOnlyRun("reader-2", "grp-a", "item-a", "l1", "0"),
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := newStore(t, tc.stmts...)
+			read(t, path, func(r *store.Reader) {
+				blast, err := AssessSnapshot(r)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !blast.GlobalHalt {
+					t.Fatalf("expected GlobalHalt for %s, got %+v", tc.name, blast)
+				}
+				found := false
+				for _, f := range blast.Faults {
+					if f.Kind == FaultCrossItemLeaseCollision && f.Scope == ScopeShared {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatalf("expected %s with ScopeShared for %s, got %+v", FaultCrossItemLeaseCollision, tc.name, blast.Faults)
+				}
+			})
+		})
+	}
 }
