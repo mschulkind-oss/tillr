@@ -261,16 +261,18 @@ func recordSecondFailure(tx *store.Tx, sf *secondFailure, at time.Time) error {
 		route := escalation.RouteEscalation(escalation.Input{Whale: whaleActive})
 		c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
 	} else if ref == "" {
+		isRequest, err := isFiledRequest(tx.Reader(), sf.itemID)
+		if err != nil {
+			return err
+		}
 		// Requests have no block by design; route to designer first (to amend or
 		// split via obstacle_amendment.go), then to whale/owner if design already ran
-		// or no design seat is configured.
-		if sf.noDesignSeat || sf.forceOwner || c.DesignRunID != "" {
+		// or no design seat is configured. Non-request items without a block (such as
+		// comment items, which already run on the design seat) have no block to amend
+		// and escalate to whale/owner directly.
+		if !isRequest || sf.noDesignSeat || sf.forceOwner || c.DesignRunID != "" {
 			route := escalation.RouteEscalation(escalation.Input{Whale: whaleActive})
 			c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
-			isRequest, err := isFiledRequest(tx.Reader(), sf.itemID)
-			if err != nil {
-				return err
-			}
 			if isRequest {
 				if !strings.Contains(c.Text, "tillr drain retry") {
 					cmd, err := acceptedBuildRetryCommand(tx.Reader(), sf.itemID, sf.current)

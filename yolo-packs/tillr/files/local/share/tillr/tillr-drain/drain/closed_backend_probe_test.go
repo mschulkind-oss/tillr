@@ -3,6 +3,7 @@ package drain_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -358,11 +359,30 @@ func TestClosedBackendProbeGoodRunBetweenClosuresIsNotFalsified(t *testing.T) {
 func TestClosedBackendProbeShutdownRecordsNoFailedProbe(t *testing.T) {
 	t.Parallel()
 	e := newClosedProbeEnv(t, brokenRun("broken"))
-	if err := os.WriteFile(e.adapter, []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+	// Shutdown before opening the store is not a probe failure either.
+	canceled, cancelNow := context.WithCancel(context.Background())
+	cancelNow()
+	if _, err := pol.RunClosedBackendProbes(canceled, e.cfg()); err != nil {
+		t.Fatalf("pre-canceled shutdown is not a probe failure: %v", err)
+	}
+	started := filepath.Join(e.root, "probe-started")
+	script := fmt.Sprintf("#!/bin/sh\n: > %q\nexec sleep 30\n", started)
+	if err := os.WriteFile(e.adapter, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	time.AfterFunc(300*time.Millisecond, cancel)
+	defer cancel()
+	go func() {
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, err := os.Stat(started); err == nil {
+				cancel()
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		cancel()
+	}()
 	if _, err := pol.RunClosedBackendProbes(ctx, e.cfg()); err != nil {
 		t.Fatalf("shutdown is not a probe failure: %v", err)
 	}

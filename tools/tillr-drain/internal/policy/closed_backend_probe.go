@@ -126,6 +126,9 @@ func RunClosedBackendProbes(ctx context.Context, cfg ClosedProbeConfig) (time.Du
 	}
 	if cfg.RecordOutcomes != nil {
 		if err := cfg.RecordOutcomes(ctx, cfg.Store); err != nil {
+			if ctx.Err() != nil {
+				return 0, nil
+			}
 			return 0, err
 		}
 	}
@@ -134,8 +137,14 @@ func RunClosedBackendProbes(ctx context.Context, cfg ClosedProbeConfig) (time.Du
 		now = cfg.Now().UTC()
 	}
 	facts, err := readClosedProbeFacts(ctx, cfg, p, now)
-	if err != nil || len(facts) == 0 {
+	if err != nil {
+		if ctx.Err() != nil {
+			return 0, nil
+		}
 		return 0, err
+	}
+	if len(facts) == 0 {
+		return 0, nil
 	}
 	var (
 		mu       sync.Mutex

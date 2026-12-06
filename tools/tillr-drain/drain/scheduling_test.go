@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,17 +13,24 @@ import (
 
 type schedulingSteps struct {
 	recordingSteps
-	t       *testing.T
-	fixture refusalLoopFixture
-	wall    bool
-	blocked chan struct{}
-	release chan struct{}
-	third   chan struct{}
+	t           *testing.T
+	fixture     refusalLoopFixture
+	wall        bool
+	blockedOnce sync.Once
+	blocked     chan struct{}
+	releaseOnce sync.Once
+	release     chan struct{}
+	thirdOnce   sync.Once
+	third       chan struct{}
 }
+
+func (s *schedulingSteps) signalBlocked() { s.blockedOnce.Do(func() { close(s.blocked) }) }
+func (s *schedulingSteps) signalRelease() { s.releaseOnce.Do(func() { close(s.release) }) }
+func (s *schedulingSteps) signalThird()   { s.thirdOnce.Do(func() { close(s.third) }) }
 
 func (s *schedulingSteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
 	if req.ItemID == "item-a" && req.Resume {
-		close(s.blocked)
+		s.signalBlocked()
 		select {
 		case <-s.release:
 		case <-ctx.Done():
@@ -30,10 +38,10 @@ func (s *schedulingSteps) Run(ctx context.Context, req run.Request) (run.Record,
 		}
 	}
 	if req.ItemID == "item-c" {
-		close(s.third)
+		s.signalThird()
 	}
 	path := filepath.Join(s.fixture.laneRoot, req.LaneID, WorktreeDir)
-	writeForkFile(s.t, filepath.Join(path, "candidate.txt"), "candidate\n")
+	writeForkFile(s.t, filepath.Join(path, "candidate.txt"), req.RunID+"\n")
 	runGit(s.t, path, "add", "candidate.txt")
 	runGit(s.t, path, "commit", "-qm", "candidate")
 	reportPath := filepath.Join(s.fixture.laneRoot, req.LaneID, req.RunID+"-report.md")
@@ -65,7 +73,7 @@ func (s *schedulingSteps) Land(ctx context.Context, c Candidate) (LandOutcome, e
 
 func (s *schedulingSteps) Gate(ctx context.Context, c Candidate) (GateOutcome, error) {
 	if c.ItemID == "item-a" && !s.wall {
-		close(s.blocked)
+		s.signalBlocked()
 		select {
 		case <-s.release:
 		case <-ctx.Done():
@@ -139,7 +147,7 @@ func TestABlockedContinuationOrGateDoesNotHoldASiblingsNextItem(t *testing.T) {
 			case <-steps.blocked:
 			case <-time.After(hangGuard):
 				cancel()
-				close(steps.release)
+				steps.signalRelease()
 				<-ended
 				t.Fatal("examination did not block")
 			}
@@ -149,7 +157,7 @@ func TestABlockedContinuationOrGateDoesNotHoldASiblingsNextItem(t *testing.T) {
 				thirdDispatched = true
 			case <-time.After(hangGuard):
 			}
-			close(steps.release)
+			steps.signalRelease()
 			select {
 			case outcome := <-ended:
 				if outcome.err != nil || outcome.stop != StopQueueDrained {
