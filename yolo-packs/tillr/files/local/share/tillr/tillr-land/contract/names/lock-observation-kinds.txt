@@ -1,0 +1,5 @@
+acquired
+receipt
+released
+squash
+trunk-move

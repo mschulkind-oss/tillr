@@ -1,0 +1,10 @@
+already-on-trunk
+item-not-landable
+reconciliation-fault
+red-cap
+trunk-rewritten
+trunk-worktree-uncommitted
+unchanged-tree
+verdict-error
+verdict-failed
+verdict-mismatch

@@ -1,0 +1,33 @@
+{
+  "record_version": 1,
+  "kind": "land.landing",
+  "id": "landing-example-0001",
+  "producer": {
+    "system": "tillr",
+    "utility": "land",
+    "version": "0.1.0"
+  },
+  "created_at": "2026-11-16T00:00:00Z",
+  "subject": {
+    "kind": "item",
+    "id": "item-example"
+  },
+  "payload": {
+    "landing_id": "landing-example-0001",
+    "item_id": "item-example",
+    "run_id": "run-example",
+    "verdict_id": "verdict-example",
+    "result": "landed",
+    "reason": "",
+    "kind": "final",
+    "base_ref": "refs/heads/main",
+    "base_sha": "0123456789abcdef0123456789abcdef01234567",
+    "head_sha": "1111111111111111111111111111111111111111",
+    "trunk_before": "0123456789abcdef0123456789abcdef01234567",
+    "trunk_after": "2222222222222222222222222222222222222222",
+    "gated_tree": "3333333333333333333333333333333333333333",
+    "landed_tree": "3333333333333333333333333333333333333333",
+    "conflict_paths": [],
+    "gate_skipped_reason": ""
+  }
+}

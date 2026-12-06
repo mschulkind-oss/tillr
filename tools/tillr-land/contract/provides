@@ -1,6 +1,19 @@
 # tillr-land contract: provides (docs/design/tillr-utility-contracts.md, P1)
 # One entry per line: <kind> <name> <file under contract/ that holds it>. Every entry is
 # pinned by a test in tools/tillr-land/contract_test.go. Sentences are never contract (P5).
-# Baseline manifest (Slice 5). Populated in Slice 8; landing-proof added in Slice 12.
 face landing-proof landing-proof/proof.json
 face pass faces/pass.json
+name-set results names/results.txt
+name-set refusal-reasons names/refusal-reasons.txt
+name-set lock-observation-kinds names/lock-observation-kinds.txt
+place ref-prefixes places/ref-prefixes.txt
+package land readers/land.txt
+record land.landing records/land.landing.json
+table landings
+table landing_claims
+table candidate_records
+table candidates
+table landing_attempts
+event land.landing
+event land.fault
+event land.reconciliation-fault

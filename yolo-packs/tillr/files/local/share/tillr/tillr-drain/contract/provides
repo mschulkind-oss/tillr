@@ -61,6 +61,7 @@ table retries
 table workflow_selections
 table dispatches
 table node_artifacts
+table trunk_history
 table trunk_rewrites
 table drain_sessions
 event drain.revert

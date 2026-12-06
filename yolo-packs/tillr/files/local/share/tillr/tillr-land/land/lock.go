@@ -193,6 +193,49 @@ func (l *Lock) writeLockRecord(stale map[string]any) {
 	}
 }
 
+// TryAcquire makes one non-blocking attempt to take the lock. It reports whether this
+// Lock now owns the lock; a live holder or contended lock guard returns false, nil.
+func (l *Lock) TryAcquire() (bool, error) {
+	if l.held {
+		return true, nil
+	}
+	if dir := filepath.Dir(l.path); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return false, Externalf("creating the lock directory: %v", err)
+		}
+	}
+	guard, err := os.OpenFile(lockGuardPath(l.path), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return false, Externalf("opening the lock guard: %v", err)
+	}
+	if err := syscall.Flock(int(guard.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = guard.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
+			return false, nil
+		}
+		return false, Externalf("locking the lock guard: %v", err)
+	}
+	file, stale, acquired, err := l.tryAcquire()
+	if err == nil && acquired {
+		l.acquiredNS = time.Now().UnixNano()
+		l.file = file
+		l.held = true
+		l.writeLockRecord(stale)
+	}
+	_ = syscall.Flock(int(guard.Fd()), syscall.LOCK_UN)
+	_ = guard.Close()
+	if err != nil {
+		if file != nil {
+			_ = file.Close()
+		}
+		return false, err
+	}
+	if !acquired && file != nil {
+		_ = file.Close()
+	}
+	return acquired, nil
+}
+
 // Acquire waits until this process owns the lock and answers how long it waited. A
 // timeout of zero waits until the context ends: a caller that names no bound wants the
 // landing to happen, not to give up.

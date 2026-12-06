@@ -161,3 +161,38 @@ func TestTheLandLockTakesOverADeadHolder(t *testing.T) {
 		t.Fatalf("the takeover does not say why: %v", record)
 	}
 }
+
+func TestTryAcquireNonBlocking(t *testing.T) {
+	path := filepath.Join(scratch(t), "land.lock")
+
+	first, err := land.OpenLock(path)
+	if err != nil {
+		t.Fatalf("opening the first lock failed: %v", err)
+	}
+	acquired, err := first.TryAcquire()
+	if err != nil || !acquired {
+		t.Fatalf("first TryAcquire() = (%v, %v), want (true, nil)", acquired, err)
+	}
+	if !first.Held() {
+		t.Fatal("first lock reports it is not held after TryAcquire")
+	}
+
+	second, err := land.OpenLock(path)
+	if err != nil {
+		t.Fatalf("opening the second lock failed: %v", err)
+	}
+	acquired, err = second.TryAcquire()
+	if err != nil || acquired {
+		t.Fatalf("second TryAcquire() while held = (%v, %v), want (false, nil)", acquired, err)
+	}
+	if second.Held() {
+		t.Fatal("contended lock reports it is held")
+	}
+
+	first.Release()
+	acquired, err = second.TryAcquire()
+	if err != nil || !acquired {
+		t.Fatalf("second TryAcquire() after Release = (%v, %v), want (true, nil)", acquired, err)
+	}
+	second.Release()
+}

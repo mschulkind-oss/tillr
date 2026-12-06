@@ -182,3 +182,6 @@ example tillr-gate gate.verdict.fail
 example tillr-gate gate.verdict.error
 example tillr-gate gate.verdict.stalled
 example tillr-gate gate.verdict.pass-inherited
+# Slice 8: tillr-view reads retired tillr-land tables.
+table tillr-land candidates
+table tillr-land landing_attempts

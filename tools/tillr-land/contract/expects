@@ -1,5 +1,14 @@
 # tillr-land contract: expects (docs/design/tillr-utility-contracts.md, P1)
-# Baseline manifest (Slice 5). Populated in Slices 8, 9, and 10.
+# Slice 8: tillr-land's expectations of tillr, tillr-item, tillr-drain, and tillr-gate.
+name-set tillr-item item-states
+table tillr-item items
+table tillr-drain trunk_history
+table tillr-drain trunk_rewrites
+package tillr record
+package tillr event
+package tillr store
+package tillr settings
+package tillr buildstamp
 # Slice 9a: land decodes the gate's own examples (gate_contract_test.go).
 example tillr-gate gate.verdict.pass
 example tillr-gate gate.verdict.pass-inherited
