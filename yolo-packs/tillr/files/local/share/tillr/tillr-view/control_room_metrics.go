@@ -1,0 +1,471 @@
+package main
+
+import (
+	"encoding/json"
+	"math"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
+	"github.com/mschulkind-oss/tillr-view/internal/anomalies"
+	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+func earliestEventTimestampMS(events []event.Event) (int64, bool) {
+	var minTS int64
+	found := false
+	for _, ev := range events {
+		ts := eventTSMS(ev)
+		if ts <= 0 {
+			continue
+		}
+		if !found || ts < minTS {
+			minTS = ts
+			found = true
+		}
+	}
+	return minTS, found
+}
+
+type itemTimeline struct {
+	firstSeenMS int64
+	hasEvents   bool
+	changes     []itemStatePoint
+}
+
+type itemStatePoint struct {
+	tsMS    int64
+	seq     int64
+	state   string
+	blocked bool
+}
+
+func buildItemTimelines(items []storeItem, events []event.Event) map[string]*itemTimeline {
+	timelines := make(map[string]*itemTimeline, len(items))
+	for _, ev := range events {
+		if ev.Kind != "item.record" {
+			continue
+		}
+		var p struct {
+			ItemID    string   `json:"item_id"`
+			State     string   `json:"state"`
+			BlockedBy []string `json:"blocked_by"`
+		}
+		if json.Unmarshal([]byte(ev.Payload), &p) != nil {
+			continue
+		}
+		id := p.ItemID
+		if id == "" && ev.ObjectID != nil {
+			id = *ev.ObjectID
+		}
+		if id == "" {
+			continue
+		}
+		evTS := eventTSMS(ev)
+		tl := timelines[id]
+		if tl == nil {
+			tl = &itemTimeline{firstSeenMS: evTS, hasEvents: true}
+			timelines[id] = tl
+		} else if evTS > 0 && (tl.firstSeenMS == 0 || evTS < tl.firstSeenMS) {
+			tl.firstSeenMS = evTS
+		}
+		blocked := p.State == "blocked" || len(p.BlockedBy) > 0
+		tl.changes = append(tl.changes, itemStatePoint{
+			tsMS:    evTS,
+			seq:     ev.Seq,
+			state:   p.State,
+			blocked: blocked,
+		})
+	}
+	for _, tl := range timelines {
+		sort.Slice(tl.changes, func(i, j int) bool {
+			if tl.changes[i].tsMS != tl.changes[j].tsMS {
+				return tl.changes[i].tsMS < tl.changes[j].tsMS
+			}
+			return tl.changes[i].seq < tl.changes[j].seq
+		})
+	}
+	// Ensure items in the table without item.record events are still accounted for at current state.
+	for _, it := range items {
+		if _, ok := timelines[it.ItemID]; !ok {
+			timelines[it.ItemID] = &itemTimeline{
+				hasEvents: false,
+				changes: []itemStatePoint{{
+					tsMS:    0,
+					state:   it.State,
+					blocked: it.State == "blocked",
+				}},
+			}
+		}
+	}
+	return timelines
+}
+
+func queueCountsAt(timelines map[string]*itemTimeline, atMS int64) (inQueue, blocked int) {
+	for _, tl := range timelines {
+		var latest *itemStatePoint
+		for i := range tl.changes {
+			if tl.changes[i].tsMS <= atMS {
+				latest = &tl.changes[i]
+			} else {
+				break
+			}
+		}
+		if latest == nil {
+			continue
+		}
+		if !itemmeta.IsFinished(latest.state) {
+			inQueue++
+			if latest.blocked {
+				blocked++
+			}
+		}
+	}
+	return inQueue, blocked
+}
+
+func projectControlRoomThroughput(
+	nowMS, earliestEventMS int64,
+	hasEvents, inferredCategory bool,
+	items []storeItem,
+	landings []landingRow,
+	events []event.Event,
+) []controlRoomThroughputRow {
+	timelines := buildItemTimelines(items, events)
+	windows := []struct {
+		label string
+		dur   time.Duration
+	}{
+		{"1h", time.Hour},
+		{"24h", 24 * time.Hour},
+		{"48h", 48 * time.Hour},
+		{"7d", 7 * 24 * time.Hour},
+	}
+	out := make([]controlRoomThroughputRow, 0, len(windows))
+	for _, w := range windows {
+		startMS := nowMS - w.dur.Milliseconds()
+		row := controlRoomThroughputRow{
+			Window: w.label,
+		}
+		for _, l := range landings {
+			if l.Kind != "landing" || l.Result != "landed" || l.AtMS == nil {
+				continue
+			}
+			if *l.AtMS < startMS || *l.AtMS > nowMS {
+				continue
+			}
+			row.LandingsTotal++
+			switch l.Category {
+			case "feature":
+				row.LandingsFeature++
+			case "fix":
+				row.LandingsFix++
+			case "doc":
+				row.LandingsDoc++
+			case "maintenance":
+				row.LandingsMaint++
+			default:
+				row.LandingsMaint++
+			}
+		}
+		for _, tl := range timelines {
+			if tl.hasEvents && tl.firstSeenMS >= startMS && tl.firstSeenMS <= nowMS {
+				row.ItemsAdded++
+			}
+		}
+		qStart, _ := queueCountsAt(timelines, startMS)
+		qNow, _ := queueCountsAt(timelines, nowMS)
+		row.QueueStart = qStart
+		row.QueueNow = qNow
+		row.NetQueueChange = qNow - qStart
+		row.SampleSize = row.LandingsTotal + row.ItemsAdded
+
+		incompleteWindow := hasEvents && earliestEventMS > startMS
+		if incompleteWindow || (inferredCategory && row.LandingsTotal > 0) {
+			row.Partial = true
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+func projectControlRoomQueueTrends(
+	nowMS, earliestEventMS int64,
+	hasEvents bool,
+	items []storeItem,
+	landings []landingRow,
+	events []event.Event,
+) map[string]queueTrendSeries {
+	timelines := buildItemTimelines(items, events)
+	windows := []struct {
+		label string
+		hours int
+	}{
+		{"24h", 24},
+		{"48h", 48},
+		{"7d", 7 * 24},
+	}
+	out := make(map[string]queueTrendSeries, len(windows))
+	hourMS := time.Hour.Milliseconds()
+	for _, w := range windows {
+		startMS := nowMS - int64(w.hours)*hourMS
+		buckets := make([]queueTrendBucket, 0, w.hours)
+		for i := 0; i < w.hours; i++ {
+			bStart := startMS + int64(i)*hourMS
+			bEnd := bStart + hourMS
+			inQ, blocked := queueCountsAt(timelines, bEnd)
+			landedCount := 0
+			for _, l := range landings {
+				if l.Kind == "landing" && l.Result == "landed" && l.AtMS != nil {
+					if *l.AtMS >= bStart && *l.AtMS < bEnd {
+						landedCount++
+					}
+				}
+			}
+			buckets = append(buckets, queueTrendBucket{
+				StartMS: bStart,
+				EndMS:   bEnd,
+				InQueue: inQ,
+				Blocked: blocked,
+				Landed:  landedCount,
+			})
+		}
+		out[w.label] = queueTrendSeries{
+			Window:     w.label,
+			Partial:    hasEvents && earliestEventMS > startMS,
+			SampleSize: len(buckets),
+			Buckets:    buckets,
+		}
+	}
+	return out
+}
+
+func projectControlRoomEfficiency(
+	r *store.Reader,
+	nowMS, earliestEventMS int64,
+	hasEvents bool,
+	items []storeItem,
+	runs []storeRun,
+	usageRuns []storeRun,
+	landings []landingRow,
+	ticks []storeTick,
+	events []event.Event,
+) []controlRoomEfficiencyRow {
+	landedItems := make(map[string]bool)
+	for _, it := range items {
+		if it.State == "landed" {
+			landedItems[it.ItemID] = true
+		}
+	}
+	for _, l := range landings {
+		if l.Kind == "landing" && l.Result == "landed" && l.ItemID != "" {
+			landedItems[l.ItemID] = true
+		}
+	}
+
+	windows := []struct {
+		label string
+		dur   time.Duration
+	}{
+		{"24h", 24 * time.Hour},
+		{"7d", 7 * 24 * time.Hour},
+	}
+
+	out := make([]controlRoomEfficiencyRow, 0, len(windows))
+	for _, w := range windows {
+		startMS := nowMS - w.dur.Milliseconds()
+		incomplete := hasEvents && earliestEventMS > startMS
+
+		// 1. Load-invariant gate CPU median (ms) from drain.fast-gate-timing or drain.lane-cpu
+		var cpuSamples []float64
+		for _, ev := range events {
+			evTS := eventTSMS(ev)
+			if evTS < startMS || evTS > nowMS {
+				continue
+			}
+			if ev.Kind == "drain.fast-gate-timing" {
+				var p struct {
+					TotalCPUMS *int64 `json:"total_cpu_ms"`
+				}
+				if json.Unmarshal([]byte(ev.Payload), &p) == nil && p.TotalCPUMS != nil && *p.TotalCPUMS >= 0 {
+					cpuSamples = append(cpuSamples, float64(*p.TotalCPUMS))
+				}
+			}
+		}
+		if len(cpuSamples) == 0 {
+			for _, ev := range events {
+				evTS := eventTSMS(ev)
+				if evTS < startMS || evTS > nowMS {
+					continue
+				}
+				if ev.Kind == "drain.lane-cpu" {
+					var p struct {
+						Category  string `json:"category"`
+						CPUTimeMS int64  `json:"cpu_time_ms"`
+					}
+					if json.Unmarshal([]byte(ev.Payload), &p) == nil && (p.Category == "pre-gate" || p.Category == "post-gate") && p.CPUTimeMS >= 0 {
+						cpuSamples = append(cpuSamples, float64(p.CPUTimeMS))
+					}
+				}
+			}
+		}
+		var cpuMedian *float64
+		if len(cpuSamples) > 0 {
+			sort.Float64s(cpuSamples)
+			n := len(cpuSamples)
+			med := cpuSamples[n/2]
+			if n%2 == 0 {
+				med = (cpuSamples[n/2-1] + cpuSamples[n/2]) / 2
+			}
+			if !math.IsNaN(med) && !math.IsInf(med, 0) {
+				cpuMedian = &med
+			}
+		}
+
+		// 2. Over-budget rate from drain_passes
+		var gatedPasses, overBudgetPasses int
+		for _, t := range ticks {
+			if t.StartedAtMS < startMS || t.StartedAtMS > nowMS {
+				continue
+			}
+			if t.GateMS > 0 || t.GateBudgetMS > 0 || t.OverBudget {
+				gatedPasses++
+				if t.OverBudget {
+					overBudgetPasses++
+				}
+			}
+		}
+		var overBudgetRate *float64
+		if gatedPasses > 0 {
+			rate := float64(overBudgetPasses) / float64(gatedPasses)
+			overBudgetRate = &rate
+		}
+
+		// 3. Spend goodput (% of run tokens or time belonging to landed items)
+		var winRuns []storeRun
+		for _, ur := range usageRuns {
+			if ur.StartedAtMS > 0 && ur.StartedAtMS >= startMS && ur.StartedAtMS <= nowMS {
+				winRuns = append(winRuns, ur)
+			}
+		}
+		var goodput *float64
+		goodputPartial := incomplete
+		if len(winRuns) > 0 {
+			var totalTok, landedTok int64
+			var totalDurMS, landedDurMS int64
+			for _, ur := range winRuns {
+				u, err := readUsage(r, ur)
+				if err == nil && u.Tokens != nil && *u.Tokens > 0 {
+					totalTok += *u.Tokens
+					if landedItems[ur.ItemID] {
+						landedTok += *u.Tokens
+					}
+				}
+				if ur.StartedAtMS > 0 && ur.FinishedAtMS >= ur.StartedAtMS {
+					d := ur.FinishedAtMS - ur.StartedAtMS
+					totalDurMS += d
+					if landedItems[ur.ItemID] {
+						landedDurMS += d
+					}
+				}
+			}
+			if totalTok > 0 {
+				gp := float64(landedTok) / float64(totalTok)
+				goodput = &gp
+			} else if totalDurMS > 0 {
+				gp := float64(landedDurMS) / float64(totalDurMS)
+				goodput = &gp
+				goodputPartial = true
+			}
+		}
+
+		// 4. Wheel-spin rate (% of active/recent items in window with >= 3 failed/aborted runs)
+		recentItems := make(map[string]bool)
+		itemFails := make(map[string]int)
+		for _, run := range runs {
+			if run.ItemID == "" {
+				continue
+			}
+			inWin := run.StartedAtMS > 0 && run.StartedAtMS >= startMS && run.StartedAtMS <= nowMS
+			if inWin {
+				recentItems[run.ItemID] = true
+			}
+			st := strings.ToLower(strings.TrimSpace(run.State))
+			if st == "failed" || st == "aborted" {
+				itemFails[run.ItemID]++
+			}
+		}
+		var wheelSpinRate *float64
+		if len(recentItems) > 0 {
+			spinning := 0
+			for id := range recentItems {
+				if itemFails[id] >= anomalies.DefaultWheelSpinningAttempts {
+					spinning++
+				}
+			}
+			rate := float64(spinning) / float64(len(recentItems))
+			wheelSpinRate = &rate
+		}
+
+		// 5. Rebase/rejudge contention
+		contentionCount := 0
+		contentionSample := 0
+		for _, l := range landings {
+			if l.AtMS == nil || *l.AtMS < startMS || *l.AtMS > nowMS {
+				continue
+			}
+			contentionSample++
+			if l.Kind == "landing" && l.Result == "squash-conflict" {
+				contentionCount++
+			}
+		}
+		for _, ev := range events {
+			evTS := eventTSMS(ev)
+			if evTS < startMS || evTS > nowMS {
+				continue
+			}
+			switch ev.Kind {
+			case "drain.candidate-regate", "drain.candidate-rewrite-conflict", "drain.join-conflict":
+				contentionCount++
+				contentionSample++
+			}
+		}
+
+		rowPartial := incomplete || len(cpuSamples) == 0 || gatedPasses == 0 || len(winRuns) == 0 || len(recentItems) == 0
+		totalSamples := len(cpuSamples) + gatedPasses + len(winRuns) + len(recentItems) + contentionSample
+
+		out = append(out, controlRoomEfficiencyRow{
+			Window: w.label,
+			GateCPUMedianMS: controlRoomMetric{
+				Value:      cpuMedian,
+				SampleSize: len(cpuSamples),
+				Partial:    incomplete || len(cpuSamples) == 0,
+			},
+			OverBudgetRate: controlRoomMetric{
+				Value:      overBudgetRate,
+				SampleSize: gatedPasses,
+				Partial:    incomplete || gatedPasses == 0,
+			},
+			SpendGoodput: controlRoomMetric{
+				Value:      goodput,
+				SampleSize: len(winRuns),
+				Partial:    goodputPartial || len(winRuns) == 0,
+			},
+			WheelSpinRate: controlRoomMetric{
+				Value:      wheelSpinRate,
+				SampleSize: len(recentItems),
+				Partial:    incomplete || len(recentItems) == 0,
+			},
+			RebaseRejudgeContention: controlRoomCountMetric{
+				Count:      contentionCount,
+				SampleSize: contentionSample,
+				Partial:    incomplete,
+			},
+			SampleSize: totalSamples,
+			Partial:    rowPartial,
+		})
+	}
+	return out
+}

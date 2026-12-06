@@ -48,6 +48,7 @@ func TestControlRoomPopulatedStore(t *testing.T) {
 	t30mAgo := now.Add(-30 * time.Minute).UnixMilli()
 	t45mAgo := now.Add(-45 * time.Minute).UnixMilli()
 	t2hAgo := now.Add(-2 * time.Hour).UnixMilli()
+	t10dAgo := now.Add(-10 * 24 * time.Hour).UnixMilli()
 
 	// Seed items:
 	// 1. Ready item in M1 at rank "a" (before first skip)
@@ -100,13 +101,26 @@ func TestControlRoomPopulatedStore(t *testing.T) {
 		('land-feat', 'item-feat-landed', 'run-feat', 'v-1', 'landed', '', 'b1', 'h1', 't0', 't1', 'g1', 'l1', '[]', '', 10),
 		('land-fix', 'item-fix-landed', 'run-fix', 'v-2', 'landed', '', 'b2', 'h2', 't1', 't2', 'g2', 'l2', '[]', '', 11)`)
 
+	// Events spanning > 7d so windows are complete, plus drain.capacity, drain.ci-run, drain.fast-gate-timing, land.landing, item.record, and alerts.
 	h.exec(`INSERT INTO events (seq, kind, object_type, object_id, payload, ts) VALUES
+		(1, 'item.record', 'item', 'item-ready-1', '{"item_id":"item-ready-1","state":"ready"}', ?),
+		(2, 'item.record', 'item', 'item-feat-landed', '{"item_id":"item-feat-landed","state":"ready"}', ?),
 		(10, 'land.landing', 'landing', 'land-feat', '{"landing_id":"land-feat"}', ?),
 		(11, 'land.landing', 'landing', 'land-fix', '{"landing_id":"land-fix"}', ?),
+		(12, 'drain.fast-gate-timing', 'run', 'run-feat', '{"total_cpu_ms":1200}', ?),
+		(13, 'drain.fast-gate-timing', 'run', 'run-spin-1', '{"total_cpu_ms":800}', ?),
 		(14, 'drain.capacity', 'pass', 'pass-1', '{"lane_cap":6,"active_ordinary":2,"active_express":1,"idle_reasons":{"trunk_repair_lock":2,"path_fence":1,"dependency_wait":0,"owner_wait":1,"backend_alarm":0,"no_eligible_work":0,"other":0}}', ?),
 		(15, 'drain.ci-run', 'ci-target', 'trunk', '{"target":"trunk","commit_sha":"t2","workflow":"ci","run_id":"1","conclusion":"success","url":"https://ci.example/1"}', ?),
 		(16, 'run.finish', 'run', 'run-feat', '{"spend_status":"recorded","cost_usd":1.25,"usage":{"details":{"tokens":1000}}}', ?)`,
-		t30mAgo, t2hAgo, nowMS-60000, nowMS-30000, t30mAgo,
+		t10dAgo, t2hAgo, t30mAgo, t2hAgo, t30mAgo, t2hAgo, nowMS-60000, nowMS-30000, t30mAgo,
+	)
+
+	// Drain passes for over_budget_rate
+	h.exec(`DELETE FROM drain_passes`)
+	h.exec(`INSERT INTO drain_passes (tick_id, started_at, stage_ms, dispatch_ms, gate_ms, land_ms, gate_budget_ms, gate_over_budget) VALUES
+		('tick-cr-1', ?, 10, 10, 500, 10, 1000, 0),
+		('tick-cr-2', ?, 10, 10, 1500, 10, 1000, 1)`,
+		t2hAgo, t30mAgo,
 	)
 
 	// Watch alerts: one Being fixed, one Fix queued, one Triaging, one Unhandled
@@ -186,6 +200,38 @@ func TestControlRoomPopulatedStore(t *testing.T) {
 		t.Fatalf("unexpected ActiveWork: %+v", cr.ActiveWork)
 	}
 
+	// Throughput (1h, 24h, 48h, 7d)
+	if len(cr.Throughput) != 4 {
+		t.Fatalf("len(Throughput) = %d, want 4", len(cr.Throughput))
+	}
+	if cr.Throughput[1].Window != "24h" || cr.Throughput[1].LandingsTotal != 2 || cr.Throughput[1].LandingsFeature != 1 || cr.Throughput[1].LandingsFix != 1 || cr.Throughput[1].ItemsAdded != 1 {
+		t.Fatalf("unexpected 24h throughput: %+v", cr.Throughput[1])
+	}
+
+	// Queue trends
+	if len(cr.QueueTrends["24h"].Buckets) != 24 || len(cr.QueueTrends["48h"].Buckets) != 48 || len(cr.QueueTrends["7d"].Buckets) != 168 {
+		t.Fatalf("unexpected queue trend bucket counts: 24h=%d 48h=%d 7d=%d",
+			len(cr.QueueTrends["24h"].Buckets), len(cr.QueueTrends["48h"].Buckets), len(cr.QueueTrends["7d"].Buckets))
+	}
+
+	// Efficiency
+	if len(cr.Efficiency) != 2 {
+		t.Fatalf("len(Efficiency) = %d, want 2", len(cr.Efficiency))
+	}
+	eff24 := cr.Efficiency[0]
+	if eff24.GateCPUMedianMS.Value == nil || *eff24.GateCPUMedianMS.Value != 1000 || eff24.GateCPUMedianMS.SampleSize != 2 {
+		t.Fatalf("unexpected GateCPUMedianMS: %+v", eff24.GateCPUMedianMS)
+	}
+	if eff24.OverBudgetRate.Value == nil || *eff24.OverBudgetRate.Value != 0.5 {
+		t.Fatalf("unexpected OverBudgetRate: %+v", eff24.OverBudgetRate)
+	}
+	if eff24.SpendGoodput.Value == nil || *eff24.SpendGoodput.Value <= 0 || eff24.SpendGoodput.SampleSize != 5 {
+		t.Fatalf("unexpected SpendGoodput: %+v", eff24.SpendGoodput)
+	}
+	if eff24.WheelSpinRate.Value == nil || *eff24.WheelSpinRate.Value <= 0 || eff24.WheelSpinRate.SampleSize != 3 {
+		t.Fatalf("unexpected WheelSpinRate: %+v", eff24.WheelSpinRate)
+	}
+
 	// Hosted CI
 	if len(cr.HostedCI) != 1 || cr.HostedCI[0].Workflow != "ci" {
 		t.Fatalf("unexpected HostedCI: %+v", cr.HostedCI)
@@ -238,16 +284,29 @@ func TestControlRoomEmptyStore(t *testing.T) {
 	if resp.Data.OQRunway.TotalQueueReady != 0 || resp.Data.Alerts.Active != 0 || len(resp.Data.Anomalies) != 0 {
 		t.Fatalf("expected zeroed state on empty store, got %+v", resp.Data)
 	}
+	if len(resp.Data.Throughput) != 4 || len(resp.Data.QueueTrends) != 3 || len(resp.Data.Efficiency) != 2 {
+		t.Fatalf("expected windowed projections on empty store, got throughput=%d trends=%d eff=%d",
+			len(resp.Data.Throughput), len(resp.Data.QueueTrends), len(resp.Data.Efficiency))
+	}
 }
 
-func TestControlRoomHistoricalStoreMissingCapacity(t *testing.T) {
+func TestControlRoomHistoricalStorePartialFallback(t *testing.T) {
 	h := newServeHarness(t)
 	h.seed(
 		item.SeedItem{ItemID: "defect-old", Title: "Fix legacy bug", State: "landed", IntakeSource: "defect"},
 	)
+	h.exec(`CREATE TABLE IF NOT EXISTS landings (
+		landing_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, run_id TEXT NOT NULL,
+		verdict_id TEXT NOT NULL, result TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
+		base_sha TEXT NOT NULL, head_sha TEXT NOT NULL, trunk_before TEXT NOT NULL,
+		trunk_after TEXT NOT NULL, gated_tree TEXT NOT NULL DEFAULT '', landed_tree TEXT NOT NULL DEFAULT '',
+		conflict_paths TEXT NOT NULL DEFAULT '[]', gate_skipped_reason TEXT NOT NULL DEFAULT '', event_seq INTEGER NOT NULL DEFAULT 0)`)
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	h.exec(`INSERT INTO landings (landing_id, item_id, run_id, verdict_id, result, reason, base_sha, head_sha, trunk_before, trunk_after, gated_tree, landed_tree, conflict_paths, gate_skipped_reason, event_seq)
+		VALUES ('land-old', 'defect-old', 'run-old', 'v-1', 'landed', '', 'b', 'h', 't0', 't1', 'g', 'l', '[]', '', 2)`)
 	h.exec(`INSERT INTO events (seq, kind, object_type, object_id, payload, ts) VALUES
-		(1, 'run.finish', 'run', 'run-old', '{}', ?)`, now.Add(-10*time.Minute).UnixMilli())
+		(1, 'run.finish', 'run', 'run-old', '{}', ?),
+		(2, 'land.landing', 'landing', 'land-old', '{"landing_id":"land-old"}', ?)`, now.Add(-10*time.Minute).UnixMilli(), now.Add(-10*time.Minute).UnixMilli())
 
 	code, _, raw := h.get("/api/v1/control-room?now=" + now.Format(time.RFC3339))
 	if code != http.StatusOK {
@@ -261,6 +320,9 @@ func TestControlRoomHistoricalStoreMissingCapacity(t *testing.T) {
 	}
 	if resp.Data.Capacity.Available || !resp.Data.Capacity.Partial {
 		t.Fatalf("expected capacity Available=false Partial=true when drain.capacity missing, got %+v", resp.Data.Capacity)
+	}
+	if !resp.Data.Throughput[0].Partial || resp.Data.Throughput[0].LandingsFix != 1 {
+		t.Fatalf("expected 1h throughput Partial=true LandingsFix=1 via fallback, got %+v", resp.Data.Throughput[0])
 	}
 }
 

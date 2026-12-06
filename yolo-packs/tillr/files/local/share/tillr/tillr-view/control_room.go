@@ -185,6 +185,31 @@ func buildControlRoom(ctx context.Context, r *store.Reader, root, vantageBase st
 	if err != nil && !isMissingTable(err) {
 		return controlRoomData{}, err
 	}
+	hasCategoryCol := false
+	if len(items) > 0 {
+		hasCategoryCol, err = hasItemsColumn(r, "category")
+		if err != nil {
+			return controlRoomData{}, err
+		}
+	}
+	inferredCategory := !hasCategoryCol
+	if hasCategoryCol && len(items) > 0 {
+		rows, err := r.Query(`SELECT COUNT(*) FROM items WHERE COALESCE(category, '') = ''`)
+		if err != nil {
+			return controlRoomData{}, err
+		}
+		var emptyCats int
+		if rows.Next() {
+			if err := rows.Scan(&emptyCats); err != nil {
+				rows.Close()
+				return controlRoomData{}, err
+			}
+		}
+		rows.Close()
+		if emptyCats > 0 {
+			inferredCategory = true
+		}
+	}
 	edges, err := readAllEdges(r)
 	if err != nil && !isMissingTable(err) {
 		return controlRoomData{}, err
@@ -201,11 +226,19 @@ func buildControlRoom(ctx context.Context, r *store.Reader, root, vantageBase st
 	if err != nil && !isMissingTable(err) {
 		return controlRoomData{}, err
 	}
+	ticks, err := readDrainTicks(r)
+	if err != nil && !isMissingTable(err) {
+		return controlRoomData{}, err
+	}
 	candidates, err := readCandidates(r)
 	if err != nil && !isMissingTable(err) {
 		return controlRoomData{}, err
 	}
 	attempts, err := readAllAttempts(r)
+	if err != nil && !isMissingTable(err) {
+		return controlRoomData{}, err
+	}
+	usageRuns, err := readUsageRuns(r)
 	if err != nil && !isMissingTable(err) {
 		return controlRoomData{}, err
 	}
@@ -226,11 +259,16 @@ func buildControlRoom(ctx context.Context, r *store.Reader, root, vantageBase st
 		return controlRoomData{}, err
 	}
 
+	earliestEventMS, hasEvents := earliestEventTimestampMS(events)
+
 	trunk := projectControlRoomTrunk(events, landings)
 	capView := projectControlRoomCapacity(events, runs)
 	alerts := projectControlRoomAlerts(alertsData, nowMS)
 	activeWork := projectControlRoomActiveWork(items, runs)
 	oqRunway := projectControlRoomOQRunway(root, vantageBase, vantageSource, items, edges, dispatches)
+	throughput := projectControlRoomThroughput(nowMS, earliestEventMS, hasEvents, inferredCategory, items, landings, events)
+	queueTrends := projectControlRoomQueueTrends(nowMS, earliestEventMS, hasEvents, items, landings, events)
+	efficiency := projectControlRoomEfficiency(r, nowMS, earliestEventMS, hasEvents, items, runs, usageRuns, landings, ticks, events)
 	detectedAnomalies := projectControlRoomAnomalies(now, items, runs, dispatches, candidates, attempts)
 
 	emptyStore := len(items) == 0 && len(runs) == 0 && len(events) == 0 && len(landings) == 0
@@ -243,9 +281,9 @@ func buildControlRoom(ctx context.Context, r *store.Reader, root, vantageBase st
 		Alerts:      alerts,
 		OQRunway:    oqRunway,
 		ActiveWork:  activeWork,
-		Throughput:  []controlRoomThroughputRow{},
-		QueueTrends: map[string]queueTrendSeries{},
-		Efficiency:  []controlRoomEfficiencyRow{},
+		Throughput:  throughput,
+		QueueTrends: queueTrends,
+		Efficiency:  efficiency,
 		HostedCI:    hostedCI,
 		Anomalies:   detectedAnomalies,
 	}, nil
