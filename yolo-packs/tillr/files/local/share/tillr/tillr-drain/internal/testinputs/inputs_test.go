@@ -47,7 +47,7 @@ func TestConcurrentAliasCreationAndReuse(t *testing.T) {
 	for range 20 {
 		workers.Go(func() {
 			<-start
-			errors <- Track(module)
+			errors <- track(module)
 		})
 	}
 	close(start)
@@ -58,7 +58,7 @@ func TestConcurrentAliasCreationAndReuse(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := Track(module); err != nil {
+	if err := track(module); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -85,7 +85,7 @@ func TestUnexpectedAliasIsRejectedWithoutReplacement(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := Track(module); err == nil || !strings.Contains(err.Error(), "must be a symlink to ..") {
+			if err := track(module); err == nil || !strings.Contains(err.Error(), "must be a symlink to ..") {
 				t.Fatalf("unexpected alias accepted: %v", err)
 			}
 			after, err := os.Lstat(alias)
@@ -103,7 +103,18 @@ func TestMissingSiblingDirectoryIsAnError(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(module, "..", name)); err != nil {
 		t.Fatal(err)
 	}
-	if err := Track(module); err == nil || !strings.Contains(err.Error(), name) {
+	if err := track(module); err == nil || !strings.Contains(err.Error(), name) {
 		t.Fatalf("missing sibling source accepted: %v", err)
+	}
+}
+
+func TestTrackWritesNothingUnderTheLandlockSandbox(t *testing.T) {
+	module := fixture(t)
+	t.Setenv(LandlockPolicyEnv, filepath.Join(t.TempDir(), "policy.json"))
+	if err := Track(module); err != nil {
+		t.Fatalf("Track under the sandbox: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(module, ".sibling-inputs")); !os.IsNotExist(err) {
+		t.Fatalf("Track wrote the alias under the sandbox: %v", err)
 	}
 }

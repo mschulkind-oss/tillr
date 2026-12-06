@@ -44,7 +44,9 @@ func Run(args []string) int {
 	missingEdges := false
 	scanTestsDir := ""
 	useLandlock := os.Getenv("TILLR_GATE_LANDLOCK") == "1"
+	useSharedVerdicts := os.Getenv("TILLR_GATE_SHARED_VERDICTS") == "1"
 	var proveDisabled []string
+	var replayPkgs []string
 
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -62,6 +64,10 @@ func Run(args []string) int {
 		}
 		if arg == "--landlock" {
 			useLandlock = true
+			continue
+		}
+		if arg == "--shared-verdicts" {
+			useSharedVerdicts = true
 			continue
 		}
 		if arg == "--changed" {
@@ -172,6 +178,13 @@ func Run(args []string) int {
 				return 2
 			}
 			proveDisabled = append(proveDisabled, v)
+		case "--replay-pkg":
+			v, ok := nextVal()
+			if !ok {
+				fmt.Fprintln(os.Stderr, "go-affected: --replay-pkg requires a value")
+				return 2
+			}
+			replayPkgs = append(replayPkgs, v)
 		case "--scan-tests":
 			v, ok := nextVal()
 			if !ok {
@@ -197,19 +210,62 @@ func Run(args []string) int {
 		return runEdgeDigest(root, edgeDigestPkg, hasActiveTests, activeTestsRaw)
 	}
 
+	var graph *Graph
+	var selection *Selection
 	var changedPaths []string
-	if hasChanged {
-		changedPaths = changed
-	} else if base != "" {
+	if len(replayPkgs) > 0 {
 		var err error
-		changedPaths, err = GitChangedPaths(root, base, head)
+		if graph == nil {
+			graph, err = LoadTillrGraph(root, nil)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "go-affected: failed to load graph: %v\n", err)
+				return 1
+			}
+		}
+		selection, err = buildReplaySelection(root, graph, replayPkgs)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "go-affected: git diff failed: %v\n", err)
+			fmt.Fprintf(os.Stderr, "go-affected: replay selection failed: %v\n", err)
 			return 1
 		}
 	} else {
-		fmt.Fprintln(os.Stderr, "go-affected: either --base or --changed is required")
-		return 2
+		if hasChanged {
+			changedPaths = changed
+		} else if base != "" {
+			var err error
+			changedPaths, err = GitChangedPaths(root, base, head)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "go-affected: git diff failed: %v\n", err)
+				return 1
+			}
+		} else {
+			fmt.Fprintln(os.Stderr, "go-affected: either --base or --changed is required")
+			return 2
+		}
+
+		verdictsIn := verdictsInFlag
+		if verdictsIn == "" {
+			verdictsIn = os.Getenv(GoVerdictsInEnv)
+		}
+		verdictsOut := verdictsOutFlag
+		if verdictsOut == "" {
+			verdictsOut = os.Getenv(GoVerdictsOutEnv)
+		}
+
+		if (verdictsIn != "" || verdictsOut != "") && !selectOnly {
+			var err error
+			graph, err = LoadTillrGraph(root, nil)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "go-affected: failed to load graph: %v\n", err)
+				return 1
+			}
+		}
+
+		var err error
+		selection, err = SelectAffectedPackages(root, changedPaths, dropModules, graph, nil)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "go-affected: selection failed: %v\n", err)
+			return 1
+		}
 	}
 
 	verdictsIn := verdictsInFlag
@@ -221,28 +277,12 @@ func Run(args []string) int {
 		verdictsOut = os.Getenv(GoVerdictsOutEnv)
 	}
 
-	var graph *Graph
-	if (verdictsIn != "" || verdictsOut != "") && !selectOnly {
-		var err error
-		graph, err = LoadTillrGraph(root, nil)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "go-affected: failed to load graph: %v\n", err)
-			return 1
-		}
-	}
-
-	selection, err := SelectAffectedPackages(root, changedPaths, dropModules, graph, nil)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "go-affected: selection failed: %v\n", err)
-		return 1
-	}
 	if len(selection.DeferredOverBudget) > 0 {
 		fmt.Fprintf(os.Stderr, "go-affected: deferring over-budget packages (> pre_gate_budget_ms) to post-merge: %s\n", strings.Join(selection.DeferredOverBudget, ", "))
 	}
 	if len(selection.DeferredPostMerge) > 0 {
 		fmt.Fprintf(os.Stderr, "go-affected: keeping post-merge packages out of pre-merge gate: %s\n", strings.Join(selection.DeferredPostMerge, ", "))
 	}
-
 	if selectOnly {
 		out, err := json.MarshalIndent(selection, "", "  ")
 		if err != nil {
@@ -275,13 +315,15 @@ func Run(args []string) int {
 		profPath = os.Getenv("TILLR_GATE_CHECK_PROFILE_OUT")
 	}
 	rc, output, _, err := RunSelectedTests(root, selection, RunOptions{
-		EvidencePath: evPath,
-		ProfilePath:  profPath,
-		Graph:        graph,
-		VerdictsIn:   verdictsIn,
-		VerdictsOut:  verdictsOut,
-		Disabled:     disabled,
-		Landlock:     useLandlock,
+		EvidencePath:     evPath,
+		ProfilePath:      profPath,
+		Graph:            graph,
+		VerdictsIn:       verdictsIn,
+		VerdictsOut:      verdictsOut,
+		Disabled:         disabled,
+		Landlock:         useLandlock,
+		SharedVerdicts:   useSharedVerdicts,
+		DisableFailedOut: strings.TrimSpace(os.Getenv("TILLR_GO_SHARDS_DISABLE_FAILED_OUT")),
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "go-affected: %v\n", err)
@@ -289,6 +331,57 @@ func Run(args []string) int {
 	}
 	_, _ = os.Stdout.WriteString(output)
 	return rc
+}
+
+func buildReplaySelection(root string, graph *Graph, specs []string) (*Selection, error) {
+	edges, err := LoadEdges(root)
+	if err != nil {
+		return nil, err
+	}
+	var selected []SelectedPackage
+	for _, spec := range specs {
+		pkg, rawTests, hasColon := strings.Cut(spec, ":")
+		pkg = strings.TrimSpace(pkg)
+		if pkg == "" {
+			continue
+		}
+		info, ok := graph.PkgInfo[pkg]
+		if !ok {
+			// Skip packages absent on this revision (e.g., added by the candidate).
+			continue
+		}
+		var tests []string
+		if hasColon {
+			for _, t := range strings.Split(rawTests, ",") {
+				t = strings.TrimSpace(t)
+				if t != "" {
+					tests = append(tests, t)
+				}
+			}
+		}
+		edge, hasEdge := edges[pkg]
+		var edgeDig *string
+		var rb *ResolvedBuilds
+		if hasEdge {
+			if len(edge.Builds) > 0 {
+				rb = ResolveEdgeBuilds(root, edge, graph.PkgInfo)
+			}
+			if d, derr := ComputeEdgeDigest(root, edge, nil, tests, rb); derr == nil {
+				edgeDig = &d
+			}
+		}
+		selected = append(selected, SelectedPackage{
+			ImportPath:     pkg,
+			Module:         info.Module,
+			DirRel:         info.DirRel,
+			TestFiles:      info.TestFiles,
+			SelectedTests:  tests,
+			HasEdge:        hasEdge,
+			EdgeDigest:     edgeDig,
+			ResolvedBuilds: rb,
+		})
+	}
+	return &Selection{Selected: selected}, nil
 }
 
 func runEdgeDigest(root, importPath string, hasActiveTests bool, activeTestsRaw string) int {
@@ -401,6 +494,9 @@ Options:
   --prove-disabled SEL      Run this listed disabled test anyway (repeatable)
   --verdicts-in PATH        Read prior passing package verdicts JSON from this path
   --verdicts-out PATH       Write passing package verdicts JSON to this path
+  --landlock                Enforce Linux Landlock read/TCP boundary around test binaries
+  --shared-verdicts         Consult and populate <git-common-dir>/tillr-gate/test-verdicts/
+  --replay-pkg SPEC         Run named tests for replay (<pkg>:<t1>,<t2>, repeatable)
   --edge-digest PKG         Print TILLR_GATE_EDGE_INPUTS digest for PKG and exit 0
   --active-tests LIST       Comma-separated or JSON array of active tests for --edge-digest
   --missing-edges           Check cross-module source-scanning edges and exit 0/1

@@ -246,9 +246,21 @@ func TestPiAdapterResolvesRebuiltPiPrivatelyAndRecordsHarness(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		fakeHome := filepath.Join(dir, "home")
+		entryDir := filepath.Join(fakeHome, ".config", "yolo-agent-env")
+		if err := os.MkdirAll(entryDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(entryDir, "pi.sh"), []byte("# fixture\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
 		pathBin := filepath.Join(dir, "path-bin")
 		writeExecutable(t, filepath.Join(pathBin, "pi"), "#!/bin/sh\necho 'marker=installed' > \"$STUB_CHOSEN\"\ncat \"$STUB_STREAM\"\n")
 		t.Setenv("PATH", pathBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		t.Setenv("HOME", fakeHome)
+		unsetEnvForTest(t, "YOLO_SESSION_ID")
+		unsetEnvForTest(t, "YOLO_SESSION_HOMES")
 		t.Setenv("YOLO_DURABLE_DIR", durable)
 		unsetEnvForTest(t, "TILLR_PI_BUILDS_DIR")
 		t.Setenv("TILLR_RESUME_PROMPT_FILE", "")
@@ -575,16 +587,25 @@ for line in sys.stdin.buffer:
 			}
 			cleanDirs = append(cleanDirs, p)
 		}
+		fakeHome := filepath.Join(dir, "home")
+		entryDir := filepath.Join(fakeHome, ".config", "yolo-agent-env")
+		if err := os.MkdirAll(entryDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(entryDir, "pi.sh"), []byte("# fixture\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		cmd := exec.Command(ensureTillrRunBin(t), "pi-compact", "--backend", "pi-designer", "--model", "fixture-model", "--effort", "medium", "--session-id", "11111111-1111-4111-8111-111111111111")
 		cmd.Dir = repoRoot
 		for _, entry := range os.Environ() {
-			if strings.HasPrefix(entry, "PATH=") || strings.HasPrefix(entry, "YOLO_DURABLE_DIR=") || strings.HasPrefix(entry, "TILLR_PI_BUILDS_DIR=") {
+			if strings.HasPrefix(entry, "PATH=") || strings.HasPrefix(entry, "HOME=") || strings.HasPrefix(entry, "YOLO_SESSION_ID=") || strings.HasPrefix(entry, "YOLO_SESSION_HOMES=") || strings.HasPrefix(entry, "YOLO_DURABLE_DIR=") || strings.HasPrefix(entry, "TILLR_PI_BUILDS_DIR=") {
 				continue
 			}
 			cmd.Env = append(cmd.Env, entry)
 		}
 		cmd.Env = append(cmd.Env,
 			"PATH="+strings.Join(cleanDirs, string(os.PathListSeparator)),
+			"HOME="+fakeHome,
 			"YOLO_DURABLE_DIR="+filepath.Join(dir, "durable"),
 			"TILLR_PI_BUILDS_DIR="+buildsDir,
 			"TILLR_PI_ADAPTER_DIR="+filepath.Join(backends, "pi"),

@@ -470,8 +470,21 @@ func TestSelectionRules(t *testing.T) {
 	if byPkg["github.com/mschulkind-oss/tillr-view"].Reason != "edge" {
 		t.Fatalf("expected edge for tillr-view on item/main.go, got %+v", byPkg["github.com/mschulkind-oss/tillr-view"])
 	}
-	if !sameStringSet(byPkg["github.com/mschulkind-oss/tillr-view"].SelectedTests, rootEdges["github.com/mschulkind-oss/tillr-view"].BuildTests["github.com/mschulkind-oss/tillr-item"]) {
-		t.Fatalf("tillr-view SelectedTests = %v, want %v", byPkg["github.com/mschulkind-oss/tillr-view"].SelectedTests, rootEdges["github.com/mschulkind-oss/tillr-view"].BuildTests["github.com/mschulkind-oss/tillr-item"])
+	// A change to tillr-item/main.go selects the tests scoped to the tillr-item build
+	// and the tests scoped to any declared read that covers the changed file.
+	viewEdge := rootEdges["github.com/mschulkind-oss/tillr-view"]
+	wantView := append([]string(nil), viewEdge.BuildTests["github.com/mschulkind-oss/tillr-item"]...)
+	for read, tests := range viewEdge.ReadTests {
+		if read == "tools/tillr-item/main.go" || (strings.HasSuffix(read, "/") && strings.HasPrefix("tools/tillr-item/main.go", read)) {
+			for _, name := range tests {
+				if !slices.Contains(wantView, name) {
+					wantView = append(wantView, name)
+				}
+			}
+		}
+	}
+	if !sameStringSet(byPkg["github.com/mschulkind-oss/tillr-view"].SelectedTests, wantView) {
+		t.Fatalf("tillr-view SelectedTests = %v, want %v", byPkg["github.com/mschulkind-oss/tillr-view"].SelectedTests, wantView)
 	}
 
 	// High-fanout builds edges in go-test-edges.json narrow to the tests that build each sibling.
@@ -887,19 +900,43 @@ func TestSelectionRules(t *testing.T) {
 		}
 	}
 
+	goaffectedPkg := "github.com/mschulkind-oss/tillr-gate/goaffected"
+	// goaffected's TestNoLeftoverProcessesAfterCheckFinishes reads these, so a change
+	// selects that package's scoped test pre-merge and drain after merge.
 	drainOnlyReadPaths := []string{
 		"config/tillr/commands.json",
-		"config/tillr/deny-list.json",
-		"config/tillr/gate-policy.json",
 		"config/tillr/plan-guidance.md",
+	}
+	// These are also read by the packages that test them directly, so a change
+	// selects exactly those pre-merge (their scoped tests) and drain after merge.
+	for p, want := range map[string][]string{
+		"config/tillr/deny-list.json":   {"github.com/mschulkind-oss/tillr-drain/internal/boundary", "github.com/mschulkind-oss/tillr-gate/goaffected"},
+		"config/tillr/gate-policy.json": {"github.com/mschulkind-oss/tillr-gate", "github.com/mschulkind-oss/tillr-gate/goaffected"},
+	} {
+		selCfg, err := goaffected.SelectAffectedPackages(root, []string{p}, nil, nil, nil)
+		if err != nil {
+			t.Fatalf("SelectAffectedPackages(%s): %v", p, err)
+		}
+		var got []string
+		for _, s := range selCfg.Selected {
+			if s.Reason != "edge" || len(s.SelectedTests) == 0 {
+				t.Fatalf("%s: %s selected as %s with tests %v, want scoped edge tests", p, s.ImportPath, s.Reason, s.SelectedTests)
+			}
+			got = append(got, s.ImportPath)
+		}
+		if !sameStringSet(got, want) {
+			t.Fatalf("%s: pre-merge selected %v, want %v", p, got, want)
+		}
 	}
 	for _, p := range drainOnlyReadPaths {
 		selCfg, err := goaffected.SelectAffectedPackages(root, []string{p}, nil, nil, nil)
 		if err != nil {
 			t.Fatalf("SelectAffectedPackages(%s): %v", p, err)
 		}
-		if len(selCfg.Selected) != 0 {
-			t.Fatalf("%s: expected no pre-merge selected packages, got %+v", p, selCfg.Selected)
+		for _, s := range selCfg.Selected {
+			if s.ImportPath != goaffectedPkg || s.Reason != "edge" || len(s.SelectedTests) == 0 {
+				t.Fatalf("%s: expected only scoped goaffected edge tests pre-merge, got %+v", p, selCfg.Selected)
+			}
 		}
 		selCfgAll, err := goaffected.SelectAffectedPackagesWithDrop(root, []string{p}, nil, map[string]bool{}, rootGraph, nil)
 		if err != nil {
@@ -1151,6 +1188,11 @@ func TestEdgesFileHonestAndEnvRead(t *testing.T) {
 			t.Fatalf("unexpected import path %q", pkgImport)
 		}
 		rel := strings.TrimPrefix(pkgImport, prefix)
+		if rel == "tillr-repo-gate" {
+			rel = "gate"
+		} else if sub, ok := strings.CutPrefix(rel, "tillr-repo-gate/"); ok {
+			rel = "gate/" + sub
+		}
 		pkgDir := filepath.Join(root, "tools", filepath.FromSlash(rel))
 		info, err := os.Stat(pkgDir)
 		if err != nil || !info.IsDir() {
@@ -1591,11 +1633,29 @@ func TestCheckDeclarationsCoverSelectionInputs(t *testing.T) {
 			"tools/tillr-gate/goaffected/selection_test.go",
 			"tools/gate/go-test-edges.json",
 		}
+		// A module's directory is read from its go.mod, never guessed from its name:
+		// the repository's own gate module (tillr-repo-gate) lives in tools/gate.
+		moduleDirs := map[string]string{}
+		gomods, _ := filepath.Glob(filepath.Join(root, "tools", "*", "go.mod"))
+		for _, gomod := range gomods {
+			if data, rerr := os.ReadFile(gomod); rerr == nil {
+				for _, line := range strings.Split(string(data), "\n") {
+					if mp, ok := strings.CutPrefix(strings.TrimSpace(line), "module "); ok {
+						moduleDirs[strings.Trim(strings.TrimSpace(mp), `"`)] = filepath.Base(filepath.Dir(gomod))
+						break
+					}
+				}
+			}
+		}
 		for pkg, entry := range edges {
 			for _, imp := range append([]string{pkg}, entry.Builds...) {
 				if strings.HasPrefix(imp, "github.com/mschulkind-oss/") {
 					modName := strings.SplitN(strings.TrimPrefix(imp, "github.com/mschulkind-oss/"), "/", 2)[0]
-					suiteInputs = append(suiteInputs, "tools/"+modName+"/go.mod")
+					dir, ok := moduleDirs["github.com/mschulkind-oss/"+modName]
+					if !ok {
+						t.Fatalf("edge names %s, whose module is in no tools/*/go.mod", imp)
+					}
+					suiteInputs = append(suiteInputs, "tools/"+dir+"/go.mod")
 				}
 			}
 		}

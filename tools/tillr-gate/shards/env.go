@@ -285,7 +285,7 @@ func WritePrivateGitConfig(scratchDir string, gitValues [][2]string, env map[str
 	for _, pair := range gitValues {
 		key, val := pair[0], pair[1]
 		lower := strings.ToLower(key)
-		if lower == "maintenance.auto" || lower == "gc.auto" {
+		if lower == "maintenance.auto" || lower == "gc.auto" || lower == "core.excludesfile" {
 			continue
 		}
 		cmd := exec.Command(gitExe, "config", "--file", configPath, "--add", key, val)
@@ -298,7 +298,7 @@ func WritePrivateGitConfig(scratchDir string, gitValues [][2]string, env map[str
 	if err != nil {
 		return "", err
 	}
-	_, werr := f.WriteString("[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n")
+	_, werr := f.WriteString("[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n[core]\n\texcludesFile = /dev/null\n")
 	cerr := f.Close()
 	if werr != nil {
 		return "", werr

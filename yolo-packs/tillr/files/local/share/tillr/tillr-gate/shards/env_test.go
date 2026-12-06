@@ -437,6 +437,15 @@ func TestRunCachedUsesTmpdirNotDurableDir(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(mod, "a_test.go"), []byte("package shardtmp\nimport \"testing\"\nfunc TestOne(t *testing.T) {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// The fixture is its own repository: without an edges file here the root
+	// walk climbs past the test's temporary directory into whatever checkout
+	// holds it, and reads that checkout's edges.
+	if err := os.MkdirAll(filepath.Join(root, "tools", "gate"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "tools", "gate", "go-test-edges.json"), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("YOLO_DURABLE_DIR", durable)
 	t.Setenv("TMPDIR", checkTmp)
 	t.Setenv("GOCACHE", filepath.Join(root, "gocache"))

@@ -249,12 +249,17 @@ func main() {
 		envStr := string(gotEnv)
 		for _, want := range []string{
 			"TILLR_ITEM_ID=item-4",
+			"TILLR_GATE_SHARED_VERDICTS=1",
+			"TILLR_GATE_LANDLOCK=1",
 			"gc.auto",
 			"maintenance.auto",
 		} {
 			if !strings.Contains(envStr, want) {
 				t.Fatalf("replay env missing %q:\n%s", want, envStr)
 			}
+		}
+		if strings.Contains(envStr, "TILLR_RUN_ID=") {
+			t.Fatalf("tillr-gate replay env unexpectedly contains TILLR_RUN_ID=:\n%s", envStr)
 		}
 	})
 

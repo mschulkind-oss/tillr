@@ -24,6 +24,9 @@ const (
 	SourcePreGate  = "pre-gate"
 	SourcePostGate = "post-gate"
 	SourceWorker   = "worker"
+	// SourceContradiction marks a test a gate or replay saw pass and fail on the identical
+	// unit content key (D-GR21): flaky by definition, so no diff is judged.
+	SourceContradiction = "contradiction"
 
 	// FlakeQuarantineEventKind is the store event kind recorded whenever
 	// judgment quarantines a failing test or rejects a flake claim.

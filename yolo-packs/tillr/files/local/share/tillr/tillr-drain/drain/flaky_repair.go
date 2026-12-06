@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/internal/contradictions"
 	"github.com/mschulkind-oss/tillr-drain/internal/flakequarantine"
 	"github.com/mschulkind-oss/tillr-drain/internal/mechanicjob"
 	"github.com/mschulkind-oss/tillr/checkresult"
@@ -351,6 +352,39 @@ func (l *Loop) recordFlakeJudgmentEvent(ctx context.Context, itemID, runID strin
 		})
 		return err
 	})
+}
+
+// disableContradictedTests lands the tests a landing gate or replay saw pass and fail on the
+// identical unit content key (D-GR21) in the tracked disabled list, files their repair, and
+// clears each outbox record once its tests are landed. A record that cannot land stays for
+// the next pass.
+func (l *Loop) disableContradictedTests(ctx context.Context) {
+	if l.cfg.Root == "" {
+		return
+	}
+	dir, err := contradictions.Dir(ctx, l.cfg.Root)
+	if err != nil {
+		return
+	}
+	for _, rec := range contradictions.Pending(dir) {
+		res := flakequarantine.JudgmentResult{
+			Verdict:        flakequarantine.VerdictUnrelated,
+			Reason:         "the identical unit content key passed and failed (D-GR21)",
+			Source:         flakequarantine.SourceContradiction,
+			EvaluatedAt:    l.nowTimeUTC(),
+			WorkerEvidence: "unit key " + rec.Key,
+		}
+		for _, t := range rec.Tests {
+			res.QuarantineTargets = append(res.QuarantineTargets, flakequarantine.FailingTest{
+				Selector: t.Selector, FirstLine: t.FirstLine, Output: t.Output,
+			})
+		}
+		if err := l.quarantineJudgedFlakes(ctx, "", "", "", res); err != nil {
+			l.reportf("loop: contradiction on unit key %s not disabled yet: %v\n", rec.Key, err)
+			continue
+		}
+		contradictions.Clear(rec)
+	}
 }
 
 // quarantineJudgedFlakes records judgment evidence, quarantines the unrelated failing

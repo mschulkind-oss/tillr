@@ -27,6 +27,19 @@ func NewDisabledSet(byPackage map[string][]string) *DisabledSet {
 	return &DisabledSet{byPackage: byPackage, applied: map[string]struct{}{}}
 }
 
+// ByPackage returns a copy of the package -> disabled selectors map.
+func (d *DisabledSet) ByPackage() map[string][]string {
+	if d == nil || len(d.byPackage) == 0 {
+		return nil
+	}
+	out := make(map[string][]string, len(d.byPackage))
+	for k, v := range d.byPackage {
+		dup := append([]string(nil), v...)
+		out[k] = dup
+	}
+	return out
+}
+
 // Applied returns how many listed selectors matched a discovered test, sorted as
 // "<package>:<test>" strings.
 func (d *DisabledSet) Applied() []string {

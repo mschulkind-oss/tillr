@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-gate/internal/testverdicts"
 	"github.com/mschulkind-oss/tillr/record"
 )
 
@@ -91,13 +92,17 @@ func (store resultStore) readTombstone(key string) (time.Time, error) {
 }
 
 // forget writes a tombstone: records on the fingerprint up to now stop counting, so the
-// check runs again, and an old pass and fail pair is no contradiction.
+// check runs again, and an old pass and fail pair is no contradiction. It also tombstones
+// the matching key in the sibling test-verdicts/ store.
 func (store resultStore) forget(key string) error {
-	return publishStoreJSON(store.keyPath(key, "forget"), forgetTombstone{
+	if err := publishStoreJSON(store.keyPath(key, "forget"), forgetTombstone{
 		Format:      evidenceFormat,
 		Fingerprint: key,
 		Time:        time.Now().UTC().Format(time.RFC3339Nano),
-	})
+	}); err != nil {
+		return err
+	}
+	return testverdicts.OpenDir(filepath.Join(filepath.Dir(store.evidenceRoot()), "test-verdicts")).Forget(key)
 }
 
 // commitManifest is the by-commit entry: every check known for a commit.

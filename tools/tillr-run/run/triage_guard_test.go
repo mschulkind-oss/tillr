@@ -266,6 +266,12 @@ rm "$3/tmp.txt"
 }
 
 func TestTriageExecInstallsGuardAndReadOnlyView(t *testing.T) {
+	if !CanUseReadOnlyMountNS() {
+		// The read-only view is a private mount namespace; a process under
+		// tillr-gate's Landlock sandbox (or without unprivileged CLONE_NEWNS) cannot
+		// change mount topology, and the guard falls back to the symlink view.
+		t.Skip("unprivileged CLONE_NEWNS read-only mounts not permitted in this environment")
+	}
 	ctx := context.Background()
 	base := t.TempDir()
 	repoRoot := filepath.Join(base, "repo")

@@ -13,6 +13,7 @@ import (
 // Sharded lists the modules whose declared suite runs through `tillr-gate shards`.
 var Sharded = []string{
 	"tools/gate",
+	"tools/statemap",
 	"tools/tillr-store",
 	"tools/tillr-item",
 	"tools/tillr-run",

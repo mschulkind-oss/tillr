@@ -402,7 +402,9 @@ func ReplayGoCheck(ctx context.Context, cfg ReplayConfig, dir, rev, check string
 		return false, false, false, "", nil
 	}
 	var cmd *exec.Cmd
+	usingTillrGate := false
 	if info, statErr := os.Stat(goAffectedPkg); statErr == nil && info.IsDir() {
+		usingTillrGate = true
 		args := append([]string{"run", "-C", filepath.Join(dir, "tools", "tillr-gate"), ".", "go-affected", "--root", dir, "--changed"}, changed...)
 		cmd = exec.CommandContext(ctx, "go", args...)
 	} else if _, statErr := os.Stat(goAffectedScript); statErr == nil {
@@ -412,7 +414,17 @@ func ReplayGoCheck(ctx context.Context, cfg ReplayConfig, dir, rev, check string
 		return false, false, false, "", nil
 	}
 	cmd.Dir = dir
-	cmd.Env = ReplayChildEnv(cfg, "TILLR_FORK_DRIFT=1")
+	if usingTillrGate {
+		// Clean base/culprit replays run outside any worker lane and consult/populate the
+		// shared content-keyed store under Landlock (OQ-GC1/OQ-GC3 Option A);
+		// tools/tillr-gate skips writes whenever TILLR_RUN_ID is set.
+		cmd.Env = procguard.WithoutProcessEnv(
+			ReplayChildEnv(cfg, "TILLR_FORK_DRIFT=1", "TILLR_GATE_SHARED_VERDICTS=1", "TILLR_GATE_LANDLOCK=1"),
+			"TILLR_RUN_ID",
+		)
+	} else {
+		cmd.Env = ReplayChildEnv(cfg, "TILLR_FORK_DRIFT=1")
+	}
 	replayClass := procguard.ProcessClassGate
 	if drainmodel.IsRevertItem(cfg.ItemID) || drainmodel.IsDisableItem(cfg.ItemID) || drainmodel.IsTrunkFixer(cfg.ItemID) {
 		replayClass = procguard.ProcessClassRepair
@@ -491,12 +503,57 @@ func LeafGoTests(names []string) []string {
 }
 
 func RunNamedGoTestsInReplay(ctx context.Context, cfg ReplayConfig, dir, rev, check string, pkgs map[string][]string) (bool, string, error) {
-	modules := IndexReplayGoModules(dir)
 	pkgNames := make([]string, 0, len(pkgs))
 	for pkg := range pkgs {
 		pkgNames = append(pkgNames, pkg)
 	}
 	sort.Strings(pkgNames)
+
+	if tvDir := filepath.Join(dir, "tools", "tillr-gate", "internal", "testverdicts"); func() bool {
+		info, err := os.Stat(tvDir)
+		return err == nil && info.IsDir()
+	}() {
+		args := []string{"run", "-C", filepath.Join(dir, "tools", "tillr-gate"), ".", "go-affected", "--root", dir, "--shared-verdicts"}
+		for _, pkg := range pkgNames {
+			leaves := LeafGoTests(pkgs[pkg])
+			if len(leaves) == 0 {
+				continue
+			}
+			args = append(args, "--replay-pkg", pkg+":"+strings.Join(leaves, ","))
+		}
+		cmd := exec.CommandContext(ctx, "go", args...)
+		cmd.Dir = dir
+		cmd.Env = procguard.WithoutProcessEnv(
+			ReplayChildEnv(cfg, "CGO_ENABLED=0", "TILLR_FORK_DRIFT=1", "TILLR_GATE_SHARED_VERDICTS=1", "TILLR_GATE_LANDLOCK=1"),
+			"TILLR_RUN_ID",
+		)
+		replayClass := procguard.ProcessClassGate
+		if drainmodel.IsRevertItem(cfg.ItemID) || drainmodel.IsDisableItem(cfg.ItemID) || drainmodel.IsTrunkFixer(cfg.ItemID) {
+			replayClass = procguard.ProcessClassRepair
+		}
+		if err := cfg.Priority.ApplyToCmd(cmd, replayClass, cfg.SelfExe); err != nil {
+			return false, "", err
+		}
+		var combined bytes.Buffer
+		var stderr drainmodel.StderrTail
+		cmd.Stdout = &combined
+		cmd.Stderr = io.MultiWriter(&combined, &stderr)
+		onStart, onEnd := cfg.checkHooks(ctx)
+		runErr := RunCheckGroupStarted(cmd, onStart)
+		if onEnd != nil {
+			onEnd()
+		}
+		if ctx.Err() != nil {
+			return false, combined.String(), ctx.Err()
+		}
+		if cmd.ProcessState == nil {
+			return false, combined.String(), drainmodel.Externalf("replaying %s on %s: %v: %s",
+				check, boundary.ShortSHA(rev), runErr, stderr.String())
+		}
+		return cmd.ProcessState.ExitCode() != 0, combined.String(), nil
+	}
+
+	modules := IndexReplayGoModules(dir)
 
 	parent := cfg.LaneRoot
 	if parent == "" {

@@ -1187,6 +1187,7 @@ func (l *Loop) runTrunkProofStep(ctx context.Context, result *LoopResult, startu
 
 	if !l.nonLanding {
 		l.migrateDisabledMarkers(ctx)
+		l.disableContradictedTests(ctx)
 	}
 	if err := l.observeTrunkCoreWorktree(ctx); err != nil {
 		l.reportf("loop: could not record trunk core.worktree observation: %v\n", err)

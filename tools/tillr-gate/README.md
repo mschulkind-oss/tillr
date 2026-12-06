@@ -279,6 +279,12 @@ clean before and after the run and the recomputed fingerprint is unchanged, and 
 entries: records written before it stop counting, so the check runs again, and the old pair
 is not a contradiction and disables nothing.
 
+When `go-affected` or `shards` records a failing test on a unit key that already holds a pass
+(a contradiction, D-GR21), the run leaves `<key>.contradiction.json` beside the verdicts in
+`<git-common-dir>/tillr-gate/test-verdicts/` and does not fail on that test, in a landing gate
+and a replay as well as the trunk proof. The drain lands the listed selectors in the tracked
+disabled list, files the repair and removes the record.
+
 ## Sharded Go test runs
 
 `shards` builds each Go package in a module once, balances independent test processes on

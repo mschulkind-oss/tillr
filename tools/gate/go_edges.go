@@ -30,6 +30,12 @@ func edgePackageDir(pkg string) string {
 	if !ok || rest == "" {
 		return ""
 	}
+	if rest == "tillr-repo-gate" {
+		return filepath.Join("tools", "gate")
+	}
+	if sub, ok := strings.CutPrefix(rest, "tillr-repo-gate/"); ok {
+		return filepath.Join("tools", "gate", filepath.FromSlash(sub))
+	}
 	return filepath.Join("tools", filepath.FromSlash(rest))
 }
 
@@ -57,6 +63,9 @@ func edgeParityFindings(root string) ([]string, error) {
 	modules, err := discoverTillrModules(root)
 	if err != nil {
 		return nil, err
+	}
+	if info, err := os.Stat(filepath.Join(root, "tools", "gate", "go.mod")); err == nil && !info.IsDir() {
+		modules = append(modules, "tools/gate")
 	}
 	// Collect every package directory once, then scan them concurrently: the check runs in the
 	// fast-check budget and reading every test file serially does not fit it.
@@ -145,7 +154,15 @@ func edgeParityFindings(root string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		pkg := edgeModulePrefix + filepath.ToSlash(strings.TrimPrefix(rel, "tools/"))
+		relSlash := filepath.ToSlash(rel)
+		var pkg string
+		if relSlash == "tools/gate" {
+			pkg = edgeModulePrefix + "tillr-repo-gate"
+		} else if sub, ok := strings.CutPrefix(relSlash, "tools/gate/"); ok {
+			pkg = edgeModulePrefix + "tillr-repo-gate/" + sub
+		} else {
+			pkg = edgeModulePrefix + strings.TrimPrefix(relSlash, "tools/")
+		}
 		for _, tg := range sc.targets {
 			if !buildDeclared(edges[pkg].Builds, tg) {
 				findings = append(findings, fmt.Sprintf("%s: %s runs go build or go test on %s without declaring it in tools/gate/go-test-edges.json builds", pkg, sc.targetFile[tg.importPath], tg.importPath))
@@ -435,6 +452,42 @@ func missingSourceScanningEdges(root string) ([]string, error) {
 	return findings, nil
 }
 
+// buildTargetFindings reports every builds target that names no Go package under
+// tools/: the gate grants a target's dependency closure from the package graph, so
+// a target that is not a package (a module path with no root package, or a module
+// named for a directory it is not in) is silently granted nothing.
+func buildTargetFindings(root string) ([]string, error) {
+	edges, err := loadGoTestEdges(root)
+	if err != nil {
+		return nil, err
+	}
+	var findings []string
+	for pkg, entry := range edges {
+		for _, target := range entry.Builds {
+			dir := edgePackageDir(target)
+			if dir == "" || !holdsGoPackage(filepath.Join(root, dir)) {
+				findings = append(findings, fmt.Sprintf("%s: builds target %s is not a Go package under tools/", pkg, target))
+			}
+		}
+	}
+	sort.Strings(findings)
+	return findings, nil
+}
+
+// holdsGoPackage reports whether dir holds a non-test .go file.
+func holdsGoPackage(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if n := e.Name(); !e.IsDir() && strings.HasSuffix(n, ".go") && !strings.HasSuffix(n, "_test.go") {
+			return true
+		}
+	}
+	return false
+}
+
 func cmdGoEdges(args []string) int {
 	root, err := os.Getwd()
 	if err != nil {
@@ -456,6 +509,12 @@ func cmdGoEdges(args []string) int {
 		return 1
 	}
 	findings = append(findings, parity...)
+	targets, err := buildTargetFindings(root)
+	if err != nil {
+		fmt.Printf("go-edges: %v\n", err)
+		return 1
+	}
+	findings = append(findings, targets...)
 	for _, f := range findings {
 		fmt.Printf("go-edges: %s\n", f)
 	}

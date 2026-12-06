@@ -87,6 +87,29 @@ func TestGoEdgesParityRefusesUndeclaredChildGoBuild(t *testing.T) {
 	}
 }
 
+func TestGoEdgesRefusesABuildTargetThatIsNotAPackage(t *testing.T) {
+	root := writeEdgeFixture(t, map[string]string{
+		"tools/gate/go-test-edges.json": `{
+  "github.com/mschulkind-oss/tillr-x/a": {"builds": ["github.com/mschulkind-oss/tillr-y", "github.com/mschulkind-oss/tillr-y/cmd/tool", "github.com/mschulkind-oss/tillr-y/onlytests", "example.com/other"]}
+}`,
+		"tools/tillr-y/go.mod":              "module github.com/mschulkind-oss/tillr-y\n",
+		"tools/tillr-y/cmd/tool/main.go":    "package main\n",
+		"tools/tillr-y/onlytests/x_test.go": "package onlytests\n",
+	})
+	got, err := buildTargetFindings(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"github.com/mschulkind-oss/tillr-x/a: builds target example.com/other is not a Go package under tools/",
+		"github.com/mschulkind-oss/tillr-x/a: builds target github.com/mschulkind-oss/tillr-y is not a Go package under tools/",
+		"github.com/mschulkind-oss/tillr-x/a: builds target github.com/mschulkind-oss/tillr-y/onlytests is not a Go package under tools/",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("findings = %q, want %q", got, want)
+	}
+}
+
 func TestGoEdgesParityHoldsForTheRepository(t *testing.T) {
 	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
@@ -98,5 +121,8 @@ func TestGoEdgesParityHoldsForTheRepository(t *testing.T) {
 	}
 	if len(got) != 0 {
 		t.Fatalf("edge parity findings: %q", got)
+	}
+	if got, err := buildTargetFindings(root); err != nil || len(got) != 0 {
+		t.Fatalf("build target findings: %q (%v)", got, err)
 	}
 }

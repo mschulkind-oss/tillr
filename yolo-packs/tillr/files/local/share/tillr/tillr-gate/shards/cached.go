@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-gate/goaffected"
 	"github.com/mschulkind-oss/tillr-gate/internal/landlock"
+	"github.com/mschulkind-oss/tillr-gate/internal/testverdicts"
 	"github.com/mschulkind-oss/tillr-gate/internal/userenv"
 	"math"
 	"os"
@@ -108,6 +110,9 @@ func runCachedGroupWithLandlock(
 		env["GOMAXPROCS"] = "1"
 	}
 	userenv.Apply(env, scratchDir)
+	if env["HOME"] == "" {
+		env["HOME"] = scratchDir
+	}
 	gitconfig, err := WritePrivateGitConfig(scratchDir, gitValues, env)
 	if err != nil {
 		return nil, "", &ShardError{Message: fmt.Sprintf("%s cannot prepare private git config: %v", label, err)}
@@ -129,6 +134,14 @@ func runCachedGroupWithLandlock(
 		polOpts.ScratchDir = scratchDir
 		if gc := env["GOCACHE"]; gc != "" {
 			polOpts.GoCacheDir = gc
+		} else if polOpts.GoCacheDir != "" {
+			// Pin GOCACHE before ApplySandboxEnv redirects XDG_CACHE_HOME into
+			// the private scratch, otherwise `go test` resolves GOCACHE under
+			// the empty scratch XDG_CACHE_HOME and cold-compiles stdlib.
+			env["GOCACHE"] = polOpts.GoCacheDir
+		}
+		if polOpts.UVCacheDir == "" {
+			polOpts.UVCacheDir = landlock.ResolveUVCacheDir(env)
 		}
 		polOpts.PathEnv = env["PATH"]
 		polOpts.ExePath = opts.ExePath
@@ -139,6 +152,7 @@ func runCachedGroupWithLandlock(
 			return nil, "", &ShardError{Message: fmt.Sprintf("%s cannot write landlock policy: %v", label, perr)}
 		}
 		env[landlock.PolicyEnv] = polPath
+		landlock.ApplySandboxEnv(env, scratchDir)
 		if !strings.Contains(env["GOFLAGS"], "-buildvcs=") {
 			env["GOFLAGS"] = strings.TrimSpace(env["GOFLAGS"] + " -buildvcs=false")
 		}
@@ -376,7 +390,13 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 		edges = map[string]Edge{}
 	}
 
-	needsGraph := false
+	llAvail := opts.LandlockAvailable
+	if llAvail == nil {
+		llAvail = landlock.Available
+	}
+	landlockActive := opts.Landlock && llAvail()
+	modRel := moduleSelectorPath(module)
+	needsGraph := landlockActive
 	for _, p := range packages {
 		if p.ImportPath == "" || (len(p.TestGoFiles) == 0 && len(p.XTestGoFiles) == 0) {
 			continue
@@ -386,9 +406,25 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 			break
 		}
 	}
+	var mods []string
+	if (needsGraph || (opts.SharedVerdicts && landlockActive)) && repoRoot != "" {
+		mods = DiscoverTillrModules(repoRoot)
+		if modRel != "" && modRel != "." {
+			seen := false
+			for _, m := range mods {
+				if m == modRel {
+					seen = true
+					break
+				}
+			}
+			if !seen {
+				mods = append(mods, modRel)
+			}
+		}
+	}
 	var pkgInfo map[string]PkgInfo
 	if needsGraph && repoRoot != "" {
-		graph, gerr := LoadTillrGraph(repoRoot, nil)
+		graph, gerr := LoadTillrGraph(repoRoot, mods)
 		if gerr != nil {
 			return nil, gerr
 		}
@@ -412,11 +448,37 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 		return ComputeEdgeDigest(repoRoot, edge, pkgInfo, activeTests, &resolved)
 	}
 
-	llAvail := opts.LandlockAvailable
-	if llAvail == nil {
-		llAvail = landlock.Available
+	sharedVerdictsActive := opts.SharedVerdicts && landlockActive && repoRoot != ""
+	canWriteShared := sharedVerdictsActive && goaffected.ShouldWriteSharedVerdicts(landlockActive)
+	var tvStore *testverdicts.Store
+	var gaGraph *goaffected.Graph
+	var gaEdges map[string]goaffected.EdgeSpec
+	var digestCache *goaffected.VerdictDigestCache
+	if sharedVerdictsActive {
+		if opts.TestVerdictsDir != "" {
+			tvStore = testverdicts.OpenDir(opts.TestVerdictsDir)
+		} else if st, serr := testverdicts.Open(repoRoot); serr == nil {
+			tvStore = st
+		}
+		if tvStore != nil {
+			if g, gerr := goaffected.LoadTillrGraph(repoRoot, mods); gerr == nil {
+				gaGraph = g
+			}
+			if e, eerr := goaffected.LoadEdges(repoRoot); eerr == nil {
+				gaEdges = e
+			}
+			digestCache = goaffected.NewVerdictDigestCache()
+			digestCache.Disabled = goaffected.NewDisabledTestsForModule(modRel, opts.Disabled.ByPackage())
+		}
 	}
-	landlockActive := opts.Landlock && llAvail()
+	unitKeyFor := func(importPath string, activeTests []string) string {
+		if tvStore == nil || gaGraph == nil || gaEdges == nil {
+			return ""
+		}
+		dig := goaffected.ComputePackageVerdictDigest(repoRoot, importPath, gaGraph, gaEdges, activeTests, digestCache)
+		return testverdicts.UnitKey(dig, "")
+	}
+
 	var goCacheDir, goRootDir, goModCacheDir string
 	if landlockActive {
 		goCacheDir, goRootDir, goModCacheDir = resolveShardsGoToolchainEnv(baseEnv, module)
@@ -427,6 +489,9 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 		}
 		var readPaths, buildDirs, modRoots []string
 		modRoots = append(modRoots, module)
+		bd, mr := SelfBuildPaths(importPath, pkgInfo)
+		buildDirs = append(buildDirs, bd...)
+		modRoots = append(modRoots, mr...)
 		if edge, ok := edges[importPath]; ok {
 			rp, bd, mr := ResolveLandlockEdgePaths(edge, pkgInfo, activeTests)
 			readPaths = append(readPaths, rp...)
@@ -449,10 +514,12 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 	type cachedJob struct {
 		ip         string
 		names      []string
+		unitTests  []string
 		shardIdx   int
 		scratchKey string
 		edgeDigest string
 		runPattern string
+		unitKey    string
 		llOpts     *landlock.PolicyOptions
 		parallel   bool
 	}
@@ -498,10 +565,12 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 				parallel:   pkgParallel,
 				ip:         ip,
 				names:      names,
+				unitTests:  nil,
 				shardIdx:   0,
 				scratchKey: ip,
 				edgeDigest: digestFor(ip, nil),
 				runPattern: runPattern,
+				unitKey:    unitKeyFor(ip, nil),
 				llOpts:     landlockOptsFor(pkg.Dir, ip, nil),
 			})
 			continue
@@ -538,10 +607,12 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 				parallel:   pkgParallel,
 				ip:         ip,
 				names:      shardNames,
+				unitTests:  bucket,
 				shardIdx:   shardIdx,
 				scratchKey: fmt.Sprintf("%s#shard-%d", ip, shardIdx),
 				edgeDigest: digestFor(ip, bucket),
 				runPattern: pattern,
+				unitKey:    unitKeyFor(ip, bucket),
 				llOpts:     landlockOptsFor(pkg.Dir, ip, bucket),
 			})
 			pkgJobCount++
@@ -550,12 +621,13 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 	}
 
 	type jobResult struct {
-		jobIndex   int
-		ip         string
-		shardIdx   int
-		events     []TestEvent
-		groupCache string
-		err        error
+		jobIndex     int
+		ip           string
+		shardIdx     int
+		events       []TestEvent
+		groupCache   string
+		contradicted bool
+		err          error
 	}
 	linkCacheRoot, lcErr := os.MkdirTemp(durable, ".go-link-cache-*")
 	if lcErr == nil {
@@ -598,6 +670,18 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 		jobOpts.Parallel = job.parallel
 		go func(idx int, j cachedJob, jo RunOptions) {
 			defer wg.Done()
+			if tvStore != nil && j.unitKey != "" {
+				if ok, _, _ := tvStore.HasReusablePass(j.unitKey); ok {
+					resCh <- jobResult{
+						jobIndex:   idx,
+						ip:         j.ip,
+						shardIdx:   j.shardIdx,
+						events:     []TestEvent{{Action: goTestActionPass, Package: j.ip}},
+						groupCache: "hit",
+					}
+					return
+				}
+			}
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			var evs []TestEvent
@@ -616,13 +700,40 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 					jo.ExplicitScratch, j.edgeDigest, j.runPattern, jo, progress, j.llOpts,
 				)
 			}
+			contradicted := false
+			if canWriteShared && tvStore != nil && j.unitKey != "" {
+				if rerr == nil {
+					_ = tvStore.RecordPass(j.unitKey, testverdicts.Verdict{
+						Context:  "shards",
+						Module:   modRel,
+						Package:  j.ip,
+						Tests:    j.unitTests,
+						Disabled: opts.Disabled.ByPackage()[j.ip],
+						Landlock: true,
+					})
+				} else {
+					var cErr error
+					contradicted, cErr = tvStore.RecordFail(j.unitKey, testverdicts.Verdict{
+						Context:  "shards",
+						Module:   modRel,
+						Package:  j.ip,
+						Tests:    j.unitTests,
+						Disabled: opts.Disabled.ByPackage()[j.ip],
+						Landlock: true,
+					})
+					if cErr == nil && contradicted {
+						fmt.Fprintf(os.Stderr, "go-test-shards: contradiction on %s (pass+fail on unit key %s)\n", j.ip, j.unitKey)
+					}
+				}
+			}
 			resCh <- jobResult{
-				jobIndex:   idx,
-				ip:         j.ip,
-				shardIdx:   j.shardIdx,
-				events:     evs,
-				groupCache: gc,
-				err:        rerr,
+				jobIndex:     idx,
+				ip:           j.ip,
+				shardIdx:     j.shardIdx,
+				events:       evs,
+				groupCache:   gc,
+				contradicted: contradicted,
+				err:          rerr,
 			}
 		}(i, job, jobOpts)
 	}
@@ -640,6 +751,8 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 	}
 	var shardErrors []indexedErr
 	var fold failureFold
+	allContradicted := true
+	sawShardErr := false
 
 	for res := range resCh {
 		remainingByPkg[res.ip]--
@@ -651,6 +764,10 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 		}
 		fold.add(res.ip, res.err)
 		if res.err != nil {
+			sawShardErr = true
+			if !res.contradicted {
+				allContradicted = false
+			}
 			var se *ShardError
 			if errors.As(res.err, &se) {
 				events = append(events, se.Events...)
@@ -718,7 +835,12 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 		for i, se := range shardErrors {
 			msgs[i] = se.text
 		}
-		return nil, fold.result(strings.Join(msgs, "\ngo-test-shards: "), events)
+		resErr := fold.result(strings.Join(msgs, "\ngo-test-shards: "), events)
+		var se *ShardError
+		if sawShardErr && allContradicted && errors.As(resErr, &se) {
+			se.Contradicted = true
+		}
+		return nil, resErr
 	}
 	return events, nil
 }

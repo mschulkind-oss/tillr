@@ -22,6 +22,27 @@ type DisabledTests struct {
 
 func disabledKey(module, importPath string) string { return module + "\x00" + importPath }
 
+// NewDisabledTestsForModule builds a DisabledTests for one module from a map of
+// package import path -> sorted test selectors.
+func NewDisabledTestsForModule(module string, byPackage map[string][]string) *DisabledTests {
+	if len(byPackage) == 0 {
+		return nil
+	}
+	copied := make(map[string][]string, len(byPackage))
+	for ip, sels := range byPackage {
+		if len(sels) == 0 {
+			continue
+		}
+		dup := append([]string(nil), sels...)
+		sort.Strings(dup)
+		copied[disabledKey(module, ip)] = dup
+	}
+	if len(copied) == 0 {
+		return nil
+	}
+	return &DisabledTests{byPackage: copied}
+}
+
 // For returns the sorted, unique selectors (a top-level test, optionally followed by
 // /-separated subtests) listed for one package.
 func (d *DisabledTests) For(module, importPath string) []string {

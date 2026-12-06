@@ -279,11 +279,16 @@ func TestSpawnsDetachedOrphan(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AcquireInvocationScratch: %v", err)
 	}
-	env := withEnvOverrides(goaffected.BuildEnv(), map[string]string{
+	overrides := map[string]string{
 		"GOCACHE":          gocache,
 		"YOLO_DURABLE_DIR": sdir,
 		"TMPDIR":           sdir,
-	})
+	}
+	// A child inherits this test's Landlock sandbox, so it is told so too.
+	if policy := os.Getenv("TILLR_LANDLOCK_POLICY"); policy != "" {
+		overrides["TILLR_LANDLOCK_POLICY"] = policy
+	}
+	env := withEnvOverrides(goaffected.BuildEnv(), overrides)
 	rc, stdout, runErr := goaffected.RunGuardedCommand(
 		[]string{
 			"go", "test", "-count=1", "-json", "-timeout", "0", "-parallel", "1",

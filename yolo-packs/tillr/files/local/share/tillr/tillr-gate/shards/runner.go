@@ -48,6 +48,9 @@ type ShardError struct {
 	Pinned bool
 	// PinnedEvents holds the events of packages whose failures are all pinned.
 	PinnedEvents []TestEvent
+	// Contradicted is true when every failure in this error had a pass+fail flip on the
+	// identical unit content key (D-GR21).
+	Contradicted bool
 }
 
 func (e *ShardError) Error() string {
@@ -334,13 +337,18 @@ type RunOptions struct {
 	Landlock bool
 	// LandlockAvailable overrides landlock.Available in tests; nil uses landlock.Available.
 	LandlockAvailable func() bool
-	ExePath           string
-	Now               func() time.Time
-	PollInterval      time.Duration
-	linkCacheDir      string
-	onMaybePublish    func(*ProgressTracker)
-	runShardFn        func(pkg, cwd, binary string, names []string, index int, scratch, timeout string, gitValues [][2]string, opts RunOptions, progress *ProgressTracker) ([]TestEvent, error)
-	runCachedGroupFn  func(pkg, cwd string, names []string, index int, scratchKey, durable, timeout string, baseEnv map[string]string, gitValues [][2]string, explicitScratch bool, edgeDigest, runPattern string, opts RunOptions, progress *ProgressTracker) ([]TestEvent, string, error)
+	// SharedVerdicts enables consulting and populating <git-common-dir>/tillr-gate/test-verdicts/
+	// when Landlock is active (OQ-GC1 Option A).
+	SharedVerdicts bool
+	// TestVerdictsDir overrides the shared test-verdicts directory in tests.
+	TestVerdictsDir  string
+	ExePath          string
+	Now              func() time.Time
+	PollInterval     time.Duration
+	linkCacheDir     string
+	onMaybePublish   func(*ProgressTracker)
+	runShardFn       func(pkg, cwd, binary string, names []string, index int, scratch, timeout string, gitValues [][2]string, opts RunOptions, progress *ProgressTracker) ([]TestEvent, error)
+	runCachedGroupFn func(pkg, cwd string, names []string, index int, scratchKey, durable, timeout string, baseEnv map[string]string, gitValues [][2]string, explicitScratch bool, edgeDigest, runPattern string, opts RunOptions, progress *ProgressTracker) ([]TestEvent, string, error)
 }
 
 func (o *RunOptions) normalized() RunOptions {

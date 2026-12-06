@@ -2,6 +2,8 @@ package shards
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +12,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr-gate/internal/testverdicts"
 )
 
 type cliConfig struct {
@@ -18,6 +22,7 @@ type cliConfig struct {
 	shards           int
 	cache            bool
 	landlock         bool
+	sharedVerdicts   bool
 	edgeDigest       string
 	hasEdgeDigest    bool
 	durations        string
@@ -65,6 +70,7 @@ options:
   -k, --shards SHARDS
   --cache               reuse Go test result cache with edge digests and skip sharding below 100 tests
   --landlock            enforce Linux Landlock read/TCP boundary around cached Go test binaries
+  --shared-verdicts     consult and populate <git-common-dir>/tillr-gate/test-verdicts/
   --edge-digest IMPORT_PATH
                         print the current TILLR_GATE_EDGE_INPUTS digest for IMPORT_PATH and exit 0
   --durations DURATIONS
@@ -92,6 +98,7 @@ func parseArgs(args []string) (cliConfig, error) {
 		timeout:          "0",
 		progressInterval: DefaultProgressInterval,
 		landlock:         os.Getenv("TILLR_GATE_LANDLOCK") == "1",
+		sharedVerdicts:   os.Getenv("TILLR_GATE_SHARED_VERDICTS") == "1",
 	}
 	var positionals []string
 	endOfFlags := false
@@ -117,6 +124,10 @@ func parseArgs(args []string) (cliConfig, error) {
 		}
 		if arg == "--landlock" {
 			cfg.landlock = true
+			continue
+		}
+		if arg == "--shared-verdicts" {
+			cfg.sharedVerdicts = true
 			continue
 		}
 
@@ -466,31 +477,11 @@ func RunCLI(args []string) int {
 	}
 	opts.Disabled = disabled
 	opts.Landlock = cfg.landlock
+	opts.SharedVerdicts = cfg.sharedVerdicts
 
 	events, runErr := Run(modAbs, cfg.shards, durations, temporary, cfg.timeout, opts)
 	if runErr != nil {
-		var se *ShardError
-		if errors.As(runErr, &se) {
-			if cfg.events != "" {
-				if werr := writeEventsJSONL(cfg.events, se.Events); werr != nil {
-					fmt.Fprintf(os.Stderr, "go-test-shards: cannot write events: %v\n", werr)
-				}
-			}
-		}
-		if disableOut != "" && errors.As(runErr, &se) {
-			if failures := DisabledFailures(moduleSelectorPath(modAbs), se.PinnedEvents); len(failures) > 0 {
-				if werr := writeDisabledFailures(disableOut, failures); werr != nil {
-					fmt.Fprintf(os.Stderr, "go-test-shards: cannot write disabled failures: %v\n", werr)
-					return 1
-				}
-				if se.Pinned {
-					fmt.Printf("go-test-shards: %s: %d tests disabled by failure, every other test passed\n", cfg.module, len(failures))
-					return 0
-				}
-			}
-		}
-		fmt.Fprintf(os.Stderr, "go-test-shards: %v\n", runErr)
-		return 1
+		return finishRunError(cfg, modAbs, disableOut, runErr)
 	}
 
 	if cfg.events != "" {
@@ -541,4 +532,61 @@ func RunCLI(args []string) int {
 		fmt.Printf("go-test-shards: %s: %s\n", cfg.module, cacheCounts)
 	}
 	return 0
+}
+
+func finishRunError(cfg cliConfig, modAbs, disableOut string, runErr error) int {
+	var se *ShardError
+	if errors.As(runErr, &se) {
+		if cfg.events != "" {
+			if werr := writeEventsJSONL(cfg.events, se.Events); werr != nil {
+				fmt.Fprintf(os.Stderr, "go-test-shards: cannot write events: %v\n", werr)
+			}
+		}
+	}
+	if disableOut != "" && errors.As(runErr, &se) {
+		if failures := DisabledFailures(moduleSelectorPath(modAbs), se.PinnedEvents); len(failures) > 0 {
+			if werr := writeDisabledFailures(disableOut, failures); werr != nil {
+				fmt.Fprintf(os.Stderr, "go-test-shards: cannot write disabled failures: %v\n", werr)
+				return 1
+			}
+			if se.Pinned {
+				fmt.Printf("go-test-shards: %s: %d tests disabled by failure, every other test passed\n", cfg.module, len(failures))
+				return 0
+			}
+		}
+	}
+	if errors.As(runErr, &se) && se.Contradicted && se.Pinned {
+		// A pass and a fail on the identical unit key (D-GR21): the flaky test is published for
+		// the drain to disable and repair, and does not block this gate or replay.
+		if failures := DisabledFailures(moduleSelectorPath(modAbs), se.PinnedEvents); len(failures) > 0 {
+			if perr := publishContradictions(modAbs, failures); perr != nil {
+				fmt.Fprintf(os.Stderr, "go-test-shards: cannot publish contradiction: %v\n", perr)
+			} else {
+				fmt.Printf("go-test-shards: %s: %d tests disabled by contradiction, every other test passed\n", cfg.module, len(failures))
+				return 0
+			}
+		}
+	}
+	fmt.Fprintf(os.Stderr, "go-test-shards: %v\n", runErr)
+	return 1
+}
+
+// publishContradictions leaves the contradicted failures in the shared verdict store's
+// outbox, keyed by the digest of their selectors.
+func publishContradictions(modAbs string, failures []DisabledFailure) error {
+	root := LocateRepoRoot(modAbs, false, true)
+	if root == "" {
+		return fmt.Errorf("no repository for %s", modAbs)
+	}
+	store, err := testverdicts.Open(root)
+	if err != nil {
+		return err
+	}
+	sum := sha256.New()
+	tests := make([]testverdicts.ContradictedTest, 0, len(failures))
+	for _, f := range failures {
+		_, _ = sum.Write([]byte(f.Selector + "\n"))
+		tests = append(tests, testverdicts.ContradictedTest{Selector: f.Selector, FirstLine: f.FirstLine, Output: f.Output})
+	}
+	return store.PublishContradiction(hex.EncodeToString(sum.Sum(nil))[:32], tests)
 }

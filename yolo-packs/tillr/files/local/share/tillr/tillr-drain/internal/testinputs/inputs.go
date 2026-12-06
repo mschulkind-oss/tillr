@@ -14,6 +14,10 @@ import (
 //go:embed siblings.txt
 var siblingText string
 
+// LandlockPolicyEnv names the policy file tillr-gate's landlock-exec wrapper
+// enforces; it is set for every sandboxed test process and its children.
+const LandlockPolicyEnv = "TILLR_LANDLOCK_POLICY"
+
 // Siblings is the single list of sibling programs built by the drain tests.
 func Siblings() []string { return strings.Fields(siblingText) }
 
@@ -21,7 +25,19 @@ func Siblings() []string { return strings.Fields(siblingText) }
 // logged opens outside the test's module, but accepts paths lexically inside it.
 // The alias must persist after the process exits: Go reads the log after TestMain.
 // moduleDir is relative to the test package's working directory.
+//
+// Under tillr-gate's Landlock sandbox (LandlockPolicyEnv set) Track does nothing:
+// the gate runs every test fresh and reuses verdicts by content key, never by
+// Go's result cache, and the sandbox forbids writing the alias into the tree.
 func Track(moduleDir string) error {
+	if os.Getenv(LandlockPolicyEnv) != "" {
+		return nil
+	}
+	return track(moduleDir)
+}
+
+// track creates the alias and opens every sibling source through it.
+func track(moduleDir string) error {
 	alias := filepath.Join(moduleDir, ".sibling-inputs")
 	if _, err := os.Readlink(alias); os.IsNotExist(err) {
 		// The root and drain test binaries may start together in a fresh tree.

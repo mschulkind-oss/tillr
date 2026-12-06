@@ -33,6 +33,12 @@ func runGitIn(t *testing.T, dir string, args ...string) string {
 }
 
 func TestReadOnlyStepRefusesCommitAndWorktreeWrite(t *testing.T) {
+	if !run.CanUseReadOnlyMountNS() {
+		// The read-only view is a private mount namespace; a process under
+		// tillr-gate's Landlock sandbox (or without unprivileged CLONE_NEWNS) cannot
+		// change mount topology, and the guard falls back to the symlink view.
+		t.Skip("unprivileged CLONE_NEWNS read-only mounts not permitted in this environment")
+	}
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}

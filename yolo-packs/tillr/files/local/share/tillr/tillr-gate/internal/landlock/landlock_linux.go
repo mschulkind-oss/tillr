@@ -159,6 +159,15 @@ func Apply(p Policy) error {
 		}
 	}
 
+	rdAccess := fsAccessReadDir & supportedFS
+	if rdAccess != 0 {
+		for _, path := range p.ReadDirOnly {
+			if err := addPathRule(rulesetFD, path, rdAccess); err != nil {
+				return err
+			}
+		}
+	}
+
 	if handledNet != 0 && p.AllowLoopbackTCP {
 		if err := addNetPortRule(rulesetFD, netAccessBindTCP, 0); err != nil {
 			return err
@@ -168,7 +177,7 @@ func Apply(p Policy) error {
 			minPort, maxPort = readEphemeralPortRange()
 		}
 		for port := uint32(minPort); port <= uint32(maxPort); port++ {
-			if err := addNetPortRule(rulesetFD, netAccessConnectTCP, uint64(port)); err != nil {
+			if err := addNetPortRule(rulesetFD, netAccessBindTCP|netAccessConnectTCP, uint64(port)); err != nil {
 				return err
 			}
 		}

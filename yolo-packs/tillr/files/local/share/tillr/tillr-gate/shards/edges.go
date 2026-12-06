@@ -537,6 +537,46 @@ func LoadTillrGraph(root string, modules []string) (*TillrGraph, error) {
 	return graph, nil
 }
 
+// SelfBuildPaths returns the repository package directories and module roots of
+// importPath's own dependency closure. A test that rebuilds its own package
+// (`go build .`) reads the same sources its test binary was compiled from, which
+// the package's content key already covers.
+func SelfBuildPaths(importPath string, pkgInfo map[string]PkgInfo) (buildDirs, modRoots []string) {
+	self, ok := pkgInfo[importPath]
+	if !ok {
+		return nil, nil
+	}
+	visited := map[string]bool{importPath: true}
+	queue := make([]string, 0, len(self.Deps))
+	for dep := range self.Deps {
+		queue = append(queue, dep)
+	}
+	for len(queue) > 0 {
+		dep := queue[0]
+		queue = queue[1:]
+		if visited[dep] {
+			continue
+		}
+		visited[dep] = true
+		dinfo, dok := pkgInfo[dep]
+		if !dok {
+			continue
+		}
+		if dinfo.DirRel != "" {
+			buildDirs = append(buildDirs, dinfo.DirRel)
+		}
+		if dinfo.Module != "" {
+			modRoots = append(modRoots, dinfo.Module)
+		}
+		for sub := range dinfo.Deps {
+			if !visited[sub] {
+				queue = append(queue, sub)
+			}
+		}
+	}
+	return buildDirs, modRoots
+}
+
 // ResolveLandlockEdgePaths returns the declared reads paths, builds package directories,
 // and touched module roots for edge narrowed to activeTests (or all if activeTests is empty).
 func ResolveLandlockEdgePaths(edge Edge, pkgInfo map[string]PkgInfo, activeTests []string) (readPaths, buildDirs, modRoots []string) {
@@ -579,7 +619,18 @@ func ResolveLandlockEdgePaths(edge Edge, pkgInfo map[string]PkgInfo, activeTests
 		if info.Module != "" {
 			modRoots = append(modRoots, info.Module)
 		}
+		visited := map[string]bool{target: true}
+		queue := make([]string, 0, len(info.Deps))
 		for dep := range info.Deps {
+			queue = append(queue, dep)
+		}
+		for len(queue) > 0 {
+			dep := queue[0]
+			queue = queue[1:]
+			if visited[dep] {
+				continue
+			}
+			visited[dep] = true
 			dinfo, dok := pkgInfo[dep]
 			if !dok {
 				continue
@@ -589,6 +640,11 @@ func ResolveLandlockEdgePaths(edge Edge, pkgInfo map[string]PkgInfo, activeTests
 			}
 			if dinfo.Module != "" {
 				modRoots = append(modRoots, dinfo.Module)
+			}
+			for sub := range dinfo.Deps {
+				if !visited[sub] {
+					queue = append(queue, sub)
+				}
 			}
 		}
 	}

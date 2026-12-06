@@ -166,3 +166,32 @@ func TestReportHeavyRunNamesDisabledTests(t *testing.T) {
 		t.Fatalf("expected disabled tests summary line, got:\n%s", out.String())
 	}
 }
+
+func TestDisableContradictedTestsLandsSelectorAndClearsOutbox(t *testing.T) {
+	h := newRevertHarness(t, nil)
+	l := h.loop
+	outbox := filepath.Join(h.root, ".git", "tillr-gate", "test-verdicts")
+	if err := os.MkdirAll(outbox, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	record := filepath.Join(outbox, "unitkey1.contradiction.json")
+	const selector = "go-test:tools/tillr-sample:github.com/mschulkind-oss/tillr-sample/pkg:TestFlip"
+	body := `{"format":1,"key":"unitkey1","tests":[{"selector":"` + selector + `","first_line":"flipped"}]}`
+	if err := os.WriteFile(record, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	l.disableContradictedTests(context.Background())
+
+	tip := heavyGit(t, h.root, "rev-parse", "main")
+	list, err := disabledListAt(context.Background(), h.root, tip, "tillr-disabled-tests.json")
+	if err != nil {
+		t.Fatalf("read list: %v", err)
+	}
+	if len(list.Disabled) != 1 || list.Disabled[0].Selector != selector {
+		t.Fatalf("disabled list = %+v, want only %s", list.Disabled, selector)
+	}
+	if _, err := os.Stat(record); !os.IsNotExist(err) {
+		t.Fatalf("outbox record should be cleared after landing, err=%v", err)
+	}
+}
