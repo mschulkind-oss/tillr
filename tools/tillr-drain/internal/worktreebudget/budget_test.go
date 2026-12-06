@@ -134,3 +134,76 @@ func TestMeasureLaneRootIncludesNodeCheckoutsAndScratch(t *testing.T) {
 		t.Fatalf("bytes = (wt=%d, sc=%d, total=%d), want (120, 300, 420)", snap.WorktreeBytes, snap.ScratchBytes, snap.TotalBytes)
 	}
 }
+
+func TestMeasureLaneRootIncludesTopLevelLogsAndDotDirs(t *testing.T) {
+	t.Parallel()
+	laneRoot := t.TempDir()
+
+	// Top-level item-*/*.log files (including an item dir with only a log).
+	itemA := filepath.Join(laneRoot, "item-a")
+	if err := os.MkdirAll(filepath.Join(itemA, "worktree"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(itemA, "worktree", "main.go"), make([]byte, 100), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(itemA, "run-a-1.log"), make([]byte, 250), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(itemA, "brief.md"), make([]byte, 99), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	itemLogOnly := filepath.Join(laneRoot, "item-log-only")
+	if err := os.MkdirAll(itemLogOnly, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(itemLogOnly, "run-only.log"), make([]byte, 150), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Dot-directories under laneRoot (.rolling/, .revert/, .replay/).
+	for _, tc := range []struct {
+		dir  string
+		file string
+		size int
+	}{
+		{".rolling", "snapshot.tar", 400},
+		{".revert", "patch.diff", 300},
+		{".replay", "trace.bin", 200},
+	} {
+		p := filepath.Join(laneRoot, tc.dir, "sub")
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(p, tc.file), make([]byte, tc.size), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	snap, err := MeasureLaneRoot(laneRoot, map[string]bool{"item-a": true})
+	if err != nil {
+		t.Fatalf("MeasureLaneRoot: %v", err)
+	}
+	if snap.OnDisk != 1 || snap.InUse != 1 || snap.Idle != 0 {
+		t.Fatalf("counts = (onDisk=%d, inUse=%d, idle=%d), want (1, 1, 0)", snap.OnDisk, snap.InUse, snap.Idle)
+	}
+	if snap.WorktreeBytes != 100 || snap.ScratchBytes != 0 {
+		t.Fatalf("bytes = (wt=%d, sc=%d), want (100, 0)", snap.WorktreeBytes, snap.ScratchBytes)
+	}
+	// TotalBytes = 100 (wt) + 250 (item-a log) + 150 (item-log-only log) + 400 (.rolling) + 300 (.revert) + 200 (.replay) = 1400.
+	if snap.TotalBytes != 1400 {
+		t.Fatalf("TotalBytes = %d, want 1400", snap.TotalBytes)
+	}
+	if got := snap.Items["item-a"].TotalBytes; got != 350 {
+		t.Fatalf("Items[item-a].TotalBytes = %d, want 350", got)
+	}
+	if got := snap.Items["item-log-only"].TotalBytes; got != 150 {
+		t.Fatalf("Items[item-log-only].TotalBytes = %d, want 150", got)
+	}
+	for _, hidden := range []string{".rolling", ".revert", ".replay"} {
+		if _, ok := snap.Items[hidden]; ok {
+			t.Fatalf("dot-dir %s should not appear in snap.Items", hidden)
+		}
+	}
+}

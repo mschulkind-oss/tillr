@@ -57,7 +57,8 @@ func (s Snapshot) DiskBoundHolding() bool {
 	return s.DiskBudgetBytes > 0 && s.TotalBytes >= s.DiskBudgetBytes
 }
 
-// MeasureLaneRoot walks <laneRoot>/* and measures worktree and scratch+durable bytes.
+// MeasureLaneRoot walks <laneRoot>/* and measures worktree, scratch+durable,
+// top-level item-*/*.log, and dot-directory bytes.
 // Missing directories or files that vanish mid-walk do not fail the measurement.
 func MeasureLaneRoot(laneRoot string, inUse map[string]bool) (Snapshot, error) {
 	snap := Snapshot{
@@ -77,7 +78,11 @@ func MeasureLaneRoot(laneRoot string, inUse map[string]bool) (Snapshot, error) {
 	var allWorktrees []DirBytes
 	var allScratch []DirBytes
 	for _, entry := range entries {
-		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+		if !entry.IsDir() {
+			continue
+		}
+		if strings.HasPrefix(entry.Name(), ".") {
+			snap.TotalBytes += dirBytes(filepath.Join(laneRoot, entry.Name()))
 			continue
 		}
 		laneID := entry.Name()
@@ -126,7 +131,20 @@ func MeasureLaneRoot(laneRoot string, inUse map[string]bool) (Snapshot, error) {
 				usage.ScratchBytes += b
 			}
 		}
-		usage.TotalBytes = usage.WorktreeBytes + usage.ScratchBytes
+		var logBytes int64
+		if strings.HasPrefix(laneID, "item-") {
+			if laneEntries, err := os.ReadDir(laneDir); err == nil {
+				for _, le := range laneEntries {
+					if le.IsDir() || !strings.HasSuffix(le.Name(), ".log") {
+						continue
+					}
+					if fi, err := le.Info(); err == nil {
+						logBytes += fi.Size()
+					}
+				}
+			}
+		}
+		usage.TotalBytes = usage.WorktreeBytes + usage.ScratchBytes + logBytes
 		snap.WorktreeBytes += usage.WorktreeBytes
 		snap.ScratchBytes += usage.ScratchBytes
 		snap.TotalBytes += usage.TotalBytes
