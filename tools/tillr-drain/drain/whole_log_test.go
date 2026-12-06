@@ -534,7 +534,21 @@ func TestPendingHistoryHeadTracksOnlyFoldedKinds(t *testing.T) {
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		for _, kind := range pendingHistoryKinds {
 			id := "run-history-head"
-			seq, err := tx.Append(event.Event{Kind: kind, ObjectType: "run", ObjectID: &id, Payload: []byte(`{}`), At: l.cfg.Now()})
+			var seq int64
+			var err error
+			if kind == LegacyGateVerdictKind {
+				// LegacyGateVerdictKind is intentionally unregistered; historical rows exist in SQLite.
+				res, execErr := tx.Exec(
+					`INSERT INTO events(kind, object_type, object_id, payload, ts) VALUES (?, 'run', ?, '{}', ?)`,
+					kind, id, l.cfg.Now().Unix(),
+				)
+				if execErr != nil {
+					return execErr
+				}
+				seq, err = res.LastInsertId()
+			} else {
+				seq, err = tx.Append(event.Event{Kind: kind, ObjectType: "run", ObjectID: &id, Payload: []byte(`{}`), At: l.cfg.Now()})
+			}
 			if err != nil {
 				return err
 			}

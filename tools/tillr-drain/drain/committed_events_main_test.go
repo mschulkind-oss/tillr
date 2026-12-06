@@ -40,8 +40,11 @@ func TestMain(m *testing.M) {
 	code := func() int {
 		// Tests that exercise in-place restart must not inherit a live launcher from
 		// the surrounding session or proof runner, and must not read the host's
-		// installed tillr support-revision when running freshly built binaries.
+		// installed tillr support-revision or prebuilt sibling binaries when running
+		// against the candidate checkout under test.
 		_ = os.Unsetenv("TILLR_LAUNCHER")
+		_ = os.Unsetenv("TILLR_RUN_BIN")
+		_ = os.Unsetenv("TILLR_DRAIN_TEST_GATE_BIN")
 		// Items run on the single-worker@v1 graph, so fixture repositories that carry no
 		// config/tillr/workflows resolve it from the source checkout's tools directory rather
 		// than from the host's install or the (changing) working directory.

@@ -746,3 +746,69 @@ func TestInnerExecPreservesRootMarkersAndLeavesOuterSiblingAlive(t *testing.T) {
 		t.Fatalf("inner Exec killed outer sibling process: %v", err)
 	}
 }
+
+func TestExecLeavesConcurrentForeignRunChildAlive(t *testing.T) {
+	dir := t.TempDir()
+	db, err := store.Open(context.Background(), filepath.Join(dir, "run.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	startedFile := filepath.Join(dir, "started")
+	releaseFile := filepath.Join(dir, "release")
+	req := run.Request{
+		RunID:      "run-a",
+		LaneID:     "lane-a",
+		Backend:    "command",
+		Command:    []string{"sh", "-c", `touch "$1"; while [ ! -f "$2" ]; do sleep 0.01; done`, "run-a", startedFile, releaseFile},
+		WorkingDir: run.WorktreeDir,
+	}
+	execDone := make(chan error, 1)
+	go func() {
+		_, err := run.Exec(context.Background(), db, req, run.ExecOptions{
+			LaneRoot: filepath.Join(dir, "lanes-a"),
+			Now:      time.Now(),
+		})
+		execDone <- err
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(startedFile); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("run.Exec child did not start in time")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Start a concurrent foreign run child with Setpgid: true AFTER run.Exec took
+	// snapshotSelfChildren(), simulating a parallel ProcessSteps.Run child.
+	foreign := exec.Command("sh", "-c", "sleep 30")
+	foreign.Env = append(os.Environ(),
+		"TILLR_RUN_ID=run-b",
+		"TILLR_LOOP_STORE="+filepath.Join(dir, "other.db"),
+	)
+	foreign.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := foreign.Start(); err != nil {
+		t.Fatal(err)
+	}
+	foreignReaped := make(chan struct{})
+	go func() { _ = foreign.Wait(); close(foreignReaped) }()
+	t.Cleanup(func() {
+		_ = syscall.Kill(-foreign.Process.Pid, syscall.SIGKILL)
+		<-foreignReaped
+	})
+
+	if err := os.WriteFile(releaseFile, []byte("go\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-execDone; err != nil {
+		t.Fatalf("run.Exec: %v", err)
+	}
+	if err := foreign.Process.Signal(syscall.Signal(0)); err != nil {
+		t.Fatalf("run.Exec killed concurrent foreign Setpgid run child: %v", err)
+	}
+}

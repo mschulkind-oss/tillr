@@ -121,6 +121,41 @@ func (m execMark) matches(env []byte) bool {
 	return (hasRun && hasStore) || (hasRootRun && hasRootStore)
 }
 
+// isForeign reports whether a non-matching process carries execution markers
+// belonging to a different run (for example a concurrent ProcessSteps.Run child
+// or sibling in-process run.Exec in the same host process). Subreaper descendant
+// walks must not enter or signal foreign run subtrees, while still reaping
+// scrubbed (env -i) orphans that carry no run markers.
+func (m execMark) isForeign(env []byte) bool {
+	if m.matches(env) {
+		return false
+	}
+	var runID, store, execID, rootExecID string
+	for _, item := range bytes.Split(env, []byte{0}) {
+		s := string(item)
+		switch {
+		case strings.HasPrefix(s, runExecIDEnv+"="):
+			execID = strings.TrimPrefix(s, runExecIDEnv+"=")
+		case strings.HasPrefix(s, rootRunExecIDEnv+"="):
+			rootExecID = strings.TrimPrefix(s, rootRunExecIDEnv+"=")
+		case strings.HasPrefix(s, "TILLR_RUN_ID="):
+			runID = strings.TrimPrefix(s, "TILLR_RUN_ID=")
+		case strings.HasPrefix(s, "TILLR_LOOP_STORE="):
+			store = strings.TrimPrefix(s, "TILLR_LOOP_STORE=")
+		}
+	}
+	if execID != "" || rootExecID != "" {
+		return true
+	}
+	if runID != "" && (runID != m.runID || (store != "" && store != m.store)) {
+		return true
+	}
+	if store != "" && m.store != "" && store != m.store {
+		return true
+	}
+	return false
+}
+
 type markedProcess struct {
 	pid   int
 	pgid  int
@@ -197,6 +232,7 @@ func scanOwnedRunProcesses(mark execMark, includeDescendants bool) ([]markedProc
 	uid := uint32(os.Geteuid())
 	childrenByPPID := map[int][]markedProcess{}
 	seen := map[int]bool{}
+	foreign := map[int]bool{}
 	var found []markedProcess
 	for _, entry := range entries {
 		pid, err := strconv.Atoi(entry.Name())
@@ -240,6 +276,8 @@ func scanOwnedRunProcesses(mark execMark, includeDescendants bool) ([]markedProc
 			if mark.matches(env) {
 				seen[pid] = true
 				found = append(found, proc)
+			} else if includeDescendants && mark.isForeign(env) {
+				foreign[pid] = true
 			}
 		}
 	}
@@ -253,6 +291,9 @@ func scanOwnedRunProcesses(mark execMark, includeDescendants bool) ([]markedProc
 			queue = queue[1:]
 			for _, child := range childrenByPPID[cur] {
 				if cur == selfPID && (mark.preExisting[child.pid] || child.pgid == selfPgid) {
+					continue
+				}
+				if foreign[child.pid] {
 					continue
 				}
 				if visited[child.pid] {
