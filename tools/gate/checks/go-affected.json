@@ -27,6 +27,7 @@
     "config/tillr/gate-policy.json",
     "config/tillr/plan-guidance.md",
     "config/tillr/request-flaws.json",
+    "config/tillr/seats.json",
     "config/tillr/workflows/",
     "docs/",
     "docs/reference/tillr-consumer-contract.md",

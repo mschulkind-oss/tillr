@@ -60,6 +60,10 @@
       "config/tillr/brief-template.md": [
         "TestRepoBriefTellsDrainWorkersToRunArchitectureTest"
       ],
+      "config/tillr/seats.json": [
+        "TestPolicyFaceAcceptsEveryShippedPolicy",
+        "TestWhyLoadsTheShippedExamplePolicyReadOnly"
+      ],
       "tools/gate/go-test-edges.json": [
         "TestArchitecture"
       ],
@@ -96,6 +100,7 @@
     "reads": [
       "config/tillr/backend-policy.json",
       "config/tillr/brief-template.md",
+      "config/tillr/seats.json",
       "config/tillr/workflows/",
       "mise.toml",
       "tools/gate/go-test-edges.json",
@@ -675,6 +680,7 @@
       "config/tillr/deny-list.json",
       "config/tillr/gate-policy.json",
       "config/tillr/plan-guidance.md",
+      "config/tillr/seats.json",
       "config/tillr/workflows/",
       "tools/tillr-loop/drain-argv.json",
       "tools/tillr-run/backends/",
@@ -1914,6 +1920,7 @@
     },
     "reads": [
       "config/tillr/backend-policy.json",
+      "config/tillr/seats.json",
       "config/tillr/workflows/",
       "tools/tillr/examples/",
       "tools/tillr/watch/testdata/"
@@ -2250,6 +2257,10 @@
         "TestFailedBuildInstallsNothing",
         "TestInstalledPrefixRunsOutsideTheCheckout"
       ],
+      "config/tillr/seats.json": [
+        "TestFailedBuildInstallsNothing",
+        "TestInstalledPrefixRunsOutsideTheCheckout"
+      ],
       "config/tillr/workflows/": [
         "TestFailedBuildInstallsNothing",
         "TestInstalledPrefixRunsOutsideTheCheckout"
@@ -2285,6 +2296,7 @@
     },
     "reads": [
       "config/tillr/backend-policy.json",
+      "config/tillr/seats.json",
       "config/tillr/workflows/",
       "tools/tillr-gate/",
       "tools/tillr-run/backends/",

@@ -63,6 +63,7 @@ func TestWhyLoadsTheShippedExamplePolicyReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	copyShippedSeatCatalog(t, root)
 	code, out := invoke(t, "why", "--root", root, "--store", storePath, "--policy", shipped)
 	if code != 0 {
 		t.Fatalf("why against the example policy exited %d:\n%s", code, out)

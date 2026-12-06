@@ -20,7 +20,7 @@ func TestPolicyFaceAcceptsEveryShippedPolicy(t *testing.T) {
 	}
 	for _, path := range paths {
 		t.Run(filepath.Base(path), func(t *testing.T) {
-			p, err := drain.LoadPolicy(path)
+			p, err := drain.LoadPolicyAt("../..", path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -29,6 +29,7 @@ func TestPolicyFaceAcceptsEveryShippedPolicy(t *testing.T) {
 				t.Fatal(err)
 			}
 			root := scratch(t, "shipped-policy-")
+			copyShippedSeatCatalog(t, root)
 			state := drain.PolicyState{Ref: path, Hash: fmt.Sprintf("%x", sha256.Sum256(content)), Content: string(content)}
 			raw, err := json.Marshal(state)
 			if err != nil {
@@ -166,4 +167,18 @@ func TestPolicyFaceShowsProfileListReasonAndSkippedProfiles(t *testing.T) {
 		got.SkippedProfiles[0].Profile != "claude-sub" || got.SkippedProfiles[0].ReopenThreshold != 0.7 {
 		t.Fatalf("policy --json mismatch: %+v", got)
 	}
+}
+
+// copyShippedSeatCatalog gives a scratch root the repository's seat catalog, which a
+// shipped policy needs: it carries no inline read_only_seats or seat_purposes (D-DSP1).
+func copyShippedSeatCatalog(t *testing.T, root string) {
+	t.Helper()
+	raw, err := os.ReadFile("../../config/tillr/seats.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "config", "tillr"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(root, "config", "tillr", "seats.json"), string(raw))
 }

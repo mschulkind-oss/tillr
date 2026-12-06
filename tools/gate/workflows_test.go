@@ -115,7 +115,7 @@ func setupWorkflowRepo(t *testing.T) (string, string, string) {
 			t.Fatal(err)
 		}
 	}
-	for _, fName := range []string{"backend-policy.json", "commands.json"} {
+	for _, fName := range []string{"backend-policy.json", "seats.json", "commands.json"} {
 		data, err := os.ReadFile(filepath.Join(root, "config", "tillr", fName))
 		if err != nil {
 			t.Fatal(err)

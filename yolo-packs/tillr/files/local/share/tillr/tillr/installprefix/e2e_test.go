@@ -310,6 +310,9 @@ func stubPolicy(t *testing.T, base, share string) string {
 	delete(policy, "example")
 	policy["default_backend"] = "stub"
 	policy["backends"] = map[string]any{"stub": map[string]any{"adapter": adapter, "model": "stub-model", "effort": "low"}}
+	if _, ok := policy["read_only_seats"]; !ok {
+		policy["read_only_seats"] = []string{"scout", "classify", "compliance", "test-run", "triage"}
+	}
 	seats := policy["seats"].(map[string]any)
 	for seat := range seats {
 		seats[seat] = "stub"

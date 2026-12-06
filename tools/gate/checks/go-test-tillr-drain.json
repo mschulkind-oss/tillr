@@ -17,6 +17,7 @@
     "config/tillr/deny-list.json",
     "config/tillr/gate-policy.json",
     "config/tillr/plan-guidance.md",
+    "config/tillr/seats.json",
     "config/tillr/workflows/",
     "mise.toml",
     "tools/gate/checks/go-test-tillr-drain.json",

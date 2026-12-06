@@ -19,30 +19,6 @@
     "triage": "pi-scout",
     "mechanic": "pi-designer"
   },
-  "read_only_seats": [
-    "scout",
-    "classify",
-    "compliance",
-    "test-run",
-    "triage"
-  ],
-  "seat_purposes": {
-    "design": "Settle design decisions and specify the intended change.",
-    "build": "Implement the change described by the item or plan.",
-    "review": "Review the candidate against the criteria.",
-    "compliance": "Check changed files against written compliance rulebooks, quoting one rule and one line per finding and searching nothing else.",
-    "scout": "Search the tree and report findings without writing.",
-    "classify": "Decide whether delivery is to the repository, a fork, or both without editing either.",
-    "plan": "Read the item and tree and write the piece list.",
-    "edit": "Apply a settled edit named in the plan.",
-    "test-write": "Write tests from the criteria.",
-    "test-run": "Run a named check and report its result without fixing it.",
-    "docs": "Write documentation and README changes.",
-    "verify": "Join the pieces and verify the combined result.",
-    "tricky": "Implement a change the ordinary build seat has failed at or that is too intricate for it.",
-    "triage": "Investigate one unsettled alert episode read-only and file, link, or escalate it.",
-    "mechanic": "Diagnose and repair non-converging items or red trunk episodes using cross-run logs, full-suite runs, reverts, splits, and scoped dependency pauses."
-  },
   "backends": {
     "pi": {
       "adapter": "run-pi",
