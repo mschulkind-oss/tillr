@@ -1587,7 +1587,10 @@ func TestOlderSchemaVersionRefusedWithBothVersions(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
-		_, err := tx.Exec(`DELETE FROM schema_migrations WHERE version > 1`)
+		if _, err := tx.Exec(`DELETE FROM schema_migrations`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (1, 0)`)
 		return err
 	}); err != nil {
 		t.Fatal(err)
