@@ -115,7 +115,7 @@ func latestRunCommand(r *store.Reader, itemID string) string {
 	return desk.LatestRunCommand(r, itemID)
 }
 func authorizeDesignRetry(ctx context.Context, tx *store.Tx, req RetryRequest, at time.Time) (*Retry, error) {
-	return desk.AuthorizeDesignRetry(ctx, tx, req, at, refuseTerminalItem)
+	return desk.AuthorizeDesignRetry(ctx, tx, req, at, refuseTerminalItem, commandNodeHold, workflowReleasedKind)
 }
 func designRunsOf(r *store.Reader, itemID string) (map[string]bool, error) {
 	return desk.DesignRunsOf(r, itemID)

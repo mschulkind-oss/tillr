@@ -1064,3 +1064,121 @@ func TestConflictAnswerObstacleOwnerSettlesToConflictOwner(t *testing.T) {
 		}
 	})
 }
+
+func TestConflictAnswerCheckNodeFailedDesignRetryUnblocksDispatch(t *testing.T) {
+	for _, status := range []string{"awaiting", "raised"} {
+		t.Run("conflict status "+status, func(t *testing.T) {
+			f, l := conflictAnswerFixture(t, true)
+			l.cfg.Lanes = []string{"lane-1"}
+			steps := &landingDesignSteps{root: f.root, storePath: f.storePath}
+			l.cfg.Steps = steps
+			d, base := seedAnswerNodeDispatch(t, f, l, "briefs/item-a.md")
+			lane := l.lanePath(d.LaneID)
+			runGit(t, lane, "checkout", "-q", "--detach", base)
+			writeForkFile(t, filepath.Join(lane, "briefs", "item-a.md"), "# Clarify item-a\n\n<!-- tillr: item id=\"item-a\" paths=\"tools/item-a/\" -->\n- **c1:** clarified\n")
+			runGit(t, lane, "add", ".")
+			runGit(t, lane, "commit", "-qm", "design answer")
+
+			// Settle answer -> advances to check.
+			ansRec := makeTerminalRunRecord(t, d, "Updated.\nRESULT: done\n", l.cfg.Now().UTC())
+			if handled, err := l.settleNode(context.Background(), d, ansRec, "Updated.\nRESULT: done\n", base, &LoopResult{}, false); err != nil || !handled {
+				t.Fatalf("answer settleNode = (%v, %v)", handled, err)
+			}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE lanes SET state='idle', run_id=NULL, leased_until=NULL WHERE lane_id=?`, d.LaneID)
+				return err
+			})
+			if stop, err := l.pass(context.Background(), &LoopResult{}); err != nil || stop != "" {
+				t.Fatalf("check dispatch pass: stop=%q err=%v", stop, err)
+			}
+			drainOwned(t, l, &LoopResult{})
+
+			var checkDec Decision
+			s := openFixture(t, f.storePath)
+			defer s.Close()
+			if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+				works, _, err := readPendingHistory(r)
+				if err != nil {
+					return err
+				}
+				checkDec = works["item-a"].Decision
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			// Record check as failed (node_runs.outcome='failed') and mark it examined, leaving
+			// the conflict in status awaiting (or raised) with no clearable item fault.
+			checkRunID := checkDec.RunRequest.RunID
+			if err := l.nodeOutcome(context.Background(), checkDec, "failed"); err != nil {
+				t.Fatal(err)
+			}
+			if err := l.markExamined(context.Background(), checkDec); err != nil {
+				t.Fatal(err)
+			}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				if _, err := tx.Exec(`UPDATE lanes SET state='idle', run_id=NULL, leased_until=NULL WHERE lane_id=?`, d.LaneID); err != nil {
+					return err
+				}
+				for _, row := range []struct {
+					id   string
+					code int
+				}{
+					{d.RunRequest.RunID, 0},
+					{checkRunID, 1},
+				} {
+					if _, err := tx.Exec(`INSERT OR REPLACE INTO runs(run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at, end_cause) VALUES(?, 'item-a', ?, 'pi', 'exited', ?, ?, ?, 'normal-exit')`, row.id, d.LaneID, row.code, l.cfg.Now().UTC().Unix(), l.cfg.Now().UTC().Unix()); err != nil {
+						return err
+					}
+				}
+				if status == "raised" {
+					conflicts, err := item.ReadConflicts(tx.Reader())
+					if err != nil {
+						return err
+					}
+					c, ok := conflicts["item-a"]
+					if !ok {
+						t.Fatal("missing conflict for item-a")
+					}
+					c.Status = "raised"
+					if err := item.RecordConflict(tx, c, l.cfg.Now().UTC()); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+
+			// Planner holds item-a on node-failed: check.
+			held := decisionFor(t, l, "item-a")
+			if held.decision.Action != ActionHold || held.decision.Reason != "node-failed: check" {
+				t.Fatalf("pre-retry decision = %+v, want ActionHold/node-failed: check", held.decision)
+			}
+
+			// Retrying the earlier passed answer run is still refused.
+			if _, err := retryDesignRun(t, f, l, d.RunRequest.RunID); err == nil || !strings.Contains(err.Error(), "No retry command is accepted: the loop moves.") {
+				t.Fatalf("retry of passed answer run = %v, want NoRetryCommand(the loop moves)", err)
+			}
+
+			// Retrying the failed check run re-raises the conflict and unblocks dispatch.
+			retry, err := retryDesignRun(t, f, l, checkRunID)
+			if err != nil {
+				t.Fatalf("retry of failed check run refused: %v", err)
+			}
+			if retry.SupersedesRunID != checkRunID {
+				t.Fatalf("retry.SupersedesRunID = %q, want %q", retry.SupersedesRunID, checkRunID)
+			}
+			if c, _ := conflictOf(t, f, "item-a"); c.Status != "raised" || c.WaitingOn != "design" || c.DesignRunID != "" {
+				t.Fatalf("conflict after retry = %+v, want raised/design with empty DesignRunID", c)
+			}
+			next := decisionFor(t, l, "item-a")
+			if next.decision.Action != ActionDispatch || next.decision.BlockConflict == nil || next.decision.Workflow == nil || next.decision.Workflow.Name != "conflict-answer" || next.decision.NodeIndex != 0 {
+				t.Fatalf("post-retry decision = %+v, want conflict-answer node 0 dispatch", next.decision)
+			}
+
+			// A second retry of the same run is refused now that the hold is released.
+			if _, err := retryDesignRun(t, f, l, checkRunID); err == nil || !strings.Contains(err.Error(), "No retry command is accepted: the loop moves.") {
+				t.Fatalf("second retry after release = %v, want NoRetryCommand(the loop moves)", err)
+			}
+		})
+	}
+}

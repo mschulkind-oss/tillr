@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
@@ -65,7 +66,7 @@ func LatestRunCommand(r *store.Reader, itemID string) string {
 // run of the item's conflict, it answers the authorization (or the refusal), and the
 // caller writes nothing else; it answers nil, nil when the run is no design run, so the
 // build retry applies.
-func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.RetryRequest, at time.Time, refuseTerminal func(*store.Reader, string, string) error) (*runhistory.Retry, error) {
+func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.RetryRequest, at time.Time, refuseTerminal func(*store.Reader, string, string) error, nodeHold func(*store.Reader, string) (string, error), workflowReleasedKind string) (*runhistory.Retry, error) {
 	r := tx.Reader()
 	designRuns, err := DesignRunsOf(r, req.ItemID)
 	if err != nil {
@@ -85,6 +86,13 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 	fault, hasFault := faults[req.ItemID]
 	clearableFault := hasFault && (fault.Reason == drainmodel.ReasonResumeFailed || fault.Reason == runhistory.ReasonSettleFailed)
 	c := conflicts[req.ItemID]
+	nodeFailed := false
+	if (c.Status == "raised" || c.Status == "awaiting") && !clearableFault {
+		nodeFailed, err = isDesignNodeFailedHold(r, req.ItemID, req.RunID, nodeHold, workflowReleasedKind)
+		if err != nil {
+			return nil, err
+		}
+	}
 	switch {
 	case c.TriageVersion != "":
 		remedy := "the owner moves: amend the request (tillr item apply), or release or close the item"
@@ -98,9 +106,10 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 		// seat (conflictDecision), so no one else moves it: the retry raises it again.
 	case (c.Status == "owner" || c.Status == "whale") && c.DesignRunID != "":
 		return nil, drainmodel.Usagef("design run %q is not the one item %q's conflict %s now names: that is design run %s. The accepted command: %s", req.RunID, req.ItemID, c.ConflictID, c.DesignRunID, RetryCommand(req.ItemID, c.DesignRunID, ""))
-	case (c.Status == "raised" || c.Status == "awaiting") && clearableFault:
-		// An active resume-failed or settle-failed fault holds the item so the loop never
-		// dispatches the design seat: clear the fault and raise the conflict again.
+	case (c.Status == "raised" || c.Status == "awaiting") && (clearableFault || nodeFailed):
+		// An active resume-failed or settle-failed fault, or a node-failed hold on
+		// the named design run, prevents the loop from dispatching the design seat:
+		// clear the hold and raise the conflict again.
 	case c.Status == "awaiting" || c.Status == "raised":
 		wait, _, err := item.ReadWaitingOn(r, req.ItemID)
 		if err != nil {
@@ -134,6 +143,18 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 			return nil, drainmodel.Internalf("clearing %s fault for %q: %v", fault.Reason, req.ItemID, err)
 		}
 	}
+	if nodeFailed {
+		releaseBody, err := json.Marshal(struct {
+			Reason string `json:"reason,omitempty"`
+		}{Reason: "design-retry"})
+		if err != nil {
+			return nil, drainmodel.Internalf("encoding workflow release for %q: %v", req.ItemID, err)
+		}
+		id := req.RunID
+		if _, err := tx.Append(event.Event{Kind: workflowReleasedKind, ObjectType: "run", ObjectID: &id, Payload: releaseBody, At: at}); err != nil {
+			return nil, drainmodel.Internalf("recording workflow release for %q: %v", req.ItemID, err)
+		}
+	}
 	retry := runhistory.Retry{
 		RetryID:          "retry-design-" + req.ItemID + "-" + req.RunID,
 		ItemID:           req.ItemID,
@@ -157,6 +178,51 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 		return nil, drainmodel.Internalf("recording the design retry for %q: %v", req.ItemID, err)
 	}
 	return &retry, nil
+}
+
+func isDesignNodeFailedHold(r *store.Reader, itemID, runID string, nodeHold func(*store.Reader, string) (string, error), workflowReleasedKind string) (bool, error) {
+	if nodeHold == nil || workflowReleasedKind == "" {
+		return false, nil
+	}
+	var released bool
+	if err := r.QueryRow(
+		`SELECT EXISTS(SELECT 1 FROM events WHERE kind = ? AND object_type = 'run' AND object_id = ?)`,
+		workflowReleasedKind, runID,
+	).Scan(&released); err != nil {
+		return false, storelog.ReadFailure(err)
+	}
+	if released {
+		return false, nil
+	}
+	hasNodes, err := runhistory.TableExists(r, "node_runs")
+	if err != nil {
+		return false, storelog.ReadFailure(err)
+	}
+	if !hasNodes {
+		return false, nil
+	}
+	hold, err := nodeHold(r, itemID)
+	if err != nil {
+		return false, storelog.ReadFailure(err)
+	}
+	if !strings.HasPrefix(hold, "node-failed: ") {
+		return false, nil
+	}
+	var failedRunID string
+	err = r.QueryRow(
+		`SELECT n.run_id FROM node_runs n JOIN runs r ON r.run_id = n.run_id
+		 WHERE n.item_id = ? AND n.attempt = (SELECT MAX(attempt) FROM node_runs WHERE item_id = ?)
+		   AND n.outcome = 'failed'
+		 ORDER BY n.rowid DESC LIMIT 1`,
+		itemID, itemID,
+	).Scan(&failedRunID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, storelog.ReadFailure(err)
+	}
+	return failedRunID == runID, nil
 }
 
 // DesignRunsOf answers every design run any of the item's conflict transitions has named.

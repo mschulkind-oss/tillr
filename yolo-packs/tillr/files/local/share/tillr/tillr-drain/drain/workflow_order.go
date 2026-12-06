@@ -155,6 +155,16 @@ func commandNodeHold(r *store.Reader, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	var released bool
+	if err := r.QueryRow(
+		`SELECT EXISTS(SELECT 1 FROM events WHERE kind = ? AND object_type = 'run' AND object_id = ?)`,
+		workflowReleasedKind, runID,
+	).Scan(&released); err != nil {
+		return "", err
+	}
+	if released {
+		return "", nil
+	}
 	if outcome == "unjudged" {
 		var settled bool
 		err := r.QueryRow(
