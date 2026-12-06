@@ -133,6 +133,7 @@ printf 'linked-binary-payload\n' > "$out"
 	}
 
 	t.Setenv(LinkCacheDirEnv, cacheDir)
+	t.Setenv("TILLR_GATE_LINK_CACHE_COPY", "")
 
 	out1 := filepath.Join(root, "b1", "pkg.test")
 	out2 := filepath.Join(root, "b2", "pkg.test")

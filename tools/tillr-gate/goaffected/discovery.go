@@ -61,6 +61,21 @@ var strippedOuterEnv = []string{
 	"TILLR_GATE_LINK_CACHE_COPY",
 	"TILLR_TEST_BIN_CACHE_DIR",
 	"TILLR_LAUNCHER",
+	"BASH_ENV",
+	"TILLR_SEAT_BASH_ENV",
+	"TILLR_SHIM_BIN",
+	"TILLR_SHIM_DIR",
+	"TILLR_SHIM_LOG",
+	"TILLR_LANE_EXEC_ID",
+	"TILLR_ROOT_RUN_ID",
+	"TILLR_ROOT_LANE_ID",
+	"TILLR_ROOT_RUN_EXEC_ID",
+	"TILLR_ROOT_LOOP_STORE",
+	"TILLR_TARGET_DIR",
+	"TILLR_SCRATCH_DIR",
+	"TILLR_SIDE_DUTY_DIR",
+	"TILLR_ACCESS",
+	"TILLR_SEAT",
 	"GIT_DIR",
 	"GIT_WORK_TREE",
 	"GIT_INDEX_FILE",
@@ -926,7 +941,7 @@ func isGitShim(p string) bool {
 	}
 	head := buf[:n]
 	return bytes.HasPrefix(head, []byte("#!")) &&
-		(bytes.Contains(head, []byte("_yg_tool=git")) || bytes.Contains(head, []byte("# tillr-git-guard")))
+		(bytes.Contains(head, []byte("_yg_tool=git")) || bytes.Contains(head, []byte("# tillr-git-guard")) || bytes.Contains(head, []byte("# Lane shim:")))
 }
 
 func isTillrGitGuard(p string) bool {
@@ -941,6 +956,25 @@ func isTillrGitGuard(p string) bool {
 		return false
 	}
 	return bytes.HasPrefix(buf[:n], []byte("#!/bin/sh\n# tillr-git-guard"))
+}
+
+func isLaneShimDir(dir string) bool {
+	for _, name := range []string{"git", "just", "mv"} {
+		f, err := os.Open(filepath.Join(dir, name))
+		if err != nil {
+			continue
+		}
+		buf := make([]byte, 64)
+		n, rerr := f.Read(buf)
+		_ = f.Close()
+		if rerr != nil && !errors.Is(rerr, io.EOF) {
+			continue
+		}
+		if bytes.HasPrefix(buf[:n], []byte("#!/bin/sh\n# Lane shim:")) {
+			return true
+		}
+	}
+	return false
 }
 
 func resolveRealGit(pathValue string) (string, bool) {
@@ -971,6 +1005,19 @@ func resolveRealGit(pathValue string) (string, bool) {
 
 func bypassGitShimEnv(envMap map[string]string, candidateRoots ...string) {
 	pathVal := envMap["PATH"]
+	var noLaneShim []string
+	laneRemoved := false
+	for _, entry := range filepath.SplitList(pathVal) {
+		if entry != "" && isLaneShimDir(entry) {
+			laneRemoved = true
+			continue
+		}
+		noLaneShim = append(noLaneShim, entry)
+	}
+	if laneRemoved {
+		pathVal = strings.Join(noLaneShim, string(os.PathListSeparator))
+		envMap["PATH"] = pathVal
+	}
 	realGit, sawShim := resolveRealGit(pathVal)
 	if !sawShim {
 		return

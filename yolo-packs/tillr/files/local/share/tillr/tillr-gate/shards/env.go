@@ -62,7 +62,7 @@ func isGitShim(path string) bool {
 	n, _ := f.Read(buf)
 	head := buf[:n]
 	return bytes.HasPrefix(head, []byte("#!")) &&
-		(bytes.Contains(head, []byte("_yg_tool=git")) || bytes.Contains(head, []byte("# tillr-git-guard")))
+		(bytes.Contains(head, []byte("_yg_tool=git")) || bytes.Contains(head, []byte("# tillr-git-guard")) || bytes.Contains(head, []byte("# Lane shim:")))
 }
 
 func isTillrGitGuard(path string) bool {
@@ -74,6 +74,22 @@ func isTillrGitGuard(path string) bool {
 	buf := make([]byte, 64)
 	n, _ := f.Read(buf)
 	return bytes.HasPrefix(buf[:n], []byte("#!/bin/sh\n# tillr-git-guard"))
+}
+
+func isLaneShimDir(dir string) bool {
+	for _, name := range []string{"git", "just", "mv"} {
+		f, err := os.Open(filepath.Join(dir, name))
+		if err != nil {
+			continue
+		}
+		buf := make([]byte, 64)
+		n, _ := f.Read(buf)
+		_ = f.Close()
+		if bytes.HasPrefix(buf[:n], []byte("#!/bin/sh\n# Lane shim:")) {
+			return true
+		}
+	}
+	return false
 }
 
 func isExecutableFile(path string) bool {
@@ -141,6 +157,19 @@ func ensureGitBinDir(baseDir, realGit string) (string, error) {
 func BypassGitShimEnv(baseEnv map[string]string, candidateRoots ...string) map[string]string {
 	env := cloneEnv(baseEnv)
 	pathVal := env["PATH"]
+	var noLaneShim []string
+	laneRemoved := false
+	for _, entry := range filepath.SplitList(pathVal) {
+		if entry != "" && isLaneShimDir(entry) {
+			laneRemoved = true
+			continue
+		}
+		noLaneShim = append(noLaneShim, entry)
+	}
+	if laneRemoved {
+		pathVal = strings.Join(noLaneShim, string(os.PathListSeparator))
+		env["PATH"] = pathVal
+	}
 	realGit, sawShim := ResolveRealGit(pathVal)
 	if !sawShim {
 		return env

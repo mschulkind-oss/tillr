@@ -273,6 +273,41 @@ func TestBuildEnvStripsOuterGateVars(t *testing.T) {
 	}
 }
 
+func TestBuildEnvStripsLaneShimsAndBashEnv(t *testing.T) {
+	shimBin := filepath.Join(t.TempDir(), "shims", "bin")
+	if err := os.MkdirAll(shimBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"git", "just", "mv"} {
+		body := "#!/bin/sh\n# Lane shim: " + name + " refuses lane action\nexit 1\n"
+		if err := os.WriteFile(filepath.Join(shimBin, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", shimBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("BASH_ENV", "/workspace/tools/tillr-trace/bash-shim.sh")
+	t.Setenv("TILLR_SEAT_BASH_ENV", "/tmp/lane-bash-env.sh")
+	t.Setenv("TILLR_SHIM_BIN", shimBin)
+	t.Setenv("TILLR_SHIM_DIR", filepath.Dir(shimBin))
+	t.Setenv("TILLR_SHIM_LOG", "/tmp/shim-refusals.jsonl")
+
+	envSlice := goaffected.BuildEnv()
+	env := make(map[string]string, len(envSlice))
+	for _, kv := range envSlice {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			env[k] = v
+		}
+	}
+	for _, k := range []string{"BASH_ENV", "TILLR_SEAT_BASH_ENV", "TILLR_SHIM_BIN", "TILLR_SHIM_DIR", "TILLR_SHIM_LOG"} {
+		if v, exists := env[k]; exists {
+			t.Fatalf("%s leaked into BuildEnv(): %q", k, v)
+		}
+	}
+	if slices.Contains(filepath.SplitList(env["PATH"]), shimBin) {
+		t.Fatalf("lane shim dir %q remained in BuildEnv() PATH=%q", shimBin, env["PATH"])
+	}
+}
+
 func TestSelectionRules(t *testing.T) {
 	root := repoRoot(t)
 	rootGraph := getRootGraph(t)
