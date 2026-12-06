@@ -1252,3 +1252,42 @@ test('working_methods on land and no_change enforce D-WM3 bounds, persist offers
   assert.ok(registered.get('no_change').parameters.properties.working_methods);
   assert.equal(registered.get('obstacle').parameters.properties.working_methods, undefined);
 });
+
+test('land falls back to item_base_sha for a refused commit when staged base was pinned at HEAD', (t) => {
+  const { dir, put, cwd, git } = landFixture(t);
+  const base = git('rev-parse', 'HEAD');
+  put('repo/work.txt', 'committed work\n');
+  git('add', 'work.txt');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'work');
+  const head = git('rev-parse', 'HEAD');
+
+  const laneDir = join(dir, 'lane-1');
+  const durable = join(laneDir, 'runs', 'run-1');
+  mkdirSync(durable, { recursive: true });
+  writeFileSync(join(laneDir, 'item_base_sha'), `${base}\n`);
+
+  const prevLaneRoot = process.env.TILLR_LANE_ROOT;
+  const prevLaneId = process.env.TILLR_LANE_ID;
+  t.after(() => {
+    if (prevLaneRoot === undefined) delete process.env.TILLR_LANE_ROOT; else process.env.TILLR_LANE_ROOT = prevLaneRoot;
+    if (prevLaneId === undefined) delete process.env.TILLR_LANE_ID; else process.env.TILLR_LANE_ID = prevLaneId;
+  });
+  delete process.env.TILLR_LANE_ROOT;
+  delete process.env.TILLR_LANE_ID;
+
+  // Without a refusal record for HEAD, HEAD == staged base is still rejected.
+  assert.throws(
+    () => executeLand('call-never-refused', cwd, durable, head, () => []),
+    /HEAD is still the staged base/,
+  );
+
+  // With a report-only refusal record for HEAD, land falls back to item_base_sha and offers HEAD.
+  writeFileSync(join(durable, 'landing-state.json'), JSON.stringify({
+    refused: [{ commit: head, answer: 'Criterion c1: flaky', report_only: true }],
+  }));
+  const res = executeLand('call-refused-fallback', cwd, durable, head, () => []);
+  assert.equal(res.park, true);
+  const recorded = JSON.parse(readFileSync(join(durable, 'landing-offer.json'), 'utf8'));
+  assert.equal(recorded.commit, head);
+  assert.equal(recorded.base, base);
+});

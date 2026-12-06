@@ -353,6 +353,17 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 	if spec.KeptItemBaseSHA != "" {
 		// Where the checkout starts (or a prior node started) does not bound
 		// the offer. Every kept candidate is offered against its recorded item base.
+		if !isFork && spec.Continue {
+			if head, hErr := s.git(ctx, target, "rev-parse", "HEAD"); hErr == nil {
+				if head = strings.TrimSpace(head); head != "" && spec.KeptItemBaseSHA == head {
+					if mb, mbErr := s.git(ctx, s.Root, "merge-base", s.trunkRef(), head); mbErr == nil {
+						if mb = strings.TrimSpace(mb); mb != "" && mb != head {
+							spec.KeptItemBaseSHA = mb
+						}
+					}
+				}
+			}
+		}
 		baseSHA, itemBaseSHA = spec.KeptItemBaseSHA, spec.KeptItemBaseSHA
 	}
 	itemAllowed := append([]string(nil), recorded.AllowedPaths...)

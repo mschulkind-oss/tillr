@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { queryOwedWakes, resolveEffectiveBase, writeAdapterFault } from "./keep-going.ts";
 import { currentItemTitle, outsideWorkEntrySchema, validateOutsideWorkList } from "./outside_work.ts";
 import { validateWorkingMethodsList, workingMethodEntrySchema } from "./working_methods.ts";
@@ -90,13 +90,34 @@ function validateFlakeClaims(raw: unknown): Record<string, string>[] | undefined
 	return out.length > 0 ? out : undefined;
 }
 
+function laneItemBase(durable: string, cwd: string): string {
+	const laneRoot = (process.env.TILLR_LANE_ROOT || "").trim();
+	const laneId = (process.env.TILLR_LANE_ID || "").trim();
+	const candidates: string[] = [];
+	if (laneRoot && laneId) candidates.push(join(laneRoot, laneId));
+	if (durable) {
+		const runsDir = dirname(durable);
+		if (basename(runsDir) === "runs") candidates.push(dirname(runsDir));
+	}
+	if (cwd && basename(cwd) === "worktree") candidates.push(dirname(cwd));
+	for (const dir of candidates) {
+		try {
+			const sha = readFileSync(join(dir, "item_base_sha"), "utf8").trim();
+			if (sha) return sha;
+		} catch {
+			// Absent or unreadable; try next candidate.
+		}
+	}
+	return "";
+}
+
 export function executeLand(
 	callId: string, cwd: string, durable: string, base: string,
 	owedWakes: () => string[], answered: (id: string) => boolean = () => false, transcript = "",
 	leftUndone?: unknown, outsideWork?: unknown, briefPath?: string, flakeClaims?: unknown, workingMethods?: unknown,
 ) {
 	if (!durable || !base) throw new Error("The run's scratch or base is not staged.");
-	const effectiveBase = resolveEffectiveBase(durable, base);
+	let effectiveBase = resolveEffectiveBase(durable, base);
 	const answer = readRecord(join(durable, "landing-answer.json"));
 	if (answer !== undefined && answer?.call_id === callId) {
 		if (typeof answer.text !== "string" || !answer.text.trim()) throw new Error("The landing answer has no text.");
@@ -122,6 +143,22 @@ export function executeLand(
 	if (answer !== undefined && !answered(answer?.call_id)) throw new Error("The staged landing answer belongs to a different call.");
 	const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
 	const commit = git("rev-parse", "--verify", "HEAD").trim();
+	if (commit === effectiveBase) {
+		// A restage after a refusal pins the node base at the refused commit, so HEAD
+		// equals it while the item's own base (item_base_sha) is still behind HEAD:
+		// that commit is the work to offer, and its refusal record (below) decides
+		// whether it may be offered again.
+		const itemBase = laneItemBase(durable, cwd);
+		if (itemBase && itemBase !== commit && Array.isArray(state?.refused) &&
+			state.refused.some((entry: { commit?: string }) => entry?.commit === commit)) {
+			try {
+				git("merge-base", "--is-ancestor", itemBase, commit);
+				effectiveBase = itemBase;
+			} catch {
+				// itemBase is not an ancestor of HEAD; keep effectiveBase.
+			}
+		}
+	}
 	if (commit === effectiveBase) throw new Error(`There is no commit to offer: HEAD is still the ${effectiveBase !== base ? "current" : "staged"} base.`);
 
 	const changed = new Set([

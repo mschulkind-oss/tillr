@@ -640,7 +640,7 @@ func (l *Loop) stageWorkerSession(d *Decision, spec *StageSpec) error {
 	if d.Returned.Cause != RefusalReverted && d.Returned.Cause != RefusalLiveRun && d.Returned.Cause != RefusalConflict && !(d.ConflictID != "" && spec.KeptHeadSHA != "") {
 		spec.Continue = true
 		spec.BaseSHA = s.BaseSHA
-		if judgedCandidateReturn(*d) != nil || verifyBuildReturn(d.Returned) || verifyNoVerdictReturn(d.Returned) {
+		if judgedCandidateReturn(*d) != nil || verifyBuildReturn(d.Returned) || verifyNoVerdictReturn(d.Returned) || gateBuildReturn(d.Returned) {
 			spec.KeptItemBaseSHA = s.BaseSHA
 		}
 	}
