@@ -110,6 +110,12 @@
       "first_line": "contract_test.go:97: contract/names/hold-reasons.txt differs from what tillr-drain now produces; consumers named in contract/provides read it. Restore the behavior, or rewrite with TILLR_CONTRACT_UPDATE=1 and change every consumer in the same commit."
     },
     {
+      "selector": "go-test:tools/tillr-item:github.com/mschulkind-oss/tillr-item:TestConditionFacesHoldDropAndAnswer",
+      "source": "trunk-proof",
+      "failed_on": "21dfb37933b50bf0b714b0c2498633e0b34d5a38",
+      "first_line": "condition_waits_cli_test.go:47: open ../../config/tillr/workflows/planned-build@v1.json: permission denied"
+    },
+    {
       "selector": "go-test:tools/tillr-run:github.com/mschulkind-oss/tillr-run/native:TestBedrockProviderStreamIdleTimeout",
       "source": "trunk-proof",
       "failed_on": "26b10f63b861f0c19742744e0d205bbfd362184c"
