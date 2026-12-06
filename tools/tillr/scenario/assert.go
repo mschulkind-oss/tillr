@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr/fakes/contracts"
+	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -76,6 +77,48 @@ func CheckWorld(ctx context.Context, dir string) (*CheckResult, error) {
 		}
 	}
 
+	// 1. Check expected item states and criteria via tillr-item show.
+	for alias, exp := range w.Bundle.Expect.Items {
+		itemID := w.ItemAliases[alias]
+		if itemID == "" {
+			itemID = alias
+		}
+		out, err := w.runBin(ctx, w.RepoDir, "tillr-item", "show", "--store", w.StorePath, "--item", itemID, "--root", w.RepoDir)
+		if err != nil {
+			res.Failures = append(res.Failures, fmt.Sprintf("item %q (%s): query state: %v", alias, itemID, err))
+			continue
+		}
+		env, err := record.Decode(out)
+		if err != nil {
+			res.Failures = append(res.Failures, fmt.Sprintf("item %q (%s): decode state: %v", alias, itemID, err))
+			continue
+		}
+		var payload struct {
+			State    string `json:"state"`
+			Criteria []struct {
+				State string `json:"state"`
+			} `json:"criteria"`
+		}
+		if err := json.Unmarshal(env.Payload, &payload); err != nil {
+			res.Failures = append(res.Failures, fmt.Sprintf("item %q (%s): unmarshal state: %v", alias, itemID, err))
+			continue
+		}
+		if exp.State != "" && payload.State != exp.State {
+			res.Failures = append(res.Failures, fmt.Sprintf("item %q (%s): state = %q, want %q", alias, itemID, payload.State, exp.State))
+		}
+		if exp.AllCriteriaDone {
+			pending := 0
+			for _, c := range payload.Criteria {
+				if c.State != "done" {
+					pending++
+				}
+			}
+			if pending > 0 {
+				res.Failures = append(res.Failures, fmt.Sprintf("item %q (%s): %d criteria not done", alias, itemID, pending))
+			}
+		}
+	}
+
 	s, err := store.Open(ctx, w.StorePath, false)
 	if err != nil {
 		return nil, fmt.Errorf("opening store %s: %w", w.StorePath, err)
@@ -84,35 +127,6 @@ func CheckWorld(ctx context.Context, dir string) (*CheckResult, error) {
 
 	var observed []string
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
-		// 1. Check expected item states and criteria.
-		for alias, exp := range w.Bundle.Expect.Items {
-			itemID := w.ItemAliases[alias]
-			if itemID == "" {
-				itemID = alias
-			}
-			var state string
-			err := r.QueryRow(`SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&state)
-			if err != nil {
-				res.Failures = append(res.Failures, fmt.Sprintf("item %q (%s): query state: %v", alias, itemID, err))
-				continue
-			}
-			if exp.State != "" && state != exp.State {
-				res.Failures = append(res.Failures, fmt.Sprintf("item %q (%s): state = %q, want %q", alias, itemID, state, exp.State))
-			}
-			if exp.AllCriteriaDone {
-				var pending int
-				err := r.QueryRow(
-					`SELECT COUNT(*) FROM item_criteria WHERE item_id = ? AND state != 'done'`,
-					itemID,
-				).Scan(&pending)
-				if err != nil {
-					res.Failures = append(res.Failures, fmt.Sprintf("item %q (%s): query criteria: %v", alias, itemID, err))
-				} else if pending > 0 {
-					res.Failures = append(res.Failures, fmt.Sprintf("item %q (%s): %d criteria not done", alias, itemID, pending))
-				}
-			}
-		}
-
 		// 2. Check event ordering.
 		rows, err := r.Query(`SELECT kind FROM events ORDER BY seq ASC`)
 		if err != nil {

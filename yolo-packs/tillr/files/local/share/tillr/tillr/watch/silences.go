@@ -145,7 +145,11 @@ func validateStoreSilenceItem(rd StateQuerier, itemID string) error {
 		// reference is accepted (D-AW10).
 		return nil
 	}
-	hasItems, err := tableExists(rd, "items")
+	ir := currentItemTableReader()
+	if ir == nil {
+		return nil
+	}
+	hasItems, err := ir.HasItemsTable(rd)
 	if err != nil {
 		return err
 	}
@@ -158,22 +162,15 @@ func validateStoreSilenceItem(rd StateQuerier, itemID string) error {
 		return err
 	}
 	d := rec.Parsed
-	var hasKind bool
-	if err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name = 'kind')`).Scan(&hasKind); err != nil {
-		return err
-	}
-	var st, kind sql.NullString
-	if hasKind {
-		err = rd.QueryRow(`SELECT state, COALESCE(kind, '') FROM items WHERE item_id = ?`, itemID).Scan(&st, &kind)
-	} else {
-		err = rd.QueryRow(`SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&st)
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("item %s not found", itemID)
-	}
+	row, exists, err := ir.GetItem(rd, itemID)
 	if err != nil {
 		return err
 	}
+	if !exists {
+		return fmt.Errorf("item %s not found", itemID)
+	}
+	st := row.State
+	kind := row.Kind
 	if lc, ok := d.LifecycleFor(kind.String); ok {
 		if st.String == lc.Closed || lc.IsFinished(st.String) {
 			return fmt.Errorf("item %s is %s; silence requires an open item", itemID, st.String)

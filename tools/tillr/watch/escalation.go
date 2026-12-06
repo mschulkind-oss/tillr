@@ -220,67 +220,50 @@ func readTrunkStatusAndFixers(rd StateQuerier, now time.Time) (string, []ActiveF
 		}
 	}
 	var fixers []ActiveFixerSummary
-	if ok, err := tableExists(rd, "items"); err == nil && ok {
-		hasWaitingOn, _ := tableHasColumn(rd, "items", "waiting_on")
-		hasUpdatedAt, _ := tableHasColumn(rd, "items", "updated_at")
-		waitCol := "''"
-		if hasWaitingOn {
-			waitCol = "COALESCE(waiting_on, '')"
-		}
-		updCol := "0"
-		if hasUpdatedAt {
-			updCol = "COALESCE(updated_at, 0)"
-		}
-		rows, err := rd.Query(`SELECT item_id, state, ` + waitCol + `, ` + updCol + `
-			FROM items
-			WHERE item_id >= 'fixer-main-' AND item_id < 'fixer-main.'
-			  AND state NOT IN ('landed', 'closed', 'resolved-elsewhere')
-			ORDER BY item_id`)
-		if err == nil {
-			defer rows.Close()
-			hasRuns, _ := tableExists(rd, "runs")
-			for rows.Next() {
-				var id, st, waitOn string
-				var updatedAt int64
-				if err := rows.Scan(&id, &st, &waitOn, &updatedAt); err != nil {
-					continue
-				}
-				summary := ActiveFixerSummary{
-					ItemID:    id,
-					State:     st,
-					WaitingOn: waitOn,
-				}
-				lastActivity := updatedAt
-				if hasRuns {
-					var runCount int
-					var maxRunStarted, maxRunFinished int64
-					var lastRunState string
-					_ = rd.QueryRow(`SELECT COUNT(*), COALESCE(MAX(started_at), 0), COALESCE(MAX(finished_at), 0)
-						FROM runs WHERE item_id = ?`, id).Scan(&runCount, &maxRunStarted, &maxRunFinished)
-					if runCount > 0 {
-						summary.Started = true
-						if maxRunStarted > lastActivity {
-							lastActivity = maxRunStarted
+	ir := currentItemTableReader()
+	if ir != nil {
+		if ok, err := ir.HasItemsTable(rd); err == nil && ok {
+			rows, err := ir.ListFixerItems(rd, true)
+			if err == nil {
+				hasRuns, _ := tableExists(rd, "runs")
+				for _, r := range rows {
+					summary := ActiveFixerSummary{
+						ItemID:    r.ItemID,
+						State:     r.State.String,
+						WaitingOn: r.WaitingOn.String,
+					}
+					lastActivity := r.UpdatedAt
+					if hasRuns {
+						var runCount int
+						var maxRunStarted, maxRunFinished int64
+						var lastRunState string
+						_ = rd.QueryRow(`SELECT COUNT(*), COALESCE(MAX(started_at), 0), COALESCE(MAX(finished_at), 0)
+						FROM runs WHERE item_id = ?`, r.ItemID).Scan(&runCount, &maxRunStarted, &maxRunFinished)
+						if runCount > 0 {
+							summary.Started = true
+							if maxRunStarted > lastActivity {
+								lastActivity = maxRunStarted
+							}
+							if maxRunFinished > lastActivity {
+								lastActivity = maxRunFinished
+							}
+							_ = rd.QueryRow(`SELECT COALESCE(state, '') FROM runs WHERE item_id = ? ORDER BY started_at DESC LIMIT 1`, r.ItemID).Scan(&lastRunState)
+							if lastRunState == "faulted" || lastRunState == "blocked" {
+								summary.Stalled = true
+							}
 						}
-						if maxRunFinished > lastActivity {
-							lastActivity = maxRunFinished
-						}
-						_ = rd.QueryRow(`SELECT COALESCE(state, '') FROM runs WHERE item_id = ? ORDER BY started_at DESC LIMIT 1`, id).Scan(&lastRunState)
-						if lastRunState == "faulted" || lastRunState == "blocked" {
+					}
+					if lastActivity > 0 {
+						summary.LastActivityAt = time.UnixMilli(lastActivity).UTC().Format(time.RFC3339)
+						if now.Sub(time.UnixMilli(lastActivity)) >= DefaultFixerStallAfter {
 							summary.Stalled = true
 						}
 					}
-				}
-				if lastActivity > 0 {
-					summary.LastActivityAt = time.UnixMilli(lastActivity).UTC().Format(time.RFC3339)
-					if now.Sub(time.UnixMilli(lastActivity)) >= DefaultFixerStallAfter {
+					if r.State.String == "blocked" {
 						summary.Stalled = true
 					}
+					fixers = append(fixers, summary)
 				}
-				if st == "blocked" {
-					summary.Stalled = true
-				}
-				fixers = append(fixers, summary)
 			}
 		}
 	}
@@ -303,14 +286,15 @@ func evaluateRung1FixerHealth(rd StateQuerier, c escalationCandidate, fixers []A
 	}
 	if match == nil {
 		// Check if the item exists in a blocked/faulted state or is missing.
-		if ok, _ := tableExists(rd, "items"); ok {
-			var st string
-			if err := rd.QueryRow(`SELECT state FROM items WHERE item_id = ?`, c.SubjectKey).Scan(&st); err == nil {
-				if st == "blocked" {
-					return false, "fixer-blocked"
+		if ir := currentItemTableReader(); ir != nil {
+			if ok, _ := ir.HasItemsTable(rd); ok {
+				if row, exists, err := ir.GetItem(rd, c.SubjectKey); err == nil && exists {
+					if row.State.String == "blocked" {
+						return false, "fixer-blocked"
+					}
+					// Terminal states (landed/closed/resolved-elsewhere) resolve the alert via normal rules; keep quiet if already resolved.
+					return true, ""
 				}
-				// Terminal states (landed/closed/resolved-elsewhere) resolve the alert via normal rules; keep quiet if already resolved.
-				return true, ""
 			}
 		}
 		if now.Sub(time.UnixMilli(c.OpenedAt)) >= DefaultFixerStartGrace {

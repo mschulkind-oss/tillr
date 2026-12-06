@@ -17,11 +17,7 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-const (
-	itemColumns          = `SELECT state,seat,waiting_on FROM items`
-	workflowColumn       = `SELECT workflow FROM workflow_selections`
-	defaultStorePollTick = 60 * time.Second
-)
+const defaultStorePollTick = 60 * time.Second
 
 // TillrStoreSource adapts a .tillr/state.db store into an ObservationSource,
 // isolating events queries, items/charter/workflow_selections projections, and
@@ -245,44 +241,27 @@ func (s *TillrStoreSource) prepareRule(ctx context.Context, r Rule, g gitSnapsho
 }
 
 func loadAllItems(rd *store.Reader) (map[string]projectionFact[itemFacts], error) {
-	var hasEventSeq, hasKind bool
-	if err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name = 'event_seq')`).Scan(&hasEventSeq); err != nil {
-		return nil, err
+	ir := currentItemTableReader()
+	if ir == nil {
+		return nil, errors.New("watch: no items table reader registered")
 	}
-	if err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name = 'kind')`).Scan(&hasKind); err != nil {
-		return nil, err
-	}
-	cols := "item_id, state, seat, waiting_on"
-	if hasKind {
-		cols += ", COALESCE(kind, '')"
-	}
-	if hasEventSeq {
-		cols += ", COALESCE(event_seq, 0)"
-	}
-	rows, err := rd.Query(`SELECT ` + cols + ` FROM items`)
+	rows, err := ir.ListAllItems(rd)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := map[string]projectionFact[itemFacts]{}
-	for rows.Next() {
-		var id string
-		var f itemFacts
-		dest := []any{&id, &f.state, &f.seat, &f.waitingOn}
-		if hasKind {
-			dest = append(dest, &f.kind)
-		}
-		if hasEventSeq {
-			dest = append(dest, &f.eventSeq)
-		}
-		if scanErr := rows.Scan(dest...); scanErr != nil {
-			return nil, scanErr
-		}
-		f.id = id
-		f.exists = true
-		out[id] = projectionFact[itemFacts]{value: f}
+	out := make(map[string]projectionFact[itemFacts], len(rows))
+	for id, r := range rows {
+		out[id] = projectionFact[itemFacts]{value: itemFacts{
+			id:        id,
+			exists:    true,
+			state:     r.State,
+			seat:      r.Seat,
+			waitingOn: r.WaitingOn,
+			kind:      r.Kind,
+			eventSeq:  r.EventSeq,
+		}}
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 type fixerChecksFacts struct {
@@ -341,46 +320,43 @@ func loadAllFixerChecks(rd *store.Reader) (map[string]fixerChecksFacts, error) {
 }
 
 func readFixerCandidateSHAs(rd *store.Reader) ([]string, error) {
-	hasItems, err := tableExists(rd, "items")
+	ir := currentItemTableReader()
+	if ir == nil {
+		return nil, nil
+	}
+	hasItems, err := ir.HasItemsTable(rd)
 	if err != nil || !hasItems {
 		return nil, err
 	}
-	rows, err := rd.Query(`SELECT item_id FROM items WHERE item_id >= 'fixer-main-' AND item_id < 'fixer-main.'`)
+	items, err := ir.ListFixerItems(rd, false)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	var shas []string
 	seen := map[string]bool{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		if shortSHA, ok := strings.CutPrefix(id, "fixer-main-"); ok && shortSHA != "" && !seen[shortSHA] {
+	for _, it := range items {
+		if shortSHA, ok := strings.CutPrefix(it.ItemID, "fixer-main-"); ok && shortSHA != "" && !seen[shortSHA] {
 			seen[shortSHA] = true
 			shas = append(shas, shortSHA)
 		}
 	}
-	return shas, rows.Err()
+	return shas, nil
 }
 
 func loadAllWorkflows(rd *store.Reader) (map[string]projectionFact[sql.NullString], error) {
-	rows, err := rd.Query(`SELECT item_id, workflow FROM workflow_selections`)
+	wr := currentWorkflowTableReader()
+	if wr == nil {
+		return nil, errors.New("watch: no workflow_selections table reader registered")
+	}
+	rows, err := wr.ListAllWorkflows(rd)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := map[string]projectionFact[sql.NullString]{}
-	for rows.Next() {
-		var id string
-		var wf sql.NullString
-		if err := rows.Scan(&id, &wf); err != nil {
-			return nil, err
-		}
-		out[id] = projectionFact[sql.NullString]{value: wf}
+	out := make(map[string]projectionFact[sql.NullString], len(rows))
+	for id, wf := range rows {
+		out[id] = projectionFact[sql.NullString]{value: sql.NullString{String: wf, Valid: true}}
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 type itemFacts struct {
@@ -417,6 +393,20 @@ func (s *TillrStoreSource) readFacts(rd *store.Reader) *storeFacts {
 			return rows.Close()
 		})
 	}
+	checkItems := sync.OnceValue(func() error {
+		ir := currentItemTableReader()
+		if ir == nil {
+			return errors.New("watch: no items table reader registered")
+		}
+		return ir.ProbeItems(rd)
+	})
+	checkWorkflows := sync.OnceValue(func() error {
+		wr := currentWorkflowTableReader()
+		if wr == nil {
+			return errors.New("watch: no workflow_selections table reader registered")
+		}
+		return wr.ProbeWorkflows(rd)
+	})
 	charter := sync.OnceValues(func() (CharterFacts, error) {
 		rec, err := definition.ForReader(rd)
 		if err != nil {
@@ -425,13 +415,15 @@ func (s *TillrStoreSource) readFacts(rd *store.Reader) *storeFacts {
 		return charterFactsFromDefinition(rec.Parsed), nil
 	})
 	hasItemKind := sync.OnceValues(func() (bool, error) {
-		var has bool
-		err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name = 'kind')`).Scan(&has)
-		return has, err
+		ir := currentItemTableReader()
+		if ir == nil {
+			return false, errors.New("watch: no items table reader registered")
+		}
+		return ir.HasItemKind(rd)
 	})
 	return &storeFacts{
 		rd: rd, charter: charter,
-		checkItems: probe(itemColumns), checkWorkflows: probe(workflowColumn),
+		checkItems: checkItems, checkWorkflows: checkWorkflows,
 		checkFixerChecks: probe("SELECT item_id FROM item_criteria"),
 		hasItemKind:      hasItemKind,
 		items:            map[string]projectionFact[itemFacts]{}, workflows: map[string]projectionFact[sql.NullString]{},
@@ -444,20 +436,23 @@ func (p *storeFacts) item(subject string) (itemFacts, error) {
 		if p.itemsLoaded {
 			return itemFacts{}, nil
 		}
-		hasKind, err := p.hasItemKind()
+		ir := currentItemTableReader()
+		if ir == nil {
+			return itemFacts{}, errors.New("watch: no items table reader registered")
+		}
+		row, exists, err := ir.GetItem(p.rd, subject)
 		if err != nil {
-			return itemFacts{}, err
-		}
-		if hasKind {
-			fact.err = p.rd.QueryRow(`SELECT state,seat,waiting_on,COALESCE(kind,'') FROM items WHERE item_id=?`, subject).Scan(&fact.value.state, &fact.value.seat, &fact.value.waitingOn, &fact.value.kind)
-		} else {
-			fact.err = p.rd.QueryRow(itemColumns+` WHERE item_id=?`, subject).Scan(&fact.value.state, &fact.value.seat, &fact.value.waitingOn)
-		}
-		if errors.Is(fact.err, sql.ErrNoRows) {
-			fact = projectionFact[itemFacts]{}
-		} else if fact.err == nil {
-			fact.value.id = subject
-			fact.value.exists = true
+			fact.err = err
+		} else if exists {
+			fact.value = itemFacts{
+				id:        subject,
+				exists:    true,
+				state:     row.State,
+				seat:      row.Seat,
+				waitingOn: row.WaitingOn,
+				kind:      row.Kind,
+				eventSeq:  row.EventSeq,
+			}
 		}
 		p.items[subject] = fact
 	}
@@ -470,9 +465,15 @@ func (p *storeFacts) workflow(subject string) (sql.NullString, error) {
 		if p.workflowsLoaded {
 			return sql.NullString{}, nil
 		}
-		fact.err = p.rd.QueryRow(workflowColumn+` WHERE item_id=?`, subject).Scan(&fact.value)
-		if errors.Is(fact.err, sql.ErrNoRows) {
-			fact = projectionFact[sql.NullString]{}
+		wr := currentWorkflowTableReader()
+		if wr == nil {
+			return sql.NullString{}, errors.New("watch: no workflow_selections table reader registered")
+		}
+		wf, exists, err := wr.GetWorkflow(p.rd, subject)
+		if err != nil {
+			fact.err = err
+		} else if exists {
+			fact.value = sql.NullString{String: wf, Valid: true}
 		}
 		p.workflows[subject] = fact
 	}

@@ -179,7 +179,11 @@ func validateStoreSettleItem(rd StateQuerier, a episodeAction, id string, opts S
 		// reference settles (D-AW10).
 		return nil
 	}
-	hasItems, err := tableExists(rd, "items")
+	ir := currentItemTableReader()
+	if ir == nil {
+		return nil
+	}
+	hasItems, err := ir.HasItemsTable(rd)
 	if err != nil {
 		return err
 	}
@@ -199,33 +203,20 @@ func closedSettleItemError(a episodeAction, id, itemID, state string) error {
 }
 
 func validateStoreSettleItemWithItems(rd StateQuerier, a episodeAction, id, itemID string, d definition.Definition) error {
-	var hasEventSeq bool
-	if err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name = 'event_seq')`).Scan(&hasEventSeq); err != nil {
-		return err
+	ir := currentItemTableReader()
+	if ir == nil {
+		return nil
 	}
-	var hasKind bool
-	if err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name = 'kind')`).Scan(&hasKind); err != nil {
-		return err
-	}
-	var st, kind sql.NullString
-	var itemSeq int64
-	var err error
-	switch {
-	case hasKind && hasEventSeq:
-		err = rd.QueryRow(`SELECT state, COALESCE(kind, ''), COALESCE(event_seq, 0) FROM items WHERE item_id = ?`, itemID).Scan(&st, &kind, &itemSeq)
-	case hasKind:
-		err = rd.QueryRow(`SELECT state, COALESCE(kind, '') FROM items WHERE item_id = ?`, itemID).Scan(&st, &kind)
-	case hasEventSeq:
-		err = rd.QueryRow(`SELECT state, COALESCE(event_seq, 0) FROM items WHERE item_id = ?`, itemID).Scan(&st, &itemSeq)
-	default:
-		err = rd.QueryRow(`SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&st)
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("%w: item %s not found", a.refuse(id), itemID)
-	}
+	row, exists, err := ir.GetItem(rd, itemID)
 	if err != nil {
 		return err
 	}
+	if !exists {
+		return fmt.Errorf("%w: item %s not found", a.refuse(id), itemID)
+	}
+	st := row.State
+	kind := row.Kind
+	itemSeq := row.EventSeq
 	closedState := d.Closed
 	isFinished := slices.Contains(d.AllFinished(), st.String)
 	if lc, ok := d.LifecycleFor(kind.String); ok {

@@ -1391,23 +1391,22 @@ func candidateItemTerminalIDs(derived []map[string]*condition, rules []Rule, act
 }
 
 func newStoreItemTerminal(rd *store.Reader, evalC *evalCache, preloadIDs []string) (itemTerminalChecker, error) {
-	var hasEventSeq, hasKind bool
-	if evalC != nil && evalC.hasItemsEventSeq {
-		hasEventSeq = true
-	} else {
-		hasItems, err := tableExists(rd, "items")
+	ir := currentItemTableReader()
+	if ir == nil {
+		return itemTerminalChecker{}, nil
+	}
+	if evalC == nil || !evalC.hasItemsEventSeq {
+		hasItems, err := ir.HasItemsTable(rd)
 		if err != nil || !hasItems {
 			return itemTerminalChecker{}, err
 		}
-		if err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name = 'event_seq')`).Scan(&hasEventSeq); err != nil {
+		hasEventSeq, err := ir.HasItemEventSeq(rd)
+		if err != nil {
 			return itemTerminalChecker{}, err
 		}
 		if evalC != nil && hasEventSeq {
 			evalC.hasItemsEventSeq = true
 		}
-	}
-	if err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name = 'kind')`).Scan(&hasKind); err != nil {
-		return itemTerminalChecker{}, err
 	}
 	rec, err := definition.ForReader(rd)
 	if err != nil {
@@ -1430,67 +1429,37 @@ func newStoreItemTerminal(rd *store.Reader, evalC *evalCache, preloadIDs []strin
 	}
 	cache := map[string]cachedItem{}
 	if len(preloadIDs) >= 2 && len(preloadIDs) <= 128 {
-		args := make([]any, len(preloadIDs))
-		for i, id := range preloadIDs {
-			args[i] = id
+		for _, id := range preloadIDs {
 			cache[id] = cachedItem{}
 		}
-		cols := "item_id, state"
-		if hasKind {
-			cols += ", COALESCE(kind, '')"
-		}
-		if hasEventSeq {
-			cols += ", COALESCE(event_seq, 0)"
-		}
-		q := `SELECT ` + cols + ` FROM items WHERE item_id IN (?` + strings.Repeat(",?", len(preloadIDs)-1) + `)`
-		rows, err := rd.Query(q, args...)
+		loaded, err := ir.GetItems(rd, preloadIDs)
 		if err != nil {
 			return itemTerminalChecker{}, err
 		}
-		for rows.Next() {
-			var id string
-			var item cachedItem
-			dest := []any{&id, &item.state}
-			if hasKind {
-				dest = append(dest, &item.kind)
+		for id, row := range loaded {
+			cache[id] = cachedItem{
+				state:    row.State,
+				kind:     row.Kind,
+				eventSeq: row.EventSeq,
 			}
-			if hasEventSeq {
-				dest = append(dest, &item.eventSeq)
-			}
-			if scanErr := rows.Scan(dest...); scanErr != nil {
-				rows.Close()
-				return itemTerminalChecker{}, scanErr
-			}
-			cache[id] = item
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return itemTerminalChecker{}, err
 		}
 	}
 	load := func(itemID string) (cachedItem, error) {
 		if cached, ok := cache[itemID]; ok {
 			return cached, nil
 		}
-		var item cachedItem
-		var err error
-		switch {
-		case hasKind && hasEventSeq:
-			err = rd.QueryRow(`SELECT state, COALESCE(kind, ''), COALESCE(event_seq, 0) FROM items WHERE item_id = ?`, itemID).Scan(&item.state, &item.kind, &item.eventSeq)
-		case hasKind:
-			err = rd.QueryRow(`SELECT state, COALESCE(kind, '') FROM items WHERE item_id = ?`, itemID).Scan(&item.state, &item.kind)
-		case hasEventSeq:
-			err = rd.QueryRow(`SELECT state, COALESCE(event_seq, 0) FROM items WHERE item_id = ?`, itemID).Scan(&item.state, &item.eventSeq)
-		default:
-			err = rd.QueryRow(`SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&item.state)
+		row, exists, err := ir.GetItem(rd, itemID)
+		if err != nil {
+			return cachedItem{}, err
 		}
-		if errors.Is(err, sql.ErrNoRows) {
+		if !exists {
 			cache[itemID] = cachedItem{}
 			return cachedItem{}, nil
 		}
-		if err != nil {
-			return cachedItem{}, err
+		item := cachedItem{
+			state:    row.State,
+			kind:     row.Kind,
+			eventSeq: row.EventSeq,
 		}
 		cache[itemID] = item
 		return item, nil

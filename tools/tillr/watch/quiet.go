@@ -223,46 +223,23 @@ func loadQuietItemInfo(rd StateQuerier, itemID string, now time.Time) (QuietItem
 	if itemID == "" {
 		return QuietItem{}, false, time.Time{}, nil
 	}
-	hasItems, err := tableExists(rd, "items")
+	ir := currentItemTableReader()
+	if ir == nil {
+		return QuietItem{}, false, time.Time{}, nil
+	}
+	hasItems, err := ir.HasItemsTable(rd)
 	if err != nil || !hasItems {
 		return QuietItem{}, false, time.Time{}, err
 	}
-	hasUpdatedAt, err := tableHasColumn(rd, "items", "updated_at")
+	row, exists, err := ir.GetItem(rd, itemID)
 	if err != nil {
 		return QuietItem{}, false, time.Time{}, err
 	}
-	hasWaitingOn, err := tableHasColumn(rd, "items", "waiting_on")
-	if err != nil {
-		return QuietItem{}, false, time.Time{}, err
-	}
-	hasEventSeq, err := tableHasColumn(rd, "items", "event_seq")
-	if err != nil {
-		return QuietItem{}, false, time.Time{}, err
-	}
-
-	updatedExpr := "0"
-	if hasUpdatedAt {
-		updatedExpr = "COALESCE(updated_at, 0)"
-	}
-	waitingExpr := "''"
-	if hasWaitingOn {
-		waitingExpr = "COALESCE(waiting_on, '')"
-	}
-	seqExpr := "0"
-	if hasEventSeq {
-		seqExpr = "COALESCE(event_seq, 0)"
-	}
-
-	var state, waitingOn string
-	var updatedMS, eventSeq int64
-	err = rd.QueryRow(`SELECT COALESCE(state, ''), `+waitingExpr+`, `+updatedExpr+`, `+seqExpr+` FROM items WHERE item_id = ?`, itemID).
-		Scan(&state, &waitingOn, &updatedMS, &eventSeq)
-	if errors.Is(err, sql.ErrNoRows) {
+	if !exists {
 		return QuietItem{ItemID: itemID, Exists: false}, false, time.Time{}, nil
 	}
-	if err != nil {
-		return QuietItem{}, false, time.Time{}, err
-	}
+	state, waitingOn := row.State.String, row.WaitingOn.String
+	updatedMS, eventSeq := row.UpdatedAt, row.EventSeq
 	var updatedAt time.Time
 	if updatedMS > 0 {
 		updatedAt = time.UnixMilli(updatedMS)
