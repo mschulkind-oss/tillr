@@ -2,7 +2,7 @@
 title: "Implementation plan: sub-package boundaries and native t.Parallel() test isolation for tools/tillr-drain/drain"
 status: accepted
 stage: DECIDED
-updated: 2026-12-02
+updated: 2026-12-06
 planning-actions: none
 tags:
   - tillr
@@ -156,4 +156,17 @@ Add first-line `t.Parallel()` to every migrated test file so only the ~`8` genui
 - **Criteria:**
   - **c1:** All parameterizable runtime-path, restart-roll, and system-env `Setenv`/`Unsetenv` test files in `tools/tillr-drain/drain/` use injected config (`LoopConfig`, `ProcessSteps`, or `GetEnv`) and call first-line `t.Parallel()`, leaving only genuinely process-global `Chdir` / exec / signal tests in Phase 1 (`<= 12` `Setenv`/`Unsetenv`/`Chdir` files in `drain/`).
   - **c2:** Targeted `-race` runs over the migrated files pass with zero data races or `t.Setenv called in parallel test` panics, and `TestArchitecture` passes without raising any ceiling.
+  - **c3:** Zero `Test*` functions are dropped (`CheckDrainTestParity`), and `just format` + `just pack-sync` are clean.
+
+### Task dpt-s8i: Refactor remaining `PATH`-shim `Setenv` tests (batch 2) and enforce `<= 12` process-global ceiling
+
+Complete the remaining `PATH`-shim and parameterizable `Setenv`/`Unsetenv` test migrations for [`OQ-DPT1`](./drain-subpackages-and-parallel-tests.md#OQ-DPT1) in Slice `S8` ([Section 3.1](./drain-subpackages-and-parallel-tests.md#31-exact-classification-of-all-682-drain-test-files-at-b7f6fe90) and [Section 5](./drain-subpackages-and-parallel-tests.md#5-low-risk-slice-by-slice-migration-plan-trunk-green-at-every-slice)) across `tools/tillr-drain/drain/*_test.go` (down from `47` `Setenv`/`Unsetenv`/`Chdir` files at `a78cb7ce`). Replace remaining `PATH`-shim and parameterizable `Setenv`/`Unsetenv` mutations with injected per-instance config (`ProcessSteps.ChildEnv`, explicit binary paths, `GitEnv`, `LoopConfig`, or injected `GetEnv`), add first-line `t.Parallel()` to every migrated test file, and enforce the `<= 12` process-global (`Setenv`/`Unsetenv`/`Chdir`) test-file ceiling in `tools/tillr-drain/drain/` so only genuinely process-global `Chdir` / exec / signal tests remain sequential in Phase 1. Keep `TestArchitecture` green without raising any ceiling, drop zero `Test*` functions (`CheckDrainTestParity`), and run `just format` and `just pack-sync`.
+
+- **Seat:** build
+- **After:** dpt-s8d
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && test "$(rg -l '\.(Setenv|Unsetenv|Chdir)\(' tools/tillr-drain/drain/*_test.go | wc -l)" -le 12`
+- **Criteria:**
+  - **c1:** Remaining `PATH`-shim and parameterizable `Setenv`/`Unsetenv` test files in `tools/tillr-drain/drain/` use injected per-instance config and call first-line `t.Parallel()`, bringing `tools/tillr-drain/drain/*_test.go` to `<= 12` `Setenv`/`Unsetenv`/`Chdir` files (genuinely process-global `Chdir` / exec / signal tests only).
+  - **c2:** Targeted `-race` runs over the migrated test files pass with zero data races or `t.Setenv called in parallel test` panics, and `TestArchitecture` passes without raising or weakening any ceiling.
   - **c3:** Zero `Test*` functions are dropped (`CheckDrainTestParity`), and `just format` + `just pack-sync` are clean.
