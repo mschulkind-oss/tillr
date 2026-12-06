@@ -4,8 +4,10 @@ import (
 	"context"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/internal/graphwire"
 	"github.com/mschulkind-oss/tillr-drain/internal/heavyproof"
 	"github.com/mschulkind-oss/tillr-drain/redcap"
+	"github.com/mschulkind-oss/tillr/graphstore"
 )
 
 // Types, constants and values re-exported from tools/tillr-drain/internal/heavyproof.
@@ -17,6 +19,10 @@ type (
 	openFixerText      = heavyproof.OpenFixerText
 	trunkFailureLinked = heavyproof.TrunkFailureLinked
 	skippedCheckLink   = heavyproof.SkippedCheckLink
+	ProofCheckResult   = heavyproof.CheckResult
+	ProofCheckExec     = heavyproof.CheckExec
+	FullProofOutcome   = heavyproof.FullProofOutcome
+	ScheduledUnit      = heavyproof.ScheduledUnit
 )
 
 const (
@@ -40,4 +46,12 @@ func itemExplicitlyLinksCheck(id string, criteria []string, check string) bool {
 
 func tipChecksPass(ctx context.Context, sha string, ids []string, replay HeavyReplay) (bool, error) {
 	return heavyproof.TipChecksPass(ctx, sha, ids, replay)
+}
+
+func hasActiveQueueFullProof(ctx context.Context, storePath, trunkRef, tipSHA string) (bool, error) {
+	return heavyproof.HasActiveQueueFullProof(ctx, graphwire.Writer{Path: storePath}, trunkRef, tipSHA)
+}
+
+func scheduleQueueWork(q graphstore.Queue, trunkRef, tipSHA string, items []ScheduledUnit) []ScheduledUnit {
+	return heavyproof.ScheduleQueueWork(q, trunkRef, tipSHA, items)
 }

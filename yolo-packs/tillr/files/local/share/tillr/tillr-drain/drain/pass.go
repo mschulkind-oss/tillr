@@ -1840,6 +1840,7 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 	var declaredSHA string
 	var declaredDef definition.Definition
 	var needLiveProcs bool
+	var hasQueueNodes bool
 	if err := readTx(func(r *store.Reader) error {
 		var err error
 		observed := append([]string(nil), l.lanes()...)
@@ -1935,6 +1936,9 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		if err != nil {
 			return readFailure(err)
 		}
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='gs_queue_nodes')`).Scan(&hasQueueNodes); err != nil {
+			return readFailure(err)
+		}
 		declaredSHA = declared.SHA256
 		declaredDef = declared.Parsed
 		return nil
@@ -1943,6 +1947,15 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 	}
 	if earlyReturn {
 		return nil
+	}
+	if hasQueueNodes && l.cfg.Store != "" {
+		tip := ""
+		if refs != nil {
+			tip = refs.tip
+		}
+		if pending, pErr := hasActiveQueueFullProof(ctx, l.cfg.Store, l.trunkRef(), tip); pErr == nil {
+			tick.FullProofPending = pending
+		}
 	}
 	if needLiveProcs && l.cfg.Store != "" {
 		_, faces, err := liveRunProcessIDs(l.cfg.Store)

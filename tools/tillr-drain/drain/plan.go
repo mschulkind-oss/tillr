@@ -87,6 +87,7 @@ type Pass struct {
 	GatesInFlight       int `json:"gates_in_flight,omitempty"`
 	baseReplaysInFlight []exclusiveBlocker
 	trunkProofInFlight  string
+	FullProofPending    bool `json:"full_proof_pending,omitempty"`
 	// Build is supplied by a loop so the snapshot identifies that running binary.
 	Build *BuildStamp `json:"-"`
 	// WorkflowDefaults comes from settings.Read, never from a caller-supplied pass.
@@ -1953,6 +1954,9 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 			if p.captureStart == nil && p.lands() && fork != "" && isDispatch(decision) {
 				p.forks = append(p.forks, plannedFork{itemID: item.ItemID, fork: fork})
 			}
+		} else if lc := lifecycleFor(def, item.Kind); p.tick.FullProofPending && item.State == lc.Ready && !IsTrunkFixer(item.ItemID) {
+			decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: "trunk-proof-pending", From: "held", Attempt: p.nextAttempt(item.ItemID)}
+			identifyDecision(&decision)
 		} else if lc := lifecycleFor(def, item.Kind); item.State == lc.Ready && p.notDue(item) {
 			decision = p.decide(item, edges[item.ItemID])
 			identifyDecision(&decision)

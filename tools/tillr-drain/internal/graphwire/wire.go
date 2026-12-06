@@ -24,7 +24,7 @@ var baseSeats = []string{
 var commandNames = map[graphstore.Kind]string{
 	graphstore.KindCommand: "command", graphstore.KindJoin: "join", graphstore.KindTakeIn: "take-in",
 	graphstore.KindCut: "cut", graphstore.KindGateRun: "gate", graphstore.KindLandAttempt: "land",
-	graphstore.KindOwnerQuestion: "owner-question",
+	graphstore.KindOwnerQuestion: "owner-question", graphstore.KindProof: "proof",
 }
 
 // Policy is the declaration the store checks nodes against: the base seats plus extra
@@ -34,7 +34,13 @@ func Policy(extra ...string) graphstore.Policy {
 	for _, c := range commandNames {
 		tracked = append(tracked, c)
 	}
-	return graphstore.NewPolicy(append(append([]string(nil), baseSeats...), extra...), tracked, graphpolicy.FactKinds)
+	facts := append(append([]string(nil), graphpolicy.FactKinds...),
+		graphstore.FactTrunkGreen,
+		graphstore.FactTrunkRed,
+		graphstore.FactTrunkCheckDisabled,
+		graphstore.FactOwnerRelease,
+	)
+	return graphstore.NewPolicy(append(append([]string(nil), baseSeats...), extra...), tracked, facts)
 }
 
 // Writer writes one drain store's item graphs.

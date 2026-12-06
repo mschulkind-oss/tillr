@@ -21,11 +21,14 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/depnotice"
 	"github.com/mschulkind-oss/tillr-drain/internal/flakequarantine"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
+	"github.com/mschulkind-oss/tillr-drain/internal/graphwire"
+	"github.com/mschulkind-oss/tillr-drain/internal/heavyproof"
 	"github.com/mschulkind-oss/tillr-drain/internal/mechanicjob"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkproof"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/graphstore"
 	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -1419,4 +1422,12 @@ func (l *Loop) acknowledgeDependencyNotices(ctx context.Context, d Decision, run
 		return nil
 	}
 	return depnotice.AcknowledgeForRun(ctx, l.cfg.Store, designDoc, runID, at)
+}
+
+func (l *Loop) scheduleQueueProof(ctx context.Context, tip string, checks []string) (graphstore.QueueNode, bool, error) {
+	return heavyproof.EnsureFullProof(ctx, graphwire.Writer{Path: l.cfg.Store}, l.trunkRef(), tip, checks)
+}
+
+func (l *Loop) runQueueFullProof(ctx context.Context, tip string, checks []string, exec ProofCheckExec) (FullProofOutcome, error) {
+	return heavyproof.RunFullProof(ctx, graphwire.Writer{Path: l.cfg.Store}, l.trunkRef(), tip, checks, exec, nil)
 }
