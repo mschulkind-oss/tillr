@@ -121,6 +121,66 @@
       "failed_on": "26b10f63b861f0c19742744e0d205bbfd362184c"
     },
     {
+      "selector": "go-test:tools/tillr-view:github.com/mschulkind-oss/tillr-view:TestBackendAlarmsLeadQueueFacesAndClearOnEvidence",
+      "source": "trunk-proof",
+      "failed_on": "e3d9cd6df632e2c2925cd4a9d9e5e76369cfcd1f",
+      "first_line": "alarms_test.go:43: the drain's contract example full-queue: open ../tillr-drain/contract/why/full-queue/why.json: permission denied"
+    },
+    {
+      "selector": "go-test:tools/tillr-view:github.com/mschulkind-oss/tillr-view:TestBuiltServerAsksItsOwnSiblingWhateverPATHHolds",
+      "source": "trunk-proof",
+      "failed_on": "e3d9cd6df632e2c2925cd4a9d9e5e76369cfcd1f",
+      "first_line": "planner_internal_test.go:170: the drain's contract example full-queue: open ../tillr-drain/contract/why/full-queue/why.json: permission denied"
+    },
+    {
+      "selector": "go-test:tools/tillr-view:github.com/mschulkind-oss/tillr-view:TestContractEventKindsAndSessionGrace",
+      "source": "trunk-proof",
+      "failed_on": "e3d9cd6df632e2c2925cd4a9d9e5e76369cfcd1f",
+      "first_line": "contract_test.go:313: open ../tillr-drain/contract/names/event-kinds.txt: permission denied"
+    },
+    {
+      "selector": "go-test:tools/tillr-view:github.com/mschulkind-oss/tillr-view:TestContractExpectedWrites",
+      "source": "trunk-proof",
+      "failed_on": "e3d9cd6df632e2c2925cd4a9d9e5e76369cfcd1f",
+      "first_line": "contract_test.go:268: open ../tillr-drain/contract/readers/restart.txt: permission denied"
+    },
+    {
+      "selector": "go-test:tools/tillr-view:github.com/mschulkind-oss/tillr-view:TestHoldRulesContract",
+      "source": "trunk-proof",
+      "failed_on": "e3d9cd6df632e2c2925cd4a9d9e5e76369cfcd1f",
+      "first_line": "contract_planner_test.go:267: open ../tillr-drain/contract/holds/hold-rules.json: permission denied"
+    },
+    {
+      "selector": "go-test:tools/tillr-view:github.com/mschulkind-oss/tillr-view:TestLauncherBuildsWithNoRevisionRunWaiting",
+      "source": "trunk-proof",
+      "failed_on": "e3d9cd6df632e2c2925cd4a9d9e5e76369cfcd1f",
+      "first_line": "planner_internal_test.go:226: the drain's contract example full-queue: open ../tillr-drain/contract/why/full-queue/why.json: permission denied"
+    },
+    {
+      "selector": "go-test:tools/tillr-view:github.com/mschulkind-oss/tillr-view:TestLiveWaitingKeepsConflictTransitions",
+      "source": "trunk-proof",
+      "failed_on": "e3d9cd6df632e2c2925cd4a9d9e5e76369cfcd1f",
+      "first_line": "conflict_transitions_test.go:67: the drain's contract example obstacle-owner: open ../tillr-drain/contract/why/obstacle-owner/why.json: permission denied"
+    },
+    {
+      "selector": "go-test:tools/tillr-view:github.com/mschulkind-oss/tillr-view:TestQueueReadsOmitOrderRecordStatus",
+      "source": "trunk-proof",
+      "failed_on": "e3d9cd6df632e2c2925cd4a9d9e5e76369cfcd1f",
+      "first_line": "order_record_internal_test.go:17: the drain's contract example full-queue: open ../tillr-drain/contract/why/full-queue/why.json: permission denied"
+    },
+    {
+      "selector": "go-test:tools/tillr-view:github.com/mschulkind-oss/tillr-view:TestWaitingBlockedWaiterParity",
+      "source": "trunk-proof",
+      "failed_on": "e3d9cd6df632e2c2925cd4a9d9e5e76369cfcd1f",
+      "first_line": "waiting_internal_test.go:377: the drain's contract example obstacle-owner: open ../tillr-drain/contract/why/obstacle-owner/why.json: permission denied"
+    },
+    {
+      "selector": "go-test:tools/tillr-view:github.com/mschulkind-oss/tillr-view:TestWhyAPIAndWaitingShowTheLiveResumedWorker",
+      "source": "trunk-proof",
+      "failed_on": "e3d9cd6df632e2c2925cd4a9d9e5e76369cfcd1f",
+      "first_line": "why_internal_test.go:109: the drain's contract example obstacle-owner: open ../tillr-drain/contract/why/obstacle-owner/why.json: permission denied"
+    },
+    {
       "selector": "go-test:tools/tillr-watch:github.com/mschulkind-oss/tillr-watch:TestWatchWaitIdleUnderStoreWritesAndDeliversAlert",
       "source": "trunk-proof",
       "failed_on": "08e99f9a219d68e96c8ed0255746c4e1e7d08e08"
