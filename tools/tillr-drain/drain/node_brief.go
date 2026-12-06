@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
+	"github.com/mschulkind-oss/tillr-drain/internal/competition"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -157,12 +159,24 @@ func (s *LaneStager) workflowNodeBrief(spec StageSpec, brief string, landing boo
 	if spec.Node.Seat == "plan" {
 		brief += formatPlannerFlawCallNote(filepath.Join(dir, flawCallFile), spec.DocumentBlockItem)
 	}
-	if len(spec.InputPaths) > 0 {
+	if hasBundleOutput(spec.Node) {
+		brief += "\n" + competition.EntrantSandboxBriefNote + "\n"
+	}
+	effectiveInputs := spec.InputPaths
+	judgeBlind := isCompetitionJudgeNode(spec)
+	if judgeBlind {
+		var err error
+		effectiveInputs, err = s.stageCompetitionJudgeInputs(spec)
+		if err != nil {
+			return "", err
+		}
+	}
+	if len(effectiveInputs) > 0 {
 		inputsDir := RunDir(s.Root, spec.RunID)
 		if err := os.MkdirAll(inputsDir, 0o755); err != nil {
 			return "", err
 		}
-		raw, err := json.MarshalIndent(spec.InputPaths, "", "  ")
+		raw, err := json.MarshalIndent(effectiveInputs, "", "  ")
 		if err != nil {
 			return "", err
 		}
@@ -170,10 +184,12 @@ func (s *LaneStager) workflowNodeBrief(spec StageSpec, brief string, landing boo
 			return "", err
 		}
 	}
-	for _, name := range sortedNames(spec.InputPaths) {
-		for _, input := range spec.InputPaths[name] {
+	for _, name := range sortedNames(effectiveInputs) {
+		for _, input := range effectiveInputs[name] {
 			if input.Skipped {
 				brief += fmt.Sprintf("%s: skipped (producer %s precondition false)\n", name, input.Producer)
+			} else if judgeBlind && strings.HasPrefix(input.Producer, "slot-") {
+				brief += "Input " + name + " " + input.Producer + ": " + input.Path + "\n"
 			} else {
 				brief += "Input " + name + " from node " + input.Producer + ": " + input.Path + "\n"
 			}
@@ -292,6 +308,198 @@ func isCompetitionJudgeNode(spec StageSpec) bool {
 	}
 	id := spec.Node.ID
 	return id == "judge" || strings.HasPrefix(id, "judge-") || strings.HasSuffix(id, "/judge")
+}
+
+func (s *LaneStager) stageCompetitionJudgeInputs(spec StageSpec) (map[string][]NodeInput, error) {
+	round := competition.RoundFromStageID(spec.Node.ID)
+	attempt := 1
+	advanceLimit := 0
+	variationsPerWinner := 0
+	judgeBackend := spec.Backend
+	judgeModel := ""
+	if spec.Policy != nil {
+		if b, ok := spec.Policy.Backends[judgeBackend]; ok {
+			judgeModel = b.Model
+		}
+	}
+	var sources []competition.SlotSource
+	if spec.CompetitionJudge != nil {
+		if spec.CompetitionJudge.Round > 0 {
+			round = spec.CompetitionJudge.Round
+		}
+		if spec.CompetitionJudge.Attempt > 0 {
+			attempt = spec.CompetitionJudge.Attempt
+		}
+		advanceLimit = spec.CompetitionJudge.AdvanceLimit
+		variationsPerWinner = spec.CompetitionJudge.VariationsPerWinner
+		if spec.CompetitionJudge.JudgeBackend != "" {
+			judgeBackend = spec.CompetitionJudge.JudgeBackend
+		}
+		if spec.CompetitionJudge.JudgeModel != "" {
+			judgeModel = spec.CompetitionJudge.JudgeModel
+		}
+		sources = append(sources, spec.CompetitionJudge.Sources...)
+	}
+
+	bundlePort := ""
+	for _, port := range sortedNames(spec.InputPaths) {
+		if port == "rubric" {
+			continue
+		}
+		if bundlePort == "" || port == "entries" || port == "bundles" {
+			if bundlePort != "entries" {
+				bundlePort = port
+			}
+		}
+	}
+	if bundlePort == "" {
+		bundlePort = "entries"
+	}
+
+	if len(sources) == 0 {
+		var db *store.Store
+		if s.Store != "" {
+			var err error
+			db, err = store.OpenRead(context.Background(), s.Store)
+			if err != nil {
+				return nil, Externalf("opening store for competition judge staging: %v", err)
+			}
+			defer db.Close()
+		}
+		if db != nil {
+			_ = db.ReadTx(context.Background(), func(r *store.Reader) error {
+				var wfArgs string
+				if err := r.QueryRow(`SELECT attempt, workflow_args FROM items WHERE item_id=?`, spec.ItemID).Scan(&attempt, &wfArgs); err == nil && wfArgs != "" {
+					var parsed struct {
+						Advance    int `json:"advance"`
+						Variations int `json:"variations"`
+					}
+					if json.Unmarshal([]byte(wfArgs), &parsed) == nil {
+						if advanceLimit == 0 {
+							advanceLimit = parsed.Advance
+						}
+						if variationsPerWinner == 0 {
+							variationsPerWinner = parsed.Variations
+						}
+					}
+				}
+				return nil
+			})
+		}
+
+		seenEntry := map[string]bool{}
+		for _, port := range sortedNames(spec.InputPaths) {
+			if port == "rubric" {
+				continue
+			}
+			isParentPort := port == "parent_entries" || port == "parents"
+			for _, in := range spec.InputPaths[port] {
+				src := competition.SlotSource{
+					EntryID:        in.Producer,
+					Round:          round,
+					IsParent:       isParentPort,
+					NodeID:         in.Producer,
+					BundleLocation: in.Path,
+				}
+				if isParentPort && round >= 2 {
+					src.Round = round - 1
+				}
+				if db != nil {
+					_ = db.ReadTx(context.Background(), func(r *store.Reader) error {
+						var seat, backend, model, runID, sha string
+						err := r.QueryRow(`SELECT n.run_id, COALESCE(n.seat,''), COALESCE(rn.backend,''), COALESCE(n.model,''), COALESCE(a.sha256, '')
+							FROM node_runs n
+							LEFT JOIN runs rn ON rn.run_id=n.run_id
+							LEFT JOIN node_artifacts a ON a.item_id=n.item_id AND a.attempt=n.attempt AND a.node_id=n.node_id AND a.run_id=n.run_id
+							WHERE n.item_id=? AND n.attempt=? AND n.node_id=? AND n.outcome='passed'
+							ORDER BY n.rowid DESC LIMIT 1`,
+							spec.ItemID, attempt, in.Producer).Scan(&runID, &seat, &backend, &model, &sha)
+						if err == nil {
+							src.RunID = runID
+							src.Seat = seat
+							src.Backend = backend
+							src.Model = model
+							src.BundleSHA256 = sha
+							if src.Model == "" && spec.Policy != nil {
+								if b, ok := spec.Policy.Backends[backend]; ok {
+									src.Model = b.Model
+								}
+							}
+						}
+						return nil
+					})
+				}
+				seenEntry[src.EntryID] = true
+				sources = append(sources, src)
+			}
+		}
+
+		if db != nil && round >= 2 {
+			_ = db.ReadTx(context.Background(), func(r *store.Reader) error {
+				rows, err := r.Query(`SELECT entry_id, round, parent_entry_id, node_id, run_id, seat, backend, model, bundle_location, bundle_sha256, entrypoint, git_ref
+					FROM competition_entries
+					WHERE item_id=? AND attempt=? AND round=? AND advanced=1
+					ORDER BY rank ASC, entry_id ASC`,
+					spec.ItemID, attempt, round-1)
+				if err != nil {
+					if err == sql.ErrNoRows || strings.Contains(err.Error(), "no such table") {
+						return nil
+					}
+					return err
+				}
+				defer rows.Close()
+				for rows.Next() {
+					var src competition.SlotSource
+					if err := rows.Scan(&src.EntryID, &src.Round, &src.ParentEntryID, &src.NodeID, &src.RunID, &src.Seat, &src.Backend, &src.Model, &src.BundleLocation, &src.BundleSHA256, &src.Entrypoint, &src.GitRef); err != nil {
+						return err
+					}
+					src.IsParent = true
+					if !seenEntry[src.EntryID] {
+						seenEntry[src.EntryID] = true
+						sources = append(sources, src)
+					}
+				}
+				return rows.Err()
+			})
+		}
+	}
+
+	for i := range sources {
+		if sources[i].BundleLocation != "" && (sources[i].BundleSHA256 == "" || sources[i].Entrypoint == "") {
+			if b, err := competition.CheckBundle(sources[i].BundleLocation); err == nil {
+				if sources[i].BundleSHA256 == "" {
+					sources[i].BundleSHA256 = b.SHA256
+				}
+				if sources[i].Entrypoint == "" {
+					sources[i].Entrypoint = b.Entry.Entrypoint
+				}
+			}
+		}
+	}
+
+	slotMap := competition.BuildBlindSlots(
+		spec.ItemID, attempt, round, advanceLimit, variationsPerWinner,
+		spec.Node.ID, spec.RunID, judgeBackend, judgeModel, sources,
+	)
+	if err := competition.PersistSlotMap(RunDir(s.Root, spec.RunID), slotMap); err != nil {
+		return nil, err
+	}
+
+	out := map[string][]NodeInput{}
+	if rubric, ok := spec.InputPaths["rubric"]; ok {
+		out["rubric"] = rubric
+	}
+	slotInputs := make([]NodeInput, 0, len(slotMap.Slots))
+	for _, sl := range slotMap.Slots {
+		slotInputs = append(slotInputs, NodeInput{
+			Producer: sl.Slot,
+			Path:     sl.BundleLocation,
+		})
+	}
+	if len(slotInputs) > 0 {
+		out[bundlePort] = slotInputs
+	}
+	return out, nil
 }
 
 func (l *Loop) checkCompetitionJudgeOverlap(ctx context.Context, d Decision, judgeBackend string) error {

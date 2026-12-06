@@ -365,6 +365,19 @@ func (l *Loop) acceptNodeSettlementWithExtras(ctx context.Context, decision *Dec
 		if err := l.settleProposal(tx, &d, artifacts); err != nil {
 			return err
 		}
+		for _, a := range artifacts {
+			if a.Name == "selection" && a.Type == "json" {
+				ev, settled, err := competition.ProjectSelection(tx, d.ItemID, d.Attempt, a.Location, l.cfg.Now().UTC())
+				if err != nil {
+					return err
+				}
+				if settled {
+					if err := appendEffectOn(tx, competition.RoundSettledKind, "item", d.ItemID, ev, l.cfg.Now().UTC()); err != nil {
+						return err
+					}
+				}
+			}
+		}
 		if delivery != nil {
 			old, err := readDelivery(tx.Reader(), d.ItemID)
 			if err != nil {

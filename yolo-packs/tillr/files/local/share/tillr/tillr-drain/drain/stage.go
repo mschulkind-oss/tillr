@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
+	"github.com/mschulkind-oss/tillr-drain/internal/competition"
 	"github.com/mschulkind-oss/tillr-drain/internal/depnotice"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/evidencebrief"
@@ -44,6 +45,7 @@ type StageSpec struct {
 	PreviousRunID          string
 	Node                   *WorkflowStage
 	InputPaths             map[string][]NodeInput
+	CompetitionJudge       *competition.JudgeStaging
 	PreviousReport         string
 	PreviousReportText     string
 	BlockConflict          *item.Conflict
