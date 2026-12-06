@@ -3,7 +3,12 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { App } from "../src/App";
 import { HomeAlertsPanel, isAlertsPromoted } from "../src/components/AlertsPage";
-import type { AlertDetailData, AlertsData, AlertEpisodeView } from "../src/models/types";
+import type {
+  AlertDetailData,
+  AlertsData,
+  AlertEpisodeView,
+  ControlRoomAlerts,
+} from "../src/models/types";
 import { blockedItemData, envelope, snapshotData } from "./fixtures";
 
 class SilentSocket {
@@ -163,6 +168,8 @@ function mountRoute(
     alertsData?: AlertsData;
     alertDetail?: AlertDetailData;
     linkedAlertsOnItem?: boolean;
+    controlRoomAlerts?: ControlRoomAlerts;
+    controlRoomError?: boolean;
   } = {},
 ) {
   window.history.replaceState(null, "", initialRoute);
@@ -185,6 +192,54 @@ function mountRoute(
         );
       case "/api/v1/lanes":
         return new Response(JSON.stringify(envelope([])));
+      case "/api/v1/control-room":
+        if (options.controlRoomError) {
+          return new Response(
+            JSON.stringify({
+              error: { code: "store-unreadable", message: "control room alerts unavailable" },
+            }),
+            { status: 503 },
+          );
+        }
+        return new Response(
+          JSON.stringify(
+            envelope({
+              generated_at: "2026-12-06T12:00:00Z",
+              empty: false,
+              trunk: { state: "green", failing_checks: [] },
+              capacity: {
+                available: true,
+                partial: false,
+                lane_cap: 2,
+                active_ordinary: 0,
+                active_express: 0,
+                idle_reasons: {},
+              },
+              alerts: options.controlRoomAlerts ?? {
+                absent: false,
+                active: 0,
+                being_fixed: 0,
+                fix_queued: 0,
+                triaging: 0,
+                unhandled: 0,
+                rows: [],
+              },
+              oq_runway: {
+                before_first_skip: 0,
+                current_milestone_ready: 0,
+                total_queue_ready: 0,
+                held_on_open_rulings: 0,
+                vantage_unavailable: false,
+              },
+              active_work: { active_runs: 0, by_milestone: {}, by_category: {} },
+              throughput: [],
+              queue_trends: {},
+              efficiency: [],
+              hosted_ci: [],
+              anomalies: [],
+            }),
+          ),
+        );
       case "/api/v1/alerts": {
         const base = options.alertsData ?? makeAlertsData();
         const state = url.searchParams.get("state") ?? "";
@@ -266,7 +321,7 @@ function mountRoute(
 
 describe("Observatory alerts UI (Slice 8)", () => {
   test("Alerts ledger renders episodes, silences, and filters via URL", async () => {
-    const { fetch } = mountRoute("/alerts");
+    const { fetch } = mountRoute("/internals/alerts");
     const episodesRegion = await screen.findByRole("region", { name: "Alert episodes" });
     expect(within(episodesRegion).getByText("alert-ep1")).toBeTruthy();
     expect(within(episodesRegion).getByText("alert-ep2")).toBeTruthy();
@@ -277,6 +332,9 @@ describe("Observatory alerts UI (Slice 8)", () => {
     fireEvent.change(screen.getByLabelText("State filter"), { target: { value: "open" } });
     await waitFor(() => expect(window.location.search).toBe("?state=open"));
     await waitFor(() => expect(within(episodesRegion).queryByText("alert-ep2")).toBeNull());
+    expect(screen.getByRole("link", { name: "Clear filters" }).getAttribute("href")).toBe(
+      "/internals/alerts",
+    );
     expect(within(episodesRegion).getByText("alert-ep1")).toBeTruthy();
     expect(
       fetch.mock.calls.some(([u]) => String(u) === "/api/v1/alerts?state=open"),
@@ -293,7 +351,7 @@ describe("Observatory alerts UI (Slice 8)", () => {
   });
 
   test("Alerts ledger handles absent alert table without error", async () => {
-    mountRoute("/alerts", { alertsData: makeAlertsData([], true) });
+    mountRoute("/internals/alerts", { alertsData: makeAlertsData([], true) });
     await screen.findByText("No watch alert table in this store yet.");
   });
 
@@ -451,7 +509,7 @@ describe("Observatory triage outcomes, panels, and item alert badges (Slice 7)",
   }
 
   test("Alerts ledger renders unsettled/escalated leading, settled inside tillr with run and item links, and active silences", async () => {
-    const { fetch } = mountRoute("/alerts", { alertsData: makeTriageAlertsData() });
+    const { fetch } = mountRoute("/internals/alerts", { alertsData: makeTriageAlertsData() });
 
     const unsettledPanel = await screen.findByRole("region", {
       name: "Unsettled and escalated alerts",
@@ -564,5 +622,134 @@ describe("Observatory triage outcomes, panels, and item alert badges (Slice 7)",
 
     fireEvent.click(badgeLink);
     await waitFor(() => expect(window.location.pathname).toBe("/alert/alert-ep1"));
+  });
+});
+
+describe("Tier 1 Alerts & Handling (/alerts)", () => {
+  test("renders handling states, plain-English summaries with muted rule IDs, and fix item click-throughs", async () => {
+    mountRoute("/alerts", {
+      controlRoomAlerts: {
+        absent: false,
+        active: 4,
+        being_fixed: 1,
+        fix_queued: 1,
+        triaging: 1,
+        unhandled: 1,
+        rows: [
+          {
+            alert_id: "a-unhandled",
+            rule_id: "fast-gate-run-slow",
+            severity: "high",
+            handling_status: "Unhandled",
+            summary: "Fast gate checks are taking longer than normal on go-build",
+            age_ms: 840_000,
+          },
+          {
+            alert_id: "a-fixing",
+            rule_id: "package-frequent-red",
+            severity: "warning",
+            handling_status: "Being fixed",
+            summary: "tools/flaky has failed repeatedly across recent runs",
+            age_ms: 3_600_000,
+            linked_item_id: "item-fix-1",
+            linked_item_title: "Speed up go-build",
+            linked_item_state: "working",
+          },
+          {
+            alert_id: "a-queued",
+            rule_id: "lane-stalled",
+            severity: "warning",
+            handling_status: "Fix queued",
+            summary: "A build lane has stopped making progress",
+            age_ms: 600_000,
+            linked_item_id: "item-fix-2",
+            linked_item_title: "Unblock stalled build lane",
+            linked_item_state: "ready",
+          },
+          {
+            alert_id: "a-triaging",
+            rule_id: "disk-pressure",
+            severity: "high",
+            handling_status: "Triaging",
+            summary: "Workspace scratch disk usage is above threshold",
+            age_ms: 120_000,
+          },
+        ],
+      },
+    });
+
+    const main = await screen.findByRole("main", { name: "Alerts & Handling" });
+    await within(main).findByText("Unhandled · 14m");
+    expect(within(main).getByText("Being fixed")).toBeTruthy();
+    expect(within(main).getByText("Fix queued")).toBeTruthy();
+    expect(within(main).getByText("Triaging")).toBeTruthy();
+
+    expect(
+      within(main).getByRole("link", { name: "Raw alert ledger →" }).getAttribute("href"),
+    ).toBe("/internals/alerts");
+
+    const unhandledCard = main.querySelector('[data-alert-id="a-unhandled"]') as HTMLElement;
+    expect(unhandledCard.className).toContain("alerts-handling__card--unhandled");
+    expect(within(unhandledCard).getByText("fast-gate-run-slow").className).toContain("muted");
+    expect(
+      within(unhandledCard).getByText(
+        "Fast gate checks are taking longer than normal on go-build",
+      ),
+    ).toBeTruthy();
+    expect(within(unhandledCard).getByText("No fix item linked")).toBeTruthy();
+
+    const fixingCard = main.querySelector('[data-alert-id="a-fixing"]') as HTMLElement;
+    expect(fixingCard.className).toContain("alerts-handling__card--fixing");
+    expect(within(fixingCard).getByText("package-frequent-red").className).toContain("muted");
+    const fixLink = within(fixingCard).getByRole("link", { name: "Speed up go-build" });
+    expect(fixLink.getAttribute("href")).toBe("/item/item-fix-1");
+
+    fireEvent.click(fixLink);
+    await waitFor(() => expect(window.location.pathname).toBe("/item/item-fix-1"));
+  });
+
+  test("renders explicit healthy empty copy when no alerts are active", async () => {
+    mountRoute("/alerts", {
+      controlRoomAlerts: {
+        absent: false,
+        active: 0,
+        being_fixed: 0,
+        fix_queued: 0,
+        triaging: 0,
+        unhandled: 0,
+        rows: [],
+      },
+    });
+
+    const empty = await screen.findByText("No active alerts — all watch checks are clear.");
+    const banner = empty.closest("[role='status']") as HTMLElement;
+    expect(banner.className).toContain("alerts-handling__empty--clear");
+    expect(banner.querySelector(".state-glyph")).toBeTruthy();
+  });
+
+  test("renders explicit unavailable copy when alert store is absent", async () => {
+    mountRoute("/alerts", {
+      controlRoomAlerts: {
+        absent: true,
+        active: 0,
+        being_fixed: 0,
+        fix_queued: 0,
+        triaging: 0,
+        unhandled: 0,
+        rows: [],
+      },
+    });
+
+    const absent = await screen.findByText(
+      "Alerts unavailable — the alert store could not be read.",
+    );
+    const banner = absent.closest("[role='alert']") as HTMLElement;
+    expect(banner.className).toContain("alerts-handling__empty--absent");
+    expect(banner.querySelector(".state-glyph")).toBeTruthy();
+  });
+
+  test("renders refusal state when /api/v1/control-room fails", async () => {
+    mountRoute("/alerts", { controlRoomError: true });
+    await screen.findByText(/control room alerts unavailable/);
   });
 });

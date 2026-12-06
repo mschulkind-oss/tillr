@@ -7,9 +7,12 @@ import type {
   AlertItemLinkView,
   AlertsData,
   AlertSilenceView,
+  ControlRoomAlertRow,
+  ControlRoomAlerts,
 } from "../models/types";
 import { EntityLink } from "./EntityLink";
 import { RefusalState, refusalCode } from "./RefusalState";
+import { StateGlyph } from "./StateGlyph";
 
 export function alertGlyphState(state: string): string {
   switch (state) {
@@ -40,7 +43,7 @@ export function formatAlertDuration(ms?: number): string {
   return remHours > 0 ? `${days}d ${remHours}h` : `${days}d`;
 }
 
-export function alertsFilterUrl(filter: AlertFilterParams): string {
+export function alertsFilterUrl(filter: AlertFilterParams, basePath = "/internals/alerts"): string {
   const params = new URLSearchParams();
   if (filter.state) params.set("state", filter.state);
   if (filter.rule) params.set("rule", filter.rule);
@@ -48,7 +51,7 @@ export function alertsFilterUrl(filter: AlertFilterParams): string {
   if (filter.settlement) params.set("settlement", filter.settlement);
   if (filter.triage) params.set("triage", filter.triage);
   const q = params.toString();
-  return q ? `/alerts?${q}` : "/alerts";
+  return q ? `${basePath}?${q}` : basePath;
 }
 
 export function isUnsettledOrEscalated(ep: AlertEpisodeView): boolean {
@@ -391,7 +394,7 @@ export function AlertsLedger({
           </select>
         </label>
         {(filter.state || filter.rule || filter.severity || filter.settlement || filter.triage) ? (
-          <a href="/alerts">Clear filters</a>
+          <a href="/internals/alerts">Clear filters</a>
         ) : null}
       </form>
 
@@ -844,6 +847,138 @@ export function AlertPage({
               </ul>
             )}
           </section>
+        </>
+      )}
+    </main>
+  );
+}
+
+function handlingGlyph(status: ControlRoomAlertRow["handling_status"]): {
+  glyph: string;
+  tone: string;
+} {
+  switch (status) {
+    case "Being fixed":
+      return { glyph: "working", tone: "fixing" };
+    case "Fix queued":
+      return { glyph: "in_queue", tone: "queued" };
+    case "Triaging":
+      return { glyph: "needs you", tone: "triaging" };
+    default:
+      return { glyph: "alarm", tone: "unhandled" };
+  }
+}
+
+/** Tier 1 plain-English Alerts & Handling screen (`/alerts`). */
+export function AlertsHandlingPage({
+  data,
+  error,
+}: {
+  data?: ControlRoomAlerts;
+  error?: Error | null;
+}) {
+  return (
+    <main className="alerts-handling" aria-label="Alerts & Handling">
+      <header className="alerts-handling__head">
+        <div>
+          <h1>Alerts &amp; Handling</h1>
+          <p className="alerts-handling__subtitle">
+            Are active alerts being fixed or ignored?
+          </p>
+        </div>
+        <a className="alerts-handling__ledger-link" href="/internals/alerts">
+          Raw alert ledger →
+        </a>
+      </header>
+
+      {error ? (
+        <RefusalState code={refusalCode(error)} message={error.message} />
+      ) : !data ? (
+        <p role="status">Reading alerts…</p>
+      ) : data.absent ? (
+        <div className="alerts-handling__empty alerts-handling__empty--absent" role="alert">
+          <StateGlyph state="not known" />
+          <span>Alerts unavailable — the alert store could not be read.</span>
+        </div>
+      ) : (
+        <>
+          <div className="alerts-handling__summary" aria-label="Alert handling summary">
+            <span className="alerts-handling__count">
+              <StateGlyph state={data.unhandled > 0 ? "alarm" : data.active > 0 ? "working" : "landed"} />
+              <strong>{data.active}</strong> active
+            </span>
+            <span>{data.being_fixed} being fixed</span>
+            <span>{data.fix_queued} fix queued</span>
+            <span>{data.triaging} triaging</span>
+            <span className={data.unhandled > 0 ? "alerts-handling__unhandled-count" : ""}>
+              {data.unhandled} unhandled
+            </span>
+          </div>
+
+          {data.rows.length === 0 ? (
+            <div className="alerts-handling__empty alerts-handling__empty--clear" role="status">
+              <StateGlyph state="landed" />
+              <span>No active alerts — all watch checks are clear.</span>
+            </div>
+          ) : (
+            <ul className="alerts-handling__list">
+              {data.rows.map((row) => {
+                const { glyph, tone } = handlingGlyph(row.handling_status);
+                const age = formatAlertDuration(row.age_ms);
+                const isUnhandled = row.handling_status === "Unhandled" || (tone === "unhandled" && row.handling_status !== "Being fixed" && row.handling_status !== "Fix queued" && row.handling_status !== "Triaging");
+                const statusLabel = isUnhandled
+                  ? age
+                    ? `Unhandled · ${age}`
+                    : "Unhandled"
+                  : row.handling_status;
+                return (
+                  <li
+                    key={row.alert_id}
+                    className={`alerts-handling__card alerts-handling__card--${tone}`}
+                    data-alert-id={row.alert_id}
+                    data-handling-status={row.handling_status}
+                  >
+                    <div className="alerts-handling__row-top">
+                      <span className={`alerts-handling__state alerts-handling__state--${tone}`}>
+                        <StateGlyph state={glyph} />
+                        <span>{statusLabel}</span>
+                      </span>
+                      {age && !isUnhandled ? (
+                        <span className="alerts-handling__age muted">Firing for {age}</span>
+                      ) : null}
+                      <span className="alerts-handling__rule muted">{row.rule_id}</span>
+                    </div>
+
+                    <p className="alerts-handling__condition">
+                      {row.summary || "Alert condition active"}
+                    </p>
+
+                    <div className="alerts-handling__fix">
+                      {row.linked_item_id ? (
+                        <>
+                          <span className="alerts-handling__fix-label muted">Fix item:</span>
+                          <a
+                            className="alerts-handling__fix-link"
+                            href={`/item/${encodeURIComponent(row.linked_item_id)}`}
+                          >
+                            {row.linked_item_title || row.linked_item_id}
+                          </a>
+                          {row.linked_item_state ? (
+                            <span className="chip">{row.linked_item_state}</span>
+                          ) : null}
+                        </>
+                      ) : (
+                        <span className="alerts-handling__no-fix" role="status">
+                          <StateGlyph state="alarm" />
+                          <span>No fix item linked</span>
+                        </span>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </>
       )}
     </main>

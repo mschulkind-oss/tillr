@@ -1,6 +1,6 @@
 import { DocumentIndexNotice } from "./components/DocumentIndexNotice";
 import { lazy, Suspense, useEffect, useState } from "react";
-import { AlertPage, AlertsLedger } from "./components/AlertsPage";
+import { AlertPage, AlertsHandlingPage, AlertsLedger } from "./components/AlertsPage";
 import { AuditsPage } from "./components/AuditsPage";
 import { DesignsPage } from "./components/Designers";
 import { LanePage } from "./components/LanePage";
@@ -33,7 +33,8 @@ export function App() {
   const queueOpen = path === "/queue" || path === "/items" || path === "/questions";
   const passesOpen = path === "/passes" || path === "/internals/passes";
   const graphOpen = path === "/graph" || path === "/internals/graph";
-  const alertsOpen = path === "/alerts" || path === "/internals/alerts";
+  const tier1AlertsOpen = path === "/alerts";
+  const tier2AlertsOpen = path === "/internals/alerts";
   const alertOpen = path.startsWith("/alert/");
   const auditsOpen = path === "/audits";
   const designsOpen = path === "/designs" || path.startsWith("/design/") || path === "/internals/designs" || path.startsWith("/internals/design/");
@@ -68,7 +69,7 @@ export function App() {
   useEffect(() => setHistoryPages(1), [range]);
   const passHistory = usePassHistoryQuery(range, historyPages, passesOpen, paused);
   const waiting = useWaitingQuery(queueOpen || graphOpen, paused);
-  const controlRoom = useControlRoomQuery(live, paused, home);
+  const controlRoom = useControlRoomQuery(live, paused, home || tier1AlertsOpen);
   const roadmapOpen = path === "/roadmap", roadmap = useRoadmapQuery(roadmapOpen, paused);
   const vantageBaseUrl = snapshot.data?.snapshot.vantage_base_url ?? "";
   const designs = useDesignsQuery(designsOpen, paused);
@@ -80,7 +81,8 @@ export function App() {
   if (snapshot.error) screen = <main className="home"><RefusalState code={refusalCode(snapshot.error)} message={snapshot.error.message} onRetry={refresh} /></main>;
   else if (home) screen = <Home controlRoom={controlRoom.data?.data} controlRoomError={controlRoom.error} snapshot={snapshot.data?.data} vantageBaseUrl={vantageBaseUrl} />;
   else if (roadmapOpen) screen = <RoadmapView data={roadmap.data?.data} error={roadmap.error} pending={roadmap.isPending} baseUrl={vantageBaseUrl} onRetry={() => void roadmap.refetch()} />;
-  else if (alertsOpen) screen = <AlertsLedger route={route} live={live} paused={paused} />;
+  else if (tier1AlertsOpen) screen = <AlertsHandlingPage data={controlRoom.data?.data.alerts} error={controlRoom.error} />;
+  else if (tier2AlertsOpen) screen = <AlertsLedger route={route} live={live} paused={paused} />;
   else if (alertOpen && id) screen = <AlertPage key={id} id={id} live={live} paused={paused} />;
   else if (auditsOpen) screen = <AuditsPage route={route} live={live} paused={paused} />;
   else if (kind === "lane" && id) screen = <LanePage key={id} id={id} lanes={lanes.data?.data} error={lanes.error} live={live} paused={paused} configured={snapshot.data?.data.drain_summary.session?.lanes} />;

@@ -294,7 +294,7 @@ describe("Control Room shell & navigation (ocr5)", () => {
     ["/internals/graph", "Dependency graph"],
     ["/graph", "Dependency graph"],
     ["/internals/alerts", "Watch alerts"],
-    ["/alerts", "Watch alerts"],
+    ["/alerts", "Alerts & Handling"],
     ["/internals/designs", "Designs"],
     ["/designs", "Designs"],
     ["/internals/admin", "Admin"],
