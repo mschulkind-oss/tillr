@@ -118,7 +118,7 @@ func TestQuotaProbeReserveAndFreshness(t *testing.T) {
 		t.Fatalf("unprobed backend ignored refusal: %+v", got)
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`DELETE FROM backend_windows`)
+		_, err := tx.Exec(`UPDATE backend_windows SET closure_state = 'open', status = 'open', reset_at = 0, window_gen = window_gen + 1`)
 		return err
 	})
 	if got := mustPlan(t, l)[0].decision; got.Action != ActionDispatch {

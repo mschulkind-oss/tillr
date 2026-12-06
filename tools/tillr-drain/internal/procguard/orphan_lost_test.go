@@ -100,8 +100,11 @@ func TestReapDeadLoopRunsPreservesLaneLeaseForDetachedGate(t *testing.T) {
 		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS drain_sessions (session_id TEXT PRIMARY KEY, loop_owner BLOB, ended_at INTEGER)`); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`INSERT INTO lanes (lane_id, state, run_id, leased_until) VALUES (?, ?, ?, NULL)`,
-			"lane-1", run.LaneStateLeased, "run-1")
+		if _, err := tx.Exec(`INSERT INTO lanes (lane_id, state, retention_state, lease_epoch, run_id, leased_until) VALUES (?, ?, 'free', 0, ?, NULL)`,
+			"lane-1", run.LaneStateLeased, "run-1"); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE lanes SET retention_state = 'leased', lease_epoch = 1 WHERE lane_id = 'lane-1'`)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -175,7 +178,10 @@ func TestReapRecordsInterruptedAndContinuedProvenance(t *testing.T) {
 		defer db.Close()
 		now := time.Now().UTC()
 		if err := db.WriteTx(ctx, func(tx *store.Tx) error {
-			if _, err := tx.Exec(`INSERT INTO lanes (lane_id, state, run_id, leased_until) VALUES (?, ?, ?, NULL)`, "lane-1", run.LaneStateLeased, "run-s15"); err != nil {
+			if _, err := tx.Exec(`INSERT INTO lanes (lane_id, state, retention_state, lease_epoch, run_id, leased_until) VALUES (?, ?, 'free', 0, ?, NULL)`, "lane-1", run.LaneStateLeased, "run-s15"); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE lanes SET retention_state = 'leased', lease_epoch = 1 WHERE lane_id = 'lane-1'`); err != nil {
 				return err
 			}
 			id := "run-s15"
@@ -217,7 +223,10 @@ func TestReapRecordsInterruptedAndContinuedProvenance(t *testing.T) {
 			if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS node_runs (run_id TEXT, outcome TEXT)`); err != nil {
 				return err
 			}
-			_, err := tx.Exec(`INSERT INTO lanes (lane_id, state, run_id, leased_until) VALUES (?, ?, ?, NULL)`, "lane-1", run.LaneStateLeased, "run-s16")
+			if _, err := tx.Exec(`INSERT INTO lanes (lane_id, state, retention_state, lease_epoch, run_id, leased_until) VALUES (?, ?, 'free', 0, ?, NULL)`, "lane-1", run.LaneStateLeased, "run-s16"); err != nil {
+				return err
+			}
+			_, err := tx.Exec(`UPDATE lanes SET retention_state = 'leased', lease_epoch = 1 WHERE lane_id = 'lane-1'`)
 			return err
 		}); err != nil {
 			t.Fatal(err)
@@ -274,7 +283,10 @@ func TestReapRecordsInterruptedAndContinuedProvenance(t *testing.T) {
 			if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS drain_sessions (session_id TEXT PRIMARY KEY, loop_owner BLOB, ended_at INTEGER)`); err != nil {
 				return err
 			}
-			_, err := tx.Exec(`INSERT INTO lanes (lane_id, state, run_id, leased_until) VALUES (?, ?, ?, NULL)`, "lane-1", run.LaneStateLeased, "run-x3")
+			if _, err := tx.Exec(`INSERT INTO lanes (lane_id, state, retention_state, lease_epoch, run_id, leased_until) VALUES (?, ?, 'free', 0, ?, NULL)`, "lane-1", run.LaneStateLeased, "run-x3"); err != nil {
+				return err
+			}
+			_, err := tx.Exec(`UPDATE lanes SET retention_state = 'leased', lease_epoch = 1 WHERE lane_id = 'lane-1'`)
 			return err
 		}); err != nil {
 			t.Fatal(err)
@@ -344,8 +356,11 @@ func TestGatherReapEvidenceReapsExitedPredecessorLeaseBlockingSequentialNextNode
 			"run-item-1-a2-n1", "item-1", "lane-1", "pi", run.StateExited, "normal-exit", now.UnixMilli(), now.UnixMilli()); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO lanes (lane_id, state, run_id, leased_until) VALUES (?, ?, ?, NULL)`,
+		if _, err := tx.Exec(`INSERT INTO lanes (lane_id, state, retention_state, lease_epoch, run_id, leased_until) VALUES (?, ?, 'free', 0, ?, NULL)`,
 			"lane-1", run.LaneStateLeased, "run-item-1-a2-n1"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE lanes SET retention_state = 'leased', lease_epoch = 1 WHERE lane_id = 'lane-1'`); err != nil {
 			return err
 		}
 		return nil

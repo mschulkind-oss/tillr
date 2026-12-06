@@ -219,6 +219,12 @@ func TestStateMovesALegacyInProgressRowOut(t *testing.T) {
 		t.Fatalf("opening %s failed: %v", db, err)
 	}
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		// Pre-activation store holding a frozen legacy row.
+		for _, trig := range []string{"items_sm_insert", "items_sm_update", "items_sm_delete"} {
+			if _, err := tx.Exec("DROP TRIGGER IF EXISTS " + trig); err != nil {
+				return err
+			}
+		}
 		_, err := tx.Exec(
 			`INSERT INTO items (item_id, title, state, updated_at) VALUES (?, ?, ?, ?)`,
 			"item_042", "a row written before in-progress was frozen", "in-progress", 0,

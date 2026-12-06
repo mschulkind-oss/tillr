@@ -69,7 +69,8 @@ func TestSyncRoadmapThousandShortKeys(t *testing.T) {
 		t.Run(last, func(t *testing.T) {
 			s := syncStore(t)
 			if last != "" {
-				exec(t, s, `INSERT INTO items(item_id,title,state,rank,updated_at) VALUES('item-held','Held','landed',?,0)`, last)
+				exec(t, s, `INSERT INTO items(item_id,title,state,rank,updated_at) VALUES('item-held','Held','in-queue',?,0)`, last)
+				exec(t, s, `UPDATE items SET state='landed' WHERE item_id='item-held'`)
 			}
 			var blocks strings.Builder
 			for i := 0; i < 1000; i++ {

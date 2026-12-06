@@ -488,23 +488,56 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 	if payload.Category == "" {
 		payload.Category = ClassifyCategory(payload)
 	}
-	if _, err := tx.Exec(
-		`INSERT INTO items (item_id, title, kind, body_ref, task, state, design_doc, updated_at, allowed_paths, rank, roadmap_file, rank_before, seat, prose, workflow, workflow_args, judge_mode, intake_source, roadmap_milestone, category, express, exclusive, trunk_repair, due_at, recur_interval_ms)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		 ON CONFLICT(item_id) DO UPDATE SET
-		   title = excluded.title, kind = excluded.kind, body_ref = excluded.body_ref, task = excluded.task, state = excluded.state,
-		   design_doc = excluded.design_doc, updated_at = excluded.updated_at,
-		   allowed_paths = excluded.allowed_paths, rank = excluded.rank, roadmap_file = excluded.roadmap_file, rank_before = excluded.rank_before, seat = excluded.seat, prose = excluded.prose, workflow = excluded.workflow, workflow_args = excluded.workflow_args, judge_mode = excluded.judge_mode, intake_source = items.intake_source, roadmap_milestone = excluded.roadmap_milestone, category = excluded.category, express = excluded.express, exclusive = excluded.exclusive, trunk_repair = excluded.trunk_repair,
-		   due_at = excluded.due_at, recur_interval_ms = excluded.recur_interval_ms,
-		   waiting_on = CASE WHEN excluded.state IN (?, ?) THEN items.waiting_on ELSE '' END,
-		   underlying_state = CASE WHEN excluded.state IN (?, ?) THEN items.underlying_state ELSE '' END,
-		   lifecycle_reason = ?, lifecycle_by = ?, resolves_via = ?`,
-		payload.ItemID, payload.Title, payload.Kind, payload.BodyRef, payload.Task, payload.State, payload.DesignDoc, env.CreatedAt.UnixMilli(),
-		allowedPaths, payload.Rank, payload.RoadmapFile, payload.RankBefore, payload.Seat, payload.Prose, payload.Workflow, workflowArgs, payload.JudgeMode, payload.IntakeSource, payload.RoadmapMilestone, payload.Category, payload.Express, payload.Exclusive, payload.TrunkRepair,
-		nullableInt64(payload.DueAt), nullableInt64(payload.RecurIntervalMs),
-		lc.Blocked, lc.Closed, lc.Blocked, lc.Closed, payload.LifecycleReason, payload.LifecycleBy, payload.ResolvesVia,
-	); err != nil {
-		return record.Envelope{}, Internalf("writing the item: %v", err)
+	if !existing {
+		insertState := payload.State
+		initialState := ""
+		if len(lc.States) > 0 {
+			initialState = lc.States[0]
+		} else if lc.Ready != "" {
+			initialState = lc.Ready
+		}
+		needsMove := insertState != initialState && insertState != lc.Ready
+		if needsMove && initialState != "" {
+			insertState = initialState
+		}
+		if _, err := tx.Exec(
+			`INSERT INTO items (item_id, title, kind, body_ref, task, state, design_doc, updated_at, allowed_paths, rank, roadmap_file, rank_before, seat, prose, workflow, workflow_args, judge_mode, intake_source, roadmap_milestone, category, express, exclusive, trunk_repair, due_at, recur_interval_ms)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			payload.ItemID, payload.Title, payload.Kind, payload.BodyRef, payload.Task, insertState, payload.DesignDoc, env.CreatedAt.UnixMilli(),
+			allowedPaths, payload.Rank, payload.RoadmapFile, payload.RankBefore, payload.Seat, payload.Prose, payload.Workflow, workflowArgs, payload.JudgeMode, payload.IntakeSource, payload.RoadmapMilestone, payload.Category, payload.Express, payload.Exclusive, payload.TrunkRepair,
+			nullableInt64(payload.DueAt), nullableInt64(payload.RecurIntervalMs),
+		); err != nil {
+			return record.Envelope{}, Internalf("writing the item: %v", err)
+		}
+		if needsMove {
+			if _, err := tx.Exec(`UPDATE items SET state = ?, generation = generation + 1 WHERE item_id = ?`, payload.State, payload.ItemID); err != nil {
+				return record.Envelope{}, Internalf("writing the item: %v", err)
+			}
+		}
+	} else {
+		if _, err := tx.Exec(
+			`UPDATE items SET
+			   title = ?, kind = ?, body_ref = ?, task = ?, state = ?,
+			   design_doc = ?, updated_at = ?,
+			   allowed_paths = ?, rank = ?, roadmap_file = ?, rank_before = ?, seat = ?, prose = ?, workflow = ?, workflow_args = ?, judge_mode = ?, roadmap_milestone = ?, category = ?, express = ?, exclusive = ?, trunk_repair = ?,
+			   due_at = ?, recur_interval_ms = ?,
+			   waiting_on = CASE WHEN ? IN (?, ?) THEN waiting_on ELSE '' END,
+			   underlying_state = CASE WHEN ? IN (?, ?) THEN underlying_state ELSE '' END,
+			   lifecycle_reason = ?, lifecycle_by = ?, resolves_via = ?,
+			   generation = CASE WHEN state IS NOT ? THEN generation + 1 ELSE generation END
+			 WHERE item_id = ?`,
+			payload.Title, payload.Kind, payload.BodyRef, payload.Task, payload.State,
+			payload.DesignDoc, env.CreatedAt.UnixMilli(),
+			allowedPaths, payload.Rank, payload.RoadmapFile, payload.RankBefore, payload.Seat, payload.Prose, payload.Workflow, workflowArgs, payload.JudgeMode, payload.RoadmapMilestone, payload.Category, payload.Express, payload.Exclusive, payload.TrunkRepair,
+			nullableInt64(payload.DueAt), nullableInt64(payload.RecurIntervalMs),
+			payload.State, lc.Blocked, lc.Closed,
+			payload.State, lc.Blocked, lc.Closed,
+			payload.LifecycleReason, payload.LifecycleBy, payload.ResolvesVia,
+			payload.State,
+			payload.ItemID,
+		); err != nil {
+			return record.Envelope{}, Internalf("writing the item: %v", err)
+		}
 	}
 	if len(payload.After) > 0 {
 		existingAfter := map[string]bool{}

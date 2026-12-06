@@ -191,6 +191,9 @@ func init() {
 	if err := store.RegisterColumn(drainmodel.Utility, "backend_windows", "closure_state", "TEXT NOT NULL DEFAULT 'closed'"); err != nil {
 		panic(err)
 	}
+	if err := statemachine.RegisterMachine(drainmodel.Utility, "backend_closure", DeclaredBackendClosureMachine()); err != nil {
+		panic(err)
+	}
 }
 
 // ReopenBackendWindow transitions a closed backend window to open on probe success.

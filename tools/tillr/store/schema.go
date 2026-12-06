@@ -137,6 +137,21 @@ func migrate(ctx context.Context, tx migrationsExec) error {
 	); err != nil {
 		return fmt.Errorf("store: recording schema version: %w", err)
 	}
+	if exists == 0 {
+		for _, m := range RegisteredMachines() {
+			for _, trig := range m.Triggers {
+				if _, err := tx.ExecContext(ctx, trig); err != nil {
+					return fmt.Errorf("store: installing trigger for machine %s: %w", m.Name, err)
+				}
+			}
+			if _, err := tx.ExecContext(ctx,
+				`INSERT OR IGNORE INTO machine_activations (machine_name, table_name, activated_at, snapshot_digest) VALUES (?, ?, unixepoch('subsec') * 1000, 'fresh')`,
+				m.Name, m.Table,
+			); err != nil {
+				return fmt.Errorf("store: recording activation for machine %s: %w", m.Name, err)
+			}
+		}
+	}
 	return nil
 }
 

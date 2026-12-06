@@ -54,7 +54,8 @@ CREATE TABLE IF NOT EXISTS items (
   roadmap_milestone TEXT NOT NULL DEFAULT '',
   category TEXT NOT NULL DEFAULT '',
   due_at INTEGER,
-  recur_interval_ms INTEGER
+  recur_interval_ms INTEGER,
+  generation INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS items_state ON items (state, item_id);
@@ -258,6 +259,9 @@ func init() {
 		panic(err)
 	}
 	if err := store.RegisterColumn("item", "items", "recur_interval_ms", "INTEGER"); err != nil {
+		panic(err)
+	}
+	if err := store.RegisterColumn("item", "items", "generation", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		panic(err)
 	}
 	// from question_waits.go

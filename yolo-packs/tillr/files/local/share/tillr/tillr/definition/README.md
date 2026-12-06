@@ -207,13 +207,14 @@ The embedded file states the six writable states, `in-queue` as ready,
 and `closed` as finished. It completes through landing, keeps artifacts, supplies
 no brief template, and names no hook program.
 
-Its transitions preserve Git-landing's finished-item policy with one exception:
-`resolved-elsewhere` has no outgoing move, and `landed` has exactly one, back to
-`in-queue`. That move is how an automatically reverted landing's item returns to its
+Its transitions preserve Git-landing's finished-item policy with two exceptions:
+both `landed` and `resolved-elsewhere` have exactly one outgoing move, back to
+`in-queue`. For `landed`, that move is how an automatically reverted landing's item returns to its
 worker (graph design [`OQ-GP1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-graph-is-the-path.md#OQ-GP1)):
 the full suite proved the landing broke the trunk, the drain reverted it, and the item's
-work is not on the trunk. Like
-any move out of a finished state it needs a reason and an actor. Close allows the three unfinished states
+work is not on the trunk. For `resolved-elsewhere`, that move supports reopening deterministic
+`item-design-*` rows when a mirrored design document's stage regresses ([`D10`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-state-machines.md#D10)). Like
+any move out of a finished state both need a reason and an actor. Close allows the three unfinished states
 to enter `closed`; reopen restores one of those three saved prior states. An unchanged
 state is not a move, so the file has no self-transitions. Command-specific requirements
 such as a close reason, the saved reopen state, and block metadata are enforced by

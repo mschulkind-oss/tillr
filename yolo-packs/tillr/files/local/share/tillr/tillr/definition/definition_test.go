@@ -197,6 +197,7 @@ func TestGitLandingLiteralValues(t *testing.T) {
 			{"blocked", "not-started"}, {"blocked", "in-queue"}, {"blocked", "landed"}, {"blocked", "resolved-elsewhere"}, {"blocked", "closed"},
 			{"in-queue", "not-started"}, {"in-queue", "blocked"}, {"in-queue", "landed"}, {"in-queue", "resolved-elsewhere"}, {"in-queue", "closed"},
 			{"landed", "in-queue"},
+			{"resolved-elsewhere", "in-queue"},
 			{"closed", "not-started"}, {"closed", "blocked"}, {"closed", "in-queue"},
 		},
 		Prerequisites: []string{"design-document", "design-questions", "owner-clean"},

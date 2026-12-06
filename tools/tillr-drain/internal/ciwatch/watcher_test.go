@@ -465,7 +465,10 @@ echo '{"runs":[{"run_id":"r-'$TILLR_CI_COMMIT'","workflow":"ci.yml","status":"co
 		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS items (item_id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', body_ref TEXT, state TEXT NOT NULL DEFAULT 'closed', design_doc TEXT, updated_at INTEGER NOT NULL DEFAULT 0)`); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO items(item_id, title, state, updated_at) VALUES ('item-fix-1', 'Fix CI', 'closed', 0)`); err != nil {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO items(item_id, title, state, updated_at) VALUES ('item-fix-1', 'Fix CI', 'in-queue', 0)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET state = 'closed' WHERE item_id = 'item-fix-1'`); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS request_words (item_id TEXT PRIMARY KEY, words_hash TEXT NOT NULL DEFAULT '', words TEXT NOT NULL DEFAULT '', input_hash TEXT NOT NULL DEFAULT '', dedup_key TEXT NOT NULL DEFAULT '')`); err != nil {

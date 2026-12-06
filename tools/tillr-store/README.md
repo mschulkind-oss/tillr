@@ -15,11 +15,13 @@
 
 `tillr-store` creates a store, seeds one from a bundle, verifies the store's own invariants,
 reads the event log back, records the store's definition, inventories the store directory,
-and checkpoints the store on demand.
+adjudicates and activates per-machine SQLite state-machine triggers, and checkpoints the
+store on demand.
 It is the utility every other utility's fixture starts from, so its report is a contract
 rather than a convenience: one `store.report` record per face describing the store as it
-stands after the face ran, except `definition`, which emits `store.definition`, and
-`inventory`, which prints text or one `store.inventory` record.
+stands after the face ran, except `definition`, which emits `store.definition`,
+`adjudicate`, which emits `store.adjudication`, and `inventory`, which prints text or one
+`store.inventory` record.
 
 The design that splits this surface into `--help`, this README and the composition
 skill is [`docs/reference/tillr-distribution.md`](../../docs/reference/tillr-distribution.md).
@@ -463,6 +465,22 @@ nothing; repeating recovery therefore leaves the store unchanged. The next norma
 writable open selects WAL. After repair, the observatory's **Read it again** retries the
 failed open without restarting the server.
 
+## Machine adjudication and trigger activation
+
+```bash
+tillr-store adjudicate dry-run --store /path/to/.tillr/state.db
+tillr-store adjudicate apply --store /path/to/.tillr/state.db --snapshot <digest>
+```
+
+Fresh stores created by `init` install all eight declared state machines' SQLite
+`RAISE(ABORT)` triggers at creation. Existing pre-activation stores activate through
+`adjudicate`: `dry-run` inspects every declared machine table read-only and reports each
+row's mapped state or unmapped column tuple with evidence alongside a `snapshot_digest`;
+`apply` verifies the store snapshot has not changed since `dry-run`, refuses activation if
+any unmapped row lacks an explicit adjudication ([`OQ-TSM4`](../../docs/design/tillr-state-machines.md#OQ-TSM4)), records adjudications in
+`machine_adjudications`, and installs the `statemachine.CompileSQLiteDDL` triggers per
+machine. Run `tillr-store adjudicate --help` for the face's flags.
+
 ## What it refuses
 
 - **A store path it cannot open** — a missing file or one it may not read is the caller's
@@ -473,6 +491,8 @@ failed open without restarting the server.
 - **A face it does not have** — refused, naming the faces it does.
 - **A `checkpoint` while a drain loop owns the store's checkpoints** — exit 1 with the
   reason on stderr; the loop checkpoints every minute and when it stops.
+- **An `adjudicate apply` with a stale snapshot or unmapped rows** — exit 1 without
+  installing triggers until the snapshot matches and every unmapped row is adjudicated.
 
 ## Test
 

@@ -223,5 +223,20 @@ func SetTx(ctx context.Context, tx *store.Tx, content []byte) (Record, error) {
 	if _, err = tx.Append(event.Event{Kind: SetEvent, ObjectType: "store", Payload: payload, At: at}); err != nil {
 		return Record{}, err
 	}
+	for _, fn := range setHooks {
+		if err := fn(tx, next.Parsed); err != nil {
+			return Record{}, err
+		}
+	}
 	return next, nil
+}
+
+var setHooks []func(tx *store.Tx, d Definition) error
+
+// RegisterSetHook registers a callback invoked inside the transaction when a
+// store's definition is updated via Set/SetInTx.
+func RegisterSetHook(fn func(tx *store.Tx, d Definition) error) {
+	if fn != nil {
+		setHooks = append(setHooks, fn)
+	}
 }

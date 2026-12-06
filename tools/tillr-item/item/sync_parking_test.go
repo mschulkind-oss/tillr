@@ -65,7 +65,8 @@ func TestSyncParkingStoredItems(t *testing.T) {
 					}
 					runSync(t, s, "", docs...)
 					exec(t, s, `UPDATE items SET rank=? WHERE item_id='item-build-thing'`, rank)
-					exec(t, s, `INSERT INTO items(item_id,title,state,rank,updated_at) VALUES('item-terminal','Terminal','closed','zz',0)`)
+					exec(t, s, `INSERT INTO items(item_id,title,state,rank,updated_at) VALUES('item-terminal','Terminal','in-queue','zz',0)`)
+					exec(t, s, `UPDATE items SET state='closed' WHERE item_id='item-terminal'`)
 					// A completed run belongs to the run subsystem, not to sync. Preserve every column.
 					exec(t, s, `CREATE TABLE lanes(lane_id TEXT PRIMARY KEY,state TEXT,run_id TEXT,leased_until INTEGER)`)
 					exec(t, s, `CREATE TABLE runs(run_id TEXT PRIMARY KEY,item_id TEXT,lane_id TEXT,state TEXT,artifact_refs TEXT)`)

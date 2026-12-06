@@ -212,7 +212,7 @@ func TestCommentBatchCoalescingAndSplit(t *testing.T) {
 	// Once alpha-1 has dispatched (no longer in-queue), a new comment opens alpha-2.
 	var idA2 string
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
-		if _, err := tx.Exec("UPDATE items SET state='running' WHERE item_id=?", idA1); err != nil {
+		if _, err := tx.Exec("UPDATE items SET state='blocked' WHERE item_id=?", idA1); err != nil {
 			return err
 		}
 		var e error

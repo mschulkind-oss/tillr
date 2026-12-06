@@ -9,6 +9,7 @@ package schema
 
 import (
 	"github.com/mschulkind-oss/tillr-drain/schema/ddl"
+	"github.com/mschulkind-oss/tillr/statemachine"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -162,5 +163,51 @@ CREATE INDEX IF NOT EXISTS events_boundary_dirty ON events(seq) WHERE kind = 'bo
 	}
 	if err := store.RegisterColumn("drain", "backend_windows", "closure_state", "TEXT NOT NULL DEFAULT 'closed'"); err != nil {
 		panic(err)
+	}
+	if err := statemachine.RegisterMachine("trunkproof", "trunk_proof", DeclaredTrunkProofMachine()); err != nil {
+		panic(err)
+	}
+	if err := statemachine.RegisterMachine("drain", "backend_closure", DeclaredBackendClosureMachine()); err != nil {
+		panic(err)
+	}
+}
+
+// DeclaredTrunkProofMachine returns the state machine governing trunk_proofs.
+func DeclaredTrunkProofMachine() statemachine.Declaration {
+	return statemachine.Declaration{
+		Table:            "trunk_proofs",
+		IDColumn:         "trunk_sha",
+		StateColumn:      "state",
+		GenerationColumn: "proof_epoch",
+		States:           []string{"unproved", "proving", "proved", "failed"},
+		Initial:          []string{"unproved"},
+		Terminal:         []string{"proved", "failed"},
+		Edges: []statemachine.Edge{
+			{From: "unproved", To: "proving"},
+			{From: "unproved", To: "proved"},
+			{From: "unproved", To: "failed"},
+			{From: "proving", To: "proved"},
+			{From: "proving", To: "failed"},
+			{From: "failed", To: "proving"},
+			{From: "failed", To: "proved"},
+			{From: "proved", To: "proving"},
+			{From: "proved", To: "failed"},
+		},
+	}
+}
+
+// DeclaredBackendClosureMachine returns the state machine governing backend_windows.
+func DeclaredBackendClosureMachine() statemachine.Declaration {
+	return statemachine.Declaration{
+		Table:            "backend_windows",
+		IDColumn:         "backend",
+		StateColumn:      "closure_state",
+		GenerationColumn: "window_gen",
+		States:           []string{"open", "closed"},
+		Initial:          []string{"open", "closed"},
+		Edges: []statemachine.Edge{
+			{From: "open", To: "closed"},
+			{From: "closed", To: "open"},
+		},
 	}
 }

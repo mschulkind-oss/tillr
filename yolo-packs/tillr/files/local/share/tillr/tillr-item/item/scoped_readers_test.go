@@ -114,7 +114,10 @@ func TestReadSplitsForItems(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, updated_at) VALUES ('item-parent-1', 'P1', 'blocked', 1), ('item-parent-2', 'P2', 'blocked', 1)`); err != nil {
+		if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, updated_at) VALUES ('item-parent-1', 'P1', 'in-queue', 1), ('item-parent-2', 'P2', 'in-queue', 1)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET state = 'blocked' WHERE item_id IN ('item-parent-1', 'item-parent-2')`); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`INSERT INTO item_splits (parent_id, statement) VALUES (?, ?), (?, ?)`,

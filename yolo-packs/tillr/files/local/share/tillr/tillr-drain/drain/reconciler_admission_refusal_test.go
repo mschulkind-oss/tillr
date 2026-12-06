@@ -204,7 +204,7 @@ func TestReconcilerAdmissionRefusal(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := s2.WriteTx(ctx, func(tx *store.Tx) error {
-			_, err := tx.Exec(`DELETE FROM backend_windows WHERE backend='fixture-other'`)
+			_, err := tx.Exec(`UPDATE backend_windows SET closure_state = 'open', status = 'open', window_gen = window_gen + 1 WHERE backend='fixture-other'`)
 			return err
 		}); err != nil {
 			s2.Close()

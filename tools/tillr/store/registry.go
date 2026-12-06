@@ -42,6 +42,7 @@ var (
 	registeredColumns         []ownerColumn
 	registeredColumnBackfills []ownerColumnBackfill
 	registeredTableBackfills  []ownerTableBackfill
+	registeredMachines        []MachineSpec
 	materializers             = map[string]materializerEntry{}
 )
 
@@ -276,4 +277,107 @@ func columns() []ownerColumn {
 		return registered[i].column < registered[j].column
 	})
 	return registered
+}
+
+// MachineSpec describes one registered state machine and its compiled SQLite triggers.
+type MachineSpec struct {
+	Name             string
+	Owner            string
+	Table            string
+	IDColumn         string
+	StateColumn      string
+	GenerationColumn string
+	States           []string
+	Initial          []string
+	Terminal         []string
+	Reclaimable      []string
+	Triggers         []string
+}
+
+func cloneStrings(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]string, len(in))
+	copy(out, in)
+	return out
+}
+
+func equalStringSlices(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// RegisterMachine registers one utility's compiled state machine. Two owners
+// registering the same machine name is refused; the same owner registering the
+// identical spec again is a no-op.
+func RegisterMachine(spec MachineSpec) error {
+	if spec.Name == "" || spec.Owner == "" || spec.Table == "" {
+		return fmt.Errorf("store: a machine registration needs a name, an owner and a table")
+	}
+	registryMu.Lock()
+	defer registryMu.Unlock()
+	for _, existing := range registeredMachines {
+		if existing.Name != spec.Name {
+			continue
+		}
+		if existing.Owner == spec.Owner &&
+			existing.Table == spec.Table &&
+			existing.IDColumn == spec.IDColumn &&
+			existing.StateColumn == spec.StateColumn &&
+			existing.GenerationColumn == spec.GenerationColumn &&
+			equalStringSlices(existing.States, spec.States) &&
+			equalStringSlices(existing.Initial, spec.Initial) &&
+			equalStringSlices(existing.Terminal, spec.Terminal) &&
+			equalStringSlices(existing.Reclaimable, spec.Reclaimable) &&
+			equalStringSlices(existing.Triggers, spec.Triggers) {
+			return nil
+		}
+		return fmt.Errorf("store: machine %q is already registered by owner %q", spec.Name, existing.Owner)
+	}
+	registeredMachines = append(registeredMachines, MachineSpec{
+		Name:             spec.Name,
+		Owner:            spec.Owner,
+		Table:            spec.Table,
+		IDColumn:         spec.IDColumn,
+		StateColumn:      spec.StateColumn,
+		GenerationColumn: spec.GenerationColumn,
+		States:           cloneStrings(spec.States),
+		Initial:          cloneStrings(spec.Initial),
+		Terminal:         cloneStrings(spec.Terminal),
+		Reclaimable:      cloneStrings(spec.Reclaimable),
+		Triggers:         cloneStrings(spec.Triggers),
+	})
+	return nil
+}
+
+// RegisteredMachines returns all registered state machines in deterministic name order.
+func RegisteredMachines() []MachineSpec {
+	registryMu.RLock()
+	out := make([]MachineSpec, 0, len(registeredMachines))
+	for _, m := range registeredMachines {
+		out = append(out, MachineSpec{
+			Name:             m.Name,
+			Owner:            m.Owner,
+			Table:            m.Table,
+			IDColumn:         m.IDColumn,
+			StateColumn:      m.StateColumn,
+			GenerationColumn: m.GenerationColumn,
+			States:           cloneStrings(m.States),
+			Initial:          cloneStrings(m.Initial),
+			Terminal:         cloneStrings(m.Terminal),
+			Reclaimable:      cloneStrings(m.Reclaimable),
+			Triggers:         cloneStrings(m.Triggers),
+		})
+	}
+	registryMu.RUnlock()
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }

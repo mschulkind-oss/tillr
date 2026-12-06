@@ -102,7 +102,7 @@ func TestFailedProbeEscalationPacket(t *testing.T) {
 		if _, err := tx.Append(event.Event{Kind: BackendProbeKind, ObjectType: "run", ObjectID: &backend, At: now.Add(time.Second), Payload: probePayload}); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO items (item_id, title, kind, state, updated_at) VALUES ('item-1', 'Held work', 'work', 'in-progress', ?)`, now.UnixMilli()); err != nil {
+		if _, err := tx.Exec(`INSERT INTO items (item_id, title, kind, state, updated_at) VALUES ('item-1', 'Held work', 'work', 'in-queue', ?)`, now.UnixMilli()); err != nil {
 			return err
 		}
 		_, err := tx.Exec(`INSERT INTO dispatches (item_id, lane_id, run_id, seat, action, reason, deferred_by, dispatched_at) VALUES ('item-1', 'lane-1', ?, 'review', 'hold', 'backend-closed', ?, ?)`, runID, backend, now.UnixMilli())

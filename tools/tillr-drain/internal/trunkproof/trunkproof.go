@@ -25,6 +25,9 @@ func init() {
 	if err := store.RegisterDDL("trunkproof", TrunkProofsDDL); err != nil {
 		panic(err)
 	}
+	if err := statemachine.RegisterMachine("trunkproof", "trunk_proof", DeclaredTrunkProofMachine()); err != nil {
+		panic(err)
+	}
 }
 
 // DeclaredTrunkProofMachine returns the state machine governing trunk_proofs.

@@ -70,7 +70,7 @@ func TestPreservedDirtyLaneReuseClearsOnlyCoveredWork(t *testing.T) {
 			}
 			now := func() time.Time { return time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC) }
 			err = s.WriteTx(ctx, func(tx *store.Tx) error {
-				if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES('item-a','Item A','open',1),('item-b','Item B','open',1)`); err != nil {
+				if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES('item-a','Item A','in-queue',1),('item-b','Item B','in-queue',1)`); err != nil {
 					return err
 				}
 				if _, err := tx.Exec(`INSERT OR IGNORE INTO lanes(lane_id,state) VALUES('lane-1','idle')`); err != nil {

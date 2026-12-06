@@ -156,7 +156,7 @@ func TestPreservationItemReadsDispatchesAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES('item-a','Item A','open',1)`); err != nil {
+		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES('item-a','Item A','in-queue',1)`); err != nil {
 			return err
 		}
 		_, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,artifact_refs,event_seq) VALUES('run-only-in-runs','item-a','lane-1','fixture','finished',1,2,'[]',1)`)
@@ -337,7 +337,10 @@ func TestBlockBaseAtAdvancesPastLandedBlockedByAndCompanionPlan(t *testing.T) {
 	defer s.Close()
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		for _, id := range []string{"t1", "t2"} {
-			if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES(?,?,'landed',1)`, id, id); err != nil {
+			if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES(?,?,'in-queue',1)`, id, id); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE items SET state = 'landed' WHERE item_id = ?`, id); err != nil {
 				return err
 			}
 		}
@@ -456,7 +459,7 @@ func TestWritePreservedRefIdempotentForSameRunOrTree(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-			if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES('item-a','Item A','open',1)`); err != nil {
+			if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES('item-a','Item A','in-queue',1)`); err != nil {
 				return err
 			}
 			_, err := tx.Exec(`INSERT INTO dispatches(decision_id,item_id,lane_id,run_id,action,reason,dispatched_at) VALUES('dec-1','item-a','lane-1','run-repeat','dispatch','ready',1)`)

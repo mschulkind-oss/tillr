@@ -41,7 +41,13 @@ func newStore(t *testing.T, stmts ...string) string {
 }
 
 func item(id, state string) string {
-	return "INSERT INTO items (item_id, title, state, updated_at) VALUES ('" + id + "','t','" + state + "',1)"
+	if state == "in-queue" || state == "not-started" {
+		return "INSERT INTO items (item_id, title, state, updated_at) VALUES ('" + id + "','t','" + state + "',1)"
+	}
+	if state == "paused" || state == "in-progress" {
+		return "DROP TRIGGER IF EXISTS items_sm_insert; DROP TRIGGER IF EXISTS items_sm_update; DROP TRIGGER IF EXISTS items_sm_delete; INSERT INTO items (item_id, title, state, updated_at) VALUES ('" + id + "','t','" + state + "',1)"
+	}
+	return "INSERT INTO items (item_id, title, state, updated_at) VALUES ('" + id + "','t','in-queue',1); UPDATE items SET state = '" + state + "' WHERE item_id = '" + id + "'"
 }
 func run(id, itemID, lane, state string) string {
 	return "INSERT INTO runs (run_id,item_id,lane_id,backend,state,started_at,finished_at) VALUES ('" + id + "','" + itemID + "','" + lane + "','b','" + state + "',1,0)"

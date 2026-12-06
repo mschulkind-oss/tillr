@@ -15,6 +15,11 @@ func TestSyncRefusesCloneOfHeldItem(t *testing.T) {
 			t.Run(state+suffix, func(t *testing.T) {
 				s := syncStore(t)
 				runSync(t, s, "", doc("docs/original.md", goodBlock))
+				if state == "in-progress" {
+					for _, trig := range []string{"items_sm_insert", "items_sm_update", "items_sm_delete"} {
+						exec(t, s, "DROP TRIGGER IF EXISTS "+trig)
+					}
+				}
 				exec(t, s, `UPDATE items SET state = ? WHERE item_id = 'item-build-thing'`, state)
 				before := count(t, s, `SELECT count(*) FROM events`)
 				cloneID := "item-build-thing" + suffix

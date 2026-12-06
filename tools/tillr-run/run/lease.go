@@ -385,7 +385,7 @@ func expiredLeases(r *store.Reader, now time.Time) ([]lease, error) {
 		if err := rows.Scan(&lane.laneID, &lane.state, &retState, &lane.leaseEpoch, &run, &from); err != nil {
 			return nil, readFailure(err)
 		}
-		lane.retentionState = effectiveLaneRetentionState(lane.state, retState)
+		lane.retentionState = retState
 		lane.runID, lane.leasedUntil = nullableString(run), nullableInt(from)
 		lanes = append(lanes, lane)
 	}
@@ -412,7 +412,7 @@ func readLane(r *store.Reader, laneID string) (lease, bool, error) {
 	if err != nil {
 		return lease{}, false, readFailure(err)
 	}
-	l.retentionState = effectiveLaneRetentionState(l.state, retState)
+	l.retentionState = retState
 	l.runID, l.leasedUntil = nullableString(run), nullableInt(from)
 	return l, true, nil
 }

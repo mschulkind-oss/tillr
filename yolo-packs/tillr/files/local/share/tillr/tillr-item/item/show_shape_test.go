@@ -110,7 +110,10 @@ func TestShowIncludesNodeOutputsAndGraphCompletedReceipt(t *testing.T) {
 	s := syncStore(t)
 	root := scratch(t)
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,lifecycle_reason,lifecycle_by,resolves_via,updated_at) VALUES ('item-out','Out','done','no commit by design','drain/graph-exit','no_commit',0)`); err != nil {
+		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,lifecycle_reason,lifecycle_by,resolves_via,updated_at) VALUES ('item-out','Out','in-queue','no commit by design','drain/graph-exit','no_commit',0)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET state = 'resolved-elsewhere' WHERE item_id = 'item-out'`); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS node_artifacts (

@@ -76,7 +76,7 @@ func checkMove(d definition.Definition, lc definition.Lifecycle, id, from, to st
 	if from == "" || from == to || frozenStates[from] {
 		return nil
 	}
-	if !lc.Allows(from, to) && !(receipt.reopenFinished && lc.IsFinished(from) && !lc.IsFinished(to) && to != lc.Closed) {
+	if !lc.Allows(from, to) {
 		// Keep the established Git-landing terminal refusal (including malformed targets).
 		// Its policy still comes from the declaration's absence of outgoing moves.
 		if d.Name == definition.GitLandingName && lc.IsFinished(from) && from != lc.Closed {

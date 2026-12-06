@@ -173,24 +173,59 @@ func (s SeedItem) Insert(exec SQLExecutor) error {
 	if s.Exclusive {
 		exclusive = 1
 	}
+	insertState := state
+	needsMove := insertState != StateInQueue && insertState != StateNotStarted
+	if needsMove {
+		insertState = StateInQueue
+	}
 	verb := "INSERT"
-	if s.Replace {
-		verb = "INSERT OR REPLACE"
-	} else if s.Ignore {
+	if s.Ignore {
 		verb = "INSERT OR IGNORE"
 	}
-	_, err := exec.Exec(
-		verb+` INTO items (
-			item_id, title, body_ref, state, waiting_on, underlying_state, close_reason,
-			design_doc, allowed_paths, rank, seat, workflow, workflow_args, judge_mode,
-			finding, intake_source, express, exclusive, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		s.ItemID, title, s.BodyRef, state, waitingOn, s.UnderlyingState, s.CloseReason,
-		s.DesignDoc, allowedPaths, s.Rank, s.Seat, s.Workflow, s.WorkflowArgs, s.JudgeMode,
-		s.Finding, s.IntakeSource, express, exclusive, s.UpdatedAt,
-	)
+	var err error
+	if s.Replace {
+		_, err = exec.Exec(
+			`INSERT INTO items (
+				item_id, title, body_ref, state, waiting_on, underlying_state, close_reason,
+				design_doc, allowed_paths, rank, seat, workflow, workflow_args, judge_mode,
+				finding, intake_source, express, exclusive, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(item_id) DO UPDATE SET
+				title = excluded.title, body_ref = excluded.body_ref, state = excluded.state,
+				waiting_on = excluded.waiting_on, underlying_state = excluded.underlying_state,
+				close_reason = excluded.close_reason, design_doc = excluded.design_doc,
+				allowed_paths = excluded.allowed_paths, rank = excluded.rank, seat = excluded.seat,
+				workflow = excluded.workflow, workflow_args = excluded.workflow_args,
+				judge_mode = excluded.judge_mode, finding = excluded.finding,
+				intake_source = excluded.intake_source, express = excluded.express,
+				exclusive = excluded.exclusive, updated_at = excluded.updated_at`,
+			s.ItemID, title, s.BodyRef, insertState, waitingOn, s.UnderlyingState, s.CloseReason,
+			s.DesignDoc, allowedPaths, s.Rank, s.Seat, s.Workflow, s.WorkflowArgs, s.JudgeMode,
+			s.Finding, s.IntakeSource, express, exclusive, s.UpdatedAt,
+		)
+	} else {
+		_, err = exec.Exec(
+			verb+` INTO items (
+				item_id, title, body_ref, state, waiting_on, underlying_state, close_reason,
+				design_doc, allowed_paths, rank, seat, workflow, workflow_args, judge_mode,
+				finding, intake_source, express, exclusive, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			s.ItemID, title, s.BodyRef, insertState, waitingOn, s.UnderlyingState, s.CloseReason,
+			s.DesignDoc, allowedPaths, s.Rank, s.Seat, s.Workflow, s.WorkflowArgs, s.JudgeMode,
+			s.Finding, s.IntakeSource, express, exclusive, s.UpdatedAt,
+		)
+	}
 	if err != nil {
 		return fmt.Errorf("inserting item %s: %w", s.ItemID, err)
+	}
+	if needsMove {
+		if _, err := exec.Exec(`UPDATE items SET state = ? WHERE item_id = ?`, state, s.ItemID); err != nil {
+			return fmt.Errorf("moving seeded item %s to %s: %w", s.ItemID, state, err)
+		}
+	}
+	cVerb := verb
+	if s.Replace {
+		cVerb = "INSERT OR REPLACE"
 	}
 	for _, c := range s.Criteria {
 		cState := c.State
@@ -202,7 +237,7 @@ func (s SeedItem) Insert(exec SQLExecutor) error {
 			claimClass = "verification-only"
 		}
 		if _, err := exec.Exec(
-			verb+` INTO item_criteria (item_id, criterion_id, text, state, claim_class) VALUES (?, ?, ?, ?, ?)`,
+			cVerb+` INTO item_criteria (item_id, criterion_id, text, state, claim_class) VALUES (?, ?, ?, ?, ?)`,
 			s.ItemID, c.CriterionID, c.Text, cState, claimClass,
 		); err != nil {
 			return fmt.Errorf("inserting criterion %s/%s: %w", s.ItemID, c.CriterionID, err)

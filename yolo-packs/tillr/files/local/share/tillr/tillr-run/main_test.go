@@ -770,11 +770,18 @@ func seedLane(t *testing.T, db, laneID, state string, runID *string, leasedUntil
 	}
 	defer s.Close()
 	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
-		_, err := tx.Exec(
-			`INSERT INTO lanes (lane_id, state, run_id, leased_until) VALUES (?, ?, ?, ?)`,
+		if _, err := tx.Exec(
+			`INSERT INTO lanes (lane_id, state, retention_state, lease_epoch, run_id, leased_until) VALUES (?, ?, 'free', 0, ?, ?)`,
 			laneID, state, runID, leasedUntil,
-		)
-		return err
+		); err != nil {
+			return err
+		}
+		if state == "leased" {
+			if _, err := tx.Exec(`UPDATE lanes SET retention_state = 'leased', lease_epoch = 1 WHERE lane_id = ?`, laneID); err != nil {
+				return err
+			}
+		}
+		return nil
 	}); err != nil {
 		t.Fatalf("writing lane %q failed: %v", laneID, err)
 	}

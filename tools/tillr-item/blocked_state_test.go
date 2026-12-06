@@ -75,8 +75,24 @@ func TestBlockedStateTransitionsAndClearing(t *testing.T) {
 					t.Fatal(err)
 				}
 				err = s.WriteTx(context.Background(), func(tx *store.Tx) error {
-					_, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES ('item_042','work',?,0)`, from)
-					return err
+					if from == "in-progress" || from == "abandoned" || from == "deleted" {
+						// Pre-activation store holding a frozen legacy row.
+						for _, trig := range []string{"items_sm_insert", "items_sm_update", "items_sm_delete"} {
+							if _, err := tx.Exec("DROP TRIGGER IF EXISTS " + trig); err != nil {
+								return err
+							}
+						}
+						_, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES ('item_042','work',?,0)`, from)
+						return err
+					}
+					if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES ('item_042','work','in-queue',0)`); err != nil {
+						return err
+					}
+					if from != "in-queue" {
+						_, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = 'item_042'`, from)
+						return err
+					}
+					return nil
 				})
 				s.Close()
 				if err != nil {

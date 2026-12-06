@@ -1,8 +1,8 @@
 ---
 title: "Declared state machines for the queue — implementation plan"
-status: accepted
-stage: DECIDED
-updated: 2026-11-29
+status: implemented
+stage: BUILT
+updated: 2026-12-06
 planning-actions: none
 depends-on:
   - tillr-state-machines.md
@@ -15,7 +15,7 @@ summary: "Surveyed at commit c926753ee84f: nothing from tillr-state-machines.md 
 **Design stamped at:** `f9b667d1d794d9ede8fec925195e7a9429d8be62`
 **Tree surveyed at:** `c926753ee84f` (2026-11-29)
 
-Only [`R-TSM1`](./tillr-state-machines.md#R-TSM1) and the parent rulings closing [`OQ-TSM1`](./tillr-state-machines.md#OQ-TSM1) ([`R-VO2`](./tillr-vocabulary.md#R-VO2)) and [`OQ-TSM2`](./tillr-state-machines.md#OQ-TSM2) ([`OQ-GP6`](./tillr-graph-is-the-path.md#OQ-GP6), [`OQ-EL1`](./tillr-early-design-landing.md#OQ-EL1)) are owner rulings. [`D1`](./tillr-state-machines.md#D1) through [`D9`](./tillr-state-machines.md#D9) and the task boundaries, package paths, and schemas below are the designer's engineering decisions, which the owner may overturn. Tasks `sm1` through `sm5` wait on zero open questions; `sm6` waits on [`OQ-TSM3`](./tillr-state-machines.md#OQ-TSM3) and `sm7` waits on [`OQ-TSM4`](./tillr-state-machines.md#OQ-TSM4).
+Only [`R-TSM1`](./tillr-state-machines.md#R-TSM1) and the parent rulings closing [`OQ-TSM1`](./tillr-state-machines.md#OQ-TSM1) ([`R-VO2`](./tillr-vocabulary.md#R-VO2)) and [`OQ-TSM2`](./tillr-state-machines.md#OQ-TSM2) ([`OQ-GP6`](./tillr-graph-is-the-path.md#OQ-GP6), [`OQ-EL1`](./tillr-early-design-landing.md#OQ-EL1)) are owner rulings. [`D1`](./tillr-state-machines.md#D1) through [`D10`](./tillr-state-machines.md#D10) and the task boundaries, package paths, and schemas below are the designer's engineering decisions, which the owner may overturn. Tasks `sm1` through `sm5` wait on zero open questions; `sm6` waits on [`OQ-TSM3`](./tillr-state-machines.md#OQ-TSM3) and `sm7` waits on [`OQ-TSM4`](./tillr-state-machines.md#OQ-TSM4).
 
 ## Ground truth on HEAD
 
@@ -119,15 +119,15 @@ Wire `statepartition.ReconcileSnapshot` into `tillr-drain` admission and `tillr-
 
 ### Task sm7: Ship store adjudication dry-run/apply, activate SQLite triggers, and retire legacy paths
 
-Add explicit per-machine adjudication (`dry-run` and snapshot-checked `apply`) to `tools/tillr-store`, install the generated `CHECK` and `RAISE(ABORT)` triggers on activated stores under [`OQ-TSM4`](./tillr-state-machines.md#OQ-TSM4), remove superseded fallback readers and writers, and mark [`tillr-state-machines.md`](./tillr-state-machines.md) and this plan `stage: BUILT` ([Proposed contract](./tillr-state-machines.md#proposed-contract), [`D6`](./tillr-state-machines.md#D6), [`D8`](./tillr-state-machines.md#D8), [`OQ-TSM4`](./tillr-state-machines.md#OQ-TSM4)). Run `just format` and `just pack-sync`.
+Add explicit per-machine adjudication (`dry-run` and snapshot-checked `apply`) to `tools/tillr-store`, install the generated `CHECK` and `RAISE(ABORT)` triggers on activated stores under [`OQ-TSM4`](./tillr-state-machines.md#OQ-TSM4), align `tools/tillr/definition/landing.json` and `tools/tillr-item/item/lifecycle_policy.go` so `resolved-elsewhere -> in-queue` is declared and Go carries no `lc.Allows` bypass ([`D10`](./tillr-state-machines.md#D10)), remove superseded fallback readers and writers, and mark [`tillr-state-machines.md`](./tillr-state-machines.md) and this plan `stage: BUILT` ([Proposed contract](./tillr-state-machines.md#proposed-contract), [`D6`](./tillr-state-machines.md#D6), [`D8`](./tillr-state-machines.md#D8), [`D10`](./tillr-state-machines.md#D10), [`OQ-TSM4`](./tillr-state-machines.md#OQ-TSM4)). Run `just format` and `just pack-sync`.
 
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
 - **After:** sm6
 - **Waits on questions:**
   - [`docs/design/tillr-state-machines.md#OQ-TSM4`](./tillr-state-machines.md#OQ-TSM4) — chooses whether `apply` refuses activation until every unmapped existing row is adjudicated (Option A) or exports and quarantines unmapped rows read-only with no dispatch rights while activating triggers for clean rows (Option B).
-- **Verify:** `go -C tools/tillr-store test . -run 'TestMachineAdjudication|TestMachineActivation' && go -C tools/tillr test ./tillrdocs -run 'Test' && go -C tools/tillr-item test ./item -run '^TestSyncOverThisRepositorysDocuments$' && tools/gate/repo-gate design-citations`
+- **Verify:** `go -C tools/tillr-store test . -run 'TestMachineAdjudication|TestMachineActivation' && go -C tools/tillr test ./definition -run '^TestGitLandingLiteralValues$' && go -C tools/tillr-item test . -run '^TestTerminalStateMoves$' && go -C tools/tillr-item test ./item -run 'TestDeclaredItemMachineRejectsUndeclaredSQLMove|TestReopenFinishedDesignItemsAndWithdrawVerdicts' && go -C tools/tillr test ./tillrdocs -run 'Test' && go -C tools/tillr-item test ./item -run '^TestSyncOverThisRepositorysDocuments$' && tools/gate/repo-gate design-citations`
 - **Criteria:**
-  - **c1:** `tillr-store` exposes machine adjudication `dry-run` (reporting every existing row's mapped state or unmapped column tuple with evidence) and `apply` (verifying the inspected store snapshot has not changed, recording adjudications, handling unmapped rows per [`OQ-TSM4`](./tillr-state-machines.md#OQ-TSM4), and installing `statemachine.CompileSQLiteDDL` triggers per machine), while fresh stores install all eight machines' triggers at creation.
+  - **c1:** `tillr-store` exposes machine adjudication `dry-run` (reporting every existing row's mapped state or unmapped column tuple with evidence) and `apply` (verifying the inspected store snapshot has not changed, recording adjudications, handling unmapped rows per [`OQ-TSM4`](./tillr-state-machines.md#OQ-TSM4), and installing `statemachine.CompileSQLiteDDL` triggers per machine), while fresh stores install all eight machines' triggers at creation. Per [`D10`](./tillr-state-machines.md#D10), declare `{"from": "resolved-elsewhere", "to": "in-queue"}` in `tools/tillr/definition/landing.json`, remove the `receipt.reopenFinished` bypass of `!lc.Allows(from, to)` in `tools/tillr-item/item/lifecycle_policy.go` (`checkMove`) while keeping `receipt.reopenFinished` in `tools/tillr-item/item/state.go` only for `checkClosedTransition`, and update `tools/tillr/definition/definition_test.go` (`TestGitLandingLiteralValues`), `tools/tillr/definition/README.md`, and `tools/tillr-item/terminal_state_test.go` (`TestTerminalStateMoves`, expecting `transition-reason-missing` on receiptless `resolved-elsewhere -> in-queue`, matching `landed -> in-queue`, while keeping `state-terminal` for all other moves and `TestTerminalApplyChanges`) so `TestDeclaredItemMachineRejectsUndeclaredSQLMove` and `TestReopenFinishedDesignItemsAndWithdrawVerdicts` pass with `items_sm_update` active on fresh stores.
   - **c2:** Replay, rollback, and raw-SQL `RAISE(ABORT)` tests pass across all eight activated machines while keeping pre-activation historical `landings`, `candidates`, and `landing_attempts` receipts readable without dispatch rights, and superseded fallback writers/readers are removed.
   - **c3:** `tools/tillr-store/README.md` names the new adjudication face without adding a flag table (keeping the shared `Known gaps` callout intact across all eight module READMEs), and [`tillr-state-machines.md`](./tillr-state-machines.md) and `tillr-state-machines-plan.md` update their `Built` status and advance to `stage: BUILT` (`status: implemented`); `just format` and `just pack-sync` leave zero drift.

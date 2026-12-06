@@ -104,7 +104,7 @@ func seed(t *testing.T, s *store.Store, m statemachine.Declaration, state string
 	}
 }
 
-func TestDeclaredItemMachineLeavesLiveStoreUnmigrated(t *testing.T) {
+func TestDeclaredItemMachineInstallsTriggersOnFreshStore(t *testing.T) {
 	ctx := context.Background()
 	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "live.db"), true)
 	if err != nil {
@@ -113,9 +113,9 @@ func TestDeclaredItemMachineLeavesLiveStoreUnmigrated(t *testing.T) {
 	defer s.Close()
 	var n int
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
-		return tx.QueryRow("SELECT count(*) FROM sqlite_master WHERE name LIKE 'items_sm_%'").Scan(&n)
+		return tx.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name LIKE 'items_sm_%'").Scan(&n)
 	})
-	if err != nil || n != 0 {
-		t.Fatalf("live store has %d state-machine triggers (%v)", n, err)
+	if err != nil || n != 3 {
+		t.Fatalf("fresh store has %d state-machine triggers (%v), want 3", n, err)
 	}
 }

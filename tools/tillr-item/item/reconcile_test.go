@@ -157,6 +157,11 @@ func TestReconcileCarryingAndBuiltInference(t *testing.T) {
 	// Any unfinished carrying item prevents inference, even alongside a landing.
 	exec(t, s, `UPDATE items SET design_doc='docs/build.md' WHERE item_id='item-carried'`)
 	for _, state := range []string{"not-started", "in-progress"} {
+		if state == "in-progress" {
+			for _, trig := range []string{"items_sm_insert", "items_sm_update", "items_sm_delete"} {
+				exec(t, s, "DROP TRIGGER IF EXISTS "+trig)
+			}
+		}
 		exec(t, s, `UPDATE items SET state=? WHERE item_id='item-carried'`, state)
 		text = item.FormatReconcileReport(reconcileRun(t, in, s))
 		if strings.Contains(text, "docs/build.md: built") {

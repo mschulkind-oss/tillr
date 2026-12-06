@@ -3,7 +3,10 @@
 // init) links it without linking the landing transaction.
 package schema
 
-import "github.com/mschulkind-oss/tillr/store"
+import (
+	"github.com/mschulkind-oss/tillr/statemachine"
+	"github.com/mschulkind-oss/tillr/store"
+)
 
 // Utility is the owner name land's registrations carry.
 const Utility = "land"
@@ -139,5 +142,73 @@ func init() {
 		if err := store.RegisterColumn(Utility, "landing_claims", col.name, col.def); err != nil {
 			panic(err)
 		}
+	}
+	if err := statemachine.RegisterMachine(Utility, "candidate", DeclaredCandidateMachine()); err != nil {
+		panic(err)
+	}
+	if err := statemachine.RegisterMachine(Utility, "landing", DeclaredLandingMachine()); err != nil {
+		panic(err)
+	}
+}
+
+// DeclaredCandidateMachine returns the SQLite-compilable state machine governing candidate_records.
+func DeclaredCandidateMachine() statemachine.Declaration {
+	return statemachine.Declaration{
+		Table:            "candidate_records",
+		IDColumn:         "candidate_id",
+		StateColumn:      "state",
+		GenerationColumn: "generation",
+		States: []string{
+			"captured",
+			"checking",
+			"awaiting-evidence",
+			"eligible",
+			"rejected",
+			"publishing",
+			"published",
+			"superseded",
+		},
+		Initial:     []string{"captured"},
+		Terminal:    []string{"rejected", "published", "superseded"},
+		Reclaimable: []string{"rejected", "published", "superseded"},
+		Edges: []statemachine.Edge{
+			{From: "captured", To: "checking"},
+			{From: "captured", To: "superseded"},
+			{From: "checking", To: "awaiting-evidence"},
+			{From: "checking", To: "eligible"},
+			{From: "checking", To: "rejected"},
+			{From: "checking", To: "superseded"},
+			{From: "awaiting-evidence", To: "checking"},
+			{From: "awaiting-evidence", To: "eligible"},
+			{From: "awaiting-evidence", To: "rejected"},
+			{From: "awaiting-evidence", To: "superseded"},
+			{From: "eligible", To: "publishing"},
+			{From: "eligible", To: "rejected"},
+			{From: "eligible", To: "superseded"},
+			{From: "publishing", To: "published"},
+			{From: "publishing", To: "eligible"},
+			{From: "publishing", To: "rejected"},
+			{From: "publishing", To: "superseded"},
+		},
+	}
+}
+
+// DeclaredLandingMachine returns the state machine governing landing_claims.
+func DeclaredLandingMachine() statemachine.Declaration {
+	return statemachine.Declaration{
+		Table:            "landing_claims",
+		IDColumn:         "run_id",
+		StateColumn:      "state",
+		GenerationColumn: "generation",
+		States:           []string{"prepared", "publishing", "recorded", "abandoned"},
+		Initial:          []string{"prepared", "publishing"},
+		Terminal:         []string{"recorded", "abandoned"},
+		Reclaimable:      []string{"recorded", "abandoned"},
+		Edges: []statemachine.Edge{
+			{From: "prepared", To: "publishing"},
+			{From: "prepared", To: "abandoned"},
+			{From: "publishing", To: "recorded"},
+			{From: "publishing", To: "abandoned"},
+		},
 	}
 }

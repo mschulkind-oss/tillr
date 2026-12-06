@@ -253,6 +253,12 @@ func TestDefinitionSyncIncludesLegacyFrozenStates(t *testing.T) {
 				t.Fatal(err)
 			}
 			err = s.WriteTx(context.Background(), func(tx *store.Tx) error {
+				// Pre-activation store holding a frozen legacy row.
+				for _, trig := range []string{"items_sm_insert", "items_sm_update", "items_sm_delete"} {
+					if _, err := tx.Exec("DROP TRIGGER IF EXISTS " + trig); err != nil {
+						return err
+					}
+				}
 				_, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = 'finding'`, target)
 				return err
 			})

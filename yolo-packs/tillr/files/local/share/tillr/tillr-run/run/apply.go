@@ -327,55 +327,84 @@ func Apply(ctx context.Context, tx *store.Tx, env record.Envelope) (record.Envel
 	if runScanErr != nil && runScanErr != sql.ErrNoRows {
 		return record.Envelope{}, readFailure(runScanErr)
 	}
-	if _, err := tx.Exec(
-		`INSERT INTO runs (run_id, item_id, lane_id, backend, route, harness, seat, workflow, node, state, machine_state, generation, lease_epoch, exit_code, started_at, finished_at, artifact_refs, usage_tokens, usage_cost_usd, end_cause, extension_set,
-		                  child_runs, child_tokens, child_cost_usd, parent_read_calls, parent_search_bash_calls, scout_fallback)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		 ON CONFLICT(run_id) DO UPDATE SET
-		   item_id = excluded.item_id, lane_id = excluded.lane_id, backend = excluded.backend,
-		   route = excluded.route, harness = excluded.harness,
-		   seat = excluded.seat, workflow = excluded.workflow, node = excluded.node,
-		   state = excluded.state, exit_code = excluded.exit_code,
-		   started_at = excluded.started_at, finished_at = excluded.finished_at,
-		   artifact_refs = excluded.artifact_refs,
-		   usage_tokens = excluded.usage_tokens, usage_cost_usd = excluded.usage_cost_usd,
-		   end_cause = excluded.end_cause,
-		   extension_set = excluded.extension_set,
-		   child_runs = excluded.child_runs, child_tokens = excluded.child_tokens,
-		   child_cost_usd = excluded.child_cost_usd, parent_read_calls = excluded.parent_read_calls,
-		   parent_search_bash_calls = excluded.parent_search_bash_calls,
-		   scout_fallback = excluded.scout_fallback`,
-		payload.RunID, nullableText(payload.ItemID), payload.LaneID, payload.Backend, nullableText(payload.Route), nullableText(payload.Harness),
-		nullableText(payload.Seat), nullableText(payload.Workflow), nullableText(payload.Node), payload.State, nextMachineState, laneEpoch,
-		exitCodeArg(payload.ExitCode), started.UnixMilli(), finished.UnixMilli(), string(refs),
-		usageTokensArg(payload.Usage), usageCostArg(payload.Usage), nullableText(payload.EndCause), nullableText(payload.ExtensionSet),
-		childArg(payload.Usage, func(u *Usage) any { return ptrArg(u.ChildRuns) }),
-		childArg(payload.Usage, func(u *Usage) any { return ptrArg(u.ChildTokens) }),
-		childArg(payload.Usage, func(u *Usage) any { return ptrArg(u.ChildCostUSD) }),
-		childArg(payload.Usage, func(u *Usage) any { return ptrArg(u.ParentReadCalls) }),
-		childArg(payload.Usage, func(u *Usage) any { return ptrArg(u.ParentSearchBashCalls) }),
-		boolIntArg(payload.ScoutFallback),
-	); err != nil {
-		return record.Envelope{}, Internalf("writing the run: %v", err)
-	}
-	if runScanErr == nil && existingMachineState != nextMachineState {
-		if _, ok := DeclaredRunMachine().Edge(existingMachineState, nextMachineState); ok {
-			if _, err := TransitionRun(tx, payload.RunID, existingMachineState, nextMachineState, existingGen, env.CreatedAt); err != nil {
+	if runScanErr == sql.ErrNoRows {
+		insertMachineState := nextMachineState
+		insertGen := int64(1)
+		needsTransition := insertMachineState != RunMachineStaged && insertMachineState != RunMachineRunning
+		if needsTransition {
+			insertMachineState = RunMachineStaged
+			insertGen = 0
+		}
+		if _, err := tx.Exec(
+			`INSERT INTO runs (run_id, item_id, lane_id, backend, route, harness, seat, workflow, node, state, machine_state, generation, lease_epoch, exit_code, started_at, finished_at, artifact_refs, usage_tokens, usage_cost_usd, end_cause, extension_set,
+			                  child_runs, child_tokens, child_cost_usd, parent_read_calls, parent_search_bash_calls, scout_fallback)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			payload.RunID, nullableText(payload.ItemID), payload.LaneID, payload.Backend, nullableText(payload.Route), nullableText(payload.Harness),
+			nullableText(payload.Seat), nullableText(payload.Workflow), nullableText(payload.Node), payload.State, insertMachineState, insertGen, laneEpoch,
+			exitCodeArg(payload.ExitCode), started.UnixMilli(), finished.UnixMilli(), string(refs),
+			usageTokensArg(payload.Usage), usageCostArg(payload.Usage), nullableText(payload.EndCause), nullableText(payload.ExtensionSet),
+			childArg(payload.Usage, func(u *Usage) any { return ptrArg(u.ChildRuns) }),
+			childArg(payload.Usage, func(u *Usage) any { return ptrArg(u.ChildTokens) }),
+			childArg(payload.Usage, func(u *Usage) any { return ptrArg(u.ChildCostUSD) }),
+			childArg(payload.Usage, func(u *Usage) any { return ptrArg(u.ParentReadCalls) }),
+			childArg(payload.Usage, func(u *Usage) any { return ptrArg(u.ParentSearchBashCalls) }),
+			boolIntArg(payload.ScoutFallback),
+		); err != nil {
+			return record.Envelope{}, Internalf("writing the run: %v", err)
+		}
+		if needsTransition {
+			if _, err := TransitionRun(tx, payload.RunID, RunMachineStaged, nextMachineState, 0, env.CreatedAt); err != nil {
 				return record.Envelope{}, Internalf("transitioning run %q: %v", payload.RunID, err)
 			}
-		} else if existingMachineState == RunMachineInterrupted || existingMachineState == RunMachineFailed {
-			nextGen, err := TransitionRun(tx, payload.RunID, existingMachineState, RunMachineRunning, existingGen, env.CreatedAt)
-			if err != nil {
-				return record.Envelope{}, Internalf("resuming run %q: %v", payload.RunID, err)
-			}
-			if nextMachineState != RunMachineRunning {
-				if _, err := TransitionRun(tx, payload.RunID, RunMachineRunning, nextMachineState, nextGen, env.CreatedAt); err != nil {
+		}
+	} else {
+		if _, err := tx.Exec(
+			`UPDATE runs SET
+			   item_id = ?, lane_id = ?, backend = ?,
+			   route = ?, harness = ?,
+			   seat = ?, workflow = ?, node = ?,
+			   state = ?, exit_code = ?,
+			   started_at = ?, finished_at = ?,
+			   artifact_refs = ?,
+			   usage_tokens = ?, usage_cost_usd = ?,
+			   end_cause = ?,
+			   extension_set = ?,
+			   child_runs = ?, child_tokens = ?,
+			   child_cost_usd = ?, parent_read_calls = ?,
+			   parent_search_bash_calls = ?,
+			   scout_fallback = ?
+			 WHERE run_id = ?`,
+			nullableText(payload.ItemID), payload.LaneID, payload.Backend, nullableText(payload.Route), nullableText(payload.Harness),
+			nullableText(payload.Seat), nullableText(payload.Workflow), nullableText(payload.Node), payload.State,
+			exitCodeArg(payload.ExitCode), started.UnixMilli(), finished.UnixMilli(), string(refs),
+			usageTokensArg(payload.Usage), usageCostArg(payload.Usage), nullableText(payload.EndCause), nullableText(payload.ExtensionSet),
+			childArg(payload.Usage, func(u *Usage) any { return ptrArg(u.ChildRuns) }),
+			childArg(payload.Usage, func(u *Usage) any { return ptrArg(u.ChildTokens) }),
+			childArg(payload.Usage, func(u *Usage) any { return ptrArg(u.ChildCostUSD) }),
+			childArg(payload.Usage, func(u *Usage) any { return ptrArg(u.ParentReadCalls) }),
+			childArg(payload.Usage, func(u *Usage) any { return ptrArg(u.ParentSearchBashCalls) }),
+			boolIntArg(payload.ScoutFallback),
+			payload.RunID,
+		); err != nil {
+			return record.Envelope{}, Internalf("writing the run: %v", err)
+		}
+		if existingMachineState != nextMachineState {
+			if _, ok := DeclaredRunMachine().Edge(existingMachineState, nextMachineState); ok {
+				if _, err := TransitionRun(tx, payload.RunID, existingMachineState, nextMachineState, existingGen, env.CreatedAt); err != nil {
 					return record.Envelope{}, Internalf("transitioning run %q: %v", payload.RunID, err)
 				}
-			}
-		} else {
-			if _, err := tx.Exec(`UPDATE runs SET machine_state = ?, generation = generation + 1 WHERE run_id = ?`, nextMachineState, payload.RunID); err != nil {
-				return record.Envelope{}, Internalf("updating run %q machine_state: %v", payload.RunID, err)
+			} else if existingMachineState == RunMachineInterrupted || existingMachineState == RunMachineFailed {
+				nextGen, err := TransitionRun(tx, payload.RunID, existingMachineState, RunMachineRunning, existingGen, env.CreatedAt)
+				if err != nil {
+					return record.Envelope{}, Internalf("resuming run %q: %v", payload.RunID, err)
+				}
+				if nextMachineState != RunMachineRunning {
+					if _, err := TransitionRun(tx, payload.RunID, RunMachineRunning, nextMachineState, nextGen, env.CreatedAt); err != nil {
+						return record.Envelope{}, Internalf("transitioning run %q: %v", payload.RunID, err)
+					}
+				}
+			} else {
+				return record.Envelope{}, Internalf("undeclared run transition %q -> %q for %q", existingMachineState, nextMachineState, payload.RunID)
 			}
 		}
 	}

@@ -49,6 +49,9 @@ func shownPlace(t *testing.T, s *store.Store, id string) any {
 
 func TestSyncKeysMissingOrderWithoutMovingPlaces(t *testing.T) {
 	s := syncStore(t)
+	for _, trig := range []string{"items_sm_insert", "items_sm_update", "items_sm_delete"} {
+		exec(t, s, "DROP TRIGGER IF EXISTS "+trig)
+	}
 	exec(t, s, `INSERT INTO items(item_id,title,state,rank,updated_at) VALUES
  ('item-z','Z','in-queue','',0),('item-b','B','blocked','',0),('item-a','A','in-progress','',0),
  ('item-first','First','in-queue','k',0),('item-parked','Parked','not-started','',0),('item-done','Done','landed','z',0)`)

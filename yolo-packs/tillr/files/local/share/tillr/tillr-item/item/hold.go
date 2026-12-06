@@ -37,6 +37,12 @@ var validHoldCauses = []string{
 	HoldCauseBackendWindow,
 }
 
+func init() {
+	if err := statemachine.RegisterMachine("item-holds", "hold", DeclaredHoldMachine()); err != nil {
+		panic(err)
+	}
+}
+
 // DeclaredHoldMachine returns the state machine governing holds.
 func DeclaredHoldMachine() statemachine.Declaration {
 	return statemachine.Declaration{

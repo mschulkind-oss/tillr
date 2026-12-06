@@ -35,6 +35,15 @@ const (
 	RunMachineCancelled   = "cancelled"
 )
 
+func init() {
+	if err := statemachine.RegisterMachine("run", "lane", DeclaredLaneMachine()); err != nil {
+		panic(err)
+	}
+	if err := statemachine.RegisterMachine("run", "run", DeclaredRunMachine()); err != nil {
+		panic(err)
+	}
+}
+
 // DeclaredLaneMachine returns the state machine governing worktree-lease
 // ownership and retention on the lanes table.
 func DeclaredLaneMachine() statemachine.Declaration {
@@ -136,19 +145,6 @@ func RunMachineStateForRecord(state string, exitCode *int) string {
 	}
 }
 
-func effectiveLaneRetentionState(legacyState, retentionState string) string {
-	if legacyState == LaneStateLeased && retentionState == LaneRetentionFree {
-		return LaneRetentionLeased
-	}
-	if retentionState == "" {
-		if legacyState == LaneStateLeased {
-			return LaneRetentionLeased
-		}
-		return LaneRetentionFree
-	}
-	return retentionState
-}
-
 // EnsureLaneFree inserts a lane row in free state if it does not yet exist.
 func EnsureLaneFree(tx *store.Tx, laneID string) error {
 	_, err := tx.Exec(
@@ -177,20 +173,12 @@ func ReadLaneEpoch(r *store.Reader, laneID string) (retentionState string, epoch
 	if err != nil {
 		return "", 0, nil, nil, false, readFailure(err)
 	}
-	return effectiveLaneRetentionState(legacyState, retState), epoch, nullableString(run), nullableInt(until), true, nil
+	return retState, epoch, nullableString(run), nullableInt(until), true, nil
 }
 
 // TransitionLane atomically transitions a lane row under (lane_id, from, expectedEpoch)
 // using DeclaredLaneMachine and updates legacy state, run_id, and leased_until.
 func TransitionLane(tx *store.Tx, laneID, from, to string, expectedEpoch int64, runID *string, leasedUntil *int64, at time.Time) (int64, error) {
-	if from == LaneRetentionLeased {
-		if _, err := tx.Exec(
-			`UPDATE lanes SET retention_state = ? WHERE lane_id = ? AND state = ? AND retention_state = ?`,
-			LaneRetentionLeased, laneID, LaneStateLeased, LaneRetentionFree,
-		); err != nil {
-			return 0, Internalf("normalizing lane %q: %v", laneID, err)
-		}
-	}
 	if err := statemachine.TransitionTx(tx, DeclaredLaneMachine(), statemachine.Request{
 		ID:          laneID,
 		From:        from,

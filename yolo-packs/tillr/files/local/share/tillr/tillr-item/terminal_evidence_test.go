@@ -138,7 +138,10 @@ func TestTerminalReturnFromLegacyRowInvalidatesReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES('item-old','legacy','landed',0)`); err != nil {
+		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES('item-old','legacy','in-queue',0)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='item-old'`); err != nil {
 			return err
 		}
 		_, err := tx.Exec(`INSERT INTO item_criteria(item_id,criterion_id,text,state) VALUES('item-old','c1','old','done')`)

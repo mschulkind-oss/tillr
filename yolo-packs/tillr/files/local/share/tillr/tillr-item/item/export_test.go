@@ -34,6 +34,11 @@ func TestQueueExportDeterministicAndIncludeFinished(t *testing.T) {
 
 	at := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, trig := range []string{"items_sm_insert", "items_sm_update", "items_sm_delete"} {
+			if _, err := tx.Exec("DROP TRIGGER IF EXISTS " + trig); err != nil {
+				return err
+			}
+		}
 		for _, spec := range []struct {
 			id, state, rank string
 		}{
@@ -128,6 +133,11 @@ func TestQueueExportImportMultiTableRoundTrip(t *testing.T) {
 			judge_graph TEXT NOT NULL DEFAULT '', judge_attempt INTEGER NOT NULL DEFAULT 0
 		)`); err != nil {
 			return err
+		}
+		for _, trig := range []string{"items_sm_insert", "items_sm_update", "items_sm_delete"} {
+			if _, err := tx.Exec("DROP TRIGGER IF EXISTS " + trig); err != nil {
+				return err
+			}
 		}
 		due := at.Add(time.Hour).UnixMilli()
 		recur := int64(60000)
@@ -424,9 +434,12 @@ func TestQueueImportOntoSyncedItems(t *testing.T) {
 	if err := src.WriteTx(ctx, func(tx *store.Tx) error {
 		if _, err := tx.Exec(`
 			INSERT INTO items (item_id, title, body_ref, state, design_doc, updated_at, rank, waiting_on, underlying_state)
-			VALUES ('item-synced-1', 'Synced', 'docs/a.md#synced', 'blocked', 'docs/a.md', ?, 'a', '{"kind":"question"}', 'in-queue')`,
+			VALUES ('item-synced-1', 'Synced', 'docs/a.md#synced', 'in-queue', 'docs/a.md', ?, 'a', '{"kind":"question"}', 'in-queue')`,
 			at.UnixMilli(),
 		); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET state = 'blocked' WHERE item_id = 'item-synced-1'`); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`INSERT INTO item_criteria (item_id, criterion_id, text, state, claim_class) VALUES ('item-synced-1', 'c1', 'do thing', '', 'verification-only')`); err != nil {

@@ -214,7 +214,10 @@ depends-on:
 			t.Fatalf("store.Open: %v", err)
 		}
 		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-			_, err := tx.Exec(`INSERT INTO items (item_id, title, state, seat, updated_at) VALUES ('item-example-s1', 'Already landed', 'landed', 'build', 1), ('item-example-s2', 'New task', 'in-queue', 'build', 1)`)
+			if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, seat, updated_at) VALUES ('item-example-s1', 'Already landed', 'in-queue', 'build', 1), ('item-example-s2', 'New task', 'in-queue', 'build', 1)`); err != nil {
+				return err
+			}
+			_, err := tx.Exec(`UPDATE items SET state = 'landed' WHERE item_id = 'item-example-s1'`)
 			return err
 		}); err != nil {
 			t.Fatalf("seed items: %v", err)

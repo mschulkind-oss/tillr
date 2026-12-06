@@ -178,7 +178,10 @@ func TestSyncSkipsSelectorsCoveredByOpenItemsAndQueuesAfterClose(t *testing.T) {
 		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,rank,updated_at) VALUES
 			('fixer-main-111111111111','fix the broken trunk at 1111111','in-queue','000',1),
 			('item-req-1','Fix TestCoveredByRequest','in-queue','a',1),
-			('item-old-closed','Fix TestUncovered','closed','b',1)`); err != nil {
+			('item-old-closed','Fix TestUncovered','in-queue','b',1)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET state = 'closed' WHERE item_id = 'item-old-closed'`); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`INSERT INTO item_criteria(item_id,criterion_id,text,state) VALUES

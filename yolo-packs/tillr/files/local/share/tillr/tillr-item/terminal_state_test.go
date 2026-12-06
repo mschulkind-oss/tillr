@@ -37,8 +37,8 @@ func TestTerminalStateMoves(t *testing.T) {
 					if code != 0 {
 						t.Fatalf("same state: %d %s", code, out)
 					}
-				} else if from == "landed" && to == "in-queue" {
-					// The one move out of landed, for a reverted landing, needs a receipt.
+				} else if (from == "landed" || from == "resolved-elsewhere") && to == "in-queue" {
+					// The one move out of landed (reverted landing) or resolved-elsewhere (D10 design reopen) needs a receipt.
 					assertRefused(t, code, out, "transition-reason-missing")
 				} else {
 					assertRefused(t, code, out, "state-terminal")
@@ -240,7 +240,10 @@ func TestTerminalOldStoreRemainsReadable(t *testing.T) {
 	}
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		for _, st := range []string{"landed", "resolved-elsewhere"} {
-			if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, updated_at) VALUES (?, ?, ?, 0)`, st, "old "+st, st); err != nil {
+			if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, updated_at) VALUES (?, ?, 'in-queue', 0)`, st, "old "+st); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = ?`, st, st); err != nil {
 				return err
 			}
 		}

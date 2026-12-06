@@ -12,7 +12,8 @@ import (
 
 func TestSyncResidueSnapshotTransactionAndPreview(t *testing.T) {
 	s := syncStore(t)
-	exec(t, s, `INSERT INTO items(item_id,title,state,updated_at) VALUES('private','Private','in-queue',?),('done','Done','landed',?)`, syncAt.Add(-time.Hour).UnixMilli(), syncAt.UnixMilli())
+	exec(t, s, `INSERT INTO items(item_id,title,state,updated_at) VALUES('private','Private','in-queue',?),('done','Done','in-queue',?)`, syncAt.Add(-time.Hour).UnixMilli(), syncAt.UnixMilli())
+	exec(t, s, `UPDATE items SET state='landed' WHERE item_id='done'`)
 	docs := []item.SyncDocument{doc("docs/done.md", "### Done\n<!-- tillr: item id=\"done\" paths=\"docs/\" -->\n- **c1:** done\n")}
 	runSync(t, s, "", docs...)
 	query := `SELECT synced_at || '|' || unshared_open_ids || '|' || unshared_open_oldest || '|' || stale_doc_block_ids FROM item_sync_residue WHERE singleton=1`

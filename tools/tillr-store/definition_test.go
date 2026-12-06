@@ -264,7 +264,7 @@ func TestDefinitionSetRefusesOccupiedStates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO items (item_id,title,state,updated_at) VALUES ('alpha','A','in-queue',0),('beta','B','blocked',0)`); err != nil {
+	if _, err := db.Exec(`INSERT INTO items (item_id,title,state,updated_at) VALUES ('alpha','A','in-queue',0),('beta','B','in-queue',0); UPDATE items SET state='blocked' WHERE item_id='beta'`); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()

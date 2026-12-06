@@ -162,7 +162,10 @@ func TestWorkingMethodsTrackedSyncAndRetirement(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-			_, err := tx.Exec(`INSERT INTO items (item_id, title, body_ref, state, allowed_paths, updated_at) VALUES ('defect-abc123', 'make ` + "`" + `pip install -r requirements.txt` + "`" + ` work', '', 'closed', '["python/"]', 1)`)
+			if _, err := tx.Exec(`INSERT INTO items (item_id, title, body_ref, state, allowed_paths, updated_at) VALUES ('defect-abc123', 'make ` + "`" + `pip install -r requirements.txt` + "`" + ` work', '', 'in-queue', '["python/"]', 1)`); err != nil {
+				return err
+			}
+			_, err := tx.Exec(`UPDATE items SET state = 'closed' WHERE item_id = 'defect-abc123'`)
 			return err
 		}); err != nil {
 			t.Fatal(err)

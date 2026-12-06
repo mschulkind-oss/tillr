@@ -7,7 +7,9 @@ package item
 import (
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	_ "github.com/mschulkind-oss/tillr-item/schema"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/statemachine"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -154,6 +156,14 @@ const Version = "0.1.0"
 // would claim a transition that does not exist. item.rejection is registered as
 // neither: a rejection asserts no state transition and writes no row.
 func init() {
+	d, err := definition.GitLanding()
+	if err != nil {
+		panic(err)
+	}
+	if err := statemachine.RegisterMachine("item", "item", DeclaredItemMachine(d)); err != nil {
+		panic(err)
+	}
+	definition.RegisterSetHook(reinstallItemTriggersIfActivated)
 	for _, kind := range []string{
 		AddKind, UpdateKind, DecisionRecordKind, DecisionRevokeKind, MailSendKind, MailAckKind,
 		VerdictRecordKind, GrantRecordKind, VerdictsWithdrawnKind, DependencyNoticeKind,

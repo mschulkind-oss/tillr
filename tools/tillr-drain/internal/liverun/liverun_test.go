@@ -553,7 +553,10 @@ func insertLandedLiveItem(t *testing.T, storePath, itemID, critID, liveCheck, la
 	}
 	defer st.Close()
 	if err := st.WriteTx(context.Background(), func(tx *store.Tx) error {
-		if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at) VALUES (?, ?, 'landed', 1000)`, itemID, itemID); err != nil {
+		if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at) VALUES (?, ?, 'in-queue', 1000)`, itemID, itemID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET state = 'landed' WHERE item_id = ?`, itemID); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`INSERT INTO item_criteria(item_id, criterion_id, text, state, claim_class, live_check) VALUES (?, ?, 'live proof', 'open', 'live-run', ?)`, itemID, critID, liveCheck); err != nil {

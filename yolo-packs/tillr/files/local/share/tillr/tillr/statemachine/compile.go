@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 // DDL is the compiled SQLite enforcement for one declaration. Every field is a
@@ -28,6 +30,58 @@ func list(values []string) string {
 		quoted[i] = quote(v)
 	}
 	return strings.Join(quoted, ", ")
+}
+
+// CompileSQLiteDDL validates the declaration and compiles its SQLite CHECK and
+// RAISE(ABORT) trigger DDL.
+func CompileSQLiteDDL(d Declaration) (DDL, error) {
+	return Compile(d)
+}
+
+const machineAdjudicationDDL = `
+CREATE TABLE IF NOT EXISTS machine_activations (
+  machine_name    TEXT PRIMARY KEY,
+  table_name      TEXT NOT NULL,
+  activated_at    INTEGER NOT NULL,
+  snapshot_digest TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS machine_adjudications (
+  machine_name   TEXT NOT NULL,
+  row_id         TEXT NOT NULL,
+  mapped_state   TEXT NOT NULL,
+  evidence       TEXT NOT NULL,
+  adjudicated_at INTEGER NOT NULL,
+  PRIMARY KEY (machine_name, row_id)
+);
+`
+
+func init() {
+	if err := store.RegisterDDL("statemachine", machineAdjudicationDDL); err != nil {
+		panic(err)
+	}
+}
+
+// RegisterMachine compiles d via CompileSQLiteDDL and registers the machine and
+// its triggers with store under (owner, name).
+func RegisterMachine(owner, name string, d Declaration) error {
+	ddl, err := CompileSQLiteDDL(d)
+	if err != nil {
+		return err
+	}
+	return store.RegisterMachine(store.MachineSpec{
+		Name:             name,
+		Owner:            owner,
+		Table:            d.Table,
+		IDColumn:         d.IDColumn,
+		StateColumn:      d.StateColumn,
+		GenerationColumn: d.GenerationColumn,
+		States:           d.States,
+		Initial:          d.Initial,
+		Terminal:         d.Terminal,
+		Reclaimable:      d.Reclaimable,
+		Triggers:         ddl.Triggers,
+	})
 }
 
 // Compile validates the declaration and renders its SQLite enforcement.

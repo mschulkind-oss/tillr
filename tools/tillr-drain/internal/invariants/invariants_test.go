@@ -38,7 +38,13 @@ func newStore(t *testing.T, stmts ...string) string {
 }
 
 func seedItem(id, state string, updated time.Time) string {
-	return "INSERT INTO items (item_id, title, state, updated_at) VALUES ('" + id + "', 't', '" + state + "', " + itoa(updated.UnixMilli()) + ")"
+	if state == "in-queue" || state == "not-started" {
+		return "INSERT INTO items (item_id, title, state, updated_at) VALUES ('" + id + "', 't', '" + state + "', " + itoa(updated.UnixMilli()) + ")"
+	}
+	if state == "in-progress" {
+		return "DROP TRIGGER IF EXISTS items_sm_insert; DROP TRIGGER IF EXISTS items_sm_update; DROP TRIGGER IF EXISTS items_sm_delete; INSERT INTO items (item_id, title, state, updated_at) VALUES ('" + id + "', 't', '" + state + "', " + itoa(updated.UnixMilli()) + ")"
+	}
+	return "INSERT INTO items (item_id, title, state, updated_at) VALUES ('" + id + "', 't', 'in-queue', " + itoa(updated.UnixMilli()) + "); UPDATE items SET state = '" + state + "' WHERE item_id = '" + id + "'"
 }
 
 func itoa(n int64) string { return fmtInt(n) }
