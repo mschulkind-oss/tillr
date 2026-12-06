@@ -58,6 +58,11 @@ func TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards(t *testing.T) {
 		t.Fatalf("LoadTillrGraph: %v", err)
 	}
 
+	shardsWantRO := []string{filepath.Join(repoRoot, "tools/gate/go-test-edges.json")}
+	for _, m := range mods {
+		shardsWantRO = append(shardsWantRO, filepath.Join(repoRoot, m))
+	}
+
 	for _, tc := range []struct {
 		name        string
 		importPath  string
@@ -102,6 +107,12 @@ func TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards(t *testing.T) {
 				filepath.Join(repoRoot, "tools/gate/checks/format.json"),
 				filepath.Join(repoRoot, "tools/tillr"),
 			},
+		},
+		{
+			name:        "tillr-gate/shards shard running landlock edges test reads go-test-edges.json and tillr modules",
+			importPath:  "github.com/mschulkind-oss/tillr-gate/shards",
+			activeTests: []string{"TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards"},
+			wantRO:      shardsWantRO,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
