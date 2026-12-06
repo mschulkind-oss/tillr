@@ -183,6 +183,28 @@ func commandNodeHold(r *store.Reader, id string) (string, error) {
 		if step == RefusalNodeOutput {
 			return RefusalNodeOutput, nil
 		}
+		if step == RefusalVerifyNotDone {
+			var rawRefusal []byte
+			err := r.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_id=? ORDER BY seq DESC LIMIT 1`, RefusalKind, runID).Scan(&rawRefusal)
+			if err != nil && err != sql.ErrNoRows {
+				return "", err
+			}
+			var refusal refusalPayload
+			if len(rawRefusal) > 0 {
+				if err := json.Unmarshal(rawRefusal, &refusal); err != nil {
+					return "", err
+				}
+			}
+			if isPreVerifyS1Refusal(refusal) {
+				_, noSplitCalls, err := readSplitCallsForPlannerForItems(r, []string{id})
+				if err != nil {
+					return "", err
+				}
+				if call, ok := noSplitCalls[id]; ok && call.RunID == runID {
+					return "", nil
+				}
+			}
+		}
 		// A piece that wrote outside its own write_scope but inside its item's goes back
 		// to that piece (verify_return.go), and a first read-only agent worktree violation
 		// goes back to the same read-only step (D-JL41).
