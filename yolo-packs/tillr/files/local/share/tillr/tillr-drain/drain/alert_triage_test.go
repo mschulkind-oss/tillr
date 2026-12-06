@@ -618,6 +618,7 @@ func TestAlertTriageBriefRendersAndPassesPreflight(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	writeForkFile(t, filepath.Join(filepath.Dir(briefPath), endingCapabilityFile), "footer\n")
 	script := fmt.Sprintf(". %q && PROG=triage-test && preflight_brief %q", preflightPath, briefPath)
 	cmd := exec.Command("sh", "-c", script)
 	if out, err := cmd.CombinedOutput(); err != nil {

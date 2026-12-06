@@ -838,6 +838,9 @@ func TestSplitClosingBriefsPassPreflight(t *testing.T) {
 		if err := splitclosing.StageBriefFiles(l.cfg.Root, runID, laneDir, durableDir, brief, braceLiteralCount(brief)); err != nil {
 			t.Fatalf("%s StageBriefFiles: %v", name, err)
 		}
+		if err := os.WriteFile(filepath.Join(durableDir, endingCapabilityFile), []byte("footer\n"), 0o644); err != nil {
+			t.Fatalf("%s write durable ending-capability: %v", name, err)
+		}
 		for _, briefPath := range []string{filepath.Join(durableDir, BriefFile), filepath.Join(laneDir, BriefFile)} {
 			cmd := exec.Command("sh", "-c", `PROG=run-pi; . "$1"; preflight_brief "$2"`, "_", preflightPath, briefPath)
 			out, err := cmd.CombinedOutput()

@@ -515,6 +515,9 @@ func TestOutsideWorkTriageBriefPassesPreflight(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(laneDir, "ending-capability"), []byte("footer\n"), 0o644); err != nil {
+		t.Fatalf("write ending-capability: %v", err)
+	}
 	script := fmt.Sprintf(". %q && PROG=run-pi && preflight_brief %q", preflightPath, briefPath)
 	cmd := exec.Command("sh", "-c", script)
 	if out, err := cmd.CombinedOutput(); err != nil {

@@ -81,6 +81,9 @@ func TestConflictCodeWithBracePairsSurvivesBriefPreflight(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(briefDir, braceLiteralsFile), []byte(fmt.Sprintf("%d\n", braceLiteralCount(briefBody))), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(briefDir, endingCapabilityFile), []byte("footer\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(rendered, markerPath) {
 		t.Fatal("rendered brief lost conflict evidence reference")
 	}
@@ -155,6 +158,9 @@ func TestABracePairInAnItemFieldIsCarriedIntact(t *testing.T) {
 			dir := t.TempDir()
 			brief := filepath.Join(dir, "brief.md")
 			if err := os.WriteFile(brief, []byte(refusalBrief("a {{x}} title")), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, endingCapabilityFile), []byte("footer\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			run := func() ([]byte, error) {
@@ -236,6 +242,9 @@ func TestTheAdaptersPreflightTellsATemplateFaultFromAnItemFault(t *testing.T) {
 			}
 			if err := os.WriteFile(filepath.Join(dir, braceLiteralsFile), []byte("0\n"), 0o644); err != nil {
 				t.Fatalf("writing brace-literals failed: %v", err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, endingCapabilityFile), []byte("footer\n"), 0o644); err != nil {
+				t.Fatalf("writing ending-capability failed: %v", err)
 			}
 			cmd := exec.Command("sh", "-c", `. "$1"; PROG=probe; preflight_brief "$2"`, "preflight", preflight, brief)
 			out, err := cmd.CombinedOutput()
@@ -886,7 +895,7 @@ func (f refusalLoopFixture) loop(t *testing.T, steps Steps, stage Stager) *Loop 
 	loop, err := NewLoop(LoopConfig{
 		Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, ExitWhenDrained: true,
 		Lanes:  []string{"lane-1", "lane-2"},
-		Policy: &Policy{DefaultBackend: "fixture", Backends: map[string]Backend{"fixture": {Adapter: "fixture"}}},
+		Policy: &Policy{DefaultBackend: "fixture", Backends: map[string]Backend{"fixture": {Adapter: fixtureAdapterPath(t)}}},
 		Steps:  steps, Stage: stage, Now: now,
 	})
 	if err != nil {
