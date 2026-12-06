@@ -33,9 +33,15 @@ func TestWatchCLISettleInvestigateAndNoticeFooter(t *testing.T) {
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at, event_seq) VALUES
 			('item-open', 'open', 'in-queue', 1000, 0),
-			('item-closed', 'closed', 'closed', 1000, 999999),
-			('item-stale', 'stale', 'landed', 1000, 1),
-			('item-fresh', 'fresh', 'landed', 1000, 999999)`); err != nil {
+			('item-closed', 'closed', 'in-queue', 1000, 999999),
+			('item-stale', 'stale', 'in-queue', 1000, 1),
+			('item-fresh', 'fresh', 'in-queue', 1000, 999999)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id='item-closed'`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id IN ('item-stale', 'item-fresh')`); err != nil {
 			return err
 		}
 		for i := 0; i < 2; i++ {
