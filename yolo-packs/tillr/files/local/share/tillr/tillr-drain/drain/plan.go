@@ -2090,9 +2090,14 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 					if decision.RunRequest.SessionTurn && decision.Returned != nil && decision.Returned.WorkerSession != nil && decision.Returned.WorkerSession.Workflow != nil {
 						decision.NodeBaseSHA = decision.Returned.WorkerSession.NodeBaseSHA
 					}
+					if conflictWorkflow && decision.BlockConflict != nil && (objectorHeadStale(decision.BlockConflict) || (e != nil && e.Cause == RefusalConflict) || p.history.refusals[p.latest[item.ItemID]] == RefusalConflict) {
+						decision.ConflictAnswerOnTrunk = true
+					}
 					if conflictWorkflow && decision.BlockConflict != nil && decision.BlockConflict.ObjectorHeadSHA != "" {
 						if decision.DesignContinuationHead != "" {
 							decision.NodeBaseSHA = decision.DesignContinuationHead
+						} else if conflictAnswerSkipsObjectorHead(decision) {
+							decision.NodeBaseSHA = ""
 						} else {
 							decision.NodeBaseSHA = decision.BlockConflict.ObjectorHeadSHA
 						}

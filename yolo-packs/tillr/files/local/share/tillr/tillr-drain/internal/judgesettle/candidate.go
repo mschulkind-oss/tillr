@@ -55,17 +55,18 @@ type Candidate struct {
 	// EvidenceKey, when set, is the returned ending's evidence key in place of the one its
 	// step derives: a seat obstacle keys its return by the backend it leaves, so climbing
 	// to the next backend is never read as an identical repeat (seat_escalation.go).
-	EvidenceKey     string            `json:"-"`
-	BlockConflict   *item.Conflict    `json:"block_conflict,omitempty"`
-	SplitCall       *item.SplitCall   `json:"split_call,omitempty"`
-	RewriteCall     *item.RewriteCall `json:"rewrite_call,omitempty"`
-	FilingRead      bool              `json:"filing_read,omitempty"`
-	SplitDonorRunID string            `json:"-"`
-	ItemID          string            `json:"item_id"`
-	Kind            string            `json:"kind,omitempty"`
-	LaneID          string            `json:"lane_id"`
-	RunID           string            `json:"run_id"`
-	TickID          string            `json:"tick_id,omitempty"`
+	EvidenceKey           string            `json:"-"`
+	BlockConflict         *item.Conflict    `json:"block_conflict,omitempty"`
+	ConflictAnswerOnTrunk bool              `json:"conflict_answer_on_trunk,omitempty"`
+	SplitCall             *item.SplitCall   `json:"split_call,omitempty"`
+	RewriteCall           *item.RewriteCall `json:"rewrite_call,omitempty"`
+	FilingRead            bool              `json:"filing_read,omitempty"`
+	SplitDonorRunID       string            `json:"-"`
+	ItemID                string            `json:"item_id"`
+	Kind                  string            `json:"kind,omitempty"`
+	LaneID                string            `json:"lane_id"`
+	RunID                 string            `json:"run_id"`
+	TickID                string            `json:"tick_id,omitempty"`
 	// Worktree is the checkout the candidate's change lives in. For an ordinary lane it
 	// is the lane worktree; for a fork-series item it is the fork checkout the item's
 	// fence names, because that is where the run committed and where the gate's own

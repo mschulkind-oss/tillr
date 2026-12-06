@@ -884,7 +884,7 @@ func (l *Loop) recordBlockAnswerThen(ctx context.Context, candidate Candidate, t
 	if file != "" {
 		showRef := l.trunkRef()
 		repoDir := l.cfg.Root
-		if candidate.LandingKind != "early" && candidate.BlockConflict != nil && candidate.BlockConflict.ObjectorHeadSHA != "" && candidate.HeadSHA != "" {
+		if candidate.LandingKind != "early" && candidate.BlockConflict != nil && candidate.BlockConflict.ObjectorHeadSHA != "" && !candidate.ConflictAnswerOnTrunk && !objectorHeadStale(candidate.BlockConflict) && candidate.HeadSHA != "" {
 			showRef = candidate.HeadSHA
 			if candidate.Worktree != "" {
 				repoDir = candidate.Worktree
@@ -939,7 +939,7 @@ func (l *Loop) recordBlockAnswerThen(ctx context.Context, candidate Candidate, t
 				c = updated
 			}
 		} else {
-			if candidate.LandingKind != "early" && c.ObjectorHeadSHA != "" && candidate.HeadSHA != "" {
+			if candidate.LandingKind != "early" && c.ObjectorHeadSHA != "" && !candidate.ConflictAnswerOnTrunk && !objectorHeadStale(&c) && candidate.HeadSHA != "" {
 				c.DesignRunID = candidate.RunID
 				c.DesignBranchHeadSHA = candidate.HeadSHA
 			}
@@ -1451,4 +1451,28 @@ func (l *Loop) conflictForItem(ctx context.Context, itemID string) (item.Conflic
 		return nil
 	})
 	return c, found, err
+}
+
+// objectorHeadStale reports that a conflict's objector head carries no preserved build
+// commit: it equals the trunk tip the objection was taken in on. Pinning a design run
+// to it would keep staging on a trunk that has since moved.
+func objectorHeadStale(c *item.Conflict) bool {
+	return c != nil && c.ObjectorHeadSHA != "" && c.ObjectorHeadSHA == c.LastTakeInSHA
+}
+
+// conflictAnswerSkipsObjectorHead reports whether a conflict-answer@v1 run should stage
+// on the current trunk tip rather than pinning to BlockConflict.ObjectorHeadSHA: either
+// because ObjectorHeadSHA carries no build commits (ObjectorHeadSHA == LastTakeInSHA)
+// or because the prior design candidate was refused at landing with a merge conflict.
+func conflictAnswerSkipsObjectorHead(d Decision) bool {
+	if d.BlockConflict == nil {
+		return false
+	}
+	if objectorHeadStale(d.BlockConflict) {
+		return true
+	}
+	if d.Returned != nil && d.Returned.Cause == RefusalConflict {
+		return true
+	}
+	return d.ConflictAnswerOnTrunk
 }

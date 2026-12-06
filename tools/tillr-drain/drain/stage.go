@@ -117,6 +117,9 @@ type StageSpec struct {
 	BaseAdvanceNote string
 	// AllowsNoChange is true on a single-worker@v1 work run or a planned-build@v1 plan run.
 	AllowsNoChange bool
+	// ConflictAnswerOnTrunk is true when a conflict-answer@v1 run was staged on current
+	// trunk tip rather than pinned to BlockConflict.ObjectorHeadSHA.
+	ConflictAnswerOnTrunk bool
 }
 
 func allowsSingleWorkerNoChange(w *Workflow, stage *WorkflowStage, selected, itemID string, isFork bool, blockConflict *item.Conflict, conflict *ConflictBrief, deskDocument string) bool {

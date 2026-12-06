@@ -183,6 +183,7 @@ type Decision struct {
 	PreviousReport        string                 `json:"previous_report,omitempty"`
 	ConflictID            string                 `json:"conflict_id,omitempty"`
 	BlockConflict         *item.Conflict         `json:"block_conflict,omitempty"`
+	ConflictAnswerOnTrunk bool                   `json:"conflict_answer_on_trunk,omitempty"`
 	SplitCall             *item.SplitCall        `json:"split_call,omitempty"`
 	RewriteCall           *item.RewriteCall      `json:"rewrite_call,omitempty"`
 	FilingRead            bool                   `json:"filing_read,omitempty"`

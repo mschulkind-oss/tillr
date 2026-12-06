@@ -1403,7 +1403,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		return false, nil
 	}
 	if !l.nonLanding && isConflictAnswerNode(d, "answer") && stage.Kind == "agent" {
-		noNewCommit := head == base || head == nodeBase || (d.DesignContinuationHead != "" && head == d.DesignContinuationHead) || (d.BlockConflict != nil && d.BlockConflict.ObjectorHeadSHA != "" && head == d.BlockConflict.ObjectorHeadSHA)
+		noNewCommit := head == base || head == nodeBase || (d.DesignContinuationHead != "" && head == d.DesignContinuationHead) || (d.BlockConflict != nil && d.BlockConflict.ObjectorHeadSHA != "" && !conflictAnswerSkipsObjectorHead(d) && head == d.BlockConflict.ObjectorHeadSHA)
 		if noNewCommit {
 			if d.BlockConflict.TriageVersion == "" && d.BlockConflict.BodyRef == "" && designNextActor(log) == "" && d.RunRequest != nil {
 				if outcome, handled := l.settleFiledRequestConflictNoCommit(ctx, d, *d.RunRequest, d.LaneID, head, base, log, l.cfg.Now().UTC()); handled {
@@ -1461,7 +1461,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 	}
 	if isConflictAnswerNode(d, "check") {
 		checkBase := base
-		if d.BlockConflict != nil && d.BlockConflict.ObjectorHeadSHA != "" {
+		if d.BlockConflict != nil && d.BlockConflict.ObjectorHeadSHA != "" && !conflictAnswerSkipsObjectorHead(d) {
 			checkBase = d.BlockConflict.ObjectorHeadSHA
 		}
 		verdict, verdictErr := l.validateConflictCheckVerdict(ctx, target, checkBase, head, rec.RunID, outputErr)
@@ -2172,19 +2172,20 @@ func (l *Loop) settleConflictAnswerMechanical(ctx context.Context, d Decision, r
 		return true, err
 	}
 	candBase := base
-	if d.BlockConflict != nil && d.BlockConflict.ObjectorHeadSHA != "" {
+	if d.BlockConflict != nil && d.BlockConflict.ObjectorHeadSHA != "" && !conflictAnswerSkipsObjectorHead(d) {
 		candBase = d.BlockConflict.ObjectorHeadSHA
 	}
 	cand := Candidate{
-		ItemID:        d.ItemID,
-		LaneID:        d.LaneID,
-		RunID:         rec.RunID,
-		Worktree:      target,
-		BaseSHA:       candBase,
-		HeadSHA:       head,
-		Request:       d.RunRequest,
-		Seat:          d.Seat,
-		BlockConflict: copyBlockConflict(d.BlockConflict, d.ConflictID),
+		ItemID:                d.ItemID,
+		LaneID:                d.LaneID,
+		RunID:                 rec.RunID,
+		Worktree:              target,
+		BaseSHA:               candBase,
+		HeadSHA:               head,
+		Request:               d.RunRequest,
+		Seat:                  d.Seat,
+		BlockConflict:         copyBlockConflict(d.BlockConflict, d.ConflictID),
+		ConflictAnswerOnTrunk: conflictAnswerSkipsObjectorHead(d),
 	}
 	if !triage && ref != "" {
 		exists, _, err := l.designBlockAnswer(ctx, cand, ref)

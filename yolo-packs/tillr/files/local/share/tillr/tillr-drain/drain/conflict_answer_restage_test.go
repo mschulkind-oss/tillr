@@ -4,7 +4,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -68,5 +70,308 @@ func TestConflictAnswerReturnedAfterRebaseConflictRestagesLaneOnTrunkTip(t *test
 	}
 	if _, err := os.Stat(filepath.Join(c.Worktree, "later.txt")); err != nil {
 		t.Fatalf("lane lacks the trunk's file: %v", err)
+	}
+}
+
+// A conflict whose objector made no commit records ObjectorHeadSHA == LastTakeInSHA, the
+// trunk tip the objection was raised on. When the design document then moves on trunk,
+// the conflict-answer@v1 retry must plan and stage on the current trunk tip, keep check's
+// diff base aligned with the staged base, and land without repeating the merge conflict.
+func TestConflictAnswerWithNoObjectorCommitsStagesOnMovedTrunkTipAndLands(t *testing.T) {
+	ctx := context.Background()
+	f, l := conflictAnswerFixture(t, true)
+	oldBase := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state = 'blocked' WHERE item_id = 'item-a'`); err != nil {
+			return err
+		}
+		return item.RecordConflict(tx, item.Conflict{
+			ConflictID:      "conflict-item-a",
+			ItemID:          "item-a",
+			RunID:           "run-item-a-a1",
+			BodyRef:         "briefs/item-a.md#build-item-a",
+			Text:            "needs design clarification",
+			Status:          "raised",
+			WaitingOn:       "design",
+			ObjectorHeadSHA: oldBase,
+			LastTakeInSHA:   oldBase,
+		}, l.cfg.Now().UTC())
+	})
+
+	// Move the target design doc on trunk after the objection was raised.
+	writeForkFile(t, filepath.Join(f.root, "briefs", "item-a.md"), "# Clarify item-a\n\n<!-- tillr: item id=\"item-a\" paths=\"tools/item-a/\" -->\n- **c1:** moved on trunk\n")
+	runGit(t, f.root, "add", "briefs/item-a.md")
+	runGit(t, f.root, "commit", "-qm", "docs: design doc moves on trunk")
+	tip := runGit(t, f.root, "rev-parse", TrunkRef)
+	if tip == oldBase {
+		t.Fatal("trunk did not move")
+	}
+
+	steps := &landingDesignSteps{root: f.root, storePath: f.storePath}
+	l.cfg.Steps = steps
+	l.cfg.Lanes = []string{"lane-1"}
+	l.cfg.QuestionsCmd = []string{"sh", "-c", `printf '%s' '{"index":{"documents":[{"path":"briefs/item-a.md","questions":[]}]}}'`}
+	l.questions = &VantageQuestions{Root: f.root, Command: l.cfg.QuestionsCmd}
+
+	// Plan and stage node 0 (answer): must not pin NodeBaseSHA or KeptHeadSHA to oldBase.
+	p := decisionFor(t, l, "item-a")
+	if p.decision.Action != ActionDispatch || p.decision.Workflow == nil || p.decision.Workflow.Name != "conflict-answer" || p.decision.NodeIndex != 0 {
+		t.Fatalf("expected conflict-answer@v1 node 0, got %+v", p.decision)
+	}
+	if p.decision.NodeBaseSHA != "" {
+		t.Fatalf("NodeBaseSHA = %s, want empty (trunk tip) when ObjectorHeadSHA == LastTakeInSHA", p.decision.NodeBaseSHA)
+	}
+	if !conflictAnswerSkipsObjectorHead(p.decision) {
+		t.Fatal("expected conflictAnswerSkipsObjectorHead to be true when ObjectorHeadSHA == LastTakeInSHA")
+	}
+	// Apply plan and stage node 0 (answer): must not pin NodeBaseSHA or KeptHeadSHA to oldBase.
+	ok, work, err := l.applyPlan(ctx, p, tip, l.cfg.Now())
+	if err != nil || !ok {
+		t.Fatalf("applyPlan answer: ok=%v err=%v", ok, err)
+	}
+	staged, err := l.stageDispatches(ctx, []Decision{work.Decision}, tip, &LoopResult{})
+	if err != nil || len(staged) != 1 {
+		t.Fatalf("stageDispatches answer: err=%v staged=%d", err, len(staged))
+	}
+	lane := l.lanePath(p.decision.LaneID)
+	if got := runGit(t, lane, "rev-parse", "HEAD"); got != tip {
+		t.Fatalf("lane HEAD = %s, want trunk tip %s (stale objector head %s)", got, tip, oldBase)
+	}
+	if b, err := os.ReadFile(filepath.Join(lane, "briefs", "item-a.md")); err != nil || !strings.Contains(string(b), "moved on trunk") {
+		t.Fatalf("lane lacks the trunk's moved design doc: %q %v", b, err)
+	}
+
+	d := work.Decision
+	answerRunID := d.RunRequest.RunID
+	seedRunRecordFiles(t, f.root, l.laneDirPath(d.LaneID), answerRunID, "", tip)
+	writeForkFile(t, filepath.Join(lane, "briefs", "item-a.md"), "# Clarify item-a\n\n<!-- tillr: item id=\"item-a\" paths=\"tools/item-a/\" -->\n- **c1:** moved on trunk, clarified by design\n")
+	runGit(t, lane, "add", "briefs/item-a.md")
+	runGit(t, lane, "commit", "-qm", "design answer on trunk tip")
+	answerHead := runGit(t, lane, "rev-parse", "HEAD")
+
+	reportPath := filepath.Join(t.TempDir(), "answer-report.md")
+	if err := os.WriteFile(reportPath, []byte("Updated item-a block.\nRESULT: done\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	at := l.cfg.Now().UTC()
+	answerRec := run.Record{
+		RunID: answerRunID, ItemID: "item-a", LaneID: d.LaneID, Backend: d.RunRequest.Backend,
+		State: run.StateExited, ExitCode: countPtr(0),
+		StartedAt: at.Format(time.RFC3339), FinishedAt: at.Format(time.RFC3339),
+		EndCause:     run.EndNormalExit,
+		ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}},
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if err := applyTerminal(tx, answerRec); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE lanes SET state='idle', retention_state='free', run_id=NULL, leased_until=NULL WHERE lane_id=?`, d.LaneID)
+		return err
+	})
+	var result LoopResult
+	if stop, err := l.pass(ctx, &result); err != nil || stop != "" {
+		t.Fatalf("answer settle pass: stop=%q err=%v", stop, err)
+	}
+	drainOwned(t, l, &result)
+
+	// Pass 2 dispatches the check stage.
+	if stop, err := l.pass(ctx, &result); err != nil || stop != "" {
+		t.Fatalf("check dispatch pass: stop=%q err=%v", stop, err)
+	}
+	drainOwned(t, l, &result)
+
+	// Verify node 1 (check) was queued with ConflictAnswerOnTrunk and its brief does not
+	// tell check to diff oldBase..HEAD.
+	var checkWork *pendingWork
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		works, _, err := readPendingHistory(r)
+		if err != nil {
+			return err
+		}
+		checkWork = works["item-a"]
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if checkWork == nil || checkWork.Decision.RunRequest == nil || checkWork.Decision.NodeIndex != 1 {
+		t.Fatalf("expected check stage pending work, got %+v", checkWork)
+	}
+	if !checkWork.Decision.ConflictAnswerOnTrunk {
+		t.Fatal("check decision lost ConflictAnswerOnTrunk")
+	}
+	checkRunID := checkWork.Decision.RunRequest.RunID
+	checkSpec := StageSpec{
+		RunID:                 checkRunID,
+		ItemID:                "item-a",
+		LaneID:                d.LaneID,
+		Node:                  &checkWork.Decision.Workflow.Stages[checkWork.Decision.NodeIndex],
+		BlockConflict:         checkWork.Decision.BlockConflict,
+		ConflictAnswerOnTrunk: conflictAnswerSkipsObjectorHead(checkWork.Decision),
+	}
+	checkBrief, err := (&LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath}).workflowNodeBrief(checkSpec, "", true, "")
+	if err != nil {
+		t.Fatalf("workflowNodeBrief check: %v", err)
+	}
+	if strings.Contains(checkBrief, oldBase+"..HEAD") {
+		t.Fatalf("check brief still tells check to diff stale objector_head_sha %s..HEAD:\n%s", oldBase, checkBrief)
+	}
+
+	// Write a passing verdict artifact for check and settle/gate/land on trunk.
+	verdictPath := filepath.Join(nodeOutputsDir(f.root, checkRunID), "verdict")
+	if err := os.MkdirAll(filepath.Dir(verdictPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(verdictPath, []byte(`{"verdict":"pass","read_paths":["briefs/item-a.md"],"contradictions":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	checkReportPath := filepath.Join(t.TempDir(), "check-report.md")
+	if err := os.WriteFile(checkReportPath, []byte("Checked item-a answer: pass.\nRESULT: done\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	checkRec := run.Record{
+		RunID: checkRunID, ItemID: "item-a", LaneID: d.LaneID, Backend: checkWork.Decision.RunRequest.Backend,
+		State: run.StateExited, ExitCode: countPtr(0),
+		StartedAt: at.Add(time.Second).Format(time.RFC3339), FinishedAt: at.Add(time.Second).Format(time.RFC3339),
+		EndCause:     run.EndNormalExit,
+		ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: checkReportPath}},
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if err := applyTerminal(tx, checkRec); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE lanes SET state='idle', retention_state='free', run_id=NULL, leased_until=NULL WHERE lane_id=?`, d.LaneID)
+		return err
+	})
+	l.mu.Lock()
+	l.gateLand.Gate.Active = true
+	l.gateLand.Land.Active = true
+	l.mu.Unlock()
+	defer func() {
+		l.mu.Lock()
+		l.gateLand.Gate.Active = false
+		l.gateLand.Land.Active = false
+		l.mu.Unlock()
+	}()
+	if stop, err := l.pass(ctx, &result); err != nil || stop != "" {
+		t.Fatalf("check settle pass: stop=%q err=%v", stop, err)
+	}
+	drainOwned(t, l, &result)
+	l.scanAndGate(ctx, &result)
+	l.examinations.Wait()
+	l.scanAndLand(ctx, &result)
+	l.examinations.Wait()
+	for {
+		comp, ok := l.tryRecvCompletion()
+		if !ok {
+			break
+		}
+		if comp.outcome.err != nil || comp.outcome.stop != "" {
+			t.Fatalf("coordinator completion: step=%s stop=%q err=%v", comp.step, comp.outcome.stop, comp.outcome.err)
+		}
+	}
+	if steps.lands.Load() != 1 {
+		t.Fatalf("land calls = %d, want 1", steps.lands.Load())
+	}
+	newTip := runGit(t, f.root, "rev-parse", TrunkRef)
+	if newTip == tip {
+		t.Fatal("trunk tip did not advance after landing conflict-answer")
+	}
+	if c, ok := conflictOf(t, f, "item-a"); !ok || c.Status != "answered" || c.WaitingOn != "build" {
+		t.Fatalf("conflict after landing = %+v (ok=%v), want answered/build", c, ok)
+	}
+	_ = answerHead
+}
+
+// When ObjectorHeadSHA has unlanded build commits on top of LastTakeInSHA, the first
+// conflict-answer@v1 dispatch preserves ObjectorHeadSHA. If that candidate is then
+// refused at landing with RefusalConflict, the retry must advance to current trunk tip
+// instead of re-pinning to the stale ObjectorHeadSHA.
+func TestConflictAnswerAfterLandingConflictRefusalStagesOnTrunkTip(t *testing.T) {
+	ctx := context.Background()
+	f, l := conflictAnswerFixture(t, true)
+	lastTakeIn := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	// Create an unlanded build commit on top of lastTakeIn to represent ObjectorHeadSHA.
+	lane := l.lanePath("lane-1")
+	runGit(t, lane, "checkout", "-q", "--detach", lastTakeIn)
+	writeForkFile(t, filepath.Join(lane, "build.txt"), "objector build commit\n")
+	runGit(t, lane, "add", "build.txt")
+	runGit(t, lane, "commit", "-qm", "wip: objector build commit")
+	objectorHead := runGit(t, lane, "rev-parse", "HEAD")
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state = 'blocked' WHERE item_id = 'item-a'`); err != nil {
+			return err
+		}
+		return item.RecordConflict(tx, item.Conflict{
+			ConflictID:      "conflict-item-a",
+			ItemID:          "item-a",
+			RunID:           "run-item-a-a1",
+			BodyRef:         "briefs/item-a.md#build-item-a",
+			Text:            "needs design clarification",
+			Status:          "raised",
+			WaitingOn:       "design",
+			ObjectorHeadSHA: objectorHead,
+			LastTakeInSHA:   lastTakeIn,
+		}, l.cfg.Now().UTC())
+	})
+	l.cfg.Lanes = []string{"lane-1"}
+
+	// Before any RefusalConflict: ObjectorHeadSHA has build commits, so it IS preserved.
+	p1 := decisionFor(t, l, "item-a")
+	if p1.decision.NodeBaseSHA != objectorHead {
+		t.Fatalf("before RefusalConflict: NodeBaseSHA = %s, want ObjectorHeadSHA %s", p1.decision.NodeBaseSHA, objectorHead)
+	}
+	if conflictAnswerSkipsObjectorHead(p1.decision) {
+		t.Fatal("before RefusalConflict: expected conflictAnswerSkipsObjectorHead to be false")
+	}
+
+	// Simulate attempt 2 failing at landing with RefusalConflict after trunk moved.
+	writeForkFile(t, filepath.Join(f.root, "briefs", "item-a.md"), "# Clarify item-a\n\n<!-- tillr: item id=\"item-a\" paths=\"tools/item-a/\" -->\n- **c1:** moved on trunk\n")
+	runGit(t, f.root, "add", "briefs/item-a.md")
+	runGit(t, f.root, "commit", "-qm", "docs: design doc moves on trunk")
+	tip := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	at := l.cfg.Now().UTC()
+	refusedRun := "run-item-a-a2-n2"
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if err := applyTerminal(tx, run.Record{
+			RunID: refusedRun, ItemID: "item-a", LaneID: "lane-1", Backend: "fixture",
+			State: run.StateExited, ExitCode: countPtr(0),
+			StartedAt: at.Format(time.RFC3339), FinishedAt: at.Format(time.RFC3339),
+			EndCause: run.EndNormalExit,
+		}); err != nil {
+			return err
+		}
+		return appendEffect(tx, RefusalKind, refusedRun, refusalPayload{
+			Step:          RefusalConflict,
+			ItemID:        "item-a",
+			LaneID:        "lane-1",
+			ConflictPaths: []string{"CONFLICT (content): Merge conflict in briefs/item-a.md"},
+			Detail:        "CONFLICT (content): Merge conflict in briefs/item-a.md",
+		}, at)
+	})
+
+	// After RefusalConflict: the retry must NOT pin to ObjectorHeadSHA and must stage on tip.
+	p2 := decisionFor(t, l, "item-a")
+	if p2.decision.NodeBaseSHA != "" {
+		t.Fatalf("after RefusalConflict: NodeBaseSHA = %s, want empty (trunk tip)", p2.decision.NodeBaseSHA)
+	}
+	if !conflictAnswerSkipsObjectorHead(p2.decision) {
+		t.Fatal("after RefusalConflict: expected conflictAnswerSkipsObjectorHead to be true")
+	}
+	ok, work2, err := l.applyPlan(ctx, p2, tip, l.cfg.Now())
+	if err != nil || !ok {
+		t.Fatalf("applyPlan after RefusalConflict: ok=%v err=%v", ok, err)
+	}
+	staged, err := l.stageDispatches(ctx, []Decision{work2.Decision}, tip, &LoopResult{})
+	if err != nil || len(staged) != 1 {
+		t.Fatalf("stageDispatches after RefusalConflict: err=%v staged=%d", err, len(staged))
+	}
+	if got := runGit(t, lane, "rev-parse", "HEAD"); got != tip {
+		t.Fatalf("lane HEAD after RefusalConflict = %s, want trunk tip %s (stale objector head %s)", got, tip, objectorHead)
 	}
 }

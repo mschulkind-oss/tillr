@@ -2526,9 +2526,10 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			LeftUndone:      decision.LeftUndone,
 			RepeatedUnfixed: decision.RepeatedUnfixed,
 			Returned:        decision.Returned, RepeatedCall: decision.RepeatedCall,
-			RetryCandidate: decision.RetryCandidate,
-			UnreadFooter:   decision.UnreadFooter,
-			AllowsNoChange: l.allowsNoChangeDecision(decision),
+			RetryCandidate:        decision.RetryCandidate,
+			UnreadFooter:          decision.UnreadFooter,
+			AllowsNoChange:        l.allowsNoChangeDecision(decision),
+			ConflictAnswerOnTrunk: conflictAnswerSkipsObjectorHead(decision),
 		}
 		if len(decision.LeftUndone) > 0 {
 			spec.Isolated = true
@@ -2540,7 +2541,7 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 		if decision.DesignContinuationFrom != "" {
 			spec.SessionID = decision.DesignerSessionID
 			spec.DesignContinuationHead = decision.DesignContinuationHead
-		} else if decision.BlockConflict != nil && decision.BlockConflict.TriageVersion == "" && decision.BlockConflict.ObjectorHeadSHA != "" {
+		} else if decision.BlockConflict != nil && decision.BlockConflict.TriageVersion == "" && decision.BlockConflict.ObjectorHeadSHA != "" && !conflictAnswerSkipsObjectorHead(decision) {
 			spec.KeptHeadSHA = decision.BlockConflict.ObjectorHeadSHA
 			spec.KeptItemBaseSHA = decision.BlockConflict.LastTakeInSHA
 			if spec.KeptItemBaseSHA == "" {
@@ -2638,10 +2639,12 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			s := decision.Returned.WorkerSession
 			spec.KeptHeadSHA = s.HeadSHA
 			spec.KeptItemBaseSHA = s.BaseSHA
-		} else if (decision.Reason == ReasonReturned || (decision.Reason == ReasonConflictAnswered && conflictBuildReturn(decision.Returned))) && decision.Returned != nil && !request.SessionTurn &&
-			((decision.Returned.WorkerSession != nil && decision.LaneID == decision.Returned.WorkerSession.LaneID) ||
-				decision.Returned.Cause == RefusalConflict ||
-				(decision.Workflow != nil && decision.NodeIndex == 0)) {
+		} else if !request.SessionTurn &&
+			(((decision.Reason == ReasonReturned || ((decision.Reason == ReasonConflictAnswered || decision.Reason == ReasonConflictDesign) && conflictBuildReturn(decision.Returned))) && decision.Returned != nil &&
+				((decision.Returned.WorkerSession != nil && decision.LaneID == decision.Returned.WorkerSession.LaneID) ||
+					decision.Returned.Cause == RefusalConflict ||
+					(decision.Workflow != nil && decision.NodeIndex == 0))) ||
+				(conflictAnswerSkipsObjectorHead(decision) && decision.NodeIndex == 0 && decision.DesignContinuationHead == "")) {
 			// A conflict-answer run returned after a conflict carries ReasonConflictAnswered, not
 			// ReasonReturned, but it is reset the same way: left on its stale base it would
 			// repeat the identical rebase conflict on every attempt.
@@ -3883,7 +3886,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 		nodeBase := l.settleBase(lane, mainSHA)
 		if decision.DesignContinuationHead != "" {
 			nodeBase = decision.DesignContinuationHead
-		} else if decision.BlockConflict.ObjectorHeadSHA != "" {
+		} else if decision.BlockConflict.ObjectorHeadSHA != "" && !conflictAnswerSkipsObjectorHead(decision) {
 			nodeBase = decision.BlockConflict.ObjectorHeadSHA
 		}
 		headSHA := l.headOf(ctx, lane)
@@ -3953,7 +3956,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 			class = AttemptAnswered
 		}
 	}
-	if (request.Backend != "command" && (footer == "blocked" || (contract && footer == "trunk-broken")) && (!contract || endingNote == "")) || (decision.BlockConflict != nil && decision.BlockConflict.TriageVersion != "" && l.headOf(ctx, lane) == l.laneBase(lane)) || (decision.BlockConflict != nil && decision.BlockConflict.TriageVersion == "" && designNextActor(log) != "" && (l.headOf(ctx, lane) == l.settleBase(lane, mainSHA) || l.headOf(ctx, lane) == decision.DesignContinuationHead || (decision.BlockConflict.ObjectorHeadSHA != "" && l.headOf(ctx, lane) == decision.BlockConflict.ObjectorHeadSHA))) {
+	if (request.Backend != "command" && (footer == "blocked" || (contract && footer == "trunk-broken")) && (!contract || endingNote == "")) || (decision.BlockConflict != nil && decision.BlockConflict.TriageVersion != "" && l.headOf(ctx, lane) == l.laneBase(lane)) || (decision.BlockConflict != nil && decision.BlockConflict.TriageVersion == "" && designNextActor(log) != "" && (l.headOf(ctx, lane) == l.settleBase(lane, mainSHA) || l.headOf(ctx, lane) == decision.DesignContinuationHead || (decision.BlockConflict.ObjectorHeadSHA != "" && !conflictAnswerSkipsObjectorHead(decision) && l.headOf(ctx, lane) == decision.BlockConflict.ObjectorHeadSHA))) {
 		// A report from a run staged on a base that lacked what made the item ready is
 		// about the staging, which neither the design seat nor the owner can change.
 		if stale, err := l.staleBlockedReport(ctx, decision); err != nil {
@@ -3997,7 +4000,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	if err != nil {
 		return laneOutcome{err: &runPinError{Ref: pinRef(request.RunID), Err: fmt.Errorf("reading lane %s HEAD: %w", lane, err)}}
 	}
-	noNewCommit := headSHA == baseSHA || headSHA == decision.DesignContinuationHead || (decision.BlockConflict != nil && decision.BlockConflict.ObjectorHeadSHA != "" && headSHA == decision.BlockConflict.ObjectorHeadSHA)
+	noNewCommit := headSHA == baseSHA || headSHA == decision.DesignContinuationHead || (decision.BlockConflict != nil && decision.BlockConflict.ObjectorHeadSHA != "" && !conflictAnswerSkipsObjectorHead(decision) && headSHA == decision.BlockConflict.ObjectorHeadSHA)
 	if decision.Returned != nil && decision.Returned.WorkerSession != nil && !verifyNoVerdictReturn(decision.Returned) && decision.Returned.Cause != RefusalPlanOutput {
 		previous := decision.Returned.WorkerSession.HeadSHA
 		// An evaluator can ask for evidence without asking for a code change, and a resumed
@@ -4173,7 +4176,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	candidate := Candidate{
 		ItemID: request.ItemID, LaneID: lane, RunID: request.RunID, TickID: tick,
 		Worktree: target, BaseRef: baseRef, BaseSHA: baseSHA, HeadSHA: headSHA,
-		Request: &request, Seat: decision.Seat, Workflow: decision.WorkflowRef(), BlockConflict: copyBlockConflict(decision.BlockConflict, decision.ConflictID), SplitCall: decision.SplitCall, RewriteCall: decision.RewriteCall,
+		Request: &request, Seat: decision.Seat, Workflow: decision.WorkflowRef(), BlockConflict: copyBlockConflict(decision.BlockConflict, decision.ConflictID), ConflictAnswerOnTrunk: conflictAnswerSkipsObjectorHead(decision), SplitCall: decision.SplitCall, RewriteCall: decision.RewriteCall,
 	}
 	if err := l.attachWorkflowJudge(ctx, decision, &candidate); err != nil {
 		return laneOutcome{err: err}
@@ -4834,7 +4837,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 		}
 		if candidate.BlockConflict != nil && candidate.LandingKind != "early" {
 			answerCand := candidate
-			if candidate.BlockConflict.ObjectorHeadSHA != "" {
+			if candidate.BlockConflict.ObjectorHeadSHA != "" && !candidate.ConflictAnswerOnTrunk && !objectorHeadStale(candidate.BlockConflict) {
 				answerCand.BaseSHA = candidate.BlockConflict.ObjectorHeadSHA
 			}
 			triage := candidate.BlockConflict.TriageVersion != ""
@@ -4902,7 +4905,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 				c.Text += "\nDesign run " + candidate.RunID + " did not amend the blocked item block " + ref
 			})
 		}
-		if candidate.BlockConflict != nil && candidate.LandingKind != "early" && candidate.BlockConflict.TriageVersion == "" && candidate.BlockConflict.ObjectorHeadSHA != "" {
+		if candidate.BlockConflict != nil && candidate.LandingKind != "early" && candidate.BlockConflict.TriageVersion == "" && candidate.BlockConflict.ObjectorHeadSHA != "" && !candidate.ConflictAnswerOnTrunk && !objectorHeadStale(candidate.BlockConflict) {
 			if err := l.pinLane(ctx, candidate.LaneID, candidate.ItemID, candidate.RunID, candidate.HeadSHA); err != nil {
 				return "", false, err
 			}

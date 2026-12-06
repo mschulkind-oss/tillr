@@ -592,13 +592,13 @@ func (l *Loop) settleWorkflowOwnerQuestion(ctx context.Context, d Decision, rec 
 	if commitBase == "" || commitBase == base {
 		if d.DesignContinuationHead != "" {
 			commitBase = d.DesignContinuationHead
-		} else if d.BlockConflict.ObjectorHeadSHA != "" {
+		} else if d.BlockConflict.ObjectorHeadSHA != "" && !conflictAnswerSkipsObjectorHead(d) {
 			commitBase = d.BlockConflict.ObjectorHeadSHA
 		}
 	}
 	noNewCommit := head == "" || commitBase == "" || head == base || head == commitBase ||
 		(d.DesignContinuationHead != "" && head == d.DesignContinuationHead) ||
-		(d.BlockConflict.ObjectorHeadSHA != "" && head == d.BlockConflict.ObjectorHeadSHA)
+		(d.BlockConflict.ObjectorHeadSHA != "" && !conflictAnswerSkipsObjectorHead(d) && head == d.BlockConflict.ObjectorHeadSHA)
 	qFile := ""
 	if !noNewCommit {
 		def, err := l.readDefinition(ctx)
