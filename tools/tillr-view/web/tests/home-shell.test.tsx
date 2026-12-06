@@ -40,7 +40,7 @@ test("Home shell reads snapshot, passes and the planner's why rows; nav and paus
     while (walker.nextNode()) if (walker.currentNode.textContent?.includes(id)) expect(walker.currentNode.parentElement?.closest(".entity-link")).not.toBeNull();
   }
   expect((window.location.pathname + window.location.search)).toBe("/");
-  expect(screen.getByRole("navigation", { name: "Observatory" }).querySelectorAll("a")).toHaveLength(12);
+  expect(screen.getByRole("navigation", { name: "Observatory" }).querySelectorAll("a")).toHaveLength(13);
   expect(screen.getByRole("link", { name: "Alerts" }).getAttribute("href")).toBe("/alerts");
   expect(screen.getByRole("link", { name: "Admin" }).getAttribute("href")).toBe("/admin");
   expect(screen.getByRole("link", {name:"Designs"}).getAttribute("href")).toBe("/designs");

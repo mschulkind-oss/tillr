@@ -37,7 +37,7 @@ test("non-landing store hides Trunk nav and shows finished_by_state in LoopSumma
   const { container } = mountAppWithSnapshot(nonLanding);
   await screen.findByText(/finished: confirmed 2 · landed 0 · rejected 1/);
   const nav = screen.getByRole("navigation", { name: "Observatory" });
-  expect(nav.querySelectorAll("a")).toHaveLength(11);
+  expect(nav.querySelectorAll("a")).toHaveLength(12);
   expect(screen.queryByRole("link", { name: "Trunk" })).toBeNull();
   expect(screen.getByRole("link", { name: "Home" })).toBeTruthy();
   expect(screen.getByRole("link", { name: "Items" })).toBeTruthy();
@@ -53,7 +53,7 @@ test("git-landing store keeps Trunk nav visible", async () => {
   mountAppWithSnapshot(landing);
   await screen.findByRole("link", { name: "Trunk" });
   const nav = screen.getByRole("navigation", { name: "Observatory" });
-  expect(nav.querySelectorAll("a")).toHaveLength(12);
+  expect(nav.querySelectorAll("a")).toHaveLength(13);
 });
 
 test("ObservatoryHeaderBar hides PushPill, GateLine, and landed count when completes !== landing", () => {
