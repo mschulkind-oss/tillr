@@ -551,3 +551,149 @@ func TestReportedBlockWhaleAndDesignerFirstMigration(t *testing.T) {
 		}
 	})
 }
+
+func TestConflictDecisionRecoversOrphanedAwaitingDesignRun(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("exited-0 design run without settlement dispatches design instead of holding", func(t *testing.T) {
+		f, l := designConflictFixture(t)
+		designRunID := "run-item-a-a2-n1"
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if err := applyTerminal(tx, run.Record{
+				RunID:        designRunID,
+				ItemID:       "item-a",
+				LaneID:       "lane-1",
+				Backend:      "designer",
+				State:        run.StateExited,
+				ExitCode:     countPtr(0),
+				StartedAt:    "2026-12-05T01:15:00Z",
+				FinishedAt:   "2026-12-05T01:18:56Z",
+				ArtifactRefs: []run.ArtifactRef{},
+			}); err != nil {
+				return err
+			}
+			return item.RecordConflict(tx, item.Conflict{
+				ConflictID:  "conflict-run-item-a-a1",
+				ItemID:      "item-a",
+				RunID:       "run-item-a-a1",
+				BodyRef:     "docs/design/example.md#item-a",
+				Text:        "needs design",
+				Status:      "awaiting",
+				WaitingOn:   "design",
+				DesignRunID: designRunID,
+			}, l.cfg.Now())
+		})
+		d := decisionFor(t, l, "item-a").decision
+		if d.Action != ActionDispatch || d.Seat != "design" || d.BlockConflict == nil {
+			t.Fatalf("decision = %+v, want ActionDispatch on design seat", d)
+		}
+	})
+
+	t.Run("non-zero finished design run without pending work dispatches design", func(t *testing.T) {
+		f, l := designConflictFixture(t)
+		designRunID := "run-item-a-a2-n1"
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if err := applyTerminal(tx, run.Record{
+				RunID:        designRunID,
+				ItemID:       "item-a",
+				LaneID:       "lane-1",
+				Backend:      "designer",
+				State:        run.StateExited,
+				ExitCode:     countPtr(1),
+				StartedAt:    "2026-12-05T01:15:00Z",
+				FinishedAt:   "2026-12-05T01:18:56Z",
+				ArtifactRefs: []run.ArtifactRef{},
+			}); err != nil {
+				return err
+			}
+			return item.RecordConflict(tx, item.Conflict{
+				ConflictID:  "conflict-run-item-a-a1",
+				ItemID:      "item-a",
+				RunID:       "run-item-a-a1",
+				BodyRef:     "docs/design/example.md#item-a",
+				Text:        "needs design",
+				Status:      "awaiting",
+				WaitingOn:   "design",
+				DesignRunID: designRunID,
+			}, l.cfg.Now())
+		})
+		d := decisionFor(t, l, "item-a").decision
+		if d.Action != ActionDispatch || d.Seat != "design" || d.BlockConflict == nil {
+			t.Fatalf("decision = %+v, want ActionDispatch on design seat", d)
+		}
+	})
+
+	t.Run("still-running design run holds on conflict-design", func(t *testing.T) {
+		f, l := designConflictFixture(t)
+		designRunID := "run-item-a-a2-n1"
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at, artifact_refs, event_seq) VALUES (?, 'item-a', 'lane-1', 'designer', 'running', 1, 0, '[]', 1)`, designRunID); err != nil {
+				return err
+			}
+			return item.RecordConflict(tx, item.Conflict{
+				ConflictID:  "conflict-run-item-a-a1",
+				ItemID:      "item-a",
+				RunID:       "run-item-a-a1",
+				BodyRef:     "docs/design/example.md#item-a",
+				Text:        "needs design",
+				Status:      "awaiting",
+				WaitingOn:   "design",
+				DesignRunID: designRunID,
+			}, l.cfg.Now())
+		})
+		_ = ctx
+		lanes := l.cfg.Lanes
+		var got *Decision
+		fixtureRead(t, f, func(r *store.Reader) error {
+			answer, err := Why(r, Pass{Root: f.root, StorePath: f.storePath, Now: "2026-12-05T01:20:00Z", AvailableLanes: &lanes}, l.cfg.Policy, nil)
+			if err != nil {
+				return err
+			}
+			for i := range answer.Rows {
+				if answer.Rows[i].ItemID == "item-a" {
+					got = &answer.Rows[i].Decision
+					break
+				}
+			}
+			return nil
+		})
+		if got == nil || got.Action != ActionHold || got.Reason != ReasonConflictDesign {
+			t.Fatalf("decision = %+v, want ActionHold (%s)", got, ReasonConflictDesign)
+		}
+	})
+
+	t.Run("awaiting early cut with DesignBranchHeadSHA holds on conflict-design", func(t *testing.T) {
+		f, l := designConflictFixture(t)
+		designRunID := "run-item-a-a2-n1"
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if err := applyTerminal(tx, run.Record{
+				RunID:        designRunID,
+				ItemID:       "item-a",
+				LaneID:       "lane-1",
+				Backend:      "designer",
+				State:        run.StateExited,
+				ExitCode:     countPtr(0),
+				StartedAt:    "2026-12-05T01:15:00Z",
+				FinishedAt:   "2026-12-05T01:18:56Z",
+				ArtifactRefs: []run.ArtifactRef{},
+			}); err != nil {
+				return err
+			}
+			return item.RecordConflict(tx, item.Conflict{
+				ConflictID:          "conflict-run-item-a-a1",
+				ItemID:              "item-a",
+				RunID:               "run-item-a-a1",
+				BodyRef:             "docs/design/example.md#item-a",
+				Text:                "needs design",
+				Status:              "awaiting",
+				WaitingOn:           "design",
+				DesignRunID:         designRunID,
+				DesignBranchHeadSHA: "deadbeef",
+			}, l.cfg.Now())
+		})
+		d := decisionFor(t, l, "item-a").decision
+		if d.Action != ActionHold || d.Reason != ReasonConflictDesign {
+			t.Fatalf("decision = %+v, want ActionHold (%s)", d, ReasonConflictDesign)
+		}
+	})
+}
