@@ -1433,14 +1433,14 @@ func waitingRecordedStage(r *store.Reader, itemID string, run *storeRun) (string
 		runID = run.RunID
 		var step int
 		err := r.QueryRow(`SELECT COALESCE(MAX(CASE
-   WHEN kind = 'gate.verdict' THEN 4
+   WHEN kind IN ('gate.verdict','drain.gate-verdict') THEN 4
    WHEN kind = 'drain.refusal' THEN CASE json_extract(CASE WHEN json_valid(payload) THEN payload ELSE '{}' END, '$.step')
     WHEN 'no-op' THEN 1 WHEN 'fence' THEN 2
     WHEN 'words-missing' THEN 2 WHEN 'words-altered' THEN 2 WHEN 'idea-no-outcome' THEN 2
     WHEN 'eval-failed' THEN 3 WHEN 'judge-unreadable' THEN 3 WHEN 'gate' THEN 4
     WHEN 'land' THEN 5 WHEN 'conflict' THEN 5 ELSE 0 END
    ELSE 0 END), 0) FROM events
-   WHERE object_type = 'run' AND object_id = ? AND kind IN ('gate.verdict','drain.refusal')`, runID).Scan(&step)
+   WHERE object_type = 'run' AND object_id = ? AND kind IN ('gate.verdict','drain.gate-verdict','drain.refusal')`, runID).Scan(&step)
 		if err != nil && !isMissingTable(err) {
 			return "", err
 		}

@@ -45,7 +45,6 @@ var exchangeFiles = []exchangeFile{
 	{Kind: "gate.change", Name: "gate.change.json", Caller: "tillr-loop", Callee: "tillr-gate", Channel: channelFileRecord},
 	{Kind: "gate.plan", Name: "gate.plan.json", Caller: "tillr-gate", Callee: "tillr-loop", Channel: channelFileRecord},
 	{Kind: "gate.verdict", Name: "gate.verdict.json", Caller: "tillr-gate", Callee: "tillr-loop", Channel: channelStdoutRecord},
-	{Kind: "land.candidate", Name: "land.candidate.json", Caller: "tillr-land", Callee: "tillr-loop", Channel: channelFileRecord},
 	{Kind: "item.verdict", Name: "item.verdict.*.json", FileGlob: true, Caller: "tillr-item", Callee: "tillr-loop", Channel: channelFileRecord},
 	{Kind: "request", Name: "request.json", Caller: "tillr-drain", Callee: "tillr-run", Channel: channelArgv},
 }
@@ -53,15 +52,13 @@ var exchangeFiles = []exchangeFile{
 // artifactKinds is the closed set the artifact endpoint answers. A kind outside it is
 // a caller's mistake (400); a kind inside it that no writer produced is a 200 saying so.
 var artifactKinds = map[string]string{
-	"brief":          "brief.md",
-	"fence":          "fence.txt",
-	"base_sha":       "base_sha",
-	"request":        "request.json",
-	"gate.change":    "gate.change.json",
-	"gate.plan":      "gate.plan.json",
-	"gate.verdict":   "gate.verdict.json",
-	"land.candidate": "land.candidate.json",
-	"land.attempt":   "land.attempt.json",
+	"brief":        "brief.md",
+	"fence":        "fence.txt",
+	"base_sha":     "base_sha",
+	"request":      "request.json",
+	"gate.change":  "gate.change.json",
+	"gate.plan":    "gate.plan.json",
+	"gate.verdict": "gate.verdict.json",
 }
 
 // recordedArtifact is one file as the observatory found it: its bytes, its provenance

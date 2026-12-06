@@ -13,16 +13,15 @@ import (
 // spelled here because §5.9 forbids importing the package that declares them.
 const (
 	itemRecordKind = "item.record"
-	candidateKind  = "land.candidate"
-	attemptKind    = "land.attempt"
 	verdictKind    = "gate.verdict"
 	runRecordKind  = "run.record"
 	runRequestKind = "run.request"
 )
 
-// candidateStatus is one candidate with the records that bind it. LatestAttempt and
-// LatestVerdict are null when there is none: an absent attempt is a fact about the
-// candidate, not an error.
+// candidateStatus is one candidate from the store with its latest attempt. LatestAttempt
+// and LatestVerdict are null when there is none: an absent attempt is a fact about the
+// candidate, not an error. The record stream carries no candidates: no utility writes a
+// land.candidate or land.attempt record, so the stream assembly never reads one.
 type candidateStatus struct {
 	Candidate     candidate `json:"candidate"`
 	LatestAttempt *attempt  `json:"latest_attempt"`
@@ -59,12 +58,7 @@ type boardAssembly struct {
 // foreign keys, so every join is by an id a payload carries:
 //
 //   - the item record is the newest item.record whose payload's item_id is the subject;
-//   - the candidates are every land.candidate whose item_id is the subject, in stream
-//     order;
-//   - a candidate's latest land.attempt is the last land.attempt whose candidate_id is
-//     that candidate's, and its latest gate.verdict is the last gate.verdict whose
-//     tree_sha is that candidate's tree_sha — a verdict binds a tree, not a candidate
-//     id, which is why two candidates with the same tree share one verdict;
+//   - the candidates are empty: no utility writes a land.candidate record;
 //   - the runs are every run.record whose lane_id is a lane the subject was dispatched
 //     on.
 //
@@ -76,12 +70,9 @@ type boardAssembly struct {
 // in the subject rather than refused. Everything else absent is a null component.
 func (v view) assembleSubject(itemID string, source vantage.QuestionSource) (subjectAssembly, error) {
 	var (
-		assembly   subjectAssembly
-		candidates []candidate
-		runs       []runRecord
-		attempts   = map[string]*attempt{}
-		verdicts   = map[string]*verdict{}
-		lanes      = map[string]bool{}
+		assembly subjectAssembly
+		runs     []runRecord
+		lanes    = map[string]bool{}
 	)
 	for i, env := range v.records {
 		switch env.Kind {
@@ -96,26 +87,11 @@ func (v view) assembleSubject(itemID string, source vantage.QuestionSource) (sub
 				current := payload
 				assembly.item = &current
 			}
-		case candidateKind:
-			var payload candidate
-			if err := decodePayload(env, i, &payload); err != nil {
-				return subjectAssembly{}, err
-			}
-			if payload.ItemID == itemID {
-				candidates = append(candidates, payload)
-			}
-		case attemptKind:
-			var payload attempt
-			if err := decodePayload(env, i, &payload); err != nil {
-				return subjectAssembly{}, err
-			}
-			attempts[payload.CandidateID] = &payload
 		case verdictKind:
 			var payload verdict
 			if err := decodePayload(env, i, &payload); err != nil {
 				return subjectAssembly{}, err
 			}
-			verdicts[payload.TreeSHA] = &payload
 		case runRecordKind:
 			var payload runRecord
 			if err := decodePayload(env, i, &payload); err != nil {
@@ -133,7 +109,7 @@ func (v view) assembleSubject(itemID string, source vantage.QuestionSource) (sub
 		}
 	}
 
-	assembly.candidates = candidateStatuses(candidates, attempts, verdicts)
+	assembly.candidates = []candidateStatus{}
 
 	assembly.runs = make([]runRecord, 0, len(runs))
 	for _, r := range runs {
@@ -168,39 +144,16 @@ func (v view) assembleSubject(itemID string, source vantage.QuestionSource) (sub
 	return assembly, nil
 }
 
-// candidateStatuses binds each candidate to the records that judge it. The two joins
-// are by an id a payload carries: an attempt names its candidate_id, and a verdict
-// names the tree_sha it judged.
-func candidateStatuses(candidates []candidate, attempts map[string]*attempt, verdicts map[string]*verdict) []candidateStatus {
-	out := make([]candidateStatus, 0, len(candidates))
-	for _, c := range candidates {
-		status := candidateStatus{Candidate: c}
-		if c.CandidateID != "" {
-			status.LatestAttempt = attempts[c.CandidateID]
-		}
-		if c.TreeSHA != "" {
-			// An empty tree_sha binds nothing: a verdict that carries one is not a
-			// verdict about this candidate.
-			status.LatestVerdict = verdicts[c.TreeSHA]
-		}
-		out = append(out, status)
-	}
-	return out
-}
-
 // assembleBoard assembles the board from the record stream: the newest item.record per
-// item_id, every land.candidate in stream order, and every run.record in stream order.
+// item_id, and every run.record in stream order.
 // It is the stream-mode counterpart of the store board read, and the two must answer the
 // same shape — including the order, which is rankOrdered's rule in both.
 func (v view) assembleBoard() (boardAssembly, error) {
 	var (
-		board      boardAssembly
-		items      = map[string]itemRecord{}
-		order      []string
-		candidates []candidate
-		runs       []runRecord
-		attempts   = map[string]*attempt{}
-		verdicts   = map[string]*verdict{}
+		board boardAssembly
+		items = map[string]itemRecord{}
+		order []string
+		runs  []runRecord
 	)
 	for i, env := range v.records {
 		switch env.Kind {
@@ -214,24 +167,11 @@ func (v view) assembleBoard() (boardAssembly, error) {
 				order = append(order, payload.ItemID)
 			}
 			items[payload.ItemID] = payload
-		case candidateKind:
-			var payload candidate
-			if err := decodePayload(env, i, &payload); err != nil {
-				return boardAssembly{}, err
-			}
-			candidates = append(candidates, payload)
-		case attemptKind:
-			var payload attempt
-			if err := decodePayload(env, i, &payload); err != nil {
-				return boardAssembly{}, err
-			}
-			attempts[payload.CandidateID] = &payload
 		case verdictKind:
 			var payload verdict
 			if err := decodePayload(env, i, &payload); err != nil {
 				return boardAssembly{}, err
 			}
-			verdicts[payload.TreeSHA] = &payload
 		case runRecordKind:
 			var payload runRecord
 			if err := decodePayload(env, i, &payload); err != nil {
@@ -246,7 +186,7 @@ func (v view) assembleBoard() (boardAssembly, error) {
 		board.items = append(board.items, items[id])
 	}
 	board.items = rankOrdered(board.items)
-	board.candidates = candidateStatuses(candidates, attempts, verdicts)
+	board.candidates = []candidateStatus{}
 	board.runs = append([]runRecord{}, runs...)
 	return board, nil
 }

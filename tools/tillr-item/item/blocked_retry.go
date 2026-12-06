@@ -141,7 +141,7 @@ func isRunSuperseded(r *store.Reader, itemID, runID string) (bool, error) {
 func requiredRetryAck(r *store.Reader, runID, backend, runState string, exitCode sql.NullInt64) (string, error) {
 	var judged bool
 	if err := r.QueryRow(
-		`SELECT EXISTS (SELECT 1 FROM events WHERE kind = 'gate.verdict' AND object_type = 'run' AND object_id = ?)`,
+		`SELECT EXISTS (SELECT 1 FROM events WHERE kind IN ('gate.verdict', 'drain.gate-verdict') AND object_type = 'run' AND object_id = ?)`,
 		runID,
 	).Scan(&judged); err != nil {
 		return "", err

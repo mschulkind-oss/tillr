@@ -118,6 +118,20 @@ func TestFramesForEventMapping(t *testing.T) {
 			wantRunID:  runID,
 		},
 		{
+			name: "the drain's own verdict kind maps like the historical gate.verdict",
+			ev: event.Event{
+				Kind:       "drain.gate-verdict",
+				ObjectType: "run",
+				ObjectID:   &runID,
+				Payload:    json.RawMessage(`{"item_id":"item-7","result":"pass"}`),
+				At:         at,
+			},
+			seq:        117,
+			wantTopics: []string{notify.TopicGateFinished, notify.TopicGatePassed},
+			wantItemID: itemID,
+			wantRunID:  runID,
+		},
+		{
 			name: "red gate verdict maps to gate.finished only",
 			ev: event.Event{
 				Kind:       "gate.verdict",

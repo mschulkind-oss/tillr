@@ -21,12 +21,15 @@ import (
 const (
 	heavyMissKind = "view.heavy-misses"
 	landingKind   = "land.landing"
-	gateKind      = "gate.verdict"
-	revertKind    = "drain.revert"
-	fixerAddKind  = "item.add"
-	fixerLogsKind = "drain.fixer-logs"
-	fixerLinkKind = "drain.fixer-attached"
-	fixerDoneKind = "drain.fixer-proved"
+	gateKind      = "drain.gate-verdict"
+	// legacyGateKind is the name the drain wrote the same event under before it took a
+	// kind of its own; the rows stay in every store.
+	legacyGateKind = "gate.verdict"
+	revertKind     = "drain.revert"
+	fixerAddKind   = "item.add"
+	fixerLogsKind  = "drain.fixer-logs"
+	fixerLinkKind  = "drain.fixer-attached"
+	fixerDoneKind  = "drain.fixer-proved"
 )
 
 type heavyMissWindow struct {
@@ -92,7 +95,7 @@ func readHeavyMissEvents(ctx context.Context, path string) (snapshot, []event.Ev
 		if err != nil {
 			return err
 		}
-		events, err = r.EventsOfKind(0, landingKind, gateKind, revertKind, fixerAddKind, fixerLogsKind, fixerLinkKind, fixerDoneKind)
+		events, err = r.EventsOfKind(0, landingKind, gateKind, legacyGateKind, revertKind, fixerAddKind, fixerLogsKind, fixerLinkKind, fixerDoneKind)
 		return err
 	})
 	return snap, events, err
@@ -438,7 +441,7 @@ func assembleHeavyMisses(ctx context.Context, snap snapshot, events []event.Even
 	// and an association cannot borrow a fixer outcome recorded before it.
 	for i, e := range events {
 		switch e.Kind {
-		case gateKind:
+		case gateKind, legacyGateKind:
 			var g heavyMissGate
 			if err := heavyMissDecode(e, &g); err != nil {
 				return report, err

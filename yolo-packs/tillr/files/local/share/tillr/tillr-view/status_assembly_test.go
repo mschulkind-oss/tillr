@@ -110,33 +110,6 @@ func itemPayloadOf(id, designDoc string) map[string]any {
 	}
 }
 
-// candidatePayload is a land.candidate payload: design §5.4's field list.
-func candidatePayload(id, itemID, treeSHA string) map[string]any {
-	return map[string]any{
-		"candidate_id": id,
-		"item_id":      itemID,
-		"base_ref":     "refs/heads/master",
-		"base_sha":     "base_sha",
-		"head_sha":     "head_" + id,
-		"tree_sha":     treeSHA,
-		"state":        "enqueued",
-		"enqueued_at":  "2026-11-10T12:00:00Z",
-	}
-}
-
-// attemptPayload is a land.attempt payload: design §5.4's field list.
-func attemptPayload(id, candidateID, result string) map[string]any {
-	return map[string]any{
-		"attempt_id":   id,
-		"candidate_id": candidateID,
-		"verdict_id":   "verdict_" + id,
-		"result":       result,
-		"reason":       "verdict-failed",
-		"trunk_before": "trunk_sha",
-		"trunk_after":  "trunk_sha",
-	}
-}
-
 // verdictPayload is a gate.verdict payload: design §5.7's field list.
 func verdictPayload(id, treeSHA, result string) map[string]any {
 	return map[string]any{
@@ -308,22 +281,13 @@ func runViewStderr(t *testing.T, args ...string) (int, []byte, string) {
 }
 
 // The full assembly: the item record, the open questions read from the design document
-// it points at, its candidates each with the latest land.attempt and the latest
-// gate.verdict binding its tree, and its runs.
-//
-// Negative control: the second candidate has neither an attempt nor a verdict, so a
-// face that attached the first candidate's records to every candidate fails below.
+// it points at, an empty candidate list (no utility writes land.candidate records),
+// and its runs.
 func TestStatusAssemblesTheSubjectFromRecords(t *testing.T) {
 	root, doc := designDoc(t, designWithQuestions)
 	path := recordsFile(t,
 		recordOf(t, "item.record", "r-1", &record.Subject{Kind: "item", ID: "item_042"},
 			itemPayloadOf("item_042", doc)),
-		recordOf(t, "land.candidate", "r-2", &record.Subject{Kind: "candidate", ID: "cand_1"},
-			candidatePayload("cand_1", "item_042", "tree_1")),
-		recordOf(t, "land.candidate", "r-3", &record.Subject{Kind: "candidate", ID: "cand_2"},
-			candidatePayload("cand_2", "item_042", "tree_2")),
-		recordOf(t, "land.attempt", "r-4", &record.Subject{Kind: "candidate", ID: "cand_1"},
-			attemptPayload("attempt_1", "cand_1", "isolated")),
 		recordOf(t, "gate.verdict", "r-5", &record.Subject{Kind: "candidate", ID: "cand_1"},
 			verdictPayload("verdict_1", "tree_1", "fail")),
 		recordOf(t, "run.request", "r-6", &record.Subject{Kind: "run", ID: "run_1"},
@@ -372,23 +336,8 @@ func TestStatusAssemblesTheSubjectFromRecords(t *testing.T) {
 		t.Fatalf("questions_source is %q, want %q", status.Payload.QuestionsSource, doc)
 	}
 
-	if len(status.Payload.Candidates) != 2 {
-		t.Fatalf("the report carries %d candidates, want 2: %s", len(status.Payload.Candidates), out)
-	}
-	first, second := status.Payload.Candidates[0], status.Payload.Candidates[1]
-	if first.Candidate.CandidateID != "cand_1" || second.Candidate.CandidateID != "cand_2" {
-		t.Fatalf("the candidates are %q and %q, want stream order",
-			first.Candidate.CandidateID, second.Candidate.CandidateID)
-	}
-	if first.LatestAttempt == nil || first.LatestAttempt.AttemptID != "attempt_1" {
-		t.Fatalf("cand_1's latest attempt is %+v", first.LatestAttempt)
-	}
-	if first.LatestVerdict == nil || first.LatestVerdict.VerdictID != "verdict_1" {
-		t.Fatalf("cand_1's latest verdict is %+v", first.LatestVerdict)
-	}
-	if second.LatestAttempt != nil || second.LatestVerdict != nil {
-		t.Fatalf("cand_2 carries records it has none of: %+v %+v",
-			second.LatestAttempt, second.LatestVerdict)
+	if len(status.Payload.Candidates) != 0 {
+		t.Fatalf("the stream carries no candidates, but the report has %d: %s", len(status.Payload.Candidates), out)
 	}
 
 	if len(status.Payload.Runs) != 2 {
@@ -399,105 +348,24 @@ func TestStatusAssemblesTheSubjectFromRecords(t *testing.T) {
 	}
 }
 
-// "Latest" is stream order, not created_at: the stream is the order the records were
-// emitted, and two records can share a timestamp.
-//
-// Negative control: the two attempts and the two verdicts in this fixture carry the
-// same created_at, so a face that ordered by timestamp cannot pick the later one.
-func TestStatusReportsTheLatestAttemptAndVerdict(t *testing.T) {
-	path := recordsFile(t,
-		recordOf(t, "item.record", "r-1", &record.Subject{Kind: "item", ID: "item_042"},
-			itemPayloadOf("item_042", "")),
-		recordOf(t, "land.candidate", "r-2", &record.Subject{Kind: "candidate", ID: "cand_1"},
-			candidatePayload("cand_1", "item_042", "tree_1")),
-		recordOf(t, "land.attempt", "r-3", &record.Subject{Kind: "candidate", ID: "cand_1"},
-			attemptPayload("attempt_1", "cand_1", "refused")),
-		recordOf(t, "land.attempt", "r-4", &record.Subject{Kind: "candidate", ID: "cand_1"},
-			attemptPayload("attempt_2", "cand_1", "landed")),
-		recordOf(t, "gate.verdict", "r-5", &record.Subject{Kind: "candidate", ID: "cand_1"},
-			verdictPayload("verdict_1", "tree_1", "fail")),
-		recordOf(t, "gate.verdict", "r-6", &record.Subject{Kind: "candidate", ID: "cand_1"},
-			verdictPayload("verdict_2", "tree_1", "pass")),
-	)
-
-	code, out := runView(t, "status", "--records", path, "--item", "item_042")
-	if code != 0 {
-		t.Fatalf("status exited %d: %s", code, out)
-	}
-	status := decodeAssembled(t, out)
-	if len(status.Payload.Candidates) != 1 {
-		t.Fatalf("the report carries %d candidates, want 1", len(status.Payload.Candidates))
-	}
-	candidate := status.Payload.Candidates[0]
-	if candidate.LatestAttempt == nil || candidate.LatestAttempt.AttemptID != "attempt_2" {
-		t.Fatalf("the latest attempt is %+v, want attempt_2", candidate.LatestAttempt)
-	}
-	if candidate.LatestVerdict == nil || candidate.LatestVerdict.VerdictID != "verdict_2" {
-		t.Fatalf("the latest verdict is %+v, want verdict_2", candidate.LatestVerdict)
-	}
-}
-
-// A verdict binds a tree, not a candidate id: that is what §5.7's tree_sha is for, and
-// it is why a verdict can be reused across candidates with the same tree.
-//
-// Negative control: the second candidate's tree is the first's, so a face that keyed
-// verdicts by candidate id would report null for it.
-func TestStatusBindsAVerdictToATreeNotACandidate(t *testing.T) {
-	path := recordsFile(t,
-		recordOf(t, "item.record", "r-1", &record.Subject{Kind: "item", ID: "item_042"},
-			itemPayloadOf("item_042", "")),
-		recordOf(t, "land.candidate", "r-2", &record.Subject{Kind: "candidate", ID: "cand_1"},
-			candidatePayload("cand_1", "item_042", "tree_shared")),
-		recordOf(t, "land.candidate", "r-3", &record.Subject{Kind: "candidate", ID: "cand_2"},
-			candidatePayload("cand_2", "item_042", "tree_shared")),
-		recordOf(t, "gate.verdict", "r-4", &record.Subject{Kind: "candidate", ID: "cand_1"},
-			verdictPayload("verdict_1", "tree_shared", "pass")),
-	)
-
-	code, out := runView(t, "status", "--records", path, "--item", "item_042")
-	if code != 0 {
-		t.Fatalf("status exited %d: %s", code, out)
-	}
-	status := decodeAssembled(t, out)
-	if len(status.Payload.Candidates) != 2 {
-		t.Fatalf("the report carries %d candidates, want 2", len(status.Payload.Candidates))
-	}
-	for _, candidate := range status.Payload.Candidates {
-		if candidate.LatestVerdict == nil || candidate.LatestVerdict.VerdictID != "verdict_1" {
-			t.Fatalf("%s reports verdict %+v, want verdict_1",
-				candidate.Candidate.CandidateID, candidate.LatestVerdict)
-		}
-	}
-}
-
-// An absent component is a fact about the candidate, not an error: null, and the face
+// An absent component is a fact about the item, not an error: null, and the face
 // still exits 0. An item with no design_doc has no questions, and that is null too —
 // not an empty list, which would be indistinguishable from a finished design.
 //
-// Negative control: the same face over a candidate that does have an attempt reports
-// it (TestStatusAssemblesTheSubjectFromRecords), so this is not a face that never
+// Negative control: the same face over an item that does have a design doc reports its
+// questions (TestStatusAssemblesTheSubjectFromRecords), so this is not a face that never
 // attaches anything.
 func TestStatusReportsAbsentComponentsAsNull(t *testing.T) {
 	path := recordsFile(t,
 		recordOf(t, "item.record", "r-1", &record.Subject{Kind: "item", ID: "item_042"},
 			itemPayloadOf("item_042", "")),
-		recordOf(t, "land.candidate", "r-2", &record.Subject{Kind: "candidate", ID: "cand_1"},
-			candidatePayload("cand_1", "item_042", "tree_1")),
 	)
 
 	code, out := runView(t, "status", "--records", path, "--item", "item_042")
 	if code != 0 {
-		t.Fatalf("want exit 0 for a candidate with no attempt, got %d: %s", code, out)
+		t.Fatalf("want exit 0 for an item with no design doc, got %d: %s", code, out)
 	}
 	status := decodeAssembled(t, out)
-	if len(status.Payload.Candidates) != 1 {
-		t.Fatalf("the report carries %d candidates, want 1", len(status.Payload.Candidates))
-	}
-	candidate := status.Payload.Candidates[0]
-	if candidate.LatestAttempt != nil || candidate.LatestVerdict != nil {
-		t.Fatalf("a candidate with no records reports %+v %+v",
-			candidate.LatestAttempt, candidate.LatestVerdict)
-	}
 	if !fieldIsNull(t, out, "questions") {
 		t.Fatalf("an item with no design_doc reports questions as a list, not null: %s", out)
 	}
@@ -860,8 +728,6 @@ func TestStatusReportsTheBoardFromARecordStream(t *testing.T) {
 		recordOf(t, "item.record", "r-2", &record.Subject{Kind: "item", ID: "item_043"},
 			itemPayloadOf("item_043", "")),
 		recordOf(t, "item.record", "r-3", &record.Subject{Kind: "item", ID: "item_042"}, stale),
-		recordOf(t, "land.candidate", "r-4", &record.Subject{Kind: "candidate", ID: "cand_1"},
-			candidatePayload("cand_1", "item_042", "tree_1")),
 		recordOf(t, "gate.verdict", "r-5", &record.Subject{Kind: "candidate", ID: "cand_1"},
 			verdictPayload("verdict_1", "tree_1", "pass")),
 		recordOf(t, "run.record", "r-6", &record.Subject{Kind: "run", ID: "run_1"},
@@ -883,11 +749,8 @@ func TestStatusReportsTheBoardFromARecordStream(t *testing.T) {
 	if status.Payload.Items[0].State != "ready" {
 		t.Fatalf("item_042 reports state %q, want its newest record's ready", status.Payload.Items[0].State)
 	}
-	if len(status.Payload.Candidates) != 1 {
-		t.Fatalf("the board report carries %d candidates, want 1", len(status.Payload.Candidates))
-	}
-	if candidate := status.Payload.Candidates[0]; candidate.LatestVerdict == nil || candidate.LatestVerdict.VerdictID != "verdict_1" {
-		t.Fatalf("the board candidate's verdict is %+v", status.Payload.Candidates[0].LatestVerdict)
+	if len(status.Payload.Candidates) != 0 {
+		t.Fatalf("the board report carries %d candidates, want none", len(status.Payload.Candidates))
 	}
 	if len(status.Payload.Runs) != 1 || status.Payload.Runs[0].RunID != "run_1" {
 		t.Fatalf("the board runs are %+v", status.Payload.Runs)
@@ -1050,8 +913,6 @@ func TestStatusWritesNothing(t *testing.T) {
 	path := recordsFile(t,
 		recordOf(t, "item.record", "r-1", &record.Subject{Kind: "item", ID: "item_042"},
 			itemPayloadOf("item_042", doc)),
-		recordOf(t, "land.candidate", "r-2", &record.Subject{Kind: "candidate", ID: "cand_1"},
-			candidatePayload("cand_1", "item_042", "tree_1")),
 	)
 	before, err := os.ReadFile(path)
 	if err != nil {

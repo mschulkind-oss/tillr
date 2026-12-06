@@ -579,7 +579,7 @@ func runOutcome(run storeRun, verdicts map[string]gateVerdict, landed map[string
 // no events table answers none rather than failing: the gate's judgment is the join's
 // evidence, and its absence is an outcome the view names.
 func readGateVerdicts(r *store.Reader) (map[string]gateVerdict, error) {
-	rows, err := r.Query(`SELECT COALESCE(object_id, ''), payload FROM events WHERE kind = ? AND object_type = 'run' ORDER BY seq`, "gate.verdict")
+	rows, err := r.Query(`SELECT COALESCE(object_id, ''), payload FROM events WHERE kind IN (?, ?) AND object_type = 'run' ORDER BY seq`, "gate.verdict", "drain.gate-verdict")
 	if err != nil {
 		if isMissingTable(err) {
 			return map[string]gateVerdict{}, nil

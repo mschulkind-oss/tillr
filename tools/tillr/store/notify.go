@@ -226,7 +226,7 @@ func topicsForEvent(kind string, peek eventPayloadPeek) []string {
 	case "drain.candidate-ready", "drain.candidate", "drain.prepared-candidate", notify.TopicCandidateReady:
 		return []string{notify.TopicCandidateReady}
 
-	case "gate.verdict":
+	case "gate.verdict", "drain.gate-verdict":
 		green := isPassingVerdict(peek.Result) ||
 			isPassingVerdict(peek.Outcome) ||
 			(peek.Passed != nil && *peek.Passed)

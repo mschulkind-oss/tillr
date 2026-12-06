@@ -101,7 +101,7 @@ func gatePayloadDetails(kind string, payload map[string]any, gateWaitMS int64, s
 	var extra []string
 	if checks, ok := body["checks"].([]any); ok {
 		extra = append(extra, fmt.Sprintf("checks: %d", len(checks)))
-		if kind == "gate.verdict" {
+		if kind == "gate.verdict" || kind == "drain.gate-verdict" {
 			var failed []string
 			for _, item := range checks {
 				cm, ok := item.(map[string]any)
@@ -120,10 +120,10 @@ func gatePayloadDetails(kind string, payload map[string]any, gateWaitMS int64, s
 				extra = append(extra, "failed: "+strings.Join(failed, ", "))
 			}
 		}
-	} else if kind == "gate.verdict" && len(spanFailed) > 0 {
+	} else if (kind == "gate.verdict" || kind == "drain.gate-verdict") && len(spanFailed) > 0 {
 		extra = append(extra, "failed: "+strings.Join(spanFailed, ", "))
 	}
-	if kind == "gate.verdict" && gateWaitMS > 0 {
+	if (kind == "gate.verdict" || kind == "drain.gate-verdict") && gateWaitMS > 0 {
 		extra = append(extra, fmt.Sprintf("gate_slot_wait_ms: %d", gateWaitMS))
 	}
 	return extra
@@ -152,7 +152,7 @@ func scheduleSummary(kind, runID, objectType, objectID string, payload map[strin
 			}
 		}
 	}
-	if kind == "gate.plan" || kind == "gate.verdict" {
+	if kind == "gate.plan" || kind == "gate.verdict" || kind == "drain.gate-plan" || kind == "drain.gate-verdict" {
 		parts = append(parts, gatePayloadDetails(kind, payload, gateWaitMS, spanFailed)...)
 	}
 	return strings.Join(parts, " · ")
@@ -268,10 +268,10 @@ func readRunSchedule(r *store.Reader, run storeRun, loopDir string) ([]scheduleE
 			if scheduleNoise[kind] {
 				continue
 			}
-			if kind == "gate.plan" {
+			if kind == "gate.plan" || kind == "drain.gate-plan" {
 				gatePlanSeen = true
 			}
-			if kind == "gate.verdict" {
+			if kind == "gate.verdict" || kind == "drain.gate-verdict" {
 				gateVerdictSeen = true
 			}
 			payload := map[string]any{}
