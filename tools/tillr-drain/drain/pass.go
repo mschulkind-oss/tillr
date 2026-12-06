@@ -458,9 +458,11 @@ func foldPendingHistoryWithMeta(r *store.Reader, seq int64, s *pendingHistorySta
 				c.Request = work.Decision.RunRequest
 				c.Seat = work.Decision.Seat
 				work.Candidate = &c
+				// A newer candidate record is a rebased or re-prepared candidate; an
+				// earlier gate or judge verdict was for the pre-rebase head.
+				work.Gated, work.JudgeLanded = false, false
 				if clearedSettleFault[*e.ObjectID] {
 					work.Done = false
-					work.Gated = false
 					work.Examining = false
 					work.Examiner = nil
 					work.examinationStartedAt = time.Time{}
