@@ -42,15 +42,16 @@ var (
 // Config is one declarative composable loop configuration loaded from
 // config/tillr/loops/<id>.json.
 type Config struct {
-	Version       int                  `json:"version"`
-	ID            string               `json:"id"`
-	Kind          string               `json:"kind"`
-	Charters      []string             `json:"charters"`
-	Trigger       TriggerConfig        `json:"trigger"`
-	Prose         ProseConfig          `json:"prose"`
-	Mechanical    MechanicalConfig     `json:"mechanical"`
-	BugClassAudit *BugClassAuditConfig `json:"bug_class_audit,omitempty"`
-	DeepDiveAudit *DeepDiveAuditConfig `json:"deep_dive_audit,omitempty"`
+	Version        int                   `json:"version"`
+	ID             string                `json:"id"`
+	Kind           string                `json:"kind"`
+	Charters       []string              `json:"charters"`
+	Trigger        TriggerConfig         `json:"trigger"`
+	Prose          ProseConfig           `json:"prose"`
+	Mechanical     MechanicalConfig      `json:"mechanical"`
+	BugClassAudit  *BugClassAuditConfig  `json:"bug_class_audit,omitempty"`
+	DeepDiveAudit  *DeepDiveAuditConfig  `json:"deep_dive_audit,omitempty"`
+	SlowCheckAudit *SlowCheckAuditConfig `json:"slow_check_audit,omitempty"`
 }
 
 // TriggerConfig declares when a composable loop fires.
@@ -154,6 +155,28 @@ type CodeAnchorCheck struct {
 	Doc     string   `json:"doc"`
 	File    string   `json:"file"`
 	Symbols []string `json:"symbols"`
+}
+
+// SlowCheckAuditConfig configures gate verdict timing scanning and
+// fast/heavy check CPU and runtime regression budgets for slow-check-audit.
+type SlowCheckAuditConfig struct {
+	Window                  string                       `json:"window,omitempty"`
+	BaselineWindow          string                       `json:"baseline_window,omitempty"`
+	MinSamples              int                          `json:"min_samples,omitempty"`
+	ChecksDir               string                       `json:"checks_dir,omitempty"`
+	FastDefaultBudgetMS     int64                        `json:"fast_default_budget_ms,omitempty"`
+	HeavyDefaultBudgetMS    int64                        `json:"heavy_default_budget_ms,omitempty"`
+	FastDefaultCPUBudgetMS  int64                        `json:"fast_default_cpu_budget_ms,omitempty"`
+	HeavyDefaultCPUBudgetMS int64                        `json:"heavy_default_cpu_budget_ms,omitempty"`
+	MaxBaselineDeltaRatio   float64                      `json:"max_baseline_delta_ratio,omitempty"`
+	CheckBudgets            map[string]CheckBudgetConfig `json:"check_budgets,omitempty"`
+}
+
+// CheckBudgetConfig declares tier and runtime/CPU budget overrides for one gate check.
+type CheckBudgetConfig struct {
+	Tier        string `json:"tier,omitempty"`
+	BudgetMS    int64  `json:"budget_ms,omitempty"`
+	CPUBudgetMS int64  `json:"cpu_budget_ms,omitempty"`
 }
 
 // MatchesCharter reports whether the loop attaches to the given active charter.
@@ -347,6 +370,11 @@ func (c Config) Validate() error {
 			return errors.New("statemap-drift-audit requires deep_dive_audit.switch_audit.packages to be non-empty")
 		}
 	}
+	if c.SlowCheckAudit != nil {
+		if err := c.SlowCheckAudit.Validate(); err != nil {
+			return fmt.Errorf("slow_check_audit: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -459,6 +487,61 @@ func (s SwitchAuditConfig) Validate() error {
 			return fmt.Errorf("duplicate package %q", norm)
 		}
 		seen[norm] = true
+	}
+	return nil
+}
+
+// Validate checks SlowCheckAuditConfig fields.
+func (s SlowCheckAuditConfig) Validate() error {
+	if s.Window != "" {
+		d, err := time.ParseDuration(s.Window)
+		if err != nil {
+			return fmt.Errorf("window %q: %w", s.Window, err)
+		}
+		if d <= 0 {
+			return fmt.Errorf("window must be positive, got %s", s.Window)
+		}
+	}
+	if s.BaselineWindow != "" {
+		d, err := time.ParseDuration(s.BaselineWindow)
+		if err != nil {
+			return fmt.Errorf("baseline_window %q: %w", s.BaselineWindow, err)
+		}
+		if d <= 0 {
+			return fmt.Errorf("baseline_window must be positive, got %s", s.BaselineWindow)
+		}
+	}
+	if s.MinSamples < 0 {
+		return fmt.Errorf("min_samples must be >= 0, got %d", s.MinSamples)
+	}
+	if s.FastDefaultBudgetMS < 0 {
+		return fmt.Errorf("fast_default_budget_ms must be >= 0, got %d", s.FastDefaultBudgetMS)
+	}
+	if s.HeavyDefaultBudgetMS < 0 {
+		return fmt.Errorf("heavy_default_budget_ms must be >= 0, got %d", s.HeavyDefaultBudgetMS)
+	}
+	if s.FastDefaultCPUBudgetMS < 0 {
+		return fmt.Errorf("fast_default_cpu_budget_ms must be >= 0, got %d", s.FastDefaultCPUBudgetMS)
+	}
+	if s.HeavyDefaultCPUBudgetMS < 0 {
+		return fmt.Errorf("heavy_default_cpu_budget_ms must be >= 0, got %d", s.HeavyDefaultCPUBudgetMS)
+	}
+	if s.MaxBaselineDeltaRatio < 0 {
+		return fmt.Errorf("max_baseline_delta_ratio must be >= 0, got %v", s.MaxBaselineDeltaRatio)
+	}
+	for checkID, cb := range s.CheckBudgets {
+		if strings.TrimSpace(checkID) == "" {
+			return errors.New("check_budgets key must be non-empty")
+		}
+		if cb.Tier != "" && cb.Tier != "fast" && cb.Tier != "heavy" {
+			return fmt.Errorf("check_budgets[%q].tier %q must be fast or heavy", checkID, cb.Tier)
+		}
+		if cb.BudgetMS < 0 {
+			return fmt.Errorf("check_budgets[%q].budget_ms must be >= 0, got %d", checkID, cb.BudgetMS)
+		}
+		if cb.CPUBudgetMS < 0 {
+			return fmt.Errorf("check_budgets[%q].cpu_budget_ms must be >= 0, got %d", checkID, cb.CPUBudgetMS)
+		}
 	}
 	return nil
 }

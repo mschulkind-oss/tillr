@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "id": "slow-check-audit",
+  "kind": "meta-loop",
+  "charters": ["git-landing"],
+  "trigger": {
+    "type": "schedule",
+    "interval": "24h",
+    "every_landings": 50
+  },
+  "prose": {
+    "summary": "Scan recent gate verdict timings and CPU/runtime regressions across fast and heavy checks, compare p50/p95 durations against budgets and baseline deltas, and link or file deduplicated slow-check follow-up items.",
+    "instructions": "Run the recurring slow-check and gate-CPU regression audit: (1) scan recent gate.verdict and drain.gate-verdict events in .tillr/state.db across fast and heavy checks; (2) compute per-check p50/p95 runtime and CPU durations alongside baseline deltas; (3) record structured slow_check_scan evidence with check_id, tier, p50_ms, p95_ms, budget_ms, and baseline_delta_ms; (4) link every regressed check to an existing open slow-check item or file a deduplicated follow-up item in .tillr/state.db before closing the cycle.",
+    "context_inputs": [
+      "gate_verdict_events",
+      "check_budgets",
+      "window",
+      "baseline_window"
+    ]
+  },
+  "mechanical": {
+    "preconditions": [
+      {
+        "id": "store-readable",
+        "check": "store.accessible"
+      },
+      {
+        "id": "charter-match",
+        "check": "charter.matches"
+      }
+    ],
+    "evidence_required": [
+      {
+        "kind": "slow_check_scan",
+        "fields": [
+          "window_start",
+          "window_end",
+          "verdicts_scanned",
+          "checks_evaluated",
+          "regressions"
+        ]
+      }
+    ],
+    "postconditions": [
+      {
+        "id": "scan-recorded",
+        "predicate": "evidence.slow_check_scan.present"
+      },
+      {
+        "id": "regression-evidence-valid",
+        "predicate": "slow_check.evidence_valid"
+      },
+      {
+        "id": "regressions-tracked",
+        "predicate": "slow_check.regressions_tracked"
+      }
+    ],
+    "on_violation": "refuse-close"
+  },
+  "slow_check_audit": {
+    "window": "24h",
+    "baseline_window": "168h",
+    "min_samples": 3,
+    "checks_dir": "tools/gate/checks",
+    "fast_default_budget_ms": 2000,
+    "heavy_default_budget_ms": 40000,
+    "heavy_default_cpu_budget_ms": 120000,
+    "check_budgets": {
+      "documents": {
+        "tier": "fast",
+        "budget_ms": 2000
+      },
+      "go-affected": {
+        "tier": "heavy",
+        "budget_ms": 40000,
+        "cpu_budget_ms": 120000
+      },
+      "change-checks-test": {
+        "tier": "heavy",
+        "budget_ms": 40000,
+        "cpu_budget_ms": 120000
+      }
+    }
+  }
+}

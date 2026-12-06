@@ -473,3 +473,80 @@ func TestWatchAlertResponseConfigAndCheckpoints(t *testing.T) {
 		}
 	})
 }
+
+func TestSlowCheckAuditConfigAndCheckpoints(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cfg := loadRepoLoopConfig(t, "slow-check-audit")
+
+	if cfg.ID != "slow-check-audit" {
+		t.Fatalf("id = %q, want slow-check-audit", cfg.ID)
+	}
+	if !cfg.MatchesCharter(definition.GitLandingName) || cfg.MatchesCharter("compliance") {
+		t.Fatalf("unexpected charter attachment: %v", cfg.Charters)
+	}
+	if cfg.SlowCheckAudit == nil {
+		t.Fatal("expected slow_check_audit config block")
+	}
+	if cfg.SlowCheckAudit.FastDefaultBudgetMS != 2000 || cfg.SlowCheckAudit.HeavyDefaultBudgetMS != 40000 {
+		t.Fatalf("unexpected default budgets: %+v", cfg.SlowCheckAudit)
+	}
+
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+
+	t.Run("passes with empty regressions", func(t *testing.T) {
+		t.Parallel()
+		s := openTestStore(t)
+		cycle, err := StartCycle(ctx, s, cfg, json.RawMessage(`{}`), now)
+		if err != nil {
+			t.Fatalf("StartCycle: %v", err)
+		}
+		scan := json.RawMessage(`{
+			"window_start": 1000,
+			"window_end": 2000,
+			"verdicts_scanned": 5,
+			"checks_evaluated": [],
+			"regressions": []
+		}`)
+		if _, err := RecordEvidence(ctx, s, cycle.CycleID, "slow_check_scan", scan, now.Add(time.Minute)); err != nil {
+			t.Fatalf("RecordEvidence: %v", err)
+		}
+		res, err := CloseCycle(ctx, s, cycle.CycleID, "tillr-audit", now.Add(2*time.Minute))
+		if err != nil {
+			t.Fatalf("CloseCycle: %v (failures=%+v)", err, res.Failures)
+		}
+		if !res.OK || res.State != CycleStateClosed {
+			t.Fatalf("got ok=%v state=%q, want ok=true state=closed", res.OK, res.State)
+		}
+	})
+
+	t.Run("refuses malformed regression evidence and untracked regressions", func(t *testing.T) {
+		t.Parallel()
+		s := openTestStore(t)
+		cycle, err := StartCycle(ctx, s, cfg, json.RawMessage(`{}`), now)
+		if err != nil {
+			t.Fatalf("StartCycle: %v", err)
+		}
+		badScan := json.RawMessage(`{
+			"window_start": 1000,
+			"window_end": 2000,
+			"verdicts_scanned": 4,
+			"checks_evaluated": [],
+			"regressions": [
+				{
+					"check_id": "documents",
+					"tier": "invalid-tier",
+					"p50_ms": 2500,
+					"p95_ms": 3200,
+					"budget_ms": 2000
+				}
+			]
+		}`)
+		if _, err := RecordEvidence(ctx, s, cycle.CycleID, "slow_check_scan", badScan, now.Add(time.Minute)); err != nil {
+			t.Fatalf("RecordEvidence: %v", err)
+		}
+		res, err := CloseCycle(ctx, s, cycle.CycleID, "tillr-audit", now.Add(2*time.Minute))
+		assertRefusalContains(t, res, err, "regression-evidence-valid")
+		assertRefusalContains(t, res, err, "regressions-tracked")
+	})
+}

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr/loops"
 	"github.com/mschulkind-oss/tillr/store"
@@ -419,5 +420,85 @@ func TestTillrAuditStatemapDriftCLI(t *testing.T) {
 	}
 	if !switchFiled.Verify.OK || switchFiled.Cycle.State != loops.CycleStateClosed || switchFiled.SwitchAudit.SwitchesFlagged != 1 || switchFiled.SwitchAudit.Findings[0].ItemID == "" {
 		t.Fatalf("unexpected switch-filed result: %+v", switchFiled)
+	}
+}
+
+func TestTillrAuditCLISlowCheck(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tmp := t.TempDir()
+	storePath := filepath.Join(tmp, "state.db")
+	loopsDir := filepath.Join("..", "..", "..", "..", "config", "tillr", "loops")
+
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS items (
+			item_id TEXT PRIMARY KEY,
+			title TEXT NOT NULL,
+			task TEXT NOT NULL DEFAULT '',
+			state TEXT NOT NULL,
+			finding TEXT NOT NULL DEFAULT '',
+			intake_source TEXT NOT NULL DEFAULT '',
+			updated_at INTEGER NOT NULL DEFAULT 0
+		)`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	for i := 0; i < 3; i++ {
+		vid := "v-cli-" + string(rune('a'+i))
+		payload, _ := json.Marshal(map[string]any{
+			"verdict_id": vid,
+			"result":     "pass",
+			"checks": []map[string]any{
+				{"check_id": "documents", "duration_ms": 2600 + i*200, "execution": "ran"},
+			},
+		})
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Exec(
+				`INSERT INTO events (ts, kind, object_type, object_id, payload) VALUES (?, ?, ?, ?, ?)`,
+				now.Add(-time.Duration(i+1)*time.Minute).UnixMilli(), "gate.verdict", "gate_verdict", vid, string(payload),
+			)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = s.Close()
+
+	// 1. Without --auto-file -> refuses close on regressions-tracked (exit 1).
+	var out, errBuf bytes.Buffer
+	code := run(ctx, []string{"slow-check", "--store", storePath, "--loops-dir", loopsDir, "--by", "tester", "--json"}, &out, &errBuf)
+	if code != 1 {
+		t.Fatalf("slow-check without --auto-file exit=%d, want 1 (stdout=%s stderr=%s)", code, out.String(), errBuf.String())
+	}
+	var refused loops.SlowCheckRunResult
+	if err := json.Unmarshal(out.Bytes(), &refused); err != nil {
+		t.Fatalf("decoding refused slow-check JSON: %v (stdout=%s)", err, out.String())
+	}
+	if refused.Verify.OK || len(refused.Verify.Failures) == 0 || refused.Verify.Failures[0].ID != "regressions-tracked" {
+		t.Fatalf("expected regressions-tracked refusal, got %+v", refused.Verify)
+	}
+
+	// 2. With --auto-file -> files item and closes cleanly (exit 0).
+	out.Reset()
+	errBuf.Reset()
+	code = run(ctx, []string{"slow-check", "--store", storePath, "--loops-dir", loopsDir, "--by", "tester", "--auto-file", "--json"}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("slow-check with --auto-file exit=%d stdout=%s stderr=%s", code, out.String(), errBuf.String())
+	}
+	var filed loops.SlowCheckRunResult
+	if err := json.Unmarshal(out.Bytes(), &filed); err != nil {
+		t.Fatalf("decoding filed slow-check JSON: %v", err)
+	}
+	if !filed.Verify.OK || filed.Cycle.State != loops.CycleStateClosed {
+		t.Fatalf("expected closed cycle, got %+v", filed.Verify)
+	}
+	if len(filed.Report.Regressions) != 1 || filed.Report.Regressions[0].ItemID == "" {
+		t.Fatalf("expected 1 tracked regression with item_id, got %+v", filed.Report.Regressions)
 	}
 }

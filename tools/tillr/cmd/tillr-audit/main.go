@@ -26,6 +26,7 @@ const usage = `usage:
   tillr-audit audit-bugs --store <path> [--loops-dir <dir>] [--by <actor>] [--json]
   tillr-audit deep-dive --store <path> [--loop <id>] [--loops-dir <dir>] [--repo-root <dir>] [--statemap-bin <path>] [--by <actor>] [--auto-file] [--json]
   tillr-audit statemap-drift --store <path> [--loop <id>] [--loops-dir <dir>] [--repo-root <dir>] [--statemap-bin <path>] [--by <actor>] [--auto-file] [--json]
+  tillr-audit slow-check --store <path> [--loops-dir <dir>] [--checks-dir <dir>] [--by <actor>] [--auto-file] [--json]
 `
 
 func main() { os.Exit(run(context.Background(), os.Args[1:], os.Stdout, os.Stderr)) }
@@ -52,6 +53,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return cmdDeepDive(ctx, args[1:], "deep-dive-audit", stdout, stderr)
 	case "statemap-drift":
 		return cmdDeepDive(ctx, args[1:], "statemap-drift-audit", stdout, stderr)
+	case "slow-check":
+		return cmdSlowCheck(ctx, args[1:], stdout, stderr)
 	case "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
@@ -344,6 +347,58 @@ func cmdDeepDive(ctx context.Context, args []string, defaultLoop string, stdout,
 		res.Cycle.CycleID, res.Statemap.Status, res.SwitchAudit.SwitchesFlagged,
 		len(res.ReferenceAudit.DocsChecked), len(res.ReferenceAudit.AnchorsChecked),
 		len(res.ReferenceAudit.Findings))
+	return 0
+}
+
+func cmdSlowCheck(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("slow-check", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	storePath := fs.String("store", "", "path to .tillr/state.db")
+	loopsDir := fs.String("loops-dir", "config/tillr/loops", "directory containing slow-check-audit.json")
+	checksDir := fs.String("checks-dir", "", "optional directory containing gate check JSON configs")
+	by := fs.String("by", "tillr-audit", "closing actor")
+	autoFile := fs.Bool("auto-file", false, "link or file deduplicated items for regressed checks")
+	asJSON := fs.Bool("json", false, "output JSON")
+	if err := fs.Parse(args); err != nil || *storePath == "" || fs.NArg() != 0 {
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
+
+	cfg, err := loops.LoadConfig(filepath.Join(*loopsDir, "slow-check-audit.json"))
+	if err != nil {
+		fmt.Fprintf(stderr, "tillr-audit slow-check: %v\n", err)
+		return 1
+	}
+	s, err := store.Open(ctx, *storePath, true)
+	if err != nil {
+		fmt.Fprintf(stderr, "tillr-audit slow-check: %v\n", err)
+		return 1
+	}
+	defer s.Close()
+
+	res, err := loops.RunSlowCheckAudit(ctx, s, cfg, loops.SlowCheckOptions{
+		ChecksDir:           *checksDir,
+		AutoFileRegressions: *autoFile,
+	}, *by, time.Now().UTC())
+	if err != nil {
+		var refusal *loops.RefusalError
+		if errors.As(err, &refusal) {
+			if *asJSON {
+				writeJSON(stdout, res)
+			} else {
+				printVerifyText(stderr, res.Verify)
+			}
+			return 1
+		}
+		fmt.Fprintf(stderr, "tillr-audit slow-check: %v\n", err)
+		return 1
+	}
+	if *asJSON {
+		writeJSON(stdout, res)
+		return 0
+	}
+	fmt.Fprintf(stdout, "cycle=%s verdicts=%d checks=%d regressions=%d\n",
+		res.Cycle.CycleID, res.Report.VerdictsScanned, len(res.Report.ChecksEvaluated), len(res.Report.Regressions))
 	return 0
 }
 

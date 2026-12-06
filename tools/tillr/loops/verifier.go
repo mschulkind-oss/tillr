@@ -726,6 +726,10 @@ func evalPostcondition(
 		return evalDeepDiveFindingsTracked(r, latestByKind, allByKind)
 	case "deep_dive.switch_findings_tracked":
 		return evalDeepDiveSwitchFindingsTracked(r, latestByKind, allByKind)
+	case "slow_check.evidence_valid":
+		return evalSlowCheckEvidenceValid(latestByKind)
+	case "slow_check.regressions_tracked":
+		return evalSlowCheckRegressionsTracked(r, latestByKind, allByKind)
 	}
 
 	// evidence.<kind>.present
