@@ -7,7 +7,7 @@ summary: "The unfinished work on tillr, in the order it should be done and why: 
 
 # Roadmap — tillr
 
-**Reconciled:** 2026-11-30, against the tree and `uvx vantage-check index --roadmap docs/tillr/roadmap.md`.
+**Reconciled:** 2026-12-06, against the tree and `uvx vantage-check index --roadmap docs/tillr/roadmap.md`.
 
 This page holds unfinished work and its order. Each linked design owns its own state, next step
 and questions; work with no design has its only home here, with its outcome, reason and
@@ -122,8 +122,9 @@ switches.
 ## Milestone: Declarative Domain Policy & Core/Git-Landing Separation
 
 Ordered after the `statemap` core drain migrations: tie the remaining core-and-charter separation
-units together with declarative domain policy so `chart` and other non-Git consumers are
-first-class citizens on the same queue-and-graph substrate.
+units together with declarative domain policy (borrowing Gas City's best ideas without
+bi-directional `gc` runtime coupling) so `chart` and other non-Git consumers are first-class
+citizens on the same queue-and-graph substrate.
 
 1. [Core and `git-landing` charter separation](../design/tillr-core-and-git-landing.md)
    ([build plan](../design/tillr-core-and-git-landing-plan.md)): complete the remaining units
@@ -131,10 +132,26 @@ first-class citizens on the same queue-and-graph substrate.
    `blocked`-item waiting parity, charter `graph_policy` and `workflow-size-budget` hold, and
    `after-completion` hooks).
 
-2. **Declarative review/iteration loops, escalation ladders, and portable domain packs:** express
-   review and iteration loops, escalation ladders, and domain-specific policies declaratively in
-   portable domain packs (inspired by Gas City) so non-Git consumers such as `chart` declare their
-   lifecycle, review cadence, and escalation rules without branching `tillr` core code.
+2. [Declarative domain policy and core-vs.-domain boundary](../design/declarative-domain-policy.md)
+   (backed by [Gas City borrowing research](../research/gascity-borrowing.md)):
+   umbrella architecture splitting domain-agnostic `tillr` core from Git-landing specifics and
+   setting the `.sm` / TOML / JSON three-format contract.
+
+3. [P1: Declarative review and iteration loops](../design/declarative-review-loops.md):
+   first declarative build after `statemap` core migrations — adds `extends`, `[vars]`,
+   compile-time `condition`, layer-shadowed `description_file`, and orchestrator-driven `[check]`
+   review-fix subtrees (`0`/`75`/`78`/nonzero exit split) to extract hardcoded post-gate review
+   loops from `tools/tillr-drain/drain/`.
+
+4. [P2: Declarative escalation ladders and retry/exhaustion policy](../design/declarative-escalation-ladders.md):
+   after P1 because it consumes loop stall/failure outcomes — extracts `holdrules.Rules`,
+   escalation rung chains, and transient retry `on_exhausted` policies into validated declarative
+   config statically verified against `.sm` states and live executable handler registries.
+
+5. [P3: Portable domain packs and no-fork overrides](../design/portable-domain-packs.md):
+   after P1 and P2 because it bundles charters, loops, ladders, checks, and watch rules into
+   `packs.lock`-pinned domain packs with `[[patches.*]]` no-fork overrides and secret-by-pointer
+   `credentials.toml`, extracting `git-landing` from core so `chart` ships a clean peer pack.
 
 ## Milestone: Operational Audits on `composable-audit-loops` (`tillr-audit`)
 
