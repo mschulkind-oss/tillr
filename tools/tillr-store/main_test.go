@@ -22,10 +22,11 @@ import (
 var storeBin = testbin.New("tillr-store", ".", ".")
 
 func TestMain(m *testing.M) {
-	code := m.Run()
-	storeBin.Cleanup()
-	cleanupBuiltUtilities()
-	os.Exit(code)
+	os.Exit(func() int {
+		defer storeBin.Cleanup()
+		defer cleanupBuiltUtilities()
+		return m.Run()
+	}())
 }
 
 func run(t *testing.T, args ...string) (int, []byte) {

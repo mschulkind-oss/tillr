@@ -117,6 +117,38 @@ func TestRepositoryTestMainCleanup(t *testing.T) {
 	}
 }
 
+// testbinVars returns package-level var names initialized with testbin.New(...).
+func testbinVars(file *ast.File) []string {
+	var names []string
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for i, val := range vs.Values {
+				call, ok := val.(*ast.CallExpr)
+				if !ok {
+					continue
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok {
+					continue
+				}
+				pkg, ok := sel.X.(*ast.Ident)
+				if ok && pkg.Name == "testbin" && sel.Sel.Name == "New" && i < len(vs.Names) {
+					names = append(names, vs.Names[i].Name)
+				}
+			}
+		}
+	}
+	return names
+}
+
 // Compile the actual setup functions in a small process. The fake go command replaces
 // only the child binary build; the real Go compiler builds this probe. suite.Run models
 // successful/failed tests and a panic on the setup goroutine. An unrecovered panic on a
@@ -124,25 +156,128 @@ func TestRepositoryTestMainCleanup(t *testing.T) {
 // deliberately not claimed to be recoverable here.
 func probeCleanup(t *testing.T, path string, fset *token.FileSet, file *ast.File) {
 	t.Helper()
-	var source bytes.Buffer
-	source.WriteString(`package main
-import ("os"; "os/exec"; "path/filepath")
-var bin, binDir, gateBin, itemBin, wrapperBin, viewBin, testBinPath, testDefaultTraceDir, testRepoRoot string
-type suite struct{}
-func (*suite) Run() int {
-    switch os.Getenv("PROBE_MODE") {
-    case "fail": return 7
-    case "panic": panic("cleanup probe")
-    }
-    return 0
-}
-func main() { TestMain(&suite{}) }
-`)
+	var extracted []*ast.FuncDecl
 	for _, decl := range file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
 		if !ok || (fn.Name.Name != "TestMain" && fn.Name.Name != "runTests" && fn.Name.Name != "scratchRoot") {
 			continue
 		}
+		extracted = append(extracted, fn)
+	}
+
+	var usesExec, usesFilepath, usesCharterTemplateDir, usesCleanupBuiltUtilities bool
+	for _, fn := range extracted {
+		ast.Inspect(fn, func(n ast.Node) bool {
+			switch node := n.(type) {
+			case *ast.SelectorExpr:
+				if id, ok := node.X.(*ast.Ident); ok {
+					switch id.Name {
+					case "exec":
+						usesExec = true
+					case "filepath":
+						usesFilepath = true
+					}
+				}
+			case *ast.Ident:
+				switch node.Name {
+				case "charterTemplateDir":
+					usesCharterTemplateDir = true
+				case "cleanupBuiltUtilities":
+					usesCleanupBuiltUtilities = true
+				}
+			}
+			return true
+		})
+	}
+
+	lazyBins := testbinVars(file)
+	lazySet := make(map[string]bool, len(lazyBins))
+	for _, name := range lazyBins {
+		lazySet[name] = true
+	}
+
+	var source bytes.Buffer
+	source.WriteString("package main\nimport (\n\t\"os\"\n")
+	if usesExec {
+		source.WriteString("\t\"os/exec\"\n")
+	}
+	if usesFilepath {
+		source.WriteString("\t\"path/filepath\"\n")
+	}
+	source.WriteString(")\n")
+
+	var strVars []string
+	for _, name := range []string{
+		"bin", "binDir", "gateBin", "itemBin", "wrapperBin", "viewBin",
+		"testBinPath", "testDefaultTraceDir", "testRepoRoot", "charterTemplateDir",
+	} {
+		if !lazySet[name] {
+			strVars = append(strVars, name)
+		}
+	}
+	if len(strVars) > 0 {
+		source.WriteString("var " + strings.Join(strVars, ", ") + " string\n")
+	}
+
+	source.WriteString(`type probeBin struct {
+	name string
+	dir  string
+}
+var probeBins []*probeBin
+func newProbeBin(name string) *probeBin {
+	b := &probeBin{name: name}
+	probeBins = append(probeBins, b)
+	return b
+}
+func (b *probeBin) allocate() {
+	dir, err := os.MkdirTemp("", "testbin-"+b.name+"-")
+	if err != nil {
+		panic(err)
+	}
+	b.dir = dir
+}
+func (b *probeBin) Cleanup() {
+	if b.dir != "" {
+		_ = os.RemoveAll(b.dir)
+		b.dir = ""
+	}
+}
+`)
+	for _, name := range lazyBins {
+		source.WriteString("var " + name + " = newProbeBin(\"" + name + "\")\n")
+	}
+	if usesCleanupBuiltUtilities {
+		source.WriteString("var probeBuiltUtility = newProbeBin(\"builtUtility\")\n")
+		source.WriteString("func cleanupBuiltUtilities() { probeBuiltUtility.Cleanup() }\n")
+	}
+
+	source.WriteString(`type suite struct{}
+func (*suite) Run() int {
+	if os.Getenv("RUN_OUTPUT_HELPER") != "1" && os.Getenv("TILLR_HELPER_KILL") == "" {
+		for _, b := range probeBins {
+			b.allocate()
+		}
+`)
+	if usesCharterTemplateDir {
+		source.WriteString(`		dir, err := os.MkdirTemp("", "tillr-item-charter-")
+		if err != nil {
+			panic(err)
+		}
+		charterTemplateDir = dir
+`)
+	}
+	source.WriteString(`	}
+	switch os.Getenv("PROBE_MODE") {
+	case "fail":
+		return 7
+	case "panic":
+		panic("cleanup probe")
+	}
+	return 0
+}
+func main() { TestMain(&suite{}) }
+`)
+	for _, fn := range extracted {
 		var body bytes.Buffer
 		if err := printer.Fprint(&body, fset, fn); err != nil {
 			t.Fatal(err)
@@ -168,7 +303,13 @@ func main() { TestMain(&suite{}) }
 		mode, build string
 		code        int
 	}{
-		{"pass", "0", 0}, {"fail", "0", 7}, {"panic", "0", 2}, {"build-fail", "1", 1},
+		{"pass", "0", 0}, {"fail", "0", 7}, {"panic", "0", 2},
+	}
+	if usesExec {
+		cases = append(cases, struct {
+			mode, build string
+			code        int
+		}{"build-fail", "1", 1})
 	}
 	if filepath.Base(filepath.Dir(path)) == "tillr-drain" {
 		// The deliberately killed process helper must reuse its parent's resources.

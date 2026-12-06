@@ -45,10 +45,11 @@ func TestMain(m *testing.M) {
 	if os.Getenv("TILLR_HELPER_KILL") != "" {
 		os.Exit(m.Run()) // a helper process of owner_kill_test.go needs no binary
 	}
-	code := m.Run()
-	landBin.Cleanup()
-	itemBin.Cleanup()
-	os.Exit(code)
+	os.Exit(func() int {
+		defer landBin.Cleanup()
+		defer itemBin.Cleanup()
+		return m.Run()
+	}())
 }
 
 // The identity a fixture repository deploys. It is the value every fixture commit is made

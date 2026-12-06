@@ -15,9 +15,10 @@ import (
 var wrapperBin = testbin.New("tillr", ".", ".")
 
 func TestMain(m *testing.M) {
-	code := m.Run()
-	wrapperBin.Cleanup()
-	os.Exit(code)
+	os.Exit(func() int {
+		defer wrapperBin.Cleanup()
+		return m.Run()
+	}())
 }
 
 // nouns is the dispatch set under test, spelled here rather than imported so a wrapper
