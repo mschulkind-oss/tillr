@@ -285,6 +285,9 @@ func (l *Loop) keepSessionAlive(ctx context.Context, cancel context.CancelFunc) 
 					err = l.checkpointIfDue(ctx)
 					if err == nil {
 						l.recordProcessCPUIfDue(ctx)
+						if sweepErr := l.sweepStaleTmpDirsIfDue(); sweepErr != nil {
+							l.reportf("loop: tmp sweep: %v\n", sweepErr)
+						}
 					}
 				}
 				if err != nil {

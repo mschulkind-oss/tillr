@@ -1337,6 +1337,9 @@ func (l *Loop) runPasses(ctx context.Context, result *LoopResult) error {
 		endCPU := pt.StartPhase("record_process_cpu")
 		l.recordProcessCPUIfDue(ctx)
 		endCPU()
+		if err := l.sweepStaleTmpDirsIfDue(); err != nil {
+			l.reportf("loop: tmp sweep: %v\n", err)
+		}
 		l.mu.Lock()
 		dispatched := result.Dispatched
 		l.mu.Unlock()

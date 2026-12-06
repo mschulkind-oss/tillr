@@ -6,42 +6,72 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
+	"time"
 )
 
-const rootPIDNamespaceTarget = "pid:[4026531836]"
+const tmpSweepInterval = time.Minute
 
 // SweepStaleTmpDirs removes /tmp/t[chr]-<pid>-* directories owned by the current UID
 // whose <pid> is no longer present under /proc, leaving live-PID and foreign-UID
 // directories untouched.
 //
 // Inside a lane worker (TILLR_RUN_ID set), a scenario sandbox (TILLR_FAKE_STATE_DIR set),
-// or any nested Linux PID namespace (/proc/self/ns/pid != "pid:[4026531836]" or
-// /proc/self/status NSpid has more than one column), /proc only lists PIDs from
-// the inner namespace while /tmp may be shared with outer processes; sweeping there
-// would delete live outer /tmp/t[chr]-<pid>-* directories and is skipped.
+// or a nested Linux PID namespace (/proc/self/status NSpid has more than one column),
+// /proc only lists PIDs from the inner namespace while /tmp may be shared with outer
+// processes; sweeping there would delete live outer /tmp/t[chr]-<pid>-* directories and
+// is skipped. Single-level container PID namespaces (one NSpid column) have their own
+// matching /proc and /tmp and are swept.
 func SweepStaleTmpDirs(tmpRoot string) error {
-	if os.Getenv("TILLR_RUN_ID") != "" || os.Getenv("TILLR_FAKE_STATE_DIR") != "" || inNestedPIDNamespace("/proc/self/ns/pid", "/proc/self/status") {
-		return nil
-	}
-	return SweepStaleTmpDirsWith(tmpRoot, "/proc", os.Getuid(), nil)
+	return sweepStaleTmpDirs(tmpRoot, "/proc/self/status", "/proc")
 }
 
-func inNestedPIDNamespace(nsLinkPath, statusPath string) bool {
-	if target, err := os.Readlink(nsLinkPath); err == nil {
-		if pidNamespaceTargetIsNested(target) {
-			return true
-		}
+func sweepStaleTmpDirs(tmpRoot, statusPath, procRoot string) error {
+	if os.Getenv("TILLR_RUN_ID") != "" || os.Getenv("TILLR_FAKE_STATE_DIR") != "" || inNestedPIDNamespace(statusPath) {
+		return nil
 	}
+	return SweepStaleTmpDirsWith(tmpRoot, procRoot, os.Getuid(), nil)
+}
+
+// SweepStaleTmpDirsIfDue sweeps stale /tmp/t[chr]-<pid>-* directories at most once
+// per tmpSweepInterval, using the shared process-CPU snapshot under mu.
+// When tmpRoot is empty, it defaults to "/tmp" outside test binaries and skips
+// inside *.test binaries so unrelated tests do not touch host /tmp.
+func SweepStaleTmpDirsIfDue(mu *sync.Mutex, last **ProcessCPUSnapshot, tmpRoot string, now time.Time) error {
+	if tmpRoot == "" {
+		if len(os.Args) > 0 && strings.HasSuffix(os.Args[0], ".test") {
+			return nil
+		}
+		tmpRoot = defaultTmpPath
+	}
+	mu.Lock()
+	if *last == nil {
+		*last = &ProcessCPUSnapshot{at: now.UTC()}
+	}
+	snap := *last
+	at := now.UTC()
+	if !snap.hasTmpSweepBaseline {
+		snap.lastTmpSweepAt = at
+		snap.hasTmpSweepBaseline = true
+		mu.Unlock()
+		return nil
+	}
+	if at.Sub(snap.lastTmpSweepAt) < tmpSweepInterval {
+		mu.Unlock()
+		return nil
+	}
+	snap.lastTmpSweepAt = at
+	mu.Unlock()
+	return SweepStaleTmpDirs(tmpRoot)
+}
+
+func inNestedPIDNamespace(statusPath string) bool {
 	data, err := os.ReadFile(statusPath)
 	if err != nil {
 		return false
 	}
 	return statusHasNestedPIDNamespace(string(data))
-}
-
-func pidNamespaceTargetIsNested(target string) bool {
-	return strings.HasPrefix(target, "pid:[") && target != rootPIDNamespaceTarget
 }
 
 func statusHasNestedPIDNamespace(status string) bool {

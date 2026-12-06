@@ -83,6 +83,8 @@ type ProcessCPUSnapshot struct {
 	lastForkFailuresMax int64
 	lastTmpUsageAt      time.Time
 	hasTmpUsageBaseline bool
+	lastTmpSweepAt      time.Time
+	hasTmpSweepBaseline bool
 	lastRunScratchAt    time.Time
 	hasRunScratchScan   bool
 	runScratchSeeded    bool
@@ -132,6 +134,8 @@ func PrimeProcessCPU(mu *sync.Mutex, last **ProcessCPUSnapshot, procRoot string,
 		snap := snapshotFromSamples(at, samples)
 		snap.lastTmpUsageAt = at
 		snap.hasTmpUsageBaseline = true
+		snap.lastTmpSweepAt = at
+		snap.hasTmpSweepBaseline = true
 		*last = snap
 	}
 }
@@ -217,6 +221,8 @@ func RecordProcessCPUIfDue(ctx context.Context, p CPUTrackerParams) {
 	next.lastForkFailuresMax = (*p.Last).lastForkFailuresMax
 	next.lastTmpUsageAt = (*p.Last).lastTmpUsageAt
 	next.hasTmpUsageBaseline = (*p.Last).hasTmpUsageBaseline
+	next.lastTmpSweepAt = (*p.Last).lastTmpSweepAt
+	next.hasTmpSweepBaseline = (*p.Last).hasTmpSweepBaseline
 	next.lastRunScratchAt = (*p.Last).lastRunScratchAt
 	next.hasRunScratchScan = (*p.Last).hasRunScratchScan
 	next.runScratchSeeded = (*p.Last).runScratchSeeded

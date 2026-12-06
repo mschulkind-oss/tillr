@@ -133,6 +133,10 @@ func (l *Loop) processCPUSessionInfo() (string, bool) {
 	return l.sessionID, l.sessionInitialized
 }
 
+func (l *Loop) sweepStaleTmpDirsIfDue() error {
+	return procguard.SweepStaleTmpDirsIfDue(&l.processCPUMu, &l.lastProcessCPU, l.cfg.TmpUsagePath, l.cfg.Now())
+}
+
 func (l *Loop) recordProcessCPUIfDue(ctx context.Context) {
 	procguard.RecordProcessCPUIfDue(ctx, procguard.CPUTrackerParams{
 		Mu: &l.processCPUMu, Last: &l.lastProcessCPU, ProcRoot: l.procRoot, SelfPID: l.selfPID,

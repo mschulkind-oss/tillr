@@ -121,40 +121,65 @@ func TestSweepStaleTmpDirsSkipsInsideFakeSandbox(t *testing.T) {
 	}
 }
 
-func TestPIDNamespaceTargetIsNested(t *testing.T) {
-	t.Parallel()
-	if pidNamespaceTargetIsNested(rootPIDNamespaceTarget) {
-		t.Fatalf("root PID namespace target %q should not be treated as nested", rootPIDNamespaceTarget)
+func TestSweepStaleTmpDirsSingleColumnContainerSweepsDeadAndLeavesLive(t *testing.T) {
+	t.Setenv("TILLR_RUN_ID", "")
+	t.Setenv("TILLR_FAKE_STATE_DIR", "")
+
+	tmpRoot := t.TempDir()
+	procRoot := t.TempDir()
+	const livePID = 4242
+	const deadPID = 999991
+	if err := os.Mkdir(filepath.Join(procRoot, strconv.Itoa(livePID)), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	if !pidNamespaceTargetIsNested("pid:[4026533498]") {
-		t.Fatalf("non-root PID namespace target must be treated as nested")
+	statusPath := filepath.Join(t.TempDir(), "status")
+	if err := os.WriteFile(statusPath, []byte("Name:\ttillr-drain\nNSpid:\t42\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if pidNamespaceTargetIsNested("") || pidNamespaceTargetIsNested("mnt:[4026531840]") {
-		t.Fatalf("non-pid namespace target should not be treated as nested")
+
+	deadTC := filepath.Join(tmpRoot, "tc-"+strconv.Itoa(deadPID)+"-1")
+	deadTH := filepath.Join(tmpRoot, "th-"+strconv.Itoa(deadPID)+"-2")
+	deadTR := filepath.Join(tmpRoot, "tr-"+strconv.Itoa(deadPID)+"-3")
+	liveTC := filepath.Join(tmpRoot, "tc-"+strconv.Itoa(livePID)+"-1")
+	for _, dir := range []string{deadTC, deadTH, deadTR, liveTC} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := sweepStaleTmpDirs(tmpRoot, statusPath, procRoot); err != nil {
+		t.Fatalf("sweepStaleTmpDirs: %v", err)
+	}
+	for _, removed := range []string{deadTC, deadTH, deadTR} {
+		if _, err := os.Stat(removed); !os.IsNotExist(err) {
+			t.Fatalf("dead-PID dir %q still exists (err=%v)", removed, err)
+		}
+	}
+	if _, err := os.Stat(liveTC); err != nil {
+		t.Fatalf("expected live-PID dir %q to remain untouched, got err=%v", liveTC, err)
 	}
 }
 
-func TestInNestedPIDNamespaceDetectsNonRootNSLinkEvenWithSingleNSpid(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	nsLink := filepath.Join(dir, "pid")
-	if err := os.Symlink("pid:[4026533498]", nsLink); err != nil {
+func TestSweepStaleTmpDirsMultiColumnNestedSkips(t *testing.T) {
+	t.Setenv("TILLR_RUN_ID", "")
+	t.Setenv("TILLR_FAKE_STATE_DIR", "")
+
+	tmpRoot := t.TempDir()
+	procRoot := t.TempDir()
+	statusPath := filepath.Join(t.TempDir(), "status")
+	if err := os.WriteFile(statusPath, []byte("Name:\tgo\nNSpid:\t12345\t42\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	statusPath := filepath.Join(dir, "status")
-	if err := os.WriteFile(statusPath, []byte("Name:\tgo\nNSpid:\t42\n"), 0o600); err != nil {
+	outerDir := filepath.Join(tmpRoot, "tc-999991-1")
+	if err := os.Mkdir(outerDir, 0o700); err != nil {
 		t.Fatal(err)
-	}
-	if !inNestedPIDNamespace(nsLink, statusPath) {
-		t.Fatalf("expected non-root /proc/self/ns/pid symlink to be detected as nested even with single NSpid column")
 	}
 
-	rootLink := filepath.Join(dir, "pid-root")
-	if err := os.Symlink(rootPIDNamespaceTarget, rootLink); err != nil {
-		t.Fatal(err)
+	if err := sweepStaleTmpDirs(tmpRoot, statusPath, procRoot); err != nil {
+		t.Fatalf("sweepStaleTmpDirs: %v", err)
 	}
-	if inNestedPIDNamespace(rootLink, statusPath) {
-		t.Fatalf("expected root /proc/self/ns/pid symlink with single NSpid column not to be treated as nested")
+	if _, err := os.Stat(outerDir); err != nil {
+		t.Fatalf("expected outer-namespace dir %q to remain untouched in nested PID namespace, got err=%v", outerDir, err)
 	}
 }
 

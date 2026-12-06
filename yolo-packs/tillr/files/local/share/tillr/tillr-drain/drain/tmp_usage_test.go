@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -280,5 +281,93 @@ func TestTmpUsageLogsWriteFailureWithoutStoppingLoop(t *testing.T) {
 	l.recordProcessCPUIfDue(context.Background())
 	if got := readTmpUsageEvents(t, f.storePath); len(got) != 1 {
 		t.Fatalf("expected 1 %s event after lock release, got %d", TmpUsageKind, len(got))
+	}
+}
+
+func TestDrainLoopPeriodicallySweepsStaleTmpDirs(t *testing.T) {
+	t.Setenv("TILLR_RUN_ID", "")
+	t.Setenv("TILLR_FAKE_STATE_DIR", "")
+
+	f, l := passFixture(t, "item-a")
+	l.cfg.Steps = &recordingSteps{}
+	l.sessionID = "session-tmp-sweep-1"
+	l.sessionInitialized = true
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state = ?`, StateBlocked)
+		return err
+	})
+
+	fakeTmp := filepath.Join(t.TempDir(), "tmp")
+	if err := os.MkdirAll(fakeTmp, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	liveDir := filepath.Join(fakeTmp, "th-"+strconv.Itoa(os.Getpid())+"-1")
+	deadDir1 := filepath.Join(fakeTmp, "tc-99999991-1")
+	for _, dir := range []string{liveDir, deadDir1} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l.cfg.TmpUsagePath = fakeTmp
+	l.cfg.TmpUsageStatfs = func(string) (TmpStatfs, error) {
+		return TmpStatfs{FSType: "tmpfs", FSUsedBytes: 1 << 20, FSTotalBytes: 4 << 30}, nil
+	}
+
+	now := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	var mu sync.Mutex
+	l.cfg.Now = func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}
+	setNow := func(ts time.Time) {
+		mu.Lock()
+		now = ts
+		mu.Unlock()
+	}
+
+	// Baseline pass at t0: does not sweep yet.
+	if err := l.runPasses(context.Background(), &LoopResult{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(deadDir1); err != nil {
+		t.Fatalf("expected %q to remain at baseline t0, got %v", deadDir1, err)
+	}
+
+	// +30s: still under 1m sweep cadence.
+	setNow(now.Add(30 * time.Second))
+	if err := l.runPasses(context.Background(), &LoopResult{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(deadDir1); err != nil {
+		t.Fatalf("expected %q to remain at +30s, got %v", deadDir1, err)
+	}
+
+	// +1m: sweeps dead-PID dir while leaving live-PID dir untouched.
+	setNow(now.Add(30 * time.Second))
+	if err := l.runPasses(context.Background(), &LoopResult{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(deadDir1); !os.IsNotExist(err) {
+		t.Fatalf("expected dead-PID dir %q to be reaped at +1m, got err=%v", deadDir1, err)
+	}
+	if _, err := os.Stat(liveDir); err != nil {
+		t.Fatalf("expected live-PID dir %q to remain untouched, got %v", liveDir, err)
+	}
+
+	// +2m: a newly stranded dead-PID dir is also reaped on the next periodic pass.
+	deadDir2 := filepath.Join(fakeTmp, "tr-99999992-2")
+	if err := os.Mkdir(deadDir2, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	setNow(now.Add(time.Minute))
+	if err := l.runPasses(context.Background(), &LoopResult{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(deadDir2); !os.IsNotExist(err) {
+		t.Fatalf("expected second dead-PID dir %q to be reaped at +2m, got err=%v", deadDir2, err)
+	}
+	if _, err := os.Stat(liveDir); err != nil {
+		t.Fatalf("expected live-PID dir %q to remain untouched at +2m, got %v", liveDir, err)
 	}
 }
