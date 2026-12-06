@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/lanelease"
 	"github.com/mschulkind-oss/tillr-drain/lanestate"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -107,10 +108,21 @@ func (l *Loop) claimCandidateRelease(ctx context.Context, work *pendingWork, rea
 			if state != run.LaneStateIdle || runID != nil {
 				return nil
 			}
-			if _, err := run.LeaseLane(tx, c.LaneID, c.RunID, nil, l.cfg.Now()); err != nil {
+			curState, h, err := lanelease.ReadTxSnapshot(tx, c.LaneID, "")
+			if err != nil || !h.Found {
 				return err
 			}
-			if err := appendEffect(tx, examinationOwnerKind, c.RunID, owner, l.cfg.Now()); err != nil {
+			h.At = l.cfg.Now()
+			h.OnAcquireExamination = func(tx *store.Tx, runID string, at time.Time) error {
+				return appendEffect(tx, examinationOwnerKind, runID, owner, at)
+			}
+			if _, err := lanelease.Step(ctx, curState, lanelease.EventClaimExamination, lanelease.ClaimExaminationInput{
+				LaneID:  c.LaneID,
+				RunID:   c.RunID,
+				OwnerID: fmt.Sprintf("%d:%s", owner.PID, owner.Start),
+			}, h); errors.Is(err, lanelease.ErrUndeclaredTransition) {
+				return nil
+			} else if err != nil {
 				return err
 			}
 		}
@@ -147,9 +159,63 @@ func candidateReleaseOwned(r *store.Reader, c Candidate, owner *LoopOwner) (bool
 	return n == 1, err
 }
 
+// drainLeaseStatePolicy implements lanelease.StateVisitor so adding a new lane
+// lease state in lane-lease.sm forces compile-time handling in drain/.
+type drainLeaseStatePolicy struct{}
+
+type drainLeaseCapabilities struct {
+	canHandoffToReadOnlyGroup bool
+	canRestoreExamination     bool
+}
+
+func (drainLeaseStatePolicy) OnFree() drainLeaseCapabilities {
+	return drainLeaseCapabilities{canRestoreExamination: true}
+}
+func (drainLeaseStatePolicy) OnLeased() drainLeaseCapabilities {
+	return drainLeaseCapabilities{canHandoffToReadOnlyGroup: true}
+}
+func (drainLeaseStatePolicy) OnRetainingCandidate() drainLeaseCapabilities {
+	return drainLeaseCapabilities{}
+}
+func (drainLeaseStatePolicy) OnExamining() drainLeaseCapabilities {
+	return drainLeaseCapabilities{canHandoffToReadOnlyGroup: true}
+}
+func (drainLeaseStatePolicy) OnReadOnlyGroup() drainLeaseCapabilities {
+	return drainLeaseCapabilities{canRestoreExamination: true}
+}
+func (drainLeaseStatePolicy) OnPreserved() drainLeaseCapabilities  { return drainLeaseCapabilities{} }
+func (drainLeaseStatePolicy) OnReclaiming() drainLeaseCapabilities { return drainLeaseCapabilities{} }
+func (drainLeaseStatePolicy) OnReclaimed() drainLeaseCapabilities  { return drainLeaseCapabilities{} }
+
+func drainCapabilitiesForState(st lanelease.State) drainLeaseCapabilities {
+	caps, err := lanelease.Visit(st, drainLeaseStatePolicy{})
+	if err != nil {
+		return drainLeaseCapabilities{}
+	}
+	return caps
+}
+
 func clearCandidateRelease(tx *store.Tx, c Candidate, at time.Time) error {
-	if _, err := run.ReleaseLaneByRun(tx, c.LaneID, c.RunID, true, at); err != nil {
+	curState, h, err := lanelease.ReadTxSnapshot(tx, c.LaneID, "")
+	if err != nil {
 		return err
+	}
+	if h.Found && curState != lanelease.StateFree {
+		h.At = at
+		h.RequireLeased = true
+		h.OnReleaseExamination = func(tx *store.Tx, runID string, at time.Time) error {
+			return appendEffect(tx, examinationOwnerKind, runID, (*LoopOwner)(nil), at)
+		}
+		_, err = lanelease.Step(context.Background(), curState, lanelease.EventRelease, lanelease.ReleaseInput{
+			LaneID: c.LaneID,
+			RunID:  c.RunID,
+		}, h)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, lanelease.ErrUndeclaredTransition) {
+			return err
+		}
 	}
 	return appendEffect(tx, examinationOwnerKind, c.RunID, (*LoopOwner)(nil), at)
 }

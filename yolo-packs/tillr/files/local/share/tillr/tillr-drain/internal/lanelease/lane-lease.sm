@@ -1,0 +1,266 @@
+machine lane_lease
+  package lanelease
+  rationale:
+    Lane worktree lease, candidate retention, examination, and post-gate
+    read-only group handoff lifecycle in tillr-drain.
+    Governs legal transitions between single-writer leases, retained candidate
+    checkouts, no-expiry examination leases, shared read-only reader groups,
+    preserved checkouts, and idle lane reclamation so drain/ and statepartition/
+    share one verified vocabulary.
+
+state free initial
+  rationale: Lane checkout is idle, unleased, and available for a new worker lease, examination claim, or idle reclamation.
+
+state leased
+  rationale: Lane checkout is held by an active writer run under a live lease.
+
+state retaining-candidate
+  rationale: Lane checkout retains a finished run's unlanded candidate awaiting gate, verify, or landing (no-expiry retention lease).
+
+state examining
+  rationale: Lane checkout is held under a no-expiry examination lease while tillr-drain examines a finished run, releases a held candidate, or coordinates post-gate review.
+
+state read-only-group
+  rationale: Lane checkout is handed off to a read-only group ID so concurrent read-only post-gate readers for the same item share the lane without cross-item lease collision.
+
+state preserved
+  rationale: Lane checkout is preserved for inspection or failure recovery and excluded from ordinary worker dispatch until released or re-examined.
+
+state reclaiming
+  rationale: Idle ended-item lane row is mid-reclamation prior to deletion from the lanes table.
+
+state reclaimed terminal
+  rationale: Ended-item lane row has been deleted from the lanes table; no outgoing transitions are permitted.
+
+event lease
+  input  { LaneID string, RunID string, HasExpiry bool }
+  output { LeaseEpoch int64 }
+
+event retain_candidate
+  input  { LaneID string, RunID string }
+  output { LeaseEpoch int64 }
+
+event claim_examination
+  input  { LaneID string, RunID string, OwnerID string }
+  output { LeaseEpoch int64 }
+
+event handoff_read_only_group
+  input  { LaneID string, CandidateRunID string, GroupID string }
+  output { Transferred bool, LeaseEpoch int64 }
+
+event restore_examination
+  input  { LaneID string, CandidateRunID string, GroupID string }
+  output { Restored bool, LeaseEpoch int64 }
+
+event preserve
+  input  { LaneID string, RunID string, Reason string }
+  output { LeaseEpoch int64 }
+
+event release
+  input  { LaneID string, RunID string, GroupID string }
+  output { Released bool, LeaseEpoch int64 }
+
+event begin_reclaim
+  input  { LaneID string }
+  output { LeaseEpoch int64 }
+
+event complete_reclaim
+  input  { LaneID string }
+  output { Deleted bool }
+
+event abort_reclaim
+  input  { LaneID string }
+  output { LeaseEpoch int64 }
+
+subsystem lease_acquisition_and_retention
+  rationale:
+    Acquires live worker leases, retains unlanded candidates, preserves
+    checkouts for inspection, and releases lanes back to free. Every cyclic
+    edge advances lanes.lease_epoch monotonically.
+
+  from free on lease -> leased
+    guard   CanAcquireLease
+    effect  AcquireWorkerLease
+    actor   drain
+    witness "lease_epoch_incremented"
+    code    "LeaseLane in tools/tillr-run/run/machines.go"
+
+  from retaining-candidate on lease -> leased
+    guard   CanAcquireLease
+    effect  AcquireWorkerLease
+    actor   drain
+    witness "lease_epoch_incremented"
+    code    "LeaseLane in tools/tillr-run/run/machines.go"
+
+  from examining on lease -> leased
+    guard   CanAcquireLease
+    effect  AcquireWorkerLease
+    actor   drain
+    witness "lease_epoch_incremented"
+    code    "LeaseLane in tools/tillr-run/run/machines.go"
+
+  from preserved on lease -> leased
+    guard   CanAcquireLease
+    effect  AcquireWorkerLease
+    actor   drain
+    witness "lease_epoch_incremented"
+    code    "LeaseLane in tools/tillr-run/run/machines.go"
+
+  from leased on retain_candidate -> retaining-candidate
+    guard   HasPendingCandidate
+    effect  RetainCandidateLease
+    actor   drain
+    witness "lease_epoch_incremented"
+    code    "ensureLaneRetainingCandidate in tools/tillr-drain/internal/candland/candland.go"
+
+  from examining on retain_candidate -> retaining-candidate
+    guard   HasPendingCandidate
+    effect  RetainCandidateLease
+    actor   drain
+    witness "lease_epoch_incremented"
+    code    "ensureLaneRetainingCandidate in tools/tillr-drain/internal/candland/candland.go"
+
+  from leased on preserve -> preserved
+    guard   ShouldPreserveLane
+    effect  PreserveLaneCheckout
+    actor   drain
+    witness "lease_epoch_incremented"
+    code    "TransitionLane in tools/tillr-run/run/machines.go"
+
+  from retaining-candidate on preserve -> preserved
+    guard   ShouldPreserveLane
+    effect  PreserveLaneCheckout
+    actor   drain
+    witness "lease_epoch_incremented"
+    code    "TransitionLane in tools/tillr-run/run/machines.go"
+
+  from examining on preserve -> preserved
+    guard   ShouldPreserveLane
+    effect  PreserveLaneCheckout
+    actor   drain
+    witness "lease_epoch_incremented"
+    code    "TransitionLane in tools/tillr-run/run/machines.go"
+
+  from leased on release -> free
+    guard   LeaseMatchesHolder
+    effect  ReleaseLaneToFree
+    actor   drain
+    witness "lease_epoch_incremented"
+    code    "ReleaseLaneByRun in tools/tillr-run/run/machines.go"
+
+  from retaining-candidate on release -> free
+    guard   LeaseMatchesHolder
+    effect  ReleaseLaneToFree
+    actor   drain
+    witness "lease_epoch_incremented"
+    code    "ReleaseLaneByRun in tools/tillr-run/run/machines.go"
+
+  from examining on release -> free
+    guard   LeaseMatchesHolder
+    effect  ReleaseLaneToFree
+    actor   drain
+    witness "lease_epoch_incremented"
+    code    "clearCandidateRelease in tools/tillr-drain/drain/held_lane.go"
+
+  from read-only-group on release -> free
+    guard   LeaseMatchesHolder
+    effect  ReleaseLaneToFree
+    actor   drain
+    witness "lease_epoch_incremented"
+    code    "ReleaseLaneAnyRun in tools/tillr-run/run/machines.go"
+
+  from preserved on release -> free
+    guard   LeaseMatchesHolder
+    effect  ReleaseLaneToFree
+    actor   drain
+    witness "lease_epoch_incremented"
+    code    "ReleaseLaneByRun in tools/tillr-run/run/machines.go"
+
+subsystem examination_and_post_gate_review
+  rationale:
+    Claims no-expiry examination leases, hands off the candidate lane lease to
+    a shared read-only group while concurrent post-gate readers run, and
+    restores the examination lease to the candidate run after readers finish
+    (whether the lane is still held by the group or freed when the last reader
+    settled).
+
+  from free on claim_examination -> examining
+    guard   CanClaimExamination
+    effect  AcquireExaminationLease
+    actor   drain
+    witness "lease_epoch_incremented"
+    code    "(*Loop).claimCandidateRelease in tools/tillr-drain/drain/held_lane.go"
+
+  from leased on claim_examination -> examining
+    guard   CanClaimExamination
+    effect  AcquireExaminationLease
+    actor   drain
+    witness "lease_epoch_incremented"
+    code    "TransitionLane in tools/tillr-run/run/machines.go"
+
+  from retaining-candidate on claim_examination -> examining
+    guard   CanClaimExamination
+    effect  AcquireExaminationLease
+    actor   drain
+    witness "lease_epoch_incremented"
+    code    "(*Loop).claimCandidateRelease in tools/tillr-drain/drain/held_lane.go"
+
+  from preserved on claim_examination -> examining
+    guard   CanClaimExamination
+    effect  AcquireExaminationLease
+    actor   drain
+    witness "lease_epoch_incremented"
+    code    "TransitionLane in tools/tillr-run/run/machines.go"
+
+  from leased on handoff_read_only_group -> read-only-group
+    guard   LeaseHeldByCandidateRun
+    effect  TransferLeaseToReadOnlyGroup
+    actor   drain
+    witness "lease_epoch_incremented"
+    code    "(*Loop).handoffPostGateLaneLease in tools/tillr-drain/drain/judge_landing.go"
+
+  from examining on handoff_read_only_group -> read-only-group
+    guard   LeaseHeldByCandidateRun
+    effect  TransferLeaseToReadOnlyGroup
+    actor   drain
+    witness "lease_epoch_incremented"
+    code    "(*Loop).handoffPostGateLaneLease in tools/tillr-drain/drain/judge_landing.go"
+
+  from read-only-group on restore_examination -> examining
+    guard   LeaseHeldByReadOnlyGroup
+    effect  RestoreCandidateExaminationLease
+    actor   drain
+    witness "lease_epoch_incremented"
+    code    "(*Loop).restorePostGateLaneLease in tools/tillr-drain/drain/judge_landing.go"
+
+  from free on restore_examination -> examining
+    guard   LaneFreedAfterReadOnlyGroup
+    effect  RestoreCandidateExaminationLease
+    actor   drain
+    witness "lease_epoch_incremented"
+    code    "(*Loop).restorePostGateLaneLease in tools/tillr-drain/drain/judge_landing.go"
+
+subsystem idle_lane_reclamation
+  rationale:
+    Reclaims idle ended-item lane rows through free -> reclaiming -> reclaimed
+    (deleting the row) or aborts back to free if reclamation cannot complete.
+
+  from free on begin_reclaim -> reclaiming
+    guard   LaneEligibleForReclaim
+    effect  MarkLaneReclaiming
+    actor   drain
+    witness "lease_epoch_incremented"
+    code    "ReclaimIdleLane in tools/tillr-run/run/machines.go"
+
+  from reclaiming on complete_reclaim -> reclaimed
+    guard   ReclaimDeletionReady
+    effect  DeleteReclaimedLane
+    actor   drain
+    code    "ReclaimIdleLane in tools/tillr-run/run/machines.go"
+
+  from reclaiming on abort_reclaim -> free
+    guard   ReclaimAborted
+    effect  RestoreReclaimingLaneToFree
+    actor   drain
+    witness "lease_epoch_incremented"
+    code    "ReclaimIdleLane in tools/tillr-run/run/machines.go"

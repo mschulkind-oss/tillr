@@ -1,4 +1,4 @@
-// tillr-arch: layer=0 imports=
+// tillr-arch: layer=1 imports=lanelease
 
 // Package statepartition is the read-only cross-table reconciler and the one shared
 // snapshot partition behind the state-machine design

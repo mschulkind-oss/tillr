@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/lanelease"
 )
 
 // The scopes of a reconciliation fault (OQ-TSM3 Option B).
@@ -68,7 +70,11 @@ func Reconcile(s Snapshot) []Fault {
 	}
 	leases := map[string][]string{}
 	for _, c := range s.Checkouts {
-		if !c.Retained && c.ItemID != "" {
+		if c.ItemID == "" {
+			continue
+		}
+		rules := leaseRulesForCheckout(c, false)
+		if rules.contradictsHeldItem {
 			leases[c.ItemID] = append(leases[c.ItemID], fmt.Sprintf("lanes:%s", c.LaneID))
 		}
 	}
@@ -222,6 +228,65 @@ func Reconcile(s Snapshot) []Fault {
 	return out
 }
 
+type checkoutLeaseRules struct {
+	contradictsHeldItem     bool
+	allowsConcurrentROGroup bool
+}
+
+// reconcileLeasePolicy implements lanelease.StateVisitor so adding a new lane
+// lease state in lane-lease.sm forces compile-time handling in statepartition.
+type reconcileLeasePolicy struct{}
+
+func (reconcileLeasePolicy) OnFree() checkoutLeaseRules {
+	return checkoutLeaseRules{}
+}
+
+func (reconcileLeasePolicy) OnLeased() checkoutLeaseRules {
+	return checkoutLeaseRules{contradictsHeldItem: true}
+}
+
+func (reconcileLeasePolicy) OnRetainingCandidate() checkoutLeaseRules {
+	return checkoutLeaseRules{}
+}
+
+func (reconcileLeasePolicy) OnExamining() checkoutLeaseRules {
+	return checkoutLeaseRules{}
+}
+
+func (reconcileLeasePolicy) OnReadOnlyGroup() checkoutLeaseRules {
+	return checkoutLeaseRules{allowsConcurrentROGroup: true}
+}
+
+func (reconcileLeasePolicy) OnPreserved() checkoutLeaseRules {
+	return checkoutLeaseRules{}
+}
+
+func (reconcileLeasePolicy) OnReclaiming() checkoutLeaseRules {
+	return checkoutLeaseRules{}
+}
+
+func (reconcileLeasePolicy) OnReclaimed() checkoutLeaseRules {
+	return checkoutLeaseRules{}
+}
+
+func checkoutLeaseState(c Checkout, isROGroup bool) lanelease.State {
+	if c.LeaseState.Valid() {
+		if isROGroup && (c.LeaseState == lanelease.StateLeased || c.LeaseState == lanelease.StateExamining) {
+			return lanelease.StateReadOnlyGroup
+		}
+		return c.LeaseState
+	}
+	return lanelease.StateFromLaneRow("", "leased", !c.Retained, isROGroup)
+}
+
+func leaseRulesForCheckout(c Checkout, isROGroup bool) checkoutLeaseRules {
+	rules, err := lanelease.Visit(checkoutLeaseState(c, isROGroup), reconcileLeasePolicy{})
+	if err != nil {
+		return checkoutLeaseRules{}
+	}
+	return rules
+}
+
 func sameLeasedReadOnlyGroup(laneRuns []Run, checkout Checkout, hasCheckout bool) bool {
 	if !hasCheckout || checkout.RunID == "" || len(laneRuns) == 0 {
 		return false
@@ -236,7 +301,7 @@ func sameLeasedReadOnlyGroup(laneRuns []Run, checkout Checkout, hasCheckout bool
 			return false
 		}
 	}
-	return true
+	return leaseRulesForCheckout(checkout, true).allowsConcurrentROGroup
 }
 
 func runMatchesCheckout(r Run, c Checkout) bool {
@@ -244,7 +309,10 @@ func runMatchesCheckout(r Run, c Checkout) bool {
 		return true
 	}
 	if r.ReadOnlyGroup != "" && r.ReadOnlyGroup == c.RunID && r.ItemID != "" {
-		return c.ItemID == "" || c.ItemID == r.ItemID
+		if c.ItemID != "" && c.ItemID != r.ItemID {
+			return false
+		}
+		return leaseRulesForCheckout(c, true).allowsConcurrentROGroup
 	}
 	return false
 }

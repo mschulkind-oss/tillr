@@ -19,6 +19,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/conflictcheck"
 	"github.com/mschulkind-oss/tillr-drain/internal/diffreview"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
+	"github.com/mschulkind-oss/tillr-drain/internal/lanelease"
 	"github.com/mschulkind-oss/tillr-drain/internal/postgatereview"
 	"github.com/mschulkind-oss/tillr-drain/internal/reviewcheck"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -1110,17 +1111,28 @@ func (l *Loop) handoffPostGateLaneLease(ctx context.Context, c Candidate, group 
 	defer s.Close()
 	transferred := false
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
-		retState, _, curRunID, _, found, err := run.ReadLaneEpoch(tx.Reader(), c.LaneID)
+		curState, h, err := lanelease.ReadTxSnapshot(tx, c.LaneID, "")
+		if err != nil || !h.Found {
+			return err
+		}
+		if !drainCapabilitiesForState(curState).canHandoffToReadOnlyGroup {
+			return nil
+		}
+		h.At = l.cfg.Now().UTC()
+		res, err := lanelease.Step(ctx, curState, lanelease.EventHandoffReadOnlyGroup, lanelease.HandoffReadOnlyGroupInput{
+			LaneID:         c.LaneID,
+			CandidateRunID: c.RunID,
+			GroupID:        group,
+		}, h)
+		if errors.Is(err, lanelease.ErrUndeclaredTransition) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
-		if !found || retState != run.LaneRetentionLeased || curRunID == nil || *curRunID != c.RunID {
-			return nil
+		if out, ok := res.Output.(lanelease.HandoffReadOnlyGroupOutput); ok {
+			transferred = out.Transferred
 		}
-		if _, err := run.LeaseLane(tx, c.LaneID, group, nil, l.cfg.Now().UTC()); err != nil {
-			return err
-		}
-		transferred = true
 		return nil
 	})
 	return transferred, err
@@ -1140,19 +1152,23 @@ func (l *Loop) restorePostGateLaneLease(ctx context.Context, c Candidate, group 
 	}
 	defer s.Close()
 	return s.WriteTx(ctx, func(tx *store.Tx) error {
-		retState, _, curRunID, _, found, err := run.ReadLaneEpoch(tx.Reader(), c.LaneID)
-		if err != nil {
+		curState, h, err := lanelease.ReadTxSnapshot(tx, c.LaneID, group)
+		if err != nil || !h.Found {
 			return err
 		}
-		if !found {
+		if !drainCapabilitiesForState(curState).canRestoreExamination {
 			return nil
 		}
-		if retState == run.LaneRetentionFree || (retState == run.LaneRetentionLeased && curRunID != nil && *curRunID == group) {
-			if _, err := run.LeaseLane(tx, c.LaneID, c.RunID, nil, l.cfg.Now().UTC()); err != nil {
-				return err
-			}
+		h.At = l.cfg.Now().UTC()
+		_, err = lanelease.Step(ctx, curState, lanelease.EventRestoreExamination, lanelease.RestoreExaminationInput{
+			LaneID:         c.LaneID,
+			CandidateRunID: c.RunID,
+			GroupID:        group,
+		}, h)
+		if errors.Is(err, lanelease.ErrUndeclaredTransition) {
+			return nil
 		}
-		return nil
+		return err
 	})
 }
 
