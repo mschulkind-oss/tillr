@@ -8,11 +8,14 @@ package main_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -64,5 +67,61 @@ func TestContractLandingProofFace(t *testing.T) {
 	cmd = exec.Command(exe, "landing-proof", "--store", filepath.Join(filepath.Dir(path), "missing.db"), "--trunk-after", tip)
 	if out, err := cmd.CombinedOutput(); err == nil {
 		t.Fatalf("landing-proof of a missing store exited 0:\n%s", out)
+	}
+}
+
+func TestContractPassFace(t *testing.T) {
+	flags := []string{
+		"--store", "--repo", "--item", "--run", "--base", "--head",
+		"--message-from", "--run-dir", "--observed-trunk", "--base-ref",
+		"--verdict", "--kind", "--now", "--lock", "--lock-timeout",
+	}
+	exe := landBin.Path(t)
+	helpOut, err := exec.Command(exe, "pass", "--help").CombinedOutput()
+	if err != nil {
+		t.Fatalf("pass --help: %v\n%s", err, helpOut)
+	}
+	help := string(helpOut)
+	for _, flag := range flags {
+		if !strings.Contains(help, "-"+strings.TrimPrefix(flag, "--")) {
+			t.Errorf("pass face does not accept %s", flag)
+		}
+	}
+	doc := struct {
+		Face      string         `json:"face"`
+		Flags     []string       `json:"flags"`
+		ExitCodes map[string]int `json:"exit_codes"`
+	}{
+		Face:  "pass",
+		Flags: flags,
+		ExitCodes: map[string]int{
+			"ok":           record.ExitOK,
+			"negative":     record.ExitNegative,
+			"usage":        record.ExitUsage,
+			"incompatible": record.ExitIncompatible,
+			"external":     record.ExitExternal,
+			"internal":     record.ExitInternal,
+		},
+	}
+	out, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out = append(out, '\n')
+	rel := filepath.Join("contract", "faces", "pass.json")
+	if os.Getenv("TILLR_CONTRACT_UPDATE") == "1" {
+		if err := os.MkdirAll(filepath.Dir(rel), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(rel, out, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(out, want) {
+		t.Errorf("%s differs from what tillr-land now produces:\n--- committed\n%s\n--- produced\n%s", rel, want, out)
 	}
 }

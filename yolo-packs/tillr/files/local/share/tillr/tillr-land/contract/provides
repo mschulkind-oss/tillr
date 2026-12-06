@@ -3,3 +3,4 @@
 # pinned by a test in tools/tillr-land/contract_test.go. Sentences are never contract (P5).
 # Baseline manifest (Slice 5). Populated in Slice 8; landing-proof added in Slice 12.
 face landing-proof landing-proof/proof.json
+face pass faces/pass.json

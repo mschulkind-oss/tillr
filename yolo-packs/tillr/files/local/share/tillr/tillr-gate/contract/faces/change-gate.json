@@ -1,0 +1,10 @@
+{
+  "face": "change-gate",
+  "flags": [
+    "--base",
+    "--head",
+    "--runner",
+    "--checks",
+    "--logs"
+  ]
+}

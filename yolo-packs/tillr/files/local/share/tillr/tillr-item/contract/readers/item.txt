@@ -1,6 +1,7 @@
 AcknowledgeNoticesForRun
 ActorMechanical
 AddKind
+AllClaimClasses
 AllUnacknowledgedNotices
 AmendActionKeep
 AmendActionMove
@@ -25,6 +26,8 @@ CheckPlanOptions
 CheckRepeatInputDigest
 CitedDecision
 ClaimDirection
+ClaimLiveRun
+ClaimOwnerOnly
 ClaimRedGateTriage
 ClaimVerification
 ClearActiveHoldsByCause
@@ -83,6 +86,7 @@ Internalf
 IsCommentItem
 IsDefectiveClose
 IsSubstantiveGitBlobDiff
+IsValidClaimClass
 JudgeEntry
 JudgeOptions
 JudgeOutput
@@ -266,6 +270,7 @@ VerdictDone
 VerdictExamined
 VerdictFindings
 VerdictNotDone
+VerdictPayload
 VerdictRecordKind
 VerdictsWithdrawnKind
 WaitReleasedKind

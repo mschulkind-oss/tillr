@@ -1,0 +1,26 @@
+{
+  "record_version": 1,
+  "kind": "item.verdict",
+  "id": "verdict-item-example-c1",
+  "producer": {
+    "system": "tillr",
+    "utility": "tillr-loop",
+    "version": "0.1.0"
+  },
+  "created_at": "2026-11-16T00:00:00Z",
+  "payload": {
+    "item_id": "item-example",
+    "criterion_id": "c1",
+    "criterion_hash": "a5da67ca4cea555bcb6fe972dfbf49910934844c086e6948888b84b475e4fd7a",
+    "verdict": "done",
+    "claim_class": "verification-only",
+    "reason": "gate passed",
+    "evidence": [
+      "gate.verdict.json",
+      "run:run-example",
+      "head:1111111111111111111111111111111111111111"
+    ],
+    "evaluated_head": "1111111111111111111111111111111111111111",
+    "actor_kind": "mechanical"
+  }
+}

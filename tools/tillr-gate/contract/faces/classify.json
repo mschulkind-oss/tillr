@@ -1,0 +1,9 @@
+{
+  "face": "classify",
+  "flags": [
+    "--aggregate",
+    "--repo",
+    "--store",
+    "--prove-disabled"
+  ]
+}

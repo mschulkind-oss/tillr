@@ -20,6 +20,16 @@ var claimClasses = map[string]bool{
 	ClaimVerification: true, ClaimLiveRun: true, ClaimRedGateTriage: true, ClaimDirection: true, ClaimOwnerOnly: true,
 }
 
+// AllClaimClasses returns the contracted claim classes in sorted order.
+func AllClaimClasses() []string {
+	return []string{ClaimDirection, ClaimLiveRun, ClaimOwnerOnly, ClaimRedGateTriage, ClaimVerification}
+}
+
+// IsValidClaimClass reports whether class is one of the contracted claim classes.
+func IsValidClaimClass(class string) bool {
+	return claimClasses[class]
+}
+
 // validateClaimClass checks new writes only; historical payloads remain readable.
 func validateClaimClass(class, id string) error {
 	if class == "qa-verification" {

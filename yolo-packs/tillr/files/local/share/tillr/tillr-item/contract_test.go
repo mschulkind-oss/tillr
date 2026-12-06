@@ -500,6 +500,10 @@ func TestContractReaderSymbols(t *testing.T) {
 
 // helpOf runs one face's --help through the real dispatcher and answers what it printed.
 func helpOf(t *testing.T, face string) string {
+	return helpArgsOf(t, face, "--help")
+}
+
+func helpArgsOf(t *testing.T, args ...string) string {
 	t.Helper()
 	reader, writer, err := os.Pipe()
 	if err != nil {
@@ -507,7 +511,7 @@ func helpOf(t *testing.T, face string) string {
 	}
 	saved := os.Stdout
 	os.Stdout = writer
-	code := run([]string{face, "--help"})
+	code := run(args)
 	os.Stdout = saved
 	writer.Close()
 	var out bytes.Buffer
@@ -515,7 +519,7 @@ func helpOf(t *testing.T, face string) string {
 		t.Fatal(err)
 	}
 	if code != record.ExitOK {
-		t.Fatalf("%s --help exited %d", face, code)
+		t.Fatalf("%v exited %d", args, code)
 	}
 	return out.String()
 }
@@ -531,6 +535,151 @@ func requireFaceFlags(t *testing.T, face string, flags []string) {
 			t.Errorf("%s face does not accept %s", face, flag)
 		}
 	}
+}
+
+func TestContractClaimClasses(t *testing.T) {
+	checkContractFile(t, "names/claim-classes.txt", nameSetBytes(item.AllClaimClasses()))
+}
+
+func TestContractItemVerdict(t *testing.T) {
+	ctx := context.Background()
+	at, _ := time.Parse(time.RFC3339, contractClock)
+	storePath := filepath.Join(t.TempDir(), "verdict.sqlite3")
+	s, err := store.InitFixture(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := item.Apply(ctx, tx, record.Envelope{
+			RecordVersion: record.SupportedVersion,
+			Kind:          item.RecordKind,
+			ID:            "rec-item-verdict-example",
+			CreatedAt:     at,
+			Producer:      record.Producer{System: "tillr", Utility: item.Utility},
+			Payload: []byte(`{
+				"item_id": "item-example",
+				"title": "Example item",
+				"body_ref": "docs/example.md",
+				"state": "in-queue",
+				"design_doc": "docs/example.md",
+				"allowed_paths": ["tools/tillr-item/"],
+				"rank": "m",
+				"criteria": [{"criterion_id": "c1", "text": "example passes", "state": "pending", "claim_class": "verification-only"}]
+			}`),
+		})
+		return err
+	}); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	s.Close()
+
+	payload, err := json.Marshal(item.VerdictPayload{
+		ItemID:        "item-example",
+		CriterionID:   "c1",
+		CriterionHash: item.CriterionHash("example passes"),
+		Verdict:       item.VerdictDone,
+		ClaimClass:    item.ClaimVerification,
+		Reason:        "gate passed",
+		Evidence:      []string{"gate.verdict.json", "run:run-example", "head:1111111111111111111111111111111111111111"},
+		EvaluatedHead: "1111111111111111111111111111111111111111",
+		ActorKind:     item.ActorMechanical,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputEnv := record.Envelope{
+		RecordVersion: record.SupportedVersion,
+		Kind:          item.VerdictRecordKind,
+		ID:            "verdict-item-example-c1",
+		CreatedAt:     at,
+		Producer:      record.Producer{System: record.System, Utility: "tillr-loop", Version: "0.1.0"},
+		Payload:       payload,
+	}
+	inputRaw, err := json.MarshalIndent(inputEnv, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputPath := filepath.Join(t.TempDir(), "item.verdict.c1.json")
+	if err := os.WriteFile(inputPath, append(inputRaw, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	outEnv, code := verdictRecordFace([]string{"--store", storePath, "--input", inputPath, "--now", contractClock})
+	if code != record.ExitOK || outEnv.Kind != item.VerdictRecordKind {
+		t.Fatalf("verdict record exited %d (%+v)", code, outEnv)
+	}
+	checkContractFile(t, "records/item-verdict.json", append(inputRaw, '\n'))
+}
+
+func TestContractShowFace(t *testing.T) {
+	flags := []string{"--store", "--item", "--root", "--questions-cmd", "--text", "--allow-missing-design-doc"}
+	requireFaceFlags(t, "show", flags)
+	doc := struct {
+		Face      string         `json:"face"`
+		Flags     []string       `json:"flags"`
+		ExitCodes map[string]int `json:"exit_codes"`
+		Record    string         `json:"record_kind"`
+		Rejection string         `json:"rejection_kind"`
+	}{
+		Face:  "show",
+		Flags: flags,
+		ExitCodes: map[string]int{
+			"ok":        record.ExitOK,
+			"rejection": record.ExitNegative,
+			"usage":     record.ExitUsage,
+			"external":  record.ExitExternal,
+			"internal":  record.ExitInternal,
+		},
+		Record:    item.RecordKind,
+		Rejection: item.RejectionKind,
+	}
+	raw, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkContractFile(t, "faces/show.json", append(raw, '\n'))
+}
+
+func TestContractVerdictFace(t *testing.T) {
+	flags := []string{
+		"--store", "--input", "--item", "--criterion", "--verdict", "--reason",
+		"--actor-kind", "--actor", "--judged-actor", "--claim-class",
+		"--evidence", "--landed", "--head", "--workflow", "--evaluator-node",
+		"--graph-sha256", "--now",
+	}
+	help := helpArgsOf(t, "verdict", "record", "--help")
+	for _, flag := range flags {
+		if !strings.Contains(help, strings.TrimPrefix(flag, "-")) {
+			t.Errorf("verdict record face does not accept %s", flag)
+		}
+	}
+	doc := struct {
+		Face      string         `json:"face"`
+		Verb      string         `json:"verb"`
+		Flags     []string       `json:"flags"`
+		ExitCodes map[string]int `json:"exit_codes"`
+		Record    string         `json:"record_kind"`
+		Rejection string         `json:"rejection_kind"`
+	}{
+		Face:  "verdict",
+		Verb:  "record",
+		Flags: flags,
+		ExitCodes: map[string]int{
+			"ok":        record.ExitOK,
+			"rejection": record.ExitNegative,
+			"usage":     record.ExitUsage,
+			"external":  record.ExitExternal,
+			"internal":  record.ExitInternal,
+		},
+		Record:    item.VerdictRecordKind,
+		Rejection: item.RejectionKind,
+	}
+	raw, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkContractFile(t, "faces/verdict.json", append(raw, '\n'))
 }
 
 func TestContractStateFace(t *testing.T) {

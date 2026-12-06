@@ -1,0 +1,28 @@
+{
+  "face": "pass",
+  "flags": [
+    "--store",
+    "--repo",
+    "--item",
+    "--run",
+    "--base",
+    "--head",
+    "--message-from",
+    "--run-dir",
+    "--observed-trunk",
+    "--base-ref",
+    "--verdict",
+    "--kind",
+    "--now",
+    "--lock",
+    "--lock-timeout"
+  ],
+  "exit_codes": {
+    "external": 4,
+    "incompatible": 3,
+    "internal": 5,
+    "negative": 1,
+    "ok": 0,
+    "usage": 2
+  }
+}

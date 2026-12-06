@@ -1,0 +1,20 @@
+{
+  "face": "show",
+  "flags": [
+    "--store",
+    "--item",
+    "--root",
+    "--questions-cmd",
+    "--text",
+    "--allow-missing-design-doc"
+  ],
+  "exit_codes": {
+    "external": 4,
+    "internal": 5,
+    "ok": 0,
+    "rejection": 1,
+    "usage": 2
+  },
+  "record_kind": "item.record",
+  "rejection_kind": "item.rejection"
+}

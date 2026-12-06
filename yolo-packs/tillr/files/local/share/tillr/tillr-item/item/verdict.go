@@ -201,6 +201,9 @@ func (e *VerdictExamined) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
+// VerdictPayload is the exported alias of item.verdict's payload shape.
+type VerdictPayload = verdictPayload
+
 // verdictPayload is the item.verdict payload: docs/reference/board-utilities.md's field list —
 // item, criterion hash, verdict, reason, the landed refs and evidence pointers it read,
 // the evaluated head and its actor kind — plus the two identities the independence rule

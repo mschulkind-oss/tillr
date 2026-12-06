@@ -1,0 +1,16 @@
+{
+  "face": "run",
+  "flags": [
+    "--input",
+    "--worktree",
+    "--output",
+    "--profile-out",
+    "--logs",
+    "--gate",
+    "--gate-timeout",
+    "--gate-arg",
+    "--prove-disabled",
+    "--tree-overrun",
+    "--stall-detector"
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "face": "checks",
+  "flags": [
+    "--base",
+    "--head",
+    "--worktree",
+    "--checks",
+    "--fast-tree",
+    "--scope-to-change",
+    "--heavy-tree",
+    "--live",
+    "--offer",
+    "--only",
+    "--logs",
+    "--prove-disabled",
+    "--tree-overrun"
+  ]
+}

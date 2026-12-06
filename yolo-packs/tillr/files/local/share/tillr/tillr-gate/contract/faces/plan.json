@@ -1,0 +1,9 @@
+{
+  "face": "plan",
+  "flags": [
+    "--registry",
+    "--input",
+    "--output",
+    "--root"
+  ]
+}

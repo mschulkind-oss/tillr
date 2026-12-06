@@ -3,12 +3,16 @@
 # pinned by a test in tools/tillr-item/contract_test.go (or item/contract_test.go).
 name-set item-states names/states.txt
 name-set rejection-rules names/rejection-rules.txt
+name-set claim-classes names/claim-classes.txt
 record stored-wait records/stored-wait.json
 record item-record records/item-record.json
+record item-verdict records/item-verdict.json
 face place faces/place.json
 face idea faces/idea.json
 face state faces/state.json
 face sync faces/sync.json
+face show faces/show.json
+face verdict faces/verdict.json
 place idea-words places/idea-words.txt
 package docshare readers/docshare.txt
 package item readers/item.txt

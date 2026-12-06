@@ -87,10 +87,55 @@ func contractExamples(t *testing.T) map[string][]byte {
 		"verdict/pass-inherited.json": contractEnvelope(t, VerdictKind, "verdict-pass-inherited", contractVerdict(ResultPassInherited,
 			[]VerdictCheck{pass, {CheckID: "false", Result: ResultInherited, DurationMS: 8, LogRef: "logs/false.log"}},
 			[]InheritedFailure{{CheckID: "false", TipSHA: contractTip, LogRef: "logs/false.tip.log", Output: "false exited 1"}})),
-		"exit-codes.txt": []byte(exitCodesText()),
-		"places.txt":     []byte(placesText),
+		"exit-codes.txt":         []byte(exitCodesText()),
+		"places.txt":             []byte(placesText),
+		"faces/change.json":      faceExample(t, "change", []string{"--item", "--lane", "--run", "--worktree", "--base", "--upstream-base", "--head", "--now", "--output"}),
+		"faces/plan.json":        faceExample(t, "plan", []string{"--registry", "--input", "--output", "--root"}),
+		"faces/run.json":         faceExample(t, "run", []string{"--input", "--worktree", "--output", "--profile-out", "--logs", "--gate", "--gate-timeout", "--gate-arg", "--prove-disabled", "--tree-overrun", "--stall-detector"}),
+		"faces/classify.json":    faceExample(t, "classify", []string{"--aggregate", "--repo", "--store", "--prove-disabled"}),
+		"faces/change-gate.json": faceExample(t, "change-gate", []string{"--base", "--head", "--runner", "--checks", "--logs"}),
+		"faces/tree-check.json":  faceExample(t, "tree-check", []string{"--only", "--base", "--head", "--checks", "--logs", "--runner"}),
+		"faces/checks.json":      faceExample(t, "checks", []string{"--base", "--head", "--worktree", "--checks", "--fast-tree", "--scope-to-change", "--heavy-tree", "--live", "--offer", "--only", "--logs", "--prove-disabled", "--tree-overrun"}),
 	}
 	return files
+}
+
+func faceExample(t *testing.T, face string, flags []string) []byte {
+	t.Helper()
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	savedOut, savedErr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = writer, writer
+	code := run([]string{face, "--help"})
+	os.Stdout, os.Stderr = savedOut, savedErr
+	writer.Close()
+	var helpBuf bytes.Buffer
+	if _, err := helpBuf.ReadFrom(reader); err != nil {
+		t.Fatal(err)
+	}
+	if code != record.ExitOK {
+		t.Fatalf("%s --help exited %d:\n%s", face, code, helpBuf.String())
+	}
+	help := helpBuf.String()
+	for _, flag := range flags {
+		if !strings.Contains(help, "-"+strings.TrimPrefix(flag, "--")) {
+			t.Errorf("%s face does not accept %s", face, flag)
+		}
+	}
+	doc := struct {
+		Face  string   `json:"face"`
+		Flags []string `json:"flags"`
+	}{
+		Face:  face,
+		Flags: flags,
+	}
+	raw, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return append(raw, '\n')
 }
 
 // exitCodes is the gate's exit-code name set, in code order.

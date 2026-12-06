@@ -11,6 +11,13 @@ example gate.verdict.stalled verdict/stalled.json
 example gate.verdict.pass-inherited verdict/pass-inherited.json
 exit-codes gate exit-codes.txt
 places gate places.txt
+face change faces/change.json
+face plan faces/plan.json
+face run faces/run.json
+face classify faces/classify.json
+face change-gate faces/change-gate.json
+face tree-check faces/tree-check.json
+face checks faces/checks.json
 # The record kinds the gate registers as event kinds (tillr/eventcontract/contract.json,
 # pinned by TestEventContractTillrGateKinds). The gate appends none of them; the drain's
 # wrapped events carry the drain.gate-plan and drain.gate-verdict names.

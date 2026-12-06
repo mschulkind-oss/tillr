@@ -1,0 +1,14 @@
+{
+  "face": "change",
+  "flags": [
+    "--item",
+    "--lane",
+    "--run",
+    "--worktree",
+    "--base",
+    "--upstream-base",
+    "--head",
+    "--now",
+    "--output"
+  ]
+}
