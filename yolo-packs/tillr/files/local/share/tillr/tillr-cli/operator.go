@@ -71,17 +71,19 @@ type operatorContract struct {
 
 func runOperator(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "tillr operator: a face is required; name one of: contract")
+		fmt.Fprintln(stderr, "tillr operator: a face is required; name one of: brief, contract")
 		return record.ExitUsage
 	}
 	switch args[0] {
 	case "-h", "--help", "help":
-		fmt.Fprintln(stdout, "Usage: tillr operator <face> [flags]\n\nFaces:\n  contract   emit the versioned, repo-agnostic whale operating contract")
+		fmt.Fprintln(stdout, "Usage: tillr operator <face> [flags]\n\nFaces:\n  brief      emit the unified read-only whale briefing snapshot\n  contract   emit the versioned, repo-agnostic whale operating contract")
 		return record.ExitOK
+	case "brief":
+		return runOperatorBrief(args[1:], stdout, stderr)
 	case "contract":
 		return runOperatorContract(args[1:], stdout, stderr)
 	default:
-		fmt.Fprintf(stderr, "tillr operator: %q is not a face; name one of: contract\n", args[0])
+		fmt.Fprintf(stderr, "tillr operator: %q is not a face; name one of: brief, contract\n", args[0])
 		return record.ExitUsage
 	}
 }

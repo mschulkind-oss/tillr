@@ -10,8 +10,13 @@ func TestOperatorHelpAndUsageRefusals(t *testing.T) {
 	emptyPath := t.TempDir()
 
 	code, stdout, stderr := runWrapper(t, emptyPath, "", "operator", "--help")
-	if code != 0 || !strings.Contains(stdout, "contract") || stderr != "" {
+	if code != 0 || !strings.Contains(stdout, "contract") || !strings.Contains(stdout, "brief") || stderr != "" {
 		t.Fatalf("operator --help: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+
+	code, stdout, stderr = runWrapper(t, emptyPath, "", "operator", "brief", "--help")
+	if code != 0 || !strings.Contains(stdout, "brief") || !strings.Contains(stdout, "--json") || stderr != "" {
+		t.Fatalf("operator brief --help: code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 
 	code, stdout, stderr = runWrapper(t, emptyPath, "", "operator", "contract", "--help")
@@ -22,6 +27,9 @@ func TestOperatorHelpAndUsageRefusals(t *testing.T) {
 	for _, argv := range [][]string{
 		{"operator"},
 		{"operator", "bogus"},
+		{"operator", "brief", "extra"},
+		{"operator", "brief", "--unknown-flag"},
+		{"operator", "brief", "--root", ""},
 		{"operator", "contract", "extra"},
 		{"operator", "contract", "--unknown-flag"},
 	} {
