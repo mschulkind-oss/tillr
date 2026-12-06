@@ -56,7 +56,7 @@ test.each(["/items", "/passes?range=all"])("%s renders a ledger rather than the 
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(<QueryClientProvider client={client}><App /></QueryClientProvider>);
   await screen.findAllByRole("link", { name: "item-held" });
-  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(hash.startsWith("/items") ? "Items" : "Passes");
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(hash.startsWith("/items") ? "Queue & Priorities" : "Passes");
   expect(view.container.querySelector(".board")).toBeNull();
   const expectedRoute = hash.startsWith("/items") ? `/queue${hash.slice("/items".length)}` : hash;
   expect((window.location.pathname + window.location.search)).toBe(expectedRoute);

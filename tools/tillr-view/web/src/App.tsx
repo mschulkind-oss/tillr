@@ -94,7 +94,7 @@ export function App() {
   else if (runOpen && id) screen = <RunPage key={id} id={id} route={route} live={live} paused={paused} />;
   else if (path === "/performance") screen = <PerformanceView route={route} snapshot={snapshot.data} snapshotError={snapshot.error} paused={paused} />;
   else if (kind === "check" && id) screen = <CheckView route={route} paused={paused} />;
-  else if (trunk) screen = <TrunkView route={trunk} paused={paused} live={live} />;
+  else if (trunk) screen = <TrunkView route={trunk} paused={paused} live={live} snapshot={snapshot.data?.data} />;
   else screen = <main className="home"><h1>Page unavailable</h1><p role="alert">This page is not built yet: {ENTITY_KINDS.includes(kind as EntityKind) && id ? <EntityLink kind={kind as EntityKind} id={id} /> : route}.</p><a href="/">Return to Home</a></main>;
   return <ObservatoryShell route={route} snapshot={snapshot.data} snapshotError={snapshot.error} passes={passes.data?.data} passesError={passes.error} live={live} paused={paused} onPause={onPause} onRefresh={refresh}><RenderTimer id="screen">{(queueOpen || graphOpen) && <DocumentIndexNotice status={waiting.data?.documentIndex} />}{screen}</RenderTimer></ObservatoryShell>;
 }

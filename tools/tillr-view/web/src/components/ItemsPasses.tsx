@@ -1,22 +1,24 @@
 import { RowQuestions } from "./DesignRollup";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { NoOrderedWorkStatus, PassRow, SnapshotData, WaitingRow, WhySource } from "../models/types";
+import type { ItemView, NoOrderedWorkStatus, PassRow, SnapshotData, WaitingRow, WhySource } from "../models/types";
 import { DesignsWaiting, NoOrderedWorkBanner, WhySourceLine } from "./WhyPass";
 import { waitingIdentity, waitingOrder } from "../models/waiting";
-import { ClassState, EntityLink } from "./EntityLink";
+import { EntityLink } from "./EntityLink";
 import { EntityText, newestPasses, passCounts, passStamp } from "./Home";
 import { currentRoute, navigate, useScreenRoute } from "../models/route";
 import { placeItem, type ItemPlacement } from "../models/api";
+import { formatCategoryBadge, milestoneBucket, plainItemState, plainSkipReason } from "../models/controlRoomFormat";
 
 function useListParams() {
   const route = useScreenRoute();
-  const params = new URLSearchParams(route.split("?")[1]);
+  const [routePath, query = ""] = route.split("?");
+  const params = new URLSearchParams(query);
   const set = (key: string, value: string) => {
     const next = new URLSearchParams(window.location.search);
     if (value) next.set(key, value); else next.delete(key);
     navigate(`${window.location.pathname}${next.size ? `?${next}` : ""}`, { replace: true });
   };
-  return { params, set };
+  return { routePath, params, set };
 }
 
 /** Keep membership and order still while reading. Existing rows may update their facts;
@@ -109,30 +111,144 @@ function useRowKeys(ids: string[], focused: string | null, focus: (id: string) =
   }, [ids.join("\n"), focused, focus, href, move]);
 }
 
-const CLASSES = ["alarm", "needs you", "waits on work", "needs a cause", "ready", "moving", "waits on the loop"];
+type QueueTab = "active" | "owner-blocked" | "blocked" | "landed";
+const MS_24H = 86_400_000;
+const OPERATIONAL_MILESTONES = new Set(["Fixers", "Requests", "Unmilestoned"]);
+
+interface MilestoneSummary {
+  milestone: string;
+  queued: number;
+  running: number;
+  blocked: number;
+  landed24h: number;
+}
+
+function isOwnerBlockedRow(row: WaitingRow): boolean {
+  return row.class === "needs you" ||
+    (row.question_refs?.length ?? 0) > 0 ||
+    row.why === "question-open" ||
+    row.why === "owner-only-owed" ||
+    row.mover.startsWith("owner");
+}
+
+function isBlockedOrStuckRow(row: WaitingRow): boolean {
+  return ["needs you", "waits on work", "alarm", "needs a cause"].includes(row.class);
+}
+
 export function ItemsView({ vantageBaseUrl = "", onQuestionsChanged, waiting, snapshot, error, writesEnabled = false, onMoved, whySource, designsWaiting, noOrderedWork }: { vantageBaseUrl?: string; onQuestionsChanged?: () => void; whySource?: WhySource; designsWaiting?: WaitingRow[]; noOrderedWork?: NoOrderedWorkStatus; waiting?: WaitingRow[]; snapshot?: SnapshotData; error?: Error | null; writesEnabled?: boolean; onMoved?: () => Promise<unknown> }) {
   const [moving, setMoving] = useState<string | null>(null);
   const [moveError, setMoveError] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const moveLock = useRef(false);
   const dragged = useRef<string | null>(null);
-  const { params, set } = useListParams();
-  const preset = params.get("state") || "not-moving";
-  const klass = params.get("class") || "";
-  const reason = params.get("reason") || "";
+  const { routePath, params, set } = useListParams();
+  const legacyState = params.get("state") || "";
+  const rawTab = params.get("tab") || (legacyState === "landed" ? "landed" : "active");
+  const tab: QueueTab = (["active", "owner-blocked", "blocked", "landed"] as const).includes(rawTab as QueueTab)
+    ? (rawTab as QueueTab)
+    : "active";
+  const milestoneFilter = params.get("milestone") || "";
+  const klassFilter = params.get("class") || "";
   const sort = params.get("sort") === "item" ? "item" : "place";
+
+  const itemsById = useMemo(() => {
+    const map = new Map<string, ItemView>();
+    for (const item of snapshot?.items ?? []) map.set(item.item_id, item);
+    return map;
+  }, [snapshot?.items]);
+
+  const waitingById = useMemo(() => {
+    const map = new Map<string, WaitingRow>();
+    for (const row of waiting ?? []) {
+      if (row.item_id) map.set(row.item_id, row);
+    }
+    return map;
+  }, [waiting]);
+
+  const milestoneBurnDown = useMemo((): MilestoneSummary[] => {
+    const items = snapshot?.items ?? [];
+    if (items.length === 0) return [];
+    const now = Date.now();
+    const order: string[] = [];
+    const seen = new Set<string>();
+    const sorted = [...items].sort((a, b) => {
+      const ap = a.place ?? Number.MAX_SAFE_INTEGER;
+      const bp = b.place ?? Number.MAX_SAFE_INTEGER;
+      if (ap !== bp) return ap - bp;
+      return a.item_id.localeCompare(b.item_id);
+    });
+    for (const item of sorted) {
+      const bucket = milestoneBucket(item.roadmap_milestone);
+      if (!OPERATIONAL_MILESTONES.has(bucket) && !seen.has(bucket)) {
+        seen.add(bucket);
+        order.push(bucket);
+      }
+    }
+    for (const op of ["Fixers", "Requests", "Unmilestoned"]) {
+      if (items.some(item => milestoneBucket(item.roadmap_milestone) === op)) {
+        order.push(op);
+      }
+    }
+    const map = new Map<string, MilestoneSummary>();
+    for (const m of order) {
+      map.set(m, { milestone: m, queued: 0, running: 0, blocked: 0, landed24h: 0 });
+    }
+    for (const item of items) {
+      const bucket = milestoneBucket(item.roadmap_milestone);
+      const entry = map.get(bucket);
+      if (!entry) continue;
+      const state = item.projected_state.state;
+      if (state === "landed") {
+        if (item.updated_at_ms >= now - MS_24H) entry.landed24h++;
+        continue;
+      }
+      if (state === "closed" || state === "resolved-elsewhere") continue;
+      const w = waitingById.get(item.item_id);
+      const plain = plainItemState(w?.class ?? "", state, w?.why);
+      if (plain.label === "Running") entry.running++;
+      else if (plain.label === "Blocked" || plain.label === "Needs you" || plain.label === "Failing") entry.blocked++;
+      else entry.queued++;
+    }
+    return order.map(m => map.get(m)!);
+  }, [snapshot?.items, waitingById]);
+
   const rows = useMemo(() => {
-    const source: WaitingRow[] = preset === "landed" ? (snapshot?.items ?? []).filter(item => item.projected_state.state === "landed").map(item => ({
-      item_id: item.item_id, place: item.place, class: "landed", where: "trunk", why: item.latest_decision?.reason ?? "not recorded",
-      mover: "—", since: "not recorded", class_source: "state",
-    })) : waiting ?? [];
-    return source.filter(row => (preset !== "not-moving" || !["ready", "moving"].includes(row.class)) && (!klass || row.class === klass) && (!reason || row.why === reason))
-      .sort(sort === "place" ? waitingOrder : (a, b) => waitingIdentity(a).localeCompare(waitingIdentity(b)));
-  }, [waiting, snapshot, preset, klass, reason, sort]);
-  const list = useStableList(rows, waitingIdentity, `${preset}|${klass}|${reason}|${sort}`);
-  const canMove = (row: WaitingRow) => writesEnabled && !!row.item_id && !row.observation && !row.document && preset !== "landed" &&
-    !["not-started", "landed", "closed", "resolved-elsewhere"].includes(snapshot?.items.find(item => item.item_id === row.item_id)?.projected_state.raw_state ?? "");
-  const orderedMoves = sort === "place" && writesEnabled && preset !== "landed";
+    const source: WaitingRow[] = tab === "landed"
+      ? (snapshot?.items ?? [])
+          .filter(item => item.projected_state.state === "landed")
+          .sort((a, b) => b.updated_at_ms - a.updated_at_ms)
+          .map(item => ({
+            item_id: item.item_id,
+            place: item.place,
+            class: "landed",
+            where: "trunk",
+            why: item.latest_decision?.reason ?? "landed",
+            human_phrase: "Landed on trunk",
+            mover: "—",
+            since: item.updated_at_ms ? new Date(item.updated_at_ms).toISOString() : "not recorded",
+            class_source: "state",
+          }))
+      : (waiting ?? []);
+
+    const filtered = source.filter(row => {
+      if (klassFilter && row.class !== klassFilter) return false;
+      if (milestoneFilter) {
+        const item = row.item_id ? itemsById.get(row.item_id) : undefined;
+        if (milestoneBucket(item?.roadmap_milestone) !== milestoneFilter) return false;
+      }
+      if (tab === "owner-blocked") return isOwnerBlockedRow(row);
+      if (tab === "blocked") return isBlockedOrStuckRow(row);
+      return true;
+    });
+
+    if (tab === "landed" && sort === "place") return filtered;
+    return filtered.sort(sort === "place" ? waitingOrder : (a, b) => waitingIdentity(a).localeCompare(waitingIdentity(b)));
+  }, [waiting, snapshot, tab, milestoneFilter, klassFilter, sort, itemsById]);
+
+  const list = useStableList(rows, waitingIdentity, `${routePath}|${tab}|${milestoneFilter}|${klassFilter}|${sort}`);
+  const canMove = (row: WaitingRow) => writesEnabled && !!row.item_id && !row.observation && !row.document && tab !== "landed" &&
+    !["not-started", "landed", "closed", "resolved-elsewhere"].includes(itemsById.get(row.item_id)?.projected_state.raw_state ?? "");
+  const orderedMoves = sort === "place" && writesEnabled && tab !== "landed";
   const movable = list.visible.filter(canMove);
   const move = async (id: string, destination: ItemPlacement) => {
     if (moveLock.current || !list.visible.some(row => row.item_id === id && canMove(row))) return;
@@ -174,26 +290,56 @@ export function ItemsView({ vantageBaseUrl = "", onQuestionsChanged, waiting, sn
     const id = dragged.current; dragged.current = null;
     if (id && orderedMoves) void move(id, after ? { after: anchor } : { before: anchor });
   };
-  const options = preset === "landed" ? rows : waiting ?? [];
-  return <main className="home ledger" data-testid="stable-list" ref={list.listRef}>
-    <h1>Items</h1>
-    {!writesEnabled ? <p>This server is read-only.</p> : null}
-    {preset !== "landed" && waiting ? <WhySourceLine source={whySource} /> : null}
-    {preset !== "landed" && waiting ? <NoOrderedWorkBanner status={noOrderedWork} baseUrl={vantageBaseUrl} /> : null}
+  const vantageHref = vantageBaseUrl ? `${vantageBaseUrl.replace(/\/$/, "")}/questions` : "";
+  return <main className="home ledger queue-page" data-testid="stable-list" ref={list.listRef}>
+    <div className="queue-page__head">
+      <div>
+        <h1>Queue &amp; Priorities</h1>
+        <p className="muted">Work in priority order — plain-English status and why any item is waiting.</p>
+      </div>
+      {writesEnabled ? <span className="queue-page__write-hint muted">Writes enabled · Press <code>n</code> or use New idea above to file an idea</span> : <span className="muted">Read-only view</span>}
+    </div>
+    {milestoneBurnDown.length > 0 ? <section className="queue-milestones" aria-label="Milestone Burn-Down">
+      {milestoneBurnDown.map(ms => {
+        const active = milestoneFilter === ms.milestone;
+        return <button key={ms.milestone} type="button" className={`queue-milestone${active ? " queue-milestone--active" : ""}`} aria-pressed={active} onClick={() => set("milestone", active ? "" : ms.milestone)}>
+          <strong className="queue-milestone__name">{ms.milestone}</strong>
+          <span className="queue-milestone__counts">
+            <span>{ms.queued} queued</span>
+            <span>{ms.running} running</span>
+            <span>{ms.blocked} blocked</span>
+            <span>{ms.landed24h} landed (24h)</span>
+          </span>
+        </button>;
+      })}
+    </section> : null}
+    {tab !== "landed" && waiting ? <WhySourceLine source={whySource} /> : null}
+    {tab !== "landed" && waiting ? <NoOrderedWorkBanner status={noOrderedWork} baseUrl={vantageBaseUrl} /> : null}
     {moveError ? <p role="alert">Move refused: {moveError}</p> : null}
     {refreshError ? <p role="alert">{refreshError}</p> : null}
-    <div className="ledger__filters">
-      {[["not-moving", "not moving"], ["unlanded", "all unlanded"], ["landed", "landed"]].map(([value, label]) => <button key={value} type="button" aria-pressed={preset === value} onClick={() => set("state", value)}>{label}</button>)}
-      <label>Sort <select aria-label="Sort" value={sort} onChange={event => set("sort", event.target.value)}><option value="place">place</option><option value="item">item</option></select></label>
-      <label>Class <select aria-label="Class" value={klass} onChange={event => set("class", event.target.value)}><option value="">any</option>{[...new Set([...CLASSES, ...options.map(row => row.class), ...(klass ? [klass] : [])])].map(value => <option key={value}>{value}</option>)}</select></label>
-      <label>Reason <select aria-label="Reason" value={reason} onChange={event => set("reason", event.target.value)}><option value="">any</option>{[...new Set([...options.map(row => row.why), ...(reason ? [reason] : [])])].sort().map(value => <option key={value}>{value}</option>)}</select></label>
+    <div className="ledger__filters queue-tabs" role="tablist" aria-label="Queue views">
+      {([
+        ["active", "Active Queue"],
+        ["owner-blocked", "Owner-Blocked"],
+        ["blocked", "Blocked / Stuck"],
+        ["landed", "Recently Landed"],
+      ] as const).map(([value, label]) => <button key={value} type="button" role="tab" aria-selected={tab === value} aria-pressed={tab === value} onClick={() => set("tab", value)}>{label}</button>)}
+      <label>Sort <select aria-label="Sort" value={sort} onChange={event => set("sort", event.target.value)}><option value="place">Priority</option><option value="item">ID</option></select></label>
+      {milestoneFilter ? <button type="button" className="btn" onClick={() => set("milestone", "")}>Clear milestone: {milestoneFilter}</button> : null}
+      {tab === "owner-blocked" ? (vantageHref
+        ? <a className="btn queue-vantage-handoff" href={vantageHref} target="_blank" rel="noreferrer">Open in Vantage ↗</a>
+        : <a className="btn queue-vantage-handoff" href="/roadmap">Open in Vantage ↗</a>) : null}
     </div>
-    <details><summary>Keys</summary><p>j / k: focus next / previous row · Enter: open row · u: Home</p><p>J: move down one visible row · K: move up one visible row (writes on, sorted by place)</p></details>
+    <details><summary>Keyboard shortcuts</summary><p>j / k: focus next / previous row · Enter: open item · u: Pulse</p><p>J: move down one visible row · K: move up one visible row (writes enabled, priority order)</p></details>
     <div className="ledger__newer">{list.updates ? <button type="button" disabled={moving !== null} onClick={list.accept}>{list.newer ? `${list.newer} newer ↑` : `${list.updates} updates ↑`}</button> : null}{list.orderChanged && moving === null ? <button type="button" onClick={list.accept}>order changed ↑</button> : null}</div>
-    {error ? <p role="alert">Items refused: {error.message}</p> : (preset === "landed" ? snapshot === undefined : waiting === undefined) ? <p role="status">Reading items…</p> : list.visible.length === 0 ? <p>No items match these filters.</p> :
-      <table><thead><tr>{["#", "Item", "Class", "Where", "Why", "Mover", "Since", "Last run", ...(writesEnabled ? ["Order"] : [])].map(label => <th key={label}>{label}</th>)}</tr></thead><tbody>{list.visible.map(row => {
-        const item = snapshot?.items.find(item => item.item_id === row.item_id);
+    {error ? <p role="alert">Queue unavailable: {error.message}</p> : (tab === "landed" ? snapshot === undefined : waiting === undefined) ? <p role="status">Loading queue…</p> : list.visible.length === 0 ? <p>No items in this view.</p> :
+      <table><thead><tr>{["#", "Work item", "Category", "State", "Status / Skip reason", ...(writesEnabled ? ["Order"] : [])].map(label => <th key={label}>{label}</th>)}</tr></thead><tbody>{list.visible.map(row => {
+        const item = row.item_id ? itemsById.get(row.item_id) : undefined;
         const identity = waitingIdentity(row);
+        const title = item?.title || row.observation || row.document || row.item_id;
+        const category = formatCategoryBadge(item?.category);
+        const stateBadge = plainItemState(row.class, item?.projected_state.state, row.why);
+        const reasonText = tab === "landed" ? "Landed on trunk" : plainSkipReason(row, itemsById);
         return <tr key={identity} data-row-id={identity} tabIndex={0} data-focused={list.focused === identity} onFocus={() => list.focus(identity)}
           onDragOver={event => { if (orderedMoves && dragged.current && canMove(row) && !moveLock.current) { event.preventDefault(); event.dataTransfer.dropEffect = "move"; } }}
           onDrop={event => {
@@ -205,8 +351,26 @@ export function ItemsView({ vantageBaseUrl = "", onQuestionsChanged, waiting, sn
             if (below && next) dropAt(next.item_id);
             else dropAt(row.item_id, below);
           }}>
-          <td>{row.place ?? "—"}</td><td>{row.observation || row.document || <><EntityLink kind="item" id={row.item_id} />{(row.split_part ?? item?.split_part) ? <> ({(row.split_part ?? item?.split_part)!.parent_title ? `${(row.split_part ?? item?.split_part)!.parent_title} · ` : ""}part {(row.split_part ?? item?.split_part)!.part_label})</> : null}{item?.split_progress ? <> · {item.split_progress}</> : null}</>}{item?.kind === "idea" ? <> <span className="chip">idea</span> {item.title}</> : null}</td><td><ClassState value={row.class} />{row.class === "moving" && row.position === "running" ? " (running)" : null}</td><td>{row.where}</td><td>{row.why}{row.graph_changes?.map((change, index) => <p key={index}>{change}</p>)}<RowQuestions row={row} baseUrl={vantageBaseUrl} writesEnabled={writesEnabled} onChanged={onQuestionsChanged} /></td>
-          <td><EntityText value={row.mover} snapshot={snapshot} rows={waiting} /></td><td>{row.since}</td><td>{item?.latest_run ? <><EntityLink kind="run" id={item.latest_run.run_id} state={item.latest_run.state} />{item.latest_run.seat ? ` · ${item.latest_run.seat}` : ""}</> : "—"}</td>
+          <td className="num">{row.place ?? "—"}</td>
+          <td>
+            <div className="queue-item">
+              {row.observation || row.document
+                ? <span className="queue-item__title">{title}</span>
+                : <a className="queue-item__title" href={`/item/${encodeURIComponent(row.item_id)}`}>{title}</a>}
+              {item?.title && row.item_id ? <span className="queue-item__id muted"><code>{row.item_id}</code>{item.kind === "idea" ? <> <span className="chip">idea</span></> : null}</span> : item?.kind === "idea" ? <span className="chip">idea</span> : null}
+              {(row.split_part ?? item?.split_part) ? <span className="muted"> ({(row.split_part ?? item?.split_part)!.parent_title ? `${(row.split_part ?? item?.split_part)!.parent_title} · ` : ""}part {(row.split_part ?? item?.split_part)!.part_label})</span> : null}
+              {item?.split_progress ? <span className="muted"> · {item.split_progress}</span> : null}
+              {item?.latest_run ? <span className="muted"><EntityLink kind="run" id={item.latest_run.run_id} state={item.latest_run.state} />{item.latest_run.seat ? ` · ${item.latest_run.seat}` : ""}</span> : null}
+            </div>
+          </td>
+          <td>{category ? <span className={`category-badge category-badge--${category.toLowerCase()}`}>{category}</span> : <span className="muted">—</span>}</td>
+          <td><span className={`plain-state plain-state--${stateBadge.tone}`} data-state-tone={stateBadge.tone}><span aria-hidden="true">{stateBadge.symbol}</span> {stateBadge.label}</span></td>
+          <td>
+            {reasonText}
+            {row.observation && row.mover ? <p className="muted">{row.mover}</p> : null}
+            {row.graph_changes?.map((change, index) => <p key={index} className="muted">{change}</p>)}
+            <RowQuestions row={row} baseUrl={vantageBaseUrl} writesEnabled={writesEnabled} onChanged={onQuestionsChanged} />
+          </td>
           {writesEnabled ? <td>{canMove(row) ? <>
             {orderedMoves ? <button type="button" className="ledger__drag" aria-label={`Drag ${row.item_id}`} disabled={moving !== null} draggable={moving === null}
               onDragStart={event => { dragged.current = row.item_id; event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", row.item_id); list.focus(identity); }}
@@ -214,10 +378,10 @@ export function ItemsView({ vantageBaseUrl = "", onQuestionsChanged, waiting, sn
             <button type="button" aria-label={`Move ${row.item_id} to top`} disabled={moving !== null} onClick={() => void move(row.item_id, { to: "first" })}>Move to top</button>
           </> : null}</td> : null}
         </tr>;
-      })}</tbody>{orderedMoves && movable.length ? <tfoot><tr><td colSpan={9}
+      })}</tbody>{orderedMoves && movable.length ? <tfoot><tr><td colSpan={writesEnabled ? 6 : 5}
         onDragOver={event => { if (dragged.current && !moveLock.current) { event.preventDefault(); event.dataTransfer.dropEffect = "move"; } }}
         onDrop={event => { event.preventDefault(); dropAt(movable[movable.length - 1].item_id, true); }}>Drop here to move below the last row</td></tr></tfoot> : null}</table>}
-    {preset !== "landed" ? <DesignsWaiting designs={designsWaiting} /> : null}
+    {tab !== "landed" ? <DesignsWaiting designs={designsWaiting} /> : null}
   </main>;
 }
 

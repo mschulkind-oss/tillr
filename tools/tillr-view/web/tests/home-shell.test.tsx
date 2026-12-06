@@ -121,7 +121,7 @@ test("Legacy /questions redirects in place to /queue?tab=owner-blocked", async (
   await screen.findAllByRole("link", { name: "item-held" });
   window.history.pushState(null, "", "/questions");
   fireEvent(window, new Event("popstate"));
-  await screen.findByRole("heading", { name: "Items", level: 1 });
+  await screen.findByRole("heading", { name: "Queue & Priorities", level: 1 });
   expect((window.location.pathname + window.location.search)).toBe("/queue?tab=owner-blocked");
 });
 

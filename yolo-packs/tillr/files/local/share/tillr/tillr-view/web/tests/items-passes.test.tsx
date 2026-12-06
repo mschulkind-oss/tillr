@@ -31,54 +31,39 @@ test("Pass filters say what they do and offer only recorded actions", () => {
   expect(screen.getByLabelText("show passes where nothing moved")).toBeTruthy();
 });
 
-test("Items presets, class and reason persist in the URL on cold mount", () => {
-  route("/items");
+test("Queue tabs and milestone filters persist in the URL on cold mount", () => {
+  route("/queue");
   const view = render(<ItemsView waiting={rows} snapshot={snapshotData} />);
-  expect(screen.getAllByRole("row")).toHaveLength(2);
-  fireEvent.click(screen.getByRole("button", { name: "all unlanded" }));
-  fireEvent.change(screen.getByLabelText("Class"), { target: { value: "needs you" } });
-  fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "question-open" } });
-  expect(new URLSearchParams((window.location.pathname + window.location.search).split("?")[1]).get("state")).toBe("unlanded");
+  expect(screen.getAllByRole("row")).toHaveLength(3);
+  fireEvent.click(screen.getByRole("tab", { name: "Owner-Blocked" }));
+  expect(new URLSearchParams((window.location.pathname + window.location.search).split("?")[1]).get("tab")).toBe("owner-blocked");
   view.unmount();
-  render(<ItemsView waiting={rows} snapshot={snapshotData} />);
-  expect((screen.getByLabelText("Class") as HTMLSelectElement).value).toBe("needs you");
-  expect((screen.getByLabelText("Reason") as HTMLSelectElement).value).toBe("question-open");
+  render(<ItemsView waiting={rows} snapshot={snapshotData} vantageBaseUrl="https://vantage.example" />);
+  expect(screen.getByRole("tab", { name: "Owner-Blocked" }).getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("link", { name: "Open in Vantage ↗" }).getAttribute("href")).toBe("https://vantage.example/questions");
   expect(screen.getAllByRole("row")).toHaveLength(2);
-  fireEvent.click(screen.getByRole("button", { name: "landed" }));
-  expect((window.location.pathname + window.location.search)).toContain("state=landed");
+  fireEvent.click(screen.getByRole("tab", { name: "Recently Landed" }));
+  expect((window.location.pathname + window.location.search)).toContain("tab=landed");
 });
 
-test("Items shows the live resumed worker and its lane with the planner's next mover", () => {
-  route("/items?state=unlanded");
-  const wait = "a replacement loop does not take over the live run; drain waits for its recorded finish";
-  const location = "run-a-a1 on lane-1";
+test("Queue shows plain-English Running state for active worker", () => {
+  route("/queue");
   const worker = { ...rows[0], item_id: "item-live", position: "running", class: "moving", where: "lane", class_source: "planner",
-    why: `run-live: ${location} (resumed); ${wait}`, mover: `worker ${location}; ${wait}` };
-  // No snapshot history: the live explanation must come entirely from the planner row.
+    why: "running", human_phrase: "Running in lane", mover: "worker" };
   render(<ItemsView waiting={[worker]} />);
   const row = within(screen.getByRole("row", { name: /item-live/ }));
-  expect(row.getByRole("cell", { name: "moving (running)" })).toBeTruthy();
-  expect(row.getByRole("cell", { name: worker.why })).toBeTruthy();
-  const moverCell = row.getByRole("cell", { name: /^worker / });
-  expect(moverCell.textContent).toBe(worker.mover);
-  const mover = within(moverCell);
-  expect(mover.getByRole("link", { name: "run-a-a1" }).getAttribute("href")).toBe("/run/run-a-a1");
-  expect(mover.getByRole("link", { name: "lane-1" }).getAttribute("href")).toBe("/lane/lane-1");
-  expect(row.queryByText(/no-lane/)).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "not moving" }));
+  expect(row.getByRole("cell", { name: "Running" })).toBeTruthy();
+  expect(row.getByRole("cell", { name: "Running in lane" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("tab", { name: "Blocked / Stuck" }));
   expect(screen.queryByRole("row", { name: /item-live/ })).toBeNull();
 });
 
-test("Items offers waits on the loop, not an unclassified hold", () => {
-  route("/items?state=unlanded");
-  const held = { ...rows[0], class: "waits on the loop", why: "not yet planned", mover: "the next pass" };
+test("Queue renders plain-English Waiting state and human_phrase skip reason", () => {
+  route("/queue");
+  const held = { ...rows[0], class: "waits on the loop", why: "not yet planned", human_phrase: "Waiting for next planning cycle", mover: "loop" };
   render(<ItemsView waiting={[held]} snapshot={snapshotData} />);
-  const classes = screen.getByLabelText("Class");
-  expect(within(classes).queryByRole("option", { name: "unclassified" })).toBeNull();
-  expect(within(classes).getByRole("option", { name: "waits on the loop" })).toBeTruthy();
-  fireEvent.change(classes, { target: { value: "waits on the loop" } });
-  expect(screen.getAllByRole("row")).toHaveLength(2);
-  expect(screen.getByRole("cell", { name: "not yet planned" })).toBeTruthy();
+  expect(screen.getByRole("cell", { name: "Waiting" })).toBeTruthy();
+  expect(screen.getByRole("cell", { name: "Waiting for next planning cycle" })).toBeTruthy();
 });
 
 test("Passes fold consecutive identical answers independent of decision order, not separated matches", () => {
@@ -126,13 +111,13 @@ test.each(["items", "passes"])("%s keeps arrivals behind newer while scrolled an
 });
 
 test("focused rows also hold arrivals, and typing does not navigate", () => {
-  route("/items?state=unlanded");
+  route("/queue");
   const view = render(<ItemsView waiting={rows} snapshot={snapshotData} />);
   fireEvent.keyDown(window, { key: "j" });
   view.rerender(<ItemsView waiting={[{ ...rows[0], item_id: "item-new", place: 1 }, ...rows]} snapshot={snapshotData} />);
   expect(screen.getByRole("button", { name: "1 newer ↑" })).toBeTruthy();
-  fireEvent.keyDown(screen.getByLabelText("Class"), { key: "u" });
-  expect((window.location.pathname + window.location.search)).toContain("/items");
+  fireEvent.keyDown(screen.getByLabelText("Sort"), { key: "u" });
+  expect((window.location.pathname + window.location.search)).toContain("/queue");
 });
 
 test("folding compares full answers, ignores decision order and keeps session boundaries", () => {
@@ -144,15 +129,16 @@ test("folding compares full answers, ignores decision order and keeps session bo
 });
 
 test("arrivals at the top appear immediately and landed uses the snapshot", () => {
-  route("/items?state=unlanded");
+  route("/queue");
   const view = render(<ItemsView waiting={rows} snapshot={snapshotData} />);
   view.rerender(<ItemsView waiting={[...rows, { ...rows[0], item_id: "item-new" }]} snapshot={snapshotData} />);
   expect(screen.getByRole("link", { name: "item-new" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: /newer/ })).toBeNull();
   cleanup();
-  route("/items?state=landed");
-  render(<ItemsView waiting={rows} snapshot={{ ...snapshotData, items: [{ ...snapshotData.items[0], item_id: "item-landed", projected_state: { state: "landed", raw_state: "landed" } }] }} />);
-  expect(screen.getByRole("link", { name: "item-landed" })).toBeTruthy();
+  route("/queue?tab=landed");
+  render(<ItemsView waiting={rows} snapshot={{ ...snapshotData, items: [{ ...snapshotData.items[0], item_id: "item-landed", title: "Landed control room card", projected_state: { state: "landed", raw_state: "landed" } }] }} />);
+  expect(screen.getByRole("link", { name: "Landed control room card" })).toBeTruthy();
+  expect(screen.getByText("item-landed")).toBeTruthy();
   expect(screen.queryByRole("link", { name: "item-a" })).toBeNull();
 });
 
@@ -195,16 +181,60 @@ test("read refusals are not empty lists", () => {
 });
 
 
-test("filtered Items rows keep their true places with gaps", () => {
- route("/items?state=unlanded");
+test("filtered Queue rows keep their true places with gaps", () => {
+ route("/queue");
  const waiting = [
   { ...rows[0], item_id: "item-first", place: 1, class: "ready" },
   { ...rows[0], item_id: "item-hidden", place: 2, class: "needs you" },
   { ...rows[0], item_id: "item-third", place: 3, class: "ready" },
  ];
- const { container } = render(<ItemsView waiting={waiting} snapshot={snapshotData} />);
- fireEvent.change(screen.getByLabelText("Class"), { target: { value: "ready" } });
+ const snap = {
+  ...snapshotData,
+  items: [
+   { ...snapshotData.items[0], item_id: "item-first", title: "First item", category: "feature", roadmap_milestone: "M1", place: 1, projected_state: { state: "waiting", raw_state: "in-queue" } },
+   { ...snapshotData.items[0], item_id: "item-hidden", title: "Hidden item", category: "fix", roadmap_milestone: "M2", place: 2, projected_state: { state: "blocked", raw_state: "in-queue" } },
+   { ...snapshotData.items[0], item_id: "item-third", title: "Third item", category: "doc", roadmap_milestone: "M1", place: 3, projected_state: { state: "waiting", raw_state: "in-queue" } },
+  ],
+ };
+ const { container } = render(<ItemsView waiting={waiting} snapshot={snap} />);
+ fireEvent.click(screen.getByRole("button", { name: /M1/ }));
  expect(Array.from(container.querySelectorAll("tbody tr")).map(row => row.querySelector("td")?.textContent)).toEqual(["1", "3"]);
  expect(screen.getByRole("columnheader", { name: "#" })).toBeTruthy();
  expect(container.querySelector(".queue-unranked")).toBeNull();
+});
+
+test("Milestone Burn-Down Strip groups by roadmap_milestone in roadmap order plus Fixers, Requests, and Unmilestoned", () => {
+ route("/queue");
+ const now = Date.now();
+ const snap = {
+  ...snapshotData,
+  items: [
+   { ...snapshotData.items[0], item_id: "i1", title: "Build M1 feature", category: "feature", roadmap_milestone: "M1", place: 1, updated_at_ms: now, projected_state: { state: "running", raw_state: "in-queue" } },
+   { ...snapshotData.items[0], item_id: "i2", title: "Landed M1 doc", category: "doc", roadmap_milestone: "M1", updated_at_ms: now - 1000, projected_state: { state: "landed", raw_state: "landed" } },
+   { ...snapshotData.items[0], item_id: "i3", title: "M2 blocked work", category: "maintenance", roadmap_milestone: "M2", place: 2, updated_at_ms: now, projected_state: { state: "blocked", raw_state: "in-queue" } },
+   { ...snapshotData.items[0], item_id: "f1", title: "Fix trunk test", category: "fix", roadmap_milestone: "Fixer", place: 3, updated_at_ms: now, projected_state: { state: "waiting", raw_state: "in-queue" } },
+   { ...snapshotData.items[0], item_id: "r1", title: "Owner request", category: "feature", roadmap_milestone: "Request", place: 4, updated_at_ms: now, projected_state: { state: "waiting", raw_state: "in-queue" } },
+   { ...snapshotData.items[0], item_id: "u1", title: "Unmilestoned task", category: "maintenance", roadmap_milestone: "", place: 5, updated_at_ms: now, projected_state: { state: "waiting", raw_state: "in-queue" } },
+  ],
+ };
+ const waiting = [
+  { ...rows[0], item_id: "i1", place: 1, class: "moving", human_phrase: "Running in lane" },
+  { ...rows[0], item_id: "i3", place: 2, class: "waits on work", human_phrase: "Waiting on prerequisite" },
+  { ...rows[0], item_id: "f1", place: 3, class: "ready", human_phrase: "Ready to run" },
+  { ...rows[0], item_id: "r1", place: 4, class: "ready", human_phrase: "Ready to run" },
+  { ...rows[0], item_id: "u1", place: 5, class: "ready", human_phrase: "Ready to run" },
+ ];
+ const { container } = render(<ItemsView waiting={waiting} snapshot={snap} />);
+ const strip = screen.getByRole("region", { name: "Milestone Burn-Down" });
+ const names = Array.from(strip.querySelectorAll(".queue-milestone__name")).map(el => el.textContent);
+ expect(names).toEqual(["M1", "M2", "Fixers", "Requests", "Unmilestoned"]);
+ expect(strip.textContent).toContain("1 running");
+ expect(strip.textContent).toContain("1 landed (24h)");
+ expect(screen.getByRole("link", { name: "Build M1 feature" })).toBeTruthy();
+ expect(screen.getAllByText("Feature").length).toBeGreaterThan(0);
+ expect(screen.getAllByText("Maintenance").length).toBeGreaterThan(0);
+ expect(screen.getByText("Waiting on prerequisite")).toBeTruthy();
+ for (const jargon of ["unobserved_seam", "settling", "epistemic_state", "lane_copy", "operator_next"]) {
+  expect(container.textContent).not.toContain(jargon);
+ }
 });

@@ -365,3 +365,53 @@ func TestControlRoomUnreadableStore503(t *testing.T) {
 		t.Fatalf("expected %q in 503 body: %s", codeStoreUnreadable, raw)
 	}
 }
+
+func TestControlRoomTrunkHeavyProofAndFixer(t *testing.T) {
+	h := newServeHarness(t)
+	h.seed(
+		item.SeedItem{ItemID: "fixer-main-deadbeef", Title: "Fix failing trunk unit test", State: "in-queue", UpdatedAt: 1000},
+	)
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	t1Start := now.Add(-10 * time.Minute).UnixMilli()
+	t1End := now.Add(-8 * time.Minute).UnixMilli() // 120s
+	t2Start := now.Add(-6 * time.Minute).UnixMilli()
+	t2End := now.Add(-3 * time.Minute).UnixMilli() // 180s -> median 150s
+	t3Start := now.Add(-90 * time.Second).UnixMilli()
+
+	h.exec(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES ('run-fixer-1', 'fixer-main-deadbeef', 'desk-trunk-fixer', 'pi-build', 'running', ?, 0)`, t3Start)
+	h.exec(`INSERT INTO events(ts, kind, object_type, object_id, payload) VALUES
+		(?, 'drain.heavy-progress', 'trunk', 'main', '{"tip_sha":"sha1","phase":"started"}'),
+		(?, 'drain.heavy-progress', 'trunk', 'main', '{"tip_sha":"sha1","phase":"ended","outcome":"green"}'),
+		(?, 'drain.heavy-progress', 'trunk', 'main', '{"tip_sha":"sha2","phase":"started"}'),
+		(?, 'drain.heavy-progress', 'trunk', 'main', '{"tip_sha":"sha2","phase":"ended","outcome":"red"}'),
+		(?, 'drain.heavy-fault', 'trunk', 'main', '{"red_sha":"sha2","failing_checks":["go-test-tillr"],"fixer_item":"fixer-main-deadbeef"}'),
+		(?, 'drain.heavy-progress', 'trunk', 'main', '{"tip_sha":"sha3","phase":"started"}')`,
+		t1Start, t1End, t2Start, t2End, t2End+100, t3Start)
+
+	code, _, raw := h.get("/api/v1/control-room?now=2026-12-06T12:00:00Z")
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/v1/control-room = %d: %s", code, raw)
+	}
+	var resp struct {
+		Data controlRoomData `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(raw), &resp); err != nil {
+		t.Fatal(err)
+	}
+	tr := resp.Data.Trunk
+	if tr.State != "red" || tr.RedSHA != "sha2" {
+		t.Fatalf("trunk state/red_sha = %q/%q, want red/sha2", tr.State, tr.RedSHA)
+	}
+	if tr.HeavyProofSHA != "sha3" {
+		t.Fatalf("heavy_proof_sha = %q, want sha3", tr.HeavyProofSHA)
+	}
+	if tr.HeavyProofElapsedMS == nil || *tr.HeavyProofElapsedMS != 90000 {
+		t.Fatalf("heavy_proof_elapsed_ms = %v, want 90000", tr.HeavyProofElapsedMS)
+	}
+	if tr.HeavyProofMedianMS == nil || *tr.HeavyProofMedianMS != 150000 {
+		t.Fatalf("heavy_proof_median_ms = %v, want 150000", tr.HeavyProofMedianMS)
+	}
+	if tr.ActiveFixerItemID != "fixer-main-deadbeef" || tr.ActiveFixerTitle != "Fix failing trunk unit test" || tr.ActiveFixerRunID != "run-fixer-1" {
+		t.Fatalf("active fixer = (%q, %q, %q)", tr.ActiveFixerItemID, tr.ActiveFixerTitle, tr.ActiveFixerRunID)
+	}
+}

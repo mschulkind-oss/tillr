@@ -187,7 +187,7 @@ describe("the questions view is the board's one place for a ruling", () => {
     stubFetch("http://vantage.test:1234");
     window.history.replaceState(null, "", "/questions");
     const { container } = renderApp();
-    await waitFor(() => expect(container.textContent).toContain("Items"));
+    await waitFor(() => expect(container.textContent).toContain("Queue & Priorities"));
     expect((window.location.pathname + window.location.search)).toBe("/queue?tab=owner-blocked");
   });
 

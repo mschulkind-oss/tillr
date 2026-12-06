@@ -60,6 +60,7 @@ type waitingRow struct {
 	Position    string `json:"position,omitempty"`
 	Where       string `json:"where"`
 	Why         string `json:"why"`
+	HumanPhrase string `json:"human_phrase,omitempty"`
 	Mover       string `json:"mover"`
 	// Cause is a post-run hold's cause statement (stage and normalized error); CauseNote
 	// says so when such a hold was recorded without one.
@@ -91,11 +92,11 @@ type waitingRow struct {
 // tillr-drain/holdrules, beside the reasons they describe: adding a hold reason means
 // adding its row there, and the drain module's own tests fail until it exists. This
 // file keeps only the presentation of a resolved rule.
-type waitingRule struct{ class, where, mover string }
+type waitingRule struct{ class, where, mover, humanPhrase string }
 
 func waitingRuleFor(reason string) waitingRule {
 	rule := holdrules.For(reason)
-	return waitingRule{rule.Class, rule.Where, rule.Mover}
+	return waitingRule{rule.Class, rule.Where, rule.Mover, rule.HumanPhrase}
 }
 
 func waitingFace(args []string) (record.Envelope, int) {
@@ -637,6 +638,7 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 				found = false
 			} else {
 				row.Class, row.Why, row.Mover = hv.Class, hv.Why, hv.Mover
+				row.HumanPhrase = holdrules.For(last.Reason).HumanPhrase
 				if hv.Cause != nil {
 					row.Cause = &waitingCause{Stage: hv.Cause.Stage, Error: hv.Cause.Error, RunID: hv.Cause.RunID}
 				}
@@ -1012,6 +1014,7 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 			if !(item.State == "in-queue" && found && (last.Action == "dispatch" || last.Action == "retry") && last.DispatchedMS >= obsHold.AtMS) {
 				rule := waitingRuleFor(obsHold.ReasonCode())
 				row.Class, row.Where = rule.class, rule.where
+				row.HumanPhrase = rule.humanPhrase
 				row.Why = obsHold.WhyText()
 				row.Mover = obsHold.MoverText()
 				row.Since = time.UnixMilli(obsHold.AtMS).UTC().Format(time.RFC3339Nano)
@@ -1021,6 +1024,7 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 		if fault, held := itemFaults[item.ItemID]; held {
 			rule := waitingRuleFor(fault.Reason)
 			row.Class, row.Where = "needs you", rule.where
+			row.HumanPhrase = rule.humanPhrase
 			row.Why = fmt.Sprintf("%s: %s", fault.Reason, fault.Detail)
 			if fault.RunID != "" {
 				row.Why += "; run " + fault.RunID
@@ -1078,6 +1082,7 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 			if item.State == "in-queue" && active == nil && !activeNodes && !hasFault && !stopped && (!found || hold.FirstHeldAt >= last.DispatchedMS || row.Why == "not yet planned") {
 				rule := waitingRuleFor(hold.Reason)
 				row.Class, row.Where, row.Mover = rule.class, rule.where, rule.mover
+				row.HumanPhrase = rule.humanPhrase
 				if hold.DeferredBy != "" {
 					row.Mover = "drain; " + hold.DeferredBy
 				}
@@ -1097,6 +1102,7 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 		if item.State == "in-queue" && item.OwnerOwed != nil && active == nil && !activeNodes && !hasFault {
 			rule := waitingRuleFor("owner-only-owed")
 			row.Class, row.Where, row.ClassSource = rule.class, rule.where, "store"
+			row.HumanPhrase = rule.humanPhrase
 			row.Why, row.Mover = item.OwnerOwed.Explanation(), item.OwnerOwed.Mover()
 			row.Since = "no pass yet"
 			if found && last.Reason == "owner-only-owed" {

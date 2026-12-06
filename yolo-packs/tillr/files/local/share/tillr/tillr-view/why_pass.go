@@ -14,6 +14,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/readiness"
 	"github.com/mschulkind-oss/tillr-item/docshare"
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
@@ -305,6 +306,7 @@ func whyPassItemRow(it storeItem, place int, d readiness.ItemDecision, lanes pas
 		row.Position = hold.Position
 		row.Class, row.Where, row.Reason = hold.Class, hold.Where, hold.Reason
 		row.Why, row.Mover = hold.Why, hold.Mover
+		row.HumanPhrase = holdrules.For(hold.Reason).HumanPhrase
 		row.Since = time.UnixMilli(hold.SinceMS).UTC().Format(time.RFC3339Nano)
 		row.WaitingOn = append(row.WaitingOn, hold.WaitingOn...)
 		return row
@@ -320,6 +322,11 @@ func whyPassRecordedRow(it storeItem, place int, d readiness.ItemDecision) whyPa
 	row.Place, row.ItemID, row.Kind, row.ClassSource = place, it.ItemID, it.Kind, "pass"
 	row.Class, row.Where, row.Mover = hold.Class, hold.Where, hold.Mover
 	row.Position, row.Reason, row.Why = hold.Position, hold.Reason, hold.Why
+	reason := hold.Reason
+	if reason == "" {
+		reason = d.Reason
+	}
+	row.HumanPhrase = holdrules.For(reason).HumanPhrase
 	row.LaneID, row.RunID = d.LaneID, d.RunID
 	row.Since = time.UnixMilli(hold.SinceMS).UTC().Format(time.RFC3339Nano)
 	row.Decision = &whyPassDecision{DecisionID: d.DecisionID, Action: d.Action, Reason: d.Reason, Position: hold.Position,

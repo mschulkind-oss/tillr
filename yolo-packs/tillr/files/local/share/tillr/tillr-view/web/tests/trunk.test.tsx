@@ -8,13 +8,14 @@ import { envelope, snapshotData } from "./fixtures";
 import type { DisabledTestEntry } from "../src/models/types";
 
 const rows = [
-  { kind: "landing", landing_id: "landing-a", item_id: "item-a", run_id: "run-a", pass_id: "pass-a", result: "squash-conflict", fix_run_id: "run-fix", trunk_before: "aaa", trunk_after: "aaa", at_ms: 1234, event_seq: 1, epistemic_state: "observed" },
+  { kind: "landing", landing_id: "landing-a", item_id: "item-a", item_title: "Add queue burn-down strip", category: "feature", run_id: "run-a", pass_id: "pass-a", result: "squash-conflict", fix_run_id: "run-fix", trunk_before: "aaa", trunk_after: "aaa", at_ms: 1234, event_seq: 1, epistemic_state: "observed" },
   { kind: "acquittal", item_id: "item-b", run_id: "run-b", result: "trunk-already-red", fixer_item: "fix-red", red_sha: "red-commit", at_ms: 1500, event_seq: 2, epistemic_state: "observed" },
   { kind: "gap", trunk_before: "aaa", trunk_after: "ccc", at_ms: null, event_seq: 0, epistemic_state: "unobserved_seam" },
 ];
 interface SetupOptions {
   disabledEntries?: DisabledTestEntry[];
   disabledFail?: boolean;
+  controlRoom?: Record<string, unknown>;
 }
 function setup(hash: string, fail = false, options: SetupOptions = {}) {
  window.history.replaceState(null, "", hash);
@@ -22,6 +23,12 @@ function setup(hash: string, fail = false, options: SetupOptions = {}) {
  const fetch = vi.fn(async (path: string) => {
   if (path === "/api/v1/passes") return new Response(JSON.stringify(envelope([])));
   if (path === "/api/v1/snapshot") return new Response(JSON.stringify(envelope(snapshotData)));
+  if (path === "/api/v1/control-room") {
+   return new Response(JSON.stringify(envelope(options.controlRoom ?? {
+    trunk: { state: "green", failing_checks: [] },
+    hosted_ci: [],
+   })));
+  }
   if (path === "/api/v1/disabled-tests") {
    if (options.disabledFail) return new Response(JSON.stringify({error:{code:"git-unreadable",message:"disabled list unreadable"}}), {status:503});
    return new Response(JSON.stringify(envelope({ entries: options.disabledEntries ?? [] })));
@@ -46,12 +53,16 @@ test("landing invalidation reaches both the ledger and detail queries", () => {
 
 test("Trunk opens from its URL with repair links and an explicit untimed gap", async () => {
  const view = setup("/trunk");
- await view.findByRole("heading", {name:"Trunk"});
- await view.findByRole("link", {name:"landing-a"});
+ await view.findByRole("heading", {name:"Trunk & Releases"});
+ await view.findByRole("link", {name:"Add queue burn-down strip"});
+ expect(view.getByText("Feature")).toBeTruthy();
+ expect(view.getByText("Squash conflict")).toBeTruthy();
+ expect(view.getByRole("link", {name:"landing-a"}).getAttribute("href")).toBe("/landing/landing-a");
  expect(view.getByRole("link", {name:"Fix run run-fix"}).getAttribute("href")).toBe("/run/run-fix");
  expect(view.getByRole("link", {name:"Fixer item fix-red"}).getAttribute("href")).toBe("/item/fix-red");
  expect(view.getByRole("link", {name:"Red commit red-commit"}).getAttribute("href")).toContain("red-commit");
  expect(view.getByText(/Unrecorded trunk move/)).toBeTruthy();
+ expect(view.queryByText(/CI:/)).toBeNull();
  fireEvent.keyDown(window, {key:"j"});
  expect((window.location.pathname + window.location.search)).toBe("/trunk");
  expect(view.fetch.mock.calls.every(([path]) => !String(path).includes("/items/"))).toBe(true);
@@ -135,5 +146,37 @@ test("Trunk renders disabled tests error state", async () => {
  const view = setup("/trunk", false, { disabledFail: true });
  await view.findByRole("heading", { name: "Disabled tests (0)" });
  await view.findByText(/Could not read disabled tests: disabled list unreadable/);
+ view.client.clear();
+});
+
+test("Trunk & Proof Banner shows red status, heavy proof elapsed vs median, failing tests, active fixer, push lag, and CI chip", async () => {
+ const view = setup("/trunk", false, {
+  controlRoom: {
+   trunk: {
+    state: "red",
+    red_sha: "deadbeef1234",
+    failing_checks: ["go-test-tillr", "observatory-web"],
+    heavy_proof_sha: "cafebabe5678",
+    heavy_proof_elapsed_ms: 90000,
+    heavy_proof_median_ms: 150000,
+    active_fixer_item_id: "fixer-main-deadbeef",
+    active_fixer_title: "Repair failing trunk check",
+    active_fixer_run_id: "run-fixer-1",
+   },
+   hosted_ci: [
+    { target: "origin/main", configured: true, conclusion: "failure", workflow: "ci-main", in_flight_commits: 1 },
+   ],
+  },
+ });
+ await view.findByText(/Local trunk red/);
+ const banner = view.getByRole("region", { name: "Trunk and Proof Banner" });
+ expect(banner.textContent).toContain("Local trunk red");
+ expect(banner.textContent).toContain("cafebabe");
+ expect(banner.textContent).toContain("1m 30s elapsed");
+ expect(banner.textContent).toContain("median 2m 30s");
+ expect(banner.textContent).toContain("go-test-tillr, observatory-web");
+ expect(banner.textContent).toContain("CI: failing (ci-main)");
+ const fixerLink = view.getByRole("link", { name: "Repair failing trunk check" });
+ expect(fixerLink.getAttribute("href")).toBe("/item/fixer-main-deadbeef");
  view.client.clear();
 });

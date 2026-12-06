@@ -37,9 +37,15 @@ type controlRoomData struct {
 }
 
 type controlRoomTrunk struct {
-	State         string   `json:"state"` // "green", "red", "unknown"
-	RedSHA        string   `json:"red_sha,omitempty"`
-	FailingChecks []string `json:"failing_checks"`
+	State               string   `json:"state"` // "green", "red", "unknown"
+	RedSHA              string   `json:"red_sha,omitempty"`
+	FailingChecks       []string `json:"failing_checks"`
+	HeavyProofSHA       string   `json:"heavy_proof_sha,omitempty"`
+	HeavyProofElapsedMS *int64   `json:"heavy_proof_elapsed_ms,omitempty"`
+	HeavyProofMedianMS  *int64   `json:"heavy_proof_median_ms,omitempty"`
+	ActiveFixerItemID   string   `json:"active_fixer_item_id,omitempty"`
+	ActiveFixerTitle    string   `json:"active_fixer_title,omitempty"`
+	ActiveFixerRunID    string   `json:"active_fixer_run_id,omitempty"`
 }
 
 type controlRoomCapacity struct {
@@ -261,7 +267,7 @@ func buildControlRoom(ctx context.Context, r *store.Reader, root, vantageBase st
 
 	earliestEventMS, hasEvents := earliestEventTimestampMS(events)
 
-	trunk := projectControlRoomTrunk(events, landings)
+	trunk := projectControlRoomTrunk(now, events, landings, items, runs)
 	capView := projectControlRoomCapacity(events, runs)
 	alerts := projectControlRoomAlerts(alertsData, nowMS)
 	activeWork := projectControlRoomActiveWork(items, runs)
@@ -296,7 +302,7 @@ func eventTSMS(ev event.Event) int64 {
 	return ev.At.UnixMilli()
 }
 
-func projectControlRoomTrunk(events []event.Event, landings []landingRow) controlRoomTrunk {
+func projectControlRoomTrunk(now time.Time, events []event.Event, landings []landingRow, items []storeItem, runs []storeRun) controlRoomTrunk {
 	out := controlRoomTrunk{
 		State:         "unknown",
 		FailingChecks: []string{},
@@ -305,7 +311,14 @@ func projectControlRoomTrunk(events []event.Event, landings []landingRow) contro
 	var lastClearedSeq int64
 	var lastRedSHA string
 	var lastChecks []string
+	var lastFixerID string
 	var hasHeavyProof bool
+	starts := map[string]int64{}
+	var durationsMS []int64
+	var inFlight bool
+	var currentSHA string
+	var currentStartMS int64
+	var lastEndedSHA string
 	for _, ev := range events {
 		switch ev.Kind {
 		case "drain.heavy-fault":
@@ -314,10 +327,17 @@ func projectControlRoomTrunk(events []event.Event, landings []landingRow) contro
 				var p struct {
 					RedSHA        string   `json:"red_sha"`
 					FailingChecks []string `json:"failing_checks"`
+					FixerItem     string   `json:"fixer_item"`
+					FixerID       string   `json:"fixer_id"`
 				}
 				if json.Unmarshal([]byte(ev.Payload), &p) == nil {
 					lastRedSHA = p.RedSHA
 					lastChecks = p.FailingChecks
+					if p.FixerItem != "" {
+						lastFixerID = p.FixerItem
+					} else if p.FixerID != "" {
+						lastFixerID = p.FixerID
+					}
 				}
 			}
 		case "drain.heavy-fault-cleared":
@@ -326,6 +346,105 @@ func projectControlRoomTrunk(events []event.Event, landings []landingRow) contro
 			}
 		case "drain.heavy-progress":
 			hasHeavyProof = true
+			var p struct {
+				TipSHA  string `json:"tip_sha"`
+				Phase   string `json:"phase"`
+				FixerID string `json:"fixer_id"`
+			}
+			if json.Unmarshal([]byte(ev.Payload), &p) == nil {
+				if p.FixerID != "" {
+					lastFixerID = p.FixerID
+				}
+				tsMS := eventTSMS(ev)
+				switch p.Phase {
+				case "started":
+					if p.TipSHA != "" && tsMS > 0 {
+						starts[p.TipSHA] = tsMS
+						currentSHA = p.TipSHA
+						currentStartMS = tsMS
+						inFlight = true
+					}
+				case "progress":
+					if p.TipSHA != "" {
+						if _, ok := starts[p.TipSHA]; !ok && tsMS > 0 {
+							starts[p.TipSHA] = tsMS
+						}
+						currentSHA = p.TipSHA
+						currentStartMS = starts[p.TipSHA]
+						inFlight = true
+					}
+				case "ended":
+					inFlight = false
+					if p.TipSHA != "" {
+						lastEndedSHA = p.TipSHA
+						if startMS, ok := starts[p.TipSHA]; ok && tsMS >= startMS {
+							durationsMS = append(durationsMS, tsMS-startMS)
+							delete(starts, p.TipSHA)
+						}
+					}
+				}
+			}
+		}
+	}
+	if len(durationsMS) > 0 {
+		sort.Slice(durationsMS, func(i, j int) bool { return durationsMS[i] < durationsMS[j] })
+		mid := len(durationsMS) / 2
+		median := durationsMS[mid]
+		if len(durationsMS)%2 == 0 {
+			median = (durationsMS[mid-1] + durationsMS[mid]) / 2
+		}
+		out.HeavyProofMedianMS = &median
+	}
+	if inFlight && currentSHA != "" {
+		out.HeavyProofSHA = currentSHA
+		if currentStartMS > 0 {
+			elapsed := now.UnixMilli() - currentStartMS
+			if elapsed < 0 {
+				elapsed = 0
+			}
+			out.HeavyProofElapsedMS = &elapsed
+		}
+	} else if lastEndedSHA != "" {
+		out.HeavyProofSHA = lastEndedSHA
+	}
+	// Find active trunk fixer (prefer one currently running).
+	runsByItem := map[string][]storeRun{}
+	for _, r := range runs {
+		runsByItem[r.ItemID] = append(runsByItem[r.ItemID], r)
+	}
+	isClosed := func(state string) bool {
+		return state == itemmeta.StateLanded || state == itemmeta.StateClosed || state == itemmeta.StateResolvedElsewhere
+	}
+	var fallbackFixer *storeItem
+	for i := range items {
+		it := &items[i]
+		if isClosed(it.State) {
+			continue
+		}
+		isFixer := strings.HasPrefix(it.ItemID, "fixer-main-") || (lastFixerID != "" && it.ItemID == lastFixerID)
+		if !isFixer {
+			continue
+		}
+		var activeRunID string
+		var latestRunID string
+		for _, r := range runsByItem[it.ItemID] {
+			latestRunID = r.RunID
+			if r.State == "running" {
+				activeRunID = r.RunID
+				break
+			}
+		}
+		if activeRunID != "" {
+			out.ActiveFixerItemID = it.ItemID
+			out.ActiveFixerTitle = it.Title
+			out.ActiveFixerRunID = activeRunID
+			break
+		}
+		if fallbackFixer == nil {
+			fallbackFixer = it
+			out.ActiveFixerItemID = it.ItemID
+			out.ActiveFixerTitle = it.Title
+			out.ActiveFixerRunID = latestRunID
 		}
 	}
 	if lastFaultSeq > lastClearedSeq && lastFaultSeq > 0 {

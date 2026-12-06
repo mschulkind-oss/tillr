@@ -58,8 +58,10 @@ export interface ServerSnapshot {
 }
 
 export interface LandingRow {
-  kind: "landing" | "acquittal" | "gap";
-  landing_id?: string; item_id?: string; run_id?: string; pass_id?: string;
+  kind: "landing" | "acquittal" | "revert" | "gap";
+  landing_id?: string; item_id?: string; item_title?: string;
+  category?: string; roadmap_milestone?: string; landing_kind?: string;
+  run_id?: string; pass_id?: string;
   verdict_id?: string; result?: string; reason?: string;
   base_sha?: string; head_sha?: string; trunk_before?: string; trunk_after?: string;
   gated_tree?: string; landed_tree?: string; conflict_paths?: string[]; gate_skipped_reason?: string;
@@ -267,6 +269,7 @@ export interface WaitingRow {
   position?: string;
   where: string;
   why: string;
+  human_phrase?: string;
   mover: string;
   since: string;
   waited?: string;
@@ -438,6 +441,8 @@ export interface ItemView {
   blocked_by?: string[];
   item_id: string;
   title: string;
+  category?: string;
+  roadmap_milestone?: string;
   projected_state: ItemProjection;
   updated_at_ms: number;
   cost_usd: number | null;
@@ -2182,6 +2187,12 @@ export interface ControlRoomTrunk {
   state: "green" | "red" | "unknown";
   red_sha?: string;
   failing_checks: string[];
+  heavy_proof_sha?: string;
+  heavy_proof_elapsed_ms?: number | null;
+  heavy_proof_median_ms?: number | null;
+  active_fixer_item_id?: string;
+  active_fixer_title?: string;
+  active_fixer_run_id?: string;
 }
 
 export interface ControlRoomCapacity {

@@ -76,7 +76,7 @@ test("J and K move one visible row, keep focus, and ignore typing and boundaries
   expect(order()).toEqual(["a", "b", "c"]);
   expect(JSON.parse(fetch.mock.calls[1][1]!.body as string)).toEqual({ before: "b" });
   await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Drag a" }).disabled).toBe(false));
-  fireEvent.keyDown(screen.getByLabelText("Class"), { key: "J" });
+  fireEvent.keyDown(screen.getByLabelText("Sort"), { key: "J" });
   expect(fetch).toHaveBeenCalledTimes(2);
 });
 

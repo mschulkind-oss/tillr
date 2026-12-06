@@ -18,6 +18,7 @@ type landingRow struct {
 	Kind              string   `json:"kind"`
 	LandingID         string   `json:"landing_id,omitempty"`
 	ItemID            string   `json:"item_id,omitempty"`
+	ItemTitle         string   `json:"item_title,omitempty"`
 	Category          string   `json:"category,omitempty"`
 	RoadmapMilestone  string   `json:"roadmap_milestone,omitempty"`
 	RunID             string   `json:"run_id,omitempty"`
@@ -213,6 +214,7 @@ func readLandingHistory(r *store.Reader) ([]landingRow, error) {
 				continue
 			}
 			if it, ok := byID[out[i].ItemID]; ok {
+				out[i].ItemTitle = it.Title
 				out[i].Category = it.Category
 				out[i].RoadmapMilestone = it.RoadmapMilestone
 			}

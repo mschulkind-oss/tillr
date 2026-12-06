@@ -100,6 +100,9 @@ func TestWaitingCLIAndAPI(t *testing.T) {
 		if _, ok := row["cause_note"]; ok {
 			columns-- // a post-run hold without a cause statement says so
 		}
+		if _, ok := row["human_phrase"]; ok {
+			columns-- // plain-English skip/hold phrase from holdrules
+		}
 		if columns != 10 || row["document"] != "" {
 			t.Fatalf("want seven columns plus class_source, waited and an empty document on item rows: %v", row)
 		}

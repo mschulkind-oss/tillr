@@ -3334,3 +3334,138 @@ a.pulse-card:hover {
   font-size: var(--t-13);
   font-weight: 600;
 }
+
+/* ── Control Room: Queue & Priorities (/queue) ──────────────────────────── */
+.queue-page__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+.queue-milestones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin: var(--s3) 0;
+}
+.queue-milestone {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  background: var(--surface-1);
+  color: var(--ink-1);
+  text-align: left;
+  cursor: pointer;
+}
+.queue-milestone--active {
+  border-color: var(--accent);
+  background: var(--surface-2);
+}
+.queue-milestone__counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  font-size: 12px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.queue-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.queue-item__title {
+  font-weight: 600;
+}
+.queue-item__id {
+  font-size: 11px;
+}
+.category-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 11px;
+  font-weight: 600;
+}
+.plain-state,
+.trunk-pill,
+.trunk-ci-chip,
+.trunk-outcome {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+}
+.plain-state--running,
+.trunk-pill--green,
+.trunk-ci-chip--green,
+.trunk-outcome--green,
+.plain-state--landed {
+  color: var(--ok, #1a7f37);
+  border-color: var(--ok, #1a7f37);
+}
+.plain-state--failing,
+.trunk-pill--red,
+.trunk-ci-chip--red,
+.trunk-outcome--red {
+  color: var(--danger, #cf222e);
+  border-color: var(--danger, #cf222e);
+}
+.plain-state--needs-you,
+.plain-state--blocked,
+.trunk-pill--amber,
+.trunk-ci-chip--amber,
+.trunk-outcome--amber {
+  color: var(--warn, #9a6700);
+  border-color: var(--warn, #9a6700);
+}
+
+/* ── Control Room: Trunk & Releases (/trunk) ────────────────────────────── */
+.trunk-banner {
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  background: var(--surface-1);
+  padding: var(--s3);
+  margin: var(--s3) 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.trunk-banner__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+.trunk-banner__push {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.trunk-banner__details p {
+  margin: 2px 0;
+  font-size: 13px;
+}
+.trunk-banner__failing {
+  color: var(--danger, #cf222e);
+}
+.trunk-stream-row__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+.trunk-stream-row__head h3 {
+  margin: 0;
+}

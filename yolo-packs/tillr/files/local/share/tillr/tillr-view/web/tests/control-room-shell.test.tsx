@@ -267,7 +267,7 @@ describe("Control Room shell & navigation (ocr5)", () => {
         <App />
       </QueryClientProvider>,
     );
-    await screen.findByRole("heading", { name: "Items", level: 1 });
+    await screen.findByRole("heading", { name: "Queue & Priorities", level: 1 });
     await waitFor(() =>
       expect(window.location.pathname + window.location.search).toBe("/queue"),
     );
@@ -279,7 +279,7 @@ describe("Control Room shell & navigation (ocr5)", () => {
         <App />
       </QueryClientProvider>,
     );
-    await screen.findByRole("heading", { name: "Items", level: 1 });
+    await screen.findByRole("heading", { name: "Queue & Priorities", level: 1 });
     await waitFor(() =>
       expect(window.location.pathname + window.location.search).toBe(
         "/queue?tab=owner-blocked",
@@ -288,7 +288,7 @@ describe("Control Room shell & navigation (ocr5)", () => {
   });
 
   test.each([
-    ["/queue", "Items"],
+    ["/queue", "Queue & Priorities"],
     ["/internals/passes", "Passes"],
     ["/passes", "Passes"],
     ["/internals/graph", "Dependency graph"],
