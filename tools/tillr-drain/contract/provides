@@ -20,6 +20,8 @@ record why-answer why/obstacle-seat/why.json
 record why-answer why/obstacle-tooling/why.json
 record why-answer why/obstacle-trunk/why.json
 record hold-rules holds/hold-rules.json
+record dispatchable-cases readiness/dispatchable.json
+record readiness-holds readiness/holds.json
 record plan-decisions drain/plan-decisions.json
 record retry-record drain/retry-record.json
 package alarms readers/alarms.txt
@@ -36,6 +38,7 @@ package patchmoves readers/patchmoves.txt
 package presence readers/presence.txt
 package preserved readers/preserved.txt
 package quota readers/quota.txt
+package readiness readers/readiness.txt
 package restart readers/restart.txt
 package shadowpartition readers/shadowpartition.txt
 package spend readers/spend.txt

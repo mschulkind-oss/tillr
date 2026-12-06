@@ -1,0 +1,73 @@
+{
+  "pass_holds": [
+    {
+      "name": "hold-question-open",
+      "decision": {"DecisionID": "d1", "Action": "hold", "Reason": "question-open", "DispatchedMS": 1000, "DeferredBy": "owner"},
+      "expected": {"Position": "held", "Class": "needs you", "Where": "queue", "Mover": "owner", "Reason": "question-open", "Why": "question-open", "SinceMS": 1000, "WaitingOn": ["owner"]}
+    },
+    {
+      "name": "hold-gate-failed",
+      "decision": {"DecisionID": "d2", "Action": "hold", "Reason": "gate-failed", "DispatchedMS": 2000},
+      "expected": {"Position": "held", "Class": "needs a cause", "Where": "gate", "Mover": "inspect the gate verdict; the item's worker repairs the failing check", "Reason": "gate-failed", "Why": "gate-failed", "SinceMS": 2000, "WaitingOn": []}
+    },
+    {
+      "name": "dispatch-with-run",
+      "decision": {"DecisionID": "d3", "Action": "dispatch", "Reason": "ready", "DispatchedMS": 3000, "RunID": "run-1", "LaneID": "lane-1"},
+      "expected": {"Position": "running", "Class": "moving", "Where": "lane", "Mover": "run-1", "Reason": "ready", "Why": "ready", "SinceMS": 3000, "WaitingOn": []}
+    },
+    {
+      "name": "dispatch-without-run",
+      "decision": {"DecisionID": "d4", "Action": "dispatch", "Reason": "ready", "DispatchedMS": 4000},
+      "expected": {"Position": "running", "Class": "ready", "Where": "queue", "Mover": "the next pass", "Reason": "ready", "Why": "ready", "SinceMS": 4000, "WaitingOn": []}
+    }
+  ],
+  "no_lane_holds": [
+    {
+      "name": "ordinary-lanes-all-busy",
+      "place": 2,
+      "state": "in-queue",
+      "updated_at_ms": 1000,
+      "is_comment": false,
+      "is_express": false,
+      "last_looked_at": 2000,
+      "pass_at": 2000,
+      "offered": ["lane-1", "lane-2", "express-1", "desk-1"],
+      "refused": {},
+      "busy": {"lane-1": true, "lane-2": true},
+      "held": true,
+      "expected_reason": "no-lane",
+      "expected_position": "held",
+      "expected_class": "waits on work",
+      "expected_where": "queue",
+      "expected_waiting_on": ["lane-1", "lane-2"]
+    },
+    {
+      "name": "ordinary-lane-free",
+      "place": 1,
+      "state": "in-queue",
+      "updated_at_ms": 1000,
+      "is_comment": false,
+      "is_express": false,
+      "last_looked_at": 2000,
+      "pass_at": 2000,
+      "offered": ["lane-1", "lane-2"],
+      "refused": {},
+      "busy": {"lane-1": true},
+      "held": false
+    },
+    {
+      "name": "not-yet-looked-at",
+      "place": 1,
+      "state": "in-queue",
+      "updated_at_ms": 3000,
+      "is_comment": false,
+      "is_express": false,
+      "last_looked_at": 2000,
+      "pass_at": 2000,
+      "offered": ["lane-1"],
+      "refused": {},
+      "busy": {"lane-1": true},
+      "held": false
+    }
+  ]
+}

@@ -51,10 +51,9 @@ var baselineReachInIDs = map[string]bool{
 // currentReachInAllowlist lists the remaining Section 10 reach-ins at Slice 5.
 // Each slice removes its cleared IDs; adding any ID not in baselineReachInIDs fails (D-UC9).
 var currentReachInAllowlist = []reachInRule{
-	// Slice 1d (tillr-view <-> tillr-drain, tillr-item)
+	// Slice 1d / 13 (tillr-view <-> tillr-drain, tillr-item)
 	{ID: "RI-02", Consumer: "tillr-view", Provider: "tillr-drain", Kind: riImport},
 	{ID: "RI-03", Consumer: "tillr-view", Provider: "tillr-drain", Kind: riSQL},
-	{ID: "RI-04", Consumer: "tillr-view", Provider: "tillr-drain", Kind: riSQL},
 
 	// Slice 6 / 13 (tillr-run <-> tillr-drain, tillr-item, tillr-view)
 	{ID: "RI-18", Consumer: "tillr-item", Provider: "tillr-run", Kind: riSQL},

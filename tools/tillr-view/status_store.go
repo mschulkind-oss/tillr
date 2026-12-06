@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/readiness"
 	"github.com/mschulkind-oss/tillr-drain/shadowpartition"
 	"github.com/mschulkind-oss/tillr-item/rollup"
 	"github.com/mschulkind-oss/tillr/store"
@@ -37,7 +38,7 @@ type storeDomain struct {
 	allocations map[string]allocation
 	// history is the planner's read of the same rows, so the CLI's Dispatchable and the
 	// snapshot's are one arithmetic (design §5.6).
-	history *dispatchHistory
+	history *readiness.History
 	// calls is every landing call the store records, derived from its call.* events.
 	calls          []landingCallView
 	partition      shadowpartition.Partition
@@ -155,7 +156,7 @@ func readStoreDomainIn(r *store.Reader, loopDir string) (*storeDomain, error) {
 	} else if cErr != nil && !isMissingTable(cErr) {
 		return nil, cErr
 	}
-	if d.history, err = readDispatchHistory(r, d.runs); err != nil {
+	if d.history, err = readiness.Read(r, readinessRuns(d.runs)); err != nil {
 		return nil, err
 	}
 	for _, c := range d.candidates {

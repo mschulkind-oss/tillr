@@ -341,7 +341,15 @@ func TestWaitingAndQuestionsCarryStructuredBlockersAndNotices(t *testing.T) {
 	}
 	wdb.Close()
 
-	drainBin := drainBinary(t)
+	// The planner is a stub answering with the drain's contracted why-answer shape, rows
+	// edited to carry the three structured fields this test reads through /api/v1/why.
+	drainBin := contractPlanner(t, h.dir, "full-queue", func(a map[string]any) {
+		a["rows"] = []any{
+			map[string]any{"place": 1, "item_id": "item-seed-02", "reason": "question-blocked", "why": "question-blocked", "class": "needs you", "where": "queue", "mover": "owner", "since": "current plan", "class_source": "planner", "blocked_on": []any{map[string]any{"kind": "question", "ref": "docs/design/ready.md#OQ-1"}}},
+			map[string]any{"place": 2, "item_id": "item-cycle-1", "reason": "dependency-cycle", "why": "dependency-cycle", "class": "waits on work", "where": "queue", "mover": "drain", "since": "current plan", "class_source": "planner", "cycle_path": []any{"item-cycle-1", "item-cycle-2", "item-cycle-1"}},
+			map[string]any{"place": 3, "item_id": "item-seed-06", "reason": "blocked", "why": "blocked", "class": "waits on work", "where": "queue", "mover": "drain", "since": "current plan", "class_source": "planner", "dependency_notices": []any{map[string]any{"dependency_doc": "docs/design/base.md"}}},
+		}
+	})
 	srv := newServer(context.Background(), whyPath, "", "", filepath.Join(h.dir, "no-trace"), h.dir, "", cmd)
 	srv.plannerFlag = drainBin
 	defer srv.close()

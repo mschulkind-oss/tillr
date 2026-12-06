@@ -25,6 +25,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-drain/quota"
+	"github.com/mschulkind-oss/tillr-drain/readiness"
 	"github.com/mschulkind-oss/tillr-drain/spend"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/docquestions"
@@ -612,7 +613,7 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 		var stopped bool
 		var stoppedRun string
 		if latestRun != nil {
-			stoppedAt, stopped, err = waitingStoppedRun(r, latestRun.RunID)
+			stoppedAt, stopped, err = readiness.ReadStoppedRun(r, latestRun.RunID)
 			if err != nil {
 				return nil, err
 			}
@@ -623,189 +624,124 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 				}
 			}
 		}
-		last, since, deferredBy, found, err := waitingDecision(r, item.ItemID, stoppedRun, stoppedAt)
+		last, found, err := readiness.ReadItemDecision(r, item.ItemID, stoppedRun, stoppedAt)
 		if err != nil {
 			return nil, err
 		}
-		if last.Reason == "owner-only-owed" && item.OwnerOwed == nil {
-			// A verdict lifts the hold even before the next planner pass.
-			found = false
-		}
 		if found {
-			rule := waitingRuleFor(last.Reason)
-			row.Class, row.Why, row.Mover = rule.class, last.Reason, rule.mover
-			if strings.TrimSpace(row.Why) == "" {
-				row.Why = "reason not recorded"
-			}
-			if err := addWaitingCause(r, &row, last); err != nil {
+			hv, ok, err := readiness.ResolveHold(r, item.ItemID, last, item.OwnerOwed != nil)
+			if err != nil {
 				return nil, err
 			}
-			row.Where = waitingFurtherStage(row.Where, rule.where)
-			row.Since = time.UnixMilli(since).UTC().Format(time.RFC3339Nano)
-			if deferredBy != "" {
-				row.Mover = deferredBy
-				if last.Reason == alarms.Window {
-					row.Mover = "operator; " + deferredBy + ": " + strings.TrimPrefix(rule.mover, "operator; ")
+			if !ok {
+				found = false
+			} else {
+				row.Class, row.Why, row.Mover = hv.Class, hv.Why, hv.Mover
+				if hv.Cause != nil {
+					row.Cause = &waitingCause{Stage: hv.Cause.Stage, Error: hv.Cause.Error, RunID: hv.Cause.RunID}
 				}
-				if last.Reason == alarms.Closed {
-					// No closing outcome is recorded to project from: the loop owes the probe.
-					row.Mover = "drain; " + deferredBy + ": the loop's probe of the closed backend"
+				row.CauseNote = hv.CauseNote
+				row.Where = waitingFurtherStage(row.Where, hv.RuleWhere)
+				row.Since = time.UnixMilli(hv.SinceMS).UTC().Format(time.RFC3339Nano)
+				row.CyclePath = append(row.CyclePath, hv.CyclePath...)
+				if hv.MissingTarget != "" {
+					row.MissingTarget = hv.MissingTarget
 				}
-			}
-			if last.Reason == "unrelated-failure-stop" {
-				row.Why, row.Mover = waitingDispatchStopLine(r, deferredBy, row.Mover)
-			}
-			if last.Reason == "question-open" {
-				var excluded []string
-				for other, conflict := range conflicts {
-					file, id, ok := strings.Cut(conflict.QuestionRef, "#")
-					if other != item.ItemID && conflict.Status == "question" && ok && file == item.DesignDoc {
-						excluded = append(excluded, id)
+				if last.Reason == "question-open" {
+					var excluded []string
+					for other, conflict := range conflicts {
+						file, id, ok := strings.Cut(conflict.QuestionRef, "#")
+						if other != item.ItemID && conflict.Status == "question" && ok && file == item.DesignDoc {
+							excluded = append(excluded, id)
+						}
+					}
+					answer := readQuestions(questions, item.DesignDoc, excluded...)
+					if answer.State == questionsOK && len(answer.Questions) > 0 {
+						row.Mover = "owner; answer " + item.DesignDoc + "#" + answer.Questions[0].QuestionID
+						row.Why += ": " + answer.Questions[0].Text
+						row.BlockedOn = answer.Questions[0].BlockedOn
+					} else if answer.State != "" && answer.State != questionsOK {
+						row.Mover = answer.State
 					}
 				}
-				answer := readQuestions(questions, item.DesignDoc, excluded...)
-				if answer.State == questionsOK && len(answer.Questions) > 0 {
-					row.Mover = "owner; answer " + item.DesignDoc + "#" + answer.Questions[0].QuestionID
-					row.Why += ": " + answer.Questions[0].Text
-					row.BlockedOn = answer.Questions[0].BlockedOn
-				} else if answer.State != "" && answer.State != questionsOK {
-					row.Mover = answer.State
-				}
-			}
-			if last.Reason == "question-blocked" || last.Reason == "question-blocked-external" || last.Reason == "dependency-cycle" || last.Reason == "dependency-target-missing" {
-				if deferredBy != "" {
-					row.Why += ": " + deferredBy
-					switch last.Reason {
-					case "dependency-cycle":
-						for _, part := range strings.Split(deferredBy, " -> ") {
-							if p := strings.TrimSpace(part); p != "" {
-								row.CyclePath = append(row.CyclePath, p)
+				if last.Reason == "question-blocked" || last.Reason == "question-blocked-external" || last.Reason == "dependency-cycle" || last.Reason == "dependency-target-missing" {
+					if item.DesignDoc != "" {
+						answer := readQuestions(questions, item.DesignDoc)
+						if answer.State == questionsOK && len(answer.Questions) > 0 {
+							for _, q := range answer.Questions {
+								row.BlockedOn = append(row.BlockedOn, q.BlockedOn...)
 							}
 						}
-					case "dependency-target-missing":
-						if _, target, ok := strings.Cut(deferredBy, " -> "); ok {
-							row.MissingTarget = strings.TrimSpace(target)
-						} else {
-							row.MissingTarget = deferredBy
-						}
 					}
 				}
-				if item.DesignDoc != "" {
-					answer := readQuestions(questions, item.DesignDoc)
-					if answer.State == questionsOK && len(answer.Questions) > 0 {
-						for _, q := range answer.Questions {
-							row.BlockedOn = append(row.BlockedOn, q.BlockedOn...)
-						}
+				if last.Reason == "blocked" {
+					edges, err := readEdges(r, item.ItemID)
+					if err != nil && !isMissingTable(err) {
+						return nil, err
 					}
-				}
-			}
-			if last.Reason == "blocked" {
-				edges, err := readEdges(r, item.ItemID)
-				if err != nil && !isMissingTable(err) {
-					return nil, err
-				}
-				if err := ensureEdgeStates(r, states, edges, findings); err != nil {
-					return nil, err
-				}
-				var blockers, closedBlockers []string
-				for _, edge := range edges {
-					state := states[edge.BlockedBy]
-					targetKind := itemKinds[edge.BlockedBy]
-					if edge.Kind == edgeKindAfter {
+					if err := ensureEdgeStates(r, states, edges, findings); err != nil {
+						return nil, err
+					}
+					var blockers, closedBlockers []string
+					for _, edge := range edges {
+						state := states[edge.BlockedBy]
+						targetKind := itemKinds[edge.BlockedBy]
+						if edge.Kind == edgeKindAfter {
+							if waitingTerminalFor(defPtr, targetKind, state) {
+								continue
+							}
+							blockers = append(blockers, edge.BlockedBy)
+							continue
+						}
+						if waitingClosedFor(defPtr, targetKind, state) {
+							if findings[edge.BlockedBy] {
+								continue
+							}
+							closedBlockers = append(closedBlockers, edge.BlockedBy)
+							continue
+						}
 						if waitingTerminalFor(defPtr, targetKind, state) {
 							continue
 						}
 						blockers = append(blockers, edge.BlockedBy)
-						continue
 					}
-					if waitingClosedFor(defPtr, targetKind, state) {
-						if findings[edge.BlockedBy] {
-							continue
-						}
-						closedBlockers = append(closedBlockers, edge.BlockedBy)
-						continue
-					}
-					if waitingTerminalFor(defPtr, targetKind, state) {
-						continue
-					}
-					blockers = append(blockers, edge.BlockedBy)
-				}
-				if len(closedBlockers) > 0 {
-					allDefectiveSibling := false
-					if pm, isPart := partIndex[item.ItemID]; isPart {
-						allDefectiveSibling = true
-						for _, b := range closedBlockers {
-							bm, ok := partIndex[b]
-							if !ok || bm.ParentID != pm.ParentID || bm.Part.Required == nil || !*bm.Part.Required || len(bm.Part.ReplacedBy) > 0 || !isDefectiveClose(states[b], splitMeta[b].CloseReason) {
-								allDefectiveSibling = false
-								break
+					if len(closedBlockers) > 0 {
+						allDefectiveSibling := false
+						if pm, isPart := partIndex[item.ItemID]; isPart {
+							allDefectiveSibling = true
+							for _, b := range closedBlockers {
+								bm, ok := partIndex[b]
+								if !ok || bm.ParentID != pm.ParentID || bm.Part.Required == nil || !*bm.Part.Required || len(bm.Part.ReplacedBy) > 0 || !isDefectiveClose(states[b], splitMeta[b].CloseReason) {
+									allDefectiveSibling = false
+									break
+								}
+							}
+							if allDefectiveSibling {
+								cs := closingStates[pm.ParentID]
+								if cs.Held != nil {
+									row.Class, row.Mover = splitClosingHoldPresentation(cs.Held)
+									row.Why = cs.Held.Reason
+								} else {
+									row.Class = "waits on work"
+									row.Mover = "design"
+									row.Why = "waiting on design seat to replace defective required part (" + strings.Join(closedBlockers, ", ") + ")"
+								}
 							}
 						}
-						if allDefectiveSibling {
-							cs := closingStates[pm.ParentID]
-							if cs.Held != nil {
-								row.Class, row.Mover = splitClosingHoldPresentation(cs.Held)
-								row.Why = cs.Held.Reason
+						if !allDefectiveSibling {
+							row.Class = "needs you"
+							if len(blockers) > 0 {
+								row.Why = fmt.Sprintf("blocked: waiting on %s; %s closed without landing", strings.Join(blockers, ", "), strings.Join(closedBlockers, ", "))
 							} else {
-								row.Class = "waits on work"
-								row.Mover = "design"
-								row.Why = "waiting on design seat to replace defective required part (" + strings.Join(closedBlockers, ", ") + ")"
+								row.Why = fmt.Sprintf("blocked: %s closed without landing", strings.Join(closedBlockers, ", "))
 							}
+							row.Mover = fmt.Sprintf("operator; remove the dependency or reopen %s", strings.Join(closedBlockers, ", "))
 						}
+					} else if len(blockers) > 0 {
+						row.Why = "blocked: waiting on " + strings.Join(blockers, ", ")
+						row.Mover = strings.Join(blockers, ", ")
 					}
-					if !allDefectiveSibling {
-						row.Class = "needs you"
-						if len(blockers) > 0 {
-							row.Why = fmt.Sprintf("blocked: waiting on %s; %s closed without landing", strings.Join(blockers, ", "), strings.Join(closedBlockers, ", "))
-						} else {
-							row.Why = fmt.Sprintf("blocked: %s closed without landing", strings.Join(closedBlockers, ", "))
-						}
-						row.Mover = fmt.Sprintf("operator; remove the dependency or reopen %s", strings.Join(closedBlockers, ", "))
-					}
-				} else if len(blockers) > 0 {
-					row.Why = "blocked: waiting on " + strings.Join(blockers, ", ")
-					row.Mover = strings.Join(blockers, ", ")
 				}
-			}
-		}
-		if found && (last.Reason == "diagnosis-ticket-held" || last.Reason == "diagnosis-fleet-suspended") && deferredBy != "" {
-			// The stored condition of the hold is the ticket reference, never a time.
-			row.Why = last.Reason + ": blocked by diagnosis ticket " + deferredBy
-			row.Mover = "diagnosis ticket " + deferredBy
-		}
-		if found && last.Reason == "shared-path-held" {
-			// The holder is the mover (set above from deferred_by); the files name the contention.
-			var paths string
-			err := r.QueryRow(`SELECT COALESCE(json_extract(payload,'$.contended_paths'), '[]') FROM events
- WHERE kind='drain.decision' AND object_type='item' AND object_id=? AND json_valid(payload)
- ORDER BY seq DESC LIMIT 1`, item.ItemID).Scan(&paths)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) && !isMissingTable(err) {
-				return nil, err
-			}
-			var files []string
-			if json.Unmarshal([]byte(paths), &files) == nil && len(files) > 0 {
-				row.Why += ": " + strings.Join(files, ", ")
-			}
-		}
-		if found && (last.Reason == "eval-failed" || last.Reason == "judge-unreadable" || last.Reason == "words-missing" || last.Reason == "words-altered" || last.Reason == "idea-no-outcome") {
-			var detail string
-			err := r.QueryRow(`SELECT json_extract(payload,'$.detail') FROM events
- WHERE kind='drain.refusal' AND json_valid(payload) AND json_extract(payload,'$.item_id')=?
- AND json_extract(payload,'$.step')=? ORDER BY seq DESC LIMIT 1`, item.ItemID, last.Reason).Scan(&detail)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) && !isMissingTable(err) {
-				return nil, err
-			}
-			if detail != "" {
-				row.Why += ": " + detail
-			}
-		}
-		if found && last.Reason == "gate-stall-rerun" {
-			detail, err := waitingGateStall(r, item.ItemID)
-			if err != nil {
-				return nil, err
-			}
-			if detail != "" {
-				row.Why += ": " + detail
 			}
 		}
 		if c, ok := conflicts[item.ItemID]; ok && item.State == "blocked" && c.Status != "closed" && c.Status != "answered" {
@@ -1036,7 +972,7 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 		}
 		fixer := ""
 		if found && (last.Reason == "trunk-broken" || last.Reason == "fixer-package-busy") {
-			fixer = deferredBy
+			fixer = last.DeferredBy
 		}
 		if strings.HasPrefix(item.Waiter, "item:fixer-main-") {
 			fixer = strings.TrimPrefix(item.Waiter, "item:")
@@ -1164,7 +1100,7 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 			row.Why, row.Mover = item.OwnerOwed.Explanation(), item.OwnerOwed.Mover()
 			row.Since = "no pass yet"
 			if found && last.Reason == "owner-only-owed" {
-				row.Since = time.UnixMilli(since).UTC().Format(time.RFC3339Nano)
+				row.Since = time.UnixMilli(last.SinceMS).UTC().Format(time.RFC3339Nano)
 			}
 		}
 		out = append(out, row)
@@ -1328,21 +1264,6 @@ func waitingEndCause(r *store.Reader, runID string) (string, error) {
 	}
 }
 
-// The event sequence orders stop/resume segments, even within one millisecond.
-func waitingStoppedRun(r *store.Reader, runID string) (int64, bool, error) {
-	var kind string
-	var at int64
-	err := r.QueryRow(`SELECT kind, ts FROM events WHERE object_type = 'run' AND object_id = ?
-  AND kind IN ('drain.orphaned', 'run.resume') ORDER BY seq DESC LIMIT 1`, runID).Scan(&kind, &at)
-	if isMissingTable(err) || errors.Is(err, sql.ErrNoRows) {
-		return 0, false, nil
-	}
-	if err != nil || kind != "drain.orphaned" {
-		return 0, false, err
-	}
-	return at, true, nil
-}
-
 func waitingTerminal(state string) bool {
 	return itemmeta.IsFinished(state)
 }
@@ -1362,56 +1283,6 @@ func waitingClosedFor(def *definition.Definition, kind, state string) bool {
 		return isClosedState(*def, kind, state)
 	}
 	return state == "closed"
-}
-
-// Each decision query returns at most one row for one displayed item. SQL finds
-// the latest answer, last interruption, and first answer after that interruption;
-// no history slice or arbitrary time window can truncate the exact streak.
-func waitingDecision(r *store.Reader, itemID, stoppedRun string, stoppedAt int64) (storeDispatch, int64, string, bool, error) {
-	var last storeDispatch
-	var mover string
-	// Old stores retain audit history for identity holds. Skip them for both the
-	// current decision and its streak, without discarding an earlier valid hold.
-	where := ` WHERE item_id = ? AND reason <> 'judge-grant-absent'
-		AND NOT (action = 'hold' AND (reason = 'trunk-foreign-identity' OR reason GLOB 'trunk-foreign-identity: *'))`
-	args := []any{itemID}
-	if stoppedRun != "" {
-		// A launch tied with (or recorded after) its stop cannot supersede the
-		// stop. Remove it before choosing a decision so an equally timed hold
-		// wins regardless of lexical decision ID order. Retry also launches runs.
-		where += ` AND NOT (COALESCE(run_id, '') = ? AND action IN ('dispatch', 'retry') AND dispatched_at >= ?)`
-		args = append(args, stoppedRun, stoppedAt)
-	}
-	selectLatest := func(column string) error {
-		return r.QueryRow(`SELECT decision_id, action, reason, dispatched_at, `+column+`
-   FROM dispatches`+where+` ORDER BY dispatched_at DESC, decision_id DESC LIMIT 1`, args...).
-			Scan(&last.DecisionID, &last.Action, &last.Reason, &last.DispatchedMS, &mover)
-	}
-	err := selectLatest(`COALESCE(deferred_by, '')`)
-	if isMissingColumn(err) {
-		err = selectLatest(`''`)
-	}
-	if isMissingTable(err) || errors.Is(err, sql.ErrNoRows) {
-		return last, 0, "", false, nil
-	}
-	if err != nil {
-		return last, 0, "", false, err
-	}
-	var brokenAt int64
-	var brokenID string
-	err = r.QueryRow(`SELECT dispatched_at, decision_id FROM dispatches`+where+`
-  AND (action != ? OR reason != ?)
-  ORDER BY dispatched_at DESC, decision_id DESC LIMIT 1`, append(args, last.Action, last.Reason)...).Scan(&brokenAt, &brokenID)
-	var since int64
-	if errors.Is(err, sql.ErrNoRows) {
-		err = r.QueryRow(`SELECT dispatched_at FROM dispatches`+where+`
-   ORDER BY dispatched_at, decision_id LIMIT 1`, args...).Scan(&since)
-	} else if err == nil {
-		err = r.QueryRow(`SELECT dispatched_at FROM dispatches`+where+`
-   AND (dispatched_at, decision_id) > (?, ?)
-   ORDER BY dispatched_at, decision_id LIMIT 1`, append(args, brokenAt, brokenID)...).Scan(&since)
-	}
-	return last, since, mover, true, err
 }
 
 var waitingStages = []string{"queue", "lane", "fence", "judge", "gate", "land", "trunk"}
@@ -1885,27 +1756,6 @@ func enrichWaitingLiveProofs(r *store.Reader, rows []waitingRow, root string, no
 	return rows, nil
 }
 
-// The durable wait carries the check's observations and the concurrency change
-// that will wake it; the face never supplies a clock-based retry of its own.
-func waitingGateStall(r *store.Reader, itemID string) (string, error) {
-	var raw string
-	err := r.QueryRow(`SELECT payload FROM events WHERE kind='drain.gate-stall' AND json_extract(payload,'$.candidate.item_id')=? ORDER BY seq DESC LIMIT 1`, itemID).Scan(&raw)
-	if err == sql.ErrNoRows {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	var hold struct {
-		GatesInFlight int             `json:"gates_in_flight"`
-		Observations  json.RawMessage `json:"observations"`
-	}
-	if err := json.Unmarshal([]byte(raw), &hold); err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("%s; %d gates in flight at stall", hold.Observations, hold.GatesInFlight), nil
-}
-
 // Report the latest result of each action; a successful retry clears its warning.
 // Structured push results name a mover; older outcomes keep the detail-based row.
 func appendPostLandingWaiting(r *store.Reader, out []waitingRow) ([]waitingRow, error) {
@@ -2199,66 +2049,4 @@ type waitingCause struct {
 	Stage string `json:"stage"`
 	Error string `json:"error"`
 	RunID string `json:"run_id,omitempty"`
-}
-
-var postRunHoldReasons = map[string]bool{
-	"boundary-scope-escape": true, "candidate-no-op": true, "conflict-exhausted": true,
-	"gate-failed": true, "run-unjudged": true, "run-link-missing": true,
-}
-
-// addWaitingCause shows the cause statement recorded with a post-run hold, read by the
-// hold's decision id, or says that the hold has none.
-func addWaitingCause(r *store.Reader, row *waitingRow, last storeDispatch) error {
-	reason, _, _ := strings.Cut(last.Reason, ":")
-	if last.Action != "hold" || !postRunHoldReasons[reason] {
-		return nil
-	}
-	var payload string
-	err := r.QueryRow(`SELECT payload FROM events WHERE kind = 'drain.hold-cause' AND object_id = ?
-  AND json_extract(CASE WHEN json_valid(payload) THEN payload ELSE '{}' END, '$.decision_id') = ?
-  ORDER BY seq DESC LIMIT 1`, row.ItemID, last.DecisionID).Scan(&payload)
-	var cause waitingCause
-	switch {
-	case isMissingTable(err) || errors.Is(err, sql.ErrNoRows):
-		row.CauseNote = "no cause statement"
-		return nil
-	case err != nil:
-		return err
-	}
-	if json.Unmarshal([]byte(payload), &cause) != nil || cause.Stage == "" {
-		row.CauseNote = "no cause statement"
-		return nil
-	}
-	row.Cause = &cause
-	return nil
-}
-
-// waitingDispatchStopLine is the one line for an item held by the dispatch stop: that
-// dispatch is stopped, the failure that stopped it, and the defect item that releases it.
-// It reads the drain.dispatch-stop record the loop wrote when it filed that item. The
-// wording matches Stop.Line in tillr-drain/internal/unrelatedstop.
-func waitingDispatchStopLine(r *store.Reader, defect, mover string) (string, string) {
-	var payload string
-	query := `SELECT payload FROM events WHERE kind = 'drain.dispatch-stop' AND object_id = ? ORDER BY seq DESC LIMIT 1`
-	args := []any{defect}
-	if defect == "" {
-		// The dispatch record carries no deferred_by column in every store: the newest
-		// stop record names the item that releases it.
-		query = `SELECT payload FROM events WHERE kind = 'drain.dispatch-stop' ORDER BY seq DESC LIMIT 1`
-		args = nil
-	}
-	line := "unrelated-failure-stop: dispatch stopped; defect item " + defect + " releases it"
-	if err := r.QueryRow(query, args...).Scan(&payload); err != nil {
-		return line, mover
-	}
-	var stop struct {
-		Stage      string   `json:"stage"`
-		Error      string   `json:"error"`
-		Items      []string `json:"items"`
-		DefectItem string   `json:"defect_item"`
-	}
-	if json.Unmarshal([]byte(payload), &stop) != nil || stop.Stage == "" || len(stop.Items) < 2 || stop.DefectItem == "" {
-		return line, mover
-	}
-	return fmt.Sprintf("dispatch stopped: %s failure %q holds %s and %s; defect item %s releases it", stop.Stage, stop.Error, stop.Items[0], stop.Items[1], stop.DefectItem), stop.DefectItem
 }

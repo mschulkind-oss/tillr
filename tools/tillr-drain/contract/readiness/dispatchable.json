@@ -1,0 +1,11 @@
+{"cases": [
+  {"name": "queued-and-unblocked", "item": {"ItemID": "a", "State": "in-queue"}, "states": {}, "edges": null, "findings": null, "hold": "", "dispatchable": true},
+  {"name": "not-queued", "item": {"ItemID": "a", "State": "landed"}, "states": {}, "edges": null, "findings": null, "hold": "", "dispatchable": false},
+  {"name": "held-by-a-question", "item": {"ItemID": "a", "State": "in-queue"}, "states": {}, "edges": null, "findings": null, "hold": "question-open", "dispatchable": false},
+  {"name": "owner-criterion-owed", "item": {"ItemID": "a", "State": "in-queue", "OwnerOwed": true}, "states": {}, "edges": null, "findings": null, "hold": "", "dispatchable": false},
+  {"name": "blocker-still-queued", "item": {"ItemID": "a", "State": "in-queue"}, "states": {"b": "in-queue"}, "edges": [{"ItemID": "a", "BlockedBy": "b", "Kind": "blocked_by"}], "findings": null, "hold": "", "dispatchable": false},
+  {"name": "blocker-landed", "item": {"ItemID": "a", "State": "in-queue"}, "states": {"b": "landed"}, "edges": [{"ItemID": "a", "BlockedBy": "b", "Kind": "blocked_by"}], "findings": null, "hold": "", "dispatchable": true},
+  {"name": "blocker-closed-without-landing", "item": {"ItemID": "a", "State": "in-queue"}, "states": {"b": "closed"}, "edges": [{"ItemID": "a", "BlockedBy": "b", "Kind": "blocked_by"}], "findings": null, "hold": "", "dispatchable": false},
+  {"name": "blocker-closed-with-finding", "item": {"ItemID": "a", "State": "in-queue"}, "states": {"b": "closed"}, "edges": [{"ItemID": "a", "BlockedBy": "b", "Kind": "blocked_by"}], "findings": {"b": true}, "hold": "", "dispatchable": true},
+  {"name": "after-edge-closed-target", "item": {"ItemID": "a", "State": "in-queue"}, "states": {"b": "closed"}, "edges": [{"ItemID": "a", "BlockedBy": "b", "Kind": "after"}], "findings": null, "hold": "", "dispatchable": true}
+]}

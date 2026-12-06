@@ -21,6 +21,8 @@ record why-answer why/obstacle-owner/why.json
 record why-answer why/obstacle-seat/why.json
 record why-answer why/obstacle-tooling/why.json
 record why-answer why/obstacle-trunk/why.json
+record dispatchable-cases readiness/dispatchable.json
+record readiness-holds readiness/holds.json
 field why-answer rows
 field why-answer summary
 field why-answer-row item_id
@@ -57,8 +59,6 @@ symbol holdrules Rules
 symbol lanestate HeldByLane
 symbol lanestate HeldLane
 symbol lanestate ReadForItems
-symbol obstacles Hold
-symbol obstacles Read
 symbol obstacles ReadForItems
 symbol ownercriteria OwnerCriterion
 symbol ownercriteria ReadOwnerCriteria
@@ -77,6 +77,18 @@ symbol quota ProbeInterval
 symbol quota QuotaStatus
 symbol quota QuotaWindow
 symbol quota ReadStatuses
+symbol readiness CheckNoLaneHold
+symbol readiness Edge
+symbol readiness History
+symbol readiness Item
+symbol readiness ItemDecision
+symbol readiness Read
+symbol readiness ReadItemDecision
+symbol readiness ReadLatestDecisions
+symbol readiness ReadStoppedRun
+symbol readiness ResolveHold
+symbol readiness ResolvePassHold
+symbol readiness Run
 symbol restart Answer
 symbol restart AnswerRefused
 symbol restart AwaitAnswer

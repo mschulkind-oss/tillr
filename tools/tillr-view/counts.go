@@ -3,6 +3,7 @@ package main
 import (
 	"sort"
 
+	"github.com/mschulkind-oss/tillr-drain/readiness"
 	"github.com/mschulkind-oss/tillr-drain/shadowpartition"
 )
 
@@ -19,12 +20,12 @@ import (
 // questionHolds), so an item the planner holds for a ruling is counted as blocked here
 // rather than as an in-queue row the header would offer as dispatchable. history is the
 // planner's read of each item's attempt history, so Dispatchable is the planner's own
-// predicate rather than a second arithmetic (see dispatchHistory.dispatchable).
-func boardCountsOf(items []storeItem, runs []storeRun, candidates []storeCandidate, attempts []storeAttempt, edges map[string][]storeEdge, holds map[string]string, history *dispatchHistory) boardCounts {
+// predicate rather than a second arithmetic (see readiness.History.Dispatchable).
+func boardCountsOf(items []storeItem, runs []storeRun, candidates []storeCandidate, attempts []storeAttempt, edges map[string][]storeEdge, holds map[string]string, history *readiness.History) boardCounts {
 	return boardCountsOfWithPartition(shadowpartition.Partition{}, items, runs, candidates, attempts, edges, holds, history)
 }
 
-func boardCountsOfWithPartition(part shadowpartition.Partition, items []storeItem, runs []storeRun, candidates []storeCandidate, attempts []storeAttempt, edges map[string][]storeEdge, holds map[string]string, history *dispatchHistory) boardCounts {
+func boardCountsOfWithPartition(part shadowpartition.Partition, items []storeItem, runs []storeRun, candidates []storeCandidate, attempts []storeAttempt, edges map[string][]storeEdge, holds map[string]string, history *readiness.History) boardCounts {
 	counts := boardCounts{ByState: map[string]int{}}
 	runsByItem := map[string][]storeRun{}
 	for _, run := range runs {
@@ -53,7 +54,7 @@ func boardCountsOfWithPartition(part shadowpartition.Partition, items []storeIte
 		// are allowed to differ, and the header should say what the queue will actually do.
 		// A question hold and a retry hold are the planner's own reasons not to dispatch, so
 		// both are excluded -- the second through the planner's mayBeARetry rule.
-		if history != nil && history.dispatchable(it, stateOf, edges, hold, itemFindings(items)) {
+		if history != nil && history.Dispatchable(readinessItem(it), stateOf, readinessEdges(edges), hold, itemFindings(items)) {
 			counts.Dispatchable++
 		}
 		counts.ByState[projected.State]++
@@ -112,35 +113,6 @@ func itemFindings(items []storeItem) map[string]bool {
 		}
 	}
 	return findingOf
-}
-
-func edgeSatisfied(edge storeEdge, targetState string, hasFinding ...bool) bool {
-	if edge.Kind == edgeKindAfter {
-		return terminalItemStates[targetState]
-	}
-	if targetState == "closed" && len(hasFinding) > 0 && hasFinding[0] {
-		return terminalItemStates[targetState]
-	}
-	return targetState != "closed" && terminalItemStates[targetState]
-}
-
-// unmetBlocker answers whether an item waits on an unsatisfied scheduling dependency.
-// A blocked_by edge requires a deliverable outcome (landed, resolved-elsewhere, or
-// closed with a verified no_change finding); a legacy after edge is satisfied by any
-// terminal state (including closed). An edge naming an item this store does not carry
-// is unmet: a queue that dispatched an item whose dependency never finished would be
-// guessing.
-func unmetBlocker(stateOf map[string]string, edges map[string][]storeEdge, itemID string, findings ...map[string]bool) bool {
-	var findingOf map[string]bool
-	if len(findings) > 0 {
-		findingOf = findings[0]
-	}
-	for _, edge := range edges[itemID] {
-		if !edgeSatisfied(edge, stateOf[edge.BlockedBy], findingOf[edge.BlockedBy]) {
-			return true
-		}
-	}
-	return false
 }
 
 // transitiveUpstreamBlockers returns all direct and transitive upstream item IDs
@@ -225,4 +197,29 @@ func transitiveLiveProofFlags(edges map[string][]storeEdge, itemID string, live 
 		return flags[i].Status < flags[j].Status
 	})
 	return flags
+}
+
+// readinessItem is the part of a store item the drain's readiness rule reads.
+func readinessItem(it storeItem) readiness.Item {
+	return readiness.Item{ItemID: it.ItemID, State: it.State, OwnerOwed: it.OwnerOwed != nil, HasFinding: it.HasFinding}
+}
+
+// readinessEdges is the store's dependency edges in the drain's readiness rule's shape.
+func readinessEdges(edges map[string][]storeEdge) map[string][]readiness.Edge {
+	out := make(map[string][]readiness.Edge, len(edges))
+	for id, list := range edges {
+		for _, e := range list {
+			out[id] = append(out[id], readiness.Edge{ItemID: e.ItemID, BlockedBy: e.BlockedBy, Kind: e.Kind})
+		}
+	}
+	return out
+}
+
+// readinessRuns is the store's runs in the drain's readiness rule's shape.
+func readinessRuns(runs []storeRun) []readiness.Run {
+	out := make([]readiness.Run, len(runs))
+	for i, r := range runs {
+		out[i] = readiness.Run{RunID: r.RunID, ItemID: r.ItemID, State: r.State, ExitCode: r.ExitCode}
+	}
+	return out
 }

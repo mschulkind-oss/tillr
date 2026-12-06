@@ -160,8 +160,8 @@ func TestContractExpectedReaderSymbols(t *testing.T) {
 			t.Errorf("tillr-drain/contract/readers/%s.txt does not list %s, which the view calls", pkg, symbol)
 		}
 	}
-	if len(packages) != 17 {
-		t.Errorf("the view imports %d tillr-drain reader packages, want the seventeen the drain contract lists", len(packages))
+	if len(packages) != 18 {
+		t.Errorf("the view imports %d tillr-drain reader packages, want the eighteen the drain contract lists", len(packages))
 	}
 }
 
@@ -216,6 +216,9 @@ func TestContractExpectedNamesAndExamples(t *testing.T) {
 		var answer map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &answer); err != nil {
 			t.Fatal(err)
+		}
+		if kind != "why-answer" {
+			continue
 		}
 		for _, f := range topFields {
 			if _, ok := answer[f]; !ok {

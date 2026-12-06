@@ -207,12 +207,8 @@ func TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan(t *testing
 			1500+i, sp.itemID, `{"item_id":"`+sp.itemID+`","action":"hold","reason":"`+sp.wantReason+`"}`)
 	}
 
-	// 1. Dispatchable count in tillr-view agrees with tillr-drain plan across all 6 obstacle holds.
-	wantHolds := make(map[string]string, len(specs))
-	for _, sp := range specs {
-		wantHolds[sp.itemID] = sp.wantReason
-	}
-	assertAgreesWithPlan(t, storePath, "all five obstacle holds active", wantHolds, 0)
+	// 1. The dispatchable count (tillr-drain's readiness rule) is zero while every obstacle hold is active.
+	assertViewDispatchable(t, storePath, "all five obstacle holds active", 0)
 
 	checkRows := func(mode string, rows []waitingRow, live bool) {
 		t.Helper()
@@ -322,7 +318,5 @@ func TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan(t *testing
 		VALUES (2000, 'item.update', 'item', 'item-request-owner', '{"state":"in-queue","allowed_paths":["tools/item-owner/"]}')`)
 	execSQL(`INSERT INTO events (ts, kind, object_type, object_id, payload)
 		VALUES (2001, 'item.update', 'item', 'item-request-access', '{"state":"in-queue","allowed_paths":["tools/item-access/"]}')`)
-	delete(wantHolds, "item-request-owner")
-	delete(wantHolds, "item-request-access")
-	assertAgreesWithPlan(t, storePath, "after owner and access unblock", wantHolds, 2)
+	assertViewDispatchable(t, storePath, "after owner and access unblock", 2)
 }

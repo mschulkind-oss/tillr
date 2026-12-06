@@ -1,11 +1,79 @@
-package main
+package readiness
 
 import (
 	"encoding/json"
+	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/store"
 )
+
+// Package readiness is the drain's store-only answer to "would the planner dispatch this
+// item": the attempt-history half of the planner's rule, read from the store's rows with no
+// policy, questions index or tick. It imports no `drain` package (D-GR47), so a read face
+// can link it; contract/readiness/dispatchable.json pins its answers.
+
+// Run is the part of a `runs` row the rule reads.
+type Run struct {
+	RunID    string
+	ItemID   string
+	State    string
+	ExitCode *int
+}
+
+// Item is the part of an `items` row the rule reads.
+type Item struct {
+	ItemID string
+	State  string
+	// OwnerOwed is true when the item carries an unanswered owner-only criterion.
+	OwnerOwed bool
+	// HasFinding is true when the item closed with a verified no_change finding.
+	HasFinding bool
+}
+
+// Edge is one scheduling dependency edge: Kind is "blocked_by" or "after".
+type Edge struct {
+	ItemID    string
+	BlockedBy string
+	Kind      string
+}
+
+// EdgeKindAfter is the legacy edge kind a terminal target satisfies, closed included.
+const EdgeKindAfter = "after"
+
+// IsMissingTable answers whether a read failed because a table is not in this store.
+func IsMissingTable(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "no such table")
+}
+
+var terminalStates = map[string]bool{
+	itemmeta.StateLanded: true, itemmeta.StateClosed: true, itemmeta.StateResolvedElsewhere: true,
+}
+
+// EdgeSatisfied answers whether an edge's target state lets the dependent proceed. A
+// blocked_by edge requires a deliverable outcome (landed, resolved-elsewhere, or closed with
+// a verified no_change finding); an after edge is satisfied by any terminal state.
+func EdgeSatisfied(edge Edge, targetState string, hasFinding bool) bool {
+	if edge.Kind == EdgeKindAfter {
+		return terminalStates[targetState]
+	}
+	if targetState == "closed" && hasFinding {
+		return terminalStates[targetState]
+	}
+	return targetState != "closed" && terminalStates[targetState]
+}
+
+// UnmetBlocker answers whether an item waits on an unsatisfied scheduling dependency. An
+// edge naming an item the store does not carry is unmet.
+func UnmetBlocker(stateOf map[string]string, edges map[string][]Edge, itemID string, findings map[string]bool) bool {
+	for _, edge := range edges[itemID] {
+		if !EdgeSatisfied(edge, stateOf[edge.BlockedBy], findings[edge.BlockedBy]) {
+			return true
+		}
+	}
+	return false
+}
 
 // The store's spellings this file reads, spelled here for the same reason allocateKind is:
 // this module reads the store, it does not write it. A value these disagree with is a
@@ -30,7 +98,7 @@ const (
 	adapterWallExit = 124
 )
 
-// dispatchHistory is the planner's read of the store's attempt history, kept here because
+// History is the planner's read of the store's attempt history, kept here because
 // the header's Dispatchable is the planner's own answer rather than a second arithmetic
 // (design §5.6, D-JL4).
 //
@@ -38,7 +106,7 @@ const (
 // questions index or a tick: whether an item has run before, whether its history is in the
 // log at all, and whether an operator has authorized a retry whose claim the store's own
 // record supports. `dispatchable` documents the rules it deliberately leaves to the loop.
-type dispatchHistory struct {
+type History struct {
 	// ran is every item with a run row in the runs table: the direct evidence that
 	// dispatching it again is a retry rather than a first attempt.
 	ran map[string]bool
@@ -72,6 +140,21 @@ type dispatchHistory struct {
 	releasedObstacles map[string]string
 }
 
+// KnownHistory is a History in which every named item is in the log and has never run: the
+// answer a store of freshly queued items gives. It lets a caller without a store ask the
+// rule about items it constructed.
+func KnownHistory(itemIDs ...string) *History {
+	h := &History{
+		ran: map[string]bool{}, known: map[string]bool{}, inProgress: map[string]bool{},
+		retries: map[string]retryAuthorization{}, judged: map[string]bool{}, unjudged: map[string]bool{},
+		latest: map[string]string{}, refusals: map[string]string{}, gateFailed: map[string]bool{}, gatePassed: map[string]bool{},
+	}
+	for _, id := range itemIDs {
+		h.known[id] = true
+	}
+	return h
+}
+
 // returnedSteps are the refusal steps whose ending the planner sends back to the item's
 // worker with its evidence, uncounted (the owner's ruling of 2026-11-17): a gate refusal, a
 // run with no commit, a fence escape and a refused landing.
@@ -84,11 +167,11 @@ type retryAuthorization struct {
 	acknowledge string
 }
 
-// readDispatchHistory answers the planner's attempt history from the store's rows. runs is
-// the store's `runs` table as readRuns answered it -- the table, never the run a lease
+// Read answers the planner's attempt history from the store's rows. runs is
+// the store's `runs` table as the caller read it -- the table, never the run a lease
 // projects, because a retry is a second attempt at finished work.
-func readDispatchHistory(r *store.Reader, runs []storeRun) (*dispatchHistory, error) {
-	h := &dispatchHistory{
+func Read(r *store.Reader, runs []Run) (*History, error) {
+	h := &History{
 		ran:        map[string]bool{},
 		known:      map[string]bool{},
 		inProgress: map[string]bool{},
@@ -100,7 +183,7 @@ func readDispatchHistory(r *store.Reader, runs []storeRun) (*dispatchHistory, er
 		gateFailed: map[string]bool{},
 		gatePassed: map[string]bool{},
 	}
-	// readRuns orders by started_at, so the last row for an item is its newest run -- the
+	// The runs are ordered by started_at, so the last row for an item is its newest run -- the
 	// same answer readPriorRuns gives the planner.
 	for _, run := range runs {
 		if run.ItemID == "" {
@@ -121,10 +204,10 @@ func readDispatchHistory(r *store.Reader, runs []storeRun) (*dispatchHistory, er
 	}
 	for runID, verdict := range verdicts {
 		h.judged[runID] = true
-		if verdict.Result == "fail" {
+		if verdict == "fail" {
 			h.gateFailed[runID] = true
 		}
-		if verdict.Result == "pass" || verdict.Result == "pass-inherited" {
+		if verdict == "pass" || verdict == "pass-inherited" {
 			h.gatePassed[runID] = true
 		}
 	}
@@ -135,7 +218,7 @@ func readDispatchHistory(r *store.Reader, runs []storeRun) (*dispatchHistory, er
 		return nil, err
 	}
 	obsHolds, relObs, err := obstacles.Read(r)
-	if err != nil && !isMissingTable(err) {
+	if err != nil && !IsMissingTable(err) {
 		return nil, err
 	}
 	h.obstacleHolds = obsHolds
@@ -146,7 +229,7 @@ func readDispatchHistory(r *store.Reader, runs []storeRun) (*dispatchHistory, er
 // runUnjudged answers whether a wall cut the run short. It is the two shapes ClassifyAttempt
 // calls AttemptUnjudged, read from the run's record rather than its log: a run whose state
 // says it timed out, and a run whose adapter's own timeout exited 124.
-func runUnjudged(run storeRun) bool {
+func runUnjudged(run Run) bool {
 	if run.State == runStateTimedOut {
 		return true
 	}
@@ -157,10 +240,10 @@ func runUnjudged(run storeRun) bool {
 // progress. The filter is the payload's own `state` rather than a kind name: an item state
 // write is an event about an item that says what state the item is in, whatever kind item
 // chose to append.
-func readItemHistory(r *store.Reader, h *dispatchHistory) error {
+func readItemHistory(r *store.Reader, h *History) error {
 	events, err := r.EventsSelected(0, store.EventSelection{ObjectTypes: []string{"item"}})
 	if err != nil {
-		if isMissingTable(err) {
+		if IsMissingTable(err) {
 			return nil
 		}
 		return err
@@ -185,10 +268,10 @@ func readItemHistory(r *store.Reader, h *dispatchHistory) error {
 }
 
 // readRefusals answers each run's refusal step. The newest event for a run speaks.
-func readRefusals(r *store.Reader, h *dispatchHistory) error {
+func readRefusals(r *store.Reader, h *History) error {
 	rows, err := r.Query(`SELECT COALESCE(object_id, ''), COALESCE(json_extract(payload, '$.step'), '') FROM events WHERE kind = 'drain.refusal' AND object_type = 'run' ORDER BY seq`)
 	if err != nil {
-		if isMissingTable(err) {
+		if IsMissingTable(err) {
 			return nil
 		}
 		return err
@@ -209,7 +292,7 @@ func readRefusals(r *store.Reader, h *dispatchHistory) error {
 // readRetryAuthorizations answers each item's latest retry authorization and the outcome it
 // acknowledged. A store written before `retries` existed answers none, which is the answer
 // an old store's silence gives; that is an absence, not a failure.
-func readRetryAuthorizations(r *store.Reader, h *dispatchHistory) error {
+func readRetryAuthorizations(r *store.Reader, h *History) error {
 	acks, err := readRetryAcks(r)
 	if err != nil {
 		return err
@@ -218,7 +301,7 @@ func readRetryAuthorizations(r *store.Reader, h *dispatchHistory) error {
 		`SELECT retry_id, item_id, supersedes_run_id, requested_at
 		   FROM retries ORDER BY requested_at, retry_id`)
 	if err != nil {
-		if isMissingTable(err) {
+		if IsMissingTable(err) {
 			return nil
 		}
 		return err
@@ -247,7 +330,7 @@ func readRetryAcks(r *store.Reader) (map[string]string, error) {
 		`SELECT COALESCE(object_id, ''), payload FROM events WHERE kind = ? AND object_type = 'retry' ORDER BY seq`,
 		retryAckKind)
 	if err != nil {
-		if isMissingTable(err) {
+		if IsMissingTable(err) {
 			return map[string]string{}, nil
 		}
 		return nil, err
@@ -270,7 +353,7 @@ func readRetryAcks(r *store.Reader) (map[string]string, error) {
 	return acks, rows.Err()
 }
 
-// dispatchable answers whether the drain planner would dispatch this item on its next tick,
+// Dispatchable answers whether the drain planner would dispatch this item on its next tick,
 // given a free lane. It is the planner's own predicate, in the planner's order, for the
 // rules a read face can answer from the store:
 //
@@ -304,11 +387,11 @@ func readRetryAcks(r *store.Reader) (map[string]string, error) {
 // until a tick records the hold: the item's own header says what it can actually dispatch,
 // and the ruling is the index's. The agreement case pins the rules that are here, so a drift
 // shows up as a failing test rather than as a number.
-func (h *dispatchHistory) dispatchable(item storeItem, stateOf map[string]string, edges map[string][]storeEdge, hold string, findings ...map[string]bool) bool {
-	if item.State != "in-queue" || hold != "" || item.OwnerOwed != nil {
+func (h *History) Dispatchable(item Item, stateOf map[string]string, edges map[string][]Edge, hold string, findings map[string]bool) bool {
+	if item.State != "in-queue" || hold != "" || item.OwnerOwed {
 		return false
 	}
-	if unmetBlocker(stateOf, edges, item.ItemID, findings...) {
+	if UnmetBlocker(stateOf, edges, item.ItemID, findings) {
 		return false
 	}
 	if obsHold, held := h.obstacleHolds[item.ItemID]; held {
@@ -335,14 +418,14 @@ func (h *dispatchHistory) dispatchable(item storeItem, stateOf map[string]string
 // second attempt holds unless a person authorized it, so a run nobody asked to repeat never
 // spends a second attempt by accident. An item whose history is not in the log at all is
 // unknown rather than never-run, which is the same conservative direction.
-func (h *dispatchHistory) mayBeARetry(itemID string) bool {
+func (h *History) mayBeARetry(itemID string) bool {
 	return h.ran[itemID] || !h.known[itemID] || h.inProgress[itemID]
 }
 
 // retryRefused answers why an authorization does not hold, or false when it does. The checks
 // are the planner's three: the claim names the item's latest run, a judged run needs its own
 // acknowledgment, and a wall-cut run needs its own.
-func (h *dispatchHistory) retryRefused(itemID string, authorization retryAuthorization) bool {
+func (h *History) retryRefused(itemID string, authorization retryAuthorization) bool {
 	if h.latest[itemID] != authorization.supersedes {
 		return true
 	}
@@ -356,4 +439,39 @@ func (h *dispatchHistory) retryRefused(itemID string, authorization retryAuthori
 		return true
 	}
 	return false
+}
+
+// readGateVerdicts answers each run's latest `gate.verdict` result. A run the gate answered
+// is judged; the result says whether it passed.
+func readGateVerdicts(r *store.Reader) (map[string]string, error) {
+	rows, err := r.Query(`SELECT COALESCE(object_id, ''), payload FROM events WHERE kind = ? AND object_type = 'run' ORDER BY seq`, "gate.verdict")
+	if err != nil {
+		if IsMissingTable(err) {
+			return map[string]string{}, nil
+		}
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var runID, payload string
+		if err := rows.Scan(&runID, &payload); err != nil {
+			return nil, err
+		}
+		var body struct {
+			RunID  string `json:"run_id"`
+			Result string `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(payload), &body); err != nil {
+			continue
+		}
+		if runID == "" {
+			runID = body.RunID
+		}
+		if runID == "" {
+			continue
+		}
+		out[runID] = body.Result
+	}
+	return out, rows.Err()
 }

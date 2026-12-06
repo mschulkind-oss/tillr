@@ -30,6 +30,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/hostedci"
 
 	"github.com/mschulkind-oss/tillr-drain/preserved"
+	"github.com/mschulkind-oss/tillr-drain/readiness"
 	"github.com/mschulkind-oss/tillr-drain/restart"
 	"github.com/mschulkind-oss/tillr-drain/shadowpartition"
 	"github.com/mschulkind-oss/tillr-drain/stop"
@@ -1195,7 +1196,7 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 	// The attempt history is the planner's, and it is read from the table rather than from
 	// the leases below: a retry is a second attempt at finished work, so a run a lease
 	// projects is not evidence the item has run before.
-	history, err := readDispatchHistory(r, runs)
+	history, err := readiness.Read(r, readinessRuns(runs))
 	if err != nil {
 		return nil, unreadable(err)
 	}

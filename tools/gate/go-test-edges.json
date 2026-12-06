@@ -326,6 +326,18 @@
       "yolo-packs/tillr/programs/tillr-drain/run"
     ]
   },
+  "github.com/mschulkind-oss/tillr-drain/readiness": {
+    "builds": [],
+    "read_tests": {
+      "tools/tillr-drain/contract/": [
+        "TestContractHoldsExamples",
+        "TestDispatchableExamples"
+      ]
+    },
+    "reads": [
+      "tools/tillr-drain/contract/"
+    ]
+  },
   "github.com/mschulkind-oss/tillr-gate": {
     "build_tests": {
       "github.com/mschulkind-oss/tillr-loop": [
@@ -1299,7 +1311,6 @@
         "TestWebSocketAutoSpawnsDetachedRelayOnENOENTAndStaleSocket"
       ],
       "github.com/mschulkind-oss/tillr-drain": [
-        "TestEveryNonLandingOutcomeRecoversAndAgreesWithView",
         "TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan",
         "TestWaitingAndQuestionsCarryStructuredBlockersAndNotices"
       ],
@@ -1332,7 +1343,6 @@
     ],
     "read_tests": {
       "config/tillr/workflows/": [
-        "TestEveryNonLandingOutcomeRecoversAndAgreesWithView",
         "TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan",
         "TestShippedLauncherTableFaceSkipsFrontEndBuildWithoutNodeModules",
         "TestWaitingAndQuestionsCarryStructuredBlockersAndNotices"

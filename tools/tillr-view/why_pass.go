@@ -14,6 +14,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/readiness"
 	"github.com/mschulkind-oss/tillr-item/docshare"
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -138,7 +139,7 @@ func (s *server) whyFromPass(ctx context.Context, now time.Time) (json.RawMessag
 		}
 		places := itemPlaces(open)
 		started := time.Now()
-		latest, err := latestDecisions(r)
+		latest, err := readiness.ReadLatestDecisions(r)
 		if err != nil {
 			return err
 		}
@@ -153,10 +154,14 @@ func (s *server) whyFromPass(ctx context.Context, now time.Time) (json.RawMessag
 				busy[row.LaneID] = true
 			}
 		}
+		refusedSet := map[string]bool{}
+		for lane := range refused {
+			refusedSet[lane] = true
+		}
 		laneCtx := passLaneContext{
 			offered:      lanes,
 			busy:         busy,
-			refused:      refused,
+			refused:      refusedSet,
 			express:      express,
 			lastLookedAt: max(passAt, session.RefreshedAtMS),
 			passAt:       passAt,
@@ -215,68 +220,10 @@ func nonNil(rows []waitingRow) []waitingRow {
 	return rows
 }
 
-// latestDecisions is each open item's newest recorded decision, in one scan of dispatches.
-// Audit rows the item page also skips (identity holds) are left out.
-func latestDecisions(r *store.Reader) (map[string]whyPassDecisionRow, error) {
-	// A store older than a column reads it as empty, as the item page does.
-	have := map[string]bool{}
-	info, err := r.Query(`SELECT name FROM pragma_table_info('dispatches')`)
-	if err != nil {
-		return nil, err
-	}
-	for info.Next() {
-		var name string
-		if err := info.Scan(&name); err != nil {
-			info.Close()
-			return nil, err
-		}
-		have[name] = true
-	}
-	info.Close()
-	if len(have) == 0 {
-		return nil, nil
-	}
-	column := func(name string) string {
-		if have[name] {
-			return "COALESCE(" + name + ",'')"
-		}
-		return "''"
-	}
-	rows, err := r.Query(`SELECT item_id, decision_id, action, reason, dispatched_at, `+column("lane_id")+`, `+column("run_id")+`,
- `+column("seat")+`, `+column("pass_id")+`, `+column("deferred_by")+` FROM (
-  SELECT d.*, ROW_NUMBER() OVER (PARTITION BY d.item_id ORDER BY d.dispatched_at DESC, d.decision_id DESC) AS n
-  FROM dispatches d WHERE d.item_id IN (SELECT item_id FROM items WHERE state NOT IN (?, ?, ?))
-   AND d.reason <> 'judge-grant-absent'
-   AND NOT (d.action = 'hold' AND (d.reason = 'trunk-foreign-identity' OR d.reason GLOB 'trunk-foreign-identity: *'))
- ) WHERE n = 1`, itemmeta.StateLanded, itemmeta.StateClosed, itemmeta.StateResolvedElsewhere)
-	if isMissingTable(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]whyPassDecisionRow{}
-	for rows.Next() {
-		var id string
-		var d whyPassDecisionRow
-		if err := rows.Scan(&id, &d.DecisionID, &d.Action, &d.Reason, &d.AtMS, &d.LaneID, &d.RunID, &d.Seat, &d.PassID, &d.DeferredBy); err != nil {
-			return nil, err
-		}
-		out[id] = d
-	}
-	return out, rows.Err()
-}
-
-type whyPassDecisionRow struct {
-	DecisionID, Action, Reason, LaneID, RunID, Seat, PassID, DeferredBy string
-	AtMS                                                                int64
-}
-
 type passLaneContext struct {
 	offered      []string
 	busy         map[string]bool
-	refused      map[string]laneCondition
+	refused      map[string]bool
 	express      map[string]bool
 	lastLookedAt int64
 	passAt       int64
@@ -348,105 +295,34 @@ func passExpressItems(r *store.Reader, open []storeItem) (map[string]bool, error
 	return out, nil
 }
 
-func usablePassLanes(offered []string, refused map[string]laneCondition, isExpress bool) ([]string, string, string) {
-	seen := map[string]bool{}
-	var ordinary, all []string
-	for _, lane := range offered {
-		if lane == "" || seen[lane] || strings.HasPrefix(lane, "desk-") {
-			continue
-		}
-		if _, out := refused[lane]; out {
-			continue
-		}
-		seen[lane] = true
-		all = append(all, lane)
-		if !strings.HasPrefix(lane, "express-") {
-			ordinary = append(ordinary, lane)
-		}
-	}
-	if !isExpress {
-		if len(ordinary) == 1 {
-			return ordinary, "ordinary lane", "ordinary lane"
-		}
-		return ordinary, "ordinary lanes", "ordinary lane"
-	}
-	if len(ordinary) == 0 {
-		if len(all) == 1 {
-			return all, "express lane", "express lane"
-		}
-		return all, "express lanes", "express lane"
-	}
-	if len(all) == 1 {
-		return all, "ordinary or express lane", "ordinary or express lane"
-	}
-	return all, "ordinary or express lanes", "ordinary or express lane"
-}
-
-func whyPassItemRow(it storeItem, place int, d whyPassDecisionRow, lanes passLaneContext) whyPassRow {
+func whyPassItemRow(it storeItem, place int, d readiness.ItemDecision, lanes passLaneContext) whyPassRow {
 	if d.DecisionID != "" {
 		return whyPassRecordedRow(it, place, d)
 	}
 	row := whyPassRow{State: it.State, WaitingOn: []string{}}
 	row.Place, row.ItemID, row.Kind, row.ClassSource = place, it.ItemID, it.Kind, "rule"
-	if it.State == "in-queue" && !docshare.IsCommentItem(it.ItemID) && it.UpdatedAtMS <= lanes.lastLookedAt {
-		usable, poolPlural, poolSingular := usablePassLanes(lanes.offered, lanes.refused, lanes.express[it.ItemID])
-		allBusy := len(usable) > 0
-		for _, lane := range usable {
-			if !lanes.busy[lane] {
-				allBusy = false
-				break
-			}
-		}
-		if allBusy {
-			ahead := max(0, place-1)
-			aheadText := fmt.Sprintf("%d items ahead", ahead)
-			if ahead == 1 {
-				aheadText = "1 item ahead"
-			}
-			laneList := strings.Join(usable, ", ")
-			sinceMS := it.UpdatedAtMS
-			if sinceMS <= 0 {
-				sinceMS = lanes.passAt
-			}
-			row.Position = "held"
-			row.Class, row.Where, row.Reason = "waits on work", "queue", "no-lane"
-			row.Why = fmt.Sprintf("waiting for a lane: queue place %d, %s; can use %s (%s)", place, aheadText, poolPlural, laneList)
-			row.Mover = fmt.Sprintf("a free %s (%s)", poolSingular, laneList)
-			row.Since = time.UnixMilli(sinceMS).UTC().Format(time.RFC3339Nano)
-			row.WaitingOn = append(row.WaitingOn, usable...)
-			return row
-		}
+	if hold, held := readiness.CheckNoLaneHold(place, it.State, it.UpdatedAtMS, docshare.IsCommentItem(it.ItemID), lanes.express[it.ItemID], lanes.lastLookedAt, lanes.passAt, lanes.offered, lanes.refused, lanes.busy); held {
+		row.Position = hold.Position
+		row.Class, row.Where, row.Reason = hold.Class, hold.Where, hold.Reason
+		row.Why, row.Mover = hold.Why, hold.Mover
+		row.Since = time.UnixMilli(hold.SinceMS).UTC().Format(time.RFC3339Nano)
+		row.WaitingOn = append(row.WaitingOn, hold.WaitingOn...)
+		return row
 	}
 	row.Class, row.Where, row.Why, row.Mover, row.Since = "waits on the loop", "queue", "not yet planned", "the next pass", "no pass yet"
 	row.Reason = row.Why
 	return row
 }
 
-func whyPassRecordedRow(it storeItem, place int, d whyPassDecisionRow) whyPassRow {
-	row := whyPassRow{State: it.State, WaitingOn: []string{}}
+func whyPassRecordedRow(it storeItem, place int, d readiness.ItemDecision) whyPassRow {
+	hold := readiness.ResolvePassHold(d)
+	row := whyPassRow{State: it.State, WaitingOn: append([]string{}, hold.WaitingOn...)}
 	row.Place, row.ItemID, row.Kind, row.ClassSource = place, it.ItemID, it.Kind, "pass"
-	position := "held"
-	if d.Action == "hold" {
-		rule := waitingRuleFor(d.Reason)
-		row.Class, row.Where, row.Mover = rule.class, rule.where, rule.mover
-		if d.DeferredBy != "" {
-			row.Mover = d.DeferredBy
-			row.WaitingOn = append(row.WaitingOn, d.DeferredBy)
-		}
-		if row.Class == "moving" {
-			position = "running"
-		}
-	} else {
-		position = "running"
-		row.Class, row.Where, row.Mover = "ready", "queue", "the next pass"
-		if d.RunID != "" {
-			row.Class, row.Where, row.Mover = "moving", "lane", d.RunID
-		}
-	}
-	row.Position, row.Reason, row.Why = position, d.Reason, d.Reason
+	row.Class, row.Where, row.Mover = hold.Class, hold.Where, hold.Mover
+	row.Position, row.Reason, row.Why = hold.Position, hold.Reason, hold.Why
 	row.LaneID, row.RunID = d.LaneID, d.RunID
-	row.Since = time.UnixMilli(d.AtMS).UTC().Format(time.RFC3339Nano)
-	row.Decision = &whyPassDecision{DecisionID: d.DecisionID, Action: d.Action, Reason: d.Reason, Position: position,
+	row.Since = time.UnixMilli(hold.SinceMS).UTC().Format(time.RFC3339Nano)
+	row.Decision = &whyPassDecision{DecisionID: d.DecisionID, Action: d.Action, Reason: d.Reason, Position: hold.Position,
 		Seat: d.Seat, PassID: d.PassID, LaneID: d.LaneID, RunID: d.RunID}
 	return row
 }

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/readiness"
 	"github.com/mschulkind-oss/tillr-item/rollup"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
@@ -110,7 +111,7 @@ func TestNoOrderedWorkStatusOmittedWhenDispatchableWorkRemains(t *testing.T) {
 			items: []storeItem{
 				{ItemID: "item-ready", Title: "Ready", State: "in-queue"},
 			},
-			history: &dispatchHistory{known: map[string]bool{"item-ready": true}},
+			history: readiness.KnownHistory("item-ready"),
 		},
 	}
 	p, code := assemble(v, nil, rollupQuestions{})

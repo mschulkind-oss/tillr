@@ -7,39 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-drain/readiness"
 	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/store"
 )
-
-func TestUnmetBlockerAfterVsBlockedBy(t *testing.T) {
-	states := map[string]string{
-		"dep-closed":   "closed",
-		"dep-landed":   "landed",
-		"dep-resolved": "resolved-elsewhere",
-		"dep-queued":   "in-queue",
-	}
-	edges := map[string][]storeEdge{
-		"after-closed":   {{ItemID: "after-closed", BlockedBy: "dep-closed", Kind: edgeKindAfter}},
-		"after-landed":   {{ItemID: "after-landed", BlockedBy: "dep-landed", Kind: edgeKindAfter}},
-		"after-resolved": {{ItemID: "after-resolved", BlockedBy: "dep-resolved", Kind: edgeKindAfter}},
-		"after-queued":   {{ItemID: "after-queued", BlockedBy: "dep-queued", Kind: edgeKindAfter}},
-		"after-missing":  {{ItemID: "after-missing", BlockedBy: "dep-missing", Kind: edgeKindAfter}},
-		"block-closed":   {{ItemID: "block-closed", BlockedBy: "dep-closed", Kind: edgeKindBlockedBy}},
-		"block-landed":   {{ItemID: "block-landed", BlockedBy: "dep-landed", Kind: edgeKindBlockedBy}},
-		"block-resolved": {{ItemID: "block-resolved", BlockedBy: "dep-resolved", Kind: edgeKindBlockedBy}},
-		"block-queued":   {{ItemID: "block-queued", BlockedBy: "dep-queued", Kind: edgeKindBlockedBy}},
-	}
-	for _, id := range []string{"after-closed", "after-landed", "after-resolved", "block-landed", "block-resolved"} {
-		if unmetBlocker(states, edges, id) {
-			t.Errorf("%s: unmetBlocker = true, want false", id)
-		}
-	}
-	for _, id := range []string{"after-queued", "after-missing", "block-closed", "block-queued"} {
-		if !unmetBlocker(states, edges, id) {
-			t.Errorf("%s: unmetBlocker = false, want true", id)
-		}
-	}
-}
 
 func TestAfterEdgeWaitingAndClosedBlockers(t *testing.T) {
 	h := newServeHarness(t)
@@ -223,11 +194,11 @@ func TestDeliverableOutcomesUnblockBlockedBy(t *testing.T) {
 		"wait-manual-closed": {{ItemID: "wait-manual-closed", BlockedBy: "dep-manual-closed", Kind: edgeKindBlockedBy}},
 	}
 	for _, id := range []string{"wait-landed", "wait-resolved", "wait-nochange"} {
-		if unmetBlocker(states, edges, id, findings) {
+		if readiness.UnmetBlocker(states, readinessEdges(edges), id, findings) {
 			t.Errorf("%s: unmetBlocker = true, want false", id)
 		}
 	}
-	if !unmetBlocker(states, edges, "wait-manual-closed", findings) {
+	if !readiness.UnmetBlocker(states, readinessEdges(edges), "wait-manual-closed", findings) {
 		t.Error("wait-manual-closed: unmetBlocker = false, want true")
 	}
 

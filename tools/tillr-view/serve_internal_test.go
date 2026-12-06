@@ -1091,6 +1091,31 @@ func TestProjectItemStateNeverInventsAnEighthState(t *testing.T) {
 	}
 }
 
+// TestProjectItemStateReadsWorkingFromTheLeaseNotTheStore pins the first half of the item:
+// a stored `in-progress` row is evidence the item was dispatched, not a claim that anything
+// is running. Measured 2026-11-14: the board read "8 working" over zero live lanes because
+// the projector mapped the stored state unconditionally.
+//
+// The projector's answer is the lease's, so the test drives every stored state a row can
+// spell and asserts Working appears exactly once -- with a live run, and never without one.
+func TestProjectItemStateReadsWorkingFromTheLeaseNotTheStore(t *testing.T) {
+	raw := []string{"not-started", "in-progress", "blocked", "in-queue", "landed",
+		"resolved-elsewhere", "closed", "completed", "abandoned", "deleted", ""}
+	for _, state := range raw {
+		item := storeItem{ItemID: "item", State: state}
+		if got := ProjectItemState(item, nil, nil, nil, ""); got.State == "working" {
+			t.Fatalf("stored state %q projected to working with no live run", state)
+		}
+	}
+	// The other half of the claim: the lease is what makes it Working, so the retired
+	// spelling reads as Working while a run holds the item.
+	live := &storeRun{RunID: "run-1", ItemID: "item", State: liveRunState}
+	legacy := storeItem{ItemID: "item", State: "in-progress"}
+	if got := ProjectItemState(legacy, nil, live, nil, ""); got.State != "working" {
+		t.Fatalf("an in-progress item with a live run projected to %q, want working", got.State)
+	}
+}
+
 // TestTheDocumentRouteAnswersTheDesignDocument pins what the route answers about a
 // document — never its prose — and the four refusals a client must be able to tell apart:
 // an item that names no document, a document that is not there, a relative reference that
