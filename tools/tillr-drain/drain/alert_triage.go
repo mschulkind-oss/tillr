@@ -633,6 +633,13 @@ func (l *Loop) stageTriageBrief(
 				}
 			}
 		}
+		if ciCtx := hostedCITriageContext(rd, l.ciSettings(), ep.RuleID, ep.SubjectKey, ep.AlertID, l.cfg.Store); ciCtx != "" {
+			if corrCtx == "(none)" {
+				corrCtx = ciCtx
+			} else {
+				corrCtx = corrCtx + "\n\n" + ciCtx
+			}
+		}
 		return nil
 	})
 	corrCtx = appendLaneEnvFacts(l.cfg.Root, durableDir, corrCtx)

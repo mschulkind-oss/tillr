@@ -22,6 +22,8 @@ func TestShippedRuleReceiversMatchAlertTriageDesign(t *testing.T) {
 	}
 
 	wantAutoItem := map[string]bool{
+		"ci-run-failed":                      true,
+		"ci-watch-unavailable":               true,
 		"drain-backend-closed":               true,
 		"drain-dispatch-declined":            true,
 		"drain-ended-work-large":             true,
@@ -96,15 +98,8 @@ func TestShippedRuleReceiversMatchAlertTriageDesign(t *testing.T) {
 		"loop-brief-ready":                true,
 	}
 
-	// Hosted-CI rules ship with receiver = "foreground" until the routing cutover task
-	// applies OQ-CI2; an escalate rule's built-in receiver resolves to operator-session.
-	wantForegroundUntilCutover := map[string]bool{
-		"ci-run-failed":        true,
-		"ci-watch-unavailable": true,
-	}
-
 	seen := map[string]bool{}
-	var autoCount, escCount, ciCount int
+	var autoCount, escCount int
 	for _, r := range rules {
 		seen[r.ID] = true
 		switch {
@@ -118,26 +113,16 @@ func TestShippedRuleReceiversMatchAlertTriageDesign(t *testing.T) {
 			if r.Delivery.Remediation != watch.RemediationEscalate || r.Delivery.Receiver != "operator-session" {
 				t.Errorf("rule %s: remediation=%q receiver=%q, want escalate/operator-session", r.ID, r.Delivery.Remediation, r.Delivery.Receiver)
 			}
-		case wantForegroundUntilCutover[r.ID]:
-			ciCount++
-			if r.Delivery.Remediation != watch.RemediationEscalate || r.Delivery.Receiver != "operator-session" {
-				t.Errorf("rule %s: remediation=%q receiver=%q, want escalate/operator-session (foreground until cutover)", r.ID, r.Delivery.Remediation, r.Delivery.Receiver)
-			}
 		default:
 			t.Errorf("unexpected shipped rule %s (remediation=%q receiver=%q)", r.ID, r.Delivery.Remediation, r.Delivery.Receiver)
 		}
 	}
-	if autoCount != 28 || escCount != 42 || ciCount != 2 || len(rules) != 72 {
-		t.Errorf("counts: total=%d auto-item=%d escalate=%d hosted-ci=%d, want 72 (28 auto-item, 42 escalate, 2 hosted-ci)", len(rules), autoCount, escCount, ciCount)
+	if autoCount != 30 || escCount != 42 || len(rules) != 72 {
+		t.Errorf("counts: total=%d auto-item=%d escalate=%d, want 72 (30 auto-item, 42 escalate)", len(rules), autoCount, escCount)
 	}
 	for id := range wantAutoItem {
 		if !seen[id] {
 			t.Errorf("auto-item rule %s missing from tools/tillr-watch/rules", id)
-		}
-	}
-	for id := range wantForegroundUntilCutover {
-		if !seen[id] {
-			t.Errorf("hosted-ci rule %s missing from tools/tillr-watch/rules", id)
 		}
 	}
 	for id := range wantEscalate {

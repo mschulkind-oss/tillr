@@ -7,7 +7,7 @@
 # recurred_after_item with repeat_of_unfixed false, which matches and reopens the episode.
 # A "success" that supersedes the failure carries no failure_signature, so the composite
 # prefix (target, workflow) clears every open episode under it (D-TW50).
-# receiver = "foreground" until the routing cutover task applies OQ-CI2.
+# Routed to triage per OQ-CI2 Option A.
 # Events read: drain.ci-run.
 [[rule]]
 id = "ci-run-failed"
@@ -37,5 +37,5 @@ do = [
 ]
 
 [rule.delivery]
-remediation = "escalate"
-receiver = "foreground"
+remediation = "auto-item"
+receiver = "triage"

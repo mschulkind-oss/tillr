@@ -531,6 +531,18 @@ func TestTriageBriefTemplatePreflightAndNoLandingHooks(t *testing.T) {
 			t.Fatalf("brief-template-triage.md missing heading %q", h)
 		}
 	}
+	for _, want := range []string{
+		"ci-run-failed",
+		"ci-watch-unavailable",
+		"log_path",
+		"ci:<target>:<workflow>:<failure_signature>",
+		"--ordinary",
+		"delivery_ref",
+	} {
+		if !strings.Contains(template, want) {
+			t.Fatalf("brief-template-triage.md missing hosted-CI guidance %q", want)
+		}
+	}
 
 	base := scratch(t, "triage-brief")
 	lane := filepath.Join(base, "lane")

@@ -530,6 +530,7 @@ max_in_flight = 4
 max_log_bytes = 65536
 alert_on_no_run = true
 alert_on_tip_cancelled = true
+repair_priority = "express"
 `
 	if err := os.WriteFile(filepath.Join(dir, ".tillr.toml"), []byte(validTOML), 0644); err != nil {
 		t.Fatal(err)
@@ -566,11 +567,24 @@ alert_on_tip_cancelled = true
 				MaxLogBytes:              65536,
 				AlertOnNoRun:             true,
 				AlertOnTipCancelled:      true,
+				RepairPriority:           "express",
 			},
 		},
 	}
 	if !reflect.DeepEqual(got.CI, want) {
 		t.Fatalf("CI = %+v, want %+v", got.CI, want)
+	}
+	if got.CI.Targets[0].EffectiveRepairPriority() != "express" {
+		t.Fatalf("trunk default EffectiveRepairPriority = %q, want express", got.CI.Targets[0].EffectiveRepairPriority())
+	}
+	if got.CI.Targets[1].EffectiveRepairPriority() != "express" {
+		t.Fatalf("pi-fork explicit EffectiveRepairPriority = %q, want express", got.CI.Targets[1].EffectiveRepairPriority())
+	}
+	if (settings.CITarget{Name: "pi-fork"}).EffectiveRepairPriority() != "ordinary" {
+		t.Fatalf("non-trunk default EffectiveRepairPriority = %q, want ordinary", (settings.CITarget{Name: "pi-fork"}).EffectiveRepairPriority())
+	}
+	if (settings.CITarget{Name: "trunk", RepairPriority: "ordinary"}).EffectiveRepairPriority() != "ordinary" {
+		t.Fatalf("trunk explicit ordinary EffectiveRepairPriority = %q, want ordinary", (settings.CITarget{Name: "trunk", RepairPriority: "ordinary"}).EffectiveRepairPriority())
 	}
 	if !got.CI.Enabled() {
 		t.Fatal("expected CI.Enabled() == true")
@@ -628,6 +642,11 @@ alert_on_tip_cancelled = true
 			name: "single table ci.target instead of array",
 			toml: "[ci.target]\nname=\"trunk\"\npublished_ref=\"refs/a\"\ncommand=[\"x\"]\n",
 			want: "[[ci.target]]",
+		},
+		{
+			name: "invalid repair_priority",
+			toml: "[[ci.target]]\nname=\"trunk\"\npublished_ref=\"refs/a\"\ncommand=[\"x\"]\nrepair_priority=\"urgent\"\n",
+			want: "repair_priority",
 		},
 	}
 	for _, tc := range invalidCases {

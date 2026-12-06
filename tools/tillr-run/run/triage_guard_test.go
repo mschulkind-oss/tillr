@@ -80,6 +80,7 @@ func TestTriageGuardTillrAllowlistAndRefusals(t *testing.T) {
 		"tillr item list",
 		"tillr item show item-1",
 		"tillr item request --filed-by tillr-triage --alert a-1 --dedup-key r:k",
+		"tillr item request --filed-by tillr-triage --alert a-1 --dedup-key ci:trunk:ci:TestA --ordinary",
 		"tillr item request --filed-by=tillr-triage --alert=a-1 --dedup-key=r:k",
 		"tillr item dep --add a b",
 		"tillr run status",

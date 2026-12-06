@@ -64,6 +64,15 @@ These are seats tillr runs as nodes; a worker cannot start one.
    - File one new `fix-fault` or `fix-rule` item with `tillr item request --filed-by tillr-triage --alert {{ALERT_ID}} --dedup-key {{RULE_ID}}:<cause_key>` and record `filed`.
 5. Otherwise record `escalated` with `escalate_to` (`operator-session` or `owner`), `finding`, and `action_needed` (or `question` and `options`).
 
+### Hosted CI alerts (`ci-run-failed`, `ci-watch-unavailable`)
+
+- For `ci-run-failed`:
+  - Inspect the scrubbed failure log at `log_path` (readable inside the triage root view) and compare the hosted environment with the local proof — never revert the commit or hold `refs/tillr/green`.
+  - If the failure is an in-repository code, test, workflow, or local-gate-parity defect, link an existing open item (`linked`) or file one deduplicated `fix-fault` request with `tillr item request --filed-by tillr-triage --alert {{ALERT_ID}} --dedup-key ci:<target>:<workflow>:<failure_signature>` (pass `--ordinary` when `repair_priority` is `"ordinary"`, otherwise express by default; when `delivery_ref` is set, include `delivery_ref` in the request text) and record `filed`.
+  - If the failure is an external host, runner image, billing/quota, or credential fault, record `escalated` (`operator-session` or `owner`) rather than filing a code-repair item.
+- For `ci-watch-unavailable`:
+  - Inspect `stderr_excerpt` and check whether the repository's own probe adapter script is defective (in which case file or link one `fix-fault` request) or whether it is an external host, network, or credential-broker fault (in which case record `escalated` to `operator-session` or `owner`).
+
 ## Verification commands
 
 Confirm `tillr watch record-triage` exited `0` for `{{ALERT_ID}}` before ending the run.

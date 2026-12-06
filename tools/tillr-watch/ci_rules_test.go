@@ -377,3 +377,32 @@ func TestCIWatchUnavailableOpensAndClearsPerTarget(t *testing.T) {
 		t.Fatalf("probe-ok must clear only trunk, got %v", got)
 	}
 }
+
+func TestHostedCIRulesRouteToTriage(t *testing.T) {
+	f := newCIRuleFixture(t)
+	holdTriageReceiver(t, f.s)
+	f.run("trunk", "ci", "failure", "TestA", nil)
+	f.append("drain.ci-probe-error", "pi-fork", map[string]any{"reason": "exit 1", "exit_code": 1})
+	if _, err := f.e.EvaluateRules(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	triageNotices, err := f.e.Pending(context.Background(), "tillr-triage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(triageNotices) != 2 {
+		t.Fatalf("want 2 triage notices (ci-run-failed + ci-watch-unavailable), got %+v", triageNotices)
+	}
+	var gotRules []string
+	for _, n := range triageNotices {
+		gotRules = append(gotRules, n.Bundle.RuleID)
+	}
+	slices.Sort(gotRules)
+	if !slices.Equal(gotRules, []string{"ci-run-failed", "ci-watch-unavailable"}) {
+		t.Fatalf("triage notice rules = %v, want [ci-run-failed ci-watch-unavailable]", gotRules)
+	}
+	if opNotices, err := f.e.Pending(context.Background(), "operator-session"); err != nil || len(opNotices) != 0 {
+		t.Fatalf("triage-routed hosted CI alerts must not wake operator-session: %+v (err=%v)", opNotices, err)
+	}
+}

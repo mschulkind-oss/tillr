@@ -67,6 +67,20 @@ type CITarget struct {
 	MaxLogBytes              int64
 	AlertOnNoRun             bool
 	AlertOnTipCancelled      bool
+	RepairPriority           string
+}
+
+// EffectiveRepairPriority returns the configured repair priority ("express" or
+// "ordinary") for hosted-CI repair requests targeting t, defaulting to "express"
+// on trunk and "ordinary" on other targets (OQ-CI3 Option C).
+func (t CITarget) EffectiveRepairPriority() string {
+	if t.RepairPriority != "" {
+		return t.RepairPriority
+	}
+	if t.Name == "trunk" {
+		return "express"
+	}
+	return "ordinary"
 }
 
 // Worktrees configures worktree count and disk bounds (D-VO10).
@@ -1621,8 +1635,14 @@ func parseCITarget(path string, idx int, values map[string]any) (CITarget, error
 				return CITarget{}, refuse(key, "a boolean")
 			}
 			target.AlertOnTipCancelled = b
+		case "repair_priority":
+			str, ok := val.(string)
+			if !ok || (str != "express" && str != "ordinary") {
+				return CITarget{}, refuse(key, `"express" or "ordinary"`)
+			}
+			target.RepairPriority = str
 		default:
-			return CITarget{}, refuse(key, "a known ci.target key (name, published_ref, git_dir, delivery_ref, command, log_command, poll_interval_seconds, probe_timeout_seconds, registration_grace_seconds, run_timeout_seconds, max_in_flight, max_log_bytes, alert_on_no_run or alert_on_tip_cancelled)")
+			return CITarget{}, refuse(key, "a known ci.target key (name, published_ref, git_dir, delivery_ref, command, log_command, poll_interval_seconds, probe_timeout_seconds, registration_grace_seconds, run_timeout_seconds, max_in_flight, max_log_bytes, alert_on_no_run, alert_on_tip_cancelled or repair_priority)")
 		}
 	}
 	if target.Name == "" {

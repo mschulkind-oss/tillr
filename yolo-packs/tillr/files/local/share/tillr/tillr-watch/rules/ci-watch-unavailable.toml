@@ -2,7 +2,7 @@
 # broker credentials, a missing adapter) is not a code defect. The watcher records one
 # drain.ci-probe-error on the transition into the failing state, which opens one episode
 # per target, and one drain.ci-probe-ok on recovery, which clears it.
-# receiver = "foreground" until the routing cutover task applies OQ-CI2.
+# Routed to triage per OQ-CI2 Option A.
 # Events read: drain.ci-probe-error, drain.ci-probe-ok.
 [[rule]]
 id = "ci-watch-unavailable"
@@ -29,5 +29,5 @@ do = [
 ]
 
 [rule.delivery]
-remediation = "escalate"
-receiver = "foreground"
+remediation = "auto-item"
+receiver = "triage"
