@@ -1263,6 +1263,7 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	stopCIWatch := func() {}
 	stopLiveRun := func() {}
 	stopClosedProbe := func() {}
+	stopBugClassAudit := func() {}
 	stopReadFaceTiming := func() {}
 	if !l.pollOnly && l.ownerMigrationItem == "" {
 		if err := l.seedActorCaches(ctx, &result); err != nil {
@@ -1285,6 +1286,7 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 			stopLiveRun = l.startLiveRunActor(ctx, &result)
 		}
 		stopClosedProbe = l.startClosedProbeActor(ctx)
+		stopBugClassAudit = l.startBugClassAuditActor(ctx, &result)
 		stopReadFaceTiming = l.startReadFaceTimingActor(ctx)
 		stopStage = l.startStageCoordinator(ctx, &result)
 		stopLaunch = l.startLaunchCoordinator(ctx, &result)
@@ -1306,6 +1308,7 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	stopCIWatch()
 	stopLiveRun()
 	stopClosedProbe()
+	stopBugClassAudit()
 	stopReadFaceTiming()
 	stopStage()
 	stopLaunch()
@@ -5807,6 +5810,7 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 	}
 	if landed.TrunkAfter != "" && !strings.HasPrefix(candidate.BaseRef, "refs/heads/patch/") {
 		l.actors.NoteTrunkLanding(landed.TrunkAfter)
+		l.actors.SignalBugClassAudit()
 	}
 	if partial, err := l.settlePartialDelivery(ctx, candidate, landed.TrunkAfter); err != nil || partial {
 		return "", partial, err

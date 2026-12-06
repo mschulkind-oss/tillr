@@ -62,6 +62,7 @@ type State struct {
 	CIWatch        Slot
 	LiveRun        Slot
 	ClosedProbe    Slot
+	BugClassAudit  Slot
 	ReadFaceTiming ReadFaceTimingState
 
 	ciWatchCancelMu sync.Mutex
@@ -110,6 +111,7 @@ func (s *State) Ensure() {
 	s.CIWatch.Ensure()
 	s.LiveRun.Ensure()
 	s.ClosedProbe.Ensure()
+	s.BugClassAudit.Ensure()
 	s.ReadFaceTiming.Slot.Ensure()
 }
 
@@ -184,6 +186,24 @@ func (s *State) CIWatchWakeChan() <-chan struct{} {
 	s.Ensure()
 	s.cacheMu.RLock()
 	ch := s.CIWatch.Wake
+	s.cacheMu.RUnlock()
+	return ch
+}
+
+// SignalBugClassAudit wakes the periodic bug-class-audit scheduler actor.
+func (s *State) SignalBugClassAudit() {
+	s.Ensure()
+	s.cacheMu.RLock()
+	ch := s.BugClassAudit.Wake
+	s.cacheMu.RUnlock()
+	gateland.SignalWake(ch)
+}
+
+// BugClassAuditWakeChan returns the periodic bug-class-audit actor's wake channel.
+func (s *State) BugClassAuditWakeChan() <-chan struct{} {
+	s.Ensure()
+	s.cacheMu.RLock()
+	ch := s.BugClassAudit.Wake
 	s.cacheMu.RUnlock()
 	return ch
 }

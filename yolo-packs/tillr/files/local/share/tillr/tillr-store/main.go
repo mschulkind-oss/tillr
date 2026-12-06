@@ -26,8 +26,9 @@ import (
 	_ "github.com/mschulkind-oss/tillr-land/schema"
 	_ "github.com/mschulkind-oss/tillr-run/schema"
 
-	// The watch tables were linked through the drain loop before the schema leaves; link
-	// them directly so init output is unchanged.
+	// The watch and loops tables are linked through the drain loop; link
+	// them directly so init output matches the loop.
+	_ "github.com/mschulkind-oss/tillr/loops"
 	_ "github.com/mschulkind-oss/tillr/watch"
 
 	// item and run also register the record→row mappings `seed` materializes through

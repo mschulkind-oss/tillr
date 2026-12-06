@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/auditsched"
 	"github.com/mschulkind-oss/tillr-drain/internal/ciwatch"
 	"github.com/mschulkind-oss/tillr-drain/internal/liverun"
 	"github.com/mschulkind-oss/tillr-drain/internal/readfacetiming"
@@ -983,6 +984,80 @@ func (l *Loop) startReadFaceTimingActor(ctx context.Context) func() {
 				}
 			},
 		})
+	}()
+
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
+func (l *Loop) startBugClassAuditActor(ctx context.Context, _ *LoopResult) func() {
+	actorCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+
+	l.actors.Ensure()
+	l.mu.Lock()
+	l.actors.BugClassAudit.Active = true
+	timerFn := l.actors.BugClassAudit.Timer
+	l.mu.Unlock()
+
+	if timerFn == nil {
+		timerFn = func(d time.Duration) (<-chan time.Time, func()) {
+			t := time.NewTimer(d)
+			return t.C, func() { t.Stop() }
+		}
+	}
+
+	go func() {
+		defer close(done)
+		defer func() {
+			l.mu.Lock()
+			l.actors.BugClassAudit.Active = false
+			l.mu.Unlock()
+		}()
+		if l.cfg.Root == "" || l.cfg.Store == "" {
+			<-actorCtx.Done()
+			return
+		}
+		sched := auditsched.New(l.cfg.Root, l.cfg.Store, l.cfg.Now)
+		runStep := func() time.Duration {
+			if actorCtx.Err() != nil || l.isRestartReplaced() {
+				return 0
+			}
+			l.actors.BugClassAudit.Runs.Add(1)
+			res, err := sched.Step(actorCtx)
+			if err != nil && actorCtx.Err() == nil {
+				l.reportActorError(actorCtx, "bug-class-audit", err)
+			}
+			return res.NextDelay
+		}
+
+		nextDelay := runStep()
+		for {
+			if actorCtx.Err() != nil || l.isRestartReplaced() {
+				return
+			}
+			if nextDelay <= 0 {
+				select {
+				case <-actorCtx.Done():
+					return
+				case <-l.actors.BugClassAuditWakeChan():
+				}
+			} else {
+				ch, stopTimer := timerFn(nextDelay)
+				select {
+				case <-actorCtx.Done():
+					stopTimer()
+					return
+				case <-l.actors.BugClassAuditWakeChan():
+					stopTimer()
+				case <-ch:
+					stopTimer()
+				}
+			}
+			nextDelay = runStep()
+		}
 	}()
 
 	return func() {
