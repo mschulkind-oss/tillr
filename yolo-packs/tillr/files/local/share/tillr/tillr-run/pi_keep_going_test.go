@@ -231,6 +231,9 @@ func TestThePiAdapterLoadsKeepGoingOnlyForALaneWorktreeWriter(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(lane, "brace-literals"), []byte("0\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
+			if err := os.WriteFile(filepath.Join(lane, "ending-capability"), []byte("footer\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
 			if tc.baseFile {
 				if err := os.WriteFile(filepath.Join(lane, "base_sha"), []byte(base+"\n"), 0o644); err != nil {
 					t.Fatal(err)
@@ -338,6 +341,9 @@ func TestPiAdapterRefusesMissingPackagesSettingsAndNode(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(lane, "brace-literals"), []byte("0\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(lane, "ending-capability"), []byte("footer\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		agentDir := filepath.Join(dir, "agent")

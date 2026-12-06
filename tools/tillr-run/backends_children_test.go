@@ -34,6 +34,9 @@ func TestPiAdapterScopesChildDiscoveryAndBriefNamesProgress(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(base, "lane", "base_sha"), []byte(strings.Repeat("0", 40)+"\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
+	if err = os.WriteFile(filepath.Join(base, "lane", "ending-capability"), []byte("footer\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	marker := filepath.Join(base, "recorded")
 	root := filepath.Join(base, "pi-subagents")
 	cmd := exec.Command(adapter, "--backend", "pi", "--model", "m", "--effort", "medium")
@@ -77,6 +80,9 @@ func TestClaudeAdapterRecordsSubagentDiscovery(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err = os.WriteFile(filepath.Join(base, "brace-literals"), []byte("0\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(filepath.Join(base, "ending-capability"), []byte("footer\n"), 0644); err != nil {
 			t.Fatal(err)
 		}
 		const session = "12345678-1234-1234-1234-123456789abc"

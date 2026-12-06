@@ -30,6 +30,9 @@ func TestClaudeContinuationUsesResumeAndKeepsSessionFlagOrder(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "brace-literals"), []byte("0\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, "ending-capability"), []byte("footer\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	const session = "12345678-1234-1234-1234-123456789abc"
 	if err := os.WriteFile(filepath.Join(dir, "session-id"), []byte(session+"\n"), 0644); err != nil {
 		t.Fatal(err)

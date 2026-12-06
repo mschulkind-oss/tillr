@@ -110,6 +110,9 @@ func stageNativeLane(t *testing.T, laneRoot, laneID, sessionID string) (laneDir,
 	if err := os.WriteFile(filepath.Join(laneDir, "brace-literals"), []byte("0\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(laneDir, "ending-capability"), []byte("footer\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(laneDir, run.SessionIDFile), []byte(sessionID+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

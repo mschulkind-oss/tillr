@@ -269,6 +269,9 @@ func TestPiAdapterSelectsTrunkAgentDirAndRecordsExtensionSet(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(laneDir, "base_sha"), []byte(strings.Repeat("0", 40)+"\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(briefPath), "ending-capability"), []byte("footer\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(laneDir, "base_sha"), []byte(runGit(t, repo, "rev-parse", "main")+"\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -465,6 +468,9 @@ func TestPiAdapterOutsideMattRepoUsesDeployed(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "base_sha"), []byte(strings.Repeat("0", 40)+"\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(briefPath), "ending-capability"), []byte("footer\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	customAgent := filepath.Join(dir, "custom-agent")
 	if err := os.MkdirAll(customAgent, 0755); err != nil {
 		t.Fatal(err)
@@ -628,6 +634,9 @@ func TestPiBuildAgentDirFromReadOnlyStepWithLaneShims(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(laneDir, "base_sha"), []byte(runGit(t, repo, "rev-parse", "main")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(laneDir, "ending-capability"), []byte("footer\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(laneDir, "session-id"), []byte("bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb\n"), 0o644); err != nil {

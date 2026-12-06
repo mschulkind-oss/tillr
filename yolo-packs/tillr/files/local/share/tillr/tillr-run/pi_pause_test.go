@@ -39,6 +39,7 @@ func TestPiPauseAtGapAndStraggler(t *testing.T) {
 			write(filepath.Join(lane, "brief.md"), filledBrief(t, worktree))
 			write(filepath.Join(lane, "brace-literals"), "0\n")
 			write(filepath.Join(lane, "base_sha"), strings.Repeat("0", 40)+"\n")
+			write(filepath.Join(lane, "ending-capability"), "footer\n")
 			write(filepath.Join(lane, "session-id"), "12345678-1234-1234-1234-123456789abc\n")
 			binDir := filepath.Join(dir, "bin")
 			writeExecutable(t, filepath.Join(binDir, "pi"), `#!/usr/bin/env python3

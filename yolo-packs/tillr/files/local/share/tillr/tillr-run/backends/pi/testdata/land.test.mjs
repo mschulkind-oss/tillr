@@ -303,6 +303,7 @@ test('run-pi keeps footer argv and opens an answer session without stdin', (t) =
   put('brief.md', brief);
   put('base_sha', 'base\n');
   put('brace-literals', '0\n');
+  put('ending-capability', 'footer\n');
   put('pi', '#!/bin/sh\nprintf "%s\\n" "$@"\nprintf "STDIN:"\ncat\n', { mode: 0o700 });
   const run = () => {
     const r = spawnSync(join(adapter, 'run-pi'), ['--backend', 'pi', '--effort', 'low', '--model', 'model', '--brief', 'brief.md', '--session-id', 'id'], {
