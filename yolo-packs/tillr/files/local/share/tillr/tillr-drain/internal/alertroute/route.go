@@ -63,11 +63,11 @@ func Route(ctx context.Context, s *store.Store, now time.Time, skipRules map[str
 		if len(group) > MaxEpisodesPerRule {
 			group = group[len(group)-MaxEpisodesPerRule:]
 		}
-		open, err := ruleHasOpenItem(ctx, s, rule)
+		blocked, err := ruleHasBlockingItem(ctx, s, rule)
 		if err != nil {
 			return out, err
 		}
-		if open {
+		if blocked {
 			continue
 		}
 		ep := group[len(group)-1]
@@ -125,17 +125,21 @@ The alert settles on its own once this item lands.
 `, ep.AlertID, ep.RuleID, ep.SubjectKey, ep.Severity, ep.AlertID)
 }
 
-// ruleHasOpenItem reports whether an item linked to any episode of the rule as
-// filed or fix work has not yet reached a terminal state: at most one open
-// investigation item per rule at a time.
-func ruleHasOpenItem(ctx context.Context, s *store.Store, rule string) (bool, error) {
+// ruleHasBlockingItem reports whether an item linked to any episode of the rule
+// as filed or fix work blocks auto-filing: either an open item (at most one open
+// investigation item per rule at a time) or an item explicitly closed by an
+// operator, owner, or whale (do not immediately re-file after explicit closure).
+func ruleHasBlockingItem(ctx context.Context, s *store.Store, rule string) (bool, error) {
 	var n int
 	err := s.ReadTx(ctx, func(rd *store.Reader) error {
 		return rd.QueryRow(`SELECT COUNT(*) FROM alert_item_links l
 			JOIN alert_episodes e ON e.alert_id = l.alert_id
 			JOIN items i ON i.item_id = l.item_id
 			WHERE e.rule_id = ? AND l.relation IN ('filed', 'fix-fault', 'fix-rule')
-			AND i.state NOT IN ('landed', 'closed', 'resolved-elsewhere')`, rule).Scan(&n)
+			AND (
+				i.state NOT IN ('landed', 'closed', 'resolved-elsewhere')
+				OR (i.state = 'closed' AND LOWER(i.closed_by) IN ('operator', 'operator-session', 'owner', 'whale'))
+			)`, rule).Scan(&n)
 	})
 	return n > 0, err
 }

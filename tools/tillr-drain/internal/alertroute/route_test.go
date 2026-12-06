@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
 )
@@ -188,6 +189,72 @@ func TestRouteBoundsHistoricalBackfillPerRule(t *testing.T) {
 	}
 	if links != MaxEpisodesPerRule || oldest != 0 {
 		t.Fatalf("linked %d episodes (oldest linked=%d), want the newest %d only", links, oldest, MaxEpisodesPerRule)
+	}
+}
+
+func TestRouteDoesNotRefileAfterExplicitOperatorOrWhaleClosure(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+
+	for _, actor := range []string{"whale", "operator", "operator-session", "owner", "Whale"} {
+		t.Run(actor, func(t *testing.T) {
+			s := routeStore(t)
+			// Seed more than MaxEpisodesPerRule episodes so unlinked episodes remain after filing.
+			for i := 1; i <= MaxEpisodesPerRule+2; i++ {
+				seedEpisode(t, s, fmt.Sprintf("alrt-%02d", i), "rule-a", "resolved", "uninvestigated", i)
+			}
+			filed, err := Route(ctx, s, now, nil)
+			if err != nil || len(filed) != 1 {
+				t.Fatalf("first pass filed %+v, err %v; want one item", filed, err)
+			}
+			// Explicitly close the filed investigation item via item.Close as the actor.
+			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+				_, err := item.Close(ctx, tx, filed[0].ItemID, "not investigating", actor, now.Add(time.Minute))
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			// A new resolved episode for the same rule also arrives.
+			seedEpisode(t, s, "alrt-new", "rule-a", "resolved", "uninvestigated", MaxEpisodesPerRule+3)
+
+			// Subsequent Route passes must not immediately re-file for rule-a.
+			after, err := Route(ctx, s, now.Add(2*time.Minute), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(after) != 0 {
+				t.Fatalf("after %s closed item, Route re-filed %+v; want none", actor, after)
+			}
+		})
+	}
+}
+
+func TestRouteDoesNotRefileAfterOperatorClosureLeavesOtherRulesAlone(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	s := routeStore(t)
+
+	seedEpisode(t, s, "alrt-a1", "rule-a", "resolved", "uninvestigated", 1)
+	filed, err := Route(ctx, s, now, nil)
+	if err != nil || len(filed) != 1 {
+		t.Fatalf("first pass filed %+v, err %v; want one item", filed, err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := item.Close(ctx, tx, filed[0].ItemID, "superseded", "whale", now.Add(time.Minute))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	seedEpisode(t, s, "alrt-a2", "rule-a", "resolved", "uninvestigated", 2)
+	seedEpisode(t, s, "alrt-b1", "rule-b", "resolved", "uninvestigated", 3)
+
+	after, err := Route(ctx, s, now.Add(2*time.Minute), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != 1 || after[0].AlertID != "alrt-b1" {
+		t.Fatalf("after whale closed rule-a, Route filed %+v; want only alrt-b1", after)
 	}
 }
 
