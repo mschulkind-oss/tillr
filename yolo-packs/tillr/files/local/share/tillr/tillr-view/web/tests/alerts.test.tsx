@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { App } from "../src/App";
+import { HomeAlertsPanel, isAlertsPromoted } from "../src/components/AlertsPage";
 import type { AlertDetailData, AlertsData, AlertEpisodeView } from "../src/models/types";
 import { blockedItemData, envelope, snapshotData } from "./fixtures";
 
@@ -321,20 +322,20 @@ describe("Observatory alerts UI (Slice 8)", () => {
     await screen.findByText(/No transition events are recorded for this episode/);
   });
 
-  test("Home promotes Watch alerts card when a high-severity or unsettled alert is active", async () => {
-    const { container } = mountRoute("/");
-    await screen.findByText("alert-ep1");
+  test("HomeAlertsPanel promotes Watch alerts card when a high-severity or unsettled alert is active", async () => {
+    const data = makeAlertsData([ep1, ep2]);
+    render(<HomeAlertsPanel data={data} promoted={isAlertsPromoted(data)} />);
+    expect(screen.getByText("alert-ep1")).toBeTruthy();
     const region = screen.getByRole("region", { name: "Watch alerts" });
     expect(region.getAttribute("data-promoted")).toBe("true");
-    expect(container.querySelector(".home__columns")?.previousElementSibling).toBe(region);
   });
 
-  test("Home places Watch alerts card in sidebar when no high/unsettled/owner-escalated alert is active", async () => {
-    mountRoute("/", { alertsData: makeAlertsData([ep2]) });
-    await screen.findByText("No active or unsettled watch alerts.");
+  test("HomeAlertsPanel places Watch alerts card unpromoted when no high/unsettled/owner-escalated alert is active", async () => {
+    const data = makeAlertsData([ep2]);
+    render(<HomeAlertsPanel data={data} promoted={isAlertsPromoted(data)} />);
+    expect(screen.getByText("No active or unsettled watch alerts.")).toBeTruthy();
     const region = screen.getByRole("region", { name: "Watch alerts" });
     expect(region.getAttribute("data-promoted")).toBe("false");
-    expect(region.closest("aside")).not.toBeNull();
   });
 
   test("ItemPage shows explicit empty state when no alerts are linked", async () => {
@@ -495,13 +496,13 @@ describe("Observatory triage outcomes, panels, and item alert badges (Slice 7)",
     );
   });
 
-  test("Home panel promotes escalated alerts and reports triage counts", async () => {
+  test("HomeAlertsPanel promotes escalated alerts and reports triage counts", async () => {
     const escalatedOnly = makeAlertsData([epEscalated]);
     escalatedOnly.counts.escalated = 1;
     escalatedOnly.counts.triage = { untriaged: 0, triaging: 0, settled: 0, escalated: 1 };
 
-    mountRoute("/", { alertsData: escalatedOnly });
-    await screen.findByText("alert-esc-1");
+    render(<HomeAlertsPanel data={escalatedOnly} promoted={isAlertsPromoted(escalatedOnly)} />);
+    expect(screen.getByText("alert-esc-1")).toBeTruthy();
     const region = screen.getByRole("region", { name: "Watch alerts" });
     expect(region.getAttribute("data-promoted")).toBe("true");
     expect(within(region).getByRole("link", { name: "run-triage-esc" })).toBeTruthy();

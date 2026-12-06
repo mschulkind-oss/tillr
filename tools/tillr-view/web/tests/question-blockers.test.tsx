@@ -2,7 +2,6 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "vitest";
 
 import { DesignRollupView, RowQuestions } from "../src/components/DesignRollup";
-import { Home } from "../src/components/Home";
 import { ItemDetailPane } from "../src/components/ItemDetailPane";
 import { ItemsView } from "../src/components/ItemsPasses";
 import { QuestionsView } from "../src/components/QuestionsView";
@@ -293,28 +292,6 @@ describe("Home, ItemsView, and DesignRollup structured blockers and diagnostics"
       missing_target: "docs/design/deleted.md#OQ-9",
     },
   ];
-
-  test("Home renders target chains, external blockers, cycle paths, missing targets, and advisory notices", () => {
-    const { container } = render(
-      <Home snapshot={snapshotData} waiting={waitingRows} vantageBaseUrl={baseUrl} />,
-    );
-
-    expect(
-      container.querySelector(
-        'a[data-blocker-kind="target"][href="https://vantage.example/#/docs/design/b.md#OQ-2"]',
-      ),
-    ).toBeTruthy();
-    expect(
-      container.querySelector('[data-blocker-kind="external"]')?.textContent,
-    ).toBe("external: owner-ready-to-run-a-round");
-    expect(container.textContent).toContain(
-      "docs/design/a.md#OQ-1 -> docs/design/b.md#OQ-2 -> docs/design/a.md#OQ-1",
-    );
-    expect(container.textContent).toContain("missing target");
-    expect(container.textContent).toContain("docs/design/deleted.md#OQ-9");
-    expect(container.textContent).toContain("advisory");
-    expect(container.textContent).toContain("Changed R-1 acceptance rule");
-  });
 
   test("ItemsView renders target chains, external blockers, cycle paths, missing targets, and advisory notices", () => {
     const { container } = render(

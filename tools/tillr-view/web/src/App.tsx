@@ -15,7 +15,7 @@ import { TrunkView, useTrunkRoute } from "./components/TrunkView";
 import { RoadmapView } from "./components/RoadmapView";
 import { EntityLink, ENTITY_KINDS, type EntityKind } from "./components/EntityLink";
 import { RefusalState, refusalCode } from "./components/RefusalState";
-import { useAlertsQuery, useLanesQuery, usePassesQuery, usePassHistoryQuery, useRoadmapQuery, useDesignsQuery, useRefreshAll, useRunningWorkQuery, useSnapshotQuery, useWaitingQuery } from "./models/queries";
+import { useControlRoomQuery, useLanesQuery, usePassesQuery, usePassHistoryQuery, useRoadmapQuery, useDesignsQuery, useRefreshAll, useSnapshotQuery, useWaitingQuery } from "./models/queries";
 import { useObservatorySocket } from "./models/socket";
 import { RenderTimer, usePagePerf } from "./models/perfHooks";
 import { navigate, useLinkInterception, useScreenRoute } from "./models/route";
@@ -67,19 +67,18 @@ export function App() {
   const range = params.get("range") || "24h";
   useEffect(() => setHistoryPages(1), [range]);
   const passHistory = usePassHistoryQuery(range, historyPages, passesOpen, paused);
-  const waiting = useWaitingQuery(home || queueOpen || graphOpen, paused);
+  const waiting = useWaitingQuery(queueOpen || graphOpen, paused);
+  const controlRoom = useControlRoomQuery(live, paused, home);
   const roadmapOpen = path === "/roadmap", roadmap = useRoadmapQuery(roadmapOpen, paused);
   const vantageBaseUrl = snapshot.data?.snapshot.vantage_base_url ?? "";
   const designs = useDesignsQuery(designsOpen, paused);
   const lanes = useLanesQuery(runsOpen || kind === "lane", paused, kind === "lane", kind === "lane" ? id : undefined);
-  const runningWork = useRunningWorkQuery(home, paused);
-  const alerts = useAlertsQuery({}, live, paused, home);
   const trunk = useTrunkRoute();
   const { refresh } = useRefreshAll();
   const onPause = () => { setPaused(!paused); if (paused) refresh(); };
   let screen;
   if (snapshot.error) screen = <main className="home"><RefusalState code={refusalCode(snapshot.error)} message={snapshot.error.message} onRetry={refresh} /></main>;
-  else if (home) screen = <Home vantageBaseUrl={vantageBaseUrl} writesEnabled={snapshot.data?.snapshot.writes_enabled === true} onQuestionsChanged={() => void waiting.refetch()} runningWork={runningWork.data?.data} runningWorkError={runningWork.error} snapshot={snapshot.data?.data} waiting={waiting.data?.data} whySource={waiting.data?.whySource} designsWaiting={waiting.data?.designsWaiting} noOrderedWork={waiting.data?.noOrderedWork} waitingError={waiting.error} passes={passes.data?.data} passesError={passes.error} alerts={alerts.data?.data} alertsError={alerts.error} />;
+  else if (home) screen = <Home controlRoom={controlRoom.data?.data} controlRoomError={controlRoom.error} snapshot={snapshot.data?.data} vantageBaseUrl={vantageBaseUrl} />;
   else if (roadmapOpen) screen = <RoadmapView data={roadmap.data?.data} error={roadmap.error} pending={roadmap.isPending} baseUrl={vantageBaseUrl} onRetry={() => void roadmap.refetch()} />;
   else if (alertsOpen) screen = <AlertsLedger route={route} live={live} paused={paused} />;
   else if (alertOpen && id) screen = <AlertPage key={id} id={id} live={live} paused={paused} />;
@@ -97,5 +96,5 @@ export function App() {
   else if (kind === "check" && id) screen = <CheckView route={route} paused={paused} />;
   else if (trunk) screen = <TrunkView route={trunk} paused={paused} live={live} />;
   else screen = <main className="home"><h1>Page unavailable</h1><p role="alert">This page is not built yet: {ENTITY_KINDS.includes(kind as EntityKind) && id ? <EntityLink kind={kind as EntityKind} id={id} /> : route}.</p><a href="/">Return to Home</a></main>;
-  return <ObservatoryShell route={route} snapshot={snapshot.data} snapshotError={snapshot.error} passes={passes.data?.data} passesError={passes.error} live={live} paused={paused} onPause={onPause} onRefresh={refresh}><RenderTimer id="screen">{(home || queueOpen || graphOpen) && <DocumentIndexNotice status={waiting.data?.documentIndex} />}{screen}</RenderTimer></ObservatoryShell>;
+  return <ObservatoryShell route={route} snapshot={snapshot.data} snapshotError={snapshot.error} passes={passes.data?.data} passesError={passes.error} live={live} paused={paused} onPause={onPause} onRefresh={refresh}><RenderTimer id="screen">{(queueOpen || graphOpen) && <DocumentIndexNotice status={waiting.data?.documentIndex} />}{screen}</RenderTimer></ObservatoryShell>;
 }

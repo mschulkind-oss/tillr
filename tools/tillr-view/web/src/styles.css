@@ -3041,3 +3041,296 @@ kbd {
 .partial-indicator--tilde {
   padding: 0 2px;
 }
+
+/* ── Tier 1 Pulse (/) ───────────────────────────────────────────────────── */
+.pulse {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  padding: var(--s4);
+  max-width: 1400px;
+  margin: 0 auto;
+}
+.pulse__head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s3);
+}
+.pulse__head h1 {
+  margin: 0;
+  font-size: var(--t-24);
+}
+.pulse__subtitle {
+  margin: 0;
+  font-size: var(--t-13);
+}
+.pulse-empty-banner,
+.pulse-warning {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border-radius: 6px;
+  font-size: var(--t-13);
+}
+.pulse-empty-banner {
+  background: var(--landed-soft);
+  color: var(--landed);
+  border: 1px solid var(--landed);
+}
+.pulse-warning {
+  background: var(--blocked-soft);
+  color: var(--blocked);
+  border: 1px solid var(--blocked);
+}
+.pulse-row {
+  display: grid;
+  gap: var(--s3);
+}
+.pulse-row--health {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.pulse-row--attention,
+.pulse-row--outcomes {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@media (max-width: 960px) {
+  .pulse-row--health,
+  .pulse-row--attention,
+  .pulse-row--outcomes {
+    grid-template-columns: 1fr;
+  }
+}
+.pulse-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s3) var(--s4);
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink-1);
+  text-decoration: none;
+  min-width: 0;
+}
+a.pulse-card:hover {
+  border-color: var(--accent);
+}
+.pulse-card--alarm {
+  border-color: var(--blocked);
+  background: var(--blocked-soft);
+}
+.pulse-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+.pulse-card__head h2 {
+  margin: 0;
+  font-size: var(--t-15);
+  font-weight: 600;
+}
+.pulse-card__title-link {
+  color: inherit;
+  text-decoration: none;
+}
+.pulse-card__title-link:hover {
+  text-decoration: underline;
+}
+.pulse-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.pulse-card__primary,
+.pulse-card__metric,
+.pulse-card__detail {
+  margin: 0;
+  font-size: var(--t-13);
+}
+.pulse-card__metric strong {
+  font-size: var(--t-18);
+  font-variant-numeric: tabular-nums;
+}
+.pulse-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  padding: 2px var(--s2);
+  border-radius: 999px;
+  font-size: var(--t-12);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.pulse-status--healthy {
+  background: var(--landed-soft);
+  color: var(--landed);
+}
+.pulse-status--active {
+  background: var(--queue-soft);
+  color: var(--queue);
+}
+.pulse-status--warning {
+  background: var(--working-soft);
+  color: var(--working);
+}
+.pulse-status--alarm {
+  background: var(--blocked-soft);
+  color: var(--blocked);
+}
+.pulse-status--unknown {
+  background: var(--surface-3);
+  color: var(--ink-2);
+}
+.pulse-ci-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+}
+.pulse-ci-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  padding: 2px var(--s2);
+  border-radius: 999px;
+  font-size: var(--t-11);
+  font-weight: 600;
+}
+.pulse-ci-chip--healthy {
+  background: var(--landed-soft);
+  color: var(--landed);
+}
+.pulse-ci-chip--alarm {
+  background: var(--blocked-soft);
+  color: var(--blocked);
+}
+.pulse-ci-chip--unknown {
+  background: var(--surface-3);
+  color: var(--ink-2);
+}
+.pulse-vantage-link {
+  font-size: var(--t-12);
+  font-weight: 600;
+  color: var(--accent);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.pulse-vantage-link:hover {
+  text-decoration: underline;
+}
+.pulse-runway {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--s2);
+}
+.pulse-runway__stat {
+  display: flex;
+  flex-direction: column;
+  padding: var(--s2);
+  background: var(--surface-2);
+  border-radius: 6px;
+}
+.pulse-runway__num {
+  font-size: var(--t-18);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.pulse-runway__label {
+  font-size: var(--t-11);
+}
+.pulse-blocker {
+  font-size: var(--t-13);
+}
+.pulse-blocker a {
+  color: var(--accent);
+  font-weight: 600;
+}
+.pulse-anomalies {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.pulse-anomaly-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  font-size: var(--t-13);
+  text-decoration: none;
+}
+.pulse-anomaly-link--alarm {
+  color: var(--blocked);
+}
+.pulse-anomaly-link--warning {
+  color: var(--working);
+}
+.pulse-anomaly-link:hover {
+  text-decoration: underline;
+}
+.pulse-grid {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--t-12);
+}
+.pulse-grid__row {
+  display: grid;
+  grid-template-columns: 56px repeat(4, minmax(0, 1fr)) minmax(96px, 1.4fr);
+  gap: var(--s2);
+  align-items: center;
+  padding: 2px 0;
+  border-bottom: 1px solid var(--line);
+}
+.pulse-grid__row--head {
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.pulse-grid__win {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  font-weight: 600;
+}
+.pulse-efficiency {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  font-variant-numeric: tabular-nums;
+}
+.pulse-efficiency__window {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  padding: var(--s2);
+  background: var(--surface-2);
+  border-radius: 6px;
+}
+.pulse-efficiency__win-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  font-size: var(--t-12);
+}
+.pulse-efficiency__metrics {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--s2);
+}
+.pulse-metric {
+  display: flex;
+  flex-direction: column;
+}
+.pulse-metric__label {
+  font-size: var(--t-11);
+}
+.pulse-metric__value {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  font-size: var(--t-13);
+  font-weight: 600;
+}

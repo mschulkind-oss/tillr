@@ -1,7 +1,8 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { Home, LoopSummary } from "../src/components/Home";
 import { ENTITY_KINDS, EntityLink } from "../src/components/EntityLink";
+import type { ControlRoomData } from "../src/models/types";
 import { snapshotData } from "./fixtures";
 
 const now = Date.now();
@@ -12,12 +13,6 @@ const passes = [
   { dispatched_at_ms: now - 10000, decisions: [{ item_id: "item-cause", place: 1, action: "hold", reason: "gate-failed" }], stop: "queue-drained", detail: "nothing dispatchable" },
   { dispatched_at_ms: now - 5000, decisions: [{ item_id: "item-owner", place: 2, action: "dispatch", reason: "ready" }], stop: "moves", detail: "one dispatched" },
 ];
-const waiting = [
-  { place: 2, item_id: "item-owner-b", class: "needs you", where: "queue", why: "question-open", mover: "OQ-1", since: "2h", class_source: "rule" },
-  { place: 1, item_id: "item-cause", class: "needs a cause", where: "gate", why: "gate-failed", mover: "inspect the gate verdict; the item's worker repairs the failing check", since: "1h", class_source: "rule" },
-  { place: 3, item_id: "item-work", class: "waits on work", where: "queue", why: "blocked", mover: "item-cause", since: "1h", class_source: "rule" },
-  { place: 1, item_id: "item-owner-a", class: "needs you", where: "queue", why: "question-open", mover: "OQ-2", since: "2h", class_source: "rule" },
-];
 afterEach(cleanup);
 
 test("one entity component links all nine kinds, including missing references", () => {
@@ -25,46 +20,6 @@ test("one entity component links all nine kinds, including missing references", 
   const { container } = render(<>{ENTITY_KINDS.map(kind => <EntityLink key={kind} kind={kind} id="missing / id" title="Title" />)}</>);
   for (const kind of ENTITY_KINDS) expect(container.querySelector(`[data-entity-kind="${kind}"]`)?.getAttribute("href")).toBe(`/${kind}/missing%20%2F%20id`);
   expect(container.querySelectorAll("svg")).toHaveLength(9);
-});
-
-test("Home groups by mover, ranks within groups and keeps every entity id in EntityLink", () => {
-  const { container } = render(<Home snapshot={snapshotData} waiting={waiting} />);
-  const groups = Array.from(container.querySelectorAll("section[data-class]"));
-  expect(groups.map(g => g.getAttribute("data-class"))).toEqual(["needs you", "needs a cause", "waits on work"]);
-  expect(Array.from(groups[0].querySelectorAll('[data-entity-kind="item"]')).map(n => n.textContent)).toEqual(["item-owner-a", "item-owner-b"]);
-  for (const id of [...waiting.map(row => row.item_id), "OQ-1", "OQ-2", "lane-1"]) {
-    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
-    while (walker.nextNode()) if (walker.currentNode.textContent?.includes(id)) expect(walker.currentNode.parentElement?.closest(".entity-link")).not.toBeNull();
-  }
-});
-
-test("Home counts owner document questions separately from other next actors", () => {
-  render(<Home waiting={[
-    { ...waiting[0], mover: "owner; answer docs/feature.md#OQ-1" },
-    { ...waiting[1], mover: "operator; repair the gate" },
-    { ...waiting[2], mover: "drain; finish the dependency" },
-    { ...waiting[3], class: "waits on work", mover: "design seat; answer the conflict" },
-  ]} />);
-  expect(screen.getByLabelText("Waiting summary").textContent).toBe("Owner-waiting 1 · next: drain 2 · design seat 1");
-});
-
-test("Home shows dirty landing paths and elapsed waiting time beside since", () => {
-  const { container } = render(<Home waiting={[{ ...waiting[2], where: "land", why: "trunk-path-dirty: a.txt, b.txt", mover: "commit or restore the path", since: "2026-11-16T12:00:00Z", waited: "2m0s" }]} />);
-  expect(container.textContent).toContain("trunk-path-dirty: a.txt, b.txt");
-  expect(container.textContent).toContain("2026-11-16T12:00:00Z · waited 2m0s");
-});
-
-test("Home caps each group at eight and names remaining rows", () => {
-  const rows = Array.from({ length: 11 }, (_, i) => ({ ...waiting[0], item_id: `item-${i}`, place: i + 1 }));
-  const { container } = render(<Home snapshot={snapshotData} waiting={rows} />);
-  expect(container.querySelectorAll('tbody [data-entity-kind="item"]')).toHaveLength(8);
-  expect(screen.getByText("3 more needs you", { exact: false })).toBeTruthy();
-});
-
-test("waiting refusal is words, never an empty table", () => {
-  const { container } = render(<Home snapshot={snapshotData} waitingError={new Error("waiting could not read the store")} />);
-  expect(screen.getByRole("alert").textContent).toContain("waiting could not read the store");
-  expect(container.querySelector("table")).toBeNull();
 });
 
 test("loop summary uses snapshot session and newest pass, not active runs or old stop detail", () => {
@@ -122,25 +77,281 @@ test.each([
   expect(container.querySelector(".loop-summary__state")?.textContent).toContain(guidance);
 });
 
-test("each class remains a distinct shape and word when color is forced", () => {
-  const rows = ["moving", "ready", "needs you", "waits on work", "needs a cause", "waits on the loop"].map((value, i) => ({ ...waiting[0], class: value, item_id: `item-${i}` }));
-  const { container } = render(<div style={{ color: "black" }}><Home snapshot={snapshotData} waiting={rows} /></div>);
-  const badges = Array.from(container.querySelectorAll("tbody .class-state"));
-  expect(new Set(badges.map(b => b.querySelector("svg")?.getAttribute("data-glyph"))).size).toBe(6);
-  expect(new Set(badges.map(b => b.textContent)).size).toBe(6);
+function makeControlRoom(overrides: Partial<ControlRoomData> = {}): ControlRoomData {
+  return {
+    generated_at: "2026-12-06T12:00:00Z",
+    empty: false,
+    trunk: { state: "green", failing_checks: [] },
+    capacity: {
+      available: true,
+      partial: false,
+      lane_cap: 4,
+      active_ordinary: 2,
+      active_express: 1,
+      idle_reasons: { dependency_wait: 1, owner_wait: 1 },
+    },
+    alerts: {
+      absent: false,
+      active: 0,
+      being_fixed: 0,
+      fix_queued: 0,
+      triaging: 0,
+      unhandled: 0,
+      rows: [],
+    },
+    oq_runway: {
+      before_first_skip: 3,
+      current_milestone_ready: 5,
+      total_queue_ready: 8,
+      held_on_open_rulings: 1,
+      current_milestone: "M2",
+      highest_impact_blocker: {
+        item_id: "item-block-1",
+        item_title: "Decide gate timeout policy",
+        question_id: "OQ-42",
+        impact_count: 4,
+        vantage_url: "https://vantage.example/oq/OQ-42",
+      },
+      vantage_unavailable: false,
+    },
+    active_work: {
+      active_runs: 3,
+      by_milestone: { M2: 2, M3: 1 },
+      by_category: { feature: 2, fix: 1 },
+    },
+    throughput: [
+      {
+        window: "1h",
+        landings_total: 1,
+        landings_feature: 1,
+        landings_fix: 0,
+        landings_doc: 0,
+        landings_maintenance: 0,
+        items_added: 2,
+        queue_start: 7,
+        queue_now: 8,
+        net_queue_change: 1,
+        sample_size: 1,
+        partial: true,
+      },
+      {
+        window: "24h",
+        landings_total: 5,
+        landings_feature: 3,
+        landings_fix: 1,
+        landings_doc: 1,
+        landings_maintenance: 0,
+        items_added: 3,
+        queue_start: 10,
+        queue_now: 8,
+        net_queue_change: -2,
+        sample_size: 5,
+        partial: false,
+      },
+      {
+        window: "48h",
+        landings_total: 8,
+        landings_feature: 5,
+        landings_fix: 2,
+        landings_doc: 1,
+        landings_maintenance: 0,
+        items_added: 8,
+        queue_start: 8,
+        queue_now: 8,
+        net_queue_change: 0,
+        sample_size: 8,
+        partial: false,
+      },
+      {
+        window: "7d",
+        landings_total: 20,
+        landings_feature: 12,
+        landings_fix: 5,
+        landings_doc: 3,
+        landings_maintenance: 0,
+        items_added: 18,
+        queue_start: 10,
+        queue_now: 8,
+        net_queue_change: -2,
+        sample_size: 20,
+        partial: false,
+      },
+    ],
+    queue_trends: {},
+    efficiency: [
+      {
+        window: "24h",
+        gate_cpu_median_ms: { value: 2500, sample_size: 5, partial: false },
+        over_budget_rate: { value: 0.125, sample_size: 5, partial: false },
+        spend_goodput: { value: 0.875, sample_size: 5, partial: false },
+        wheel_spin_rate: { value: 0.05, sample_size: 5, partial: false },
+        rebase_rejudge_contention: { count: 2, sample_size: 5, partial: false },
+        sample_size: 5,
+        partial: false,
+      },
+      {
+        window: "7d",
+        gate_cpu_median_ms: { value: 90_000, sample_size: 20, partial: true },
+        over_budget_rate: { value: null, sample_size: 0, partial: true },
+        spend_goodput: { value: 0.9, sample_size: 20, partial: false },
+        wheel_spin_rate: { value: 0.02, sample_size: 20, partial: false },
+        rebase_rejudge_contention: { count: 4, sample_size: 20, partial: false },
+        sample_size: 20,
+        partial: true,
+      },
+    ],
+    hosted_ci: [],
+    anomalies: [],
+    ...overrides,
+  };
+}
+
+test("Pulse renders loading and refusal states cleanly", () => {
+  const { container, rerender } = render(<Home />);
+  expect(screen.getByRole("heading", { name: "Pulse", level: 1 })).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toContain("Reading control room");
+
+  rerender(<Home controlRoomError={Object.assign(new Error("store is locked"), { code: "store-unreadable" })} />);
+  expect(container.querySelector('[data-refusal="store-unreadable"]')?.textContent).toContain("store is locked");
 });
 
-// The owner's screenshot of 2026-11-17: the header said MOVING (the heartbeat was current)
-// while Home's list heading said "Not moving · not yet read", because the planner could not
-// be found. A planner that cannot be asked says nothing about whether the drain is moving.
-test("a planner that cannot be asked is not a drain that is not moving", () => {
-  const error = Object.assign(new Error("no tillr-drain beside this server"), { code: "planner-unavailable" });
-  const { container } = render(<Home snapshot={snapshotData} waitingError={error} />);
-  const heading = container.querySelector("h2")!.textContent!;
-  expect(heading).not.toMatch(/not yet read/i);
-  expect(heading).toContain("the planner could not be asked");
-  const alert = screen.getByRole("alert").textContent!;
-  expect(alert).toContain("which items are waiting is unknown");
-  expect(alert).toContain("no tillr-drain beside this server");
-  expect(alert).not.toMatch(/^Waiting refused/);
+test("Pulse renders healthy empty copy without NaN on fresh/empty stores", () => {
+  const emptyData = makeControlRoom({
+    empty: true,
+    trunk: { state: "unknown", failing_checks: [] },
+    capacity: {
+      available: true,
+      partial: false,
+      lane_cap: 2,
+      active_ordinary: 0,
+      active_express: 0,
+      idle_reasons: { no_eligible_work: 2 },
+    },
+    oq_runway: {
+      before_first_skip: 0,
+      current_milestone_ready: 0,
+      total_queue_ready: 0,
+      held_on_open_rulings: 0,
+      highest_impact_blocker: null,
+      vantage_unavailable: false,
+    },
+    active_work: { active_runs: 0, by_milestone: {}, by_category: {} },
+    throughput: [],
+    efficiency: [],
+  });
+  const { container } = render(<Home controlRoom={emptyData} />);
+  expect(container.textContent).toContain("Queue is empty; 0 active lanes; no landings in the last 24h.");
+  expect(container.textContent).toContain("Nothing waiting on you.");
+  expect(container.textContent).toContain("No throughput history yet.");
+  expect(container.textContent).toContain("No efficiency metrics yet.");
+  expect(container.textContent).not.toContain("NaN");
+});
+
+test("Pulse renders System Health Row cards, three-way status encoding, hosted CI chips, and alarm state", () => {
+  const data = makeControlRoom({
+    trunk: { state: "red", red_sha: "abcdef1234567", failing_checks: ["go-test-tillr", "observatory-web"] },
+    hosted_ci: [
+      { target: "main", workflow: "ci.yml", configured: true, conclusion: "success", in_flight_commits: 0, url: "" },
+      { target: "release", workflow: "nightly.yml", configured: true, conclusion: "failure", in_flight_commits: 0, url: "" },
+      { target: "canary", workflow: "canary.yml", configured: true, conclusion: "", in_flight_commits: 0, url: "" },
+    ],
+    alerts: {
+      absent: false,
+      active: 3,
+      being_fixed: 1,
+      fix_queued: 1,
+      triaging: 0,
+      unhandled: 1,
+      rows: [],
+    },
+  });
+  const { container } = render(<Home controlRoom={data} snapshot={snapshotData} />);
+  const health = screen.getByRole("region", { name: "System Health" });
+
+  // Trunk & Push: red status (color/data-status, symbol, word), failing checks, hosted CI chips
+  const trunkCard = within(health).getByRole("link", { name: /Trunk & Push/i });
+  expect(trunkCard.getAttribute("href")).toBe("/trunk");
+  expect(trunkCard.className).toContain("pulse-card--alarm");
+  expect(trunkCard.querySelector('[data-status="alarm"]')?.textContent).toContain("Red");
+  expect(trunkCard.querySelector('[data-status="alarm"] svg')).not.toBeNull();
+  expect(trunkCard.textContent).toContain("Failing: go-test-tillr, observatory-web (abcdef1)");
+  expect(trunkCard.textContent).toContain("CI: passing (ci.yml)");
+  expect(trunkCard.textContent).toContain("CI: failing (nightly.yml)");
+  expect(trunkCard.textContent).toContain("CI: pending (canary.yml)");
+
+  // Capacity & Bottleneck: Active / Cap and idle breakdown
+  const capCard = within(health).getByRole("link", { name: /Capacity & Bottleneck/i });
+  expect(capCard.getAttribute("href")).toBe("/queue");
+  expect(capCard.textContent).toContain("2 / 4 active · 1 express");
+  expect(capCard.textContent).toContain("1 dependency wait · 1 owner wait");
+
+  // Alerts & Backends: turns red when any alert is unhandled
+  const alertsCard = within(health).getByRole("link", { name: /Alerts & Backends/i });
+  expect(alertsCard.getAttribute("href")).toBe("/alerts");
+  expect(alertsCard.getAttribute("data-unhandled-alerts")).toBe("true");
+  expect(alertsCard.className).toContain("pulse-card--alarm");
+  expect(alertsCard.textContent).toContain("1 Unhandled");
+  expect(alertsCard.textContent).toContain("3 active: 1 being fixed, 1 fix queued, 0 triaging, 1 unhandled");
+  expect(container.querySelectorAll(".pulse-ci-chip")).toHaveLength(3);
+});
+
+test("Pulse Attention Row shows OQ Runway, Vantage-unavailable warning, highest-impact blocker, and anomalies", () => {
+  const data = makeControlRoom({
+    oq_runway: {
+      before_first_skip: 0,
+      current_milestone_ready: 0,
+      total_queue_ready: 0,
+      held_on_open_rulings: 0,
+      highest_impact_blocker: null,
+      vantage_unavailable: true,
+    },
+    anomalies: [
+      {
+        class: "stalled-run",
+        severity: "high",
+        headline: "Run stalled for 25m",
+        target_kind: "run",
+        target_id: "run-9",
+        deep_link: "/run/run-9",
+      },
+    ],
+  });
+  const { rerender } = render(<Home controlRoom={data} vantageBaseUrl="https://vantage.local" />);
+  const attention = screen.getByRole("region", { name: "Attention" });
+
+  expect(within(attention).getByRole("alert").textContent).toContain("Vantage index could not be read");
+  expect(attention.textContent).not.toContain("Nothing waiting on you.");
+  const vantageLink = within(attention).getByRole("link", { name: "Open Vantage ↗" });
+  expect(vantageLink.getAttribute("href")).toBe("https://vantage.local");
+  expect(vantageLink.getAttribute("target")).toBe("_blank");
+
+  const anomalyLink = within(attention).getByRole("link", { name: /Run stalled for 25m/i });
+  expect(anomalyLink.getAttribute("href")).toBe("/run/run-9");
+  expect(attention.textContent).toContain("1 Anomaly");
+
+  rerender(<Home controlRoom={makeControlRoom()} />);
+  const blockerLink = screen.getByRole("link", { name: "Decide gate timeout policy" });
+  expect(blockerLink.getAttribute("href")).toBe("/item/item-block-1");
+  expect(screen.getByRole("region", { name: "Attention" }).textContent).toContain("OQ-42 (4 held)");
+});
+
+test("Pulse Outcomes Row renders Throughput & Queue grid and Speed & Efficiency across windows", () => {
+  const data = makeControlRoom();
+  render(<Home controlRoom={data} />);
+  const outcomes = screen.getByRole("region", { name: "Outcomes" });
+
+  const grid = within(outcomes).getByRole("grid", { name: "Throughput and queue by window" });
+  expect(grid.textContent).toContain("1h");
+  expect(grid.textContent).toContain("24h");
+  expect(grid.textContent).toContain("48h");
+  expect(grid.textContent).toContain("7d");
+  expect(grid.textContent).toContain("7 → 8 (+1)");
+  expect(grid.textContent).toContain("10 → 8 (-2)");
+
+  const perfCard = within(outcomes).getByRole("link", { name: /Speed & Efficiency/i });
+  expect(perfCard.getAttribute("href")).toBe("/performance");
+  expect(perfCard.textContent).toContain("2.5s");
+  expect(perfCard.textContent).toContain("12.5%");
+  expect(perfCard.textContent).toContain("1.5m");
+  expect(perfCard.textContent).toContain("—");
 });

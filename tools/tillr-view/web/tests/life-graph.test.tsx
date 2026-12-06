@@ -1,8 +1,7 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
-import { Home } from "../src/components/Home";
 import { LifeGraph } from "../src/components/LifeGraph";
-import type { ItemLife, LifeListRow, LifeNode, SnapshotData } from "../src/models/types";
+import type { ItemLife, LifeNode } from "../src/models/types";
 
 afterEach(cleanup);
 const n = (id: string, extra: Partial<LifeNode> = {}): LifeNode => ({ id, kind: "work", state: "done", fog: false, layer: 0, chain: -1, sources: [], segments: 1, exceptions: [], ...extra });
@@ -35,16 +34,4 @@ test("a single-node item is one node, never an empty graph", () => {
   render(<LifeGraph life={{ ...life, source: "single-node", nodes: [n("item")], layers: [["item"]], chains: [], joins: [], waits: [], exception_count: 0, revisions: [], open_questions: [], definition: { title: "t", differs: false } }} />);
   expect(screen.getAllByRole("article", { name: /Life node/ })).toHaveLength(1);
   expect(screen.getByText(/ran as one node/)).toBeTruthy();
-});
-
-const row = (id: string, extra: Partial<LifeListRow> = {}): LifeListRow => ({ item_id: id, title: `title ${id}`, state: "waiting", spend_recorded: true, nodes: 1, graph_source: "single-node", open_questions: [], ...extra });
-test("Home lists Needs you apart from Draining in the order given", () => {
-  const snapshot = { needs_you: [row("ask", { open_questions: ["q1"], nodes: 4 })], draining: [row("big"), row("small", { spend_recorded: false })] } as unknown as SnapshotData;
-  render(<Home snapshot={snapshot} />);
-  const needs = within(screen.getByRole("region", { name: "Needs you" }));
-  expect(needs.getByText(/asks: q1/)).toBeTruthy();
-  expect(needs.queryByText(/title big/)).toBeNull();
-  const items = within(screen.getByRole("region", { name: "Draining" })).getAllByRole("listitem");
-  expect(items[0].textContent).toContain("spend recorded");
-  expect(items[1].textContent).toContain("spend not recorded");
 });

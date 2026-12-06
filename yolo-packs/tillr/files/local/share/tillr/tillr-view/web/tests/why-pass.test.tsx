@@ -27,8 +27,8 @@ function mount(hash: string, source: unknown) {
 
 const pass = { kind: "pass", pass_id: "gen-11739", age_s: 12, text: "as of pass gen-11739, 12 s ago" };
 
-test("Home says which pass its rows come from and lists designs apart from the rows", async () => {
-  mount("/", pass);
+test("Queue says which pass its rows come from and lists designs apart from the rows", async () => {
+  mount("/queue", pass);
   expect((await screen.findByLabelText("Waiting source")).textContent).toContain("as of pass gen-11739, 12 s ago");
   const section = await screen.findByTestId("designs-waiting");
   expect(within(section).getByText("docs/tillr/design.md")).toBeTruthy();
@@ -42,6 +42,6 @@ test("Items shows the pass age and the designs list", async () => {
 });
 
 test("a planned answer says it was not read from a pass, and why", async () => {
-  mount("/", { kind: "planner", age_s: 0, fallback: "no loop is running (the loop session has ended)", text: "" });
+  mount("/queue", { kind: "planner", age_s: 0, fallback: "no loop is running (the loop session has ended)", text: "" });
   expect((await screen.findByLabelText("Waiting source")).textContent).toContain("no loop is running");
 });

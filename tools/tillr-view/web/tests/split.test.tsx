@@ -1,7 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { Home } from "../src/components/Home";
 import { ItemPage } from "../src/components/ItemRunPages";
 import { ItemsView } from "../src/components/ItemsPasses";
 import { TrunkView } from "../src/components/TrunkView";
@@ -139,11 +138,6 @@ test("Home and ItemsView render split parent counts and part parent/label", () =
       },
     },
   ];
-
-  const homeView = render(<Home snapshot={snapshotData} waiting={waiting} />);
-  expect(homeView.container.textContent).toContain("Parent Ask · part b");
-  expect(homeView.container.textContent).toContain("split into 2 parts: 1 landed, 1 held");
-  cleanup();
 
   const itemsSnap = {
     ...snapshotData,

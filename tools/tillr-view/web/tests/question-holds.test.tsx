@@ -11,7 +11,6 @@ import { afterEach, expect, test, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App } from "../src/App";
 import { envelope, snapshotData } from "./fixtures";
-import { Home } from "../src/components/Home";
 import { ItemsView } from "../src/components/ItemsPasses";
 import { RoadmapView } from "../src/components/RoadmapView";
 import type { WaitingRow } from "../src/models/types";
@@ -57,8 +56,9 @@ test("each question is a Vantage link with its title and reason", () => {
   expect(document.querySelector('tr[data-row-id="item-gaps-t4"]')!.textContent).toContain("needs OQ-2");
 });
 
-test("Home shows the same bar and, without a Vantage base, inert question chips", () => {
-  render(<Home waiting={rows} />);
+test("ItemsView shows the same bar and, without a Vantage base, inert question chips", () => {
+  window.history.replaceState(null, "", "/items?state=unlanded");
+  render(<ItemsView waiting={rows} />);
   expect(screen.getByLabelText("Design progress").textContent).toBe("2 landed · 1 running · 2 waiting on you");
   expect(document.querySelector("a.question__link")).toBeNull();
   expect(document.querySelector(".question__link--inert")).not.toBeNull();
@@ -99,13 +99,11 @@ test("the Roadmap route reads /api/v1/roadmap", async () => {
   await screen.findByText("[partly built: 1/2 landed]");
 });
 
-test("Home and Items show the drain why's question_holds as Vantage chips", () => {
+test("Items shows the drain why's question_holds as Vantage chips", () => {
   const whyRow: WaitingRow = { ...base, item_id: "item-gaps-t5", place: 3, class: "needs you", why: "question-open", question_holds: [q("OQ-3")] };
-  render(<Home waiting={[whyRow]} vantageBaseUrl={vantage} />);
-  expect(document.querySelector<HTMLAnchorElement>("a.question__link")!.getAttribute("href")).toBe("http://vantage.test/#/docs/design/gaps.md#OQ-3");
-  cleanup();
   window.history.replaceState(null, "", "/items?state=unlanded");
   render(<ItemsView waiting={[whyRow]} vantageBaseUrl={vantage} />);
+  expect(document.querySelector<HTMLAnchorElement>("a.question__link")!.getAttribute("href")).toBe("http://vantage.test/#/docs/design/gaps.md#OQ-3");
   expect(document.querySelector('tr[data-row-id="item-gaps-t5"]')!.textContent).toContain("title of OQ-3");
 });
 
@@ -162,14 +160,16 @@ test("in write mode Release, Release all and Hold post the reason the server req
 
 test("a refused override shows the server's message and the task row carries controls too", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: { code: "bad-request", message: "reason is required" } }), { status: 400 })));
-  render(<Home waiting={[rows[1]]} vantageBaseUrl={vantage} writesEnabled />);
+  window.history.replaceState(null, "", "/items?state=unlanded");
+  render(<ItemsView waiting={[rows[1]]} vantageBaseUrl={vantage} writesEnabled />);
   fireEvent.change(screen.getByLabelText("Reason for changing item-gaps-t4's question waits"), { target: { value: "x" } });
   fireEvent.click(screen.getByRole("button", { name: "Release item-gaps-t4 from docs/design/gaps.md#OQ-2" }));
   expect((await screen.findByRole("alert")).textContent).toContain("reason is required");
 });
 
-test("read-only Home carries no override control either", () => {
-  render(<Home waiting={rows} vantageBaseUrl={vantage} />);
+test("read-only ItemsView carries no override control either", () => {
+  window.history.replaceState(null, "", "/items?state=unlanded");
+  render(<ItemsView waiting={rows} vantageBaseUrl={vantage} />);
   fireEvent.click(screen.getByRole("button", { name: "Show tasks" }));
   expect(screen.queryByRole("button", { name: /^Release/ })).toBeNull();
   expect(screen.queryByRole("button", { name: /^Hold/ })).toBeNull();

@@ -20,6 +20,20 @@ function mount(refused = false, lanes: LaneRow[] = []) {
       case "/api/v1/designs": return new Response(JSON.stringify(envelope({designs:[{path:"docs/design.md",last_designer:null}],arrivals:{within_lifetime:2,after_lifetime:1,no_session:1,unmeasured:0}})));
       case "/api/v1/questions": return new Response(JSON.stringify(envelope({ items: [], unknown: [], missing: [], counts: { items: 0, questions: 0, holds: 0 }, state: "questions-ok" })));
       case "/api/v1/passes": return new Response(JSON.stringify(envelope([{ dispatched_at_ms: 1794840000000, decisions: [{ item_id: "item-held", place: 1, action: "hold", reason: "question-open" }], stop: "queue-drained", detail: "all held: item-held waits on OQ-1" }])));
+      case "/api/v1/control-room": return new Response(JSON.stringify(envelope({
+        generated_at: "2026-12-06T12:00:00Z",
+        empty: false,
+        trunk: { state: "green", failing_checks: [] },
+        capacity: { available: true, partial: false, lane_cap: 2, active_ordinary: 0, active_express: 0, idle_reasons: { owner_wait: 2 } },
+        alerts: { absent: false, active: 0, being_fixed: 0, fix_queued: 0, triaging: 0, unhandled: 0, rows: [] },
+        oq_runway: { before_first_skip: 0, current_milestone_ready: 0, total_queue_ready: 0, held_on_open_rulings: 1, vantage_unavailable: false },
+        active_work: { active_runs: 0, by_milestone: {}, by_category: {} },
+        throughput: [],
+        queue_trends: {},
+        efficiency: [],
+        hosted_ci: [],
+        anomalies: [],
+      })));
       case "/api/v1/why": return refused ? new Response(JSON.stringify({ error: { code: "store-unreadable", message: "waiting is locked" } }), { status: 503 }) : new Response(JSON.stringify(envelope({ rows: [{ place: 1, item_id: "item-held", class: "needs you", where: "queue", why: "question-open", mover: "OQ-1", since: "current plan", class_source: "planner" }], summary: { lanes_busy: 0, lanes_offered: 1, running: 0, could_run: 0, held: { "question-open": 1 } } })));
       default: throw new Error(`Unexpected route: ${input}`);
     }
@@ -30,10 +44,11 @@ function mount(refused = false, lanes: LaneRow[] = []) {
   return { ...view, fetch, client };
 }
 
-test("Home shell reads snapshot, passes and the planner's why rows; nav and pause are real controls", async () => {
+test("Home shell reads snapshot, passes and control-room; nav and pause are real controls", async () => {
   const { container, fetch } = mount();
+  await screen.findByRole("heading", { name: "Pulse", level: 1 });
   await screen.findAllByRole("link", { name: "item-held" });
-  expect(new Set(fetch.mock.calls.map(([path]) => String(path)))).toEqual(new Set(["/api/v1/snapshot", "/api/v1/passes", "/api/v1/why", "/api/v1/running-work", "/api/v1/alerts"]));
+  expect(new Set(fetch.mock.calls.map(([path]) => String(path)))).toEqual(new Set(["/api/v1/snapshot", "/api/v1/passes", "/api/v1/control-room"]));
   expect(container.textContent).toContain("all held");
   for (const id of ["item-held", "OQ-1"]) {
     const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
@@ -112,7 +127,10 @@ test("Legacy /questions redirects in place to /queue?tab=owner-blocked", async (
 
 test("a refused waiting route stays visible in the shell", async () => {
   const { container } = mount(true);
-  await screen.findByText(/which items are waiting is unknown.*: waiting is locked/);
+  await screen.findByRole("heading", { name: "Pulse", level: 1 });
+  window.history.pushState(null, "", "/queue");
+  fireEvent(window, new Event("popstate"));
+  await screen.findByText(/waiting is locked/);
   expect(container.querySelector(".home table")).toBeNull();
   expect(container.textContent).toContain("all held");
 });

@@ -1,8 +1,7 @@
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
-import { Home } from "../src/components/Home";
 import { ItemDetailPane } from "../src/components/ItemDetailPane";
-import { blockedItemData, snapshotData } from "./fixtures";
+import { blockedItemData } from "./fixtures";
 
 afterEach(cleanup);
 
@@ -21,40 +20,6 @@ const cited = [
     named_in_request: true,
   },
 ];
-
-test("Home renders SettledDecisionConflictCard for waiting rows with cited_decisions", () => {
-  const waiting = [
-    {
-      place: 1,
-      item_id: "item-sdc-1",
-      class: "needs you",
-      where: "queue",
-      why: "breaks R-OD1",
-      mover: "operator; close or retry",
-      since: "1m",
-      class_source: "rule",
-      filed_by: "operator",
-      request_words: "skip the gate check",
-      cited_decisions: cited,
-      conflict_run_id: "run-sdc-1",
-      conflict_evidence: "request contradicts R-OD1",
-    },
-  ];
-  const { container } = render(
-    <Home snapshot={snapshotData} waiting={waiting} passes={[]} />
-  );
-  const text = container.textContent ?? "";
-  expect(text).toContain("Settled-decision conflict");
-  expect(text).toContain("skip the gate check");
-  expect(text).toContain("owner ruling");
-  expect(text).toContain("designer decision");
-  expect(text).toContain("OBSERVED");
-  expect(text).toContain("request contradicts R-OD1");
-  expect(text).toContain("tillr item close --item item-sdc-1 --by operator");
-  expect(text).toContain("tillr drain retry --item item-sdc-1 --run run-sdc-1 --by operator");
-  const docLink = container.querySelector('a[href="/doc/docs%2Fdesign%2Foperator-decisions-inside-tillr.md#1-the-ruling"]');
-  expect(docLink).not.toBeNull();
-});
 
 test("ItemDetailPane renders SettledDecisionConflictCard above Runs with copyable commands", () => {
   const item = {

@@ -1,6 +1,6 @@
 import { cleanup, render, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
-import { Home, LoopSummary } from "../src/components/Home";
+import { LoopSummary } from "../src/components/Home";
 import { ItemGraph } from "../src/components/ItemGraph";
 import { RunningWork } from "../src/components/RunningWork";
 import type { ItemGraphAttempt, RunningWorkPayload, SnapshotData } from "../src/models/types";
@@ -63,7 +63,7 @@ test("RunningWork renders summary line with R of L, worktree count/disk bounds, 
     ],
   };
 
-  const { container } = render(<Home runningWork={payload} now={now} />);
+  const { container } = render(<RunningWork data={payload} now={now} />);
   const section = within(container).getByRole("region", { name: "Running work" });
   expect(section.textContent).toContain("1 of 4 running, 1 owner-awaited");
   expect(section.textContent).toContain("3 of 8 worktrees on disk");

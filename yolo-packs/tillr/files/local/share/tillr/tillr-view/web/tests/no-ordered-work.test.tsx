@@ -55,8 +55,8 @@ function mount(hash: string) {
   return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><App /></QueryClientProvider>);
 }
 
-test("Home renders the no-ordered-work banner with links to blocking open questions and owner holds", async () => {
-  mount("/");
+test("Queue renders the no-ordered-work banner with links to blocking open questions and owner holds", async () => {
+  mount("/queue");
   const banner = await screen.findByTestId("no-ordered-work");
   expect(within(banner).getByText("no ordered work: 2 entries wait on your rulings")).toBeTruthy();
   expect(within(banner).getByRole("link", { name: "OQ-OD2" }).getAttribute("href")).toContain("OQ-OD2");
