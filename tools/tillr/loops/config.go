@@ -332,6 +332,11 @@ func (c Config) Validate() error {
 			return fmt.Errorf("deep_dive_audit: %w", err)
 		}
 	}
+	if c.ID == "statemap-drift-audit" {
+		if c.DeepDiveAudit == nil || len(c.DeepDiveAudit.SMSpecs) == 0 {
+			return errors.New("statemap-drift-audit requires deep_dive_audit.sm_specs to be non-empty")
+		}
+	}
 	return nil
 }
 
@@ -391,7 +396,7 @@ func (d DeepDiveAuditConfig) Validate() error {
 	}
 	seenSpecs := map[string]bool{}
 	for i, sm := range d.SMSpecs {
-		specPath := strings.TrimSpace(sm.Spec)
+		specPath := filepath.ToSlash(strings.TrimSpace(sm.Spec))
 		if specPath == "" {
 			return fmt.Errorf("sm_specs[%d].spec must be non-empty", i)
 		}

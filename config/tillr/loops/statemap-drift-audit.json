@@ -1,0 +1,117 @@
+{
+  "version": 1,
+  "id": "statemap-drift-audit",
+  "kind": "meta-loop",
+  "charters": ["git-landing"],
+  "trigger": {
+    "type": "schedule",
+    "interval": "24h",
+    "every_landings": 50
+  },
+  "prose": {
+    "summary": "Verify zero drift across all tracked .sm transition specifications, exported Markdown/Mermaid docs, and generated Go routers.",
+    "instructions": "Run statemap check, statemap export --md --check, and statemap gen --go --check against every tracked .sm spec under tools/tillr-drain/internal/; record structured statemap_results evidence for each spec; and link every surfaced statemap check or drift finding to an open item_id or file a deduplicated item in .tillr/state.db before closing the cycle.",
+    "context_inputs": [
+      "packages",
+      "reference_docs",
+      "sm_specs"
+    ]
+  },
+  "mechanical": {
+    "preconditions": [
+      {
+        "id": "store-readable",
+        "check": "store.accessible"
+      },
+      {
+        "id": "charter-match",
+        "check": "charter.matches"
+      },
+      {
+        "id": "scope-declared",
+        "check": "deep_dive.scope_declared"
+      }
+    ],
+    "evidence_required": [
+      {
+        "kind": "audit_scope",
+        "fields": [
+          "packages",
+          "reference_docs",
+          "sm_specs"
+        ]
+      },
+      {
+        "kind": "statemap_results",
+        "fields": [
+          "status",
+          "specs_checked",
+          "results"
+        ]
+      },
+      {
+        "kind": "reference_audit",
+        "fields": [
+          "docs_checked",
+          "anchors_checked",
+          "findings"
+        ]
+      }
+    ],
+    "postconditions": [
+      {
+        "id": "scope-recorded",
+        "predicate": "evidence.audit_scope.present"
+      },
+      {
+        "id": "statemap-verified",
+        "predicate": "deep_dive.statemap_recorded"
+      },
+      {
+        "id": "findings-tracked",
+        "predicate": "deep_dive.findings_tracked"
+      }
+    ],
+    "on_violation": "refuse-close"
+  },
+  "deep_dive_audit": {
+    "packages": [
+      "tools/tillr-drain/internal/alertrouting",
+      "tools/tillr-drain/internal/candland",
+      "tools/tillr-drain/internal/holdlifecycle",
+      "tools/tillr-drain/internal/lanelease"
+    ],
+    "reference_docs": [
+      "docs/reference/alert-triage-transitions.md",
+      "docs/reference/candidate-landing-transitions.md",
+      "docs/reference/hold-lifecycle-transitions.md",
+      "docs/reference/lane-lease-transitions.md"
+    ],
+    "sm_specs": [
+      {
+        "spec": "tools/tillr-drain/internal/alertrouting/alert-triage.sm",
+        "package": "alertrouting",
+        "go_out": "tools/tillr-drain/internal/alertrouting/zz_generated_transitions.go",
+        "md_out": "docs/reference/alert-triage-transitions.md"
+      },
+      {
+        "spec": "tools/tillr-drain/internal/candland/candidate-landing.sm",
+        "package": "candland",
+        "go_out": "tools/tillr-drain/internal/candland/zz_generated_transitions.go",
+        "md_out": "docs/reference/candidate-landing-transitions.md"
+      },
+      {
+        "spec": "tools/tillr-drain/internal/holdlifecycle/hold-lifecycle.sm",
+        "package": "holdlifecycle",
+        "go_out": "tools/tillr-drain/internal/holdlifecycle/zz_generated_transitions.go",
+        "md_out": "docs/reference/hold-lifecycle-transitions.md"
+      },
+      {
+        "spec": "tools/tillr-drain/internal/lanelease/lane-lease.sm",
+        "package": "lanelease",
+        "go_out": "tools/tillr-drain/internal/lanelease/zz_generated_transitions.go",
+        "md_out": "docs/reference/lane-lease-transitions.md"
+      }
+    ]
+  }
+}

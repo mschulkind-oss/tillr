@@ -388,3 +388,231 @@ func TestDeepDiveAuditFindingsRefusalAndTracking(t *testing.T) {
 		}
 	})
 }
+
+func TestStatemapDriftAuditConfigAndEvidence(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cfg := loadRepoLoopConfig(t, "statemap-drift-audit")
+
+	if cfg.ID != "statemap-drift-audit" {
+		t.Fatalf("id = %q, want statemap-drift-audit", cfg.ID)
+	}
+	if cfg.Trigger.Type != "schedule" {
+		t.Fatalf("trigger.type = %q, want schedule", cfg.Trigger.Type)
+	}
+	if !cfg.MatchesCharter(definition.GitLandingName) || cfg.MatchesCharter("compliance") {
+		t.Fatalf("unexpected charter attachment: %v", cfg.Charters)
+	}
+	if cfg.DeepDiveAudit == nil || len(cfg.DeepDiveAudit.SMSpecs) != 4 {
+		t.Fatalf("expected 4 tracked sm_specs in statemap-drift-audit, got %+v", cfg.DeepDiveAudit)
+	}
+
+	wantSpecs := map[string]bool{
+		"tools/tillr-drain/internal/alertrouting/alert-triage.sm":    false,
+		"tools/tillr-drain/internal/candland/candidate-landing.sm":   false,
+		"tools/tillr-drain/internal/holdlifecycle/hold-lifecycle.sm": false,
+		"tools/tillr-drain/internal/lanelease/lane-lease.sm":         false,
+	}
+	for _, sm := range cfg.DeepDiveAudit.SMSpecs {
+		if _, ok := wantSpecs[sm.Spec]; !ok {
+			t.Fatalf("unexpected sm_spec %q", sm.Spec)
+		}
+		if sm.Package == "" || sm.GoOut == "" || sm.MdOut == "" {
+			t.Fatalf("sm_spec %q must declare package, go_out, and md_out: %+v", sm.Spec, sm)
+		}
+		wantSpecs[sm.Spec] = true
+	}
+	for spec, seen := range wantSpecs {
+		if !seen {
+			t.Fatalf("missing tracked sm_spec %q", spec)
+		}
+	}
+
+	t.Run("validation rejects statemap-drift-audit without sm_specs or with duplicates", func(t *testing.T) {
+		t.Parallel()
+		noSpecs := cfg
+		ddCopy := *cfg.DeepDiveAudit
+		ddCopy.SMSpecs = nil
+		noSpecs.DeepDiveAudit = &ddCopy
+		if err := noSpecs.Validate(); err == nil || !strings.Contains(err.Error(), "sm_specs") {
+			t.Fatalf("expected sm_specs validation error, got %v", err)
+		}
+
+		dupSpecs := cfg
+		ddDup := *cfg.DeepDiveAudit
+		ddDup.SMSpecs = []SMSpecTarget{
+			{Spec: "tools/tillr-drain/internal/alertrouting/alert-triage.sm"},
+			{Spec: "tools/tillr-drain/internal/alertrouting/alert-triage.sm"},
+		}
+		dupSpecs.DeepDiveAudit = &ddDup
+		if err := dupSpecs.Validate(); err == nil || !strings.Contains(err.Error(), "duplicate spec") {
+			t.Fatalf("expected duplicate spec validation error, got %v", err)
+		}
+	})
+
+	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+
+	t.Run("refuses statemap_results missing export_md_ok, gen_go_ok, or declared spec", func(t *testing.T) {
+		t.Parallel()
+		cases := []struct {
+			name    string
+			payload string
+		}{
+			{
+				name: "missing export_md_ok",
+				payload: `{
+					"status": "ok",
+					"specs_checked": 1,
+					"results": [{"spec": "a.sm", "check_ok": true, "gen_go_ok": true}]
+				}`,
+			},
+			{
+				name: "missing gen_go_ok",
+				payload: `{
+					"status": "ok",
+					"specs_checked": 1,
+					"results": [{"spec": "a.sm", "check_ok": true, "export_md_ok": true}]
+				}`,
+			},
+			{
+				name: "status ok despite drift flag false",
+				payload: `{
+					"status": "ok",
+					"specs_checked": 1,
+					"results": [{"spec": "a.sm", "check_ok": true, "export_md_ok": false, "gen_go_ok": true}]
+				}`,
+			},
+			{
+				name: "missing second declared spec",
+				payload: `{
+					"status": "ok",
+					"specs_checked": 1,
+					"results": [{"spec": "a.sm", "check_ok": true, "export_md_ok": true, "gen_go_ok": true}]
+				}`,
+			},
+		}
+
+		for _, tc := range cases {
+			tc := tc
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				s := openTestStore(t)
+				specs := []string{"a.sm"}
+				if tc.name == "missing second declared spec" {
+					specs = []string{"a.sm", "b.sm"}
+				}
+				triggerBytes, _ := json.Marshal(DeepDiveScope{
+					Packages:      []string{"pkg/a"},
+					ReferenceDocs: []string{"docs/a.md"},
+					SMSpecs:       specs,
+				})
+				cycle, err := StartCycle(ctx, s, cfg, triggerBytes, now)
+				if err != nil {
+					t.Fatalf("StartCycle: %v", err)
+				}
+				if _, err := RecordEvidence(ctx, s, cycle.CycleID, "audit_scope", triggerBytes, now); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := RecordEvidence(ctx, s, cycle.CycleID, "statemap_results", json.RawMessage(tc.payload), now); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := RecordEvidence(ctx, s, cycle.CycleID, "reference_audit", json.RawMessage(`{
+					"docs_checked": [],
+					"anchors_checked": [],
+					"findings": []
+				}`), now); err != nil {
+					t.Fatal(err)
+				}
+				res, err := CloseCycle(ctx, s, cycle.CycleID, "auditor", now)
+				assertRefusalContains(t, res, err, "statemap-verified")
+			})
+		}
+	})
+
+	t.Run("records per-spec outputs and refuses close on unlinked drift until filed or linked", func(t *testing.T) {
+		t.Parallel()
+		s := openTestStore(t)
+		seedDeepDiveItemsTable(t, s)
+
+		repoRoot := t.TempDir()
+		for _, sm := range cfg.DeepDiveAudit.SMSpecs {
+			for _, p := range []string{sm.Spec, sm.MdOut, sm.GoOut} {
+				abs := filepath.Join(repoRoot, filepath.FromSlash(p))
+				if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(abs, []byte("placeholder\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+
+		// Clean run across all 4 specs.
+		cleanRunner := func(ctx context.Context, dir, name string, args ...string) (string, error) {
+			return `{"ok": true}`, nil
+		}
+		cleanRes, err := RunDeepDiveAudit(ctx, s, cfg, DeepDiveOptions{
+			RepoRoot:      repoRoot,
+			StatemapBin:   "statemap",
+			CommandRunner: cleanRunner,
+		}, "auditor", now)
+		if err != nil {
+			t.Fatalf("clean statemap-drift-audit failed: %v (failures=%+v)", err, cleanRes.Verify.Failures)
+		}
+		if cleanRes.Statemap.Status != "ok" || cleanRes.Statemap.SpecsChecked != 4 || len(cleanRes.Statemap.Results) != 4 {
+			t.Fatalf("unexpected clean statemap results: %+v", cleanRes.Statemap)
+		}
+		for _, r := range cleanRes.Statemap.Results {
+			if !r.CheckOK || !r.ExportMDOK || !r.GenGoOK {
+				t.Fatalf("expected all checks ok for %s, got %+v", r.Spec, r)
+			}
+		}
+
+		// Drift on hold-lifecycle.sm export --md --check and lane-lease.sm gen --go --check without AutoFileFindings -> refused.
+		driftRunner := func(ctx context.Context, dir, name string, args ...string) (string, error) {
+			joined := strings.Join(args, " ")
+			if strings.Contains(joined, "export --md") && strings.Contains(joined, "hold-lifecycle.sm") {
+				return "markdown drift detected", errors.New("exit status 1")
+			}
+			if strings.Contains(joined, "gen --go") && strings.Contains(joined, "lane-lease.sm") {
+				return "go codegen drift detected", errors.New("exit status 1")
+			}
+			return `{"ok": true}`, nil
+		}
+		refusedRes, err := RunDeepDiveAudit(ctx, s, cfg, DeepDiveOptions{
+			RepoRoot:         repoRoot,
+			StatemapBin:      "statemap",
+			AutoFileFindings: false,
+			CommandRunner:    driftRunner,
+		}, "auditor", now.Add(time.Minute))
+		assertRefusalContains(t, refusedRes.Verify, err, "findings-tracked")
+		if refusedRes.Statemap.Status != "drift" {
+			t.Fatalf("statemap status = %q, want drift", refusedRes.Statemap.Status)
+		}
+		if len(refusedRes.ReferenceAudit.Findings) != 2 {
+			t.Fatalf("expected 2 drift findings, got %+v", refusedRes.ReferenceAudit.Findings)
+		}
+		if refusedRes.Cycle.State != CycleStateOpen {
+			t.Fatalf("expected cycle to stay open, got %q", refusedRes.Cycle.State)
+		}
+
+		// Re-run with AutoFileFindings: true -> files 2 deduplicated items and closes cleanly.
+		filedRes, err := RunDeepDiveAudit(ctx, s, cfg, DeepDiveOptions{
+			RepoRoot:         repoRoot,
+			StatemapBin:      "statemap",
+			AutoFileFindings: true,
+			CommandRunner:    driftRunner,
+		}, "auditor", now.Add(2*time.Minute))
+		if err != nil {
+			t.Fatalf("statemap-drift-audit with AutoFileFindings failed: %v (failures=%+v)", err, filedRes.Verify.Failures)
+		}
+		if !filedRes.Verify.OK || filedRes.Cycle.State != CycleStateClosed {
+			t.Fatalf("expected closed cycle, got ok=%v state=%q", filedRes.Verify.OK, filedRes.Cycle.State)
+		}
+		for _, f := range filedRes.ReferenceAudit.Findings {
+			if f.ItemID == "" || f.Resolution != "filed-new" {
+				t.Fatalf("expected filed-new finding with item_id, got %+v", f)
+			}
+		}
+	})
+}

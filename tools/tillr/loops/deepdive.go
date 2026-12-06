@@ -790,8 +790,22 @@ func evalDeepDiveStatemapRecorded(triggerObj map[string]any, latestByKind map[st
 		if strings.TrimSpace(specPath) == "" {
 			return false, fmt.Sprintf("statemap_results.results[%d].spec is missing", i), "include spec path on each statemap result"
 		}
-		if _, hasCheck := m["check_ok"].(bool); !hasCheck {
+		checkOK, hasCheck := m["check_ok"].(bool)
+		if !hasCheck {
 			return false, fmt.Sprintf("statemap_results.results[%d] (%s) missing boolean check_ok", i, specPath), "include check_ok boolean for each spec"
+		}
+		exportMDOK, hasExportMD := m["export_md_ok"].(bool)
+		if !hasExportMD {
+			return false, fmt.Sprintf("statemap_results.results[%d] (%s) missing boolean export_md_ok", i, specPath), "include export_md_ok boolean for each spec"
+		}
+		genGoOK, hasGenGo := m["gen_go_ok"].(bool)
+		if !hasGenGo {
+			return false, fmt.Sprintf("statemap_results.results[%d] (%s) missing boolean gen_go_ok", i, specPath), "include gen_go_ok boolean for each spec"
+		}
+		if status == "ok" && (!checkOK || !exportMDOK || !genGoOK) {
+			return false,
+				fmt.Sprintf("statemap_results.status is \"ok\" despite failing check/drift on %s", specPath),
+				"set statemap_results.status to \"drift\" or \"failed\" and link/file findings"
 		}
 		seen[filepath.ToSlash(strings.TrimSpace(specPath))] = true
 	}

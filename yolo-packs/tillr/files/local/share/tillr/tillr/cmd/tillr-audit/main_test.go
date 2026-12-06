@@ -238,3 +238,145 @@ func TestTillrAuditDeepDiveCLI(t *testing.T) {
 		t.Fatalf("expected 1 tracked finding with item_id, got %+v", filedRes.ReferenceAudit.Findings)
 	}
 }
+
+func TestTillrAuditStatemapDriftCLI(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tmp := t.TempDir()
+	storePath := filepath.Join(tmp, "state.db")
+	loopsDir := filepath.Join(tmp, "loops")
+	repoRoot := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(loopsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	specDir := filepath.Join(repoRoot, "pkg", "fsm")
+	docDir := filepath.Join(repoRoot, "docs", "reference")
+	if err := os.MkdirAll(specDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(docDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(specDir, "fsm.sm"), []byte("machine fsm\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(docDir, "fsm-transitions.md"), []byte("# fsm\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS items (
+			item_id TEXT PRIMARY KEY,
+			title TEXT NOT NULL,
+			task TEXT NOT NULL DEFAULT '',
+			state TEXT NOT NULL,
+			finding TEXT NOT NULL DEFAULT '',
+			intake_source TEXT NOT NULL DEFAULT '',
+			updated_at INTEGER NOT NULL DEFAULT 0
+		)`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+
+	smCfg := `{
+		"version": 1,
+		"id": "statemap-drift-audit",
+		"kind": "meta-loop",
+		"charters": ["*"],
+		"trigger": {"type": "schedule", "interval": "24h", "every_landings": 50},
+		"prose": {"instructions": "check statemap drift"},
+		"mechanical": {
+			"preconditions": [
+				{"id": "store-readable", "check": "store.accessible"},
+				{"id": "scope-declared", "check": "deep_dive.scope_declared"}
+			],
+			"evidence_required": [
+				{"kind": "audit_scope", "fields": ["packages", "reference_docs", "sm_specs"]},
+				{"kind": "statemap_results", "fields": ["status", "specs_checked", "results"]},
+				{"kind": "reference_audit", "fields": ["docs_checked", "anchors_checked", "findings"]}
+			],
+			"postconditions": [
+				{"id": "scope-recorded", "predicate": "evidence.audit_scope.present"},
+				{"id": "statemap-verified", "predicate": "deep_dive.statemap_recorded"},
+				{"id": "findings-tracked", "predicate": "deep_dive.findings_tracked"}
+			],
+			"on_violation": "refuse-close"
+		},
+		"deep_dive_audit": {
+			"packages": ["pkg/fsm"],
+			"reference_docs": ["docs/reference/fsm-transitions.md"],
+			"sm_specs": [
+				{
+					"spec": "pkg/fsm/fsm.sm",
+					"package": "fsm",
+					"go_out": "pkg/fsm/zz_generated_transitions.go",
+					"md_out": "docs/reference/fsm-transitions.md"
+				}
+			]
+		}
+	}`
+	if err := os.WriteFile(filepath.Join(loopsDir, "statemap-drift-audit.json"), []byte(smCfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Fake statemap script that exits 0 for check/export/gen unless driftFlag exists.
+	driftFlag := filepath.Join(tmp, "drift.flag")
+	fakeBin := filepath.Join(tmp, "fake-statemap.sh")
+	script := "#!/bin/sh\nif [ -f \"" + driftFlag + "\" ] && [ \"$1\" = \"export\" ]; then\n  echo \"md drift\" >&2\n  exit 1\nfi\necho '{\"ok\":true}'\n"
+	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Clean statemap-drift run -> exit 0.
+	var out, errBuf bytes.Buffer
+	code := run(ctx, []string{"statemap-drift", "--store", storePath, "--loops-dir", loopsDir, "--repo-root", repoRoot, "--statemap-bin", fakeBin, "--by", "tester", "--json"}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("clean statemap-drift exit=%d stdout=%s stderr=%s", code, out.String(), errBuf.String())
+	}
+	var cleanRes loops.DeepDiveRunResult
+	if err := json.Unmarshal(out.Bytes(), &cleanRes); err != nil {
+		t.Fatalf("decoding clean statemap-drift JSON: %v", err)
+	}
+	if !cleanRes.Verify.OK || cleanRes.Cycle.State != loops.CycleStateClosed || cleanRes.Statemap.Status != "ok" {
+		t.Fatalf("unexpected clean statemap-drift result: %+v", cleanRes)
+	}
+
+	// 2. Drifted run without --auto-file -> exit 1 with findings-tracked refusal.
+	if err := os.WriteFile(driftFlag, []byte("1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errBuf.Reset()
+	code = run(ctx, []string{"statemap-drift", "--store", storePath, "--loops-dir", loopsDir, "--repo-root", repoRoot, "--statemap-bin", fakeBin, "--by", "tester", "--json"}, &out, &errBuf)
+	if code != 1 {
+		t.Fatalf("drifted statemap-drift without --auto-file exit=%d, want 1", code)
+	}
+	var refusedRes loops.DeepDiveRunResult
+	if err := json.Unmarshal(out.Bytes(), &refusedRes); err != nil {
+		t.Fatalf("decoding refused statemap-drift JSON: %v", err)
+	}
+	if refusedRes.Verify.OK || len(refusedRes.Verify.Failures) == 0 || refusedRes.Verify.Failures[0].ID != "findings-tracked" {
+		t.Fatalf("expected findings-tracked refusal, got %+v", refusedRes.Verify)
+	}
+
+	// 3. Drifted run with --auto-file -> files item and closes cleanly (exit 0).
+	out.Reset()
+	errBuf.Reset()
+	code = run(ctx, []string{"statemap-drift", "--store", storePath, "--loops-dir", loopsDir, "--repo-root", repoRoot, "--statemap-bin", fakeBin, "--by", "tester", "--auto-file", "--json"}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("drifted statemap-drift with --auto-file exit=%d stdout=%s stderr=%s", code, out.String(), errBuf.String())
+	}
+	var filedRes loops.DeepDiveRunResult
+	if err := json.Unmarshal(out.Bytes(), &filedRes); err != nil {
+		t.Fatalf("decoding filed statemap-drift JSON: %v", err)
+	}
+	if !filedRes.Verify.OK || filedRes.Cycle.State != loops.CycleStateClosed || filedRes.ReferenceAudit.Findings[0].ItemID == "" {
+		t.Fatalf("unexpected filed statemap-drift result: %+v", filedRes)
+	}
+}

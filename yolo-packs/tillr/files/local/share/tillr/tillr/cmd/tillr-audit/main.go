@@ -24,7 +24,8 @@ const usage = `usage:
   tillr-audit close --store <path> --cycle <id> --by <actor> [--json]
   tillr-audit list --store <path> [--loop <id>] [--limit <n>] [--json]
   tillr-audit audit-bugs --store <path> [--loops-dir <dir>] [--by <actor>] [--json]
-  tillr-audit deep-dive --store <path> [--loops-dir <dir>] [--repo-root <dir>] [--statemap-bin <path>] [--by <actor>] [--auto-file] [--json]
+  tillr-audit deep-dive --store <path> [--loop <id>] [--loops-dir <dir>] [--repo-root <dir>] [--statemap-bin <path>] [--by <actor>] [--auto-file] [--json]
+  tillr-audit statemap-drift --store <path> [--loop <id>] [--loops-dir <dir>] [--repo-root <dir>] [--statemap-bin <path>] [--by <actor>] [--auto-file] [--json]
 `
 
 func main() { os.Exit(run(context.Background(), os.Args[1:], os.Stdout, os.Stderr)) }
@@ -48,7 +49,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "audit-bugs":
 		return cmdAuditBugs(ctx, args[1:], stdout, stderr)
 	case "deep-dive":
-		return cmdDeepDive(ctx, args[1:], stdout, stderr)
+		return cmdDeepDive(ctx, args[1:], "deep-dive-audit", stdout, stderr)
+	case "statemap-drift":
+		return cmdDeepDive(ctx, args[1:], "statemap-drift-audit", stdout, stderr)
 	case "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
@@ -287,29 +290,30 @@ func cmdAuditBugs(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	return 0
 }
 
-func cmdDeepDive(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("deep-dive", flag.ContinueOnError)
+func cmdDeepDive(ctx context.Context, args []string, defaultLoop string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet(defaultLoop, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	storePath := fs.String("store", "", "path to .tillr/state.db")
-	loopsDir := fs.String("loops-dir", "config/tillr/loops", "directory containing deep-dive-audit.json")
+	loopID := fs.String("loop", defaultLoop, "loop config ID")
+	loopsDir := fs.String("loops-dir", "config/tillr/loops", "directory containing loop JSON configs")
 	repoRoot := fs.String("repo-root", ".", "repository root containing target packages, reference docs, and .sm specs")
 	statemapBin := fs.String("statemap-bin", "", "optional explicit path to statemap binary")
 	by := fs.String("by", "tillr-audit", "closing actor")
 	autoFile := fs.Bool("auto-file", false, "link or file deduplicated items for surfaced findings")
 	asJSON := fs.Bool("json", false, "output JSON")
-	if err := fs.Parse(args); err != nil || *storePath == "" || fs.NArg() != 0 {
+	if err := fs.Parse(args); err != nil || *storePath == "" || *loopID == "" || fs.NArg() != 0 {
 		fmt.Fprint(stderr, usage)
 		return 2
 	}
 
-	cfg, err := loops.LoadConfig(filepath.Join(*loopsDir, "deep-dive-audit.json"))
+	cfg, err := loops.LoadConfig(filepath.Join(*loopsDir, *loopID+".json"))
 	if err != nil {
-		fmt.Fprintf(stderr, "tillr-audit deep-dive: %v\n", err)
+		fmt.Fprintf(stderr, "tillr-audit %s: %v\n", *loopID, err)
 		return 1
 	}
 	s, err := store.Open(ctx, *storePath, true)
 	if err != nil {
-		fmt.Fprintf(stderr, "tillr-audit deep-dive: %v\n", err)
+		fmt.Fprintf(stderr, "tillr-audit %s: %v\n", *loopID, err)
 		return 1
 	}
 	defer s.Close()
@@ -329,7 +333,7 @@ func cmdDeepDive(ctx context.Context, args []string, stdout, stderr io.Writer) i
 			}
 			return 1
 		}
-		fmt.Fprintf(stderr, "tillr-audit deep-dive: %v\n", err)
+		fmt.Fprintf(stderr, "tillr-audit %s: %v\n", *loopID, err)
 		return 1
 	}
 	if *asJSON {
