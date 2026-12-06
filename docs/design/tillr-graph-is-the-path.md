@@ -2,7 +2,7 @@
 title: "The item graph is the whole path, and one pure function decides what comes next"
 status: accepted
 stage: DECIDED
-updated: 2026-11-27
+updated: 2026-12-06
 tags:
   - tillr
   - graphs
@@ -843,7 +843,7 @@ The running drain keeps working at every step. Two principles order the work.
 | 6 | The prose rewrite is a node; definition edits live on the item branch | step 4 |
 | 7 | A gate refusal records as a `gate run` node and routes via rule row 9 to a `resume` node (with `D-GP18` `TrunkMoved` `take-in` splicing); legacy gate-refusal dispatch stays live until Step 9's fog-node dispatcher cutover (designer's engineering decision, 2026-12-04; the owner may overturn it) | step 4 |
 | 8 | A design-bound objection routes via rule row 12 to a `design answer` node on the item branch (forking the document's last designer session) and back via `resume` of the objector; legacy design-conflict dispatch stays live until Step 9's fog-node dispatcher cutover (designer's engineering decision, 2026-12-04; the owner may overturn it) | step 6 |
-| 9 | Graph-driven fog-node dispatcher cutover (claiming fog `resume`, `take-in`, `gate run`, `land attempt`, and `design answer` nodes); backend move; identical repeat and diagnosis; legacy gate-refusal dispatch (`gateBuildReturn`/`gateBuildSession`/`returnedBrief`/`handleUndeclaredAtTipGateRefusal`), legacy design-conflict dispatch (`conflictDesignWorkflow`/`conflictDesignMarks`/`designRepeatOf`), and the old count, hash, hold, and failover paths deleted | steps 5, 7, 8 |
+| 9 | Delivered in ordered slices (designer's engineering decision, 2026-12-06; the owner may overturn it): (a) backend move and identical-repeat diagnosis policy rows (rows 16–19); (b) graph-driven fog-node dispatcher cutover beside legacy paths (claiming fog `resume`, `take-in`, `gate run`, `land attempt`, `design answer`, and `backend move` nodes); then per-subsystem retirement of (c) legacy gate-refusal dispatch (`gateBuildReturn`/`gateBuildSession`/`returnedBrief`/`handleUndeclaredAtTipGateRefusal`), (d) legacy design-conflict dispatch (`conflictDesignWorkflow`/`conflictDesignMarks`/`designRepeatOf`), (e) legacy count caps (`Record.Resumed`, `unreadReportRepeats`, `conflictCycle`, gate-stall rerun/second-stall holds, prose criteria-count and single-triage caps, `FleetRecurrenceThreshold`, `nextAttempt`), (f) whole-input hash re-admission and block-hash stale-base paths, and (g) legacy hold-vocabulary and failover-budget paths | steps 5, 7, 8 |
 | 10 | The judge and triage are nodes | step 4 |
 | 11 | The item page draws the graph | step 4 |
 | 12 | Proof nodes, attribution, the waiting rule with its "passed, with inherited failures" verdict and its comparison of paths, the removal of the red cap, revert and mechanic. The revert and the waiting rule are built ahead of this step, as drain rules | step 4 |
