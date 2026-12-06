@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/heavyrun"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkproof"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -369,5 +370,164 @@ func TestReleaseCutoffHoldsPostCutoffFeaturesAndAllowsFixersDefectsAndAdHoc(t *t
 		if row.ItemID == "item-post" && row.Decision.Action != ActionDispatch {
 			t.Fatalf("item-post after clear = %s (%s), want dispatch", row.Decision.Action, row.Reason)
 		}
+	}
+}
+
+func TestHeavyCadenceSkipsBackToBackRerunAfterInFlightCompletion(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root, base := heavyRepo(t)
+	heavyGit(t, root, "update-ref", GreenRef, base)
+	storePath := filepath.Join(t.TempDir(), "state.db")
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	if err := os.MkdirAll(filepath.Join(root, "config", "tillr"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "config", "tillr", "gate-policy.json"), []byte(`{
+		"landing_strategy": "after-merge",
+		"heavy_cadence": {
+			"interval_minutes": 60,
+			"commit_threshold": 2
+		}
+	}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var calls atomic.Int32
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	steps := heavyTestSteps{
+		judge: func(context.Context, string, string) ([]HeavyCheck, error) {
+			if calls.Add(1) == 1 {
+				close(entered)
+				<-release
+			}
+			return []HeavyCheck{{CheckID: "e2e", Result: "pass"}}, nil
+		},
+	}
+	gp, _, err := ReadGatePolicy(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := &Loop{
+		gatePolicy: gp,
+		cfg: LoopConfig{
+			Root: root, Store: storePath, LaneRoot: t.TempDir(),
+			Lanes: []string{"lane-1"}, Steps: steps, Report: io.Discard,
+			Now: func() time.Time { return now },
+		},
+	}
+
+	c1 := heavyCommit(t, root, "c1")
+	if err := l.startHeavy(ctx, c1); err != nil {
+		t.Fatalf("startHeavy c1: %v", err)
+	}
+	<-entered
+
+	// Ordinary landing c2 arrives while c1 is in-flight (5m elapsed, 1 commit < threshold 2).
+	// startHeavy updates Wanted=c2 because c1 has not completed and recorded cadence yet.
+	now = now.Add(5 * time.Minute)
+	c2 := heavyCommit(t, root, "c2")
+	if err := l.startHeavy(ctx, c2); err != nil {
+		t.Fatalf("startHeavy c2: %v", err)
+	}
+
+	// Let c1 finish; startHeavy's post-run loop must re-check heavyCadenceDue and skip c2.
+	close(release)
+	l.heavyState.WG.Wait()
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("calls = %d, want 1 (post-run loop must skip back-to-back rerun when cadence is not due)", got)
+	}
+}
+
+func TestHeavyCadenceSkipsBackToBackRerunInDetachedLoop(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root, base := heavyRepo(t)
+	heavyGit(t, root, "update-ref", GreenRef, base)
+	storePath := filepath.Join(t.TempDir(), "state.db")
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	if err := os.MkdirAll(filepath.Join(root, "config", "tillr"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "config", "tillr", "gate-policy.json"), []byte(`{
+		"landing_strategy": "after-merge",
+		"heavy_cadence": {
+			"interval_minutes": 60,
+			"commit_threshold": 2
+		}
+	}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	c1 := heavyCommit(t, root, "c1")
+	c2 := heavyCommit(t, root, "c2")
+
+	dir, err := heavyrun.HeavyDirectory(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	done := heavyrun.HeavyProofDone{
+		Attempt: heavyrun.HeavyAttempt{
+			PendingTip: c1,
+			HeavyOutcome: heavy.HeavyOutcome{
+				Runs: []HeavyRun{{
+					BaseSHA: base,
+					TipSHA:  c1,
+					Result:  "green",
+					Checks:  []HeavyCheck{{CheckID: "e2e", Result: "pass"}},
+				}},
+			},
+		},
+		FinishedAtMS: now.UnixMilli(),
+	}
+	if err := heavyrun.PublishHeavyJSON(dir, heavyrun.HeavyAttemptDoneFile, done); err != nil {
+		t.Fatal(err)
+	}
+
+	gp, _, err := ReadGatePolicy(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reportBuf strings.Builder
+	l := &Loop{
+		gatePolicy: gp,
+		cfg: LoopConfig{
+			Root: root, Store: storePath, LaneRoot: t.TempDir(),
+			Lanes: []string{"lane-1"}, Report: &reportBuf,
+			Now: func() time.Time { return now },
+		},
+	}
+	l.heavyState.Running = true
+	l.heavyState.Wanted = c2
+
+	l.runDetachedHeavyLoop(ctx, &ProcessSteps{})
+
+	if l.heavyState.Running {
+		t.Fatal("heavyState.Running = true, want false after detached loop exits on cadence")
+	}
+	if l.heavyState.Attempted != c1 {
+		t.Fatalf("heavyState.Attempted = %q, want %q", l.heavyState.Attempted, c1)
+	}
+	if green := heavyGit(t, root, "rev-parse", GreenRef); green != c1 {
+		t.Fatalf("refs/tillr/green = %s, want %s", green, c1)
+	}
+	if strings.Contains(reportBuf.String(), "heavy runner fault") {
+		t.Fatalf("unexpected fault in detached loop (tried to rerun c2): %s", reportBuf.String())
 	}
 }

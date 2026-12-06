@@ -42,6 +42,7 @@ type HeavyProofSpec struct {
 	LaneRoot                 string `json:"lane_root"`
 	RequestedTip             string `json:"requested_tip,omitempty"`
 	ReuseRed                 bool   `json:"reuse_red,omitempty"`
+	NoSupersedeOrdinary      bool   `json:"no_supersede_ordinary,omitempty"`
 	OwnerPID                 int    `json:"owner_pid"`
 	OwnerStartTicks          string `json:"owner_start_ticks"`
 	OwnerPollMS              int64  `json:"owner_poll_ms,omitempty"` // owner poll period; 0 means 50 ms
@@ -384,6 +385,7 @@ func SuperviseHeavyProof(args []string, cb HeavyProofCallbacks) int {
 		Store:                    spec.Store,
 		Lock:                     hold,
 		ReuseRed:                 spec.ReuseRed,
+		NoSupersedeOrdinary:      spec.NoSupersedeOrdinary,
 		DeferSettlement:          true,
 		Judge:                    judgeFn,
 		WithWorktreeRegistryLock: cb.WithWorktreeRegistryLock,

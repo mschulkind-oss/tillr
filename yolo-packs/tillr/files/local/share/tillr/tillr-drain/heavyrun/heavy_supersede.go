@@ -215,7 +215,7 @@ func (r HeavyRunner) startSupersedeWatcher(ctx context.Context, cancelAttempt co
 	})
 }
 
-func (r HeavyRunner) commitSupersedesRedTip(ctx context.Context, tip, newest string, failing []HeavyCheck) bool {
+func (r HeavyRunner) commitSupersedesRedTip(ctx context.Context, tip, newest string, _ []HeavyCheck) bool {
 	onTrunk, err := fixer.TrunkAncestor(ctx, r.Root, tip, newest)
 	if err == nil && !onTrunk {
 		return true
@@ -223,20 +223,7 @@ func (r HeavyRunner) commitSupersedesRedTip(ctx context.Context, tip, newest str
 	if err != nil {
 		return false
 	}
-	if r.hasFixerLandingInRange(ctx, tip, newest) {
-		return true
-	}
-	changed, err := diffChangedPaths(ctx, r.Root, tip, newest)
-	if err != nil {
-		return false
-	}
-	for _, fc := range failing {
-		effective := heavy.EffectiveCheckReads("red", fc.Reads, fc.ObservedReads)
-		if overlap, _ := heavy.ScopesOverlap(changed, effective); overlap {
-			return true
-		}
-	}
-	return false
+	return r.hasFixerLandingInRange(ctx, tip, newest)
 }
 
 func (r HeavyRunner) hasFixerLandingInRange(ctx context.Context, base, tip string) bool {
@@ -256,7 +243,7 @@ func (r HeavyRunner) hasFixerLandingInRange(ctx context.Context, base, tip strin
 	_ = s.ReadTx(ctx, func(reader *store.Reader) error {
 		in, args := heavy.InList(commits)
 		var one int
-		err := reader.QueryRow(`SELECT 1 FROM landings WHERE item_id LIKE 'fixer-main-%' AND result = 'landed' AND trunk_after IN `+in+` LIMIT 1`, args...).Scan(&one)
+		err := reader.QueryRow(`SELECT 1 FROM landings WHERE (item_id LIKE 'fixer-main-%' OR item_id LIKE 'heavy-repair-%') AND result = 'landed' AND trunk_after IN `+in+` LIMIT 1`, args...).Scan(&one)
 		if err == nil {
 			found = true
 			return nil

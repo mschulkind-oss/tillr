@@ -124,6 +124,7 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 			}
 			runner.Progress = func(line string) { l.reportf("%s", line) }
 			runner.ReuseRed = l.heavyState.ReuseRed
+			runner.NoSupersedeOrdinary = l.decoupleHeavyFailures(heavyCtx)
 			firstTip := true
 			runner.BeforeTip = func(bctx context.Context) error {
 				if firstTip {
@@ -187,9 +188,26 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 			}
 			// A trigger arriving after the runner's final tip read still owes work. Do not
 			// drop it in the narrow interval between that read and releasing local ownership,
-			// unless a pending restart is waiting for this proof to finish.
+			// unless cadence is not due or a pending restart is waiting for this proof to finish.
 			if heavyCtx.Err() == nil && !out.Busy && err == nil && l.heavyState.Wanted != requested && l.heavyState.Wanted != attempted {
+				newest := l.heavyState.Wanted
 				l.heavyState.Mu.Unlock()
+				if due, _ := l.heavyCadenceDue(heavyCtx, newest); !due {
+					l.heavyState.Mu.Lock()
+					if l.heavyState.Wanted == newest {
+						l.heavyState.Running = false
+						l.heavyState.Mu.Unlock()
+						return
+					}
+					newest = l.heavyState.Wanted
+					l.heavyState.Mu.Unlock()
+					if due, _ = l.heavyCadenceDue(heavyCtx, newest); !due {
+						l.heavyState.Mu.Lock()
+						l.heavyState.Running = false
+						l.heavyState.Mu.Unlock()
+						return
+					}
+				}
 				if stop, stopErr := l.restartStopsNextHeavyProof(heavyCtx); stopErr == nil && stop {
 					l.heavyState.Mu.Lock()
 					l.heavyState.Running = false
@@ -735,7 +753,19 @@ func (l *Loop) runDetachedHeavyLoop(heavyCtx context.Context, procSteps *Process
 			newest, tipErr := heavy.GitOutput(heavyCtx, l.cfg.Root, "rev-parse", l.trunkRef()+"^{commit}")
 			needMore := superseded || (l.heavyState.Wanted != requested && l.heavyState.Wanted != attempted) || (tipErr == nil && newest != "" && newest != attempted)
 			if needMore {
+				checkTip := newest
+				if checkTip == "" {
+					checkTip = l.heavyState.Wanted
+				}
 				l.heavyState.Mu.Unlock()
+				if !superseded {
+					if due, _ := l.heavyCadenceDue(heavyCtx, checkTip); !due {
+						l.heavyState.Mu.Lock()
+						l.heavyState.Running = false
+						l.heavyState.Mu.Unlock()
+						return
+					}
+				}
 				if stop, stopErr := l.restartStopsNextHeavyProof(heavyCtx); stopErr == nil && stop {
 					l.heavyState.Mu.Lock()
 					l.heavyState.Running = false
@@ -792,6 +822,7 @@ func (l *Loop) startOrAttachDetachedHeavyProof(ctx context.Context, procSteps *P
 		LaneRoot:                 l.cfg.LaneRoot,
 		RequestedTip:             requested,
 		ReuseRed:                 l.heavyState.ReuseRed,
+		NoSupersedeOrdinary:      l.decoupleHeavyFailures(ctx),
 		OwnerPID:                 ownerPID,
 		OwnerStartTicks:          ownerStartTicks,
 		HeavyGateBin:             procSteps.HeavyGateBin,

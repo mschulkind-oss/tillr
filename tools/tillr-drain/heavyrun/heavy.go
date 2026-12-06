@@ -67,6 +67,9 @@ type HeavyRunner struct {
 	// DeferSettlement leaves refs/tillr/green update and heavy.json publication to the
 	// caller (used by --tillr-heavy-proof so Loop owns authoritative settlement).
 	DeferSettlement bool
+	// NoSupersedeOrdinary disables the supersede watcher so ordinary landings never
+	// cancel an in-flight heavy proof (used in normal decoupled mode).
+	NoSupersedeOrdinary bool
 	// SupersedePoll overrides the interval for checking whether a known-failing proof
 	// has been superseded by a newer trunk commit (0 uses defaultSupersedePoll).
 	SupersedePoll   time.Duration
@@ -348,7 +351,10 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 			}
 		})
 		attemptCtx, cancelAttempt := context.WithCancelCause(attemptCtx)
-		stopSupersede := r.startSupersedeWatcher(attemptCtx, cancelAttempt, tip, supersede)
+		stopSupersede := func() {}
+		if !r.NoSupersedeOrdinary {
+			stopSupersede = r.startSupersedeWatcher(attemptCtx, cancelAttempt, tip, supersede)
+		}
 		attemptCtx = context.WithValue(attemptCtx, stopSupersedeKey{}, stopSupersede)
 		run, e = r.judgeTip(attemptCtx, run)
 		stopSupersede()
@@ -477,7 +483,7 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 		if e != nil {
 			return out, e
 		}
-		if r.DeferSettlement {
+		if r.DeferSettlement || r.NoSupersedeOrdinary {
 			return out, nil
 		}
 		newest, e := heavy.GitOutput(ctx, r.Root, "rev-parse", r.Trunk+"^{commit}")

@@ -27,7 +27,7 @@ func TestHeavySupersedesObsoleteRedProofOnFixLanding(t *testing.T) {
 		if err != nil {
 			t.Fatalf("init store: %v", err)
 		}
-		db.Close()
+		defer db.Close()
 
 		enteredRed := make(chan struct{})
 		cancelledRed := make(chan struct{})
@@ -75,6 +75,13 @@ func TestHeavySupersedesObsoleteRedProofOnFixLanding(t *testing.T) {
 
 		<-enteredRed
 		fixTip := heavyCommit(t, root, "fixed")
+		if err := db.WriteTx(context.Background(), func(tx *store.Tx) error {
+			_, err := tx.Exec(`INSERT INTO landings (event_seq, item_id, run_id, head_sha, base_sha, trunk_before, trunk_after, gated_tree, landed_tree, verdict_id, result) VALUES (1, 'fixer-main-test', 'run-fixer', ?, ?, ?, ?, 't1', 't2', 'v1', 'landed')`,
+				fixTip, redTip, redTip, fixTip)
+			return err
+		}); err != nil {
+			t.Fatalf("insert fixer landing: %v", err)
+		}
 
 		select {
 		case <-cancelledRed:
@@ -240,6 +247,13 @@ func TestHeavySupersedesObsoleteRedProofOnFixLanding(t *testing.T) {
 		heavyGit(t, root, "update-ref", GreenRef, base)
 		redTip := heavyCommit(t, root, "red-detached")
 
+		storePath := filepath.Join(scratchUnderDurable(t), "state.db")
+		db, err := store.InitFixture(context.Background(), storePath)
+		if err != nil {
+			t.Fatalf("init store: %v", err)
+		}
+		defer db.Close()
+
 		entered := make(chan struct{})
 		runner := heavyFixture(t, root, func(ctx context.Context, wtDir, _ string) ([]HeavyCheck, error) {
 			HeavyCheckEnded(ctx, HeavyCheck{CheckID: "unit", Result: "fail"})
@@ -247,6 +261,7 @@ func TestHeavySupersedesObsoleteRedProofOnFixLanding(t *testing.T) {
 			<-ctx.Done()
 			return nil, context.Cause(ctx)
 		})
+		runner.Store = storePath
 		runner.DeferSettlement = true
 		runner.SupersedePoll = 20 * time.Millisecond
 
@@ -262,6 +277,13 @@ func TestHeavySupersedesObsoleteRedProofOnFixLanding(t *testing.T) {
 
 		<-entered
 		fixTip := heavyCommit(t, root, "fix-detached")
+		if err := db.WriteTx(context.Background(), func(tx *store.Tx) error {
+			_, err := tx.Exec(`INSERT INTO landings (event_seq, item_id, run_id, head_sha, base_sha, trunk_before, trunk_after, gated_tree, landed_tree, verdict_id, result) VALUES (1, 'heavy-repair-test', 'run-repair', ?, ?, ?, ?, 't1', 't2', 'v1', 'landed')`,
+				fixTip, redTip, redTip, fixTip)
+			return err
+		}); err != nil {
+			t.Fatalf("insert heavy-repair landing: %v", err)
+		}
 
 		select {
 		case res := <-done:
@@ -382,5 +404,146 @@ func TestHeavyHealthyInFlightProofIsNotCancelledWhenTrunkMoves(t *testing.T) {
 	}
 	if green := heavyGit(t, root, "rev-parse", GreenRef); green != secondTip {
 		t.Fatalf("refs/tillr/green = %s, want %s", green, secondTip)
+	}
+}
+
+func TestHeavyOrdinaryLandingDoesNotSupersedeRedProof(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		noSupersedeOrdinary bool
+	}{
+		{name: "no_supersede_ordinary_true_skips_watcher", noSupersedeOrdinary: true},
+		{name: "no_supersede_ordinary_false_ignores_ordinary_landing", noSupersedeOrdinary: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, base := heavyRepo(t)
+			heavyGit(t, root, "update-ref", GreenRef, base)
+			snapshotTip := heavyCommit(t, root, "snapshot-with-prior-red")
+
+			dir, err := HeavyDirectory(context.Background(), root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := PublishHeavyJSON(dir, heavy.CheckWatermarksFile, heavy.CheckWatermarks{
+				Version: heavy.CheckWatermarksVersion,
+				Checks: map[string]heavy.CheckWatermark{
+					"unit": {
+						CheckID:          "unit",
+						Status:           "red",
+						GreenCommit:      base,
+						LastJudgedCommit: snapshotTip,
+						RedSinceCommit:   snapshotTip,
+						Reads:            []string{"value"},
+					},
+				},
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			storePath := filepath.Join(scratchUnderDurable(t), "state.db")
+			db, err := store.InitFixture(context.Background(), storePath)
+			if err != nil {
+				t.Fatalf("init store: %v", err)
+			}
+			defer db.Close()
+
+			entered := make(chan struct{})
+			release := make(chan struct{})
+			ticks := make(chan struct{}, 16)
+
+			runner := heavyFixture(t, root, func(ctx context.Context, wtDir, _ string) ([]HeavyCheck, error) {
+				head := heavyGit(t, wtDir, "rev-parse", "HEAD")
+				if head == snapshotTip {
+					chk := HeavyCheck{CheckID: "unit", Result: "pass", Reads: []string{"value"}}
+					close(entered)
+					select {
+					case <-release:
+					case <-ctx.Done():
+						return nil, context.Cause(ctx)
+					}
+					return []HeavyCheck{
+						chk,
+						{CheckID: "slow", Result: "pass"},
+					}, nil
+				}
+				return []HeavyCheck{
+					{CheckID: "unit", Result: "pass", Reads: []string{"value"}},
+					{CheckID: "slow", Result: "pass"},
+				}, nil
+			})
+			runner.Store = storePath
+			runner.NoSupersedeOrdinary = tc.noSupersedeOrdinary
+			runner.SupersedePoll = 15 * time.Millisecond
+			runner.onSupersedeTick = func() {
+				select {
+				case ticks <- struct{}{}:
+				default:
+				}
+			}
+
+			done := make(chan error, 1)
+			var attempt HeavyAttempt
+			go func() {
+				var runErr error
+				attempt, runErr = runner.RunAttempt(context.Background(), snapshotTip)
+				done <- runErr
+			}()
+
+			<-entered
+			// Ordinary landing touching the red check's Reads ("value") must not cancel the proof.
+			ordinaryTip := heavyCommit(t, root, "ordinary-touching-value")
+			if err := db.WriteTx(context.Background(), func(tx *store.Tx) error {
+				_, err := tx.Exec(`INSERT INTO landings (event_seq, item_id, run_id, head_sha, base_sha, trunk_before, trunk_after, gated_tree, landed_tree, verdict_id, result) VALUES (1, 'item-ordinary-feature', 'run-ord', ?, ?, ?, ?, 't1', 't2', 'v1', 'landed')`,
+					ordinaryTip, snapshotTip, snapshotTip, ordinaryTip)
+				return err
+			}); err != nil {
+				t.Fatalf("insert ordinary landing: %v", err)
+			}
+
+			if tc.noSupersedeOrdinary {
+				select {
+				case err := <-done:
+					t.Fatalf("proof ended prematurely when NoSupersedeOrdinary=true: %v", err)
+				default:
+				}
+				if len(ticks) > 0 {
+					t.Fatalf("expected startSupersedeWatcher to be skipped when NoSupersedeOrdinary=true, got %d ticks", len(ticks))
+				}
+			} else {
+				for len(ticks) > 0 {
+					<-ticks
+				}
+				for range 2 {
+					select {
+					case <-ticks:
+					case err := <-done:
+						t.Fatalf("proof cancelled prematurely on ordinary landing: %v", err)
+					case <-time.After(supersedeHangGuard):
+						t.Fatal("timed out waiting for supersede watcher tick")
+					}
+				}
+			}
+
+			close(release)
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatalf("RunAttempt: %v", err)
+				}
+			case <-time.After(supersedeHangGuard):
+				t.Fatal("timed out waiting for RunAttempt to finish")
+			}
+
+			if len(attempt.Runs) == 0 || attempt.Runs[0].TipSHA != snapshotTip || attempt.Runs[0].Result != "green" {
+				t.Fatalf("runs = %+v, want green run on snapshot %s", attempt.Runs, snapshotTip)
+			}
+			// refs/tillr/green must advance to at least snapshotTip (never blocked by supersession).
+			if green := heavyGit(t, root, "rev-parse", GreenRef); green != snapshotTip && green != ordinaryTip {
+				t.Fatalf("refs/tillr/green = %s, want %s (or %s)", green, snapshotTip, ordinaryTip)
+			}
+		})
 	}
 }
