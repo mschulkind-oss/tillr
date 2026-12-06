@@ -8,11 +8,12 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
 func (s *LaneStager) prepareTrunkFixerFacts(ctx context.Context, recorded stagedItem, spec StageSpec) (string, []pendingLogCopy, error) {
-	if !IsTrunkFixer(spec.ItemID) || s.Store == "" {
+	if !(IsTrunkFixer(spec.ItemID) || IsDisabledRepair(spec.ItemID)) || s.Store == "" {
 		return "", nil, nil
 	}
 	r, err := store.OpenRead(ctx, s.Store)
@@ -21,6 +22,7 @@ func (s *LaneStager) prepareTrunkFixerFacts(ctx context.Context, recorded staged
 	}
 	defer r.Close()
 	recordedLogs := map[string]string{}
+	var latestTipCheck *fixer.TipCheckPayload
 	err = r.ReadTx(ctx, func(reader *store.Reader) error {
 		rows, qErr := reader.Query(`SELECT payload FROM events WHERE kind = ? AND object_id = ? ORDER BY seq ASC`, FixerLogsKind, spec.ItemID)
 		if qErr != nil {
@@ -33,7 +35,8 @@ func (s *LaneStager) prepareTrunkFixerFacts(ctx context.Context, recorded staged
 				return sErr
 			}
 			var p struct {
-				CheckLogs map[string]string `json:"check_logs"`
+				CheckLogs map[string]string      `json:"check_logs"`
+				TipCheck  *fixer.TipCheckPayload `json:"tip_check"`
 			}
 			if json.Unmarshal([]byte(raw), &p) == nil {
 				for id, ref := range p.CheckLogs {
@@ -41,11 +44,14 @@ func (s *LaneStager) prepareTrunkFixerFacts(ctx context.Context, recorded staged
 						recordedLogs[id] = ref
 					}
 				}
+				if p.TipCheck != nil && p.TipCheck.CheckedTip != "" {
+					latestTipCheck = p.TipCheck
+				}
 			}
 		}
 		return rows.Err()
 	})
-	if err != nil || len(recordedLogs) == 0 {
+	if err != nil || (len(recordedLogs) == 0 && latestTipCheck == nil) {
 		return "", nil, err
 	}
 	seen := map[string]bool{}
@@ -133,10 +139,18 @@ func (s *LaneStager) prepareTrunkFixerFacts(ctx context.Context, recorded staged
 		}
 		checks = append(checks, EndingCheck{CheckID: id, LogRef: dst, Failing: failing})
 	}
+	tipSummary := ""
+	if latestTipCheck != nil {
+		tipSummary = fixer.FormatTipCheckSummary(*latestTipCheck)
+	}
 	if len(checks) == 0 {
-		return "", nil, nil
+		return tipSummary, nil, nil
 	}
 	var b strings.Builder
+	if tipSummary != "" {
+		b.WriteString(tipSummary)
+		b.WriteString("\n\n")
+	}
 	b.WriteString(strings.TrimRight(fixerFailureSummary(checks, excerpts), "\n"))
 	b.WriteString("\n\nFailing trunk checks, with each one's output kept with this run:\n")
 	for _, c := range checks {

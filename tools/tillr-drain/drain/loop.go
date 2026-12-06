@@ -2490,6 +2490,24 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			return l.holdStageFailed(ctx, decision, step, stepErr)
 		}
 		endPrepare := timeHandoffPhase(ctx, "stage_prepare")
+		baseSHA := mainSHA
+		if IsTrunkFixer(decision.ItemID) || IsDisabledRepair(decision.ItemID) {
+			proceed, checkedTip, tipErr := l.verifyTrunkFixerBeforeDispatch(ctx, decision)
+			if tipErr != nil {
+				endPrepare()
+				if holdErr := failStage("pre-dispatch tip verification", tipErr); holdErr != nil {
+					return nil, holdErr
+				}
+				continue
+			}
+			if !proceed {
+				endPrepare()
+				continue
+			}
+			if checkedTip != "" {
+				baseSHA = checkedTip
+			}
+		}
 		var endingCapability string
 		if request.Backend != "command" && len(request.Command) > 0 {
 			endingCapability = l.endingCapabilities[request.Command[0]]
@@ -2500,7 +2518,7 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			Kind:             decision.Kind,
 			IntakeSource:     decision.IntakeSource,
 			LaneID:           decision.LaneID, ItemID: request.ItemID, RunID: request.RunID,
-			Backend: request.Backend, BaseSHA: mainSHA, WorkingDir: request.WorkingDir,
+			Backend: request.Backend, BaseSHA: baseSHA, WorkingDir: request.WorkingDir,
 			TimeoutMS: request.TimeoutMS, BlockConflict: decision.BlockConflict, SplitCall: decision.SplitCall, RewriteCall: decision.RewriteCall, FilingRead: decision.FilingRead,
 			LeftUndone:      decision.LeftUndone,
 			RepeatedUnfixed: decision.RepeatedUnfixed,

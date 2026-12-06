@@ -3,15 +3,20 @@ package drain
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/mschulkind-oss/tillr-drain/internal/faultclear"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/internal/faultclear"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -598,4 +603,470 @@ func (l *Loop) resolveKeptProvedFixer(ctx context.Context, fixerID string) (bool
 		return nil
 	})
 	return resolved, err
+}
+
+// verifyTrunkFixerBeforeDispatch runs pre-dispatch focused tip verification for a
+// trunk fixer (fixer-main-* or repair-disabled-*) when refs/heads/main has moved
+// past the fixer's last_confirmed_red_tip (design D-TFS3). It runs outside any
+// SQLite write transaction in an isolated detached worktree at checked_tip.
+// Returning proceed=false means the fixer was either closed as resolved-elsewhere
+// or held queued after a machinery error/stall; in both cases no worker runs.
+func (l *Loop) verifyTrunkFixerBeforeDispatch(ctx context.Context, d Decision) (proceed bool, checkedTip string, err error) {
+	if !(IsTrunkFixer(d.ItemID) || IsDisabledRepair(d.ItemID)) || l.cfg.Root == "" || l.cfg.Store == "" || evaluatorNode(d) {
+		return true, "", nil
+	}
+	reqStep, hasReq := l.cfg.Steps.(RequiredCheckStep)
+	heavyStep, hasHeavy := l.cfg.Steps.(HeavyStep)
+	if !hasReq && !hasHeavy {
+		return true, "", nil
+	}
+
+	s, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return false, "", err
+	}
+	var (
+		finished            bool
+		criteriaText        string
+		lastConfirmedRedTip string
+		intermittent        bool
+	)
+	readErr := s.ReadTx(ctx, func(r *store.Reader) error {
+		declared, err := definition.ForReader(r)
+		if err != nil {
+			return err
+		}
+		var state string
+		if err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, d.ItemID).Scan(&state); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				finished = true
+				return nil
+			}
+			return err
+		}
+		if finishedState(declared.Parsed, state) {
+			finished = true
+			return nil
+		}
+		if err := r.QueryRow(`SELECT text FROM item_criteria WHERE item_id=? AND criterion_id='trunk-green'`, d.ItemID).Scan(&criteriaText); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		rows, err := r.Query(`SELECT payload FROM events WHERE kind=? AND object_id=? ORDER BY seq ASC`, FixerLogsKind, d.ItemID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var raw string
+			if sErr := rows.Scan(&raw); sErr != nil {
+				return sErr
+			}
+			var p struct {
+				RedSHA string `json:"red_sha"`
+			}
+			if json.Unmarshal([]byte(raw), &p) == nil && strings.TrimSpace(p.RedSHA) != "" {
+				lastConfirmedRedTip = strings.TrimSpace(p.RedSHA)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if lastConfirmedRedTip == "" {
+			var attachedRaw string
+			aErr := r.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_id=? ORDER BY seq DESC LIMIT 1`, fixer.FixerAttachedKind, d.ItemID).Scan(&attachedRaw)
+			if aErr == nil {
+				var p struct {
+					RedSHA string `json:"red_sha"`
+				}
+				if json.Unmarshal([]byte(attachedRaw), &p) == nil && strings.TrimSpace(p.RedSHA) != "" {
+					lastConfirmedRedTip = strings.TrimSpace(p.RedSHA)
+				}
+			} else if !errors.Is(aErr, sql.ErrNoRows) {
+				return aErr
+			}
+		}
+		intermittent, _, err = readIntermittentFixer(r, d.ItemID)
+		return err
+	})
+	s.Close()
+	if readErr != nil {
+		return false, "", readErr
+	}
+	if finished {
+		return false, "", nil
+	}
+
+	if lastConfirmedRedTip == "" {
+		if short := fixer.ExtractShortSHAFromFixer(d.ItemID, criteriaText); short != "" {
+			if full, rErr := resolveCommit(ctx, l.cfg.Root, short); rErr == nil && full != "" {
+				lastConfirmedRedTip = full
+			}
+		}
+	} else if len(lastConfirmedRedTip) < 40 {
+		if full, rErr := resolveCommit(ctx, l.cfg.Root, lastConfirmedRedTip); rErr == nil && full != "" {
+			lastConfirmedRedTip = full
+		}
+	}
+
+	currentTip, err := heavyGitOutput(ctx, l.cfg.Root, "rev-parse", "--verify", l.trunkRef()+"^{commit}")
+	if err != nil || currentTip == "" {
+		return true, "", nil
+	}
+	if lastConfirmedRedTip != "" && currentTip == lastConfirmedRedTip {
+		return true, currentTip, nil
+	}
+
+	allChecks := fixer.FixerNamedChecksAndSelectors(criteriaText)
+	if len(allChecks) == 0 {
+		return true, currentTip, nil
+	}
+
+	var (
+		goSelectors  []string
+		nonGoChecks  []string
+		unpinnableGo []string
+		skippedNonGo []string
+		activeNonGo  []string
+	)
+	for _, id := range allChecks {
+		switch {
+		case fixer.IsNamedGoTestSelector(id):
+			goSelectors = append(goSelectors, id)
+		case fixer.IsWholeModuleGoSuite(id):
+			unpinnableGo = append(unpinnableGo, id)
+		default:
+			nonGoChecks = append(nonGoChecks, id)
+		}
+	}
+
+	// Unpinnable whole-module Go suite checks only: never run 6-shard suites at dispatch.
+	if len(goSelectors) == 0 && len(nonGoChecks) == 0 && len(unpinnableGo) > 0 {
+		if err := l.resolveProvedFixers(ctx); err != nil {
+			return false, "", err
+		}
+		stillOpen, err := l.isFixerStillOpen(ctx, d.ItemID)
+		if err != nil {
+			return false, "", err
+		}
+		return stillOpen, currentTip, nil
+	}
+
+	for _, id := range nonGoChecks {
+		disjoint, dErr := fixer.NonGoReadsDisjoint(ctx, l.cfg.Root, lastConfirmedRedTip, currentTip, id)
+		if dErr == nil && disjoint {
+			skippedNonGo = append(skippedNonGo, id)
+		} else {
+			activeNonGo = append(activeNonGo, id)
+		}
+	}
+
+	// If every check is a non-Go check with untouched reads (or unpinnable go-test-*),
+	// skip replay with zero subprocesses.
+	if len(goSelectors) == 0 && len(activeNonGo) == 0 {
+		return true, currentTip, nil
+	}
+
+	checkedTip = currentTip
+	workBase := filepath.Join(l.cfg.LaneRoot, ".predispatch")
+	if l.cfg.LaneRoot == "" {
+		workBase = os.TempDir()
+	}
+	if err := os.MkdirAll(workBase, 0o755); err != nil {
+		return false, "", err
+	}
+	work, err := os.MkdirTemp(workBase, "tip-")
+	if err != nil {
+		return false, "", err
+	}
+	_ = os.RemoveAll(work)
+	defer func() {
+		_ = l.removeRevertTree(work)
+	}()
+	if err := withWorktreeRegistryLock(ctx, l.cfg.Root, func() error {
+		_, addErr := heavyGitOutput(ctx, l.cfg.Root, "worktree", "add", "--detach", work, checkedTip)
+		return addErr
+	}); err != nil {
+		l.recordAlarmEvent(ctx, alarms.TrunkReplayUnknown, "replay", "replay",
+			alarms.TrunkReplayUnknownKind, alarms.TrunkReplayClearedKind,
+			fmt.Sprintf("pre-dispatch tip worktree checkout at %s for %s failed: %v", shortSHA(checkedTip), d.ItemID, err),
+			map[string]any{"fixer_item": d.ItemID, "checked_tip": checkedTip, "error": err.Error()})
+		return false, checkedTip, nil
+	}
+
+	disabledAtTip, disabledErr := fixer.DisabledSelectorsAtDir(work)
+	if disabledErr != nil {
+		l.recordAlarmEvent(ctx, alarms.TrunkReplayUnknown, "replay", "replay",
+			alarms.TrunkReplayUnknownKind, alarms.TrunkReplayClearedKind,
+			fmt.Sprintf("pre-dispatch disabled-tests read at %s for %s failed: %v", shortSHA(checkedTip), d.ItemID, disabledErr),
+			map[string]any{"fixer_item": d.ItemID, "checked_tip": checkedTip, "error": disabledErr.Error()})
+		return false, checkedTip, nil
+	}
+
+	toRun := append(append([]string(nil), goSelectors...), activeNonGo...)
+	var (
+		passed          []string
+		absent          []string
+		failed          []string
+		disabledPassed  []string
+		disabledAbsent  []string
+		compileErrors   []string
+		machineryErrors []string
+		rawLogs         = map[string]string{}
+	)
+	// Untouched non-Go checks and unpinnable whole-module checks remain failed without running.
+	failed = append(failed, skippedNonGo...)
+	failed = append(failed, unpinnableGo...)
+
+	repairCtx := context.WithValue(ctx, heavyRepairKey{}, true)
+	for _, id := range toRun {
+		var (
+			check HeavyCheck
+			jErr  error
+		)
+		if hasReq {
+			check, jErr = reqStep.JudgeRequired(repairCtx, work, id, "")
+		} else {
+			var list []HeavyCheck
+			list, jErr = heavyStep.JudgeHeavy(context.WithValue(repairCtx, heavyUnownedKey{}, true), work, id)
+			if jErr == nil {
+				if len(list) == 1 {
+					check = list[0]
+				} else {
+					jErr = Externalf("focused pre-dispatch check %s returned %d results", id, len(list))
+				}
+			}
+		}
+		if jErr != nil {
+			if ctx.Err() != nil {
+				return false, "", ctx.Err()
+			}
+			if fixer.IsGoCompileError(check.Detail, jErr) {
+				msg := strings.TrimSpace(check.Detail)
+				if msg == "" {
+					msg = jErr.Error()
+				}
+				compileErrors = append(compileErrors, fmt.Sprintf("%s: %s", id, msg))
+				rawLogs[id] = l.persistTipCheckDetail(d.ItemID, checkedTip, id, msg)
+			} else {
+				machineryErrors = append(machineryErrors, fmt.Sprintf("%s: %v", id, jErr))
+			}
+			continue
+		}
+		classified := classifyCheck(checkresult.Observation{
+			Check:    id,
+			Commit:   checkedTip,
+			Worktree: work,
+			Source:   checkresult.HeavyCheckWord,
+			Word:     check.Result,
+		})
+		isDisabled := disabledAtTip[id]
+		switch classified.Outcome {
+		case checkresult.Pass:
+			isAbsent := check.Detail == checkresult.DetailPackageAbsent || check.Detail == checkresult.DetailFocusedTestAbsent
+			if isAbsent {
+				if isDisabled {
+					disabledAbsent = append(disabledAbsent, id)
+				} else {
+					absent = append(absent, id)
+				}
+			} else {
+				if isDisabled {
+					disabledPassed = append(disabledPassed, id)
+				} else {
+					passed = append(passed, id)
+				}
+			}
+		case checkresult.Fail:
+			failed = append(failed, id)
+			if check.LogPath != "" {
+				rawLogs[id] = check.LogPath
+			} else if check.LogRef != "" {
+				rawLogs[id] = check.LogRef
+			} else if check.Detail != "" {
+				rawLogs[id] = l.persistTipCheckDetail(d.ItemID, checkedTip, id, check.Detail)
+			}
+		default:
+			if fixer.IsGoCompileError(check.Detail, nil) {
+				compileErrors = append(compileErrors, fmt.Sprintf("%s: %s", id, strings.TrimSpace(check.Detail)))
+				rawLogs[id] = l.persistTipCheckDetail(d.ItemID, checkedTip, id, check.Detail)
+			} else {
+				machineryErrors = append(machineryErrors, fmt.Sprintf("%s: unclassified verdict %q", id, check.Result))
+			}
+		}
+	}
+
+	// Outcome 5a: machinery error or stall -> never resolve as green, keep queued, record replay-unknown alarm.
+	if len(machineryErrors) > 0 {
+		l.recordAlarmEvent(ctx, alarms.TrunkReplayUnknown, "replay", "replay",
+			alarms.TrunkReplayUnknownKind, alarms.TrunkReplayClearedKind,
+			fmt.Sprintf("pre-dispatch tip verification for %s at %s could not judge: %s", d.ItemID, shortSHA(checkedTip), strings.Join(machineryErrors, "; ")),
+			map[string]any{"fixer_item": d.ItemID, "checked_tip": checkedTip, "errors": machineryErrors})
+		return false, checkedTip, nil
+	}
+
+	l.clearAlarmEvent(ctx, "replay", "replay", alarms.TrunkReplayUnknownKind, alarms.TrunkReplayClearedKind)
+
+	// Outcome 5b: compile error -> attach compiler output to brief and dispatch.
+	if len(compileErrors) > 0 {
+		snapLogs := l.snapshotCheckLogs(filepath.Join(".fixers", d.ItemID), rawLogs)
+		payload := fixer.TipCheckPayload{
+			CheckedTip:          checkedTip,
+			LastConfirmedRedTip: lastConfirmedRedTip,
+			CompileError:        strings.Join(compileErrors, "\n\n"),
+		}
+		if err := l.recordFixerTipUpdate(ctx, d.ItemID, checkedTip, snapLogs, payload, nil); err != nil {
+			return false, "", err
+		}
+		return true, checkedTip, nil
+	}
+
+	// Outcome 4: all absent.
+	if len(failed) == 0 && len(passed) == 0 && len(disabledPassed) == 0 && (len(absent) > 0 || len(disabledAbsent) > 0) {
+		if len(disabledAbsent) == 0 {
+			reason := fmt.Sprintf("test absent at %s (%s)", checkedTip, strings.Join(absent, ", "))
+			if err := l.resolveFixerPassingOnTip(ctx, d.ItemID, checkedTip, allChecks, reason); err != nil {
+				return false, "", err
+			}
+			return false, checkedTip, nil
+		}
+		payload := fixer.TipCheckPayload{
+			CheckedTip:          checkedTip,
+			LastConfirmedRedTip: lastConfirmedRedTip,
+			Absent:              absent,
+			DisabledAbsent:      disabledAbsent,
+		}
+		if err := l.recordFixerTipUpdate(ctx, d.ItemID, checkedTip, nil, payload, nil); err != nil {
+			return false, "", err
+		}
+		return true, checkedTip, nil
+	}
+
+	// Outcome 1: full pass (zero failures, at least one pass).
+	if len(failed) == 0 && (len(passed) > 0 || len(disabledPassed) > 0) {
+		if len(disabledPassed) == 0 && len(disabledAbsent) == 0 && !intermittent {
+			reason := fmt.Sprintf("every check the fixer names (%s) passes on the trunk tip %s: another commit repaired the trunk", strings.Join(allChecks, ", "), checkedTip)
+			if err := l.resolveFixerPassingOnTip(ctx, d.ItemID, checkedTip, allChecks, reason); err != nil {
+				return false, "", err
+			}
+			return false, checkedTip, nil
+		}
+		var touching []string
+		if len(disabledPassed)+len(disabledAbsent) > 0 {
+			touching = fixer.TouchingCommitsInRange(ctx, l.cfg.Root, lastConfirmedRedTip, checkedTip, append(append([]string(nil), disabledPassed...), disabledAbsent...))
+		}
+		payload := fixer.TipCheckPayload{
+			CheckedTip:          checkedTip,
+			LastConfirmedRedTip: lastConfirmedRedTip,
+			Passed:              passed,
+			Absent:              absent,
+			DisabledPassed:      disabledPassed,
+			DisabledAbsent:      disabledAbsent,
+			TouchingCommits:     touching,
+		}
+		if err := l.recordFixerTipUpdate(ctx, d.ItemID, checkedTip, nil, payload, nil); err != nil {
+			return false, "", err
+		}
+		return true, checkedTip, nil
+	}
+
+	// Outcome 2 & 3: partial pass or still fail.
+	snapLogs := l.snapshotCheckLogs(filepath.Join(".fixers", d.ItemID), rawLogs)
+	var touching []string
+	if len(disabledPassed)+len(disabledAbsent) > 0 {
+		touching = fixer.TouchingCommitsInRange(ctx, l.cfg.Root, lastConfirmedRedTip, checkedTip, append(append([]string(nil), disabledPassed...), disabledAbsent...))
+	}
+	payload := fixer.TipCheckPayload{
+		CheckedTip:          checkedTip,
+		LastConfirmedRedTip: lastConfirmedRedTip,
+		Passed:              passed,
+		Absent:              absent,
+		Failed:              failed,
+		DisabledPassed:      disabledPassed,
+		DisabledAbsent:      disabledAbsent,
+		TouchingCommits:     touching,
+	}
+	var narrowed []string
+	if len(passed) > 0 || len(absent) > 0 {
+		// Keep still-failing tests and any still-disabled tests in scope.
+		narrowed = append(narrowed, failed...)
+		narrowed = append(narrowed, disabledPassed...)
+		narrowed = append(narrowed, disabledAbsent...)
+	}
+	if err := l.recordFixerTipUpdate(ctx, d.ItemID, checkedTip, snapLogs, payload, narrowed); err != nil {
+		return false, "", err
+	}
+	return true, checkedTip, nil
+}
+
+func (l *Loop) isFixerStillOpen(ctx context.Context, fixerID string) (bool, error) {
+	s, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return false, err
+	}
+	defer s.Close()
+	open := false
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		declared, err := definition.ForReader(r)
+		if err != nil {
+			return err
+		}
+		var state string
+		if err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, fixerID).Scan(&state); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			return err
+		}
+		open = !finishedState(declared.Parsed, state)
+		return nil
+	})
+	return open, err
+}
+
+func (l *Loop) persistTipCheckDetail(itemID, checkedTip, checkID, detail string) string {
+	dir := filepath.Join(os.TempDir(), "tillr-predispatch-logs")
+	if l.cfg.LaneRoot != "" {
+		dir = filepath.Join(l.cfg.LaneRoot, ".fixers", itemID)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return ""
+	}
+	path := filepath.Join(dir, fmt.Sprintf("tip-%s-%s.log", shortSHA(checkedTip), sanitizeLogComponent(checkID)))
+	if err := os.WriteFile(path, []byte(detail), 0o644); err != nil {
+		return ""
+	}
+	return path
+}
+
+func (l *Loop) recordFixerTipUpdate(ctx context.Context, fixerID, checkedTip string, checkLogs map[string]string, tipCheck fixer.TipCheckPayload, narrowed []string) error {
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	at := l.cfg.Now().UTC()
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		if len(narrowed) > 0 {
+			var text string
+			if err := tx.QueryRow(`SELECT text FROM item_criteria WHERE item_id=? AND criterion_id='trunk-green'`, fixerID).Scan(&text); err == nil {
+				updated := fixer.NarrowFixerCriteriaRed(text, narrowed)
+				if updated != text {
+					if err := item.SetCriterionText(tx, fixerID, "trunk-green", updated); err != nil {
+						return err
+					}
+				}
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
+		ev := map[string]any{
+			"fixer_item": fixerID,
+			"red_sha":    checkedTip,
+			"tip_check":  tipCheck,
+		}
+		if len(checkLogs) > 0 {
+			ev["check_logs"] = checkLogs
+		}
+		return appendEffectOn(tx, FixerLogsKind, "item", fixerID, ev, at)
+	})
 }
