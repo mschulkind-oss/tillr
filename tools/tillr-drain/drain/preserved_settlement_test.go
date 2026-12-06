@@ -136,7 +136,15 @@ func TestInfrastructureHoldPreservesWorkBeforeSameBackendSettlement(t *testing.T
 	}}
 	rec.State = run.StateFailedToStart
 	rec.ExitCode = nil
-	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`DROP TRIGGER IF EXISTS runs_sm_update`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE runs SET machine_state = 'running' WHERE run_id = ?`, rec.RunID); err != nil {
+			return err
+		}
+		return applyTerminal(tx, rec)
+	})
 	base := runGit(t, f.root, "rev-parse", TrunkRef)
 	out := l.settle(ctx, d, rec, "", base, "tick", l.cfg.Now(), &LoopResult{}, &PassTiming{}, nil, false)
 	if out.err != nil || out.stop != "" || started != 0 {

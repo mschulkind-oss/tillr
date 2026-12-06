@@ -66,7 +66,6 @@ func TestRunningNamesARepeatingCallEnding(t *testing.T) {
 	defer db.Close()
 	seq := h.addEvent(h.now, "run.finish", "run-loop", `{"end_cause":"repeating-call","repeating_call":{"tool":"read","args":"{\"path\":\"pass.go\"}","args_digest":"d","streak":40}}`)
 	for _, stmt := range []string{
-		`ALTER TABLE runs ADD COLUMN end_cause TEXT`,
 		`UPDATE runs SET end_cause = 'normal-exit'`,
 		`INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at, event_seq, end_cause)
 		 VALUES ('run-loop', 'item-done', 'lane-2', 'pi', 'exited', 0, 3000, 4000, ` + strconv.FormatInt(seq, 10) + `, 'repeating-call')`,
@@ -136,7 +135,6 @@ func TestRunningShowsLiveAndFinishedLoopRecoveries(t *testing.T) {
 	seqLoop := h.addEvent(h.now, "run.finish", "run-rec-loop",
 		`{"end_cause":"repeating-call","repeating_call":{"tool":"","shape":"no-tool","args":"{}","args_digest":"d","streak":10},"loop_recovery":{"count":2,"shape":"no-tool","tokens_before":25000,"tokens_after":6000}}`)
 	for _, stmt := range []string{
-		`ALTER TABLE runs ADD COLUMN end_cause TEXT`,
 		`UPDATE runs SET end_cause = 'normal-exit'`,
 		`INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at, event_seq, end_cause)
 		 VALUES ('run-rec-ok', 'item-done', 'lane-2', 'pi', 'exited', 0, 3000, 4000, ` + strconv.FormatInt(seqNormal, 10) + `, 'normal-exit')`,

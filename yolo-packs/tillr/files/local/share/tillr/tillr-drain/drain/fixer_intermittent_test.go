@@ -743,7 +743,7 @@ func TestSettleResolvedFixerRunsAcrossPass(t *testing.T) {
 			name: "resumed-segment",
 			verify: func(t *testing.T, f refusalLoopFixture, l *Loop, fixer, runID string, started time.Time) {
 				claimFixerLease(t, f, runID, fixer, "lane-1", "fixture", started)
-				recordFixerRunExit(t, f, runID, fixer, "lane-1", "fixture", started, started.Add(time.Second), 0, run.EndNormalExit, "fixture/r", 10, 0.01)
+				recordFixerRunExit(t, f, runID, fixer, "lane-1", "fixture", started, started.Add(time.Second), 1, run.EndNormalExit, "fixture/r", 10, 0.01)
 				fixtureWrite(t, f, func(tx *store.Tx) error {
 					if _, err := run.ClaimLease(ctx, tx, run.Request{
 						RunID: runID, ItemID: fixer, Backend: "fixture",

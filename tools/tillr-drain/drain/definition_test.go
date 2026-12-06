@@ -231,6 +231,10 @@ func TestConflictAnswerUsesDefinitionBlockedState(t *testing.T) {
 	defer s.Close()
 	d := defaultDefinition()
 	d.States = append(d.States, "waiting-for-answer")
+	d.Transitions = append(d.Transitions,
+		definition.Transition{From: "in-queue", To: "waiting-for-answer"},
+		definition.Transition{From: "blocked", To: "waiting-for-answer"},
+	)
 	d.Blocked = "waiting-for-answer"
 	raw, err := json.Marshal(d)
 	if err != nil {

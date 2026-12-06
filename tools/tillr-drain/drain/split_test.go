@@ -542,6 +542,9 @@ func TestWhyReportsSplitParentAndParts(t *testing.T) {
 
 	// Landing all required parts surfaces closing check wait with split count prefix.
 	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`DROP TRIGGER IF EXISTS items_sm_update`); err != nil {
+			return err
+		}
 		_, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id=?`, parts["second"])
 		return err
 	})

@@ -124,6 +124,9 @@ func setupCommentSettleLoop(t *testing.T, indexFile string, steps *commentSettle
 		if _, err := tx.Exec(`DELETE FROM item_criteria WHERE item_id = 'item-seed-unused'`); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(`DROP TRIGGER IF EXISTS items_sm_delete`); err != nil {
+			return err
+		}
 		_, err := tx.Exec(`DELETE FROM items WHERE item_id = 'item-seed-unused'`)
 		return err
 	})

@@ -110,7 +110,7 @@ sys.exit(1 if mode in ('fail','report-fail') else 2 if mode=='fault' else 0)
 	runGit(t, f.root, "commit", "-qm", "command fixture")
 	// Only this item participates; a sibling landing would obscure trunk invariance.
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE items SET state='retired' WHERE item_id='item-b'`)
+		_, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id='item-b'`)
 		return err
 	})
 	steps := &commandSteps{workflowSteps: workflowSteps{t: t, f: f}, escapeCommit: mode == "escape-commit"}
@@ -266,7 +266,7 @@ func TestCommandSkippableExit77AndUnoptedFault(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f, l, steps := workflowLoopFixture(t, "")
 			fixtureWrite(t, f, func(tx *store.Tx) error {
-				_, err := tx.Exec(`UPDATE items SET state='retired' WHERE item_id='item-b'`)
+				_, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id='item-b'`)
 				return err
 			})
 			script := "import sys; sys.exit(77)\n"
@@ -342,7 +342,7 @@ func TestCommandPreconditionSkipAndRequiresNodesHoldOnFail(t *testing.T) {
 	t.Run("precondition-skip-zero-agent-launch", func(t *testing.T) {
 		f, l, _ := workflowLoopFixture(t, "")
 		fixtureWrite(t, f, func(tx *store.Tx) error {
-			_, err := tx.Exec(`UPDATE items SET state='retired' WHERE item_id='item-b'`)
+			_, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id='item-b'`)
 			return err
 		})
 		scriptPath := filepath.Join(f.root, "tools/item-a/pre77.py")
@@ -389,7 +389,7 @@ func TestCommandPreconditionSkipAndRequiresNodesHoldOnFail(t *testing.T) {
 	t.Run("requires-nodes-hold-on-fail", func(t *testing.T) {
 		f, l, _ := workflowLoopFixture(t, "")
 		fixtureWrite(t, f, func(tx *store.Tx) error {
-			_, err := tx.Exec(`UPDATE items SET state='retired' WHERE item_id='item-b'`)
+			_, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id='item-b'`)
 			return err
 		})
 		prePath := filepath.Join(f.root, "tools/item-a/pre0.py")
@@ -444,7 +444,7 @@ func TestCommandPreconditionSkipAndRequiresNodesHoldOnFail(t *testing.T) {
 func TestCommandSkipPropagationAndOptionalInputBrief(t *testing.T) {
 	f, l, _ := workflowLoopFixture(t, "")
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE items SET state='retired' WHERE item_id='item-b'`)
+		_, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id='item-b'`)
 		return err
 	})
 	prePath := filepath.Join(f.root, "tools/item-a/pre77.py")

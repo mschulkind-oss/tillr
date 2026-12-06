@@ -37,6 +37,10 @@ func plannerFixtureDefinition(t *testing.T) definition.Definition {
 	}
 	d.Name = "findings"
 	d.States = append(d.States, "ready-to-run", "confirmed", "waiting")
+	d.Transitions = append(d.Transitions,
+		definition.Transition{From: "in-queue", To: "ready-to-run"},
+		definition.Transition{From: "landed", To: "confirmed"},
+	)
 	d.Ready, d.Blocked = "ready-to-run", "waiting"
 	d.Finished = []string{"confirmed", "closed"}
 	d.Prerequisites = nil
@@ -82,6 +86,9 @@ func TestPlannerDefinitionLifecycle(t *testing.T) {
 	}
 	// A Git terminal state is not a finished state of this definition.
 	err = s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		if _, err := tx.Exec(`DROP TRIGGER IF EXISTS items_sm_update`); err != nil {
+			return err
+		}
 		_, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='blocker'`)
 		return err
 	})

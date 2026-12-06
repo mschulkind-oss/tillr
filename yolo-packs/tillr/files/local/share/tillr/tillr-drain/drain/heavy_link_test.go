@@ -20,10 +20,15 @@ func insertOpenTestFixItem(t *testing.T, s *store.Store, id, title, state, words
 	t.Helper()
 	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
 		if _, err := tx.Exec(
-			`INSERT INTO items(item_id, title, state, rank, updated_at) VALUES(?, ?, ?, 'a', 1000)`,
-			id, title, state,
+			`INSERT INTO items(item_id, title, state, rank, updated_at) VALUES(?, ?, 'in-queue', 'a', 1000)`,
+			id, title,
 		); err != nil {
 			return err
+		}
+		if state != StateInQueue {
+			if _, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = ?`, state, id); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(
 			`INSERT INTO events(kind, ts, object_type, object_id, payload) VALUES('item.item', 1000, 'item', ?, json_object('state', ?))`,

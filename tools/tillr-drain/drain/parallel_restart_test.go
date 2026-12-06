@@ -56,6 +56,9 @@ func TestParallelReadersEndRunsFindsSiblingsAfterPrimaryFinished(t *testing.T) {
 	}
 	drainOwned(t, l, result)
 	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`DROP TRIGGER IF EXISTS runs_sm_delete`); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`DELETE FROM runs WHERE run_id IN ('run-item-a-a1-n3','run-item-a-a1-n4')`); err != nil {
 			return err
 		}

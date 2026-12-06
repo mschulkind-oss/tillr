@@ -313,6 +313,9 @@ func TestWhyReportsSharedLaneSurvivorAfterLateReap(t *testing.T) {
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		// Replay the state at replacement: the primary and other siblings
 		// finished, but this sibling's first segment still owns the group lease.
+		if _, err := tx.Exec(`DROP TRIGGER IF EXISTS runs_sm_delete`); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`DELETE FROM runs WHERE run_id=?`, sibling.RunID); err != nil {
 			return err
 		}

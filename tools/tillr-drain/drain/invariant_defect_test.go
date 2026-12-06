@@ -307,6 +307,9 @@ func TestInvariantTransientSuppressedAcrossFullPass(t *testing.T) {
 		if _, err := tx.Exec(`UPDATE items SET state = 'landed' WHERE item_id = 'item-landed'`); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(`DROP TRIGGER IF EXISTS items_sm_update`); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`UPDATE items SET state = 'in-progress' WHERE item_id = 'item-dead'`); err != nil {
 			return err
 		}

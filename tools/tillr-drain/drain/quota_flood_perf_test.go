@@ -32,8 +32,11 @@ func TestMeasureExaminationEventFloodPlanRead(t *testing.T) {
 		for i := 0; i < 2000; i++ {
 			itemID := fmt.Sprintf("item-closed-%04d", i)
 			runID := fmt.Sprintf("run-closed-%04d", i)
-			if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at, event_seq) VALUES(?, ?, 'landed', ?, 1)`,
+			if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at, event_seq) VALUES(?, ?, 'in-queue', ?, 1)`,
 				itemID, itemID, at.UnixMilli()); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE items SET state = 'landed' WHERE item_id = ?`, itemID); err != nil {
 				return err
 			}
 			if _, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES(?, ?, ?, 'pi', 'exited', ?, ?)`,

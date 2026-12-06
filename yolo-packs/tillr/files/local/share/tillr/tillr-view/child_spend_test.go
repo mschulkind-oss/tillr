@@ -84,11 +84,6 @@ func TestRunSpendRollupsSplitParentAndChildAndTolerateMinimalRuns(t *testing.T) 
 
 func TestRunSpendRollupsAndPassSpendCarryChildShares(t *testing.T) {
 	h := newServeHarness(t)
-	perfExec(t, h, `ALTER TABLE runs ADD COLUMN child_runs INTEGER`)
-	perfExec(t, h, `ALTER TABLE runs ADD COLUMN child_tokens INTEGER`)
-	perfExec(t, h, `ALTER TABLE runs ADD COLUMN child_cost_usd REAL`)
-	perfExec(t, h, `ALTER TABLE runs ADD COLUMN parent_read_calls INTEGER`)
-	perfExec(t, h, `ALTER TABLE runs ADD COLUMN parent_search_bash_calls INTEGER`)
 	perfExec(t, h, `INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,usage_tokens,usage_cost_usd,child_runs,child_tokens,child_cost_usd,parent_read_calls,parent_search_bash_calls)
  VALUES('split','item-seed-02','lane-1','claude','exited',1,2,1000,2.0,2,300,0.5,4,7)`)
 	perfExec(t, h, `CREATE TABLE IF NOT EXISTS drain_pass_spend(pass_id TEXT,run_id TEXT,carried_over INTEGER,usage_tokens INTEGER,usage_cost_usd REAL,PRIMARY KEY(pass_id,run_id))`)

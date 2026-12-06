@@ -18,7 +18,7 @@ import (
 func TestWhyChangesWithPlannerHoldRule(t *testing.T) {
 	f, l := passFixture(t, "blocker", "dependent")
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE items SET state='custom-done' WHERE item_id='blocker'; INSERT INTO item_edges(item_id,blocked_by) VALUES ('dependent','blocker'); INSERT INTO lanes(lane_id,state) VALUES ('lane-1','idle')`)
+		_, err := tx.Exec(`DROP TRIGGER IF EXISTS items_sm_update; UPDATE items SET state='custom-done' WHERE item_id='blocker'; INSERT INTO item_edges(item_id,blocked_by) VALUES ('dependent','blocker'); INSERT INTO lanes(lane_id,state) VALUES ('lane-1','idle')`)
 		return err
 	})
 	s := openFixture(t, f.storePath)

@@ -31,7 +31,7 @@ func TestTrunkRewritesResolveRefsStaleBaseAndLandingCalls(t *testing.T) {
 		if _, err := tx.Exec(`INSERT INTO trunk_rewrites(old_sha,new_sha,recorded_at) VALUES(?,?,?)`, old, replacement, at); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE items SET state='done' WHERE item_id='item-old'`); err != nil {
+		if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='item-old'`); err != nil {
 			return err
 		}
 		receipt, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES

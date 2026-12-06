@@ -697,6 +697,9 @@ func legacyItemState(t *testing.T, storePath, itemID, state string) {
 	}
 	defer s.Close()
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`DROP TRIGGER IF EXISTS items_sm_update`); err != nil {
+			return err
+		}
 		_, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = ?`, state, itemID)
 		return err
 	}); err != nil {

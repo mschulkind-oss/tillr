@@ -147,7 +147,10 @@ func (h *revertHarness) land(item, name, content string) string {
 	sha := heavyGit(h.t, h.root, "rev-parse", "HEAD")
 	h.seq++
 	if err := writeFixture(h.path, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO items(item_id,title,state,rank,updated_at) VALUES(?,?,?,?,0)`, item, item, StateLanded, item); err != nil {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO items(item_id,title,state,rank,updated_at) VALUES(?,?,?,?,0)`, item, item, StateInQueue, item); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = ? AND state != ?`, StateLanded, item, StateLanded); err != nil {
 			return err
 		}
 		return recordFixtureLanding(tx, item, "run-"+item, sha, h.seq)

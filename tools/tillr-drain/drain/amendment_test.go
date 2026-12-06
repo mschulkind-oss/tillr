@@ -1367,7 +1367,7 @@ func TestCancelStaleEditedRunAndRedispatchCleanly(t *testing.T) {
 	t0 := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
 	var reqID string
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`UPDATE items SET state='done' WHERE item_id=?`, itemID); err != nil {
+		if _, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id=?`, itemID); err != nil {
 			return err
 		}
 		env, err := item.FileRequest(ctx, tx, item.RequestFiling{

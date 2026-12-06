@@ -205,7 +205,10 @@ func testHoldBeforeClaim(t *testing.T, moveTrunk bool) {
 			name: "unlanded-blocker",
 			setup: func(t *testing.T, f refusalLoopFixture, _ *Loop) {
 				fixtureWrite(t, f, func(tx *store.Tx) error {
-					if _, err := tx.Exec(`INSERT INTO items(item_id, title, body_ref, state, updated_at) VALUES ('item-blocker', 'blocker', 'briefs/blocker.md', 'landed', 1000)`); err != nil {
+					if _, err := tx.Exec(`INSERT INTO items(item_id, title, body_ref, state, updated_at) VALUES ('item-blocker', 'blocker', 'briefs/blocker.md', 'in-queue', 1000)`); err != nil {
+						return err
+					}
+					if _, err := tx.Exec(`UPDATE items SET state = 'landed' WHERE item_id = 'item-blocker'`); err != nil {
 						return err
 					}
 					_, err := tx.Exec(`INSERT INTO item_edges(item_id, blocked_by) VALUES ('item-a', 'item-blocker')`)

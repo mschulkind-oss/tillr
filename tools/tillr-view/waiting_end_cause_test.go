@@ -29,7 +29,6 @@ func TestWaitingHeldLastRunEndCause(t *testing.T) {
 	} {
 		t.Run(tc.label, func(t *testing.T) {
 			h := newServeHarness(t)
-			h.exec(`ALTER TABLE runs ADD COLUMN end_cause TEXT`)
 			h.exec(`DELETE FROM dispatches`)
 			h.exec(`INSERT INTO dispatches (decision_id,item_id,action,reason,dispatched_at) VALUES ('held','item-seed-02','hold','run-unjudged',9000)`)
 			h.exec(`INSERT INTO runs (run_id,item_id,lane_id,backend,state,started_at,finished_at,artifact_refs,event_seq,end_cause) VALUES

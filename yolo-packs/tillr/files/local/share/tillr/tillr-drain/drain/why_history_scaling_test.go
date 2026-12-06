@@ -48,9 +48,12 @@ func seedWhyHistoryStore(t *testing.T, finishedCount int) string {
 			}
 			at := baseAt.Add(time.Duration(i) * time.Minute)
 			if _, err := tx.Exec(
-				`INSERT INTO items(item_id, title, state, updated_at, close_reason) VALUES (?, ?, ?, ?, ?)`,
-				itemID, "Finished "+itemID, state, at.UnixMilli(), closeReason,
+				`INSERT INTO items(item_id, title, state, updated_at, close_reason) VALUES (?, ?, 'in-queue', ?, ?)`,
+				itemID, "Finished "+itemID, at.UnixMilli(), closeReason,
 			); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = ?`, state, itemID); err != nil {
 				return err
 			}
 			if _, err := tx.Exec(
@@ -169,13 +172,13 @@ func seedWhyHistoryStore(t *testing.T, finishedCount int) string {
 		if _, err := tx.Exec(
 			`INSERT INTO items(item_id, title, state, updated_at, rank) VALUES
 			 ('open-ready', 'Open Ready', 'in-queue', ?, '001'),
-			 ('open-blocked', 'Open Blocked', 'blocked', ?, '002'),
+			 ('open-blocked', 'Open Blocked', 'in-queue', ?, '002'),
 			 ('open-held', 'Open Held', 'in-queue', ?, '003')`,
 			openAt.UnixMilli(), openAt.UnixMilli(), openAt.UnixMilli(),
 		); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE items SET waiting_on='{"waiter":"owner","reason":"owner review"}' WHERE item_id='open-blocked'`); err != nil {
+		if _, err := tx.Exec(`UPDATE items SET state='blocked', waiting_on='{"waiter":"owner","reason":"owner review"}' WHERE item_id='open-blocked'`); err != nil {
 			return err
 		}
 		heldID := "open-held"

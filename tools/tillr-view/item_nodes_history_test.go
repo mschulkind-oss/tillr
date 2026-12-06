@@ -16,7 +16,6 @@ func TestItemGraphHistoryRestartKeepsAttempt(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newServeHarness(t)
-			h.exec(`ALTER TABLE runs ADD COLUMN end_cause TEXT`)
 			h.exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,exit_code,started_at,finished_at,artifact_refs,event_seq,end_cause) VALUES
  (?, 'item-seed-02','lane-a','pi','paused',NULL,2000,2100,'[]',11,'restart'),
  (?, 'item-seed-02','lane-a','pi','exited',0,2200,2300,'[]',12,'normal-exit'),

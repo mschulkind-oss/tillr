@@ -155,7 +155,7 @@ func seedTraceChecks(t *testing.T, h *serveHarness) {
 	for _, stmt := range []string{
 		`INSERT INTO gate_spans VALUES ('plan-span','gate-trace','','verdict-1','run-1','tick-1','plan','plan','plan','pass',3000000001,5000000009,'{}','{}')`,
 		`INSERT INTO gate_spans VALUES ('check-span','gate-trace','plan-span','verdict-1','run-1','tick-1','unit','check','unit tests','pass',3100000003,4900000007,'{}','{"command":"go test"}')`,
-		`INSERT INTO runs VALUES ('run-3','item-seed-02','lane-b','claude','finished',0,3000,4000,'[]',3,NULL,NULL)`,
+		`INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at, artifact_refs, event_seq, usage_tokens, usage_cost_usd) VALUES ('run-3','item-seed-02','lane-b','claude','finished',0,3000,4000,'[]',3,NULL,NULL)`,
 		`INSERT INTO dispatches VALUES ('decision-3','item-seed-02','lane-b','run-3','dispatch','ready',1500)`,
 	} {
 		if _, err := db.Exec(stmt); err != nil {

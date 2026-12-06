@@ -166,8 +166,11 @@ func TestIdleLoopDoesNotReplanUnchangedHeldItems(t *testing.T) {
 	// A new item wakes the loop to plan again.
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		now := l.cfg.Now().UTC().UnixMilli()
-		_, err := tx.Exec(`INSERT INTO items(item_id, state, title, rank, updated_at) VALUES (?, ?, ?, ?, ?)`,
-			"held-new", StateBlocked, "new held item", "zzzz", now)
+		if _, err := tx.Exec(`INSERT INTO items(item_id, state, title, rank, updated_at) VALUES (?, ?, ?, ?, ?)`,
+			"held-new", StateInQueue, "new held item", "zzzz", now); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = ?`, StateBlocked, "held-new")
 		return err
 	})
 	pass()

@@ -5,6 +5,9 @@
 -- depend on a writer in-process. Only the columns the serve face reads are declared: a
 -- column the real table gained and this one lacks shows up as a failing case here, not
 -- as a silent pass.
+DROP TRIGGER IF EXISTS runs_sm_delete;
+DROP TRIGGER IF EXISTS lanes_sm_delete;
+
 CREATE TABLE IF NOT EXISTS items (
   item_id    TEXT PRIMARY KEY,
   title      TEXT NOT NULL,

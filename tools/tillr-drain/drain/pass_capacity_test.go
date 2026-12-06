@@ -68,7 +68,10 @@ func TestPassEmitsDrainCapacityOnlyOnChange(t *testing.T) {
 
 	// Adding a blocked item changes idle_reasons, so the next pass emits a new event.
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES('item-blocked','Blocked item','blocked',1)`)
+		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES('item-blocked','Blocked item','in-queue',1)`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE items SET state = 'blocked' WHERE item_id = 'item-blocked'`)
 		return err
 	})
 	if stop, err := l.pass(context.Background(), &result); err != nil || stop != StopQueueDrained {

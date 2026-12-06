@@ -33,7 +33,7 @@ func TestShadowStatePartition(t *testing.T) {
 	writeStore(t, path, func(db *sql.DB) {
 		for _, q := range []string{
 			`CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, item_id TEXT, lane_id TEXT NOT NULL, backend TEXT NOT NULL, state TEXT NOT NULL, started_at INTEGER NOT NULL, finished_at INTEGER NOT NULL)`,
-			`INSERT INTO runs VALUES ('r1','stuck','l1','b','running',1,0)`,
+			`INSERT INTO runs (run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES ('r1','stuck','l1','b','running',1,0)`,
 		} {
 			mustExec(t, db, q)
 		}

@@ -434,7 +434,10 @@ func TestWorktreeCollectPoolLaneEndedRunScratch(t *testing.T) {
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO items(item_id,title,state,updated_at,seat) VALUES('item-pool-inqueue','inqueue',?,?, '')`, StateInQueue, now); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO items(item_id,title,state,waiting_on,updated_at,seat) VALUES('item-pool-waiting','waiting',?,'{"waiter":"owner"}',?, '')`, StateBlocked, now); err != nil {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO items(item_id,title,state,waiting_on,updated_at,seat) VALUES('item-pool-waiting','waiting',?,'{"waiter":"owner"}',?, '')`, StateInQueue, now); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = 'item-pool-waiting'`, StateBlocked); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO items(item_id,title,state,updated_at,seat) VALUES('item-pool-paused','paused',?,?, '')`, StateInQueue, now); err != nil {

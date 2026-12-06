@@ -46,7 +46,10 @@ func TestWhyLandedCosts(t *testing.T) {
 		}
 		for i := 1; i <= 21; i++ {
 			id := fmt.Sprintf("cost-%02d", i)
-			if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at,seat) VALUES(?,?,'landed',0,'')`, id, id); err != nil {
+			if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at,seat) VALUES(?,?,'in-queue',0,'')`, id, id); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE items SET state = 'landed' WHERE item_id = ?`, id); err != nil {
 				return err
 			}
 			if _, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,usage_cost_usd) VALUES(?,?,'cost-lane','pi','exited',0,0,?)`, id, id, float64(i)); err != nil {

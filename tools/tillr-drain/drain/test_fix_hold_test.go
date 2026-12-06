@@ -888,7 +888,7 @@ func TestHeldCandidateReleasedWhenFixerClosedWithLandedFixReason(t *testing.T) {
 				if _, err := tx.Exec(`UPDATE items SET rank='a' WHERE item_id=?`, candID); err != nil {
 					return err
 				}
-				_, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id=?`, otherFixID)
+				_, err := tx.Exec(`UPDATE items SET state='blocked' WHERE item_id=?`, otherFixID)
 				return err
 			})
 
@@ -940,6 +940,9 @@ func TestHeldCandidateReleasedWhenFixerClosedWithLandedFixReason(t *testing.T) {
 			closeReason := "duplicate: already fixed in " + repairedTip[:12]
 			if tc.byItemRef {
 				fixtureWrite(t, f, func(tx *store.Tx) error {
+					if _, err := tx.Exec(`UPDATE items SET state='in-queue' WHERE item_id=?`, otherFixID); err != nil {
+						return err
+					}
 					_, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id=?`, otherFixID)
 					return err
 				})

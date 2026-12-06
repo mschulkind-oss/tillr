@@ -88,7 +88,10 @@ func TestKeptLaneAppendsRegisteredEventAndDeduplicates(t *testing.T) {
 		},
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at,seat) VALUES('item-foreign','item-foreign','landed',0,'')`); err != nil {
+		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at,seat) VALUES('item-foreign','item-foreign','in-queue',0,'')`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET state = 'landed' WHERE item_id = 'item-foreign'`); err != nil {
 			return err
 		}
 		if err := appendEffect(tx, dispatchStartedKind, foreignRunID, foreignWork, l.cfg.Now().Add(-time.Minute)); err != nil {

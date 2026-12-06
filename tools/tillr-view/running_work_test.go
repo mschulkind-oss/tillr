@@ -55,8 +55,6 @@ func TestRunningWorkSummaryAndEndpoint(t *testing.T) {
 	now := h.srv.clock()
 	h.exec(`DELETE FROM lanes`)
 	h.exec(`DELETE FROM runs`)
-	h.exec(`ALTER TABLE runs ADD COLUMN seat TEXT`)
-	h.exec(`ALTER TABLE runs ADD COLUMN node TEXT`)
 	h.exec(`INSERT INTO lanes(lane_id,state,run_id,leased_until) VALUES
 		('lane-1','leased','run-ord',?),
 		('express-1','leased','run-exp',?),
@@ -149,9 +147,6 @@ func TestItemNodeExecutionsIncludeSegmentsLogLeaseEndingSpend(t *testing.T) {
 	h.exec(`DELETE FROM lanes`)
 	h.exec(`DELETE FROM runs`)
 	h.exec(`INSERT INTO lanes(lane_id,state,run_id,leased_until) VALUES('lane-1','leased','run-exec-1',NULL)`)
-	h.exec(`ALTER TABLE runs ADD COLUMN seat TEXT`)
-	h.exec(`ALTER TABLE runs ADD COLUMN node TEXT`)
-	h.exec(`ALTER TABLE runs ADD COLUMN end_cause TEXT`)
 	h.exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,seat,node,state,exit_code,started_at,finished_at,usage_tokens,usage_cost_usd,end_cause,event_seq) VALUES
 		('run-exec-1','item-seed-02','lane-1','pi','build','n1','running',NULL,1000,0,NULL,NULL,'',0)`)
 	h.exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES(2500,'run.resume','run','run-exec-1','{}')`)
@@ -201,8 +196,6 @@ func TestRunningWorkCountsCommentDeskAsExpress(t *testing.T) {
 	h.exec(`UPDATE items SET item_id = 'item-comments-example-1', express = 0 WHERE item_id = 'item-seed-03'`)
 	h.exec(`DELETE FROM lanes`)
 	h.exec(`DELETE FROM runs`)
-	h.exec(`ALTER TABLE runs ADD COLUMN seat TEXT`)
-	h.exec(`ALTER TABLE runs ADD COLUMN node TEXT`)
 	h.exec(`INSERT INTO lanes(lane_id,state,run_id,leased_until) VALUES('desk-example','leased','run-desk',?)`, now.Add(5*time.Minute).UnixMilli())
 	h.exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,seat,node,state,started_at,finished_at,event_seq) VALUES
 		('run-desk','item-comments-example-1','desk-example','pi','design','n1','running',?,0,0)`, now.Add(-10*time.Second).UnixMilli())

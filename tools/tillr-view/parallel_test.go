@@ -70,7 +70,7 @@ func TestParallelReadersWaitingCountsNodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	for _, statement := range []string{`CREATE TABLE read_only_runs(run_id TEXT PRIMARY KEY,group_id TEXT,item_id TEXT,lane_id TEXT,settled INTEGER)`, `INSERT INTO lanes(lane_id,state,run_id) VALUES('parallel-lane','leased','n1')`} {
+	for _, statement := range []string{`CREATE TABLE IF NOT EXISTS read_only_runs(run_id TEXT PRIMARY KEY,group_id TEXT,item_id TEXT,lane_id TEXT,settled INTEGER)`, `INSERT INTO lanes(lane_id,state,run_id) VALUES('parallel-lane','leased','n1')`} {
 		if _, err = db.Exec(statement); err != nil {
 			t.Fatal(err)
 		}

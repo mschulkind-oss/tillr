@@ -11,7 +11,6 @@ import (
 
 func TestEndedRunsRemainInItemSpendAndMissingRunMakesLowerBound(t *testing.T) {
 	h := newServeHarness(t)
-	perfExec(t, h, `ALTER TABLE runs ADD COLUMN end_cause TEXT`)
 	perfExec(t, h, `DELETE FROM runs`)
 	perfExec(t, h, `INSERT INTO runs(run_id,item_id,lane_id,backend,state,end_cause,started_at,finished_at,usage_tokens,usage_cost_usd) VALUES
  ('ended-1','item-seed-02','lane-a','pi','exited','signal',1200,1300,1500,.03),

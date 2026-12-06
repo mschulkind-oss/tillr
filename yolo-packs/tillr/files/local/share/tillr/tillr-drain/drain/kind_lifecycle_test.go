@@ -58,6 +58,7 @@ func TestTwoKindPlanAndCrossKindBlockedBy(t *testing.T) {
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`
+			DROP TRIGGER IF EXISTS items_sm_update;
 			UPDATE items SET kind='finding', state='triage' WHERE item_id='finding-ready';
 			UPDATE items SET kind='finding', state='confirmed' WHERE item_id='finding-confirmed';
 			UPDATE items SET kind='finding', state='closed' WHERE item_id='finding-closed';

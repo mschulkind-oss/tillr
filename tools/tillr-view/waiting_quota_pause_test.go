@@ -34,7 +34,7 @@ func TestWaitingQuotaPauseReadsRunAndBackendReopening(t *testing.T) {
 	now := time.Now().UTC()
 	reset := now.Add(time.Hour).Truncate(time.Second)
 	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
-		for _, ddl := range []string{quota.DDL, `CREATE TABLE quota_pauses(run_id TEXT,item_id TEXT,lane_id TEXT,backend TEXT,state TEXT,paused_at INTEGER)`} {
+		for _, ddl := range []string{quota.DDL, `CREATE TABLE IF NOT EXISTS quota_pauses(run_id TEXT,item_id TEXT,lane_id TEXT,backend TEXT,state TEXT,paused_at INTEGER)`} {
 			if _, err := tx.Exec(ddl); err != nil {
 				return err
 			}

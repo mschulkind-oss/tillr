@@ -63,7 +63,7 @@ func seedClosedBackendWithFailedProbe(
 		if _, err := tx.Append(event.Event{Kind: run.FinishKind, ObjectType: "run", ObjectID: &runID, At: now, Payload: finishPayload}); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO items (item_id, title, kind, state, updated_at) VALUES (?, 'Held item', 'work', 'in-progress', ?)`, itemID, now.UnixMilli()); err != nil {
+		if _, err := tx.Exec(`INSERT INTO items (item_id, title, kind, state, updated_at) VALUES (?, 'Held item', 'work', 'in-queue', ?)`, itemID, now.UnixMilli()); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`INSERT INTO dispatches (item_id, lane_id, run_id, seat, action, reason, deferred_by, dispatched_at) VALUES (?, 'lane-1', ?, 'build', 'hold', 'backend-closed', ?, ?)`, itemID, runID, backend, now.UnixMilli()); err != nil {

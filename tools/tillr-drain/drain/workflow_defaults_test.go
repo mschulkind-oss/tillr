@@ -48,7 +48,7 @@ func (s *defaultWorkflowSteps) Run(ctx context.Context, req run.Request) (run.Re
 func defaultWorkflowFixture(t *testing.T) (refusalLoopFixture, *Loop, *defaultWorkflowSteps) {
 	f, l, old := workflowLoopFixture(t, "")
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE items SET state='done' WHERE item_id='item-b'`)
+		_, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id='item-b'`)
 		return err
 	})
 	steps := &defaultWorkflowSteps{old}
@@ -189,7 +189,7 @@ func TestSeatWorkflowTrunkFixerIsOneNode(t *testing.T) {
 		if _, err := tx.Exec(`UPDATE items SET seat='build',allowed_paths='["tools/item-a/"]',body_ref='briefs/item-a.md' WHERE item_id=?`, id); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`UPDATE items SET state='done' WHERE item_id='item-a'`)
+		_, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id='item-a'`)
 		return err
 	})
 	for _, p := range mustPlan(t, l) {

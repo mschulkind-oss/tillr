@@ -91,7 +91,8 @@
       "tools/tillr-watch/rules/": [
         "TestDrainRepeatedItemConflictsRuleCountsDistinctConflictIDsAcrossRetryReraise",
         "TestShippedBackendClosedRuleWithRealProducers",
-        "TestShippedRestartUnansweredRuleWithRealProducer"
+        "TestShippedRestartUnansweredRuleWithRealProducer",
+        "TestShippedRollFailedRule"
       ],
       "tools/tillr/": [
         "TestArchitecture"
@@ -241,6 +242,17 @@
   "github.com/mschulkind-oss/tillr-drain/internal/flowgraph": {
     "reads": [
       "tools/tillr-drain/drain/testdata/workflow-check/"
+    ]
+  },
+  "github.com/mschulkind-oss/tillr-drain/internal/outsidework": {
+    "builds": [],
+    "read_tests": {
+      "tools/tillr-run/backends/": [
+        "TestOutsideWorkTriageBriefPassesPreflight"
+      ]
+    },
+    "reads": [
+      "tools/tillr-run/backends/"
     ]
   },
   "github.com/mschulkind-oss/tillr-drain/internal/policy": {
@@ -626,47 +638,61 @@
     ],
     "read_tests": {
       "tools/gate/go-test-edges.json": [
-        "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards"
+        "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards",
+        "TestShardsLandlockPolicyGrantsTillrViewForTillrBuilders"
       ],
       "tools/tillr-cli/": [
-        "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards"
+        "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards",
+        "TestShardsLandlockPolicyGrantsTillrViewForTillrBuilders"
       ],
       "tools/tillr-drain/": [
         "TestDrainNameParity",
-        "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards"
+        "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards",
+        "TestShardsLandlockPolicyGrantsTillrViewForTillrBuilders"
       ],
       "tools/tillr-gate/": [
-        "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards"
+        "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards",
+        "TestShardsLandlockPolicyGrantsTillrViewForTillrBuilders"
       ],
       "tools/tillr-item/": [
-        "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards"
+        "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards",
+        "TestShardsLandlockPolicyGrantsTillrViewForTillrBuilders"
       ],
       "tools/tillr-land/": [
-        "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards"
+        "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards",
+        "TestShardsLandlockPolicyGrantsTillrViewForTillrBuilders"
       ],
       "tools/tillr-loop/": [
-        "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards"
+        "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards",
+        "TestShardsLandlockPolicyGrantsTillrViewForTillrBuilders"
       ],
       "tools/tillr-roll/": [
-        "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards"
+        "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards",
+        "TestShardsLandlockPolicyGrantsTillrViewForTillrBuilders"
       ],
       "tools/tillr-run/": [
-        "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards"
+        "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards",
+        "TestShardsLandlockPolicyGrantsTillrViewForTillrBuilders"
       ],
       "tools/tillr-store/": [
-        "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards"
+        "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards",
+        "TestShardsLandlockPolicyGrantsTillrViewForTillrBuilders"
       ],
       "tools/tillr-trace/": [
-        "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards"
+        "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards",
+        "TestShardsLandlockPolicyGrantsTillrViewForTillrBuilders"
       ],
       "tools/tillr-view/": [
-        "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards"
+        "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards",
+        "TestShardsLandlockPolicyGrantsTillrViewForTillrBuilders"
       ],
       "tools/tillr-watch/": [
-        "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards"
+        "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards",
+        "TestShardsLandlockPolicyGrantsTillrViewForTillrBuilders"
       ],
       "tools/tillr/": [
-        "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards"
+        "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards",
+        "TestShardsLandlockPolicyGrantsTillrViewForTillrBuilders"
       ]
     },
     "reads": [

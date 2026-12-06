@@ -58,6 +58,9 @@ func TestReplacementRestoresJudgeCommitBeforeHeadGuard(t *testing.T) {
 			checked.Judge.Raw = nil
 			if mode == "face-lost" {
 				fixtureWrite(t, f, func(tx *store.Tx) error {
+					if _, err := tx.Exec(`DROP TRIGGER IF EXISTS runs_sm_delete`); err != nil {
+						return err
+					}
 					_, err := tx.Exec(`DELETE FROM runs WHERE run_id=?`, c.RunID+"-judge")
 					return err
 				})

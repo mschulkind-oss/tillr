@@ -40,6 +40,11 @@ func newInFlightFixture(t *testing.T, planStage string) (*inFlightFixture, func(
 func (x *inFlightFixture) setState(t *testing.T, id, state string) {
 	t.Helper()
 	fixtureWrite(t, x.f, func(tx *store.Tx) error {
+		if state == StateInProgress {
+			if _, err := tx.Exec(`DROP TRIGGER IF EXISTS items_sm_update`); err != nil {
+				return err
+			}
+		}
 		_, err := tx.Exec(`UPDATE items SET state=? WHERE item_id=?`, state, id)
 		return err
 	})

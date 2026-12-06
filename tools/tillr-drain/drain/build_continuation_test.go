@@ -47,7 +47,15 @@ func TestBuildRestartContinuesCannotResumeBackendInFreshSessionAndJudgesOnce(t *
 		return err
 	})
 	paused.State, paused.EndCause, paused.ExitCode = run.StatePaused, run.EndRestart, nil
-	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, paused) })
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`DROP TRIGGER IF EXISTS runs_sm_update`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE runs SET machine_state = 'running' WHERE run_id = ?`, paused.RunID); err != nil {
+			return err
+		}
+		return applyTerminal(tx, paused)
+	})
 	writeForkFile(t, filepath.Join(run.DurableDir(lane, d.RunRequest.RunID), "pause-notice"), "The session was interrupted by a restart.\n")
 	result := &LoopResult{}
 	for i := 0; i < 4; i++ {

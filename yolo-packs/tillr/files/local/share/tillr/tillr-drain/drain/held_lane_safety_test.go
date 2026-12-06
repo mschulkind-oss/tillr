@@ -287,7 +287,10 @@ func TestHeldCandidateReleasesLaneDespiteForeignENAMETOOLONGHistoryRun(t *testin
 		},
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at,seat) VALUES('item-old','item-old','landed',0,'')`); err != nil {
+		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at,seat) VALUES('item-old','item-old','in-queue',0,'')`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET state = 'landed' WHERE item_id = 'item-old'`); err != nil {
 			return err
 		}
 		if err := appendEffect(tx, dispatchStartedKind, oldRunID, oldWork, l.cfg.Now().Add(-time.Hour)); err != nil {
@@ -370,7 +373,10 @@ func TestHeldCandidateKeepsLaneWhenForeignRunStreamIsOpenForWriting(t *testing.T
 		},
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at,seat) VALUES('item-foreign','item-foreign','landed',0,'')`); err != nil {
+		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at,seat) VALUES('item-foreign','item-foreign','in-queue',0,'')`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET state = 'landed' WHERE item_id = 'item-foreign'`); err != nil {
 			return err
 		}
 		if err := appendEffect(tx, dispatchStartedKind, foreignRunID, foreignWork, l.cfg.Now().Add(-time.Minute)); err != nil {
@@ -432,8 +438,13 @@ func TestHeldCandidateIgnoresUnfinishedResumeOfEndedItem(t *testing.T) {
 			resumedAt := finishedAt.Add(time.Minute)
 
 			fixtureWrite(t, f, func(tx *store.Tx) error {
-				if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at,seat) VALUES(?,?,?,?,?)`, oldItemID, oldItemID, tc.itemState, 0, ""); err != nil {
+				if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at,seat) VALUES(?,?,?,?,?)`, oldItemID, oldItemID, StateInQueue, 0, ""); err != nil {
 					return err
+				}
+				if tc.itemState != StateInQueue {
+					if _, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = ?`, tc.itemState, oldItemID); err != nil {
+						return err
+					}
 				}
 				exitCode := 0
 				rec := run.Record{
@@ -534,8 +545,13 @@ func TestHeldCandidateIgnoresPausedRunOfEndedItem(t *testing.T) {
 
 			w := &pendingWork{Decision: mustPlan(t, l)[0].decision, Candidate: &c}
 			fixtureWrite(t, f, func(tx *store.Tx) error {
-				if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at,seat) VALUES(?,?,?,?,?)`, oldItemID, oldItemID, tc.itemState, 0, ""); err != nil {
+				if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at,seat) VALUES(?,?,?,?,?)`, oldItemID, oldItemID, StateInQueue, 0, ""); err != nil {
 					return err
+				}
+				if tc.itemState != StateInQueue {
+					if _, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = ?`, tc.itemState, oldItemID); err != nil {
+						return err
+					}
 				}
 				if tc.runState == run.StatePaused {
 					rec := run.Record{
