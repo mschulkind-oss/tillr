@@ -1,0 +1,20 @@
+{
+  "record_version": 1,
+  "kind": "gate.change",
+  "id": "change-run-contract",
+  "producer": {
+    "system": "tillr",
+    "utility": "gate",
+    "version": "0.1.0"
+  },
+  "created_at": "2026-12-01T00:00:00Z",
+  "payload": {
+    "head_sha": "3333333333333333333333333333333333333333",
+    "base_sha": "1111111111111111111111111111111111111111",
+    "tree_sha": "2222222222222222222222222222222222222222",
+    "changed_paths": [
+      "docs/a.md"
+    ],
+    "subject": "contract"
+  }
+}

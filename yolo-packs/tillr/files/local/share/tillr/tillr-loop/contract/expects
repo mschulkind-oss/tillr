@@ -1,2 +1,4 @@
 # tillr-loop contract: expects (docs/design/tillr-utility-contracts.md, P1)
 # Baseline manifest (Slice 5). Populated in Slices 10 and 11.
+# Slice 9a: the loop holds its stall exit to the gate's exit-code file (gate_contract_test.go).
+exit-codes tillr-gate gate

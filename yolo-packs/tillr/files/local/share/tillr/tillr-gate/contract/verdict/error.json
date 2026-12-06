@@ -1,0 +1,28 @@
+{
+  "record_version": 1,
+  "kind": "gate.verdict",
+  "id": "verdict-error",
+  "producer": {
+    "system": "tillr",
+    "utility": "gate",
+    "version": "0.1.0"
+  },
+  "created_at": "2026-12-01T00:00:00Z",
+  "payload": {
+    "verdict_id": "verdict-error",
+    "plan_id": "plan-contract",
+    "registry_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "base_sha": "1111111111111111111111111111111111111111",
+    "tree_sha": "2222222222222222222222222222222222222222",
+    "result": "error",
+    "checks": [
+      {
+        "check_id": "true",
+        "result": "error",
+        "duration_ms": 1,
+        "cpu_time_ms": 0,
+        "log_ref": "logs/true.log"
+      }
+    ]
+  }
+}

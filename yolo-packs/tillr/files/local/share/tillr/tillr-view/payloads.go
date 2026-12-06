@@ -121,8 +121,8 @@ type liveRunView struct {
 	RecordedAt      string `json:"recorded_at,omitempty"`
 }
 
-// candidate is the land.candidate payload, owned by tools/tillr-land/land (Candidate):
-// design §5.4's field list, field for field.
+// candidate is one candidates-table row as the status report carries it. It is not a
+// record: no utility writes a land.candidate record.
 type candidate struct {
 	CandidateID string `json:"candidate_id"`
 	ItemID      string `json:"item_id"`
@@ -134,8 +134,8 @@ type candidate struct {
 	EnqueuedAt  string `json:"enqueued_at"`
 }
 
-// attempt is the land.attempt payload, owned by tools/tillr-land/land (Attempt):
-// design §5.4's field list, field for field. Result is one of landed, isolated or
+// attempt is one attempts-table row as the status report carries it. It is not a
+// record: no utility writes a land.attempt record. Result is one of landed, isolated or
 // refused, and Reason is empty on a landed attempt.
 type attempt struct {
 	AttemptID   string `json:"attempt_id"`
@@ -147,8 +147,9 @@ type attempt struct {
 	TrunkAfter  string `json:"trunk_after"`
 }
 
-// verdict is the gate.verdict payload, owned by tools/tillr-land/land (Verdict):
-// design §5.7's field list, field for field. It binds a tree, not a candidate id.
+// verdict is the gate.verdict payload, owned by tools/tillr-gate (contract/verdict/):
+// the contract's top-level fields, with the inherited failures. It binds a tree, not a
+// candidate id.
 type verdict struct {
 	VerdictID      string         `json:"verdict_id"`
 	PlanID         string         `json:"plan_id"`
@@ -157,6 +158,16 @@ type verdict struct {
 	TreeSHA        string         `json:"tree_sha"`
 	Result         string         `json:"result"`
 	Checks         []verdictCheck `json:"checks"`
+	// InheritedFailures are the checks that failed on the candidate and on the trunk tip.
+	InheritedFailures []inheritedFailure `json:"inherited_failures,omitempty"`
+}
+
+// inheritedFailure is one check that failed on both the candidate and the trunk tip.
+type inheritedFailure struct {
+	CheckID string `json:"check_id"`
+	TipSHA  string `json:"tip_sha,omitempty"`
+	LogRef  string `json:"log_ref,omitempty"`
+	Output  string `json:"output,omitempty"`
 }
 
 // verdictCheck is one check's outcome as the verdict carries it.

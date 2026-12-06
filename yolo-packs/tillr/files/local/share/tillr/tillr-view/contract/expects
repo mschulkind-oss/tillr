@@ -164,3 +164,9 @@ item-symbol rollup Question
 item-symbol rollup Task
 item-symbol rollup Up
 item-symbol workflowmeta ReadSelection
+# Slice 9a: the view decodes the gate's own examples (gate_contract_test.go).
+example tillr-gate gate.verdict.pass
+example tillr-gate gate.verdict.fail
+example tillr-gate gate.verdict.error
+example tillr-gate gate.verdict.stalled
+example tillr-gate gate.verdict.pass-inherited

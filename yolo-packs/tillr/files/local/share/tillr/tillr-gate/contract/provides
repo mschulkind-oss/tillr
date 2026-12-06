@@ -1,2 +1,20 @@
-# tillr-gate contract: provides (docs/design/tillr-utility-contracts.md, P1)
-# Baseline manifest (Slice 5). Populated with gate.change, gate.plan, gate.verdict, exit codes, and places in Slice 9a.
+# tillr-gate contract: provides (docs/design/tillr-utility-contracts.md, slice 9a)
+# One entry per line: <kind> <name> <file under contract/>. Each file is written by
+# TestContractExamplesAreByteStable in tools/tillr-gate/contract_test.go (regenerate with
+# TILLR_CONTRACT_WRITE=1) and decoded by the readers' own contract tests. Sentences are never contract.
+example gate.change change/change.json
+example gate.plan plan/plan.json
+example gate.verdict.pass verdict/pass.json
+example gate.verdict.fail verdict/fail.json
+example gate.verdict.error verdict/error.json
+example gate.verdict.stalled verdict/stalled.json
+example gate.verdict.pass-inherited verdict/pass-inherited.json
+exit-codes gate exit-codes.txt
+places gate places.txt
+# The record kinds the gate registers as event kinds (tillr/eventcontract/contract.json,
+# pinned by TestEventContractTillrGateKinds). The gate appends none of them; the drain's
+# wrapped events carry the drain.gate-plan and drain.gate-verdict names.
+event gate.change
+event gate.plan
+event gate.shadow
+event gate.verdict

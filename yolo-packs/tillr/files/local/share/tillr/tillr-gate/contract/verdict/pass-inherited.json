@@ -1,0 +1,43 @@
+{
+  "record_version": 1,
+  "kind": "gate.verdict",
+  "id": "verdict-pass-inherited",
+  "producer": {
+    "system": "tillr",
+    "utility": "gate",
+    "version": "0.1.0"
+  },
+  "created_at": "2026-12-01T00:00:00Z",
+  "payload": {
+    "verdict_id": "verdict-pass-inherited",
+    "plan_id": "plan-contract",
+    "registry_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "base_sha": "1111111111111111111111111111111111111111",
+    "tree_sha": "2222222222222222222222222222222222222222",
+    "result": "pass-inherited",
+    "checks": [
+      {
+        "check_id": "true",
+        "result": "pass",
+        "duration_ms": 12,
+        "cpu_time_ms": 10,
+        "log_ref": "logs/true.log"
+      },
+      {
+        "check_id": "false",
+        "result": "inherited",
+        "duration_ms": 8,
+        "cpu_time_ms": 0,
+        "log_ref": "logs/false.log"
+      }
+    ],
+    "inherited_failures": [
+      {
+        "check_id": "false",
+        "tip_sha": "4444444444444444444444444444444444444444",
+        "log_ref": "logs/false.tip.log",
+        "output": "false exited 1"
+      }
+    ]
+  }
+}

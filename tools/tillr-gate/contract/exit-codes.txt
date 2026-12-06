@@ -1,0 +1,8 @@
+# tillr-gate exit codes: <code> <name>. A gate program's exit is read 0 pass, 1 fail, 6 stalled, anything else an error.
+0 ok
+1 negative
+2 usage
+3 incompatible
+4 external
+5 internal
+6 stalled

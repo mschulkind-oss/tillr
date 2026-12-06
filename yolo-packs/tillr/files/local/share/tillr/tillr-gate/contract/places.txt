@@ -1,0 +1,8 @@
+# tillr-gate places: <place> <path form> <readers>
+record-file .tillr/loop/<run>/gate.change.json land,drain,view,trace
+record-file .tillr/loop/<run>/gate.plan.json land,drain,view,trace
+record-file .tillr/loop/<run>/gate.verdict.json land,drain,view,trace
+check-log <logs>/<check>.log drain
+check-triage-log <logs>/<check>.triage.log drain
+remembered-results <git-common-dir>/tillr-gate/results/<key>.<verdict>.json gate-scripts
+env-var TILLR_FAST_VERDICT_OUT gate-scripts,drain

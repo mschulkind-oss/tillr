@@ -1,0 +1,30 @@
+{
+  "record_version": 1,
+  "kind": "gate.verdict",
+  "id": "verdict-stalled",
+  "producer": {
+    "system": "tillr",
+    "utility": "gate",
+    "version": "0.1.0"
+  },
+  "created_at": "2026-12-01T00:00:00Z",
+  "payload": {
+    "verdict_id": "verdict-stalled",
+    "plan_id": "plan-contract",
+    "registry_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "base_sha": "1111111111111111111111111111111111111111",
+    "tree_sha": "2222222222222222222222222222222222222222",
+    "result": "stalled",
+    "checks": [
+      {
+        "check_id": "true",
+        "result": "stalled",
+        "duration_ms": 60000,
+        "last_output_line": "waiting",
+        "cpu_time_ms": 0,
+        "silent_samples": 60,
+        "log_ref": "logs/true.log"
+      }
+    ]
+  }
+}

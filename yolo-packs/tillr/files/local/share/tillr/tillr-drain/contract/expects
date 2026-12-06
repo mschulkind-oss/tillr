@@ -40,3 +40,10 @@ table tillr-run lanes
 table tillr-run read_only_runs
 table tillr-run quota_pauses
 write-functions tillr-run run-table-writes
+# Slice 9a: the drain decodes the gate's own verdict examples and exit codes (gate_contract_test.go).
+example tillr-gate gate.verdict.pass
+example tillr-gate gate.verdict.fail
+example tillr-gate gate.verdict.error
+example tillr-gate gate.verdict.stalled
+example tillr-gate gate.verdict.pass-inherited
+exit-codes tillr-gate gate

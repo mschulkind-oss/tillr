@@ -1,0 +1,46 @@
+{
+  "record_version": 1,
+  "kind": "gate.plan",
+  "id": "plan-contract",
+  "producer": {
+    "system": "tillr",
+    "utility": "gate",
+    "version": "0.1.0"
+  },
+  "created_at": "2026-12-01T00:00:00Z",
+  "payload": {
+    "plan_id": "plan-contract",
+    "base_sha": "1111111111111111111111111111111111111111",
+    "tree_sha": "2222222222222222222222222222222222222222",
+    "registry_digest": "1118dba58135a66ccbecacf7e79ed67c630c1cbafe491047d3264c38e47c6446",
+    "checks": [
+      {
+        "check_id": "structural/the-integrity-set-is-planned-every-run",
+        "command": [
+          "sh",
+          "tests/forced.test.sh"
+        ],
+        "timeout_ms": 30000,
+        "reads": [],
+        "writes": [],
+        "depends_on": [],
+        "kind": "structural",
+        "label": "the integrity set is planned every run",
+        "env": {},
+        "drop": [],
+        "needs": [],
+        "tier": "landing",
+        "exclusive": false,
+        "exclusive_reason": "",
+        "forced": "always"
+      }
+    ],
+    "in_process": [
+      {
+        "check_id": "file-size",
+        "kind": "file-size",
+        "label": "no tracked file over the size ceiling"
+      }
+    ]
+  }
+}
