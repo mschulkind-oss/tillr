@@ -18,6 +18,8 @@ import (
 
 	"github.com/mschulkind-oss/tillr-run/native"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/fakes"
+	"github.com/mschulkind-oss/tillr/fakes/contracts"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -856,5 +858,79 @@ func TestRunNativeGoalBaseHandling(t *testing.T) {
 	}
 	if got := runWithAccess("write"); got != "goal=staged-base-123" {
 		t.Fatalf("write run-native got %q, want goal=staged-base-123", got)
+	}
+}
+
+func TestRunCLIProbeAgainstLoopbackFakeProvider(t *testing.T) {
+	tmp := t.TempDir()
+	parsed, err := fakes.ParseScript([]byte(`{"record_version":1,"seat":"build","rules":[{"id":"probe","when":{"turn":1},"text":"ok"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider, err := fakes.NewProvider(fakes.ProviderOptions{
+		Script:   parsed,
+		StateDir: filepath.Join(tmp, "fake-state"),
+		Seat:     "build",
+		Node:     "probe",
+		ItemID:   "item-probe-1",
+		RunID:    "run-probe-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	url, err := provider.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer provider.Close()
+
+	t.Setenv("TILLR_NATIVE_MOCK_URL", url)
+	t.Setenv("TILLR_BEDROCK_MOCK_URL", "")
+
+	var stdout, stderr bytes.Buffer
+	code := native.RunCLI([]string{
+		"--probe",
+		"--backend", "native",
+		"--model", "mock/model-1",
+		"--target", tmp,
+	}, &stdout, &stderr)
+	if code != native.ExitOK {
+		t.Fatalf("RunCLI(--probe) exited %d, want %d; stderr:\n%s\nstdout:\n%s", code, native.ExitOK, stderr.String(), stdout.String())
+	}
+
+	caps, err := provider.Captures()
+	if err != nil {
+		t.Fatalf("provider.Captures: %v", err)
+	}
+	if len(caps) != 1 {
+		t.Fatalf("captured %d exchanges, want 1", len(caps))
+	}
+	if caps[0].Status != http.StatusOK {
+		resp, _ := os.ReadFile(caps[0].ResponsePath)
+		t.Fatalf("capture status = %d, want 200; response:\n%s", caps[0].Status, resp)
+	}
+
+	reqBytes, err := os.ReadFile(caps[0].RequestPath)
+	if err != nil {
+		t.Fatalf("read captured request: %v", err)
+	}
+	merged, err := fakes.MergeAdjacentRoles(reqBytes)
+	if err != nil {
+		t.Fatalf("MergeAdjacentRoles: %v", err)
+	}
+	if err := (contracts.LoopbackContract{}).ValidateRequest(merged); err != nil {
+		t.Fatalf("LoopbackContract.ValidateRequest: %v", err)
+	}
+
+	firstLine, _, _ := strings.Cut(stdout.String(), "\n")
+	var sessionEvent struct {
+		Type string `json:"type"`
+		ID   string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(firstLine), &sessionEvent); err != nil {
+		t.Fatalf("unmarshal session event %q: %v", firstLine, err)
+	}
+	if sessionEvent.Type != "session" || !native.ValidateUUID(sessionEvent.ID) {
+		t.Fatalf("session event = %+v, want type=session and valid 36-char UUID id", sessionEvent)
 	}
 }

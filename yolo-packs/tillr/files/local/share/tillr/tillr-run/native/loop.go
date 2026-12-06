@@ -2,6 +2,7 @@ package native
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -169,6 +170,16 @@ func assistantContentPayload(blocks []ContentBlock) []map[string]any {
 	return out
 }
 
+func newProbeSessionID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
+}
+
 // Run executes the single-item turn, session, and pause loop against provider,
 // writing JSONL stream events to out and returning the process exit code.
 func Run(ctx context.Context, cfg Config, provider Provider, executor ToolExecutor, out io.Writer) int {
@@ -194,6 +205,13 @@ func Run(ctx context.Context, cfg Config, provider Provider, executor ToolExecut
 		err  error
 	)
 	if cfg.Probe {
+		if !ValidateUUID(cfg.SessionID) {
+			sid, err := newProbeSessionID()
+			if err != nil {
+				return ExitFailed
+			}
+			cfg.SessionID = sid
+		}
 		sess = &Session{
 			Header: SessionHeader{
 				SessionID: cfg.SessionID,
@@ -720,7 +738,12 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 			return ExitRefused
 		}
 	} else {
-		sid = "probe"
+		var err error
+		sid, err = newProbeSessionID()
+		if err != nil {
+			fmt.Fprintf(stderr, "%s: minting probe session-id: %v\n", prog, err)
+			return ExitFailed
+		}
 	}
 
 	var provider Provider
