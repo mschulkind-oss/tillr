@@ -1578,6 +1578,57 @@ func clearStaleLandingOffer(durableDir, runDir, wantBase string) error {
 	return writeLandingArtifact(durableDir, "landing-state.json", state)
 }
 
+var landingSessionArtifactFiles = []string{
+	landingAnswerFile,
+	landingOfferFile,
+	"landing-transcript",
+	"landing-delivery",
+	"landing-prompt",
+	"landing-call-id",
+	"landing-continue",
+	"landing-seen.json",
+	"landing-output",
+	"landing-status",
+}
+
+// clearStaleLandingSessionArtifacts removes landing-answer.json and sibling
+// landing-* delivery artifacts from a prior harness session when a run moves
+// to a fresh session (FreshSession=true, SessionTurn=false), while keeping
+// commit/finding-level refusals in landing-state.json.
+func clearStaleLandingSessionArtifacts(durableDir, runDir string) error {
+	for _, dir := range []string{durableDir, runDir} {
+		if dir == "" {
+			continue
+		}
+		for _, name := range landingSessionArtifactFiles {
+			if err := os.Remove(filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
+	}
+	if durableDir == "" {
+		return nil
+	}
+	statePath := filepath.Join(durableDir, "landing-state.json")
+	stateRaw, err := os.ReadFile(statePath)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var state map[string]any
+	if err := json.Unmarshal(stateRaw, &state); err != nil {
+		return nil
+	}
+	openRaw, ok := state["open"].([]any)
+	if !ok || len(openRaw) == 0 {
+		return nil
+	}
+	state["open"] = []any{}
+	return writeLandingArtifact(durableDir, "landing-state.json", state)
+}
+
 // Reconcile from the adapter's delivery marker or Pi's persisted transcript.
 // Settlement can be retried after the result is saved but before this transaction.
 func (l *Loop) reconcileLandingDelivery(ctx context.Context, d Decision) error {

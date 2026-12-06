@@ -3492,6 +3492,8 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 			if decision.RunRequest != nil && resumed.Backend != decision.RunRequest.Backend {
 				updated := *decision.RunRequest
 				updated.Backend = resumed.Backend
+				updated.SessionTurn = false
+				updated.FreshSession = true
 				decision.RunRequest = &updated
 			}
 			return l.settle(ctx, decision, resumed, resumedLog, mainSHA, tick, at, result, timing, watched, deferJudge)
@@ -4435,6 +4437,11 @@ func (l *Loop) runContinuation(ctx context.Context, lane string, request run.Req
 	}
 	if err := clearStaleLandingOffer(run.DurableDir(l.laneDirPath(lane), request.RunID), RunDir(l.cfg.Root, request.RunID), l.laneFile(lane, BaseSHAFile)); err != nil {
 		return run.Record{}, "", "", err
+	}
+	if resumed.FreshSession && !resumed.SessionTurn {
+		if err := clearStaleLandingSessionArtifacts(run.DurableDir(l.laneDirPath(lane), request.RunID), RunDir(l.cfg.Root, request.RunID)); err != nil {
+			return run.Record{}, "", "", err
+		}
 	}
 	record, log, err := l.runRestartable(ctx, resumed)
 	if err != nil {

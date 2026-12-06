@@ -2,9 +2,11 @@ package drain
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -420,5 +422,224 @@ func TestProfileChangeWithRecordedVerifyRunDispatchesOnNewBackendWithoutRefusal(
 	moves := readBackendMoves(t, f, "item-a")
 	if len(moves) != 1 || moves[0].ItemID != "item-a" || moves[0].RunID != runID || moves[0].FromBackend != "claude" || moves[0].ToBackend != "pi" || moves[0].Seat != "verify" {
 		t.Fatalf("backend moves = %+v, want one move claude -> pi for verify run %s", moves, runID)
+	}
+}
+
+func TestSessionTurnQuotaMoveToFreshSessionClearsStaleLandingAnswer(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	l.cfg.Lanes = []string{"lane-1"}
+	backends := t.TempDir()
+	steps := &quotaContinuationSteps{
+		continuationSteps: continuationSteps{t: t, store: f.storePath, laneRoot: f.laneRoot, at: time.Now().UTC()},
+		backends:          backends,
+	}
+	l.cfg.Steps = steps
+	l.cfg.Now = func() time.Time { return steps.at }
+
+	for _, name := range []string{"claude-build", "pi-build"} {
+		dir := filepath.Join(backends, name)
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		var script string
+		if name == "claude-build" {
+			script = "#!/bin/sh\n" +
+				"echo one > one.txt\n" +
+				"echo quota-paused; exit 1\n"
+		} else {
+			script = "#!/bin/sh\n" +
+				"if [ \"${TILLR_SESSION_MODE:-new}\" = new ] && [ -e \"$YOLO_DURABLE_DIR/landing-answer.json\" ]; then\n" +
+				"  echo 'landing answer requires an existing Pi session' >&2\n" +
+				"  exit 2\n" +
+				"fi\n" +
+				"for f in landing-answer.json landing-offer.json landing-transcript landing-delivery landing-prompt landing-call-id landing-continue landing-seen.json landing-output landing-status; do\n" +
+				"  if [ -e \"$YOLO_DURABLE_DIR/$f\" ]; then\n" +
+				"    echo \"stale $f still present\" >&2\n" +
+				"    exit 3\n" +
+				"  fi\n" +
+				"done\n" +
+				"[ \"${TILLR_SESSION_MODE:-new}\" = new ] || exit 4\n" +
+				"test -f one.txt || exit 9\n" +
+				"git add one.txt; git commit -qm candidate\n" +
+				"echo 'RESULT: done'\n"
+		}
+		writeForkFile(t, filepath.Join(dir, "exec"), script)
+		if err := os.Chmod(filepath.Join(dir, "exec"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, filepath.Join(dir, "pause-kind"), run.PauseWhereItStands+"\n")
+		extract := fmt.Sprintf("#!/bin/sh\nprev=; out=; code=\nfor arg in \"$@\"; do [ \"$prev\" != --out ] || out=$arg; [ \"$prev\" != --exit-code ] || code=$arg; prev=$arg; done\nif [ \"$code\" = 1 ]; then printf '# run report\\nrate limit kind: five_hour\\nfraction: 1\\nstatus: rejected\\nreset: %d\\n---\\n' > \"$out\"; else printf '# run report\\n---\\nRESULT: done\\n' > \"$out\"; fi\n", steps.at.Add(time.Hour).Unix())
+		writeForkFile(t, filepath.Join(dir, "extract-report"), extract)
+		if err := os.Chmod(filepath.Join(dir, "extract-report"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	l.cfg.Policy.Backends = map[string]Backend{
+		"claude-build": {Adapter: filepath.Join(backends, "claude-build", "exec"), Model: "stub"},
+		"pi-build":     {Adapter: filepath.Join(backends, "pi-build", "exec"), Model: "stub"},
+	}
+	l.cfg.Policy.Seats = map[string]string{"build": "claude-build"}
+	l.cfg.Policy.DefaultBackend = "claude-build"
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET seat = 'build', allowed_paths = '["one.txt"]', body_ref = ''`); err != nil {
+			return err
+		}
+		return nil
+	})
+
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	laneDir := l.laneDirPath("lane-1")
+	for name, body := range map[string]string{
+		BaseSHAFile:   base + "\n",
+		FenceFile:     "one.txt\n",
+		BriefFile:     "finish this attempt\n",
+		SessionIDFile: "33b5f2d2-0cd4-4a49-b293-c58f5635561f\n",
+	} {
+		writeForkFile(t, filepath.Join(laneDir, name), body)
+	}
+
+	plan := mustPlan(t, l)[0]
+	plan.decision.RunRequest.SessionTurn = true
+	plan.decision.RunRequest.Resume = true
+	seedRunRecordFiles(t, f.root, laneDir, plan.decision.RunRequest.RunID, "33b5f2d2-0cd4-4a49-b293-c58f5635561f", base)
+	ok, _, err := l.applyPlan(context.Background(), plan, base, steps.at)
+	if err != nil || !ok {
+		t.Fatalf("dispatch: %v %v", ok, err)
+	}
+
+	runID := plan.decision.RunRequest.RunID
+	durableDir := run.DurableDir(laneDir, runID)
+	if err := os.MkdirAll(durableDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runDir := RunDir(f.root, runID)
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{durableDir, runDir} {
+		writeForkFile(t, filepath.Join(dir, landingAnswerFile), mustJSON(landingAnswer{
+			CallID: "toolu_1",
+			Kind:   "refused",
+			Text:   "fix the check",
+		})+"\n")
+	}
+	for name, body := range map[string]string{
+		"landing-transcript": "/tmp/claude-session.jsonl\n",
+		"landing-delivery":   "tool-result\n",
+		"landing-prompt":     "fix the check\n",
+		"landing-call-id":    "toolu_1\n",
+		"landing-continue":   "Continue from where the session stopped.\n",
+		"landing-seen.json":  `{"toolu_1":true}` + "\n",
+		"landing-output":     "{}\n",
+		"landing-status":     "0\n",
+	} {
+		writeForkFile(t, filepath.Join(durableDir, name), body)
+	}
+	writeForkFile(t, filepath.Join(durableDir, "landing-state.json"), `{
+  "open": [{"call_id":"toolu_1","tool":"land","base":"`+base+`"}],
+  "refused": [{"commit":"keep-refusal","answer":"keep"}]
+}
+`)
+
+	rec, _, err := steps.Run(context.Background(), *plan.decision.RunRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var result LoopResult
+	out := l.settle(context.Background(), plan.decision, rec, logTail(rec.ArtifactRefs), l.laneBase(plan.decision.LaneID), "tick", steps.at, &result, &PassTiming{}, nil, false)
+	if out.err != nil || out.stop != "" {
+		t.Fatalf("initial settle: %+v", out)
+	}
+	if len(steps.requests) != 1 {
+		t.Fatalf("expected initial hold on claude-build, got %d requests", len(steps.requests))
+	}
+
+	// Move build to pi-build and remove claude-build from the active profile.
+	l.cfg.Policy.DefaultBackend = "pi-build"
+	l.cfg.Policy.Seats["build"] = "pi-build"
+	delete(l.cfg.Policy.Backends, "claude-build")
+
+	if got := planFor(t, l, "item-a"); got.Action != ActionSettle {
+		t.Fatalf("plan after profile change = %+v, want ActionSettle", got)
+	}
+	settleContinuation(t, l, &result)
+	if len(steps.requests) != 2 {
+		t.Fatalf("requests = %+v, want continuation on pi-build", steps.requests)
+	}
+	next := steps.requests[1]
+	if next.RunID != runID || next.LaneID != "lane-1" || next.Backend != "pi-build" || !next.Resume || !next.FreshSession || next.SessionTurn {
+		t.Fatalf("continuation request = %+v, want pi-build fresh session with SessionTurn=false", next)
+	}
+
+	for _, name := range landingSessionArtifactFiles {
+		for _, dir := range []string{durableDir, runDir} {
+			if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+				t.Fatalf("expected %s to be removed from %s, err=%v", name, dir, err)
+			}
+		}
+	}
+	stateRaw, err := os.ReadFile(filepath.Join(durableDir, "landing-state.json"))
+	if err != nil {
+		t.Fatalf("read landing-state.json: %v", err)
+	}
+	var state struct {
+		Open    []map[string]any `json:"open"`
+		Refused []map[string]any `json:"refused"`
+	}
+	if err := json.Unmarshal(stateRaw, &state); err != nil {
+		t.Fatalf("decode landing-state.json: %v", err)
+	}
+	if len(state.Open) != 0 {
+		t.Fatalf("landing-state.json open = %+v, want empty", state.Open)
+	}
+	if len(state.Refused) != 1 || state.Refused[0]["commit"] != "keep-refusal" {
+		t.Fatalf("landing-state.json refused = %+v, want preserved refusal", state.Refused)
+	}
+
+	for i := 0; i < 3; i++ {
+		settleContinuation(t, l, &result)
+	}
+	if steps.gates != 1 || steps.lands != 1 || result.InfraFailures != 0 {
+		t.Fatalf("gates=%d lands=%d result=%+v", steps.gates, steps.lands, result)
+	}
+	moves := readBackendMoves(t, f, "item-a")
+	if len(moves) != 1 || moves[0].ItemID != "item-a" || moves[0].FromBackend != "claude-build" || moves[0].ToBackend != "pi-build" {
+		t.Fatalf("backend moves = %+v, want one move claude-build -> pi-build", moves)
+	}
+}
+
+func TestSessionTurnContinuationPreservesLandingAnswer(t *testing.T) {
+	ctx := context.Background()
+	_, l, _, d := continuationDispatchFixture(t, "echo continuation\n", false)
+	req := *d.RunRequest
+	req.SessionTurn = true
+	req.FreshSession = false
+	durableDir := run.DurableDir(l.laneDirPath(d.LaneID), req.RunID)
+	writeForkFile(t, filepath.Join(durableDir, landingAnswerFile), mustJSON(landingAnswer{
+		CallID: "toolu_keep",
+		Kind:   "refused",
+		Text:   "keep me",
+	})+"\n")
+
+	origSteps := l.cfg.Steps
+	var sawAnswerDuringRun bool
+	l.cfg.Steps = stepFunc{
+		Steps: origSteps,
+		runFn: func(ctx context.Context, r run.Request) (run.Record, string, error) {
+			if raw, err := os.ReadFile(filepath.Join(durableDir, landingAnswerFile)); err == nil && strings.Contains(string(raw), "toolu_keep") {
+				sawAnswerDuringRun = true
+			}
+			return run.Record{RunID: r.RunID, ItemID: r.ItemID, LaneID: r.LaneID, Backend: r.Backend, State: run.StateExited}, "", nil
+		},
+	}
+
+	_, _, stop, err := l.runContinuation(ctx, d.LaneID, req, l.lanePath(d.LaneID), run.Record{RunID: req.RunID, State: run.StatePaused}, "tick", l.cfg.Now(), &LoopResult{}, nil, "session-turn resume")
+	if err != nil || stop != "" {
+		t.Fatalf("runContinuation: stop=%q err=%v", stop, err)
+	}
+	if !sawAnswerDuringRun {
+		t.Fatal("SessionTurn continuation removed landing-answer.json")
 	}
 }
