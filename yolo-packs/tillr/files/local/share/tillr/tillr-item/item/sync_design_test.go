@@ -771,3 +771,154 @@ func TestSyncSkipsRoadmapLinkedReferenceAndCurrentDocsForGraduation(t *testing.T
 		t.Fatalf("state after doc CURRENT = %q, want resolved-elsewhere", st)
 	}
 }
+
+func TestReopeningLandedDesignItemDemotesFinalLandingReceipt(t *testing.T) {
+	setupLandingsTable := func(t *testing.T, s *store.Store) {
+		t.Helper()
+		if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+			_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS landings (
+				landing_id TEXT PRIMARY KEY,
+				item_id TEXT NOT NULL,
+				run_id TEXT NOT NULL,
+				verdict_id TEXT NOT NULL,
+				result TEXT NOT NULL,
+				trunk_after TEXT NOT NULL,
+				event_seq INTEGER NOT NULL DEFAULT 0,
+				kind TEXT NOT NULL DEFAULT 'final'
+			)`)
+			return err
+		}); err != nil {
+			t.Fatalf("create landings table: %v", err)
+		}
+	}
+
+	markLandedWithFinalReceipt := func(t *testing.T, s *store.Store, id, docPath string, at time.Time) {
+		t.Helper()
+		if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+			body, _ := json.Marshal(map[string]any{
+				"item_id":        id,
+				"criterion_id":   "c1",
+				"criterion_hash": item.CriterionHash("Advance or settle " + docPath + " per its design stage"),
+				"verdict":        "done",
+				"claim_class":    item.ClaimVerification,
+				"reason":         "landed",
+				"evidence":       []string{"gate-verdict-1"},
+				"actor_kind":     "mechanical",
+			})
+			if _, err := item.RecordVerdict(context.Background(), tx, record.Envelope{Kind: item.VerdictRecordKind, CreatedAt: at, Payload: body}); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE items SET state = 'landed' WHERE item_id = ?`, id); err != nil {
+				return err
+			}
+			_, err := tx.Exec(`INSERT INTO landings(landing_id, item_id, run_id, verdict_id, result, trunk_after, event_seq, kind) VALUES('land-1', ?, 'run-1', 'v-1', 'landed', 'sha-1', 1, 'final')`, id)
+			return err
+		}); err != nil {
+			t.Fatalf("mark landed with final receipt: %v", err)
+		}
+	}
+
+	assertDemoted := func(t *testing.T, s *store.Store, id string) {
+		t.Helper()
+		if got := column(t, s, `SELECT state FROM items WHERE item_id=?`, id); got != "in-queue" {
+			t.Fatalf("state = %q, want in-queue", got)
+		}
+		if got := column(t, s, `SELECT seat FROM items WHERE item_id=?`, id); got != "plan" {
+			t.Fatalf("seat = %q, want plan", got)
+		}
+		if got := column(t, s, `SELECT kind FROM landings WHERE landing_id='land-1'`); got != "early" {
+			t.Fatalf("landings.kind = %q, want early (no lingering final receipt on open item)", got)
+		}
+		if n := count(t, s, `SELECT count(*) FROM landings WHERE item_id=? AND result='landed' AND COALESCE(kind, 'final')='final'`, id); n != 0 {
+			t.Fatalf("final landed receipts remaining = %d, want 0", n)
+		}
+		if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+			cur, err := item.CurrentLanding(r, id)
+			if err != nil {
+				return err
+			}
+			if cur != nil {
+				t.Fatalf("CurrentLanding = %+v, want nil after demotion to early", cur)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("sync-plan-design-mirror", func(t *testing.T) {
+		s := syncStore(t)
+		setupLandingsTable(t, s)
+
+		docs := []item.SyncDocument{
+			doc("docs/roadmap.md", "# Roadmap\n- [Topic](design/topic.md)\n"),
+			doc("docs/design/topic.md", "---\ntitle: Topic\nstage: DESIGN\n---\n# Topic\n"),
+		}
+		idxOpen := indexForStages(
+			map[string]string{"DESIGN": "open", "DECIDED": "ready", "BUILT": "built"},
+			map[string]string{"docs/design/topic.md": "DESIGN"},
+		)
+		syncWithIndex(t, s, idxOpen, syncAt, docs...)
+
+		id := "item-design-design-topic"
+		markLandedWithFinalReceipt(t, s, id, "docs/design/topic.md", syncAt.Add(time.Minute))
+
+		docs[1] = doc("docs/design/topic.md", "---\ntitle: Topic\nstage: DECIDED\n---\n# Topic\n")
+		idxNext := indexForStages(
+			map[string]string{"DESIGN": "open", "DECIDED": "ready", "BUILT": "built"},
+			map[string]string{"docs/design/topic.md": "DECIDED"},
+		)
+		report := syncWithIndex(t, s, idxNext, syncAt.Add(2*time.Minute), docs...)
+		if len(report.Updated) != 1 || report.Updated[0] != id {
+			t.Fatalf("updated = %v, want [%s]", report.Updated, id)
+		}
+		assertDemoted(t, s, id)
+	})
+
+	t.Run("sync-design-landing", func(t *testing.T) {
+		s := syncStore(t)
+		setupLandingsTable(t, s)
+
+		idxOpen := indexForStages(
+			map[string]string{"DESIGN": "open", "DECIDED": "ready", "BUILT": "built"},
+			map[string]string{"docs/design/standalone.md": "DESIGN"},
+		)
+		if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+			_, err := item.SyncDesignLanding(context.Background(), tx, item.SyncDesignLandingInput{
+				DocPath:    "docs/design/standalone.md",
+				DocContent: []byte("---\ntitle: Standalone\nstage: DESIGN\n---\n# Standalone\n"),
+				At:         syncAt,
+				Index:      idxOpen,
+			})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		id := "item-design-design-standalone"
+		markLandedWithFinalReceipt(t, s, id, "docs/design/standalone.md", syncAt.Add(time.Minute))
+
+		idxNext := indexForStages(
+			map[string]string{"DESIGN": "open", "DECIDED": "ready", "BUILT": "built"},
+			map[string]string{"docs/design/standalone.md": "DECIDED"},
+		)
+		if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+			report, err := item.SyncDesignLanding(context.Background(), tx, item.SyncDesignLandingInput{
+				DocPath:    "docs/design/standalone.md",
+				DocContent: []byte("---\ntitle: Standalone\nstage: DECIDED\n---\n# Standalone\n"),
+				At:         syncAt.Add(2 * time.Minute),
+				Index:      idxNext,
+			})
+			if err != nil {
+				return err
+			}
+			if len(report.Updated) != 1 || report.Updated[0] != id {
+				t.Fatalf("updated = %v, want [%s]", report.Updated, id)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		assertDemoted(t, s, id)
+	})
+}

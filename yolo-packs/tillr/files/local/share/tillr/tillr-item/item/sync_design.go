@@ -1553,14 +1553,11 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 			return finishReport(report), nil
 		}
 		reason := fmt.Sprintf("design %s has outstanding stage %q", target, role)
-		if _, err := SetStateWithReceipt(ctx, tx, id, d.Ready, in.At, MoveReceipt{
+		if err := reopenFinishedDesignItem(ctx, tx, id, d.Ready, in.At, MoveReceipt{
 			By:             "tillr-item/sync",
 			Reason:         reason,
 			reopenFinished: true,
 		}); err != nil {
-			return SyncReport{}, err
-		}
-		if _, err := WithdrawVerdicts(ctx, tx, id, reason, "tillr-item/sync", in.At); err != nil {
 			return SyncReport{}, err
 		}
 		next := stored
@@ -1664,4 +1661,34 @@ func noChangeSettled(r *store.Reader, root string, stored itemPayload, current [
 		return false
 	}
 	return bytes.Equal(out, current)
+}
+
+// reopenFinishedDesignItem transitions a finished item-design-* row back to readyState,
+// withdraws its prior verdicts, and reclassifies any lingering final landing receipt as
+// early so advancing a landed design item to its next stage does not leave an open item
+// with a final landed receipt (FaultFinalReceiptOpen / invalid-tuple).
+func reopenFinishedDesignItem(ctx context.Context, tx *store.Tx, id, readyState string, at time.Time, receipt MoveReceipt) error {
+	if _, err := SetStateWithReceipt(ctx, tx, id, readyState, at, receipt); err != nil {
+		return err
+	}
+	if _, err := WithdrawVerdicts(ctx, tx, id, receipt.Reason, receipt.By, at); err != nil {
+		return err
+	}
+	return demoteFinalLandingsOnReopen(tx, id)
+}
+
+func demoteFinalLandingsOnReopen(tx *store.Tx, id string) error {
+	hasLandings, _, err := landingTables(tx.Reader())
+	if err != nil || !hasLandings {
+		return err
+	}
+	var hasKind bool
+	if err := tx.Reader().QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('landings') WHERE name = 'kind')`).Scan(&hasKind); err != nil {
+		return err
+	}
+	if !hasKind {
+		return nil
+	}
+	_, err = tx.Exec(`UPDATE landings SET kind = 'early' WHERE item_id = ? AND result = 'landed' AND COALESCE(NULLIF(kind, ''), 'final') = 'final'`, id)
+	return err
 }

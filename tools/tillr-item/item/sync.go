@@ -425,10 +425,7 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 	}
 	for _, tr := range plan.designMirror.updates {
 		if tr.isReopen {
-			if _, err := SetStateWithReceipt(ctx, tx, tr.id, d.Ready, in.At, tr.receipt); err != nil {
-				return SyncReport{}, err
-			}
-			if _, err := WithdrawVerdicts(ctx, tx, tr.id, tr.receipt.Reason, tr.receipt.By, in.At); err != nil {
+			if err := reopenFinishedDesignItem(ctx, tx, tr.id, d.Ready, in.At, tr.receipt); err != nil {
 				return SyncReport{}, err
 			}
 		}
