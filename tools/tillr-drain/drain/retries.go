@@ -12,13 +12,13 @@ import (
 
 	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
-	"github.com/mschulkind-oss/tillr-drain/internal/statepartition"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/handaction"
 	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/statepartition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/internal/statepartition"
+	"github.com/mschulkind-oss/tillr/statepartition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 

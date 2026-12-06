@@ -4,7 +4,6 @@ go 1.26.0
 
 require (
 	github.com/mschulkind-oss/tillr v0.0.0
-	github.com/mschulkind-oss/tillr-drain v0.0.0
 	golang.org/x/sys v0.49.0
 )
 
@@ -12,7 +11,6 @@ require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
-	github.com/mschulkind-oss/tillr-run v0.0.0 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/pelletier/go-toml/v2 v2.2.3 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
@@ -23,8 +21,6 @@ require (
 )
 
 replace github.com/mschulkind-oss/tillr => ../tillr
-
-replace github.com/mschulkind-oss/tillr-drain => ../tillr-drain
 
 replace github.com/mschulkind-oss/tillr-item => ../tillr-item
 

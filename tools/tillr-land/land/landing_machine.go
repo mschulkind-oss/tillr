@@ -7,9 +7,9 @@ import (
 	"errors"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/shadowpartition"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/statemachine"
+	"github.com/mschulkind-oss/tillr/statepartition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -313,10 +313,10 @@ func RecoverPublishingClaims(ctx context.Context, s *store.Store, t *Trunk, at t
 }
 
 func evaluateReconciliationAfterRecovery(ctx context.Context, s *store.Store, at time.Time) error {
-	var blast shadowpartition.BlastRadius
+	var blast statepartition.BlastRadius
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
 		var err error
-		blast, err = shadowpartition.AssessSnapshot(r)
+		blast, err = statepartition.AssessSnapshot(r)
 		return err
 	}); err != nil {
 		return err
@@ -324,7 +324,7 @@ func evaluateReconciliationAfterRecovery(ctx context.Context, s *store.Store, at
 	return recordReconciliationFaultEvent(ctx, s, "land-startup-recovery", blast, at)
 }
 
-func recordReconciliationFaultEvent(ctx context.Context, s *store.Store, source string, blast shadowpartition.BlastRadius, at time.Time) error {
+func recordReconciliationFaultEvent(ctx context.Context, s *store.Store, source string, blast statepartition.BlastRadius, at time.Time) error {
 	if s == nil {
 		return nil
 	}
@@ -341,17 +341,17 @@ func recordReconciliationFaultEvent(ctx context.Context, s *store.Store, source 
 	}
 	faults := blast.Faults
 	if faults == nil {
-		faults = []shadowpartition.Fault{}
+		faults = []statepartition.Fault{}
 	}
 	if at.IsZero() {
 		at = time.Now().UTC()
 	}
 	body, err := json.Marshal(struct {
-		Source           string                  `json:"source"`
-		Faults           []shadowpartition.Fault `json:"faults"`
-		GlobalHalt       bool                    `json:"global_halt"`
-		QuarantinedItems []string                `json:"quarantined_items"`
-		Digest           string                  `json:"digest"`
+		Source           string                 `json:"source"`
+		Faults           []statepartition.Fault `json:"faults"`
+		GlobalHalt       bool                   `json:"global_halt"`
+		QuarantinedItems []string               `json:"quarantined_items"`
+		Digest           string                 `json:"digest"`
 	}{
 		Source:           source,
 		Faults:           faults,

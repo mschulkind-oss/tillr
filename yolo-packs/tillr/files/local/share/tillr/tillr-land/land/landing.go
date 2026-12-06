@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/shadowpartition"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/redcap"
+	"github.com/mschulkind-oss/tillr/statepartition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -638,7 +638,7 @@ func prepareLanding(ctx context.Context, s *store.Store, t *Trunk, landing Landi
 		}
 	}
 	notLandable, markerRecorded := false, false
-	var blast shadowpartition.BlastRadius
+	var blast statepartition.BlastRadius
 	err := s.ReadTx(ctx, func(r *store.Reader) error {
 		var err error
 		if notLandable, err = itemNotLandable(r, req.ItemID); err != nil {
@@ -663,7 +663,7 @@ func prepareLanding(ctx context.Context, s *store.Store, t *Trunk, landing Landi
 				return err
 			}
 		}
-		blast, err = shadowpartition.AssessSnapshot(r)
+		blast, err = statepartition.AssessSnapshot(r)
 		return err
 	})
 	if err != nil || p.stored != nil {

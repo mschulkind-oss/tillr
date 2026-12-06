@@ -78,7 +78,7 @@ func TestReconcilerPublicationRefusal(t *testing.T) {
 			`CREATE TABLE IF NOT EXISTS items (item_id TEXT PRIMARY KEY, state TEXT NOT NULL)`,
 			`CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, item_id TEXT, lane_id TEXT, state TEXT NOT NULL)`,
 			`INSERT INTO items (item_id, state) VALUES ('item-bad', 'blocked'), ('item-ok', 'in-queue')`,
-			`INSERT INTO runs (run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES ('run-bad', 'item-bad', 'lane-bad', 'fixture', 'running', 1, 0)`,
+			`INSERT INTO runs (run_id, item_id, lane_id, state) VALUES ('run-bad', 'item-bad', 'lane-bad', 'running')`,
 		} {
 			if _, err := tx.Exec(q); err != nil {
 				return err

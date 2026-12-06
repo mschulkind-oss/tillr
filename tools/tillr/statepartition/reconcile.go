@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-
-	"github.com/mschulkind-oss/tillr-drain/internal/lanelease"
 )
 
 // The scopes of a reconciliation fault (OQ-TSM3 Option B).
@@ -271,8 +269,8 @@ type checkoutLeaseRules struct {
 	allowsConcurrentROGroup bool
 }
 
-// reconcileLeasePolicy implements lanelease.StateVisitor so adding a new lane
-// lease state in lane-lease.sm forces compile-time handling in statepartition.
+// reconcileLeasePolicy implements LeaseStateVisitor so adding a new lane
+// lease state forces compile-time handling in statepartition.
 type reconcileLeasePolicy struct{}
 
 func (reconcileLeasePolicy) OnFree() checkoutLeaseRules {
@@ -307,18 +305,18 @@ func (reconcileLeasePolicy) OnReclaimed() checkoutLeaseRules {
 	return checkoutLeaseRules{}
 }
 
-func checkoutLeaseState(c Checkout, isROGroup bool) lanelease.State {
+func checkoutLeaseState(c Checkout, isROGroup bool) LeaseState {
 	if c.LeaseState.Valid() {
-		if isROGroup && (c.LeaseState == lanelease.StateLeased || c.LeaseState == lanelease.StateExamining) {
-			return lanelease.StateReadOnlyGroup
+		if isROGroup && (c.LeaseState == LeaseStateLeased || c.LeaseState == LeaseStateExamining) {
+			return LeaseStateReadOnlyGroup
 		}
 		return c.LeaseState
 	}
-	return lanelease.StateFromLaneRow("", "leased", !c.Retained, isROGroup)
+	return LeaseStateFromLaneRow("", "leased", !c.Retained, isROGroup)
 }
 
 func leaseRulesForCheckout(c Checkout, isROGroup bool) checkoutLeaseRules {
-	rules, err := lanelease.Visit(checkoutLeaseState(c, isROGroup), reconcileLeasePolicy{})
+	rules, err := VisitLeaseState(checkoutLeaseState(c, isROGroup), reconcileLeasePolicy{})
 	if err != nil {
 		return checkoutLeaseRules{}
 	}

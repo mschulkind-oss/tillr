@@ -1,4 +1,4 @@
-package statepartition
+package statepartitiontest
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 
 	_ "github.com/mschulkind-oss/tillr-item/item"
 	_ "github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/statepartition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -79,7 +80,7 @@ func read(t *testing.T, path string, fn func(*store.Reader)) {
 	}
 }
 
-func kinds(fs []Fault) map[string]string {
+func kinds(fs []statepartition.Fault) map[string]string {
 	out := map[string]string{}
 	for _, f := range fs {
 		out[f.ItemID] = f.Kind
@@ -98,13 +99,13 @@ func TestReconcileFlagsContradictoryTuples(t *testing.T) {
 		"INSERT INTO holds (hold_id, item_id, state, cause, authorized_mover, release_after_attempt, created_at, updated_at) VALUES ('h1','held-new','active','gate-stall','operator',2,1,1)",
 	)
 	read(t, path, func(r *store.Reader) {
-		fs, err := ReconcileSnapshot(r)
+		fs, err := statepartition.ReconcileSnapshot(r)
 		if err != nil {
 			t.Fatal(err)
 		}
 		want := map[string]string{
-			"blocked-run": FaultBlockedRunning, "paused-lease": FaultBlockedLeased,
-			"landed-bare": FaultLandedNoReceipt, "open-final": FaultFinalReceiptOpen, "held-new": FaultHoldViolatedByRun,
+			"blocked-run": statepartition.FaultBlockedRunning, "paused-lease": statepartition.FaultBlockedLeased,
+			"landed-bare": statepartition.FaultLandedNoReceipt, "open-final": statepartition.FaultFinalReceiptOpen, "held-new": statepartition.FaultHoldViolatedByRun,
 		}
 		got := kinds(fs)
 		for id, k := range want {
@@ -129,7 +130,7 @@ func TestReconcilePassesLegitimateInFlightTuples(t *testing.T) {
 		"INSERT INTO holds (hold_id, item_id, state, cause, authorized_mover, release_after_attempt, created_at, updated_at) VALUES ('h1','worker','active','gate-stall','operator',1,1,1)",
 	)
 	read(t, path, func(r *store.Reader) {
-		fs, err := ReconcileSnapshot(r)
+		fs, err := statepartition.ReconcileSnapshot(r)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -152,10 +153,10 @@ func TestReconcileDoesNotMutateTheStore(t *testing.T) {
 	}
 	before := count()
 	read(t, path, func(r *store.Reader) {
-		if _, err := ReconcileSnapshot(r); err != nil {
+		if _, err := statepartition.ReconcileSnapshot(r); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := PartitionSnapshot(r); err != nil {
+		if _, err := statepartition.PartitionSnapshot(r); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -177,11 +178,11 @@ func TestPartitionPlacesEveryItemInOneBucket(t *testing.T) {
 		item("bad", "landed"),
 	)
 	want := map[string]string{
-		"terminal": BucketTerminal, "active": BucketActive, "settling": BucketSettling, "held": BucketHeld,
-		"ready": BucketReady, "waits": BucketNotReady, "fresh": BucketNotReady, "bad": BucketInvalid,
+		"terminal": statepartition.BucketTerminal, "active": statepartition.BucketActive, "settling": statepartition.BucketSettling, "held": statepartition.BucketHeld,
+		"ready": statepartition.BucketReady, "waits": statepartition.BucketNotReady, "fresh": statepartition.BucketNotReady, "bad": statepartition.BucketInvalid,
 	}
 	read(t, path, func(r *store.Reader) {
-		p, err := PartitionSnapshot(r)
+		p, err := statepartition.PartitionSnapshot(r)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -190,7 +191,7 @@ func TestPartitionPlacesEveryItemInOneBucket(t *testing.T) {
 		}
 		seen := map[string]bool{}
 		valid := map[string]bool{}
-		for _, b := range Buckets {
+		for _, b := range statepartition.Buckets {
 			valid[b] = true
 		}
 		for _, pl := range p.Placements {
@@ -209,7 +210,7 @@ func TestPartitionReadsAnEmptyStore(t *testing.T) {
 	t.Parallel()
 	path := newStore(t)
 	read(t, path, func(r *store.Reader) {
-		p, err := PartitionSnapshot(r)
+		p, err := statepartition.PartitionSnapshot(r)
 		if err != nil || len(p.Placements) != 0 {
 			t.Fatalf("p=%+v err=%v", p, err)
 		}
@@ -222,14 +223,14 @@ func TestObserveRecordsAMismatchOnceAndLeavesItemsAlone(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 	for i := 0; i < 3; i++ {
-		if err := Observe(ctx, path, now.Add(time.Duration(i)*time.Minute)); err != nil {
+		if err := statepartition.Observe(ctx, path, now.Add(time.Duration(i)*time.Minute)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	read(t, path, func(r *store.Reader) {
 		var n int
 		var state string
-		if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind=?`, MismatchKind).Scan(&n); err != nil || n != 1 {
+		if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind=?`, statepartition.MismatchKind).Scan(&n); err != nil || n != 1 {
 			t.Fatalf("mismatch events = %d, err %v; an unchanged mismatch records once", n, err)
 		}
 		if err := r.QueryRow(`SELECT state FROM items WHERE item_id='a'`).Scan(&state); err != nil || state != "blocked" {
@@ -248,7 +249,7 @@ func TestReconcileDetectsSharedStateContradictions(t *testing.T) {
 			lane("l1", "r1", "99"),
 		)
 		read(t, path, func(r *store.Reader) {
-			blast, err := AssessSnapshot(r)
+			blast, err := statepartition.AssessSnapshot(r)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -257,12 +258,12 @@ func TestReconcileDetectsSharedStateContradictions(t *testing.T) {
 			}
 			found := false
 			for _, f := range blast.Faults {
-				if f.Kind == FaultCrossItemLeaseCollision && f.Scope == ScopeShared {
+				if f.Kind == statepartition.FaultCrossItemLeaseCollision && f.Scope == statepartition.ScopeShared {
 					found = true
 				}
 			}
 			if !found {
-				t.Fatalf("expected FaultCrossItemLeaseCollision with ScopeShared, got %+v", blast.Faults)
+				t.Fatalf("expected statepartition.FaultCrossItemLeaseCollision with statepartition.ScopeShared, got %+v", blast.Faults)
 			}
 		})
 	})
@@ -274,14 +275,14 @@ func TestReconcileDetectsSharedStateContradictions(t *testing.T) {
 			`INSERT INTO trunk_proofs (trunk_sha, proof_epoch, state, updated_at) VALUES ('deadbeef', 0, 'corrupt', 1)`,
 		)
 		read(t, path, func(r *store.Reader) {
-			blast, err := AssessSnapshot(r)
+			blast, err := statepartition.AssessSnapshot(r)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if !blast.GlobalHalt || blast.AllowsItem("item-ok") {
 				t.Fatalf("expected GlobalHalt on trunk_proofs contradiction, got %+v", blast)
 			}
-			if len(blast.Faults) != 1 || blast.Faults[0].Kind != FaultTrunkProofContradiction || blast.Faults[0].Scope != ScopeShared {
+			if len(blast.Faults) != 1 || blast.Faults[0].Kind != statepartition.FaultTrunkProofContradiction || blast.Faults[0].Scope != statepartition.ScopeShared {
 				t.Fatalf("faults = %+v", blast.Faults)
 			}
 		})
@@ -294,14 +295,14 @@ func TestReconcileDetectsSharedStateContradictions(t *testing.T) {
 			`INSERT INTO backend_windows (backend, kind, fraction, status, reset_at, run_id, closure_state, window_gen) VALUES ('pi', 'five_hour', 1.0, 'rejected', 0, 'r1', 'closed', 1)`,
 		)
 		read(t, path, func(r *store.Reader) {
-			blast, err := AssessSnapshot(r)
+			blast, err := statepartition.AssessSnapshot(r)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if !blast.GlobalHalt || blast.AllowsItem("item-ok") {
 				t.Fatalf("expected GlobalHalt on backend_windows contradiction, got %+v", blast)
 			}
-			if len(blast.Faults) != 1 || blast.Faults[0].Kind != FaultBackendClosureContradiction || blast.Faults[0].Scope != ScopeShared {
+			if len(blast.Faults) != 1 || blast.Faults[0].Kind != statepartition.FaultBackendClosureContradiction || blast.Faults[0].Scope != statepartition.ScopeShared {
 				t.Fatalf("faults = %+v", blast.Faults)
 			}
 		})
@@ -316,7 +317,7 @@ func TestAssessBlastRadiusOQTSM3(t *testing.T) {
 		item("ok", "in-queue"),
 	)
 	read(t, path, func(r *store.Reader) {
-		blast, err := AssessSnapshot(r)
+		blast, err := statepartition.AssessSnapshot(r)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -349,7 +350,7 @@ func TestEvaluateAndRecordEmitsStructuredEventAndClearsWithoutMutation(t *testin
 	defer s.Close()
 
 	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
-	blast, err := EvaluateAndRecord(ctx, s, "test-source", now)
+	blast, err := statepartition.EvaluateAndRecord(ctx, s, "test-source", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,23 +358,23 @@ func TestEvaluateAndRecordEmitsStructuredEventAndClearsWithoutMutation(t *testin
 		t.Fatalf("unexpected blast radius: %+v", blast)
 	}
 	// Repeat evaluation with identical faults must not append a duplicate event.
-	if _, err := EvaluateAndRecord(ctx, s, "test-source", now.Add(time.Second)); err != nil {
+	if _, err := statepartition.EvaluateAndRecord(ctx, s, "test-source", now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	var count int
 	var raw string
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
-		if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind=?`, ReconciliationFaultKind).Scan(&count); err != nil {
+		if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind=?`, statepartition.ReconciliationFaultKind).Scan(&count); err != nil {
 			return err
 		}
-		return r.QueryRow(`SELECT payload FROM events WHERE kind=? ORDER BY seq DESC LIMIT 1`, ReconciliationFaultKind).Scan(&raw)
+		return r.QueryRow(`SELECT payload FROM events WHERE kind=? ORDER BY seq DESC LIMIT 1`, statepartition.ReconciliationFaultKind).Scan(&raw)
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if count != 1 {
 		t.Fatalf("reconciliation event count = %d, want 1", count)
 	}
-	var payload ReconciliationEventPayload
+	var payload statepartition.ReconciliationEventPayload
 	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
 		t.Fatal(err)
 	}
@@ -381,14 +382,14 @@ func TestEvaluateAndRecordEmitsStructuredEventAndClearsWithoutMutation(t *testin
 		t.Fatalf("unexpected payload: %+v", payload)
 	}
 
-	// Clear the contradiction and verify EvaluateAndRecord emits a cleared event.
+	// Clear the contradiction and verify statepartition.EvaluateAndRecord emits a cleared event.
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE runs SET state='done' WHERE run_id='r1'`)
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	blast2, err := EvaluateAndRecord(ctx, s, "test-source", now.Add(2*time.Second))
+	blast2, err := statepartition.EvaluateAndRecord(ctx, s, "test-source", now.Add(2*time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -396,7 +397,7 @@ func TestEvaluateAndRecordEmitsStructuredEventAndClearsWithoutMutation(t *testin
 		t.Fatalf("expected cleared blast radius, got %+v", blast2)
 	}
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
-		return r.QueryRow(`SELECT count(*) FROM events WHERE kind=?`, ReconciliationFaultKind).Scan(&count)
+		return r.QueryRow(`SELECT count(*) FROM events WHERE kind=?`, statepartition.ReconciliationFaultKind).Scan(&count)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -415,18 +416,20 @@ func TestExitedRunWithUnclosedAttemptIsNotActive(t *testing.T) {
 		item("live", "in-queue"), run("nr-live1", "live", "l2", "running"), attempt("live", "1"),
 	)
 	read(t, path, func(r *store.Reader) {
-		for name, snap := range map[string]func() (Partition, error){
-			"full":   func() (Partition, error) { return PartitionSnapshot(r) },
-			"scoped": func() (Partition, error) { return PartitionSnapshotForItems(r, []string{"stuck", "live"}) },
+		for name, snap := range map[string]func() (statepartition.Partition, error){
+			"full": func() (statepartition.Partition, error) { return statepartition.PartitionSnapshot(r) },
+			"scoped": func() (statepartition.Partition, error) {
+				return statepartition.PartitionSnapshotForItems(r, []string{"stuck", "live"})
+			},
 		} {
 			p, err := snap()
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := p.Of("stuck"); got == BucketActive {
+			if got := p.Of("stuck"); got == statepartition.BucketActive {
 				t.Errorf("%s: stuck item bucket = %q, want not active", name, got)
 			}
-			if got := p.Of("live"); got != BucketActive {
+			if got := p.Of("live"); got != statepartition.BucketActive {
 				t.Errorf("%s: live item bucket = %q, want active", name, got)
 			}
 		}
@@ -448,23 +451,25 @@ func TestReconcileAllowsReadOnlyGroupMembersAndFlagsCollisions(t *testing.T) {
 			readOnlyRun("item-review-pgr-landing-1", "item-review-pgr-abc-judge", "item-review", "l1", "0"),
 		)
 		read(t, path, func(r *store.Reader) {
-			blast, err := AssessSnapshot(r)
+			blast, err := statepartition.AssessSnapshot(r)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if blast.GlobalHalt || blast.HasFaults() || !blast.AllowsItem("item-other") {
 				t.Fatalf("expected no faults for concurrent readers in shared group, got %+v", blast)
 			}
-			for name, snap := range map[string]func() (Partition, error){
-				"full":   func() (Partition, error) { return PartitionSnapshot(r) },
-				"scoped": func() (Partition, error) { return PartitionSnapshotForItems(r, []string{"item-review"}) },
+			for name, snap := range map[string]func() (statepartition.Partition, error){
+				"full": func() (statepartition.Partition, error) { return statepartition.PartitionSnapshot(r) },
+				"scoped": func() (statepartition.Partition, error) {
+					return statepartition.PartitionSnapshotForItems(r, []string{"item-review"})
+				},
 			} {
 				p, err := snap()
 				if err != nil {
 					t.Fatal(err)
 				}
-				if got := p.Of("item-review"); got != BucketActive {
-					t.Errorf("%s: item-review bucket = %q, want %q (faults=%+v)", name, got, BucketActive, p.Faults)
+				if got := p.Of("item-review"); got != statepartition.BucketActive {
+					t.Errorf("%s: item-review bucket = %q, want %q (faults=%+v)", name, got, statepartition.BucketActive, p.Faults)
 				}
 			}
 		})
@@ -479,7 +484,7 @@ func TestReconcileAllowsReadOnlyGroupMembersAndFlagsCollisions(t *testing.T) {
 			readOnlyRun("item-review-pgr-compliance-1", "item-review-pgr-abc-judge", "item-review", "l1", "0"),
 		)
 		read(t, path, func(r *store.Reader) {
-			blast, err := AssessSnapshot(r)
+			blast, err := statepartition.AssessSnapshot(r)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -554,7 +559,7 @@ func TestReconcileAllowsReadOnlyGroupMembersAndFlagsCollisions(t *testing.T) {
 			t.Parallel()
 			path := newStore(t, tc.stmts...)
 			read(t, path, func(r *store.Reader) {
-				blast, err := AssessSnapshot(r)
+				blast, err := statepartition.AssessSnapshot(r)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -563,12 +568,12 @@ func TestReconcileAllowsReadOnlyGroupMembersAndFlagsCollisions(t *testing.T) {
 				}
 				found := false
 				for _, f := range blast.Faults {
-					if f.Kind == FaultCrossItemLeaseCollision && f.Scope == ScopeShared {
+					if f.Kind == statepartition.FaultCrossItemLeaseCollision && f.Scope == statepartition.ScopeShared {
 						found = true
 					}
 				}
 				if !found {
-					t.Fatalf("expected %s with ScopeShared for %s, got %+v", FaultCrossItemLeaseCollision, tc.name, blast.Faults)
+					t.Fatalf("expected %s with statepartition.ScopeShared for %s, got %+v", statepartition.FaultCrossItemLeaseCollision, tc.name, blast.Faults)
 				}
 			})
 		})
@@ -607,7 +612,7 @@ func TestReconcileSplitParentLandedWithoutReceipt(t *testing.T) {
 		)
 
 		read(t, path, func(r *store.Reader) {
-			blast, err := AssessSnapshot(r)
+			blast, err := statepartition.AssessSnapshot(r)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -623,23 +628,25 @@ func TestReconcileSplitParentLandedWithoutReceipt(t *testing.T) {
 			if blast.AllowsItem("item-bare-landed") {
 				t.Fatalf("genuine non-split landed item without receipt must still be quarantined")
 			}
-			if len(blast.Faults) != 1 || blast.Faults[0].Kind != FaultLandedNoReceipt || blast.Faults[0].ItemID != "item-bare-landed" {
-				t.Fatalf("faults = %+v, want only FaultLandedNoReceipt for item-bare-landed", blast.Faults)
+			if len(blast.Faults) != 1 || blast.Faults[0].Kind != statepartition.FaultLandedNoReceipt || blast.Faults[0].ItemID != "item-bare-landed" {
+				t.Fatalf("faults = %+v, want only statepartition.FaultLandedNoReceipt for item-bare-landed", blast.Faults)
 			}
 
-			for name, snap := range map[string]func() (Partition, error){
-				"full":   func() (Partition, error) { return PartitionSnapshot(r) },
-				"scoped": func() (Partition, error) { return PartitionSnapshotForItems(r, []string{parentID, "item-dependent"}) },
+			for name, snap := range map[string]func() (statepartition.Partition, error){
+				"full": func() (statepartition.Partition, error) { return statepartition.PartitionSnapshot(r) },
+				"scoped": func() (statepartition.Partition, error) {
+					return statepartition.PartitionSnapshotForItems(r, []string{parentID, "item-dependent"})
+				},
 			} {
 				p, err := snap()
 				if err != nil {
 					t.Fatal(err)
 				}
-				if got := p.Of(parentID); got != BucketTerminal {
-					t.Errorf("%s: parent bucket = %q, want %q (faults=%+v)", name, got, BucketTerminal, p.Faults)
+				if got := p.Of(parentID); got != statepartition.BucketTerminal {
+					t.Errorf("%s: parent bucket = %q, want %q (faults=%+v)", name, got, statepartition.BucketTerminal, p.Faults)
 				}
-				if got := p.Of("item-dependent"); got != BucketReady {
-					t.Errorf("%s: dependent bucket = %q, want %q (faults=%+v)", name, got, BucketReady, p.Faults)
+				if got := p.Of("item-dependent"); got != statepartition.BucketReady {
+					t.Errorf("%s: dependent bucket = %q, want %q (faults=%+v)", name, got, statepartition.BucketReady, p.Faults)
 				}
 			}
 		})
@@ -662,15 +669,15 @@ func TestReconcileSplitParentLandedWithoutReceipt(t *testing.T) {
 		)
 
 		read(t, path, func(r *store.Reader) {
-			blast, err := AssessSnapshot(r)
+			blast, err := statepartition.AssessSnapshot(r)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if blast.AllowsItem(parentID) || blast.AllowsItem("item-dependent") {
 				t.Fatalf("expected parent and dependent to be quarantined when required part is unlanded, got %+v", blast)
 			}
-			if len(blast.Faults) != 1 || blast.Faults[0].Kind != FaultLandedNoReceipt || blast.Faults[0].ItemID != parentID {
-				t.Fatalf("faults = %+v, want FaultLandedNoReceipt for %s", blast.Faults, parentID)
+			if len(blast.Faults) != 1 || blast.Faults[0].Kind != statepartition.FaultLandedNoReceipt || blast.Faults[0].ItemID != parentID {
+				t.Fatalf("faults = %+v, want statepartition.FaultLandedNoReceipt for %s", blast.Faults, parentID)
 			}
 		})
 	})
@@ -688,13 +695,13 @@ func TestReconcileSplitParentLandedWithoutReceipt(t *testing.T) {
 		)
 
 		read(t, path, func(r *store.Reader) {
-			fs, err := ReconcileSnapshot(r)
+			fs, err := statepartition.ReconcileSnapshot(r)
 			if err != nil {
 				t.Fatal(err)
 			}
 			got := kinds(fs)
-			if got[parentID] != FaultLandedNoReceipt || got[part1] != FaultLandedNoReceipt {
-				t.Fatalf("got faults %v, want %s for both %s and %s", got, FaultLandedNoReceipt, parentID, part1)
+			if got[parentID] != statepartition.FaultLandedNoReceipt || got[part1] != statepartition.FaultLandedNoReceipt {
+				t.Fatalf("got faults %v, want %s for both %s and %s", got, statepartition.FaultLandedNoReceipt, parentID, part1)
 			}
 		})
 	})
@@ -720,18 +727,18 @@ func TestReconcileSplitParentLandedWithoutReceipt(t *testing.T) {
 		)
 
 		read(t, path, func(r *store.Reader) {
-			blast, err := AssessSnapshot(r)
+			blast, err := statepartition.AssessSnapshot(r)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if blast.HasFaults() || !blast.AllowsItem(rootID) || !blast.AllowsItem("item-dep") {
 				t.Fatalf("expected zero faults for nested landed split, got %+v", blast)
 			}
-			p, err := PartitionSnapshotForItems(r, []string{rootID, "item-dep"})
+			p, err := statepartition.PartitionSnapshotForItems(r, []string{rootID, "item-dep"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if p.Of(rootID) != BucketTerminal || p.Of("item-dep") != BucketReady {
+			if p.Of(rootID) != statepartition.BucketTerminal || p.Of("item-dep") != statepartition.BucketReady {
 				t.Fatalf("scoped partition = %+v, want %s terminal and item-dep ready", p, rootID)
 			}
 		})

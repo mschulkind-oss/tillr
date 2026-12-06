@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/lanelease"
-	"github.com/mschulkind-oss/tillr-drain/internal/statepartition"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/statepartition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -93,7 +93,7 @@ func TestPostGateReadOnlyGroupHandoffRestoreParityWithStatePartition(t *testing.
 		if err != nil {
 			return err
 		}
-		if len(snap.Checkouts) != 1 || snap.Checkouts[0].LeaseState != lanelease.StateReadOnlyGroup {
+		if len(snap.Checkouts) != 1 || snap.Checkouts[0].LeaseState != statepartition.LeaseState(lanelease.StateReadOnlyGroup) {
 			t.Fatalf("checkouts = %+v, want single checkout in StateReadOnlyGroup", snap.Checkouts)
 		}
 		blast, err := statepartition.AssessSnapshot(r)

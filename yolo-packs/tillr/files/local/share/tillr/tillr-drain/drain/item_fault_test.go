@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
-	"github.com/mschulkind-oss/tillr-drain/internal/statepartition"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/statepartition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 

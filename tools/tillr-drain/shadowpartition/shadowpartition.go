@@ -1,9 +1,9 @@
 // Package shadowpartition lets programs outside tillr-drain shadow-evaluate the shared
-// snapshot partition. The implementation is internal to tillr-drain; this package forwards
-// the three calls a reader needs, and writes nothing.
+// snapshot partition. The implementation lives in tillr/statepartition; this package
+// forwards the types, constants, and calls a reader needs, and writes nothing.
 package shadowpartition
 
-import "github.com/mschulkind-oss/tillr-drain/internal/statepartition"
+import "github.com/mschulkind-oss/tillr/statepartition"
 
 // Diagnostic is the structured mismatch record of one shadow evaluation.
 type Diagnostic = statepartition.Diagnostic

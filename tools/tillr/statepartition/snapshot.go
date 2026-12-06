@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-
-	"github.com/mschulkind-oss/tillr-drain/internal/lanelease"
 )
 
 // Reader is the read side of one store read transaction. *store.Reader satisfies it, so
@@ -37,12 +35,12 @@ type Attempt struct {
 // Checkout is a leased lanes row, with the item its run belongs to ("" when unknown).
 // Retained is true for a retention lease (no expiry): a finished run's checkout kept for a
 // pending candidate or a restart examination. A live lease carries an expiry.
-// LeaseState carries the canonical lanelease.State when read from SQLite (empty for
+// LeaseState carries the canonical LeaseState when read from SQLite (empty for
 // hand-constructed snapshots, which Reconcile normalizes via checkoutLeaseState).
 type Checkout struct {
 	LaneID, RunID, ItemID string
 	Retained              bool
-	LeaseState            lanelease.State
+	LeaseState            LeaseState
 }
 
 // Receipt is a landings row (or a legacy landed attempt, always final).
@@ -227,7 +225,7 @@ func ReadSnapshot(r Reader) (Snapshot, error) {
 			c.Retained = !until.Valid
 			c.ItemID = runItem[c.RunID]
 			isROGroup := c.RunID != "" && roGroupByLane[c.LaneID] == c.RunID
-			c.LeaseState = lanelease.StateFromLaneRow(retState, "leased", until.Valid, isROGroup)
+			c.LeaseState = LeaseStateFromLaneRow(retState, "leased", until.Valid, isROGroup)
 			s.Checkouts = append(s.Checkouts, c)
 			return nil
 		}); err != nil {
@@ -498,7 +496,7 @@ func ReadSnapshotForItems(r Reader, itemIDs []string) (Snapshot, error) {
 				_ = r.QueryRow(`SELECT coalesce(item_id,'') FROM read_only_runs WHERE run_id=? OR group_id=? LIMIT 1`, c.RunID, c.RunID).Scan(&c.ItemID)
 			}
 			isROGroup := c.RunID != "" && roGroupByLane[c.LaneID] == c.RunID
-			c.LeaseState = lanelease.StateFromLaneRow(retState, "leased", until.Valid, isROGroup)
+			c.LeaseState = LeaseStateFromLaneRow(retState, "leased", until.Valid, isROGroup)
 			for _, id := range itemIDs {
 				if c.ItemID == id {
 					s.Checkouts = append(s.Checkouts, c)

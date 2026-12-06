@@ -48,14 +48,32 @@ CREATE TABLE IF NOT EXISTS runs (
   item_id       TEXT,
   lane_id       TEXT NOT NULL,
   backend       TEXT NOT NULL,
+  route         TEXT,
+  harness       TEXT,
+  seat          TEXT,
+  workflow      TEXT,
+  node          TEXT,
   state         TEXT NOT NULL,
+  machine_state TEXT NOT NULL DEFAULT 'staged',
+  generation    INTEGER NOT NULL DEFAULT 0,
+  lease_epoch   INTEGER NOT NULL DEFAULT 0,
   exit_code     INTEGER,
+  end_cause     TEXT,
   started_at    INTEGER NOT NULL,
   finished_at   INTEGER NOT NULL,
   artifact_refs TEXT NOT NULL DEFAULT '[]',
   event_seq     INTEGER NOT NULL DEFAULT 0,
   usage_tokens  INTEGER,
-  usage_cost_usd REAL
+  usage_cost_usd REAL,
+  extension_set TEXT,
+  child_runs    INTEGER,
+  child_tokens  INTEGER,
+  child_cost_usd REAL,
+  parent_read_calls INTEGER,
+  parent_search_bash_calls INTEGER,
+  scout_fallback INTEGER,
+  runner_pid    INTEGER,
+  runner_start  TEXT
 );
 
 CREATE TABLE IF NOT EXISTS candidates (
