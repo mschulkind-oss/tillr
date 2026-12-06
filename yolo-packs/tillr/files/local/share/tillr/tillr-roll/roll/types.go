@@ -52,6 +52,18 @@ const (
 // Modules lists the tillr modules built and installed by tillr-roll.
 var Modules = []string{"cli", "drain", "gate", "item", "land", "loop", "run", "store", "view", "watch"}
 
+// CmdProgram describes a managed binary built from a subpackage inside an existing module under tools/.
+type CmdProgram struct {
+	Name   string
+	Module string
+	Pkg    string
+}
+
+// CmdPrograms lists the managed tillr binaries built from module subpackages.
+var CmdPrograms = []CmdProgram{
+	{Name: "tillr-audit", Module: "tillr", Pkg: "./cmd/tillr-audit"},
+}
+
 // TracePrefixes are diagnostic trace line prefixes filtered from failure details.
 var TracePrefixes = []string{"tillr-sqlite ", "tillr-sqlite-stack ", "tillr-git "}
 

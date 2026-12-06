@@ -592,6 +592,22 @@ func InstallCommit(root, live, tip string, noRequest bool, store string, retirem
 		}
 		programs = append(programs, target)
 	}
+	for _, cmd := range CmdPrograms {
+		pkgDir := filepath.Join(source, "tools", cmd.Module, filepath.FromSlash(cmd.Pkg))
+		if !isDir(pkgDir) {
+			continue
+		}
+		target := filepath.Join(stage, cmd.Name)
+		moduleDir := filepath.Join(source, "tools", cmd.Module)
+		buildArgs := []string{"go", "build", "-buildvcs=true", "-o", target, cmd.Pkg}
+		if err := deps.stepped("build "+cmd.Name, func() error {
+			_, err := deps.run(buildArgs, RunOpts{Dir: moduleDir, Env: buildEnv})
+			return err
+		}); err != nil {
+			return 1, err
+		}
+		programs = append(programs, target)
+	}
 
 	for _, program := range programs {
 		prog := program

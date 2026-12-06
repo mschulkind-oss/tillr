@@ -436,6 +436,25 @@ func setupRollFixture(t *testing.T, work, viewSource string) (string, string, fu
 			t.Fatal(err)
 		}
 	}
+	for _, cmd := range CmdPrograms {
+		modDir := filepath.Join(root, "tools", cmd.Module)
+		if err := os.MkdirAll(modDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		goMod := filepath.Join(modDir, "go.mod")
+		if _, err := os.Stat(goMod); os.IsNotExist(err) {
+			if err := os.WriteFile(goMod, []byte(fmt.Sprintf("module example.invalid/%s\n\ngo 1.23\n", cmd.Module)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		pkgDir := filepath.Join(modDir, filepath.FromSlash(cmd.Pkg))
+		if err := os.MkdirAll(pkgDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(pkgDir, "main.go"), []byte("package main\nfunc main() {}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	git("add", ".")
 	git("commit", "-qm", "fixture source")
 	revision := git("rev-parse", "HEAD")
@@ -691,7 +710,7 @@ func TestRollOfACommitInstallsThatCommitWhileTheSharedCheckoutAdvances(t *testin
 	if gotHead := git("rev-parse", "HEAD"); gotHead != advanced[0] {
 		t.Fatalf("HEAD = %s, want %s", gotHead, advanced[0])
 	}
-	for _, name := range []string{"tillr-drain", "tillr", "tillr-view"} {
+	for _, name := range []string{"tillr-drain", "tillr", "tillr-view", "tillr-audit"} {
 		out, err := exec.Command("go", "version", "-m", filepath.Join(live, name)).CombinedOutput()
 		if err != nil {
 			t.Fatalf("go version -m %s failed: %v\n%s", name, err, out)
@@ -1131,5 +1150,116 @@ func TestRollBroaderVerificationEmitsDiagnosticLines(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "revision unknown or modified") || !strings.Contains(stderr.String(), "testing all unproved modules") {
 		t.Fatalf("TestCommit stderr = %q, want unknown-revision diagnostic", stderr.String())
+	}
+}
+
+func TestRollBuildsSmokesAndInstallsTillrAudit(t *testing.T) {
+	work := t.TempDir()
+	root, live, git := setupRollFixture(t, work, "")
+	distDir := filepath.Join(root, "tools", "tillr-view", "web", "dist")
+	if err := os.MkdirAll(distDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(distDir, "index.html"), []byte("<html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	auditMain := filepath.Join(root, "tools", "tillr", "cmd", "tillr-audit", "main.go")
+	auditSrc := `package main
+
+import (
+	"fmt"
+	"os"
+)
+
+func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--help" {
+		fmt.Println("usage: tillr-audit")
+		return
+	}
+	os.Exit(2)
+}
+`
+	if err := os.WriteFile(auditMain, []byte(auditSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "tools/tillr-view/web/dist/index.html", "tools/tillr/cmd/tillr-audit/main.go")
+	git("commit", "-qm", "add tillr-audit help")
+	commitA := git("rev-parse", "HEAD")
+	providersOf(t).setBuilds(t, map[string]string{"drain": commitA, "view": commitA})
+
+	var steps []string
+	var buildCall []string
+	var smokeCall []string
+	deps := &Deps{
+		Stdout: io.Discard,
+		Stderr: io.Discard,
+		Stepped: func(step string, fn func() error) error {
+			steps = append(steps, step)
+			return Stepped(step, fn)
+		},
+		Run: func(args []string, opts RunOpts) (CmdResult, error) {
+			if len(args) >= 2 && args[0] == "go" && args[1] == "build" && strings.HasSuffix(opts.Dir, filepath.Join("tools", "tillr")) {
+				buildCall = append([]string(nil), args...)
+			}
+			if len(args) == 2 && filepath.Base(args[0]) == "tillr-audit" && args[1] == "--help" {
+				smokeCall = append([]string(nil), args...)
+			}
+			return Run(args, opts, nil)
+		},
+	}
+
+	status, err := Roll(root, live, true, false, commitA, deps)
+	if err != nil || status != 0 {
+		t.Fatalf("Roll failed: status=%d err=%v", status, err)
+	}
+	if len(buildCall) == 0 || buildCall[len(buildCall)-1] != "./cmd/tillr-audit" {
+		t.Fatalf("expected go build for ./cmd/tillr-audit, got %v", buildCall)
+	}
+	if len(smokeCall) != 2 || smokeCall[1] != "--help" {
+		t.Fatalf("expected tillr-audit --help smoke check, got %v", smokeCall)
+	}
+	var sawBuild, sawSmoke bool
+	for _, step := range steps {
+		if step == "build tillr-audit" {
+			sawBuild = true
+		}
+		if step == "smoke tillr-audit" {
+			sawSmoke = true
+		}
+	}
+	if !sawBuild || !sawSmoke {
+		t.Fatalf("expected build and smoke steps for tillr-audit, got %v", steps)
+	}
+
+	installedAudit := filepath.Join(live, "tillr-audit")
+	helpOut, err := exec.Command(installedAudit, "--help").CombinedOutput()
+	if err != nil || !strings.Contains(string(helpOut), "usage: tillr-audit") {
+		t.Fatalf("installed tillr-audit --help failed: err=%v out=%q", err, string(helpOut))
+	}
+
+	// Failing smoke-check for tillr-audit preserves the previously installed binary.
+	failingSrc := `package main
+
+import "os"
+
+func main() { os.Exit(1) }
+`
+	if err := os.WriteFile(auditMain, []byte(failingSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("commit", "-qam", "break tillr-audit smoke")
+	commitB := git("rev-parse", "HEAD")
+
+	status, err = Roll(root, live, true, false, commitB, deps)
+	if err == nil || status == 0 {
+		t.Fatalf("expected Roll to fail on broken tillr-audit smoke, got status=%d err=%v", status, err)
+	}
+	var rf *RollFailedError
+	if !errors.As(err, &rf) || rf.Step != "smoke tillr-audit" {
+		t.Fatalf("expected RollFailedError at 'smoke tillr-audit', got %v", err)
+	}
+	helpOut, err = exec.Command(installedAudit, "--help").CombinedOutput()
+	if err != nil || !strings.Contains(string(helpOut), "usage: tillr-audit") {
+		t.Fatalf("live tillr-audit was overwritten after smoke failure: err=%v out=%q", err, string(helpOut))
 	}
 }
