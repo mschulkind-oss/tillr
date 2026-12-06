@@ -1,0 +1,6 @@
+exited
+failed-to-start
+interrupted
+paused
+running
+timed-out

@@ -17,6 +17,10 @@ const (
 	blockedAdapterWallExit = 124
 	blockedAckGateFailed   = "gate-failed"
 	blockedAckUnjudged     = "unjudged"
+
+	runStateExited        = "exited"
+	runStateFailedToStart = "failed-to-start"
+	runStateTimedOut      = "timed-out"
 )
 
 func formatBlockedRetryCommand(itemID, runID, ack string) string {
@@ -63,10 +67,10 @@ func checkBlockedTransition(r *store.Reader, lc definition.Lifecycle, itemID, fr
 	err = r.QueryRow(
 		`SELECT run_id, backend, state, exit_code
 		   FROM runs
-		  WHERE item_id = ? AND state IN ('exited', 'failed-to-start', 'timed-out')
+		  WHERE item_id = ? AND state IN (?, ?, ?)
 		  ORDER BY started_at DESC, event_seq DESC, rowid DESC
 		  LIMIT 1`,
-		itemID,
+		itemID, runStateExited, runStateFailedToStart, runStateTimedOut,
 	).Scan(&latestRunID, &backend, &runState, &exitCode)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -149,7 +153,7 @@ func requiredRetryAck(r *store.Reader, runID, backend, runState string, exitCode
 	if judged {
 		return blockedAckGateFailed, nil
 	}
-	if backend != "command" && (runState == "timed-out" || (runState == "exited" && exitCode.Valid && exitCode.Int64 == blockedAdapterWallExit)) {
+	if backend != "command" && (runState == runStateTimedOut || (runState == runStateExited && exitCode.Valid && exitCode.Int64 == blockedAdapterWallExit)) {
 		return blockedAckUnjudged, nil
 	}
 	return "", nil

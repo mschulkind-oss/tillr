@@ -40,3 +40,21 @@ func TestContractBlockedRetryNamesMatchDrain(t *testing.T) {
 		t.Errorf("drain adapter wall exit %q, item holds %d", exit, blockedAdapterWallExit)
 	}
 }
+
+func TestContractRunStatesMatchRunner(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "tillr-run", "contract", "names", "run-states.txt"))
+	if err != nil {
+		t.Fatalf("tillr-run contract name set run-states: %v", err)
+	}
+	allowed := map[string]bool{}
+	for _, s := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if s != "" {
+			allowed[s] = true
+		}
+	}
+	for _, s := range []string{runStateExited, runStateFailedToStart, runStateTimedOut} {
+		if !allowed[s] {
+			t.Errorf("item run state %q is not in tillr-run/contract/names/run-states.txt", s)
+		}
+	}
+}

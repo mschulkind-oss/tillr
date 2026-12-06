@@ -816,6 +816,9 @@
       ],
       "tools/tillr-drain/contract/names/": [
         "TestContractBlockedRetryNamesMatchDrain"
+      ],
+      "tools/tillr-run/contract/": [
+        "TestContractRunStatesMatchRunner"
       ]
     },
     "reads": [
@@ -824,7 +827,8 @@
       "config/tillr/workflows/",
       "docs/",
       "mise.toml",
-      "tools/tillr-drain/contract/names/"
+      "tools/tillr-drain/contract/names/",
+      "tools/tillr-run/contract/"
     ]
   },
   "github.com/mschulkind-oss/tillr-land": {

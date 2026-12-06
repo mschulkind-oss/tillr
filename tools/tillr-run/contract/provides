@@ -11,6 +11,8 @@ record footer-examples footer/examples.txt
 record obstacle-fields obstacle/fields.txt
 name-set ending-capability places/ending-capability.txt
 name-set pause-kind places/pause-kind.txt
+name-set run-states names/run-states.txt
+seed runs seed/runs.sql
 record exit-codes exit-codes.txt
 package run readers/run.txt
 package extract readers/extract.txt

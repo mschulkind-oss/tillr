@@ -170,7 +170,7 @@ type SharedFixtures map[string][]byte
 // providesKinds are the entry kinds a provides manifest may hold: the example and name
 // entries the adapters read, and the package, table and write-function entries the drain
 // links (docs/design/tillr-utility-contracts-plan.md, task t13).
-var providesKinds = map[string]bool{"record": true, "name-list": true, "name-set": true, "package": true, "table": true, "write-functions": true}
+var providesKinds = map[string]bool{"record": true, "name-list": true, "name-set": true, "package": true, "table": true, "write-functions": true, "seed": true}
 
 // ValidateSharedFixtures checks the shared contract fixtures the drain and the
 // run adapters both read: every "provides" entry names a file that exists,

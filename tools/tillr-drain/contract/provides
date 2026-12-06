@@ -60,6 +60,7 @@ name-set loop-process keep/loop-process.txt
 table retries
 table workflow_selections
 table dispatches
+seed dispatches seed/dispatches.sql
 table node_artifacts
 table trunk_history
 table trunk_rewrites

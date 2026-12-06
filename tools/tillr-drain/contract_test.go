@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -838,4 +839,29 @@ func findHistoryReasonWriters(t *testing.T, reasons []string) []string {
 	}
 	sort.Strings(hits)
 	return hits
+}
+
+func TestContractSeedDispatches(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.InitFixture(ctx, filepath.Join(t.TempDir(), "seed.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	var b strings.Builder
+	b.WriteString("-- Seed schema and example row produced by tillr-drain.\n")
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var ddl string
+		if err := r.QueryRow(`SELECT sql FROM sqlite_master WHERE type='table' AND name='dispatches'`).Scan(&ddl); err != nil {
+			return fmt.Errorf("read dispatches DDL: %w", err)
+		}
+		b.WriteString(ddl)
+		b.WriteString(";\n")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	b.WriteString("INSERT INTO dispatches (decision_id, item_id, lane_id, run_id, action, reason, dispatched_at) VALUES ('dec-seed-01', 'item-seed-01', 'lane-1', 'run-seed-01', 'dispatch', 'ready', 1763251200000);\n")
+	checkContractFile(t, "seed/dispatches.sql", []byte(b.String()))
 }
