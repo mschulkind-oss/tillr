@@ -35,6 +35,7 @@ This playbook is executed by a fresh **check-in subagent** spawned by the whale 
 - Read each item's last 2–3 run reports under `.tillr/lanes/<item>/` and recent keeper log lines:
   - Distinguish genuine forward progress from repeating the same refusal/obstacle (`verify-not-done`, `missing-output`, candidate-size fence, `OBSTACLE: definition`, etc.).
   - Break every confirmed spin loop immediately (amend/fix/split/close or file the root-cause drain/gate fix at `--to first`).
+- Run `tillr-view audits --store .tillr/state.db --brief-status open` to inspect recent audit-loop cycles and surface any open **Owner Brainstorm Briefs** awaiting an owner decision.
 
 ### 5. Stratified Gate CPU and Lane-Scaling Audit
 
@@ -50,4 +51,4 @@ Return:
 2. **Landings and Trunk** (`HEAD`, count landed, notable priority landings, `refs/tillr/green`).
 3. **Stratified Metrics and Scaling Verdict** (code-gate CPU `p50`/`p90`/over-budget + per-check breakdown, doc-gate `p50`, throughput, goodput, wheel-spin, contention).
 4. **Priority Queue and Active Lanes** (progress vs spin with attempt counts).
-5. **Needs Owner** (genuine product, priority, or architecture decisions only).
+5. **Needs Owner** (genuine product, priority, or architecture decisions only, plus any open **Owner Brainstorm Briefs** from `tillr-view audits` awaiting an owner decision — include brief ID, title, incident/spend summary, options, and decision question).
