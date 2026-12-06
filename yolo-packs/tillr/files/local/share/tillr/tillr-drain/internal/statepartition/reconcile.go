@@ -108,8 +108,18 @@ func Reconcile(s Snapshot) []Fault {
 			runningByLane[r.LaneID] = append(runningByLane[r.LaneID], r)
 		}
 	}
+	checkoutByLane := map[string]Checkout{}
+	for _, c := range s.Checkouts {
+		if c.LaneID != "" {
+			checkoutByLane[c.LaneID] = c
+		}
+	}
 	for laneID, laneRuns := range runningByLane {
 		if len(laneRuns) > 1 {
+			c, hasCheckout := checkoutByLane[laneID]
+			if sameLeasedReadOnlyGroup(laneRuns, c, hasCheckout) {
+				continue
+			}
 			ev := []string{"lanes:" + laneID}
 			var items []string
 			for _, r := range laneRuns {
@@ -134,7 +144,7 @@ func Reconcile(s Snapshot) []Fault {
 		}
 		if c.LaneID != "" && c.RunID != "" {
 			for _, r := range runningByLane[c.LaneID] {
-				if r.RunID != c.RunID {
+				if !runMatchesCheckout(r, c) {
 					out = append(out, Fault{
 						Kind:     FaultCrossItemLeaseCollision,
 						Scope:    ScopeShared,
@@ -210,6 +220,33 @@ func Reconcile(s Snapshot) []Fault {
 		return out[i].Reason < out[j].Reason
 	})
 	return out
+}
+
+func sameLeasedReadOnlyGroup(laneRuns []Run, checkout Checkout, hasCheckout bool) bool {
+	if !hasCheckout || checkout.RunID == "" || len(laneRuns) == 0 {
+		return false
+	}
+	groupID := checkout.RunID
+	itemID := laneRuns[0].ItemID
+	if itemID == "" || (checkout.ItemID != "" && checkout.ItemID != itemID) {
+		return false
+	}
+	for _, r := range laneRuns {
+		if r.ReadOnlyGroup != groupID || r.ItemID != itemID {
+			return false
+		}
+	}
+	return true
+}
+
+func runMatchesCheckout(r Run, c Checkout) bool {
+	if r.RunID == c.RunID {
+		return true
+	}
+	if r.ReadOnlyGroup != "" && r.ReadOnlyGroup == c.RunID && r.ItemID != "" {
+		return c.ItemID == "" || c.ItemID == r.ItemID
+	}
+	return false
 }
 
 func sortedUnique(ids ...string) []string {

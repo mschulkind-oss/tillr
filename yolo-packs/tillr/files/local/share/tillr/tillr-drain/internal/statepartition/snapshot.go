@@ -16,6 +16,11 @@ type Reader interface {
 // Run is a runs row that is running now.
 type Run struct {
 	RunID, ItemID, LaneID string
+	ReadOnlyGroup         string // non-empty when an unsettled read_only_runs row binds this run to a group on its item and lane
+}
+
+type roMembership struct {
+	groupID, itemID, laneID string
 }
 
 // Attempt is a node_runs row whose outcome is running.
@@ -151,18 +156,33 @@ func ReadSnapshot(r Reader) (Snapshot, error) {
 			return Snapshot{}, err
 		}
 	}
+	roMember := map[string]roMembership{}
 	if have["read_only_runs"] {
-		if err := each(`SELECT run_id, item_id FROM read_only_runs`, func(rows *sql.Rows) error {
-			var id, item string
-			if err := rows.Scan(&id, &item); err != nil {
+		if err := each(`SELECT run_id, coalesce(group_id,''), coalesce(item_id,''), coalesce(lane_id,''), coalesce(settled,0) FROM read_only_runs`, func(rows *sql.Rows) error {
+			var id, groupID, item, laneID string
+			var settled int
+			if err := rows.Scan(&id, &groupID, &item, &laneID, &settled); err != nil {
 				return err
 			}
 			if _, known := runItem[id]; !known {
 				runItem[id] = item
 			}
+			if groupID != "" {
+				if _, known := runItem[groupID]; !known {
+					runItem[groupID] = item
+				}
+			}
+			if settled == 0 && groupID != "" {
+				roMember[id] = roMembership{groupID: groupID, itemID: item, laneID: laneID}
+			}
 			return nil
 		}); err != nil {
 			return Snapshot{}, err
+		}
+	}
+	for i := range s.Runs {
+		if m, ok := roMember[s.Runs[i].RunID]; ok && m.itemID == s.Runs[i].ItemID && m.laneID == s.Runs[i].LaneID {
+			s.Runs[i].ReadOnlyGroup = m.groupID
 		}
 	}
 	if have["node_runs"] {
@@ -364,6 +384,32 @@ func ReadSnapshotForItems(r Reader, itemIDs []string) (Snapshot, error) {
 			return Snapshot{}, err
 		}
 	}
+	roMember := map[string]roMembership{}
+	if have["read_only_runs"] {
+		if err := each(`SELECT run_id, coalesce(group_id,''), coalesce(item_id,''), coalesce(lane_id,'') FROM read_only_runs WHERE item_id IN (`+ph+`) AND settled=0`, func(rows *sql.Rows) error {
+			var id, groupID, item, laneID string
+			if err := rows.Scan(&id, &groupID, &item, &laneID); err != nil {
+				return err
+			}
+			if _, known := runItem[id]; !known {
+				runItem[id] = item
+			}
+			if groupID != "" {
+				if _, known := runItem[groupID]; !known {
+					runItem[groupID] = item
+				}
+				roMember[id] = roMembership{groupID: groupID, itemID: item, laneID: laneID}
+			}
+			return nil
+		}, itemArgs...); err != nil {
+			return Snapshot{}, err
+		}
+	}
+	for i := range s.Runs {
+		if m, ok := roMember[s.Runs[i].RunID]; ok && m.itemID == s.Runs[i].ItemID && m.laneID == s.Runs[i].LaneID {
+			s.Runs[i].ReadOnlyGroup = m.groupID
+		}
+	}
 	if have["node_runs"] {
 		if err := each(`SELECT item_id, attempt, run_id FROM node_runs WHERE item_id IN (`+ph+`) AND outcome='running'`+attemptRunLive(have)+` ORDER BY item_id, attempt, node_id`, func(rows *sql.Rows) error {
 			var a Attempt
@@ -387,7 +433,7 @@ func ReadSnapshotForItems(r Reader, itemIDs []string) (Snapshot, error) {
 				_ = r.QueryRow(`SELECT coalesce(item_id,'') FROM runs WHERE run_id=?`, c.RunID).Scan(&c.ItemID)
 			}
 			if c.ItemID == "" && c.RunID != "" && have["read_only_runs"] {
-				_ = r.QueryRow(`SELECT coalesce(item_id,'') FROM read_only_runs WHERE run_id=?`, c.RunID).Scan(&c.ItemID)
+				_ = r.QueryRow(`SELECT coalesce(item_id,'') FROM read_only_runs WHERE run_id=? OR group_id=? LIMIT 1`, c.RunID, c.RunID).Scan(&c.ItemID)
 			}
 			for _, id := range itemIDs {
 				if c.ItemID == id {
