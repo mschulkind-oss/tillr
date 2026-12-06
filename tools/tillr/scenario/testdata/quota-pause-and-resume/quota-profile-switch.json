@@ -1,0 +1,95 @@
+{
+  "record_version": 1,
+  "name": "quota-profile-switch",
+  "description": "multi-profile variant configuring [primary, backup] profiles: primary hits quota_window rejected, loop emits drain.profile-switched to backup and lands item 1, then switches back to primary when quota resets",
+  "seed": {
+    "files": {
+      "pkg/one.txt": "init\n",
+      "pkg/two.txt": "init\n"
+    },
+    "fast_checks": [
+      {
+        "id": "fast-ok",
+        "scope": "change",
+        "reads": [
+          "pkg/"
+        ],
+        "command": [
+          "sh",
+          "-c",
+          "true"
+        ]
+      }
+    ],
+    "heavy_checks": [
+      {
+        "id": "suite-heavy",
+        "scope": "tree",
+        "reads": [
+          "pkg/"
+        ],
+        "command": [
+          "sh",
+          "-c",
+          "test -f pkg/one.txt && test -f pkg/two.txt"
+        ]
+      }
+    ]
+  },
+  "seat_profile": {
+    "tiers": {
+      "classify": "fast",
+      "build": "worker"
+    }
+  },
+  "items": [
+    {
+      "id": "item-switch-1",
+      "id_alias": "switch_1",
+      "intake": "apply",
+      "seat": "build",
+      "workflow": "single-worker@v1",
+      "title": "Update pkg/switch.txt",
+      "paths": [
+        "pkg/switch.txt"
+      ],
+      "criteria": [
+        {
+          "id": "c1",
+          "text": "pkg/switch.txt contains switch-done on main.",
+          "claim_class": "verification-only"
+        }
+      ],
+      "words": "Update pkg/switch.txt to switch-done."
+    }
+  ],
+  "scripts": {
+    "classify": "scripts/classify.json",
+    "build": "scripts/build.json"
+  },
+  "expect": {
+    "items": {
+      "switch_1": {
+        "state": "landed",
+        "all_criteria_done": true
+      }
+    },
+    "trunk": {
+      "commits_added": 1,
+      "green_matches_head": true,
+      "file_contains": {
+        "pkg/switch.txt": "switch-done"
+      },
+      "no_trailers": [
+        "Tillr-Item:"
+      ]
+    },
+    "events_in_order": [
+      "item.add",
+      "drain.profile-switched",
+      "gate.verdict",
+      "land.landing",
+      "item.verdict"
+    ]
+  }
+}

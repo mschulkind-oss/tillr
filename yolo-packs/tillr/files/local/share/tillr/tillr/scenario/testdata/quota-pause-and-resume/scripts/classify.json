@@ -1,0 +1,52 @@
+{
+  "record_version": 1,
+  "seat": "classify",
+  "rules": [
+    {
+      "id": "classify-one",
+      "when": {
+        "prompt_contains": "pkg/one.txt"
+      },
+      "tool_calls": [
+        {
+          "tool": "write_output",
+          "name": "delivery",
+          "content": "{\"kind\": \"repo\", \"write_paths\": [\"pkg/one.txt\"]}\n"
+        }
+      ],
+      "end": {
+        "kind": "done",
+        "summary": "Delivery is to the repository for pkg/one.txt."
+      },
+      "usage": {
+        "input": 400,
+        "output": 60,
+        "cache_read": 200,
+        "cost_usd": 0.001
+      }
+    },
+    {
+      "id": "classify-two",
+      "when": {
+        "prompt_contains": "pkg/two.txt"
+      },
+      "tool_calls": [
+        {
+          "tool": "write_output",
+          "name": "delivery",
+          "content": "{\"kind\": \"repo\", \"write_paths\": [\"pkg/two.txt\"]}\n"
+        }
+      ],
+      "end": {
+        "kind": "done",
+        "summary": "Delivery is to the repository for pkg/two.txt."
+      },
+      "usage": {
+        "input": 400,
+        "output": 60,
+        "cache_read": 200,
+        "cost_usd": 0.001
+      }
+    }
+  ]
+}

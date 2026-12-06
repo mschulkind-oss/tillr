@@ -2,12 +2,14 @@ package scenario_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr/fakes"
 	"github.com/mschulkind-oss/tillr/scenario"
@@ -326,4 +328,162 @@ func TestScenarioRestartDuringTrunkProof(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestScenarioQuotaPauseAndResume(t *testing.T) {
+	t.Parallel()
+	bundleDir := filepath.Join(sharedRoot, "tools", "tillr", "scenario", "testdata", "quota-pause-and-resume")
+
+	// Structured quota-window refusal (backend_windows + quota_pauses) is
+	// emitted by native (and mixed, whose build seat is native) and claude.
+	for _, target := range []string{"native", "claude", "mixed"} {
+		target := target
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+			acquireWorld(t)
+			ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+			defer cancel()
+
+			t0 := time.Now().UTC().Truncate(time.Second)
+			d := launchDrainWithWorld(t, ctx, bundleDir, target, "", 2, false, false,
+				"--classify-unanchored=false", "--now", t0.Format(time.RFC3339))
+
+			// Wait for Run 2 (item-quota-2) to reach peer-mid-work and Run 1 (item-quota-1) to reach quota-trigger.
+			d.reached(t, "peer-mid-work")
+			d.reached(t, "quota-trigger")
+
+			// Release quota-trigger so Run 1 fires quota_window rejected.
+			d.release(t, "quota-trigger")
+
+			// Wait for backend_windows and quota_pauses to be recorded, and for Run 2 to finish pausing.
+			d.waitStore(t, "backend_windows", `SELECT COUNT(*) FROM backend_windows`)
+			d.waitStore(t, "quota_pauses", `SELECT COUNT(*) FROM quota_pauses`)
+			d.waitStore(t, "item-quota-2 paused", `SELECT COUNT(*) FROM runs WHERE item_id = 'item-quota-2' AND state = 'paused'`)
+			if target == "claude" {
+				d.waitStore(t, "backend_quota", `SELECT COUNT(*) FROM backend_quota`)
+			}
+
+			// Stop the first loop cleanly without ending quota-paused runs, then update fake quota
+			// and advance --now past resetsAt.
+			if out, err := runTillrInWorld(t, ctx, d.world, d.sp,
+				"drain", "stop", "--root", d.world.RepoDir, "--store", d.world.StorePath,
+			); err != nil {
+				t.Fatalf("tillr drain stop: %v\n%s", err, out)
+			}
+			select {
+			case <-d.done:
+			case <-ctx.Done():
+				t.Fatalf("first drain did not exit: %v", ctx.Err())
+			}
+
+			// Reset fake quota reading to 0% utilization with a valid future resets_at.
+			t1 := t0.Add(2 * time.Hour)
+			quotaPath := filepath.Join(d.world.FakeStateDir, "quota.json")
+			futureReset := t1.Add(3 * time.Hour).Format(time.RFC3339)
+			resetPayload := fmt.Sprintf(`{"five_hour":{"utilization":0.0,"resets_at":%q},"seven_day":{"utilization":0.0,"resets_at":%q}}`, futureReset, futureReset)
+			if err := os.WriteFile(quotaPath, []byte(resetPayload+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			// Start replacement loop with --now past the 3600s reset window.
+			d2 := launchDrainOnWorld(t, ctx, d.world, d.sp, 2, false, false,
+				"--classify-unanchored=false", "--fallback-poll", "200ms", "--now", t1.Format(time.RFC3339))
+			d2.waitStore(t, "both items landed", `SELECT CASE WHEN COUNT(*) = 2 THEN 1 ELSE 0 END FROM items WHERE state = 'landed'`)
+			d2.waitStore(t, "both worktrees collected", `SELECT CASE WHEN COUNT(*) >= 2 THEN 1 ELSE 0 END FROM events WHERE kind = 'drain.ended-worktree-collected'`)
+			if out, err := runTillrInWorld(t, ctx, d2.world, d2.sp,
+				"drain", "stop", "--root", d2.world.RepoDir, "--store", d2.world.StorePath,
+			); err != nil {
+				t.Fatalf("tillr drain stop d2: %v\n%s", err, out)
+			}
+			d2.finish(t, ctx)
+
+			// Verify quota_pauses was cleared after both items landed.
+			if n := d2.storeInt(t, ctx, `SELECT COUNT(*) FROM quota_pauses`); n != 0 {
+				t.Fatalf("expected quota_pauses to be cleared after resume, got %d rows", n)
+			}
+		})
+	}
+
+	t.Run("quota-profile-switch", func(t *testing.T) {
+		t.Parallel()
+		acquireWorld(t)
+		ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+		defer cancel()
+
+		variantPath := filepath.Join(bundleDir, "quota-profile-switch.json")
+		w, err := scenario.CreateWorld(ctx, scenario.WorldOptions{
+			Dir:           filepath.Join(t.TempDir(), "world"),
+			BundlePath:    variantPath,
+			TargetBackend: "claude",
+			SourceRoot:    sharedRoot,
+			BinDir:        sharedBinDir,
+		})
+		if err != nil {
+			t.Fatalf("CreateWorld: %v", err)
+		}
+
+		// Write backend-policy.backup.json using pi so switching from primary (claude)
+		// to backup succeeds while primary's quota window is closed.
+		backupPolicy, err := scenario.CompileSeatProfile(w.Bundle.SeatProfile, "pi")
+		if err != nil {
+			t.Fatal(err)
+		}
+		backupBytes, err := json.MarshalIndent(backupPolicy, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(w.PolicyDir, "backend-policy.backup.json"), append(backupBytes, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		sp, err := scenario.StartScenarioProvider(w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(sp.Close)
+		if err := w.WriteEnvFile(sp.URL(), sp.QuotaURL()); err != nil {
+			t.Fatal(err)
+		}
+
+		t0 := time.Now().UTC().Truncate(time.Second)
+		future := t0.Add(3 * time.Second).Format(time.RFC3339)
+		quotaPath := filepath.Join(w.FakeStateDir, "quota.json")
+		if err := os.WriteFile(quotaPath, []byte(fmt.Sprintf(`{"five_hour":{"utilization":100.0,"resets_at":%q},"seven_day":{"utilization":0.0,"resets_at":%q}}`, future, future)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		// Run drain with --profiles primary,backup: primary is exhausted, so it switches to backup and lands switch_1.
+		d := launchDrainOnWorld(t, ctx, w, sp, 1, true, true,
+			"--classify-unanchored=false", "--profiles", "primary,backup", "--now", t0.Format(time.RFC3339))
+		d.finish(t, ctx)
+
+		// Verify drain.profile-switched to backup was recorded.
+		var payloads []string
+		s, err := store.Open(ctx, w.StorePath, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = s.ReadTx(ctx, func(r *store.Reader) error {
+			rows, err := r.Query(`SELECT payload FROM events WHERE kind = 'drain.profile-switched' ORDER BY seq ASC`)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var p string
+				if err := rows.Scan(&p); err != nil {
+					return err
+				}
+				payloads = append(payloads, p)
+			}
+			return rows.Err()
+		})
+		s.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(payloads) == 0 || !strings.Contains(payloads[0], `"backup"`) {
+			t.Fatalf("expected drain.profile-switched to backup, got %v", payloads)
+		}
+	})
 }

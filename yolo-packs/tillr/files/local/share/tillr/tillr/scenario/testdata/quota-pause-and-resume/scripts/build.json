@@ -1,0 +1,223 @@
+{
+  "record_version": 1,
+  "seat": "build",
+  "rules": [
+    {
+      "id": "switch-done-work",
+      "when": {
+        "node": "work",
+        "prompt_contains": "pkg/switch.txt",
+        "turn": 1
+      },
+      "tool_calls": [
+        {
+          "tool": "write_file",
+          "path": "pkg/switch.txt",
+          "content": "switch-done\n"
+        },
+        {
+          "tool": "report_progress",
+          "criterion": "c1"
+        },
+        {
+          "tool": "bash",
+          "command": "git add pkg/switch.txt && git commit -m 'feat(pkg): update switch.txt'"
+        }
+      ],
+      "usage": {
+        "input": 900,
+        "output": 110,
+        "cache_read": 350,
+        "cost_usd": 0.0022
+      }
+    },
+    {
+      "id": "switch-done-end",
+      "when": {
+        "node": "work",
+        "prompt_contains": "pkg/switch.txt",
+        "turn": 2,
+        "last_tool_is_error": false
+      },
+      "end": {
+        "kind": "done",
+        "summary": "Updated pkg/switch.txt."
+      },
+      "usage": {
+        "input": 900,
+        "output": 60,
+        "cache_read": 350,
+        "cost_usd": 0.0012
+      }
+    },
+    {
+      "id": "one-invocation-1-wait-trigger",
+      "when": {
+        "node": "work",
+        "prompt_contains": "run-item-quota-1-a1-n1\n",
+        "invocation": 1,
+        "turn": 1
+      },
+      "pause_barrier": {
+        "barrier": "quota-trigger"
+      },
+      "text": "Ready for quota trigger.",
+      "usage": {
+        "input": 700,
+        "output": 50,
+        "cache_read": 250,
+        "cost_usd": 0.0015
+      }
+    },
+    {
+      "id": "one-invocation-1-quota-rejected",
+      "when": {
+        "node": "work",
+        "prompt_contains": "run-item-quota-1-a1-n1\n",
+        "invocation": 1,
+        "turn": 2
+      },
+      "quota_window": {
+        "kind": "five_hour",
+        "utilization": 1.0,
+        "status": "rejected",
+        "reset_after_sec": 3600,
+        "terminal": true
+      },
+      "usage": {
+        "input": 700,
+        "output": 50,
+        "cache_read": 250,
+        "cost_usd": 0.0015
+      }
+    },
+    {
+      "id": "one-recovered-work",
+      "when": {
+        "node": "work",
+        "prompt_contains": "pkg/one.txt",
+        "turn": 1
+      },
+      "tool_calls": [
+        {
+          "tool": "write_file",
+          "path": "pkg/one.txt",
+          "content": "one-done\n"
+        },
+        {
+          "tool": "report_progress",
+          "criterion": "c1"
+        },
+        {
+          "tool": "bash",
+          "command": "git add pkg/one.txt && git commit -m 'feat(pkg): update one.txt'"
+        }
+      ],
+      "usage": {
+        "input": 900,
+        "output": 110,
+        "cache_read": 350,
+        "cost_usd": 0.0022
+      }
+    },
+    {
+      "id": "one-recovered-end",
+      "when": {
+        "node": "work",
+        "prompt_contains": "pkg/one.txt",
+        "turn": 2,
+        "last_tool_is_error": false
+      },
+      "end": {
+        "kind": "done",
+        "summary": "Updated pkg/one.txt."
+      },
+      "usage": {
+        "input": 900,
+        "output": 60,
+        "cache_read": 350,
+        "cost_usd": 0.0012
+      }
+    },
+    {
+      "id": "two-resume-after-quota-pause-work",
+      "when": {
+        "node": "work",
+        "prompt_contains": "same attempt"
+      },
+      "tool_calls": [
+        {
+          "tool": "report_progress",
+          "criterion": "c1"
+        },
+        {
+          "tool": "bash",
+          "command": "git add pkg/two.txt && git commit -m 'feat(pkg): update two.txt'"
+        }
+      ],
+      "usage": {
+        "input": 900,
+        "output": 110,
+        "cache_read": 350,
+        "cost_usd": 0.0022
+      }
+    },
+    {
+      "id": "two-resume-after-quota-pause-end",
+      "when": {
+        "node": "work",
+        "last_tool_result_contains": "feat(pkg): update two.txt"
+      },
+      "end": {
+        "kind": "done",
+        "summary": "Updated pkg/two.txt after quota pause."
+      },
+      "usage": {
+        "input": 900,
+        "output": 60,
+        "cache_read": 350,
+        "cost_usd": 0.0012
+      }
+    },
+    {
+      "id": "two-turn-1-write",
+      "when": {
+        "node": "work",
+        "prompt_contains": "pkg/two.txt",
+        "turn": 1
+      },
+      "tool_calls": [
+        {
+          "tool": "write_file",
+          "path": "pkg/two.txt",
+          "content": "two-done\n"
+        }
+      ],
+      "text": "Wrote pkg/two.txt.",
+      "usage": {
+        "input": 800,
+        "output": 90,
+        "cache_read": 300,
+        "cost_usd": 0.002
+      }
+    },
+    {
+      "id": "two-turn-2-barrier",
+      "when": {
+        "node": "work",
+        "prompt_contains": "pkg/two.txt",
+        "turn": 2
+      },
+      "pause_barrier": {
+        "barrier": "peer-mid-work"
+      },
+      "text": "Waiting at peer-mid-work.",
+      "usage": {
+        "input": 800,
+        "output": 50,
+        "cache_read": 300,
+        "cost_usd": 0.0015
+      }
+    }
+  ]
+}

@@ -1,0 +1,112 @@
+{
+  "record_version": 1,
+  "name": "quota-pause-and-resume",
+  "description": "with --lanes 2, Run 1 hits quota_window rejected while Run 2 is at pause_barrier peer-mid-work; loop records backend_windows/backend_quota/quota_pauses and holds seats, then resumes Run 2 and re-runs Run 1 after clock/quota reset",
+  "seed": {
+    "files": {
+      "pkg/one.txt": "init\n",
+      "pkg/two.txt": "init\n"
+    },
+    "fast_checks": [
+      {
+        "id": "fast-ok",
+        "scope": "change",
+        "reads": [
+          "pkg/"
+        ],
+        "command": [
+          "sh",
+          "-c",
+          "true"
+        ]
+      }
+    ],
+    "heavy_checks": [
+      {
+        "id": "suite-heavy",
+        "scope": "tree",
+        "reads": [
+          "pkg/"
+        ],
+        "command": [
+          "sh",
+          "-c",
+          "test -f pkg/one.txt && test -f pkg/two.txt"
+        ]
+      }
+    ]
+  },
+  "seat_profile": {
+    "tiers": {
+      "classify": "fast",
+      "build": "worker"
+    }
+  },
+  "items": [
+    {
+      "id": "item-quota-1",
+      "id_alias": "quota_1",
+      "intake": "apply",
+      "seat": "build",
+      "workflow": "single-worker@v1",
+      "title": "Update pkg/one.txt",
+      "paths": [
+        "pkg/one.txt"
+      ],
+      "criteria": [
+        {
+          "id": "c1",
+          "text": "pkg/one.txt contains one-done on main.",
+          "claim_class": "verification-only"
+        }
+      ],
+      "words": "Update pkg/one.txt to one-done."
+    },
+    {
+      "id": "item-quota-2",
+      "id_alias": "quota_2",
+      "intake": "apply",
+      "seat": "build",
+      "workflow": "single-worker@v1",
+      "title": "Update pkg/two.txt",
+      "paths": [
+        "pkg/two.txt"
+      ],
+      "criteria": [
+        {
+          "id": "c1",
+          "text": "pkg/two.txt contains two-done on main.",
+          "claim_class": "verification-only"
+        }
+      ],
+      "words": "Update pkg/two.txt to two-done."
+    }
+  ],
+  "scripts": {
+    "classify": "scripts/classify.json",
+    "build": "scripts/build.json"
+  },
+  "expect": {
+    "items": {
+      "quota_1": {
+        "state": "landed",
+        "all_criteria_done": true
+      },
+      "quota_2": {
+        "state": "landed",
+        "all_criteria_done": true
+      }
+    },
+    "trunk": {
+      "commits_added": 2,
+      "green_matches_head": true,
+      "file_contains": {
+        "pkg/one.txt": "one-done",
+        "pkg/two.txt": "two-done"
+      },
+      "no_trailers": [
+        "Tillr-Item:"
+      ]
+    }
+  }
+}
