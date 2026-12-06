@@ -117,6 +117,28 @@ func TestAccountIsPassedOnlyWhenNonEmpty(t *testing.T) {
 	}
 }
 
+func TestCacheRetentionIsPassedOnlyWhenNonEmpty(t *testing.T) {
+	var withRetention run.Backend
+	if err := json.Unmarshal([]byte(`{"adapter":"/adapter/pi","model":"model-x","effort":"medium","cache_retention":"short"}`), &withRetention); err != nil {
+		t.Fatalf("decoding backend with cache_retention failed: %v", err)
+	}
+	got := withRetention.Request("item_042", "lane-1", "run-1", "pi").Command
+	want := []string{"/adapter/pi", "--backend", "pi", "--model", "model-x", "--effort", "medium", "--cache-retention", "short"}
+	if fmt.Sprintf("%q", got) != fmt.Sprintf("%q", want) {
+		t.Fatalf("command with cache_retention is %q, want %q", got, want)
+	}
+
+	var plain run.Backend
+	if err := json.Unmarshal([]byte(`{"adapter":"/adapter/pi","model":"model-x","effort":"medium"}`), &plain); err != nil {
+		t.Fatalf("decoding backend without cache_retention failed: %v", err)
+	}
+	for _, arg := range plain.Request("item_042", "lane-1", "run-1", "pi").Command {
+		if arg == "--cache-retention" {
+			t.Fatalf("backend without cache_retention passed --cache-retention: %v", plain.Request("item_042", "lane-1", "run-1", "pi").Command)
+		}
+	}
+}
+
 // A backend naming a working directory of its own keeps it: the default is a default, and a
 // policy that names a value has named one.
 func TestABackendKeepsTheWorkingDirItNames(t *testing.T) {

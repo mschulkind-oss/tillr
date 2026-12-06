@@ -739,6 +739,7 @@ type lintBackend struct {
 	Models         []string `json:"models,omitempty"`
 	Effort         string   `json:"effort,omitempty"`
 	Account        string   `json:"account,omitempty"`
+	CacheRetention string   `json:"cache_retention,omitempty"`
 	WorkingDir     string   `json:"working_dir,omitempty"`
 	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
 	HarnessArgs    []string `json:"harness_args,omitempty"`

@@ -34,15 +34,18 @@ target=
 # wall.
 wall=
 session_override=
+cache_retention=
 probe=0
 
 usage() {
     cat <<'USAGE'
 usage: run-pi --backend pi --model PATTERN --effort LEVEL
-              [--brief PATH] [--target PATH] [--timeout SECONDS] [--session-id UUID] [--probe]
+              [--cache-retention MODE] [--brief PATH] [--target PATH]
+              [--timeout SECONDS] [--session-id UUID] [--probe]
 
   --model     a Pi model pattern (`provider/id`, optionally `:thinking`)
   --effort    a Pi thinking level: off|minimal|low|medium|high|xhigh|max
+  --cache-retention  cache retention mode: short|long|none (default: preserve ambient PI_CACHE_RETENTION)
   --brief     the staged brief; default ../brief.md
   --target    the named target; default the cwd, and it must BE the cwd
   --session-id  the stager-minted UUID; default the lane's session-id file
@@ -56,6 +59,7 @@ while [ $# -gt 0 ]; do
         --backend) [ $# -ge 2 ] || refuse "--backend needs a value"; backend=$2; shift 2 ;;
         --model) [ $# -ge 2 ] || refuse "--model needs a value"; model=$2; shift 2 ;;
         --effort) [ $# -ge 2 ] || refuse "--effort needs a value"; effort=$2; shift 2 ;;
+        --cache-retention) [ $# -ge 2 ] || refuse "--cache-retention needs a value"; cache_retention=$2; shift 2 ;;
         --brief) [ $# -ge 2 ] || refuse "--brief needs a value"; brief=$2; shift 2 ;;
         --target) [ $# -ge 2 ] || refuse "--target needs a value"; target=$2; shift 2 ;;
         --timeout) [ $# -ge 2 ] || refuse "--timeout needs a value"; wall=$2; shift 2 ;;
@@ -73,6 +77,22 @@ if [ "$probe" -eq 1 ] && { [ -z "$wall" ] || [ "$wall" -eq 0 ]; }; then
 fi
 require_opt --model "$model" "the model comes from the backend policy at staging; an adapter default would be a model id in a tree that names no vendor"
 require_opt --effort "$effort" "the thinking level comes from the backend policy at staging, with no default of its own"
+apply_cache_retention() {
+    case $cache_retention in
+        "") ;;
+        short|none)
+            unset PI_CACHE_RETENTION
+            ;;
+        long)
+            PI_CACHE_RETENTION=long
+            export PI_CACHE_RETENTION
+            ;;
+        *)
+            refuse "unknown --cache-retention '$cache_retention' (expected short, long, or none)"
+            ;;
+    esac
+}
+apply_cache_retention
 if [ "$probe" -eq 0 ]; then
     preflight_brief "$brief"
 fi
@@ -92,6 +112,7 @@ if [ "$probe" -eq 1 ]; then
     . "$SELF_DIR/pi-agent-dir.sh"
     [ -n "${PI_CODING_AGENT_DIR:-}" ] || refuse "agent directory not set: PI_CODING_AGENT_DIR is empty after the extension-set selection"
     pi_prepare_harness_env
+    apply_cache_retention
     agent_dir=$PI_CODING_AGENT_DIR
     set -- "$PI_HARNESS_BIN" --print --mode json --model "$model" --thinking "$effort" \
         --no-session --no-tools --no-skills --no-context-files --no-prompt-templates --no-mcp --no-extensions
@@ -208,6 +229,7 @@ if [ -n "${TILLR_CHILD_SESSIONS_ROOT:-}" ] && [ -n "${TILLR_CHILD_SESSIONS_MARKE
 fi
 
 pi_prepare_harness_env
+apply_cache_retention
 landing_promptless=
 set -- "$PI_HARNESS_BIN" --print --mode json --model "$model" --thinking "$effort"
 if [ "${TILLR_SEAT:-}" = triage ] && [ "${TILLR_SESSION_MODE:-new}" != resume ]; then

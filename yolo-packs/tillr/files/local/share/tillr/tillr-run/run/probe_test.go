@@ -16,6 +16,7 @@ func TestBackendProbeCommand(t *testing.T) {
 		Models:         []string{"primary-model", "alt-model"},
 		Effort:         "high",
 		Account:        "subscription",
+		CacheRetention: "short",
 		TimeoutSeconds: 1800,
 		HarnessArgs:    []string{"--settings", "/tmp/s.json"},
 	}
@@ -25,7 +26,7 @@ func TestBackendProbeCommand(t *testing.T) {
 	}
 	want := []string{
 		"/bin/echo", "--probe", "--backend", "claude", "--model", "alt-model",
-		"--effort", "high", "--account", "subscription", "--timeout", "60",
+		"--effort", "high", "--account", "subscription", "--cache-retention", "short", "--timeout", "60",
 		"--", "--settings", "/tmp/s.json",
 	}
 	if !reflect.DeepEqual(got, want) {

@@ -81,6 +81,9 @@ func (b Backend) ProbeCommand(backendName, route string) ([]string, error) {
 	if b.Account != "" {
 		argv = append(argv, "--account", b.Account)
 	}
+	if b.CacheRetention != "" {
+		argv = append(argv, "--cache-retention", b.CacheRetention)
+	}
 	argv = append(argv, "--timeout", strconv.Itoa(timeout))
 	if len(b.HarnessArgs) > 0 {
 		argv = append(argv, "--")

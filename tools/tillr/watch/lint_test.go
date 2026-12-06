@@ -1476,3 +1476,28 @@ func TestLintTakesSeatsFromTheRepositoryCatalog(t *testing.T) {
 		t.Fatalf("a legacy inline policy with no seats.json must lint clean, got: %v", findings)
 	}
 }
+
+func TestLintAcceptsBackendCacheRetention(t *testing.T) {
+	registerLintTestKinds(t)
+	root := t.TempDir()
+	policyWithRetention := strings.Replace(
+		minimalPolicyJSON,
+		`"model": "test-model"`,
+		`"model": "test-model",`+"\n"+`      "cache_retention": "short"`,
+		1,
+	)
+	if policyWithRetention == minimalPolicyJSON {
+		t.Fatal("fixture no longer carries test-model")
+	}
+	writeLintFile(t, root, "config/tillr/backend-policy.json", policyWithRetention)
+	writeLintFile(t, root, "config/tillr/workflows/simple-build@v1.json", minimalLandingWorkflowJSON)
+	writeLintFile(t, root, "config/tillr/watch/refusals.toml", minimalRuleTOML)
+
+	findings, err := Lint(context.Background(), LintOptions{Root: root})
+	if err != nil {
+		t.Fatalf("Lint: %v", err)
+	}
+	if len(findings) != 0 {
+		t.Fatalf("policy with cache_retention must lint clean, got: %v", findings)
+	}
+}

@@ -27,6 +27,11 @@ import (
 // tier inside the model id and refuses `--effort`, so a policy that names no effort for it is
 // what that adapter requires, and an effort named here is always passed.
 //
+// Account is optional and passed as `--account <value>` when non-empty.
+//
+// CacheRetention is optional and passed as `--cache-retention <value>` when non-empty;
+// when omitted, the adapter preserves the ambient `PI_CACHE_RETENTION` environment.
+//
 // TimeoutSeconds is optional: omitted or 0 means the run has no wall, and it is stamped
 // into the request as timeout_ms, which is what the run's lease expires on. A wall is a
 // budget and not a fault detector — the retired 1800s default killed runs that had already
@@ -56,6 +61,7 @@ type Backend struct {
 	Models         []string `json:"models,omitempty"`
 	Effort         string   `json:"effort,omitempty"`
 	Account        string   `json:"account,omitempty"`
+	CacheRetention string   `json:"cache_retention,omitempty"`
 	WorkingDir     string   `json:"working_dir,omitempty"`
 	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
 	HarnessArgs    []string `json:"harness_args,omitempty"`
@@ -171,6 +177,9 @@ func (b Backend) command(name, model string) []string {
 	}
 	if b.Account != "" {
 		argv = append(argv, "--account", b.Account)
+	}
+	if b.CacheRetention != "" {
+		argv = append(argv, "--cache-retention", b.CacheRetention)
 	}
 	if b.TimeoutSeconds > 0 {
 		argv = append(argv, "--timeout", strconv.Itoa(b.TimeoutSeconds))

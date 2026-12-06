@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	tillrrun "github.com/mschulkind-oss/tillr-run/run"
 )
 
 // The template's placeholders, filled here rather than read from the template's specimen so
@@ -774,5 +776,123 @@ func TestBriefPreflightAcceptsPostGateReaderBriefs(t *testing.T) {
 				t.Fatalf("preflight_brief refusal for %s = %q, want substring %q", tc.name, string(out), tc.wantMsg)
 			}
 		})
+	}
+}
+
+func TestPiAdapterCacheRetentionPerBackend(t *testing.T) {
+	adapter, err := filepath.Abs(filepath.Join("backends", "pi", "run-pi"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := scratch(t, "pi-cache-retention")
+	bin := filepath.Join(base, "bin")
+	captured := filepath.Join(base, "pi-cache-retention.txt")
+	// Stub pi records whether PI_CACHE_RETENTION is set and its value.
+	writeExecutable(t, filepath.Join(bin, "pi"), `#!/bin/sh
+if [ "${PI_CACHE_RETENTION+set}" = set ]; then
+  printf 'set:%s\n' "$PI_CACHE_RETENTION" > "$STUB_CAPTURE"
+else
+  printf 'unset\n' > "$STUB_CAPTURE"
+fi
+printf '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"ok"}],"stopReason":"stop"}}\n'
+`)
+	lane := filepath.Join(base, "lane")
+	worktree := filepath.Join(lane, "worktree")
+	if err := os.MkdirAll(worktree, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lane, "brief.md"), []byte(filledBrief(t, worktree)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lane, "brace-literals"), []byte("0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lane, "base_sha"), []byte(strings.Repeat("0", 40)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	loopEnv := func() []string {
+		var env []string
+		for _, entry := range os.Environ() {
+			if !strings.HasPrefix(entry, "PI_CACHE_RETENTION=") &&
+				!strings.HasPrefix(entry, "TILLR_RESUME_PROMPT_FILE=") &&
+				!strings.HasPrefix(entry, "TILLR_SESSION_MODE=") {
+				env = append(env, entry)
+			}
+		}
+		return append(env,
+			"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"PI_CACHE_RETENTION=long",
+			"TILLR_PI_FEATURES=parked-tool-calls",
+			"TILLR_PI_AGENT_DIRS_DIR=",
+			"STUB_CAPTURE="+captured,
+		)
+	}
+
+	runBackend := func(name string, b tillrrun.Backend, probe bool) string {
+		t.Helper()
+		_ = os.Remove(captured)
+		var argv []string
+		if probe {
+			var err error
+			argv, err = b.ProbeCommand(name, "")
+			if err != nil {
+				t.Fatalf("ProbeCommand(%s): %v", name, err)
+			}
+		} else {
+			argv = b.Request("item_042", "lane-1", "run-1", name).Command
+		}
+		cmd := exec.Command(argv[0], argv[1:]...)
+		cmd.Dir = worktree
+		cmd.Env = loopEnv()
+		if out, err := cmd.CombinedOutput(); err != nil {
+			stderr, _ := os.ReadFile(filepath.Join(lane, "stream.err"))
+			t.Fatalf("%s (probe=%v) failed: %v\nout: %s\nstderr: %s", name, probe, err, out, stderr)
+		}
+		got, err := os.ReadFile(captured)
+		if err != nil {
+			t.Fatalf("reading captured PI_CACHE_RETENTION for %s: %v", name, err)
+		}
+		return strings.TrimSpace(string(got))
+	}
+
+	// Criterion 5: backend declared not to accept long cache retention ("short" / "none")
+	// does not pass PI_CACHE_RETENTION=long to the launched pi process.
+	shortBackend := tillrrun.Backend{Adapter: adapter, Model: "github-copilot/gpt-4o", Effort: "medium", CacheRetention: "short"}
+	if got := runBackend("pi-classify", shortBackend, false); got != "unset" {
+		t.Fatalf("pi-classify (cache_retention=short) launched pi with %q, want unset", got)
+	}
+	if got := runBackend("pi-classify", shortBackend, true); got != "unset" {
+		t.Fatalf("pi-classify --probe (cache_retention=short) launched pi with %q, want unset", got)
+	}
+
+	noneBackend := tillrrun.Backend{Adapter: adapter, Model: "github-copilot/gpt-4o", Effort: "medium", CacheRetention: "none"}
+	if got := runBackend("pi-classify", noneBackend, false); got != "unset" {
+		t.Fatalf("pi-classify (cache_retention=none) launched pi with %q, want unset", got)
+	}
+
+	// Criterion 6: backend that accepts long cache retention still receives PI_CACHE_RETENTION=long
+	// in the same loop (both when cache_retention is omitted and when explicitly "long").
+	ambientBackend := tillrrun.Backend{Adapter: adapter, Model: "anthropic/claude-opus-4-5", Effort: "medium"}
+	if got := runBackend("pi-designer", ambientBackend, false); got != "set:long" {
+		t.Fatalf("pi-designer (omitted cache_retention) launched pi with %q, want set:long", got)
+	}
+	if got := runBackend("pi-designer", ambientBackend, true); got != "set:long" {
+		t.Fatalf("pi-designer --probe (omitted cache_retention) launched pi with %q, want set:long", got)
+	}
+
+	longBackend := tillrrun.Backend{Adapter: adapter, Model: "anthropic/claude-opus-4-5", Effort: "medium", CacheRetention: "long"}
+	if got := runBackend("pi-designer", longBackend, false); got != "set:long" {
+		t.Fatalf("pi-designer (cache_retention=long) launched pi with %q, want set:long", got)
+	}
+
+	// Unknown --cache-retention value is refused at preflight with exit 2.
+	bad := exec.Command(adapter, "--backend", "pi", "--model", "m", "--effort", "medium", "--cache-retention", "bogus")
+	bad.Dir = worktree
+	bad.Env = loopEnv()
+	out, err := bad.CombinedOutput()
+	exitErr, ok := err.(*exec.ExitError)
+	if !ok || exitErr.ExitCode() != 2 {
+		t.Fatalf("unknown --cache-retention exit = %v, want exit 2: %s", err, out)
 	}
 }

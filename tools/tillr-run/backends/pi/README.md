@@ -29,7 +29,8 @@ prompt-file flag, and effort is Pi's own `--thinking` level rather than the muse
 
 ```
 run-pi --backend pi --model PATTERN --effort LEVEL
-       [--brief PATH] [--target PATH] [--timeout SECONDS] [--session-id UUID]
+       [--cache-retention MODE] [--brief PATH] [--target PATH]
+       [--timeout SECONDS] [--session-id UUID] [--probe]
 ```
 
 It runs, from the target as its working directory:
@@ -52,9 +53,19 @@ operating system's argument-size limit.
 person's session. Those names are spelled only inside the adapters; no policy, brief or
 `run.request` learns them.
 
+A backend's cache retention is declared on its row in the backend policy via
+`cache_retention` (`"short"`, `"none"`, or `"long"`), which staging passes to `run-pi` as
+`--cache-retention <mode>`. When `cache_retention` is `"short"` or `"none"`, `run-pi`
+unsets `PI_CACHE_RETENTION` before launching `pi` so an ambient `PI_CACHE_RETENTION=long`
+in the loop's environment does not reach a model that refuses it. When `cache_retention` is
+`"long"`, `run-pi` exports `PI_CACHE_RETENTION=long`. When `cache_retention` is omitted,
+`--cache-retention` is not passed and `run-pi` preserves the ambient `PI_CACHE_RETENTION`
+from the environment so backends that accept long cache retention still receive it.
+
 Refusals (exit 2, nothing started): the `backend` field names neither this adapter nor a
 seat alias of it (`pi` or `pi-<role>`, as `pi-designer` runs this adapter on the design
-seat's model); no model; no effort; the brief is missing, empty, unfilled or missing one of
+seat's model); no model; no effort; an `--cache-retention` value other than `short`,
+`long`, or `none`; the brief is missing, empty, unfilled or missing one of
 the template's ten sections; the target is not the directory the adapter runs in; neither a
 verified `pi-builds` binary nor `pi` on `PATH` is available; the resolved pi lacks a
 [required feature](#required-pi-features).
