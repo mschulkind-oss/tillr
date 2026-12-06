@@ -462,12 +462,18 @@ func TestScenarioConflictRepair(t *testing.T) {
 
 			d := startLiveDrain(t, ctx, bundleDir, target, 2)
 
-			// Both lanes branch from the same trunk and are released together, so
-			// both gate on it: the second landing reaches the lander on a moved trunk.
+			// Both lanes branch from the same trunk and are released together, then
+			// held inside routes-fast until both are gating on that trunk so neither
+			// can land before the other enters its gate and bypass the lander's
+			// squash-conflict check via a pre-gate rebase or gate-conflict cancel.
 			d.reached(t, "lane-one-ready")
 			d.reached(t, "lane-two-ready")
 			d.release(t, "lane-one-ready")
 			d.release(t, "lane-two-ready")
+			d.reached(t, "gate-one")
+			d.reached(t, "gate-two")
+			d.release(t, "gate-one")
+			d.release(t, "gate-two")
 
 			d.finish(t, ctx)
 

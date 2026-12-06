@@ -16,7 +16,7 @@
         "command": [
           "sh",
           "-c",
-          "true"
+          "b=\"$TILLR_FAKE_STATE_DIR/barriers\"; mkdir -p \"$b\"; if grep -q '\"/users/v1\"' shared/routes.go && ! grep -q '\"/users/v2\"' shared/routes.go; then if [ ! -f \"$b/gate-one.release\" ]; then : > \"$b/gate-one.reached\"; while [ ! -f \"$b/gate-one.release\" ]; do sleep 0.01; done; fi; elif grep -q '\"/users/v2\"' shared/routes.go && ! grep -q '\"/users/v1\"' shared/routes.go; then if [ ! -f \"$b/gate-two.release\" ]; then : > \"$b/gate-two.reached\"; while [ ! -f \"$b/gate-two.release\" ]; do sleep 0.01; done; fi; fi"
         ]
       }
     ],
