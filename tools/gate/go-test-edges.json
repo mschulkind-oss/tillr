@@ -1245,6 +1245,9 @@
         "TestStderrTailTruncatesToLastLinesWithinLimit",
         "TestZeroExitAndStaleStreamErrDoNotLeakStderrTail"
       ],
+      "tools/tillr-run/extract/": [
+        "TestRunContractReaderSymbols"
+      ],
       "tools/tillr-trace/bash-shim.sh": [
         "TestLaneBashEnvChainsWithoutDoubleSourcing",
         "TestTriageGuardGitAndProcessRefusals"
@@ -1253,6 +1256,7 @@
     "reads": [
       "tools/tillr-run/backends/",
       "tools/tillr-run/contract/",
+      "tools/tillr-run/extract/",
       "tools/tillr-trace/bash-shim.sh"
     ]
   },
