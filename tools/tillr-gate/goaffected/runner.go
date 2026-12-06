@@ -1064,21 +1064,44 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 					nonEdge = append(nonEdge, t)
 				}
 			}
+			pkgDurations := durations[item.ImportPath]
 			shardCount := 0
 			if len(tests) >= ShardThreshold {
-				shardCount = len(nonEdge) / 125
-				if shardCount < MinShards {
-					shardCount = MinShards
+				if pkgDurations != nil {
+					estTotal := 0.0
+					for _, t := range nonEdge {
+						d := 0.1
+						if v, ok := pkgDurations[t]; ok {
+							d = v
+						}
+						estTotal += d
+					}
+					shardCount = int(math.Ceil(estTotal / NarrowedShardDurationThreshold))
+					if shardCount < 1 {
+						shardCount = 1
+					}
+					if shardCount > maxShards {
+						shardCount = maxShards
+					}
+				} else {
+					shardCount = len(nonEdge) / 125
+					if shardCount < MinShards {
+						shardCount = MinShards
+					}
+					if shardCount > maxShards {
+						shardCount = maxShards
+					}
 				}
-				if shardCount > maxShards {
-					shardCount = maxShards
-				}
-			} else if pkgDurations := durations[item.ImportPath]; pkgDurations != nil && len(nonEdge) >= 2 {
+			} else if len(nonEdge) >= 2 {
 				estTotal := 0.0
 				for _, t := range nonEdge {
-					d := 0.1
-					if v, ok := pkgDurations[t]; ok {
-						d = v
+					d := 1.0
+					if pkgDurations != nil {
+						if v, ok := pkgDurations[t]; ok {
+							d = v
+						} else {
+							d = 0.1
+						}
 					}
 					estTotal += d
 				}

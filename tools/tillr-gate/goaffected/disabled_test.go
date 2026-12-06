@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-gate/goaffected"
@@ -101,12 +102,15 @@ func TestLoadDisabledTestsBrokenTrunkBlobContributesNothingButBrokenWorktreeFail
 func runDisabled(t *testing.T, repo string, item goaffected.SelectedPackage, disabled *goaffected.DisabledTests) [][]string {
 	t.Helper()
 	t.Setenv("YOLO_DURABLE_DIR", filepath.Join(repo, ".durable"))
+	var mu sync.Mutex
 	var cmds [][]string
 	_, _, _, err := goaffected.RunSelectedTests(repo, &goaffected.Selection{Selected: []goaffected.SelectedPackage{item}}, goaffected.RunOptions{
 		DisableProgress: true,
 		Disabled:        disabled,
 		RunCommand: func(cmd []string, cwd string, env []string, onLine func(string)) (int, string, error) {
+			mu.Lock()
 			cmds = append(cmds, cmd)
+			mu.Unlock()
 			return 0, "", nil
 		},
 	})
