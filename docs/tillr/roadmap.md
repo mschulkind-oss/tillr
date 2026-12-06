@@ -113,11 +113,21 @@ adjudication are active, migrate the core drain transition routers onto
 routing is statically verified and compile-time checked instead of living in hand-rolled Go
 switches.
 
-1. **Migrate `lane-lease.sm`, `hold-lifecycle.sm`, and `candidate-landing.sm` onto `tools/statemap`:**
+1. **Migrate `lane-lease.sm`, `hold-lifecycle.sm`, and `candidate-landing.sm` onto `tools/statemap` (landed):**
    declare each machine as a `.sm` specification under [`tools/tillr-drain/`](../../tools/tillr-drain/),
    generate compile-time-checked Go `Handlers` interfaces and exhaustive `Step()` routers with
    [`tools/statemap`](../../tools/statemap/), export drift-checked Markdown and Mermaid transition
    tables, and retire the corresponding hand-rolled `if`/`switch` chains.
+
+2. **Migrate the remaining operational control-loop lifecycles (`heavy-proof.sm`, `watch-episode.sm`, and `roll-lifecycle.sm`) onto `tools/statemap`:**
+   migrate the trunk-proof and release-mode lifecycle under
+   [`tools/tillr-drain/heavy/`](../../tools/tillr-drain/heavy/) and
+   [`tools/tillr/heavy/`](../../tools/tillr/heavy/) (`item-request-52605c4fbf`), the alert episode
+   lifecycle under [`tools/tillr-watch/`](../../tools/tillr-watch/) and
+   [`tools/tillr/watch/`](../../tools/tillr/watch/) (`item-request-54bdeaa679`), and the binary
+   roller lifecycle under [`tools/tillr-roll/`](../../tools/tillr-roll/)
+   (`item-request-a2c0933859`), all sequenced after the recurring `.sm` drift and switch audit
+   (`item-request-11c9023c9c`).
 
 ## Milestone: Declarative Domain Policy & Core/Git-Landing Separation
 
