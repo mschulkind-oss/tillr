@@ -156,32 +156,14 @@ func checkBridge(ctx context.Context, repoRoot string, b settings.TicketBridge, 
 		}
 	}
 
-	prog := b.Adapter[0]
-	var binPath string
-	if strings.Contains(prog, "/") || strings.Contains(prog, "\\") {
-		cand := prog
-		if !filepath.IsAbs(cand) {
-			cand = filepath.Join(repoRoot, prog)
-		}
-		info, err := os.Stat(cand)
-		if err != nil || info.IsDir() {
-			br.Error = fmt.Sprintf("adapter binary not found: %s", cand)
-			br.SuggestedExit = contract.ExitExternal
-			return br
-		}
-		binPath = cand
-	} else {
-		p, err := exec.LookPath(prog)
-		if err != nil {
-			br.Error = fmt.Sprintf("adapter %q not found on PATH: %v", prog, err)
-			br.SuggestedExit = contract.ExitExternal
-			return br
-		}
-		binPath = p
+	argv, exitCode, err := resolveAdapterArgv(repoRoot, b.Adapter)
+	if err != nil {
+		br.Error = err.Error()
+		br.SuggestedExit = exitCode
+		return br
 	}
-	br.BinaryPath = binPath
+	br.BinaryPath = argv[0]
 
-	argv := append([]string{binPath}, b.Adapter[1:]...)
 	sup, err := supervisor.New(supervisor.Config{
 		Argv:         argv,
 		WorkDir:      repoRoot,
@@ -218,4 +200,30 @@ func checkBridge(ctx context.Context, repoRoot string, b settings.TicketBridge, 
 	br.Capabilities = &caps
 	br.Healthy = true
 	return br
+}
+
+func resolveAdapterArgv(repoRoot string, adapter []string) ([]string, int, error) {
+	if len(adapter) == 0 || strings.TrimSpace(adapter[0]) == "" {
+		return nil, contract.ExitUsage, fmt.Errorf("adapter command is empty")
+	}
+	prog := adapter[0]
+	var binPath string
+	if strings.Contains(prog, "/") || strings.Contains(prog, "\\") {
+		cand := prog
+		if !filepath.IsAbs(cand) {
+			cand = filepath.Join(repoRoot, prog)
+		}
+		info, err := os.Stat(cand)
+		if err != nil || info.IsDir() {
+			return nil, contract.ExitExternal, fmt.Errorf("adapter binary not found: %s", cand)
+		}
+		binPath = cand
+	} else {
+		p, err := exec.LookPath(prog)
+		if err != nil {
+			return nil, contract.ExitExternal, fmt.Errorf("adapter %q not found on PATH: %v", prog, err)
+		}
+		binPath = p
+	}
+	return append([]string{binPath}, adapter[1:]...), contract.ExitOK, nil
 }

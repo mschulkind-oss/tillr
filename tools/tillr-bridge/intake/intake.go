@@ -3,6 +3,7 @@ package intake
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-bridge/contract"
@@ -12,6 +13,7 @@ import (
 )
 
 const (
+	defaultListLimit  = 100
 	minBackoffSeconds = 5
 	maxBackoffSeconds = 300
 )
@@ -171,4 +173,275 @@ func New(opts Options) (*Engine, error) {
 		maxWatchCycles: opts.MaxWatchCycles,
 		onError:        opts.OnError,
 	}, nil
+}
+
+func (e *Engine) supportsInbound() bool {
+	return e.bridge.Mode == "" || e.bridge.Mode == "inbound" || e.bridge.Mode == "bidirectional"
+}
+
+// Sync performs one explicit inbound list pass (recovering from cursor_expired if needed)
+// and persists the resulting cursor in external_ticket_cursors.
+func (e *Engine) Sync(ctx context.Context) (SyncResult, error) {
+	if !e.supportsInbound() {
+		return SyncResult{BridgeName: e.bridge.Name, Mode: "inert"}, nil
+	}
+	caps, err := e.client.Capabilities(ctx, e.bridge.Config, e.bridge.Actor)
+	if err != nil {
+		_ = recordCursorError(ctx, e.store, e.bridge.Name, err.Error(), e.now().UTC().UnixMilli())
+		return SyncResult{}, err
+	}
+	if !caps.List {
+		return SyncResult{}, fmt.Errorf("intake: bridge %q adapter %q does not support list", e.bridge.Name, caps.AdapterName)
+	}
+	return e.syncList(ctx, "list", caps.Get)
+}
+
+func (e *Engine) syncList(ctx context.Context, mode string, useGet bool) (SyncResult, error) {
+	cs, err := loadCursor(ctx, e.store, e.bridge.Name)
+	if err != nil {
+		return SyncResult{}, err
+	}
+
+	res := SyncResult{
+		BridgeName: e.bridge.Name,
+		Mode:       mode,
+		Cursor:     cs.Cursor,
+	}
+
+	listRes, err := e.client.List(ctx, contract.ListRequest{
+		Config:      e.bridge.Config,
+		SinceCursor: cs.Cursor,
+		Limit:       defaultListLimit,
+	})
+	if err != nil {
+		if isCursorExpired(err) {
+			res.CursorExpired = true
+			var updatedSince *time.Time
+			if cs.UpdatedAt > 0 {
+				t := time.UnixMilli(cs.UpdatedAt).UTC()
+				updatedSince = &t
+			}
+			listRes, err = e.client.List(ctx, contract.ListRequest{
+				Config:       e.bridge.Config,
+				UpdatedSince: updatedSince,
+				Limit:        defaultListLimit,
+			})
+		}
+		if err != nil {
+			_ = recordCursorError(ctx, e.store, e.bridge.Name, err.Error(), e.now().UTC().UnixMilli())
+			return res, err
+		}
+	}
+
+	for _, t := range listRes.Tickets {
+		res.TicketsSeen++
+		var out ticketOutcome
+		if useGet {
+			out, err = e.processTicketID(ctx, t.ExternalID, "", "", t.Cursor)
+		} else {
+			out, err = e.ingestTicket(ctx, t, nil, "", "", t.Cursor)
+		}
+		if err != nil {
+			_ = recordCursorError(ctx, e.store, e.bridge.Name, err.Error(), e.now().UTC().UnixMilli())
+			return res, err
+		}
+		if out.Created {
+			res.ItemsCreated++
+		}
+		if out.Deduplicated {
+			res.Deduplicated++
+		}
+		if out.EchoSuppressed {
+			res.EchoSuppressed++
+		}
+		if out.Reopened {
+			res.Reopened++
+		}
+		if out.Declined {
+			res.Declined++
+		}
+	}
+
+	nextCursor := listRes.NextCursor
+	if nextCursor == "" {
+		nextCursor = cs.Cursor
+	}
+	if err := saveCursor(ctx, e.store, e.bridge.Name, nextCursor, e.now().UTC().UnixMilli()); err != nil {
+		return res, err
+	}
+	res.Cursor = nextCursor
+	return res, nil
+}
+
+// Watch runs the continuous inbound engine for this bridge until ctx is canceled
+// (or MaxWatchCycles is reached). It drives `watch` when capabilities.watch == true
+// and falls back to `list` polling at poll_interval_seconds otherwise (D-ETB3).
+func (e *Engine) Watch(ctx context.Context) error {
+	if !e.supportsInbound() {
+		return nil
+	}
+	caps, err := e.client.Capabilities(ctx, e.bridge.Config, e.bridge.Actor)
+	if err != nil {
+		_ = recordCursorError(ctx, e.store, e.bridge.Name, err.Error(), e.now().UTC().UnixMilli())
+		return err
+	}
+	if caps.Watch {
+		return e.runWatchLoop(ctx, caps.Get)
+	}
+	if !caps.List {
+		return fmt.Errorf("intake: bridge %q adapter %q supports neither watch nor list", e.bridge.Name, caps.AdapterName)
+	}
+	return e.runPollLoop(ctx, caps.Get)
+}
+
+func (e *Engine) runWatchLoop(ctx context.Context, useGet bool) error {
+	attempt := 0
+	cycles := 0
+	for {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if e.maxWatchCycles > 0 && cycles >= e.maxWatchCycles {
+			return nil
+		}
+		cycles++
+
+		cs, err := loadCursor(ctx, e.store, e.bridge.Name)
+		if err != nil {
+			return err
+		}
+
+		watchErr := e.client.Watch(ctx, contract.WatchRequest{
+			Config:      e.bridge.Config,
+			SinceCursor: cs.Cursor,
+		}, func(evt contract.WatchEvent) error {
+			attempt = 0
+			if evt.EventType == contract.EventHeartbeat {
+				if evt.Cursor != "" {
+					return saveCursor(ctx, e.store, e.bridge.Name, evt.Cursor, e.now().UTC().UnixMilli())
+				}
+				return nil
+			}
+			// Echo suppression on watch events (D-ETB3).
+			if e.bridge.Actor != "" && evt.Actor != "" && evt.Actor == e.bridge.Actor {
+				if evt.Cursor != "" {
+					return saveCursor(ctx, e.store, e.bridge.Name, evt.Cursor, e.now().UTC().UnixMilli())
+				}
+				return nil
+			}
+			if evt.ExternalID != "" {
+				if _, perr := e.processTicketID(ctx, evt.ExternalID, evt.ThreadRootID, evt.CommentID, evt.Cursor); perr != nil {
+					return perr
+				}
+			}
+			if evt.Cursor != "" {
+				return saveCursor(ctx, e.store, e.bridge.Name, evt.Cursor, e.now().UTC().UnixMilli())
+			}
+			return nil
+		})
+
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if watchErr == nil {
+			if e.maxWatchCycles > 0 && cycles >= e.maxWatchCycles {
+				return nil
+			}
+			attempt++
+			if serr := e.sleep(ctx, e.backoff(attempt)); serr != nil {
+				return serr
+			}
+			continue
+		}
+
+		if isCursorExpired(watchErr) {
+			if _, rerr := e.syncList(ctx, "watch-catchup", useGet); rerr != nil {
+				if e.onError != nil {
+					e.onError(rerr)
+				}
+				attempt++
+				if serr := e.sleep(ctx, e.backoff(attempt)); serr != nil {
+					return serr
+				}
+				continue
+			}
+			attempt = 0
+			continue
+		}
+
+		_ = recordCursorError(ctx, e.store, e.bridge.Name, watchErr.Error(), e.now().UTC().UnixMilli())
+		if e.onError != nil {
+			e.onError(watchErr)
+		}
+		if isFatalConfigOrIncompat(watchErr) {
+			return watchErr
+		}
+
+		attempt++
+		if e.maxWatchCycles > 0 && cycles >= e.maxWatchCycles {
+			return watchErr
+		}
+		if serr := e.sleep(ctx, e.backoff(attempt)); serr != nil {
+			return serr
+		}
+	}
+}
+
+func (e *Engine) runPollLoop(ctx context.Context, useGet bool) error {
+	pollInterval := time.Duration(e.bridge.PollIntervalSeconds) * time.Second
+	if pollInterval <= 0 {
+		pollInterval = time.Duration(settings.DefaultTicketBridgePollIntervalSeconds) * time.Second
+	}
+	attempt := 0
+	cycles := 0
+	for {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if e.maxWatchCycles > 0 && cycles >= e.maxWatchCycles {
+			return nil
+		}
+		cycles++
+
+		_, err := e.syncList(ctx, "list", useGet)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			if e.onError != nil {
+				e.onError(err)
+			}
+			if isFatalConfigOrIncompat(err) {
+				return err
+			}
+			attempt++
+			if e.maxWatchCycles > 0 && cycles >= e.maxWatchCycles {
+				return err
+			}
+			if serr := e.sleep(ctx, e.backoff(attempt)); serr != nil {
+				return serr
+			}
+			continue
+		}
+		attempt = 0
+		if e.maxWatchCycles > 0 && cycles >= e.maxWatchCycles {
+			return nil
+		}
+		if serr := e.sleep(ctx, pollInterval); serr != nil {
+			return serr
+		}
+	}
+}
+
+func isCursorExpired(err error) bool {
+	var exitErr *supervisor.AdapterExitError
+	return errors.As(err, &exitErr) && exitErr.ExitCode == contract.ExitNegative && exitErr.HasErr && exitErr.Err.Code == contract.ErrorCodeCursorExpired
+}
+
+func isFatalConfigOrIncompat(err error) bool {
+	var exitErr *supervisor.AdapterExitError
+	if !errors.As(err, &exitErr) {
+		return false
+	}
+	return exitErr.ExitCode == contract.ExitUsage || exitErr.ExitCode == contract.ExitIncompatible
 }

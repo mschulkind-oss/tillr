@@ -16,3 +16,11 @@ adapter.
 `tillr-bridge test-adapter` runs the contract conformance suite against an
 adapter executable, verifying `capabilities`, `list`, `get`, `file`, `update`,
 `watch`, idempotency replay, and `cursor_expired` recovery.
+
+`tillr-bridge sync` runs a one-shot inbound `list` pass for configured
+inbound/bidirectional bridges, persisting cursors and atomically filing new
+items, links, and `triaged` outbox entries.
+
+`tillr-bridge watch` runs the continuous inbound intake loop, using `watch`
+when `capabilities.watch` is true (with `cursor_expired` `list` reconciliation
+and exponential backoff) and `list` polling otherwise.

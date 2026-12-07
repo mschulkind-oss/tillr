@@ -44,6 +44,10 @@ func run(args []string, stdout, stderr io.Writer, lookupEnv func(string) (string
 		return runDoctor(rest, stdout, stderr, lookupEnv)
 	case "test-adapter":
 		return runTestAdapter(rest, stdout, stderr, lookupEnv)
+	case "sync":
+		return runSync(rest, stdout, stderr, lookupEnv)
+	case "watch":
+		return runWatch(rest, stdout, stderr, lookupEnv)
 	default:
 		fmt.Fprintf(stderr, "tillr-bridge: unknown subcommand %q\n", sub)
 		printUsage(stderr)
@@ -52,7 +56,7 @@ func run(args []string, stdout, stderr io.Writer, lookupEnv func(string) (string
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "tillr-bridge: doctor | test-adapter")
+	fmt.Fprintln(w, "tillr-bridge: doctor | test-adapter | sync | watch")
 }
 
 type stringSliceFlag []string
