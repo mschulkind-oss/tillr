@@ -71,7 +71,7 @@ Tillr keeps test suites fast on a busy multi-lane host by separating two planes 
 | Phase- and check-level slowness CLI and Observatory endpoint | `tools/tillr-trace/slow.go` (`qSlowRun`, `qSlowAggregate`, `SlowRunReport`, `SlowAggregateReport`), `tools/tillr-trace/render.go`, `tools/tillr-view/serve.go` (`slowPayload`), `tools/tillr-view/serveread.go` (`traceReader`) |
 | Observational slow-gate watch rules | `tools/tillr-watch/rules/fast-gate-slow.toml` (`fast-gate-run-slow`, `fast-gate-median-slow`) |
 
-**Reads with:** [Gate](./gate.md) (gate tiers, `gate.timing.jsonl`, and `D-GR15` / `D-GR38`), [Gate test capacity](./gate-test-capacity.md) (kernel scheduling and `R-GTC4` / `R-GTC5`), [Operating rulings](./operating-rulings.md#31-pre-gate-budget-dividing-line-and-flake-only-auto-disable) (the `pre_gate_budget_ms` dividing line), [Watch alert workflow](./tillr-watch-alert-workflow.md) (`R-AW2`), [Landing principles](../design/landing-principles.md) (Principles 1, 3, 9, and 14), and [Fast-gate runtime](../design/fast-gate-runtime.md) (runqueue-wait measurements).
+**Reads with:** [Gate](./gate.md) (gate tiers, `gate.timing.jsonl`, and `D-GR15` / `D-GR38`), [Gate test capacity](./gate-test-capacity.md) (kernel scheduling and `R-GTC4` / `R-GTC5`), [Operating rulings](./operating-rulings.md#31-pre-gate-budget-dividing-line-and-flake-only-auto-disable) (the `pre_gate_budget_ms` dividing line), [Watch alert workflow](./tillr-watch-alert-workflow.md) (`R-AW2`), [Landing principles](../design/landing-principles.md) (Principles 1, 3, 9, and 14), and [Fast-gate runtime](./fast-gate-runtime.md) (runqueue-wait measurements).
 
 **Terms:**
 
