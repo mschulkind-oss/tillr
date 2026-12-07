@@ -32,6 +32,7 @@ type controlRoomData struct {
 	Throughput        []controlRoomThroughputRow         `json:"throughput"`
 	QueueTrends       map[string]queueTrendSeries        `json:"queue_trends"`
 	MilestoneBurndown map[string]milestoneBurndownSeries `json:"milestone_burndown"`
+	ParallelHeatmap   map[string]parallelHeatmapSeries   `json:"parallel_heatmap"`
 	Efficiency        []controlRoomEfficiencyRow         `json:"efficiency"`
 	HostedCI          []hostedci.Target                  `json:"hosted_ci"`
 	Anomalies         []anomalies.Anomaly                `json:"anomalies"`
@@ -156,6 +157,40 @@ type milestoneBurndownSeries struct {
 	Partial    bool                         `json:"partial"`
 	SampleSize int                          `json:"sample_size"`
 	Milestones []milestoneBurndownMilestone `json:"milestones"`
+}
+
+type parallelHeatmapBucket struct {
+	StartMS          int64 `json:"start_ms"`
+	EndMS            int64 `json:"end_ms"`
+	ActiveMilestones int   `json:"active_milestones"`
+}
+
+type parallelHeatmapCell struct {
+	RunCount       int     `json:"run_count"`
+	PeakConcurrent int     `json:"peak_concurrent"`
+	LaneMS         int64   `json:"lane_ms"`
+	Intensity      float64 `json:"intensity"`
+}
+
+type parallelHeatmapRow struct {
+	Milestone      string                `json:"milestone"`
+	TotalRuns      int                   `json:"total_runs"`
+	PeakConcurrent int                   `json:"peak_concurrent"`
+	TotalLaneMS    int64                 `json:"total_lane_ms"`
+	Cells          []parallelHeatmapCell `json:"cells"`
+}
+
+type parallelHeatmapSeries struct {
+	Window            string                  `json:"window"`
+	BucketMS          int64                   `json:"bucket_ms"`
+	Partial           bool                    `json:"partial"`
+	SampleSize        int                     `json:"sample_size"`
+	ConcurrentBuckets int                     `json:"concurrent_buckets"`
+	MaxIntensity      float64                 `json:"max_intensity"`
+	MaxPeakConcurrent int                     `json:"max_peak_concurrent"`
+	MaxRunCount       int                     `json:"max_run_count"`
+	Buckets           []parallelHeatmapBucket `json:"buckets"`
+	Rows              []parallelHeatmapRow    `json:"rows"`
 }
 
 type controlRoomMetric struct {
@@ -295,6 +330,7 @@ func buildControlRoom(ctx context.Context, r *store.Reader, root, vantageBase st
 	throughput := projectControlRoomThroughput(nowMS, earliestEventMS, hasEvents, inferredCategory, items, landings, events)
 	queueTrends := projectControlRoomQueueTrends(nowMS, earliestEventMS, hasEvents, items, landings, events)
 	milestoneBurndown := projectControlRoomMilestoneBurndown(nowMS, earliestEventMS, hasEvents, items, landings, events)
+	parallelHeatmap := projectControlRoomParallelHeatmap(nowMS, earliestEventMS, hasEvents, items, runs)
 	efficiency := projectControlRoomEfficiency(r, nowMS, earliestEventMS, hasEvents, items, runs, usageRuns, landings, ticks, events)
 	detectedAnomalies := projectControlRoomAnomalies(now, items, runs, dispatches, candidates, attempts)
 
@@ -311,6 +347,7 @@ func buildControlRoom(ctx context.Context, r *store.Reader, root, vantageBase st
 		Throughput:        throughput,
 		QueueTrends:       queueTrends,
 		MilestoneBurndown: milestoneBurndown,
+		ParallelHeatmap:   parallelHeatmap,
 		Efficiency:        efficiency,
 		HostedCI:          hostedCI,
 		Anomalies:         detectedAnomalies,

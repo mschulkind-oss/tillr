@@ -645,3 +645,301 @@ func projectControlRoomEfficiency(
 	}
 	return out
 }
+
+func heatmapMilestoneBucket(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	switch trimmed {
+	case "", "Unmilestoned":
+		return "Unmilestoned"
+	case "Fixer", "Fixers":
+		return "Fixers"
+	case "Request", "Requests":
+		return "Requests"
+	default:
+		return trimmed
+	}
+}
+
+func isOperationalHeatmapMilestone(ms string) bool {
+	return ms == "Fixers" || ms == "Requests" || ms == "Unmilestoned"
+}
+
+func operationalHeatmapOrder(ms string) int {
+	switch ms {
+	case "Fixers":
+		return 1
+	case "Requests":
+		return 2
+	case "Unmilestoned":
+		return 3
+	default:
+		return 0
+	}
+}
+
+type heatmapRunInterval struct {
+	milestone string
+	startMS   int64
+	endMS     int64
+}
+
+func intervalOverlapsBucket(rStart, rEnd, bStart, bEnd int64) bool {
+	if rEnd > rStart {
+		return rStart < bEnd && rEnd > bStart
+	}
+	return rStart >= bStart && rStart < bEnd
+}
+
+func sweepPeakConcurrency(intervals [][2]int64) int {
+	if len(intervals) == 0 {
+		return 0
+	}
+	type sweepEvent struct {
+		ts    int64
+		delta int
+	}
+	events := make([]sweepEvent, 0, len(intervals)*2)
+	hasPoint := false
+	for _, iv := range intervals {
+		if iv[1] > iv[0] {
+			events = append(events,
+				sweepEvent{ts: iv[0], delta: 1},
+				sweepEvent{ts: iv[1], delta: -1},
+			)
+		} else {
+			hasPoint = true
+		}
+	}
+	sort.Slice(events, func(i, j int) bool {
+		if events[i].ts != events[j].ts {
+			return events[i].ts < events[j].ts
+		}
+		// End (-1) before Start (+1) so back-to-back runs do not stack.
+		return events[i].delta < events[j].delta
+	})
+	cur := 0
+	peak := 0
+	for _, ev := range events {
+		cur += ev.delta
+		if cur > peak {
+			peak = cur
+		}
+	}
+	if peak == 0 && hasPoint {
+		peak = 1
+	}
+	return peak
+}
+
+func projectControlRoomParallelHeatmap(
+	nowMS, earliestEventMS int64,
+	hasEvents bool,
+	items []storeItem,
+	runs []storeRun,
+) map[string]parallelHeatmapSeries {
+	itemMap := make(map[string]storeItem, len(items))
+	for _, it := range items {
+		itemMap[it.ItemID] = it
+	}
+
+	sortedItems := make([]storeItem, len(items))
+	copy(sortedItems, items)
+	sort.SliceStable(sortedItems, func(i, j int) bool {
+		return rankBefore(sortedItems[i].Rank, sortedItems[i].ItemID, sortedItems[j].Rank, sortedItems[j].ItemID)
+	})
+	roadmapOrder := make(map[string]int)
+	for _, it := range sortedItems {
+		ms := heatmapMilestoneBucket(it.RoadmapMilestone)
+		if isOperationalHeatmapMilestone(ms) {
+			continue
+		}
+		if _, exists := roadmapOrder[ms]; !exists {
+			roadmapOrder[ms] = len(roadmapOrder)
+		}
+	}
+
+	hasUnboundedRun := false
+	intervals := make([]heatmapRunInterval, 0, len(runs))
+	for _, run := range runs {
+		if run.StartedAtMS <= 0 {
+			hasUnboundedRun = true
+			continue
+		}
+		rStart := run.StartedAtMS
+		rEnd := run.FinishedAtMS
+		if rEnd <= 0 || rEnd < rStart {
+			if run.State == "running" {
+				rEnd = nowMS
+				if rEnd < rStart {
+					rEnd = rStart
+				}
+			} else {
+				rEnd = rStart
+			}
+		}
+		ms := "Unmilestoned"
+		if it, ok := itemMap[run.ItemID]; ok {
+			ms = heatmapMilestoneBucket(it.RoadmapMilestone)
+		}
+		intervals = append(intervals, heatmapRunInterval{
+			milestone: ms,
+			startMS:   rStart,
+			endMS:     rEnd,
+		})
+	}
+
+	hourMS := time.Hour.Milliseconds()
+	windows := []struct {
+		label       string
+		bucketCount int
+		bucketMS    int64
+	}{
+		{"24h", 24, hourMS},
+		{"48h", 24, 2 * hourMS},
+		{"7d", 28, 6 * hourMS},
+	}
+
+	out := make(map[string]parallelHeatmapSeries, len(windows))
+	for _, w := range windows {
+		startMS := nowMS - int64(w.bucketCount)*w.bucketMS
+		buckets := make([]parallelHeatmapBucket, w.bucketCount)
+		for i := 0; i < w.bucketCount; i++ {
+			bStart := startMS + int64(i)*w.bucketMS
+			buckets[i] = parallelHeatmapBucket{
+				StartMS: bStart,
+				EndMS:   bStart + w.bucketMS,
+			}
+		}
+
+		byMilestone := make(map[string][]heatmapRunInterval)
+		sampleSize := 0
+		for _, iv := range intervals {
+			if !intervalOverlapsBucket(iv.startMS, iv.endMS, startMS, nowMS) {
+				continue
+			}
+			byMilestone[iv.milestone] = append(byMilestone[iv.milestone], iv)
+			sampleSize++
+		}
+
+		milestones := make([]string, 0, len(byMilestone))
+		for ms := range byMilestone {
+			milestones = append(milestones, ms)
+		}
+		sort.Slice(milestones, func(i, j int) bool {
+			a, b := milestones[i], milestones[j]
+			aOp, bOp := operationalHeatmapOrder(a), operationalHeatmapOrder(b)
+			if (aOp > 0) != (bOp > 0) {
+				return aOp == 0
+			}
+			if aOp > 0 && bOp > 0 {
+				return aOp < bOp
+			}
+			aOrd, aHas := roadmapOrder[a]
+			bOrd, bHas := roadmapOrder[b]
+			if aHas && bHas && aOrd != bOrd {
+				return aOrd < bOrd
+			}
+			if aHas != bHas {
+				return aHas
+			}
+			return a < b
+		})
+
+		rows := make([]parallelHeatmapRow, 0, len(milestones))
+		var maxIntensity float64
+		var maxPeak int
+		var maxRunCount int
+
+		for _, ms := range milestones {
+			msRuns := byMilestone[ms]
+			cells := make([]parallelHeatmapCell, w.bucketCount)
+			rowPeak := 0
+			var rowLaneMS int64
+
+			for i := 0; i < w.bucketCount; i++ {
+				bStart := buckets[i].StartMS
+				bEnd := buckets[i].EndMS
+				var clamped [][2]int64
+				var laneMS int64
+				runCount := 0
+				for _, iv := range msRuns {
+					if !intervalOverlapsBucket(iv.startMS, iv.endMS, bStart, bEnd) {
+						continue
+					}
+					runCount++
+					cs := iv.startMS
+					if cs < bStart {
+						cs = bStart
+					}
+					ce := iv.endMS
+					if ce > bEnd {
+						ce = bEnd
+					}
+					if ce < cs {
+						ce = cs
+					}
+					laneMS += ce - cs
+					clamped = append(clamped, [2]int64{cs, ce})
+				}
+				peak := sweepPeakConcurrency(clamped)
+				intensity := float64(laneMS) / float64(w.bucketMS)
+				if math.IsNaN(intensity) || math.IsInf(intensity, 0) {
+					intensity = 0
+				} else {
+					intensity = math.Round(intensity*10000) / 10000
+				}
+				if runCount > 0 {
+					buckets[i].ActiveMilestones++
+				}
+				if peak > rowPeak {
+					rowPeak = peak
+				}
+				rowLaneMS += laneMS
+				if intensity > maxIntensity {
+					maxIntensity = intensity
+				}
+				if peak > maxPeak {
+					maxPeak = peak
+				}
+				if runCount > maxRunCount {
+					maxRunCount = runCount
+				}
+				cells[i] = parallelHeatmapCell{
+					RunCount:       runCount,
+					PeakConcurrent: peak,
+					LaneMS:         laneMS,
+					Intensity:      intensity,
+				}
+			}
+
+			rows = append(rows, parallelHeatmapRow{
+				Milestone:      ms,
+				TotalRuns:      len(msRuns),
+				PeakConcurrent: rowPeak,
+				TotalLaneMS:    rowLaneMS,
+				Cells:          cells,
+			})
+		}
+
+		concurrentBuckets := 0
+		for _, b := range buckets {
+			if b.ActiveMilestones > 1 {
+				concurrentBuckets++
+			}
+		}
+
+		out[w.label] = parallelHeatmapSeries{
+			Window:            w.label,
+			BucketMS:          w.bucketMS,
+			Partial:           (hasEvents && earliestEventMS > startMS) || hasUnboundedRun,
+			SampleSize:        sampleSize,
+			ConcurrentBuckets: concurrentBuckets,
+			MaxIntensity:      maxIntensity,
+			MaxPeakConcurrent: maxPeak,
+			MaxRunCount:       maxRunCount,
+			Buckets:           buckets,
+			Rows:              rows,
+		}
+	}
+	return out
+}

@@ -1,6 +1,6 @@
 import { RowQuestions } from "./DesignRollup";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ItemView, MilestoneBurndownSeries, NoOrderedWorkStatus, PassRow, SnapshotData, WaitingRow, WhySource } from "../models/types";
+import type { ItemView, MilestoneBurndownSeries, NoOrderedWorkStatus, ParallelHeatmapCell, ParallelHeatmapSeries, PassRow, SnapshotData, WaitingRow, WhySource } from "../models/types";
 import { DesignsWaiting, NoOrderedWorkBanner, WhySourceLine } from "./WhyPass";
 import { waitingIdentity, waitingOrder } from "../models/waiting";
 import { EntityLink } from "./EntityLink";
@@ -254,7 +254,133 @@ function MilestoneBurndownChart({
   </section>;
 }
 
-export function ItemsView({ vantageBaseUrl = "", onQuestionsChanged, waiting, snapshot, error, writesEnabled = false, onMoved, whySource, designsWaiting, noOrderedWork, milestoneBurndown }: { vantageBaseUrl?: string; onQuestionsChanged?: () => void; whySource?: WhySource; designsWaiting?: WaitingRow[]; noOrderedWork?: NoOrderedWorkStatus; waiting?: WaitingRow[]; snapshot?: SnapshotData; error?: Error | null; writesEnabled?: boolean; onMoved?: () => Promise<unknown>; milestoneBurndown?: Record<string, MilestoneBurndownSeries> }) {
+const HEATMAP_WINDOWS = ["24h", "48h", "7d"] as const;
+
+function formatHeatmapBucketLabel(startMS: number, windowLabel: string): string {
+  const iso = new Date(startMS).toISOString();
+  if (windowLabel === "7d") {
+    return `${iso.slice(5, 10)} ${iso.slice(11, 16)}`;
+  }
+  return iso.slice(11, 16);
+}
+
+function heatmapLevel(cell: ParallelHeatmapCell, series: ParallelHeatmapSeries): 0 | 1 | 2 | 3 | 4 {
+  if (cell.run_count <= 0) return 0;
+  if (series.max_intensity <= 0) {
+    return cell.peak_concurrent > 1 ? 3 : 1;
+  }
+  const ratio = cell.intensity > 0 ? cell.intensity / series.max_intensity : 0.15;
+  if (ratio >= 0.75) return 4;
+  if (ratio >= 0.5) return 3;
+  if (ratio >= 0.25) return 2;
+  return 1;
+}
+
+function ParallelActivityHeatmap({
+  parallelHeatmap,
+  milestoneFilter,
+  onSelectMilestone,
+}: {
+  parallelHeatmap?: Record<string, ParallelHeatmapSeries>;
+  milestoneFilter: string;
+  onSelectMilestone: (milestone: string) => void;
+}) {
+  const [windowKey, setWindowKey] = useState<(typeof HEATMAP_WINDOWS)[number]>("24h");
+  if (!parallelHeatmap) return null;
+  const series = parallelHeatmap[windowKey] ?? parallelHeatmap["24h"] ?? Object.values(parallelHeatmap)[0];
+  if (!series) return null;
+
+  return <section className="queue-heatmap" aria-label="Parallel Activity Heatmap">
+    <div className="queue-heatmap__head">
+      <div>
+        <h2 className="queue-heatmap__title">Parallel Activity Heatmap</h2>
+        <p className="queue-heatmap__meta muted">
+          {series.sample_size} runs · {series.concurrent_buckets} concurrent windows · Peak {series.max_peak_concurrent} active
+          {series.partial ? <> · <span className="partial-chip" title="Store history does not cover the full window">~ Partial history</span></> : null}
+        </p>
+      </div>
+      <div className="queue-heatmap__windows" role="group" aria-label="Heatmap window">
+        {HEATMAP_WINDOWS.map(w => (
+          <button
+            key={w}
+            type="button"
+            className={`btn${windowKey === w ? " queue-heatmap__window--active" : ""}`}
+            aria-pressed={windowKey === w}
+            onClick={() => setWindowKey(w)}
+          >
+            {w}
+          </button>
+        ))}
+      </div>
+    </div>
+    {series.rows.length === 0 ? (
+      <p className="muted">No execution activity recorded in this window.</p>
+    ) : (
+      <div className="queue-heatmap__scroll">
+        <table className="queue-heatmap__grid" aria-label="Parallel activity by milestone and time">
+          <thead>
+            <tr>
+              <th scope="col">Milestone</th>
+              {series.buckets.map((bucket, idx) => {
+                const label = formatHeatmapBucketLabel(bucket.start_ms, series.window);
+                const showTick = idx % 4 === 0 || idx === series.buckets.length - 1;
+                return (
+                  <th
+                    key={bucket.start_ms}
+                    scope="col"
+                    className={bucket.active_milestones > 1 ? "queue-heatmap__col--parallel" : undefined}
+                    title={`${label} UTC · ${bucket.active_milestones} active milestones`}
+                  >
+                    {showTick ? label : ""}
+                  </th>
+                );
+              })}
+            </tr>
+          </thead>
+          <tbody>
+            {series.rows.map(row => {
+              const active = milestoneFilter === row.milestone;
+              return (
+                <tr key={row.milestone}>
+                  <th scope="row">
+                    <button
+                      type="button"
+                      className={`queue-heatmap__milestone${active ? " queue-heatmap__milestone--active" : ""}`}
+                      aria-pressed={active}
+                      onClick={() => onSelectMilestone(active ? "" : row.milestone)}
+                    >
+                      {row.milestone}
+                    </button>
+                  </th>
+                  {row.cells.map((cell, idx) => {
+                    const bucket = series.buckets[idx];
+                    const level = heatmapLevel(cell, series);
+                    const timeLabel = bucket ? formatHeatmapBucketLabel(bucket.start_ms, series.window) : "";
+                    const cellLabel = `${row.milestone} at ${timeLabel} UTC: ${cell.run_count} runs, peak ${cell.peak_concurrent} active, ${cell.intensity.toFixed(2)} avg lanes`;
+                    const isParallel = (bucket?.active_milestones ?? 0) > 1 && cell.run_count > 0;
+                    return (
+                      <td
+                        key={bucket?.start_ms ?? idx}
+                        className={`heatmap-cell heatmap-cell--level-${level}${isParallel ? " heatmap-cell--parallel" : ""}`}
+                        data-level={level}
+                        title={cellLabel}
+                        aria-label={cellLabel}
+                      >
+                        {cell.run_count > 0 ? cell.peak_concurrent : "·"}
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    )}
+  </section>;
+}
+
+export function ItemsView({ vantageBaseUrl = "", onQuestionsChanged, waiting, snapshot, error, writesEnabled = false, onMoved, whySource, designsWaiting, noOrderedWork, milestoneBurndown, parallelHeatmap }: { vantageBaseUrl?: string; onQuestionsChanged?: () => void; whySource?: WhySource; designsWaiting?: WaitingRow[]; noOrderedWork?: NoOrderedWorkStatus; waiting?: WaitingRow[]; snapshot?: SnapshotData; error?: Error | null; writesEnabled?: boolean; onMoved?: () => Promise<unknown>; milestoneBurndown?: Record<string, MilestoneBurndownSeries>; parallelHeatmap?: Record<string, ParallelHeatmapSeries> }) {
   const [moving, setMoving] = useState<string | null>(null);
   const [moveError, setMoveError] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
@@ -436,6 +562,11 @@ export function ItemsView({ vantageBaseUrl = "", onQuestionsChanged, waiting, sn
       burndown={milestoneBurndown}
       selectedMilestone={milestoneFilter}
       onSelectMilestone={ms => set("milestone", milestoneFilter === ms ? "" : ms)}
+    />
+    <ParallelActivityHeatmap
+      parallelHeatmap={parallelHeatmap}
+      milestoneFilter={milestoneFilter}
+      onSelectMilestone={ms => set("milestone", ms)}
     />
     {tab !== "landed" && waiting ? <WhySourceLine source={whySource} /> : null}
     {tab !== "landed" && waiting ? <NoOrderedWorkBanner status={noOrderedWork} baseUrl={vantageBaseUrl} /> : null}

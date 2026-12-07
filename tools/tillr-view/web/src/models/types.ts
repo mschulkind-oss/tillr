@@ -2304,6 +2304,40 @@ export interface MilestoneBurndownSeries {
   milestones: MilestoneBurndownMilestone[];
 }
 
+export interface ParallelHeatmapBucket {
+  start_ms: number;
+  end_ms: number;
+  active_milestones: number;
+}
+
+export interface ParallelHeatmapCell {
+  run_count: number;
+  peak_concurrent: number;
+  lane_ms: number;
+  intensity: number;
+}
+
+export interface ParallelHeatmapRow {
+  milestone: string;
+  total_runs: number;
+  peak_concurrent: number;
+  total_lane_ms: number;
+  cells: ParallelHeatmapCell[];
+}
+
+export interface ParallelHeatmapSeries {
+  window: string;
+  bucket_ms: number;
+  partial: boolean;
+  sample_size: number;
+  concurrent_buckets: number;
+  max_intensity: number;
+  max_peak_concurrent: number;
+  max_run_count: number;
+  buckets: ParallelHeatmapBucket[];
+  rows: ParallelHeatmapRow[];
+}
+
 export interface ControlRoomMetric {
   value: number | null;
   sample_size: number;
@@ -2352,6 +2386,7 @@ export interface ControlRoomData {
   throughput: ControlRoomThroughputRow[];
   queue_trends: Record<string, QueueTrendSeries>;
   milestone_burndown?: Record<string, MilestoneBurndownSeries>;
+  parallel_heatmap?: Record<string, ParallelHeatmapSeries>;
   efficiency: ControlRoomEfficiencyRow[];
   hosted_ci: HostedCiTarget[];
   anomalies: ControlRoomAnomaly[];

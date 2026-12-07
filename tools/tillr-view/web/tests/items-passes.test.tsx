@@ -299,3 +299,99 @@ test("Queue & Priorities renders Milestone Burndown Chart with remaining vs comp
  expect(within(section).queryByRole("img", { name: "M2 burndown chart (7d)" })).toBeNull();
  expect(section.textContent).toContain("~");
 });
+
+test("Parallel Activity Heatmap renders time x milestone intensity on /queue, switches windows, and filters by milestone", () => {
+ route("/queue");
+ const t0 = Date.UTC(2026, 11, 6, 10, 0, 0);
+ const t1 = Date.UTC(2026, 11, 6, 11, 0, 0);
+ const snap = {
+  ...snapshotData,
+  items: [
+   { ...snapshotData.items[0], item_id: "m1-a", title: "M1 work", roadmap_milestone: "M1", place: 1, projected_state: { state: "waiting", raw_state: "in-queue" } },
+   { ...snapshotData.items[0], item_id: "m2-a", title: "M2 work", roadmap_milestone: "M2", place: 2, projected_state: { state: "waiting", raw_state: "in-queue" } },
+  ],
+ };
+ const waiting = [
+  { ...rows[0], item_id: "m1-a", place: 1, class: "ready" },
+  { ...rows[0], item_id: "m2-a", place: 2, class: "ready" },
+ ];
+ const parallelHeatmap = {
+  "24h": {
+   window: "24h",
+   bucket_ms: 3600000,
+   partial: false,
+   sample_size: 5,
+   concurrent_buckets: 1,
+   max_intensity: 1.5,
+   max_peak_concurrent: 2,
+   max_run_count: 2,
+   buckets: [
+    { start_ms: t0, end_ms: t1, active_milestones: 2 },
+    { start_ms: t1, end_ms: t1 + 3600000, active_milestones: 1 },
+   ],
+   rows: [
+    {
+     milestone: "M1",
+     total_runs: 3,
+     peak_concurrent: 2,
+     total_lane_ms: 5400000,
+     cells: [
+      { run_count: 2, peak_concurrent: 2, lane_ms: 5400000, intensity: 1.5 },
+      { run_count: 1, peak_concurrent: 1, lane_ms: 1800000, intensity: 0.5 },
+     ],
+    },
+    {
+     milestone: "M2",
+     total_runs: 2,
+     peak_concurrent: 1,
+     total_lane_ms: 3600000,
+     cells: [
+      { run_count: 2, peak_concurrent: 1, lane_ms: 3600000, intensity: 1.0 },
+      { run_count: 0, peak_concurrent: 0, lane_ms: 0, intensity: 0 },
+     ],
+    },
+   ],
+  },
+  "48h": {
+   window: "48h",
+   bucket_ms: 7200000,
+   partial: true,
+   sample_size: 8,
+   concurrent_buckets: 2,
+   max_intensity: 1.5,
+   max_peak_concurrent: 2,
+   max_run_count: 3,
+   buckets: [{ start_ms: t0, end_ms: t0 + 7200000, active_milestones: 0 }],
+   rows: [],
+  },
+  "7d": {
+   window: "7d",
+   bucket_ms: 21600000,
+   partial: true,
+   sample_size: 8,
+   concurrent_buckets: 2,
+   max_intensity: 1.5,
+   max_peak_concurrent: 2,
+   max_run_count: 3,
+   buckets: [{ start_ms: t0, end_ms: t0 + 21600000, active_milestones: 0 }],
+   rows: [],
+  },
+ };
+ const { container } = render(<ItemsView waiting={waiting} snapshot={snap} parallelHeatmap={parallelHeatmap} />);
+ const section = screen.getByRole("region", { name: "Parallel Activity Heatmap" });
+ expect(section.textContent).toContain("5 runs · 1 concurrent windows · Peak 2 active");
+ expect(section.querySelectorAll(".heatmap-cell--parallel").length).toBe(2);
+ expect(section.querySelector('[data-level="4"]')).toBeTruthy();
+ expect(section.querySelector('[data-level="0"]')).toBeTruthy();
+
+ // Clicking M1 in the heatmap filters the queue to M1.
+ const heatmapM1 = section.querySelector(".queue-heatmap__milestone")!;
+ fireEvent.click(heatmapM1);
+ expect(Array.from(container.querySelectorAll("tbody tr")).filter(tr => !tr.closest(".queue-heatmap")).map(r => r.getAttribute("data-row-id"))).toEqual(["m1-a"]);
+
+ // Switching to 48h shows the 48h empty/partial series.
+ fireEvent.click(screen.getByRole("button", { name: "48h" }));
+ expect(section.textContent).toContain("8 runs · 2 concurrent windows · Peak 2 active");
+ expect(section.textContent).toContain("Partial history");
+ expect(section.textContent).toContain("No execution activity recorded in this window.");
+});

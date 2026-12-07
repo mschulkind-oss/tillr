@@ -535,3 +535,132 @@ func TestControlRoomMilestoneBurndown(t *testing.T) {
 		t.Fatalf("expected 168 buckets in 7d window")
 	}
 }
+
+func TestControlRoomParallelHeatmap(t *testing.T) {
+	h := newServeHarness(t)
+	for _, colDef := range []struct{ name, def string }{
+		{"category", "TEXT NOT NULL DEFAULT ''"},
+		{"roadmap_milestone", "TEXT NOT NULL DEFAULT ''"},
+		{"seat", "TEXT NOT NULL DEFAULT ''"},
+		{"workflow", "TEXT NOT NULL DEFAULT ''"},
+		{"trunk_repair", "INTEGER NOT NULL DEFAULT 0"},
+	} {
+		rs, err := store.OpenRead(context.Background(), h.store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var has bool
+		_ = rs.ReadTx(context.Background(), func(r *store.Reader) error {
+			has, _ = hasItemsColumn(r, colDef.name)
+			return nil
+		})
+		_ = rs.Close()
+		if !has {
+			h.exec(`ALTER TABLE items ADD COLUMN ` + colDef.name + ` ` + colDef.def)
+		}
+	}
+
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	nowMS := now.UnixMilli()
+	h2Start := now.Add(-2 * time.Hour).UnixMilli() // bucket 22: [10:00, 11:00)
+	h1Start := now.Add(-1 * time.Hour).UnixMilli() // bucket 23: [11:00, 12:00)
+	t10dAgo := now.Add(-10 * 24 * time.Hour).UnixMilli()
+
+	h.seed(
+		item.SeedItem{ItemID: "item-m1-a", Title: "M1 A", State: "in-queue", Rank: "a"},
+		item.SeedItem{ItemID: "item-m1-b", Title: "M1 B", State: "in-queue", Rank: "b"},
+		item.SeedItem{ItemID: "item-m2-a", Title: "M2 A", State: "in-queue", Rank: "c"},
+		item.SeedItem{ItemID: "fixer-1", Title: "Fixer 1", State: "in-queue", Rank: "d"},
+	)
+	h.exec(`UPDATE items SET category = 'feature', roadmap_milestone = 'M1' WHERE item_id IN ('item-m1-a', 'item-m1-b')`)
+	h.exec(`UPDATE items SET category = 'feature', roadmap_milestone = 'M2' WHERE item_id = 'item-m2-a'`)
+	h.exec(`UPDATE items SET category = 'fix', roadmap_milestone = 'Fixer' WHERE item_id = 'fixer-1'`)
+
+	// In bucket 22 ([10:00, 11:00)):
+	// - M1 has two overlapping runs: full 60m + 30m -> PeakConcurrent=2, LaneMS=90m, Intensity=1.5
+	// - M2 has two back-to-back sequential runs: 10:00-10:30 and 10:30-11:00 -> RunCount=2, PeakConcurrent=1, LaneMS=60m, Intensity=1.0
+	// In bucket 23 ([11:00, 12:00)):
+	// - Fixer has a currently running run from 11:30 to now (12:00) -> PeakConcurrent=1, LaneMS=30m, Intensity=0.5
+	h.exec(`DELETE FROM runs`)
+	h.exec(`INSERT INTO runs (run_id, item_id, lane_id, backend, seat, workflow, state, started_at, finished_at) VALUES
+		('r-m1-1', 'item-m1-a', 'lane-1', 'pi', 'build', 'wf', 'finished', ?, ?),
+		('r-m1-2', 'item-m1-b', 'lane-2', 'pi', 'build', 'wf', 'finished', ?, ?),
+		('r-m2-1', 'item-m2-a', 'lane-3', 'pi', 'build', 'wf', 'finished', ?, ?),
+		('r-m2-2', 'item-m2-a', 'lane-3', 'pi', 'build', 'wf', 'finished', ?, ?),
+		('r-fix-1', 'fixer-1', 'lane-4', 'pi', 'build', 'wf', 'running', ?, 0)`,
+		h2Start, h1Start,
+		h2Start, h2Start+30*60*1000,
+		h2Start, h2Start+30*60*1000,
+		h2Start+30*60*1000, h1Start,
+		h1Start+30*60*1000,
+	)
+
+	h.exec(`INSERT INTO events (seq, kind, object_type, object_id, payload, ts) VALUES (1, 'item.record', 'item', 'item-m1-a', '{"item_id":"item-m1-a","state":"ready"}', ?)`, t10dAgo)
+
+	code, _, raw := h.get("/api/v1/control-room?now=" + now.Format(time.RFC3339))
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/v1/control-room = %d: %s", code, raw)
+	}
+	var resp struct {
+		Data controlRoomData `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(raw), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+
+	s24, ok := resp.Data.ParallelHeatmap["24h"]
+	if !ok {
+		t.Fatalf("missing 24h parallel_heatmap series")
+	}
+	if len(s24.Buckets) != 24 {
+		t.Fatalf("24h buckets = %d, want 24", len(s24.Buckets))
+	}
+	if s24.Partial {
+		t.Fatalf("expected Partial=false when earliest event is 10d ago")
+	}
+	if s24.SampleSize != 5 {
+		t.Fatalf("24h SampleSize = %d, want 5", s24.SampleSize)
+	}
+	if s24.ConcurrentBuckets != 1 {
+		t.Fatalf("24h ConcurrentBuckets = %d, want 1 (bucket 22 has M1 and M2)", s24.ConcurrentBuckets)
+	}
+	if s24.Buckets[22].ActiveMilestones != 2 {
+		t.Fatalf("bucket 22 ActiveMilestones = %d, want 2", s24.Buckets[22].ActiveMilestones)
+	}
+	if s24.Buckets[23].ActiveMilestones != 1 {
+		t.Fatalf("bucket 23 ActiveMilestones = %d, want 1", s24.Buckets[23].ActiveMilestones)
+	}
+	if len(s24.Rows) != 3 {
+		t.Fatalf("24h rows = %d, want 3 (M1, M2, Fixers)", len(s24.Rows))
+	}
+	if s24.Rows[0].Milestone != "M1" || s24.Rows[1].Milestone != "M2" || s24.Rows[2].Milestone != "Fixers" {
+		t.Fatalf("row order = [%s, %s, %s], want [M1, M2, Fixers]", s24.Rows[0].Milestone, s24.Rows[1].Milestone, s24.Rows[2].Milestone)
+	}
+
+	m1b22 := s24.Rows[0].Cells[22]
+	if m1b22.RunCount != 2 || m1b22.PeakConcurrent != 2 || m1b22.LaneMS != 90*60*1000 || m1b22.Intensity != 1.5 {
+		t.Fatalf("M1 bucket 22 = %+v, want RunCount=2 PeakConcurrent=2 LaneMS=5400000 Intensity=1.5", m1b22)
+	}
+
+	m2b22 := s24.Rows[1].Cells[22]
+	if m2b22.RunCount != 2 || m2b22.PeakConcurrent != 1 || m2b22.LaneMS != 60*60*1000 || m2b22.Intensity != 1.0 {
+		t.Fatalf("M2 bucket 22 = %+v, want RunCount=2 PeakConcurrent=1 LaneMS=3600000 Intensity=1.0", m2b22)
+	}
+
+	fixb23 := s24.Rows[2].Cells[23]
+	if fixb23.RunCount != 1 || fixb23.PeakConcurrent != 1 || fixb23.LaneMS != 30*60*1000 || fixb23.Intensity != 0.5 {
+		t.Fatalf("Fixers bucket 23 = %+v, want RunCount=1 PeakConcurrent=1 LaneMS=1800000 Intensity=0.5", fixb23)
+	}
+	if s24.MaxIntensity != 1.5 || s24.MaxPeakConcurrent != 2 || s24.MaxRunCount != 2 {
+		t.Fatalf("maxes = (intensity=%v, peak=%d, runs=%d), want (1.5, 2, 2)", s24.MaxIntensity, s24.MaxPeakConcurrent, s24.MaxRunCount)
+	}
+
+	// Verify 48h and 7d series also exist with expected bucket counts.
+	if s48 := resp.Data.ParallelHeatmap["48h"]; len(s48.Buckets) != 24 {
+		t.Fatalf("48h buckets = %d, want 24", len(s48.Buckets))
+	}
+	if s7d := resp.Data.ParallelHeatmap["7d"]; len(s7d.Buckets) != 28 {
+		t.Fatalf("7d buckets = %d, want 28", len(s7d.Buckets))
+	}
+	_ = nowMS
+}
